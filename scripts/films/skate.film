@@ -1,0 +1,6 @@
+# The skate film. Read by scripts/films/render.sh.
+PACKAGE=foreplay-skate
+EXAMPLE=skate_film
+WIDTH=1280
+# Last ones first: the cloud works from the other end.
+SHOTS="ledge indy five-forty treflip street line boardslide sky gap-eyes eyes gap"

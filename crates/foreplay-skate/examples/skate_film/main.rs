@@ -566,6 +566,9 @@ fn main() {
                     };
                     // Frames that are there already are kept: a stopped film goes on.
                     let name = |k: usize| dir.join(format!("{i:02}_{k:04}.png"));
+                    let all = (take.seconds() * FPS).floor() as usize;
+                    let left = (0..all).filter(|k| !name(*k).exists()).count();
+                    let (began, mut drawn) = (std::time::Instant::now(), 0);
                     film(
                         w,
                         still,
@@ -574,7 +577,22 @@ fn main() {
                         1.0 / FPS,
                         |k, _| !name(k).exists(),
                         &f,
-                        |k, p| p.save(name(k)).expect("a picture"),
+                        |k, p| {
+                            // Under another name first: a picture is whole or not there.
+                            let half = dir.join(format!("{i:02}_{k:04}.part"));
+                            p.save_with_format(&half, image::ImageFormat::Png)
+                                .and_then(|()| Ok(std::fs::rename(&half, name(k))?))
+                                .expect("a picture");
+                            drawn += 1;
+                            if drawn == 4 || drawn % 20 == 0 || drawn == left {
+                                let each = began.elapsed().as_secs_f32() / drawn as f32;
+                                eprintln!(
+                                    "{} {drawn} of {left}, {each:.1} s a frame, {:.0} min left",
+                                    s.name,
+                                    each * (left - drawn) as f32 / 60.0
+                                );
+                            }
+                        },
                     );
                 } else if what == "still" {
                     let wide = number(2, 1280.0) as usize;
