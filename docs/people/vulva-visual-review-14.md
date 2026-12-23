@@ -644,3 +644,61 @@ images yet — code/doc only; p19 is p18 + aperture/throat changes).
   on the p19 mound (not the full m14 capsule; must be non-self-intersecting,
   local overhang only ~18 mm² perimeter-scale, free edge just above glans),
   then anus/perineum at the corrected 513.6‰ anchor.
+
+---
+
+## Addendum 3 — 3D coordinates (x, vertical y, forward depth z) and the perineal wrap
+
+Reference Vicky (H=1.77274 m) after the plate normalisation: x centred, y =
+height above feet (mm), **z = forward depth in mm, + = toward the front
+(−Blender y), 0 = body depth-bbox centre** (bbox −126.6..+126.6 mm). Our
+mesh is in the Rust rest frame (m): y centred at y_pubis 0.8418, z_pubis
+0.0717; our body depth bbox is z −0.1409..+0.1870, centre 0.0230 (so our
+z −0.023 = centre-relative; all comparisons below use centre-relative).
+Our landmarks are from the 121×161 grid rows (updated `vulva_review`
+printout); spans from the ellipse/support constants.
+
+| landmark | ref Vicky x,y,z (mm) | ref min/max span (mm) | our (x,y,z) m | our span (mm) |
+|---|---|---|---|---|
+| clitoral group | mean (−0.1, 894.5, +42.8) | x −5.9..5.6; y 889.9..914.5; z 30.3..67.0 | glans anchor (0, 0.8235, 0.0686) | glans x ±2.41 |
+| glans | (0, **895.9**, **+50.5**) | x ~±3; y 894.9..897.0; front z 50.5 | (0, **0.8235**, **0.0686**) → centre-rel +45.6 | y 0.8209..0.8262 (±2.66); z front 0.0686 |
+| urethral meatus | (0, 894.2, +49.2) est | Nicole urethra1: x 3.95, y 5.29 wide | (0, 0.8157, 0.0599) → +36.9 | x ±1.20; y 0.8136..0.8178 |
+| introitus centre | (0, **893.8**, **+48.9**) | lid: x −7.5..7.0; y 889.8..897.8; z −9.7..44.4 | (0, **0.8079**, **0.0540**) → +31.0 | cut x ±5.24; y 0.8046..0.8112 |
+| introitus top/bottom | y 897.8 / 889.9 | | y 0.8112 / 0.8046 | |
+| fourchette | (0, **891.2**, **+44.5**) | point; lowest midline front surface | (0, **0.7958**, **0.0409**) → +17.9 | grid bottom y 0.7952 |
+| perineal body | mid (0, ~901.2, ~+6.8) | path midpoint; true surface wraps | mid (0, 0.7731, 0.0314) | — |
+| **anus core** | mean (0, **911.1**, **−30.9**) | x −9.4..9.4; y 896.9..927.4; z −54.6..−14.9 | anchor (0, **0.7503**, 0.0218) → centre-rel −0.0012 | none (no geometry) |
+
+**Posterior confirmation.** Yes: the reference anus is **posterior**, z_forward
+**−30.9 mm** (body-centre-relative; 17.4‰ behind the centre). That is
+**81.4 mm behind the glans front** (+50.5) and **75.4 mm behind the
+fourchette front** (+44.5). Its vertical rise from fourchette to anus is
+only **+19.9 mm** (891.2→911.1) — the perineum is a **~78 mm long underside
+arc**, moving 75 mm backward for 20 mm up. It therefore **cannot** be a
+front height-field term: our whole height field is z ≈ +0.040..+0.069 at
+the vulva and never goes negative; the wrap must be a separate under-surface
+on the body.
+
+**Our current frame has the same backward direction but too little depth:**
+after centring, our glans is +45.6 (ref +50.5), introitus +31.0 (ref +48.9),
+fourchette +17.9 (ref +44.5), anus anchor −1.2 (ref −30.9). Fourchette →
+anchor is only −19.1 mm of depth vs the reference −75.4 mm. So the perineal
+patch should leave the fourchette at its front (z≈0.065 in the corrected
+frame) and wrap to the anus at **z≈−0.006 m** (in our z where body centre
+0.023: −0.029 + 0.023), i.e. a 70–75 mm deep, 20 mm rise under-arc between
+the legs. Box in our coords (after the Addendum-2 height correction):
+x ±12–15 mm, **y 0.836..0.856 m**, **z +0.065 → −0.006 m** (perineal body
+around y 0.845, z ≈ +0.030). This region is below the current grid bottom
+(y 0.795, z 0.040) and behind the front plane.
+
+**y_pubis / anchor.** Do not move `y_pubis` to chase soft-tissue bbox numbers
+— no reference pubis was measured. Its 0.5061 H sits between ref glans
+(505.35) and ref clitoral-group centre (508.9); the reference glans is only
+−0.7‰ below that level. What must change are the layer offsets: our glans
+currently sits −10.9‰ below y_pubis. Re-anchor: glans t −0.0108 → **−0.0007**,
+introitus −0.0205 → **−0.0019**, fourchette −0.0292 → **−0.0034**, anus
+t −0.055 → **+0.0076** (starting from y_pubis 0.5061; i.e. anus is ABOVE
+the pubis). If you also choose to shift y_pubis to 0.5089 H you still need
+the same 8.5‰ compress + the anus flip. The tet anus anchor must be moved
+from 0.4511 to ~0.5136 H and deepened from z 0.0218 to ~−0.006; then the
+perineal patch is the under-arc described above.

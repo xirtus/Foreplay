@@ -490,5 +490,142 @@
   },
   "correction": "reference anus is NOT below clit; it is 4.7 permille ABOVE clit group centre (8.4 mm) and 8.3 permille above glans centre (14.7mm); the old 0.505H pucker read was a lower cleft fold",
   "moonshot_vs_pass19": "accept pass19 base, NO-GO moonshot m14 (jelly-bean shell, self-intersections, z+8 depth sign wrong)"
+ },
+ "xyz_addendum3": {
+  "frame": "ref Vicky mm: x centered, y height above feet, z forward depth (+front) relative to body depth-bbox centre (range -126.6..126.6). ours m: x, y vertical, z forward; depth centre z 0.0230 (bbox -0.1409..0.1870)",
+  "ref_vicky_mm": {
+   "clit_group_mean": [
+    -0.1,
+    894.5,
+    42.8
+   ],
+   "clit_group_span": {
+    "x": [
+     -5.9,
+     5.6
+    ],
+    "y": [
+     889.9,
+     914.5
+    ],
+    "z": [
+     30.3,
+     67.0
+    ]
+   },
+   "glans": [
+    0,
+    895.9,
+    50.5
+   ],
+   "urethra_est": [
+    0,
+    894.2,
+    49.2
+   ],
+   "introitus": [
+    0,
+    893.8,
+    48.9
+   ],
+   "fourchette": [
+    0,
+    891.2,
+    44.5
+   ],
+   "perineal_body_mid": [
+    0,
+    901.2,
+    6.8
+   ],
+   "anus_core_mean": [
+    0,
+    911.1,
+    -30.9
+   ],
+   "anus_core_span": {
+    "x": [
+     -9.4,
+     9.4
+    ],
+    "y": [
+     896.9,
+     927.4
+    ],
+    "z": [
+     -54.6,
+     -14.9
+    ]
+   }
+  },
+  "ours_m": {
+   "glans": [
+    0,
+    0.8235,
+    0.0686
+   ],
+   "urethra": [
+    0,
+    0.8157,
+    0.0599
+   ],
+   "introitus": [
+    0,
+    0.8079,
+    0.054
+   ],
+   "fourchette": [
+    0,
+    0.7958,
+    0.0409
+   ],
+   "perineal_body_mid": [
+    0,
+    0.7731,
+    0.0314
+   ],
+   "anus_anchor": [
+    0,
+    0.7503,
+    0.0218
+   ],
+   "glans_centre_rel": 45.6,
+   "introitus_rel": 31.0,
+   "fourchette_rel": 17.9,
+   "anus_rel": -1.2
+  },
+  "posterior": {
+   "anus_z_mm": -30.9,
+   "behind_glans_front_mm": 81.4,
+   "behind_fourchette_front_mm": 75.4,
+   "fourchette_to_anus_vertical_mm": 19.9,
+   "wrap_length_mm_est": 78.0,
+   "conclusion": "perineum wraps underside (75mm back for 20mm rise); cannot be a front height-field term"
+  },
+  "target_after_height_correction_ours": {
+   "x_mm": [
+    -15,
+    15
+   ],
+   "y_m": [
+    0.836,
+    0.856
+   ],
+   "z_m": [
+    0.065,
+    -0.006
+   ],
+   "perineal_body": [
+    0.845,
+    0.03
+   ]
+  },
+  "anchor_retune_from_y_pubis_0_5061": {
+   "glans_t": -0.0007,
+   "introitus_t": -0.0019,
+   "fourchette_t": -0.0034,
+   "anus_t": 0.0076
+  },
+  "y_pubis": "do not move the bone; move layer offsets; ref glans 505.35 is only -0.7 permille below our y_pubis 506.1"
  }
 }

@@ -486,6 +486,29 @@ fn measure(tag: &str, p: &Person, s: &Scene) {
         s.z_pubis,
         s.y_pubis / h
     );
+    // Pass-14 addendum 3: our-mesh landmark xyz in rest coordinates (m).
+    // The grid z is the front skin + lift; x is centred.
+    for &(nm, tt) in &[
+        ("glans", -0.0108f32), ("urethra", -0.0158), ("introitus", -0.0205),
+        ("fourchette", -0.0275), ("grid-bottom", -0.0280),
+    ] {
+        let j = ((tt - (s.y_min - s.y_pubis) / h) / ((s.y_max - s.y_pubis) / h - (s.y_min - s.y_pubis) / h)
+            * (ny - 1) as f32)
+            .round() as usize;
+        let q = v[j.min(ny - 1) * nx + 60];
+        println!("OURXYZ {nm}: x 0.0000 y {:.4} z {:.4} (t {:.4})", q[1], q[2], tt);
+    }
+    println!(
+        "OURXYZ y_pubis y {:.4} z {:.4}; tet anus anchor y {:.4} z {:.4} (t -0.0550)",
+        s.y_pubis, s.z_pubis, s.y_pubis - 0.055 * h, s.z_pubis - 0.030 * h
+    );
+    let sk = p.rest_skin();
+    let (mut zmin, mut zmax) = (f32::MAX, f32::MIN);
+    for q in &sk { zmin = zmin.min(q[2]); zmax = zmax.max(q[2]); }
+    println!(
+        "OURXYZ body depth z bbox {:.4}..{:.4} center {:.4}",
+        zmin, zmax, 0.5 * (zmin + zmax)
+    );
     println!(
         "layer: grid {} + extras {} = {} verts, {} tris | grid x±{:.2} mm ({:.2}‰) y t [{:.4}, {:.4}]",
         nx * ny,
