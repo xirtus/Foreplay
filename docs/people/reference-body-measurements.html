@@ -61,8 +61,9 @@ li{margin:5px 0}
 <p class="lede">Per-reference and aggregate shape measurements from six local character bodies — Vicky, Mandy, Nicole and Tina (n = 4 female), James and Jason (n = 2 male): breast / nipple-proxy, buttock shape and size, and 128-band normalized front, back and side outlines — plus the Vicky and Mandy fit checks (historical) and what still cannot be fitted.</p>
 <span class="badge">Measurements only</span><span class="badge">n = 4 female · n = 2 male</span><span class="badge">Not population norms</span><span class="badge">Licence-unclear local references</span>
 <p><a href="snapshots/reference-body-measurements.png">Open the saved Quick Look page snapshot (PNG, 1600×1600)</a></p>
+<p><a href="reference-body-views.html"><b>See the generated body views gallery →</b></a> — actual headless CPU renders of the Vicky and Mandy generated <code>Person</code> bodies (full body, chest, pelvis, rear; generated output only, not reference pixels).</p>
 <nav class="toc">
-<a href="#method">1 · Method &amp; sources</a><a href="#breast">2 · Breast / nipple-proxy</a><a href="#buttock">3 · Buttock</a><a href="#outlines">4 · Normalized outlines</a><a href="#aggregate">5 · Aggregate ranges</a><a href="#fits">6 · Vicky / Mandy fit checks</a><a href="#limits">7 · Reliability &amp; next</a>
+<a href="#method">1 · Method &amp; sources</a><a href="#breast">2 · Breast / nipple-proxy</a><a href="#buttock">3 · Buttock</a><a href="#outlines">4 · Normalized outlines</a><a href="#aggregate">5 · Aggregate ranges</a><a href="#fits">6 · Vicky / Mandy fit checks</a><a href="#limits">7 · Reliability &amp; next</a><a href="reference-body-views.html">Generated body views gallery →</a>
 </nav>
 </header>
 
@@ -353,6 +354,7 @@ li{margin:5px 0}
 
 <div class="finding bad"><b>Not an exact match.</b> Both fits are still several centimetres out on named tapes (see above); front silhouette IoU is 0.82 (Vicky) / 0.83 (Mandy); the chest/bust band is the worst region. Fit tables used a 48-slice, 0.04–0.86 H band; the current outline-band <code>Profile</code> uses 64 slices from ankles to chin and has <b>not</b> been re-run on these references.</div>
 <p class="small">Also relevant: the reference-form measurements above and the fit checks use different probes. Mandy's check explicitly notes it did not use the reference-form JSON; direct comparison is still to do. Current fitter description, limits, own-body checks and gaps: <a href="body-fit.md">body-fit.md</a>.</p>
+<p class="small">Generated pictures of the fitted bodies (current Person code, these numeric presets): <a href="reference-body-views.html">reference-body-views.html</a>.</p>
 </section>
 
 <section id="limits">
