@@ -37,6 +37,7 @@ pub const SETS: &[(&str, &[Landmark])] = &[
     ("Woods", crate::woods_cabin::SET),
     ("Desert tents", crate::caravan_tent::SET),
     ("Morocco", crate::morocco_riad::SET),
+    ("Morocco kasbahs", crate::morocco_kasbah::SET),
     ("Morocco mosques", crate::morocco_mosque::SET),
 ];
 

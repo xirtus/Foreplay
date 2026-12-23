@@ -115,6 +115,7 @@ pub mod handmade_kit;
 pub mod woods_cabin;
 pub mod caravan_tent;
 pub mod moorish_arch;
+pub mod morocco_kasbah;
 pub mod morocco_mosque;
 pub mod morocco_riad;
 pub mod winding;

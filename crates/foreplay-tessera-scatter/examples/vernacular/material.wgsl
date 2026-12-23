@@ -509,7 +509,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
         case 47u: {                                            // rammed earth in lifts, with the holes of the form ties
             let lift = w.y / 0.80;
             let f = fract(lift);
-            var c = mix(vec3f(0.42, 0.24, 0.13), vec3f(0.53, 0.33, 0.19), fbm3(w * 0.4 + r * 3.0));
+            var c = mix(vec3f(0.40, 0.19, 0.10), vec3f(0.50, 0.27, 0.15), fbm3(w * 0.4 + r * 3.0));
             if (s.a > 0.5) { c = mix(vec3f(0.48, 0.35, 0.22), vec3f(0.58, 0.45, 0.30), fbm3(w * 0.4)); }
             c *= 0.80 + 0.30 * fbm3(w * vec3f(2.0, 6.0, 2.0) + floor(lift) * 3.1);
             c *= 0.90 + 0.15 * vnoise(w * 45.0);

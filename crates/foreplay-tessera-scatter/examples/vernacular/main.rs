@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Draws the hand-built set on TerrainForge land: the log cabin in the woods, inside and out.
 //!
-//! `cargo run --release -p foreplay-tessera-scatter --example vernacular -- [--view cabin|cabin_inside|tent|tent_inside|camp|riad|riad_court|riad_room|koutoubia|koutoubia_hall|koutoubia_court|all]
+//! `cargo run --release -p foreplay-tessera-scatter --example vernacular -- [--view cabin|cabin_inside|tent|tent_inside|camp|riad|riad_court|riad_room|koutoubia|koutoubia_hall|koutoubia_court|kasbah|all]
 //!  [--size WxH] [--samples S] [--out DIR]`
 
 mod ground;
@@ -18,6 +18,7 @@ use foreplay_polyamour::building_model::{BuildingModel, Stuff};
 use foreplay_polyamour::caravan_tent::{CampSpec, TentSpec, camp_on, tent_on};
 use foreplay_polyamour::morocco_riad::{RiadSpec, riad_on};
 use foreplay_polyamour::morocco_mosque::{MosqueSpec, koutoubia_on};
+use foreplay_polyamour::morocco_kasbah::{KasbahSpec, tighremt_on};
 use foreplay_polyamour::woods_cabin::{CabinSpec, cabin_on};
 use foreplay_terrain::landform::MapPlace;
 use ground::{Land, mat};
@@ -229,6 +230,21 @@ fn main() -> Res<()> {
             paint(&s, &v, &Light { sun: [-0.4, 0.62, -0.55], room: [0.0, 0.0006, 0.0, 0.0], spots: vec![] }, &opt)?;
         }
         let _ = hw;
+    }
+    if wants("kasbah") {
+        let t = Instant::now();
+        let land = Land::grow(MapPlace::Canyon, 31, 400.0, 1600, 16.0)?;
+        println!("land grown in {:.1} s", t.elapsed().as_secs_f32());
+        let spec = KasbahSpec::default();
+        let t = Instant::now();
+        let model = tighremt_on(&spec, &|x, z| land.h(x, z))?;
+        let mut s = load(&model, "tighremt", t);
+        let eye = [16.0, land.h(16.0, 24.0) + 1.7, 24.0];
+        land.sheet(&mut s, [eye[0], eye[2]], 170.0, 0.25, 1.0);
+        let spots: Vec<(bevy_math::DVec3, f64)> = [(2.0, 9.5, 2.8), (3.2, 10.6, -2.2)].iter().map(|&(x, z, a)| (ground::v3(x, land.h(x, z), z), a)).collect();
+        ground::crowd(&mut s, &spots, &["Amara", "Kwame"])?;
+        let v = View { name: "kasbah", cam: cam(eye.map(|x| x as f32), [0.0, model.storeys[0].elevation as f32 + 7.0, 0.0], 56.0, 0.0, 0.2, 1500.0), sun: ([0.0, 6.0, 0.0], 30.0), reach: 90.0, exposure: 0.45 };
+        paint(&s, &v, &Light { sun: [0.55, 0.45, 0.6], room: [0.0, 0.0010, 0.0, 0.0], spots: vec![] }, &opt)?;
     }
     Ok(())
 }
