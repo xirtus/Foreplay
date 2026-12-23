@@ -103,12 +103,12 @@ pub fn rows(on: &Mesh, f: impl Fn(Vec3) -> f32, here: impl Fn(Vec3, Vec3) -> boo
 /// One row: stitches `long` metres apart of a thread of radius `r`, each pulled down at both ends.
 #[must_use]
 pub fn stitches(line: &Line, long: f32, r: f32) -> Mesh {
-    let spots = walk(line, long / 4.0);
+    let spots = walk(line, long / 8.0);
     let mut m = Mesh::default();
-    for s in spots.chunks_exact(4) {
+    for s in spots.chunks_exact(8) {
         // three quarters on top, then through the hide
-        let thread: Vec<Vec3> = s.iter().enumerate().map(|(k, (p, n))| *p + *n * (r * (1.35 * (k as f32 / 3.0 * PI).sin() - 0.55))).collect();
-        m.add(&Mesh::tube(&thread, r, 6));
+        let thread: Vec<Vec3> = s[..7].iter().enumerate().map(|(k, (p, n))| *p + *n * (r * (1.3 * (k as f32 / 6.0 * PI).sin().max(0.0).sqrt() - 1.0))).collect();
+        m.add(&Mesh::tube(&thread, r, 12));
     }
     m
 }
@@ -142,7 +142,7 @@ mod tests {
         let far = m.points.iter().map(|p| [(p.y - 0.08).abs(), ((p.x - 0.1).abs() - 0.005).abs()]).fold([0.0f32; 2], |a, b| [a[0].max(b[0]), a[1].max(b[1])]);
         assert!(far[0] < 0.03 && far[1] < 0.0008, "off the seam by {far:?}");
         // about 80 stitches to a row
-        assert!((100..200).contains(&(m.tris.len() / Mesh::tube(&[Vec3::ZERO, Vec3::Z, Vec3::Z * 2.0, Vec3::Z * 3.0], 0.1, 6).tris.len())));
+        assert!((100..200).contains(&(m.tris.len() / Mesh::tube(&[0.0f32, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0].map(|z| Vec3::Z * z), 0.1, 12).tris.len())));
         assert!(!piping(&seat, |p| p.x - 0.1, up, 0.004).tris.is_empty());
     }
 }

@@ -48,6 +48,9 @@ pub fn asphalt() -> Look {
 
 /// The cloth of a part goes by what the part is: seats are woven coarse, floors have a pile.
 fn covering(name: &str, finish: F, k: Look) -> Look {
+    if name.contains("stitches") {
+        return Look { base: Vec3::new(0.62, 0.54, 0.42), rough: 0.7, ..k };
+    }
     if finish != F::Cloth {
         return k;
     }
