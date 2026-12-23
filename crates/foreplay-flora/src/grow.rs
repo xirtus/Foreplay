@@ -315,6 +315,10 @@ fn inside_crown(
             let s = 1.0 - 0.32 * q.y;
             (q.x * q.x + q.z * q.z) / (s * s) + q.y * q.y < w
         }
+        Crown::Vase => {
+            let s = 0.72 + 0.34 * q.y;
+            (q.x * q.x + q.z * q.z) / (s * s) + q.y * q.y < w
+        }
     }
 }
 
@@ -367,14 +371,14 @@ fn grow_colonised(
     }
     // trunk (shrubs: several stems from the ground)
     let stems = if sp.form == Form::Shrub {
-        3 + rng.below(4)
+        6 + rng.below(4)
     } else {
         1
     };
     let lean = (Vec3::new(rng.gauss() * 0.03, 1.0, rng.gauss() * 0.03)
         + profile.map_or(Vec3::ZERO, |profile| profile.wind_lean))
     .normalize();
-    let trunk_top = h * sp.crown_base * if sp.form == Form::Shrub { 0.4 } else { 0.85 };
+    let trunk_top = h * sp.crown_base * if sp.form == Form::Shrub { 1.7 } else { 0.85 };
     for s in 0..stems {
         let mut dir = if stems > 1 {
             let a = s as f32 / stems as f32 * std::f32::consts::TAU + rng.range(-0.3, 0.3);

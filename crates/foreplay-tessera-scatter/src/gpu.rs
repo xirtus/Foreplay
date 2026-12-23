@@ -23,6 +23,17 @@ const SUN_VIEW: u32 = 1;
 /// Depth format of the built-in sun shadow map.
 pub const SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
+fn whole_wgsl(material: &str, entry: &str) -> String {
+    format!("{GROUND_WGSL}\n{WIND_WGSL}\n{SCATTER_WGSL}\n// ---- caller material ----\n{material}\n// ----\n{entry}")
+}
+
+/// The whole shader that a caller's material for [`ScatterOutput::GBuffer`] or
+/// [`ScatterOutput::SharedPass`] becomes part of, to check it without a graphics card.
+#[must_use]
+pub fn gbuffer_shader(material_wgsl: &str) -> String {
+    whole_wgsl(material_wgsl, GBUFFER_WGSL)
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct GpuProto {
@@ -86,6 +97,14 @@ pub enum ScatterOutput<'a> {
     /// The caller's own targets, for deferred lighting; the WGSL defines `struct GBufferOut` and
     /// `fn scatter_gbuffer(s: ScatterSurface, n: vec3f) -> GBufferOut` (`n` faces the viewer).
     GBuffer(&'a [wgpu::TextureFormat]),
+    /// As [`ScatterOutput::GBuffer`], into a render pass that other things draw into too.
+    SharedPass {
+        targets: &'a [wgpu::TextureFormat],
+        /// Samples per pixel of the pass.
+        samples: u32,
+        /// The nearest depth is 1 and the farthest 0.
+        reversed_depth: bool,
+    },
 }
 
 /// Everything beyond the prototypes that [`ScatterRenderer::with_options`] needs.
@@ -461,7 +480,9 @@ impl ScatterRenderer {
                 let sun = if sun_map.is_some() { SUN_WGSL } else { NO_SUN_WGSL };
                 (format!("{sun}\n{LIT_WGSL}"), vec![format])
             }
-            ScatterOutput::GBuffer(formats) => (GBUFFER_WGSL.to_owned(), formats.to_vec()),
+            ScatterOutput::GBuffer(formats) | ScatterOutput::SharedPass { targets: formats, .. } => {
+                (GBUFFER_WGSL.to_owned(), formats.to_vec())
+            }
         };
         let targets: Vec<Option<wgpu::ColorTargetState>> = formats
             .iter()
@@ -469,8 +490,7 @@ impl ScatterRenderer {
                 Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })
             })
             .collect();
-        let source =
-            format!("{GROUND_WGSL}\n{WIND_WGSL}\n{SCATTER_WGSL}\n// ---- caller material ----\n{material_wgsl}\n// ----\n{entry_wgsl}");
+        let source = whole_wgsl(material_wgsl, &entry_wgsl);
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("tessera_scatter"),
@@ -514,6 +534,10 @@ impl ScatterRenderer {
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![4 => Snorm16x4],
         };
+        let (samples, reversed) = match options.output {
+            ScatterOutput::SharedPass { samples, reversed_depth, .. } => (samples.max(1), reversed_depth),
+            _ => (1, false),
+        };
         let make = |cull: Option<wgpu::Face>, shaded: bool, label: &str| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -533,14 +557,18 @@ impl ScatterRenderer {
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: if shaded { options.depth_format } else { options.depth_view_format },
                     depth_write_enabled: Some(true),
-                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    depth_compare: Some(if shaded && reversed {
+                        wgpu::CompareFunction::Greater
+                    } else {
+                        wgpu::CompareFunction::Less
+                    }),
                     stencil: wgpu::StencilState::default(),
                     bias: wgpu::DepthBiasState {
                         slope_scale: if sun_map.is_some() && !shaded { 1.5 } else { 0.0 },
                         ..Default::default()
                     },
                 }),
-                multisample: wgpu::MultisampleState::default(),
+                multisample: wgpu::MultisampleState { count: if shaded { samples } else { 1 }, ..Default::default() },
                 fragment: shaded.then(|| wgpu::FragmentState {
                     module: &module,
                     entry_point: Some("fs_main"),
