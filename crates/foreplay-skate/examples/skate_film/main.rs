@@ -520,7 +520,7 @@ fn main() {
             for s in shots::all(&parks) {
                 let take = Take::new(&parks[usize::from(s.big)], &s, body.scale);
                 println!("{}\n{}", take.report(&s), take.jerks(&mut body));
-                fell |= take.fell();
+                fell |= take.fell() && !s.is_study();
             }
             assert!(!fell, "somebody falls: move the shot");
         }
@@ -542,7 +542,8 @@ fn main() {
                     args.get(3..)
                 }
                 .unwrap_or(&[]);
-                from.is_empty() || from.iter().any(|a| *a == s.name || a.parse() == Ok(i))
+                from.is_empty() && !s.is_study()
+                    || from.iter().any(|a| *a == s.name || a.parse() == Ok(i))
             };
             // Only the parks that are ridden are built.
             let parks = parks.map(|park| {
