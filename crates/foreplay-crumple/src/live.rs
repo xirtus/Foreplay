@@ -461,7 +461,15 @@ impl Pattern {
         for i in &core {
             *votes.entry(body_of[*i as usize]).or_default() += 1;
         }
-        let core_body = votes.into_iter().max_by_key(|v| (v.1, v.0)).map_or(0, |v| v.0);
+        let mut core_body = votes.into_iter().max_by_key(|v| (v.1, v.0)).map_or(0, |v| v.0);
+        // a motorcycle has no cabin: it is where its engine is, whatever fairing it loses
+        let mut core = core;
+        if wheel_body[0] == wheel_body[1] {
+            let engine = bodies.iter().enumerate().filter(|(_, b)| b.frame == Frame::Solid && !b.rolls && b.mass > 12.0);
+            if let Some((k, b)) = engine.max_by(|x, y| x.1.mass.total_cmp(&y.1.mass)) {
+                (core_body, core) = (k as u32, (b.from..b.to).collect());
+            }
+        }
         // what is drawn
         let done: Vec<_> = items.par_iter().enumerate().with_max_len(1).map(|(i, p)| {
             let b = &bodies[body[i] as usize];

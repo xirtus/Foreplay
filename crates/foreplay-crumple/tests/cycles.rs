@@ -75,6 +75,10 @@ fn every_cycle_rolls_whole_and_breaks_at_a_wall() {
         assert!((0.15 * base..0.75 * base).contains(&far), "{} crushed by {far} m", c.car.name);
         assert!((-7.0..1.5).contains(&back), "{} left the wall at {back} m/s", c.car.name);
         assert!(w.skin().0.iter().all(|x| x.is_finite()));
+        // what came off came off the bike, not the bike off its fairing
+        let kept: f32 = (0..p.parts.len()).filter(|i| w.holds(*i)).map(|i| p.parts[i].mass).sum();
+        println!("  {kept:.0} of {:.0} kg still on it", p.mass);
+        assert!(kept > 0.5 * p.mass, "{} lost {} kg", c.car.name, p.mass - kept);
         let (a, b) = (w.wheel(0), w.wheel(1));
         assert!(a.0.distance(b.0) < 1e-6);
     });
