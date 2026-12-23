@@ -4,7 +4,7 @@
 
 use crate::bake::{Light, Probe, cube_way};
 use crate::cook::{Cooked, Corner, Group, Piece, Shape};
-use crate::level::{Level, Place};
+use crate::level::{Level, Place, Which};
 use crate::walk::{Column, Ground, GroundRow};
 use bevy_math::{DVec3, Vec3};
 use bytemuck::{Pod, Zeroable};
@@ -177,7 +177,7 @@ impl Pack {
         p.mirrors = level.mirrors.iter().map(|m| {
             let at = level.hoods.get(m.scene).map_or(Place::HOME, |h| h.at);
             let v4 = |q: DVec3| [q.x as f32, q.y as f32, q.z as f32, 0.0];
-            MirrorRow { m: into_rows(&at, DVec3::ONE), at: v4(m.at), lo: v4(m.lo), hi: v4(m.hi) }
+            MirrorRow { m: into_rows(&at.of(m.axes), DVec3::ONE), at: v4(m.at), lo: v4(m.lo), hi: v4(m.hi) }
         }).collect();
         p.cubes = blur(&light, level.mirrors.len());
         p.side = vec![light.side];
@@ -302,14 +302,14 @@ impl Light {
 }
 
 /// The level, read from the disk or made and kept there. The first time takes many minutes.
-pub fn ready(care: crate::bake::Care, mut tell: impl FnMut(&str, f32)) -> Pack {
-    let name = format!("{}-{}-{}", care.rays, care.mirror, care.looks);
+pub fn ready(which: Which, care: crate::bake::Care, mut tell: impl FnMut(&str, f32)) -> Pack {
+    let name = format!("{}{}-{}-{}", if which == Which::Loop { "loop-" } else { "" }, care.rays, care.mirror, care.looks);
     let (whole, light) = (keep().join(format!("level-{name}")), keep().join(format!("light-{name}")));
     if let Some(p) = Pack::load(&whole, LIGHT) {
         return p;
     }
-    tell("Building two neighbourhoods and the line between them", 0.0);
-    let level = Level::new(&crate::line::LineSpec::default());
+    tell("Building the stations and the line", 0.0);
+    let level = Level::of(which);
     let measured = Light::load(&light).filter(|l| l.fits(&level)).unwrap_or_else(|| {
         let l = crate::bake::bake(&level, care, &mut tell);
         if let Err(e) = l.save(&light) {

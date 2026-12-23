@@ -70,6 +70,23 @@ are for them alone. `every_top_covers_the_breast` checks every top on several fi
 (laces, slip, elastic), the collar, padding and the panels laid over it. It is built on a last after
 the wearer's own foot, so it fits every body.
 
+## Who wears what
+
+`foreplay_people::choices` dresses the people of a game. `Wearing` holds one person's clothes by slot
+(a dress takes the place of top and skirt, a jacket goes over both, `always` keeps a signature piece on).
+`Choices` remembers what everybody chose for home, day, work, sport, beach, cold and night, picks to their
+own taste where they chose nothing, and saves as plain text.
+
+```rust
+let mut choices = Choices::from_text(&saved);
+let mut out = choices.wears("naomi", false, Occasion::Night);
+out.put_on("leather jacket")?;
+choices.choose("naomi", Occasion::Night, out);
+```
+
+Draw what `Wearing::layers` returns: it adds a plain layer under open knits and nets and wherever a piece
+is missing. In the example: `who=Naomi to=night`, and `id=NAME` for somebody else's taste.
+
 ## Order
 
 Inner clothes first. A shirt that is on before trousers is tucked in; one that comes after hangs out.

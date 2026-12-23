@@ -499,16 +499,25 @@ impl GennyBody {
             let (th, tt) = gb("tibia")?;
             let (ch, _) = gb("clavicle")?;
             let (hh, ht) = gb("humerus")?;
-            let (rh, rt) = gb("radius")?;
+            // Skin turns about the middle of the wrist, so it has to sit
+            // around that joint and not around the end of the radius.
+            let (wrist, _) = gb("carpal_proximal")?;
+            let (knuckle, _) = gb("finger_proximal_3")?;
             let (ah, _) = gb("talus")?;
             maps.insert(Segment::Thigh(l), seg(j("upleg")?, j("lowleg")?, fh, ft));
             maps.insert(Segment::Shin(l), seg(j("lowleg")?, j("foot")?, th, tt));
             maps.insert(Segment::Clavicle(l), seg(j("clavicle")?, j("uparm")?, ch, hh));
             maps.insert(Segment::UpperArm(l), seg(j("uparm")?, j("lowarm")?, hh, ht));
-            let fore = seg(j("lowarm")?, j("wrist")?, rh, rt);
+            let fore = seg(j("lowarm")?, j("wrist")?, ht, wrist);
             maps.insert(Segment::Forearm(l), fore);
-            // Guess: the hand keeps its shape, turned like the forearm.
-            maps.insert(Segment::Hand(l), SegMap { a: j("wrist")?, big_a: rt, axis: fore.axis, rot: fore.rot, k_axial: k_h, k_radial: k_h });
+            // The hand keeps its shape. Scans hold it cocked toward the
+            // thumb; here its middle knuckle lies the way Genny's does, so
+            // it follows the hand bones in every pose.
+            let to = norm(sub(j("middle1").or_else(|_| j("wrist_twist"))?, j("wrist")?));
+            let turned = mat_vec(&fore.rot, to);
+            let straight = rotation_between(turned, norm(sub(knuckle, wrist)));
+            let rot = std::array::from_fn(|r| std::array::from_fn(|c| (0..3).map(|k| straight[r][k] * fore.rot[k][c]).sum()));
+            maps.insert(Segment::Hand(l), SegMap { a: j("wrist")?, big_a: wrist, axis: fore.axis, rot, k_axial: k_h, k_radial: k_h });
             // Guess: the foot keeps its shape and orientation.
             maps.insert(Segment::Foot(l), SegMap { a: j("foot")?, big_a: ah, axis: [0.0, 0.0, 1.0], rot: ident, k_axial: k_h, k_radial: k_h });
         }

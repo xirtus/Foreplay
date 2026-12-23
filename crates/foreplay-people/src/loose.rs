@@ -38,6 +38,8 @@ pub struct LooseGarment {
     room: Vec<f32>,
     /// Neighbours along edges.
     near: Vec<Vec<u32>>,
+    /// Points on a hem with the next ones along it on either side.
+    hems: Vec<[u32; 3]>,
     /// Mean edge length at rest.
     edge: Vec<f32>,
     /// Where it is and how fast it goes.
@@ -67,6 +69,28 @@ fn normals(at: &[Vec3], tris: &[[u32; 3]]) -> Vec<Vec3> {
         }
     }
     n.iter().map(|n| n.normalize_or(Vec3::Y)).collect()
+}
+
+/// The open edges of a mesh: each point with its two neighbours along the edge.
+fn hems(tris: &[[u32; 3]]) -> Vec<[u32; 3]> {
+    let mut sides = HashMap::new();
+    for t in tris {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            *sides.entry((a.min(b), a.max(b))).or_insert(0) += 1;
+        }
+    }
+    let mut next: HashMap<u32, Vec<u32>> = HashMap::new();
+    for ((a, b), _) in sides.into_iter().filter(|(_, n)| *n == 1) {
+        next.entry(a).or_default().push(b);
+        next.entry(b).or_default().push(a);
+    }
+    let mut out: Vec<[u32; 3]> = next
+        .into_iter()
+        .filter(|(_, n)| n.len() == 2)
+        .map(|(i, n)| [i, n[0].min(n[1]), n[0].max(n[1])])
+        .collect();
+    out.sort_unstable();
+    out
 }
 
 impl LooseGarment {
@@ -193,6 +217,7 @@ impl LooseGarment {
             .collect();
         Some(Self {
             piece,
+            hems: hems(&coarse),
             speed: vec![Vec3::ZERO; points.len()],
             at: points,
             skin,
@@ -243,6 +268,13 @@ impl LooseGarment {
         let rounds = if self.piece == Piece::Shoes { 3 } else { 7 };
         for _ in 0..rounds {
             goal = self.spread(&goal, 0.5);
+            // It is cut along the skin's triangles; a hem runs straight.
+            for _ in 0..3 {
+                let was = goal.clone();
+                for [i, a, b] in self.hems.iter().map(|h| h.map(|i| i as usize)) {
+                    goal[i] = was[i].lerp((was[a] + was[b]) * 0.5, 0.6);
+                }
+            }
         }
         let hold = |p: Vec3, i: usize| {
             let off = (p - body[i]).dot(out[i]);
@@ -315,7 +347,7 @@ impl LooseGarment {
     pub fn mesh(&self) -> (Vec<Vec3>, Vec<Vec3>) {
         let n = normals(&self.at, &self.coarse);
         // Shortened cloth stands up in folds.
-        let slack: Vec<f32> = (0..self.at.len())
+        let mut slack: Vec<f32> = (0..self.at.len())
             .map(|i| {
                 let near = &self.near[i];
                 let now = near
@@ -326,6 +358,18 @@ impl LooseGarment {
                 (1.12 - now / self.edge[i].max(1e-4)).clamp(0.0, 0.5)
             })
             .collect();
+        // A fold is wider than a stitch or two, and a sewn hem stays flat.
+        for _ in 0..3 {
+            for [i, ..] in &self.hems {
+                slack[*i as usize] = 0.0;
+            }
+            slack = (slack.iter().zip(&self.near))
+                .map(|(s, near)| {
+                    let sum: f32 = near.iter().map(|j| slack[*j as usize]).sum();
+                    0.4 * s + 0.6 * sum / near.len().max(1) as f32
+                })
+                .collect();
+        }
         // Normals of the coarse mesh round the split edges out a little.
         let mut at: Vec<Vec3> = self
             .parents
@@ -350,7 +394,16 @@ impl LooseGarment {
                 *p += (n[a] + n[b]).normalize_or(Vec3::Y) * folds(self.rest[i], self.piece) * deep;
             }
         }
-        let n = normals(&at, &self.triangles);
+        // Cloth is rounder than its triangles: light it so.
+        let mut n = normals(&at, &self.triangles);
+        for _ in 0..2 {
+            let mut sum = n.clone();
+            for t in &self.triangles {
+                let whole = t.iter().map(|i| n[*i as usize]).sum::<Vec3>() * 0.5;
+                t.iter().for_each(|i| sum[*i as usize] += whole);
+            }
+            n = sum.iter().map(|v| v.normalize_or(Vec3::Y)).collect();
+        }
         (at, n)
     }
 }

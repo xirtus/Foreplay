@@ -109,7 +109,7 @@ impl Design {
     /// Cuts and sews it for a person.
     #[must_use]
     pub fn cut(&self, m: &Measures) -> Sewn {
-        let [shoulder, elbow, hip, ..] = m.joints;
+        let [shoulder, elbow, hip, knee, _] = m.joints;
         let chest = shoulder.y - 0.12;
         let bust = (0..12).map(|k| m.girth(chest + 0.01 - 0.013 * k as f32)).fold(0.0, f32::max);
         let widest = (0..8).map(|k| m.girth(hip.y + 0.06 - 0.02 * k as f32)).fold(0.0, f32::max);
@@ -154,15 +154,20 @@ impl Design {
                     let first = fork.y - 0.045;
                     let thigh = m.leg(m.crotch - 0.05) / 2.0;
                     let seat = side(stop);
+                    let long = (fork.y - hem).max(0.01);
+                    let to_calf = (fork.y - knee.y + 0.09).max(0.05);
+                    let calf = (0..8).map(|k| m.leg(knee.y - 0.05 - 0.02 * k as f32)).fold(0.0, f32::max) / 2.0;
                     let half = |y: f32| {
                         let t = ((fork.y - y) / (fork.y - hem).max(0.01)).clamp(0.0, 1.0);
-                        let own = m.leg(y.min(m.crotch - 0.04)) / 2.0;
+                        // straight to the calf, and straight on: a seam that went in at the knee and
+                        // out again would stand off the leg in points
+                        let own = thigh + (calf - thigh) * (t * long / to_calf).min(1.0);
                         (thigh + (own - thigh) * close + ease / 2.0 * (1.0 - 0.35 * close * t) + flare / 2.0 * t * t) / 2.0
                     };
                     let mid = |y: f32| (m.shank(y.min(m.crotch - 0.05))).max(half(y) + 0.010);
                     let steps = (((first - hem) / 0.07).ceil().max(1.0)) as usize;
                     let at = |k: usize| first + (hem - first) * k as f32 / steps as f32;
-                    let outer = |y: f32| { let x = mid(y) + half(y); let t = ((stop - y) / 0.16).clamp(0.0, 1.0); seat.max(x) + (x - seat.max(x)) * t * t * (3.0 - 2.0 * t) };
+                    let outer = |y: f32| { let x = mid(y) + half(y); let t = ((stop - y) / 0.32).clamp(0.0, 1.0); seat.max(x) + (x - seat.max(x)) * t * t * (3.0 - 2.0 * t) };
                     out.push((false, std::iter::once(Vec2::new(seat, stop)).chain((0..steps).map(|k| Vec2::new(outer(at(k)), at(k)))).collect()));
                     out.push((true, vec![Vec2::new(outer(hem), hem)]));
                     out.push((false, (1..=steps).rev().map(|k| Vec2::new((mid(at(k)) - half(at(k))).max(0.010), at(k))).collect()));
