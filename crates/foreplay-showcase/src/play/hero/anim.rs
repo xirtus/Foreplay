@@ -500,6 +500,15 @@ pub fn roll(c: &Ctx) -> Pose {
         set_arm(&mut pose, l, 1.1 * tuck, 0.35, 0.0, 1.6 * tuck);
         set_fingers(&mut pose, l, 0.5, 0.4);
     }
+    // Rolls on whatever of it is lowest: soles, then hands, back and seat.
+    let g = Globals::solve(c.sk, &pose);
+    let round = |j: usize| match j {
+        HIPS | SPINE | CHEST => 0.12,
+        HEAD => 0.16,
+        _ => c.sk.bind[j].y.min(0.07),
+    } * if j == HIPS || j == HEAD { c.sk.scale() } else { 1.0 };
+    let low = (0..NJ).map(|j| g.pos[j].y - round(j) - c.ground_local(g.pos[j]).clamp(-0.4, 0.4)).fold(f32::MAX, f32::min);
+    pose.hips.y -= low;
     pose
 }
 

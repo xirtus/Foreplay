@@ -382,6 +382,8 @@ def fit_one(model, name, out, a):
             cmd += ["--height", str(a.height)]
         if a.wrap:
             cmd += ["--wrap"]
+        if a.face:
+            cmd += ["--face"]
         r = subprocess.run(cmd, cwd=REPO)
         # The temporary copy of the model is deleted here, with the folder.
     return r.returncode == 0
@@ -443,6 +445,9 @@ def main():
     ap.add_argument("--wrap", action="store_true",
                     help="also copy the model's surface shape onto our body (NAME.fpwrap); "
                          "only for your own, CC0 or permitted models")
+    ap.add_argument("--face", action="store_true",
+                    help="also read the face and write the whole person (NAME.fpperson); "
+                         "only your own face, or with permission")
     ap.add_argument("--yes", action="store_true", help="skip the adults-only question")
     ap.add_argument("--no-open", action="store_true", help="don't open the picture")
     a = ap.parse_args()
@@ -456,6 +461,9 @@ def main():
         print(NOTICE)
         if input("Are these adult bodies you may use? [y/N] ").strip().lower() not in ("y", "yes"):
             sys.exit(0)
+        if a.face and input("--face reads each model's likeness. Is it your own face, or do you have "
+                            "permission to use it? [y/N] ").strip().lower() not in ("y", "yes"):
+            sys.exit("Stopped.")
         if a.wrap and input("--wrap copies each model's own shape. Do you own these models, are they CC0, "
                             "or has their owner let you? [y/N] ").strip().lower() not in ("y", "yes"):
             sys.exit(0)
