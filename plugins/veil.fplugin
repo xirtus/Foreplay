@@ -1,0 +1,33 @@
+{
+  "id": "veil",
+  "name": "Veil (one renderer for fire, smoke and dust)",
+  "category": "vfx",
+  "summary": "Draws any box of 3D texture that holds heat, soot and dust: soot glows by its temperature, sun and sky light the billows, fire lights the smoke and everything near it, and smoke casts shadows on the scene. Reads the depth buffer, works at full or reduced size, and runs in a browser with WebGPU.",
+  "status": "experimental",
+  "crate": "foreplay-veil",
+  "paths": [
+    "crates/foreplay-veil"
+  ],
+  "entry": [
+    "Veil",
+    "Volume",
+    "Look",
+    "Shot"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "fire",
+    "smoke",
+    "dust",
+    "volumes",
+    "rendering"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "crates/foreplay-veil/README.md"
+  ],
+  "repo": "",
+  "notes": "Fill a Volume yourself or take one from Old Flame's Gas::volume(). Surfaces take the light with SURFACE_WGSL."
+}

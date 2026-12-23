@@ -15,6 +15,8 @@ commits or pictures, and no reference pictures or measured drawings in the repos
 | a low car with the engine in the middle and a tube frame | `taffeta.rs`; `georgette.rs` is a new skin over the same frame, engine and cabin |
 | a big car on a frame with a vee-eight in front, a pickup | `brocade.rs`, `corduroy.rs` (`works` has the vee-eight) |
 | a two-door with the engine in front, hardtops and coupes | `denim.rs`, `gingham.rs`, `paisley.rs` (`tailor` for the skin, `chassis::Coupe` for the shell, `hardtop::Cut` for the cabin and doors) |
+| a small or large saloon with struts or trailing arms, one exhaust | `houndstooth.rs`, `melton.rs` (`running`: `struts`, `trailing`, `single_exhaust`, `stiffen`); four framed doors are `hardtop::Cut::behind` |
+| a coupe with a pickup bed | `madras.rs`, `batik.rs` (`hardtop::Cut::bed`, `Coupe::open_back`) |
 | a two-seater with the engine behind the seats | `velvet.rs`, `charmeuse.rs` (`tailor`, `chassis::Mid`, `chassis::Coupe::outline`) |
 | doors that swing up | `damask.rs`, `charmeuse.rs` |
 | an open two-seater with a long nose | `roadster.rs` |
@@ -22,7 +24,8 @@ commits or pictures, and no reference pictures or measured drawings in the repos
 | a modern car, front-wheel drive, welded shell, plastic bumper covers | `poplin.rs` |
 
 `works.rs` has what cars share: seats, steering, bumper blades, box beams, cast and pressed wheels, bright lines
-(`bead`, `rim_of`). `kit::Tyre` cuts the tread. Add to them rather than copying a second time.
+(`bead`, `rim_of`). `running::wrap` bends a chrome bumper round a nose or tail from one section (`round_face`).
+`kit::Tyre` cuts the tread. Add to them rather than copying a second time.
 
 ## Order of work
 

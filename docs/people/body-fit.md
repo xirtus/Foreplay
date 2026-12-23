@@ -64,7 +64,9 @@ rest pose (`crates/foreplay-people/src/body_wrap.rs`):
 1. Each shoulder, elbow, hip and knee is turned until that limb's skin lies on the model's.
 2. Our skin is pulled onto the model's (closest points both ways, mostly along the surface normal),
    held together by a stiffness that is eased off round by round, and made stiffer wherever the
-   skin starts to fold. Hands ride along on the arms; skin tucked inside the mouth and behind the ears
+   skin starts to fold. Hands keep our own shape (nails, creases): the wrist and each finger are turned
+   at the knuckle to the model's, then each hand is moved, turned and sized as a whole onto the
+   model's hand and blended in at the wrist, so fingers never web together. Skin tucked inside the mouth and behind the ears
    is not matched; between the legs only the broad shape is followed (the skin there is 40 times
    stiffer), so no detail comes across and our body stays smooth. A pull along our own skin's normal
    reaches across gaps that closest points miss, such as an armpit or a thigh gap that sits higher
