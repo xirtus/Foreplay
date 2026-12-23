@@ -3,11 +3,11 @@
 //! dials, helms, wheels, legs, and the two shells they stand on, engine ahead of the people or
 //! behind them.
 
-use crate::kit::{Bench, Finish, Piece, Tyre, at, blob, boxed, bullet, coil, ellipse, metal, resample, rod, turned};
+use crate::kit::{Bench, Finish, Piece, Tyre, at, blob, boxed, bullet, coil, ellipse, metal, rod, turned};
 use crate::rig::Role;
 use crate::shape::{Curve, Mesh, ease, path, polygon, rounded};
 use crate::vehicle::Matter;
-use crate::works::{beam, bead, rim_of, vee_eight};
+use crate::works::{bead, rim_of, vee_eight};
 use bevy_math::{Quat, Vec2, Vec3};
 use rayon::prelude::*;
 use std::f32::consts::{PI, TAU};

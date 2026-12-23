@@ -72,7 +72,7 @@ fn body(q: Vec3) -> f32 {
 fn arch(q: Vec3) -> f32 {
     if q.y < 0.56 { return 0.3; }
     let one = |x: f32, z: f32, rad: f32| Vec2::new(q.x - x, (q.z - z).max(0.0) * 0.97).length() - rad;
-    one(FORM.axle, 0.300, 0.350).min(one(FORM.rear, 0.318, 0.366))
+    one(FORM.axle, 0.300, 0.350).min(one(FORM.rear, 0.3175, 0.366))
 }
 fn low(x: f32) -> f32 {
     glide(&[[0.0, 0.215], [0.45, 0.205], [1.15, 0.180], [2.95, 0.186], [3.55, 0.262], [3.75, 0.325], [3.95, 0.415], [4.1, 0.44]], x)

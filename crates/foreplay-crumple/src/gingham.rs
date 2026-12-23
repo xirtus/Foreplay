@@ -274,7 +274,7 @@ fn trim(b: &mut Bench, k: &Cut) {
     let a = FORM.top(1.380, 0.770, 0.0);
     b.rides("aerial", turned(Vec3::new(-a.x, a.y - 0.004, a.z), Vec3::Y, &[[0.0, 0.016], [0.012, 0.010], [0.020, 0.003], [0.40, 0.0018], [0.76, 0.0010], [0.77, 0.0]], 16), Finish::Steel, 0.1, "front wing right");
     b.stage = 5;
-    b.rides("sill strip ~", bead(&k.along(&[[1.24, 0.288], [2.2, 0.288], [3.14, 0.294]], 0.001), 0.0035, 0.010, false), Finish::Chrome, 0.6, "sill panel ~");
+    b.rides("sill strip ~", bead(&k.along(&[[1.24, 0.288], [2.2, 0.288], [3.139, 0.294]], 0.001), 0.0035, 0.010, false), Finish::Chrome, 0.6, "sill panel ~");
     let p = FORM.back(0.0, 0.868, 0.0);
     b.rides("boot lock", turned(p, Vec3::NEG_Z, &[[0.0, 0.014], [0.006, 0.013], [0.008, 0.0]], 28), Finish::Chrome, 0.1, "tail panel");
 }

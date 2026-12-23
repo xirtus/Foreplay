@@ -8,7 +8,7 @@ use crate::kit::{Bench, Car, Drives, Finish, Piece, Trim, Tyre, boxed, laminated
 use crate::rig::Fix;
 use crate::shape::{Curve, Mesh, ease, path};
 use crate::tailor::*;
-use crate::works::{beam, bead, glide, rim_of, smooth_max};
+use crate::works::{beam, bead, glide, smooth_max};
 use bevy_math::{Vec2, Vec3};
 use std::f32::consts::TAU;
 
