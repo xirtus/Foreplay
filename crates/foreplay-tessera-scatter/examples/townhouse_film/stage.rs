@@ -597,11 +597,14 @@ impl Walker {
 
     /// The two pieces of this person at film time `t`.
     pub fn at(&self, t: f32, plots: &Plots) -> [ScatterInstance; 2] {
-        let f = (t - self.when) * 24.0 + self.index as f32 * 7.0;
+        // the first one steps out a little at the end, to be out of sight when the film starts again
+        let hurry = if self.index == 0 { (t - 20.0).clamp(0.0, 4.0) * 7.0 } else { 0.0 };
+        let steps = ((t - self.when) * 24.0 + hurry).round();
+        let f = steps + self.index as f32 * 7.0;
         let loops = (f / self.frames).floor();
         let u = (f / self.frames - loops) * self.poses as f32;
         let k = (u + 1e-3) as usize % self.poses;
-        let d = self.stride * ((t - self.when) * 24.0).round() / self.frames;
+        let d = self.stride * steps / self.frames;
         let mut p = self.place + Vec3::new(self.yaw.sin(), 0.0, self.yaw.cos()) * d;
         p.y = if (4.5..10.5).contains(&p.z) { lie(p.x) - 0.14 + 0.05 * (1.0 - ((p.z - 7.5) / 3.1).powi(2)) + 0.004 } else { earth_height(p.x, p.z, plots) };
         [0, 1].map(|j| at(self.first + 2 * k as u32 + j, p, self.yaw, Vec3::ONE, 700 + self.index as u32, self.index as f32))
