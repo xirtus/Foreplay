@@ -109,6 +109,10 @@ fn measure(p: &Person, skin: &[[f32; 3]], inner: &[usize]) -> Posed {
     let (posed, _) = p.pelvic.place(skin);
     let rest = &p.pelvic.rest_positions;
     let tris = p.triangles();
+    // The visible skin the layer is now grown on is the dense skin-bed patch
+    // where it exists (the analytic surface the layer samples); above the
+    // patch's top boundary the layer still sits on the untessellated body.
+    let bed_posed: Option<Vec<[f32; 3]>> = p.skin_bed.as_ref().map(|b| b.place(skin).0);
     let mut rim = Vec::new();
     for j in 0..NY {
         for i in 0..NX {
@@ -129,7 +133,22 @@ fn measure(p: &Person, skin: &[[f32; 3]], inner: &[usize]) -> Posed {
                     + skin[tr[1] as usize][2] * bary[1]
                     + skin[tr[2] as usize][2] * bary[2],
             ];
-            rim.push(len(sub(posed[v], an)));
+            let expected = match (&p.skin_bed, &bed_posed) {
+                (Some(b), Some(bp)) => match b.locate(rest[v][0], rest[v][1]) {
+                    Some((ti, w)) => {
+                        let bt = b.triangles[ti as usize];
+                        [0, 1, 2].map(|k| {
+                            w[0] * bp[bt[0] as usize][k]
+                                + w[1] * bp[bt[1] as usize][k]
+                                + w[2] * bp[bt[2] as usize][k]
+                        })
+                    }
+                    // Outside the dense bed: fall back to the coarse host skin.
+                    None => an,
+                },
+                _ => an,
+            };
+            rim.push(len(sub(posed[v], expected)));
         }
     }
     let rim_p95 = pct(&mut rim, 0.95);

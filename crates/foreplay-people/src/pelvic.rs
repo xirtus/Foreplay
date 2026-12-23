@@ -145,7 +145,7 @@ pub fn vulva_shape_t(t: f32) -> f32 {
 /// the same dz to every column, so the cross-section relief is untouched.
 fn vulva_z_shift(t: f32) -> f32 {
     const TT: [f32; 3] = [-0.0007, -0.0019, -0.0034];
-    const DZ_MM: [f32; 3] = [-5.27, 1.54, -2.77];
+    const DZ_MM: [f32; 3] = [-4.73, 1.98, -1.79];
     if t >= 0.0006 || t <= -0.0040 {
         return 0.0;
     }
@@ -999,7 +999,7 @@ impl PelvicAnatomy {
                 // host raycast z turns the layer's host bind into the dense
                 // bed underneath (they coincide at the patch boundary).
                 let bed_delta = match bed {
-                    Some(b) => b.height_at(x, y).map_or(0.0, |z| z - hit.point[2]),
+                    Some(b) => b.surface_z(x, y).map_or(0.0, |z| z - hit.point[2]),
                     None => 0.0,
                 };
                 // Anchor settles are applied after the non-negative field clamp
@@ -1200,12 +1200,46 @@ impl PelvicAnatomy {
             cyz += (p[1] - my) * (p[2] - mz);
         }
         let slope = if cyy.abs() > 1e-12 { cyz / cyy } else { 0.0 };
+        // Equal-arc-length rim sampling. The registered oval is very eccentric
+        // (rx:ry = 8.5:1), so equal-angle steps bunch rim vertices at the
+        // pointed ends and left near-degenerate slivers there (the woman 3
+        // 1.50 m clean-geometry gate). Spread them evenly along the perimeter
+        // instead; the thickness rings below use the same angles.
+        let thetas: Vec<f32> = {
+            const M: usize = 4096;
+            let mut cum = vec![0.0f32; M + 1];
+            let mut prev = [ap_rx, 0.0f32];
+            for k in 1..=M {
+                let th = std::f32::consts::TAU * k as f32 / M as f32;
+                let p = [ap_rx * th.cos(), ap_ry * th.sin()];
+                cum[k] = cum[k - 1]
+                    + ((p[0] - prev[0]).powi(2) + (p[1] - prev[1]).powi(2)).sqrt();
+                prev = p;
+            }
+            let total = cum[M];
+            let t0 = theta0.rem_euclid(std::f32::consts::TAU);
+            let s0 = cum[((t0 / std::f32::consts::TAU) * M as f32).round() as usize % M];
+            (0..nloop)
+                .map(|i| {
+                    let s = (s0 + dir * total * i as f32 / nloop as f32).rem_euclid(total);
+                    let j = cum.partition_point(|&c| c < s).saturating_sub(1).min(M - 1);
+                    let frac = (s - cum[j]) / (cum[j + 1] - cum[j]).max(1e-12);
+                    std::f32::consts::TAU * (j as f32 + frac) / M as f32
+                })
+                .collect()
+        };
         for (i, &b) in loop_ids.iter().enumerate() {
             let p = layer.rest_positions[b as usize];
-            let theta = theta0 + dir * std::f32::consts::TAU * i as f32 / nloop as f32;
+            let theta = thetas[i];
+            // A tiny alternating radial scallop: with the smooth dense bed
+            // the old z-wiggle is gone, so three consecutive oval vertices
+            // spanning a 10 mm curvature radius became a <1e-8 m² sliver
+            // (woman 3, 1.50 m clean-geometry gate). 3% of the radius is
+            // invisible (≤0.16 mm) but keeps every rim triangle open.
+            let scallop = if i % 2 == 0 { 1.0 } else { 1.03 };
             let np = [
-                ap_cx + ap_rx * theta.cos(),
-                ap_cy + ap_ry * theta.sin(),
+                ap_cx + ap_rx * scallop * theta.cos(),
+                ap_cy + ap_ry * scallop * theta.sin(),
                 mz + slope * (p[1] - my),
             ];
             let bd = layer.bind[b as usize];
@@ -1247,9 +1281,6 @@ impl PelvicAnatomy {
         // The first ring circle of the solver-visible canal wall (same circle
         // as the tet tube; sampled at every rim angle so the collar is a
         // clean quad strip rather than a toothed fan).
-        let thetas: Vec<f32> = (0..nloop)
-            .map(|i| theta0 + dir * std::f32::consts::TAU * i as f32 / nloop as f32)
-            .collect();
         let mut prev_ids = q_ids.clone();
         let mut tint_shade = 0.40f32;
         // Pass 19: the old station-1 ring was 1.66x the cut (bright 17.4mm

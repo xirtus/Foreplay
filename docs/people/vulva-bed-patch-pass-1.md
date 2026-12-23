@@ -1,3 +1,5 @@
+> **Superseded by `vulva-bed-patch-pass-2.md`** (analytic C1 layer surface, gates green).
+
 # Vulva bed patch pass 1 — dense, own-skinned anterior bed: **PARTIAL, not accepted**
 
 **Date:** 2026-12-23. **Mode:** ENGINE R&D. **Branch:** `codex/genny-vulva-bed-patch`

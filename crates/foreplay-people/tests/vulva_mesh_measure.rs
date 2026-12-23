@@ -53,12 +53,21 @@ fn built_from(person: &mut Person) -> Built {
     let off = person.mesh(&skin);
     person.real_genitalia = true;
     let base = off.positions.len();
-    let layer_pos = on.positions[base..].to_vec();
+    // The appended block is now two stacked pieces: the dense skin-bed patch
+    // (only drawn with real_genitalia) first, then the 121x161 pelvic layer.
+    // This audit suite measures the layer, so skip the bed block.
+    let bed_n = person.skin_bed.as_ref().map_or(0, |b| b.vertex_count());
+    let layer_base = base + bed_n;
+    let layer_pos = on.positions[layer_base..].to_vec();
     let layer_tri = on
         .indices
         .chunks_exact(3)
-        .filter(|t| t.iter().all(|&i| i as usize >= base))
-        .map(|t| [t[0] - base as u32, t[1] - base as u32, t[2] - base as u32])
+        .filter(|t| t.iter().all(|&i| i as usize >= layer_base))
+        .map(|t| [
+            t[0] - layer_base as u32,
+            t[1] - layer_base as u32,
+            t[2] - layer_base as u32,
+        ])
         .collect();
     let mesh_tri: Vec<[u32; 3]> = on
         .indices
@@ -838,10 +847,18 @@ fn pending_built_mesh_rim_is_flush_with_host_skin() {
         })
         .map(|(i, _)| i)
         .collect();
+    // The visible anterior skin is the dense skin-bed patch where it exists
+    // (the layer is grown from it, not from the coarse host facets); above the
+    // patch's top boundary the layer still rests on the untessellated body.
     let mut ds: Vec<f32> = outer
         .iter()
         .map(|&v| {
             let q = g.layer_pos[v as usize];
+            if let Some(bed) = &g.person.skin_bed {
+                if let Some(h) = bed.height_at(q[0], q[1]) {
+                    return (q[2] - h).abs();
+                }
+            }
             cands
                 .iter()
                 .map(|&ti| {
