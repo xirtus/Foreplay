@@ -57,7 +57,9 @@ fn picture(layer: i32, q: vec2f, px: f32) -> vec4f {
 }
 // Two chapel windows tell the Passion: the Mount of Olives, the fourteen Stations of the Cross and the
 // Resurrection, by `foreplay-tableau`. Each light has two pictures, read like a page, on a foot of
-// gold foils; the last layer is the panel without a picture. at: window and light from the left.
+// tracery. Layers 16 to 21 hold the medallions for the head and the foot of the lights, three to a
+// layer, no two alike; those at the foot carry the signs of the Passion. at: window and light from
+// the left.
 @group(3) @binding(PASSION_SLOT) var passion_pages: texture_2d_array<f32>;
 @group(3) @binding(PASSION_SLOT_SMOOTH) var passion_smooth: sampler;
 fn passion(q: vec2f, at: vec2i, px: f32) -> vec4f {
@@ -65,9 +67,13 @@ fn passion(q: vec2f, at: vec2i, px: f32) -> vec4f {
     let high = size.y / size.x;
     let foot = high / 3.0;
     let y = (q.y - foot) / high;
-    var layer = 16; var v = q.y / high;
-    if (y >= 0.0 && y < 2.0) { layer = at.x * 8 + at.y + select(4, 0, y >= 1.0); v = fract(y); }
-    if (y >= 2.0) { v = y - 2.0; }
+    let place = at.x * 8 + at.y;
+    var layer = place + select(4, 0, y >= 1.0); var v = fract(y);
+    if (y < 0.0 || y >= 2.0) {
+        let k = place + select(4, 0, y >= 2.0);
+        layer = 16 + k / 3;
+        v = (f32(k % 3) + clamp(select(q.y / foot, (y - 2.0) * 3.0, y >= 2.0), 0.002, 0.998)) / 3.0;
+    }
     let level = max(log2(max(px * size.x, 1.0)) - 0.4, 0.0);
     return textureSampleLevel(passion_pages, passion_smooth, vec2f(q.x, v), layer, level);
 }
