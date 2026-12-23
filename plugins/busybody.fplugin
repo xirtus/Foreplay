@@ -1,0 +1,38 @@
+{
+  "id": "busybody",
+  "name": "Busybody (a world of people, animals and traffic that lives by itself)",
+  "category": "ai",
+  "summary": "People, wild animals and cars that go on day and night. People get hungry, tired and lonely, need money, ask for work that may be refused, make friends and enemies, lend, steal, fight, help and get arrested. Night and day animals share one waterhole and hunt each other. Drivers have tempers, get tired and drunk, and crash by not looking. Every event knows the one that caused it, so the log tells stories.",
+  "status": "experimental",
+  "crate": "foreplay-busybody",
+  "paths": [
+    "crates/foreplay-busybody"
+  ],
+  "entry": [
+    "World",
+    "Land",
+    "Chronicle",
+    "Driver",
+    "Controls"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [
+    "ai"
+  ],
+  "tags": [
+    "ai",
+    "people",
+    "animals",
+    "traffic",
+    "economy",
+    "stories",
+    "simulation"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "crates/foreplay-busybody/README.md"
+  ],
+  "repo": "",
+  "notes": "Log: cargo run --release -p foreplay-busybody --bin busybody -- --days 90. Browser map: scripts/busybody_page.sh. The name is a working name. Units: metres and seconds."
+}

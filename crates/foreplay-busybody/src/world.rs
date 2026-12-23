@@ -1,0 +1,772 @@
+//! The world itself: the clock, the alarms, journeys, money and arrivals.
+
+use crate::land::{Land, PlaceId, PlaceKind};
+use crate::life::*;
+use crate::rng::Rng;
+use crate::story::{Chronicle, Event, EventId, What};
+use crate::street::Street;
+use bevy_math::Vec2;
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+/// Where money can be. It only ever moves from one purse to another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purse {
+    Person(Id),
+    Firm(u32),
+    Town(u16),
+    /// The rest of the country: buys what the mill makes, sells what the shops stock.
+    Outside,
+}
+
+/// What a game may tune.
+#[derive(Clone, Copy, Debug)]
+pub struct Rules {
+    /// Game seconds that pass in one second of real movement. 1 is real life; a
+    /// game with a one-hour day uses 24, so a walk takes a fitting part of the day.
+    pub pace: f32,
+    /// How much more often than in real life things go wrong on the road.
+    pub mishaps: f32,
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        Self { pace: 1.0, mishaps: 1.0 }
+    }
+}
+
+/// Counters for tests and tuning.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Tally {
+    pub decisions: u64,
+    pub meals: u64,
+    pub drinks: u64,
+    pub trips: u64,
+}
+
+#[derive(Debug)]
+pub struct World {
+    pub land: Land,
+    pub now: Time,
+    pub rules: Rules,
+    pub beings: Vec<Being>,
+    pub folk: Vec<Person>,
+    pub firms: Vec<Firm>,
+    pub jobs: Vec<Job>,
+    pub cases: Vec<Case>,
+    pub carcasses: Vec<Carcass>,
+    pub book: Chronicle,
+    pub town_cash: Vec<i64>,
+    /// Money that went to the rest of the country, less what came from it.
+    pub outside: i64,
+    pub street: Street,
+    pub tally: Tally,
+    /// Drivers on the road now, by town.
+    pub(crate) driving: Vec<Vec<Id>>,
+    pub(crate) hens: Vec<u32>,
+    /// Animals alive, by town and kind.
+    pub(crate) wild: Vec<[u32; Species::ALL.len()]>,
+    pub(crate) rng: Rng,
+    alarms: BinaryHeap<Reverse<(Time, u32, Id)>>,
+    next_hour: Time,
+    /// Part of a second not yet lived through.
+    rest: f32,
+}
+
+const FIRST: [&str; 48] = [
+    "Rosa", "Milo", "Ines", "Dov", "June", "Tariq", "Bea", "Otto", "Lena", "Cass", "Hugo", "Priya", "Sol", "Wanda", "Emil", "Noor", "Gus", "Thea", "Ravi", "Pearl",
+    "Ivo", "Mara", "Abel", "Dina", "Felix", "Oona", "Kofi", "Greta", "Leo", "Suki", "Amos", "Vera", "Nils", "Zadie", "Enzo", "Faye", "Omar", "Hattie", "Juno", "Paolo",
+    "Edda", "Rufus", "Mina", "Teo", "Agnes", "Luz", "Boris", "Celia",
+];
+const LAST: [&str; 40] = [
+    "Quill", "Marsh", "Okoro", "Vance", "Pell", "Ruiz", "Hart", "Lindqvist", "Bell", "Novak", "Shah", "Crane", "Moss", "Tanaka", "Reyes", "Frost", "Adeyemi", "Locke",
+    "Byrne", "Silva", "Kerr", "Dunn", "Haddad", "Wolfe", "Petrov", "Lamb", "Osei", "Grady", "Voss", "Nakata", "Fenn", "Castillo", "Boone", "Yilmaz", "Archer", "Doyle",
+    "Sato", "Finch", "Mbeki", "Rowe",
+];
+
+impl World {
+    /// One town of about seventy people and ninety animals.
+    pub fn small(seed: u64) -> Self {
+        Self::county(seed, 1, 42)
+    }
+
+    pub fn county(seed: u64, towns: usize, homes: usize) -> Self {
+        let mut w = Self::empty(Land::grow(seed, towns, homes), seed);
+        for t in 0..towns as u16 {
+            w.found(t);
+        }
+        w
+    }
+
+    /// A world on a game's own land with nobody in it yet.
+    pub fn empty(land: Land, seed: u64) -> Self {
+        let towns = land.towns.len();
+        Self {
+            land,
+            now: 0,
+            rules: Rules::default(),
+            beings: Vec::new(),
+            folk: Vec::new(),
+            firms: Vec::new(),
+            jobs: Vec::new(),
+            cases: Vec::new(),
+            carcasses: Vec::new(),
+            book: Chronicle::default(),
+            town_cash: vec![6_000_000; towns],
+            outside: 0,
+            street: Street::default(),
+            tally: Tally::default(),
+            driving: vec![Vec::new(); towns],
+            hens: vec![24; towns],
+            wild: vec![[0; Species::ALL.len()]; towns],
+            rng: Rng::new(seed),
+            alarms: BinaryHeap::new(),
+            next_hour: HOUR,
+            rest: 0.0,
+        }
+    }
+
+    /// Opens the shops of a town, fills its homes and its country.
+    pub fn found(&mut self, town: u16) {
+        use Trade::*;
+        let homes: Vec<PlaceId> = self.land.in_town(town, PlaceKind::Home).collect();
+        let people = homes.len() * 5 / 3;
+        let places = self.land.towns[town as usize].places.clone();
+        for p in places {
+            let kind = self.land.places[p as usize].kind;
+            // Trade, first hour, length, posts.
+            let posts: &[(Trade, u32, u32, u32)] = match kind {
+                PlaceKind::Diner if p % 2 == 0 => &[(Cook, 6, 8, 2), (Cook, 14, 8, 2)],
+                PlaceKind::Diner => &[(Cook, 11, 8, 2)],
+                PlaceKind::Grocery => &[(Clerk, 7, 7, 2), (Clerk, 14, 7, 2)],
+                PlaceKind::Garage => &[(Mechanic, 8, 9, 2)],
+                PlaceKind::Farm => &[(Hand, 6, 8, 6)],
+                PlaceKind::Mill => &[(Mill, 7, 8, 15), (Mill, 22, 8, 6)],
+                PlaceKind::Bar => &[(Barkeep, 17, 8, 2)],
+                PlaceKind::Clinic => &[(Nurse, 7, 9, 1), (Nurse, 15, 9, 1), (Nurse, 22, 9, 1)],
+                PlaceKind::Police => &[(Officer, 7, 9, 1), (Officer, 15, 9, 1), (Officer, 21, 10, 1)],
+                _ => &[],
+            };
+            if posts.is_empty() {
+                continue;
+            }
+            let public = matches!(kind, PlaceKind::Clinic | PlaceKind::Police);
+            self.firms.push(Firm { place: p, boss: None, cash: if public { 0 } else { 900_000 }, public, shut_until: 0, slack_until: 0 });
+            let scale = if kind == PlaceKind::Mill { (people as f32 / 70.0).max(1.0) } else { 1.0 };
+            for &(trade, start, hours, n) in posts {
+                for i in 0..(n as f32 * scale).round() as u32 {
+                    // Two people share the week so the doors stay open.
+                    let days = if public {
+                        0b111_1111
+                    } else if i % 2 == 0 {
+                        0b001_1111
+                    } else {
+                        0b111_1100
+                    };
+                    self.jobs.push(Job { place: p, trade, start, hours, days, holder: None, settled: 0 });
+                }
+            }
+        }
+        for i in 0..people {
+            let id = self.person(town, Some(homes[i % homes.len()]));
+            let p = self.who_mut(id);
+            p.money = p.money.max(2_000);
+        }
+        // Most posts start filled, by whoever fits best. The rest must look for work.
+        let first = self.beings.len() - people;
+        for j in 0..self.jobs.len() {
+            if self.land.places[self.jobs[j].place as usize].town != town || self.rng.chance(0.12) {
+                continue;
+            }
+            let trade = self.jobs[j].trade;
+            let best = (first..self.beings.len()).map(|i| i as Id).filter(|&i| self.who(i).job.is_none() && !self.who(i).pension).max_by(|&a, &b| self.who(a).skill[trade as usize].total_cmp(&self.who(b).skill[trade as usize]));
+            if let Some(id) = best {
+                self.jobs[j].holder = Some(id);
+                let p = self.who_mut(id);
+                p.job = Some(j as u32);
+                p.skill[trade as usize] = p.skill[trade as usize].max(trade.needs() + 0.1);
+                let firm = self.firm_at(self.jobs[j].place);
+                self.firms[firm].boss.get_or_insert(id);
+            }
+        }
+        let mut wild: Vec<PlaceId> = Vec::new();
+        for k in [PlaceKind::Woods, PlaceKind::Meadow, PlaceKind::Ridge] {
+            wild.extend(self.land.in_town(town, k));
+        }
+        for s in Species::ALL {
+            let n = s.nature();
+            let dens: Vec<PlaceId> = wild.iter().copied().filter(|&p| self.land.places[p as usize].kind == n.den).collect();
+            for i in 0..n.start {
+                if let Some(&den) = dens.get(i / n.herd % dens.len().max(1)) {
+                    self.animal(s, town, den);
+                }
+            }
+        }
+        // Everybody has known a few others for years.
+        for i in first..first + people {
+            for _ in 0..4 {
+                let o = first + self.rng.below(people);
+                if o != i {
+                    let like = self.rng.range(-0.35, 0.8);
+                    let known = self.rng.range(0.3, 0.8);
+                    for (a, b) in [(i, o), (o, i)] {
+                        let t = self.who_mut(a as Id).tie_mut(b as Id);
+                        t.like = like;
+                        t.known = known;
+                        t.friends = like > 0.45;
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn person(&mut self, town: u16, home: Option<PlaceId>) -> Id {
+        let r = &mut self.rng;
+        let nature = Nature5 { diligent: r.bell(), hot: r.bell(), kind: r.bell(), honest: (r.bell() * 1.25).min(1.0), bold: r.bell(), social: r.bell() };
+        let mut skill = [0.0; Trade::COUNT];
+        for s in &mut skill {
+            *s = r.unit() * r.unit() * 0.5;
+        }
+        skill[r.below(Trade::COUNT)] += r.range(0.2, 0.6);
+        let age = 19 + (r.bell() * 48.0) as u32;
+        let money = (r.unit() * r.unit() * 160_000.0) as i64;
+        let car = if r.chance(0.62) { home } else { None };
+        let mut name = format!("{} {}", FIRST[r.below(48)], LAST[r.below(40)]);
+        // Two people of one name make a bad story.
+        while self.beings.iter().rev().take(400).any(|b| b.name == name) {
+            name = format!("{} {}", FIRST[self.rng.below(48)], LAST[self.rng.below(40)]);
+        }
+        let r = &mut self.rng;
+        let p = Person {
+            age,
+            nature,
+            money,
+            larder: r.below(6) as u32,
+            home,
+            weeks_owed: 0,
+            bills: 0,
+            job: None,
+            skill,
+            worked: 0,
+            missed: 0,
+            car,
+            car_broken: false,
+            lonely: r.unit() * 0.5,
+            bored: r.unit() * 0.5,
+            drunk: 0.0,
+            record: 0,
+            jailed_until: 0,
+            ties: Vec::new(),
+            asked: Vec::new(),
+            begged: 0,
+            tip: None,
+            wheel: 0.35 + 0.65 * r.bell(),
+            pension: age > 57,
+        };
+        self.outside -= money;
+        self.folk.push(p);
+        let soul = Soul::Person(self.folk.len() as u32 - 1);
+        let at = home.or_else(|| self.land.in_town(town, PlaceKind::Chapel).next()).unwrap_or(0);
+        self.being(name, soul, town, at)
+    }
+
+    pub fn animal(&mut self, s: Species, town: u16, at: PlaceId) -> Id {
+        let id = self.being(s.nature().name.to_string(), Soul::Animal(s), town, at);
+        self.wild[town as usize][s as usize] += 1;
+        let days = s.nature().litter_days;
+        let age = self.rng.unit() * days;
+        self.beings[id as usize].bred = self.now;
+        // Litters of the first animals are spread over the season.
+        self.beings[id as usize].born = (age * DAY as f32) as Time;
+        id
+    }
+
+    fn being(&mut self, name: String, soul: Soul, town: u16, at: PlaceId) -> Id {
+        let id = self.beings.len() as Id;
+        let r = &mut self.rng;
+        self.beings.push(Being {
+            name,
+            soul,
+            town,
+            alive: true,
+            born: 0,
+            at,
+            trip: None,
+            act: Act::Idle,
+            since: self.now,
+            until: self.now,
+            why: Vec::new(),
+            felt: self.now,
+            hunger: r.unit() * 0.5,
+            thirst: r.unit() * 0.5,
+            tired: r.unit() * 0.3 + 0.4,
+            health: 1.0,
+            threads: Threads::default(),
+            stamp: 0,
+            fear: Vec::new(),
+            bred: self.now,
+        });
+        self.land.places[at as usize].here.push(id);
+        let soon = self.now + self.rng.below(20 * 60) as Time;
+        self.alarm(id, soon);
+        id
+    }
+
+    // ---- small lookups ----
+
+    pub fn is_person(&self, id: Id) -> bool {
+        matches!(self.beings[id as usize].soul, Soul::Person(_))
+    }
+
+    /// The person behind an id. Ask only for people.
+    pub fn who(&self, id: Id) -> &Person {
+        match self.beings[id as usize].soul {
+            Soul::Person(i) => &self.folk[i as usize],
+            Soul::Animal(_) => unreachable!("{id} is an animal"),
+        }
+    }
+
+    pub fn who_mut(&mut self, id: Id) -> &mut Person {
+        match self.beings[id as usize].soul {
+            Soul::Person(i) => &mut self.folk[i as usize],
+            Soul::Animal(_) => unreachable!("{id} is an animal"),
+        }
+    }
+
+    pub fn kind(&self, place: PlaceId) -> PlaceKind {
+        self.land.places[place as usize].kind
+    }
+
+    pub(crate) fn firm_at(&self, place: PlaceId) -> usize {
+        self.firms.partition_point(|f| f.place < place)
+    }
+
+    pub fn firm(&self, place: PlaceId) -> Option<&Firm> {
+        self.firms.get(self.firm_at(place)).filter(|f| f.place == place)
+    }
+
+    /// Somebody is behind the counter.
+    pub fn open(&self, place: PlaceId) -> bool {
+        self.staff(place).is_some() && self.firm(place).is_none_or(|f| f.shut_until <= self.now)
+    }
+
+    pub fn staff(&self, place: PlaceId) -> Option<Id> {
+        self.land.places[place as usize].here.iter().copied().find(|&i| self.beings[i as usize].act == Act::Work)
+    }
+
+    pub fn note(&mut self, what: What, who: Id, other: Option<Id>, place: Option<PlaceId>, cause: EventId, n: i64) -> EventId {
+        self.book.add(Event { when: self.now, what, who, other, place, cause, n })
+    }
+
+    // ---- money ----
+
+    fn purse(&mut self, p: Purse) -> &mut i64 {
+        match p {
+            Purse::Person(i) => &mut self.who_mut(i).money,
+            Purse::Firm(i) => {
+                if self.firms[i as usize].public {
+                    let t = self.land.places[self.firms[i as usize].place as usize].town;
+                    &mut self.town_cash[t as usize]
+                } else {
+                    &mut self.firms[i as usize].cash
+                }
+            }
+            Purse::Town(t) => &mut self.town_cash[t as usize],
+            Purse::Outside => &mut self.outside,
+        }
+    }
+
+    /// Moves up to `cents`, never more than is there, and says how much moved.
+    pub fn pay(&mut self, from: Purse, to: Purse, cents: i64) -> i64 {
+        let there = if from == Purse::Outside { cents } else { (*self.purse(from)).min(cents) };
+        let moved = there.max(0);
+        *self.purse(from) -= moved;
+        *self.purse(to) += moved;
+        moved
+    }
+
+    /// Every cent there is. It never changes.
+    pub fn all_money(&self) -> i64 {
+        self.folk.iter().map(|p| p.money).sum::<i64>() + self.firms.iter().map(|f| f.cash).sum::<i64>() + self.town_cash.iter().sum::<i64>() + self.outside
+    }
+
+    // ---- time ----
+
+    pub(crate) fn alarm(&mut self, id: Id, at: Time) {
+        let b = &mut self.beings[id as usize];
+        b.stamp += 1;
+        self.alarms.push(Reverse((at.max(self.now), b.stamp, id)));
+    }
+
+    /// Lives through `seconds` of game time.
+    pub fn advance(&mut self, seconds: Time) {
+        let end = self.now + seconds;
+        while self.now < end {
+            // With somebody watching, the street moves in between.
+            let step = if self.street.watch.is_some() { (self.now + 1).min(end) } else { end };
+            self.events_until(step);
+            if self.street.watch.is_some() {
+                self.drive(1.0);
+            }
+        }
+    }
+
+    /// For a game loop: any length of real frame, in game seconds.
+    pub fn frame(&mut self, seconds: f32) {
+        self.rest += seconds;
+        let whole = self.rest.floor();
+        self.rest -= whole;
+        self.advance(whole as Time);
+    }
+
+    /// Follow the cars within `radius` of `centre` for real, or stop.
+    pub fn watch(&mut self, spot: Option<(Vec2, f32)>) {
+        self.street.watch = spot;
+        if spot.is_none() {
+            self.release_street();
+        }
+    }
+
+    fn events_until(&mut self, end: Time) {
+        loop {
+            let next = self.alarms.peek().map_or(Time::MAX, |a| a.0.0);
+            if self.next_hour <= next.min(end) {
+                self.now = self.next_hour;
+                self.next_hour += HOUR;
+                self.hourly();
+                continue;
+            }
+            if next > end {
+                break;
+            }
+            let Some(Reverse((at, stamp, id))) = self.alarms.pop() else { break };
+            let b = &self.beings[id as usize];
+            if b.stamp != stamp || !b.alive {
+                continue;
+            }
+            self.now = at;
+            self.wake(id);
+        }
+        self.now = end;
+    }
+
+    fn wake(&mut self, id: Id) {
+        self.feel(id);
+        if !self.beings[id as usize].alive {
+            return;
+        }
+        if let Some(t) = &self.beings[id as usize].trip {
+            if t.held {
+                return;
+            }
+            if t.crash {
+                self.far_crash(id);
+            } else {
+                self.arrive(id);
+            }
+            return;
+        }
+        if self.is_person(id) {
+            self.finish_person(id);
+            if self.beings[id as usize].alive && self.beings[id as usize].trip.is_none() {
+                self.think_person(id);
+            }
+        } else {
+            self.finish_animal(id);
+            if self.beings[id as usize].alive && self.beings[id as usize].trip.is_none() {
+                self.think_animal(id);
+            }
+        }
+    }
+
+    /// Lets the time since the last look act on the body.
+    pub fn feel(&mut self, id: Id) {
+        let now = self.now;
+        let b = &mut self.beings[id as usize];
+        let h = (now - b.felt) as f32 / HOUR as f32;
+        if h <= 0.0 {
+            return;
+        }
+        b.felt = now;
+        let asleep = matches!(b.act, Act::Sleep | Act::Rest) && b.trip.is_none();
+        match b.soul {
+            Soul::Person(i) => {
+                let p = &mut self.folk[i as usize];
+                b.hunger += h * if asleep { 1.0 / 40.0 } else { 1.0 / 17.0 };
+                b.thirst += h / 10.0;
+                b.tired += h * if asleep { -1.0 / 8.5 } else { 1.0 / 18.0 };
+                p.lonely = (p.lonely + h * (0.4 + p.nature.social) / 55.0).clamp(0.0, 1.0);
+                p.bored = (p.bored + h / if b.act == Act::Work { 60.0 } else { 80.0 }).clamp(0.0, 1.0);
+                p.drunk = (p.drunk - h / 7.0).max(0.0);
+                // The town has taps. Only the wild has thirst.
+                if b.trip.is_none() {
+                    b.thirst = 0.0;
+                }
+                if matches!(b.act, Act::Heal) {
+                    b.health = (b.health + h / 55.0).min(1.0);
+                } else if b.hunger > 1.0 {
+                    b.health -= h * 0.006;
+                } else {
+                    b.health = (b.health + h / 400.0).min(1.0);
+                }
+            }
+            Soul::Animal(s) => {
+                let n = s.nature();
+                let slow = if asleep { 0.6 } else { 1.0 };
+                b.hunger += h / n.hunger_hours * slow;
+                b.thirst += h / n.thirst_hours * slow;
+                b.tired += h * if asleep { -1.0 / 9.0 } else { 1.0 / 14.0 };
+                if b.hunger > 1.0 {
+                    b.health -= h * 0.012;
+                } else if b.thirst > 1.0 {
+                    b.health -= h * 0.03;
+                } else {
+                    b.health = (b.health + h / 200.0).min(1.0);
+                }
+                for f in &mut b.fear {
+                    f.1 *= 1.0 - (h / 60.0).min(1.0);
+                }
+                b.fear.retain(|f| f.1 > 0.05);
+            }
+        }
+        b.hunger = b.hunger.clamp(0.0, 1.5);
+        b.thirst = b.thirst.clamp(0.0, 1.5);
+        b.tired = b.tired.clamp(0.0, 1.3);
+        if b.health <= 0.0 {
+            self.die(id, None, 0);
+        }
+    }
+
+    // ---- journeys ----
+
+    /// Sets off to do `plan`, or starts at once when already there.
+    pub(crate) fn set_off(&mut self, id: Id, plan: Plan) {
+        self.beings[id as usize].why.clone_from(&plan.why);
+        let from = self.beings[id as usize].at;
+        if plan.place == from {
+            self.begin(id, plan);
+            return;
+        }
+        self.tally.trips += 1;
+        let (a, b) = (self.land.places[from as usize].pos, self.land.places[plan.place as usize].pos);
+        let pace = self.rules.pace;
+        let (mode, legs, seconds) = if let Soul::Animal(s) = self.beings[id as usize].soul {
+            (Mode::Wild, Vec::new(), a.distance(b) / s.nature().speed)
+        } else {
+            let legs = self.land.route(from, plan.place);
+            let metres: f32 = legs.iter().map(|l| l.length()).sum();
+            let walk = metres / 1.4;
+            let p = self.who(id);
+            let sober = p.drunk < 0.25 || p.nature.honest + p.nature.diligent * 0.5 < 0.62;
+            let can = p.car == Some(from) && !p.car_broken && p.jailed_until <= self.now && !matches!(plan.act, Act::Heal | Act::Burgle);
+            // A car left at the shop has to come home, however short the way.
+            if (can && sober && (walk > 240.0 || p.home != Some(from))) || matches!(plan.act, Act::Jail | Act::Heal | Act::Answer(_)) {
+                let s = legs.iter().map(|l| l.length() / self.land.roads[l.road as usize].limit * 1.2 + 5.0).sum();
+                (Mode::Drive, legs, s)
+            } else {
+                (Mode::Walk, legs, walk)
+            }
+        };
+        let seconds = (seconds * pace).max(5.0) as Time;
+        self.land.places[from as usize].here.retain(|&o| o != id);
+        let own_car = mode == Mode::Drive && self.is_person(id) && self.who(id).car == Some(from);
+        let mut arrive = self.now + seconds;
+        let mut crash = false;
+        if mode == Mode::Drive {
+            self.driving[self.beings[id as usize].town as usize].push(id);
+            if own_car && self.rng.chance(self.crash_risk(id, &legs)) {
+                crash = true;
+                arrive = self.now + (seconds as f32 * self.rng.range(0.15, 0.9)) as Time;
+            }
+        } else if mode == Mode::Wild {
+            self.cross_roads(id, a, b, seconds as f32);
+            if !self.beings[id as usize].alive {
+                return;
+            }
+        }
+        let late = matches!(plan.act, Act::Work) && self.is_person(id) && self.who(id).job.is_some_and(|j| self.jobs[j as usize].shift(self.now).0 < arrive);
+        let b_ = &mut self.beings[id as usize];
+        b_.trip = Some(Trip { plan, mode, legs, from: a, to: b, left: self.now, arrive, held: false, late, crash });
+        self.alarm(id, arrive);
+    }
+
+    /// Ends the journey where it was going and starts what was planned there.
+    pub(crate) fn arrive(&mut self, id: Id) {
+        let Some(trip) = self.beings[id as usize].trip.take() else { return };
+        self.off_the_road(id);
+        let place = trip.plan.place;
+        self.beings[id as usize].at = place;
+        self.land.places[place as usize].here.push(id);
+        if trip.mode == Mode::Drive && self.is_person(id) {
+            let from = trip.legs.first().map(|_| ());
+            let p = self.who_mut(id);
+            if from.is_some() && p.car.is_some() && !p.car_broken && !matches!(trip.plan.act, Act::Jail | Act::Heal | Act::Answer(_)) {
+                p.car = Some(place);
+            }
+        }
+        self.begin(id, trip.plan);
+    }
+
+    pub(crate) fn off_the_road(&mut self, id: Id) {
+        let t = self.beings[id as usize].town as usize;
+        self.driving[t].retain(|&o| o != id);
+        self.street.drop(id);
+    }
+
+    /// Breaks off whatever it is doing for something more pressing.
+    pub(crate) fn interrupt(&mut self, id: Id, plan: Plan) {
+        self.feel(id);
+        if !self.beings[id as usize].alive {
+            return;
+        }
+        if let Some(trip) = self.beings[id as usize].trip.take() {
+            self.off_the_road(id);
+            // Counts as standing at the end it was nearer to.
+            let half = trip.left + (trip.arrive - trip.left) / 2;
+            let at = if self.now > half { trip.plan.place } else { self.beings[id as usize].at };
+            self.beings[id as usize].at = at;
+            self.land.places[at as usize].here.push(id);
+        }
+        self.settle_work(id);
+        self.beings[id as usize].act = Act::Idle;
+        self.set_off(id, plan);
+    }
+
+    /// Does `act` here for a while.
+    pub(crate) fn start(&mut self, id: Id, act: Act, lasts: Time) {
+        let b = &mut self.beings[id as usize];
+        b.act = act;
+        b.since = self.now;
+        b.until = self.now + lasts.max(MINUTE);
+        let until = b.until;
+        self.alarm(id, until);
+    }
+
+    /// How far along its road each traveller is, for drawing and for near misses.
+    pub fn position(&self, id: Id) -> Vec2 {
+        let b = &self.beings[id as usize];
+        let Some(t) = &b.trip else {
+            let place = &self.land.places[b.at as usize];
+            // Spread out so that nobody stands inside another.
+            let turn = id as f32 * 2.399;
+            let r = if place.kind.wild() { 6.0 + (id % 13) as f32 * 4.0 } else { 1.5 + (id % 5) as f32 };
+            return place.pos + Vec2::new(turn.cos(), turn.sin()) * r;
+        };
+        if t.held
+            && let Some(p) = self.street.place_of(id, &self.land)
+        {
+            return p.0;
+        }
+        let part = (self.now - t.left) as f32 + self.rest;
+        let part = (part / (t.arrive - t.left).max(1) as f32).clamp(0.0, 1.0);
+        if t.mode == Mode::Wild || t.legs.is_empty() {
+            return t.from.lerp(t.to, part);
+        }
+        let total: f32 = t.legs.iter().map(|l| l.length()).sum();
+        let mut go = total * part;
+        let side = if t.mode == Mode::Drive { -2.0 } else { -5.5 };
+        for (i, l) in t.legs.iter().enumerate() {
+            if go <= l.length() {
+                return crate::street::way(&self.land, &t.legs, i, go, side).0;
+            }
+            go -= l.length();
+        }
+        t.to
+    }
+
+    /// Everybody within `radius`, alive and out in the world.
+    pub fn near(&self, centre: Vec2, radius: f32) -> Vec<Id> {
+        (0..self.beings.len() as Id).filter(|&i| self.beings[i as usize].alive && self.position(i).distance_squared(centre) < radius * radius).collect()
+    }
+
+    // ---- once an hour ----
+
+    fn hourly(&mut self) {
+        for j in 0..self.jobs.len() {
+            self.settle_shift(j);
+        }
+        let today = self.now / DAY;
+        let h = self.now % DAY / HOUR;
+        for p in &mut self.land.places {
+            if p.grass_max > 0.0 {
+                p.grass = (p.grass + p.grass_max * 0.0022).min(p.grass_max);
+            }
+            if p.kind == PlaceKind::Diner && h == 21 {
+                p.scraps = (p.scraps + 2.5).min(6.0);
+            } else if h == 8 {
+                p.scraps = 0.0;
+            }
+        }
+        let now = self.now;
+        self.carcasses.retain(|c| c.meat > 0.1 && now - c.since < 5 * DAY);
+        if h == 8 && today.is_multiple_of(7) && today > 0 {
+            self.rent_day();
+        }
+        if h == 4 {
+            for t in 0..self.land.towns.len() as u16 {
+                self.wander_in(t);
+                self.hens[t as usize] = (self.hens[t as usize] + u32::from(today.is_multiple_of(3))).min(24);
+                // The state keeps the clinic and the police going.
+                let short = 3_000_000 - self.town_cash[t as usize];
+                if short > 0 {
+                    self.pay(Purse::Outside, Purse::Town(t), short);
+                }
+            }
+        }
+        if h == 10 && today % 7 == 3 {
+            for t in 0..self.land.towns.len() as u16 {
+                self.newcomer(t);
+            }
+        }
+    }
+
+    pub(crate) fn die(&mut self, id: Id, by: Option<Id>, cause: EventId) {
+        let b = &mut self.beings[id as usize];
+        if !b.alive {
+            return;
+        }
+        b.alive = false;
+        b.health = 0.0;
+        b.stamp += 1;
+        let (at, hungry) = (b.at, b.hunger >= 1.0);
+        let on_trip = b.trip.take().is_some();
+        let pos = self.land.places[at as usize].pos;
+        if on_trip {
+            self.off_the_road(id);
+        } else {
+            self.land.places[at as usize].here.retain(|&o| o != id);
+        }
+        if self.is_person(id) {
+            let cause = if cause != 0 { cause } else if hungry { self.beings[id as usize].threads.money } else { self.beings[id as usize].threads.body };
+            let ill = self.book.events[cause as usize].what == What::FellIll;
+            let e = self.note(What::Died, id, by, Some(at), cause, if hungry { 1 } else if ill { 2 } else { 0 });
+            if let Some(j) = self.who_mut(id).job.take() {
+                self.jobs[j as usize].holder = None;
+            }
+            // What was left goes to the town.
+            let left = self.who(id).money;
+            let town = self.beings[id as usize].town;
+            self.pay(Purse::Person(id), Purse::Town(town), left);
+            for f in &mut self.firms {
+                if f.boss == Some(id) {
+                    f.boss = None;
+                }
+            }
+            for i in 0..self.folk.len() {
+                if let Some(t) = self.folk[i].ties.iter_mut().find(|t| t.who == id && t.friends) {
+                    t.because = e;
+                    self.folk[i].lonely = 1.0;
+                }
+            }
+        } else {
+            let of = &self.beings[id as usize];
+            let Soul::Animal(s) = of.soul else { return };
+            self.wild[of.town as usize][s as usize] -= 1;
+            let mut event = cause;
+            if by.is_none() && cause == 0 {
+                event = self.note(What::Starved, id, None, Some(at), 0, i64::from(hungry));
+            }
+            self.carcasses.push(Carcass { place: at, pos, of: id, meat: s.nature().mass * 0.6, since: self.now, event });
+        }
+    }
+}

@@ -1862,6 +1862,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-busybody"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "foreplay-ai",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "foreplay-causeway"
 version = "1.1.0"
 dependencies = [
