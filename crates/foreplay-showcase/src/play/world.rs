@@ -288,6 +288,11 @@ struct Statics {
     room_cells: Cells,
     river: River,
     surf: SurfSet,
+    /// Ledges to climb: outline seen from above, underside and top.
+    shelves: Vec<(Shape, f32, f32)>,
+    shelf_cells: Cells,
+    /// The escarpment's rock, where there are ledges on it.
+    face: Option<crate::ledge::Face>,
     /// What each solid is made of (bullet impacts), parallel to `solids`.
     solid_mats: Vec<SolidMat>,
     /// The drawn asphalt / lane ribbons (gameplay floor = visible road).
@@ -714,6 +719,17 @@ fn build_statics(lay: &Layout) -> Statics {
         let (lo, hi) = s.shape.bounds();
         solid_cells.insert(i as u32, lo, hi);
     }
+    let mut shelves = Vec::new();
+    let mut shelf_cells = Cells::new();
+    for s in &lay.shelves {
+        for (pts, top) in s.blocks() {
+            let shape = Shape::Poly { pts };
+            let (lo, hi) = shape.bounds();
+            shelf_cells.insert(shelves.len() as u32, lo, hi);
+            shelves.push((shape, top - s.thick, top));
+        }
+    }
+    let face = (!shelves.is_empty()).then(|| crate::ledge::Face::new(&lay.cliff));
     let mut deck_cells = Cells::new();
     for (i, d) in decks.iter().enumerate() {
         let (lo, hi) = d.bounds();
@@ -743,7 +759,7 @@ fn build_statics(lay: &Layout) -> Statics {
     });
 
     let roads = RoadDecks::build(lay);
-    Statics { solids, solid_cells, decks, deck_cells, rooms, room_cells, river, surf, solid_mats, roads }
+    Statics { solids, solid_cells, decks, deck_cells, rooms, room_cells, river, surf, shelves, shelf_cells, face, solid_mats, roads }
 }
 
 // ---------------------------------------------------------------------------
@@ -756,6 +772,8 @@ pub struct IslandWorld<'a> {
     /// Knockable palms / lamps collide (off for cars: [`crate::play::flora`]
     /// handles their strikes).
     flora: bool,
+    /// The one cooked cave belongs to this layout.
+    cave: bool,
 }
 
 impl std::fmt::Debug for IslandWorld<'_> {
@@ -769,14 +787,20 @@ impl<'a> IslandWorld<'a> {
     /// process (the layout is deterministic) and shared.
     pub fn new(lay: &'a Layout) -> Self {
         let st = STATICS.get_or_init(|| Arc::new(build_statics(lay))).clone();
-        Self { lay, st, flora: true }
+        Self { lay, st, flora: true, cave: true }
+    }
+
+    /// A world of its own for a layout that is not the shared one.
+    #[cfg(test)]
+    pub fn apart(lay: &'a Layout) -> Self {
+        Self { lay, st: Arc::new(build_statics(lay)), flora: true, cave: false }
     }
 
     /// The same world without the knockable flora colliders (for cars,
     /// which meet palms and lamps in [`crate::play::flora::Flora::step`]).
     #[must_use]
     pub fn without_flora(&self) -> Self {
-        Self { lay: self.lay, st: self.st.clone(), flora: false }
+        Self { lay: self.lay, st: self.st.clone(), flora: false, cave: self.cave }
     }
 
     /// Register the knockable flora's trunk colliders: (centre, radius,
@@ -856,10 +880,66 @@ impl<'a> IslandWorld<'a> {
     /// Floor, clearance and way in when `p` is in the island's cave.
     fn cave(&self, p: Vec3) -> Option<(f32, f32, Vec2)> {
         // far from it, do not even cook it
-        if v2(p).distance_squared(self.lay.cave.at(24.0, 0.0)) > 45.0 * 45.0 {
+        if !self.cave || v2(p).distance_squared(self.lay.cave.at(24.0, 0.0)) > 45.0 * 45.0 {
             return None;
         }
         crate::cave::IslandCave::get(self.lay).probe(self.lay, p)
+    }
+
+    /// The highest ledge or rock of the escarpment to stand on under `p`.
+    fn ledge_below(&self, p: Vec3) -> Option<f32> {
+        let st = &self.st;
+        let face = st.face.as_ref()?;
+        let lim = p.y + 0.05;
+        let q = v2(p);
+        let on = |i: &u32| {
+            let (shape, _, top) = &st.shelves[*i as usize];
+            (*top <= lim && shape.sdf(q).0 <= 1e-4).then_some(*top)
+        };
+        let shelves = st.shelf_cells.at(q).iter().filter_map(on);
+        shelves.chain(face.floor(p.x, p.z, lim)).reduce(f32::max)
+    }
+
+    /// The highest floor under `p`, ledges aside.
+    fn floor_below(&self, p: Vec3) -> f32 {
+        if let Some(f) = self.room_floor(p) {
+            return f;
+        }
+        let q = v2(p);
+        let st = &self.st;
+        let lim = p.y + 0.05;
+        let mut g = self.lay.h(p.x, p.z);
+        // the drawn road ribbon (a 0.2-0.35 m deck over the carved terrain)
+        if let Some(r) = self.road_top(p.x, p.z) {
+            if r <= lim + ROAD_STEP_UP {
+                g = g.max(r);
+            }
+        }
+        for &i in st.deck_cells.at(q) {
+            if let Some(f) = st.decks[i as usize].floor(q) {
+                if f <= lim && f > g {
+                    g = f;
+                }
+            }
+        }
+        for &i in st.solid_cells.at(q) {
+            let s = &st.solids[i as usize];
+            if s.walkable && s.top <= lim && s.top > g && s.shape.sdf(q).0 <= 0.0 {
+                g = s.top;
+            }
+        }
+        if let Some(props) = PROPS.get() {
+            for &i in props.cells.at(q) {
+                let (c, rad, bottom, top, walk) = props.items[i as usize];
+                if walk && q.distance(c) <= rad {
+                    let f = rock_dome(c, rad, bottom, top, q);
+                    if f <= lim && f > g {
+                        g = f;
+                    }
+                }
+            }
+        }
+        g
     }
 
     /// Floor of the dry room containing `p` (tunnel, hub, domes, ramp).
@@ -1162,6 +1242,19 @@ impl WorldQuery for IslandWorld<'_> {
                 out += n * (r - d);
             }
         }
+        for &i in st.shelf_cells.at(q) {
+            let (shape, bottom, top) = &st.shelves[i as usize];
+            if p.y >= top - 0.02 || p.y + 1.7 < *bottom {
+                continue;
+            }
+            let (d, n) = shape.sdf(q + out);
+            if d < r {
+                out += n * (r - d);
+            }
+        }
+        if let Some(face) = &st.face {
+            out.y += face.push(Vec3::new(p.x + out.x, p.y, p.z + out.y), r);
+        }
         if let Some(props) = PROPS.get() {
             for &i in props.cells.at(q) {
                 let (c, rad, bottom, top, walk) = props.items[i as usize];
@@ -1181,44 +1274,8 @@ impl WorldQuery for IslandWorld<'_> {
     }
 
     fn ground_below(&self, p: Vec3) -> f32 {
-        if let Some(f) = self.room_floor(p) {
-            return f;
-        }
-        let q = v2(p);
-        let st = &self.st;
-        let lim = p.y + 0.05;
-        let mut g = self.lay.h(p.x, p.z);
-        // the drawn road ribbon (a 0.2-0.35 m deck over the carved terrain)
-        if let Some(r) = self.road_top(p.x, p.z) {
-            if r <= lim + ROAD_STEP_UP {
-                g = g.max(r);
-            }
-        }
-        for &i in st.deck_cells.at(q) {
-            if let Some(f) = st.decks[i as usize].floor(q) {
-                if f <= lim && f > g {
-                    g = f;
-                }
-            }
-        }
-        for &i in st.solid_cells.at(q) {
-            let s = &st.solids[i as usize];
-            if s.walkable && s.top <= lim && s.top > g && s.shape.sdf(q).0 <= 0.0 {
-                g = s.top;
-            }
-        }
-        if let Some(props) = PROPS.get() {
-            for &i in props.cells.at(q) {
-                let (c, rad, bottom, top, walk) = props.items[i as usize];
-                if walk && q.distance(c) <= rad {
-                    let f = rock_dome(c, rad, bottom, top, q);
-                    if f <= lim && f > g {
-                        g = f;
-                    }
-                }
-            }
-        }
-        g
+        let g = self.floor_below(p);
+        g.max(self.ledge_below(p).unwrap_or(g))
     }
 
     fn solid(&self, p: Vec3) -> bool {
@@ -1228,7 +1285,8 @@ impl WorldQuery for IslandWorld<'_> {
         if self.room_floor(p).is_some() {
             return self.push_out(p, 0.05) != Vec2::ZERO;
         }
-        self.blocked(p, 0.05) || self.ground_below(Vec3::new(p.x, p.y + 60.0, p.z)) > p.y + 0.02
+        // a ledge overhead is not matter here
+        self.blocked(p, 0.05) || self.floor_below(Vec3::new(p.x, p.y + 60.0, p.z)) > p.y + 0.02
     }
 
     fn surface(&self, x: f32, z: f32) -> Surface {
