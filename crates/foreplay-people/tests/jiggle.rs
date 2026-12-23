@@ -4,7 +4,7 @@
 
 //! Jiggle: flesh follows the physics, on lean and heavy bodies.
 
-use foreplay_people::{Jiggle, JiggleDrive, Motion, Person, PersonRecipe};
+use foreplay_people::{Jiggle, JiggleDrive, Motion, MotionLibrary, Mover, Person, PersonRecipe, Style};
 use foreplay_skin::BodyMotion;
 
 fn person(woman: bool, kg: f32) -> Person {
@@ -68,7 +68,7 @@ fn heavy_bodies_move_more_and_slower_than_lean_ones() {
         println!("belly, metres and Hz: {got:?}");
         assert!(got[0].0 < got[1].0 && got[1].0 < got[2].0, "{got:?}");
         assert!(got[0].1 > got[1].1 && got[1].1 > got[2].1, "{got:?}");
-        assert!((0.005..0.05).contains(&got[2].0) && (2.0..6.0).contains(&got[2].1), "{got:?}");
+        assert!((0.01..0.08).contains(&got[2].0) && (1.5..6.0).contains(&got[2].1), "{got:?}");
     }
 }
 
@@ -168,5 +168,45 @@ fn fat_adds_up_to_the_person() {
         let want = 0.8 * foreplay_people::jiggle::fat_share(&p.recipe) * p.mass_kg / 920.0;
         println!("{woman} {kg} kg: {volume} of {want} m3");
         assert!((volume / want - 1.0).abs() < 0.15, "{woman} {kg}: {volume} {want}");
+    }
+}
+
+/// Up and down range of an average woman's breasts against her ribs, against
+/// treadmill measurements (PMC6413842, means of its women): running 44 mm
+/// without support and 14 to 34 mm in sports tops, walking 12 and 6 to 10 mm.
+#[test]
+fn breasts_move_as_far_as_measured() {
+    let p = person(true, 64.0);
+    let rest = &p.body.rest_positions;
+    let k = p.rest_height() / 1.7;
+    let chest = (0..rest.len())
+        .filter(|&i| rest[i][2] > 0.0)
+        .min_by(|&a, &b| {
+            let d = |i: usize| (rest[i][0] / k - 0.09).powi(2) + (rest[i][1] / k - 1.22).powi(2);
+            d(a).total_cmp(&d(b))
+        })
+        .unwrap();
+    let library = MotionLibrary::own(&Style::relaxed());
+    let mut j = Jiggle::new(&p).unwrap();
+    for (hold, speed, low, high) in
+        [(0.0, 2.9, 35.0, 60.0), (1.0, 2.9, 14.0, 34.0), (0.0, 1.35, 9.0, 20.0), (1.0, 1.35, 5.0, 12.0)]
+    {
+        j.wear(&vec![1.0; rest.len()], hold);
+        j.reset();
+        let mut mover = Mover::new(&library, &p, [0.0; 3], 0.0).unwrap();
+        let (mut least, mut most, mut z, dt) = (1.0f32, -1.0f32, 0.0, 1.0 / 60.0);
+        for f in 0..240 {
+            z += speed * dt;
+            mover.follow([0.0, 0.0, z], 0.0, [0.0, 0.0, speed], dt);
+            let mats = p.bone_matrices(&mover.pose(0.0)).unwrap();
+            j.step(&mats, &p.skin(&mats), &JiggleDrive::default(), dt);
+            if f > 90 {
+                let y = j.offsets()[chest][1];
+                (least, most) = (least.min(y), most.max(y));
+            }
+        }
+        let range = 1000.0 * (most - least);
+        println!("support {hold}, {speed} m/s: {range:.0} mm");
+        assert!((low..high).contains(&range), "support {hold}, {speed} m/s: {range} mm");
     }
 }

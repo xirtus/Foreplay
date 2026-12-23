@@ -87,9 +87,12 @@ fn depth() -> f32 {
 }
 
 /// How thick the sculpted breasts are over the chest wall at each vertex,
-/// metres at the mean height.
-pub(crate) fn breast_depth() -> impl Iterator<Item = f32> {
-    forms()[0].breasts.iter().map(|d| d[0].hypot(d[1]).hypot(d[2]))
+/// metres at the mean height. `own` as in [`resize_breasts`], `slider` is the
+/// bust slider.
+pub(crate) fn breast_depth(own: f32, slider: f32) -> Vec<f32> {
+    let bigger = 0.01 * crate::BodyArea::Bust.step_cm() * slider;
+    let k = (own + (bigger / depth()).max(-0.95 * own)).max(0.0);
+    forms()[0].breasts.iter().map(|d| k * d[0].hypot(d[1]).hypot(d[2])).collect()
 }
 
 /// Makes the breasts `bigger` and moves them `higher` (metres). `own` is how

@@ -9,7 +9,8 @@
 //! follows from how thick it is: a layer of thickness `d`, shear stiffness
 //! `G` and density `p` sways at `sqrt(G / p) / 4 d`, so a heavy belly rolls at
 //! 2 or 3 Hz while a lean thigh only shivers. Tensed muscle is stiffer and
-//! holds still. The thickness comes from the person: their fat, spread the
+//! holds still. Breasts are not a layer: each hangs from the ribs as one mass
+//! that swings, turns and stretches. The thickness comes from the person: their fat, spread the
 //! way women and men carry it, and thickest where they differ most from a
 //! lean copy of themselves.
 //!
@@ -34,10 +35,11 @@
 //! ground yet.
 
 use crate::basis::Basis;
+use crate::body_shape::BodyArea;
 use crate::living::regions;
 use crate::motion::Motion;
 use crate::person::{Person, PersonError, PersonRecipe};
-use bevy_math::{Mat3A, Vec3A};
+use bevy_math::{Mat3A, Quat, Vec3A};
 use foreplay_anatomy::pose::{Affine, PoseSpec, Side};
 use foreplay_skin::{BodyMotion, SkinRegion};
 
@@ -45,20 +47,27 @@ use foreplay_skin::{BodyMotion, SkinRegion};
 const TICK: f32 = 1.0 / 240.0;
 const GRAVITY: Vec3A = Vec3A::new(0.0, -9.81, 0.0);
 /// Stiffness over density, m^2/s^2, of fat and of slack muscle.
-/// GUESS: 0.9 kPa and 3 kPa, inside the wide spread of published values.
-const FAT: f32 = 0.98;
-const MUSCLE: f32 = 2.8;
+/// GUESS: 0.5 kPa and 2 kPa, inside the wide spread of published values.
+const FAT: f32 = 0.55;
+const MUSCLE: f32 = 2.0;
 /// How much stiffer fully tensed muscle is. GUESS, elastography finds 5 to 15.
 const TENSED: f32 = 9.0;
-/// Breast tissue slides on the chest wall, so it gives this much more than
-/// fat of the same thickness. GUESS, puts its sway at 3 to 5 Hz.
-const LOOSE: f32 = 2.5;
+/// The breasts hang on the chest wall and swing as one mass each, not as a
+/// layer. Swings per second for one that stands 5 cm off the ribs; deeper
+/// ones are slower. GUESS, set so an average woman's move as far as measured
+/// on the treadmill (vertical range about 44 mm running and 12 mm walking
+/// without support, 14 to 34 mm running in sports tops, PMC6413842).
+const HANG_HZ: f32 = 4.0;
+/// Skin stops a breast from below sooner than from above. GUESS.
+const SKIN_STOP: f32 = 1.6;
 /// Damping, as a share of what would stop any swing. GUESS.
 const DAMPING: f32 = 0.3;
+/// The same for the breasts. GUESS.
+const HANG_DAMPING: f32 = 0.2;
 /// Flesh resists being pressed or lifted off the bone more than sliding.
 const PRESS: f32 = 3.0;
 /// Nothing moves further than this share of the layer's own thickness.
-const FAT_REACH: f32 = 0.6;
+const FAT_REACH: f32 = 0.8;
 const MUSCLE_REACH: f32 = 0.2;
 
 /// Dials; 1 is true to life, 0 is off.
@@ -98,8 +107,7 @@ pub struct Jiggle {
     pub controls: JiggleControls,
     fat: Vec<f32>,
     muscle: Vec<f32>,
-    /// How much of the fat is breast, 0..1.
-    loose: Vec<f32>,
+    hangs: [Hang; 2],
     /// Extra stiffness from tight clothes.
     support: Vec<f32>,
     breath: Vec<f32>,
@@ -120,6 +128,91 @@ pub struct Jiggle {
     left: f32,
     started: bool,
     out: Vec<[f32; 3]>,
+}
+
+/// One breast: a mass on a soft spring, and how much of its movement each
+/// vertex takes.
+#[derive(Clone, Debug, Default)]
+struct Hang {
+    share: Vec<(u32, f32)>,
+    depth: f32,
+    off: Vec3A,
+    vel: Vec3A,
+}
+
+impl Hang {
+    /// `depth` is how far the breasts stand off the chest at each vertex.
+    fn new(depth: &[f32], rest: &[[f32; 3]], left: bool) -> Self {
+        let mine = |i: usize| (rest[i][0] > 0.0) == left;
+        let most = (0..depth.len()).filter(|&i| mine(i)).map(|i| depth[i]).fold(0.0, f32::max);
+        if most < 0.008 {
+            return Self::default();
+        }
+        // The middle rides along whole, the rim stays on the ribs.
+        let share = |i: usize| {
+            let s = (depth[i] / (0.75 * most)).min(1.0);
+            // Fades out at the breastbone, where the two sides meet.
+            s * s * (3.0 - 2.0 * s) * (rest[i][0].abs() / 0.025).min(1.0)
+        };
+        Self {
+            share: (0..depth.len())
+                .filter(|&i| mine(i) && depth[i] > 0.02 * most)
+                .map(|i| (i as u32, share(i)))
+                .collect(),
+            depth: most,
+            off: Vec3A::ZERO,
+            vel: Vec3A::ZERO,
+        }
+    }
+
+    /// Average of `v` over the breast.
+    fn mean(&self, v: impl Fn(usize) -> Vec3A) -> Vec3A {
+        let (sum, w) = self
+            .share
+            .iter()
+            .fold((Vec3A::ZERO, 0.0), |(s, t), &(i, k)| (s + v(i as usize) * k, t + k));
+        sum / f32::max(w, 1e-6)
+    }
+
+    /// Spring rate over mass, 1/s^2.
+    fn stiffness(&self) -> f32 {
+        (std::f32::consts::TAU * HANG_HZ).powi(2) * (0.05 / self.depth.max(0.01)).min(3.0)
+    }
+
+    /// One tick. `kick` is the chest's change of speed, `up` its upward side.
+    fn tick(&mut self, kick: Vec3A, pull: Vec3A, up: Vec3A, out: Vec3A, firm: f32) {
+        let k = self.stiffness() * firm;
+        let reach = 1.1 * self.depth;
+        let u = self.off;
+        // Loose about rest, so small steps still show, and firm at the end.
+        let tight = k * (0.8 + 2.0 * (u.length() / reach).powi(2));
+        // Down against the skin, and into the ribs, it is stopped sooner.
+        let low = u.dot(up).min(0.0) * (SKIN_STOP - 1.0) * tight;
+        let inward = u.dot(out).min(0.0) * (PRESS - 1.0) * tight;
+        let c = 2.0 * HANG_DAMPING * k.sqrt();
+        let force = pull - u * tight - up * low - out * inward;
+        self.vel = (self.vel + kick + force * TICK) / (1.0 + c * TICK);
+        self.off = held(u + self.vel * TICK, reach);
+    }
+
+    /// Adds this breast's swing to `add`: it turns about its root on the ribs
+    /// and stretches or squashes, keeping its volume.
+    fn swing(&self, ahead: f32, at: &[Vec3A], out: &[Vec3A], add: &mut [Vec3A]) {
+        if self.share.is_empty() {
+            return;
+        }
+        let long = self.depth + 0.03;
+        let axis = self.mean(|i| out[i]).normalize_or(Vec3A::Z);
+        let root = self.mean(|i| at[i]) - axis * long;
+        let tip = axis * long + self.off + self.vel * ahead;
+        let stretch = (tip.length() / long).clamp(0.6, 1.6);
+        let turn = Quat::from_rotation_arc(axis.into(), tip.normalize_or(axis).into());
+        for &(i, k) in &self.share {
+            let r = at[i as usize] - root;
+            let along = axis * axis.dot(r);
+            add[i as usize] += (turn * (along * stretch + (r - along) / stretch.sqrt()) - r) * k;
+        }
+    }
 }
 
 /// Millimetres of fat under the skin of an ordinary woman and man, and of
@@ -205,9 +298,9 @@ impl Jiggle {
         let mut extra: Vec<f32> = (0..n)
             .map(|i| (vec(&rest[i]) - vec(&lean.body.rest_positions[i])).dot(normals[i]).max(0.0))
             .collect();
-        let own = (1.0 - r.sex) * r.sculpt * person.height_m / crate::body_shape::MEAN_HEIGHT;
-        let mut loose: Vec<f32> = crate::body_form::breast_depth().map(|b| b * own).collect();
-        extra.iter_mut().zip(&loose).for_each(|(e, b)| *e += b);
+        let scale = person.height_m / crate::body_shape::MEAN_HEIGHT;
+        let bust = crate::body_form::breast_depth(1.0 - r.sex.clamp(0.0, 1.0), r.body.get(BodyArea::Bust));
+        let mut bust: Vec<f32> = bust.iter().map(|b| b * scale).collect();
         let place = regions(basis);
         let still = |i: usize| typical(place[i])[0] == 0.0 || matches!(place[i], SkinRegion::Hands | SkinRegion::Feet | SkinRegion::Face);
         extra.iter_mut().enumerate().filter(|(i, _)| still(*i)).for_each(|(_, e)| *e = 0.0);
@@ -226,7 +319,11 @@ impl Jiggle {
             })
             .collect();
         even(&mut extra, 6);
-        even(&mut loose, 6);
+        // Weight on the body is weight on the breasts as well.
+        let most = bust.iter().copied().fold(1e-6, f32::max);
+        bust.iter_mut().zip(&extra).for_each(|(b, e)| *b += 0.5 * e * (*b / most) * (1.0 - r.sex.clamp(0.0, 1.0)));
+        even(&mut bust, 4);
+        let hangs = [true, false].map(|left| Hang::new(&bust, rest, left));
         even(&mut usual, 12);
         even(&mut muscle, 12);
 
@@ -243,7 +340,6 @@ impl Jiggle {
         let k = ((want - e) / u).max(0.25);
         let j = ((want - k * u) / e.max(1e-6)).clamp(0.0, 1.0);
         let fat: Vec<f32> = (0..n).map(|i| k * usual[i] + j * extra[i]).collect();
-        loose.iter_mut().zip(&fat).for_each(|(b, f)| *b = (*b * j / f.max(1e-4)).clamp(0.0, 1.0));
 
         let stand = person
             .bone_matrices(&Motion::Idle.pose(&person.anatomy, 0.0))?
@@ -255,7 +351,7 @@ impl Jiggle {
             controls: JiggleControls::default(),
             fat,
             muscle,
-            loose,
+            hangs,
             support: vec![0.0; n],
             breath: breath_field(person),
             normals,
@@ -309,7 +405,7 @@ impl Jiggle {
     /// one after the other.
     fn stiffness(&self, i: usize, tension: f32) -> f32 {
         let (f, m) = (self.fat[i], self.muscle[i]);
-        let give = f * f * (1.0 + LOOSE * self.loose[i]) / FAT + m * m / (MUSCLE * (1.0 + TENSED * tension.clamp(0.0, 1.0)));
+        let give = f * f / FAT + m * m / (MUSCLE * (1.0 + TENSED * tension.clamp(0.0, 1.0)));
         let own = std::f32::consts::FRAC_PI_2.powi(2) / give.max(1e-6);
         own * (1.0 + self.support[i]) * self.controls.firmness.max(0.05).powi(2)
     }
@@ -327,6 +423,7 @@ impl Jiggle {
         let out: Vec<Vec3A> = (0..n)
             .map(|i| ride(i).map(|(b, w)| turns[b] * self.normals[i] * w).sum::<Vec3A>().normalize_or(Vec3A::Y))
             .collect();
+        let up: Vec<Vec3A> = (0..n).map(|i| ride(i).map(|(b, w)| turns[b] * Vec3A::Y * w).sum()).collect();
         let pull: Vec<Vec3A> = (0..n).map(|i| ride(i).map(|(b, w)| tilt[b] * w).sum()).collect();
         let air = self.controls.breath * drive.motion.breath;
         let goal: Vec<Vec3A> = (0..n).map(|i| vec(&skin[i]) + out[i] * (self.breath[i] * air)).collect();
@@ -345,15 +442,41 @@ impl Jiggle {
                     self.off[i] = held(pull[i] / stiff[i], reach[i]);
                     (self.vel[i], self.speed[i], self.pace[i]) = (Vec3A::ZERO, Vec3A::ZERO, Vec3A::ZERO);
                 }
+                for h in &mut self.hangs {
+                    h.off = h.mean(|i| pull[i]) / h.stiffness();
+                    h.off = held(h.off, h.depth);
+                    h.vel = Vec3A::ZERO;
+                }
                 (self.left, self.started) = (0.0, true);
             }
         } else {
             let speed: Vec<Vec3A> = (0..n).map(|i| (goal[i] - self.last[i]) / dt).collect();
+            // What each breast feels: the ribs' speed at both ends of the frame.
+            let firm: f32 = self.controls.firmness.max(0.05).powi(2);
+            let mut hangs = std::mem::take(&mut self.hangs);
+            let felt = hangs.each_ref().map(|h| {
+                let held = h.mean(|i| Vec3A::splat(self.support[i])).x;
+                (
+                    h.mean(|i| self.speed[i]),
+                    h.mean(|i| speed[i]),
+                    h.mean(|i| pull[i]),
+                    h.mean(|i| up[i]).normalize_or(Vec3A::Y),
+                    h.mean(|i| out[i]).normalize_or(Vec3A::Z),
+                    firm * (1.0 + held),
+                    h.mean(|i| self.pace[i]),
+                )
+            });
+            let mut paces = felt.map(|f| f.6);
             let mut at = TICK - self.left;
             let mut next = self.off.clone();
             while at <= dt + 1e-7 {
                 // Between frames the speed goes evenly from the last to this.
                 let s = (at / dt).min(1.0);
+                for ((h, f), was) in hangs.iter_mut().zip(&felt).zip(&mut paces) {
+                    let pace = f.0.lerp(f.1, s);
+                    h.tick(*was - pace, f.2, f.3, f.4, f.5);
+                    *was = pace;
+                }
                 for i in 0..n {
                     let pace = self.speed[i].lerp(speed[i], s);
                     let kick = self.pace[i] - pace;
@@ -385,6 +508,7 @@ impl Jiggle {
             }
             self.left = dt - (at - TICK);
             self.speed = speed;
+            self.hangs = hangs;
         }
         self.last = goal;
 
@@ -410,9 +534,13 @@ impl Jiggle {
                 })
                 .collect();
         }
+        let mut swung = vec![Vec3A::ZERO; n];
+        for h in &self.hangs {
+            h.swing(self.left, &self.last, &out, &mut swung);
+        }
         for i in 0..n {
             let swell = 0.5 * self.fat[i] * rise[i].clamp(-0.4, 0.4);
-            let move_ = self.off[i] + self.vel[i] * self.left + out[i] * swell;
+            let move_ = self.off[i] + self.vel[i] * self.left + out[i] * swell + swung[i];
             self.out[i] = (self.last[i] + move_ * self.controls.amount).to_array();
         }
         &self.out

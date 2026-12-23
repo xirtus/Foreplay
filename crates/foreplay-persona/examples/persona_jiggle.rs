@@ -8,7 +8,7 @@
 //!
 //! A JOB is `NAME:key=value,...`: `move=walk|run|jump`, `build=Runner`, `sex`,
 //! `h`, `kg`, `seed`, `tone`, `age`, `secs`, `fps`, `size` (pixels high),
-//! `yaw`, `hair=STRANDS`, `amount`, `firm`, `paint=clay`, `only=FRAME`.
+//! `yaw`, `hair=STRANDS`, `amount`, `firm`, `hold` (support of the clothes), `paint=clay`, `only=FRAME`.
 
 #[path = "common/living_studio.rs"]
 mod studio;
@@ -64,7 +64,7 @@ fn run(out: &std::path::Path, name: &str, keys: &[(&str, &str)]) {
     jiggle.controls.amount = num("amount", 1.0);
     jiggle.controls.firmness = num("firm", 1.0);
     let cloth = sportswear(&person);
-    jiggle.wear(&cloth, 1.0);
+    jiggle.wear(&cloth, num("hold", 0.5));
     let mut plain = LivingSkin::new(&person);
     plain.set_age(num("age", 32.0));
     plain.vitals.advance(180.0, &drive, &Surroundings::mild());

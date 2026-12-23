@@ -15,14 +15,25 @@ let body = jiggle.step(&mats, &skin, &drive, dt);  // then LivingSkin::settle(bo
 
 - **How thick**: the fat under each vertex comes from the person, by comparing them with a lean copy
   of themselves, and adds up to four fifths of their fat. `Jiggle::fat()` gives it in metres.
-- **How fast**: thickness sets the swing. At the navel a 55 kg man sways at 16 Hz, too stiff to see,
-  a 136 kg man at 4 Hz and a 136 kg woman at 3 Hz. `Jiggle::frequency(vertex)`.
-- **How far** (running, navel): 2 to 3 mm at 55 kg, 2 to 3 cm at 136 kg.
+- **How fast**: thickness sets the swing. At the navel a 55 kg man's skin sways at 12 Hz, too stiff
+  to see, a 136 kg man's at 3 Hz and a 136 kg woman's at 2 Hz. `Jiggle::frequency(vertex)`.
+- **Breasts** are not part of the layer. Each hangs from the ribs as one mass on a soft spring; it
+  swings about its root, stretches and squashes with its volume kept, and is looser near rest and
+  firmer at the end of its reach. Bigger ones are slower. The spring is set against treadmill
+  measurements ([PMC6413842](https://pmc.ncbi.nlm.nih.gov/articles/PMC6413842)); a test keeps it there:
+
+  | Up and down range, average woman | Measured | Jiggle |
+  | --- | --- | --- |
+  | Running, no support | 44 mm | 48 mm |
+  | Running, sports top | 14 to 34 mm | 26 mm |
+  | Walking, no support | 12 mm | 15 mm |
+  | Walking, sports top | 6 to 10 mm | 9 mm |
+
 - **Tensed muscle** holds still; pass `tension` from `MuscleRig`. **Tight clothes** hold flesh too:
-  `jiggle.wear(&cover, 1.0)`.
+  `jiggle.wear(&cover, 1.0)` is a sports top, 0.5 a light one.
 - **Breathing** lifts the ribs and belly from `Vitals::motion()`; `breathe` puts it on the pose.
 - **Dials**: `controls.amount`, `controls.firmness`, `controls.breath`.
-- It ticks at 240 Hz inside, so 30, 60 and 120 frames per second agree to about a millimetre. Jumps
+- It ticks at 240 Hz inside, so 30, 60 and 120 frames per second agree to about 2 mm. Jumps
   over 60 m/s count as a cut and start settled; call `reset()` for your own cuts.
 - **Cost**: 2 to 3 ms a frame for one person on one CPU core. Use it for the people near the camera.
 
@@ -30,6 +41,9 @@ Stiffness, damping and the ordinary fat and muscle map are marked `GUESS` in `ji
 inside published ranges and are not measured on one person.
 
 Not yet: flesh pressing against flesh, chairs or the ground.
+
+The swing, stretch and softness near rest follow ideas from
+[JigglePhysics](https://github.com/naelstrof/JigglePhysics) (MIT); no code was taken.
 
 Film it, without on the left and with on the right:
 
