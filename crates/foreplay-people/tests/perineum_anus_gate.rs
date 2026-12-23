@@ -458,3 +458,56 @@ fn count_self_intersections(pos: &[[f32; 3]], tris: &[[u32; 3]]) -> (usize, usiz
     }
     (pairs, tris.len())
 }
+
+/// Pass 4: the dense bed must not cross the kept body at rest. The pass-3
+/// count was 1; after the vulva minora/visibility work moved the anterior
+/// bed's hidden set, the flat front window crossed two kept triangles
+/// (2 rest, 3 Walk 0.3 s). The shaped front window (midline keeps 78 mm,
+/// lateral front stops at 40 mm) restores 0.
+#[test]
+fn perineum_bed_has_no_rest_seam_crossings_with_kept_body() {
+    let p = Person::new(&recipe()).unwrap();
+    let b = p.perineum_bed.as_ref().unwrap();
+    let skin = p.rest_skin();
+    let tris = p.triangles();
+    let ab = p.skin_bed.as_ref().unwrap();
+    let mut hid = vec![false; tris.len()];
+    for &t in &b.hidden {
+        hid[t as usize] = true;
+    }
+    for &t in &ab.hidden {
+        hid[t as usize] = true;
+    }
+    let mut lo = [f32::MAX; 3];
+    let mut hi = [f32::MIN; 3];
+    for q in &b.rest_positions {
+        for k in 0..3 {
+            lo[k] = lo[k].min(q[k]);
+            hi[k] = hi[k].max(q[k]);
+        }
+    }
+    let mut body: Vec<[f32; 3]> = Vec::new();
+    let mut btris: Vec<[u32; 3]> = Vec::new();
+    for (ti, t) in tris.iter().enumerate() {
+        if hid[ti] {
+            continue;
+        }
+        let (a, c, d) = (skin[t[0] as usize], skin[t[1] as usize], skin[t[2] as usize]);
+        let mn = [a[0].min(c[0]).min(d[0]), a[1].min(c[1]).min(d[1]), a[2].min(c[2]).min(d[2])];
+        let mx = [a[0].max(c[0]).max(d[0]), a[1].max(c[1]).max(d[1]), a[2].max(c[2]).max(d[2])];
+        if mn[0] > hi[0] || mx[0] < lo[0] || mn[1] > hi[1] || mx[1] < lo[1] || mn[2] > hi[2] || mx[2] < lo[2] {
+            continue;
+        }
+        let k = body.len() as u32;
+        btris.push([k, k + 1, k + 2]);
+        body.extend_from_slice(&[a, c, d]);
+    }
+    let (crossings, contacts) = foreplay_people::perineum_bed::count_seam_crossings(
+        &b.rest_positions,
+        &b.triangles,
+        &body,
+        &btris,
+    );
+    assert_eq!(crossings, 0, "perineum bed crosses the kept body in {crossings} rest triangle pairs");
+    assert!(contacts > 0, "expected welded boundary contact, got {contacts}");
+}

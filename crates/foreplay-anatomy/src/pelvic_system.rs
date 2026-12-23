@@ -137,6 +137,23 @@ pub fn female_canal_intro(h: f32, y_pubis: f32, z_pubis: f32) -> [f32; 3] {
     female_canal_axis(h, y_pubis, z_pubis).0
 }
 
+/// Reference height used by the corrected crotch frame (same scale as
+/// `foreplay_people::crotch::targets`).
+const ANAL_REF_HEIGHT: f32 = 1.663_43;
+/// Reference z_pubis at [`ANAL_REF_HEIGHT`] (m).
+const ANAL_REF_Z_PUBIS: f32 = 0.071_676_52;
+
+/// Corrected **external** anus centre (rest space): the corrected reference
+/// arc point the perineum bed carries (`PerineumBed::anus_center`), NOT the
+/// legacy `an0 = y_pubis - 0.055 h, z_pubis - 0.030 h` tet anchor (which is
+/// +104.13 mm y / -27.77 mm z away). Pass 4 exposes this single source for
+/// the pending tet contract move of `an0`, the re-aimed `an1` and the four
+/// anus quadrant pull groups; the tet tube itself is unchanged this pass.
+pub fn anal_intro_center(h: f32, y_pubis: f32, z_pubis: f32) -> [f32; 3] {
+    let s = h / ANAL_REF_HEIGHT;
+    [0.0, y_pubis + 0.0076 * h, z_pubis + (-0.006 - ANAL_REF_Z_PUBIS) * s]
+}
+
 /// One inner-wall ring of the female canal, exactly as the tet tube's inner
 /// ring vertices are generated (`station` 0 = introitus … 4 = apex).
 pub fn female_canal_inner_ring(
