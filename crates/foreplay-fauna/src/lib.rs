@@ -24,10 +24,16 @@ mod flesh;
 mod gait;
 mod horse;
 mod horse_coat;
+mod lids;
+mod muscle;
 mod plan;
+mod skeleton;
 
 pub use coat::Skin;
 pub use flesh::{Body, Vertex};
-pub use gait::{Head, Intent, Pose, Walker};
+pub use foreplay_eyes::AnimalEye;
+pub use gait::{Effort, Head, Intent, Pose, Walker};
 pub use horse_coat::Paint;
+pub use lids::Eyeball;
+pub use muscle::{Job, Muscle, State};
 pub use plan::{Bone, Flesh, Gait, Leg, Lock, Plan, bone};

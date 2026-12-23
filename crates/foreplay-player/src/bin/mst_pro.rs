@@ -11,10 +11,20 @@
 //!
 //! Interactive launch:
 //!   `cargo run --release -p foreplay-player --bin mst_pro [-- --map main_menu_cave|cave_small|mst_pro_island]`
+//! Threadline activity (separate trail session with Oxide survival):
+//!   `cargo run --release -p foreplay-player --bin mst_pro -- --threadline --bike BIKE.glb --rider RIDER.glb`
+//! Headless Threadline ride and camera verification:
+//!   `cargo run --release -p foreplay-player --bin mst_pro -- --threadline --verify`
 //! Headless Metal capture:
 //!   `cargo run --release -p foreplay-player --bin mst_pro -- --capture-dir <DIR>`
 
 #![forbid(unsafe_code)]
+
+// Compile the same activity as the standalone film player. Unused capture
+// commands stay private to that binary. Both launchers drive one event loop.
+#[path = "threadline_film.rs"]
+#[allow(dead_code)]
+mod threadline_film;
 
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -8528,7 +8538,15 @@ fn main() -> Result<(), String> {
     let mut initial_slot = MapSlot::MainMenuCave;
     let mut smoke = false;
 
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().is_some_and(|arg| arg == "--threadline") {
+        args.next();
+        if args.peek().is_some_and(|arg| arg == "--verify") {
+            args.next();
+            return threadline_film::oxide_verify(args);
+        }
+        return threadline_film::oxide_play(args);
+    }
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--capture-dir" | "--capture" => {
@@ -8556,6 +8574,8 @@ fn main() -> Result<(), String> {
                 println!(
                     "{WINDOW_TITLE}\n\
                      Usage: mst_pro [--capture-dir <dir>] [--map main_menu_cave|cave_small|mst_pro_island] [--scene-dir <dir>] [--smoke]\n\
+                     Activity: mst_pro --threadline --bike BIKE.glb --rider RIDER.glb [play options]\n\
+                     Headless: mst_pro --threadline --verify [--reference FILM.jsonl] [--output RECEIPT.json]\n\
                      Controls:\n\
                        WASD/Arrows + Q/E + RMB-Drag (or LMB-Drag): Explore (Shift Sprint, Space Jump, V Fly)\n\
                        [1]/[2]/[3]: Switch Maps   [Enter]: Cave Menu -> Survival Island\n\
