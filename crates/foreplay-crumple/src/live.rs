@@ -1,0 +1,888 @@
+// SPDX-License-Identifier: MPL-2.0
+//! The same cars, light enough to wreck while somebody drives them.
+//!
+//! The crash solver takes minutes for a tenth of a second. Here every part keeps its place, its
+//! weight, its welds and its bolts, but a pressing is carried by a handful of nodes instead of
+//! thousands of triangles. Struts between the nodes push back no harder than the folding metal
+//! would, and stay short once they have been pushed: that is what eats the speed of the car.
+//! Castings move as solid bodies, joints let go at their strength, and what is no longer held by
+//! anything flies off. Struts are solved by position with a capped force, so a step of half a
+//! millisecond is stable whatever the car hits.
+//!
+//! A [`Pattern`] is worked out once for each kind of car and shared; a [`Wreck`] is one car's own
+//! damage, and costs nothing until something hits it.
+
+use crate::coarse::{Sheets, coarsen_for_show};
+use crate::kit::{Car, Finish, Trim};
+use crate::rig::{Item, Rig, Role};
+use crate::vehicle::MatterKind;
+use bevy_math::{Mat3, Quat, Vec3};
+use rayon::prelude::*;
+use std::collections::HashMap;
+
+/// Seconds in one step of the solver.
+pub const STEP: f32 = 5.0e-4;
+/// Share of the squash load at which folding metal really gives, over what thin-wall theory says.
+const FOLDING: f32 = 0.6;
+/// Share of the strain past 0.4 of its limit that a strut forgets every step.
+const CREEP: f32 = 0.5;
+/// Newtons between two nodes that have run into each other.
+const JAMMED: f32 = 2.0e4;
+/// Metres a joint stretches before it lets go.
+const GIVE: f32 = 0.03;
+/// Folds of crumpled sheet are about this long.
+const FOLD: f32 = 0.16;
+
+/// How a body holds its shape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Frame {
+    /// Folds.
+    Sheet,
+    /// Never bends.
+    Solid,
+    /// Never bends, but shatters.
+    Glass,
+}
+
+#[derive(Clone, Debug)]
+struct Body {
+    from: u32,
+    to: u32,
+    frame: Frame,
+    mass: f32,
+    /// Rolls along the road.
+    rolls: bool,
+    middle: Vec3,
+}
+
+/// Two nodes kept at their distance, up to a force.
+#[derive(Clone, Copy, Debug)]
+struct Strut {
+    a: u32,
+    b: u32,
+    long: f32,
+    /// Newtons it bears when pulled and when pushed.
+    pull: f32,
+    push: f32,
+}
+
+/// Keeps `mid` where it is between `a` and `b`, so that a flat panel has some stiffness.
+#[derive(Clone, Copy, Debug)]
+struct Bend {
+    a: u32,
+    b: u32,
+    mid: u32,
+    high: f32,
+    force: f32,
+}
+
+/// Welds and bolts close together between the same two bodies.
+#[derive(Clone, Copy, Debug)]
+struct Joint {
+    a: u32,
+    b: u32,
+    from: u32,
+    to: u32,
+}
+
+/// A part as drawn.
+#[derive(Clone, Debug)]
+pub struct Part {
+    pub name: String,
+    pub finish: Finish,
+    pub mass: f32,
+    /// Which body carries it.
+    pub body: u32,
+    /// Its share of the points and triangles of [`Pattern::skin`].
+    pub points: std::ops::Range<u32>,
+    pub tris: std::ops::Range<u32>,
+}
+
+/// Everything there is to draw.
+#[derive(Clone, Debug, Default)]
+pub struct Skin {
+    pub points: Vec<Vec3>,
+    pub normals: Vec<Vec3>,
+    pub tris: Vec<[u32; 3]>,
+    /// Up to four nodes each point hangs from.
+    hang: Vec<([u32; 4], [f32; 4])>,
+}
+
+/// One kind of car, ready to be wrecked any number of times.
+#[derive(Clone, Debug)]
+pub struct Pattern {
+    pub name: &'static str,
+    pub trim: Trim,
+    pub parts: Vec<Part>,
+    pub skin: Skin,
+    /// Middle of each wheel: front left, front right, rear left, rear right.
+    pub hubs: [Vec3; 4],
+    /// Rolling radius and width of the tyres.
+    pub tyre: (f32, f32),
+    pub mass: f32,
+    pub middle: Vec3,
+    /// Corners of the box round the car.
+    pub bounds: (Vec3, Vec3),
+    wheel_body: [u32; 4],
+    bodies: Vec<Body>,
+    nodes: Vec<Vec3>,
+    weight: Vec<f32>,
+    body_of: Vec<u32>,
+    struts: Vec<Strut>,
+    bends: Vec<Bend>,
+    /// Struts from here on belong to joints.
+    joints: Vec<Joint>,
+    /// Nodes of different bodies that must not pass through each other, and how near they may come.
+    apart: Vec<(u32, u32, f32)>,
+    /// For each node of a sheet the neighbours that tell how it is turned and stretched.
+    ring: Vec<Vec<u32>>,
+    square: Vec<Mat3>,
+    out: Vec<Vec3>,
+    /// The cabin floor and what surrounds it: where the car is, is where this is.
+    core: Vec<u32>,
+    core_body: u32,
+}
+
+/// Spread nodes over `points`, `apart` metres from each other, at least `least` of them.
+fn spread(points: &[Vec3], apart: f32, least: usize, most: usize) -> Vec<Vec3> {
+    let mid = points.iter().sum::<Vec3>() / points.len().max(1) as f32;
+    let Some(first) = points.iter().copied().max_by(|a, b| a.distance_squared(mid).total_cmp(&b.distance_squared(mid))) else { return vec![] };
+    let mut out = vec![first];
+    let mut far: Vec<f32> = points.iter().map(|p| p.distance_squared(first)).collect();
+    while out.len() < most {
+        let Some((k, d)) = far.iter().copied().enumerate().max_by(|a, b| a.1.total_cmp(&b.1)) else { break };
+        if d < 1e-6 || (d < apart * apart && out.len() >= least) {
+            break;
+        }
+        let p = points[k];
+        out.push(p);
+        for (f, q) in far.iter_mut().zip(points) {
+            *f = f.min(q.distance_squared(p));
+        }
+    }
+    out
+}
+
+/// Thickness, yield stress and width between supports of a sheet.
+#[derive(Clone, Copy, Debug, Default)]
+struct Metal {
+    thick: f32,
+    yields: f32,
+    wide: f32,
+    apart: f32,
+}
+
+/// Split the points of a mesh wherever it has a crease, and give each its normal.
+fn creased(points: &[Vec3], tris: &[[u32; 3]]) -> (Vec<Vec3>, Vec<Vec3>, Vec<[u32; 3]>) {
+    let flat: Vec<Vec3> = tris.iter().map(|t| {
+        let c = t.map(|i| points[i as usize]);
+        (c[1] - c[0]).cross(c[2] - c[0])
+    }).collect();
+    let mut at: Vec<Vec<u32>> = vec![vec![]; points.len()];
+    for (k, t) in tris.iter().enumerate() {
+        for i in t {
+            at[*i as usize].push(k as u32);
+        }
+    }
+    let (mut p, mut n, mut out) = (vec![], vec![], tris.to_vec());
+    for (i, l) in at.iter().enumerate() {
+        let from = p.len();
+        for &k in l {
+            let own = flat[k as usize].normalize_or_zero();
+            let sum: Vec3 = l.iter().map(|&j| flat[j as usize]).filter(|f| f.normalize_or_zero().dot(own) > 0.80).sum();
+            let sum = sum.normalize_or(own);
+            let j = (from..p.len()).find(|&j| Vec3::dot(n[j], sum) > 0.995).unwrap_or_else(|| {
+                p.push(points[i]);
+                n.push(sum);
+                p.len() - 1
+            });
+            for c in 0..3 {
+                if tris[k as usize][c] == i as u32 {
+                    out[k as usize][c] = j as u32;
+                }
+            }
+        }
+    }
+    (p, n, out)
+}
+
+/// How long the edges of a part may be drawn, and how far off its true shape.
+fn drawn(f: Finish, solid: bool) -> (f32, f32) {
+    match f {
+        Finish::Paint | Finish::Second => (0.032, 5e-4),
+        Finish::Chrome | Finish::LampGlass | Finish::RedLens | Finish::AmberLens | Finish::Red | Finish::Amber | Finish::Mirror | Finish::Dial => (0.03, 5e-4),
+        Finish::Tyre | Finish::White => (0.04, 3e-3),
+        Finish::Silver => (0.04, 1.0e-3),
+        Finish::Glass | Finish::Pane => (0.05, 5e-4),
+        _ if solid => (0.06, 2.5e-3),
+        _ => (0.05, 2.0e-3),
+    }
+}
+
+impl Pattern {
+    /// Work out the light version of a car. Takes a second or so.
+    #[must_use]
+    pub fn new(car: &Car) -> Self {
+        let (pieces, fixes) = (car.make)();
+        let finish: Vec<Finish> = pieces.iter().map(|p| p.finish).collect();
+        let items: Vec<Item> = pieces.into_iter().map(Item::from).collect();
+        // the big solver's car knows where every weld lands
+        let rig = Rig::new(items, &fixes, vec![], Vec3::ZERO, 0.05, 5.0e-6);
+        let items = rig.items();
+        let mut bodies: Vec<Body> = vec![];
+        let mut metal: Vec<Metal> = vec![];
+        let mut cloud: Vec<Vec<Vec3>> = vec![];
+        let mut lumps: HashMap<&str, u32> = HashMap::new();
+        let mut body = vec![u32::MAX; items.len()];
+        for (i, p) in items.iter().enumerate() {
+            let (frame, m) = match &p.role {
+                Role::Sheet(m) if matches!(m.kind, MatterKind::Glass) => (Frame::Glass, Metal::default()),
+                Role::Sheet(m) => (Frame::Sheet, Metal { thick: p.sheet, yields: m.flow(0.06), ..Metal::default() }),
+                Role::Lump(..) => (Frame::Solid, Metal::default()),
+                Role::Rides(_) => continue,
+            };
+            let k = match &p.role {
+                Role::Lump(n, _) => *lumps.entry(n).or_insert(bodies.len() as u32),
+                _ => bodies.len() as u32,
+            };
+            if k as usize == bodies.len() {
+                bodies.push(Body { from: 0, to: 0, frame, mass: 0.0, rolls: false, middle: Vec3::ZERO });
+                metal.push(m);
+                cloud.push(vec![]);
+            }
+            body[i] = k;
+            bodies[k as usize].mass += p.mass;
+            let own = &rig.nets[i];
+            cloud[k as usize].extend(if own.is_empty() { &p.mesh.points } else { own });
+        }
+        for (i, p) in items.iter().enumerate() {
+            if let Role::Rides(on) = &p.role {
+                let j = items.iter().position(|q| q.name == *on).expect("the rig has checked this");
+                body[i] = body[j];
+                bodies[body[j] as usize].mass += p.mass;
+            }
+        }
+        // nodes
+        let (mut nodes, mut weight, mut body_of) = (vec![], vec![], vec![]);
+        for (k, b) in bodies.iter_mut().enumerate() {
+            let c = &cloud[k];
+            let (lo, hi) = c.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
+            let mut e = (hi - lo).to_array();
+            e.sort_by(f32::total_cmp);
+            if b.frame == Frame::Sheet && e[2] < 0.3 {
+                b.frame = Frame::Solid; // too small to fold
+            }
+            let m = &mut metal[k];
+            m.wide = e[1].clamp(0.05, 0.4);
+            m.apart = match b.frame {
+                Frame::Sheet => (0.9 * e[1]).clamp(0.10, 0.21),
+                _ => (0.5 * e[2]).clamp(0.08, 0.30),
+            };
+            let n = spread(c, m.apart, 4, if b.frame == Frame::Sheet { 160 } else { 14 });
+            b.from = nodes.len() as u32;
+            weight.extend(std::iter::repeat_n(n.len() as f32 / b.mass.max(0.02), n.len()));
+            body_of.extend(std::iter::repeat_n(k as u32, n.len()));
+            nodes.extend(n);
+            b.to = nodes.len() as u32;
+            b.middle = nodes[b.from as usize..].iter().sum::<Vec3>() / (b.to - b.from) as f32;
+        }
+        let of = |k: u32| bodies[k as usize].from..bodies[k as usize].to;
+        // struts and bends inside each sheet
+        let (mut struts, mut bends) = (vec![], vec![]);
+        let mut ring = vec![vec![]; nodes.len()];
+        for (k, b) in bodies.iter().enumerate().filter(|b| b.1.frame == Frame::Sheet) {
+            let m = metal[k];
+            let from = struts.len();
+            for i in b.from..b.to {
+                let p = nodes[i as usize];
+                let mut near: Vec<(f32, u32)> = (b.from..b.to).filter(|j| *j != i).map(|j| (p.distance(nodes[j as usize]), j)).collect();
+                near.sort_by(|a, b| a.0.total_cmp(&b.0));
+                // always enough to stand up by, never across a hole
+                let keep = near.iter().enumerate().filter(|(n, x)| *n < 4 || (x.0 < 2.0 * m.apart && *n < 14)).map(|x| *x.1);
+                for (d, j) in keep {
+                    if j > i || !near_of(&nodes, b, j, i, m.apart) {
+                        struts.push(Strut { a: i, b: j, long: d, pull: 0.0, push: 0.0 });
+                    }
+                }
+                let r: Vec<u32> = near.iter().take(8).map(|x| x.1).collect();
+                let mut pairs: Vec<(f32, u32, u32)> = vec![];
+                for (n, &a) in r.iter().enumerate() {
+                    for &c in &r[n + 1..] {
+                        let (u, v) = ((nodes[a as usize] - p).normalize_or_zero(), (nodes[c as usize] - p).normalize_or_zero());
+                        if u.dot(v) < -0.75 {
+                            pairs.push((u.dot(v), a, c));
+                        }
+                    }
+                }
+                pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+                for &(_, a, c) in pairs.iter().take(3) {
+                    let high = (0.5 * (nodes[a as usize] + nodes[c as usize])).distance(p);
+                    // pressed panels are some twenty times stiffer than flat sheet
+                    let force = 20.0 * m.yields * m.thick * m.thick;
+                    bends.push(Bend { a, b: c, mid: i, high, force });
+                }
+                ring[i as usize] = r;
+            }
+            let per = 2.0 * (struts.len() - from) as f32 / (b.to - b.from) as f32;
+            let squash = m.yields * m.thick * m.apart / (0.25 * per);
+            // mean folding load of a thin-walled box over its squash load
+            let folds = (FOLDING * 3.27 * (m.thick / m.wide).powf(2.0 / 3.0)).min(1.0);
+            for s in &mut struts[from..] {
+                (s.pull, s.push) = (squash, squash * folds);
+            }
+        }
+        // welds and bolts, gathered
+        let mut spots: Vec<(u32, u32, Vec3, f32)> = vec![];
+        for (&(a, b), &(p, f)) in rig.joints.iter().zip(&rig.spots) {
+            let (a, b) = (body[a as usize], body[b as usize]);
+            if a == b {
+                continue;
+            }
+            match spots.iter_mut().find(|s| s.0 == a && s.1 == b && s.2.distance(p) < 0.16) {
+                Some(s) => s.3 += f,
+                None => spots.push((a, b, p, f)),
+            }
+        }
+        let mut joints = vec![];
+        for (a, b, p, f) in spots {
+            let near = |k: u32, n: usize| {
+                let mut l: Vec<(f32, u32)> = of(k).map(|i| (nodes[i as usize].distance(p), i)).collect();
+                l.sort_by(|x, y| x.0.total_cmp(&y.0));
+                l.truncate(n);
+                l
+            };
+            let from = struts.len() as u32;
+            let (na, nb) = (near(a, 2), near(b, 3));
+            let each = f * 2.0 / (na.len() * nb.len()) as f32;
+            for (_, i) in &na {
+                for (_, j) in &nb {
+                    struts.push(Strut { a: *i, b: *j, long: nodes[*i as usize].distance(nodes[*j as usize]), pull: each, push: each.max(2.0e4) });
+                }
+            }
+            joints.push(Joint { a, b, from, to: struts.len() as u32 });
+        }
+        // what may run into what
+        let mut cells: HashMap<[i32; 3], Vec<u32>> = HashMap::new();
+        const NEAR: f32 = 0.42;
+        for (i, p) in nodes.iter().enumerate() {
+            cells.entry((*p / NEAR).floor().as_ivec3().to_array()).or_default().push(i as u32);
+        }
+        let tied: std::collections::HashSet<(u32, u32)> = joints.iter().map(|j| (j.a.min(j.b), j.a.max(j.b))).collect();
+        let mut apart: Vec<(u32, u32, f32)> = (0..nodes.len() as u32).into_par_iter().flat_map_iter(|i| {
+            let p = nodes[i as usize];
+            let k = (p / NEAR).floor().as_ivec3();
+            let mut l: Vec<(f32, u32)> = vec![];
+            for x in -1..=1 {
+                for y in -1..=1 {
+                    for z in -1..=1 {
+                        for &j in cells.get(&[k.x + x, k.y + y, k.z + z]).into_iter().flatten() {
+                            let (a, b) = (body_of[i as usize], body_of[j as usize]);
+                            let d = nodes[j as usize].distance(p);
+                            if a != b && d < NEAR && d > 0.03 && !(d < 0.2 && tied.contains(&(a.min(b), a.max(b)))) {
+                                l.push((d, j));
+                            }
+                        }
+                    }
+                }
+            }
+            l.sort_by(|x, y| x.0.total_cmp(&y.0));
+            // the nearest in every direction
+            let mut taken: Vec<Vec3> = vec![];
+            let mut out = vec![];
+            for (d, j) in l {
+                let u = (nodes[j as usize] - p) / d;
+                if taken.iter().all(|t| t.dot(u) < 0.72) {
+                    taken.push(u);
+                    let solid = [i, j].into_iter().filter(|n| bodies[body_of[*n as usize] as usize].frame != Frame::Sheet).count();
+                    out.push((i.min(j), i.max(j), [0.12, 0.2, 0.3][solid] * d));
+                }
+            }
+            out
+        }).collect();
+        apart.sort_by_key(|x| (x.0, x.1));
+        apart.dedup_by_key(|x| (x.0, x.1));
+        // how sheets are turned
+        let all = nodes.iter().sum::<Vec3>() / nodes.len() as f32;
+        let mut out = vec![Vec3::Y; nodes.len()];
+        let mut square = vec![Mat3::IDENTITY; nodes.len()];
+        for i in 0..nodes.len() {
+            if ring[i].is_empty() {
+                continue;
+            }
+            let e: Vec<Vec3> = ring[i].iter().map(|j| nodes[*j as usize] - nodes[i]).collect();
+            out[i] = facing(&e, nodes[i] - all);
+            square[i] = squares(&e, &e, out[i], out[i]).inverse();
+        }
+        // where the wheels are
+        let mut hubs = [Vec3::ZERO; 4];
+        let mut wheel_body = [u32::MAX; 4];
+        let mut tyre = (0.3, 0.2);
+        for (i, p) in items.iter().enumerate().filter(|(i, p)| finish[*i] == Finish::Tyre && !p.name.contains("spare")) {
+            let (lo, hi) = p.mesh.points.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
+            let k = usize::from(p.name.contains("rear")) * 2 + usize::from(p.name.contains("right"));
+            hubs[k] = 0.5 * (lo + hi);
+            tyre = (0.5 * (hi.y - lo.y), hi.x - lo.x);
+            wheel_body[k] = body[i];
+            bodies[body[i] as usize].rolls = true;
+        }
+        let base = hubs[0].z - hubs[2].z;
+        // floor and sills between the wheels
+        let core: Vec<u32> = (0..nodes.len() as u32).filter(|i| {
+            let (p, b) = (nodes[*i as usize], &bodies[body_of[*i as usize] as usize]);
+            let u = (hubs[0].z - p.z) / base;
+            b.frame == Frame::Sheet && (0.36..0.86).contains(&u) && p.y < hubs[0].y + 0.25
+        }).collect();
+        let mut votes: HashMap<u32, u32> = HashMap::new();
+        for i in &core {
+            *votes.entry(body_of[*i as usize]).or_default() += 1;
+        }
+        let core_body = votes.into_iter().max_by_key(|v| (v.1, v.0)).map_or(0, |v| v.0);
+        // what is drawn
+        let done: Vec<_> = items.par_iter().enumerate().with_max_len(1).map(|(i, p)| {
+            let b = &bodies[body[i] as usize];
+            let (size, off) = drawn(finish[i], b.frame != Frame::Sheet);
+            let fine = Sheets { part: vec![0; p.mesh.tris.len()], points: p.mesh.points.clone(), tris: p.mesh.tris.clone() };
+            let c = coarsen_for_show(&fine, size, off).sheets;
+            let (points, normals, tris) = creased(&c.points, &c.tris);
+            // small things hang from one spot, so that they stay in one piece
+            let mid = p.mesh.points.iter().sum::<Vec3>() / p.mesh.points.len().max(1) as f32;
+            let small = matches!(p.role, Role::Rides(_)) && p.mesh.points.iter().all(|q| q.distance(mid) < 0.12);
+            let hang = points.iter().map(|q| hang(if small { mid } else { *q }, &nodes, b)).collect::<Vec<_>>();
+            (points, normals, tris, hang)
+        }).collect();
+        let mut skin = Skin::default();
+        let mut parts = vec![];
+        for (i, (p, (points, normals, tris, hang))) in items.iter().zip(done).enumerate() {
+            let (a, t) = (skin.points.len() as u32, skin.tris.len() as u32);
+            skin.points.extend(points);
+            skin.normals.extend(normals);
+            skin.hang.extend(hang);
+            skin.tris.extend(tris.iter().map(|t| t.map(|i| i + a)));
+            parts.push(Part { name: p.name.clone(), finish: finish[i], mass: p.mass, body: body[i], points: a..skin.points.len() as u32, tris: t..skin.tris.len() as u32 });
+        }
+        let bounds = nodes.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
+        let mass = bodies.iter().map(|b| b.mass).sum();
+        let middle = nodes.iter().zip(&weight).map(|(p, w)| *p / *w).sum::<Vec3>() / weight.iter().map(|w| 1.0 / w).sum::<f32>();
+        Self { name: car.name, trim: car.trim, parts, skin, hubs, tyre, mass, middle, bounds, wheel_body, bodies, nodes, weight, body_of, struts, bends, joints, apart, ring, square, out, core, core_body }
+    }
+
+    /// Nodes, struts, joints and pairs that may touch.
+    #[must_use]
+    pub fn size(&self) -> [usize; 4] {
+        [self.nodes.len(), self.struts.len(), self.joints.len(), self.apart.len()]
+    }
+}
+
+/// Would `j`, going through its own neighbours, have picked `i` as well?
+fn near_of(nodes: &[Vec3], b: &Body, j: u32, i: u32, apart: f32) -> bool {
+    let d = nodes[j as usize].distance(nodes[i as usize]);
+    let closer = (b.from..b.to).filter(|k| *k != j && nodes[*k as usize].distance(nodes[j as usize]) < d).count();
+    closer < 4 || (d < 2.0 * apart && closer < 14)
+}
+
+fn hang(p: Vec3, nodes: &[Vec3], b: &Body) -> ([u32; 4], [f32; 4]) {
+    let mut l: Vec<(f32, u32)> = (b.from..b.to).map(|i| (nodes[i as usize].distance(p), i)).collect();
+    l.sort_by(|x, y| x.0.total_cmp(&y.0));
+    // fades to nothing where the next one takes over
+    let far = l.get(4).map_or(l.last().map_or(1.0, |x| x.0 * 1.5), |x| x.0).max(1e-4);
+    let (mut n, mut w) = ([b.from; 4], [0.0; 4]);
+    for (k, (d, i)) in l.iter().take(4).enumerate() {
+        n[k] = *i;
+        w[k] = (1.0 - d / far).max(0.0).powi(2) / (d + 0.02) + 1e-6;
+    }
+    let sum: f32 = w.iter().sum();
+    (n, w.map(|x| x / sum))
+}
+
+/// The way a patch of sheet faces, on the side of `side`.
+fn facing(e: &[Vec3], side: Vec3) -> Vec3 {
+    let mut n = Vec3::ZERO;
+    for (k, a) in e.iter().enumerate() {
+        for b in &e[k + 1..] {
+            let c = a.cross(*b);
+            n += if c.dot(if n == Vec3::ZERO { side } else { n }) < 0.0 { -c } else { c };
+        }
+    }
+    let n = n.normalize_or(Vec3::Y);
+    if n.dot(side) < 0.0 { -n } else { n }
+}
+
+/// Sum of `now * was^T`, with the normals standing in for the missing thickness.
+fn squares(now: &[Vec3], was: &[Vec3], n: Vec3, n0: Vec3) -> Mat3 {
+    let outer = |a: Vec3, b: Vec3| Mat3::from_cols(a * b.x, a * b.y, a * b.z);
+    let size: f32 = was.iter().map(|w| w.length_squared()).sum::<f32>() * 0.5;
+    now.iter().zip(was).fold(outer(n, n0) * size, |m, (a, b)| m + outer(*a, *b))
+}
+
+/// Turn `q` towards the rotation in `a`.
+fn turn(a: &Mat3, mut q: Quat, rounds: usize) -> Quat {
+    for _ in 0..rounds {
+        let r = Mat3::from_quat(q);
+        let top = r.x_axis.cross(a.x_axis) + r.y_axis.cross(a.y_axis) + r.z_axis.cross(a.z_axis);
+        let low = (r.x_axis.dot(a.x_axis) + r.y_axis.dot(a.y_axis) + r.z_axis.dot(a.z_axis)).abs() + 1e-9;
+        let w = top / low;
+        if w.length_squared() < 1e-14 {
+            break;
+        }
+        q = (Quat::from_scaled_axis(w.clamp_length_max(1.0)) * q).normalize();
+    }
+    q
+}
+
+/// Something solid next to a node: everything behind `at` is inside.
+#[derive(Clone, Copy, Debug)]
+pub struct Face {
+    pub at: Vec3,
+    pub normal: Vec3,
+    pub velocity: Vec3,
+    pub friction: f32,
+}
+
+/// One car's damage.
+#[derive(Clone, Debug)]
+pub struct Wreck {
+    pub pattern: std::sync::Arc<Pattern>,
+    /// Where every node is, in the world while it crashes.
+    pub at: Vec<Vec3>,
+    pub speed: Vec<Vec3>,
+    /// Length of each strut now; below zero once it is gone.
+    long: Vec<f32>,
+    high: Vec<f32>,
+    /// How near each pair may come; less once it has been squeezed.
+    near: Vec<f32>,
+    turned: Vec<Quat>,
+    /// Panes that have shattered.
+    gone: Vec<bool>,
+    /// Bodies nothing holds to the cabin any more.
+    loose: Vec<bool>,
+    was: Vec<Vec3>,
+    /// Seconds spent crashing.
+    pub time: f32,
+    /// Joules eaten by bent metal and torn joints so far.
+    pub eaten: f32,
+    /// Push of everything outside since last asked, newton seconds.
+    pub pushed: Vec3,
+    pub broken: u32,
+}
+
+impl Wreck {
+    /// An unharmed car, standing where it was drawn.
+    #[must_use]
+    pub fn new(pattern: std::sync::Arc<Pattern>) -> Self {
+        let p = &pattern;
+        Self {
+            at: p.nodes.clone(),
+            speed: vec![Vec3::ZERO; p.nodes.len()],
+            long: p.struts.iter().map(|s| s.long).collect(),
+            high: p.bends.iter().map(|b| b.high).collect(),
+            near: p.apart.iter().map(|a| a.2).collect(),
+            turned: vec![Quat::IDENTITY; p.bodies.len()],
+            gone: vec![false; p.bodies.len()],
+            loose: vec![false; p.bodies.len()],
+            was: p.nodes.clone(),
+            time: 0.0,
+            eaten: 0.0,
+            pushed: Vec3::ZERO,
+            broken: 0,
+            pattern,
+        }
+    }
+
+    /// Put the car, bent as it is, at a place, moving.
+    pub fn place(&mut self, to: Vec3, q: Quat, v: Vec3, spin: Vec3) {
+        for i in 0..self.at.len() {
+            let r = q * self.at[i];
+            self.at[i] = to + r;
+            self.speed[i] = v + spin.cross(r);
+        }
+        for t in &mut self.turned {
+            *t = q * *t;
+        }
+    }
+
+    /// Step once. `faces` lists for each node it names what it may touch.
+    #[allow(clippy::too_many_lines)]
+    pub fn step(&mut self, faces: &[(u32, Face)]) {
+        let p = std::sync::Arc::clone(&self.pattern);
+        let (w, dt) = (&p.weight, STEP);
+        self.time += dt;
+        self.was.copy_from_slice(&self.at);
+        for (x, v) in self.at.iter_mut().zip(&mut self.speed) {
+            v.y -= 9.81 * dt;
+            *x += *v * dt;
+        }
+        let x = &mut self.at;
+        let mut eaten = 0.0;
+        for (s, long) in p.struts.iter().zip(&mut self.long) {
+            if *long < 0.0 {
+                continue;
+            }
+            let (a, b) = (s.a as usize, s.b as usize);
+            let d = x[b] - x[a];
+            let l = d.length();
+            if l < 1e-6 {
+                continue;
+            }
+            let c = l - *long;
+            let ww = w[a] + w[b];
+            let force = if c > 0.0 { s.pull } else { s.push };
+            let most = force * dt * dt * ww;
+            let mut fix = c;
+            if c.abs() > most {
+                fix = c.signum() * most;
+                *long += c - fix;
+                eaten += force * (c - fix).abs();
+            }
+            // metal near its limit creeps, so that little of the blow is given back
+            if fix.abs() > 0.4 * most {
+                let slip = CREEP * (fix - 0.4 * fix.signum() * most);
+                *long += slip;
+                eaten += force * slip.abs();
+            }
+            let f = d * (fix / (l * ww));
+            x[a] += f * w[a];
+            x[b] -= f * w[b];
+        }
+        for (s, high) in p.bends.iter().zip(&mut self.high) {
+            let (a, b, m) = (s.a as usize, s.b as usize, s.mid as usize);
+            let d = 0.5 * (x[a] + x[b]) - x[m];
+            let l = d.length();
+            if l < 1e-5 {
+                continue;
+            }
+            let c = l - *high;
+            let ww = w[m] + 0.25 * (w[a] + w[b]);
+            let most = s.force * dt * dt * ww;
+            let mut fix = c;
+            if c.abs() > most {
+                fix = c.signum() * most;
+                *high += c - fix;
+                eaten += s.force * (c - fix).abs();
+            }
+            let f = d * (fix / (l * ww));
+            x[m] += f * w[m];
+            x[a] -= f * (0.5 * w[a]);
+            x[b] -= f * (0.5 * w[b]);
+        }
+        self.eaten += eaten;
+        for (&(a, b, _), near) in p.apart.iter().zip(&mut self.near) {
+            let (a, b) = (a as usize, b as usize);
+            let d = x[b] - x[a];
+            let l2 = d.length_squared();
+            if l2 < *near * *near && l2 > 1e-10 && !self.gone[p.body_of[a] as usize] && !self.gone[p.body_of[b] as usize] {
+                let l = l2.sqrt();
+                // squeezed this hard, whatever is in between gives way for good
+                let ww = w[a] + w[b];
+                let mut fix = l - *near;
+                let most = JAMMED * dt * dt * ww;
+                if -fix > most {
+                    fix = -most;
+                    *near = l + most;
+                }
+                let f = d * (fix / (l * ww));
+                x[a] += f * w[a];
+                x[b] -= f * w[b];
+            }
+        }
+        for (k, b) in p.bodies.iter().enumerate().filter(|b| b.1.frame != Frame::Sheet) {
+            let r = b.from as usize..b.to as usize;
+            let c = x[r.clone()].iter().sum::<Vec3>() / r.len() as f32;
+            let mut m = Mat3::ZERO;
+            for i in r.clone() {
+                let (a, o) = (x[i] - c, p.nodes[i] - b.middle);
+                m += Mat3::from_cols(a * o.x, a * o.y, a * o.z);
+            }
+            let q = turn(&m, self.turned[k], 2);
+            self.turned[k] = q;
+            let mut off = 0.0f32;
+            for i in r {
+                let to = c + q * (p.nodes[i] - b.middle);
+                off = off.max(to.distance_squared(x[i]));
+                x[i] = to;
+            }
+            // a pane bent by its frame
+            if b.frame == Frame::Glass && !self.gone[k] && off > 0.006 * 0.006 {
+                self.gone[k] = true;
+            }
+        }
+        let forth = self.turned[p.core_body as usize] * Vec3::Z;
+        for (i, f) in faces {
+            let i = *i as usize;
+            let deep = (x[i] - f.at - f.velocity * dt).dot(f.normal);
+            if deep >= 0.0 {
+                continue;
+            }
+            let mut fix = f.normal * -deep;
+            // rub, up to the push
+            let s = x[i] - self.was[i] - f.velocity * dt;
+            let mut s = s - f.normal * s.dot(f.normal);
+            if p.bodies[p.body_of[i] as usize].rolls {
+                let along = (forth - f.normal * forth.dot(f.normal)).normalize_or_zero();
+                s -= along * (0.96 * s.dot(along));
+            }
+            let l = s.length();
+            if l > 1e-9 {
+                fix -= s * ((f.friction * -deep).min(l) / l);
+            }
+            x[i] += fix;
+            self.pushed += fix / (w[i] * dt);
+        }
+        for ((v, x), was) in self.speed.iter_mut().zip(&self.at).zip(&self.was) {
+            *v = (*x - *was) / dt;
+        }
+    }
+
+    /// Let go of joints that have stretched too far, and find what has come off.
+    pub fn sort_out(&mut self) {
+        let p = std::sync::Arc::clone(&self.pattern);
+        let mut root: Vec<u32> = (0..p.bodies.len() as u32).collect();
+        fn find(root: &mut [u32], mut i: u32) -> u32 {
+            while root[i as usize] != i {
+                root[i as usize] = root[root[i as usize] as usize];
+                i = root[i as usize];
+            }
+            i
+        }
+        for j in &p.joints {
+            let r = j.from as usize..j.to as usize;
+            if self.long[r.start] < 0.0 {
+                continue;
+            }
+            let worst = r.clone().map(|k| self.long[k] - p.struts[k].long).fold(f32::MIN, f32::max);
+            if worst > GIVE || self.gone[j.a as usize] || self.gone[j.b as usize] {
+                self.long[r].fill(-1.0);
+                self.broken += 1;
+                continue;
+            }
+            let (a, b) = (find(&mut root, j.a), find(&mut root, j.b));
+            root[a as usize] = b;
+        }
+        let home = find(&mut root, p.core_body);
+        for k in 0..p.bodies.len() as u32 {
+            self.loose[k as usize] = find(&mut root, k) != home;
+        }
+    }
+
+    /// Where the cabin is and how it is turned, against the car as drawn.
+    #[must_use]
+    pub fn pose(&self) -> (Vec3, Quat) {
+        let p = &self.pattern;
+        let n = p.core.len() as f32;
+        let (mut c, mut c0) = (Vec3::ZERO, Vec3::ZERO);
+        for &i in &p.core {
+            c += self.at[i as usize];
+            c0 += p.nodes[i as usize];
+        }
+        (c, c0) = (c / n, c0 / n);
+        let mut m = Mat3::ZERO;
+        for &i in &p.core {
+            let (a, o) = (self.at[i as usize] - c, p.nodes[i as usize] - c0);
+            m += Mat3::from_cols(a * o.x, a * o.y, a * o.z);
+        }
+        let q = turn(&m, self.turned[p.core_body as usize], 30);
+        (c - q * c0, q)
+    }
+
+    /// Speed of the cabin.
+    #[must_use]
+    pub fn cabin(&self) -> Vec3 {
+        self.pattern.core.iter().map(|i| self.speed[*i as usize]).sum::<Vec3>() / self.pattern.core.len() as f32
+    }
+
+    /// Energy of motion.
+    #[must_use]
+    pub fn moving(&self) -> f32 {
+        self.speed.iter().zip(&self.pattern.weight).map(|(v, w)| 0.5 * v.length_squared() / w).sum()
+    }
+
+    /// Is this part still there, and still on the car?
+    #[must_use]
+    pub fn holds(&self, part: usize) -> bool {
+        let b = self.pattern.parts[part].body as usize;
+        !self.gone[b] && !self.loose[b]
+    }
+
+    /// Has this pane shattered?
+    #[must_use]
+    pub fn shattered(&self, part: usize) -> bool {
+        self.gone[self.pattern.parts[part].body as usize]
+    }
+
+    /// Points and normals of everything drawn, as bent.
+    #[must_use]
+    pub fn skin(&self) -> (Vec<Vec3>, Vec<Vec3>) {
+        let p = &self.pattern;
+        // turn, stretch and shortening at each node
+        let field: Vec<(Mat3, Vec3, f32, Vec3)> = (0..self.at.len()).into_par_iter().with_min_len(64).map(|i| {
+            if p.ring[i].is_empty() {
+                let q = self.turned[p.body_of[i] as usize];
+                return (Mat3::from_quat(q), q * Vec3::Y, 0.0, Vec3::Z);
+            }
+            let (mut now, mut was) = ([Vec3::ZERO; 8], [Vec3::ZERO; 8]);
+            let n = p.ring[i].len();
+            for (k, j) in p.ring[i].iter().enumerate() {
+                now[k] = self.at[*j as usize] - self.at[i];
+                was[k] = p.nodes[*j as usize] - p.nodes[i];
+            }
+            let (now, was) = (&now[..n], &was[..n]);
+            // first the turn, with the old normal as a hint, then the stretch
+            let q = turn(&squares(now, was, Vec3::ZERO, Vec3::ZERO), self.turned[p.core_body as usize], 12);
+            let up = q * p.out[i];
+            let f = squares(now, was, up, p.out[i]) * p.square[i];
+            // which way it has been pressed together most
+            let g = f.transpose() * f;
+            let mut best = (1.0f32, Vec3::Z);
+            for w in was {
+                let u = w.normalize_or_zero();
+                let s = u.dot(g * u).max(0.0).sqrt();
+                if s < best.0 {
+                    best = (s, u);
+                }
+            }
+            (f, up, best.0.clamp(0.25, 1.0), best.1)
+        }).collect();
+        let points: Vec<Vec3> = p.skin.points.par_iter().zip(&p.skin.hang).with_min_len(512).map(|(q, (n, w))| {
+            let (mut at, mut up, mut deep) = (Vec3::ZERO, Vec3::ZERO, 0.0);
+            for k in 0..4 {
+                let i = n[k] as usize;
+                let (f, u, s, d) = &field[i];
+                at += w[k] * (self.at[i] + *f * (*q - p.nodes[i]));
+                up += w[k] * *u;
+                if *s > 0.0 && *s < 0.94 {
+                    // the length that has gone is in the folds
+                    let high = FOLD / std::f32::consts::PI * ((0.94 - s) / s).sqrt() * 0.8;
+                    let wavy = |a: Vec3, by: f32| (q.dot(a) + by).sin();
+                    let sway = wavy(Vec3::new(5.0, 7.0, 3.0), 0.0) + 0.5 * wavy(Vec3::new(-11.0, 6.0, 13.0), 1.0);
+                    // no two folds are equally deep
+                    let much = 0.55 + 0.45 * wavy(Vec3::new(13.0, -9.0, 8.0), 2.0) * wavy(Vec3::new(-4.0, 15.0, 11.0), 0.5);
+                    let along = d.abs();
+                    let turn = std::f32::consts::TAU / FOLD;
+                    // sharp ridges and wide valleys, as sheet folds
+                    let ridge = |x: f32| 1.0 - 2.0 * (0.5 * (x * turn + 1.5 * sway)).sin().abs();
+                    let wave = along.x * ridge(q.x) + along.y * ridge(q.y) + along.z * ridge(q.z);
+                    deep += w[k] * much * high.min(0.035) * wave;
+                }
+            }
+            at + up.normalize_or_zero() * deep
+        }).collect();
+        let mut sum = vec![Vec3::ZERO; points.len()];
+        let mut old = vec![Vec3::ZERO; points.len()];
+        for t in &p.skin.tris {
+            let c = t.map(|i| points[i as usize]);
+            let o = t.map(|i| p.skin.points[i as usize]);
+            let (n, m) = ((c[1] - c[0]).cross(c[2] - c[0]), (o[1] - o[0]).cross(o[2] - o[0]));
+            for i in t {
+                sum[*i as usize] += n;
+                old[*i as usize] += m;
+            }
+        }
+        let normals = (0..points.len()).into_par_iter().with_min_len(512).map(|i| {
+            let (n, w) = &p.skin.hang[i];
+            let f = &field[n[(0..4).max_by(|a, b| w[*a].total_cmp(&w[*b])).unwrap_or(0)] as usize].0;
+            // keep the fine normal where nothing has folded
+            let kept = (*f * p.skin.normals[i]).normalize_or_zero() - (*f * old[i].normalize_or_zero()).normalize_or_zero();
+            (sum[i].normalize_or_zero() + kept).normalize_or(p.skin.normals[i])
+        }).collect();
+        (points, normals)
+    }
+}

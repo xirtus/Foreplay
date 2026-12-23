@@ -55,9 +55,13 @@ pub struct Rig {
     pub crash: Crash,
     /// The two parts each tie of the solver joins.
     pub joints: Vec<(u32, u32)>,
+    /// Where each tie sits on the new car, and the newtons it holds.
+    pub spots: Vec<(Vec3, f32)>,
     /// Glass that has fallen out of its frame.
     pub crumbs: Vec<Crumb>,
     items: Vec<Item>,
+    /// Points spread evenly over each part; none for those that never touch anything.
+    pub(crate) nets: Vec<Vec<Vec3>>,
     ways: Vec<Way>,
     /// Glass triangles still whole at the last look: where they are in the solver.
     panes: Vec<u32>,
@@ -163,6 +167,7 @@ impl Rig {
                 }
             })
             .collect();
+        let nets = coarse.iter().map(|c| c.as_ref().map_or_else(Vec::new, |c| c.sheets.points.clone())).collect();
         let mut lumps: HashMap<&String, u32> = HashMap::new();
         let mut first: Vec<(u32, u32)> = vec![(0, 0); items.len()];
         for (i, (p, c)) in items.iter().zip(coarse).enumerate() {
@@ -292,6 +297,7 @@ impl Rig {
             std::iter::repeat_n((find(a) as u32, find(b) as u32), m.as_ref().map_or(0, Vec::len))
         }).collect();
         s.ties = made.into_iter().flatten().flatten().collect();
+        let spots = s.ties.iter().map(|t| (s.points[t.node as usize], t.strength)).collect();
         s.velocity = vec![speed; s.points.len()];
         let ways = ways.into_iter().map(|w| w.unwrap_or(Way::Lump(u32::MAX))).collect();
         let panes = (0..s.tris.len() as u32).filter(|t| {
@@ -299,7 +305,7 @@ impl Rig {
             k.solid.is_none() && k.matter.kind == MatterKind::Glass
         }).collect();
         let floor = s.walls.iter().filter(|w| w.normal.y > 0.9).map(|w| w.at.y).fold(f32::MIN, f32::max);
-        Self { crumbs: vec![], panes, floor, crash: Crash::new(s), joints, items, ways }
+        Self { crumbs: vec![], panes, floor, crash: Crash::new(s), joints, spots, nets, items, ways }
     }
 
     /// Run for `seconds`, breaking glass into crumbs and letting them fall.

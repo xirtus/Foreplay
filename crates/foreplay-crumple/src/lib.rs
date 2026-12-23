@@ -9,6 +9,7 @@ pub mod corduroy;
 pub mod deck;
 pub mod kit;
 pub mod lab;
+pub mod live;
 pub mod poplin;
 pub mod rig;
 pub mod roadster;
