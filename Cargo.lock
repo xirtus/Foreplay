@@ -1886,6 +1886,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-colossus"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "foreplay-polyamour",
+ "foreplay-tessera-scatter",
+ "image",
+ "pollster",
+ "rayon",
+ "wgpu",
+]
+
+[[package]]
 name = "foreplay-core"
 version = "1.1.0"
 dependencies = [

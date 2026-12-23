@@ -1,0 +1,22 @@
+[package]
+name = "foreplay-colossus"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Giants for city-sized scenes: bodies sculpted from bones and muscles, skinned to a skeleton, that walk with the weight of their size"
+
+[dependencies]
+bevy_math = { workspace = true }
+rayon = "1"
+
+[dev-dependencies]
+foreplay-tessera-scatter = { path = "../foreplay-tessera-scatter" }
+foreplay-polyamour = { path = "../foreplay-polyamour" }
+wgpu = { workspace = true }
+bytemuck = { workspace = true }
+pollster = { workspace = true }
+image = { workspace = true }
+
+[lints]
+workspace = true
