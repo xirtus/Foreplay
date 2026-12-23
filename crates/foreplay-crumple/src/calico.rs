@@ -237,7 +237,7 @@ fn panels(b: &mut Bench) {
 
     b.stage = 7;
     let ahead = |p: Vec3| r(p).x - edge(p.y);
-    let front = walls.keep(|p| ahead(p) + GAP).drop(|p| screen(p)).drop(lamp_hole);
+    let front = walls.keep(|p| ahead(p) + GAP).drop(screen).drop(lamp_hole);
     b.sheet("front panel", fold(front.clone(), 0.002, 0.012).both(), Finish::Paint, 1.0, 17.5, &mild);
     cream(b, "front panel", &front, "front panel", true);
     glaze(b, "windscreen ~", walls.keep(screen), "front panel", 6.0, 4.4, &laminated(), true);
@@ -518,7 +518,7 @@ fn shell(b: &mut Bench) {
         let p = on_nose(y.abs(), 1.352, -0.004);
         c(r(p).x + 0.085 * s, y, 1.352 - 0.012 * s)
     }), Finish::Second, 1.0, 3.0, &mild);
-    for (i, x) in [0.720f32, 1.480, 2.020, 2.580, 3.140, 3.760].into_iter().enumerate() {
+    for (i, x) in [0.720f32, 1.480, 2.020, 2.580, 3.145, 3.760].into_iter().enumerate() {
         b.sheet(&format!("roof bow {}", i + 1), Mesh::grid(6, 60, |s, t| {
             let y = 0.735 * (t * 2.0 - 1.0);
             let (mut a, mut e) = (1.5, 2.1);
@@ -603,10 +603,10 @@ fn engine(b: &mut Bench) {
         head.add(&boxed(o(0.165, 0.262, 0.372 + 0.013 * i as f32), [0.052, 0.0022, 0.166], 0.001));
     }
     b.lump("cylinder head ~", head, Finish::Alloy, 7.0, "engine");
-    b.lump("rocker cover ~", Mesh::sweep(&[o(0.010, 0.318, 0.395), o(0.320, 0.318, 0.395)], &ellipse(0.024, 0.046, 24), true, false, |_| Vec3::Y, |_| 1.0), Finish::Black, 1.0, "engine");
+    b.lump("rocker cover ~", Mesh::sweep(&[o(0.010, 0.319, 0.395), o(0.320, 0.319, 0.395)], &ellipse(0.024, 0.046, 24), true, false, |_| Vec3::Y, |_| 1.0), Finish::Black, 1.0, "engine");
     b.inner("push rod tubes ~", [0.055f32, 0.125, 0.205, 0.275].iter().fold(Mesh::default(), |m, x| m.with(&rod(o(*x, 0.100, 0.352), o(*x, 0.245, 0.362), 0.010))), Finish::Steel, 0.8, "engine");
     // the fan's house stands across the engine and blows down on both banks
-    let house = Curve::new(&[[-0.330, 0.505], [-0.325, 0.580], [-0.285, 0.690], [-0.205, 0.790], [-0.100, 0.848], [0.010, 0.862], [0.120, 0.830], [0.200, 0.752], [0.260, 0.650], [0.318, 0.580], [0.330, 0.505]]);
+    let house = Curve::new(&[[-0.330, 0.505], [-0.325, 0.580], [-0.285, 0.690], [-0.205, 0.790], [-0.100, 0.848], [0.010, 0.862], [0.120, 0.830], [0.200, 0.752], [0.260, 0.650], [0.319, 0.580], [0.330, 0.505]]);
     let l: Vec<Vec2> = (0..=70).map(|i| Vec2::from(house.at(house.len() * i as f32 / 70.0))).collect();
     let mut tin = Mesh::grid(70, 10, |s, t| { let p = l[(s * 70.0).round() as usize]; o(0.070 + 0.150 * t, p.x, p.y) });
     for x in [0.070f32, 0.220] {
@@ -726,7 +726,7 @@ fn inside(b: &mut Bench) {
     b.rides("side casing right", casing(2.690, 3.105, 0.520, 1.330, 0.056).mirrored(), Finish::Leather, 1.6, "side panel right");
     b.rides("side door front casing", casing(1.530, 2.080, 0.520, 1.330, 0.050).mirrored(), Finish::Leather, 1.8, "side door front");
     b.rides("side door rear casing", casing(2.110, 2.660, 0.520, 1.330, 0.050).mirrored(), Finish::Leather, 1.8, "side door rear");
-    b.rides("tail casing ~", casing(3.140, 3.960, 0.985, 1.330, 0.060), Finish::Leather, 1.6, "side panel ~");
+    b.rides("tail casing ~", casing(3.145, 3.960, 0.985, 1.330, 0.060), Finish::Leather, 1.6, "side panel ~");
 }
 
 fn joints(b: &mut Bench) {
@@ -799,7 +799,7 @@ fn joints(b: &mut Bench) {
     b.bolt("half shaft ~", "frame rail ~", c(3.440, 0.440, 0.520), 14.0);
     b.bolt("gearbox", "gearbox crossmember", c(3.060, 0.060, 0.450), 22.0);
     b.bolt("gearbox", "frame rail ~", c(3.500, 0.260, 0.520), 20.0);
-    b.bolt("fuel tank", "engine bay wall", c(3.140, 0.250, 0.860), 7.0);
+    b.bolt("fuel tank", "engine bay wall", c(3.145, 0.250, 0.860), 7.0);
     b.bolt("fuel tank", "engine deck", c(3.250, 0.250, 0.945), 7.0);
     b.bolt_once("battery", "frame rail right", c(3.920, -0.500, 0.590), 4.0);
     b.bolt_once("battery", "side panel right", c(3.920, -0.780, 0.620), 4.0);

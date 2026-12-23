@@ -17,7 +17,6 @@ use bevy_math::{Quat, Vec3};
 use desk::{Args, car, picture, size, sky, stage};
 use foreplay_crumple::live::{Face, Pattern, STEP, Whose, Wreck};
 use foreplay_crumple::rig::Rig;
-use foreplay_crumple::solver::Wall;
 use foreplay_crumple::trace::{Camera, Scene};
 use foreplay_crumple::{deck, lab};
 use std::error::Error;
