@@ -149,6 +149,7 @@ pub mod moorish_arch;
 pub mod morocco_kasbah;
 pub mod morocco_mosque;
 pub mod morocco_riad;
+pub mod wall_layup;
 pub mod us_stone;
 pub mod dc_washington_monument;
 pub mod dc_lincoln_memorial;

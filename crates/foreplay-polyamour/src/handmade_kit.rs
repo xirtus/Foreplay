@@ -245,6 +245,7 @@ pub fn log(len: f64, r0: f64, r1: f64, bow: f64, seed: u64) -> PieceMesh {
     let (a, z) = (&grid[0], &grid[rows]);
     join(&mut m, &lid(a, -DVec3::X));
     join(&mut m, &lid(z, DVec3::X));
+       outward(&mut m);
     m
 }
 
@@ -272,6 +273,7 @@ pub fn stone(size: DVec3, round: f64, seed: u64) -> PieceMesh {
     let mut m = skin(&rows, true);
     join(&mut m, &lid(&rows[0], -DVec3::Y));
     join(&mut m, &lid(&rows[rows.len() - 1], DVec3::Y));
+       outward(&mut m);
     m
 }
 
@@ -336,8 +338,80 @@ pub fn board(lo: DVec3, hi: DVec3, warp: f64, seed: u64) -> PieceMesh {
     ax[long] = 1.0;
     join(&mut m, &lid(a, -ax));
     join(&mut m, &lid(z, ax));
+    outward(&mut m);
     b.add(&m);
     b.m
+}
+
+/// Winds every triangle of `m` to face the way its corners' normals point, so a skin and lids
+/// made apart agree and the mesh is a closed solid whose volume counts positive.
+pub fn outward(m: &mut PieceMesh) {
+    use std::collections::HashMap;
+    let key = |m: &PieceMesh, i: u32| m.vertices[i as usize].pos.map(|v| (f64::from(v) * 1e5).round() as i64);
+    let tris = m.indices.len() / 3;
+    // the triangles on each edge, with the way each runs along it
+    let mut edges: HashMap<([i64; 3], [i64; 3]), Vec<(usize, bool)>> = HashMap::new();
+    for t in 0..tris {
+        for k in 0..3 {
+            let (a, b) = (key(m, m.indices[3 * t + k]), key(m, m.indices[3 * t + (k + 1) % 3]));
+            if a == b {
+                continue;
+            }
+            let (e, fwd) = if a < b { ((a, b), true) } else { ((b, a), false) };
+            edges.entry(e).or_default().push((t, fwd));
+        }
+    }
+    let mut next: Vec<Vec<(usize, bool)>> = vec![Vec::new(); tris];
+    for list in edges.values() {
+        if let [(t, f), (u, g)] = list[..] {
+            // neighbours agree when they run the shared edge opposite ways
+            next[t].push((u, f == g));
+            next[u].push((t, f == g));
+        }
+    }
+    let mut flip: Vec<Option<bool>> = vec![None; tris];
+    for start in 0..tris {
+        if flip[start].is_some() {
+            continue;
+        }
+        flip[start] = Some(false);
+        let mut todo = vec![start];
+        while let Some(t) = todo.pop() {
+            let ft = flip[t].unwrap_or(false);
+            for &(u, clash) in &next[t] {
+                if flip[u].is_none() {
+                    flip[u] = Some(ft ^ clash);
+                    todo.push(u);
+                }
+            }
+        }
+    }
+    for (t, f) in flip.iter().enumerate() {
+        if *f == Some(true) {
+            m.indices.swap(3 * t + 1, 3 * t + 2);
+        }
+    }
+    let p = |m: &PieceMesh, i: u32| DVec3::from(m.vertices[i as usize].pos.map(f64::from));
+    let volume: f64 = m.indices.chunks_exact(3).map(|t| p(m, t[0]).dot(p(m, t[1]).cross(p(m, t[2])))).sum();
+    if volume < 0.0 {
+        for t in m.indices.chunks_exact_mut(3) {
+            t.swap(1, 2);
+        }
+    }
+    // and the normals the way the faces now point
+    let mut face = vec![DVec3::ZERO; m.vertices.len()];
+    for t in m.indices.chunks_exact(3) {
+        let n = (p(m, t[1]) - p(m, t[0])).cross(p(m, t[2]) - p(m, t[0]));
+        for &i in t {
+            face[i as usize] += n;
+        }
+    }
+    for (v, f) in m.vertices.iter_mut().zip(face) {
+        let n = DVec3::from(v.normal.map(f64::from));
+        if n.dot(f) < 0.0 {
+            v.normal = v.normal.map(|c| -c);
+        }
+    }
 }
 
 /// A rope or cord along a path.
@@ -377,6 +451,7 @@ pub fn cushion(size: DVec3, seed: u64) -> PieceMesh {
     let mut m = skin(&rows, true);
     join(&mut m, &lid(&rows[0], -DVec3::Y));
     join(&mut m, &lid(&rows[rows.len() - 1], DVec3::Y));
+       outward(&mut m);
     m
 }
 
@@ -436,6 +511,7 @@ pub fn vessel(profile: &[DVec2], wall: f64, sides: usize) -> PieceMesh {
     let mut m = skin(&rows, true);
     join(&mut m, &lid(&rows[0], -DVec3::Y));
     join(&mut m, &lid(&rows[rows.len() - 1], DVec3::Y));
+       outward(&mut m);
     m
 }
 

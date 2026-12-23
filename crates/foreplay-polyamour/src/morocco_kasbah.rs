@@ -148,7 +148,7 @@ pub fn tighremt_on(s: &KasbahSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<B
         }
     }
     m.tint = 0.0;
-    m.block(v3(-h + s.wall * 0.2, lo - 0.25, -h + s.wall * 0.2), v3(h - s.wall * 0.2, plinth_top - 0.04, h - s.wall * 0.2), 0.05, Stuff::Earth);
+    blocks(&mut m, v3(-h + s.wall * 0.2, lo - 0.25, -h + s.wall * 0.2), v3(h - s.wall * 0.2, plinth_top - 0.04, h - s.wall * 0.2), 0.05, Stuff::Earth);
 
     // ----- the walls: lifts of rammed earth, each pour a piece of its own
     let base = plinth_top;
@@ -183,7 +183,7 @@ pub fn tighremt_on(s: &KasbahSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<B
                     continue; // the doorway cuts through three lifts; framed below
                 }
                 // the top lifts are mud brick rather than rammed earth: a paler earth
-                let stuff = Stuff::Adobe;
+                let stuff = if l >= brick_from { Stuff::Adobe } else { Stuff::Earth };
                 let mesh = pierced(&rect(0.0, b - a - 0.004, 0.0, pieces_top - 0.004), &holes, s.wall - inset * 0.3);
                 m.tint = if l >= brick_from { 1.0 } else { 0.0 };
                 let id = m.shape(mesh, stuff);
@@ -312,25 +312,30 @@ pub fn tighremt_on(s: &KasbahSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<B
     for storey in 1..3 {
         let y = base + storey_h * storey as f64;
         for (u0, u1, v0, v1) in [(-inner, inner, -inner, -wh), (-inner, inner, wh, inner), (-inner, -wh, -wh, wh), (wh, inner, -wh, wh)] {
-            m.block(v3(u0, y - 0.28, v0), v3(u1, y, v1), 0.04, Stuff::Earth);
+            floor_bay(&mut m, &mut rng, [u0, u1, v0, v1], y, 0.28);
         }
     }
     // roof terrace
     let yr = base + s.wall_height - 0.2;
     for (u0, u1, v0, v1) in [(-inner, inner, -inner, -wh), (-inner, inner, wh, inner), (-inner, -wh, -wh, wh), (wh, inner, -wh, wh)] {
-        m.block(v3(u0, yr - 0.32, v0), v3(u1, yr, v1), 0.04, Stuff::Earth);
+        floor_bay(&mut m, &mut rng, [u0, u1, v0, v1], yr, 0.32);
     }
     // the light well's own walls, on the first storey and above
     for (out, along) in FACES {
         for storey in 0..3 {
             let y = base + storey_h * storey as f64;
-            let holes = vec![rect(-0.5, 0.5, 0.25, 2.2)];
-            let mesh = pierced(&rect(-wh - 0.2, wh + 0.2, 0.0, storey_h - 0.3), &holes, 0.4);
-            let id = m.shape(mesh, Stuff::Adobe);
+            // mud brick in two panels either side of the doorway, the lintel over it
+            let top = storey_h - 0.3;
+            for (a, b) in [(-wh - 0.2, -0.5), (0.5, wh + 0.2)] {
+                let id = m.shape(pierced(&rect(a, b, 0.0, top), &[], 0.4), Stuff::Adobe);
+                m.place(id, out * (wh + 0.2) + DVec3::Y * y, turn_along(along), DVec3::ONE);
+            }
+            let id = m.shape(pierced(&rect(-0.5, 0.5, 2.2, top), &[], 0.4), Stuff::Adobe);
             m.place(id, out * (wh + 0.2) + DVec3::Y * y, turn_along(along), DVec3::ONE);
         }
     }
-    // a few things inside on the ground floor: a rug, jars, a grinding stone
+    // a few things inside on the ground floor: a rug, jars, a grinding stone; they bear nothing
+    m.bears = false;
     let f = base;
     m.tint = 5.0;
     let flat = |_x: f64, _z: f64| f;
@@ -353,7 +358,56 @@ pub fn tighremt_on(s: &KasbahSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<B
 
 /// A small window: a palm-wood lintel and sill, and a grille of split palm, set at the outer
 /// face; `at` is the bottom middle of the opening on the face.
+/// A box laid as blocks no wider than 3 m each way, as a demolition would find a footing.
+fn blocks(m: &mut BuildingModel, lo: DVec3, hi: DVec3, bevel: f64, stuff: Stuff) {
+    let (nx, nz) = (((hi.x - lo.x) / 3.0).ceil().max(1.0), ((hi.z - lo.z) / 3.0).ceil().max(1.0));
+    for i in 0..nx as usize {
+        for j in 0..nz as usize {
+            let x0 = lo.x + (hi.x - lo.x) * i as f64 / nx;
+            let x1 = lo.x + (hi.x - lo.x) * (i + 1) as f64 / nx;
+            let z0 = lo.z + (hi.z - lo.z) * j as f64 / nz;
+            let z1 = lo.z + (hi.z - lo.z) * (j + 1) as f64 / nz;
+            m.block(v3(x0, lo.y, z0), v3(x1, hi.y, z1), bevel, stuff);
+        }
+    }
+}
+
+/// One bay of an upper floor or the roof, `[u0, u1, v0, v1]` in plan, its top at `y`, `deep`
+/// thick: palm trunks across the short way, a layer of split reeds, then rammed earth in
+/// pieces about 3 m square. Palm trunks span 3 to 4 m in the oases (Wikipedia, "Kasbah").
+fn floor_bay(m: &mut BuildingModel, rng: &mut Rng, [u0, u1, v0, v1]: [f64; 4], y: f64, deep: f64) {
+    let bears = m.bears;
+    m.bears = true;
+    let along_x = (u1 - u0) < (v1 - v0);
+    let span = if along_x { u1 - u0 } else { v1 - v0 };
+    let run = if along_x { v1 - v0 } else { u1 - u0 };
+    let n = (run / 0.55).floor().max(1.0) as usize;
+    let r = 0.085;
+    for i in 0..n {
+        let t = (i as f64 + 0.5) / n as f64;
+        let id = m.shape(log(span + 0.3, r, r * 0.85, 0.02, rng.seed()), Stuff::Bark);
+        let (at, turn) = if along_x {
+            (v3(u0 - 0.15, y - deep - r, v0 + run * t), DMat3::IDENTITY)
+        } else {
+            (v3(u0 + run * t, y - deep - r, v0 - 0.15), DMat3::from_rotation_y(-std::f64::consts::FRAC_PI_2))
+        };
+        m.place(id, at, turn * DMat3::from_rotation_x(rng.pm(0.6)), DVec3::ONE);
+    }
+    m.bears = false;
+    blocks(m, v3(u0, y - deep, v0), v3(u1, y - deep + 0.04, v1), 0.01, Stuff::Thatch);
+    m.bears = true;
+    blocks(m, v3(u0, y - deep + 0.04, v0), v3(u1, y, v1), 0.04, Stuff::Earth);
+    m.bears = bears;
+}
+
 fn window(m: &mut BuildingModel, rng: &mut Rng, at: DVec3, along: DVec3, out: DVec3) {
+    let bears = m.bears;
+    m.bears = false;
+    window_in(m, rng, at, along, out);
+    m.bears = bears;
+}
+
+fn window_in(m: &mut BuildingModel, rng: &mut Rng, at: DVec3, along: DVec3, out: DVec3) {
     let turn = turn_along(along);
     let lintel = soft_box(v3(-0.42, 0.0, -0.08), v3(0.42, 0.1, 0.12), 0.015);
     let lid = m.shape(lintel, Stuff::Timber);

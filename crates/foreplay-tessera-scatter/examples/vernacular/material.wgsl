@@ -629,6 +629,32 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             o.albedo = c; o.rough = 0.9;
             o.n = bump(w, n0, 6.0, (0.2 + 0.4 * joint) * smoothstep(40.0, 3.0, dist));
         }
+        case 55u: {                                            // fired brick of Fes (ajurr) in lime, as laid behind the plaster
+            // bricks about 27 x 13 x 3.5 cm with thick lime joints; header courses every
+            // fifth, so the panel ends show brick ends
+            let side = normalize(vec3f(n0.z, 0.0, -n0.x) + vec3f(1e-4, 0.0, 0.0));
+            let up = abs(n0.y) > 0.7;
+            let course = 0.048;
+            let row = floor(w.y / course);
+            var along = dot(w, side);
+            if (up) { along = w.x + w.z * 0.37; }
+            let header = (i32(row) % 5) == 0;
+            let unit = select(0.285, 0.145, header);
+            let a = along / unit + row * 0.5;
+            let fb = vec2f(fract(a), fract(w.y / course));
+            let id = vec3i(i32(floor(a)), i32(row), 7);
+            var c = mix(vec3f(0.30, 0.13, 0.075), vec3f(0.46, 0.22, 0.12), h3(id));
+            c *= 0.85 + 0.3 * fbm3(w * 6.0 + vec3f(f32(id.x) * 0.37, 0.0, 0.0));
+            // overfired dark ends and pale underfired ones, as in old Fes walls
+            c = mix(c, vec3f(0.22, 0.11, 0.07), step(0.9, h3(id + vec3i(0, 0, 3))));
+            c = mix(c, vec3f(0.62, 0.45, 0.30), step(0.93, h3(id + vec3i(0, 0, 5))));
+            let joint = min(min(fb.x, 1.0 - fb.x) * unit / 0.012, min(fb.y, 1.0 - fb.y) * course / 0.010);
+            // far off the joints blur into an even tone instead of shimmering
+            let mortar = mix(0.22, smoothstep(1.0, 0.6, joint), smoothstep(45.0, 12.0, dist));
+            c = mix(c, vec3f(0.60, 0.56, 0.48) * (0.8 + 0.3 * vnoise(w * 30.0)), mortar);
+            o.albedo = c; o.rough = 0.9;
+            o.n = bump(w, n0, 30.0, (0.25 + 0.4 * mortar) * smoothstep(20.0, 2.0, dist));
+        }
         case 52u: {                                            // still water in a basin: dark, clear, mirror-like
             o.n = bump(w, n0, 6.0, 0.01);
             o.albedo = vec3f(0.010, 0.028, 0.030); o.rough = 0.02; o.f0 = 0.02;

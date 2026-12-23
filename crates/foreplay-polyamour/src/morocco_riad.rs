@@ -26,6 +26,7 @@ use crate::classical::turned;
 use crate::handmade_kit::{carpet_tint, Rng, cord, cushion, noise2, rug, slab, v2, v3, vessel};
 use crate::landmark_set::{Landmark, built};
 use crate::moorish_arch::{MoorishHead, arch_band, merlon, muqarnas_cornice, opening, pierced};
+use crate::wall_layup::{Core, Layup, Skin, Wall, whole};
 use bevy_math::{DMat3, DVec2, DVec3};
 use std::f64::consts::{PI, TAU};
 
@@ -47,6 +48,10 @@ pub struct RiadSpec {
     pub door: f64,
     /// Banquettes, rugs, tables and lanterns in the rooms.
     pub furnished: bool,
+    /// The near version, made of what a demolition would find: brickwork walls in panels about
+    /// a metre long under lime plaster in bay-wide panels, floor beds a bay long. The far
+    /// version (false) keeps each storey of a wall as one piece.
+    pub near: bool,
 }
 
 impl Default for RiadSpec {
@@ -61,6 +66,7 @@ impl Default for RiadSpec {
             upper_storey: 3.9,
             door: 2.6,
             furnished: true,
+            near: false,
         }
     }
 }
@@ -161,12 +167,17 @@ pub fn riad_on(s: &RiadSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
     let roof = upper + s.upper_storey;
     let lv = Levels { foot: lo - 0.45, floor, court: floor - 0.14, upper, roof };
 
+    // what carries the house to the ground bears; tiles, carving, doors and things in the
+    // rooms hang on it
     walls(&mut m, &mut rng, s, &lv);
+    m.bears = false;
     court(&mut m, &mut rng, s, &lv);
+    m.bears = true;
     floors(&mut m, &mut rng, s, &lv);
+    stair(&mut m, s, &lv);
+    m.bears = false;
     roof_terrace(&mut m, &mut rng, s, &lv);
     doors_and_windows(&mut m, &mut rng, s, &lv, ground);
-    stair(&mut m, s, &lv);
     if s.furnished {
         for k in 0..4 {
             furnish(&mut m, &mut rng, s, &lv, Side::of(k), k);
@@ -218,6 +229,7 @@ fn walls(m: &mut BuildingModel, rng: &mut Rng, s: &RiadSpec, lv: &Levels) {
     let part_door = |y: f64| moved(opening(0.95, 2.0, MoorishHead::ROUND), v2(0.0, y));
     let par_out = 1.15;
     let par_in = 0.85;
+    let mut layup = Layup::default();
     for k in 0..4 {
         let sd = Side::of(k);
         let even = k % 2 == 0;
@@ -252,10 +264,14 @@ fn walls(m: &mut BuildingModel, rng: &mut Rng, s: &RiadSpec, lv: &Levels) {
                 if !even && (u0, u1) != (-c, c) {
                     mine.retain(|h| h.iter().all(|p| p.x.abs() > c + t));
                 }
-                let mesh = pierced(&outer, &mine, t);
                 m.tint = 0.0;
-                let id = m.shape(mesh, Stuff::Plaster);
-                m.place(id, sd.p(0.0, y0, c + t * 0.5), sd.turn(), DVec3::ONE);
+                m.storey = storey;
+                let w = Wall { outer: &outer, holes: &mine, thick: t, at: sd.p(0.0, y0, c + t * 0.5), turn: sd.turn(), core: Core::brickwork(), skins: [Some(Skin::lime(0.0)), Some(Skin::lime(0.0))] };
+                if s.near {
+                    layup.lay(m, rng, &w);
+                } else {
+                    whole(m, &w, Stuff::Plaster);
+                }
             }
             holes.clear();
         }
@@ -276,11 +292,17 @@ fn walls(m: &mut BuildingModel, rng: &mut Rng, s: &RiadSpec, lv: &Levels) {
             } else {
                 holes.push(rect(-0.14, 0.14, base - y0 + 3.4, base - y0 + 4.0));
             }
-            let mesh = pierced(&rect(u0, u1, 0.0, y1 - y0), &holes, s.outer_wall);
             m.tint = 1.0;
-            let id = m.shape(mesh, Stuff::Plaster);
-            m.place(id, sd.p(0.0, y0, o - s.outer_wall * 0.5), sd.turn(), DVec3::ONE);
+            m.storey = storey;
+            let outer = rect(u0, u1, 0.0, y1 - y0);
+            let w = Wall { outer: &outer, holes: &holes, thick: s.outer_wall, at: sd.p(0.0, y0, o - s.outer_wall * 0.5), turn: sd.turn(), core: Core::brickwork(), skins: [Some(Skin::lime(0.0)), Some(Skin::lime(1.0))] };
+            if s.near {
+                layup.lay(m, rng, &w);
+            } else {
+                whole(m, &w, Stuff::Plaster);
+            }
         }
+        m.storey = 1;
         // stepped merlons along the outside parapet
         let mer = m.shape(merlon(0.5, 0.55, 2, s.outer_wall * 0.7), Stuff::Plaster);
         let n = ((u1 - u0) / 0.95).floor() as i32;
@@ -297,6 +319,7 @@ fn walls(m: &mut BuildingModel, rng: &mut Rng, s: &RiadSpec, lv: &Levels) {
         }
     }
     m.tint = 0.0;
+    m.storey = 0;
 }
 
 /// Court floor, fountain, zellij dados, carved plaster, cornices and the green tile awning.
@@ -356,7 +379,10 @@ fn court(m: &mut BuildingModel, rng: &mut Rng, s: &RiadSpec, lv: &Levels) {
         m.tint = 1.0;
         m.block(v3(corner.x - pier * 0.5 - 0.01, lv.floor + dado, corner.z - pier * 0.5 - 0.01), v3(corner.x + pier * 0.5 + 0.01, lv.floor + dado + 0.09, corner.z + pier * 0.5 + 0.01), 0.01, Stuff::GlazedTile);
         m.tint = 0.0;
-        m.block(v3(corner.x - pier * 0.5, lv.floor + dado + 0.09, corner.z - pier * 0.5), v3(corner.x + pier * 0.5, lv.upper - 0.5, corner.z + pier * 0.5), 0.015, Stuff::Plaster);
+        // the pier itself bears: brick under its plaster in the near version
+        m.bears = true;
+        m.block(v3(corner.x - pier * 0.5, lv.floor + dado + 0.09, corner.z - pier * 0.5), v3(corner.x + pier * 0.5, lv.upper - 0.5, corner.z + pier * 0.5), 0.015, if s.near { Stuff::Brick } else { Stuff::Plaster });
+        m.bears = false;
         m.tint = 3.0;
         m.block(v3(corner.x - pier * 0.5 - 0.02, lv.upper - 0.5, corner.z - pier * 0.5 - 0.02), v3(corner.x + pier * 0.5 + 0.02, lv.upper - 0.12, corner.z + pier * 0.5 + 0.02), 0.01, Stuff::Plaster);
 
@@ -639,6 +665,7 @@ fn floors(m: &mut BuildingModel, rng: &mut Rng, s: &RiadSpec, lv: &Levels) {
     }
     // beams and boards over every room, for the upper floor and for the roof
     for (y, painted) in [(lv.upper, 1.0), (lv.roof, 0.0)] {
+        m.storey = 1;
         for k in 0..4 {
             let sd = Side::of(k);
             // long room: beams span from the court wall to the outside wall
@@ -655,10 +682,16 @@ fn floors(m: &mut BuildingModel, rng: &mut Rng, s: &RiadSpec, lv: &Levels) {
             }
             // painted boards across the beams: the ceiling below
             let nb = (s.room / 0.24).floor() as i32;
-            let board = m.shape(soft_box(v3(-c - 0.1, 0.0, 0.0), v3(c + 0.1, 0.025, s.room / nb as f64 - 0.004), 0.003), Stuff::PaintedWood);
+            // near: boards in lengths that end on a beam, about 2.7 m, joints staggered
+            let lengths = if s.near { 3 } else { 1 };
+            let piece = (2.0 * c + 0.2) / lengths as f64;
+            let board = m.shape(soft_box(v3(-piece * 0.5 + 0.002, 0.0, 0.0), v3(piece * 0.5 - 0.002, 0.025, s.room / nb as f64 - 0.004), 0.003), Stuff::PaintedWood);
             for j in 0..nb {
                 let w = c + t + s.room * j as f64 / nb as f64;
-                m.place(board, sd.p(0.0, y, w), sd.turn(), DVec3::ONE);
+                for l in 0..lengths {
+                    let u = -c - 0.1 + piece * (l as f64 + 0.5);
+                    m.place(board, sd.p(u, y, w), sd.turn(), DVec3::ONE);
+                }
             }
             // corner room: beams the other way
             let corner_n = (s.room / spacing).floor() as i32;
@@ -674,10 +707,13 @@ fn floors(m: &mut BuildingModel, rng: &mut Rng, s: &RiadSpec, lv: &Levels) {
             // the bed over the boards: earth for the roof terrace (falling outwards), a tiled
             // bed for the upper floor
             let (stuff, th) = if y > lv.upper + 0.1 { (Stuff::Adobe, 0.26) } else { (Stuff::Terracotta, 0.22) };
+            // near: one bed a bay, about 3 m
+            let bays = if s.near { 4 } else { 1 };
+            for bay in 0..bays {
             let rows: Vec<Vec<DVec3>> = (0..=4)
                 .map(|j| {
                     let w = c + t + s.room * j as f64 / 4.0;
-                    (0..=8)
+                    (bay * 8 / bays..=(bay + 1) * 8 / bays)
                         .map(|i| {
                             let u = -c - t + (s.court + 2.0 * t + if k == 3 && y < lv.roof - 0.1 { 0.0 } else { s.room }) * i as f64 / 8.0;
                             let fall = if stuff == Stuff::Adobe { -0.06 * (w - c - t) / s.room } else { 0.0 };
@@ -687,9 +723,11 @@ fn floors(m: &mut BuildingModel, rng: &mut Rng, s: &RiadSpec, lv: &Levels) {
                 })
                 .collect();
             m.once(slab(&rows, th), stuff);
+            }
         }
     }
     m.tint = 0.0;
+    m.storey = 0;
 }
 
 fn roof_terrace(m: &mut BuildingModel, rng: &mut Rng, s: &RiadSpec, lv: &Levels) {
