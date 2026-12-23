@@ -163,6 +163,27 @@ pub fn anal_canal_deep(h: f32, y_pubis: f32, z_pubis: f32) -> [f32; 3] {
     [c[0], c[1] + 0.035 * h, c[2] + 0.020 * h]
 }
 
+/// Depth of the perineum bed's funnel floor below the external anus plane
+/// (metres). Mirrors `foreplay_people::perineum_bed::ANUS_DEPTH` — the
+/// perineum funnel's closed floor used to sit here; pass 6 cuts it open and
+/// starts the tet anal canal at the aperture.
+pub const ANAL_CANAL_MOUTH_DEPTH: f32 = 0.0050;
+
+/// Radius of the anal canal's mouth ring as a fraction of stature. This is
+/// the aperture the perineum bed cuts in its funnel floor: pass 6 shrinks the
+/// old `0.0065 h` intro ring (a tilted 10.8 mm circle that stuck out of the
+/// skin plane on its forward half) to the pore opening and moves it down to
+/// the floor (`anal_canal_mouth`). The ring is horizontal so it can share a
+/// seam with the perineum bed's horizontal pore-floor collar.
+pub const ANAL_CANAL_INTRO_RADIUS: f32 = 0.00065;
+
+/// Centre of the anal canal's open mouth: the funnel floor point, directly
+/// inward (up) from the corrected external anus by [`ANAL_CANAL_MOUTH_DEPTH`].
+pub fn anal_canal_mouth(h: f32, y_pubis: f32, z_pubis: f32) -> [f32; 3] {
+    let c = anal_intro_center(h, y_pubis, z_pubis);
+    [c[0], c[1] + ANAL_CANAL_MOUTH_DEPTH, c[2]]
+}
+
 /// One inner-wall ring of the female canal, exactly as the tet tube's inner
 /// ring vertices are generated (`station` 0 = introitus … 4 = apex).
 pub fn female_canal_inner_ring(
@@ -314,6 +335,12 @@ struct Builder {
     lumen_skin_vid: Vec<u32>,
     lumen_tris: Vec<[u32; 3]>,
     group_base: u32,
+    /// Use rings parallel to the xz plane (a horizontal seam) instead of the
+    /// axis-perpendicular ring basis. Only the anal canal's mouth-to-deep
+    /// tube sets this: its first ring must match the perineum bed's horizontal
+    /// pore-floor aperture. Geometry is otherwise identical (same stations,
+    /// sectors, centreline and radii).
+    horizontal_rings: bool,
 }
 
 impl Builder {
@@ -331,8 +358,12 @@ impl Builder {
         fibres: bool,
     ) -> Vec<u32> {
         let axis = unit(sub(b, a));
-        let e1 = unit(cross(axis, [0.0, 0.0, 1.0]));
-        let e2 = unit(cross(axis, e1));
+        let (e1, e2) = if self.horizontal_rings {
+            ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0])
+        } else {
+            let e1 = unit(cross(axis, [0.0, 0.0, 1.0]));
+            (e1, unit(cross(axis, e1)))
+        };
         let base = self.verts.len() as u32;
         let vid = |k: usize, j: usize, outer: bool| -> u32 {
             base + ((k * ns + ((j + ns) % ns)) * 2 + usize::from(outer)) as u32
@@ -517,6 +548,7 @@ pub fn with_pelvic_system(
         lumen_skin_vid: Vec::new(),
         lumen_tris: Vec::new(),
         group_base: base,
+        horizontal_rings: false,
     };
 
     // Female vaginal canal: introitus -> apex; hollow tet ring (no caps).
@@ -653,23 +685,28 @@ pub fn with_pelvic_system(
     );
 
     // Anal canal (both sexes): a short posterior hollow tube with an open
-    // rim at the perineal skin (the external anus funnel of the perineum
-    // bed). Pass 5: the intro ring is the corrected external anus and the
-    // deep ring is re-aimed from it along the inward/up canal axis, so the
-    // funnel sits on the canal instead of on a closed 5 mm blind pit.
+    // rim at the perineal pore floor. Pass 5 moved the tube from the legacy
+    // anchor to the corrected anus; pass 6 cuts the perineum floor open and
+    // makes the tube's intro ring the mouth of that aperture. The ring is
+    // horizontal at the 5 mm floor and has the aperture radius
+    // (ANAL_CANAL_INTRO_RADIUS * h = 1.08 mm at h 1.6634) so the bed's collar
+    // can share its seam; the deep ring is still anal_canal_deep.
     let an0 = anal_intro_center(h, y0, z0);
     let an1 = anal_canal_deep(h, y0, z0);
+    let mouth = anal_canal_mouth(h, y0, z0);
+    b.horizontal_rings = true;
     b.tube(
-        an0,
+        mouth,
         an1,
-        (0.0065 * h, 0.0075 * h),
-        (0.0095 * h, 0.0105 * h),
+        (ANAL_CANAL_INTRO_RADIUS * h, 0.0075 * h),
+        (0.0065 * h, 0.0105 * h),
         4,
         8,
         &|_k, _j| base + 6,
         true,
         true,
     );
+    b.horizontal_rings = false;
 
     // Anus quadrant + pull control ring (both sexes): a thicker short sleeve
     // around the anal rim, its tets assigned to four quadrant groups by sector.

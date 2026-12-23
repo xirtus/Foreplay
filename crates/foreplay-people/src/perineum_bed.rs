@@ -77,6 +77,11 @@ pub struct PerineumBed {
     bind: Vec<PBind>,
     anchor: Vec<u32>,
     boundary: Vec<bool>,
+    /// Pass 6 open-anus aperture: the 8-vertex collar ring at the funnel
+    /// floor that is the seam to the tet anal canal's mouth ring. These
+    /// vertices are on the mesh boundary but NOT on the welded host-block
+    /// boundary (`boundary`), so normals are smooth and they carry a host bind.
+    open_rim: Vec<bool>,
     /// Body triangles this patch replaces (`Person::mesh` hides them).
     pub hidden: Vec<u32>,
     /// Host vertices whose welded normal receives the patch's boundary normals.
@@ -376,6 +381,7 @@ impl PerineumBed {
                         });
                         bed.anchor.push(anchor);
                         bed.boundary.push(boundary);
+                        bed.open_rim.push(false);
                         map.insert(key, id);
                         id
                     };
@@ -524,7 +530,388 @@ impl PerineumBed {
             .filter(|&v| seam[v])
             .map(|v| v as u32)
             .collect();
+        bed.cut_anus_aperture(verts, tris, h);
         Some(bed)
+    }
+
+    /// Pass 6: cut the 5 mm funnel floor open and collar the ragged hole to
+    /// the tet anal canal's mouth ring.
+    ///
+    /// The ring is the 8-vertex horizontal circle at
+    /// `foreplay_anatomy::pelvic_system::anal_canal_mouth` (radius
+    /// `ANAL_CANAL_INTRO_RADIUS h`), i.e. the first ring of the tet anal
+    /// canal's lumen skin. The old funnel was a closed height-field dimple;
+    /// the aperture removes every pore-floor triangle touching the cut disc
+    /// (the single 22-edge loop at seed 12, `anus_open_probe`), then zips
+    /// that loop to the 8 ring vertices with a triangle annulus. The ring
+    /// carries a host bind like every other interior bed vertex and is
+    /// flagged `open_rim` (not the welded host-block boundary).
+    fn cut_anus_aperture(&mut self, verts: &[[f32; 3]], tris: &[[u32; 3]], h: f32) {
+        use foreplay_anatomy::pelvic_system as ps;
+        let c = self.anus_center;
+        let mouth = ps::anal_canal_mouth(h, self.y_pubis, self.z_pubis);
+        let rr = ps::ANAL_CANAL_INTRO_RADIUS * h;
+        // Probe (anus_open_probe): with the "any vertex inside" rule at
+        // 1.2 mm (h 1.6634) the hole is a single 22-edge loop, min radius
+        // 1.22 mm, all on the pore floor. 1.12 r keeps the ring (1.081 mm)
+        // inside the hole at every stature; the next lattice ring is 1.31 mm.
+        let cut_r = rr * 1.12;
+        let r_of =
+            |q: [f32; 3]| -> f32 { ((q[0] - c[0]).powi(2) + (q[2] - c[2]).powi(2)).sqrt() };
+        let kept: Vec<[u32; 3]> = self
+            .triangles
+            .iter()
+            .copied()
+            .filter(|t| t.iter().all(|&v| r_of(self.rest_positions[v as usize]) >= cut_r))
+            .collect();
+        if kept.len() == self.triangles.len() {
+            return;
+        }
+        let mut und: HashMap<(u32, u32), u32> = HashMap::new();
+        let mut dir: HashSet<(u32, u32)> = HashSet::new();
+        for t in &kept {
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                let e = if a < b { (a, b) } else { (b, a) };
+                *und.entry(e).or_insert(0) += 1;
+                dir.insert((a, b));
+            }
+        }
+        // Hole boundary: edges now used by one kept triangle, excluding the
+        // welded outer block boundary (both endpoints host-boundary flagged).
+        let hole_edges: Vec<(u32, u32)> = und
+            .iter()
+            .filter(|&(_, &n)| n == 1)
+            .map(|(&(a, b), _)| (a, b))
+            .filter(|&(a, b)| !self.boundary[a as usize] && !self.boundary[b as usize])
+            .collect();
+        if hole_edges.is_empty() {
+            return;
+        }
+        // Direction as the kept triangles wind it; the collar must run the
+        // other way on the shared edge.
+        let mut next: HashMap<u32, u32> = HashMap::new();
+        let mut indeg: HashMap<u32, u32> = HashMap::new();
+        for &(a, b) in &hole_edges {
+            let (d0, d1) = if dir.contains(&(a, b)) { (a, b) } else { (b, a) };
+            if next.insert(d0, d1).is_some() {
+                return; // vertex has two outgoing hole edges: not a simple loop
+            }
+            *indeg.entry(d1).or_insert(0) += 1;
+        }
+        if indeg.len() != hole_edges.len() || indeg.values().any(|&n| n != 1) {
+            return;
+        }
+        let start = *next.keys().next().unwrap();
+        let mut ldir = vec![start];
+        let mut cur = next[&start];
+        while cur != start {
+            ldir.push(cur);
+            match next.get(&cur) {
+                Some(&n) => cur = n,
+                None => return,
+            }
+            if ldir.len() > hole_edges.len() {
+                return;
+            }
+        }
+        if ldir.len() != hole_edges.len() {
+            return;
+        }
+        // New 8-vertex mouth ring, same angular basis as the tube builder's
+        // horizontal rings: c + r (cos th, 0, sin th).
+        let mut ring = [0u32; 8];
+        for k in 0..8 {
+            let th = std::f32::consts::TAU * k as f32 / 8.0;
+            let p = [
+                mouth[0] + rr * th.cos(),
+                mouth[1],
+                mouth[2] + rr * th.sin(),
+            ];
+            match self.add_bound_vertex(verts, tris, p) {
+                Some(id) => ring[k] = id,
+                None => return,
+            }
+        }
+        let m = ring.len();
+        let ang_of = |pos: &[[f32; 3]], i: u32| -> f32 {
+            let q = pos[i as usize];
+            (q[2] - c[2])
+                .atan2(q[0] - c[0])
+                .rem_euclid(std::f32::consts::TAU)
+        };
+        // The hole loop is a star-shaped (angle-monotone) loop: sort its
+        // vertices by angle and check angular neighbours really are boundary
+        // edges. If not, fall back to the greedy zipper below.
+        let mut lsorted = ldir.clone();
+        lsorted.sort_by(|&a, &b| {
+            ang_of(&self.rest_positions, a)
+                .partial_cmp(&ang_of(&self.rest_positions, b))
+                .unwrap()
+        });
+        let hole_set: HashSet<(u32, u32)> = hole_edges.iter().copied().collect();
+        let mut ang_ok = true;
+        for i in 0..lsorted.len() {
+            let a = lsorted[i].min(lsorted[(i + 1) % lsorted.len()]);
+            let b = lsorted[i].max(lsorted[(i + 1) % lsorted.len()]);
+            ang_ok &= hole_set.contains(&(a, b));
+        }
+        // Two-stage collar (chosen): an N-vertex mid ring at constant radius
+        // (`0.5 (ring + min hole radius)`) connects the angle-sorted hole loop
+        // to the ring. Stage 1 is a radial quad strip (same count), stage 2 a
+        // sector fan between two concentric rings. This avoids the slivers and
+        // folded spanning triangles of a direct 22→8 zipper on the jagged
+        // lattice boundary (probe: 3 of 30 direct triangles faced upward).
+        let mut added: Vec<[u32; 3]> = Vec::new();
+        let mut two_stage = false;
+        if ang_ok && lsorted.len() >= 8 {
+            let minr = lsorted
+                .iter()
+                .map(|&v| {
+                    let q = self.rest_positions[v as usize];
+                    ((q[0] - c[0]).powi(2) + (q[2] - c[2]).powi(2)).sqrt()
+                })
+                .fold(f32::MAX, f32::min);
+            let mr = 0.5 * (rr + minr);
+            if mr > rr + 1e-5 {
+                let mut mid = vec![0u32; lsorted.len()];
+                let mut ok = true;
+                for (i, &lv) in lsorted.iter().enumerate() {
+                    let ang = ang_of(&self.rest_positions, lv);
+                    let p = [
+                        mouth[0] + mr * ang.cos(),
+                        mouth[1],
+                        mouth[2] + mr * ang.sin(),
+                    ];
+                    match self.add_bound_vertex(verts, tris, p) {
+                        Some(id) => {
+                            // mid-ring verts are collar interior, not the seam
+                            self.open_rim[id as usize] = false;
+                            mid[i] = id;
+                        }
+                        None => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if ok {
+                    let n = lsorted.len();
+                    for i in 0..n {
+                        let li = lsorted[i];
+                        let lj = lsorted[(i + 1) % n];
+                        let mi = mid[i];
+                        let mj = mid[(i + 1) % n];
+                        added.push([mi, li, lj]);
+                        added.push([mi, lj, mj]);
+                    }
+                    let mut sect: Vec<Vec<(f32, u32)>> = vec![Vec::new(); m];
+                    for &v in &mid {
+                        let ang = ang_of(&self.rest_positions, v);
+                        let k = (((ang / (std::f32::consts::TAU / m as f32)).floor()) as usize)
+                            .min(m - 1);
+                        sect[k].push((ang, v));
+                    }
+                    for s in &mut sect {
+                        s.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+                    }
+                    if sect.iter().any(|s| s.is_empty()) {
+                        ok = false;
+                    } else {
+                        for k in 0..m {
+                            let chain = &sect[k];
+                            let bk = ring[k];
+                            let bk1 = ring[(k + 1) % m];
+                            for t in 0..chain.len() - 1 {
+                                added.push([bk, chain[t].1, chain[t + 1].1]);
+                            }
+                            let last = chain.last().unwrap().1;
+                            added.push([bk, last, bk1]);
+                            let next_first = sect[(k + 1) % m][0].1;
+                            added.push([bk1, last, next_first]);
+                        }
+                        // Validate orientation / manifoldness of kept+added.
+                        let mut dd: HashSet<(u32, u32)> = HashSet::new();
+                        let mut uu: HashMap<(u32, u32), u32> = HashMap::new();
+                        for t in kept.iter().chain(added.iter()) {
+                            for k in 0..3 {
+                                let (a, b) = (t[k], t[(k + 1) % 3]);
+                                ok &= dd.insert((a, b));
+                                *uu.entry(if a < b { (a, b) } else { (b, a) }).or_insert(0) += 1;
+                            }
+                        }
+                        ok &= uu.values().all(|&nn| nn <= 2);
+                        let mut cnt: HashMap<(u32, u32), u32> = HashMap::new();
+                        for t in &added {
+                            for k in 0..3 {
+                                let (a, b) = (t[k], t[(k + 1) % 3]);
+                                *cnt.entry(if a < b { (a, b) } else { (b, a) }).or_insert(0) += 1;
+                            }
+                        }
+                        ok &= hole_edges
+                            .iter()
+                            .all(|&(a, b)| cnt.get(&(a, b)).copied().unwrap_or(0) == 1);
+                    }
+                    two_stage = ok;
+                }
+                if !two_stage {
+                    // Drop unused mid-ring vertices again? They are appended
+                    // at the end; fallback re-runs the compaction keeping only
+                    // referenced ones, so no harm.
+                    added.clear();
+                }
+            }
+        }
+        if two_stage {
+            self.triangles = kept;
+            self.triangles.extend(added);
+        } else {
+            // Fallback: distance-greedy zipper of the reverse-wound hole loop
+            // to the ring (topologically valid; may fold on jagged loops).
+            let a_loop: Vec<u32> = ldir.iter().rev().copied().collect();
+            let n = a_loop.len();
+            let (mut i, mut j) = (0usize, 0usize);
+            added.clear();
+            while i < n || j < m {
+                if i == n {
+                    added.push([a_loop[0], ring[(j + 1) % m], ring[j % m]]);
+                    j += 1;
+                } else if j == m {
+                    added.push([a_loop[i], a_loop[(i + 1) % n], ring[j % m]]);
+                    i += 1;
+                } else {
+                    let d_advance_a = {
+                        let q = sub(
+                            self.rest_positions[a_loop[(i + 1) % n] as usize],
+                            self.rest_positions[ring[j % m] as usize],
+                        );
+                        dot(q, q)
+                    };
+                    let d_advance_ring = {
+                        let q = sub(
+                            self.rest_positions[a_loop[i] as usize],
+                            self.rest_positions[ring[(j + 1) % m] as usize],
+                        );
+                        dot(q, q)
+                    };
+                    if d_advance_a <= d_advance_ring {
+                        added.push([a_loop[i], a_loop[(i + 1) % n], ring[j % m]]);
+                        i += 1;
+                    } else {
+                        added.push([a_loop[i], ring[(j + 1) % m], ring[j % m]]);
+                        j += 1;
+                    }
+                }
+            }
+            self.triangles = kept;
+            self.triangles.extend(added);
+        }
+
+        // Drop the orphaned pore-floor vertices (nothing references them now)
+        // so `vertex_count` is exactly the rendered patch again.
+        let n_all = self.rest_positions.len();
+        let mut used = vec![false; n_all];
+        for t in &self.triangles {
+            for &v in t {
+                used[v as usize] = true;
+            }
+        }
+        let mut map = vec![u32::MAX; n_all];
+        let mut new_n = 0u32;
+        for i in 0..n_all {
+            if used[i] {
+                map[i] = new_n;
+                new_n += 1;
+            }
+        }
+        let mut rp = Vec::with_capacity(new_n as usize);
+        let mut bd = Vec::with_capacity(new_n as usize);
+        let mut an = Vec::with_capacity(new_n as usize);
+        let mut bo = Vec::with_capacity(new_n as usize);
+        let mut or = Vec::with_capacity(new_n as usize);
+        for i in 0..n_all {
+            if used[i] {
+                rp.push(self.rest_positions[i]);
+                bd.push(self.bind[i]);
+                an.push(self.anchor[i]);
+                bo.push(self.boundary[i]);
+                or.push(self.open_rim[i]);
+            }
+        }
+        self.rest_positions = rp;
+        self.bind = bd;
+        self.anchor = an;
+        self.boundary = bo;
+        self.open_rim = or;
+        self.triangles = self
+            .triangles
+            .iter()
+            .map(|t| [map[t[0] as usize], map[t[1] as usize], map[t[2] as usize]])
+            .collect();
+    }
+
+    /// Whether patch vertex `i` lies on the open anus aperture's collar ring
+    /// (the 8-vertex seam to the tet anal canal mouth).
+    pub fn is_open_rim(&self, i: usize) -> bool {
+        self.open_rim[i]
+    }
+
+    /// Add one collar vertex at rest position `p`: host bind from the nearest
+    /// existing bed vertex's host triangle, exact rest-frame local offset,
+    /// anchor inherited; boundary=false, open_rim=true.
+    fn add_bound_vertex(
+        &mut self,
+        verts: &[[f32; 3]],
+        tris: &[[u32; 3]],
+        p: [f32; 3],
+    ) -> Option<u32> {
+        let ni = (0..self.rest_positions.len())
+            .min_by(|&x, &y| {
+                let a = sub(self.rest_positions[x], p);
+                let b = sub(self.rest_positions[y], p);
+                dot(a, a).partial_cmp(&dot(b, b)).unwrap()
+            })?;
+        let ti = self.bind[ni].tri as usize;
+        let tr = tris[ti];
+        let (a, b, cc) = (
+            verts[tr[0] as usize],
+            verts[tr[1] as usize],
+            verts[tr[2] as usize],
+        );
+        let v0 = sub(b, a);
+        let v1 = sub(cc, a);
+        let v2 = sub(p, a);
+        let d00 = dot(v0, v0);
+        let d01 = dot(v0, v1);
+        let d11 = dot(v1, v1);
+        let d20 = dot(v2, v0);
+        let d21 = dot(v2, v1);
+        let den = d00 * d11 - d01 * d01;
+        if den.abs() < 1e-24 {
+            return None;
+        }
+        let w1 = (d11 * d20 - d01 * d21) / den;
+        let w2 = (d00 * d21 - d01 * d20) / den;
+        let bary = [1.0 - w1 - w2, w1, w2];
+        let base = add(add(mul(a, bary[0]), mul(b, bary[1])), mul(cc, bary[2]));
+        let nn = unit(cross(v0, v1));
+        let e1 = unit(v0);
+        let e2 = cross(nn, e1);
+        let d = sub(p, base);
+        let local = [dot(d, e1), dot(d, e2), dot(d, nn)];
+        let id = self.rest_positions.len() as u32;
+        let anc = self.anchor[ni];
+        self.rest_positions.push(p);
+        self.bind.push(PBind {
+            tri: ti as u32,
+            bary,
+            local,
+            rest_area2: length(cross(v0, v1)),
+        });
+        self.anchor.push(anc);
+        self.boundary.push(false);
+        self.open_rim.push(true);
+        Some(id)
     }
 
     /// Number of dense patch vertices.
