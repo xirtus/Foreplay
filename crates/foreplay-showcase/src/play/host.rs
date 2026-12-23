@@ -206,6 +206,14 @@ impl HostSession {
 
     /// Skip the pixel copy out of the readback buffer (still submit and wait):
     /// [`Self::frame`] then returns a black image.
+    /// GPU time per pass of the last frame (`FP_GPU_TIMES=1`) and the
+    /// triangles it drew: `gpu: skin= grass= shadow= ... total= tris main= shadow= near=`.
+    pub fn gpu_times(&self) -> String {
+        let [m, sh, ne] = self.renderer.last_tris;
+        let t = self.renderer.last_gpu_times.as_deref().unwrap_or("(timestamps off: FP_GPU_TIMES=1)");
+        format!("{t} tris main={m} shadow={sh} near={ne}")
+    }
+
     pub fn set_skip_readback_copy(&mut self, skip: bool) {
         self.renderer.skip_readback_copy = skip;
     }

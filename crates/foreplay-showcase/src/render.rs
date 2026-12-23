@@ -539,6 +539,13 @@ pub struct Renderer {
     sea_cache: Option<([i32; 4], GpuMesh)>,
     dyn_cache: DynCache,
     skinner: crate::gpu_skin::GpuSkinner,
+    /// GPU timestamps between passes (`FP_GPU_TIMES=1`).
+    gpu_timer: Option<crate::gpu_timer::GpuTimer>,
+    /// `name=ms` per GPU span of the last read frame.
+    pub last_gpu_times: Option<String>,
+    /// Triangles submitted last live frame: main view, shadow, near shadow
+    /// (instanced sets and dynamic draws; static meshes not counted).
+    pub last_tris: [u64; 3],
     hud: Option<crate::play::hud::HudRenderer>,
     tex_bgl: wgpu::BindGroupLayout,
     tex_cache: TexCache,
@@ -786,7 +793,8 @@ impl Renderer {
         limits.max_storage_buffers_per_shader_stage = limits.max_storage_buffers_per_shader_stage.max(al.max_storage_buffers_per_shader_stage.min(visbuf::STORAGE_PER_STAGE));
         limits.max_texture_dimension_2d = al.max_texture_dimension_2d.min(16384);
         // the indexed visibility-buffer raster (FP_VISBUF + FP_VISBUF_INDEXED=1)
-        let mut required_features = if visbuf::requested() && std::env::var("FP_VISBUF_INDEXED").is_ok_and(|v| v != "0") { adapter.features() & visbuf::INDEXED_FEATURES } else { wgpu::Features::empty() };
+        let mut required_features = if crate::gpu_timer::GpuTimer::wanted(adapter.features()) { crate::gpu_timer::GpuTimer::FEATURES } else { wgpu::Features::empty() };
+        required_features |= if visbuf::requested() && std::env::var("FP_VISBUF_INDEXED").is_ok_and(|v| v != "0") { adapter.features() & visbuf::INDEXED_FEATURES } else { wgpu::Features::empty() };
         // Hardware ray queries (Metal, VK_KHR_ray_query, DXR 1.1) light the water's reflections.
         let ray_query = adapter.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) && crate::water_rt::wanted();
         if ray_query {
@@ -1285,6 +1293,9 @@ impl Renderer {
             sea_cache: None,
             dyn_cache: DynCache::default(),
             skinner: crate::gpu_skin::GpuSkinner::new(&device),
+            gpu_timer: crate::gpu_timer::GpuTimer::new(&device, &queue),
+            last_gpu_times: None,
+            last_tris: [0; 3],
             hud: None,
             tex_bgl,
             tex_cache: TexCache::default(),
@@ -1536,7 +1547,13 @@ impl Renderer {
         self.env = frame.env;
         self.ground_stamps.clone_from(&frame.ground_stamps);
         let mut skin_enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("gpu skin") });
+        if let Some(gt) = &self.gpu_timer {
+            gt.begin(&mut skin_enc);
+        }
         self.skinner.encode(&self.device, &self.queue, &mut skin_enc);
+        if let Some(gt) = &self.gpu_timer {
+            gt.mark(&mut skin_enc, "skin");
+        }
         self.dyn_cache.skin_vb = self.skinner.out_buffer().cloned();
         let prep_ms = t0.elapsed().as_secs_f32() * 1000.0;
         let mut enc = self.encode_frame(&frame.view, iw, ih, true, &frame.draws, &frame.textured, overlays, target.view, target.format);
@@ -1545,6 +1562,10 @@ impl Renderer {
         hud.encode(&self.device, &self.queue, &mut enc, target.view, target.format, target.width, target.height, &frame.rects, &frame.hud);
         self.last_encode_ms.0[5] = prep_ms;
         self.last_encode_ms.0[6] = th.elapsed().as_secs_f32() * 1000.0;
+        if let Some(gt) = &self.gpu_timer {
+            gt.mark(&mut enc, "hud");
+            gt.finish(&mut enc);
+        }
         let ts = std::time::Instant::now();
         self.queue.submit([skin_enc.finish(), enc.finish()]);
         self.last_encode_ms.0[4] = ts.elapsed().as_secs_f32() * 1000.0;
@@ -1558,7 +1579,11 @@ impl Renderer {
         let out = self.out_texture(width, height);
         let view = out.create_view(&Default::default());
         self.render_play(frame, overlays, &PlayTarget { view: &view, format: OUT, width, height, render_scale });
-        self.readback(&out, width, height)
+        let img = self.readback(&out, width, height);
+        if let Some(gt) = &self.gpu_timer {
+            self.last_gpu_times = gt.read(&self.device);
+        }
+        img
     }
 
     /// Resolve this frame's dynamic draws to GPU geometry: meshes kept for two
@@ -2137,6 +2162,23 @@ impl Renderer {
         }
 
         let t_cull = tp.elapsed();
+        let tris = {
+            let set_tris = |k: usize| this.sets[k].mesh.count as u64 / 3;
+            let dyn_tris: u64 = this
+                .dyn_cache
+                .items
+                .iter()
+                .map(|it| match it.src {
+                    DynSrc::Stream { count, .. } => count as u64 / 3,
+                    DynSrc::Cached(key) | DynSrc::Skinned { key, .. } => this.dyn_cache.meshes.get(&key).and_then(|e| e.gpu.as_ref()).map_or(0, |m| m.count as u64 / 3),
+                })
+                .sum();
+            [
+                inst_bufs.iter().map(|b| b.2 as u64 * set_tris(b.0)).sum::<u64>() + dyn_tris,
+                inst_bufs.iter().map(|b| b.4 as u64 * set_tris(b.0)).sum::<u64>() + dyn_tris,
+                near_bufs.iter().map(|b| b.2 as u64 * set_tris(b.0)).sum::<u64>(),
+            ]
+        };
         // live play skips the (per-view warmed) FluidFlux falls when they are far away
         // `FP_FALLS=0` turns them off.
         let falls_on = std::env::var("FP_FALLS").map_or(true, |v| v != "0");
@@ -2160,6 +2202,10 @@ impl Renderer {
         });
         let t_falls = tp.elapsed();
         let mut enc = this.device.create_command_encoder(&Default::default());
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "pre_frame");
+        }
+
         if let Some(gr) = &this.grass {
             let fvp = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
             let fr = foreplay_render::pipeline::Frustum::from_view_projection(&fvp);
@@ -2167,6 +2213,9 @@ impl Renderer {
             let key = (env.sun_color * (env.sun_intensity / 5.2)).to_array();
             gr.gpu.update_frame_uniforms(&this.queue, vp, view.eye, wind, view.time, sun, key, 0.3 * env.ambient, false);
             gr.gpu.encode_cull(&this.queue, &mut enc, &fr, view.eye, wind, view.time, crate::grassfield::GRASS_LODS);
+        }
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "grass");
         }
         // ---- shadow
         {
@@ -2203,6 +2252,9 @@ impl Renderer {
                 rp.set_pipeline(&this.p_tex_shadow);
                 this.draw_tex(&mut rp, textured, Some(false), |it| Vec2::new(it.pos.x - c.x, it.pos.z - c.z).length() < r + it.radius);
             }
+        }
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "shadow");
         }
         // ---- near shadow cascade
         {
@@ -2242,6 +2294,9 @@ impl Renderer {
                     this.draw_tex(&mut rp, textured, Some(false), near_keep);
                 }
             }
+        }
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "near_shadow");
         }
         // ---- opaque
         let sky_terrain = |rp: &mut wgpu::RenderPass| {
@@ -2301,9 +2356,15 @@ impl Renderer {
                 this.draw_tex(&mut rp, textured, Some(false), in_view);
             }
         }
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "opaque");
+        }
         copy_tex(&mut enc, &t.hdr, &t.scene_c, iw, ih);
         copy_tex(&mut enc, &t.depth, &t.scene_d, iw, ih);
         copy_tex(&mut enc, &t.depth, &t.opaque_d, iw, ih);
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "copies");
+        }
         // ---- glass, falls, mist
         {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -2328,6 +2389,9 @@ impl Renderer {
                 rp.set_pipeline(&this.p_tex_blend);
                 this.draw_tex(&mut rp, textured, Some(true), |_| true);
             }
+        }
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "transparent");
         }
         copy_tex(&mut enc, &t.hdr, &t.scene_c, iw, ih);
         {
@@ -2355,6 +2419,9 @@ impl Renderer {
             draw1(&mut rp, sea_gpu);
             draw1(&mut rp, &this.inland_water);
         }
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "water");
+        }
         // ---- FluidFlux falls: glassy nappe, droplet streaks, spray volume (after the
         // water so the pool surface occludes what is under it and splashes sit on top)
         if let Some((fx, ff)) = &falls_frame {
@@ -2363,20 +2430,38 @@ impl Renderer {
             fx.encode_nappe(ff, &this.device, &this.queue, &mut enc, &t.v_scene_c, &t.v_hdr);
             fx.encode_spray(ff, &this.device, &this.queue, &mut enc, &t.v_hdr);
         }
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "falls");
+        }
         // ---- play overlays (Gaussian causal fields, muzzle flashes): lit HDR + depth
         for o in overlays.iter_mut() {
             o.record(&this.device, &this.queue, &mut enc, &t.v_hdr, &t.v_depth, vp, view.eye, view.time);
         }
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "overlays");
+        }
         // ---- Hyper GTAO/SSGI + contact shadows: hdr -> hdr2
         fullscreen(&mut enc, &t.v_hdr2, &this.p_ao, &t.bg_main, &t.bg_ao);
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "ao");
+        }
         // ---- underwater medium: hdr2 -> hdr
         fullscreen(&mut enc, &t.v_hdr, &this.p_medium, &t.bg_main, &t.bg_med);
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "medium");
+        }
         // ---- bloom
         fullscreen(&mut enc, &t.v_b1, &this.p_bright, &t.bg_main, &t.bg_br);
         fullscreen(&mut enc, &t.v_b2, &this.p_blur_h, &t.bg_main, &t.bg_h);
         fullscreen(&mut enc, &t.v_b1, &this.p_blur_v, &t.bg_main, &t.bg_v);
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "bloom");
+        }
         // ---- Fernbank grade (AgX, CAS, aerial perspective, god rays, lens)
         fullscreen(&mut enc, out_view, final_pipe, &t.bg_main, &t.bg_f);
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "grade");
+        }
         let falls_keep = falls_frame.map(|(_, ff)| (falls_key, ff));
         if let Some(n) = std::env::var("FP_BENCH_STATIC").ok().and_then(|s| s.parse::<u32>().ok()).filter(|_| !live) {
             let frustum_vp = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
@@ -2388,6 +2473,7 @@ impl Renderer {
         if live {
             self.falls_live = falls_keep;
             self.inst_pool = inst_pool;
+            self.last_tris = tris;
             let ms = |d: std::time::Duration| d.as_secs_f32() * 1000.0;
             let total = tp.elapsed();
             self.last_encode_ms = ([ms(t_ocean), ms(t_cull - t_ocean), ms(t_falls - t_cull), ms(total - t_falls), 0.0, 0.0, 0.0], falls_near);
