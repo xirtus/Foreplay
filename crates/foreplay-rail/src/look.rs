@@ -7,6 +7,7 @@
 use crate::model::{Shape, chance, mix};
 use bevy_math::{Vec2, Vec3};
 use matsynth::carpet::{Carpet, Design, weave};
+use matsynth::mural::{self, Style, Web};
 use matsynth::pile::{PILES, Pile, stand};
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
@@ -56,6 +57,9 @@ pub enum Kind {
     /// Carpet tied knot by knot to fit its floor: the design (as in `matsynth::carpet::Design::ALL`)
     /// plus four times the colourway, 0 to 2. Its wool brings its own colours; the tint does nothing.
     Persian(u8),
+    /// Carpet work made to sit on: the field of such a carpet, knotted finer, repeating as in a
+    /// mirror. Numbers as for [`Kind::Persian`].
+    Turkey(u8),
     /// White table linen with woven ornament.
     Linen,
     Lace,
@@ -66,6 +70,9 @@ pub enum Kind {
     GiltLeather,
     /// Ceiling panel painted with ornament round its edge.
     Fresco,
+    /// Ceiling panel painted by hand to its own size: 0 vines on lime, 1 gilded scrolls on blue,
+    /// 2 a night of gold dust (`matsynth::mural::Style::ALL`). The tint does nothing.
+    Mural(u8),
     /// Rubbed canvas on a roof or a bellows.
     Canvas,
     Glass,
@@ -231,6 +238,34 @@ fn tied(sort: u8, size: Vec2) -> Arc<Carpet> {
     all.entry(key).or_insert_with(|| Arc::new(weave(Design::ALL[usize::from(sort % 4)], size.to_array(), u32::from(sort / 4)))).clone()
 }
 
+/// How much larger a mural is composed than it is painted, so that its borders suit a railway car.
+const FINER: f32 = 2.4;
+
+/// The painting for a panel of this size; painted once, then kept. Metres of the panel to a texel: 3 mm.
+fn painted(style: u8, size: Vec2) -> Arc<mural::Page> {
+    type Kept = RwLock<HashMap<(u8, [u32; 2]), Arc<mural::Page>>>;
+    static KEPT: LazyLock<Kept> = LazyLock::new(Kept::default);
+    let key = (style, size.to_array().map(f32::to_bits));
+    if let Some(c) = KEPT.read().unwrap_or_else(PoisonError::into_inner).get(&key) {
+        return c.clone();
+    }
+    let mut all = KEPT.write().unwrap_or_else(PoisonError::into_inner);
+    all.entry(key).or_insert_with(|| {
+        let h = size * 0.5 * FINER;
+        // it grows from the middle of its lower long side
+        let web = Web { edge: vec![[-h.x, -h.y], [h.x, -h.y], [h.x, h.y], [-h.x, h.y]], root: [0.0, -h.y], heart: [0.0, 0.0], seed: 11 + u32::from(style), note: 3 };
+        Arc::new(mural::grow(&web, Style::ALL[usize::from(style % 3)]).paint(0.003 * FINER))
+    }).clone()
+}
+
+/// Place on the carpet for a place on the seat.
+fn mirrored(uv: Vec2) -> Vec2 {
+    let fold = |x: f32| ((x / TURKEY).rem_euclid(1.0) - 0.5).abs() * TURKEY;
+    Vec2::new(fold(uv.x), fold(uv.y)) * 1.6
+}
+/// Repeat of the carpet work on seats, metres.
+pub const TURKEY: f32 = 0.72;
+
 /// How much of a detail `size` wide is left when a pixel is `px` wide.
 fn seen(size: f32, px: f32) -> f32 {
     1.0 - step(0.35, 1.1, px / size)
@@ -374,7 +409,38 @@ impl Lie {
 /// Where a point of a piece falls on its wide side, in metres.
 #[must_use]
 pub fn flat(shape: &Shape, p: Vec3) -> Vec2 {
-    Lie::new(shape.half).flat(p)
+    if vaulted(shape) { Vec2::new((p.x - p.y) * 0.75, p.z) } else { Lie::new(shape.half).flat(p) }
+}
+
+/// A painted cove, which bends from the wall (`x` outwards) up into the ceiling: its painting is
+/// laid along the bend.
+#[must_use]
+pub fn vaulted(shape: &Shape) -> bool {
+    matches!(shape.finish.kind, Kind::Fresco | Kind::Mural(_)) && shape.half.y > 0.08 && shape.half.z > 0.2
+}
+
+/// Half the size of its wide side, in metres.
+#[must_use]
+pub fn reach(shape: &Shape) -> Vec2 {
+    let h = shape.half;
+    if vaulted(shape) { Vec2::new((h.x + h.y) * 0.75, h.z) } else { Lie::new(h).flat(h) }
+}
+
+/// Like [`flat`], but cloth that is pulled over an edge goes on down the side.
+#[must_use]
+pub fn laid(shape: &Shape, p: Vec3, n: Vec3) -> Vec2 {
+    if !matches!(shape.finish.kind, Kind::Turkey(_)) {
+        return flat(shape, p);
+    }
+    let lie = Lie::new(shape.half);
+    lie.flat(p) + lie.flat(n) * (shape.half[lie.thin] - p[lie.thin])
+}
+
+/// The light in velvet and carpet for shaders: `pile_kind`, `pile_stand`, `pile_glance`, and the
+/// noise they are made of.
+#[must_use]
+pub fn pile_wgsl() -> String {
+    matsynth::solid::TOOLS_WGSL.to_owned() + &matsynth::pile::pile_wgsl()
 }
 
 /// Where a point falls on whichever side it lies: along the grain first.
@@ -448,8 +514,8 @@ pub fn shade(shape: &Shape, seed: u32, p: Vec3, n: Vec3, px: f32) -> Surface {
         let g = Vec3::new(height(p + Vec3::X * step) - h, height(p + Vec3::Y * step) - h, height(p + Vec3::Z * step) - h) / step;
         s.normal = (s.normal - (g - n * g.dot(n))).normalize_or(n);
     };
-    let uv = lie.flat(p);
-    let (hu, hv) = { let h = lie.flat(half); (h.x, h.y) };
+    let uv = laid(shape, p, n);
+    let (hu, hv) = reach(shape).into();
     let drift = p + Vec3::splat(chance(seed, 77) * 50.0);
     match f.kind {
         Kind::Enamel => {
@@ -676,6 +742,24 @@ pub fn shade(shape: &Shape, seed: u32, p: Vec3, n: Vec3, px: f32) -> Surface {
             if px < 0.004 {
                 bump(&mut s, 0.0008, &|p| at(lie.flat(p)).height);
             }
+        }
+        Kind::Turkey(sort) => {
+            let c = tied(sort, Vec2::new(2.2, 2.6));
+            let at = |uv: Vec2| c.look(mirrored(uv).to_array(), px * 1.6);
+            s.base = Vec3::from(at(uv).albedo) * 1.35;
+            wool(&mut s, seed, p, n, px);
+        }
+        Kind::Mural(style) => {
+            let m = painted(style, Vec2::new(hu, hv) * 2.0);
+            let at = |uv: Vec2| {
+                let k = |x: f32, i: usize| (((x * FINER - m.from[i]) / m.step).max(0.0) as usize).min(m.size[i] - 1);
+                m.dots[k(uv.y, 1) * m.size[0] + k(uv.x, 0)]
+            };
+            let d = at(uv);
+            s.base = Vec3::from(d.albedo);
+            s.metal = d.metal;
+            s.rough = d.rough;
+            bump(&mut s, 0.003, &|p| at(flat(shape, p)).height / FINER);
         }
         Kind::Linen | Kind::Lace => {
             let d = damask(uv / 0.13);
