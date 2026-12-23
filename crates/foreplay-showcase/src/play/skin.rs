@@ -122,7 +122,7 @@ impl GameSkin {
 
     /// Hands `body` to the worker if it is free, and lays the newest skin on it.
     pub fn lay(&mut self, body: &mut [[f32; 3]], t: f32) {
-        self.owed += self.last_t.map_or(0.0, |l| (t - l).clamp(0.0, 0.25));
+        self.owed += self.last_t.map_or(0.0, |l| (t - l).clamp(0.0, 1.0));
         self.last_t = Some(t);
         self.take(false);
         if !self.busy {
@@ -190,80 +190,124 @@ pub fn outdoors(rain: f32, night: f32, wind_ms: f32, soaked: f32) -> Surrounding
     s
 }
 
-/// What stays the same from frame to frame of a person's skin.
+/// What stays the same from frame to frame of a person's skin and clothes.
 pub struct SkinCoat {
-    /// Rest place of each welded vertex.
+    /// Rest place of each vertex of [`Person::skin`].
     rest: Vec<Vec3>,
-    /// 1 where cloth or shoes cover the welded vertex.
+    /// Rest place of each vertex drawn (real hands have their own).
+    drawn: Vec<Vec3>,
+    /// How much cloth or shoe lies over each vertex of the skin, 0..1; the hem
+    /// runs where it is a half.
     cloth: Vec<f32>,
+    /// Each drawn vertex, with the parts that never change filled in.
+    fixed: Vec<Packed>,
     /// Pigment, 0 fair .. 1 deep.
     melanin: f32,
 }
 
 impl SkinCoat {
-    pub fn new(person: &Person, melanin: f32) -> Self {
-        Self {
-            rest: person.rest_skin().iter().map(|p| Vec3::from(*p)).collect(),
-            cloth: person.regions().iter().map(|r| f32::from(u8::from(!matches!(r, Region::Skin | Region::Hair)))).collect(),
-            melanin,
-        }
-    }
-
-    /// `body` with `skin` laid on it, ready for the shader. `indices` are the
-    /// triangles of `m` to draw; folded ones get vertices of their own.
-    pub fn dress(&self, m: &PersonMesh, colors: &[[f32; 3]], indices: &[u32], skin: Option<&GameSkin>) -> (Vec<Vertex>, Vec<u32>) {
-        let now = skin.map(|s| &s.now).filter(|n| !n.folds.is_empty());
-        let shown = |f: &SkinVertex| {
-            // Pigment hides most of a flush.
-            let blood = if f.flush > 0.0 { 1.75 * (1.0 - 0.6 * self.melanin) * f.flush } else { 0.9 * f.flush };
-            blood + 0.7 * f.nip
-        };
-        let base: Vec<Carried> = m
-            .source
-            .iter()
-            .map(|&v| {
-                let v = v as usize;
-                let look = now.map(|n| n.look[v]).unwrap_or_default();
-                Carried { rest: self.rest[v], cloth: self.cloth[v], flush: shown(&look), water: look.water, goose: look.goose, veins: look.veins, ..Carried::default() }
+    /// `skin` is the colour of the bare skin at every vertex drawn, also under
+    /// the clothes.
+    pub fn new(person: &Person, skin: &[[f32; 3]], melanin: f32) -> Self {
+        let rest = person.rest_skin();
+        let m = person.mesh(&rest);
+        let regions = person.regions();
+        let part = |want: &[Region]| -> Vec<f32> { regions.iter().map(|r| f32::from(u8::from(want.contains(r)))).collect() };
+        let near = neighbours(rest.len(), person.triangles());
+        // Hems follow the triangles; blurred, they run smoothly between them.
+        let cloth = blur(part(&[Region::Top, Region::Bottom, Region::Shoes]), &near);
+        let lower = blur(part(&[Region::Bottom]), &near);
+        let knee = person.rest_height() * 0.27;
+        let o = &person.outfit;
+        let fixed = (0..m.source.len())
+            .map(|i| {
+                let v = m.source[i] as usize;
+                // Trousers meet the shirt at the top and the shoes below.
+                let other = if rest[v][1] > knee { o.top } else { o.shoes };
+                let mut p = Packed::default();
+                p.place(m.positions[i].into());
+                p.cloth(cloth[v], lower[v]);
+                for (k, c) in [skin[i], other, o.bottom].into_iter().enumerate() {
+                    p.colour(k, c);
+                }
+                p
             })
             .collect();
-        let pack = |i: usize, c: &Carried| c.vertex(m.positions[i], m.normals[i], colors[i]);
-        let mut vertices: Vec<Vertex> = base.iter().enumerate().map(|(i, c)| pack(i, c)).collect();
-        let Some(now) = now else { return (vertices, indices.to_vec()) };
+        Self { rest: rest.iter().map(|p| Vec3::from(*p)).collect(), drawn: m.positions.iter().map(|p| Vec3::from(*p)).collect(), cloth, fixed, melanin }
+    }
+
+    /// `m` ready for the shader, with what `skin` shows now. `indices` are the
+    /// triangles of `m` to draw; folded ones get vertices of their own.
+    pub fn dress(&self, m: &PersonMesh, indices: &[u32], skin: Option<&GameSkin>) -> (Vec<Vertex>, Vec<u32>) {
+        let place = |i: usize, p: &Packed| p.vertex(m.positions[i], m.normals[i]);
+        let Some(now) = skin.map(|s| &s.now).filter(|n| !n.folds.is_empty()) else {
+            return (self.fixed.iter().enumerate().map(|(i, p)| place(i, p)).collect(), indices.to_vec());
+        };
+        let looks: Vec<Packed> = now
+            .look
+            .iter()
+            .map(|f| {
+                // Pigment hides most of a flush.
+                let blood = if f.flush > 0.0 { 1.75 * (1.0 - 0.6 * self.melanin) * f.flush } else { 0.9 * f.flush };
+                let mut p = Packed::default();
+                p.look(blood + 0.7 * f.nip, f);
+                p
+            })
+            .collect();
+        let live = |i: usize| self.fixed[i].and(&looks[m.source[i] as usize]);
+        let mut vertices: Vec<Vertex> = (0..m.positions.len()).map(|i| place(i, &live(i))).collect();
         let mut out = Vec::with_capacity(indices.len());
         for t in indices.chunks_exact(3) {
             let at = [0, 1, 2].map(|k| t[k] as usize);
             let v = at.map(|i| m.source[i] as usize);
-            let f = v.map(|v| now.folds[v]);
-            let bare = v.map(|v| 1.0 - self.cloth[v]);
+            let deep = v.map(|v| now.folds[v].height * (1.0 - 2.0 * self.cloth[v]).max(0.0));
             // A triangle whose corners share a vertex (nails, finger ends) has no folds.
             let whole = v[0] != v[1] && v[1] != v[2] && v[2] != v[0];
-            let phases = (whole && (0..3).any(|k| f[k].height * bare[k] > FLAT)).then(|| phases(&f, v.map(|v| self.rest[v]))).flatten();
+            let phases = (whole && deep.iter().any(|d| *d > FLAT)).then(|| phases(&v.map(|v| now.folds[v]), v.map(|v| self.rest[v]), at.map(|i| self.drawn[i]))).flatten();
             let Some(phases) = phases else {
                 out.extend_from_slice(t);
                 continue;
             };
             for k in 0..3 {
-                let wide = TAU / Vec3::from(f[k].wave).length().max(1.0);
-                let c = Carried { phase: phases[k], corner: k as u32, height: f[k].height * bare[k], wide, ..base[at[k]] };
+                let mut p = live(at[k]);
+                p.fold(phases[k], k as u32, deep[k], TAU / Vec3::from(now.folds[v[k]].wave).length().max(1.0));
                 out.push(vertices.len() as u32);
-                vertices.push(pack(at[k], &c));
+                vertices.push(place(at[k], &p));
             }
         }
         (vertices, out)
     }
 }
 
+fn neighbours(n: usize, tris: &[[u32; 3]]) -> Vec<Vec<u32>> {
+    let mut near = vec![Vec::new(); n];
+    for t in tris {
+        for k in 0..3 {
+            near[t[k] as usize].push(t[(k + 1) % 3]);
+        }
+    }
+    near
+}
+
+fn blur(mut x: Vec<f32>, near: &[Vec<u32>]) -> Vec<f32> {
+    for _ in 0..5 {
+        x = (0..x.len()).map(|i| 0.4 * x[i] + 0.6 / near[i].len().max(1) as f32 * near[i].iter().map(|&j| x[j as usize]).sum::<f32>()).collect();
+    }
+    x
+}
+
 /// The fold phase of all three corners at each corner. Within the triangle
 /// they run straight, so the shader finds [`foreplay_skin::Wrinkles::relief`]
 /// from them exactly. None when the folds are too fine for the triangle.
-fn phases(f: &[Fold; 3], rest: [Vec3; 3]) -> Option<[[f32; 3]; 3]> {
+///
+/// `rest`: where the folds are known; `drawn`: the corners themselves.
+fn phases(f: &[Fold; 3], rest: [Vec3; 3], drawn: [Vec3; 3]) -> Option<[[f32; 3]; 3]> {
     let wave = f.map(|f| Vec3::from(f.wave));
     let mut at = [[0.0; 3]; 3];
     for k in 0..3 {
         let sign = if wave[k].dot(wave[0]) < 0.0 { -1.0 } else { 1.0 };
         for (j, at) in at.iter_mut().enumerate() {
-            at[k] = sign * (f[k].phase.rem_euclid(TAU) + wave[k].dot(rest[j] - rest[k]));
+            at[k] = sign * (f[k].phase.rem_euclid(TAU) + wave[k].dot(drawn[j] - rest[k]));
             if at[k].abs() >= PHASE {
                 return None;
             }
@@ -272,53 +316,64 @@ fn phases(f: &[Fold; 3], rest: [Vec3; 3]) -> Option<[[f32; 3]; 3]> {
     Some(at)
 }
 
-/// What one vertex carries to the skin shader.
+/// What one vertex carries to the skin shader, in nine whole numbers of 24
+/// bits, which `f32` keeps exactly: the vertex format has no other room.
+/// skin.wgsl `skin_carried` reads it back.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Carried {
-    rest: Vec3,
-    /// Fold phases of the triangle's three corners here.
-    phase: [f32; 3],
-    corner: u32,
-    /// Trough-to-crest, metres.
-    height: f32,
-    /// Distance between folds, metres.
-    wide: f32,
-    /// -1 drained .. 3 deep flush.
-    flush: f32,
-    water: f32,
-    goose: f32,
-    veins: f32,
-    cloth: f32,
-}
+struct Packed([u32; 9]);
 
-/// A 16-bit and an 8-bit number, both 0..1, as one whole number that `f32`
-/// keeps exactly.
-fn two(wide: f32, narrow: u32) -> f32 {
-    let w = (wide.clamp(0.0, 1.0) * 65535.0).round() as u32;
-    (w * 256 + narrow.min(255)) as f32
-}
+impl Packed {
+    /// Writes `x` (0..1) as `bits` bits from bit `at` up of number `word`.
+    fn put(&mut self, word: usize, at: u32, bits: u32, x: f32) {
+        let most = (1u32 << bits) - 1;
+        self.0[word] |= ((x.clamp(0.0, 1.0) * most as f32).round() as u32) << at;
+    }
 
-fn byte(x: f32) -> u32 {
-    (x.clamp(0.0, 1.0) * 255.0).round() as u32
-}
-
-impl Carried {
-    /// skin.wgsl `skin_carried` reads this back.
-    fn vertex(&self, pos: [f32; 3], normal: [f32; 3], c: [f32; 3]) -> Vertex {
-        let rest = self.rest / (2.0 * REST) + 0.5;
-        let phase = self.phase.map(|p| p / (2.0 * PHASE) + 0.5);
-        let wide = ((self.wide.max(0.001) / 0.001).log2() / 6.5).clamp(0.0, 1.0);
-        let last = self.corner | (((wide * 31.0).round() as u32) << 2) | (u32::from(self.cloth > 0.5) << 7);
-        Vertex {
-            pos,
-            normal,
-            uv: [two(rest.x, byte((self.flush + 1.0) / 4.0)), two(rest.y, byte((self.water / WETTEST).max(0.0).sqrt()))],
-            color: [c[0], c[1], c[2], two(rest.z, byte(self.goose / 1.5))],
-            mat: mat::PERSON_SKIN,
-            aux: two(phase[0], byte(self.veins / 1.5)),
-            wind: two(phase[1], byte((self.height / DEEPEST).max(0.0).sqrt())),
-            ao: two(phase[2], last),
+    fn place(&mut self, rest: Vec3) {
+        for (k, x) in rest.to_array().into_iter().enumerate() {
+            self.put(k, 8, 16, x / (2.0 * REST) + 0.5);
         }
+    }
+
+    /// `flush`: -1 drained .. 3 deep.
+    fn look(&mut self, flush: f32, l: &SkinVertex) {
+        self.put(0, 0, 8, (flush + 1.0) / 4.0);
+        self.put(1, 0, 8, (l.water / WETTEST).max(0.0).sqrt());
+        self.put(3, 5, 6, l.goose / 1.5);
+        self.put(4, 5, 6, l.veins / 1.5);
+    }
+
+    /// `corner` of a folded triangle: the phases of all three there, the depth
+    /// and the distance between folds, metres.
+    fn fold(&mut self, phases: [f32; 3], corner: u32, height: f32, wide: f32) {
+        for (k, p) in phases.into_iter().enumerate() {
+            self.put(3 + k, 11, 13, p / (2.0 * PHASE) + 0.5);
+        }
+        self.put(2, 0, 8, (height / DEEPEST).max(0.0).sqrt());
+        self.put(3, 0, 5, (wide.max(0.001) / 0.001).log2() / 6.5);
+        self.0[4] |= corner;
+    }
+
+    /// Cloth over skin, and trousers over the other cloth.
+    fn cloth(&mut self, cloth: f32, lower: f32) {
+        self.put(5, 0, 5, cloth);
+        self.put(5, 5, 5, lower);
+    }
+
+    /// 0 skin, 1 shirt or shoes, 2 trousers.
+    fn colour(&mut self, k: usize, c: [f32; 3]) {
+        for (i, x) in c.into_iter().enumerate() {
+            self.put(6 + k, 8 * i as u32, 8, x.max(0.0).sqrt());
+        }
+    }
+
+    fn and(&self, o: &Self) -> Self {
+        Self(std::array::from_fn(|k| self.0[k] | o.0[k]))
+    }
+
+    fn vertex(&self, pos: [f32; 3], normal: [f32; 3]) -> Vertex {
+        let [a, b, c, d, e, f, g, h, i] = self.0.map(|x| x as f32);
+        Vertex { pos, normal, uv: [a, b], color: [c, d, e, f], mat: mat::PERSON_SKIN, aux: g, wind: h, ao: i }
     }
 }
 

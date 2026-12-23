@@ -11,7 +11,9 @@
 //! * a dial per reaction: `slide`, `wrinkles`, `flush`, `sweat`, `veins`, `goose`
 
 use bevy_math::{Mat3, Mat4, Quat, Vec3};
-use foreplay_people::{Motion, PoseSpec, Side};
+use foreplay_people::basis::Basis;
+use foreplay_people::{Legs, Motion, PoseSpec, Region, Side, Sleeves};
+use foreplay_persona::scalp_hair::scalp_weight;
 use foreplay_showcase::layout::Layout;
 use foreplay_showcase::mesh::{mat, Content, Mesh, Vertex};
 use foreplay_showcase::play::people::{GamePerson, HAIR, PLAYER};
@@ -44,7 +46,7 @@ fn main() {
 fn still(r: &mut Renderer, out: &std::path::Path, name: &str, keys: &[(&str, &str)], ground: Vec3) {
     let text = |k: &str| keys.iter().find(|p| p.0 == k).map(|p| p.1);
     let num = |k: &str, or: f32| text(k).map_or(or, |v| v.parse().expect("number"));
-    let mut who = GamePerson::named(text("who").unwrap_or(PLAYER), HAIR).expect("someone in the cast");
+    let mut who = GamePerson::named_in(text("who").unwrap_or(PLAYER), HAIR, |o| (o.sleeves, o.legs, o.barefoot) = (Sleeves::Short, Legs::Shorts, true)).expect("someone in the cast");
     let mut skin = GameSkin::new(&who.person);
     skin.in_step = true;
     let c = &mut skin.controls;
@@ -82,11 +84,21 @@ fn still(r: &mut Renderer, out: &std::path::Path, name: &str, keys: &[(&str, &st
     let veins = Some(skin.veins.clone());
     let bpm = skin.vitals().heart_bpm;
     who.skin = Some(skin);
-    let t0 = std::time::Instant::now();
+    let quickest = |f: &dyn Fn()| (0..10).map(|_| {
+        let t0 = std::time::Instant::now();
+        f();
+        t0.elapsed().as_secs_f32() * 1000.0
+    }).fold(f32::MAX, f32::min);
+    let ms = quickest(&|| drop(who.draws(&body, skull, turn, model)));
+    let mesh_ms = quickest(&|| drop(who.person.mesh(&body)));
     let mut draws = who.draws(&body, skull, turn, model).to_vec();
-    let ms = t0.elapsed().as_secs_f32() * 1000.0;
     if num("old", 0.0) > 0.0 {
-        let m = who.person.mesh(&body);
+        let mut m = who.person.mesh(&body);
+        let p = &who.person;
+        for (c, &v) in m.colors.iter_mut().zip(&m.source).filter(|(_, v)| p.regions()[**v as usize] == Region::Hair) {
+            let w = 0.85 * scalp_weight(Vec3::from(Basis::builtin().base[v as usize]) * 100.0);
+            *c = [0, 1, 2].map(|k| p.skin_albedo()[k] * (1.0 - w) + p.outfit.hair_color[k] * w);
+        }
         let vertices = (0..m.positions.len()).map(|i| Vertex { pos: m.positions[i], normal: m.normals[i], uv: m.uvs[i], color: [m.colors[i][0], m.colors[i][1], m.colors[i][2], 1.0], mat: mat::FABRIC, aux: 0.0, wind: 0.0, ao: 1.0 }).collect();
         draws[0] = DynDraw { mesh: Arc::new(Mesh { vertices, indices: m.indices }), model };
     }
@@ -103,7 +115,7 @@ fn still(r: &mut Renderer, out: &std::path::Path, name: &str, keys: &[(&str, &st
     let _ = r.render_play_image(&frame, &mut [], width, height, 2.0);
     let t0 = std::time::Instant::now();
     r.render_play_image(&frame, &mut [], width, height, 2.0).save(out.join(format!("{name}.png"))).expect("write picture");
-    println!("{name}.png pulse={bpm:.0} vertices={} pack_ms={ms:.1} picture_s={:.1}", frame.draws[0].mesh.vertices.len(), t0.elapsed().as_secs_f32());
+    println!("{name}.png pulse={bpm:.0} vertices={} draw_ms={ms:.1} (mesh {mesh_ms:.1}) picture_s={:.1}", frame.draws[0].mesh.vertices.len(), t0.elapsed().as_secs_f32());
 }
 
 /// Adds joint angles by name on top of a standing pose.

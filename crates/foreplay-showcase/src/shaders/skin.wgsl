@@ -1,7 +1,7 @@
 // Living skin on people (mat::PERSON_SKIN, play/skin.rs): folds, goosebumps, veins,
 // sweat and blood, at sizes far below the mesh. The relief is the one in
 // crates/foreplay-skin (look.rs, wrinkle.rs), laid out in the rest pose so that
-// it stays on the skin as it moves.
+// it stays on the skin as it moves. Goosebumps are a little lower than there.
 
 const SKIN_TAU: f32 = 6.2831853;
 /// First row of the vein table in `b_deform`, after the ground marks.
@@ -13,35 +13,39 @@ struct Carried {
     height: f32,
     bary: vec2f,
     wide: f32,
-    cloth: f32,
     life: vec4f, // flush, water, goose, veins
+    cloth: vec2f, // cloth over skin, trousers over other cloth
+    skin: vec3f,
+    upper: vec3f,
+    lower: vec3f,
 }
 
-// the two numbers `two()` in play/skin.rs put into one
-fn skin_two(x: f32) -> vec2f {
-    let w = floor(x / 256.0);
-    return vec2f(w / 65535.0, x - w * 256.0);
+fn skin_bits(x: f32, at: u32, bits: u32) -> f32 {
+    let most = (1u << bits) - 1u;
+    return f32((u32(x) >> at) & most) / f32(most);
+}
+fn skin_colour(x: f32) -> vec3f {
+    let c = vec3f(skin_bits(x, 0u, 8u), skin_bits(x, 8u, 8u), skin_bits(x, 16u, 8u));
+    return c * c;
 }
 
+// `Packed` in play/skin.rs
 fn skin_carried(i: VIn) -> Carried {
-    let a = skin_two(i.uv.x);
-    let b = skin_two(i.uv.y);
-    let c = skin_two(i.color.a);
-    let d = skin_two(i.aux);
-    let e = skin_two(i.wind);
-    let f = skin_two(i.ao);
-    let last = u32(f.y + 0.5);
-    let corner = last & 3u;
+    let q = i.color;
     var o: Carried;
-    o.rest = (vec3f(a.x, b.x, c.x) - 0.5) * 5.2;
-    o.phase = (vec3f(d.x, e.x, f.x) - 0.5) * 128.0;
-    let h = e.y / 255.0;
+    o.rest = (vec3f(skin_bits(i.uv.x, 8u, 16u), skin_bits(i.uv.y, 8u, 16u), skin_bits(q.x, 8u, 16u)) - 0.5) * 5.2;
+    o.phase = (vec3f(skin_bits(q.y, 11u, 13u), skin_bits(q.z, 11u, 13u), skin_bits(q.w, 11u, 13u)) - 0.5) * 128.0;
+    let h = skin_bits(q.x, 0u, 8u);
     o.height = h * h * 0.012;
+    let corner = u32(q.z) & 3u;
     o.bary = vec2f(f32(corner == 0u), f32(corner == 1u));
-    o.wide = 0.001 * exp2(f32((last >> 2u) & 31u) / 31.0 * 6.5);
-    o.cloth = f32(last >> 7u);
-    let w = b.y / 255.0;
-    o.life = vec4f(a.y / 255.0 * 4.0 - 1.0, w * w * 100.0, c.y / 255.0 * 1.5, d.y / 255.0 * 1.5);
+    o.wide = 0.001 * exp2(skin_bits(q.y, 0u, 5u) * 6.5);
+    let w = skin_bits(i.uv.y, 0u, 8u);
+    o.life = vec4f(skin_bits(i.uv.x, 0u, 8u) * 4.0 - 1.0, w * w * 100.0, skin_bits(q.y, 5u, 6u) * 1.5, skin_bits(q.z, 5u, 6u) * 1.5);
+    o.cloth = vec2f(skin_bits(q.w, 0u, 5u), skin_bits(q.w, 5u, 5u));
+    o.skin = skin_colour(i.aux);
+    o.upper = skin_colour(i.wind);
+    o.lower = skin_colour(i.ao);
     return o;
 }
 
@@ -103,7 +107,7 @@ fn skin_goose(p: vec3f, amount: f32) -> f32 {
         let hill = 1.0 - smoothstep(0.0, 0.40 + 0.12 * id, d);
         h = max(h, (0.7 + 0.6 * id) * hill * (1.0 - 0.25 * (1.0 - smoothstep(0.0, 0.12, d))));
     }
-    return 0.00034 * amount * h;
+    return 0.00026 * amount * h;
 }
 
 // height, inside
@@ -167,7 +171,7 @@ fn skin_vein(p: vec3f, full: f32) -> vec2f {
 
 // skin's own net of fine furrows
 fn skin_net(p: vec3f) -> f32 {
-    let q = p / 0.0011;
+    let q = p / 0.0009;
     let base = vec3i(floor(q));
     var d = vec2f(9.0);
     for (var k = 0; k < 27; k++) {
@@ -177,7 +181,7 @@ fn skin_net(p: vec3f) -> f32 {
         let l = length(vec3f(c) + o - q);
         if (l < d.x) { d = vec2f(l, d.x); } else if (l < d.y) { d.y = l; }
     }
-    return -0.000035 * max(1.0 - (d.y - d.x) / 0.16, 0.0);
+    return -0.000016 * (1.0 - smoothstep(0.0, 0.32, d.y - d.x));
 }
 
 // What reaches a pixel, and how it changes one pixel along and up.
@@ -186,6 +190,7 @@ struct SkinAt {
     rest: vec3f, rx: vec3f, ry: vec3f,
     phase: vec3f, ax: vec3f, ay: vec3f,
     bary: vec3f, bx: vec3f, by: vec3f,
+    hem: vec2f, // metres into the cloth, and into the trousers
 }
 
 // skin relief, bead height, bead inside
@@ -234,10 +239,14 @@ fn skin_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, a: SkinAt) -> vec4f {
     var film = 0.0;
     var inside = 0.0;
     var nb = n;
-    if (i.bary.w > 0.5) { // cloth, shoes
+    let covered = a.hem.x > 0.0;
+    if (covered) { // cloth, shoes
         let wet = clamp((water - 8.0) / 60.0, 0.0, 1.0);
         let knit = sin(a.rest.x * 5200.0) * sin(a.rest.y * 5200.0) * max(1.0 - px / 0.0006, 0.0);
-        s.albedo *= (1.0 - 0.5 * wet) * (1.0 + 0.10 * knit);
+        s.albedo = select(i.upper, i.lower, a.hem.y > 0.0) * (1.0 - 0.5 * wet) * (1.0 + 0.10 * knit);
+        // a turned hem
+        let edge = min(a.hem.x, abs(a.hem.y));
+        s.albedo *= 1.0 - 0.35 * (1.0 - smoothstep(0.0, 0.0012, edge));
         s.rough = 0.92 - 0.25 * wet;
         s.spec = 0.4;
     } else {
@@ -252,8 +261,10 @@ fn skin_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, a: SkinAt) -> vec4f {
             crease = skin_fold(a.phase, a.bary, deep).crease;
         }
         let h0 = skin_relief(a, vec2f(0.0), deep, px);
-        let hx = skin_relief(a, vec2f(1.0, 0.0), deep, px);
-        let hy = skin_relief(a, vec2f(0.0, 1.0), deep, px);
+        // steps of a pixel, but never so small that f32 runs out
+        let k = max(1.0, 0.00012 / px);
+        let hx = mix(h0, skin_relief(a, vec2f(k, 0.0), deep, px), 1.0 / k);
+        let hy = mix(h0, skin_relief(a, vec2f(0.0, k), deep, px), 1.0 / k);
         let nd = skin_bend(n, gx, gy, vec2f(hx.x, hy.x) - h0.x, 2.5);
         film = smoothstep(1.0, 26.0, water);
         inside = h0.z;
@@ -272,16 +283,17 @@ fn skin_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, a: SkinAt) -> vec4f {
         // the skin over a vein loses its red
         s.albedo *= mix(vec3f(1.0), vec3f(0.70, 0.86, 0.90), 0.55 * skin_vein(a.rest, a.life.w).y);
         s.albedo *= 1.0 - 0.10 * film;
-        s.rough = 0.50 * (1.0 - 0.45 * film);
+        s.rough = 0.62 * (1.0 - 0.4 * film);
         s.spec = 0.7;
-        s.ao = 1.0 - 0.45 * crease;
+        // cloth lies on the skin and shades it
+        s.ao = (1.0 - 0.45 * crease) * (1.0 - 0.5 * smoothstep(-0.006, 0.0, a.hem.x));
         s.n = nd;
         s.albedo *= 1.0 - 0.25 * crease;
     }
     var col = shade(s, p, v, sh);
     let l = sun_dir();
     let sun = sun_radiance() * sh;
-    if (i.bary.w <= 0.5) {
+    if (!covered) {
         // light that went in comes out further on, red furthest: past the edge
         // of the shade and into the folds
         let wrap = vec3f(0.34, 0.20, 0.15);

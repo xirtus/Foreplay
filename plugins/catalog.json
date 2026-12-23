@@ -1312,7 +1312,9 @@
     "paths": [
       "crates/foreplay-skin",
       "crates/foreplay-people/src/living.rs",
-      "crates/foreplay-people/src/skin_veins.rs"
+      "crates/foreplay-people/src/skin_veins.rs",
+      "crates/foreplay-showcase/src/play/skin.rs",
+      "crates/foreplay-showcase/src/shaders/skin.wgsl"
     ],
     "entry": [
       "LivingSkin",
@@ -1324,9 +1326,12 @@
       "Wrinkles",
       "look::beads",
       "VeinMap",
-      "PhysiologicalSkinState::from_vitals"
+      "PhysiologicalSkinState::from_vitals",
+      "GameSkin"
     ],
-    "used_by": [],
+    "used_by": [
+      "foreplay-showcase"
+    ],
     "controls": {},
     "depends": [
       "persona-people"
@@ -1343,7 +1348,7 @@
       "docs/people/living-skin.md"
     ],
     "repo": "",
-    "notes": "Body numbers alone: cargo run --release -p foreplay-skin --example vitals_log. Pictures and film frames: cargo run --release -p foreplay-persona --example persona_living_skin -- OUT a:build=Statue,run=15,speed=3.8,at=thoracic_4,tall=0.7. The CPU studio draws every reaction; the game's GPU skin shader so far takes only pulse, sweat and blush through PhysiologicalSkinState::from_vitals."
+    "notes": "Body numbers alone: cargo run --release -p foreplay-skin --example vitals_log. Pictures and film frames: cargo run --release -p foreplay-persona --example persona_living_skin -- OUT a:build=Statue,run=15,speed=3.8,at=thoracic_4,tall=0.7. In the island game the player wears it (persona-people plugin): GameSkin settles it on a worker thread and skin.wgsl draws folds, sweat, flush, goosebumps and veins; stills with the foreplay-showcase example skin_stills."
   },
   {
     "id": "mass-city",

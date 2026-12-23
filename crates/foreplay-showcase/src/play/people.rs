@@ -33,8 +33,6 @@ pub struct GamePerson {
     pub person: Person,
     /// Eyes, lashes, brows and hair at rest.
     head: Arc<Mesh>,
-    /// Colour of each skin vertex.
-    colors: Vec<[f32; 3]>,
     /// The living skin; without one it lies still.
     pub skin: Option<GameSkin>,
     coat: SkinCoat,
@@ -49,13 +47,20 @@ pub struct GamePerson {
 impl GamePerson {
     /// Someone from the cast, by name, with so many hair strands.
     pub fn named(name: &str, strands: usize) -> Option<Self> {
+        Self::named_in(name, strands, |_| {})
+    }
+
+    /// [`Self::named`] after `change` to their outfit.
+    pub fn named_in(name: &str, strands: usize, change: impl FnOnce(&mut Outfit)) -> Option<Self> {
         let c = cast_member(name)?;
         let mut person = cast_person(c).ok()?;
         // Everyone their own trousers and shoes, in bright colours.
         let seed = name.bytes().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(b.into()));
         let bright = |c: [f32; 3]| c.iter().copied().fold(0.0, f32::max) - c.iter().copied().fold(1.0, f32::min) > 0.4;
         let own = (0..32).map(|k| Outfit::random(seed + k, person.recipe.sex)).find(|o| bright(o.bottom) && bright(o.shoes) && o.bottom != person.outfit.top)?;
-        person.set_outfit(Outfit { bottom: own.bottom, shoes: own.shoes, sleeves: own.sleeves, legs: own.legs, ..person.outfit });
+        let mut outfit = Outfit { bottom: own.bottom, shoes: own.shoes, sleeves: own.sleeves, legs: own.legs, ..person.outfit };
+        change(&mut outfit);
+        person.set_outfit(outfit);
         Self::dressed(person, &c.params(), strands)
     }
 
@@ -81,21 +86,23 @@ impl GamePerson {
         let tone = SkinLook { age_years: looks.age_years, sex_spectrum: looks.sex_spectrum, melanin: looks.melanin, seed: looks.seed, lip_colour: looks.lip_colour, bare: looks.bare, eye_shade: looks.eye_shade, ..SkinLook::default() };
         let base = &Basis::builtin().base;
         let plain = person.skin_albedo();
+        // As light as the recipe asks: measured on the plain skin of the body.
+        let light = |c: [f32; 3]| 0.3 * c[0] + 0.6 * c[1] + 0.1 * c[2];
+        let k = light(plain) / light(skin_albedo(Vec3::new(0.0, 120.0, 10.0), &RegionSample::default(), &tone).to_array());
         for (c, &v) in colors.iter_mut().zip(&rest.source) {
             let v = v as usize;
             let part = person.regions()[v];
-            if !matches!(part, Region::Skin | Region::Hair) {
-                continue;
-            }
             let at = Vec3::from(base[v]) * 100.0;
             let r = RegionSample { lips: f.lips[v], lids: f.lids[v], nose: f.nose[v], cheeks: f.cheeks[v], forehead: f.forehead[v], beard: f.beard[v], ears: f.ears[v], face: f.face[v] };
-            let a = skin_albedo(at, &r, &tone).to_array();
+            let a = (skin_albedo(at, &r, &tone) * k).to_array();
             *c = if part == Region::Hair {
                 let w = 0.85 * scalp_weight(at);
                 [0, 1, 2].map(|k| a[k] * (1.0 - w) + person.outfit.hair_color[k] * w)
-            } else {
+            } else if part == Region::Skin {
                 // Nails keep their tint.
                 [0, 1, 2].map(|k| c[k] / plain[k] * a[k])
+            } else {
+                a
             };
         }
 
@@ -135,15 +142,15 @@ impl GamePerson {
         for s in people_hair(&person, &skin, strands) {
             ribbon(&mut head, &s.strand.points, 0.0024 * wide, 0.0009 * wide, s.colour, centre);
         }
-        let coat = SkinCoat::new(&person, looks.melanin);
-        Some(Self { skin: None, coat, head: Arc::new(head), colors, indices, skull: Vec3::new(h[0], h[1], h[2]), eyes: (face.eyes[0].centre + face.eyes[1].centre) * 0.5, person })
+        let coat = SkinCoat::new(&person, &colors, looks.melanin);
+        Some(Self { skin: None, coat, head: Arc::new(head), indices, skull: Vec3::new(h[0], h[1], h[2]), eyes: (face.eyes[0].centre + face.eyes[1].centre) * 0.5, person })
     }
 
     /// Draws the person with `skin` from [`Person::pose`], the skull's joint at
     /// `skull` turned by `turn` from rest; everything placed by `model`.
     pub fn draws(&self, skin: &[[f32; 3]], skull: Vec3, turn: Quat, model: Mat4) -> [DynDraw; 2] {
         let m = self.person.mesh(skin);
-        let (vertices, indices) = self.coat.dress(&m, &self.colors, &self.indices, self.skin.as_ref());
+        let (vertices, indices) = self.coat.dress(&m, &self.indices, self.skin.as_ref());
         let head = Mat4::from_rotation_translation(turn, skull) * Mat4::from_translation(-self.skull);
         [DynDraw { mesh: Arc::new(Mesh { vertices, indices }), model }, DynDraw { mesh: self.head.clone(), model: model * head }]
     }

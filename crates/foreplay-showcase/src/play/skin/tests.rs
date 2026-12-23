@@ -1,37 +1,38 @@
 use super::*;
 use foreplay_people::Motion;
 
-/// What the shader reads back out of a packed number.
-fn split(x: f32) -> (f32, f32) {
-    let w = (x / 256.0).floor();
-    (w / 65535.0, x - w * 256.0)
-}
-
 #[test]
 fn vertices_carry_the_skin_to_the_shader() {
-    let c = Carried { rest: Vec3::new(-0.71, 1.62, 0.13), phase: [-40.0, 3.0, 63.0], corner: 2, height: 0.004, wide: 0.011, flush: 1.3, water: 42.0, goose: 0.8, veins: 0.5, cloth: 0.0 };
-    let v = c.vertex([0.0; 3], [0.0; 3], [0.2, 0.3, 0.4]);
-    let (x, flush) = split(v.uv[0]);
-    let (y, water) = split(v.uv[1]);
-    let (z, goose) = split(v.color[3]);
-    let (a, veins) = split(v.aux);
-    let (b, height) = split(v.wind);
-    let (d, last) = split(v.ao);
+    let rest = Vec3::new(-0.71, 1.62, 0.13);
+    let phases = [-40.0, 3.0, 63.0];
+    let mut p = Packed::default();
+    p.place(rest);
+    p.look(1.3, &SkinVertex { flush: 0.0, nip: 0.0, water: 42.0, goose: 0.8, veins: 0.5 });
+    p.fold(phases, 2, 0.004, 0.011);
+    p.cloth(0.4, 0.8);
+    p.colour(0, [0.5, 0.3, 0.2]);
+    p.colour(2, [0.9, 0.0, 0.4]);
+    let v = p.vertex([0.0; 3], [0.0; 3]);
+    let w = [v.uv[0], v.uv[1], v.color[0], v.color[1], v.color[2], v.color[3], v.aux, v.wind, v.ao];
+    assert!(w.iter().all(|x| *x < 16_777_216.0));
+    // As `skin_bits` in the shader.
+    let bits = |k: usize, at: u32, n: u32| ((w[k] as u32 >> at) & ((1 << n) - 1)) as f32 / ((1u32 << n) - 1) as f32;
     let near = |a: f32, b: f32, by: f32| assert!((a - b).abs() < by, "{a} is not {b}");
-    for (got, want) in [x, y, z].iter().zip(c.rest.to_array()) {
-        near((got - 0.5) * 2.0 * REST, want, 0.000_05);
+    for k in 0..3 {
+        near((bits(k, 8, 16) - 0.5) * 2.0 * REST, rest[k], 0.000_05);
+        near((bits(3 + k, 11, 13) - 0.5) * 2.0 * PHASE, phases[k], 0.01);
+        near(bits(6, 8 * k as u32, 8).powi(2), [0.5, 0.3, 0.2][k], 0.004);
+        near(bits(8, 8 * k as u32, 8).powi(2), [0.9, 0.0, 0.4][k], 0.004);
     }
-    for (got, want) in [a, b, d].iter().zip(c.phase) {
-        near((got - 0.5) * 2.0 * PHASE, want, 0.002);
-    }
-    near(flush / 255.0 * 4.0 - 1.0, c.flush, 0.01);
-    near((water / 255.0).powi(2) * WETTEST, c.water, 0.6);
-    near(goose / 255.0 * 1.5, c.goose, 0.01);
-    near(veins / 255.0 * 1.5, c.veins, 0.01);
-    near((height / 255.0).powi(2) * DEEPEST, c.height, 0.000_1);
-    let last = last as u32;
-    assert_eq!((last & 3, last >> 7), (2, 0));
-    near(0.001 * (f32::from((last >> 2 & 31) as u8) / 31.0 * 6.5).exp2(), c.wide, 0.001);
+    near(bits(0, 0, 8) * 4.0 - 1.0, 1.3, 0.01);
+    near(bits(1, 0, 8).powi(2) * WETTEST, 42.0, 0.6);
+    near(bits(2, 0, 8).powi(2) * DEEPEST, 0.004, 0.000_1);
+    near(bits(3, 5, 6) * 1.5, 0.8, 0.02);
+    near(bits(4, 5, 6) * 1.5, 0.5, 0.02);
+    near(0.001 * (bits(3, 0, 5) * 6.5).exp2(), 0.011, 0.001);
+    assert_eq!(w[4] as u32 & 3, 2);
+    near(bits(5, 0, 5), 0.4, 0.02);
+    near(bits(5, 5, 5), 0.8, 0.02);
 }
 
 #[test]
@@ -39,7 +40,7 @@ fn the_shader_finds_the_same_folds() {
     // Three corners, one with its fold drawn the other way round.
     let f = [([500.0, 30.0, 0.0], 1.0), ([-480.0, 10.0, 60.0], 5.0), ([520.0, -20.0, 0.0], 2.0)].map(|(wave, phase)| Fold { height: 0.003, wave, phase });
     let rest = [Vec3::ZERO, Vec3::new(0.012, 0.002, 0.0), Vec3::new(0.001, 0.011, 0.003)];
-    let at = phases(&f, rest).unwrap();
+    let at = phases(&f, rest, rest).unwrap();
     let mesh = foreplay_skin::SkinMesh::new(rest.map(|p| p.to_array()).to_vec(), vec![[0, 1, 2]], vec![0.0; 3]);
     let mut folds = foreplay_skin::Wrinkles::new(&mesh);
     folds.folds = f.to_vec();
@@ -62,7 +63,7 @@ fn a_run_makes_the_player_flush_and_sweat() {
     let person = Person::random(4).unwrap();
     let mut s = GameSkin::new(&person);
     s.in_step = true;
-    let coat = SkinCoat::new(&person, 0.3);
+    let coat = SkinCoat::new(&person, &person.mesh(&person.rest_skin()).colors, 0.3);
     let mut body = person.animate(Motion::Run, 0.2).unwrap();
     let glued = body.clone();
     s.lay(&mut body, 0.0);
@@ -73,7 +74,7 @@ fn a_run_makes_the_player_flush_and_sweat() {
     s.live(&glued, 600.0);
     assert!(s.vitals().heart_bpm > rest + 50.0, "{} bpm", s.vitals().heart_bpm);
     let m = person.mesh(&body);
-    let (v, i) = coat.dress(&m, &m.colors, &m.indices, Some(&s));
+    let (v, i) = coat.dress(&m, &m.indices, Some(&s));
     assert_eq!(i.len(), m.indices.len());
     assert!(v.len() > m.positions.len() + 1_000, "folded triangles have their own corners");
     assert!(i.iter().all(|&i| (i as usize) < v.len()));
