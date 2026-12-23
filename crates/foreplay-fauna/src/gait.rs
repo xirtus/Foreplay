@@ -696,18 +696,21 @@ impl Walker {
         // The knee goes ahead of the line to the hoof, the hock behind it.
         let ahead = if leg.front { 1.0 } else { -1.0 };
         let cos = (lower.1 * lower.1 + far * far - cannon.1 * cannon.1) / (2.0 * lower.1 * far);
-        let bend = if leg.sole { 0.0 } else { cos.clamp(-1.0, 1.0).acos() };
+        let bend = if leg.sole {
+            0.0
+        } else {
+            cos.clamp(-1.0, 1.0).acos()
+        };
         let one = rest.x.atan2(rest.y) + ahead * bend;
         let knee = along((one, lower.1));
         let down = rest * (far / rest.length().max(1e-6)) - knee;
         let two = down.x.atan2(down.y);
         let whole = base * Quat::from_rotation_z(side);
         let mut at = start;
-        for (k, (v, lean)) in
-            chain
-                .iter()
-                .zip(bones.iter().zip([ease, one - lower.0, two - cannon.0]))
-                .take(used)
+        for (k, (v, lean)) in chain
+            .iter()
+            .zip(bones.iter().zip([ease, one - lower.0, two - cannon.0]))
+            .take(used)
         {
             let turn = whole * Quat::from_rotation_x(-lean);
             pose[*k] = (turn, at);

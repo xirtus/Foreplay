@@ -128,7 +128,14 @@ fn loft(line: &[[f32; 4]], step: f32, owner: impl Fn(f32) -> usize) -> Vec<Flesh
         .map(|w| {
             let at = |c: [f32; 4]| vec3(0.0, c[1], c[0]);
             let wide = w[0][3] / w[0][2];
-            cone(owner(w[0][0]), at(w[0]), at(w[1]), [w[0][2], w[1][2]], wide, 0.002)
+            cone(
+                owner(w[0][0]),
+                at(w[0]),
+                at(w[1]),
+                [w[0][2], w[1][2]],
+                wide,
+                0.002,
+            )
         })
         .collect()
 }
@@ -246,7 +253,12 @@ impl Drawn<'_> {
         for i in 0..=count {
             let t = i as f32 / count as f32;
             let r = (thick + (thin - thick) * t.powf(0.6)) * k;
-            line.push([neck.z + 0.02 + (poll.z - neck.z - 0.02) * t, neck.y, r, r * 0.96]);
+            line.push([
+                neck.z + 0.02 + (poll.z - neck.z - 0.02) * t,
+                neck.y,
+                r,
+                r * 0.96,
+            ]);
         }
         line.push([poll.z + 0.35 * r, poll.y + 0.10 * r, r, 0.92 * r]);
         line.push([poll.z + 0.80 * r, poll.y + 0.04 * r, 0.92 * r, 0.86 * r]);
@@ -272,7 +284,14 @@ impl Drawn<'_> {
                 .collect();
             for w in fair(&line, 0.004).windows(2) {
                 let place = |c: [f32; 4]| poll + vec3(0.0, c[1], c[0]);
-                all.push(cone(id, place(w[0]), place(w[1]), [w[0][2], w[1][2]], w[0][3], 0.0015));
+                all.push(cone(
+                    id,
+                    place(w[0]),
+                    place(w[1]),
+                    [w[0][2], w[1][2]],
+                    w[0][3],
+                    0.0015,
+                ));
             }
         }
         for side in 0..2 {
@@ -706,7 +725,11 @@ fn contour(bird: &Creature, s: &Sheet, k: f32, patches: &[usize]) -> Vec<Feather
             // Combed down: the tip follows the skin, a hair above the next.
             let along = (along + n * 0.03).normalize();
             let off = field(&bird.flesh, p + along * long) / long;
-            let sag = if winged { 0.02 } else { (off - 0.045).clamp(-0.25, 0.45) };
+            let sag = if winged {
+                0.02
+            } else {
+                (off - 0.045).clamp(-0.25, 0.45)
+            };
             let near = |&&id: &&usize| bird.bones[id].head.distance_squared(p);
             let quill = patches.iter().min_by(|a, b| near(a).total_cmp(&near(b)));
             let (bones, weights) = match quill.filter(|_| winged) {
@@ -835,7 +858,11 @@ fn shut(bones: &[Bone], s: &Sheet, k: f32, girth: f32) -> Vec<Option<(Quat, Vec3
         let high = g * (0.84 * (0.60 + 0.40 * smooth(0.0, 0.20, t)) - 0.68 * smooth(0.25, 1.0, t));
         let mid = g * (0.06 + 0.10 * t);
         let turn = h * 1.22;
-        vec3(wide * turn.cos().powf(0.8), mid + high * turn.sin(), front - a)
+        vec3(
+            wide * turn.cos().powf(0.8),
+            mid + high * turn.sin(),
+            front - a,
+        )
     };
     for side in 0..2 {
         let base = WINGS[side];
@@ -854,8 +881,16 @@ fn shut(bones: &[Bone], s: &Sheet, k: f32, girth: f32) -> Vec<Option<(Quat, Vec3
                 (-0.36 + 1.28 * t, 0.12 + 0.75 * t)
             };
             // The lowest feather is the innermost.
-            let deep = if i < hands { hands - i } else { hands + i - hands };
-            let deep = if i < hands { -(i as f32) } else { deep as f32 - hands as f32 };
+            let deep = if i < hands {
+                hands - i
+            } else {
+                hands + i - hands
+            };
+            let deep = if i < hands {
+                -(i as f32)
+            } else {
+                deep as f32 - hands as f32
+            };
             let (root, tip) = (shell(a * arm, h), shell(a * arm + long, h));
             let half = shell(a * arm + 0.5 * long, h);
             let e = 0.02;

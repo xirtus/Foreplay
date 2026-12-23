@@ -133,7 +133,10 @@ impl<'a> Scene<'a> {
             colour: mix(|c| c.colour),
             uv: t[0].uv * w + t[1].uv * h.u + t[2].uv * h.v,
         };
-        (c, (t[1].p - t[0].p).cross(t[2].p - t[0].p).normalize_or(c.n))
+        (
+            c,
+            (t[1].p - t[0].p).cross(t[2].p - t[0].p).normalize_or(c.n),
+        )
     }
 
     /// The first thing on the way that is really there.
@@ -155,7 +158,12 @@ impl<'a> Scene<'a> {
 
     fn nearest(&self, from: Vec3, d: Vec3, start: f32, far: f32) -> Option<Hit> {
         let inv = d.recip();
-        let mut best = Hit { t: far, tri: u32::MAX, u: 0.0, v: 0.0 };
+        let mut best = Hit {
+            t: far,
+            tri: u32::MAX,
+            u: 0.0,
+            v: 0.0,
+        };
         let mut stack = [0u32; 64];
         let mut top = 1;
         while top > 0 {
@@ -208,9 +216,15 @@ impl<'a> Scene<'a> {
     fn trace(&self, mut from: Vec3, mut d: Vec3, fine: f32, rng: &mut Rng) -> Vec3 {
         let (mut sum, mut left) = (Vec3::ZERO, Vec3::ONE);
         for bounce in 0..5 {
-            let Some((_, m, p, face)) = self.cast(from, d, 1e6, if bounce == 0 { fine } else { 0.0 })
+            let Some((_, m, p, face)) =
+                self.cast(from, d, 1e6, if bounce == 0 { fine } else { 0.0 })
             else {
-                sum += left * if bounce == 0 { (self.backdrop)(d) } else { (self.sky)(d) };
+                sum += left
+                    * if bounce == 0 {
+                        (self.backdrop)(d)
+                    } else {
+                        (self.sky)(d)
+                    };
                 break;
             };
             let mut n = if m.n.dot(face) < 0.0 { -m.n } else { m.n };
@@ -315,7 +329,12 @@ impl<'a> Scene<'a> {
                                 let at = lens.eye + d * lens.focus;
                                 let o = rng.disc() * lens.open;
                                 let eye = lens.eye + right * o.x + up * o.y;
-                                let c = self.trace(eye, (at - eye).normalize(), lens.view / h as f32, &mut rng);
+                                let c = self.trace(
+                                    eye,
+                                    (at - eye).normalize(),
+                                    lens.view / h as f32,
+                                    &mut rng,
+                                );
                                 sum += c.min(Vec3::splat(12.0));
                             }
                             sum / rays as f32
@@ -325,7 +344,10 @@ impl<'a> Scene<'a> {
                 }
             };
             let hands: Vec<_> = (0..threads).map(|_| s.spawn(work)).collect();
-            hands.into_iter().map(|h| h.join().expect("a thread stopped")).collect()
+            hands
+                .into_iter()
+                .map(|h| h.join().expect("a thread stopped"))
+                .collect()
         });
         for (y, line) in parts.into_iter().flatten() {
             all[y * w..(y + 1) * w].copy_from_slice(&line);
@@ -348,13 +370,20 @@ fn split(nodes: &mut Vec<Node>, boxes: &[(Vec3, Vec3)], order: &mut [u32], base:
     };
     let (low, high) = hull(order);
     let me = nodes.len();
-    nodes.push(Node { low, high, at: base, count: order.len() as u32 });
+    nodes.push(Node {
+        low,
+        high,
+        at: base,
+        count: order.len() as u32,
+    });
     if order.len() <= 4 {
         return;
     }
     // Cut where the boxes on both sides cost least.
     let mid = |i: u32| boxes[i as usize].0 + boxes[i as usize].1;
-    let (a, b) = order.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), &i| (a.min(mid(i)), b.max(mid(i))));
+    let (a, b) = order.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), &i| {
+        (a.min(mid(i)), b.max(mid(i)))
+    });
     let area = |(l, h): (Vec3, Vec3)| {
         let e = (h - l).max(Vec3::ZERO);
         e.x * e.y + e.y * e.z + e.z * e.x
@@ -369,16 +398,30 @@ fn split(nodes: &mut Vec<Node>, boxes: &[(Vec3, Vec3)], order: &mut [u32], base:
         for &i in order.iter() {
             let k = ((mid(i)[axis] - a[axis]) / (b[axis] - a[axis]) * BINS as f32) as usize;
             let e = &mut bins[k.min(BINS - 1)];
-            *e = (e.0 + 1, e.1.min(boxes[i as usize].0), e.2.max(boxes[i as usize].1));
+            *e = (
+                e.0 + 1,
+                e.1.min(boxes[i as usize].0),
+                e.2.max(boxes[i as usize].1),
+            );
         }
         for cut in 1..BINS {
             let side = |r: &[(u32, Vec3, Vec3)]| {
-                let s = r.iter().fold((0, Vec3::MAX, Vec3::MIN), |s, e| (s.0 + e.0, s.1.min(e.1), s.2.max(e.2)));
-                if s.0 == 0 { f32::MAX } else { s.0 as f32 * area((s.1, s.2)) }
+                let s = r.iter().fold((0, Vec3::MAX, Vec3::MIN), |s, e| {
+                    (s.0 + e.0, s.1.min(e.1), s.2.max(e.2))
+                });
+                if s.0 == 0 {
+                    f32::MAX
+                } else {
+                    s.0 as f32 * area((s.1, s.2))
+                }
             };
             let cost = side(&bins[..cut]) + side(&bins[cut..]);
             if cost < best.0 {
-                best = (cost, axis, a[axis] + (b[axis] - a[axis]) * cut as f32 / BINS as f32);
+                best = (
+                    cost,
+                    axis,
+                    a[axis] + (b[axis] - a[axis]) * cut as f32 / BINS as f32,
+                );
             }
         }
     }
@@ -408,7 +451,11 @@ pub fn develop(c: Vec3, light: f32) -> [u8; 3] {
     let film = |x: f32| ((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14)).clamp(0.0, 1.0);
     let c = vec3(film(c.x), film(c.y), film(c.z));
     c.to_array().map(|x| {
-        let s = if x < 0.003_130_8 { x * 12.92 } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 };
+        let s = if x < 0.003_130_8 {
+            x * 12.92
+        } else {
+            1.055 * x.powf(1.0 / 2.4) - 0.055
+        };
         (s * 255.0 + 0.5) as u8
     })
 }

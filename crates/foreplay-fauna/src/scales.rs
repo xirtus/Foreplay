@@ -118,8 +118,20 @@ impl WingSkin {
         };
         Self {
             blades: [
-                blade(low[0], m::FORE_EDGE, m::FORE_ORANGE, m::FORE_PALE, m::FORE_VEINS),
-                blade(low[1], m::HIND_EDGE, m::HIND_ORANGE, m::HIND_PALE, m::HIND_VEINS),
+                blade(
+                    low[0],
+                    m::FORE_EDGE,
+                    m::FORE_ORANGE,
+                    m::FORE_PALE,
+                    m::FORE_VEINS,
+                ),
+                blade(
+                    low[1],
+                    m::HIND_EDGE,
+                    m::HIND_ORANGE,
+                    m::HIND_PALE,
+                    m::HIND_VEINS,
+                ),
             ],
             seed,
         }
@@ -146,7 +158,8 @@ impl WingSkin {
         let salt = self.seed ^ (wing as u64) << 40 ^ u64::from(under) << 41;
         let q = p - CENTRE;
         // Rows are never quite straight.
-        let wave = noise(vec3(p.x, p.y, 3.0) * 0.9, 5) * 0.05 + noise(vec3(p.x, p.y, 9.0) * 4.0, 6) * 0.012;
+        let wave = noise(vec3(p.x, p.y, 3.0) * 0.9, 5) * 0.05
+            + noise(vec3(p.x, p.y, 9.0) * 4.0, 6) * 0.012;
         let r = q.length() + wave;
         let s = q.y.atan2(q.x) * FULL / WIDE;
         let last = (r / ROW).floor() as i64;
@@ -221,7 +234,8 @@ impl WingSkin {
         let orange = b.orange.at(at) + ragged;
         let pale = b.pale.at(at) + ragged * 0.8;
         let far = smooth(4.0, 40.0, at.length());
-        let cloud = noise(vec3(at.x, at.y, 7.0) * 0.35, 21) + 0.4 * noise(vec3(at.x, at.y, 2.0) * 1.7, 22);
+        let cloud =
+            noise(vec3(at.x, at.y, 7.0) * 0.35, 21) + 0.4 * noise(vec3(at.x, at.y, 2.0) * 1.7, 22);
         let gold = if wing == 0 {
             vec3(0.66, 0.118, 0.0035).lerp(vec3(0.66, 0.150, 0.006), far)
         } else {
@@ -237,7 +251,14 @@ impl WingSkin {
         if pale < 0.0 && !(wing == 1 && orange < -0.4) {
             let cream = smooth(18.0, 32.0, at.x) * smooth(0.0, 14.0, at.y + 4.0);
             let white = vec3(0.86, 0.84, 0.80);
-            colour = white.lerp(vec3(0.86, 0.62, 0.30), if wing == 0 && at.x < 38.0 && at.y > 4.0 { cream } else { 0.0 });
+            colour = white.lerp(
+                vec3(0.86, 0.62, 0.30),
+                if wing == 0 && at.x < 38.0 && at.y > 4.0 {
+                    cream
+                } else {
+                    0.0
+                },
+            );
             through = colour * 0.45;
             (rough, dark) = (0.55, false);
         } else if orange < 0.0 {
@@ -267,7 +288,8 @@ impl WingSkin {
         };
         let covered = |step: &&f32| {
             let back = p - (way + way.perp() * 0.35) * **step;
-            self.scale(wing, back, under).is_some_and(|o| o.0.own != one.own && o.0.a > one.a)
+            self.scale(wing, back, under)
+                .is_some_and(|o| o.0.own != one.own && o.0.a > one.a)
         };
         let shade = 1.0 - 0.52 * steps.iter().filter(covered).count() as f32 / steps.len() as f32;
         let shade = shade * (0.70 + 0.30 * smooth(0.05, 0.75, one.a));
@@ -288,10 +310,18 @@ impl WingSkin {
             let rib = (one.a * LONG / 0.0016 + (x.floor() * 0.37).fract()) * std::f32::consts::TAU;
             let web = smooth(0.1, -0.6, ridge);
             lean.y += slope * 0.55 * seen;
-            colour *= 1.0 + seen * (0.34 * ridge - if dark { 0.0 } else { 0.20 } * web * (0.5 + 0.5 * rib.cos()));
+            colour *= 1.0
+                + seen
+                    * (0.34 * ridge
+                        - if dark { 0.0 } else { 0.20 } * web * (0.5 + 0.5 * rib.cos()));
         }
         // Lean is along the rows; turn it to the wing.
         let lean = way * lean.x + way.perp() * lean.y;
-        Some(Speck { colour, through, rough, lean })
+        Some(Speck {
+            colour,
+            through,
+            rough,
+            lean,
+        })
     }
 }

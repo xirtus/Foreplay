@@ -1,7 +1,8 @@
 //! Portraits: one animal in the light it lives in.
 //!
-//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [flower|wing|scales|microscope] [width] [rays]`
+//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs] [width] [rays]`
 
+mod macaw;
 mod trace;
 
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
@@ -17,7 +18,12 @@ const CONE: u16 = 3;
 const WING: u16 = 8;
 
 fn corner(p: Vec3, n: Vec3, colour: Vec3) -> Corner {
-    Corner { p, n, colour, uv: Vec2::ZERO }
+    Corner {
+        p,
+        n,
+        colour,
+        uv: Vec2::ZERO,
+    }
 }
 
 /// A sheet of `nu` by `nv` faces.
@@ -31,7 +37,10 @@ fn sheet(tris: &mut Vec<Tri>, kind: u16, nu: usize, nv: usize, at: impl Fn(f32, 
             let a = j * (nu + 1) + i;
             let (b, c, d) = (a + 1, a + nu + 1, a + nu + 2);
             for t in [[a, b, c], [b, d, c]] {
-                tris.push(Tri { c: t.map(|k| grid[k]), kind });
+                tris.push(Tri {
+                    c: t.map(|k| grid[k]),
+                    kind,
+                });
             }
         }
     }
@@ -40,11 +49,23 @@ fn sheet(tris: &mut Vec<Tri>, kind: u16, nu: usize, nv: usize, at: impl Fn(f32, 
 /// Where a surface leans, from its own shape.
 fn bent(at: impl Fn(f32, f32) -> Vec3, u: f32, v: f32) -> Vec3 {
     let e = 0.004;
-    (at(u + e, v) - at(u - e, v)).cross(at(u, v + e) - at(u, v - e)).normalize_or(Vec3::Y)
+    (at(u + e, v) - at(u - e, v))
+        .cross(at(u, v + e) - at(u, v - e))
+        .normalize_or(Vec3::Y)
 }
 
-fn hair(tris: &mut Vec<Tri>, root: Vec3, way: Vec3, bend: Vec3, half: f32, colour: [Vec3; 2], rng: &mut Rng) {
-    let side = way.cross(vec3(rng.next() - 0.5, rng.next() - 0.5, rng.next() - 0.5)).normalize_or(Vec3::X);
+fn hair(
+    tris: &mut Vec<Tri>,
+    root: Vec3,
+    way: Vec3,
+    bend: Vec3,
+    half: f32,
+    colour: [Vec3; 2],
+    rng: &mut Rng,
+) {
+    let side = way
+        .cross(vec3(rng.next() - 0.5, rng.next() - 0.5, rng.next() - 0.5))
+        .normalize_or(Vec3::X);
     let n = side.cross(way).normalize_or(Vec3::Y);
     let at = |t: f32| root + way * t + bend * t * t;
     let steps = 4;
@@ -52,7 +73,10 @@ fn hair(tris: &mut Vec<Tri>, root: Vec3, way: Vec3, bend: Vec3, half: f32, colou
         let [t, e] = [i, i + 1].map(|i| i as f32 / steps as f32);
         let w = |t: f32| half * (1.0 - t * t).max(0.02);
         let c = |t: f32, x: f32| corner(at(t) + side * w(t) * x, n, colour[0].lerp(colour[1], t));
-        for c in [[c(t, -1.0), c(t, 1.0), c(e, -1.0)], [c(t, 1.0), c(e, 1.0), c(e, -1.0)]] {
+        for c in [
+            [c(t, -1.0), c(t, 1.0), c(e, -1.0)],
+            [c(t, 1.0), c(e, 1.0), c(e, -1.0)],
+        ] {
             tris.push(Tri { c, kind: FUR });
         }
     }
@@ -85,7 +109,12 @@ impl Hinge {
 /// Up and forward, in radians, for both pairs.
 fn hinges(middle: Vec3, open: f32) -> [Hinge; 4] {
     let one = |side: f32, w: usize| Hinge {
-        at: middle + if w == 0 { vec3(2.1 * side, 2.0, 6.7) } else { vec3(1.9 * side, 1.7, 4.2) },
+        at: middle
+            + if w == 0 {
+                vec3(2.1 * side, 2.0, 6.7)
+            } else {
+                vec3(1.9 * side, 1.7, 4.2)
+            },
         turn: Quat::from_rotation_z(open + if w == 0 { 0.03 } else { -0.015 })
             * Quat::from_rotation_y(if w == 0 { 0.10 } else { -0.02 })
             * Quat::from_rotation_x(-0.10),
@@ -97,7 +126,11 @@ fn hinges(middle: Vec3, open: f32) -> [Hinge; 4] {
 fn wings(stage: &mut Stage, hinges: &[Hinge; 4]) {
     for (i, h) in hinges.iter().enumerate() {
         let w = i / 2;
-        let (low, size) = if w == 0 { (vec2(-0.3, -10.8), vec2(47.9, 29.0)) } else { (vec2(-2.5, -29.0), vec2(31.8, 31.0)) };
+        let (low, size) = if w == 0 {
+            (vec2(-0.3, -10.8), vec2(47.9, 29.0))
+        } else {
+            (vec2(-2.5, -29.0), vec2(31.8, 31.0))
+        };
         let (nu, nv) = ((size.x * 4.0) as usize, (size.y * 4.0) as usize);
         let mut all = Vec::new();
         let skin = &stage.wings;
@@ -105,8 +138,17 @@ fn wings(stage: &mut Stage, hinges: &[Hinge; 4]) {
             let p = low + size * vec2(u, v);
             let e = 0.08;
             let z = |p| skin.height(w, p);
-            let n = vec3(z(p - Vec2::X * e) - z(p + Vec2::X * e), 2.0 * e, z(p - Vec2::Y * e) - z(p + Vec2::Y * e));
-            Corner { p: h.put(p, z(p)), n: h.way(n.normalize()), colour: Vec3::ZERO, uv: p }
+            let n = vec3(
+                z(p - Vec2::X * e) - z(p + Vec2::X * e),
+                2.0 * e,
+                z(p - Vec2::Y * e) - z(p + Vec2::Y * e),
+            );
+            Corner {
+                p: h.put(p, z(p)),
+                n: h.way(n.normalize()),
+                colour: Vec3::ZERO,
+                uv: p,
+            }
         });
         all.retain(|t| t.c.iter().any(|c| skin.outside(w, c.uv) < 0.35));
         stage.tris.extend(all);
@@ -118,7 +160,12 @@ fn insect(stage: &mut Stage, middle: Vec3, rng: &mut Rng) {
     let mm = 1000.0;
     let body = it.grow(0.00016);
     let posed = body.posed(&it.pose(Act::Rest, 0.4));
-    let base = posed.iter().zip(&body.vertices).filter(|(_, v)| v.bones[0] == 2).map(|(p, _)| p.0).sum::<Vec3>()
+    let base = posed
+        .iter()
+        .zip(&body.vertices)
+        .filter(|(_, v)| v.bones[0] == 2)
+        .map(|(p, _)| p.0)
+        .sum::<Vec3>()
         / body.vertices.iter().filter(|v| v.bones[0] == 2).count() as f32;
     let place = |p: Vec3| (p - vec3(0.0, base.y, 0.0)) * mm + middle;
     for t in body.indices.chunks(3) {
@@ -154,10 +201,19 @@ fn insect(stage: &mut Stage, middle: Vec3, rng: &mut Rng) {
             let (p, n) = (mix(&|i| c[i].p), mix(&|i| c[i].n).normalize());
             let lie = mix(&|i| posed[ids[i]].2).normalize_or(Vec3::NEG_Z);
             let own = mix(&|i| v[i].colour);
-            let stray = vec3(rng.next() - 0.5, rng.next() - 0.5, rng.next() - 0.5) * if lift > 0.5 { 0.9 } else { 0.25 };
+            let stray = vec3(rng.next() - 0.5, rng.next() - 0.5, rng.next() - 0.5)
+                * if lift > 0.5 { 0.9 } else { 0.25 };
             let way = (lie + n * lift + stray).normalize() * long * (0.6 + 0.7 * rng.next());
             let tip = own * 1.5 + Vec3::splat(0.012);
-            hair(&mut stage.tris, p, way, Vec3::NEG_Y * long * 0.12, half, [own, tip], rng);
+            hair(
+                &mut stage.tris,
+                p,
+                way,
+                Vec3::NEG_Y * long * 0.12,
+                half,
+                [own, tip],
+                rng,
+            );
         }
     }
 }
@@ -169,7 +225,11 @@ fn flower(tris: &mut Vec<Tri>, rng: &mut Rng) {
     sheet(tris, CONE, 60, 20, |u, v| {
         let (a, r) = (u * TAU, v * 15.4);
         let p = vec3(a.cos() * r, dome(r) - 0.6, a.sin() * r);
-        corner(p, vec3(a.cos() * r, 14.0, a.sin() * r).normalize(), vec3(0.060, 0.022, 0.006))
+        corner(
+            p,
+            vec3(a.cos() * r, 14.0, a.sin() * r).normalize(),
+            vec3(0.060, 0.022, 0.006),
+        )
     });
     let count = 520;
     for i in 0..count {
@@ -177,7 +237,8 @@ fn flower(tris: &mut Vec<Tri>, rng: &mut Rng) {
         let (r, a) = (15.0 * t.sqrt(), i as f32 * golden);
         let foot = vec3(a.cos() * r, dome(r) - 0.8, a.sin() * r);
         let out = vec3(a.cos(), 0.0, a.sin());
-        let up = (Vec3::Y * 1.0 + out * 0.95 * (r / 15.0).powi(2) - out * 0.15 * (1.0 - t)).normalize();
+        let up =
+            (Vec3::Y * 1.0 + out * 0.95 * (r / 15.0).powi(2) - out * 0.15 * (1.0 - t)).normalize();
         let long = (2.0 + 2.7 * (t * 1.4).min(1.0)) * (0.9 + 0.2 * rng.next());
         let half = 0.42;
         let side = up.any_orthonormal_vector();
@@ -187,7 +248,11 @@ fn flower(tris: &mut Vec<Tri>, rng: &mut Rng) {
         sheet(tris, CONE, 7, 6, |u, v| {
             let w = half * (1.0 - v.powi(3)).max(0.0) * (0.75 + 0.25 * (v * PI).sin());
             let n = side * (u * TAU).cos() + other * (u * TAU).sin();
-            corner(foot + up * long * v + n * w, (n + up * 0.25).normalize(), low.lerp(tip, smooth(0.25, 0.85, v)))
+            corner(
+                foot + up * long * v + n * w,
+                (n + up * 0.25).normalize(),
+                low.lerp(tip, smooth(0.25, 0.85, v)),
+            )
         });
     }
     let petals = 17;
@@ -200,11 +265,17 @@ fn flower(tris: &mut Vec<Tri>, rng: &mut Rng) {
         let tint = 0.88 + 0.24 * rng.next();
         let at = |u: f32, v: f32| {
             let x = u * 2.0 - 1.0;
-            let wide = 6.6 * (0.42 + 0.58 * smooth(0.0, 0.45, v)) * (1.0 - smooth(0.86, 1.04, v + 0.09 * (x * 4.5).cos().abs()) * 0.95).max(0.0).sqrt();
+            let wide = 6.6
+                * (0.42 + 0.58 * smooth(0.0, 0.45, v))
+                * (1.0 - smooth(0.86, 1.04, v + 0.09 * (x * 4.5).cos().abs()) * 0.95)
+                    .max(0.0)
+                    .sqrt();
             let along = 13.0 + long * v * (1.0 - 0.18 * droop * v);
             // Two folds run the length of it.
             let fold = 0.75 * (x * PI * 1.5).cos() * smooth(0.0, 0.2, v) + 0.9 * x * x;
-            out * along + side * (x * wide) + Vec3::Y * (-9.2 - droop * 22.0 * v.powf(1.7) + fold + x * wide * twist * v)
+            out * along
+                + side * (x * wide)
+                + Vec3::Y * (-9.2 - droop * 22.0 * v.powf(1.7) + fold + x * wide * twist * v)
         };
         sheet(tris, PETAL, 26, 46, |u, v| {
             let mut c = corner(at(u, v), bent(at, u, v), vec3(0.50, 0.085, 0.27) * tint);
@@ -224,10 +295,18 @@ fn main() {
     let out = args.next().expect("where to put the picture");
     let what = args.next().unwrap_or_else(|| "flower".into());
     let w: usize = args.next().map_or(800, |v| v.parse().expect("a width"));
-    let rays: usize = args.next().map_or(24, |v| v.parse().expect("a number of rays"));
+    let rays: usize = args
+        .next()
+        .map_or(24, |v| v.parse().expect("a number of rays"));
     let h = w * 3 / 4;
+    if what.starts_with("macaw") {
+        return parrot(&out, &what, (w, h), rays);
+    }
     let mut rng = Rng(5);
-    let mut stage = Stage { tris: Vec::new(), wings: WingSkin::monarch(4) };
+    let mut stage = Stage {
+        tris: Vec::new(),
+        wings: WingSkin::monarch(4),
+    };
     let middle = vec3(0.0, 11.6, 0.0);
     let hinges = hinges(middle, 0.40);
     let close = what != "flower";
@@ -241,11 +320,23 @@ fn main() {
     let skin = &stage.wings;
     let matter = move |kind: u16, c: &Corner, front: bool, fine: f32| {
         let plain = |colour: Vec3, through: Vec3, rough: f32| {
-            Some(Matter { colour, through, rough, gloss: 0.04, n: c.n })
+            Some(Matter {
+                colour,
+                through,
+                rough,
+                gloss: 0.04,
+                n: c.n,
+            })
         };
         match kind {
             PLAIN => plain(c.colour, Vec3::ZERO, c.uv.x.clamp(0.2, 0.9)),
-            FUR => Some(Matter { colour: c.colour, through: c.colour * 0.4, rough: 0.55, gloss: 0.018, n: c.n }),
+            FUR => Some(Matter {
+                colour: c.colour,
+                through: c.colour * 0.4,
+                rough: 0.55,
+                gloss: 0.018,
+                n: c.n,
+            }),
             CONE => plain(c.colour, Vec3::ZERO, 0.40),
             PETAL => {
                 // Fine veins from end to end.
@@ -264,7 +355,13 @@ fn main() {
                 let _ = above;
                 let lean = h.way(vec3(s.lean.x, 0.0, s.lean.y));
                 let face = if up { c.n } else { -c.n };
-                Some(Matter { colour: s.colour, through: s.through, rough: s.rough, gloss: 0.045, n: (face + lean).normalize() })
+                Some(Matter {
+                    colour: s.colour,
+                    through: s.through,
+                    rough: s.rough,
+                    gloss: 0.045,
+                    n: (face + lean).normalize(),
+                })
             }
         }
     };
@@ -299,30 +396,154 @@ fn main() {
         c
     };
     let sun = vec3(-0.55, 0.80, 0.12);
-    let lens = |eye: Vec3, to: Vec3, view: f32, open: f32| Lens { eye, to, view, open, focus: (to - eye).length() };
+    let lens = |eye: Vec3, to: Vec3, view: f32, open: f32| Lens {
+        eye,
+        to,
+        view,
+        open,
+        focus: (to - eye).length(),
+    };
     let (lens, light, sun) = match what.as_str() {
-        "flower" => (lens(vec3(74.0, 150.0, 175.0), vec3(-1.0, 9.0, 4.0), 0.325, 1.3), 1.0, sun),
-        "wing" => (lens(vec3(30.0, 74.0, 82.0), hinges[0].put(vec2(13.0, 1.0), 0.0), 0.34, 0.7), 1.0, sun),
+        "flower" => (
+            lens(vec3(74.0, 150.0, 175.0), vec3(-1.0, 9.0, 4.0), 0.325, 1.3),
+            1.0,
+            sun,
+        ),
+        "wing" => (
+            lens(
+                vec3(30.0, 74.0, 82.0),
+                hinges[0].put(vec2(13.0, 1.0), 0.0),
+                0.34,
+                0.7,
+            ),
+            1.0,
+            sun,
+        ),
         _ => {
             // Straight down on a white spot between orange and black.
-            let at = if what == "scales" { vec2(29.3, 9.1) } else { vec2(30.25, 6.9) };
+            let at = if what == "scales" {
+                vec2(29.3, 9.1)
+            } else {
+                vec2(30.25, 6.9)
+            };
             let to = hinges[0].put(at, skin.height(0, at));
             let up = hinges[0].way(Vec3::Y);
             let view = if what == "scales" { 0.048 } else { 0.0034 };
-            (lens(to + up * 100.0 + hinges[0].way(Vec3::X) * 14.0, to, view, 0.4), 1.15, up * 0.55 + hinges[0].way(vec3(-0.75, 0.0, 0.55)))
+            (
+                lens(
+                    to + up * 100.0 + hinges[0].way(Vec3::X) * 14.0,
+                    to,
+                    view,
+                    0.4,
+                ),
+                1.15,
+                up * 0.55 + hinges[0].way(vec3(-0.75, 0.0, 0.55)),
+            )
         }
     };
     let mut lens = lens;
     if close && what != "wing" {
         lens.open = 0.0;
     }
-    let scene = Scene::new(stage.tris.clone(), &matter, &sky, &backdrop, (sun, vec3(3.3, 3.0, 2.5) * PI * 0.85, 0.02));
+    let scene = Scene::new(
+        stage.tris.clone(),
+        &matter,
+        &sky,
+        &backdrop,
+        (sun, vec3(3.3, 3.0, 2.5) * PI * 0.85, 0.02),
+    );
     let start = std::time::Instant::now();
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());
-    let mut img = image::RgbImage::new(w as u32, h as u32);
+    save(&out, &pic, w, light * 0.62);
+}
+
+fn save(out: &str, pic: &[Vec3], w: usize, light: f32) {
+    let mut img = image::RgbImage::new(w as u32, (pic.len() / w) as u32);
     for (i, c) in pic.iter().enumerate() {
-        img.put_pixel((i % w) as u32, (i / w) as u32, image::Rgb(develop(*c, light * 0.62)));
+        img.put_pixel(
+            (i % w) as u32,
+            (i / w) as u32,
+            image::Rgb(develop(*c, light)),
+        );
     }
-    img.save(&out).expect("the picture");
+    img.save(out).expect("the picture");
+}
+
+/// Blurred leaves and light far behind.
+fn garden(seed: u64, ahead: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
+    let mut r = Rng(seed);
+    let right = ahead.cross(Vec3::Y).normalize();
+    let mut blots = Vec::new();
+    for _ in 0..170 {
+        let d =
+            (ahead + right * (r.next() - 0.5) * 1.8 + Vec3::Y * (r.next() - 0.5) * 1.6).normalize();
+        let k = r.next();
+        let c = if k < 0.55 {
+            vec3(0.030, 0.070, 0.018)
+        } else if k < 0.85 {
+            vec3(0.10, 0.19, 0.040)
+        } else {
+            vec3(0.42, 0.52, 0.24)
+        };
+        blots.push((d, 0.05 + 0.12 * r.next(), c * (0.7 + 0.6 * r.next())));
+    }
+    move |d: Vec3| {
+        let mut c = vec3(0.035, 0.070, 0.022).lerp(vec3(0.12, 0.19, 0.08), smooth(-0.5, 0.4, d.y));
+        for (at, size, colour) in &blots {
+            c = c.lerp(*colour, 0.55 * smooth(1.25, 0.55, d.distance(*at) / size));
+        }
+        c
+    }
+}
+
+fn parrot(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
+    let (w, h) = if what == "macaw" { (h, w) } else { (w, h) };
+    let start = std::time::Instant::now();
+    let bird = macaw::Macaw::new(&mut Rng(3));
+    println!("{} triangles", bird.tris.len());
+    let (eye, to, view, open) = match what {
+        "macaw" => (
+            vec3(1380.0, 330.0, -560.0),
+            vec3(0.0, -232.0, -140.0),
+            0.44,
+            8.0,
+        ),
+        "macaw-head" => (
+            vec3(620.0, 60.0, 130.0),
+            vec3(10.0, -14.0, -18.0),
+            0.26,
+            3.5,
+        ),
+        "macaw-wing" => {
+            let to = bird.place(190.0, 1.0);
+            (to + vec3(620.0, 190.0, -230.0), to, 0.30, 3.0)
+        }
+        _ => {
+            let to = bird.place(182.0, 0.9);
+            (to + vec3(300.0, 100.0, -120.0), to, 0.055, 0.6)
+        }
+    };
+    let ahead = (to - eye).normalize();
+    let backdrop = garden(9, ahead);
+    let sky = |d: Vec3| {
+        vec3(0.10, 0.13, 0.05).lerp(vec3(0.66, 0.80, 0.98), smooth(-0.25, 0.55, d.y)) * 0.95
+    };
+    let matter = |k: u16, c: &Corner, front: bool, fine: f32| bird.matter(k, c, front, fine);
+    let sun = (
+        vec3(0.75, 0.85, 0.30),
+        vec3(3.3, 3.0, 2.5) * PI * 0.80,
+        0.04,
+    );
+    let scene = Scene::new(bird.tris.clone(), &matter, &sky, &backdrop, sun);
+    let lens = Lens {
+        eye,
+        to,
+        view,
+        open,
+        focus: (to - eye).length() - if what == "macaw" { 40.0 } else { 20.0 },
+    };
+    let pic = scene.picture(&lens, (w, h), rays);
+    println!("{:.1} s", start.elapsed().as_secs_f32());
+    save(out, &pic, w, 0.62);
 }

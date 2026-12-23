@@ -126,7 +126,10 @@ fn legs_move_smoothly_and_stand_straight() {
                 "{} at {speed} m/s: bones turn up to {fast:.0} rad/s, the standing knee bends {bent:.2}",
                 plan.name
             );
-            assert!(fast * k < 25.0 + 14.0 * speed, "a leg bone jumps: {fast} rad/s");
+            assert!(
+                fast * k < 25.0 + 14.0 * speed,
+                "a leg bone jumps: {fast} rad/s"
+            );
             assert!(bent < 0.12, "a standing knee buckles: {bent}");
         }
     }
