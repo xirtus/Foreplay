@@ -38,6 +38,7 @@ pub const SETS: &[(&str, &[Landmark])] = &[
     ("Skyline", crate::skyline_kit::SET),
     ("Washington", crate::us_landmarks::WASHINGTON),
     ("New York", crate::us_landmarks::NEW_YORK),
+    ("Great mosques", crate::mosque_ottoman::SET),
 ];
 
 /// All landmarks of all sets.

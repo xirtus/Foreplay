@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Draws the Süleymaniye in Istanbul and the Shah Mosque in Isfahan, inside and out.
+//!
+//! `cargo run --release -p foreplay-tessera-scatter --example mosques -- [--view su_outside|su_court|su_inside|su_dome|
+//!  su_mihrab|all] [--size WxH] [--samples S] [--out DIR]`
+
+mod ground;
+#[allow(dead_code)]
+#[path = "../townhouse/house.rs"]
+mod house;
+#[allow(dead_code)]
+#[path = "../golden_gate/land.rs"]
+mod land;
+#[allow(dead_code)]
+#[path = "../townhouse/render.rs"]
+mod render;
+
+use std::time::Instant;
+
+use foreplay_polyamour::building_model::Stuff;
+use foreplay_polyamour::landmark_set::landmark;
+use house::Scene;
+use render::{Options, Quality, Renderer, Res, Sun, View, look};
+
+/// Numbers used in `material.wgsl`.
+fn material(s: Stuff) -> u32 {
+    match s {
+        Stuff::Limestone | Stuff::Sandstone | Stuff::Travertine => 20,
+        Stuff::Marble => 33,
+        Stuff::Granite => 40,
+        Stuff::Plaster | Stuff::Stucco => 35,
+        Stuff::GlazedTile => 41,
+        Stuff::Gilt => 42,
+        Stuff::StainedGlass | Stuff::Glass => GLASS,
+        Stuff::Cloth => 44,
+        Stuff::Brick => 45,
+        Stuff::Lead => 8,
+        Stuff::Bronze => 9,
+        Stuff::WroughtIron | Stuff::CastIron => 7,
+        Stuff::Paving => ground::PAVING,
+        Stuff::Water => 22,
+        Stuff::Timber => 32,
+        _ => 13,
+    }
+}
+const GLASS: u32 = 43;
+
+struct Shot {
+    name: &'static str,
+    id: &'static str,
+    inside: bool,
+    eye: [f32; 3],
+    target: [f32; 3],
+    fov: f32,
+    rise: f32,
+    /// Direction towards the sun, and its strength.
+    sun: [f32; 3],
+    bright: f32,
+    exposure: f32,
+    /// Middle and half width of the shadow maps.
+    around: ([f32; 3], f32),
+    haze: f32,
+}
+
+const SHOTS: &[Shot] = &[
+    Shot { name: "su_outside", id: "suleymaniye", inside: false, eye: [-112.0, 47.0, 141.0], target: [2.0, 20.0, 14.0], fov: 38.0, rise: 0.0, sun: [-0.80, 0.52, 0.22], bright: 1.0, exposure: 0.44, around: ([0.0, 10.0, 20.0], 125.0), haze: 0.0006 },
+    Shot { name: "su_court", id: "suleymaniye", inside: false, eye: [-15.5, 1.75, 73.0], target: [1.0, 1.75, 31.0], fov: 66.0, rise: 0.62, sun: [-0.62, 0.62, 0.55], bright: 1.0, exposure: 0.46, around: ([0.0, 14.0, 30.0], 68.0), haze: 0.0009 },
+    Shot { name: "su_inside", id: "suleymaniye", inside: true, eye: [-4.0, 3.2, 27.2], target: [0.0, 14.5, -8.0], fov: 86.0, rise: 0.0, sun: [0.66, 0.60, 0.20], bright: 1.7, exposure: 0.92, around: ([0.0, 14.0, 0.0], 42.0), haze: 0.0 },
+    Shot { name: "su_dome", id: "suleymaniye", inside: true, eye: [0.5, 1.7, 4.0], target: [0.0, 44.0, -4.0], fov: 88.0, rise: 0.0, sun: [0.66, 0.60, 0.20], bright: 1.7, exposure: 0.95, around: ([0.0, 14.0, 0.0], 42.0), haze: 0.0 },
+    Shot { name: "su_mihrab", id: "suleymaniye", inside: true, eye: [-3.0, 2.2, -12.5], target: [2.0, 6.4, -28.0], fov: 60.0, rise: 0.0, sun: [0.66, 0.60, 0.20], bright: 1.7, exposure: 0.95, around: ([0.0, 14.0, 0.0], 42.0), haze: 0.0 },
+];
+
+/// Height over the middle of the maps from which the soft light of a hall falls, so that piers, arches and galleries
+/// shade it and the domes do not.
+const OPEN: f32 = 9.0;
+
+fn main() -> Res<()> {
+    let opt = Options::from_args("mosques")?;
+    // read at run time, so that a look can be changed without building again
+    let shader = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/mosques/material.wgsl"))?;
+    let wanted: Vec<&Shot> = SHOTS.iter().filter(|s| opt.view == "all" || opt.view.split(',').any(|v| v == s.name)).collect();
+    for (id, inside) in [("suleymaniye", false), ("suleymaniye", true), ("shah_mosque", false), ("shah_mosque", true)] {
+        let shots: Vec<&&Shot> = wanted.iter().filter(|s| s.id == id && s.inside == inside).collect();
+        if shots.is_empty() {
+            continue;
+        }
+        let t = Instant::now();
+        let model = (landmark(id).ok_or("no such landmark")?.build)()?;
+        println!("{id}: {} pieces, {} shapes, {} triangles, built in {:.2} s", model.pieces.len(), model.shapes.len(), model.triangles(0), t.elapsed().as_secs_f32());
+        let mut s = Scene::default();
+        s.model(&model, material);
+        if inside {
+            // the carved screens outside would keep the sun out: their holes are only drawn
+            let protos = &s.protos;
+            s.instances.retain(|i| protos[i.proto as usize].material != GLASS || !(4.5..6.5).contains(&i.a));
+        } else {
+            ground::hill(&mut s)?;
+        }
+        let mut r = Renderer::new(&s.protos, &s.instances, &[], &shader, Quality::still(opt.size, opt.samples))?;
+        for (k, v) in shots.iter().enumerate() {
+            let n = v.sun.iter().map(|x| x * x).sum::<f32>().sqrt();
+            let mut sun = Sun { dir: v.sun.map(|x| x / n), ..Default::default() };
+            sun.color = sun.color.map(|c| c * v.bright);
+            let (centre, radius) = v.around;
+            let reach = radius * 1.6;
+            let cut = if inside { OPEN } else { reach };
+            let mut lights = vec![[if inside { 0.40 } else { 0.0 }, v.haze, if inside { 1.0 } else { 0.0 }, 40.0], [cut, reach, radius * 1.12, 0.0]];
+            if inside {
+                // rings of lamps, and the great walls of windows at the sides
+                lights.extend([[0.0, 4.5, 0.0, 22.0], [0.0, 4.5, 20.5, 9.0], [0.0, 4.5, -20.5, 9.0], [21.0, 4.5, 0.0, 7.0], [-21.0, 4.5, 0.0, 7.0]]);
+                lights.extend([[13.0, 24.0, 0.0, -60.0], [-13.0, 24.0, 0.0, -45.0], [0.0, 42.0, 0.0, -70.0], [0.0, 12.0, -27.0, -20.0]]);
+            }
+            let view = |reach, cam| View { name: v.name, cam, sun: (centre, radius), reach, exposure: v.exposure };
+            if inside && k == 0 {
+                // the soft light first, with the domes cut away; the camera sees nothing
+                let away = look(opt.size, [0.0, 900.0, 0.0], [0.0, 1000.0, 1.0], 20.0, 0.0, 0.1, 10.0);
+                r.frame(&view(cut, away), &sun, &lights, &s.instances, |_| true)?;
+            }
+            let cam = look(opt.size, v.eye, v.target, v.fov, v.rise, 0.1, if inside { 300.0 } else { 5000.0 });
+            let (img, [shadow, ms]) = r.frame(&view(reach, cam), &sun, &lights, &s.instances, |_| !inside)?;
+            img.save(opt.out.join(format!("{}.png", v.name)))?;
+            println!("{}: {} pieces in the scene; shadow maps {shadow:.0} ms, picture {ms:.0} ms", v.name, s.instances.len());
+        }
+    }
+    Ok(())
+}
