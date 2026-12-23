@@ -99,7 +99,8 @@ fn cubic_drift(x: vec2f) -> vec3f {
 fn in_drift(x: vec2f) -> bool { let q = (x - g.drift.xy) / g.drift.z; return g.drift.w > .5 && all(q > vec2f(.004)) && all(q < vec2f(.996)); }
 fn field_uv(x: vec2f) -> vec2f { return (x - g.field.zw) / g.field.x; }
 // far off the same dunes stand higher here and lower there, so that no eye finds the repeat
-fn stature(x: vec2f) -> f32 { let d = length(x); let k = smoothstep(500., 1600., d); if (k <= 0.) { return 1.; } return mix(1., .72 + .75 * noise(x / 5200.).x, k); }
+// (the field itself, the square that people walk on, keeps the heights it has)
+fn stature(x: vec2f) -> f32 { let q = abs(x - g.field.zw - g.field.x * .5); let k = smoothstep(.7, 1.6, max(q.x, q.y) / g.field.x); if (k <= 0.) { return 1.; } return mix(1., .72 + .75 * noise(x / 5200.).x, k); }
 fn ground(x: vec2f, grain: f32) -> vec3f {
     let level = max(log2(max(grain, 1e-4) / g.field.y), 0.); let l = i32(level); let top = i32(textureNumLevels(land_t)) - 3;
     var r = cubic_land(x, min(l, top)); if (level > 0. && l < top) { r = mix(r, cubic_land(x, l + 1), fract(level)); }
@@ -164,7 +165,7 @@ fn sky_open(p: vec3f, n: vec3f, pix: vec2f) -> f32 { // how much of the sky the 
 fn dune_shade(p: vec3f, grain: f32) -> f32 { return shade_above(p.xz, max(p.y - quick_height(p.xz, grain), 0.), grain); }
 fn shade_above(x: vec2f, up: f32, grain: f32) -> f32 { // sun over the crests, with the soft edge of a sun that has a width
     let l = max(log2(max(grain, 1e-4) / g.field.y), 0.); let h = textureSampleLevel(flow_t, lin_s, field_uv(x), l).y * stature(x);
-    return 1. - smoothstep(-.02, .10 + .02 * h, h - up);
+    return 1. - smoothstep(-.02, .10 + .02 * max(h, 0.), h - up);
 }
 fn sky_light(n: vec3f) -> vec3f { // what comes from the sky and off the sunlit sand
     let f = sat(n.y * .5 + .5); let warm = vec3f(.58, .36, .19) * (g.sun_c.rgb * max(g.sun.y, 0.) + g.above.rgb) * .8;

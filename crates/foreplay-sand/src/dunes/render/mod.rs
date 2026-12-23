@@ -61,6 +61,33 @@ pub struct Things {
     pub indices: Vec<u32>,
 }
 
+/// How the dunes look apart from their heights, ready for the card. Worked out by itself, so that it
+/// can be done on another thread than the drawing.
+#[derive(Clone, Debug, Default)]
+pub struct Looks {
+    pub state: Vec<u8>,
+    pub flow: Vec<u8>,
+}
+
+impl Looks {
+    /// `sun` points to the sun, see [`Baked`].
+    pub fn of(d: &Dunes, sun: [f32; 3], wind: Blow) -> Self {
+        let n = d.side();
+        // light travels away from the sun
+        let shade = d.shade((-sun[2]).atan2(-sun[0]), sun[1] / sun[0].hypot(sun[2]).max(1e-3));
+        let plumes = d.plumes(wind);
+        let state: Vec<[f32; 4]> = (0..n * n).map(|i| [d.air[i], d.pocket[i] - d.ground(i), d.slid[i], if d.sand[i] < 0.05 { -d.rock[i].min(4.0) } else { d.sand[i] }]).collect();
+        let flow: Vec<[f32; 4]> = (0..n * n)
+            .map(|i| {
+                let [a, b] = d.push[i];
+                [(b / a.max(0.4)).clamp(-0.9, 0.9), shade[i], plumes[i][0], plumes[i][1] - d.ground(i)]
+            })
+            .collect();
+        let pack = |a| smaller(a, n).iter().flat_map(|a| bytemuck::cast_slice::<u16, u8>(&halves(a)).to_vec()).collect();
+        Self { state: pack(state), flow: pack(flow) }
+    }
+}
+
 /// The eye.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Eye {
@@ -514,39 +541,58 @@ impl Desert {
 
     /// The new state of the dunes, whose first corner lies at `corner` in the world.
     pub fn set_dunes(&mut self, queue: &wgpu::Queue, d: &Dunes, corner: [f32; 2], wind: Blow) {
-        let n = d.side();
-        assert_eq!(n, self.field.0, "the dunes must keep the size the desert was made with");
-        self.field = (n, d.cell(), corner);
+        self.field = (d.side(), d.cell(), corner);
         self.toward = wind.toward;
-        let s = self.baked.sun;
-        // light travels away from the sun
-        let shade = d.shade((-s[2]).atan2(-s[0]), s[1] / s[0].hypot(s[2]).max(1e-3));
-        let plumes = d.plumes(wind);
+        let looks = Looks::of(d, self.baked.sun, wind);
+        self.set_heights(queue, d);
+        self.set_looks(queue, &looks);
+    }
+
+    /// Only the heights, for dunes that glide from one state of the solver to the next.
+    pub fn set_heights(&self, queue: &wgpu::Queue, d: &Dunes) {
+        let n = d.side();
+        assert_eq!(n as u32, self.land.width(), "the dunes must keep the size the desert was made with");
         let height: Vec<[f32; 1]> = (0..n * n).map(|i| [d.ground(i)]).collect();
-        let state: Vec<[f32; 4]> = (0..n * n).map(|i| [d.air[i], d.pocket[i] - d.ground(i), d.slid[i], if d.sand[i] < 0.05 { -d.rock[i].min(4.0) } else { d.sand[i] }]).collect();
-        let flow: Vec<[f32; 4]> = (0..n * n)
-            .map(|i| {
-                let [a, b] = d.push[i];
-                [(b / a.max(0.4)).clamp(-0.9, 0.9), shade[i], plumes[i][0], plumes[i][1] - d.ground(i)]
-            })
-            .collect();
         for (l, a) in smaller(height, n).iter().enumerate() {
             let w = (n >> l) as u32;
             upload(queue, &self.land, l as u32, bytemuck::cast_slice(a), w, w, 4);
         }
-        for (t, a) in [(&self.state, state), (&self.flow, flow)] {
-            for (l, a) in smaller(a, n).iter().enumerate() {
-                let w = (n >> l) as u32;
-                upload(queue, t, l as u32, bytemuck::cast_slice(&halves(a)), w, w, 8);
+    }
+
+    /// Everything but the heights.
+    pub fn set_looks(&self, queue: &wgpu::Queue, looks: &Looks) {
+        for (t, a) in [(&self.state, &looks.state), (&self.flow, &looks.flow)] {
+            let (mut w, mut from) = (t.width(), 0);
+            for l in 0..t.mip_level_count() {
+                let to = from + (w * w * 8) as usize;
+                let Some(bytes) = a.get(from..to) else { return };
+                upload(queue, t, l, bytes, w, w, 8);
+                (from, w) = (to, w / 2);
             }
         }
+    }
+
+    /// Moves the light and shade of the things along with someone.
+    pub fn follow(&mut self, middle: Vec3) {
+        self.middle = middle;
+        self.dome_done = false;
     }
 
     /// The fine square of drifting sand round the camp: `d` holds the camp as rock and a layer of
     /// sand that was `level` metres deep before the wind began.
     pub fn set_drift(&mut self, queue: &wgpu::Queue, d: &Dunes, corner: [f32; 2], level: f32) {
+        self.set_drift_part(queue, d, corner, level, [0, 0], [d.side(); 2]);
+    }
+
+    /// The same for the cells from `lo` up to `hi` alone; the rest must be there already.
+    pub fn set_drift_part(&mut self, queue: &wgpu::Queue, d: &Dunes, corner: [f32; 2], level: f32, lo: [usize; 2], hi: [usize; 2]) {
         let n = d.side();
-        let a: Vec<[f32; 4]> = (0..n * n)
+        let (w, h) = (hi[0].min(n).saturating_sub(lo[0]), hi[1].min(n).saturating_sub(lo[1]));
+        if w * h == 0 {
+            return;
+        }
+        let a: Vec<[f32; 4]> = (0..w * h)
+            .map(|k| (lo[1] + k / w) * n + lo[0] + k % w)
             .map(|i| {
                 let edge = |k: usize| (k.min(n - 1 - k) as f32 / (0.12 * n as f32)).min(1.0);
                 let e = edge(i % n).min(edge(i / n));
@@ -554,7 +600,12 @@ impl Desert {
                 [(d.sand[i] - level) * e, 1.0 + (d.air[i] - 1.0) * e, d.slid[i] * e, ((d.pocket[i] - d.ground(i)).max(0.0) * e).min(3.0)]
             })
             .collect();
-        upload(queue, &self.drift, 0, bytemuck::cast_slice(&halves(&a)), n as u32, n as u32, 8);
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &self.drift, mip_level: 0, origin: wgpu::Origin3d { x: lo[0] as u32, y: lo[1] as u32, z: 0 }, aspect: wgpu::TextureAspect::All },
+            bytemuck::cast_slice(&halves(&a)),
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w as u32 * 8), rows_per_image: Some(h as u32) },
+            wgpu::Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
+        );
         self.drift_at = [corner[0], corner[1], n as f32 * d.cell(), 1.0];
     }
 

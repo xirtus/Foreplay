@@ -15,6 +15,15 @@ play = ["render", "dep:foreplay-people", "dep:foreplay-anatomy", "foreplay-latti
 # The window: `cargo run --release -p foreplay-sand --features app --bin shoreline`
 app = ["play", "dep:winit", "dep:pollster", "dep:image", "dep:egui", "dep:egui-wgpu", "dep:cpal"]
 
+# Walking the rims of moving dunes, live; and the same in a browser, see web/build.sh.
+live = ["render", "dep:foreplay-persona"]
+web = ["live"]
+
+[[bin]]
+name = "sandways-web"
+path = "src/bin/sandways_web.rs"
+required-features = ["web"]
+
 [[bin]]
 name = "shoreline"
 path = "src/bin/shoreline/main.rs"
@@ -38,6 +47,18 @@ cpal = { workspace = true, optional = true }
 # the surfer is a Genny person
 foreplay-people = { path = "../foreplay-people", optional = true }
 foreplay-anatomy = { path = "../foreplay-anatomy", optional = true }
+
+foreplay-persona = { path = "../foreplay-persona", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["HtmlCanvasElement"] }
+console_error_panic_hook = "0.1"
+
+[[example]]
+name = "sandways"
+required-features = ["app", "live"]
 
 [[example]]
 name = "dune_sea"

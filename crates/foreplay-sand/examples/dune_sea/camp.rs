@@ -5,7 +5,7 @@
 use bevy_math::{DVec3, Vec3};
 use foreplay_people::Motion;
 use foreplay_persona::face_cast::{cast_member, cast_person};
-use foreplay_persona::robe::{Worn, Dress, Sheet, dress};
+use foreplay_persona::robe::{Worn, Dress, Sheet, dress, under_robe};
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
 use foreplay_polyamour::caravan_tent::{CampSpec, camp_on};
 use foreplay_polyamour::dromedary::{Camel, CamelSpec, Part, camel, rope};
@@ -115,15 +115,14 @@ pub fn people(t: &mut Things, ground: &dyn Fn(f32, f32) -> f32, who: &[Traveller
         let (s, c) = w.yaw.sin_cos();
         // the world's +X, where the wind goes, in their own axes
         let d = dress(&body, &normals, &Dress { wind: Vec3::new(c, 0.0, s) * w.wind, ..Default::default() });
-        // face, hands and feet show; the rest is under cloth
-        let shows = |i: u32| {
-            let y = body[i as usize].y;
-            (y > tall * 0.872 && y < tall * 0.95) || y < tall * 0.16
-        };
-        for ((p, n), c) in body.iter().zip(&mesh.normals).zip(&mesh.colors) {
-            own.vertices.push(ThingVertex { pos: p.to_array(), normal: *n, uv: [0.0; 2], color: [c[0], c[1], c[2], 0.0], kind: [kind::PERSON, 0.0, 0.0, 0.0] });
+        let mut shows = Vec::with_capacity(body.len());
+        for ((p, n), c) in body.iter().zip(&normals).zip(&mesh.colors) {
+            let seen = under_robe(*p, *n, [c[0], c[1], c[2]], tall);
+            shows.push(seen.is_some());
+            let (p, c) = seen.unwrap_or((*p, [0.0; 3]));
+            own.vertices.push(ThingVertex { pos: p.to_array(), normal: n.to_array(), uv: [0.0; 2], color: [c[0], c[1], c[2], 0.0], kind: [kind::PERSON, 0.0, 0.0, 0.0] });
         }
-        own.indices.extend(mesh.indices.chunks_exact(3).filter(|f| f.iter().all(|&i| shows(i))).flatten());
+        own.indices.extend(mesh.indices.chunks_exact(3).filter(|f| f.iter().all(|&i| shows[i as usize])).flatten());
         let seed = 0.13 + k as f32 * 0.17;
         cloth(&mut own, &d.cloak, w.cloak, seed);
         cloth(&mut own, &d.head, w.scarf, seed + 0.4);
@@ -193,17 +192,14 @@ impl Walker {
         let own_wind = Vec3::new(c * m.wind.x - s * m.wind.z, m.wind.y, s * m.wind.x + c * m.wind.z);
         let d = self.worn.go_on(&body, &points(&mesh.normals), own_wind, m.down, m.dt);
         let mut own = Things::default();
+        let mut shows = Vec::with_capacity(body.len());
         for ((p, n), c) in body.iter().zip(&mesh.normals).zip(&mesh.colors) {
-            // boots of brown leather
-            let c = if p.y < self.tall * 0.2 { &[0.075, 0.035, 0.016] } else { c };
+            let seen = under_robe(*p, Vec3::from(*n), [c[0], c[1], c[2]], self.tall);
+            shows.push(seen.is_some());
+            let (p, c) = seen.unwrap_or((*p, [0.0; 3]));
             own.vertices.push(ThingVertex { pos: p.to_array(), normal: *n, uv: [0.0; 2], color: [c[0], c[1], c[2], 0.0], kind: [kind::PERSON, 0.0, 0.0, 0.0] });
         }
-        let tall = self.tall;
-        let shows = |i: u32| {
-            let y = body[i as usize].y;
-            (y > tall * 0.872 && y < tall * 0.95) || y < tall * 0.16
-        };
-        own.indices.extend(mesh.indices.chunks_exact(3).filter(|f| f.iter().all(|&i| shows(i))).flatten());
+        own.indices.extend(mesh.indices.chunks_exact(3).filter(|f| f.iter().all(|&i| shows[i as usize])).flatten());
         cloth(&mut own, &d.cloak, self.cloak, 0.13);
         cloth(&mut own, &d.head, self.scarf, 0.53);
         cord(&mut own, &d.cord);

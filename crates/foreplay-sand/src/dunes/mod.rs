@@ -18,6 +18,8 @@
 //! a cliff, or the roof of a tent.
 
 mod fft;
+#[cfg(feature = "live")]
+pub mod live;
 #[cfg(feature = "render")]
 pub mod render;
 pub mod ripples;
@@ -27,7 +29,7 @@ mod steps;
 
 use fft::Fft;
 pub use sea::Sea;
-pub use soft::{Bed, Wader, Went};
+pub use soft::{Bed, Wader, Went, turn_to};
 pub use steps::{Edge, Tread};
 
 /// Tangent of the steepest slope dry sand keeps, 33 degrees.
@@ -315,8 +317,9 @@ impl Dunes {
         }
     }
 
-    /// For every point the height above it at which the sun comes in, 0 where it already shines, with
+    /// For every point the height above it at which the sun comes in, with
     /// the sun `up` (tangent of its height) and its light travelling `toward` (as in [`Blow`]).
+    /// Below 0 where it already shines, down to -0.5, so that the edge of a shadow lies between points.
     pub fn shade(&self, toward: f32, up: f32) -> Vec<f32> {
         let (n, w) = (self.n, Way::new(Blow { toward, speed: 0.0 }));
         let fall = up.max(0.01) * self.cell * w.step;
@@ -327,7 +330,7 @@ impl Dunes {
             w.read(n, line, &ground, &mut own);
             for j in 0..n {
                 let over = between(&last, j as f32 - w.side) - fall;
-                out[w.at(n, line, j)] = (over - own[j]).max(0.0);
+                out[w.at(n, line, j)] = (over - own[j]).max(-0.5);
                 now[j] = own[j].max(over);
             }
             std::mem::swap(&mut last, &mut now);

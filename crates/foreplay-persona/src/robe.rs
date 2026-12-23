@@ -493,6 +493,22 @@ fn put_on(points: &[Vec3], normals: &[Vec3], cut: &Dress) -> Worn {
     Worn { cloak: cloth, head, cord, now }
 }
 
+/// What shows of a body point under robe and scarf: its place, colour, or `None` for what is always
+/// covered. Loose linen trousers, brown leather boots, dark hair.
+pub fn under_robe(p: Vec3, n: Vec3, skin: [f32; 3], tall: f32) -> Option<(Vec3, [f32; 3])> {
+    let y = p.y / tall;
+    let loose = ((y - 0.19) / 0.04).clamp(0.0, 1.0) * 0.012;
+    if y < 0.20 {
+        Some((p, [0.075, 0.035, 0.016]))
+    } else if y < 0.50 {
+        Some((p + n * loose, [0.36, 0.27, 0.17]))
+    } else if y > 0.872 && y < 0.95 {
+        Some((p, if skin[2] > skin[0] * 1.15 { [0.022, 0.012, 0.007] } else { skin }))
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
