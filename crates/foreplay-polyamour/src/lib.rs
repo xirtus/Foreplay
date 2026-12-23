@@ -182,6 +182,7 @@ pub mod nyc_grand_central;
 pub mod nyc_star_chart;
 pub mod nyc_facade;
 pub mod nyc_federal_hall;
+mod nyc_federal_rooms;
 pub mod nyc_figures;
 pub mod nyc_library;
 pub mod nyc_masonry;
