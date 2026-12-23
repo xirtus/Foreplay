@@ -30,6 +30,7 @@ pub mod mat {
     pub const MARBLE: u32 = 37;
     pub const PARK: u32 = 39;
     pub const COPPER: u32 = 40;
+    pub const CLOTH: u32 = 42;
     pub const SLATE: u32 = 2;
 }
 
@@ -51,6 +52,7 @@ pub fn material(s: Stuff) -> u32 {
         Stuff::Timber => mat::BARK,
         Stuff::Verdigris => mat::COPPER,
         Stuff::Slate => mat::SLATE,
+        Stuff::Cloth => mat::CLOTH,
         _ => mat::DARK,
     }
 }
@@ -284,10 +286,8 @@ fn lamp_mesh() -> PieceMesh {
 pub struct Town<'a> {
     /// Lots that hold the landmark or an open square.
     pub keep_out: &'a [[f64; 4]],
-    /// Buildings this near are made whole, with structure inside.
+    /// Buildings this near are made whole, with structure inside; the rest have modelled walls.
     pub whole: (DVec2, f64),
-    /// Buildings this near have every window as a piece; the rest are slabs with drawn windows.
-    pub windows: &'a [(DVec2, f64)],
     pub tallest: usize,
     pub seed: u32,
     /// Greatest height at a place, to keep a line of sight open.
@@ -308,7 +308,7 @@ pub fn towers(g: &Grid, town: &Town) -> BuildingModel {
         f64::from((h >> 22) ^ h) / f64::from(u32::MAX)
     };
     // along the block, across it, half sizes, floors, seed and kind
-    let mut lots: Vec<(DVec2, DVec2, usize, u32, Option<TowerKind>)> = Vec::new();
+    let mut lots: Vec<(DVec2, DVec2, usize, u32, Option<TowerKind>, u8)> = Vec::new();
     for [x0, x1, z0, z1] in g.blocks() {
         let walk = 4.6;
         let (lo, hi) = (DVec2::new(x0 + walk, z0 + walk), DVec2::new(x1 - walk, z1 - walk));
@@ -320,7 +320,10 @@ pub fn towers(g: &Grid, town: &Town) -> BuildingModel {
         let mut lot = |a: [f64; 2], d: [f64; 2], floors: usize, seed: u32, kind: Option<TowerKind>| {
             let (c, h) = (DVec2::new(a[0] + a[1], d[0] + d[1]) * 0.5, DVec2::new(a[1] - a[0], d[1] - d[0]) * 0.5 - DVec2::splat(0.12));
             let (c, h) = if long_x { (lo + c, h) } else { (lo + DVec2::new(c.y, c.x), DVec2::new(h.y, h.x)) };
-            lots.push((c, h, floors, seed, kind));
+            // neighbours along the block stand wall to wall
+            let near = u8::from(a[1] < len - 0.5) | u8::from(a[0] > 0.5) << 1;
+            let party = if d[1] - d[0] > depth * 0.97 && depth > 34.0 { 0 } else if long_x { (near & 1) << 1 | (near >> 1) << 3 } else { (near & 1) << 2 | near >> 1 };
+            lots.push((c, h, floors, seed, kind, party));
         };
         let tall = town.tallest as f64;
         let mut at = 0.0;
@@ -384,7 +387,7 @@ pub fn towers(g: &Grid, town: &Town) -> BuildingModel {
             at += w;
         }
     }
-    for (c, h, floors, seed, kind) in lots {
+    for (c, h, floors, seed, kind, party) in lots {
         if h.min_element() < 2.4 || town.keep_out.iter().any(|k| c.x + h.x > k[0] && c.x - h.x < k[1] && c.y + h.y > k[2] && c.y - h.y < k[3]) {
             continue;
         }
@@ -400,13 +403,11 @@ pub fn towers(g: &Grid, town: &Town) -> BuildingModel {
         let floors = if kind == TowerKind::Pencil && lim > 1e6 { floors + 24 } else { floors };
         let detail = if c.distance(town.whole.0) < town.whole.1 {
             Detail::Whole
-        } else if town.windows.iter().any(|w| c.distance(w.0) < w.1) {
-            Detail::Walls
         } else {
-            Detail::Far
+            Detail::Skin
         };
-        let t = StreetTower { centre: DVec2::ZERO, half: h, floors, seed, detail, kind };
-        if detail == Detail::Far {
+        let t = StreetTower { centre: DVec2::ZERO, half: h, floors, seed, detail, kind, party };
+        if detail == Detail::Skin {
             let first = far.pieces.len();
             street_tower(&mut far, &mut kit_far, &StreetTower { centre: c, ..t });
             // it stands on the ground where it is

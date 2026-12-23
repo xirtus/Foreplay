@@ -38,9 +38,10 @@ fn load(s: &mut Scene, m: &BuildingModel, name: &str, t: Instant) {
 
 fn paint(s: &Scene, views: &[(View, [f32; 3])], opt: &Options) -> Res<()> {
     let mut r = Renderer::new(&s.protos, &s.instances, &[], include_str!("material.wgsl"), Quality::still(opt.size, opt.samples))?;
+    r.day = 1.0;
     for (v, dir) in views {
         let n = dir.iter().map(|x| x * x).sum::<f32>().sqrt();
-        let sun = Sun { dir: dir.map(|x| x / n), ..Default::default() };
+        let sun = Sun { dir: dir.map(|x| x / n), color: [6.2, 5.15, 3.95], ..Default::default() };
         // clear air over the city: far views fade slowly, street views a little more
         r.distance_haze(if v.reach >= 400.0 { 0.00032 } else { 0.0009 });
         let (img, [shadow, ms]) = r.frame(v, &sun, &[[0.0, 0.00022, 0.0, 0.0]], &s.instances, |_| true)?;
@@ -56,9 +57,10 @@ fn paint(s: &Scene, views: &[(View, [f32; 3])], opt: &Options) -> Res<()> {
 fn fall(s: &mut Scene, pieces: usize, views: &[View], last: bool, dir: [f32; 3], opt: &Options) -> Res<()> {
     use std::io::Read;
     let mut r = Renderer::new(&s.protos, &s.instances, &[], include_str!("material.wgsl"), Quality::still(opt.size, opt.samples))?;
+    r.day = 1.0;
     r.distance_haze(0.00032);
     let n = dir.iter().map(|x| x * x).sum::<f32>().sqrt();
-    let sun = Sun { dir: dir.map(|x| x / n), ..Default::default() };
+    let sun = Sun { dir: dir.map(|x| x / n), color: [6.2, 5.15, 3.95], ..Default::default() };
     let stood: Vec<_> = s.instances[..pieces].iter().map(|i| i.m).collect();
     let mut file = std::io::BufReader::new(std::fs::File::open(opt.out.join("poses.bin"))?);
     let mut bytes = vec![0u8; pieces * 48];
@@ -129,7 +131,7 @@ fn main() -> Res<()> {
                 if side > 55.0 || t <= 0.0 { lim } else { lim.min(foot.y + (e.y - foot.y) * t - 8.0) }
             })
         };
-        let towns = city::towers(&g, &city::Town { keep_out: &[[-36.0, 36.0, -36.0, 36.0]], whole: (near, 120.0), windows: &[(near, 230.0)], tallest: 40, seed: 11, limit: &limit });
+        let towns = city::towers(&g, &city::Town { keep_out: &[[-36.0, 36.0, -36.0, 36.0]], whole: (near, 120.0), tallest: 40, seed: 11, limit: &limit });
         load(&mut s, &towns, "midtown", t);
         let _ = DVec3::ZERO;
         let mut views = Vec::new();
@@ -165,7 +167,7 @@ fn main() -> Res<()> {
                 if side > 90.0 || t <= 0.0 { lim } else { lim.min(foot.y + (e.y - foot.y) * t - 25.0) }
             })
         };
-        let towns = city::towers(&g, &city::Town { keep_out: &[[-66.0, 66.0, -32.0, 32.0]], whole: (near, 120.0), windows: &[(near, 230.0)], tallest: 36, seed: 23, limit: &limit });
+        let towns = city::towers(&g, &city::Town { keep_out: &[[-66.0, 66.0, -32.0, 32.0]], whole: (near, 120.0), tallest: 36, seed: 23, limit: &limit });
         load(&mut s, &towns, "herald square", t);
         let mut views = Vec::new();
         if wants("empire") {
@@ -189,7 +191,7 @@ fn main() -> Res<()> {
         let near = DVec2::new(10.0, 30.0);
         city::streets(&mut s, &g, near, 240.0, &[[0.0, 57.0, -24.0, 24.0]]);
         let t = Instant::now();
-        let towns = city::towers(&g, &city::Town { keep_out: &[[-1.0, 92.0, -32.0, 32.0]], whole: (near, 110.0), windows: &[(near, 230.0)], tallest: 34, seed: 31, limit: &|_, _| f64::MAX });
+        let towns = city::towers(&g, &city::Town { keep_out: &[[-1.0, 92.0, -32.0, 32.0]], whole: (near, 110.0), tallest: 34, seed: 31, limit: &|_, _| f64::MAX });
         load(&mut s, &towns, "park avenue", t);
         // ginkgos in the beds east of the pools
         let mut at = Vec::new();
@@ -218,7 +220,7 @@ fn main() -> Res<()> {
         let g = upper_east_side();
         let near = DVec2::new(-30.0, 20.0);
         city::streets(&mut s, &g, near, 220.0, &[]);
-        let towns = city::towers(&g, &city::Town { keep_out: &[[-24.0, 48.0, -52.0, 24.0]], whole: (near, 110.0), windows: &[(near, 230.0)], tallest: 22, seed: 5, limit: &|_, _| f64::MAX });
+        let towns = city::towers(&g, &city::Town { keep_out: &[[-24.0, 48.0, -52.0, 24.0]], whole: (near, 110.0), tallest: 22, seed: 5, limit: &|_, _| f64::MAX });
         load(&mut s, &towns, "upper east side", Instant::now());
         city::park(&mut s, -700.0, -43.8, -700.0, 700.0, -43.8);
         let mut at = Vec::new();
@@ -268,7 +270,7 @@ fn main() -> Res<()> {
                 if side > 60.0 || t <= 0.0 { lim } else { lim.min(foot.y + (e.y - foot.y) * t - 10.0) }
             })
         };
-        let towns = city::towers(&g, &city::Town { keep_out: &[[-28.0, 70.0, -40.0, 40.0]], whole: (near, 110.0), windows: &[(near, 230.0)], tallest: 30, seed: 41, limit: &limit });
+        let towns = city::towers(&g, &city::Town { keep_out: &[[-28.0, 70.0, -40.0, 40.0]], whole: (near, 110.0), tallest: 30, seed: 41, limit: &limit });
         load(&mut s, &towns, "financial district", t);
         let mut views = Vec::new();
         if wants("transamerica") {
@@ -300,7 +302,7 @@ fn main() -> Res<()> {
                 if side > 70.0 || t <= 0.0 { lim } else { lim.min(foot.y + (e.y - foot.y) * t - 4.0) }
             })
         };
-        let towns = city::towers(&g, &city::Town { keep_out: &[[-2.0, 112.0, -62.0, 82.0]], whole: (near, 110.0), windows: &[(near, 230.0)], tallest: 30, seed: 53, limit: &limit });
+        let towns = city::towers(&g, &city::Town { keep_out: &[[-2.0, 112.0, -62.0, 82.0]], whole: (near, 110.0), tallest: 30, seed: 53, limit: &limit });
         load(&mut s, &towns, "south of market", t);
         // Yerba Buena Gardens across Third Street: a lawn on gentle mounds
         let t = Instant::now();
@@ -367,8 +369,7 @@ fn main() -> Res<()> {
             &g,
             &city::Town {
                 keep_out: &[[-118.0, 56.0, -31.0, 31.0], open[0], [634.0, 712.0, 534.0, 603.0]],
-                whole: (near, 100.0),
-                windows: &[(near, 230.0), (DVec2::new(-330.0, -480.0), 260.0), (DVec2::new(-150.0, -230.0), 170.0)],
+                whole: (near, 0.0),
                 tallest: 40,
                 seed: 61,
                 limit: &limit,

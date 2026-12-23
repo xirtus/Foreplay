@@ -45,74 +45,131 @@ fn outside(d: vec3f) -> vec3f {
     return mix(o, vec3f(0.11, 0.105, 0.10), smoothstep(0.01, -0.02, d.y));
 }
 
-// how much of the stretch of width `w` round `x` lies between `a` and `b` of a pattern that repeats
-// every 1; it fades to an even grey far away instead of flickering
-fn part(x: f32, a: f32, b: f32, w: f32) -> f32 {
-    let lo = x - 0.5 * w; let hi = x + 0.5 * w;
-    let f0 = floor(lo) * (b - a) + clamp(fract(lo) - a, 0.0, b - a);
-    let f1 = floor(hi) * (b - a) + clamp(fract(hi) - a, 0.0, b - a);
-    return clamp((f1 - f0) / max(w, 1e-4), 0.0, 1.0);
-}
-
 fn along_face(w: vec3f, n: vec3f) -> f32 {
     let t = normalize(vec3f(-n.z, 0.0, n.x) + vec3f(1e-4, 0.0, 0.0));
     return dot(w, t);
 }
 
-// far walls, a >= 10: `a` is 10 x (1 + pattern) + colour, the patterns of `skyline_street::Pattern`
-fn far_wall(o: ptr<function, Look>, s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) {
+// Modelled wall tiles, `foreplay_polyamour::facade`: `aux` holds 10 + role + wear, or 20 + width
+// for a pane, and `a` the stuffs and colours of the whole building.
+struct Tile { role: i32, wear: f32, glass: i32, metal: bool, id: u32, pane: f32 };
+
+fn tile_of(s: ScatterSurface) -> Tile {
+    var t = Tile(-1, 0.5, 0, false, 0u, 0.0);
+    if (s.aux < 9.5) { return t; }
+    if (s.aux > 19.0) { t.role = 7; t.pane = s.aux - 20.0; } else { t.role = i32(floor(s.aux)) - 10; t.wear = fract(s.aux); }
+    let code = i32(s.a + 0.5);
+    t.glass = (code % 10) % 5; t.metal = code % 10 > 4; t.id = u32(code / 10);
+    if (s.material == 6u) {                                    // a pane on its own
+        t.glass = select(0, clamp(i32((s.a - 8.0) * 5.0 + 1.5), 1, 4), s.a > 7.9 && s.a < 9.5); t.metal = false; t.id = 0u;
+    }
+    return t;
+}
+
+// the material number and colour a tile's part stands for
+fn decoded(s0: ScatterSurface, t: Tile) -> ScatterSurface {
+    var s = s0;
+    if (t.role < 0) { return s; }
+    if (t.role == 7) { s.material = 6u; s.a = 10.0; return s; }
+    s.aux = t.wear;
+    if (s0.material == 6u) { return s; }
+    let code = i32(s0.a + 0.5);
+    let wall = code / 10000; let trim = (code / 100) % 10;
+    let stuff = array<u32, 8>(30u, 24u, 34u, 32u, 33u, 9u, 30u, 34u);
+    s.material = stuff[clamp(wall, 0, 7)]; s.a = f32((code / 1000) % 10);
+    if (t.role == 1 || (t.role == 2 && !t.metal)) { s.material = stuff[clamp(trim, 0, 7)]; s.a = f32((code / 10) % 10); }
+    if (t.role == 2 && t.metal) { s.material = 41u; s.a = select(5.0, 6.0 + f32(t.glass), wall == 4); }
+    if (t.role == 3) { s.material = 41u; s.a = select(floor(h1(t.id + 91u) * 4.99), select(6.0, 1.0, t.glass == 2), wall == 4); }
+    if (t.role == 4) { s.material = 41u; s.a = 7.0; }
+    if (t.role == 5) { s.material = 42u; }
+    if (t.role == 6) { s.material = 43u; }
+    return s;
+}
+
+// what is behind a pane: curtains or a blind just inside, then a room with walls, ceiling, a lamp
+// and furniture, seen in true perspective
+fn behind(s: ScatterSurface, t: Tile, v: vec3f, n: vec3f) -> vec3f {
     let w = s.world_pos;
-    let kind = i32(s.a / 10.0) - 1;
-    let u = along_face(w, n0);
-    let y = w.y - 1.0;                                         // floors of 3.6 m from 4.6 m up
-    let px = dist * 0.0011;
-    let slope = max(abs(dot(v, n0)), 0.12);
-    let glass = s.material == 6u;
-    //            bay  from  to    sill  head
-    var g = array<vec4f, 8>(vec4f(0.25, 0.75, 0.24, 0.76), vec4f(0.10, 0.44, 0.24, 0.76), vec4f(0.02, 0.98, 0.30, 0.78), vec4f(0.24, 0.76, 0.22, 0.78),
-                            vec4f(0.10, 0.90, 0.14, 0.90), vec4f(0.08, 0.92, 0.20, 0.88), vec4f(0.03, 0.97, 0.27, 0.985), vec4f(0.29, 0.71, 0.08, 0.92))[clamp(kind, 0, 7)];
-    let bay = array<f32, 8>(2.1, 3.8, 1.5, 2.6, 3.0, 5.2, 1.5, 1.5)[clamp(kind, 0, 7)];
-    let wu = px / slope / bay; let wy = px / 3.6;
-    let across = part(u / bay, g.x, g.y, wu) + select(0.0, part(u / bay, 0.56, 0.90, wu), kind == 1);
-    let up = part(y / 3.6, g.z, g.w, wy);
-    let above = smoothstep(4.9 - px, 4.9 + px, y);
-    var pane = across * up * above;
-    // shop fronts
-    let shop = part(u / 5.4, 0.08, 0.92, px / slope / 5.4) * smoothstep(0.5, 0.8, y) * (1.0 - smoothstep(3.5, 3.8, y));
-    pane = max(pane, shop);
-    // cast panels between the windows of tall piers, set back and in shade
-    if (kind == 3) {
-        let strip = across * above;
-        (*o).albedo = mix((*o).albedo, (*o).albedo * 0.30 + vec3f(0.020, 0.021, 0.022), strip);
+    let side = normalize(vec3f(-n.z, 0.0, n.x) + vec3f(1e-4, 0.0, 0.0));
+    let d = vec3f(dot(-v, side), -v.y, max(dot(v, n), 0.06));  // into the room is +z
+    let lived = t.glass == 0 && !t.metal;
+    let street = w.y < 4.5;
+    let wide = select(6.4, 4.2, lived);
+    let u = dot(w, side); let y = w.y - 1.0;
+    let fl = select(floor(y / 3.6), 0.0, street);
+    let cell = floor(u / wide);
+    let own = vec3i(i32(cell), i32(fl), i32(n.x * 3.0) + i32(floor(dot(w, n) / 7.0)) * 5);
+    let r0 = h3(own); let r1 = h3(own + 31); let r2 = h3(own + 67);
+    let p0 = h1(s.seed); let p1 = h1(s.seed + 5u);
+    let day = 0.30 + 0.35 * max(dot(n, normalize(SUN)), 0.0);
+    if (!street) {
+        // on the way in: cloth 10 cm behind the pane
+        let c = s.uv + vec2f(d.x / d.z * 0.2 / max(t.pane, 0.3), d.y / d.z * 0.055);
+        let cloth = mix(vec3f(0.74, 0.70, 0.62), array<vec3f, 4>(vec3f(0.62, 0.55, 0.44), vec3f(0.80, 0.79, 0.76), vec3f(0.42, 0.20, 0.15), vec3f(0.33, 0.38, 0.36))[i32(r1 * 3.99)], 0.6);
+        let blind = 1.0 - select(0.55 * p1 * step(0.62, p0), 0.85 * p0 * p0, lived);
+        if (c.y > blind) {
+            let slat = select(1.0, 0.72 + 0.28 * smoothstep(0.1, 0.5, abs(fract(c.y * 34.0) - 0.5)), p1 > 0.45);
+            return vec3f(0.80, 0.77, 0.69) * day * slat * (0.8 + 0.2 * p1);
+        }
+        let open = 1.0 - 0.42 * p1 * (0.7 + 0.5 * (1.0 - c.y));
+        if (lived && r2 > 0.35 && abs(c.x) > open) {
+            return cloth * day * (0.35 + 0.65 * (0.5 + 0.5 * sin(c.x * 46.0 + 2.0 * sin(c.y * 3.0 + p0 * 9.0))));
+        }
     }
-    if (kind == 4 || kind == 7) { (*o).albedo *= 1.0 - 0.45 * across * above * (1.0 - up); }
-    // the shadow of the lintel and one side of the opening, and a light sill
-    let sill = part(y / 3.6, g.z - 0.045, g.z, wy) * across * above * select(0.0, 1.0, kind <= 1);
-    (*o).albedo = mix((*o).albedo, vec3f(0.55, 0.52, 0.46), sill * 0.7);
-    let id = vec3i(i32(floor(u / bay)), i32(floor(y / 3.6)), kind + i32(n0.x * 3.0) * 7);
-    let near = smoothstep(1.2, 0.35, max(wu, wy));
-    let h = h3(id); let h2 = h3(id + 77);
-    // blinds drawn to different heights, lamps on in some rooms
-    let down = step(fract(y / 3.6), g.w) * step(g.w - (g.w - g.z) * h2 * 0.9, fract(y / 3.6)) * step(0.55, h);
-    let blind = select(mix(0.22, down, near), 0.05, glass) * 0.75;
-    var room_c = mix(vec3f(0.012, 0.014, 0.016), vec3f(0.36, 0.33, 0.28) * (0.5 + 0.5 * h2), blind * (1.0 - shop));
-    var tint = vec3f(1.0);
-    let c = i32(s.a % 10.0 + 0.5);
-    if (glass) {
-        tint = array<vec3f, 5>(vec3f(0.65, 0.72, 0.76), vec3f(0.50, 0.78, 1.10), vec3f(1.05, 0.76, 0.48), vec3f(1.15, 1.18, 1.20), vec3f(0.55, 0.95, 0.80))[clamp(c, 0, 4)];
-        room_c = vec3f(0.030, 0.036, 0.040) * tint;
-        // the floor edges behind the glass are a shade lighter, the frames bright
-        (*o).albedo = mix(vec3f(0.055, 0.065, 0.072) * tint, vec3f(0.34, 0.35, 0.36), (1.0 - across) * 0.8);
+    let high = select(3.0, 4.1, street);
+    let p = vec3f(u - cell * wide, select(y - fl * 3.6, w.y - 0.2, street), 0.0);
+    let deep = select(4.5 + 3.0 * r0, 9.0, t.metal);
+    // the nearest of side wall, floor, ceiling and back
+    let tx = select(-p.x / min(d.x, -1e-3), (wide - p.x) / max(d.x, 1e-3), d.x > 0.0);
+    let ty = select(-p.y / min(d.y, -1e-3), (high - p.y) / max(d.y, 1e-3), d.y > 0.0);
+    let tz = deep / d.z;
+    let k = max(min(tx, min(ty, tz)), 0.0);
+    let q = p + d * k;
+    let paint = mix(vec3f(0.52, 0.48, 0.41), array<vec3f, 5>(vec3f(0.60, 0.58, 0.52), vec3f(0.40, 0.46, 0.44), vec3f(0.55, 0.42, 0.30), vec3f(0.36, 0.40, 0.50), vec3f(0.58, 0.54, 0.38))[i32(r2 * 4.99)], 0.7);
+    var c = paint;
+    if (ty <= min(tx, tz)) {
+        if (d.y > 0.0) {
+            c = vec3f(0.62, 0.61, 0.58);
+            if (!lived) { let g = abs(fract(q.xz / vec2f(1.6, 2.4)) - 0.5); c += vec3f(1.5, 1.45, 1.3) * step(g.x, 0.12) * step(g.y, 0.32) * step(0.35, r1); }
+        } else { c = mix(vec3f(0.20, 0.13, 0.08), vec3f(0.24, 0.23, 0.22), step(0.5, r1)); }
+    } else if (tz <= tx) {
+        // a door and a picture on the back wall
+        let door = step(abs(q.x - wide * (0.25 + 0.5 * r1)), 0.45) * step(q.y, 2.1);
+        c = mix(c, vec3f(0.22, 0.16, 0.11), door);
+        c = mix(c, vec3f(0.12 + 0.3 * r0, 0.14, 0.24 * r1 + 0.06), step(abs(q.x - wide * (0.8 - 0.5 * r1)), 0.4) * step(abs(q.y - 1.65), 0.3));
     }
-    let rough_wall = select((*o).rough, 0.30, glass);
-    (*o).albedo = mix((*o).albedo, room_c, pane);
-    (*o).rough = mix(rough_wall, 0.06, pane * near + pane * (1.0 - near) * 0.3);
-    (*o).metal = 0.0;
-    (*o).f0 = mix(0.04, select(0.07, array<f32, 5>(0.10, 0.17, 0.13, 0.30, 0.15)[clamp(c, 0, 4)], glass), pane);
-    (*o).n = n0;
-    let lit = step(0.90, h2) * near + 0.10 * (1.0 - near);
-    (*o).glow = vec3f(0.9, 0.62, 0.30) * pane * (0.10 * lit + shop * 0.10);
-    (*o).tint = mix(vec3f(1.0), tint, pane);
+    // furniture or goods: dark and coloured shapes standing at two depths
+    for (var i = 0; i < 2; i = i + 1) {
+        let z = select(1.1 + 1.6 * f32(i) + r0, 0.7 + 1.3 * f32(i), street);
+        let at = p + d * (z / d.z);
+        if (z / d.z > k) { continue; }
+        let slot = floor(at.x / 0.75);
+        let h = h3(own + vec3i(i32(slot), i * 7, 3));
+        let top = select(0.45 + 0.65 * h * step(0.35, h), 0.6 + 1.25 * h, street);
+        if (at.y < top && fract(at.x / 0.75) < 0.86) {
+            c = mix(vec3f(0.10, 0.08, 0.07), vec3f(0.5 * h3(own + i32(slot)), 0.16 + 0.2 * h, 0.34 * fract(h * 7.0)), select(0.35, 0.8, street)); break;
+        }
+    }
+    let lit = select(step(0.80, r0), 1.0, street);
+    let lamp = p + d * (min(k, 2.0 / d.z)) - vec3f(wide * 0.5, 2.2, 2.0);
+    let warm = select(vec3f(1.0, 0.95, 0.85), vec3f(1.0, 0.72, 0.42), lived);
+    var o = c * (day * exp(-q.z * 0.42) * 1.1 + 0.03);
+    o += c * warm * lit * 0.55;
+    if (lived) { o += warm * lit * 0.035 / (0.03 + dot(lamp, lamp)); }
+    return o;
+}
+
+fn pane(o: ptr<function, Look>, s: ScatterSurface, t: Tile, n0: vec3f, v: vec3f, dist: f32) {
+    let tint = array<vec3f, 5>(vec3f(1.0), vec3f(0.55, 0.80, 1.08), vec3f(1.05, 0.78, 0.52), vec3f(1.10, 1.14, 1.18), vec3f(0.60, 0.95, 0.82))[t.glass];
+    (*o).glow = behind(s, t, v, n0) * select(tint * 0.55, vec3f(0.85), t.glass == 0);
+    // dirt gathers at the foot and the corners of a pane
+    let grime = smoothstep(0.16, 0.0, s.uv.y) + smoothstep(0.80, 1.0, abs(s.uv.x)) * 0.5;
+    (*o).albedo = vec3f(0.012) + vec3f(0.05, 0.047, 0.04) * grime;
+    (*o).rough = 0.03 + 0.10 * grime; (*o).metal = 0.0;
+    (*o).f0 = array<f32, 5>(0.075, 0.17, 0.14, 0.30, 0.15)[t.glass];
+    (*o).tint = tint;
+    // drawn and rolled glass is a little wavy, old glass more
+    (*o).n = bump(s.world_pos, n0, 1.4, select(0.006, 0.014, t.glass == 0));
 }
 
 fn room(s: ScatterSurface, v: vec3f, n: vec3f) -> vec3f {
@@ -484,10 +541,51 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             c = mix(c, vec3f(0.12, 0.10, 0.07), smoothstep(0.62, 0.85, vnoise(vec3f(w.x * 3.0, w.y * 0.3, w.z * 3.0))) * 0.5);
             o.albedo = c * (1.0 - 0.25 * step(0.93, fract(along_face(w, n0) / 0.6))); o.rough = 0.6;
         }
+        case 41u: {                                            // paint and panels: 0 black, 1 bronze, 2 green, 3 white, 4 cream, 5 cast panel, 6.. glass towers, 7 grey
+            let k = clamp(i32(s.a + 0.5), 0, 10);
+            var c = array<vec3f, 11>(vec3f(0.022, 0.022, 0.024), vec3f(0.085, 0.060, 0.042), vec3f(0.030, 0.062, 0.045), vec3f(0.60, 0.59, 0.55), vec3f(0.50, 0.45, 0.34),
+                                     vec3f(0.105, 0.098, 0.085), vec3f(0.30, 0.31, 0.32), vec3f(0.36, 0.35, 0.32), vec3f(0.13, 0.10, 0.075), vec3f(0.42, 0.44, 0.46), vec3f(0.10, 0.17, 0.15))[k];
+            c *= 0.82 + 0.3 * fbm3(w * vec3f(2.0, 0.7, 2.0));
+            // rust and chalking where water stands
+            c = mix(c, vec3f(0.17, 0.075, 0.035), smoothstep(0.66, 0.84, vnoise(w * vec3f(5.0, 1.2, 5.0))) * 0.35 * step(s.a, 5.5));
+            o.albedo = c; o.rough = 0.42 + 0.2 * r; o.f0 = 0.05;
+            if (s.a > 4.5 && s.a < 5.5) { o.f0 = 0.10; o.rough = 0.38; }
+            if (s.a > 5.5 && s.a != 7.0) { o.f0 = 0.14; o.rough = 0.24; }
+        }
+        case 42u: {                                            // awning cloth, plain or striped, faded on top
+            let k = i32(r * 4.99);
+            var c = array<vec3f, 5>(vec3f(0.36, 0.045, 0.035), vec3f(0.035, 0.12, 0.075), vec3f(0.04, 0.07, 0.17), vec3f(0.42, 0.30, 0.10), vec3f(0.07, 0.065, 0.06))[k];
+            if (r2 > 0.55) { c = mix(c, vec3f(0.62, 0.59, 0.52), step(0.5, fract(s.local_pos.x / 0.42))); }
+            o.albedo = mix(c, vec3f(0.45, 0.42, 0.37), 0.22 * max(n0.y, 0.0)) * (0.85 + 0.25 * fbm3(w * 3.0)); o.rough = 0.9;
+        }
+        case 43u: {                                            // sign board: a painted field and a border, no lettering
+            let k = i32(r * 5.99);
+            var c = array<vec3f, 6>(vec3f(0.03, 0.03, 0.035), vec3f(0.30, 0.035, 0.03), vec3f(0.03, 0.10, 0.07), vec3f(0.55, 0.52, 0.44), vec3f(0.03, 0.06, 0.16), vec3f(0.16, 0.09, 0.05))[k];
+            o.albedo = c * (0.85 + 0.3 * fbm3(w * 2.0)); o.rough = 0.45; o.f0 = 0.05;
+        }
         default: { o.albedo = vec3f(0.02); o.rough = 0.9; }
     }
-    if (s.a >= 9.5 && abs(n0.y) < 0.6) { far_wall(&o, s, n0, v, dist); }
     return o;
+}
+
+// age of a modelled wall: hollows hold dirt, ledges shed dark runs, and big slow stains
+fn aged(o: ptr<function, Look>, s: ScatterSurface, t: Tile, n0: vec3f) {
+    if (t.role != 0 && t.role != 1 && t.role != 2) { return; }
+    let w = s.world_pos;
+    let own = h1(t.id * 7u + 13u);
+    var c = (*o).albedo;
+    c *= mix(0.66, 1.06, smoothstep(0.05, 0.75, t.wear));
+    // under a sill the rain runs off at its two ends
+    let u = along_face(w, n0);
+    let run = vnoise(vec3f(u * 7.0, w.y * 0.35, own * 40.0)) * 0.6 + 0.4 * vnoise(vec3f(u * 19.0, w.y * 0.8, own * 9.0));
+    let under = smoothstep(0.0, 0.85, s.local_pos.y) * step(s.local_pos.y, 0.86) * step(0.0, s.local_pos.y);
+    let up = 1.0 - abs(n0.y);
+    c = mix(c, c * vec3f(0.62, 0.60, 0.57), up * smoothstep(0.50, 0.78, run) * (0.35 + 0.45 * under) * (0.5 + 0.7 * own));
+    c *= 0.88 + 0.24 * fbm3(vec3f(w.x * 0.07, w.y * 0.03, w.z * 0.07) + own * 30.0);
+    // soot of a century under ledges, washed stone above them, wet dirt near the street
+    c = mix(c, vec3f(0.050, 0.046, 0.042), smoothstep(-0.25, -0.9, n0.y) * 0.55);
+    c = mix(c, c * vec3f(0.60, 0.58, 0.55), smoothstep(2.2, 0.0, w.y + 1.2 * vnoise(vec3f(u * 1.7, 0.0, own))) * 0.6);
+    (*o).albedo = c;
 }
 
 fn sun_at(p: vec3f, n: vec3f, turn: f32) -> f32 {
@@ -503,11 +601,21 @@ fn sun_at(p: vec3f, n: vec3f, turn: f32) -> f32 {
     return lit / 14.0;
 }
 
-fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
+fn scatter_gbuffer(s0: ScatterSurface, n0: vec3f) -> GBufferOut {
+    DAY = 1.0;
+    let tile = tile_of(s0);
+    let s = decoded(s0, tile);
     let cam = frame.cam_pos_proj_scale.xyz;
     let dist = distance(cam, s.world_pos);
     let v = (cam - s.world_pos) / dist;
-    let k = look(s, n0, v, dist);
+    var k: Look;
+    if (tile.role == 7) {
+        k = Look(vec3f(0.4), 0.8, 0.04, 0.0, 1.0, n0, vec3f(0.0), 0.0, vec3f(1.0));
+        pane(&k, s, tile, n0, v, dist);
+    } else {
+        k = look(s, n0, v, dist);
+        aged(&k, s, tile, n0);
+    }
     let n = k.n;
     let p = s.world_pos;
     let turn = 6.2831853 * h3(vec3i(floor(p * 1931.0)));
@@ -569,7 +677,7 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
     let env_spec = mix(mirror, amb * 0.9 + 0.03, blur) * F * mix(open, 1.0, 0.35 * (1.0 - blur));
     var c = k.albedo * (1.0 - k.metal) * (SUN_COL * ndl * sun + amb);
     c += (SUN_COL * spec * sun + env_spec) * k.tint;
-    if (s.a >= 9.5 || s.material == 6u || s.material == 38u || s.material == 30u || s.material == 24u) { c = c + k.glow * (1.0 - F.x); }
+    if (s.material == 6u || s.material == 38u || s.material == 30u || s.material == 24u) { c = c + k.glow * (1.0 - F.x); }
     if (s.material == 23u) { c = c * 0.6 + k.glow; }
     // sun through leaves and grass
     if (s.material == 17u || s.material == 18u || s.material == 27u || s.material == 39u) {

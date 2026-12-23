@@ -221,6 +221,7 @@ pub fn rockefeller(s: &RockefellerSpec) -> Result<(BuildingModel, RockefellerFac
         spandrel_out: -0.12,
         frame: Stuff::PaintedSteel,
         glass: None,
+        cut: None,
     };
     let style = move |floor: usize, _e: usize, _t: &Tier| -> Floor {
         if floor == 0 {
