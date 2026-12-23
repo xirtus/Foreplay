@@ -224,6 +224,8 @@ pub struct Layout {
     pub cave: crate::cave::Site,
     /// Bike trails of the TerrainForge land, on the ground (`wild.rs`); empty on Fernbank Island.
     pub trails: Vec<Vec<Vec3>>,
+    /// Ledges to climb on its walls (`ledge.rs`).
+    pub shelves: Vec<crate::ledge::Shelf>,
 }
 
 /// A shallow river crossing: one reach where the bed rises to a gravel bar
@@ -515,6 +517,7 @@ impl Layout {
             crawl_rocks: Vec::new(),
             cave: crate::cave::SITE,
             trails: Vec::new(),
+            shelves: Vec::new(),
         };
         lay.carve_lake_falls_river();
         lay.build_town();

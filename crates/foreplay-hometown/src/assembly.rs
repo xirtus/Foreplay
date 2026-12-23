@@ -43,6 +43,7 @@ pub enum Material {
     Laminate,
     Paper,
     Leaf,
+    Slate,
 }
 
 /// Physical facts of a [`Material`].
@@ -67,7 +68,7 @@ pub struct Properties {
 }
 
 impl Material {
-    pub const COUNT: usize = 31;
+    pub const COUNT: usize = 32;
 
     /// Catches fire next to a flame.
     #[must_use]
@@ -102,6 +103,7 @@ impl Material {
             Self::Copper => p(4000.0, 210e6, 100e6, never, 0.0, 390.0, 300.0, false),
             Self::Pipe => p(1400.0, 45e6, 45e6, 390.0, 18.0, 1000.0, 90.0, false),
             Self::Brick => p(1900.0, 1.0e6, 15e6, never, 0.0, 840.0, 800.0, true),
+            Self::Slate => p(2700.0, 12e6, 100e6, never, 0.0, 760.0, 900.0, true),
             Self::Tile => p(2100.0, 8e6, 80e6, never, 0.0, 840.0, 900.0, true),
             Self::Ceramic => p(2000.0, 20e6, 200e6, never, 0.0, 840.0, 1000.0, true),
             Self::Glass => p(2500.0, 40e6, 400e6, never, 0.0, 840.0, 250.0, true),

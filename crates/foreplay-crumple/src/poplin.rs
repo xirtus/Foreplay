@@ -3,7 +3,7 @@
 //! thin steel with box rails in the nose, plastic bumper covers over steel beams, a vee-six lying
 //! across the car, and one long arch of side glass.
 
-use crate::kit::{Bench, Car, Finish, Piece, Trim, Tyre, at, blob, boxed, bullet, coil, ellipse, laminated, metal, resample, rod, toughened, turned};
+use crate::kit::{Bench, Car, Drives, Finish, Piece, Trim, Tyre, at, blob, boxed, bullet, coil, ellipse, laminated, metal, resample, rod, toughened, turned};
 use crate::rig::Fix;
 use crate::shape::{Curve, Mesh, ease, path, polygon};
 use crate::vehicle::Matter;
@@ -15,6 +15,8 @@ use std::sync::LazyLock;
 pub const CAR: Car = Car {
     name: "poplin",
     trim: Trim { paint: [0.40, 0.33, 0.235], second: [0.02; 3], metal: 0.55, seats: [0.36, 0.29, 0.21], carpet: [0.20, 0.16, 0.12] },
+    weighs: 1560.0,
+    drives: Drives { low: true, top_speed: 57.0, to_sixty: 8.2, grip: 0.96, front_drive: 1.0, redline_rpm: 6200.0, drag_area: 0.62, spring: 34_000.0 },
     make,
 };
 
