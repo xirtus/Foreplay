@@ -23,21 +23,40 @@ From a saved recipe: `foreplay_core::rock_forge::cook_cave_volume(&recipe, groun
 | `Karst` | domed rooms, ledges and notches, broken ceilings, dripstone, flowstone, pools |
 | `LavaTube` | an arch with a cracked lining, lines where the lava stood, blocky falls |
 | `Slot` | a sandstone slot, thin beds standing out, usually open to the sky |
-| `Hewn` | a tunnel cut by hand: flat broken faces, pick marks, rust along the seams |
+| `Hewn` | a tunnel cut by hand: an arch with pick marks and rust along the seams, timber sets, boards and rails, a wet drain if you ask for one |
 
 | `Cave` field | What it is |
 |---|---|
 | `tiles` | walls and floor in pieces with levels of detail. Edges are held, so any two levels meet without a crack |
-| `dripstone` | stalactites, stalagmites, columns, straws and curtains, each with levels of detail |
+| `dripstone` | stalactites, stalagmites, columns, straws, curtains and lava drips, each with levels of detail |
 | `formations` | where each one is, how thick, and its tip: use the tips for drips and sound |
 | `water` | the pools' surface |
+| `works` | what the miners left, each with levels of detail: `Part::Timber` and `Part::Iron`. Not in `grid`: add posts to your collision |
 | `kit`, `stones` | a few cooked stones and where they lie. Draw them as instances |
-| `hole` | cut the terrain where `hole.at(x, z)` is negative. The mouth already meets the ground |
+| `hole` | cut the terrain where `hole.at(x, z)` is true. The mouth already meets the ground |
 | `walk` | narrowest, lowest and steepest place on the routes, measured in the finished cave |
 | `grid` | signed distance, positive in the air: collision, sound, light probes |
 
 A vertex is 48 bytes: position, normal, bed hardness, freshness of the break, openness, calcite,
 wetness, dirt.
+
+**Growths.** A stalactite is many drips grown together: a main shaft with ledges and necks, runs
+clinging to it and drips that let go of its shoulders, smoothly joined and folded. The first level
+is meant for arm's length; pick a level by distance.
+
+**Floors are never flat.** `spec.swell` is how high they rise and dip, in metres: mounds, rills,
+heaps against the walls, tilted crust plates in a lava tube. Pools stay level, and the walker
+check runs on the finished floor.
+
+**Mines.** `CaveSpec::new(CaveKind::Hewn, seed)` is cut with picks. `CaveSpec::blasted(seed)` is
+drilled and blasted: big broken faces, half drill holes, muck and a wet drain. `spec.blasted`
+between 0 and 1 changes from one to the other in stretches. `spec.works` sets the space between timber sets, the gauge of the rails and the depth of
+the drain; zero leaves a thing out. Sets stand only where the rock is close and the walker still
+fits between the posts. Draw works with `CaveAt.growth` 2 for timber and 3 for iron.
+
+**Light.** `light::Light::bake(&cave.grid, &lamps, albedo)` finds how much sky and how much lamp
+light, with shadows and bounces, reaches a place: `light.at(position, normal)`. Store it per
+vertex. `foreplay-showcase`'s `cave.rs` does this for the cave on Fernbank Island.
 
 **Openings.** Pass the height of the land and any route or shaft that comes out of it is cut open.
 
@@ -47,16 +66,21 @@ per bed: `Layer { base: bed.base_m + bedrock.shift(xz), hard: bed.hardness }`.
 
 **Look.** `CAVE_LOOK_WGSL` has `cave_look(CaveAt) -> CaveSkin`. Paste
 `foreplay_quarry::ROCK_LOOK_WGSL` before it. Every name starts with `cave_` and it binds nothing.
+`CaveSkin.through` is the share of light that comes through thin calcite.
 
-**Pictures.** A small path tracer, on any GPU or lavapipe. Scenes: `cavern`, `crystal`, `lava`,
-`slot`, `tunnel`, `mouth`.
+**Pictures.** A small path tracer, on any GPU or lavapipe. Scenes: `cavern`, `crystal`,
+`nook` (dripstone close up), `lava`, `slot`, `tunnel`, `blasted`,
+`mixed`, `mouth`.
 
 ```
 cargo run --release -p foreplay-caves --features render --bin caveshot -- cavern OUT.png
 ```
 
-**Cost.** 5 to 12 s for a room or 30 m of cave at a 0.10 m cell on 4 cores, about 25 s for a hero
-room at 0.05. Cook at load or bake; it is not a per-frame job. `cell` sets both cost and detail.
+**Cost.** 5 to 12 s for a room or 30 m of cave at a 0.10 m cell on 4 cores, about 40 s for a hero
+room at 0.05. Cook once and keep the result in a file
+named after `cook_id()`, which changes with this crate's code, as `foreplay-showcase`'s
+`cave/file.rs` does; it is not a per-frame job. `cell` sets both cost and detail.
 
-**Not here yet.** Digging while the game runs, and the editor's terrain-bound cave: that still
-uses `foreplay-terrain`'s `RockCaveField`.
+**In the editor.** RockForge's Cave and Tunnel previews cook with this crate. **Not here yet:**
+digging while the game runs, and the editor's terrain-bound cave, which still uses
+`foreplay-terrain`'s `RockCaveField`.

@@ -15,12 +15,20 @@ const PAVEMENT: f32 = 2.0;
 pub const FAR: f32 = 260.0;
 
 /// The land around one building.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub struct Ground {
     /// Footprint of the building.
     pub lo: Vec2,
     pub hi: Vec2,
     pub seed: u32,
+    /// Height of the ground at a place, for land that is laid out by someone else.
+    pub shape: Option<fn(f32, f32) -> f32>,
+}
+
+impl PartialEq for Ground {
+    fn eq(&self, o: &Self) -> bool {
+        (self.lo, self.hi, self.seed, self.shape.map(|f| f as usize)) == (o.lo, o.hi, o.seed, o.shape.map(|f| f as usize))
+    }
 }
 
 /// A steady random number from 0 to 1.
@@ -50,7 +58,7 @@ impl Ground {
     #[must_use]
     pub fn around(b: &Building) -> Self {
         let (lo, hi, _) = b.extent();
-        Self { lo: Vec2::new(lo[0] as f32, lo[1] as f32), hi: Vec2::new(hi[0] as f32, hi[1] as f32), seed: 7 }
+        Self { lo: Vec2::new(lo[0] as f32, lo[1] as f32), hi: Vec2::new(hi[0] as f32, hi[1] as f32), seed: 7, shape: None }
     }
 
     /// Metres from the walls.
@@ -67,6 +75,9 @@ impl Ground {
     /// Height of the bare ground.
     #[must_use]
     pub fn height(&self, x: f32, y: f32) -> f32 {
+        if let Some(own) = self.shape {
+            return own(x, y);
+        }
         let p = Vec2::new(x, y);
         let d = self.away(p);
         let mut z = -0.06 - 0.14 * smooth(0.0, 6.0, d);

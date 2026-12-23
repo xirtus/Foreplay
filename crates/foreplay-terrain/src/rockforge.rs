@@ -415,9 +415,13 @@ pub fn cook_rock_cave_preview(recipe: &RockRecipe) -> Result<SdfChunkMesh, Strin
             recipe.passages.iter().map(RockPassage::from).collect(),
         );
     }
+    cook_rock_cave_preview_with_passages(recipe, vec![default_specimen_passage(recipe)])
+}
+
+fn default_specimen_passage(recipe: &RockRecipe) -> RockPassage {
     let extent = preview_host_extent(recipe);
     let floor = -extent.y * 0.64;
-    let pass = RockPassage {
+    RockPassage {
         waypoints: vec![
             Vec3::new(0.0, floor, -extent.z * 1.25),
             Vec3::new(extent.x * 0.16, floor, extent.z * 0.14),
@@ -427,8 +431,7 @@ pub fn cook_rock_cave_preview(recipe: &RockRecipe) -> Result<SdfChunkMesh, Strin
         headroom_m: (extent.y * 1.08).max(0.10),
         vault_rise_m: extent.y * 0.26,
         flat_floor_allowance_m: (extent.y * 0.03).min(0.45),
-    };
-    cook_rock_cave_preview_with_passages(recipe, vec![pass])
+    }
 }
 
 fn preview_host_extent(recipe: &RockRecipe) -> Vec3 {
@@ -461,9 +464,175 @@ pub fn cook_rock_cave_preview_with_passages(
     ))
 }
 
+/// The volume cook of a cave or tunnel recipe, standing in a small hill of its own so that both
+/// ends of its route come out into the day: broken ledges, uneven floors, dripstone and stones.
+///
+/// # Errors
+/// When the recipe has no cave of this kind, such as one in crystal or ice.
+pub fn cook_rock_cave_specimen(recipe: &RockRecipe) -> Result<RockForgeMesh, String> {
+    let extent = preview_host_extent(recipe);
+    let mut own = recipe.clone();
+    if own.passages.is_empty() {
+        let pass = default_specimen_passage(recipe);
+        own.passages.push(foreplay_ir::rock_recipe::RockPassageSpec {
+            waypoints_m: pass.waypoints.iter().map(|p| p.to_array()).collect(),
+            half_width_m: pass.half_width_m,
+            headroom_m: pass.headroom_m.min(extent.y * 1.0),
+            vault_rise_m: pass.vault_rise_m,
+            flat_floor_allowance_m: pass.flat_floor_allowance_m,
+        });
+    }
+    let mut spec =
+        foreplay_core::rock_forge::cave_spec(&own).map_err(|error| format!("{error:?}"))?;
+    let stops = || spec.routes.iter().flatten();
+    let low = stops().map(|s| s.at.y).fold(f32::INFINITY, f32::min);
+    let high = stops()
+        .map(|s| s.at.y + s.height)
+        .fold(f32::NEG_INFINITY, f32::max);
+    let (lo, hi) = stops().fold((Vec2::INFINITY, Vec2::NEG_INFINITY), |(lo, hi), s| {
+        let p = Vec2::new(s.at.x, s.at.z);
+        (lo.min(p), hi.max(p))
+    });
+    let wide = stops().map(|s| s.half_width).fold(0.0, f32::max);
+    // the hill ends a little before the route does
+    let mid = (lo + hi) * 0.5;
+    let half = ((hi - lo) * 0.42).max(Vec2::splat(wide * 1.9)).max(Vec2::new(extent.x, 0.0));
+    let rise = (high - low) * 1.35;
+    let hill = move |x: f32, z: f32| {
+        let r = ((Vec2::new(x, z) - mid) / half).length();
+        low + rise * (1.0 - r.powi(5)).max(0.0).sqrt()
+    };
+    // as fine as the recipe asks for, within a cook that stays interactive
+    let size = (hi - lo) + Vec2::splat(wide * 4.0);
+    let volume = size.x * size.y * (high - low) * 1.5;
+    let asked = 2.0 * half.max_element() / f32::from(recipe.subdivisions.max(16)) * 0.6;
+    spec.cell = asked.max((volume / 4.0e6).cbrt()).clamp(0.02, 1.0);
+    // small models keep the proportions of full-size rock
+    let scale = (spec.walker.height / 1.95).clamp(0.05, 1.0);
+    spec.walker.step = spec.walker.step.min(spec.walker.height * 0.2);
+    spec.swell *= scale;
+    spec.levels = 1;
+    let cave = foreplay_caves::carve(&spec, Some(&hill))?;
+    let mut mesh = RockForgeMesh {
+        vertices: Vec::new(),
+        indices: Vec::new(),
+        response_card_id: ResponseCardId::Granite.as_u16(),
+        centroid: Vec3::ZERO,
+        bounds_radius_m: 0.0,
+    };
+    let mut add = |vertices: Vec<foreplay_caves::Vertex>, indices: &[u32]| {
+        let base = mesh.vertices.len() as u32;
+        mesh.indices.extend(indices.iter().map(|i| i + base));
+        mesh.vertices.extend(vertices.iter().map(|v| RockForgeVertex {
+            position: Vec3::from(v.pos),
+            normal: Vec3::from(v.normal),
+            mineral: (0.25 + 0.5 * v.bed).max(v.calcite),
+            deposition: v.dirt,
+            crevice_ao: v.open,
+            fracture_age: 1.0 - v.fresh,
+            moisture: v.wet,
+            strata: v.bed,
+            erosion: (1.0 - v.bed) * 0.5,
+        }));
+    };
+    for tile in &cave.tiles {
+        add(tile.levels[0].vertices.clone(), &tile.levels[0].indices);
+    }
+    for growth in &cave.dripstone {
+        let level = &growth[growth.len() - 1];
+        add(level.vertices.clone(), &level.indices);
+    }
+    for work in &cave.works {
+        // wood and iron keep other things in these channels than rock does
+        let level = &work[work.len() - 1];
+        let iron = level.part == foreplay_caves::Part::Iron;
+        let vertices = level.vertices.iter().map(|v| foreplay_caves::Vertex {
+            bed: if iron { 0.1 } else { 0.35 },
+            fresh: 0.0,
+            calcite: 0.0,
+            dirt: if iron { 0.3 } else { 0.8 },
+            ..*v
+        });
+        add(vertices.collect(), &level.indices);
+    }
+    for stone in &cave.stones {
+        let turn = bevy_math::Mat3::from_rotation_y(stone.yaw);
+        let rock = &cave.kit[stone.kit];
+        let level = &rock.lods[rock.lods.len() - 1];
+        let vertices = level.vertices.iter().map(|v| foreplay_caves::Vertex {
+            pos: (turn * Vec3::from(v.pos) * stone.scale + stone.at).to_array(),
+            normal: (turn * Vec3::from(v.normal)).to_array(),
+            bed: v.uv[0],
+            fresh: v.uv[1],
+            open: v.aux,
+            ..Default::default()
+        });
+        add(vertices.collect(), &level.indices);
+    }
+    // the hill itself, open where the cave comes out
+    let pitch = spec.cell * 2.0;
+    let edge = half * 1.12;
+    let n = (edge * 2.0 / pitch).ceil();
+    let (nx, nz) = (n.x as u32, n.y as u32);
+    let at = |i: u32, j: u32| mid - edge + Vec2::new(i as f32, j as f32) * pitch;
+    let mut skin = Vec::new();
+    for j in 0..=nz {
+        for i in 0..=nx {
+            let p = at(i, j);
+            let e = pitch * 0.5;
+            let slope = Vec2::new(
+                hill(p.x + e, p.y) - hill(p.x - e, p.y),
+                hill(p.x, p.y + e) - hill(p.x, p.y - e),
+            ) / (2.0 * e);
+            skin.push(foreplay_caves::Vertex {
+                pos: [p.x, hill(p.x, p.y), p.y],
+                normal: Vec3::new(-slope.x, 1.0, -slope.y).normalize().to_array(),
+                bed: 0.5,
+                open: 1.0,
+                dirt: 0.4,
+                ..Default::default()
+            });
+        }
+    }
+    let mut faces = Vec::new();
+    for j in 0..nz {
+        for i in 0..nx {
+            let open = [(0, 0), (1, 0), (0, 1), (1, 1)].iter().all(|(a, b)| {
+                let p = at(i + a, j + b);
+                cave.hole.at(p.x, p.y)
+            });
+            if !open {
+                let a = j * (nx + 1) + i;
+                let (b, c, d) = (a + 1, a + nx + 1, a + nx + 2);
+                faces.extend_from_slice(&[a, c, b, b, c, d]);
+            }
+        }
+    }
+    add(skin, &faces);
+    let count = mesh.vertices.len().max(1) as f32;
+    mesh.centroid = mesh.vertices.iter().map(|v| v.position).sum::<Vec3>() / count;
+    mesh.bounds_radius_m = mesh
+        .vertices
+        .iter()
+        .map(|v| v.position.length())
+        .fold(0.0, f32::max);
+    Ok(mesh)
+}
+
 /// Baked review specimen for an asset recipe, including a self-contained
 /// portal when the caller has no world terrain binding.
 pub fn cook_rock_asset_preview(recipe: &RockRecipe) -> Result<Vec<FracturedRockPiece>, String> {
+    recipe.validate()?;
+    // crystal and ice have no volume cave yet and keep the plain shell
+    if matches!(recipe.output, RockOutput::Cave | RockOutput::Tunnel)
+        && let Ok(mesh) = cook_rock_cave_specimen(recipe)
+    {
+        return Ok(vec![FracturedRockPiece {
+            cell_index: 0,
+            world_offset: Vec3::ZERO,
+            mesh,
+        }]);
+    }
     let shell = match recipe.output {
         RockOutput::Cave | RockOutput::Tunnel => cook_rock_cave_preview(recipe)?,
         RockOutput::Cliff | RockOutput::Mountain => cook_rock_terrain_preview(recipe)?,

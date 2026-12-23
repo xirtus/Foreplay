@@ -74,6 +74,8 @@ pub struct Hero {
     learned_db: Option<Arc<foreplay_motion::database::Database>>,
     /// A Genny person as the body (None: one of the bodies above).
     pub person: Option<person::PersonBody>,
+    /// The air, rain and water around the hero, for their living skin.
+    pub around: foreplay_skin::Surroundings,
     person_rx: Option<std::sync::mpsc::Receiver<(person::PersonBody, rig::Skeleton)>>,
 }
 
@@ -133,6 +135,7 @@ impl Hero {
             limb_ik: None,
             learned_rx: None,
             learned_db: None,
+            around: foreplay_skin::Surroundings::mild(),
             person: None,
             person_rx: None,
         }
@@ -190,12 +193,19 @@ impl Hero {
         std::thread::Builder::new()
             .name("hero-person".into())
             .spawn(move || {
-                if let Some(b) = crate::play::people::GamePerson::named(name, crate::play::people::HAIR).and_then(person::PersonBody::new) {
+                if let Some(mut b) = crate::play::people::GamePerson::named(name, crate::play::people::HAIR).and_then(person::PersonBody::new) {
+                    
+                    b.0.body.skin = Some(crate::play::skin::GameSkin::new(&b.0.body.person));
                     tx.send(b).ok();
                 }
             })
             .ok();
         self.person_rx = Some(rx);
+    }
+
+    /// The veins under the hero's living skin.
+    pub fn veins(&self) -> Option<crate::play::skin::VeinTable> {
+        Some(self.person.as_ref()?.body.skin.as_ref()?.veins.clone())
     }
 
     /// Bodies and motions that finished building move in.
@@ -295,7 +305,10 @@ impl Hero {
             b.stands = self.anim.learned.as_ref().map(|l| l.stands()).unwrap_or_default();
             b.update(&self.ch.sk, &pose, anim, self.anim.held, model, t, self.talking, look_at, world, dip);
         } else if let Some(p) = self.person.as_mut() {
-            out.extend(p.draw(&self.globals, &pose, grip, model));
+            if let Some(s) = p.body.skin.as_mut() {
+                (s.drive, s.around) = (crate::play::skin::drive(anim), self.around);
+            }
+            out.extend(p.draw(&self.globals, &pose, grip, model, t));
         } else {
             Arc::make_mut(&mut self.body);
             let body = Arc::get_mut(&mut self.body).expect("unique after make_mut");

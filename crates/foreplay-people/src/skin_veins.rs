@@ -3,16 +3,17 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! The veins that show through a person's skin: arms, backs of the hands,
-//! lower legs and neck.
+//! legs, neck and temples.
 //!
-//! Paths follow the usual textbook layout (cephalic, basilic, median cubital,
-//! great saphenous, external jugular), written by hand as angles around each
-//! limb and laid on the person's own rest skin. No two people's veins run
-//! alike, so the seed bends them.
+//! The named veins come from the anatomy ([`crate::surface_veins`]); the small
+//! branches between them are written here as angles around each limb. No two
+//! people's veins run alike, so the seed bends them.
 
 use crate::basis::Basis;
+use crate::motion::Motion;
 use crate::person::Person;
-use foreplay_skin::Vein;
+use crate::vessels::surface_veins;
+use foreplay_skin::{SkinRegion, Vein};
 
 type V3 = [f32; 3];
 
@@ -42,18 +43,10 @@ fn mix(a: V3, b: V3, t: f32) -> V3 {
 /// One vein as (place along the limb, degrees around it, radius in mm).
 type Path = &'static [(f32, f32, f32)];
 
-/// Left arm, T-pose: 0 shoulder, 1 elbow, 2 wrist. Degrees: 0 faces front,
-/// 90 up, -90 down. The palm faces down, so the inner forearm turns from the
-/// front at the elbow to underneath at the wrist.
-const ARM: [Path; 9] = [
-    // Cephalic: thumb side of the wrist, outer edge of the biceps, shoulder.
-    &[(1.98, 40.0, 1.5), (1.80, 22.0, 1.6), (1.5, 24.0, 1.7), (1.2, 36.0, 1.8), (1.0, 38.0, 1.8), (0.7, 36.0, 1.7), (0.4, 42.0, 1.6), (0.12, 30.0, 1.3)],
-    // Basilic: little finger side, then the inner upper arm, where it dives.
-    &[(1.95, 165.0, 1.2), (1.75, 215.0, 1.4), (1.45, 258.0, 1.5), (1.15, 292.0, 1.7), (0.95, 300.0, 1.7), (0.70, 296.0, 1.3), (0.55, 292.0, 0.7)],
-    // Median cubital: the one blood is taken from.
-    &[(1.22, 35.0, 1.6), (1.08, 6.0, 1.8), (0.96, -30.0, 1.8), (0.88, -61.0, 1.6)],
-    // Median vein of the forearm, and side branches.
-    &[(1.92, -78.0, 0.9), (1.7, -58.0, 1.1), (1.45, -40.0, 1.2), (1.2, -14.0, 1.3), (1.09, 8.0, 1.4)],
+/// Branches on the left arm, T-pose: 0 shoulder, 1 elbow, 2 wrist. Degrees: 0
+/// faces front, 90 up, -90 down. The palm faces down, so the inner forearm
+/// turns from the front at the elbow to underneath at the wrist.
+const ARM: [Path; 5] = [
     &[(1.62, 23.0, 1.0), (1.5, 2.0, 1.0), (1.36, -14.0, 1.0), (1.28, -23.0, 1.0)],
     &[(1.86, 95.0, 1.0), (1.66, 78.0, 1.1), (1.5, 52.0, 1.1), (1.36, 30.0, 1.2)],
     &[(1.78, 208.0, 0.9), (1.62, 160.0, 1.0), (1.42, 128.0, 0.9), (1.3, 118.0, 0.5)],
@@ -61,16 +54,118 @@ const ARM: [Path; 9] = [
     &[(0.62, 36.0, 1.0), (0.5, 12.0, 0.9), (0.36, 4.0, 0.5)],
 ];
 
-/// Left leg: 0 hip, 1 knee, 2 ankle. Degrees: 0 faces front, 90 the inside,
-/// 180 the back.
-const LEG: [Path; 4] = [
-    // Great saphenous, from the front of the inner ankle to the inner thigh.
-    &[(2.0, 48.0, 1.5), (1.8, 74.0, 1.5), (1.5, 88.0, 1.6), (1.2, 104.0, 1.6), (1.0, 118.0, 1.6), (0.8, 100.0, 1.5), (0.55, 80.0, 1.0)],
-    // Small saphenous, up the back of the calf, and links between them.
-    &[(1.98, 215.0, 1.2), (1.75, 192.0, 1.3), (1.45, 184.0, 1.3), (1.2, 182.0, 0.9)],
+/// Branches on the left leg: 0 hip, 1 knee, 2 ankle. Degrees: 0 faces front,
+/// 90 the inside, 180 the back.
+const LEG: [Path; 2] = [
     &[(1.72, 78.0, 1.0), (1.58, 116.0, 1.1), (1.42, 150.0, 1.0), (1.32, 178.0, 0.8)],
     &[(1.5, 88.0, 1.0), (1.36, 58.0, 0.9), (1.24, 46.0, 0.5)],
 ];
+
+/// Veins deeper than this under the skin do not show, metres.
+const HIDDEN: f32 = 0.011;
+
+/// The named veins, brought up to the rest skin. They are laid on the standing
+/// person and carried to the rest pose by the skin above them.
+fn named(person: &Person, rest: &[V3], tris: &[[u32; 3]]) -> Vec<Vein> {
+    let Ok(stand) = person.animate(Motion::Idle, 0.0) else { return Vec::new() };
+    let Ok(veins) = surface_veins(person, &stand) else { return Vec::new() };
+    let mut around: Vec<Vec<u32>> = vec![Vec::new(); rest.len()];
+    for (i, t) in tris.iter().enumerate() {
+        for &v in t {
+            around[v as usize].push(i as u32);
+        }
+    }
+    // Hanging hands touch the thighs: arm veins only look at arms.
+    let regions = crate::living::regions(Basis::builtin());
+    let up = |q: V3, limb: &[SkinRegion]| -> (V3, f32) {
+        let mine = |i: usize| limb.contains(&regions[i]);
+        let far = |a: V3| {
+            let d = sub(a, q);
+            dot(d, d)
+        };
+        // The nearest vertices, then the nearest place on their triangles.
+        let mut near: Vec<(f32, usize)> = stand.iter().map(|a| far(*a)).enumerate().filter(|x| x.1 < 0.0025 && mine(x.0)).map(|(i, d)| (d, i)).collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut best = (f32::MAX, [0.0; 3]);
+        for &t in near.iter().take(6).flat_map(|n| &around[n.1]) {
+            let t = tris[t as usize].map(|v| v as usize);
+            let b = closest(q, t.map(|v| stand[v]));
+            let on = |p: &[V3]| add(add(mul(p[t[0]], b[0]), mul(p[t[1]], b[1])), mul(p[t[2]], b[2]));
+            let d = far(on(&stand));
+            if d < best.0 {
+                best = (d, on(rest));
+            }
+        }
+        (best.1, best.0.sqrt())
+    };
+    let mut out = Vec::new();
+    for v in veins {
+        use SkinRegion as R;
+        let limb: &[R] = if v.name.contains("saphenous") {
+            &[R::Hips, R::Thighs, R::Knees, R::Calves, R::Feet]
+        } else if ["jugular", "temporal"].iter().any(|n| v.name.contains(n)) {
+            &[R::Scalp, R::Forehead, R::Face, R::Neck, R::Shoulders, R::Chest]
+        } else {
+            &[R::Shoulders, R::UpperArms, R::Forearms, R::Hands]
+        };
+        let mut line = Vein::default();
+        for (p, r) in v.points.iter().zip(&v.radii) {
+            let (at, deep) = up(p.to_array(), limb);
+            if deep < HIDDEN {
+                line.points.push(at);
+                line.radius.push(r * (1.0 - ((deep - r - 0.003) / (HIDDEN - 0.005)).clamp(0.0, 1.0)));
+            } else if line.points.len() > 1 {
+                out.push(std::mem::take(&mut line));
+            } else {
+                line = Vein::default();
+            }
+        }
+        if line.points.len() > 1 {
+            out.push(line);
+        }
+    }
+    out
+}
+
+/// Weights of the point of triangle `t` nearest to `q`.
+fn closest(q: V3, t: [V3; 3]) -> V3 {
+    let (e, f, w) = (sub(t[1], t[0]), sub(t[2], t[0]), sub(q, t[0]));
+    let (a, b, c, d, g) = (dot(e, e), dot(e, f), dot(f, f), dot(w, e), dot(w, f));
+    let det = (a * c - b * b).max(1e-18);
+    let (u, v) = ((c * d - b * g) / det, (a * g - b * d) / det);
+    if u >= 0.0 && v >= 0.0 && u + v <= 1.0 {
+        return [1.0 - u - v, u, v];
+    }
+    (0..3)
+        .map(|i| {
+            let j = (i + 1) % 3;
+            let ab = sub(t[j], t[i]);
+            let k = (dot(sub(q, t[i]), ab) / dot(ab, ab).max(1e-18)).clamp(0.0, 1.0);
+            let mut b = [0.0; 3];
+            (b[i], b[j]) = (1.0 - k, k);
+            let d = sub(add(t[i], mul(ab, k)), q);
+            (dot(d, d), b)
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or([1.0, 0.0, 0.0], |x| x.1)
+}
+
+/// Bends a branch so that its ends run into the nearest vein.
+fn join(v: &mut Vein, trunks: &[Vein]) {
+    let n = v.points.len();
+    let mut pull = [[0.0f32; 3]; 2];
+    for (pull, end) in pull.iter_mut().zip([v.points[0], v.points[n - 1]]) {
+        let near = trunks.iter().flat_map(|t| &t.points).map(|p| sub(*p, end)).min_by(|a, b| dot(*a, *a).total_cmp(&dot(*b, *b)));
+        if let Some(d) = near.filter(|d| dot(*d, *d) < 0.03 * 0.03) {
+            *pull = d;
+        }
+    }
+    for (i, p) in v.points.iter_mut().enumerate() {
+        let t = i as f32 / (n - 1) as f32;
+        let ease = |x: f32| (1.0 - 2.5 * x).max(0.0).powi(2);
+        *p = add(*p, add(mul(pull[0], ease(t)), mul(pull[1], ease(1.0 - t))));
+    }
+}
 
 /// The first skin hit from inside the body along `d` (unit), within `reach`.
 fn surface(p: &[V3], tris: &[[u32; 3]], o: V3, d: V3, reach: f32) -> Option<V3> {
@@ -96,7 +191,7 @@ fn surface(p: &[V3], tris: &[[u32; 3]], o: V3, d: V3, reach: f32) -> Option<V3> 
     (best < reach).then(|| add(o, mul(d, best)))
 }
 
-/// Surface veins on this person's rest skin (see [`Person::rest_skin`]).
+/// The veins that show on this person's rest skin (see [`Person::rest_skin`]).
 #[must_use]
 pub fn skin_veins(person: &Person) -> Vec<Vein> {
     let b = Basis::builtin();
@@ -115,7 +210,8 @@ pub fn skin_veins(person: &Person) -> Vec<Vein> {
         }
         Some(add(c, mul(sum, 1.0 / w.max(1e-9))))
     };
-    let mut out = Vec::new();
+    let mut out = named(person, &skin, tris);
+    let trunks = out.clone();
     let mut lay = |spots: &[(V3, V3, f32)], tris: &[[u32; 3]], reach: f32| {
         let mut v = Vein::default();
         let far: Vec<Option<f32>> = spots
@@ -144,6 +240,9 @@ pub fn skin_veins(person: &Person) -> Vec<Vein> {
         for (p, h) in v.points.iter_mut().zip(&hits) {
             let d = sub(*p, *h);
             *p = add(*h, mul(d, (0.012 / dot(d, d).sqrt().max(1e-9)).min(1.0)));
+        }
+        if v.points.len() > 1 {
+            join(&mut v, &trunks);
         }
         // Ends sink out of sight instead of stopping.
         let n = v.radius.len();
@@ -187,20 +286,6 @@ pub fn skin_veins(person: &Person) -> Vec<Vein> {
             for (i, path) in ARM.iter().enumerate() {
                 lay(&limb([a, m, z], path, i as f32, &|t| [0.0, t.sin(), t.cos()]), tris, 0.12);
             }
-            // Back of the hand: between the knuckles, up to the wrist.
-            let knuckles: Vec<V3> = ["index1", "middle1", "ring1", "pinky1"].iter().filter_map(|n| j(n)).collect();
-            for (i, k) in knuckles.windows(2).enumerate() {
-                let from = mix(k[0], k[1], 0.5);
-                let to = add(mix(z, from, 0.12), [0.0, 0.0, 0.010 - 0.010 * i as f32]);
-                let line: Vec<_> = (0..=18)
-                    .map(|n| {
-                        let t = n as f32 / 18.0;
-                        let sway = 0.0035 * (t * 6.0 + seed + 2.1 * i as f32).sin() * (t * std::f32::consts::PI).sin();
-                        (add(mix(from, to, t), [0.0, -0.004, sway]), [0.0, 1.0, 0.0], 0.8 + 0.5 * t)
-                    })
-                    .collect();
-                lay(&line, tris, 0.05);
-            }
         }
         if let (Some(a), Some(m), Some(z)) = (j("upleg"), j("lowleg"), j("foot")) {
             // Heavy thighs and calves touch: look at one leg at a time.
@@ -220,17 +305,6 @@ pub fn skin_veins(person: &Person) -> Vec<Vein> {
                 }
                 lay(&rays, &own, 0.14);
             }
-        }
-        // External jugular: from behind the jaw to the middle of the collarbone.
-        if let (Some(head), Some(neck)) = (at("c_head"), at("c_neck")) {
-            let line: Vec<_> = (0..=20)
-                .map(|n| {
-                    let t = n as f32 / 20.0;
-                    let turn = (8.0 + 34.0 * t + 4.0 * (t * 7.0 + seed).sin()).to_radians();
-                    (mix(head, neck, 0.05 + 0.95 * t), [s * turn.cos(), 0.0, turn.sin()], 1.2 + 0.7 * t)
-                })
-                .collect();
-            lay(&line, tris, 0.10);
         }
     }
     out

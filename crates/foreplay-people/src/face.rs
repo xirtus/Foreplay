@@ -48,6 +48,45 @@ pub struct FaceMuscles {
     pub mentalis: f32,
     /// AU26/27 jaw drop (0 closed .. 1 wide open).
     pub jaw_open: f32,
+    /// AU6 alone: the cheek pushes up under the eye.
+    pub cheek_raiser: [f32; 2],
+    /// AU34 cheeks blown up.
+    pub cheek_puff: [f32; 2],
+    /// AU35 cheeks sucked in between the teeth.
+    pub cheek_suck: [f32; 2],
+    /// AU22 lips pushed out and open, as in "sh".
+    pub funnel: [f32; 2],
+    /// AU28 upper lip rolled in over the teeth.
+    pub roll_upper_lip: [f32; 2],
+    /// AU28 lower lip rolled in over the teeth.
+    pub roll_lower_lip: [f32; 2],
+    /// AU24 lips pressed together.
+    pub lip_press: [f32; 2],
+    /// AU23 lips tightened.
+    pub lip_tighten: [f32; 2],
+    /// Upper lip lifted by the chin (AU17 with closed lips).
+    pub upper_lip_shrug: f32,
+    /// Closes the lips over an open jaw.
+    pub lips_together: [f32; 2],
+    /// AU11 the fold from nose to mouth deepens.
+    pub zygomaticus_minor: [f32; 2],
+    /// AU38 nostrils flared.
+    pub nostril_flare: [f32; 2],
+    /// AU39 nostrils pressed in.
+    pub nostril_press: [f32; 2],
+    /// AU30 jaw to the side, -1 the person's right .. 1 left.
+    pub jaw_side: f32,
+    /// AU29 jaw pushed forward.
+    pub jaw_forward: f32,
+    /// Mouth pulled to the side, -1 the person's right .. 1 left.
+    pub mouth_side: f32,
+    /// Where each eye looks, `[left, right]` eye: sideways, -1 the person's
+    /// right .. 1 left. The lids follow; the eyeballs are the drawer's to turn.
+    pub look_side: [f32; 2],
+    /// Where each eye looks: -1 down .. 1 up. The lids follow.
+    pub look_up: [f32; 2],
+    /// AU19 tongue out. The tongue is the drawer's to move.
+    pub tongue_out: f32,
 }
 
 /// Ready-made expressions.
@@ -180,6 +219,9 @@ impl Expression {
 /// Number of MHR expression shapes in the basis.
 pub const MHR_EXPRESSIONS: usize = 72;
 
+/// Expression shapes a person can have: MHR's, then four of their own.
+pub const FACE_SHAPES: usize = MHR_EXPRESSIONS + 4;
+
 impl FaceMuscles {
     /// Blend toward `other` by `t` (0 = self, 1 = other).
     pub fn lerp(&self, other: &FaceMuscles, t: f32) -> FaceMuscles {
@@ -205,17 +247,36 @@ impl FaceMuscles {
             orbicularis_oris: l2(self.orbicularis_oris, other.orbicularis_oris),
             mentalis: l(self.mentalis, other.mentalis),
             jaw_open: l(self.jaw_open, other.jaw_open),
+            cheek_raiser: l2(self.cheek_raiser, other.cheek_raiser),
+            cheek_puff: l2(self.cheek_puff, other.cheek_puff),
+            cheek_suck: l2(self.cheek_suck, other.cheek_suck),
+            funnel: l2(self.funnel, other.funnel),
+            roll_upper_lip: l2(self.roll_upper_lip, other.roll_upper_lip),
+            roll_lower_lip: l2(self.roll_lower_lip, other.roll_lower_lip),
+            lip_press: l2(self.lip_press, other.lip_press),
+            lip_tighten: l2(self.lip_tighten, other.lip_tighten),
+            lips_together: l2(self.lips_together, other.lips_together),
+            zygomaticus_minor: l2(self.zygomaticus_minor, other.zygomaticus_minor),
+            nostril_flare: l2(self.nostril_flare, other.nostril_flare),
+            nostril_press: l2(self.nostril_press, other.nostril_press),
+            look_side: l2(self.look_side, other.look_side),
+            look_up: l2(self.look_up, other.look_up),
+            upper_lip_shrug: l(self.upper_lip_shrug, other.upper_lip_shrug),
+            jaw_side: l(self.jaw_side, other.jaw_side),
+            jaw_forward: l(self.jaw_forward, other.jaw_forward),
+            mouth_side: l(self.mouth_side, other.mouth_side),
+            tongue_out: l(self.tongue_out, other.tongue_out),
         }
     }
 
     /// Upper-lid rest (MHR blink weight) for an unstaring neutral face.
     pub const LID_REST: f32 = 0.2;
 
-    /// Weights of MHR's 72 expression shapes for these activations.
-    pub fn mhr_weights(&self) -> [f32; MHR_EXPRESSIONS] {
-        let mut w = [0.0f32; MHR_EXPRESSIONS];
+/// Weights of the expression shapes for these activations; the last four stay 0.
+    pub fn mhr_weights(&self) -> [f32; FACE_SHAPES] {
+        let mut w = [0.0f32; FACE_SHAPES];
         let c = |v: f32| v.clamp(0.0, 1.0);
-        let pair = |w: &mut [f32; MHR_EXPRESSIONS], l: usize, r: usize, a: [f32; 2], gain: f32| {
+        let pair = |w: &mut [f32; FACE_SHAPES], l: usize, r: usize, a: [f32; 2], gain: f32| {
             w[l] += c(a[0]) * gain;
             w[r] += c(a[1]) * gain;
         };
@@ -230,19 +291,48 @@ impl FaceMuscles {
         // Raising the lids (surprise) lifts them out of this rest.
         w[14] += Self::LID_REST * (1.0 - c(self.levator_palpebrae[0]));
         w[15] += Self::LID_REST * (1.0 - c(self.levator_palpebrae[1]));
-        pair(&mut w, 60, 61, self.levator_labii_alaeque_nasi, 1.0);
+        pair(&mut w, 60, 61, self.levator_labii_alaeque_nasi, 1.2);
+        pair(&mut w, 70, 71, self.levator_labii_alaeque_nasi, 0.25);
         pair(&mut w, 70, 71, self.levator_labii, 1.0);
         // A full MHR smile shape reads as a grimace; 0.6 is the natural top.
         pair(&mut w, 32, 33, self.zygomaticus_major, 0.6);
         pair(&mut w, 10, 11, self.buccinator, 0.8);
-        pair(&mut w, 30, 31, self.depressor_anguli_oris, 1.0);
-        pair(&mut w, 34, 36, self.depressor_labii, 1.0);
+        pair(&mut w, 30, 31, self.depressor_anguli_oris, 1.2);
+        pair(&mut w, 54, 55, self.depressor_labii, 1.0);
         pair(&mut w, 42, 43, self.risorius, 1.0);
-        pair(&mut w, 40, 41, self.orbicularis_oris, 1.0);
-        w[50] += c(self.mentalis) * 0.6;
-        w[52] += c(self.mentalis) * 0.6;
-        w[8] += c(self.mentalis) * 0.6;
-        w[24] += c(self.jaw_open);
+        pair(&mut w, 40, 41, self.orbicularis_oris, 0.85);
+        w[50] += c(self.mentalis) * 0.35;
+        w[52] += c(self.mentalis) * 0.35;
+        w[8] += c(self.mentalis) * 0.45;
+        // The tongue needs an open mouth to come out.
+        w[24] += c(self.jaw_open).max(0.42 * c(self.tongue_out));
+        pair(&mut w, 4, 5, self.cheek_raiser, 1.0);
+        pair(&mut w, 2, 3, self.cheek_puff, 0.8);
+        pair(&mut w, 6, 7, self.cheek_suck, 1.0);
+        pair(&mut w, 34, 36, self.funnel, 1.0);
+        pair(&mut w, 35, 37, self.funnel, 1.0);
+        pair(&mut w, 45, 47, self.roll_upper_lip, 1.0);
+        pair(&mut w, 44, 46, self.roll_lower_lip, 0.7);
+        pair(&mut w, 38, 39, self.lip_press, 1.0);
+        pair(&mut w, 48, 49, self.lip_tighten, 1.0);
+        pair(&mut w, 50, 52, self.lips_together, 1.0);
+        pair(&mut w, 51, 53, self.lips_together, 1.0);
+        pair(&mut w, 58, 59, self.zygomaticus_minor, 1.0);
+        pair(&mut w, 62, 63, self.nostril_press, 1.0);
+        pair(&mut w, 64, 65, self.nostril_flare, 1.0);
+        w[9] += c(self.upper_lip_shrug);
+        let mut way = |plus: usize, minus: usize, v: f32| {
+            w[plus] += c(v);
+            w[minus] += c(-v);
+        };
+        way(25, 26, self.jaw_side);
+        way(56, 57, self.mouth_side);
+        for k in 0..2 {
+            way(16 + k, 18 + k, self.look_side[k]);
+            // Shut lids take the whole of 14; looking down lowers them half way.
+            way(20 + k, 14 + k, self.look_up[k] * if self.look_up[k] < 0.0 { 0.5 } else { 1.0 });
+        }
+        w[27] += c(self.jaw_forward);
         // A smile lifts the lower lids a little (keeps the eyes alive).
         let smile = [c(self.zygomaticus_major[0]), c(self.zygomaticus_major[1])];
         w[14] += 0.15 * smile[0];
@@ -251,5 +341,37 @@ impl FaceMuscles {
             *v = v.clamp(0.0, 1.2);
         }
         w
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_added_muscles_leave_a_calm_face_alone() {
+        let calm = FaceMuscles::default().mhr_weights();
+        for (k, w) in calm.iter().enumerate() {
+            let lid = k == 14 || k == 15;
+            assert_eq!(*w, if lid { FaceMuscles::LID_REST } else { 0.0 }, "shape {k}");
+        }
+    }
+
+    #[test]
+    fn sideways_muscles_go_both_ways() {
+        let to = |v: f32| {
+            let m = FaceMuscles {
+                jaw_side: v,
+                mouth_side: v,
+                look_side: [v; 2],
+                look_up: [v; 2],
+                ..FaceMuscles::default()
+            };
+            m.mhr_weights()
+        };
+        let (left, right) = (to(1.0), to(-1.0));
+        for (l, r) in [(25, 26), (56, 57), (16, 18), (17, 19), (20, 14), (21, 15)] {
+            assert!(left[l] > right[l] && right[r] > left[r], "{l} {r}");
+        }
     }
 }

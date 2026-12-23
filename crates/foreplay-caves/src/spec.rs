@@ -13,7 +13,7 @@ pub enum CaveKind {
     LavaTube,
     /// A sandstone slot cut by floods, usually open to the sky.
     Slot,
-    /// A tunnel cut by hand: an arch with tool marks.
+    /// A tunnel cut by hand: an arch with tool marks, and what the miners left ([`Works`]).
     Hewn,
 }
 
@@ -81,6 +81,17 @@ pub struct Layer {
     pub hard: f32,
 }
 
+/// What miners left in a [`CaveKind::Hewn`] tunnel. Zero leaves a thing out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Works {
+    /// Metres from one timber set (two posts and a cap) to the next.
+    pub sets: f32,
+    /// Metres between the rails.
+    pub gauge: f32,
+    /// Depth of the drain along the right-hand wall. Water stands in it.
+    pub drain: f32,
+}
+
 /// A cave to cook.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CaveSpec {
@@ -106,19 +117,30 @@ pub struct CaveSpec {
     pub drip: f32,
     /// Loose stones on the floor, 0..1.
     pub rubble: f32,
+    /// How far the floor rises and dips, metres: banks of clay, dips, rills and slabs. No cave
+    /// floor is flat. The walker's step still holds everywhere on the route.
+    pub swell: f32,
+    /// Triangles spent on dripstone: 1 bears a look from arm's length in a still picture, 0.2
+    /// suits a game that draws a whole cave at once.
+    pub fine: f32,
     /// Levels of detail of the walls, finest included.
     pub levels: u32,
+    pub works: Works,
+    /// Share of a [`CaveKind::Hewn`] tunnel that was blasted and not cut with picks: 0 is a
+    /// smooth arch, 1 is broken faces with half drill holes all the way, and between them the
+    /// tunnel changes from one to the other in stretches.
+    pub blasted: f32,
 }
 
 impl CaveSpec {
     /// Usual settings for a kind of cave, with no route yet.
     #[must_use]
     pub fn new(kind: CaveKind, seed: u64) -> Self {
-        let (rock, bed, breakdown, drip, rubble) = match kind {
-            CaveKind::Karst => (Lithology::Limestone, 0.55, 0.45, 0.6, 0.5),
-            CaveKind::LavaTube => (Lithology::Basalt, 0.60, 0.45, 0.0, 0.5),
-            CaveKind::Slot => (Lithology::Sandstone, 0.40, 0.0, 0.0, 0.12),
-            CaveKind::Hewn => (Lithology::Granite, 0.80, 0.0, 0.0, 0.35),
+        let (rock, bed, breakdown, drip, rubble, swell) = match kind {
+            CaveKind::Karst => (Lithology::Limestone, 0.55, 0.45, 0.6, 0.5, 0.42),
+            CaveKind::LavaTube => (Lithology::Basalt, 0.60, 0.45, 0.0, 0.5, 0.36),
+            CaveKind::Slot => (Lithology::Sandstone, 0.40, 0.0, 0.0, 0.12, 0.30),
+            CaveKind::Hewn => (Lithology::Granite, 0.80, 0.0, 0.0, 0.35, 0.13),
         };
         Self {
             seed,
@@ -139,8 +161,35 @@ impl CaveSpec {
             breakdown,
             drip,
             rubble,
+            swell,
+            fine: 1.0,
             levels: 3,
+            blasted: 0.0,
+            works: if kind == CaveKind::Hewn {
+                Works {
+                    sets: 2.1,
+                    gauge: 0.60,
+                    drain: 0.0,
+                }
+            } else {
+                Works {
+                    sets: 0.0,
+                    gauge: 0.0,
+                    drain: 0.0,
+                }
+            },
         }
+    }
+
+    /// A tunnel that was drilled and blasted, with muck along one wall and a drain by the other.
+    #[must_use]
+    pub fn blasted(seed: u64) -> Self {
+        let mut s = Self::new(CaveKind::Hewn, seed);
+        s.blasted = 1.0;
+        s.rubble = 0.70;
+        s.swell = 0.18;
+        s.works.drain = 0.16;
+        s
     }
 
     /// # Errors
@@ -210,6 +259,17 @@ impl CaveSpec {
         ok("breakdown", self.breakdown, 0.0, 1.0)?;
         ok("drip", self.drip, 0.0, 1.0)?;
         ok("rubble", self.rubble, 0.0, 1.0)?;
+        ok("swell", self.swell, 0.0, 1.5)?;
+        ok("fine", self.fine, 0.05, 2.0)?;
+        let w = &self.works;
+        if w.sets != 0.0 {
+            ok("space between timber sets", w.sets, 0.6, 20.0)?;
+        }
+        if w.gauge != 0.0 {
+            ok("gauge", w.gauge, 0.3, 2.0)?;
+        }
+        ok("blasted", self.blasted, 0.0, 1.0)?;
+        ok("drain", w.drain, 0.0, 1.0)?;
         ok("levels", self.levels as f32, 1.0, 5.0)
     }
 }

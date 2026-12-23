@@ -6,7 +6,7 @@ use crate::creature::Bone;
 use bevy_math::{Mat4, Vec3};
 
 const WGSL: &str = include_str!("../../shaders/creature.wgsl");
-const MOST: usize = 128;
+const MOST: usize = 256;
 
 #[derive(Debug)]
 pub(super) struct Giant {

@@ -13,7 +13,7 @@ struct View {
 @group(0) @binding(0) var<uniform> V: View;
 @group(0) @binding(1) var<storage, read> nodes: array<Node>;
 @group(0) @binding(2) var<storage, read> verts: array<Vert>;
-@group(0) @binding(3) var<storage, read> tris: array<vec4u>;   // w: 0 wall 1 dripstone 2 water 3 stone 4 ground
+@group(0) @binding(3) var<storage, read> tris: array<vec4u>;   // w: 0 wall 1 dripstone 2 water 3 stone 4 ground 5 timber 6 iron
 @group(0) @binding(4) var<storage, read> lamps: array<Lamp>;
 @group(0) @binding(5) var<storage, read_write> film: array<vec4f>;  // 3 per pixel: light, albedo, normal+depth
 @group(0) @binding(6) var<storage, read_write> mist: array<vec4f>;
@@ -112,11 +112,11 @@ fn skin(h: Hit, o: vec3f, d: vec3f, px: f32) -> Skin {
     let open = a.open * w + b.open * h.u + c.open * h.v;
     var at = CaveAt(p, n, V.bed_up.xyz, bed, fresh, open, a.calcite * w + b.calcite * h.u + c.calcite * h.v,
         a.wet * w + b.wet * h.u + c.wet * h.v, a.dirt * w + b.dirt * h.u + c.dirt * h.v, V.kind, V.rock, 0u, V.seed, px);
-    if (t.w == 1u) { at.growth = 1u; s.soft = 0.35; }
+    if (t.w == 1u) { at.growth = 1u; }
+    if (t.w >= 5u) { at.growth = t.w - 3u; }
     if (t.w == 3u) { at.dirt = rock_ss(0.35, 0.95, n.y) * 0.45; at.calcite = 0.0; at.wet *= 0.6; }
-    s.soft = max(s.soft, 0.25 * at.calcite);
     let r = cave_look(at);
-    s.c = r.albedo; s.n = r.normal; s.rough = r.rough; s.wet = r.wet;
+    s.c = r.albedo; s.n = r.normal; s.rough = r.rough; s.wet = r.wet; s.soft = r.through;
     if (dot(s.n, ng) < 0.05) { s.n = normalize(s.n + ng * (0.05 - dot(s.n, ng))); }
     return s;
 }
@@ -157,7 +157,10 @@ fn lit(s: Skin, p: vec3f, v: vec3f, a: Arrive, shine: bool) -> vec3f {
     if (trace(start, a.l, a.far, true).tri != 0xffffffffu) { return vec3f(0.0); }
     var spec = 0.0;
     if (shine) { spec = ggx(s.n, a.l, v, s.rough) * mix(0.5, 1.0, s.wet); }
-    return a.c * wrap * (s.c + spec);
+    // what comes through the stone comes out warm
+    let front = max(dot(s.n, a.l), 0.0);
+    let warm = mix(vec3f(1.0), vec3f(1.0, 0.66, 0.36), clamp((wrap - front) / wrap, 0.0, 1.0) * min(1.0, 2.0 * s.soft));
+    return a.c * (wrap * s.c * warm + front * spec);
 }
 fn direct(s: Skin, p: vec3f, v: vec3f, all: bool) -> vec3f {
     var sum = vec3f(0.0);
@@ -218,6 +221,8 @@ fn direct(s: Skin, p: vec3f, v: vec3f, all: bool) -> vec3f {
             thr *= exp(-far * V.sun_c.w);
         }
         if (h.tri == 0xffffffffu) {
+            // slipped through the bed where the water is a hair deep
+            if (under) { if (!seen) { alb = vec3f(0.05); } break; }
             // the holes to the sky are lamps already, so only a straight look counts them here
             if (clear_ray || V.lamps == 0u || V.sky_c.w < 0.5) { sum += thr * sky(d) * select(1.0, 0.30, clear_ray && V.lamps > 0u); }
             break;

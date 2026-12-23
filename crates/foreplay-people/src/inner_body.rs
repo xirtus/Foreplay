@@ -143,12 +143,12 @@ impl<'a> Reader<'a> {
 }
 
 /// Static k-d tree over points.
-struct Tree {
+pub(crate) struct Tree {
     pts: Vec<(Vec3, u32)>,
 }
 
 impl Tree {
-    fn new(points: impl IntoIterator<Item = Vec3>) -> Self {
+    pub(crate) fn new(points: impl IntoIterator<Item = Vec3>) -> Self {
         let mut pts: Vec<(Vec3, u32)> =
             points.into_iter().enumerate().map(|(i, p)| (p, i as u32)).collect();
         fn build(s: &mut [(Vec3, u32)], axis: usize) {
@@ -165,7 +165,7 @@ impl Tree {
     }
 
     /// Squared distance and index of the nearest point that `ok` accepts.
-    fn nearest(&self, p: Vec3, reach: f32, ok: impl Fn(u32) -> bool + Copy) -> Option<(f32, u32)> {
+    pub(crate) fn nearest(&self, p: Vec3, reach: f32, ok: impl Fn(u32) -> bool + Copy) -> Option<(f32, u32)> {
         fn go(
             s: &[(Vec3, u32)],
             axis: usize,
@@ -196,7 +196,7 @@ impl Tree {
 }
 
 /// Runs `f` over `items` on all cores, keeping order.
-fn parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+pub(crate) fn parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let n = std::thread::available_parallelism().map_or(4, usize::from);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let mut out: Vec<Option<R>> = Vec::new();
@@ -406,7 +406,7 @@ impl Girth {
 }
 
 /// The segments of the fit, in order.
-fn segment_names() -> Vec<String> {
+pub(crate) fn segment_names() -> Vec<String> {
     let mut v: Vec<String> = ["torso", "neck", "head"].map(String::from).to_vec();
     for s in ["l", "r"] {
         for n in ["arm", "ulna", "radius", "hand", "thigh", "shin", "foot", "toes"] {
@@ -421,6 +421,48 @@ fn segment_names() -> Vec<String> {
     // The shoulder girdle rides on the trunk but follows the shoulder joint.
     v.extend(["l_clav", "r_clav", "l_scap", "r_scap"].map(String::from));
     v
+}
+
+/// Marks sheets, and muscles where they thin out to a cord, as tendon.
+fn whiten(tissue: Tissue, at: &[Vec3], fibres: &mut [Fibre]) {
+    const SLICES: usize = 24;
+    if tissue != Tissue::Muscle {
+        fibres.iter_mut().for_each(|f| f.tendon = 1.0);
+        return;
+    }
+    let slice = |f: &Fibre| ((f.along * SLICES as f32) as usize).min(SLICES - 1);
+    let mut mid = [(Vec3::ZERO, 0.0_f32); SLICES];
+    for (p, f) in at.iter().zip(&*fibres) {
+        let m = &mut mid[slice(f)];
+        *m = (m.0 + *p, m.1 + 1.0);
+    }
+    let line: Vec<Option<Vec3>> = mid.iter().map(|m| (m.1 > 0.0).then(|| m.0 / m.1)).collect();
+    let axis = |k: usize| {
+        let a = line[..k].iter().rev().find_map(|p| *p).or(line[k]);
+        let b = line[k + 1..].iter().find_map(|p| *p).or(line[k]);
+        a.zip(b).map_or(Vec3::Y, |(a, b)| (b - a).normalize_or(Vec3::Y))
+    };
+    let mut wide = [0.0_f32; SLICES];
+    for (p, f) in at.iter().zip(&*fibres) {
+        let k = slice(f);
+        wide[k] += (*p - line[k].unwrap_or(*p)).reject_from(axis(k)).length_squared();
+    }
+    for (w, m) in wide.iter_mut().zip(&mid) {
+        *w = (*w / m.1.max(1.0)).sqrt();
+    }
+    let most = wide.iter().copied().fold(1e-6, f32::max);
+    let long: f32 = line.iter().flatten().zip(line.iter().flatten().skip(1)).map(|(a, b)| a.distance(*b)).sum();
+    // A broad sheet narrows without turning into a cord.
+    if long < most * 7.0 {
+        return;
+    }
+    for f in fibres {
+        let x = (f.along * SLICES as f32 - 0.5).clamp(0.0, SLICES as f32 - 1.001);
+        let k = x as usize;
+        let w = (wide[k] + (wide[k + 1] - wide[k]) * x.fract()) / most;
+        let t = ((0.5 - w) / 0.2).clamp(0.0, 1.0);
+        f.tendon = f.tendon.max(t * t * (3.0 - 2.0 * t));
+    }
 }
 
 /// Which segment a bone belongs to.
@@ -527,6 +569,8 @@ pub struct InnerBody {
     pub positions: Vec<Vec<Vec3>>,
     /// The person's fat under the skin, metres, that the fit left free.
     pub fat: f32,
+    /// The fit segments each vertex follows, and their shares.
+    pub(crate) follows: Vec<Vec<[(u8, f32); 4]>>,
 }
 
 impl BodyScan {
@@ -557,7 +601,7 @@ impl BodyScan {
                 s.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect()
             };
             let q = u16s(r.take(nv * 6)?);
-            let positions = q
+            let positions: Vec<Vec3> = q
                 .chunks_exact(3)
                 .map(|c| lo + (hi - lo) * Vec3::new(c[0].into(), c[1].into(), c[2].into()) / 65535.0)
                 .collect();
@@ -583,6 +627,7 @@ impl BodyScan {
                 return Err(bad("triangle points past the vertices"));
             }
             let triangles = idx.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+            whiten(tissue, &positions, &mut fibres);
             parts.push(Part { name, tissue, positions, triangles, fibres });
         }
         let mut s = Self { parts, joints };
@@ -686,6 +731,19 @@ impl BodyScan {
                 let c = p.positions.iter().sum::<Vec3>() / p.positions.len().max(1) as f32;
                 let d = |s: &usize| trees[*s].nearest(c, 9.0, |_| true).map_or(9.0, |x| x.0);
                 touched.extend((0..trees.len()).min_by(|a, b| d(a).total_cmp(&d(b))));
+            }
+            // The Achilles tendon has to reach the muscles that pull it.
+            if p.name.contains("calcaneal tendon") {
+                touched.push(index(if p.name.contains("left") { "l_shin" } else { "r_shin" }));
+            }
+            // A tendon that jumps a whole segment still runs along it.
+            for (above, between, below) in [("thigh", "shin", "foot"), ("arm", "radius", "hand"), ("shin", "foot", "toes")] {
+                for s in ["l", "r"] {
+                    let [a, b, c] = [above, between, below].map(|n| index(&format!("{s}_{n}")));
+                    if touched.contains(&a) && touched.contains(&c) && !touched.contains(&b) {
+                        touched.push(b);
+                    }
+                }
             }
             p.positions.iter().map(|&q| blend(q, &touched, &trees)).collect()
         });
@@ -1094,7 +1152,7 @@ impl BodyScan {
             };
             iron(i, &out[i], 6).iter().map(|&p| press(p)).collect()
         });
-        Ok(InnerBody { positions: out, fat })
+        Ok(InnerBody { positions: out, fat, follows: weights })
     }
 }
 

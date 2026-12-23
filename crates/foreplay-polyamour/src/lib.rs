@@ -104,6 +104,11 @@ mod uv_raster_pack;
 pub mod uv_seams;
 pub mod vdb_mesh;
 pub mod vellum_authoring;
+pub mod landmark_set;
+pub mod roman_arch;
+pub mod roman_landmarks;
+#[cfg(test)]
+mod roman_tests;
 pub mod temple;
 pub mod white_house;
 pub mod winding;

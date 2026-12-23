@@ -6,6 +6,7 @@
 //! a basalt escarpment with triple falls, and an underwater glass tunnel ring.
 
 pub mod cascade;
+pub mod cave;
 pub mod cliff;
 pub mod falls_fx;
 pub mod launch;
@@ -27,5 +28,6 @@ pub mod townlife;
 pub mod rooftile;
 pub mod greek;
 pub mod scene;
+pub mod wild;
 pub mod views;
 pub mod water_rt;

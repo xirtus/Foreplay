@@ -2,7 +2,8 @@
 //! The hollow as water, lava or picks left it, before any rock falls.
 
 use bevy_math::{Vec2, Vec3};
-use foreplay_quarry::noise::{fbm, noise, smooth};
+use foreplay_quarry::grid::layers;
+use foreplay_quarry::noise::{cell, fbm, noise, smooth};
 
 use crate::spec::{CaveKind, CaveSpec, Pool, Room, Stop};
 
@@ -15,7 +16,28 @@ pub struct Here {
     pub floor: f32,
     /// To the edge of the space the walker needs, positive inside it.
     pub clear: f32,
+    /// How deep in a drill hole the point is, in a mined tunnel. Negative outside.
+    pub drill: f32,
+    /// 1 where the rock broke along its drill holes, 0 where it broke as it liked.
+    pub trim: f32,
+    /// 1 where the tunnel was blasted, 0 where picks cut it.
+    pub blast: f32,
 }
+
+/// Where a point lies along a route, seen from above.
+#[derive(Clone, Copy, Debug)]
+pub struct Along {
+    /// Metres to the right of the middle.
+    pub side: f32,
+    /// Metres from the start of the route.
+    pub run: f32,
+    /// Height of the planned floor, and half the width of the passage.
+    pub y: f32,
+    pub half: f32,
+}
+
+/// Metres of tunnel that one blast opens.
+const ROUND: f32 = 2.2;
 
 struct Leg {
     a: Stop,
@@ -34,9 +56,13 @@ pub struct Space<'s> {
     /// Legs that matter in each brick of `BRICK` metres.
     near: Vec<Vec<u16>>,
     off: Vec3,
+    /// The floor's rise at each point of a square mesh of `SPAN` metres.
+    rise: Vec<f32>,
+    wide: usize,
 }
 
 const BRICK: f32 = 2.0;
+const SPAN: f32 = 0.06;
 const FAR: f32 = -1.0e3;
 
 /// Smooth maximum: both hollows open into each other with a rounded lip.
@@ -123,14 +149,26 @@ impl<'s> Space<'s> {
                     .collect()
             })
             .collect();
-        Self {
+        let wide = ((hi.x - lo.x) / SPAN) as usize + 3;
+        let deep = ((hi.z - lo.z) / SPAN) as usize + 3;
+        let mut s = Self {
             spec,
             legs,
             lo,
             n,
             near,
             off,
-        }
+            rise: Vec::new(),
+            wide,
+        };
+        let mut rise = vec![0.0; wide * deep];
+        layers(&mut rise, wide, |z, row| {
+            for (x, v) in row.iter_mut().enumerate() {
+                *v = s.uneven(lo + Vec3::new(x as f32, 0.0, z as f32) * SPAN);
+            }
+        });
+        s.rise = rise;
+        s
     }
 
     fn legs(&self, p: Vec3) -> impl Iterator<Item = &Leg> {
@@ -204,7 +242,7 @@ impl<'s> Space<'s> {
 
     pub fn at(&self, p: Vec3) -> Here {
         let q = p + self.off;
-        let ripple = 0.16 * fbm(Vec3::new(q.x * 0.55, 3.0, q.z * 0.55), 3, 0.5);
+        let swell = self.swell(p);
         let mut vault = FAR;
         let mut clear = FAR;
         // floors of the hollows that meet here, weighted by how far in each we are
@@ -216,6 +254,9 @@ impl<'s> Space<'s> {
         };
         let walker = self.spec.walker;
         let mut route = f32::INFINITY;
+        let (mut drill, mut trim) = (FAR, 0.0f32);
+        // the kind of cutting in the passage we are deepest in
+        let mut cut = (f32::NEG_INFINITY, 0.0f32);
         for (n, _) in self.spec.routes.iter().enumerate() {
             let mut c = FAR;
             let mut side = f32::INFINITY;
@@ -232,11 +273,38 @@ impl<'s> Space<'s> {
                     own = Some((m, leg, l, t, u, w, h));
                 }
                 side = side.min(l + (off - 2.0).max(0.0));
-                c = c.max((walker.half_width - l).min(walker.height - u).min(u));
+                let v = u - swell;
+                c = c.max((walker.half_width - l).min(walker.height - v).min(v));
             }
             if let Some((_, leg, l, t, u, w, h)) = own {
-                let d = self.section(p, signed(leg, p, l), u, w, h);
-                let bank = smooth(w * 0.7, w * 1.6, l) * 0.35 * w.min(1.5);
+                let side = signed(leg, p, l);
+                let mut d = self.section(p, side, u, w, h);
+                // clay and stones lie deeper against some walls than others
+                let heap = 0.8 + 1.1 * noise(Vec3::new(q.x * 0.45, 12.0, q.z * 0.45));
+                let mut bank = smooth(w * 0.55, w * 1.6, l) * 0.42 * w.min(1.5) * heap.max(0.1);
+                if self.spec.kind == CaveKind::Hewn {
+                    let run = leg.run + t * leg.a.at.distance(leg.b.at);
+                    let blast = self.blast(run);
+                    if d > cut.0 {
+                        cut = (d, blast);
+                    }
+                    let (o, hole) = drilled(q, side, u, w, h, run, d);
+                    d += o * blast;
+                    if d.abs() < 1.0 && blast > 0.5 {
+                        let on = smooth(-0.12, 0.25, noise(q * 0.42 + Vec3::splat(71.0)));
+                        if on > trim {
+                            trim = on;
+                        }
+                        drill = drill.max(hole - 0.2 * (1.0 - on));
+                    }
+                    // muck that nobody shovelled out lies in heaps against the left wall
+                    let much = smooth(0.05, 0.50, noise(Vec3::new(3.0, run * 0.42, 8.0)));
+                    if side < 0.0 {
+                        bank += 0.55 * blast * much * smooth(w * 0.52, w * 1.15, l);
+                    } else if self.spec.works.drain > 0.0 {
+                        bank *= 0.15;
+                    }
+                }
                 let rope = if self.spec.kind == CaveKind::LavaTube && u.abs() < 1.0 {
                     ropes(q, leg.run + t)
                 } else {
@@ -254,7 +322,7 @@ impl<'s> Space<'s> {
             tell(d, f);
             vault = join(vault, d, 1.4);
         }
-        let floor = fs / fw - ripple * (0.25 + 0.75 * calm);
+        let floor = fs / fw - swell;
         // a hole to the sky widens downward, where its rim has fallen in
         for s in &self.spec.shafts {
             let l = Vec2::new(p.x - s.at.x, p.z - s.at.z).length();
@@ -266,12 +334,122 @@ impl<'s> Space<'s> {
             vault,
             floor,
             clear,
+            drill,
+            trim,
+            blast: cut.1,
         }
+    }
+
+    /// Height of the floor over the plan's smooth one: broad rises and dips, mounds of clay,
+    /// rills where water ran, and on lava the tilted plates of its crust. Pools stay level.
+    pub fn swell(&self, p: Vec3) -> f32 {
+        let deep = self.rise.len() / self.wide;
+        let x = ((p.x - self.lo.x) / SPAN).clamp(0.0, (self.wide - 2) as f32);
+        let z = ((p.z - self.lo.z) / SPAN).clamp(0.0, (deep - 2) as f32);
+        let (i, j) = (x as usize, z as usize);
+        let (s, t) = (x - i as f32, z - j as f32);
+        let k = i + self.wide * j;
+        let r = &self.rise;
+        let a = r[k] + (r[k + 1] - r[k]) * s;
+        let b = r[k + self.wide] + (r[k + self.wide + 1] - r[k + self.wide]) * s;
+        a + (b - a) * t
+    }
+
+    fn uneven(&self, p: Vec3) -> f32 {
+        let a = self.spec.swell;
+        if a <= 0.0 {
+            return 0.0;
+        }
+        let q = p + self.off;
+        let n = |k: f32, o: f32| noise(Vec3::new(q.x * k, o, q.z * k));
+        let mut y = 0.85 * n(0.30, 3.0) + 0.55 * n(0.72, 9.0) + 0.24 * n(1.7, 15.0);
+        y += 0.75 * smooth(0.12, 0.62, n(0.46, 21.0));
+        // a rill follows a wandering line and has soft banks
+        let line = n(0.24, 27.0) + 0.22 * n(0.8, 33.0);
+        y -= 0.50 * smooth(0.13, 0.02, line.abs());
+        let mut y = a * y + 0.05 * a * n(4.2, 39.0);
+        if self.spec.kind == CaveKind::LavaTube {
+            y += 0.45 * a * plates(q * 0.85);
+        }
+        for r in &self.spec.rooms {
+            if let Some(b) = r.pool {
+                let c = Vec2::new(p.x - r.at.x, p.z - r.at.z) - b.offset;
+                y *= smooth(1.02, 1.75, c.length() / b.radius);
+            }
+        }
+        // no higher or lower than a person takes in a few steps
+        let y = 1.35 * a * libm::tanhf(y / (1.35 * a));
+        self.graded(p, y)
+    }
+
+    /// Miners level the ground under their rails and dig a drain beside them.
+    fn graded(&self, p: Vec3, y: f32) -> f32 {
+        let works = self.spec.works;
+        if self.spec.kind != CaveKind::Hewn || (works.gauge <= 0.0 && works.drain <= 0.0) {
+            return y;
+        }
+        let Some(a) = self.along(p.x, p.z) else {
+            return y;
+        };
+        let mut y = y;
+        if works.gauge > 0.0 {
+            let k = smooth(works.gauge * 1.35, works.gauge * 0.8, a.side.abs());
+            y += (self.grade(a.run) - y) * k;
+        }
+        let edge = (a.side - (a.half - 0.10)).abs();
+        let wander = 0.05 * noise(Vec3::new(a.run * 1.3, 5.0, 2.0));
+        y - works.drain * smooth(0.30, 0.10, edge + wander)
+    }
+
+    /// How much of the rock was blasted at this distance along a route.
+    fn blast(&self, run: f32) -> f32 {
+        let share = self.spec.blasted;
+        if share <= 0.0 || share >= 1.0 {
+            return share;
+        }
+        // stretches of some ten metres; the first ones already show both kinds
+        let n = 0.5
+            + 0.75 * noise(Vec3::new(run * 0.16, 17.0, self.off.x))
+            + 0.12 * noise(Vec3::new(run * 0.9, 23.0, self.off.x));
+        smooth(1.0 - share - 0.07, 1.0 - share + 0.07, n)
+    }
+
+    /// Rise of the track over the planned floor.
+    pub fn grade(&self, run: f32) -> f32 {
+        0.95 * self.spec.swell * noise(Vec3::new(run * 0.21, 4.0, self.off.z))
+    }
+
+    /// The nearest route as seen from above.
+    pub fn along(&self, x: f32, z: f32) -> Option<Along> {
+        let p = Vec3::new(x, 0.0, z);
+        let mut best: Option<(f32, Along)> = None;
+        for leg in &self.legs {
+            let (l, t, y) = beside(leg, p);
+            if best.is_none_or(|b| l < b.0) {
+                let half = leg.a.half_width + (leg.b.half_width - leg.a.half_width) * t;
+                best = Some((
+                    l,
+                    Along {
+                        side: signed(leg, p, l),
+                        run: leg.run + t * leg.a.at.distance(leg.b.at),
+                        y,
+                        half,
+                    },
+                ));
+            }
+        }
+        best.map(|b| b.1)
     }
 
     /// Level of standing water over this point of the ground, if the point is over a pool.
     pub fn water(&self, x: f32, z: f32) -> Option<f32> {
         let mut best: Option<f32> = None;
+        if self.spec.kind == CaveKind::Hewn && self.spec.works.drain > 0.0 {
+            best = self
+                .along(x, z)
+                .filter(|a| (a.side - (a.half - 0.10)).abs() < 0.45)
+                .map(|a| a.y - 0.62 * self.spec.works.drain);
+        }
         for r in &self.spec.rooms {
             let p = Vec3::new(x, r.at.y, z);
             let calm = smooth(
@@ -307,12 +485,66 @@ fn signed(l: &Leg, p: Vec3, d: f32) -> f32 {
     if e.x * q.z - e.z * q.x < 0.0 { -d } else { d }
 }
 
+/// The marks of drilling round by round: how far the holes fan out past the line `d`, and how
+/// deep in one of them the point is.
+fn drilled(q: Vec3, side: f32, u: f32, w: f32, h: f32, run: f32, d: f32) -> (f32, f32) {
+    let run = run + 0.16 * noise(q * 0.6) + 0.05 * noise(q * 2.1);
+    let k = (run / ROUND).floor();
+    let f = run / ROUND - k;
+    let round = k as i32;
+    // each round starts tight and ends wide, with a step back to the next
+    let out = 0.11 * f * smooth(1.0, 0.88, f) - 0.03 + 0.06 * (cell(round, 11) - 0.5);
+    let spring = (h - w).max(h * 0.45);
+    let girth = if u < spring {
+        u
+    } else {
+        spring + libm::atan2f(u - spring, side.abs()) * 0.5 * (w + h - spring)
+    };
+    const APART: f32 = 0.52;
+    let i = (girth / APART).floor();
+    let salt = (i as i32 as u32).wrapping_mul(2) + u32::from(side > 0.0) + 40;
+    // holes are never quite straight, or where they were marked
+    let bend = 0.10 * (cell(round, salt ^ 0x33) - 0.5) * f;
+    let mid = (i + 0.5 + 0.34 * (cell(round, salt) - 0.5)) * APART + bend;
+    let used = cell(round, salt ^ 0x7A) < 0.8;
+    let deep = d + out + 0.012;
+    let hole = if used && u > 0.25 {
+        0.036 - Vec2::new(girth - mid, deep).length()
+    } else {
+        -1.0
+    };
+    (out, hole)
+}
+
 /// The wrinkled skin of a lava river that slowed down, in arcs that point downstream.
 fn ropes(q: Vec3, _run: f32) -> f32 {
     let w = 0.8 * fbm(Vec3::new(q.x * 0.5, 0.0, q.z * 0.5), 3, 0.5);
     let on = smooth(-0.15, 0.35, noise(Vec3::new(q.x * 0.33, 8.0, q.z * 0.33)));
     let s = libm::sinf((q.z * 0.8 + q.x * 0.35 + w * 1.7) * 19.0);
     on * 0.035 * (1.0 - s.abs()) + 0.10 * w * on
+}
+
+/// The crust of cooled lava broke into plates: each sits at its own height and tilt, with a
+/// crack between them. About -0.6..0.5.
+fn plates(q: Vec3) -> f32 {
+    let (fx, fz) = (q.x.floor() as i32, q.z.floor() as i32);
+    let (mut best, mut next) = ((9.0f32, 0.0f32), 9.0f32);
+    for k in 0..9 {
+        let (x, z) = (fx + k % 3 - 1, fz + k / 3 - 1);
+        let salt = (z as u32).wrapping_mul(104_729) ^ 0x9e37;
+        let at = Vec2::new(x as f32 + cell(x, salt), z as f32 + cell(x, salt ^ 0x51ed));
+        let d = Vec2::new(q.x, q.z) - at;
+        let l = d.length();
+        if l < best.0 {
+            next = best.0;
+            let tilt = Vec2::new(cell(x, salt ^ 7) - 0.5, cell(x, salt ^ 99) - 0.5);
+            best = (l, d.dot(tilt) * 1.1 + 0.8 * (cell(x, salt ^ 1234) - 0.5));
+        } else {
+            next = next.min(l);
+        }
+    }
+    let gap = next - best.0;
+    best.1 * smooth(0.0, 0.10, gap) - 0.40 * smooth(0.09, 0.01, gap)
 }
 
 /// Air and height above the floor in a room.
@@ -324,7 +556,8 @@ fn room(r: &Room, p: Vec3, q: Vec3, calm: f32) -> (f32, f32) {
     let bulge = 0.20 * half.min_element() * fbm(v, 3, 0.5);
     let d = egg(c - Vec3::Y * r.size.y * 0.26, half) + bulge;
     let e = Vec2::new(c.x / half.x, c.z / half.z).length();
-    let bank = 0.09 * r.size.y * smooth(0.55, 1.05, e) * calm;
+    let heap = 0.8 + 1.1 * noise(Vec3::new(q.x * 0.45, 12.0, q.z * 0.45));
+    let bank = 0.13 * r.size.y * heap.max(0.1) * smooth(0.50, 1.05, e) * calm;
     let dip = r.pool.map_or(0.0, |b| basin(&b, r, p, q, calm).0);
     (d, c.y - bank - dip)
 }

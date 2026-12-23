@@ -12,13 +12,20 @@ default = []
 collapse = ["dep:rapier3d"]
 # Draws buildings through Tessera scatter, with dust and sparks by Iguazu.
 render = ["dep:wgpu", "dep:bytemuck", "dep:pollster", "dep:image", "dep:foreplay-tessera-scatter", "dep:foreplay-iguazu", "dep:matsynth"]
-# The window of the `hometown` program.
-app = ["render", "collapse", "dep:winit"]
+# The building studio: click, change, look inside, break.
+studio = ["render", "collapse", "dep:egui", "dep:egui-wgpu"]
+# Its window, the program `hometown-studio`.
+app = ["studio", "dep:winit", "dep:egui-winit"]
 
 [[bin]]
 name = "hometown"
 path = "src/bin/hometown.rs"
 required-features = ["render", "collapse"]
+
+[[bin]]
+name = "hometown-studio"
+path = "src/bin/hometown_studio.rs"
+required-features = ["studio"]
 
 [dependencies]
 bevy_math = { workspace = true }
@@ -29,6 +36,9 @@ bytemuck = { workspace = true, optional = true }
 pollster = { workspace = true, optional = true }
 image = { workspace = true, optional = true }
 winit = { workspace = true, optional = true }
+egui = { workspace = true, optional = true }
+egui-wgpu = { workspace = true, optional = true }
+egui-winit = { version = "0.36", optional = true }
 foreplay-tessera-scatter = { path = "../foreplay-tessera-scatter", optional = true }
 matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "b2a2a9a", optional = true }
 foreplay-iguazu = { path = "../foreplay-iguazu", optional = true }

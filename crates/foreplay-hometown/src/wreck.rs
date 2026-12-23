@@ -404,7 +404,8 @@ impl Wreck {
         w.integration_parameters.normalized_max_corrective_velocity = 1.5;
         w.integration_parameters.num_solver_iterations = 4;
         // the ground: rapier's height fields are Y up
-        let (n, step) = (321usize, 0.5f32);
+        // land laid out by hand has kerbs and pits, and is small
+        let (n, step) = if self.ground.shape.is_some() { (501usize, 0.16f32) } else { (321, 0.5) };
         let (from, z) = self.ground.grid(n, step);
         let side = (n - 1) as f32 * step;
         let heights = r3d::Array2::from_fn(n, n, |i, j| z[(n - 1 - i) * n + j]);
@@ -677,6 +678,12 @@ impl Wreck {
         &self.joints
     }
 
+    /// Something solid that is not part of the building and never moves, such as the house next door.
+    pub fn add_block(&mut self, center: Vec3, half: Vec3) {
+        let shape = r3d::ColliderBuilder::cuboid(half.x, half.y, half.z).translation(center).friction(0.7);
+        self.world.insert_collider(shape, None);
+    }
+
     /// Lets a limb take part from now on.
     pub fn add_limb(&mut self, l: Limb) -> usize {
         let mid = (l.a + l.b) * 0.5;
@@ -706,8 +713,8 @@ impl Wreck {
         self.contact[part as usize] += f;
     }
 
-    /// Lets settled pieces inside a box move again.
-    fn stir(&mut self, lo: Vec3, hi: Vec3) {
+    /// Lets settled pieces inside a box move again, for when what they lie on is about to go.
+    pub fn stir(&mut self, lo: Vec3, hi: Vec3) {
         for b in self.bodies.iter_mut().flatten().filter(|b| b.settled) {
             let near = b.parts.iter().any(|&i| {
                 let c = self.parts[i as usize].center;
@@ -875,11 +882,21 @@ impl Wreck {
             let rb = &self.world.bodies[b.handle];
             let calm = rb.linvel().length_squared() < 0.04 && rb.angvel().length_squared() < 0.09;
             let (q, t) = (rb.position().rotation, rb.position().translation);
+            let mut sunk = 0.0f32;
             for &i in &b.parts {
                 let (r, p) = (&self.rest[i as usize], &mut self.parts[i as usize]);
                 p.center = q * r.center + t;
                 p.rotation = q * r.rotation;
                 self.changed[i as usize] = true;
+                sunk = sunk.max(self.ground.height(p.center.x, p.center.y) - p.center.z);
+            }
+            if sunk > 0.4 {
+                // one end of something long, such as a run of wire, was pressed into the lawn: it
+                // comes up again bit by bit
+                let rb = &mut self.world.bodies[b.handle];
+                rb.set_position(r3d::Pose::from_parts(t + Vec3::Z * (sunk - 0.2).min(0.12), q), true);
+                let v = rb.linvel();
+                rb.set_linvel(v.with_z(v.z.max(0.0)), true);
             }
             if let Some(b) = &mut self.bodies[id] {
                 b.still = if calm { b.still + 1 } else { 0 };

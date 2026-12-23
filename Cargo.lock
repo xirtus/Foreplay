@@ -2111,6 +2111,9 @@ version = "1.1.0"
 dependencies = [
  "bevy_math",
  "bytemuck",
+ "egui",
+ "egui-wgpu",
+ "egui-winit",
  "foreplay-iguazu",
  "foreplay-polyamour",
  "foreplay-tessera-scatter",
@@ -2431,6 +2434,7 @@ dependencies = [
  "foreplay-ai",
  "foreplay-assets",
  "foreplay-audio",
+ "foreplay-caves",
  "foreplay-core",
  "foreplay-fps",
  "foreplay-gameplay",
@@ -2438,8 +2442,11 @@ dependencies = [
  "foreplay-people",
  "foreplay-persona",
  "foreplay-physics",
+ "foreplay-quarry",
  "foreplay-render",
  "foreplay-rpg",
+ "foreplay-skin",
+ "foreplay-terrain",
  "gltf",
  "image",
  "pollster",
@@ -2466,6 +2473,20 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "foreplay-skate"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "foreplay-flora",
+ "foreplay-motion",
+ "foreplay-people",
+ "foreplay-persona",
+ "foreplay-physics",
+ "image",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=b2a2a9a)",
 ]
 
 [[package]]
@@ -2520,6 +2541,7 @@ dependencies = [
  "bevy_math",
  "bytemuck",
  "causeway",
+ "foreplay-caves",
  "foreplay-core",
  "foreplay-ir",
  "foreplay-render",
@@ -2547,6 +2569,7 @@ dependencies = [
  "foreplay-quarry",
  "image",
  "pollster",
+ "serde_json",
  "wgpu",
 ]
 

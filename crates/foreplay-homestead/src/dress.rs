@@ -9,7 +9,7 @@ use crate::{craft, roof, things, yard};
 use bevy_math::{Quat, Vec3};
 use foreplay_hometown::frame::{self, Detail};
 use foreplay_hometown::model::*;
-use foreplay_hometown::parts::{Owner, PartKind, Shape};
+use foreplay_hometown::parts::{Owner, Part, PartKind, Shape};
 use std::f32::consts::{FRAC_PI_2, PI};
 
 /// Trim enamel.
@@ -83,75 +83,86 @@ pub fn dress(b: &Building, options: &DressOptions) -> HouseMesh {
 
 /// The parts behind the finishes, straight from the shared frame.
 fn rough(b: &Building, options: &DressOptions, m: &mut HouseMesh) {
-    use foreplay_hometown::assembly::Material as M;
     let f = frame::build(b, Detail::for_building(b));
-    let pine = [0.66, 0.46, 0.25];
     for p in &f.parts {
-        let painted = p.paint[0] >= 0.0;
-        let paint = if painted { p.paint } else { [0.62, 0.61, 0.58] };
-        let bare = !options.structure;
-        let (look, color) = match p.kind {
-            PartKind::Foundation | PartKind::Slab => (Look::Concrete, [0.42, 0.41, 0.39]),
-            PartKind::Drywall | PartKind::Ceiling => (Look::Wall, paint),
-            PartKind::Sheathing | PartKind::Deck => (Look::Osb, pine),
-            PartKind::RoofSheet if p.material == M::Osb => (Look::Osb, pine),
-            PartKind::RoofSheet if p.material == M::Underlay => (Look::Paper, [0.05, 0.05, 0.055]),
-            _ if bare => continue,
-            PartKind::Stud
-            | PartKind::Plate
-            | PartKind::Header
-            | PartKind::Joist
-            | PartKind::Rafter
-            | PartKind::Beam => {
-                if p.material == M::Steel {
-                    (Look::Steel, [0.36, 0.17, 0.12])
-                } else {
-                    (Look::Wood, pine)
-                }
-            }
-            PartKind::Wrap => (Look::Paper, [0.72, 0.74, 0.76]),
-            PartKind::Insulation => (Look::Insulation, [0.8, 0.4, 0.4]),
-            PartKind::Wire => (Look::Plastic, [0.75, 0.62, 0.12]),
-            PartKind::Pipe => (
-                if p.material == M::Copper {
-                    Look::Brass
-                } else {
-                    Look::Plastic
-                },
-                if p.material == M::Copper {
-                    [0.72, 0.36, 0.20]
-                } else {
-                    [0.72, 0.72, 0.69]
-                },
-            ),
-            PartKind::Duct => (Look::Steel, [0.6, 0.61, 0.62]),
-            _ => continue,
-        };
-        let mut pen = Pen::new(m, p.center, 0.0, p.owner, p.board.seed);
-        let mut pen = pen.within(Vec3::ZERO, p.rotation);
-        let h = p.half;
-        if p.shape == Shape::Cylinder {
-            pen.lathe(
-                look,
-                color,
-                [0.0, 0.0, -h.z],
-                &[[h.x, 0.0], [h.x, 2.0 * h.z]],
-                10,
-            );
-        } else if p.shape == Shape::IBeam {
-            let t = 0.012;
-            pen.block(look, color, [-h.x, -h.y, h.z - t], h.to_array(), 0.0);
-            pen.block(look, color, (-h).to_array(), [h.x, h.y, -h.z + t], 0.0);
-            pen.block(
-                look,
-                color,
-                [-h.x, -0.004, -h.z + t],
-                [h.x, 0.004, h.z - t],
-                0.0,
-            );
-        } else {
-            pen.block(look, color, (-h).to_array(), h.to_array(), 0.0);
+        if let Some((look, color)) = finish(p, options.structure) {
+            solid(m, p, look, color);
         }
+    }
+}
+
+/// Look and colour of a part of the frame; nothing for what the finished house draws better.
+/// Without `structure` only what shows between the finishes.
+pub(crate) fn finish(p: &Part, structure: bool) -> Option<(Look, [f32; 3])> {
+    use foreplay_hometown::assembly::Material as M;
+    let pine = [0.66, 0.46, 0.25];
+    let painted = p.paint[0] >= 0.0;
+    let paint = if painted { p.paint } else { [0.62, 0.61, 0.58] };
+    Some(match p.kind {
+        PartKind::Foundation | PartKind::Slab => (Look::Concrete, [0.42, 0.41, 0.39]),
+        PartKind::Drywall | PartKind::Ceiling => (Look::Wall, paint),
+        PartKind::Sheathing | PartKind::Deck => (Look::Osb, pine),
+        PartKind::RoofSheet if p.material == M::Osb => (Look::Osb, pine),
+        PartKind::RoofSheet if p.material == M::Underlay => (Look::Paper, [0.05, 0.05, 0.055]),
+        _ if !structure => return None,
+        PartKind::Stud
+        | PartKind::Plate
+        | PartKind::Header
+        | PartKind::Joist
+        | PartKind::Rafter
+        | PartKind::Beam => {
+            if p.material == M::Steel {
+                (Look::Steel, [0.36, 0.17, 0.12])
+            } else {
+                (Look::Wood, pine)
+            }
+        }
+        PartKind::Wrap => (Look::Paper, [0.72, 0.74, 0.76]),
+        PartKind::Insulation => (Look::Insulation, [0.8, 0.4, 0.4]),
+        PartKind::Wire => (Look::Plastic, [0.75, 0.62, 0.12]),
+        PartKind::Pipe => (
+            if p.material == M::Copper {
+                Look::Brass
+            } else {
+                Look::Plastic
+            },
+            if p.material == M::Copper {
+                [0.72, 0.36, 0.20]
+            } else {
+                [0.72, 0.72, 0.69]
+            },
+        ),
+        PartKind::Duct => (Look::Steel, [0.6, 0.61, 0.62]),
+        _ => return None,
+    })
+}
+
+/// A part as a closed solid in its place.
+pub(crate) fn solid(m: &mut HouseMesh, p: &Part, look: Look, color: [f32; 3]) {
+    let mut pen = Pen::new(m, p.center, 0.0, p.owner, p.board.seed);
+    let mut pen = pen.within(Vec3::ZERO, p.rotation);
+    let h = p.half;
+    if p.shape == Shape::Cylinder {
+        pen.lathe(
+            look,
+            color,
+            [0.0, 0.0, -h.z],
+            &[[h.x, 0.0], [h.x, 2.0 * h.z]],
+            10,
+        );
+    } else if p.shape == Shape::IBeam {
+        let t = 0.012;
+        pen.block(look, color, [-h.x, -h.y, h.z - t], h.to_array(), 0.0);
+        pen.block(look, color, (-h).to_array(), [h.x, h.y, -h.z + t], 0.0);
+        pen.block(
+            look,
+            color,
+            [-h.x, -0.004, -h.z + t],
+            [h.x, 0.004, h.z - t],
+            0.0,
+        );
+    } else {
+        pen.block(look, color, (-h).to_array(), h.to_array(), 0.0);
     }
 }
 
@@ -384,7 +395,7 @@ fn mitre(e: [f32; 2]) -> [P; 2] {
 }
 
 /// Baseboards, crown, chair rail and panels of one room, and what hangs at its windows.
-fn trim(b: &Building, s: usize, r: usize, m: &mut HouseMesh) {
+pub(crate) fn trim(b: &Building, s: usize, r: usize, m: &mut HouseMesh) {
     let st = &b.storeys[s];
     let room = &st.rooms[r];
     let own = Owner {
@@ -579,7 +590,7 @@ pub(crate) const HALF: f32 = 0.088;
 
 /// Doors and windows of a wall, with jambs, casings, sashes, leaves and hardware.
 #[allow(clippy::too_many_lines)]
-fn openings(b: &Building, s: usize, w: usize, m: &mut HouseMesh) {
+pub(crate) fn openings(b: &Building, s: usize, w: usize, m: &mut HouseMesh) {
     let st = &b.storeys[s];
     let wall = &st.walls[w];
     let sch = scheme(b);
@@ -1452,7 +1463,7 @@ fn around(a: f64, b: f64, v0: f64, v1: f64, holes: &[(P2, P2)]) -> Vec<(f64, f64
 }
 
 /// Boards, tiles and carpet, laid room by room.
-fn floors(b: &Building, s: usize, m: &mut HouseMesh) {
+pub(crate) fn floors(b: &Building, s: usize, m: &mut HouseMesh) {
     let st = &b.storeys[s];
     let sch = scheme(b);
     let mut holes: Vec<(P2, P2)> = Vec::new();
@@ -1567,7 +1578,7 @@ fn floors(b: &Building, s: usize, m: &mut HouseMesh) {
 }
 
 /// Lap boards with their real wedge profile, cut around the openings.
-fn siding(b: &Building, s: usize, w: usize, m: &mut HouseMesh) {
+pub(crate) fn siding(b: &Building, s: usize, w: usize, m: &mut HouseMesh) {
     let st = &b.storeys[s];
     let wall = &st.walls[w];
     if !wall.is_exterior() {
@@ -1617,8 +1628,8 @@ fn siding(b: &Building, s: usize, w: usize, m: &mut HouseMesh) {
         // back leans on the sheathing, the butt stands on the board below
         let depth = |z: f32, face: bool| {
             let t = (z - z0) / (z1 - z0);
-            let lean = 0.0075 * (1.0 - t);
-            -HALF - lean - if face { 0.0075 } else { 0.0 }
+            let lean = 0.011 * (1.0 - t);
+            -HALF - lean - if face { 0.011 } else { 0.0 }
         };
         let mut u = u0;
         let mut k = 0;
@@ -1691,7 +1702,7 @@ fn siding(b: &Building, s: usize, w: usize, m: &mut HouseMesh) {
 
 /// Brick chimney outside a gable wall, where no window is in the way: wide at the hearth,
 /// shouldered in above it, and well clear of the ridge.
-fn chimney(b: &Building, m: &mut HouseMesh) {
+pub(crate) fn chimney(b: &Building, m: &mut HouseMesh) {
     let Some(st) = b.storeys.first() else { return };
     let (lo, hi, _) = b.extent();
     let top_wall = b.storeys.last().map_or(0.0, |s| s.elevation + s.height);
@@ -1796,7 +1807,7 @@ fn chimney(b: &Building, m: &mut HouseMesh) {
 
 /// White boards that cover the ends of the siding at outside corners, from the foundation to
 /// the roof, and a water table along the bottom.
-fn corner_boards(b: &Building, m: &mut HouseMesh) {
+pub(crate) fn corner_boards(b: &Building, m: &mut HouseMesh) {
     let Some(g) = b.storeys.first() else { return };
     let clad = scheme(b).cladding;
     if clad == Cladding::Brick {
@@ -1868,7 +1879,7 @@ fn corner_boards(b: &Building, m: &mut HouseMesh) {
                 let yaw = dout[1].atan2(dout[0]) as f32;
                 let mut pen = Pen::new(m, at(c, 0.0), yaw, own, i as u32 + 77);
                 // X along the outgoing wall, Y into the house; the corner is at the origin
-                let (h, t, w) = (HALF, 0.024, 0.115);
+                let (h, t, w) = (HALF, 0.032, 0.115);
                 // a brick front covers one of the two boards
                 let brick = |d: P2| clad == Cladding::BrickFront && d[0] > 0.9;
                 if !brick(dout) {
@@ -1903,7 +1914,7 @@ pub fn plate(p: &mut Pen, look: Look, color: [f32; 3], outline: &[P], y0: f32, y
 
 /// Oak treads with nosings, white risers, skirt boards, turned balusters, newels and rails.
 #[allow(clippy::too_many_lines)]
-fn stairs(b: &Building, s: usize, i: usize, m: &mut HouseMesh) {
+pub(crate) fn stairs(b: &Building, s: usize, i: usize, m: &mut HouseMesh) {
     let st = &b.storeys[s];
     let stair = &st.stairs[i];
     let sch = scheme(b);

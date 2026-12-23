@@ -293,3 +293,82 @@ fn a_crawler_in_low_range_walks_out_over_the_exit_slab() {
     assert!(car.crawl.low_range && l.x > f.river_half + 10.0 && l.y.abs() < 4.0, "walked out: {l:?} {:?}", car.crawl);
     assert!(min_up > 0.9, "stayed upright: {min_up}");
 }
+
+/// Someone who walks the cave's route never leaves its floor, never meets a wall and always has
+/// headroom; the rock beside the route stops them and the pool is deep enough to swim.
+#[test]
+fn the_cave_can_be_walked() {
+    let lay = test_layout();
+    let w = IslandWorld::new(lay);
+    let cave = crate::cave::IslandCave::get(lay);
+    let route = &cave.spec.routes[0];
+    let mut p = route[0].at;
+    p.y = w.ground_below(p + Vec3::Y);
+    let (mut inside, mut steepest) = (0, 0.0f32);
+    for leg in route.windows(2) {
+        for k in 1..=60 {
+            let q = leg[0].at.lerp(leg[1].at, k as f32 / 60.0);
+            let mut n = Vec3::new(q.x, p.y, q.z);
+            let push = w.push_out(n, 0.30);
+            n += Vec3::new(push.x, 0.0, push.y);
+            assert!(push.length() < 0.5, "pushed {push:?} at {n:?}");
+            n.y = w.ground_below(n + Vec3::Y * 0.4);
+            steepest = steepest.max((n.y - p.y).abs());
+            if w.in_cave(n + Vec3::Y * 0.1) && !cave.hole(n.x, n.z) {
+                inside += 1;
+                assert!(!w.solid(n + Vec3::Y * 1.75), "no headroom at {n:?}");
+            }
+            p = n;
+        }
+    }
+    assert!(inside > 200, "{inside}");
+    assert!(steepest < 0.4, "{steepest}");
+    // into the side of the hall
+    let r = &cave.spec.rooms[0];
+    let mut n = r.at + Vec3::Y * 0.3;
+    for _ in 0..200 {
+        n += Vec3::new(-lay.cave.into.y, 0.0, lay.cave.into.x) * -0.1;
+        let push = w.push_out(n, 0.35);
+        n += Vec3::new(push.x, 0.0, push.y);
+        n.y = w.ground_below(n + Vec3::Y * 0.4);
+    }
+    assert!(w.in_cave(n), "walked through the wall to {n:?}");
+    let pool = r.pool.unwrap();
+    let q = r.at + Vec3::new(pool.offset.x, 0.4, pool.offset.y);
+    let level = w.water_at(q, 0.0).expect("a pool").height;
+    assert!(level - w.ground_below(q) > 1.0, "{level} over {}", w.ground_below(q));
+}
+
+/// The cave read back from its file is the one that was cooked, and a damaged file is refused.
+#[test]
+fn the_cave_survives_its_file() {
+    let lay = test_layout();
+    let cave = crate::cave::IslandCave::load_or_cook(lay);
+    let dir = std::env::temp_dir().join(format!("foreplay-cave-{}", std::process::id()));
+    let path = dir.join("island-cave-test.bin");
+    let back = cave.file_round_trip(lay, &path);
+    let mut bytes = std::fs::read(&path).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 1;
+    std::fs::write(&path, &bytes).unwrap();
+    let damaged = crate::cave::IslandCave::file_is_whole(lay, &path);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(!damaged);
+    assert_eq!(back.grid.v, cave.grid.v);
+    assert_eq!(back.sky_wgsl(), cave.sky_wgsl());
+    let mut open = 0;
+    for i in 0..60 * 40 {
+        let q = lay.cave.at((i % 60) as f32 * 0.25 - 8.0, (i / 60) as f32 * 0.25 - 5.0);
+        assert_eq!(back.hole(q.x, q.y), cave.hole(q.x, q.y));
+        open += i32::from(cave.hole(q.x, q.y));
+    }
+    assert!(open > 50, "{open}");
+    let (a, b) = (cave.mesh(lay), back.mesh(lay));
+    assert_eq!(a.indices, b.indices);
+    for (a, b) in a.vertices.iter().zip(&b.vertices) {
+        assert_eq!((a.pos, a.mat, a.aux, a.wind), (b.pos, b.mat, b.aux, b.wind));
+        let near = |x: f32, y: f32| (x - y).abs() < 1.0e-3;
+        assert!(near(a.ao, b.ao) && a.normal.iter().zip(b.normal).all(|(x, y)| near(*x, y)));
+        assert!(a.color.iter().chain(&a.uv).zip(b.color.iter().chain(&b.uv)).all(|(x, y)| near(*x, *y)), "{a:?} {b:?}");
+    }
+}
