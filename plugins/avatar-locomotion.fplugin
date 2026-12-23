@@ -2,13 +2,14 @@
   "id": "avatar-locomotion",
   "name": "Hero locomotion and parkour",
   "category": "gameplay",
-  "summary": "One 120 Hz body rig over any WorldQuery: walk, sprint, crouch with headroom, Hyper slide (3.8 m/s gate, 0.2 s boost, stamina), jump with coyote time and stamina cost, double jump, vault, Hyper dodge roll, Hyper falling ledge catch, ledge hang with shimmy, Voyager wall run + wall kick, Voyager landing roll, coil tuck, wall climb, mantle, landing impacts; AvatarTuning::hyper() preset.",
+  "summary": "One 120 Hz body rig over any WorldQuery: walk, sprint, crouch with headroom, Hyper slide (3.8 m/s gate, 0.2 s boost, stamina), jump with coyote time and stamina cost, double jump, vault, Hyper dodge roll, Hyper falling ledge catch, ledge hang with shimmy, Voyager wall run + wall kick, Voyager landing roll, coil tuck, wall climb, mantle, landing impacts; AvatarTuning::hyper() preset. Pilot steers the same body for anybody the game controls: finds a way that runs, vaults, climbs, drops, leaps and swims, priced by the breath it takes.",
   "status": "shipping",
   "crate": "foreplay-gameplay",
   "paths": [
     "crates/foreplay-gameplay/src/avatar/mod.rs",
     "crates/foreplay-gameplay/src/avatar/ground.rs",
     "crates/foreplay-gameplay/src/avatar/moves.rs",
+    "crates/foreplay-gameplay/src/pilot.rs",
     "crates/foreplay-gameplay/src/lib.rs",
     "crates/foreplay-gameplay/src/math.rs"
   ],
@@ -17,10 +18,14 @@
     "AvatarInput",
     "AvatarTuning",
     "WorldQuery",
-    "AnimState"
+    "AnimState",
+    "Pilot",
+    "Route",
+    "Want"
   ],
   "used_by": [
-    "crates/foreplay-showcase/src/play/game.rs"
+    "crates/foreplay-showcase/src/play/game.rs",
+    "crates/foreplay-showcase/src/play/combat/enemies.rs"
   ],
   "controls": {
     "W A S D": "move (shimmy while hanging)",

@@ -1,6 +1,6 @@
 //! Crash cars made of real parts and print what happened, one line for each crash.
 //!
-//! `cargo run -p foreplay-gameplay --example crash_bench -- [wall|offset|headon|side|rear|curb|all] [car,car]`
+//! `cargo run -p foreplay-gameplay --example crash_bench -- [wall|offset|headon|side|rear|curb|flat|worn|roll|all] [car,car]`
 //!
 //! Worked-out cars are kept in the target folder, so only the first run is slow.
 
@@ -24,6 +24,99 @@ fn pattern(name: &str) -> Arc<Pattern> {
     let p = Pattern::new(car);
     let _ = std::fs::create_dir_all(dir).and_then(|()| std::fs::write(&file, p.to_bytes()));
     Arc::new(p)
+}
+
+fn wheels(c: &Vehicle) -> String {
+    (0..4)
+        .map(|i| {
+            let (k, t) = (&c.corners[i], &c.tyres[i]);
+            let tyre = match (c.wheels[i].attached, k.bare(), t.burst) {
+                (false, ..) => "gone".into(),
+                (_, true, _) => "on the rim".into(),
+                (.., true) => format!("burst {:.0}%", k.carcass * 100.0),
+                _ => format!("{:.1} bar", t.pressure_bar()),
+            };
+            format!("[{tyre}, rim {:.0}+{:.0} mm, toe {:.1} camber {:.1}, damper {:.0}%, sag {:.0} mm{}]", k.bent_m * 1e3, k.ground_m * 1e3, k.toe.to_degrees(), k.camber.to_degrees(), k.damper * 100.0, k.sag_m * 1e3, if k.spring_broken { ", spring broken" } else { "" })
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Four seconds after the blow: does it roll, how high does it go, how does it end up?
+fn tumble(w: &TestWorld, mut a: Vehicle, mut b: Option<Vehicle>, what: &str) {
+    #[derive(Default)]
+    struct Seen {
+        tilt: f32,
+        rolled: f32,
+        high: f32,
+        air: f32,
+        yaw: f32,
+        from: f32,
+    }
+    let mut seen = [Seen { from: a.center_of_gravity().y, ..Seen::default() }, Seen { from: b.as_ref().map_or(0.0, |b| b.center_of_gravity().y), ..Seen::default() }];
+    let show = std::env::var("SHOW").is_ok();
+    for n in 0..480 {
+        a.step_120hz(&VehicleInput::default(), w);
+        if let Some(b) = &mut b {
+            b.step_120hz(&VehicleInput::default(), w);
+            collide_cars(&mut a, b);
+        }
+        for (s, c) in seen.iter_mut().zip([Some(&a), b.as_ref()].into_iter().flatten()) {
+            s.tilt = s.tilt.max((c.rot * Vec3::Y).y.clamp(-1.0, 1.0).acos().to_degrees());
+            s.rolled += c.ang.dot(c.forward()) * SIM_DT;
+            s.high = s.high.max(c.center_of_gravity().y - s.from);
+            s.yaw += c.ang.y * SIM_DT;
+            s.air += if c.wheels.iter().any(|w| w.contact) { 0.0 } else { SIM_DT };
+            if show && n % 4 == 0 && n < 200 {
+                println!("  {:<8} t {:.2} crash {} up {:.2} roll {:6.1} spin {:5.1} {:5.1} {:5.1} v {:5.1} {:5.1} {:5.1} touch {}", c.shell().unwrap().pattern().name, n as f32 * SIM_DT, c.shell().unwrap().crashing(), (c.rot * Vec3::Y).y, s.rolled.to_degrees(), c.ang.x, c.ang.y, c.ang.z, c.vel.x, c.vel.y, c.vel.z, c.wheels.iter().filter(|w| w.contact).count());
+            }
+        }
+    }
+    for (s, c) in seen.iter().zip([Some(&a), b.as_ref()].into_iter().flatten()) {
+        println!("{what:<18} {:<8} tilt {:4.0}°, rolled {:5.2} turns, spun {:5.2} turns, up {:.2} m, no wheel down {:.1} s, ends {} at {:.0} km/h", c.shell().map_or("", |s| s.pattern().name), s.tilt, s.rolled / (2.0 * PI), s.yaw / (2.0 * PI), s.high, s.air, if (c.rot * Vec3::Y).y > 0.7 { "on its wheels" } else if (c.rot * Vec3::Y).y < -0.7 { "on its roof" } else { "on its side" }, c.vel.length() * 3.6);
+    }
+}
+
+/// A front tyre is shot out and the driver keeps going at 70 km/h.
+fn flat_tyre(p: &Arc<Pattern>, w: &TestWorld) {
+    let mut c = car(p, Vec3::ZERO, 0.0, 70.0, w);
+    c.tyres[0].burst = true;
+    let (mut far, mut last) = (0.0, String::new());
+    for n in 0..120 * 400 {
+        let gas = (0.5 * (70.0 / 3.6 - c.vel.length())).clamp(0.0, 1.0);
+        let steer = (0.05 * c.pos.x + 2.0 * c.forward().x).clamp(-1.0, 1.0);
+        c.step_120hz(&VehicleInput { throttle: gas, steer, ..Default::default() }, w);
+        far += c.vel.length() * SIM_DT;
+        let k = &c.corners[0];
+        let now = if !c.wheels[0].attached { "wheel gone" } else if k.bare() { "on the rim" } else { "flat" }.to_owned();
+        if now != last {
+            println!("flat front left    {:<12} {far:6.0} m, {:4.0} s: {now}, {:3.0} km/h, {:.1} m off the line, hub {:.2} m up", c.shell().map_or("", |s| s.pattern().name), n as f32 * SIM_DT, c.vel.length() * 3.6, c.pos.x, c.wheels[0].hub.y);
+            last = now;
+        }
+        if !c.wheels[0].attached && c.vel.length() < 1.0 {
+            break;
+        }
+    }
+    println!("    ends after {far:.0} m at {:.0} km/h: {}", c.vel.length() * 3.6, wheels(&c));
+}
+
+/// A road full of holes and humps at 80 km/h, and what it does to the springs.
+fn bumps(p: &Arc<Pattern>) {
+    let mut w = TestWorld::flat();
+    for k in 0..400 {
+        let z = 10.0 + 12.0 * k as f32;
+        let left = if k % 2 == 0 { -8.0 } else { 0.0 };
+        w.boxes.push(SolidBox { min: Vec3::new(left, -1.0, z), max: Vec3::new(left + 8.0, 0.06, z + 0.5) });
+    }
+    let mut c = car(p, Vec3::ZERO, 0.0, 80.0, &w);
+    for n in 1..=120 * 200 {
+        let gas = (0.5 * (80.0 / 3.6 - c.vel.length())).clamp(0.0, 1.0);
+        let steer = (0.05 * c.pos.x + 2.0 * c.forward().x).clamp(-1.0, 1.0);
+        c.step_120hz(&VehicleInput { throttle: gas, steer, ..Default::default() }, &w);
+        if n % (120 * 50) == 0 {
+            println!("bad road           {:<12} {:5.0} m, {:3.0} km/h, {:.1} m off the line: {}", p.name, c.pos.z, c.vel.length() * 3.6, c.pos.x, wheels(&c));
+        }
+    }
 }
 
 /// What one car went through.
@@ -86,12 +179,18 @@ impl Log {
             s.pattern().name, c.spec.mass_kg, self.from * 3.6, self.long - (hi.z - lo.z), self.hardest(1), self.hardest(7), self.metal * 1e3, s.wreck().eaten / 1e3,
             self.lift, self.clear, self.pitch.to_degrees(), self.roll.to_degrees(), self.yaw, c.vel.length() * 3.6, s.scraps.len(), c.engine_health, self.burst, self.sparks
         );
+        if what.starts_with("curb") {
+            println!("    {:.2} m off the line, heading {:.1}°: {}", c.pos.x, c.forward().x.atan2(c.forward().z).to_degrees(), wheels(c));
+        }
     }
 }
 
 fn car(p: &Arc<Pattern>, at: Vec3, yaw: f32, kmh: f32, w: &TestWorld) -> Vehicle {
     let mut c = Vehicle::from_parts(p.clone(), at, yaw, w);
     c.occupied = true;
+    if let Some(d) = std::env::var("DRAMA").ok().and_then(|d| d.parse().ok()) {
+        c.drama = d;
+    }
     for _ in 0..60 {
         c.step_120hz(&VehicleInput::default(), w);
     }
@@ -134,6 +233,8 @@ fn main() {
     wall.boxes.push(solid(-8.0, 8.0, 4.0, 4.0));
     half.boxes.push(solid(0.15, 8.0, 4.0, 4.0));
     curb.boxes.push(solid(-8.0, 8.0, 0.15, 60.0));
+    let mut corner = TestWorld::flat();
+    corner.boxes.push(solid(0.0, 8.0, 0.15, 60.0));
     for p in &list {
         let long = p.bounds.1.z - p.bounds.0.z;
         for kmh in [35.0, 56.0, 100.0] {
@@ -144,9 +245,16 @@ fn main() {
                 follow(&half, car(p, Vec3::ZERO, 0.0, kmh, &flat), None, "half a wall");
             }
         }
+        if on("flat") {
+            flat_tyre(p, &flat);
+        }
+        if on("worn") {
+            bumps(p);
+        }
         if on("curb") {
             for kmh in [30.0, 60.0, 100.0] {
-                follow(&curb, car(p, Vec3::new(0.0, 0.0, 0.0), 0.0, kmh, &flat), None, "curb");
+                follow(&curb, car(p, Vec3::ZERO, 0.0, kmh, &flat), None, "curb");
+                follow(&corner, car(p, Vec3::ZERO, 0.0, kmh, &flat), None, "curb, left wheels");
             }
         }
         let o = &list[0];
@@ -158,6 +266,22 @@ fn main() {
         }
         if on("side") {
             follow(&flat, car(p, Vec3::ZERO, 0.0, 65.0, &flat), Some(car(o, Vec3::new(1.2, 0.0, 0.5 * long + 1.6), 0.5 * PI, 40.0, &flat)), "into its side");
+        }
+        if on("roll") {
+            let half = 0.5 * long;
+            // sideways into a kerb; into its flank; a rear corner clipped on the motorway
+            for kmh in [20.0, 30.0, 50.0] {
+                let mut c = car(p, Vec3::ZERO, 0.5 * PI, 0.0, &flat);
+                c.vel = Vec3::Z * kmh / 3.6;
+                tumble(&curb, c, None, &format!("trips at {kmh} km/h"));
+            }
+            for kmh in [70.0, 100.0] {
+                tumble(&flat, car(p, Vec3::ZERO, 0.0, kmh, &flat), Some(car(o, Vec3::new(-0.8, 0.0, half + 1.6), 0.5 * PI, 40.0, &flat)), &format!("flank at {kmh}"));
+            }
+            for (side, turn) in [(1.1, 0.0), (1.4, -0.12), (0.9, 0.15)] {
+                tumble(&flat, car(p, Vec3::ZERO, turn, 130.0, &flat), Some(car(o, Vec3::new(side, 0.0, long + 0.3), 0.0, 70.0, &flat)), &format!("clips {side} {turn}"));
+            }
+            tumble(&flat, car(p, Vec3::ZERO, 0.0, 80.0, &flat), Some(car(o, Vec3::new(1.2, 0.0, long + 0.3), PI, 80.0, &flat)), "head-on, corners");
         }
         if on("rear") {
             follow(&flat, car(p, Vec3::ZERO, 0.0, 80.0, &flat), Some(car(o, Vec3::new(0.3, 0.0, apart), 0.0, 10.0, &flat)), "into its tail");

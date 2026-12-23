@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // Stone, metal and sand of the tomb. Materials: 1 limestone, 2 granite, 3 gold, 4 bronze,
-// 5 alabaster, 6 the ball, 7 flame, 8 sand, 9 clay. The tint says which part of the tomb it is.
+// 5 alabaster, 6 the ball, 7 flame, 8 sand, 9 clay, 10 wood. The tint says which part of the tomb it is.
 
 struct GBufferOut { @location(0) color: vec4f, @location(1) nrm: vec4f };
 struct Look { albedo: vec3f, rough: f32, f0: vec3f, occ: f32, n: vec3f, glow: vec3f };
@@ -71,6 +71,47 @@ fn spot(p: vec3f, n: vec3f, tone: f32) -> Spot {
         if (n.x < -0.8 && p.x > -1.62) { s.page = 7; s.uv = vec2f((p.z + 5.0) / 10.0, p.y / 5.0); s.right = vec3f(0.0, 0.0, 1.0); }
     }
     if (tone == 4.0 && p.x < -1.6 && n.y < -0.8) { s.page = 8; s.uv = vec2f((p.x + 11.6) / 10.0, (p.z + 5.0) / 10.0); s.up = vec3f(0.0, 0.0, 1.0); }
+    if (tone == 2.0 && p.x < -1.62 && abs(n.y) < 0.2) {
+        // the four pillars
+        let q = vec2f(abs(p.x + 6.6), abs(p.z)) - 2.9;
+        if (max(abs(q.x), abs(q.y)) < 0.425 && p.y < 4.4) {
+            s.page = 9; s.uv = vec2f(0.0, p.y / 4.4);
+            if (abs(n.x) > 0.8) { s.uv.x = 0.5 - sign(n.x) * (p.z - 2.9 * sign(p.z)) / 0.84; s.right = vec3f(0.0, 0.0, -sign(n.x)); }
+            else { s.uv.x = 0.5 + sign(n.z) * (p.x + 6.6 - 2.9 * sign(p.x + 6.6)) / 0.84; s.right = vec3f(sign(n.z), 0.0, 0.0); }
+        }
+    }
+    if (tone == 21.0 && p.z > -0.3) {
+        // the great gallery: along the slope and square to it, six gates from the foot to the top
+        let up = vec2f(0.44275, 0.89665);
+        let along = max(p.z * up.y + p.y * up.x - 0.268, 0.0);
+        let high = p.y * up.y - p.z * up.x;
+        s.right = vec3f(0.0, up.x, up.y); s.up = vec3f(0.0, up.y, -up.x);
+        let gate = min(floor(along / 7.68), 5.0);
+        if (n.y < -0.5 && high > 7.5) {
+            s.page = 6; s.uv = vec2f(fract(along / 10.48), (p.x - 29.3) / 5.24); s.up = vec3f(1.0, 0.0, 0.0);
+        } else if (abs(n.x) > 0.6 || n.y < -0.5) {
+            s.page = i32(gate);
+            // the fronts of the benches carry the large line of text again
+            let v = select((high - 0.543) / 7.18, 0.222 + 0.100 * clamp(high / 0.543, 0.0, 1.0), high < 0.541);
+            s.uv = vec2f(clamp(along / 7.68 - gate, 0.0, 1.0), min(v, 0.9995));
+        }
+        // a gate goes all the way round: its colour lies on the floor, the benches and the roof too
+        let in_ = along - gate * 7.68;
+        if (in_ < 1.02 && (s.page < 0 || s.page == 6)) {
+            s.page = i32(gate); s.uv = vec2f(clamp(in_, 0.01, 1.01) / 7.68, 0.107 + 0.004 * vnoise(p * 9.0));
+        }
+    }
+    if (tone == 22.0) {
+        // the king's room, with its west wall at x 20.05
+        let q = vec2f((p.x - 20.05) / 10.48, p.z / 5.242);
+        let y = p.y / 5.844;
+        if (n.x > 0.8 && q.x < 0.01) { s.page = 0; s.uv = vec2f(1.0 - q.y, y); s.right = vec3f(0.0, 0.0, -1.0); }
+        if (n.z > 0.8 && q.y < 0.01) { s.page = 1; s.uv = vec2f(q.x, y); }
+        if (n.z < -0.8 && q.y > 0.99) { s.page = 2; s.uv = vec2f(1.0 - q.x, y); s.right = vec3f(-1.0, 0.0, 0.0); }
+        if (n.x < -0.8 && q.x > 0.99) { s.page = 2; s.uv = vec2f(q.y * 0.5, y); s.right = vec3f(0.0, 0.0, 1.0); }
+        if (n.y < -0.8 && y > 0.98) { s.page = 3; s.uv = vec2f(q.x, q.y); s.up = vec3f(0.0, 0.0, 1.0); }
+        s.uv = clamp(s.uv, vec2f(0.0), vec2f(1.0));
+    }
     if (any(s.uv < vec2f(0.0)) || any(s.uv > vec2f(1.0)) || (s.page >= 0 && !has(max(s.page, 0)))) { s.page = -1; }
     return s;
 }
@@ -91,7 +132,7 @@ fn look(s: ScatterSurface, n0: vec3f, dist: f32) -> Look {
     if (tone == 7.0) { rough = 0.35; }
     if (tone == 3.0) { rough = 0.30; }
     // the real rooms are dressed smooth
-    if (tone == 20.0) { rough = 0.12; }
+    if (tone >= 20.0 && tone < 23.0) { rough = 0.12; }
     if (s.material <= 2u) {
         let d = height(s.material, q, seed, rough);
         let g = vec2f(height(s.material, q + vec2f(e, 0.0), seed, rough) - d, height(s.material, q + vec2f(0.0, e), seed, rough) - d) / e;
@@ -126,7 +167,7 @@ fn look(s: ScatterSurface, n0: vec3f, dist: f32) -> Look {
             let sp = vnoise(vec3f(q * 230.0, 3.0)) * smoothstep(9.0, 2.0, dist); let big = fbm3(vec3f(q * 60.0, 7.0));
             var c = mix(vec3f(0.024, 0.023, 0.026), vec3f(0.060, 0.054, 0.052), smoothstep(0.35, 0.70, big));
             c = mix(c, vec3f(0.15, 0.125, 0.11), smoothstep(0.76, 0.90, sp));
-            if (tone == 20.0) {
+            if (tone >= 20.0) {
                 // rose granite of Aswan, dark with age and hands
                 c = mix(vec3f(0.115, 0.082, 0.068), vec3f(0.215, 0.135, 0.105), smoothstep(0.30, 0.75, fbm3(vec3f(q * 95.0, 7.0)))) * (0.62 + 0.6 * r) * (0.65 + 0.7 * blot);
                 c = mix(c, vec3f(0.035, 0.030, 0.030), smoothstep(0.60, 0.72, vnoise(vec3f(q * 190.0, 9.0))));
@@ -138,7 +179,7 @@ fn look(s: ScatterSurface, n0: vec3f, dist: f32) -> Look {
                 }
             }
             o.albedo = c * (0.8 + 0.4 * blot);
-            o.rough = select(0.20, 0.42, tone == 20.0) + 0.40 * blot; o.f0 = vec3f(0.05);
+            o.rough = select(0.20, 0.42, tone >= 20.0) + 0.40 * blot; o.f0 = vec3f(0.05);
         }
         case 3u: {
             let rub = fbm3(w * 5.0 + r * 9.0);
@@ -170,6 +211,19 @@ fn look(s: ScatterSurface, n0: vec3f, dist: f32) -> Look {
         case 7u: { o.albedo = vec3f(0.0); o.glow = mix(vec3f(34.0, 16.0, 4.5), vec3f(26.0, 7.0, 1.0), smoothstep(1.28, 1.48, w.y)); }
         case 9u: {
             o.albedo = vec3f(0.42, 0.185, 0.095) * (0.7 + 0.5 * fbm3(w * vec3f(9.0, 40.0, 9.0) + r * 9.0)); o.rough = 0.8;
+        }
+        case 10u: {
+            // cedar, or wood under paint: 30 red, 31 blue, 32 green
+            let ring = fbm3(s.local_pos * vec3f(3.0, 34.0, 34.0) + r * 20.0);
+            var c = mix(vec3f(0.115, 0.052, 0.022), vec3f(0.24, 0.125, 0.056), ring);
+            if (tone >= 30.0) {
+                var hue = vec3f(0.33, 0.070, 0.030);
+                if (tone == 31.0) { hue = vec3f(0.030, 0.130, 0.290); }
+                if (tone == 32.0) { hue = vec3f(0.055, 0.200, 0.115); }
+                // rubbed off at places down to the wood
+                c = mix(hue * (0.75 + 0.5 * ring), c, smoothstep(0.60, 0.68, fbm3(w * 6.0 + r * 9.0) + 0.05 * ring));
+            }
+            o.albedo = c; o.rough = 0.62;
         }
         default: {
             let fine = vnoise(w * 260.0);

@@ -82,7 +82,8 @@ To give a wrapped body a face made with our own face tools instead of the model'
 first (scan face, `sculpt_face`, eye shape) and call `body_wrap::wrap_person(&fit, &person,
 &WrapOptions { keep_head: true, .. })`. The head then keeps its own shape and only moves and grows as a
 whole to where the model's head is; the wrap fades in down the neck, so there is no seam under the jaw.
-Add the offsets to that same person.
+Add the offsets to that same person. Our own hands are kept the same way by default (`keep_hands`), and
+`keep_feet: true` does it for the feet, so toes and nails stay ours.
 
 On a sculpted test model the average gap between the skins drops from about 9 mm to about 1 mm (chest,
 stomach, face and back 1 to 2 mm), and the preset rebuilds the wrapped body exactly.
@@ -95,6 +96,9 @@ only and can be shared without its wrap.
 let preset = BodyPreset::load(Path::new("Coach.fpbody"))?;   // with Coach.fpwrap if there
 let person = preset.person(seed)?;
 ```
+
+One such body is built in: `BodyPreset::athletic_man().person(seed)` is a lean, muscular man (from a CC0
+sculpt), with a different face for every seed.
 
 ## Rules
 - **Adults only.** The tool says so and asks before it runs; results stay inside our adult range.

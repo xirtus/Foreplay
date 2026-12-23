@@ -107,7 +107,7 @@ fn its_own(car: &str) -> &'static [(&'static [&'static str], Way, f32)] {
         }
         "charmeuse" => const { &[(&["front door ~"], Way::Blade, 1.05)] },
         "madras" | "batik" => const { &[(&["tailgate"], Way::Drop, 1.5)] },
-        "moleskin" => const { &[(&["hatch", "hatch frame"], Way::Lid, 1.35), (&["tailgate", "tailgate frame"], Way::Drop, 1.5)] },
+        "moleskin" | "cretonne" => const { &[(&["hatch", "hatch frame"], Way::Lid, 1.35), (&["tailgate", "tailgate frame"], Way::Drop, 1.5)] },
         "melton" => const { &[(&["hood", "hood frame", "grille shell", "grille crown", "grille back"], Way::Hood, 0.80)] },
         "sharkskin" => const { &[(&["hood", "hood frame"], Way::Nose, 0.95), (&["boot lid", "boot lid frame"], Way::Hood, 1.0)] },
         "houndstooth" => const { &[(&["hood", "hood frame"], Way::Nose, 0.95)] },

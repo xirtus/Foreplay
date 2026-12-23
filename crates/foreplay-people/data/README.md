@@ -51,6 +51,18 @@ difference is kept in our rest pose. Head, hands and feet stay ours, and the gro
 The steps are at the top of `scripts/people/cook_body_form.py`. Stance used, woman then man:
 `66,5.2,8,19,6` and `64.5,8.8,8.6,12,1`.
 
+# Athletic man (`athletic_man.fpbody`, `athletic_man.fpwrap`)
+
+`BodyPreset::athletic_man()`: our procedural body fitted and wrapped (`body_fit::fit`, `body_wrap::wrap_person` with our
+own head, hands and feet) onto the realistic male of the same CC0 bundle, 2.3 mm away on average. On top of that,
+in the same offsets: muscle relief from our own anatomy (stronger on chest and stomach), an even forearm taper, rounder
+buttocks and a calf that runs smoothly into the ankle. The groin is smooth.
+
+| Output | SHA-256 |
+| --- | --- |
+| `athletic_man.fpbody` | `a20c2e324e8d796c6724373e49c1b470be3f8729c95fdc7216ea0367fdc20061` |
+| `athletic_man.fpwrap` | `0417b83537ef3adae8c9a3335105985864610bea7a7821ea2c7664502ca49ed4` |
+
 # Muscle and weight (`body_build.fpbb`)
 
 How adult bodies change with muscle and weight, from MakeHuman's macro shapes (CC0 1.0, as shipped in MPFB2 and in

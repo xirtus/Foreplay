@@ -1,0 +1,13 @@
+[package]
+name = "foreplay-rumple"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Nothing is ever flat: one smooth field that bends whatever stands in it a little more than nature would, and a meter that finds what is still ruler-straight"
+
+[dependencies]
+bevy_math = { workspace = true }
+
+[lints]
+workspace = true

@@ -109,6 +109,7 @@ pub fn dress(b: &Building, options: &DressOptions) -> HouseMesh {
         }
     }
     m.wear_down(&levels(b));
+    m.never_flat(b.seed, masonry::by_hand(b));
     m
 }
 

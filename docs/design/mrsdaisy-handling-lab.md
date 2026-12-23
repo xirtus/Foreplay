@@ -43,3 +43,56 @@ The scripts were timed again on 2026-12-23 for the tyres below: a locked or spin
 A Vanguard burnout reaches 166 °C on the tread after 10 s and bursts a rear tyre after 169 s.
 
 From publications: rubber and road properties, air cooling and flash heat (Mavros, [thermo-frictional tyre model](https://repository.lboro.ac.uk/articles/A_thermo-frictional_tyre_model_including_the_effect_of_flash_temperature/9224234)), hot-tread fade while drifting ([arXiv 2407.12989](https://arxiv.org/pdf/2407.12989)) and Horne's aquaplaning speed. Our own estimates: the wear rate, the smoke temperature, the grip windows of the compounds and the weight of a tyre from its size.
+
+## Curbs, flat tyres, bare rims, tired suspension
+
+`vehicle/corner.rs`, one `Corner` per wheel in `Vehicle::corners`. A sharp edge (kerb, pothole, rock) is an
+energy budget: the air in the tyre takes what it can until the sidewall is squeezed flat, the rest goes into
+the rim and through it into the arms.
+
+- **Tyre:** a pinch makes a slow leak or a cut; a bullet makes a hole (more holes, faster). A soft tyre sits
+  lower and is pinched sooner. A flat one that is driven on goes to shreds and comes off (`TyreShed`).
+- **Rim:** then the car runs on metal: about a third of the grip on asphalt, sparks (`Scrape`), and the rim
+  grinds away until the wheel is gone and the hub is on the road. A hard edge bends it, so it wobbles; bent
+  by 9 cm it breaks off at once.
+- **Alignment:** what reaches the metal pushes that wheel out of line (`toe`, `camber`), for good: the car pulls
+  to one side and the tyre wears on its edge.
+- **Suspension:** hard strokes and hits on the bump stops tire the damper, settle the spring and loosen the
+  joints; a landing deep into the stop breaks the spring.
+
+`KEEP=1 cargo run --release -p foreplay-gameplay --example crash_bench -- curb,flat,worn poplin,denim` prints it:
+
+| | saloon (`poplin`, 1549 kg) |
+|---|---|
+| left wheels over a 15 cm kerb, 30 km/h | rim bent 3 mm, tyre holds |
+| 60 km/h | both left tyres cut, rims bent 28 and 25 mm, front toe 1.9 degrees |
+| 100 km/h | rims bent 88 and 81 mm, front toe 6 degrees |
+| front tyre shot out, held at 70 km/h | off the rim after 0.67 km, wheel gone after 3.9 km |
+| 4.4 km of 6 cm humps every 12 m at 80 km/h | front dampers at 58 and 62 %, springs settled 12 mm |
+
+The strength of rims and the rates of wear are our estimates, set for a game: a real damper lasts far longer.
+
+## Rolling over, and how hard a car is
+
+- **Cars touch in every tick.** Two crashing cars used to pass through each other in one tick out of three.
+- **Tripping:** a wheel that meets an edge broadside cannot roll over it. The edge stops the bottom of the car
+  and the top goes on, as hard as the arms bear, and they bend. Above 15 m/s broadside a loaded tyre folds under
+  and leaves its bead; the rim, or soft ground piling up, then holds more than the car needs to stand up.
+- **Climbing:** a turning tyre bites into the other car (friction 0.9, bare metal 0.35) and climbs it.
+- **`Vehicle::drama`:** 0 leaves a crash to the metal, 1 throws the corner that was hit up like in a film. It
+  starts at 0.6 and works above 8 m/s of closing speed. The heavier car is pressed down as hard as the lighter
+  one is lifted.
+- **`stout(name)` in `foreplay-crumple/src/live.rs`:** how much harder than its sheets say a car is to fold. It
+  sets the order in which cars give up and is not measured. Into a wall at 100 km/h the muscle car (`denim`)
+  folds 1.03 m and its engine still runs; the saloon folds 1.56 m and its engine is finished.
+
+`KEEP=1 cargo run --release -p foreplay-gameplay --example crash_bench -- roll denim,denim` prints it
+(`DRAMA=0` for the metal alone):
+
+| | |
+|---|---|
+| saloon sideways into a 15 cm kerb, 30 km/h | tilts 5 degrees |
+| 50 km/h | tilts 116 degrees, comes back onto its wheels |
+| muscle car clips the rear corner of another, 130 against 70 km/h | rolls once, 0.5 m up, 0.9 s with no wheel down |
+| saloons, the same clip | they scrape past each other, no roll yet |
+| hit in the flank at 100 km/h | tilts 10 to 44 degrees |

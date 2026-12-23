@@ -324,6 +324,10 @@ impl Vehicle {
         car.shell = Some(Box::new(Shell::new(pattern)));
         if car.ride.is_none() {
             car.take_weight();
+            let own = car.shell.as_ref().map(|s| s.corners());
+            for (c, o) in car.corners.iter_mut().zip(own.into_iter().flatten()) {
+                c.rim_m = o.rim.clamp(0.4 * o.tyre, 0.85 * o.tyre);
+            }
         }
         car
     }
@@ -337,6 +341,7 @@ impl Vehicle {
         self.heft = super::Heft {
             center: b.middle.with_x(0.0),
             turns: b.inertia.inverse(),
+            unsprung: b.unsprung.map(|u| u.max(10.0)),
             front: ((b.middle.z - r) / (f - r).max(0.5)).clamp(0.2, 0.8),
         };
     }
@@ -432,7 +437,7 @@ impl Vehicle {
     /// One tick of a crash: find what every node may touch, then step (unless another car does).
     pub(super) fn step_crash(&mut self, world: &dyn WorldQuery) {
         let Some(s) = &mut self.shell else { return };
-        if s.linked && s.owed > 0.0 {
+        if s.linked && s.owed >= STEP {
             // the other car has not come by; go on alone
             s.linked = false;
             run(s, None);
@@ -448,7 +453,8 @@ impl Vehicle {
                 s.faces.push((i as u32, Face { whose: Whose::World, at: Vec3::new(x.x, g - s.sunk, x.z), normal, velocity: Vec3::ZERO, friction: 0.7 }));
             }
             // walls push sideways; look where the node will be
-            let push = world.push_out(Vec3::new(ahead.x, ahead.y - 0.2, ahead.z), 0.02);
+            // (each at its own height: a kerb holds the sill and lets the roof go on)
+            let push = world.push_out_span(Vec3::new(ahead.x, ahead.y - 0.02, ahead.z), 0.02, 0.04);
             if push != Vec2::ZERO {
                 let push = Vec3::new(push.x, 0.0, push.y);
                 let normal = push.normalize();
@@ -654,12 +660,19 @@ fn run(s: &mut Shell, mut with: Option<(&mut Shell, &mut [Pair])>) {
     }
 }
 
+/// Share of the closing speed with which the corner that was hit goes up, at full drama.
+const THROW: f32 = 0.8;
+
 /// A node of each car, how near they may come, and the force at which what is between them gives.
 struct Pair {
     a: u32,
     b: u32,
     near: f32,
     most: f32,
+    /// How they rub, and how much faster the first one's skin goes than its node: a turning tyre
+    /// bites into whatever it meets and climbs it.
+    rough: f32,
+    runs: Vec3,
 }
 
 /// Metal of one car stays this far from metal of the other (m).
@@ -685,9 +698,9 @@ fn meet(a: &mut Wreck, b: &mut Wreck, list: &mut [Pair], blow: &mut Blow) {
         m.near = l + fix;
         let push = n * (fix / (wa + wb));
         // rubbing
-        let slip = a.speed[i] - b.speed[j];
+        let slip = a.speed[i] - b.speed[j] + m.runs;
         let slip = slip - n * slip.dot(n);
-        let rub = (slip / (wa + wb)).clamp_length_max(0.35 * fix / (wa + wb) / STEP) * STEP;
+        let rub = (slip / (wa + wb)).clamp_length_max(m.rough * fix / (wa + wb) / STEP) * STEP;
         a.shove(i, -(push + rub) * wa);
         b.shove(j, (push + rub) * wb);
         let hard = push.length() / STEP;
@@ -698,7 +711,7 @@ fn meet(a: &mut Wreck, b: &mut Wreck, list: &mut [Pair], blow: &mut Blow) {
 }
 
 /// Which nodes of the two are about to touch.
-fn pairs(a: &Wreck, b: &Wreck) -> Vec<Pair> {
+fn pairs(a: &Wreck, b: &Wreck, turning: [&[Vec3; 4]; 2]) -> Vec<Pair> {
     /// What two cars can close in one tick at the worst, and then some.
     const AHEAD: f32 = 0.45;
     const CELL: f32 = SKIN + AHEAD;
@@ -724,7 +737,10 @@ fn pairs(a: &Wreck, b: &Wreck) -> Vec<Pair> {
                 let t = (d.dot(u) / u.length_squared().max(1e-6)).clamp(0.0, SIM_DT);
                 if (d - u * t).length() < SKIN + 0.05 {
                     let most = if a.solid(i) && b.solid(j as usize) { DIG } else { FLATTEN };
-                    out.push(Pair { a: i as u32, b: j, near: d.length().min(SKIN), most });
+                    let skin = |w: &Wreck, n: usize, turns: &[Vec3; 4]| w.tread(n).map(|k| turns[k].cross(w.at[n] - w.wheel(k).0));
+                    let (p, q) = (skin(a, i, turning[0]), skin(b, j as usize, turning[1]));
+                    let rough = if p.is_some() || q.is_some() { 0.9 } else { 0.35 };
+                    out.push(Pair { a: i as u32, b: j, near: d.length().min(SKIN), most, rough, runs: p.unwrap_or_default() - q.unwrap_or_default() });
                 }
             }
         }
@@ -752,12 +768,15 @@ pub(super) fn collide(a: &mut Vehicle, b: &mut Vehicle) -> bool {
     if !a.crashing() && !b.crashing() {
         return false;
     }
+    let drama = a.drama.max(b.drama);
+    // spin of each wheel, as the ground had it
+    let turning = [&*a, &*b].map(|c| c.wheels.each_ref().map(|w| if w.attached { c.rot * Vec3::X * w.omega } else { Vec3::ZERO }));
     match (&mut a.shell, &mut b.shell) {
         (Some(s), Some(o)) if s.crashing && o.crashing => {
             if s.owed.max(o.owed) >= STEP {
-                let mut list = pairs(&s.wreck, &o.wreck);
+                let mut list = pairs(&s.wreck, &o.wreck, [&turning[0], &turning[1]]);
                 run(s, Some((o, &mut list)));
-                spring_back(s, o);
+                spring_back(s, o, drama);
             }
             (s.linked, o.linked) = (true, true);
             true
@@ -774,7 +793,7 @@ pub(super) fn collide(a: &mut Vehicle, b: &mut Vehicle) -> bool {
 }
 
 /// Two cars have stopped closing: what bent without staying bent pushes them apart.
-fn spring_back(s: &mut Shell, o: &mut Shell) {
+fn spring_back(s: &mut Shell, o: &mut Shell, drama: f32) {
     let now = std::mem::take(&mut s.blow);
     if now.much <= 0.0 {
         return;
@@ -796,6 +815,16 @@ fn spring_back(s: &mut Shell, o: &mut Shell) {
     let j = n * (bounce(0.5 * s.closing) * s.closing / (lever(&s.wreck, ma) + lever(&o.wreck, mb)));
     s.wreck.strike(j, p);
     o.wreck.strike(-j, p);
+    // Where two cars lock together one rides up on the other: whichever is easier to lift there,
+    // from the corner that was hit, so it goes up and round at once. The other is pressed into
+    // its springs just as hard.
+    let up = drama * THROW * crate::math::smoothstep(8.0, 18.0, s.closing) * s.closing.min(30.0);
+    let ease = |w: &Wreck, m: f32| 1.0 / m + w.swayed(p, Vec3::Y).y;
+    let (es, eo) = (ease(&s.wreck, ma), ease(&o.wreck, mb));
+    let lift = Vec3::Y * (up / es.max(eo));
+    let (light, heavy) = if es > eo { (s, o) } else { (o, s) };
+    light.wreck.strike(lift, p);
+    heavy.wreck.strike(-lift, p);
 }
 
 /// A crashing car against one that stays rigid.
