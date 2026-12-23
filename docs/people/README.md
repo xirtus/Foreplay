@@ -21,6 +21,10 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
 ![Women](bodies-builds-women.jpg)
 ![Men](bodies-builds-men.jpg)
 
+People in these pictures come with their own skin, eyes, brows and hair; `grid=1` draws a plain grey mannequin
+instead, for judging shape, and `hair=0` leaves the hair out.
+
+Everyone has a natural [resting face](face-controls.md#at-rest) and blinks and looks around in games.
 Every part of the face can be moved, and faces follow hormones, age and weight:
 see [face-controls.md](face-controls.md).
 
@@ -38,10 +42,31 @@ see [face-controls.md](face-controls.md).
   (`tests/body_shape.rs`). `Person::tape` reads the measurements back. -2 to 2 is the everyday range, 5 the limit.
   The step sizes are our estimate of one standard deviation among adults, not taken from a survey table.
   The recipe's mass is matched before the sliders; `Person::mass_kg` reports the finished body.
-- **Named builds** (`BODY_TYPES`): Willow, Runner, Classic, Straight, Pear, Lifter, Curvy, Full (women) and Lean,
-  Everyman, Swimmer, Statue, Titan, Stocky, Dad, Giant (men). `body_type("Statue").unwrap().recipe(seed)` makes a
-  new person with that build, `recipe.with_build(b)` puts it on someone you have.
-  Bodies are adults only and smooth at the groin, as if under underwear.
+- **Sculpted form** (`PersonRecipe::sculpt`, 1 by default): the scan average is blurry, so the body takes the chest,
+  waist, back and seat of Blender Studio's CC0 woman and man, laid onto our mesh. 0 is the plain scan.
+- **Real measurements** (`PersonRecipe::measured`, 1 by default): sliders that bring an average body to what 1,986
+  women and 4,082 men of the ANSUR II survey measure at that height and weight. Under a body mass index of about 19
+  weight comes off flesh and muscle, not off the ribs. Very thin bodies are set by eye: the survey has none.
+- **Named builds** (`BODY_TYPES`, 31): women Petite, Wisp, Reed, Runway, Willow, Runner, Classic, Classic slim,
+  Hourglass, Straight, Pear, Lifter, Curvy, Full, Grand, and the earlier "Classic, first cut"; men Rail, Wiry, Slack,
+  Compact, Lean, Everyman, Swimmer, Statue, Bodybuilder, Titan, Stocky, Dad, Giant, Tower, Colossus. From 43 to
+  195 kg and 1.50 to 2.08 m. `recipe.with_first_build(b)` gives a build as it was before the sculpted form.
+  `body_type("Statue").unwrap().recipe(seed)` makes a new person with that build, `recipe.with_build(b)` puts it on
+  someone you have. Bodies are adults only and smooth at the groin, as if under underwear.
+- **Hormones** (`PersonRecipe::set_hormones`): estrogen and testosterone, two separate sliders from 0 to 1. Typical
+  levels for the build change nothing; the rest widens hips or shoulders, moves fat and grows muscle.
+- **Life** (`PersonRecipe::set_life`): age (18 to 95), fitness and weight. `Life::at(t)` runs through a whole adult
+  life with one slider, `Life::stoop` adds the posture. Age lowers chest, belly and seat, thins the limbs and
+  rounds the upper back. Both kinds write into the recipe's own fields and can be moved
+  back without a trace.
+- **Layers** (`PersonRecipe::layers`, a `BodyLayers`): 17 muscle groups (left and right apart), `tone` (how sharply
+  muscles show), 13 fat pads in centimetres and 14 bones in standard deviations, each on its own. Muscles and tone
+  need Persona (`persona_person` or `defined_person`).
+  How strongly hormones, life and layers act is our estimate, set by eye.
+
+![Hormones](body-hormones.jpg)
+![Range](body-range.jpg)
+
 - **Muscle definition**: `people_bridge::defined_person(&recipe, None)` adds Persona's surface muscles from the
   recipe's `body_fat` and `muscle`. `persona_person` does so for every recipe that uses the sliders.
 - **Head shape**: the scan average face is soft (wide, pudgy noses and jaws). Every person's head
@@ -81,9 +106,11 @@ see [face-controls.md](face-controls.md).
 
 - **Living skin** (`LivingSkin`): skin that slides, folds, sweats, flushes and shivers, with a dial for
   each: [living-skin.md](living-skin.md).
+- **Jiggle** (`Jiggle`): fat and slack muscle lag, swing and settle on every body, and the chest
+  breathes: [jiggle.md](jiggle.md).
 
 ## Costs (this container, one CPU core, release)
-- Build a person: ~120 ms (shape + Genny skeleton fit + rig), 150 to 250 ms with body sliders and muscles. Do it at load time.
+- Build a person: 100 to 270 ms (shape + mass + Genny skeleton fit + rig), the thinnest take longest. Do it at load time.
 - `shapely_person`: about 0.65 s more (tape-measure fit); build on a worker thread.
 - Pose + skin 18,439 vertices: 0.13 ms; render mesh 0.25 ms (`people_bench`).
 
@@ -98,6 +125,7 @@ Persona's anatomy layer: `cargo run --release -p foreplay-persona --example cook
 `scripts/people/cook_hands_feet.py`, which writes `crates/foreplay-people/data/hands_feet.fphf`.
 
 ## Known gaps
+- Against the survey, very heavy women are still about 2 cm narrow at the shoulders and 4 cm thin at the neck.
 - Fat and muscle follow the bones; on this fast path they do not swing or press against each other
   (`GennyCharacter` has the tissue solver).
 - Eyeballs, lashes and brows come from Persona (`people_face`); the game crowd draw path does not use

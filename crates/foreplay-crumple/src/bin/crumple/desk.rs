@@ -5,7 +5,7 @@ use crate::paint;
 use bevy_math::Vec3;
 use foreplay_crumple::solver::Wall;
 use foreplay_crumple::trace::{Bvh, Camera, Scene, Sky, Studio, develop};
-use foreplay_crumple::{CARS, kit};
+use foreplay_crumple::{CARS, cycles::CYCLES, kit};
 use std::error::Error;
 use std::path::Path;
 
@@ -35,10 +35,10 @@ impl Args {
     }
 }
 
-pub fn sky(file: &str, turn: f32) -> Result<Sky, Box<dyn Error>> {
+pub fn sky(file: &str, turn: f32, gain: f32) -> Result<Sky, Box<dyn Error>> {
     let img = image::open(file)?.into_rgb32f();
     let (w, h) = (img.width() as usize, img.height() as usize);
-    Ok(Sky::new(w, h, img.pixels().map(|p| Vec3::from(p.0)).collect(), turn, 1.0))
+    Ok(Sky::new(w, h, img.pixels().map(|p| Vec3::from(p.0)).collect(), turn, gain))
 }
 
 pub fn picture(scene: &Scene, sky: &Sky, cam: &Camera, size: (usize, usize), samples: u32, out: &Path) -> Result<(), Box<dyn Error>> {
@@ -62,7 +62,8 @@ pub fn size(a: &Args) -> Result<(usize, usize), Box<dyn Error>> {
 /// `--car NAME`; the first of them when nothing is said.
 pub fn car(a: &Args) -> Result<kit::Car, Box<dyn Error>> {
     let want = a.text("--car").unwrap_or(CARS[0].name);
-    CARS.iter().copied().find(|c| c.name == want).ok_or_else(|| format!("no car {want}; there are {}", CARS.iter().map(|c| c.name).collect::<Vec<_>>().join(", ")).into())
+    let all = || CARS.iter().copied().chain(CYCLES.iter().map(|c| c.car));
+    all().find(|c| c.name == want).ok_or_else(|| format!("no car {want}; there are {}", all().map(|c| c.name).collect::<Vec<_>>().join(", ")).into())
 }
 
 /// A road and a wall just ahead of the car.

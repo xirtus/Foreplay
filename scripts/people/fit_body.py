@@ -17,14 +17,22 @@ A-pose or arms down.
 
 Writes three files to ~/Foreplay Bodies (or --out):
     NAME.fpbody          the preset: a dozen numbers, nothing of the model
-    NAME-compare.png     the model and our body, front and side, outlines on top
+    NAME-compare.png     the model and our body, front, side and back, outlines on top
     NAME-report.txt      tape measures, closeness, every slider (and .json)
+
+--wrap also lays our body onto the model's skin, so chest, stomach, face
+and every other surface come out like the model's, not just its tape
+measures. It writes NAME.fpwrap beside the preset (one small offset per
+vertex of our own mesh, loaded by BodyPreset::load) and
+NAME-wrap-compare.png. A wrap is close to a copy of the model's shape: only
+wrap models you made, CC0 models, or models whose owner lets you. A preset
+can always be shared without its .fpwrap.
 
 A folder or several files also writes summary.csv (every measure, slider
 and closeness per body) and reach.md (where our controls fall short).
 
 Use the preset in a game:
-    let preset = BodyPreset::from_text(&std::fs::read_to_string("NAME.fpbody")?);
+    let preset = BodyPreset::load(Path::new("NAME.fpbody"))?;  // with NAME.fpwrap if there
     let person = preset.person(seed)?;
 
 Adults only. Use models you made yourself, CC0 models, or models you have
@@ -372,6 +380,8 @@ def fit_one(model, name, out, a):
             cmd += ["--sex", a.sex]
         if a.height:
             cmd += ["--height", str(a.height)]
+        if a.wrap:
+            cmd += ["--wrap"]
         r = subprocess.run(cmd, cwd=REPO)
         # The temporary copy of the model is deleted here, with the folder.
     return r.returncode == 0
@@ -430,6 +440,9 @@ def main():
     ap.add_argument("--height", type=float, help="real height in metres, if the model's units are odd")
     ap.add_argument("--fat", type=float, default=0.25, help="body fat fraction (sets mass, not shape)")
     ap.add_argument("--out", help="folder for the presets (default: ~/Foreplay Bodies)")
+    ap.add_argument("--wrap", action="store_true",
+                    help="also copy the model's surface shape onto our body (NAME.fpwrap); "
+                         "only for your own, CC0 or permitted models")
     ap.add_argument("--yes", action="store_true", help="skip the adults-only question")
     ap.add_argument("--no-open", action="store_true", help="don't open the picture")
     a = ap.parse_args()
@@ -442,6 +455,9 @@ def main():
     elif not a.yes:
         print(NOTICE)
         if input("Are these adult bodies you may use? [y/N] ").strip().lower() not in ("y", "yes"):
+            sys.exit(0)
+        if a.wrap and input("--wrap copies each model's own shape. Do you own these models, are they CC0, "
+                            "or has their owner let you? [y/N] ").strip().lower() not in ("y", "yes"):
             sys.exit(0)
     files = []
     for m in a.models:

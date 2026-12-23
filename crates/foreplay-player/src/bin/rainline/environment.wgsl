@@ -336,8 +336,9 @@ fn masked(uv: vec2<f32>, surface: u32) -> bool {
         wood = v.hinge.xy;
         wood_axis = vec3<f32>(vec3<u32>(v.hinge_axis,v.hinge_axis>>10u,v.hinge_axis>>20u)
             & vec3(1023u)) / 1023.0;
-    } else if v.surface == 76u {
+    } else if v.surface == 76u || v.surface == 5u {
         wood = v.hinge.xy;
+        wood_axis.x = select(wood_axis.x,v.hinge.z,v.surface == 5u);
     } else if v.surface == 66u || v.surface == 67u {
         wood = v.hinge.xy;
         wood_axis.x = v.hinge.z;
@@ -901,28 +902,40 @@ fn road_frame(coord_dx: vec2<f32>,coord_dy: vec2<f32>,
 }
 // Stone is told apart up to pixels this wide; past it the bed is flat and one sample does.
 const STONE_SEEN: f32 = 0.006;
-struct GravelRoad { bed: Bed, tone: f32, windrow: f32 }
-fn gravel_road(p: vec2<f32>,px: f32) -> GravelRoad {
+struct GravelRoad { bed: Bed, tone: f32, print: f32 }
+fn gravel_road(p: vec2<f32>,wheel: f32,wash: f32,px: f32) -> GravelRoad {
     let offset = abs(p.x);
     let side = select(-1.0,1.0,p.x>=0.0);
-    let wheel = 0.91+0.043*sin(p.y*0.58+side*1.60);
-    let rut = 1.0-smoothstep(0.08,0.34,abs(offset-wheel));
+    let rut = 1.0-smoothstep(0.12,0.42,abs(wheel));
     let deposits = 0.61*noise(p*vec2(3.4,1.22))+0.39*noise(p*vec2(8.7,4.9)+vec2(4.31,-6.7));
     let bank = smoothstep(1.23,1.70,offset);
     let windrow = clamp(bank*(0.68+deposits*0.62)+(1.0-rut)*deposits*0.57,0.03,1.0);
     let earth = mix(vec3(0.150,0.118,0.082),vec3(0.205,0.168,0.122),deposits);
-    return GravelRoad(gravel_bed(p,px,0.034,windrow,0.80*rut,earth,3u),deposits,windrow);
+    var bed = gravel_bed(p,px,0.034,windrow,0.80*rut,earth,3u);
+    let tyres = wheel_prints(p,wheel,px);
+    let clear = (1.0-bank)*(1.0-0.8*wash);
+    let print = tyres.y*clear;
+    bed.h = bed.h*(1.0-0.75*print)+tyres.x*clear;
+    // packed, damper earth at the bottom of a print; stones are pushed under
+    bed.c = mix(bed.c,earth*0.62,0.72*print);
+    bed.c = mix(bed.c,earth*0.70,0.45*wash);
+    return GravelRoad(bed,deposits,print);
 }
 fn road_material(v: Pixel,n: vec3<f32>,coord_dx: vec2<f32>,coord_dy: vec2<f32>,
                  world_dx: vec3<f32>,world_dy: vec3<f32>) -> Material {
     let px = road_pixel(coord_dx,coord_dy);
-    let road = gravel_road(v.uv,px);
+    // the vertex counts wheel distance from 10 m; 0 is gravel no car drives on
+    let wheel = select(9.0,v.wood_profile.x-10.0,v.wood_profile.x>5.0);
+    let wash = clamp(v.wood_axis.x,0.0,1.0);
+    let road = gravel_road(v.uv,wheel,wash,px);
     var finish = n;
-    if px < STONE_SEEN {
-        let e = max(px,0.0006);
+    if px < 0.020 {
+        let e = clamp(px,0.0006,0.008);
         let f = road_frame(coord_dx,coord_dy,world_dx,world_dy);
-        let slope = vec2(gravel_road(v.uv+vec2(e,0.0),px).bed.h,gravel_road(v.uv+vec2(0.0,e),px).bed.h)-road.bed.h;
-        finish = normalize(n-(f.across*slope.x+f.along*slope.y)/e);
+        let outward = select(-1.0,1.0,v.uv.x>=0.0);
+        let slope = vec2(gravel_road(v.uv+vec2(e,0.0),wheel+e*outward,wash,px).bed.h,
+            gravel_road(v.uv+vec2(0.0,e),wheel,wash,px).bed.h)-road.bed.h;
+        finish = normalize(n-(f.across*slope.x+f.along*slope.y)/e*(1.0-smoothstep(0.012,0.020,px)));
     }
     let verge = smoothstep(1.95,2.48,abs(v.uv.x));
     let color = mix(road.bed.c*mix(0.82,1.08,road.tone),v.color*0.81,verge*0.64);

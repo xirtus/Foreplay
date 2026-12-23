@@ -92,6 +92,11 @@ const FIRST: usize = 8;
 const GROUP: usize = 4;
 const APART: usize = 14;
 
+/// What a bus or a truck needs beyond the room of a car, metres to each end.
+fn extra(car: usize) -> f32 {
+    if CARS[car].weighs > 3500.0 { 3.5 } else { 0.0 }
+}
+
 /// A thread beside the game that gets one car after another ready.
 fn order(spots: Vec<Spot>) -> std::io::Result<Coming> {
     let (ask, asked) = std::sync::mpsc::channel();
@@ -126,8 +131,10 @@ fn spots(lay: &Layout, world: &dyn WorldQuery, parked: &[Vehicle], which: &[usiz
         while k < n && out.len() < which.len() {
             let (p, yaw) = spot_on(&ring.pts, near + k, 5.0);
             k += 1;
-            let free = !world.blocked(Vec3::new(p.x, world.height(p.x, p.z), p.z), 1.6);
-            if free && parked.iter().map(|c| c.pos).chain(out.iter().map(|o| o.at)).all(|q| q.distance(p) > 9.0) {
+            let more = extra(which[out.len()]);
+            let along = Vec3::new(yaw.sin(), 0.0, yaw.cos()) * more;
+            let free = [p - along, p, p + along].iter().all(|q| !world.blocked(Vec3::new(q.x, world.height(q.x, q.z), q.z), 1.6));
+            if free && parked.iter().map(|c| (c.pos, 0.0)).chain(out.iter().map(|o| (o.at, extra(o.car)))).all(|(q, m)| q.distance(p) > 9.0 + more + m) {
                 out.push(Spot { at: p, yaw, car: which[out.len()], asked: false });
                 if out.len() >= FIRST && (out.len() - FIRST).is_multiple_of(GROUP) {
                     k += gap;
@@ -215,11 +222,14 @@ fn paint(f: Finish, trim: &Trim) -> Paint {
         Finish::Steel | Finish::Tube => m([0.40, 0.40, 0.41], 1.0, 0.45, 0.45),
         Finish::Iron => m([0.10; 3], 0.5, 0.65, 0.4),
         Finish::Silver => m([0.46, 0.46, 0.47], 0.55, 0.45, 0.9),
+        Finish::Brushed => m([0.50, 0.495, 0.48], 0.95, 0.40, 1.0),
+        Finish::Copper => m([0.72, 0.38, 0.23], 1.0, 0.24, 0.9),
         Finish::Alloy => m([0.70, 0.70, 0.71], 1.0, 0.32, 0.6),
         Finish::Glass | Finish::Pane => clear([0.02, 0.03, 0.028], 0.22),
         Finish::LampGlass => clear([0.5, 0.52, 0.53], 0.10),
         Finish::RedLens => clear([0.42, 0.008, 0.006], 0.80),
         Finish::AmberLens => clear([0.60, 0.17, 0.01], 0.75),
+        Finish::BlueLens => clear([0.03, 0.10, 0.62], 0.75),
         Finish::Tape => Paint { mat: mat::GLOSS_PAINT, ..m([0.23, 0.008, 0.015], 0.0, 0.3, 1.0) },
         Finish::Red => Paint { mat: mat::GLOSS_PAINT, ..m([0.42, 0.01, 0.01], 0.0, 0.2, 1.0) },
         Finish::Amber => Paint { mat: mat::GLOSS_PAINT, ..m([0.60, 0.17, 0.01], 0.0, 0.2, 1.0) },
@@ -236,7 +246,7 @@ fn paint(f: Finish, trim: &Trim) -> Paint {
 }
 
 fn see_through(f: Finish) -> bool {
-    matches!(f, Finish::Glass | Finish::Pane | Finish::LampGlass | Finish::RedLens | Finish::AmberLens)
+    matches!(f, Finish::Glass | Finish::Pane | Finish::LampGlass | Finish::RedLens | Finish::AmberLens | Finish::BlueLens)
 }
 
 /// What can be drawn in one go: everything solid, and everything one can see through.

@@ -34,9 +34,12 @@ const SWING: f32 = 0.16;
 const STRAY: f32 = 0.35;
 /// How far a piece pressed into the lawn comes up again in a step.
 const LIFT: f32 = 0.012;
-/// Metres that a piece may move in so many steps and still count as lying still.
+/// Metres that a piece may move in so many seconds and still count as lying still. Scraps jammed
+/// inside tonnes of wall keep nudging it, so heavy pieces may move more: twice as far from 1.6 t,
+/// five times from 25 t.
 const CREEP: f32 = 0.025;
-const REST: u16 = 30;
+const HEAVY: f32 = 200.0;
+const REST: f32 = 0.5;
 /// Share of its speed with which a falling piece may bounce, and the speed, m/s, that anything may
 /// get upwards from a push.
 const BOUNCE: f32 = 0.25;
@@ -83,12 +86,13 @@ pub struct Tally {
 impl Body {
     /// Counts the steps in which the piece stayed where it is, trembling or creeping aside. True
     /// when it has lain still long enough.
-    fn lies(&mut self, at: Vec3, turned: Quat) -> bool {
-        if at.distance_squared(self.anchor.0) > CREEP * CREEP || turned.dot(self.anchor.1).abs() < 0.9985 {
+    fn lies(&mut self, at: Vec3, turned: Quat, mass: f32, dt: f32) -> bool {
+        let creep = CREEP * (mass / HEAVY).cbrt().max(1.0);
+        if at.distance_squared(self.anchor.0) > creep * creep || turned.dot(self.anchor.1).abs() < 0.9985 {
             (self.anchor, self.still) = ((at, turned), 0);
         }
         self.still += 1;
-        self.still > REST
+        f32::from(self.still) * dt > REST
     }
 }
 
@@ -475,6 +479,9 @@ impl Wreck {
         w.integration_parameters.dt = dt;
         w.integration_parameters.normalized_max_corrective_velocity = 1.5;
         w.integration_parameters.num_solver_iterations = 4;
+        // sweeping every fast piece against all that lies still costs a third of a step, and `step`
+        // lifts out what slips into the ground
+        w.integration_parameters.max_ccd_substeps = 0;
         // the ground: rapier's height fields are Y up
         // land laid out by hand has kerbs and pits, and is small
         let (n, step) = if self.ground.shape.is_some() { (501usize, 0.16f32) } else { (321, 0.5) };
@@ -534,7 +541,9 @@ impl Wreck {
                 let c = self.parts[i as usize].center;
                 (l.min(c), h.max(c))
             });
-            self.stir(lo - Vec3::splat(0.6), hi + Vec3::splat(0.6));
+            // but not tonnes of wall beside a loose brick: `drop_floating` sees when those lose their hold
+            let mass: f32 = parts.iter().map(|&i| self.mass[i as usize]).sum();
+            self.stir_up_to(lo - Vec3::splat(0.6), hi + Vec3::splat(0.6), 50.0 * mass);
         }
         let (mut q, mut t) = self.pose(from);
         let mut w = match &self.bodies[from as usize] {
@@ -852,9 +861,14 @@ impl Wreck {
 
     /// Lets settled pieces inside a box move again, for when what they lie on is about to go.
     pub fn stir(&mut self, lo: Vec3, hi: Vec3) {
+        self.stir_up_to(lo, hi, f32::MAX);
+    }
+
+    fn stir_up_to(&mut self, lo: Vec3, hi: Vec3, most: f32) {
         for id in 1..self.bodies.len() {
             let near = self.bodies[id].as_ref().is_some_and(|b| {
                 b.settled
+                    && (b.chip.is_some() || self.world.bodies[b.handle].mass() < most)
                     && b.parts.iter().any(|&i| {
                         let c = self.parts[i as usize].center;
                         c.cmpgt(lo).all() && c.cmplt(hi).all()
@@ -930,16 +944,17 @@ impl Wreck {
     /// Forces that touching pieces put on each other in the last step.
     fn read_contacts(&mut self) {
         let dt = self.solver.dt;
-        let mut found = Vec::new();
-        for c in self.world.contact_pairs() {
-            // wood and plaster give: a blow lasts longer than one step
-            let f = c.total_impulse() * (BLUNT / dt);
-            if f.length_squared() < 100.0 {
-                continue;
-            }
-            let id = |h| self.world.colliders.get(h).map_or(0, |c| c.user_data as u32);
-            found.push((id(c.collider1), id(c.collider2), f));
-        }
+        let pairs: Vec<_> = self.world.contact_pairs().collect();
+        let id = |h| self.world.colliders.get(h).map_or(0, |c| c.user_data as u32);
+        let found: Vec<(u32, u32, Vec3)> = pairs
+            .into_par_iter()
+            .with_min_len(1024)
+            .filter_map(|c| {
+                // wood and plaster give: a blow lasts longer than one step
+                let f = c.total_impulse() * (BLUNT / dt);
+                (f.length_squared() >= 100.0).then(|| (id(c.collider1), id(c.collider2), f))
+            })
+            .collect();
         for (a, b, f) in found {
             for (i, f) in [(a, -f), (b, f)] {
                 if i > 0 {
@@ -1088,7 +1103,7 @@ impl Wreck {
                 let rb = &self.world.bodies[b.handle];
                 b.before = rb.linvel();
                 b.place = (rb.position().rotation, rb.position().translation);
-                if b.lies(q * mid + t, q) && shake == Vec3::ZERO {
+                if b.lies(q * mid + t, q, rb.mass(), dt) && shake == Vec3::ZERO {
                     b.settled = true;
                     self.world.bodies[b.handle].set_body_type(r3d::RigidBodyType::Fixed, false);
                     // the next small bits land on it, and a heap grows
@@ -1163,7 +1178,7 @@ impl Wreck {
             self.changed[k] = true;
             if let Some(b) = &mut self.bodies[id as usize] {
                 b.chip = Some(c);
-                if b.lies(c.center, c.rotation) && shake == Vec3::ZERO {
+                if b.lies(c.center, c.rotation, 0.0, self.solver.dt) && shake == Vec3::ZERO {
                     b.settled = true;
                     b.chip = Some(Chip { v: Vec3::ZERO, w: Vec3::ZERO, ..c });
                     // the next bits land on it, and a heap grows
@@ -1362,11 +1377,12 @@ impl Wreck {
         }
     }
 
-    /// Wakes pieces that came to rest on something that has left since.
+    /// Wakes pieces that came to rest on something that has left since, or beside their balance.
     fn drop_floating(&mut self) {
         const CELL: f32 = 0.4;
         let key = |v: Vec3| (v / CELL).floor().as_ivec3();
         let mut grid: std::collections::HashMap<bevy_math::IVec3, Vec<u32>> = std::collections::HashMap::new();
+        let mut solid = grid.clone();
         let resting = |s: &Self, id: u32| s.rests(id);
         // up from the ground and from what stands or still moves, which will be looked at later
         let mut open = Vec::new();
@@ -1378,12 +1394,17 @@ impl Wreck {
             if !resting(self, self.body_of[i]) || p.center.z - r.z < self.ground.height(p.center.x, p.center.y) + 0.12 {
                 open.push(i as u32);
             }
-            if resting(self, self.body_of[i]) {
+            let lies = resting(self, self.body_of[i]);
+            if lies || (self.body_of[i] == 0 && !flimsy(p)) {
                 let (lo, hi) = (key(p.center - r - Vec3::splat(0.05)), key(p.center + r + Vec3::splat(0.05)));
                 for x in lo.x..=hi.x {
                     for y in lo.y..=hi.y {
                         for z in lo.z..=hi.z {
-                            grid.entry(bevy_math::IVec3::new(x, y, z)).or_default().push(i as u32);
+                            let at = bevy_math::IVec3::new(x, y, z);
+                            solid.entry(at).or_default().push(i as u32);
+                            if lies {
+                                grid.entry(at).or_default().push(i as u32);
+                            }
                         }
                     }
                 }
@@ -1416,8 +1437,46 @@ impl Wreck {
                 }
             }
         }
+        // what lies on something must have it under its middle, or it tips over
+        let mut under = vec![(bevy_math::Vec2::MAX, bevy_math::Vec2::MIN); self.bodies.len()];
+        let mut mids = vec![(Vec3::ZERO, 0.0f32); self.bodies.len()];
+        for (i, p) in self.parts.iter().enumerate().filter(|(i, _)| !self.gone[*i]) {
+            let m = &mut mids[self.body_of[i] as usize];
+            *m = (m.0 + p.center * self.mass[i], m.1 + self.mass[i]);
+        }
+        for (i, p) in self.parts.iter().enumerate() {
+            let id = self.body_of[i] as usize;
+            if self.gone[i] || !held[id] {
+                continue;
+            }
+            let r = p.reach() + Vec3::splat(0.03);
+            let mid = mids[id].0 / mids[id].1;
+            let mut lean = |lo: Vec3, hi: Vec3| {
+                if lo.cmple(hi).all() && lo.z < mid.z {
+                    under[id] = (under[id].0.min(lo.truncate()), under[id].1.max(hi.truncate()));
+                }
+            };
+            if p.center.z - r.z < self.ground.height(p.center.x, p.center.y) + 0.12 {
+                lean(p.center - r, p.center + r);
+            }
+            let (lo, hi) = (key(p.center - r), key(p.center + r));
+            for x in lo.x..=hi.x {
+                for y in lo.y..=hi.y {
+                    for z in lo.z..=hi.z {
+                        for &k in solid.get(&bevy_math::IVec3::new(x, y, z)).into_iter().flatten() {
+                            let o = &self.parts[k as usize];
+                            if self.body_of[k as usize] as usize != id {
+                                lean((p.center - r).max(o.center - o.reach()), (p.center + r).min(o.center + o.reach()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
         for id in 1..self.bodies.len() {
-            if !held[id] && resting(self, id as u32) {
+            let mid = (mids[id].0 / mids[id].1.max(1.0e-6)).truncate();
+            let tips = held[id] && (mid.cmplt(under[id].0).any() || mid.cmpgt(under[id].1).any());
+            if (!held[id] || tips) && resting(self, id as u32) {
                 self.wake(id);
             }
         }

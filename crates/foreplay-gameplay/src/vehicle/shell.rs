@@ -13,7 +13,7 @@ use super::{SIM_DT, Vehicle, VehicleEvent};
 use crate::WorldQuery;
 use bevy_math::{Quat, Vec2, Vec3};
 use foreplay_crumple::kit::Drives;
-use foreplay_crumple::live::{EASE, Face, Hold, Pattern, STEP, Scrap, Whose, Wreck};
+use foreplay_crumple::live::{Door, EASE, Face, Hold, Pattern, STEP, Scrap, Whose, Wreck};
 use std::sync::Arc;
 
 /// Closing speed (m/s) at which metal starts to give.
@@ -22,6 +22,8 @@ pub const CRASH_SPEED: f32 = 2.5;
 pub const SLAM_SPEED: f32 = 5.0;
 /// No crash is followed for longer than this (s).
 const LONGEST: f32 = 0.4;
+/// Seconds a door takes to open or shut.
+const DOOR_TIME: f32 = 0.8;
 /// Pieces lying about that belong to one car.
 const MAX_SCRAPS: usize = 40;
 
@@ -58,6 +60,9 @@ pub struct Shell {
     hull: (Vec3, Vec3),
     revision: u32,
     lost: Vec<(PartKind, Vec3)>,
+    /// How far each door is meant to stand open, and where it is on its way, both 0 to 1.
+    wanted: Vec<f32>,
+    on_way: Vec<f32>,
 }
 
 fn archetype(t: &Drives) -> VehicleArchetype {
@@ -129,6 +134,7 @@ impl Shell {
         let p = &pattern;
         let origin = Vec3::new(0.0, p.hubs[0].y + 0.55 * 0.42, 0.5 * (p.hubs[0].z + p.hubs[2].z));
         let hull = (p.bounds.0 - origin, p.bounds.1 - origin);
+        let doors = p.doors.len();
         Self {
             wreck: Wreck::new(pattern),
             origin,
@@ -147,6 +153,8 @@ impl Shell {
             hull,
             revision: 0,
             lost: vec![],
+            wanted: vec![0.0; doors],
+            on_way: vec![0.0; doors],
         }
     }
 
@@ -198,6 +206,34 @@ impl Shell {
         (p, n)
     }
 
+    /// Everything that opens, in the order [`Vehicle::open_door`] counts them.
+    #[must_use]
+    pub fn doors(&self) -> &[Door] {
+        &self.wreck.pattern.doors
+    }
+
+    /// Is this door open, or on its way?
+    #[must_use]
+    pub fn door_is_open(&self, door: usize) -> bool {
+        self.wanted[door] > 0.0
+    }
+
+    fn step_doors(&mut self, dt: f32) {
+        for k in 0..self.wanted.len() {
+            let (to, now) = (self.wanted[k], self.on_way[k]);
+            if to == now {
+                continue;
+            }
+            let next = if to > now { (now + dt / DOOR_TIME).min(to) } else { (now - dt / DOOR_TIME).max(to) };
+            self.on_way[k] = next;
+            // off with a push, to rest on its stop
+            if !self.wreck.swing(k, next * next * (3.0 - 2.0 * next)) {
+                (self.wanted[k], self.on_way[k]) = (0.0, 0.0);
+            }
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
     /// Points of a pane on the unharmed car, in the frame of the car.
     #[must_use]
     pub fn pane(&self, pane: Pane) -> Vec<Vec3> {
@@ -236,6 +272,46 @@ impl Vehicle {
     #[must_use]
     pub fn shell(&self) -> Option<&Shell> {
         self.shell.as_deref()
+    }
+
+    /// Open or shut one of [`Shell::doors`]. False when it is not there any more, or metal is folding.
+    pub fn open_door(&mut self, door: usize, open: bool) -> bool {
+        let Some(s) = &mut self.shell else { return false };
+        if door >= s.wanted.len() || s.crashing || !s.wreck.swings(door) {
+            return false;
+        }
+        s.wanted[door] = f32::from(u8::from(open));
+        if open && s.doors()[door].along.z > 0.5 {
+            // a canopy that slides forward needs the room over the hood
+            for k in 0..s.wanted.len() {
+                if s.doors()[k].name == "hood" {
+                    s.wanted[k] = 0.0;
+                }
+            }
+        }
+        true
+    }
+
+    /// The door, hood or lid that somebody at `from` can lay a hand on: the nearest one still
+    /// hanging on its hinge, no farther than `reach` metres.
+    #[must_use]
+    pub fn door_near(&self, from: Vec3, reach: f32) -> Option<usize> {
+        let s = self.shell.as_ref()?;
+        let p = &s.wreck.pattern;
+        let at = self.rot.inverse() * (from - self.pos) + s.origin;
+        let far = |k: usize| {
+            let b = s.doors()[k].bodies[0];
+            let points = p.parts.iter().filter(|x| x.body == b).flat_map(|x| &p.skin.points[x.points.start as usize..x.points.end as usize]);
+            // height does not matter: a hand goes up and down
+            points.map(|x| Vec2::new(x.x - at.x, x.z - at.z).length()).fold(f32::MAX, f32::min)
+        };
+        (0..s.doors().len()).filter(|&k| s.wreck.swings(k)).map(|k| (far(k), k)).filter(|x| x.0 < reach).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
+    }
+
+    pub(super) fn step_doors(&mut self, dt: f32) {
+        if let Some(s) = &mut self.shell {
+            s.step_doors(dt);
+        }
     }
 
     /// Lower and upper corner of the body box (only x and z are used).

@@ -24,7 +24,7 @@ pollster = { workspace = true }
 image = { workspace = true, optional = true }
 foreplay-quarry = { path = "../foreplay-quarry", optional = true }
 foreplay-iguazu = { path = "../foreplay-iguazu", optional = true }
-matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "944192b", optional = true }
+matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "c9cfb8a", optional = true }
 
 [dev-dependencies]
 foreplay-quarry = { path = "../foreplay-quarry" }
@@ -37,6 +37,8 @@ foreplay-flora = { path = "../foreplay-flora" }
 # The Golden Gate example (the strait) and the vernacular set stand on TerrainForge land.
 foreplay-terrain = { path = "../foreplay-terrain" }
 foreplay-ir = { path = "../foreplay-ir" }
+# Paintings on the high vaults of the Gothic example.
+matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "c9cfb8a" }
 bevy_math = { workspace = true }
 image = { workspace = true }
 # What the wrecking ball did, for the film.

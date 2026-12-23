@@ -22,6 +22,7 @@ $F plan OUT                     # ride every shot, print what happened and the h
 $F park OUT 1 2 3               # parks from above
 $F sheet OUT line 0.2 384 1     # contact sheet: every 0.2 s, 384 px, quick world
 $F still OUT 1280 treflip 2.4   # one finished frame
+$F feet OUT 1280 treflip 3.8 4.2  # the same moments close on the feet
 $F film OUT 1280 [SHOT..]       # numbered frames; goes on where it stopped
 ```
 
@@ -39,7 +40,5 @@ stand back up. The back foot catches a touch before the front.
 
 ## Not done yet
 
-- The player on the island still rides with `play/skate.rs`'s own pose; `Rider`
-  takes the same rig and can replace it.
-- Bails end the ride; the hand-off to the ragdoll is not wired to this body.
+- A board that hits an edge is run out on foot; hard falls do not go down yet.
 - Fingers stay relaxed; a grab closes the hand's reach, not each finger.

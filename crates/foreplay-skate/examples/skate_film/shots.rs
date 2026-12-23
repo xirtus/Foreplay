@@ -13,7 +13,7 @@ use foreplay_physics::skate_v2::{
 };
 use foreplay_skate::park::{ObstacleKind, Park, ParkSpec};
 use foreplay_skate::pilot::Slide;
-use foreplay_skate::{Move, Pilot, Rider};
+use foreplay_skate::{Move, Pilot, Rider, SkaterBody};
 
 pub fn spec() -> ParkSpec {
     ParkSpec {
@@ -71,6 +71,8 @@ pub enum View {
     },
     /// Through the skater's own eyes, looking down (`rad`) at board and ground.
     Eyes { down: f32, lens: Lens },
+    /// Close on the feet, for judging them: rolls along at the toe side.
+    Feet,
 }
 
 pub struct Shot {
@@ -103,12 +105,23 @@ pub struct Take {
     eyes: [Vec<Vec3>; 3],
     /// Film second → ride second, at 240 a second.
     time: Vec<f32>,
-    view: View,
+    pub view: View,
     park: Park,
     log: Vec<String>,
 }
 
+impl Shot {
+    /// For looking at one movement, not part of the film.
+    pub fn is_study(&self) -> bool {
+        self.name == "pad-hit"
+    }
+}
+
 const STEP: f32 = FIXED_DT_120HZ;
+
+fn smoothstep(x: f32) -> f32 {
+    crate::world::step(0.0, 1.0, x)
+}
 
 fn blur(v: &[Vec3], seconds: f32) -> Vec<Vec3> {
     let r = (seconds / STEP) as isize;
@@ -124,6 +137,9 @@ fn blur(v: &[Vec3], seconds: f32) -> Vec<Vec3> {
         })
         .collect()
 }
+
+/// How far that line turns off the park's own (`rad`).
+const PAST_PAD: f32 = -0.24;
 
 impl Take {
     pub fn new(park: &Park, shot: &Shot, scale: f32) -> Self {
@@ -142,7 +158,9 @@ impl Take {
         rig.forward = Vec3::new(d.x, 0.0, d.y);
         rig.rider_vel = rig.forward * shot.speed;
         let mut pilot = Pilot::new(shot.moves.clone());
-        let mut rider = Rider::new(&rig, scale, false);
+        let shape = park.shape.clone();
+        let mut rider =
+            Rider::new(&rig, scale, false).on_floor(move |p| shape.height(Vec2::new(p.x, p.z)));
         let (mut riders, mut mid, mut flights, mut log) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut end = None;
@@ -169,7 +187,7 @@ impl Take {
                 ));
             }
             if rig.state == SkateState::Bailed {
-                if end.is_none() {
+                if was != SkateState::Bailed {
                     log.push(format!("{t:.2} FELL {:?}", rig.last_bail.map(|b| b.reason)));
                 }
                 end = end.or(Some(t));
@@ -190,7 +208,14 @@ impl Take {
                 ));
             }
             riders.push(rider.clone());
-            mid.push(rig.board.position + rig.up * 0.62);
+            // Who falls is followed, not the board.
+            mid.push(
+                rider
+                    .runout()
+                    .map_or(rig.board.position + rig.up * 0.62, |r| {
+                        r.hips() - Vec3::Y * 0.25
+                    }),
+            );
             if pilot.done() {
                 end = end.or(Some(t));
             }
@@ -265,6 +290,11 @@ impl Take {
         }
     }
 
+    /// Nobody may, not even after the last trick.
+    pub fn fell(&self) -> bool {
+        self.log.iter().any(|l| l.contains("FELL"))
+    }
+
     pub fn report(&self, shot: &Shot) -> String {
         format!(
             "{} ({:.1} s)\n  {}",
@@ -276,7 +306,32 @@ impl Take {
 
     /// The hardest jerks of the body: joints whose speed changes most in a
     /// sixtieth of a second, for finding what does not flow.
-    pub fn jerks(&self) -> String {
+    pub fn jerks(&self, body: &mut SkaterBody) -> String {
+        // The furthest either ankle is bent: which way, how far, when.
+        let mut worst = [(0.0f32, 0.0f32, 0usize); 4];
+        for (i, r) in self.riders.iter().enumerate().skip(2) {
+            body.bones(r);
+            for (foot, a) in body.ankles().into_iter().enumerate() {
+                assert!(
+                    a.is_human(),
+                    "an ankle breaks at {:.2} s: {a:?}",
+                    i as f32 * STEP
+                );
+                for (w, v) in worst
+                    .iter_mut()
+                    .zip([a.up, -a.up, a.roll.abs(), a.twist.abs()])
+                {
+                    if v > w.0 {
+                        *w = (v, i as f32 * STEP, foot);
+                    }
+                }
+            }
+        }
+        let bends: String = ["up", "down", "roll", "twist"]
+            .iter()
+            .zip(worst)
+            .map(|(n, (v, t, foot))| format!("  {n} {:.0}° at {t:.2} foot {foot}", v.to_degrees()))
+            .collect();
         let poses: Vec<Vec<Vec3>> = self
             .riders
             .iter()
@@ -296,7 +351,7 @@ impl Take {
         all.sort_by(|a, b| b.0.total_cmp(&a.0));
         let names = foreplay_motion::own::skeleton().names;
         let mut seen: Vec<usize> = Vec::new();
-        let mut out = String::new();
+        let mut out = format!("  ankles{bends}\n");
         for (a, i, j) in all {
             if seen.iter().all(|k| k.abs_diff(i) > 6) {
                 seen.push(i);
@@ -316,6 +371,12 @@ impl Take {
     /// Length on film.
     pub fn seconds(&self) -> f32 {
         self.time.len() as f32 / 240.0
+    }
+
+    /// Everything `k` times slower.
+    pub fn slow(&mut self, k: f32) {
+        let n = (self.time.len() as f32 * k) as usize;
+        self.time = (0..n).map(|i| self.at(i as f32 / 240.0 / k)).collect();
     }
 
     /// Ride second at a film second.
@@ -352,6 +413,22 @@ impl Take {
                 + 0.35 * (noise(Vec3::new(film * hz * 3.1, k * 5.7, 7.5)) - 0.5)
         };
         match self.view {
+            View::Feet => {
+                let feet = |k: f32| {
+                    let r = self.rider((i + k) * STEP);
+                    // Off the board it stays with the skater.
+                    r.runout().map_or(r.board().0, |run| {
+                        run.hips() - Vec3::Y * (0.72 * smoothstep(run.seconds() / 0.3))
+                            - Vec3::Y * (0.50 * (1.0 - smoothstep(run.seconds() / 0.3)))
+                    })
+                };
+                // Steady over a tenth of a second, so the feet move, not the picture.
+                let to = (-12..=12).map(|k| feet(k as f32)).sum::<Vec3>() / 25.0;
+                let at = to + way.cross(Vec3::Y) * 2.2 + way * 0.7;
+                let floor = self.park.shape.height(Vec2::new(at.x, at.z));
+                let at = at.with_y((to.y + 0.35).max(floor + 0.25));
+                Eye::new(at, to + Vec3::Y * 0.22, 0.0, Lens::Long(27.0))
+            }
             View::Eyes { down, lens } => {
                 let (at, look, up) = (
                     get(&self.eyes[0]),
@@ -432,6 +509,8 @@ pub fn all(parks: &[Park; 2]) -> Vec<Shot> {
     let foot = box_.half.x + box_.bank;
     // Down the park, and across it to the right.
     let (a, side) = (rail.along(), v(-rail.along().y, rail.along().x));
+    // Over the middle of the funbox and past the manual pad behind it.
+    let past_pad = Vec2::from_angle(PAST_PAD).rotate(a);
     // The gap is jumped away from the deep bowl.
     let over = gap.along();
     let lip = gap.half.x;
@@ -567,16 +646,16 @@ pub fn all(parks: &[Park; 2]) -> Vec<Shot> {
         Shot {
             name: "treflip",
             who: 0,
-            start: box_.at - a * (foot + 6.0),
+            start: box_.at - past_pad * (foot + 6.0),
             to: box_.at,
             speed: 5.8,
             moves: vec![
                 Move::Ride {
-                    to: box_.at - a * (foot + 1.0),
+                    to: box_.at - past_pad * (foot + 1.0),
                     speed: 7.2,
                 },
                 Move::Pop {
-                    at: box_.at + a * (box_.half.x - 0.35),
+                    at: box_.at + past_pad * (box_.half.x - 0.35),
                     trick: SkateTrick::Treflip,
                     power: 0.6,
                     spin: 0.0,
@@ -789,6 +868,39 @@ pub fn all(parks: &[Park; 2]) -> Vec<Shot> {
                 lens: Lens::Long(36.0),
             },
             big: true,
+        },
+        // Lands the flip and hits the pad: the board stops, the skater runs it out.
+        Shot {
+            name: "pad-hit",
+            who: 0,
+            start: box_.at - a * (foot + 6.0),
+            to: box_.at,
+            speed: 5.8,
+            moves: vec![
+                Move::Ride {
+                    to: box_.at - a * (foot + 1.0),
+                    speed: 7.2,
+                },
+                Move::Pop {
+                    at: box_.at + a * (box_.half.x - 0.35),
+                    trick: SkateTrick::Treflip,
+                    power: 0.6,
+                    spin: 0.0,
+                },
+                Move::Ride {
+                    to: pad.at + a * 6.0,
+                    speed: 4.0,
+                },
+            ],
+            from_s: 2.35,
+            after_s: 1.7,
+            slow: None,
+            view: View::From {
+                at: pad.at - a * (pad.half.x - 0.7) + side * 4.2,
+                high: 0.85,
+                lens: Lens::Long(23.0),
+            },
+            big: false,
         },
     ]
 }

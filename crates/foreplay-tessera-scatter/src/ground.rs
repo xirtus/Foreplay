@@ -28,6 +28,11 @@ pub enum GroundResponse {
     /// goes. It never stretches. A part is a piece of the mesh that touches the rest at no
     /// vertex.
     Living = 4,
+    /// The pile of a rug or a felt's nap, of any height, on a floor. Where the ground is worn every
+    /// fibre leans over its own foot at its full length, away from the instance's +y and along
+    /// its +x, the way the nap runs. It follows every rise and fall, and thins out as the living
+    /// cover goes.
+    Pile = 5,
 }
 
 /// The instance as the ground lets it stand, or `None` where it is gone. Lying down is left
@@ -42,6 +47,9 @@ pub fn respond(inst: &ScatterInstance, how: GroundResponse, map: &GroundMap) -> 
     if how == GroundResponse::Rigid {
         o.m[1][3] += g.height.min(0.0);
     }
+    if how == GroundResponse::Pile {
+        return (chance(inst.seed) < 1.0 + g.growth).then_some(o);
+    }
     let mut left = (1.5 + g.height * 25.0).clamp(0.0, 1.0);
     if how == GroundResponse::Living {
         left = left.min(1.0 + g.growth);
@@ -53,7 +61,7 @@ pub fn respond(inst: &ScatterInstance, how: GroundResponse, map: &GroundMap) -> 
 pub(crate) fn slack(how: GroundResponse, moved: f32, r: f32) -> f32 {
     match how {
         GroundResponse::Ignore | GroundResponse::Rigid => 0.0,
-        GroundResponse::Litter | GroundResponse::Living if moved > 0.0 => moved + r,
+        GroundResponse::Litter | GroundResponse::Living | GroundResponse::Pile if moved > 0.0 => moved + r,
         _ => moved,
     }
 }

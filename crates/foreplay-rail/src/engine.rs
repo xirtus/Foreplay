@@ -30,11 +30,14 @@ pub const BOILER_R: f32 = 0.765;
 /// Top of the running plate.
 pub const PLATE: f32 = 1.50;
 /// Front bogie's middle and trailing axle, behind the beam.
-const BOGIE: f32 = 2.30;
-const TRAILER: f32 = 9.75;
+pub const BOGIE: f32 = 2.30;
+pub const TRAILER: f32 = 9.75;
 /// Middle of the outside cylinders, behind the beam and from the middle of the track.
-const CYLINDER: f32 = 4.12;
-const CYL_X: f32 = 1.10;
+pub const CYLINDER: f32 = 4.12;
+pub const CYL_X: f32 = 1.10;
+/// Middle of the chimney and of the safety valves.
+pub const CHIMNEY: f32 = 1.46;
+pub const VALVES: f32 = 8.12;
 /// End of the frames.
 pub const LENGTH: f32 = 11.15;
 
@@ -402,7 +405,7 @@ fn boiler(m: &mut Model) {
 /// Chimney, dome, valves, whistle, lamp, rails for the hands.
 fn mountings(m: &mut Model) {
     let y = BOILER_Y;
-    let u = 1.46;
+    let u = CHIMNEY;
     // the foot is cut to the smokebox's round
     let foot = Mesh::grid(14, 72, |a, b| {
         let t = b * TAU;
@@ -434,7 +437,7 @@ fn mountings(m: &mut Model) {
     let top = y + section(8.1, 0.0).y;
     m.put("valve seat", turned(at(0.0, top - 0.01, 8.12), Vec3::Y, &[[0.0, 0.0], [0.0, 0.21], [0.03, 0.21], [0.045, 0.19], [0.10, 0.18], [0.11, 0.0]], 40), of::BRASS);
     for z in [-0.10f32, 0.10] {
-        m.put("safety valve", turned(at(0.0, top + 0.09, 8.12 + z), Vec3::Y, &[[0.0, 0.0], [0.0, 0.062], [0.02, 0.062], [0.03, 0.050], [0.17, 0.046], [0.19, 0.060], [0.215, 0.060], [0.225, 0.040], [0.225, 0.0]], 32), of::BRASS);
+        m.put("safety valve", turned(at(0.0, top + 0.09, VALVES + z), Vec3::Y, &[[0.0, 0.0], [0.0, 0.062], [0.02, 0.062], [0.03, 0.050], [0.17, 0.046], [0.19, 0.060], [0.215, 0.060], [0.225, 0.040], [0.225, 0.0]], 32), of::BRASS);
         m.put("valve spring", coil_like(at(0.0, top + 0.315, 8.12 + z), 0.12, 0.030, 0.006), of::STEEL);
         m.put("valve top", turned(at(0.0, top + 0.43, 8.12 + z), Vec3::Y, &[[0.0, 0.0], [0.0, 0.040], [0.014, 0.040], [0.018, 0.012], [0.05, 0.012], [0.05, 0.0]], 20), of::BRASS);
     }
@@ -546,20 +549,22 @@ fn plating(m: &mut Model, spec: &EngineSpec) {
 
 /// Buffer beam with buffers, hook, screw coupling and hoses.
 fn front(m: &mut Model) {
-    beam(m, at(0.0, 0.0, 0.0), true);
+    beam(m, at(0.0, 0.0, 0.0), true, RED);
     // guard irons ahead of the wheels
     m.pair("guard iron", pipe(&[at(0.74, 0.86, 0.20), at(0.74, 0.55, 0.42), at(0.745, 0.10, 0.46)], 0.1, 0.020), of::FRAME);
 }
 
 /// A buffer beam standing at `p`; `ahead` tells which way it faces.
-pub fn beam(m: &mut Model, p: Vec3, ahead: bool) {
+pub fn beam(m: &mut Model, p: Vec3, ahead: bool, paint: Finish) {
     let turn = if ahead { 0.0 } else { PI };
     m.within(stand(p, turn), |m| {
-        m.put("buffer beam", plate(&rect(Vec2::new(-1.41, 0.80), Vec2::new(1.41, 1.50), 0.02), &[], 0.034, 0.004).moved(v(0.0, 0.0, -0.034)), RED);
-        // cream line and a row of bolts
-        let ring: Vec<Vec3> = rect(Vec2::new(-1.375, 0.835), Vec2::new(1.375, 1.465), 0.05).iter().map(|q| v(q.x, q.y, 0.0005)).collect();
-        m.put("beam line", Mesh::sweep(&ring, &[Vec2::new(-0.007, -0.0008), Vec2::new(0.007, -0.0008), Vec2::new(0.007, 0.0008), Vec2::new(-0.007, 0.0008)], true, true, |_| Vec3::Z, |_| 1.0), LINE);
-        m.many("beam bolt", rivet(0.016), RED, (0..10).flat_map(|k| [0.885f32, 1.415].map(|y| onto(v(-1.26 + k as f32 * 0.28, y, 0.0), Vec3::Z))));
+        m.put("buffer beam", plate(&rect(Vec2::new(-1.41, 0.80), Vec2::new(1.41, 1.50), 0.02), &[], 0.034, 0.004).moved(v(0.0, 0.0, -0.034)), paint);
+        if paint == RED {
+            // cream line and a row of bolts
+            let ring: Vec<Vec3> = rect(Vec2::new(-1.375, 0.835), Vec2::new(1.375, 1.465), 0.05).iter().map(|q| v(q.x, q.y, 0.0005)).collect();
+            m.put("beam line", Mesh::sweep(&ring, &[Vec2::new(-0.007, -0.0008), Vec2::new(0.007, -0.0008), Vec2::new(0.007, 0.0008), Vec2::new(-0.007, 0.0008)], true, true, |_| Vec3::Z, |_| 1.0), LINE);
+        }
+        m.many("beam bolt", rivet(0.016), paint, (0..10).flat_map(|k| [0.885f32, 1.415].map(|y| onto(v(-1.26 + k as f32 * 0.28, y, 0.0), Vec3::Z))));
         for x in [-0.875f32, 0.875] {
             m.put("buffer base", plate(&rect(Vec2::new(x - 0.20, 0.88), Vec2::new(x + 0.20, 1.22), 0.04), &[], 0.026, 0.004), of::FRAME);
             m.many("buffer nut", hex(Vec3::ZERO, Vec3::X, 0.046, 0.026), of::IRON, [(-0.155f32, -0.125f32), (0.155, -0.125), (-0.155, 0.125), (0.155, 0.125)].map(|(a, b)| onto(v(x + a, 1.05 + b, 0.024), Vec3::Z)));

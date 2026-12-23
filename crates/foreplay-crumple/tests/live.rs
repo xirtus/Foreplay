@@ -3,6 +3,7 @@
 
 use bevy_math::{Quat, Vec3};
 use foreplay_crumple::live::{Face, Pattern, STEP, Whose, Wreck};
+use rayon::prelude::*;
 use std::sync::Arc;
 
 #[test]
@@ -57,5 +58,51 @@ fn the_vans_fold_at_the_nose_and_stay_there() {
         assert!((0.15..0.75).contains(&far), "{} crushed by {far} m", car.name);
         assert!((-3.5..0.5).contains(&back), "{} left the wall at {back} m/s", car.name);
         assert!(w.skin().0.iter().all(|x| x.is_finite()));
+    }
+}
+
+/// Opening everything on a car moves the panels and nothing else, and shutting it puts it back.
+#[test]
+fn every_car_opens_and_shuts() {
+    foreplay_crumple::CARS.par_iter().with_max_len(1).for_each(|car| {
+        let mut w = Wreck::new(Arc::new(Pattern::new(car)));
+        let p = w.pattern.clone();
+        assert!(p.doors.len() >= 2, "{} has only {} things that open", car.name, p.doors.len());
+        let was = w.at.clone();
+        for k in 0..p.doors.len() {
+            assert!(w.swing(k, 1.0));
+            let d = &p.doors[k];
+            let mass: f32 = p.parts.iter().filter(|x| d.bodies.contains(&x.body)).map(|x| x.mass).sum();
+            assert!((0.5..160.0).contains(&mass), "{}: {} weighs {mass} kg", car.name, d.name);
+            let far = w.at.iter().zip(&was).map(|(a, b)| a.distance(*b)).fold(0.0, f32::max);
+            assert!((0.2..3.5).contains(&far), "{}: {} moved {far} m", car.name, d.name);
+            w.sort_out();
+            assert!((0..p.parts.len()).all(|x| w.holds(x)), "{}: something fell off with {} open", car.name, d.name);
+            assert!(w.swing(k, 0.0));
+            assert!(w.at.iter().zip(&was).all(|(a, b)| a.distance(*b) < 1e-4), "{}: {} does not shut", car.name, d.name);
+            assert_eq!(w.hold(d.bodies[0]), foreplay_crumple::live::Hold::Fast);
+        }
+    });
+}
+
+/// Two front wheels on one axle of iron do not make a motorcycle: the cabin is the floor and the
+/// sills, not the engine, and after a wall the body still counts as the car.
+#[test]
+fn a_solid_front_axle_leaves_the_cabin_where_it_is() {
+    for car in [foreplay_crumple::corduroy::CAR, foreplay_crumple::loden::CAR] {
+        let p = Pattern::new(&car);
+        let front = p.bounds.1.z;
+        let mut w = Wreck::new(Arc::new(p));
+        w.place(Vec3::ZERO, Quat::IDENTITY, Vec3::Z * 14.0, Vec3::ZERO);
+        let wall = Face { whose: Whose::World, at: Vec3::Z * front, normal: Vec3::NEG_Z, velocity: Vec3::ZERO, friction: 0.5 };
+        let faces: Vec<_> = (0..w.at.len() as u32).map(|i| (i, wall)).collect();
+        for _ in 0..(0.10 / STEP) as usize {
+            w.step(&faces);
+        }
+        w.sort_out();
+        for name in ["roof", "bulkhead", "hinge post left", "hinge post right", "roof rail left"] {
+            let i = w.pattern.parts.iter().position(|p| p.name == name).expect(name);
+            assert!(w.holds(i), "{}: {name} counts as come off", car.name);
+        }
     }
 }

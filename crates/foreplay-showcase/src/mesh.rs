@@ -283,6 +283,22 @@ impl Mesh {
         self.indices.extend(other.indices.iter().map(|i| i + base));
     }
 
+    /// A skate part or park piece moved by `at`; uvs are metres seen from above.
+    pub fn append_skate(&mut self, m: &foreplay_skate::SkateMesh, at: Vec3, paint: &Paint) {
+        let mut ids = vec![u32::MAX; m.positions.len()];
+        for t in &m.triangles {
+            let [a, b, c] = t.map(|i| {
+                let i = i as usize;
+                if ids[i] == u32::MAX {
+                    let p = m.positions[i] + at;
+                    ids[i] = self.vertex(p, m.normals[i], Vec2::new(p.x, p.z), paint);
+                }
+                ids[i]
+            });
+            self.tri(a, b, c);
+        }
+    }
+
     /// Recompute smooth normals from triangles (area weighted).
     pub fn recompute_normals(&mut self) {
         let mut acc = vec![Vec3::ZERO; self.vertices.len()];

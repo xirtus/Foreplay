@@ -21,6 +21,9 @@ pub enum Finish {
     Alloy,
     /// Silver lacquer, as on cast wheels.
     Silver,
+    /// Bare stainless steel, brushed lengthways.
+    Brushed,
+    Copper,
     Tube,
     Glass,
     /// Tinted, and shatters rather than cracks.
@@ -32,6 +35,8 @@ pub enum Finish {
     /// Coloured lamp covers one can see the reflector through.
     RedLens,
     AmberLens,
+    /// The lens over a police lamp.
+    BlueLens,
     /// Deep red tape along the sides.
     Tape,
     Tyre,
@@ -49,7 +54,7 @@ pub enum Finish {
 }
 
 impl Finish {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 31] = [
         Self::Paint,
         Self::Second,
         Self::Under,
@@ -58,6 +63,8 @@ impl Finish {
         Self::Iron,
         Self::Alloy,
         Self::Silver,
+        Self::Brushed,
+        Self::Copper,
         Self::Tube,
         Self::Glass,
         Self::Pane,
@@ -67,6 +74,7 @@ impl Finish {
         Self::Amber,
         Self::RedLens,
         Self::AmberLens,
+        Self::BlueLens,
         Self::Tape,
         Self::Tyre,
         Self::White,

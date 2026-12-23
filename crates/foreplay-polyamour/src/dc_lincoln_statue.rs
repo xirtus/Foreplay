@@ -98,9 +98,130 @@ fn normals(m: &mut PieceMesh) {
 /// The figure alone, soles at `y = 0`, facing +Z. Also returns where the chair must hold it:
 /// (seat height, seat back z, forearm underside, forearm half spread, hand front z, thigh half spread, thigh top, knee front z).
 fn figure(s: &SeatedSpec) -> Result<(PieceMesh, [f64; 8]), String> {
-    let person = Person::new(&PersonRecipe::man(s.seed, 1.93, 82.0)).map_err(|e| format!("{e:?}"))?;
+    clothed(s.seed, &seated_pose(), s.height)
+}
+
+/// Standing in a long coat, weight on the right leg, the left hand holding a rolled paper at the
+/// waist: the stance of a standing portrait statue.
+pub fn standing_pose() -> PoseSpec {
+    use foreplay_people::Side::{Left, Right};
+    let mut p = PoseSpec::rest();
+    for s in [Left, Right] {
+        p.rotate_side("humerus", s, Z, -76.0);
+    }
+    p.rotate_side("humerus", Left, X, -10.0);
+    for b in ["ulna", "radius"] {
+        p.rotate_side(b, Left, Y, -70.0);
+        p.rotate_side(b, Right, Y, -12.0);
+    }
+    curl_hand(&mut p, Left, 0.8);
+    curl_hand(&mut p, Right, 0.35);
+    p.rotate_side("femur", Left, X, -6.0);
+    p.rotate_side("tibia", Left, X, 9.0);
+    p.rotate_side("talus", Left, X, -3.0);
+    p.rotate_side("femur", Left, Z, -3.0);
+    p.rotate("lumbar_1", Z, 1.5);
+    p.rotate("cervical_5", X, 3.0);
+    p
+}
+
+/// A standing figure `height` from sole to crown in a coat that falls to mid-shin, soles at
+/// `y = 0`, facing +Z.
+pub fn standing_figure(seed: u64, height: f64) -> Result<PieceMesh, String> {
+    let (mut body, _) = clothed(seed, &standing_pose(), height)?;
+    // the coat's skirts: a sheet hung round the hips, falling a little wider to mid-shin
+    let (mut lo, mut hi) = (DVec3::MAX, DVec3::MIN);
+    for v in &body.vertices {
+        let p = DVec3::from(v.pos.map(f64::from));
+        lo = lo.min(p);
+        hi = hi.max(p);
+    }
+    let h = hi.y - lo.y;
+    let (y0, y1) = (0.20 * h, 0.52 * h);
+    let (na, nr) = (96usize, 40usize);
+    let mut ax = DVec2::ZERO;
+    let mut n = 0.0;
+    for v in &body.vertices {
+        let p = DVec3::from(v.pos.map(f64::from));
+        if (p.y - 0.38 * h).abs() < 0.02 * h {
+            ax += DVec2::new(p.x, p.z);
+            n += 1.0;
+        }
+    }
+    let ax = ax / f64::max(n, 1.0);
+    let mut env = vec![vec![0.0f64; na]; nr];
+    for v in &body.vertices {
+        let p = DVec3::from(v.pos.map(f64::from));
+        if p.y < y0 - 0.02 * h || p.y > y1 + 0.02 * h {
+            continue;
+        }
+        let d = DVec2::new(p.x, p.z) - ax;
+        // the hands and forearms are outside the coat
+        if d.length() > 0.105 * h {
+            continue;
+        }
+        let a = (d.x.atan2(d.y).rem_euclid(TAU) / TAU * na as f64) as usize % na;
+        let row = (((p.y - y0) / (y1 - y0)) * (nr - 1) as f64).round().clamp(0.0, (nr - 1) as f64) as usize;
+        for dr in row.saturating_sub(2)..=(row + 2).min(nr - 1) {
+            for da in [na - 1, 0, 1] {
+                let c = &mut env[dr][(a + da) % na];
+                *c = c.max(d.length());
+            }
+        }
+    }
+    let mut r = env.clone();
+    for i in (0..nr - 1).rev() {
+        for a in 0..na {
+            let hang = r[i + 1][a] - 0.002 * h;
+            r[i][a] = (env[i][a] + 0.012 * h).max(hang).max(0.06 * h);
+        }
+    }
+    for row in &mut r {
+        for _ in 0..8 {
+            let prev = row.clone();
+            for i in 0..na {
+                row[i] = 0.25 * prev[(i + na - 1) % na] + 0.5 * prev[i] + 0.25 * prev[(i + 1) % na];
+            }
+        }
+    }
+    let rows: Vec<Vec<DVec3>> = (0..nr)
+        .map(|i| {
+            let y = y0 + (y1 - y0) * i as f64 / (nr - 1) as f64;
+            let t = 1.0 - i as f64 / (nr - 1) as f64;
+            // the coat hangs open in front, wider towards the hem
+            let gap = 0.08 + 0.30 * t;
+            (0..=na)
+                .map(|a| {
+                    let ang = gap + (TAU - 2.0 * gap) * a as f64 / na as f64;
+                    let ai = ((ang / TAU * na as f64) as usize).min(na - 1);
+                    let fold = 0.006 * h * t * ((ang * 11.0 + y * 3.0).sin() + 0.5 * (ang * 17.0).sin());
+                    let rad = r[i][ai] * (1.0 + 0.08 * t) + fold;
+                    DVec3::new(ax.x + ang.sin() * rad, y, ax.y + ang.cos() * rad)
+                })
+                .collect()
+        })
+        .collect();
+    // the lining: the same sheet a little inside, facing in
+    let lining: Vec<Vec<DVec3>> = rows
+        .iter()
+        .map(|row| row.iter().rev().map(|p| { let c = DVec3::new(ax.x, p.y, ax.y); c + (*p - c) * 0.97 }).collect())
+        .collect();
+    for coat in [skin(&rows, false), skin(&lining, false)] {
+        let base = body.vertices.len() as u32;
+        body.vertices.extend(coat.vertices);
+        body.indices.extend(coat.indices.iter().map(|i| i + base));
+    }
+    Ok(body)
+}
+
+/// One of our people in `pose`, clothed in smooth cloth with hair and a beard, scaled to `height`
+/// from sole to crown, soles at `y = 0`. Also returns where a chair must hold a seated figure.
+fn clothed(seed: u64, pose: &PoseSpec, height: f64) -> Result<(PieceMesh, [f64; 8]), String> {
+    let mut person = Person::new(&PersonRecipe::man(seed, 1.93, 82.0)).map_err(|e| format!("{e:?}"))?;
+    // Carved, not alive: no trace of a smile.
+    person.set_face(&foreplay_people::FaceMuscles::default());
     let rest = person.rest_skin();
-    let posed = person.pose(&seated_pose()).map_err(|e| format!("{e:?}"))?;
+    let posed = person.pose(pose).map_err(|e| format!("{e:?}"))?;
     let mesh = person.mesh(&posed);
     let p3 = |v: [f32; 3]| DVec3::new(f64::from(v[0]), f64::from(v[1]), f64::from(v[2]));
     let (mut lo, mut hi) = (DVec3::MAX, DVec3::MIN);
@@ -114,7 +235,7 @@ fn figure(s: &SeatedSpec) -> Result<(PieceMesh, [f64; 8]), String> {
         plo = plo.min(p3(*v));
         phi = phi.max(p3(*v));
     }
-    let k = s.height / (phi.y - plo.y);
+    let k = height / (phi.y - plo.y);
     let at = |v: [f32; 3]| (p3(v) - DVec3::Y * plo.y) * k;
     let rel = |r: DVec3| (r.y - lo.y) / tall;
 
@@ -145,7 +266,11 @@ fn figure(s: &SeatedSpec) -> Result<(PieceMesh, [f64; 8]), String> {
             cloth[i] = true;
             // a coat over the body, trousers on the legs
             let coat = if rel(r) > 0.45 { 0.016 } else { 0.011 };
-            pos[i] += nrm[i] * coat * tall * k;
+            // the sleeve ends in a cuff close round the wrist
+            let cuff = 1.0 - ((r.x.abs() / tall - 0.335) / 0.03).clamp(0.0, 1.0);
+            // and the trousers close round the shoes
+            let shoe = ((rel(r) - 0.04) / 0.03).clamp(0.0, 1.0);
+            pos[i] += nrm[i] * coat * cuff * shoe * tall * k;
         }
     }
     // smooth the clothed body so cloth, not muscle, shows
@@ -166,6 +291,19 @@ fn figure(s: &SeatedSpec) -> Result<(PieceMesh, [f64; 8]), String> {
             }
         }
     }
+    // the body is several meshes whose seams share places: move every copy of a place together so
+    // no crack opens along a seam
+    let mut seams: std::collections::HashMap<[i64; 3], Vec<usize>> = std::collections::HashMap::new();
+    for i in 0..n {
+        let q = p3(mesh.positions[i]) * 2.0e4;
+        seams.entry([q.x.round() as i64, q.y.round() as i64, q.z.round() as i64]).or_default().push(i);
+    }
+    for group in seams.values().filter(|g| g.len() > 1) {
+        let c = group.iter().map(|&i| pos[i]).sum::<DVec3>() / group.len() as f64;
+        for &i in group {
+            pos[i] = c;
+        }
+    }
     let mut out = PieceMesh::default();
     for i in 0..n {
         out.vertices.push(PieceVertex {
@@ -177,6 +315,7 @@ fn figure(s: &SeatedSpec) -> Result<(PieceMesh, [f64; 8]), String> {
     }
     out.indices = mesh.indices.clone();
     normals(&mut out);
+    close_holes(&mut out);
 
     // where the chair holds him
     let mut seat = f64::MAX;
@@ -208,6 +347,54 @@ fn figure(s: &SeatedSpec) -> Result<(PieceMesh, [f64; 8]), String> {
         }
     }
     Ok((out, [seat, back, arm, fx / fn_.max(1.0), front, thigh.0, thigh.1, thigh.2]))
+}
+
+/// Lids every open loop of `m` (where a hand or a shoe joins a sleeve) with a fan seen from both
+/// sides, so light never shows through the joint.
+fn close_holes(m: &mut PieceMesh) {
+    let mut count = std::collections::HashMap::new();
+    for t in m.indices.chunks_exact(3) {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            *count.entry((a.min(b), a.max(b))).or_insert(0u32) += 1;
+        }
+    }
+    let mut next = std::collections::HashMap::new();
+    for t in m.indices.chunks_exact(3) {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            if count[&(a.min(b), a.max(b))] == 1 {
+                next.insert(b, a);
+            }
+        }
+    }
+    let mut seen = HashSet::new();
+    let starts: Vec<u32> = { let mut v: Vec<u32> = next.keys().copied().collect(); v.sort_unstable(); v };
+    for s in starts {
+        if seen.contains(&s) {
+            continue;
+        }
+        let mut ring = vec![s];
+        seen.insert(s);
+        let mut at = s;
+        while let Some(&n) = next.get(&at) {
+            if n == s || !seen.insert(n) || ring.len() > 4096 {
+                break;
+            }
+            ring.push(n);
+            at = n;
+        }
+        if ring.len() < 3 {
+            continue;
+        }
+        let c = ring.iter().map(|&i| DVec3::from(m.vertices[i as usize].pos.map(f64::from))).sum::<DVec3>() / ring.len() as f64;
+        let ci = m.vertices.len() as u32;
+        m.vertices.push(PieceVertex { pos: c.as_vec3().to_array(), normal: [0.0, 1.0, 0.0], uv: [0.0, 0.0], edge: 0.0 });
+        for w in 0..ring.len() {
+            let (a, b) = (ring[w], ring[(w + 1) % ring.len()]);
+            m.indices.extend([a, b, ci, b, a, ci]);
+        }
+    }
 }
 
 /// A bundle of `rods` rods round a core, `h` high, tied with two bands.
@@ -322,3 +509,4 @@ pub fn seated_statue(s: &SeatedSpec) -> Result<BuildingModel, String> {
     plates(&mut m, &f, s.height * 0.34, st);
     Ok(m)
 }
+

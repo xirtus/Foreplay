@@ -9,10 +9,15 @@
 pub mod alignment;
 pub mod bogie;
 pub mod cab;
+pub mod carriage;
 pub mod engine;
+pub mod furniture;
 pub mod letters;
 pub mod look;
 pub mod model;
 pub mod motion;
+pub mod rooms;
 pub mod tender;
 pub mod track;
+pub mod train;
+pub mod works;
