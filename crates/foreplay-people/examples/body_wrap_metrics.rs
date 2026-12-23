@@ -41,8 +41,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(out)?;
     let mut wopt = WrapOptions::default();
     wopt.keep_head = a.iter().any(|x| x == "--keep-head");
-    let face_from = a.iter().position(|x| x == "--face-from")
-        .map(|i| std::fs::read_to_string(&a[i + 1]).map(|s| BodyPreset::from_text(&s)).map_err(|e| e.to_string()));
+    let face_from_path = a.iter().position(|x| x == "--face-from").map(|i| a[i + 1].clone());
+    let face_from = face_from_path
+        .as_ref()
+        .map(|p| std::fs::read_to_string(p).map(|s| BodyPreset::from_text(&s)).map_err(|e| e.to_string()));
     let mesh = read_fpm(&std::fs::read(&a[0])?)?;
     let mut f = fit(&mesh, &opt)?;
     if let Some(t) = face_from {
@@ -69,7 +71,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     write_fpm(&out.join("source.fpm"), &f.source)?;
     write_fpm(&out.join("unwrapped.fpm"), &f.fitted)?;
     write_fpm(&out.join("wrapped.fpm"), &w.wrapped)?;
-    std::fs::write(out.join("metric-options.txt"), format!("passes={passes}\n"))?;
+    // Keep every option the gate needs to describe this run honestly.  The
+    // gate never infers a missing flag; it prints `?` when an old run did not
+    // record one.
+    let face_name = face_from_path
+        .as_deref()
+        .map(std::path::Path::new)
+        .and_then(|p| p.file_name())
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+    let src_name = std::path::Path::new(&a[0])
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+    std::fs::write(
+        out.join("metric-options.txt"),
+        format!(
+            "passes={passes}\nkeep_head={}\nkeep_hands={}\nsex={:.3}\nface_from={face_name}\nsource={src_name}\n",
+            wopt.keep_head, wopt.keep_hands, f.preset.sex
+        ),
+    )?;
     eprintln!("wrap: before {} mm -> after {} mm; model->ours {} -> {} mm; held_smooth {}",
         w.before_mm, w.after_mm, w.back_before_mm, w.back_after_mm, w.held_smooth);
     let mut s = String::new();
