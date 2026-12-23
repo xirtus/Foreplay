@@ -9,11 +9,13 @@
 //! crumple live [SKY.hdr OUT.png] [--car NAME] [--velocity x,y,z --normal x,y,z]    the light version, for playing
 //! crumple live SKY.hdr OUT.png --open all|NAME,NAME [--far 0..1] [--until 0]        with its doors open
 //! crumple film SKY.hdr OUTDIR [--shots assembly,wall,rear,side,roll,apart] [--every N]
+//! crumple ride FILE SKY.hdr OUTDIR [--view side|hood|low]       a drive worked out by foreplay-physics's champagne example
 //! ```
 
 mod desk;
 mod film;
 mod paint;
+mod ride;
 
 use bevy_math::{Quat, Vec3};
 use desk::{Args, car, picture, size, sky, stage};
@@ -183,7 +185,7 @@ fn parts(a: &Args) -> Result<(), Box<dyn Error>> {
 fn main() -> Result<(), Box<dyn Error>> {
     let mut a: Vec<String> = std::env::args().skip(1).collect();
     if a.is_empty() {
-        return Err("say still, parts, book, crash, live or film".into());
+        return Err("say still, parts, book, crash, live, film or ride".into());
     }
     let what = a.remove(0);
     let a = Args(a);
@@ -194,6 +196,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "crash" => crash(&a),
         "live" => live(&a),
         "film" => film::film(&a),
-        w => Err(format!("{w}? say still, parts, book, crash, live or film").into()),
+        "ride" => ride::ride(&a),
+        w => Err(format!("{w}? say still, parts, book, crash, live, film or ride").into()),
     }
 }
