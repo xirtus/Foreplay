@@ -224,6 +224,25 @@ tool only lists its handles (`Handle::stick`, `facing`, `sliding`) and where it 
 follows the hand, `Place::At` pulls the hands to it). Checked on three people for handles 22 to
 60 mm thick: fingers within 1 mm. In the showcase the sword, great sword, rifle and pistol use it.
 
+### Two people together (`duo.rs`, `foreplay_people::together`)
+
+Wave, handshake, hug, hold hands, talk and argue, without clips. `Partner::new`
+measures a person's shoulders, arms, palms and the skin of trunk and head;
+`Duo::new(kind, builds, seed)` fits the move to the two; `Duo::at(seconds, ..)`
+gives both bodies and `Partner::pose` puts them on the people. Hands go to a
+place on the other's skin, not to a joint angle, so any two people fit. Either
+can leave early (`Duo::leave`), and `join_hands` joins the hands of two who
+walk.
+
+Fitting a hug takes 0.04 to 0.2 s: make it on a worker thread as two people
+walk up to each other. The rest is quick. On real people the palms lie on the
+other's back or hand to within about 2 cm (3 cm at worst in our test). Still
+missing: chests and clothes do not give way, and nobody's face changes yet.
+
+```
+cargo run --release -p foreplay-showcase --example together_stills -- OUT_DIR hug Dorian Alma 1.4
+```
+
 ### Joints that never break (`joints.rs`)
 
 Whatever asks for a pose (a clip, a foot lock, a slope, a skateboard), `BodyDriver` keeps the

@@ -87,19 +87,25 @@ pub fn curl_fingers(p: &mut PoseSpec, amount: f32) {
 
 /// [`curl_fingers`] for one hand.
 pub fn curl_hand(p: &mut PoseSpec, side: Side, amount: f32) {
+    bend_fingers(p, side, [amount; 5]);
+}
+
+/// [`curl_hand`] with an amount for each finger, from the thumb to the little
+/// finger.
+pub fn bend_fingers(p: &mut PoseSpec, side: Side, amounts: [f32; 5]) {
     for (finger, more) in [(2, 0.8), (3, 0.95), (4, 1.05), (5, 1.15)] {
         for (bone, degrees) in [("proximal", 62.0), ("middle", 78.0), ("distal", 45.0)] {
             p.rotate_side(
                 &format!("finger_{bone}_{finger}"),
                 side,
                 Z,
-                -degrees * more * amount,
+                -degrees * more * amounts[finger - 1],
             );
         }
     }
-    p.rotate_side("metacarpal_1", side, X, 25.0 * amount);
-    p.rotate_side("finger_proximal_1", side, Y, 25.0 * amount);
-    p.rotate_side("finger_distal_1", side, Y, 40.0 * amount);
+    p.rotate_side("metacarpal_1", side, X, 25.0 * amounts[0]);
+    p.rotate_side("finger_proximal_1", side, Y, 25.0 * amounts[0]);
+    p.rotate_side("finger_distal_1", side, Y, 40.0 * amounts[0]);
 }
 
 fn relaxed_arms(p: &mut PoseSpec, swing: [f32; 2], elbow: f32) {
