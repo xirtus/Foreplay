@@ -28,5 +28,22 @@ bytemuck = { workspace = true }
 pollster = { workspace = true }
 image = { workspace = true }
 
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+console_error_panic_hook = "0.1"
+web-sys = { version = "0.3", features = ["HtmlCanvasElement"] }
+
 [lints]
 workspace = true
+
+[[example]]
+name = "live"
+required-features = ["live"]
+
+# The browser page: scripts/colossus_page.sh builds it.
+[[example]]
+name = "colossus_page"
+path = "examples/page/main.rs"
+crate-type = ["cdylib"]
+required-features = ["live"]

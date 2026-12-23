@@ -97,7 +97,8 @@ impl Undertow {
             2 => (Hide::Eye, eyes(joints), 0.4),
             3 => (Hide::Mouth, mouth(joints), 0.8),
             4 => (Hide::Glow, gills(joints), 0.6),
-            _ => (Hide::Fin, fins(joints), 0.75),
+            // webs are thin: coarser than this they tear
+            _ => (Hide::Fin, fins(joints), (0.25 / cell).min(0.75)),
         };
         let relief = (k == 0).then(|| Box::new(relief) as crate::mesh::Relief);
         Skinned::grow(&Part { hide, lumps, cell: cell * fine, relief })

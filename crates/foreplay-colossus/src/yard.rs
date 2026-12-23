@@ -44,6 +44,8 @@ impl Yard {
         let mut world = r3d::PhysicsWorld::new();
         world.gravity = Vec3::NEG_Y * 9.81;
         world.integration_parameters.dt = STEP;
+        // steel caught between a claw and the quay gives way; it is not shot out like a pip
+        world.integration_parameters.normalized_max_corrective_velocity = 1.5;
         world.insert_collider(r3d::ColliderBuilder::cuboid(600.0, 5.0, 300.0).translation(Vec3::new(0.0, -5.0, 300.0 + EDGE)).friction(0.6), None);
         let mut boxes = Vec::new();
         let mut seed = 5;
@@ -131,6 +133,24 @@ impl Yard {
         self.world.bodies.get(self.boxes[k].body).map_or((Vec3::ZERO, Quat::IDENTITY), |b| (b.translation(), *b.rotation()))
     }
 
+    /// How far something at `p` must rise to be 1.5 m clear of every container.
+    #[must_use]
+    pub fn room(&self, p: Vec3) -> f32 {
+        let mut up = 0.0;
+        // one container may stand on another
+        for _ in 0..6 {
+            let q = p + Vec3::Y * up;
+            let inside = (0..self.boxes.len()).find(|k| {
+                let (at, turn) = self.place(*k);
+                let d = (turn.inverse() * (q - at)).abs() - SIZES[self.boxes[*k].size] * 0.5;
+                d.max_element() < 1.5
+            });
+            let Some(k) = inside else { break };
+            up = (self.place(k).0.y + SIZES[self.boxes[k].size].y * 0.5 + 1.6 - p.y).max(up + 0.5);
+        }
+        up
+    }
+
     /// Containers that move just now.
     #[must_use]
     pub fn moving(&self) -> usize {
@@ -162,20 +182,22 @@ mod tests {
         assert!(y.boxes.len() > 200, "{} boxes", y.boxes.len());
         let before: Vec<_> = (0..y.boxes.len()).map(|k| y.place(k).0).collect();
         let (mut t, clock) = (0.0, std::time::Instant::now());
-        let mut worst = 0.0f64;
+        let (mut worst, mut high) = (0.0f64, 0.0f32);
         while t < 30.0 {
             t += STEP;
             let one = std::time::Instant::now();
             y.step(STEP, &u.skeleton, |left| at(t - left));
             worst = worst.max(one.elapsed().as_secs_f64());
+            high = (0..before.len()).map(|k| y.place(k).0.y).fold(high, f32::max);
             if (t - 3.0).abs() < STEP * 0.5 {
                 let far = (0..before.len()).filter(|k| before[*k].x > 150.0).map(|k| (y.place(k).0 - before[k]).length()).fold(0.0, f32::max);
                 assert!(far < 0.15, "a stack ahead moved {far} m by itself");
             }
         }
         let hit = (0..before.len()).filter(|k| (y.place(*k).0 - before[*k]).length() > 1.0).count();
-        println!("{} boxes, {hit} thrown about; {:.2} ms a step, worst {:.1} ms", before.len(), clock.elapsed().as_secs_f64() / 1800.0 * 1e3, worst * 1e3);
+        println!("{} boxes, {hit} thrown about; {:.2} ms a step, worst {:.1} ms; highest {high:.1} m", before.len(), clock.elapsed().as_secs_f64() / 1800.0 * 1e3, worst * 1e3);
         assert!(hit > 40, "only {hit} moved");
+        assert!(high < 24.0, "a container flew {high} m up");
         let sunk = (0..before.len()).filter(|k| y.place(*k).0.y < -3.0 && y.place(*k).0.z > EDGE + 3.0).count();
         assert_eq!(sunk, 0, "pushed through the quay");
     }

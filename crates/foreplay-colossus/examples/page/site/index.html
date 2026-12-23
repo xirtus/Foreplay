@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Undertow on the quay</title>
+<meta name="claude:search" content="A live 3D scene: a deep-sea giant about 200 metres long walks along a harbour quay and shoves stacks of shipping containers aside. Drag to look round, pick a camera, make it roar or slow time down. Drawn on the viewer's own graphics card with WebGPU, a real-time game engine demo with a giant monster and physics.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;800&family=Barlow:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:dark;--ink:#f4efe6;--rust:#d9562b;--deep:#0d1416}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--deep);color:var(--ink);font:500 16px/1.45 Barlow,system-ui,sans-serif;overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;display:block}
+canvas:active{cursor:grabbing}
+header{position:fixed;left:20px;top:16px;right:20px;pointer-events:none;text-shadow:0 1px 10px #000a}
+h1{font:800 40px/1 "Big Shoulders Display",Impact,sans-serif;margin:0}
+#facts{margin:6px 0 0;max-width:46ch;font-variant-numeric:tabular-nums}
+nav{position:fixed;left:0;right:0;bottom:0;padding:14px 16px;display:flex;flex-wrap:wrap;gap:8px;background:linear-gradient(#0d141600,#0d1416d0)}
+button{font:600 16px/1 Barlow,system-ui,sans-serif;color:var(--ink);background:#0d1416b8;border:0;border-radius:4px;min-height:44px;padding:0 16px;cursor:pointer}
+button:hover{background:#26343a}
+button[aria-pressed=true]{background:var(--ink);color:var(--deep)}
+button.act{background:var(--rust);color:#fff}
+button.act:hover{background:#ee6a3d}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.gap{flex:1}
+#wait{position:fixed;inset:0;display:grid;place-content:center;gap:14px;padding:24px;background:linear-gradient(#0d141690,#0d1416c0),var(--deep) url(poster.jpg) center/cover}
+#say{text-shadow:0 1px 8px #000}
+#wait p{margin:0;max-width:44ch;font-size:18px}
+#bar{height:6px;background:#26343a;width:min(420px,80vw)}
+#bar i{display:block;height:100%;width:0;background:var(--rust)}
+body.on #wait,body:not(.on) nav,body:not(.on) #facts{display:none}
+@media(max-width:600px){h1{font-size:32px}#facts{font-size:14px}.gap{display:none}button{padding:0 12px}}
+</style>
+</head>
+<body>
+<canvas id="view" aria-label="Live 3D scene; drag to look round"></canvas>
+<header><h1>Undertow on the quay</h1><p id="facts"></p></header>
+<div id="wait"><p id="say">Loading the engine</p><div id="bar"><i></i></div></div>
+<nav aria-label="Camera and actions">
+<span id="cams" style="display:contents"></span><span class="gap"></span>
+<button id="slow" aria-pressed="false">Slow motion</button>
+<button id="again">Stack again</button>
+<button id="roar" class="act">Roar</button>
+</nav>
+<script type="module">
+import init, { Page } from './colossus_page.js';
+const $ = i => document.getElementById(i), view = $('view'), bar = $('bar').firstElementChild;
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const pause = () => new Promise(r => setTimeout(r, 30));
+
+// Cameras: where they stand and what they look at, from the ground under the giant.
+// go: 1 travels with it, 0 stands still on the quay until it has passed.
+const cams = {
+  Ground: { from: [132, 1.9, 70], to: [42, 23, 0], fov: 50, go: 0 },
+  Side: { from: [10, 14, 165], to: [12, 21, 0], fov: 38, go: 1 },
+  Head: { from: [112, 34, 48], to: [62, 32, 0], fov: 42, go: 1 },
+  Feet: { from: [82, 11, 56], to: [36, 9, 2], fov: 50, go: 1 },
+  Above: { from: [-70, 105, 120], to: [45, 5, 0], fov: 45, go: 1 },
+};
+let cam = 'Ground', home = 0, yaw = 0, pitch = 0, zoom = 1, slow = false, roarAt = -99, clock = 0;
+let page, last = 0, scale = 1, ms = 16, simMs = 0, busy = 0, lift = 0, tick = 0, slowFrames = 0;
+
+const pick = name => {
+  cam = name; yaw = pitch = 0; zoom = 1; home = page ? page.along() : 0;
+  for (const b of $('cams').children) b.setAttribute('aria-pressed', b.textContent === name);
+};
+$('cams').append(...Object.keys(cams).map(n => { const b = document.createElement('button'); b.textContent = n; b.id = 'cam-' + n; b.onclick = () => pick(n); return b; }));
+$('slow').onclick = e => { slow = !slow; e.target.setAttribute('aria-pressed', slow); };
+$('again').onclick = () => { page.restart(); pick(cam); };
+$('roar').onclick = () => { if (clock - roarAt > 5) roarAt = clock; };
+
+const fingers = new Map(); let spread = 0;
+view.onpointerdown = e => { fingers.set(e.pointerId, [e.clientX, e.clientY]); view.setPointerCapture(e.pointerId); spread = 0; };
+view.onpointerup = view.onpointercancel = e => { fingers.delete(e.pointerId); spread = 0; };
+view.onpointermove = e => {
+  const was = fingers.get(e.pointerId); if (!was) return;
+  fingers.set(e.pointerId, [e.clientX, e.clientY]);
+  if (fingers.size === 1) { yaw -= (e.clientX - was[0]) * .005; pitch += (e.clientY - was[1]) * .004; }
+  else { const [a, b] = [...fingers.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (spread) zoom *= spread / d; spread = d; }
+  zoom = Math.min(3, Math.max(.35, zoom));
+};
+view.addEventListener('wheel', e => { e.preventDefault(); zoom = Math.min(3, Math.max(.35, zoom * Math.exp(e.deltaY * .001))); }, { passive: false });
+
+const ease = (a, b, x) => { x = Math.min(1, Math.max(0, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
+
+function eye() {
+  const c = cams[cam], x = page.along();
+  // a standing camera moves on once the giant has gone by
+  if (!c.go && (x > home + 95 || x < home - 1)) home = x;
+  const base = c.go ? x : home, ahead = c.go ? 0 : x - home;
+  const to = [c.to[0] + base + ahead, c.to[1], c.to[2]];
+  let d = [c.from[0] + base - to[0], c.from[1] - to[1], c.from[2] - to[2]];
+  const r = Math.hypot(...d) * zoom, a = Math.atan2(d[2], d[0]) + yaw;
+  const p = Math.min(1.45, Math.asin(d[1] * zoom / r) + pitch);
+  let at = [to[0] + r * Math.cos(p) * Math.cos(a), Math.max(1.4, to[1] + r * Math.sin(p)), to[2] + r * Math.cos(p) * Math.sin(a)];
+  // climb over whatever stands or lands where the camera is
+  lift += (page.room(...at) - lift) * .12; at[1] += lift;
+  const k = calm ? 0 : page.shake(...at);
+  return [at[0], at[1] + .35 * k, at[2], to[0], to[1] + 1.1 * k, to[2], c.fov];
+}
+
+function frame(now) {
+  const gap = Math.min(250, Math.max(0, now - last)); last = now; ms += (gap - ms) * .06;
+  const dt = Math.min(.05, gap / 1000) * (slow ? .2 : 1); clock += dt;
+  const t = clock - roarAt, roar = ease(0, .9, t) * (1 - ease(3.4, 4.8, t));
+  page.mood(.12 + .88 * roar, .34 * roar, .12 * Math.sin(clock * .23) * (1 - roar), .12 + .08 * Math.sin(clock * .8) + .8 * roar);
+  const s = performance.now(); busy = page.step(dt); simMs += (performance.now() - s - simMs) * .06;
+  // fewer pixels when the card cannot keep up, more again when it can
+  if (++tick % 40 === 0) { if (ms > 24 && scale > .45) scale *= .85; else if (ms < 17.5 && scale < 1) scale = Math.min(1, scale * 1.06); }
+  const q = Math.min(devicePixelRatio || 1, 2) * scale;
+  const w = Math.max(2, Math.round(view.clientWidth * q)), h = Math.max(2, Math.round(view.clientHeight * q));
+  page.draw(w, h, ...eye());
+  if (tick % 20 === 0) $('facts').textContent = `Live on your graphics card: ${Math.round(1000 / ms)} pictures a second at ${w} by ${h}. ${busy} of ${page.containers()} containers moving, ${simMs.toFixed(1)} ms of physics.`;
+  if (!window.held) requestAnimationFrame(frame);
+}
+
+try {
+  if (!navigator.gpu) throw 'This browser has no WebGPU. Open the page in a current Chrome, Edge or Safari on a computer to see it live.';
+  await init();
+  view.width = view.clientWidth; view.height = view.clientHeight;
+  page = await Page.open(view);
+  const cell = +(window.cell || (innerWidth < 700 ? .7 : .5));
+  for (let done = 0; done < 1;) {
+    $('say').textContent = 'Sculpting the body from its bones and muscles';
+    await pause(); done = page.sculpt(cell); bar.style.width = done * 100 + '%';
+  }
+  // let it reach the first stacks
+  for (let i = 0; i < 11 * 60; i++) page.step(1 / 60);
+  window.page = page; window.eye = eye; window.frame = frame; pick(cam);
+  document.body.classList.add('on');
+  last = performance.now(); requestAnimationFrame(frame);
+} catch (e) { $('say').textContent = 'It could not start. ' + (e.message || e); $('bar').hidden = true; console.error(e); }
+</script>
+</body>
+</html>
