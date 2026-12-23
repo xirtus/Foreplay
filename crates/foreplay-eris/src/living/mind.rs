@@ -456,6 +456,18 @@ impl World {
             );
         }
 
+        if let Some(x) = self.project(id).filter(|_| !on_shift && until_work > 3.0) {
+            let near = (x.done / x.takes).min(1.0);
+            w.add(
+                t.make,
+                Act::Make,
+                Some(x.place),
+                150 * MINUTE,
+                &[Why::Idea],
+                &[(f.liking, 0.6 + 0.4 * near), habit(t.make, x.place)],
+            );
+        }
+
         // ---- love, and goodbye ----
         if let Some(d) = p
             .heart
@@ -1228,6 +1240,10 @@ impl World {
                     self.meet(id, friend, at);
                 }
             }
+            Act::Make => {
+                let hours = (self.now - self.beings[id as usize].since) as f32 / HOUR as f32;
+                self.work_on_it(id, hours);
+            }
             Act::Study => {
                 let p = self.who_mut(id);
                 p.lonely *= 0.7;
@@ -1524,6 +1540,14 @@ impl World {
                 Purse::Firm(firm as u32),
                 i64::from(worked) * 2_700 / i64::from(HOUR),
             );
+        } else if matches!(trade, Trade::Desk | Trade::Researcher) {
+            // Paid for by customers all over the country.
+            let sells = if trade == Trade::Desk { 3_400 } else { 5_000 };
+            self.pay(
+                Purse::Outside,
+                Purse::Firm(firm as u32),
+                i64::from(worked) * sells / i64::from(HOUR),
+            );
         } else if trade == Trade::Cook {
             // People passing through eat too.
             self.pay(
@@ -1663,7 +1687,7 @@ impl World {
         self.estate_week(&people);
         for f in 0..self.firms.len() {
             let place = self.firms[f].place;
-            if self.kind(place) == PlaceKind::Mill
+            if matches!(self.kind(place), PlaceKind::Mill | PlaceKind::Office)
                 && self.now > self.firms[f].slack_until
                 && self.rng.chance(0.05)
             {
@@ -1752,7 +1776,7 @@ impl World {
         if let Some(old) = self.who_mut(id).job.take() {
             self.jobs[old as usize].holder = None;
         }
-        let paid = self.who(id).money * 4 / 5;
+        let paid = (self.who(id).money * 4 / 5).min(3_000_000);
         self.pay(Purse::Person(id), Purse::Firm(f as u32), paid);
         self.firms[f].boss = Some(id);
         self.jobs[j].holder = Some(id);
@@ -1791,6 +1815,7 @@ impl World {
             law: 0,
             home: e,
             love: 0,
+            dream: 0,
         };
     }
 }
