@@ -675,7 +675,7 @@ pub fn shapely_person(
     let m = recipe.sex.clamp(0.0, 1.0);
     let ideal = CC0_WAIST_HIP_FEMALE * (1.0 - m) + CC0_WAIST_HIP_MALE * m;
     let t = shapeliness.clamp(0.0, 1.0);
-    let targets = ShapeTargets {
+    let mut targets = ShapeTargets {
         body_fat: recipe.body_fat,
         // Only ever slims the waist: bodies already that shapely keep theirs.
         waist_cm: Some(
@@ -685,15 +685,25 @@ pub fn shapely_person(
         hips_cm: Some(now.hips_cm),
         ..ShapeTargets::new(recipe.height_m * 100.0, base.mass_kg, recipe.sex)
     };
-    let c = space.fit_targets(&targets, base.body_coefficients.len(), 0.5);
-    let mut body = base.body_coefficients;
-    for (b, v) in body.iter_mut().zip(c) {
-        *b = v;
-    }
-    let mut p = match &face.scan {
-        Some(scan) => Person::from_body_and_scan_face(recipe, body, &scan[..])?,
-        None => Person::from_body_coefficients(recipe, body)?,
+    let fit = |targets: &ShapeTargets| {
+        let mut body = base.body_coefficients;
+        let c = space.fit_targets(targets, body.len(), 0.5);
+        body.iter_mut().zip(c).for_each(|(b, v)| *b = v);
+        match &face.scan {
+            Some(scan) => Person::from_body_and_scan_face(recipe, body, &scan[..]),
+            None => Person::from_body_coefficients(recipe, body),
+        }
     };
+    let mut p = fit(&targets)?;
+    // The fit weighs the plain scan; the sculpted form on top weighs more or
+    // less, so ask again until the finished person keeps their mass.
+    for _ in 0..3 {
+        if (p.mass_kg / base.mass_kg - 1.0).abs() < 0.01 {
+            break;
+        }
+        targets.mass_kg += base.mass_kg - p.mass_kg;
+        p = fit(&targets)?;
+    }
     face.apply(&mut p);
     let man = recipe.sex > 0.5;
     shape_eyes(&mut p, if man { EyeShape::Level } else { EyeShape::Almond });
