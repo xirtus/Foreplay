@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Draws a Gothic cathedral built stone by stone: from the square, over the river, inside, and close to a door.
 //!
-//! `cargo run --release -p foreplay-tessera-scatter --example gothic -- [--view west|east|inside|vault|glass|chapel|carving|portal|twin|all]
+//! `cargo run --release -p foreplay-tessera-scatter --example gothic -- [--view west|east|inside|vault|glass|rose|chapel|carving|portal|twin|all]
 //!  [--size WxH] [--samples S] [--out DIR]`
 //!
 //! `GOTHIC_VAULT=stone|vine|gilded|night` chooses what is painted on the high vaults inside; gilded if not set.
 
+mod glazing;
 mod ground;
 mod paint;
 #[allow(dead_code)]
@@ -65,6 +66,7 @@ fn main() -> Res<()> {
     let wants = |v: &str| opt.view == "all" || opt.view == v;
     let cam = |eye, target, fov, rise, near, far| look(opt.size, eye, target, fov, rise, near, far);
     let f = |v: [f32; 3]| [f64::from(v[0]), f64::from(v[2])];
+    let glass = glazing::panels();
     // `room`: light inside, haze per metre, 1 = inside
     let draw = |s: &Scene, v: &View, dir: [f32; 3], lights: &[[f32; 4]], art: Option<&(Pages, [f32; 2])>| -> Res<()> {
         let n = dir.iter().map(|x| x * x).sum::<f32>().sqrt();
@@ -74,7 +76,7 @@ fn main() -> Res<()> {
             Some((_, [w, h])) => format!("const PAGE = vec2f({w:?}, {h:?});\n{}\n{look}", include_str!("paint.wgsl")),
             None => format!("{BARE}\n{look}"),
         };
-        let mut r = Renderer::with_pages(&s.protos, &s.instances, &[], &look, Quality::still(opt.size, opt.samples), art.map(|a| &a.0))?;
+        let mut r = Renderer::with_pages(&s.protos, &s.instances, &[], &look, Quality::still(opt.size, opt.samples), &std::iter::once(&glass).chain(art.map(|a| &a.0)).collect::<Vec<_>>())?;
         r.distance_haze(0.0);
         let (img, [shadow, ms]) = r.frame(v, &sun, lights, &s.instances, |_| true)?;
         img.save(opt.out.join(format!("{}.png", v.name)))?;
@@ -116,7 +118,7 @@ fn main() -> Res<()> {
         draw(&s, &v, [0.56, 0.82, -0.24], &[[0.50, 0.0004, 1.0, 0.0]], art.as_ref())?;
     }
     // the painted vault close to, the glass from the floor of the gallery, and the chapels from the aisle
-    for (name, eye, target, fov, at) in [("vault", [3.4f32, 17.0, -27.0], [-1.2f32, 32.0, -43.0], 58.0, [0.0f32, 26.0, -42.0]), ("glass", [-5.2f32, 21.0, -35.6], [6.5f32, 25.4, -40.6], 52.0, [0.0f32, 22.0, -44.0]), ("chapel", [8.6, 2.2, -28.0], [20.0, 5.6, -45.0], 62.0, [12.0, 8.0, -40.0]), ("carving", [20.3, 2.7, -39.7], [21.5, 3.9, -43.2], 80.0, [18.0, 6.0, -42.0])] {
+    for (name, eye, target, fov, at) in [("vault", [3.4f32, 17.0, -27.0], [-1.2f32, 32.0, -43.0], 58.0, [0.0f32, 26.0, -42.0]), ("glass", [-5.2f32, 21.0, -35.6], [6.5f32, 25.4, -40.6], 52.0, [0.0f32, 22.0, -44.0]), ("rose", [-9.0, 9.0, -66.4], [24.0, 24.0, -67.5], 33.0, [18.0, 14.0, -67.0]), ("chapel", [8.6, 2.2, -28.0], [20.0, 5.6, -45.0], 62.0, [12.0, 8.0, -40.0]), ("carving", [20.3, 2.7, -39.7], [21.5, 3.9, -43.2], 80.0, [18.0, 6.0, -42.0])] {
         if !wants(name) {
             continue;
         }

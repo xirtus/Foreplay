@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Paint and gold leaf on the webs, ribs and bosses of the high vaults.
-@group(3) @binding(4) var pages: texture_2d_array<f32>;
-@group(3) @binding(5) var smooth_page: sampler;
+@group(3) @binding(6) var pages: texture_2d_array<f32>;
+@group(3) @binding(7) var smooth_page: sampler;
 
 const GOLD_LEAF = vec3f(0.93, 0.64, 0.25);
 

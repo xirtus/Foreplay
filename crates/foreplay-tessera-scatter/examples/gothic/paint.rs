@@ -19,7 +19,7 @@ fn byte(c: f32) -> u8 {
 }
 
 /// Halves a layer until one side is 1. Colours are averaged as light, the gold in alpha as it is.
-fn halvings(size: [u32; 2], full: Vec<u8>) -> Vec<Vec<u8>> {
+pub fn halvings(size: [u32; 2], full: Vec<u8>) -> Vec<Vec<u8>> {
     let lin: Vec<f32> = (0..256).map(|i| matsynth::material::from_srgb(i as f32 / 255.0)).collect();
     let mut out = vec![full];
     let mut level = 0;
@@ -91,5 +91,5 @@ pub fn paint(m: &mut BuildingModel, spec: &CathedralSpec, style: Style) -> (Page
         halvings(size, full)
     }).collect::<Vec<_>>();
     println!("{} vaults, {} paintings of {}x{} texels", vaults.len(), layers.len(), size[0], size[1]);
-    (Pages { size, layers }, size.map(|n| n as f32 * STEP))
+    (Pages { size, endless: false, layers }, size.map(|n| n as f32 * STEP))
 }
