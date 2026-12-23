@@ -1,4 +1,3 @@
-struct Corner { x: f32, y: f32, z: f32, normal: u32 }
 struct Volume {
     // from the world to steps of the grid
     m: mat3x4f,
@@ -14,10 +13,7 @@ struct Mirror { m: mat3x4f, at: vec4f, lo: vec4f, hi: vec4f }
 struct Which { base: u32, corners: u32, car: u32, pad: u32 }
 
 @group(0) @binding(0) var<uniform> view: View;
-@group(0) @binding(1) var<storage, read> pieces: array<Piece>;
 @group(0) @binding(2) var<storage, read> coats: array<vec4f>;
-@group(0) @binding(3) var<storage, read> corners: array<Corner>;
-@group(0) @binding(4) var<storage, read> index: array<u32>;
 @group(0) @binding(5) var<storage, read> runs: array<vec2u>;
 @group(0) @binding(6) var<storage, read> seen: array<vec2u>;
 @group(0) @binding(7) var<storage, read> movers: array<Mover>;
@@ -66,11 +62,11 @@ fn corner(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Out
         o.clip = vec4f(0.0, 0.0, -1.0, 1.0);
         return o;
     }
-    let p = pieces[s.x];
+    let p = piece_at(s.x);
     // a mirrored piece needs its corners the other way round to keep its face outside
     let at = select(v, v / 3u * 3u + 2u - v % 3u, (p.coat & FLIPPED) != 0u);
-    let c = corners[index[run.x + at]];
-    o.own = vec3f(c.x, c.y, c.z);
+    let c = corner_at(index_at(run.x + at));
+    o.own = c.pos;
     o.laid = moved(o.own, p.m);
     o.normal = squared(unpack(c.normal), p.m);
     o.world = moved(o.laid, movers[mover].m);
@@ -183,7 +179,7 @@ fn air(c: vec3f, far: f32) -> vec3f {
 
 struct Look { light: vec3f, clear: f32 }
 fn look(o: Out, front: bool, glass: bool) -> Look {
-    let piece = pieces[o.id.x];
+    let piece = piece_at(o.id.x);
     let mover = movers[o.id.y];
     let coat = coats[piece.coat & 0x3fffffu];
     let to = view.eye.xyz - o.world;

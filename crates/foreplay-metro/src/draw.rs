@@ -2,7 +2,7 @@
 //! Draws a packed level on the graphics card. The card itself picks which pieces are in view and
 //! how finely each has to be drawn; the light was measured beforehand.
 
-use crate::cook::{FAR_HOUSE, UNDER};
+use crate::cook::{Corner, Piece, FAR_HOUSE, UNDER};
 use crate::pack::{LEVELS, Pack};
 use crate::render::Day;
 use bevy_math::{Mat4, Vec3, Vec4};
@@ -152,13 +152,43 @@ fn finishes() -> String {
     all.iter().map(|(n, f)| format!("const {n} = {}u;\n", *f as u8)).collect()
 }
 
+/// The three tables that may be larger than a card takes at once: name, type, bytes of one row,
+/// first binding.
+const LONG: [(&str, &str, usize, u32); 3] = [("piece", "Piece", size_of::<Piece>(), 20), ("corner", "Corner", size_of::<Corner>(), 40), ("index", "u32", 4, 60)];
+
+/// How the long tables are cut: rows in a part, always a power of two, and parts of each.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Cut([(u32, u32); 3]);
+
+impl Cut {
+    /// For tables of so many bytes on a card that takes `most` bytes in one binding.
+    #[must_use]
+    pub fn new(bytes: [usize; 3], most: u64) -> Self {
+        Self([0, 1, 2].map(|k| {
+            let one = LONG[k].2;
+            let rows = usize::try_from(most).unwrap_or(usize::MAX).min(1 << 34) / one;
+            let each = (1usize << rows.max(1).ilog2()).min(1 << 31);
+            (each as u32, (bytes[k] / one).div_ceil(each).max(1) as u32)
+        }))
+    }
+
+    /// The text that reads row `i` of long table `k`, whichever part it is in.
+    fn text(&self, k: usize) -> String {
+        let ((name, kind, _, first), (each, parts)) = (LONG[k], self.0[k]);
+        let tables: String = (0..parts).map(|i| format!("@group(0) @binding({}) var<storage, read> {name}_{i}: array<{kind}>;\n", first + i)).collect();
+        let others: String = (1..parts).map(|i| format!(" case {i}u: {{ return {name}_{i}[i & {}u]; }}", each - 1)).collect();
+        let body = if parts == 1 { format!("return {name}_0[i];") } else { format!("switch i / {each}u {{{others} default: {{ return {name}_0[i & {}u]; }} }}", each - 1) };
+        format!("{tables}fn {name}_at(i: u32) -> {kind} {{ {body} }}\n")
+    }
+}
+
 /// The programs for the card: name and text.
 #[must_use]
-pub fn programs() -> [(&'static str, String); 5] {
+pub fn programs(cut: &Cut) -> [(&'static str, String); 5] {
     let common = include_str!("shaders/common.wgsl");
     [
-        ("pick", format!("{common}{}", include_str!("shaders/pick.wgsl"))),
-        ("level", format!("{common}{}{}{}", finishes(), include_str!("shaders/paint.wgsl"), include_str!("shaders/level.wgsl"))),
+        ("pick", format!("{common}{}{}", cut.text(0), include_str!("shaders/pick.wgsl"))),
+        ("level", format!("{common}struct Corner {{ pos: vec3f, normal: u32 }}\n{}{}{}{}{}{}", cut.text(0), cut.text(1), cut.text(2), finishes(), include_str!("shaders/paint.wgsl"), include_str!("shaders/level.wgsl"))),
         ("shade", format!("{common}{}", include_str!("shaders/shade.wgsl"))),
         ("post", include_str!("shaders/post.wgsl").into()),
         ("meter", include_str!("shaders/meter.wgsl").into()),
@@ -176,7 +206,8 @@ pub fn open(surface: Option<&wgpu::Surface<'static>>, instance: &wgpu::Instance)
     limits.max_texture_array_layers = can.max_texture_array_layers.min(1024);
     limits.max_buffer_size = can.max_buffer_size;
     limits.max_storage_buffer_binding_size = can.max_storage_buffer_binding_size;
-    limits.max_storage_buffers_per_shader_stage = 10.min(can.max_storage_buffers_per_shader_stage);
+    limits.max_storage_buffers_per_shader_stage = can.max_storage_buffers_per_shader_stage.min(32);
+    limits.max_bindings_per_bind_group = can.max_bindings_per_bind_group;
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { label: Some("metro"), required_features: wgpu::Features::empty(), required_limits: limits, ..Default::default() }))?;
     Ok((adapter, device, queue))
 }
@@ -200,12 +231,18 @@ impl Renderer {
         };
         let empty = |label: &str, size: u64, usage: U| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
         let s = U::STORAGE;
-        let pieces = fill("pieces", cast_slice(&p.pieces), s);
+        let long: [&[u8]; 3] = [cast_slice(&p.pieces), cast_slice(&p.corners), cast_slice(&p.index)];
+        let cut = Cut::new(long.map(<[u8]>::len), device.limits().max_storage_buffer_binding_size.into());
+        let long: [Vec<(u32, wgpu::Buffer)>; 3] = [0, 1, 2].map(|k| {
+            let ((name, _, one, first), (each, parts)) = (LONG[k], cut.0[k]);
+            (0..parts as usize).map(|i| {
+                let from = i * each as usize * one;
+                (first + i as u32, fill(name, &long[k][from.min(long[k].len())..(from + each as usize * one).min(long[k].len())], s))
+            }).collect()
+        });
         let shapes = fill("shapes", cast_slice(&p.shapes), s);
         let runs = fill("runs", cast_slice(&p.runs), s);
         let coats = fill("coats", cast_slice(&p.coats), s);
-        let corners = fill("corners", cast_slice(&p.corners), s);
-        let index = fill("index", cast_slice(&p.index), s);
         let volumes = fill("volumes", cast_slice(&p.volumes), s);
         let probes = fill("probes", cast_slice(&p.probes), s);
         let mut mirrors = p.mirrors.clone();
@@ -259,30 +296,33 @@ impl Renderer {
         let cubes = cubes.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::CubeArray), ..Default::default() });
         let soft = device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, mipmap_filter: wgpu::MipmapFilterMode::Linear, ..Default::default() });
 
-        let [pick_m, level_m, shade_m, post_m, meter_m] = programs().map(|(n, t)| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(n), source: wgpu::ShaderSource::Wgsl(t.into()) }));
+        let [pick_m, level_m, shade_m, post_m, meter_m] = programs(&cut).map(|(n, t)| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(n), source: wgpu::ShaderSource::Wgsl(t.into()) }));
         let compute = |m: &wgpu::ShaderModule, entry: &str| device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: None, module: m, entry_point: Some(entry), compilation_options: Default::default(), cache: None });
         let pick = compute(&pick_m, "pick");
         let bind = |label: &str, layout: &wgpu::BindGroupLayout, all: &[(u32, wgpu::BindingResource)]| {
             let entries: Vec<_> = all.iter().map(|(binding, r)| wgpu::BindGroupEntry { binding: *binding, resource: r.clone() }).collect();
             device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(label), layout, entries: &entries })
         };
-        let pick_in = bind("pick", &pick.get_bind_group_layout(0), &[(0, view.as_entire_binding()), (1, pieces.as_entire_binding()), (2, shapes.as_entire_binding()), (3, runs.as_entire_binding()), (4, movers.as_entire_binding()), (5, jobs.as_entire_binding()), (6, seen.as_entire_binding()), (7, args.as_entire_binding()), (8, room.as_entire_binding())]);
+        let mut parts = vec![(0, view.as_entire_binding()), (2, shapes.as_entire_binding()), (3, runs.as_entire_binding()), (4, movers.as_entire_binding()), (5, jobs.as_entire_binding()), (6, seen.as_entire_binding()), (7, args.as_entire_binding()), (8, room.as_entire_binding())];
+        parts.extend(long[0].iter().map(|(k, b)| (*k, b.as_entire_binding())));
+        let pick_in = bind("pick", &pick.get_bind_group_layout(0), &parts);
 
         let entry = |binding: u32, both: wgpu::ShaderStages, ty: wgpu::BindingType| wgpu::BindGroupLayoutEntry { binding, visibility: both, ty, count: None };
         let (vs, fs) = (wgpu::ShaderStages::VERTEX, wgpu::ShaderStages::FRAGMENT);
         let store = wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None };
         let uniform = |moves: bool| wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: moves, min_binding_size: None };
         let picture = |dim, multisampled, filterable| wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable }, view_dimension: dim, multisampled };
-        let level_l = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("level"),
-            entries: &[
-                entry(0, vs | fs, uniform(false)), entry(1, vs | fs, store), entry(2, fs, store), entry(3, vs, store), entry(4, vs, store), entry(5, vs, store), entry(6, vs, store), entry(7, vs | fs, store), entry(8, fs, store), entry(9, fs, store),
+        let mut entries = vec![
+                entry(0, vs | fs, uniform(false)), entry(2, fs, store), entry(5, vs, store), entry(6, vs, store), entry(7, vs | fs, store), entry(8, fs, store), entry(9, fs, store),
                 entry(10, fs, uniform(false)), entry(11, fs, picture(wgpu::TextureViewDimension::CubeArray, false, true)), entry(12, fs, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
-            ],
-        });
+        ];
+        entries.extend(long.iter().zip([vs | fs, vs, vs]).flat_map(|(t, who)| t.iter().map(move |(k, _)| entry(*k, who, store))));
+        let level_l = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("level"), entries: &entries });
         let which_l = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("which"), entries: &[entry(0, vs, uniform(true))] });
         let shade_l = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("shade"), entries: &[entry(0, fs, picture(wgpu::TextureViewDimension::D2, false, false))] });
-        let level_in = bind("level", &level_l, &[(0, view.as_entire_binding()), (1, pieces.as_entire_binding()), (2, coats.as_entire_binding()), (3, corners.as_entire_binding()), (4, index.as_entire_binding()), (5, runs.as_entire_binding()), (6, seen.as_entire_binding()), (7, movers.as_entire_binding()), (8, volumes.as_entire_binding()), (9, probes.as_entire_binding()), (10, mirrors.as_entire_binding()), (11, wgpu::BindingResource::TextureView(&cubes)), (12, wgpu::BindingResource::Sampler(&soft))]);
+        let mut parts = vec![(0, view.as_entire_binding()), (2, coats.as_entire_binding()), (5, runs.as_entire_binding()), (6, seen.as_entire_binding()), (7, movers.as_entire_binding()), (8, volumes.as_entire_binding()), (9, probes.as_entire_binding()), (10, mirrors.as_entire_binding()), (11, wgpu::BindingResource::TextureView(&cubes)), (12, wgpu::BindingResource::Sampler(&soft))];
+        parts.extend(long.iter().flatten().map(|(k, b)| (*k, b.as_entire_binding())));
+        let level_in = bind("level", &level_l, &parts);
         let which_in = bind("which", &which_l, &[(0, wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &which, offset: 0, size: std::num::NonZeroU64::new(16) }))]);
         let layout = |l: &[Option<&wgpu::BindGroupLayout>]| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: l, immediate_size: 0 });
         let (short, long) = (layout(&[Some(&level_l), Some(&which_l)]), layout(&[Some(&level_l), Some(&which_l), Some(&shade_l)]));

@@ -3,7 +3,6 @@ struct Job { first: u32, count: u32, mover: u32, pad: u32 }
 struct Args { corners: u32, runs: atomic<u32>, first: u32, zero: u32 }
 struct Room { base: vec4u, room: vec4u, jobs: vec4u }
 @group(0) @binding(0) var<uniform> view: View;
-@group(0) @binding(1) var<storage, read> pieces: array<Piece>;
 @group(0) @binding(2) var<storage, read> shapes: array<Shape>;
 @group(0) @binding(3) var<storage, read> runs: array<vec2u>;
 @group(0) @binding(4) var<storage, read> movers: array<Mover>;
@@ -25,7 +24,7 @@ fn pick(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_index) l: u32
     let job = jobs[j];
     if l >= job.count { return; }
     let id = job.first + l;
-    let p = pieces[id];
+    let p = piece_at(id);
     let s = shapes[p.shape];
     let m = movers[job.mover].m;
     let mid = moved(moved(s.ball.xyz, p.m), m);
