@@ -251,7 +251,7 @@ fn panels(b: &mut Bench) {
     // doors, their glass wound down but for a hand's width at the seal
     let leaf = skin.keep(|p| door(p) + GAP).keep(|p| p.y - belt(r(p).x));
     let glass = Mesh::grid(50, 24, |s, t| { let (x, z) = (1.500 + 1.120 * s, 0.560 + 0.462 * t); c(x, o.wall(x, z.min(0.985), 0.040), z) });
-    fam::door(b, o, Leaf { name: "door", skin: leaf, glass, x: [1.440, 2.600], z: [0.350, 0.984], kg: [17.0, 4.6], hinge: "hinge post ~", latch: "centre post ~", backward: false, casing: Finish::Carpet, winder: false });
+    fam::door(b, o, Leaf { name: "door", skin: leaf, glass, x: [1.440, 2.600], z: [0.350, 0.984], kg: [17.0, 4.6], hinge: "hinge post ~", latch: "centre post ~", backward: false, casing: Finish::Carpet, pane: Finish::Pane, winder: false });
     fam::pull(b, o, "door", 2.480, 0.850, Finish::Paint);
     b.rides("door top ~", Mesh::grid(50, 12, |s, t| { let (x, z) = (1.450 + 1.130 * s, 0.870 + 0.104 * t); c(x, o.wall(x, z, 0.0670 + 0.005 * (t * PI).sin()), z) }), Finish::Paint, 0.5, "door casing ~");
     let m = o.side(1.640, 1.080, 0.140);

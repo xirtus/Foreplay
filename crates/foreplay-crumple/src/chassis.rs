@@ -284,7 +284,7 @@ impl Coupe {
             let axle = 0.10 * ease(rx - 0.42, rx - 0.20, x) * ease(rx + 0.40, rx + 0.18, x);
             f.c(x, y, self.boot + axle + swage(y, ease(0.0, 0.05, s) * ease(1.0, 0.95, s)))
         }), u, 0.9, 17.0 * k, &mild);
-        for (i, x) in [w + 0.42, w + 0.86, self.post + 0.22].into_iter().enumerate() {
+        for (i, x) in [w + 0.42, w + 0.86, (self.post + 0.22).min(s1 + 0.03)].into_iter().enumerate() {
             b.sheet(&format!("floor crossmember {}", i + 1), Mesh::grid(60, 6, |s, t| {
                 let y = wide(x) * (2.0 * s - 1.0);
                 f.c(x + 0.05 * (t * 2.0 - 1.0), y, self.floor_at(x, y) - 0.002 - 0.045 * ease(0.0, 0.2, t) * ease(1.0, 0.8, t))

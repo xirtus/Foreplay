@@ -31,6 +31,7 @@ pub mod trace;
 pub mod vehicle;
 pub(crate) mod wedge;
 pub(crate) mod chassis;
+pub(crate) mod damask_cabin;
 pub(crate) mod hardtop;
 pub(crate) mod works;
 
@@ -56,13 +57,18 @@ garage! {
     georgette
     chenille
     canvas
+    canvas_v2
     dimity
+    dimity_v2
     seersucker
     tweed
+    tweed_v2
     gabardine
     flannel
+    flannel_v2
     muslin
     chambray
+    cashmere
     crinoline
     serge
     loden
@@ -83,6 +89,7 @@ garage! {
     gingham
     gingham_v2
     paisley
+    paisley_v2
     velvet
     charmeuse
     houndstooth
