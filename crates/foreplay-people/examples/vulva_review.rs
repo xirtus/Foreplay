@@ -483,6 +483,68 @@ fn build(p: &mut Person) -> Scene {
             tris.push([t[0] + layer_first, t[1] + layer_first, t[2] + layer_first]);
         }
     }
+    // Pass 6: draw the tet anal canal lumen skin so the open pore reads as a
+    // dark channel instead of a hole into the hidden coarse body.
+    // `with_pelvic_system` appends 40 female-canal verts then 32 anal-lumen
+    // verts (4 rings x 8); only the latter and their appended triangles are
+    // added here (rest pose, so no solver is needed).
+    let (pelvic_asset, _) = foreplay_anatomy::pelvic_system::with_pelvic_system(
+        &p.anatomy,
+        foreplay_anatomy::pelvic_system::PelvicSex::Female,
+    )
+    .expect("pelvic system");
+    let old_skin = p.anatomy.rest_positions().len();
+    let old_skin_tris = p.anatomy.skin_triangles().len();
+    let anal_lo = old_skin + 40;
+    let lumen_first = positions.len() as u32;
+    for q in &pelvic_asset.rest_positions()[anal_lo..] {
+        positions.push([q[0], q[1], q[2]]);
+        colors.push([0.42, 0.16, 0.17]);
+    }
+    // Snap the 8 lumen-mouth verts (nearest the mouth centre) onto the bed's
+    // 8 aperture verts (0.166 mm stature-scale residual) so the seam is
+    // visually closed.
+    if let (Some(bed), Some(pp)) = (pbed, pbed_placed.as_ref()) {
+        let rim: Vec<usize> = (0..bed.vertex_count()).filter(|&i| bed.is_open_rim(i)).collect();
+        let [py, pz] = p.pelvic.pubic_landmark();
+        let mouth = foreplay_anatomy::pelvic_system::anal_canal_mouth(p.rest_height(), py, pz);
+        let mut lv: Vec<usize> = (0..32).collect();
+        lv.sort_by(|&a, &b| {
+            let pa = positions[lumen_first as usize + a];
+            let pb = positions[lumen_first as usize + b];
+            let da = (pa[0] - mouth[0]).powi(2) + (pa[1] - mouth[1]).powi(2) + (pa[2] - mouth[2]).powi(2);
+            let db = (pb[0] - mouth[0]).powi(2) + (pb[1] - mouth[1]).powi(2) + (pb[2] - mouth[2]).powi(2);
+            da.partial_cmp(&db).unwrap()
+        });
+        let mut used = vec![false; rim.len()];
+        for &l in &lv[..8] {
+            let q = positions[lumen_first as usize + l];
+            let mut best = (f32::MAX, 0usize);
+            for (k, &ri) in rim.iter().enumerate() {
+                if used[k] {
+                    continue;
+                }
+                let r = pp[ri];
+                let d = (r[0] - q[0]).powi(2) + (r[1] - q[1]).powi(2) + (r[2] - q[2]).powi(2);
+                if d < best.0 {
+                    best = (d, k);
+                }
+            }
+            if best.0 < 0.0005f32.powi(2) {
+                used[best.1] = true;
+                positions[lumen_first as usize + l] = pp[rim[best.1]];
+            }
+        }
+    }
+    for t in &pelvic_asset.skin_triangles()[old_skin_tris..] {
+        if t.iter().all(|&v| v as usize >= anal_lo) {
+            tris.push([
+                t[0] - anal_lo as u32 + lumen_first,
+                t[1] - anal_lo as u32 + lumen_first,
+                t[2] - anal_lo as u32 + lumen_first,
+            ]);
+        }
+    }
     // Render-only clipped remainders: new barycentric vertices appended after
     // the layer block (the layer indices above are unchanged).
     for c in &base_clips {
