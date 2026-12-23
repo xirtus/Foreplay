@@ -337,7 +337,18 @@ impl Studio {
                     self.rebuild();
                 }
             }
-            Wish::Cut(c) => self.repaint(queue, self.chosen, c),
+            Wish::Cut(c) => {
+                if let Cut::Above(s) = c
+                    && let Some(st) = self.project.building.storeys.get(s)
+                {
+                    // look down into the floor, which may be far below the middle of the building
+                    let (lo, hi, _) = self.project.building.extent();
+                    let wide = Vec2::new((hi[0] - lo[0]) as f32, (hi[1] - lo[1]) as f32).length();
+                    let at = Vec3::new((lo[0] + hi[0]) as f32 * 0.5, (lo[1] + hi[1]) as f32 * 0.5, st.elevation as f32 + 0.8);
+                    self.look = Look { at, yaw: self.look.yaw, pitch: self.look.pitch.min(-0.75), away: wide * 1.3 + 3.0, walking: false };
+                }
+                self.repaint(queue, self.chosen, c);
+            }
             Wish::LookInside => {
                 if let Some((s, mid, wide)) = self.place() {
                     self.repaint(queue, self.chosen, Cut::Above(s));
@@ -750,10 +761,12 @@ impl Studio {
                     slider = slider.custom_formatter(|n, _| if n < 0.5 { "auto".into() } else { format!("{n:.0}") });
                 }
                 let r = ui.add(slider);
+                // egui moves a value between two steps to the nearest one by itself; nobody asked for that
+                let near = min + ((value - min) / step).round() * step;
                 // the building follows when the slider is let go
                 if r.dragged() {
                     self.held.insert(c.name.clone(), v);
-                } else if (self.held.remove(&c.name).is_some() || r.changed()) && (v - value).abs() > step * 0.25 {
+                } else if (self.held.remove(&c.name).is_some() || r.changed()) && (v - near).abs() > step * 0.25 {
                     wishes.push(Wish::Turn(c.name.clone(), v));
                 }
             }

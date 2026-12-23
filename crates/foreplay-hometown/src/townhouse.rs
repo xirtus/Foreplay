@@ -9,14 +9,21 @@ use crate::model::*;
 pub const FLOOR: f64 = 0.9;
 pub const STOREY: f64 = 3.275;
 /// Front to back over the bricks.
-pub const DEPTH: f64 = 23.0 * 0.3375 + 0.215;
+pub const DEPTH: f64 = 23.0 * MODULE + 0.215;
 /// Half a brick wall with plaster: from its face to its middle.
 pub const HALF: f64 = 0.1138;
+
+/// A header and a stretcher with their joints: the step in which the front grows.
+pub const MODULE: f64 = 0.3375;
+const FEWEST: f64 = 14.0;
+const MOST: f64 = 42.0;
+/// Narrowest and widest, between the middles of the side walls.
+pub const WIDTHS: [f64; 2] = [FEWEST * MODULE + 0.215 - 2.0 * HALF, MOST * MODULE + 0.215 - 2.0 * HALF];
 
 /// How the street front is divided.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Front {
-    /// Width in bricks: a header and a stretcher with their joints, 337.5 mm.
+    /// Width in [`MODULE`]s.
     pub modules: u32,
     /// Middles of the windows, from the left corner of the brickwork.
     pub bays: Vec<f64>,
@@ -25,11 +32,11 @@ pub struct Front {
 }
 
 fn modules(width: f64) -> u32 {
-    ((width + 2.0 * HALF - 0.215) / 0.3375).round().clamp(14.0, 42.0) as u32
+    ((width + 2.0 * HALF - 0.215) / MODULE).round().clamp(FEWEST, MOST) as u32
 }
 
 fn bays(modules: u32) -> Vec<f64> {
-    let w = f64::from(modules) * 0.3375 + 0.215;
+    let w = f64::from(modules) * MODULE + 0.215;
     let gaps = ((w - 2.64) / 2.33).round().max(1.0);
     (0..=gaps as usize).map(|i| 1.32 + (w - 2.64) * i as f64 / gaps).collect()
 }
@@ -51,7 +58,7 @@ pub fn settle(b: &Brief) -> Brief {
     Brief {
         // no more front rooms than windows
         rooms: b.rooms.map(|r| r.min(2 * bays(n).len() as u32)),
-        width: f64::from(n) * 0.3375 + 0.215 - 2.0 * HALF,
+        width: f64::from(n) * MODULE + 0.215 - 2.0 * HALF,
         depth: DEPTH - 2.0 * HALF,
         storeys: 3,
         storey_height: STOREY,

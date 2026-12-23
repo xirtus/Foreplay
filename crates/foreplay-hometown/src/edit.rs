@@ -692,7 +692,7 @@ impl Project {
         match t {
             Target::Building if b.usage == Usage::Townhouse => vec![
                 kind,
-                slider("Width", b.width, 4.8, 14.0, 0.3375, "m"),
+                slider("Width", b.width, crate::townhouse::WIDTHS[0], crate::townhouse::WIDTHS[1], crate::townhouse::MODULE, "m"),
                 slider("Rooms per floor", f64::from(b.rooms.unwrap_or(0)), 0.0, 8.0, 1.0, ""),
                 button("Another plan"),
                 button("Empty"),

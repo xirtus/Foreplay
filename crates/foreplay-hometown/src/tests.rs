@@ -372,6 +372,16 @@ mod studio {
     /// brought back, and an earthquake leaves nothing behind once the building is put back.
     #[test]
     fn a_click_reaches_the_room_behind_it() {
+        clicks(Usage::House, pos2(290.0, 470.0));
+    }
+
+    #[test]
+    fn a_click_reaches_the_room_behind_the_bricks() {
+        // the living room, in front of the stairs
+        clicks(Usage::Townhouse, pos2(230.0, 620.0));
+    }
+
+    fn clicks(usage: Usage, room: Pos2) {
         let instance = wgpu::Instance::default();
         let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
             println!("no graphics adapter, nothing tested");
@@ -392,8 +402,9 @@ mod studio {
                 view_formats: &[],
             })
             .create_view(&Default::default());
-        let mut s = Studio::new(&dev, Brief::new(Usage::House)).expect("studio");
+        let mut s = Studio::new(&dev, Brief::new(usage)).expect("studio");
         s.seen = Some(Vec::new());
+        let planned = s.project.brief;
         let mut time = 0.0;
         let mut frame = |s: &mut Studio, events: Vec<Event>| {
             time += 0.2;
@@ -417,7 +428,7 @@ mod studio {
         let at = on(&s, "G");
         click(&mut s, at);
         assert_eq!(s.cut, Cut::Above(0));
-        click(&mut s, middle);
+        click(&mut s, room);
         let at = on(&s, "Room");
         click(&mut s, at);
         let Some(Target::Room(id)) = s.chosen else { panic!("{:?} instead of a room", s.chosen) };
@@ -425,19 +436,22 @@ mod studio {
         let before = things(&s);
         let at = on(&s, "Empty");
         click(&mut s, at);
-        // the ceiling light stays
-        assert_eq!(things(&s), 1);
+        // the ceiling lights stay
+        assert!(s.project.building.room(id).expect("the room").1.items.iter().all(|i| i.kind == ItemKind::CeilingLight));
         let at = on(&s, "Undo");
         click(&mut s, at);
         assert_eq!(things(&s), before);
-        assert!(before > 1);
+        assert!(before > 2);
         let at = on(&s, "Earthquake");
         click(&mut s, at);
-        assert!(s.disaster.as_ref().is_some_and(|d| d.time > 0.0));
+        assert!(s.disaster.as_ref().is_some_and(|d| d.time > 0.0), "no earthquake: {:?}", s.message);
         let at = on(&s, "Put it back");
         click(&mut s, at);
         assert!(s.disaster.is_none());
         assert_eq!(s.message, "");
+        // with nothing selected the building's own controls are up, and leave it alone
+        frame(&mut s, Vec::new());
+        assert_eq!(s.project.brief, planned);
     }
 }
 
