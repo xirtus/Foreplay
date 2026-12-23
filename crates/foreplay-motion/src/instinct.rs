@@ -13,6 +13,7 @@
 
 use crate::skeleton::{Globals, Skeleton};
 use bevy_math::{Mat3, Quat, Vec3};
+use std::f32::consts::{PI, TAU};
 
 /// The parts that are asked for, in this order.
 pub const TIPS: [&str; 5] = ["LeftHand", "RightHand", "LeftFoot", "RightFoot", "Head"];
@@ -112,6 +113,42 @@ impl Instinct {
         self.pose(sk, hips, tips, &mut rot);
         sk.fk(hips.0, &rot, g);
         bring(sk, body, tips, g);
+    }
+
+    /// Lets a planned pose have the back, collar bones, elbows and knees that
+    /// go with it: `share` of the way (`0..=1`) to what instinct says. Hips,
+    /// hands, feet and head stay as they were planned, places and turns.
+    pub fn advise(&self, sk: &Skeleton, body: &crate::comfort::Body, share: f32, g: &mut Globals) {
+        let Some(at) = TIPS.iter().map(|n| sk.names.iter().position(|m| m == n)).collect::<Option<Vec<_>>>() else { return };
+        let tips = std::array::from_fn(|k| g.pos[at[k]]);
+        let hips = (g.pos[0], g.rot[0]);
+        let mut rot = vec![Quat::IDENTITY; sk.len()];
+        self.pose(sk, hips, tips, &mut rot);
+        let mut said = Globals::default();
+        sk.fk(hips.0, &rot, &mut said);
+        let keep = g.rot.clone();
+        let planned = |j: usize| at.contains(&j) || !JOINTS.contains(&sk.names[j].as_str()) || sk.names[j].ends_with("ToeBase");
+        // Turns in the world, then back to local ones.
+        let world: Vec<Quat> = (0..sk.len()).map(|j| if planned(j) { keep[j] } else { keep[j].slerp(said.rot[j], share) }).collect();
+        for j in 0..sk.len() {
+            rot[j] = sk.parents[j].map_or(world[j], |p| world[p].inverse() * world[j]).normalize();
+        }
+        sk.fk(hips.0, &rot, g);
+        bring(sk, body, tips, g);
+        for &j in &at[..4] {
+            body.spin(g, j, keep[j] * g.rot[j].inverse());
+        }
+        // Most sources turn the palm in the wrist. In a real arm the forearm
+        // rolls: it takes over what the wrist would have to twist.
+        for &hand in &at[..2] {
+            let Some(arm) = sk.parents[hand] else { continue };
+            let bone = sk.offsets[hand].normalize_or(Vec3::X);
+            let q = g.rot[arm].inverse() * keep[hand];
+            let roll = 2.0 * q.xyz().dot(bone).atan2(q.w);
+            let roll = (roll + PI).rem_euclid(TAU) - PI;
+            body.spin(g, arm, Quat::from_axis_angle((g.rot[arm] * bone).normalize(), roll));
+            body.spin(g, hand, keep[hand] * g.rot[hand].inverse());
+        }
     }
 
     #[must_use]
@@ -221,6 +258,37 @@ mod tests {
             let o = sk.find(&[JOINTS[twin(k)]]).unwrap();
             let q = Quat::from_xyzw(b[o].x, -b[o].y, -b[o].z, b[o].w);
             assert!(a[j].angle_between(q) < 2e-3, "{name}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod advice {
+    use super::*;
+    use crate::{comfort::Body, swim};
+
+    /// Whatever the network says (this one always says T-pose), hands, feet
+    /// and head stay where the move wants them, turned as it wants them.
+    #[test]
+    fn advice_leaves_hands_and_feet_in_their_places() {
+        let rest = axes(Quat::IDENTITY);
+        let net = Instinct { mean: [0.0; IN], scale: [1.0; IN], sizes: vec![IN, OUT], layers: vec![(vec![0.0; IN * OUT], (0..OUT).map(|i| rest[i % 6]).collect())], sources: String::new() };
+        let s = swim::Swimmer::default();
+        let body = Body::human(&s.sk);
+        let tips = TIPS.map(|n| s.sk.find(&[n]).expect("our own skeleton"));
+        let mut m = swim::Moment::default();
+        for i in 0..20 {
+            s.at(swim::Stroke::Crawl, i as f32 / 20.0, 0.0, &mut m);
+            let mut plan = Globals::default();
+            s.sk.fk(m.root, &m.rot, &mut plan);
+            let mut g = plan.clone();
+            net.advise(&s.sk, &body, 0.5, &mut g);
+            for j in &tips[..4] {
+                let off = g.pos[*j].distance(plan.pos[*j]);
+                assert!(off < 0.02, "{} is {off} m off", s.sk.names[*j]);
+                assert!(g.rot[*j].angle_between(plan.rot[*j]) < 0.01);
+            }
+            assert!(g.pos.iter().all(|p| p.is_finite()));
         }
     }
 }
