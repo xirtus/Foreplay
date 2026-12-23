@@ -24,10 +24,8 @@ use foreplay_crumple::cycles::{Cycle, Goes};
 use foreplay_crumple::live::Pattern;
 use foreplay_crumple::trace::{Camera, Look, Scene};
 use foreplay_gameplay::testworld::TestWorld;
-use foreplay_gameplay::vehicle::cycle::Saddle;
 use foreplay_gameplay::vehicle::{Vehicle, VehicleInput};
 use foreplay_people::astride::AstrideBody;
-use foreplay_motion::riding::Perch;
 use people::{Colours, Drawn, Skater, Stuff};
 use std::collections::HashMap;
 use std::error::Error;
@@ -36,24 +34,6 @@ use std::sync::Arc;
 
 /// Soles of the shoes, m.
 const SOLE: f32 = 0.022;
-
-fn perch(s: &Saddle, ground: [Vec3; 2]) -> Perch {
-    Perch {
-        seat: s.seat,
-        grips: s.grips,
-        outward: s.outward,
-        feet: s.feet,
-        toes_down: s.toes_down,
-        ground,
-        on_ground: s.on_ground,
-        standing: s.out_of_saddle,
-        crouch: s.crouch,
-        tuck: s.tuck,
-        lean: s.lean,
-        look: s.look,
-        sole: SOLE,
-    }
-}
 
 fn colours(who: &str) -> Colours {
     let c = |r, g, b| Vec3::new(r, g, b);
@@ -136,7 +116,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut skater = Skater::new(who, colours(who), strands).ok_or("no such person")?;
     let mut body = AstrideBody::new(&skater.person).ok_or("a whole skeleton")?;
     let ground = v.footholds(&world).ok_or("a bike")?;
-    let p = perch(&s, ground);
+    let p = s.perch(ground, SOLE);
     // the clothes settle into the pose from standing at rest
     let (spec, at, turn) = body.pose(&p);
     let mut skin = vec![];

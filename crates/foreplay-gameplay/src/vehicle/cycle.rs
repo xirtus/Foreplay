@@ -16,6 +16,7 @@ use crate::{ContactPatch, WorldQuery};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use foreplay_crumple::cycles::{Cycle, Fit, Goes, Stand};
 use foreplay_crumple::live::Pattern;
+use foreplay_motion::riding::Perch;
 use foreplay_physics::bmx::{BmxInput, BmxRig, BmxSurface, BmxWorld, TwoWheelFrame};
 
 /// The one in the saddle, kg.
@@ -89,6 +90,29 @@ pub struct Saddle {
     pub lean: f32,
     pub steer: f32,
     pub speed: f32,
+}
+
+impl Saddle {
+    /// For the riding pose: with the ground beside the bike ([`Vehicle::footholds`]) and the
+    /// thickness of the soles worn (m).
+    #[must_use]
+    pub fn perch(&self, ground: [Vec3; 2], sole: f32) -> Perch {
+        Perch {
+            seat: self.seat,
+            grips: self.grips,
+            outward: self.outward,
+            feet: self.feet,
+            toes_down: self.toes_down,
+            ground,
+            on_ground: self.on_ground,
+            standing: self.out_of_saddle,
+            crouch: self.crouch,
+            tuck: self.tuck,
+            lean: self.lean,
+            look: self.look,
+            sole,
+        }
+    }
 }
 
 /// The world as two narrow tyres meet it.
