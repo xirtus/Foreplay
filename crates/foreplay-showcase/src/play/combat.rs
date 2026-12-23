@@ -49,6 +49,20 @@ use melee::{MeleeRig, MoveId, Press};
 use std::sync::Arc;
 use weapons::{camera_frame, Ballistics, Gun, ShotEvent, Shooter, WeaponKind, DT, ENEMY_ID_BASE, PLATE_ID_BASE};
 
+/// A swing that may land on a car: `struck` of the car says if it does.
+#[derive(Clone, Copy, Debug)]
+pub struct CarBlow {
+    pub car: usize,
+    pub serial: u32,
+    pub from: Vec3,
+    pub dir: Vec3,
+    pub reach: f32,
+    /// Across what strikes (m), the work it can do (J) and its push (N·s).
+    pub wide: f32,
+    pub joules: f32,
+    pub push: f32,
+}
+
 /// What combat did this tick, for the game state machine to apply.
 #[derive(Clone, Debug, Default)]
 pub struct CombatEvents {
@@ -64,6 +78,8 @@ pub struct CombatEvents {
     pub causal: Vec<(Vec3, f32, ImpulseKind)>,
     /// Player rounds that hit a car: (car index, point, direction, damage).
     pub car_hits: Vec<(usize, Vec3, Vec3, f32)>,
+    /// Fists, boots and blades swung at a car near enough to be hit.
+    pub car_blows: Vec<CarBlow>,
     /// `(action_id, progress 0..1)` to put in `AnimState` (1 light, 2 heavy, 3 dodge, 4 fire, 5 reload).
     pub anim_action: Option<(u8, f32)>,
     /// Recoil to add to the camera this tick (radians: x yaw right, y pitch up).
@@ -911,6 +927,16 @@ impl Combat {
                 self.mark(if sw.id.is_heavy() || sw.id == MoveId::Riposte { Marker::Crit } else { Marker::Hit });
             }
         }
+        for t in &self.car_targets {
+            let car = ((t.id - CAR_ID_BASE) / 4) as usize;
+            if self.swing_hits.contains(&(sw.serial, 20_000 + car)) || ev.car_blows.iter().any(|b| b.car == car) || !melee::in_arc(origin, facing, t.center, sw.reach, sw.arc_deg, t.radius) {
+                continue;
+            }
+            let heavy = sw.id.is_heavy() || sw.id == MoveId::Riposte;
+            let (wide, joules, mass) = melee::weight_of(self.melee.arms, heavy);
+            let from = origin + Vec3::Y * if heavy { 0.72 } else { 0.95 };
+            ev.car_blows.push(CarBlow { car, serial: sw.serial, from, dir: facing, reach: sw.reach, wide, joules, push: (2.0 * mass * joules).sqrt() });
+        }
         // the blade rings the range plates too
         for i in 0..self.range.plates.len() {
             let c = self.range.plates[i].center(self.time);
@@ -920,6 +946,14 @@ impl Combat {
                 self.mark(Marker::Hit);
             }
         }
+    }
+
+    /// A [`CarBlow`] has landed here.
+    pub fn car_struck(&mut self, b: &CarBlow, at: Vec3) {
+        self.swing_hits.push((b.serial, 20_000 + b.car));
+        self.fx.body_hit(at, b.dir, true);
+        self.melee.apply_hit_stop(6);
+        self.mark(Marker::Hit);
     }
 
     /// Tell combat where the hero's firing hand is this frame and get the

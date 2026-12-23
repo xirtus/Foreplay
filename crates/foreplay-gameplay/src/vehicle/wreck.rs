@@ -121,6 +121,12 @@ impl Vehicle {
             depth: 0.025,
             radius: 0.12,
         });
+        if let Some(s) = &mut self.shell
+            && !s.crashing()
+        {
+            // a small deep pock
+            s.pock(local, local_in);
+        }
         // glass: the pane the round went through
         let roof = hy + self.spec.cabin_height_m * 0.2;
         if local.y > roof * 0.75 {
