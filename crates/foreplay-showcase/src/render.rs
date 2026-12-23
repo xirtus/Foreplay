@@ -558,7 +558,7 @@ pub struct Renderer {
     /// Ground marks to press in on the next frame (`PlayFrame::ground_stamps`).
     pub ground_stamps: Vec<GroundStamp>,
     alive_lamps: Vec<[f32; 4]>,
-    cave: Arc<crate::cave::IslandCave>,
+    caves: Vec<Arc<crate::cave::IslandCave>>,
     deform: Option<foreplay_render::mst_ground_system::GroundDeformField>,
     deform_buf: wgpu::Buffer,
     /// The veins in `deform_buf`.
@@ -591,7 +591,7 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
         // fixed-function visibility-buffer raster: needs `enable primitive_index;` first
         return format!("enable primitive_index;\n{}\n{}", shader_src("scene", lay), src("visbuf_indexed.wgsl", include_str!("shaders/visbuf_indexed.wgsl")));
     }
-    let common = src("common.wgsl", include_str!("shaders/common.wgsl")) + crate::cave::IslandCave::get(lay).sky_wgsl();
+    let common = src("common.wgsl", include_str!("shaders/common.wgsl")) + &crate::cave::IslandCave::wgsl(&crate::cave::IslandCave::all(lay));
     // footprint of the tiered boulder cascade (its ledges shade as wet mossy rock)
     let c = &lay.cascade;
     let cas = format!(
@@ -1160,7 +1160,7 @@ impl Renderer {
                 tv.push([w.x, lay.height.data[lay.height.idx(gi, gj)], w.y]);
             }
         }
-        let cave = crate::cave::IslandCave::get(lay).clone();
+        let caves = crate::cave::IslandCave::all(lay);
         let mut ti: Vec<u32> = Vec::with_capacity((nx - 1) * (nz - 1) * 6);
         for j in 0..nz - 1 {
             for i in 0..nx - 1 {
@@ -1169,8 +1169,8 @@ impl Renderer {
                 let c = a + nx as u32;
                 let d = c + 1;
                 let w = lay.height.world(i * step, j * step);
-                if cave.cuts(w, CELL * step as f32) {
-                    // the cave's mouth: redraw this square finely, without the hole
+                if let Some(cave) = caves.iter().find(|c| c.cuts(w, CELL * step as f32)) {
+                    // a cave's mouth: redraw this square finely, without the hole
                     cave.trim(lay, w, CELL * step as f32, &mut tv, &mut ti);
                     continue;
                 }
@@ -1291,7 +1291,7 @@ impl Renderer {
             env: Env::default(),
             ground_stamps: Vec::new(),
             alive_lamps: alive_lamp_lights(scene),
-            cave,
+            caves,
             veins: None,
             deform_buf: device.create_buffer(&wgpu::BufferDescriptor { label: Some("alive deform cells"), size: ((DEFORM_RES * DEFORM_RES + VEIN_ROWS) * 16) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
             deform: Some(deform),
@@ -1918,8 +1918,8 @@ impl Renderer {
         // and only when it lands near the ground (aerials keep the wide map)
         // in the cave its own lamps light whatever moves there, day and night
         let mut close: Vec<[f32; 4]> = env.point_lights.to_vec();
-        if this.cave.inside(view.eye) {
-            close.extend(this.cave.lamp_lights());
+        if let Some(cave) = this.caves.iter().find(|c| c.inside(view.eye)) {
+            close.extend(cave.lamp_lights(view.eye));
         }
         let (lamps, lamp_n) = alive_pick_lamps(&this.alive_lamps, view.eye, fwd, env.night.max(env.flash * 0.0), &close);
         let near_on = near_r < r * 0.75 && near_center.y - view.shadow_center.y.max(0.0) < near_r * 0.8 && std::env::var("POST_NO_NEAR").is_err();

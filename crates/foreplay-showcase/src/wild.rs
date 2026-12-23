@@ -27,6 +27,7 @@ fn config(seed: u64) -> MapConfig {
 pub fn layout(seed: u64) -> Layout {
     let mut lay = Layout::new();
     grow(&mut lay, &config(seed)).expect("the island's land");
+    lay.open_mine();
     lay
 }
 

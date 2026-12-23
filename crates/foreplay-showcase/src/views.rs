@@ -27,6 +27,42 @@ pub fn all(lay: &Layout) -> Vec<View> {
             out.push(v(name, eye, to, fov, at(0.0, 0.0, 0.0), 60.0));
         }
     }
+    // 42. the mine: before its mouth, along the track, a blasted stretch, the chamber, the way out
+    if lay.mine.is_some() {
+        let mine = crate::cave::IslandCave::get(lay, crate::cave::Which::Mine);
+        // eye height over the floor, at a share of a route
+        let at = |route: usize, run: f32, up: f32| {
+            let r = &mine.spec.routes[route];
+            let mut left = run;
+            for w in r.windows(2) {
+                let d = w[0].at.distance(w[1].at);
+                if left <= d {
+                    return w[0].at.lerp(w[1].at, left / d) + Vec3::Y * up;
+                }
+                left -= d;
+            }
+            r[r.len() - 1].at + Vec3::Y * up
+        };
+        let room = &mine.spec.rooms[0];
+        let [a, b] = lay.mine.unwrap();
+        let before = |s: &crate::cave::Site, back: f32, side: f32, up: f32| {
+            let q = s.at(-back, side);
+            let front = s.at(-3.0, 0.0);
+            Vec3::new(q.x, lay.h(front.x, front.y) + up, q.y)
+        };
+        for (name, eye, to, fov) in [
+            ("42_mine_mouth", before(&a, 13.0, 1.2, 1.9), before(&a, 0.0, 0.0, 1.7), 60.0),
+            ("42b_mine_track", at(0, 9.0, 1.6), at(0, 19.0, 1.2), 70.0),
+            ("42c_mine_deep", at(0, 27.0, 1.6), at(0, 38.0, 1.2), 70.0),
+            ("42d_mine_turn_off", at(0, 37.5, 1.65), at(1, 7.0, 1.2), 74.0),
+            ("42e_mine_chamber", at(1, 13.0, 1.6), room.at + Vec3::Y * 1.3, 78.0),
+            ("42f_mine_far_half", at(0, 62.0, 1.6), at(0, 74.0, 1.2), 70.0),
+            ("42g_mine_way_out", at(0, 84.0, 1.55), at(0, 95.0, 1.4), 66.0),
+            ("42h_mine_far_mouth", before(&b, 8.5, -1.2, 1.9), before(&b, 0.0, 0.0, 1.7), 60.0),
+        ] {
+            out.push(v(name, eye, to, fov, before(&a, 0.0, 0.0, 0.0).lerp(before(&b, 0.0, 0.0, 0.0), if name > "42g" { 1.0 } else { 0.0 }), 60.0));
+        }
+    }
     // 41. TerrainForge land (`wild.rs`): down the longest bike trail, over it, and along a dirt road
     if let Some(t) = lay.trails.iter().filter(|t| t.len() > 60).max_by_key(|t| t.len()) {
         let up = |p: Vec3, y: f32| p + Vec3::Y * y;

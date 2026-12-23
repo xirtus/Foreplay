@@ -222,6 +222,8 @@ pub struct Layout {
     pub crawl_rocks: Vec<CrawlRock>,
     /// Where the cave opens in the hillside (`cave.rs`).
     pub cave: crate::cave::Site,
+    /// The two mouths of the mine through a hill; only Trail Island has one (`cave/mine.rs`).
+    pub mine: Option<[crate::cave::Site; 2]>,
     /// Bike trails of the TerrainForge land, on the ground (`wild.rs`); empty on Fernbank Island.
     pub trails: Vec<Vec<Vec3>>,
 }
@@ -514,6 +516,7 @@ impl Layout {
             crawl_trail: Vec::new(),
             crawl_rocks: Vec::new(),
             cave: crate::cave::SITE,
+            mine: None,
             trails: Vec::new(),
         };
         lay.carve_lake_falls_river();
@@ -526,7 +529,7 @@ impl Layout {
         lay.build_tunnel_features();
         lay.place_landmarks();
         lay.paint_greek_village();
-        lay.clear_cave_mouth();
+        lay.clear_cave_mouth(crate::cave::SITE);
         lay.paint_forest();
         {
             let mut cas = std::mem::take(&mut lay.cascade);
@@ -1597,8 +1600,7 @@ impl Layout {
     }
 
     /// Trodden ground and no plants where the cave opens.
-    fn clear_cave_mouth(&mut self) {
-        let site = self.cave;
+    fn clear_cave_mouth(&mut self, site: crate::cave::Site) {
         for j in 0..self.masks.nz {
             for i in 0..self.masks.nx {
                 let w = self.masks.world(i, j) - site.foot;
@@ -1615,6 +1617,31 @@ impl Layout {
                 self.clear.data[k] = self.clear.data[k].max(1.0 - smoothstep(6.0, 7.5, l + (s - 2.0).abs() * 0.5)).max(path);
             }
         }
+    }
+
+    /// Open the mine: bare ground at its mouths and a footpath to each from the nearest road or trail.
+    pub(crate) fn open_mine(&mut self) {
+        let sites = crate::cave::mine::sites();
+        self.mine = Some(sites);
+        for site in sites {
+            let way = crate::cave::mine::way_in(self, &site);
+            self.clear_cave_mouth(site);
+            for (n, w) in way.windows(2).enumerate() {
+                let c = ((w[0] - self.masks.world(0, 0)) / CELL).round();
+                for (dx, dz) in (-3i32..=3).flat_map(|z| (-3i32..=3).map(move |x| (x, z))) {
+                    let (i, j) = (c.x as i32 + dx, c.y as i32 + dz);
+                    let k = (j.max(0) as usize * self.masks.nx + i.max(0) as usize).min(self.masks.data.len() - 1);
+                    let q = self.masks.world(k % self.masks.nx, k / self.masks.nx);
+                    let ab = w[1] - w[0];
+                    let off = q.distance(w[0] + ab * ((q - w[0]).dot(ab) / ab.length_squared()).clamp(0.0, 1.0));
+                    let half = 0.55 + 0.25 * crate::noise::fbm(Vec2::new(n as f32 * 0.21, 3.0), 2, 91);
+                    let worn = 1.0 - smoothstep(half, half + 1.0, off);
+                    self.masks.data[k][2] = self.masks.data[k][2].max(worn * 0.9);
+                    self.clear.data[k] = self.clear.data[k].max(1.0 - smoothstep(half + 0.8, half + 2.0, off));
+                }
+            }
+        }
+        self.paint_forest();
     }
 
     pub(crate) fn paint_forest(&mut self) {
