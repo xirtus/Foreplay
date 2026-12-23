@@ -67,10 +67,15 @@ pub enum Finish {
     Fascia,
     /// The darker moulding that goes with it.
     FasciaDark,
+    /// Lit tubes, figures and lamps that shine by themselves, by colour.
+    GlowBlue,
+    GlowAmber,
+    GlowRed,
+    GlowGreen,
 }
 
 impl Finish {
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 43] = [
         Self::Paint,
         Self::Second,
         Self::Moulded,
@@ -110,6 +115,10 @@ impl Finish {
         Self::Titanium,
         Self::Fascia,
         Self::FasciaDark,
+        Self::GlowBlue,
+        Self::GlowAmber,
+        Self::GlowRed,
+        Self::GlowGreen,
     ];
 }
 
