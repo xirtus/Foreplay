@@ -80,6 +80,8 @@ fn shapes(e: &Event, first: bool, n: Nature5) -> Option<(Trait, f32)> {
             }
         }
         Mauled if !first => (Trait::Bold, -0.16),
+        CameOff => (Trait::Diligent, 0.12),
+        Maimed => (Trait::Bold, -0.12),
         Helped if !first => (Trait::Kind, 0.12),
         TookIn if !first => (Trait::Kind, 0.1),
         Died => {
@@ -469,7 +471,7 @@ impl World {
     }
 
     /// The worst of what somebody carries around.
-    fn strained_by(&self, id: Id) -> EventId {
+    pub(crate) fn strained_by(&self, id: Id) -> EventId {
         let now = self.now as f64;
         let m = &self.who(id).memories;
         m.list
@@ -548,6 +550,7 @@ impl World {
         let now = self.now as f64;
         let e = self.book.events[event as usize];
         self.who_mut(id).memories.keep(event, feel, now);
+        self.stirred(id, event, feel);
         if self.is_player(id) {
             return;
         }

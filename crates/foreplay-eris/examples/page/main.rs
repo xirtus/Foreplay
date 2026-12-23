@@ -13,6 +13,7 @@ mod live {
     use bevy_math::Vec2;
     use foreplay_eris::living::{
         World, estate::Owner, land::PlaceKind, life::*, love::*, player::Do, street::Street,
+        ways::Vice,
     };
     use std::fmt::Write;
     use wasm_bindgen::prelude::*;
@@ -197,6 +198,7 @@ mod live {
                     Do::Talk(_)
                     | Do::Ask(..)
                     | Do::BreakUp
+                    | Do::Along(_)
                     | Do::Sorry(_)
                     | Do::Listen(_)
                     | Do::PayBack(_) => 2,
@@ -464,6 +466,35 @@ mod live {
                     w.owned_by(id)
                         .map(|h| format!("[{h},{}]", q(&w.land.places[h as usize].name))),
                 );
+                let mut has: Vec<String> = Vice::ALL
+                    .iter()
+                    .filter(|&&v| p.craving(v).known)
+                    .map(|&v| match p.craving(v).quit {
+                        0 => format!("Cannot stop {}", v.name()),
+                        _ => format!("Swore to stop {}", v.name()),
+                    })
+                    .collect();
+                has.extend(p.injuries.iter().map(|i| {
+                    let how = if i.bad > i.stays {
+                        "Hurt"
+                    } else {
+                        "Lasting injury"
+                    };
+                    format!("{how}: {}", i.part.name())
+                }));
+                let most = p.values.dearest();
+                if p.values.of(most) > 0.3 {
+                    has.push(format!("Cares most for {}", most.name()));
+                }
+                has.extend(w.circles_of(id).map(|(_, c)| match c.leader == Some(id) {
+                    true => format!("Leads {}", c.name),
+                    false => format!("Belongs to {}", c.name),
+                }));
+                if w.mayors.iter().flatten().any(|m| m.who == id) {
+                    has.push("Mayor".into());
+                }
+                let has = list(has.iter().map(|x| q(x)));
+                write!(s, ",\"dirty\":{:.2},\"has\":{has}", p.grime).unwrap();
                 let marks = list(p.memories.marks.iter().map(|m| q(&w.say(m.event))));
                 write!(s, ",\"stress\":{:.2},\"marks\":{marks}", p.strain.0).unwrap();
                 write!(s, ",\"rent\":{},\"owns\":{owns}", w.rent_of(id) / 100).unwrap();

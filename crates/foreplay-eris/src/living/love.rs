@@ -13,6 +13,7 @@ use crate::living::nature::YEAR;
 use crate::living::player::Wish;
 use crate::living::rng::Rng;
 use crate::living::story::{EventId, What};
+use crate::living::ways::Vice;
 use crate::living::world::{Purse, World};
 
 /// Two who said a time and a place.
@@ -267,6 +268,7 @@ impl World {
         // Not in love yet, but why not find out.
         let curious = self.chemistry(y, x) * (0.4 + 0.6 * q.heart.yearns) > 0.3
             && q.likes(x) > 0.0
+            && self.who(x).grime < 0.9
             && q.tie(x).is_none_or(|t| t.hurts < 2 && t.irked < 0.4);
         if (back > 0.28 || curious) && free {
             self.go_out(x, y, here, why);
@@ -444,6 +446,12 @@ impl World {
             }
             weigh((0.3 - x.tie(other).map_or(1.0, |t| t.trust)) * 2.0, 10, 0);
             weigh(x.drunk * 0.6, 2, t.body);
+            for (v, n) in [(Vice::Drink, 2), (Vice::Cards, 12)] {
+                let c = x.craving(v);
+                if c.known && c.quit == 0 {
+                    weigh(0.2 + 0.4 * c.hooked, n, c.because);
+                }
+            }
             if x.record > 0 && t.law != 0 {
                 let e = &self.book.events[t.law as usize];
                 if self.now - e.when < 12 * DAY {
@@ -725,7 +733,9 @@ impl World {
             let last = self.funeral_for(id).is_some_and(|f| near(f.at));
             let can = can_glance(b.act) || b.act == Act::Sleep && b.tired < 0.8;
             let met = self.expected(id).is_some_and(|(v, _)| near(v.by));
-            if (date || last || met) && can {
+            let party = self.party_for(id).is_some_and(|p| near(p.at));
+            let circle = self.gathering(id).is_some_and(|g| near(g.2));
+            if (date || last || met || party || circle) && can {
                 self.alarm(id, self.now);
             }
         }
@@ -823,6 +833,8 @@ impl World {
             self.who(kid.parents[0]).nature,
             self.who(kid.parents[1]).nature,
         );
+        let of = |i: usize| self.who(kid.parents[i]).values.0;
+        let raised_with: Vec<(f32, f32)> = of(0).into_iter().zip(of(1)).collect();
         let mut r = Rng::new(k as u64 * 31 + 5);
         // Something of each, and something of their own.
         let mut mix = |a: f32, b: f32| {
@@ -838,6 +850,9 @@ impl World {
             social: mix(x.social, y.social),
         };
         (p.age, p.car, p.pension) = (18, None, false);
+        for (v, (a, b)) in p.values.0.iter_mut().zip(raised_with) {
+            *v = *v * 0.4 + (a + b) * 0.3;
+        }
         p.parents = Some(kid.parents);
         for o in kid.parents.into_iter().chain(kid.with) {
             if self.beings[o as usize].alive {

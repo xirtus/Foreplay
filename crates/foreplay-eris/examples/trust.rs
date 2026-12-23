@@ -1,4 +1,5 @@
-//! Lets a town live and tells what trust, promises, jealousy and strain did.
+//! Lets a town live and tells what trust, promises, jealousy, strain, vices,
+//! injuries and parties did.
 //!
 //! `cargo run --release -p foreplay-eris --example trust -- [seed] [days]`
 
@@ -13,6 +14,7 @@ fn main() {
     w.advance(days * DAY);
     for what in [
         KeptWord, BrokeWord, Flirted, Jealous, Apologised, Comforted, Snapped, Changed, Relived,
+        Hooked, SworeOff, Relapsed, CameOff, LostBig, Maimed, Partied, NobodyCame, LeftOut,
     ] {
         let all: Vec<u32> = (1..w.book.events.len() as u32)
             .filter(|&e| w.book.events[e as usize].what == what)

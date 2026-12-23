@@ -96,6 +96,9 @@ pub(crate) const COVE: [(f64, f64); 9] = [(0.0, 0.0), (0.012, 0.0), (0.012, 0.00
 pub(crate) const BOLT: [(f64, f64); 8] = [(-0.012, 0.0), (0.012, 0.0), (0.012, 0.006), (0.006, 0.013), (0.0, 0.015), (-0.005, 0.011), (-0.009, 0.004), (-0.012, 0.003)];
 pub(crate) const LINE: [(f64, f64); 4] = [(-0.0035, 0.0), (0.0035, 0.0), (0.0035, 0.0012), (-0.0035, 0.0012)];
 
+/// How far gilt ornaments reach into the ground they are laid on.
+const DEEP: f64 = 0.004;
+
 /// A running stem that rolls itself up on both sides of a flower, for a board that reaches `x`
 /// and `y` from its middle: leaves on the outside of each scroll, a flower in its heart.
 pub(crate) fn arabesque(x: f64, y: f64) -> Cartoon {
@@ -248,7 +251,7 @@ fn window(seed: u32) -> Works {
         }
         c.dot(o - p2(0.012, 0.012), 0.016, GILT);
         let at = |p: DVec2| (v(p.x * s, p.y, IN + 0.010), DVec3::NEG_Z);
-        w.add(relief(&at, p2(hx - 0.205, HEAD - 0.115), p2(hx - 0.004, HEAD - 0.004), 0.0030, 0.001, &|p| { let h = c.height(p, 0.009); if h < 0.0002 { -0.0008 } else { h } }), GILT);
+        w.add(relief(&at, p2(hx - 0.205, HEAD - 0.115), p2(hx - 0.004, HEAD - 0.004), 0.0030, DEEP + 0.001, &|p| c.raised(p, 0.009, DEEP)), GILT);
     }
     strip(&mut w, v(-hp, LIGHT + 0.002, IN + 0.010), v(hp, LIGHT + 0.002, IN + 0.010), DVec3::NEG_Z, DVec3::Y, &[(0.0, 0.0), (0.014, 0.004), (0.020, 0.018), (0.014, 0.032), (0.0, 0.036)], WOOD);
     w.block(v(-hx, HEAD, IN + 0.004), v(hx, EAVE, IN + 0.05), 0.0, WOOD);
@@ -352,7 +355,7 @@ fn ceiling(seed: u32) -> Works {
             w.add(came(&face, &l, wide, 0.0030, false), GILT);
         }
     }
-    w.add(relief(&face, p2(-hp + 0.13, -0.225), p2(hp - 0.13, 0.225), 0.0030, 0.0012, &|p| { let h = vine.height(p, 0.0045); if h < 0.0002 { -0.0010 } else { h } }), GILT);
+    w.add(relief(&face, p2(-hp + 0.13, -0.225), p2(hp - 0.13, 0.225), 0.0030, DEEP + 0.001, &|p| vine.raised(p, 0.0045, DEEP)), GILT);
     // upper deck: three gilt lines round a panel
     for (z0, z1, m) in [(0.06, DECK - 0.07, 0.085), (0.10, DECK - 0.11, 0.125)] {
         let l = |a: DVec2, b: DVec2| -> Vec<DVec2> { (0..=8).map(|i| a.lerp(b, f64::from(i) / 8.0)).collect() };
@@ -624,7 +627,7 @@ fn end(w: &mut Works, e: f64) {
     w.add(moved(cut("7", 0.20, 0.0015), turn, v(along((x0 + d0) * 0.5), FLOOR + 1.02, OUT - 0.0032)), GILT);
     let vine = arabesque(0.26, 0.10);
     let on = |p: DVec2| (v(along((x0 + d0) * 0.5) + p.x, FLOOR + 0.55 + p.y, OUT - 0.003), DVec3::Z);
-    w.add(relief(&on, p2(-0.28, -0.12), p2(0.28, 0.12), 0.0030, 0.0008, &|p| { let h = vine.height(p, 0.0016); if h < 0.0001 { -0.0007 } else { h } }), GILT);
+    w.add(relief(&on, p2(-0.28, -0.12), p2(0.28, 0.12), 0.0030, DEEP + 0.001, &|p| vine.raised(p, 0.0016, DEEP)), GILT);
     // brass sill, and a grab rail beside the doorway
     b(w, [d0, d1], [FLOOR - 0.012, FLOOR + 0.006], [IN - 0.04, OUT + 0.055], 0.003, BRASS);
     let gx = along(d0 - 0.06);
@@ -683,7 +686,7 @@ fn end(w: &mut Works, e: f64) {
     // a gilt spray on the panel outside
     let spray = arabesque(0.30, 0.13);
     let on = |p: DVec2| (v(x, FLOOR + 0.36 + p.y, (hx + OUT) * 0.5 + p.x), out);
-    w.add(relief(&on, p2(-0.31, -0.14), p2(0.31, 0.14), 0.0030, 0.0008, &|p| { let h = spray.height(p, 0.0016); if h < 0.0001 { -0.0007 } else { h } }), GILT);
+    w.add(relief(&on, p2(-0.31, -0.14), p2(0.31, 0.14), 0.0030, DEEP + 0.001, &|p| spray.raised(p, 0.0016, DEEP)), GILT);
     // hood, buffer beam, marker lamp
     b(w, [LENGTH * 0.5 - 0.10, LENGTH * 0.5 + 0.10], [DECK_HIGH + 0.045, DECK_HIGH + 0.085], [0.0, DECK + 0.05], 0.012, LAKE);
     b(w, [LENGTH * 0.5 - 0.12, LENGTH * 0.5 + 0.04], [FLOOR - 0.30, FLOOR - 0.092], [0.0, OUT - 0.12], 0.012, INK);
@@ -782,7 +785,7 @@ pub fn coach_parts() -> CarParts {
     for s in [-1.0, 1.0] {
         let d = arabesque(0.95, 0.15);
         let on = |p: DVec2| (v(s * 2.10 + p.x, y + 0.105 + p.y, OUT - 0.0042), DVec3::Z);
-        half.add(relief(&on, p2(-0.98, -0.17), p2(0.98, 0.17), 0.0030, 0.0008, &|p| { let h = d.height(p, 0.0018); if h < 0.0001 { -0.0007 } else { h } }), GILT);
+        half.add(relief(&on, p2(-0.98, -0.17), p2(0.98, 0.17), 0.0030, DEEP + 0.001, &|p| d.raised(p, 0.0018, DEEP)), GILT);
     }
     for (x, l) in [(0.0, 3.35), (-4.45, 1.0), (4.45, 1.0)] {
         for (d, k) in [(0.0, 1.5), (0.018, 0.8)] {
