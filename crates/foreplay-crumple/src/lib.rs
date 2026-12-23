@@ -3,24 +3,35 @@
 
 #![allow(clippy::needless_range_loop)] // corners of triangles read best by number
 
-pub mod brocade;
-pub mod calico;
 pub mod coarse;
-pub mod corduroy;
 pub mod deck;
 pub mod kit;
 pub mod lab;
 pub mod live;
-pub mod poplin;
 pub mod rig;
-pub mod roadster;
 pub mod shape;
 pub mod solver;
-pub mod taffeta;
-pub mod twill;
 pub mod trace;
 pub mod vehicle;
 pub(crate) mod works;
 
-/// Every car that can be built.
-pub const CARS: [kit::Car; 7] = [roadster::CAR, brocade::CAR, corduroy::CAR, taffeta::CAR, poplin::CAR, calico::CAR, twill::CAR];
+macro_rules! garage {
+    ($($car:ident)*) => {
+        $(pub mod $car;)*
+        /// Every car that can be built.
+        pub const CARS: &[kit::Car] = &[$($car::CAR),*];
+        /// The files they come from: a worked-out car that was kept is good until one changes.
+        pub(crate) const SOURCES: &[&str] = &[$(include_str!(concat!(stringify!($car), ".rs"))),*];
+    };
+}
+
+// A new car is a file of its own and its name here. How to make one: MAKING_A_CAR.md
+garage! {
+    roadster
+    brocade
+    corduroy
+    taffeta
+    poplin
+    calico
+    twill
+}

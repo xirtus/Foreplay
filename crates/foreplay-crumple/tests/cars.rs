@@ -2,23 +2,21 @@
 //! Every car in the garage: built, held together, and driven into a wall for a moment.
 
 use bevy_math::Vec3;
+use foreplay_crumple::kit::Car;
 use foreplay_crumple::CARS;
 use foreplay_crumple::rig::{Item, Rig};
 use foreplay_crumple::solver::Wall;
-
-/// Curb weight each one ought to have, kilograms.
-const WEIGH: [(&str, f64); 7] = [("sateen", 1100.0), ("brocade", 2310.0), ("corduroy", 2170.0), ("taffeta", 1230.0), ("poplin", 1560.0), ("calico", 1140.0), ("twill", 1400.0)];
 
 fn wall(at: Vec3, normal: Vec3, friction: f32) -> Wall {
     Wall { at, normal, half: None, velocity: Vec3::ZERO, mass: f32::INFINITY, friction }
 }
 
 /// Building a rig checks that every weld and bolt finds metal at both its ends.
-fn drive(name: &str) {
-    let car = CARS.into_iter().find(|c| c.name == name).expect("in the garage");
+fn drive(car: &Car) {
+    let name = car.name;
     let (pieces, fixes) = (car.make)();
     let kg: f64 = pieces.iter().map(|p| f64::from(p.mass)).sum();
-    let want = WEIGH.iter().find(|w| w.0 == name).expect("weighed").1;
+    let want = f64::from(car.weighs);
     assert!((kg / want - 1.0).abs() < 0.08, "{name} weighs {kg:.0} kg, not {want:.0}");
     let items: Vec<Item> = pieces.into_iter().map(Item::from).collect();
     let nose = items.iter().flat_map(|p| &p.mesh.points).map(|p| p.z).fold(f32::MIN, f32::max);
@@ -35,36 +33,15 @@ fn drive(name: &str) {
 }
 
 #[test]
-fn the_roadster_holds_together_until_it_hits() {
-    drive("sateen");
+fn every_car_holds_together_until_it_hits() {
+    let bad: Vec<_> = CARS.iter().filter(|c| std::panic::catch_unwind(|| drive(c)).is_err()).map(|c| c.name).collect();
+    assert!(bad.is_empty(), "see above: {bad:?}");
 }
 
+/// One car, while it is being made: `CAR=twill cargo test --release -p foreplay-crumple --test cars one`
 #[test]
-fn the_saloon_holds_together_until_it_hits() {
-    drive("brocade");
-}
-
-#[test]
-fn the_pickup_holds_together_until_it_hits() {
-    drive("corduroy");
-}
-
-#[test]
-fn the_red_car_holds_together_until_it_hits() {
-    drive("taffeta");
-}
-
-#[test]
-fn the_family_car_holds_together_until_it_hits() {
-    drive("poplin");
-}
-
-#[test]
-fn the_little_bus_holds_together_until_it_hits() {
-    drive("calico");
-}
-
-#[test]
-fn the_people_carrier_holds_together_until_it_hits() {
-    drive("twill");
+fn one_car_holds_together_until_it_hits() {
+    if let Ok(name) = std::env::var("CAR") {
+        drive(CARS.iter().find(|c| c.name == name).expect("in the garage"));
+    }
 }

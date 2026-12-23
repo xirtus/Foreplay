@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 
 fn saloon() -> Arc<Pattern> {
     static P: OnceLock<Arc<Pattern>> = OnceLock::new();
-    P.get_or_init(|| Arc::new(Pattern::new(&CARS.into_iter().find(|c| c.name == "poplin").expect("built")))).clone()
+    P.get_or_init(|| Arc::new(Pattern::new(CARS.iter().find(|c| c.name == "poplin").expect("built")))).clone()
 }
 
 fn go(car: &mut Vehicle, w: &TestWorld, secs: f32, i: &VehicleInput) -> Vec<VehicleEvent> {
@@ -174,7 +174,7 @@ fn doors_can_be_torn_off() {
 #[test]
 fn a_heavy_car_at_town_speed_wrecks_a_light_one_but_leaves_it_a_car() {
     let w = TestWorld::flat();
-    let of = |n: &str| Arc::new(Pattern::new(&CARS.into_iter().find(|c| c.name == n).expect("built")));
+    let of = |n: &str| Arc::new(Pattern::new(CARS.iter().find(|c| c.name == n).expect("built")));
     let mut a = Vehicle::from_parts(of("brocade"), Vec3::ZERO, std::f32::consts::FRAC_PI_2, &w);
     let mut b = Vehicle::from_parts(of("sateen"), Vec3::new(4.6, 0.0, 0.0), 0.0, &w);
     a.vel = a.forward() * 12.5;

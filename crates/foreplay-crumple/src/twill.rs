@@ -3,7 +3,7 @@
 //! line, the engine is under the front seats between the axles, a door slides back on the right,
 //! and red and grey tape runs down its sides. Inside are velour armchairs.
 
-use crate::kit::{Bench, Car, Finish, Piece, Trim, Tyre, at, blob, boxed, bullet, coil, ellipse, laminated, metal, rod, toughened, turned};
+use crate::kit::{Bench, Car, Drives, Finish, Piece, Trim, Tyre, at, blob, boxed, bullet, coil, ellipse, laminated, metal, rod, toughened, turned};
 use crate::rig::Fix;
 use crate::shape::{Curve, Mesh, ease, path, polygon, rounded};
 use crate::vehicle::Matter;
@@ -14,6 +14,8 @@ use std::f32::consts::{PI, TAU};
 pub const CAR: Car = Car {
     name: "twill",
     trim: Trim { paint: [0.70, 0.71, 0.70], second: [0.100, 0.093, 0.083], metal: 0.25, seats: [0.215, 0.105, 0.052], carpet: [0.115, 0.066, 0.040] },
+    weighs: 1400.0,
+    drives: Drives { low: false, top_speed: 42.0, to_sixty: 14.5, grip: 0.84, front_drive: 0.0, redline_rpm: 5000.0, drag_area: 1.10, spring: 32_000.0 },
     make,
 };
 

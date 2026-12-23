@@ -16,8 +16,8 @@
     "VehicleArchetype",
     "VehicleInput",
     "Garage",
-    "Vehicle::from_parts",
-    "Garage::order_parts_cars"
+    "from_parts",
+    "order_parts_cars"
   ],
   "used_by": [
     "crates/foreplay-showcase/src/play/drive.rs"

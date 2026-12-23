@@ -12,6 +12,7 @@ use super::spec::{VehicleArchetype, VehicleSpec};
 use super::{SIM_DT, Vehicle, VehicleEvent};
 use crate::WorldQuery;
 use bevy_math::{Quat, Vec2, Vec3};
+use foreplay_crumple::kit::Drives;
 use foreplay_crumple::live::{EASE, Face, Hold, Pattern, STEP, Scrap, Whose, Wreck};
 use std::sync::Arc;
 
@@ -59,47 +60,18 @@ pub struct Shell {
     lost: Vec<(PartKind, Vec3)>,
 }
 
-/// Handling of a car made from parts; its weight and size come from the parts.
-#[derive(Clone, Copy, Debug)]
-pub struct Tune {
-    pub archetype: VehicleArchetype,
-    pub top_speed_mps: f32,
-    /// Seconds from standing to 27 m/s, roughly: sets the pull.
-    pub to_sixty: f32,
-    pub grip: f32,
-    pub front_drive: f32,
-    pub redline_rpm: f32,
-    pub drag_area: f32,
-    /// Spring rate at each wheel, N/m, and how much of critical the dampers have.
-    pub spring: f32,
-}
-
-/// How each of the cars drives.
-#[must_use]
-pub fn tune(name: &str) -> Tune {
-    let t = |archetype, top_speed_mps, to_sixty, grip, front_drive, redline_rpm, drag_area, spring| Tune { archetype, top_speed_mps, to_sixty, grip, front_drive, redline_rpm, drag_area, spring };
-    match name {
-        // light roadster with a big six
-        "sateen" => t(VehicleArchetype::ApexGT, 66.0, 7.0, 1.0, 0.0, 5500.0, 0.62, 30_000.0),
-        // soft and heavy
-        "brocade" => t(VehicleArchetype::VanguardMuscle, 53.0, 11.5, 0.88, 0.0, 4600.0, 1.05, 34_000.0),
-        "corduroy" => t(VehicleArchetype::VanguardMuscle, 44.0, 12.5, 0.86, 0.45, 4400.0, 1.45, 44_000.0),
-        "taffeta" => t(VehicleArchetype::ApexGT, 69.0, 6.6, 1.1, 0.0, 7700.0, 0.64, 40_000.0),
-        // tall, light in the nose and in no hurry
-        "calico" => t(VehicleArchetype::VanguardMuscle, 29.0, 38.0, 0.80, 0.0, 4200.0, 1.20, 27_000.0),
-        "twill" => t(VehicleArchetype::VanguardMuscle, 42.0, 14.5, 0.84, 0.0, 5000.0, 1.10, 32_000.0),
-        _ => t(VehicleArchetype::ApexGT, 57.0, 8.2, 0.96, 1.0, 6200.0, 0.62, 34_000.0),
-    }
+fn archetype(t: &Drives) -> VehicleArchetype {
+    if t.low { VehicleArchetype::ApexGT } else { VehicleArchetype::VanguardMuscle }
 }
 
 /// The rig's numbers for a car made from parts.
 #[must_use]
-pub fn spec_for(p: &Pattern, t: &Tune) -> VehicleSpec {
+pub fn spec_for(p: &Pattern, t: &Drives) -> VehicleSpec {
     let (lo, hi) = p.bounds;
     let hy = 0.42;
     let base = 0.5 * (p.hubs[0].z - p.hubs[2].z);
     let origin_y = p.hubs[0].y + 0.55 * hy;
-    let base_spec = t.archetype.spec();
+    let base_spec = archetype(t).spec();
     VehicleSpec {
         mass_kg: p.mass,
         half_extents: [0.5 * (hi.x - lo.x), hy, 0.5 * (hi.z - lo.z)],
@@ -110,7 +82,7 @@ pub fn spec_for(p: &Pattern, t: &Tune) -> VehicleSpec {
         track_half_x: 0.25 * (p.hubs[0].x - p.hubs[1].x + p.hubs[2].x - p.hubs[3].x),
         suspension_stiffness: t.spring,
         suspension_damping: 0.42 * 2.0 * (t.spring * p.mass * 0.25).sqrt(),
-        top_speed_mps: t.top_speed_mps,
+        top_speed_mps: t.top_speed,
         peak_drive_force_n: (2.1 * p.mass * 27.0 / t.to_sixty).min(0.62 * 9.81 * p.mass * t.grip),
         brake_force_n: 0.95 * 9.81 * p.mass * t.grip,
         max_steer_rad: 0.56,
@@ -254,8 +226,8 @@ impl Vehicle {
     /// A parked car made of its real parts.
     #[must_use]
     pub fn from_parts(pattern: Arc<Pattern>, at: Vec3, yaw: f32, world: &dyn WorldQuery) -> Self {
-        let t = tune(pattern.name);
-        let mut car = Self::with_spec(t.archetype, spec_for(&pattern, &t), at, yaw, world);
+        let t = foreplay_crumple::CARS.iter().find(|c| c.name == pattern.name).expect("a pattern is of a car in the garage").drives;
+        let mut car = Self::with_spec(archetype(&t), spec_for(&pattern, &t), at, yaw, world);
         car.shell = Some(Box::new(Shell::new(pattern)));
         car
     }

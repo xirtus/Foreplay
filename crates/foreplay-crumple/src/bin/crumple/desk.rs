@@ -62,7 +62,7 @@ pub fn size(a: &Args) -> Result<(usize, usize), Box<dyn Error>> {
 /// `--car NAME`; the first of them when nothing is said.
 pub fn car(a: &Args) -> Result<kit::Car, Box<dyn Error>> {
     let want = a.text("--car").unwrap_or(CARS[0].name);
-    CARS.into_iter().find(|c| c.name == want).ok_or_else(|| format!("no car {want}; there are {}", CARS.map(|c| c.name).join(", ")).into())
+    CARS.iter().copied().find(|c| c.name == want).ok_or_else(|| format!("no car {want}; there are {}", CARS.iter().map(|c| c.name).collect::<Vec<_>>().join(", ")).into())
 }
 
 /// A road and a wall just ahead of the car.

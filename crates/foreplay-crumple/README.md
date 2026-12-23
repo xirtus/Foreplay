@@ -27,6 +27,8 @@ each part with its finish, its sheet thickness, its weight and its role in a cra
 - `rides`: goes wherever another part goes.
 - `weld` and `bolt`: what holds two parts, and how many newtons that takes to break.
 
+How to add one: [MAKING_A_CAR.md](MAKING_A_CAR.md).
+
 A `~` in a name makes the part twice, left and right. `works.rs` holds what cars share: a vee-eight,
 bench seats, steering, bumper blades, box beams, cast wheels, the shape of a cabin, and `Loft`, a body
 drawn from half sections.

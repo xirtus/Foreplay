@@ -3,7 +3,7 @@
 //! stands over a nose with a crease like a neckline, the driver sits on top of the front wheels,
 //! skylights run along the edge of the roof, and an air-cooled flat four hums behind the last bench.
 
-use crate::kit::{Bench, Car, Finish, Piece, Trim, Tyre, at, blob, boxed, bullet, ellipse, laminated, metal, rod, toughened, turned};
+use crate::kit::{Bench, Car, Drives, Finish, Piece, Trim, Tyre, at, blob, boxed, bullet, ellipse, laminated, metal, rod, toughened, turned};
 use crate::rig::Fix;
 use crate::shape::{Curve, Mesh, ease, path, polygon};
 use crate::vehicle::Matter;
@@ -14,6 +14,8 @@ use std::f32::consts::{PI, TAU};
 pub const CAR: Car = Car {
     name: "calico",
     trim: Trim { paint: [0.045, 0.235, 0.215], second: [0.80, 0.755, 0.62], metal: 0.0, seats: [0.52, 0.44, 0.31], carpet: [0.045, 0.045, 0.042] },
+    weighs: 1140.0,
+    drives: Drives { low: false, top_speed: 29.0, to_sixty: 38.0, grip: 0.80, front_drive: 0.0, redline_rpm: 4200.0, drag_area: 1.20, spring: 27_000.0 },
     make,
 };
 
