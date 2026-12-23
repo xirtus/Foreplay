@@ -2010,12 +2010,15 @@ fn built_mesh_hood_shell_is_a_thin_draped_leaf_with_a_real_underside() {
         }
     }
     // Nearest grid vertex to any shell vertex: the root row is seated on the
-    // mound (within a fraction of a millimetre).
+    // mound (within a fraction of a millimetre). Iterate the whole set: a
+    // HashSet's order is randomised per run, so the old `.iter().step_by(7)`
+    // sampled a different subset every time and this test flaked between
+    // 0.074 mm and 0.739 mm at the same commit. The true minimum is stable.
     let mut seat = f32::MAX;
     for &ti in &tris {
         for &v in g.layer_tri[ti].iter() {
             let p = g.layer_pos[v as usize];
-            for &j in g.grid_ids.iter().step_by(7) {
+            for &j in &g.grid_ids {
                 let q = g.layer_pos[j as usize];
                 let d = ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2))
                     .sqrt();
