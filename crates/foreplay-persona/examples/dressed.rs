@@ -9,12 +9,14 @@
 //! * who: `who=Luca`; clothes: `wear=OUTFIT`, or `wear=jeans+t-shirt` by name, inner first
 //!   (see `foreplay_people::closet`); `list=1` names them all; `under=NAME+NAME` what sits
 //!   on the skin (swimwear, leggings); with that alone, `wear=none`; `pick=SEED dressy=0..1`
-//!   chooses for you
+//!   chooses for you; `neon=SEED` dyes it all in bright colours
 //! * pose: `raise` (arms out, degrees), `elbow`, `turn`, `step`
 //! * camera: `yaw`, `pitch`, `at=HEIGHT`, `tall=METRES`, `size=W`, `ratio`
 //! * `fine=1` cuts the cloth finer once it hangs, `live=1` wrinkles it by moving first
 //! * `early=1` cuts it finer before moving: more and smaller folds, but slow
 //! * `crumple=METRES` how high the creases of washing are
+//! * `walk=SECONDS` lets the quick clothes of a game walk that long first (`motion=run`);
+//!   `exact=1` lets the slow ones do the same and says how far apart they are
 //! * `keep=FILE` keeps the worn clothes, so that the next picture is quick
 
 #[path = "common/living_studio.rs"]
@@ -24,9 +26,9 @@ use bevy_math::{Vec2, Vec3};
 use foreplay_anatomy::pose::Side;
 use foreplay_drape::shoe::{Panel, Shod, Sole};
 use foreplay_drape::trim::{Piece, Stuff};
-use foreplay_people::closet::{CLOSE, CLOSET, Close, Footwear, Garment, Matter, OUTFITS, Print, Row, Trim, close_fit, dress_up, footwear, garment, under_hems};
+use foreplay_people::closet::{CLOSE, CLOSET, Close, Footwear, Garment, Matter, OUTFITS, Print, Row, Trim, close_fit, dress_up, footwear, garment, neon, under_hems};
 use foreplay_people::fitted::{Fitted, fit};
-use foreplay_people::{Dressed, LivingSkin, Motion};
+use foreplay_people::{Dressed, LivingSkin, Motion, Ready, ready::Rider};
 use foreplay_persona::face_cast::{cast_member, cast_person};
 use matsynth::cloth::{Cloth, Spot, cloth, look};
 use matsynth::hide::{Hide, hide};
@@ -141,6 +143,11 @@ impl Bolt {
                 rough = rough.max(0.50 * (1.0 - k) + 0.24 * k);
             }
         }
+        // a dress of silver net is sewn over a black slip
+        let lined = c.silver > 0.0;
+        if lined {
+            albedo = albedo.lerp(Vec3::splat(0.010), 1.0 - here.cover);
+        }
         Woven {
             albedo,
             slope: Vec2::new(slope(Vec2::X), slope(Vec2::Y)) + tilt * here.metal,
@@ -149,7 +156,7 @@ impl Bolt {
             through: c.through,
             open: here.open,
             shine: c.gloss * (1.0 - here.metal),
-            air: 1.0 - here.cover,
+            air: if lined { 0.0 } else { 1.0 - here.cover },
             metal: here.metal,
             pile: self.pile.map(|p| (p, self.seed)),
         }
@@ -445,6 +452,8 @@ fn main() {
     }
     let picked = text("pick").map(|n| dress_up(num("dressy", 0.5), n.parse().expect("number")));
     let set: Vec<&Garment> = picked.as_ref().map_or_else(|| clothes(text("wear").unwrap_or("everyday")), |p| p.0.iter().collect());
+    let loud = text("neon").map(|n| neon(&set.iter().map(|g| **g).collect::<Vec<_>>(), n.parse().expect("number")));
+    let set: Vec<&Garment> = loud.as_ref().map_or(set, |l| l.iter().collect());
     eprintln!("{}", set.iter().map(|g| g.name).collect::<Vec<_>>().join(", "));
 
     let mut pose = Motion::Idle.pose(&person.anatomy, 0.0);
@@ -455,8 +464,9 @@ fn main() {
     for (side, k) in [(Side::Left, 1.0), (Side::Right, -0.7)] {
         pose.rotate_side("femur", side, X, -k * num("step", 0.0));
     }
-    let body = person.pose(&pose).expect("pose");
+    let mut body = person.pose(&pose).expect("pose");
 
+    let stood = (pose.clone(), body.clone());
     let mut d = Dressed::new(&person).expect("measures");
     let outfit = OUTFITS.iter().find(|o| text("wear").is_some_and(|w| w.replace('_', " ") == o.0)).map_or("", |o| o.2);
     let pair = footwear(&text("shoes").unwrap_or(outfit).replace('_', " ")).or(picked.as_ref().and_then(|p| p.1));
@@ -538,6 +548,49 @@ fn main() {
         }
     }
 
+    let mut covered = Vec::new();
+    // the same clothes as a game wears them, `walk` seconds after starting to walk
+    if let Some(long) = text("walk").map(|v| v.parse::<f32>().expect("seconds")) {
+        let motion = match text("motion") { Some("run") => Motion::Run, Some("idle") => Motion::Idle, _ => Motion::Walk };
+        let t = std::time::Instant::now();
+        let mut quick = Ready::new(&person, &pose, &d).expect("ready");
+        let b = quick.to_bytes();
+        eprintln!("fitted in {:.1} s, {} knots, {:.1} MB", t.elapsed().as_secs_f32(), quick.cloths.iter().map(|c| c.knots()).sum::<usize>(), b.len() as f32 / 1e6);
+        quick = Ready::from_bytes(&b).expect("kept");
+        let start = pose.clone();
+        d.show(&body, &quick);
+        let (mut spent, mut drawn, frames) = (0.0, 0.0, (long * 60.0) as usize);
+        let exact = text("exact").is_some();
+        for k in 0..=frames {
+            // half a second to get going
+            let go = motion.pose(&person.anatomy, k as f32 / 60.0);
+            let s = (k as f32 / 30.0).min(1.0);
+            pose = if s < 1.0 { let mut p = start.scaled(1.0 - s); let g = go.scaled(s); p.joints.extend(g.joints); (0..3).for_each(|i| p.root_translation[i] += g.root_translation[i]); p } else { go };
+            let mats = person.bone_matrices(&pose).expect("pose");
+            body = person.skin(&mats);
+            let t = std::time::Instant::now();
+            quick.step(&mats, &body, 1.0 / 60.0);
+            spent += t.elapsed().as_secs_f32();
+            let t = std::time::Instant::now();
+            std::hint::black_box(quick.cloths.iter().map(|c| c.mesh()).collect::<Vec<_>>());
+            drawn += t.elapsed().as_secs_f32();
+            if exact {
+                d.step(&body, 1.0 / 60.0);
+            }
+        }
+        eprintln!("quick cloth {:.2} ms a frame, drawn points {:.2} ms", spent / (frames + 1) as f32 * 1e3, drawn / (frames + 1) as f32 * 1e3);
+        if exact {
+            for (w, c) in d.worn.iter().zip(&quick.cloths) {
+                let mut far: Vec<f32> = c.mesh().0.iter().zip(&d.cloth.at[w.point..]).map(|(a, b)| a.distance(*b)).collect();
+                far.sort_by(f32::total_cmp);
+                eprintln!("  from the exact cloth: half within {:.1} mm, nine of ten within {:.1} mm", far[far.len() / 2] * 1e3, far[far.len() * 9 / 10] * 1e3);
+            }
+        } else {
+            d.show(&body, &quick);
+            covered = quick.covers(&person, &stood.1);
+        }
+    }
+
     if set.is_empty() {
         assert!(text("under").is_some(), "wear something: under=... or wear=...");
     }
@@ -602,14 +655,22 @@ fn main() {
     let closest: Vec<&Close> = text("under").map_or(vec![], |t| t.split('+').map(|n| close_fit(&n.replace('_', " ")).unwrap_or_else(|| panic!("nothing called {n}"))).collect());
     let fits: Vec<(Fitted, Bolt, &Close)> = closest.iter().enumerate().map(|(i, c)| (Fitted::cut(&person, &fit(c.fit).expect("fit")).expect("cut"), Bolt::close(c, 40 + i as u32), *c)).collect();
     // shoes, on the feet as they stand
-    let stand = person.bone_matrices(&pose).expect("pose");
+    let stand = person.bone_matrices(&stood.0).expect("pose");
     let ankles = ["talus.L", "talus.R"].map(|n| {
         let i = foreplay_anatomy::pose::bone_index(&person.anatomy, n).expect("ankle");
         let h = person.anatomy.bones()[i].head;
         Vec3::from(foreplay_anatomy::pose::affine_point(&stand[i], [h[0], h[1], h[2]]).map(|v| v as f32))
     });
-    let bare: Vec<Vec3> = body.iter().map(|p| Vec3::from(*p)).collect();
+    let bare: Vec<Vec3> = stood.1.iter().map(|p| Vec3::from(*p)).collect();
     let mut shod: Vec<(&Footwear, Shod)> = pair.into_iter().flat_map(|f| f.pair(&bare, person.triangles(), ankles).into_iter().map(move |s| (f, s))).collect();
+    if text("walk").is_some() {
+        let mats = person.bone_matrices(&pose).expect("pose");
+        for (_, s) in &mut shod {
+            for p in [&mut s.upper, &mut s.sole].into_iter().chain(&mut s.tongue).chain(&mut s.laces).chain(&mut s.eyelets) {
+                p.at = Rider::new(&person, &stood.0, &p.at).expect("shoe").on(&mats);
+            }
+        }
+    }
     shod.iter_mut().for_each(|(_, s)| under_hems(&d, s));
     let mut shoe_parts: Vec<(&Piece, Box<dyn Fn(usize, Vec3, f32) -> Woven + Sync>)> = vec![];
     for (f, s) in &shod {
@@ -641,6 +702,8 @@ fn main() {
     let out = foreplay_persona::face_space::vertex_normals(&skin, person.triangles());
     let fit_at: Vec<Vec<Vec3>> = fits.iter().map(|f| f.0.on(&skin)).collect();
     d.cloth.tuck(&mut skin, &out, 0.006);
+    // a game leaves this skin out
+    skin.iter_mut().zip(&out).zip(&covered).for_each(|((p, n), c)| *p -= *n * if *c { 0.014 } else { 0.0 });
     fits.iter().for_each(|f| f.0.tuck(&mut skin, 0.0045));
     let fit_looks: Vec<_> = fits.iter().map(|(f, bolt, c)| {
         move |t: usize, b: Vec3, px: f32| {
