@@ -213,6 +213,37 @@ impl Kit {
     }
 
     /// A block in a turned frame: `along`, up and `out` span it from `at`.
+    /// Like [`Kit::slab_in`] on a face that leans in by `lean` radians as it rises from y = 0
+    /// (a pyramid's sides): `d` is measured from the leaning face, `y` is height.
+    #[allow(clippy::too_many_arguments)]
+    pub fn leaning(
+        &mut self,
+        m: &mut BuildingModel,
+        f: &EdgeFrame,
+        u: [f64; 2],
+        y: [f64; 2],
+        d: [f64; 2],
+        lean: f64,
+        stuff: Stuff,
+    ) -> u32 {
+        let s = *self.boxes.entry(stuff).or_insert_with(|| {
+            m.shape(
+                soft_box(DVec3::splat(-0.5), DVec3::splat(0.5), UNIT_BEVEL),
+                stuff,
+            )
+        });
+        let yc = (y[0] + y[1]) * 0.5;
+        let dc = (d[0] + d[1]) * 0.5 - yc * lean.tan();
+        let at = f.at((u[0] + u[1]) * 0.5, yc, dc);
+        let turn = f.window_turn() * DMat3::from_rotation_x(-lean);
+        let scale = DVec3::new(
+            (u[1] - u[0]).abs().max(1e-3),
+            ((y[1] - y[0]) / lean.cos()).abs().max(1e-3),
+            (d[1] - d[0]).abs().max(1e-3),
+        );
+        m.place(s, at, turn, scale)
+    }
+
     pub fn slab_in(
         &mut self,
         m: &mut BuildingModel,
@@ -948,6 +979,22 @@ pub const SET: &[crate::landmark_set::Landmark] = &[
         year: 1958,
         style: "International Style",
         build: || crate::landmark_set::built(crate::skyline_seagram::seagram_building()),
+    },
+    crate::landmark_set::Landmark {
+        id: "transamerica_pyramid",
+        name: "Transamerica Pyramid",
+        place: "San Francisco",
+        year: 1972,
+        style: "Modern",
+        build: || crate::landmark_set::built(crate::skyline_transamerica::transamerica_pyramid()),
+    },
+    crate::landmark_set::Landmark {
+        id: "sfmoma",
+        name: "San Francisco Museum of Modern Art",
+        place: "San Francisco",
+        year: 1995,
+        style: "Postmodern",
+        build: || crate::landmark_set::built(crate::skyline_sfmoma::sfmoma_museum()),
     },
 ];
 
