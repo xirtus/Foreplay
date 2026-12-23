@@ -128,8 +128,9 @@ pub(crate) struct Frame<'a> {
     pub end: f32,
     /// A round well for the spare wheel: x, radius and depth.
     pub well: [f32; 3],
-    /// Height and half width of the tunnel.
-    pub tunnel: [f32; 2],
+    /// Height and half width of the tunnel, and how much higher it stands at its front, where a
+    /// gearbox behind a lengthways engine has to pass under.
+    pub tunnel: [f32; 3],
     /// The two members the front seats stand on.
     pub seats: [f32; 2],
     /// Top of a front leg.
@@ -156,7 +157,7 @@ fn post(k: Vec<Vec3>, w: f32, d: f32) -> Mesh {
 
 /// Height of the floor pan.
 pub(crate) fn pan(f: &Frame, x: f32, y: f32) -> f32 {
-    let hump = f.tunnel[0] * ease(f.tunnel[1] + 0.045, f.tunnel[1] - 0.030, y.abs()) * ease(f.kick, f.kick - 0.25, x);
+    let hump = (f.tunnel[0] + f.tunnel[2] * ease(f.fire + 0.600, f.fire + 0.100, x)) * ease(f.tunnel[1] + 0.045, f.tunnel[1] - 0.030, y.abs()) * ease(f.kick, f.kick - 0.25, x);
     f.floor + hump + 0.150 * ease(f.fire + 0.260, f.fire + 0.030, x) + (f.bed - f.floor) * ease(f.kick - 0.150, f.kick, x)
 }
 
@@ -199,13 +200,17 @@ pub(crate) fn shell(b: &mut Bench, o: &Body, f: &Frame) {
     b.stage = 1;
     let [kx, kz] = f.cowl;
     let foot = f.floor + 0.146;
+    let over = f.floor + 0.190 + f.tunnel[0] + f.tunnel[2];
     b.sheet("bulkhead", Mesh::grid(34, 70, |s, t| {
         let e = ease(0.0, 0.08, s) * ease(1.0, 0.92, s);
         let z = foot + (kz - 0.010 - foot) * s;
         let y = (wide - 0.012 - 0.050 * s) * (t * 2.0 - 1.0);
         c(f.fire + (kx - 0.050 - f.fire) * s + 0.006 * ((s * 32.0).sin() * 3.0).clamp(-1.0, 1.0) * e, y, z)
-    }), Finish::Under, 1.3, 15.0 * kg, &mild);
-    b.sheet("bulkhead crossmember", beam(&[c(f.fire + 0.045, -wide + 0.02, foot), c(f.fire + 0.045, 0.0, foot + 0.02), c(f.fire + 0.045, wide - 0.02, foot)], 0.030, 0.038), Finish::Under, 1.4, 5.3 * kg, &hot);
+    }).drop(|p| if f.tunnel[2] > 0.0 { rounded(Vec2::new(p.x, p.y - f.floor), Vec2::new(f.tunnel[1] + 0.020, over - 0.030 - f.floor), 0.10) } else { 1.0 }), Finish::Under, 1.3, 15.0 * kg, &mild);
+    // it steps over the gearbox where there is one
+    let step = |y: f32, z: f32| c(f.fire + 0.045, y, z);
+    let line = if f.tunnel[2] > 0.0 { let h = f.tunnel[1] + 0.055; vec![step(0.02 - wide, foot), step(-h - 0.05, foot), step(-h, foot + 0.06), step(0.05 - h, over), step(h - 0.05, over), step(h, foot + 0.06), step(h + 0.05, foot), step(wide - 0.02, foot)] } else { vec![step(0.02 - wide, foot), step(0.0, foot + 0.02), step(wide - 0.02, foot)] };
+    b.sheet("bulkhead crossmember", beam(&line, 0.030, 0.038), Finish::Under, 1.4, 5.3 * kg, &hot);
     // from the ends of the bulkhead back to the posts the front doors hang on
     let hinge = f.hinge[1][0];
     b.sheet("kick panel ~", Mesh::grid(20, 26, |s, t| {

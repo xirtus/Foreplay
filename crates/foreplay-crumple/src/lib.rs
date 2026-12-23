@@ -11,6 +11,7 @@ pub mod lab;
 pub mod live;
 pub(crate) mod outfit;
 pub mod rig;
+pub(crate) mod saloon;
 pub mod shape;
 pub mod solver;
 pub mod trace;
@@ -40,4 +41,9 @@ garage! {
     canvas
     gingham
     seersucker
+    tweed
+    gabardine
+    flannel
+    muslin
+    chambray
 }
