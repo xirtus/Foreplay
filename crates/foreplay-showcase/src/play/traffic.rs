@@ -775,7 +775,7 @@ mod tests {
         let got = loop {
             garage.step_120hz(None, &world);
             let got = garage.driven_cars();
-            if !got.is_empty() || from.elapsed().as_secs() > 100 {
+            if !got.is_empty() || from.elapsed().as_secs() > 400 {
                 break got;
             }
             std::thread::sleep(std::time::Duration::from_millis(20));

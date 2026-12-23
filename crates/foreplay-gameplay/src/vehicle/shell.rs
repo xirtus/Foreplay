@@ -256,6 +256,12 @@ impl Shell {
         self.wreck.pattern.corners.map(|c| Corner { hub: c.hub - self.origin, ..c })
     }
 
+    /// Has it airbags at all?
+    #[must_use]
+    pub fn has_airbags(&self) -> bool {
+        self.wreck.pattern.parts.iter().any(|p| p.name.ends_with("airbag"))
+    }
+
     fn weigh(&mut self) {
         self.balance = self.wreck.balance();
         self.balance.middle -= self.origin;
