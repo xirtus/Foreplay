@@ -12,6 +12,7 @@ not because somebody drew a dented version.
 | Poplin | big front-wheel-drive saloon, about 2000, welded shell, plastic bumper covers over steel beams | about 235 | 1.55 t |
 | Calico | small bus of the early sixties, split windscreen, flat four in the tail, three rows of benches | about 240 | 1.15 t |
 | Twill | wedge-nosed people carrier, late eighties, engine under the front seats, sliding door, armchairs | about 250 | 1.4 t |
+| Georgette | Taffeta's sharper sister of 1980: flat prow, black screen frame, slatted panels, long sails to a cut-off tail | about 235 | 1.2 t |
 | Chenille | open six-seater of 1959, fins the length of the rear wings, jewelled grille, X-shaped frame, coils all round | about 270 | 2.2 t |
 | Chiffon | glass pyramid on wheels, 1980, three seats with the driver in the middle, gas for springs | about 240 | 1.1 t |
 | Lame | copper wedge 84 cm high, 1970, the windscreen is the door, ten lamps in one slot | about 195 | 0.85 t |
