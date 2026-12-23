@@ -380,6 +380,14 @@ pub fn cushion(size: DVec3, seed: u64) -> PieceMesh {
     m
 }
 
+/// The tint that marks a [`rug`] as a knotted carpet for the renderer to weave: `design` counts
+/// Matsynth's carpet designs in order (0 Persian medallion, 1 Persian blossoms, 2 Turkish stars,
+/// 3 Turkish prayer niche) and `colourway` picks one of three dyeings. A renderer that knows
+/// nothing of carpets sees a tint of 100 or more and may draw plain cloth.
+pub fn carpet_tint(design: u8, colourway: u64) -> f32 {
+    100.0 + f32::from(design.min(3)) + 4.0 * (colourway % 3) as f32
+}
+
 /// A rug lying on uneven ground: a thin sheet that follows `ground` with its corners turned up a
 /// little and soft ripples. `w` across X, `d` across Z, centred at `at`.
 pub fn rug(at: DVec3, w: f64, d: f64, yaw: f64, ground: &dyn Fn(f64, f64) -> f64, seed: u64) -> PieceMesh {

@@ -69,6 +69,7 @@ fn odd(car: &str) -> &'static [(&'static [&'static str], Way, f32)] {
     match car {
         "brocade" => const { &[(&["rear door ~"], Way::Rear, 1.15), (&["hood", "hood frame"], Way::Nose, 0.8)] },
         "corduroy" => const { &[(&["tailgate"], Way::Drop, 1.5)] },
+        "canvas" => const { &[(&["rear door ~"], Way::Rear, 1.35), (&["drop gate", "drop gate frame"], Way::Drop, 1.5)] },
         "calico" => const { &[(&["side door front"], Way::Front, 1.5), (&["side door rear"], Way::Rear, 1.5)] },
         "twill" => const { &[(&["sliding door"], Way::Slide { clear: Vec3::new(-0.09, 0.0, 0.0), along: Vec3::new(0.0, 0.0, -1.05) }, 0.0)] },
         "damask" => const { &[(&["door ~"], Way::Wing, 1.35)] },
