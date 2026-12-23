@@ -3615,6 +3615,32 @@
     "notes": "Rain feeds it in Rainline: rainline --capture-rain-wetting DIR (one hour time-lapse; RAIN_WET_LOOK holds the camera, RAIN_WET_CLIP films it, RAIN_WET_LENS=focus m,aperture mm looks through a macro lens, RAIN_WET_TIP=x,y,z,seconds,mm hangs a dripping leaf tip). A level draws RECEIVER_FORMAT (foreplay-raindrops world.rs) so water knows each pixel's normal and material."
   },
   {
+    "id": "window-frames",
+    "name": "Window frames",
+    "category": "render",
+    "summary": "Puts finished frames in a game's window. A covered window skips frames and the game carries on; timed test runs wait two minutes for the window to come back.",
+    "status": "shipping",
+    "crate": "foreplay-render",
+    "paths": [
+      "crates/foreplay-render/src/zero_copy_viewport.rs",
+      "crates/foreplay-render/src/presentation.rs"
+    ],
+    "entry": [
+      "SurfaceSwapchainPresenter",
+      "Retry"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "core"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": "Call Retry::miss when acquire_frame fails, Retry::presented after each shown frame, and Retry::wake on WindowEvent::Occluded(false)."
+  },
+  {
     "id": "wingsuit",
     "name": "Wingsuit and parachute",
     "category": "gameplay",
