@@ -206,6 +206,9 @@ pub(crate) enum Sprung {
     Leaves { y: f32, half: f32, n: usize, up: f32 },
     /// Coils this far from the middle, with their upper seat this high above the road.
     Coils { y: f32, top: f32 },
+    /// No axle: each wheel on arms of its own, see [`arms`].
+    #[allow(dead_code, reason = "no car on arms has landed yet")]
+    Arms,
 }
 
 /// A live axle and all that turns with it but its wheels. `u` behind the front axle, `hub` its
@@ -222,11 +225,14 @@ pub(crate) struct Live {
     pub discs: bool,
     pub sprung: Sprung,
     pub kg: f32,
+    /// How far the axle runs above the middle of its wheels: a last pair of gears at each wheel
+    /// makes up for it. Nought for most.
+    pub portal: f32,
 }
 
 impl Live {
     pub fn fit(self, b: &mut Bench) {
-        let Self { name, u, hub, track, gear, drives, steers, discs, sprung, kg } = self;
+        let Self { name, u, hub, track, gear, drives, steers, discs, sprung, kg, portal } = self;
         let group = format!("{name} axle");
         let m = at(u, 0.0, hub);
         let half = track * 0.5 - 0.13;
@@ -245,6 +251,12 @@ impl Live {
             b.inner("steering knuckle ~", blob(Vec3::new(0.072, 0.078, 0.078)).moved(end - Vec3::X * 0.055).with(&rod(end + Vec3::new(-0.055, -0.100, 0.0), end + Vec3::new(-0.055, 0.105, 0.0), 0.024)).with(&rod(end - Vec3::X * 0.05, end + Vec3::X * 0.09, 0.045)), Finish::Iron, 14.0, &group);
             b.inner("track rod", rod(m + Vec3::new(track * 0.5 - 0.17, -0.060, -0.145), m + Vec3::new(0.17 - track * 0.5, -0.060, -0.145), 0.014).with(&rod(end + Vec3::new(-0.06, -0.07, 0.0), end + Vec3::new(-0.07, -0.060, -0.145), 0.016)).with(&rod(end * Vec3::new(-1.0, 1.0, 1.0) + Vec3::new(0.06, -0.07, 0.0), end * Vec3::new(-1.0, 1.0, 1.0) + Vec3::new(0.07, -0.060, -0.145), 0.016)), Finish::Iron, 5.0, &group);
         }
+        if portal > 0.0 {
+            // a tall case holds both gears, one over the other
+            let low = end - Vec3::Y * portal - Vec3::X * 0.060;
+            b.inner(&format!("{name} wheel gears ~"), turned(low - Vec3::X * 0.050, Vec3::X, &[[0.0, 0.0], [0.0, 0.092], [0.008, 0.100], [0.088, 0.100], [0.096, 0.092], [0.096, 0.0]], 40).with(&turned(low + Vec3::new(-0.050, portal, 0.0), Vec3::X, &[[0.0, 0.0], [0.0, 0.066], [0.008, 0.074], [0.088, 0.074], [0.096, 0.066], [0.096, 0.0]], 36)).with(&boxed(low + Vec3::new(-0.002, 0.5 * portal, 0.0), [0.040, 0.5 * portal, 0.078], 0.012)), Finish::Black, 16.0, &group);
+        }
+        let end = end - Vec3::Y * portal;
         let brake = if discs {
             turned(end + Vec3::X * 0.018, Vec3::X, &[[0.0, 0.05], [0.0, 0.150], [0.011, 0.150], [0.011, 0.075], [0.05, 0.07], [0.05, 0.0]], 72).with(&boxed(end + Vec3::new(0.024, 0.03, -0.122), [0.042, 0.072, 0.034], 0.012))
         } else {
@@ -267,11 +279,12 @@ impl Live {
                 let bolts = [-1.0f32, 1.0].iter().flat_map(|d| [-0.036f32, 0.036].map(|e| (*d, e))).fold(boxed(m + Vec3::new(y, 0.5 * (low + 0.035), 0.0), [0.032, 0.5 * (low - 0.03).max(0.01), 0.065], 0.004), |g, (d, e)| g.with(&rod(m + Vec3::new(y + e, -0.055, d * 0.048), m + Vec3::new(y + e, up + 0.030, d * 0.048), 0.0070)));
                 b.inner(&format!("{name} spring bolts ~"), bolts.with(&boxed(m + Vec3::new(y, up + 0.012, 0.0), [0.046, 0.006, 0.062], 0.003)), Finish::Iron, 3.0, &group);
             }
+            Sprung::Arms => {}
             Sprung::Coils { y, top } => {
                 b.inner(&format!("{name} spring ~"), coil(m + Vec3::new(y, 0.050, 0.0), at(u, y, top), 0.066, 0.0085, 6.0).with(&turned(m + Vec3::new(y, 0.040, 0.0), Vec3::Y, &[[0.0, 0.0], [0.0, 0.080], [0.008, 0.080], [0.008, 0.0]], 32)), Finish::Black, 7.0, &group);
             }
         }
-        let (y, lean) = match sprung { Sprung::Leaves { y, .. } => (y + 0.055, -0.05), Sprung::Coils { y, .. } => (y - 0.02, -0.03) };
+        let (y, lean) = match sprung { Sprung::Leaves { y, .. } => (y + 0.055, -0.05), Sprung::Coils { y, .. } => (y - 0.02, -0.03), Sprung::Arms => (0.4, 0.0) };
         let (p, q) = (m + Vec3::new(y, 0.010, s * -0.10), m + Vec3::new(y + lean, 0.430, s * -0.16));
         b.inner(&format!("{name} damper ~"), rod(p, p.lerp(q, 0.56), 0.027).with(&rod(p, q, 0.009)), Finish::Black, 2.4, &group);
     }

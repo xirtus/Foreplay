@@ -8,6 +8,7 @@ pub mod coarse;
 mod cockpit;
 pub mod cycles;
 pub mod deck;
+mod fascia;
 pub mod heavy;
 pub(crate) mod family;
 pub mod kit;
@@ -30,6 +31,7 @@ pub mod trace;
 pub mod vehicle;
 pub(crate) mod wedge;
 pub(crate) mod chassis;
+pub(crate) mod damask_cabin;
 pub(crate) mod hardtop;
 pub(crate) mod works;
 
@@ -82,6 +84,7 @@ garage! {
     gingham
     gingham_v2
     paisley
+    paisley_v2
     velvet
     charmeuse
     houndstooth
@@ -89,6 +92,7 @@ garage! {
     melton
     madras
     batik
+    moleskin
 }
 
 /// One vehicle with its gear part way out: `k` = 0 stowed, 1 at work.
