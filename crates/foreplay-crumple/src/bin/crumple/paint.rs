@@ -56,6 +56,13 @@ fn covering(name: &str, finish: F, k: Look) -> Look {
     if name.contains("stitches") {
         return Look { base: Vec3::new(0.62, 0.54, 0.42), rough: 0.7, ..k };
     }
+    // the car's own colours in cloth, and the coloured vinyl of dashes and door casings
+    if finish == F::Leather && name.contains("woven") {
+        return Look { cover: Cover::Hopsack, rough: 0.95, ..k };
+    }
+    if finish == F::Carpet && ["dash", "door casing", "steering", "horn", "handle"].iter().any(|w| name.contains(w)) {
+        return Look { cover: Cover::Leather, rough: 0.55, ..k };
+    }
     // dials are lit from behind
     if name.starts_with("dial ") && matches!(finish, F::White | F::Red | F::Amber) {
         return Look { glow: k.base * 0.9, ..k };
