@@ -111,6 +111,7 @@ garage! {
     jacquard
     tartan
     chintz
+    velour
     cretonne
     whipcord
     pashmina

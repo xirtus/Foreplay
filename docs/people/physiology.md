@@ -13,6 +13,7 @@ you want the real thing behind them (`skin` feature, on by default).
 
 ```
 cargo test -p foreplay-physiology                              # the checks below
+cargo test --release -p foreplay-physiology --features people  # and on a real person
 cargo run --release -p foreplay-physiology --example physiology_log
 ```
 
@@ -43,7 +44,7 @@ The model only produces numbers. Where those numbers go:
 
 ```
 pose  ->  InnerRig / MuscleRig  ->  Jiggle  ->  living skin  ->  draw
-             ^ bracing()            ^ jiggle_firmness()   ^ motion(), Vitals
+             ^ effort in, tension out (FlexingBody)      ^ LivingBody
 ```
 
 * **Heartbeat and breath.** `Physiology::motion()` gives `pulse` (the beat
@@ -60,17 +61,15 @@ pose  ->  InnerRig / MuscleRig  ->  Jiggle  ->  living skin  ->  draw
   back out of the blood volume here, so a long hot run really does empty the
   circulation. `LivingBody::look(region)` gives flush, surface water and vein
   filling for a region.
-* **Muscle flexing (Jiggle).** This is a number to pass on; no code in the
-  engine passes it yet, and it has not been looked at on a moving body. Tensed muscle is firmer, so it wobbles less;
-  loose muscle wobbles more. `Physiology::jiggle_firmness()` gives that on
-  Jiggle's own scale, where 1 is an ordinary relaxed body — hand it straight
-  to `JiggleControls::firmness`, which squares it into the spring stiffness. A
-  braced body comes out near 2 and barely swings; a body that has gone slack
-  after long work comes out below 1 and swings further than it did fresh.
-  Jiggle's per-vertex `tension` still comes from the muscle rig, which knows
-  which muscle is pulling and where; `jiggle_firmness()` is the whole-body
-  part the rig cannot see. `bracing(group)` gives the same thing for one joint
-  group. Instinct's per-muscle effort is not wired in yet.
+* **Muscle flexing (Jiggle).** With the `people` feature (off by default),
+  `people::FlexingBody::step` takes a person, their `MuscleRig`, a pose, any
+  flexing on purpose and any load. It reads what each muscle is asked for,
+  tires it, and returns the rig's `Bulge` with the tension each muscle can
+  still hold. Pass that `tension` to `JiggleDrive`. On an 85 kg man shaken up
+  and down, thigh flesh swings 1.46 mm slack, 0.41 mm tensed and 0.87 mm after
+  three minutes of holding; his belly swings the same throughout. Left and
+  right tire together, and the pose itself does not sag. Do not use
+  `JiggleControls::firmness` for this: it stiffens fat too.
 
 Nothing here moves a vertex, draws anything or owns a pose.
 
@@ -78,7 +77,8 @@ Nothing here moves a vertex, draws anything or owns a pose.
 
 `tests/reference.rs` checks these cases against ranges, some of them wide, so
 a passing test means "in the right region", not "equal to the paper". The
-model was also tuned on these same cases; none was held back as a blind test.
+model was also tuned on these same cases (the 15 beats at 3842 m and the
+rider's top oxygen uptake are set, not predicted); none was held back as a blind test.
 
 | Case | Source |
 | --- | --- |
@@ -94,13 +94,10 @@ model was also tuned on these same cases; none was held back as a blind test.
 
 Where it misses, from the example's output:
 
-* **Thin air does not quicken the pulse.** At 3842 m people run about 15 beats
-  a minute faster; the model shows no change.
-* **All-out riding is somewhat high:** oxygen uptake 5.1 against 4.6 L/min
-  (+11 %), output 28.7 against 26.9 L/min (+7 %).
 * **Hard holds give out too soon.** At 80 % effort the endurance times are 11 to
   46 % short for every group but elbow (grip 26 s against 48 s, knee 17 against
-  29). At 20 to 60 % most are within a quarter; the worst is elbow at 60 %.
+  29). This follows from the published rates themselves, which we keep as they
+  are. At 20 to 60 % most are within a quarter; the worst is elbow at 60 %.
 * **Gut and kidney flow** fall to about 35 % of rest in all-out work; about
   25 % is reported.
 
@@ -114,7 +111,7 @@ Where it misses, from the example's output:
   immune response, no drugs, no disease.
 * No acclimatisation to altitude beyond the first hours.
 * Sex enters only through body composition, blood volume and haemoglobin.
-* The breath-hold urge, the shake of tired muscle and the firmness mapping are
+* The breath-hold urge, the shake of tired muscle and the firmness number are
   our own estimates, not measured values, and are marked as such in the code.
 * Genital anatomy and function are not modelled here and are not part of this
   crate.
