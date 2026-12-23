@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Shared 60 Hz runner for compact native template binaries. The entry
 //! module supplies its own game, HUD, optional depth scene and verification.
-#[path = "presentation.rs"]
-mod presentation;
 use crate::{Game, Kit, TITLE, game, paint};
-use foreplay_render::{SurfaceSwapchainPresenter, WgpuRenderDevice};
+use foreplay_render::{SurfaceSwapchainPresenter, WgpuRenderDevice, presentation};
 
 use std::{path::PathBuf, sync::Arc, time::Instant};
 use winit::{
@@ -240,7 +238,7 @@ impl App {
         let frame = match surface.acquire_frame(d) {
             Ok(frame) => frame,
             Err(err)=>return self.retry.miss(Instant::now(),err,self.frames.is_some())
-                .map_err(|_|format!("No display frame presented ({err}). Use --capture DIR for offscreen verification.")),
+                .map_err(|why|format!("No display frame presented: {why}. Use --capture DIR for offscreen verification.")),
         };
         canvas.draw(d, q, &frame.texture, &self.g, self.paused);
         surface.present(q, frame);
