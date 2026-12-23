@@ -8,7 +8,7 @@ use crate::play::people::GamePerson;
 use crate::mesh::Mesh;
 use crate::play::DynDraw;
 use bevy_math::{Mat4, Quat, Vec3};
-use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
+use foreplay_gameplay::WorldQuery;
 use foreplay_people::{Person, PersonRecipe};
 use std::sync::{mpsc, Arc};
 
@@ -84,6 +84,8 @@ struct Raider {
     dropped: Option<Dropped>,
     hero: Hero,
     draws: Vec<DynDraw>,
+    /// When it was last posed.
+    posed: f32,
     /// Where the kept draws were made.
     at: Mat4,
 }
@@ -133,7 +135,7 @@ impl Raiders {
         let Some(rx) = &self.rx else { return };
         while let Some((i, hero)) = if wait { rx.recv().ok() } else { rx.try_recv().ok() } {
             if let Some(b) = self.bodies.get_mut(i) {
-                *b = Some(Raider { held: [None, None], dropped: None, hero, draws: Vec::new(), at: Mat4::IDENTITY });
+                *b = Some(Raider { held: [None, None], dropped: None, hero, draws: Vec::new(), posed: 0.0, at: Mat4::IDENTITY });
             }
         }
     }
@@ -179,9 +181,13 @@ impl Raiders {
             });
             h.set_look_at(e.last_seen.filter(|_| e.alert > 0.0).map(|p| p + Vec3::Y * 1.5));
             h.set_flinch(e.flinch);
-            let speed = e.vel.with_y(0.0).length();
-            let mode = if e.ducked { AvatarMode::Crouch } else { AvatarMode::Walk };
-            let a = AnimState { mode, pos: e.pos, yaw: e.yaw, velocity: e.vel, speed, grounded: true, mode_time: 1.0, gait_phase: e.gait, aim_pitch: e.aim_pitch, action: -1.0, ..Default::default() };
+            h.limb_ik = e.limbs(t - r.posed);
+            if h.limb_ik.is_some() || matches!(e.anim().mode, foreplay_gameplay::AvatarMode::Climb | foreplay_gameplay::AvatarMode::Roll | foreplay_gameplay::AvatarMode::Swim) {
+                // Both hands are needed.
+                h.set_held(Held::None);
+            }
+            r.posed = t;
+            let a = e.anim();
             let d = h.pose(&a, world, t);
             r.dropped = None;
             let holds = d.iter().find(|d| h.is_weapon(&d.mesh)).map(|d| (d.mesh.clone(), d.model, t));
@@ -205,11 +211,10 @@ impl Raiders {
 
 #[cfg(test)]
 mod tests {
-    use super::super::enemies::{EnemyAct, EnemyKind, PlayerView};
+    use super::super::enemies::{EnemyAct, EnemyKind, Minds, PlayerView};
     use super::super::raycast::test_world::FlatWorld;
     use super::*;
     use crate::play::hero::rig;
-    use foreplay_ai::tactics::CombatSlotAllocator;
 
     #[test]
     fn a_raider_cuts_on_planted_feet_and_falls_from_its_pose() {
@@ -219,15 +224,16 @@ mod tests {
         e.alert = 8.0;
         let mut people = Raiders::build(1, vec![0], 5);
         people.poll(true);
-        let you = PlayerView { feet: Vec3::ZERO, chest: Vec3::Y * 1.3, vel: Vec3::ZERO, alive: true, noise_radius: 0.0 };
-        let mut slots = CombatSlotAllocator::new(2, 3, 150, 90);
+        let you = PlayerView { feet: Vec3::ZERO, chest: Vec3::Y * 1.3, vel: Vec3::ZERO, alive: true, noise_radius: 0.0, look: Vec3::Z };
+        let mut minds = Minds::default();
         let (mut last, mut slides, mut near, mut struck): (Option<[Vec3; 24]>, Vec<f32>, f32, bool) = (None, vec![], 9.0, false);
         let mut out = Vec::new();
         let joints = |h: &Hero| -> [Vec3; 24] { std::array::from_fn(|j| h.model().transform_point3(h.globals().pos[j])) };
         let mut i = 0;
         while i < 300 && !(struck && !e.fight.acting()) {
             let t = i as f32 / 120.0;
-            struck |= e.step(0, &w, &you, &mut slots, t).iter().any(|a| matches!(a, EnemyAct::Strike { .. }));
+            minds.think(std::slice::from_mut(&mut e), &w, &you, t);
+            struck |= e.step(0, &w, &you, t).iter().any(|a| matches!(a, EnemyAct::Strike { .. }));
             i += 1;
             if i % 2 == 1 {
                 continue;
@@ -267,7 +273,8 @@ mod tests {
         }
         for _ in 0..360 {
             i += 1;
-            e.step(0, &w, &you, &mut slots, i as f32 / 120.0);
+            minds.think(std::slice::from_mut(&mut e), &w, &you, i as f32 / 120.0);
+            e.step(0, &w, &you, i as f32 / 120.0);
             out.clear();
             people.draw(0, &mut e, Vec3::ZERO, &w, i as f32 / 120.0, &mut out);
         }

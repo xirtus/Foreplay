@@ -2,7 +2,7 @@
   "id": "eris",
   "name": "Eris: the AI of every character, animal, enemy and driver",
   "category": "ai",
-  "summary": "Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, friends, crime, police, wild animals and traffic, where every event knows its cause.",
+  "summary": "Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, homes and shops with owners and rents, friends, love, family, crime, police, wild animals and traffic, where every event knows its cause.",
   "status": "experimental",
   "crate": "foreplay-eris",
   "paths": [
@@ -17,14 +17,23 @@
     "drives::Lore",
     "cradle::Cradle",
     "living::World",
-    "living::street::Driver"
+    "living::street::Driver",
+    "living::love::Close",
+    "living::estate::Estate",
+    "living::player::Do"
   ],
-  "used_by": [],
-  "controls": {},
+  "used_by": [
+    "crates/foreplay-showcase/src/play/combat/enemies.rs"
+  ],
+  "controls": {
+    "T": "show what the nearest enemies are doing and why"
+  },
   "depends": [
-    "ai"
+    "ai",
+    "avatar-locomotion"
   ],
   "tags": [
+    "sandbox",
     "ai",
     "enemies",
     "people",
@@ -40,5 +49,5 @@
     "crates/foreplay-eris/README.md"
   ],
   "repo": "",
-  "notes": "Town log: cargo run --release -p foreplay-eris --bin eris -- --days 90. Browser pages (first life, town map): scripts/eris_page.sh. Units: metres and seconds."
+  "notes": "Enemies in the sandbox: Eris decides (Cast::order), avatar-locomotion's Pilot finds the way, the Oxide body moves; Cast::thought says why. See one do it: cargo run --release -p foreplay-showcase --example raider_stills -- OUT roof|wall|shot|pool. Town log: cargo run --release -p foreplay-eris --bin eris -- --days 90. The player as one more person: World::join, choices, choose. Who finds whom: --example love; World::closeness says how two people are close, for animation. Browser pages (first life, town map): scripts/eris_page.sh. Units: metres and seconds."
 }

@@ -203,7 +203,7 @@ impl World {
                     let b = &self.beings[i as usize];
                     b.alive && b.town == town && self.is_person(i) && {
                         let p = self.who(i);
-                        p.job.is_none() && !p.pension && p.jailed_until <= self.now
+                        p.job.is_none() && p.can_work() && p.jailed_until <= self.now
                     }
                 })
                 .collect();

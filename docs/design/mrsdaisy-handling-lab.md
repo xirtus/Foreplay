@@ -43,3 +43,31 @@ The scripts were timed again on 2026-12-23 for the tyres below: a locked or spin
 A Vanguard burnout reaches 166 °C on the tread after 10 s and bursts a rear tyre after 169 s.
 
 From publications: rubber and road properties, air cooling and flash heat (Mavros, [thermo-frictional tyre model](https://repository.lboro.ac.uk/articles/A_thermo-frictional_tyre_model_including_the_effect_of_flash_temperature/9224234)), hot-tread fade while drifting ([arXiv 2407.12989](https://arxiv.org/pdf/2407.12989)) and Horne's aquaplaning speed. Our own estimates: the wear rate, the smoke temperature, the grip windows of the compounds and the weight of a tyre from its size.
+
+## Curbs, flat tyres, bare rims, tired suspension
+
+`vehicle/corner.rs`, one `Corner` per wheel in `Vehicle::corners`. A sharp edge (kerb, pothole, rock) is an
+energy budget: the air in the tyre takes what it can until the sidewall is squeezed flat, the rest goes into
+the rim and through it into the arms.
+
+- **Tyre:** a pinch makes a slow leak or a cut; a bullet makes a hole (more holes, faster). A soft tyre sits
+  lower and is pinched sooner. A flat one that is driven on goes to shreds and comes off (`TyreShed`).
+- **Rim:** then the car runs on metal: about a third of the grip on asphalt, sparks (`Scrape`), and the rim
+  grinds away until the wheel is gone and the hub is on the road. A hard edge bends it, so it wobbles; bent
+  by 9 cm it breaks off at once.
+- **Alignment:** what reaches the metal pushes that wheel out of line (`toe`, `camber`), for good: the car pulls
+  to one side and the tyre wears on its edge.
+- **Suspension:** hard strokes and hits on the bump stops tire the damper, settle the spring and loosen the
+  joints; a landing deep into the stop breaks the spring.
+
+`KEEP=1 cargo run --release -p foreplay-gameplay --example crash_bench -- curb,flat,worn poplin,denim` prints it:
+
+| | saloon (`poplin`, 1549 kg) |
+|---|---|
+| left wheels over a 15 cm kerb, 30 km/h | rim bent 3 mm, tyre holds |
+| 60 km/h | both left tyres cut, rims bent 28 and 25 mm, front toe 1.9 degrees |
+| 100 km/h | rims bent 88 and 81 mm, front toe 6 degrees |
+| front tyre shot out, held at 70 km/h | off the rim after 0.67 km, wheel gone after 3.9 km |
+| 4.4 km of 6 cm humps every 12 m at 80 km/h | front dampers at 58 and 62 %, springs settled 12 mm |
+
+The strength of rims and the rates of wear are our estimates, set for a game: a real damper lasts far longer.

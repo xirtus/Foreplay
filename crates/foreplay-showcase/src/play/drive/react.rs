@@ -119,6 +119,14 @@ impl DriveReact {
                             causal.scrape_sparks(pos, car.vel, intensity);
                         }
                     }
+                    // the scrape that comes with a hard strike throws the sparks
+                    VehicleEvent::RimStrike { joules, .. } if Some(i) == driving => out.shake += (joules / 8000.0).min(0.4),
+                    VehicleEvent::TyreBurst { pos, .. } | VehicleEvent::TyreShed { pos, .. } => {
+                        causal.impulse(pos, 0.3, ImpulseKind::ImpactDust);
+                        if Some(i) == driving {
+                            out.shake += 0.15;
+                        }
+                    }
                     VehicleEvent::Exploded { pos } => blasts.push(pos),
                     _ => {}
                 }

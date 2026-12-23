@@ -67,7 +67,7 @@ fn covering(name: &str, finish: F, k: Look) -> Look {
     if finish == F::Leather && name.contains("woven") {
         return Look { cover: Cover::Hopsack, rough: 0.95, ..k };
     }
-    if finish == F::Carpet && ["dash", "door casing", "steering", "horn", "handle"].iter().any(|w| name.contains(w)) {
+    if finish == F::Carpet && ["dash", "door casing", "steering", "horn", "handle", "vinyl"].iter().any(|w| name.contains(w)) {
         return Look { cover: Cover::Leather, rough: 0.55, ..k };
     }
     // dials are lit from behind

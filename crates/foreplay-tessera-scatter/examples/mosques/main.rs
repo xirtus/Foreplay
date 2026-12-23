@@ -67,7 +67,7 @@ fn main() -> Res<()> {
             continue;
         }
         let t = Instant::now();
-        let model = (landmark(id).ok_or("no such landmark")?.build)()?;
+        let model = landmark(id).ok_or("no such landmark")?.build()?;
         println!("{id}: {} pieces, {} shapes, {} triangles, built in {:.2} s", model.pieces.len(), model.shapes.len(), model.triangles(0), t.elapsed().as_secs_f32());
         let mut s = Scene::default();
         s.model(&model, material);

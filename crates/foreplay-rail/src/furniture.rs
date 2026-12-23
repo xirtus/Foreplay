@@ -274,13 +274,28 @@ pub fn place_setting(m: &mut Model, at: Affine3A, seed: u32) {
             let fold = 1.0 + 0.10 * (t * 5.0).sin() * (1.0 - a);
             v(0.040 * t.cos() * (1.0 - 0.30 * a) * fold, 0.013 + h * a, 0.024 * t.sin() * (1.0 - 0.55 * a) * fold)
         });
-        m.put("napkin", nap, of::LINEN);
+        // seen from outside, and down into its folds
+        let nap = if volume(&nap) < 0.0 { nap.flipped() } else { nap };
+        let inside = Mesh { points: nap.points.iter().map(|p| v(p.x * 0.95, p.y - 0.0005, p.z * 0.92)).collect(), ..nap.clone() }.flipped();
+        m.put("napkin", nap.with(&inside), of::LINEN);
         // silver: two forks left, knife and spoon right
         let handle = |x: f32, l: f32| Mesh::sweep(&path(&[v(x, 0.004, l * 0.5), v(x, 0.0045, l * 0.25), v(x, 0.006, 0.0), v(x, 0.004, -l * 0.18)], 0.008), &oval(Vec2::ZERO, 0.0055, 0.0017, 10), true, false, |_| Vec3::Y, |t| 1.25 - 1.05 * ease(0.0, 0.55, t) + 0.1);
         for (k, x) in [-0.158f32, -0.185].into_iter().enumerate() {
             let l = 0.19 - 0.02 * k as f32;
-            let mut f = handle(x, l);
-            f.add(&Mesh::block(v(0.0115, 0.0013, 0.013), 0.001).moved(v(x, 0.0050, -l * 0.18 - 0.012)));
+            // one piece from the end of the handle to the shoulder, hollowed like a leaf
+            let neck = -l * 0.18;
+            let mut f = Mesh::grid(34, 14, |a, b| {
+                let z = l * 0.5 + (neck - 0.024 - l * 0.5) * a;
+                let t = b * TAU;
+                let wide = 0.0024 + 0.0042 * ease(0.45, 0.0, a) + 0.0090 * ease(0.70, 0.88, a);
+                let wide = wide * ease(-0.03, 0.03, a).sqrt();
+                let lift = 0.0045 + 0.0060 * ease(0.30, 0.66, a) - 0.0050 * ease(0.70, 0.95, a);
+                let hollow = 0.0022 * ease(0.70, 0.90, a) * t.cos().powi(2);
+                v(x + wide * t.cos(), lift + hollow + 0.0014 * t.sin() * ease(1.02, 0.92, a), z)
+            });
+            if volume(&f) < 0.0 {
+                f = f.flipped();
+            }
             for t in 0..4 {
                 f.add(&rod(v(x - 0.0098 + 0.0065 * t as f32, 0.0045, -l * 0.18 - 0.022), v(x - 0.0088 + 0.0059 * t as f32, 0.0075, -l * 0.5), 0.0014));
             }
@@ -451,13 +466,19 @@ pub fn chandelier(m: &mut Model, at: Affine3A, drop: f32) {
 /// Deep armchair in buttoned velvet with a fringe.
 #[must_use]
 pub fn armchair(f: Finish) -> Model {
+    clad(f, f)
+}
+
+/// The same in two stuffs: `f` outside, `soft` on the seat and the buttoned back.
+#[must_use]
+pub fn clad(f: Finish, soft: Finish) -> Model {
     let mut m = Model::default();
     let (w, d) = (0.70f32, 0.72f32);
     for (x, z) in [(-0.27f32, 0.28f32), (0.27, 0.28), (-0.25, -0.27), (0.25, -0.27)] {
         m.put("armchair leg", turned(v(x, 0.0, z), Vec3::Y, &[[0.0, 0.0], [0.0, 0.016], [0.018, 0.022], [0.028, 0.014], [0.040, 0.018], [0.085, 0.030], [0.10, 0.032], [0.12, 0.030], [0.12, 0.0]], 20), of::ROSEWOOD);
     }
     m.put("armchair base", boxed(v(-w * 0.5 + 0.022, 0.105, -d * 0.5 + 0.018), v(w * 0.5 - 0.022, 0.300, d * 0.5 - 0.018), 0.022), f);
-    m.put("armchair seat", cushion(0.47, 0.17, 0.56, 0.035).moved(v(0.0, 0.265, 0.075)), f);
+    m.put("armchair seat", cushion(0.47, 0.17, 0.56, 0.035).moved(v(0.0, 0.265, 0.075)), soft);
     // arms roll over outwards
     for s in [-1.0f32, 1.0] {
         let sec: Vec<Vec2> = [[-0.055, 0.0], [0.050, 0.0], [0.050, 0.26], [0.075, 0.30], [0.085, 0.35], [0.055, 0.395], [0.0, 0.405], [-0.045, 0.385], [-0.058, 0.33]].map(|p| Vec2::new(p[0] * -s, p[1])).to_vec();
@@ -469,7 +490,7 @@ pub fn armchair(f: Finish) -> Model {
     }
     // buttoned back, leaning
     let lean = Affine3A::from_rotation_translation(Quat::from_rotation_x(-0.20), v(0.0, 0.70, -0.250));
-    buttoned(&mut m, "armchair back", 0.56, 0.62, 0.115, 0.125, f, lean);
+    buttoned(&mut m, "armchair back", 0.56, 0.62, 0.115, 0.125, soft, lean);
     m.many("armchair shell", cushion(0.62, 0.095, 0.68, 0.0), f, [lean * Affine3A::from_rotation_x(-FRAC_PI_2) * shift(0.0, 0.0, 0.0) * Affine3A::from_rotation_z(0.0)]);
     m.put("armchair braid", { let r = rect(Vec2::new(-w * 0.5 + 0.018, -d * 0.5 + 0.014), Vec2::new(w * 0.5 - 0.018, d * 0.5 - 0.014), 0.05); Mesh::sweep(&r.iter().map(|q| v(q.x, 0.205, q.y)).collect::<Vec<_>>(), &oval(Vec2::ZERO, 0.007, 0.007, 8), true, true, |_| Vec3::Y, |_| 1.0) }, of::CORD);
     fringe(&mut m, &rect(Vec2::new(-w * 0.5 + 0.018, -d * 0.5 + 0.014), Vec2::new(w * 0.5 - 0.018, d * 0.5 - 0.014), 0.05), 0.203, 0.150);
