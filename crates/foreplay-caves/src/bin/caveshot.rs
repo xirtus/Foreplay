@@ -271,7 +271,7 @@ fn scene(name: &str) -> Scene {
         }
         "tunnel" => {
             let mut s = CaveSpec::new(CaveKind::Hewn, 5);
-            s.cell = 0.04;
+            s.cell = 0.03;
             s.routes.push(vec![
                 Stop::new(v(0.0, 0.0, -6.0), 1.25, 2.6),
                 Stop::new(v(0.2, 0.0, 1.0), 1.25, 2.6),
@@ -436,6 +436,15 @@ fn gather(c: &Cave, level: usize, eye: Vec3) -> (Vec<Vert>, Vec<[u32; 4]>) {
         add(&mut p.vertices.iter().copied(), &p.indices, 1);
     }
     add(&mut c.water.vertices.iter().copied(), &c.water.indices, 2);
+    for w in &c.works {
+        let p = &w[level.min(w.len() - 1)];
+        let part = if p.part == foreplay_caves::Part::Iron {
+            6
+        } else {
+            5
+        };
+        add(&mut p.vertices.iter().copied(), &p.indices, part);
+    }
     for s in &c.stones {
         let m = Mat3::from_rotation_y(s.yaw);
         let rock = &c.kit[s.kit];

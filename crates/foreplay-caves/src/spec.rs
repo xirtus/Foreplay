@@ -13,7 +13,8 @@ pub enum CaveKind {
     LavaTube,
     /// A sandstone slot cut by floods, usually open to the sky.
     Slot,
-    /// A tunnel cut by hand: an arch with tool marks.
+    /// A mined tunnel, drilled and blasted round by round: flat broken faces, half drill holes,
+    /// and what the miners left ([`Works`]).
     Hewn,
 }
 
@@ -81,6 +82,17 @@ pub struct Layer {
     pub hard: f32,
 }
 
+/// What miners left in a [`CaveKind::Hewn`] tunnel. Zero leaves a thing out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Works {
+    /// Metres from one timber set (two posts and a cap) to the next.
+    pub sets: f32,
+    /// Metres between the rails.
+    pub gauge: f32,
+    /// Depth of the drain along the right-hand wall. Water stands in it.
+    pub drain: f32,
+}
+
 /// A cave to cook.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CaveSpec {
@@ -114,6 +126,7 @@ pub struct CaveSpec {
     pub fine: f32,
     /// Levels of detail of the walls, finest included.
     pub levels: u32,
+    pub works: Works,
 }
 
 impl CaveSpec {
@@ -124,7 +137,7 @@ impl CaveSpec {
             CaveKind::Karst => (Lithology::Limestone, 0.55, 0.45, 0.6, 0.5, 0.42),
             CaveKind::LavaTube => (Lithology::Basalt, 0.60, 0.45, 0.0, 0.5, 0.36),
             CaveKind::Slot => (Lithology::Sandstone, 0.40, 0.0, 0.0, 0.12, 0.30),
-            CaveKind::Hewn => (Lithology::Granite, 0.80, 0.0, 0.0, 0.35, 0.13),
+            CaveKind::Hewn => (Lithology::Granite, 0.80, 0.0, 0.0, 0.70, 0.18),
         };
         Self {
             seed,
@@ -148,6 +161,19 @@ impl CaveSpec {
             swell,
             fine: 1.0,
             levels: 3,
+            works: if kind == CaveKind::Hewn {
+                Works {
+                    sets: 2.1,
+                    gauge: 0.60,
+                    drain: 0.16,
+                }
+            } else {
+                Works {
+                    sets: 0.0,
+                    gauge: 0.0,
+                    drain: 0.0,
+                }
+            },
         }
     }
 
@@ -220,6 +246,14 @@ impl CaveSpec {
         ok("rubble", self.rubble, 0.0, 1.0)?;
         ok("swell", self.swell, 0.0, 1.5)?;
         ok("fine", self.fine, 0.05, 2.0)?;
+        let w = &self.works;
+        if w.sets != 0.0 {
+            ok("space between timber sets", w.sets, 0.6, 20.0)?;
+        }
+        if w.gauge != 0.0 {
+            ok("gauge", w.gauge, 0.3, 2.0)?;
+        }
+        ok("drain", w.drain, 0.0, 1.0)?;
         ok("levels", self.levels as f32, 1.0, 5.0)
     }
 }

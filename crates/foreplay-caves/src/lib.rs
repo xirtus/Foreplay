@@ -27,6 +27,7 @@ mod rock;
 mod shaft;
 mod space;
 mod spec;
+mod works;
 
 use bevy_math::Vec3;
 use foreplay_quarry::grid::{Grid, layers};
@@ -34,7 +35,7 @@ use foreplay_quarry::mesh::{Soup, coarser_held, nets};
 use foreplay_quarry::noise::{Rng, fbm, noise, smooth};
 use foreplay_quarry::{Rock, StoneSpec, quarry};
 use space::{Space, join};
-pub use spec::{CaveKind, CaveSpec, Layer, Pool, Room, Shaft, Stop, Walker};
+pub use spec::{CaveKind, CaveSpec, Layer, Pool, Room, Shaft, Stop, Walker, Works};
 
 /// The surface look, WGSL: `cave_look(...)`. Paste [`foreplay_quarry::ROCK_LOOK_WGSL`] before it.
 pub const CAVE_LOOK_WGSL: &str = include_str!("../shaders/cave_look.wgsl");
@@ -65,6 +66,11 @@ pub enum Part {
     Wall,
     Dripstone,
     Water,
+    /// Posts, caps, boards and sleepers of a mined tunnel. The channels hold the wood's own
+    /// frame: see [`works`].
+    Timber,
+    /// Rails.
+    Iron,
 }
 
 /// A mesh, counter-clockwise seen from the air.
@@ -164,6 +170,8 @@ pub struct Cave {
     pub formations: Vec<Formation>,
     /// Still water of the pools, flat at each level.
     pub water: Piece,
+    /// Levels of detail of each thing the miners left, finest first. None of it is in `grid`.
+    pub works: Vec<Vec<Piece>>,
     pub kit: Vec<Rock>,
     pub stones: Vec<Loose>,
     pub hole: Hole,
@@ -234,7 +242,7 @@ pub fn carve(spec: &CaveSpec, ground: Option<Ground>) -> Result<Cave, String> {
         let mut d = s.vault;
         if d > -2.6 {
             if d < (spec.bed * 2.5).max(1.5) {
-                d = walls.at(p, d);
+                d = walls.at(p, &s);
             }
             // grit on the floor
             let q = p + off;
@@ -250,7 +258,7 @@ pub fn carve(spec: &CaveSpec, ground: Option<Ground>) -> Result<Cave, String> {
     // proud corners wear back a little
     let proud = g.solid((h * 2.5).max(0.14));
     let wear = if spec.kind == CaveKind::Hewn {
-        0.10
+        0.04
     } else {
         0.22
     };
@@ -304,11 +312,13 @@ pub fn carve(spec: &CaveSpec, ground: Option<Ground>) -> Result<Cave, String> {
         }
     }
     let walk = walk(spec, &g);
+    let works = works::build(spec, &space, &g, |p| look.open(p));
     Ok(Cave {
         tiles,
         dripstone,
         formations: drip.formations,
         water: water(&space, &g),
+        works,
         kit,
         stones,
         hole,
@@ -851,6 +861,7 @@ pub fn cook_id() -> u64 {
         include_bytes!("shaft.rs"),
         include_bytes!("space.rs"),
         include_bytes!("spec.rs"),
+        include_bytes!("works.rs"),
     ];
     code.iter()
         .flat_map(|f| f.iter())
