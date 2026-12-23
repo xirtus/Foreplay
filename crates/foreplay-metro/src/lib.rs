@@ -11,6 +11,7 @@ pub mod parked;
 pub mod rails;
 pub mod station;
 pub mod street;
+pub mod thin;
 pub mod tunnel;
 pub mod works;
 

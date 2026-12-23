@@ -135,7 +135,7 @@ fn road_skin_clearance(x: f32, z: f32) -> f32 {
     }
     // Inset only the coarse background renderer beneath the cooked road mesh.
     // The detailed strip and native support keep the authored elevation.
-    0.105 * (1.0 - smooth(1.45, 2.02, min_dist_sq.sqrt()))
+    0.42 * (1.0 - smooth(1.35, 2.02, min_dist_sq.sqrt()))
 }
 
 pub fn surface_vertex(x: f32, z: f32) -> Vertex {
@@ -533,16 +533,18 @@ pub fn dress(mesh: &mut Mesh, rocks: &[Mesh], ferns: &[Mesh]) {
             let rotation = Quat::from_rotation_y(rng.range_f32(-3.1, 3.1))
                 * Quat::from_rotation_x(rng.range_f32(-0.13, 0.13));
             let scale = Vec3::new(size * 1.12, size * 0.90, size);
-            if !super::road::scan_clears_paved_road(Vec2::new(x, z), || {
-                rock.vertices
-                    .iter()
-                    .map(|v| {
-                        let extent = rotation * (Vec3::from_array(v.position) * scale);
-                        Vec2::new(extent.x, extent.z).length_squared()
-                    })
-                    .fold(0.0_f32, f32::max)
-                    .sqrt()
-            }) {
+            let reach = rock
+                .vertices
+                .iter()
+                .map(|v| {
+                    let extent = rotation * (Vec3::from_array(v.position) * scale);
+                    Vec2::new(extent.x, extent.z).length_squared()
+                })
+                .fold(0.0_f32, f32::max)
+                .sqrt();
+            // Nobody leaves a boulder in the road: it lies beside it.
+            let Vec2 { x, y: z } = super::road::beside_road(Vec2::new(x, z), reach);
+            if !super::road::scan_clears_paved_road(Vec2::new(x, z), || reach) {
                 continue;
             }
             let y = super::road::ground_height(x, z);
