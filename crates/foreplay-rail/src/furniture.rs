@@ -9,9 +9,9 @@ use bevy_math::{Affine3A, Quat, Vec2, Vec3};
 use foreplay_crumple::shape::{Mesh, ease, path};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-pub const CRIMSON: Finish = finish(Kind::Velvet, 0.340, 0.022, 0.024);
-pub const BOTTLE: Finish = finish(Kind::Velvet, 0.030, 0.125, 0.070);
-pub const MIDNIGHT: Finish = finish(Kind::Velvet, 0.060, 0.130, 0.330);
+pub const CRIMSON: Finish = finish(Kind::Velvet, 0.480, 0.032, 0.036);
+pub const BOTTLE: Finish = finish(Kind::Velvet, 0.055, 0.225, 0.125);
+pub const MIDNIGHT: Finish = finish(Kind::Velvet, 0.110, 0.225, 0.510);
 /// Stamped and gilded leather.
 pub const CORDOVAN: Finish = finish(Kind::GiltLeather, 0.150, 0.048, 0.022);
 const ROSE_SHADE: Finish = finish(Kind::Glow, 2.7, 1.05, 0.46);
@@ -66,10 +66,17 @@ pub fn tufted(w: f32, h: f32, deep: f32, cell: f32) -> (Mesh, Vec<Vec3>) {
             (-(ra * ra + rb * rb) * 26.0).exp()
         };
         let rim = |q: f32| 1.0 - (2.0 * q - 1.0).abs().powf(9.0);
-        (rim(s) * rim(t)).max(0.0).powf(0.45) * (deep * (0.62 + 0.38 * fold) - deep * 0.42 * knob)
+        (rim(s) * rim(t)).max(0.0).powf(0.45) * (deep * (0.74 + 0.26 * fold) - deep * 0.34 * knob)
     };
     let (gx, gy) = ((nx * 13.0) as usize, (ny * 13.0) as usize);
-    let m = Mesh::grid(gx, gy, |a, b| v((a - 0.5) * w, (b - 0.5) * h, puff(a, b)));
+    let mut m = Mesh::grid(gx, gy, |a, b| v((a - 0.5) * w, (b - 0.5) * h, puff(a, b)));
+    // cut every square along the pleat that crosses it, so that pleats run straight
+    let row = gy + 1;
+    m.tris = (0..gx * gy).flat_map(|k| {
+        let (i, j) = (k / gy, k % gy);
+        let [a, b, c, d] = [i * row + j, (i + 1) * row + j, (i + 1) * row + j + 1, i * row + j + 1].map(|x| x as u32);
+        if (i / 13 + j / 13) % 2 == 0 { [[a, b, c], [a, c, d]] } else { [[a, b, d], [b, c, d]] }
+    }).collect();
     let m = if m.normals().iter().map(|n| n.z).sum::<f32>() < 0.0 { m.flipped() } else { m };
     let mut buttons = vec![];
     for i in 1..nx as i32 {
