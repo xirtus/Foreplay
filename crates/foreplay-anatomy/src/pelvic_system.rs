@@ -93,6 +93,106 @@ pub const ANUS_QUADRANT_SUFFIXES: &[&str] = &[
     "pelvic_anus_quadrant_left",
 ];
 
+// ---------------------------------------------------------------------------
+// Female canal ↔ visible introitus shared contract
+// ---------------------------------------------------------------------------
+
+/// Female vaginal canal first ring centre and sizing, shared by the tet
+/// generator here and the external layer in `foreplay-people` so the rim
+/// collar can line up with the solver-visible canal.
+pub const FEMALE_CANAL_STATIONS: usize = 5;
+pub const FEMALE_CANAL_SECTORS: usize = 8;
+/// Introitus centre offsets from the pubic-symphysis point (`y_pubis`,
+/// `z_pubis`) in units of standing height. These match the most forward
+/// skin point the external pelvic layer ray-casts at the mid-introitus row.
+pub const FEMALE_CANAL_INTRO_OFFSET_Y: f32 = -0.0205;
+pub const FEMALE_CANAL_INTRO_OFFSET_Z: f32 = -0.0105;
+/// Apex offsets (unchanged from the original canal).
+pub const FEMALE_CANAL_APEX_OFFSET_Y: f32 = 0.008;
+pub const FEMALE_CANAL_APEX_OFFSET_Z: f32 = -0.030;
+/// First-ring (introitus) inner radius in `h` units. The old canal began at
+/// 0.0105 h, much wider than the visible introitus and 1.7 cm below it; the
+/// ring now sits inside the cut aperture.
+pub const FEMALE_CANAL_INNER_INTRO: f32 = 0.0030;
+pub const FEMALE_CANAL_INNER_APEX: f32 = 0.0115;
+pub const FEMALE_CANAL_OUTER_INTRO: f32 = 0.0065;
+pub const FEMALE_CANAL_OUTER_APEX: f32 = 0.0160;
+
+fn female_canal_axis(h: f32, y_pubis: f32, z_pubis: f32) -> ([f32; 3], [f32; 3]) {
+    let intro = [
+        0.0,
+        y_pubis + FEMALE_CANAL_INTRO_OFFSET_Y * h,
+        z_pubis + FEMALE_CANAL_INTRO_OFFSET_Z * h,
+    ];
+    let apex = [
+        0.0,
+        y_pubis + FEMALE_CANAL_APEX_OFFSET_Y * h,
+        z_pubis + FEMALE_CANAL_APEX_OFFSET_Z * h,
+    ];
+    (intro, apex)
+}
+
+/// Centre of the female canal's first ring (the introitus mouth).
+pub fn female_canal_intro(h: f32, y_pubis: f32, z_pubis: f32) -> [f32; 3] {
+    female_canal_axis(h, y_pubis, z_pubis).0
+}
+
+/// One inner-wall ring of the female canal, exactly as the tet tube's inner
+/// ring vertices are generated (`station` 0 = introitus … 4 = apex).
+pub fn female_canal_inner_ring(
+    h: f32,
+    y_pubis: f32,
+    z_pubis: f32,
+    station: usize,
+) -> Option<[[f32; 3]; FEMALE_CANAL_SECTORS]> {
+    if station >= FEMALE_CANAL_STATIONS {
+        return None;
+    }
+    let mut out = [[0.0f32; 3]; FEMALE_CANAL_SECTORS];
+    for (j, o) in out.iter_mut().enumerate() {
+        let ang = std::f32::consts::TAU * j as f32 / FEMALE_CANAL_SECTORS as f32;
+        *o = female_canal_inner_at(h, y_pubis, z_pubis, station, ang)?;
+    }
+    Some(out)
+}
+
+/// A point on an inner-wall ring of the female canal at an arbitrary angle
+/// around the axis (the same circle the tet tube samples at 8 sectors). The
+/// external rim collar samples this at its own rim angles so the rim is a
+/// clean quad strip and still lies exactly on the first tet ring circle.
+pub fn female_canal_inner_at(
+    h: f32,
+    y_pubis: f32,
+    z_pubis: f32,
+    station: usize,
+    ang: f32,
+) -> Option<[f32; 3]> {
+    if station >= FEMALE_CANAL_STATIONS {
+        return None;
+    }
+    let (a, b) = female_canal_axis(h, y_pubis, z_pubis);
+    let axis = unit(sub(b, a));
+    let e1 = unit(cross(axis, [0.0, 0.0, 1.0]));
+    let e2 = unit(cross(axis, e1));
+    let t = station as f32 / (FEMALE_CANAL_STATIONS - 1) as f32;
+    let c = [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ];
+    let r = FEMALE_CANAL_INNER_INTRO + (FEMALE_CANAL_INNER_APEX - FEMALE_CANAL_INNER_INTRO) * t;
+    let radial = [
+        e1[0] * ang.cos() + e2[0] * ang.sin(),
+        e1[1] * ang.cos() + e2[1] * ang.sin(),
+        e1[2] * ang.cos() + e2[2] * ang.sin(),
+    ];
+    Some([
+        c[0] + radial[0] * r,
+        c[1] + radial[1] * r,
+        c[2] + radial[2] * r,
+    ])
+}
+
 /// Counts of what an optional pelvic slice added.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PelvicSliceSummary {
@@ -394,15 +494,19 @@ pub fn with_pelvic_system(
 
     // Female vaginal canal: introitus -> apex; hollow tet ring (no caps).
     if sex == PelvicSex::Female {
-        let intro = [0.0, y0 - 0.031 * h, z0 + 0.013 * h];
-        let apex = [0.0, y0 + 0.008 * h, z0 - 0.030 * h];
+        let intro = female_canal_intro(h, y0, z0);
+        let apex = [
+            0.0,
+            y0 + FEMALE_CANAL_APEX_OFFSET_Y * h,
+            z0 + FEMALE_CANAL_APEX_OFFSET_Z * h,
+        ];
         b.tube(
             intro,
             apex,
-            (0.0105 * h, 0.0115 * h),
-            (0.0145 * h, 0.0160 * h),
-            5,
-            8,
+            (FEMALE_CANAL_INNER_INTRO * h, FEMALE_CANAL_INNER_APEX * h),
+            (FEMALE_CANAL_OUTER_INTRO * h, FEMALE_CANAL_OUTER_APEX * h),
+            FEMALE_CANAL_STATIONS,
+            FEMALE_CANAL_SECTORS,
             &|_k, _j| base,
             true,
             true,

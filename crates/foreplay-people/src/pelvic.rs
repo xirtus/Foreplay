@@ -113,6 +113,10 @@ pub struct PelvicAnatomy {
     anchor: Vec<u32>,
     /// Multiplicative skin-colour tint per generated vertex.
     tint: Vec<[f32; 3]>,
+    /// Female only: body-skin triangles hidden under the introitus aperture
+    /// (indices into the welded Basis triangles), so the opening is a real
+    /// hole rather than a dimple in front of closed skin.
+    pub aperture_triangles: Vec<u32>,
 }
 
 #[inline]
@@ -297,10 +301,11 @@ impl PelvicAnatomy {
         let pr = bone("pubis.R");
         let y_pubis = 0.5 * (pl.tail[1] + pr.tail[1]);
         let y_pubis = if y_pubis > 0.0 { y_pubis } else { 0.506 * h };
+        let z_pubis = 0.5 * (pl.tail[2] + pr.tail[2]);
         if male {
             Self::male(verts, tris, y_pubis, h, recipe, state)
         } else {
-            Self::female(verts, tris, y_pubis, h, recipe, state)
+            Self::female(verts, tris, y_pubis, z_pubis, h, recipe, state)
         }
     }
 
@@ -393,6 +398,57 @@ impl PelvicAnatomy {
 // Female: a ray-projected height field over the anterior pelvic skin.
 // ---------------------------------------------------------------------------
 
+/// Re-express a new rest point in the triangle frame of an existing bind
+/// (the generated collar vertices ride the same host triangle).
+fn bind_at(verts: &[[f32; 3]], tris: &[[u32; 3]], like: &Bind, q: [f32; 3]) -> Bind {
+    let t = tris[like.tri as usize];
+    let a = verts[t[0] as usize];
+    let b = verts[t[1] as usize];
+    let c = verts[t[2] as usize];
+    let e1 = unit(sub(b, a));
+    let n = unit(cross(sub(b, a), sub(c, a)));
+    let e2 = cross(n, e1);
+    let base = add(
+        add(mul(a, like.bary[0]), mul(b, like.bary[1])),
+        mul(c, like.bary[2]),
+    );
+    let d = sub(q, base);
+    Bind {
+        tri: like.tri,
+        bary: like.bary,
+        local: [dot(d, e1), dot(d, e2), dot(d, n)],
+        rest_area2: like.rest_area2,
+    }
+}
+
+fn point_in_tri_2d(p: [f32; 2], a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> bool {
+    let s = |u: [f32; 2], v: [f32; 2], w: [f32; 2]| {
+        (u[0] - w[0]) * (v[1] - w[1]) - (v[0] - w[0]) * (u[1] - w[1])
+    };
+    let d1 = s(p, a, b);
+    let d2 = s(p, b, c);
+    let d3 = s(p, c, a);
+    (d1 >= 0.0 && d2 >= 0.0 && d3 >= 0.0) || (d1 <= 0.0 && d2 <= 0.0 && d3 <= 0.0)
+}
+
+/// Push a triangle, flipping its winding so its normal faces `toward`.
+fn push_tri_toward(layer: &mut Layer, a: u32, b: u32, c: u32, toward: [f32; 3]) {
+    let pa = layer.rest_positions[a as usize];
+    let pb = layer.rest_positions[b as usize];
+    let pc = layer.rest_positions[c as usize];
+    let n = cross(sub(pb, pa), sub(pc, pa));
+    let cent = [
+        (pa[0] + pb[0] + pc[0]) / 3.0,
+        (pa[1] + pb[1] + pc[1]) / 3.0,
+        (pa[2] + pb[2] + pc[2]) / 3.0,
+    ];
+    if dot(n, sub(toward, cent)) < 0.0 {
+        layer.tri(a, c, b);
+    } else {
+        layer.tri(a, b, c);
+    }
+}
+
 struct Layer {
     rest_positions: Vec<[f32; 3]>,
     triangles: Vec<[u32; 3]>,
@@ -429,6 +485,7 @@ impl PelvicAnatomy {
         verts: &[[f32; 3]],
         tris: &[[u32; 3]],
         y_pubis: f32,
+        z_pubis: f32,
         h: f32,
         recipe: &PersonRecipe,
         state: PelvicState,
@@ -692,17 +749,227 @@ impl PelvicAnatomy {
             }
         }
 
-        // Grid triangles, winding so normals face +Z (out of the front).
+        // ---- introitus aperture: a real cut, rim collar and throat -------
+        // The aperture ellipse matches the first ring of the solved female
+        // canal (shared constants from foreplay_anatomy::pelvic_system), and
+        // also covers the two large body-skin triangles under the dimple,
+        // which are hidden from Person::mesh (aperture_triangles).
+        let ap_cx = 0.0f32;
+        let ap_cy = y_pubis + foreplay_anatomy::pelvic_system::FEMALE_CANAL_INTRO_OFFSET_Y * h;
+        let ap_rx = 0.0030 * h;
+        let ap_ry = 0.0019 * h;
+        let inside_ap = |x: f32, y: f32| -> bool {
+            let u = (x - ap_cx) / ap_rx;
+            let v = (y - ap_cy) / ap_ry;
+            u * u + v * v < 1.0
+        };
         for j in 0..NY - 1 {
             for i in 0..NX - 1 {
                 let a = index[j * NX + i];
                 let b = index[j * NX + i + 1];
                 let c = index[(j + 1) * NX + i];
                 let d = index[(j + 1) * NX + i + 1];
+                let (pa, pb, pc, pd) = (
+                    layer.rest_positions[a as usize],
+                    layer.rest_positions[b as usize],
+                    layer.rest_positions[c as usize],
+                    layer.rest_positions[d as usize],
+                );
+                let cx = 0.25 * (pa[0] + pb[0] + pc[0] + pd[0]);
+                let cy = 0.25 * (pa[1] + pb[1] + pc[1] + pd[1]);
+                if inside_ap(cx, cy) {
+                    continue;
+                }
                 layer.tri(a, b, d);
                 layer.tri(a, d, c);
             }
         }
+
+        // Boundary loop of the new hole (interior boundary edges).
+        let mut edge_use: std::collections::HashMap<(u32, u32), u32> =
+            std::collections::HashMap::new();
+        for t in &layer.triangles {
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                let e = if a < b { (a, b) } else { (b, a) };
+                *edge_use.entry(e).or_insert(0) += 1;
+            }
+        }
+        let on_border = |v: u32| -> bool {
+            let vi = v as usize;
+            let i = vi % NX;
+            let j = vi / NX;
+            i == 0 || i == NX - 1 || j == 0 || j == NY - 1
+        };
+        let mut adj: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
+        let mut n_hole_edges = 0usize;
+        for (&(a, b), &n) in &edge_use {
+            if n == 1 && !on_border(a) && !on_border(b) {
+                adj.entry(a).or_default().push(b);
+                adj.entry(b).or_default().push(a);
+                n_hole_edges += 1;
+            }
+        }
+        assert!(
+            n_hole_edges >= 8,
+            "introitus aperture did not cut a boundary loop"
+        );
+        for v in adj.values_mut() {
+            v.sort_unstable();
+        }
+        let start = *adj.keys().min().expect("aperture loop");
+        let mut loop_ids = vec![start];
+        let mut prev = start;
+        let mut cur = adj[&start][0];
+        while cur != start {
+            loop_ids.push(cur);
+            let nb = &adj[&cur];
+            let next = if nb[0] == prev { nb[1] } else { nb[0] };
+            prev = cur;
+            cur = next;
+            assert!(
+                loop_ids.len() <= n_hole_edges + 1,
+                "aperture boundary did not close"
+            );
+        }
+        assert_eq!(
+            loop_ids.len(),
+            n_hole_edges,
+            "aperture boundary must be one loop"
+        );
+        let nloop = loop_ids.len();
+
+        // Snap the jagged grid-cut boundary vertices onto a clean oval so the
+        // rim does not read as gear teeth. The bind is recomputed for the new
+        // rest position so pose/place reproduce it exactly.
+        let mut area2 = 0.0f32;
+        for i in 0..nloop {
+            let a = layer.rest_positions[loop_ids[i] as usize];
+            let b = layer.rest_positions[loop_ids[(i + 1) % nloop] as usize];
+            area2 += a[0] * b[1] - b[0] * a[1];
+        }
+        let dir = if area2 >= 0.0 { 1.0f32 } else { -1.0f32 };
+        let theta0 = {
+            let p = layer.rest_positions[loop_ids[0] as usize];
+            ((p[1] - ap_cy) / ap_ry).atan2((p[0] - ap_cx) / ap_rx)
+        };
+        // Also smooth the cut's z jitter with a linear height fit (the raw
+        // boundary follows grid-cell zigzags); without this the collar
+        // reads as teeth.
+        let (mut my, mut mz) = (0.0f32, 0.0f32);
+        for &b in &loop_ids {
+            let p = layer.rest_positions[b as usize];
+            my += p[1] / nloop as f32;
+            mz += p[2] / nloop as f32;
+        }
+        let (mut cyy, mut cyz) = (0.0f32, 0.0f32);
+        for &b in &loop_ids {
+            let p = layer.rest_positions[b as usize];
+            cyy += (p[1] - my) * (p[1] - my);
+            cyz += (p[1] - my) * (p[2] - mz);
+        }
+        let slope = if cyy.abs() > 1e-12 { cyz / cyy } else { 0.0 };
+        for (i, &b) in loop_ids.iter().enumerate() {
+            let p = layer.rest_positions[b as usize];
+            let theta = theta0 + dir * std::f32::consts::TAU * i as f32 / nloop as f32;
+            let np = [
+                ap_cx + ap_rx * theta.cos(),
+                ap_cy + ap_ry * theta.sin(),
+                mz + slope * (p[1] - my),
+            ];
+            let bd = layer.bind[b as usize];
+            layer.rest_positions[b as usize] = np;
+            layer.bind[b as usize] = bind_at(verts, tris, &bd, np);
+        }
+
+        // Rolled rim: a smooth inner oval (one vertex per boundary vertex,
+        // same angle) moved inward and slightly back. Using a clean oval
+        // rather than a scaled copy of the grid-jagged cut boundary keeps
+        // the lip from looking like a gear.
+        let mut q_ids = Vec::with_capacity(nloop);
+        for &b in &loop_ids {
+            let p = layer.rest_positions[b as usize];
+            let theta = ((p[1] - ap_cy) / ap_ry).atan2((p[0] - ap_cx) / ap_rx);
+            let q = [
+                ap_cx + 0.82 * ap_rx * theta.cos(),
+                ap_cy + 0.82 * ap_ry * theta.sin(),
+                p[2] - 0.0008 * h,
+            ];
+            let bd = layer.bind[b as usize];
+            let an = layer.anchor[b as usize];
+            let bind = bind_at(verts, tris, &bd, q);
+            q_ids.push(layer.vertex(q, bind, an, [1.0, 0.82, 0.80]));
+        }
+        // The rolled collar faces the viewer (+Z); orienting it "toward the
+        // centre" flips individual faces and reads as petals.
+        let hole_front = [
+            ap_cx,
+            ap_cy,
+            layer.rest_positions[loop_ids[0] as usize][2] + 1.0,
+        ];
+        for i in 0..nloop {
+            let k = (i + 1) % nloop;
+            push_tri_toward(&mut layer, loop_ids[i], q_ids[i], loop_ids[k], hole_front);
+            push_tri_toward(&mut layer, loop_ids[k], q_ids[i], q_ids[k], hole_front);
+        }
+
+        // The first ring circle of the solver-visible canal wall (same circle
+        // as the tet tube; sampled at every rim angle so the collar is a
+        // clean quad strip rather than a toothed fan).
+        let thetas: Vec<f32> = (0..nloop)
+            .map(|i| theta0 + dir * std::f32::consts::TAU * i as f32 / nloop as f32)
+            .collect();
+        let mut prev_ids = q_ids.clone();
+        let mut tint_shade = 0.96f32;
+        for st in 0..foreplay_anatomy::pelvic_system::FEMALE_CANAL_STATIONS {
+            let mut ids: Vec<u32> = Vec::with_capacity(nloop);
+            let mut c = [0.0f32; 3];
+            for i in 0..nloop {
+                let p = foreplay_anatomy::pelvic_system::female_canal_inner_at(
+                    h, y_pubis, z_pubis, st, -thetas[i],
+                )
+                .expect("female canal ring sample");
+                for k in 0..3 {
+                    c[k] += p[k] / nloop as f32;
+                }
+                let like = prev_ids[i];
+                let bd = layer.bind[like as usize];
+                let an = layer.anchor[like as usize];
+                let bind = bind_at(verts, tris, &bd, p);
+                ids.push(layer.vertex(
+                    p,
+                    bind,
+                    an,
+                    [tint_shade, tint_shade * 0.74, tint_shade * 0.72],
+                ));
+            }
+            for i in 0..nloop {
+                let k = (i + 1) % nloop;
+                push_tri_toward(&mut layer, prev_ids[i], prev_ids[k], ids[k], c);
+                push_tri_toward(&mut layer, prev_ids[i], ids[k], ids[i], c);
+            }
+            prev_ids = ids;
+            tint_shade *= 0.92;
+        }
+
+        // Body-skin triangles beneath the aperture (hidden by Person::mesh).
+        let mut aperture_triangles = Vec::new();
+        for (ti, t) in tris.iter().enumerate() {
+            let (a, b, c) = (
+                verts[t[0] as usize],
+                verts[t[1] as usize],
+                verts[t[2] as usize],
+            );
+            let cx = (a[0] + b[0] + c[0]) / 3.0;
+            let cy = (a[1] + b[1] + c[1]) / 3.0;
+            let covers_centre =
+                point_in_tri_2d([ap_cx, ap_cy], [a[0], a[1]], [b[0], b[1]], [c[0], c[1]]);
+            let any_vert = inside_ap(a[0], a[1]) || inside_ap(b[0], b[1]) || inside_ap(c[0], c[1]);
+            if inside_ap(cx, cy) || covers_centre || any_vert {
+                aperture_triangles.push(ti as u32);
+            }
+        }
+
         PelvicAnatomy {
             form: PelvicForm::Female,
             state,
@@ -711,6 +978,7 @@ impl PelvicAnatomy {
             bind: layer.bind,
             anchor: layer.anchor,
             tint: layer.tint,
+            aperture_triangles,
         }
     }
 
@@ -1046,6 +1314,7 @@ impl PelvicAnatomy {
             bind: layer.bind,
             anchor: layer.anchor,
             tint: layer.tint,
+            aperture_triangles: Vec::new(),
         }
     }
 }

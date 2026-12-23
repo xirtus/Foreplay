@@ -165,6 +165,11 @@ stretching/erection or labial-spread/vestibule-open test state.
   but no erectile bodies, no mesh-level introitus cut and no full `Person::mesh` coupling yet. Latest GPU gates: canal
   19.17 %, anal 18.71 %, foreskin best ring 4.74 %, scrotum 4.57 %, anus quadrants 1.74 %; external-layer skin coupling
   max 9.39 mm, introitus −11.10 %. See [pelvic-system.md](pelvic-system.md) or the [illustrated check](pelvic-system.html).
+- Vulva surface pass 2 (base d9be5579): real introitus aperture cut through the
+  height field **and** the body skin underneath, rolled rim collar and throat
+  lining aligned to the tet `pelvic_canal_wall` first ring (shared constants and
+  circle helpers); through-hole / rim-continuity / tets-alignment gates. Renders
+  `docs/people/figures/vulva/p2-*.png`; details in [vulva-shape-pass-2.md](vulva-shape-pass-2.md).
 - Vulva surface pass 1 (base 4b67bbd9): urethral meatus pit, narrower clitoral hood
   + glans cleft/frenulum, labia minora convergence and fuller majora/sulcus, warmer
   mucosal tint, and `Person::rebuild_pelvic()` after body-wrap offsets.  Renders in

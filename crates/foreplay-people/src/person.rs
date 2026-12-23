@@ -996,6 +996,16 @@ impl Person {
         for &t in parts.iter().flat_map(|e| &e.hidden) {
             hidden[t as usize] = true;
         }
+        // Introitus aperture: hide the body-skin triangles under the cut so
+        // the visible layer's opening is a real hole, not a dimple in front
+        // of closed skin. The collar and throat of the layer line the rim.
+        if self.real_genitalia {
+            for &t in &self.pelvic.aperture_triangles {
+                if let Some(h) = hidden.get_mut(t as usize) {
+                    *h = true;
+                }
+            }
+        }
         m.indices = self
             .seam
             .indices

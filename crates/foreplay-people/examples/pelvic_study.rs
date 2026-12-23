@@ -386,7 +386,17 @@ fn main() {
         positions.extend_from_slice(&gp);
         let mut colors = base_colors.clone();
         colors.extend_from_slice(&layer_colors);
-        let mut tris: Vec<[u32; 3]> = base_tris.clone();
+        // Same aperture cut as Person::mesh: hide the body triangles under
+        // the introitus so the proof shows the real through-hole.
+        let cut: std::collections::HashSet<u32> =
+            p.pelvic.aperture_triangles.iter().copied().collect();
+        let base_visible: Vec<[u32; 3]> = base_tris
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !cut.contains(&(*i as u32)))
+            .map(|(_, t)| *t)
+            .collect();
+        let mut tris: Vec<[u32; 3]> = base_visible.clone();
         for t in &g.triangles {
             tris.push([
                 t[0] + skin.len() as u32,
@@ -553,7 +563,7 @@ fn main() {
             pos_q.extend_from_slice(&gp_q);
             let mut col_q = bcol_q.clone();
             col_q.extend_from_slice(&lcol_q);
-            let mut tri_q: Vec<[u32; 3]> = base_tris.clone();
+            let mut tri_q: Vec<[u32; 3]> = base_visible.clone();
             for t in &gq.triangles {
                 tri_q.push([
                     t[0] + skin_q.len() as u32,

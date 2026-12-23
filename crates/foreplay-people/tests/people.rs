@@ -601,12 +601,32 @@ fn pelvic_layer_rides_pose_and_toggles_like_the_hand_layer() {
         p.real_genitalia = false;
         let off = p.mesh(&skin);
         assert_eq!(off.positions.len(), on.positions.len() - n);
+        // On = off + layer triangles - the body triangles hidden under the
+        // introitus aperture (2 for this body).
+        let cut = p.pelvic.aperture_triangles.len();
+        if p.pelvic.form == foreplay_people::PelvicForm::Female {
+            assert!(cut > 0);
+        } else {
+            assert_eq!(cut, 0);
+        }
         assert_eq!(
-            off.indices.len(),
-            on.indices.len() - p.pelvic.triangle_count() * 3
+            off.indices.len() + p.pelvic.triangle_count() * 3,
+            on.indices.len() + cut * 3
         );
         assert_eq!(&on.positions[..off.positions.len()], &off.positions[..]);
-        assert_eq!(&on.indices[..off.indices.len()], &off.indices[..]);
+        let cut_set: std::collections::HashSet<u32> =
+            p.pelvic.aperture_triangles.iter().copied().collect();
+        let mut expected: Vec<u32> = Vec::new();
+        for (ti, tri) in off.indices.chunks_exact(3).enumerate() {
+            if !cut_set.contains(&(ti as u32)) {
+                expected.extend_from_slice(tri);
+            }
+        }
+        assert_eq!(&on.indices[..expected.len()], expected.as_slice());
+        assert_eq!(
+            on.indices.len() - expected.len(),
+            p.pelvic.triangle_count() * 3
+        );
         p.real_genitalia = true;
 
         // The appended vertex block is the layer, with unit normals.
@@ -916,4 +936,171 @@ fn pelvic_layer_rebuilds_after_wrap_like_rest_offsets() {
         mean_z(after) > mean_z(&before) + 0.0004,
         "wrapped layer did not follow the pushed skin"
     );
+}
+
+#[test]
+fn vulva_introitus_is_a_real_cut_aligned_to_the_canal_ring() {
+    use foreplay_anatomy::pelvic_system::{self, PelvicSex, with_pelvic_system};
+    use foreplay_anatomy::pose::bone_index;
+    let p = Person::new(&PersonRecipe::woman(12, 1.66, 60.0)).unwrap();
+    let h = p.rest_height();
+    let li = bone_index(&p.anatomy, "pubis.L").unwrap();
+    let ri = bone_index(&p.anatomy, "pubis.R").unwrap();
+    let y_pubis = 0.5 * (p.anatomy.bones()[li].tail[1] + p.anatomy.bones()[ri].tail[1]);
+    let z_pubis = 0.5 * (p.anatomy.bones()[li].tail[2] + p.anatomy.bones()[ri].tail[2]);
+    let ap_cy = y_pubis + pelvic_system::FEMALE_CANAL_INTRO_OFFSET_Y * h;
+    let ap_rx = 0.0030 * h;
+    let ap_ry = 0.0019 * h;
+
+    // 1. The body skin under the cut is hidden, and the layer has no
+    //    triangles inside the inner half of the aperture: a real hole.
+    assert!(!p.pelvic.aperture_triangles.is_empty());
+    // Surface height just outside the aperture ellipse (rim band).
+    let rim_z = {
+        let mut sum = 0.0f32;
+        let mut n = 0u32;
+        for q in &p.pelvic.rest_positions {
+            let r2 = (q[0] / ap_rx).powi(2) + ((q[1] - ap_cy) / ap_ry).powi(2);
+            if (1.0..1.35).contains(&r2) {
+                sum += q[2];
+                n += 1;
+            }
+        }
+        sum / n as f32
+    };
+    let mut inside = 0usize;
+    for t in &p.pelvic.triangles {
+        let a = p.pelvic.rest_positions[t[0] as usize];
+        let b = p.pelvic.rest_positions[t[1] as usize];
+        let c = p.pelvic.rest_positions[t[2] as usize];
+        let cx = (a[0] + b[0] + c[0]) / 3.0;
+        let cy = (a[1] + b[1] + c[1]) / 3.0;
+        let cz = (a[2] + b[2] + c[2]) / 3.0;
+        if (cx / (0.3 * ap_rx)).powi(2) + ((cy - ap_cy) / (0.3 * ap_ry)).powi(2) < 1.0
+            && cz > rim_z - 0.0005
+        {
+            inside += 1;
+        }
+    }
+    assert_eq!(
+        inside, 0,
+        "introitus is not an open hole: {inside} surface faces remain"
+    );
+
+    // 2. Rim continuity: boundary vertices now include the deepest throat
+    //    ring inside the aperture (outer grid rim stays), and no boundary
+    //    vertex is left on the first-ring seam.
+    let boundary = boundary_vertices(&p.pelvic.triangles);
+    // 560 = the outer 121 x 161 grid rim. The only other boundary loop is
+    // the 8-vertex deepest throat ring: the rim seam itself is closed.
+    let outer_rim = boundary
+        .iter()
+        .filter(|&&v| {
+            let vi = v as usize;
+            let i = vi % 121;
+            let j = vi / 121;
+            vi < 121 * 161 && (i == 0 || i == 120 || j == 0 || j == 160)
+        })
+        .count();
+    assert_eq!(outer_rim, 560);
+    let inner = boundary.len() - outer_rim;
+    assert!(
+        inner >= 8 && inner <= 80,
+        "deepest canal ring should be the only interior boundary loop: {inner}"
+    );
+
+    // 3. The first ring of the solver-visible canal wall is exactly the
+    //    first ring of our throat (8 shared positions).
+    let ring = pelvic_system::female_canal_inner_ring(h, y_pubis, z_pubis, 0).unwrap();
+    let intro = pelvic_system::female_canal_intro(h, y_pubis, z_pubis);
+    let apex = [
+        0.0,
+        y_pubis + pelvic_system::FEMALE_CANAL_APEX_OFFSET_Y * h,
+        z_pubis + pelvic_system::FEMALE_CANAL_APEX_OFFSET_Z * h,
+    ];
+    let aa = [apex[0] - intro[0], apex[1] - intro[1], apex[2] - intro[2]];
+    let al = (aa[0] * aa[0] + aa[1] * aa[1] + aa[2] * aa[2]).sqrt();
+    let axis = [aa[0] / al, aa[1] / al, aa[2] / al];
+    let r0 = ((ring[0][0] - intro[0]).powi(2)
+        + (ring[0][1] - intro[1]).powi(2)
+        + (ring[0][2] - intro[2]).powi(2))
+    .sqrt();
+    // The visible throat is sampled at every rim angle on exactly the same
+    // circle as the tet tube's first ring (not only at its 8 sector points).
+    let on_circle: Vec<[f32; 3]> = p
+        .pelvic
+        .rest_positions
+        .iter()
+        .copied()
+        .filter(|q| {
+            let d = [q[0] - intro[0], q[1] - intro[1], q[2] - intro[2]];
+            let norm = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            (norm - r0).abs() < 1e-5
+                && (d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2]).abs() < 1e-5
+        })
+        .collect();
+    assert!(
+        on_circle.len() >= 8,
+        "no visible ring on the canal first-ring circle: {}",
+        on_circle.len()
+    );
+    let mut mc = [0.0f32; 3];
+    for q in &on_circle {
+        for k in 0..3 {
+            mc[k] += q[k] / on_circle.len() as f32;
+        }
+    }
+    let dc = (mc[0] - intro[0]).powi(2) + (mc[1] - intro[1]).powi(2) + (mc[2] - intro[2]).powi(2);
+    assert!(
+        dc < 1e-8,
+        "visible ring centre off the shared canal ring: {dc}"
+    );
+    let (asset, _s) = with_pelvic_system(&p.anatomy, PelvicSex::Female).unwrap();
+    let gi = asset
+        .tissue_group_names()
+        .iter()
+        .position(|n| {
+            let e = n.iter().position(|b| *b == 0).unwrap_or(32);
+            &n[..e] == b"pelvic_canal_wall"
+        })
+        .unwrap() as u32;
+    let tets = asset.tetrahedra();
+    let groups = asset.tet_groups();
+    let pos = asset.tet_positions();
+    let mut vid: Vec<u32> = (0..tets.len())
+        .filter(|&i| groups[i] == gi)
+        .flat_map(|i| tets[i].iter().copied())
+        .collect();
+    vid.sort_unstable();
+    vid.dedup();
+    let first16 = &vid[..16];
+    let mut c = [0.0f32; 3];
+    for &v in first16 {
+        for k in 0..3 {
+            c[k] += pos[v as usize][k] / 16.0;
+        }
+    }
+    let d2c = (c[0] - mc[0]).powi(2) + (c[1] - mc[1]).powi(2) + (c[2] - mc[2]).powi(2);
+    assert!(
+        d2c < 1e-8,
+        "tet canal first ring centre not on the visible ring: d2 {d2c}"
+    );
+
+    // 4. The mesh stayed finite, all triangles non-degenerate, and the
+    //    per-vertex placement after pose is finite.
+    assert!(
+        p.pelvic
+            .rest_positions
+            .iter()
+            .flatten()
+            .all(|x| x.is_finite())
+    );
+    for t in &p.pelvic.triangles {
+        assert!(tri_area2(&p.pelvic.rest_positions, *t) > 1e-12);
+    }
+    let skin = p.rest_skin();
+    let (pp, nn) = p.pelvic.place(&skin);
+    assert!(pp.iter().chain(nn.iter()).flatten().all(|x| x.is_finite()));
+    // pose unchanged: the layer rides the skin as before
+    assert_eq!(pp.len(), p.pelvic.rest_positions.len());
 }
