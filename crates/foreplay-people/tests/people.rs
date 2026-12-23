@@ -879,7 +879,7 @@ fn vulva_surface_has_meatus_and_reading_labia() {
     let _ = (top, low);
     // 3. A genuine perineal volume: the outer labia peak lies lateral to
     //    the inner fold at the mid row (the interlabial sulcus is a real gap).
-    let j = row_of(-0.017);
+    let j = row_of(-0.014);
     let row = &v[j * nx..(j + 1) * nx];
     let mut outer = (f32::MIN, 60usize);
     let mut inner = (f32::MIN, 60usize);
@@ -1110,4 +1110,53 @@ fn vulva_introitus_is_a_real_cut_aligned_to_the_canal_ring() {
     assert!(pp.iter().chain(nn.iter()).flatten().all(|x| x.is_finite()));
     // pose unchanged: the layer rides the skin as before
     assert_eq!(pp.len(), p.pelvic.rest_positions.len());
+}
+
+#[test]
+fn clitoral_complex_and_labia_envelopes_match_the_measured_reference() {
+    use foreplay_people::pelvic::{
+        CLIT_GLANS_RX_H, CLIT_GLANS_RY_H, CLIT_HOOD_BAND_REL, CLIT_HOOD_RX_H, CLIT_HOOD_RY_H,
+        LABIA_MAJORA_CENTRE_H, LABIA_MAJORA_HALF_W_H, LABIA_MINORA_HALF_SPAN_H,
+        LABIA_MINORA_HALF_W_H,
+    };
+    // Reference Vicky/Mandy (per-mille H): clitoral envelope 6.5 x 13.9,
+    // labia minora side 4.5 x 4.6, majora side 19.7 x 33.0 (inner edge x=0).
+    // Clitoral envelope: hood support (semi axis * (1+band)) above centre plus
+    // the glans extension below.
+    let clit_w = 2.0 * (CLIT_HOOD_RX_H * (1.0 + CLIT_HOOD_BAND_REL)).max(2.0 * CLIT_GLANS_RX_H);
+    let clit_h = CLIT_HOOD_RY_H * (1.0 + CLIT_HOOD_BAND_REL) + CLIT_GLANS_RY_H;
+    assert!(
+        (clit_w - 0.0065).abs() < 0.0008,
+        "clitoral envelope width {clit_w} vs ref 0.0065 h"
+    );
+    assert!(
+        (clit_h - 0.0139).abs() < 0.0008,
+        "clitoral envelope height {clit_h} vs ref 0.0139 h"
+    );
+    assert!(
+        clit_h / clit_w > 1.8,
+        "clitoral envelope must be tall/narrow"
+    );
+    // Labia minora vertical span (2*env half) and lateral width.
+    let minora_h = 2.0 * LABIA_MINORA_HALF_SPAN_H;
+    assert!(
+        minora_h > 0.004 && minora_h < 0.0065,
+        "minora span {minora_h} not near ref 0.0045"
+    );
+    let minora_w = 2.0 * LABIA_MINORA_HALF_W_H;
+    assert!(
+        minora_w > 0.003 && minora_w < 0.0055,
+        "minora width {minora_w}"
+    );
+    // Majora side width and closure (inner edges nearly meet).
+    let majora_w = 2.0 * LABIA_MAJORA_HALF_W_H;
+    let majora_gap = 2.0 * (LABIA_MAJORA_CENTRE_H - LABIA_MAJORA_HALF_W_H);
+    assert!(
+        majora_w > 0.014 && majora_w < 0.021,
+        "majora side width {majora_w} not near ref 0.0197"
+    );
+    assert!(
+        majora_gap < 0.004,
+        "majora inner gap {majora_gap} should be nearly closed"
+    );
 }

@@ -46,6 +46,19 @@ pub enum PelvicForm {
     Male,
 }
 
+// ---- measured reference-audit dimensions (fractions of body height) ----
+// Reference Vicky/Mandy (shape-keyed rest, modifiers off): clitoral envelope
+// 6.5 x 13.9 permille, labia minora side 4.5 x 4.6, majora side 19.7 x 33.
+pub const CLIT_HOOD_RX_H: f32 = 0.0027;
+pub const CLIT_HOOD_RY_H: f32 = 0.0083;
+pub const CLIT_HOOD_BAND_REL: f32 = 0.26;
+pub const CLIT_GLANS_RX_H: f32 = 0.00145;
+pub const CLIT_GLANS_RY_H: f32 = 0.0032;
+pub const LABIA_MINORA_HALF_SPAN_H: f32 = 0.0028;
+pub const LABIA_MINORA_HALF_W_H: f32 = 0.0020;
+pub const LABIA_MAJORA_CENTRE_H: f32 = 0.0090;
+pub const LABIA_MAJORA_HALF_W_H: f32 = 0.0078;
+
 /// Procedural deformation state of the external layer, all in `0..=1`.
 ///
 /// The defaults are the neutral, resting adult shape. The controls exist so
@@ -578,8 +591,8 @@ impl PelvicAnatomy {
                 } else {
                     0.0
                 };
-                let mc = 0.0090 * (1.0 + 0.32 * spread);
-                let mw = 0.0078 * (1.0 + 0.15 * spread);
+                let mc = LABIA_MAJORA_CENTRE_H * (1.0 + 0.32 * spread);
+                let mw = LABIA_MAJORA_HALF_W_H * (1.0 + 0.15 * spread);
                 let lv = (ax - mc) / mw;
                 let latp = if lv.abs() < 1.0 {
                     (1.0 - lv * lv).powf(1.15)
@@ -605,7 +618,7 @@ impl PelvicAnatomy {
                 // patch around the clitoral base; our 42 mm leaves were ~5x too
                 // long. Keep the clit base but shorten the vertical envelope
                 // (half-height 12.5 -> 4.8 mm/height units h).
-                let tv2 = (t + 0.0135) / 0.0048;
+                let tv2 = (t + 0.0135) / LABIA_MINORA_HALF_SPAN_H;
                 let env2 = if tv2.abs() < 1.0 {
                     (1.0 - tv2 * tv2).powf(0.72)
                 } else {
@@ -618,7 +631,7 @@ impl PelvicAnatomy {
                 let c2 = 0.0032 * (1.0 + 0.55 * spread + 0.35 * open) - 0.00125 * top_taper
                     + 0.00055 * ((t + 0.0135) / 0.0185 * std::f32::consts::TAU).sin()
                     + 0.00025 * asym;
-                let w2 = 0.0020
+                let w2 = LABIA_MINORA_HALF_W_H
                     * (1.0 + 0.10 * open)
                     * (0.80 + 0.30 * (top_taper * (1.0 - top_taper) * 4.0).min(1.0));
                 let lv2 = (ax - c2) / w2;
@@ -634,16 +647,20 @@ impl PelvicAnatomy {
                 // Clitoral hood (prepuce): an arc band over the glans, open
                 // downward, and the glans as a distinct oval below it.
                 let gt = t + 0.0108;
-                let hr = (dx * dx + gt * gt).sqrt();
-                let hband = ((hr - 0.0044) / 0.00115).abs();
+                // Measured reference shape: the clitoral envelope is tall and
+                // narrow (6.5 x 13.9 permille H). An elliptical hood arc (was a
+                // round R=4.4 permille circle) + a taller/narrower glans.
+                let hr = ((dx / CLIT_HOOD_RX_H).powi(2) + (gt / CLIT_HOOD_RY_H).powi(2)).sqrt();
+                let hband = ((hr - 1.0) / CLIT_HOOD_BAND_REL).abs();
                 let harc = if hband < 1.0 {
                     (1.0 - hband * hband).powf(1.4)
                 } else {
                     0.0
                 };
-                let hang = 1.0 - smoothstep(1.35, 1.80, dx.atan2(gt).abs());
+                let hang_angle = (dx / CLIT_HOOD_RX_H).atan2(gt / CLIT_HOOD_RY_H);
+                let hang = 1.0 - smoothstep(1.35, 1.80, hang_angle.abs());
                 // fine preputial folds around the hood band
-                let pleat = 1.0 + 0.18 * ((dx / (hr + 1e-5)).atan2(gt / (hr + 1e-5)) * 7.0).cos();
+                let pleat = 1.0 + 0.18 * (hang_angle * 7.0).cos();
                 f += 0.00185 * hood_var * harc * hang * pleat;
                 // Frenulum: a small median fold from the glans down to the
                 // meeting point of the labia minora.
@@ -651,7 +668,7 @@ impl PelvicAnatomy {
                     * smoothstep(-0.0168, -0.0148, t)
                     * (1.0 - smoothstep(-0.0125, -0.0108, t));
                 f += 0.00055 * fren;
-                let g2 = (dx / 0.00185).powi(2) + (gt / 0.00245).powi(2);
+                let g2 = (dx / CLIT_GLANS_RX_H).powi(2) + (gt / CLIT_GLANS_RY_H).powi(2);
                 let glansmask = if g2 < 1.0 { (1.0 - g2).powf(1.2) } else { 0.0 };
                 // gentle median cleft on the glans instead of a plain ball
                 let cleft = (-(dx / 0.00045).powi(2)).exp() * glansmask;
