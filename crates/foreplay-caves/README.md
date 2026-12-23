@@ -31,7 +31,7 @@ From a saved recipe: `foreplay_core::rock_forge::cook_cave_volume(&recipe, groun
 | `dripstone` | stalactites, stalagmites, columns, straws, curtains and lava drips, each with levels of detail |
 | `formations` | where each one is, how thick, and its tip: use the tips for drips and sound |
 | `water` | the pools' surface |
-| `works` | what the miners left, each with levels of detail: `Part::Timber` and `Part::Iron`. Not in `grid`: a body meets `sets` |
+| `works` | what the miners left, each with levels of detail. From the second level on, wood keeps only the points its look needs and nothing that is buried: `Part::Timber` and `Part::Iron`. Not in `grid`: a body meets `sets` |
 | `sets` | the posts and cap of each timber set as lines with a radius: for collision, and to hang lanterns from |
 | `kit`, `stones` | a few cooked stones and where they lie. Draw them as instances |
 | `hole` | cut the terrain where `hole.at(x, z)` is true. The mouth already meets the ground |

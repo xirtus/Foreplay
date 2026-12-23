@@ -59,6 +59,7 @@ const SURFACE = 1u;
 const RIGID = 2u;
 const LITTER = 3u;
 const LIVING = 4u;
+const PILE = 5u;
 
 fn response_of(proto: u32) -> u32 { return protos[proto].flags >> 1u; }
 
@@ -70,6 +71,10 @@ fn respond(inst: Instance) -> Stand {
     let how = response_of(inst.proto);
     if (how < RIGID) { return o; }
     let g = scatter_ground(vec2f(inst.r0.w, inst.r2.w));
+    if (how == PILE) {
+        o.gone = scatter_chance(inst.seed) >= 1.0 + g.growth;
+        return o;
+    }
     if (how == RIGID) { o.inst.r1.w += min(g.height, 0.0); }
     var left = clamp(1.5 + g.height * 25.0, 0.0, 1.0);          // carried off with a hole of 2 to 6 cm
     if (how == LIVING) { left = min(left, 1.0 + g.growth); }
@@ -118,8 +123,8 @@ fn in_wind(inst: Instance, turn: f32, at: vec3f, normal: vec3f) -> Point {
 // Moves one point of a mesh with the ground. `root` is where the instance stands. A plant or a
 // leaf moves in whole parts (a blade, a leaflet, a stem), so nothing stretches: `part` is the foot
 // of the part this point belongs to, and `turn` a number 0..1 of the part's own.
-fn on_ground(proto: u32, root: vec3f, part: vec3f, turn: f32, at: vec3f, normal: vec3f) -> Point {
-    let how = response_of(proto);
+fn on_ground(inst: Instance, part: vec3f, turn: f32, at: vec3f, normal: vec3f) -> Point {
+    let how = response_of(inst.proto);
     if (how == IGNORE || how == RIGID) { return Point(at, normal); }
     if (how == SURFACE) {
         // the slope of the change is added to the slope of the mesh
@@ -130,6 +135,8 @@ fn on_ground(proto: u32, root: vec3f, part: vec3f, turn: f32, at: vec3f, normal:
             normalize(normal - vec3f(dx, 0.0, dz) * (normal.y / (2.0 * e))));
     }
     let g = scatter_ground(part.xz);
+    if (how == PILE) { return in_pile(inst, g, part, turn, at, normal); }
+    let root = root_of(inst);
     let fall = scatter_ground(root.xz).height - g.height;
     // Over a hole the part is torn off; a little of it may overhang.
     if (fall > 0.06) { return Point(root, normal); }
@@ -145,6 +152,22 @@ fn on_ground(proto: u32, root: vec3f, part: vec3f, turn: f32, at: vec3f, normal:
     let lie = vec2f(cos(turn * 6.2831853), sin(turn * 6.2831853)) * sqrt(1.0 - press * press);
     return Point(at + vec3f(lie.x * h, sink - down, lie.y * h),
         normalize(vec3f(normal.x, (normal.y - dot(lie, normal.xz)) / press, normal.z)));
+}
+
+// A fibre of a rug's pile. Pressed, it leans over its own foot, away from the instance's +y and
+// along its +x, the way the nap runs, at its full length. No two lean quite alike.
+fn in_pile(inst: Instance, g: GroundCell, part: vec3f, turn: f32, at: vec3f, normal: vec3f) -> Point {
+    let up = normalize(vec3f(inst.r0.y, inst.r1.y, inst.r2.y));
+    let nap = normalize(vec3f(inst.r0.x, inst.r1.x, inst.r2.x));
+    let side = cross(nap, up);
+    let astray = (turn - 0.5) * 0.9;
+    let along = nap * cos(astray) + side * sin(astray);
+    let lean = g.wear * (1.2 + 0.25 * fract(turn * 7.0));
+    let h = dot(at - part, up);
+    let to = vec2f(dot(normal, along), dot(normal, up));
+    let turned = vec2f(to.x * cos(lean) + to.y * sin(lean), to.y * cos(lean) - to.x * sin(lean));
+    return Point(at + vec3f(0.0, g.height, 0.0) + h * (along * sin(lean) + up * (cos(lean) - 1.0)),
+        normal + along * (turned.x - to.x) + up * (turned.y - to.y));
 }
 
 // ---- cull ----
@@ -236,7 +259,7 @@ fn vs_main(v: VsIn, @builtin(instance_index) ii: u32) -> VsOut {
     let n = normalize(cx * (v.normal.x / dot(cx, cx)) + cy * (v.normal.y / dot(cy, cy))
         + cz * (v.normal.z / dot(cz, cz)));
     let blown = in_wind(inst, v.part.w, xform(inst, v.pos), n);
-    let p = on_ground(inst.proto, root_of(inst), part_of(inst, v.part), v.part.w, blown.at, blown.normal);
+    let p = on_ground(inst, part_of(inst, v.part), v.part.w, blown.at, blown.normal);
     o.world = p.at;
     o.clip = frame.view_proj * vec4f(p.at, 1.0);
     o.normal = p.normal;
@@ -253,7 +276,7 @@ fn vs_main(v: VsIn, @builtin(instance_index) ii: u32) -> VsOut {
 fn vs_depth(@location(0) pos: vec3f, @location(4) part: vec4f, @builtin(instance_index) ii: u32) -> @builtin(position) vec4f {
     let inst = respond(instances[visible[buckets[dp.bucket].segment + ii]]).inst;
     let blown = in_wind(inst, part.w, xform(inst, pos), vec3f(0.0, 1.0, 0.0));
-    let p = on_ground(inst.proto, root_of(inst), part_of(inst, part), part.w, blown.at, blown.normal);
+    let p = on_ground(inst, part_of(inst, part), part.w, blown.at, blown.normal);
     return frame.view_proj * vec4f(p.at, 1.0);
 }
 
