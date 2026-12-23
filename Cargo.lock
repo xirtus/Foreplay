@@ -2537,6 +2537,7 @@ dependencies = [
  "foreplay-quarry",
  "image",
  "pollster",
+ "serde_json",
  "wgpu",
 ]
 
