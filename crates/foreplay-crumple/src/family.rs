@@ -7,7 +7,7 @@
 use crate::kit::{Bench, Finish, Tyre, at, blob, boxed, bullet, coil, ellipse, laminated, metal, rod, toughened, turned};
 use crate::shape::{Curve, Mesh, ease, path, polygon, rounded};
 use crate::vehicle::Matter;
-use crate::works::{Hull, bead, beam, rim_of};
+use crate::works::{Hull, bead, beam, glide, rim_of};
 use bevy_math::{IVec3, Quat, Vec2, Vec3};
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
@@ -507,7 +507,7 @@ pub(crate) fn bay(b: &mut Bench, k: &Bay) {
 // ---- legs and axles ----
 
 /// A disc and what grips it, on the outer end of a hub.
-fn brake(b: &mut Bench, axle: &str, hub: Vec3, disc: f32, kg: f32, g: &str) {
+pub(crate) fn brake(b: &mut Bench, axle: &str, hub: Vec3, disc: f32, kg: f32, g: &str) {
     b.inner(&format!("{axle} brake disc ~"), turned(hub + Vec3::X * 0.004, Vec3::X, &[[0.0, 0.062], [0.0, disc], [0.008, disc], [0.008, disc - 0.01], [0.014, disc - 0.01], [0.014, disc], [0.022, disc], [0.022, 0.078], [0.050, 0.074], [0.050, 0.0]], 80), Finish::Steel, kg, g);
     b.inner(&format!("{axle} caliper ~"), boxed(hub + Vec3::new(0.012, 0.030, -disc + 0.026), [0.040, 0.062, 0.030], 0.012).with(&boxed(hub + Vec3::new(-0.018, 0.030, -disc + 0.012), [0.022, 0.046, 0.036], 0.014)), Finish::Iron, 3.2, g);
 }
@@ -668,6 +668,42 @@ pub(crate) fn wheels(b: &mut Bench, o: &Body, rear: &str, rim: &Mesh, finish: Fi
     }
 }
 
+/// A cast wheel of `n` flat arms, for a 16-inch tyre unless `grow` says otherwise. An arm's half
+/// width runs through `half` from hub to rim, its face through `face` (radius, out). Returns the
+/// casting, and its nuts.
+pub(crate) fn star_wheel(n: usize, half: [f32; 3], face: &[[f32; 2]], grow: f32) -> (Mesh, Mesh) {
+    let l = |k: &[[f32; 2]]| k.iter().map(|p| Vec2::from(*p)).collect::<Vec<_>>();
+    let mut cast = Mesh::lathe(&l(&[
+        [0.098, 0.2150], [0.101, 0.2175], [0.100, 0.2205], [0.096, 0.2210], [0.092, 0.2185], [0.090, 0.2100], [0.086, 0.2045], [0.062, 0.2020], [0.048, 0.1930], [0.020, 0.1800],
+        [-0.030, 0.1800], [-0.060, 0.2020], [-0.086, 0.2045], [-0.090, 0.2100], [-0.092, 0.2185], [-0.098, 0.2200], [-0.100, 0.2150],
+        [-0.086, 0.2005], [-0.058, 0.1970], [-0.030, 0.1755], [0.022, 0.1755], [0.050, 0.1880], [0.066, 0.1955], [0.088, 0.2010], [0.098, 0.2150],
+    ]), 160);
+    let out = |r: f32| glide(face, r);
+    let (r0, r1) = (0.020f32, 0.1960f32);
+    let arm = Mesh::grid(40, 44, |s, t| {
+        let r = r0 + (r1 - r0) * s;
+        let k = s * 2.0;
+        let w = if k < 1.0 { half[0] + (half[1] - half[0]) * ease(0.0, 1.0, k) } else { half[1] + (half[2] - half[1]) * (k - 1.0).powi(2) };
+        // across an arm: up one flank, round its edge, over a face that dips a hair, and down
+        let u = t * 2.0 - 1.0;
+        let (e, a) = (u.abs(), 0.72f32);
+        let (y, x) = if e < a { (e / a * (w - 0.005), out(r) - 0.0022 * (1.0 - (e / a).powi(4))) } else if e < 0.86 { let v = (e - a) / (0.86 - a) * PI * 0.5; (w - 0.005 + 0.005 * v.sin(), out(r) - 0.005 * (1.0 - v.cos())) } else { let v = (e - 0.86) / 0.14; (w + 0.002 * v, out(r) - 0.005 - 0.036 * v) };
+        Vec3::new(x, r, y * u.signum())
+    });
+    for i in 0..n {
+        cast.add(&arm.clone().turned(Quat::from_rotation_x(TAU * i as f32 / n as f32)));
+    }
+    let hub = out(0.050);
+    cast.add(&turned(Vec3::ZERO, Vec3::X, &[[hub - 0.045, 0.081], [hub - 0.010, 0.080], [hub - 0.0035, 0.0765], [hub - 0.0015, 0.071], [hub - 0.0010, 0.036], [hub - 0.004, 0.034], [hub - 0.004, 0.0]], 72));
+    let mut nuts = Mesh::default();
+    for i in 0..5 {
+        let (s, k) = ((i as f32 + 0.5) / 5.0 * TAU).sin_cos();
+        nuts.add(&turned(Vec3::new(hub - 0.004, 0.0572 * k, 0.0572 * s), Vec3::X, &[[0.0, 0.0145], [0.0030, 0.0140], [0.0034, 0.0105], [0.012, 0.0100], [0.016, 0.0070], [0.017, 0.0]], 18));
+    }
+    let size = |m: Mesh| m.map(|p| Vec3::new(p.x, p.y * grow, p.z * grow));
+    (size(cast), size(nuts))
+}
+
 /// A pressed cover for a steel wheel: `line` is its face (radius, out) from the middle to the edge,
 /// `slots` windows round it, each `slot` (inner radius, outer radius, half width as a share of the
 /// space it has at the inner and at the outer end).
@@ -696,9 +732,15 @@ pub(crate) fn wheel_cover(line: &[[f32; 2]], slots: usize, slot: [f32; 4]) -> Me
 /// A pane set in rubber.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn glaze(b: &mut Bench, n: &str, m: Mesh, on: &str, mm: f32, kg: f32, seal: f32, front: bool) {
-    let rim = rim_of(&m, 260);
     let (f, of) = if front { (Finish::Glass, laminated()) } else { (Finish::Pane, toughened()) };
-    b.sheet(n, m.offset(-0.004), f, mm, kg, &of);
+    pane(b, n, m, on, mm, kg, seal, f, &of);
+}
+
+/// The same in glass of any kind.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn pane(b: &mut Bench, n: &str, m: Mesh, on: &str, mm: f32, kg: f32, seal: f32, f: Finish, of: &Matter) {
+    let rim = rim_of(&m, 260);
+    b.sheet(n, m.offset(-0.004), f, mm, kg, of);
     if seal > 0.0 {
         let name = n.strip_suffix(" ~").map_or_else(|| format!("{n} seal"), |n| format!("{n} seal ~"));
         b.rides(&name, bead(&rim, seal, seal * 0.75, true), Finish::Rubber, 0.4, on);
@@ -730,6 +772,7 @@ pub(crate) struct Leaf<'a> {
     pub latch: &'a str,
     pub backward: bool,
     pub casing: Finish,
+    pub pane: Finish,
     /// Winder handles, not switches.
     pub winder: bool,
 }
@@ -758,7 +801,7 @@ pub(crate) fn door(b: &mut Bench, o: &Body, d: Leaf) {
     b.weld(&format!("{n} beam ~"), &format!("{n} inner panel ~"), 0.060, 0.12, 4.0);
     // the glass runs on a rail, wound up by scissors
     let glass = format!("{n} glass ~");
-    glaze(b, &glass, d.glass, &on, 4.0, d.kg[1], 0.0070, false);
+    pane(b, &glass, d.glass, &on, 4.0, d.kg[1], 0.0070, d.pane, &toughened());
     b.weld(&glass, &on, 0.035, 0.05, 2.0);
     b.rides(&format!("{n} window lift ~"), rod(place(0.25, 0.80, 0.045), place(0.75, 0.25, 0.045), 0.007).with(&rod(place(0.75, 0.80, 0.047), place(0.25, 0.25, 0.047), 0.007)).with(&rod(place(0.2, 0.80, 0.044), place(0.8, 0.80, 0.044), 0.009)), Finish::Steel, 1.8, &format!("{n} inner panel ~"));
     // casing: a soft roll at the belt, an armrest, a pocket
@@ -851,6 +894,45 @@ pub(crate) fn round_lamp(b: &mut Bench, n: &str, on: &str, mid: Vec3, axis: Vec3
     b.rides(&format!("{n} bowl ~"), turned(mid, axis, &[[-0.070, 0.010], [-0.066, 0.030], [-0.050, r * 0.62], [-0.028, r * 0.85], [-0.004, r * 0.985]], 72).flipped(), Finish::Mirror, 0.4, on);
     b.rides(&format!("{n} bulb ~"), turned(mid - axis * 0.066, axis, &[[0.0, 0.012], [0.020, 0.011], [0.036, 0.008], [0.040, 0.0]], 24), Finish::Chrome, 0.05, on);
     b.rides(&format!("{n} ring ~"), turned(mid - axis * 0.006, axis, &[[-0.010, r + 0.004], [0.000, r + 0.009], [0.007, r + 0.007], [0.010, r + 0.001], [0.006, r - 0.003]], 90), ring, 0.2, on);
+}
+
+/// A sealed beam as it looks in daylight: a pale bowl behind glass pressed into fine upright flutes
+/// and broad blocks, a clear boss in its middle, and a thin bright ring.
+pub(crate) fn sealed_beam(b: &mut Bench, n: &str, on: &str, mid: Vec3, axis: Vec3, r: f32, dome: f32) {
+    let axis = axis.normalize();
+    let q = Quat::from_rotation_arc(Vec3::X, axis);
+    let lens = Mesh::grid(40, 120, |a, t| {
+        let (s, c) = (t * TAU).sin_cos();
+        let v = q * Vec3::new(0.0, a * c, a * s) * r;
+        let (up, out) = (v.y / r, v - Vec3::Y * v.y);
+        let across = out.length() * if out.x < 0.0 { -1.0 } else { 1.0 };
+        let block = if (up * 3.2).floor() as i32 & 1 == 0 { 1.0 } else { 0.55 };
+        mid + axis * (dome * (1.0 - a * a) + 0.0011 * block * (across * 900.0).sin() * ease(0.97, 0.86, a) * ease(0.10, 0.16, a)) + v
+    });
+    b.rides(&format!("{n} glass ~"), lens, Finish::LampGlass, 0.5, on);
+    b.rides(&format!("{n} bowl ~"), turned(mid, axis, &[[-0.013, 0.0], [-0.012, r * 0.40], [-0.009, r * 0.78], [-0.004, r * 0.985]], 72).flipped(), Finish::White, 0.4, on);
+    // the pressed flutes show as fine upright lines, crossed where the blocks meet, round a clear boss
+    let line = |a: [f32; 2], e: [f32; 2]| bead(&(0..=8).map(|i| {
+        let k = i as f32 / 8.0;
+        let (y, z) = (a[0] + (e[0] - a[0]) * k, a[1] + (e[1] - a[1]) * k);
+        mid + Vec3::new(y, z, 0.0) * r + axis * (dome * (1.0 - y * y - z * z).max(0.0) - 0.002)
+    }).collect::<Vec<_>>(), 0.0004, 0.0004, false);
+    let mut flutes = Mesh::default();
+    for i in -13..=13i32 {
+        let y = i as f32 * 0.070;
+        let top = (0.95f32.powi(2) - y * y).max(0.0).sqrt();
+        let gap = (0.24f32.powi(2) - y * y).max(0.0).sqrt();
+        if top > 0.05 {
+            flutes = flutes.with(&line([y, gap], [y, top])).with(&line([y, -top], [y, -gap]));
+        }
+    }
+    for z in [-0.52f32, 0.42] {
+        let w = (0.95f32.powi(2) - z * z).sqrt();
+        flutes = flutes.with(&line([-w, z], [w, z]));
+    }
+    b.rides(&format!("{n} flutes ~"), flutes, Finish::Steel, 0.02, on);
+    b.rides(&format!("{n} boss ~"), turned(mid + axis * (dome * 0.94 - 0.004), axis, &[[0.0, r * 0.21], [0.002, r * 0.20], [0.0025, 0.0]], 40), Finish::Mirror, 0.02, on);
+    b.rides(&format!("{n} ring ~"), turned(mid - axis * 0.006, axis, &[[-0.010, r + 0.002], [0.000, r + 0.005], [0.006, r + 0.004], [0.008, r + 0.001], [0.005, r - 0.002]], 90), Finish::Chrome, 0.2, on);
 }
 
 // ---- cabin ----

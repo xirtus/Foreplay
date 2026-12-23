@@ -316,6 +316,8 @@ impl Vehicle {
         let bike = foreplay_crumple::cycles::Cycle::named(pattern.name);
         let t = bike.map(|b| &b.car).or_else(|| foreplay_crumple::CARS.iter().find(|c| c.name == pattern.name)).expect("a pattern is of a car in the garage").drives;
         let mut car = Self::with_spec(archetype(&t), spec_for(&pattern, &t), at, yaw, world);
+        // the one with pumps on its legs
+        car.level = (pattern.name == "cashmere").then(|| super::LevelRide::new(24_000.0, 7000.0));
         if let Some(b) = bike {
             car.make_cycle(b, &pattern, world);
         }

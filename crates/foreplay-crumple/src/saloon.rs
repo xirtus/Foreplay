@@ -53,6 +53,15 @@ pub(crate) struct Lines {
     /// Wheel openings: radius, and how flat their tops are.
     pub arch: [[f32; 2]; 2],
     pub hub: f32,
+    /// How far the pressed band round each wheel opening stands out.
+    pub flare: f32,
+    /// The crease along the shoulder: its height at the front, the middle and the tail, and how far
+    /// the flank stands out under it.
+    pub crease: [f32; 4],
+    /// The raised middle of the hood: half its width at the front and the rear, and its height.
+    pub ridge: [f32; 3],
+    /// Height of the lower edge under the bumpers.
+    pub skirt: f32,
     /// Half width of the roof panel, and the belt line.
     pub gutter: f32,
     pub belt: f32,
@@ -87,7 +96,24 @@ impl Lines {
         let body = smooth_max(top, side * 0.98, edge);
         let k = (q.y / 0.80).powf(3.2);
         let ends = (glide(self.nose, q.z) + self.sweep[0] * k - q.x).max(q.x - glide(self.tail, q.z) + self.sweep[1] * k);
-        smooth_max(body, ends, self.round[2])
+        smooth_max(body, ends, self.round[2]) - self.relief(p)
+    }
+
+    /// What the press adds to the plain shape.
+    fn relief(&self, p: Vec3) -> f32 {
+        let q = self.r(p);
+        let half = glide(self.half, q.x);
+        let flank = ease(half - 0.16, half - 0.09, q.y);
+        let [a, m, e, deep] = self.crease;
+        let z = glide(&[[0.0, a], [self.axle + 0.55 * (self.rear - self.axle), m], [self.rear + 1.2, e]], q.x);
+        let within = |k: f32| ease(k, k + 0.35, q.x - self.nose[4][0]) * ease(k, k + 0.35, self.tail[3][0] - q.x);
+        let shoulder = deep * ease(z + 0.010, z - 0.003, q.z) * ease(z - 0.30, z - 0.03, q.z) * within(0.02);
+        let band = if q.y < 0.56 { 0.0 } else { self.flare * ease(0.064, 0.046, self.wheels(p)) * ease(0.30, 0.42, q.z) };
+        let [y0, y1, up] = self.ridge;
+        let [x0, x1] = [self.hood[0], self.hood[1]];
+        let y = y0 + (y1 - y0) * ((q.x - x0) / (x1 - x0)).clamp(0.0, 1.0);
+        let hood = up * ease(y + 0.014, y - 0.004, q.y) * ease(x0 + 0.01, x0 + 0.16, q.x) * ease(x1 + 0.06, x1 - 0.10, q.x) * ease(0.72, 0.78, q.z);
+        flank * shoulder.max(band) + hood
     }
 
     pub fn wheels(&self, p: Vec3) -> f32 {
@@ -155,6 +181,8 @@ pub(crate) struct Trim {
     pub mirror: Option<[f32; 2]>,
     pub mirror_: Finish,
     pub winder: bool,
+    /// Bars that part a small pane from the glass of a door (0: front, 1: rear): foot and head.
+    pub bars: &'static [(usize, [f32; 2], [f32; 2])],
     pub kg: f32,
     /// Between the bonnet and the front bumper: the panel the lamps and the grille sit in reaches
     /// this far out, and back to this x.
@@ -168,7 +196,7 @@ pub(crate) struct Trim {
 pub(crate) fn panels(b: &mut Bench, o: &Body, l: &Lines, t: &Trim, face: impl Fn(Vec3) -> f32, stern: impl Fn(Vec3) -> f32, press: impl Fn(Vec3) -> f32) -> Mesh {
     let (mild, soft) = (mild(), plastic());
     // ahead of the front wheels and behind the rear ones the metal ends higher than the sills do
-    let skirt = |p: Vec3| { let q = l.r(p); (q.z - l.hub * 0.98).max((q.x - l.axle).min(l.rear - q.x) + 0.20) };
+    let skirt = |p: Vec3| { let q = l.r(p); (q.z - l.skirt).max((q.x - l.axle).min(l.rear - q.x) + 0.20) };
     let skin = o.skin(0.0100, |p| l.arches(p) + press(p)).drop(|p| l.wheels(p)).drop(skirt);
     let r = |p: Vec3| l.r(p);
     b.stage = 9;
@@ -230,9 +258,13 @@ pub(crate) fn panels(b: &mut Bench, o: &Body, l: &Lines, t: &Trim, face: impl Fn
         let hi = if k == 1 { hi.min(l.rear - l.arch[1][0] + 0.02) } else { hi };
         let z0 = door.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
         let rim = rim_of(&pane.clone().offset(0.003), 200);
-        fam::door(b, o, Leaf { name: n, skin: leaf.drop(|p| l.flank(p, glass, 0.022)), glass: pane, x: [lo + 0.035, hi - 0.040], z: [z0 + 0.030, l.belt - 0.012], kg: [if k == 0 { 15.0 } else { 13.0 } * t.kg, 3.4], hinge, latch, backward: false, casing: t.casing, winder: t.winder });
+        fam::door(b, o, Leaf { name: n, skin: leaf.drop(|p| l.flank(p, glass, 0.022)), glass: pane, x: [lo + 0.035, hi - 0.040], z: [z0 + 0.030, l.belt - 0.012], kg: [if k == 0 { 15.0 } else { 13.0 } * t.kg, 3.4], hinge, latch, backward: false, casing: t.casing, pane: Finish::Pane, winder: t.winder });
         if t.bright != Finish::Paint {
             b.rides(&format!("{n} bright strip ~"), bead(&rim, 0.0050, 0.0030, true), t.bright, 0.3, &format!("{n} ~"));
+        }
+        for (_, a, e) in t.bars.iter().filter(|b| b.0 == k) {
+            let run: Vec<Vec3> = (0..=16).map(|i| { let s = i as f32 / 16.0; o.side(a[0] + (e[0] - a[0]) * s, a[1] + (e[1] - a[1]) * s, 0.0005) }).collect();
+            b.rides(&format!("{n} glass bar ~"), bead(&run, 0.0095, 0.0050, false), if t.bright == Finish::Paint { Finish::Black } else { t.bright }, 0.3, &format!("{n} ~"));
         }
         let [hx, hz] = t.handles[k];
         flap(b, o, n, hx, hz, t.handle);
@@ -544,6 +576,30 @@ pub(crate) fn square_lamp(b: &mut Bench, o: &Body, n: &str, on: &str, y: [f32; 2
     let l = [[y[0], z[0]], [y[1], z[0]], [y[1], z[1]], [y[0], z[1]]];
     let ring: Vec<Vec3> = (0..80).map(|i| { let q = i as f32 / 20.0; let (a, e) = (l[q as usize % 4], l[(q as usize + 1) % 4]); let f = q.fract(); o.nose(a[0] + (e[0] - a[0]) * f, a[1] + (e[1] - a[1]) * f, 0.001) }).collect();
     b.rides(&format!("{n} ring ~"), bead(&ring, 0.0035, 0.0040, true), Finish::Chrome, 0.2, on);
+}
+
+/// A moulded headlamp flush in its frame, by the corners of its glass (out, up; inner foot first and
+/// round by the outer side): a pale bowl, glass pressed into upright flutes with a clear band above.
+pub(crate) fn block_lamp(b: &mut Bench, o: &Body, n: &str, on: &str, l: [[f32; 2]; 4]) {
+    let l = l.map(Vec2::from);
+    let at = |s: f32, t: f32, out: f32| { let p = l[0].lerp(l[1], t).lerp(l[3].lerp(l[2], t), s); o.nose(p.x, p.y, out) };
+    b.rides(&format!("{n} bowl ~"), Mesh::grid(20, 30, |s, t| {
+        let (u, v) = (s * 2.0 - 1.0, t * 2.0 - 1.0);
+        at(s, t, -0.006 - 0.022 * ((1.0 - u * u) * (1.0 - v * v)).max(0.0).powf(0.55))
+    }).flipped(), Finish::Silver, 0.4, on);
+    let wide = l[0].distance(l[1]);
+    b.rides(&format!("{n} glass ~"), Mesh::grid(30, 220, |s, t| {
+        let inside = ease(0.0, 0.06, t) * ease(1.0, 0.94, t) * ease(0.0, 0.08, s) * ease(0.86, 0.80, s);
+        // coarse flutes low in the middle, fine ones beside them
+        let mid = ease(0.30, 0.22, (t - 0.5).abs()) * ease(0.62, 0.52, s);
+        let x = t * wide;
+        at(s, t, 0.002 * (1.0 - (2.0 * t - 1.0).powi(8)) + inside * (0.0012 * mid * (x * 700.0).sin() + 0.0007 * (1.0 - mid) * (x * 1150.0).sin()))
+    }).flipped().hem(0.003, 0.012, |_| true), Finish::LampGlass, 0.6, on);
+    let line = |a: [f32; 2], e: [f32; 2]| bead(&(0..=6).map(|i| { let k = i as f32 / 6.0; at(a[0] + (e[0] - a[0]) * k, a[1] + (e[1] - a[1]) * k, -0.002) }).collect::<Vec<_>>(), 0.0005, 0.0004, false);
+    let flutes = (1..30).fold(line([0.80, 0.03], [0.80, 0.97]).with(&line([0.24, 0.03], [0.24, 0.97])), |g, i| { let t = i as f32 / 30.0; g.with(&line([0.04, t], [if (0.28..0.72).contains(&t) { 0.62 } else { 0.80 }, t])) });
+    b.rides(&format!("{n} flutes ~"), flutes, Finish::Steel, 0.02, on);
+    let ring: Vec<Vec3> = (0..80).map(|i| { let q = i as f32 / 20.0; let f = q.fract(); let (s, t) = match i / 20 { 0 => (0.0, f), 1 => (f, 1.0), 2 => (1.0, 1.0 - f), _ => (1.0 - f, 0.0) }; at(s, t, 0.0) }).collect();
+    b.rides(&format!("{n} ring ~"), bead(&ring, 0.0045, 0.0040, true), Finish::Black, 0.2, on);
 }
 
 /// The black tray behind grille and lamps, bolted to nose and radiator frame.

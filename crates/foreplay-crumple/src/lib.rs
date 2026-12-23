@@ -57,13 +57,18 @@ garage! {
     georgette
     chenille
     canvas
+    canvas_v2
     dimity
+    dimity_v2
     seersucker
     tweed
+    tweed_v2
     gabardine
     flannel
+    flannel_v2
     muslin
     chambray
+    cashmere
     crinoline
     serge
     loden
