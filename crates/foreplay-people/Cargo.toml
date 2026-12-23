@@ -12,6 +12,7 @@ publish = false
 bevy_math = { workspace = true }
 foreplay-motion = { path = "../foreplay-motion" }
 foreplay-anatomy = { path = "../foreplay-anatomy" }
+foreplay-skin = { path = "../foreplay-skin" }
 
 [dev-dependencies]
 image = { workspace = true }
