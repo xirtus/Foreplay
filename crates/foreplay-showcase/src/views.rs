@@ -10,6 +10,23 @@ fn v(name: &str, eye: Vec3, target: Vec3, fov: f32, shadow_center: Vec3, shadow_
 
 pub fn all(lay: &Layout) -> Vec<View> {
     let mut out = Vec::new();
+    // 40. the limestone cave: before its mouth, looking back out, the hall and its dripstone
+    {
+        let foot = lay.h(lay.cave.foot.x, lay.cave.foot.y);
+        let at = |s: f32, side: f32, y: f32| {
+            let q = lay.cave.at(s, side);
+            Vec3::new(q.x, foot + y, q.y)
+        };
+        for (name, eye, to, fov) in [
+            ("40_cave_mouth", at(-13.0, 3.0, 2.2), at(2.0, 0.0, 2.2), 60.0),
+            ("40b_cave_way_out", at(9.0, 0.6, 1.1), at(-6.0, 0.0, 1.6), 66.0),
+            ("40c_cave_hall", at(20.5, -3.6, -0.6), at(32.0, 3.0, 0.2), 74.0),
+            ("40d_cave_pool", at(35.0, -3.0, -0.5), at(26.0, 3.5, 0.3), 70.0),
+            ("40e_cave_ceiling", at(26.0, -4.4, -0.7), at(31.5, 1.0, 3.6), 60.0),
+        ] {
+            out.push(v(name, eye, to, fov, at(0.0, 0.0, 0.0), 60.0));
+        }
+    }
     let c = Vec3::new(0.0, 20.0, 0.0);
     // 1. hero aerial from the south-south-east, tunnel ring and domes in view (concept 05)
     out.push(v("01_aerial_hero", Vec3::new(260.0, 520.0, 1050.0), Vec3::new(-20.0, 0.0, 20.0), 50.0, c, 760.0));

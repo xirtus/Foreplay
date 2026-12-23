@@ -34,8 +34,8 @@ use std::sync::Arc;
 pub const DT: f32 = 1.0 / 120.0;
 
 /// Named spawn points: `plaza` (town plaza), `surf_beach`, `harbor`,
-/// `lookout`, `falls` (plunge-pool shore), `lake`.
-pub const SPAWNS: [&str; 6] = ["plaza", "surf_beach", "harbor", "lookout", "falls", "lake"];
+/// `lookout`, `falls` (plunge-pool shore), `lake`, `cave` (before its mouth).
+pub const SPAWNS: [&str; 7] = ["plaza", "surf_beach", "harbor", "lookout", "falls", "lake", "cave"];
 /// Spawns that start an activity: `car` (beside a car), `skydive` (falling
 /// above the lookout), `surf` (paddling past the break), `skate` (board out,
 /// rolling into the plaza skate spot).
@@ -96,6 +96,11 @@ pub fn spawn_point(lay: &Layout, name: &str) -> Option<(Vec3, f32)> {
                 p.x += 1.0;
             }
             (p, c)
+        }
+        "cave" => {
+            let v = |s: f32| lay.cave.at(s, 0.0).extend(0.0);
+            let (a, b) = (v(-11.0), v(0.0));
+            (Vec3::new(a.x, 0.0, a.y), Vec3::new(b.x, 0.0, b.y))
         }
         _ => return None,
     };
@@ -1462,8 +1467,12 @@ impl Game for IslandGame {
                     // knocked palms and lamps, loose props and parked cars move:
                     // the boom keeps clear of them as of the static world
                     let obstacles = self.camera_obstacles(pv, self.arm.desired_length + 2.0);
+                    let cave = world.in_cave(pv).then(|| crate::cave::IslandCave::get(lay));
                     let e = self.arm.resolve(pv, -look, dt, |o, d, m| {
-                        let t = terrain_ray(&world, o, d, m);
+                        let t = match cave {
+                            Some(c) => c.ray(lay, o, d, m, 0.22),
+                            None => terrain_ray(&world, o, d, m),
+                        };
                         let u = capsules_ray(&obstacles, o, d, t.unwrap_or(m));
                         u.or(t)
                     });
@@ -1488,7 +1497,7 @@ impl Game for IslandGame {
             target += j * 0.5;
         }
         let ground = lay.h(eye.x, eye.z);
-        if self.view_mode != ViewMode::Free && eye.y < ground + 0.2 && self.rpg.camera_override().is_none() && self.driving.is_none() {
+        if self.view_mode != ViewMode::Free && eye.y < ground + 0.2 && self.rpg.camera_override().is_none() && self.driving.is_none() && !world.in_cave(eye) {
             eye.y = ground + 0.2;
         }
         let shadow_radius = (140.0 + (eye.y - ground.max(0.0)).max(0.0) * 1.5).min(760.0);

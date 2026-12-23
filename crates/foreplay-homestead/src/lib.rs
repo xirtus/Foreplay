@@ -17,6 +17,7 @@ pub mod dress;
 pub mod look;
 pub mod masonry;
 pub mod mesh;
+pub mod outside;
 pub mod plan;
 pub mod roof;
 pub mod things;

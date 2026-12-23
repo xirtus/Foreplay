@@ -290,6 +290,7 @@ fn skin_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, a: SkinAt) -> vec4f {
         s.n = nd;
         s.albedo *= 1.0 - 0.25 * crease;
     }
+    s.ao *= cave_sky(p);
     var col = shade(s, p, v, sh);
     let l = sun_dir();
     let sun = sun_radiance() * sh;
