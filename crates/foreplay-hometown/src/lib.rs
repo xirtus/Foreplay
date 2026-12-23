@@ -3,6 +3,8 @@
 
 pub mod assembly;
 #[cfg(feature = "collapse")]
+mod chips;
+#[cfg(feature = "collapse")]
 pub mod creature;
 pub mod edit;
 pub mod frame;
