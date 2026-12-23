@@ -19,6 +19,8 @@ pub enum Finish {
     Steel,
     Iron,
     Alloy,
+    /// Silver lacquer, as on cast wheels.
+    Silver,
     Tube,
     Glass,
     /// Tinted, and shatters rather than cracks.
@@ -27,6 +29,9 @@ pub enum Finish {
     Mirror,
     Red,
     Amber,
+    /// Coloured lamp covers one can see the reflector through.
+    RedLens,
+    AmberLens,
     Tyre,
     /// The band on a whitewall tyre.
     White,
@@ -355,7 +360,9 @@ impl Bench {
                 p.mesh = std::mem::take(&mut p.mesh).refine(0.03);
             }
         }
+        let mut seen = std::collections::HashSet::new();
         for p in &self.parts {
+            assert!(seen.insert(p.name.as_str()), "two parts are called {}", p.name);
             assert!(p.mesh.points.iter().all(|q| q.is_finite()), "{} has points nowhere", p.name);
         }
         (self.parts, self.fixes)

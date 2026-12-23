@@ -223,3 +223,129 @@ pub(crate) fn vee_eight(b: &mut Bench, by: Vec3) {
     }
     b.inner("fan", fan, Finish::Steel, 3.4, "engine");
 }
+
+/// `n` fat spokes cast in one with the rim, and the nuts with their cap. A spoke's half width runs
+/// from `half[0]` at the hub to `half[1]` at the rim; `face` is its outer line, (out, radius) from
+/// the hub; `grow` scales the lot from the 14-inch wheel these numbers are for.
+pub(crate) fn cast_wheel(n: usize, half: [f32; 2], face: &Curve<2>, grow: f32) -> (Mesh, Mesh) {
+    let step = TAU / n as f32;
+    let v = |p: &[[f32; 2]]| p.iter().map(|p| Vec2::from(*p)).collect::<Vec<_>>();
+    let barrel = Mesh::lathe(&v(&[
+        [0.0920, 0.1910], [0.0950, 0.1935], [0.0940, 0.1965], [0.0905, 0.1970], [0.0875, 0.1945], [0.0855, 0.1870], [0.0810, 0.1812], [0.0600, 0.1790], [0.0480, 0.1720], [0.0400, 0.1600], [0.0200, 0.1580],
+        [-0.0300, 0.1580], [-0.0420, 0.1700], [-0.0560, 0.1790], [-0.0810, 0.1812], [-0.0855, 0.1870], [-0.0875, 0.1945], [-0.0905, 0.1970], [-0.0950, 0.1955], [-0.0940, 0.1920],
+        [-0.0820, 0.1780], [-0.0570, 0.1755], [-0.0440, 0.1670], [-0.0310, 0.1545], [0.0200, 0.1545], [0.0420, 0.1565], [0.0520, 0.1660], [0.0640, 0.1730], [0.0820, 0.1790], [0.0920, 0.1910],
+    ]), 140);
+    // windows between the spokes: wide at the rim, blunt at the hub
+    let hole = |r: f32, t: f32| {
+        let a = ((t / step).rem_euclid(1.0) - 0.5) * step;
+        let q = Vec2::new(r * a.sin(), r * a.cos());
+        let spoke = |s: f32| {
+            // distance to the spoke's own middle line, less its half width
+            let e = Vec2::from_angle(PI * 0.5 - s * step * 0.5);
+            (q.perp_dot(e)).abs() - (half[0] - (half[0] - half[1]) * ease(0.06, 0.150, r))
+        };
+        let inside = spoke(1.0).min(spoke(-1.0)).min(q.length() - 0.0700).min(0.1500 - q.length());
+        -inside.clamp(-0.05, 0.012)
+    };
+    let star = Mesh::grid(90, 520, |a, t| {
+        let [x, r] = face.at(face.len() * (0.06 + 0.94 * a));
+        let d = hole(r, t * TAU);
+        let (s, k) = (t * TAU).sin_cos();
+        // soft edges, and a shallow dish down each spoke
+        Vec3::new(x - 0.0090 * (1.0 - ease(-0.002, 0.012, d)) - 0.0035 * ease(0.014, 0.034, d) * ease(0.055, 0.08, r) * ease(0.150, 0.13, r), r * k, r * s)
+    }).weld(1e-6);
+    let star = star.drop(|p| hole(p.y.hypot(p.z), p.z.atan2(p.y))).hem(0.003, 0.026, |p| (0.06..0.155).contains(&p.y.hypot(p.z)));
+    let mut nuts = Mesh::lathe(&v(&[[0.024, 0.0300], [0.036, 0.0295], [0.040, 0.0270], [0.041, 0.0]]), 48);
+    for i in 0..5 {
+        let (s, k) = ((i as f32 + 0.5) / 5.0 * TAU).sin_cos();
+        nuts.add(&turned(Vec3::new(0.030, 0.054 * k, 0.054 * s), Vec3::X, &[[0.0, 0.0115], [0.016, 0.0110], [0.022, 0.0080], [0.024, 0.0]], 6));
+    }
+    let size = |m: Mesh| m.map(|p| Vec3::new(p.x, p.y * grow, p.z * grow));
+    (size(barrel.with(&star)), size(nuts))
+}
+
+/// A body drawn as half sections along its length. Each row holds: x, then height in the middle,
+/// the crest over the wheel (y, z), the widest point (y, z) and the lower edge (y, z).
+pub(crate) struct Loft {
+    lines: Curve<8>,
+    /// How the panel falls (or climbs) from the middle, 0, to the crest, 1.
+    over: fn(f32) -> f32,
+    /// How late the side tucks under below its widest line.
+    tuck: f32,
+}
+
+impl Loft {
+    pub fn new(rows: &[[f32; 8]], over: fn(f32) -> f32, tuck: f32, steep: f32) -> Self {
+        let mut knots = vec![0.0f32];
+        for w in rows.windows(2) {
+            knots.push(knots[knots.len() - 1] + (w[1][0] - w[0][0]) + steep * (w[1][4] - w[0][4]).abs().max((w[1][1] - w[0][1]).abs()));
+        }
+        Self { lines: Curve::at_knots(knots, rows.to_vec()), over, tuck }
+    }
+
+    /// Half of one section: from the middle, over the crest, down the side, under the edge.
+    pub fn section(&self, l: [f32; 8]) -> Curve<2> {
+        let [_, hc, yc, crest, ym, hm, ys, hs] = l;
+        let mut k = vec![];
+        for a in [0.0f32, 0.3, 0.62, 0.84] {
+            k.push([yc * a, hc + (crest - hc) * (self.over)(a)]);
+        }
+        for a in [0.0f32, 0.3, 0.58, 0.82] {
+            let (s, c) = (a * PI * 0.5).sin_cos();
+            k.push([yc + (ym - yc) * s.max(0.0).powf(0.95), hm + (crest - hm) * c.max(0.0).powf(0.95)]);
+        }
+        for a in [0.0f32, 0.3, 0.65, 1.0] {
+            k.push([ym - (ym - ys) * a.powf(self.tuck), hm - (hm - hs) * a]);
+        }
+        k.push([ys - 0.018, hs - 0.010]);
+        k.push([ys - 0.040, hs - 0.014]);
+        Curve::new(&k)
+    }
+
+    /// The row at `x`.
+    pub fn slice(&self, x: f32) -> [f32; 8] {
+        let (mut a, mut b) = (0.0, self.lines.len());
+        for _ in 0..36 {
+            let m = (a + b) * 0.5;
+            if self.lines.at(m)[0] < x { a = m } else { b = m }
+        }
+        self.lines.at(a)
+    }
+
+    /// Height of the skin at a place seen from above.
+    pub fn top(&self, x: f32, y: f32) -> f32 {
+        let k = self.section(self.slice(x));
+        let (mut a, mut b) = (0.0, k.len() * 0.62);
+        for _ in 0..36 {
+            let m = (a + b) * 0.5;
+            if k.at(m)[0] < y.abs() { a = m } else { b = m }
+        }
+        k.at(a)[1]
+    }
+
+    /// How far out the skin stands at a place seen from the side.
+    pub fn side(&self, x: f32, z: f32) -> f32 {
+        let l = self.slice(x);
+        let k = self.section(l);
+        let (mut a, mut b) = (l[2] * 1.02, k.len());
+        for _ in 0..36 {
+            let m = (a + b) * 0.5;
+            if k.at(m)[1] > z { a = m } else { b = m }
+        }
+        k.at(a)[0]
+    }
+
+    /// The left half in cells of `cell`, each point put in place by `f(x, y, z)`.
+    pub fn half(&self, cell: f32, across: usize, f: impl Fn(f32, f32, f32) -> Vec3) -> Mesh {
+        let nu = (self.lines.len() / cell) as usize;
+        let rows: Vec<(f32, Curve<2>)> = (0..=nu).map(|i| {
+            let l = self.lines.at(self.lines.len() * i as f32 / nu as f32);
+            (l[0], self.section(l))
+        }).collect();
+        Mesh::grid(nu, across, |a, b| {
+            let (x, k) = &rows[(a * nu as f32).round() as usize];
+            let [y, z] = k.at(k.len() * b);
+            f(*x, if b == 0.0 { 0.0 } else { y.max(0.0) }, z)
+        })
+    }
+}
