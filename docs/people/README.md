@@ -176,6 +176,11 @@ stretching/erection or labial-spread/vestibule-open test state.
   7 hidden body tris) but close-up showed long vertical sliver funnel.
   Reverted fully; anus effort stopped per lead. Record in
   [vulva-shape-pass-7.md](vulva-shape-pass-7.md).
+- Vulva surface pass 9 (base f99995a5): attempted clitoral-hood undercut —
+  18-angle thin ribbon from hood-crest grid vertices, 3 inward rings to
+  R=0.0021h over the glans top. Coverage measured +7.28 mm, boundary
+  components [2,2,2,4,30,58,560], but render showed large bright "cat ear"
+  flaps; fully reverted. Record [vulva-shape-pass-9.md](vulva-shape-pass-9.md).
 - Vulva surface pass 8 (base b9944955): bright oval diagnosed as throat; throat
   truncated to 2 rings and tint darkened to 0.55 (shadowed hole rather than
   bright disc), collar tint desaturated slightly. Gates unchanged (people
