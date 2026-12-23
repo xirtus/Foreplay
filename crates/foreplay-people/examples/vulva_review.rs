@@ -397,12 +397,27 @@ fn build(p: &mut Person) -> Scene {
     if let (Some(b), Some(pp)) = (pbed, pbed_placed.as_ref()) {
         positions.extend_from_slice(pp);
         let red = std::env::var_os("VR_PBED_RED").is_some();
+        let ac = b.anus_center();
         for i in 0..pp.len() {
-            colors.push(if red {
-                [0.15, 0.55, 0.85]
+            if red {
+                colors.push([0.15, 0.55, 0.85]);
             } else {
-                base_colors[b.anchor_vertex(i) as usize]
-            });
+                let mut c = base_colors[b.anchor_vertex(i) as usize];
+                let dx = pp[i][0] - ac[0];
+                let dz = pp[i][2] - ac[2];
+                let r = (dx * dx + dz * dz).sqrt();
+                let ao = if r < 0.0055 {
+                    let t = ((r - 0.0015) / (0.0055 - 0.0015)).clamp(0.0, 1.0);
+                    let s = t * t * (3.0 - 2.0 * t);
+                    0.18 + 0.82 * s
+                } else {
+                    1.0
+                };
+                for k in 0..3 {
+                    c[k] *= ao;
+                }
+                colors.push(c);
+            }
         }
     }
     let layer_first = positions.len() as u32;
@@ -497,9 +512,18 @@ fn build(p: &mut Person) -> Scene {
     let old_skin_tris = p.anatomy.skin_triangles().len();
     let anal_lo = old_skin + 40;
     let lumen_first = positions.len() as u32;
-    for q in &pelvic_asset.rest_positions()[anal_lo..] {
+    let [py_l, pz_l] = p.pelvic.pubic_landmark();
+    let mouth_l = foreplay_anatomy::pelvic_system::anal_canal_mouth(p.rest_height(), py_l, pz_l);
+    let anal_verts = &pelvic_asset.rest_positions()[anal_lo..];
+    let max_depth = anal_verts
+        .iter()
+        .map(|q| (q[1] - mouth_l[1]).max(0.0))
+        .fold(0.005f32, f32::max);
+    for q in anal_verts {
         positions.push([q[0], q[1], q[2]]);
-        colors.push([0.42, 0.16, 0.17]);
+        let t = ((q[1] - mouth_l[1]).max(0.0) / max_depth).clamp(0.0, 1.0);
+        let k = (1.0 - t).powf(2.2);
+        colors.push([0.015 + 0.145 * k, 0.006 + 0.054 * k, 0.008 + 0.058 * k]);
     }
     // Snap the 8 lumen-mouth verts (nearest the mouth centre) onto the bed's
     // 8 aperture verts (0.166 mm stature-scale residual) so the seam is
@@ -962,6 +986,82 @@ fn main() {
     let close_span = 0.06 * h;
     let clit_span = 0.032 * h;
     let per_span = 0.085 * h;
+
+    // Exact camera-view competing-surface depth census (apples-to-apples with
+    // vulva-visual-audit-pass-2.md §4: 44% before boundary clipping).
+    {
+        let (cw, ch) = (1400usize, 1400usize);
+        let c = cam(0.0, 2.0);
+        let scale = ch as f32 / close_span;
+        let orig = [cw as f32 * 0.5, ch as f32 * 0.5];
+        let mut z_layer = vec![f32::INFINITY; cw * ch];
+        let mut z_other = vec![f32::INFINITY; cw * ch];
+        let rest_s = p.rest_skin();
+        let layer_only_tris: Vec<[u32; 3]> = neutral.tris.iter().copied().collect();
+        let m = p.mesh(&rest_s);
+        let lf = m.positions.len() - p.pelvic.vertex_count();
+        let proj: Vec<[f32; 3]> = m
+            .positions
+            .iter()
+            .map(|pt| {
+                let d = sub(*pt, close);
+                [orig[0] + dot(d, c.right) * scale, orig[1] - dot(d, c.up) * scale, dot(d, c.fwd)]
+            })
+            .collect();
+        let _ = layer_only_tris;
+        for tri in m.indices.chunks_exact(3) {
+            let is_layer = tri.iter().all(|&i| i as usize >= lf);
+            let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+            let (p0, p1, p2) = (proj[i0], proj[i1], proj[i2]);
+            let area = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p1[1] - p0[1]) * (p2[0] - p0[0]);
+            if area.abs() < 1e-9 {
+                continue;
+            }
+            let minx = p0[0].min(p1[0]).min(p2[0]).floor().max(0.0) as isize;
+            let maxx = (p0[0].max(p1[0]).max(p2[0]).ceil() as isize).min(cw as isize - 1);
+            let miny = p0[1].min(p1[1]).min(p2[1]).floor().max(0.0) as isize;
+            let maxy = (p0[1].max(p1[1]).max(p2[1]).ceil() as isize).min(ch as isize - 1);
+            let buf = if is_layer { &mut z_layer } else { &mut z_other };
+            for y in miny..=maxy {
+                for x in minx..=maxx {
+                    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let w0 = ((p1[0] - px) * (p2[1] - py) - (p1[1] - py) * (p2[0] - px)) / area;
+                    let w1 = ((p2[0] - px) * (p0[1] - py) - (p2[1] - py) * (p0[0] - px)) / area;
+                    let w2 = 1.0 - w0 - w1;
+                    if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
+                        continue;
+                    }
+                    let z = w0 * p0[2] + w1 * p1[2] + w2 * p2[2];
+                    let idx = y as usize * cw + x as usize;
+                    if z < buf[idx] {
+                        buf[idx] = z;
+                    }
+                }
+            }
+        }
+        let (mut layer_wins, mut other_wins, mut compete_layer_1mm, mut compete_other_1mm) =
+            (0usize, 0usize, 0usize, 0usize);
+        for idx in 0..cw * ch {
+            let zl = z_layer[idx];
+            let zo = z_other[idx];
+            if zl <= zo && zl.is_finite() {
+                layer_wins += 1;
+                if zo.is_finite() && (zo - zl) <= 0.001 {
+                    compete_layer_1mm += 1;
+                }
+            } else if zo.is_finite() {
+                other_wins += 1;
+                if zl.is_finite() && (zl - zo) <= 0.001 {
+                    compete_other_1mm += 1;
+                }
+            }
+        }
+        println!(
+            "COMPETING_SURFACE_CENSUS (1400x1400 close-up): layer_wins={layer_wins} other_wins={other_wins} layer_compete_1mm={compete_layer_1mm} ({:.4}%) other_compete_1mm={compete_other_1mm} ({:.4}%)",
+            100.0 * compete_layer_1mm as f64 / layer_wins.max(1) as f64,
+            100.0 * compete_other_1mm as f64 / other_wins.max(1) as f64,
+        );
+    }
 
     // --- matched (reference-framing) neutral set ------------------------
     shot(

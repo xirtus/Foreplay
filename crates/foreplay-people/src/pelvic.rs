@@ -93,8 +93,8 @@ pub const VULVA_GRID_BOTTOM_T: f32 = -0.004328;
 /// The old 0.00315 h half-width was a 10.4 mm wide neutral hole; it is now the
 /// *open* half-width. The vertical semi-axis stays inside the registered
 /// glans->fourchette window (glans -0.0007 h, fourchette -0.0034 h).
-pub const VULVA_APERTURE_RX_H: f32 = 0.00044;
-pub const VULVA_APERTURE_RY_H: f32 = 0.00037;
+pub const VULVA_APERTURE_RX_H: f32 = 0.00020;
+pub const VULVA_APERTURE_RY_H: f32 = 0.00065;
 /// Fully opened (state = 1) half-axes: the previous neutral rx 0.00315 h and
 /// its 1.9x state stretch (0.00315 * 1.9 = 0.005985 h) and the 0.00037 h
 /// ry stretched the same way (0.00037 * 1.9 = 0.000703 h). Keeping the open
@@ -1971,19 +1971,12 @@ impl PelvicAnatomy {
                 let w = smoothstep(0.0, 0.10, vv)
                     * (1.0 - smoothstep(0.90, 1.0, vv))
                     * (1.0 - smoothstep(0.88, 1.0, (2.0 * uu - 1.0).abs()));
-                let f = if dbg_no_field { 0.00004 } else { (f * w).max(0.00004) };
-                // The row-only z shift must stay zero on the outer grid rim
-                // (the rim is the host-skin seam): feather it over the first
-                // four rows (the fourchette row is row 4) and laterally over
-                // |x| = 0.0025..0.008 h.
-                // The row-only registration shift was full-width (20-column
-                // end feather): its steep anchor ramps drew horizontal ledges
-                // across the whole 71 mm sheet. Confine it to the vulva core
-                // (flat to |x| < 0.0025 h, zero from 0.008 h) so the anchors
-                // keep their calibrated z at the midline while the wings
-                // return to the bed without a rectangular apron.
+                let f = if dbg_no_field { 0.00001 } else { (f * w).max(0.00001) };
+                // Narrow midline Gaussian so the registration z-shift only
+                // adjusts the vulva midline landmarks without stamping broad
+                // horizontal shelves across the surrounding pelvis.
                 let shift_w = smoothstep(0.0, 4.0, j as f32)
-                    * (1.0 - smoothstep(0.007, 0.012, ax));
+                    * (-(ax / 0.0020).powi(2)).exp();
                 // Dense skin-bed patch: the layer is grown from the dense
                 // rest surface, not the coarse host facets. `height_at` gives
                 // the patch's rest z at this (x, y); the delta against the
@@ -2003,22 +1996,17 @@ impl PelvicAnatomy {
                 let zshift = if dbg_no_zshift {
                     0.0
                 } else {
-                    // C1 cubic blended in the lateral wings only: the extra sag
-                    // in the central glans window intersected the closed hood
-                    // shell hem (12 SI pairs), so |x| < 2.6 mm stays piecewise
-                    // linear and the wings (where the creases were widest)
-                    // get the smooth curve.
-                    let base = vulva_z_shift(t_row);
-                    let smooth = vulva_z_shift_cubic(t_row);
-                    let wing = smoothstep(0.0026, 0.0048, ax);
-                    (base + (smooth - base) * wing) * shift_w
+                    // Use the C1 cubic everywhere (no piecewise-linear seam
+                    // between core and wings).
+                    let _ = vulva_z_shift;
+                    vulva_z_shift_cubic(t_row) * shift_w
                 };
                 let settle = if dbg_no_settle {
                     0.0
                 } else {
                     (0.00184 * intro_settle + 0.00044 * four_settle) * h
                 };
-                let lift = (f + 0.00008) * h + zshift + bed_delta - settle;
+                let lift = (f + 0.00003) * h + zshift + bed_delta - settle;
 
                 // Displace along world +Z (out of the pelvis), not along the
                 // local surface normal: in the concave crotch the normals
@@ -2139,7 +2127,7 @@ impl PelvicAnatomy {
             const IC: usize = 60;
             const IHW: usize = 12;
             const AMP_MM: f32 = 3.5;
-            const FADE0: f32 = 7.0;
+            const FADE0: f32 = 6.0;
             const FADE1: f32 = 12.0;
             const PHASE: f32 = 0.15;
             let y0 = layer.rest_positions[J0 * NX + IC][1];
@@ -2148,6 +2136,9 @@ impl PelvicAnatomy {
             let z1 = layer.rest_positions[J1 * NX + IC][2];
             for j in J0..=J1 {
                 let s01 = (j - J0) as f32 / (J1 - J0) as f32;
+                // C1 Hann window zeroes both displacement and slope at J0/J1
+                // so the fold blends cleanly into the sheet without a step.
+                let win = 0.5 - 0.5 * (std::f32::consts::TAU * s01).cos();
                 let ym = layer.rest_positions[j * NX + IC][1];
                 let zm = layer.rest_positions[j * NX + IC][2];
                 let tz = z0 + (z1 - z0) * s01;
@@ -2163,8 +2154,8 @@ impl PelvicAnatomy {
                     let ty = y0 + (y1 - y0) * s01 + AMP_MM * bell * 0.001 * ph.sin();
                     let v = j * NX + i;
                     let mut q = layer.rest_positions[v];
-                    q[1] += (ty - ym) * l;
-                    q[2] += (tz - zm) * l;
+                    q[1] += (ty - ym) * l * win;
+                    q[2] += (tz - zm) * l * win;
                     let bd = layer.bind[v];
                     layer.rest_positions[v] = q;
                     layer.bind[v] = bind_at(verts, tris, &bd, q);
@@ -2186,12 +2177,31 @@ impl PelvicAnatomy {
             const J0: usize = 14;
             const J1: usize = 63;
             const TAP: f32 = 5.0;
-            const A_MM: f32 = 2.0;
-            const SIG: f32 = 1.4;
-            const D1_MM: f32 = 3.0;
-            const W1: f32 = 0.4;
-            const D2_MM: f32 = 2.0;
-            const W2: f32 = 0.4;
+            const A_MM: f32 = 2.1;
+            const SIG: f32 = 2.1;
+            const D1_MM: f32 = 1.5;
+            const W1: f32 = 1.2;
+            const D2_MM: f32 = 1.1;
+            const W2: f32 = 1.3;
+            let smooth_m = |jf: f32| -> f32 {
+                const K: [(f32, f32); 6] = [
+                    (14.0, 0.0),
+                    (23.0, 1.0),
+                    (33.0, 0.8),
+                    (44.0, 0.7),
+                    (54.0, 0.7),
+                    (63.0, 0.0),
+                ];
+                if jf <= K[0].0 || jf >= K[5].0 {
+                    return 0.0;
+                }
+                let mut idx = 0usize;
+                while idx < 4 && jf > K[idx + 1].0 {
+                    idx += 1;
+                }
+                let u = (jf - K[idx].0) / (K[idx + 1].0 - K[idx].0);
+                K[idx].1 + (K[idx + 1].1 - K[idx].1) * (u * u * (3.0 - 2.0 * u))
+            };
             for j in J0..=J1 {
                 let mut e = 1.0f32;
                 if ((j - J0) as f32) < TAP {
@@ -2200,22 +2210,12 @@ impl PelvicAnatomy {
                 if ((J1 - j) as f32) < TAP {
                     e = e.min(0.5 - 0.5 * (std::f32::consts::PI * (J1 - j) as f32 / TAP).cos());
                 }
-                // The deep medial/lateral creases are faded out over the
-                // rolled collar (rows 19-25) so they cannot cut through the
-                // collar/skirt detail geometry behind the rim.
+                // Fade grooves cleanly across the lower collar rows.
                 let gf = ((j as f32 - 19.0) / 6.0).clamp(0.0, 1.0);
-                // The mid-side depth table samples the mound at rows 23, 33,
-                // 44 and 54. There the centreline rises by the same amount as
-                // the leaf so those four calibrated mid-side depths survive
-                // unchanged (the leaf flanks them as an added fold, not a
-                // replacement mound). The lift is zero at the glans /
-                // introitus / fourchette landmark rows, which have their own
-                // absolute-depth gate.
-                let mut m = 0.0f32;
-                for (s, w) in [(23usize, 1.0f32), (33, 0.8), (44, 0.7), (54, 0.7)] {
-                    let d = (j as f32 - s as f32) / 0.6;
-                    m += w * (-(d * d)).exp();
-                }
+                // Smooth C1 midline ridge through the four calibrated depth
+                // profile rows (23, 33, 44, 54) instead of narrow row spikes,
+                // eliminating the stacked horizontal tile creases.
+                let m = smooth_m(j as f32);
                 for i in 0..NX {
                     let x = i as f32 - 60.0;
                     let mut dz = 0.0f32;
@@ -2559,35 +2559,39 @@ impl PelvicAnatomy {
         // top/bottom vertices, so the shell is a closed genus-0 2-manifold
         // (1628 tris) appended after the 121x161 sheet (chi 2).
         {
-            const NU: usize = 24;
-            const NV: usize = 16;
+            const NU: usize = 32;
+            const NV: usize = 22;
             const JROOT: usize = 30;
-            // metres; pass-7 sweep winner (variant 19, see the doc).
-            // Smooth dome: no narrow arch/ridge/trough gaussians, no twist;
-            // a slightly wider root and hem, lower drop and gentle slant.
+            // Smooth draped fan leaf with softened slant, lift and hem edge.
             const W_ROOT: f32 = 0.0026;
-            const W_HEM: f32 = 0.0054;
+            const W_HEM: f32 = 0.0052;
             const E_FLOOR: f32 = 0.30;
-            const DROP: f32 = 0.0053;
-            const SLANT: f32 = 0.25;
-            const BULGE: f32 = 0.0023;
-            const LIFT: f32 = 0.00065;
-            const T0: f32 = 0.0004;
-            const EPS: f32 = 0.00005;
+            const DROP: f32 = 0.0058;
+            const SLANT: f32 = 0.08;
+            const BULGE: f32 = 0.0019;
+            const LIFT: f32 = 0.00055;
+            const T0: f32 = 0.00032;
+            const EPS: f32 = 0.00018;
             let rootrow: Vec<[f32; 3]> =
                 layer.rest_positions[JROOT * NX..JROOT * NX + NX].to_vec();
             let y_root = rootrow[60][1];
-            // Local upper envelope of the sheet z along the root row: the
-            // minora crests sit ~1 mm above the valley two columns medial of
-            // them, so a raw-row root line would dip under the sheet.
+            // Smooth upper envelope along the root row: tracks local peaks
+            // so the draped leaf clears the sheet without step corners.
             let zenv = |x: f32| -> f32 {
                 let mut m = f32::MIN;
+                let mut num = 0.0f32;
+                let mut den = 0.0f32;
                 for i in 0..NX {
-                    if (rootrow[i][0] - x).abs() <= 0.0016 {
+                    let dx = rootrow[i][0] - x;
+                    if dx.abs() <= 0.0032 {
+                        let w = (-0.5 * (dx / 0.0014).powi(2)).exp();
+                        num += w * rootrow[i][2];
+                        den += w;
                         m = m.max(rootrow[i][2]);
                     }
                 }
-                m
+                let avg = if den > 1e-6 { num / den } else { m };
+                m.max(avg)
             };
             // Piecewise-linear sheet z along the root row JROOT.
             let zrow = |x: f32| -> f32 {
