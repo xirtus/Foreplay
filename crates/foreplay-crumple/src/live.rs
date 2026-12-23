@@ -432,12 +432,30 @@ impl Pattern {
             wheel_body[k] = body[i];
             bodies[body[i] as usize].rolls = true;
         }
+        // on two wheels, left and right are the same one, and the front one can be driven back
+        // as far as the engine, which stops it
+        if wheel_body[0] != u32::MAX && wheel_body[1] == u32::MAX {
+            let behind = hubs[0].z - tyre.0 - 0.03;
+            let b = &bodies[wheel_body[0] as usize];
+            for i in b.from..b.to {
+                for j in (0..nodes.len() as u32).filter(|j| nodes[*j as usize].z < behind && nodes[*j as usize].x.abs() < 0.25) {
+                    apart.push((i.min(j), i.max(j), 0.13));
+                }
+            }
+            apart.sort_by(|x, y| (x.0, x.1).cmp(&(y.0, y.1)).then(x.2.total_cmp(&y.2)));
+            apart.dedup_by_key(|x| (x.0, x.1));
+        }
+        for k in [0, 2] {
+            if wheel_body[k + 1] == u32::MAX {
+                (hubs[k + 1], wheel_body[k + 1]) = (hubs[k], wheel_body[k]);
+            }
+        }
         let base = hubs[0].z - hubs[2].z;
         // floor and sills between the wheels
         let core: Vec<u32> = (0..nodes.len() as u32).filter(|i| {
             let (p, b) = (nodes[*i as usize], &bodies[body_of[*i as usize] as usize]);
             let u = (hubs[0].z - p.z) / base;
-            b.frame == Frame::Sheet && (0.36..0.86).contains(&u) && p.y < hubs[0].y + 0.25
+            b.frame == Frame::Sheet && !b.rolls && (0.36..0.86).contains(&u) && p.y < hubs[0].y + 0.25
         }).collect();
         let mut votes: HashMap<u32, u32> = HashMap::new();
         for i in &core {
@@ -507,7 +525,8 @@ impl Pattern {
 /// Wheels turn; what they are bolted to does not.
 fn turns(name: &str, body: u32, wheels: &[u32; 4]) -> Option<u8> {
     let k = usize::from(name.contains("rear")) * 2 + usize::from(name.contains("right"));
-    (wheels[k] == body && ["tyre", "wheel", "hub cap", "spinner", "disc"].iter().any(|w| name.contains(w))).then_some(k as u8)
+    // a laced wheel turns on spokes, with its hub a body of its own
+    ((wheels[k] == body || name.contains("wheel hub")) && ["tyre", "wheel", "hub cap", "spinner", "disc"].iter().any(|w| name.contains(w))).then_some(k as u8)
 }
 
 /// Would `j`, going through its own neighbours, have picked `i` as well?

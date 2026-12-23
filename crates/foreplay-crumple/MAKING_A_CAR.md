@@ -48,6 +48,17 @@ groups `front ~ corner` and `rear axle`.
 - Clippy refuses 3.14, 0.318 and other near-constants in tables.
 - Chrome on everything looks like a toy. Paint, rubber and matte black do most of the work; tyres are matte.
 
+## On two wheels
+
+- One file in `cycles/` and its name in `shed!`. `cycles/kit.rs` has tyres, laced wheels, chains, discs,
+  finned barrels and cables; `moto.rs` forks, bars, callipers and cast wheels; `pedal.rs` bicycle parts.
+- A laced wheel folds: its tyre is a sheet, the rim and spokes ride on it, and `lace` ties it to
+  a hub of its own. A cast wheel is a lump; bolt to its casting, not to the group `front wheel`.
+- Start the name of what turns with the bars with `front `, `fork`, `bar `, `handlebar`, `headlamp` or `stem`.
+- Measure `Fit` on the grips, pegs and seat as drawn; `tests/cycles.rs` checks that a rider reaches them.
+- A mudguard needs real sides: rows squeezed to nothing tear themselves apart in the solver.
+- One at a time: `BIKE=NAME cargo test --release -p foreplay-crumple --test cycles`.
+
 ## Look and check
 
 ```sh
