@@ -7,7 +7,7 @@
 //! several separate parts glued into one mesh (a lattice girder of flanges and lacing bars, a roof
 //! of zinc sheets) becomes one piece per part. Rules: `docs/design/demolish-anything.md`.
 
-use crate::building_model::BuildingModel;
+use crate::building_model::{BuildingModel, Stuff};
 use crate::building_pieces::PieceMesh;
 use crate::building_trim::join;
 use bevy_math::{DMat3, DVec3};
@@ -116,6 +116,110 @@ pub fn lumps(mesh: &PieceMesh) -> Vec<PieceMesh> {
     out.into_iter().map(|o| o.0).collect()
 }
 
+/// Thickness given to a part that is only a sheet (a pane drawn as one face): float glass.
+const SHEET: f64 = 0.008;
+
+/// Closes the skin of one part, so that it holds a volume. Open rims (the ends of a tube, the
+/// foot of a rivet head) get a cap fanned from their middle; a part that is only a sheet gets the
+/// thickness of float glass behind it. A part that is already closed comes back as it was.
+pub fn close(mesh: PieceMesh) -> PieceMesh {
+    use std::collections::{HashMap, HashSet};
+    let mut id: HashMap<[i64; 3], u32> = HashMap::new();
+    let weld: Vec<u32> = mesh
+        .vertices
+        .iter()
+        .map(|v| {
+            let k = v.pos.map(|c| (f64::from(c) * 1e4).round() as i64);
+            let n = id.len() as u32;
+            *id.entry(k).or_insert(n)
+        })
+        .collect();
+    // one vertex index per welded point, to build caps from
+    let mut at = vec![0u32; id.len()];
+    for (i, &w) in weld.iter().enumerate() {
+        at[w as usize] = i as u32;
+    }
+    let mut directed: HashSet<(u32, u32)> = HashSet::new();
+    for t in mesh.indices.chunks_exact(3) {
+        for k in 0..3 {
+            directed.insert((weld[t[k] as usize], weld[t[(k + 1) % 3] as usize]));
+        }
+    }
+    let rim: Vec<(u32, u32)> = directed.iter().copied().filter(|&(a, b)| a != b && !directed.contains(&(b, a))).collect();
+    if rim.is_empty() {
+        return mesh;
+    }
+    let pos = |w: u32| DVec3::from(mesh.vertices[at[w as usize] as usize].pos.map(f64::from));
+    let mut out = mesh.clone();
+    let push = |m: &mut PieceMesh, p: DVec3, n: DVec3| {
+        m.vertices.push(crate::building_pieces::PieceVertex { pos: p.as_vec3().to_array(), normal: n.as_vec3().to_array(), uv: [0.0, 0.0], edge: 1.0 });
+        (m.vertices.len() - 1) as u32
+    };
+    let sheet = rim.len() * 2 >= directed.len();
+    if sheet {
+        // a sheet: a back face SHEET behind, the same triangles turned round, and a strip round the rim
+        let n0 = mesh.vertices.len() as u32;
+        for v in &mesh.vertices {
+            let n = DVec3::from(v.normal.map(f64::from)).normalize_or(DVec3::Y);
+            let p = DVec3::from(v.pos.map(f64::from)) - n * SHEET;
+            push(&mut out, p, -n);
+        }
+        for t in mesh.indices.chunks_exact(3) {
+            out.indices.extend([t[0] + n0, t[2] + n0, t[1] + n0]);
+        }
+        for &(a, b) in &rim {
+            let (ia, ib) = (at[a as usize], at[b as usize]);
+            let side = (pos(b) - pos(a)).cross(DVec3::from(mesh.vertices[ia as usize].normal.map(f64::from))).normalize_or(DVec3::X);
+            let back = |m: &PieceMesh, i: u32| DVec3::from(m.vertices[(i + n0) as usize].pos.map(f64::from));
+            let (ba, bb) = (back(&out, ia), back(&out, ib));
+            let q = [push(&mut out, pos(a), side), push(&mut out, pos(b), side), push(&mut out, bb, side), push(&mut out, ba, side)];
+            // front a->b is used by the face; the strip runs b->a on the front, a'->b' on the back
+            out.indices.extend([q[1], q[0], q[3], q[1], q[3], q[2]]);
+        }
+        return out;
+    }
+    // rims: follow the open edges into loops and fan each from its middle
+    let mut next: HashMap<u32, u32> = HashMap::new();
+    for &(a, b) in &rim {
+        next.insert(b, a); // the cap runs the other way round
+    }
+    let mut done: HashSet<u32> = HashSet::new();
+    for &(start, _) in &rim {
+        if done.contains(&start) {
+            continue;
+        }
+        let mut ring = vec![start];
+        done.insert(start);
+        let mut c = start;
+        while let Some(&n) = next.get(&c) {
+            if n == start || !done.insert(n) {
+                break;
+            }
+            ring.push(n);
+            c = n;
+        }
+        if ring.len() < 3 {
+            continue;
+        }
+        let mid = ring.iter().map(|&w| pos(w)).sum::<DVec3>() / ring.len() as f64;
+        let mut nrm = DVec3::ZERO;
+        for i in 0..ring.len() {
+            nrm += (pos(ring[i]) - mid).cross(pos(ring[(i + 1) % ring.len()]) - mid);
+        }
+        let nrm = nrm.normalize_or(DVec3::Y);
+        let base = out.vertices.len() as u32;
+        let cm = push(&mut out, mid, nrm);
+        for &w in &ring {
+            push(&mut out, pos(w), nrm);
+        }
+        let k = ring.len() as u32;
+        for i in 0..k {
+            out.indices.extend([cm, base + 1 + i, base + 1 + (i + 1) % k]);
+        }
+    }
+    out
+}
+
 /// Rivet heads, bolts and other lumps less than 8 cm across stay on the biggest part of their
 /// shape: they come away with the member they hold, not as pieces of their own.
 fn keep_small_on_big(mut parts: Vec<PieceMesh>) -> Vec<PieceMesh> {
@@ -161,6 +265,12 @@ fn keep_small_on_big(mut parts: Vec<PieceMesh>) -> Vec<PieceMesh> {
 /// the far version stays the model as it was. Contacts are left empty: the parts they named are
 /// gone, so recipes fill them again afterwards.
 pub fn apart(m: &BuildingModel) -> BuildingModel {
+    apart_but(m, |_| false)
+}
+
+/// Like [`apart`], but shapes of a stuff that `glued` picks stay one piece each (closed all the
+/// same): the glazing bars of one roof slope are one sash, a course of slates one strip.
+pub fn apart_but(m: &BuildingModel, glued: impl Fn(Stuff) -> bool) -> BuildingModel {
     use std::collections::HashMap;
     let mut out = BuildingModel { storeys: m.storeys.clone(), ..Default::default() };
     // per source shape: its parts, each as (shape in `out`, offset of the part from the shape's frame)
@@ -171,7 +281,17 @@ pub fn apart(m: &BuildingModel) -> BuildingModel {
         if parts[si].is_none() {
             let shape = &m.shapes[si];
             let mut list = Vec::new();
-            for mut part in keep_small_on_big(lumps(&shape.lods[0].mesh)) {
+            let split: Vec<PieceMesh> = lumps(&shape.lods[0].mesh).into_iter().map(close).collect();
+            let split = if glued(shape.stuff) {
+                let mut one = PieceMesh::default();
+                for p in &split {
+                    join(&mut one, p);
+                }
+                vec![one]
+            } else {
+                keep_small_on_big(split)
+            };
+            for mut part in split {
                 let at = part.vertices.first().map_or(DVec3::ZERO, |v| DVec3::from(v.pos.map(f64::from)));
                 let key: Vec<[i32; 3]> = part
                     .vertices
@@ -209,7 +329,6 @@ pub fn apart(m: &BuildingModel) -> BuildingModel {
 mod solid_audit {
     use super::*;
     use crate::landmark_set::SETS;
-    use crate::building_model::Stuff;
 
     /// Lists, for each city building, how many pieces are open skins or glued lumps.
     #[test]
@@ -231,7 +350,7 @@ mod solid_audit {
                     e.2 += usize::from(f.lumps > 1);
                 }
                 for (s, (n, o, g)) in open {
-                    if o + g > 0 {
+                    {
                         println!("    {s:<12} {n:>6} pieces, {o:>6} open, {g:>6} glued");
                     }
                 }
