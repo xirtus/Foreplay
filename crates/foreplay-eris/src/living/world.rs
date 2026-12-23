@@ -412,6 +412,10 @@ impl World {
             memories: Memories::default(),
             hearsay: Hearsay::default(),
             strain: Strain::default(),
+            vows: Vec::new(),
+            broke: 0,
+            eased: 0,
+            shut_in: 0,
             habits: Habits::default(),
             heart: Heart::default(),
             parents: None,
@@ -728,7 +732,10 @@ impl World {
                 p.bored =
                     (p.bored + h / if b.act == Act::Work { 60.0 } else { 80.0 }).clamp(0.0, 1.0);
                 p.drunk = (p.drunk - h / 7.0).max(0.0);
-                let load = (b.hunger - 0.6).max(0.0) + (b.tired - 0.8).max(0.0) + 0.35 * p.poor()
+                let load = (b.hunger - 0.6).max(0.0)
+                    + (b.tired - 0.8).max(0.0)
+                    + 0.35 * p.poor()
+                    + if p.heart.cross { 0.12 } else { 0.0 }
                     - 0.5 * p.memories.mood(f64::from(now)).min(0.2);
                 p.strain.live(load.clamp(0.0, 1.0), p.nature.bold, h);
                 // The town has taps. Only the wild has thirst.
@@ -1003,6 +1010,7 @@ impl World {
         }
         self.small_life();
         self.love_hour(h, today);
+        self.inner_hour();
         self.player_hour();
         if h == 18 {
             self.guests_come();

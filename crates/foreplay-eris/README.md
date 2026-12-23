@@ -177,6 +177,35 @@ Ideas only. No code or data from any of these is here.
 cargo run --release -p foreplay-eris --example love -- 7 192    # seed, days
 ```
 
+### Trust, promises and strain
+
+`living::trust`. Trust is not liking: somebody can love a person they do not
+rely on.
+
+- **Promises.** Friends agree to meet, and borrowed money comes with a day to
+  pay it back. A kept word builds trust slowly, a broken one takes most of it
+  away, and why it was broken counts: jail is one thing, forgetting another.
+- **Jealousy.** Some make eyes at others though somebody waits at home. The one
+  at home sees it, or a friend tells them, now and then with the wrong name in
+  the story. How bad it gets hangs on how jealous they are and how much they
+  trust.
+- **Being asked too often.** Pestering somebody after a no makes them tired of
+  it. Saying sorry helps the liking sooner than the trust.
+- **Strain.** Hunger, debts and bad memories add up until somebody breaks: one
+  smashes things or starts a fight, one cries, one wants to see nobody for days.
+  Friends notice and listen.
+- **What is never forgotten.** Six memories at most stay for life and pull on
+  the mood for good. The first burglary, a lost home, a rescue or a birth can
+  change somebody's nature: more afraid, harder, kinder. Back at the place, or
+  face to face with who did it, it all comes back.
+
+The player has the same: `Do::PayBack`, `Do::Sorry`, `Do::Listen`, and
+`Act::Meet` when somebody waits.
+
+```
+cargo run --release -p foreplay-eris --example trust -- 7 60    # seed, days
+```
+
 ## Buildings, rents and owners
 
 `living::estate`. Every home and shop has an `Estate`: an owner, a rent, a price, and often a loan. Money is in real dollars.

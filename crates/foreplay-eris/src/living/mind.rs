@@ -11,6 +11,7 @@ use crate::inner::{Habits, Source, Twist, Word};
 use crate::living::land::{PlaceId, PlaceKind};
 use crate::living::life::*;
 use crate::living::story::{EventId, What};
+use crate::living::trust::Pledge;
 use crate::living::world::{Purse, World};
 
 pub const CAR: i64 = 260_000;
@@ -204,8 +205,10 @@ impl World {
             sleep = sleep.min((until_work - 0.9).max(0.7));
         }
         // Only a nap before going out.
-        if let Some(d) = p.heart.date.filter(|d| d.at > now) {
-            sleep = sleep.min(((d.at - now) as f32 / HOUR as f32 - 0.7).max(0.5));
+        let promised = p.vows.iter().filter(|v| v.what != Pledge::PayBack);
+        let out = p.heart.date.iter().map(|d| d.at);
+        if let Some(at) = out.chain(promised.map(|v| v.by)).filter(|&t| t > now).min() {
+            sleep = sleep.min(((at - now) as f32 / HOUR as f32 - 0.7).max(0.5));
         }
         w.add(
             t.sleep,
@@ -485,6 +488,17 @@ impl World {
                 &close,
             );
         }
+        if let Some((v, place)) = self.expected(id).filter(|_| !on_shift && health > 0.5) {
+            let lasts = (v.by + 90 * MINUTE).saturating_sub(now).min(150 * MINUTE);
+            w.add(
+                t.promise,
+                Act::Meet(v.to),
+                Some(place),
+                lasts,
+                &[Why::Promised],
+                &[(f.liking, p.likes(v.to).max(0.0))],
+            );
+        }
         if let Some(g) = self.funeral_for(id) {
             w.add(
                 t.mourn,
@@ -497,7 +511,7 @@ impl World {
         }
 
         // ---- company, and something to do ----
-        if !on_shift && health > 0.5 {
+        if !on_shift && health > 0.5 && p.shut_in < now {
             if let Some(bar) = near(PlaceKind::Bar).filter(|&b| self.open(b))
                 && p.money > 6_000
             {
@@ -615,11 +629,6 @@ impl World {
 
     // ---- the inner life ----
 
-    pub(crate) fn remember(&mut self, id: Id, event: EventId, feel: f32) {
-        let now = f64::from(self.now);
-        self.who_mut(id).memories.keep(event, feel, now);
-    }
-
     /// All that presses on somebody now.
     pub(crate) fn pressure(&self, id: Id) -> f32 {
         let b = &self.beings[id as usize];
@@ -677,6 +686,7 @@ impl World {
             {
                 self.judge(o, about, worth, 0.35, event);
             }
+            self.takes_it_badly(o, about, event);
         }
     }
 
@@ -696,7 +706,18 @@ impl World {
     fn gossip(&mut self, teller: Id, to: Id, here: PlaceId) {
         let now = f64::from(self.now);
         let (a, b) = (self.who(teller), self.who(to));
-        let Some(word) = a.hearsay.worth_telling(teller, to, now, &b.hearsay) else {
+        // What a friend ought to know about the one they love comes first.
+        let theirs = a.hearsay.list.iter().find(|w| {
+            b.heart.partner == Some(w.about)
+                && w.about != teller
+                && self.book.events[w.event as usize].what == What::Flirted
+                && self.book.events[w.event as usize].who != teller
+                && b.hearsay.knows(w.event).is_none()
+        });
+        let Some(word) = theirs
+            .copied()
+            .or_else(|| a.hearsay.worth_telling(teller, to, now, &b.hearsay))
+        else {
             return;
         };
         // Not everybody talks, and not to everybody.
@@ -716,7 +737,11 @@ impl World {
             1.0 - self.who(teller).nature.honest,
         );
         let (told, twist) = word.retold(teller, luck, how, loose, there);
-        let trust = (0.45 + 0.5 * self.who(to).likes(teller)).max(0.05);
+        let trust =
+            (0.2 + 0.3 * self.who(to).likes(teller) + 0.7 * self.trust(to, teller)).max(0.05);
+        if trust > 0.3 {
+            self.takes_it_badly(to, told.about, word.event);
+        }
         if self.who_mut(to).hearsay.learn(told) {
             let mut because = word.event;
             if twist == Twist::Blame {
@@ -918,6 +943,10 @@ impl World {
                 self.came_to_date(id);
                 self.start(id, plan.act, lasts);
             }
+            Act::Meet(with) => {
+                self.came_as_promised(id, with);
+                self.start(id, plan.act, lasts);
+            }
             Act::Mourn(of) => {
                 if let Some(f) = self.funerals.iter_mut().find(|f| f.who == of) {
                     f.came += 1;
@@ -992,13 +1021,17 @@ impl World {
         for (x, y, heat) in [(a, b, nb.hot), (b, a, na.hot)] {
             let mood = self.rng.range(-0.55, 0.55);
             let t = self.who_mut(x).tie_mut(y);
+            // A week or two without being asked, and it is forgotten.
+            t.irked *= (-(now.saturating_sub(t.met) as f32) / (8.0 * DAY as f32)).exp();
             let warm = 0.16 * (alike - 0.33) + 0.07 * mood
                 - 0.1 * (heat - 0.55).max(0.0)
+                - 0.06 * t.irked
                 - 0.05 * drink * (mood < 0.0) as u32 as f32;
             // First impressions count most. Old acquaintances rarely change their minds.
             let warm = warm * (1.0 - 0.8 * t.known);
             t.like = (t.like + warm * (1.0 - t.like.abs() * 0.5)).clamp(-1.0, 1.0);
             t.known = (t.known + 0.07).min(1.0);
+            t.trust += (0.6 - t.trust).max(0.0) * 0.02;
             t.met = now;
             let p = self.who_mut(x);
             p.lonely = (p.lonely - 0.16).max(0.0);
@@ -1010,8 +1043,7 @@ impl World {
                 let paid = self.pay(Purse::Person(x), Purse::Person(y), owed);
                 let because = self.who(x).tie(y).map_or(0, |t| t.because);
                 self.note(What::PaidBack, x, Some(y), Some(here), because, paid);
-                self.who_mut(x).tie_mut(y).owes = 0;
-                self.who_mut(y).tie_mut(x).like += 0.15;
+                self.paid_back(x, y);
             } else if owed > 0 {
                 let t = self.who_mut(y).tie_mut(x);
                 t.like = (t.like - 0.06).max(-1.0);
@@ -1020,7 +1052,8 @@ impl World {
         let (la, lb) = (self.who(a).likes(b), self.who(b).likes(a));
         let known = self.who(a).tie(b).map_or(0.0, |t| t.known);
         let friends = self.who(a).tie(b).is_some_and(|t| t.friends);
-        if la.min(lb) > 0.42 && known > 0.5 && !friends {
+        let trust = self.trust(a, b).min(self.trust(b, a));
+        if la.min(lb) > 0.42 && known > 0.5 && trust > 0.2 && !friends {
             let why = self.who(a).tie(b).map_or(0, |t| t.because);
             let e = self.note(What::Friends, a, Some(b), Some(here), why, 0);
             for (x, y) in [(a, b), (b, a)] {
@@ -1080,6 +1113,11 @@ impl World {
             }
         }
         self.swap_habits(a, b);
+        for (x, y) in [(a, b), (b, a)] {
+            self.may_say_sorry(x, y, here);
+            self.may_comfort(x, y, here);
+        }
+        self.promise_to_meet(a, b, here);
         self.court(a, b, here);
         // Help, and news of work.
         for (x, y) in [(a, b), (b, a)] {
@@ -1171,6 +1209,7 @@ impl World {
         t.like = (t.like + by).clamp(-1.0, 1.0);
         t.known = (t.known + 0.12).min(1.0);
         t.because = because;
+        t.trust = (t.trust + by * if by > 0.0 { 0.2 } else { 0.35 }).clamp(0.0, 1.0);
         if t.like < 0.0 {
             t.friends = false;
         }
@@ -1328,6 +1367,7 @@ impl World {
             }
             Act::Mug => self.mug(id, at),
             Act::Date(with) => self.after_date(id, with, at),
+            Act::Meet(with) => self.after_meeting(id, with, at),
             Act::Patrol => {
                 self.settle_work(id);
                 self.beings[id as usize].act = Act::Idle;
@@ -1467,15 +1507,16 @@ impl World {
         }
         let why = self.beings[id as usize].threads.money;
         let f = self.who(friend);
-        let willing = f.nature.kind * 0.6 + f.likes(id) * 0.6
-            - if f
-                .tie(id)
-                .is_some_and(|_| self.who(id).tie(friend).is_some_and(|t| t.owes > 0))
-            {
-                0.3
-            } else {
-                0.0
-            };
+        let willing =
+            f.nature.kind * 0.6 + f.likes(id) * 0.6 + (self.trust(friend, id) - STRANGER) * 0.5
+                - if f
+                    .tie(id)
+                    .is_some_and(|_| self.who(id).tie(friend).is_some_and(|t| t.owes > 0))
+                {
+                    0.3
+                } else {
+                    0.0
+                };
         if f.money > 14_000 && willing > 0.42 {
             let loan = self.pay(
                 Purse::Person(friend),
@@ -1484,6 +1525,7 @@ impl World {
             );
             let e = self.note(What::Lent, friend, Some(id), Some(here), why, loan);
             self.who_mut(id).tie_mut(friend).owes += loan;
+            self.vow_to_pay(id, friend, e);
             self.warm(id, friend, 0.25, e);
             self.warm(friend, id, -0.05, e);
             self.beings[id as usize].threads.money = e;
@@ -1497,6 +1539,7 @@ impl World {
                 why,
                 i64::from(broke),
             );
+            self.pestered(friend, id, 0.15, e);
             self.warm(id, friend, if broke { -0.02 } else { -0.22 }, e);
             self.beings[id as usize].threads.money = e;
         }
