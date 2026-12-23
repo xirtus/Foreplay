@@ -199,7 +199,23 @@ rely on.
   change somebody's nature: more afraid, harder, kinder. Back at the place, or
   face to face with who did it, it all comes back.
 
-The player has the same: `Do::PayBack`, `Do::Sorry`, `Do::Listen`, and
+### Everyday ways
+
+`living::ways`.
+
+- **Keeping clean.** People wash and need the toilet. Whoever cannot wash is
+  avoided.
+- **Drink and cards.** Some get hooked, sooner when life is hard. It costs them
+  money and quarrels at home, until something shakes them and they swear to
+  stop. Many start again, some come free of it.
+- **Injuries.** A hard blow can hurt a leg, arm, back, eye or face. Most heal in
+  weeks. Some leave a limp, slower work by hand, or worse driving for life.
+- **Parties.** Whoever has something to celebrate asks friends over. Guests meet
+  each other, and somebody who was not asked hears about it.
+- **Company.** A friend comes along with the player for a few hours
+  (`Do::Along`, `World::with_player`) if they like and trust them.
+
+The player has the same: `Do::PayBack`, `Do::Sorry`, `Do::Listen`, `Do::Invite`, and
 `Act::Meet` when somebody waits.
 
 ```

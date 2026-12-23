@@ -13,6 +13,7 @@ use crate::living::nature::YEAR;
 use crate::living::player::Wish;
 use crate::living::rng::Rng;
 use crate::living::story::{EventId, What};
+use crate::living::ways::Vice;
 use crate::living::world::{Purse, World};
 
 /// Two who said a time and a place.
@@ -267,6 +268,7 @@ impl World {
         // Not in love yet, but why not find out.
         let curious = self.chemistry(y, x) * (0.4 + 0.6 * q.heart.yearns) > 0.3
             && q.likes(x) > 0.0
+            && self.who(x).grime < 0.9
             && q.tie(x).is_none_or(|t| t.hurts < 2 && t.irked < 0.4);
         if (back > 0.28 || curious) && free {
             self.go_out(x, y, here, why);
@@ -444,6 +446,12 @@ impl World {
             }
             weigh((0.3 - x.tie(other).map_or(1.0, |t| t.trust)) * 2.0, 10, 0);
             weigh(x.drunk * 0.6, 2, t.body);
+            for (v, n) in [(Vice::Drink, 2), (Vice::Cards, 12)] {
+                let c = x.craving(v);
+                if c.known && c.quit == 0 {
+                    weigh(0.2 + 0.4 * c.hooked, n, c.because);
+                }
+            }
             if x.record > 0 && t.law != 0 {
                 let e = &self.book.events[t.law as usize];
                 if self.now - e.when < 12 * DAY {
@@ -725,7 +733,8 @@ impl World {
             let last = self.funeral_for(id).is_some_and(|f| near(f.at));
             let can = can_glance(b.act) || b.act == Act::Sleep && b.tired < 0.8;
             let met = self.expected(id).is_some_and(|(v, _)| near(v.by));
-            if (date || last || met) && can {
+            let party = self.party_for(id).is_some_and(|p| near(p.at));
+            if (date || last || met || party) && can {
                 self.alarm(id, self.now);
             }
         }

@@ -22,6 +22,11 @@ pub enum Do {
     Talk(Id),
     Ask(Id, Wish),
     BreakUp,
+    /// Ask a friend to come along for a few hours, or say goodbye to them.
+    Along(Id),
+    PartWays,
+    /// Ask everybody you like to your home tomorrow evening.
+    Invite,
     /// Say sorry to somebody.
     Sorry(Id),
     /// Listen to somebody who has a hard time.
@@ -121,6 +126,7 @@ impl World {
         self.beings[id as usize].at = place;
         self.land.places[place as usize].here.push(id);
         self.start(id, Act::Idle, DAY);
+        self.brings_along(place);
     }
 
     /// All the player could do now, where they are.
@@ -163,7 +169,14 @@ impl World {
         if let Some(f) = self.funerals.iter().find(|f| f.place == at) {
             add(now + HOUR > f.at, Act::Mourn(f.who), HOUR);
         }
+        if let Some(x) = self.party_for(id).filter(|x| x.place == at) {
+            add(true, Act::Party(x.host), 3 * HOUR);
+        }
         add(mine && p.larder > 0, Act::Eat, 30 * MINUTE);
+        let bath = mine || kind == PlaceKind::Chapel;
+        add(bath && p.grime > 0.3, Act::Wash, 25 * MINUTE);
+        let indoors = kind != PlaceKind::Park && !kind.wild();
+        add(indoors && p.urge > 0.4, Act::Toilet, 4 * MINUTE);
         let night = Do::Act(Act::Sleep, 8 * HOUR);
         let bed = mine || kind == PlaceKind::Chapel && self.sleepers(Some(at)) < 12;
         add(bed && b.tired > 0.3, Act::Sleep, 8 * HOUR);
@@ -195,7 +208,10 @@ impl World {
                 );
                 add(open, Act::Steal, 12 * MINUTE);
             }
-            PlaceKind::Bar => add(open && p.money >= 800, Act::Bar, 2 * HOUR),
+            PlaceKind::Bar => {
+                add(open && p.money >= 800, Act::Bar, 2 * HOUR);
+                add(open && p.money >= 2_000, Act::Cards, 2 * HOUR);
+            }
             PlaceKind::Park => add(true, Act::Park, HOUR),
             PlaceKind::Waterhole => add(true, Act::Fish, 150 * MINUTE),
             PlaceKind::Clinic => add(b.health < 0.8, Act::Heal, 9 * HOUR),
@@ -249,6 +265,9 @@ impl World {
             if met == 0 || met + HOUR <= now {
                 out.push(Do::Talk(o));
             }
+            if self.along.is_none() && p.likes(o) > 0.0 && p.tie(o).is_some() {
+                out.push(Do::Along(o));
+            }
             if self.owes_sorry(id, o) {
                 out.push(Do::Sorry(o));
             }
@@ -284,6 +303,13 @@ impl World {
             }
             out.push(Do::BreakUp);
         }
+        if self.along.is_some() {
+            out.push(Do::PartWays);
+        }
+        let had = p.hosted > 0 && p.hosted + 4 * DAY > now;
+        if mine && !had && p.money > 10_000 && self.would_ask(id).len() > 1 {
+            out.push(Do::Invite);
+        }
         // Tired people see their bed first.
         if b.tired > 0.8
             && let Some(i) = out.iter().position(|d| *d == night)
@@ -301,6 +327,7 @@ impl World {
             let ok = b.alive && b.trip.is_none() && self.who(id).jailed_until <= self.now;
             if ok && b.at != place {
                 self.player_plan(id, Act::Idle, place, DAY);
+                self.brings_along(place);
             }
             return ok;
         }
@@ -320,6 +347,12 @@ impl World {
                     let why = self.beings[id as usize].threads.love;
                     self.part(goes, stays, at, 9, why);
                 }
+            }
+            Do::Along(o) => self.ask_along(id, o, at),
+            Do::PartWays => self.part_ways(),
+            Do::Invite => {
+                let guests = self.would_ask(id);
+                self.invite(id, at, guests, 0);
             }
             Do::Sorry(o) => self.say_sorry(id, o, at),
             Do::Listen(o) => {
@@ -440,6 +473,9 @@ impl World {
             Do::Talk(o) => format!("Talk to {}", name(o)),
             Do::Ask(o, w) => format!("Ask {}", ask(name(o), w)),
             Do::BreakUp => "Break up".into(),
+            Do::Along(o) => format!("Ask {} to come along", name(o)),
+            Do::PartWays => "Say goodbye to your company".into(),
+            Do::Invite => "Ask your friends to a party tomorrow".into(),
             Do::Sorry(o) => format!("Say sorry to {}", name(o)),
             Do::Listen(o) => format!("Sit down with {} and listen", name(o)),
             Do::PayBack(o) => format!("Pay {} back", name(o)),
@@ -479,6 +515,11 @@ impl World {
                 Act::Soup => "Have the soup".into(),
                 Act::Bar => "Have a few drinks".into(),
                 Act::Date(o) => format!("Spend the evening with {}", name(o)),
+                Act::Wash => "Wash".into(),
+                Act::Toilet => "Use the bathroom".into(),
+                Act::Cards => "Play cards for money".into(),
+                Act::Party(o) if Some(o) == self.player => "Open the door to your guests".into(),
+                Act::Party(o) => format!("Join the party of {}", name(o)),
                 Act::Meet(o) => format!("Wait for {}, as promised", name(o)),
                 Act::Mourn(o) => format!("Say goodbye to {}", name(o)),
                 Act::Park => "Sit in the sun".into(),

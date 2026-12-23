@@ -3,6 +3,7 @@
 use crate::living::land::{PlaceId, PlaceKind};
 use crate::living::life::*;
 use crate::living::story::*;
+use crate::living::ways::{Part, Vice};
 use crate::living::world::World;
 
 impl World {
@@ -129,6 +130,35 @@ impl World {
                     _ => "seeks company more",
                 }
             ),
+            Hooked => format!("{who} cannot do without {} any more", vice(n)),
+            SworeOff => format!("{who} swore to stop {}", vice(n)),
+            Relapsed => format!("{who} started {} again {at}", vice(n)),
+            CameOff => format!("{who} is free of {}", vice(n)),
+            WonBig | LostBig => {
+                let (did, whom) = if e.what == WonBig {
+                    ("won", "from")
+                } else {
+                    ("lost", "to")
+                };
+                let whom = e
+                    .other
+                    .map_or(String::new(), |_| format!(" {whom} {other}"));
+                format!("{who} {did} {} at cards{whom} {at}", dollars(n))
+            }
+            Injured => format!("{who} hurt their {} badly", part(n)),
+            Maimed => match n {
+                0 => format!("{who} will always limp"),
+                1 => format!("{who} will never have full use of that arm again"),
+                2 => format!("{who} will always have a bad back"),
+                3 => format!("{who} will never see well with that eye again"),
+                _ => format!("{who} will always have the scar"),
+            },
+            Invited => format!("{who} asked {n} people to a party"),
+            Partied => format!("{who} gave a party {at}, and {n} came"),
+            NobodyCame => format!("{who} gave a party {at}, and nobody came"),
+            LeftOut => format!("{who} heard of the party of {other} and had not been asked"),
+            CameAlong => format!("{who} went along with {other}"),
+            NoCompany => format!("{who} had no time to go along with {other}"),
             Relived if n == 1 => format!("{who} smiled at an old memory {at}"),
             Relived => format!("it all came back to {who} {at}"),
             TookStudio => format!("{who} rented {the} to make {}", idea(n)),
@@ -445,6 +475,12 @@ impl World {
             Act::Soup => ("get soup", "having soup".into()),
             Act::Bar => ("have a drink", "having a drink".into()),
             Act::Visit(f) => ("visit a friend", format!("visiting {}", self.name(f))),
+            Act::Wash => ("wash", "washing".into()),
+            Act::Toilet => ("find a toilet", "in the bathroom".into()),
+            Act::Cards => ("play cards", "playing cards for money".into()),
+            Act::Party(h) if h == id => ("give a party", "giving a party".into()),
+            Act::Party(h) => ("go to a party", format!("at the party of {}", self.name(h))),
+            Act::Along(o) => ("keep somebody company", format!("with {}", self.name(o))),
             Act::Meet(o) => (
                 "keep a promise",
                 format!("with {}, as promised", self.name(o)),
@@ -529,6 +565,14 @@ fn idea(n: i64) -> &'static str {
     crate::living::spaces::IDEAS[n as usize % 100 % crate::living::spaces::IDEAS.len()]
 }
 
+fn vice(n: i64) -> &'static str {
+    Vice::ALL[n as usize].name()
+}
+
+fn part(n: i64) -> &'static str {
+    Part::ALL[n as usize].name()
+}
+
 /// Why somebody did not come.
 fn kept(n: i64) -> &'static str {
     match n {
@@ -551,6 +595,7 @@ fn rows(n: i64) -> &'static str {
         7 => "a date that one of them missed",
         9 => "how it had become",
         10 => "trust",
+        12 => "money lost at cards",
         8 => "who does the work at home",
         _ => "nothing much",
     }
