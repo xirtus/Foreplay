@@ -128,7 +128,7 @@ fn wheels(b: &mut Bench, front: Vec3, rear: Vec3) {
         b.lump(&format!("front wheel disc {side}"), disc(0.160, 0.127, 0.005, true).moved(front + x * (s * 0.066)), Finish::Steel, 1.1, g);
         let buttons: Vec<Vec3> = (0..9).map(|i| { let (p, q) = (i as f32 / 9.0 * TAU).sin_cos(); front + Vec3::new(s * 0.063, 0.1265 * q, 0.1265 * p) }).collect();
         let bell = Mesh::grid(40, 180, |a, t| { let (p, q) = (t * TAU).sin_cos(); let r = 0.050 + 0.076 * a; Vec3::new(s * (0.066 + 0.010 * ease(0.074, 0.056, r)), r * q, r * p) }).weld(1e-6)
-            .drop(|p| (0..9).map(|i| { let (a, b) = ((i as f32 + 0.5) / 9.0 * TAU).sin_cos(); 0.0150 - (p.z - 0.095 * a).hypot(p.y - 0.095 * b) }).fold(f32::MIN, f32::max).clamp(-0.02, 0.02) * -1.0);
+            .drop(|p| (0..9).map(|i| { let (a, b) = ((i as f32 + 0.5) / 9.0 * TAU).sin_cos(); (p.z - 0.095 * a).hypot(p.y - 0.095 * b) - 0.0150 }).fold(f32::MAX, f32::min).clamp(-0.02, 0.02));
         b.inner(&format!("front wheel disc bell {side}"), outward(bell.thick(0.0050)).moved(front), Finish::Gold, 0.4, g);
         b.inner(&format!("front wheel disc buttons {side}"), buttons.iter().fold(Mesh::default(), |m, p| m.with(&turned(*p - x * (s * 0.002), x * s, &[[0.0, 0.0], [0.0, 0.0086], [0.0090, 0.0086], [0.0100, 0.0070], [0.0100, 0.0036], [0.0085, 0.0]], 20))), Finish::Steel, 0.1, g);
         let c = Vec3::new(s * 0.066, 0.058, -0.128);

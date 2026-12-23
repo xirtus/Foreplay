@@ -229,7 +229,7 @@ fn wheels(b: &mut Bench, front: Vec3, rear: Vec3) {
     b.inner("chain", chain(&[[BASE, rear.y, pitch_r(38, PITCH)], [-gear.z, gear.y, pitch_r(15, PITCH)]], line, PITCH, 0.0078), Finish::Steel, 2.3, g);
     b.bolt("swing arm ~", "rear wheel casting", rear + x * 0.150, 90.0);
     b.rides("swing arm eye ~", turned(rear + x * 0.170, x, &[[0.0, 0.014], [0.0, 0.050], [0.004, 0.054], [0.030, 0.054], [0.034, 0.050], [0.034, 0.014]], 56), Finish::Brushed, 0.6, "swing arm ~");
-    let hugger = Guard { hub: rear, from: 30.0, to: 172.0, rows: &[[30.0, 0.358, 0.090, 0.344], [50.0, 0.352, 0.128, 0.322], [110.0, 0.352, 0.132, 0.316], [150.0, 0.352, 0.130, 0.318], [172.0, 0.356, 0.100, 0.340]], crown: 0.030 };
+    let hugger = Guard { hub: rear, from: 30.0, to: 172.0, rows: &[[30.0, 0.358, 0.090, 0.344], [50.0, 0.352, 0.128, 0.322], [110.0, 0.352, 0.132, 0.316], [150.0, 0.352, 0.130, 0.3185], [172.0, 0.356, 0.100, 0.340]], crown: 0.030 };
     b.sheet("rear mudguard", hugger.mesh().thick(0.0025), Finish::Carbon, 2.5, 1.1, &plastic());
     b.bolt("rear mudguard", "swing arm ~", at(1.660, 0.150, 0.390), 3.0);
 }
@@ -319,7 +319,7 @@ fn prow_and_canopy(b: &mut Bench) {
     b.rides("dash case", turned(p - n * 0.030, n, &[[0.0, 0.0], [0.0, 0.052], [0.030, 0.062], [0.036, 0.062], [0.036, 0.055], [0.030, 0.054], [0.030, 0.0]], 64), Finish::Brushed, 0.6, "cowl");
     b.rides("dash dial", turned(p, n, &[[0.0005, 0.0], [0.0005, 0.0535], [0.0015, 0.0535], [0.0015, 0.0]], 64), Finish::Dial, 0.1, "cowl");
     let q = n.cross(Vec3::X);
-    b.rides("dash marks", (0..=24).fold(Mesh::default(), |m, i| { let (s, k) = ((-130.0 + 260.0 * i as f32 / 24.0) as f32).to_radians().sin_cos(); let d = Vec3::X * -s - q * k; let long = if i % 4 == 0 { 0.012 } else { 0.006 }; m.with(&rod(p + n * 0.002 + d * (0.049 - long), p + n * 0.002 + d * 0.049, 0.0009)) }), Finish::White, 0.01, "cowl");
+    b.rides("dash marks", (0..=24).fold(Mesh::default(), |m, i| { let (s, k) = (-130.0f32 + 260.0 * i as f32 / 24.0).to_radians().sin_cos(); let d = Vec3::X * -s - q * k; let long = if i % 4 == 0 { 0.012 } else { 0.006 }; m.with(&rod(p + n * 0.002 + d * (0.049 - long), p + n * 0.002 + d * 0.049, 0.0009)) }), Finish::White, 0.01, "cowl");
 }
 
 /// Tank, seat and the high tail that holds the rider's back.
@@ -335,7 +335,7 @@ fn tail(b: &mut Bench) {
         let (y, u) = (p.x.abs(), -p.z);
         let k = 1.0 - 0.45 * ease(0.60, 1.20, u);
         let one = |a: f32, w: f32| w * k - (y - a * k).abs();
-        one(0.074, 0.011).max(one(0.094, 0.003)).min(u - 0.52).min(1.21 - u).min(if p.y > 0.60 - 0.3 * (u - 1.0).max(0.0) + 0.09 * ease(1.05, 0.95, u) { 1.0 } else { -0.02 }).clamp(-0.02, 0.02) * -1.0
+        -one(0.074, 0.011).max(one(0.094, 0.003)).min(u - 0.52).min(1.21 - u).min(if p.y > 0.60 - 0.3 * (u - 1.0).max(0.0) + 0.09 * ease(1.05, 0.95, u) { 1.0 } else { -0.02 }).clamp(-0.02, 0.02)
     };
     b.rides("tank stripes", outward(tank_skin.refine(0.006).keep(band).thick(0.0012)).moved(Vec3::Y * 0.0008), Finish::Second, 0.05, "tank");
     b.rides("tank cap", turned(at(0.700, 0.0, 0.838), at(-0.02, 0.0, 1.0), &[[0.0, 0.0], [0.0, 0.040], [0.004, 0.044], [0.008, 0.042], [0.009, 0.034], [0.007, 0.030], [0.007, 0.0]], 64), Finish::Brushed, 0.3, "tank");
