@@ -154,5 +154,27 @@ impl Shape {
                 }
             }
         }
+        // the ground is coarser than a road is wide: keep it under the paving
+        let field = &mut map.land.land.height;
+        for r in map.land.routes.iter().filter(|r| r.spec.bmx.is_none()) {
+            let reach = r.spec.half_width_m + field.cell_size * 1.1;
+            let cells = (reach / field.cell_size).ceil() as i32;
+            for s in r.stations.iter().step_by(3) {
+                let p = Vec2::new(s.center.x, s.center.z);
+                let g = field.world_to_grid(p).round().as_ivec2();
+                for (x, z) in (-cells..=cells).flat_map(|j| (-cells..=cells).map(move |i| (g.x + i, g.y + j))) {
+                    if x < 0 || z < 0 || x >= field.width as i32 || z >= field.height as i32 {
+                        continue;
+                    }
+                    let (x, z) = (x as u32, z as u32);
+                    let far = field.cell_world_pos(x, z).distance(p);
+                    let most = s.center.y - 0.35 + 0.8 * (far - reach).max(0.0);
+                    let h = field.data[(z * field.width + x) as usize];
+                    if far < reach + field.cell_size && h > most {
+                        field.set(x, z, most);
+                    }
+                }
+            }
+        }
     }
 }

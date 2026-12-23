@@ -2755,8 +2755,10 @@ dependencies = [
  "bytemuck",
  "foreplay-flora",
  "foreplay-ground",
+ "foreplay-homestead",
  "foreplay-iguazu",
  "foreplay-ir",
+ "foreplay-isla",
  "foreplay-people",
  "foreplay-persona",
  "foreplay-polyamour",
@@ -2767,6 +2769,7 @@ dependencies = [
  "pollster",
  "serde_json",
  "wgpu",
+ "winit",
 ]
 
 [[package]]
