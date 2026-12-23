@@ -32,6 +32,10 @@ pub mod geo_detail;
 mod geo_fingerprint;
 pub mod glue_spread;
 pub mod instance_attrs;
+pub mod iron_glass;
+pub mod iron_glass_landmarks;
+#[cfg(test)]
+mod iron_glass_tests;
 pub mod io;
 pub mod kinefx;
 pub mod kinefx_retarget;
