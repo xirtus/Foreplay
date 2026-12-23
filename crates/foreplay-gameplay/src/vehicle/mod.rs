@@ -1427,6 +1427,7 @@ impl Vehicle {
         if self.shell.is_none() {
             self.step_hinges(dt);
         }
+        self.step_doors(dt);
 
         // ---- debris
         for d in &mut self.debris {

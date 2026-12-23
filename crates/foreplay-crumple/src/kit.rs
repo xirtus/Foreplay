@@ -32,6 +32,8 @@ pub enum Finish {
     /// Coloured lamp covers one can see the reflector through.
     RedLens,
     AmberLens,
+    /// The lens over a police lamp.
+    BlueLens,
     /// Deep red tape along the sides.
     Tape,
     Tyre,
@@ -49,7 +51,7 @@ pub enum Finish {
 }
 
 impl Finish {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::Paint,
         Self::Second,
         Self::Under,
@@ -67,6 +69,7 @@ impl Finish {
         Self::Amber,
         Self::RedLens,
         Self::AmberLens,
+        Self::BlueLens,
         Self::Tape,
         Self::Tyre,
         Self::White,

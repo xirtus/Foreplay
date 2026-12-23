@@ -745,3 +745,61 @@ pub fn hill_street(s: &mut Scene, eye: [f64; 2], look: DVec2) {
         x += 14.0;
     }
 }
+
+/// The Tidal Basin's south shore: a paved plaza round the memorial, lawns, cherry trees along the
+/// water, and the basin to the north.
+pub fn basin_height(x: f64, z: f64) -> f64 {
+    let r = x.hypot(z);
+    let swell = (fbm(x * 0.02 + 3.0, z * 0.02) - 0.5) * 0.7 * smooth(45.0, 90.0, r);
+    let ripple = (fbm(x * 0.3, z * 0.3) - 0.5) * 0.04;
+    let shore = 78.0 + 6.0 * (fbm(x * 0.01, 2.0) - 0.5);
+    swell + ripple - 2.2 * smooth(shore - 2.0, shore + 1.0, z) - 0.02
+}
+
+pub fn basin(s: &mut Scene, eye: [f64; 2], look: DVec2) {
+    let h = basin_height;
+    sheet(s, 1200.0, [eye[0] * 0.6, eye[1] * 0.6], 0.3, 0.0, &h);
+    let p = Plants::new(s);
+    let r = Rng(Cell::new(41));
+    let water = proto(s, vec![lod(&soft_box(v3(-800.0, -0.02, 76.0), v3(800.0, 0.0, 900.0), 0.0), 0.0)], mat::WATER, false);
+    put(s, water, v3(0.0, -1.2, 0.0), 0.0, DVec3::ONE, 0.5, 0.0);
+    // a granite sea wall along the shore
+    let cope = soft_box(v3(-0.9, -1.6, -0.45), v3(0.9, 0.08, 0.45), 0.02);
+    let cid = proto(s, vec![lod(&cope, 0.0)], mat::PAVING, false);
+    let mut x: f64 = -500.0;
+    while x < 500.0 {
+        put(s, cid, v3(x, 0.0, 76.0 + 6.0 * (fbm(x * 0.01, 2.0) - 0.5)), 0.0, DVec3::ONE, r.next(), 0.0);
+        x += 1.8;
+    }
+    // plaza: setts in rings round the memorial
+    let sett = soft_box(v3(-0.5, -0.2, -0.5), v3(0.5, 0.0, 0.5), 0.004);
+    let sid = proto(s, vec![lod(&sett, 0.0)], mat::PAVING, false);
+    let mut rr = 26.0;
+    while rr < 40.0 {
+        let n = (TAU * rr / 1.02) as i32;
+        for i in 0..n {
+            let a = TAU * f64::from(i) / f64::from(n);
+            let (x, z) = (a.sin() * rr, a.cos() * rr);
+            put(s, sid, v3(x, h(x, z) + 0.01, z), a, DVec3::ONE, r.next(), 0.0);
+        }
+        rr += 1.02;
+    }
+    grass(s, &p, &r, eye, look, 55.0, &h, &|x, z| x.hypot(z) > 40.5 && z < 74.0 && !(x.abs() < 16.0 && z > 0.0));
+    // cherry trees along the shore and in groves behind the memorial
+    let mut x: f64 = -260.0;
+    while x < 260.0 {
+        let z = 66.0 + r.span(-3.0, 3.0);
+        if x.abs() > 22.0 {
+            p.tree(s, &r, v3(x, h(x, z) - 0.1, z), r.span(7.0, 9.5), r.span(8.0, 11.0), 0.0);
+        }
+        x += 9.0;
+    }
+    for i in 0..60 {
+        let a = TAU * f64::from(i) / 60.0;
+        let d = r.span(52.0, 120.0);
+        let (x, z) = (a.sin() * d, a.cos() * d);
+        if z < 40.0 && ((x - eye[0]).abs() > 14.0 || (z - eye[1]).abs() > 14.0) {
+            p.tree(s, &r, v3(x, h(x, z) - 0.1, z), r.span(7.0, 10.0), r.span(8.0, 11.0), 0.0);
+        }
+    }
+}

@@ -3,6 +3,7 @@
 //! harbour, each built from published measurements.
 
 use crate::dc_lincoln_memorial::{LincolnSpec, lincoln_memorial};
+use crate::dc_jefferson_memorial::{JeffersonSpec, jefferson_memorial};
 use crate::dc_supreme_court::{CourtSpec, supreme_court};
 use crate::dc_washington_monument::{MonumentSpec, washington_monument};
 use crate::landmark_set::{Landmark, built};
@@ -38,6 +39,14 @@ pub const WASHINGTON: &[Landmark] = &[
         year: 1935,
         style: "Neoclassical",
         build: || built(supreme_court(&CourtSpec::default())),
+    },
+    Landmark {
+        id: "jefferson_memorial",
+        name: "Thomas Jefferson Memorial",
+        place: "Washington",
+        year: 1943,
+        style: "Neoclassical",
+        build: || built(jefferson_memorial(&JeffersonSpec::default())),
     },
 ];
 
@@ -164,6 +173,22 @@ mod tests {
         assert!(m.pieces.len() <= 40_000, "{} pieces", m.pieces.len());
     }
 
+    /// Wikipedia / NPS: about 165 ft across; 129 ft high (commonly quoted).
+    #[test]
+    fn jefferson_memorial_matches_published() {
+        let s = JeffersonSpec::default();
+        let m = jefferson_memorial(&s).unwrap();
+        near("height", top(&m), 129.0 * FT);
+        let step = s.floor - 0.21 * (s.diameter / (165.0 * FT));
+        let mut w: f64 = 0.0;
+        for b in m.boxes().iter().filter(|b| (b.center.y - step).abs() < 0.05) {
+            let ext = b.axes[0].x.abs() * b.half.x + b.axes[1].x.abs() * b.half.y + b.axes[2].x.abs() * b.half.z;
+            w = w.max(b.center.x.abs() + ext);
+        }
+        near("diameter", 2.0 * w, 165.0 * FT);
+        assert!(m.pieces.len() <= 40_000, "{} pieces", m.pieces.len());
+    }
+
     #[test]
     fn sizes_forty_percent_off_still_build() {
         for k in [0.6, 1.4] {
@@ -225,6 +250,19 @@ mod tests {
                 ..d
             };
             supreme_court(&sc).unwrap_or_else(|e| panic!("court x{k}: {e}"));
+
+            let d = JeffersonSpec::default();
+            let jf = JeffersonSpec {
+                diameter: d.diameter * k,
+                height: d.height * k,
+                column: d.column * k,
+                column_height: d.column_height * k,
+                bay: d.bay * k,
+                chamber: d.chamber * k,
+                floor: d.floor * k,
+                ..d
+            };
+            jefferson_memorial(&jf).unwrap_or_else(|e| panic!("jefferson x{k}: {e}"));
         }
     }
 

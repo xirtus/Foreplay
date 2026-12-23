@@ -22,6 +22,7 @@ $F plan OUT                     # ride every shot, print what happened and the h
 $F park OUT 1 2 3               # parks from above
 $F sheet OUT line 0.2 384 1     # contact sheet: every 0.2 s, 384 px, quick world
 $F still OUT 1280 treflip 2.4   # one finished frame
+$F feet OUT 1280 treflip 3.8 4.2  # the same moments close on the feet
 $F film OUT 1280 [SHOT..]       # numbered frames; goes on where it stopped
 ```
 

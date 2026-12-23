@@ -17,6 +17,7 @@ use bevy_math::DVec2;
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
 use foreplay_polyamour::dc_lincoln_memorial::{LincolnSpec, lincoln_memorial};
 use foreplay_polyamour::dc_supreme_court::{CourtSpec, supreme_court};
+use foreplay_polyamour::dc_jefferson_memorial::{JeffersonSpec, jefferson_memorial};
 use foreplay_polyamour::dc_washington_monument::{MonumentSpec, washington_monument};
 use house::Scene;
 use mall::mat;
@@ -90,6 +91,19 @@ fn main() -> Res<()> {
         let t = Instant::now();
         let mut s = load(&supreme_court(&CourtSpec::default())?, "supreme court", t);
         mall::hill_street(&mut s, [-70.0, 175.0], DVec2::new(0.37, -0.93));
+        draw(&s, shader, &views, &opt)?;
+    }
+
+    let views = [
+        View { name: "jefferson", cam: cam([-40.0, 1.5, 150.0], [0.0, 17.0, 0.0], 34.0, 0.0, 0.5, 2000.0), sun: ([0.0, 15.0, 0.0], 90.0), reach: 220.0, exposure: 0.48 },
+        View { name: "jefferson_steps", cam: cam([-10.0, 1.8, 60.0], [0.0, 16.0, 20.0], 52.0, 0.0, 0.3, 1500.0), sun: ([0.0, 15.0, 20.0], 55.0), reach: 140.0, exposure: 0.48 },
+        View { name: "jefferson_inside", cam: cam([0.0, 7.4, 11.5], [0.0, 16.0, -10.0], 70.0, 0.0, 0.2, 500.0), sun: ([0.0, 15.0, 0.0], 40.0), reach: 100.0, exposure: 0.95 },
+        View { name: "jefferson_statue", cam: cam([1.5, 9.0, 9.5], [0.0, 10.3, 0.0], 42.0, 0.0, 0.2, 500.0), sun: ([0.0, 15.0, 0.0], 40.0), reach: 100.0, exposure: 0.95 },
+    ];
+    if views.iter().any(wants) {
+        let t = Instant::now();
+        let mut s = load(&jefferson_memorial(&JeffersonSpec::default())?, "jefferson memorial", t);
+        mall::basin(&mut s, [-40.0, 150.0], DVec2::new(0.26, -0.97));
         draw(&s, shader, &views, &opt)?;
     }
     Ok(())
