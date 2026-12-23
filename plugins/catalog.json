@@ -1605,7 +1605,8 @@
     "status": "experimental",
     "crate": "foreplay-isla",
     "paths": [
-      "crates/foreplay-isla"
+      "crates/foreplay-isla",
+      "crates/foreplay-tessera-scatter/examples/isla"
     ],
     "entry": [
       "Isla::grow",
@@ -1628,7 +1629,7 @@
       "crates/foreplay-isla/README.md"
     ],
     "repo": "",
-    "notes": "Map picture: cargo run --release -p foreplay-isla --example isla_map -- OUT.png 1024. Growing takes about 30 s at 8 m a cell and longer at the default 4 m, on the CPU."
+    "notes": "Fly over it or walk in it: cargo run --release -p foreplay-tessera-scatter --example isla -- --view window. Map picture: cargo run --release -p foreplay-isla --example isla_map -- OUT.png 1024. Growing takes about 30 s at 8 m a cell and longer at the default 4 m, on the CPU."
   },
   {
     "id": "island-renderer",
