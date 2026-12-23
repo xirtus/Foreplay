@@ -232,7 +232,7 @@ fn face(b: &mut Bench, k: &Cut, nose: &Mesh, all: &Mesh) {
     let deep = FORM.top(0.350, 0.600, -0.095);
     round_lamp(b, "headlamp", deep, Vec3::new(0.0, 0.62, 0.78), 0.066, Finish::Chrome, "front wing ~");
     b.lump("lamp motor ~", turned(deep + Vec3::new(-0.13, 0.0, -0.02), Vec3::X, &[[0.0, 0.0], [0.0, 0.030], [0.085, 0.030], [0.09, 0.0]], 28), Finish::Black, 1.4, "lamp motor ~");
-    for (x, y, reach, kn) in [("front valance", "front wing ~", 0.05, 5.0), ("grille surround", "front valance", 0.05, 3.0), ("grille", "grille surround", 0.06, 2.5), ("front bumper ~", "front valance", 0.06, 5.0), ("front bumper ~", "front bumper bar", 0.17, 6.0), ("front valance", "front bumper bar", 0.14, 4.0), ("front bumper bar", "bumper arm ~", 0.06, 16.0), ("bumper arm ~", "front post ~", 0.13, 18.0)] {
+    for (x, y, reach, kn) in [("front valance", "front wing ~", 0.05, 5.0), ("grille surround", "front valance", 0.05, 3.0), ("grille", "grille surround", 0.06, 2.5), ("front bumper ~", "front valance", 0.06, 5.0), ("front bumper ~", "front bumper bar", 0.20, 6.0), ("front valance", "front bumper bar", 0.14, 4.0), ("front bumper bar", "bumper arm ~", 0.06, 16.0), ("bumper arm ~", "front post ~", 0.13, 18.0)] {
         b.weld(x, y, reach, 0.05, kn);
     }
     b.bolt("lamp motor ~", "front wing ~", FORM.top(0.350, 0.520, -0.02), 3.0);
