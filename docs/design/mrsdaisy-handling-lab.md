@@ -104,7 +104,7 @@ To see it on the island: `suprasurfer_island --play --spawn parts_clash:poplin,p
 front of another at 100 km/h, you stand at the roadside.
 
 On the island a hard hit (over 8000 N s) throws sparks, dust and grit the way the cars were going, breaks crumbs off
-lamps and trim, and grinds for 0.2 s. All cars run at a third of their speed for at most 0.07 s, less the further
+lamps and trim, and grinds for 0.2 s. All cars run at a third of their speed for at most 0.03 s, less the further
 away you are (`Garage::hold`), so that the hit can be felt.
 
 **The jerk.** `crash_bench jerk poplin` prints how each cabin slows down, every 17 ms. The saloon at 64 km/h
