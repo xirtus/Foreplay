@@ -33,7 +33,7 @@ labia majora skin a large femur share:
 | preset | host verts bound by layer | femur weight p50 | p95 | max | >0.2 |
 |---|---:|---:|---:|---:|---:|
 | Vicky | 73 | 0.404 | 0.698 | 0.780 | 63 |
-| Mandy | 77 | 0.404 | 0.780 | 0.827 | 67 |
+| Mandy | 80 | 0.408 | 0.780 | 0.827 | 70 |
 
 Under hip flexion neighbouring host triangles rotate 30–45° against each
 other. The layer's per-triangle frames then tear the height field apart.
@@ -68,6 +68,23 @@ the landmark is carried by the skin the layer rides.
 Skeleton rest joints and weights are still not refit after wrap (hip pivots
 stay at the unwrapped positions). This is *not* fixed here — see residual
 gaps.
+
+### 2b. Walk/Run collapse is the same cause (lead gate-audit, reproduced)
+
+On the pre-fix code Vicky's gait poses are as bad as hip flexion (layer
+metrics; 8 phases each, phase 0 worst):
+
+| pose | inverted (over phases) | area min | edge stretch max | aperture span |
+|---|---:|---:|---:|---:|
+| Walk | 533, 413, 4, 283, 446, 283, 4, 413 | 0.016 | up to 6.22x | up to x1.178 |
+| Run | 745, 579, 3, 493, 637, 493, 3, 579 | 0.004 | up to 7.96x | up to x1.273 |
+
+(Lead's audit numbers area 0.216/0.080 and 75 opposed triangles near the left
+aperture are the same phenomenon at their sampled phases/region.) After the
+sacrum pin all 16 sampled phases give stretch p95 1.000 / max 1.011, area
+0.995..1.008, 0 inverted, aperture x1.000 — identical to rest. The gate now
+also asserts all 8 phases of Walk and Run for both Vicky and Mandy, so a
+rest-only gate cannot pass.
 
 ## Measured before → after
 
@@ -121,6 +138,28 @@ panicked at the rebuild (above), so there are no pre-fix poses to compare.
 After the fix all six build; the three male presets only build (the probe's
 female-grid metrics are skipped for them).
 
+### How many vertices are pinned (exact)
+
+The pin set is *all host vertices of the host triangles any layer vertex
+binds to* (not a spatial brush). Counts and rest bounds:
+
+| preset | pinned / 18439 | bbox x (mm) | y (mm) | z (mm) |
+|---|---:|---|---|---|
+| Vicky | 73 (0.40 %) | −44.6..44.5 | 831.1..963.0 | 17.2..93.0 |
+| Mandy | 80 (0.43 %) | −65.8..73.8 | 826.5..965.1 | 34.3..116.4 |
+| Vicky wrapped | 90 (0.49 %) | −48.8..48.7 | 887.9..1011.5 | 5.0..110.7 |
+| Mandy wrapped | 85 (0.46 %) | −52.0..53.7 | 888.6..1007.7 | 13.0..117.2 |
+| Nicole wrapped | 79 (0.43 %) | −54.0..53.4 | 806.7..934.0 | 24.2..107.1 |
+
+Only those vertices' `bones`/`weights` are written; every other body vertex
+keeps its original reference weights. Adjacent host triangles do feel the
+transition: the "hostnbr" probe (host triangles touching the pinned set, at
+hip_flex45, Vicky) gives area ratios min 0.71 / p50 1.00 / p95 2.17 / max 3.82
+where the unmodified reference weights are ≈0.5–1.2. So the pin does not
+alter non-pelvic weights, but it **moves the crease stretch to the shield
+border** — the residual is a real adjacent-triangle artifact, not zero (see
+residual gaps; no rendered visual review yet).
+
 ## Fixes implemented
 
 1. `Person::couple_pelvic_skin_weights()` (person.rs): every host skin vertex
@@ -137,7 +176,7 @@ female-grid metrics are skipped for them).
 3. `PelvicAnatomy::host_bind(i)` accessor: (host triangle, barycentric
    anchor, rest-frame offset). Read-only, for diagnostics / gates.
 4. Gate `crates/foreplay-people/tests/pelvic_pose_coupling_gate.rs`:
-   - **`vulva_layer_rides_the_pelvis_in_hip_poses`** — Vicky + Mandy, 5 poses:
+   - **`vulva_layer_rides_the_pelvis_in_hip_poses`** — Vicky + Mandy, 5 hip poses + Walk 8 phases + Run 8 phases:
      asserts 0 inversions, stretch p95 <1.02/max <1.06, area 0.96..1.04,
      aperture span/area within 1 %, rim p95 <0.6 mm, host weights all sacrum,
      and that each pose actually moves the body by >2 cm (so a rest-only /

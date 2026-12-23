@@ -14,7 +14,7 @@
 use foreplay_people::body_fit::BodyPreset;
 use foreplay_people::body_wrap::read_wrap;
 use foreplay_people::pelvic::PelvicAnatomy;
-use foreplay_people::{Person, PoseSpec};
+use foreplay_people::{Motion, Person, PoseSpec};
 
 type V3 = [f32; 3];
 
@@ -439,8 +439,8 @@ fn adjacency(p: &Person) -> Vec<Vec<usize>> {
 
 fn bind_vertex_set(p: &Person) -> std::collections::BTreeSet<usize> {
     let mut s = std::collections::BTreeSet::new();
-    for t in &p.pelvic.triangles {
-        let (ht, _, _) = p.pelvic.host_bind(t[0] as usize);
+    for i in 0..p.pelvic.vertex_count() {
+        let (ht, _, _) = p.pelvic.host_bind(i);
         for &v in &p.triangles()[ht as usize] {
             s.insert(v as usize);
         }
@@ -827,13 +827,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let bone_is_femur = |b: usize| {
             foreplay_anatomy::soa::fixed_name_str(&names_b[b]).is_some_and(|n| n.starts_with("femur"))
         };
-        let mut bind_verts = std::collections::BTreeSet::new();
-        for t in &person.pelvic.triangles {
-            let (ht, _, _) = person.pelvic.host_bind(t[0] as usize);
-            for &v in &person.triangles()[ht as usize] {
-                bind_verts.insert(v as usize);
-            }
-        }
+        let bind_verts = bind_vertex_set(&person);
         let femur_of = |v: usize| -> f32 {
             (0..4)
                 .filter(|&k| bone_is_femur(person.body.bones[v][k] as usize))
@@ -844,9 +838,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let (f50, f95, fmax) = summary(&mut fw);
         let fpos = fw.iter().filter(|w| **w > 0.05).count();
         let f20 = fw.iter().filter(|w| **w > 0.2).count();
+        let (mut bx0, mut bx1, mut by0, mut by1, mut bz0, mut bz1) =
+            (f32::MAX, f32::MIN, f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+        for &v in &bind_verts {
+            let q = person.body.rest_positions[v];
+            bx0 = bx0.min(q[0]); bx1 = bx1.max(q[0]);
+            by0 = by0.min(q[1]); by1 = by1.max(q[1]);
+            bz0 = bz0.min(q[2]); bz1 = bz1.max(q[2]);
+        }
         println!(
-            "layer host verts {}; femur weight p50 {f50:.3} p95 {f95:.3} max {fmax:.3}; >0.05: {fpos}; >0.2: {f20}",
-            bind_verts.len()
+            "layer host verts {} (of {} body verts, {:.2}%); bbox x {:.1}..{:.1} y {:.1}..{:.1} z {:.1}..{:.1} mm; femur weight p50 {f50:.3} p95 {f95:.3} max {fmax:.3}; >0.05: {fpos}; >0.2: {f20}",
+            bind_verts.len(), person.body.rest_positions.len(),
+            100.0 * bind_verts.len() as f32 / person.body.rest_positions.len() as f32,
+            bx0 * 1000.0, bx1 * 1000.0, by0 * 1000.0, by1 * 1000.0, bz0 * 1000.0, bz1 * 1000.0
         );
         let pose_specs = poses();
         if lab {
@@ -967,6 +971,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             m.open_span /= rest_span;
             m.open_area /= rest_area;
             print_metrics(pose.name, &mut m);
+        }
+        // Walk / Run (the lead's gate audit found area collapse there).
+        for (motion, mname) in [(Motion::Walk, "walk"), (Motion::Run, "run")] {
+            for k in 0..8 {
+                let t = motion.period() * k as f32 / 8.0;
+                let spec = motion.pose(&person.anatomy, t);
+                let skin = person.pose(&spec)?;
+                let mats = person.bone_matrices(&spec)?;
+                let mut m = measure(&person, &skin, true, &inner, &rest, &mats);
+                let tag = format!("{mname}{k}");
+                m.open_span /= rest_span;
+                m.open_area /= rest_area;
+                print_metrics(&tag, &mut m);
+            }
         }
     }
     Ok(())

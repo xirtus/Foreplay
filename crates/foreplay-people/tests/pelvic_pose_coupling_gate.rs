@@ -15,7 +15,7 @@
 //! `cargo test -p foreplay-people --test pelvic_pose_coupling_gate`
 
 use foreplay_people::body_fit::BodyPreset;
-use foreplay_people::{Person, PoseSpec};
+use foreplay_people::{Motion, Person, PoseSpec};
 
 const NX: usize = 121;
 const NY: usize = 161;
@@ -257,8 +257,8 @@ fn vulva_layer_rides_the_pelvis_in_hip_poses() {
             );
         }
 
-        for (pose_name, spec) in poses() {
-            let skin = person.pose(&spec).unwrap();
+        let check = |pose_name: &str, spec: &PoseSpec| {
+            let skin = person.pose(spec).unwrap();
             // The pose must actually move the body, otherwise this gate would
             // pass on a rest-only (no-op) pose.
             let moved = skin
@@ -307,6 +307,20 @@ fn vulva_layer_rides_the_pelvis_in_hip_poses() {
                 m.rim_p95 * 1000.0,
                 m.rim_max * 1000.0
             );
+        };
+
+        for (pose_name, spec) in poses() {
+            check(pose_name, &spec);
+        }
+        // Gait poses (lead's gate audit saw area 0.216/0.080 and 75 opposed
+        // triangles around the aperture before this fix; they were the same
+        // femur-weighted host skin as hip flexion). Eight phases each.
+        for (motion, mname) in [(Motion::Walk, "walk"), (Motion::Run, "run")] {
+            for k in 0..8 {
+                let t = motion.period() * k as f32 / 8.0;
+                let spec = motion.pose(&person.anatomy, t);
+                check(&format!("{mname}{k}"), &spec);
+            }
         }
     }
 }
