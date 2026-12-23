@@ -119,6 +119,26 @@ are the largest of the values printed every 5 ms.
 It is not real time. A tenth of a second of crash takes a few minutes on four cores. It is the
 reference a quicker model is fitted to.
 
+## How it comes apart
+
+`strip.rs` takes any of them apart piece by piece, in the order a mechanic would, and puts it back:
+
+```rust
+let strip = Strip::of(&poplin::CAR);
+let mut job = Job::new(&strip);
+let engine = strip.find("engine block").unwrap();
+match job.take(engine) {
+    Ok(off) => {}                      // off the car: it and whatever hangs on it
+    Err(Stuck::First(l)) => {}         // these have to come off before it
+    Err(Stuck::Done) => {}             // it already is
+}
+```
+
+A `Card` is one line of the parts book: label, our own part number, page, weight, what holds it, what is in
+its way, and which way it comes out. `Strip::undo` lists the bolts, clips, glue and welds with the tool for
+each. `crumple book --car NAME` prints the whole book. Cars made elsewhere use
+`Strip::new(name, &pieces, &fixes)`.
+
 ## Pictures and films
 
 `trace.rs` is a small path tracer on the processor. SKY is any equirectangular `.hdr`.
