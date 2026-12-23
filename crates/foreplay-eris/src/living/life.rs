@@ -300,6 +300,8 @@ pub enum Act {
     Mourn(Id),
     /// In class.
     Study,
+    /// Making something of their own in a studio.
+    Make,
     Park,
     Fish,
     Steal,
@@ -359,6 +361,7 @@ pub enum Why {
     HeardOfWork,
     InLove,
     Grieves,
+    Idea,
 }
 
 impl Why {
@@ -391,6 +394,7 @@ impl Why {
             Self::HeardOfWork => "heard they need people",
             Self::InLove => "in love",
             Self::Grieves => "says goodbye",
+            Self::Idea => "cannot let go of an idea",
         }
     }
 }
@@ -448,6 +452,8 @@ pub struct Threads {
     pub law: EventId,
     pub home: EventId,
     pub love: EventId,
+    /// What they rent a studio for.
+    pub dream: EventId,
 }
 
 #[derive(Clone, Debug)]
@@ -495,10 +501,14 @@ pub enum Trade {
     Barkeep,
     Nurse,
     Officer,
+    /// In an office.
+    Desk,
+    /// In a lab.
+    Researcher,
 }
 
 impl Trade {
-    pub const COUNT: usize = 8;
+    pub const COUNT: usize = 10;
     pub const ALL: [Self; Self::COUNT] = [
         Self::Cook,
         Self::Clerk,
@@ -508,6 +518,8 @@ impl Trade {
         Self::Barkeep,
         Self::Nurse,
         Self::Officer,
+        Self::Desk,
+        Self::Researcher,
     ];
 
     pub fn name(self) -> &'static str {
@@ -520,17 +532,19 @@ impl Trade {
             "barkeep",
             "nurse",
             "officer",
+            "office worker",
+            "researcher",
         ][self as usize]
     }
 
     /// The least skill a boss will take.
     pub fn needs(self) -> f32 {
-        [0.2, 0.05, 0.45, 0.0, 0.1, 0.15, 0.55, 0.5][self as usize]
+        [0.2, 0.05, 0.45, 0.0, 0.1, 0.15, 0.55, 0.5, 0.25, 0.6][self as usize]
     }
 
     /// Cents an hour.
     pub fn wage(self) -> i64 {
-        [1500, 1300, 2100, 1300, 1700, 1400, 2600, 2400][self as usize]
+        [1500, 1300, 2100, 1300, 1700, 1400, 2600, 2400, 2200, 3600][self as usize]
     }
 }
 

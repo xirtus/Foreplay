@@ -79,7 +79,9 @@ mod live {
                 let r = l.roads[p.road as usize];
                 let d = l.nodes[r.b as usize] - l.nodes[r.a as usize];
                 format!(
-                    "{{\"r\":{},\"n\":{},\"k\":\"{:?}\",\"x\":{:.1},\"y\":{:.1},\"a\":{:.3}}}",
+                    "{{\"h\":{},\"f\":{},\"r\":{},\"n\":{},\"k\":\"{:?}\",\"x\":{:.1},\"y\":{:.1},\"a\":{:.3}}}",
+                    p.house.map_or(-1, |h| h as i64),
+                    p.floor,
                     p.road,
                     q(&p.name),
                     p.kind,
@@ -88,6 +90,7 @@ mod live {
                     d.y.atan2(d.x)
                 )
             }));
+            let houses = list(l.houses.iter().map(|h| q(&h.name)));
             let lights = list(
                 l.joins
                     .iter()
@@ -104,7 +107,7 @@ mod live {
                     }),
             );
             format!(
-                "{{\"name\":{},\"roads\":{roads},\"places\":{places},\"lights\":{lights}}}",
+                "{{\"houses\":{houses},\"name\":{},\"roads\":{roads},\"places\":{places},\"lights\":{lights}}}",
                 q(&l.towns[0].name)
             )
         }
@@ -241,16 +244,24 @@ mod live {
                 Owner::Person(i) => i as i64,
                 _ => -1,
             };
+            let idea = w.projects.iter().find(|x| x.place == place);
+            let idea = idea.map_or("null".into(), |x| {
+                let done = (x.done / x.takes * 100.0) as u32;
+                let name = &w.beings[x.who as usize].name;
+                let what = foreplay_eris::living::spaces::IDEAS[x.idea as usize];
+                format!("[{},{},{},{done}]", x.who, q(name), q(what))
+            });
             let till = w.firm(place).map_or(-1, |f| f.cash / 100);
             format!(
-                "{{\"name\":{},\"home\":{home},\"owner\":[{owner},{}],\"rent\":{},\"rooms\":{},\"value\":{},\"loan\":{},\"owed\":{},\"till\":{till},\"people\":{people}}}",
+                "{{\"name\":{},\"home\":{home},\"owner\":[{owner},{}],\"rent\":{},\"rooms\":{},\"value\":{},\"loan\":{},\"owed\":{},\"till\":{till},\"idea\":{idea},\"guests\":{},\"people\":{people}}}",
                 q(&w.land.places[place as usize].name),
                 q(&w.owner_name(place)),
                 e.rent / 100,
                 e.rooms,
                 e.value() / 100,
                 e.loan / 100,
-                e.owed
+                e.owed,
+                e.guests
             )
         }
 
