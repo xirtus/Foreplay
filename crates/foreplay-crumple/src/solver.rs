@@ -637,7 +637,7 @@ impl Crash {
         }
         self.time += step;
         self.tick += 1;
-        if self.tick % CHECK == 0 {
+        if self.tick.is_multiple_of(CHECK) {
             // only motion of one part against another brings new neighbours, not the drive itself
             let (x, was, whole) = (&self.x, &self.seen, &self.whole);
             let all = x.len().max(1) as f64;
@@ -918,11 +918,10 @@ impl Crash {
                     if deep <= 0.0 || deep > 0.25 {
                         return (0.0, 0.0);
                     }
-                    if let Some((a, b)) = w.half {
-                        if r.dot(across).abs() > a || r.y.abs() > b {
+                    if let Some((a, b)) = w.half
+                        && (r.dot(across).abs() > a || r.y.abs() > b) {
                             return (0.0, 0.0);
                         }
-                    }
                     let slow = v[i] - w.velocity;
                     let into = slow.dot(nrm);
                     // a lump's node speaks for its share of the lump
@@ -1071,13 +1070,14 @@ fn turn(y: f32, x: f32) -> f32 {
     }
     let r = lo / hi;
     let q = r * r;
-    let t = r * (0.999_977_26 + q * (-0.332_623_47 + q * (0.193_543_46 + q * (-0.116_432_87 + q * (0.052_653_32 - q * 0.011_912_12)))));
+    let t = r * (0.999_977_26 + q * (-0.332_623_47 + q * (0.193_543_46 + q * (-0.116_432_87 + q * (0.052_653_32 - q * 0.011_721_2)))));
     let t = if a > b { FRAC_PI_2 - t } else { t };
     let t = if x < 0.0 { PI - t } else { t };
     if y < 0.0 { -t } else { t }
 }
 
 /// Moment of one fold; returns the work done on it.
+#[allow(clippy::too_many_arguments)]
 fn hinge(b: &mut Fold, f: &mut [Vec3; 4], x: &[DVec3], v: &[Vec3], m: &[f32], k: &Stuff, left: f32, dt: f32) -> f64 {
     let n = b.n.map(|i| i as usize);
     let o = x[n[2]];

@@ -202,7 +202,7 @@ fn panels(b: &mut Bench) {
     let hood = |p: Vec3| (r(p).y - edge(r(p).x)).max(rear(p));
     let ahead = |p: Vec3| r(p).x - DOOR[0] - 0.004 * ease(1.15, 0.9, r(p).z);
     b.stage = 7;
-    let wing = front.drop(|p| fa(p)).drop(|p| -sill(p)).keep(|p| ahead(p) + GAP).keep(|p| edge(r(p).x) + GAP - r(p).y).drop(|p| (rear(p) - GAP).max(r(p).y - 0.80).max(-1.0));
+    let wing = front.drop(fa).drop(|p| -sill(p)).keep(|p| ahead(p) + GAP).keep(|p| edge(r(p).x) + GAP - r(p).y).drop(|p| (rear(p) - GAP).max(r(p).y - 0.80).max(-1.0));
     let wing_skin = wing.clone();
     b.sheet("front wing ~", fold(wing, 0.0024, 0.016), Finish::Paint, 0.9, 14.4, &mild);
     b.stage = 9;
@@ -241,7 +241,7 @@ fn panels(b: &mut Bench) {
     b.stage = 5;
     let bed = skin(&BED, &ra);
     let low = |p: Vec3| r(p).z - (0.560 + 0.020 * ease(3.4, 4.3, r(p).x) + 0.050 * ease(4.3, 4.86, r(p).x));
-    let side = bed.keep(|p| -low(p)).drop(|p| ra(p)).keep(|p| 0.850 - r(p).y - 0.072 * ease(4.835, 4.855, r(p).x) - 0.05 * ease(2.806, 2.800, r(p).x)).drop(|p| (r(p).y - 0.845).max(1.20 - r(p).z).max(r(p).x - 4.80).max(2.82 - r(p).x));
+    let side = bed.keep(|p| -low(p)).drop(ra).keep(|p| 0.850 - r(p).y - 0.072 * ease(4.835, 4.855, r(p).x) - 0.05 * ease(2.806, 2.800, r(p).x)).drop(|p| (r(p).y - 0.845).max(1.20 - r(p).z).max(r(p).x - 4.80).max(2.82 - r(p).x));
     let side_skin = side.clone();
     b.sheet("bedside ~", fold(side, 0.0026, 0.020), Finish::Paint, 0.9, 20.0, &mild);
     load_bed(b, &mild);

@@ -19,6 +19,7 @@ pub const CAR: Car = Car {
 
 pub const WHEELBASE: f32 = 2.438;
 pub const TRACK: f32 = 1.270;
+#[allow(clippy::approx_constant)] // a length, not a share of pi
 pub const HUB: f32 = 0.318;
 pub const TYRE: f32 = 0.332;
 
@@ -364,8 +365,8 @@ fn trim(s: &mut Shop<'_>, skin: &Skin, cover: &Mesh) {
     // mouth: a duct running back from the lip, and the slim bar across it
     let lip = skin.half(0.0085);
     let ring: Vec<Vec3> = {
-        let n = lip.points.iter().filter(|p| (-p.z + 0.862).abs() < 1e-4).copied().collect::<Vec<_>>();
-        n
+        
+        lip.points.iter().filter(|p| (-p.z + 0.862).abs() < 1e-4).copied().collect::<Vec<_>>()
     };
     let duct = Mesh::grid(12, ring.len() - 1, |a, b| {
         let p = ring[(b * (ring.len() - 1) as f32).round() as usize];
@@ -440,7 +441,7 @@ fn trim(s: &mut Shop<'_>, skin: &Skin, cover: &Mesh) {
     // twin pipes rising to the tail
     for (y, n) in [(0.043, "left"), (-0.043, "right")] {
         s.put(&format!("tail pipe {n}"), Mesh::tube(&path(&[at(2.55, y * 2.2, 0.185), at(2.80, y * 2.0, 0.205), at(3.05, y * 1.4, 0.250), at(3.30, y, 0.300), at(3.52, y, 0.338)], 0.01), 0.0235, 28), Finish::Chrome, 0.0012, 2.0, 5);
-        s.put(&format!("silencer {n}"), Mesh::sweep(&path(&[at(1.25, y * 3.0, 0.165), at(2.0, y * 3.0, 0.165)], 0.02), &ellipse(0.055, 0.045, 28), true, false, |_| Vec3::Y, |t| if t < 0.03 || t > 0.97 { 0.55 } else { 1.0 }), Finish::Steel, 0.0012, 6.0, 5);
+        s.put(&format!("silencer {n}"), Mesh::sweep(&path(&[at(1.25, y * 3.0, 0.165), at(2.0, y * 3.0, 0.165)], 0.02), &ellipse(0.055, 0.045, 28), true, false, |_| Vec3::Y, |t| if !(0.03..=0.97).contains(&t) { 0.55 } else { 1.0 }), Finish::Steel, 0.0012, 6.0, 5);
         s.put(&format!("exhaust pipe {n}"), Mesh::tube(&path(&[at(0.30, -0.24, 0.42), at(0.45, -0.22, 0.24), at(0.75, y - 0.15, 0.175), at(1.25, y * 3.0, 0.165)], 0.01), 0.022, 20).with(&Mesh::tube(&path(&[at(2.0, y * 3.0, 0.165), at(2.3, y * 2.6, 0.17), at(2.55, y * 2.2, 0.185)], 0.01), 0.022, 20)), Finish::Steel, 0.0016, 3.0, 5);
     }
     // wiper arms, all lying one way
@@ -467,7 +468,7 @@ fn cabin(s: &mut Shop<'_>, skin: &Skin) {
     let line = |k: &[Vec3]| Curve::new(&k.iter().map(|p| p.to_array()).collect::<Vec<_>>());
     let (a, b) = (line(&low), line(&high));
     let glass = |t: f32, h: f32| Vec3::from(a.at(a.len() * t)).lerp(Vec3::from(b.at(b.len() * t)), h) + Vec3::new(0.0, 0.012, 0.016) * (h * PI).sin() * (1.0 - t * 0.6);
-    s.put("windscreen", Mesh::grid(60, 24, |t, h| glass(t, h)).both().offset(0.0), Finish::Glass, 0.006, 8.0, 7);
+    s.put("windscreen", Mesh::grid(60, 24, glass).both().offset(0.0), Finish::Glass, 0.006, 8.0, 7);
     let rail = |f: &dyn Fn(f32) -> Vec3, n: usize| (0..=n).map(|i| f(i as f32 / n as f32)).collect::<Vec<_>>();
     let top = rail(&|t| glass(t, 1.0), 60);
     let foot = rail(&|t| glass(t, 0.0), 60);
@@ -712,7 +713,7 @@ fn works(s: &mut Shop<'_>, skin: &Skin) {
     }), Finish::Under, 0.0009, 3.5, 1);
     s.pair("front splash panel", Mesh::grid(40, 14, |a, b| {
         let t = a * PI * 0.99;
-        let (u, h) = (0.022 - 0.385 * t.cos(), 0.300 + 0.318 * t.sin());
+        let (u, h) = (0.022 - 0.385 * t.cos(), 0.300 + HUB * t.sin());
         at(u, 0.47 + (skin.flank(u, h).x - 0.482) * b, h)
     }), Finish::Under, 0.0007, 1.4, 8);
     s.put("fuel tank", boxed(at(3.00, 0.20, 0.50), [0.16, 0.09, 0.20], 0.03), Finish::Black, 0.0009, 34.0, 5);
@@ -856,7 +857,7 @@ pub fn make() -> (Vec<Piece>, Vec<Fix>) {
             ("rear leg", "boot floor", 0.09, 0.05, 8.0), ("rear leg", "rear bulkhead", 0.08, 0.05, 8.0), ("rear wheel arch", "body", 0.03, 0.045, 7.0), ("rear wheel arch", "boot floor", 0.09, 0.05, 6.0),
             ("rear leg", "tail panel", 0.08, 0.05, 7.0),
         ] {
-            seam(&n(a), if ["bonnet", "body", "floor", "bulkhead", "rear bulkhead", "boot floor", "tail panel"].contains(&b) { b } else { "" }.to_owned().as_str().is_empty().then(|| n(b)).as_deref().unwrap_or(b), reach, pitch, kn);
+            seam(&n(a), if ["bonnet", "body", "floor", "bulkhead", "rear bulkhead", "boot floor", "tail panel"].contains(&b) { b } else { "" }.to_owned().is_empty().then(|| n(b)).as_deref().unwrap_or(b), reach, pitch, kn);
         }
         seam(&n("door casing"), &n("door"), 0.09, 0.07, 5.0);
         seam(&n("screen pillar"), "screen top rail", 0.03, 0.02, 9.0);

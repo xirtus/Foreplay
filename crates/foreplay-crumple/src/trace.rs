@@ -447,11 +447,12 @@ impl Studio<'_> {
     fn meet(&self, o: Vec3, d: Vec3) -> Option<Surface> {
         let mut far = 1e4;
         let mut floor = None;
-        if let Some(g) = self.ground {
-            if d.y < 0.0 && o.y > 0.0 {
-                far = -o.y / d.y;
-                floor = Some(g);
-            }
+        if let Some(g) = self.ground
+            && d.y < 0.0
+            && o.y > 0.0
+        {
+            far = -o.y / d.y;
+            floor = Some(g);
         }
         if let Some(h) = self.bvh.hit(o, d, 1e-4, far, false) {
             let i = h.tri as usize;

@@ -414,7 +414,7 @@ fn face(b: &mut Bench) {
             let [u, y] = c.at(c.len() * s);
             let h = lo + (hi - lo) * t;
             let k = deep * (t * n * PI).sin().abs().powf(0.6);
-            let y = y + k * ease(0.0, 0.4, s) * if back { 1.0 } else { 1.0 };
+            let y = y + k * ease(0.0, 0.4, s);
             bend(u + k * (1.0 - ease(0.3, 0.7, s)) * if back { 1.0 } else { -1.0 }, y, h)
         })
     };

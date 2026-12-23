@@ -166,12 +166,11 @@ impl Mesh {
             'find: for x in -1..=1 {
                 for y in -1..=1 {
                     for z in -1..=1 {
-                        if let Some(l) = at.get(&[c.x + x, c.y + y, c.z + z]) {
-                            if let Some(&i) = l.iter().find(|&&i| out.points[i as usize].distance_squared(*p) <= tol * tol) {
+                        if let Some(l) = at.get(&[c.x + x, c.y + y, c.z + z])
+                            && let Some(&i) = l.iter().find(|&&i| out.points[i as usize].distance_squared(*p) <= tol * tol) {
                                 hit = Some(i);
                                 break 'find;
                             }
-                        }
                     }
                 }
             }

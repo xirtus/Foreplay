@@ -300,6 +300,7 @@ impl Bench {
     }
 
     /// The same, but something plainer does the crashing.
+    #[allow(clippy::too_many_arguments)]
     pub fn caged(&mut self, name: &str, mesh: Mesh, cage: Mesh, finish: Finish, mm: f32, mass: f32, of: &Matter) {
         self.sheet(name, mesh, finish, mm, mass, of);
         let n = self.parts.len();

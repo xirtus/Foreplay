@@ -59,8 +59,8 @@ pub fn part(scene: &mut Scene, points: &[Vec3], tris: &[[u32; 3]], worn: &[f32],
         F::Paint => Some((0.42, look(F::Steel, trim))),
         _ => None,
     };
-    if let Some((at, k)) = hurt {
-        if worn.iter().any(|w| *w > at) {
+    if let Some((at, k)) = hurt
+        && worn.iter().any(|w| *w > at) {
             scene.looks.push(k);
             for (s, w) in scene.look[from..].iter_mut().zip(worn) {
                 if *w > at {
@@ -68,7 +68,6 @@ pub fn part(scene: &mut Scene, points: &[Vec3], tris: &[[u32; 3]], worn: &[f32],
                 }
             }
         }
-    }
 }
 
 pub fn solid(scene: &mut Scene, m: &Mesh, k: Look) {
