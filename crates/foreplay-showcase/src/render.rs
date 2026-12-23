@@ -652,7 +652,7 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
         }
         "common" => String::new(),
         "water" => src("water.wgsl", include_str!("shaders/water.wgsl")),
-        "textured" => src("textured.wgsl", include_str!("shaders/textured.wgsl")),
+        "textured" => foreplay_rail::look::pile_wgsl() + &src("textured.wgsl", include_str!("shaders/textured.wgsl")),
         _ => format!("{}\n{}", src("post.wgsl", include_str!("shaders/post.wgsl")), src("grade.wgsl", include_str!("shaders/grade.wgsl"))),
     };
     format!("{common}\n{cas}\n{body}")
