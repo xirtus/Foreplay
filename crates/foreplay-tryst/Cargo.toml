@@ -1,0 +1,20 @@
+[package]
+name = "foreplay-tryst"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Tryst: the one frame every Foreplay graphics system draws into (one camera, one depth, one sun, one wind, one weather), with adapters for Tessera, Iguazu and the renderers that use them"
+
+[dependencies]
+bevy_math = { workspace = true }
+bytemuck = { workspace = true }
+foreplay-ground = { path = "../foreplay-ground" }
+foreplay-iguazu = { path = "../foreplay-iguazu" }
+tessera_scatter = { package = "foreplay-tessera-scatter", path = "../foreplay-tessera-scatter" }
+
+[dev-dependencies]
+naga = { version = "30.0.2", features = ["wgsl-in"] }
+
+[lints]
+workspace = true

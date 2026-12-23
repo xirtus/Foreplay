@@ -30,6 +30,8 @@ foreplay-skin = { path = "../foreplay-skin" }
 foreplay-persona = { path = "../foreplay-persona" }
 foreplay-ai = { path = "../foreplay-ai" }
 foreplay-assets = { path = "../foreplay-assets" }
+foreplay-tryst = { path = "../foreplay-tryst" }
+iguazu = { package = "foreplay-iguazu", path = "../foreplay-iguazu" }
 gltf = { workspace = true }
 
 [lints]
