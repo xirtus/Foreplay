@@ -501,3 +501,10 @@ pub fn square(s: &mut Scene) {
     }
     let _ = shifted;
 }
+
+/// Bare ground `size` metres across, gently uneven, with nothing on it: for a court or a square that
+/// the building lays itself.
+#[allow(dead_code)]
+pub fn plain(s: &mut Scene, size: f64) {
+    sheet(s, size, [0.0, 0.0], 0.3, 1.0, &|x, z| -0.05 + (fbm(x * 0.05, z * 0.05) - 0.5) * 0.12);
+}

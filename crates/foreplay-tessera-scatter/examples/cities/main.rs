@@ -46,6 +46,8 @@ const PAINT: u32 = 16;
 /// painted white-grey. Ids 40 and 41: 20-23 were already taken by the classical materials.
 const CLEAR_GLASS: u32 = 40;
 const WHITE_STEEL: u32 = 41;
+/// Copper weathered green.
+const VERDIGRIS: u32 = 42;
 
 fn material(s: Stuff) -> u32 {
     match s {
@@ -64,7 +66,16 @@ fn material(s: Stuff) -> u32 {
         Stuff::Limestone | Stuff::Travertine | Stuff::Sandstone => mat::LIMESTONE,
         Stuff::Bronze | Stuff::Gilt | Stuff::Verdigris => mat::BRASS,
         Stuff::Timber => DOOR_PAINT,
+        Stuff::Water => 22,
         _ => mat::DARK,
+    }
+}
+
+/// Old copper roofs gone green, gilt where it is gilt.
+fn copper(s: Stuff) -> u32 {
+    match s {
+        Stuff::Verdigris => VERDIGRIS,
+        _ => material(s),
     }
 }
 
@@ -196,6 +207,18 @@ fn main() -> Res<()> {
         let t = Instant::now();
         let mut s = load(&arc_de_triomphe(&ArcSpec::default())?, "arc de triomphe", t);
         land::square(&mut s);
+        draw_clear(&s, shader, &views, &opt)?;
+    }
+    let views = [
+        View { name: "zwinger", cam: cam([-40.0, 1.7, -30.0], [80.0, 9.0, 20.0], 62.0, 0.12, 0.5, 1500.0), sun: ([30.0, 10.0, 0.0], 120.0), reach: 220.0, exposure: 0.50 },
+        View { name: "zwinger_crown", cam: cam([-14.0, 1.7, -20.0], [0.0, 16.0, -62.0], 58.0, 0.0, 0.5, 900.0), sun: ([0.0, 15.0, -60.0], 30.0), reach: 120.0, exposure: 0.50 },
+        View { name: "zwinger_wall", cam: cam([60.0, 1.7, 8.0], [104.0, 11.0, -8.0], 60.0, 0.0, 0.5, 900.0), sun: ([95.0, 10.0, 20.0], 40.0), reach: 120.0, exposure: 0.50 },
+        View { name: "zwinger_moat", cam: cam([-70.0, 3.0, -125.0], [0.0, 12.0, -62.0], 56.0, 0.1, 0.5, 1500.0), sun: ([0.0, 12.0, -62.0], 90.0), reach: 200.0, exposure: 0.50 },
+    ];
+    if views.iter().any(wants) {
+        let t = Instant::now();
+        let mut s = load_with(&foreplay_polyamour::city_dresden::zwinger(&Default::default())?, "zwinger", t, copper);
+        land::plain(&mut s, 500.0);
         draw_clear(&s, shader, &views, &opt)?;
     }
     // the Reichstag stands 40 m back, clear of the trees of the square

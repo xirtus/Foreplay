@@ -283,6 +283,12 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
                 if (s.a < 0.5) { o.glow = room(s, v, n0) * 1.4; }
             }
         }
+        case 42u: {                                            // copper weathered to verdigris, streaked darker down the slope
+            let g = fbm3(w * vec3f(3.0, 0.6, 3.0));
+            var c = mix(vec3f(0.20, 0.36, 0.30), vec3f(0.33, 0.50, 0.42), g);
+            c = mix(c, vec3f(0.10, 0.14, 0.11), 0.35 * smoothstep(0.55, 0.9, fbm3(w * vec3f(9.0, 0.4, 9.0))));
+            o.albedo = c * (0.92 + 0.1 * r); o.rough = 0.62; o.f0 = 0.04;
+        }
         case 41u: {                                            // steel painted white-grey
             var c = vec3f(0.62, 0.63, 0.62) * (0.95 + 0.06 * fbm3(w * 0.8));
             o.albedo = c; o.rough = 0.42; o.f0 = 0.05;
