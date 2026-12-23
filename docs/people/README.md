@@ -24,6 +24,9 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
 Every part of the face can be moved, and faces follow hormones, age and weight:
 see [face-controls.md](face-controls.md).
 
+## Under the skin
+`BodyScan::builtin().fit(..)` puts real bones, muscles and organs inside any person: [inner-body.md](inner-body.md).
+
 ## How it works
 - **Body**: Meta MHR scan space (Apache-2.0, shipped cooked in `crates/foreplay-people/data`).
   Component 1 is the female(+)/male(−) build axis (value from Persona's fitted presets); component 0

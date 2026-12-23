@@ -12,6 +12,8 @@
 const NB: u32 = 5u;
 const FERN: u32 = 9u;           // species::FIRST_UNDERSTORY
 const HAZEL: u32 = 10u;
+// species below this are broadleaf trees
+const BROADLEAVES: u32 = 4u;
 const CAP1: f32 = 0.3;
 const CAP2: f32 = 0.09;
 const CAP3: f32 = 0.03;
@@ -78,9 +80,12 @@ fn cull(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (is_log && m < frame.lod.w * 4.0) {
         return;
     }
-    // a shrub close by keeps its thin stems and many leaves of their own size
+    // a shrub or young tree close by keeps its thin stems and many leaves near their own size
+    let close = smoothstep(50.0, 220.0, m);
     if (a.species == HAZEL) {
-        frac = max(frac, 0.7 * smoothstep(50.0, 220.0, m));
+        frac = max(frac, 0.7 * close);
+    } else if (a.species < BROADLEAVES && a.height * t.scale < 11.0) {
+        frac = max(frac, 0.4 * close);
     }
     var level = 3u;
     if (frac > CAP1) {

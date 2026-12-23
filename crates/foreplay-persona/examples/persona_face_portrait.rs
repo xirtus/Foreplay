@@ -27,9 +27,10 @@ use std::io::Write as _;
 
 use bevy_math::{Mat3, Vec3};
 use foreplay_people::ScanExpression;
-use foreplay_people::basis::head_size_offset;
-use foreplay_people::{Expression, Motion, Person, PersonRecipe};
+use foreplay_people::basis::{Basis, head_size_offset};
+use foreplay_people::{Expression, FaceMuscles, Motion, Person, PersonRecipe};
 use foreplay_persona::face_build::{FaceBuild, FaceShift};
+use foreplay_persona::face_tissue::{FaceTissue, SCANNED};
 use foreplay_persona::face_control::{FaceControls, FaceMesh};
 use foreplay_persona::face_cast::{CastMember, cast_member};
 use foreplay_persona::people_bridge::{FACE_LOOKS, HeadCarry, lash_length, look_sculpt, people_params, persona_person, scan_person_params, shape_space};
@@ -524,6 +525,45 @@ fn scan_numbers(s: &str, sex: f32) -> Vec<f32> {
     numbers.collect()
 }
 
+/// The fine head with a person's own muscles at work: MHR's shapes at full
+/// detail, plus what this person's tissue changes about them.
+fn act_out(sp: &PersonaShapeSpace, own: &FaceTissue, m: &FaceMuscles, head: &[Vec3], height: f32) -> Vec<Vec3> {
+    let k = height * 100.0 / foreplay_persona::face_sculpt::MEAN_HEIGHT_CM;
+    let w = own.weights(m);
+    let mut fine = w;
+    for k in SCANNED {
+        fine[k] = 0.0;
+    }
+    let basis = Basis::builtin();
+    // This head on the game mesh: each vertex goes where its place on the
+    // fine mesh went.
+    let to_fine = |p: &[f32; 3]| {
+        let p = Vec3::from(*p);
+        let near = |a: &&usize, b: &&usize| {
+            sp.mean[**a].distance_squared(p).total_cmp(&sp.mean[**b].distance_squared(p))
+        };
+        let all: Vec<usize> = (0..head.len()).filter(|&i| (sp.mean[i].y - p.y).abs() < 0.004).collect();
+        all.iter().min_by(near).map_or(p * k, |&i| p * k + head[i] - sp.mean[i] * k)
+    };
+    let rest: Vec<[f32; 3]> = basis
+        .base
+        .iter()
+        .map(|p| if p[1] > 1.4 { to_fine(p).to_array() } else { (Vec3::from(*p) * k).to_array() })
+        .collect();
+    let shapes = own.shapes(&rest, k);
+    let mut change = vec![[0.0; 3]; basis.base.len()];
+    shapes.add_into(&mut change, &w, 1.0);
+    basis.expressions.add_into(&mut change, &fine, -1.0);
+    let change = HeadCarry::new(&sp.mean, &sp.faces).apply(&change);
+    let moved = sp.evaluate_with_face(&[], &[], &fine, height);
+    let still = sp.evaluate_with_face(&[], &[], &[], height);
+    let mut out = head.to_vec();
+    for (i, o) in out.iter_mut().enumerate() {
+        *o += moved[i] - still[i] + change[i] * k;
+    }
+    out
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let out = args[1].clone();
@@ -543,6 +583,8 @@ fn main() {
     let mut expression = Expression::Neutral;
     let mut controls = FaceControls::default();
     let mut build: Vec<(String, f32)> = Vec::new();
+    let mut act: Option<FaceMuscles> = None;
+    let mut tissue: Option<String> = None;
     let mut yaw = 0.0_f32;
     let mut pitch = 0.0_f32;
     let mut camera_rise: Option<f32> = None;
@@ -595,6 +637,15 @@ fn main() {
                     .expect("scanned expression name");
                 scan_expression = Some((e, amount.parse().expect("amount")));
             }
+            // An expression by the person's own muscles, `Smile=0.8`: see
+            // `face_tissue`. `--tissue SEED` picks whose, `average` nobody's.
+            "--act" => {
+                let (name, amount) = v.split_once('=').unwrap_or((&v, "1"));
+                let e = Expression::ALL.into_iter().find(|e| e.name().replace('_', "").eq_ignore_ascii_case(name));
+                let full = e.expect("expression name").muscles();
+                act = Some(FaceMuscles::default().lerp(&full, amount.parse().expect("amount")));
+            }
+            "--tissue" => tissue = Some(v.clone()),
             // Another build for the same face: see `face_build`.
             "--build" => {
                 for part in v.split(',') {
@@ -788,7 +839,7 @@ fn main() {
             params.sculpt = Default::default();
         }
     }
-    let shift = {
+    let (built, shift) = {
         let mut from = FaceBuild::typical(params.sex_spectrum);
         from.age_years = params.age_years;
         let mut to = from;
@@ -802,7 +853,7 @@ fn main() {
                 _ => panic!("no such build value: {name}"),
             }
         }
-        from.shift_to(&to)
+        (to, from.shift_to(&to))
     };
     // The bones stay those of the face as it was made.
     let born = params.sex_spectrum;
@@ -903,6 +954,21 @@ fn main() {
         });
         for (p, d) in head.iter_mut().zip(moves) {
             *p += d;
+        }
+        if let Some(m) = &act {
+            let own = match tissue.as_deref() {
+                Some("average") => FaceTissue { build: built, ..FaceTissue::AVERAGE },
+                Some(seed) => FaceTissue::of(seed.parse().expect("seed"), built),
+                None => FaceTissue::of(u64::from(params.seed), built),
+            };
+            head = act_out(sp, &own, m, &head, height);
+            let m = own.act(m);
+            let both = |v: [f32; 2]| 0.5 * (v[0] + v[1]).min(2.0);
+            // The wrinkles follow the muscles.
+            params.smile = both(m.zygomaticus_major);
+            params.brow_raise = both(m.frontalis_inner);
+            params.frown = both(m.corrugator);
+            params.squint = both(m.orbicularis_oculi);
         }
         let mouth = MouthRig::new(&mean_cm).pose(&mean_cm, &head);
         let faces = r.visible_faces(&head);
