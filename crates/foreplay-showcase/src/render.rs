@@ -2055,7 +2055,7 @@ impl Renderer {
             if let Some(mut ts) = this.tryst_spray.as_ref().map(std::cell::RefCell::borrow_mut) {
                 let frame = ts.frame(viewm, proj, view.eye, view.fov_deg, iw, ih, near, &env, view.time);
                 let sun = foreplay_tryst::falls::SunMap { depth: &this.shadow_layers[0], sampler: &this.sampler_shadow, matrix: shadow_mat, bias: 0.0015 };
-                ts.prepare(&this.device, &this.queue, &frame, &t.v_depth, sun);
+                ts.prepare(&this.device, &this.queue, &frame, &t.v_depth, sun, &t.v_hdr);
                 ts.simulate(&this.device, &this.queue, &mut enc, &frame, live);
                 if !live && std::env::var_os("FP_TRYST_LOG").is_some() {
                     this.queue.submit(Some(std::mem::replace(&mut enc, this.device.create_command_encoder(&Default::default())).finish()));
@@ -2067,7 +2067,7 @@ impl Renderer {
         if let (Some(fl), Some(gr)) = (&this.tryst_floor, &this.grass) {
             let mut fl = fl.borrow_mut();
             let frame = crate::tryst::frame(viewm, proj, view.eye, view.fov_deg, iw, ih, near, &env, view.time);
-            if let Err(e) = fl.prepare(&this.device, &this.queue, &mut enc, &gr.field, &frame) {
+            if let Err(e) = fl.prepare(&this.device, &this.queue, &mut enc, &gr.field, &frame, near_on.then_some(shadow_near)) {
                 eprintln!("[render] Tryst floor: {e}");
             }
             if !live {
@@ -2154,6 +2154,9 @@ impl Renderer {
                 if has_tex {
                     rp.set_pipeline(&this.p_tex_shadow);
                     this.draw_tex(&mut rp, textured, Some(false), near_keep);
+                }
+                if let Some(fl) = &this.tryst_floor {
+                    fl.borrow().draw_shadow(&mut rp);
                 }
             }
         }

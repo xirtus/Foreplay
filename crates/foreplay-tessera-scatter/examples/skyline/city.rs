@@ -43,6 +43,8 @@ pub fn material(s: Stuff) -> u32 {
         Stuff::Glass | Stuff::StainedGlass => mat::GLASS,
         Stuff::Bronze | Stuff::Gilt => mat::BRASS,
         Stuff::Paving => mat::SIDEWALK,
+        Stuff::Water => 22,
+        Stuff::Earth => mat::PARK,
         Stuff::Timber => mat::BARK,
         _ => mat::DARK,
     }
@@ -136,7 +138,8 @@ fn surface(x0: f64, x1: f64, z0: f64, z1: f64, step: f64, lift: &dyn Fn(f64, f64
 
 /// Lays the streets, sidewalks, kerbs and lamps of a grid. `near` is where the eye looks; lamps
 /// and fine steps are laid only within `reach` of it.
-pub fn streets(s: &mut Scene, g: &Grid, near: DVec2, reach: f64) {
+/// `open`: lots [x0, x1, z0, z1] left unpaved, where a building lays its own plaza.
+pub fn streets(s: &mut Scene, g: &Grid, near: DVec2, reach: f64, open: &[[f64; 4]]) {
     let e = g.extent;
     for r in &g.avenues {
         let crown = |x: f64, z: f64, r: &Road| {
@@ -195,7 +198,28 @@ pub fn streets(s: &mut Scene, g: &Grid, near: DVec2, reach: f64) {
             0.02 + 0.06 * (d / 4.0).min(1.0)
         };
         let step = if DVec2::new((x0 + x1) * 0.5, (z0 + z1) * 0.5).distance(near) < reach { 2.0 } else { 6.0 };
-        s.once(&surface(x0, x1, z0, z1, step, &fall, None), mat::SIDEWALK, DVec3::ZERO, 0.0);
+        // pave the block, leaving out any open lot inside it
+        let mut parts = vec![[x0, x1, z0, z1]];
+        for o in open {
+            let mut next = Vec::new();
+            for p in parts {
+                let [a0, a1, b0, b1] = p;
+                let (c0, c1, d0, d1) = (o[0].max(a0), o[1].min(a1), o[2].max(b0), o[3].min(b1));
+                if c0 >= c1 || d0 >= d1 {
+                    next.push(p);
+                    continue;
+                }
+                for q in [[a0, c0, b0, b1], [c1, a1, b0, b1], [c0, c1, b0, d0], [c0, c1, d1, b1]] {
+                    if q[1] - q[0] > 0.05 && q[3] - q[2] > 0.05 {
+                        next.push(q);
+                    }
+                }
+            }
+            parts = next;
+        }
+        for [a0, a1, b0, b1] in parts {
+            s.once(&surface(a0, a1, b0, b1, step, &fall, None), mat::SIDEWALK, DVec3::ZERO, 0.0);
+        }
         // kerbs in lengths of 3 m
         let close = |x: f64, z: f64| DVec2::new(x, z).distance(near) < reach;
         for (a, b2) in [((x0, z0), (x1, z0)), ((x1, z0), (x1, z1)), ((x1, z1), (x0, z1)), ((x0, z1), (x0, z0))] {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Moire: silver, from the year 1967, with two doors of glass from the roof to the sill, so that
+//! Organdy: silver, from the year 1967, with two doors of glass from the roof to the sill, so that
 //! all four silver seats stand in a shop window. A roof of glass too, honeycomb on the dash, a
 //! straight six across the tail under black tiles laid like a roof.
 
@@ -12,7 +12,7 @@ use bevy_math::{Quat, Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_6, PI, TAU};
 
 pub const CAR: Car = Car {
-    name: "moire",
+    name: "organdy",
     trim: Trim { paint: [0.560, 0.565, 0.560], second: [0.400, 0.010, 0.012], metal: 0.70, seats: [0.430, 0.430, 0.415], carpet: [0.110, 0.108, 0.104] },
     weighs: 1310.0,
     drives: Drives { low: true, top_speed: 62.0, to_sixty: 9.0, grip: 0.95, front_drive: 0.0, redline_rpm: 7000.0, drag_area: 0.56, spring: 34_000.0 },

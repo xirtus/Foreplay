@@ -34,12 +34,20 @@ pub const SETS: &[(&str, &[Landmark])] = &[
     ("Classical", CLASSICAL),
     ("Roman", ROMAN),
     ("Iron and glass", IRON_GLASS),
+    ("Woods", crate::woods_cabin::SET),
+    ("Desert tents", crate::caravan_tent::SET),
+    ("Morocco", crate::morocco_riad::SET),
+    ("Morocco kasbahs", crate::morocco_kasbah::SET),
+    ("Morocco mosques", crate::morocco_mosque::SET),
     ("Gothic", crate::gothic_landmarks::SET),
     ("Great domes", crate::dome_landmarks::SET),
     ("San Francisco and the World's Fairs", crate::sf_fair_landmarks::SET),
     ("Skyline", crate::skyline_kit::SET),
     ("Washington", crate::us_landmarks::WASHINGTON),
     ("New York", crate::us_landmarks::NEW_YORK),
+    ("London", crate::city_london::SET),
+    ("Paris", crate::city_paris::SET),
+    ("Berlin", crate::city_berlin::SET),
 ];
 
 /// All landmarks of all sets.
