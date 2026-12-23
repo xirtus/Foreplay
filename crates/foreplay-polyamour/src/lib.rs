@@ -138,6 +138,7 @@ pub mod dc_lincoln_memorial;
 pub mod nyc_liberty_figure;
 pub mod nyc_statue_of_liberty;
 pub mod dc_lincoln_statue;
+pub mod dc_capitol;
 pub mod dc_jefferson_memorial;
 pub mod dc_supreme_court;
 pub mod us_landmarks;
