@@ -164,8 +164,7 @@ mod on_the_card {
         queue.submit([enc.finish()]);
         to.slice(..).map_async(wgpu::MapMode::Read, |r| r.expect("map"));
         dev.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
-        let v = to.slice(..).get_mapped_range().expect("mapped").to_vec();
-        v
+        to.slice(..).get_mapped_range().expect("mapped").to_vec()
     }
 
     fn half(b: [u8; 2]) -> f32 {

@@ -1714,6 +1714,44 @@
     "notes": ""
   },
   {
+    "id": "old-flame",
+    "name": "Old Flame (fire, smoke, dust, explosions and hot steel)",
+    "category": "vfx",
+    "summary": "Moving gas on the graphics card: petrol explosions, pool fires, fire breath and the dust of falling buildings, all from one solver in which heat swells the air, fuel needs oxygen to burn and dust weighs. Blasts tell when and how hard their pressure wave hits a piece. Steel members heat by the European fire rules, and steel frames bend, buckle, tear and drip.",
+    "status": "experimental",
+    "crate": "foreplay-flame",
+    "paths": [
+      "crates/foreplay-flame"
+    ],
+    "entry": [
+      "Gas",
+      "Source",
+      "Puff",
+      "Blast",
+      "Breath",
+      "Member",
+      "Frame"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "veil"
+    ],
+    "tags": [
+      "fire",
+      "smoke",
+      "dust",
+      "explosions",
+      "destruction"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-flame/README.md"
+    ],
+    "repo": "",
+    "notes": "Films: cargo run --release -p foreplay-flame --features film --bin flame -- --scene breath --out DIR. Browser page: crates/foreplay-flame/web/build.sh. Without the gas feature: blast, breath, steel and frame as plain CPU code. Units: metres, Y up."
+  },
+  {
     "id": "oxide-mst",
     "name": "Oxide (standalone Hyper MST)",
     "category": "gameplay",
@@ -2778,6 +2816,39 @@
     "docs": [],
     "repo": "",
     "notes": "The cars made of parts wait in groups along the coast road, the first near the harbour, and are fetched when the player comes near (worked out once, then kept in the cache folder). `--spawn parts` lines the first seven up, `--spawn parts:denim,twill` the ones named, `--spawn parts_crash` sets up a ram. Planned: xtricky crawler drivetrain (4L), ruts, mud coat, fords. Report: /mnt/project-files/suprasurfer-island/reports/xtricky-driving-integration.md"
+  },
+  {
+    "id": "veil",
+    "name": "Veil (one renderer for fire, smoke and dust)",
+    "category": "vfx",
+    "summary": "Draws any box of 3D texture that holds heat, soot and dust: soot glows by its temperature, sun and sky light the billows, fire lights the smoke and everything near it, and smoke casts shadows on the scene. Reads the depth buffer, works at full or reduced size, and runs in a browser with WebGPU.",
+    "status": "experimental",
+    "crate": "foreplay-veil",
+    "paths": [
+      "crates/foreplay-veil"
+    ],
+    "entry": [
+      "Veil",
+      "Volume",
+      "Look",
+      "Shot"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "fire",
+      "smoke",
+      "dust",
+      "volumes",
+      "rendering"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-veil/README.md"
+    ],
+    "repo": "",
+    "notes": "Fill a Volume yourself or take one from Old Flame's Gas::volume(). Surfaces take the light with SURFACE_WGSL."
   },
   {
     "id": "verifier",

@@ -173,7 +173,8 @@ try {
   requestAnimationFrame(t => { last = taken = t; frame(t); });
 } catch (e) {
   broken = true;
-  say(String(e?.message ?? e));
+  const text = String(e?.message ?? e);
+  say(/no adapters|adapter found/.test(text) ? 'The browser has WebGPU but gives this page no graphics card. Try a current Chrome, Edge or Safari with hardware acceleration switched on.' : text);
 }
 </script>
 </body>

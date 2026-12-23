@@ -49,7 +49,7 @@ impl Breath {
         let k = along / self.reach;
         // burning keeps it hot over most of its length
         let core = if k < 0.7 { 1.0 } else { (1.0 - (k - 0.7) / 0.6).max(0.0) };
-        Gust { temperature: 293.0 + 1750.0 * near * core * self.open, speed: self.speed() * self.open * near * (self.mouth_radius / wide).min(1.0).max(0.15) }
+        Gust { temperature: 293.0 + 1750.0 * near * core * self.open, speed: self.speed() * self.open * near * (self.mouth_radius / wide).clamp(0.15, 1.0) }
     }
 }
 
