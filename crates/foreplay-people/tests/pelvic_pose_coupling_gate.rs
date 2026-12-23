@@ -388,21 +388,44 @@ fn wrapped_pubic_landmark_follows_the_skin() {
         }
     }
     let old = p.pelvic.rest_positions.clone();
+    let old_anchors: Vec<usize> = (0..p.pelvic.vertex_count())
+        .map(|i| p.pelvic.anchor_vertex(i) as usize)
+        .collect();
+    // The old absolute 20 mm bar depended on how tall the registered grid
+    // footprint happens to be (Mandy's is shorter; the same bump gave 16.3 mm
+    // there and still a real shift). Calibrate against the displacement the
+    // wrap actually applies to the layer's host anchors instead: the rebuilt
+    // layer must follow at least 90 % of the mean vertical bump its anchors
+    // received (measured on e63: 1.000 with the landmark carry, 0.793 without it).
+    // A footprint change moves numerator and denominator together.
+    let expected_dy = old_anchors.iter().map(|&a| d[a][1]).sum::<f32>() / old_anchors.len() as f32;
+    assert!(
+        expected_dy > 0.010,
+        "the test bump must actually move the layer's anchors (mean {:.3} mm)",
+        expected_dy * 1000.0
+    );
     p.add_rest_offsets(&d);
     p.rebuild_pelvic();
     let rest = p.rest_skin();
     let inner = aperture_loop(&p);
     assert!(inner.len() >= 8);
     let mean_y = |v: &[[f32; 3]]| v.iter().map(|q| q[1]).sum::<f32>() / v.len() as f32;
-    // Registered geometry: the grid now covers only the vulva window (bottom
-    // -0.00433 h instead of -0.028 h), so the same 36 mm anterior bump
-    // averages 16.3 mm over the new anchor footprint instead of >20 mm. The
-    // layer does follow; threshold recalibrated to the measured footprint.
-    let delta = mean_y(&p.pelvic.rest_positions) - mean_y(&old);
-    eprintln!("wrapped mean_y delta {delta:.5} (registered footprint)");
+    let mean_delta = mean_y(&p.pelvic.rest_positions) - mean_y(&old);
+    eprintln!(
+        "wrapped mean-y delta {:.3} mm = {:.3} of the {:.3} mm mean bump on its anchors \
+         (old {} verts -> new {} verts, pubic landmark {:.1} mm)",
+        mean_delta * 1000.0,
+        mean_delta / expected_dy,
+        expected_dy * 1000.0,
+        old.len(),
+        p.pelvic.rest_positions.len(),
+        p.pelvic.pubic_landmark()[0] * 1000.0
+    );
     assert!(
-        delta > 0.014,
-        "rebuilt layer did not follow the wrapped pubis (delta {delta:.5})"
+        mean_delta > 0.90 * expected_dy,
+        "rebuilt layer did not follow the wrapped pubis (mean-y delta {:.3} mm of {:.3} mm expected)",
+        mean_delta * 1000.0,
+        expected_dy * 1000.0
     );
     let m0 = measure(&p, &rest, &inner);
     assert!(m0.rim_p95 < 0.0005, "wrapped rim not flush: {}", m0.rim_p95);

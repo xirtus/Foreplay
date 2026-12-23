@@ -311,3 +311,50 @@ Changed files in this addendum: only
 `crates/foreplay-people/tests/pelvic_pose_coupling_gate.rs` (inversion
 metric + bump centre) and this doc; the probe's inversion metric now uses
 the same host-frame rotation so its diagnostics agree.
+
+## Follow-up addendum — after rim feather (master-merge e63f723a / 33b0eb1e)
+
+Branch `codex/genny-pose-coupling-merge2` from `codex/genny-master-merge`
+@e63f723a. Reported after the rim feather: Mandy 1 rest-layer inverted
+triangle, and the wrapped-pubis bump `mean_y` delta 16.33 mm < 20 mm.
+
+**Reproduction:** both failures reproduce exactly at `33b0eb1e` (the
+vulva-registration branch's gate source, 72 lines behind e63f723a's gate):
+`assertion left == right failed: mandy: rest layer inverted 1`, and
+`rebuilt layer did not follow the wrapped pubis`. They do **not** reproduce
+on e63f723a here: `git merge-base --is-ancestor 8c891f98 e63f723a` is true
+and e63's gate already has the host-frame inversion metric and the
+`pubic_landmark()`-centred bump; release + debug + 5 repeated release runs
+all pass. If the intent is to test `33b0eb1e`'s pre-fix gate, that tree
+still has the old sign-product metric and the 0.49 h bump.
+
+**Mandy's triangle is the same sliver artifact class as Vicky's.**
+Old sign-product metric, current geometry: triangle ti **3285**, verts
+[1702, 1824, 1823], layer area **0.2715 mm²** vs host 90.08 mm²,
+cos(layer normal, host normal) **−7.4e-5 → 90.0043°**; `place(rest)`
+deviates from `rest_positions` by up to 1.19e-6 m (nr·hr = −7.29e-15,
+np·hp = +1.32e-14). It is a collar/wall sliver a hair past perpendicular,
+not a fold. Under the host-frame-rotation metric it is not an inversion
+(rest inverted = 0). Current post-feather layer: 19,607 verts / 38,560 tris
+/ 42-vertex aperture loop; rest introitus throat-ring span 18.62 mm (Mandy
+18.64), area 176.9 (177.2) mm²; rim 0.2142 mm; grid p50 1.456 / p95 5.968 /
+max 8.568 mm (Mandy 1.463 / 5.973 / 8.575). Rest stretch 0.992..1.008,
+0 inverted. All hip, combined, squat, 8 Walk + 8 Run phases stay identical
+to rest (gate output).
+
+**Wrap-follow threshold re-calibrated (footprint-independent).** The layer's
+pubic landmark after registration is 964.9 mm and its grid footprint is
+shorter. Instead of the absolute 20 mm bar the gate now requires the rebuilt
+layer's mean-y rise to be **≥ 0.90 × the mean vertical bump applied to the
+layer's host anchors** (`expected_dy`, taken over the old layer's
+`anchor_vertex` set; the bump itself must move them >10 mm). Measured on
+e63: with the landmark carry **31.696 mm = 1.000 × 31.696 mm** expected;
+with the carry temporarily disabled **26.711 mm = 0.793 × 33.698 mm** → the
+follow check itself now fails (and the wrapped hip_flex45 shear assertion
+also fails: stretch max 1.0972 > 1.06). A footprint change moves numerator
+and denominator together, so this is calibratable; the old 20 mm bar would
+have passed the no-carry 26.7 mm case and was never the discriminator.
+The gate prints both delta and ratio (`--nocapture`).
+
+Only the gate test (relative follow bound + eprintln) and this doc changed
+in this follow-up; no production code.
