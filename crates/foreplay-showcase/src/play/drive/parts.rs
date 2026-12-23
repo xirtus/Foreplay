@@ -244,6 +244,8 @@ fn paint(f: Finish, trim: &Trim) -> Paint {
         Finish::Dial => m([0.02; 3], 0.0, 0.3, 0.5),
         Finish::Carbon => lacquer([0.022, 0.022, 0.024], 0.2),
         Finish::Gold => m([0.80, 0.52, 0.17], 1.0, 0.22, 1.0),
+        Finish::Fascia => m(trim.seats, 0.0, 0.55, 0.6),
+        Finish::FasciaDark => m(trim.carpet.map(|c| c * 0.55), 0.0, 0.55, 0.6),
         Finish::Titanium => m([0.46, 0.40, 0.34], 1.0, 0.30, 0.8),
     }
 }
