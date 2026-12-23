@@ -17,8 +17,8 @@
     "ConstraintGraph",
     "FhdaInterface",
     "RemeshSpec",
-    "brickwork::lay",
-    "signwriting::write"
+    "Brickwork",
+    "Lettering"
   ],
   "used_by": [],
   "controls": {},
