@@ -154,6 +154,7 @@ mod uv_raster_pack;
 pub mod uv_seams;
 pub mod vdb_mesh;
 pub mod vellum_authoring;
+pub mod landmark_far;
 pub mod landmark_set;
 pub mod roman_arch;
 pub mod roman_landmarks;
