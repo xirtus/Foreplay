@@ -60,7 +60,7 @@ fn flank(u: f32, h: f32) -> f32 {
 }
 
 /// The nose in level slices: height, how far ahead it reaches, half its width, where it ends.
-const NOSE: [[f32; 4]; 9] = [[0.712, -0.030, 0.108, 0.250], [0.735, -0.105, 0.146, 0.270], [0.775, -0.150, 0.170, 0.285], [0.820, -0.146, 0.186, 0.290], [0.880, -0.092, 0.190, 0.290], [0.950, -0.012, 0.182, 0.292], [1.020, 0.070, 0.164, 0.300], [1.080, 0.136, 0.140, 0.318], [1.212, 0.262, 0.072, 0.362]];
+const NOSE: [[f32; 4]; 9] = [[0.712, -0.030, 0.108, 0.250], [0.735, -0.105, 0.146, 0.270], [0.775, -0.150, 0.170, 0.285], [0.820, -0.146, 0.186, 0.290], [0.880, -0.092, 0.190, 0.290], [0.950, -0.012, 0.182, 0.292], [1.020, 0.070, 0.164, 0.300], [1.080, 0.136, 0.140, 0.3185], [1.212, 0.262, 0.072, 0.362]];
 
 fn nose(h: f32, s: f32) -> Vec3 {
     let c = |i: usize| glide(&NOSE.map(|r| [r[0], r[i]]), h);
@@ -157,7 +157,7 @@ fn arm(b: &mut Bench, pivot: Vec3, rear: Vec3) {
     let (low, top) = (at(0.990, 0.0, 0.300), at(0.905, 0.0, 0.640));
     shock(b, "shock", low, top, 0.034, 0.0052, 8.0, Finish::Second, 2.6);
     b.lump("shock can", turned(at(0.960, 0.052, 0.590), at(0.10, 0.0, 1.0), &[[0.0, 0.0], [0.0, 0.018], [0.004, 0.021], [0.086, 0.021], [0.092, 0.017], [0.096, 0.008], [0.096, 0.0]], 36), Finish::Gold, 0.4, "shock");
-    b.lump("shock link", casting(&[[0.880, 0.268], [0.888, 0.300], [0.990, 0.318], [1.070, 0.330], [1.075, 0.300], [0.990, 0.280]], -0.030, 0.030, 0.005, 0.0), Finish::Alloy, 0.7, "shock");
+    b.lump("shock link", casting(&[[0.880, 0.268], [0.888, 0.300], [0.990, 0.3185], [1.070, 0.330], [1.075, 0.300], [0.990, 0.280]], -0.030, 0.030, 0.005, 0.0), Finish::Alloy, 0.7, "shock");
     b.bolt_once("frame cross tube", "shock damper", at(0.890, 0.0, 0.610), 26.0);
     b.bolt_once("swing arm bridge", "shock damper", at(1.000, 0.0, 0.350), 30.0);
     // scoop: a tray of three planes that feeds the tyre with air and presses it down
@@ -178,7 +178,7 @@ fn front_end(b: &mut Bench, front: Vec3) {
     let x = Vec3::X;
     let fork = Fork { head: HEAD, y: 0.108, upper: [0.505, 1.000, 0.0290], lower: [0.322, 0.660, 0.0225], mm: [2.4, 2.6], finish: [Finish::Carbon, Finish::Gold], yokes: [0.785, 0.958], thick: [0.052, 0.030], yoke: Finish::Alloy, neck: [0.825, 0.930] };
     fork.build(b, &light_alloy(), &tube_steel());
-    b.rides("fork foot ~", casting(&[[-0.030, 0.266], [-0.036, 0.312], [-0.010, 0.372], [0.022, 0.420], [0.068, 0.424], [0.110, 0.372], [0.112, 0.318], [0.060, 0.296], [0.026, 0.268]], 0.082, 0.130, 0.008, 0.0), Finish::Alloy, 0.80, "fork slider ~");
+    b.rides("fork foot ~", casting(&[[-0.030, 0.266], [-0.036, 0.312], [-0.010, 0.372], [0.022, 0.420], [0.068, 0.424], [0.110, 0.372], [0.112, 0.3185], [0.060, 0.296], [0.026, 0.268]], 0.082, 0.130, 0.008, 0.0), Finish::Alloy, 0.80, "fork slider ~");
     b.bolt("fork slider ~", "front wheel casting", front + x * 0.096 + at(0.012, 0.0, 0.045), 70.0);
     // travel sensor on the left leg, gold clamps, adjusters on the caps
     let up = HEAD.up();

@@ -182,7 +182,7 @@ fn front_body(b: &mut Bench, front: Vec3) {
 fn floor(b: &mut Bench) {
     let hard = plastic();
     let top = |y: f32| 0.274 + 0.004 * ease(0.190, 0.200, y.abs());
-    b.sheet("floor", outward(Mesh::grid(36, 60, |a, t| { let u = 0.318 + 0.350 * a; let y = (t * 2.0 - 1.0) * 0.206; at(u, y, top(y) + 0.030 * ease(0.350, 0.318, u) + 0.012 * ease(0.640, 0.668, u)) }).thick(0.0030)), Finish::Second, 3.0, 2.2, &hard);
+    b.sheet("floor", outward(Mesh::grid(36, 60, |a, t| { let u = 0.3185 + 0.350 * a; let y = (t * 2.0 - 1.0) * 0.206; at(u, y, top(y) + 0.030 * ease(0.350, 0.3185, u) + 0.012 * ease(0.640, 0.668, u)) }).thick(0.0030)), Finish::Second, 3.0, 2.2, &hard);
     b.bolt("floor", "frame rail ~", at(0.500, 0.094, 0.250), 9.0);
     b.bolt("floor", "frame rail ~", at(0.640, 0.105, 0.250), 9.0);
     b.weld("floor", "leg shield panel", 0.06, 0.04, 2.5);

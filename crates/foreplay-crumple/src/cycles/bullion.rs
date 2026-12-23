@@ -34,7 +34,7 @@ pub const CYCLE: Cycle = Cycle {
     fit: Fit {
         seat: Vec3::new(0.0, 0.594, -1.500),
         grip: Vec3::new(0.363, 1.012, -1.010),
-        peg: Vec3::new(0.235, 0.318, -0.735),
+        peg: Vec3::new(0.235, 0.3185, -0.735),
         head: Vec3::new(0.0, 0.87, -0.5557),
         up: Vec3::new(0.0, 0.766_044, -0.642_788),
         cranks: None,
@@ -386,7 +386,7 @@ fn exhaust(b: &mut Bench) {
     let steel = tube_steel();
     // two great pipes that dip and rise side by side, tanned where they leave the heads
     let front = [at(0.852, -0.086, 0.606), at(0.805, -0.120, 0.596), at(0.772, -0.168, 0.530), at(0.772, -0.196, 0.400), at(0.806, -0.204, 0.270), at(0.900, -0.262, 0.196), at(1.060, -0.266, 0.178), at(1.260, -0.250, 0.200), at(1.480, -0.248, 0.196), at(1.700, -0.258, 0.168), at(1.900, -0.262, 0.180), at(2.060, -0.262, 0.222)];
-    let rear = [at(1.118, -0.086, 0.606), at(1.170, -0.120, 0.596), at(1.200, -0.168, 0.530), at(1.186, -0.196, 0.430), at(1.200, -0.222, 0.330), at(1.300, -0.246, 0.290), at(1.480, -0.248, 0.292), at(1.700, -0.258, 0.262), at(1.900, -0.262, 0.272), at(2.090, -0.262, 0.318)];
+    let rear = [at(1.118, -0.086, 0.606), at(1.170, -0.120, 0.596), at(1.200, -0.168, 0.530), at(1.186, -0.196, 0.430), at(1.200, -0.222, 0.330), at(1.300, -0.246, 0.290), at(1.480, -0.248, 0.292), at(1.700, -0.258, 0.262), at(1.900, -0.262, 0.272), at(2.090, -0.262, 0.3185)];
     for (name, keys, kg, cyl) in [("exhaust front pipe", &front[..], 4.6f32, "engine front head"), ("exhaust rear pipe", &rear[..], 3.6, "engine rear head")] {
         let l = path(keys, 0.008);
         // small at the port, swelling where they lie side by side

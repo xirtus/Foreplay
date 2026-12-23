@@ -99,7 +99,7 @@ fn make() -> (Vec<Piece>, Vec<Fix>) {
     b.rides("fork lug ~", lug.with(&hexes(&[at(-0.016, 0.129, hub - 0.018), at(0.020, 0.129, hub - 0.022)], x, 0.0052)), Finish::Black, 0.65, "fork slider ~");
     b.rides("fork top cap ~", turned(HEAD.leg(1.004, 0.106), up, &[[-0.004, 0.0], [-0.004, 0.0265], [0.004, 0.0265], [0.008, 0.021], [0.010, 0.012], [0.017, 0.011], [0.019, 0.006], [0.019, 0.0]], 36).with(&hexes(&[HEAD.leg(1.004, 0.106) + up * 0.018], up, 0.0060)), Finish::Red, 0.12, "fork tube ~");
     b.rides("fork wiper ~", turned(HEAD.leg(0.588, 0.106), -up, &[[-0.012, 0.0290], [-0.012, 0.0318], [0.008, 0.0318], [0.014, 0.0285], [0.016, 0.0250]], 40), Finish::Black, 0.08, "fork tube ~");
-    let mid = |h: f32| HEAD.leg(h, 0.0).z * -1.0;
+    let mid = |h: f32| -HEAD.leg(h, 0.0).z;
     let side = |h: f32, w: f32| [mid(h) + w, h];
     b.rides("fork guard ~", panel(&[side(0.335, -0.066), side(0.420, -0.052), side(0.500, -0.038), side(0.655, -0.034), side(0.682, -0.010), side(0.682, 0.016), side(0.655, 0.036), side(0.500, 0.038), side(0.400, 0.036), side(0.330, 0.0)], |u, h| 0.142 - 10.0 * (u - mid(h)).powi(2) + 0.004 * ease(0.010, 0.0, (u - mid(h)).abs()), 0.0028), Finish::Paint, 0.10, "fork slider ~");
     let clamp = HEAD.axis(1.010) + HEAD.ahead() * 0.018 + up * 0.012;
