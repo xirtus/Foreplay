@@ -257,6 +257,13 @@ arm brings its own table. `BodyDriver` uses it for every person; `Body::pain` sa
 joint is. To see it, the arm or leg alone on the left and the whole body on the right:
 `cargo run --release -p foreplay-showcase --example comfort_pull -- OUT_DIR behind|low|kick`.
 
+### Instinct (`instinct.rs`)
+
+A small network that is told where hips, hands, feet and head are and answers with the spine,
+collar bones, elbows and knees that go with them. `Instinct::fill` does both steps: ask it, then
+bring hands and feet exactly to their places. It is trained from a folder of animations by
+`foreplay-rehearsal`, see [REHEARSAL.md](REHEARSAL.md). No trained file ships yet.
+
 ### Running it out (`runout.rs`)
 
 When whatever carried a person stops (a board at a curb, a jump off a cart, a shove), hand the

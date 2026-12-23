@@ -28,6 +28,7 @@ members = [
     "crates/foreplay-gnm",
     "crates/foreplay-eyes",
     "crates/foreplay-motion",
+    "crates/foreplay-rehearsal",
     "crates/foreplay-terrain",
     "crates/foreplay-lattice",
     "crates/foreplay-tessera-scatter",

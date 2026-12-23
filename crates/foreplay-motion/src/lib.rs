@@ -24,6 +24,8 @@
 //!   driven person inside that, whatever asked for the pose.
 //! * [`comfort`]: which poses are easy and which hurt, per joint, as data for
 //!   any skeleton; the rest of the body helps a hand or foot pulled too far.
+//! * [`instinct`]: a small network that fills in the body between hands, feet
+//!   and head; `foreplay-rehearsal` trains it from a folder of animations.
 //! * [`metrics`]: foot skate, pops and turn behaviour as numbers.
 //!
 //! Units: metres, seconds, Y up, characters face +Z in their own frame.
@@ -37,6 +39,7 @@ pub mod database;
 pub mod grow;
 pub mod ik;
 pub mod inertia;
+pub mod instinct;
 pub mod joints;
 pub mod metrics;
 pub mod own;
