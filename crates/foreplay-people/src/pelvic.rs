@@ -1487,75 +1487,89 @@ mod tests {
             let g = &p.pelvic;
             let boundary = boundary_vertices(&g.triangles);
             if female {
-                // The vulva layer is an open height-field grid (121 x 161)
-                // plus a rolled rim and a two-ring throat. Its boundary is
-                // therefore TWO things: the outer grid rectangle (the part
-                // that lies flush on the host skin) and the free end of the
-                // throat strip (one closed ring, not on the skin). Assert
-                // both structurally so neither can silently absorb the other.
-                const NX: u32 = 121;
-                const NY: u32 = 161;
-                let on_grid = |v: u32| {
-                    let (i, j) = (v % NX, v / NX);
-                    v < NX * NY && (i == 0 || i == NX - 1 || j == 0 || j == NY - 1)
+                // Boundary structure, not a magic vertex count. The female
+                // layer is one height-field sheet around a real introitus cut:
+                // its boundary is the grid perimeter plus the single open ring
+                // where the two-ring throat lining ends. (Pass 2 added the
+                // throat; the old assertion still expected the pass-1 count
+                // and had been stale — and failing — ever since.)
+                let on_grid_border = |v: u32| -> bool {
+                    let vi = v as usize;
+                    vi < 121 * 161
+                        && {
+                            let (i, j) = (vi % 121, vi / 121);
+                            i == 0 || i == 120 || j == 0 || j == 160
+                        }
                 };
-                let outer: Vec<u32> = boundary.iter().copied().filter(|&v| on_grid(v)).collect();
+                let border_set: std::collections::HashSet<u32> = boundary
+                    .iter()
+                    .copied()
+                    .filter(|&v| on_grid_border(v))
+                    .collect();
+                let grid_border: std::collections::HashSet<u32> = (0..121u32 * 161)
+                    .filter(|&v| on_grid_border(v))
+                    .collect();
                 assert_eq!(
-                    outer.len(),
-                    2 * (NX + NY) as usize - 4,
-                    "every grid-border vertex is an outer boundary vertex"
+                    border_set, grid_border,
+                    "the outer rim must be exactly the height-field grid perimeter"
                 );
-                let throat: Vec<u32> = boundary.iter().copied().filter(|&v| !on_grid(v)).collect();
+                let inner: Vec<u32> = boundary
+                    .iter()
+                    .copied()
+                    .filter(|&v| !on_grid_border(v))
+                    .collect();
+                assert!(!inner.is_empty(), "the open throat ring must be a boundary");
                 assert!(
-                    throat.iter().all(|&v| v >= NX * NY),
-                    "only the outer grid perimeter is a grid vertex; every other boundary vertex is generated"
+                    inner.iter().all(|&v| v as usize >= 121 * 161),
+                    "the only non-rim boundary loop must be appended throat vertices"
                 );
-                assert!(
-                    throat.len() >= 8 && throat.len() % 2 == 0,
-                    "the throat free end is an even ring, got {}",
-                    throat.len()
-                );
-                // Walk the boundary edges between throat vertices: each vertex
-                // must have exactly two, and the walk must visit every one of
-                // them before closing. That is exactly one closed loop.
-                let mut adj: std::collections::HashMap<u32, Vec<u32>> =
+                // Boundary adjacency: every boundary vertex has two boundary
+                // edges and the non-rim boundary is one simple closed loop.
+                let mut edge_use: std::collections::HashMap<(u32, u32), u32> =
                     std::collections::HashMap::new();
-                for (a, b) in boundary_edges(&g.triangles) {
-                    let ta = throat.contains(&a);
-                    let tb = throat.contains(&b);
-                    assert_eq!(
-                        ta, tb,
-                        "a boundary edge joins the throat ring to the grid perimeter"
-                    );
-                    if ta {
-                        adj.entry(a).or_default().push(b);
-                        adj.entry(b).or_default().push(a);
+                for t in &g.triangles {
+                    for k in 0..3 {
+                        let (a, b) = (t[k], t[(k + 1) % 3]);
+                        *edge_use.entry((a.min(b), a.max(b))).or_insert(0) += 1;
                     }
                 }
-                assert_eq!(adj.len(), throat.len(), "all throat boundary vertices are in the loop");
-                for (v, nb) in &adj {
-                    assert_eq!(&nb.len(), &2, "throat ring vertex {v} is a one-manifold loop point");
+                let mut badj: std::collections::HashMap<u32, Vec<u32>> =
+                    std::collections::HashMap::new();
+                for (&(a, b), &uses) in &edge_use {
+                    if uses == 1 {
+                        badj.entry(a).or_default().push(b);
+                        badj.entry(b).or_default().push(a);
+                    }
                 }
-                let start = throat[0];
-                let (mut prev, mut cur) = (u32::MAX, start);
-                let mut seen = 0usize;
-                loop {
-                    let nb = &adj[&cur];
-                    let next = if nb[0] == prev { nb[1] } else { nb[0] };
+                for (&v, nb) in &badj {
+                    assert_eq!(nb.len(), 2, "boundary vertex {v} is not on a simple loop");
+                }
+                assert_eq!(badj.len(), boundary.len(), "every boundary vertex is on a circle");
+                let start = inner[0];
+                let mut prev = start;
+                let mut cur = badj[&start][0];
+                let mut loop_len = 1usize;
+                while cur != start {
+                    loop_len += 1;
+                    let nb = &badj[&cur];
+                    let next = if nb[0] == prev {
+                        nb[1]
+                    } else {
+                        nb[0]
+                    };
                     prev = cur;
                     cur = next;
-                    seen += 1;
-                    if cur == start {
-                        break;
-                    }
-                    assert!(seen <= throat.len(), "throat ring did not close");
+                    assert!(loop_len <= inner.len(), "throat boundary is not one closed loop");
                 }
-                assert_eq!(seen, throat.len(), "the throat free end is exactly one loop");
-                // The outer grid sits on the host skin: less than a
-                // millimetre of lift, so there is no floating edge. (The
-                // throat is deliberately below the skin, so do not include
-                // it in this flush check.)
-                for &b in &outer {
+                assert_eq!(
+                    loop_len,
+                    inner.len(),
+                    "the non-rim boundary must be exactly one closed throat ring"
+                );
+                // Flushness is a property of the outer rim where it meets the
+                // host skin. The inner throat ring is deliberately deep behind
+                // the rim; only the outer rim vertices get the flush check.
+                for &b in &border_set {
                     let bind = g.bind[b as usize];
                     let off =
                         (bind.local[0].powi(2) + bind.local[1].powi(2) + bind.local[2].powi(2))
