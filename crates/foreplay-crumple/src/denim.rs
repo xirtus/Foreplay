@@ -336,27 +336,3 @@ fn make() -> (Vec<Piece>, Vec<Fix>) {
     k.hang(&mut b);
     b.done()
 }
-
-#[cfg(test)]
-mod probe {
-    use super::*;
-    #[test]
-    fn probe() {
-        let k = cut();
-        let t = std::time::Instant::now();
-        let mut b = Bench::default();
-        let s = k.dress(&mut b);
-        println!("{:?}", t.elapsed());
-        for (n, m) in [("all", &s.all), ("tail", &s.tail)] {
-            let mut v: Vec<Vec3> = m.points.iter().map(|p| r(*p)).filter(|q| q.x > 5.285).collect();
-            v.sort_by(|a, b| b.x.total_cmp(&a.x));
-            println!("{n} {} {:?}", v.len(), &v[..v.len().min(5)]);
-        }
-        for y in [0.0f32, 0.5, 0.7, 0.8, 0.85, 0.9] { println!("{y} {:?} {}", r(FORM.back(y, 0.78, 0.0)), tail(y, 0.78)); }
-        let mut p: Vec<(f32, String)> = (k.coupe).kg.to_string().chars().map(|_| (0.0, String::new())).collect();
-        p.clear();
-        for q in make().0 { p.push((q.mass, q.name)); }
-        p.sort_by(|a, b| b.0.total_cmp(&a.0));
-        println!("{} {:?}", p.iter().map(|q| q.0).sum::<f32>(), p.iter().take(70).collect::<Vec<_>>());
-    }
-}

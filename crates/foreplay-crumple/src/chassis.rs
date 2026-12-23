@@ -146,7 +146,7 @@ impl Mid {
                 let w = PI * (s * 1.06 - 0.03);
                 let (k, h) = (w.cos(), w.sin());
                 let (x1, z) = (x - rad * 1.02 * k, 0.290 + rad * h.max(-0.12));
-                let y = f.side(x1, z.max(0.24), 0.0).x - 0.020;
+                let y = (f.side(x1, z.max(0.24), 0.0).x - 0.020).max(inside + 0.02);
                 if t < 0.6 { f.c(x1, y + (inside - y) * t / 0.6, z) } else { f.c(x + (x1 - x) * (1.0 - 0.8 * (t - 0.6)), inside - 0.004 * (t - 0.6), z - (z - 0.33) * 0.5 * (t - 0.6)) }
             }), Finish::Black, 2.5, kg, &crate::tailor::plastic());
         }
@@ -237,6 +237,12 @@ pub(crate) struct Coupe {
 }
 
 impl Coupe {
+    /// Only what the panels of a car on some other frame need to know.
+    pub fn outline(form: Form, [wall, post]: [f32; 2], [floor, belt]: [f32; 2], pillar: [[f32; 3]; 3], end: f32, kg: f32) -> Self {
+        let tyre = Tyre { r: 0.33, wide: 0.2, bead: 0.19, hub: 0.32, blocks: false };
+        Self { form, front: 0.0, wall, post, seat: post, back: form.tail, floor, cowl: belt, belt, boot: belt, pillar, quarter: [[post, 0.5, belt], [post, 0.5, belt], [end, 0.5, belt]], rails: 0.4, track: [1.5; 2], tyre, kg, brow: belt, bumpers: [[0.0; 3]; 2] }
+    }
+
     pub fn floor_at(&self, x: f32, y: f32) -> f32 {
         self.floor + (0.225 - 0.105 * ease(self.wall, self.post + 0.4, x)) * ease(0.21, 0.10, y.abs()) + 0.13 * ease(self.wall + 0.18, self.wall, x) * ease(0.10, 0.21, y.abs())
     }

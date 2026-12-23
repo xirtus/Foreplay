@@ -89,7 +89,10 @@ impl Cut {
         b.stage = 5;
         b.sheet("roof", roof.clone().hem(0.002, 0.016, seam).both(), self.over, 0.9, 19.0 * c.kg, &mild);
         b.sheet("quarter panel ~", rest.keep(|p| mid - r(p).x).hem(0.002, 0.014, seam), Finish::Paint, 0.9, 24.0 * c.kg, &mild);
-        b.sheet("deck panel", fold(zone(self.deck), 0.002, 0.012).both(), Finish::Paint, 0.9, 4.0 * c.kg, &mild);
+        let deck = zone(self.deck);
+        if !deck.tris.is_empty() {
+            b.sheet("deck panel", fold(deck, 0.002, 0.012).both(), Finish::Paint, 0.9, 4.0 * c.kg, &mild);
+        }
         // under the roof: one lining from screen to rear window, down over the pillars
         let lining = roof.keep(|p| { let q = r(p); (c.belt + 0.02 - q.z).max(q.x - c.quarter[2][0] - 0.05) });
         b.rides("headlining", lining.map(|p| f.tuck(p, 0.072)).both().flipped(), Finish::Lining, 3.0, "roof");

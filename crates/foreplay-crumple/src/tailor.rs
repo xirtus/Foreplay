@@ -516,6 +516,21 @@ pub(crate) fn barrel(r: f32, half: f32) -> Mesh {
     Mesh::lathe(&v.map(|p: [f32; 2]| Vec2::new(p[0] * half, r + p[1])), 160)
 }
 
+/// The face of a cast or pressed wheel: `line` runs from the middle to the rim as (out, radius),
+/// and `hole` is negative where it is open, asked with radius and the way round in radians.
+pub(crate) fn dish(line: &[[f32; 2]], thick: f32, hole: impl Fn(f32, f32) -> f32) -> Mesh {
+    let l = Curve::new(line);
+    let (len, n) = (l.len(), 360);
+    let mut m = Mesh::grid(54, n, |s, t| {
+        let [x, r] = l.at(len * s);
+        let (sin, cos) = (t * TAU).sin_cos();
+        Vec3::new(x, r * cos, r * sin)
+    });
+    m = m.drop(|p| { let r = Vec2::new(p.y, p.z).length(); hole(r, p.z.atan2(p.y)) });
+    m.hem(0.003, thick, |p| Vec2::new(p.y, p.z).length() > 0.02 && p.z.abs() + (p.y.min(0.0)).abs() > 1e-4)
+}
+
+
 /// `n` nuts and a cap: how far out they stand, the circle they stand on, and the cap's size.
 pub(crate) fn lugs(n: usize, x: f32, on: f32, cap: f32) -> Mesh {
     let mut m = turned(Vec3::X * x, Vec3::X, &[[-0.02, cap], [0.010, cap], [0.016, cap * 0.92], [0.019, cap * 0.7], [0.020, 0.0]], 48);

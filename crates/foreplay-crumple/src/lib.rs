@@ -48,5 +48,5 @@ garage! {
     denim
     gingham
     paisley
-
+    velvet
 }
