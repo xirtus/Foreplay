@@ -224,7 +224,7 @@ impl World {
         }
         for o in others.into_iter().filter(awake).take(8) {
             let met = p.tie(o).map_or(0, |t| t.met);
-            if met == 0 || met + 6 * HOUR < now {
+            if met == 0 || met + HOUR <= now {
                 out.push(Do::Talk(o));
             }
             if p.heart.partner.is_none() && self.may_love(id, o) {

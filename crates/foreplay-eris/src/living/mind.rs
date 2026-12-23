@@ -960,11 +960,12 @@ impl World {
     }
 
     pub(crate) fn meet(&mut self, a: Id, b: Id, here: PlaceId) {
-        // The same two in the same room all day meet once.
+        // The same two in the same room all day meet once. The player may go up to them again.
+        let gap = if self.is_player(a) { HOUR } else { 6 * HOUR };
         if self
             .who(a)
             .tie(b)
-            .is_some_and(|t| t.met + 6 * HOUR > self.now && t.met > 0)
+            .is_some_and(|t| t.met + gap > self.now && t.met > 0)
         {
             return;
         }
