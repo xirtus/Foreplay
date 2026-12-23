@@ -18,6 +18,7 @@ use std::time::Instant;
 
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
 use foreplay_polyamour::city_berlin::{GateSpec, brandenburg_gate};
+use foreplay_polyamour::city_eiffel::{EiffelSpec, eiffel_tower};
 use foreplay_polyamour::city_paris::{RowSpec, haussmann_row};
 use house::Scene;
 use land::mat;
@@ -27,6 +28,7 @@ use render::{Options, Res, View, draw, look};
 const DOOR_PAINT: u32 = 5;
 const ZINC: u32 = 12;
 const PLASTER: u32 = 14;
+const EIFFEL_PAINT: u32 = 15;
 
 fn material(s: Stuff) -> u32 {
     match s {
@@ -35,7 +37,8 @@ fn material(s: Stuff) -> u32 {
         Stuff::Plaster => PLASTER,
         Stuff::PaintedWood => mat::JOINERY,
         Stuff::Glass => mat::GLASS,
-        Stuff::WroughtIron | Stuff::CastIron | Stuff::Steel | Stuff::PaintedSteel => mat::IRON,
+        Stuff::WroughtIron | Stuff::CastIron | Stuff::Steel => mat::IRON,
+        Stuff::PaintedSteel => EIFFEL_PAINT,
         Stuff::Lead => mat::LEAD,
         Stuff::Zinc => ZINC,
         Stuff::Slate => mat::SLATE,
@@ -79,6 +82,16 @@ fn main() -> Res<()> {
         let t = Instant::now();
         let row = haussmann_row(&RowSpec::default())?;
         let mut s = load(&row, "haussmann row", t);
+        land::square(&mut s);
+        draw(&s, shader, &views, &opt)?;
+    }
+    let views = [
+        View { name: "eiffel", cam: cam([-120.0, 1.7, 250.0], [0.0, 150.0, 0.0], 62.0, 0.16, 1.0, 3000.0), sun: ([0.0, 140.0, 0.0], 190.0), reach: 400.0, exposure: 0.50 },
+        View { name: "eiffel_under", cam: cam([-30.0, 1.7, 75.0], [0.0, 45.0, 0.0], 62.0, 0.1, 0.5, 2000.0), sun: ([0.0, 40.0, 0.0], 90.0), reach: 250.0, exposure: 0.50 },
+    ];
+    if views.iter().any(wants) {
+        let t = Instant::now();
+        let mut s = load(&eiffel_tower(&EiffelSpec::default())?, "eiffel tower", t);
         land::square(&mut s);
         draw(&s, shader, &views, &opt)?;
     }

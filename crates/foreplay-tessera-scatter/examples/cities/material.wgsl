@@ -119,6 +119,12 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             o.albedo = c; o.rough = 0.9;
             o.n = bump(w, n0, 9.0, 0.06 * near);
         }
+        case 15u: {                                            // Eiffel Tower paint: bronze brown, three shades lighter going up
+            let up = clamp(w.y / 300.0, 0.0, 1.0);
+            var c = mix(vec3f(0.135, 0.085, 0.050), vec3f(0.30, 0.205, 0.120), up);
+            c *= 0.9 + 0.2 * fbm3(w * 0.9) + 0.06 * r;
+            o.albedo = c; o.rough = 0.5; o.f0 = 0.05;
+        }
         case 6u: {                                             // old glass
             o.n = bump(w, n0, 1.6, 0.012);
             o.glow = room(s, v, n0);
