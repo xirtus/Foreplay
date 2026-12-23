@@ -62,8 +62,10 @@ impl Area {
             Hired | RefusedFull | RefusedSkill | RefusedRecord | RefusedDislike | Fired
             | LaidOff | MissedWork | Quit | PaysMore | ToldOfWork => Self::Work,
             Reopened | ShopShut | WentUnder | FoodDear | FoodCheap => Self::Trade,
-            CameToTown | LeftTown | Evicted | RentCovered | FoundHome | TookIn | RentRaised
-            | BoughtHouse | BoughtToLet | Foreclosed => Self::Home,
+            CameToTown | LeftTown | MovedHouse | MovedAway | MovedHere | Evicted | RentCovered
+            | FoundHome | TookIn | RentRaised | BoughtHouse | BoughtToLet | Foreclosed => {
+                Self::Home
+            }
             Gave | Lent | PaidBack | WouldNotLend | SoldCar | BoughtCar => Self::Money,
             Friends | FellOut | MadePeace | ToldWrong | Promised | KeptWord | BrokeWord
             | Apologised | Comforted | Invited | Partied | NobodyCame | LeftOut | CameAlong

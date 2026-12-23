@@ -21,8 +21,9 @@ use crate::living::nature::Season;
 use crate::living::story::{EventId, What};
 use crate::living::ways::Part;
 use crate::living::world::{Purse, World};
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Stuff {
     Drink,
@@ -216,7 +217,7 @@ impl Stuff {
 }
 
 /// Where something can lie.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Spot {
     At(PlaceId),
     /// On a road, by its number.
@@ -224,7 +225,7 @@ pub enum Spot {
 }
 
 /// Something on the ground.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Pile {
     pub stuff: Stuff,
     /// Grams, or cents where it is worth something.

@@ -6,6 +6,7 @@ use crate::living::life::*;
 use crate::living::nature::YEAR;
 use crate::living::story::{EventId, What};
 use crate::living::world::{Purse, World};
+use serde::{Deserialize, Serialize};
 
 /// What somebody can get hooked on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,7 +82,7 @@ pub struct Injury {
 const MENDS: f32 = 24.0;
 
 /// An evening at somebody's home.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Party {
     pub host: Id,
     pub place: PlaceId,
