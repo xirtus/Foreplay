@@ -13,10 +13,18 @@ use foreplay_quarry::noise::{Rng, noise, smooth};
 use crate::lathe::smooth_normals;
 use crate::space::{Space, curve};
 use crate::spec::{CaveKind, CaveSpec, Stop};
+use crate::thin::{Limits, thin};
 use crate::{Part, Piece, TimberSet, Vertex};
 
 /// Rings and sides kept at each level of detail.
 const SPARE: [f32; 3] = [1.0, 0.45, 0.16];
+
+/// What the wood below the first level may lose.
+const THIN: Limits = Limits {
+    far: 0.002,
+    bend: 0.25,
+    edge: 0.25,
+};
 
 /// A length of wood.
 #[derive(Clone, Copy)]
@@ -123,7 +131,15 @@ pub fn build(
                         ..Piece::default()
                     };
                     for b in &beams[i] {
-                        wood(&mut p, b, *k);
+                        let mut one = Piece::default();
+                        wood(&mut one, b, *k);
+                        if *k < 1.0 {
+                            one = thin(&one, &THIN);
+                            bury(&mut one, g);
+                        }
+                        let base = p.vertices.len() as u32;
+                        p.vertices.append(&mut one.vertices);
+                        p.indices.extend(one.indices.iter().map(|i| i + base));
                     }
                     p
                 } else {
@@ -140,6 +156,33 @@ pub fn build(
             .collect();
     });
     (out, frames)
+}
+
+/// Leaves out what lies in the rock or in the muck, where nobody sees it.
+fn bury(m: &mut Piece, g: &Grid) {
+    let deep: Vec<bool> = m
+        .vertices
+        .iter()
+        .map(|v| g.sample(Vec3::from(v.pos)) < -0.35 * g.h)
+        .collect();
+    let mut map = vec![u32::MAX; deep.len()];
+    let mut kept = Vec::new();
+    let mut indices = Vec::new();
+    for t in m.indices.chunks_exact(3) {
+        if t.iter().all(|i| deep[*i as usize]) {
+            continue;
+        }
+        for i in t {
+            let to = &mut map[*i as usize];
+            if *to == u32::MAX {
+                *to = kept.len() as u32;
+                kept.push(m.vertices[*i as usize]);
+            }
+            indices.push(*to);
+        }
+    }
+    m.vertices = kept;
+    m.indices = indices;
 }
 
 /// Height of the floor below `p`.
@@ -508,14 +551,26 @@ fn wood(m: &mut Piece, b: &Beam, detail: f32) {
     // the cut ends have points of their own, so their edge stays sharp
     for (k, flip) in [(0.0f32, true), (1.0, false)] {
         let base = part.vertices.len() as u32;
-        let steps = [1.0f32, 0.72, 0.4, 0.0];
+        let steps = [1.0f32, 0.72, 0.4];
+        let mut end = |i: usize, s: f32| {
+            let (mut p, x, y, z) = point(k, turn(i), s);
+            // the edge itself is the edge of the side, with no gap
+            let rough = 0.05 * size * noise(Vec3::new(x * 60.0, y * 60.0, k * 9.0) + o);
+            let rough = if s < 1.0 { rough } else { 0.0 };
+            p += w * (if flip { -1.0 } else { 1.0 }) * (rough + 0.03 * size * (1.0 - s));
+            put(&mut part, (p, x, y, z));
+        };
         for s in steps {
             for i in 0..around {
-                let (mut p, x, y, z) = point(k, turn(i), s);
-                let rough = 0.05 * size * noise(Vec3::new(x * 60.0, y * 60.0, k * 9.0) + o);
-                p += w * (if flip { -1.0 } else { 1.0 }) * (rough + 0.03 * size * (1.0 - s));
-                put(&mut part, (p, x, y, z));
+                end(i, s);
             }
+        }
+        end(0, 0.0);
+        let last = base + (steps.len() as u32 - 1) * n;
+        for i in 0..n {
+            let (a, b, c) = (last + i, last + (i + 1) % n, last + n);
+            let t = if flip { [a, c, b] } else { [a, b, c] };
+            part.indices.extend_from_slice(&t);
         }
         for j in 0..steps.len() as u32 - 1 {
             for i in 0..n {
