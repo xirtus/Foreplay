@@ -180,7 +180,8 @@ pub fn female_canal_inner_at(
         a[1] + (b[1] - a[1]) * t,
         a[2] + (b[2] - a[2]) * t,
     ];
-    let r = FEMALE_CANAL_INNER_INTRO + (FEMALE_CANAL_INNER_APEX - FEMALE_CANAL_INNER_INTRO) * t;
+    let r =
+        (FEMALE_CANAL_INNER_INTRO + (FEMALE_CANAL_INNER_APEX - FEMALE_CANAL_INNER_INTRO) * t) * h;
     let radial = [
         e1[0] * ang.cos() + e2[0] * ang.sin(),
         e1[1] * ang.cos() + e2[1] * ang.sin(),

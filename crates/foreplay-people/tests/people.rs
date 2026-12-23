@@ -1025,6 +1025,13 @@ fn vulva_introitus_is_a_real_cut_aligned_to_the_canal_ring() {
         + (ring[0][1] - intro[1]).powi(2)
         + (ring[0][2] - intro[2]).powi(2))
     .sqrt();
+    // Catch the pass-2/3 bug where the helper forgot * h: the radius, not
+    // only the centre, must equal the tet tube's first-ring radius.
+    let expect_r0 = pelvic_system::FEMALE_CANAL_INNER_INTRO * h;
+    assert!(
+        (r0 - expect_r0).abs() < 1e-6,
+        "canal first-ring radius {r0} != FEMALE_CANAL_INNER_INTRO*h {expect_r0}"
+    );
     // The visible throat is sampled at every rim angle on exactly the same
     // circle as the tet tube's first ring (not only at its 8 sector points).
     let on_circle: Vec<[f32; 3]> = p

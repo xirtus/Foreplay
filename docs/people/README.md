@@ -165,6 +165,11 @@ stretching/erection or labial-spread/vestibule-open test state.
   but no erectile bodies, no mesh-level introitus cut and no full `Person::mesh` coupling yet. Latest GPU gates: canal
   19.17 %, anal 18.71 %, foreskin best ring 4.74 %, scrotum 4.57 %, anus quadrants 1.74 %; external-layer skin coupling
   max 9.39 mm, introitus −11.10 %. See [pelvic-system.md](pelvic-system.md) or the [illustrated check](pelvic-system.html).
+- Vulva surface pass 4 (base d3f6d11a): fixed the missing `* h` in the shared
+  canal/anal ring helper (previous visible throat ring radius was 0.00375 m,
+  not 0.00375h = 0.00624 m; alignment gate had only checked centre). New
+  `figures/vulva/p4-*.png`. Local-frame external-anus patch was attempted and
+  **reverted** (flat-plate render); see [vulva-shape-pass-4.md](vulva-shape-pass-4.md).
 - Vulva surface pass 3 (base 36406646): coupling gate restored to <0.95 on the
   rim/skin band (506 grid verts, ratio 0.8623; full band incl. throat 0.9534
   reported separately); 1.25× larger introitus aperture + matched canal ring
