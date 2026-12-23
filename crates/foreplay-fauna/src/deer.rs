@@ -3,6 +3,7 @@
 use crate::coat::Skin;
 use crate::plan::{Flesh, Gait, Limb, Plan, bone, dice};
 use bevy_math::{Vec3, vec3};
+use foreplay_eyes::AnimalEye;
 
 impl Plan {
     /// A white-tailed doe: about a metre at the shoulder. No two seeds are
@@ -496,14 +497,19 @@ impl Plan {
             seed,
             bones,
             flesh,
+            hollows: Vec::new(),
             legs,
             hip: 0.85,
             mouth: vec3(0.0, 1.178, 0.872),
-            eyes: [vec3(0.0400, 1.291, 0.724), vec3(-0.0400, 1.291, 0.724)],
-            eye_radius: 0.0185,
+            eyes: [vec3(0.0385, 1.291, 0.7245), vec3(-0.0385, 1.291, 0.7245)],
+            eye_radius: 0.0165,
+            sight: AnimalEye::Deer,
+            gaze: vec3(0.88, 0.05, 0.47),
+            lean: 0.4,
+            ribs: 13,
             antlers,
             locks: Vec::new(),
-            ear: 0.187,
+            ear: [0.187, 2.35],
             easy: [0.22, 0.10, -0.22],
             graze: [1.40, 0.66, -1.12],
             bow: 1.0,
@@ -549,6 +555,7 @@ impl Plan {
             ],
             skin: Skin::white_tail(seed),
         };
+        plan.sockets();
         plan.scale((if buck { 1.06 } else { 0.97 }) * (0.95 + 0.1 * dice(seed, 3)));
         plan
     }

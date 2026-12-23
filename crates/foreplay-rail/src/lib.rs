@@ -7,6 +7,7 @@
 //! place any number of times, some of them on bones that turn.
 
 pub mod alignment;
+pub mod apart;
 pub mod bogie;
 pub mod cab;
 pub mod carriage;

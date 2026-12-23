@@ -1,5 +1,5 @@
-use bevy_math::{Vec2, Vec3};
-use foreplay_fauna::{Body, Head, Intent, Plan, Walker, bone};
+use bevy_math::{Vec2, Vec3, vec3};
+use foreplay_fauna::{Body, Effort, Head, Intent, Plan, Pose, Walker, bone};
 use std::collections::HashMap;
 
 fn hills(p: Vec2) -> f32 {
@@ -143,4 +143,128 @@ fn closed(mut plan: Plan) {
         }
     }
     assert!(edges.values().all(|&n| n == 0), "the skin has a hole");
+}
+
+#[test]
+fn a_standing_animal_looks_the_way_it_was_grown() {
+    // Muscles at their resting length, with nothing to do, leave the skin alone.
+    let plan = Plan::horse(6);
+    let body = plan.grow(0.03);
+    let pose = Pose {
+        joints: body
+            .rest
+            .iter()
+            .map(|&p| (bevy_math::Quat::IDENTITY, p))
+            .collect(),
+        stream: Vec3::ZERO,
+        effort: Effort::default(),
+    };
+    for (v, p) in body.vertices.iter().zip(body.posed(&pose)) {
+        assert!(v.pos.distance(p.0) < 1e-3, "{} moved to {}", v.pos, p.0);
+    }
+}
+
+#[test]
+fn muscles_work_when_it_runs() {
+    for plan in [Plan::deer(7), Plan::horse(7)] {
+        let body = plan.grow(0.04);
+        assert!(body.muscles.len() >= 80);
+        let mut w = Walker::new(&plan, Vec3::ZERO, 0.0);
+        for _ in 0..2000 {
+            w.step(0.004, &Intent::go(9.0), |_| 0.0);
+        }
+        let (mut thin, mut thick) = (f32::MAX, 0.0f32);
+        for _ in 0..200 {
+            w.step(0.004, &Intent::go(9.0), |_| 0.0);
+            let pose = w.pose();
+            for m in &body.muscles {
+                let s = m.state(&body.rest, &pose);
+                assert!((0.0..=1.0).contains(&s.effort));
+                if m.name == "semitendinosus" {
+                    (thin, thick) = (thin.min(s.thickness), thick.max(s.thickness));
+                }
+            }
+        }
+        assert!(
+            thick > thin * 1.15,
+            "the {}'s thigh only went from {thin} to {thick}",
+            plan.name
+        );
+    }
+}
+
+#[test]
+fn the_skeleton_lies_inside_the_skin() {
+    for plan in [Plan::deer(8), Plan::horse(8)] {
+        let bones = plan.skeleton(0.012);
+        let far = |p: Vec3| {
+            let near = |f: &foreplay_fauna::Flesh| {
+                let ab = f.b - f.a;
+                let t = ((p - f.a).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
+                p.distance(f.a + ab * t) - f.ra.max(f.rb) * f.wide.max(1.0)
+            };
+            plan.flesh.iter().map(near).fold(f32::MAX, f32::min)
+        };
+        for v in &bones.vertices {
+            let out = far(v.pos);
+            assert!(
+                out < 0.03 * plan.hip,
+                "bone {} of the {} sticks out {out} m at {}",
+                v.bones[0],
+                plan.name,
+                v.pos
+            );
+        }
+    }
+}
+
+/// Twelve horses in PMC7341236: skull 53.6 cm long, 22.6 across the cheekbones,
+/// jaw 27.2 deep. A live head has skin, lips and muscle on top of that.
+#[test]
+fn a_horse_has_the_head_of_a_horse() {
+    let mut plan = Plan::horse(5);
+    // As it is drawn, whatever size this one grew to.
+    plan.scale(1.215 / plan.hip);
+    let body = plan.grow(0.008);
+    let head = plan.bones[bone::HEAD];
+    let down = (head.tail - head.head).normalize();
+    let up = vec3(0.0, down.z, -down.y);
+    let on: Vec<(f32, f32, f32)> = body
+        .vertices
+        .iter()
+        .filter(|v| v.bones[0] as usize == bone::HEAD && v.weights[0] > 0.6 && v.hair > 0.001)
+        .map(|v| {
+            let d = v.pos - head.head;
+            (v.pos.x.abs(), d.dot(down), d.dot(up))
+        })
+        .collect();
+    let span = |t: [f32; 2], f: fn(&(f32, f32, f32)) -> f32| {
+        let some = on.iter().filter(|p| p.1 > t[0] && p.1 < t[1]).map(f);
+        some.fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(x), b.max(x)))
+    };
+    let long = span([-1.0, 1.0], |p| p.1);
+    let wide = span([0.12, 0.24], |p| p.0).1 * 2.0;
+    let jaw = span([0.13, 0.20], |p| p.2);
+    let nose = span([0.47, 0.54], |p| p.0).1 * 2.0;
+    println!("long {long:?} wide {wide} jaw {jaw:?} nose {nose}");
+    assert!((0.56..0.66).contains(&(long.1 - long.0)));
+    assert!((0.21..0.255).contains(&wide));
+    assert!((0.26..0.31).contains(&(jaw.1 - jaw.0)));
+    assert!((0.11..0.15).contains(&nose));
+}
+
+/// The nostrils go in, and the skin still has no hole in it.
+#[test]
+fn a_horse_breathes_through_its_nose() {
+    let plan = Plan::horse(5);
+    let deepest = |p: &Plan| {
+        let body = p.grow(0.008);
+        let nose = p.bones[bone::HEAD].tail;
+        body.vertices
+            .iter()
+            .filter(|v| v.pos.distance(nose) < 0.10 && v.hair == 0.0)
+            .map(|v| v.pos.x.abs())
+            .fold(f32::MAX, f32::min)
+    };
+    assert!(deepest(&plan) < 0.035);
 }

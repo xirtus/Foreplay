@@ -170,7 +170,7 @@ fn run(out: &std::path::Path, name: &str, keys: &[(&str, &str)]) {
                     _ => Paint::Skin,
                 },
                 cloth: &cloth,
-                cloth_colour: Vec3::new(0.02, 0.35, 0.55),
+                cloth_colour: Vec3::new(0.028, 0.03, 0.036),
                 hair_strands: num("hair", 0.0) as usize,
                 look_at: None,
                 look: None,

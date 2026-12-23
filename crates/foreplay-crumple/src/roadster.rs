@@ -282,7 +282,7 @@ fn panels(out: &mut Vec<Piece>) {
 }
 
 /// Wire wheel, hub at the origin, outside +x: rim and shell, spokes and their nipples, and the spinner.
-fn wire_wheel() -> (Mesh, Mesh, Mesh) {
+pub(crate) fn wire_wheel() -> (Mesh, Mesh, Mesh) {
     let v = |p: &[[f32; 2]]| p.iter().map(|p| Vec2::from(*p)).collect::<Vec<_>>();
     // rim from outer lip to inner lip, then back along the inside
     let rim = v(&[

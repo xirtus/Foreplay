@@ -273,7 +273,12 @@ joint is. To see it, the arm or leg alone on the left and the whole body on the 
 A small network that is told where hips, hands, feet and head are and answers with the spine,
 collar bones, elbows and knees that go with them. `Instinct::fill` does both steps: ask it, then
 bring hands and feet exactly to their places. It is trained from a folder of animations by
-`foreplay-rehearsal`, see [REHEARSAL.md](REHEARSAL.md). No trained file ships yet.
+`foreplay-rehearsal`, see [REHEARSAL.md](REHEARSAL.md).
+
+In play, `Instinct::advise` gives our own punches, blade moves and swimming strokes half of what
+it says; hands, feet and hips stay where the move planned them. Great swords do without: two
+hands on one grip leave the arms no choice. No trained file ships. The game looks for one in
+`assets-local/instinct.bin`, or where `FOREPLAY_INSTINCT` says, and moves as before without it.
 
 ### Running it out (`runout.rs`)
 

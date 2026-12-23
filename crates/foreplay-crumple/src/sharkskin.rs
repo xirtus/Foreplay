@@ -158,7 +158,7 @@ fn coat() -> Coat {
             rails: [[0.360, 0.350], [0.570, 0.214], [0.470, 0.430]], rail: [0.038, 0.040], round: false, rail_mm: 2.6, tunnel: 0.150, track: [1.430, 1.448], tyre: TYRE,
             inner: (grp, 3.0), kg: 1.0, bumpers: [[0.030, 0.470, 0.462], [4.405, 0.520, 0.480]],
         },
-        cell: 0.0084, wide: 0.92, high: 0.98, arch, low, nose: front, hood, scuttle, cockpit, door, boot, deck: deck_panel, tail: stern, cloth: (grp, 2.8), kg: 1.22, casing,
+        cell: 0.0084, wide: 0.92, high: 0.98, arch, low, nose: front, hood, scuttle, cockpit, door, boot, deck: deck_panel, tail: stern, cloth: (grp, 2.8), kg: 1.22, casing, flush: false, winds: true,
     }
 }
 
@@ -168,7 +168,7 @@ fn screen() -> Screen<'static> {
         [[1.600, 0.0], [1.612, 0.20], [1.652, 0.40], [1.728, 0.565], [1.800, 0.662]].map(|[x, y]| { let p = FORM.top(x, y, 0.0); Vec3::new(p.x, p.y + 0.008, p.z) }).to_vec(),
         [[2.170, 0.0, 1.222], [2.178, 0.18, 1.221], [2.204, 0.34, 1.218], [2.252, 0.460, 1.213], [2.312, 0.532, 1.207]].map(|[x, y, z]| c(x, y, z)).to_vec(),
     ]);
-    Screen { foot: &LINES[0], head: &LINES[1], swell: 0.014, bars: [0.0085, 0.0150, 0.0120], frame: Finish::Chrome }
+    Screen { foot: &LINES[0], head: &LINES[1], swell: 0.014, bars: [0.0085, 0.0150, 0.0120], frame: Finish::Chrome, leg: None }
 }
 
 fn face(b: &mut Bench, k: &Coat, all: &Mesh, nose: &Mesh) {

@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use foreplay_people::basis::Basis;
-use foreplay_people::{Expression, Motion, Person, PersonRecipe};
+use foreplay_people::{Expression, Motion, Person, PersonRecipe, Region};
 
 #[test]
 fn builtin_basis_reads() {
@@ -441,4 +441,12 @@ fn scan_feature_sliders_keep_to_their_own_measurement() {
             }
         }
     }
+}
+
+#[test]
+fn the_base_body_is_plain_skin_with_nothing_painted_on() {
+    let mut p = Person::new(&PersonRecipe::woman(4, 1.68, 62.0)).unwrap();
+    p.set_outfit(p.outfit.base_body());
+    assert!(p.regions().iter().all(|r| matches!(r, Region::Skin | Region::Hair)));
+    assert!(p.outfit.barefoot);
 }

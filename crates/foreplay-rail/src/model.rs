@@ -206,6 +206,15 @@ impl Model {
     }
 
     /// Which bone has this name.
+    /// How far to the left the round parts of a bone lie, from its own middle.
+    #[must_use]
+    pub fn rod_of(&self, bone: u16) -> f32 {
+        self.placed.iter().filter(|p| p.bone == bone).max_by(|a, b| {
+            let long = |p: &Placed| self.shapes[p.shape as usize].half.z;
+            long(a).total_cmp(&long(b))
+        }).map_or(0.0, |p| p.at.translation.x)
+    }
+
     #[must_use]
     pub fn bone_of(&self, name: &str) -> Option<u16> {
         self.bones.iter().position(|b| b == name).map(|i| i as u16)
