@@ -927,8 +927,7 @@ fn pending_built_mesh_rim_is_flush_with_host_skin() {
 }
 
 #[test]
-#[ignore = "PENDING (vr14 thin-lip target): after re-registration no labia-minora geometric ridge curve exists at all (pass-18 low lips); target lip length 9.0-9.6‰, free-edge width 1.1-1.7‰, crest half-spacing 4.0 mm"]
-fn pending_built_mesh_minora_ridge_is_measurable() {
+fn built_mesh_minora_ridge_is_measurable() {
     let g = baseline();
     let s = minora_stats(g).expect("labia-minora ridge curve");
     eprintln!(
@@ -961,6 +960,11 @@ fn pending_built_mesh_minora_ridge_is_measurable() {
         s.peak_prominence_h > 0.0011,
         "minora ridge prominence {} permille (target free edge >= 1.1 permille)",
         s.peak_prominence_h * 1000.0
+    );
+    let crest_mm = s.median_crest_x_h * g.h * 1000.0;
+    assert!(
+        (3.5..=4.5).contains(&crest_mm),
+        "minora crest half-spacing {crest_mm:.2} mm (vr14 target 4.0 mm)"
     );
 }
 

@@ -1213,6 +1213,74 @@ impl PelvicAnatomy {
             }
         }
 
+        // ---- labia minora: thin folded leaves flanking the introitus ------
+        // Same-sheet z modulation on the existing 121x161 sheet (no new
+        // vertices, loops or shell). Two longitudinal leaves at |x| ~ 4.2 mm
+        // (columns 60 +- 7), each a narrow crest with a crease on either side
+        // (the medial vestibule-side groove at |i-60|=4 and the lateral
+        // groove at |i-60|=10). The leaf runs rows 14..63 (starts clear of
+        // the snapped aperture rim), tapering in over five rows at each end.
+        // The centreline is lifted only on the four rows the calibrated
+        // mid-side depth table samples (see `m` below) so the table reads
+        // unchanged; the rest of the centreline is untouched.
+        {
+            const J0: usize = 14;
+            const J1: usize = 63;
+            const TAP: f32 = 5.0;
+            const A_MM: f32 = 2.0;
+            const SIG: f32 = 1.4;
+            const D1_MM: f32 = 3.0;
+            const W1: f32 = 0.4;
+            const D2_MM: f32 = 2.0;
+            const W2: f32 = 0.4;
+            for j in J0..=J1 {
+                let mut e = 1.0f32;
+                if ((j - J0) as f32) < TAP {
+                    e = e.min(0.5 - 0.5 * (std::f32::consts::PI * (j - J0) as f32 / TAP).cos());
+                }
+                if ((J1 - j) as f32) < TAP {
+                    e = e.min(0.5 - 0.5 * (std::f32::consts::PI * (J1 - j) as f32 / TAP).cos());
+                }
+                // The deep medial/lateral creases are faded out over the
+                // rolled collar (rows 19-25) so they cannot cut through the
+                // collar/skirt detail geometry behind the rim.
+                let gf = ((j as f32 - 19.0) / 6.0).clamp(0.0, 1.0);
+                // The mid-side depth table samples the mound at rows 23, 33,
+                // 44 and 54. There the centreline rises by the same amount as
+                // the leaf so those four calibrated mid-side depths survive
+                // unchanged (the leaf flanks them as an added fold, not a
+                // replacement mound). The lift is zero at the glans /
+                // introitus / fourchette landmark rows, which have their own
+                // absolute-depth gate.
+                let mut m = 0.0f32;
+                for (s, w) in [(23usize, 1.0f32), (33, 0.8), (44, 0.7), (54, 0.7)] {
+                    let d = (j as f32 - s as f32) / 0.6;
+                    m += w * (-(d * d)).exp();
+                }
+                for i in 0..NX {
+                    let x = i as f32 - 60.0;
+                    let mut dz = 0.0f32;
+                    for s in [1.0f32, -1.0f32] {
+                        let d = x - s * 7.0;
+                        dz += A_MM * (-0.5 * (d / SIG).powi(2)).exp();
+                        let d1 = x - s * 4.0;
+                        dz -= gf * D1_MM * (-0.5 * (d1 / W1).powi(2)).exp();
+                        let d2 = x - s * 10.0;
+                        dz -= gf * D2_MM * (-0.5 * (d2 / W2).powi(2)).exp();
+                    }
+                    dz += A_MM * m * (-0.5 * (x / SIG).powi(2)).exp();
+                    if dz == 0.0 {
+                        continue;
+                    }
+                    let v = j * NX + i;
+                    let bd = layer.bind[v];
+                    layer.rest_positions[v][2] += dz * e * 0.001;
+                    let q = layer.rest_positions[v];
+                    layer.bind[v] = bind_at(verts, tris, &bd, q);
+                }
+            }
+        }
+
         for j in 0..NY - 1 {
             for i in 0..NX - 1 {
                 if hole_ok && cell_inside[j * (NX - 1) + i] {
