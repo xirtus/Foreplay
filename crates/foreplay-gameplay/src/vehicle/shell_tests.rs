@@ -128,6 +128,74 @@ fn hit_in_the_side_both_cars_bend_and_momentum_is_kept() {
 }
 
 #[test]
+fn a_kerb_taken_sideways_trips_the_car() {
+    let mut w = TestWorld::flat();
+    w.boxes.push(SolidBox { min: Vec3::new(-8.0, -1.0, 5.0), max: Vec3::new(8.0, 0.15, 60.0) });
+    let tilt = |kmh: f32| {
+        let mut c = Vehicle::from_parts(saloon(), Vec3::ZERO, std::f32::consts::FRAC_PI_2, &w);
+        c.occupied = true;
+        go(&mut c, &w, 0.5, &VehicleInput::default());
+        c.vel = Vec3::Z * kmh / 3.6;
+        (0..240).fold(0.0f32, |m, _| {
+            c.step_120hz(&VehicleInput::default(), &w);
+            m.max(c.up().y.clamp(-1.0, 1.0).acos().to_degrees())
+        })
+    };
+    let (slow, fast) = (tilt(20.0), tilt(50.0));
+    println!("{slow:.0} and {fast:.0} degrees");
+    assert!(slow < 15.0 && fast > 70.0, "{slow:.0} and {fast:.0} degrees");
+}
+
+#[test]
+fn hit_hard_in_the_side_a_car_leaves_the_ground() {
+    let w = TestWorld::flat();
+    let up = |drama: f32| {
+        let mut a = Vehicle::from_parts(saloon(), Vec3::ZERO, 0.0, &w);
+        let mut b = Vehicle::from_parts(saloon(), Vec3::new(-0.8, 0.0, a.spec.half_extents[2] + 1.6), std::f32::consts::FRAC_PI_2, &w);
+        for (c, kmh) in [(&mut a, 100.0), (&mut b, 40.0)] {
+            c.occupied = true;
+            c.drama = drama;
+            c.vel = c.forward() * (kmh / 3.6);
+            rolling(c);
+        }
+        let from = [a.center_of_gravity().y, b.center_of_gravity().y];
+        let mut high = 0.0f32;
+        for _ in 0..180 {
+            a.step_120hz(&VehicleInput::default(), &w);
+            b.step_120hz(&VehicleInput::default(), &w);
+            collide_cars(&mut a, &mut b);
+            high = high.max(a.center_of_gravity().y - from[0]).max(b.center_of_gravity().y - from[1]);
+        }
+        high
+    };
+    let (real, film) = (up(0.0), up(0.6));
+    println!("{real:.2} m and {film:.2} m");
+    assert!(film > 0.6 && film < 3.0 && film > real, "{real:.2} m and {film:.2} m");
+}
+
+#[test]
+fn cars_in_a_crash_touch_in_every_tick() {
+    let w = TestWorld::flat();
+    let mut a = Vehicle::from_parts(saloon(), Vec3::ZERO, 0.0, &w);
+    let mut b = Vehicle::from_parts(saloon(), Vec3::new(0.0, 0.0, 5.4), 0.0, &w);
+    (a.occupied, b.occupied) = (true, true);
+    a.vel = Vec3::Z * 20.0;
+    rolling(&mut a);
+    let mut still = 0;
+    for _ in 0..36 {
+        let was = a.vel.z;
+        a.step_120hz(&VehicleInput::default(), &w);
+        b.step_120hz(&VehicleInput::default(), &w);
+        collide_cars(&mut a, &mut b);
+        // once metal has met, no tick goes by without a push while they still close
+        if a.crashing() && was < 19.0 && a.vel.z - b.vel.z > 4.0 {
+            still += usize::from(was - a.vel.z < 0.02);
+        }
+    }
+    assert!(b.vel.z > 4.0 && still == 0, "{still} ticks without a push, {} {}", a.vel, b.vel);
+}
+
+#[test]
 fn a_car_of_the_old_kind_is_hit_as_hard() {
     let w = TestWorld::flat();
     let mut a = Vehicle::from_parts(saloon(), Vec3::ZERO, 0.0, &w);
@@ -302,7 +370,9 @@ fn a_fire_engine_wrecks_a_light_car_and_shoves_it_along() {
     assert!(a.vel.x > 6.0, "eleven tonnes hardly slow: {:.1} m/s", a.vel.x);
     assert!((5.0..15.0).contains(&most), "the light one is pushed, not shot away: {most:.1} m/s");
     assert!(b.pos.x > a.pos.x + 2.0, "and is ahead, not driven through");
-    assert!(b.damage.zones[3].max(b.damage.zones[7]) > 0.2, "{:?}", b.damage.zones);
+    // 45 kJ over the whole length of a side: about a quarter of a metre, as in side crash tests
+    let z = b.damage.zones;
+    assert!(z[3].max(z[7]) > 0.15 && z.iter().fold(0.0f32, |m, x| m.max(*x)) > 0.25, "{z:?}");
 }
 
 #[test]

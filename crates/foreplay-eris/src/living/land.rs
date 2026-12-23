@@ -26,6 +26,11 @@ pub enum PlaceKind {
     /// Gives out soup and beds.
     Chapel,
     College,
+    Office,
+    Lab,
+    /// For whoever has something to make.
+    Studio,
+    Hotel,
     Park,
     Waterhole,
     Meadow,
@@ -84,6 +89,9 @@ pub struct Place {
     pub small: Small,
     /// How far from the middle those who are here spread out (m).
     pub size: f32,
+    /// The building it is part of, in [`Land::houses`], and how high up.
+    pub house: Option<u32>,
+    pub floor: u16,
     /// Who is here now.
     pub here: Vec<u32>,
 }
@@ -106,6 +114,13 @@ pub struct Road {
     pub length: f32,
     /// Metres per second.
     pub limit: f32,
+}
+
+/// A building with several places in it.
+#[derive(Clone, Debug)]
+pub struct House {
+    pub name: String,
+    pub places: std::ops::Range<PlaceId>,
 }
 
 #[derive(Clone, Debug)]
@@ -134,6 +149,7 @@ pub struct Land {
     pub roads: Vec<Road>,
     pub places: Vec<Place>,
     pub towns: Vec<Town>,
+    pub houses: Vec<House>,
     /// Roads that meet at each node.
     pub joins: Vec<Vec<u32>>,
     /// For each destination node asked for so far: the road to take from every other node.
@@ -306,6 +322,8 @@ impl Land {
                 scraps: 0.0,
                 small: Small::of(s.kind),
                 size: s.size,
+                house: None,
+                floor: 0,
                 here: Vec::new(),
             });
         }
@@ -341,14 +359,41 @@ impl Land {
             scraps: 0.0,
             small: Small::of(kind),
             size: if kind.wild() { 58.0 } else { 5.5 },
+            house: None,
+            floor: 0,
             here: Vec::new(),
         });
         self.places.len() as u32 - 1
     }
 
+    /// A building with a space on each entry of `spaces`: floor, kind and name.
+    /// Every space is a place of its own, with its own rent and people.
+    pub fn house(
+        &mut self,
+        name: &str,
+        town: u16,
+        road: u32,
+        along: f32,
+        side: f32,
+        spaces: &[(u16, PlaceKind, String)],
+    ) -> u32 {
+        let first = self.places.len() as PlaceId;
+        let house = self.houses.len() as u32;
+        for (floor, kind, name) in spaces {
+            let p = self.place(*kind, name.clone(), town, road, along, side);
+            let p = &mut self.places[p as usize];
+            (p.house, p.floor) = (Some(house), *floor);
+        }
+        self.houses.push(House {
+            name: name.into(),
+            places: first..self.places.len() as PlaceId,
+        });
+        house
+    }
+
     fn town(&mut self, rng: &mut Rng, t: usize, homes: usize, at: Vec2) -> (NodeId, NodeId) {
         let first = self.places.len() as u32;
-        let shops = SHOPS.len();
+        let shops = SHOPS.len() + 1;
         // Two lots a side on every block.
         let lots = homes + shops;
         let cols = (((lots as f32 / 8.0).sqrt() * 1.3).ceil() as usize).max(3);
@@ -395,6 +440,22 @@ impl Land {
             let (road, along, side) = free[i * 2 % (shops * 2).min(free.len())];
             self.place(*kind, names[t % 6].to_string(), tn, road, along, side);
         }
+        // The one big building, with a bit of everything in it.
+        let (road, along, side) = free[SHOPS.len() * 2];
+        let firm = [
+            "Thimble", "Bodkin", "Selvage", "Tailor's", "Spool", "Gusset",
+        ][t % 6];
+        let at = format!("{firm} House");
+        let mut spaces = vec![
+            (0, PlaceKind::Hotel, format!("the {firm} Hotel")),
+            (2, PlaceKind::Office, format!("{firm} Insurance")),
+            (3, PlaceKind::Lab, format!("the lab in {at}")),
+        ];
+        spaces.extend(["4A", "4B", "4C"].map(|n| (4, PlaceKind::Studio, format!("studio {n}"))));
+        for floor in 5..5 + (homes as u16 / 12).min(20) {
+            spaces.push((floor, PlaceKind::Home, format!("flat {floor}, {at}")));
+        }
+        self.house(&at, tn, road, along, side, &spaces);
         let used: Vec<usize> = (0..shops).map(|i| i * 2).collect();
         let mut number = 1;
         for (i, &(road, along, side)) in free.iter().enumerate() {

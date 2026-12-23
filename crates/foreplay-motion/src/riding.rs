@@ -9,8 +9,10 @@
 //! the back leans until the hands reach with easy elbows, the pelvis rolls
 //! with it, the knees go over the toes and the head stays up and looks where
 //! the ride goes. A short rider folds further over a long tank than a tall
-//! one, as in life.
+//! one, as in life. What the ride does to that body from moment to moment is
+//! [`crate::balance`]'s work and comes in as [`Perch::sway`].
 
+use crate::balance::Sway;
 use crate::ik::limb;
 use crate::joints::{Ankle, Joint, limit, soft_limit};
 use crate::skeleton::{Globals, Skeleton};
@@ -56,6 +58,8 @@ pub struct Perch {
     pub look: f32,
     /// Thickness of the soles worn (m).
     pub sole: f32,
+    /// How the ride moves the body ([`crate::balance::Balance`]).
+    pub sway: Sway,
 }
 
 impl Default for Perch {
@@ -74,6 +78,7 @@ impl Default for Perch {
             lean: 0.0,
             look: 0.0,
             sole: 0.0,
+            sway: Sway::default(),
         }
     }
 }
@@ -161,8 +166,8 @@ impl Astride {
         // Shoulders stay a little more level than the bike.
         let level = soft_limit(p.lean, 0.10, 0.10) * (0.35 + 0.65 * p.standing);
         let turn = Quat::from_rotation_y(-0.20 * soft_limit(p.look, 0.5, 0.3));
-        let pelvis = Quat::from_rotation_z(-0.3 * level) * Quat::from_rotation_x(roll);
-        let chest = Quat::from_rotation_z(-level) * turn * Quat::from_rotation_x(fold);
+        let pelvis = Sway::turn(p.sway.pelvis) * Quat::from_rotation_z(-0.3 * level) * Quat::from_rotation_x(roll);
+        let chest = Sway::turn(p.sway.chest.with_x(0.0)) * Quat::from_rotation_z(-level) * turn * Quat::from_rotation_x(fold);
         let legs = Vec3::Y * self.skeleton.offsets[self.joints.leg[0][0]].y;
 
         // Seated: the weight moves to the inside of a bend, and to a foot
@@ -174,7 +179,12 @@ impl Astride {
         let under = 0.5 * (p.feet[0] + p.feet[1]);
         let tall = self.leg_length() * (0.93 - 0.30 * p.crouch) + 0.08 * k;
         let above = Vec3::new(slip, tall.max(p.seat.y + (SIT + 0.05) * k - under.y), -(0.10 + 0.22 * p.crouch) * k);
-        let joint = seated.lerp(under + above, p.standing);
+        let mut joint = seated.lerp(under + above, p.standing) + p.sway.hips * k;
+        // Nobody is thrown further up than the legs are long.
+        for foot in p.feet {
+            let over = joint.distance(foot + Vec3::Y * (0.09 * k)) - 0.97 * self.leg_length();
+            joint.y -= over.max(0.0) * p.standing;
+        }
         Trunk { hips: joint - pelvis * legs, pelvis, chest }
     }
 
@@ -232,7 +242,9 @@ impl Astride {
     #[must_use]
     pub fn pose(&self, p: &Perch) -> Globals {
         let (sk, j) = (&self.skeleton, &self.joints);
-        let mut t = self.trunk(p, self.fold(p));
+        // The hands are reached for calmly; what tips the chest beyond that
+        // the elbows take.
+        let mut t = self.trunk(p, self.fold(p) + p.sway.chest.x);
         // Too short even so: the hips slide up to the bars.
         let at = self.shoulders(&t);
         let far = [0, 1].map(|i| self.fist(p, i, at[i] - Vec3::Y * 0.2).0 - at[i]);
@@ -254,7 +266,7 @@ impl Astride {
 
         // Eyes on the road, upright against the lean, as far as a neck goes.
         let level = Quat::from_rotation_z(0.65 * p.lean.clamp(-0.9, 0.9));
-        let gaze = level.inverse() * Quat::from_rotation_y(-p.look) * Quat::from_rotation_x(0.08);
+        let gaze = level.inverse() * Sway::turn(p.sway.head) * Quat::from_rotation_y(-p.look) * Quat::from_rotation_x(0.08);
         let head = (t.chest * limit(Joint::Neck, true, t.chest.inverse() * gaze)).normalize();
         for (i, share) in [(j.neck[0], 0.35), (j.neck[1], 0.7), (j.head, 1.0), (j.crown, 1.0)] {
             set(&mut g, i, t.chest.slerp(head, share));
@@ -307,7 +319,7 @@ impl Astride {
                 tip = to;
             }
             // Knees over the toes: in along a tank, out on the ground.
-            let knee = Vec3::new(side * (0.10 + 0.25 * down + 0.12 * p.standing), 0.35, 1.0);
+            let knee = Vec3::new(side * (0.10 + 0.25 * down + 0.12 * p.standing + 0.55 * p.sway.knees[i]), 0.35, 1.0);
             let mut turn = Quat::IDENTITY;
             for _ in 0..4 {
                 let (ankle, now) = ankle_for(tip);

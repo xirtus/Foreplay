@@ -317,6 +317,12 @@ impl World {
             19 => return,
             _ => PlaceKind::Park,
         };
+        let rich = self.who(a).money.min(self.who(b).money) > 40_000;
+        let kind = if h == 19 && rich && self.rng.chance(0.2) {
+            PlaceKind::Hotel
+        } else {
+            kind
+        };
         let near = self.beings[a as usize].at;
         let Some(place) = self.nearest(near, town, kind) else {
             return;
@@ -349,10 +355,15 @@ impl World {
         }
         self.who_mut(id).bored *= 0.4;
         if theirs.is_some_and(|t| t.came) {
-            if d.place == here && self.kind(here) == PlaceKind::Bar {
+            let costs = match self.kind(here) {
+                PlaceKind::Bar => 1_800,
+                PlaceKind::Hotel => 6_000,
+                _ => 0,
+            };
+            if d.place == here && costs > 0 {
                 for x in [id, with] {
                     let f = self.firm_at(here) as u32;
-                    self.pay(Purse::Person(x), Purse::Firm(f), 1_800);
+                    self.pay(Purse::Person(x), Purse::Firm(f), costs);
                 }
             }
             self.together(id, with, here);

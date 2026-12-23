@@ -65,6 +65,9 @@ fn main() {
         CameToStudy,
         Graduated,
         LeftTown,
+        TookStudio,
+        Finished,
+        GaveUp,
         Died,
     ] {
         let all: Vec<u32> = (1..w.book.events.len() as u32)

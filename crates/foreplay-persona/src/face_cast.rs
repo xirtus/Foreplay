@@ -22,6 +22,7 @@ use crate::face_sculpt::FaceSculpt;
 use crate::face_space::{BrowShape, FaceParams, IrisColour, face_preset};
 use crate::lid_shape::EyeShape;
 use crate::people_bridge::{FACE_LOOKS, FaceLook, sculpt_face, shape_eyes};
+use crate::haircut::Haircut;
 use crate::scalp_hair::HairStyle;
 use bevy_math::Vec3;
 use foreplay_people::{Hair, Person, PersonError, PersonRecipe, RestingFace};
@@ -565,7 +566,7 @@ pub const FIRST_REAL: [CastMember; 12] = [
         skin_tone: 0.42,
         stubble: 0.6,
         iris: IrisColour::Hazel,
-        hair: HairStyle::Short,
+        hair: HairStyle::Cut(Haircut::Quiff),
         hair_colour: [0.05, 0.8, 0.12],
         top: [0.95, 0.1, 0.02],
         groom: HIS,
@@ -590,7 +591,7 @@ pub const FIRST_REAL: [CastMember; 12] = [
         skin_tone: 0.28,
         stubble: 0.25,
         iris: IrisColour::Blue,
-        hair: HairStyle::Short,
+        hair: HairStyle::Cut(Haircut::SidePart),
         hair_colour: [0.02, 0.25, 0.95],
         top: [0.95, 0.75, 0.0],
         groom: Groom {
@@ -619,7 +620,7 @@ pub const FIRST_REAL: [CastMember; 12] = [
         skin_tone: 0.9,
         stubble: 0.5,
         iris: IrisColour::Brown,
-        hair: HairStyle::Short,
+        hair: HairStyle::Cut(Haircut::CrewCut),
         hair_colour: [0.95, 0.4, 0.01],
         top: [0.25, 0.03, 0.9],
         groom: HIS,
@@ -647,7 +648,7 @@ pub const FIRST_REAL: [CastMember; 12] = [
         skin_tone: 0.3,
         stubble: 0.15,
         iris: IrisColour::Brown,
-        hair: HairStyle::Short,
+        hair: HairStyle::Cut(Haircut::TexturedCrop),
         hair_colour: [0.6, 0.05, 0.9],
         top: [0.02, 0.7, 0.75],
         groom: HIS,
@@ -701,7 +702,7 @@ pub const FIRST_REAL: [CastMember; 12] = [
         skin_tone: 0.36,
         stubble: 0.25,
         iris: IrisColour::Hazel,
-        hair: HairStyle::Short,
+        hair: HairStyle::Cut(Haircut::Flow),
         hair_colour: [0.95, 0.05, 0.4],
         top: [0.02, 0.7, 0.75],
         groom: HIS,
@@ -719,7 +720,7 @@ pub const FIRST_REAL: [CastMember; 12] = [
         skin_tone: 0.32,
         stubble: 0.25,
         iris: IrisColour::Blue,
-        hair: HairStyle::Short,
+        hair: HairStyle::Cut(Haircut::SidePart),
         hair_colour: [0.6, 0.9, 0.02],
         top: [0.95, 0.05, 0.4],
         groom: HIS,
@@ -944,7 +945,7 @@ pub const REAL: [CastMember; 9] = [
         skin_tone: 0.45,
         stubble: 0.6,
         iris: IrisColour::Hazel,
-        hair: HairStyle::Short,
+        hair: HairStyle::Cut(Haircut::TexturedCrop),
         hair_colour: [0.05, 0.8, 0.12],
         top: [0.95, 0.1, 0.02],
         groom: Groom {
@@ -972,7 +973,7 @@ pub const REAL: [CastMember; 9] = [
         skin_tone: 0.2,
         stubble: 0.2,
         iris: IrisColour::Blue,
-        hair: HairStyle::Short,
+        hair: HairStyle::Cut(Haircut::CurlyTop),
         hair_colour: [0.95, 0.4, 0.01],
         top: [0.02, 0.45, 0.95],
         groom: Groom {
@@ -1041,7 +1042,7 @@ pub const REAL: [CastMember; 9] = [
         skin_tone: 0.28,
         stubble: 0.1,
         iris: IrisColour::Brown,
-        hair: HairStyle::Short,
+        hair: HairStyle::Cut(Haircut::SlickBack),
         hair_colour: [0.6, 0.05, 0.9],
         top: [0.02, 0.7, 0.75],
         groom: Groom {
@@ -1205,6 +1206,7 @@ pub fn cast_person(c: &CastMember) -> Result<Person, PersonError> {
         HairStyle::None | HairStyle::Buzz => Hair::Shaved,
         HairStyle::Short | HairStyle::Bob => Hair::Short,
         HairStyle::Long | HairStyle::LongWavy | HairStyle::Coily => Hair::Long,
+        HairStyle::Cut(c) => if c.is_long() { Hair::Long } else { Hair::Short },
     };
     Ok(p)
 }

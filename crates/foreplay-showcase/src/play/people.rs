@@ -11,8 +11,8 @@ use foreplay_people::{FaceMuscles, Outfit, Person, PoseSpec, Region};
 use foreplay_persona::face_cast::{cast_member, cast_person};
 use foreplay_persona::face_detail::{iris_colour, skin_albedo, RegionSample, SkinLook};
 use foreplay_persona::face_space::{vertex_normals, EyeGlobe, FaceParams};
-use foreplay_persona::people_bridge::{face_rig, people_face, people_hair, people_params};
-use foreplay_persona::scalp_hair::{brow_colour, scalp_weight};
+use foreplay_persona::people_bridge::{face_rig, hair_shadow, people_face, people_hair, people_params};
+use foreplay_persona::scalp_hair::brow_colour;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -92,6 +92,7 @@ impl GamePerson {
         // As light as the recipe asks: measured on the plain skin of the body.
         let light = |c: [f32; 3]| 0.3 * c[0] + 0.6 * c[1] + 0.1 * c[2];
         let k = light(plain) / light(skin_albedo(Vec3::new(0.0, 120.0, 10.0), &RegionSample::default(), &tone).to_array());
+        let shadow = hair_shadow(&person);
         for (c, &v) in colors.iter_mut().zip(&rest.source) {
             let v = v as usize;
             let part = person.regions()[v];
@@ -99,7 +100,7 @@ impl GamePerson {
             let r = RegionSample { lips: f.lips[v], lids: f.lids[v], nose: f.nose[v], cheeks: f.cheeks[v], forehead: f.forehead[v], beard: f.beard[v], ears: f.ears[v], face: f.face[v] };
             let a = (skin_albedo(at, &r, &tone) * k).to_array();
             *c = if part == Region::Hair {
-                let w = 0.85 * scalp_weight(at);
+                let w = 0.85 * shadow(at);
                 [0, 1, 2].map(|k| a[k] * (1.0 - w) + person.outfit.hair_color[k] * w)
             } else if part == Region::Skin {
                 // Nails keep their tint.

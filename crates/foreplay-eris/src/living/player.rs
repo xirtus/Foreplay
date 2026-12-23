@@ -24,6 +24,8 @@ pub enum Do {
     BreakUp,
     Buy(PlaceId),
     OpenShop(PlaceId),
+    /// Rent a studio, for an idea.
+    Studio(PlaceId),
     Quit,
     /// To whoever is waiting for an answer.
     Answer(bool),
@@ -213,6 +215,17 @@ impl World {
         }
         add((1..=5).contains(&others.len()), Act::Mug, 5 * MINUTE);
         add(true, Act::Idle, HOUR);
+        if self.project(id).is_some_and(|x| x.place == at) {
+            out.push(Do::Act(Act::Make, 3 * HOUR));
+        }
+        let rent = self.estate(at).map_or(0, |e| e.rent);
+        if kind == PlaceKind::Studio
+            && !self.is_let(at)
+            && self.project(id).is_none()
+            && p.money >= rent
+        {
+            out.push(Do::Studio(at));
+        }
         if job.is_some() {
             out.push(Do::Quit);
         }
@@ -294,6 +307,7 @@ impl World {
                 let f = self.firm_at(place);
                 self.open_shop(f, id);
             }
+            Do::Studio(place) => return self.take_studio(id, place),
             Do::Quit => {
                 let why = self.beings[id as usize].threads.work;
                 self.lose_job(id, What::Quit, why, 0);
@@ -404,6 +418,7 @@ impl World {
                 )
             }
             Do::OpenShop(_) => "Open it again with your savings".into(),
+            Do::Studio(_) => format!("Rent the studio (${rent} a week)"),
             Do::Quit => "Quit the job".into(),
             Do::Answer(yes) => {
                 let Some(q) = self.asked else {
@@ -439,6 +454,7 @@ impl World {
                 Act::BuyCar => format!("Buy a car (${})", CAR / 100),
                 Act::SellCar => "Sell the car".into(),
                 Act::FindHome => format!("Take a room (${rent} a week)"),
+                Act::Make => "Work on your idea".into(),
                 Act::Heal => "See the nurse".into(),
                 _ => format!("{act:?}"),
             },

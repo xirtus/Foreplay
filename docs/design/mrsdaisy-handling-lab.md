@@ -71,3 +71,38 @@ the rim and through it into the arms.
 | 4.4 km of 6 cm humps every 12 m at 80 km/h | front dampers at 58 and 62 %, springs settled 12 mm |
 
 The strength of rims and the rates of wear are our estimates, set for a game: a real damper lasts far longer.
+
+## Rolling over, and how hard a car is
+
+- **Cars touch in every tick.** Two crashing cars used to pass through each other in one tick out of three.
+- **Tripping:** a wheel that meets an edge broadside cannot roll over it. The edge stops the bottom of the car
+  and the top goes on, as hard as the arms bear, and they bend. Above 15 m/s broadside a loaded tyre folds under
+  and leaves its bead; the rim, or soft ground piling up, then holds more than the car needs to stand up.
+- **Climbing:** a turning tyre bites into the other car (friction 0.9, bare metal 0.35) and climbs it.
+- **`Vehicle::drama`:** 0 leaves a crash to the metal, 1 throws the corner that was hit up like in a film. It
+  starts at 0.6 and works above 4 m/s, on the closing speed or the speed the lighter car lost, whichever is
+  more. Then torn metal lets go: the two rub a tenth as hard, or one would hold the other down.
+- **`stout(name)` in `foreplay-crumple/src/live.rs`:** how much harder than its sheets say a car is to fold. It
+  sets the order in which cars give up and is not measured. Into a wall at 100 km/h the muscle car (`denim`)
+  folds 1.03 m and its engine still runs; the saloon folds 1.56 m and its engine is finished.
+
+`KEEP=1 cargo run --release -p foreplay-gameplay --example crash_bench -- roll denim,denim` prints it
+(`DRAMA=0` for the metal alone):
+
+| | |
+|---|---|
+| saloon sideways into a 15 cm kerb, 30 km/h | tilts 5 degrees |
+| 50 km/h | tilts 116 degrees, comes back onto its wheels |
+| muscle car clips the rear corner of another, 130 against 70 km/h | rolls 0.7 turns, 0.5 m up, ends on its side |
+| saloon hit in the flank by another at 70 km/h | the one that is hit rolls 1.3 turns |
+| at 100 km/h | the one that hits flies 1.2 m up, the other ends on its side |
+| corner against corner, 80 against 80 km/h | 0.3 to 1.0 m up, tilts 10 to 40 degrees |
+
+Muscle cars are heavier and stiffer: hit in the flank they tilt up to 26 degrees and stay on their wheels.
+
+To see it on the island: `suprasurfer_island --play --spawn parts_clash:poplin,poplin`. One car turns across in
+front of another at 100 km/h, you stand at the roadside.
+
+On the island a hard hit (over 8000 N s) throws sparks, dust and grit the way the cars were going, breaks crumbs off
+lamps and trim, and grinds for 0.2 s. All cars run at a third of their speed for at most 0.07 s, less the further
+away you are (`Garage::hold`), so that the hit can be felt.

@@ -37,6 +37,26 @@ impl Fabric {
     pub const SATIN: Self = Self { weight: 0.09, pull: [1200.0, 1500.0, 8.0], bend: 1.5e-6, thick: 0.0006, rub: [0.15, 0.15], crease: [300.0, 0.15] };
     /// Milled wool, near to felt.
     pub const WOOL: Self = Self { weight: 0.34, pull: [700.0, 900.0, 90.0], bend: 6.0e-5, thick: 0.0026, rub: [0.45, 0.5], crease: [500.0, 0.1] };
+    /// Hand-knitted sweater: thick, springy, gives a lot.
+    pub const KNIT: Self = Self { weight: 0.42, pull: [60.0, 90.0, 25.0], bend: 9.0e-5, thick: 0.0042, rub: [0.5, 0.55], crease: [900.0, 0.0] };
+    /// Brushed sweatshirt fleece.
+    pub const FLEECE: Self = Self { weight: 0.34, pull: [260.0, 380.0, 60.0], bend: 5.0e-5, thick: 0.0028, rub: [0.4, 0.45], crease: [600.0, 0.05] };
+    /// Rigid 13 oz denim, washed.
+    pub const DENIM: Self = Self { weight: 0.42, pull: [3000.0, 4000.0, 140.0], bend: 9.0e-5, thick: 0.0018, rub: [0.4, 0.45], crease: [70.0, 0.5] };
+    pub const CORDUROY: Self = Self { weight: 0.36, pull: [2000.0, 2600.0, 80.0], bend: 6.0e-5, thick: 0.0024, rub: [0.45, 0.5], crease: [150.0, 0.25] };
+    /// Rayon challis: heavy for how thin it is, so it falls close.
+    pub const RAYON: Self = Self { weight: 0.14, pull: [900.0, 1200.0, 10.0], bend: 2.2e-6, thick: 0.0007, rub: [0.2, 0.25], crease: [120.0, 0.35] };
+    /// Shirting: crisp, ironed.
+    pub const POPLIN: Self = Self { weight: 0.12, pull: [1800.0, 2200.0, 35.0], bend: 1.1e-5, thick: 0.0007, rub: [0.3, 0.3], crease: [70.0, 0.4] };
+    pub const VELVET: Self = Self { weight: 0.30, pull: [500.0, 800.0, 30.0], bend: 1.4e-5, thick: 0.0022, rub: [0.4, 0.6], crease: [400.0, 0.1] };
+    /// Swimwear and leggings: hugs, and springs back.
+    pub const STRETCH: Self = Self { weight: 0.20, pull: [150.0, 150.0, 45.0], bend: 5.0e-6, thick: 0.0009, rub: [0.7, 0.4], crease: [2000.0, 0.0] };
+    pub const NET: Self = Self { weight: 0.05, pull: [60.0, 60.0, 6.0], bend: 1.0e-6, thick: 0.0008, rub: [0.4, 0.4], crease: [2000.0, 0.0] };
+    /// Net loaded with silver: as limp as net and heavier than jeans.
+    pub const ASSUIT: Self = Self { weight: 0.55, pull: [500.0, 700.0, 12.0], bend: 2.5e-6, thick: 0.0010, rub: [0.3, 0.3], crease: [2000.0, 0.0] };
+    pub const LEATHER: Self = Self { weight: 0.75, pull: [3500.0, 3500.0, 700.0], bend: 2.2e-4, thick: 0.0022, rub: [0.4, 0.5], crease: [60.0, 0.35] };
+    /// Lined and padded with canvas: a suit jacket.
+    pub const SUITING: Self = Self { weight: 0.38, pull: [1800.0, 2200.0, 160.0], bend: 1.3e-4, thick: 0.0024, rub: [0.3, 0.4], crease: [200.0, 0.15] };
 }
 
 /// The wearer at the start and the end of a step.
@@ -99,6 +119,8 @@ pub struct Cloth {
     rub: Vec<[f32; 2]>,
     /// Bands that hold on to the body: point, triangle, weights, how far off.
     held: Vec<(u32, u32, Vec3, f32)>,
+    /// Pairs of points buttoned together, and how far apart they may be.
+    buttons: Vec<(u32, u32, f32)>,
     /// Which way the skin faced that each point last lay on.
     side: Vec<Vec3>,
     /// Length of an edge.
@@ -113,7 +135,7 @@ pub struct Cloth {
 
 const THREADS: usize = 4;
 /// How far each point looks round, in edges.
-const SEE: f32 = 0.6;
+const SEE: f32 = 0.33;
 
 /// Runs `f` on parts of `n` items at once and joins what they return.
 fn split<T: Send>(n: usize, f: impl Fn(std::ops::Range<usize>, &mut Vec<T>) + Sync) -> Vec<Vec<T>> {
@@ -172,7 +194,10 @@ impl Cloth {
         let mut mass = vec![0.0f32; g.at.len()];
         let mut sides: HashMap<[u32; 2], Vec<(u32, f32, f32, f32)>> = HashMap::new();
         let mut spans = (0.0f64, 0u32);
-        for (t, q) in g.tris.iter().zip(&g.flat) {
+        for (n, (t, q)) in g.tris.iter().zip(&g.flat).enumerate() {
+            // elastic was sewn on stretched: at rest the cloth is shorter there
+            let short = |p: Vec2| g.snug.get(n).map_or(p, |(way, k)| p - *way * (p.dot(*way) * (1.0 - k)));
+            let q = &g.rest.get(n).unwrap_or(q).map(short);
             let (e1, e2) = (q[1] - q[0], q[2] - q[0]);
             let det = e1.perp_dot(e2);
             let area = det.abs() * 0.5;
@@ -227,7 +252,35 @@ impl Cloth {
         }
     }
 
+    /// Draws triangles `which` in, across and along their warp, to the share `k` says at a
+    /// place, as a hand gathers a shirt before it is tucked in. Give what this returns to
+    /// [`Self::undo`] to let it out again.
+    pub fn gather(&mut self, which: std::ops::Range<usize>, k: impl Fn(Vec3) -> Vec2) -> Vec<(usize, [Vec2; 2])> {
+        let mut old = Vec::new();
+        for t in which {
+            let p = self.weave[t].ids.map(|i| self.at[i as usize]);
+            let k = k((p[0] + p[1] + p[2]) / 3.0);
+            if k.min_element() < 0.999 {
+                let w = &mut self.weave[t];
+                old.push((t, [w.u, w.v]));
+                w.u /= k.x;
+                w.v /= k.y;
+            }
+        }
+        old
+    }
+
+    pub fn undo(&mut self, gathered: &[(usize, [Vec2; 2])]) {
+        gathered.iter().for_each(|(t, [u, v])| (self.weave[*t].u, self.weave[*t].v) = (*u, *v));
+    }
+
+    /// Buttons two points together: they come no further apart than `far`.
+    pub fn button(&mut self, i: u32, j: u32, far: f32) {
+        self.buttons.push((i, j, far));
+    }
+
     pub fn let_go(&mut self) {
+        self.buttons.clear();
         self.held.clear();
     }
 
@@ -307,6 +360,16 @@ impl Cloth {
                 let out = (q[1] - q[0]).cross(q[2] - q[0]).normalize_or(Vec3::Y);
                 let p = &mut self.at[*i as usize];
                 *p += (blend(q, *w) + out * *off - *p) * 0.25;
+            }
+            for (i, j, far) in &self.buttons {
+                let (i, j) = (*i as usize, *j as usize);
+                let d = self.at[j] - self.at[i];
+                let more = d.length() - far;
+                if more > 0.0 {
+                    let pull = d.normalize_or_zero() * (more * 0.2);
+                    self.at[i] += pull;
+                    self.at[j] -= pull;
+                }
             }
             self.keep_apart(&near, &was);
             self.stop_short(&near, &was, all);

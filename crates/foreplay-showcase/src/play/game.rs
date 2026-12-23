@@ -48,7 +48,8 @@ pub const RAIL_SPAWNS: [&str; 5] = ["station", "train", "dining", "sleeping", "f
 /// the big park's run).
 pub const ACTIVITY_SPAWNS: [&str; 5] = ["car", "skydive", "surf", "skate", "skatepark"];
 /// Driving showcases: `props_smash` (a gauntlet of street props ahead of a
-/// car), `parts` and `parts_crash` (the same two with the cars made of all their parts), `explode` (a car with a burning engine beside the crash lineup),
+/// car), `parts` and `parts_crash` (the same two with the cars made of all their parts),
+/// `parts_clash` (one turns across in front of another at speed, seen from the roadside), `explode` (a car with a burning engine beside the crash lineup),
 /// `beach` (an off-roader on the dry sand above the surf beach, facing the sea),
 /// `ford` (an off-roader on the track down to the river ford), `crawl` (an
 /// off-roader at the foot of the rock-crawl trail under the escarpment),
@@ -502,7 +503,7 @@ impl IslandGame {
         // `parts:denim,tweed` and `parts_crash:..` name the cars
         let (spawn, names) = spawn.split_once(':').unwrap_or((spawn, ""));
         let base = match spawn {
-            "car" | "lineup" | "crash" | "parts" | "parts_crash" | "props_smash" | "explode" | "beach" | "ford" | "crawl" | "palms" | "lamps" => "harbor",
+            "car" | "lineup" | "crash" | "parts" | "parts_crash" | "parts_clash" | "props_smash" | "explode" | "beach" | "ford" | "crawl" | "palms" | "lamps" => "harbor",
             "skydive" => "lookout",
             "surf" => "surf_beach",
             "skate" | "skatepark" => "plaza",
@@ -628,6 +629,13 @@ impl IslandGame {
             "crash" | "parts_crash" => {
                 if let Some(p) = garage.crash_course(lay, &world) {
                     avatar.place(p, 0.0);
+                }
+            }
+            // two cars about to touch at speed, seen from the roadside
+            "parts_clash" => {
+                if let Some((p, face)) = garage.clash_course(lay, &world, 100.0) {
+                    yaw = face.x.atan2(-face.z);
+                    avatar.place(p, to_anim_yaw(yaw));
                 }
             }
             // 220 m above the escarpment lookout, falling: press G for the wingsuit
@@ -998,6 +1006,7 @@ impl IslandGame {
         }
         let ro = self.react.step(&mut self.garage, &mut self.causal, &world, self.driving, self.anim.pos);
         self.shake = (self.shake + ro.shake).min(1.0);
+        self.garage.hold(ro.stop);
         if ro.player_damage > 0.0 && self.driving.is_none() {
             self.combat.damage_player(ro.player_damage);
         }
