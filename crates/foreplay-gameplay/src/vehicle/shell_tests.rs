@@ -492,3 +492,98 @@ fn buses_and_trucks_pull_away_and_steer() {
         assert!(a.forward().x.abs() > 0.2 && a.up().y > 0.98, "{name} turns and stays upright: {:.2} {:.2}", a.forward(), a.up());
     }
 }
+
+#[test]
+fn a_bullet_stars_the_windscreen_and_leaves_it_in() {
+    use crate::vehicle::GlassState;
+    let w = TestWorld::flat();
+    let mut c = Vehicle::from_parts(saloon(), Vec3::ZERO, 0.0, &w);
+    go(&mut c, &w, 0.3, &VehicleInput::default());
+    let glass = c.shell().expect("parts").pane(Pane::Windshield);
+    let at = c.pos + c.rot * (glass.iter().sum::<Vec3>() / glass.len() as f32);
+    for k in 0..3 {
+        c.bullet_hit(at + c.rot * Vec3::X * 0.3 * k as f32, -c.forward(), 40.0);
+    }
+    assert_eq!(c.damage.glass[Pane::Windshield as usize], GlassState::Cracked);
+    let s = c.shell().expect("parts");
+    assert_eq!(s.wreck().cracks().len(), 3);
+    assert!(s.revision() > 0, "it is to be drawn anew");
+}
+
+/// The skin point nearest to a place on the side of the car, from outside.
+fn side(c: &Vehicle, y: f32, z: f32) -> Vec3 {
+    c.pos + c.rot * Vec3::new(2.2, y, z)
+}
+
+#[test]
+fn a_kick_leaves_a_dent_that_a_push_does_not() {
+    let w = TestWorld::flat();
+    let mut c = Vehicle::from_parts(saloon(), Vec3::ZERO, 0.0, &w);
+    go(&mut c, &w, 0.3, &VehicleInput::default());
+    let whole = c.shell().expect("parts").skin(c.pos, c.rot).0;
+    let from = side(&c, 0.1, 0.4);
+    let into = c.rot * Vec3::NEG_X;
+    let (_, none) = c.struck(from, into, 2.0, 0.09, 1.0, 0.0).expect("the door is there");
+    assert_eq!(none, 0.0);
+    assert!(c.struck(from, into, 0.3, 0.09, 110.0, 50.0).is_none(), "out of reach");
+    let (at, deep) = c.struck(from, into, 2.0, 0.09, 110.0, 50.0).expect("the door is there");
+    assert!((0.008..0.025).contains(&deep), "{deep}");
+    let moved = |c: &Vehicle| {
+        let now = c.shell().expect("parts").skin(c.pos, c.rot).0;
+        let far: Vec<f32> = now.iter().zip(&whole).map(|(a, b)| a.distance(*b)).collect();
+        (far.iter().filter(|d| **d > 0.001).count(), far.into_iter().fold(0.0, f32::max))
+    };
+    let (n, most) = moved(&c);
+    println!("kick {deep:.4} m, {n} points, {most:.4} m, at {at}");
+    assert!(n >= 8 && (0.6 * deep..1.3 * deep).contains(&most), "{n} points moved, {most} m for {deep}");
+    // the same place again: deeper, still one dent
+    c.struck(from, into, 2.0, 0.09, 110.0, 0.0);
+    let dents = c.shell().expect("parts").wreck().dents();
+    assert!(dents.len() == 1 && dents[0].deep > 1.3 * deep);
+    assert!(!c.wrecked, "a kick stops no car");
+}
+
+#[test]
+fn a_bullet_pocks_the_metal() {
+    let w = TestWorld::flat();
+    let mut c = Vehicle::from_parts(saloon(), Vec3::ZERO, 0.0, &w);
+    go(&mut c, &w, 0.3, &VehicleInput::default());
+    c.bullet_hit(c.pos + c.rot * Vec3::new(0.9, 0.1, 0.4), c.rot * Vec3::NEG_X, 30.0);
+    assert_eq!(c.shell().expect("parts").wreck().dents().len(), 1);
+}
+
+#[test]
+fn a_parking_bump_marks_a_door_but_not_a_bumper() {
+    let w = TestWorld::flat();
+    for (speed, turned, marks) in [(0.9, 0.0f32, false), (2.0, 0.0, true), (1.2, 1.571, true)] {
+        let mut a = Vehicle::from_parts(saloon(), Vec3::ZERO, 0.0, &w);
+        let gap = if turned == 0.0 { 5.1 } else { 3.7 };
+        let mut b = Vehicle::from_parts(saloon(), Vec3::Z * gap, turned, &w);
+        a.occupied = true;
+        a.vel = Vec3::Z * speed;
+        rolling(&mut a);
+        for _ in 0..200 {
+            a.step_120hz(&VehicleInput::default(), &w);
+            b.step_120hz(&VehicleInput::default(), &w);
+            collide_cars(&mut a, &mut b);
+        }
+        let dents = b.shell().expect("parts").wreck().dents();
+        println!("{speed} m/s turned {turned}: {:?}", dents.iter().map(|d| d.deep).collect::<Vec<_>>());
+        assert_eq!(!dents.is_empty(), marks, "{speed} m/s, turned {turned}");
+    }
+}
+
+#[test]
+fn nobody_stands_in_a_car() {
+    let w = TestWorld::flat();
+    let c = Vehicle::from_parts(saloon(), Vec3::ZERO, 0.7, &w);
+    let to = |x: f32, z: f32| (c.pos + c.rot * Vec3::new(x, 0.0, z)).with_y(0.0);
+    for (x, z) in [(0.0, 0.0), (0.8, 0.5), (1.05, -1.0), (0.2, 2.45), (-0.9, -2.3)] {
+        let feet = to(x, z);
+        let out = feet + c.step_aside(feet, 0.3);
+        assert!(out != feet, "{x} {z} is in the car");
+        assert!(c.step_aside(out, 0.299).length() < 1e-3, "{x} {z}: still in it");
+    }
+    assert_eq!(c.step_aside(to(1.6, 0.0), 0.3), Vec3::ZERO);
+    assert_eq!(c.step_aside(to(0.0, 0.0) + Vec3::Y * 1.6, 0.3), Vec3::ZERO, "on the roof");
+}

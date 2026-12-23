@@ -81,7 +81,9 @@ garage! {
     burlap
     ripstop
     chiffon
+    chiffon_v2
     lame
+    lame_v2
     tulle
     organdy
     worsted

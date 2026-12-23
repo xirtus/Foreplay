@@ -329,7 +329,53 @@ impl<'a> Scene<'a> {
         sum
     }
 
-    pub fn picture(&self, lens: &Lens, (w, h): (usize, usize), rays: usize) -> Vec<Vec3> {
+    /// Light along a ray through clear things: each layer lets `through`
+    /// pass straight on and glows with `colour`, more where it is seen aslant.
+    /// Water takes `murk` of it for each length of the way past the focus.
+    fn clear(&self, from: Vec3, d: Vec3, focus: f32, murk: f32) -> Vec3 {
+        let (mut sum, mut left, mut start) = (Vec3::ZERO, Vec3::ONE, 0.0);
+        for _ in 0..160 {
+            let Some(h) = self.nearest(from, d, start, 1e6) else {
+                break;
+            };
+            start = h.t * 1.000_002 + 1e-6;
+            let (c, _) = self.corner(&h);
+            let kind = self.tris[h.tri as usize].kind;
+            let Some(m) = (self.matter)(kind, &c, true, 0.0) else {
+                continue;
+            };
+            let aslant = 1.0 / c.n.dot(d).abs().max(0.07);
+            let far = (-(h.t - focus).max(0.0) * murk).exp();
+            let stop = (Vec3::ONE - m.through.powf(aslant)) * far;
+            sum += left * stop * m.colour;
+            left *= Vec3::ONE - stop;
+            if left.max_element() < 0.01 {
+                return sum;
+            }
+        }
+        sum + left * (self.backdrop)(d)
+    }
+
+    /// As `picture`, of things light goes straight through.
+    pub fn glow(&self, lens: &Lens, size: (usize, usize), rays: usize, murk: f32) -> Vec<Vec3> {
+        self.expose(lens, size, rays, &|eye, d, _, _| {
+            self.clear(eye, d, lens.focus, murk)
+        })
+    }
+
+    pub fn picture(&self, lens: &Lens, size: (usize, usize), rays: usize) -> Vec<Vec3> {
+        self.expose(lens, size, rays, &|eye, d, fine, rng| {
+            self.trace(eye, d, fine, rng)
+        })
+    }
+
+    fn expose(
+        &self,
+        lens: &Lens,
+        (w, h): (usize, usize),
+        rays: usize,
+        see: &(dyn Fn(Vec3, Vec3, f32, &mut Rng) -> Vec3 + Sync),
+    ) -> Vec<Vec3> {
         let ahead = (lens.to - lens.eye).normalize();
         let right = ahead.cross(Vec3::Y).normalize();
         let up = right.cross(ahead);
@@ -355,7 +401,7 @@ impl<'a> Scene<'a> {
                                 let at = lens.eye + d * lens.focus;
                                 let o = rng.disc() * lens.open;
                                 let eye = lens.eye + right * o.x + up * o.y;
-                                let c = self.trace(
+                                let c = see(
                                     eye,
                                     (at - eye).normalize(),
                                     lens.view / h as f32,

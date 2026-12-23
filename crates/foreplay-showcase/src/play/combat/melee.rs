@@ -106,6 +106,19 @@ pub fn weapon_data(arms: Arms, id: MoveId) -> MoveData {
     d
 }
 
+/// What strikes a hard thing: its width (m), the work in it (J) and the mass behind it (kg). A
+/// punch has some 40 J, a hard kick or a swung bat 100 to 150, a two-handed swing twice that.
+pub fn weight_of(arms: Arms, heavy: bool) -> (f32, f32, f32) {
+    match (arms, heavy) {
+        (Arms::Fists, false) => (0.05, 40.0, 3.0),
+        (Arms::Fists, true) => (0.09, 110.0, 10.0),
+        (Arms::Blade, false) => (0.04, 60.0, 1.5),
+        (Arms::Blade, true) => (0.05, 140.0, 2.0),
+        (Arms::Great, false) => (0.06, 160.0, 3.0),
+        (Arms::Great, true) => (0.07, 320.0, 4.0),
+    }
+}
+
 /// 120 Hz ticks of one move phase (frame specs are 60 Hz).
 fn t120(frames: u16) -> u32 {
     frames as u32 * 2
