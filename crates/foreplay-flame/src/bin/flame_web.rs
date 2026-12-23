@@ -3,10 +3,9 @@
 
 #[cfg(target_arch = "wasm32")]
 mod page {
-    use bevy_math::Vec3;
     use foreplay_flame::show::{HDR, Scene, Stage};
     use foreplay_veil::{Drawn, Veil};
-    
+
     use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
     use std::sync::{Arc, Mutex};
     use wasm_bindgen::prelude::*;
@@ -162,12 +161,21 @@ mod page {
             self.scene.aim = None;
         }
 
+        /// Sweeps through the air from one place in the picture to another in `dt` seconds.
+        pub fn sweep(&mut self, u0: f32, v0: f32, u: f32, v: f32, dt: f32) {
+            self.scene.sweep([u0, v0], [u, v], self.shape(), dt);
+        }
+
+        pub fn whirl(&mut self, on: bool) {
+            self.scene.whirl(on);
+        }
+
         pub fn orbit(&mut self, turn: f32, rise: f32, nearer: f32) {
             self.scene.orbit(turn, rise, nearer);
         }
 
         pub fn wind(&mut self, x: f32, z: f32) {
-            self.scene.gas.wind = Vec3::new(x, 0.0, z);
+            self.scene.air.wind.velocity = [x, z];
         }
 
         fn shape(&self) -> f32 {

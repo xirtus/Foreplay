@@ -2010,6 +2010,7 @@ dependencies = [
  "bevy_math",
  "bytemuck",
  "console_error_panic_hook",
+ "foreplay-ground",
  "foreplay-veil",
  "image",
  "pollster",
