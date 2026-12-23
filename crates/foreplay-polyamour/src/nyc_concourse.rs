@@ -16,7 +16,7 @@
 //! and the lower level. Y = 0 is the floor, the long side runs along X and +Z is 42nd Street.
 
 use crate::building_model::{BuildingModel, Stuff};
-use crate::building_pieces::PieceMesh;
+use crate::building_pieces::{PieceMesh, PieceVertex};
 use crate::building_trim::{frame_ring, join, lathe, plate, tube};
 use crate::classical_run::{BalustradeSpec, Run, balustrade};
 use crate::classical_wall::{AshlarSpec, Face, surround};
@@ -75,6 +75,29 @@ const LAMP: Stuff = Stuff::StainedGlass;
 fn ball(c: DVec3, r: f64, n: usize) -> PieceMesh {
     let p: Vec<DVec2> = (0..=n).map(|i| { let a = PI * (i as f64 / n as f64 - 0.5); v2((r * a.cos()).max(0.0), r * a.sin()) }).collect();
     lathe(&p, c, n * 2)
+}
+/// Star of eight points, four long and four short, on the surface `at`; seen from both sides.
+fn rays(at: &dyn Fn(DVec2) -> DVec3, r: f64) -> PieceMesh {
+    let rim: Vec<DVec3> = (0..16)
+        .map(|i| {
+            let l = r * [1.0, 0.30, 0.68, 0.30][i % 4];
+            at(DVec2::from_angle(TAU * i as f64 / 16.0) * l)
+        })
+        .collect();
+    let mid = at(DVec2::ZERO);
+    let n = (rim[0] - mid).cross(rim[4] - mid).normalize_or(DVec3::Y);
+    let mut m = PieceMesh::default();
+    for e in [-1.0, 1.0] {
+        for i in 0..16 {
+            let (a, b) = (rim[i], rim[(i + 1) % 16]);
+            let first = m.vertices.len() as u32;
+            for p in [mid + n * e * 0.06 * r, a, b] {
+                m.vertices.push(PieceVertex { pos: p.as_vec3().to_array(), normal: (n * e).as_vec3().to_array(), uv: [0.0; 2], edge: 0.0 });
+            }
+            m.indices.extend(if e > 0.0 { [first, first + 1, first + 2] } else { [first, first + 2, first + 1] });
+        }
+    }
+    m
 }
 fn moved(mut p: PieceMesh, turn: DMat3, by: DVec3) -> PieceMesh {
     for v in &mut p.vertices {
@@ -745,6 +768,21 @@ pub fn concourse(s: &ConcourseSpec) -> Result<BuildingModel, String> {
                     v3(a + (b - a) * v, spring + (s.rise - 0.35 * k + d) * t.sin(), -(hw - 0.35 * k + d) * t.cos())
                 };
                 crate::roman_arch::vault_web(&mut w.m, &web, [24, 3], 0.3 * k, Some(crate::roman_arch::Coffer { steps: 3, rib: 0.16, deep: 0.22 * k, lean: 0.0 }), 3, false, Stuff::Plaster);
+                // a bronze flower down the middle of the band, one to every coffer
+                let mut flowers = PieceMesh::default();
+                for i in 0..24 {
+                    let u = (f64::from(i) + 0.5) / 24.0;
+                    let at = |q: DVec2, d: f64| web(u + q.x / (24.0 * 1.9 * k), 0.5 + q.y / (b - a), d);
+                    for j in 0..12 {
+                        let d = DVec2::from_angle(TAU * f64::from(j) / 12.0);
+                        let petal: Vec<DVec3> = [0.10, 0.26, 0.40].iter().zip([0.02, -0.05, 0.03]).map(|(r, l)| at(d * *r * k, l * k)).collect();
+                        join(&mut flowers, &tube(&petal, 0.052 * k, 6));
+                    }
+                    let ring: Vec<DVec3> = (0..=24).map(|j| at(DVec2::from_angle(TAU * f64::from(j) / 24.0) * 0.50 * k, 0.0)).collect();
+                    join(&mut flowers, &tube(&ring, 0.045 * k, 6));
+                    join(&mut flowers, &ball(at(DVec2::ZERO, 0.0), 0.10 * k, 6));
+                }
+                w.m.once(flowers, Stuff::Bronze);
                 // moulded edge towards the sky
                 let x = e * inner;
                 let path: Vec<DVec3> = (0..=64).map(|i| { let t = PI * f64::from(i) / 64.0; v3(x - e * 0.06 * k, spring + (s.rise - 0.24 * k) * t.sin(), -(hw - 0.24 * k) * t.cos()) }).collect();
@@ -783,8 +821,8 @@ pub fn concourse(s: &ConcourseSpec) -> Result<BuildingModel, String> {
         for lines in sky.lines.chunks(24) {
             let mut m = PieceMesh::default();
             for l in lines {
-                for part in l.split(|p| !free(*p)).filter(|p| p.len() > 1) {
-                    join(&mut m, &tube(&part.iter().map(|p| up(*p, 0.02 * k)).collect::<Vec<_>>(), 0.042 * k, 4));
+                for part in l.path.split(|p| !free(*p)).filter(|p| p.len() > 1) {
+                    join(&mut m, &tube(&part.iter().map(|p| up(*p, 0.02 * k)).collect::<Vec<_>>(), l.half, 4));
                 }
             }
             if !m.indices.is_empty() {
@@ -796,7 +834,11 @@ pub fn concourse(s: &ConcourseSpec) -> Result<BuildingModel, String> {
             let mut lit = PieceMesh::default();
             for (p, r) in stars.iter().filter(|s| free(s.0)) {
                 let c = up(*p, 0.01 * k);
-                join(if *r > 0.12 { &mut lit } else { &mut m }, &ball(c, r * 0.8 * k, 3));
+                if *r > 0.12 * k {
+                    // the great stars are lamps in a gilded star of eight points
+                    join(&mut m, &rays(&|q| up(*p + q, 0.035 * k), 2.6 * r));
+                }
+                join(if *r > 0.12 * k { &mut lit } else { &mut m }, &ball(c, r * 0.8 * k, 3));
             }
             for (m, s) in [(m, Stuff::Gilt), (lit, LAMP)] {
                 if !m.indices.is_empty() {

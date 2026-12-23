@@ -21,6 +21,14 @@ not because somebody drew a dented version.
 | Lame | copper wedge 84 cm high, 1970, the windscreen is the door, ten lamps in one slot | about 195 | 0.85 t |
 | Tulle | white saucer, 1970, twelve cylinders under a lid with 24 holes, a canopy that slides forward | about 240 | 0.9 t |
 | Organdy | silver four-seater, 1967, two doors of glass down to the sill, honeycomb dash, black tiles over the engine | about 240 | 1.3 t |
+| Canvas | boxy four-seat utility of 2003, plastic wings and sills, rear doors hinged at the back, no centre post, split tailgate | about 385 | 1.6 t |
+| Dimity | round two-door hatchback of 2002, separate round wings, a vase on the dash | about 340 | 1.25 t |
+| Seersucker | its flatter open sister of 2012, roof folded on the tail, turbo four | about 350 | 1.5 t |
+| Tweed | square four-door of 1976, single round lamps, bumpers on shock tubes, driven rear axle | about 385 | 1.4 t |
+| Gabardine | big square four-door of 1990, vee-eight, column shift, wire wheel covers, benches front and rear | about 400 | 1.75 t |
+| Flannel | boxy four-door of 1992, engine lying across, twist-beam rear axle | about 370 | 1.1 t |
+| Muslin | small plain four-door of 1970, round lamps, thin chrome bumpers | about 380 | 0.95 t |
+| Chambray | the same body ten years on: square lamps, amber corners, black bumpers | about 370 | 1.0 t |
 | Damask | wedge two-seater of 1981 in bare brushed steel, doors that swing up from the roof, vee-six in the tail | about 275 | 1.24 t |
 | Denim | long two-door hardtop of 1970, a chrome loop round the whole nose, vinyl roof, big vee-eight | about 285 | 1.75 t |
 | Gingham | small two-door hardtop of 1964, long hood, short deck, vee-eight | about 295 | 1.33 t |
@@ -64,7 +72,8 @@ bars turn about. `Cycle::steers` says which parts turn with them.
 
 A `~` in a name makes the part twice, left and right. `works.rs` holds what cars share: a vee-eight,
 bench seats, steering, bumper blades, box beams, cast wheels, the shape of a cabin, and `Loft`, a body
-drawn from half sections.
+drawn from half sections. `family.rs` holds the welded shell of an ordinary family car with its engine,
+axles, doors and seats; `saloon.rs` draws a square four-door from a page of numbers.
 
 ## How it crashes
 
@@ -82,6 +91,14 @@ tests of cars like them, at 56 km/h into a wall:
 |---|---|---|---|---|
 | Brocade | 0.82 m | 0.72 m | 27 g | 27 to 33 g |
 | Corduroy | 0.73 m | 0.75 m | 33 g | 27 g |
+| Canvas | 0.53 m | 0.51 m | 41 g | |
+| Tweed | 0.71 m | 0.72 m | 30 g | |
+| Flannel, 57 km/h | 0.46 m | 0.47 m | 51 g | |
+| Gabardine, 49 km/h | 0.45 m | 0.49 m | 45 g | |
+| Dimity, 40 km/h | 0.34 m | 0.17 m | 39 g | |
+
+Dimity folds twice as far as it should, and we do not know why yet. The cabin peaks of these five
+are the largest of the values printed every 5 ms.
 
 It is not real time. A tenth of a second of crash takes a few minutes on four cores. It is the
 reference a quicker model is fitted to.

@@ -4,6 +4,7 @@
 //! `cargo run --release -p foreplay-tessera-scatter --example vernacular -- [--view cabin|cabin_inside|tent|tent_inside|camp|riad|riad_court|riad_room|koutoubia|koutoubia_hall|koutoubia_court|kasbah|all]
 //!  [--size WxH] [--samples S] [--out DIR]`
 
+mod carpet;
 mod ground;
 #[allow(dead_code)]
 #[path = "../townhouse/house.rs"]
@@ -51,6 +52,7 @@ fn load(m: &BuildingModel, name: &str, t: Instant) -> Scene {
     println!("{name}: {} pieces, {} shapes, {} triangles at full detail, built in {:.2} s", m.pieces.len(), m.shapes.len(), m.triangles(0), t.elapsed().as_secs_f32());
     let mut s = Scene::default();
     s.model(m, material);
+    carpet::mark(&mut s, m, 0);
     s
 }
 
@@ -66,7 +68,13 @@ fn paint(s: &Scene, v: &View, l: &Light, opt: &Options) -> Res<()> {
     let sun = Sun { dir: l.sun.map(|x| x / n), ..Default::default() };
     let mut lights = vec![l.room];
     lights.extend_from_slice(&l.spots);
-    let mut r = Renderer::new(&s.protos, &s.instances, &[], include_str!("material.wgsl"), Quality::still(opt.size, opt.samples))?;
+    let t = Instant::now();
+    let (sizes, pages) = carpet::pages();
+    if pages.layers.len() > 1 || pages.size[0] > 4 {
+        println!("{}: {} carpet pages woven in {:.1} s", v.name, pages.layers.len(), t.elapsed().as_secs_f32());
+    }
+    let look = format!("{sizes}{}\n{}", include_str!("carpet.wgsl"), include_str!("material.wgsl"));
+    let mut r = Renderer::with_pages(&s.protos, &s.instances, &[], &look, Quality::still(opt.size, opt.samples), Some(&pages))?;
     let (img, [shadow, ms]) = r.frame(v, &sun, &lights, &s.instances, |_| true)?;
     img.save(opt.out.join(format!("{}.png", v.name)))?;
     println!("{}: {} pieces in the scene; shadow maps {shadow:.0} ms, picture {ms:.0} ms", v.name, s.instances.len());
