@@ -152,12 +152,28 @@ pub fn sfmoma(s: &SfmomaSpec) -> Result<(BuildingModel, SfmomaFacts), SkylineErr
     }
     // the lintel over the opening
     m.tint = 3.0;
-    m.block(
-        DVec3::new(0.0, oy1 + 1.0, -ow - 1.2),
-        DVec3::new(3.6, s.centre_height - 0.6, ow + 1.2),
-        0.0,
-        Stuff::Brick,
-    );
+    // a brick frame round a panel sunk 0.8 m, both banded like the walls
+    let (ly0, ly1) = (oy1 + 1.0, s.centre_height - 0.6);
+    let (lz0, lz1) = (-ow - 1.2, ow + 1.2);
+    m.block(DVec3::new(0.8, ly0, lz0), DVec3::new(3.6, ly1, lz1), 0.0, Stuff::Brick);
+    for (z0, z1) in [(lz0, lz0 + 1.6), (lz1 - 1.6, lz1)] {
+        m.block(DVec3::new(0.0, ly0, z0), DVec3::new(0.8, ly1, z1), 0.0, Stuff::Brick);
+    }
+    m.block(DVec3::new(0.0, ly1 - 1.4, lz0), DVec3::new(0.8, ly1, lz1), 0.0, Stuff::Brick);
+    m.block(DVec3::new(0.0, ly0, lz0), DVec3::new(0.8, ly0 + 0.9, lz1), 0.0, Stuff::Brick);
+    let mut y = ly0 + 1.4;
+    while y < ly1 - 1.6 {
+        // bands in the sunk panel, and short ones on the frame
+        m.block(DVec3::new(0.62, y, lz0 + 1.6), DVec3::new(0.8, y + 0.3, lz1 - 1.6), 0.0, Stuff::Brick);
+        for (z0, z1) in [(lz0, lz0 + 1.6), (lz1 - 1.6, lz1)] {
+            m.block(DVec3::new(-0.06, y, z0), DVec3::new(0.0, y + 0.3, z1), 0.0, Stuff::Brick);
+        }
+        y += 1.5;
+    }
+    // a stone string course under the frame
+    m.tint = 4.0;
+    m.block(DVec3::new(-0.25, ly0 - 0.2, lz0), DVec3::new(0.8, ly0, lz1), 0.02, Stuff::Granite);
+    m.tint = 3.0;
 
     // ---- the entrance: a deep square opening in the central block, framed in black and white
     // stone, the glass doors under it
@@ -340,8 +356,8 @@ pub fn sfmoma(s: &SfmomaSpec) -> Result<(BuildingModel, SfmomaFacts), SkylineErr
             if slot {
                 let mut mm = Mesher::default();
                 let (pa, pb) = (
-                    DVec3::new(bow_x(za) - 0.7, y0 + 0.4, za),
-                    DVec3::new(bow_x(zb) - 0.7, y0 + 0.4, zb),
+                    DVec3::new(bow_x(za) - 1.3, y0 + 0.4, za),
+                    DVec3::new(bow_x(zb) - 1.3, y0 + 0.4, zb),
                 );
                 let h = DVec3::Y * (ph - 0.8);
                 mm.face(&[pa, pb, pb + h, pa + h], 0.0);
@@ -523,12 +539,14 @@ fn ripple_panel(
         let y = y0 + (y1 - y0) * v;
         let (p, out) = face(t);
         // waves run along the screen and drift up and down, so neighbouring panels line up
-        let wave = (TAU * (y / 2.1 + 0.55 * (t / 19.0 + row as f64 * 0.37).sin())).sin();
+        let wave = (TAU * (y / 2.3 + 0.55 * (t / 19.0 + row as f64 * 0.37).sin())).sin();
+        // the swell: ripples grow and fade across the screen
+        let swell = 0.25 + 0.5 * (0.5 + 0.5 * (t / 23.0 + y / 31.0).sin() * (t / 57.0 - y / 19.0).cos());
         let edge = 1.0;
         let d = if depth > 0.0 {
             -depth
         } else {
-            0.38 * wave * edge + 0.03 * (col % 3) as f64
+            swell * wave * edge + 0.0 * col as f64
         };
         DVec3::new(p.x + out.x * d, y, p.y + out.y * d)
     };

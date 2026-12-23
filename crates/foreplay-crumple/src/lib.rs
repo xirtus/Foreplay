@@ -6,6 +6,8 @@
 pub mod coarse;
 pub mod cycles;
 pub mod deck;
+pub mod heavy;
+pub(crate) mod family;
 pub mod kit;
 pub mod lab;
 pub mod live;
@@ -13,6 +15,7 @@ pub(crate) mod farm;
 pub(crate) mod ranch;
 pub(crate) mod outfit;
 pub mod rig;
+pub(crate) mod saloon;
 pub mod shape;
 pub mod solver;
 pub mod tailor;
@@ -44,6 +47,14 @@ garage! {
     twill
     georgette
     chenille
+    canvas
+    dimity
+    seersucker
+    tweed
+    gabardine
+    flannel
+    muslin
+    chambray
     crinoline
     serge
     loden
@@ -51,6 +62,11 @@ garage! {
     lame
     tulle
     organdy
+    worsted
+    nankeen
+    hopsack
+    buckram
+    gauze
     damask
     denim
     gingham
@@ -58,3 +74,9 @@ garage! {
     velvet
     charmeuse
 }
+
+/// One vehicle with its gear part way out: `k` = 0 stowed, 1 at work.
+pub type Pose = fn(f32) -> (Vec<kit::Piece>, Vec<rig::Fix>);
+
+/// Vehicles with gear that moves, by name.
+pub const GEAR: &[(&str, Pose)] = &[("nankeen", nankeen::build), ("hopsack", hopsack::build), ("buckram", buckram::build), ("gauze", gauze::build)];
