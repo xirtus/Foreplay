@@ -14,6 +14,7 @@ use super::{SIM_DT, Vehicle, VehicleEvent};
 use crate::WorldQuery;
 use bevy_math::{IVec3, Quat, Vec2, Vec3};
 use foreplay_crumple::kit::Drives;
+use foreplay_crumple::live::dangle::{Dangler, Ride};
 use foreplay_crumple::live::{Balance, Corner, Door, Face, Hold, Pattern, STEP, Scrap, Whose, Wreck, step_both};
 use std::sync::Arc;
 
@@ -72,6 +73,9 @@ pub struct Shell {
     weighed: u32,
     revision: u32,
     lost: Vec<(PartKind, Vec3)>,
+    /// Panels that hang on by a bolt or two, and the speed of the car a tick ago.
+    dangling: Vec<Dangler>,
+    before: Vec3,
     /// How far each door is meant to stand open, and where it is on its way, both 0 to 1.
     wanted: Vec<f32>,
     on_way: Vec<f32>,
@@ -183,6 +187,8 @@ impl Shell {
             hull,
             revision: 0,
             lost: vec![],
+            dangling: vec![],
+            before: Vec3::ZERO,
             wanted: vec![0.0; doors],
             on_way: vec![0.0; doors],
         }
@@ -202,6 +208,20 @@ impl Shell {
     #[must_use]
     pub fn origin(&self) -> Vec3 {
         self.origin
+    }
+
+    /// Panels that hang on by a bolt or two and swing by themselves. [`Shell::skin`] has them as
+    /// the crash left them; [`Dangler::place`], about [`Shell::origin`], says where they are now.
+    #[must_use]
+    pub fn dangling(&self) -> &[Dangler] {
+        &self.dangling
+    }
+
+    /// Leave every panel where it hangs, as part of the metal again.
+    fn hold_still(&mut self) {
+        for d in std::mem::take(&mut self.dangling) {
+            self.wreck.leave(&d);
+        }
     }
 
     /// Metal is folding right now.
@@ -274,6 +294,11 @@ impl Shell {
         self.wanted[door] > 0.0
     }
 
+    /// Does this door still hang on its hinge as it should?
+    fn opens(&self, door: usize) -> bool {
+        self.wreck.swings(door) && !self.dangling.iter().any(|d| d.bodies.contains(&self.doors()[door].bodies[0]))
+    }
+
     fn step_doors(&mut self, dt: f32) {
         for k in 0..self.wanted.len() {
             let (to, now) = (self.wanted[k], self.on_way[k]);
@@ -283,7 +308,7 @@ impl Shell {
             let next = if to > now { (now + dt / DOOR_TIME).min(to) } else { (now - dt / DOOR_TIME).max(to) };
             self.on_way[k] = next;
             // off with a push, to rest on its stop
-            if !self.wreck.swing(k, next * next * (3.0 - 2.0 * next)) {
+            if !self.opens(k) || !self.wreck.swing(k, next * next * (3.0 - 2.0 * next)) {
                 (self.wanted[k], self.on_way[k]) = (0.0, 0.0);
             }
             self.revision = self.revision.wrapping_add(1);
@@ -355,7 +380,7 @@ impl Vehicle {
     /// Open or shut one of [`Shell::doors`]. False when it is not there any more, or metal is folding.
     pub fn open_door(&mut self, door: usize, open: bool) -> bool {
         let Some(s) = &mut self.shell else { return false };
-        if door >= s.wanted.len() || s.crashing || !s.wreck.swings(door) {
+        if door >= s.wanted.len() || s.crashing || !s.opens(door) {
             return false;
         }
         s.wanted[door] = f32::from(u8::from(open));
@@ -383,7 +408,7 @@ impl Vehicle {
             // height does not matter: a hand goes up and down
             points.map(|x| Vec2::new(x.x - at.x, x.z - at.z).length()).fold(f32::MAX, f32::min)
         };
-        (0..s.doors().len()).filter(|&k| s.wreck.swings(k)).map(|k| (far(k), k)).filter(|x| x.0 < reach).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
+        (0..s.doors().len()).filter(|&k| s.opens(k)).map(|k| (far(k), k)).filter(|x| x.0 < reach).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
     }
 
     pub(super) fn step_doors(&mut self, dt: f32) {
@@ -409,6 +434,7 @@ impl Vehicle {
         if s.crashing {
             return;
         }
+        s.hold_still();
         let to = pos - rot * s.origin;
         s.wreck.place(to, rot, vel + ang.cross(to - pos), ang);
         s.crashing = true;
@@ -518,6 +544,8 @@ impl Vehicle {
         let done = s.wreck.settle(false);
         s.crashing = false;
         s.linked = false;
+        s.dangling = s.wreck.unzip();
+        s.before = done.speed;
         self.rot = done.turn.normalize();
         self.pos = done.at + self.rot * s.origin;
         self.ang = done.spin;
@@ -618,6 +646,7 @@ impl Vehicle {
         if s.wreck.hold(b) == Hold::Off {
             return true;
         }
+        s.hold_still();
         s.wreck.tear(b);
         if s.crashing {
             return true; // it goes its own way from here
@@ -628,9 +657,69 @@ impl Vehicle {
         for x in &mut done.off {
             x.speed += out * 3.0 + Vec3::Y * 2.5;
         }
+        s.dangling = s.wreck.unzip();
         self.scatter(done.off);
         self.read_damage();
         true
+    }
+
+    /// Panels on their last bolts swing, drag along the road, and drop off when they are worn.
+    pub(super) fn step_dangling(&mut self, world: &dyn WorldQuery, dt: f32) {
+        let (pos, rot, vel, ang) = (self.pos, self.rot, self.vel, self.ang);
+        let Some(s) = &mut self.shell else { return };
+        if s.dangling.is_empty() || s.crashing {
+            return;
+        }
+        let (origin, back) = (s.origin, rot.inverse());
+        let jerk = ((vel - s.before) / dt).clamp_length_max(80.0);
+        s.before = vel;
+        let base = pos - rot * origin;
+        let ride = Ride { pull: back * (Vec3::NEG_Y * 9.81 - jerk), speed: back * (vel + ang.cross(base - pos)), spin: back * ang };
+        let moves = vel.length_squared() > 0.01 || jerk.length_squared() > 4.0;
+        let road = |x: Vec3| {
+            let x = base + rot * x;
+            let g = world.ground_below(Vec3::new(x.x, x.y + 0.6, x.z));
+            (x.y < g).then(|| {
+                let n = if (g - world.height(x.x, x.z)).abs() < 0.05 { world.normal(x.x, x.z) } else { Vec3::Y };
+                (g - x.y, back * n)
+            })
+        };
+        let mut done = false;
+        for d in &mut s.dangling {
+            if moves {
+                d.wake();
+            } else if d.asleep() {
+                continue;
+            }
+            if let Some(x) = d.step(&ride, road, dt)
+                && x.sparks
+            {
+                self.events.push(VehicleEvent::Scrape { pos: base + rot * x.at, intensity: (x.power / 1500.0).clamp(0.0, 0.8) });
+            }
+            done |= d.done();
+        }
+        if !done {
+            return;
+        }
+        let worn: Vec<Dangler> = s.dangling.extract_if(.., |d| d.done()).collect();
+        let to = pos - rot * s.origin;
+        let rest = s.dangling.clone();
+        s.hold_still();
+        for d in &worn {
+            s.wreck.leave(d);
+            s.wreck.drop_off(d);
+        }
+        s.wreck.place(to, rot, vel + ang.cross(to - pos), ang);
+        let done = s.wreck.settle(true);
+        // the others hang on as they did
+        s.dangling = s.wreck.unzip();
+        for d in &mut s.dangling {
+            if let Some(o) = rest.iter().find(|o| o.bodies[0] == d.bodies[0]) {
+                (d.spin, d.tired) = (o.spin, o.tired);
+            }
+        }
+        self.scatter(done.off);
+        self.read_damage();
     }
 
     /// Loose pieces roll and slide on.
