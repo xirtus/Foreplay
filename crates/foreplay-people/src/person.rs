@@ -543,7 +543,7 @@ impl Person {
         let sculpt = recipe.sculpt.clamp(0.0, 1.0);
         let scale = recipe.height_m / crate::body_shape::MEAN_HEIGHT;
         let settle = |pos: &mut [[f32; 3]], joints: &mut [[f32; 3]], thinner: f32| {
-            keep_frame(pos, joints, recipe.height_m, recipe.sex, 1.0 - sculpt);
+            keep_frame(pos, joints, recipe.height_m, recipe.sex);
             body_form::apply(pos, joints, recipe.sex, sculpt, scale);
             crate::body_build::apply(pos, joints, recipe.sex, l.brawn, l.flesh - thinner);
             mesh_volume(pos, &basis.triangles)

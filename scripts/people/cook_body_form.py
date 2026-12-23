@@ -163,8 +163,9 @@ def main():
         down = lambda p: np.degrees(np.arctan2(*(shoulder - p[p[:, 0] > p[:, 0].max() - 0.10].mean(0))[[1, 0]] * [1, -1]))
         print(f"  arms {down(y):.1f} degrees below level, the sculpt's {down(s):.1f}")
         p = lay_on(y, f, s, normals(s, st), free, front)
+        np.savez(out + f'.{key}.lay.npz', y=y, p=p)
         # The skeleton fitted to the last body stands a little taller or lower.
-        low, size = y[:, 1].min(), np.ptp(y[:, 1])
+        low, size = p[:, 1].min(), np.ptp(y[:, 1] if len(stands) == 1 else p[:, 1])
         q = (p - [0, low, 0]) * np.ptp(ours.at[:, 1]) / size + [0, ours.at[:, 1].min(), 0]
         p = ours.back(q, neighbour_mean(f, n))
         print(f"  off after going back {np.linalg.norm(np.einsum('ij,ijk->ik', p - ours.x, ours.m) + ours.at - q, axis=1).mean() * 1000:.2f} mm")
@@ -182,6 +183,14 @@ def main():
             w = w * (1 - w) if (w * (1 - w)).sum() > 0.5 else w
             if w.sum() > 1e-6:
                 move[j] = (w[:, None] * d).sum(0) / w.sum()
+        # Hands ride on their wrist in one piece, fingers and all.
+        for side in "lr":
+            hand = share([f"{side}_{k}" for k in FINGERS] + [f"{side}_wrist"])
+            to = move[names.index(f"{side}_wrist")]
+            d += (to - d) * ease(0.3, 0.9, hand)[:, None]
+            for j, name in enumerate(names):
+                if any(name.startswith(f"{side}_{k}") for k in FINGERS):
+                    move[j] = to
         k = HEIGHT / (x + d)[:, 1].max()
         print(f"  height off by {k - 1:.4f}")
         d, move = (x + d) * k - x, (joints + move) * k - joints

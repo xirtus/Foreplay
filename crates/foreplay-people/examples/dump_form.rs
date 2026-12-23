@@ -43,8 +43,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // With the form on, the same scan body under it.
         let under = Person::new(&recipe)?.body_coefficients[0];
         recipe.sculpt = sculpt.parse()?;
+        // Just above 0 the scan body stays as it is, without the breasts and
+        // the straighter front that a body without the form gets.
+        let under_form = recipe.sculpt > 0.0;
+        recipe.sculpt = recipe.sculpt.max(1e-6);
         let (mut low, mut high) = (45.0, 100.0);
-        for _ in 0..if recipe.sculpt > 0.0 { 16 } else { 0 } {
+        for _ in 0..if under_form { 16 } else { 0 } {
             let mid = 0.5 * (low + high);
             recipe.mass_kg = Some(mid);
             if Person::new(&recipe)?.body_coefficients[0] < under {
