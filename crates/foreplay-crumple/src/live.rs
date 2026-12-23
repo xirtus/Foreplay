@@ -22,6 +22,7 @@ use std::collections::HashMap;
 
 mod balance;
 mod cowl;
+pub mod crack;
 pub mod dangle;
 mod doors;
 mod keep;
@@ -699,6 +700,7 @@ pub struct Wreck {
     taken: Vec<bool>,
     pub broken: u32,
     cowl: Option<cowl::Cowl>,
+    cracks: Vec<crack::Crack>,
 }
 
 impl Wreck {
@@ -726,6 +728,7 @@ impl Wreck {
             taken: vec![false; p.bodies.len()],
             broken: 0,
             cowl: cowl::Cowl::of(p),
+            cracks: vec![],
             pattern,
         }
     }
@@ -912,6 +915,13 @@ impl Wreck {
                 continue;
             }
             let worst = r.clone().map(|k| self.long[k] - self.rest[k]).fold(f32::MIN, f32::max);
+            if worst > crack::FRAME
+                && let Some(pane) = [j.a, j.b].into_iter().find(|b| p.is_laminated(*b))
+            {
+                let s = &p.struts[r.start];
+                let node = if p.body_of[s.a as usize] == pane { s.a } else { s.b };
+                self.crack(p.nodes[node as usize], 0.25 + 15.0 * (worst - crack::FRAME));
+            }
             if worst > GIVE || self.gone[j.a as usize] || self.gone[j.b as usize] {
                 self.long[r].fill(-1.0);
                 self.broken += 1;

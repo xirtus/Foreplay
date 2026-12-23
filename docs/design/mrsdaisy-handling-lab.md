@@ -126,6 +126,10 @@ forward at 20 km/h; `play/drive/airbag.rs` draws the cloth. `live/cowl.rs` gets 
 cabin: it gives like thin sheet during the blow (a firm stop there halves how high cars jump), then rides up the
 windscreen.
 
+**Windscreens** are laminated: `live/crack.rs` keeps up to five webs of cracks, where the frame has bent 6 mm, where
+hood metal comes down on the glass, and round bullet holes; the pane stays until its frame lets go of it.
+`play/drive/cracks.rs` draws them.
+
 **Traffic.** The island's drivers (`foreplay-showcase/src/play/traffic.rs`) sit in cars made of parts and drive like
 Eris's people (`foreplay_eris::living::street::Driver::of`): each with their own haste and distance, and each looks
 away now and then, a drunk one often. `Traffic::mishaps` scales that. After a blow a driver is dazed for as long as
