@@ -16,6 +16,8 @@
     "drives::Drives",
     "drives::Lore",
     "cradle::Cradle",
+    "clues::all",
+    "clues::ask",
     "hunt::hunt",
     "living::World",
     "living::street::Driver",

@@ -53,12 +53,41 @@ pub mod kind {
     pub const PERSON: f32 = 7.0;
     /// The coat of an animal, in the colour of its corners.
     pub const FUR: f32 = 8.0;
+    /// Sand that holds together: the crust of a dune, broken off.
+    pub const SAND: f32 = 9.0;
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Things {
     pub vertices: Vec<ThingVertex>,
     pub indices: Vec<u32>,
+}
+
+/// How the dunes look apart from their heights, ready for the card. Worked out by itself, so that it
+/// can be done on another thread than the drawing.
+#[derive(Clone, Debug, Default)]
+pub struct Looks {
+    pub state: Vec<u8>,
+    pub flow: Vec<u8>,
+}
+
+impl Looks {
+    /// `sun` points to the sun, see [`Baked`].
+    pub fn of(d: &Dunes, sun: [f32; 3], wind: Blow) -> Self {
+        let n = d.side();
+        // light travels away from the sun
+        let shade = d.shade((-sun[2]).atan2(-sun[0]), sun[1] / sun[0].hypot(sun[2]).max(1e-3));
+        let plumes = d.plumes(wind);
+        let state: Vec<[f32; 4]> = (0..n * n).map(|i| [d.air[i], d.pocket[i] - d.ground(i), d.slid[i], if d.sand[i] < 0.05 { -d.rock[i].min(4.0) } else { d.sand[i] }]).collect();
+        let flow: Vec<[f32; 4]> = (0..n * n)
+            .map(|i| {
+                let [a, b] = d.push[i];
+                [(b / a.max(0.4)).clamp(-0.9, 0.9), shade[i], plumes[i][0], plumes[i][1] - d.ground(i)]
+            })
+            .collect();
+        let pack = |a| smaller(a, n).iter().flat_map(|a| bytemuck::cast_slice::<u16, u8>(&halves(a)).to_vec()).collect();
+        Self { state: pack(state), flow: pack(flow) }
+    }
 }
 
 /// The eye.
@@ -91,6 +120,33 @@ pub struct Mood {
     pub ripple_height: f32,
     /// Colour of the sand (linear light): pale gold by default, `NAMIB` for old red sand.
     pub sand: [f32; 3],
+}
+
+/// A ball of dust: soft, thinning towards its edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Puff {
+    pub at: Vec3,
+    pub radius: f32,
+    /// Thickness in the middle, 1/m.
+    pub thick: f32,
+    /// Any number: another ball, other billows.
+    pub seed: f32,
+}
+
+/// The most balls of dust in one picture.
+pub const PUFFS: usize = 96;
+
+/// A whirlwind full of sand.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Twister {
+    pub foot: Vec3,
+    /// Of the core, metres.
+    pub radius: f32,
+    pub height: f32,
+    /// How far its top hangs over, metres.
+    pub lean: [f32; 2],
+    /// 1/m.
+    pub thick: f32,
 }
 
 /// Old sand, red with iron.
@@ -159,6 +215,8 @@ fn upload(queue: &wgpu::Queue, t: &wgpu::Texture, level: u32, bytes: &[u8], w: u
     );
 }
 
+const CLOUDS: u64 = (3 + 2 * PUFFS as u64) * 16;
+
 struct Targets {
     size: (u32, u32),
     scene: wgpu::TextureView,
@@ -171,6 +229,7 @@ struct Targets {
 pub struct Desert {
     samples: u32,
     globals: wgpu::Buffer,
+    clouds: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
     scene_layout: wgpu::BindGroupLayout,
     finish_layout: wgpu::BindGroupLayout,
@@ -356,7 +415,7 @@ impl Desert {
         for b in 3..=12 {
             slots.push(entry(b, pic(if matches!(b, 9 | 11 | 12) { v3 } else { v2 })));
         }
-        slots.extend([entry(13, dep(v2)), entry(14, dep(va)), entry(15, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison))]);
+        slots.extend([entry(16, uni), entry(13, dep(v2)), entry(14, dep(va)), entry(15, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison))]);
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("desert"), entries: &slots });
         let one = |label, e: &[wgpu::BindGroupLayoutEntry]| device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries: e });
         let scene_layout = one("desert scene", &[entry(0, pic(v2))]);
@@ -379,6 +438,7 @@ impl Desert {
         let samplers = [sampler(rep, None, 8), sampler(edge, None, 1), sampler(edge, Some(wgpu::CompareFunction::LessEqual), 1)];
         let uniform = |label, size| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let globals = uniform("desert", size_of::<Globals>() as u64);
+        let clouds = uniform("small clouds", CLOUDS);
         let rings = uniform("desert rings", RING_ROOM * RINGS as u64);
         let dome_nr = uniform("desert dome", RING_ROOM * 4);
         for k in 0..4u32 {
@@ -461,11 +521,12 @@ impl Desert {
         let (puff, sky_view) = (puff_t.create_view(&Default::default()), sky_t.create_view(&Default::default()));
         let (sun_map, dome_map) = (sun_t.create_view(&Default::default()), array(&dome_t));
         let (no_sun, no_dome) = (no_sun.create_view(&Default::default()), array(&no_dome));
-        let make = |sun: &wgpu::TextureView, dome: &wgpu::TextureView| bind_all(device, &layout, &globals, &samplers, &views, &puff, &sky_view, [&empty, &empty], sun, dome);
+        let make = |sun: &wgpu::TextureView, dome: &wgpu::TextureView| bind_all(device, &layout, [&globals, &clouds], &samplers, &views, &puff, &sky_view, [&empty, &empty], sun, dome);
         let (bind, bind_dark) = (make(&sun_map, &dome_map), make(&no_sun, &no_dome));
         let mut d = Self {
             samples,
             globals,
+            clouds,
             scene_layout,
             finish_layout,
             samplers,
@@ -514,39 +575,58 @@ impl Desert {
 
     /// The new state of the dunes, whose first corner lies at `corner` in the world.
     pub fn set_dunes(&mut self, queue: &wgpu::Queue, d: &Dunes, corner: [f32; 2], wind: Blow) {
-        let n = d.side();
-        assert_eq!(n, self.field.0, "the dunes must keep the size the desert was made with");
-        self.field = (n, d.cell(), corner);
+        self.field = (d.side(), d.cell(), corner);
         self.toward = wind.toward;
-        let s = self.baked.sun;
-        // light travels away from the sun
-        let shade = d.shade((-s[2]).atan2(-s[0]), s[1] / s[0].hypot(s[2]).max(1e-3));
-        let plumes = d.plumes(wind);
+        let looks = Looks::of(d, self.baked.sun, wind);
+        self.set_heights(queue, d);
+        self.set_looks(queue, &looks);
+    }
+
+    /// Only the heights, for dunes that glide from one state of the solver to the next.
+    pub fn set_heights(&self, queue: &wgpu::Queue, d: &Dunes) {
+        let n = d.side();
+        assert_eq!(n as u32, self.land.width(), "the dunes must keep the size the desert was made with");
         let height: Vec<[f32; 1]> = (0..n * n).map(|i| [d.ground(i)]).collect();
-        let state: Vec<[f32; 4]> = (0..n * n).map(|i| [d.air[i], d.pocket[i] - d.ground(i), d.slid[i], if d.sand[i] < 0.05 { -d.rock[i].min(4.0) } else { d.sand[i] }]).collect();
-        let flow: Vec<[f32; 4]> = (0..n * n)
-            .map(|i| {
-                let [a, b] = d.push[i];
-                [(b / a.max(0.4)).clamp(-0.9, 0.9), shade[i], plumes[i][0], plumes[i][1] - d.ground(i)]
-            })
-            .collect();
         for (l, a) in smaller(height, n).iter().enumerate() {
             let w = (n >> l) as u32;
             upload(queue, &self.land, l as u32, bytemuck::cast_slice(a), w, w, 4);
         }
-        for (t, a) in [(&self.state, state), (&self.flow, flow)] {
-            for (l, a) in smaller(a, n).iter().enumerate() {
-                let w = (n >> l) as u32;
-                upload(queue, t, l as u32, bytemuck::cast_slice(&halves(a)), w, w, 8);
+    }
+
+    /// Everything but the heights.
+    pub fn set_looks(&self, queue: &wgpu::Queue, looks: &Looks) {
+        for (t, a) in [(&self.state, &looks.state), (&self.flow, &looks.flow)] {
+            let (mut w, mut from) = (t.width(), 0);
+            for l in 0..t.mip_level_count() {
+                let to = from + (w * w * 8) as usize;
+                let Some(bytes) = a.get(from..to) else { return };
+                upload(queue, t, l, bytes, w, w, 8);
+                (from, w) = (to, w / 2);
             }
         }
+    }
+
+    /// Moves the light and shade of the things along with someone.
+    pub fn follow(&mut self, middle: Vec3) {
+        self.middle = middle;
+        self.dome_done = false;
     }
 
     /// The fine square of drifting sand round the camp: `d` holds the camp as rock and a layer of
     /// sand that was `level` metres deep before the wind began.
     pub fn set_drift(&mut self, queue: &wgpu::Queue, d: &Dunes, corner: [f32; 2], level: f32) {
+        self.set_drift_part(queue, d, corner, level, [0, 0], [d.side(); 2]);
+    }
+
+    /// The same for the cells from `lo` up to `hi` alone; the rest must be there already.
+    pub fn set_drift_part(&mut self, queue: &wgpu::Queue, d: &Dunes, corner: [f32; 2], level: f32, lo: [usize; 2], hi: [usize; 2]) {
         let n = d.side();
-        let a: Vec<[f32; 4]> = (0..n * n)
+        let (w, h) = (hi[0].min(n).saturating_sub(lo[0]), hi[1].min(n).saturating_sub(lo[1]));
+        if w * h == 0 {
+            return;
+        }
+        let a: Vec<[f32; 4]> = (0..w * h)
+            .map(|k| (lo[1] + k / w) * n + lo[0] + k % w)
             .map(|i| {
                 let edge = |k: usize| (k.min(n - 1 - k) as f32 / (0.12 * n as f32)).min(1.0);
                 let e = edge(i % n).min(edge(i / n));
@@ -554,7 +634,12 @@ impl Desert {
                 [(d.sand[i] - level) * e, 1.0 + (d.air[i] - 1.0) * e, d.slid[i] * e, ((d.pocket[i] - d.ground(i)).max(0.0) * e).min(3.0)]
             })
             .collect();
-        upload(queue, &self.drift, 0, bytemuck::cast_slice(&halves(&a)), n as u32, n as u32, 8);
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &self.drift, mip_level: 0, origin: wgpu::Origin3d { x: lo[0] as u32, y: lo[1] as u32, z: 0 }, aspect: wgpu::TextureAspect::All },
+            bytemuck::cast_slice(&halves(&a)),
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w as u32 * 8), rows_per_image: Some(h as u32) },
+            wgpu::Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
+        );
         self.drift_at = [corner[0], corner[1], n as f32 * d.cell(), 1.0];
     }
 
@@ -572,10 +657,32 @@ impl Desert {
         self.dome_done = false;
     }
 
+    /// Dust in the air for the pictures to come: small balls of it, and a whirlwind. `time` turns it.
+    pub fn set_clouds(&self, queue: &wgpu::Queue, puffs: &[Puff], twister: Option<&Twister>, time: f32) {
+        let mut a = vec![[0.0f32; 4]; CLOUDS as usize / 16];
+        a[0] = [puffs.len().min(PUFFS) as f32, time, 0.0, 0.0];
+        if let Some(t) = twister {
+            a[1] = [t.foot.x, t.foot.y, t.foot.z, t.radius];
+            a[2] = [t.height, t.lean[0], t.lean[1], t.thick];
+        }
+        for (k, p) in puffs.iter().take(PUFFS).enumerate() {
+            a[3 + k * 2] = [p.at.x, p.at.y, p.at.z, p.radius.max(0.01)];
+            a[4 + k * 2] = [p.thick, p.seed, 0.0, 0.0];
+        }
+        queue.write_buffer(&self.clouds, 0, bytemuck::cast_slice(&a));
+    }
+
     /// Starts a storm, or ends it.
     pub fn set_storm(&mut self, device: &wgpu::Device, spec: Option<StormSpec>) {
         self.storm = spec.map(|s| Storm::new(device, s, &self.land.create_view(&wgpu::TextureViewDescriptor { mip_level_count: Some(1), ..Default::default() })));
         self.rebind(device);
+    }
+
+    /// How thick its dust is, from here on: it thins out as the storm ends.
+    pub fn set_storm_thick(&mut self, thick: f32) {
+        if let Some(s) = &mut self.storm {
+            s.spec.thick = thick;
+        }
     }
 
     /// Lets the storm blow for `dt` seconds.
@@ -596,7 +703,7 @@ impl Desert {
     fn rebind(&mut self, device: &wgpu::Device) {
         let sky = self.sky.create_view(&Default::default());
         let dust = self.storm.as_ref().map_or([&self.empty, &self.empty], |s| [&s.air[0], &s.shine]);
-        let make = |sun: &wgpu::TextureView, dome: &wgpu::TextureView| bind_all(device, &self.layout, &self.globals, &self.samplers, &self.views, &self.puff, &sky, dust, sun, dome);
+        let make = |sun: &wgpu::TextureView, dome: &wgpu::TextureView| bind_all(device, &self.layout, [&self.globals, &self.clouds], &self.samplers, &self.views, &self.puff, &sky, dust, sun, dome);
         let (a, b) = (make(&self.sun_map, &self.dome_map), make(&self.no_sun, &self.no_dome));
         (self.bind, self.bind_dark) = (a, b);
     }
@@ -757,7 +864,7 @@ fn rh_look(at: Vec3, to: Vec3) -> Mat4 {
 fn bind_all(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
-    globals: &wgpu::Buffer,
+    [globals, clouds]: [&wgpu::Buffer; 2],
     samplers: &[wgpu::Sampler; 3],
     views: &[wgpu::TextureView],
     puff: &wgpu::TextureView,
@@ -767,7 +874,7 @@ fn bind_all(
     dome: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
     let sampler = |binding, s| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::Sampler(s) };
-    let mut e = vec![wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() }, sampler(1, &samplers[0]), sampler(2, &samplers[1]), sampler(15, &samplers[2])];
+    let mut e = vec![wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() }, wgpu::BindGroupEntry { binding: 16, resource: clouds.as_entire_binding() }, sampler(1, &samplers[0]), sampler(2, &samplers[1]), sampler(15, &samplers[2])];
     let all = views.iter().chain([puff, sky, dust[0], dust[1], sun, dome]);
     e.extend((3..).zip(all).map(|(binding, v)| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) }));
     device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("desert"), layout, entries: &e })

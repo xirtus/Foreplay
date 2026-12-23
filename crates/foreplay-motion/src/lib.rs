@@ -64,6 +64,7 @@
 
 pub mod balance;
 pub mod body;
+pub mod buried;
 pub mod bvh;
 pub mod combat;
 pub mod comfort;
