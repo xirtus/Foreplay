@@ -1603,8 +1603,12 @@ impl PelvicAnatomy {
                 // Labia majora: a pair of leaves around the cleft, wider in the
                 // middle and pointed at both ends. Slightly asymmetric (seed).
                 let tv = (t + 0.0125) / 0.0165;
+                // (1 - tv^2)^0.8 has an infinite slope at |tv| = 1: the
+                // full-width majora support drew a rectangular slab edge.
+                // A smoothstep window inside the last quarter zeroes the
+                // slope at the support boundary.
                 let env = if tv.abs() < 1.0 {
-                    (1.0 - tv * tv).powf(0.80)
+                    (1.0 - tv * tv).powf(0.80) * (1.0 - smoothstep(0.75, 1.0, tv.abs()))
                 } else {
                     0.0
                 };
@@ -1612,7 +1616,7 @@ impl PelvicAnatomy {
                 let mw = LABIA_MAJORA_HALF_W_H * (1.0 + 0.15 * spread);
                 let lv = (ax - mc) / mw;
                 let latp = if lv.abs() < 1.0 {
-                    (1.0 - lv * lv).powf(1.15)
+                    (1.0 - lv * lv).powf(1.15) * (1.0 - smoothstep(0.75, 1.0, lv.abs()))
                 } else {
                     0.0
                 };
@@ -1702,9 +1706,16 @@ impl PelvicAnatomy {
                 let f = if dbg_no_field { 0.00004 } else { (f * w).max(0.00004) };
                 // The row-only z shift must stay zero on the outer grid rim
                 // (the rim is the host-skin seam): feather it over the first
-                // four rows and ten columns. The fourchette row is row 4.
+                // four rows (the fourchette row is row 4) and laterally over
+                // |x| = 0.0025..0.008 h.
+                // The row-only registration shift was full-width (20-column
+                // end feather): its steep anchor ramps drew horizontal ledges
+                // across the whole 71 mm sheet. Confine it to the vulva core
+                // (flat to |x| < 0.0025 h, zero from 0.008 h) so the anchors
+                // keep their calibrated z at the midline while the wings
+                // return to the bed without a rectangular apron.
                 let shift_w = smoothstep(0.0, 4.0, j as f32)
-                    * smoothstep(0.0, 20.0, i.min(NX - 1 - i) as f32);
+                    * (1.0 - smoothstep(0.0025, 0.008, ax));
                 // Dense skin-bed patch: the layer is grown from the dense
                 // rest surface, not the coarse host facets. `height_at` gives
                 // the patch's rest z at this (x, y); the delta against the
