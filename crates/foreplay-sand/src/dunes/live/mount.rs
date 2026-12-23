@@ -186,7 +186,7 @@ impl Seated {
             }
             t.indices.extend(triangles.iter().flatten().map(|i| i + base));
         };
-        put(&self.skin, &self.normals, &cut.triangles, &|i| ([0.0; 2], cut.colors[i], [kind::PERSON, 0.0, 0.0, 0.0]));
+        put(&self.skin, &self.normals, &cut.triangles, &|i| (cut.on_body(i), cut.colors[i], [kind::PERSON, 0.0, 0.0, 0.0]));
         put(&self.cloak.0, &self.cloak.1, &cut.cloak_now.triangles, &|i| (cut.cloak_now.uv[i], cloak, [kind::CLOTH, 8.0, 0.13, 0.0]));
         put(&self.head.0, &self.head.1, &cut.head_now.triangles, &|i| (cut.head_now.uv[i], scarf, [kind::CLOTH, 8.0, 0.53, 0.0]));
         let line: Vec<Vec3> = self.cord.iter().map(|p| turn * *p + at).collect();

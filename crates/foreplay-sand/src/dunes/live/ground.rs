@@ -179,6 +179,46 @@ impl Marks {
         self.touch(mid, reach);
     }
 
+    /// Sand within `reach` metres runs down until it can lie, on dunes of the slope `grade`.
+    pub fn run_in(&mut self, at: [f32; 2], reach: f32, grade: [f32; 2], times: usize) {
+        if self.holds(at) {
+            let mid = [at[0] - self.corner[0], at[1] - self.corner[1]];
+            self.sand.slide_near(mid, reach, grade, times);
+            self.touch(mid, reach + 0.1);
+        }
+    }
+
+    /// `much` m3 of sand come down at a point.
+    pub fn sprinkle(&mut self, at: [f32; 2], much: f32) {
+        if self.holds(at) {
+            let mid = [at[0] - self.corner[0], at[1] - self.corner[1]];
+            let [x, z] = mid.map(|v| (v / self.cell) as usize);
+            for (dx, dz, share) in [(0, 0, 0.36), (1, 0, 0.16), (0, 1, 0.16), (1, 1, 0.16), (2, 1, 0.16)] {
+                self.sand.sand[(z + dz) * self.n + x + dx] += much * share / (self.cell * self.cell);
+            }
+            self.touch(mid, 0.1);
+        }
+    }
+
+    /// Height of one cell above the dunes, and a little more or less of it.
+    pub fn level(&self, i: usize) -> f32 {
+        self.sand.sand[i] - LEVEL
+    }
+
+    pub fn lift(&mut self, i: usize, by: f32) {
+        self.sand.sand[i] = (self.sand.sand[i] + by).max(0.0);
+    }
+
+    /// Cells of a box have been lifted.
+    pub fn touched(&mut self, lo: [usize; 2], hi: [usize; 2]) {
+        for z in lo[1]..hi[1] {
+            for i in z * self.n + lo[0]..z * self.n + hi[0] {
+                self.sand.pocket[i] = self.sand.sand[i] + ((self.sand.sand[i] - LEVEL).abs() * 30.0).min(1.5);
+            }
+        }
+        self.dirty = Some(self.dirty.map_or([lo, hi], |[a, b]| [[a[0].min(lo[0]), a[1].min(lo[1])], [b[0].max(hi[0]), b[1].max(hi[1])]]));
+    }
+
     /// The wind closes the tracks: after `last` seconds little is left of them.
     pub fn fade(&mut self, wind: Blow, seconds: f32, last: f32) {
         self.sand.rub_out(wind, seconds);

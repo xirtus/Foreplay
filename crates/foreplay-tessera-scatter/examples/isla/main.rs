@@ -171,7 +171,7 @@ fn main() -> Res<()> {
         }
     };
     // what moves comes last, so that it can be replaced in one go
-    let action = if live || opt.view == "block" { action::Action::new(&mut s, &isla) } else { None };
+    let action = if live || ["block", "giant"].contains(&&*opt.view) { action::Action::new(&mut s, &isla) } else { None };
     println!("{} pieces, {} shapes, {} million points; {:.1?}", s.instances.len(), s.protos.len(), points(&s), t.elapsed());
 
     // one sample is a draft: fewer, smaller maps of the sky light
@@ -184,18 +184,23 @@ fn main() -> Res<()> {
         return window::open(r, &s, &isla, action, opt.size);
     }
     if let Some(mut a) = action {
-        // the car drives into the house, seen from close by
+        // the car drives into the house, or the giant comes to it, seen from close by
+        let giant = opt.view == "giant";
         let mut shown = s.instances.clone();
         let (from, _) = a.seat();
         let house = a.house();
         let side = (house - from).with_y(0.0).normalize_or(bevy_math::Vec3::X);
         let across = side.cross(bevy_math::Vec3::Y);
-        let eye = from + side * 6.0 + across * 9.0 + bevy_math::Vec3::Y * 2.6;
-        let v = View { name: "block", cam: look(opt.size, eye.to_array(), (from + side * 14.0 + bevy_math::Vec3::Y * 0.9).to_array(), 58.0, 0.0, 0.25, 30_000.0), sun: (house.to_array(), 60.0), reach: 1500.0, exposure: 0.50 };
+        let (eye, to) = if giant { (from + side * 1.0 - across * 1.0 + bevy_math::Vec3::Y * 2.2, house - across * 5.0 + bevy_math::Vec3::Y * 4.8) } else { (from + side * 6.0 + across * 9.0 + bevy_math::Vec3::Y * 2.6, from + side * 14.0 + bevy_math::Vec3::Y * 0.9) };
+        let v = View { name: "block", cam: look(opt.size, eye.to_array(), to.to_array(), 58.0, 0.0, 0.25, 30_000.0), sun: (house.to_array(), if giant { 90.0 } else { 60.0 }), reach: 1500.0, exposure: 0.50 };
         let sun = Sun { dir: (across * 0.7 - side * 0.5 + bevy_math::Vec3::Y * 0.6).normalize().to_array(), color: [6.2, 5.15, 3.95], ..Default::default() };
         r.distance_haze(0.00013);
-        a.aim(22.0);
-        for (k, t) in [0.0, 0.7, 2.0].into_iter().enumerate() {
+        if giant {
+            a.call();
+        } else {
+            a.aim(22.0);
+        }
+        for (k, t) in if giant { [3.3, 3.8, 5.5] } else { [0.0, 0.7, 2.0] }.into_iter().enumerate() {
             let clock = Instant::now();
             let steps = ((t - a.block.time) * 60.0).max(1.0);
             while a.block.time < t {
@@ -203,7 +208,7 @@ fn main() -> Res<()> {
             }
             println!("{:.1} s: {} pieces broken off, car at {:.1} m/s, {:.0} ms a step", a.block.time, a.block.smashed, a.block.car.vel.length(), clock.elapsed().as_secs_f32() * 1000.0 / steps);
             let (img, _) = r.frame(&v, &sun, &[], &shown, |_| true)?;
-            img.save(opt.out.join(format!("block-{k}.png")))?;
+            img.save(opt.out.join(format!("{}-{k}.png", opt.view)))?;
         }
     }
     for (v, dir) in &views {
