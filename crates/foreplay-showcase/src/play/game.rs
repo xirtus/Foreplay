@@ -127,6 +127,10 @@ pub fn spawn_point(lay: &Layout, name: &str) -> Option<(Vec3, f32)> {
     Some((Vec3::new(p.x, lay.h(p.x, p.z), p.z), yaw))
 }
 
+/// How far down and up the player can look (radians).
+const PITCH_MIN: f32 = -1.25;
+const PITCH_MAX: f32 = 1.2;
+
 /// Horizontal forward / right for a yaw (0 = -Z, positive toward +X).
 pub fn yaw_axes(yaw: f32) -> (Vec3, Vec3) {
     let (s, c) = yaw.sin_cos();
@@ -365,6 +369,9 @@ pub struct IslandGame {
     anim: AnimState,
     /// Camera yaw / pitch (rad, game convention); movement is camera relative.
     pub cam_yaw: f32,
+    /// The last frame's camera when the mouse turns it (`late_look`); `None` in
+    /// cars, dialogue and board aiming, where it does something else.
+    pub late_view: Option<crate::late_look::LateView>,
     pub cam_pitch: f32,
     pub view_mode: ViewMode,
     free_pos: Vec3,
@@ -738,6 +745,7 @@ impl IslandGame {
             causal,
             prev_anim: anim,
             anim,
+            late_view: None,
             cam_yaw: yaw,
             cam_pitch: -0.18,
             view_mode: ViewMode::Third,
@@ -1225,7 +1233,7 @@ impl IslandGame {
                 self.avatar.yaw = y;
             }
             self.cam_yaw = wrap_pi(self.cam_yaw + ce.look_kick.x);
-            self.cam_pitch = (self.cam_pitch + ce.look_kick.y).clamp(-1.25, 1.2);
+            self.cam_pitch = (self.cam_pitch + ce.look_kick.y).clamp(PITCH_MIN, PITCH_MAX);
             self.fov_scale = ce.fov_scale;
             self.shake = (self.shake + ce.camera_shake).min(1.0);
             self.shoulder_aim = ce.shoulder_aim;
@@ -1547,7 +1555,7 @@ impl Game for IslandGame {
         self.sim_t = t;
         if !(self.skate.is_some() && input.aim) {
             self.cam_yaw = wrap_pi(self.cam_yaw + input.look.x);
-            self.cam_pitch = (self.cam_pitch + input.look.y).clamp(-1.25, 1.2);
+            self.cam_pitch = (self.cam_pitch + input.look.y).clamp(PITCH_MIN, PITCH_MAX);
         }
         if input.toggle_view && !self.prev_input.toggle_view {
             self.view_mode = match self.view_mode {
@@ -1713,6 +1721,14 @@ impl Game for IslandGame {
         if self.view_mode != ViewMode::Free && eye.y < ground + 0.2 && self.rpg.camera_override().is_none() && self.driving.is_none() && !world.in_cave(eye) {
             eye.y = ground + 0.2;
         }
+        let mouse_turns = self.rpg.camera_override().is_none() && self.driving.is_none() && !(self.skate.is_some() && self.prev_input.aim);
+        self.late_view = mouse_turns.then(|| crate::late_look::LateView {
+            pivot: if self.view_mode == ViewMode::Third { self.pivot.unwrap_or(eye) } else { eye },
+            yaw: self.cam_yaw,
+            pitch: self.cam_pitch,
+            pitch_min: PITCH_MIN,
+            pitch_max: PITCH_MAX,
+        });
         let shadow_radius = (140.0 + (eye.y - ground.max(0.0)).max(0.0) * 1.5).min(760.0);
         let focus = if self.view_mode == ViewMode::Free { eye + look * 30.0 } else { feet };
         let goal = if self.view_mode == ViewMode::Free || self.driving.is_some() { 1.0 } else { self.train.as_ref().map_or(1.0, |t| t.dusk()) };
