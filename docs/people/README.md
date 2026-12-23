@@ -28,7 +28,9 @@ Vicky/Mandy fit checks: [reference-form-measurements.md](reference-form-measurem
 Generated body views — actual headless CPU renders of the six current scan-bearing presets
 (Vicky, Mandy, Nicole, Jason, James, Halloween) as generated `Person` bodies (full body, chest,
 pelvis and rear): [reference-body-views.html](reference-body-views.html). Current-fitter baseline
-and silhouette IoUs: [body-baseline.md](body-baseline.md).
+and silhouette IoUs: [body-baseline.md](body-baseline.md). Current sculpted-body fit + dense wrap
+scoreboard (all six gates, per-view IoU and surface distances, plus retraining notes):
+[body-wrap-baseline.md](body-wrap-baseline.md).
 `bash scripts/people/render_body_views.sh` rebuilds the 48 PNGs, the gallery and its Quick Look snapshot.
 
 Every part of the face can be moved, and faces follow hormones, age and weight:

@@ -332,7 +332,11 @@ fn main() {
         }
         let text = std::fs::read_to_string(preset_path)
             .unwrap_or_else(|e| panic!("read preset {preset_path}: {e}"));
-        let preset = BodyPreset::from_text(&text);
+        // `.load` also reads the optional NAME.fpwrap DENSE-BODY offset file
+        // next to the numeric preset.  The present gallery must show the
+        // same fitted wrapped body that `BodyPreset::load`/`.person` builds.
+        let preset = BodyPreset::load(Path::new(preset_path))
+            .unwrap_or_else(|e| panic!("read preset {preset_path}: {e}"));
         let uses_scan = preset.scan.is_some();
         let scan_components = preset.scan.as_ref().map_or(0, |c| c.len());
         let t0 = Instant::now();

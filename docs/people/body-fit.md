@@ -134,9 +134,10 @@ Gaps: muscle/flesh layers (`PersonRecipe.layers`) are fitted once they are on ma
 face fit yet; a sitting or strongly posed model needs a standing one; arms resting against the chest
 can shift the bust tape by about 2 cm.
 
-Current reference baseline: [body-baseline.md](body-baseline.md) — six clean nude reference fits
-(Vicky, Mandy, Nicole, Jason, James, Halloween) with the current outline-band fitter and scan-bearing
-presets in [`presets/`](presets/). Worked historical checks: [vicky-fit-check.md](vicky-fit-check.md)
+Current wrapped reference scoreboard: [body-wrap-baseline.md](body-wrap-baseline.md) — six sculpted-body
+fits + dense numeric wraps in [`presets/`](presets/) (IoU ≥0.99028 every view for all six, surface
+mean 0.65–1.86 mm). Previous pre-wrap reference baseline: [body-baseline.md](body-baseline.md).
+Worked historical checks: [vicky-fit-check.md](vicky-fit-check.md)
 and [mandy-fit-check.md](mandy-fit-check.md); those were recorded on the earlier torso-girth fit
 base, and their tables are historical evidence, not current fitter output (their presets have been
 replaced with the scan-bearing fits). Illustrated reference-body measurements and fit check:

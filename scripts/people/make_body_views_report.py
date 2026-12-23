@@ -254,7 +254,7 @@ def main() -> None:
         "<code>.fpbody</code> preset (20 MHR shape components plus 19 body sliders). No "
         "reference model, mesh, texture, photo or other source pixels are stored here or "
         "drawn into these images. The page makes no claim that the procedural body "
-        "matches a reference shape; the current fit baseline's own numbers and caveats "
+        "matches a reference shape; the pre-wrap fit baseline's own numbers and caveats "
         'are in <a href="body-baseline.md">body-baseline.md</a> and summarised below.</div>'
     )
     add("")
@@ -330,8 +330,9 @@ def main() -> None:
 
     add('<section id="presets">')
     add("<h2>Presets &amp; fit baseline</h2>")
+    add('<p>Current 2026-12-23 files: each preset has a sculpted-body fit (<code>sculpt=1</code>, <code>measured=1</code>), the fitted face and a <code>NAME.fpwrap</code> sidecar with one numeric rest offset per vertex of our own 18,439-vertex body. The gallery loads the wrap with <code>BodyPreset::load</code>, so these images are the wrapped bodies. Silhouette IoU for all six (0.9903–0.9949 mean, every view ≥0.99028) and surface distances: <a href="body-wrap-baseline.md">body-wrap-baseline.md</a>.</p>')
     add(
-        "<p>The six presets are the current scan-bearing reference fits from the "
+        "<p>The six presets are the current sculpted-body fit + dense-wrap presets (2026-12-23, base <code>f4f9d045</code>, <a href=\"body-wrap-baseline.md\">body-wrap-baseline.md</a>). They supersede the 2026-12-22 scan-bearing reference fits from the "
         "2026-12-22 body-shape baseline (commit <code>7cef3898</code>, "
         '<a href="body-baseline.md">body-baseline.md</a>): each <code>.fpbody</code> carries '
         "the 19 body sliders and a line of 20 <code>scan = ...</code> MHR body-shape "
@@ -380,13 +381,13 @@ def main() -> None:
         "that the fit is good; the fitter baseline's own numbers are next.</p>"
     )
 
-    add('<h3>Latest silhouette IoU — <a href="body-baseline.md">body-baseline.md</a></h3>')
+    add('<h3>Pre-wrap silhouette IoU — <a href="body-baseline.md">body-baseline.md</a></h3>')
     fr = iou_range(baseline_iou, "front iou")
     sr = iou_range(baseline_iou, "side iou")
     frange = f"{fr[0]:.3f}–{fr[1]:.3f}" if fr else "—"
     srange = f"{sr[0]:.3f}–{sr[1]:.3f}" if sr else "—"
     add(
-        "<p>Current-fitter baseline: 64-slice outline-band probe, 20 scan components + 19 "
+        "<p><b>These are pre-wrap slider-only numbers from the 2026-12-22 baseline; the current wrapped gate is 0.9903–0.9949 mean / min 0.99028 and passes all seven views (see <a href=\"body-wrap-baseline.md\">body-wrap-baseline.md</a>).</b> Pre-wrap baseline: 64-slice outline-band probe, 20 scan components + 19 "
         "sliders, 2 mm common-origin orthographic silhouette raster. <b>None of the six is "
         "an exact match.</b> The mask includes the head, which the fitter does not fit "
         "(Halloween's side IoU is low chiefly from its unfitted high-detail head/nose). "
@@ -430,7 +431,7 @@ def main() -> None:
     add("<h2>How the views are made</h2>")
     add("<ul>")
     add(
-        "<li><b>Build</b> — <code>BodyPreset::from_text</code>. When <code>scan</code> is "
+        "<li><b>Build</b> — <code>BodyPreset::load</code> (reads the <code>.fpwrap</code> sidecar and fitted face). When <code>scan</code> is "
         "present (all six presets here), <code>preset.person(seed)</code> applies the 20 "
         "MHR body-shape components through <code>Person::from_body_coefficients</code>; a "
         "slider-only preset falls back to "

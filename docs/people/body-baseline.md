@@ -1,5 +1,11 @@
 # Body baseline — six reference fits with the 20 scan components
 
+> **Superseded for the committed presets, 2026-12-23.** The presets were refitted on the
+> new sculpted body (`sculpt=1`, `measured=1`, BodyDetail controls) and each has a
+> `NAME.fpwrap` dense numeric wrap now. Current gate numbers, per-view IoU and surface
+> distances: [body-wrap-baseline.md](body-wrap-baseline.md). The tables below are the
+> previous pre-wrap scan/slider-only run and remain as history.
+
 Current-fitter baseline on `codex/genny-body-shape` at `e0d3b427`
 (`origin/codex/genny-anatomy-integrated`, fast-forwarded).  It supersedes the
 historical 48-slice Vicky/Mandy checks: those measured with the older
