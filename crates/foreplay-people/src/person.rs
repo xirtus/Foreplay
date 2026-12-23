@@ -776,7 +776,21 @@ impl Person {
         let body = GennyBody::from_rigged(&anatomy, &rig)?;
         let (glo, ghi) = y_range(&body.rest_positions);
         let head_scale = (ghi - glo) / recipe.height_m;
-        let pelvic = PelvicAnatomy::build(&body, &anatomy, recipe, ghi - glo);
+        let pelvic = PelvicAnatomy::try_build_with_state(
+            &body,
+            &anatomy,
+            recipe,
+            ghi - glo,
+            PelvicState::default(),
+        )
+        .unwrap_or_else(|| {
+            PelvicAnatomy::empty(
+                recipe,
+                PelvicState::default(),
+                0.506 * (ghi - glo),
+                0.0,
+            )
+        });
         let outfit = Outfit::random(recipe.seed, recipe.sex);
         let regions = outfit.regions(&body.rest_positions);
         let mut person = Person {
@@ -815,7 +829,7 @@ impl Person {
     /// the neutral layer exactly. Call `mesh` afterwards as usual.
     pub fn set_pelvic_state(&mut self, state: PelvicState) {
         let lm = self.pelvic.pubic_landmark();
-        self.pelvic = PelvicAnatomy::build_with_state_at(
+        if let Some(p) = PelvicAnatomy::build_with_state_at(
             &self.body,
             &self.anatomy,
             &self.recipe,
@@ -823,8 +837,10 @@ impl Person {
             state,
             lm[0],
             lm[1],
-        );
-        self.couple_pelvic_skin_weights();
+        ) {
+            self.pelvic = p;
+            self.couple_pelvic_skin_weights();
+        }
     }
 
     /// Rebuild the external pelvic layer after the rest skin moved (a body
@@ -834,7 +850,10 @@ impl Person {
     pub fn rebuild_pelvic(&mut self) {
         let state = self.pelvic.state;
         let lm = self.pelvic.pubic_landmark();
-        self.pelvic = PelvicAnatomy::build_with_state_at(
+        // A wrapped crotch can move out of the pubis-anchored grid; then the
+        // rebuild has no valid sample and we keep the old layer (which is
+        // still bound to the moved host triangles) instead of panicking.
+        if let Some(p) = PelvicAnatomy::build_with_state_at(
             &self.body,
             &self.anatomy,
             &self.recipe,
@@ -842,8 +861,10 @@ impl Person {
             state,
             lm[0],
             lm[1],
-        );
-        self.couple_pelvic_skin_weights();
+        ) {
+            self.pelvic = p;
+            self.couple_pelvic_skin_weights();
+        }
     }
 
     /// Pin the host skin the external pelvic layer rides to the pelvis.

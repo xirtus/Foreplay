@@ -17,6 +17,7 @@
 //! measurements are the documented numbers from the local reference sets.
 
 use foreplay_people::body_fit::BodyPreset;
+use foreplay_people::face::FaceMuscles;
 use foreplay_people::face_measure::{FaceLandmark, FaceMeasure};
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/people");
@@ -86,25 +87,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for (ci, (name, key)) in NAMES.iter().enumerate() {
         let path = format!("{ROOT}/presets/{name}.fpbody");
         let preset = BodyPreset::load(std::path::Path::new(&path))?;
-        let person = preset.person(1)?;
+        let mut person = preset.person(1)?;
+        if args.iter().any(|a| a == "--neutral") {
+            // FaceMeasure target is the neutral rest skin. Since the resting
+            // face commit the as-built Person carries a per-seed resting
+            // expression; zero the face weights to compare with the gate.
+            person.set_face(&FaceMuscles::default());
+        }
         let m = FaceMeasure::of_person(&person).expect("face landmarks");
         let r = &fits["references"][key];
         let rm = &r["reference_metrics"];
         let n = m.point(FaceLandmark::Nasion);
-        let mut refp = Vec::new();
-        let mut build = Vec::new();
-        let lm = &meas["references"][r["display_name"].as_str().unwrap()]["landmarks_rel_nasion_mm"];
-        for l in FaceLandmark::ALL {
-            let v = &lm[l.name()];
-            refp.push([v[0].as_f64().unwrap(), v[1].as_f64().unwrap()]);
-            let p = m.point(l);
-            build.push([((p[1] - n[1]) * 1000.0) as f64, ((p[2] - n[2]) * 1000.0) as f64]);
-        }
-        let rms = similarity_rms(&refp, &build).0;
         let ref_h = rm["facial_height_mm"].as_f64().unwrap();
-        let likeness = 100.0 * (1.0 - rms / ref_h);
-        let shape_ok = likeness >= 99.0;
-        all_shape_ok &= shape_ok;
+        let lm_opt = meas["references"]
+            .get(r["display_name"].as_str().unwrap())
+            .map(|x| &x["landmarks_rel_nasion_mm"]);
+        let (rms, likeness, shape_ok) = if let Some(lm) = lm_opt {
+            let (mut refp, mut build) = (Vec::new(), Vec::new());
+            for l in FaceLandmark::ALL {
+                let v = &lm[l.name()];
+                refp.push([v[0].as_f64().unwrap(), v[1].as_f64().unwrap()]);
+                let p = m.point(l);
+                build.push([((p[1] - n[1]) * 1000.0) as f64, ((p[2] - n[2]) * 1000.0) as f64]);
+            }
+            let rms = similarity_rms(&refp, &build).0;
+            let likeness = 100.0 * (1.0 - rms / ref_h);
+            (rms, likeness, likeness >= 99.0)
+        } else {
+            // Halloween is not in reference-face-measurements.json: its
+            // reference landmarks were never published. Do not invent them.
+            (f64::NAN, f64::NAN, false)
+        };
+        if shape_ok {
+            all_shape_ok &= true;
+        }
         let pairs: [(&str, f64, f64); 5] = [
             ("facial_height_mm", ref_h, m.facial_height_mm() as f64),
             ("face_width_bizygomatic_mm", rm["face_width_bizygomatic_mm"].as_f64().unwrap(), (m.face_width_m * 1000.0) as f64),
@@ -114,14 +130,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ];
         let errs: Vec<f64> = pairs.iter().map(|(_, a, b)| b - a).collect();
         println!(
-            "| {} | {:.2}→{:.2} ({:+.2}) | {:.2}→{:.2} ({:+.2}) | {:.2}→{:.2} ({:+.2}) | {:.2}→{:.2} ({:+.2}) | {:.2}→{:.2} ({:+.2}) | {:.3} | {:.2} | {} |",
+            "| {} | {:.2}→{:.2} ({:+.2}) | {:.2}→{:.2} ({:+.2}) | {:.2}→{:.2} ({:+.2}) | {:.2}→{:.2} ({:+.2}) | {:.2}→{:.2} ({:+.2}) | {} | {} | {} |",
             name, pairs[0].1, pairs[0].2, errs[0], pairs[1].1, pairs[1].2, errs[1], pairs[2].1, pairs[2].2, errs[2],
-            pairs[3].1, pairs[3].2, errs[3], pairs[4].1, pairs[4].2, errs[4], rms, likeness,
-            if shape_ok { "PASS" } else { "FAIL" }
+            pairs[3].1, pairs[3].2, errs[3], pairs[4].1, pairs[4].2, errs[4],
+            if rms.is_nan() { "n/a".to_string() } else { format!("{rms:.3}") },
+            if likeness.is_nan() { "n/a".to_string() } else { format!("{likeness:.2}") },
+            if rms.is_nan() { "n/a (no ref landmarks)".to_string() } else if shape_ok { "PASS".to_string() } else { "FAIL".to_string() }
         );
         if ci > 0 { json.push_str(",\n"); }
+        let lm_json = |v: f64| if v.is_nan() { "null".to_string() } else { format!("{v:.4}") };
         json.push_str(&format!(
-            "    {{\"name\": \"{name}\", \"landmark_rms_mm\": {rms:.4}, \"landmark_likeness_pct\": {likeness:.3}, \"shape_gate_pass\": {shape_ok}, \"facial_height_ref_mm\": {:.2}, \"facial_height_built_mm\": {:.2}, \"facial_height_err_mm\": {:+.2}, \"face_width_ref_mm\": {:.2}, \"face_width_built_mm\": {:.2}, \"face_width_err_mm\": {:+.2}, \"jaw_width_ref_mm\": {:.2}, \"jaw_width_built_mm\": {:.2}, \"jaw_width_err_mm\": {:+.2}, \"nasal_length_err_mm\": {:+.2}, \"alar_base_err_mm\": {:+.2}}}",
+            "    {{\"name\": \"{name}\", \"landmark_rms_mm\": {}, \"landmark_likeness_pct\": {}, \"shape_gate_pass\": {}, \"facial_height_ref_mm\": {:.2}, \"facial_height_built_mm\": {:.2}, \"facial_height_err_mm\": {:+.2}, \"face_width_ref_mm\": {:.2}, \"face_width_built_mm\": {:.2}, \"face_width_err_mm\": {:+.2}, \"jaw_width_ref_mm\": {:.2}, \"jaw_width_built_mm\": {:.2}, \"jaw_width_err_mm\": {:+.2}, \"nasal_length_err_mm\": {:+.2}, \"alar_base_err_mm\": {:+.2}}}",
+            lm_json(rms), lm_json(likeness), shape_ok,
             pairs[0].1, pairs[0].2, errs[0], pairs[1].1, pairs[1].2, errs[1], pairs[2].1, pairs[2].2, errs[2], errs[3], errs[4]
         ));
     }

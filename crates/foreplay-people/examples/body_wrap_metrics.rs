@@ -63,6 +63,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("pass {} after {} mm / back {} mm", pass + 1, w2.after_mm, w2.back_after_mm);
         for (t, d) in total.iter_mut().zip(&w2.offsets) { for k in 0..3 { t[k] += d[k]; } }
         w = w2;
+        // Keep each pass's accumulated state so a later pass can be
+        // inspected / resumed without repeating the whole run.
+        let mut partial = f.preset.clone();
+        partial.wrap = Some(std::sync::Arc::new(total.clone()));
+        std::fs::write(out.join(format!("partial-{}.fpbody", pass + 1)), partial.to_text())?;
+        std::fs::write(out.join(format!("partial-{}.fpwrap", pass + 1)), foreplay_people::body_wrap::write_wrap(&total))?;
     }
     let mut preset = f.preset.clone();
     preset.wrap = Some(std::sync::Arc::new(total.clone()));

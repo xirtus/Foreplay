@@ -305,6 +305,21 @@ impl PelvicAnatomy {
         height: f32,
         state: PelvicState,
     ) -> Self {
+        Self::try_build_with_state(body, anatomy, recipe, height, state)
+            .expect("pelvic anatomy: no anterior pelvic skin under the vulva")
+    }
+
+    /// As [`PelvicAnatomy::build_with_state`], but `None` when the anterior
+    /// pubic skin cannot be sampled (wrapped bodies can move the crotch out
+    /// of the region the height field runs over). Callers keep the previous
+    /// layer or use an empty one; they never panic during a body fit/wrap.
+    pub(crate) fn try_build_with_state(
+        body: &foreplay_anatomy::rigged::GennyBody,
+        anatomy: &AnatomyAsset,
+        recipe: &PersonRecipe,
+        height: f32,
+        state: PelvicState,
+    ) -> Option<Self> {
         let state = state.clamped();
         let h = height.max(0.5);
         // Pubic symphysis height: midpoint of the two pubis tail points.
@@ -333,14 +348,14 @@ impl PelvicAnatomy {
         state: PelvicState,
         y_pubis: f32,
         z_pubis: f32,
-    ) -> Self {
+    ) -> Option<Self> {
         let state = state.clamped();
         let verts = &body.rest_positions;
         let tris = &body.triangles;
         let h = height.max(0.5);
         let male = recipe.sex >= 0.5;
         if male {
-            Self::male(verts, tris, y_pubis, z_pubis, h, recipe, state)
+            Some(Self::male(verts, tris, y_pubis, z_pubis, h, recipe, state))
         } else {
             Self::female(verts, tris, y_pubis, z_pubis, h, recipe, state)
         }
@@ -357,6 +372,28 @@ impl PelvicAnatomy {
     pub(crate) fn shift_pubic_landmark(&mut self, shift: [f32; 3]) {
         self.y_pubis += shift[1];
         self.z_pubis += shift[2];
+    }
+
+    /// A layer with no geometry: the fallback for bodies whose anterior
+    /// pubic skin cannot be sampled (for example very extreme fit candidates).
+    pub(crate) fn empty(
+        recipe: &PersonRecipe,
+        state: PelvicState,
+        y_pubis: f32,
+        z_pubis: f32,
+    ) -> Self {
+        Self {
+            form: if recipe.sex >= 0.5 { PelvicForm::Male } else { PelvicForm::Female },
+            state: state.clamped(),
+            rest_positions: Vec::new(),
+            triangles: Vec::new(),
+            bind: Vec::new(),
+            anchor: Vec::new(),
+            tint: Vec::new(),
+            aperture_triangles: Vec::new(),
+            y_pubis,
+            z_pubis,
+        }
     }
 
     /// Posed positions and smooth normals for posed host skin.
@@ -607,7 +644,7 @@ impl PelvicAnatomy {
         h: f32,
         recipe: &PersonRecipe,
         state: PelvicState,
-    ) -> Self {
+    ) -> Option<Self> {
         let bf = recipe.body_fat.clamp(0.05, 0.50);
         let spread = state.labial_spread;
         let open = state.vestibule_open;
@@ -648,10 +685,18 @@ impl PelvicAnatomy {
                 break;
             }
         }
-        assert!(
-            hits.iter().all(Option::is_some),
-            "female pelvic anatomy: no anterior pelvic skin under the vulva"
-        );
+        if !hits.iter().all(Option::is_some) {
+            // No anterior skin at the grid samples: for a wrapped body the
+            // crotch can move (or open) far enough that the pubis-anchored
+            // height field no longer finds a window. Say so with None rather
+            // than panicking; callers keep the previous layer (rebuild) or
+            // fall back to an empty layer (fit candidates).
+            eprintln!(
+                "female pelvic: no anterior skin under the vulva in the sampled grid ({} of {} samples miss); keeping previous/empty layer",
+                hits.iter().filter(|h| h.is_none()).count(), hits.len()
+            );
+            return None;
+        }
         let mut layer = Layer::new();
         let mut index = vec![0u32; NX * NY];
         for j in 0..NY {
@@ -1151,7 +1196,7 @@ impl PelvicAnatomy {
 
         }
 
-        PelvicAnatomy {
+        Some(PelvicAnatomy {
             form: PelvicForm::Female,
             state,
             rest_positions: layer.rest_positions,
@@ -1162,7 +1207,7 @@ impl PelvicAnatomy {
             aperture_triangles,
             y_pubis,
             z_pubis,
-        }
+        })
     }
 
     // -----------------------------------------------------------------------
