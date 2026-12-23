@@ -270,6 +270,8 @@ pub struct BogieSpec {
     pub frame_top: f32,
     /// Where the car body rests.
     pub seat: f32,
+    /// How far the side frames reach past the axles.
+    pub overhang: f32,
     pub paint: Finish,
     pub brakes: bool,
 }
@@ -279,7 +281,7 @@ impl BogieSpec {
     /// the boxes hung on coils, the body on elliptic springs across the middle.
     #[must_use]
     pub const fn grand_express() -> Self {
-        Self { wheelbase: 2.50, wheel: WheelSpec::coach(0.485), frame_x: 0.895, frame_top: 0.86, seat: 0.99, paint: of::FRAME, brakes: true }
+        Self { wheelbase: 2.50, wheel: WheelSpec::coach(0.485), frame_x: 0.895, frame_top: 0.86, seat: 0.99, overhang: 0.52, paint: of::FRAME, brakes: true }
     }
 
     /// The whole bogie; see the module for its bones.
@@ -290,7 +292,8 @@ impl BogieSpec {
         // the boxes and springs ride outside the frame
         let jx = fx + 0.085;
         // side frame: one plate, deep in the middle, horns round the boxes
-        let end = hb + 0.52;
+        let end = hb + self.overhang;
+        let spring = self.overhang - 0.02;
         let horn = 0.145;
         let mut o: Vec<Vec2> = vec![];
         let half = [
@@ -327,9 +330,9 @@ impl BogieSpec {
             let z = s * hb;
             m.pair("axlebox", axlebox(jx - 0.01).moved(v(0.0, r, z)), of::FRAME);
             let sy = r + 0.165;
-            m.pair("axle spring", leaf_spring(0.50, 8, 0.090, 0.0115, 0.075).moved(v(jx, sy, z)), self.paint);
+            m.pair("axle spring", leaf_spring(spring, 8, 0.090, 0.0115, 0.075).moved(v(jx, sy, z)), self.paint);
             for e in [-1.0f32, 1.0] {
-                let (hz, hy) = (z + e * 0.50, sy + 0.020 + 0.0115 * 7.5 + 0.075);
+                let (hz, hy) = (z + e * spring, sy + 0.020 + 0.0115 * 7.5 + 0.075);
                 let mut hang = rod(v(jx, hy + 0.03, hz), v(jx, hy - 0.265, hz), 0.012);
                 hang.add(&turned(v(jx, hy - 0.265, hz), Vec3::Y, &[[0.0, 0.0], [0.0, 0.052], [0.014, 0.052], [0.018, 0.0]], 20));
                 hang.add(&hex(v(jx, hy - 0.285, hz), Vec3::Y, 0.036, 0.022));
