@@ -20,6 +20,12 @@
 //!   are parked (brakes on) to save the rig its work; ideas from
 //!   foreplay-player `fernbank_world_population` (population around the
 //!   player, budgets by distance).
+//! - **Attention:** every driver is somebody (`foreplay_eris`'s [`Mind`]): hasty or careful, keeps
+//!   their own distance, looks at the road every so often and now and then looks away for a few
+//!   seconds, a drunk one often. What they do not see they do not brake for, and the car wanders.
+//!   Nobody is told to crash.
+//! - **Hit:** after a crash the driver is dazed and their foot is off the pedals. Out cold, they
+//!   stay where they are; shaken, they stop for a while and drive on in what is left of the car.
 //! - A driver whose car is wrecked, on its roof or taken by the player is
 //!   released for good.
 
@@ -27,11 +33,15 @@ use super::drive::Garage;
 use crate::layout::{Layout, RoadKind};
 use bevy_math::{Vec2, Vec3};
 use foreplay_core::gpu_traffic_tiers::TrafficTierConfig;
+use foreplay_eris::living::street::Driver as Mind;
 use foreplay_gameplay::vehicle::VehicleInput;
 use foreplay_gameplay::{Vehicle, VehicleArchetype, WorldQuery};
 
 /// Cars driving at once.
-pub const TRAFFIC_CARS: usize = 6;
+pub const TRAFFIC_CARS: usize = 8;
+/// How far a head must be thrown (m) to daze a driver, and to knock them out.
+const DAZED: f32 = 0.10;
+const OUT: f32 = 0.34;
 
 /// One drivable road: centre line, width, closed loop, cruise speed (m/s).
 #[derive(Clone, Debug)]
@@ -209,6 +219,47 @@ pub struct Driver {
     pub input: VehicleInput,
     rng: u64,
     released: bool,
+    /// How they drive.
+    pub mind: Mind,
+    /// Next look at the road, and until when they look elsewhere.
+    next_look: f32,
+    away_until: f32,
+    /// What they saw ahead: metres to it, its speed, and whether to go round it.
+    seen: (f32, f32, bool),
+    /// How the wheel creeps while they look away.
+    creep: f32,
+    /// Farthest their head was thrown in this crash, and when they come to.
+    thrown: f32,
+    dazed_until: f32,
+}
+
+impl Driver {
+    fn new(car: usize, (lane, dir, s): (usize, f32, f32), mishaps: f32) -> Self {
+        let rng = 0x1234_5678_9abc_def1u64 ^ ((car as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let mut d = Self { car, lane, dir, s, phase: Phase::Cruise, stuck: 0.0, last_junction: None, input: VehicleInput::default(), rng, released: false, mind: Mind::of(0.5, 0.5, 0.5, 1.0, 0.0, 0.0), next_look: 0.0, away_until: 0.0, seen: (f32::MAX, 0.0, false), creep: 0.0, thrown: 0.0, dazed_until: 0.0 };
+        let [bold, hot, diligent, able, drink, sleep] = std::array::from_fn(|_| d.rand());
+        let drunk = if drink < 0.08 { 0.4 + 5.0 * drink } else { 0.0 };
+        d.mind = Mind::of(bold, hot, diligent, 0.5 + 0.5 * able, drunk, (sleep - 0.8).max(0.0));
+        d.mind.drift_off *= mishaps;
+        d
+    }
+
+    /// The driver after a blow. True while they cannot drive.
+    fn hurt(&mut self, car: &Vehicle, time: f32) -> bool {
+        let far = car.lurch().length();
+        if far > DAZED.max(self.thrown) {
+            self.thrown = far;
+            self.dazed_until = time + 1.0 + 8.0 * far + 2.0 * self.rand();
+        }
+        if time >= self.dazed_until {
+            self.thrown = 0.0;
+            return false;
+        }
+        if self.thrown > OUT && !car.crashing() && far < 0.05 {
+            self.released = true;
+        }
+        true
+    }
 }
 
 impl Driver {
@@ -227,11 +278,16 @@ pub struct Traffic {
     pub drivers: Vec<Driver>,
     cfg: TrafficTierConfig,
     spawned: bool,
+    /// Lane, direction and place of the cars that are still to come.
+    slots: Vec<(usize, f32, f32)>,
+    time: f32,
+    /// How often drivers look away, times what Eris gives them; 0 for a town of saints.
+    pub mishaps: f32,
 }
 
 impl Traffic {
     pub fn new(lay: &Layout) -> Self {
-        Self { net: Network::build(lay), drivers: Vec::new(), cfg: TrafficTierConfig::default().sanitized(), spawned: false }
+        Self { net: Network::build(lay), drivers: Vec::new(), cfg: TrafficTierConfig::default().sanitized(), spawned: false, slots: Vec::new(), time: 0.0, mishaps: 2.0 }
     }
 
     /// Put [`TRAFFIC_CARS`] cars on the roads (once), spread out, clear of
@@ -246,10 +302,11 @@ impl Traffic {
         // longest roads first
         let mut order: Vec<usize> = (0..self.net.lanes.len()).collect();
         order.sort_by(|a, b| self.net.lanes[*b].len().total_cmp(&self.net.lanes[*a].len()));
+        let mut places = vec![];
         let mut placed: Vec<Vec3> = garage.cars.iter().map(|c| c.pos).collect();
         let mut k = 0usize;
         let mut attempts = 0;
-        while self.drivers.len() < TRAFFIC_CARS && attempts < 400 {
+        while places.len() < TRAFFIC_CARS && attempts < 400 {
             attempts += 1;
             let li = order[(k / 2) % order.len().min(3)];
             k += 1;
@@ -266,17 +323,22 @@ impl Traffic {
                 continue;
             }
             let yaw = fwd.x.atan2(fwd.z);
+            placed.push(p);
+            places.push((p, yaw));
+            self.slots.push((li, dir, s));
+        }
+        // cars made of all their parts, where they can be had
+        if garage.order_driven_cars(&places, u64::from(player.x.to_bits() ^ player.z.to_bits())) {
+            return;
+        }
+        for (n, ((p, yaw), slot)) in places.into_iter().zip(std::mem::take(&mut self.slots)).enumerate() {
             let idx = if models.is_empty() {
-                let a = arch[self.drivers.len() % arch.len()];
-                garage.push(Vehicle::new(a, p, yaw, world), [[0.75, 0.12, 0.1, 1.0], [0.1, 0.25, 0.6, 1.0], [0.85, 0.85, 0.8, 1.0]][self.drivers.len() % 3])
+                garage.push(Vehicle::new(arch[n % arch.len()], p, yaw, world), [[0.75, 0.12, 0.1, 1.0], [0.1, 0.25, 0.6, 1.0], [0.85, 0.85, 0.8, 1.0]][n % 3])
             } else {
                 // vans and buses are too wide for the town lanes: prefer the small cars
-                let m = models[(self.drivers.len() * 3 + 1) % models.len()].clone();
-                garage.push_model(m, p, yaw, world)
+                garage.push_model(models[(n * 3 + 1) % models.len()].clone(), p, yaw, world)
             };
-            placed.push(p);
-            let seed = 0x1234_5678_9abc_def1u64 ^ ((idx as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
-            self.drivers.push(Driver { car: idx, lane: li, dir, s, phase: Phase::Cruise, stuck: 0.0, last_junction: None, input: VehicleInput::default(), rng: seed, released: false });
+            self.drivers.push(Driver::new(idx, slot, self.mishaps));
         }
     }
 
@@ -289,6 +351,11 @@ impl Traffic {
     /// `player_car` is the car the player sits in; `walkers` people to brake for.
     pub fn step(&mut self, dt: f32, garage: &mut Garage, world: &dyn WorldQuery, player_car: Option<usize>, cam: Vec3, walkers: &[Vec3]) {
         let cfg = self.cfg;
+        self.time += dt;
+        let time = self.time;
+        for (slot, car) in garage.driven_cars() {
+            self.drivers.push(Driver::new(car, self.slots[slot], self.mishaps));
+        }
         let net = &self.net;
         let n_cars = garage.cars.len();
         let snapshot: Vec<(Vec3, Vec3, bool)> = garage.cars.iter().map(|c| (c.pos, c.vel, c.wrecked)).collect();
@@ -303,6 +370,16 @@ impl Traffic {
                 continue;
             }
             let car = &garage.cars[d.car];
+            if d.hurt(car, time) {
+                // the foot slips off the pedal, the hands off the wheel
+                d.input = VehicleInput { steer: d.input.steer, brake: if time + 1.5 > d.dazed_until { 0.5 } else { 0.0 }, ..VehicleInput::default() };
+                if d.released {
+                    garage.autopilot.remove(&d.car);
+                } else {
+                    garage.autopilot.insert(d.car, d.input);
+                }
+                continue;
+            }
             let pos = car.pos;
             // tier: far cars hold still with the brakes on (cheap and stable)
             if pos.distance(cam) > cfg.meso_demote_m {
@@ -319,7 +396,7 @@ impl Traffic {
                 r => r,
             };
             d.s = s;
-            let mut target_v = lane.cruise;
+            let mut target_v = lane.cruise * d.mind.haste.clamp(0.7, 1.4);
             // curvature ahead: slow for bends
             let (_, t0) = lane.at(s);
             let (_, t1) = lane.at(s + d.dir * 22.0);
@@ -414,12 +491,22 @@ impl Traffic {
                 stop_line = Some(stop_line.map_or(to_end - 7.0, |l: f32| l.min(to_end - 7.0)));
             }
             let lane = &net.lanes[d.lane];
+            // a glance at the phone, at a wreck, at the sea
+            if time >= d.away_until && speed > 3.0 && d.rand() < d.mind.drift_off * dt {
+                d.away_until = time + 0.8 + 2.4 * d.rand();
+                d.creep = (d.rand() - 0.5) * 0.10;
+            }
+            let away = time < d.away_until;
+            let looks = !away && time >= d.next_look;
+            if looks {
+                d.next_look = time + d.mind.look_every;
+            }
             // nearest obstacle ahead in our path (cars, the player's car, walkers)
             let mut gap = f32::MAX;
             let mut lead_v = 0.0;
             let mut passing = false;
             for (i, (p, v, _)) in snapshot.iter().enumerate() {
-                if i == d.car {
+                if i == d.car || !looks {
                     continue;
                 }
                 let rel = *p - pos;
@@ -441,7 +528,7 @@ impl Traffic {
                     }
                 }
             }
-            for w in walkers {
+            for w in walkers.iter().filter(|_| looks) {
                 let rel = *w - pos;
                 let along = rel.dot(fwd);
                 let side = (rel - fwd * along).length();
@@ -452,7 +539,7 @@ impl Traffic {
             }
             // static obstacles on the road ahead (props, fallen palms, boulders):
             // probe the car's path every 2 m and treat the first block as a stop
-            {
+            if looks {
                 let mut k = 3.0f32;
                 while k < 32.0 && k - 4.0 < gap {
                     let q = pos + fwd * k;
@@ -463,6 +550,15 @@ impl Traffic {
                     }
                     k += 2.0;
                 }
+            }
+            if looks {
+                d.seen = (gap, lead_v, passing);
+            } else {
+                // since then it has come nearer
+                if d.seen.0 < f32::MAX {
+                    d.seen.0 -= (speed - d.seen.1) * dt;
+                }
+                (gap, lead_v, passing) = d.seen;
             }
             if let Some(sl) = stop_line {
                 if sl < gap {
@@ -476,7 +572,7 @@ impl Traffic {
             let b = cfg.idm_comfort_decel_mps2;
             let free = (v / target_v.max(0.5)).powf(cfg.idm_delta);
             let acc = if gap < f32::MAX {
-                let s_star = cfg.idm_min_gap_m + (v * cfg.idm_desired_headway_s + v * (v - lead_v) / (2.0 * (a * b).sqrt())).max(0.0);
+                let s_star = cfg.idm_min_gap_m + (v * cfg.idm_desired_headway_s * d.mind.distance / 1.45 + v * (v - lead_v) / (2.0 * (a * b).sqrt())).max(0.0);
                 a * (1.0 - free - (s_star / gap.max(0.05)).powi(2))
             } else {
                 a * (1.0 - free)
@@ -548,6 +644,10 @@ impl Traffic {
                 inp.brake = 0.0;
             }
             inp.steer = steer;
+            if away && matches!(d.phase, Phase::Cruise | Phase::Cross(_)) {
+                // hands and foot stay where they were, more or less
+                inp = VehicleInput { steer: d.creep, throttle: 0.3, ..VehicleInput::default() };
+            }
             d.input = inp;
             garage.autopilot.insert(d.car, inp);
         }
@@ -588,6 +688,8 @@ mod tests {
         let mut tr = Traffic::new(lay);
         // every car near the camera's simulation band for the test
         tr.cfg.meso_demote_m = 5000.0;
+        // and nobody looks away
+        tr.mishaps = 0.0;
         let player = lay.town.plaza;
         tr.spawn(&mut garage, &world, player);
         assert!(tr.drivers.len() >= 4, "{} cars spawned", tr.drivers.len());
@@ -611,5 +713,74 @@ mod tests {
         assert!(max_off < 3.5, "left the road by {max_off} m");
         let wrecked = garage.cars[parked..].iter().filter(|c| c.damage.front_peak > 0.25 || c.wrecked).count();
         assert!(wrecked == 0, "{wrecked} traffic cars crashed");
+    }
+
+    /// Minutes on the road with people who hardly look at it, in cars made of all their parts.
+    #[test]
+    fn who_does_not_look_crashes_and_is_dazed() {
+        let lay = test_layout();
+        IslandWorld::register_props(&crate::scene::Scene::build().content.instanced);
+        let world = IslandWorld::new(lay);
+        let mut garage = Garage::new();
+        let mut tr = Traffic::new(lay);
+        tr.cfg.meso_demote_m = 5000.0;
+        tr.mishaps = 40.0;
+        tr.spawn(&mut garage, &world, lay.town.plaza);
+        assert!(tr.drivers.len() >= 4);
+        // the same places, but in cars made of parts
+        let shells = ["poplin", "denim"].map(crate::play::drive::parts::shell_named);
+        for (n, d) in tr.drivers.iter().enumerate() {
+            let c = &garage.cars[d.car];
+            let f = c.forward();
+            garage.cars[d.car] = Vehicle::from_parts(shells[n % 2].clone(), c.pos, f.x.atan2(f.z), &world);
+        }
+        let n = garage.cars.len();
+        let (mut crashes, mut was, mut dazed, mut on) = (0, vec![false; n], vec![None; n], 0);
+        for tick in 0..120 * 60 {
+            let t = tick as f32 / 120.0;
+            tr.step(1.0 / 120.0, &mut garage, &world, None, lay.town.plaza, &[]);
+            garage.step_120hz(None, &world);
+            for d in &tr.drivers {
+                let c = &garage.cars[d.car];
+                assert!(c.pos.is_finite() && c.vel.length() < 60.0);
+                if c.crashing() && !was[d.car] {
+                    crashes += 1;
+                    println!("{t:5.1} s: car {} at {:.0} km/h, thrown {:.2} m", d.car, c.vel.length() * 3.6, c.lurch().length());
+                }
+                was[d.car] = c.crashing();
+                if d.thrown > 0.0 {
+                    dazed[d.car] = Some(t);
+                    // no foot on the gas
+                    assert!(d.input.throttle == 0.0 || !was[d.car]);
+                } else if dazed[d.car].is_some() && !d.released && c.vel.length() > 3.0 {
+                    println!("{t:5.1} s: car {} drives on", d.car);
+                    dazed[d.car] = None;
+                    on += 1;
+                }
+            }
+        }
+        println!("{crashes} crashes, {on} drove on, {} of {n} still drive", tr.active());
+        assert!(crashes > 0);
+    }
+
+    #[test]
+    fn the_traffic_gets_cars_made_of_parts() {
+        let lay = test_layout();
+        let world = IslandWorld::new(lay);
+        let mut garage = Garage::new();
+        garage.order_parts_cars(lay, &world);
+        let (p, _) = Traffic::new(lay).net.lanes[0].at(50.0);
+        assert!(garage.order_driven_cars(&[(p, 0.0)], 3));
+        let from = std::time::Instant::now();
+        let got = loop {
+            garage.step_120hz(None, &world);
+            let got = garage.driven_cars();
+            if !got.is_empty() || from.elapsed().as_secs() > 100 {
+                break got;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert_eq!(got, [(0, 0)]);
+        assert!(garage.cars[0].shell().is_some() && garage.cars[0].pos.distance(p) < 1.5);
     }
 }

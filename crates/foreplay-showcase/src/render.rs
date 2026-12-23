@@ -43,6 +43,16 @@ pub struct View {
     pub exposure: f32,
 }
 
+/// Name of the view from a driver's own eyes.
+pub const AT_THE_WHEEL: &str = "at the wheel";
+
+impl View {
+    /// Nothing nearer than this is drawn (m). The driver's own arms are.
+    fn near(&self) -> f32 {
+        if self.name == AT_THE_WHEEL { 0.05 } else { NEAR }
+    }
+}
+
 // ============================================================================
 // [alive] time of day, weather, wet surfaces, night lights, ground marks.
 // Owned by the play/weather* worker. The sky / cloud / sea shading reads
@@ -97,6 +107,9 @@ pub struct Env {
     /// Transient point lights (muzzle flashes): `[x, y, z, intensity]`,
     /// intensity 0 = off. Lit through the lamp slots, by day too.
     pub point_lights: [[f32; 4]; 2],
+    /// How far a wide view is bent like a panorama (0 = straight lines everywhere): the sides
+    /// are not stretched, upright lines stay upright.
+    pub bend: f32,
 }
 
 impl Default for Env {
@@ -121,6 +134,7 @@ impl Default for Env {
             wind: Vec2::new(GRASS_WIND.x, GRASS_WIND.z),
             flash: 0.0,
             point_lights: [[0.0; 4]; 2],
+            bend: 0.0,
         }
     }
 }
@@ -1646,7 +1660,7 @@ impl Renderer {
                     target: view.target,
                     fov_deg: frame.view.fov_deg,
                     aspect: iw as f32 / ih as f32,
-                    near: NEAR,
+                    near: view.near(),
                     depth: &depth.v_depth,
                     out: target.view,
                     format: target.format,
@@ -2019,7 +2033,7 @@ impl Renderer {
 
         // ---- camera
         let aspect = iw as f32 / ih as f32;
-        let near = NEAR;
+        let near = view.near();
         let proj = Mat4::perspective_infinite_reverse_rh(view.fov_deg.to_radians(), aspect, near);
         let viewm = Mat4::look_at_rh(view.eye, view.target, Vec3::Y);
         let vp = proj * viewm;
@@ -2072,7 +2086,7 @@ impl Renderer {
             dome0: this.domes[0],
             dome1: this.domes[1],
             extent: [EXT_X, EXT_Z, CELL, if this.grass.is_some() { 1.0 } else { 0.0 }],
-            grade: [1.2, 1.1, 0.5, 0.0],
+            grade: [1.2, 1.1, 0.5, env.bend],
             shadow_near: shadow_near.to_cols_array_2d(),
             // depth bias in NDC: ~2.5 texels of the near map, wide map as before
             cascade: [near_texel, near_texel * 2.5 / (near_back + near_r * 3.0), 0.0004, if near_on { 1.0 } else { 0.0 }],

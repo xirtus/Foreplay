@@ -17,10 +17,14 @@ foreplay-assets = { path = "../foreplay-assets" }
 foreplay-persona = { path = "../foreplay-persona" }
 foreplay-eyes = { path = "../foreplay-eyes" }
 super-persona = { path = "../super-persona" }
+foreplay-eris = { path = "../foreplay-eris" }
+foreplay-fauna = { path = "../foreplay-fauna" }
 foreplay-core = { path = "../foreplay-core" }
 foreplay-abilities = { path = "../foreplay-abilities" }
 foreplay-ai = { path = "../foreplay-ai" }
 foreplay-rpg = { path = "../foreplay-rpg" }
+foreplay-showcase = { path = "../foreplay-showcase" }
+foreplay-motion = { path = "../foreplay-motion" }
 foreplay-sim = { path = "../foreplay-sim" }
 foreplay-fps = { path = "../foreplay-fps" }
 foreplay-gameplay = { path = "../foreplay-gameplay" }

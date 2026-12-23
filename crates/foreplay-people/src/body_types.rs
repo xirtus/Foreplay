@@ -79,7 +79,7 @@ const fn formed(b: BodyType, shape: &[(A, f32)]) -> BodyType {
 
 /// Women first, then men; roughly slim to heavy. For old and young adults put
 /// any of them through [`PersonRecipe::set_life`](crate::PersonRecipe::set_life).
-pub const BODY_TYPES: [BodyType; 32] = [
+pub const BODY_TYPES: [BodyType; 33] = [
     build(
         "Petite",
         0.0,
@@ -139,9 +139,49 @@ pub const BODY_TYPES: [BodyType; 32] = [
     ),
     hips_forward(
         bulk(
-            flesh(
+            formed(
                 build(
                     "Runway",
+                    0.0,
+                    [1.72, 51.0, 0.19, 0.85],
+                    &[
+                        (A::Waist, -0.9),
+                        (A::Belly, -1.2),
+                        (A::Ribcage, 0.1),
+                        (A::Hips, -0.9),
+                        (A::Thighs, 0.1),
+                        (A::Bust, 0.2),
+                        (A::LegLength, 1.4),
+                        (A::ShoulderWidth, -1.3),
+                        (A::ShoulderSlope, -1.6),
+                        (A::Neck, -0.8),
+                        (A::UpperArms, -1.0),
+                        (A::Forearms, -0.8),
+                        (A::Calves, 0.5),
+                        (A::BustLift, 1.0),
+                    ],
+                ),
+                &[
+                    (A::Belly, -0.2),
+                    (A::Ribcage, -0.4),
+                    (A::Back, -0.5),
+                    (A::Hips, 1.0),
+                    (A::Thighs, 1.2),
+                    (A::Buttocks, -0.2),
+                    (A::Calves, -0.2),
+                    (A::LegLength, 0.2),
+                ],
+            ),
+            0.3,
+            0.2,
+        ),
+        2.0,
+    ),
+    hips_forward(
+        bulk(
+            flesh(
+                build(
+                    "Runway, second cut",
                     0.0,
                     [1.75, 43.0, 0.13, 0.9],
                     &[

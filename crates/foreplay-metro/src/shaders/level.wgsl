@@ -262,6 +262,10 @@ fn look(o: Out, front: bool, glass: bool) -> Look {
         let t = (1.0 - f) * k.clear * grey(k.base);
         return Look(air(out, far) - air(vec3f(0.0), far) * t, t);
     }
+    if finish == JEWEL {
+        let f = sent(vec3f(0.04), k.coat_rough, nv) * mirrored(id, mp, r, k.coat_rough) * scale * shut;
+        return Look(air(k.base * mix(1.0, mover.cut.z, select(0.0, 1.0, o.id.y > 0u)) + f, far), 0.0);
+    }
     let f0 = mix(vec3f(0.04), k.base, k.metal);
     let fc = k.coat * fresnel(vec3f(0.04), nv).x;
     let spread = sent(f0, k.rough, nv);

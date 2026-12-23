@@ -442,7 +442,7 @@ fn face(b: &mut Bench) {
             let f = flute * ((y * 330.0).sin() * 0.5 + 0.5) * ease(1.0, 0.92, a);
             m + Vec3::new(y, h, bulge * (1.0 - a * a) + f)
         });
-        b.rides(&format!("{n} headlamp ~"), pane(0.0, 0.008, 0.0012), Finish::LampGlass, 0.9, "lamp bezel ~");
+        b.rides(&format!("{n} headlamp ~"), pane(0.0, 0.008, 0.0012), Finish::Fluted, 0.9, "lamp bezel ~");
         b.rides(&format!("{n} lamp reflector ~"), pane(-0.002, -0.048, 0.0).moved(Vec3::Z * -0.006), Finish::Mirror, 0.3, "lamp bezel ~");
         b.rides(&format!("{n} lamp bulb ~"), blob(Vec3::new(0.014, 0.010, 0.012)).moved(m - Vec3::Z * 0.026), Finish::Chrome, 0.05, "lamp bezel ~");
         b.rides(&format!("{n} lamp ring ~"), ring(0.747 - 0.090, 0.747 + 0.090, z - 0.056, z + 0.056, 0.150, 0.020, 0.0055, 0.0045), Finish::Chrome, 0.2, "lamp bezel ~");

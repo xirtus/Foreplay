@@ -81,6 +81,8 @@ struct Spot {
     yaw: f32,
     car: usize,
     asked: bool,
+    /// It is for a driver in traffic, by this number.
+    driver: Option<usize>,
 }
 
 /// Cars that are fetched, or worked out the first time, when the player comes near their place.
@@ -89,6 +91,8 @@ pub struct Coming {
     ask: Sender<usize>,
     from: Receiver<(usize, Pattern)>,
     spots: Vec<Spot>,
+    /// Cars that have come for the traffic: whose, and which in the garage.
+    driven: Vec<(usize, usize)>,
 }
 
 /// How near the player has to come before a car is fetched, metres.
@@ -121,7 +125,7 @@ fn order(spots: Vec<Spot>) -> std::io::Result<Coming> {
             Err(_) => work(),
         }
     })?;
-    Ok(Coming { ask, from, spots })
+    Ok(Coming { ask, from, spots, driven: vec![] })
 }
 
 /// Free places for these cars on the shoulder of the coast road: a row near the harbour, then small
@@ -141,7 +145,7 @@ fn spots(lay: &Layout, world: &dyn WorldQuery, parked: &[Vehicle], which: &[usiz
             let along = Vec3::new(yaw.sin(), 0.0, yaw.cos()) * more;
             let free = [p - along, p, p + along].iter().all(|q| !world.blocked(Vec3::new(q.x, world.height(q.x, q.z), q.z), 1.6));
             if free && parked.iter().map(|c| (c.pos, 0.0)).chain(out.iter().map(|o| (o.at, extra(o.car)))).all(|(q, m)| q.distance(p) > 9.0 + more + m) {
-                out.push(Spot { at: p, yaw, car: which[out.len()], asked: false });
+                out.push(Spot { at: p, yaw, car: which[out.len()], asked: false, driver: None });
                 if out.len() >= FIRST && (out.len() - FIRST).is_multiple_of(GROUP) {
                     k += gap;
                 }
@@ -184,7 +188,7 @@ fn racks(lay: &Layout, world: &dyn WorldQuery, parked: &[Vec3], which: &[usize])
             let even = [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z].iter().all(|d| (world.height(at.x + d.x * 0.8, at.z + d.z * 0.8) - at.y).abs() < 0.30);
             let dry = at.y > 0.5 && !world.blocked(at, 0.9);
             if even && dry && parked.iter().all(|q| q.distance(at) > 4.0) && out.iter().all(|o| o.at.distance(at) > 0.9 * STEP) {
-                out.push(Spot { at, yaw: yaw + turn, car, asked: false });
+                out.push(Spot { at, yaw: yaw + turn, car, asked: false, driver: None });
                 todo.next();
             }
         }
@@ -238,20 +242,42 @@ impl Garage {
         }
     }
 
+    /// Have cars made of parts brought to these places on the road for the traffic: ordinary ones
+    /// that fit a lane, each time others. False when no such cars can come.
+    pub fn order_driven_cars(&mut self, places: &[(Vec3, f32)], seed: u64) -> bool {
+        let Some(c) = &mut self.coming else { return false };
+        let fits: Vec<usize> = (0..CARS.len()).filter(|k| (700.0..2600.0).contains(&CARS[*k].weighs)).collect();
+        for (n, (at, yaw)) in places.iter().enumerate() {
+            // steps of a golden cut never come to the same car soon
+            let part = (seed.wrapping_add(n as u64) as f64 * 0.618_033_988_75).fract();
+            let car = fits[(part * fits.len() as f64) as usize % fits.len()];
+            c.spots.push(Spot { at: *at, yaw: *yaw, car, asked: c.ask.send(car).is_ok(), driver: Some(n) });
+        }
+        true
+    }
+
+    /// Which of those have come since last asked: number of the place, car in the garage.
+    pub fn driven_cars(&mut self) -> Vec<(usize, usize)> {
+        self.coming.as_mut().map(|c| std::mem::take(&mut c.driven)).unwrap_or_default()
+    }
+
     /// Park what has arrived.
     pub(super) fn receive(&mut self, world: &dyn WorldQuery) {
         let Some(c) = &mut self.coming else { return };
         match c.from.try_recv() {
             Ok((car, p)) => {
-                let Some(k) = c.spots.iter().position(|s| s.car == car) else { return };
+                let Some(k) = c.spots.iter().position(|s| s.asked && s.car == car) else { return };
                 let s = c.spots.remove(k);
                 // not on top of someone who has stopped there meanwhile
                 if self.cars.iter().all(|o| o.pos.distance(s.at) > if car < CARS.len() || o.ride().is_none() { if car < CARS.len() { 6.0 } else { 3.5 } } else { 1.2 }) {
-                    self.push(Vehicle::from_parts(Arc::new(p), s.at, s.yaw, world), [1.0; 4]);
+                    let k = self.push(Vehicle::from_parts(Arc::new(p), s.at, s.yaw, world), [1.0; 4]);
+                    if let (Some(d), Some(c)) = (s.driver, &mut self.coming) {
+                        c.driven.push((d, k));
+                    }
                 }
             }
             Err(TryRecvError::Empty) => {
-                if c.spots.is_empty() {
+                if c.spots.is_empty() && c.driven.is_empty() {
                     self.coming = None;
                 }
             }
@@ -291,6 +317,7 @@ fn paint(f: Finish, trim: &Trim) -> Paint {
         Finish::Glass | Finish::Pane => clear([0.02, 0.03, 0.028], 0.22),
         Finish::Smoked => clear([0.012, 0.014, 0.014], 0.72),
         Finish::LampGlass => clear([0.5, 0.52, 0.53], 0.10),
+        Finish::Fluted => clear([0.5, 0.52, 0.53], 0.22),
         Finish::RedLens => clear([0.42, 0.008, 0.006], 0.80),
         Finish::AmberLens => clear([0.60, 0.17, 0.01], 0.75),
         Finish::BlueLens => clear([0.03, 0.10, 0.62], 0.75),
@@ -302,12 +329,14 @@ fn paint(f: Finish, trim: &Trim) -> Paint {
         Finish::Rubber | Finish::Black => m([0.016; 3], 0.0, 0.65, 0.8),
         Finish::Leather => m(trim.seats, 0.0, 0.55, 0.5),
         Finish::Carpet => m(trim.carpet, 0.0, 1.0, 0.35),
+        Finish::Walnut => Paint { mat: mat::GLOSS_PAINT, ..m([0.085, 0.038, 0.017], 0.0, 0.4, 0.5) },
         Finish::Wood => Paint { mat: mat::GLOSS_PAINT, ..m([0.24, 0.10, 0.03], 0.0, 0.4, 0.6) },
         Finish::Cloth => m([0.03, 0.03, 0.032], 0.0, 0.95, 0.5),
         Finish::Lining => m([0.40, 0.38, 0.34], 0.0, 0.95, 0.4),
         Finish::Dial => m([0.02; 3], 0.0, 0.3, 0.5),
         Finish::Carbon => lacquer([0.022, 0.022, 0.024], 0.2),
         Finish::Gold => m([0.80, 0.52, 0.17], 1.0, 0.22, 1.0),
+        Finish::Weave => m(trim.seats, 0.0, 0.95, 0.3),
         Finish::Fascia => m(trim.seats, 0.0, 0.55, 0.6),
         Finish::FasciaDark => m(trim.carpet.map(|c| c * 0.55), 0.0, 0.55, 0.6),
         Finish::Titanium => m([0.46, 0.40, 0.34], 1.0, 0.30, 0.8),
@@ -319,7 +348,7 @@ fn paint(f: Finish, trim: &Trim) -> Paint {
 }
 
 fn see_through(f: Finish) -> bool {
-    matches!(f, Finish::Glass | Finish::Pane | Finish::Smoked | Finish::LampGlass | Finish::RedLens | Finish::AmberLens | Finish::BlueLens)
+    matches!(f, Finish::Glass | Finish::Pane | Finish::Smoked | Finish::LampGlass | Finish::Fluted | Finish::RedLens | Finish::AmberLens | Finish::BlueLens)
 }
 
 /// What can be drawn in one go: everything solid, and everything one can see through.
@@ -380,6 +409,8 @@ pub struct PartsSkin {
     body: Vec<(Goes, Pair)>,
     /// With their tyres, and without.
     wheels: [[Pair; 2]; 4],
+    /// Panels that hang and swing, in the order of [`Shell::dangling`].
+    dangling: Vec<Pair>,
     scraps: Vec<(Arc<Scrap>, Pair)>,
     under: Option<Arc<Mesh>>,
 }
@@ -407,8 +438,15 @@ fn shade() -> Mesh {
 }
 
 impl PartsSkin {
-    /// Add what is to be drawn of `car`.
-    pub fn draws(&mut self, car: &Vehicle, shell: &Shell, out: &mut Vec<TexturedDraw>) {
+    /// How many ticks of folding the mesh is behind; none if it cannot wait.
+    #[must_use]
+    pub fn behind(&self, shell: &Shell) -> Option<u32> {
+        self.revision.filter(|_| shell.crashing()).map(|r| shell.revision().wrapping_sub(r)).filter(|n| *n < 12)
+    }
+
+    /// Add what is to be drawn of `car`. While its metal folds, bending the mesh may wait for a
+    /// frame or two (`waits`): it still flies on with the car.
+    pub fn draws(&mut self, car: &Vehicle, shell: &Shell, waits: bool, out: &mut Vec<TexturedDraw>) {
         let pat = shell.pattern();
         let (pos, rot) = (car.pos, car.rot);
         let share = |k: usize| (k as u32, pat.parts[k].points.clone(), pat.parts[k].tris.clone());
@@ -423,10 +461,12 @@ impl PartsSkin {
             });
         }
         // while metal folds the mesh is in the frame of this very moment
-        if self.revision != Some(shell.revision()) || shell.crashing() {
+        if self.revision != Some(shell.revision()) && !waits {
             self.revision = Some(shell.revision());
             let (points, normals) = shell.skin(pos, rot);
-            let own = |k: &usize| pat.parts[*k].wheel.is_none() && shell.wreck().drawn(*k);
+            let hangs = |k: &usize| shell.dangling().iter().any(|d| d.bodies.contains(&pat.parts[*k].body));
+            let own = |k: &usize| pat.parts[*k].wheel.is_none() && shell.wreck().drawn(*k) && !hangs(k);
+            self.dangling = shell.dangling().iter().map(|d| Pair::new(pat, d.parts.iter().map(|k| *k as usize).filter(|k| shell.wreck().drawn(*k)).map(share), None, &points, &normals, &pat.skin.tris, Vec3::ZERO)).collect();
             let some = |goes: Goes| {
                 let left = match goes {
                     Goes::PedalLeft => Some(true),
@@ -479,10 +519,21 @@ impl PartsSkin {
                 pair.draw(Mat4::from_rotation_translation(x.body.rot, x.body.pos), out);
             }
         }
+        for (d, pair) in shell.dangling().iter().zip(&self.dangling) {
+            let ((q, m), o) = (d.place(), shell.origin());
+            // it turns in the frame of the drawing, the mesh is in that of the car
+            pair.draw(frame * Mat4::from_rotation_translation(q, q * o + m - o), out);
+        }
         for (goes, pair) in &self.body {
             pair.draw(frame * car.part_place(*goes), out);
         }
     }
+}
+
+/// A car made of parts, by name.
+#[cfg(test)]
+pub fn shell_named(name: &str) -> Arc<Pattern> {
+    Arc::new(ready((0..CARS.len()).find(|k| made(*k).name == name).expect("built")))
 }
 
 #[cfg(test)]
@@ -509,5 +560,56 @@ mod tests {
         }
         let near = s.iter().filter(|x| x.at.distance(s[0].at) < FETCH).count();
         assert!((FIRST..30).contains(&near), "{near} cars would load at the harbour");
+    }
+
+    #[test]
+    fn a_car_turning_across_traffic_is_thrown_up() {
+        let lay = crate::play::world::test_layout();
+        let world = crate::play::world::IslandWorld::new(lay);
+        let shells = ["poplin", "denim"].map(|n| Arc::new(ready((0..CARS.len()).find(|k| made(*k).name == n).expect("built"))));
+        let mut best = 0.0f32;
+        for (names, kmh) in [([0, 0], 70.0), ([0, 0], 100.0), ([1, 0], 85.0)] {
+            let mut g = Garage::new();
+            for k in names {
+                g.push(Vehicle::from_parts(shells[k].clone(), Vec3::new(0.0, 50.0, 20.0 * g.cars.len() as f32), 0.0, &world), [1.0; 4]);
+            }
+            g.clash_course(lay, &world, kmh).expect("a straight road");
+            let from = [0, 1].map(|i| g.cars[i].pos.y);
+            let mut seen = [(0.0f32, 0.0f32); 2];
+            for _ in 0..480 {
+                g.step_120hz(None, &world);
+                for i in 0..2 {
+                    let c = &g.cars[i];
+                    seen[i] = (seen[i].0.max(c.pos.y - from[i]), seen[i].1.max(c.up().y.clamp(-1.0, 1.0).acos().to_degrees()));
+                }
+            }
+            println!("{names:?} {kmh} {seen:.2?}");
+            best = best.max(seen[0].0).max(seen[1].0);
+        }
+        assert!(best > 0.6, "{best} m");
+    }
+
+    #[test]
+    fn a_hard_hit_breaks_off_crumbs_and_holds_the_cars_for_an_instant() {
+        let lay = crate::play::world::test_layout();
+        let world = crate::play::world::IslandWorld::new(lay);
+        let shell = Arc::new(ready((0..CARS.len()).find(|k| made(*k).name == "poplin").expect("built")));
+        let mut g = Garage::new();
+        for z in [0.0, 20.0] {
+            g.push(Vehicle::from_parts(shell.clone(), Vec3::new(0.0, 50.0, z), 0.0, &world), [1.0; 4]);
+        }
+        g.clash_course(lay, &world, 100.0).expect("a straight road");
+        while g.shards.is_empty() {
+            assert!((0..2).all(|i| g.cars[i].vel.is_finite() && g.cars[0].vel.length() > 20.0), "they never met");
+            g.step_120hz(None, &world);
+        }
+        assert!(g.shards.len() >= 40, "{}", g.shards.len());
+        g.hold(0.05);
+        let from = g.cars[0].pos;
+        (0..6).for_each(|_| g.step_120hz(None, &world));
+        let held = g.cars[0].pos.distance(from);
+        let from = g.cars[0].pos;
+        (0..6).for_each(|_| g.step_120hz(None, &world));
+        assert!(held < 0.6 * g.cars[0].pos.distance(from), "{held}");
     }
 }

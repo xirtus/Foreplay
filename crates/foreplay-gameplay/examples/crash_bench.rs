@@ -185,9 +185,44 @@ impl Log {
     }
 }
 
+/// Cars running into a stopped queue on the motorway: what a 60 Hz frame costs, and what is left.
+fn pile(w: &TestWorld, list: &[Arc<Pattern>], many: usize) {
+    let mut cars: Vec<Vehicle> = (0..many)
+        .map(|i| {
+            let (z, kmh) = if i < 2 { (i as f32 * -7.0, 0.0) } else { (-7.0 - (i - 1) as f32 * 14.0, 100.0) };
+            car(&list[i % list.len()], Vec3::new(0.7 * [0.0, 1.0, -1.0][i % 3], 0.0, z), 0.0, kmh, w)
+        })
+        .collect();
+    let (mut worst, mut busy, mut all, mut most) = (0.0f64, 0, 0.0f64, 0);
+    for _ in 0..300 {
+        let t = std::time::Instant::now();
+        for _ in 0..2 {
+            for c in &mut cars {
+                c.step_120hz(&VehicleInput::default(), w);
+            }
+            for i in 0..many {
+                for j in i + 1..many {
+                    let (a, b) = cars.split_at_mut(j);
+                    collide_cars(&mut a[i], &mut b[0]);
+                }
+            }
+        }
+        let ms = t.elapsed().as_secs_f64() * 1e3;
+        let folding = cars.iter().filter(|c| c.crashing()).count();
+        most = most.max(folding);
+        if folding > 0 {
+            (busy, all) = (busy + 1, all + ms);
+        }
+        worst = worst.max(ms);
+    }
+    let over = cars.iter().filter(|c| c.up().y < 0.5).count();
+    println!("pile of {many}: a frame costs {:.1} ms while metal folds, {worst:.1} at worst; {busy} such frames, {most} cars folding at once, {over} not on their wheels", all / f64::from(busy.max(1)));
+}
+
 fn car(p: &Arc<Pattern>, at: Vec3, yaw: f32, kmh: f32, w: &TestWorld) -> Vehicle {
     let mut c = Vehicle::from_parts(p.clone(), at, yaw, w);
     c.occupied = true;
+    c.far = std::env::var_os("FAR").is_some();
     if let Some(d) = std::env::var("DRAMA").ok().and_then(|d| d.parse().ok()) {
         c.drama = d;
     }
@@ -219,6 +254,41 @@ fn follow(w: &TestWorld, mut a: Vehicle, mut b: Option<Vehicle>, what: &str) {
     la.say(what, &a);
     if let (Some(b), Some(l)) = (&b, &lb) {
         l.say(what, b);
+    }
+    if std::env::var_os("DANGLE").is_some() {
+        for c in [Some(&a), b.as_ref()].into_iter().flatten() {
+            let s = c.shell().expect("parts");
+            for d in s.dangling() {
+                let n = &s.pattern().parts[d.parts[0] as usize].name;
+                println!("    {n} hangs: {:.1} kg on {} joints{}, turned {:.0}°, worn {:.0} %", d.mass, d.joints, if d.hinge.is_some() { " in a row" } else { "" }, 2.0 * d.turn.w.abs().min(1.0).acos().to_degrees(), d.tired * 100.0);
+            }
+        }
+    }
+}
+
+/// How the cabins slow down: every hundredth of a second round the blow.
+fn jerk(w: &TestWorld, mut a: Vehicle, mut b: Option<Vehicle>, what: &str) {
+    println!("{what}: ms | km/h ahead, and lost since the last line (g) | nose down °, turn rate rad/s | up m");
+    let from = [Some(&a), b.as_ref()].map(|c| c.map_or((0.0, Vec3::ZERO), |c| (c.pos.y, c.forward())));
+    let mut last = [Some(&a), b.as_ref()].map(|c| c.map_or(Vec3::ZERO, |c| c.vel));
+    let mut hit = 0;
+    for n in 0..240 {
+        a.step_120hz(&VehicleInput::default(), w);
+        if let Some(b) = &mut b {
+            b.step_120hz(&VehicleInput::default(), w);
+            collide_cars(&mut a, b);
+        }
+        if hit == 0 && a.crashing() {
+            hit = n;
+        }
+        if hit > 0 && (n - hit) % 2 == 0 && n < hit + 40 {
+            let line = [Some(&a), b.as_ref()].into_iter().flatten().enumerate().map(|(i, c)| {
+                let g = (c.vel - last[i]).length() / (2.0 * SIM_DT * 9.81);
+                last[i] = c.vel;
+                format!("{:6.1} {g:5.1} g | {:5.1}° {:5.1} | {:5.2}", c.vel.dot(from[i].1) * 3.6, -c.forward().y.asin().to_degrees(), c.ang.length(), c.pos.y - from[i].0)
+            });
+            println!("  {:4.0} | {}", (n - hit) as f32 * SIM_DT * 1000.0, line.collect::<Vec<_>>().join("  ||  "));
+        }
     }
 }
 
@@ -283,8 +353,18 @@ fn main() {
             }
             tumble(&flat, car(p, Vec3::ZERO, 0.0, 80.0, &flat), Some(car(o, Vec3::new(1.2, 0.0, long + 0.3), PI, 80.0, &flat)), "head-on, corners");
         }
+        if what == "jerk" {
+            jerk(&wall, car(p, Vec3::ZERO, 0.0, 64.0, &flat), None, "wall at 40 mph");
+            jerk(&flat, car(p, Vec3::ZERO, 0.0, 100.0, &flat), Some(car(o, Vec3::new(-0.8, 0.0, 0.5 * long + 1.6), 0.5 * PI, 40.0, &flat)), "flank at 100, as in the film");
+            jerk(&flat, car(p, Vec3::ZERO, 0.0, 64.0, &flat), Some(car(o, Vec3::new(0.3, 0.0, apart), PI, 64.0, &flat)), "head-on, 40 mph each");
+        }
         if on("rear") {
             follow(&flat, car(p, Vec3::ZERO, 0.0, 80.0, &flat), Some(car(o, Vec3::new(0.3, 0.0, apart), 0.0, 10.0, &flat)), "into its tail");
+        }
+    }
+    if on("pile") {
+        for many in [3, 6, 12] {
+            pile(&flat, &list, many);
         }
     }
 }

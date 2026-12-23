@@ -522,14 +522,30 @@ fn inside(b: &mut Bench) {
     let soft = plastic();
     let o = &CARCASS;
     b.stage = 5;
-    fam::chair(b, o, &Chair { x: 2.020, y: 0.370, h: 0.800, floor: 0.440, wide: 0.255, tall: 0.590, bolster: 0.030, ribs: 0.003, cloth: Finish::Leather });
+    fam::folding_chair(b, o, &Chair { x: 2.020, y: 0.370, h: 0.800, floor: 0.440, wide: 0.255, tall: 0.590, bolster: 0.030, ribs: 0.003, cloth: Finish::Weave }, false);
     for x in BONES.seats {
         b.bolt("front seat runners ~", &format!("floor crossmember {}", if x < 2.0 { 1 } else { 2 }), c(x, 0.300, 0.450), 12.0);
     }
-    fam::rear_bench(b, o, 3.060, 0.880, [0.440, 0.500, 0.560], &[-0.32, 0.32], Finish::Leather);
-    b.lump("rear seat legs", [-0.42f32, -0.12, 0.12, 0.42].iter().fold(Mesh::default(), |m, y| m.with(&rod(c(2.920, *y, 0.780), c(2.880, *y, 0.430), 0.012)).with(&rod(c(3.180, *y, 0.780), c(3.220, *y, 0.650), 0.012))), Finish::Black, 5.0, "rear seat");
-    b.bolt("rear seat legs", "rear floor", c(2.880, 0.420, 0.430), 9.0);
-    b.bolt("rear seat legs", "boot floor", c(3.220, 0.420, 0.650), 9.0);
+    // two rear chairs on their own: each lies flat, or swings up against the wall, or comes out
+    let (rx, ry, rh) = (3.040, 0.345, 0.880);
+    fam::folding_chair(b, o, &Chair { x: rx, y: ry, h: rh, floor: 0.440, wide: 0.258, tall: 0.560, bolster: 0.018, ribs: 0.003, cloth: Finish::Weave }, true);
+    let frame = [-0.21f32, 0.21].iter().fold(Mesh::default(), |m, y| m.with(&rod(c(rx - 0.200, ry + y, rh - 0.140), c(rx + 0.210, ry + y, rh - 0.140), 0.013))).with(&rod(c(rx - 0.170, ry - 0.21, rh - 0.140), c(rx - 0.170, ry + 0.30, rh - 0.140), 0.013)).with(&rod(c(rx + 0.180, ry - 0.21, rh - 0.140), c(rx + 0.180, ry + 0.30, rh - 0.140), 0.013));
+    b.inner("rear seat frame ~", frame, Finish::Black, 3.0, "rear seat base ~");
+    b.inner("rear seat hook ~", Mesh::tube(&path(&[c(rx - 0.20, ry - 0.20, rh - 0.130), c(rx - 0.235, ry - 0.20, rh - 0.170), c(rx - 0.215, ry - 0.20, rh - 0.215), c(rx - 0.190, ry - 0.20, rh - 0.180)], 0.01), 0.0045, 10), Finish::Steel, 0.1, "rear seat base ~");
+    // the wall side turns on two stout brackets
+    let bracket = [-0.170f32, 0.180].iter().fold(Mesh::default(), |m, x| m.with(&boxed(c(rx + x, 0.670, rh - 0.060), [0.012, 0.085, 0.022], 0.006)));
+    b.inner("rear seat brackets ~", bracket, Finish::Black, 1.6, "rear seat base ~");
+    b.bolt("rear seat cushion ~", "body side ~", c(rx - 0.170, 0.700, rh - 0.030), 14.0);
+    b.bolt("rear seat cushion ~", "rear wheelhouse ~", c(rx + 0.180, 0.680, rh - 0.060), 14.0);
+    // the legs tuck up under the cushion
+    let low = |x: f32| fam::pan(&BONES, x, 0.2) + 0.018;
+    let (fx, bx) = (rx - 0.150, rx + 0.165);
+    let leg = |x: f32, foot: f32| [-0.17f32, 0.17].iter().fold(Mesh::default(), |m, y| m.with(&rod(c(x, ry + y, rh - 0.150), c(foot, ry + y, low(foot)), 0.012))).with(&rod(c(foot, ry - 0.19, low(foot)), c(foot, ry + 0.19, low(foot)), 0.012));
+    for (n, x, foot, on) in [("rear seat front leg ~", fx, fx - 0.020, "rear floor"), ("rear seat back leg ~", bx, bx + 0.020, "boot floor")] {
+        b.lump(n, leg(x, foot), Finish::Black, 1.5, n);
+        b.bolt(n, "rear seat cushion ~", c(x, ry, rh - 0.140), 10.0);
+        b.bolt(n, on, c(foot, ry, low(foot)), 9.0);
+    }
     // the floor: ribbed rubber from pedals to tail
     let pan = |x0: f32, x1: f32, w: f32| Mesh::grid(((x1 - x0) / 0.03) as usize, 100, move |s, t| { let (x, y) = (x0 + (x1 - x0) * s, w * (t * 2.0 - 1.0)); c(x, y, fam::pan(&BONES, x, y) + 0.016 + 0.0022 * (((y * 34.0).fract().abs() - 0.5).abs() * 8.0 - 2.0).clamp(-1.0, 1.0)) });
     b.rides("floor mat", pan(1.060, 2.420, 0.770), Finish::Cloth, 16.0, "front floor");

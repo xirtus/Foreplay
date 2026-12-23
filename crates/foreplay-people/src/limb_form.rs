@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Calves and wrists, on top of the scans and the sculpted form.
+//! Calves and arms, on top of the scans and the sculpted form.
 //!
 //! The calf's own shape: averaged scans blur it into a tube; a real one
 //! swells high at the back, inner head lower and fuller than the outer, and
@@ -98,47 +98,147 @@ pub(crate) fn shape_calves(skin: &mut [[f32; 3]], joints: &[[f32; 3]], strength:
     }
 }
 
-/// The sculpted woman's forearms run straight on from the elbow and meet the
-/// hands at the little finger's side, which reads as a broken wrist. This
-/// leads the lower forearm over to the middle of the hand. `amount` = 1 for a
-/// woman of average height.
-pub(crate) fn line_up_wrists(skin: &mut [[f32; 3]], joints: &[[f32; 3]], amount: f32) {
-    /// GUESS: metres, from the offset a man's forearm has there.
-    const OVER: f32 = 0.026;
+/// Brings the arms' flesh back around their bones. The sculpted form was
+/// posed by hand and its arms lie up to 2 cm beside the joints, a different
+/// way above and below the elbow, which shows as bends that no arm has.
+/// Her hands also start 2 cm above the wrist joint, as a step in width.
+/// `amount` = 1 puts every cross-section where the scans have it, and lets
+/// the wrist widen into the hand where theirs does.
+pub(crate) fn centre_arms(skin: &mut [[f32; 3]], joints: &[[f32; 3]], amount: f32) {
     if amount <= 0.0 {
         return;
     }
     let basis = Basis::builtin();
     let limbs = limb_joints();
-    for (side, letter) in ["l", "r"].into_iter().enumerate() {
-        let knuckle = |finger: &str| {
-            let name = format!("{letter}_{finger}1");
-            basis.joints.iter().position(|j| j.name == name)
-        };
-        let (Some(index), Some(little)) = (knuckle("index"), knuckle("pinky")) else {
-            continue;
-        };
-        let [_, elbow, wrist] = limbs.arms[side];
-        let e = joints[elbow];
-        let axis = sub(joints[wrist], e);
-        let len2 = dot(axis, axis);
-        // Toward the thumb, square to the forearm.
-        let across = sub(joints[index], joints[little]);
-        let along = dot(across, axis) / len2;
-        let thumb: [f32; 3] = std::array::from_fn(|q| across[q] - axis[q] * along);
-        let size = OVER * amount / dot(thumb, thumb).sqrt().max(1e-6);
-        let out = if basis.joint_rest[elbow][0] < 0.0 {
-            -1.0
-        } else {
-            1.0
-        };
-        for (i, p) in skin.iter_mut().enumerate() {
-            if limbs.arm[i] < 0.5 || basis.base[i][0] * out < 0.0 {
+    for arm in limbs.arms {
+        let out = basis.joint_rest[arm[1]][0].signum();
+        let own: Vec<usize> = (0..skin.len())
+            .filter(|&i| limbs.arm[i] > 0.5 && basis.base[i][0] * out > 0.0)
+            .collect();
+        let now = ArmLine::new(joints, arm);
+        let mean = ArmLine::new(&basis.joint_rest, arm);
+        let here = now.sections(own.iter().map(|&i| skin[i]));
+        let there = mean.sections(own.iter().map(|&i| basis.base[i]));
+        let size = now.length / mean.length;
+        // How much slimmer or stronger than the scans this forearm is.
+        let [a, b] = [sample(&here, 1.5), sample(&there, 1.5)];
+        let girth = [2, 3].map(|q| a[q] / (b[q] * size).max(1e-4));
+        let frame = now.frame();
+        for &i in &own {
+            let (s, d) = now.along(skin[i]);
+            // The shoulder and the hand keep their place.
+            let centre = amount * plateau(0.3, 0.6, 1.9, 2.15, s);
+            let width = amount * plateau(1.45, 1.6, 1.95, 2.15, s);
+            if centre <= 0.0 {
                 continue;
             }
-            let t = dot(sub(*p, e), axis) / len2;
-            let w = size * plateau(0.1, 0.8, 0.86, 1.2, t);
-            (0..3).for_each(|q| p[q] += thumb[q] * w);
+            let (a, b) = (sample(&here, s), sample(&there, s));
+            for q in 0..2 {
+                // Halfway to the hand, half of the difference is gone.
+                let keep = girth[q] + (1.0 - girth[q]) * ease(1.5, 2.15, s);
+                let grow = b[2 + q] * size * keep / a[2 + q].max(1e-4) - 1.0;
+                let from = dot(d, frame[q]) - a[q];
+                let push = centre * (b[q] * size - a[q]) + width * grow * from;
+                (0..3).for_each(|r| skin[i][r] += frame[q][r] * push);
+            }
         }
     }
+}
+
+const STATIONS: usize = 47;
+/// Past the wrist, into the palm.
+const END: f32 = 2.3;
+/// Middle and half width of a cross-section, along both of its directions.
+type Section = [f32; 4];
+
+fn sample(sections: &[Section; STATIONS], s: f32) -> Section {
+    let x = (s / END).clamp(0.0, 1.0) * (STATIONS - 1) as f32;
+    let k = (x as usize).min(STATIONS - 2);
+    let t = x - k as f32;
+    std::array::from_fn(|q| sections[k][q] * (1.0 - t) + sections[k + 1][q] * t)
+}
+
+/// An arm from shoulder (0) over the elbow (1) to the wrist (2).
+struct ArmLine {
+    at: [[f32; 3]; 3],
+    length: f32,
+}
+
+impl ArmLine {
+    fn new(joints: &[[f32; 3]], arm: [usize; 3]) -> Self {
+        let at = arm.map(|j| joints[j]);
+        let long = |a: [f32; 3], b: [f32; 3]| dot(sub(b, a), sub(b, a)).sqrt();
+        let length = long(at[0], at[1]) + long(at[1], at[2]);
+        Self { at, length }
+    }
+
+    /// How far along `p` lies, and from which point of the bones to it.
+    /// Measured square to the line from shoulder to wrist, so nothing jumps
+    /// at the elbow.
+    fn along(&self, p: [f32; 3]) -> (f32, [f32; 3]) {
+        let line = sub(self.at[2], self.at[0]);
+        let share = |x: [f32; 3]| dot(sub(x, self.at[0]), line) / dot(line, line);
+        let (t, elbow) = (share(p), share(self.at[1]));
+        let s = if t < elbow {
+            t / elbow
+        } else {
+            1.0 + (t - elbow) / (1.0 - elbow)
+        };
+        let k = usize::from(s > 1.0);
+        let (from, axis) = (self.at[k], sub(self.at[k + 1], self.at[k]));
+        let d = std::array::from_fn(|q| p[q] - from[q] - axis[q] * (s - k as f32));
+        (s, d)
+    }
+
+    /// Two directions across the arm: toward the body's front, and the third.
+    fn frame(&self) -> [[f32; 3]; 2] {
+        let unit = |v: [f32; 3]| {
+            let n = dot(v, v).sqrt().max(1e-6);
+            v.map(|x| x / n)
+        };
+        let u = unit(sub(self.at[2], self.at[0]));
+        let front = unit([-u[2] * u[0], -u[2] * u[1], 1.0 - u[2] * u[2]]);
+        [front, cross(u, front)]
+    }
+
+    /// Cross-sections of the flesh, evenly spaced and smoothed a little.
+    fn sections(&self, skin: impl Iterator<Item = [f32; 3]>) -> [Section; STATIONS] {
+        const REACH: f32 = 0.045;
+        let near: Vec<(f32, [f32; 3])> = skin.map(|p| self.along(p)).collect();
+        let frame = self.frame();
+        let raw: [Section; STATIONS] = std::array::from_fn(|k| {
+            let s = END * k as f32 / (STATIONS - 1) as f32;
+            let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+            for (_, d) in near.iter().filter(|n| (n.0 - s).abs() < REACH) {
+                for q in 0..2 {
+                    let x = dot(*d, frame[q]);
+                    lo[q] = lo[q].min(x);
+                    hi[q] = hi[q].max(x);
+                }
+            }
+            if lo[0] > hi[0] {
+                return [0.0; 4];
+            }
+            let half = |a: f32, b: f32| 0.5 * (a + b);
+            [
+                half(lo[0], hi[0]),
+                half(lo[1], hi[1]),
+                half(hi[0], -lo[0]),
+                half(hi[1], -lo[1]),
+            ]
+        });
+        std::array::from_fn(|k| {
+            let ends = k.saturating_sub(1)..(k + 2).min(STATIONS);
+            let n = ends.len() as f32;
+            std::array::from_fn(|q| raw[ends.clone()].iter().map(|m| m[q]).sum::<f32>() / n)
+        })
+    }
+}
+
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }

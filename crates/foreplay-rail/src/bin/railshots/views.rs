@@ -4,10 +4,14 @@
 use crate::trace::{Camera, Film, Scene, Smoke, Solid, Studio};
 use crate::{Args, sky};
 use bevy_math::{Affine3A, Vec3};
+use foreplay_crumple::shape::ease;
+use foreplay_crumple::strip::Strip;
 use foreplay_rail::alignment::Alignment;
+use foreplay_rail::apart::Apart;
 use foreplay_rail::bogie::BogieSpec;
 use foreplay_rail::carriage::{self, Pane, Shell, Window};
 use foreplay_rail::engine::{EngineSpec, LENGTH};
+use foreplay_rail::look::{Kind, finish};
 use foreplay_rail::model::{Model, boxed, shift, stand, v};
 use foreplay_rail::{rooms, tender};
 use foreplay_rail::track::{Detail, TrackSpec, bay, bays, rails};
@@ -96,6 +100,66 @@ pub fn shoot(name: &str, sky_path: &str, out: &str, args: &Args, w: usize, h: us
                 "smoking" => Camera { eye: v(0.25, 2.75, -3.05), at: v(-0.05, 2.0, -7.0), fov: 66.0, lens: 0.002, focus: 3.0 },
                 _ => Camera { eye: v(-0.25, 2.70, -2.45), at: v(0.10, 2.05, 3.0), fov: 66.0, lens: 0.002, focus: 3.4 },
             };
+        }
+        "engine-apart" | "engine-apart-gear" | "engine-apart-front" | "engine-apart-cab" => {
+            // the yard of the works
+            let mut yard = Model::default();
+            yard.put("yard", boxed(v(-60.0, -0.3, -60.0), v(60.0, 0.0, 60.0), 0.0), finish(Kind::Masonry, 0.42, 0.38, 0.32));
+            s.stand(&Solid::of(&yard, ALL), Affine3A::IDENTITY, &[]);
+            let e = EngineSpec::moire();
+            let eng = e.opened();
+            let a = Apart::new("moire", &eng, &e.pose(1.1, 0.0));
+            println!("{} pieces", a.pieces.len());
+            // `part` 0 to 1 of the whole job; the engine is lifted while its wheels are off
+            let lay_out = |s: &mut Scene, gone: &[f32]| {
+                let low = a.places(|k| gone[k]).iter().map(|p| p.y).fold(0.0, f32::min);
+                s.stand(&Solid::of(&a.drawn(&eng, &a.places(|k| gone[k])), ALL), shift(0.0, -low, 11.0), &[Affine3A::IDENTITY]);
+            };
+            let frames = args.num("--frames", 0.0) as u32;
+            if frames > 0 {
+                let order = Strip::new("moire", &a.pieces, &a.fixes).order;
+                for k in 0..frames {
+                    let file = format!("{out}/{k:04}");
+                    if [".raw", ".png"].iter().any(|e| std::path::Path::new(&format!("{file}{e}")).exists()) {
+                        continue;
+                    }
+                    let t = k as f32 / (frames - 1).max(1) as f32;
+                    let mut now = s.clone();
+                    lay_out(&mut now, &a.at_time(&order, t, 0.10));
+                    now.finish();
+                    let (turn, far) = (0.72 + 0.35 * t, 19.0 + 10.0 * ease(0.0, 0.8, t));
+                    let at = v(0.0, 1.9 + 2.7 * ease(0.2, 0.9, t), 5.0 - 0.6 * t);
+                    let cam = Camera { eye: at + v(turn.sin(), 0.10, turn.cos()) * far, at, fov: 34.0, lens: 0.0, focus: 0.0 };
+                    let film = Studio { scene: &now, sky: &sky, smoke: None, haze, haze_high: 350.0, lamps: 1.0, bounces: args.num("--bounces", 3.0) as u32 }.shoot(&cam, w, h, spp, 1 + u64::from(k));
+                    crate::raw(&film, &file);
+                }
+                std::process::exit(0);
+            }
+            lay_out(&mut s, &vec![1.0; a.pieces.len()]);
+            cam = match name {
+                "engine-apart" => Camera { eye: v(17.5, 4.6, 20.5), at: v(0.0, 4.6, 4.2), fov: 35.0, lens: 0.003, focus: 22.0 },
+                "engine-apart-gear" => Camera { eye: v(9.5, 3.2, 8.5), at: v(1.5, 2.6, 5.4), fov: 44.0, lens: 0.003, focus: 8.0 },
+                "engine-apart-front" => Camera { eye: v(6.5, 4.4, 21.5), at: v(0.0, 4.4, 9.4), fov: 46.0, lens: 0.003, focus: 10.0 },
+                _ => Camera { eye: v(5.0, 5.8, -6.0), at: v(0.0, 4.4, 1.6), fov: 50.0, lens: 0.003, focus: 8.0 },
+            };
+        }
+        "tender-apart" | "dining-apart" | "sleeping-apart" | "saloon-apart" => {
+            let mut yard = Model::default();
+            yard.put("yard", boxed(v(-60.0, -0.3, -60.0), v(60.0, 0.0, 60.0), 0.0), finish(Kind::Masonry, 0.42, 0.38, 0.32));
+            s.stand(&Solid::of(&yard, ALL), Affine3A::IDENTITY, &[]);
+            let (car, pose) = match name {
+                "tender-apart" => (tender::build("DAMASK"), tender::pose(0.4, [0.0; 2])),
+                "dining-apart" => (rooms::dining(), carriage::pose(0.4, [0.0; 2])),
+                "saloon-apart" => (rooms::saloon(), carriage::pose(0.4, [0.0; 2])),
+                _ => (rooms::sleeping("1896"), carriage::pose(0.4, [0.0; 2])),
+            };
+            let a = Apart::new("damask", &car, &pose);
+            println!("{} pieces", a.pieces.len());
+            let far = a.places(|_| args.num("--open", 1.0));
+            let low = far.iter().map(|p| p.y).fold(0.0, f32::min);
+            let short = name == "tender-apart";
+            s.stand(&Solid::of(&a.drawn(&car, &far), ALL), shift(0.0, -low, if short { 3.65 } else { 0.0 }), &[Affine3A::IDENTITY]);
+            cam = if short { Camera { eye: v(11.0, 5.2, -15.5), at: v(0.0, 3.0, 0.0), fov: 36.0, lens: 0.003, focus: 18.0 } } else { Camera { eye: v(21.0, 7.0, 18.0), at: v(-0.4, 6.2, 0.3), fov: 38.0, lens: 0.003, focus: 26.0 } };
         }
         "car" | "car-end" => {
             let line = Alignment::straight(40.0, 90.0);

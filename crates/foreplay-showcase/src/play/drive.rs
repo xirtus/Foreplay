@@ -94,12 +94,13 @@ pub struct Garage {
     coming: Option<parts::Coming>,
     /// Shattered glass tumbling on the ground.
     pub shards: Vec<GlassShard>,
+    held: u32,
     /// AI drivers' inputs by car index (`traffic.rs`); the other cars the
     /// player is not in stay parked.
     pub autopilot: HashMap<usize, VehicleInput>,
 }
 
-/// One piece of shattered glass.
+/// One piece of shattered glass, or a crumb of lamp, trim or paint.
 #[derive(Clone, Copy, Debug)]
 pub struct GlassShard {
     pub pos: Vec3,
@@ -109,10 +110,24 @@ pub struct GlassShard {
     pub spin: f32,
     pub size: f32,
     pub age: f32,
+    /// Material and colour.
+    pub look: (u32, [f32; 4]),
 }
 
+/// Metres from the player within which a crash is followed as finely as can be.
+const CLOSE: f32 = 50.0;
 const SHARD_LIFE: f32 = 9.0;
-const MAX_SHARDS: usize = 400;
+const MAX_SHARDS: usize = 900;
+const GLASS: (u32, [f32; 4]) = (mat::GLASS_DARK, [0.55, 0.62, 0.66, 0.6]);
+/// What a crash breaks off in crumbs: black trim, lamp glass, amber and red lenses, bare metal.
+const CRUMBS: [(u32, [f32; 4]); 6] = [
+    (mat::GLOSS_PAINT, [0.02, 0.02, 0.022, 1.0]),
+    (mat::GLOSS_PAINT, [0.03, 0.03, 0.03, 1.0]),
+    GLASS,
+    (mat::GLOSS_PAINT, [0.85, 0.32, 0.03, 1.0]),
+    (mat::GLOSS_PAINT, [0.5, 0.015, 0.01, 1.0]),
+    (mat::METAL, [0.55, 0.56, 0.58, 1.0]),
+];
 
 impl std::fmt::Debug for Garage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -136,7 +151,7 @@ impl Garage {
     /// An empty garage (add cars with [`Garage::push`]).
     #[must_use]
     pub fn new() -> Self {
-        Self { cars: Vec::new(), liveries: Vec::new(), cache: Mutex::new(HashMap::new()), skins: Mutex::new(Vec::new()), parts: Mutex::default(), coming: None, shards: Vec::new(), autopilot: HashMap::new() }
+        Self { cars: Vec::new(), liveries: Vec::new(), cache: Mutex::new(HashMap::new()), skins: Mutex::new(Vec::new()), parts: Mutex::default(), coming: None, shards: Vec::new(), held: 0, autopilot: HashMap::new() }
     }
 
     pub fn push(&mut self, car: Vehicle, livery: [f32; 4]) -> usize {
@@ -405,6 +420,61 @@ impl Garage {
         Some(Vec3::new(d.x, world.height(d.x, d.z), d.z))
     }
 
+    /// Capture set-up: the first two cars on the straightest stretch of the coast road, one going
+    /// `kmh` and the other turning across in front of it at 40. Returns where to stand at the
+    /// roadside to see it, and which way to face.
+    pub fn clash_course(&mut self, lay: &Layout, world: &dyn WorldQuery, kmh: f32) -> Option<(Vec3, Vec3)> {
+        const LONG: f32 = 90.0;
+        let ring = lay.roads.iter().filter(|r| matches!(r.kind, RoadKind::Asphalt)).max_by_key(|r| r.pts.len())?;
+        let (pts, n) = (&ring.pts, ring.pts.len());
+        let far = |k: usize| {
+            let mut run = 0.0;
+            (1..n).find(|&j| {
+                run += pts[(k + j - 1) % n].distance(pts[(k + j) % n]);
+                run > LONG
+            })
+        };
+        // how far the road strays from a straight line, sideways and up
+        let strays = |k: usize| {
+            let j = far(k)?;
+            let (a, b) = (pts[k], pts[(k + j) % n]);
+            let along = (b - a).normalize_or_zero();
+            let most = (0..=j).map(|m| pts[(k + m) % n] - a).map(|v| (v - along * v.dot(along)).length()).fold(0.0, f32::max);
+            Some((k, j, most + 20.0 * along.y.abs()))
+        };
+        let (k, j, _) = (0..n).filter_map(strays).min_by(|a, b| a.2.total_cmp(&b.2))?;
+        let (a, b) = (pts[k], pts[(k + j) % n]);
+        let f = Vec3::new(b.x - a.x, 0.0, b.z - a.z).normalize();
+        let (yaw, across) = (f.x.atan2(f.z), Vec3::new(f.z, 0.0, -f.x));
+        let half = self.cars.first()?.spec.half_extents[2];
+        // both are this far (s) from where they meet
+        let before = 0.5;
+        let meet = a + f * (kmh / 3.6 * before + 4.0);
+        let turning = across * -(0.8 + 40.0 / 3.6 * before) + f * (half + 1.6);
+        for (i, (at, yaw, kmh)) in [(a + f * 4.0, yaw, kmh), (meet + turning, yaw + std::f32::consts::FRAC_PI_2, 40.0)].into_iter().enumerate() {
+            let shell = self.cars.get(i)?.shell()?.pattern().clone();
+            let mut c = Vehicle::from_parts(shell, at, yaw, world);
+            c.vel = c.forward() * (kmh / 3.6);
+            let turns = kmh / 3.6 / c.spec.wheel_radius_m;
+            c.wheels.iter_mut().for_each(|w| w.omega = turns);
+            self.cars[i] = c;
+            self.autopilot.insert(i, VehicleInput::default());
+        }
+        let stand = meet + f * 14.0 - across * 9.0;
+        let look = (meet + f * 7.0 - stand).with_y(0.0).normalize();
+        Some((Vec3::new(stand.x, world.height(stand.x, stand.z), stand.z), look))
+    }
+
+    /// Where the player is: metal that folds further away than [`CLOSE`] is followed in coarser steps.
+    pub fn seen_from(&mut self, player: Vec3) {
+        self.cars.iter_mut().for_each(|c| c.far = c.pos.distance_squared(player) > CLOSE * CLOSE);
+    }
+
+    /// Slow every car to a third for this long (s): the instant of a hard hit.
+    pub fn hold(&mut self, seconds: f32) {
+        self.held = self.held.max((seconds / foreplay_gameplay::SIM_DT) as u32);
+    }
+
     /// Swap two cars (with their liveries and models).
     pub fn swap_cars(&mut self, a: usize, b: usize) {
         self.cars.swap(a, b);
@@ -444,6 +514,14 @@ impl Garage {
     /// in and its input; the others stay parked (brake + handbrake).
     pub fn step_120hz(&mut self, driven: Option<(usize, &VehicleInput)>, world: &dyn WorldQuery) {
         self.receive(world);
+        if self.held > 0 {
+            self.held -= 1;
+            // one tick in three
+            if self.held % 3 != 0 {
+                self.cars.iter_mut().for_each(Vehicle::hush);
+                return;
+            }
+        }
         let idle = VehicleInput::default();
         for (i, car) in self.cars.iter_mut().enumerate() {
             let inp = match driven {
@@ -475,6 +553,23 @@ impl Garage {
         let mut new = Vec::new();
         for (ci, car) in self.cars.iter().enumerate() {
             for e in car.events() {
+                if let VehicleEvent::Impact { point, impulse, .. } = e
+                    && *impulse > 8000.0
+                {
+                    for s in 0..(impulse / 700.0).min(70.0) as u32 {
+                        let h = |k: u32| (((s.wrapping_mul(2_654_435_761) ^ (k + 7 * ci as u32).wrapping_mul(40_503)) >> 5) % 1000) as f32 / 500.0 - 1.0;
+                        new.push(GlassShard {
+                            pos: *point + Vec3::new(h(1), h(2) * 0.4, h(3)) * 0.5,
+                            vel: car.vel * (0.6 + 0.4 * h(4)) + Vec3::new(h(5), 0.6 + 0.6 * h(6), h(7)) * 6.0,
+                            axis: Vec3::new(h(8), h(9), h(10)).normalize_or(Vec3::X),
+                            angle: h(11) * 3.0,
+                            spin: h(12) * 25.0,
+                            size: 0.015 + 0.05 * h(13).abs() * h(14).abs(),
+                            age: 0.0,
+                            look: CRUMBS[s as usize % CRUMBS.len()],
+                        });
+                    }
+                }
                 if let VehicleEvent::GlassShattered { pane, .. } = e {
                     // shards from the pane's own triangles
                     let pts: Vec<Vec3> = if let Some(s) = car.shell() {
@@ -501,6 +596,7 @@ impl Garage {
                             spin: h(9) * 14.0,
                             size: 0.035 + h(10).abs() * 0.06,
                             age: 0.0,
+                            look: GLASS,
                         });
                     }
                 }
@@ -543,7 +639,7 @@ impl Garage {
             let n = (q * Vec3::Y).to_array();
             let base = m.vertices.len() as u32;
             for p in [a, b, c] {
-                m.vertices.push(Vertex { pos: (s.pos + p).to_array(), normal: n, uv: [0.0; 2], color: [0.55, 0.62, 0.66, 0.6], mat: mat::GLASS_DARK, aux: 0.0, wind: 0.0, ao: 1.0 });
+                m.vertices.push(Vertex { pos: (s.pos + p).to_array(), normal: n, uv: [0.0; 2], color: s.look.1, mat: s.look.0, aux: 0.0, wind: 0.0, ao: 1.0 });
             }
             m.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 1]);
         }
@@ -576,13 +672,17 @@ impl Garage {
         let mut out = Vec::new();
         let mut tex = Vec::new();
         let mut parts = self.parts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // of the cars that fold in this moment the one furthest behind is bent anew, the others wait
+        let behind = |parts: &HashMap<usize, parts::PartsSkin>, i: usize| parts.get(&i)?.behind(self.cars[i].shell()?);
+        let turn = (0..self.cars.len()).filter_map(|i| behind(&parts, i).map(|n| (n, i))).max_by_key(|x| x.0).map(|x| x.1);
         for (i, (car, livery)) in self.cars.iter().zip(&self.liveries).enumerate() {
             if let Some(Some(skin)) = skins.get_mut(i) {
                 skin.draws(car, &mut out, &mut tex);
                 continue;
             }
             if let Some(shell) = car.shell() {
-                parts.entry(i).or_default().draws(car, shell, &mut tex);
+                let waits = turn != Some(i) && behind(&parts, i).is_some();
+                parts.entry(i).or_default().draws(car, shell, waits, &mut tex);
                 continue;
             }
             for part in car.render_parts() {

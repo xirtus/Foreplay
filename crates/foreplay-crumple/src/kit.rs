@@ -37,6 +37,8 @@ pub enum Finish {
     /// As dark as the panes behind the front doors of a family wagon.
     Smoked,
     LampGlass,
+    /// Lamp glass pressed with upright ribs, as on old headlamps.
+    Fluted,
     Mirror,
     Red,
     Amber,
@@ -54,6 +56,8 @@ pub enum Finish {
     Leather,
     Carpet,
     Wood,
+    /// Dark veneer under a dull varnish.
+    Walnut,
     Cloth,
     /// Pale cloth under the roof.
     Lining,
@@ -65,6 +69,8 @@ pub enum Finish {
     Gold,
     /// Bare exhaust metal, tanned by the heat.
     Titanium,
+    /// Woven cloth in the colour of the seats.
+    Weave,
     /// Moulded trim in the colour of the seats: dash, door casings, steering column.
     Fascia,
     /// The darker moulding that goes with it.
@@ -77,7 +83,7 @@ pub enum Finish {
 }
 
 impl Finish {
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 47] = [
         Self::Paint,
         Self::Second,
         Self::Third,
@@ -96,6 +102,7 @@ impl Finish {
         Self::Pane,
         Self::Smoked,
         Self::LampGlass,
+        Self::Fluted,
         Self::Mirror,
         Self::Red,
         Self::Amber,
@@ -109,6 +116,7 @@ impl Finish {
         Self::Leather,
         Self::Carpet,
         Self::Wood,
+        Self::Walnut,
         Self::Cloth,
         Self::Lining,
         Self::Black,
@@ -116,6 +124,7 @@ impl Finish {
         Self::Carbon,
         Self::Gold,
         Self::Titanium,
+        Self::Weave,
         Self::Fascia,
         Self::FasciaDark,
         Self::GlowBlue,

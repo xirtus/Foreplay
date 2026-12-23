@@ -158,7 +158,7 @@ pub(super) fn connected_lan_fixture_with_save(save_path: Option<PathBuf>) -> Lan
     let collider = &view.colliders[&MstMapId::MstProIsland];
     second.setup_for_map(MstMapId::MstProIsland, map, collider);
     second.connect_survival(network::Client::connect(address, "Forester".to_owned()).unwrap());
-    second.settings.traveler = TravelerLook::Casual;
+    second.settings.traveler = TravelerLook::Alma;
     let mut input = InputState::default();
     for _ in 0..200 {
         step_clients(&mut host, &mut view.sim, &mut second, &mut input, collider);

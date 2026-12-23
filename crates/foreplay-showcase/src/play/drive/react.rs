@@ -24,6 +24,8 @@ pub struct ReactOut {
     pub player_damage: f32,
     /// Camera shake to add.
     pub shake: f32,
+    /// Seconds for which the cars all but stand still, so that a hard hit can be felt.
+    pub stop: f32,
     /// Something blew up (for a toast).
     pub exploded: bool,
 }
@@ -34,6 +36,9 @@ struct CarFx {
     tyre_acc: f32,
     smoke_acc: f32,
     scrape_ready: f32,
+    /// Where the last hard hit was (on the car), and until when its metal still grinds there.
+    hit_at: Vec3,
+    grinds: f32,
 }
 
 /// Driving reactions of the island.
@@ -47,12 +52,13 @@ pub struct DriveReact {
     dust_ready: f32,
     part_dust_ready: f32,
     hit_ready: f32,
+    hit: Vec3,
 }
 
 impl DriveReact {
     #[must_use]
     pub fn new(smash: Smash) -> Self {
-        Self { smash, flora: crate::play::flora::Flora::default(), cars: Vec::new(), time: 0.0, dust_ready: 0.0, part_dust_ready: 0.0, hit_ready: 0.0 }
+        Self { smash, flora: crate::play::flora::Flora::default(), cars: Vec::new(), time: 0.0, dust_ready: 0.0, part_dust_ready: 0.0, hit_ready: 0.0, hit: Vec3::ZERO }
     }
 
     /// One 120 Hz tick after the garage stepped.
@@ -97,9 +103,17 @@ impl DriveReact {
                             self.dust_ready = t + 0.6;
                             causal.impulse(point, (impulse / 12000.0).clamp(0.4, 1.5), ImpulseKind::CrashDust);
                         }
-                        if t >= self.hit_ready && impulse > 8000.0 {
-                            self.hit_ready = t + 0.3;
-                            causal.scrape_sparks(point, car.vel * 0.3, (impulse / 30_000.0).min(1.0));
+                        if impulse > 8000.0 {
+                            let fx = &mut self.cars[i];
+                            (fx.hit_at, fx.grinds) = (car.rot.inverse() * (point - car.pos), t + 0.2);
+                            // (both cars tell of the same hit)
+                            if t >= self.hit_ready || self.hit.distance(point) > 5.0 {
+                                (self.hit_ready, self.hit) = (t + 0.3, point);
+                                causal.crash_burst(point, car.vel * 0.6, impulse / 30_000.0);
+                                let seen = driving.map_or(player, |d| garage.cars[d].pos).distance(point);
+                                out.stop = out.stop.max(0.03 * (impulse / 25_000.0).min(1.0) * (1.0 - seen / 60.0).max(0.0));
+                                out.shake += (impulse / 60_000.0).min(0.5) / (1.0 + seen / 8.0);
+                            }
                         }
                         if Some(i) == driving {
                             out.shake += impulse / 20000.0;
@@ -151,6 +165,10 @@ impl DriveReact {
         for (i, car) in garage.cars.iter().enumerate() {
             let fx = &mut self.cars[i];
             let speed = car.vel.length();
+            if t < fx.grinds && t >= fx.scrape_ready {
+                fx.scrape_ready = t + 0.03;
+                causal.scrape_sparks(car.pos + car.rot * fx.hit_at, car.vel, 1.0);
+            }
             // tyres at 24 Hz (xtricky contact projection)
             fx.tyre_acc += dt * 24.0;
             if fx.tyre_acc >= 1.0 {

@@ -1429,3 +1429,28 @@ fn hands_hang_in_line_with_the_forearm() {
         assert!((-25.0..5.0).contains(&bend), "{s}: the hand is cocked {bend} degrees");
     }
 }
+
+#[test]
+fn the_wrist_joint_sits_inside_the_wrist() {
+    for recipe in [PersonRecipe::woman(4, 1.68, 62.0), PersonRecipe::man(5, 1.80, 80.0)] {
+        let p = Person::new(&recipe).unwrap();
+        let head = |b: &str| {
+            let i = foreplay_anatomy::pose::bone_index(&p.anatomy, b).unwrap();
+            p.anatomy.bones()[i].head
+        };
+        let (elbow, wrist) = (head("ulna.L"), head("carpal_proximal.L"));
+        // The arm lies along X here. A ring of skin just above the wrist.
+        let x = wrist[0] - 0.12 * (wrist[0] - elbow[0]);
+        let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for q in p.body.rest_positions.iter().filter(|q| (q[0] - x).abs() < 0.01) {
+            for k in 0..2 {
+                lo[k] = lo[k].min(q[k + 1]);
+                hi[k] = hi[k].max(q[k + 1]);
+            }
+        }
+        for k in 0..2 {
+            let off = 0.5 * (lo[k] + hi[k]) - wrist[k + 1];
+            assert!(off.abs() < 0.012, "the wrist joint is {off} m off the middle");
+        }
+    }
+}

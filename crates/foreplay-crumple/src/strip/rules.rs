@@ -2,29 +2,46 @@
 //! What a mechanic knows about parts by their names: which page of the parts book they are on, how
 //! soon they come off, and what they sit on. A car that does it differently gets a line in `odd`.
 
+use super::Hold;
+
+mod rail;
+
 /// One line: any of these words, the page of the book, and its turn. Low turns come off first.
 type Line = (&'static [&'static str], u8, f32);
 
 /// The pages of the parts book.
 pub(super) const PAGES: &[(u8, &str)] = &[
     (10, "Engine"),
+    (11, "Boiler"),
+    (12, "Steam and water pipes"),
+    (13, "Cylinders"),
+    (14, "Rods and valve gear"),
     (16, "Cooling"),
     (17, "Intake and exhaust"),
     (23, "Fuel"),
     (30, "Gearbox and shafts"),
+    (31, "Driver's cab"),
     (42, "Wheels and tyres"),
+    (43, "Wheels and axles"),
+    (44, "Bogie"),
     (45, "Steering"),
     (47, "Brakes"),
     (48, "Suspension"),
+    (49, "Buffers and couplings"),
+    (50, "Running plates"),
     (51, "Frame and floor"),
     (52, "Bumpers"),
     (53, "Front body"),
     (55, "Dash and controls"),
     (56, "Glass"),
     (61, "Body shell"),
+    (62, "Tank and coal"),
+    (63, "Carriage body"),
     (64, "Rear body"),
     (67, "Doors"),
     (71, "Seats"),
+    (72, "Furniture"),
+    (73, "Panels and ceilings"),
     (75, "Trim"),
     (76, "Cabin lining"),
     (81, "Lamps"),
@@ -124,8 +141,21 @@ fn its_own(car: &str) -> &'static [Line] {
             (&["level pump", "level pump lines", "air reservoir", "upper bushes"], 48, 12.3),
             (&["charger"], 82, 8.0),
         ],
+        "moire" => rail::ENGINE,
+        "damask" => rail::STOCK,
         _ => &[],
     }
+}
+
+/// How a part is held where its name says more than its weight, and how many of them at most.
+pub(super) fn hold(car: &str, name: &str) -> Option<(Hold, usize)> {
+    let p = plain(name);
+    let (own, shed): (&[rail::Held], &[rail::Held]) = match car {
+        "moire" => (rail::HOLDS, &[]),
+        "damask" => (rail::STOCK_HOLDS, rail::HOLDS),
+        _ => (&[], &[]),
+    };
+    own.iter().chain(shed).find(|l| l.0.iter().any(|w| p.ends_with(&format!(" {w} ")))).map(|l| (l.1, l.2))
 }
 
 /// `name` with a blank around each word, and its side and numbers gone.
@@ -145,7 +175,9 @@ pub(super) fn look(car: &str, name: &str) -> Option<(u8, f32)> {
     let hit = |lines: &[Line]| {
         lines.iter().find(|l| l.0.iter().any(|w| p.ends_with(&format!(" {w} ")))).or_else(|| lines.iter().find(|l| l.0.iter().any(|w| p.contains(&format!(" {w} "))))).map(|l| (l.1, l.2))
     };
-    hit(odd(car)).or_else(|| hit(USUAL))
+    // carriages and tenders run on the same bogies as the engine
+    let shed: &[Line] = if car == "damask" { rail::ENGINE } else { &[] };
+    hit(odd(car)).or_else(|| hit(shed)).or_else(|| hit(USUAL))
 }
 
 /// Inside a solid lump: what sits on what. The first name found in the same lump is the host.

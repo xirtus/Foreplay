@@ -7,16 +7,18 @@
 //! clothes that must cost next to nothing, take [`crate::LooseGarment`].
 
 use crate::person::{Person, PersonError};
-use bevy_math::Vec3;
+use bevy_math::{Vec2, Vec3};
 use foreplay_anatomy::pose::{PoseSpec, affine_point, bone_index};
-use foreplay_drape::{Body, Cloth, Fabric, Measures, Sewn, Style, dress, shirt, trousers};
+use foreplay_drape::{Body, Cloth, Design, Fabric, Measures, Sewn, Style, Top, dress, shirt, trousers};
 
 /// What to cut.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Cut {
     Shirt,
     Trousers,
     Dress,
+    /// From a [`Design`], by [`Dressed::wear`].
+    Made(Top),
 }
 
 /// One garment being worn.
@@ -29,6 +31,8 @@ pub struct Worn {
     pub point: usize,
     pub triangle: usize,
     fabric: Fabric,
+    /// Where an open front is buttoned, on the pattern: half the gap, and the heights.
+    button: Option<(f32, [f32; 2])>,
 }
 
 /// A person's clothes.
@@ -38,6 +42,8 @@ pub struct Dressed {
     pub worn: Vec<Worn>,
     body: Body,
     measures: Measures,
+    /// How much of a shoe is round each point of the skin, metres.
+    shoes: Vec<f32>,
 }
 
 fn points(skin: &[[f32; 3]]) -> Vec<Vec3> {
@@ -81,7 +87,26 @@ impl Dressed {
             worn: Vec::new(),
             body: Body { from: skin.clone(), to: skin, tris: person.triangles().to_vec() },
             measures: measure(person)?,
+            shoes: Vec::new(),
         })
+    }
+
+    /// Leaves room for shoes that reach `high` metres over the floor, so that trousers fall over
+    /// them. Say so before the first garment.
+    pub fn leave_room_for_shoes(&mut self, high: f32) {
+        let floor = self.body.to.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+        self.shoes = self.body.to.iter().map(|p| 0.012 * ((floor + high - p.y) / 0.02).clamp(0.0, 1.0)).collect();
+        let skin = std::mem::take(&mut self.body.to);
+        self.body.to = self.with_shoes(skin);
+        self.body.from.clone_from(&self.body.to);
+    }
+
+    fn with_shoes(&self, mut skin: Vec<Vec3>) -> Vec<Vec3> {
+        if !self.shoes.is_empty() {
+            let out = foreplay_drape::trim::normals(&skin, &self.body.tris);
+            skin.iter_mut().zip(&out).zip(&self.shoes).for_each(|((p, n), s)| *p += *n * *s);
+        }
+        skin
     }
 
     /// Cuts a garment and hangs it round the body, puffed up; it has not fallen
@@ -90,19 +115,88 @@ impl Dressed {
         let sewn = match cut {
             Cut::Shirt => shirt(&self.measures, style),
             Cut::Trousers => trousers(&self.measures, style),
-            Cut::Dress => dress(&self.measures, style),
+            Cut::Dress | Cut::Made(_) => dress(&self.measures, style),
         };
+        self.add(cut, sewn, fabric);
+    }
+
+    /// As [`Self::put_on_loose`], for a [`Design`].
+    pub fn wear_loose(&mut self, design: &Design, fabric: &Fabric) {
+        let mut sewn = design.cut(&self.measures);
+        if !self.worn.is_empty() && !matches!(design.top, Top::Waist { .. }) {
+            // held over the shoulders of what is worn already, then let down
+            let chest = self.measures.joints[0].y - 0.10;
+            sewn.at.iter_mut().for_each(|p| p.y += 0.018 * ((p.y - chest) / 0.08).clamp(0.0, 1.0));
+        }
+        self.add(Cut::Made(design.top), sewn, fabric);
+        // a narrow gap is there to be closed
+        if design.open > 0.0 && design.open < 0.05 && let Some(w) = self.worn.last_mut() {
+            w.button = Some((design.open * 0.5, [self.measures.waist + 0.005, self.measures.waist - 0.055]));
+        }
+    }
+
+    /// As [`Self::put_on`], for a [`Design`].
+    pub fn wear(&mut self, design: &Design, fabric: &Fabric) {
+        // A shirt is tucked into what closes at the waist, and lies flat while a coat goes on.
+        let waist = self.measures.waist;
+        let tuck = matches!(design.top, Top::Waist { .. });
+        let need = if tuck { self.cloth.at.iter().any(|p| p.y < waist - 0.03) } else { !self.worn.is_empty() };
+        let mut gathered = Vec::new();
+        if need {
+            // little by little, so that it lies down without a fold
+            for k in 1..=5 {
+                self.cloth.undo(&gathered);
+                let less = k as f32 / 5.0;
+                gathered = self.cloth.gather(0..self.cloth.tris.len(), |p| {
+                    if tuck { Vec2::new(1.0 - 0.42 * less * ((waist + 0.05 - p.y) / 0.05).clamp(0.0, 1.0), 1.0) } else { Vec2::splat(1.0 - 0.17 * less) }
+                });
+                (0..4).for_each(|_| self.cloth.step(&self.body, 1.0 / 60.0));
+            }
+        }
+        self.wear_loose(design, fabric);
+        self.settle();
+        if need {
+            self.cloth.undo(&gathered);
+            (0..10).for_each(|_| self.cloth.step(&self.body, 1.0 / 60.0));
+        }
+    }
+
+    #[must_use]
+    pub fn measures(&self) -> &Measures {
+        &self.measures
+    }
+
+    /// The skin the clothes last lay on.
+    #[must_use]
+    pub fn skin(&self) -> &[Vec3] {
+        &self.body.to
+    }
+
+    #[must_use]
+    pub fn body_tris(&self) -> &[[u32; 3]] {
+        &self.body.tris
+    }
+
+    fn add(&mut self, cut: Cut, sewn: Sewn, fabric: &Fabric) {
         let triangle = self.cloth.tris.len();
         let point = self.cloth.wear(&sewn, fabric);
-        self.worn.push(Worn { cut, sewn, point, triangle, fabric: *fabric });
+        self.worn.push(Worn { cut, sewn, point, triangle, fabric: *fabric, button: None });
     }
 
     /// Puts on one more garment over the others and lets it settle. Do this
     /// before the first [`Self::step`], inner garments first.
     pub fn put_on(&mut self, cut: Cut, style: &Style, fabric: &Fabric) {
         self.put_on_loose(cut, style, fabric);
+        self.settle();
+    }
+
+    fn settle(&mut self) {
         // Cloth taken off a hanger does not whip about.
         let drag = std::mem::replace(&mut self.cloth.drag, 9.0);
+        // a bib would fall over and a tube slide down before anything held it
+        if matches!(self.worn.last().map(|w| w.cut), Some(Cut::Made(Top::Bib { .. } | Top::Tube { .. }))) {
+            self.hold(self.worn.len() - 1);
+        }
         for k in 0..24 {
             if k == 12 {
                 self.hold(self.worn.len() - 1);
@@ -112,12 +206,29 @@ impl Dressed {
         self.cloth.drag = drag;
     }
 
-    /// Trousers hang on their waistband.
+    /// Trousers hang on their waistband, dungarees on their straps.
     fn hold(&mut self, which: usize) {
         let w = &self.worn[which];
-        if w.cut == Cut::Trousers {
-            let top = w.sewn.flat.iter().flatten().map(|p| p.y).fold(0.0, f32::max);
-            let mut band: Vec<u32> = w.sewn.tris.iter().zip(&w.sewn.flat).flat_map(|(t, q)| (0..3).filter(|k| q[*k].y > top - 0.025).map(|k| t[k] + w.point as u32)).collect();
+        if let Some((gap, heights)) = w.button {
+            for y in heights {
+                let near = |x: f32| w.sewn.tris.iter().zip(&w.sewn.flat).zip(&w.sewn.back).filter(|(_, b)| !**b).flat_map(|((t, q), _)| (0..3).map(|k| (t[k], q[k]))).min_by(|a, b| a.1.distance(Vec2::new(x, y)).total_cmp(&b.1.distance(Vec2::new(x, y)))).map(|p| p.0 + w.point as u32);
+                if let (Some(a), Some(b)) = (near(-gap), near(gap)) {
+                    self.cloth.button(a, b, 0.004);
+                }
+            }
+        }
+        let top = w.sewn.flat.iter().flatten().map(|p| p.y).fold(f32::MIN, f32::max);
+        let waist = self.measures.waist;
+        let grips = |p: Vec2, open: f32| match w.cut {
+            Cut::Trousers | Cut::Made(Top::Waist { .. }) => p.y > top - 0.025,
+            // silicone along the edge
+            Cut::Made(Top::Tube { .. }) => open < 0.016 && p.y > waist,
+            // along the top of the bib, which the straps hold up
+            Cut::Made(Top::Bib { wide, high, back }) => (p.y > waist + high - 0.03 && p.x.abs() < wide + 0.01) || (p.y > waist + back - 0.02 && p.y < waist + back + 0.004 && p.x.abs() < wide * 0.42),
+            _ => false,
+        };
+        let mut band: Vec<u32> = w.sewn.tris.iter().zip(&w.sewn.flat).flat_map(|(t, q)| (0..3).filter(|k| grips(q[*k], w.sewn.edge[t[*k] as usize][0])).map(|k| t[k] + w.point as u32)).collect();
+        if !band.is_empty() {
             band.sort_unstable();
             band.dedup();
             self.cloth.hold(band.into_iter(), &self.body);
@@ -165,9 +276,19 @@ impl Dressed {
         p
     }
 
+    /// Puts the clothes where the quick ones made from them ([`crate::Ready`]) are, to draw them.
+    pub fn show(&mut self, skin: &[[f32; 3]], quick: &crate::Ready) {
+        self.body.to = self.with_shoes(points(skin));
+        self.body.from.clone_from(&self.body.to);
+        for (w, c) in self.worn.iter().zip(&quick.cloths) {
+            let n = w.sewn.at.len();
+            self.cloth.at[w.point..w.point + n].copy_from_slice(&c.mesh().0[..n]);
+        }
+    }
+
     /// Follows the posed skin of [`Person::pose`] for `dt` seconds.
     pub fn step(&mut self, skin: &[[f32; 3]], dt: f32) {
-        self.body.from = std::mem::replace(&mut self.body.to, points(skin));
+        self.body.from = { let new = self.with_shoes(points(skin)); std::mem::replace(&mut self.body.to, new) };
         self.cloth.step(&self.body, dt);
     }
 }

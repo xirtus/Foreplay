@@ -109,10 +109,8 @@ fn relaxed_arms(p: &mut PoseSpec, swing: [f32; 2], elbow: f32) {
         for b in ["ulna", "radius"] {
             p.rotate_side(b, side, Y, -elbow);
         }
-        // The scans hold their hands cocked toward the thumb. At rest a hand
-        // hangs in line with the forearm, its weight closing the wrist a bit.
-        p.rotate_side("carpal_proximal", side, Y, 27.0);
-        p.rotate_side("carpal_proximal", side, Z, -6.0);
+        // At rest a hand hangs in line with the forearm.
+        p.rotate_side("carpal_proximal", side, Y, 13.0);
     }
 }
 

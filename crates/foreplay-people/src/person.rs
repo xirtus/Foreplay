@@ -659,11 +659,10 @@ impl Person {
             // strong one.
             let weaker = thinner * (0.3 + 0.2 * recipe.sex.clamp(0.0, 1.0)) * sculpt;
             crate::body_build::apply(pos, joints, recipe.sex, l.brawn - weaker, l.flesh - thinner);
-            hollow(
-                pos,
-                thinner.max(0.0) * (0.3 + 0.7 * recipe.sex.clamp(0.0, 1.0)),
-                scale,
-            );
+            if own_limbs {
+                crate::limb_form::centre_arms(pos, joints, sculpt);
+            }
+            hollow(pos, thinner.max(0.0) * (0.3 + 0.7 * recipe.sex.clamp(0.0, 1.0)), scale);
             if !real.is_scan() {
                 real.apply(pos, joints);
             }
@@ -728,8 +727,6 @@ impl Person {
         let shape_limbs = |pos: &mut [[f32; 3]], joints: &[[f32; 3]]| {
             let size = crate::limb_form::calf_strength(recipe).map(|c| c * sculpt);
             crate::limb_form::shape_calves(pos, joints, size);
-            let own = (1.0 - recipe.sex.clamp(0.0, 1.0)) * sculpt;
-            crate::limb_form::line_up_wrists(pos, joints, own * scale);
         };
         let plain = recipe.body.is_scan() && recipe.layers.is_none();
         if !plain || match_mass.is_some() || finish.is_some() {
