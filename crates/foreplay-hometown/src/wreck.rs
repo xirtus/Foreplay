@@ -875,11 +875,21 @@ impl Wreck {
             let rb = &self.world.bodies[b.handle];
             let calm = rb.linvel().length_squared() < 0.04 && rb.angvel().length_squared() < 0.09;
             let (q, t) = (rb.position().rotation, rb.position().translation);
+            let mut sunk = 0.0f32;
             for &i in &b.parts {
                 let (r, p) = (&self.rest[i as usize], &mut self.parts[i as usize]);
                 p.center = q * r.center + t;
                 p.rotation = q * r.rotation;
                 self.changed[i as usize] = true;
+                sunk = sunk.max(self.ground.height(p.center.x, p.center.y) - p.center.z);
+            }
+            if sunk > 0.4 {
+                // one end of something long, such as a run of wire, was pressed into the lawn: it
+                // comes up again bit by bit
+                let rb = &mut self.world.bodies[b.handle];
+                rb.set_position(r3d::Pose::from_parts(t + Vec3::Z * (sunk - 0.2).min(0.12), q), true);
+                let v = rb.linvel();
+                rb.set_linvel(v.with_z(v.z.max(0.0)), true);
             }
             if let Some(b) = &mut self.bodies[id] {
                 b.still = if calm { b.still + 1 } else { 0 };

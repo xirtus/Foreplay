@@ -143,3 +143,62 @@ fn every_piece_of_a_dressed_house_is_closed() {
         );
     }
 }
+
+/// The finishes as parts: each box holds the piece it moves, and all of it hangs on the house.
+#[test]
+fn the_finishes_hang_on_the_house() {
+    use crate::breakable::breakable;
+    use crate::dress::DressOptions;
+    use foreplay_hometown::frame::Detail;
+    use foreplay_hometown::parts::GROUND;
+    for (seed, form) in [(1, HouseForm::Colonial), (2, HouseForm::Ranch)] {
+        let b = house(&HouseBrief {
+            seed,
+            ..HouseBrief::new(form)
+        });
+        let h = breakable(&b, Detail::for_building(&b), &DressOptions::default());
+        let m = &h.skin.mesh;
+        let mut part = vec![usize::MAX; m.pieces.len()];
+        for (k, &p) in h.skin.piece.iter().enumerate() {
+            part[p as usize] = k;
+        }
+        for (t, &p) in m.triangles.iter().zip(&m.piece_of) {
+            let Some(q) = h.skin.parts.get(part[p as usize]) else {
+                continue;
+            };
+            for i in t {
+                let at = q.rotation.inverse() * (m.positions[*i as usize] - q.center);
+                assert!(
+                    (at.abs() - q.half).max_element() < 2e-3,
+                    "{:?} sticks out of its box: {at} of {}",
+                    m.pieces[p as usize],
+                    q.half
+                );
+            }
+        }
+        let mut kinds = std::collections::BTreeMap::<String, usize>::new();
+        for &p in &h.skin.piece {
+            *kinds
+                .entry(format!("{:?}", m.pieces[p as usize].look))
+                .or_default() += 1;
+        }
+        let adrift: Vec<_> = h
+            .frame
+            .joints
+            .iter()
+            .filter(|j| j.a as usize >= h.first && j.b == GROUND && j.at.z > 0.4)
+            .map(|j| {
+                let k = j.a as usize - h.first;
+                (m.pieces[h.skin.piece[k] as usize].look, j.at)
+            })
+            .collect();
+        println!(
+            "{form:?}: {} parts, {} finishes {kinds:?}, {} adrift {:?}",
+            h.first,
+            h.skin.parts.len(),
+            adrift.len(),
+            &adrift[..adrift.len().min(12)]
+        );
+        assert!(adrift.is_empty(), "{adrift:?}");
+    }
+}

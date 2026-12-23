@@ -313,3 +313,130 @@ mod falls {
         assert!(w.tally.standing_parts < w.parts.len() * 8 / 10, "nothing burnt down");
     }
 }
+
+#[cfg(all(feature = "collapse", feature = "render"))]
+mod gas {
+    use super::*;
+    use crate::frame::{self, Detail};
+    use crate::fire::Fire;
+    use crate::ground::Ground;
+    use crate::render::{Painter, gas::Gas};
+    use crate::wreck::Wreck;
+    use bevy_math::Vec3;
+
+    /// A fire in one room fills it with smoke; the rooms behind closed walls stay clear.
+    #[test]
+    fn walls_hold_smoke_back() {
+        let b = plan(&Brief::new(Usage::House));
+        let f = frame::build(&b, Detail::for_building(&b));
+        let instance = wgpu::Instance::default();
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+            println!("no graphics adapter, nothing tested");
+            return;
+        };
+        let (dev, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_limits: Painter::limits(f.parts.len()).using_resolution(adapter.limits()), ..Default::default() })).expect("device");
+        let mut w = Wreck::new(f, Ground::around(&b), 1.0 / 60.0);
+        let mut fire = Fire::new(&w);
+        let seat = b.storeys[0].rooms.iter().flat_map(|r| &r.items).find(|i| i.kind == ItemKind::Sofa).expect("a sofa").id;
+        let at = w.parts.iter().find(|p| p.owner.item == seat).expect("its parts").center;
+        fire.light(&w, at, 0.35);
+        let mut gas = Gas::new(&dev, &w, 0.3);
+        for _ in 0..90 {
+            fire.step(&mut w, 1.0 / 60.0);
+            gas.feed(&fire, &w, &[]);
+            gas.step(&dev, &queue, 1.0 / 60.0);
+        }
+        let q = gas.read(&dev, &queue);
+        assert!(q.iter().flatten().all(|v| v.is_finite()));
+        let soot = |lo: Vec3, hi: Vec3| -> f32 { q.iter().enumerate().filter(|(k, _)| { let p = gas.place(*k); p.cmpgt(lo).all() && p.cmplt(hi).all() }).map(|(_, v)| v[1]).sum() };
+        let (lo, hi, top) = b.extent();
+        let (lo, hi) = (Vec3::new(lo[0] as f32, lo[1] as f32, 0.0), Vec3::new(hi[0] as f32, hi[1] as f32, top as f32));
+        let half = b.storeys[1].elevation as f32;
+        let (below, above) = (soot(lo, Vec3::new(hi.x, hi.y, half - 0.35)), soot(Vec3::new(lo.x, lo.y, half + 0.3), hi));
+        assert!(below > 1.0, "smoke downstairs {below}");
+        assert!(above < below * 0.25, "smoke upstairs {above} of {below}");
+    }
+}
+
+#[cfg(feature = "studio")]
+mod studio {
+    use super::*;
+    use crate::edit::Target;
+    use crate::render::Painter;
+    use crate::studio::{Cut, Studio};
+    use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
+
+    const SIZE: (u32, u32) = (900, 1000);
+
+    /// Clicks go through the real interface: a room is found under the pointer, emptied and
+    /// brought back, and an earthquake leaves nothing behind once the building is put back.
+    #[test]
+    fn a_click_reaches_the_room_behind_it() {
+        let instance = wgpu::Instance::default();
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+            println!("no graphics adapter, nothing tested");
+            return;
+        };
+        let required_limits = Painter::limits(60_000).using_resolution(adapter.limits());
+        let (dev, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_limits, ..Default::default() })).expect("device");
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let out = dev
+            .create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d { width: SIZE.0, height: SIZE.1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        let mut s = Studio::new(&dev, Brief::new(Usage::House)).expect("studio");
+        s.seen = Some(Vec::new());
+        let mut time = 0.0;
+        let mut frame = |s: &mut Studio, events: Vec<Event>| {
+            time += 0.2;
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(SIZE.0 as f32, SIZE.1 as f32)));
+            let input = egui::RawInput { screen_rect, time: Some(time), events, focused: true, ..Default::default() };
+            s.frame(&dev, &queue, input, SIZE, 1.0 / 60.0, &out, format);
+        };
+        let mut click = |s: &mut Studio, at: Pos2| {
+            let button = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            frame(s, vec![Event::PointerMoved(at)]);
+            frame(s, vec![button(true)]);
+            frame(s, vec![button(false)]);
+            frame(s, Vec::new());
+        };
+        let on = |s: &Studio, words: &str| {
+            let seen = s.seen.as_ref().expect("a list");
+            seen.iter().find(|w| w.0 == words).unwrap_or_else(|| panic!("no {words:?} on screen")).1
+        };
+        let middle = pos2(290.0, 470.0);
+        click(&mut s, middle);
+        let at = on(&s, "G");
+        click(&mut s, at);
+        assert_eq!(s.cut, Cut::Above(0));
+        click(&mut s, middle);
+        let at = on(&s, "Room");
+        click(&mut s, at);
+        let Some(Target::Room(id)) = s.chosen else { panic!("{:?} instead of a room", s.chosen) };
+        let things = |s: &Studio| s.project.building.room(id).expect("the room").1.items.len();
+        let before = things(&s);
+        let at = on(&s, "Empty");
+        click(&mut s, at);
+        // the ceiling light stays
+        assert_eq!(things(&s), 1);
+        let at = on(&s, "Undo");
+        click(&mut s, at);
+        assert_eq!(things(&s), before);
+        assert!(before > 1);
+        let at = on(&s, "Earthquake");
+        click(&mut s, at);
+        assert!(s.disaster.as_ref().is_some_and(|d| d.time > 0.0));
+        let at = on(&s, "Put it back");
+        click(&mut s, at);
+        assert!(s.disaster.is_none());
+        assert_eq!(s.message, "");
+    }
+}

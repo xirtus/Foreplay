@@ -12,6 +12,7 @@
     clippy::type_complexity
 )]
 
+pub mod breakable;
 mod craft;
 pub mod dress;
 pub mod look;

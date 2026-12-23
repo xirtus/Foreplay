@@ -601,7 +601,8 @@ pub(crate) fn worn_tread(p: &mut Pen, half: f32, front: f32, back: f32, t: f32, 
             let x = -half + 2.0 * half * i as f32 / 120.0;
             (0..=22)
                 .map(|j| {
-                    let v = j as f32 / 22.0;
+                    // closer rows at the rounded nose
+                    let v = (j as f32 / 22.0).powf(2.6);
                     let y = front + (back - front) * v;
                     let u = x / half;
                     let worn =
@@ -609,18 +610,20 @@ pub(crate) fn worn_tread(p: &mut Pen, half: f32, front: f32, back: f32, t: f32, 
                     let chip = (fbm(Vec3::new(x * 9.0, salt, 0.0), 17, 3) - 0.62).max(0.0)
                         * 0.035
                         * (1.0 - v * 9.0).max(0.0);
-                    let round = 0.012 * (1.0 - (v * 22.0 / 1.6).min(1.0)).powi(2);
+                    let nose = 0.014;
+                    let d = (nose - (y - front).abs()).max(0.0);
+                    let round = nose - (nose * nose - d * d).sqrt();
                     let rough = (fbm(Vec3::new(x * 6.0, y * 6.0, salt), 3, 3) - 0.5) * 0.004;
-                    Vec3::new(x, y + chip, -worn - chip - round + rough)
+                    Vec3::new(x, y + chip, t / 2.0 - worn - chip - round + rough)
                 })
                 .collect()
         })
         .collect();
-    p.cloth(
+    p.worn(
         Look::Stone,
         LIMESTONE.map(|v| v * (0.86 + 0.14 * p.chance(seed))),
         &rows,
-        t,
+        -t / 2.0,
     );
 }
 

@@ -2,7 +2,8 @@
 //! The hollow as water, lava or picks left it, before any rock falls.
 
 use bevy_math::{Vec2, Vec3};
-use foreplay_quarry::noise::{fbm, noise, smooth};
+use foreplay_quarry::grid::layers;
+use foreplay_quarry::noise::{cell, fbm, noise, smooth};
 
 use crate::spec::{CaveKind, CaveSpec, Pool, Room, Stop};
 
@@ -34,9 +35,13 @@ pub struct Space<'s> {
     /// Legs that matter in each brick of `BRICK` metres.
     near: Vec<Vec<u16>>,
     off: Vec3,
+    /// The floor's rise at each point of a square mesh of `SPAN` metres.
+    rise: Vec<f32>,
+    wide: usize,
 }
 
 const BRICK: f32 = 2.0;
+const SPAN: f32 = 0.06;
 const FAR: f32 = -1.0e3;
 
 /// Smooth maximum: both hollows open into each other with a rounded lip.
@@ -123,14 +128,26 @@ impl<'s> Space<'s> {
                     .collect()
             })
             .collect();
-        Self {
+        let wide = ((hi.x - lo.x) / SPAN) as usize + 3;
+        let deep = ((hi.z - lo.z) / SPAN) as usize + 3;
+        let mut s = Self {
             spec,
             legs,
             lo,
             n,
             near,
             off,
-        }
+            rise: Vec::new(),
+            wide,
+        };
+        let mut rise = vec![0.0; wide * deep];
+        layers(&mut rise, wide, |z, row| {
+            for (x, v) in row.iter_mut().enumerate() {
+                *v = s.uneven(lo + Vec3::new(x as f32, 0.0, z as f32) * SPAN);
+            }
+        });
+        s.rise = rise;
+        s
     }
 
     fn legs(&self, p: Vec3) -> impl Iterator<Item = &Leg> {
@@ -204,7 +221,7 @@ impl<'s> Space<'s> {
 
     pub fn at(&self, p: Vec3) -> Here {
         let q = p + self.off;
-        let ripple = 0.16 * fbm(Vec3::new(q.x * 0.55, 3.0, q.z * 0.55), 3, 0.5);
+        let swell = self.swell(p);
         let mut vault = FAR;
         let mut clear = FAR;
         // floors of the hollows that meet here, weighted by how far in each we are
@@ -232,11 +249,14 @@ impl<'s> Space<'s> {
                     own = Some((m, leg, l, t, u, w, h));
                 }
                 side = side.min(l + (off - 2.0).max(0.0));
-                c = c.max((walker.half_width - l).min(walker.height - u).min(u));
+                let v = u - swell;
+                c = c.max((walker.half_width - l).min(walker.height - v).min(v));
             }
             if let Some((_, leg, l, t, u, w, h)) = own {
                 let d = self.section(p, signed(leg, p, l), u, w, h);
-                let bank = smooth(w * 0.7, w * 1.6, l) * 0.35 * w.min(1.5);
+                // clay and stones lie deeper against some walls than others
+                let heap = 0.8 + 1.1 * noise(Vec3::new(q.x * 0.45, 12.0, q.z * 0.45));
+                let bank = smooth(w * 0.55, w * 1.6, l) * 0.42 * w.min(1.5) * heap.max(0.1);
                 let rope = if self.spec.kind == CaveKind::LavaTube && u.abs() < 1.0 {
                     ropes(q, leg.run + t)
                 } else {
@@ -254,7 +274,7 @@ impl<'s> Space<'s> {
             tell(d, f);
             vault = join(vault, d, 1.4);
         }
-        let floor = fs / fw - ripple * (0.25 + 0.75 * calm);
+        let floor = fs / fw - swell;
         // a hole to the sky widens downward, where its rim has fallen in
         for s in &self.spec.shafts {
             let l = Vec2::new(p.x - s.at.x, p.z - s.at.z).length();
@@ -267,6 +287,47 @@ impl<'s> Space<'s> {
             floor,
             clear,
         }
+    }
+
+    /// Height of the floor over the plan's smooth one: broad rises and dips, mounds of clay,
+    /// rills where water ran, and on lava the tilted plates of its crust. Pools stay level.
+    pub fn swell(&self, p: Vec3) -> f32 {
+        let deep = self.rise.len() / self.wide;
+        let x = ((p.x - self.lo.x) / SPAN).clamp(0.0, (self.wide - 2) as f32);
+        let z = ((p.z - self.lo.z) / SPAN).clamp(0.0, (deep - 2) as f32);
+        let (i, j) = (x as usize, z as usize);
+        let (s, t) = (x - i as f32, z - j as f32);
+        let k = i + self.wide * j;
+        let r = &self.rise;
+        let a = r[k] + (r[k + 1] - r[k]) * s;
+        let b = r[k + self.wide] + (r[k + self.wide + 1] - r[k + self.wide]) * s;
+        a + (b - a) * t
+    }
+
+    fn uneven(&self, p: Vec3) -> f32 {
+        let a = self.spec.swell;
+        if a <= 0.0 {
+            return 0.0;
+        }
+        let q = p + self.off;
+        let n = |k: f32, o: f32| noise(Vec3::new(q.x * k, o, q.z * k));
+        let mut y = 0.85 * n(0.30, 3.0) + 0.55 * n(0.72, 9.0) + 0.24 * n(1.7, 15.0);
+        y += 0.75 * smooth(0.12, 0.62, n(0.46, 21.0));
+        // a rill follows a wandering line and has soft banks
+        let line = n(0.24, 27.0) + 0.22 * n(0.8, 33.0);
+        y -= 0.50 * smooth(0.13, 0.02, line.abs());
+        let mut y = a * y + 0.05 * a * n(4.2, 39.0);
+        if self.spec.kind == CaveKind::LavaTube {
+            y += 0.45 * a * plates(q * 0.85);
+        }
+        for r in &self.spec.rooms {
+            if let Some(b) = r.pool {
+                let c = Vec2::new(p.x - r.at.x, p.z - r.at.z) - b.offset;
+                y *= smooth(1.02, 1.75, c.length() / b.radius);
+            }
+        }
+        // no higher or lower than a person takes in a few steps
+        1.35 * a * libm::tanhf(y / (1.35 * a))
     }
 
     /// Level of standing water over this point of the ground, if the point is over a pool.
@@ -315,6 +376,29 @@ fn ropes(q: Vec3, _run: f32) -> f32 {
     on * 0.035 * (1.0 - s.abs()) + 0.10 * w * on
 }
 
+/// The crust of cooled lava broke into plates: each sits at its own height and tilt, with a
+/// crack between them. About -0.6..0.5.
+fn plates(q: Vec3) -> f32 {
+    let (fx, fz) = (q.x.floor() as i32, q.z.floor() as i32);
+    let (mut best, mut next) = ((9.0f32, 0.0f32), 9.0f32);
+    for k in 0..9 {
+        let (x, z) = (fx + k % 3 - 1, fz + k / 3 - 1);
+        let salt = (z as u32).wrapping_mul(104_729) ^ 0x9e37;
+        let at = Vec2::new(x as f32 + cell(x, salt), z as f32 + cell(x, salt ^ 0x51ed));
+        let d = Vec2::new(q.x, q.z) - at;
+        let l = d.length();
+        if l < best.0 {
+            next = best.0;
+            let tilt = Vec2::new(cell(x, salt ^ 7) - 0.5, cell(x, salt ^ 99) - 0.5);
+            best = (l, d.dot(tilt) * 1.1 + 0.8 * (cell(x, salt ^ 1234) - 0.5));
+        } else {
+            next = next.min(l);
+        }
+    }
+    let gap = next - best.0;
+    best.1 * smooth(0.0, 0.10, gap) - 0.40 * smooth(0.09, 0.01, gap)
+}
+
 /// Air and height above the floor in a room.
 fn room(r: &Room, p: Vec3, q: Vec3, calm: f32) -> (f32, f32) {
     let half = Vec3::new(r.size.x * 0.5, r.size.y * 0.74, r.size.z * 0.5);
@@ -324,7 +408,8 @@ fn room(r: &Room, p: Vec3, q: Vec3, calm: f32) -> (f32, f32) {
     let bulge = 0.20 * half.min_element() * fbm(v, 3, 0.5);
     let d = egg(c - Vec3::Y * r.size.y * 0.26, half) + bulge;
     let e = Vec2::new(c.x / half.x, c.z / half.z).length();
-    let bank = 0.09 * r.size.y * smooth(0.55, 1.05, e) * calm;
+    let heap = 0.8 + 1.1 * noise(Vec3::new(q.x * 0.45, 12.0, q.z * 0.45));
+    let bank = 0.13 * r.size.y * heap.max(0.1) * smooth(0.50, 1.05, e) * calm;
     let dip = r.pool.map_or(0.0, |b| basin(&b, r, p, q, calm).0);
     (d, c.y - bank - dip)
 }

@@ -21,9 +21,16 @@ let mesh = dress(&building, &DressOptions::default());
 - `HouseMesh::stains` lists the edges rain drips from, `look::Frames::shade` weathers the walls
   below them. `HouseMesh::plants` lists places for plants; fill them with Flora.
 
+- `breakable::breakable` hangs all finishes on the Hometown frame as parts: bricks, boards,
+  sashes, shingles, chimney and porch outside; floor boards, tiles, trim, doors, stairs and
+  furniture inside. Give its `frame` to `foreplay_hometown::wreck::Wreck` (feature `collapse`)
+  and draw the result at any moment with `Breakable::draw`.
+
 The seed picks the cladding (brick, brick front or boards), brick and paint colours, roof,
 cabinets, counters, oak and furniture.
 
 ```sh
 cargo run --release -p foreplay-homestead --example house_pictures -- OUT corner,porch,living,cut --street --grass 400 --size 1200x750 --spp 24
+# three swings of a wrecking ball
+cargo run --release -p foreplay-homestead --example house_pictures -- OUT hit --smash 3.6 --grass 400
 ```

@@ -339,7 +339,7 @@
     "id": "crumple",
     "name": "Cars made of real parts that crumple",
     "category": "physics",
-    "summary": "Three whole cars (open sports car, long four-door, four-wheel-drive pickup), each a couple of hundred real parts with sheet thickness, weight, welds and bolts, drawn by code. A shell solver folds, tears and pulls them apart from yield strength, and was checked against published crash tests. Path-traced stills and a film of a car lying in parts, put together, then wrecked.",
+    "summary": "Five whole cars (open sports car, long four-door, four-wheel-drive pickup, red mid-engined two-seater, front-wheel-drive family saloon), each a couple of hundred real parts with sheet thickness, weight, welds and bolts, drawn by code. A shell solver folds, tears and pulls them apart from yield strength, and was checked against published crash tests. Path-traced stills and a film of a car lying in parts, put together, then wrecked.",
     "status": "experimental",
     "crate": "foreplay-crumple",
     "paths": [
@@ -1040,6 +1040,7 @@
       "house",
       "dress",
       "HouseMesh",
+      "breakable",
       "Frames"
     ],
     "used_by": [],
@@ -1066,7 +1067,7 @@
     "id": "hometown",
     "name": "Hometown (smashable buildings made of real parts)",
     "category": "world",
-    "summary": "Procedural houses, flats, offices, shops, hotels and schools with planned rooms and full furniture, built from their real parts (studs, wires, insulation, sheetrock, glass, roof layers) with a fastener at every joint. The structure carries its own weight; push it hard and nails bend, boards splinter, walls sag and storeys come down, under a giant, a quake, a fire or a wrecking ball. Click any room, wall, item or building to change it. Drawn with Tessera, Matsynth solid materials and Iguazu dust.",
+    "summary": "Procedural houses, flats, offices, shops, hotels and schools with planned rooms and full furniture, built from their real parts (studs, wires, insulation, sheetrock, glass, roof layers) with a fastener at every joint. The structure carries its own weight; push it hard and nails bend, boards splinter, walls sag and storeys come down, under a giant, a quake, a fire or a wrecking ball. Click any room, wall, item or building to change it, in a ready studio window. Drawn with Tessera, Matsynth solid materials and Iguazu dust.",
     "status": "experimental",
     "crate": "foreplay-hometown",
     "paths": [
@@ -1079,7 +1080,10 @@
       "edit::Project",
       "wreck::Wreck",
       "render::Painter",
-      "render::debris::Debris"
+      "render::debris::Debris",
+      "render::gas::Gas",
+      "render::disaster::Disaster",
+      "studio::Studio"
     ],
     "used_by": [],
     "controls": {},
@@ -1099,7 +1103,7 @@
       "crates/foreplay-hometown/README.md"
     ],
     "repo": "",
-    "notes": "Try: cargo run --release -p foreplay-hometown --features render,collapse --bin hometown -- --film arm --every 30. Units: metres, Z up, floor at 0. A quiet house costs 1 to 3 ms a step on a 4-core cloud CPU; a falling one about 100 to 150 ms, so it is not real time yet."
+    "notes": "Studio window: cargo run --release -p foreplay-hometown --features app --bin hometown-studio. Films: cargo run --release -p foreplay-hometown --features render,collapse --bin hometown -- --film arm --every 30. Units: metres, Z up, floor at 0. A quiet house costs 1 to 3 ms a step on a 4-core cloud CPU; a falling one about 100 to 150 ms, so it is not real time yet."
   },
   {
     "id": "hyper-port",
@@ -1689,6 +1693,7 @@
       "crates/foreplay-people",
       "crates/foreplay-persona/src/face_control",
       "crates/foreplay-persona/src/face_build.rs",
+      "crates/foreplay-persona/src/face_tissue.rs",
       "crates/foreplay-showcase/src/play/people.rs",
       "crates/foreplay-showcase/src/play/hero/person.rs",
       "crates/foreplay-showcase/src/play/crowd.rs"
@@ -1710,6 +1715,7 @@
       "ScanExpression",
       "FaceControls",
       "FaceBuild",
+      "FaceTissue",
       "BodyShape",
       "BodyArea",
       "BODY_TYPES",
@@ -1739,7 +1745,7 @@
       "docs/people/body-fit.md"
     ],
     "repo": "https://github.com/xirtus/genny",
-    "notes": "Proof sheet: cargo run --release -p foreplay-people --example people_showcase -- OUT 10 7. Build a person ~120 ms (do it at load), pose+skin 0.13 ms, render mesh 0.25 ms. Gaps: flat eyes on the scan mesh, painted hair/clothes, face muscles mix learned shapes (physical face sim next). Standalone GPL-3 copy with the tissue solver: github.com/xirtus/genny."
+    "notes": "Proof sheet: cargo run --release -p foreplay-people --example people_showcase -- OUT 10 7. Build a person ~120 ms (do it at load), pose+skin 0.13 ms, render mesh 0.25 ms. Gaps: flat eyes on the scan mesh, painted hair/clothes, expressions without a FaceTissue mix learned shapes. Standalone GPL-3 copy with the tissue solver: github.com/xirtus/genny."
   },
   {
     "id": "persona",
@@ -1949,7 +1955,7 @@
     "id": "rockforge",
     "name": "RockForge geology",
     "category": "world",
-    "summary": "Procedural rocks and geology: authored rock recipes cooked into fractured, weathered boulders and cliffs, rock clusters planned on terrain, terrain-bound passages and caves, glTF export. Loose stones can be cooked as a volume with joints, wear, struck flakes and cracks, five levels of detail, a ground distance grid for scatter and a surface look without textures. CaveForge cooks caverns, lava tubes, slot canyons and mined tunnels with fallen blocks, dripstone, pools, terrain mouths and crack-free levels of detail.",
+    "summary": "Procedural rocks and geology: authored rock recipes cooked into fractured, weathered boulders and cliffs, rock clusters planned on terrain, terrain-bound passages and caves, glTF export. Cave and Tunnel previews are cooked as a volume with grown dripstone, floors that are never flat and baked lamp light (playable on Fernbank Island, spawn `cave`). Loose stones can be cooked as a volume with joints, wear, struck flakes and cracks, five levels of detail, a ground distance grid for scatter and a surface look without textures. CaveForge cooks caverns, lava tubes, slot canyons and mined tunnels with fallen blocks, dripstone, pools, terrain mouths and crack-free levels of detail.",
     "status": "shipping",
     "crate": "foreplay-core",
     "paths": [

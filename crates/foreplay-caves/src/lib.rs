@@ -22,7 +22,9 @@
 
 mod drip;
 mod lathe;
+pub mod light;
 mod rock;
+mod shaft;
 mod space;
 mod spec;
 
@@ -89,6 +91,8 @@ pub enum Growth {
     Stalagmite,
     Column,
     Curtain,
+    /// Lava that dripped from the roof of its tube and froze.
+    LavaDrip,
 }
 
 /// One growth, for drip sounds, falling drops, breaking or collision.
@@ -185,7 +189,10 @@ pub fn carve(spec: &CaveSpec, ground: Option<Ground>) -> Result<Cave, String> {
     spec.check()?;
     let h = spec.cell;
     let off = Rng::new(spec.seed ^ 0x0FF5).offset();
-    let (lo, hi) = bounds(spec, ground);
+    let (mut lo, hi) = bounds(spec, ground);
+    let whole = lo;
+    // room for the dips in the floor
+    lo.y -= 1.4 * spec.swell;
     let cells = ((hi - lo) / h).as_dvec3();
     if cells.x * cells.y * cells.z > MOST_CELLS {
         return Err(format!(
@@ -195,7 +202,7 @@ pub fn carve(spec: &CaveSpec, ground: Option<Ground>) -> Result<Cave, String> {
         ));
     }
     let space = Space::new(spec, off, lo, hi);
-    let blocks = rock::Blocks::new(spec, &space, lo, hi);
+    let blocks = rock::Blocks::new(spec, &space, whole, hi);
     let walls = rock::Walls {
         spec,
         blocks: &blocks,
@@ -231,7 +238,7 @@ pub fn carve(spec: &CaveSpec, ground: Option<Ground>) -> Result<Cave, String> {
             }
             // grit on the floor
             let q = p + off;
-            let grit = 0.022 * noise(q * 3.7) + 0.012 * noise(q * 9.0);
+            let grit = 0.040 * noise(q * 2.7) + 0.026 * noise(q * 5.3) + 0.014 * noise(q * 10.0);
             d = -join(-d, -(s.floor + grit), 0.12);
             if s.clear > -0.2 {
                 d = join(d, s.clear, 0.10);
@@ -705,7 +712,7 @@ fn rubble(
                 // thicker at the foot of the walls
                 let foot = smooth(1.4, 0.3, g.sample(p + Vec3::Y * 0.9));
                 let clump = smooth(-0.1, 0.6, noise(p * 0.5) + 0.4 * noise(p * 1.7));
-                let odds = g.h * g.h * spec.rubble * (2.0 + 26.0 * foot) * clump * 1.6;
+                let odds = g.h * g.h * spec.rubble * (12.0 + 26.0 * foot) * clump * 1.6;
                 if r.f() < odds {
                     let s = space.at(p);
                     if s.floor > 0.7 || s.vault < -0.2 {
@@ -713,7 +720,7 @@ fn rubble(
                     }
                     let q = p + Vec3::new(r.f(), 0.0, r.f()) * g.h;
                     if let Some(q) = drop(q + Vec3::Y * 0.2) {
-                        let size = 0.03 + 0.30 * r.f().powi(4);
+                        let size = 0.018 + 0.05 * r.f() * r.f() + 0.27 * r.f().powi(6);
                         put(&mut r, q, size);
                     }
                 }
@@ -748,6 +755,15 @@ fn water(space: &Space, g: &Grid) -> Piece {
             let Some(y) = c.iter().filter_map(|k| level[*k]).reduce(f32::max) else {
                 continue;
             };
+            // water does not reach out over a rim into the air
+            let hangs = c.iter().any(|k| {
+                let p = g.point(k % nx, 0, k / nx);
+                level[*k].is_none_or(|l| l < y - 0.01)
+                    && g.sample(Vec3::new(p.x, y - 0.02, p.z)) > 0.0
+            });
+            if hangs {
+                continue;
+            }
             let base = m.vertices.len() as u32;
             for (i, j) in [(0, 0), (1, 0), (1, 1), (0, 1)] {
                 let p = g.point(x + i, 0, z + j);
@@ -821,3 +837,24 @@ fn walk(spec: &CaveSpec, g: &Grid) -> Walk {
 
 #[cfg(test)]
 mod tests;
+
+/// A number that changes with the code that cooks a cave. A game that keeps a cooked result in a
+/// file names the file after it, so that a newer cook replaces it by itself.
+#[must_use]
+pub fn cook_id() -> u64 {
+    let code: &[&[u8]] = &[
+        include_bytes!("drip.rs"),
+        include_bytes!("lathe.rs"),
+        include_bytes!("lib.rs"),
+        include_bytes!("light.rs"),
+        include_bytes!("rock.rs"),
+        include_bytes!("shaft.rs"),
+        include_bytes!("space.rs"),
+        include_bytes!("spec.rs"),
+    ];
+    code.iter()
+        .flat_map(|f| f.iter())
+        .fold(foreplay_quarry::cook_id(), |h, b| {
+            (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+        })
+}

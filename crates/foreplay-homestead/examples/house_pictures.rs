@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Pictures of a house: `house_pictures OUT_DIR VIEW[,VIEW...] [--form ranch] [--seed N]
-//! [--size WxH] [--spp N]`. Views: street, corner, back, cut, plan, and rooms by name such as
+//! [--size WxH] [--spp N] [--street] [--smash SECONDS]`. Views: street, corner, back, cut, plan, and rooms by name such as
 //! `living`, `kitchen`, `hall`, `dining`, `bedroom`, `bathroom`, `office`, `landing`.
 
 use bevy_math::Vec3;
+use foreplay_homestead::breakable::breakable;
 use foreplay_homestead::dress::{DressOptions, dress};
 use foreplay_homestead::look::{Frames, Look};
 use foreplay_homestead::mesh::HouseMesh;
 use foreplay_homestead::plan::{HouseBrief, HouseForm, house};
+use foreplay_hometown::frame::Detail;
 use foreplay_hometown::model::*;
 use foreplay_hometown::parts::Owner;
 use foreplay_polyamour::mesh::TriangulatedMesh;
@@ -56,6 +58,58 @@ struct View {
     others: Vec<(Vec3, Vec3)>,
 }
 
+/// The house `seconds` after an iron ball on a chain starts its swing at the front corner.
+fn smash(b: &Building, seconds: f32, grass: f32) -> HouseMesh {
+    use foreplay_hometown::ground::Ground;
+    use foreplay_hometown::wreck::{Limb, Wreck};
+    let clock = std::time::Instant::now();
+    let h = breakable(
+        b,
+        Detail::for_building(b),
+        &DressOptions {
+            grass,
+            ..DressOptions::default()
+        },
+    );
+    let mut w = Wreck::new(h.frame.clone(), Ground::around(b), 1.0 / 60.0);
+    println!(
+        "{} parts, {} of them finishes, {} joints made stronger to stand",
+        w.parts.len(),
+        h.skin.parts.len(),
+        w.reinforced
+    );
+    let (lo, hi, top) = b.extent();
+    // every swing goes in through the front and out through the side, the next one higher
+    let swing = 0.9;
+    let blows = [0.20f32, 0.42, 0.66].map(|k| top as f32 * k);
+    let limb = |t: f32| {
+        let k = ((t / swing) as usize).min(blows.len() - 1);
+        let u = (t / swing - k as f32).min(1.0) * 2.0 - 1.0;
+        let at = Vec3::new(
+            hi[0] as f32 - 1.6 + 5.0 * u,
+            lo[1] as f32 + 1.2 + 4.2 * u,
+            blows[k] + 1.6 * u * u,
+        );
+        (at, at + Vec3::Z * 0.02)
+    };
+    let (a, z) = limb(0.0);
+    w.add_limb(Limb {
+        a,
+        b: z,
+        radius: 1.0,
+    });
+    let steps = (seconds * 60.0) as usize;
+    for i in 1..=steps {
+        let (a, z) = limb(i as f32 / 60.0);
+        w.move_limb(0, a, z);
+        w.step(Vec3::ZERO);
+        if i % 20 == 0 {
+            println!("{i}: {:?} {:.0} s", w.tally, clock.elapsed().as_secs_f32());
+        }
+    }
+    h.draw(&w.parts, &w.gone)
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let get = |k: &str, d: &str| {
@@ -92,6 +146,10 @@ fn main() {
             ..DressOptions::default()
         },
     );
+    let blow: f32 = get("--smash", "0").parse().unwrap();
+    if blow > 0.0 {
+        mesh = smash(&b, blow, get("--grass", "0").parse().unwrap());
+    }
     if args.iter().any(|a| a == "--street") {
         neighbours(&b, &mut mesh);
     }
@@ -159,8 +217,13 @@ fn neighbours(b: &Building, m: &mut HouseMesh) {
         } else {
             hi[0] + 11.0 - a[0]
         } as f32;
+        let by = Vec3::new(x, (lo[1] - a[1]) as f32 + 0.8, 0.0);
         for p in &mut o.positions {
-            *p += Vec3::new(x, (lo[1] - a[1]) as f32 + 0.8, 0.0);
+            *p += by;
+        }
+        for s in &mut o.stains {
+            s.a += by;
+            s.b += by;
         }
         m.append(&o);
     }
@@ -202,6 +265,13 @@ fn view(b: &Building, name: &str) -> View {
             Vec3::new(hi[0] + 7.5, lo[1] - 11.0, 2.4),
             Vec3::new(c.x + 1.0, lo[1] + 1.5, top * 0.55),
             52.0,
+            vec![],
+        ),
+        "hit" => open(
+            // between the street tree and the house
+            Vec3::new(hi[0] + 5.5, lo[1] - 6.8, 2.1),
+            Vec3::new(hi[0] - 3.4, lo[1] + 0.5, top * 0.46),
+            66.0,
             vec![],
         ),
         "porch" => {
@@ -414,6 +484,8 @@ struct Guide {
     depth: f32,
     /// Clouds minus plain sky, where the sky shows.
     sky: Vec3,
+    /// Direct sun, as the share of full sun that lands here.
+    sun: f32,
 }
 
 fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
@@ -484,7 +556,7 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
     let base = PathTracerPbrMaterial::default();
     // the lamp's radiance is spread over its disc, so divide the wanted light by the disc's size
     let disc = 0.02f32;
-    let sun = Vec3::new(1.0, 0.89, 0.74) * 7.5 / (std::f32::consts::PI * disc * disc);
+    let sun = SUN / (std::f32::consts::PI * disc * disc);
     let scene = PathTracerSceneSettings {
         materials: vec![
             PathTracerPbrMaterial {
@@ -607,6 +679,24 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
     let right = f.cross(Vec3::Y).normalize();
     let up = right.cross(f);
     let tan = (v.fov.to_radians() * 0.5).tan();
+    let to_sun = y_up(v.sun).normalize();
+    let side = to_sun.any_orthonormal_pair();
+    // how much of the sun reaches a point, past any window glass
+    let sunlit = |mut from: Vec3, ray: Vec3| {
+        let mut share = 1.0;
+        for _ in 0..4 {
+            let Some(hit) = bvh.ray_closest(from, ray, 1e-4, 1e4) else {
+                return share;
+            };
+            let l = m.pieces[m.piece_of[kept[hit.triangle as usize] as usize] as usize].look;
+            if l != Look::Glass {
+                return 0.0;
+            }
+            share *= 0.9;
+            from = hit.position + ray * 1e-3;
+        }
+        0.0
+    };
     let guide = |x: usize, y: usize| {
         let mut g = Guide::default();
         for k in 0..6 {
@@ -619,7 +709,7 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
             let d = (f + right * u + up * t).normalize();
             let mut from = eye;
             let mut far = 1000.0;
-            let (mut albedo, mut normal) = (Vec3::ONE, -d);
+            let (mut albedo, mut normal, mut through) = (Vec3::ONE, -d, 1.0);
             for _ in 0..4 {
                 let Some(hit) = bvh.ray_closest(from, d, 1e-3, 1e4) else {
                     g.sky += (clouds(d, y_up(v.sun).normalize()) - plain_sky(d)) / 6.0;
@@ -628,6 +718,7 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
                 let l = m.pieces[m.piece_of[kept[hit.triangle as usize] as usize] as usize].look;
                 if l == Look::Glass {
                     from = hit.position + d * 1e-3;
+                    through *= 0.9;
                     continue;
                 }
                 far = hit.position.distance(eye);
@@ -641,6 +732,17 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
                     let s = look(hit.triangle as usize, hit.barycentric, hit.position, n);
                     albedo = s.0;
                     normal = s.2;
+                    if !matches!(slot(l), 1 | 4) {
+                        let turn = 2.4 * (k + (x * 7 + y * 3) % 5 * 6) as f32;
+                        let ray = (to_sun
+                            + (side.0 * turn.cos() + side.1 * turn.sin())
+                                * (disc * ((k as f32 + 0.5) / 6.0).sqrt()))
+                        .normalize();
+                        let up = normal.dot(ray);
+                        if up > 0.0 && hit.geom_normal.dot(ray) * hit.geom_normal.dot(d) < 0.0 {
+                            g.sun += through * up * sunlit(hit.position + n * 1e-3, ray) / 6.0;
+                        }
+                    }
                 }
                 break;
             }
@@ -654,8 +756,14 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
     rows(&mut guides, w, &|x, y| guide(x, y));
 
     let n = passes as f32;
+    // direct sun is known without chance: taken out before the smoothing and put back after it,
+    // every thin shadow stays sharp
+    let direct = |g: &Guide| {
+        SUN * (g.sun * 0.95 / std::f32::consts::PI) * g.albedo / (g.albedo + Vec3::splat(0.03))
+    };
     let raw = |i: usize, r: &Vec<[f32; 4]>| {
         Vec3::new(r[i][0], r[i][1], r[i][2]) / (guides[i].albedo + Vec3::splat(0.03))
+            - direct(&guides[i])
     };
     let mut whole = vec![0.0f32; w * h];
     rows(&mut whole, w, &|x, y| {
@@ -697,7 +805,7 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
     let mut out: Vec<Vec3> = light
         .iter()
         .zip(&guides)
-        .map(|(l, g)| (l.0 * (g.albedo + Vec3::splat(0.03)) + g.sky).max(Vec3::ZERO))
+        .map(|(l, g)| ((l.0 + direct(g)) * (g.albedo + Vec3::splat(0.03)) + g.sky).max(Vec3::ZERO))
         .collect();
 
     // expose for the middle tones and roll the highlights off like film
@@ -761,6 +869,9 @@ fn sunny_floor(v: &View) -> Vec<PathTracerPortal> {
         })
         .collect()
 }
+
+/// Sunlight on a surface that faces it.
+const SUN: Vec3 = Vec3::new(7.5, 6.675, 5.55);
 
 /// Colour of the land beyond the lawns.
 const GROUND: Vec3 = Vec3::new(0.10, 0.12, 0.06);
@@ -845,8 +956,14 @@ fn despeckle(light: &[(Vec3, f32)], w: usize, h: usize) -> Vec<(Vec3, f32)> {
         }
         near.sort_by(f32::total_cmp);
         let (c, var) = light[y * w + x];
-        let e = c.element_sum().max(1e-6);
-        (c * (e.clamp(near[0], near[near.len() - 1]) / e), var)
+        let e = c.element_sum();
+        let to = e.clamp(near[0], near[near.len() - 1]);
+        // what is left without the sun can fall a little below nothing
+        if e > 1e-3 {
+            (c * (to / e), var)
+        } else {
+            (Vec3::splat(to / 3.0), var)
+        }
     });
     to
 }
@@ -873,7 +990,9 @@ fn smooth(
             / (c.depth * pixel * 5.0 * dist + if edge { 0.05 } else { 0.004 } * c.depth);
         facing * (-away).exp()
     };
-    for pass in 0..6 {
+    // larger pictures have as few rays for each pixel: average over as much of the room
+    let big = (h as f32 / 750.0).max(1.0);
+    for pass in 0..if big > 1.4 { 7 } else { 6 } {
         let step = 1i32 << pass;
         let from = light;
         // single pixels are too noisy to compare: compare the averages of small neighbourhoods
@@ -901,10 +1020,11 @@ fn smooth(
             let (mut a, mut b, mut k) = (calm[i].0, calm[i].1, 1.0);
             for dy in -4..=4i32 {
                 for dx in -4..=4i32 {
-                    let (u, v) = (x as i32 + dx * 5, y as i32 + dy * 5);
+                    let far = (5.0 * big) as i32;
+                    let (u, v) = (x as i32 + dx * far, y as i32 + dy * far);
                     if u >= 0 && v >= 0 && u < w as i32 && v < h as i32 {
                         let j = v as usize * w + u as usize;
-                        let q = near(i, j, 20.0);
+                        let q = near(i, j, 20.0 * big);
                         a += calm[j].0 * q;
                         b += calm[j].1 * q;
                         k += q;
