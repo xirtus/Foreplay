@@ -2490,6 +2490,7 @@ dependencies = [
  "bevy_math",
  "foreplay-motion",
  "gltf",
+ "miniz_oxide 0.8.9",
  "rayon",
 ]
 
