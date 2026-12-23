@@ -661,7 +661,10 @@ impl PelvicAnatomy {
                 let hang = 1.0 - smoothstep(1.35, 1.80, hang_angle.abs());
                 // fine preputial folds around the hood band
                 let pleat = 1.0 + 0.18 * (hang_angle * 7.0).cos();
-                f += 0.00185 * hood_var * harc * hang * pleat;
+                // Soften/lower the top band only: the pass-11 ellipse matched
+                // the envelope but the upper arc read as winged folds.
+                let top_soft = 1.0 - 0.50 * smoothstep(0.0, 1.0, (gt / CLIT_HOOD_RY_H).max(0.0));
+                f += 0.00185 * hood_var * harc * hang * pleat * top_soft;
                 // Frenulum: a small median fold from the glans down to the
                 // meeting point of the labia minora.
                 let fren = (-(dx / 0.00115).powi(2)).exp()
