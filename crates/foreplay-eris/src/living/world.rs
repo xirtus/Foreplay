@@ -4,6 +4,7 @@ use crate::brain::{Brain, End};
 use crate::inner::{Habits, Hearsay, Memories, Strain};
 use crate::living::land::{Land, PlaceId, PlaceKind};
 use crate::living::life::*;
+use crate::living::market::Market;
 use crate::living::minds::{self, GLANCE, can_glance};
 use crate::living::nature::Season;
 use crate::living::rng::Rng;
@@ -71,6 +72,7 @@ pub struct World {
     pub tally: Tally,
     /// Drivers on the road now, by town.
     pub(crate) driving: Vec<Vec<Id>>,
+    pub markets: Vec<Market>,
     pub(crate) hens: Vec<u32>,
     /// Animals alive, by town and kind.
     pub(crate) wild: Vec<[u32; Species::ALL.len()]>,
@@ -164,6 +166,7 @@ impl World {
             street: Street::default(),
             tally: Tally::default(),
             driving: vec![Vec::new(); towns],
+            markets: vec![Market::new(1); towns],
             hens: vec![24; towns],
             wild: vec![[0; Species::ALL.len()]; towns],
             rng: Rng::new(seed),
@@ -264,6 +267,37 @@ impl World {
                 self.firms[firm].boss.get_or_insert(id);
             }
         }
+        self.markets[town as usize] = Market::new(people);
+        self.stock(town);
+        // Everybody has known a few others for years.
+        for i in first..first + people {
+            for _ in 0..4 {
+                let o = first + self.rng.below(people);
+                if o != i {
+                    let like = self.rng.range(-0.35, 0.8);
+                    let known = self.rng.range(0.3, 0.8);
+                    for (a, b) in [(i, o), (o, i)] {
+                        let t = self.who_mut(a as Id).tie_mut(b as Id);
+                        t.like = like;
+                        t.known = known;
+                        t.friends = like > 0.45;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Wild country on a game's own map: animals, and nobody else.
+    pub fn country(land: Land, seed: u64) -> Self {
+        let mut w = Self::empty(land, seed);
+        for t in 0..w.land.towns.len() as u16 {
+            w.stock(t);
+        }
+        w
+    }
+
+    /// Fills the country round a town with animals.
+    fn stock(&mut self, town: u16) {
         let mut wild: Vec<PlaceId> = Vec::new();
         for k in [PlaceKind::Woods, PlaceKind::Meadow, PlaceKind::Ridge] {
             wild.extend(self.land.in_town(town, k));
@@ -278,22 +312,6 @@ impl World {
             for i in 0..n.start {
                 if let Some(&den) = dens.get(i / n.herd % dens.len().max(1)) {
                     self.animal(s, town, den);
-                }
-            }
-        }
-        // Everybody has known a few others for years.
-        for i in first..first + people {
-            for _ in 0..4 {
-                let o = first + self.rng.below(people);
-                if o != i {
-                    let like = self.rng.range(-0.35, 0.8);
-                    let known = self.rng.range(0.3, 0.8);
-                    for (a, b) in [(i, o), (o, i)] {
-                        let t = self.who_mut(a as Id).tie_mut(b as Id);
-                        t.like = like;
-                        t.known = known;
-                        t.friends = like > 0.45;
-                    }
                 }
             }
         }
@@ -876,7 +894,7 @@ impl World {
             // Spread out so that nobody stands inside another.
             let turn = id as f32 * 2.399;
             let r = if place.kind.wild() {
-                6.0 + (id % 13) as f32 * 4.0
+                place.size * (0.1 + 0.9 * (id % 13) as f32 / 13.0)
             } else {
                 1.5 + (id % 5) as f32
             };
@@ -943,6 +961,7 @@ impl World {
         if h == 4 {
             for t in 0..self.land.towns.len() as u16 {
                 self.wander_in(t);
+                self.market_day(t);
                 self.hens[t as usize] =
                     (self.hens[t as usize] + u32::from(today.is_multiple_of(3))).min(24);
                 // The state keeps the clinic and the police going.

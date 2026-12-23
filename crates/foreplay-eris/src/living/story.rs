@@ -94,6 +94,11 @@ pub enum What {
     /// The last of its kind here is gone.
     DiedOut,
     CameBack,
+    /// Food costs much more than usual.
+    FoodDear,
+    FoodCheap,
+    /// A post that nobody took pays more now.
+    PaysMore,
 }
 
 impl What {
@@ -158,10 +163,11 @@ impl What {
             Bins | Fish | CaughtFish | CaughtMice | Wandered | Escaped | MetAtWater => 0.5,
             Scavenged | Bonded | StoodGround | RefusedFull | Recovered | ToldPolice
             | MissedWork | CaseCold | Born | RefusedSkill => 1.0,
-            PaidBack | WouldNotLend | ToldOfWork | FellIll | Treated | Drunk | ChasedOff
-            | TookHen | CameToTown | FoundOut | ShopShut | ToldWrong => 1.5,
-            Killed | Clashed | Restocked | CameBack | Friends | RefusedRecord | RefusedDislike
-            | Released | SoldCar | BoughtCar | FoundHome | Starved | StoleLetGo | DroveOff => 2.0,
+            PaysMore | PaidBack | WouldNotLend | ToldOfWork | FellIll | Treated | Drunk
+            | ChasedOff | TookHen | CameToTown | FoundOut | ShopShut | ToldWrong => 1.5,
+            Killed | Clashed | Restocked | CameBack | FoodDear | FoodCheap | Friends
+            | RefusedRecord | RefusedDislike | Released | SoldCar | BoughtCar | FoundHome
+            | Starved | StoleLetGo | DroveOff => 2.0,
             Hired | TookIn | Gave | Lent | RentCovered | FellOut | MadePeace | HitAnimal
             | Helped | WentHungry | CrashedAlone | LeftLying => 3.0,
             DiedOut | FishedOut | Fired | LaidOff | Reopened | Fought | Stole | Crashed | Ran
