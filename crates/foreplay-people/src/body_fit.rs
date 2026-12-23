@@ -27,6 +27,7 @@
 
 use crate::body_shape::{AREAS, BodyArea, BodyShape};
 use crate::person::{BODY_COMPONENTS, Person, PersonError, PersonRecipe};
+use crate::scan_face::{FaceWarp, IDENTITY};
 use foreplay_anatomy::pose::PoseSpec;
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -877,6 +878,9 @@ impl Profile {
 
 // ---------------------------------------------------------------- preset
 
+/// Quantization step used by the text form of a face warp (0.01 mm).
+const FACE_WARP_STEP: f32 = 1e-6;
+
 /// A body that came out of [`fit`]: only numbers, nothing of the source.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BodyPreset {
@@ -892,6 +896,13 @@ pub struct BodyPreset {
     /// at `mass_kg`, shaped by the sliders only.
     pub scan: Option<[f32; BODY_COMPONENTS]>,
     pub shape: BodyShape,
+    /// A fitted scan face: the 170 GNM identity numbers ([`IDENTITY`]).
+    /// `None` keeps the recipe's ordinary face (seed, `face_variety`,
+    /// `sculpted_head`). When set this takes over the face: `scan_face` is 1,
+    /// `face_variety` and `sculpted_head` are 0.
+    pub face: Option<[f32; IDENTITY]>,
+    /// An optional dense numeric face warp on top of `face` (see [`FaceWarp`]).
+    pub face_warp: Option<FaceWarp>,
 }
 
 impl BodyPreset {
@@ -899,7 +910,7 @@ impl BodyPreset {
     /// use [`BodyPreset::person`]). Faces and skin come from `seed`.
     #[must_use]
     pub fn recipe(&self, seed: u64) -> PersonRecipe {
-        PersonRecipe {
+        let mut r = PersonRecipe {
             seed,
             sex: self.sex,
             height_m: self.height_m,
@@ -912,7 +923,14 @@ impl BodyPreset {
             variety: 0.0,
             body: self.shape,
             ..PersonRecipe::default()
+        };
+        if self.face.is_some() {
+            // The fitted face replaces the seed's everyday face entirely.
+            r.face_variety = 0.0;
+            r.sculpted_head = 0.0;
+            r.scan_face = 1.0;
         }
+        r
     }
 
     /// Builds the person.
@@ -920,9 +938,20 @@ impl BodyPreset {
     /// # Errors
     /// If the anatomy fit fails.
     pub fn person(&self, seed: u64) -> Result<Person, PersonError> {
+        let recipe = self.recipe(seed);
+        if let Some(face) = &self.face {
+            return match (self.scan, self.face_warp.as_ref()) {
+                (Some(body), Some(warp)) => {
+                    Person::from_body_and_scan_face_warp(&recipe, body, face, warp)
+                }
+                (Some(body), None) => Person::from_body_and_scan_face(&recipe, body, face),
+                (None, Some(warp)) => Person::with_scan_face_warp(&recipe, face, warp),
+                (None, None) => Person::with_scan_face(&recipe, face),
+            };
+        }
         match self.scan {
-            Some(c) => Person::from_body_coefficients(&self.recipe(seed), c),
-            None => Person::new(&self.recipe(seed)),
+            Some(c) => Person::from_body_coefficients(&recipe, c),
+            None => Person::new(&recipe),
         }
     }
 
@@ -950,6 +979,20 @@ impl BodyPreset {
         for a in BodyArea::ALL {
             let _ = writeln!(s, "{} = {:.2}", a.name(), self.shape.get(a));
         }
+        if let Some(face) = &self.face {
+            let v: Vec<String> = face.iter().map(|x| format!("{x:.6}")).collect();
+            let _ = writeln!(s, "face = {}", v.join(", "));
+        }
+        if let Some(warp) = &self.face_warp {
+            let mut hex = String::with_capacity(warp.offsets.len() * 12);
+            for o in &warp.offsets {
+                for a in o {
+                    let q = (a / FACE_WARP_STEP).round().clamp(-32768.0, 32767.0) as i32;
+                    let _ = write!(hex, "{:04x}", q as u16);
+                }
+            }
+            let _ = writeln!(s, "face_warp = {FACE_WARP_STEP}:{hex}");
+        }
         s
     }
 
@@ -965,6 +1008,8 @@ impl BodyPreset {
             body_fat: 0.25,
             scan: None,
             shape: BodyShape::SCAN,
+            face: None,
+            face_warp: None,
         };
         for line in text.lines() {
             let line = line.trim();
@@ -985,6 +1030,46 @@ impl BodyPreset {
                     *slot = w.trim().parse().unwrap_or(0.0);
                 }
                 p.scan = Some(c);
+                continue;
+            }
+            if k == "face" {
+                let mut c = [0.0; IDENTITY];
+                for (slot, w) in c.iter_mut().zip(v.split(',')) {
+                    *slot = w.trim().parse().unwrap_or(0.0);
+                }
+                p.face = Some(c);
+                continue;
+            }
+            if k == "face_warp" {
+                if let Some((sc, hex)) = v.split_once(':') {
+                    let step = sc.trim().parse::<f32>().unwrap_or(FACE_WARP_STEP);
+                    if hex.len() % 12 == 0 {
+                        let mut offsets = Vec::with_capacity(hex.len() / 12);
+                        let mut ok = true;
+                        for chunk in hex.as_bytes().chunks_exact(12) {
+                            let mut o = [0.0f32; 3];
+                            for (a, h) in o.iter_mut().zip(chunk.chunks_exact(4)) {
+                                match std::str::from_utf8(h)
+                                    .ok()
+                                    .and_then(|h| u16::from_str_radix(h, 16).ok())
+                                {
+                                    Some(q) => *a = (q as i16) as f32 * step,
+                                    None => {
+                                        ok = false;
+                                        break;
+                                    }
+                                }
+                            }
+                            if !ok {
+                                break;
+                            }
+                            offsets.push(o);
+                        }
+                        if ok {
+                            p.face_warp = Some(FaceWarp { offsets });
+                        }
+                    }
+                }
                 continue;
             }
             let Ok(x) = v.parse::<f32>() else { continue };
@@ -1075,6 +1160,8 @@ fn preset_of(x: &[f32; P], height: f32, body_fat: f32) -> BodyPreset {
         body_fat,
         scan: Some(scan),
         shape,
+        face: None,
+        face_warp: None,
     }
 }
 
@@ -1460,6 +1547,8 @@ mod tests {
             body_fat: 0.24,
             scan: Some(std::array::from_fn(|i| 0.125 * i as f32 - 1.0)),
             shape: BodyShape::of(&[(BodyArea::Waist, -1.25), (BodyArea::Hips, 0.75)]),
+            face: None,
+            face_warp: None,
         };
         assert_eq!(BodyPreset::from_text(&p.to_text()), p);
     }

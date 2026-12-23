@@ -274,3 +274,45 @@ impl ScanFaces {
         self.identity.add_into(out, &d, amount);
     }
 }
+
+/// A dense numeric face-warp field: the residual written by a reference-face
+/// fit on top of the 170 [`IDENTITY`] numbers.
+///
+/// One `[dx, dy, dz]` offset in metres (basis space) for every vertex in
+/// [`ScanFaces::identity`]` .index` order (5,973 points on the current model).
+/// It belongs to the people mesh's own topology and moves only those vertices,
+/// after the GNM identity offsets. The shipped face presets are fitted to
+/// friend-made reference characters that the author has authorised as
+/// training data; only these numeric offsets (never their triangles or
+/// textures) are kept in the repository.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FaceWarp {
+    /// One offset in metres per identity-block vertex, in index order.
+    pub offsets: Vec<[f32; 3]>,
+}
+
+impl FaceWarp {
+    /// The number of offsets a face warp has on the built-in model.
+    #[must_use]
+    pub fn len() -> usize {
+        ScanFaces::builtin().identity.index.len()
+    }
+
+    /// Checks the offset count against the built-in identity block.
+    ///
+    /// # Errors
+    /// If the length does not match [`FaceWarp::len`] or an offset is not finite.
+    pub fn validate(&self) -> Result<(), String> {
+        let want = Self::len();
+        if self.offsets.len() != want {
+            return Err(format!(
+                "face warp has {} offsets, expected {want}",
+                self.offsets.len()
+            ));
+        }
+        if self.offsets.iter().flatten().any(|v| !v.is_finite()) {
+            return Err("face warp has a non-finite offset".into());
+        }
+        Ok(())
+    }
+}

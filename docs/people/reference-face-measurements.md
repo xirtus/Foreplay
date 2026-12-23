@@ -13,6 +13,7 @@ Generated reference data: [`reference-face-measurements.json`](reference-face-me
 (schema `genny.reference-face-measurements.v1`, written by
 [`scripts/people/measure_reference_faces.py`](../../scripts/people/measure_reference_faces.py)).
 Illustrated version with diagrams and charts: [`reference-face-measurements.html`](reference-face-measurements.html).
+Per-reference fitted faces (170 GNM numbers + dense warp) are in [`reference-face-fits.md`](reference-face-fits.md).
 The harness is additive; it does not ship geometry.
 
 ## Sources and the neutral head
