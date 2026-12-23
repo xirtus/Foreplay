@@ -1,0 +1,20 @@
+[package]
+name = "forge"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "Draws the 3D parts of the weekly videos: brick titles that really break, shots that come apart into the next shot, and walls of moving pictures."
+
+[dependencies]
+rapier3d = { version = "0.36.1", features = ["parallel"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+rayon = "1.11"
+ttf-parser = "0.25"
+
+[profile.release]
+opt-level = 3
+debug = false
+lto = "thin"
+
+# stands on its own, outside the engine workspace
+[workspace]

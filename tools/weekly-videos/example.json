@@ -1,0 +1,10 @@
+{
+ "title": "Example",
+ "fade_in": 0.7,
+ "fade_out": 1.0,
+ "music": [{"file": "song.flac", "in": 0, "beats": 24, "bpm": 120}],
+ "shots": [
+  {"id": "one", "clip": "clip.mp4", "in": 1.0, "beats": 12, "text": [[1, 8, "Words that sit on the beat."]], "boom": [[4, 0.8, "stone"]], "cut": {"way": "swirl", "beats": 2}},
+  {"id": "two", "clip": "still.png", "beats": 12, "from": [0.5, 0.5, 1.0], "to": [0.5, 0.45, 0.8], "text": [[1, 11, "24|beats in all", "big"]]}
+ ]
+}
