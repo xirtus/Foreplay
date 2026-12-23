@@ -70,3 +70,13 @@ monuments, a slope to the valley in the east and a hill in the south to look fro
 ![Worn stones of the core](stones.jpg)
 ![The edge of the Great Pyramid today](edge.jpg)
 ![The Sphinx today](sphinx.jpg)
+
+## The rooms by lamp light
+
+`cargo run --release -p foreplay-tessera-scatter --example tomb -- --view gallery` (or `kings`) draws
+the Grand Gallery and the King's Chamber as they were when the pyramid was new, with four oil lamps
+each. The rooms are bare, as they are in the real pyramid. The lamps and their stands are ours, for
+the light only. The crack in the roof beams near the south wall is drawn, not cut.
+
+![The Grand Gallery](gallery.jpg)
+![The King's Chamber](kings.jpg)

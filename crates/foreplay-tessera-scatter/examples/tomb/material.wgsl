@@ -30,14 +30,14 @@ fn chisel(q: vec2f, seed: f32) -> f32 {
 }
 fn stone(q: vec2f, seed: f32, rough: f32) -> f32 {
     let p = vec3f(q, seed);
-    var d = 0.010 * (fbm3(p * vec3f(2.2, 2.2, 1.0)) - 0.5) + 0.0035 * (fbm3(p * vec3f(14.0, 14.0, 1.0)) - 0.5);
+    var d = 0.010 * (fbm3(p * vec3f(2.2, 2.2, 1.0)) - 0.5) + 0.0035 * (fbm3(p * vec3f(14.0, 14.0, 1.0)) - 0.5) * min(rough * 3.0 + 0.3, 1.0);
     // spalls: where a flake came off the ground lies deeper, with a sharp edge
     d -= 0.0045 * smoothstep(0.60, 0.625, fbm3(p * vec3f(3.1, 3.1, 1.0) + 40.0)) * rough;
-    d -= 0.002 * smoothstep(0.62, 0.80, vnoise(p * vec3f(70.0, 70.0, 1.0)));
+    d -= 0.002 * smoothstep(0.62, 0.80, vnoise(p * vec3f(70.0, 70.0, 1.0))) * clamp(rough * 4.0 - 0.5, 0.0, 1.0);
     return d + chisel(q, seed) * rough;
 }
-fn granite(q: vec2f, seed: f32) -> f32 {
-    return 0.006 * (fbm3(vec3f(q * 1.3, seed)) - 0.5) + 0.0012 * (vnoise(vec3f(q * 38.0, seed)) - 0.5) - 0.004 * smoothstep(0.66, 0.68, fbm3(vec3f(q * 2.4, seed + 70.0)));
+fn granite(q: vec2f, seed: f32, rough: f32) -> f32 {
+    return 0.006 * (fbm3(vec3f(q * 1.3, seed)) - 0.5) + 0.0012 * (vnoise(vec3f(q * 38.0, seed)) - 0.5) - 0.004 * smoothstep(0.66, mix(0.80, 0.68, rough), fbm3(vec3f(q * 2.4, seed + 70.0)));
 }
 
 struct Face { u: vec3f, v: vec3f };
@@ -48,7 +48,7 @@ fn frame_of(n: vec3f) -> Face {
     return Face(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0));
 }
 fn height(kind: u32, q: vec2f, seed: f32, rough: f32) -> f32 {
-    if (kind == 2u) { return granite(q, seed); }
+    if (kind == 2u) { return granite(q, seed, rough); }
     return stone(q, seed, rough);
 }
 
@@ -90,6 +90,8 @@ fn look(s: ScatterSurface, n0: vec3f, dist: f32) -> Look {
     if (tone == 6.0) { rough = 0.10; }
     if (tone == 7.0) { rough = 0.35; }
     if (tone == 3.0) { rough = 0.30; }
+    // the real rooms are dressed smooth
+    if (tone == 20.0) { rough = 0.12; }
     if (s.material <= 2u) {
         let d = height(s.material, q, seed, rough);
         let g = vec2f(height(s.material, q + vec2f(e, 0.0), seed, rough) - d, height(s.material, q + vec2f(0.0, e), seed, rough) - d) / e;
@@ -124,8 +126,19 @@ fn look(s: ScatterSurface, n0: vec3f, dist: f32) -> Look {
             let sp = vnoise(vec3f(q * 230.0, 3.0)) * smoothstep(9.0, 2.0, dist); let big = fbm3(vec3f(q * 60.0, 7.0));
             var c = mix(vec3f(0.024, 0.023, 0.026), vec3f(0.060, 0.054, 0.052), smoothstep(0.35, 0.70, big));
             c = mix(c, vec3f(0.15, 0.125, 0.11), smoothstep(0.76, 0.90, sp));
+            if (tone == 20.0) {
+                // rose granite of Aswan, dark with age and hands
+                c = mix(vec3f(0.115, 0.082, 0.068), vec3f(0.215, 0.135, 0.105), smoothstep(0.30, 0.75, fbm3(vec3f(q * 95.0, 7.0)))) * (0.62 + 0.6 * r) * (0.65 + 0.7 * blot);
+                c = mix(c, vec3f(0.035, 0.030, 0.030), smoothstep(0.60, 0.72, vnoise(vec3f(q * 190.0, 9.0))));
+                c = mix(c, vec3f(0.34, 0.27, 0.22), 0.7 * smoothstep(0.78, 0.92, sp));
+                // every roof beam of the King's Chamber is cracked near the south wall
+                if (n0.y < -0.8 && w.y > 5.0) {
+                    let line = 4.62 + 0.30 * (r - 0.5) + 0.16 * (fbm3(vec3f(w.x * 2.6, seed, 1.0)) - 0.5) + 0.02 * vnoise(vec3f(w.x * 40.0, seed, 2.0));
+                    c *= 1.0 - 0.9 * smoothstep(0.012, 0.004, abs(w.z - line));
+                }
+            }
             o.albedo = c * (0.8 + 0.4 * blot);
-            o.rough = 0.20 + 0.40 * blot; o.f0 = vec3f(0.05);
+            o.rough = select(0.20, 0.42, tone == 20.0) + 0.40 * blot; o.f0 = vec3f(0.05);
         }
         case 3u: {
             let rub = fbm3(w * 5.0 + r * 9.0);
