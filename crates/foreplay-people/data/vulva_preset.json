@@ -49,7 +49,7 @@
   "subjects": {
     "vicky": {
       "file": "vulva_preset_vicky.i16",
-      "sha256": "a14b65fc3fea5f53ce2bf2b51eac62f98d5694548088353d2db8389e19809658",
+      "sha256": "ef354d7f1e79b813b0baa8ea120884cc1216826021a197aea61f54584c4f90a3",
       "max_lift_mm": 7.93,
       "source": "/Users/xmacbookm5/Projects/persona/metahuman/vicki.blend",
       "source_object": "Base female",
@@ -57,7 +57,7 @@
     },
     "mandy": {
       "file": "vulva_preset_mandy.i16",
-      "sha256": "5498c0979a3b799d83687985cee17df84c50524d26644232333b6ab3650683a7",
+      "sha256": "32c0fc1dc887e07dbcc9937e56d52e2aadab91f7cc18980ce35f08f847656838",
       "max_lift_mm": 7.37,
       "source": "/Users/xmacbookm5/Projects/persona/metahuman/mandy V1.2.blend",
       "source_object": "Base female",
@@ -65,7 +65,7 @@
     },
     "nicole": {
       "file": "vulva_preset_nicole.i16",
-      "sha256": "30dd18c8970d36b5687a2eb8d6c693f10f41ec4cfd052bc6cc3937b116e40f97",
+      "sha256": "d015123818e658303e1f751bacb528de904802a0258b3bdd632cf170e5b8cb1e",
       "max_lift_mm": 5.77,
       "source": "/Users/xmacbookm5/Projects/persona/metahuman/Nicole1.0.blend",
       "source_object": "MT_Smart_Body",
@@ -79,10 +79,12 @@
     "mirror-symmetrised: 0.5*(E(x)+E(-x))",
     "12 mm box-mean high-pass: relief = E - boxmean_valid(E, 6 mm half-width)",
     "non-negative clamp (relief.max(0)), central window |x|<8 mm (feather 5.5-8.0), height window 0.4995..0.5185 H (feather 0.4995-0.5020 / 0.5155-0.5185)",
+    "gaussian smoothing sigma 2.0 samples (separable, zero padded) \u2014 removes the 0.4-0.6 mm cavity-fill noise while keeping the central mound/groove pair/thin flanks",
     "quantised to int16 with LSB 1e-5 h"
   ],
   "notes": [
     "Vicky and Mandy nearly identical; Nicole is lower-relief. The mean of all three is the default generative preset; per-reference maps are offsets around that mean.",
     "Numeric training data only: the source meshes are not redistributed."
-  ]
+  ],
+  "smoothing": "separable gaussian sigma 2.0 grid samples (dx 0.384 mm, dy 0.355 mm), zero-padded, applied after quantisation scale before the final int16 write"
 }

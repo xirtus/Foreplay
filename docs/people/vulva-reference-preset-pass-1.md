@@ -167,3 +167,20 @@ the shared grid was written.
    pending gates remain pending. True minora/hood shells are a later lane.
 5. No `PersonRecipe` selector for the per-reference preset yet (only the
    sampler API); default is Mean.
+
+## Addendum — smoothing pass (sigma 2.0 samples)
+
+First follow-up to `a4a4051d`: the stored maps were separable-Gaussian
+smoothed with **sigma 2.0 grid samples** (≈0.77 mm in x, 0.71 mm in y; zero
+padded), then re-quantised with the same int16 scale. `RELIEF_GAIN` stayed
+2.46 and the anchors still pass (glans dz −0.30 mm, introitus −0.18,
+fourchette −0.10). Peak lift fell: Vicky 7.93→6.77 mm, Mandy 7.35→6.38,
+Nicole 6.01→5.24.
+
+Probes: sigma 1.0 (from a4a4051d) still read crumpled — barely changed the
+0.4–0.6 mm fold noise; sigma 2.0 softened the column and removed the
+high-frequency burr while keeping the central mound, groove pair and flanks;
+the bench (host crotch recess) is unchanged. Renders:
+`docs/people/figures/vulva/rp2-vr14-*.png`. Visual status is still **not
+accepted** (soft folded blob on a blocky bench), and the numerical mismatch
+against the pass-14 depth table remains (see below).

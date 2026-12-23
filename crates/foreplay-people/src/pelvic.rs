@@ -1007,7 +1007,6 @@ impl PelvicAnatomy {
                 // reference mound's support there.
                 let lift = (f + 0.00008) * h + vulva_z_shift(t_row) * shift_w + bed_delta
                     - (0.00184 * intro_settle + 0.00044 * four_settle) * h;
->>>>>>> a4a4051d (People: reference-trained numeric vulva relief preset drives the pelvic field)
 
                 // Displace along world +Z (out of the pelvis), not along the
                 // local surface normal: in the concave crotch the normals
