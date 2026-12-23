@@ -1,6 +1,7 @@
 # Vulva / pelvic gate audit 14 — independent built-mesh measurements
 
 **Mode:** ENGINE R&D. **Base:** `bc0261e8` (`codex/genny-gate-audit`).
+**Audit commit:** `8dab780a` (this report + the new test suite + the rim-test fix).
 **Audited geometry:** pass-12 code (`2602736d`); `crates/foreplay-people/src/pelvic.rs`
 is byte-identical to pass 12 at this base except the test fix in this commit.
 **No core anatomy was changed.** The only source edit is the stale assertion in
