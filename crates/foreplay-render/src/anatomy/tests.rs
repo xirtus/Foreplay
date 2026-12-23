@@ -46,7 +46,10 @@ fn struct_info(module: &wgpu::naga::Module, name: &str) -> (u32, Vec<(String, u3
 }
 
 fn off(offs: &[(String, u32)], name: &str) -> u32 {
-    offs.iter().find(|(n, _)| n == name).unwrap_or_else(|| panic!("member `{name}` missing")).1
+    offs.iter()
+        .find(|(n, _)| n == name)
+        .unwrap_or_else(|| panic!("member `{name}` missing"))
+        .1
 }
 
 #[test]
@@ -55,7 +58,17 @@ fn wgsl_sources_parse_and_validate_with_naga() {
     let crowd = parse_and_validate(ANATOMY_WGSL_CROWD);
     let mut names: Vec<&str> = vbd.entry_points.iter().map(|e| e.name.as_str()).collect();
     names.sort_unstable();
-    assert_eq!(names, ["activate", "energy", "finalize", "predict", "tension", "vbd_block"]);
+    assert_eq!(
+        names,
+        [
+            "activate",
+            "energy",
+            "finalize",
+            "predict",
+            "tension",
+            "vbd_block"
+        ]
+    );
     let mut names: Vec<&str> = crowd.entry_points.iter().map(|e| e.name.as_str()).collect();
     names.sort_unstable();
     assert_eq!(names, ["activate", "crowd_capsules"]);
@@ -106,7 +119,10 @@ fn wgsl_struct_layouts_match_rust() {
         ("predicted", std::mem::offset_of!(VertexState, predicted)),
         ("previous", std::mem::offset_of!(VertexState, previous)),
         ("velocity", std::mem::offset_of!(VertexState, velocity)),
-        ("rest_position", std::mem::offset_of!(VertexState, rest_position)),
+        (
+            "rest_position",
+            std::mem::offset_of!(VertexState, rest_position),
+        ),
         ("mass", std::mem::offset_of!(VertexState, mass)),
         ("pin", std::mem::offset_of!(VertexState, pin)),
     ] {
@@ -123,22 +139,37 @@ fn wgsl_struct_layouts_match_rust() {
     ] {
         assert_eq!(off(&o, name) as usize, field, "TetData.{name}");
     }
-    assert_eq!(struct_info(&vbd, "TetScratch").0 as usize, std::mem::size_of::<TetScratch>());
+    assert_eq!(
+        struct_info(&vbd, "TetScratch").0 as usize,
+        std::mem::size_of::<TetScratch>()
+    );
     let (size, o) = struct_info(&vbd, "GroupState");
     assert_eq!(size as usize, std::mem::size_of::<GroupState>());
     for (name, field) in [
         ("mu", std::mem::offset_of!(GroupState, mu)),
         ("flags", std::mem::offset_of!(GroupState, flags)),
-        ("active_strain", std::mem::offset_of!(GroupState, active_strain)),
-        ("activation_target", std::mem::offset_of!(GroupState, activation_target)),
+        (
+            "active_strain",
+            std::mem::offset_of!(GroupState, active_strain),
+        ),
+        (
+            "activation_target",
+            std::mem::offset_of!(GroupState, activation_target),
+        ),
     ] {
         assert_eq!(off(&o, name) as usize, field, "GroupState.{name}");
     }
-    assert_eq!(struct_info(&vbd, "BoneAffine").0 as usize, std::mem::size_of::<BoneAffine>());
+    assert_eq!(
+        struct_info(&vbd, "BoneAffine").0 as usize,
+        std::mem::size_of::<BoneAffine>()
+    );
     let (size, o) = struct_info(&vbd, "SolverParams");
     assert_eq!(size as usize, std::mem::size_of::<SolverParams>());
     for (name, field) in [
-        ("gravity_and_dt", std::mem::offset_of!(SolverParams, gravity_and_dt)),
+        (
+            "gravity_and_dt",
+            std::mem::offset_of!(SolverParams, gravity_and_dt),
+        ),
         ("timing", std::mem::offset_of!(SolverParams, timing)),
         ("counts", std::mem::offset_of!(SolverParams, counts)),
         ("counts2", std::mem::offset_of!(SolverParams, counts2)),
@@ -148,8 +179,14 @@ fn wgsl_struct_layouts_match_rust() {
         assert_eq!(off(&o, name) as usize, field, "SolverParams.{name}");
     }
     let crowd = parse_and_validate(ANATOMY_WGSL_CROWD);
-    assert_eq!(struct_info(&crowd, "CrowdCapsule").0 as usize, std::mem::size_of::<CrowdCapsule>());
-    assert_eq!(struct_info(&crowd, "CrowdCapsuleOut").0 as usize, std::mem::size_of::<CrowdCapsuleOut>());
+    assert_eq!(
+        struct_info(&crowd, "CrowdCapsule").0 as usize,
+        std::mem::size_of::<CrowdCapsule>()
+    );
+    assert_eq!(
+        struct_info(&crowd, "CrowdCapsuleOut").0 as usize,
+        std::mem::size_of::<CrowdCapsuleOut>()
+    );
     // Contract sizes pinned independently of Rust's type layout.
     assert_eq!(std::mem::size_of::<CrowdCapsule>(), 64);
     assert_eq!(std::mem::size_of::<CrowdCapsuleOut>(), 48);
@@ -179,7 +216,11 @@ fn sample_group() -> GroupState {
 
 fn sample_state() -> (Mat3, Mat3, Mat3, Vec3, f32, f32) {
     // F is a moderately deformed, still-invertible frame.
-    let f = [[1.22, 0.11, -0.07], [-0.13, 0.87, 0.09], [0.06, -0.04, 1.31]];
+    let f = [
+        [1.22, 0.11, -0.07],
+        [-0.13, 0.87, 0.09],
+        [0.06, -0.04, 1.31],
+    ];
     let inv_rest = [[0.9, 0.05, -0.12], [0.02, 1.1, 0.08], [-0.07, 0.11, 0.82]];
     let fiber = normalize3([0.3, 0.8, -0.5]).unwrap();
     (f, inv_rest, outer3(fiber), fiber, 0.45, 0.33)
@@ -238,7 +279,10 @@ fn tet_oracle_gradient_and_block_hessian_match_finite_differences() {
         let h = oracle.hessians[k];
         for c in 0..3 {
             for r in 0..3 {
-                assert!((h[c][r] - h[r][c]).abs() < 1e-4 * (1.0 + h[c][r].abs()), "hessian not symmetric");
+                assert!(
+                    (h[c][r] - h[r][c]).abs() < 1e-4 * (1.0 + h[c][r].abs()),
+                    "hessian not symmetric"
+                );
             }
         }
         for c in 0..3 {
@@ -298,8 +342,12 @@ fn fiber_block_hessian_and_force_match_oracle() {
         };
         let want_g = scale3(ac, tension * ad);
         for i in 0..3 {
-            assert!((oracle.grads[k][i] - want_g[i]).abs() < 2e-2 * (1.0 + want_g[i].abs()),
-                "fiber grad k={k} i={i}: {} vs {}", oracle.grads[k][i], want_g[i]);
+            assert!(
+                (oracle.grads[k][i] - want_g[i]).abs() < 2e-2 * (1.0 + want_g[i].abs()),
+                "fiber grad k={k} i={i}: {} vs {}",
+                oracle.grads[k][i],
+                want_g[i]
+            );
             for j in 0..3 {
                 let e = (oracle.hessians[k][i][j] - want_h[i][j]).abs();
                 let s = 1.0 + want_h[i][j].abs();
@@ -337,7 +385,12 @@ fn vertex_block_hessians_are_psd_under_large_deformation() {
 
 #[test]
 fn rest_inverse_shape_roundtrip() {
-    let rest = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let rest = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+    ];
     let (inv_gpu, vol) = rest_inverse_shape(&rest, [0, 1, 2, 3]).unwrap();
     assert!((vol - 1.0 / 6.0).abs() < 1e-6);
     let inv = tet_inv_rest_to_mat3(&inv_gpu);
@@ -357,7 +410,12 @@ fn rest_inverse_shape_roundtrip() {
         }
     }
     assert!(rest_inverse_shape(&rest, [0, 0, 1, 2]).is_none()); // repeated index -> zero Dm column
-    let flat = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0], [3.0, 0.0, 0.0]];
+    let flat = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [2.0, 0.0, 0.0],
+        [3.0, 0.0, 0.0],
+    ];
     assert!(rest_inverse_shape(&flat, [0, 1, 2, 3]).is_none());
 }
 
@@ -382,12 +440,25 @@ fn greedy_coloring_and_csr_are_consistent_on_a_cube() {
     assert_eq!(v_tets.len(), 24);
     assert_eq!(*offsets.last().unwrap(), 24);
     assert!(offsets.windows(2).all(|w| w[0] <= w[1]));
-    let pins = [PinRecord { vertex: 2, bone: 0, weight: 1.0, pad: 0 }];
+    let pins = [PinRecord {
+        vertex: 2,
+        bone: 0,
+        weight: 1.0,
+        pad: 0,
+    }];
     let words = pack_index_words(8, &tets, &offsets, &v_tets, &plan, &pins).unwrap();
-    let layout = IndexLayout { vertex_count: 8, tet_count: 6, color_count: plan.color_count, pin_count: 1 };
+    let layout = IndexLayout {
+        vertex_count: 8,
+        tet_count: 6,
+        color_count: plan.color_count,
+        pin_count: 1,
+    };
     assert_eq!(words.len(), layout.total_words() as usize);
     assert_eq!(words[layout.vertex_tets() as usize], v_tets[0]);
-    assert_eq!(words[layout.color_offsets() as usize], plan.color_offsets[0]);
+    assert_eq!(
+        words[layout.color_offsets() as usize],
+        plan.color_offsets[0]
+    );
     assert_eq!(words[layout.pins() as usize], 0);
     assert_eq!(words[layout.pins() as usize + 1], 1.0f32.to_bits());
 }
@@ -433,7 +504,12 @@ fn capsule_equilibrium_is_a_root_and_zero_activation_is_neutral() {
 
 #[test]
 fn mesh_validation_rejects_bad_inputs_and_accepts_a_minimal_mesh() {
-    let rest = [[0.0, 0.0, 0.0, 0.0], [0.2, 0.0, 0.0, 0.0], [0.0, 0.2, 0.0, 0.0], [0.0, 0.0, 0.2, 0.0]];
+    let rest = [
+        [0.0, 0.0, 0.0, 0.0],
+        [0.2, 0.0, 0.0, 0.0],
+        [0.0, 0.2, 0.0, 0.0],
+        [0.0, 0.0, 0.2, 0.0],
+    ];
     let tri = |t: [u32; 4]| t;
     let tet = tri([0, 1, 2, 3]);
     let rest3: Vec<Vec3> = rest.iter().map(|p| [p[0], p[1], p[2]]).collect();
@@ -457,4 +533,39 @@ fn mesh_validation_rejects_bad_inputs_and_accepts_a_minimal_mesh() {
     bad.tet_group[0] = 0;
     bad.tets[0] = [0, 1, 1, 3];
     assert!(bad.validate().is_err());
+}
+
+#[test]
+fn pelvic_slice_bridges_into_the_existing_solver_mesh() {
+    use foreplay_anatomy::pelvic_system::{PelvicSex, with_pelvic_system};
+    use foreplay_anatomy::{AnatomyDna, generate_anatomy};
+
+    let base = generate_anatomy(&AnatomyDna::default()).unwrap();
+    for sex in [PelvicSex::Female, PelvicSex::Male] {
+        let (asset, summary) = with_pelvic_system(&base, sex).unwrap();
+        assert_eq!(
+            asset.tetrahedra().len(),
+            base.tetrahedra().len() + summary.new_tets
+        );
+        assert!(
+            asset.tissue_group_names().len() > base.tissue_group_names().len(),
+            "slice must append control groups"
+        );
+        let bridge = AnatomyBridge::from_asset(&asset).unwrap();
+        assert_eq!(bridge.mesh.tet_count(), asset.tetrahedra().len());
+        assert_eq!(bridge.mesh.vertex_count(), asset.tet_positions().len());
+        assert_eq!(bridge.mesh.group_count(), asset.tissue_group_names().len());
+        // New tets belong to the new tissue group names and got non-zero mass.
+        let n = bridge.mesh.tet_count();
+        assert!(
+            bridge.mesh.tet_volume[n - summary.new_tets..]
+                .iter()
+                .all(|v| *v > 0.0)
+        );
+        assert!(
+            bridge.mesh.fibers[n - summary.new_tets..]
+                .iter()
+                .all(|f| (f[0] * f[0] + f[1] * f[1] + f[2] * f[2] - 1.0).abs() < 1e-2)
+        );
+    }
 }

@@ -10,10 +10,11 @@ use crate::extremities::{self, LimbEnd};
 use crate::face::{FaceMuscles, MHR_EXPRESSIONS};
 use crate::motion::Motion;
 use crate::outfit::{Outfit, Region};
-use crate::scan_face::{SCAN_EXPRESSIONS, ScanExpression, ScanFaces};
-use foreplay_anatomy::pose::{Affine, PoseSpec, affine_point, skinning_matrices};
-use foreplay_anatomy::rigged::{GennyBody, RigJoint, RiggedMesh, fit_dna, mhr_landmarks};
-use foreplay_anatomy::{AnatomyAsset, AnatomyDna, AnatomyError, generate_anatomy};
+use crate::pelvic::{PelvicAnatomy, PelvicState};
+use crate::scan_face::{ScanExpression, ScanFaces, SCAN_EXPRESSIONS};
+use foreplay_anatomy::pose::{affine_point, skinning_matrices, Affine, PoseSpec};
+use foreplay_anatomy::rigged::{fit_dna, mhr_landmarks, GennyBody, RigJoint, RiggedMesh};
+use foreplay_anatomy::{generate_anatomy, AnatomyAsset, AnatomyDna, AnatomyError};
 
 /// Body components used for body shape.
 pub const BODY_COMPONENTS: usize = 20;
@@ -135,7 +136,11 @@ impl PersonRecipe {
             // Fair to light tan for most, deep for about one in seven.
             skin_tone: {
                 let t = r.uniform();
-                if t < 0.85 { 0.1 + t * 0.44 } else { 0.56 + (t - 0.85) * 2.2 }
+                if t < 0.85 {
+                    0.1 + t * 0.44
+                } else {
+                    0.56 + (t - 0.85) * 2.2
+                }
             },
             sculpted_head: 1.0,
             head_size: 1.0,
@@ -270,6 +275,13 @@ pub struct Person {
     /// Hands with knuckles, tendons and nails in [`Person::mesh`] (on by
     /// default); off gives the scan's smooth gloves, for far-away crowds.
     pub real_hands: bool,
+    /// Adult external pelvic anatomy in [`Person::mesh`] (on by default);
+    /// off is the scan's smooth pelvis, for far-away crowds or garment LODs
+    /// that do not need it.
+    pub real_genitalia: bool,
+    /// This person's generated pelvic layer (always built, drawn according to
+    /// [`Person::real_genitalia`]). Exposed for inspection and LOD tooling.
+    pub pelvic: PelvicAnatomy,
     regions: Vec<Region>,
     /// Rest skin -> Genny space scale (head uses it for expressions).
     head_scale: f32,
@@ -531,12 +543,15 @@ impl Person {
         let body = GennyBody::from_rigged(&anatomy, &rig)?;
         let (glo, ghi) = y_range(&body.rest_positions);
         let head_scale = (ghi - glo) / recipe.height_m;
+        let pelvic = PelvicAnatomy::build(&body, &anatomy, recipe, ghi - glo);
         let outfit = Outfit::random(recipe.seed, recipe.sex);
         let regions = outfit.regions(&body.rest_positions);
         Ok(Person {
             recipe: *recipe,
             outfit,
             real_hands: true,
+            real_genitalia: true,
+            pelvic,
             regions,
             body_coefficients: body_c,
             head_coefficients: head_c,
@@ -551,6 +566,20 @@ impl Person {
             scan_expression: [0.0; SCAN_EXPRESSIONS],
             seam: seam_split(basis),
         })
+    }
+
+    /// Rebuild the external pelvic layer in a procedural deformation state:
+    /// male erection / axial stretch or female labial spread / vestibular
+    /// opening. Values are clamped to `0..=1`; the default state reproduces
+    /// the neutral layer exactly. Call `mesh` afterwards as usual.
+    pub fn set_pelvic_state(&mut self, state: PelvicState) {
+        self.pelvic = PelvicAnatomy::build_with_state(
+            &self.body,
+            &self.anatomy,
+            &self.recipe,
+            self.rest_height(),
+            state,
+        );
     }
 
     /// Change the painted outfit.
@@ -765,6 +794,21 @@ impl Person {
             }
             m.indices
                 .extend(e.triangles.iter().flatten().map(|i| i + first));
+        }
+        if self.real_genitalia {
+            let g = &self.pelvic;
+            let first = m.positions.len() as u32;
+            let (p, n) = g.place(skin);
+            m.positions.extend(p);
+            m.normals.extend(n);
+            for i in 0..g.vertex_count() {
+                let a = g.anchor_vertex(i) as usize;
+                let t = g.tint(i);
+                m.uvs.push(self.seam.uv_of[a]);
+                m.colors.push([0, 1, 2].map(|k| colors[a][k] * t[k]));
+            }
+            m.indices
+                .extend(g.triangles.iter().flatten().map(|i| i + first));
         }
         m
     }

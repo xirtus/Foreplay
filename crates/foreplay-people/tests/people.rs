@@ -228,6 +228,7 @@ fn real_hands_and_feet_follow_every_body_and_pose() {
         assert!(p.mesh(&skin).positions.len() > shod);
         p.outfit.barefoot = false;
         p.real_hands = false;
+        p.real_genitalia = false;
         assert_eq!(p.mesh(&skin).indices.len(), 36_874 * 3);
     }
 }
@@ -276,7 +277,11 @@ fn scan_faces_change_the_head_only_and_are_the_seeds_own() {
         let mut m = (0.0f32, 0.0f32);
         for (p, q) in a.iter().zip(b) {
             let d = (0..3).map(|k| (p[k] - q[k]).powi(2)).sum::<f32>().sqrt();
-            let side = if p[1] > top - 0.33 { &mut m.0 } else { &mut m.1 };
+            let side = if p[1] > top - 0.33 {
+                &mut m.0
+            } else {
+                &mut m.1
+            };
             *side = side.max(d);
         }
         m
@@ -325,7 +330,7 @@ fn scan_expressions_move_the_face_and_switch_off() {
 
 #[test]
 fn damaged_scan_face_files_are_errors() {
-    use foreplay_people::scan_face::{BUILTIN_SCAN_FACES as B, ScanFaces};
+    use foreplay_people::scan_face::{ScanFaces, BUILTIN_SCAN_FACES as B};
     assert!(ScanFaces::from_bytes(&B[..B.len() - 1]).is_err());
     assert!(ScanFaces::from_bytes(b"FPGF0001").is_err());
     let mut b = B.to_vec();
@@ -390,7 +395,7 @@ fn scanned_people_have_a_skin_tone_that_fits_their_face() {
 /// of their own.
 #[test]
 fn the_scan_cast_builds_and_nobody_shares_a_face() {
-    use foreplay_people::{SCAN_CAST, scan_person};
+    use foreplay_people::{scan_person, SCAN_CAST};
     let mut seen: Vec<(&str, Vec<[f32; 3]>)> = Vec::new();
     for p in SCAN_CAST {
         assert_eq!(scan_person(&p.name.to_uppercase()), Some(p));
@@ -430,4 +435,356 @@ fn scan_feature_sliders_keep_to_their_own_measurement() {
             }
         }
     }
+}
+// ---------------------------------------------------------------------------
+// Adult external pelvic anatomy layer (`Person::pelvic`, `real_genitalia`).
+// ---------------------------------------------------------------------------
+
+fn tri_area2(v: &[[f32; 3]], t: [u32; 3]) -> f32 {
+    let (a, b, c) = (v[t[0] as usize], v[t[1] as usize], v[t[2] as usize]);
+    let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    let n = [
+        u[1] * w[2] - u[2] * w[1],
+        u[2] * w[0] - u[0] * w[2],
+        u[0] * w[1] - u[1] * w[0],
+    ];
+    (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt()
+}
+
+fn boundary_vertices(tris: &[[u32; 3]]) -> Vec<u32> {
+    let mut edges: std::collections::HashMap<(u32, u32), u32> = std::collections::HashMap::new();
+    for t in tris {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            *edges
+                .entry(if a < b { (a, b) } else { (b, a) })
+                .or_insert(0) += 1;
+        }
+    }
+    let mut vs: Vec<u32> = edges
+        .iter()
+        .filter(|e| *e.1 == 1)
+        .flat_map(|(&(a, b), _)| [a, b])
+        .collect();
+    vs.sort_unstable();
+    vs.dedup();
+    vs
+}
+
+#[test]
+fn pelvic_anatomy_matches_sex_scales_with_height_and_is_clean_geometry() {
+    use foreplay_people::PelvicForm;
+    let cases = [
+        (
+            PersonRecipe::woman(3, 1.50, 48.0),
+            PelvicForm::Female,
+            1.50f32,
+        ),
+        (PersonRecipe::woman(7, 1.80, 95.0), PelvicForm::Female, 1.80),
+        (PersonRecipe::man(4, 1.62, 62.0), PelvicForm::Male, 1.62),
+        (PersonRecipe::man(5, 1.95, 120.0), PelvicForm::Male, 1.95),
+    ];
+    let mut rel_extents = [Vec::new(), Vec::new()];
+    for (i, (r, form, asked_h)) in cases.iter().enumerate() {
+        let p = Person::new(r).unwrap();
+        assert_eq!(p.pelvic.form, *form, "form follows recipe.sex");
+        assert!(p.real_genitalia, "the layer is on by default");
+        let g = &p.pelvic;
+        let v = &g.rest_positions;
+        let h = p.rest_height();
+        assert!((h - asked_h).abs() < 0.05, "height {h} vs {asked_h}");
+        assert!(g.vertex_count() >= 800, "{} verts", g.vertex_count());
+        assert!(g.triangle_count() >= 1600, "{} tris", g.triangle_count());
+        assert!(v.iter().flatten().all(|x| x.is_finite()));
+        // Pelvis-relative bounds: no floating props and no fixed screen scale.
+        for q in v {
+            assert!(q[0].abs() < 0.09 * h, "x {} outside pelvis", q[0]);
+            assert!(
+                q[1] > 0.38 * h && q[1] < 0.62 * h,
+                "y {} outside pelvis",
+                q[1]
+            );
+            assert!(q[2] > 0.0 && q[2] < 0.25 * h, "z {} outside pelvis", q[2]);
+        }
+        // No NaN, no duplicate triangles, no degenerate triangles at rest.
+        let mut seen = std::collections::HashSet::new();
+        for t in &g.triangles {
+            assert!(t.iter().all(|&i| (i as usize) < v.len()));
+            assert!(t[0] != t[1] && t[1] != t[2] && t[0] != t[2]);
+            let mut k = *t;
+            k.sort_unstable();
+            assert!(seen.insert(k), "duplicate triangle {t:?}");
+            assert!(tri_area2(v, *t) > 1e-8, "degenerate triangle {t:?}");
+        }
+        // Boundary: the woman is an open sheet with a flush rim; the man is
+        // closed, so his two parts must have no open edges.
+        let boundary = boundary_vertices(&g.triangles);
+        match form {
+            PelvicForm::Female => {
+                assert!(boundary.len() > 100);
+            }
+            PelvicForm::Male => {
+                assert!(boundary.is_empty(), "male layer is closed");
+                // Closed, outward-wound components enclose a positive volume.
+                let vol: f32 = g
+                    .triangles
+                    .iter()
+                    .map(|t| {
+                        let (a, b, c) = (v[t[0] as usize], v[t[1] as usize], v[t[2] as usize]);
+                        a[0] * (b[1] * c[2] - b[2] * c[1])
+                            + a[1] * (b[2] * c[0] - b[0] * c[2])
+                            + a[2] * (b[0] * c[1] - b[1] * c[0])
+                    })
+                    .sum::<f32>()
+                    / 6.0;
+                assert!(vol > 0.00003 && vol < 0.0005, "male volume {vol}");
+            }
+        }
+        // The layer must scale with the body, not with a fixed metre size:
+        // compare its rest height extent to the height it was asked for.
+        let (lo, hi) = v
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(l, h), q| (l.min(q[1]), h.max(q[1])));
+        rel_extents[(*form == PelvicForm::Male) as usize].push((hi - lo) / h);
+        let skin = p.animate(Motion::Walk, 0.3).unwrap();
+        let (pos, nrm) = g.place(&skin);
+        assert!(pos
+            .iter()
+            .chain(nrm.iter())
+            .flatten()
+            .all(|x| x.is_finite()));
+        for n in &nrm {
+            let l = n[0] * n[0] + n[1] * n[1] + n[2] * n[2];
+            assert!((l - 1.0).abs() < 1e-3, "normal {n:?}");
+        }
+        for t in &g.triangles {
+            assert!(
+                tri_area2(&pos, *t) > 1e-9,
+                "degenerate posed triangle on case {i}"
+            );
+        }
+    }
+    for (i, list) in rel_extents.iter().enumerate() {
+        assert!(list.len() == 2, "two sizes per sex");
+        let ratio = list[0] / list[1];
+        assert!(
+            (0.85..1.15).contains(&ratio),
+            "sex {i} extent/height ratio moved {ratio} between sizes"
+        );
+    }
+}
+
+#[test]
+fn pelvic_layer_rides_pose_and_toggles_like_the_hand_layer() {
+    for r in [
+        PersonRecipe::woman(3, 1.66, 60.0),
+        PersonRecipe::man(3, 1.78, 78.0),
+    ] {
+        let mut p = Person::new(&r).unwrap();
+        let skin = p.rest_skin();
+        let on = p.mesh(&skin);
+        let n = p.pelvic.vertex_count();
+
+        // LOD toggle: off gives exactly the old mesh (hands etc. included).
+        p.real_genitalia = false;
+        let off = p.mesh(&skin);
+        assert_eq!(off.positions.len(), on.positions.len() - n);
+        assert_eq!(
+            off.indices.len(),
+            on.indices.len() - p.pelvic.triangle_count() * 3
+        );
+        assert_eq!(&on.positions[..off.positions.len()], &off.positions[..]);
+        assert_eq!(&on.indices[..off.indices.len()], &off.indices[..]);
+        p.real_genitalia = true;
+
+        // The appended vertex block is the layer, with unit normals.
+        let g = &p.pelvic;
+        let (gp, gn) = g.place(&skin);
+        let base = off.positions.len();
+        for i in 0..n {
+            let d = (0..3)
+                .map(|k| (on.positions[base + i][k] - gp[i][k]).abs())
+                .fold(0.0f32, f32::max);
+            assert!(d < 1e-4, "mesh layer mismatch {d}");
+            let l = gn[i].iter().map(|x| x * x).sum::<f32>();
+            assert!((l - 1.0).abs() < 1e-3);
+        }
+        assert!(on.uvs.len() == on.positions.len());
+        assert!(on.colors.len() == on.positions.len());
+
+        // Walk: the layer moves with the pelvis, not with the screen.
+        let rest = p.animate(Motion::Idle, 0.0).unwrap();
+        let walk = p.animate(Motion::Walk, 0.3).unwrap();
+        let (rest_pos, _) = g.place(&rest);
+        let (walk_pos, _) = g.place(&walk);
+        let h = p.rest_height();
+        let mut host = Vec::new();
+        for (i, q) in rest.iter().enumerate() {
+            if q[2] > 0.0 && q[0].abs() < 0.05 * h && q[1] > 0.44 * h && q[1] < 0.56 * h {
+                host.push(i);
+            }
+        }
+        assert!(host.len() > 50);
+        let host_mean: Vec<f32> = (0..3)
+            .map(|k| host.iter().map(|&i| walk[i][k] - rest[i][k]).sum::<f32>() / host.len() as f32)
+            .collect();
+        let part_mean: Vec<f32> = (0..3)
+            .map(|k| {
+                walk_pos
+                    .iter()
+                    .zip(&rest_pos)
+                    .map(|(a, b)| a[k] - b[k])
+                    .sum::<f32>()
+                    / n as f32
+            })
+            .collect();
+        let mut moved = 0.0f32;
+        for (a, b) in walk_pos.iter().zip(&rest_pos) {
+            for k in 0..3 {
+                let d = (a[k] - b[k]).abs();
+                moved = moved.max(d);
+                assert!(d < 0.25, "part vertex flew {d} m in a walk");
+            }
+        }
+        assert!(moved > 0.001, "the walk should move the pelvis");
+        for k in 0..3 {
+            assert!(
+                (host_mean[k] - part_mean[k]).abs() < 0.02,
+                "layer mean motion {part_mean:?} vs surrounding skin {host_mean:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn pelvic_layer_differs_between_seeds_and_body_fat_softens_the_mons() {
+    use foreplay_people::PelvicForm;
+    let a = Person::new(&PersonRecipe::woman(1, 1.66, 60.0)).unwrap();
+    let b = Person::new(&PersonRecipe::woman(2, 1.66, 60.0)).unwrap();
+    assert_ne!(a.pelvic.rest_positions, b.pelvic.rest_positions);
+
+    // More body fat: a fuller mons / labial cushion at the same height.
+    let lean = Person::new(&PersonRecipe {
+        body_fat: 0.16,
+        mass_kg: None,
+        ..PersonRecipe::woman(9, 1.66, 60.0)
+    })
+    .unwrap();
+    let full = Person::new(&PersonRecipe {
+        body_fat: 0.38,
+        mass_kg: None,
+        ..PersonRecipe::woman(9, 1.66, 60.0)
+    })
+    .unwrap();
+    // Same seed and body: the grids correspond vertex for vertex, so the
+    // Z difference is the extra fat cushion. The mons and labia grow, and
+    // the difference is a soft-tissue millimetre or two, not a new pose.
+    let dz: f32 = full
+        .pelvic
+        .rest_positions
+        .iter()
+        .zip(&lean.pelvic.rest_positions)
+        .map(|(f, l)| f[2] - l[2])
+        .fold(f32::MIN, f32::max);
+    assert!(dz > 0.001, "fat cushion should be fuller, got {dz}");
+    let mons_mid = 148 * 121 + 60; // near the top of the 121 x 161 grid, mid-line
+    assert!(
+        full.pelvic.rest_positions[mons_mid][2] > lean.pelvic.rest_positions[mons_mid][2],
+        "mons fat pad follows body fat"
+    );
+
+    // Default sex 0.5 uses the same threshold as the outfit code.
+    let neutral = Person::new(&PersonRecipe {
+        sex: 0.5,
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(neutral.pelvic.form, PelvicForm::Male);
+    let female_ish = Person::new(&PersonRecipe {
+        sex: 0.49,
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(female_ish.pelvic.form, PelvicForm::Female);
+}
+
+#[test]
+fn pelvic_state_controls_are_bounded_and_keep_the_geometry_clean() {
+    use foreplay_people::PelvicState;
+    let mut man = Person::new(&PersonRecipe::man(3, 1.78, 78.0)).unwrap();
+    let base = man.pelvic.rest_positions.clone();
+    let base_n = man.pelvic.vertex_count();
+    let zmax = |v: &[[f32; 3]]| v.iter().map(|q| q[2]).fold(f32::MIN, f32::max);
+    man.set_pelvic_state(PelvicState {
+        erection: 1.0,
+        ..Default::default()
+    });
+    assert_eq!(man.pelvic.state.erection, 1.0);
+    assert_eq!(man.pelvic.vertex_count(), base_n);
+    assert!(man
+        .pelvic
+        .rest_positions
+        .iter()
+        .flatten()
+        .all(|x| x.is_finite()));
+    assert_ne!(man.pelvic.rest_positions, base);
+    assert!(zmax(&man.pelvic.rest_positions) > zmax(&base) + 0.02);
+    assert!(boundary_vertices(&man.pelvic.triangles).is_empty());
+    for t in &man.pelvic.triangles {
+        assert!(tri_area2(&man.pelvic.rest_positions, *t) > 1e-9);
+    }
+    // Current state goes through mesh/place; resetting restores the neutral layer.
+    let s = man.rest_skin();
+    let (pp, nn) = man.pelvic.place(&s);
+    assert!(pp.iter().chain(nn.iter()).flatten().all(|x| x.is_finite()));
+    man.set_pelvic_state(PelvicState::default());
+    assert_eq!(man.pelvic.rest_positions, base);
+    // Values outside 0..=1 clamp to the end states.
+    man.set_pelvic_state(PelvicState {
+        erection: 5.0,
+        ..Default::default()
+    });
+    assert_eq!(man.pelvic.state.erection, 1.0);
+    man.set_pelvic_state(PelvicState {
+        erection: 0.0,
+        stretch: 1.0,
+        ..Default::default()
+    });
+    assert!(man
+        .pelvic
+        .rest_positions
+        .iter()
+        .flatten()
+        .all(|x| x.is_finite()));
+    for t in &man.pelvic.triangles {
+        assert!(tri_area2(&man.pelvic.rest_positions, *t) > 1e-9);
+    }
+    assert!(boundary_vertices(&man.pelvic.triangles).is_empty());
+
+    let mut woman = Person::new(&PersonRecipe::woman(3, 1.66, 60.0)).unwrap();
+    let wbase = woman.pelvic.rest_positions.clone();
+    let nb = boundary_vertices(&woman.pelvic.triangles).len();
+    woman.set_pelvic_state(PelvicState {
+        labial_spread: 1.0,
+        vestibule_open: 1.0,
+        ..Default::default()
+    });
+    assert_eq!(woman.pelvic.state.labial_spread, 1.0);
+    assert_ne!(woman.pelvic.rest_positions, wbase);
+    assert!(woman
+        .pelvic
+        .rest_positions
+        .iter()
+        .flatten()
+        .all(|x| x.is_finite()));
+    assert_eq!(boundary_vertices(&woman.pelvic.triangles).len(), nb);
+    for t in &woman.pelvic.triangles {
+        assert!(tri_area2(&woman.pelvic.rest_positions, *t) > 1e-9);
+    }
+    let s = woman.rest_skin();
+    let (pp, nn) = woman.pelvic.place(&s);
+    assert!(pp.iter().chain(nn.iter()).flatten().all(|x| x.is_finite()));
+    woman.set_pelvic_state(PelvicState::default());
+    assert_eq!(woman.pelvic.rest_positions, wbase);
 }

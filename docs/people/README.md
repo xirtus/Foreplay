@@ -78,6 +78,12 @@ see [face-controls.md](face-controls.md).
   (where they move, which way); smile is capped at 0.6 of MHR's shape, which reads as a grimace at 1.
 - **Motion**: idle/walk curves written from gait references (hand-tuned, not capture); run is Genny's
   protocol run cycle.
+- **Pelvic anatomy**: a sex-specific adult external layer from `Person::pelvic` (woman: mons
+  pubis, labia majora/minora, clitoral hood and glans, vestibule; man: penis, glans, urethral
+  meatus, scrotum). It is procedural Rust — no asset data — sized from height and body fat,
+  ray-attached to the person's own pelvic skin and skinned with the body (no separate rig).
+  On by default; `Person::real_genitalia = false` skips it for far crowds (like `real_hands`).
+  Resting external forms only; see [pelvic-anatomy.md](pelvic-anatomy.md).
 
 - **Living skin** (`LivingSkin`): skin that slides, folds, sweats, flushes and shivers, with a dial for
   each: [living-skin.md](living-skin.md).
@@ -97,6 +103,14 @@ The fingers bend with Genny's finger bones: every built-in motion has relaxed ha
 Persona's anatomy layer: `cargo run --release -p foreplay-persona --example cook_hands_feet`, then
 `scripts/people/cook_hands_feet.py`, which writes `crates/foreplay-people/data/hands_feet.fphf`.
 
+The pelvic layer adds ~19.5k vertices / 38.4k triangles for a woman and ~1.9k / 3.7k for a man
+per rendered person (`Person::pelvic`); `real_genitalia = false` removes exactly that block.
+`cargo run --release -p foreplay-people --example pelvic_study -- OUT_DIR` renders an owned CPU
+proof sheet at 1200 × 1400 (2× supersampled; front / three-quarter / side for both, vulva
+close-up + zoom, layer-off base, male side close-up, underside and glans close-ups).
+`Person::set_pelvic_state(PelvicState { .. })` rebuilds the layer in a procedural
+stretching/erection or labial-spread/vestibule-open test state.
+
 ## Known gaps
 - Fat and muscle follow the bones; on this fast path they do not swing or press against each other
   (`GennyCharacter` has the tissue solver).
@@ -104,6 +118,14 @@ Persona's anatomy layer: `cargo run --release -p foreplay-persona --example cook
   them yet. No teeth or tongue.
 - No real hair, clothes, or textures yet: `skin_albedo` is a flat tone stand-in for Matsynth skin.
 - Face muscles are a linear control layer on learned shapes; a physical face-muscle simulation is next.
+- The optional pelvic soft-tissue slice (`foreplay_anatomy::pelvic_system::with_pelvic_system`) adds
+  hollow canal/urethra tets, activation-group sleeves, fibre guides and a lumen-wall skin bound to
+  those tets through the existing AnatomyAsset/bridge/solver path — first vertical slice only:
+  no distinct muscle-loft groups or external anus ring yet; the GPU gates now show a 21 % lumen contraction and external-layer introitus response (8 mm max displacement, −8.1 % aperture)
+  when the canal-wall group is activated under `GennyConfig::pelvic()`. See [pelvic-system.md](pelvic-system.md).
+- Pelvic anatomy is a resting external layer: no canal, hair, texture, state controls or secondary
+  motion yet. Painted clothing passes its colour through (the default pelvis is painted `Bottom`), and
+  there is no garment occlusion; see [pelvic-anatomy.md](pelvic-anatomy.md).
 
 
 ## In games

@@ -11,6 +11,7 @@ foreplay-ir = { path = "../foreplay-ir" }
 foreplay-core = { path = "../foreplay-core" }
 foreplay-anatomy = { path = "../foreplay-anatomy" }
 foreplay-persona = { path = "../foreplay-persona" }
+foreplay-people = { path = "../foreplay-people" }
 foreplay-platform = { path = "../foreplay-platform" }
 bevy_math = { workspace = true }
 wgpu = { workspace = true }

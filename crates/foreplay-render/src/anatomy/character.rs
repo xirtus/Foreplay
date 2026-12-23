@@ -67,7 +67,11 @@ pub struct GennyCharacter {
 
 impl GennyCharacter {
     /// Grow anatomy from `dna` and build the GPU solver.
-    pub fn new(device: &wgpu::Device, _queue: &wgpu::Queue, dna: &AnatomyDna) -> Result<Self, AnatomyError> {
+    pub fn new(
+        device: &wgpu::Device,
+        _queue: &wgpu::Queue,
+        dna: &AnatomyDna,
+    ) -> Result<Self, AnatomyError> {
         let asset = generate_anatomy(dna).map_err(|e| AnatomyError::Invalid(e.to_string()))?;
         Self::from_asset(device, asset)
     }
@@ -78,7 +82,11 @@ impl GennyCharacter {
     }
 
     /// Build with explicit tuning.
-    pub fn with_config(device: &wgpu::Device, asset: AnatomyAsset, config: &GennyConfig) -> Result<Self, AnatomyError> {
+    pub fn with_config(
+        device: &wgpu::Device,
+        asset: AnatomyAsset,
+        config: &GennyConfig,
+    ) -> Result<Self, AnatomyError> {
         let mut bridge = AnatomyBridge::from_asset(&asset)?;
         let cage_weights = cage_weights(&asset, &bridge);
         // Skinned anchors: every cage vertex is tethered to its own blended
@@ -94,10 +102,14 @@ impl GennyCharacter {
             }
         }
         let n_cage = bridge.mesh.rest_positions.len();
-        bridge.mesh.bones.resize(nb as usize + n_cage, BoneAffine::IDENTITY);
+        bridge
+            .mesh
+            .bones
+            .resize(nb as usize + n_cage, BoneAffine::IDENTITY);
         let solver = AnatomySolver::new(device, &bridge.mesh, &AnatomySolverConfig::default())?;
         let n = asset.tet_positions().len();
-        let mats = skinning_matrices(&asset, &PoseSpec::rest()).map_err(|e| AnatomyError::Invalid(e.to_string()))?;
+        let mats = skinning_matrices(&asset, &PoseSpec::rest())
+            .map_err(|e| AnatomyError::Invalid(e.to_string()))?;
         Ok(Self {
             asset,
             bridge,
@@ -123,7 +135,12 @@ impl GennyCharacter {
 
     /// Reset to rest and let the tissue settle under gravity for `seconds`,
     /// then record the settled sag so it is not reported as pose motion.
-    pub fn settle(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, seconds: f32) -> Result<(), AnatomyError> {
+    pub fn settle(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        seconds: f32,
+    ) -> Result<(), AnatomyError> {
         self.solver.reset_to_rest(queue);
         self.rest_offset.iter_mut().for_each(|o| *o = [0.0; 3]);
         let zero = vec![0.0f32; self.group_count()];
@@ -138,9 +155,21 @@ impl GennyCharacter {
 
     /// Advance one frame: pose the bones, set muscle activation per group
     /// (missing groups = 0), run the tissue solve.
-    pub fn step(&mut self, _device: &wgpu::Device, queue: &wgpu::Queue, pose: &PoseSpec, activation: &[f32], dt: f32) -> Result<(), AnatomyError> {
-        self.mats = skinning_matrices(&self.asset, pose).map_err(|e| AnatomyError::Invalid(e.to_string()))?;
-        let mut bones: Vec<BoneAffine> = self.mats.iter().map(|m| BoneAffine::from_rows(*m)).collect();
+    pub fn step(
+        &mut self,
+        _device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pose: &PoseSpec,
+        activation: &[f32],
+        dt: f32,
+    ) -> Result<(), AnatomyError> {
+        self.mats = skinning_matrices(&self.asset, pose)
+            .map_err(|e| AnatomyError::Invalid(e.to_string()))?;
+        let mut bones: Vec<BoneAffine> = self
+            .mats
+            .iter()
+            .map(|m| BoneAffine::from_rows(*m))
+            .collect();
         for w in &self.cage_weights {
             bones.push(BoneAffine::from_rows(blend_affine(&self.mats, w)));
         }
@@ -153,24 +182,49 @@ impl GennyCharacter {
         let steps = self.steps_per_frame.max(1);
         let h = dt / steps as f32;
         let device = _device;
-        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("genny step") });
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("genny step"),
+        });
         for _ in 0..steps {
-            self.solver.encode_frame(&mut enc, queue, &AnatomyFrame::with_schedule(h, self.schedule));
+            self.solver.encode_frame(
+                &mut enc,
+                queue,
+                &AnatomyFrame::with_schedule(h, self.schedule),
+            );
         }
         queue.submit(Some(enc.finish()));
         Ok(())
     }
 
     /// Convenience for the reference pose suite: pose + matching activation.
-    pub fn step_protocol(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, pose: ProtocolPose, blend: f32, dt: f32) -> Result<(), AnatomyError> {
+    pub fn step_protocol(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pose: ProtocolPose,
+        blend: f32,
+        dt: f32,
+    ) -> Result<(), AnatomyError> {
         let spec = protocol_pose(&self.asset, pose).scaled(blend);
-        let act: Vec<f32> = protocol_activation(pose).iter().map(|a| a * blend).collect();
+        let act: Vec<f32> = protocol_activation(pose)
+            .iter()
+            .map(|a| a * blend)
+            .collect();
         self.step(device, queue, &spec, &act, dt)
     }
 
     /// Solved tissue cage positions (CPU readback).
-    pub fn read_cage(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Vec<[f32; 3]>, AnatomyError> {
-        Ok(self.solver.read_positions(device, queue)?.iter().map(|p| [p[0], p[1], p[2]]).collect())
+    pub fn read_cage(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<Vec<[f32; 3]>, AnatomyError> {
+        Ok(self
+            .solver
+            .read_positions(device, queue)?
+            .iter()
+            .map(|p| [p[0], p[1], p[2]])
+            .collect())
     }
 
     /// Current bone skinning matrices (world-from-bind).
@@ -190,15 +244,27 @@ impl GennyCharacter {
         cage.iter()
             .enumerate()
             .map(|(i, p)| {
-                let (rigid, rot) = blend_point(&self.mats, &self.cage_weights[i], [rest[i][0], rest[i][1], rest[i][2]]);
+                let (rigid, rot) = blend_point(
+                    &self.mats,
+                    &self.cage_weights[i],
+                    [rest[i][0], rest[i][1], rest[i][2]],
+                );
                 let o = mat_vec(&rot, self.rest_offset[i]);
-                [p[0] - rigid[0] - o[0], p[1] - rigid[1] - o[1], p[2] - rigid[2] - o[2]]
+                [
+                    p[0] - rigid[0] - o[0],
+                    p[1] - rigid[1] - o[1],
+                    p[2] - rigid[2] - o[2],
+                ]
             })
             .collect()
     }
 
     /// Final skin of Genny's own hull: skinning + tissue correction.
-    pub fn read_skin(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Vec<[f32; 3]>, AnatomyError> {
+    pub fn read_skin(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<Vec<[f32; 3]>, AnatomyError> {
         let cage = self.read_cage(device, queue)?;
         let corr = self.cage_correction(&cage);
         let lbs = self.lbs_skin();
@@ -230,7 +296,11 @@ impl GennyCharacter {
 
     /// Tissue correction carried to an embedded mesh: add this to the mesh's
     /// own skinned positions.
-    pub fn correction_for(&self, cage_correction: &[[f32; 3]], emb: &SkinEmbedding) -> Vec<[f32; 3]> {
+    pub fn correction_for(
+        &self,
+        cage_correction: &[[f32; 3]],
+        emb: &SkinEmbedding,
+    ) -> Vec<[f32; 3]> {
         emb.cage_vertices
             .iter()
             .zip(&emb.bary)
@@ -253,7 +323,11 @@ impl GennyCharacter {
         cage.iter()
             .enumerate()
             .map(|(i, p)| {
-                let (rigid, rot) = blend_point(&self.mats, &self.cage_weights[i], [rest[i][0], rest[i][1], rest[i][2]]);
+                let (rigid, rot) = blend_point(
+                    &self.mats,
+                    &self.cage_weights[i],
+                    [rest[i][0], rest[i][1], rest[i][2]],
+                );
                 let d = [p[0] - rigid[0], p[1] - rigid[1], p[2] - rigid[2]];
                 mat_t_vec(&rot, d)
             })
@@ -333,7 +407,26 @@ pub struct GennyConfig {
 
 impl Default for GennyConfig {
     fn default() -> Self {
-        Self { tether_weight: 0.01 }
+        Self {
+            tether_weight: 0.01,
+        }
+    }
+}
+
+impl GennyConfig {
+    /// Soft-tether weight for the optional pelvic tissue slice. With the
+    /// default 0.01 the canal wall contracts only ~4.7 % (gate fails);
+    /// 0.002 lets the active pelvic groups contract the lumen by ~12–21 %
+    /// while staying finite. 0.0 becomes unstable, so this is the tested
+    /// setting, not the default for every character.
+    pub const PELVIC_TETHER_WEIGHT: f32 = 0.002;
+
+    /// The tested configuration for a character with pelvic tissue.
+    #[must_use]
+    pub fn pelvic() -> Self {
+        Self {
+            tether_weight: Self::PELVIC_TETHER_WEIGHT,
+        }
     }
 }
 
@@ -408,13 +501,21 @@ fn orthonormalize(m: M3) -> M3 {
     let col = |c: usize| [m[0][c], m[1][c], m[2][c]];
     let n = |v: [f32; 3]| {
         let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-        if l > 1e-8 { [v[0] / l, v[1] / l, v[2] / l] } else { v }
+        if l > 1e-8 {
+            [v[0] / l, v[1] / l, v[2] / l]
+        } else {
+            v
+        }
     };
     let x = n(col(0));
     let y0 = col(1);
     let d = x[0] * y0[0] + x[1] * y0[1] + x[2] * y0[2];
     let y = n([y0[0] - d * x[0], y0[1] - d * x[1], y0[2] - d * x[2]]);
-    let z = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
+    let z = [
+        x[1] * y[2] - x[2] * y[1],
+        x[2] * y[0] - x[0] * y[2],
+        x[0] * y[1] - x[1] * y[0],
+    ];
     if !(x.iter().chain(&y).all(|v| v.is_finite())) || (x == [0.0; 3]) {
         return [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     }
@@ -453,7 +554,11 @@ fn cage_weights(asset: &AnatomyAsset, bridge: &AnatomyBridge) -> Vec<CageWeights
         .enumerate()
         .map(|(i, m)| {
             let mut v: Vec<(u32, f32)> = m.into_iter().collect();
-            v.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then(a.0.cmp(&b.0)));
+            v.sort_by(|a, b| {
+                b.1.partial_cmp(&a.1)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then(a.0.cmp(&b.0))
+            });
             v.truncate(4);
             let s: f32 = v.iter().map(|x| x.1).sum();
             let mut w = CageWeights::default();
@@ -495,14 +600,31 @@ fn embed_points(asset: &AnatomyAsset, pts: &[[f32; 3]], fade_out_m: f32) -> Skin
         let mut cand: Vec<(f32, usize)> = centers
             .iter()
             .enumerate()
-            .map(|(i, c)| ((c[0] - p[0]).powi(2) + (c[1] - p[1]).powi(2) + (c[2] - p[2]).powi(2), i))
+            .map(|(i, c)| {
+                (
+                    (c[0] - p[0]).powi(2) + (c[1] - p[1]).powi(2) + (c[2] - p[2]).powi(2),
+                    i,
+                )
+            })
             .collect();
         let k = 24.min(cand.len());
-        cand.select_nth_unstable_by(k.saturating_sub(1), |a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        cand.select_nth_unstable_by(k.saturating_sub(1), |a, b| {
+            a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)
+        });
         for &(_, ti) in &cand[..k] {
             let t = tets[ti];
-            let v: Vec<[f32; 3]> = (0..4).map(|k| [cage[t[k] as usize][0], cage[t[k] as usize][1], cage[t[k] as usize][2]]).collect();
-            let Some(b) = barycentric(&v, *p) else { continue };
+            let v: Vec<[f32; 3]> = (0..4)
+                .map(|k| {
+                    [
+                        cage[t[k] as usize][0],
+                        cage[t[k] as usize][1],
+                        cage[t[k] as usize][2],
+                    ]
+                })
+                .collect();
+            let Some(b) = barycentric(&v, *p) else {
+                continue;
+            };
             let outside = -b.iter().cloned().fold(f32::INFINITY, f32::min);
             let score = outside.max(0.0);
             if score < best.0 {
@@ -517,7 +639,11 @@ fn embed_points(asset: &AnatomyAsset, pts: &[[f32; 3]], fade_out_m: f32) -> Skin
             ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
         };
         let dist = best.0 * size;
-        let strength = if fade_out_m > 0.0 { (1.0 - dist / fade_out_m).clamp(0.0, 1.0) } else { 1.0 };
+        let strength = if fade_out_m > 0.0 {
+            (1.0 - dist / fade_out_m).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
         out.cage_vertices.push(t);
         out.bary.push(best.2);
         out.strength.push(strength);
@@ -528,12 +654,15 @@ fn embed_points(asset: &AnatomyAsset, pts: &[[f32; 3]], fade_out_m: f32) -> Skin
 fn barycentric(v: &[[f32; 3]], p: [f32; 3]) -> Option<[f32; 4]> {
     let e = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     let (a, b, c, d) = (e(v[1], v[0]), e(v[2], v[0]), e(v[3], v[0]), e(p, v[0]));
-    let det = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+    let det = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
+        + a[2] * (b[0] * c[1] - b[1] * c[0]);
     if det.abs() < 1e-14 {
         return None;
     }
     let solve = |x: [f32; 3], y: [f32; 3], z: [f32; 3]| {
-        (x[0] * (y[1] * z[2] - y[2] * z[1]) - x[1] * (y[0] * z[2] - y[2] * z[0]) + x[2] * (y[0] * z[1] - y[1] * z[0])) / det
+        (x[0] * (y[1] * z[2] - y[2] * z[1]) - x[1] * (y[0] * z[2] - y[2] * z[0])
+            + x[2] * (y[0] * z[1] - y[1] * z[0]))
+            / det
     };
     let l1 = solve(d, b, c);
     let l2 = solve(a, d, c);
@@ -551,7 +680,10 @@ mod tests {
         let sm = MeshSmoother::new(5, &tris);
         let mut f = vec![[1.0f32, 2.0, 3.0]; 5];
         sm.smooth(&mut f, 10);
-        assert!(f.iter().all(|v| (v[0] - 1.0).abs() < 1e-6 && (v[2] - 3.0).abs() < 1e-6));
+        assert!(
+            f.iter()
+                .all(|v| (v[0] - 1.0).abs() < 1e-6 && (v[2] - 3.0).abs() < 1e-6)
+        );
         let mut g = vec![[0.0f32; 3]; 5];
         g[0] = [1.0, 0.0, 0.0];
         sm.smooth(&mut g, 4);
@@ -560,9 +692,16 @@ mod tests {
 
     #[test]
     fn barycentric_reproduces_point() {
-        let v = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let v = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ];
         let b = barycentric(&v, [0.2, 0.3, 0.1]).unwrap();
-        assert!((b[1] - 0.2).abs() < 1e-6 && (b[2] - 0.3).abs() < 1e-6 && (b[3] - 0.1).abs() < 1e-6);
+        assert!(
+            (b[1] - 0.2).abs() < 1e-6 && (b[2] - 0.3).abs() < 1e-6 && (b[3] - 0.1).abs() < 1e-6
+        );
     }
 
     #[test]
@@ -594,7 +733,12 @@ mod tests {
     #[test]
     fn embedding_own_skin_matches_asset_binding_inside() {
         let asset = generate_anatomy(&AnatomyDna::default()).unwrap();
-        let pts: Vec<[f32; 3]> = asset.rest_positions().iter().take(200).map(|p| [p[0], p[1], p[2]]).collect();
+        let pts: Vec<[f32; 3]> = asset
+            .rest_positions()
+            .iter()
+            .take(200)
+            .map(|p| [p[0], p[1], p[2]])
+            .collect();
         let emb = embed_points(&asset, &pts, 0.05);
         let cage = asset.tet_positions();
         for (i, p) in pts.iter().enumerate() {
@@ -605,7 +749,10 @@ mod tests {
                 }
             }
             for a in 0..3 {
-                assert!((q[a] - p[a]).abs() < 1e-3, "embedding reproduces vertex {i}");
+                assert!(
+                    (q[a] - p[a]).abs() < 1e-3,
+                    "embedding reproduces vertex {i}"
+                );
             }
         }
     }
