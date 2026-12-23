@@ -103,6 +103,7 @@ garage! {
     moleskin
     sharkskin
     cretonne
+    jacquard
 }
 
 /// One vehicle with its gear part way out: `k` = 0 stowed, 1 at work.
