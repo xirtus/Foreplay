@@ -5,8 +5,8 @@ use foreplay_anatomy::{AnatomyDna, generate_anatomy};
 fn pelvic_slice_appends_validated_tissue_and_is_deterministic() {
     let a = generate_anatomy(&AnatomyDna::default()).unwrap();
     for (sex, tets, verts, skin, tris) in [
-        (PelvicSex::Female, 408usize, 180usize, 40usize, 64usize),
-        (PelvicSex::Male, 72, 36, 0, 0),
+        (PelvicSex::Female, 552usize, 244usize, 72usize, 112usize),
+        (PelvicSex::Male, 216, 100, 32, 48),
     ] {
         let (p, s) = with_pelvic_system(&a, sex).expect("pelvic slice validates");
         assert_eq!(s.group_base as usize, a.tissue_group_names().len());
@@ -19,15 +19,15 @@ fn pelvic_slice_appends_validated_tissue_and_is_deterministic() {
         assert_eq!(p.rest_positions().len(), a.rest_positions().len() + skin);
         assert_eq!(
             p.tissue_group_names().len(),
-            a.tissue_group_names().len() + 6
+            a.tissue_group_names().len() + 7
         );
-        assert_eq!(p.tissue_group_names().len(), 23);
+        assert_eq!(p.tissue_group_names().len(), 24);
         // New tets use only the six appended group ids.
         let n0 = a.tetrahedra().len();
         assert!(
             p.tet_groups()[n0..]
                 .iter()
-                .all(|g| *g >= s.group_base && *g < 23)
+                .all(|g| *g >= s.group_base && *g < 24)
         );
         assert!(p.tet_groups()[..n0].iter().all(|g| *g < s.group_base));
         // Determinism: the second build is canonically identical.
@@ -51,8 +51,8 @@ fn pelvic_slice_appends_validated_tissue_and_is_deterministic() {
             }
             assert_eq!(
                 edges.values().filter(|c| **c == 1).count(),
-                16,
-                "two 8-edge open rims"
+                32,
+                "four 8-edge open rims (canal + anal)"
             );
             assert!(edges.values().all(|c| *c <= 2));
             // Every appended skin vertex is embedded in a new tet by a
@@ -65,7 +65,7 @@ fn pelvic_slice_appends_validated_tissue_and_is_deterministic() {
                 assert!(b.tet as usize >= n0, "lumen skin binds to appended tets");
             }
         } else {
-            assert_eq!(p.rest_positions().len(), a.rest_positions().len());
+            assert_eq!(p.rest_positions().len(), a.rest_positions().len() + 32);
         }
     }
 }

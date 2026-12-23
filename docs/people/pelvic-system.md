@@ -44,15 +44,18 @@ PelvicSliceSummary)`:
 | --- | --- | --- |
 | hollow tet tube, 8 sectors, 5 stations, wall 0.004 h | vaginal canal (introitus → apex, 1.6–2.7 cm radius) | — |
 | hollow tet tube, 6 sectors, 3 stations | urethra (bladder neck → perineum, 3.7–4.2 mm radius) | same |
+| hollow tet tube, 8 sectors, 4 stations | posterior anal canal (inner radius 0.0065–0.0075 h, open perineal rim) | same |
 | hollow tet "sleeve", 8 sectors, 4 stations | perineal + levator activation groups (4) | — |
 | lumen-wall skin (new skin verts, open tube) | 40 v / 64 tris | 0 |
-| tissue groups appended | 6 | 6 |
+| tissue groups appended | 7 | 7 |
 
 Counts (default 1.75 m asset): base 1,096 tets / 599 tet verts / 1,368 skin
-verts / 17 tissue groups → female **1,504 tets, 779 tet verts, 1,408 skin
-verts, 23 groups**; male **1,168 tets, 635 tet verts, 23 groups**. New data:
-female 408 tets / 180 tet verts / 40 skin verts / 64 skin tris / 144 fibre
-points; male 72 / 36 / 0 / 0 / 0.
+verts / 17 tissue groups → female **1,648 tets, 843 tet verts, 1,440 skin
+verts, 24 groups**; male **1,312 tets, 699 tet verts, 1,400 skin verts, 24
+groups**. New data: female 552 tets / 244 tet verts / 72 skin verts / 112
+skin tris / 144 fibre points; male 216 / 100 / 32 / 48 / 0. (After the gate
+fix, the canal-wall tube got fibre guides; the anal canal tube adds 144
+tets and its own open inner wall.)
 
 ### Groups and fibres (what is honest and what is not)
 
@@ -93,8 +96,10 @@ the VBD solver, not a per-muscle canonical fibre.
 * The lumen wall therefore goes through `GennyCharacter::read_skin`'s
   existing "skin = linear blend + tet barycentric correction" path, i.e. it
   is the same mechanism as the generated skin hull.
-* **No anal canal** in this slice. No external introitus opening in the
-  `foreplay-people` MHR external layer yet; the two layers are not fused.
+* The posterior anal canal is an additional hollow tet tube with an open
+  perineal rim and its own lumen-wall skin; there is no external anus mesh.
+  No external introitus opening in the `foreplay-people` MHR external layer
+  yet; the two layers are not fused.
 * All anatomy is standard, non-sexualised, adult external/pelvic anatomy;
   no arousal/erotic content, no state controls here.
 
@@ -119,8 +124,8 @@ Run: `cargo run --release -p foreplay-render --example genny_pelvic_probe`
 → adapter: Apple M5.
 
 Observed:
-* `AnatomyBridge::from_asset` accepts the appended asset: 1,504 tets, 23
-  groups, 1,408 skin verts; no special bridge code.
+* `AnatomyBridge::from_asset` accepts the appended asset: 1,648 tets, 24
+  groups, 1,440 skin verts; no special bridge code.
 * Activation reaches the appended groups: `activation_target = 1`,
   `active_strain ≈ 1` at 60 and 120 frames; the cage stays finite.
 * Initial run: new pelvic tet vertices moved up to 3.32 mm, but the canal
@@ -161,7 +166,7 @@ Observed:
 | skin binds to appended tets (unit barycentric, validate) | pass |
 | GPU: activation reaches new groups, bounded, finite | pass (see probe) |
 | GPU: activation contracts the lumen ring ≥5 % | **pass** — 21.25 % max at 60 frames (`pelvic_opening_gate` test) |
-| distinct canonical muscle lofts, erectile bodies, anal canal | **not implemented** |
+| distinct canonical muscle lofts, erectile bodies | **not implemented** |
 | external skin fusion with `foreplay-people` vulva / penis | **not implemented** |
 | performance | not benchmarked yet; GPU probe run ≈ seconds, asset validation build 0.15 s in debug test |
 
@@ -183,7 +188,7 @@ CARGO_TARGET_DIR=/tmp/genny-anatomy-detail-target cargo run --release -p forepla
    `GennyConfig::pelvic()` + activate the wall group → 21 % contraction,
    automated GPU test `pelvic_opening_gate`.
 3. Fuse the open lumen with the external layer (introitus continuity), add
-   the anal canal, urethral meatus at the glans, and the female
+   the external anus ring, urethral meatus at the glans, and the female
    clitoral/vestibular erectile bodies.
 4. Bind `foreplay-people` skin vertices near the opening into the new tets
    (via the existing `GennyCharacter::embed_mesh` path) and measure the

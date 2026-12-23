@@ -46,6 +46,7 @@ pub const GROUP_SUFFIXES: &[&str] = &[
     "pelvic_bulbospongiosus_r",
     "pelvic_levator_l",
     "pelvic_levator_r",
+    "pelvic_anal_canal_wall",
 ];
 
 /// Counts of what an optional pelvic slice added.
@@ -139,6 +140,7 @@ struct Builder {
     fiber_runs: Vec<(u32, u32)>, // (first_point, point_count) of appended guides
     /// (skin position, inward normal, uv, first tet that contains it)
     lumen_skin: Vec<([f32; 3], [f32; 3], [f32; 2], u32)>,
+    lumen_skin_vid: Vec<u32>,
     lumen_tris: Vec<[u32; 3]>,
     group_base: u32,
 }
@@ -193,6 +195,7 @@ impl Builder {
                 ]);
                 if skin {
                     inner_skin_ids.push(self.lumen_skin.len() as u32);
+                    self.lumen_skin_vid.push(base + ((k * ns + j) * 2) as u32);
                     self.lumen_skin.push((
                         self.verts[base as usize + ((k * ns + j) * 2)],
                         [-radial[0], -radial[1], -radial[2]],
@@ -340,6 +343,7 @@ pub fn with_pelvic_system(
         fiber_dirs: Vec::new(),
         fiber_runs: Vec::new(),
         lumen_skin: Vec::new(),
+        lumen_skin_vid: Vec::new(),
         lumen_tris: Vec::new(),
         group_base: base,
     };
@@ -402,6 +406,22 @@ pub fn with_pelvic_system(
         6,
         &|_k, _j| base + 1,
         false,
+        false,
+    );
+
+    // Anal canal (both sexes): a short posterior hollow tube with an open
+    // rim at the perineal skin; no external anus mesh yet.
+    let an0 = [0.0, y0 - 0.055 * h, z0 - 0.030 * h];
+    let an1 = [0.0, y0 - 0.020 * h, z0 - 0.010 * h];
+    b.tube(
+        an0,
+        an1,
+        (0.0065 * h, 0.0075 * h),
+        (0.0095 * h, 0.0105 * h),
+        4,
+        8,
+        &|_k, _j| base + 6,
+        true,
         false,
     );
 
@@ -506,7 +526,7 @@ pub fn with_pelvic_system(
             sb.weights[0] = 1.0;
             sb.tet = t0 as u32 + *tet;
             let tt = arrays.tetrahedra[sb.tet as usize];
-            let tv = v0 + i as u32 * 2;
+            let tv = v0 + b.lumen_skin_vid[i];
             if let Some(slot) = tt.iter().position(|&x| x == tv) {
                 sb.bary[slot] = 1.0;
             } else {
