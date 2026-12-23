@@ -39,7 +39,21 @@ impl Landmark {
         m.make_solid(0.5);
         Ok(m)
     }
+
+    /// The light form for seeing it from afar: the recipe's own far form when [`FAR`] lists
+    /// one, otherwise the model with only the pieces that can be seen from outside
+    /// ([`crate::landmark_far::far_of`]). Same storeys, each piece on the same storey as in the
+    /// full model, so the full pieces can be swapped in storey by storey before it breaks.
+    pub fn build_far(&self) -> Result<BuildingModel, String> {
+        match FAR.iter().find(|(id, _)| *id == self.id) {
+            Some((_, far)) => far(),
+            None => Ok(crate::landmark_far::far_of(&(self.build)()?)),
+        }
+    }
 }
+
+/// Landmarks with a far form of their own, by id.
+pub const FAR: &[(&str, fn() -> Result<BuildingModel, String>)] = &[];
 
 /// One line per set.
 pub const SETS: &[(&str, &[Landmark])] = &[
@@ -69,6 +83,7 @@ pub const SETS: &[(&str, &[Landmark])] = &[
     ("Berlin", crate::city_berlin::SET),
     ("Giza", crate::giza_khufu::SET),
     ("Giza, the younger pyramids", crate::giza_khafre::SET),
+    ("Giza, the Sphinx", crate::giza_sphinx::SET),
 ];
 
 /// All landmarks of all sets.

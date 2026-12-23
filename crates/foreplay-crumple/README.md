@@ -43,6 +43,7 @@ not because somebody drew a dented version.
 | Velvet | yellow wedge of 1971, vee-eight behind two seats, transaxle | about 300 | 1.42 t |
 | Charmeuse | carbon two-seater in the manner of a sixties racer, doors that swing up and forward, blown vee-eight under glass | about 295 | 1.35 t |
 | Houndstooth | two-door sports saloon of the eighties, square flared arches, tall tail wing, four in a row leaning over | about 305 | 1.24 t |
+| Houndstooth-v2 | the same saloon drawn a second time from measurements: outline, glass, lamps, grille, wing, framed doors and dashboard; the first one stays | about 305 | 1.25 t |
 | Melton | long four-door saloon of the seventies, four framed doors, upright chrome grille that lifts with the hood | about 345 | 1.97 t |
 | Madras | half coupe, half pickup, 1970, split black grille, grained roof, long ribbed bed | about 315 | 1.68 t |
 | Batik | long pickup coupe of 1970, pointed nose with four lamps deep in one mouth, scooped hood | about 310 | 1.68 t |

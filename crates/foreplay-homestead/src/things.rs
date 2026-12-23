@@ -6,6 +6,7 @@
 use crate::craft;
 use crate::dress::{OAK, WHITE, at, plate, scheme};
 use crate::look::Look;
+use crate::mainstreet;
 use crate::mesh::{HouseMesh, P, Pen, PlantKind};
 use crate::victorian;
 use bevy_math::{Quat, Vec3};
@@ -162,7 +163,7 @@ fn mug(p: &mut Pen, c: C, r: f32, h: f32) {
 }
 
 /// Upright books of random size and colour between `x0` and `x1`.
-fn books(p: &mut Pen, x0: f32, x1: f32, y: f32, z: f32, room: f32, salt: u32) {
+pub(crate) fn books(p: &mut Pen, x0: f32, x1: f32, y: f32, z: f32, room: f32, salt: u32) {
     const INK: [C; 9] = [
         [0.30, 0.05, 0.04],
         [0.04, 0.09, 0.17],
@@ -776,6 +777,28 @@ fn thing(p: &mut Pen, i: &Item, sch: &crate::dress::Scheme, room: &Room) {
     } else {
         [WALNUT, OAK, [0.33, 0.185, 0.09], [0.55, 0.385, 0.225]][(p.chance(77) * 3.99) as usize]
     };
+    if let (Some(what), RoomKind::SalesFloor) = (sch.trade, room.kind) {
+        let oak = [0.265, 0.125, 0.052];
+        let done = match i.kind {
+            I::Shelving => mainstreet::wall_case(p, [w, d, h], oak, what),
+            I::CashDesk => mainstreet::counter(p, [w, d, h], oak, what),
+            I::Monitor => mainstreet::till(p, w, d, h),
+            I::Box => mainstreet::package(p, [w, d, h], what),
+            I::CeilingLight => mainstreet::shop_lamp(p, x, h),
+            _ => {
+                return thing(
+                    p,
+                    i,
+                    &crate::dress::Scheme {
+                        trade: None,
+                        ..*sch
+                    },
+                    room,
+                );
+            }
+        };
+        return done;
+    }
     match i.kind {
         I::Sofa | I::Armchair if sch.era == Era::Victorian => {
             const VELVET: [C; 4] = [
