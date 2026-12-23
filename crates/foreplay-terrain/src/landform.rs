@@ -29,7 +29,7 @@ pub mod masks;
 pub mod paths;
 pub mod route;
 pub mod shape;
-mod wear;
+pub mod wear;
 
 pub use bedrock::{Bed, Bedrock, BedrockConfig};
 pub use carve::{CarveConfig, CarveOutput, carve_bedrock};
@@ -42,6 +42,7 @@ pub use route::{
     FormedRoute, LandRoute, RouteCarveConfig, RouteCarveOutput, RouteShaping, RouteStation,
     WaterCrossing, carve_with_routes,
 };
+pub use wear::{WearAt, Worn, wear};
 pub use shape::{DistortConfig, TerraceConfig, TerraceOutput, distort_field, terrace};
 
 use crate::{

@@ -215,11 +215,14 @@ fn paint(f: Finish, trim: &Trim) -> Paint {
         Finish::Steel | Finish::Tube => m([0.40, 0.40, 0.41], 1.0, 0.45, 0.45),
         Finish::Iron => m([0.10; 3], 0.5, 0.65, 0.4),
         Finish::Silver => m([0.46, 0.46, 0.47], 0.55, 0.45, 0.9),
+        Finish::Brushed => m([0.50, 0.495, 0.48], 0.95, 0.40, 1.0),
+        Finish::Copper => m([0.72, 0.38, 0.23], 1.0, 0.24, 0.9),
         Finish::Alloy => m([0.70, 0.70, 0.71], 1.0, 0.32, 0.6),
         Finish::Glass | Finish::Pane => clear([0.02, 0.03, 0.028], 0.22),
         Finish::LampGlass => clear([0.5, 0.52, 0.53], 0.10),
         Finish::RedLens => clear([0.42, 0.008, 0.006], 0.80),
         Finish::AmberLens => clear([0.60, 0.17, 0.01], 0.75),
+        Finish::BlueLens => clear([0.03, 0.10, 0.62], 0.75),
         Finish::Tape => Paint { mat: mat::GLOSS_PAINT, ..m([0.23, 0.008, 0.015], 0.0, 0.3, 1.0) },
         Finish::Red => Paint { mat: mat::GLOSS_PAINT, ..m([0.42, 0.01, 0.01], 0.0, 0.2, 1.0) },
         Finish::Amber => Paint { mat: mat::GLOSS_PAINT, ..m([0.60, 0.17, 0.01], 0.0, 0.2, 1.0) },
@@ -236,7 +239,7 @@ fn paint(f: Finish, trim: &Trim) -> Paint {
 }
 
 fn see_through(f: Finish) -> bool {
-    matches!(f, Finish::Glass | Finish::Pane | Finish::LampGlass | Finish::RedLens | Finish::AmberLens)
+    matches!(f, Finish::Glass | Finish::Pane | Finish::LampGlass | Finish::RedLens | Finish::AmberLens | Finish::BlueLens)
 }
 
 /// What can be drawn in one go: everything solid, and everything one can see through.

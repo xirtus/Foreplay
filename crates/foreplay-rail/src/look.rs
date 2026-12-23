@@ -35,6 +35,8 @@ pub enum Kind {
     Burr,
     /// A veneered panel: burr field, light and dark stringing, a spray of flowers let in.
     Marquetry,
+    /// Squared stone laid in courses, weathered.
+    Masonry,
     /// Creosoted sleeper out in the weather.
     Sleeper,
     /// Floorboards, waxed.
@@ -105,7 +107,7 @@ pub mod of {
     pub const GILT: Finish = finish(Kind::Gilt, 0.95, 0.66, 0.25);
     pub const TEAK: Finish = finish(Kind::Wood, 0.330, 0.118, 0.036);
     pub const MAHOGANY: Finish = finish(Kind::Wood, 0.215, 0.054, 0.020);
-    pub const ROSEWOOD: Finish = finish(Kind::Wood, 0.100, 0.030, 0.016);
+    pub const ROSEWOOD: Finish = finish(Kind::Wood, 0.150, 0.046, 0.024);
     pub const SATINWOOD: Finish = finish(Kind::Wood, 0.560, 0.320, 0.105);
     pub const EBONY: Finish = finish(Kind::Wood, 0.020, 0.013, 0.010);
     pub const OAK: Finish = finish(Kind::Wood, 0.380, 0.215, 0.095);
@@ -265,7 +267,7 @@ fn spray(p: Vec2, tall: f32, seed: u32) -> (u8, f32) {
     // vase
     take(Vec2::new(q.x / 0.24, (q.y + tall * 0.86) / 0.20).length() - 1.0, 3);
     take((q.x - 0.13).max((q.y + tall * 0.69).abs() - 0.035), 2);
-    take(q.x - 0.016 - if q.y < -0.6 * tall || q.y > 0.8 * tall { 1.0 } else { 0.0 }, 4);
+    take(q.x - 0.016 + if q.y < -0.6 * tall || q.y > 0.8 * tall { 1.0 } else { 0.0 }, 4);
     for k in 0..n as i32 {
         let y = tall * (-0.52 + 1.22 * k as f32 / n);
         let reach = 0.72 * (1.0 - 0.45 * k as f32 / n);
@@ -645,14 +647,14 @@ pub fn shade(shape: &Shape, seed: u32, p: Vec3, n: Vec3, px: f32) -> Surface {
             s.base = tint.lerp(Vec3::new(0.72, 0.62, 0.50), step(0.45, 0.75, cloud) * 0.75);
             s.rough = 0.62;
             let gold = Vec3::from(of::GILT.tint);
-            let m = small * 0.30;
+            let m = small * 0.21;
             let mut gild = 0.0f32;
             if edge < m {
                 s.base = Vec3::new(0.60, 0.50, 0.35);
                 let a = if hu - uv.x.abs() < hv - uv.y.abs() { uv.y } else { uv.x };
                 let q = Vec2::new((a / (m * 1.7)).rem_euclid(1.0) - 0.5, edge / m - 0.5);
                 let wave = q.y - 0.24 * (q.x * TAU).sin();
-                if wave.abs() < 0.05 { gild = 1.0; }
+                if wave.abs() < 0.04 { gild = 1.0; }
                 for k in [-0.35f32, -0.1, 0.15, 0.4] {
                     let c = Vec2::new(k, 0.24 * (k * TAU).sin());
                     if leaf(q, c, c + Vec2::new(0.13, if k.abs() > 0.2 { -0.26 } else { 0.26 }), 0.05) < 0.0 {
@@ -763,6 +765,32 @@ pub fn shade(shape: &Shape, seed: u32, p: Vec3, n: Vec3, px: f32) -> Surface {
             s.base = s.base.lerp(Vec3::new(0.15, 0.085, 0.05), 0.35 * r(4));
             s.rough = 0.9;
             bump(&mut s, 0.0015, &|p| fbm(p * 240.0, seed, 3) * 0.0016);
+        }
+        Kind::Masonry => {
+            // courses lie level; stones run along whichever way the wall faces
+            let q = if n.y.abs() > 0.75 { Vec2::new(p.x, p.z) } else if n.x.abs() > n.z.abs() { Vec2::new(p.z, p.y) } else { Vec2::new(p.x, p.y) };
+            let row = (q.y / 0.36).floor();
+            let long = 0.62 + 0.25 * hash(row as i32, 3, 1, 5);
+            let c = q.x / long + 0.5 * row + hash(row as i32, 1, 1, 9);
+            let (i, j) = (c.floor() as i32, row as i32);
+            let own = |k| hash(i, j, k, seed);
+            // the way to the nearest joint, metres
+            let gap = |q: Vec2| { let c = (q.x / long + 0.5 * row + hash(j, 1, 1, 9)).rem_euclid(1.0); let r = (q.y / 0.36).rem_euclid(1.0); (c.min(1.0 - c) * long).min(r.min(1.0 - r) * 0.36) };
+            let joint = (1.0 - step(0.004, 0.012, gap(q))) * seen(0.012, px);
+            let old = fbm(drift * 0.55, 5, 4);
+            let run = fbm(Vec3::new(drift.x * 1.8, drift.y * 0.16, drift.z * 1.8), 8, 4);
+            s.base = tint * (0.70 + 0.55 * own(4)) * Vec3::new(1.0 + 0.10 * (own(5) - 0.5), 1.0, 1.0 - 0.18 * (own(6) - 0.5)) * (0.75 + 0.5 * fbm(drift * 9.0, 3, 4));
+            // soot and rain streaks, lichen, moss low down in the joints
+            s.base = s.base.lerp(Vec3::new(0.060, 0.056, 0.050), 0.75 * step(0.46, 0.74, run) + 0.25 * joint);
+            s.base = s.base.lerp(Vec3::new(0.30, 0.29, 0.20), 0.5 * step(0.60, 0.72, fbm(drift * 3.1, 12, 4)));
+            s.base = s.base.lerp(Vec3::new(0.055, 0.075, 0.022), 0.6 * step(0.56, 0.70, old) * (0.35 + 0.65 * joint));
+            s.rough = 0.92;
+            bump(&mut s, 0.006, &|p| {
+                let q = if n.y.abs() > 0.75 { Vec2::new(p.x, p.z) } else if n.x.abs() > n.z.abs() { Vec2::new(p.z, p.y) } else { Vec2::new(p.x, p.y) };
+                // rock-faced: each stone swells out from its joints
+                let g = gap(q);
+                0.030 * step(0.0, 0.10, g) * seen(0.05, px) + 0.028 * fbm(p * 11.0, seed ^ (i as u32).wrapping_mul(31) ^ j as u32, 4) * step(0.0, 0.03, g)
+            });
         }
         Kind::Earth => {
             s.base = tint * (0.6 + 0.8 * fbm(drift * 12.0, 3, 4)) * (0.8 + 0.4 * noise(drift * 230.0, 4));

@@ -8,6 +8,7 @@
 //! along the nave and choir and round the apse. [`CathedralSpec::twin_spires`] gives a church of
 //! the Cologne kind from the same recipe.
 
+use crate::carved_wall::{CarvedWall, lunette};
 use crate::building_model::{BuildingModel, Storey, Stuff};
 use crate::building_trim::{join, shifted, soft_box};
 use crate::building_pieces::{PieceLod, PieceMesh};
@@ -410,6 +411,21 @@ fn carved_arch(m: &mut BuildingModel, face: &Cell, spring: f64, arch: &Pointed, 
     }
 }
 
+/// Spanish Gothic carving on the wall `c` between `u[0]` and `u[1]`, `h` high from the floor.
+fn carved_wall(m: &mut BuildingModel, c: &Cell, u: [f64; 2], h: f64) {
+    let w = CarvedWall::new(u[1] - u[0], h);
+    relief(m, [w.mesh(true), w.mesh(false)], c.at((u[0] + u[1]) * 0.5, 0.0, 0.0), cell_turn(c));
+}
+
+fn relief(m: &mut BuildingModel, mesh: [PieceMesh; 2], at: DVec3, turn: DMat3) {
+    let was = (m.bears, std::mem::replace(&mut m.tint, CARVED));
+    m.bears = false;
+    let [fine, far] = mesh;
+    let shape = m.shape_lods(vec![PieceLod { mesh: fine, min_px: 210.0 }, PieceLod { mesh: far, min_px: 0.0 }], ROCK);
+    m.place(shape, at, turn, DVec3::ONE);
+    (m.bears, m.tint) = was;
+}
+
 /// What stands under and beside a bay.
 #[derive(Clone, Copy, PartialEq)]
 struct Sort {
@@ -451,6 +467,9 @@ fn bay(s: &CathedralSpec, l: &Levels, cell: &Cell, sort: Sort) -> BuildingModel 
         ring_of(m, cell, mid, spring, &arch, [0.0, 0.36], [-0.2, 0.62], 7);
         panels(m, |m| wall_round(m, cell, [0.0, w], [0.0, l.trib[0]], [-0.6, 0.6], PANELS, &[Gap::Arch { u: mid, sill: 2.6, spring, arch, d: 0.36 }], 0.006, ROCK));
         window(m, cell, mid, &WindowSpec { sill: 2.6, spring, arch, lights: 2, bar: 0.24, z: [-0.18, 0.18], glazed: true, stuff: ROCK });
+        if s.carved {
+            carved_wall(m, &inside, [0.75, w - 0.75], 2.55);
+        }
     }
     string_course(m, &inside, [0.0, w], l.trib[0] - 0.12, 0.0, &drip(0.24, 0.26), 1.4, ROCK);
     // tribune: one arch over two or three smaller ones
@@ -486,7 +505,7 @@ fn bay(s: &CathedralSpec, l: &Levels, cell: &Cell, sort: Sort) -> BuildingModel 
     let a = s.aisle;
     // aisle vaults, with those of the tribune
     for (k, y0, top, rows) in [(0.0, l.spring, s.aisle_height, 5), (1.0, l.spring, s.aisle_height, 5), (0.0, l.trib[0] + s.tribune * 0.35, l.trib[1] + 0.1, 4)] {
-        let (z0, z1) = (k * a + 0.35, (k + 1.0) * a - if k > 0.0 { 0.0 } else { 0.05 });
+        let (z0, z1) = (k * a + if k > 0.0 { 0.0 } else { 0.35 }, (k + 1.0) * a - if k > 0.0 { 0.0 } else { 0.02 });
         let p = |u: f64, z: f64| cell.at(u, y0, z);
         let rise = top - y0;
         rib_vault(m, &VaultSpec {
@@ -543,6 +562,13 @@ fn bay(s: &CathedralSpec, l: &Levels, cell: &Cell, sort: Sort) -> BuildingModel 
         let over = (spring + arch.rise(0.45) + 0.2).max(top);
         panels(m, |m| wall_round(m, &p, [0.0, w], [0.0, over], [-0.7, 0.0], PANELS, &[Gap::Arch { u, sill: 2.7, spring, arch, d: 0.42 }], 0.006, ROCK));
         window(m, &p, u, &WindowSpec { sill: 2.7, spring, arch, lights: 4, bar: 0.20, z: [-0.52, -0.22], glazed: true, stuff: ROCK });
+        if s.carved {
+            let back = p.back().moved(-0.7, 0.0);
+            // seen from inside the first part lies on the right
+            let end = |at_joint: bool| if at_joint { 0.84 } else { 0.02 };
+            let u = [end(i + 1 == n as u32), back.width() - end(i == 0)];
+            carved_wall(m, &back, u, 2.62);
+        }
         string_course(m, &p, [0.0, w], 2.25, 0.0, &drip(0.24, 0.32), 1.5, ROCK);
         string_course(m, &p, [0.0, w], over - 0.05, 0.0, &cornice(0.45, 0.6), 1.3, ROCK);
         parapet(m, &p, [0.0, w], over + 0.55, 0.12, 1.1, 4, ROCK);
@@ -625,6 +651,19 @@ fn joint(s: &CathedralSpec, l: &Levels, sort: Sort, major: bool) -> BuildingMode
         kit.colonnette(m, at(2.0 * a - 0.05, 0.0) + DVec3::X * x, 0.13, l.spring, id);
     }
     let wide = 1.45;
+    if s.carved && s.chapel > 2.0 {
+        // the two sides of the pier face the chapels
+        // the slabs stand clear of the set-off half way up
+        let (x, z0, z1) = ((wide + 0.15) * 0.5 + 0.08, 2.0 * a + 0.28, far - 0.72);
+        for c in [Cell::flat(v3(x, 0.0, z1), v3(x, 0.0, z0)), Cell::flat(v3(-x, 0.0, z0), v3(-x, 0.0, z1))] {
+            carved_wall(m, &c, [0.0, c.width()], l.spring);
+            let (half, rise) = (c.width() * 0.5 - 0.10, s.aisle_height - l.spring - 0.42);
+            if rise > 1.0 && half > 1.0 {
+                let at = c.at(c.width() * 0.5, l.spring, wide * 0.5 - x);
+                relief(m, [true, false].map(|fine| lunette(half, rise, 0.17, fine)), at, cell_turn(&c));
+            }
+        }
+    }
     let top = l.wall - 2.6;
     // the upper pier stands far out, so that the flight clears both aisles
     let foot = far - (s.chapel * 0.45).max(2.2);
@@ -1100,9 +1139,7 @@ pub fn notre_dame(s: &CathedralSpec) -> Result<BuildingModel, ClassicalError> {
         }
     }
     // transept arms
-    let arm = s.transept_length * 0.5 - r;
-    let k = (arm / s.aisle.min(s.bay * 1.05)).round().max(1.0);
-    let ab = arm / k;
+    let (k, ab) = arms(s);
     {
         let c = Cell::flat(line(-ab * 0.5, 0.0), line(ab * 0.5, 0.0));
         let sorts = [true, false].map(|arcade| Sort { arcade, outer: false });
@@ -1111,7 +1148,7 @@ pub fn notre_dame(s: &CathedralSpec) -> Result<BuildingModel, ClassicalError> {
         for e in [-1.0, 1.0] {
             for f in [-1.0, 1.0] {
                 let yaw = if f > 0.0 { 0.0 } else { PI };
-                for i in 0..k as u32 {
+                for i in 0..k {
                     let x = e * (r + ab * (f64::from(i) + 0.5));
                     let inside = usize::from(x.abs() > r + 2.0 * s.aisle);
                     parts[inside].put(m, line(x, zc + f * tw), yaw);
@@ -1138,7 +1175,9 @@ pub fn notre_dame(s: &CathedralSpec) -> Result<BuildingModel, ClassicalError> {
         let c = axis_cell(p, DVec3::Z);
         panels(m, |m| { stone(m, &c, &[v2(-0.8, l.ribs), v2(0.8, l.ribs), v2(0.8, l.wall + 0.65), v2(-0.8, l.wall + 0.65)], [-0.8, 0.8], 0.0, ROCK); });
     }
-    main_vaults(m, s, &l, k as u32, ab);
+    for v in high_vaults(s) {
+        rib_vault(m, &v);
+    }
     roofs(m, &kit, s, &l);
     fleche(m, v3(0.0, s.ridge - 3.6, zc), s.fleche);
     // copper apostles on the roofs round it
@@ -1193,7 +1232,19 @@ fn footprint(s: &CathedralSpec) -> Vec<DVec2> {
     p
 }
 
-fn main_vaults(m: &mut BuildingModel, s: &CathedralSpec, l: &Levels, arm_bays: u32, ab: f64) {
+/// Bays in each arm of the transept, and the length of one.
+fn arms(s: &CathedralSpec) -> (u32, f64) {
+    let arm = (s.transept_length - s.nave) * 0.5;
+    let k = (arm / s.aisle.min(s.bay * 1.05)).round().max(1.0);
+    (k as u32, arm / k)
+}
+
+/// The high vaults of a cathedral in the order they are built, for painters. Their pieces are the
+/// ones with a vault's tints above [`VaultSpec::supports`].
+pub fn high_vaults(s: &CathedralSpec) -> Vec<VaultSpec> {
+    let l = Levels::new(s);
+    let (arm_bays, ab) = arms(s);
+    let mut out = Vec::new();
     let r = s.nave * 0.5 - 0.6;
     let (zc, ze, tw) = (-s.crossing(), -s.choir_end(), s.transept * 0.5);
     let h = s.vault - l.ribs;
@@ -1214,7 +1265,7 @@ fn main_vaults(m: &mut BuildingModel, s: &CathedralSpec, l: &Levels, arm_bays: u
             } else {
                 (vec![p(-r, a), p(r, a), p(r, b), p(-r, b)], vec![across, wall, across, wall])
             };
-            rib_vault(m, &VaultSpec { supports, sides, crown: v3(0.0, s.vault, mid), ..base.clone() });
+            out.push(VaultSpec { supports, sides, crown: v3(0.0, s.vault, mid), ..base.clone() });
             i += k;
         }
     };
@@ -1225,16 +1276,17 @@ fn main_vaults(m: &mut BuildingModel, s: &CathedralSpec, l: &Levels, arm_bays: u
     // apse: ribs from every pier to one boss
     let n = s.apse_bays;
     let supports = (0..=n).map(|i| { let a = PI * f64::from(i) / f64::from(n); p(r * a.cos(), ze - r * a.sin()) }).collect();
-    rib_vault(m, &VaultSpec { supports, sides: vec![wall; n as usize], crown: v3(0.0, s.vault, ze), closed: false, ..base.clone() });
+    out.push(VaultSpec { supports, sides: vec![wall; n as usize], crown: v3(0.0, s.vault, ze), closed: false, ..base.clone() });
     // arms
     let q = tw - 0.6;
     for e in [-1.0, 1.0] {
         for i in 0..arm_bays {
             let x = [f64::from(i), f64::from(i + 1)].map(|i| s.nave * 0.5 + ab * i);
             let (a, b) = if e > 0.0 { (x[0], x[1]) } else { (-x[1], -x[0]) };
-            rib_vault(m, &VaultSpec { supports: vec![p(a, zc + q), p(b, zc + q), p(b, zc - q), p(a, zc - q)], sides: vec![wall, across, wall, across], crown: v3((a + b) * 0.5, s.vault, zc), ..base.clone() });
+            out.push(VaultSpec { supports: vec![p(a, zc + q), p(b, zc + q), p(b, zc - q), p(a, zc - q)], sides: vec![wall, across, wall, across], crown: v3((a + b) * 0.5, s.vault, zc), ..base.clone() });
         }
     }
+    out
 }
 
 fn roofs(m: &mut BuildingModel, kit: &Kit, s: &CathedralSpec, l: &Levels) {

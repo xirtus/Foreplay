@@ -27,6 +27,7 @@ mod rock;
 mod shaft;
 mod space;
 mod spec;
+mod thin;
 mod works;
 
 use bevy_math::Vec3;
@@ -162,6 +163,17 @@ impl Walk {
     }
 }
 
+/// Two posts and the cap on them, as lines through their middles: what a body or a camera meets,
+/// and where a lantern can hang. The rock's grid does not hold them.
+#[derive(Clone, Copy, Debug)]
+pub struct TimberSet {
+    /// Foot and head of each post.
+    pub posts: [[Vec3; 2]; 2],
+    pub cap: [Vec3; 2],
+    pub post_radius: f32,
+    pub cap_radius: f32,
+}
+
 #[derive(Clone, Debug)]
 pub struct Cave {
     pub tiles: Vec<Tile>,
@@ -172,6 +184,7 @@ pub struct Cave {
     pub water: Piece,
     /// Levels of detail of each thing the miners left, finest first. None of it is in `grid`.
     pub works: Vec<Vec<Piece>>,
+    pub sets: Vec<TimberSet>,
     pub kit: Vec<Rock>,
     pub stones: Vec<Loose>,
     pub hole: Hole,
@@ -312,13 +325,14 @@ pub fn carve(spec: &CaveSpec, ground: Option<Ground>) -> Result<Cave, String> {
         }
     }
     let walk = walk(spec, &g);
-    let works = works::build(spec, &space, &g, |p| look.open(p));
+    let (works, sets) = works::build(spec, &space, &g, |p| look.open(p));
     Ok(Cave {
         tiles,
         dripstone,
         formations: drip.formations,
         water: water(&space, &g),
         works,
+        sets,
         kit,
         stones,
         hole,
@@ -868,6 +882,7 @@ pub fn cook_id() -> u64 {
         include_bytes!("shaft.rs"),
         include_bytes!("space.rs"),
         include_bytes!("spec.rs"),
+        include_bytes!("thin.rs"),
         include_bytes!("works.rs"),
     ];
     code.iter()

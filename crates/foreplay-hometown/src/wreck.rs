@@ -7,11 +7,13 @@
 //! wires and furniture hang on what carries them and tear off at the strength of their fasteners.
 
 use crate::assembly::Material;
+use crate::chips::{Around, Chip, Grid, Solid};
 use crate::ground::Ground;
 use crate::parts::{Frame, GROUND, Joint, JointKind, Part, PartKind};
 use crate::solver::{Node, Pair6, Solver, Spring};
 use bevy_math::{Quat, Vec3};
 use rapier3d::prelude as r3d;
+use rayon::prelude::*;
 
 const NONE: u32 = u32::MAX;
 /// Buildings are built for this many times their own weight at least.
@@ -32,6 +34,12 @@ const SWING: f32 = 0.16;
 const STRAY: f32 = 0.35;
 /// How far a piece pressed into the lawn comes up again in a step.
 const LIFT: f32 = 0.012;
+/// Metres that a piece may move in so many seconds and still count as lying still. Scraps jammed
+/// inside tonnes of wall keep nudging it, so heavy pieces may move more: twice as far from 1.6 t,
+/// five times from 25 t.
+const CREEP: f32 = 0.025;
+const HEAVY: f32 = 200.0;
+const REST: f32 = 0.5;
 /// Share of its speed with which a falling piece may bounce, and the speed, m/s, that anything may
 /// get upwards from a push.
 const BOUNCE: f32 = 0.25;
@@ -75,14 +83,30 @@ pub struct Tally {
     pub strain: f32,
 }
 
+impl Body {
+    /// Counts the steps in which the piece stayed where it is, trembling or creeping aside. True
+    /// when it has lain still long enough.
+    fn lies(&mut self, at: Vec3, turned: Quat, mass: f32, dt: f32) -> bool {
+        let creep = CREEP * (mass / HEAVY).cbrt().max(1.0);
+        if at.distance_squared(self.anchor.0) > creep * creep || turned.dot(self.anchor.1).abs() < 0.9985 {
+            (self.anchor, self.still) = ((at, turned), 0);
+        }
+        self.still += 1;
+        f32::from(self.still) * dt > REST
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Body {
+    /// Not valid for a bit in flight, which rapier does not know.
     handle: r3d::RigidBodyHandle,
+    chip: Option<Chip>,
     parts: Vec<u32>,
     /// Contact force this piece has already survived.
     proved: f32,
-    /// Steps it has hardly moved, and whether it now counts as ground.
+    /// Steps it has hardly moved, since when it was where, and whether it now counts as ground.
     still: u16,
+    anchor: (Vec3, Quat),
     settled: bool,
     /// How it moved a step ago, and whether bricks or slates hang on it.
     was: (Vec3, Vec3),
@@ -124,6 +148,9 @@ pub struct Wreck {
     ground: Ground,
     world: r3d::PhysicsWorld,
     limbs: Vec<(Limb, r3d::RigidBodyHandle)>,
+    /// Solid things that are not part of the building: middle and half size.
+    blocks: Vec<(Vec3, Vec3)>,
+    grid: Grid,
     /// How far every carrying part gave under the building's own weight. It was built like that,
     /// so nothing is seen to move by this much.
     settled_by: Vec<Pair6>,
@@ -166,13 +193,23 @@ fn near(l: &Limb, at: Vec3) -> bool {
     on.distance_squared(at) < (l.radius + 1.0).powi(2)
 }
 
+/// Half size of the solid inside a part: framing overlaps by a few millimetres at corners, and a
+/// thinner solid keeps pieces apart.
+fn core_of(half: Vec3) -> Vec3 {
+    (half - Vec3::splat(0.004)).max(half * 0.6).max(Vec3::splat(0.002))
+}
+
+/// Whether a part on its own is small enough to fly as a [`Chip`].
+fn is_bit(p: &Part, mass: f32) -> bool {
+    mass < 16.0 && p.half.max_element() < 0.75
+}
+
 /// Small bits hit the ground, the building and big pieces, but not each other.
 const BIG: r3d::Group = r3d::Group::GROUP_1;
 const SMALL: r3d::Group = r3d::Group::GROUP_2;
 
 fn soft_collider(p: &Part, mass: f32, i: u32, small: bool) -> r3d::ColliderBuilder {
-    // framing overlaps by a few millimetres at corners; a thinner collider keeps pieces apart
-    let h = (p.half - Vec3::splat(0.004)).max(p.half * 0.6).max(Vec3::splat(0.002));
+    let h = core_of(p.half);
     let (friction, bounce) = match p.material {
         Material::Glass | Material::Ceramic | Material::Tile => (0.4, 0.1),
         Material::Steel | Material::Aluminium | Material::PaintedMetal => (0.45, 0.1),
@@ -251,6 +288,8 @@ impl Wreck {
             collider: vec![None; n],
             ground,
             world: r3d::PhysicsWorld::new(),
+            blocks: Vec::new(),
+            grid: Grid::default(),
             limbs: Vec::new(),
             settled_by: Vec::new(),
             gravity_load: Vec::new(),
@@ -440,6 +479,9 @@ impl Wreck {
         w.integration_parameters.dt = dt;
         w.integration_parameters.normalized_max_corrective_velocity = 1.5;
         w.integration_parameters.num_solver_iterations = 4;
+        // sweeping every fast piece against all that lies still costs a third of a step, and `step`
+        // lifts out what slips into the ground
+        w.integration_parameters.max_ccd_substeps = 0;
         // the ground: rapier's height fields are Y up
         // land laid out by hand has kerbs and pits, and is small
         let (n, step) = if self.ground.shape.is_some() { (501usize, 0.16f32) } else { (321, 0.5) };
@@ -462,6 +504,11 @@ impl Wreck {
     /// Where a loose part's piece is: turns the undamaged building's places into today's.
     fn pose(&self, body: u32) -> (Quat, Vec3) {
         match self.bodies.get(body as usize) {
+            Some(Some(Body { chip: Some(c), parts, .. })) => {
+                let r = &self.rest[parts[0] as usize];
+                let q = (c.rotation * r.rotation.inverse()).normalize();
+                (q, c.center - q * r.center)
+            }
             Some(Some(b)) => {
                 let p = self.world.bodies[b.handle].position();
                 (p.rotation, p.translation)
@@ -472,6 +519,7 @@ impl Wreck {
 
     fn velocity_at(&self, body: u32, at: Vec3) -> Vec3 {
         match self.bodies.get(body as usize) {
+            Some(Some(Body { chip: Some(c), .. })) => c.v + c.w.cross(at - c.center),
             Some(Some(b)) => {
                 let rb = &self.world.bodies[b.handle];
                 // a piece made in this very step has no middle yet
@@ -488,16 +536,18 @@ impl Wreck {
             return;
         }
         // whatever leaned on it may move again
-        if from != 0 || self.bodies.len() > 1 {
+        if self.bodies.len() > 1 && self.bodies[from as usize].as_ref().is_none_or(|b| b.settled) {
             let (lo, hi) = parts.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), &i| {
                 let c = self.parts[i as usize].center;
                 (l.min(c), h.max(c))
             });
-            self.stir(lo - Vec3::splat(0.6), hi + Vec3::splat(0.6));
+            // but not tonnes of wall beside a loose brick: `drop_floating` sees when those lose their hold
+            let mass: f32 = parts.iter().map(|&i| self.mass[i as usize]).sum();
+            self.stir_up_to(lo - Vec3::splat(0.6), hi + Vec3::splat(0.6), 50.0 * mass);
         }
         let (mut q, mut t) = self.pose(from);
         let mut w = match &self.bodies[from as usize] {
-            Some(b) => self.world.bodies[b.handle].angvel(),
+            Some(b) => b.chip.map_or_else(|| self.world.bodies[b.handle].angvel(), |c| c.w),
             None => Vec3::ZERO,
         };
         let total: f32 = parts.iter().map(|&i| self.mass[i as usize]).sum();
@@ -524,6 +574,21 @@ impl Wreck {
             w = (spin / m).clamp_length_max(3.0);
             (p / m).clamp_length_max(6.0)
         } else { self.velocity_at(from, q * com + t) };
+        if let [i] = parts[..]
+            && is_bit(&self.rest[i as usize], total)
+        {
+            let k = i as usize;
+            if let Some(c) = self.collider[k].take() {
+                self.world.remove_collider(c);
+            }
+            let id = self.bodies.len() as u32;
+            self.body_of[k] = id;
+            self.changed[k] = true;
+            self.leave(from);
+            let chip = Chip { center: q * self.rest[k].center + t, rotation: (q * self.rest[k].rotation).normalize(), v, w };
+            self.bodies.push(Some(Body { handle: r3d::RigidBodyHandle::invalid(), chip: Some(chip), parts, proved: 0.0, still: 0, anchor: (Vec3::MAX, Quat::IDENTITY), settled: false, was: (v, w), before: v, place: (q, t), faced: false }));
+            return;
+        }
         let body = r3d::RigidBodyBuilder::dynamic()
             .pose(r3d::Pose::from_parts(t, q))
             .linvel(v)
@@ -547,12 +612,31 @@ impl Wreck {
                 self.collider[k] = Some(self.world.insert_collider(c, Some(handle)));
             }
         }
-        // a part moves with one piece only, or the two would tug it to and fro
+        self.leave(from);
+        let faced = parts.len() > 1 && parts.iter().any(|&i| self.rest[i as usize].kind == PartKind::Facing);
+        self.bodies.push(Some(Body { handle, chip: None, parts, proved: 0.0, still: 0, anchor: (Vec3::MAX, Quat::IDENTITY), settled: false, was: (v, w), before: v, place: (q, t), faced }));
+    }
+
+    /// A part moves with one piece only, or the two would tug it to and fro.
+    fn leave(&mut self, from: u32) {
         if let Some(Some(b)) = self.bodies.get_mut(from as usize) {
             b.parts.retain(|&i| self.body_of[i as usize] == from);
         }
-        let faced = parts.len() > 1 && parts.iter().any(|&i| self.rest[i as usize].kind == PartKind::Facing);
-        self.bodies.push(Some(Body { handle, parts, proved: 0.0, still: 0, settled: false, was: (v, w), before: v, place: (q, t), faced }));
+    }
+
+    /// Lets a settled piece move again.
+    fn wake(&mut self, id: usize) {
+        let Some(b) = &mut self.bodies[id] else { return };
+        (b.settled, b.still) = (false, 0);
+        if b.chip.is_none() {
+            self.world.bodies[b.handle].set_body_type(r3d::RigidBodyType::Dynamic, true);
+        } else if let Some(c) = b.parts.first().and_then(|&i| self.collider[i as usize].take()) {
+            self.world.remove_collider(c);
+        }
+    }
+
+    fn rests(&self, id: u32) -> bool {
+        self.bodies[id as usize].as_ref().is_some_and(|b| b.settled || (b.chip.is_none() && self.world.bodies[b.handle].is_sleeping()))
     }
 
     /// Everything that hangs on `i`, and `i`.
@@ -743,6 +827,7 @@ impl Wreck {
     pub fn add_block(&mut self, center: Vec3, half: Vec3) {
         let shape = r3d::ColliderBuilder::cuboid(half.x, half.y, half.z).translation(center).friction(0.7);
         self.world.insert_collider(shape, None);
+        self.blocks.push((center, half));
     }
 
     /// Lets a limb take part from now on.
@@ -776,14 +861,21 @@ impl Wreck {
 
     /// Lets settled pieces inside a box move again, for when what they lie on is about to go.
     pub fn stir(&mut self, lo: Vec3, hi: Vec3) {
-        for b in self.bodies.iter_mut().flatten().filter(|b| b.settled) {
-            let near = b.parts.iter().any(|&i| {
-                let c = self.parts[i as usize].center;
-                c.cmpgt(lo).all() && c.cmplt(hi).all()
+        self.stir_up_to(lo, hi, f32::MAX);
+    }
+
+    fn stir_up_to(&mut self, lo: Vec3, hi: Vec3, most: f32) {
+        for id in 1..self.bodies.len() {
+            let near = self.bodies[id].as_ref().is_some_and(|b| {
+                b.settled
+                    && (b.chip.is_some() || self.world.bodies[b.handle].mass() < most)
+                    && b.parts.iter().any(|&i| {
+                        let c = self.parts[i as usize].center;
+                        c.cmpgt(lo).all() && c.cmplt(hi).all()
+                    })
             });
             if near {
-                (b.settled, b.still) = (false, 0);
-                self.world.bodies[b.handle].set_body_type(r3d::RigidBodyType::Dynamic, true);
+                self.wake(id);
             }
         }
     }
@@ -919,11 +1011,16 @@ impl Wreck {
             let Some(b) = &self.bodies[id] else { continue };
             if b.parts.iter().all(|&i| self.gone[i as usize]) {
                 // nothing left of it but dust
-                self.world.remove_body(b.handle);
+                if b.chip.is_none() {
+                    self.world.remove_body(b.handle);
+                }
                 self.bodies[id] = None;
                 continue;
             }
             self.tally.loose_bodies += 1;
+            if b.chip.is_some() {
+                continue;
+            }
             let rb = &self.world.bodies[b.handle];
             if b.settled || rb.is_sleeping() {
                 continue;
@@ -969,7 +1066,6 @@ impl Wreck {
                 self.world.bodies[b.handle].set_linvel(v.with_z(most), true);
             }
             let rb = &self.world.bodies[b.handle];
-            let calm = rb.linvel().length_squared() < 0.04 && rb.angvel().length_squared() < 0.09;
             let (q, t) = (rb.position().rotation, rb.position().translation);
             let (mut sunk, mut arm) = (0.0f32, 0.0f32);
             if b.faced {
@@ -1006,8 +1102,7 @@ impl Wreck {
                 let rb = &self.world.bodies[b.handle];
                 b.before = rb.linvel();
                 b.place = (rb.position().rotation, rb.position().translation);
-                b.still = if calm { b.still + 1 } else { 0 };
-                if b.still > 40 && shake == Vec3::ZERO {
+                if b.lies(q * mid + t, q, rb.mass(), dt) && shake == Vec3::ZERO {
                     b.settled = true;
                     self.world.bodies[b.handle].set_body_type(r3d::RigidBodyType::Fixed, false);
                     // the next small bits land on it, and a heap grows
@@ -1019,9 +1114,93 @@ impl Wreck {
                 }
             }
         }
+        self.move_bits(shake);
         self.drop_shaken();
         self.tally.pieces_ms = clock.elapsed().as_secs_f32() * 1000.0;
         self.tally.standing_parts = self.body_of.iter().zip(&self.gone).filter(|(b, g)| **b == 0 && !**g).count();
+    }
+
+    /// Single bricks and other bits, each by itself.
+    fn move_bits(&mut self, shake: Vec3) {
+        let mut flying: Vec<(u32, u32, Chip)> = Vec::new();
+        for (id, b) in self.bodies.iter_mut().enumerate() {
+            if let Some(b) = b
+                && let (Some(c), Some(&i)) = (b.chip, b.parts.first())
+            {
+                if !b.settled {
+                    flying.push((id as u32, i, c));
+                }
+            }
+        }
+        if flying.is_empty() {
+            return;
+        }
+        self.tally.awake += flying.len();
+        let still = (Vec3::ZERO, Vec3::ZERO, Vec3::ZERO);
+        let ways: Vec<(Vec3, Vec3, Vec3)> = self
+            .bodies
+            .iter()
+            .map(|b| match b {
+                Some(b) if b.chip.is_none() && !b.settled => {
+                    let rb = &self.world.bodies[b.handle];
+                    (rb.linvel(), rb.angvel(), rb.center_of_mass())
+                }
+                _ => still,
+            })
+            .collect();
+        let mut solids: Vec<Solid> = (0..self.parts.len())
+            .into_par_iter()
+            .with_min_len(1024)
+            .filter(|&i| self.collider[i].is_some() && !self.gone[i])
+            .map(|i| {
+                let p = &self.parts[i];
+                let (v, w, mid) = ways[self.body_of[i] as usize];
+                Solid { center: p.center, axes: bevy_math::Mat3::from_quat(p.rotation), half: core_of(p.half), v, w, mid, part: i as u32 }
+            })
+            .collect();
+        solids.extend(self.blocks.iter().map(|&(center, half)| Solid { center, axes: bevy_math::Mat3::IDENTITY, half, v: Vec3::ZERO, w: Vec3::ZERO, mid: center, part: NONE }));
+        let (lo, hi) = (self.ground.lo.extend(-3.0), self.ground.hi.extend(26.0));
+        self.grid.fill(lo - Vec3::new(20.0, 20.0, 0.0), hi + Vec3::new(20.0, 20.0, 0.0), solids);
+        let limbs: Vec<(Limb, Vec3)> = self.limbs.iter().map(|(l, h)| (*l, self.world.bodies[*h].linvel())).collect();
+        let around = Around { grid: &self.grid, ground: &self.ground, limbs: &limbs, pull: Vec3::NEG_Z * G - shake, dt: self.solver.dt, fastest: FASTEST };
+        let done: Vec<_> = flying
+            .par_iter()
+            .with_min_len(64)
+            .map_init(Vec::new, |near, &(id, i, mut c)| {
+                let knock = c.fly(core_of(self.rest[i as usize].half), self.mass[i as usize], &around, near);
+                (id, i, c, knock)
+            })
+            .collect();
+        for (id, i, c, knock) in done {
+            let k = i as usize;
+            (self.parts[k].center, self.parts[k].rotation) = (c.center, c.rotation);
+            self.changed[k] = true;
+            if let Some(b) = &mut self.bodies[id as usize] {
+                b.chip = Some(c);
+                if b.lies(c.center, c.rotation, 0.0, self.solver.dt) && shake == Vec3::ZERO {
+                    b.settled = true;
+                    b.chip = Some(Chip { v: Vec3::ZERO, w: Vec3::ZERO, ..c });
+                    // the next bits land on it, and a heap grows
+                    let shape = soft_collider(&self.parts[k], self.mass[k], i, false);
+                    self.collider[k] = Some(self.world.insert_collider(shape, None));
+                }
+            }
+            let Some(knock) = knock else { continue };
+            let push = knock.push * (BLUNT / self.solver.dt);
+            let hard = push.length();
+            if hard < 100.0 {
+                continue;
+            }
+            if knock.on != NONE {
+                self.push(knock.on, push);
+            }
+            if hard > 3000.0 && self.events.len() < 4000 {
+                self.events.push(Event::Impact { at: c.center, material: self.rest[k].material, force: hard });
+            }
+            if self.shatters(i) && hard > 350.0 || self.crumbles(i, hard) {
+                self.shatter(i);
+            }
+        }
     }
 
     /// Finds what a falling piece loses of its bricks and slates by landing or tumbling.
@@ -1197,12 +1376,13 @@ impl Wreck {
         }
     }
 
-    /// Wakes pieces that came to rest on something that has left since.
+    /// Wakes pieces that came to rest on something that has left since, or beside their balance.
     fn drop_floating(&mut self) {
         const CELL: f32 = 0.4;
         let key = |v: Vec3| (v / CELL).floor().as_ivec3();
         let mut grid: std::collections::HashMap<bevy_math::IVec3, Vec<u32>> = std::collections::HashMap::new();
-        let resting = |s: &Self, id: u32| s.bodies[id as usize].as_ref().is_some_and(|b| b.settled || s.world.bodies[b.handle].is_sleeping());
+        let mut solid = grid.clone();
+        let resting = |s: &Self, id: u32| s.rests(id);
         // up from the ground and from what stands or still moves, which will be looked at later
         let mut open = Vec::new();
         for (i, p) in self.parts.iter().enumerate() {
@@ -1213,12 +1393,17 @@ impl Wreck {
             if !resting(self, self.body_of[i]) || p.center.z - r.z < self.ground.height(p.center.x, p.center.y) + 0.12 {
                 open.push(i as u32);
             }
-            if resting(self, self.body_of[i]) {
+            let lies = resting(self, self.body_of[i]);
+            if lies || (self.body_of[i] == 0 && !flimsy(p)) {
                 let (lo, hi) = (key(p.center - r - Vec3::splat(0.05)), key(p.center + r + Vec3::splat(0.05)));
                 for x in lo.x..=hi.x {
                     for y in lo.y..=hi.y {
                         for z in lo.z..=hi.z {
-                            grid.entry(bevy_math::IVec3::new(x, y, z)).or_default().push(i as u32);
+                            let at = bevy_math::IVec3::new(x, y, z);
+                            solid.entry(at).or_default().push(i as u32);
+                            if lies {
+                                grid.entry(at).or_default().push(i as u32);
+                            }
                         }
                     }
                 }
@@ -1251,12 +1436,47 @@ impl Wreck {
                 }
             }
         }
+        // what lies on something must have it under its middle, or it tips over
+        let mut under = vec![(bevy_math::Vec2::MAX, bevy_math::Vec2::MIN); self.bodies.len()];
+        let mut mids = vec![(Vec3::ZERO, 0.0f32); self.bodies.len()];
+        for (i, p) in self.parts.iter().enumerate().filter(|(i, _)| !self.gone[*i]) {
+            let m = &mut mids[self.body_of[i] as usize];
+            *m = (m.0 + p.center * self.mass[i], m.1 + self.mass[i]);
+        }
+        for (i, p) in self.parts.iter().enumerate() {
+            let id = self.body_of[i] as usize;
+            if self.gone[i] || !held[id] {
+                continue;
+            }
+            let r = p.reach() + Vec3::splat(0.03);
+            let mid = mids[id].0 / mids[id].1;
+            let mut lean = |lo: Vec3, hi: Vec3| {
+                if lo.cmple(hi).all() && lo.z < mid.z {
+                    under[id] = (under[id].0.min(lo.truncate()), under[id].1.max(hi.truncate()));
+                }
+            };
+            if p.center.z - r.z < self.ground.height(p.center.x, p.center.y) + 0.12 {
+                lean(p.center - r, p.center + r);
+            }
+            let (lo, hi) = (key(p.center - r), key(p.center + r));
+            for x in lo.x..=hi.x {
+                for y in lo.y..=hi.y {
+                    for z in lo.z..=hi.z {
+                        for &k in solid.get(&bevy_math::IVec3::new(x, y, z)).into_iter().flatten() {
+                            let o = &self.parts[k as usize];
+                            if self.body_of[k as usize] as usize != id {
+                                lean((p.center - r).max(o.center - o.reach()), (p.center + r).min(o.center + o.reach()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
         for id in 1..self.bodies.len() {
-            if !held[id] && resting(self, id as u32)
-                && let Some(b) = &mut self.bodies[id]
-            {
-                (b.settled, b.still) = (false, 0);
-                self.world.bodies[b.handle].set_body_type(r3d::RigidBodyType::Dynamic, true);
+            let mid = (mids[id].0 / mids[id].1.max(1.0e-6)).truncate();
+            let tips = held[id] && (mid.cmplt(under[id].0).any() || mid.cmpgt(under[id].1).any());
+            if (!held[id] || tips) && resting(self, id as u32) {
+                self.wake(id);
             }
         }
     }

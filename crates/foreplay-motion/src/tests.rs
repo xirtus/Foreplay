@@ -297,3 +297,42 @@ fn side_steps_face_ahead_and_go_sideways() {
     assert!(f.raw[19] > 1.0 && f.raw[20].abs() < 0.1, "goes to {} {}", f.raw[19], f.raw[20]);
     assert!(f.raw[26] > 0.99, "faces {} {}", f.raw[25], f.raw[26]);
 }
+
+#[test]
+fn joints_stop_where_people_do() {
+    use crate::joints::{Ankle, Joint, limit};
+    use Joint::*;
+    let bone = |j: Joint, left: bool| match j {
+        Neck => Vec3::Y,
+        Shoulder | Elbow | Wrist => if left { Vec3::X } else { Vec3::NEG_X },
+        _ => Vec3::NEG_Y,
+    };
+    // Everyday poses come back untouched, on both sides.
+    for (j, axis, a) in [(Knee, Vec3::X, 2.0), (Hip, Vec3::X, -1.6), (Hip, Vec3::Z, 0.6), (Elbow, Vec3::Y, -2.0), (Shoulder, Vec3::Z, -1.4), (Shoulder, Vec3::Y, -1.6), (Neck, Vec3::Y, 1.0), (Ankle, Vec3::X, 0.4)] {
+        for left in [true, false] {
+            let mirrored = !left && axis != Vec3::X && j != Neck;
+            let q = Quat::from_axis_angle(axis, if mirrored { -a } else { a });
+            assert!(limit(j, left, q).angle_between(q) < 1e-3, "{j:?} left {left} changed {axis} {a}");
+        }
+    }
+    // A knee and an elbow never fold backwards.
+    assert!((limit(Knee, true, Quat::from_rotation_x(-1.2)) * Vec3::NEG_Y).z < 0.07);
+    for (left, s) in [(true, 1.0), (false, -1.0)] {
+        assert!((limit(Elbow, left, Quat::from_rotation_y(1.2 * s)) * bone(Elbow, left)).z > -0.09);
+    }
+    // Any turn at all ends up human, evenly for left and right.
+    for i in 1..4000 {
+        let r = |k: f32| (i as f32 * k).sin();
+        let q = Quat::from_xyzw(r(1.31), r(2.17), r(3.71), r(0.77)).normalize();
+        let m = Quat::from_xyzw(q.x, -q.y, -q.z, q.w);
+        for j in [Neck, Shoulder, Elbow, Wrist, Hip, Knee, Ankle, Toes] {
+            let (l, rr) = (limit(j, true, q), limit(j, false, m));
+            assert!(l.is_finite() && (l.length() - 1.0).abs() < 1e-3, "{j:?} {q}");
+            let way = |q: Quat, left| q * bone(j, left);
+            let (a, b) = (way(l, true), way(rr, false));
+            assert!((a - Vec3::new(-b.x, b.y, b.z)).length() < 0.01, "{j:?} {q}: {a} {b}");
+        }
+        assert!(Ankle::of(limit(Ankle, true, q)).is_human());
+        assert!((limit(Shoulder, true, q) * Vec3::X).z > -0.85);
+    }
+}

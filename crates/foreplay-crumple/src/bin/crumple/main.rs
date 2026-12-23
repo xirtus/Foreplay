@@ -2,10 +2,11 @@
 //! Build a car, look at it, wreck it, film it.
 //!
 //! ```text
-//! crumple still SKY.hdr OUT.png [--car NAME] [--without PART,PART] [--eye x,y,z --at x,y,z --fov DEG]
+//! crumple still SKY.hdr OUT.png [--car NAME] [--without PART,PART] [--open 1] [--eye x,y,z --at x,y,z --fov DEG]
 //! crumple parts [--car NAME]
 //! crumple crash [--speed M/S] [--deck FILE.key --weigh KG]      numbers only
 //! crumple live [SKY.hdr OUT.png] [--car NAME] [--velocity x,y,z --normal x,y,z]    the light version, for playing
+//! crumple live SKY.hdr OUT.png --open all|NAME,NAME [--far 0..1] [--until 0]        with its doors open
 //! crumple film SKY.hdr OUTDIR [--shots assembly,wall,rear,side,roll] [--every N]
 //! ```
 
@@ -17,6 +18,7 @@ use bevy_math::{Quat, Vec3};
 use desk::{Args, car, picture, size, sky, stage};
 use foreplay_crumple::live::{Face, Pattern, STEP, Whose, Wreck};
 use foreplay_crumple::rig::Rig;
+use foreplay_crumple::tailor::opened;
 use foreplay_crumple::trace::{Camera, Scene};
 use foreplay_crumple::{deck, lab};
 use std::error::Error;
@@ -26,7 +28,13 @@ use std::sync::Arc;
 fn still(a: &Args) -> Result<(), Box<dyn Error>> {
     let mut scene = Scene::default();
     let car = car(a)?;
-    for p in (car.make)().0 {
+    let parts = (car.make)().0;
+    // doors stand open when asked
+    let turn = if a.text("--open").is_some() { opened(car.name, &parts) } else { vec![None; parts.len()] };
+    for (mut p, turn) in parts.into_iter().zip(turn) {
+        if let Some((o, q)) = turn {
+            p.mesh = p.mesh.map(|v| o + q * (v - o));
+        }
         if a.text("--without").is_some_and(|w| w.split(',').any(|w| p.name.contains(w))) {
             continue;
         }
@@ -81,6 +89,15 @@ fn live(a: &Args) -> Result<(), Box<dyn Error>> {
     let turning: Vec<&str> = p.parts.iter().filter(|p| p.wheel == Some(0)).map(|p| p.name.as_str()).collect();
     println!("tyre {:.3?}, wheels at {:.2?}, turning: {}", p.tyre, p.hubs, turning.join(", "));
     let mut w = Wreck::new(p.clone());
+    if let Some(names) = a.text("--open") {
+        for (k, d) in p.doors.iter().enumerate() {
+            if names == "all" || names.split(',').any(|n| n == d.name) {
+                w.swing(k, a.number("--far", 1.0)?);
+                let with: Vec<&str> = p.parts.iter().filter(|x| d.bodies.contains(&x.body)).map(|x| x.name.as_str()).collect();
+                println!("{} opens, with it: {}", d.name, with.join(", "));
+            }
+        }
+    }
     w.place(Vec3::ZERO, Quat::IDENTITY, a.place("--velocity", Vec3::Z * 15.65)?, Vec3::ZERO);
     let normal = a.place("--normal", Vec3::NEG_Z)?.normalize();
     let far = w.at.iter().map(|x| x.dot(normal)).fold(f32::MAX, f32::min);

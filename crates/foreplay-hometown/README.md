@@ -18,6 +18,7 @@ Buildings made of what buildings are made of, so they can be lived in and taken 
 | Construction | `assembly`, `frame`, `parts` | Studs, joists, rafters, wires, pipes, insulation, sheetrock, siding, glass and roof layers, with a fastener at every joint. |
 | Editing | `edit` | `pick` turns a click into a thing, wall, room, storey or building; `Project` empties, refurnishes, repaints, splits, joins, moves, resizes or replaces it, with undo. `controls` lists what a target offers, for any screen. |
 | Load and collapse | `solver`, `wreck` (feature `collapse`) | The standing structure is solved every step. Fasteners bend, then break; what comes off falls, piles up and goes to pieces. |
+| Bits in flight | `chips` | Bricks, slates and short boards on their own: they bounce, slide and tumble against solid parts, limbs and the ground, but not against each other until one lies still. |
 | Giant, quake, fire | `creature`, `Wreck::step(shake)`, `fire` | Our own giant walks in and swings, the ground shakes, or a room burns and the fire spreads. |
 | Fire you can see | `render::gas` | Heat, soot and unburnt gas flow through the building on the graphics card: they burn where they find air, burst out of windows, roll under eaves and are held back by walls that still stand. |
 | Whole disasters | `render::disaster` | One of the above with its pieces, smoke and dust kept in step: `step`, `show`, `draw`. |
@@ -42,11 +43,13 @@ Metres, Z up. Strengths and burning points are our own round numbers, close to c
 practice; this is for games, not for engineering.
 
 Measured on a 4-core cloud machine without a graphics card: a 12,909-part house plans and builds in
-50 ms, costs 1 to 3 ms a step while it stands, and 100 to 150 ms a step while it falls. That is not
+50 ms, costs 1 to 3 ms a step while it stands, and 100 to 150 ms a step while it falls (timed before `chips`). That is not
 real time yet, so the studio shows disasters slower than life there and says how much. The fire's gas
 adds about 150 ms a step on that machine; none of this has been timed on a graphics card. The brick
-town house has about 34,000 parts, 24,500 of them bricks, slates and trim. While it falls, 8,000 to 10,000
-moving pieces cost 180 to 260 ms a step on one core. The pieces now use all cores: at 8,480 moving
-pieces a step went from 185 ms to 56 to 74 ms on 4 cores, plus 30 ms for what still stands, and every piece lands in the same place to the bit.
+town house has about 34,000 parts, 24,500 of them bricks, slates and trim. While it falls,
+single bricks, slates and short boards (`chips`, about four in five of what moves) each meet the world by
+themselves, on every core, and rapier only carries the bigger pieces. The whole 9.8 s fall takes 35 s to
+work out there at 60 steps a second: about 50 ms a step while it breaks up, 70 ms at the worst and 43 ms
+once the rubble lies, where real time needs 17.
 
 ![The brick town house comes down between its neighbours](../../docs/media/hometown/townhouse-smash.jpg)

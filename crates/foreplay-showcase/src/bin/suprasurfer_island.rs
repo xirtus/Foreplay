@@ -1,7 +1,7 @@
 //! Fernbank Island — SupraSurfer showcase.
 //!
 //!   suprasurfer_island --capture DIR [--views substr,substr] [--width 1920 --height 1080 --ss 1.5]
-//!   suprasurfer_island --play [--spawn plaza|surf_beach|harbor|lookout|falls|lake|cave]
+//!   suprasurfer_island --play [--spawn plaza|surf_beach|harbor|lookout|falls|lake|cave|mine]
 //!                      [--width 1600 --height 900] [--scale 1.0] [--budget-ms 16.7 | --fixed-res]
 //!   suprasurfer_island --play-script FILE.json --capture DIR [--spawn NAME]
 //!                      [--width 960 --height 540] [--scale 1.0] [--bench FRAMES]

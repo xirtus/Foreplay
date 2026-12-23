@@ -12,10 +12,10 @@ use std::f32::consts::TAU;
 
 use foreplay_tryst::Frame;
 use tessera_scatter::undergrowth::{self as ug, Rng, UNDERGROWTH_WGSL, place};
-use tessera_scatter::{ScatterError, ScatterInstance, ScatterOptions, ScatterOutput, ScatterPrototype, ScatterRenderer, Sway, Wind};
+use tessera_scatter::{ScatterCamera, ScatterError, ScatterInstance, ScatterOptions, ScatterOutput, ScatterPrototype, ScatterRenderer, Sway, Wind};
 
 use crate::grassfield::{GrassField, fbm2};
-use bevy_math::{Vec2, Vec3};
+use bevy_math::{Mat4, Vec2, Vec3};
 
 /// Side of a tile (m).
 const TILE: f32 = 4.0;
@@ -172,8 +172,12 @@ pub fn eye_in_woods(field: &GrassField, eye: Vec3, forward: Vec3) -> f32 {
 pub fn material_wgsl(common: &str) -> String {
     // both sides have noise functions of these names; Fernbank's globals move to group 3
     let ug = UNDERGROWTH_WGSL.replace("vnoise3(", "ug_vnoise3(").replace("fbm3(", "ug_fbm3(");
-    format!("{ug}\n{}\n{}", common.replace("@group(0)", "@group(3)"), include_str!("shaders/tryst_floor.wgsl"))
+    format!("{ug}\nconst FERN_FIRST: u32 = {FERN}u;\nconst FERN_END: u32 = {SORREL}u;\n{}\n{}", common.replace("@group(0)", "@group(3)"), include_str!("shaders/tryst_floor.wgsl"))
 }
+
+/// Shadows are cast by meshes this many halvings coarser than what the eye sees; it also leaves
+/// out things too small to throw a shadow one could make out.
+const SHADOW_LOD_BIAS: f32 = 1.0;
 
 /// The forest floor around the eye.
 #[allow(missing_debug_implementations)]
@@ -196,7 +200,8 @@ impl TrystFloor {
                 output: ScatterOutput::SharedPass { targets: &[crate::render::HDR], samples: 1, reversed_depth: true },
                 depth_format: crate::render::DEPTH,
                 depth_view_format: crate::render::DEPTH,
-                depth_views: 0,
+                // Fernbank's near sun map
+                depth_views: 1,
                 extra_layout: Some(main_layout),
             },
         )?;
@@ -211,8 +216,9 @@ impl TrystFloor {
         self.count
     }
 
-    /// Chooses what is near the eye (when it has moved) and records the culling on the card.
-    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, field: &GrassField, frame: &Frame) -> Result<(), ScatterError> {
+    /// Chooses what is near the eye (when it has moved) and records the culling on the card, for
+    /// the eye and for the sun map with matrix `sun_map` (see [`Self::draw_shadow`]).
+    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, field: &GrassField, frame: &Frame, sun_map: Option<Mat4>) -> Result<(), ScatterError> {
         let eye = Vec2::new(frame.view.eye.x, frame.view.eye.z);
         if self.made_for.is_none_or(|m| m.distance(eye) > STRIDE) {
             let list = self.near(field, eye);
@@ -223,6 +229,11 @@ impl TrystFloor {
         }
         self.scatter.set_wind(Wind { ..frame.wind });
         self.scatter.encode_cull(queue, enc, &frame.scatter_camera(), &frame.scatter_light(0.35));
+        if let Some(m) = sun_map {
+            // the eye's detail, so a shadow matches what casts it
+            let camera = ScatterCamera { view_proj: m.to_cols_array_2d(), ..frame.scatter_camera() };
+            self.scatter.encode_cull_view(queue, enc, 1, &camera, SHADOW_LOD_BIAS);
+        }
         Ok(())
     }
 
@@ -248,6 +259,11 @@ impl TrystFloor {
             }
         }
         out
+    }
+
+    /// Draws into the depth-only pass of the sun map given to [`Self::prepare`].
+    pub fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>) {
+        self.scatter.draw_depth(pass, 1);
     }
 
     /// Draws into the opaque pass. Every bind group must be set again after it.
