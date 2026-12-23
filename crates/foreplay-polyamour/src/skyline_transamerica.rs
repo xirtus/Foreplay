@@ -139,7 +139,7 @@ pub fn transamerica(
             let pitch = (w - 1.2) / n as f64;
             let ww = (pitch - 0.4).max(0.4);
             let start = b - h1 + 0.6;
-            m.tint = 0.0;
+            m.tint = 4.0;
             // spandrel, header and the end piers follow the hips exactly (no steps up the edges)
             let (hm0, hm1) = (half(y0 + sill), half(y0 + sill + wh));
             let mut mm = Mesher::default();
@@ -188,7 +188,7 @@ pub fn transamerica(
                     &fr,
                     [c - (pitch - ww) * 0.5, c + (pitch - ww) * 0.5],
                     [y0 + sill, y0 + sill + wh],
-                    [-0.45, 0.0],
+                    [-1.0, 0.0],
                     lean,
                     Stuff::Concrete,
                 );
@@ -201,11 +201,23 @@ pub fn transamerica(
                     &fr,
                     [c - ww * 0.5, c + ww * 0.5],
                     [y0 + sill, y0 + sill + wh],
-                    [-0.36, -0.33],
+                    [-0.86, -0.83],
                     lean,
                     Stuff::Glass,
                 );
                 windows += 1;
+                // a sill that stands out of the reveal and throws a shadow line
+                m.tint = 4.0;
+                kit.leaning(
+                    &mut m,
+                    &fr,
+                    [c - ww * 0.5 - 0.06, c + ww * 0.5 + 0.06],
+                    [y0 + sill - 0.12, y0 + sill],
+                    [-0.84, 0.10],
+                    lean,
+                    Stuff::Concrete,
+                );
+                m.tint = 5.0;
             }
         }
     }
@@ -406,7 +418,7 @@ fn panel(mm: &mut Mesher, fr: &EdgeFrame, lean: f64, bottom: [f64; 2], top: [f64
     let on = |u: f64, h: f64| fr.at(u, h, -h * lean.tan());
     let out = fr.at(0.0, 0.0, 1.0) - fr.at(0.0, 0.0, 0.0);
     let n = out * lean.cos() + DVec3::Y * lean.sin();
-    let up = -n * 0.45;
+    let up = -n * 1.0;
     let mut q = vec![
         on(bottom[0], y[0]),
         on(bottom[1], y[0]),

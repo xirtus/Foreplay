@@ -23,7 +23,7 @@
 use crate::building_model::{BuildingModel, Storey, Stuff};
 use crate::building_trim::soft_box;
 use crate::classical::turned;
-use crate::handmade_kit::{Rng, cord, cushion, noise2, rug, slab, v2, v3, vessel};
+use crate::handmade_kit::{carpet_tint, Rng, cord, cushion, noise2, rug, slab, v2, v3, vessel};
 use crate::landmark_set::{Landmark, built};
 use crate::moorish_arch::{MoorishHead, arch_band, merlon, muqarnas_cornice, opening, pierced};
 use bevy_math::{DMat3, DVec2, DVec3};
@@ -969,7 +969,8 @@ fn furnish(m: &mut BuildingModel, rng: &mut Rng, s: &RiadSpec, lv: &Levels, sd: 
     // rug, a low round table, brass tray, tea pot and glasses
     let mid_w = c + s.wall + s.room * 0.5;
     let centre = sd.p(0.0, f, mid_w);
-    m.tint = 5.0;
+    // a Persian carpet: a medallion in one salon, blossoms in the next
+    m.tint = carpet_tint(if sd.n.x.abs() > 0.5 { 1 } else { 0 }, rng.seed());
     let flat = |_x: f64, _z: f64| f;
     let (rw, rd) = if sd.n.x.abs() > 0.5 { (s.room * 0.6, s.court * 0.55) } else { (s.court * 0.55, s.room * 0.6) };
     m.once(rug(centre, rw, rd, rng.pm(0.04), &flat, rng.seed()), Stuff::Cloth);

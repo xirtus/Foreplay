@@ -16,11 +16,29 @@ fn p2(x: f64, y: f64) -> DVec2 {
     DVec2::new(x, y)
 }
 
-/// Tunnel from x = 0 to `bents` times five feet.
+/// Length of a unit: two steel frames.
+pub const UNIT: f64 = BENT * 2.0;
+/// Kinds of unit; they follow one another, and the first has the lamps.
+pub const UNITS: usize = 4;
+
+/// Straight tunnel from x = 0 to `bents` times five feet.
 #[must_use]
 pub fn tunnel(bents: usize) -> Works {
     let mut w = Works::default();
-    let long = bents as f64 * BENT;
+    for k in 0..UNITS {
+        w.many(&unit(k), (k..bents.div_ceil(2)).step_by(UNITS).map(|i| (v(i as f64 * UNIT, 0.0, 0.0), 0.0)));
+    }
+    w
+}
+
+/// Ten feet of tunnel from x = 0, a little longer than that where solid so that units placed round
+/// a bend leave no gap.
+#[must_use]
+pub fn unit(kind: usize) -> Works {
+    let bents = 2;
+    let lap = 0.07;
+    let mut w = Works::default();
+    let long = UNIT;
     let sooty = coat(F::Concrete, 0.13, 0.12, 0.105);
     let steel = coat(F::Rust, 0.10, 0.065, 0.045);
     let joist = Rolled::Joist(0.16, 0.38, 0.016);
@@ -31,7 +49,7 @@ pub fn tunnel(bents: usize) -> Works {
     // shallow arch, used for roof and walls
     let arc: Vec<DVec2> = (0..=14).map(|i| {
         let t = f64::from(i) / 7.0 - 1.0;
-        p2(t * (BENT * 0.5 - 0.01), 0.04 + 0.17 * (1.0 - t * t).sqrt())
+        p2(t * (BENT * 0.5 + 0.03), 0.04 + 0.17 * (1.0 - t * t).sqrt())
     }).collect();
     let over = w.shape(moved(extrude(&arc, -TUNNEL_WALL - 0.3, TUNNEL_WALL + 0.3), DMat3::from_rotation_y(FRAC_PI_2), DVec3::ZERO), F::Concrete);
     // standing up: the arch's crown points away from the track
@@ -49,28 +67,28 @@ pub fn tunnel(bents: usize) -> Works {
     }
     for z in [-1.0, 1.0] {
         let (a, b) = (z * (TUNNEL_WALL - 0.62), z * (TUNNEL_WALL + 0.3));
-        w.block(v(0.0, INVERT, a.min(b)), v(long, 0.62, a.max(b)), 0.02, coat(F::Concrete, 0.17, 0.16, 0.14));
+        w.block(v(-lap, INVERT, a.min(b)), v(long + lap, 0.62, a.max(b)), 0.004, coat(F::Concrete, 0.17, 0.16, 0.14));
         // cables on brackets
         for k in 0..4 {
             let y = 1.55 + f64::from(k) * 0.17;
             let line: Vec<DVec3> = (0..=bents * 2).map(|i| {
-                let sag = if i % 2 == 1 { 0.022 + 0.02 * luck(i as u32, k) } else { 0.0 };
+                let sag = if i % 2 == 1 { 0.022 + 0.02 * luck((i + kind * 4) as u32, k) } else { 0.0 };
                 v(i as f64 * BENT * 0.5, y - sag, z * (TUNNEL_WALL - 0.09))
             }).collect();
             w.add(tube(&line, 0.024, 8), coat(F::Rubber, 0.02, 0.02, 0.02));
         }
-        for i in (0..bents).step_by(6) {
-            let at = v(i as f64 * BENT + 0.12, 2.75, z * (TUNNEL_WALL - 0.12));
+        if kind == 0 {
+            let at = v(0.12, 2.75, z * (TUNNEL_WALL - 0.12));
             w.add(moved(lathe(&[p2(0.0, -0.09), p2(0.032, -0.07), p2(0.036, -0.035), p2(0.018, 0.0), p2(0.018, 0.04)], DVec3::ZERO, 14), DMat3::IDENTITY, at), coat(F::Lamp, 34.0, 23.0, 11.0));
             w.block(at + v(-0.03, 0.03, -0.03), at + v(0.03, 0.10, 0.03), 0.006, steel);
             // the bulb's light, asked for directly: a small patch facing the track
             w.lamps.push(crate::works::Lamp { center: at + v(0.0, -0.05, -z * 0.045), half_u: v(0.05, 0.0, 0.0), half_v: v(0.0, z * 0.05, 0.0), light: Vec3::new(34.0, 23.0, 11.0) });
         }
     }
-    w.block(v(0.0, INVERT - 0.45, -TUNNEL_WALL - 0.3), v(long, INVERT, TUNNEL_WALL + 0.3), 0.01, sooty);
-    w.block(v(0.0, ROOF + 0.30, -TUNNEL_WALL - 0.3), v(long, COVER, TUNNEL_WALL + 0.3), 0.01, sooty);
+    w.block(v(-lap, INVERT - 0.45, -TUNNEL_WALL - 0.3), v(long + lap, INVERT, TUNNEL_WALL + 0.3), 0.01, sooty);
+    w.block(v(-lap, ROOF + 0.30, -TUNNEL_WALL - 0.3), v(long + lap, COVER, TUNNEL_WALL + 0.3), 0.01, sooty);
     for z in [-TUNNEL_WALL - 0.45, TUNNEL_WALL + 0.25] {
-        w.block(v(0.0, INVERT, z), v(long, COVER, z + 0.2), 0.01, sooty);
+        w.block(v(-lap, INVERT, z), v(long + lap, COVER, z + 0.2), 0.01, sooty);
     }
     w
 }

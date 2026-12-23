@@ -27,6 +27,7 @@ Buildings made of what buildings are made of, so they can be lived in and taken 
 | Shapes of their own | `Part::own`, `render::Painter::set_shapes` | Any part can be drawn as its own mesh (a sash, a moulding, a railing) instead of a box; when it breaks, broken shapes take over. |
 | Brick town house | `townhouse`, `render::brickwork` (feature `brickwork`) | Three floors and an attic, 5 to 14 m wide, with the outside laid piece by piece by Polymour from the Tessera example's recipe. |
 | Pictures | `render` (feature `render`) | Tessera instances, Matsynth solid materials, room lamps, sun, sky; `render::debris` adds Iguazu dust, crumbs, glass and sparks. |
+| Rubble | `render::shapes`, `Painter::litter` | Fallen bricks keep their shape with chipped corners, some snapped in half, mortar still on them; pieces carry dirt and soot; dust and up to 50,000 crumbs build up on the ground where they lie. |
 
 ```sh
 # the studio: click to select, click again for the larger thing, drag to turn, scroll to come closer
@@ -48,8 +49,8 @@ real time yet, so the studio shows disasters slower than life there and says how
 adds about 150 ms a step on that machine; none of this has been timed on a graphics card. The brick
 town house has about 34,000 parts, 24,500 of them bricks, slates and trim. While it falls,
 single bricks, slates and short boards (`chips`, about four in five of what moves) each meet the world by
-themselves, on every core, and rapier only carries the bigger pieces. The whole 9.8 s fall takes 35 s to
-work out there at 60 steps a second: about 50 ms a step while it breaks up, 70 ms at the worst and 43 ms
+themselves, on every core, and rapier only carries the bigger pieces. The whole 9.8 s fall takes 33 s to
+work out there at 60 steps a second: about 50 ms a step while it breaks up, 63 ms at the worst and 38 ms
 once the rubble lies, where real time needs 17.
 
 ![The brick town house comes down between its neighbours](../../docs/media/hometown/townhouse-smash.jpg)

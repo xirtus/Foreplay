@@ -5,6 +5,7 @@
 //!
 //! No real building is copied; the shops are our own.
 
+use crate::goods::{self, SHOPS};
 use crate::letters::{cut, width};
 use crate::works::{Coat, Finish as F, Works, coat, luck, moved, pierced};
 use bevy_math::{DMat3, DVec2, DVec3, Vec3};
@@ -46,16 +47,12 @@ pub struct BuildingSpec {
     pub trim: Vec3,
     /// Window frames.
     pub sash: Vec3,
-    pub shop: &'static str,
+    /// Its sign, and what it sells.
+    pub shop: (&'static str, goods::Trade),
     pub left: Side,
     pub right: Side,
     pub seed: u32,
 }
-
-const SHOPS: [&str; 16] = [
-    "HARBOR LAMP CO", "HARDWARE & TOOLS", "NOODLES", "SECOND STORY BOOKS", "TAILOR", "FLOWERS", "OYSTER HOUSE", "LETTERPRESS", "RECORDS", "SHOE REPAIR", "CAFE LUNA", "PIANO WORKSHOP", "BAKERY", "ART SUPPLIES", "BICYCLES",
-    "THE GREEN DOOR",
-];
 
 impl BuildingSpec {
     /// A building picked by its number for a lot of this size.
@@ -556,19 +553,21 @@ fn shop(w: &mut Works, s: &BuildingSpec, wide: f64, high: f64, main: bool) {
         w.block(v(x0, 0.61, -0.40), v(x1, 0.67, -0.17), 0.010, c);
         w.add(moved(ring(p2(x0, 0.66), p2(x1, bar_y), 0.045), DMat3::IDENTITY, set), c);
         w.block(v(x0 + 0.03, 0.69, -0.274), v(x1 - 0.03, bar_y - 0.03, -0.266), 0.0, glass);
-        display(w, s, x0, x1, 0.67, s.seed * 31 + i as u32);
+        // behind the glass: a wooden floor, and what the shop sells
+        w.block(v(x0, 0.17, -1.15), v(x1, 0.67, -0.42), 0.006, coat(F::Wood, 0.36, 0.22, 0.11));
+        goods::window(w, s.shop.1, x0, x1, 0.67, s.seed * 31 + i as u32);
     }
     // the sign board and its cornice
     let y = 0.13 + clear;
     w.block(v(0.0, y, -0.42), v(wide, high, 0.0), 0.004, c);
     cornice(w, 0.0, wide, high - 0.42, 0.34, 0.44, of(F::IronFront, if s.style == Style::Iron { paint } else { s.trim }));
     if main {
-        let tall = 0.27f64.min(wide * 0.62 / width(s.shop, 1.0));
-        let half = width(s.shop, tall) * 0.5 + 0.35;
+        let tall = 0.27f64.min(wide * 0.62 / width(s.shop.0, 1.0));
+        let half = width(s.shop.0, tall) * 0.5 + 0.35;
         let board = [Vec3::new(0.015, 0.05, 0.04), Vec3::new(0.09, 0.012, 0.012), Vec3::new(0.012, 0.022, 0.06), Vec3::new(0.02, 0.02, 0.02)][(r(1) * 3.99) as usize];
         let (lo, hi) = (y + 0.03, y + 0.45);
         w.block(v(wide * 0.5 - half, lo, 0.0), v(wide * 0.5 + half, hi, 0.035), 0.006, of(F::Enamel, board));
-        w.add(moved(cut(s.shop, tall, 0.010), DMat3::IDENTITY, v(wide * 0.5, (lo + hi - tall) * 0.5, 0.036)), coat(F::Enamel, 0.78, 0.60, 0.26));
+        w.add(moved(cut(s.shop.0, tall, 0.010), DMat3::IDENTITY, v(wide * 0.5, (lo + hi - tall) * 0.5, 0.036)), coat(F::Enamel, 0.78, 0.60, 0.26));
         if r(2) > 0.45 {
             awning(w, s, b * 0.1, wide - b * 0.1, y - 0.02);
         }
@@ -598,30 +597,6 @@ fn awning(w: &mut Works, s: &BuildingSpec, a: f64, b: f64, y: f64) {
     w.add(tube(&[v(a, y - drop - 0.02, out + 0.01), v(b, y - drop - 0.02, out + 0.01)], 0.014, 8), iron);
 }
 
-/// Goods in a shop window.
-fn display(w: &mut Works, s: &BuildingSpec, x0: f64, x1: f64, y: f64, seed: u32) {
-    let r = |k: u32| luck(seed, k);
-    w.block(v(x0, y - 0.5, -1.15), v(x1, y, -0.42), 0.006, coat(F::Wood, 0.36, 0.22, 0.11));
-    let mut x = x0 + 0.18;
-    let mut k = 0;
-    while x < x1 - 0.2 {
-        let c = [[0.55, 0.12, 0.06], [0.08, 0.22, 0.30], [0.62, 0.45, 0.12], [0.70, 0.68, 0.60], [0.12, 0.25, 0.12], [0.30, 0.16, 0.08]][(r(k) * 5.99) as usize];
-        let z = -0.60 - 0.35 * r(k + 1);
-        let tall = 0.14 + 0.45 * r(k + 2);
-        if (s.seed + k).is_multiple_of(3) {
-            // a turned vase or lamp foot
-            let q = 0.05 + 0.07 * r(k + 3);
-            w.add(moved(lathe(&[p2(0.0, 0.0), p2(q * 0.7, 0.0), p2(q, tall * 0.35), p2(q * 0.5, tall * 0.72), p2(q * 0.42, tall * 0.88), p2(q * 0.62, tall), p2(q * 0.5, tall * 0.98)], DVec3::ZERO, 24), DMat3::IDENTITY, v(x, y, z)), of(F::Enamel, Vec3::from(c)));
-        } else {
-            let half = 0.05 + 0.10 * r(k + 3);
-            let turn = DMat3::from_rotation_y((r(k + 4) - 0.5) * 0.9);
-            w.block_turned(v(x, y + tall * 0.5, z), v(half * 2.0, tall, 0.04 + half), 0.004, of(F::Print, Vec3::from(c)), turn);
-        }
-        x += 0.17 + 0.30 * r(k + 5);
-        k += 6;
-    }
-}
-
 /// The room behind a shop front: floor, shelves, a counter and lamps.
 fn interior(w: &mut Works, s: &BuildingSpec, wide: f64, high: f64, main: bool) {
     let (back, y) = (-(s.depth * 0.42).min(if main { 8.0 } else { 3.6 }), 0.14);
@@ -638,25 +613,7 @@ fn interior(w: &mut Works, s: &BuildingSpec, wide: f64, high: f64, main: bool) {
     }
     let paint = [[0.55, 0.52, 0.42], [0.30, 0.38, 0.34], [0.62, 0.60, 0.55]][(r(0) * 2.99) as usize];
     w.block(v(0.3, -0.2, back - 0.15), v(wide - 0.3, high, back), 0.004, of(F::Plaster, Vec3::from(paint)));
-    let wood = coat(F::Wood, 0.24, 0.12, 0.055);
-    for l in 0..6 {
-        let h = y + 0.35 + f64::from(l) * 0.42;
-        w.block(v(0.5, h, back), v(wide - 0.5, h + 0.03, back + 0.34), 0.003, wood);
-        let mut x = 0.55;
-        let mut k = l * 1000;
-        while x < wide - 0.6 {
-            let (q, t) = (0.03 + 0.09 * luck(k, s.seed), 0.14 + 0.20 * luck(k + 1, s.seed));
-            let c = [[0.35, 0.08, 0.05], [0.05, 0.13, 0.22], [0.50, 0.38, 0.14], [0.55, 0.53, 0.46], [0.09, 0.18, 0.10], [0.20, 0.11, 0.07], [0.08, 0.08, 0.09]][(luck(k + 2, s.seed) * 6.99) as usize];
-            if luck(k + 3, s.seed) > 0.12 {
-                w.block(v(x, h + 0.03, back + 0.06), v(x + q, h + 0.03 + t, back + 0.26), 0.002, of(F::Print, Vec3::from(c)));
-            }
-            x += q + 0.004;
-            k += 4;
-        }
-    }
-    let cx = wide * (0.25 + 0.2 * r(1));
-    w.block(v(cx - 1.1, y, back + 1.2), v(cx + 1.1, y + 0.92, back + 1.75), 0.008, wood);
-    w.block(v(cx - 1.16, y + 0.92, back + 1.14), v(cx + 1.16, y + 0.96, back + 1.81), 0.006, coat(F::Wood, 0.42, 0.26, 0.13));
+    goods::room(w, s.shop.1, wide, back, y, s.seed);
     let glow = Vec3::new(3.0, 2.15, 1.25);
     for i in 0..((wide / 1.9) as usize).max(2) {
         for z in [-1.7, back * 0.68] {

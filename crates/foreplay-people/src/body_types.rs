@@ -61,7 +61,7 @@ const fn flesh(b: BodyType, muscles: &[(M, f32)], fat: &[(F, f32)], tone: f32) -
 
 /// Women first, then men; roughly slim to heavy. For old and young adults put
 /// any of them through [`PersonRecipe::set_life`](crate::PersonRecipe::set_life).
-pub const BODY_TYPES: [BodyType; 31] = [
+pub const BODY_TYPES: [BodyType; 32] = [
     build(
         "Petite",
         0.0,
@@ -123,6 +123,37 @@ pub const BODY_TYPES: [BodyType; 31] = [
         flesh(
             build(
                 "Runway",
+                0.0,
+                [1.75, 43.0, 0.13, 0.9],
+                &[
+                    (A::Waist, -0.5),
+                    (A::Belly, -1.2),
+                    (A::Ribcage, 0.3),
+                    (A::Hips, 0.9),
+                    (A::Thighs, 1.5),
+                    (A::Bust, -0.4),
+                    (A::LegLength, 1.4),
+                    (A::ShoulderWidth, -1.1),
+                    (A::ShoulderSlope, -1.6),
+                    (A::Neck, -0.8),
+                    (A::UpperArms, 0.6),
+                    (A::Forearms, -0.8),
+                    (A::Calves, 0.5),
+                    (A::Buttocks, 1.6),
+                    (A::BustLift, 1.0),
+                ],
+            ),
+            &[],
+            &[],
+            0.4,
+        ),
+        -0.4,
+        -0.8,
+    ),
+    bulk(
+        flesh(
+            build(
+                "Runway, first cut",
                 0.0,
                 [1.75, 43.0, 0.13, 0.9],
                 &[

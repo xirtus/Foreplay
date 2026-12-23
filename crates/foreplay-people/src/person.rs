@@ -17,6 +17,7 @@ use crate::measured;
 use crate::motion::Motion;
 use crate::outfit::{Outfit, Region};
 use crate::pelvic::{PelvicAnatomy, PelvicState};
+use crate::resting::RestingFace;
 use crate::scan_face::{FaceWarp, ScanExpression, ScanFaces, SCAN_EXPRESSIONS};
 use foreplay_anatomy::pose::{affine_point, skinning_matrices, Affine, PoseSpec};
 use foreplay_anatomy::rigged::{fit_dna, mhr_landmarks, GennyBody, RigJoint, RiggedMesh};
@@ -318,6 +319,9 @@ pub struct Person {
     /// This person's generated pelvic layer (always built, drawn according to
     /// [`Person::real_genitalia`]). Exposed for inspection and LOD tooling.
     pub pelvic: PelvicAnatomy,
+    /// Their face when they do nothing in particular, which they start out
+    /// with ([`Person::set_resting_face`]).
+    pub resting: RestingFace,
     regions: Vec<Region>,
     /// Rest skin -> Genny space scale (head uses it for expressions).
     head_scale: f32,
@@ -500,14 +504,7 @@ impl Person {
     ) -> Result<Self, PersonError> {
         warp.validate().map_err(PersonError::Face)?;
         let (body_c, _) = recipe.coefficients();
-        Self::build(
-            recipe,
-            body_c,
-            recipe.mass_kg,
-            Some(face),
-            None,
-            Some(warp),
-        )
+        Self::build(recipe, body_c, recipe.mass_kg, Some(face), None, Some(warp))
     }
 
     /// [`Person::from_body_and_scan_face`] plus a dense numeric [`FaceWarp`].
@@ -612,7 +609,11 @@ impl Person {
             // strong one.
             let weaker = thinner * (0.3 + 0.2 * recipe.sex.clamp(0.0, 1.0)) * sculpt;
             crate::body_build::apply(pos, joints, recipe.sex, l.brawn - weaker, l.flesh - thinner);
-            hollow(pos, thinner.max(0.0) * (0.3 + 0.7 * recipe.sex.clamp(0.0, 1.0)), scale);
+            hollow(
+                pos,
+                thinner.max(0.0) * (0.3 + 0.7 * recipe.sex.clamp(0.0, 1.0)),
+                scale,
+            );
             if !real.is_scan() {
                 real.apply(pos, joints);
             }
@@ -751,7 +752,8 @@ impl Person {
             tape,
             head_scale,
             face_shapes: None,
-            face: face_weights(&FaceMuscles::default(), recipe.scan_face),
+            face: face_weights(&RestingFace::of(recipe.seed).still(), recipe.scan_face),
+            resting: RestingFace::of(recipe.seed),
             scan_expression: [0.0; SCAN_EXPRESSIONS],
             seam: seam_split(basis),
         })
@@ -824,7 +826,23 @@ impl Person {
         hi - lo
     }
 
-    /// Set the face from muscle activations.
+    /// Gives them this face at rest and shows it.
+    pub fn set_resting_face(&mut self, face: RestingFace) {
+        self.resting = face;
+        self.set_face(&face.still());
+    }
+
+    /// The face `t` seconds in: `meant` over their [`Person::resting`] face,
+    /// with blinks, glances and breath. The eyeballs are the drawer's to turn
+    /// ([`FaceMuscles::look_side`] of the muscles this returns).
+    pub fn live_face(&mut self, meant: &FaceMuscles, t: f32) -> FaceMuscles {
+        let m = self.resting.under(meant, t);
+        self.set_face(&m);
+        m
+    }
+
+    /// Set the face from muscle activations. All off
+    /// (`FaceMuscles::default()`) is a mask without any tone.
     pub fn set_face(&mut self, m: &FaceMuscles) {
         self.face = face_weights(m, self.recipe.scan_face);
     }
