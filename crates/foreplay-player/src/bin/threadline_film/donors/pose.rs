@@ -508,6 +508,8 @@ const MIXAMO: BodyNames<'static> = BodyNames {
     ],
     leg: ["UpLeg", "Leg", "Foot", "ToeBase", "Heel"],
     arm: ["Arm", "ForeArm", "", "Hand"],
+    // The hand bone runs to this joint already, so it rests in line.
+    knuckle: "",
     sides: [".L", ".R"],
 };
 

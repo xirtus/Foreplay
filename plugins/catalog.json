@@ -523,7 +523,7 @@
     "id": "drape",
     "name": "Wardrobe",
     "category": "character",
-    "summary": "A whole wardrobe from numbers: one pattern grammar cuts shirts, dresses, trousers, hoodies, jackets, overalls and armour vests to each person, with collars, pockets, buttons, zips, belts and ties; swimwear, underwear and leggings cut from the skin that follow any pose with no solver; and shoes built on a last of the wearer's foot. 57 garments, 26 close pieces, 14 shoes and 30 outfits, from the sofa to a night out. Sewn clothes are hung once by a slow solver, with real folds that never pass through each other; Ready then wears them live in a game for 0.5 to 2 ms a step on a processor. Crowds take LooseGarment.",
+    "summary": "A whole wardrobe from numbers: one pattern grammar cuts shirts, dresses, trousers, hoodies, jackets, overalls and armour vests to each person, with collars, pockets, buttons, zips, belts and ties; swimwear, underwear and leggings cut from the skin that follow any pose with no solver; and shoes built on a last of the wearer's foot. 58 garments, 26 close pieces, 14 shoes and 31 outfits, from the sofa to a night out. Sewn clothes are hung once by a slow solver, with real folds that never pass through each other; Ready then wears them live in a game for 0.5 to 2 ms a step on a processor. Choices remembers what everybody wears for work, sport, the beach or a night out, and saves it. Crowds take LooseGarment.",
     "status": "experimental",
     "crate": "foreplay-drape",
     "paths": [
@@ -532,7 +532,8 @@
       "crates/foreplay-persona/examples/dressed.rs",
       "crates/foreplay-people/src/closet.rs",
       "crates/foreplay-people/src/fitted.rs",
-      "crates/foreplay-people/src/ready.rs"
+      "crates/foreplay-people/src/ready.rs",
+      "crates/foreplay-people/src/choices.rs"
     ],
     "entry": [
       "Cloth",
@@ -547,7 +548,9 @@
       "CLOSET",
       "OUTFITS",
       "Ready",
-      "NEON"
+      "NEON",
+      "Choices",
+      "Wearing"
     ],
     "used_by": [
       "crates/foreplay-people"
@@ -692,7 +695,7 @@
     "id": "eris",
     "name": "Eris: the AI of every character, animal, enemy and driver",
     "category": "ai",
-    "summary": "Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, homes, shops, offices, studios and hotels with owners and rents, many in one building, friends, love, family, crime, police, wild animals and traffic, where every event knows its cause.",
+    "summary": "Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, homes, shops, offices, studios and hotels with owners and rents, many in one building, friends, trust and promises, love, jealousy, family, parties, drink and cards, injuries that stay, stress and memories that change people for good, crime, police, wild animals and traffic, where every event knows its cause.",
     "status": "experimental",
     "crate": "foreplay-eris",
     "paths": [
@@ -710,6 +713,8 @@
       "living::street::Driver",
       "living::love::Close",
       "living::estate::Estate",
+      "living::trust::Vow",
+      "living::ways::Party",
       "living::player::Do"
     ],
     "used_by": [
@@ -3621,6 +3626,32 @@
     "docs": [],
     "repo": "",
     "notes": "Rain feeds it in Rainline: rainline --capture-rain-wetting DIR (one hour time-lapse; RAIN_WET_LOOK holds the camera, RAIN_WET_CLIP films it, RAIN_WET_LENS=focus m,aperture mm looks through a macro lens, RAIN_WET_TIP=x,y,z,seconds,mm hangs a dripping leaf tip). A level draws RECEIVER_FORMAT (foreplay-raindrops world.rs) so water knows each pixel's normal and material."
+  },
+  {
+    "id": "window-frames",
+    "name": "Window frames",
+    "category": "render",
+    "summary": "Puts finished frames in a game's window. A covered window skips frames and the game carries on; timed test runs wait two minutes for the window to come back.",
+    "status": "shipping",
+    "crate": "foreplay-render",
+    "paths": [
+      "crates/foreplay-render/src/zero_copy_viewport.rs",
+      "crates/foreplay-render/src/presentation.rs"
+    ],
+    "entry": [
+      "SurfaceSwapchainPresenter",
+      "Retry"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "core"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": "Call Retry::miss when acquire_frame fails, Retry::presented after each shown frame, and Retry::wake on WindowEvent::Occluded(false)."
   },
   {
     "id": "wingsuit",

@@ -26,6 +26,7 @@ use bevy_math::{Vec2, Vec3};
 use foreplay_anatomy::pose::Side;
 use foreplay_drape::shoe::{Panel, Shod, Sole};
 use foreplay_drape::trim::{Piece, Stuff};
+use foreplay_people::choices::{Choices, Occasion, Piece as Pick};
 use foreplay_people::closet::{CLOSE, CLOSET, Close, Footwear, Garment, Matter, OUTFITS, Print, Row, Trim, close_fit, dress_up, footwear, garment, neon, under_hems};
 use foreplay_people::fitted::{Fitted, fit};
 use foreplay_people::{Dressed, LivingSkin, Motion, Ready, ready::Rider};
@@ -438,7 +439,23 @@ fn grows(q: [Vec2; 3], v: [f32; 3]) -> Vec2 {
 }
 
 fn main() {
-    let a: Vec<String> = std::env::args().skip(1).collect();
+    let mut a: Vec<String> = std::env::args().skip(1).collect();
+    // to=night: what they would pick for it themselves, or somebody called id= with their taste
+    if let Some(to) = a.iter().find_map(|s| s.strip_prefix("to=")) {
+        let of = |k: &str| a.iter().find_map(|s| s.strip_prefix(k));
+        let who = cast_member(of("who=").unwrap_or("Luca")).expect("cast member");
+        let to = Occasion::ALL.iter().find(|o| o.1 == to).expect("home, day, work, sport, beach, cold or night").0;
+        let mut names = [vec![], vec![], vec![]];
+        for p in Choices::default().wears(of("id=").unwrap_or(who.name), who.man, to).layers(who.man) {
+            match p {
+                Pick::Sewn(g) => names[0].push(g.name),
+                Pick::Close(c) => names[1].push(c.name),
+                Pick::Shoes(f) => names[2].push(f.name),
+            }
+        }
+        let args = ["wear", "under", "shoes"].iter().zip(names).filter(|(k, n)| **k == "wear" || !n.is_empty()).map(|(k, n)| format!("{k}={}", if n.is_empty() { "none".into() } else { n.join("+").replace(' ', "_") }));
+        a.extend(args.collect::<Vec<_>>());
+    }
     let text = |k: &str| a.iter().filter_map(|s| s.split_once('=')).find(|p| p.0 == k).map(|p| p.1);
     let num = |k: &str, or: f32| text(k).map_or(or, |v| v.parse::<f32>().expect("number"));
     let member = cast_member(text("who").unwrap_or("Luca")).expect("cast member");

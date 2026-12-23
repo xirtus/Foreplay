@@ -115,7 +115,7 @@ const fn made(name: &'static str, design: Design, fabric: Fabric, cloth: &'stati
 const VEE: Top = Top::Neck { line: Line::Vee, wide: 0.085, front: 0.165, back: 0.016 };
 const SHIRT_NECK: Top = Top::Neck { line: Line::Round, wide: 0.076, front: 0.075, back: 0.012 };
 
-pub const CLOSET: [Garment; 57] = [
+pub const CLOSET: [Garment; 58] = [
     // tops
     made("t-shirt", top(round(0.090, 0.092), sleeve(0.35, 0.06), 0.25, 0.12, hem(0.52, 0.0)), Fabric::JERSEY, "jersey", same(WHITE), &[Trim::Neckband(0.018)], 0.1),
     made("black t-shirt", top(round(0.090, 0.092), sleeve(0.35, 0.05), 0.4, 0.10, hem(0.52, 0.0)), Fabric::JERSEY, "jersey", same([0.022, 0.022, 0.024]), &[Trim::Neckband(0.018)], 0.2),
@@ -145,8 +145,8 @@ pub const CLOSET: [Garment; 57] = [
     made("cargo pants", bottom(-0.035, 0.45, 0.06, legs(3.0, 0.25, 0.12, 0.02)), Fabric::TWILL, "canvas", same([0.085, 0.078, 0.050]), &[Trim::Dress, Trim::Cargo, Trim::Belt([0.020, 0.018, 0.016])], 0.1),
     made("jeans", bottom(-0.040, 0.8, 0.03, legs(3.0, 0.55, 0.06, 0.0)), Fabric::DENIM, "denim", INDIGO, &[Trim::Jeans], 0.2),
     made("ripped jeans", bottom(-0.045, 0.9, 0.01, legs(3.0, 0.85, 0.035, 0.0)), Fabric::DENIM, "ripped denim", [[0.085, 0.130, 0.215], [0.60, 0.60, 0.57]], &[Trim::Jeans], 0.4),
-    made("cords", bottom(-0.035, 0.6, 0.05, legs(3.0, 0.25, 0.10, 0.04)), Fabric::CORDUROY, "corduroy", [[0.22, 0.095, 0.030], [0.10, 0.045, 0.016]], &[Trim::Jeans, Trim::Belt([0.060, 0.026, 0.012])], 0.3),
-    made("dress pants", bottom(-0.025, 0.7, 0.05, legs(2.98, 0.50, 0.08, 0.0)), Fabric::SUITING, "wool twill", [NAVY, [0.015, 0.020, 0.036]], &[Trim::Dress, Trim::Belt([0.045, 0.018, 0.009])], 0.8),
+    made("cords", bottom(-0.035, 0.85, 0.03, legs(3.0, 0.75, 0.05, 0.0)), Fabric::CORDUROY, "corduroy", [[0.22, 0.095, 0.030], [0.10, 0.045, 0.016]], &[Trim::Jeans, Trim::Belt([0.060, 0.026, 0.012])], 0.3),
+    made("dress pants", bottom(-0.025, 0.85, 0.03, legs(2.98, 0.75, 0.05, 0.0)), Fabric::SUITING, "wool twill", [NAVY, [0.015, 0.020, 0.036]], &[Trim::Dress, Trim::Belt([0.045, 0.018, 0.009])], 0.8),
     made("capris", bottom(0.02, 0.85, 0.03, legs(2.55, 0.75, 0.05, 0.0)), Fabric::TWILL, "canvas", same([0.52, 0.44, 0.31]), &[Trim::Dress], 0.4),
     made("sweatpants", Design { elastic: Elastic { waist: 0.86, hem: 0.62, deep: 0.05, ..NONE }, ..bottom(-0.030, 0.2, 0.10, legs(2.98, 0.35, 0.14, 0.02)) }, Fabric::FLEECE, "jersey", same([0.24, 0.245, 0.25]), &[], 0.0),
     made("shorts", bottom(-0.035, 0.5, 0.05, legs(1.42, 0.1, 0.11, 0.03)), Fabric::TWILL, "canvas", same([0.36, 0.28, 0.17]), &[Trim::Dress], 0.2),
@@ -171,6 +171,7 @@ pub const CLOSET: [Garment; 57] = [
     made("velour crop hoodie", Design { elastic: Elastic { cuff: 0.72, deep: 0.05, ..NONE }, ..top(round(0.096, 0.110), sleeve(1.0, 0.09), 0.3, 0.13, hem(0.02, 0.0)) }, Fabric::FLEECE, "velour", [NEON[0].1, [0.004, 0.22, 0.24]], &[Trim::Hood(0.19), Trim::Zip], 0.4),
     made("velour shorts", Design { elastic: Elastic { waist: 0.86, deep: 0.04, ..NONE }, ..bottom(-0.020, 0.5, 0.05, legs(1.16, 0.1, 0.07, 0.03)) }, Fabric::FLEECE, "velour", [NEON[0].1, [0.004, 0.22, 0.24]], &[], 0.3),
     made("corduroy mini", bottom(0.02, 0.9, 0.02, hem(1.20, 0.14)), Fabric::CORDUROY, "corduroy", [[0.42, 0.13, 0.020], [0.20, 0.060, 0.010]], &[Trim::Jeans], 0.5),
+    made("pencil skirt", bottom(0.03, 0.95, 0.015, hem(1.62, 0.0)), Fabric::SUITING, "wool twill", [CHARCOAL, [0.055, 0.057, 0.062]], &[], 0.7),
     made("leather mini", bottom(0.02, 0.9, 0.02, hem(1.18, 0.06)), Fabric::LEATHER, "hide", same([0.016, 0.014, 0.013]), &[], 0.8),
     made("shredded silk mini", bottom(0.01, 0.9, 0.02, hem(1.24, 0.45)), Fabric::RAYON, "recycled silk", same([0.45, 0.06, 0.12]), &[], 0.7),
     made("neon mini", bottom(0.02, 1.0, -0.04, hem(1.16, 0.0)), Fabric::STRETCH, "lycra", same(NEON[2].1), &[], 0.8),
@@ -421,7 +422,7 @@ pub fn footwear(name: &str) -> Option<&'static Footwear> {
 }
 
 /// Things that go together, inner first, and the shoes to them.
-pub const OUTFITS: [(&str, &[&str], &str); 30] = [
+pub const OUTFITS: [(&str, &[&str], &str); 31] = [
     ("guard", &["cargo pants", "black t-shirt", "body armour"], "combat boots"),
     ("everyday", &["jeans", "t-shirt"], "court sneakers"),
     ("hawaii", &["shorts", "hawaiian shirt"], "canvas high tops"),
@@ -444,6 +445,7 @@ pub const OUTFITS: [(&str, &[&str], &str); 30] = [
     ("velvet", &["velvet mini dress"], "patent slippers"),
     ("silk", &["slip dress"], "red flats"),
     ("cosy", &["corduroy mini", "crop sweater"], "chelsea boots"),
+    ("studio", &["pencil skirt", "camisole"], "patent slippers"),
     ("leather", &["leather mini", "camisole"], "combat boots"),
     ("neon", &["neon mini", "tube top"], "designer sneakers"),
     ("lounge", &["velour shorts", "velour crop hoodie"], "runners"),

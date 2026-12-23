@@ -6,6 +6,8 @@ use crate::inner::{Habits, Hearsay, Memories, Strain};
 use crate::living::land::{Leg, PlaceId, PlaceKind};
 use crate::living::love::Heart;
 use crate::living::story::EventId;
+use crate::living::trust::Vow;
+use crate::living::ways::{Craving, Injury};
 use bevy_math::Vec2;
 use foreplay_ai::living_routines::Chronotype;
 
@@ -294,6 +296,16 @@ pub enum Act {
     Soup,
     Bar,
     Visit(Id),
+    Wash,
+    Toilet,
+    /// Plays for money at the bar.
+    Cards,
+    /// At the home of this person, with others.
+    Party(Id),
+    /// Keeps the player company.
+    Along(Id),
+    /// With somebody, as promised.
+    Meet(Id),
     /// Out with the one they love.
     Date(Id),
     /// At the funeral of this person.
@@ -362,6 +374,11 @@ pub enum Why {
     InLove,
     Grieves,
     Idea,
+    Promised,
+    Dirty,
+    MustGo,
+    Craves,
+    Invited,
 }
 
 impl Why {
@@ -393,6 +410,11 @@ impl Why {
             Self::TownIsQuiet => "the town is asleep",
             Self::HeardOfWork => "heard they need people",
             Self::InLove => "in love",
+            Self::Dirty => "needs a wash",
+            Self::MustGo => "cannot wait",
+            Self::Craves => "cannot leave it alone",
+            Self::Invited => "invited",
+            Self::Promised => "gave their word",
             Self::Grieves => "says goodbye",
             Self::Idea => "cannot let go of an idea",
         }
@@ -542,6 +564,14 @@ impl Trade {
         [0.2, 0.05, 0.45, 0.0, 0.1, 0.15, 0.55, 0.5, 0.25, 0.6][self as usize]
     }
 
+    /// Done with arms and back.
+    pub fn by_hand(self) -> bool {
+        matches!(
+            self,
+            Self::Cook | Self::Mechanic | Self::Hand | Self::Mill | Self::Nurse
+        )
+    }
+
     /// Cents an hour.
     pub fn wage(self) -> i64 {
         [1500, 1300, 2100, 1300, 1700, 1400, 2600, 2400, 2200, 3600][self as usize]
@@ -558,6 +588,9 @@ pub struct Nature5 {
     pub bold: f32,
     pub social: f32,
 }
+
+/// How far people rely on somebody they do not know.
+pub const STRANGER: f32 = 0.35;
 
 /// What one person thinks of another.
 #[derive(Clone, Copy, Debug)]
@@ -579,6 +612,12 @@ pub struct Tie {
     pub because: EventId,
     pub friends: bool,
     pub foes: bool,
+    /// How far they can be relied on, 0 to 1. Grows slowly and falls fast.
+    pub trust: f32,
+    /// Tired of being asked, 0 to 1. Wears off in a week or two.
+    pub irked: f32,
+    /// What the other did and has not been sorry for. 0 is nothing.
+    pub sore: EventId,
     /// When they last ran into each other, and last fought.
     pub met: Time,
     pub fought: Time,
@@ -627,6 +666,22 @@ pub struct Person {
     /// What this person knows, or thinks it knows, of what others did.
     pub hearsay: Hearsay,
     pub strain: Strain,
+    /// Words given and not yet kept.
+    pub vows: Vec<Vow>,
+    /// When it last was too much, and when a friend last helped. 0 is never.
+    pub broke: Time,
+    pub eased: Time,
+    /// Needs a wash, and needs to go, 0 to 1.
+    pub grime: f32,
+    pub urge: f32,
+    /// How easily this person gets hooked, and on what they are (see `Vice`).
+    pub prone: f32,
+    pub cravings: [Craving; 2],
+    pub injuries: Vec<Injury>,
+    /// When they last gave a party.
+    pub hosted: Time,
+    /// Wants to see nobody until then.
+    pub shut_in: Time,
     /// Routines this person has grown.
     pub habits: Habits,
     pub heart: Heart,
@@ -664,6 +719,9 @@ impl Person {
                     because: 0,
                     friends: false,
                     foes: false,
+                    trust: STRANGER,
+                    irked: 0.0,
+                    sore: 0,
                     met: 0,
                     fought: 0,
                 };
