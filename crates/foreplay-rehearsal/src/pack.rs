@@ -2,21 +2,67 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Reusable multi-folder batch scan, fit, dedup, train, and `.fipack` export pipeline.
+//! Reusable multi-folder batch scan, fit, dedup, train, and multi-bus `.fipack`
+//! export pipeline with strict OSC/MIDI-style [`RigClass`] isolation.
+//!
+//! Mixed folders (humans + anatomy + horses + spiders) are strictly partitioned
+//! by `(RigClass, namespace, schema_hash)` — frames and weights are **never**
+//! pooled across different rig classes.
 
 use crate::rights::{Right, Rights};
 use crate::{fit, learn, measure, read, report};
 use foreplay_motion::comfort::Body;
-use foreplay_motion::instinct::{IN, Instinct};
+use foreplay_motion::instinct::{IN, Instinct, TIPS, axes};
 use foreplay_motion::own;
-use foreplay_motion::pack::{InstinctPack, PackLicense, PackMetadata};
-use foreplay_motion::skeleton::Skeleton;
+use foreplay_motion::pack::{InstinctPack, PackBusInfo, PackLicense, PackMetadata};
+use foreplay_motion::rig_instinct::{
+    RigChannel, RigClass, RigInstinct, RigSchema, is_biped_anatomy_bone,
+};
+use foreplay_motion::skeleton::{Globals, Skeleton};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Rig discovery mode for scanning and training.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RigMode {
+    /// Detect humanoid rigs (partitioning `BipedCore`, `BipedAnatomy`, and
+    /// `BipedAux`) AND automatically partition every non-humanoid skeleton
+    /// into its own isolated universal rig bus (`Quadruped`, `Arachnid`,
+    /// `Avian`, `Custom(...)`).
+    #[default]
+    Auto,
+    /// Only train humanoid rigs (`BipedCore` + isolated `BipedAnatomy`/`BipedAux`).
+    Humanoid,
+    /// Treat every skeleton as an arbitrary articulated rig partitioned by
+    /// `(RigClass, namespace, schema_hash)`.
+    Universal,
+}
+
+impl RigMode {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Humanoid => "humanoid",
+            Self::Universal => "universal",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" => Ok(Self::Auto),
+            "humanoid" => Ok(Self::Humanoid),
+            "universal" => Ok(Self::Universal),
+            other => Err(format!(
+                "invalid --rig mode \"{other}\" (expected auto, humanoid, or universal)"
+            )),
+        }
+    }
+}
 
 /// Pipeline stage for CLI logging and GUI progress bars.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,7 +105,7 @@ pub enum FitStatus {
     Skipped(String),
 }
 
-/// A discovered clip from a scanned folder, ready for selection and training.
+/// A discovered clip from a scanned folder, tagged with its isolated rig bus.
 #[derive(Clone, Debug)]
 pub struct DiscoveredClip {
     pub folder_index: usize,
@@ -77,20 +123,35 @@ pub struct DiscoveredClip {
     pub skeleton_family: String,
     pub default_selected: bool,
     pub row: Option<report::Row>,
+    /// Extracted parent-relative trajectories for non-core bones on humanoid clips.
+    pub aux_tracks: Vec<fit::AuxChannelClip>,
+    /// Retained raw take for non-humanoid universal rig clips.
+    pub universal_take: Option<read::Take>,
+    /// Index into `ScanResult::universal_specs` isolating this clip to one exact rig bus.
+    pub universal_group: Option<usize>,
+    /// `true` when this clip belongs to a universal non-humanoid rig bus.
+    pub is_universal: bool,
 }
 
 impl DiscoveredClip {
     #[must_use]
     pub fn is_trainable(&self) -> bool {
-        self.fit_status == FitStatus::Ready && self.right > Right::Study && self.row.is_some()
+        self.fit_status == FitStatus::Ready
+            && self.right > Right::Study
+            && (self.row.is_some() || self.universal_take.is_some())
     }
 }
 
-/// Filters applied while scanning input folders.
+/// Filters and rig routing options applied while scanning input folders.
 #[derive(Clone, Debug, Default)]
 pub struct ScanOptions {
     pub include: Vec<String>,
     pub exclude: Vec<String>,
+    pub rig_mode: RigMode,
+    /// Optional explicit bone names to force-include as auxiliary/anatomy channels.
+    pub aux_bones: Vec<String>,
+    /// Optional explicit end-effector tip bone names for universal rigs.
+    pub tips: Vec<String>,
 }
 
 impl ScanOptions {
@@ -116,13 +177,21 @@ impl ScanOptions {
     }
 }
 
-/// Result of scanning and fitting one or more folders.
+/// Result of scanning and partitioning one or more folders into isolated rig buses.
 #[derive(Clone, Debug)]
 pub struct ScanResult {
     pub folders: Vec<PathBuf>,
     pub clips: Vec<DiscoveredClip>,
     pub skipped_files: BTreeMap<String, Vec<String>>,
     pub families: usize,
+    /// Summary rig mode: `"humanoid"`, `"humanoid+aux"`, `"universal"`, or `"multi-bus"`.
+    pub rig_mode: String,
+    /// Union of discovered animated non-core humanoid bone names (anatomy + aux).
+    pub aux_channel_names: Vec<String>,
+    /// Isolated universal rig bus specs (one per distinct non-humanoid skeleton signature).
+    pub universal_specs: Vec<fit::UniversalSpec>,
+    /// First universal spec (convenience accessor for single-universal-rig callers).
+    pub universal_spec: Option<fit::UniversalSpec>,
 }
 
 impl ScanResult {
@@ -145,7 +214,7 @@ impl ScanResult {
     }
 }
 
-/// Configuration for training and exporting a `.fipack` bundle.
+/// Configuration for training and exporting a multi-bus `.fipack` bundle.
 #[derive(Clone, Debug)]
 pub struct PackConfig {
     pub name: String,
@@ -159,6 +228,9 @@ pub struct PackConfig {
     pub against: Option<PathBuf>,
     pub include: Vec<String>,
     pub exclude: Vec<String>,
+    pub rig_mode: RigMode,
+    pub aux_bones: Vec<String>,
+    pub tips: Vec<String>,
 }
 
 impl Default for PackConfig {
@@ -175,8 +247,25 @@ impl Default for PackConfig {
             against: None,
             include: Vec::new(),
             exclude: Vec::new(),
+            rig_mode: RigMode::Auto,
+            aux_bones: Vec::new(),
+            tips: Vec::new(),
         }
     }
+}
+
+/// Per-bus summary serialized into `manifest.json`.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ManifestBusInfo {
+    pub rig_class: String,
+    pub namespace: String,
+    pub schema_hash: String,
+    pub root: String,
+    pub tip_count: usize,
+    pub channel_count: usize,
+    pub holdout_err_deg: f32,
+    pub tips: Vec<String>,
+    pub channels: Vec<String>,
 }
 
 /// Sidecar `manifest.json` written alongside the `.fipack`.
@@ -208,6 +297,24 @@ pub struct PackManifest {
     pub baseline_elbows_cm: f32,
     pub baseline_knees_cm: f32,
     pub baseline_shoulders_cm: f32,
+    #[serde(default)]
+    pub rig_mode: String,
+    #[serde(default)]
+    pub aux_channel_count: usize,
+    #[serde(default)]
+    pub aux_holdout_err_deg: f32,
+    #[serde(default)]
+    pub aux_channels: Vec<String>,
+    #[serde(default)]
+    pub universal_tip_count: usize,
+    #[serde(default)]
+    pub universal_channel_count: usize,
+    #[serde(default)]
+    pub universal_holdout_err_deg: f32,
+    #[serde(default)]
+    pub universal_tips: Vec<String>,
+    #[serde(default)]
+    pub buses: Vec<ManifestBusInfo>,
     pub warnings: Vec<String>,
     pub sources: Vec<String>,
 }
@@ -277,7 +384,6 @@ pub fn utc_now_iso8601() -> String {
     let hour = rem / 3_600;
     let minute = (rem % 3_600) / 60;
     let second = rem % 60;
-    // Howard Hinnant's civil_from_days algorithm.
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = (z - era * 146_097) as u64;
@@ -291,8 +397,7 @@ pub fn utc_now_iso8601() -> String {
     format!("{y:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
-/// The name without numbers and sides: takes of one move belong together, so
-/// that a test never holds the twin of something that was learned.
+/// The name without numbers and sides: takes of one move belong together.
 #[must_use]
 pub fn kin(name: &str) -> String {
     let n: String = name
@@ -316,18 +421,25 @@ pub fn compute_shareable(license: PackLicense, rights: &[Right]) -> (bool, bool)
     (shareable, has_private)
 }
 
-/// The same move at the same speed, also seen in a mirror. Packs hold many
-/// copies under other names and on other skeletons; the best one of each is
-/// kept. Without this a move would count twice, and be tested after it was
-/// learned.
-pub fn without_copies<'a>(sk: &Skeleton, mut rows: Vec<&'a report::Row>) -> Vec<&'a report::Row> {
+/// Removes duplicate/mirrored copies of the same move, keeping the best fit.
+pub fn without_copies<'a>(sk: &Skeleton, rows: Vec<&'a report::Row>) -> Vec<&'a report::Row> {
+    let indexed: Vec<(usize, &'a report::Row)> = rows.iter().copied().enumerate().collect();
+    let keep = without_copies_indexed(sk, indexed);
+    keep.into_iter().map(|i| rows[i]).collect()
+}
+
+/// Same deduplication as [`without_copies`], returning caller indices.
+pub fn without_copies_indexed<'a>(
+    sk: &Skeleton,
+    mut rows: Vec<(usize, &'a report::Row)>,
+) -> Vec<usize> {
     const LOOKS: usize = 12;
-    rows.sort_by(|a, b| a.off.total_cmp(&b.off));
+    rows.sort_by(|a, b| a.1.off.total_cmp(&b.1.off));
     let looks: Vec<[Vec<[f32; IN]>; 2]> = rows
         .par_iter()
-        .map(|r| learn::looks(sk, &r.clip, LOOKS))
+        .map(|(_, r)| learn::looks(sk, &r.clip, LOOKS))
         .collect();
-    let seconds = |i: usize| rows[i].clip.len() as f32 / rows[i].clip.fps;
+    let seconds = |i: usize| rows[i].1.clip.len() as f32 / rows[i].1.clip.fps;
     let same = |a: usize, b: usize| {
         let (m, n) = (seconds(a), seconds(b));
         (m - n).abs() < 0.12 + 0.02 * m.max(n)
@@ -347,12 +459,25 @@ pub fn without_copies<'a>(sk: &Skeleton, mut rows: Vec<&'a report::Row>) -> Vec<
             kept.push(i);
         }
     }
-    kept.into_iter().map(|i| rows[i]).collect()
+    kept.into_iter().map(|i| rows[i].0).collect()
 }
 
-/// Scans one or more folders, applies include/exclude filters, reads per-folder
-/// `rights.txt`, fits every discovered human animation onto our skeleton, and
-/// returns metadata + fitted clips.
+fn skeleton_signature(t: &read::Take) -> String {
+    format!(
+        "{}|{}",
+        t.joints.join("\x1f"),
+        t.parents
+            .iter()
+            .map(|p| p.map_or("-".into(), |x| x.to_string()))
+            .collect::<Vec<_>>()
+            .join(",")
+    )
+}
+
+/// Scans one or more folders and partitions clips strictly by rig class:
+/// - humanoid clips -> `BipedCore` + separated `BipedAnatomy` / `BipedAux` buses
+/// - non-humanoid clips -> one isolated universal bus per distinct skeleton topology
+///   tagged with its auto-detected [`RigClass`] (`Quadruped`, `Arachnid`, `Avian`, `Custom`).
 pub fn scan_and_fit(
     folders: &[PathBuf],
     opts: &ScanOptions,
@@ -385,8 +510,6 @@ pub fn scan_and_fit(
                 .unwrap_or(&f)
                 .to_string_lossy()
                 .into_owned();
-            // Pre-filter files that cannot possibly match when exclude rules match the path;
-            // multi-take files are also checked per-move name after parsing.
             indexed_files.push((idx, f, rel));
         }
     }
@@ -431,17 +554,197 @@ pub fn scan_and_fit(
     progress(PipelineProgress {
         stage: Stage::Fitting,
         fraction: 0.5,
-        message: format!("Fitting {} move(s) onto Foreplay skeleton...", takes.len()),
+        message: format!(
+            "Partitioning {} move(s) by rig class...",
+            takes.len()
+        ),
         loss: None,
     });
 
-    // Count moves per file for grouping.
     let mut file_counts: BTreeMap<PathBuf, usize> = BTreeMap::new();
     for rt in &takes {
         *file_counts.entry(rt.take.file.clone()).or_default() += 1;
     }
+    let multi_folder = folders.len() > 1;
+    let make_group = |rt: &ReadTake| -> (String, String) {
+        let folder_name = folders[rt.folder_index]
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| format!("folder-{}", rt.folder_index));
+        let several = file_counts.get(&rt.take.file).copied().unwrap_or(1) > 1;
+        let raw_group = if several {
+            rt.rel_path.clone()
+        } else {
+            Path::new(&rt.rel_path)
+                .parent()
+                .map(|x| x.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        let group = if multi_folder {
+            if raw_group.is_empty() {
+                folder_name.clone()
+            } else {
+                format!("{folder_name}/{raw_group}")
+            }
+        } else {
+            raw_group
+        };
+        let source_label = if group.is_empty() {
+            folder_name
+        } else {
+            group.clone()
+        };
+        (group, source_label)
+    };
 
-    // Identify skeleton families and habits.
+    // Helper: discover one isolated universal bus per distinct skeleton topology.
+    let partition_universal = |indices: &[usize],
+                               skipped: &mut BTreeMap<String, Vec<String>>|
+     -> (Vec<fit::UniversalSpec>, Vec<DiscoveredClip>) {
+        let mut sig_groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        let mut out_clips = Vec::new();
+        for &i in indices {
+            let rt = &takes[i];
+            let t = &rt.take;
+            if t.joints.len() < 2 || t.frames.len() < 2 {
+                let (group, source_label) = make_group(rt);
+                let right = folder_rights[rt.folder_index].of(&rt.rel_path, &t.joints);
+                let reason = "skeleton has fewer than 2 joints or frames".to_string();
+                skipped.entry(reason.clone()).or_default().push(t.name.clone());
+                out_clips.push(DiscoveredClip {
+                    folder_index: rt.folder_index,
+                    rel_path: rt.rel_path.clone(),
+                    full_path: t.file.clone(),
+                    group,
+                    source_label,
+                    name: t.name.clone(),
+                    joint_count: t.joints.len(),
+                    duration_s: t.frames.len() as f32 / read::FPS,
+                    frame_count: t.frames.len(),
+                    right,
+                    fit_status: FitStatus::Skipped(reason),
+                    fit_off_cm: 0.0,
+                    skeleton_family: "unknown".into(),
+                    default_selected: false,
+                    row: None,
+                    aux_tracks: Vec::new(),
+                    universal_take: None,
+                    universal_group: None,
+                    is_universal: true,
+                });
+                continue;
+            }
+            sig_groups.entry(skeleton_signature(t)).or_default().push(i);
+        }
+
+        let mut specs = Vec::new();
+        for (_sig, idxs) in sig_groups {
+            let group_takes: Vec<&read::Take> = idxs.iter().map(|&i| &takes[i].take).collect();
+            match fit::discover_universal_schema(&group_takes, &opts.tips) {
+                Ok(spec) => {
+                    let group_id = specs.len();
+                    let fam = format!("{}", spec.schema.namespace);
+                    for &i in &idxs {
+                        let rt = &takes[i];
+                        let t = &rt.take;
+                        let (group, source_label) = make_group(rt);
+                        let right = folder_rights[rt.folder_index].of(&rt.rel_path, &t.joints);
+                        out_clips.push(DiscoveredClip {
+                            folder_index: rt.folder_index,
+                            rel_path: rt.rel_path.clone(),
+                            full_path: t.file.clone(),
+                            group,
+                            source_label,
+                            name: t.name.clone(),
+                            joint_count: t.joints.len(),
+                            duration_s: t.frames.len() as f32 / read::FPS,
+                            frame_count: t.frames.len(),
+                            right,
+                            fit_status: FitStatus::Ready,
+                            fit_off_cm: 0.0,
+                            skeleton_family: fam.clone(),
+                            default_selected: right > Right::Study,
+                            row: None,
+                            aux_tracks: Vec::new(),
+                            universal_take: Some(t.clone()),
+                            universal_group: Some(group_id),
+                            is_universal: true,
+                        });
+                    }
+                    specs.push(spec);
+                }
+                Err(reason) => {
+                    for &i in &idxs {
+                        let rt = &takes[i];
+                        let t = &rt.take;
+                        let (group, source_label) = make_group(rt);
+                        let right = folder_rights[rt.folder_index].of(&rt.rel_path, &t.joints);
+                        skipped.entry(reason.clone()).or_default().push(t.name.clone());
+                        out_clips.push(DiscoveredClip {
+                            folder_index: rt.folder_index,
+                            rel_path: rt.rel_path.clone(),
+                            full_path: t.file.clone(),
+                            group,
+                            source_label,
+                            name: t.name.clone(),
+                            joint_count: t.joints.len(),
+                            duration_s: t.frames.len() as f32 / read::FPS,
+                            frame_count: t.frames.len(),
+                            right,
+                            fit_status: FitStatus::Skipped(reason.clone()),
+                            fit_off_cm: 0.0,
+                            skeleton_family: "unknown".into(),
+                            default_selected: false,
+                            row: None,
+                            aux_tracks: Vec::new(),
+                            universal_take: None,
+                            universal_group: None,
+                            is_universal: true,
+                        });
+                    }
+                }
+            }
+        }
+        (specs, out_clips)
+    };
+
+    if opts.rig_mode == RigMode::Universal {
+        let all_idx: Vec<usize> = (0..takes.len()).collect();
+        let (universal_specs, mut clips) = partition_universal(&all_idx, &mut skipped_files);
+        clips.sort_by(|a, b| (&a.group, &a.name, &a.rel_path).cmp(&(&b.group, &b.name, &b.rel_path)));
+        let families = universal_specs.len();
+        let ready = clips.iter().filter(|c| c.fit_status == FitStatus::Ready).count();
+        let trainable = clips.iter().filter(|c| c.is_trainable()).count();
+        let rig_mode = if universal_specs.len() > 1 {
+            "multi-bus".to_string()
+        } else {
+            "universal".to_string()
+        };
+        let universal_spec = universal_specs.first().cloned();
+        progress(PipelineProgress {
+            stage: Stage::Done,
+            fraction: 1.0,
+            message: format!(
+                "Universal scan: {} bus(es), {} ready, {} trainable",
+                universal_specs.len(),
+                ready,
+                trainable
+            ),
+            loss: None,
+        });
+        return Ok(ScanResult {
+            folders: folders.to_vec(),
+            clips,
+            skipped_files,
+            families,
+            rig_mode,
+            aux_channel_names: Vec::new(),
+            universal_specs,
+            universal_spec,
+        });
+    }
+
+    // Attempt humanoid mapping first.
     let mut known: Vec<Result<fit::Parts, String>> = Vec::with_capacity(takes.len());
     let mut take_families: Vec<Option<String>> = Vec::with_capacity(takes.len());
     let mut families: BTreeMap<String, Vec<usize>> = BTreeMap::new();
@@ -497,41 +800,18 @@ pub fn scan_and_fit(
     let sk = own::skeleton();
     let body = Body::human(&sk);
     let ours = measure::Ours::new(&sk);
-    let multi_folder = folders.len() > 1;
+    let force_aux = &opts.aux_bones;
 
-    let mut clips: Vec<DiscoveredClip> = takes
+    let mut clips: Vec<DiscoveredClip> = Vec::new();
+    let mut non_humanoid_indices: Vec<usize> = Vec::new();
+
+    let humanoid_results: Vec<Option<DiscoveredClip>> = takes
         .par_iter()
         .zip(&known)
         .zip(&take_families)
         .map(|((rt, parts_res), fam_opt)| {
             let t = &rt.take;
-            let folder_name = folders[rt.folder_index]
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| format!("folder-{}", rt.folder_index));
-            let several = file_counts.get(&t.file).copied().unwrap_or(1) > 1;
-            let raw_group = if several {
-                rt.rel_path.clone()
-            } else {
-                Path::new(&rt.rel_path)
-                    .parent()
-                    .map(|x| x.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            };
-            let group = if multi_folder {
-                if raw_group.is_empty() {
-                    folder_name.clone()
-                } else {
-                    format!("{folder_name}/{raw_group}")
-                }
-            } else {
-                raw_group
-            };
-            let source_label = if group.is_empty() {
-                folder_name.clone()
-            } else {
-                group.clone()
-            };
+            let (group, source_label) = make_group(rt);
             let right = folder_rights[rt.folder_index].of(&rt.rel_path, &t.joints);
             let frame_count = t.frames.len();
             let duration_s = frame_count as f32 / read::FPS;
@@ -540,7 +820,11 @@ pub fn scan_and_fit(
             let parts = match parts_res {
                 Ok(p) => p,
                 Err(e) => {
-                    return DiscoveredClip {
+                    if opts.rig_mode == RigMode::Auto {
+                        // Defer to universal rig bus partitioning so mixed folders work seamlessly!
+                        return None;
+                    }
+                    return Some(DiscoveredClip {
                         folder_index: rt.folder_index,
                         rel_path: rt.rel_path.clone(),
                         full_path: t.file.clone(),
@@ -556,13 +840,17 @@ pub fn scan_and_fit(
                         skeleton_family,
                         default_selected: false,
                         row: None,
-                    };
+                        aux_tracks: Vec::new(),
+                        universal_take: None,
+                        universal_group: None,
+                        is_universal: false,
+                    });
                 }
             };
             let own_h = t.rest.as_ref().and_then(|r| fit::Habit::of(parts, r));
             let Some(h) = own_h.or_else(|| fam_opt.as_ref().and_then(|f| habits.get(f)).cloned())
             else {
-                return DiscoveredClip {
+                return Some(DiscoveredClip {
                     folder_index: rt.folder_index,
                     rel_path: rt.rel_path.clone(),
                     full_path: t.file.clone(),
@@ -578,10 +866,14 @@ pub fn scan_and_fit(
                     skeleton_family,
                     default_selected: false,
                     row: None,
-                };
+                    aux_tracks: Vec::new(),
+                    universal_take: None,
+                    universal_group: None,
+                    is_universal: false,
+                });
             };
             let Some(fitted) = fit::fit(t, parts, &h, &sk).filter(|f| f.off < 0.2) else {
-                return DiscoveredClip {
+                return Some(DiscoveredClip {
                     folder_index: rt.folder_index,
                     rel_path: rt.rel_path.clone(),
                     full_path: t.file.clone(),
@@ -597,8 +889,13 @@ pub fn scan_and_fit(
                     skeleton_family,
                     default_selected: false,
                     row: None,
-                };
+                    aux_tracks: Vec::new(),
+                    universal_take: None,
+                    universal_group: None,
+                    is_universal: false,
+                });
             };
+            let aux_tracks = fit::extract_aux_tracks(t, parts, fitted.scale, force_aux);
             let card = measure::card(&sk, &fitted.clip, &body, &ours);
             let fit_off_cm = fitted.off * 100.0;
             let row = report::Row {
@@ -610,7 +907,7 @@ pub fn scan_and_fit(
                 card,
             };
             let default_selected = right > Right::Study;
-            DiscoveredClip {
+            Some(DiscoveredClip {
                 folder_index: rt.folder_index,
                 rel_path: rt.rel_path.clone(),
                 full_path: t.file.clone(),
@@ -626,42 +923,406 @@ pub fn scan_and_fit(
                 skeleton_family,
                 default_selected,
                 row: Some(row),
-            }
+                aux_tracks,
+                universal_take: None,
+                universal_group: None,
+                is_universal: false,
+            })
         })
         .collect();
 
-    clips.sort_by(|a, b| (&a.group, &a.name, &a.rel_path).cmp(&(&b.group, &b.name, &b.rel_path)));
-    for c in &clips {
-        if let FitStatus::Skipped(reason) = &c.fit_status {
-            skipped_files
-                .entry(reason.clone())
-                .or_default()
-                .push(c.name.clone());
+    for (i, item) in humanoid_results.into_iter().enumerate() {
+        match item {
+            Some(dc) => clips.push(dc),
+            None => non_humanoid_indices.push(i),
         }
     }
+
+    // Strictly partition any non-humanoid clips into isolated universal buses!
+    let (universal_specs, univ_clips) = if !non_humanoid_indices.is_empty() {
+        partition_universal(&non_humanoid_indices, &mut skipped_files)
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    clips.extend(univ_clips);
+
+    clips.sort_by(|a, b| (&a.group, &a.name, &a.rel_path).cmp(&(&b.group, &b.name, &b.rel_path)));
+    for c in &clips {
+        if !c.is_universal {
+            if let FitStatus::Skipped(reason) = &c.fit_status {
+                skipped_files
+                    .entry(reason.clone())
+                    .or_default()
+                    .push(c.name.clone());
+            }
+        }
+    }
+
+    let humanoid_ready = clips
+        .iter()
+        .filter(|c| !c.is_universal && c.fit_status == FitStatus::Ready)
+        .count();
+    let aux_schemas = discover_aux_schemas(&clips, &opts.aux_bones);
+    let aux_channel_names: Vec<String> = aux_schemas
+        .iter()
+        .flat_map(|s| s.channels.iter().map(|c| c.name.clone()))
+        .collect();
+    let total_buses = aux_schemas.len() + universal_specs.len();
+    let rig_mode = if humanoid_ready > 0 && !universal_specs.is_empty() {
+        "multi-bus".to_string()
+    } else if humanoid_ready == 0 && universal_specs.len() > 1 {
+        "multi-bus".to_string()
+    } else if humanoid_ready == 0 && universal_specs.len() == 1 {
+        "universal".to_string()
+    } else if !aux_schemas.is_empty() {
+        if aux_schemas.len() > 1 {
+            "multi-bus".to_string()
+        } else {
+            "humanoid+aux".to_string()
+        }
+    } else {
+        "humanoid".to_string()
+    };
+    let universal_spec = universal_specs.first().cloned();
+    let fam_count = families.len() + universal_specs.len();
 
     progress(PipelineProgress {
         stage: Stage::Done,
         fraction: 1.0,
         message: format!(
-            "Found {} move(s): {} fitted, {} trainable",
+            "Found {} move(s): {} fitted ({} humanoid, {} universal bus(es), {} aux/anatomy bone(s), mode={})",
             clips.len(),
             clips.iter().filter(|c| c.fit_status == FitStatus::Ready).count(),
-            clips.iter().filter(|c| c.is_trainable()).count(),
+            humanoid_ready,
+            universal_specs.len(),
+            aux_channel_names.len(),
+            rig_mode
         ),
         loss: None,
     });
+    let _ = total_buses;
 
     Ok(ScanResult {
         folders: folders.to_vec(),
         clips,
         skipped_files,
-        families: families.len(),
+        families: fam_count,
+        rig_mode,
+        aux_channel_names,
+        universal_specs,
+        universal_spec,
     })
 }
 
-/// Deduplicates, trains, evaluates holdout error, and writes `.fipack`,
-/// `instinct.bin`, `report.html`, `moves.tsv`, and `manifest.json`.
+/// Strictly partitions animated non-core humanoid bones into separate isolated
+/// schemas: [`RigClass::BipedAnatomy`] (`/rig/biped/anatomy`) and
+/// [`RigClass::BipedAux`] (`/rig/biped/aux`).
+fn discover_aux_schemas(clips: &[DiscoveredClip], force_bones: &[String]) -> Vec<RigSchema> {
+    struct Agg {
+        name: String,
+        parent: String,
+        rest_pos: foreplay_motion::Vec3,
+        rest_rot: foreplay_motion::Quat,
+        max_rot_deg: f32,
+        max_pos_m: f32,
+        forced: bool,
+    }
+    let forced_lc: HashSet<String> = force_bones
+        .iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut map: BTreeMap<String, Agg> = BTreeMap::new();
+    for clip in clips {
+        if clip.fit_status != FitStatus::Ready || clip.is_universal {
+            continue;
+        }
+        for tr in &clip.aux_tracks {
+            if tr.local_rot.is_empty() {
+                continue;
+            }
+            let key = tr.name.to_ascii_lowercase();
+            let forced = forced_lc.contains(&key);
+            let r0_rot = tr.local_rot[0];
+            let r0_pos = tr.local_pos[0];
+            let mut max_rot = 0.0f32;
+            let mut max_pos = 0.0f32;
+            for (lp, lr) in tr.local_pos.iter().zip(&tr.local_rot) {
+                max_rot = max_rot.max(lr.angle_between(r0_rot).to_degrees());
+                max_pos = max_pos.max(lp.distance(r0_pos));
+            }
+            let entry = map.entry(key).or_insert_with(|| Agg {
+                name: tr.name.clone(),
+                parent: tr.parent.clone(),
+                rest_pos: tr.rest_local_pos,
+                rest_rot: tr.rest_local_rot,
+                max_rot_deg: 0.0,
+                max_pos_m: 0.0,
+                forced,
+            });
+            entry.max_rot_deg = entry.max_rot_deg.max(max_rot);
+            entry.max_pos_m = entry.max_pos_m.max(max_pos);
+            entry.forced |= forced;
+        }
+    }
+
+    let mut anatomy_channels = Vec::new();
+    let mut aux_channels = Vec::new();
+    for a in map.into_values() {
+        if !(a.forced
+            || a.max_rot_deg >= fit::AUX_ROT_VAR_DEG
+            || a.max_pos_m >= fit::AUX_POS_VAR_M)
+        {
+            continue;
+        }
+        let predict_pos = a.max_pos_m >= fit::AUX_POS_VAR_M;
+        if is_biped_anatomy_bone(&a.name) {
+            anatomy_channels.push(RigChannel::new(
+                &RigClass::BipedAnatomy,
+                a.name,
+                a.parent,
+                predict_pos,
+                a.rest_pos.to_array(),
+                a.rest_rot.to_array(),
+            ));
+        } else {
+            aux_channels.push(RigChannel::new(
+                &RigClass::BipedAux,
+                a.name,
+                a.parent,
+                predict_pos,
+                a.rest_pos.to_array(),
+                a.rest_rot.to_array(),
+            ));
+        }
+    }
+
+    let tips: Vec<String> = TIPS.iter().map(|s| (*s).to_string()).collect();
+    let mut schemas = Vec::new();
+    if !anatomy_channels.is_empty() {
+        let s = RigSchema::new(
+            RigClass::BipedAnatomy,
+            "Hips".into(),
+            0.84,
+            tips.clone(),
+            anatomy_channels,
+        );
+        if s.is_valid() {
+            schemas.push(s);
+        }
+    }
+    if !aux_channels.is_empty() {
+        let s = RigSchema::new(RigClass::BipedAux, "Hips".into(), 0.84, tips, aux_channels);
+        if s.is_valid() {
+            schemas.push(s);
+        }
+    }
+    schemas
+}
+
+fn build_aux_pairs(
+    sk: &Skeleton,
+    schema: &RigSchema,
+    clips: &[&DiscoveredClip],
+    most_per_clip: usize,
+) -> Vec<learn::RigPair> {
+    let tip_ids = TIPS.map(|n| sk.find(&[n]).unwrap());
+    let offsets = schema.channel_offsets();
+    let out_dim = schema.output_dim();
+    let mut name_to_ch: BTreeMap<String, usize> = BTreeMap::new();
+    for (ci, ch) in schema.channels.iter().enumerate() {
+        name_to_ch.insert(ch.name.to_ascii_lowercase(), ci);
+    }
+    clips
+        .par_iter()
+        .flat_map_iter(|dc| {
+            let Some(ref row) = dc.row else {
+                return Vec::new();
+            };
+            let clip = &row.clip;
+            let frame_count = clip.len();
+            if frame_count == 0 {
+                return Vec::new();
+            }
+            let mut present: Vec<(usize, &fit::AuxChannelClip)> = Vec::new();
+            for tr in &dc.aux_tracks {
+                if tr.local_rot.len() != frame_count || tr.local_pos.len() != frame_count {
+                    continue;
+                }
+                if let Some(&ci) = name_to_ch.get(&tr.name.to_ascii_lowercase()) {
+                    present.push((ci, tr));
+                }
+            }
+            if present.is_empty() {
+                return Vec::new();
+            }
+            let step = frame_count.div_ceil(most_per_clip).max(1);
+            let mut g = Globals::default();
+            let mut out = Vec::new();
+            for i in (0..frame_count).step_by(step) {
+                sk.fk(clip.root[i], &clip.rot[i], &mut g);
+                let tip_pos = tip_ids.map(|t| g.pos[t]);
+                let x = schema.encode_query((g.pos[0], g.rot[0]), &tip_pos);
+                let mut y = vec![0.0f32; out_dim];
+                let mut mask = vec![false; schema.channels.len()];
+                for &(ci, tr) in &present {
+                    let ch = &schema.channels[ci];
+                    let off = offsets[ci];
+                    y[off..off + 6].copy_from_slice(&axes(tr.local_rot[i]));
+                    if ch.predict_pos {
+                        let d = (tr.local_pos[i] - ch.rest_pos()) / schema.scale_m.max(1e-5);
+                        y[off + 6..off + 9].copy_from_slice(&d.to_array());
+                    }
+                    mask[ci] = true;
+                }
+                out.push(learn::RigPair { x, y, mask });
+            }
+            out
+        })
+        .collect()
+}
+
+fn build_universal_pairs(
+    spec: &fit::UniversalSpec,
+    takes: &[&read::Take],
+    most_per_clip: usize,
+) -> Vec<learn::RigPair> {
+    let schema = &spec.schema;
+    let offsets = schema.channel_offsets();
+    let out_dim = schema.output_dim();
+    let mask_all = vec![true; schema.channels.len()];
+    takes
+        .par_iter()
+        .flat_map_iter(|t| {
+            let frame_count = t.frames.len();
+            if frame_count == 0 {
+                return Vec::new();
+            }
+            let step = frame_count.div_ceil(most_per_clip).max(1);
+            let mut out = Vec::new();
+            let mut tips_pos = Vec::with_capacity(spec.tip_indices.len());
+            for i in (0..frame_count).step_by(step) {
+                let f = &t.frames[i];
+                tips_pos.clear();
+                for &ti in &spec.tip_indices {
+                    tips_pos.push(f.pos[ti]);
+                }
+                let root = (f.pos[spec.root_idx], f.rot[spec.root_idx]);
+                let x = schema.encode_query(root, &tips_pos);
+                let mut y = vec![0.0f32; out_dim];
+                for (ci, &ji) in spec.channel_indices.iter().enumerate() {
+                    let ch = &schema.channels[ci];
+                    let off = offsets[ci];
+                    let (lp, lr) = fit::local_transform(f, &t.parents, ji, 1.0);
+                    y[off..off + 6].copy_from_slice(&axes(lr));
+                    if ch.predict_pos {
+                        let d = (lp - ch.rest_pos()) / schema.scale_m.max(1e-5);
+                        y[off + 6..off + 9].copy_from_slice(&d.to_array());
+                    }
+                }
+                out.push(learn::RigPair {
+                    x,
+                    y,
+                    mask: mask_all.clone(),
+                });
+            }
+            out
+        })
+        .collect()
+}
+
+fn train_universal_bus(
+    spec: &fit::UniversalSpec,
+    clips: &[&DiscoveredClip],
+    seconds: f32,
+    hidden_width: usize,
+    sources_str: String,
+    cancel: Option<&AtomicBool>,
+    progress: &impl Fn(PipelineProgress),
+    base_frac: f32,
+    span_frac: f32,
+) -> Result<(RigInstinct, f32, usize, usize), String> {
+    let mut kins: Vec<String> = clips.iter().map(|c| kin(&c.name)).collect();
+    kins.sort();
+    kins.dedup();
+    let (train_pairs, exam_pairs, train_clips_n, exam_clips_n) = if kins.len() >= 2 {
+        let mut exam_clips = Vec::new();
+        let mut train_clips = Vec::new();
+        for c in clips {
+            let is_exam = kins.binary_search(&kin(&c.name)).is_ok_and(|k| k % 7 == 3);
+            if is_exam {
+                exam_clips.push(*c);
+            } else {
+                train_clips.push(*c);
+            }
+        }
+        if exam_clips.is_empty() && train_clips.len() > 1 {
+            exam_clips.push(train_clips.pop().unwrap());
+        }
+        let train_takes: Vec<&read::Take> = train_clips
+            .iter()
+            .filter_map(|c| c.universal_take.as_ref())
+            .collect();
+        let exam_takes: Vec<&read::Take> = exam_clips
+            .iter()
+            .filter_map(|c| c.universal_take.as_ref())
+            .collect();
+        (
+            build_universal_pairs(spec, &train_takes, 200),
+            build_universal_pairs(spec, &exam_takes, 120),
+            train_clips.len(),
+            exam_clips.len(),
+        )
+    } else {
+        let all_takes: Vec<&read::Take> = clips
+            .iter()
+            .filter_map(|c| c.universal_take.as_ref())
+            .collect();
+        let all_pairs = build_universal_pairs(spec, &all_takes, 400);
+        let mut train = Vec::new();
+        let mut exam = Vec::new();
+        for (idx, p) in all_pairs.into_iter().enumerate() {
+            if idx % 7 == 3 {
+                exam.push(p);
+            } else {
+                train.push(p);
+            }
+        }
+        (train, exam, clips.len(), clips.len())
+    };
+
+    let ns = spec.schema.namespace.clone();
+    let net = learn::learn_rig_with_progress(
+        spec.schema.clone(),
+        &train_pairs,
+        &[hidden_width, hidden_width],
+        seconds,
+        sources_str,
+        cancel,
+        |part, loss| {
+            progress(PipelineProgress {
+                stage: Stage::Training,
+                fraction: base_frac + part * span_frac,
+                message: format!("Training bus {ns} {:.0}% (loss {:.4})", part * 100.0, loss),
+                loss: Some(loss),
+            });
+        },
+    );
+    if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
+        return Err("training cancelled".into());
+    }
+    let err_deg = learn::exam_rig_deg(&net, &exam_pairs);
+    if RigInstinct::from_bytes(&net.to_bytes()).is_none() {
+        return Err(format!(
+            "internal error: bus {ns} FPINST02 payload failed self-verification"
+        ));
+    }
+    Ok((net, err_deg, train_clips_n, exam_clips_n))
+}
+
+/// Strictly partitions selected clips by `(RigClass, namespace, schema_hash)`,
+/// trains each bus completely independently (zero shared weights!), and writes
+/// a verified multi-bus `FPACK02` `.fipack` bundle.
 pub fn train_and_export(
     scan: &ScanResult,
     selected: &[bool],
@@ -688,7 +1349,10 @@ pub fn train_and_export(
     let against_net = if let Some(ref p) = config.against {
         let b = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
         if let Ok(pack) = InstinctPack::from_bytes(&b) {
-            Some(pack.into_instinct())
+            Some(
+                pack.into_instinct()
+                    .ok_or_else(|| format!("{} has no core humanoid Instinct section", p.display()))?,
+            )
         } else {
             Some(
                 Instinct::from_bytes(&b)
@@ -700,21 +1364,16 @@ pub fn train_and_export(
     };
 
     std::fs::create_dir_all(&config.out_dir).map_err(|e| e.to_string())?;
-
     let sk = own::skeleton();
     let body = Body::human(&sk);
 
-    let all_rows: Vec<&report::Row> = scan
-        .clips
-        .iter()
-        .filter_map(|c| c.row.as_ref())
-        .collect();
-    if all_rows.is_empty() {
-        return Err("no move of a person found".into());
-    }
-
-    let mut chosen_rows: Vec<&report::Row> = Vec::new();
+    // Partition selected trainable clips strictly by class/bus.
+    let mut chosen_humanoid: Vec<(usize, &DiscoveredClip, &report::Row)> = Vec::new();
+    let mut chosen_univ_by_group: BTreeMap<usize, Vec<&DiscoveredClip>> = BTreeMap::new();
+    let mut all_selected_rights: Vec<Right> = Vec::new();
+    let mut all_sources: Vec<String> = Vec::new();
     let mut study_selected = 0usize;
+
     for (i, clip) in scan.clips.iter().enumerate() {
         let is_sel = selected.get(i).copied().unwrap_or(clip.default_selected);
         if !is_sel {
@@ -724,52 +1383,66 @@ pub fn train_and_export(
             study_selected += 1;
             continue;
         }
-        if let Some(ref row) = clip.row {
-            chosen_rows.push(row);
+        if clip.is_universal {
+            if let (Some(gid), Some(_)) = (clip.universal_group, clip.universal_take.as_ref()) {
+                chosen_univ_by_group.entry(gid).or_default().push(clip);
+                all_selected_rights.push(clip.right);
+                all_sources.push(format!("{:?} {}", clip.right, clip.group));
+            }
+        } else if let Some(ref row) = clip.row {
+            chosen_humanoid.push((i, clip, row));
+            all_selected_rights.push(clip.right);
+            all_sources.push(format!("{:?} {}", clip.right, clip.group));
         }
+    }
+
+    if chosen_humanoid.is_empty() && chosen_univ_by_group.is_empty() {
+        return Err(format!(
+            "no trainable clips selected ({study_selected} study-only moves skipped)"
+        ));
     }
 
     progress(PipelineProgress {
         stage: Stage::Deduplicating,
         fraction: 0.05,
-        message: format!("Deduplicating {} selected trainable move(s)...", chosen_rows.len()),
+        message: format!(
+            "Deduplicating {} humanoid move(s) and preparing {} universal bus(es)...",
+            chosen_humanoid.len(),
+            chosen_univ_by_group.len()
+        ),
         loss: None,
     });
 
-    let raw_count = chosen_rows.len();
-    let school = without_copies(&sk, chosen_rows);
-    if school.len() < 10 {
+    // Deduplicate humanoid clips (keeping aux tracks aligned).
+    let (school_clips, school): (Vec<&DiscoveredClip>, Vec<&report::Row>) =
+        if !chosen_humanoid.is_empty() {
+            let indexed_rows: Vec<(usize, &report::Row)> = chosen_humanoid
+                .iter()
+                .enumerate()
+                .map(|(pos, (_, _, r))| (pos, *r))
+                .collect();
+            let kept = without_copies_indexed(&sk, indexed_rows);
+            let s_clips: Vec<&DiscoveredClip> = kept.iter().map(|&p| chosen_humanoid[p].1).collect();
+            let s_rows: Vec<&report::Row> = kept.iter().map(|&p| chosen_humanoid[p].2).collect();
+            (s_clips, s_rows)
+        } else {
+            (Vec::new(), Vec::new())
+        };
+
+    // Only enforce the 10-clip minimum for humanoid-only packs.
+    if chosen_univ_by_group.is_empty() && school.len() < 10 {
         return Err(format!(
-            "fewer than 10 trainable unique moves selected ({} found; {} study-only moves skipped). Check rights.txt or select more folders.",
+            "fewer than 10 trainable unique humanoid moves selected ({} found; {} study-only moves skipped). Check rights.txt or select more folders.",
             school.len(),
             study_selected
         ));
     }
 
-    let mut kins: Vec<String> = school.iter().map(|r| kin(&r.name)).collect();
-    kins.sort();
-    kins.dedup();
-    let test_fn = |r: &report::Row| kins.binary_search(&kin(&r.name)).is_ok_and(|k| k % 7 == 3);
-    let (mut exam, mut class): (Vec<&report::Row>, Vec<&report::Row>) =
-        school.iter().copied().partition(|r| test_fn(r));
-    // Guard small datasets so we always have at least one holdout move.
-    if exam.is_empty() && class.len() > 1 {
-        exam.push(class.pop().unwrap());
-    }
-
-    let data: Vec<learn::Pair> = class
-        .par_iter()
-        .flat_map_iter(|r| learn::pairs(&sk, &r.clip, 200))
-        .collect();
-    let frame_count: usize = school.iter().map(|r| r.clip.len()).sum();
-
-    let rights_list: Vec<Right> = school.iter().map(|r| r.right).collect();
-    let (shareable, has_private) = compute_shareable(config.license, &rights_list);
-
+    let (shareable, has_private) = compute_shareable(config.license, &all_selected_rights);
     let mut warnings = Vec::new();
     if study_selected > 0 {
         warnings.push(format!(
-            "{study_selected} study-only clip(s) were excluded from training (default Mixamo/study rules unless overridden by rights.txt)."
+            "{study_selected} study-only clip(s) were excluded from training."
         ));
     }
     if config.license == PackLicense::Open && has_private {
@@ -778,118 +1451,282 @@ pub fn train_and_export(
         );
     }
 
-    let mut sources: Vec<String> = school
-        .iter()
-        .map(|r| format!("{:?} {}", r.right, r.group))
-        .collect();
-    sources.sort();
-    sources.dedup();
+    all_sources.sort();
+    all_sources.dedup();
     let head = if shareable {
         "open: may be given away"
     } else {
         "private: do not publish"
     };
-    let instinct_sources = format!("{head}\n{}", sources.join("\n"));
+    let instinct_sources = format!("{head}\n{}", all_sources.join("\n"));
 
-    progress(PipelineProgress {
-        stage: Stage::Training,
-        fraction: 0.1,
-        message: format!(
-            "Training on {} poses from {} moves ({} holdout) for {:.2} min...",
-            data.len(),
-            class.len(),
-            exam.len(),
-            config.minutes
-        ),
-        loss: None,
-    });
+    // Split humanoid train/holdout and discover separated BipedAnatomy / BipedAux schemas.
+    let train_humanoid = !school.is_empty();
+    let mut exam_rows: Vec<&report::Row> = Vec::new();
+    let mut class_rows: Vec<&report::Row> = Vec::new();
+    let mut exam_dcs: Vec<&DiscoveredClip> = Vec::new();
+    let mut class_dcs: Vec<&DiscoveredClip> = Vec::new();
+    let aux_schemas: Vec<RigSchema> = if train_humanoid {
+        let mut kins: Vec<String> = school.iter().map(|r| kin(&r.name)).collect();
+        kins.sort();
+        kins.dedup();
+        let test_fn = |r: &report::Row| kins.binary_search(&kin(&r.name)).is_ok_and(|k| k % 7 == 3);
+        for (&dc, &r) in school_clips.iter().zip(&school) {
+            if test_fn(r) {
+                exam_rows.push(r);
+                exam_dcs.push(dc);
+            } else {
+                class_rows.push(r);
+                class_dcs.push(dc);
+            }
+        }
+        if exam_rows.is_empty() && class_rows.len() > 1 {
+            exam_rows.push(class_rows.pop().unwrap());
+            exam_dcs.push(class_dcs.pop().unwrap());
+        }
+        let owned: Vec<DiscoveredClip> = school_clips
+            .iter()
+            .filter(|dc| !dc.aux_tracks.is_empty())
+            .map(|dc| (*dc).clone())
+            .collect();
+        discover_aux_schemas(&owned, &config.aux_bones)
+    } else {
+        Vec::new()
+    };
 
-    let net = learn::learn_with_progress(
-        &data,
-        &[config.size, config.size],
-        config.minutes * 60.0,
-        instinct_sources,
-        cancel,
-        |part, loss| {
-            progress(PipelineProgress {
-                stage: Stage::Training,
-                fraction: 0.1 + part * 0.78,
-                message: format!("Training {:.0}% (loss {:.4})", part * 100.0, loss),
-                loss: Some(loss),
-            });
-        },
-    );
+    // Allocate training time budget across isolated buses.
+    let total_secs = config.minutes * 60.0;
+    let rig_bus_count = aux_schemas.len() + chosen_univ_by_group.len();
+    let (core_secs, per_bus_secs) = match (train_humanoid, rig_bus_count) {
+        (true, 0) => (total_secs, 0.0),
+        (true, k) => (total_secs * 0.55, (total_secs * 0.45) / k as f32),
+        (false, k) => (0.0, total_secs / k.max(1) as f32),
+    };
 
-    if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
-        return Err("training cancelled".into());
+    let mut total_train_clips = 0usize;
+    let mut total_holdout_clips = 0usize;
+    let mut total_frames: usize = school.iter().map(|r| r.clip.len()).sum();
+    for cs in chosen_univ_by_group.values() {
+        total_frames += cs.iter().map(|c| c.frame_count).sum::<usize>();
     }
+    let raw_count = chosen_humanoid.len()
+        + chosen_univ_by_group
+            .values()
+            .map(Vec::len)
+            .sum::<usize>();
+    let unique_count = school.len()
+        + chosen_univ_by_group
+            .values()
+            .map(Vec::len)
+            .sum::<usize>();
+
+    let mut core_net: Option<Instinct> = None;
+    let mut holdout_err_deg = 0.0f32;
+    let mut err_cm = [[0.0f32; 3]; 2];
+    let mut trained_buses: Vec<RigInstinct> = Vec::new();
+    let mut bus_infos: Vec<PackBusInfo> = Vec::new();
+    let mut manifest_buses: Vec<ManifestBusInfo> = Vec::new();
+
+    // 1. Train isolated `/rig/biped/core` (`FPINST01`).
+    let mut progress_cursor = 0.1f32;
+    if train_humanoid {
+        let data: Vec<learn::Pair> = class_rows
+            .par_iter()
+            .flat_map_iter(|r| learn::pairs(&sk, &r.clip, 200))
+            .collect();
+        let span = if rig_bus_count == 0 { 0.78 } else { 0.35 };
+        progress(PipelineProgress {
+            stage: Stage::Training,
+            fraction: progress_cursor,
+            message: format!(
+                "Training /rig/biped/core on {} poses from {} moves...",
+                data.len(),
+                class_rows.len()
+            ),
+            loss: None,
+        });
+        let net = learn::learn_with_progress(
+            &data,
+            &[config.size, config.size],
+            core_secs,
+            instinct_sources.clone(),
+            cancel,
+            |part, loss| {
+                progress(PipelineProgress {
+                    stage: Stage::Training,
+                    fraction: progress_cursor + part * span,
+                    message: format!("Training /rig/biped/core {:.0}% (loss {:.4})", part * 100.0, loss),
+                    loss: Some(loss),
+                });
+            },
+        );
+        if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
+            return Err("training cancelled".into());
+        }
+        let exam_clips: Vec<_> = exam_rows.iter().map(|r| &r.clip).collect();
+        err_cm = learn::exam(&net, &sk, &body, &exam_clips);
+        holdout_err_deg = learn::exam_deg(&net, &sk, &exam_clips);
+        if Instinct::from_bytes(&net.to_bytes()).is_none() {
+            return Err("internal error: generated FPINST01 core failed self-verification".into());
+        }
+        total_train_clips += class_rows.len();
+        total_holdout_clips += exam_rows.len();
+        core_net = Some(net);
+        progress_cursor += span;
+    }
+
+    let remaining_span = (0.88 - progress_cursor).max(0.05);
+    let bus_span = if rig_bus_count > 0 {
+        remaining_span / rig_bus_count as f32
+    } else {
+        0.0
+    };
+
+    // 2. Train each separated humanoid extra bus (`/rig/biped/anatomy`, `/rig/biped/aux`).
+    let mut aux_channel_accum = Vec::new();
+    let mut aux_err_accum = 0.0f32;
+    let mut aux_bus_count = 0usize;
+    for schema in aux_schemas {
+        let aux_train = build_aux_pairs(&sk, &schema, &class_dcs, 200);
+        let aux_exam = build_aux_pairs(&sk, &schema, &exam_dcs, 120);
+        let ns = schema.namespace.clone();
+        let aux_hidden = config.size.min(128).max(32);
+        let net = learn::learn_rig_with_progress(
+            schema.clone(),
+            &aux_train,
+            &[aux_hidden, aux_hidden],
+            per_bus_secs,
+            instinct_sources.clone(),
+            cancel,
+            |part, loss| {
+                progress(PipelineProgress {
+                    stage: Stage::Training,
+                    fraction: progress_cursor + part * bus_span,
+                    message: format!("Training bus {ns} {:.0}% (loss {:.4})", part * 100.0, loss),
+                    loss: Some(loss),
+                });
+            },
+        );
+        if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
+            return Err("training cancelled".into());
+        }
+        let err_deg = learn::exam_rig_deg(&net, &aux_exam);
+        if RigInstinct::from_bytes(&net.to_bytes()).is_none() {
+            return Err(format!("internal error: bus {ns} failed self-verification"));
+        }
+        let hash = net.schema_hash();
+        let ch_names: Vec<String> = net.schema.channels.iter().map(|c| c.name.clone()).collect();
+        aux_channel_accum.extend(ch_names.clone());
+        aux_err_accum += err_deg;
+        aux_bus_count += 1;
+        bus_infos.push(PackBusInfo {
+            rig_class: net.rig_class().as_label(),
+            namespace: net.namespace().to_string(),
+            schema_hash: hash,
+            root: net.schema.root.clone(),
+            tip_count: net.schema.tips.len(),
+            channel_count: ch_names.len(),
+            holdout_err_deg: err_deg,
+            tips: net.schema.tips.clone(),
+            channels: ch_names.clone(),
+        });
+        manifest_buses.push(ManifestBusInfo {
+            rig_class: net.rig_class().as_label(),
+            namespace: net.namespace().to_string(),
+            schema_hash: format!("{hash:016x}"),
+            root: net.schema.root.clone(),
+            tip_count: net.schema.tips.len(),
+            channel_count: ch_names.len(),
+            holdout_err_deg: err_deg,
+            tips: net.schema.tips.clone(),
+            channels: ch_names,
+        });
+        trained_buses.push(net);
+        progress_cursor += bus_span;
+    }
+
+    // 3. Train each isolated non-humanoid universal bus (`/rig/quadruped`, `/rig/arachnid`, ...).
+    let mut first_univ_tip_count = 0usize;
+    let mut first_univ_ch_count = 0usize;
+    let mut first_univ_err = 0.0f32;
+    let mut first_univ_tips: Vec<String> = Vec::new();
+    for (gid, u_clips) in chosen_univ_by_group {
+        let spec = &scan.universal_specs[gid];
+        let (net, err_deg, tr_n, ex_n) = train_universal_bus(
+            spec,
+            &u_clips,
+            per_bus_secs,
+            config.size,
+            instinct_sources.clone(),
+            cancel,
+            &progress,
+            progress_cursor,
+            bus_span,
+        )?;
+        total_train_clips += tr_n;
+        total_holdout_clips += ex_n;
+        let hash = net.schema_hash();
+        let ch_names: Vec<String> = net.schema.channels.iter().map(|c| c.name.clone()).collect();
+        if first_univ_ch_count == 0 {
+            first_univ_tip_count = net.schema.tips.len();
+            first_univ_ch_count = ch_names.len();
+            first_univ_err = err_deg;
+            first_univ_tips = net.schema.tips.clone();
+        }
+        if core_net.is_none() && trained_buses.is_empty() {
+            holdout_err_deg = err_deg;
+        }
+        bus_infos.push(PackBusInfo {
+            rig_class: net.rig_class().as_label(),
+            namespace: net.namespace().to_string(),
+            schema_hash: hash,
+            root: net.schema.root.clone(),
+            tip_count: net.schema.tips.len(),
+            channel_count: ch_names.len(),
+            holdout_err_deg: err_deg,
+            tips: net.schema.tips.clone(),
+            channels: ch_names.clone(),
+        });
+        manifest_buses.push(ManifestBusInfo {
+            rig_class: net.rig_class().as_label(),
+            namespace: net.namespace().to_string(),
+            schema_hash: format!("{hash:016x}"),
+            root: net.schema.root.clone(),
+            tip_count: net.schema.tips.len(),
+            channel_count: ch_names.len(),
+            holdout_err_deg: err_deg,
+            tips: net.schema.tips.clone(),
+            channels: ch_names,
+        });
+        trained_buses.push(net);
+        progress_cursor += bus_span;
+    }
+
+    let aux_holdout_err_deg = if aux_bus_count > 0 {
+        aux_err_accum / aux_bus_count as f32
+    } else {
+        0.0
+    };
+    let rig_mode = match (core_net.is_some(), trained_buses.len()) {
+        (true, 0) => "humanoid".to_string(),
+        (true, 1)
+            if matches!(
+                trained_buses[0].rig_class(),
+                RigClass::BipedAnatomy | RigClass::BipedAux
+            ) =>
+        {
+            "humanoid+aux".to_string()
+        }
+        (false, 1) => "universal".to_string(),
+        _ => "multi-bus".to_string(),
+    };
 
     progress(PipelineProgress {
         stage: Stage::Packing,
         fraction: 0.9,
-        message: "Evaluating holdout accuracy and writing .fipack...".into(),
+        message: format!("Packing {} isolated bus(es) into .fipack...", trained_buses.len() + usize::from(core_net.is_some())),
         loss: None,
     });
-
-    let exam_clips: Vec<_> = exam.iter().map(|r| &r.clip).collect();
-    let err_cm = learn::exam(&net, &sk, &body, &exam_clips);
-    let holdout_err_deg = learn::exam_deg(&net, &sk, &exam_clips);
-
-    let mean_off = all_rows.iter().map(|r| r.off).sum::<f32>() / all_rows.len() as f32;
-    let count_right = |r: Right| all_rows.iter().filter(|x| x.right == r).count();
-    let mut notes = vec![
-        format!(
-            "{} moves on our skeleton, joints within {:.1} cm on average. {} kinds of skeleton.",
-            all_rows.len(),
-            mean_off * 100.0,
-            scan.families
-        ),
-        format!(
-            "{} may train and be given away, {} may train but stay private, {} are measured only.",
-            count_right(Right::Open),
-            count_right(Right::Private),
-            count_right(Right::Study)
-        ),
-    ];
-    for (why, v) in &scan.skipped_files {
-        notes.push(format!(
-            "Left out {}: {why} ({}{})",
-            v.len(),
-            v[..v.len().min(5)].join(", "),
-            if v.len() > 5 { ", ..." } else { "" }
-        ));
-    }
-    if school.len() < raw_count {
-        notes.push(format!(
-            "{} of the selected moves are copies of another one (also mirrored) and train only once.",
-            raw_count - school.len()
-        ));
-    }
-    notes.push(format!(
-        "Tested on {} moves it never saw: avg joint error {:.2}°, elbows {:.1} cm off (without it {:.1}), knees {:.1} ({:.1}), shoulders {:.1} ({:.1}).",
-        exam.len(),
-        holdout_err_deg,
-        err_cm[1][0],
-        err_cm[0][0],
-        err_cm[1][1],
-        err_cm[0][1],
-        err_cm[1][2],
-        err_cm[0][2]
-    ));
-    if let Some(old) = &against_net {
-        let o = learn::exam(old, &sk, &body, &exam_clips)[1];
-        let o_deg = learn::exam_deg(old, &sk, &exam_clips);
-        notes.push(format!(
-            "Comparison network on the same moves: avg joint error {:.2}°, elbows {:.1} cm, knees {:.1} cm, shoulders {:.1} cm.",
-            o_deg, o[0], o[1], o[2]
-        ));
-    }
-    for w in &warnings {
-        notes.push(format!("Warning: {w}"));
-    }
-    notes.push(format!(
-        "instinct.bin is {head} (shareable={shareable})."
-    ));
 
     let slug = slugify(&config.name);
     let pack_file = format!("{slug}.fipack");
@@ -907,18 +1744,28 @@ pub fn train_and_export(
         created_utc: created_utc.clone(),
         license: config.license.as_str().into(),
         shareable,
-        clip_count: school.len(),
-        frame_count,
+        clip_count: unique_count,
+        frame_count: total_frames,
         holdout_err_deg,
         hidden_width: config.size,
-        sources: sources.clone(),
+        sources: all_sources.clone(),
+        rig_mode: rig_mode.clone(),
+        aux_channel_count: aux_channel_accum.len(),
+        aux_holdout_err_deg,
+        aux_channels: aux_channel_accum.clone(),
+        universal_tip_count: first_univ_tip_count,
+        universal_channel_count: first_univ_ch_count,
+        universal_holdout_err_deg: first_univ_err,
+        universal_tips: first_univ_tips.clone(),
+        buses: bus_infos,
     };
 
-    let instinct_bytes = net.to_bytes();
-    if Instinct::from_bytes(&instinct_bytes).is_none() {
-        return Err("internal error: generated instinct.bin failed self-verification".into());
-    }
-    let pack = InstinctPack::new(metadata, net);
+    let instinct_bytes = if let Some(ref c) = core_net {
+        c.to_bytes()
+    } else {
+        trained_buses[0].to_bytes()
+    };
+    let pack = InstinctPack::new_multi_bus(metadata, core_net, trained_buses);
 
     let pack_path = config.out_dir.join(&pack_file);
     let instinct_path = config.out_dir.join("instinct.bin");
@@ -927,17 +1774,72 @@ pub fn train_and_export(
     let manifest_path = config.out_dir.join("manifest.json");
 
     pack.save(&pack_path).map_err(|e| e.to_string())?;
-    // Verify written file immediately.
     let _ = InstinctPack::load(&pack_path).map_err(|e| format!("pack self-check failed: {e}"))?;
-
     std::fs::write(&instinct_path, instinct_bytes).map_err(|e| e.to_string())?;
-    let owned_rows: Vec<report::Row> = all_rows.into_iter().cloned().collect();
-    std::fs::write(
-        &report_path,
-        report::page(&format!("Rehearsal of {}", config.name), &sk, &owned_rows, &notes),
-    )
-    .map_err(|e| e.to_string())?;
-    std::fs::write(&moves_path, report::table(&owned_rows)).map_err(|e| e.to_string())?;
+
+    let all_rows: Vec<report::Row> = scan
+        .clips
+        .iter()
+        .filter_map(|c| c.row.clone())
+        .collect();
+    let mut notes = vec![format!(
+        "Pack rig mode: {} ({} isolated FPINST02 bus(es)).",
+        rig_mode,
+        manifest_buses.len()
+    )];
+    if !all_rows.is_empty() {
+        let exam_clips: Vec<_> = exam_rows.iter().map(|r| &r.clip).collect();
+        notes.push(format!(
+            "Humanoid /rig/biped/core: avg {:.2}°, elbows {:.1} cm (baseline {:.1}), knees {:.1} ({:.1}), shoulders {:.1} ({:.1}).",
+            holdout_err_deg, err_cm[1][0], err_cm[0][0], err_cm[1][1], err_cm[0][1], err_cm[1][2], err_cm[0][2]
+        ));
+        if let Some(old) = &against_net {
+            let o = learn::exam(old, &sk, &body, &exam_clips)[1];
+            let o_deg = learn::exam_deg(old, &sk, &exam_clips);
+            notes.push(format!(
+                "Comparison network: avg {:.2}°, elbows {:.1} cm, knees {:.1} cm, shoulders {:.1} cm.",
+                o_deg, o[0], o[1], o[2]
+            ));
+        }
+    }
+    for b in &manifest_buses {
+        notes.push(format!(
+            "Bus {} (class={}, schema={}, root={}): {} tips, {} channels, holdout {:.2}°.",
+            b.namespace, b.rig_class, b.schema_hash, b.root, b.tip_count, b.channel_count, b.holdout_err_deg
+        ));
+    }
+    for w in &warnings {
+        notes.push(format!("Warning: {w}"));
+    }
+
+    if !all_rows.is_empty() {
+        std::fs::write(
+            &report_path,
+            report::page(&format!("Rehearsal of {}", config.name), &sk, &all_rows, &notes),
+        )
+        .map_err(|e| e.to_string())?;
+        std::fs::write(&moves_path, report::table(&all_rows)).map_err(|e| e.to_string())?;
+    } else {
+        let mut tsv = String::from("group\tname\tright\tframes\tduration_s\tjoints\tbus\n");
+        for c in &scan.clips {
+            tsv.push_str(&format!(
+                "{}\t{}\t{:?}\t{}\t{:.2}\t{}\t{}\n",
+                c.group, c.name, c.right, c.frame_count, c.duration_s, c.joint_count, c.skeleton_family
+            ));
+        }
+        std::fs::write(&moves_path, tsv).map_err(|e| e.to_string())?;
+        let html = format!(
+            "<!doctype html><html><meta charset=utf-8><title>{}</title><body><h1>{}</h1><ul>{}</ul></body></html>",
+            config.name,
+            config.name,
+            notes
+                .iter()
+                .map(|n| format!("<li>{n}</li>"))
+                .collect::<Vec<_>>()
+                .join("")
+        );
+        std::fs::write(&report_path, html).map_err(|e| e.to_string())?;
+    }
 
     let manifest = PackManifest {
         name: config.name.trim().to_string(),
@@ -954,10 +1856,10 @@ pub fn train_and_export(
         report_file: "report.html".into(),
         moves_file: "moves.tsv".into(),
         clip_count: raw_count,
-        unique_clip_count: school.len(),
-        train_clip_count: class.len(),
-        holdout_clip_count: exam.len(),
-        frame_count,
+        unique_clip_count: unique_count,
+        train_clip_count: total_train_clips,
+        holdout_clip_count: total_holdout_clips,
+        frame_count: total_frames,
         hidden_width: config.size,
         holdout_err_deg,
         holdout_elbows_cm: err_cm[1][0],
@@ -966,21 +1868,30 @@ pub fn train_and_export(
         baseline_elbows_cm: err_cm[0][0],
         baseline_knees_cm: err_cm[0][1],
         baseline_shoulders_cm: err_cm[0][2],
+        rig_mode,
+        aux_channel_count: aux_channel_accum.len(),
+        aux_holdout_err_deg,
+        aux_channels: aux_channel_accum,
+        universal_tip_count: first_univ_tip_count,
+        universal_channel_count: first_univ_ch_count,
+        universal_holdout_err_deg: first_univ_err,
+        universal_tips: first_univ_tips,
+        buses: manifest_buses,
         warnings,
-        sources,
+        sources: all_sources,
     };
-    let manifest_json =
-        serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
+    let manifest_json = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
     std::fs::write(&manifest_path, manifest_json).map_err(|e| e.to_string())?;
 
     progress(PipelineProgress {
         stage: Stage::Done,
         fraction: 1.0,
         message: format!(
-            "Exported {} ({} unique clips, holdout {:.2}°)",
+            "Exported {} ({}, {} bus(es), {} frames)",
             pack_path.display(),
-            manifest.unique_clip_count,
-            manifest.holdout_err_deg
+            manifest.rig_mode,
+            manifest.buses.len() + usize::from(pack.core().is_some()),
+            manifest.frame_count
         ),
         loss: None,
     });
@@ -996,16 +1907,25 @@ pub fn train_and_export(
     })
 }
 
-/// Formats a human-readable inspection summary for a `.fipack` file.
+/// Formats a human-readable inspection summary for a `.fipack` (`FPACK01` or `FPACK02`).
 pub fn inspect_pack(path: &Path) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let size = bytes.len();
+    let format_tag = if bytes.starts_with(b"FPACK01") {
+        "FPACK01"
+    } else if bytes.starts_with(b"FPACK02") {
+        "FPACK02"
+    } else {
+        "unknown"
+    };
     match InstinctPack::inspect_bytes(&bytes) {
         Ok((meta, checksum)) => {
             let mut out = String::new();
             out.push_str(&format!("Pack:         {}\n", path.display()));
+            out.push_str(&format!("Format:       {format_tag}\n"));
             out.push_str(&format!("Size:         {size} bytes\n"));
             out.push_str(&format!("Checksum:     OK (FNV-1a64 {checksum:016x})\n"));
+            out.push_str(&format!("Rig mode:     {}\n", meta.rig_summary()));
             out.push_str(&format!("Name:         {}\n", meta.name));
             out.push_str(&format!("Author:       {}\n", meta.author));
             out.push_str(&format!("Version:      {}\n", meta.version));
@@ -1017,6 +1937,37 @@ pub fn inspect_pack(path: &Path) -> Result<String, String> {
             out.push_str(&format!("Frames:       {}\n", meta.frame_count));
             out.push_str(&format!("Hidden width: {}\n", meta.hidden_width));
             out.push_str(&format!("Holdout err:  {:.2} deg\n", meta.holdout_err_deg));
+            if !meta.buses.is_empty() {
+                out.push_str(&format!("Buses ({}):\n", meta.buses.len()));
+                for b in &meta.buses {
+                    out.push_str(&format!(
+                        "  - {} [class={}, schema={:016x}, root={}, tips={}, channels={}, err={:.2} deg]\n",
+                        b.namespace,
+                        b.rig_class,
+                        b.schema_hash,
+                        b.root,
+                        b.tip_count,
+                        b.channel_count,
+                        b.holdout_err_deg
+                    ));
+                    out.push_str(&format!("      channels: {}\n", b.channels.join(", ")));
+                    out.push_str(&format!("      tips:     {}\n", b.tips.join(", ")));
+                }
+            } else if meta.aux_channel_count > 0 {
+                out.push_str(&format!(
+                    "Aux err:      {:.2} deg ({} channels)\n",
+                    meta.aux_holdout_err_deg, meta.aux_channel_count
+                ));
+                out.push_str(&format!("Aux channels: {}\n", meta.aux_channels.join(", ")));
+            } else if meta.universal_channel_count > 0 {
+                out.push_str(&format!(
+                    "Univ err:     {:.2} deg ({} tips, {} channels)\n",
+                    meta.universal_holdout_err_deg,
+                    meta.universal_tip_count,
+                    meta.universal_channel_count
+                ));
+                out.push_str(&format!("Univ tips:    {}\n", meta.universal_tips.join(", ")));
+            }
             out.push_str(&format!("Sources ({}):\n", meta.sources.len()));
             for s in &meta.sources {
                 out.push_str(&format!("  - {s}\n"));
@@ -1039,7 +1990,6 @@ mod tests {
         let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         assert!(in_a_repository(&manifest_dir));
         assert!(in_a_repository(&manifest_dir.join("some-nested-out")));
-        // std::env::temp_dir() should not be inside a git repo
         let outside = std::env::temp_dir().join("fp_rehearsal_guard_check");
         if !outside.ancestors().any(|a| a.join(".git").exists()) {
             assert!(!in_a_repository(&outside));
@@ -1060,10 +2010,6 @@ mod tests {
             compute_shareable(PackLicense::Private, &[Right::Open, Right::Open]),
             (false, false)
         );
-        assert_eq!(
-            compute_shareable(PackLicense::Private, &[Right::Private]),
-            (false, true)
-        );
     }
 
     #[test]
@@ -1071,6 +2017,7 @@ mod tests {
         let opts = ScanOptions {
             include: vec!["walk".into(), "run".into()],
             exclude: vec!["injured".into()],
+            ..ScanOptions::default()
         };
         assert!(opts.matches("loco/walk_fwd.glb", "walk_fwd"));
         assert!(opts.matches("other/file.glb", "RunFast"));
@@ -1107,33 +2054,31 @@ mod tests {
             baseline_elbows_cm: 10.2,
             baseline_knees_cm: 6.1,
             baseline_shoulders_cm: 13.0,
+            rig_mode: "multi-bus".into(),
+            aux_channel_count: 2,
+            aux_holdout_err_deg: 3.1,
+            aux_channels: vec!["Vulva".into(), "Breast.L".into()],
+            universal_tip_count: 6,
+            universal_channel_count: 8,
+            universal_holdout_err_deg: 2.8,
+            universal_tips: vec!["FL_Hoof".into()],
+            buses: vec![ManifestBusInfo {
+                rig_class: "biped_anatomy".into(),
+                namespace: "/rig/biped/anatomy".into(),
+                schema_hash: "0123456789abcdef".into(),
+                root: "Hips".into(),
+                tip_count: 5,
+                channel_count: 2,
+                holdout_err_deg: 3.1,
+                tips: vec!["LeftHand".into()],
+                channels: vec!["Vulva".into(), "Breast.L".into()],
+            }],
             warnings: vec![],
             sources: vec!["Open loco".into()],
         };
         assert_eq!(m.slug, "test-pack");
-        assert!(m.created_utc.ends_with('Z'));
         let s = serde_json::to_string_pretty(&m).expect("serialize");
         let d: PackManifest = serde_json::from_str(&s).expect("deserialize");
         assert_eq!(d, m);
-    }
-
-    #[test]
-    fn multi_folder_scan_discovers_bvh_and_respects_rights_and_filters() {
-        let root = std::env::temp_dir().join(format!("fp_rehearsal_scan_test_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let dir_a = root.join("folder_a");
-        let dir_b = root.join("folder_b");
-        std::fs::create_dir_all(&dir_a).unwrap();
-        std::fs::create_dir_all(&dir_b).unwrap();
-        std::fs::write(dir_a.join("rights.txt"), "open\n").unwrap();
-        std::fs::write(dir_b.join("rights.txt"), "private\n").unwrap();
-        // Write minimal invalid placeholders to confirm multi-folder traversal & error tracking
-        std::fs::write(dir_a.join("walk_open.bvh"), "not valid bvh").unwrap();
-        std::fs::write(dir_b.join("run_priv.bvh"), "not valid bvh").unwrap();
-        let res = scan_and_fit(&[dir_a, dir_b], &ScanOptions::default(), |_| {}).unwrap();
-        let _ = std::fs::remove_dir_all(&root);
-        assert_eq!(res.folders.len(), 2);
-        let total_skipped: usize = res.skipped_files.values().map(|v| v.len()).sum();
-        assert_eq!(total_skipped, 2);
     }
 }

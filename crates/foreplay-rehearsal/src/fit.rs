@@ -10,8 +10,18 @@
 
 use crate::read::{FPS, Take};
 use bevy_math::{Mat3, Quat, Vec3, Vec4};
+use foreplay_motion::rig_instinct::{RigChannel, RigClass, RigSchema};
 use foreplay_motion::skeleton::{Clip, Globals, Skeleton};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+/// Minimum local rotation variation (degrees) across frames/clips for an extra
+/// or universal bone to be treated as animated.
+pub const AUX_ROT_VAR_DEG: f32 = 0.5;
+/// Minimum local position variation (metres) for a bone channel to predict
+/// local translation in addition to rotation.
+pub const AUX_POS_VAR_M: f32 = 0.001;
+/// Upper bound on auto-discovered end-effector tips for universal rigs.
+pub const MAX_AUTO_TIPS: usize = 24;
 
 /// Which joints of a file play which part. Lists run from the hips outwards.
 #[derive(Clone, Debug, Default)]
@@ -304,6 +314,8 @@ pub struct Fitted {
     /// Metres, on average, between where joints were in the file (at our size)
     /// and where they are now. Bones of other lengths make this a few cm.
     pub off: f32,
+    /// Scale factor applied from source units to Foreplay metres.
+    pub scale: f32,
 }
 
 /// Put `take` on `sk` (made by `foreplay_motion::own::skeleton`).
@@ -381,7 +393,536 @@ pub fn fit(take: &Take, p: &Parts, h: &Habit, sk: &Skeleton) -> Option<Fitted> {
     }
     let clip = settle(clip);
     let ok = clip.rot.iter().all(|r| r.iter().all(|q| q.is_finite()));
-    ok.then_some(Fitted { clip, off: off / count as f32 })
+    ok.then_some(Fitted { clip, off: off / count as f32, scale })
+}
+
+/// Parent-relative local trajectory for one non-core (auxiliary) bone in a clip.
+#[derive(Clone, Debug)]
+pub struct AuxChannelClip {
+    pub name: String,
+    pub parent: String,
+    pub rest_local_pos: Vec3,
+    pub rest_local_rot: Quat,
+    pub local_pos: Vec<Vec3>,
+    pub local_rot: Vec<Quat>,
+}
+
+fn safe_norm(q: Quat) -> Quat {
+    if q.length_squared() > 1e-12 {
+        q.normalize()
+    } else {
+        Quat::IDENTITY
+    }
+}
+
+/// Parent-relative `(local_pos, local_rot)` of joint `j` in `frame`, scaled by `scale`.
+#[must_use]
+pub fn local_transform(
+    frame: &Globals,
+    parents: &[Option<usize>],
+    j: usize,
+    scale: f32,
+) -> (Vec3, Quat) {
+    match parents.get(j).copied().flatten() {
+        Some(p) => {
+            let pr_inv = frame.rot[p].inverse();
+            let pos = (pr_inv * (frame.pos[j] - frame.pos[p])) * scale;
+            let rot = safe_norm(pr_inv * frame.rot[j]);
+            (pos, rot)
+        }
+        None => (frame.pos[j] * scale, safe_norm(frame.rot[j])),
+    }
+}
+
+/// Rest parent-relative `(local_pos, local_rot)` for joint `j`, falling back
+/// to frame 0 when the source file carries no complete skin rest entry.
+#[must_use]
+pub fn rest_local_transform(take: &Take, j: usize, scale: f32) -> (Vec3, Quat) {
+    if let Some(rest) = &take.rest {
+        if let Some(Some((jp, jr))) = rest.get(j) {
+            if let Some(p) = take.parents.get(j).copied().flatten() {
+                if let Some(Some((pp, pr))) = rest.get(p) {
+                    let pr_inv = pr.inverse();
+                    let pos = (pr_inv * (*jp - *pp)) * scale;
+                    let rot = safe_norm(pr_inv * *jr);
+                    if pos.is_finite() && rot.is_finite() {
+                        return (pos, rot);
+                    }
+                }
+            } else {
+                let pos = *jp * scale;
+                let rot = safe_norm(*jr);
+                if pos.is_finite() && rot.is_finite() {
+                    return (pos, rot);
+                }
+            }
+        }
+    }
+    if let Some(f0) = take.frames.first() {
+        local_transform(f0, &take.parents, j, scale)
+    } else {
+        (Vec3::ZERO, Quat::IDENTITY)
+    }
+}
+
+/// Returns the set of core humanoid joint indices mapped by `p`.
+#[must_use]
+pub fn core_indices(p: &Parts) -> HashSet<usize> {
+    let mut core = HashSet::new();
+    core.insert(p.hips);
+    core.extend(&p.spine);
+    core.extend(&p.neck);
+    core.insert(p.head);
+    for s in &p.sides {
+        if let Some(j) = s.shoulder {
+            core.insert(j);
+        }
+        core.insert(s.arm);
+        core.insert(s.fore);
+        core.insert(s.hand);
+        core.insert(s.leg);
+        core.insert(s.shin);
+        core.insert(s.foot);
+        if let Some(j) = s.toe {
+            core.insert(j);
+        }
+    }
+    core
+}
+
+fn is_descendant_of_any(j: usize, targets: &HashSet<usize>, parents: &[Option<usize>]) -> bool {
+    let mut cur = parents.get(j).copied().flatten();
+    let mut steps = 0;
+    while let Some(p) = cur {
+        if targets.contains(&p) {
+            return true;
+        }
+        steps += 1;
+        if steps > parents.len() {
+            return false;
+        }
+        cur = parents.get(p).copied().flatten();
+    }
+    false
+}
+
+/// Extracts parent-relative trajectories for every non-core bone descending from
+/// a mapped humanoid bone (never dropping anatomy, pelvic, chest, finger, jaw,
+/// eye, tail, wing, or wiggle bones), plus any bones explicitly listed in `force_bones`.
+///
+/// Filtering by motion variance happens across the full clip set in `pack.rs`
+/// so bones that differ across clips (even if steady inside one clip) are kept.
+#[must_use]
+pub fn extract_aux_tracks(
+    take: &Take,
+    p: &Parts,
+    scale: f32,
+    force_bones: &[String],
+) -> Vec<AuxChannelClip> {
+    let core = core_indices(p);
+    let skin_set: Option<HashSet<usize>> = take
+        .skin_joints
+        .as_ref()
+        .map(|v| v.iter().copied().collect());
+    let forced_lc: HashSet<String> = force_bones
+        .iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut out = Vec::new();
+    for j in 0..take.joints.len() {
+        let name = take.joints[j].trim();
+        if name.is_empty() {
+            continue;
+        }
+        let is_forced = forced_lc.contains(&name.to_ascii_lowercase());
+        if core.contains(&j) && !is_forced {
+            continue;
+        }
+        if !is_forced {
+            if let Some(ref skin) = skin_set {
+                if !skin.contains(&j) {
+                    continue;
+                }
+            }
+            if !is_descendant_of_any(j, &core, &take.parents) {
+                continue;
+            }
+        }
+        let Some(parent_idx) = take.parents.get(j).copied().flatten() else {
+            if !is_forced {
+                continue;
+            }
+            continue;
+        };
+        let parent_name = take.joints[parent_idx].trim().to_string();
+        let (rest_local_pos, rest_local_rot) = rest_local_transform(take, j, scale);
+        let mut local_pos = Vec::with_capacity(take.frames.len());
+        let mut local_rot = Vec::with_capacity(take.frames.len());
+        let mut valid = true;
+        for f in &take.frames {
+            let (lp, lr) = local_transform(f, &take.parents, j, scale);
+            if !lp.is_finite() || !lr.is_finite() {
+                valid = false;
+                break;
+            }
+            local_pos.push(lp);
+            local_rot.push(lr);
+        }
+        if !valid || local_rot.is_empty() {
+            continue;
+        }
+        out.push(AuxChannelClip {
+            name: name.to_string(),
+            parent: parent_name,
+            rest_local_pos,
+            rest_local_rot,
+            local_pos,
+            local_rot,
+        });
+    }
+    out
+}
+
+/// Auto-discovered universal skeleton schema plus index mapping into the source take.
+#[derive(Clone, Debug)]
+pub struct UniversalSpec {
+    pub schema: RigSchema,
+    pub root_idx: usize,
+    pub tip_indices: Vec<usize>,
+    pub channel_indices: Vec<usize>,
+}
+
+fn collect_subtree(root: usize, allowed: &HashSet<usize>, parents: &[Option<usize>]) -> Vec<usize> {
+    let mut children: HashMap<usize, Vec<usize>> = HashMap::new();
+    for &j in allowed {
+        if let Some(p) = parents.get(j).copied().flatten() {
+            if allowed.contains(&p) {
+                children.entry(p).or_default().push(j);
+            }
+        }
+    }
+    let mut order = Vec::new();
+    let mut stack = vec![root];
+    let mut seen = HashSet::new();
+    while let Some(node) = stack.pop() {
+        if !seen.insert(node) {
+            continue;
+        }
+        order.push(node);
+        if let Some(cs) = children.get(&node) {
+            for &c in cs.iter().rev() {
+                stack.push(c);
+            }
+        }
+    }
+    order
+}
+
+/// Classifies a non-humanoid skeleton into its strict OSC/MIDI [`RigClass`] bus.
+#[must_use]
+pub fn classify_universal_rig_class(
+    first: &Take,
+    root_idx: usize,
+    tip_indices: &[usize],
+) -> RigClass {
+    let lc: Vec<String> = first.joints.iter().map(|j| j.to_ascii_lowercase()).collect();
+    let has = |tokens: &[&str]| lc.iter().any(|n| tokens.iter().any(|t| n.contains(t)));
+    let leg_tips = tip_indices
+        .iter()
+        .filter(|&&i| {
+            let n = &lc[i];
+            n.contains("leg")
+                || n.contains("hoof")
+                || n.contains("paw")
+                || n.contains("foot")
+                || n.contains("claw")
+                || n.contains("tars")
+        })
+        .count();
+
+    if has(&["spider", "arach", "thorax", "abdomen", "chelic", "pedipalp"])
+        || leg_tips >= 7
+        || tip_indices.len() >= 8
+    {
+        return RigClass::Arachnid;
+    }
+    if has(&["wing"]) && (has(&["bird", "avian", "beak", "feather"]) || tip_indices.len() <= 6) {
+        return RigClass::Avian;
+    }
+    if has(&[
+        "hoof", "paw", "horse", "quad", "dog", "cat", "wolf", "deer", "bear", "muzzle", "snout",
+        "equine", "canine", "feline",
+    ]) || leg_tips == 4
+        || ((4..=6).contains(&tip_indices.len()) && has(&["pelvis", "spine", "neck", "tail"]))
+    {
+        return RigClass::Quadruped;
+    }
+    RigClass::Custom(first.joints[root_idx].trim().to_string())
+}
+
+/// Discovers `(root, leaf end-effector tips, animated channels, rest scale)`
+/// directly from any articulated skeleton (horse, quadruped, 8-legged spider,
+/// dragon, winged creature, etc.).
+pub fn discover_universal_schema(
+    takes: &[&Take],
+    tips_override: &[String],
+) -> Result<UniversalSpec, String> {
+    let first = takes.first().ok_or("no takes provided for universal rig discovery")?;
+    let n = first.joints.len();
+    if n < 2 {
+        return Err("skeleton has fewer than 2 joints".into());
+    }
+    let allowed: HashSet<usize> = match &first.skin_joints {
+        Some(list) if list.len() >= 2 => list.iter().copied().filter(|&i| i < n).collect(),
+        _ => (0..n).collect(),
+    };
+
+    // Find roots within allowed set and pick the one owning the largest subtree.
+    let mut roots: Vec<usize> = allowed
+        .iter()
+        .copied()
+        .filter(|&j| match first.parents.get(j).copied().flatten() {
+            None => true,
+            Some(p) => !allowed.contains(&p),
+        })
+        .collect();
+    roots.sort_unstable();
+    let mut root_idx = roots
+        .into_iter()
+        .max_by_key(|&r| collect_subtree(r, &allowed, &first.parents).len())
+        .ok_or("no root joint found in skeleton")?;
+
+    // Build children map within allowed.
+    let mut children: HashMap<usize, Vec<usize>> = HashMap::new();
+    for &j in &allowed {
+        if let Some(p) = first.parents.get(j).copied().flatten() {
+            if allowed.contains(&p) {
+                children.entry(p).or_default().push(j);
+            }
+        }
+    }
+
+    // If there is no skin_joints metadata and the root is a single-child static
+    // wrapper (e.g. "Armature"), step down to the real articulated root.
+    if first.skin_joints.is_none() {
+        while let Some(cs) = children.get(&root_idx) {
+            if cs.len() != 1 {
+                break;
+            }
+            let (r_pos0, r_rot0) = rest_local_transform(first, root_idx, 1.0);
+            let mut max_rot = 0.0f32;
+            let mut max_pos = 0.0f32;
+            for t in takes {
+                for f in &t.frames {
+                    let (lp, lr) = local_transform(f, &t.parents, root_idx, 1.0);
+                    max_rot = max_rot.max(lr.angle_between(r_rot0).to_degrees());
+                    max_pos = max_pos.max(lp.distance(r_pos0));
+                }
+            }
+            if max_rot >= AUX_ROT_VAR_DEG || max_pos >= AUX_POS_VAR_M {
+                break;
+            }
+            root_idx = cs[0];
+        }
+    }
+
+    let subtree = collect_subtree(root_idx, &allowed, &first.parents);
+    let descendants: Vec<usize> = subtree.into_iter().filter(|&j| j != root_idx).collect();
+    if descendants.is_empty() {
+        return Err("root joint has no articulated descendants".into());
+    }
+
+    // Measure motion variance per descendant across all takes.
+    let mut rot_var = vec![0.0f32; n];
+    let mut pos_var = vec![0.0f32; n];
+    let rest_locals: Vec<(Vec3, Quat)> = (0..n)
+        .map(|j| rest_local_transform(first, j, 1.0))
+        .collect();
+    for t in takes {
+        if t.joints.len() != n {
+            continue;
+        }
+        for &j in &descendants {
+            let (r0_p, r0_q) = rest_locals[j];
+            for f in &t.frames {
+                let (lp, lr) = local_transform(f, &t.parents, j, 1.0);
+                if lp.is_finite() && lr.is_finite() {
+                    rot_var[j] = rot_var[j].max(lr.angle_between(r0_q).to_degrees());
+                    pos_var[j] = pos_var[j].max(lp.distance(r0_p));
+                }
+            }
+        }
+    }
+
+    // Keep animated descendants; fall back to all descendants if static.
+    let mut channel_indices: Vec<usize> = descendants
+        .iter()
+        .copied()
+        .filter(|&j| rot_var[j] >= AUX_ROT_VAR_DEG || pos_var[j] >= AUX_POS_VAR_M)
+        .collect();
+    if channel_indices.is_empty() {
+        channel_indices = descendants.clone();
+    }
+
+    // Discover leaf end-effector tips.
+    let tip_indices: Vec<usize> = if !tips_override.is_empty() {
+        let mut chosen = Vec::new();
+        for name in tips_override {
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let found = first
+                .joints
+                .iter()
+                .position(|j| j.trim() == trimmed)
+                .or_else(|| {
+                    first
+                        .joints
+                        .iter()
+                        .position(|j| j.trim().eq_ignore_ascii_case(trimmed))
+                });
+            if let Some(idx) = found {
+                if idx != root_idx && !chosen.contains(&idx) {
+                    chosen.push(idx);
+                }
+            }
+        }
+        if chosen.is_empty() {
+            return Err(format!(
+                "none of the --tips override bones matched skeleton joints (root '{}')",
+                first.joints[root_idx]
+            ));
+        }
+        chosen
+    } else {
+        let mut leaves: Vec<usize> = descendants
+            .iter()
+            .copied()
+            .filter(|&j| children.get(&j).is_none_or(|cs| cs.is_empty()))
+            .collect();
+        if leaves.is_empty() {
+            leaves = descendants.clone();
+        }
+        // Compute motion magnitude of each leaf in the root's local frame.
+        let mut leaf_motion: Vec<(usize, f32, f32)> = leaves
+            .iter()
+            .map(|&j| {
+                let mut sum = Vec3::ZERO;
+                let mut count = 0usize;
+                let mut dist_sum = 0.0f32;
+                for t in takes {
+                    if t.joints.len() != n {
+                        continue;
+                    }
+                    for f in &t.frames {
+                        let rel = f.rot[root_idx].inverse() * (f.pos[j] - f.pos[root_idx]);
+                        if rel.is_finite() {
+                            sum += rel;
+                            dist_sum += rel.length();
+                            count += 1;
+                        }
+                    }
+                }
+                if count == 0 {
+                    return (j, 0.0, 0.0);
+                }
+                let mean = sum / count as f32;
+                let mean_dist = dist_sum / count as f32;
+                let mut max_dev = 0.0f32;
+                for t in takes {
+                    if t.joints.len() != n {
+                        continue;
+                    }
+                    for f in &t.frames {
+                        let rel = f.rot[root_idx].inverse() * (f.pos[j] - f.pos[root_idx]);
+                        if rel.is_finite() {
+                            max_dev = max_dev.max(rel.distance(mean));
+                        }
+                    }
+                }
+                (j, max_dev, mean_dist)
+            })
+            .collect();
+        let mut dists: Vec<f32> = leaf_motion.iter().map(|x| x.2).filter(|d| *d > 1e-4).collect();
+        dists.sort_by(f32::total_cmp);
+        let est_scale = dists.get(dists.len() / 2).copied().unwrap_or(1.0).max(0.01);
+        let moving: Vec<(usize, f32, f32)> = leaf_motion
+            .iter()
+            .copied()
+            .filter(|x| x.1 >= 0.005 * est_scale)
+            .collect();
+        if !moving.is_empty() {
+            leaf_motion = moving;
+        }
+        if leaf_motion.len() > MAX_AUTO_TIPS {
+            leaf_motion.sort_by(|a, b| b.1.total_cmp(&a.1));
+            leaf_motion.truncate(MAX_AUTO_TIPS);
+        }
+        let mut chosen: Vec<usize> = leaf_motion.into_iter().map(|x| x.0).collect();
+        chosen.sort_by(|&a, &b| {
+            first.joints[a]
+                .to_ascii_lowercase()
+                .cmp(&first.joints[b].to_ascii_lowercase())
+                .then(a.cmp(&b))
+        });
+        chosen
+    };
+
+    // Characteristic scale = mean distance from root to tips at frame 0 (or rest).
+    let scale_m = if let Some(f0) = first.frames.first() {
+        let sum: f32 = tip_indices
+            .iter()
+            .map(|&t| f0.pos[t].distance(f0.pos[root_idx]))
+            .sum();
+        (sum / tip_indices.len().max(1) as f32).max(0.01)
+    } else {
+        1.0
+    };
+
+    let rig_class = classify_universal_rig_class(first, root_idx, &tip_indices);
+    let channels: Vec<RigChannel> = channel_indices
+        .iter()
+        .map(|&j| {
+            let parent = first
+                .parents
+                .get(j)
+                .copied()
+                .flatten()
+                .map(|p| first.joints[p].trim().to_string())
+                .unwrap_or_default();
+            let (rp, rq) = rest_locals[j];
+            RigChannel::new(
+                &rig_class,
+                first.joints[j].trim().to_string(),
+                parent,
+                pos_var[j] >= AUX_POS_VAR_M,
+                rp.to_array(),
+                rq.to_array(),
+            )
+        })
+        .collect();
+
+    let schema = RigSchema::new(
+        rig_class,
+        first.joints[root_idx].trim().to_string(),
+        scale_m,
+        tip_indices
+            .iter()
+            .map(|&t| first.joints[t].trim().to_string())
+            .collect(),
+        channels,
+    );
+    if !schema.is_valid() {
+        return Err("auto-discovered universal rig schema is invalid".into());
+    }
+    Ok(UniversalSpec {
+        schema,
+        root_idx,
+        tip_indices,
+        channel_indices,
+    })
 }
 
 /// Twist the upper bone about itself so that the lower one folds towards
@@ -432,7 +973,7 @@ mod tests {
             g.rot.iter_mut().zip(&axes).for_each(|(r, a)| *r *= *a);
             g
         }).collect();
-        (Take { file: "x".into(), name: "walk".into(), joints: sk.names.iter().map(|n| name(n)).collect(), parents: sk.parents.clone(), frames, rest: None }, axes)
+        (Take { file: "x".into(), name: "walk".into(), joints: sk.names.iter().map(|n| name(n)).collect(), parents: sk.parents.clone(), frames, rest: None, skin_joints: None }, axes)
     }
 
     fn worst(a: &Clip, b: &Clip) -> f32 {

@@ -11,7 +11,7 @@
 use eframe::egui;
 use foreplay_motion::pack::{InstinctPack, PackLicense, PackMetadata};
 use foreplay_rehearsal::pack::{
-    FitStatus, PackConfig, PackOutput, PipelineProgress, ScanOptions, ScanResult, Stage,
+    FitStatus, PackConfig, PackOutput, PipelineProgress, RigMode, ScanOptions, ScanResult, Stage,
     default_pack_dir, in_a_repository, scan_and_fit, slugify, train_and_export,
 };
 use foreplay_rehearsal::rights::Right;
@@ -64,6 +64,9 @@ struct StudioApp {
     folder_input: String,
     include_filter: String,
     exclude_filter: String,
+    rig_mode: RigMode,
+    aux_bones_input: String,
+    tips_input: String,
 
     scan: Option<ScanResult>,
     selected: Vec<bool>,
@@ -103,6 +106,9 @@ impl Default for StudioApp {
             folder_input: String::new(),
             include_filter: String::new(),
             exclude_filter: String::new(),
+            rig_mode: RigMode::Auto,
+            aux_bones_input: String::new(),
+            tips_input: String::new(),
             scan: None,
             selected: Vec::new(),
             name,
@@ -270,6 +276,9 @@ impl StudioApp {
         let opts = ScanOptions {
             include: Self::parse_filters(&self.include_filter),
             exclude: Self::parse_filters(&self.exclude_filter),
+            rig_mode: self.rig_mode,
+            aux_bones: Self::parse_filters(&self.aux_bones_input),
+            tips: Self::parse_filters(&self.tips_input),
         };
         let (tx, rx) = mpsc::channel();
         self.rx = Some(rx);
@@ -317,6 +326,9 @@ impl StudioApp {
             against: None,
             include: Self::parse_filters(&self.include_filter),
             exclude: Self::parse_filters(&self.exclude_filter),
+            rig_mode: self.rig_mode,
+            aux_bones: Self::parse_filters(&self.aux_bones_input),
+            tips: Self::parse_filters(&self.tips_input),
         };
         let selected = self.selected.clone();
         self.cancel = Arc::new(AtomicBool::new(false));
@@ -462,21 +474,39 @@ impl StudioApp {
                 ui.label("Include:");
                 ui.add(
                     egui::TextEdit::singleline(&mut self.include_filter)
-                        .desired_width(170.0)
-                        .hint_text("walk, run (comma-sep)"),
+                        .desired_width(140.0)
+                        .hint_text("walk, run"),
                 );
                 ui.label("Exclude:");
                 ui.add(
                     egui::TextEdit::singleline(&mut self.exclude_filter)
-                        .desired_width(170.0)
+                        .desired_width(140.0)
                         .hint_text("injured, test"),
                 );
+                ui.label("Rig:");
+                ui.selectable_value(&mut self.rig_mode, RigMode::Auto, "Auto");
+                ui.selectable_value(&mut self.rig_mode, RigMode::Humanoid, "Humanoid");
+                ui.selectable_value(&mut self.rig_mode, RigMode::Universal, "Universal");
                 if ui
                     .add_enabled(!busy && !self.folders.is_empty(), egui::Button::new("Scan Folders"))
                     .clicked()
                 {
                     self.start_scan(ctx.clone());
                 }
+            });
+            ui.horizontal(|ui| {
+                ui.label("Aux bones:");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.aux_bones_input)
+                        .desired_width(190.0)
+                        .hint_text("optional force-include CSV"),
+                );
+                ui.label("Tips override:");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.tips_input)
+                        .desired_width(190.0)
+                        .hint_text("universal end-effectors CSV"),
+                );
             });
         });
 
@@ -493,11 +523,25 @@ impl StudioApp {
             ui.group(|ui| {
                 ui.horizontal(|ui| {
                     ui.strong(format!(
-                        "Clips: {} total | {} ready | {} trainable | {} selected",
+                        "Clips: {} total | {} ready | {} trainable | {} selected | Rig: {}",
                         scan.clips.len(),
                         scan.ready_count(),
                         scan.trainable_count(),
-                        sel_count
+                        sel_count,
+                        if scan.universal_specs.len() > 1 {
+                            format!("Multi-bus ({} universal)", scan.universal_specs.len())
+                        } else if let Some(ref spec) = scan.universal_spec {
+                            format!(
+                                "{} ({} tips, {} ch)",
+                                spec.schema.namespace,
+                                spec.schema.tips.len(),
+                                spec.schema.channels.len()
+                            )
+                        } else if !scan.aux_channel_names.is_empty() {
+                            format!("Humanoid + {} aux/anatomy bones", scan.aux_channel_names.len())
+                        } else {
+                            "Humanoid".into()
+                        }
                     ));
                     if ui.small_button("Select All Trainable").clicked() {
                         for (i, c) in scan.clips.iter().enumerate() {
@@ -676,14 +720,31 @@ impl StudioApp {
                         reveal_in_file_manager(&out.pack_path);
                     }
                 });
-                ui.label(format!(
-                    "Holdout error: {:.2}° avg | elbows {:.1} cm (baseline {:.1}) | knees {:.1} cm | shoulders {:.1} cm",
-                    out.manifest.holdout_err_deg,
-                    out.manifest.holdout_elbows_cm,
-                    out.manifest.baseline_elbows_cm,
-                    out.manifest.holdout_knees_cm,
-                    out.manifest.holdout_shoulders_cm
-                ));
+                ui.label(format!("Rig mode: {}", out.pack.metadata().rig_summary()));
+                if out.manifest.universal_channel_count > 0 {
+                    ui.label(format!(
+                        "Universal holdout error: {:.2}° avg ({} tips, {} channels)",
+                        out.manifest.universal_holdout_err_deg,
+                        out.manifest.universal_tip_count,
+                        out.manifest.universal_channel_count
+                    ));
+                } else {
+                    ui.label(format!(
+                        "Holdout error: {:.2}° avg | elbows {:.1} cm (baseline {:.1}) | knees {:.1} cm | shoulders {:.1} cm",
+                        out.manifest.holdout_err_deg,
+                        out.manifest.holdout_elbows_cm,
+                        out.manifest.baseline_elbows_cm,
+                        out.manifest.holdout_knees_cm,
+                        out.manifest.holdout_shoulders_cm
+                    ));
+                    if out.manifest.aux_channel_count > 0 {
+                        ui.label(format!(
+                            "Aux holdout error: {:.2}° ({} extra bones)",
+                            out.manifest.aux_holdout_err_deg,
+                            out.manifest.aux_channel_count
+                        ));
+                    }
+                }
                 let share_color = if out.manifest.shareable {
                     egui::Color32::from_rgb(90, 210, 120)
                 } else {
@@ -784,7 +845,54 @@ impl StudioApp {
                         ui.strong("Holdout Error:");
                         ui.label(format!("{:.2} deg", meta.holdout_err_deg));
                         ui.end_row();
+                        ui.strong("Rig Mode:");
+                        ui.label(meta.rig_summary());
+                        ui.end_row();
+                        if meta.aux_channel_count > 0 {
+                            ui.strong("Aux Error:");
+                            ui.label(format!(
+                                "{:.2} deg ({} channels)",
+                                meta.aux_holdout_err_deg, meta.aux_channel_count
+                            ));
+                            ui.end_row();
+                        }
+                        if meta.universal_channel_count > 0 {
+                            ui.strong("Universal Error:");
+                            ui.label(format!(
+                                "{:.2} deg ({} tips, {} channels)",
+                                meta.universal_holdout_err_deg,
+                                meta.universal_tip_count,
+                                meta.universal_channel_count
+                            ));
+                            ui.end_row();
+                        }
                     });
+                if !meta.buses.is_empty() {
+                    ui.separator();
+                    ui.strong(format!("Isolated Rig Buses ({}):", meta.buses.len()));
+                    for b in &meta.buses {
+                        ui.monospace(format!(
+                            "{} [class={}, schema={:016x}, tips={}, ch={}, err={:.2} deg]",
+                            b.namespace,
+                            b.rig_class,
+                            b.schema_hash,
+                            b.tip_count,
+                            b.channel_count,
+                            b.holdout_err_deg
+                        ));
+                    }
+                } else {
+                    if !meta.aux_channels.is_empty() {
+                        ui.separator();
+                        ui.strong(format!("Aux Channels ({}):", meta.aux_channels.len()));
+                        ui.monospace(meta.aux_channels.join(", "));
+                    }
+                    if !meta.universal_tips.is_empty() {
+                        ui.separator();
+                        ui.strong(format!("Universal Tips ({}):", meta.universal_tips.len()));
+                        ui.monospace(meta.universal_tips.join(", "));
+                    }
+                }
                 ui.separator();
                 ui.strong(format!("Sources ({}):", meta.sources.len()));
                 egui::ScrollArea::vertical().max_height(200.0).show(ui, |ui| {
