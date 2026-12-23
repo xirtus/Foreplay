@@ -56,6 +56,9 @@ pub struct Undertow {
     pub parts: Vec<Skinned>,
 }
 
+/// Skin, horn, eyes, mouth, gills, fins.
+pub const PARTS: usize = 6;
+
 const CHEST: Vec3 = Vec3::new(46.0, 36.0, 0.0);
 const HEAD: Vec3 = Vec3::new(80.0, 45.0, 0.0);
 
@@ -81,18 +84,23 @@ impl Undertow {
     #[must_use]
     pub fn grow(cell: f32) -> Self {
         let (skeleton, joints) = bones();
-        let flesh = flesh(&joints);
-        let mut parts = vec![Skinned::grow(&Part { hide: Hide::Skin, lumps: flesh, cell, relief: Some(Box::new(relief)) })];
-        for (hide, lumps, c) in [
-            (Hide::Horn, horn(&joints), cell * 0.55),
-            (Hide::Eye, eyes(&joints), cell * 0.4),
-            (Hide::Mouth, mouth(&joints), cell * 0.8),
-            (Hide::Glow, gills(&joints), cell * 0.6),
-            (Hide::Fin, fins(&joints), cell * 0.75),
-        ] {
-            parts.push(Skinned::grow(&Part { hide, lumps, cell: c, relief: None }));
-        }
+        let parts = (0..PARTS).map(|k| Self::grow_part(&joints, k, cell)).collect();
         Self { skeleton, joints, parts }
+    }
+
+    /// Sculpts part `k` of [`PARTS`] alone, for programs that show how far they are.
+    #[must_use]
+    pub fn grow_part(joints: &Joints, k: usize, cell: f32) -> Skinned {
+        let (hide, lumps, fine) = match k {
+            0 => (Hide::Skin, flesh(joints), 1.0),
+            1 => (Hide::Horn, horn(joints), 0.55),
+            2 => (Hide::Eye, eyes(joints), 0.4),
+            3 => (Hide::Mouth, mouth(joints), 0.8),
+            4 => (Hide::Glow, gills(joints), 0.6),
+            _ => (Hide::Fin, fins(joints), 0.75),
+        };
+        let relief = (k == 0).then(|| Box::new(relief) as crate::mesh::Relief);
+        Skinned::grow(&Part { hide, lumps, cell: cell * fine, relief })
     }
 }
 

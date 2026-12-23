@@ -6,9 +6,19 @@ rust-version.workspace = true
 license = "MPL-2.0"
 description = "Giants for city-sized scenes: bodies sculpted from bones and muscles, skinned to a skeleton, that walk with the weight of their size"
 
+[features]
+default = []
+# A container yard for the giants to wade through.
+yard = ["dep:rapier3d"]
+# Draws giants live, on any graphics card that a browser can use too.
+live = ["yard", "dep:wgpu", "dep:bytemuck"]
+
 [dependencies]
 bevy_math = { workspace = true }
 rayon = "1"
+rapier3d = { workspace = true, optional = true }
+wgpu = { workspace = true, optional = true }
+bytemuck = { workspace = true, optional = true }
 
 [dev-dependencies]
 foreplay-tessera-scatter = { path = "../foreplay-tessera-scatter" }

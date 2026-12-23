@@ -14,6 +14,8 @@ pub struct Skinned {
     pub normal: Vec<Vec3>,
     pub joints: Vec<[u16; 4]>,
     pub weights: Vec<[f32; 4]>,
+    /// How open each point lies to the sky and the air round it, 0 in a deep fold to 1.
+    pub open: Vec<f32>,
     pub indices: Vec<u32>,
 }
 
@@ -82,7 +84,7 @@ impl Skinned {
             })
             .collect();
         // one point in every cell that the surface crosses
-        let points: Vec<Vec<(IVec3, Vec3, Vec3, [u16; 4], [f32; 4])>> = blocks
+        let points: Vec<Vec<(IVec3, Vec3, Vec3, [u16; 4], [f32; 4], f32)>> = blocks
             .par_iter()
             .map(|b| {
                 let mut out = Vec::new();
@@ -108,19 +110,22 @@ impl Skinned {
                     let f = |q: Vec3| body(b.lumps.iter(), q) - relief(q) * stout(&b.lumps, at);
                     let g = Vec3::new(f(at + Vec3::X * e) - f(at - Vec3::X * e), f(at + Vec3::Y * e) - f(at - Vec3::Y * e), f(at + Vec3::Z * e) - f(at - Vec3::Z * e));
                     let (j, w) = hold(&b.lumps, at);
-                    out.push((b.corner + c, at, g.normalize_or(Vec3::Y), j, w));
+                    let n = g.normalize_or(Vec3::Y);
+                    let open = [0.5f32, 1.2, 2.6].iter().map(|s| (body(b.lumps.iter(), at + n * *s) / s).clamp(0.0, 1.0)).sum::<f32>() / 3.0;
+                    out.push((b.corner + c, at, n, j, w, open));
                 }
                 out
             })
             .collect();
         let mut out = Self { hide: part.hide, ..Self::default() };
         let mut names: HashMap<IVec3, u32> = HashMap::with_capacity(points.iter().map(Vec::len).sum());
-        for (c, p, n, j, w) in points.into_iter().flatten() {
+        for (c, p, n, j, w, open) in points.into_iter().flatten() {
             names.insert(c, out.rest.len() as u32);
             out.rest.push(p);
             out.normal.push(n);
             out.joints.push(j);
             out.weights.push(w);
+            out.open.push(open);
         }
         // a face for every crossed edge, between the four cells round it
         out.indices = blocks
