@@ -259,7 +259,7 @@
     "id": "causeway-roads",
     "name": "Causeway road surfaces: asphalt, pavement and dirt, stone by stone",
     "category": "terrain",
-    "summary": "Roads grown from how they are built and worn. Traffic load polishes, ruts and tires the road; a spring-net solver runs cold cracks, alligator cracks and mud plates; loose pieces leave potholes; wheels sweep loose stone into berms; rain fills the low places. road_skin (WGSL) gives height, colour and roughness of single stones, bitumen, worn paint, sealed cracks, broomed concrete and tyre prints with no repeating tile. Tessera draws the loose stones, grass and leaves; an Iguazu wheel digs, throws the road's own stones and raises dust with a closed count. Road::contact gives a tyre height, slope, water, looseness and grip. Land lays a gravel road or a BMX trail on hills and routes that TerrainForge formed, with rock in the cuts and puddles where the land holds them.",
+    "summary": "Roads grown from how they are built and worn. Traffic load polishes, ruts and tires the road; a spring-net solver runs cold cracks, alligator cracks and mud plates; loose pieces leave potholes; wheels sweep loose stone into berms; rain fills the low places. road_skin (WGSL) gives height, colour and roughness of single stones, bitumen, worn paint, sealed cracks, broomed concrete and tyre prints with no repeating tile. Tessera draws the loose stones, grass and leaves; an Iguazu wheel digs, throws the road's own stones and raises dust with a closed count. Road::contact gives a tyre height, slope, water, looseness and grip. Land lays a gravel road or a BMX trail on hills and routes that TerrainForge formed, with puddles where the land holds them; bank cuts the rock of a road cut as one volume in the hill, with beds, joints, ledges and overhangs.",
     "status": "experimental",
     "crate": "foreplay-causeway",
     "paths": [
@@ -272,7 +272,8 @@
       "ROAD_SURFACE_WGSL",
       "render::Renderer",
       "wheel::Spray",
-      "land::Land"
+      "land::Land",
+      "bank::banks"
     ],
     "used_by": [],
     "controls": {},

@@ -1860,6 +1860,7 @@ dependencies = [
  "foreplay-iguazu",
  "foreplay-ir",
  "foreplay-lattice",
+ "foreplay-quarry",
  "foreplay-soil",
  "foreplay-terrain",
  "foreplay-tessera-scatter",
