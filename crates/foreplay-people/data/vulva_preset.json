@@ -1,0 +1,88 @@
+{
+  "schema": "foreplay.vulva-relief-preset.v1",
+  "title": "Genny numeric vulva relief presets from the authorised friend-made references",
+  "license": "Friend-made reference meshes authorised by the user for numeric training data only. Only derived numeric height values are stored; no reference vertices, triangles, topology, textures, images or source bytes.",
+  "encoding": {
+    "file_bytes": 38962,
+    "dtype": "int16",
+    "endian": "little",
+    "nx": 121,
+    "ny": 161,
+    "unit_per_lsb_h": 1e-05,
+    "axis": "x (i) ascending left->right; registered vertical t_row (j) ascending bottom->top",
+    "x_h_range": [
+      -0.013,
+      0.013
+    ],
+    "vertical_height_fraction_range": [
+      0.494,
+      0.526
+    ],
+    "registered_t_row_range": [
+      -0.01207,
+      0.01993
+    ],
+    "row_offset_h": 0.50607,
+    "mapping": "t_row = reference height fraction (y/H) - 0.50607; x_h = centred reference x / H; the measurement is applied as +z forward lift in units of standing height h",
+    "value": "lift_h = i16 * 1e-5  (forward relief above the surrounding-skin floor, units of body height h)"
+  },
+  "calibration": {
+    "height_m": {
+      "vicky": 1.77274162,
+      "mandy": 1.77705101,
+      "nicole": 1.7016945
+    },
+    "clit_group_centre_height_over_H": {
+      "vicky": 0.508905,
+      "mandy": 0.5073,
+      "nicole": 0.49575
+    },
+    "common_clit_anchor_over_H": 0.508905,
+    "vicky_landmarks_over_H": {
+      "glans": 0.50535,
+      "introitus": 0.50419,
+      "fourchette": 0.50275,
+      "anus": 0.5136
+    },
+    "note": "Mandy and Nicole maps were extracted in their own clit-centre frame and shifted to the common Vicky clit-group centre 0.508905 H before the listed t_row mapping."
+  },
+  "subjects": {
+    "vicky": {
+      "file": "vulva_preset_vicky.i16",
+      "sha256": "a14b65fc3fea5f53ce2bf2b51eac62f98d5694548088353d2db8389e19809658",
+      "max_lift_mm": 7.93,
+      "source": "/Users/xmacbookm5/Projects/persona/metahuman/vicki.blend",
+      "source_object": "Base female",
+      "source_sha256": "461efb0a0455a9f21e57f6e9f138d938802858d02af389a83ce7d7addc195a86"
+    },
+    "mandy": {
+      "file": "vulva_preset_mandy.i16",
+      "sha256": "5498c0979a3b799d83687985cee17df84c50524d26644232333b6ab3650683a7",
+      "max_lift_mm": 7.37,
+      "source": "/Users/xmacbookm5/Projects/persona/metahuman/mandy V1.2.blend",
+      "source_object": "Base female",
+      "source_sha256": "8ce79a4acbfdf8e8546bb27b7899c06092fca1976a9ae39970ce6342913c777e"
+    },
+    "nicole": {
+      "file": "vulva_preset_nicole.i16",
+      "sha256": "30dd18c8970d36b5687a2eb8d6c693f10f41ec4cfd052bc6cc3937b116e40f97",
+      "max_lift_mm": 5.77,
+      "source": "/Users/xmacbookm5/Projects/persona/metahuman/Nicole1.0.blend",
+      "source_object": "MT_Smart_Body",
+      "source_sha256": "72d5f20b2f1d2dbaaf24780823990cc8c0804d8174aed5870f4a4b784c3282df"
+    }
+  },
+  "extraction": "Blender 5.2.0 LTS --background --factory-startup --disable-autoexec; armature pose REST; modifiers disabled (Nicole Body Type nodes = Female kept as in reference plates); evaluated rest mesh only, read-only",
+  "pipeline": [
+    "orthographic front ray cast along +BlenderY on 0.1mm-class grid (0.384x0.355 mm here); forward depth of the evaluated mesh",
+    "narrow slit/cavity holes filled with a 1.2 mm disc max (front envelope); this reconstructs the outer soft surface over the reference mesh's open cavities",
+    "mirror-symmetrised: 0.5*(E(x)+E(-x))",
+    "12 mm box-mean high-pass: relief = E - boxmean_valid(E, 6 mm half-width)",
+    "non-negative clamp (relief.max(0)), central window |x|<8 mm (feather 5.5-8.0), height window 0.4995..0.5185 H (feather 0.4995-0.5020 / 0.5155-0.5185)",
+    "quantised to int16 with LSB 1e-5 h"
+  ],
+  "notes": [
+    "Vicky and Mandy nearly identical; Nicole is lower-relief. The mean of all three is the default generative preset; per-reference maps are offsets around that mean.",
+    "Numeric training data only: the source meshes are not redistributed."
+  ]
+}

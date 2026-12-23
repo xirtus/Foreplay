@@ -80,6 +80,7 @@ pub mod motion;
 pub mod muscles;
 pub mod skin_veins;
 pub mod vessels;
+pub mod vulva_preset;
 pub mod mover;
 pub mod outfit;
 pub mod pelvic;

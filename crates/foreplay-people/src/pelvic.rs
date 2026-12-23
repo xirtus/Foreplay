@@ -792,8 +792,6 @@ impl PelvicAnatomy {
         let open = state.vestibule_open;
         let mut rng = Rng::new(recipe.seed ^ 0x51A7_0EAF_5EED);
         let lab_var = 0.88 + 0.24 * rng.uniform();
-        let min_var = 0.78 + 0.44 * rng.uniform();
-        let hood_var = 0.85 + 0.30 * rng.uniform();
         let asym = (rng.uniform() - 0.5) * 2.0;
 
         let half_w = 0.0215 * h;
@@ -924,87 +922,26 @@ impl PelvicAnatomy {
                     f -= 0.00070 * (1.0 - q * q) * env;
                 }
 
-                // Labia minora: thin leaves inside the cleft, with a slight
-                // undulation along their length (not mirrored exactly).
-                // Reference audit: Vicky/Mandy Labia_Minora are an 8 mm tall
-                // patch around the clitoral base; our 42 mm leaves were ~5x too
-                // long. Keep the clit base but shorten the vertical envelope
-                // (half-height 12.5 -> 4.8 mm/height units h).
-                let tv2 = (t + 0.0135) / LABIA_MINORA_HALF_SPAN_H;
-                let env2 = if tv2.abs() < 1.0 {
-                    (1.0 - tv2 * tv2).powf(0.72)
-                } else {
-                    0.0
-                };
-                // The two folds converge into the frenulum at the top and
-                // spread toward the fourchette. A slight per-seed undulation
-                // keeps the free edge from reading as two straight bars.
-                let top_taper = smoothstep(-0.013, 0.000, t);
-                let c2 = 0.0032 * (1.0 + 0.55 * spread + 0.35 * open) - 0.00125 * top_taper
-                    + 0.00055 * ((t + 0.0135) / 0.0185 * std::f32::consts::TAU).sin()
-                    + 0.00025 * asym;
-                let w2 = LABIA_MINORA_HALF_W_H
-                    * (1.0 + 0.10 * open)
-                    * (0.80 + 0.30 * (top_taper * (1.0 - top_taper) * 4.0).min(1.0));
-                let lv2 = (ax - c2) / w2;
-                let latp2 = if lv2.abs() < 1.0 {
-                    (1.0 - lv2 * lv2).powf(1.25)
-                } else {
-                    0.0
-                };
-                let min_amp =
-                    (0.0013 + 0.0018 * min_var) * (1.0 - 0.10 * spread) * (1.0 - 0.20 * open);
-                // Pass 17: scalar minora crest removed (mound grooves below).
-                let _ = (min_amp, env2, latp2, c2, w2, lv2);
-
-                // Pass 17: single longitudinal central mound (reference depth
-                // sign), replacing the old hood band + glans + upper-minora
-                // scalar terms. zmm is mm above the clit centre (z=0).
-                let zmm = (t + 0.0108) * h * 1000.0;
-                let interp = |zq: f32, pts: &[(f32, f32)]| -> f32 {
-                    if zq <= pts[0].0 { return pts[0].1; }
-                    for w in pts.windows(2) {
-                        let (a, va) = w[0];
-                        let (b, vb) = w[1];
-                        if zq <= b {
-                            return va + (vb - va) * smoothstep(0.0, 1.0, (zq - a) / (b - a));
-                        }
-                    }
-                    pts[pts.len() - 1].1
-                };
-                let mid_mm = interp(
-                    zmm,
-                    &[
-                        (-12.0, 0.0), (-8.0, 2.2), (-4.0, 6.56), (0.0, 4.93),
-                        (4.0, 2.33), (8.0, 1.28), (12.0, 0.3), (16.0, 0.0),
-                    ],
-                );
-                let side_mm = interp(
-                    zmm,
-                    &[
-                        // grove targets tuned against the measured field so the
-                        // net mid-side delta hits the reference recess numbers.
-                        (-12.0, 0.0), (-8.0, -0.6), (-4.0, -5.36), (0.0, -6.03),
-                        (4.0, -4.30), (8.0, -0.65), (12.0, 0.0),
-                    ],
-                );
-                let mm2f = 1.0 / (h * 1000.0);
-                let (midf, sidef) = (mid_mm * mm2f, side_mm * mm2f);
-                let sig = 0.0016f32;
-                let ridge = (-(dx / sig).powi(2)).exp();
-                let ridge4 = (-(0.0024f32 / sig).powi(2)).exp();
-                let gx = (-((dx.abs() - 0.0024) / 0.0009).powi(2)).exp();
-                f += midf * ridge - (midf * ridge4 - sidef).max(0.0) * gx;
-
-                // Pass 18: thin low minora lips (16 mm long from z=-15..-1mm,
-                // crest at +-4.1mm, ~2 mm wide) — low gaussians, not leaves.
-                let lip_env = smoothstep(-15.5, -14.0, zmm) * (1.0 - smoothstep(-1.6, -0.2, zmm));
-                let lip = (-((dx.abs() - 0.00246) / 0.00072).powi(2)).exp();
-                f += 0.00032 * lip_env * lip;
-                // Glans is a small low bump on the same mound (not a tall plug).
-                let glansmask = (-((zmm + 4.0) / 2.8).powi(2)).exp()
-                    * (-(dx / 0.0018).powi(2)).exp();
-                f += 0.00035 * glansmask;
+                // Reference-trained numeric relief preset (see
+                // docs/people/vulva-reference-preset-pass-1.md): a soft
+                // central mound, the +-4 mm groove pair, the small glans and
+                // the thin hood/minora folds, sampled in the registered frame
+                // (x/h, t_row). This replaces the hand-scaled pass-17 mound,
+                // pass-18 minora lips and glans bump scalar terms. The
+                // surrounding cushion/mons/majora/sulcus and the aperture-side
+                // vestibule/meatus/fourchette terms above/below stay.
+                let preset_lift = crate::vulva_preset::sample(dx, t_row);
+                f += preset_lift;
+                // The reference mound raises the registered introitus cut row
+                // above its calibrated z anchor. A narrow local settle keeps
+                // that anchor while leaving the glans row untouched.
+                let intro_settle = (-((t_row + 0.0019) / 0.00075).powi(2)).exp()
+                    * (-(dx / 0.0032).powi(2)).exp();
+                let four_settle = (-((t_row + 0.0034) / 0.0007).powi(2)).exp()
+                    * (-(dx / 0.0032).powi(2)).exp();
+                // Glans tint mask in the registered frame (glans t=-0.0007).
+                let glansmask = (-((t_row + 0.0007) / 0.0016).powi(2)).exp()
+                    * (-(dx / 0.0020).powi(2)).exp();
 
                 // Vestibule recess and external introitus dimple. The open
                 // state widens/deepens the recess within the available skin
@@ -1029,7 +966,7 @@ impl PelvicAnatomy {
                 let uy = (t + 0.0158) / 0.00124;
                 let ur2 = ux * ux + uy * uy;
                 if ur2 < 1.0 {
-                    f -= 0.00062 * (1.0 - ur2).powf(1.35) * (1.0 + 0.55 * open);
+                    f -= 0.00142 * (1.0 - ur2).powf(1.35) * (1.0 + 0.55 * open);
                 }
                 let rim = (ur2.sqrt() - 1.28) / 0.32;
                 if rim.abs() < 1.0 {
@@ -1065,7 +1002,12 @@ impl PelvicAnatomy {
                     Some(b) => b.height_at(x, y).map_or(0.0, |z| z - hit.point[2]),
                     None => 0.0,
                 };
-                let lift = (f + 0.00008) * h + vulva_z_shift(t_row) * shift_w + bed_delta;
+                // Anchor settles are applied after the non-negative field clamp
+                // so the calibrated introitus/fourchette z rows survive the
+                // reference mound's support there.
+                let lift = (f + 0.00008) * h + vulva_z_shift(t_row) * shift_w + bed_delta
+                    - (0.00184 * intro_settle + 0.00044 * four_settle) * h;
+>>>>>>> a4a4051d (People: reference-trained numeric vulva relief preset drives the pelvic field)
 
                 // Displace along world +Z (out of the pelvis), not along the
                 // local surface normal: in the concave crotch the normals
@@ -1098,7 +1040,7 @@ impl PelvicAnatomy {
                 // multiplicative so a clothed body keeps the cloth colour.
                 let mut m = 0.0f32;
                 m = m.max(vest * 0.90);
-                m = m.max(env2 * latp2 * 0.70);
+                m = m.max(0.45 * (preset_lift / 0.004).min(1.0));
                 m = m.max(glansmask);
                 m = m.max(0.75 * (1.0 - ur2).max(0.0).min(1.0));
                 let mut tint = [1.0f32; 3];

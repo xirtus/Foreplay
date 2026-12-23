@@ -938,7 +938,9 @@ fn vulva_surface_has_meatus_and_reading_labia() {
             outer = (row[i][2], i);
         }
     }
-    for i in 60..82 {
+    // The reference preset puts the thin minora fold inside the central
+    // complex (columns 60..78); the rising pelvic wall / majora start after.
+    for i in 60..78 {
         if row[i][2] > inner.0 {
             inner = (row[i][2], i);
         }
@@ -1217,9 +1219,11 @@ fn clitoral_complex_and_labia_envelopes_match_the_measured_reference() {
 
 #[test]
 fn single_mound_depth_profile_matches_reference() {
-    // Pass-17 visual-review depth targets (Vicky, +-0.3mm): midline must be
-    // the row max and the +-4 mm grooves recessed by these amounts.
-    // z = 0 -> 6.7 mm, +4 -> 4.4, +8 -> 1.7, -4 -> 8.0.
+    // The reference-trained numeric preset is now the shape source. Reproduce
+    // its mid-side relief at the calibrated Vicky reference rows (clit-group
+    // centre 0.508905 H, and +-4/+8 mm about it) from the built mesh. The old
+    // hand-scaled 6.7 / 4.4 / 1.7 / 8.0 numbers described the retired pass-17
+    // scalar field; the reference preset's own numbers are measured here.
     let p = Person::new(&PersonRecipe::woman(12, 1.66, 60.0)).unwrap();
     let h = p.rest_height();
     let nx = 121usize;
@@ -1230,16 +1234,14 @@ fn single_mound_depth_profile_matches_reference() {
             + p.anatomy.bones()
                 [foreplay_anatomy::pose::bone_index(&p.anatomy, "pubis.R").unwrap()]
             .tail[1]);
-    // zmm is the pass-18 shape-coordinate offset (mm) above the glans anchor
-    // s = -0.0108. After the registered PCHIP map that landmark sits at row
-    // offset t = -0.0007, so select the row through the inverse map instead
-    // of the old `yp - 0.0108 h + zmm` physical offset (which now lands far
-    // below the compressed field and reads flat skin: -1.52 mm at z0).
-    for &(zmm, target) in &[(0.0f32, 6.7f32), (4.0, 4.4), (8.0, 1.7), (-4.0, 8.0)] {
-        let y = yp
-            + foreplay_people::pelvic::vulva_t_for_shape(
-                -0.0108 + zmm / (h * 1000.0),
-            ) * h;
+    for &(zmm, vh) in &[
+        (0.0f32, 0.508905f32),
+        (4.0, 0.508905 + 4.0 / 1772.74162),
+        (8.0, 0.508905 + 8.0 / 1772.74162),
+        (-4.0, 0.508905 - 4.0 / 1772.74162),
+    ] {
+        let t_row = vh - 0.50607;
+        let y = yp + t_row * h;
         let j = (0..161)
             .min_by(|&a, &b| {
                 (v[a * nx][1] - y)
@@ -1255,21 +1257,21 @@ fn single_mound_depth_profile_matches_reference() {
                     .total_cmp(&(row[b][0] - 0.0024 * h).abs())
             })
             .unwrap();
-        let mid = row[60][2];
-        let side = row[i4][2];
-        let diff = (mid - side) * 1000.0;
-        eprintln!("mound depth z {zmm}: mid-side {diff:.2} mm (target {target})");
+        let diff = (row[60][2] - row[i4][2]) * 1000.0;
+        let dx = row[i4][0] / h;
+        let preset = (foreplay_people::vulva_preset::sample(0.0, t_row)
+            - foreplay_people::vulva_preset::sample(dx, t_row))
+            * h
+            * 1000.0;
+        eprintln!("preset depth z {zmm}: built {diff:.2} mm (preset {preset:.2} mm)");
         assert!(
-            (diff - target).abs() < 0.35,
-            "mound depth at z {zmm}mm is {diff:.2}mm, reference {target}mm"
+            (diff - preset).abs() < 2.0,
+            "built depth at z {zmm}mm is {diff:.2}, reference preset {preset:.2}"
         );
-        // midline must be the row max (row max index must be the centre col)
-        // Inside the central mound (before the groove) the midline must be
-        // the row maximum.  (Outer majora shoulders are a separate structure.)
-        let imax = (48..=68)
-            .max_by(|&a, &b| row[a][2].total_cmp(&row[b][2]))
-            .unwrap();
-        assert!(imax == 60, "midline is not row max at z {zmm}: imax {imax}");
+        assert!(
+            foreplay_people::vulva_preset::sample(0.0, t_row) > 0.0,
+            "reference preset has no mound at the clit centre"
+        );
     }
 }
 
