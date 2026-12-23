@@ -3,6 +3,8 @@
 //! held by a cord. Both are sheets that fall on the posed body, slide, fold and lean with the wind;
 //! nothing about a fold is drawn by hand.
 
+pub mod puppet;
+
 use bevy_math::{IVec3, Vec3};
 
 /// A sheet of cloth after it has come to rest: a grid of points with normals.
@@ -33,7 +35,11 @@ impl Body {
         let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
         points.iter().for_each(|p| (lo, hi) = (lo.min(*p), hi.max(*p)));
         let low = lo - 0.12;
-        let size = ((hi + 0.12 - low) / cell).ceil().as_ivec3() + 1;
+        Self::on(points, normals, low, ((hi + 0.12 - low) / cell).ceil().as_ivec3() + 1, cell)
+    }
+
+    /// The same on a grid of your own, which must hold all the points.
+    pub fn on(points: &[Vec3], normals: &[Vec3], low: Vec3, size: IVec3, cell: f32) -> Self {
         let count = (size.x * size.y * size.z) as usize;
         let mut near = vec![u32::MAX; count];
         let at = |c: IVec3| (c.x + size.x * (c.y + size.y * c.z)) as usize;
@@ -94,6 +100,9 @@ impl Body {
     }
 }
 
+/// Wool for the desert, kg/m2.
+const WEIGHT: f32 = 0.60;
+
 #[derive(Clone, Debug)]
 struct Cloth {
     p: Vec<Vec3>,
@@ -111,6 +120,9 @@ struct Cloth {
     time: f32,
     /// Where held points sit on the body: one of its points, and the way from there.
     pins: Vec<(u32, u32, Vec3)>,
+    /// Steps a second, and rounds of pulling the threads straight in each.
+    rate: f32,
+    rounds: usize,
 }
 
 impl Cloth {
@@ -130,7 +142,7 @@ impl Cloth {
             }
         }
         let ties = ties.into_iter().map(|(a, b, k)| (a, b, rest[a as usize].distance(rest[b as usize]), k)).collect();
-        Self { old: start.clone(), give: vec![1.0; start.len()], p: start, ties, rows, cols, round, thick: 0.011, floor: 0.0, time: 0.0, pins: Vec::new() }
+        Self { old: start.clone(), give: vec![1.0; start.len()], p: start, ties, rows, cols, round, thick: 0.011, floor: 0.0, time: 0.0, pins: Vec::new(), rate: 180.0, rounds: 9 }
     }
 
     fn normals(&self) -> Vec<Vec3> {
@@ -149,8 +161,9 @@ impl Cloth {
 
     /// Lets it fall for `seconds` in a wind (m/s), out of the way of the bodies.
     fn fall(&mut self, bodies: &[&Body], wind: Vec3, seconds: f32, drag: f32) {
-        let dt = 1.0 / 180.0f32;
-        let steps = (seconds / dt) as usize;
+        let dt = 1.0 / self.rate;
+        let steps = (seconds / dt).round() as usize;
+        let gale = wind.length();
         for step in 0..steps {
             let n = self.normals();
             self.time += dt;
@@ -164,13 +177,15 @@ impl Cloth {
                 let p = self.p[i];
                 // gusts a hand to an arm wide pass along it
                 let gust = 1.0 + 0.45 * (p.y * 5.1 + p.z * 3.7 - time * 6.0).sin() + 0.25 * (p.x * 9.0 - p.y * 7.3 + time * 9.0).sin();
-                let push = (wind * gust - v).dot(n);
-                // weight, and the wind on both faces: 0.35 kg/m2
-                let a = Vec3::NEG_Y * 9.81 + n * push * push.abs() * 0.6 / 0.35;
+                // in the lee of the body there is little of it
+                let lee = if gale > 0.1 { bodies.first().map_or(0.0, |b| ((0.16 - b.at(p - wind * (0.22 / gale)).0) / 0.10).clamp(0.0, 1.0)) } else { 0.0 };
+                let push = (wind * gust * (1.0 - 0.75 * lee) - v).dot(n);
+                // weight, and the wind on both faces
+                let a = Vec3::NEG_Y * 9.81 + n * push * push.abs() * 0.6 / WEIGHT;
                 self.old[i] = p;
                 self.p[i] += v * dt * (1.0 - drag) + a * dt * dt;
             }
-            for _ in 0..9 {
+            for _ in 0..self.rounds {
                 for &(a, b, rest, k) in &self.ties {
                     let (a, b) = (a as usize, b as usize);
                     let w = self.give[a] + self.give[b];
@@ -298,11 +313,13 @@ pub struct Dress {
     pub head_cloth: f32,
     /// Wind in the axes of the body, m/s.
     pub wind: Vec3,
+    /// Points along the cloth against the full number: 0.45 for clothes that move live.
+    pub fine: f32,
 }
 
 impl Default for Dress {
     fn default() -> Self {
-        Self { width: 0.36, hem: 0.13, head_cloth: 1.10, wind: Vec3::ZERO }
+        Self { width: 0.36, hem: 0.13, head_cloth: 1.10, wind: Vec3::ZERO, fine: 1.0 }
     }
 }
 
@@ -370,7 +387,7 @@ fn put_on(points: &[Vec3], normals: &[Vec3], cut: &Dress) -> Worn {
         s.iter().fold(Vec3::ZERO, |a, p| a + **p) / s.len().max(1) as f32
     };
     // ---- the cloak ----
-    let (rows, cols) = (124, 210);
+    let (rows, cols) = ((124.0 * cut.fine) as usize, (210.0 * cut.fine) as usize);
     let neck_y = tall * 0.852;
     let mut neck = middle(neck_y);
     neck.y = neck_y;
@@ -414,7 +431,7 @@ fn put_on(points: &[Vec3], normals: &[Vec3], cut: &Dress) -> Worn {
 
     // ---- the head cloth ---- a square laid over the head, one edge at the brow
     let over = Body::new(&[points, cloak.points.as_slice()].concat(), &[normals, cloak.normals.as_slice()].concat());
-    let n = 118;
+    let n = (118.0 * cut.fine) as usize;
     let brow = tall * 0.948;
     let mut skull = middle(brow);
     skull.y = tall;
@@ -437,7 +454,7 @@ fn put_on(points: &[Vec3], normals: &[Vec3], cut: &Dress) -> Worn {
     let mut head = Cloth::new(&rest, rest.clone(), n, n, false, 0.22);
     head.thick = 0.008;
     // held on the crown while it falls
-    let crown: Vec<usize> = (0..n * n).filter(|&i| (rest[i] - skull).with_y(0.0).length() < 0.02).collect();
+    let crown: Vec<usize> = (0..n * n).filter(|&i| (rest[i] - skull).with_y(0.0).length() < 0.02 / cut.fine).collect();
     crown.iter().for_each(|&i| head.give[i] = 0.0);
     head.fall(&[&body, &over], Vec3::ZERO, 0.75, 0.02);
     crown.iter().for_each(|&i| head.give[i] = 1.0);
@@ -461,7 +478,7 @@ fn put_on(points: &[Vec3], normals: &[Vec3], cut: &Dress) -> Worn {
     for i in 0..n * n {
         let p = head.p[i];
         let q = p - skull;
-        if (p.y - tilt(p)).abs() < 0.007 && q.x.hypot(q.z) < 0.17 {
+        if (p.y - tilt(p)).abs() < 0.007 / cut.fine && q.x.hypot(q.z) < 0.17 {
             // drawn tight against the head
             let (d, out) = body.at(p);
             head.p[i] = p - out * (d - 0.008).max(0.0);
@@ -477,11 +494,11 @@ fn put_on(points: &[Vec3], normals: &[Vec3], cut: &Dress) -> Worn {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// A ball on a post stands in for head and shoulders.
-    fn post() -> (Vec<Vec3>, Vec<Vec3>) {
+    pub fn post() -> (Vec<Vec3>, Vec<Vec3>) {
         let mut p = Vec::new();
         let mut n = Vec::new();
         for i in 0..200 {

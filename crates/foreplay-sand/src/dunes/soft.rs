@@ -242,7 +242,7 @@ impl Wader {
 
     /// Share of the free pace that is left this deep.
     pub fn ease(&self) -> f32 {
-        1.0 / (1.0 + (self.down / 0.30).powi(2))
+        (1.0 / (1.0 + (self.down / 0.30).powi(2))).max(0.22)
     }
 
     /// Goes on for `dt` seconds (up to a tenth) with the velocity `go` in mind, m/s on firm ground.
@@ -258,7 +258,7 @@ impl Wader {
             // uphill is slow, and on a slip face for every step up they slide half of it down
             let u = [go[0] / want, go[1] / want];
             let rise = (sand.height(self.at[0] + u[0], self.at[1] + u[1]) - sand.height(self.at[0] - u[0], self.at[1] - u[1])) * 0.5;
-            want * self.ease() * (1.0 - 1.1 * rise).clamp(0.25, 1.25)
+            want * self.ease() * (1.0 - 1.1 * rise).clamp(0.45, 1.25)
         } else {
             0.0
         };

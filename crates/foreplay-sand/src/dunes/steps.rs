@@ -2,7 +2,7 @@
 //! The brink of a dune from close by: a true edge where the two flanks meet, and the feet that break
 //! it. The big grid rounds a brink off over a metre or two; [`Edge`] works on a fine square of its own.
 
-use super::{Dunes, REPOSE};
+use super::{Blow, Dunes, REPOSE};
 
 /// One footfall.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -23,6 +23,8 @@ pub struct Edge {
     pub corner: [f32; 2],
     /// The smooth ground under it.
     under: Vec<f32>,
+    /// The sand as the wind had left it, before anyone came.
+    calm: Vec<f32>,
 }
 
 /// Half the width of the strip that the big grid has rounded off, metres.
@@ -49,7 +51,8 @@ impl Edge {
             }
         });
         dunes.air.fill(1.0);
-        Self { dunes, corner, under }
+        let calm = dunes.sand.clone();
+        Self { dunes, corner, under, calm }
     }
 
     /// Height of the surface, in the axes of the big field. Only inside the square.
@@ -96,6 +99,39 @@ impl Edge {
             // no ripples where the sand has just moved
             self.dunes.pocket[i] = self.dunes.sand[i] + (moved * 40.0).min(1.5);
         }
+    }
+
+    /// `seconds` of wind over the tracks: they run in, soften and are gone after some `last` seconds,
+    /// while the edge itself stays keen. What feet moved adds up to nothing, so no sand is lost.
+    pub fn wear(&mut self, wind: Blow, seconds: f32, last: f32) {
+        let mut marks = Dunes::new(self.dunes.side(), self.dunes.cell());
+        for ((m, s), c) in marks.sand.iter_mut().zip(&self.dunes.sand).zip(&self.calm) {
+            *m = s - c + 2.0;
+        }
+        marks.rub_out(wind, seconds);
+        let keep = (-3.0 * seconds / last.max(1e-3)).exp();
+        for (i, m) in marks.sand.iter().enumerate() {
+            let left = (m - 2.0) * keep;
+            self.dunes.sand[i] = self.calm[i] + left;
+            self.dunes.slid[i] *= keep;
+            // ripples come back where the marks have gone
+            self.dunes.pocket[i] = self.dunes.sand[i] + (self.dunes.pocket[i] - self.dunes.sand[i]).max(0.0).min(left.abs() * 60.0);
+        }
+    }
+
+    /// A body wades from `a` to `b`, both in the axes of the big field, `down` metres deep.
+    pub fn wade(&mut self, a: [f32; 2], b: [f32; 2], down: f32) {
+        let here = |p: [f32; 2]| [p[0] - self.corner[0], p[1] - self.corner[1]];
+        self.dunes.part(here(a), here(b), down);
+    }
+
+    /// Sand runs in wherever the real ground stands too steep.
+    pub fn settle(&mut self, times: usize) {
+        let low = self.under.iter().copied().fold(f32::MAX, f32::min) - 8.0;
+        let up = |u: &f32| u - Self::LEVEL - low;
+        self.dunes.sand.iter_mut().zip(&self.under).for_each(|(s, u)| *s += up(u));
+        self.dunes.slide(times);
+        self.dunes.sand.iter_mut().zip(&self.under).for_each(|(s, u)| *s -= up(u));
     }
 
     /// The highest point of the edge across `line` at each of its points.

@@ -5,7 +5,7 @@
 use bevy_math::{DVec3, Vec3};
 use foreplay_people::Motion;
 use foreplay_persona::face_cast::{cast_member, cast_person};
-use foreplay_persona::robe::{Dress, Sheet, dress};
+use foreplay_persona::robe::{Worn, Dress, Sheet, dress};
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
 use foreplay_polyamour::caravan_tent::{CampSpec, camp_on};
 use foreplay_polyamour::dromedary::{Camel, CamelSpec, Part, camel, rope};
@@ -138,6 +138,82 @@ pub fn people(t: &mut Things, ground: &dyn Fn(f32, f32) -> f32, who: &[Traveller
         t.indices.extend(own.indices.iter().map(|i| i + base));
     }
     Ok(())
+}
+
+/// Someone who moves, in clothes that move with them.
+pub struct Walker {
+    person: foreplay_people::Person,
+    worn: Worn,
+    cloak: [f32; 3],
+    scarf: [f32; 3],
+    tall: f32,
+}
+
+/// Where a walker is in one picture.
+#[derive(Clone, Copy, Debug)]
+pub struct Moment {
+    /// Seconds into the walk, and how much of it shows: 0 stands still.
+    pub beat: f32,
+    pub yaw: f32,
+    pub feet: Vec3,
+    /// How deep they stand, metres.
+    pub down: f32,
+    /// Wind they feel, along the world's axes, m/s, and seconds since the last picture.
+    pub wind: Vec3,
+    pub dt: f32,
+}
+
+fn posed(p: &foreplay_people::Person, beat: f32) -> Res<foreplay_people::PersonMesh> {
+    let mut pose = Motion::Walk.pose(&p.anatomy, beat);
+    pose.rotate("cervical_5", [1.0, 0.0, 0.0], 10.0);
+    let mut skin = p.pose(&pose)?;
+    let low = skin.iter().map(|v| v[1]).fold(f32::MAX, f32::min);
+    skin.iter_mut().for_each(|v| v[1] -= low);
+    Ok(p.mesh(&skin))
+}
+
+fn points(a: &[[f32; 3]]) -> Vec<Vec3> {
+    a.iter().map(|&p| p.into()).collect()
+}
+
+impl Walker {
+    pub fn new(name: &str, cloak: [f32; 3], scarf: [f32; 3]) -> Res<Self> {
+        let person = cast_person(cast_member(name).ok_or("no such person")?)?;
+        let mesh = posed(&person, 0.0)?;
+        let body = points(&mesh.positions);
+        let tall = body.iter().map(|p| p.y).fold(0.0, f32::max);
+        let worn = Worn::new(&body, &points(&mesh.normals), &Dress::default());
+        Ok(Self { person, worn, cloak, scarf, tall })
+    }
+
+    pub fn show(&mut self, t: &mut Things, m: &Moment) -> Res<()> {
+        let mesh = posed(&self.person, m.beat)?;
+        let body = points(&mesh.positions);
+        let (s, c) = m.yaw.sin_cos();
+        let own_wind = Vec3::new(c * m.wind.x - s * m.wind.z, m.wind.y, s * m.wind.x + c * m.wind.z);
+        let d = self.worn.go_on(&body, &points(&mesh.normals), own_wind, m.down, m.dt);
+        let mut own = Things::default();
+        for ((p, n), c) in body.iter().zip(&mesh.normals).zip(&mesh.colors) {
+            // boots of brown leather
+            let c = if p.y < self.tall * 0.2 { &[0.075, 0.035, 0.016] } else { c };
+            own.vertices.push(ThingVertex { pos: p.to_array(), normal: *n, uv: [0.0; 2], color: [c[0], c[1], c[2], 0.0], kind: [kind::PERSON, 0.0, 0.0, 0.0] });
+        }
+        let tall = self.tall;
+        let shows = |i: u32| {
+            let y = body[i as usize].y;
+            (y > tall * 0.872 && y < tall * 0.95) || y < tall * 0.16
+        };
+        own.indices.extend(mesh.indices.chunks_exact(3).filter(|f| f.iter().all(|&i| shows(i))).flatten());
+        cloth(&mut own, &d.cloak, self.cloak, 0.13);
+        cloth(&mut own, &d.head, self.scarf, 0.53);
+        cord(&mut own, &d.cord);
+        let turn = |v: [f32; 3]| [c * v[0] + s * v[2], v[1], c * v[2] - s * v[0]];
+        let base = t.vertices.len() as u32;
+        let at = m.feet - Vec3::Y * m.down;
+        t.vertices.extend(own.vertices.iter().map(|v| ThingVertex { pos: (Vec3::from(turn(v.pos)) + at).to_array(), normal: turn(v.normal), ..*v }));
+        t.indices.extend(own.indices.iter().map(|i| i + base));
+        Ok(())
+    }
 }
 
 /// Camels one behind the other on a path, tied nose to tail, with someone on foot in front.
