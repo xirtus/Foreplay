@@ -210,6 +210,7 @@ pub fn chrysler(s: &ChryslerSpec) -> Result<(BuildingModel, ChryslerFacts), Skyl
         spandrel_out: 0.0,
         frame: Stuff::Stainless,
         glass: None,
+        cut: None,
     };
     let (f4, f20, f23, f24, f28, f30, f31, f60) =
         (f(4), f(20), f(23), f(24), f(28), f(30), f(31), f(60));

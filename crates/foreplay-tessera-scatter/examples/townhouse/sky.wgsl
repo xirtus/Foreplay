@@ -4,6 +4,7 @@
 
 var<private> SUN: vec3f = vec3f(-0.690, 0.485, 0.537);
 var<private> SUN_COL: vec3f = vec3f(6.0, 4.5, 3.05);
+var<private> DAY: f32 = 0.0;             // 0 low evening sun, 1 a clear day over a city
 var<private> DRIFT: f32 = 0.0;           // how far the clouds have moved
 
 fn h3(p: vec3i) -> f32 {
@@ -23,6 +24,10 @@ fn fbm3(p: vec3f) -> f32 {
 fn sky(d: vec3f) -> vec3f {
     let y = max(d.y, 0.0);
     var c = mix(vec3f(0.98, 0.84, 0.70), vec3f(0.20, 0.38, 0.78), smoothstep(-0.05, 0.50, y));
+    if (DAY > 0.5) {
+        c = mix(vec3f(0.80, 0.86, 0.94), vec3f(0.36, 0.56, 0.90), smoothstep(-0.02, 0.22, y));
+        c = mix(c, vec3f(0.12, 0.27, 0.66), smoothstep(0.15, 0.85, y));
+    }
     let s = max(dot(d, normalize(SUN)), 0.0);
     c += vec3f(1.0, 0.68, 0.36) * (0.35 * pow(s, 4.0) + 0.9 * pow(s, 40.0));
     let q = d / max(d.y + 0.16, 0.08);

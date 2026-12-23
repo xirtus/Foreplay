@@ -22,6 +22,7 @@ mod avatar;
 mod blade_art;
 mod character;
 mod combat_view;
+mod genny;
 mod groundcover;
 mod impact_spray;
 mod lan_combat;
@@ -356,16 +357,18 @@ enum SkinnedAssetKey {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TravelerLook {
+    /// His own scanned body.
     Andreas,
-    Casual,
-    Athletic,
+    /// Genny people, see `genny`.
+    Alma,
+    Dorian,
 }
 
 impl TravelerLook {
     const fn body(self) -> CreatureArchetype {
         match self {
-            Self::Casual => CreatureArchetype::Echo,
-            Self::Athletic | Self::Andreas => CreatureArchetype::Quinn,
+            Self::Alma => CreatureArchetype::Echo,
+            Self::Dorian | Self::Andreas => CreatureArchetype::Quinn,
         }
     }
 }
@@ -2507,7 +2510,7 @@ struct OxideSettings {
 impl Default for OxideSettings {
     fn default() -> Self {
         Self {
-            traveler: TravelerLook::Andreas,
+            traveler: TravelerLook::Dorian,
             fov_deg: 68.0,
             mouse_sens: 0.0028,
             invert_y: false,
@@ -6796,6 +6799,7 @@ struct OxideMstRenderer {
     weapon_wood_mat: Arc<GpuMaterial>,
     skinned_gpu: HashMap<SkinnedAssetKey, SkinnedMeshGpu>,
     island_animation: character::IslandAnimation,
+    genny: genny::People,
     remote_travelers: HashMap<oxide_mst::ids::PlayerId, RemoteTraveler>,
     inst_buf: wgpu::Buffer,
     inst_cap: usize,
@@ -6872,12 +6876,14 @@ impl OxideMstRenderer {
     fn stage_remote_travelers(
         &mut self,
         sim: &OxideSim,
+        collider: &OxideCollisionWorld,
         clips: &mut HashMap<OxideAnimClip, MountedMotion>,
         draws: &mut Vec<(SkinnedAssetKey, usize)>,
     ) {
         let players = sim.remote_players();
         self.remote_travelers
             .retain(|id, _| players.iter().any(|p| p.id == *id));
+        self.genny.keep(|id| players.iter().any(|p| p.id == id));
         for player in players {
             let pose = player.pose;
             let target = Vec3::from_array(pose.position);
@@ -6929,7 +6935,27 @@ impl OxideMstRenderer {
                 )
                 .with_combat_action(action_pose.strike, action_pose.hurt, action_pose.fall);
             let (position, yaw) = (proxy.position, proxy.yaw);
-            let grip = self.stage_traveler(traveler, position, yaw, motion, draws);
+            let person = self.genny.stage(
+                Some(player.id),
+                traveler,
+                &genny::Doing {
+                    anim: genny::seen(position, yaw, velocity, pose),
+                    act: genny::acted(action_pose, fishing_reach, 0.0),
+                    weapon: player.weapon,
+                    blade: player.hunting_blade,
+                    tool: false,
+                    time: sim.time_s,
+                },
+                &avatar::World {
+                    collision: collider,
+                    pieces: &sim.placed_structures,
+                    map: sim.active_map,
+                    reference_y: position.y,
+                },
+                &mut self.dyn_verts,
+            );
+            let grip =
+                person.or_else(|| self.stage_traveler(traveler, position, yaw, motion, draws));
             if grip.is_none() && self.skinned_gpu.contains_key(&SkinnedAssetKey::Body(arch)) {
                 let model = Mat4::from_translation(position)
                     * Mat4::from_rotation_y(yaw + std::f32::consts::FRAC_PI_2);
@@ -7730,6 +7756,7 @@ impl OxideMstRenderer {
             weapon_wood_mat,
             skinned_gpu: HashMap::new(),
             island_animation: character::IslandAnimation::default(),
+            genny: genny::People::default(),
             remote_travelers: HashMap::new(),
             inst_buf,
             inst_cap,
@@ -8330,13 +8357,34 @@ impl OxideMstRenderer {
                 .island_animation
                 .hero_motion(sim, reach.max(action_pose.reach).max(equipped_reach))
                 .with_combat_action(action_pose.strike, action_pose.hurt, action_pose.fall);
-            local_weapon_grip = self.stage_traveler(
+            local_weapon_grip = self.genny.stage(
+                None,
+                traveler,
+                &genny::Doing {
+                    anim: sim.traveler_anim(),
+                    act: genny::acted(action_pose, reach, sim.swing_timer),
+                    weapon: sim.active_ranged_weapon(),
+                    blade: sim.holds_blade(),
+                    tool: matches!(sim.active_slot(), ActiveHotbarSlot::Tool(_)),
+                    time: sim.time_s,
+                },
+                &avatar::World {
+                    collision: collider,
+                    pieces: &sim.placed_structures,
+                    map: sim.active_map,
+                    reference_y: sim.player_pos.y,
+                },
+                &mut self.dyn_verts,
+            );
+            if local_weapon_grip.is_none() {
+                local_weapon_grip = self.stage_traveler(
                 traveler,
                 sim.player_pos,
                 sim.player_yaw,
                 motion,
                 &mut skinned_draws,
             );
+            }
             if local_weapon_grip.is_none() {
                 if self
                     .skinned_gpu
@@ -8387,7 +8435,7 @@ impl OxideMstRenderer {
                     up,
                 });
             }
-            self.stage_remote_travelers(sim, &mut archive.anim_clips, &mut skinned_draws);
+            self.stage_remote_travelers(sim, collider, &mut archive.anim_clips, &mut skinned_draws);
             for c in &sim.creatures {
                 if self.stage_island_giant(c, &mut skinned_draws) {
                     continue;
@@ -8481,7 +8529,13 @@ impl OxideMstRenderer {
                 let grip = local_weapon_grip.unwrap_or_else(|| {
                     character::weapon_grip_fallback(sim.player_pos, sim.player_yaw)
                 });
-                stage_weapon(kind, grip.position, sim.aim_direction());
+                // In a person's hands the gun points where the arms do.
+                let aim = if sim.first_person || !self.genny.draws(None) {
+                    sim.aim_direction()
+                } else {
+                    grip.forward
+                };
+                stage_weapon(kind, grip.position, aim);
             }
             for player in sim.remote_players() {
                 if let Some(kind) = player.weapon
@@ -8492,22 +8546,24 @@ impl OxideMstRenderer {
                         .fall
                         .is_none()
                 {
-                    let forward = Quat::from_rotation_y(traveler.yaw) * Vec3::NEG_Z;
+                    let forward = if self.genny.draws(Some(player.id)) {
+                        traveler.weapon_grip.forward
+                    } else {
+                        Quat::from_rotation_y(traveler.yaw) * Vec3::NEG_Z
+                    };
                     stage_weapon(kind, traveler.weapon_grip.position, forward);
                 }
             }
-            if !sim.hosted_combat.defeated
-                && matches!(
-                    sim.active_slot(),
-                    ActiveHotbarSlot::Tool(HotbarTool::HuntingBlade)
-                )
-                && sim.item_count(systems::HUNTING_BLADE_ROW) > 0
+            // A person holds the kit's own blade in the fingers.
+            if sim.holds_blade()
+                && (sim.first_person || !self.genny.draws(None))
                 && let Some(grip) = local_weapon_grip
             {
                 blade_art::stage(&mut self.dyn_verts, grip);
             }
             for player in sim.remote_players() {
                 if player.hunting_blade
+                    && !self.genny.draws(Some(player.id))
                     && let Some(traveler) = self.remote_travelers.get(&player.id)
                     && sim
                         .hosted_combat
@@ -9349,13 +9405,13 @@ fn paint_settings_panel(
 
             ui.horizontal(|ui| {
                 ui.label(
-                    egui::RichText::new("Traveler Rig:")
+                    egui::RichText::new("Traveler:")
                         .color(Color32::from_rgb(208, 214, 212)),
                 );
                 for (traveler, lbl) in [
+                    (TravelerLook::Dorian, "Dorian"),
+                    (TravelerLook::Alma, "Alma"),
                     (TravelerLook::Andreas, "Andreas"),
-                    (TravelerLook::Athletic, "Athletic"),
-                    (TravelerLook::Casual, "Casual"),
                 ] {
                     let selected = sim.settings.traveler == traveler;
                     if ui.selectable_label(selected, lbl).clicked() {
@@ -10293,8 +10349,8 @@ fn stage_hero_capsule(out: &mut Vec<DynColorVertex>, sim: &OxideSim) {
     let rot = Quat::from_rotation_y(sim.player_yaw);
     let jacket = match sim.settings.traveler {
         TravelerLook::Andreas => [0.24, 0.40, 0.61],
-        TravelerLook::Athletic => [0.22, 0.52, 0.62],
-        TravelerLook::Casual => [0.62, 0.36, 0.22],
+        TravelerLook::Dorian => [0.22, 0.52, 0.62],
+        TravelerLook::Alma => [0.62, 0.36, 0.22],
     };
     let stride = (sim.player_vel.with_y(0.0).length() / 6.0).clamp(0.0, 1.0);
     let swing = (sim.time_s * 9.0).sin() * 0.14 * stride;
