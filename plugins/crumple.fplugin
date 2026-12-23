@@ -1,8 +1,8 @@
 {
   "id": "crumple",
-  "name": "Cars made of real parts that crumple",
+  "name": "Cars, motorcycles and bicycles made of real parts that crumple",
   "category": "physics",
-  "summary": "Twelve whole cars (open sports car, long four-door, four-wheel-drive pickup, red mid-engined two-seater, front-wheel-drive family saloon, split-window bus, wedge-nosed people carrier, open six-seater with fins, and four show cars: a glass pyramid, a copper wedge, a white saucer, a silver car with glass doors), each a couple of hundred real parts with sheet thickness, weight, welds and bolts, drawn by code. A shell solver folds, tears and pulls them apart from yield strength, and was checked against published crash tests. Doors, hoods, lids, tailgates and canopies open on command. Path-traced stills and a film of a car lying in parts, put together, then wrecked.",
+  "summary": "Twelve whole cars (open sports car, long four-door, four-wheel-drive pickup, red mid-engined two-seater, front-wheel-drive family saloon, split-window bus, wedge-nosed people carrier, open six-seater with fins, and four show cars: a glass pyramid, a copper wedge, a white saucer, a silver car with glass doors), each a couple of hundred real parts, and eight two-wheelers (trick bicycle, road racer, town bicycle, motocrosser, sports twin, chopper, forties cruiser, scooter) down to chain links and spokes, with sheet thickness, weight, welds and bolts, drawn by code. A shell solver folds, tears and pulls them apart from yield strength, and was checked against published crash tests. Doors, hoods, lids, tailgates and canopies open on command. Path-traced stills and a film of a car lying in parts, put together, then wrecked.",
   "status": "experimental",
   "crate": "foreplay-crumple",
   "paths": [
@@ -10,6 +10,7 @@
   ],
   "entry": [
     "CARS",
+    "CYCLES",
     "Car",
     "Rig",
     "Crash",
@@ -36,5 +37,5 @@
     "crates/foreplay-crumple/README.md"
   ],
   "repo": "",
-  "notes": "Two solvers over the same parts: the slow one (`crash`, `film`) is the reference; `live` wrecks any of the cars in real time and is what `vehicles` drives. Pictures and films: crates/foreplay-crumple/README.md. Tests: cargo test --release -p foreplay-crumple."
+  "notes": "`cycles::CYCLES` say where a rider sits, holds on and puts their feet (`Fit`); nothing drives them yet. Two solvers over the same parts: the slow one (`crash`, `film`) is the reference; `live` wrecks any of the cars in real time and is what `vehicles` drives. Pictures and films: crates/foreplay-crumple/README.md. Tests: cargo test --release -p foreplay-crumple."
 }

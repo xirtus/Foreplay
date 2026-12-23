@@ -13,6 +13,7 @@ All landmark recipes live in `crates/foreplay-polyamour` (MPL-2.0) and are liste
 | Classical | `classical*.rs` | the five orders, entablatures, pediments, colonnades, balustrades, ashlar walls, windows with hoods, stairs |
 | Roman | `roman_arch.rs` | arch rings of wedge stones, arcades (straight, round, oval), barrel and groin vaults, coffered domes with an oculus |
 | Iron and glass | `iron_glass.rs` | rolled bars, rivets, lattice and plate girders, arched ribs, glazing, whole halls |
+| Depth for walls | `wall_relief.rs`, `knotwork.rs` | sunk inlaid panels, bracket galleries, carved interlace on walls, shafts, arches |
 | Brick and roofs | `building_pieces.rs`, `building_roof.rs`, `building_openings.rs` | brick bonds, slates and tiles on any roof, openings |
 
 4. An example to copy: `crates/foreplay-tessera-scatter/examples/classical/` for a building in a landscape, `examples/roman/` for people, trees and light inside, `examples/iron_glass/` for see-through glass and water. All of them draw with `examples/townhouse/render.rs`.
@@ -27,7 +28,7 @@ All landmark recipes live in `crates/foreplay-polyamour` (MPL-2.0) and are liste
 ## Rules for the model
 
 - Y up, metres, real size. When a size changes, the number of parts changes; parts are not stretched.
-- One piece per part that a mason, carpenter or smith would set. At most 40,000 pieces for a building; use panels for small bricks and for what nobody sees up close.
+- One piece per part that a mason, carpenter or smith would set. At most 40,000 pieces for a building (a great cathedral may take 70,000); use panels for small bricks and for what nobody sees up close.
 - One `Stuff` per piece. `bears` is true for what carries load. One closed floor outline per `Storey`.
 - Pieces that touch really touch (joints under 3 mm). List a `Contact` where boxes cannot show it, as between the wedge stones of an arch.
 - Reuse shapes by placing them many times, and give heavy ones detail levels.

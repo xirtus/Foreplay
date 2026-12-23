@@ -13,6 +13,8 @@ struct FallsParams {
     depth: vec4f,
     // x opacity, y gravity, z breakup, w brightness
     look: vec4f,
+    // x 1 if `behind_color` holds the scene without the water
+    more: vec4f,
 };
 struct Lip {
     pos_flux: vec4f,
@@ -27,6 +29,7 @@ struct Lip {
 @group(0) @binding(3) var scene_depth: texture_depth_2d;
 @group(0) @binding(4) var sun_map: texture_depth_2d;
 @group(0) @binding(5) var sun_cmp: sampler_comparison;
+@group(0) @binding(6) var behind_color: texture_2d<f32>;
 
 fn h2(q: vec2f) -> f32 {
     var a = fract(vec3f(q.xyx) * 0.1031);
@@ -87,7 +90,9 @@ fn vs_falls(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     let nn = select(n, -n, dot(n, out3 + vec3f(0.0, 0.3, 0.0)) < 0.0);
     let born = f.time.x - tau;
     let bulge = noise(vec2f(lateral * 0.55, born * 1.7)) + 0.5 * noise(vec2f(lateral * 1.7, born * 4.1)) - 0.75;
-    let q = start + spread + v0 * tau + 0.5 * g * air * air + nn * bulge * (0.05 + 0.55 * smoothstep(0.0, 1.0, air)) + vec3f(0.0, 0.05, 0.0);
+    let q = start + spread + v0 * tau + 0.5 * g * air * air + nn * bulge * (0.05 + 0.55 * smoothstep(0.0, 1.0, air)) + vec3f(0.0, 0.05, 0.0)
+        // water heaps and dips over the uneven rock of the edge
+        + vec3f(0.0, (noise(vec2f(lateral * 1.3, born * 0.8)) + 0.6 * noise(vec2f(lateral * 3.1, born * 2.6)) - 0.45) * 0.42 * exp(-tau * tau * 9.0), 0.0);
 
     var o: VOut;
     o.world = q;
@@ -98,17 +103,54 @@ fn vs_falls(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     return o;
 }
 
+// One size of falling clump, `wide` by `long` metres. Free fall would stretch a pattern fixed at
+// the lip into ever longer strings; real water keeps breaking up instead, so clumps keep their
+// length and a finer set takes over as the water speeds up (as in Neptune's falls). Each clump is
+// a comet: a round, dense head that hits the air, and a thin veil trailing above it.
+fn comets(q: vec2f) -> f32 {
+    let i = floor(q);
+    var sum = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let c = i + vec2f(f32(x), f32(y));
+            let r = vec2f(h2(c), h2(c + vec2f(37.0, 91.0)));
+            let e = q - c - r;
+            // later-born water is above: the tail
+            let along = select(e.y * 2.1, e.y * 0.95, e.y > 0.0);
+            let across = e.x * mix(1.25, 0.95, clamp(e.y, 0.0, 1.0));
+            let m = max(1.0 - along * along - across * across, 0.0);
+            sum += m * m * (0.55 + 0.45 * r.x);
+        }
+    }
+    // overlapping clumps run into one another softly
+    return 1.0 - exp(-1.5 * sum);
+}
+fn clumps(at: vec2f, speed: f32, wide: f32, long: f32, w: vec2f) -> f32 {
+    let lod = max(log2(speed / long), 0.0);
+    let k = floor(lod);
+    let t = smoothstep(0.2, 0.8, lod - k);
+    let per = exp2(k);
+    let x = at.x / wide;
+    let one = comets(vec2f(x + k * 17.31, at.y * per));
+    let two = comets(vec2f(x + (k + 1.0) * 17.31, at.y * per * 2.0));
+    let fine = max(w.x / wide, w.y * per);
+    return mix(mix(one, two, t), 0.5, smoothstep(0.3, 0.9, fine));
+}
+
 // How much water passes here, about 0..1.
 fn water(l0: f32, born: f32, tau: f32, seed: f32, w: vec2f) -> f32 {
-    // strands wander sideways a little more the longer they have been in the air
-    let wander = (noise(vec2f(l0 * 0.9 + seed, born * 1.9)) - 0.5) * 0.7 * smoothstep(0.0, 1.2, tau);
-    let q = vec2f(l0 + wander + seed * 17.0, born);
-    let surge = octave(q, vec2f(0.38, 0.8), w);
-    let ropes = octave(q, vec2f(1.5, 2.4), w);
-    let strands = octave(q, vec2f(4.7, 7.0), w);
-    let threads = octave(q, vec2f(13.0, 19.0), w);
-    let drops = octave(q, vec2f(34.0, 60.0), w);
-    return surge * 0.27 + ropes * 0.27 + strands * 0.23 + threads * 0.15 + drops * 0.08;
+    let speed = p.look.y * tau + 2.0;
+    // the sheet wanders sideways as it falls, more the longer it has been in the air
+    let air = smoothstep(0.0, 1.0, tau);
+    let bend = noise(vec2f(l0 * 0.6 + seed, born * 1.3 + tau * 0.7)) - 0.5;
+    let curl = noise(vec2f(l0 * 2.3 + seed, born * 4.0 + tau * 2.0)) - 0.5;
+    let q = vec2f(l0 + (bend * 1.1 + curl * 0.35) * air + seed * 17.0, born + curl * 0.05 * air);
+    let surge = octave(q, vec2f(0.33, 0.7), w);
+    let billows = clumps(q, speed, 1.5, 5.5, w);
+    let lumps = clumps(q + 5.3, speed, 0.5, 2.2, w);
+    let crumbs = clumps(q + 9.1, speed, 0.16, 0.8, w);
+    let grain = octave(q, vec2f(30.0, speed * 5.0), w);
+    return surge * 0.28 + billows * 0.32 + lumps * 0.22 + crumbs * 0.12 + grain * 0.06;
 }
 
 fn sun_reach(q: vec3f) -> f32 {
@@ -140,20 +182,24 @@ fn fs_falls(i: VOut) -> @location(0) vec4f {
     // the same water a step toward the sun: how much of it stands in the light
     let side = normalize(cross(vec3f(0.0, 1.0, 0.0), i.normal) + vec3f(1e-5, 0.0, 0.0));
     let s = f.sun_dir.xyz;
+    let slope_x = dpdx(d);
+    let slope_y = dpdy(d);
     let toward = water(i.flow.x + sign(dot(s, side)) * 0.10, i.flow.y + 0.035, air, seed, w);
 
     // thin water breaks into strands; the more flows, the later. Outer layers are only strands.
     let flow = clamp(i.lip.y * 0.6, 0.0, 1.0);
     let broken = p.look.z * smoothstep(0.05, 1.1, air) * (1.0 - 0.45 * flow);
     let gate = mix(0.31, 0.49, broken) + layer * 0.11;
-    var a = smoothstep(gate, gate + 0.20, d);
+    var a = smoothstep(gate, gate + 0.27, d);
     // ragged sides, so neighbouring lips run into one another
     let ragged = abs(i.flow.z) + (d - 0.5) * 1.3;
     a *= 1.0 - smoothstep(0.62, 1.0, ragged);
     a *= 1.0 - smoothstep(0.90, 1.0, abs(i.flow.z));
-    // clear on the way over the lip, white once air is in it
-    let white = clamp(max(smoothstep(0.02, 0.42, air + (d - 0.5) * 0.5), i.lip.w), 0.0, 1.0);
-    a *= mix(0.35, 1.0, white);
+    // clear on the way over the lip, white once air is in it; whole, thick water holds out longest
+    let churned = i.lip.w * smoothstep(-0.25, 0.25, tau);
+    let white = clamp(max(smoothstep(0.08, 0.62, air + (0.5 - d) * 0.6), churned), 0.0, 1.0);
+    let glassy = p.more.x * (1.0 - white) * step(layer, 0.01);
+    a *= mix(0.35, 1.0, max(white, glassy));
     a *= smoothstep(0.0, 0.3, tau + 0.72 - d * 0.75) * (1.0 - smoothstep(0.93, 1.0, tau / i.lip.z));
     a *= p.look.x * mix(0.95, 0.6, layer);
 
@@ -169,14 +215,32 @@ fn fs_falls(i: VOut) -> @location(0) vec4f {
     // aerated water: sunlight wanders inside it, so it is lit nearly all round, with the
     // strands shading one another
     let wrap = clamp(dot(i.normal, s) * 0.55 + 0.45, 0.0, 1.0);
-    let relief = clamp(0.62 + (d - toward) * 4.0, 0.08, 1.3);
+    let relief = clamp(0.62 + (d - toward) * 2.2, 0.2, 1.15);
     let hollow = mix(0.34, 1.0, smoothstep(gate, gate + 0.36, d));
     let view = normalize(f.eye.xyz - i.world);
     let glow = pow(clamp(dot(-view, s), 0.0, 1.0), 6.0) * (1.0 - a) * 0.8;
     let lit = f.sun_color.rgb * (wrap * relief + glow) * sun_reach(i.world + i.normal * 0.3);
     let sky = tryst_ambient(f, normalize(i.normal + vec3f(0.0, 0.5, 0.0))) * hollow;
     let tint = mix(vec3f(0.30, 0.46, 0.47), vec3f(0.90, 0.94, 0.95), white * mix(0.55, 1.0, hollow));
-    let col = tint * (lit * mix(0.7, 1.0, hollow) + sky) * p.look.w;
+    var col = tint * (lit * mix(0.7, 1.0, hollow) + sky) * p.look.w;
+    if (glassy > 0.01) {
+        // whole water is a lens: the rock behind it bends with the clumps, the sky lies on it
+        let slope = clamp(vec2f(slope_x, slope_y) * 14.0, vec2f(-1.0), vec2f(1.0));
+        let shift = vec2i(slope * f32(dims.y) * 0.45 / max(here, 4.0));
+        var at = clamp(vec2i(i.clip.xy) + shift, vec2i(0), dims - 1);
+        if (p.depth.y / (textureLoad(scene_depth, at, 0) + p.depth.x) < here) {
+            at = min(vec2i(i.clip.xy), dims - 1);
+        }
+        let through = textureLoad(behind_color, at, 0).rgb * exp(-vec3f(0.55, 0.16, 0.12) * (0.4 + 1.6 * d));
+        let right = normalize(cross(view, vec3f(0.0, 1.0, 0.0)));
+        let bent = normalize(i.normal + right * slope.x * 0.5 + vec3f(0.0, slope.y * 0.5, 0.0));
+        let facing = clamp(dot(bent, view), 0.0, 1.0);
+        let mirror = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
+        let glint = pow(clamp(dot(bent, normalize(view + s)), 0.0, 1.0), 50.0) * 0.9;
+        let clear = through * (1.0 - mirror) + tryst_ambient(f, reflect(-view, bent)) * mirror
+            + f.sun_color.rgb * glint * sun_reach(i.world + i.normal * 0.3);
+        col = mix(col, clear, glassy);
+    }
     return vec4f(col * a, a);
 }
 

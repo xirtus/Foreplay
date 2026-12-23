@@ -224,17 +224,58 @@ pub(crate) fn vee_eight(b: &mut Bench, by: Vec3) {
     b.inner("fan", fan, Finish::Steel, 3.4, "engine");
 }
 
+/// The outer ring of a 14-inch road wheel: lips, bead seats and the well between them.
+fn rim_barrel() -> Mesh {
+    let l: Vec<Vec2> = [
+        [0.0920, 0.1910], [0.0950, 0.1935], [0.0940, 0.1965], [0.0905, 0.1970], [0.0875, 0.1945], [0.0855, 0.1870], [0.0810, 0.1812], [0.0600, 0.1790], [0.0480, 0.1720], [0.0400, 0.1600], [0.0200, 0.1580],
+        [-0.0300, 0.1580], [-0.0420, 0.1700], [-0.0560, 0.1790], [-0.0810, 0.1812], [-0.0855, 0.1870], [-0.0875, 0.1945], [-0.0905, 0.1970], [-0.0950, 0.1955], [-0.0940, 0.1920],
+        [-0.0820, 0.1780], [-0.0570, 0.1755], [-0.0440, 0.1670], [-0.0310, 0.1545], [0.0200, 0.1545], [0.0420, 0.1565], [0.0520, 0.1660], [0.0640, 0.1730], [0.0820, 0.1790], [0.0920, 0.1910],
+    ].map(Vec2::from).to_vec();
+    Mesh::lathe(&l, 140)
+}
+
+/// A wheel of `n` broad flat spokes that run out to the lip, with sunk nuts and a plain cap.
+/// `half` is a spoke's half width near hub and rim, `face` its outer line at hub and rim (out from the hub).
+pub(crate) fn flat_spokes(n: usize, half: [f32; 2], face: [f32; 2], grow: f32) -> (Mesh, Mesh) {
+    let (r0, r1) = (0.040, 0.1835);
+    let out = |r: f32| face[0] + (face[1] - face[0]) * ((r - r0) / (r1 - r0)).powf(1.6);
+    // one spoke: a flat face, sides that fall back at a slant, open ends inside hub and rim
+    let section = [[-0.62f32, 1.0f32], [0.62, 1.0], [0.86, 0.965], [0.97, 0.86], [1.12, 0.40], [1.16, 0.0], [-1.16, 0.0], [-1.12, 0.40], [-0.97, 0.86], [-0.86, 0.965]];
+    let spoke = Mesh::grid(36, section.len(), |a, t| {
+        let r = r0 + (r1 - r0) * a;
+        let [w, d] = section[(t * section.len() as f32).round() as usize % section.len()];
+        // they widen into each other at the hub, and a little at the rim
+        let wide = half[0] + (half[1] - half[0]) * ((r - 0.06) / 0.12).clamp(0.0, 1.0) + 0.013 * ease(0.092, 0.058, r) + 0.007 * ease(0.160, 0.184, r);
+        let deep = 0.040 - 0.012 * (r - r0) / (r1 - r0);
+        Vec3::new(out(r) - deep * (1.0 - d), r, w * wide)
+    }).weld(1e-6);
+    let mut wheel = rim_barrel();
+    for i in 0..n {
+        wheel.add(&spoke.clone().turned(Quat::from_rotation_x(TAU * i as f32 / n as f32)));
+    }
+    let hub = face[0] + 0.0012;
+    // the hub's flat face, dished round each nut
+    wheel.add(&Mesh::grid(34, 150, |a, t| {
+        let (r, (s, k)) = (0.074 * a, (t * TAU).sin_cos());
+        let near = (0..5).map(|i| { let (q, c) = ((i as f32 + 0.5) / 5.0 * TAU).sin_cos(); Vec2::new(r * k - 0.049 * c, r * s - 0.049 * q).length() }).fold(1.0, f32::min);
+        Vec3::new(hub - 0.013 * ease(0.0155, 0.0105, near) - 0.018 * ease(0.066, 0.074, r), r * k, r * s)
+    }).weld(1e-6));
+    let mut nuts = turned(Vec3::X * hub, Vec3::X, &[[-0.002, 0.030], [0.004, 0.029], [0.0065, 0.024], [0.0075, 0.0]], 48);
+    for i in 0..5 {
+        let (s, k) = ((i as f32 + 0.5) / 5.0 * TAU).sin_cos();
+        nuts.add(&turned(Vec3::new(hub - 0.014, 0.049 * k, 0.049 * s), Vec3::X, &[[0.0, 0.0095], [0.009, 0.0092], [0.013, 0.0060], [0.0140, 0.0]], 6));
+    }
+    let size = |m: Mesh| m.map(|p| Vec3::new(p.x, p.y * grow, p.z * grow));
+    (size(wheel), size(nuts))
+}
+
 /// `n` fat spokes cast in one with the rim, and the nuts with their cap. A spoke's half width runs
 /// from `half[0]` at the hub to `half[1]` at the rim; `face` is its outer line, (out, radius) from
 /// the hub; `grow` scales the lot from the 14-inch wheel these numbers are for.
 pub(crate) fn cast_wheel(n: usize, half: [f32; 2], face: &Curve<2>, grow: f32) -> (Mesh, Mesh) {
     let step = TAU / n as f32;
     let v = |p: &[[f32; 2]]| p.iter().map(|p| Vec2::from(*p)).collect::<Vec<_>>();
-    let barrel = Mesh::lathe(&v(&[
-        [0.0920, 0.1910], [0.0950, 0.1935], [0.0940, 0.1965], [0.0905, 0.1970], [0.0875, 0.1945], [0.0855, 0.1870], [0.0810, 0.1812], [0.0600, 0.1790], [0.0480, 0.1720], [0.0400, 0.1600], [0.0200, 0.1580],
-        [-0.0300, 0.1580], [-0.0420, 0.1700], [-0.0560, 0.1790], [-0.0810, 0.1812], [-0.0855, 0.1870], [-0.0875, 0.1945], [-0.0905, 0.1970], [-0.0950, 0.1955], [-0.0940, 0.1920],
-        [-0.0820, 0.1780], [-0.0570, 0.1755], [-0.0440, 0.1670], [-0.0310, 0.1545], [0.0200, 0.1545], [0.0420, 0.1565], [0.0520, 0.1660], [0.0640, 0.1730], [0.0820, 0.1790], [0.0920, 0.1910],
-    ]), 140);
+    let barrel = rim_barrel();
     // windows between the spokes: wide at the rim, blunt at the hub
     let hole = |r: f32, t: f32| {
         let a = ((t / step).rem_euclid(1.0) - 0.5) * step;

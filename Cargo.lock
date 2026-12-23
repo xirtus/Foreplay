@@ -2133,6 +2133,7 @@ dependencies = [
  "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=b2a2a9a)",
  "pollster",
  "rapier3d",
+ "rayon",
  "serde",
  "serde_json",
  "wgpu",
@@ -2172,6 +2173,21 @@ dependencies = [
  "bevy_math",
  "libm",
  "rayon",
+]
+
+[[package]]
+name = "foreplay-metro"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "foreplay-crumple",
+ "foreplay-flora",
+ "foreplay-polyamour",
+ "foreplay-rail",
+ "foreplay-terrain",
+ "image",
+ "rayon",
+ "ttf-parser",
 ]
 
 [[package]]
@@ -2472,6 +2488,7 @@ dependencies = [
  "foreplay-rpg",
  "foreplay-skin",
  "foreplay-terrain",
+ "foreplay-tessera-scatter",
  "foreplay-tryst",
  "gltf",
  "image",
