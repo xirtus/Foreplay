@@ -5,8 +5,8 @@ The physics is `foreplay_physics::skate_v2` (plugin `skate`); no motion clips ar
 
 | Part | What it does |
 | --- | --- |
-| `Park::grow(&ParkSpec)` | A poured bowl with a wandering outline and deep and shallow ends, a funbox with banks, a down rail, a ledge and a manual pad. `environment()` hands the whole thing to the rig as one height function (`SkateField`) plus grind edges, so bowls, banks and decks ride the same way. |
-| `Rider` | Follows a `SkateRigV2` step by step and gives a whole-body pose: 13 springs for hips, trunk and arms, feet solved onto the deck (or the ground while pushing), hands onto the board for grabs, a gaze that finds the landing first. |
+| `Park::grow(&ParkSpec)` | A poured bowl with a wandering outline and deep and shallow ends, a funbox with banks, a down rail, a ledge and a manual pad. `ParkSpec::big` adds deeper, steeper bowls and a gap between two kickers. `environment()` hands the whole thing to the rig as one height function (`SkateField`) plus grind edges, so bowls, banks and decks ride the same way. |
+| `Rider` | Follows a `SkateRigV2` step by step and gives a whole-body pose: 13 springs for hips, trunk and arms, feet solved onto the deck (or the ground while pushing), hands onto the board for grabs, a gaze that finds the landing first. Whatever the rig does at once (locking onto a rail, a landing, a revert) the body takes up in a curve. |
 | `SkaterBody` | Puts that pose on a person from `foreplay-people`. |
 | `Pilot` | Rides a list of `Move`s (ride, pop, grind, air, manual, stop) by giving the rig the same `SkateInput` a player gives. |
 | `skateboard()` | Deck with kicks and concave, trucks, wheels. |
@@ -18,12 +18,16 @@ shoes cut from the person's own skin that lag, swing and fold.
 
 ```sh
 F="cargo run --release -p foreplay-skate --example skate_film --"
-$F plan OUT                     # ride every shot, print what happened
+$F plan OUT                     # ride every shot, print what happened and the hardest jerks
 $F park OUT 1 2 3               # parks from above
 $F sheet OUT line 0.2 384 1     # contact sheet: every 0.2 s, 384 px, quick world
 $F still OUT 1280 treflip 2.4   # one finished frame
 $F film OUT 1280 [SHOT..]       # numbered frames; goes on where it stopped
 ```
+
+Cameras: a fisheye near the ground, long lenses that pan, one that follows
+behind (`View::Chase`) and one strapped to the skater's head (`View::Eyes`).
+A jerk above about 500 m/s² is a pop to fix; the current shots stay under it.
 
 It runs on the CPU, no graphics card needed: about 5 s a frame at 1280×720 on four cores.
 

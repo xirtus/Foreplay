@@ -249,10 +249,12 @@ fn lawn(seed: i32) -> Drawn {
 
 impl World {
     pub fn new(park: Park, quick: bool) -> Self {
+        // Fine ground a little way past the deck.
+        let near = park.shape.spec.half + Vec2::new(5.5, 5.0);
         let steel = Vec3::new(0.56, 0.57, 0.60);
         let mut drawn = vec![
             concrete(
-                park.ground_mesh(Vec2::new(24.0, 15.0), if quick { 0.12 } else { 0.06 }),
+                park.ground_mesh(near, if quick { 0.12 } else { 0.06 }),
                 Stuff::Ground,
                 Vec3::ONE,
             ),
@@ -269,8 +271,9 @@ impl World {
         let mut far = park.ground_mesh(Vec2::new(90.0, 90.0), 0.75);
         let p = far.positions.clone();
         far.triangles.retain(|t| {
-            t.iter()
-                .any(|i| p[*i as usize].x.abs() > 23.9 || p[*i as usize].z.abs() > 14.9)
+            t.iter().any(|i| {
+                p[*i as usize].x.abs() > near.x - 0.1 || p[*i as usize].z.abs() > near.y - 0.1
+            })
         });
         drawn.push(concrete(far, Stuff::Ground, Vec3::ONE));
         let still = drawn.len();
@@ -301,7 +304,7 @@ impl World {
         let mut stand: Vec<Vec2> = Vec::new();
         for i in 0..900 {
             let r = |k: i32| hash(i, k, 77);
-            let p = Vec2::new(r(0) - 0.5, r(1) - 0.5) * 150.0;
+            let p = Vec2::new(r(0) - 0.5, r(1) - 0.5) * (131.5 + park.shape.spec.half.x);
             let d = shape.lip(p);
             if d < 9.5
                 || r(2) > step(6.0, 30.0, d) * 0.7 + 0.12

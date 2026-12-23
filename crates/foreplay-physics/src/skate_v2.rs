@@ -948,6 +948,9 @@ pub struct SkateRigV2 {
     /// [`SkateRigV2::board_look`].
     settle_p: Vec3,
     settle_q: Quat,
+    /// Whether the board rolls tail first after a half-turn trick. It looks
+    /// the same to the rig; whoever draws it wants to know.
+    pub turned_round: bool,
     /// Deterministic fixed-step tick counter.
     pub tick: u64,
 }
@@ -1000,6 +1003,7 @@ impl SkateRigV2 {
             since_landing_s: 10.0,
             settle_p: Vec3::ZERO,
             settle_q: Quat::IDENTITY,
+            turned_round: false,
             tick: 0,
         };
         rig.update_foot_ik_targets();
@@ -1033,6 +1037,7 @@ impl SkateRigV2 {
         self.slide_yaw = 0.0;
         self.settle_p = Vec3::ZERO;
         self.settle_q = Quat::IDENTITY;
+        self.turned_round = false;
         self.update_foot_ik_targets();
     }
 
@@ -1077,7 +1082,10 @@ impl SkateRigV2 {
 
         let field = env.field.as_ref();
         match self.state {
-            SkateState::Rolling | SkateState::Pumping | SkateState::Manual | SkateState::NoseManual
+            SkateState::Rolling
+            | SkateState::Pumping
+            | SkateState::Manual
+            | SkateState::NoseManual
                 if field.is_some() =>
             {
                 self.step_field_ground(dt, input, env, recognized, &mut events);
@@ -1716,7 +1724,11 @@ impl SkateRigV2 {
             self.rail_regrab_cooldown = 24;
             self.state = SkateState::Airborne;
             self.air_time_s = 0.0;
-            self.board.shuv_angle = 0.0;
+            let across = std::mem::take(&mut self.board.shuv_angle);
+            if env.field.is_some() && grind_trick == Some(SkateTrick::Boardslide) {
+                // The board swings back in the air.
+                self.slide_yaw = across;
+            }
             self.rider_vel.y = self.rider_vel.y.max(1.2);
             if let Some(t) = grind_trick {
                 self.last_landed_trick = Some(t);
@@ -1733,6 +1745,10 @@ impl SkateRigV2 {
             self.rider_yaw = grind_dir.x.atan2(grind_dir.z);
             self.forward = grind_dir;
             self.up = Vec3::Y;
+            if trick == SkateTrick::Boardslide {
+                let across = FRAC_PI_2.copysign(self.board.shuv_angle);
+                self.board.shuv_angle += (across - self.board.shuv_angle) * (dt * 10.0).min(1.0);
+            }
             // Along the rail, also when it goes down a slope.
             let slope = Quat::from_rotation_x(-grind_dir.y.clamp(-1.0, 1.0).asin());
             self.board.orientation = Quat::from_rotation_y(self.rider_yaw)

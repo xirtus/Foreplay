@@ -33,7 +33,7 @@ use world::{World, spread};
 pub const FPS: f32 = 30.0;
 /// Share of a frame the shutter is open, and the moments drawn in it.
 const SHUTTER: f32 = 0.45;
-const MOMENTS: usize = 3;
+const MOMENTS: usize = 6;
 
 /// A skater with everything needed to draw them.
 struct Actor {
@@ -249,7 +249,19 @@ fn draw(
                 let near = scenes
                     .get(t.min(scenes.len().max(1) - 1))
                     .and_then(|(solids, sc)| {
-                        sc.hit(solids, eye.at, dir, far.map_or(400.0, |h| h.t), false)
+                        let upto = far.map_or(400.0, |h| h.t);
+                        let mut start = 0.0;
+                        loop {
+                            let from = eye.at + dir * start;
+                            let mut h = sc.hit(solids, from, dir, upto - start, false)?;
+                            h.t += start;
+                            // The own head, and the neck under it, are not in the way.
+                            let head = moments[t].placed[h.placed as usize].solid - base < 2;
+                            if h.t > eye.clear * if head { 1.0 } else { 0.3 } {
+                                return Some(h);
+                            }
+                            start = h.t + 1e-4;
+                        }
                     });
                 let sun = (w.light.sun + jitter(g(2), g(3)) * 0.0075).normalize();
                 let c = if let (Some(h), Some(actor)) = (near, actor) {
@@ -500,18 +512,16 @@ fn main() {
             }
         }
         "plan" => {
-            let park = Park::grow(&shots::spec());
-            for s in shots::all(&park) {
-                println!("{}", Take::new(&park, &s, 1.0).report(&s));
+            let parks = [shots::spec(), shots::big()].map(|s| Park::grow(&s));
+            for s in shots::all(&parks) {
+                let take = Take::new(&parks[usize::from(s.big)], &s, 1.0);
+                println!("{}\n{}", take.report(&s), take.jerks());
             }
         }
         "sheet" | "film" | "still" => {
-            let park = Park::grow(&shots::spec());
-            let list = shots::all(&park);
+            let parks = [shots::spec(), shots::big()].map(|s| Park::grow(&s));
+            let list = shots::all(&parks);
             let quick = what == "sheet" && number(5, 0.0) > 0.0;
-            let w = World::new(park, quick);
-            eprintln!("world {:.1} s", clock.elapsed().as_secs_f32());
-            let still = Scene::new(&w.solids.iter().collect::<Vec<_>>(), w.placed.clone());
             let mut cast: Vec<Actor> = shots::cast()
                 .into_iter()
                 .map(|(n, c)| Actor::new(n, c, if quick { 1500 } else { 6000 }))
@@ -528,7 +538,22 @@ fn main() {
                 .unwrap_or(&[]);
                 from.is_empty() || from.iter().any(|a| *a == s.name || a.parse() == Ok(i))
             };
+            // Only the parks that are ridden are built.
+            let parks = parks.map(|park| {
+                let big = park.shape.spec.gap > 0.0;
+                let used = list
+                    .iter()
+                    .enumerate()
+                    .any(|(i, s)| s.big == big && picked(i, s));
+                used.then(|| {
+                    let w = World::new(park, quick);
+                    let still = Scene::new(&w.solids.iter().collect::<Vec<_>>(), w.placed.clone());
+                    (w, still)
+                })
+            });
+            eprintln!("parks {:.1} s", clock.elapsed().as_secs_f32());
             for (i, s) in list.iter().enumerate().filter(|(i, s)| picked(*i, s)) {
+                let (w, still) = parks[usize::from(s.big)].as_ref().expect("a park");
                 let actor = &mut cast[s.who];
                 let take = Take::new(&w.park, s, actor.body.scale);
                 eprintln!("{}", take.report(s));
@@ -542,8 +567,8 @@ fn main() {
                     // Frames that are there already are kept: a stopped film goes on.
                     let name = |k: usize| dir.join(format!("{i:02}_{k:04}.png"));
                     film(
-                        &w,
-                        &still,
+                        w,
+                        still,
                         actor,
                         &take,
                         1.0 / FPS,
@@ -560,8 +585,8 @@ fn main() {
                     };
                     let when: Vec<f32> = args[4..].iter().filter_map(|a| a.parse().ok()).collect();
                     film(
-                        &w,
-                        &still,
+                        w,
+                        still,
                         actor,
                         &take,
                         1.0 / FPS,
@@ -581,8 +606,8 @@ fn main() {
                     };
                     let mut all = Vec::new();
                     film(
-                        &w,
-                        &still,
+                        w,
+                        still,
                         actor,
                         &take,
                         number(3, 0.1),

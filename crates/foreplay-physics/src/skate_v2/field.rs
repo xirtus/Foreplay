@@ -231,8 +231,14 @@ impl SkateRigV2 {
     pub fn board_look(&self) -> (Vec3, Quat) {
         (
             self.board.position + self.settle_p,
-            (self.settle_q * self.board.orientation).normalize(),
+            (self.settle_q * self.board_way()).normalize(),
         )
+    }
+
+    /// The board's turn, nose and tail told apart.
+    fn board_way(&self) -> Quat {
+        let half = if self.turned_round { PI } else { 0.0 };
+        self.board.orientation * Quat::from_rotation_y(half)
     }
 
     /// Keeps [`Self::board_look`] continuous over this step's jumps.
@@ -240,7 +246,14 @@ impl SkateRigV2 {
         let keep = (-dt * std::f32::consts::LN_2 / 0.045).exp();
         // What the board did beyond moving on at its own speed.
         let moved = before.0 + self.board.linear_velocity * dt - self.board.position;
-        let turned = (before.1 * self.board.orientation.inverse()).normalize();
+        // A half-turn trick lands with the nose where the tail was: the rig
+        // starts again from straight, the board stays as it lies.
+        if (before.1 * Vec3::Z).dot(self.board_way() * Vec3::Z) < -0.7
+            && (before.1 * Vec3::Y).dot(self.board_way() * Vec3::Y) > 0.5
+        {
+            self.turned_round = !self.turned_round;
+        }
+        let turned = (before.1 * self.board_way().inverse()).normalize();
         let turned = if turned.w < 0.0 { -turned } else { turned };
         let bailed = self.state == SkateState::Bailed;
         self.settle_p = if moved.length() > 1.0 || bailed {
@@ -633,11 +646,19 @@ impl SkateRigV2 {
 
         // Across for a boardslide.
         let across = if input.powerslide {
-            FRAC_PI_2 * if input.left_stick.x < 0.0 { 1.0 } else { -1.0 }
+            // Toes down the rail unless the stick says otherwise.
+            let side = -input.left_stick.x;
+            FRAC_PI_2
+                * if side.abs() < 0.2 {
+                    self.stance.lateral_sign()
+                } else {
+                    side.signum()
+                }
         } else {
             0.0
         };
-        self.slide_yaw += (across - self.slide_yaw) * (dt * 9.0).min(1.0);
+        // Off the feet slowly, quickest over the rail.
+        self.slide_yaw += (across - self.slide_yaw) * (dt * (2.0 + 26.0 * air.t).min(9.0)).min(1.0);
 
         // A hand on the board, let go in time to land.
         if input.grab.is_some() && self.board.board_caught && left > 0.16 {
@@ -664,8 +685,12 @@ impl SkateRigV2 {
                         && self.board.position.y >= sample.point.y - 0.05
                         && flat.dot(sample.tangent).abs() > 0.8
                     {
-                        self.slide_yaw = 0.0;
+                        let across = std::mem::take(&mut self.slide_yaw);
                         self.enter_grind(idx, sample, input, events);
+                        if self.active_trick == Some(SkateTrick::Boardslide) {
+                            // Goes on turning from where it is.
+                            self.board.shuv_angle = across;
+                        }
                         return;
                     }
                 }
@@ -820,6 +845,28 @@ mod tests {
             r.step_120hz(&input, &env);
         }
         (top, time, turned, r)
+    }
+
+    #[test]
+    fn a_half_turn_board_is_not_seen_to_jump_when_it_lands() {
+        let env = env(SkateField::new(|_, _| 0.0));
+        let mut r = rig(Vec3::ZERO, Vec3::Z * 5.0);
+        let mut last = r.board_look().1;
+        let mut landed = false;
+        for i in 0..240 {
+            let input = SkateInput {
+                pop: (i == 10).then_some(SkateTrick::PopShuvit),
+                strength: 0.6,
+                ..SkateInput::default()
+            };
+            landed |= r.step_120hz(&input, &env).landed_trick.is_some();
+            let look = r.board_look().1;
+            assert!(last.angle_between(look) < 0.35, "step {i}");
+            last = look;
+        }
+        assert!(landed);
+        assert!(r.turned_round);
+        assert!((last * Vec3::Z).z < -0.9);
     }
 
     #[test]

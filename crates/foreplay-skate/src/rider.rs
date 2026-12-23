@@ -176,6 +176,8 @@ struct Ride {
     push: f32,
     /// Spin speed (`rad/s`).
     turn_rate: f32,
+    /// Way it will roll after a flight out of a bowl.
+    land: Option<Vec3>,
 }
 
 /// The skater's body. Call [`Rider::follow`] after every step of the rig and
@@ -194,10 +196,29 @@ pub struct Rider {
     last_velocity: Vec3,
     last_nose: Vec3,
     /// Left over from a turn the rig makes at once (a revert), eased out.
-    swing: f32,
+    swing: Spring,
+    last_turn: f32,
+    /// Seconds since the rig last changed what it does.
+    held: f32,
+    /// What the springs are asked for, without corners.
+    asked: [f32; NUMBERS],
+    /// Board as the rig has it, and what is left of its last jump (`m`, `rad`).
+    rig_board: (Vec3, Quat),
+    jolt: (Vec3, Vec3),
+    /// Turning speed of the hips (`rad/s`).
+    yaw_rate: f32,
+    last_hips: Vec3,
     /// Feet moved from riding to popping place, 0..1.
     set: Spring,
+    /// How far the front foot has slid back up to the bolts, 0..1.
+    slide: f32,
     look: Vec3,
+    /// Head against chest: to the side and down (`rad`).
+    neck: [Spring; 2],
+    /// Feet against the board's place and the rider's frame, and how much they
+    /// are eased (`s`).
+    steps: [(Vec3, Quat); 2],
+    ease: f32,
     ride: Ride,
     clock: f32,
     wheel: f32,
@@ -222,6 +243,7 @@ impl Rider {
             reach: 0.0,
             push: 0.0,
             turn_rate: 0.0,
+            land: None,
         };
         let mut rider = Self {
             goofy,
@@ -232,14 +254,27 @@ impl Rider {
             force: rig.up * GRAVITY_MPS2,
             last_velocity: rig.rider_vel,
             last_nose: rig.forward,
-            swing: 0.0,
+            swing: Spring::default(),
+            last_turn: 0.0,
             set: Spring::default(),
+            slide: 0.0,
             look: rig.forward,
+            neck: [Spring::default(); 2],
+            steps: [(Vec3::ZERO, Quat::IDENTITY); 2],
+            ease: 0.0,
             ride,
             clock: 0.0,
             wheel: 0.0,
+            held: 10.0,
+            asked: [0.0; NUMBERS],
+            rig_board: rig.board_look(),
+            jolt: (Vec3::ZERO, Vec3::ZERO),
+            yaw_rate: 0.0,
+            last_hips: rig.forward,
         };
         let start = rider.stance(rig, &SkateInput::default()).pack();
+        rider.asked = start;
+        rider.steps = rider.steps_wanted();
         for (s, x) in rider.springs.iter_mut().zip(start) {
             s.x = x;
         }
@@ -262,17 +297,36 @@ impl Rider {
         };
         let mut board = rig.board_look();
         board.0 += rig.up * bend;
+        // The rig locks onto a rail or a landing at once; what is seen glides in.
+        let (at, turn) = std::mem::replace(&mut self.rig_board, board);
+        self.held += dt;
+        if rig.state != self.ride.state {
+            self.held = 0.0;
+            self.jolt.0 += at + self.last_velocity * dt - board.0;
+            let turned = (turn * board.1.inverse()).to_scaled_axis();
+            if turned.length() < 0.9 {
+                self.jolt.1 += turned;
+            }
+        }
+        let fade = (-dt / 0.045).exp();
+        self.jolt = (self.jolt.0 * fade, self.jolt.1 * fade);
+        board.0 += self.jolt.0;
+        board.1 = Quat::from_scaled_axis(self.jolt.1) * board.1;
 
         // A revert turns the rig at once; the body takes a moment.
         let jump = rig
             .up
             .dot(self.last_nose.cross(rig.forward))
             .atan2(self.last_nose.dot(rig.forward));
-        if jump.abs() > 0.25 {
-            self.swing -= jump;
+        // Beyond the turn it is in anyway.
+        let more = jump - self.last_turn;
+        if more.abs() > 0.03 {
+            self.swing.x -= more;
+        } else {
+            self.last_turn = jump;
         }
         self.last_nose = rig.forward;
-        self.swing *= (-dt / 0.085).exp();
+        self.swing.follow(0.0, 3.0, 1.0, dt);
         let across = rig.slide_yaw
             + if rig.active_trick == Some(SkateTrick::Boardslide) {
                 rig.board.shuv_angle
@@ -280,7 +334,15 @@ impl Rider {
                 0.0
             };
         // Across the board's way the hips follow the feet, not all the way.
-        let nose = Quat::from_axis_angle(rig.up, self.swing + across * 0.86) * rig.forward;
+        let nose = Quat::from_axis_angle(rig.up, self.swing.x + across * 0.86) * rig.forward;
+        let turning = rig
+            .up
+            .dot(self.last_hips.cross(nose))
+            .atan2(self.last_hips.dot(nose))
+            / dt;
+        self.last_hips = nose;
+        let yaw_kick = ((turning - self.yaw_rate) * 0.35).clamp(-1.2, 1.2);
+        self.yaw_rate += yaw_kick;
 
         let kick = (rig.rider_vel - self.last_velocity) / dt;
         self.last_velocity = rig.rider_vel;
@@ -317,7 +379,8 @@ impl Rider {
         };
         self.ride = Ride {
             board,
-            deck: board.1 * Quat::from_rotation_y(-PI * halves),
+            deck: board.1
+                * Quat::from_rotation_y(-PI * (halves + f32::from(u8::from(rig.turned_round)))),
             up: rig.up,
             nose,
             velocity: rig.rider_vel,
@@ -330,11 +393,18 @@ impl Rider {
             reach: smooth(rig.grab_reach),
             push: rig.push_phase,
             turn_rate: air.map_or(0.0, |a| a.turn_rate),
+            land: air.filter(|a| a.vert).map(|a| a.roll_to),
         };
         let popped = rig.state == SkateState::Airborne
             && air.is_some_and(|a| a.spec.pop != 0.0 && a.share() < 0.55);
         let set = if input.load || popped { 1.0 } else { 0.0 };
         self.set.follow(set, 2.6, 1.0, dt);
+        self.slide = if self.ride.state == SkateState::Airborne {
+            self.slide.max(smooth((self.ride.air_t - 0.03) / 0.12))
+        } else {
+            // By the time it is wound up again the foot is back.
+            self.slide * (-dt / 0.16).exp()
+        };
 
         let to = self.stance(rig, input).pack();
         let quick = if self.ride.state == SkateState::Airborne {
@@ -342,15 +412,74 @@ impl Rider {
         } else {
             1.0
         };
-        for ((s, to), (hz, damping)) in self.springs.iter_mut().zip(to).zip(SPRINGS) {
-            s.follow(to, hz * quick, damping, dt);
+        for (a, to) in self.asked.iter_mut().zip(to) {
+            *a += (to - *a) * (dt / 0.045).min(1.0);
         }
+        // Arms are weights on strings: they float when the body drops, sink
+        // when it is pressed, and the chest comes round after the hips.
+        let press = (self.force.dot(rig.up) - GRAVITY_MPS2 * rig.up.y).clamp(-10.0, 24.0);
+        for i in [7, 10] {
+            self.springs[i].v -= press / 0.42 * self.springs[i].x.clamp(0.1, 1.5).sin() * dt;
+            self.springs[i + 2].v -= press * 0.9 * dt;
+        }
+        self.springs[6].v -= yaw_kick * self.sign() * 0.45;
+        for ((s, to), (hz, damping)) in self.springs.iter_mut().zip(self.asked).zip(SPRINGS) {
+            s.follow(to, hz * quick * 1.12, damping, dt);
+        }
+        // The head turns no faster than a neck does.
         let look = self.gaze(input);
-        self.look = self
-            .look
-            .lerp(look, (dt / 0.11).min(1.0))
-            .normalize_or(look);
+        let off = self.look.angle_between(look);
+        let step = (off * (dt / 0.11)).min(8.0 * dt);
+        if off > 1e-4 {
+            let axis = self.look.cross(look);
+            let axis = axis.try_normalize().unwrap_or(rig.up);
+            self.look = (Quat::from_axis_angle(axis, step) * self.look).normalize();
+        }
         self.wheel += rig.speed_along() * dt / crate::board::WHEEL_RADIUS;
+
+        // Feet in the air or on the ground move in curves, on the deck they stay.
+        let free = self.ride.push > 0.0
+            || self.ride.state == SkateState::Airborne && self.ride.spins
+            || rig.state != SkateState::Airborne && rig.since_landing_s < 0.10;
+        let ease = if free { 0.016 } else { 0.0 };
+        self.ease += (ease - self.ease) * (dt / 0.03).min(1.0);
+        let k = 1.0 - (-dt / self.ease.max(1e-4)).exp();
+        let wanted = self.steps_wanted();
+        for (now, to) in self.steps.iter_mut().zip(wanted) {
+            *now = (now.0.lerp(to.0, k), now.1.slerp(to.1, k));
+        }
+
+        let chest = {
+            let s = Stance::unpack(self.springs.map(|s| s.x));
+            let g = self.place(&s, &self.feet());
+            g.rot[self.joint("Chest")] * Quat::from_rotation_x(-s.fold * 0.5)
+        };
+        let to = chest.inverse() * self.look;
+        let mut side = to.x.atan2(to.z);
+        // Nearly behind: stay with the shoulder it looks over.
+        if side.abs() > 2.2 && side * self.neck[0].x < 0.0 {
+            side = -side;
+        }
+        let down = (-to.y).clamp(-1.0, 1.0).asin();
+        self.neck[0].follow(side.clamp(-1.25, 1.25), 2.8, 0.9, dt);
+        self.neck[1].follow(down.clamp(-0.55, 0.85), 2.8, 0.9, dt);
+    }
+
+    fn frame(&self) -> Quat {
+        basis(self.ride.up, self.ride.nose)
+    }
+
+    fn steps_wanted(&self) -> [(Vec3, Quat); 2] {
+        let back = self.frame().inverse();
+        self.stand()
+            .map(|(at, turn)| (back * (at - self.ride.board.0), back * turn))
+    }
+
+    /// Both feet, front first: ankle and turn, world.
+    fn feet(&self) -> [(Vec3, Quat); 2] {
+        let frame = self.frame();
+        self.steps
+            .map(|(at, turn)| (self.ride.board.0 + frame * at, frame * turn))
     }
 
     fn bend(&self, rig: &SkateRigV2, dt: f32) -> f32 {
@@ -381,6 +510,13 @@ impl Rider {
         r.lean = self.lean.lerp(next.lean, t).normalize_or(self.lean);
         r.look = self.look.lerp(next.look, t).normalize_or(self.look);
         r.set.x = mix(self.set.x, next.set.x);
+        r.slide = mix(self.slide, next.slide);
+        for (a, b) in r.neck.iter_mut().zip(&next.neck) {
+            a.x = mix(a.x, b.x);
+        }
+        for (a, b) in r.steps.iter_mut().zip(&next.steps) {
+            *a = (a.0.lerp(b.0, t), a.1.slerp(b.1, t));
+        }
         r.clock = mix(self.clock, next.clock);
         r.wheel = mix(self.wheel, next.wheel);
         r.ride.board = (a.board.0.lerp(b.board.0, t), a.board.1.slerp(b.board.1, t));
@@ -425,6 +561,17 @@ impl Rider {
             shoulders: 0.66,
             arms: [deg(33.0, 6.0, 38.0), deg(26.0, -14.0, 34.0)],
         };
+        // Nobody stands still on a board.
+        s.hips += 0.012 * self.sway(0.0);
+        s.fold += 0.030 * self.sway(1.0);
+        s.shoulders += 0.055 * self.sway(2.0);
+        s.side += 0.020 * self.sway(3.0);
+        for (i, a) in s.arms.iter_mut().enumerate() {
+            let k = i as f32;
+            a.out += 0.10 * self.sway(4.0 + k);
+            a.ahead += 0.09 * self.sway(6.0 + k);
+            a.elbow += 0.12 * self.sway(8.0 + k);
+        }
         // Up a wall the legs push the board on.
         let climb = rig.rider_vel.y / speed.max(1.0);
         if climb > 0.35 {
@@ -444,18 +591,29 @@ impl Rider {
         match rig.state {
             SkateState::Airborne => self.in_the_air(rig, input, &mut s),
             SkateState::Grinding => {
-                let wobble = rig.balance_meter;
-                s.hips = 0.60;
-                s.fold = 0.46;
+                // Soft onto it, then up a little and always correcting.
+                let on = 1.0 - smooth((self.held - 0.05) / 0.45);
+                let wobble = rig.balance_meter + 0.42 * self.sway(1.5);
+                s.hips = 0.60 - 0.11 * on + 0.018 * self.sway(0.5);
+                s.fold = 0.44 + 0.22 * on + 0.05 * self.sway(2.5);
+                s.side = 0.09 * wobble;
                 s.arms = [
-                    deg(66.0 + 20.0 * wobble, 4.0, 30.0),
-                    deg(62.0 - 20.0 * wobble, -6.0, 34.0),
+                    deg(
+                        64.0 + 24.0 * wobble + 12.0 * on,
+                        4.0 + 9.0 * self.sway(3.5),
+                        28.0,
+                    ),
+                    deg(
+                        58.0 - 24.0 * wobble + 14.0 * on,
+                        -6.0 - 9.0 * self.sway(4.5),
+                        36.0,
+                    ),
                 ];
                 if rig.active_trick == Some(SkateTrick::Boardslide) {
                     s.pelvis = -0.1;
                     // The chest keeps looking down the rail.
-                    s.shoulders = -0.65;
-                    s.hips = 0.56;
+                    s.shoulders = -0.52 + 0.10 * self.sway(5.5) - 0.12 * on;
+                    s.hips -= 0.03;
                 } else if rig.active_trick == Some(SkateTrick::FiveO) {
                     s.along = -0.17;
                 } else if rig.active_trick == Some(SkateTrick::Nosegrind) {
@@ -552,6 +710,10 @@ impl Rider {
             s.fold = 0.40 + 0.28 * deep * (1.0 - open);
             s.arms = [deg(66.0, 10.0, 34.0), deg(60.0, -6.0, 38.0)];
         }
+        // Board and hips swing across, the chest stays with the way it goes.
+        let across = (rig.slide_yaw.abs() / 1.4).min(1.0);
+        s.pelvis += (-0.1 - s.pelvis) * across;
+        s.shoulders += (-0.62 - s.shoulders) * across;
         // Arms in to spin, out to stop.
         for a in &mut s.arms {
             let k = spin * (1.0 - open) * 0.7;
@@ -571,7 +733,8 @@ impl Rider {
     /// Where the eyes want to go (unit).
     fn gaze(&self, input: &SkateInput) -> Vec3 {
         let r = &self.ride;
-        let way = r.velocity.normalize_or(r.nose);
+        // Out of a bowl the eyes find the wall below long before the feet do.
+        let way = r.land.unwrap_or(r.velocity).normalize_or(r.nose);
         let down = -self.lean;
         let ahead = (way - self.lean * way.dot(self.lean)).normalize_or(r.nose);
         let dip = match r.state {
@@ -602,8 +765,8 @@ impl Rider {
         )
     }
 
-    /// Both feet, front first: ankle and turn, world.
-    fn feet(&self) -> [(Vec3, Quat); 2] {
+    /// Where the feet want to be.
+    fn stand(&self) -> [(Vec3, Quat); 2] {
         let r = &self.ride;
         let set = self.set.x.clamp(0.0, 1.0);
         let mix = |a: f32, b: f32, k: f32| a + (b - a) * k;
@@ -611,11 +774,7 @@ impl Rider {
         let p = r.push;
         let step = smooth(p / 0.18) * (1.0 - smooth((p - 0.76) / 0.22));
         // Up the board in the first part of an ollie, back over the bolts to land.
-        let slide = if r.state == SkateState::Airborne {
-            smooth((r.air_t - 0.03) / 0.12)
-        } else {
-            0.0
-        };
+        let slide = self.slide;
         let front_z = mix(mix(0.205, 0.075, set * (1.0 - slide)), 0.17, step);
         let mut feet = [
             self.on_deck(0.0, front_z, mix(mix(0.40, 0.55, set), 1.25, step)),
@@ -757,23 +916,31 @@ impl Rider {
             let arm = self.arm_joints(hand);
             let near = (UPPER_ARM + FOREARM) * self.scale * 0.985;
             let full = s;
-            for i in 0..14 {
-                if g.pos[arm[0]].distance(wrist) <= near {
-                    break;
-                }
-                let k = r.reach * (i + 1) as f32 / 14.0;
-                s.fold = full.fold + 0.75 * k;
+            let lean = match grab {
+                SkateGrab::Nose => 0.8,
+                SkateGrab::Tail => -0.8,
+                _ if hand == 0 => -0.10,
+                _ => 0.15,
+            };
+            let bent = |k: f32| {
+                let mut s = full;
+                s.fold += 0.75 * k;
                 s.hips = (full.hips - 0.10 * k).max(0.33);
-                let lean = if matches!(grab, SkateGrab::Nose) {
-                    0.8
-                } else if matches!(grab, SkateGrab::Tail) {
-                    -0.8
-                } else if hand == 0 {
-                    -0.10
-                } else {
-                    0.15
-                };
-                s.side = full.side + lean * k;
+                s.side += lean * k;
+                s
+            };
+            let short = |g: &Globals| g.pos[arm[0]].distance(wrist) > near;
+            if short(&g) {
+                let (mut from, mut to) = (0.0, 1.0);
+                for _ in 0..7 {
+                    let k = (from + to) * 0.5;
+                    if short(&self.place(&bent(k), &feet)) {
+                        from = k;
+                    } else {
+                        to = k;
+                    }
+                }
+                s = bent(to * r.reach);
                 g = self.place(&s, &feet);
             }
             let goal = g.pos[arm[2]].lerp(wrist, r.reach);
@@ -787,7 +954,11 @@ impl Rider {
                     0.3,
                     -0.5,
                 );
-            self.limb(&mut g, arm, goal, out);
+            // From where the elbow is to where a reaching elbow goes.
+            let way = (g.pos[arm[2]] - g.pos[arm[0]]).normalize_or(Vec3::NEG_Y);
+            let now = g.pos[arm[1]] - g.pos[arm[0]];
+            let now = (now - way * now.dot(way)).normalize_or(out);
+            self.limb(&mut g, arm, goal, now.lerp(out, r.reach));
             let palm = r.board.1 * fingers;
             let side = if arm[0] == self.joint("LeftArm") {
                 Vec3::X
@@ -894,6 +1065,22 @@ impl Rider {
         let middle =
             r.board.0 + r.up * 0.02 + nose * s.along + toes * s.toes - face * (0.20 * s.fold.sin());
         let hips = middle + self.lean * (s.hips * k) + pelvis * Vec3::new(0.0, 0.05 * k, 0.0);
+        // A leg gives before it is straight, and takes the hips along.
+        let mut hips = hips;
+        let legs = ["Leg", "Shin", "Foot"];
+        for _ in 0..3 {
+            for (which, (ankle, _)) in feet.iter().enumerate() {
+                let j = legs.map(|j| self.joint(&format!("{}{j}", self.word(which))));
+                let whole = sk.offsets[j[1]].length() + sk.offsets[j[2]].length();
+                let way = *ankle - (hips + pelvis * sk.offsets[j[0]]);
+                let (far, free, most) = (way.length(), 0.945 * whole, 0.992 * whole);
+                if far > free {
+                    let room = most - free;
+                    let to = free + room * (1.0 - (-(far - free) / room).exp());
+                    hips += way * ((far - to) / far);
+                }
+            }
+        }
         g.pos[0] = hips;
         g.rot[0] = pelvis;
         let twist = (s.shoulders - s.pelvis) * sign;
@@ -917,15 +1104,14 @@ impl Rider {
         let chest = g.rot[self.joint("Chest")];
 
         // The head looks where the ride goes, as far as the neck turns.
-        let ahead = chest * Quat::from_rotation_x(-s.fold * 0.5) * Vec3::Z;
-        let off = ahead.angle_between(self.look);
-        let look = if off > 1.3 {
-            Quat::IDENTITY.slerp(Quat::from_rotation_arc(ahead, self.look), 1.3 / off) * ahead
-        } else {
-            self.look
-        };
-        let crown = (self.lean + r.up * 0.4 + chest * Vec3::Y * 0.5).normalize_or(r.up);
-        let head = basis((crown - look * crown.dot(look)).normalize_or(r.up), look);
+        let head = chest
+            * Quat::from_rotation_x(-s.fold * 0.5)
+            * Quat::from_rotation_y(self.neck[0].x)
+            * Quat::from_rotation_x(self.neck[1].x);
+        // It tilts to stay level, as far as a neck tilts.
+        let level = head.inverse() * (self.lean + r.up * 0.4).normalize_or(r.up);
+        let tilt = level.x.atan2(level.y.max(0.0) + 0.35).clamp(-0.6, 0.6);
+        let head = head * Quat::from_rotation_z(-tilt);
         for (name, share) in [("Neck1", 0.28), ("Neck2", 0.62), ("Head", 1.0)] {
             let j = set(&mut g, name, Quat::IDENTITY);
             g.rot[j] = chest.slerp(head, share).normalize();

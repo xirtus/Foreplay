@@ -27,6 +27,22 @@ pub struct ParkSpec {
     pub radius: [f32; 2],
     /// Steepness at the lip there (`°`).
     pub steep: [f32; 2],
+    /// Metres of air between two kickers in place of the funbox; 0 for none.
+    pub gap: f32,
+}
+
+impl ParkSpec {
+    /// Twice the speed: long run-ups, a deep bowl near vertical and a gap to jump.
+    #[must_use]
+    pub fn big(seed: u64) -> Self {
+        Self {
+            seed,
+            half: Vec2::new(33.0, 15.0),
+            radius: [2.8, 4.0],
+            steep: [68.0, 81.0],
+            gap: 6.4,
+        }
+    }
 }
 
 impl Default for ParkSpec {
@@ -36,6 +52,7 @@ impl Default for ParkSpec {
             half: Vec2::new(18.5, 10.0),
             radius: [2.0, 2.7],
             steep: [64.0, 76.0],
+            gap: 0.0,
         }
     }
 }
@@ -57,6 +74,9 @@ pub struct Obstacle {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ObstacleKind {
     Funbox,
+    /// Two curved kickers face to face; `half.x` is half the way between their
+    /// lips, `bank` the length of each.
+    Gap,
     Ledge,
     ManualPad,
     Rail,
@@ -90,6 +110,17 @@ impl Obstacle {
                 // The hand-floated edges are a few centimetres round.
                 let top = -smax(-self.height, -side, 0.03);
                 smax(top, 0.0, 0.03)
+            }
+            ObstacleKind::Gap => {
+                // An arc up to the lip, the same arc down behind the other one.
+                let (h, long) = (self.height, self.bank);
+                let r = (h * h + long * long) / (2.0 * h);
+                let up = (long - l.x).clamp(0.0, long);
+                let ramp = r - (r * r - up * up).sqrt();
+                // Steep backs and sides, so that everything is one height function.
+                let back = h + l.x.min(0.0) * 3.2;
+                let side = ramp - l.y.max(0.0) * 3.2;
+                smax(-smax(-back, -side, 0.03), 0.0, 0.02)
             }
             _ if l.max_element() <= 0.0 => self.height,
             _ => 0.0,
@@ -192,7 +223,7 @@ impl Shape {
             height,
             bank,
         };
-        let obstacles = vec![
+        let mut obstacles = vec![
             place(
                 ObstacleKind::Funbox,
                 mid,
@@ -226,6 +257,15 @@ impl Shape {
                 0.0,
             ),
         ];
+        if spec.gap > 0.0 {
+            let o = &mut obstacles[0];
+            o.kind = ObstacleKind::Gap;
+            o.half = Vec2::new(spec.gap * 0.5, 1.9);
+            o.height = 1.25;
+            o.bank = 4.2;
+            // Room to land: the pad moves on.
+            obstacles[3].at.x += spec.gap * 0.5 + 5.5;
+        }
         Self {
             spec: *spec,
             circles,
@@ -309,7 +349,7 @@ impl Shape {
         let funbox = self
             .obstacles
             .iter()
-            .filter(|o| o.kind == ObstacleKind::Funbox);
+            .filter(|o| matches!(o.kind, ObstacleKind::Funbox | ObstacleKind::Gap));
         self.base(p) + funbox.map(|o| o.rise(p)).fold(0.0, f32::max)
     }
 }

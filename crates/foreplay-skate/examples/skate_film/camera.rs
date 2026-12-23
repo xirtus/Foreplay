@@ -22,16 +22,28 @@ pub struct Eye {
     /// -Z looks ahead, +X right, +Y up.
     pub turn: Quat,
     pub lens: Lens,
+    /// The skater is not seen nearer than this (`m`): a camera on their own head.
+    pub clear: f32,
 }
 
 impl Eye {
     pub fn new(at: Vec3, to: Vec3, roll: f32, lens: Lens) -> Self {
+        Self::tilted(at, to, Vec3::Y, roll, lens)
+    }
+
+    /// With `over` up in the picture.
+    pub fn tilted(at: Vec3, to: Vec3, over: Vec3, roll: f32, lens: Lens) -> Self {
         let back = (at - to).normalize_or(Vec3::Z);
-        let right = Vec3::Y.cross(back).normalize_or(Vec3::X);
+        let right = over.cross(back).normalize_or(Vec3::X);
         let up = back.cross(right);
         let turn = Quat::from_mat3(&bevy_math::Mat3::from_cols(right, up, back))
             * Quat::from_rotation_z(roll);
-        Self { at, turn, lens }
+        Self {
+            at,
+            turn,
+            lens,
+            clear: 0.0,
+        }
     }
 
     /// The ray through `p` (-1..1, up positive) and how bright the lens is there.
@@ -48,7 +60,9 @@ impl Eye {
             }
             Lens::Fisheye(half) => {
                 let r = q.length();
-                let dim = 1.0 - crate::world::step(1.62, 1.86, r);
+                // A camera on a head fills the picture.
+                let edge = if self.clear > 0.0 { 2.0 } else { 1.62 };
+                let dim = 1.0 - crate::world::step(edge, edge + 0.24, r);
                 if dim <= 0.0 {
                     return None;
                 }

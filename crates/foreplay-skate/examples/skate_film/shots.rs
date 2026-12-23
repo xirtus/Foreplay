@@ -22,6 +22,11 @@ pub fn spec() -> ParkSpec {
     }
 }
 
+/// The big one, for speed and air.
+pub fn big() -> ParkSpec {
+    ParkSpec::big(4)
+}
+
 pub fn cast() -> Vec<(&'static str, Colours)> {
     vec![
         (
@@ -56,6 +61,16 @@ pub enum View {
     },
     /// Stands at a place (over the ground there) and pans.
     From { at: Vec2, high: f32, lens: Lens },
+    /// Follows from behind like a game does: distance, height over the skater's
+    /// feet, to the side (`m`).
+    Chase {
+        behind: f32,
+        high: f32,
+        side: f32,
+        lens: Lens,
+    },
+    /// Through the skater's own eyes, looking down (`rad`) at board and ground.
+    Eyes { down: f32, lens: Lens },
 }
 
 pub struct Shot {
@@ -71,6 +86,8 @@ pub struct Shot {
     /// Slow motion: from, to (`s` into the flight of trick number `.2`), factor.
     pub slow: Option<(f32, usize)>,
     pub view: View,
+    /// Ridden in the big park.
+    pub big: bool,
 }
 
 /// A ride, remembered step by step.
@@ -80,6 +97,10 @@ pub struct Take {
     aim: Vec<Vec3>,
     path: Vec<Vec3>,
     way: Vec<Vec3>,
+    /// Behind the skater, slower: where the follow camera swings.
+    trail: Vec<Vec3>,
+    /// The eyes: place, way they look, up.
+    eyes: [Vec<Vec3>; 3],
     /// Film second → ride second, at 240 a second.
     time: Vec<f32>,
     view: View,
@@ -206,7 +227,33 @@ impl Take {
                 .collect::<Vec<_>>(),
             0.35,
         );
+        let head = foreplay_motion::own::skeleton()
+            .names
+            .iter()
+            .position(|n| n == "Head")
+            .expect("a head");
+        let mut eyes = [Vec::new(), Vec::new(), Vec::new()];
+        if matches!(shot.view, View::Eyes { .. }) {
+            for (r, w) in riders.iter().zip(&way) {
+                let g = r.pose();
+                let (at, turn) = (g.pos[head], g.rot[head]);
+                let up = turn * Vec3::Y;
+                eyes[0].push(at + (up * 0.12 + turn * Vec3::Z * 0.21) * scale);
+                // Where the face points, pulled towards where it goes.
+                eyes[1].push((turn * Vec3::Z * 0.86 + *w * 0.14).normalize_or(*w));
+                eyes[2].push((up + Vec3::Y * 0.6).normalize_or(Vec3::Y));
+            }
+            // A strap on the head swallows the shakes.
+            eyes = [
+                blur(&eyes[0], 0.025),
+                blur(&eyes[1], 0.10),
+                blur(&eyes[2], 0.10),
+            ];
+        }
+        let trail = blur(&way, 0.45);
         Self {
+            trail,
+            eyes,
             aim: blur(&mid, 0.085),
             path,
             way,
@@ -225,6 +272,45 @@ impl Take {
             self.seconds(),
             self.log.join("\n  ")
         )
+    }
+
+    /// The hardest jerks of the body: joints whose speed changes most in a
+    /// sixtieth of a second, for finding what does not flow.
+    pub fn jerks(&self) -> String {
+        let poses: Vec<Vec<Vec3>> = self
+            .riders
+            .iter()
+            .step_by(2)
+            .map(|r| r.pose().pos)
+            .collect();
+        let mut all: Vec<(f32, usize, usize)> = Vec::new();
+        for (i, w) in poses.windows(3).enumerate() {
+            for j in 0..w[0].len() {
+                all.push((
+                    ((w[2][j] - w[1][j]) - (w[1][j] - w[0][j])).length() * 3600.0,
+                    i,
+                    j,
+                ));
+            }
+        }
+        all.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let names = foreplay_motion::own::skeleton().names;
+        let mut seen: Vec<usize> = Vec::new();
+        let mut out = String::new();
+        for (a, i, j) in all {
+            if seen.iter().all(|k| k.abs_diff(i) > 6) {
+                seen.push(i);
+                out += &format!(
+                    "  jerk {:.2} s {} {a:.0} m/s2\n",
+                    (i + 1) as f32 / 60.0,
+                    names[j]
+                );
+                if seen.len() == 7 {
+                    break;
+                }
+            }
+        }
+        out
     }
 
     /// Length on film.
@@ -266,6 +352,34 @@ impl Take {
                 + 0.35 * (noise(Vec3::new(film * hz * 3.1, k * 5.7, 7.5)) - 0.5)
         };
         match self.view {
+            View::Eyes { down, lens } => {
+                let (at, look, up) = (
+                    get(&self.eyes[0]),
+                    get(&self.eyes[1]).normalize_or(way),
+                    get(&self.eyes[2]).normalize_or(Vec3::Y),
+                );
+                let up = (up - look * up.dot(look)).normalize_or(Vec3::Y);
+                let look = look * down.cos() - up * down.sin();
+                Eye {
+                    clear: 0.40,
+                    ..Eye::tilted(at, at + look, up, 0.03 * shake(7.0, 2.4), lens)
+                }
+            }
+            View::Chase {
+                behind,
+                high,
+                side,
+                lens,
+            } => {
+                let back = get(&self.trail).normalize_or(way);
+                let p = path - back * behind + back.cross(Vec3::Y) * side;
+                let floor = self.park.shape.height(Vec2::new(p.x, p.z));
+                let y = (path.y - 0.62 + high).max(floor + 0.30);
+                let at = Vec3::new(p.x, y, p.z)
+                    + Vec3::new(shake(1.0, 1.3), shake(2.0, 1.7), shake(3.0, 1.3)) * 0.05;
+                let to = aim + way * 0.7 + Vec3::Y * 0.10;
+                Eye::new(at, to, 0.03 * shake(7.0, 1.0), lens)
+            }
             View::Beside {
                 right,
                 behind,
@@ -303,7 +417,8 @@ impl Take {
 }
 
 /// The film, in order.
-pub fn all(park: &Park) -> Vec<Shot> {
+pub fn all(parks: &[Park; 2]) -> Vec<Shot> {
+    let [park, large] = parks;
     let (box_, ledge, rail, pad) = (
         park.obstacle(ObstacleKind::Funbox),
         park.obstacle(ObstacleKind::Ledge),
@@ -311,10 +426,16 @@ pub fn all(park: &Park) -> Vec<Shot> {
         park.obstacle(ObstacleKind::ManualPad),
     );
     let bowl = park.shape.circles[0];
+    let gap = large.obstacle(ObstacleKind::Gap);
+    let deep = large.shape.circles[0];
     let v = Vec2::new;
     let foot = box_.half.x + box_.bank;
     // Down the park, and across it to the right.
     let (a, side) = (rail.along(), v(-rail.along().y, rail.along().x));
+    // The gap is jumped away from the deep bowl.
+    let over = gap.along();
+    let lip = gap.half.x;
+    let across = v(-over.y, over.x);
     vec![
         // A line: kickflip off the funbox, manual over the pad, out with a shove-it.
         Shot {
@@ -359,6 +480,7 @@ pub fn all(park: &Park) -> Vec<Shot> {
                 high: 0.30,
                 lens: Lens::Fisheye(50.0),
             },
+            big: false,
         },
         // The rail, across it.
         Shot {
@@ -387,6 +509,7 @@ pub fn all(park: &Park) -> Vec<Shot> {
                 high: 0.55,
                 lens: Lens::Long(33.0),
             },
+            big: false,
         },
         // Up the deep wall and out.
         Shot {
@@ -408,6 +531,7 @@ pub fn all(park: &Park) -> Vec<Shot> {
                 high: 0.5,
                 lens: Lens::Long(50.0),
             },
+            big: false,
         },
         // Along the ledge on both trucks, out with a shove-it.
         Shot {
@@ -437,6 +561,7 @@ pub fn all(park: &Park) -> Vec<Shot> {
                 high: 0.30,
                 lens: Lens::Fisheye(50.0),
             },
+            big: false,
         },
         // The big flip off the funbox, slowed down.
         Shot {
@@ -465,6 +590,7 @@ pub fn all(park: &Park) -> Vec<Shot> {
                 high: 0.28,
                 lens: Lens::Long(44.0),
             },
+            big: false,
         },
         // One and a half turns over the deep end.
         Shot {
@@ -486,6 +612,7 @@ pub fn all(park: &Park) -> Vec<Shot> {
                 high: 0.75,
                 lens: Lens::Fisheye(36.0),
             },
+            big: false,
         },
         // Round the deep end high on the wall, then stop across the way.
         Shot {
@@ -511,10 +638,9 @@ pub fn all(park: &Park) -> Vec<Shot> {
                     to: bowl.0 + v(bowl.1 * 0.5, bowl.1 * 0.30),
                     speed: 0.0,
                 },
-                Move::Stop,
             ],
             from_s: 0.5,
-            after_s: 0.7,
+            after_s: 0.5,
             slow: None,
             view: View::Beside {
                 right: -1.7,
@@ -522,6 +648,147 @@ pub fn all(park: &Park) -> Vec<Shot> {
                 high: 0.6,
                 lens: Lens::Fisheye(52.0),
             },
+            big: false,
+        },
+        // Down the wall, up the other one and out, through their own eyes.
+        Shot {
+            name: "eyes",
+            who: 0,
+            start: bowl.0 + v(bowl.1 * 0.9, 0.6),
+            to: bowl.0,
+            speed: 8.2,
+            moves: vec![Move::Air {
+                over: bowl.0 - v(bowl.1 + 1.0, 0.0),
+                grab: Some(SkateGrab::Indy),
+                spin: 0.6,
+            }],
+            from_s: 0.0,
+            after_s: 1.4,
+            slow: None,
+            view: View::Eyes {
+                down: 0.60,
+                lens: Lens::Fisheye(50.0),
+            },
+            big: false,
+        },
+        // Through the street part, followed like in a game.
+        Shot {
+            name: "street",
+            who: 1,
+            start: box_.at - a * (foot + 7.5),
+            to: box_.at,
+            speed: 6.2,
+            moves: vec![
+                Move::Ride {
+                    to: box_.at - a * (foot + 1.0),
+                    speed: 8.2,
+                },
+                Move::Pop {
+                    at: box_.at + a * (box_.half.x - 0.35),
+                    trick: SkateTrick::Heelflip,
+                    power: 0.45,
+                    spin: 0.0,
+                },
+                Move::Pop {
+                    at: pad.at - a * (pad.half.x + 0.80),
+                    trick: SkateTrick::Ollie,
+                    power: 0.08,
+                    spin: 0.0,
+                },
+                Move::Pop {
+                    at: pad.at + a * (pad.half.x - 0.12),
+                    trick: SkateTrick::PopShuvit,
+                    power: 0.25,
+                    spin: 0.0,
+                },
+            ],
+            from_s: 0.0,
+            after_s: 0.4,
+            slow: None,
+            view: View::Chase {
+                behind: 2.7,
+                high: 1.15,
+                side: 0.35,
+                lens: Lens::Long(58.0),
+            },
+            big: false,
+        },
+        // The gap from far away: speed, a whole turn, down the other side.
+        Shot {
+            name: "gap",
+            who: 1,
+            start: gap.at - over * (lip + gap.bank + 11.0),
+            to: gap.at,
+            speed: 12.2,
+            moves: vec![
+                Move::Ride {
+                    to: gap.at - over * (lip + gap.bank + 1.0),
+                    speed: 12.0,
+                },
+                Move::Air {
+                    over: gap.at + over * 14.0,
+                    grab: Some(SkateGrab::Melon),
+                    spin: -1.0,
+                },
+            ],
+            from_s: 0.0,
+            after_s: 0.9,
+            slow: None,
+            view: View::From {
+                at: gap.at - across * 9.0 + over * 1.5,
+                high: 0.9,
+                lens: Lens::Long(35.0),
+            },
+            big: true,
+        },
+        // The same way again, from the skater's head.
+        Shot {
+            name: "gap-eyes",
+            who: 0,
+            start: gap.at - over * (lip + gap.bank + 13.0),
+            to: gap.at,
+            speed: 12.2,
+            moves: vec![
+                Move::Ride {
+                    to: gap.at - over * (lip + gap.bank + 1.0),
+                    speed: 12.0,
+                },
+                Move::Air {
+                    over: gap.at + over * 14.0,
+                    grab: Some(SkateGrab::Indy),
+                    spin: 0.0,
+                },
+            ],
+            from_s: 0.0,
+            after_s: 0.85,
+            slow: None,
+            view: View::Eyes {
+                down: 0.55,
+                lens: Lens::Fisheye(50.0),
+            },
+            big: true,
+        },
+        // As high as it goes, a whole turn, seen from the floor of the bowl.
+        Shot {
+            name: "sky",
+            who: 0,
+            start: deep.0 + v(deep.1 * 0.8, 0.4),
+            to: deep.0,
+            speed: 12.6,
+            moves: vec![Move::Air {
+                over: deep.0 - v(deep.1 + 1.0, 0.0),
+                grab: Some(SkateGrab::Mute),
+                spin: 1.0,
+            }],
+            from_s: 0.55,
+            after_s: 1.3,
+            slow: Some((0.55, 0)),
+            view: View::From {
+                at: deep.0 - v(deep.1 - 8.5, 3.4),
+                high: 0.45,
+                lens: Lens::Long(36.0),
+            },
+            big: true,
         },
     ]
 }
