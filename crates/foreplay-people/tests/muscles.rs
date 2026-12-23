@@ -64,10 +64,10 @@ fn check(recipe: &PersonRecipe) {
     assert_eq!(b.offset, rig.bulge(&bent, &rig.read(&person, &bent, &flex, None)).offset, "no memory");
 
     // Weight in one hand works that arm, on the side that lifts.
-    let held = rig.groups(&rig.read(&person, &bent, &slack, Some(&Load { hands: [10.0, 0.0], feet: None })));
+    let held = rig.groups(&rig.read(&person, &bent, &slack, Some(&Load { hands: [10.0, 0.0], ..Load::default() })));
     assert!(held[group("biceps")][0] > 0.2 && held[group("biceps")][0] > held[group("biceps")][1] * 1.5, "{held:?}");
-    let heavy = rig.read(&person, &bent, &slack, Some(&Load { hands: [16.0; 2], feet: None }));
-    let light = rig.read(&person, &bent, &slack, Some(&Load { hands: [4.0; 2], feet: None }));
+    let heavy = rig.read(&person, &bent, &slack, Some(&Load { hands: [16.0; 2], ..Load::default() }));
+    let light = rig.read(&person, &bent, &slack, Some(&Load { hands: [4.0; 2], ..Load::default() }));
     assert!(heavy[biceps].effort > light[biceps].effort + 0.1);
     assert!(heavy[at("medial head of left triceps brachii")].effort < heavy[biceps].effort * 0.5);
 
@@ -78,6 +78,34 @@ fn check(recipe: &PersonRecipe) {
     let up = rig.groups(&rig.read(&person, &still, &slack, Some(&load)));
     assert!(down[at("left gluteus maximus")].stretch > 1.1);
     assert!(rig.groups(&down)[group("quads")][0] > up[group("quads")][0] + 0.15, "{:?} {up:?}", rig.groups(&down));
+
+    // Hands on the floor: straight arms lock, bent ones need the triceps.
+    let front = |pose: &PoseSpec, load: Load| rig.groups(&rig.read(&person, &person.bone_matrices(pose).unwrap(), &slack, Some(&load)));
+    let on_hands = Load { hands: [-0.33 * person.mass_kg; 2], brace: 0.1, ..load };
+    let plank = |bend: f32| {
+        let mut p = PoseSpec::rest();
+        p.rotate("sacrum", [1.0, 0.0, 0.0], 90.0);
+        p.rotate_sym("humerus", [0.0, 1.0, 0.0], -90.0 + bend * 0.5);
+        for b in ["ulna", "radius"] {
+            p.rotate_sym(b, [0.0, 1.0, 0.0], -bend);
+        }
+        p
+    };
+    let (straight, bent_arms) = (front(&plank(0.0), on_hands), front(&plank(80.0), on_hands));
+    assert!(bent_arms[group("triceps")][0] > straight[group("triceps")][0] + 0.2, "{bent_arms:?} {straight:?}");
+    assert!(straight[group("abs")][0] > 0.05, "{straight:?}");
+
+    // Legs held up from lying: the front of the hip lifts them.
+    let mut lying = PoseSpec::rest();
+    lying.rotate("sacrum", [1.0, 0.0, 0.0], -90.0);
+    lying.rotate_sym("femur", [1.0, 0.0, 0.0], -20.0);
+    let legs = rig.read(&person, &person.bone_matrices(&lying).unwrap(), &slack, Some(&Load { feet: Some([0.0; 2]), ..load }));
+    let (psoas, buttock) = (legs[at("left psoas major")].effort, legs[at("left gluteus maximus")].effort);
+    assert!(psoas > 0.05 && psoas > 2.0 * buttock, "{psoas} {buttock}");
+
+    // Arms out to the sides: the shoulder blades are held too.
+    let wide = front(&PoseSpec::rest(), load);
+    assert!(wide[group("traps")][0] > 0.02 && wide[group("serratus")][0] > 0.02, "{wide:?}");
 
     // Bones keep their size, and nothing flies off.
     for (mats, states) in [(&bent, &heavy), (&low, &down)] {

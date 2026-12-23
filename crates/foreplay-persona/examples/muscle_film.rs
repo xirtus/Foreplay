@@ -85,7 +85,7 @@ fn scene(t: f32) -> (PoseSpec, Load, [f32; 5]) {
     let (a, b) = (keys[k], keys[k + 1]);
     let u = ease((t - a.0) / (b.0 - a.0));
     let m = |x: f32, y: f32| x + (y - x) * u;
-    (p, Load { hands: [kg; 2], feet: None }, [m(a.1, b.1), m(a.2, b.2), m(a.3, b.3), m(a.4, b.4), m(a.5, b.5)])
+    (p, Load { hands: [kg; 2], ..Load::default() }, [m(a.1, b.1), m(a.2, b.2), m(a.3, b.3), m(a.4, b.4), m(a.5, b.5)])
 }
 
 #[derive(Clone, Copy, PartialEq)]

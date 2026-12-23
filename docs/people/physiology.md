@@ -67,7 +67,8 @@ pose  ->  InnerRig / MuscleRig  ->  Jiggle  ->  living skin  ->  draw
   tires it, and returns the rig's `Bulge` with the tension each muscle can
   still hold. Pass that `tension` to `JiggleDrive`. On an 85 kg man shaken up
   and down, thigh flesh swings 1.46 mm slack, 0.41 mm tensed and 0.87 mm after
-  three minutes of holding; his belly swings the same throughout. Left and
+  three minutes of holding; his belly swings the same throughout. A flex on
+  purpose fades as its muscle tires, and so does its bulge. Left and
   right tire together, and the pose itself does not sag. Do not use
   `JiggleControls::firmness` for this: it stiffens fat too.
 
@@ -100,6 +101,29 @@ Where it misses, from the example's output:
   are. At 20 to 60 % most are within a quarter; the worst is elbow at 60 %.
 * **Gut and kidney flow** fall to about 35 % of rest in all-out work; about
   25 % is reported.
+
+## Tried on exercises
+
+A fit man of 74 kg and 1.70 m, each exercise from rested until one muscle group
+could no longer give what the pose needs. These numbers come out of the model;
+none was compared with a measured person.
+
+| Exercise | Lasted | What gave out |
+| --- | --- | --- |
+| Curls, 14 kg in each hand | 39 | upper back (lats) |
+| Push-ups | about 20 | triceps |
+| Sit-ups | 159 | front of the hip |
+| Warrior pose | 3 min 50 s | front of the thigh |
+| Chair pose | 4 min | front of the thigh |
+| Boat pose | 5 min 15 s | front of the hip |
+| Locust pose | 5 min 40 s | buttocks |
+| Downward dog | 5 min 15 s | triceps |
+
+Between them they work all 18 muscle groups, the inner and back thigh only
+lightly (0.11 of full effort). Curls and sit-ups last too long: most fit people
+would stop well before that. The load is worked out as if every moment were held
+still, so the effort of speeding a weight up is missing, and the stomach muscles
+come out too strong for the little a sit-up asks of them (0.17).
 
 ## What it does not do
 
