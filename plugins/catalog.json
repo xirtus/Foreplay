@@ -1738,6 +1738,7 @@
       "crates/foreplay-persona/src/face_build.rs",
       "crates/foreplay-persona/src/face_tissue.rs",
       "crates/foreplay-persona/src/face_curves.rs",
+      "crates/foreplay-persona/src/lip_seal.rs",
       "crates/foreplay-persona/src/portrait.rs",
       "crates/foreplay-showcase/src/play/people.rs",
       "crates/foreplay-showcase/src/play/hero/person.rs",
@@ -2526,7 +2527,7 @@
     "id": "tryst",
     "name": "Tryst: one frame for all graphics",
     "category": "rendering",
-    "summary": "The one frame every graphics system draws into: one camera (reversed depth, previous matrix for motion), one sun and sky, the shared gust field, one weather, as a Rust struct and a WGSL block, with adapters that hand Tessera and Iguazu their own types filled from the same numbers. Fernbank is the first user (FP_TRYST=iguazu draws the falls' spray with Iguazu in Fernbank's own pass).",
+    "summary": "The one frame every graphics system draws into: one camera (reversed depth, previous matrix for motion), one sun and sky, the shared gust field, one weather, as a Rust struct and a WGSL block, with adapters that hand Tessera and Iguazu their own types filled from the same numbers. Fernbank is the first user (FP_TRYST=iguazu draws its waterfall in the shared frame). Also draws waterfalls: white sheets that tear into strands in free fall, with lacy foam where they land (falls::FallsRenderer).",
     "status": "experimental",
     "crate": "foreplay-tryst",
     "paths": [
@@ -2537,13 +2538,14 @@
       "Frame",
       "View",
       "FrameUniform",
-      "FRAME_WGSL"
+      "FRAME_WGSL",
+      "falls::FallsRenderer"
     ],
     "used_by": [
       "fernbank-island"
     ],
     "controls": {
-      "FP_TRYST": "iguazu or all: Fernbank's falls spray drawn by Iguazu in the shared frame (off by default)"
+      "FP_TRYST": "iguazu or all: Fernbank's waterfall drawn by Tryst's sheets and Iguazu's spray in the shared frame (off by default)"
     },
     "depends": [
       "iguazu",
