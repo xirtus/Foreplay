@@ -44,12 +44,18 @@ pub mod fracture_levels;
 pub mod geo_carry;
 pub mod geo_detail;
 mod geo_fingerprint;
+<<<<<<< HEAD
 pub mod giza_carve;
+=======
+>>>>>>> origin/master
 pub mod giza_khafre;
 pub mod giza_khufu;
 pub mod giza_plateau;
 pub mod giza_pyramid;
+<<<<<<< HEAD
 pub mod giza_sphinx;
+=======
+>>>>>>> origin/master
 pub mod glue_spread;
 pub mod instance_attrs;
 pub mod fair_court_administration;
@@ -62,6 +68,7 @@ pub mod fair_court_peristyle;
 pub mod fair_ferris_wheel;
 pub mod fair_frame;
 pub mod fair_landmarks;
+pub mod fair_machinery_frame;
 pub mod fair_manufactures_frame;
 pub mod fair_pieces;
 pub mod fair_palace_capital;
@@ -204,12 +211,14 @@ pub mod us_letters;
 pub mod winding;
 #[cfg(test)]
 mod wrangle_core_tests;
+pub mod worn_stone;
 pub mod wrangle_exec;
 pub mod wrangle_geo;
 pub mod wrangle_math;
 pub mod wall_relief;
 pub mod carved_wall;
 pub mod building_contacts;
+pub mod building_seal;
 pub mod stained_glass;
 pub mod wrangle_vm;
 

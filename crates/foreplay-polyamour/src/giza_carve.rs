@@ -16,6 +16,9 @@ use crate::building_trim::soft_box;
 use bevy_math::DVec3;
 use std::collections::HashMap;
 
+/// Depth at which the stone is probed to tell edges from faces.
+const WORN: f64 = 0.10;
+
 /// Cells along a side of the blocks that are sampled or skipped together.
 const SKIP: usize = 4;
 
@@ -126,13 +129,18 @@ impl Cutter<'_> {
         // points keep a little off the corners, so that no triangle shrinks to nothing
         let t = if a.id == b.id { 0.0 } else { (a.d / (a.d - b.d)).clamp(0.03, 0.97) };
         let p = a.p + (b.p - a.p) * t;
+        let mut worn = 0.0;
         let n = normal.unwrap_or_else(|| {
             let g = |e: DVec3| (self.f)(p + e * self.h) - (self.f)(p - e * self.h);
-            DVec3::new(g(DVec3::X), g(DVec3::Y), g(DVec3::Z)).normalize_or(DVec3::Y)
+            let g = DVec3::new(g(DVec3::X), g(DVec3::Y), g(DVec3::Z)) / (2.0 * self.h);
+            let n = g.normalize_or(DVec3::Y);
+            // on an edge the stone below the skin is thinner than on a flat face
+            worn = (1.0 + (self.f)(p - n * WORN) / (g.length().max(1e-6) * WORN)).clamp(0.0, 1.0);
+            n
         });
         let i = self.mesh.vertices.len() as u32;
         let uv = if n.y.abs() > 0.7 { [p.x as f32, p.z as f32] } else { [(p.x + p.z) as f32, p.y as f32] };
-        self.mesh.vertices.push(PieceVertex { pos: p.as_vec3().to_array(), normal: n.as_vec3().to_array(), uv, edge: 0.0 });
+        self.mesh.vertices.push(PieceVertex { pos: p.as_vec3().to_array(), normal: n.as_vec3().to_array(), uv, edge: worn as f32 });
         self.known.insert((a.id, b.id, face), i);
         i
     }

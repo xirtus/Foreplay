@@ -19,9 +19,14 @@ use bevy_math::DVec3;
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
 use foreplay_polyamour::giza_khafre::{PyramidSpec, khafre, menkaure};
 use foreplay_polyamour::giza_khufu::{AXIS, KING, KhufuSpec, khufu};
+<<<<<<< HEAD
 use foreplay_polyamour::giza_plateau::{KHAFRE, KHUFU, MENKAURE, PLACES, SPHINX};
 use foreplay_polyamour::giza_pyramid::{Age, Detail, kind};
 use foreplay_polyamour::giza_sphinx::{SphinxSpec, sphinx};
+=======
+use foreplay_polyamour::giza_plateau::{KHAFRE, KHUFU, MENKAURE, PLACES};
+use foreplay_polyamour::giza_pyramid::{Age, Detail, kind};
+>>>>>>> origin/master
 use foreplay_terrain::landform::{MapConfig, MapPlace};
 use house::Scene;
 use render::{Options, Res, View, draw, look};
@@ -75,6 +80,7 @@ fn main() -> Res<()> {
     let size = opt.size;
     let away = ([1.0e6, 1.0e6, 1.0e6], [1.0e6 + 1.0, 1.0e6 + 1.0, 1.0e6 + 1.0]);
     let all = opt.view == "all";
+<<<<<<< HEAD
     for name in ["hill", "hill_new", "foot", "corner", "entrance", "section", "rooms", "sphinx", "sphinx_side", "sphinx_face", "sphinx_new", "sphinx_face_new"] {
         if !all && opt.view != name {
             continue;
@@ -87,6 +93,17 @@ fn main() -> Res<()> {
         let detail = if lion { Detail::Far } else if near && name != "section" { Detail::Full } else { Detail::Near };
         let mut scene = Scene::default();
         let cut = matches!(name, "section" | "rooms");
+=======
+    for name in ["hill", "hill_new", "foot", "corner", "entrance", "section", "rooms"] {
+        if !all && opt.view != name {
+            continue;
+        }
+        let new = name == "hill_new";
+        let age = if new || name == "section" || name == "rooms" { Age::New } else { Age::Today };
+        let near = matches!(name, "foot" | "corner" | "entrance" | "section" | "rooms");
+        let detail = if near && name != "section" { Detail::Full } else { Detail::Near };
+        let mut scene = Scene::default();
+>>>>>>> origin/master
         let mut big = khufu(&KhufuSpec { age, detail, ..Default::default() })?;
         if matches!(name, "section" | "rooms") {
             // cut along the passages; the west half stays
@@ -95,6 +112,7 @@ fn main() -> Res<()> {
         println!("{name}: great pyramid {} pieces, {} triangles", big.pieces.len(), big.triangles(0));
         let mut whole = BuildingModel::default();
         whole.append(&big, KHUFU.at, 0.0);
+<<<<<<< HEAD
         if dawn {
             whole.pieces.clear();
         }
@@ -110,12 +128,20 @@ fn main() -> Res<()> {
             if dawn {
                 break 'others;
             }
+=======
+        if !matches!(name, "section" | "rooms") {
+            let d = if near { Detail::Far } else { Detail::Near };
+>>>>>>> origin/master
             whole.append(&khafre(&PyramidSpec { age, detail: d, ..PyramidSpec::khafre() })?, KHAFRE.at, 0.0);
             whole.append(&menkaure(&PyramidSpec { age, detail: d, ..PyramidSpec::menkaure() })?, MENKAURE.at, 0.0);
         }
         if age == Age::Today {
             // the shader weathers casing with a tint of one and a half
+<<<<<<< HEAD
             whole.pieces.iter_mut().filter(|p| p.tint == kind::CASING || p.tint == kind::LINING && lion).for_each(|p| p.tint += 0.5);
+=======
+            whole.pieces.iter_mut().filter(|p| p.tint == kind::CASING).for_each(|p| p.tint += 0.5);
+>>>>>>> origin/master
         }
         if matches!(name, "section" | "rooms") {
             // the living rock behind the passages below the ground
@@ -136,6 +162,7 @@ fn main() -> Res<()> {
         // streams stop at the valley floor, trails keep off the monuments
         config.paths.sea_m = Some(-45.0);
         config.paths.obstacles.extend(PLACES.map(|p| [p.at.x as f32, p.at.z as f32, p.half as f32 * 1.3]));
+<<<<<<< HEAD
         let ground = if cut { None } else { Some(land::grown(&mut scene, config, 5200.0, 1025, shape, settle)?) };
         let eye = |x: f64, z: f64, up: f64| [x as f32, (ground.as_ref().map_or(0.0, |g| g.at(x, z)) + up) as f32, z as f32];
         let sun = |x: f32, y: f32, z: f32, r: f32| ([x, y, z], r);
@@ -146,6 +173,13 @@ fn main() -> Res<()> {
             "sphinx" | "sphinx_new" => (look(size, by(66.0, 3.2, 38.0), by(6.0, 8.6, 0.0), 42.0, 0.0, 0.2, 6000.0), lamp(55.0), 200.0),
             "sphinx_side" => (look(size, by(2.0, 7.0, 82.0), by(1.0, 8.6, 0.0), 46.0, 0.0, 0.2, 6000.0), lamp(55.0), 200.0),
             "sphinx_face" | "sphinx_face_new" => (look(size, by(44.0, 10.0, 9.0), by(17.5, 15.6, 0.0), 24.0, 0.0, 0.2, 6000.0), (by(17.0, 14.0, 0.0), 14.0), 60.0),
+=======
+        let cut = matches!(name, "section" | "rooms");
+        let ground = if cut { None } else { Some(land::grown(&mut scene, config, 5200.0, 1025, shape, settle)?) };
+        let eye = |x: f64, z: f64, up: f64| [x as f32, (ground.as_ref().map_or(0.0, |g| g.at(x, z)) + up) as f32, z as f32];
+        let sun = |x: f32, y: f32, z: f32, r: f32| ([x, y, z], r);
+        let (cam, sun, reach) = match name {
+>>>>>>> origin/master
             "hill" | "hill_new" => (look(size, eye(120.0, 1500.0, 5.0), [-330.0, 24.0, 560.0], 42.0, 0.0, 1.0, 9000.0), sun(-290.0, 40.0, 420.0, 900.0), 900.0),
             "foot" => (look(size, eye(118.5, 132.0, 1.7), [60.0, 34.0, 96.0], 62.0, 0.0, 0.1, 6000.0), sun(60.0, 40.0, 70.0, 110.0), 300.0),
             "corner" => (look(size, eye(215.0, 205.0, 1.7), [10.0, 54.0, 20.0], 50.0, 0.0, 0.2, 6000.0), sun(40.0, 50.0, 40.0, 190.0), 300.0),
@@ -160,12 +194,16 @@ fn main() -> Res<()> {
             "corner" => "giza_corner",
             "entrance" => "giza_entrance",
             "section" => "giza_section",
+<<<<<<< HEAD
             "rooms" => "giza_rooms",
             "sphinx" => "giza_sphinx",
             "sphinx_side" => "giza_sphinx_side",
             "sphinx_new" => "giza_sphinx_new",
             "sphinx_face" => "giza_sphinx_face",
             _ => "giza_sphinx_face_new",
+=======
+            _ => "giza_rooms",
+>>>>>>> origin/master
         };
         println!("  king's chamber {KING:.2} m up");
         let v = View { name: label, cam, sun, reach, exposure: match name { "rooms" => 1.3, "section" => 0.8, "entrance" => 0.75, _ => 0.34 }, mirror: -1.0e5, hall: away, haze: if cut { 0.0 } else { 0.00016 } };
