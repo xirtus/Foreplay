@@ -2378,6 +2378,7 @@ dependencies = [
  "foreplay-gdext",
  "foreplay-gdscript",
  "foreplay-ir",
+ "foreplay-motion",
  "foreplay-net",
  "foreplay-persona",
  "foreplay-physics",
