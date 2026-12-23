@@ -27,6 +27,9 @@ const PEELED: f32 = 0.05;
 /// above which they wait.
 const DROPS: usize = 80;
 const BUSY: usize = 5000;
+/// Radians and metres that a part of the standing structure may be out of its place.
+const SWING: f32 = 0.16;
+const STRAY: f32 = 0.35;
 
 /// Something that happened in a step, for dust, sparks and sound.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -119,6 +122,7 @@ pub struct Wreck {
     /// Bricks and slates shaken off a falling piece, about to leave it.
     shaken: std::collections::VecDeque<u32>,
     leaving: Vec<bool>,
+    steps: u32,
     standing: (Vec<u32>, Vec<u32>),
     quiet: u32,
     pub events: Vec<Event>,
@@ -236,6 +240,7 @@ impl Wreck {
             touched: Vec::new(),
             shaken: Default::default(),
             leaving: vec![false; n],
+            steps: 0,
             standing: Default::default(),
             quiet: 0,
             events: Vec::new(),
@@ -469,25 +474,35 @@ impl Wreck {
             });
             self.stir(lo - Vec3::splat(0.6), hi + Vec3::splat(0.6));
         }
-        let (q, t) = self.pose(from);
+        let (mut q, mut t) = self.pose(from);
+        let mut w = match &self.bodies[from as usize] {
+            Some(b) => self.world.bodies[b.handle].angvel(),
+            None => Vec3::ZERO,
+        };
         let total: f32 = parts.iter().map(|&i| self.mass[i as usize]).sum();
         let com = parts.iter().map(|&i| self.rest[i as usize].center * self.mass[i as usize]).sum::<Vec3>() / total;
         let v = if from == 0 {
             // it goes on the way the structure was moving
-            let (mut p, mut m) = (Vec3::ZERO, 1.0e-3);
+            // from where the structure had bent to
+            let (mut p, mut spin, mut off, mut turn, mut m) = (Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, 1.0e-3);
             for &i in &parts {
-                let n = self.node[self.root(i) as usize];
+                let root = self.root(i) as usize;
+                let n = self.node[root];
                 if n != NONE {
-                    p += self.solver.v[n as usize].t * self.mass[i as usize];
-                    m += self.mass[i as usize];
+                    let (v, k) = (self.solver.v[n as usize], self.mass[i as usize]);
+                    let u = self.bent(n);
+                    p += v.t * k;
+                    spin += v.r * k;
+                    off += (u.t + u.r.cross(self.rest[i as usize].center - self.rest[root].center)) * k;
+                    turn += u.r * k;
+                    m += k;
                 }
             }
+            q = Quat::from_scaled_axis(turn / m);
+            t = com + off / m - q * com;
+            w = (spin / m).clamp_length_max(3.0);
             (p / m).clamp_length_max(6.0)
         } else { self.velocity_at(from, q * com + t) };
-        let w = match &self.bodies[from as usize] {
-            Some(b) => self.world.bodies[b.handle].angvel(),
-            None => Vec3::ZERO,
-        };
         let body = r3d::RigidBodyBuilder::dynamic()
             .pose(r3d::Pose::from_parts(t, q))
             .linvel(v)
@@ -518,8 +533,15 @@ impl Wreck {
     /// Everything that hangs on `i`, and `i`.
     fn family(&self, i: u32, out: &mut Vec<u32>) {
         out.push(i);
+        self.guests_of(i, out);
+    }
+
+    /// Also what hung on something that is gone by now.
+    fn guests_of(&self, i: u32, out: &mut Vec<u32>) {
         for &g in &self.guests[i as usize] {
-            if !self.gone[g as usize] {
+            if self.gone[g as usize] {
+                self.guests_of(g, out);
+            } else {
                 self.family(g, out);
             }
         }
@@ -821,7 +843,8 @@ impl Wreck {
                     self.shatter(i - 1);
                 }
             }
-            if hard > 3000.0 && self.events.len() < 4000 {
+            // both are 0 when a piece on the ground was taken away in this very step
+            if hard > 3000.0 && a + b > 0 && self.events.len() < 4000 {
                 let i = if a > 0 { a - 1 } else { b - 1 } as usize;
                 self.events.push(Event::Impact { at: self.parts[i].center, material: self.rest[i].material, force: hard });
             }
@@ -846,8 +869,13 @@ impl Wreck {
             self.pass_on(i, f, &mut load);
         }
         self.structure(&load, shake);
+        self.let_go();
         self.pieces_break(&load);
         self.sag();
+        self.steps += 1;
+        if self.steps.is_multiple_of(60) && self.bodies.len() > 1 {
+            self.drop_floating();
+        }
         self.tally.structure_ms = clock.elapsed().as_secs_f32() * 1000.0;
         let clock = std::time::Instant::now();
         self.world.gravity = Vec3::NEG_Z * G - shake;
@@ -1073,6 +1101,99 @@ impl Wreck {
         }
     }
 
+    /// How far a carrying part is from where it was built.
+    fn bent(&self, node: u32) -> Pair6 {
+        let (u, s) = (self.solver.u[node as usize], self.settled_by[node as usize]);
+        Pair6 { t: u.t - s.t, r: u.r - s.r }
+    }
+
+    /// The structure's arithmetic is for small bends. What hangs by its last nails and swings
+    /// out further than that comes off as one piece, or it would stretch like rubber.
+    fn let_go(&mut self) {
+        let mut cut = Vec::new();
+        let far = |s: &Self, n: u32| {
+            let u = s.bent(n);
+            u.r.length_squared() > SWING * SWING || u.t.length_squared() > STRAY * STRAY
+        };
+        for &s in &self.standing.1 {
+            let j = &self.solver.springs[s as usize];
+            if !j.broken && far(self, j.a) != (j.b != GROUND && far(self, j.b)) {
+                cut.push(self.spring_joint[s as usize]);
+            }
+        }
+        if !cut.is_empty() {
+            for k in cut {
+                self.kill_joint(k);
+            }
+            self.quiet = 0;
+            self.split(0);
+        }
+    }
+
+    /// Wakes pieces that came to rest on something that has left since.
+    fn drop_floating(&mut self) {
+        const CELL: f32 = 0.4;
+        let key = |v: Vec3| (v / CELL).floor().as_ivec3();
+        let mut grid: std::collections::HashMap<bevy_math::IVec3, Vec<u32>> = std::collections::HashMap::new();
+        let resting = |s: &Self, id: u32| s.bodies[id as usize].as_ref().is_some_and(|b| b.settled || s.world.bodies[b.handle].is_sleeping());
+        // up from the ground and from what stands or still moves, which will be looked at later
+        let mut open = Vec::new();
+        for (i, p) in self.parts.iter().enumerate() {
+            if self.gone[i] {
+                continue;
+            }
+            let r = p.reach();
+            if !resting(self, self.body_of[i]) || p.center.z - r.z < self.ground.height(p.center.x, p.center.y) + 0.12 {
+                open.push(i as u32);
+            }
+            if resting(self, self.body_of[i]) {
+                let (lo, hi) = (key(p.center - r - Vec3::splat(0.05)), key(p.center + r + Vec3::splat(0.05)));
+                for x in lo.x..=hi.x {
+                    for y in lo.y..=hi.y {
+                        for z in lo.z..=hi.z {
+                            grid.entry(bevy_math::IVec3::new(x, y, z)).or_default().push(i as u32);
+                        }
+                    }
+                }
+            }
+        }
+        let mut held = vec![false; self.bodies.len()];
+        let mut seen = vec![false; self.parts.len()];
+        while let Some(i) = open.pop() {
+            if std::mem::replace(&mut seen[i as usize], true) {
+                continue;
+            }
+            let id = self.body_of[i as usize];
+            if resting(self, id) && !std::mem::replace(&mut held[id as usize], true) {
+                // all of a piece is held where one part of it is
+                open.extend(self.bodies[id as usize].iter().flat_map(|b| &b.parts).filter(|&&k| !self.gone[k as usize]));
+            }
+            let p = &self.parts[i as usize];
+            let r = p.reach() + Vec3::splat(0.05);
+            let (lo, hi) = (key(p.center - r), key(p.center + r));
+            for x in lo.x..=hi.x {
+                for y in lo.y..=hi.y {
+                    for z in lo.z..=hi.z {
+                        for &k in grid.get(&bevy_math::IVec3::new(x, y, z)).into_iter().flatten() {
+                            let o = &self.parts[k as usize];
+                            if !seen[k as usize] && (o.center - p.center).abs().cmple(r + o.reach()).all() {
+                                open.push(k);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for id in 1..self.bodies.len() {
+            if !held[id] && resting(self, id as u32)
+                && let Some(b) = &mut self.bodies[id]
+            {
+                (b.settled, b.still) = (false, 0);
+                self.world.bodies[b.handle].set_body_type(r3d::RigidBodyType::Dynamic, true);
+            }
+        }
+    }
+
     /// Moves what still stands to where the structure has bent to.
     fn sag(&mut self) {
         if self.quiet > 40 {
@@ -1087,9 +1208,7 @@ impl Wreck {
             if n == NONE {
                 continue;
             }
-            let mut u = self.solver.u[n as usize];
-            u.t -= self.settled_by[n as usize].t;
-            u.r -= self.settled_by[n as usize].r;
+            let u = self.bent(n);
             let at = self.rest[i].center + u.t + u.r.cross(self.rest[i].center - self.rest[root as usize].center);
             if at.distance_squared(self.parts[i].center) > 1.0e-6 {
                 self.parts[i].center = at;

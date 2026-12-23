@@ -267,6 +267,23 @@ impl Frame {
             });
             grid = next;
         }
+        // a gap wider than `reach` is no reason to hang in the air: such a piece is fixed to the
+        // nearest thing, however far
+        for k in open {
+            let p = &pieces[k];
+            if p.center.z - p.reach().z < 0.5 {
+                continue;
+            }
+            let firm = |h: usize| if h < first { self.parts[h].kind.is_structure() || matches!(self.parts[h].kind, PartKind::Masonry | PartKind::Sheathing | PartKind::RoofSheet) } else { held[h - first].is_some_and(|x| (x.0 as usize) < first) };
+            held[k] = (0..first + pieces.len())
+                .filter(|&h| h != first + k && firm(h))
+                .map(|h| {
+                    let q = self.parts.get(h).unwrap_or_else(|| &pieces[h - first]);
+                    let local = q.rotation.inverse() * (p.center - q.center);
+                    (h as u32, q.center + q.rotation * local.clamp(-q.half, q.half))
+                })
+                .min_by(|a, b| a.1.distance(p.center).total_cmp(&b.1.distance(p.center)));
+        }
         let bonds = self.joints.len();
         for (p, held) in pieces.iter().zip(held) {
             let i = self.parts.len() as u32;

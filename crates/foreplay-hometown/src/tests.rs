@@ -476,7 +476,7 @@ fn a_town_house_is_laid_brick_by_brick() {
         assert!(bricks > 8000, "{bricks} bricks");
         assert!(t.frame.parts[t.inner..].iter().all(|p| p.kind == PartKind::Facing && p.own as usize <= t.shapes.len()));
         let adrift = t.frame.joints.iter().filter(|j| j.b == GROUND && j.a as usize >= t.inner && j.at.z > 0.6).count();
-        assert!(adrift < 40, "{width} m: {adrift} pieces hang on nothing");
+        assert_eq!(adrift, 0, "{width} m: pieces hang on nothing");
         let of_wall = t.frame.parts[t.inner..].iter().filter(|p| b.wall(p.owner.wall).is_some()).count();
         assert!(of_wall * 10 > bricks * 8, "{of_wall} of {bricks} bricks know their wall");
     }
