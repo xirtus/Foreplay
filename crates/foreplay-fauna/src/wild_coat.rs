@@ -231,7 +231,7 @@ impl Skin {
         if p.on == bone::HEAD {
             let short = smooth(0.02, 0.24, p.down);
             hair = 0.036 * (1.0 - short) + 0.007;
-            blend(&mut c, straw * 0.8, smooth(0.16, 0.05, p.down) * 0.30);
+            blend(&mut c, straw * 0.8, smooth(0.23, 0.12, p.down) * 0.30);
             // The muzzle is paler, and dark round the lips and the eyes.
             blend(
                 &mut c,
@@ -368,57 +368,83 @@ impl Skin {
         }
         // From pale to black by the wolf; most are grey over cream.
         let dark = smooth(0.80, 0.95, self.tint);
-        let grey = vec3(0.185, 0.152, 0.118).lerp(vec3(0.030, 0.027, 0.026), dark);
-        let cream = vec3(0.52, 0.45, 0.35).lerp(vec3(0.060, 0.052, 0.046), dark);
-        let tan = vec3(0.300, 0.195, 0.112).lerp(vec3(0.040, 0.034, 0.030), dark);
+        let grey = vec3(0.190, 0.170, 0.145).lerp(vec3(0.030, 0.027, 0.026), dark);
+        let cream = vec3(0.60, 0.55, 0.465).lerp(vec3(0.060, 0.052, 0.046), dark);
+        let tan = vec3(0.270, 0.182, 0.112).lerp(vec3(0.040, 0.034, 0.030), dark);
         let black = vec3(0.022, 0.019, 0.018);
-        let tips = noise(vec3(p.q.x, p.q.y, p.q.z * 0.45) * 46.0, self.seed + 3) * 0.5 + 0.5;
+        // Black tips lie in clumps that run down the flank.
+        let tips = noise(p.q * vec3(30.0, 13.0, 40.0), self.seed + 3) * 0.6
+            + noise(p.q * vec3(70.0, 34.0, 95.0), self.seed + 5) * 0.4;
+        let tips = smooth(-0.45, 0.55, tips);
         let mut c = grey * (1.0 + p.mottle);
         let mut hair = 0.036;
         if p.on != bone::HEAD {
-            // The dark saddle, the pale flank and belly, tan between.
-            let up = p.q.y + p.w * 0.012;
+            let (up, z) = (p.q.y + p.w * 0.014, p.q.z);
+            // Pale behind the shoulder, under a dark cape and saddle.
+            let low = smooth(0.66, 0.50, up);
+            blend(&mut c, cream, low * 0.60);
+            let band = (-((z - 0.055 + 0.35 * (up - 0.62)) / 0.045).powi(2)).exp();
+            blend(&mut c, cream, band * smooth(0.76, 0.68, up) * 0.45);
+            let cape = (-((z - 0.150 + 0.45 * (up - 0.62)) / 0.040).powi(2)).exp();
+            let mut saddle = smooth(0.58, 0.75, up).max(cape * smooth(0.50, 0.60, up) * 0.8);
+            if p.on == bone::NECK || p.on == bone::NAPE {
+                // Dark only along the mane, pale at the throat.
+                saddle = 0.12 + 0.75 * smooth(0.25, -0.65, p.under);
+                blend(&mut c, cream, smooth(-0.35, 0.45, p.under) * 0.75);
+            }
+            blend(&mut c, black, saddle * (0.42 + 0.56 * tips));
             blend(
                 &mut c,
                 black,
-                smooth(0.60, 0.76, up) * (0.35 + 0.60 * tips) * 0.85,
+                (1.0 - saddle) * tips * smooth(0.46, 0.60, up) * 0.35,
             );
-            blend(&mut c, tan, smooth(0.68, 0.54, up) * 0.45);
-            blend(&mut c, cream, smooth(0.52, 0.42, up) * 0.8);
-            hair += 0.018 * smooth(0.0, 0.25, p.q.z) * smooth(0.55, 0.68, p.q.y);
+            // Rust on the back of the thighs, cream under the belly.
+            blend(
+                &mut c,
+                tan,
+                smooth(-0.34, -0.43, z) * smooth(0.64, 0.54, up) * 0.75,
+            );
+            blend(&mut c, cream, smooth(0.48, 0.41, up) * 0.85);
+            hair += 0.022 * smooth(-0.10, 0.25, z) * smooth(0.52, 0.66, p.q.y);
         }
         if p.on >= bone::LEGS {
-            let leg = tan.lerp(cream, 0.45) * (1.0 + p.mottle);
-            blend(&mut c, leg, smooth(0.60, 0.44, p.q.y));
-            hair = 0.032 - 0.022 * smooth(0.46, 0.24, p.q.y);
+            let front = smooth(0.0, 0.04, p.q.z - bones[p.on].head.z / self.size);
+            let leg = cream.lerp(tan, 0.20 + 0.25 * front) * (1.0 + p.mottle);
+            blend(&mut c, leg, smooth(0.48, 0.34, p.q.y));
+            hair = 0.034 - 0.022 * smooth(0.46, 0.26, p.q.y);
         }
         if p.on == bone::TAIL {
             let t = self.tail_way(p, bones);
-            c = grey.lerp(tan, 0.4) * (1.0 + p.mottle);
+            c = grey.lerp(cream, 0.30) * (1.0 + p.mottle);
             blend(
                 &mut c,
                 black,
-                0.35 * tips + smooth(0.80, 0.92, t + p.w * 0.03),
+                0.55 * tips + smooth(0.80, 0.92, t + p.w * 0.03),
             );
             hair = 0.055;
         }
         if p.on == bone::HEAD {
-            hair = 0.026 * smooth(0.13, 0.0, p.down) + 0.0065;
-            // Grey forehead, tan bridge, cream cheeks, brows and chin.
+            hair = 0.030 * smooth(0.13, 0.0, p.down) + 0.0065;
+            // Dark grizzled forehead, tan bridge, cream cheeks, brows and chin.
             blend(
                 &mut c,
                 black,
-                smooth(0.0, 0.7, p.brow) * smooth(0.14, 0.06, p.down) * 0.45 * tips,
+                smooth(0.25, 0.13, p.down) * smooth(0.0, 0.7, p.brow) * (0.60 + 0.35 * tips),
             );
             blend(
                 &mut c,
                 tan,
-                smooth(0.12, 0.19, p.down) * smooth(0.1, 0.6, p.brow) * 0.75,
+                smooth(0.10, 0.17, p.down) * smooth(0.0, 0.6, p.brow) * 0.42,
+            );
+            blend(
+                &mut c,
+                black,
+                smooth(0.08, 0.16, p.down) * smooth(0.45, 0.95, p.brow) * (0.12 + 0.35 * tips),
             );
             blend(&mut c, cream, smooth(0.25, -0.25, p.brow) * 0.9);
-            let brow = vec3(p.q.x.abs(), p.q.y, p.q.z).distance(vec3(0.040, 0.850, 0.690));
+            let brow = vec3(p.q.x.abs(), p.q.y, p.q.z).distance(vec3(0.040, 0.880, 0.630));
             blend(&mut c, cream, smooth(0.022, 0.010, brow) * 0.7);
-            self.mask(p, &mut c, vec3(0.047, 0.814, 0.712), 0.024, 0.75);
+            self.mask(p, &mut c, vec3(0.047, 0.844, 0.652), 0.024, 0.75);
         }
         Spot {
             colour: c,
