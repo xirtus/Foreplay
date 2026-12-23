@@ -14,6 +14,7 @@ pub mod math;
 pub mod neptune_water;
 #[cfg(feature = "oxide")]
 pub mod oxide_body;
+pub mod pilot;
 pub mod surf;
 pub mod surface;
 pub mod testworld;
@@ -21,6 +22,7 @@ pub mod vehicle;
 pub mod waves;
 
 pub use avatar::{Avatar, AvatarEvent, AvatarInput, AvatarTuning, Jetpack, JetpackTuning};
+pub use pilot::{Pilot, Route, Want};
 pub use surf::{SurfBoard, SurfInput, SurfState};
 pub use surface::{
     CausalAcousticParams, CausalParticleRates, CausalSurfaceEvaluation, CausalWorldOverlay,

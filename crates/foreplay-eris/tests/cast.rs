@@ -101,3 +101,46 @@ fn the_same_start_is_the_same_fight() {
     };
     assert_eq!(fight(), fight());
 }
+
+#[test]
+fn the_shot_at_dodge_and_the_winded_hang_back() {
+    let mut cast = Cast::new();
+    cast.enemies(1, 2);
+    let hero =
+        cast.add(Character::new(Role::Player, 2, Vec3::new(0.0, 0.0, 14.0)).facing(-Vec3::Z));
+    let guard = cast.add(
+        Character::new(Role::Fighter, 1, Vec3::ZERO)
+            .facing(Vec3::Z)
+            .nimble(0.15),
+    );
+    cast.tell(guard, hero, cast.get(hero).at);
+    let dodges = |cast: &mut Cast| {
+        let mut any = false;
+        for i in 0..240 {
+            if i % 40 == 0 {
+                cast.noise(Noise::Bang, Vec3::new(0.0, 0.0, 14.0), 90.0, Some(hero));
+            }
+            cast.step(1.0 / 60.0, &Open);
+            any |= matches!(cast.order(guard).deed, Deed::Dodge(w) if w == hero);
+        }
+        any
+    };
+    cast.get_mut(guard).stamina = 0.2;
+    assert!(!dodges(&mut cast), "rolled without breath");
+    cast.get_mut(guard).stamina = 1.0;
+    assert!(dodges(&mut cast), "{}", cast.thought(guard));
+
+    // At eight metres the fresh go in and the winded keep their distance.
+    let goes_in = |stamina: f32| {
+        let mut cast = Cast::new();
+        cast.enemies(1, 2);
+        let hero = cast.add(Character::new(Role::Player, 2, Vec3::new(0.0, 0.0, 10.0)));
+        let c = Character::new(Role::Fighter, 1, Vec3::ZERO).facing(Vec3::Z);
+        let guard = cast.add(c);
+        cast.tell(guard, hero, cast.get(hero).at);
+        cast.get_mut(guard).stamina = stamina;
+        run(&mut cast, 1.0, &Open, |_| {});
+        matches!(cast.order(guard).deed, Deed::Chase(_))
+    };
+    assert!(goes_in(1.0) && !goes_in(0.05));
+}

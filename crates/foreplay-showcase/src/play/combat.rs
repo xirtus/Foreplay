@@ -39,9 +39,8 @@ use crate::mesh::Mesh;
 use crate::play::causal::ImpulseKind;
 use crate::play::{DynDraw, HudText, PlayInput, TexturedDraw};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
-use enemies::{Enemy, EnemyAct, EnemyKind, PlayerView};
+use enemies::{Enemy, EnemyAct, EnemyKind, Minds, PlayerView};
 use foreplay_abilities::duel::{AtbGauge, DefendOutcome, DuelState, IncomingAttack, PoiseStagger, PostureState, ResourcePool};
-use foreplay_ai::tactics::CombatSlotAllocator;
 use foreplay_fps::ballistics::{HitZone, SurfaceMaterial};
 use foreplay_fps::heroic_combat::SplitMix64;
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
@@ -126,7 +125,10 @@ pub struct Combat {
     pub fight: fight::Fighter,
     pub ballistics: Ballistics,
     pub enemies: Vec<Enemy>,
-    slots: CombatSlotAllocator,
+    /// What the enemies know, want and think (Eris).
+    pub minds: Minds,
+    /// Write on screen what the nearest enemies are doing and why.
+    pub show_thoughts: bool,
     pub range: range::Range,
     pub fx: fx::Fx,
     enemy_meshes: posing::EnemyMeshes,
@@ -236,7 +238,8 @@ impl Combat {
             fight: fight::Fighter::default(),
             ballistics: Ballistics::default(),
             enemies,
-            slots: CombatSlotAllocator::new(2, 3, 150, 90),
+            minds: Minds::default(),
+            show_thoughts: false,
             range,
             fx: fx::Fx::default(),
             enemy_meshes: posing::EnemyMeshes::default(),
@@ -578,9 +581,10 @@ impl Combat {
         }
 
         // ---- enemies
-        let pv = PlayerView { feet: player.pos, chest: player.pos + Vec3::Y * 1.3, vel: player.velocity, alive: alive && !in_vehicle, noise_radius: noise };
+        let pv = PlayerView { feet: player.pos, chest: player.pos + Vec3::Y * 1.3, vel: player.velocity, alive: alive && !in_vehicle, noise_radius: noise, look: self.dir };
+        self.minds.think(&mut self.enemies, world, &pv, t);
         for i in 0..self.enemies.len() {
-            let acts = self.enemies[i].step(i, world, &pv, &mut self.slots, t);
+            let acts = self.enemies[i].step(i, world, &pv, t);
             for a in acts {
                 match a {
                     EnemyAct::Fire { proj, muzzle } => {
@@ -614,7 +618,6 @@ impl Combat {
                 }
             }
         }
-        self.slots.step_tick();
         // respawn the long dead when the player is away
         for e in &mut self.enemies {
             if e.dead_time > 45.0 && e.home.distance(player.pos) > 80.0 {
@@ -1068,6 +1071,21 @@ impl Combat {
             }
             out.push(DynDraw { mesh: self.fp_glove.clone(), model: cam * m * Mat4::from_translation(Vec3::new(0.0, 0.0, -0.04)) });
         }
+    }
+
+    /// The minds of the nearest enemies that are alive: how far off each one
+    /// is, what it does and the facts that count most.
+    pub fn thoughts(&self) -> Vec<HudText> {
+        if !self.show_thoughts {
+            return Vec::new();
+        }
+        let mut near: Vec<(f32, usize)> = self.enemies.iter().enumerate().filter(|(_, e)| e.alive()).map(|(i, e)| (e.pos.distance(self.body.pos), i)).filter(|n| n.0 < 80.0).collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let lines = near.iter().take(5).filter_map(|&(far, i)| {
+            let breath = self.enemies[i].body.as_ref().map_or(String::new(), |b| format!("  breath {:.0}%", b.avatar.stamina * 100.0));
+            Some(format!("{:?} {far:.0} m{breath}  {}", self.enemies[i].kind, self.minds.thought(i)?))
+        });
+        lines.enumerate().map(|(k, text)| HudText { pos: Vec2::new(0.025, 0.30 + 0.03 * k as f32), size_px: 14.0, rgba: [1.0, 0.92, 0.7, 0.9], text }).collect()
     }
 
     /// HUD: crosshair, hit marker, ammo, health / stamina, lock-on, warnings.

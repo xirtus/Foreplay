@@ -28,6 +28,15 @@ let order = cast.order(guard);                          // where to go, what to 
 let why = cast.why(guard);                              // which facts spoke for it
 ```
 
+An order is only what somebody wants. To carry it out with the player's own body,
+hand `Order::go` to `foreplay_gameplay::Pilot`: it finds a way that runs, vaults,
+climbs, leaps and swims, and steers an `Avatar` along it. Give the body's stamina
+back to the character and Eris counts what every move costs: a tired fighter goes
+round, hangs back, and does not roll. `Cast::thought` puts what somebody is doing
+and why into one line. The raiders of the showcase are made this way
+(`crates/foreplay-showcase/src/play/combat/enemies.rs`; press T in the game to read
+their minds).
+
 ## The first life
 
 `cradle::Cradle` is an empty place with things in it. A being wakes knowing one thing: it is running down. It has to try what lies around, remember what helped and find more in time. What each look does is drawn anew for every seed, and no being reads it. Over 40 seeds a being with memory lives about five times as long as the same being without (`tests/first_life.rs`). Two or more also learn by watching each other.
