@@ -553,6 +553,10 @@ impl Vehicle {
     pub fn events(&self) -> &[VehicleEvent] {
         &self.events
     }
+    /// The car skips a tick: what it told of the last one is not told twice.
+    pub fn hush(&mut self) {
+        self.events.clear();
+    }
     /// Where the driver steps out (left of the car, on the ground side).
     #[must_use]
     pub fn exit_point(&self) -> Vec3 {
