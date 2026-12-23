@@ -63,6 +63,7 @@ fn main() -> Res<()> {
         let n = dir.iter().map(|x| x * x).sum::<f32>().sqrt();
         let sun = Sun { dir: dir.map(|x| x / n), color: [5.7, 4.7, 3.6], drift: 0.0 };
         let mut r = Renderer::new(&s.protos, &s.instances, &[], include_str!("material.wgsl"), Quality::still(opt.size, opt.samples))?;
+        r.distance_haze(if v.name == "inside" { 0.0018 } else { 0.0007 });
         let (img, [shadow, ms]) = r.frame(v, &sun, lights, &s.instances, |_| true)?;
         img.save(opt.out.join(format!("{}.png", v.name)))?;
         println!("{}: {} pieces in the scene; shadow maps {shadow:.0} ms, picture {ms:.0} ms", v.name, s.instances.len());

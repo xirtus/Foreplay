@@ -133,6 +133,7 @@ struct AirPass {
 /// Everything that stays from picture to picture.
 pub struct Renderer {
     q: Quality,
+    thick: f32,
     device: wgpu::Device,
     queue: wgpu::Queue,
     scatter: ScatterRenderer,
@@ -250,7 +251,7 @@ impl Renderer {
         let depth = tex(sw, sh, wgpu::TextureFormat::Depth32Float, bound).create_view(&Default::default());
         let out_tex = tex(w, h, OUT, wgpu::TextureUsages::COPY_SRC);
         let out_view = out_tex.create_view(&Default::default());
-        let post_buf = uniform(192);
+        let post_buf = uniform(208);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("post"), source: wgpu::ShaderSource::Wgsl(format!("{SKY}\n{POST}").into()) });
         let post = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("post"),
@@ -291,7 +292,7 @@ impl Renderer {
                 [r * a.cos(), y, r * a.sin()]
             })
             .collect();
-        Ok(Self { q, device, queue, scatter: sc, sun_view, sky_layers, env_buf, env_bind, scene, normals, depth, out_tex, out_view, post_buf, post, post_bind, air: None, readback, dirs, dusty: 0.0 })
+        Ok(Self { q, thick: 0.0018, device, queue, scatter: sc, sun_view, sky_layers, env_buf, env_bind, scene, normals, depth, out_tex, out_view, post_buf, post, post_bind, air: None, readback, dirs, dusty: 0.0 })
     }
 
     /// Replaces the instances from number `first` on.
@@ -301,6 +302,12 @@ impl Renderer {
     }
 
     #[allow(dead_code)]
+    /// How fast far things fade into the light of the sky, per metre. 0.0018 suits a street; far
+    /// views over a city want about 0.0004.
+    pub fn distance_haze(&mut self, per_metre: f32) {
+        self.thick = per_metre;
+    }
+
     pub fn wind(&mut self, wind: Wind, sway: &[Sway]) -> Res<()> {
         self.scatter.set_wind(wind);
         Ok(self.scatter.set_sway(&self.queue, sway)?)
@@ -448,6 +455,7 @@ impl Renderer {
         u.extend([v.cam.position[0], v.cam.position[1], v.cam.position[2], v.cam.proj_scale]);
         u.extend([w as f32, h as f32, q.samples as f32, v.exposure]);
         u.extend(glow);
+        u.extend([self.thick, 0.0, 0.0, 0.0]);
         queue.write_buffer(&self.post_buf, 0, bytemuck::cast_slice(&u));
 
         if let Some(a) = &self.air {

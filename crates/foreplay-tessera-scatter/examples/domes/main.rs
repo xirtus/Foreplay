@@ -50,6 +50,7 @@ fn paint(s: &Scene, v: &View, sun: [f32; 3], haze: f32, opt: &Options) -> Res<()
     let n = sun.iter().map(|x| x * x).sum::<f32>().sqrt();
     let sun = Sun { dir: sun.map(|x| x / n), color: [5.7, 4.75, 3.65], ..Default::default() };
     let mut r = Renderer::new(&s.protos, &s.instances, &[], include_str!("material.wgsl"), Quality::still(opt.size, opt.samples))?;
+    r.distance_haze(4.0 * haze.min(0.0002));
     let (img, [shadow, ms]) = r.frame(v, &sun, &[[0.0, haze, 0.0, 0.0]], &s.instances, |_| true)?;
     img.save(opt.out.join(format!("{}.png", v.name)))?;
     println!("{}: {} pieces in the scene; shadow maps {shadow:.0} ms, picture {ms:.0} ms", v.name, s.instances.len());
@@ -83,7 +84,7 @@ fn main() -> Res<()> {
             "st_pauls_far" => ground::london(&mut s, f(eye), [330.0, 60.0], true),
             _ => ground::london(&mut s, f(eye), [-14.0, 150.0], false),
         }
-        let v = View { name, cam: look(opt.size, eye, target, fov, rise, 0.4, 4000.0), sun: (at, radius), reach: 170.0, exposure: if name == "st_pauls_far" { 0.33 } else { 0.40 } };
+        let v = View { name, cam: look(opt.size, eye, target, fov, rise, 0.4, 4000.0), sun: (at, radius), reach: 170.0, exposure: 0.40 };
         paint(&s, &v, sun, haze, &opt)?;
     }
     Ok(())
