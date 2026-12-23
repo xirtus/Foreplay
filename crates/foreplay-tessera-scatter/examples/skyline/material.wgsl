@@ -288,6 +288,8 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             var c = vec3f(0.70, 0.685, 0.645);
             if (k > 0.5) { c = vec3f(0.36, 0.365, 0.37); }
             if (k > 1.5) { c = vec3f(0.045, 0.045, 0.05); }
+            // a = 3: Botta's red brick, fired dark and light, flush in every other band of courses
+            if (k > 2.5) { c = vec3f(0.27, 0.12, 0.08) * (0.85 + 0.3 * vnoise(w * 3.0)); }
             let u = along_face(w, n0);
             // stretcher bond in world space so that every pier and spandrel lines up
             let row = floor(w.y / 0.0762);
@@ -300,7 +302,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             let run = vnoise(vec3f(w.x * 5.0, w.y * 0.35, w.z * 5.0)) * vnoise(vec3f(w.x * 1.3, w.y * 0.08, w.z * 1.3) + 4.0);
             c = mix(c, c * vec3f(0.78, 0.77, 0.75), smoothstep(0.20, 0.55, run) * (1.0 - abs(n0.y)) * 0.6);
             c *= 0.94 + 0.10 * fbm3(w * 0.15);
-            o.albedo = c; o.rough = select(0.55, 0.38, k < 0.5); o.f0 = 0.05;
+            o.albedo = c; o.rough = select(select(0.55, 0.38, k < 0.5), 0.82, k > 2.5); o.f0 = 0.05;
             if (s.a >= 9.5 && abs(n0.y) < 0.5) {
                 let win = far_window(u, w.y, 1.9, 3.55);
                 o.albedo = mix(c, vec3f(0.012), win); o.rough = mix(o.rough, 0.05, win); o.f0 = mix(0.05, 0.09, win);
@@ -315,8 +317,15 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             if (s.a > 0.5 && s.a < 1.5) { o.albedo = vec3f(0.11, 0.115, 0.12); o.rough = 0.4; o.metal = 0.0; }
             if (s.a > 1.5 && s.a < 9.5) { o.albedo *= 0.62; o.rough = 0.36; }   // a = 2 satin field between ribs
         }
-        case 32u: {                                            // granite; a = 1 polished black
-            if (s.a > 1.5) {
+        case 32u: {                                            // granite; a = 1 polished black, 3 white flamed, 4 black flamed
+            if (s.a > 3.5) {
+                o.albedo = vec3f(0.035, 0.034, 0.036) * (0.8 + 0.5 * vnoise(w * 50.0)); o.rough = 0.5; o.f0 = 0.045;
+            } else if (s.a > 2.5) {
+                // white granite, flamed: pale grey with dark grains and a faint warm speckle
+                var c = vec3f(0.66, 0.655, 0.635) * (0.86 + 0.2 * vnoise(w * 45.0));
+                c = mix(c, vec3f(0.12), step(0.82, vnoise(w * 90.0)) * 0.6);
+                o.albedo = c; o.rough = 0.62;
+            } else if (s.a > 1.5) {
                 // pink granite paving in 5 ft squares, honed
                 var c = vec3f(0.58, 0.44, 0.40) * (0.7 + 0.5 * vnoise(w * 35.0));
                 c *= 0.9 + 0.15 * h3(vec3i(i32(floor(w.x / 1.52)), i32(floor(w.z / 1.52)), 4));
@@ -339,8 +348,15 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
                 o.n = normalize(n0 + vec3f(0.0, 0.35 * (smoothstep(0.0, 0.2, rib) - smoothstep(0.5, 0.7, rib)), 0.0));
             }
         }
-        case 34u: {                                            // concrete; a = 1 ivory painted, 2 pale limestone grid
+        case 34u: {                                            // concrete; a = 1 ivory painted, 2 pale limestone grid, 3 white FRP with silica
             var c = vec3f(0.42, 0.41, 0.385) * (0.8 + 0.35 * fbm3(w * 1.1));
+            if (s.a > 2.5 && s.a < 9.5) {
+                // glass-fibre panels faced with crushed silica: chalk white, a fine glitter in the sun
+                c = vec3f(0.80, 0.80, 0.78) * (0.96 + 0.05 * fbm3(w * 0.8));
+                c = mix(c, c * 0.9, smoothstep(0.6, 0.9, vnoise(vec3f(w.x * 4.0, w.y * 0.3, w.z * 4.0))) * (1.0 - abs(n0.y)) * 0.5);
+                o.albedo = c; o.rough = 0.5; o.f0 = select(0.04, 0.35, h3(vec3i(w * 300.0)) > 0.985);
+                break;
+            }
             if (s.a > 0.5) {
                 c = vec3f(0.72, 0.69, 0.615);
                 c *= 0.95 + 0.06 * fbm3(w * 0.5);

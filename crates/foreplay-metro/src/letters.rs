@@ -79,6 +79,16 @@ fn outlines(text: &str, tall: f64) -> (Vec<Vec<DVec2>>, f64) {
     (loops, pen.x)
 }
 
+/// Whether `p` is in the filled part of outlines.
+fn within(loops: &[Vec<DVec2>], p: DVec2) -> bool {
+    loops.iter().filter(|l| {
+        (0..l.len()).filter(|&i| {
+            let (a, b) = (l[i], l[(i + 1) % l.len()]);
+            (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x)
+        }).count() % 2 == 1
+    }).count() % 2 == 1
+}
+
 /// Flat letters in the XY plane facing +Z, `thick` deep, centred on x = 0 with their feet on y = 0.
 #[must_use]
 pub fn cut(text: &str, tall: f64, thick: f64) -> PieceMesh {
@@ -119,15 +129,7 @@ pub fn width(text: &str, tall: f64) -> f64 {
 pub fn stones(text: &str, rows: usize) -> Vec<Vec<bool>> {
     let (loops, wide) = outlines(&text.chars().flat_map(|c| [c, '\u{200a}']).collect::<String>(), rows as f64);
     let cols = wide.ceil() as usize + 2;
-    let inside = |p: DVec2| {
-        loops.iter().filter(|l| {
-            (0..l.len()).filter(|&i| {
-                let (a, b) = (l[i], l[(i + 1) % l.len()]);
-                (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x)
-            }).count() % 2 == 1
-        }).count() % 2 == 1
-    };
-    let mut g: Vec<Vec<bool>> = (0..rows).map(|r| (0..cols).map(|c| inside(DVec2::new(c as f64 - 0.5, rows as f64 - r as f64 - 0.5))).collect()).collect();
+    let mut g: Vec<Vec<bool>> = (0..rows).map(|r| (0..cols).map(|c| within(&loops, DVec2::new(c as f64 - 0.5, rows as f64 - r as f64 - 0.5))).collect()).collect();
     for r in [0, rows - 1] {
         let line = g[r].clone();
         for c in 0..cols {
@@ -159,6 +161,97 @@ pub fn mosaic(cols: usize, rows: usize, pitch: f64, colours: usize, pick: impl F
             face(&mut m, [o[0], o[1], o[2]]);
             face(&mut m, [o[0], o[2], o[3]]);
             join(&mut out[k], &moved(m, lean, at));
+        }
+    }
+    out
+}
+
+/// Words set by hand the way the old name tablets are: two courses of stones bent along every
+/// stroke, a course of ground stones hugging them, and the ground in broken rows behind, filling
+/// `size` around the middle. Gives the letters and the ground, each in three shades.
+#[must_use]
+pub fn set_by_hand(text: &str, tall: f64, size: DVec2, pitch: f64) -> [Vec<PieceMesh>; 2] {
+    let (mut loops, wide) = outlines(&text.chars().flat_map(|c| [c, '\u{200a}']).collect::<String>(), tall);
+    for p in loops.iter_mut().flatten() {
+        *p -= DVec2::new(wide, tall) * 0.5;
+    }
+    let (mut area, mut round) = (0.0, 0.0);
+    for l in &loops {
+        for i in 0..l.len() {
+            let (a, b) = (l[i], l[(i + 1) % l.len()]);
+            area += a.perp_dot(b) * 0.5;
+            round += a.distance(b);
+        }
+    }
+    let stroke = 2.0 * area.abs() / f64::max(round, 1e-9);
+    let mut out = [vec![PieceMesh::default(); 3], vec![PieceMesh::default(); 3]];
+    let mut n = 0u32;
+    let mut lay = |kind: usize, at: DVec2, along: DVec2, size: DVec2| {
+        n += 1;
+        let q = |k: u32| luck(n, k + 40);
+        let lean = DMat3::from_rotation_x((q(1) - 0.5) * 0.09) * DMat3::from_rotation_y((q(2) - 0.5) * 0.09);
+        let turn = DMat3::from_rotation_z(along.to_angle() + (q(3) - 0.5) * 0.06);
+        let h = size * (0.45 + 0.025 * q(4));
+        let mut m = PieceMesh::default();
+        let o = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| vert(&mut m, DVec3::new(x * h.x, y * h.y, 0.004), DVec3::Z, DVec2::ZERO));
+        face(&mut m, [o[0], o[1], o[2]]);
+        face(&mut m, [o[0], o[2], o[3]]);
+        join(&mut out[kind][(q(5) * 2.999) as usize], &moved(m, turn * lean, at.extend(0.0)));
+    };
+    // courses along the outlines: inside for the letter, outside for the ground
+    let mut hugging = Vec::new();
+    for (kind, out_by, stone) in [(0, -stroke * 0.25, stroke * 0.5), (1, pitch * 0.42, pitch * 0.8)] {
+        let mut laid: Vec<DVec2> = Vec::new();
+        for l in &loops {
+            let long: f64 = (0..l.len()).map(|i| l[i].distance(l[(i + 1) % l.len()])).sum();
+            let step = long / (long / (stone * 1.04)).round().max(3.0);
+            let mut left = step * 0.5;
+            for i in 0..l.len() {
+                let (a, b) = (l[i], l[(i + 1) % l.len()]);
+                let far = a.distance(b);
+                if far < 1e-9 {
+                    continue;
+                }
+                let along = (b - a) / far;
+                while left <= far {
+                    // outer loops run counter-clockwise: outwards is to the right
+                    let p = a + along * left - along.perp() * out_by;
+                    left += step;
+                    if laid.iter().all(|q| q.distance(p) > stone * 0.72) {
+                        laid.push(p);
+                        lay(kind, p, along, DVec2::splat(stone));
+                    }
+                }
+                left -= far;
+            }
+        }
+        if kind == 1 {
+            hugging = laid;
+        }
+    }
+    let rows = (size.y / (pitch * 0.8)).round().max(1.0) as usize;
+    let high = size.y / rows as f64;
+    for r in 0..rows {
+        let y = -size.y * 0.5 + (r as f64 + 0.5) * high;
+        let mut x = -size.x * 0.5;
+        let mut k = 0u32;
+        while x < size.x * 0.5 - pitch * 0.2 {
+            k += 1;
+            let mut long = pitch * (1.1 + 0.8 * luck(r as u32 + 7, k));
+            if size.x * 0.5 - x - long < pitch * 0.5 {
+                long = size.x * 0.5 - x;
+            }
+            let p = DVec2::new(x + long * 0.5, y);
+            x += long;
+            let gap = p + DVec2::new(long * 0.25, 0.0);
+            let free = |p: DVec2| !within(&loops, p) && hugging.iter().all(|q| q.distance(p) > pitch * 0.72);
+            // cut the stones that meet a letter
+            match (free(p - DVec2::new(long * 0.25, 0.0)), free(gap)) {
+                (true, true) => lay(1, p, DVec2::X, DVec2::new(long, high)),
+                (true, false) => lay(1, p - DVec2::new(long * 0.25, 0.0), DVec2::X, DVec2::new(long * 0.5, high)),
+                (false, true) => lay(1, gap, DVec2::X, DVec2::new(long * 0.5, high)),
+                _ => {}
+            }
         }
     }
     out

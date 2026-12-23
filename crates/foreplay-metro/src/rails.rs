@@ -21,7 +21,7 @@ pub const WHEELBASE: f32 = 2.083;
 pub const THIRD_RAIL: DVec2 = DVec2::new(1.378, 0.089);
 
 /// The railway kit has z ahead and x to the left; here x is ahead.
-fn ahead() -> DMat3 {
+pub(crate) fn ahead() -> DMat3 {
     DMat3::from_rotation_y(std::f64::consts::FRAC_PI_2)
 }
 
@@ -105,10 +105,19 @@ fn stones_together(m: &Model) -> (Vec<PieceMesh>, Vec<(u32, Affine3A)>) {
 /// (+1 or -1) of it.
 #[must_use]
 pub fn track(from: f64, to: f64, third: f64) -> Works {
+    let back = -(from as f32) + 2.0;
+    let line = Alignment::straight(back, to as f32 + 2.0);
+    // the line starts behind x = 0
+    let mut w = track_along(&line, from as f32 + back, to as f32 + back);
+    third_rail(&mut w, from, to, third);
+    w
+}
+
+/// Stone, ties and rails between two places on a line, without the third rail.
+#[must_use]
+pub fn track_along(line: &Alignment, a: f32, b: f32) -> Works {
     let mut w = Works::default();
     let t = spec();
-    let line = Alignment::straight(-(from as f32) + 2.0, to as f32 + 2.0);
-    let zero = f64::from(-(from as f32) + 2.0);
     let turn = ahead();
     let kinds: Vec<_> = (0..7).map(|k| {
         let m = bay(&t, k, Detail::Near);
@@ -117,21 +126,25 @@ pub fn track(from: f64, to: f64, third: f64) -> Works {
         let piles: Vec<u32> = piles.into_iter().filter(|p| !p.indices.is_empty()).map(|p| w.shape(p, F::Ballast)).collect();
         (m, ids, piles, rest)
     }).collect();
-    let (a, b) = ((from + zero) as f32, (to + zero) as f32);
-    let home = line.point(zero as f32).as_dvec3();
-    for (kind, place) in bays(&t, &line, a, b, 7) {
+    for (kind, place) in bays(&t, line, a, b, 7) {
         let (m, ids, piles, rest) = &kinds[kind as usize];
         for (s, at) in rest {
-            put(&mut w, ids[*s as usize], coat_of(m.shapes[*s as usize].finish), place * *at, -(turn * home), turn);
+            put(&mut w, ids[*s as usize], coat_of(m.shapes[*s as usize].finish), place * *at, DVec3::ZERO, turn);
         }
         for (k, p) in piles.iter().enumerate() {
             let g = [0.060, 0.082, 0.105, 0.135, 0.175][k % 5];
-            put(&mut w, *p, coat(F::Ballast, g, g * 0.93, g * 0.84), place, -(turn * home), turn);
+            put(&mut w, *p, coat(F::Ballast, g, g * 0.93, g * 0.84), place, DVec3::ZERO, turn);
         }
     }
-    let r = rails(&t, &line, a, b);
-    lay(&mut w, &r, -(turn * home), turn);
-    third_rail(&mut w, from, to, third);
+    lay(&mut w, &rails(&t, line, a, b), DVec3::ZERO, turn);
+    w
+}
+
+/// A length of third rail with its plank, for lines that bend; its middle at x = 0.
+#[must_use]
+pub fn third_rail_unit(long: f64, side: f64) -> Works {
+    let mut w = Works::default();
+    third_rail(&mut w, -long * 0.5, long * 0.5, side);
     w
 }
 
@@ -140,7 +153,7 @@ fn third_rail(w: &mut Works, from: f64, to: f64, side: f64) {
     let (z, top) = (THIRD_RAIL.x * side, THIRD_RAIL.y);
     let mut o: Vec<DVec2> = spec().rail.outline().iter().map(|p| DVec2::new(z + f64::from(p.x) * 1.15, top + f64::from(p.y) * 0.92)).collect();
     o.push(o[0]);
-    let (long, gap) = (11.89, 0.012);
+    let (long, gap) = (11.89, if to - from < 11.0 { 0.0 } else { 0.012 });
     let n = ((to - from) / long).ceil() as usize;
     for i in 0..n {
         let (a, b) = (from + i as f64 * long, (from + (i + 1) as f64 * long).min(to));
@@ -154,7 +167,7 @@ fn third_rail(w: &mut Works, from: f64, to: f64, side: f64) {
     let foot = top - 0.146 * 0.92;
     let iron = coat(F::Rust, 0.085, 0.05, 0.032);
     let sleeper = f64::from(spec().sleeper_top());
-    let mut x = (from / 0.61).ceil() * 0.61 + 0.305;
+    let mut x = (from / 0.61 - 0.01).ceil() * 0.61 + 0.305;
     let mut k = 0u32;
     while x < to {
         // an insulator on every fifth tie, a bracket for the plank beside it

@@ -522,7 +522,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             o.n = bump(w, n0, 3.0, 0.03);
             o.albedo = vec3f(0.012, 0.014, 0.012); o.rough = 0.03; o.f0 = 0.08;
         }
-        case 45u: { o = textile(s, o, w, n0, dist); }
+        case 45u: { if (s.a > 99.5) { o = carpet(s, o, n0, dist); } else { o = textile(s, o, w, n0, dist); } }
         case 46u: { o = zellige(s, o, w, n0, dist); }
         case 47u: {                                            // rammed earth in lifts, with the holes of the form ties
             let lift = w.y / 0.80;

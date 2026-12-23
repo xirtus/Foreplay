@@ -5,7 +5,7 @@
 //! Living skin on real game people.
 
 use foreplay_anatomy::pose::Side;
-use foreplay_people::{LivingSkin, Motion, Person, PersonRecipe, skin_veins::skin_veins};
+use foreplay_people::{FaceMuscles, LivingSkin, Motion, Person, PersonRecipe, skin_veins::skin_veins};
 use foreplay_skin::{Drive, SkinRegion, Surroundings};
 
 fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -58,7 +58,10 @@ fn a_bending_elbow_slides_and_folds_and_a_standing_body_stays_smooth() {
 
 #[test]
 fn frames_flow_without_jumps() {
-    let p = man();
+    let mut p = man();
+    // One fold in this man's armpit can settle two ways, and a hair's breadth
+    // (20 grams, or a smile) decides which: hold the face so it stays put.
+    p.set_face(&FaceMuscles::default());
     let mut s = LivingSkin::new(&p);
     let mut last = s.settle(&bent_arm(&p, 60.0)).to_vec();
     let mut held = bent_arm(&p, 60.0);
