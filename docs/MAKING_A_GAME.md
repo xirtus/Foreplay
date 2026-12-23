@@ -13,7 +13,7 @@ cd games/my-game
 cargo run --release                                                 # play
 ```
 
-You land on a bike trail on Trail Island (Fernbank Island with its open country grown by TerrainForge: rough dirt roads, bike trails, animal trails, ledges to climb) with the whole sandbox: parkour, swimming, surfing, wingsuit and parachute, jetpack, Skate v2, cars that crush and lose panels, guns and blade with enemies, Voyager first person (V), town life with quests, Neptune water, the island renderer. `--spawn trail|plaza|harbor|surf_beach|lookout|falls|lake|car|skydive` starts elsewhere, and `--level fernbank-island` gives the older smooth island.
+You land on a bike trail on Trail Island (Fernbank Island with its open country grown by TerrainForge: rough dirt roads, bike trails, animal trails, ledges to climb, and an old mine that goes through a hill) with the whole sandbox: parkour, swimming, surfing, wingsuit and parachute, jetpack, Skate v2, cars that crush and lose panels, guns and blade with enemies, Voyager first person (V), town life with quests, Neptune water, the island renderer. `--spawn trail|plaza|harbor|surf_beach|lookout|falls|lake|cave|mine|car|skydive` starts elsewhere, and `--level fernbank-island` gives the older smooth island.
 
 The game folder gets:
 

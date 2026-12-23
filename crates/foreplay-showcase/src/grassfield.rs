@@ -122,6 +122,8 @@ pub struct GrassField {
     /// Packed [`Cover`] per cell (row-major like `Layout::height`).
     pub cover: Vec<u32>,
     height: Vec<f32>,
+    /// Scatter this field's own ferns (off when Tessera draws the ferns, see `tryst_floor`).
+    pub own_ferns: bool,
 }
 
 /// Built-up ground occupancy at 0.5 m: 1 where a built mesh touches the
@@ -273,7 +275,14 @@ impl GrassField {
             }
         });
         eprintln!("[grass] cover field {nx}x{nz} in {:?} (occupancy {:?})", t0.elapsed(), t_occ);
-        Self { nx, nz, cover, height: lay.height.data.clone() }
+        Self { nx, nz, cover, height: lay.height.data.clone(), own_ferns: true }
+    }
+
+    /// Level ground with the same cover everywhere.
+    #[cfg(test)]
+    pub(crate) fn level(cover: Cover) -> Self {
+        let (nx, nz) = ((2.0 * EXT_X / CELL) as usize + 1, (2.0 * EXT_Z / CELL) as usize + 1);
+        Self { nx, nz, cover: vec![cover.pack(); nx * nz], height: vec![5.0; nx * nz], own_ferns: true }
     }
 
     fn at(&self, i: usize, j: usize) -> Cover {
@@ -321,7 +330,7 @@ impl GrassField {
         let drift = ss(0.45, 0.72, vnoise(p * 0.08 + Vec2::splat(11.0)));
         let flower = c.grass * (c.tall * 0.075 * drift + (1.0 - c.tall) * 0.006) * (1.0 - c.dry * 0.6);
         let grass = c.grass * (1.0 - c.tall * 0.62);
-        let fern = c.fern * 0.11;
+        let fern = if self.own_ferns { c.fern * 0.11 } else { 0.0 };
         let pebble = c.pebble * 0.045;
         // per-site height (m) and dryness; the species pick decides which applies
         let lawn_h = 0.075 + 0.05 * n;

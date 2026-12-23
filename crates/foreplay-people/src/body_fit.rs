@@ -940,6 +940,11 @@ pub struct BodyPreset {
     pub shape: BodyShape,
     /// [`PersonRecipe::head_size`] (1 = the usual head).
     pub head_size: f32,
+    /// [`PersonRecipe::sculpt`] and [`PersonRecipe::measured`]. Presets
+    /// written before the sculpted body have neither line and read as 0,
+    /// so they keep the plain scan body they were fitted on.
+    pub sculpt: f32,
+    pub measured: f32,
 }
 
 impl BodyPreset {
@@ -960,6 +965,8 @@ impl BodyPreset {
             variety: 0.0,
             body: self.shape,
             head_size: self.head_size,
+            sculpt: self.sculpt,
+            measured: self.measured,
             ..PersonRecipe::default()
         }
     }
@@ -997,6 +1004,8 @@ impl BodyPreset {
             let _ = writeln!(s, "scan = {}", v.join(", "));
         }
         let _ = writeln!(s, "head_size = {:.3}", self.head_size);
+        let _ = writeln!(s, "sculpt = {:.3}", self.sculpt);
+        let _ = writeln!(s, "measured = {:.3}", self.measured);
         for a in BodyArea::ALL {
             let _ = writeln!(s, "{} = {:.2}", a.name(), self.shape.get(a));
         }
@@ -1019,6 +1028,8 @@ impl BodyPreset {
             scan: None,
             shape: BodyShape::SCAN,
             head_size: 1.0,
+            sculpt: 0.0,
+            measured: 0.0,
         };
         for line in text.lines() {
             let line = line.trim();
@@ -1048,6 +1059,8 @@ impl BodyPreset {
                 "mass_kg" => p.mass_kg = x,
                 "body_fat" => p.body_fat = x,
                 "head_size" => p.head_size = x.clamp(0.0, 2.5),
+                "sculpt" => p.sculpt = x.clamp(0.0, 1.0),
+                "measured" => p.measured = x.clamp(0.0, 1.0),
                 _ => {
                     if let Some(a) = BodyArea::from_name(k) {
                         p.shape.set(a, x);
@@ -1163,6 +1176,8 @@ fn preset_of(x: &[f32; P], height: f32, body_fat: f32) -> BodyPreset {
         scan: Some(scan),
         shape,
         head_size: 1.0 + x[HEAD],
+        sculpt: 1.0,
+        measured: 1.0,
     }
 }
 
@@ -1582,8 +1597,19 @@ mod tests {
                 .with_detail(BodyDetail::ThighGap, 1.5)
                 .with_detail(BodyDetail::Navel, 0.25),
             head_size: 1.1,
+            sculpt: 1.0,
+            measured: 0.5,
         };
         assert_eq!(BodyPreset::from_text(&p.to_text()), p);
+        // A preset from before the sculpted body keeps the plain scan.
+        let old: String = p
+            .to_text()
+            .lines()
+            .filter(|l| !l.starts_with("sculpt") && !l.starts_with("measured"))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let o = BodyPreset::from_text(&old);
+        assert_eq!((o.sculpt, o.measured), (0.0, 0.0));
     }
 
     #[test]

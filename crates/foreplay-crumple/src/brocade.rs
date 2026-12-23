@@ -3,7 +3,7 @@
 //! lamp to lamp, four round lamps in a wide low grille, front and rear doors that open away from
 //! each other, and a lid over the engine that is hinged at the nose and latched at the screen.
 
-use crate::kit::{Bench, Car, Finish, Piece, Trim, Tyre, at, coil, ellipse, laminated, metal, resample, rod, toughened, turned, blob, boxed};
+use crate::kit::{Bench, Car, Drives, Finish, Piece, Trim, Tyre, at, coil, ellipse, laminated, metal, resample, rod, toughened, turned, blob, boxed};
 use crate::works::{Cab, beam, bench_seat, blade, canopy, inside_by, smooth_max, steering, vee_eight};
 use crate::rig::Fix;
 use crate::shape::{Curve, Mesh, ease, path, polygon};
@@ -13,6 +13,8 @@ use std::f32::consts::{PI, TAU};
 pub const CAR: Car = Car {
     name: "brocade",
     trim: Trim { paint: [0.13, 0.37, 0.36], second: [1.0; 3], metal: 0.0, seats: [0.46, 0.44, 0.38], carpet: [0.03, 0.09, 0.09] },
+    weighs: 2310.0,
+    drives: Drives { low: false, top_speed: 53.0, to_sixty: 11.5, grip: 0.88, front_drive: 0.0, redline_rpm: 4600.0, drag_area: 1.05, spring: 34_000.0 },
     make,
 };
 

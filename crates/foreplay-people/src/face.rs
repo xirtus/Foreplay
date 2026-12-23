@@ -87,6 +87,10 @@ pub struct FaceMuscles {
     pub look_up: [f32; 2],
     /// AU19 tongue out. The tongue is the drawer's to move.
     pub tongue_out: f32,
+    /// Tongue to the side, -1 the person's right .. 1 left.
+    pub tongue_side: f32,
+    /// Tongue tip -1 down .. 1 up.
+    pub tongue_up: f32,
 }
 
 /// Ready-made expressions.
@@ -106,10 +110,16 @@ pub enum Expression {
     TalkAh,
     /// Rounded lips ("oo").
     TalkOo,
+    /// One corner of a closed mouth up.
+    Smirk,
+    Wink,
+    Pucker,
+    PuffedCheeks,
+    TongueOut,
 }
 
 impl Expression {
-    pub const ALL: [Expression; 11] = [
+    pub const ALL: [Expression; 16] = [
         Expression::Neutral,
         Expression::Smile,
         Expression::BigSmile,
@@ -121,6 +131,11 @@ impl Expression {
         Expression::Blink,
         Expression::TalkAh,
         Expression::TalkOo,
+        Expression::Smirk,
+        Expression::Wink,
+        Expression::Pucker,
+        Expression::PuffedCheeks,
+        Expression::TongueOut,
     ];
 
     pub fn name(self) -> &'static str {
@@ -136,6 +151,11 @@ impl Expression {
             Expression::Blink => "blink",
             Expression::TalkAh => "talk_ah",
             Expression::TalkOo => "talk_oo",
+            Expression::Smirk => "smirk",
+            Expression::Wink => "wink",
+            Expression::Pucker => "pucker",
+            Expression::PuffedCheeks => "puffed_cheeks",
+            Expression::TongueOut => "tongue_out",
         }
     }
 
@@ -212,6 +232,20 @@ impl Expression {
                 jaw_open: 0.2,
                 ..n
             },
+            Expression::Smirk => FaceMuscles {
+                zygomaticus_major: [0.8, 0.0],
+                orbicularis_oculi: [0.25, 0.05],
+                ..n
+            },
+            Expression::Wink => FaceMuscles {
+                blink: [1.0, 0.0],
+                zygomaticus_major: [0.6, 0.0],
+                cheek_raiser: [0.4, 0.0],
+                ..n
+            },
+            Expression::Pucker => FaceMuscles { orbicularis_oris: b(1.0), ..n },
+            Expression::PuffedCheeks => FaceMuscles { cheek_puff: b(1.0), ..n },
+            Expression::TongueOut => FaceMuscles { tongue_out: 1.0, ..n },
         }
     }
 }
@@ -266,11 +300,13 @@ impl FaceMuscles {
             jaw_forward: l(self.jaw_forward, other.jaw_forward),
             mouth_side: l(self.mouth_side, other.mouth_side),
             tongue_out: l(self.tongue_out, other.tongue_out),
+            tongue_side: l(self.tongue_side, other.tongue_side),
+            tongue_up: l(self.tongue_up, other.tongue_up),
         }
     }
 
     /// Upper-lid rest (MHR blink weight) for an unstaring neutral face.
-pub const LID_REST: f32 = 0.2;
+    pub const LID_REST: f32 = 0.2;
 
 /// Weights of the expression shapes for these activations; the last four stay 0.
     pub fn mhr_weights(&self) -> [f32; FACE_SHAPES] {

@@ -59,21 +59,30 @@ impl Brief {
             Usage::Shop => b(16.0, 12.0, 2, 3.8, Open, ConcreteFrame),
             Usage::Hotel => b(30.0, 14.0, 5, 3.2, Cellular, ConcreteFrame),
             Usage::School => b(36.0, 16.0, 2, 3.8, Cellular, ConcreteFrame),
+            Usage::Townhouse => crate::townhouse::settle(&b(7.08, 7.7, 3, 3.275, Cellular, TimberFrame)),
         }
     }
+}
+
+/// What will be built when this is asked for.
+#[must_use]
+pub fn settled(b: &Brief) -> Brief {
+    if b.usage == Usage::Townhouse { crate::townhouse::settle(b) } else { *b }
 }
 
 /// Plans, walls and furnishes a building.
 #[must_use]
 pub fn plan(brief: &Brief) -> Building {
     let b = Brief {
-        width: brief.width.clamp(6.0, 120.0),
+        width: brief.width.clamp(if brief.usage == Usage::Townhouse { 4.7 } else { 6.0 }, 120.0),
         depth: brief.depth.clamp(6.0, 60.0),
         storeys: brief.storeys.clamp(1, 60),
         storey_height: brief.storey_height.clamp(2.4, 8.0),
         ..*brief
     };
-    let plinth = if b.construction == Construction::TimberFrame { 0.45 } else { 0.15 };
+    let row = b.usage == Usage::Townhouse;
+    let b = settled(&b);
+    let plinth = if row { crate::townhouse::FLOOR } else if b.construction == Construction::TimberFrame { 0.45 } else { 0.15 };
     let mut out = Building {
         name: format!("{} {}", b.usage.name(), b.seed),
         usage: b.usage,
@@ -101,7 +110,14 @@ pub fn plan(brief: &Brief) -> Building {
         pitch: 0.65,
         eaves: if timber { 0.45 } else { 0.0 },
     });
+    if row {
+        // attic and chimneys come with the brickwork
+        out.roofs.clear();
+    }
     for s in 0..out.storeys.len() {
+        if row {
+            crate::townhouse::part_rooms(&mut out, s);
+        }
         rewall(&mut out, s);
         if b.furnished {
             furnish::furnish_storey(&mut out, s);
@@ -114,6 +130,8 @@ pub fn plan(brief: &Brief) -> Building {
 fn hall_width(u: Usage) -> f64 {
     match u {
         Usage::House => 1.25,
+        // the houses in a row are not deep
+        Usage::Townhouse => 1.0,
         Usage::Shop | Usage::Apartments => 1.6,
         Usage::Office | Usage::Hotel => 1.8,
         Usage::School => 2.6,
@@ -142,12 +160,12 @@ fn program(b: &Brief, storey: u32, front: bool, width: f64) -> Vec<(RoomKind, f6
         list
     };
     match (b.usage, ground, front) {
-        (Usage::House, true, true) => {
+        (Usage::House | Usage::Townhouse, true, true) => {
             pick(vec![(K::Living, 1.5), (K::Dining, 1.0)], K::Office)
         }
-        (Usage::House, true, false) => pick(vec![(K::Kitchen, 1.5), (K::Bathroom, 0.7)], K::Laundry),
-        (Usage::House, false, true) => pick(vec![(K::Bedroom, 1.3), (K::Bedroom, 1.0)], K::Bedroom),
-        (Usage::House, false, false) => pick(vec![(K::Bedroom, 1.3), (K::Bathroom, 0.8)], K::Closet),
+        (Usage::House | Usage::Townhouse, true, false) => pick(vec![(K::Kitchen, 1.5), (K::Bathroom, 0.7)], K::Laundry),
+        (Usage::House | Usage::Townhouse, false, true) => pick(vec![(K::Bedroom, 1.3), (K::Bedroom, 1.0)], K::Bedroom),
+        (Usage::House | Usage::Townhouse, false, false) => pick(vec![(K::Bedroom, 1.3), (K::Bathroom, 0.8)], K::Closet),
         (Usage::Apartments, _, _) => {
             let mut v = Vec::new();
             for (i, _) in repeat(K::Living, 8.5).iter().enumerate() {
@@ -200,12 +218,12 @@ fn plan_storey(b: &Brief, storey: u32, st: &mut Storey) {
     let y0 = d - back - hall;
     let y1 = d - back;
     let stairs = b.storeys > 1;
-    let lift = stairs && b.usage != Usage::House && b.usage != Usage::Shop;
-    let public = b.usage != Usage::House && b.usage != Usage::Apartments;
+    let lift = stairs && !b.usage.is_house() && b.usage != Usage::Shop;
+    let public = !b.usage.is_house() && b.usage != Usage::Apartments;
     // core widths, placed left of the middle in the back band
     let mut core: Vec<(RoomKind, f64)> = Vec::new();
     if stairs {
-        core.push((RoomKind::StairHall, if b.usage == Usage::House { 2.3 } else { 2.8 }));
+        core.push((RoomKind::StairHall, if b.usage.is_house() { 2.3 } else { 2.8 }));
     }
     if lift {
         core.push((RoomKind::Lift, 2.3));
@@ -214,7 +232,7 @@ fn plan_storey(b: &Brief, storey: u32, st: &mut Storey) {
         core.push((RoomKind::Toilets, if w > 20.0 { 4.2 } else { 3.0 }));
     }
     let core_w: f64 = core.iter().map(|c| c.1).sum();
-    let core_x = if b.usage == Usage::House { (w - core_w) * 0.42 } else { ((w - core_w) * 0.5).max(0.0) };
+    let core_x = if b.usage.is_house() { (w - core_w) * 0.42 } else { ((w - core_w) * 0.5).max(0.0) };
     let mut add = |kind: RoomKind, n: u64, x0: f64, y0: f64, x1: f64, y1: f64| {
         if x1 - x0 > 0.6 && y1 - y0 > 0.6 {
             st.rooms.push(Room {
@@ -275,7 +293,7 @@ fn plan_storey(b: &Brief, storey: u32, st: &mut Storey) {
         let mut part = if part.is_empty() { vec![(RoomKind::Storage, 1.0)] } else { part.to_vec() };
         // nobody has a bathroom as large as a bedroom: it takes what it needs, another room the rest
         const BATH: f64 = 2.3;
-        if b.usage == Usage::House && b.rooms.is_none() && part.len() == 1 && part[0].0 == RoomKind::Bathroom && c - a > BATH + 1.9 {
+        if b.usage.is_house() && b.rooms.is_none() && part.len() == 1 && part[0].0 == RoomKind::Bathroom && c - a > BATH + 1.9 {
             let spare = if storey > 0 && c - a > BATH + 2.5 { RoomKind::Bedroom } else { RoomKind::Laundry };
             part = vec![(RoomKind::Bathroom, BATH), (spare, c - a - BATH)];
         }
@@ -389,6 +407,9 @@ pub fn rewall(b: &mut Building, storey: usize) {
         }
     }
     st.walls = walls;
+    if usage == Usage::Townhouse {
+        crate::townhouse::wall_up(b, storey);
+    }
 }
 
 fn assembly_for(u: Usage, c: Construction, kinds: [Option<RoomKind>; 2]) -> WallAssembly {
@@ -456,7 +477,7 @@ fn windows(u: Usage, c: Construction, st: &Storey, walls: &mut [Wall], entry: Op
         };
         let mut from = 0.0;
         if entry == Some(i) {
-            let width = if u == Usage::House { 0.95 } else { 1.9 };
+            let width = if u.is_house() { 0.95 } else { 1.9 };
             let along = if len > 5.0 { len * 0.5 } else { width / 2.0 + 0.35 };
             push(w, OpeningStyle::ExteriorDoor, along, width, 0.0, 2.1, room.id);
             from = along + width / 2.0;
@@ -474,7 +495,7 @@ fn windows(u: Usage, c: Construction, st: &Storey, walls: &mut [Wall], entry: Op
             }
             (RoomKind::Kitchen, _) => (OpeningStyle::DoubleHung, 1.2, 1.1, 1.05, 2.6),
             (RoomKind::Classroom, _) => (OpeningStyle::FixedWindow, 1.8, 0.9, 1.8, 2.3),
-            _ if u == Usage::House => (OpeningStyle::DoubleHung, 0.95, 0.7, 1.45, 2.3),
+            _ if u.is_house() => (OpeningStyle::DoubleHung, 0.95, 0.7, 1.45, 2.3),
             _ => (OpeningStyle::DoubleHung, 1.15, 0.75, 1.6, 2.4),
         };
         let height = f64::min(height, st.height - sill - 0.45);
@@ -542,7 +563,7 @@ fn doors(u: Usage, st: &Storey, walls: &mut [Wall]) {
         reached.push(to);
         let len = walls[i].length();
         let open = matches!(kt, RoomKind::StairHall)
-            || u == Usage::House && matches!(kt, RoomKind::Living | RoomKind::Dining | RoomKind::Kitchen)
+            || u.is_house() && matches!(kt, RoomKind::Living | RoomKind::Dining | RoomKind::Kitchen)
             || matches!((kf, kt), (RoomKind::Living, RoomKind::Kitchen) | (RoomKind::Kitchen, RoomKind::Living));
         let (style, width) = match kt {
             RoomKind::Lift => (OpeningStyle::LiftDoor, 1.0),

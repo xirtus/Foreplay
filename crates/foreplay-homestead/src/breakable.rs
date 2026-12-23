@@ -104,7 +104,10 @@ fn plain(p: &Part) -> (Look, [f32; 3]) {
 /// Every piece of a finished house that can come off. Without `furniture` the rooms are left out.
 #[must_use]
 pub fn skin(b: &Building, options: &DressOptions) -> Skin {
-    let mut m = HouseMesh::default();
+    let mut m = HouseMesh {
+        age: options.age,
+        ..HouseMesh::default()
+    };
     for s in 0..b.storeys.len() {
         for w in 0..b.storeys[s].walls.len() {
             let wall = &b.storeys[s].walls[w];
@@ -140,6 +143,7 @@ pub fn skin(b: &Building, options: &DressOptions) -> Skin {
         yard::yard(b, options.grass, &mut m);
     }
 
+    m.wear_down(&dress::levels(b));
     let boxes = boxes(&m);
     let mut out = Skin::default();
     let mut sheets = Vec::new();
@@ -300,7 +304,13 @@ fn hold(f: &mut Frame, first: usize) {
 fn built(look: Look) -> bool {
     !matches!(
         look,
-        Look::Lawn | Look::Soil | Look::Leaf | Look::Asphalt | Look::Water
+        Look::Lawn
+            | Look::Soil
+            | Look::Bed
+            | Look::Ground
+            | Look::Leaf
+            | Look::Asphalt
+            | Look::Water
     )
 }
 
@@ -325,7 +335,7 @@ fn stuff(p: &Piece) -> (Material, [f32; 3]) {
         Look::Siding => (Material::Siding, paint),
         Look::Glass | Look::Mirror => (Material::Glass, BARE),
         Look::Osb => (Material::Osb, BARE),
-        Look::Varnish => (Material::Oak, paint),
+        Look::Varnish | Look::Floorboard => (Material::Oak, paint),
         Look::Steel | Look::Brass | Look::BlackMetal | Look::Chrome => (Material::Steel, paint),
         Look::Fabric | Look::Carpet | Look::Leather => (Material::Fabric, paint),
         Look::Plastic | Look::Glow => (Material::Plastic, paint),

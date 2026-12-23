@@ -27,6 +27,8 @@ mod rock;
 mod shaft;
 mod space;
 mod spec;
+mod thin;
+mod works;
 
 use bevy_math::Vec3;
 use foreplay_quarry::grid::{Grid, layers};
@@ -34,7 +36,7 @@ use foreplay_quarry::mesh::{Soup, coarser_held, nets};
 use foreplay_quarry::noise::{Rng, fbm, noise, smooth};
 use foreplay_quarry::{Rock, StoneSpec, quarry};
 use space::{Space, join};
-pub use spec::{CaveKind, CaveSpec, Layer, Pool, Room, Shaft, Stop, Walker};
+pub use spec::{CaveKind, CaveSpec, Layer, Pool, Room, Shaft, Stop, Walker, Works};
 
 /// The surface look, WGSL: `cave_look(...)`. Paste [`foreplay_quarry::ROCK_LOOK_WGSL`] before it.
 pub const CAVE_LOOK_WGSL: &str = include_str!("../shaders/cave_look.wgsl");
@@ -52,7 +54,7 @@ pub struct Vertex {
     pub fresh: f32,
     /// Open air around the point.
     pub open: f32,
-    /// Calcite laid over the rock.
+    /// Calcite laid over the rock. In a mined tunnel, 1 where it was blasted.
     pub calcite: f32,
     pub wet: f32,
     /// Clay, sand and grit of the floor.
@@ -65,6 +67,11 @@ pub enum Part {
     Wall,
     Dripstone,
     Water,
+    /// Posts, caps, boards and sleepers of a mined tunnel. The channels hold the wood's own
+    /// frame: see [`works`].
+    Timber,
+    /// Rails.
+    Iron,
 }
 
 /// A mesh, counter-clockwise seen from the air.
@@ -156,6 +163,17 @@ impl Walk {
     }
 }
 
+/// Two posts and the cap on them, as lines through their middles: what a body or a camera meets,
+/// and where a lantern can hang. The rock's grid does not hold them.
+#[derive(Clone, Copy, Debug)]
+pub struct TimberSet {
+    /// Foot and head of each post.
+    pub posts: [[Vec3; 2]; 2],
+    pub cap: [Vec3; 2],
+    pub post_radius: f32,
+    pub cap_radius: f32,
+}
+
 #[derive(Clone, Debug)]
 pub struct Cave {
     pub tiles: Vec<Tile>,
@@ -164,6 +182,9 @@ pub struct Cave {
     pub formations: Vec<Formation>,
     /// Still water of the pools, flat at each level.
     pub water: Piece,
+    /// Levels of detail of each thing the miners left, finest first. None of it is in `grid`.
+    pub works: Vec<Vec<Piece>>,
+    pub sets: Vec<TimberSet>,
     pub kit: Vec<Rock>,
     pub stones: Vec<Loose>,
     pub hole: Hole,
@@ -234,7 +255,7 @@ pub fn carve(spec: &CaveSpec, ground: Option<Ground>) -> Result<Cave, String> {
         let mut d = s.vault;
         if d > -2.6 {
             if d < (spec.bed * 2.5).max(1.5) {
-                d = walls.at(p, d);
+                d = walls.at(p, &s);
             }
             // grit on the floor
             let q = p + off;
@@ -250,7 +271,7 @@ pub fn carve(spec: &CaveSpec, ground: Option<Ground>) -> Result<Cave, String> {
     // proud corners wear back a little
     let proud = g.solid((h * 2.5).max(0.14));
     let wear = if spec.kind == CaveKind::Hewn {
-        0.10
+        0.10 - 0.06 * spec.blasted
     } else {
         0.22
     };
@@ -304,11 +325,14 @@ pub fn carve(spec: &CaveSpec, ground: Option<Ground>) -> Result<Cave, String> {
         }
     }
     let walk = walk(spec, &g);
+    let (works, sets) = works::build(spec, &space, &g, |p| look.open(p));
     Ok(Cave {
         tiles,
         dripstone,
         formations: drip.formations,
         water: water(&space, &g),
+        works,
+        sets,
         kit,
         stones,
         hole,
@@ -524,6 +548,9 @@ impl<'a> Look<'a> {
                 calcite = calcite.max(smooth(0.35, 0.05, pool));
             }
         }
+        if self.spec.kind == CaveKind::Hewn {
+            calcite = s.blast;
+        }
         Vertex {
             pos: p.to_array(),
             normal: n.to_array(),
@@ -532,7 +559,11 @@ impl<'a> Look<'a> {
             open: self.open(p),
             calcite,
             wet: wet.clamp(0.0, 1.0),
-            dirt: dirt * (1.0 - calcite),
+            dirt: if self.spec.kind == CaveKind::Hewn {
+                dirt
+            } else {
+                dirt * (1.0 - calcite)
+            },
         }
     }
 }
@@ -851,6 +882,8 @@ pub fn cook_id() -> u64 {
         include_bytes!("shaft.rs"),
         include_bytes!("space.rs"),
         include_bytes!("spec.rs"),
+        include_bytes!("thin.rs"),
+        include_bytes!("works.rs"),
     ];
     code.iter()
         .flat_map(|f| f.iter())

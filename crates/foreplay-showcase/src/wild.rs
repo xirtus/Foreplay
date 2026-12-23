@@ -27,6 +27,7 @@ fn config(seed: u64) -> MapConfig {
 pub fn layout(seed: u64) -> Layout {
     let mut lay = Layout::new();
     grow(&mut lay, &config(seed)).expect("the island's land");
+    lay.open_mine();
     lay
 }
 
@@ -71,6 +72,7 @@ fn grow(lay: &mut Layout, config: &MapConfig) -> foreplay_terrain::Result<()> {
     }
     lay.paint_forest();
     lay.cliff = crate::cliff::Cliff::build(lay);
+    lay.shelves = crate::ledge::grow(lay);
     eprintln!("[wild] {} trails, {} roads, {} in {:?}", lay.trails.len(), lay.roads.len(), if read { "read" } else { "grown" }, t.elapsed());
     Ok(())
 }

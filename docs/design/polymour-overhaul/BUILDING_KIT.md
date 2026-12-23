@@ -1,0 +1,40 @@
+# The free set of procedural buildings
+
+All landmark recipes live in `crates/foreplay-polyamour` (MPL-2.0) and are listed in `landmark_set.rs`. If a building is in that list it is part of the released set.
+
+## Read first
+
+1. `src/building_model.rs`: `BuildingModel`, the one thing every recipe returns.
+2. `src/building_trim.rs`: `sweep`, `lathe`, `soft_box`, `plate`, `tube`, windows and doors, `stone_paths` (cuts a moulding into stones), `cut_to_cells`.
+3. The kit nearest to your building:
+
+| Kit | Files | For |
+|---|---|---|
+| Classical | `classical*.rs` | the five orders, entablatures, pediments, colonnades, balustrades, ashlar walls, windows with hoods, stairs |
+| Roman | `roman_arch.rs` | arch rings of wedge stones, arcades (straight, round, oval), barrel and groin vaults, coffered domes with an oculus |
+| Iron and glass | `iron_glass.rs` | rolled bars, rivets, lattice and plate girders, arched ribs, glazing, whole halls |
+| Depth for walls | `wall_relief.rs`, `knotwork.rs`, `carved_wall.rs` | sunk inlaid panels, bracket galleries, carved interlace, Spanish Gothic arcades and nets |
+| Brick and roofs | `building_pieces.rs`, `building_roof.rs`, `building_openings.rs` | brick bonds, slates and tiles on any roof, openings |
+
+4. An example to copy: `crates/foreplay-tessera-scatter/examples/classical/` for a building in a landscape, `examples/roman/` for people, trees and light inside, `examples/iron_glass/` for see-through glass and water. All of them draw with `examples/townhouse/render.rs`.
+
+## Adding a landmark
+
+1. Your own file(s): `src/<set>_<name>.rs` with a spec struct (the measures as fields, `Default` = the real building) and `pub fn name(&Spec) -> Result<BuildingModel, Error>`. Add the `pub mod` line in `lib.rs`.
+2. `pub const SET: &[Landmark]` in your file, and one line for it in `SETS` in `landmark_set.rs`.
+3. Your own example folder for pictures. Do not edit the townhouse renderer, `building_model.rs` or a kit another set uses without asking its owner; additions are welcome, changed behaviour is not.
+4. Tests in your own file: the main measures within 2 % of published ones with the source in a comment, sizes changed by 40 % still build, the same input gives the same output.
+
+## Rules for the model
+
+- Y up, metres, real size. When a size changes, the number of parts changes; parts are not stretched.
+- One piece per part that a mason, carpenter or smith would set. At most 40,000 pieces for a building (a great cathedral may take 70,000); use panels for small bricks and for what nobody sees up close.
+- One `Stuff` per piece. `bears` is true for what carries load. One closed floor outline per `Storey`.
+- Pieces that touch really touch (joints under 3 mm). List a `Contact` where boxes cannot show it, as between the wedge stones of an arch.
+- Reuse shapes by placing them many times, and give heavy ones detail levels.
+- The ground is never flat or empty.
+- Look at the pictures next to photographs: outline and proportions first, then the rhythm of openings, then the depth of mouldings, then stone colour and weather.
+
+## Studying
+
+Study as deeply as you like: published measured drawings (HABS and HAER are in the public domain), manuals, installed programs, papers, existing models. Then write down in your own words what you learned (measures, rules, order of steps), and build from those notes with our own design. Nothing taken from a proprietary program or from someone's model goes into the repository: no meshes, textures, files, code or copied text. Measures of a building are facts and may be used; name the source.
