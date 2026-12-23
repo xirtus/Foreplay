@@ -580,17 +580,20 @@ pub fn skin_albedo(p: Vec3, r: &RegionSample, look: &SkinLook) -> Vec3 {
             fbm(p * 0.6 + Vec3::splat(5.0), 2, look.seed ^ 0xf3ed),
         );
         let zone = (sun * (0.35 + 0.65 * cluster)).min(1.2);
-        let (d, id) = worley(p / 0.15, look.seed ^ 0xf3ec);
-        let keep = smoothstep(1.0 - look.freckles * zone * 0.75, 1.0, id);
-        let size = 0.18 + 0.22 * (id * 17.0).fract();
-        let spot = smoothstep(size, size * 0.3, d) * keep;
-        mel += spot * (0.12 + 0.28 * (id * 7.0).fract());
-        // Larger, fainter ones among them, with ragged edges.
-        let rag = Vec3::splat(0.05 * fbm(p * 9.0, 2, look.seed ^ 0xf3ef));
-        let (d, id) = worley((p + rag) / 0.36, look.seed ^ 0xf3ee);
-        let keep = smoothstep(1.0 - look.freckles * (0.45 * r.face + 0.5 * zone), 1.0, id);
-        let size = 0.14 + 0.24 * (id * 13.0).fract();
-        mel += smoothstep(size, size * 0.55, d) * keep * (0.18 + 0.3 * (id * 5.0).fract());
+        // Ragged outlines and soft edges, faint against the skin, so they sit in it
+        // instead of on it.
+        let rag = p + Vec3::splat(0.03 * fbm(p * 14.0, 2, look.seed ^ 0xf3ef));
+        let (d, id) = worley(rag / 0.13, look.seed ^ 0xf3ec);
+        let keep = smoothstep(1.0 - look.freckles * zone * 1.1, 1.0, id);
+        let size = 0.22 + 0.3 * (id * 17.0).fract();
+        let mut spot = smoothstep(size, size * 0.2, d) * keep * (0.2 + 0.35 * (id * 7.0).fract());
+        // Larger, fainter ones among them.
+        let (d, id) = worley(rag / 0.31, look.seed ^ 0xf3ee);
+        let keep = smoothstep(1.0 - look.freckles * (0.15 * r.face + 0.75 * zone), 1.0, id);
+        let size = 0.16 + 0.24 * (id * 13.0).fract();
+        spot += smoothstep(size, size * 0.25, d) * keep * (0.2 + 0.3 * (id * 5.0).fract());
+        mel += spot;
+        blood += 0.6 * spot;
     }
     // A few moles.
     {
@@ -677,9 +680,11 @@ pub fn head_atlas_uv(p: Vec3) -> Option<[f32; 2]> {
 
 /// Specular roughness 0..1 at rest point `p`.
 #[must_use]
-pub fn skin_roughness(r: &RegionSample) -> f32 {
+pub fn skin_roughness(r: &RegionSample, look: &SkinLook) -> f32 {
     let t_zone = (r.forehead * 0.8 + r.nose).min(1.0);
-    0.41 - 0.14 * t_zone - 0.09 * r.nose - 0.17 * r.lids - 0.2 * r.lips
+    // Older skin makes less oil.
+    let dry = 0.12 * face_age(look) * (1.0 - r.lids) * (1.0 - r.lips);
+    0.4 + dry - 0.14 * t_zone - 0.11 * r.nose - 0.17 * r.lids - 0.2 * r.lips
 }
 
 /// Iris colour at `rho` (0 pupil edge .. 1 limbus) and angle `theta`.
