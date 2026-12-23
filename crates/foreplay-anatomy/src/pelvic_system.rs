@@ -65,6 +65,24 @@ pub const MALE_SHAFT_SUFFIXES: &[&str] = &[
     "pelvic_foreskin",
 ];
 
+/// Extra female-only tissue groups after the common seven: clitoral glans and
+/// hood, labia majora/minora L/R and the vestibular bulbs L/R (all original
+/// proxy tet volumes placed anterior to the canal).
+pub const FEMALE_EXTRA_SUFFIXES: &[&str] = &[
+    "pelvic_clitoris_glans",
+    "pelvic_clitoris_hood",
+    "pelvic_labia_majora_l",
+    "pelvic_labia_majora_r",
+    "pelvic_labia_minora_l",
+    "pelvic_labia_minora_r",
+    "pelvic_vestibular_bulb_l",
+    "pelvic_vestibular_bulb_r",
+];
+
+/// Extra male-only tissue groups after `MALE_SHAFT_SUFFIXES`: scrotum wall and
+/// the bilateral testicular lobes.
+pub const MALE_EXTRA_SUFFIXES: &[&str] = &["pelvic_scrotum", "pelvic_testis_l", "pelvic_testis_r"];
+
 /// Counts of what an optional pelvic slice added.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PelvicSliceSummary {
@@ -407,6 +425,74 @@ pub fn with_pelvic_system(
             false,
             true,
         );
+        // Female-only external / erectile structures (proxy tet volumes).
+        let gb = base + GROUP_SUFFIXES.len() as u32; // 24
+        // clitoral glans (slim tet ellipsoid just above the introitus)
+        b.tube(
+            [0.0, y0 - 0.0215 * h, z0 + 0.0155 * h],
+            [0.0, y0 - 0.0180 * h, z0 + 0.0162 * h],
+            (0.0022 * h, 0.0022 * h),
+            (0.0032 * h, 0.0028 * h),
+            3,
+            6,
+            &|_k, _j| gb,
+            false,
+            false,
+        );
+        // clitoral hood: ring around the glans, circumferential fibre guides
+        b.tube(
+            [0.0, y0 - 0.0235 * h, z0 + 0.0150 * h],
+            [0.0, y0 - 0.0155 * h, z0 + 0.0165 * h],
+            (0.0042 * h, 0.0040 * h),
+            (0.0060 * h, 0.0058 * h),
+            4,
+            8,
+            &|_k, _j| gb + 1,
+            false,
+            true,
+        );
+        // labia majora L/R (thin walled tet sleeves flanking the introitus)
+        for (i, sx) in [(0usize, 1.0f32), (1, -1.0)] {
+            b.tube(
+                [sx * 0.0085 * h, y0 - 0.030 * h, z0 + 0.0140 * h],
+                [sx * 0.0085 * h, y0 - 0.005 * h, z0 + 0.0135 * h],
+                (0.0015 * h, 0.0017 * h),
+                (0.0040 * h, 0.0038 * h),
+                4,
+                6,
+                &|_k, _j| gb + 2 + i as u32,
+                false,
+                false,
+            );
+        }
+        // labia minora L/R (circumferential guides; dynamic gate candidate)
+        for (i, sx) in [(0usize, 1.0f32), (1, -1.0)] {
+            b.tube(
+                [sx * 0.0045 * h, y0 - 0.029 * h, z0 + 0.0155 * h],
+                [sx * 0.0045 * h, y0 - 0.012 * h, z0 + 0.0150 * h],
+                (0.0008 * h, 0.0010 * h),
+                (0.0018 * h, 0.0022 * h),
+                4,
+                6,
+                &|_k, _j| gb + 4 + i as u32,
+                false,
+                true,
+            );
+        }
+        // vestibular bulbs L/R (deeper erectile tissue beside the canal)
+        for (i, sx) in [(0usize, 1.0f32), (1, -1.0)] {
+            b.tube(
+                [sx * 0.0060 * h, y0 - 0.026 * h, z0 + 0.0110 * h],
+                [sx * 0.0060 * h, y0 - 0.017 * h, z0 + 0.0090 * h],
+                (0.0012 * h, 0.0012 * h),
+                (0.0030 * h, 0.0030 * h),
+                3,
+                6,
+                &|_k, _j| gb + 6 + i as u32,
+                false,
+                false,
+            );
+        }
     }
 
     // Urethra: a narrow hollow tube from the bladder neck to the perineum
@@ -483,6 +569,33 @@ pub fn with_pelvic_system(
             false,
             true,
         );
+        // Male extra structures: scrotum wall (fibre guides, dynamic gate) and
+        // bilateral testicular lobes. `MALE_EXTRA_SUFFIXES` starts at gb+7.
+        let eb = gb + MALE_SHAFT_SUFFIXES.len() as u32;
+        b.tube(
+            [0.0, y0 - 0.060 * h, z0 + 0.0200 * h],
+            [0.0, y0 - 0.042 * h, z0 + 0.0220 * h],
+            (0.0105 * h, 0.0100 * h),
+            (0.0135 * h, 0.0130 * h),
+            4,
+            8,
+            &|_k, _j| eb,
+            false,
+            true,
+        );
+        for (i, sx) in [(0usize, 1.0f32), (1, -1.0)] {
+            b.tube(
+                [sx * 0.0050 * h, y0 - 0.056 * h, z0 + 0.0210 * h],
+                [sx * 0.0050 * h, y0 - 0.049 * h, z0 + 0.0210 * h],
+                (0.0030 * h, 0.0030 * h),
+                (0.0048 * h, 0.0048 * h),
+                3,
+                6,
+                &|_k, _j| eb + 1 + i as u32,
+                false,
+                false,
+            );
+        }
     }
 
     // Append tets / groups.
@@ -519,6 +632,18 @@ pub fn with_pelvic_system(
     if male_shaft_group_base.is_some() {
         for suffix in MALE_SHAFT_SUFFIXES {
             arrays.tissue_group_names.push(pack_fixed_name(suffix));
+        }
+    }
+    match sex {
+        PelvicSex::Female => {
+            for suffix in FEMALE_EXTRA_SUFFIXES {
+                arrays.tissue_group_names.push(pack_fixed_name(suffix));
+            }
+        }
+        PelvicSex::Male => {
+            for suffix in MALE_EXTRA_SUFFIXES {
+                arrays.tissue_group_names.push(pack_fixed_name(suffix));
+            }
         }
     }
     let _ = t0;

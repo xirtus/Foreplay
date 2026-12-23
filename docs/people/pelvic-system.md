@@ -50,13 +50,13 @@ PelvicSliceSummary)`:
 | male shaft tet chain, 8 sectors, 7 stations → 5 shaft segments + glans | — | 6 control groups (288 tets / 112 verts) |
 | tissue groups appended | 7 | 13 |
 
-Additional control-topology groups after the six common groups: `pelvic_anal_canal_wall` (+6, both sexes) and male-only `pelvic_shaft_01..05` + `pelvic_glans` (+7..+12) + `pelvic_foreskin` (+13).
+Additional control-topology groups after the six common groups: `pelvic_anal_canal_wall` (+6, both sexes); female-only `pelvic_clitoris_glans` (+7), `pelvic_clitoris_hood` (+8), `pelvic_labia_majora_l/_r` (+9/+10), `pelvic_labia_minora_l/_r` (+11/+12), `pelvic_vestibular_bulb_l/_r` (+13/+14); male-only `pelvic_shaft_01..05` (+7..+11), `pelvic_glans` (+12), `pelvic_foreskin` (+13), `pelvic_scrotum` (+14), `pelvic_testis_l/_r` (+15/+16).
 
 Counts (default 1.75 m asset): base 1,096 tets / 599 tet verts / 1,368 skin
 verts / 17 tissue groups → female **1,648 tets, 843 tet verts, 1,440 skin
-verts, 24 groups**; male **1,744 tets, 875 tet verts, 1,400 skin verts, 31
-groups** (incl. the male shaft + foreskin control topology). New data: female 552 tets / 244 tet verts / 72 skin verts / 112
-skin tris / 208 fibre points; male 648 / 276 / 32 / 48 / 128.
+verts, 32 groups**; male **2,032 tets, 1,011 tet verts, 1,400 skin verts, 34
+groups** (incl. the male shaft + foreskin + scrotum/testis control topology). New data: female 1,344 tets / 608 tet verts / 72 skin verts / 112
+skin tris / 368 fibre points; male 936 / 412 / 32 / 48 / 192.
 
 Group table additions (after the six common groups below):
 `pelvic_anal_canal_wall` (+6, both sexes); male-only `pelvic_shaft_01..05`
@@ -80,6 +80,8 @@ Appended `tissue_group_names` (ids = old group count + index):
 | +7..+11 | pelvic_shaft_01..05 | male only: five shaft-segment tet volumes (8-sector × 7-station tube) |
 | +12 | pelvic_glans | male only: distal segment tet volume |
 | +13 | pelvic_foreskin | male only: 4-station × 8-sector hollow ring tet sleeve around the distal shaft/glans, circumferential fibre guides |
+| +7..+14 | female-only | clitoris glans (3×6 tube), clitoris hood (4×8 ring, guides), labia majora L/R (4×6 sleeves), labia minora L/R (4×6, guides), vestibular bulbs L/R (3×6) |
+| +14..+16 | male-only | pelvic_scrotum (4×8 ring, guides), pelvic_testis_l, pelvic_testis_r (3×6 tubes) |
 
 These are **solver activation groups** (per-tet group ids), not yet canonical
 `MuscleGroup` lofts: no distinct muscle-vertex triangles, `Attachment`s,
@@ -308,6 +310,29 @@ foreskin control group, not a PelvicState morph. It is smaller than the
 canal/anal contraction because the ring is small and the bridge coverage
 anchors constrain it; honestly noted as ~4.7 %, not claiming ≥5 %.
 
+### Remaining named structures added (this pass)
+
+Female-only tet volumes (proxy, original placement anterior to the canal):
+`pelvic_clitoris_glans` (3×6 tube, 72 tets/36 verts), `pelvic_clitoris_hood`
+(4×8 ring, 144 tets/64 verts, circumferential guides), `pelvic_labia_majora_l/_r`
+(2 × 4×6 sleeves, 216 tets/96 verts), `pelvic_labia_minora_l/_r`
+(2 × 4×6 sleeves, 216 tets/96 verts, guides), `pelvic_vestibular_bulb_l/_r`
+(2 × 3×6 tubes, 144 tets/72 verts).
+Male-only: `pelvic_scrotum` (4×8 ring around the scrotal region, 144
+tets/64 verts, guides), `pelvic_testis_l/_r` (2 × 3×6 tubes, 144 tets/72
+verts). New: female 792 tets / 364 verts, male 288 tets / 136 verts.
+These are tet tissue groups only (solver-visible); no skin bindings on these
+new external bodies yet (only lumen skin + prior external layer coupling).
+
+New GPU gate `male_scrotum_wall_contracts_under_its_own_group_activation`
+(pelvic_opening_gate.rs): activate only `pelvic_scrotum` → mean radial
+0.02091→0.01996 m, ratio **0.9543 (−4.57 %)**; gate asserts <0.96. Real VBD
+tet deformation; below the 5 % canal/anal level, reported honestly.
+Canal gate after the new female guides: ratios
+[0.8905,0.8695,0.8397,0.8083,0.8524] → **19.17 %**; anal unchanged 18.71 %;
+foreskin 4.74 %; skin gate max 9.39 mm, mean 1.889 mm, introitus ratio
+0.8916 (−10.84 %).
+
 ## Gates
 
 | gate | result |
@@ -319,11 +344,12 @@ anchors constrain it; honestly noted as ~4.7 %, not claiming ≥5 %.
 | lumen is open tube (16 rim edges, no caps) | pass |
 | skin binds to appended tets (unit barycentric, validate) | pass |
 | GPU: activation reaches new groups, bounded, finite | pass (see probe) |
-| GPU: activation contracts the canal lumen ring ≥5 % | **pass** — 19.35 % max at 60 frames after the canonical muscle lofts (latest ratios [0.9024,0.8346,0.8148,0.8065,0.8492]) |
+| GPU: activation contracts the canal lumen ring ≥5 % | **pass** — 19.17 % max at 60 frames (ratios [0.8905,0.8695,0.8397,0.8083,0.8524]) |
 | GPU: activation contracts the anal canal ring ≥5 % (new) | **pass** — 18.71 % max at 60 frames, activating only `pelvic_anal_canal_wall` (ratios [0.8342,0.8129,0.8443,0.8952]) |
-| GPU: activation contracts the male foreskin ring (new) | **pass** — mean radial −3.27 %, best ring −4.74 % at 60 frames (`pelvic_opening_gate.rs` foreskin test; gate threshold best ring <0.97) |
+| GPU: activation contracts the male foreskin ring | **pass** — mean radial −3.27 %, best ring −4.74 % at 60 frames (`pelvic_opening_gate.rs` foreskin test; gate threshold best ring <0.97) |
+| GPU: activation contracts the male scrotum ring (new) | **pass** — mean radial −4.57 % at 60 frames, threshold <0.96 (`pelvic_opening_gate.rs` scrotum test) |
 | canonical MuscleGroup rows mapped to solver tet groups | **pass for 4 female rows** (`pelvic_muscle_solver_activation_map`); male rows unmapped (no male sleeve tet group) |
-| GPU: foreplay-people external pelvic layer follows solved tets | **pass** — 19,481 verts; 11,507 in new tets; latest max 8.98 mm, mean 1.841 mm; introitus mean |x| ratio 0.8892 (−11.1 %) (`pelvic_skin_coupling_gate` test) |
+| GPU: foreplay-people external pelvic layer follows solved tets | **pass** — 19,481 verts; 11,507 in new tets; latest max 9.39 mm, mean 1.889 mm; introitus mean |x| ratio 0.8916 (−10.84 %) (`pelvic_skin_coupling_gate` test) |
 | default behavior unchanged (opt-in coupling) | pass — no default asset/API changes; `person.anatomy` replaced only when the caller does it |
 | product API: `PelvicSkinCoupling::corrected_mesh` end-to-end | pass (same gate test; equals corrected_layer, normals unit) |
 | shaft driver: root anchored, finite, positive volumes, no glans flip | pass (CPU test; max bend 1 rad) |

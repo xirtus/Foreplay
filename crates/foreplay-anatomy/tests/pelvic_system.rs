@@ -7,13 +7,13 @@ fn pelvic_slice_appends_validated_tissue_and_is_deterministic() {
     for (sex, tets, verts, skin, tris, n_groups) in [
         (
             PelvicSex::Female,
-            552usize,
-            244usize,
+            1344usize,
+            608usize,
             72usize,
             112usize,
-            7usize,
+            15usize,
         ),
-        (PelvicSex::Male, 648, 276, 32, 48, 14),
+        (PelvicSex::Male, 936, 412, 32, 48, 17),
     ] {
         let (p, s) = with_pelvic_system(&a, sex).expect("pelvic slice validates");
         assert_eq!(s.group_base as usize, a.tissue_group_names().len());
@@ -190,9 +190,9 @@ fn canonical_pelvic_muscle_lofts_are_appended_with_attachments_and_pins() {
         assert_eq!(p.attachments().len(), a.attachments().len() + 8 * 2);
         assert_eq!(p.pins().len(), a.pins().len() + 8 * 2);
         let guides = if matches!(sex, PelvicSex::Female) {
-            104
+            184
         } else {
-            64
+            96
         };
         assert_eq!(
             p.muscle_fibers().len(),

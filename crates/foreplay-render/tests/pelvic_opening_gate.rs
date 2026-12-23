@@ -265,3 +265,85 @@ fn male_foreskin_ring_contracts_under_its_own_group_activation() {
     );
     let _ = summary;
 }
+
+#[test]
+fn male_scrotum_wall_contracts_under_its_own_group_activation() {
+    use foreplay_anatomy::pelvic_system::pelvic_group_named;
+    let instance = wgpu::Instance::default();
+    let adapter = match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+        apply_limit_buckets: false,
+    })) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("skipping scrotum gate: no wgpu adapter ({e:?})");
+            return;
+        }
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("pelvic scrotum gate"),
+        required_features: wgpu::Features::empty(),
+        required_limits: wgpu::Limits::default(),
+        memory_hints: wgpu::MemoryHints::Performance,
+        trace: wgpu::Trace::default(),
+        experimental_features: wgpu::ExperimentalFeatures::disabled(),
+    }))
+    .expect("device");
+    let base = generate_anatomy(&AnatomyDna::default()).unwrap();
+    let (asset, _summary) = with_pelvic_system(&base, PelvicSex::Male).unwrap();
+    let sg = pelvic_group_named(&asset, "pelvic_scrotum").expect("scrotum group");
+    let tg = pelvic_group_named(&asset, "pelvic_testis_l").expect("testis group");
+    let tets = asset.tetrahedra();
+    let groups = asset.tet_groups();
+    let mut vids: Vec<u32> = (0..tets.len())
+        .filter(|&i| groups[i] == sg)
+        .flat_map(|i| tets[i].iter().copied())
+        .collect();
+    vids.sort_unstable();
+    vids.dedup();
+    assert!(vids.len() > 20);
+    assert!((0..tets.len()).any(|i| groups[i] == tg));
+    let group_count = asset.tissue_group_names().len();
+    let mut genny = GennyCharacter::with_config(&device, asset, &GennyConfig::pelvic()).unwrap();
+    genny.settle(&device, &queue, 1.0).unwrap();
+    let cage = genny.read_cage(&device, &queue).unwrap();
+    let radial = |pos: &[[f32; 3]]| -> f32 {
+        let mut cx = 0.0f32;
+        let mut cz = 0.0f32;
+        for &v in &vids {
+            cx += pos[v as usize][0];
+            cz += pos[v as usize][2];
+        }
+        cx /= vids.len() as f32;
+        cz /= vids.len() as f32;
+        let mut s = 0.0f32;
+        for &v in &vids {
+            let dx = pos[v as usize][0] - cx;
+            let dz = pos[v as usize][2] - cz;
+            s += (dx * dx + dz * dz).sqrt();
+        }
+        s / vids.len() as f32
+    };
+    let rest = radial(&cage);
+    assert!(rest > 0.005 && rest.is_finite());
+    let mut act = vec![0.0f32; group_count];
+    act[sg as usize] = 1.0;
+    for _ in 0..60 {
+        genny
+            .step(
+                &device,
+                &queue,
+                &foreplay_anatomy::pose::PoseSpec::rest(),
+                &act,
+                1.0 / 60.0,
+            )
+            .unwrap();
+    }
+    let after = genny.read_cage(&device, &queue).unwrap();
+    let r1 = radial(&after);
+    let ratio = r1 / rest;
+    eprintln!("scrotum mean radial: {rest:.5} -> {r1:.5} (ratio {ratio:.4})");
+    assert!(ratio < 0.96, "scrotum contraction too small: ratio {ratio}");
+}
