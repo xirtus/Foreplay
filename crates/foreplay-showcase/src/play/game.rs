@@ -815,6 +815,14 @@ impl IslandGame {
                 self.toast("Driving: W/S throttle and brake, A/D steer, Space handbrake, Shift boost, F get out");
             }
         }
+        if input.open && !self.prev_input.open && !busy {
+            let (from, own) = self.driving.map_or((self.anim.pos, None), |i| (self.garage.cars[i].seat_eye(), Some(i)));
+            if let Some((i, k)) = self.garage.door_at(from, own) {
+                let car = &mut self.garage.cars[i];
+                let open = car.shell().is_some_and(|s| !s.door_is_open(k));
+                car.open_door(k, open);
+            }
+        }
         self.garage.fetch_near(self.driving.map_or(self.anim.pos, |i| self.garage.cars[i].pos));
         if let Some(i) = self.driving {
             let vi = VehicleInput {
@@ -1281,7 +1289,7 @@ impl IslandGame {
                 pos: Vec2::new(0.30, 0.965),
                 size_px: 13.0,
                 rgba: dim,
-                text: "E talk  F car  G wingsuit  J jetpack  X roll  B surf  K skate  1-6 weapons  Q melee  Tab bag  V view".into(),
+                text: "E talk  F car  O car door  G wingsuit  J jetpack  X roll  B surf  K skate  1-6 weapons  Q melee  Tab bag  V view".into(),
             },
         ];
         if let Some(s) = &self.survival {
@@ -1296,6 +1304,14 @@ impl IslandGame {
             if let Some(i) = self.garage.nearest_enterable(self.anim.pos) {
                 let _ = i;
                 texts.push(HudText { pos: Vec2::new(0.46, 0.62), size_px: 18.0, rgba: white, text: "F  Drive".into() });
+            }
+            if let Some((i, k)) = self.garage.door_at(self.anim.pos, None) {
+                if let Some(s) = self.garage.cars[i].shell() {
+                    // which side it is on goes without saying
+                    let name = s.doors()[k].name.replace(" left", "").replace(" right", "");
+                    let verb = if s.door_is_open(k) { "Shut" } else { "Open" };
+                    texts.push(HudText { pos: Vec2::new(0.46, 0.66), size_px: 18.0, rgba: white, text: format!("O  {verb} {name}") });
+                }
             }
         }
         if self.view_mode != ViewMode::Free && self.driving.is_none() {

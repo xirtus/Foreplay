@@ -11,7 +11,7 @@ commits or pictures, and no reference pictures or measured drawings in the repos
 | Like | Copy from |
 |---|---|
 | a body that is one smooth shape: vans, wedges, hatchbacks, round cars | `twill.rs`, `calico.rs` (`works::Hull` over a signed distance function) |
-| a low car with crisp folds, a rail cage, an engine of one or two rows, reclined seats | `lame.rs`, `chiffon.rs`, `tulle.rs`, `moire.rs` (`wedge::Drape` through a few lines along the car, `wedge::Cage`, `Legs`, `Mill`) |
+| a low car with crisp folds, a rail cage, an engine of one or two rows, reclined seats | `lame.rs`, `chiffon.rs`, `tulle.rs`, `organdy.rs` (`wedge::Drape` through a few lines along the car, `wedge::Cage`, `Legs`, `Mill`) |
 | a low car with the engine in the middle and a tube frame | `taffeta.rs` |
 | a big car on a frame with a vee-eight in front, a pickup | `brocade.rs`, `corduroy.rs` (`works` has the vee-eight) |
 | an open two-seater with a long nose | `roadster.rs` |
@@ -38,6 +38,13 @@ These names mean something to the driving system: `hood`, `bonnet` or `front lid
 `engine lid`; `front door ~` or `door ~`; `front bumper cover`, `rear bumper cover` (or without `cover`);
 `front tyre ~`, `rear tyre ~`; `windscreen`, `rear window`, `front door glass ~` (or `door glass ~`);
 groups `front ~ corner` and `rear axle`.
+
+Doors, hoods and lids open by those names too, with whatever is fastened to nothing but them. The usual
+way: doors at their front edge, `hood` at the screen, `bonnet` and `front lid` at the nose, the rest at
+the top of their front edge. A car that does it differently (gullwings, a canopy, rear doors hung at the
+back) gets a line in `odd` in `src/live/doors.rs`. A frame under a panel is called `hood frame`,
+`boot lid frame` and so on, or it stays behind. Look at it: `crumple live SKY.hdr out.png --car NAME
+--open all --until 0`.
 
 ## What went wrong before
 
