@@ -18,7 +18,7 @@ not because somebody drew a dented version.
 | Chiffon | glass pyramid on wheels, 1980, three seats with the driver in the middle, gas for springs | about 240 | 1.1 t |
 | Lame | copper wedge 84 cm high, 1970, the windscreen is the door, ten lamps in one slot | about 195 | 0.85 t |
 | Tulle | white saucer, 1970, twelve cylinders under a lid with 24 holes, a canopy that slides forward | about 240 | 0.9 t |
-| Moire | silver four-seater, 1967, two doors of glass down to the sill, honeycomb dash, black tiles over the engine | about 240 | 1.3 t |
+| Organdy | silver four-seater, 1967, two doors of glass down to the sill, honeycomb dash, black tiles over the engine | about 240 | 1.3 t |
 
 The weights of Chiffon and Lame are estimates: none was ever published for cars like them.
 
@@ -110,3 +110,8 @@ let (points, normals) = wreck.skin();
 
 `Vehicle::from_parts` in `foreplay-gameplay` does all of this for a car on its suspension. A
 picture of a light crash: `crumple live SKY out.png --car sateen --until 0.12`.
+
+Doors, hoods, boot lids, tailgates and canopies open on command (`Wreck::swing`, and `Vehicle::open_door`
+in the game; O on the island): each takes along whatever is fastened to nothing else, its latch is undone
+and its hinge stays. A car hit with a door open is hit with a door open, and a door bent out of line no
+longer latches. Which panel opens which way: `src/live/doors.rs`.

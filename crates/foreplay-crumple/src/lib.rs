@@ -43,5 +43,5 @@ garage! {
     chiffon
     lame
     tulle
-    moire
+    organdy
 }
