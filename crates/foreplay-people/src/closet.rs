@@ -140,7 +140,7 @@ pub const CLOSET: [Garment; 42] = [
     made("denim jacket", Design { elastic: Elastic { hem: 0.93, cuff: 0.9, deep: 0.04, ..NONE }, ..top(SHIRT_NECK, sleeve(1.0, 0.10), 0.2, 0.22, hem(0.25, 0.0)) }, Fabric::DENIM, "denim", INDIGO, &[Trim::Collar(0.026, 0.058, 0.022), Trim::Buttons(0.080), Trim::ChestPocket(0.12, 0.17)], 0.4),
     made("leather jacket", Design { open: 0.10, elastic: NONE, ..top(Top::Neck { line: Line::Vee, wide: 0.084, front: 0.17, back: 0.012 }, sleeve(1.0, 0.09), 0.4, 0.18, hem(0.45, 0.0)) }, Fabric::LEATHER, "hide", same([0.016, 0.014, 0.013]), &[Trim::Lapels(0.075), Trim::Collar(0.024, 0.048, 0.010)], 0.7),
     made("suit jacket", Design { open: 0.014, ..top(Top::Neck { line: Line::Vee, wide: 0.082, front: 0.33, back: 0.010 }, sleeve(0.93, 0.05), 0.75, 0.15, hem(0.72, 0.06)) }, Fabric::SUITING, "wool twill", [NAVY, [0.015, 0.020, 0.036]], &[Trim::Lapels(0.082), Trim::Collar(0.026, 0.040, 0.004), Trim::SidePockets], 0.9),
-    made("body armour", top(round(0.088, 0.075), Arms::Strap(0.050), 0.6, 0.17, hem(0.30, 0.0)), Fabric::DENIM, "canvas", same([0.052, 0.056, 0.036]), &[Trim::Plates], 0.2),
+    made("body armour", top(round(0.088, 0.075), Arms::Strap(0.042), 0.6, 0.17, hem(0.30, 0.0)), Fabric::DENIM, "canvas", same([0.052, 0.056, 0.036]), &[Trim::Plates], 0.2),
     // trousers, shorts, skirts
     made("cargo pants", bottom(-0.035, 0.45, 0.06, legs(3.0, 0.25, 0.12, 0.02)), Fabric::TWILL, "canvas", same([0.085, 0.078, 0.050]), &[Trim::Dress, Trim::Cargo, Trim::Belt([0.020, 0.018, 0.016])], 0.1),
     made("jeans", bottom(-0.040, 0.8, 0.03, legs(3.0, 0.55, 0.06, 0.0)), Fabric::DENIM, "denim", INDIGO, &[Trim::Jeans], 0.2),

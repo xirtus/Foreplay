@@ -237,7 +237,8 @@ impl Design {
                         }
                         Arms::Strap(w) => {
                             let b = Vec2::new(wide + w, m.top(wide + w) + up);
-                            let pit = Vec2::new(side(chest + 0.02), chest + 0.03);
+                            // what is worn over a shirt leaves its sleeves room
+                            let pit = Vec2::new(side(chest + 0.02), chest + 0.03 - 0.4 * (self.ease - 0.10).max(0.0));
                             left.push((false, vec![neck]));
                             left.push((true, curve(b, b - Vec2::Y * 0.10, pit - Vec2::X * 0.045, pit)));
                             left.push((false, vec![pit]));
