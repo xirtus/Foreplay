@@ -242,7 +242,7 @@ fn panels(b: &mut Bench) {
     b.sheet("cargo door ~", fold(backs.clone(), 0.0020, 0.018), Finish::Paint, 1.0, 11.0, &mild);
     b.sheet("cargo door frame ~", backs.offset(-0.020).keep(|p| {
         let v = q(p);
-        ((gate(p) + 0.070).min(v.y - 0.070).max(-9.0) * -1.0).min((v.z - 1.02).abs() - 0.045).max(gate(p) + 0.014).max(0.014 - v.y).max(0.016 - cargo_glass(p))
+        (-(gate(p) + 0.070).min(v.y - 0.070).max(-9.0)).min((v.z - 1.02).abs() - 0.045).max(gate(p) + 0.014).max(0.014 - v.y).max(0.016 - cargo_glass(p))
     }).hem(0.003, 0.008, |_| true), Finish::Under, 1.0, 4.5, &mild);
 
     // flat wings: a blunt tip, level over the wheel, and a long slope down to the sill
@@ -373,10 +373,8 @@ fn stern(b: &mut Bench) {
     }
     b.rides("cargo door hinges ~", hinges, Finish::Paint, 0.6, "cargo door ~");
     b.rides("cargo door handle", turned(at(2.940, 0.060, 1.180), Vec3::NEG_Z, &[[0.0, 0.020], [0.016, 0.018], [0.020, 0.0]], 28).with(&rod(at(2.965, 0.060, 1.180), at(2.968, 0.060, 1.090), 0.0075)), Finish::Chrome, 0.5, "cargo door left");
-    for (n, u, on) in [("rear mud flap ~", 2.665f32, "quarter panel ~")] {
-        b.stage = 2;
-        b.rides(n, Mesh::grid(14, 14, move |s, t| at(u + 0.030 * s * s, 0.600 + 0.200 * t, 0.625 - 0.290 * s)).thick(0.006), Finish::Rubber, 1.2, on);
-    }
+    b.stage = 2;
+    b.rides("rear mud flap ~", Mesh::grid(14, 14, |s, t| at(2.665 + 0.030 * s * s, 0.600 + 0.200 * t, 0.625 - 0.290 * s)).thick(0.006), Finish::Rubber, 1.2, "quarter panel ~");
 }
 
 fn trim(b: &mut Bench) {
