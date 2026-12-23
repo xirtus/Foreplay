@@ -8,12 +8,13 @@ use crate::render::Pages;
 
 const DOTS: usize = 448;
 
-/// The Passion in sixteen pictures and the panel without one, as `foreplay-tableau` painted them
-/// (`station OUT.png NUMBER --panel --per 788`, halved).
+/// The Passion in sixteen pictures and six panels of three medallions each, as `foreplay-tableau`
+/// painted them (`station OUT.png NUMBER --panel --per 788` and `station OUT.png field PAGE --panel
+/// --per 788`, halved).
 pub fn passion() -> crate::render::Res<Pages> {
     let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../foreplay-tableau/windows");
     let mut size = [0; 2];
-    let layers = (0..17).map(|i| {
+    let layers = (0..22).map(|i| {
         let page = image::open(from.join(format!("{i:02}.jpg")))?.flipv().to_rgba8();
         size = [page.width(), page.height()];
         Ok(halvings(size, page.into_raw()))

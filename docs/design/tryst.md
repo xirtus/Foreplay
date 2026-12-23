@@ -42,7 +42,7 @@ and scripts leave that file out, so their pictures are the same everywhere.
 
 | Setting | `--set` | Choices (default first) |
 |---|---|---|
-| Waterfall | `falls` | `gemini` (Neptune's), `clear`, `clumps`, `strands`, `pour` |
+| Waterfall | `falls` | `gemini` (Neptune's), `clear`, `threads`, `clumps`, `strands`, `pour` |
 | Spray and mist | `spray` | `normal`, `light`, `heavy` |
 | Forest floor | `floor` | `simple`, `full` (Tessera) |
 | Brighter woods | `bright-woods` | `off`, `on` |
@@ -132,9 +132,25 @@ stays as it was. Neptune turned a sheet white wherever it ran within about a met
 on the new cliff is nearly everywhere; `set_whiteness` keeps a fifth of that. The white streaks are
 replaced by `FallsLook::drops`: loose drops that show the scene behind them upside down, with a
 dark rim, the sky on the edge and the sun as a point, as in `foreplay-raindrops`. They tear off, and
-splash up, in bursts of 24. While the picture is open (6.5 ms) a drop draws a short thread, and one
+splash up, in bursts of 24. While the picture is open (8.5 ms) a drop draws a short thread, and one
 smaller than a pixel is drawn a pixel wide at its own share, so far water glitters without turning
 to snow. Look at single drops with `--views 03f_falls_drops`.
+
+## Clear threads: simulate once, play back
+
+`falls=threads` draws clear water that tears by itself. `foreplay_tryst::film` simulates one patch of
+a falling sheet at start: particles on a grid (particle-in-cell, Harlow 1964) in a frame that
+stretches with free fall. Turbulence gathers the water into threads, holes open between them and
+surface tension beads the ends. The patch repeats sideways and in time, about 2 s on one core.
+
+The thickness is kept as 40 layers of 256 x 512 bytes, one per step of time in the air. The shader
+looks up the layer for how long the water has been falling and the spot for when and where it left the
+lip, so nothing is simulated while playing. Thickness gives the holes, its slope bends the rock behind
+and catches the sun, and a longer sample along the fall gives motion blur. A slow billow over each
+sheet keeps the sun from lighting a whole ledge at once. Neptune's haze and a few lens drops stay.
+
+The lens drops, here and in `falls=clear`, are now half as bright and leave longer streaks.
+Not timed on a real graphics card.
 
 ## Step 4, first part: the skyline
 
