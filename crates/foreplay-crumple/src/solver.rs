@@ -171,7 +171,7 @@ pub struct Crash {
     /// Force on each wall, newtons, smoothed over half a millisecond.
     pub wall_force: Vec<f32>,
     gravity: f32,
-    dt: f32,
+    pub dt: f32,
     // node -> its shares of element forces
     share_at: Vec<u32>,
     share: Vec<u32>,

@@ -62,3 +62,19 @@ cargo run --release -p foreplay-crumple --features render -- film SKY frames --s
 
 `crash --deck FILE` reads a crash-laboratory keyword deck you have downloaded yourself (`deck.rs`,
 `lab.rs`). None is included here.
+
+## Wrecking them while somebody drives
+
+`live` holds the light version: every part keeps its place, weight, welds and bolts, but a pressing
+hangs on a handful of nodes. A whole crash costs some 20 ms of processor time.
+
+```rust
+let pattern = Arc::new(Pattern::new(&poplin::CAR)); // ten seconds; `to_bytes` keeps it
+let mut wreck = Wreck::new(pattern);
+wreck.place(at, turn, speed, spin);
+wreck.step(&faces);                                 // half a millisecond, against what it touches
+let (points, normals) = wreck.skin();
+```
+
+`Vehicle::from_parts` in `foreplay-gameplay` does all of this for a car on its suspension. A
+picture of a light crash: `crumple live SKY out.png --car sateen --until 0.12`.

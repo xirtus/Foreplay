@@ -351,7 +351,9 @@
       "Rig",
       "Crash",
       "Mesh",
-      "Scene"
+      "Scene",
+      "live::Pattern",
+      "live::Wreck"
     ],
     "used_by": [],
     "controls": {},
@@ -368,7 +370,7 @@
       "crates/foreplay-crumple/README.md"
     ],
     "repo": "",
-    "notes": "Not real time: it is the reference that the drivable cars in `vehicles` are to be fitted to. Pictures and films: crates/foreplay-crumple/README.md. Tests: cargo test --release -p foreplay-crumple."
+    "notes": "Two solvers over the same parts: the slow one (`crash`, `film`) is the reference; `live` wrecks any of the cars in real time and is what `vehicles` drives. Pictures and films: crates/foreplay-crumple/README.md. Tests: cargo test --release -p foreplay-crumple."
   },
   {
     "id": "destruction",
@@ -2488,19 +2490,22 @@
     "id": "vehicles",
     "name": "Cars (crush, damage, xtricky surfaces)",
     "category": "gameplay",
-    "summary": "Drivable cars with suspension, gears, surface grip, crush damage, losing doors and hoods, wrecks and debris; 13 car models in the showcase garage.",
+    "summary": "Drivable cars with suspension, gears, surface grip, crush damage, losing doors and hoods, wrecks and debris. Five are made of all their real parts (`crumple`) and fold, tear and shed them in real time; 13 more models in the showcase garage.",
     "status": "shipping",
     "crate": "foreplay-gameplay",
     "paths": [
       "crates/foreplay-gameplay/src/vehicle",
       "crates/foreplay-showcase/src/play/drive.rs",
-      "crates/foreplay-showcase/src/play/drive"
+      "crates/foreplay-showcase/src/play/drive",
+      "crates/foreplay-crumple/src/live.rs"
     ],
     "entry": [
       "Vehicle",
       "VehicleArchetype",
       "VehicleInput",
-      "Garage"
+      "Garage",
+      "Vehicle::from_parts",
+      "Garage::order_parts_cars"
     ],
     "used_by": [
       "crates/foreplay-showcase/src/play/drive.rs"
@@ -2513,7 +2518,8 @@
     },
     "depends": [
       "avatar-locomotion",
-      "surfaces"
+      "surfaces",
+      "crumple"
     ],
     "tags": [
       "sandbox",
@@ -2522,7 +2528,7 @@
     "license": "MPL-2.0",
     "docs": [],
     "repo": "",
-    "notes": "Planned: xtricky crawler drivetrain (4L), ruts, mud coat, fords. Report: /mnt/project-files/suprasurfer-island/reports/xtricky-driving-integration.md"
+    "notes": "The five cars park on the coast road near the harbour once worked out (kept in the cache folder afterwards). `--spawn parts` lines them up, `--spawn parts_crash` sets up a ram. Planned: xtricky crawler drivetrain (4L), ruts, mud coat, fords. Report: /mnt/project-files/suprasurfer-island/reports/xtricky-driving-integration.md"
   },
   {
     "id": "verifier",

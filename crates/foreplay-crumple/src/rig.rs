@@ -312,7 +312,8 @@ impl Rig {
     pub fn run(&mut self, seconds: f64) {
         const TICK: f64 = 2.5e-4;
         let end = self.crash.time + seconds;
-        while self.crash.time < end - 1e-6 {
+        // half a step of the solver short is there
+        while self.crash.time < end - 0.51 * f64::from(self.crash.dt) {
             let dt = TICK.min(end - self.crash.time);
             self.crash.run(dt);
             let dt = dt as f32;

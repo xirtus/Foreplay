@@ -479,6 +479,12 @@ impl Pattern {
         names.iter().find_map(|n| self.parts.iter().find(|p| p.name == *n)).map(|p| p.body)
     }
 
+    /// Where a body has its middle on the unharmed car.
+    #[must_use]
+    pub fn middle_of(&self, body: u32) -> Vec3 {
+        self.bodies[body as usize].middle
+    }
+
     /// How many nodes there are.
     #[must_use]
     pub fn nodes(&self) -> usize {
@@ -711,6 +717,11 @@ impl Wreck {
                 *high += c - fix;
                 eaten += s.force * (c - fix).abs();
             }
+            if fix.abs() > 0.4 * most {
+                let slip = CREEP * (fix - 0.4 * fix.signum() * most);
+                *high += slip;
+                eaten += s.force * slip.abs();
+            }
             let f = d * (fix / (l * ww));
             x[m] += f * w[m];
             x[a] -= f * (0.5 * w[a]);
@@ -730,6 +741,9 @@ impl Wreck {
                 if -fix > most {
                     fix = -most;
                     *near = l + most;
+                }
+                if -fix > 0.4 * most {
+                    *near -= CREEP * (-fix - 0.4 * most);
                 }
                 let f = d * (fix / (l * ww));
                 x[a] += f * w[a];
@@ -768,7 +782,7 @@ impl Wreck {
                 continue;
             }
             // stop it, and ease it out; never fling it
-            let deep = deep.max(((x[i] - self.was[i]) / dt - f.velocity).dot(f.normal).min(0.0) * dt - EASE * dt);
+            let deep = deep.max(((x[i] - self.was[i]) / dt - f.velocity).dot(f.normal) * dt - EASE * dt).min(0.0);
             let mut fix = f.normal * -deep;
             // rub, up to the push
             let s = x[i] - self.was[i] - f.velocity * dt;
@@ -827,17 +841,40 @@ impl Wreck {
     /// Where the cabin is and how it is turned, against the car as drawn.
     #[must_use]
     pub fn pose(&self) -> (Vec3, Quat) {
+        self.fit(&self.pattern.core, &vec![1.0; self.pattern.core.len()])
+    }
+
+    /// The same by what has not been bent: a floor stove in from one side is still where its other
+    /// side is.
+    fn firm_pose(&self) -> (Vec3, Quat) {
         let p = &self.pattern;
-        let n = p.core.len() as f32;
+        let of: Vec<u32> = (0..self.at.len() as u32)
+            .filter(|&i| {
+                let b = p.body_of[i as usize] as usize;
+                p.bodies[b].frame == Frame::Sheet && !self.loose[b]
+            })
+            .collect();
+        let (mut at, mut q) = self.pose();
+        for _ in 0..12 {
+            let much: Vec<f32> = of.iter().map(|&i| 1.0 / (0.02 + (at + q * p.nodes[i as usize]).distance(self.at[i as usize])).powi(2)).collect();
+            (at, q) = self.fit(&of, &much);
+        }
+        (at, q)
+    }
+
+    /// Lay the car as drawn over these nodes, as they count.
+    fn fit(&self, of: &[u32], much: &[f32]) -> (Vec3, Quat) {
+        let p = &self.pattern;
+        let n: f32 = much.iter().sum();
         let (mut c, mut c0) = (Vec3::ZERO, Vec3::ZERO);
-        for &i in &p.core {
-            c += self.at[i as usize];
-            c0 += p.nodes[i as usize];
+        for (&i, w) in of.iter().zip(much) {
+            c += *w * self.at[i as usize];
+            c0 += *w * p.nodes[i as usize];
         }
         (c, c0) = (c / n, c0 / n);
         let mut m = Mat3::ZERO;
-        for &i in &p.core {
-            let (a, o) = (self.at[i as usize] - c, p.nodes[i as usize] - c0);
+        for (&i, w) in of.iter().zip(much) {
+            let (a, o) = (*w * (self.at[i as usize] - c), p.nodes[i as usize] - c0);
             m += Mat3::from_cols(a * o.x, a * o.y, a * o.z);
         }
         let q = turn(&m, self.turned[p.core_body as usize], 30);
@@ -1063,7 +1100,7 @@ impl Wreck {
     pub fn settle(&mut self, all: bool) -> Settled {
         self.sort_out();
         let p = std::sync::Arc::clone(&self.pattern);
-        let (at, turn) = self.pose();
+        let (at, turn) = self.firm_pose();
         // momentum of what still belongs together
         let (mut mass, mut push, mut mid) = (0.0, Vec3::ZERO, Vec3::ZERO);
         for i in 0..self.at.len() {

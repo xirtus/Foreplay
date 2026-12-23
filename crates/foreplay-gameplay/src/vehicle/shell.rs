@@ -74,7 +74,7 @@ pub struct Tune {
     pub spring: f32,
 }
 
-/// How each of the five cars drives.
+/// How each of the cars drives.
 #[must_use]
 pub fn tune(name: &str) -> Tune {
     let t = |archetype, top_speed_mps, to_sixty, grip, front_drive, redline_rpm, drag_area, spring| Tune { archetype, top_speed_mps, to_sixty, grip, front_drive, redline_rpm, drag_area, spring };
@@ -85,6 +85,9 @@ pub fn tune(name: &str) -> Tune {
         "brocade" => t(VehicleArchetype::VanguardMuscle, 53.0, 11.5, 0.88, 0.0, 4600.0, 1.05, 34_000.0),
         "corduroy" => t(VehicleArchetype::VanguardMuscle, 44.0, 12.5, 0.86, 0.45, 4400.0, 1.45, 44_000.0),
         "taffeta" => t(VehicleArchetype::ApexGT, 69.0, 6.6, 1.1, 0.0, 7700.0, 0.64, 40_000.0),
+        // tall, light in the nose and in no hurry
+        "calico" => t(VehicleArchetype::VanguardMuscle, 29.0, 38.0, 0.80, 0.0, 4200.0, 1.20, 27_000.0),
+        "twill" => t(VehicleArchetype::VanguardMuscle, 42.0, 14.5, 0.84, 0.0, 5000.0, 1.10, 32_000.0),
         _ => t(VehicleArchetype::ApexGT, 57.0, 8.2, 0.96, 1.0, 6200.0, 0.62, 34_000.0),
     }
 }
@@ -141,7 +144,7 @@ fn names(p: PartKind) -> &'static [&'static str] {
 
 fn pane_names(p: Pane) -> &'static [&'static str] {
     match p {
-        Pane::Windshield => &["windscreen"],
+        Pane::Windshield => &["windscreen", "windscreen left"],
         Pane::Rear => &["rear window"],
         Pane::Left => &["front door glass left", "door glass left"],
         Pane::Right => &["front door glass right", "door glass right"],
@@ -442,7 +445,9 @@ impl Vehicle {
             let off = s.wreck.wheel(k).0 - pat.hubs[k];
             self.wheels[k].hub_rest = rest[k] + off.clamp_length_max(0.4);
         }
-        self.damage.front_peak = self.damage.zones[0].max(self.damage.zones[1]).max(self.damage.zones[2]);
+        // folded wings do not hurt an engine; being driven into the cabin does
+        let engine = pat.body(&["engine block", "engine", "gearbox"]).map_or(Vec3::new(mid.x, y, pat.hubs[0].z), |b| pat.middle_of(b));
+        self.damage.front_peak = self.damage.front_peak.max((s.wreck.moved(engine, 0.35) - 0.05).max(0.0) / 0.95).min(1.0);
         self.damage.engine_smoke = self.damage.front_peak > super::damage::ENGINE_SMOKE_CRUSH;
         self.damage.engine_fire = self.damage.front_peak > super::damage::ENGINE_FIRE_CRUSH;
         self.damage.revision = self.damage.revision.wrapping_add(1);
@@ -517,7 +522,7 @@ fn meet(a: &mut Wreck, b: &mut Wreck, list: &[Meet]) {
         // stop them, and ease them apart; never fling them
         let vb = (b.speed[j[0]] + b.speed[j[1]] + b.speed[j[2]]) / 3.0;
         let v = a.speed[i] - vb;
-        let deep = deep.max((v.dot(m.normal).min(0.0) - EASE) * STEP);
+        let deep = deep.max(((v.dot(m.normal) - EASE) * STEP).min(0.0));
         let (wa, wb) = (a.lightness(i), (b.lightness(j[0]) + b.lightness(j[1]) + b.lightness(j[2])) / 9.0);
         let fix = m.normal * (-deep / (wa + wb));
         a.shove(i, fix * wa);

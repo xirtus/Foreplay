@@ -7,7 +7,7 @@ use foreplay_crumple::rig::{Item, Rig};
 use foreplay_crumple::solver::Wall;
 
 /// Curb weight each one ought to have, kilograms.
-const WEIGH: [(&str, f64); 5] = [("sateen", 1100.0), ("brocade", 2310.0), ("corduroy", 2170.0), ("taffeta", 1230.0), ("poplin", 1560.0)];
+const WEIGH: [(&str, f64); 7] = [("sateen", 1100.0), ("brocade", 2310.0), ("corduroy", 2170.0), ("taffeta", 1230.0), ("poplin", 1560.0), ("calico", 1140.0), ("twill", 1400.0)];
 
 fn wall(at: Vec3, normal: Vec3, friction: f32) -> Wall {
     Wall { at, normal, half: None, velocity: Vec3::ZERO, mass: f32::INFINITY, friction }
@@ -57,4 +57,14 @@ fn the_red_car_holds_together_until_it_hits() {
 #[test]
 fn the_family_car_holds_together_until_it_hits() {
     drive("poplin");
+}
+
+#[test]
+fn the_little_bus_holds_together_until_it_hits() {
+    drive("calico");
+}
+
+#[test]
+fn the_people_carrier_holds_together_until_it_hits() {
+    drive("twill");
 }

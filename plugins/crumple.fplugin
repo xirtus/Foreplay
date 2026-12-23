@@ -14,7 +14,9 @@
     "Rig",
     "Crash",
     "Mesh",
-    "Scene"
+    "Scene",
+    "live::Pattern",
+    "live::Wreck"
   ],
   "used_by": [],
   "controls": {},
@@ -31,5 +33,5 @@
     "crates/foreplay-crumple/README.md"
   ],
   "repo": "",
-  "notes": "Not real time: it is the reference that the drivable cars in `vehicles` are to be fitted to. Pictures and films: crates/foreplay-crumple/README.md. Tests: cargo test --release -p foreplay-crumple."
+  "notes": "Two solvers over the same parts: the slow one (`crash`, `film`) is the reference; `live` wrecks any of the cars in real time and is what `vehicles` drives. Pictures and films: crates/foreplay-crumple/README.md. Tests: cargo test --release -p foreplay-crumple."
 }

@@ -433,10 +433,10 @@ impl CausalFields {
             }
             ImpulseKind::CrashDust => {
                 let s = strength.max(0.3);
-                for _ in 0..(26.0 * s) as usize {
+                for _ in 0..(14.0 * s) as usize {
                     let a = self.rng.next_f32_unit() * std::f32::consts::TAU;
                     let v = Vec3::new(a.cos(), self.rng.next_range_f32(0.1, 0.6), a.sin()) * self.rng.next_range_f32(1.5, 5.0) * s;
-                    let a = (pos + Vec3::new(a.cos(), 0.1, a.sin()) * 1.2, v, self.rng.next_range_f32(0.35, 0.7), [0.56, 0.5, 0.4], 0.16, CausalMaterialKind::Snow, 0.7, 1.4, self.rng.next_range_f32(2.0, 4.0), 2.2, 0.0, 0.3);
+                    let a = (pos + Vec3::new(a.cos(), 0.1, a.sin()) * 1.2, v, self.rng.next_range_f32(0.35, 0.7), [0.19, 0.165, 0.135], 0.035, CausalMaterialKind::Snow, 0.7, 1.4, self.rng.next_range_f32(1.2, 2.4), 2.2, 0.0, 0.3);
                     self.spawn(Group::Fx, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
                 }
                 self.shock(pos, 1.0, 14.0 * s, 2.0, 10.0, 1.0);
@@ -513,11 +513,12 @@ impl CausalFields {
 
     /// White tyre smoke from a sliding tyre on a hard surface.
     pub fn tyre_smoke(&mut self, pos: Vec3, vel: Vec3, amount: f32) {
-        let n = (amount * 2.0).ceil() as usize;
+        // four locked wheels call this about a hundred times a second, so most calls add nothing
+        let n = usize::from(self.rng.next_f32_unit() < 0.55 * amount);
         for _ in 0..n {
             let v = vel * 0.3 + rand_unit(&mut self.rng) * 0.4 + Vec3::Y * 0.5;
-            let g = self.rng.next_range_f32(0.78, 0.9);
-            let a = (pos + Vec3::Y * 0.2, v, self.rng.next_range_f32(0.25, 0.45), [g, g, g], 0.05 + 0.05 * amount.min(1.0), CausalMaterialKind::Smoke, 0.7, 1.0, self.rng.next_range_f32(1.5, 3.0), 4.0, 0.0, 0.35);
+            let g = self.rng.next_range_f32(0.34, 0.42);
+            let a = (pos + Vec3::Y * 0.2, v, self.rng.next_range_f32(0.25, 0.45), [g, g, g], 0.025 + 0.035 * amount.min(1.0), CausalMaterialKind::Smoke, 0.7, 1.0, self.rng.next_range_f32(1.0, 2.2), 4.0, 0.0, 0.35);
             self.spawn(Group::Fx, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
         }
     }
@@ -527,9 +528,9 @@ impl CausalFields {
     pub fn engine_smoke(&mut self, pos: Vec3, vel: Vec3, level: f32, burning: bool) {
         let n = if burning { 3 } else { 1 + (level * 2.0) as usize };
         for _ in 0..n {
-            let g = lerp_f(0.62, 0.06, level.clamp(0.0, 1.0)) * self.rng.next_range_f32(0.85, 1.15);
+            let g = lerp_f(0.22, 0.03, level.clamp(0.0, 1.0)) * self.rng.next_range_f32(0.85, 1.15);
             let v = vel * 0.4 + rand_unit(&mut self.rng) * 0.3 + Vec3::Y * self.rng.next_range_f32(1.2, 2.4);
-            let a = (pos + rand_unit(&mut self.rng) * 0.25, v, self.rng.next_range_f32(0.2, 0.4), [g, g, g * 0.98], 0.1 + 0.18 * level, CausalMaterialKind::Smoke, 0.8, 0.9, self.rng.next_range_f32(2.5, 5.0), 4.5, 0.0, 0.25);
+            let a = (pos + rand_unit(&mut self.rng) * 0.25, v, self.rng.next_range_f32(0.2, 0.4), [g, g, g * 0.98], 0.015 + 0.22 * level * level, CausalMaterialKind::Smoke, 0.8, 0.9, self.rng.next_range_f32(2.0, 4.0), 4.5, 0.0, 0.25);
             self.spawn(Group::Fx, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
         }
         if burning {

@@ -76,7 +76,8 @@ fn a_wall_at_35_mph_folds_the_nose_and_spares_the_cabin() {
             println!("z {:.3} v {:.2} ang {:.2}", car.pos.z, car.vel, car.ang);
         }
     }
-    println!("{:?}, slowest tick {slowest:?}", clock.elapsed());
+    println!("{:?}, slowest tick {slowest:?}, engine {:.0}", clock.elapsed(), car.engine_health);
+    assert!((200.0..900.0).contains(&car.engine_health), "steam, no fire: {}", car.engine_health);
     say(&car, "wall");
     assert!(!car.crashing(), "it is over");
     let (lo, hi) = car.shell().expect("parts").hull();
@@ -168,4 +169,27 @@ fn doors_can_be_torn_off() {
     go(&mut a, &w, 3.0, &VehicleInput::default());
     let s = a.shell().expect("parts");
     assert!(!s.scraps.is_empty() && s.scraps[0].body.pos.y < 1.0);
+}
+
+#[test]
+fn a_heavy_car_at_town_speed_wrecks_a_light_one_but_leaves_it_a_car() {
+    let w = TestWorld::flat();
+    let of = |n: &str| Arc::new(Pattern::new(&CARS.into_iter().find(|c| c.name == n).expect("built")));
+    let mut a = Vehicle::from_parts(of("brocade"), Vec3::ZERO, std::f32::consts::FRAC_PI_2, &w);
+    let mut b = Vehicle::from_parts(of("sateen"), Vec3::new(4.6, 0.0, 0.0), 0.0, &w);
+    a.vel = a.forward() * 12.5;
+    let mut apart = 0.0f32;
+    for n in 0..60 {
+        a.step_120hz(&VehicleInput::default(), &w);
+        b.step_120hz(&VehicleInput::default(), &w);
+        collide_cars(&mut a, &mut b);
+        apart = apart.max(b.vel.x - a.vel.x);
+    }
+    say(&a, "a");
+    say(&b, "b");
+    assert!(!a.burning && !b.burning, "no fire at 45 km/h");
+    // metal gives little back: they part slowly, and hardly anything flies off
+    assert!(apart < 3.5, "they part at {apart:.1} m/s");
+    let loose: usize = [&a, &b].iter().filter_map(|v| v.shell()).map(|s| s.scraps.len()).sum();
+    assert!(loose < 8, "{loose} pieces on the road");
 }

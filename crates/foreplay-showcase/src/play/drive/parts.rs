@@ -75,7 +75,7 @@ pub struct Coming {
     spots: Vec<(Vec3, f32)>,
 }
 
-/// Start getting the five cars ready beside the game.
+/// Start getting the cars ready beside the game.
 fn order(spots: Vec<(Vec3, f32)>) -> std::io::Result<Coming> {
     let (to, from) = std::sync::mpsc::channel();
     std::thread::Builder::new().name("parts".into()).spawn(move || {
@@ -123,7 +123,7 @@ impl Garage {
         }
     }
 
-    /// Only the five cars made of parts, waited for.
+    /// Only the cars made of parts, waited for.
     #[must_use]
     pub fn parts_cars(lay: &Layout, world: &dyn WorldQuery) -> Self {
         let mut g = Self::new();
@@ -178,6 +178,7 @@ fn paint(f: Finish, trim: &Trim) -> Paint {
         Finish::LampGlass => clear([0.5, 0.52, 0.53], 0.10),
         Finish::RedLens => clear([0.42, 0.008, 0.006], 0.80),
         Finish::AmberLens => clear([0.60, 0.17, 0.01], 0.75),
+        Finish::Tape => Paint { mat: mat::GLOSS_PAINT, ..m([0.23, 0.008, 0.015], 0.0, 0.3, 1.0) },
         Finish::Red => Paint { mat: mat::GLOSS_PAINT, ..m([0.42, 0.01, 0.01], 0.0, 0.2, 1.0) },
         Finish::Amber => Paint { mat: mat::GLOSS_PAINT, ..m([0.60, 0.17, 0.01], 0.0, 0.2, 1.0) },
         Finish::Tyre => m([0.026, 0.025, 0.024], 0.0, 0.92, 0.9),
