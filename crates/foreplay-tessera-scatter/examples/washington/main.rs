@@ -17,6 +17,7 @@ use bevy_math::DVec2;
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
 use foreplay_polyamour::dc_lincoln_memorial::{LincolnSpec, lincoln_memorial};
 use foreplay_polyamour::dc_supreme_court::{CourtSpec, supreme_court};
+use foreplay_polyamour::dc_capitol::{CapitolSpec, capitol};
 use foreplay_polyamour::dc_jefferson_memorial::{JeffersonSpec, jefferson_memorial};
 use foreplay_polyamour::dc_washington_monument::{MonumentSpec, washington_monument};
 use house::Scene;
@@ -29,7 +30,8 @@ fn material(s: Stuff) -> u32 {
         Stuff::Stucco | Stuff::Plaster => mat::PAINTED,
         Stuff::PaintedWood => mat::JOINERY,
         Stuff::Glass => mat::GLASS,
-        Stuff::WroughtIron | Stuff::CastIron | Stuff::Steel | Stuff::PaintedSteel | Stuff::Aluminium | Stuff::Stainless => mat::IRON,
+        Stuff::CastIron => mat::PAINTED,
+        Stuff::WroughtIron | Stuff::Steel | Stuff::PaintedSteel | Stuff::Aluminium | Stuff::Stainless => mat::IRON,
         Stuff::Lead | Stuff::Zinc => mat::LEAD,
         Stuff::Slate => mat::SLATE,
         Stuff::Terracotta => mat::CLAY,
@@ -91,6 +93,18 @@ fn main() -> Res<()> {
         let t = Instant::now();
         let mut s = load(&supreme_court(&CourtSpec::default())?, "supreme court", t);
         mall::hill_street(&mut s, [-70.0, 175.0], DVec2::new(0.37, -0.93));
+        draw(&s, shader, &views, &opt)?;
+    }
+
+    let views = [
+        View { name: "capitol", cam: cam([-170.0, 45.0, 250.0], [0.0, 22.0, 0.0], 40.0, 0.0, 0.5, 3000.0), sun: ([0.0, 40.0, 0.0], 220.0), reach: 400.0, exposure: 0.48 },
+        View { name: "capitol_front", cam: cam([25.0, 1.7, 112.0], [0.0, 24.0, 20.0], 56.0, 0.0, 0.5, 2000.0), sun: ([0.0, 30.0, 40.0], 150.0), reach: 260.0, exposure: 0.48 },
+        View { name: "capitol_dome", cam: cam([30.0, 30.0, 95.0], [0.0, 55.0, 0.0], 42.0, 0.0, 0.5, 2000.0), sun: ([0.0, 50.0, 0.0], 70.0), reach: 160.0, exposure: 0.48 },
+    ];
+    if views.iter().any(wants) {
+        let t = Instant::now();
+        let mut s = load(&capitol(&CapitolSpec::default())?, "capitol", t);
+        mall::hill_street(&mut s, [-60.0, 330.0], DVec2::new(0.18, -0.98));
         draw(&s, shader, &views, &opt)?;
     }
 

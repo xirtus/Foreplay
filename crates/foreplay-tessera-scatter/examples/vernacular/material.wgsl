@@ -467,6 +467,24 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             c *= 1.0 - 0.55 * check * smoothstep(25.0, 4.0, dist);
             // end grain is lighter with rings
             c = mix(c, vec3f(0.16, 0.16, 0.10), smoothstep(0.6, 1.0, n0.y) * smoothstep(0.45, 0.7, fbm3(w * 1.7 + 5.0)) * 0.6);
+            // a = 2: tent poles of desert wood (tamarisk, acacia), standing upright:
+            // warm brown, stripped of most bark, with knots, long splits and hand-polished bands
+            if (s.a > 1.5) {
+                let lay = vec3f(w.x * 40.0, w.y * 1.6, w.z * 40.0);
+                var p = mix(vec3f(0.30, 0.205, 0.125), vec3f(0.44, 0.315, 0.19), fbm3(lay * 0.5 + r * 9.0));
+                p *= 0.82 + 0.3 * vnoise(vec3f(w.x * 90.0, w.y * 7.0, w.z * 90.0));
+                let strip = smoothstep(0.55, 0.62, fbm3(vec3f(w.x * 28.0, w.y * 0.9, w.z * 28.0) + r * 5.0));
+                p = mix(p, vec3f(0.10, 0.075, 0.05) * (0.7 + 0.5 * vnoise(w * 60.0)), strip);
+                let knot = smoothstep(0.80, 0.86, vnoise(vec3f(w.x * 30.0, w.y * 6.0, w.z * 30.0) + r * 3.0));
+                p *= 1.0 - 0.6 * knot;
+                let split = smoothstep(0.03, 0.0, abs(vnoise(vec3f(w.x * 35.0, w.y * 1.2, w.z * 35.0) + 2.0) - 0.5));
+                p *= 1.0 - 0.5 * split * smoothstep(8.0, 1.0, dist);
+                // hands and shoulders polish the wood at chest height
+                let rub = smoothstep(0.9, 1.2, w.y) * smoothstep(1.8, 1.4, w.y);
+                o.albedo = p * (1.0 + 0.15 * rub); o.rough = mix(0.8, 0.45, rub);
+                o.n = bump(vec3f(w.x * 3.0, w.y * 0.3, w.z * 3.0), n0, 30.0, 0.25 * smoothstep(10.0, 1.0, dist));
+                return o;
+            }
             o.albedo = c; o.rough = 0.88;
             o.n = bump(w, n0, 16.0, 0.12 * smoothstep(30.0, 4.0, dist));
         }
@@ -513,6 +531,11 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             if (s.a > 0.5) { c = mix(vec3f(0.48, 0.35, 0.22), vec3f(0.58, 0.45, 0.30), fbm3(w * 0.4)); }
             c *= 0.80 + 0.30 * fbm3(w * vec3f(2.0, 6.0, 2.0) + floor(lift) * 3.1);
             c *= 0.90 + 0.15 * vnoise(w * 45.0);
+            // pebbles in the earth and flecks of straw
+            let peb = step(0.86, vnoise(w * 22.0));
+            c = mix(c, vec3f(0.52, 0.46, 0.40) * (0.8 + 0.4 * vnoise(w * 60.0)), peb * 0.7 * smoothstep(12.0, 2.0, dist));
+            let straw = step(0.9, vnoise(vec3f(w.x * 90.0, w.y * 12.0, w.z * 90.0)));
+            c = mix(c, vec3f(0.62, 0.50, 0.30), straw * 0.5 * smoothstep(6.0, 1.0, dist));
             let wallish = 1.0 - abs(n0.y);
             c *= 1.0 - 0.28 * smoothstep(0.05, 0.0, f) * wallish * smoothstep(40.0, 5.0, dist);
             // putlog holes along the lift lines
@@ -545,6 +568,25 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             }
             let run = vnoise(vec3f(w.x * 5.0, w.y * 0.4, w.z * 5.0));
             c *= 1.0 - 0.18 * smoothstep(0.6, 0.85, run) * (1.0 - abs(n0.y));
+            // old lime render: dirt splashed up at the foot, and here and there it has fallen away
+            // to show the brick behind, with a darker broken edge
+            let wallish = 1.0 - abs(n0.y);
+            c *= mix(0.97, 1.03, vnoise(w * 0.7));
+            let lost = fbm3(w * vec3f(0.55, 0.8, 0.55) + 11.0) + 0.25 * vnoise(w * 6.0);
+            let edge = smoothstep(0.78, 0.82, lost);
+            if (lost > 0.82 && wallish > 0.5 && s.a > 0.5 && s.a < 2.5) {
+                let side = normalize(vec3f(n0.z, 0.0, -n0.x) + vec3f(1e-4, 0.0, 0.0));
+                let row = floor(w.y / 0.06);
+                let along = dot(w, side) / 0.26 + row * 0.5;
+                let fb = vec2f(fract(along), fract(w.y / 0.06));
+                var brick = mix(vec3f(0.34, 0.18, 0.11), vec3f(0.45, 0.25, 0.15), h3(vec3i(i32(floor(along)), i32(row), 3)));
+                let mortar = smoothstep(0.08, 0.02, min(min(fb.x, 1.0 - fb.x) * 4.3, min(fb.y, 1.0 - fb.y)));
+                brick = mix(brick, vec3f(0.55, 0.50, 0.42), mortar);
+                o.albedo = brick * (0.85 + 0.3 * fbm3(w * 5.0)); o.rough = 0.92;
+                o.n = bump(w, n0, 25.0, 0.4 * smoothstep(20.0, 2.0, dist));
+                return o;
+            }
+            if (s.a > 0.5 && s.a < 2.5) { c *= 1.0 - 0.35 * (edge - smoothstep(0.80, 0.82, lost)) * wallish; }
             o.albedo = c; o.rough = 0.85;
             o.n = bump(w, n0, 18.0, 0.05 * smoothstep(20.0, 3.0, dist));
         }
@@ -590,6 +632,8 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
         case 52u: {                                            // still water in a basin: dark, clear, mirror-like
             o.n = bump(w, n0, 6.0, 0.01);
             o.albedo = vec3f(0.010, 0.028, 0.030); o.rough = 0.02; o.f0 = 0.02;
+            // a = 1: falling threads and jets, broken white with light
+            if (s.a > 0.5) { o.albedo = vec3f(0.62, 0.70, 0.72) * (0.8 + 0.4 * vnoise(w * 40.0)); o.rough = 0.08; o.f0 = 0.04; }
         }
         case 53u: {                                            // white marble with grey veins, polished and worn
             let v = abs(sin(dot(w, vec3f(3.1, 1.7, 2.3)) * 2.0 + 6.0 * fbm3(w * 1.3)));

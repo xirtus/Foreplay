@@ -2,7 +2,7 @@
 //! Build a car, look at it, wreck it, film it.
 //!
 //! ```text
-//! crumple still SKY.hdr OUT.png [--car NAME] [--without PART,PART] [--eye x,y,z --at x,y,z --fov DEG]
+//! crumple still SKY.hdr OUT.png [--car NAME] [--without PART,PART] [--open 1] [--eye x,y,z --at x,y,z --fov DEG]
 //! crumple parts [--car NAME]
 //! crumple crash [--speed M/S] [--deck FILE.key --weigh KG]      numbers only
 //! crumple live [SKY.hdr OUT.png] [--car NAME] [--velocity x,y,z --normal x,y,z]    the light version, for playing
@@ -18,6 +18,7 @@ use bevy_math::{Quat, Vec3};
 use desk::{Args, car, picture, size, sky, stage};
 use foreplay_crumple::live::{Face, Pattern, STEP, Whose, Wreck};
 use foreplay_crumple::rig::Rig;
+use foreplay_crumple::tailor::opened;
 use foreplay_crumple::trace::{Camera, Scene};
 use foreplay_crumple::{deck, lab};
 use std::error::Error;
@@ -27,7 +28,13 @@ use std::sync::Arc;
 fn still(a: &Args) -> Result<(), Box<dyn Error>> {
     let mut scene = Scene::default();
     let car = car(a)?;
-    for p in (car.make)().0 {
+    let parts = (car.make)().0;
+    // doors stand open when asked
+    let turn = if a.text("--open").is_some() { opened(car.name, &parts) } else { vec![None; parts.len()] };
+    for (mut p, turn) in parts.into_iter().zip(turn) {
+        if let Some((o, q)) = turn {
+            p.mesh = p.mesh.map(|v| o + q * (v - o));
+        }
         if a.text("--without").is_some_and(|w| w.split(',').any(|w| p.name.contains(w))) {
             continue;
         }
