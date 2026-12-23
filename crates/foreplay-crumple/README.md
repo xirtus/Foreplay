@@ -83,6 +83,14 @@ tests of cars like them, at 56 km/h into a wall:
 |---|---|---|---|---|
 | Brocade | 0.82 m | 0.72 m | 27 g | 27 to 33 g |
 | Corduroy | 0.73 m | 0.75 m | 33 g | 27 g |
+| Canvas | 0.53 m | 0.51 m | 41 g | |
+| Tweed | 0.71 m | 0.72 m | 30 g | |
+| Flannel, 57 km/h | 0.46 m | 0.47 m | 51 g | |
+| Gabardine, 49 km/h | 0.45 m | 0.49 m | 45 g | |
+| Gingham, 40 km/h | 0.34 m | 0.17 m | 39 g | |
+
+Gingham folds twice as far as it should, and we do not know why yet. The cabin peaks of these five
+are the largest of the values printed every 5 ms.
 
 It is not real time. A tenth of a second of crash takes a few minutes on four cores. It is the
 reference a quicker model is fitted to.
