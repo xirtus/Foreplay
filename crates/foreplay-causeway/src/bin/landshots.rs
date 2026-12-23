@@ -37,7 +37,7 @@ fn hills() -> Result<RouteCarveOutput, Box<dyn Error>> {
         outlet_drop_m: 5.0,
         ..Default::default()
     };
-    let road = LandRoute { spec: RoadSpec { points_m: pins(&[[-79.9, -30.0], [0.0, 6.0], [79.9, -14.0]]), half_width_m: 2.2, ..Default::default() }, follow_land: true, max_grade: 0.14, ..Default::default() };
+    let road = LandRoute { spec: RoadSpec { points_m: pins(&[[-79.9, -30.0], [0.0, 6.0], [79.9, -14.0]]), half_width_m: 2.2, ..Default::default() }, follow_land: true, max_grade: 0.18, rough: 0.9, ..Default::default() };
     let bmx = BmxTrailProfile { spacing_m: 9.0, roller_height_m: 0.65, dip_depth_m: 0.25, berm_height_m: 0.6 };
     let trail = LandRoute {
         spec: RoadSpec { points_m: pins(&[[-79.9, 60.0], [-10.0, 34.0], [40.0, 48.0], [79.9, 22.0]]), half_width_m: 1.2, material: RoadMaterial::Dirt, bmx: Some(bmx), ..Default::default() },

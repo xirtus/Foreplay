@@ -118,6 +118,10 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             o.glow = room(s, v, n0);
             o.albedo = vec3f(0.006); o.rough = 0.02; o.f0 = 0.10;
             if (s.a > 4.5 && s.a < 5.5) { o.glow = vec3f(0.012, 0.013, 0.015); o.n = n0; }
+            if (s.a > 6.5 && s.a < 7.5) {
+                // topaz glass: the rooms seen through a pinkish grey tint, a warmer reflection
+                o.glow = room(s, v, n0) * vec3f(0.30, 0.24, 0.21); o.albedo = vec3f(0.010, 0.008, 0.007); o.f0 = 0.12; o.n = n0;
+            }
             if (s.a > 5.5 && s.a < 6.5) { o.glow = sky(-v) * 0.9; o.f0 = 0.04; o.n = n0; }
             if (s.a >= 9.5 && abs(n0.y) < 0.5) {
                 let u = along_face(w, n0);
@@ -134,7 +138,14 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
         case 8u: {                                             // lead
             o.albedo = mix(vec3f(0.16, 0.17, 0.18), vec3f(0.26, 0.27, 0.28), fbm3(w * 2.0)) * (0.92 + 0.16 * r); o.rough = 0.5; o.f0 = 0.08;
         }
-        case 9u: { o.albedo = vec3f(0.55, 0.36, 0.14); o.rough = 0.3; o.metal = 1.0; }
+        case 9u: {                                             // brass and bronze; a = 1 architectural bronze, oiled; 2 Muntz metal
+            o.albedo = vec3f(0.55, 0.36, 0.14); o.rough = 0.3; o.metal = 1.0;
+            if (s.a > 0.5 && s.a < 1.5) {
+                let streak = vnoise(vec3f(w.x * 30.0, w.y * 0.6, w.z * 30.0));
+                o.albedo = vec3f(0.26, 0.165, 0.09) * (0.8 + 0.35 * fbm3(w * 1.2) + 0.15 * streak); o.rough = 0.34 + 0.12 * streak;
+            }
+            if (s.a > 1.5 && s.a < 2.5) { o.albedo = vec3f(0.17, 0.10, 0.062) * (0.85 + 0.25 * fbm3(w * 2.0)); o.rough = 0.45; }
+        }
         case 10u: {                                            // terracotta
             var c = mix(vec3f(0.33, 0.135, 0.065), vec3f(0.44, 0.23, 0.13), r);
             c *= 0.75 + 0.45 * fbm3(w * 3.0);
@@ -231,6 +242,22 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             c *= 1.0 - 0.22 * smoothstep(0.6, 0.85, run) * (1.0 - abs(n0.y));
             o.albedo = c; o.rough = 0.88;
             o.n = bump(w, n0, select(24.0, 5.0, s.material == 21u), select(0.05, 0.40, s.material == 21u));
+            if (s.material == 24u && s.a < 9.5) {
+                // Indiana limestone ashlar: buff blocks in 2 ft courses, 5 ft long, each a little
+                // different, fine joints, grime washed down from ledges
+                let u = along_face(w, n0);
+                let row = floor(w.y / 0.61);
+                let bu = (u + 0.76 * (row % 2.0)) / 1.52;
+                let id = h3(vec3i(i32(floor(bu)), i32(row), 11));
+                var lc = vec3f(0.74, 0.69, 0.585) * (0.92 + 0.12 * id);
+                lc *= 0.93 + 0.1 * fbm3(w * 5.0 + id * 7.0);
+                lc = mix(lc, vec3f(0.48, 0.45, 0.40), 0.35 * smoothstep(0.55, 0.85, vnoise(vec3f(u * 3.0, w.y * 0.25, id * 5.0))) * (1.0 - abs(n0.y)));
+                let jv = fract(w.y / 0.61);
+                let ju = fract(bu);
+                let joint = max(step(jv, 0.012) + step(0.994, jv), step(ju, 0.004) + step(0.997, ju));
+                lc = mix(lc, lc * 0.72, clamp(joint, 0.0, 1.0) * smoothstep(60.0, 8.0, dist) * (1.0 - abs(n0.y)));
+                o.albedo = lc; o.rough = 0.8;
+            }
             if (s.material == 24u && s.a >= 9.5 && abs(n0.y) < 0.5) {
                 let win = far_window(along_face(w, n0), w.y, 1.7, 3.6);
                 o.albedo = mix(o.albedo * 1.25, vec3f(0.012), win); o.rough = mix(0.8, 0.05, win); o.f0 = mix(0.04, 0.09, win); o.n = n0;
@@ -281,13 +308,21 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             }
         }
         case 31u: {                                            // chromium-nickel stainless steel; a = 1 painted grey steel
-            o.albedo = vec3f(0.62, 0.63, 0.645) * (0.96 + 0.06 * fbm3(w * 0.6)); o.rough = 0.2; o.metal = 1.0;
+            // brushed: fine streaks along the length of each sheet change the sheen
+            let streak = vnoise(vec3f(w.x * 60.0, w.y * 0.8, w.z * 60.0));
+            o.albedo = vec3f(0.62, 0.63, 0.645) * (0.94 + 0.08 * fbm3(w * 0.6) + 0.04 * streak); o.rough = 0.14 + 0.12 * streak; o.metal = 1.0;
             o.n = bump(w, n0, 3.0, 0.012);
             if (s.a > 0.5 && s.a < 1.5) { o.albedo = vec3f(0.11, 0.115, 0.12); o.rough = 0.4; o.metal = 0.0; }
             if (s.a > 1.5 && s.a < 9.5) { o.albedo *= 0.62; o.rough = 0.36; }   // a = 2 satin field between ribs
         }
         case 32u: {                                            // granite; a = 1 polished black
-            if (s.a > 0.5) {
+            if (s.a > 1.5) {
+                // pink granite paving in 5 ft squares, honed
+                var c = vec3f(0.58, 0.44, 0.40) * (0.7 + 0.5 * vnoise(w * 35.0));
+                c *= 0.9 + 0.15 * h3(vec3i(i32(floor(w.x / 1.52)), i32(floor(w.z / 1.52)), 4));
+                let j = max(step(0.985, fract(w.x / 1.52)), step(0.985, fract(w.z / 1.52))) * step(0.5, n0.y);
+                o.albedo = mix(c, c * 0.6, j); o.rough = 0.5;
+            } else if (s.a > 0.5) {
                 o.albedo = vec3f(0.028, 0.027, 0.03) * (0.8 + 0.5 * vnoise(w * 40.0)); o.rough = 0.12; o.f0 = 0.05;
             } else {
                 var c = vec3f(0.40, 0.39, 0.38) * (0.75 + 0.5 * vnoise(w * 30.0));
@@ -295,7 +330,15 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
                 o.albedo = c; o.rough = 0.7;
             }
         }
-        case 33u: { o.albedo = vec3f(0.78, 0.79, 0.80) * (0.93 + 0.1 * fbm3(w * 2.0)); o.rough = 0.32; o.metal = 1.0; }
+        case 33u: {                                            // aluminium; a = 1 cast spandrel, dulled by ninety winters
+            o.albedo = vec3f(0.78, 0.79, 0.80) * (0.93 + 0.1 * fbm3(w * 2.0)); o.rough = 0.32; o.metal = 1.0;
+            if (s.a > 0.5 && s.a < 9.5) {
+                let rib = fract(w.y * 5.0);
+                o.albedo = vec3f(0.47, 0.475, 0.48) * (0.85 + 0.25 * fbm3(w * 4.0));
+                o.rough = 0.55;
+                o.n = normalize(n0 + vec3f(0.0, 0.35 * (smoothstep(0.0, 0.2, rib) - smoothstep(0.5, 0.7, rib)), 0.0));
+            }
+        }
         case 34u: {                                            // concrete; a = 1 ivory painted, 2 pale limestone grid
             var c = vec3f(0.42, 0.41, 0.385) * (0.8 + 0.35 * fbm3(w * 1.1));
             if (s.a > 0.5) {
@@ -337,6 +380,13 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             c *= 0.90 + 0.10 * smoothstep(0.0, 0.06, vein);
             c = mix(c, c * 0.8, smoothstep(0.1, -0.7, n0.y) * 0.4);
             o.albedo = c; o.rough = 0.35; o.f0 = 0.045;
+            if (s.a > 2.5 && s.a < 3.5) {
+                // green serpentine: near black green with pale veins, polished
+                var g = vec3f(0.035, 0.065, 0.048) * (0.8 + 0.4 * fbm3(w * 2.5 + r * 5.0));
+                g = mix(g, vec3f(0.22, 0.30, 0.24), (1.0 - smoothstep(0.0, 0.035, vein)) * 0.6);
+                o.albedo = g; o.rough = 0.18; o.f0 = 0.05;
+            }
+            if (s.a > 3.5 && s.a < 4.5) { o.albedo = vec3f(0.80, 0.78, 0.72) * (0.92 + 0.12 * fbm3(w * 1.5)); o.rough = 0.4; }
         }
         case 38u: {                                            // curtain wall glass, tinted; +10 far wall with mullions
             o.albedo = vec3f(0.010, 0.016, 0.018); o.rough = 0.03; o.f0 = 0.11;

@@ -4,7 +4,7 @@
 //! [`crate::engine`].
 
 use crate::bogie::{BogieSpec, Centre, WheelSpec};
-use crate::engine::{BROWN, LINE, at, beam, block, lamp, o, stripe};
+use crate::engine::{BROWN, LINE, RED, at, beam, block, lamp, o, stripe};
 use crate::letters::{on_side, write};
 use crate::look::{Kind, finish, of};
 use crate::model::*;
@@ -103,7 +103,7 @@ pub fn build(text: &str) -> Model {
     // steps, buffers behind
     let s = plate_x(&filleted(&[o(0.55, 1.08), o(0.50, 0.48), o(0.16, 0.48), o(0.11, 1.08)], 0.03), &[], 1.225, 1.235, 0.001).with(&block([1.10, 1.42], [0.50, 0.512], [0.15, 0.51], 0.003)).with(&block([1.10, 1.42], [0.88, 0.892], [0.15, 0.51], 0.003));
     m_.pair("steps", s, of::FRAME);
-    beam(m_, at(0.0, 0.0, LENGTH), false);
+    beam(m_, at(0.0, 0.0, LENGTH), false, RED);
     for k in 0..2 {
         m_.new_bone(&format!("bogie {k}"));
         m_.append(&bogie().build(), &format!("bogie {k} "), Affine3A::IDENTITY);

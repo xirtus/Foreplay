@@ -19,6 +19,15 @@ pub mod classical_run;
 #[cfg(test)]
 mod classical_tests;
 pub mod classical_wall;
+pub mod city_arc;
+pub mod city_berlin;
+pub mod city_crystal_palace;
+pub mod city_eiffel;
+pub mod city_london;
+pub mod city_paris;
+pub mod city_reichstag;
+pub mod city_tower_bridge;
+pub mod city_street;
 pub mod constraint_graph;
 pub mod convex_decompose;
 pub mod convex_hull;
@@ -121,8 +130,10 @@ pub mod roman_landmarks;
 #[cfg(test)]
 mod roman_tests;
 pub mod skyline_chrysler;
+pub mod skyline_empire;
 pub mod skyline_guggenheim;
 pub mod skyline_kit;
+pub mod skyline_seagram;
 pub mod temple;
 pub mod white_house;
 pub mod handmade_kit;
@@ -150,6 +161,7 @@ pub mod wrangle_exec;
 pub mod wrangle_geo;
 pub mod wrangle_math;
 pub mod wall_relief;
+pub mod carved_wall;
 pub mod wrangle_vm;
 
 pub use arbor_geometry::*;

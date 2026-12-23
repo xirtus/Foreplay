@@ -16,6 +16,7 @@
 use crate::board::deck_top;
 use bevy_math::{Mat3, Quat, Vec3};
 use foreplay_motion::body::{BodyDriver, BodyPose, GENNY};
+use foreplay_motion::joints::Ankle;
 use foreplay_motion::own;
 use foreplay_motion::skeleton::{Globals, Skeleton};
 use foreplay_people::motion::curl_fingers;
@@ -27,6 +28,9 @@ use foreplay_physics::skate_v2::{
 };
 use std::f32::consts::{PI, TAU};
 
+/// How long the feet take to come down onto a board that has flipped (`s`):
+/// its edge is out of their way by then.
+const MEET_S: f32 = 0.11;
 /// Ankle joint over the sole, and from there forward to the middle of the foot.
 const ANKLE: f32 = 0.08;
 const MID_FOOT: f32 = 0.04;
@@ -377,10 +381,16 @@ impl Rider {
         } else {
             0.0
         };
+        // Feet leave the board and meet it again the way they stand on it, not
+        // the way it lies in the middle of a flip.
+        let deck = if spins && air.is_some_and(|a| a.t < a.catch_s()) {
+            basis(rig.up, nose) * Quat::from_rotation_x(-rig.board.pitch_angle)
+        } else {
+            board.1 * Quat::from_rotation_y(-PI * (halves + f32::from(u8::from(rig.turned_round))))
+        };
         self.ride = Ride {
             board,
-            deck: board.1
-                * Quat::from_rotation_y(-PI * (halves + f32::from(u8::from(rig.turned_round)))),
+            deck,
             up: rig.up,
             nose,
             velocity: rig.rider_vel,
@@ -532,6 +542,12 @@ impl Rider {
             r.ride.air_t = mix(a.air_t, b.air_t);
         }
         r
+    }
+
+    /// How far the fingers are closed (`0..1`).
+    #[must_use]
+    pub fn curl(&self) -> f32 {
+        0.30 + 0.35 * self.ride.reach
     }
 
     /// Slow drift, so that nobody holds a pose like a statue.
@@ -836,7 +852,7 @@ impl Rider {
                     (0.085, r.catch_s + 0.012)
                 };
                 let on = 1.0 - smooth((r.air_t - leave) / 0.055)
-                    + smooth((r.air_t - meet + 0.075) / 0.075);
+                    + smooth((r.air_t - meet + MEET_S) / MEET_S);
                 let flick = if back {
                     0.0
                 } else {
@@ -1154,6 +1170,7 @@ impl Rider {
             let apart = nose * if which == 0 { 0.30 } else { -0.22 };
             let out = *foot * Vec3::Z + face * 0.7 + apart;
             self.limb(&mut g, j, *ankle, out);
+            // `BodyDriver` keeps the ankle inside human limits.
             g.rot[j[2]] = *foot;
             self.hang(&mut g, j[2]);
         }
@@ -1200,15 +1217,27 @@ impl SkaterBody {
         })
     }
 
-    /// The pose for [`Person::pose`], and the skull's place and turn from rest.
-    pub fn pose(&mut self, rider: &Rider) -> (PoseSpec, Vec3, Quat) {
+    /// The rider's bones in world space, in the order of `body_bones`.
+    pub fn bones(&mut self, rider: &Rider) -> &BodyPose {
         self.driver.copy(&rider.pose(), 0.0, &mut self.pose);
         if rider.ride.reach > 0.0 {
             self.driver
                 .copy(&rider.pose(), rider.ride.reach, &mut self.pose);
         }
+        &self.pose
+    }
+
+    /// How far the ankles of the last pose are bent, left first.
+    #[must_use]
+    pub fn ankles(&self) -> [Ankle; 2] {
+        self.driver.ankles(&self.pose)
+    }
+
+    /// The pose for [`Person::pose`], and the skull's place and turn from rest.
+    pub fn pose(&mut self, rider: &Rider) -> (PoseSpec, Vec3, Quat) {
+        self.bones(rider);
         let mut spec = pose_spec(&self.driver, &self.pose, 0.0);
-        curl_fingers(&mut spec, 0.30 + 0.35 * rider.ride.reach);
+        curl_fingers(&mut spec, rider.curl());
         let skull = self
             .driver
             .bones
@@ -1216,5 +1245,58 @@ impl SkaterBody {
             .position(|b| b.name == "skull")
             .unwrap_or(0);
         (spec, self.pose.pos[skull], self.pose.world[skull])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use foreplay_people::PersonRecipe;
+    use foreplay_physics::skate_v2::{FIXED_DT_120HZ, FootStance, SkateEnvironment, SkateTrick};
+
+    /// Flips, catches, landings and a fall with the board tumbling: whatever
+    /// the deck does, no ankle goes further than an ankle goes.
+    #[test]
+    fn feet_stay_human_whatever_the_board_does() {
+        let env = SkateEnvironment::default();
+        let person = Person::new(&PersonRecipe::woman(3, 1.70, 62.0)).expect("a person");
+        let mut body = SkaterBody::new(&person).expect("a whole skeleton");
+        for trick in [
+            SkateTrick::Ollie,
+            SkateTrick::Kickflip,
+            SkateTrick::Heelflip,
+            SkateTrick::Treflip,
+        ] {
+            for falls in [false, true] {
+                let mut rig = SkateRigV2::new(Vec3::Y * 0.11, FootStance::Regular);
+                rig.rider_vel = Vec3::Z * 5.0;
+                rig.rider_yaw = 0.0;
+                let mut rider = Rider::new(&rig, body.scale, false);
+                let mut air = 0;
+                for i in 0..240 {
+                    let input = SkateInput {
+                        pop: (i == 30).then_some(trick),
+                        strength: 1.0,
+                        ..SkateInput::default()
+                    };
+                    let _ = rig.step_120hz(&input, &env);
+                    air += u32::from(rig.state == SkateState::Airborne);
+                    let mut seen = rig.clone();
+                    if falls && i > 60 {
+                        // The board goes tumbling off on its own.
+                        let t = (i - 60) as f32 * FIXED_DT_120HZ;
+                        seen.board.orientation = Quat::from_rotation_z(9.0 * t)
+                            * Quat::from_rotation_x(6.0 * t)
+                            * rig.board.orientation;
+                    }
+                    rider.follow(&seen, &input, FIXED_DT_120HZ);
+                    body.bones(&rider);
+                    for a in body.ankles() {
+                        assert!(a.is_human(), "{trick:?} {falls} step {i}: {a:?}");
+                    }
+                }
+                assert!(air > 20, "{trick:?} leaves the ground");
+            }
+        }
     }
 }
