@@ -172,7 +172,8 @@ impl Land {
             let worn_off = p.trod.max(1.4 * p.packed);
             p.green *= smooth(0.85, 0.12, worn_off + 0.22 * patch);
             let rock = steep + 0.45 * rough(x, z, 0.6, 2, 7) + 0.35 * (p.hard - 0.5);
-            p.bare = smooth(0.55, 0.85, rock) * smooth(0.70, 0.35, p.green) * smooth(worn + 0.1, worn + 0.6, p.u.abs()) * smooth(0.25, 0.08, p.packed);
+            // a tread is never this steep, so there a path only touches the rock
+            p.bare = smooth(0.55, 0.85, rock) * smooth(0.70, 0.35, p.green) * smooth(worn + 0.1, worn + 0.6, p.u.abs()) * smooth(0.25, 0.08, p.packed).max(smooth(0.9, 1.3, steep));
         }
         land
     }

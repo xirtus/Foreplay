@@ -304,7 +304,7 @@ fn shade(s: Spot, z: f32, px: f32, pix: vec2<f32>, lift: f32) -> vec3<f32> {
     if (nl > 0.0 || s.trans > 0.0) {
         sun *= thin_shade(s.q + n * 0.002 + l * 0.003, r0 * 6.28);
         // a steep face climbs far within one texel of the map, so start well off it
-        let off = select(0.0, 1.2 * V.level[level_at(s.q.xz, px)].z * (1.0 - n.y), V.right.w > 0.5);
+        let off = select(0.0, 3.0 * V.level[level_at(s.q.xz, px)].z * (1.0 - n.y), V.right.w > 0.5);
         if (sun > 0.0) { sun *= sun_seen(s.q + n * max(max(px * 0.5, lift), off), px, r0, r1); }
     }
     let sunc = V.sun_c.rgb * sun;

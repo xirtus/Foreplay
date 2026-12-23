@@ -66,7 +66,7 @@ fn bed(k: i32) -> Bed {
         top,
         // thick beds break into bigger lumps
         wide: (0.30 + 0.75 * (top - floor)) * lerp(0.75, 1.35, r.f()),
-        back: if soft < 0.25 { 0.10 + 0.08 * r.f() } else { 0.09 * r.f() },
+        back: if soft < 0.22 { 0.08 + 0.08 * r.f() } else { 0.035 * r.f() },
     }
 }
 
@@ -76,7 +76,7 @@ fn sag(x: f32, z: f32) -> f32 {
     0.07 * x - 0.045 * z + 0.35 * noise(Vec3::new(x * 0.09, 3.0, z * 0.09))
 }
 fn into(p: Vec3) -> Vec3 {
-    let wave = |o: f32| 0.12 * noise(p * 0.7 + Vec3::splat(o)) + 0.035 * noise(p * 3.1 + Vec3::splat(o + 50.0));
+    let wave = |o: f32| 0.07 * noise(p * 0.7 + Vec3::splat(o)) + 0.012 * noise(p * 3.1 + Vec3::splat(o + 50.0));
     Vec3::new(
         p.x * JOINTS[0][0] + p.z * JOINTS[0][1] + wave(3.0),
         p.y - sag(p.x, p.z) + 0.04 * noise(p * 0.9 + Vec3::splat(31.0)) + 0.016 * noise(p * 3.7 + Vec3::splat(91.0)),
@@ -91,8 +91,9 @@ fn out_of(q: Vec3) -> Vec3 {
     Vec3::new(x, q.y + sag(x, z), z)
 }
 
-/// Shallow bowls that meet in sharp ridges, where shells broke away. In cells.
-fn scoop(q: Vec3, salt: i32) -> f32 {
+/// Shallow bowls that meet in sharp ridges, where shells broke away. In cells. With `round` 0 they
+/// are flat, like the marks of a chisel.
+fn scoop(q: Vec3, salt: i32, round: f32) -> f32 {
     let i = q.floor();
     let f = q - i;
     let mut a = f32::INFINITY;
@@ -102,7 +103,7 @@ fn scoop(q: Vec3, salt: i32) -> f32 {
                 let h = mixed(i.x as i32 + x, i.y as i32 + y, (i.z as i32 + z) ^ salt);
                 let r = Vec3::new((h & 1023) as f32, (h >> 10 & 1023) as f32, (h >> 20 & 1023) as f32) / 1023.0;
                 let d = f - Vec3::new(x as f32, y as f32, z as f32) - (Vec3::splat(0.12) + 0.76 * r);
-                a = a.min(0.27 * d.length_squared() + (Vec3::new(r.y, r.z, r.x) - Vec3::splat(0.5)).dot(d) * 0.5);
+                a = a.min(round * d.length_squared() + (Vec3::new(r.y, r.z, r.x) - Vec3::splat(0.5)).dot(d) * 0.5);
             }
         }
     }
@@ -145,7 +146,7 @@ struct Heart {
 }
 impl Heart {
     fn face(&self, p: Vec3) -> f32 {
-        clamp(self.out + self.slant.dot(p - self.mid), -0.30, 0.32)
+        clamp(self.out + self.slant.dot(p - self.mid), -0.20, 0.30)
     }
 }
 
@@ -154,12 +155,12 @@ fn heart(k: i32, b: &Bed, i: i32, j: i32) -> Heart {
     let mut r = Rng(own | 1);
     r.f();
     let at = Vec3::new((i as f32 + r.f()) * b.wide, lerp(b.floor, b.top, 0.5 + 0.10 * r.s()), (j as f32 + r.f()) * b.wide);
-    let (mid, id) = lump(at, Vec3::new(1.5, 0.95, 1.25), 71);
+    let (mid, id) = lump(at, Vec3::new(2.1, 1.25, 1.7), 71);
     // whole buttresses stand forward or broke back
     let (_, step) = lump(at + Vec3::new(0.5 * at.y, 0.0, -0.3 * at.y), Vec3::new(3.0, 3.6, 2.6), 83);
     let step = 0.24 * ((step & 1023) as f32 / 1023.0 - 0.5);
-    // seven masses in ten hold together, the rest is shattered
-    let whole = id % 100 < 70;
+    // most masses hold together, one in six is shattered
+    let whole = id % 100 < 84;
     let mut m = Rng(id | 1);
     m.f();
     let mut slant = Vec3::new(m.s(), 0.45 * m.s(), m.s()) * 0.26;
@@ -255,7 +256,7 @@ fn cook(land: &Land, at: [f32; 2], size: f32) -> Option<ScatterPrototype> {
         let (y, tilt, bare) = cols[z.min(n - 1) * n + x.min(n - 1)];
         let land_off = (p.y - y) * tilt;
         // packed earth and rubble behind the blocks, and all there is where nothing is bare
-        let earth = land_off + lerp(0.05, 0.46, bare) + if land_off.abs() < 0.4 { 0.07 * fbm(p * 2.3, 3, 0.5) } else { 0.0 };
+        let earth = land_off + lerp(0.16, 0.46, bare) + if land_off.abs() < 0.4 { 0.07 * fbm(p * 2.3, 3, 0.5) } else { 0.0 };
         if !(-0.75..0.75).contains(&land_off) {
             return (earth, 0.0);
         }
@@ -297,33 +298,36 @@ fn cook(land: &Land, at: [f32; 2], size: f32) -> Option<ScatterPrototype> {
             inside = inside.max(theirs.min(-d));
             beside = beside.min(theirs.max(d));
             if s.mass != me.mass {
-                // a third of the joints stands open, a few of them wide
+                // a quarter of the joints stands open, a few of them wide
                 let v = mixed((me.own ^ s.own) as i32, 3, 5) & 1023;
-                if v < 380 {
+                if v < 300 {
                     crack = crack.max(0.002 + 0.016 * ((v & 63) as f32 / 63.0).powi(3) - d);
                 }
             } else if s.bed != me.bed {
                 // the layers part here and there, a hand deep, and close again
-                let open = 0.022 * noise(Vec3::new(q.x * 0.8, s.bed.max(me.bed) as f32 * 7.3, q.z * 0.8)) - 0.001;
+                let open = 0.018 * noise(Vec3::new(q.x * 0.8, s.bed.max(me.bed) as f32 * 7.3, q.z * 0.8)) - 0.005;
                 crack = crack.max((open - d).min(mine + 0.14));
             }
         }
-        let mut rock = inside.min(beside).max(crack);
-        if rock.abs() < 0.10 {
-            // broken faces: broad waves, shells, and thin layers that stand out of the joints
+        let mut rock = inside.min(beside);
+        if rock.abs() < 0.12 {
+            // broken faces: broad flat cuts, chips, and thin layers that stand out of the joints
             let bent = Vec3::new(noise(p * 23.0), noise(p * 23.0 + Vec3::splat(40.0)), noise(p * 23.0 + Vec3::splat(80.0)));
             let torn = 0.3 + 0.9 * smooth(-0.3, 0.35, noise(p * 3.7 + Vec3::splat(13.0)));
             let layer = noise(Vec3::new(q.x * 1.3, q.y * 34.0, q.z * 1.3)) + 0.6 * noise(Vec3::new(q.x * 3.0, q.y * 83.0, q.z * 3.0));
-            let relief = 0.024 * fbm(p * 3.1 + Vec3::splat(5.0), 4, 0.55)
-                - torn * (0.10 * scoop(p / 0.15 + bent * 0.2, 7) + 0.045 * scoop(p / 0.05 + bent * 0.25, 77))
+            let relief = 0.006 * fbm(p * 3.1 + Vec3::splat(5.0), 4, 0.55)
+                - 0.26 * (scoop(q / Vec3::new(0.62, 0.40, 0.52), 5, 0.04) + 0.14)
+                - torn * (0.10 * (scoop(q / Vec3::new(0.17, 0.12, 0.15) + bent * 0.05, 7, 0.06) + 0.13) + 0.045 * scoop(p / 0.05 + bent * 0.15, 77, 0.12))
                 + 0.016 * layer * smooth(-0.45, 0.15, noise(p * 2.1 + Vec3::splat(57.0)))
                 + 0.012;
             // never so deep that a thin bed gets holes
-            rock += clamp(relief, -0.040, 0.040);
+            rock += clamp(relief, -0.050, 0.050);
         }
+        // the joints run through all of that, no wider for it
+        rock = rock.max(crack);
         let earth = if earth.abs() < 0.08 {
             // crumbs of rock stick out of it
-            let crumbs = (0.05 * scoop(p / 0.085 + Vec3::splat(3.0), 9)).max(-0.012) * smooth(-0.2, 0.3, noise(p * 1.9 + Vec3::splat(77.0)));
+            let crumbs = (0.05 * scoop(p / 0.085 + Vec3::splat(3.0), 9, 0.27)).max(-0.012) * smooth(-0.2, 0.3, noise(p * 1.9 + Vec3::splat(77.0)));
             earth + 0.020 * fbm(p * 11.0, 4, 0.6) - crumbs
         } else {
             earth

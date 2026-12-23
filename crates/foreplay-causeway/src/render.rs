@@ -252,7 +252,10 @@ fn scatter_gbuffer(s: ScatterSurface, n: vec3f) -> GBufferOut {
         let w = s.world_pos;
         var a: RockAt;
         a.p = w;
-        a.n = normalize(n);
+        // rock breaks in flat faces with hard edges: shade each triangle mostly as it lies
+        let flat_ = normalize(cross(dpdx(w), dpdy(w)));
+        let hard_n = normalize(mix(normalize(n), flat_ * sign(dot(flat_, n)), 0.65 * s.uv.y));
+        a.n = hard_n;
         a.up = vec3f(0.0, 1.0, 0.0);
         a.bed = s.uv.x;
         a.fresh = 0.12 * ss(0.0, 0.35, fb(w * 1.9 + 9.0));
@@ -268,7 +271,7 @@ fn scatter_gbuffer(s: ScatterSurface, n: vec3f) -> GBufferOut {
         // each bed has its own shade
         let bed = mix(vec3f(0.74, 0.70, 0.68), vec3f(1.16, 1.12, 1.04), fract(s.uv.x * 7.31));
         let c = banked(mix(mix(r.albedo, grey * vec3f(1.12, 0.99, 0.82), 0.85), vec3f(0.120, 0.103, 0.082), 0.35) * bed * 1.6, w, r.normal, 1.0 - s.uv.y);
-        var m = normalize(n);
+        var m = hard_n;
         m = bump(m, w, 60.0, 0.30 * keep(0.016, px));
         m = bump(m, w, 260.0, 0.35 * keep(0.004, px));
         o.albedo = vec4f(c * (0.65 + 0.35 * s.aux), 0.0);
