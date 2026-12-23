@@ -36,6 +36,9 @@ pub const DT: f32 = 1.0 / 120.0;
 /// Named spawn points: `plaza` (town plaza), `surf_beach`, `harbor`,
 /// `lookout`, `falls` (plunge-pool shore), `lake`, `cave` (before its mouth).
 pub const SPAWNS: [&str; 7] = ["plaza", "surf_beach", "harbor", "lookout", "falls", "lake", "cave"];
+/// Spawns that only Trail Island has: `trail` (the start of its longest bike trail) and `mine`
+/// (before one of its mouths).
+pub const TRAIL_SPAWNS: [&str; 2] = ["trail", "mine"];
 /// Spawns that start an activity: `car` (beside a car), `skydive` (falling
 /// above the lookout), `surf` (paddling past the break), `skate` (board out,
 /// rolling into the plaza skate spot).
@@ -104,6 +107,12 @@ pub fn spawn_point(lay: &Layout, name: &str) -> Option<(Vec3, f32)> {
         }
         "cave" => {
             let v = |s: f32| lay.cave.at(s, 0.0).extend(0.0);
+            let (a, b) = (v(-11.0), v(0.0));
+            (Vec3::new(a.x, 0.0, a.y), Vec3::new(b.x, 0.0, b.y))
+        }
+        "mine" => {
+            let [site, _] = lay.mine?;
+            let v = |s: f32| site.at(s, 0.0).extend(0.0);
             let (a, b) = (v(-11.0), v(0.0));
             (Vec3::new(a.x, 0.0, a.y), Vec3::new(b.x, 0.0, b.y))
         }
@@ -474,6 +483,8 @@ impl IslandGame {
 
     pub fn new(scene: Arc<Scene>, spawn: &str) -> Self {
         IslandWorld::register_props(&scene.content.instanced);
+        // `parts:denim,tweed` and `parts_crash:..` name the cars
+        let (spawn, names) = spawn.split_once(':').unwrap_or((spawn, ""));
         let base = match spawn {
             "car" | "lineup" | "crash" | "parts" | "parts_crash" | "props_smash" | "explode" | "beach" | "ford" | "crawl" | "palms" | "lamps" => "harbor",
             "skydive" => "lookout",
@@ -485,7 +496,7 @@ impl IslandGame {
         let avatar = Avatar::new(pos, to_anim_yaw(yaw));
         let lay = &scene.layout;
         let world = IslandWorld::new(lay);
-        let mut garage = if spawn.starts_with("parts") { Garage::parts_cars(lay, &world) } else { Garage::spawn_island(lay, &world) };
+        let mut garage = if spawn.starts_with("parts") { Garage::parts_cars(lay, &world, names) } else { Garage::spawn_island(lay, &world) };
         if garage.cars.iter().all(|c| c.shell().is_none()) && !cfg!(test) {
             garage.order_parts_cars(lay, &world);
         }
@@ -813,6 +824,7 @@ impl IslandGame {
                 self.toast("Driving: W/S throttle and brake, A/D steer, Space handbrake, Shift boost, F get out");
             }
         }
+        self.garage.fetch_near(self.driving.map_or(self.anim.pos, |i| self.garage.cars[i].pos));
         if let Some(i) = self.driving {
             let vi = VehicleInput {
                 throttle: inp.mv.y.max(0.0),
@@ -1475,7 +1487,7 @@ impl Game for IslandGame {
                     // knocked palms and lamps, loose props and parked cars move:
                     // the boom keeps clear of them as of the static world
                     let obstacles = self.camera_obstacles(pv, self.arm.desired_length + 2.0);
-                    let cave = world.in_cave(pv).then(|| crate::cave::IslandCave::get(lay));
+                    let cave = world.in_cave(pv).then(|| crate::cave::IslandCave::around(lay, pv)).flatten();
                     let e = self.arm.resolve(pv, -look, dt, |o, d, m| {
                         let t = match cave {
                             Some(c) => c.ray(lay, o, d, m, 0.22),
@@ -1674,11 +1686,13 @@ mod tests {
     #[test]
     fn spawns_are_on_dry_land() {
         let s = scene();
-        for name in SPAWNS {
-            let (p, yaw) = spawn_point(&s.layout, name).expect(name);
+        let trail = crate::launch::level_layout("trail-island");
+        let here = SPAWNS.map(|n| (&s.layout, n));
+        for (lay, name) in here.into_iter().chain(SPAWNS.into_iter().chain(TRAIL_SPAWNS).map(|n| (&trail, n))) {
+            let (p, yaw) = spawn_point(lay, name).expect(name);
             assert!(p.y > 0.0, "{name} spawn under the sea ({p})");
             assert!(yaw.is_finite());
-            assert!((p.y - s.layout.h(p.x, p.z)).abs() < 1e-3);
+            assert!((p.y - lay.h(p.x, p.z)).abs() < 1e-3);
         }
     }
 

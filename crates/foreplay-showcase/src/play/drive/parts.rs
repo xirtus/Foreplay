@@ -15,7 +15,7 @@ use foreplay_crumple::{CARS, live};
 use foreplay_gameplay::vehicle::shell::Shell;
 use foreplay_gameplay::{Vehicle, WorldQuery};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::sync::{Arc, LazyLock};
 
 const NAME: &str = "car-";
@@ -68,20 +68,38 @@ fn ready(k: usize) -> Pattern {
     p
 }
 
-/// Cars on their way, and where to put them.
-#[derive(Debug)]
-pub struct Coming {
-    from: Receiver<Pattern>,
-    spots: Vec<(Vec3, f32)>,
+/// A parking place, and which car of [`CARS`] belongs there.
+#[derive(Clone, Copy, Debug)]
+struct Spot {
+    at: Vec3,
+    yaw: f32,
+    car: usize,
+    asked: bool,
 }
 
-/// Start getting the cars ready beside the game.
-fn order(spots: Vec<(Vec3, f32)>) -> std::io::Result<Coming> {
+/// Cars that are fetched, or worked out the first time, when the player comes near their place.
+#[derive(Debug)]
+pub struct Coming {
+    ask: Sender<usize>,
+    from: Receiver<(usize, Pattern)>,
+    spots: Vec<Spot>,
+}
+
+/// How near the player has to come before a car is fetched, metres.
+const FETCH: f32 = 260.0;
+/// Cars parked together by the harbour, in each group further on, and road points between groups.
+const FIRST: usize = 8;
+const GROUP: usize = 4;
+const APART: usize = 14;
+
+/// A thread beside the game that gets one car after another ready.
+fn order(spots: Vec<Spot>) -> std::io::Result<Coming> {
+    let (ask, asked) = std::sync::mpsc::channel();
     let (to, from) = std::sync::mpsc::channel();
     std::thread::Builder::new().name("parts".into()).spawn(move || {
         let work = || {
-            for k in 0..CARS.len() {
-                if to.send(ready(k)).is_err() {
+            for k in asked {
+                if to.send((k, ready(k))).is_err() {
                     return;
                 }
             }
@@ -92,22 +110,28 @@ fn order(spots: Vec<(Vec3, f32)>) -> std::io::Result<Coming> {
             Err(_) => work(),
         }
     })?;
-    Ok(Coming { from, spots })
+    Ok(Coming { ask, from, spots })
 }
 
-/// Free places on the shoulder of the coast road, the first near the harbour.
-fn spots(lay: &Layout, world: &dyn WorldQuery, cars: &[Vehicle]) -> Vec<(Vec3, f32)> {
+/// Free places for these cars on the shoulder of the coast road: a row near the harbour, then small
+/// groups all the way round.
+fn spots(lay: &Layout, world: &dyn WorldQuery, parked: &[Vehicle], which: &[usize]) -> Vec<Spot> {
     let Some(ring) = lay.roads.iter().filter(|r| matches!(r.kind, RoadKind::Asphalt)).max_by_key(|r| r.pts.len()) else { return vec![] };
     let n = ring.pts.len();
     let near = ring.pts.iter().enumerate().min_by(|a, b| a.1.distance(lay.harbor.plaza).total_cmp(&b.1.distance(lay.harbor.plaza))).map_or(0, |(k, _)| k);
-    let mut out: Vec<(Vec3, f32)> = vec![];
-    for k in 0..n {
-        let (p, yaw) = spot_on(&ring.pts, near + k, 5.0);
-        let free = !world.blocked(Vec3::new(p.x, world.height(p.x, p.z), p.z), 1.6);
-        if free && cars.iter().map(|c| c.pos).chain(out.iter().map(|o| o.0)).all(|q| q.distance(p) > 9.0) {
-            out.push((p, yaw));
-            if out.len() == CARS.len() {
-                break;
+    let mut out: Vec<Spot> = vec![];
+    // round once with room between the groups, then again wherever something is still free
+    for gap in [APART, 0] {
+        let mut k = 0;
+        while k < n && out.len() < which.len() {
+            let (p, yaw) = spot_on(&ring.pts, near + k, 5.0);
+            k += 1;
+            let free = !world.blocked(Vec3::new(p.x, world.height(p.x, p.z), p.z), 1.6);
+            if free && parked.iter().map(|c| c.pos).chain(out.iter().map(|o| o.at)).all(|q| q.distance(p) > 9.0) {
+                out.push(Spot { at: p, yaw, car: which[out.len()], asked: false });
+                if out.len() >= FIRST && (out.len() - FIRST).is_multiple_of(GROUP) {
+                    k += gap;
+                }
             }
         }
     }
@@ -115,38 +139,56 @@ fn spots(lay: &Layout, world: &dyn WorldQuery, cars: &[Vehicle]) -> Vec<(Vec3, f
 }
 
 impl Garage {
-    /// Have the cars made of parts brought to the island as they get ready.
+    /// Have the cars made of parts wait along the coast road; each comes when the player is near.
     pub fn order_parts_cars(&mut self, lay: &Layout, world: &dyn WorldQuery) {
-        match order(spots(lay, world, &self.cars)) {
+        let all: Vec<usize> = (0..CARS.len()).collect();
+        match order(spots(lay, world, &self.cars, &all)) {
             Ok(c) => self.coming = Some(c),
             Err(e) => eprintln!("parts: no thread to work the cars out on: {e}"),
         }
     }
 
-    /// Only the cars made of parts, waited for.
+    /// Only cars made of parts, waited for: the named ones, or the first seven.
     #[must_use]
-    pub fn parts_cars(lay: &Layout, world: &dyn WorldQuery) -> Self {
+    pub fn parts_cars(lay: &Layout, world: &dyn WorldQuery, names: &str) -> Self {
+        let mut which: Vec<usize> = names.split(',').filter_map(|n| CARS.iter().position(|c| c.name == n)).collect();
+        if which.is_empty() {
+            which = (0..CARS.len().min(7)).collect();
+        }
         let mut g = Self::new();
-        for (k, (at, yaw)) in spots(lay, world, &[]).into_iter().enumerate() {
-            g.push(Vehicle::from_parts(Arc::new(ready(k)), at, yaw, world), [1.0; 4]);
+        for s in spots(lay, world, &[], &which) {
+            g.push(Vehicle::from_parts(Arc::new(ready(s.car)), s.at, s.yaw, world), [1.0; 4]);
         }
         g
+    }
+
+    /// Fetch the cars that wait near the player.
+    pub fn fetch_near(&mut self, player: Vec3) {
+        let Some(c) = &mut self.coming else { return };
+        let next = c.spots.iter_mut().filter(|s| !s.asked && s.at.distance(player) < FETCH).min_by(|a, b| a.at.distance(player).total_cmp(&b.at.distance(player)));
+        if let Some(s) = next {
+            s.asked = c.ask.send(s.car).is_ok();
+        }
     }
 
     /// Park what has arrived.
     pub(super) fn receive(&mut self, world: &dyn WorldQuery) {
         let Some(c) = &mut self.coming else { return };
         match c.from.try_recv() {
-            Ok(p) => {
-                let clear = |at: Vec3| self.cars.iter().all(|c| c.pos.distance(at) > 6.0);
+            Ok((car, p)) => {
+                let Some(k) = c.spots.iter().position(|s| s.car == car) else { return };
+                let s = c.spots.remove(k);
                 // not on top of someone who has stopped there meanwhile
-                if let Some(k) = c.spots.iter().position(|s| clear(s.0)) {
-                    let (at, yaw) = c.spots.remove(k);
-                    self.push(Vehicle::from_parts(Arc::new(p), at, yaw, world), [1.0; 4]);
+                if self.cars.iter().all(|c| c.pos.distance(s.at) > 6.0) {
+                    self.push(Vehicle::from_parts(Arc::new(p), s.at, s.yaw, world), [1.0; 4]);
                 }
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => {}
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.coming = None,
+            Err(TryRecvError::Empty) => {
+                if c.spots.is_empty() {
+                    self.coming = None;
+                }
+            }
+            Err(TryRecvError::Disconnected) => self.coming = None,
         }
     }
 }
@@ -327,5 +369,24 @@ impl PartsSkin {
             }
         }
         self.body.draw(frame, out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forty_cars_find_places_apart_from_each_other_round_the_island() {
+        let lay = crate::play::world::test_layout();
+        let world = crate::play::world::IslandWorld::new(lay);
+        let which: Vec<usize> = (0..40).collect();
+        let s = spots(lay, &world, &[], &which);
+        assert_eq!(s.iter().map(|s| s.car).collect::<Vec<_>>(), which);
+        for (i, a) in s.iter().enumerate() {
+            assert!(s[..i].iter().all(|b| a.at.distance(b.at) > 9.0), "{i} stands too near another");
+        }
+        let near = s.iter().filter(|x| x.at.distance(s[0].at) < FETCH).count();
+        assert!((FIRST..30).contains(&near), "{near} cars would load at the harbour");
     }
 }
