@@ -64,7 +64,9 @@ rest pose (`crates/foreplay-people/src/body_wrap.rs`):
 1. Each shoulder, elbow, hip and knee is turned until that limb's skin lies on the model's.
 2. Our skin is pulled onto the model's (closest points both ways, mostly along the surface normal),
    held together by a stiffness that is eased off round by round, and made stiffer wherever the
-   skin starts to fold. Hands ride along on the arms; skin tucked inside the mouth and behind the ears
+   skin starts to fold. Hands keep our own shape (nails, creases): the wrist and each finger are turned
+   at the knuckle to the model's, then each hand is moved, turned and sized as a whole onto the
+   model's hand and blended in at the wrist, so fingers never web together. Skin tucked inside the mouth and behind the ears
    is not matched; between the legs only the broad shape is followed (the skin there is 40 times
    stiffer), so no detail comes across and our body stays smooth. A pull along our own skin's normal
    reaches across gaps that closest points miss, such as an armpit or a thigh gap that sits higher
@@ -75,6 +77,12 @@ rest pose (`crates/foreplay-people/src/body_wrap.rs`):
    `NAME.fpwrap` (110 KB, tenths of a millimetre). `BodyPreset::load` reads it beside `NAME.fpbody`,
    and `preset.person(seed)` adds it on top of the sliders, so the body poses, animates and dresses
    like any other person. `preset.without_wrap()` gives the slider body alone.
+
+To give a wrapped body a face made with our own face tools instead of the model's, build that person
+first (scan face, `sculpt_face`, eye shape) and call `body_wrap::wrap_person(&fit, &person,
+&WrapOptions { keep_head: true, .. })`. The head then keeps its own shape and only moves and grows as a
+whole to where the model's head is; the wrap fades in down the neck, so there is no seam under the jaw.
+Add the offsets to that same person.
 
 On a sculpted test model the average gap between the skins drops from about 9 mm to about 1 mm (chest,
 stomach, face and back 1 to 2 mm), and the preset rebuilds the wrapped body exactly.

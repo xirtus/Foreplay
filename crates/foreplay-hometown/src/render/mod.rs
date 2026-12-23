@@ -14,6 +14,7 @@ pub mod gas;
 #[cfg(feature = "collapse")]
 mod giant;
 mod land;
+mod litter;
 mod shapes;
 
 use crate::ground::Ground;
@@ -219,6 +220,9 @@ pub struct Painter {
     place: Vec<(bool, u32)>,
     homes: Vec<Home>,
     streaks: wgpu::Buffer,
+    litter_buf: wgpu::Buffer,
+    /// Dust and crumbs around what has fallen, and the crumbs' own renderer.
+    litter: Option<(litter::Litter, ScatterRenderer)>,
     ground: usize,
     light: wgpu::RenderPipeline,
     tone: wgpu::RenderPipeline,
@@ -277,6 +281,16 @@ fn shape_of(p: &Part, s: &State) -> (u32, [Vec3; 3]) {
     if p.material == Material::Insulation {
         let (x, y) = (plain[long], plain[mid]);
         return (shapes::WOOL + pick % 2, [x, y, x.cross(y)]);
+    }
+    if p.material == Material::Brick && h[long] < 0.16 {
+        // most bricks live through a fall with chipped corners, some snap, a few are crushed
+        let x = plain[long] * if pick & 1 == 0 { 1.0 } else { -1.0 };
+        let shape = match pick / 2 % 20 {
+            0..=12 => shapes::BRICK + pick / 64 % 4,
+            13..=17 => shapes::BAT + pick / 64 % 3,
+            _ => shapes::CHUNK + pick / 64 % 3,
+        };
+        return (shape, [x, plain[mid], x.cross(plain[mid])]);
     }
     if h[mid] > 3.0 * h[thin] {
         // sides counted round the sheet; turn until they match one that was made
@@ -477,6 +491,8 @@ impl Painter {
             looks,
             place: Vec::new(),
             homes: Vec::new(),
+            litter_buf: buffer("hometown litter", (16 + 4 * litter::SIDE * litter::SIDE) as u64, storage),
+            litter: None,
             streaks: buffer("hometown streaks", 16 + 32 * MAX_STREAKS as u64, storage),
             ground: 0,
             scene: buffer("hometown scene", size_of::<Scene>() as u64, uniform),
@@ -559,7 +575,10 @@ impl Painter {
         }
         if let Some((g, r)) = &mut self.land {
             r.set_instances(dev, &land::instances(g, self.ground as u32))?;
+            let clean = litter::Litter::new(g);
+            queue.write_buffer(&self.litter_buf, 0, &clean.bytes());
         }
+        self.litter = None;
         // any board may break into any broken shape
         let mut room = vec![0; shapes::STICK as usize];
         room.resize(shapes::COUNT as usize, solid.len() as u32);
@@ -654,6 +673,34 @@ impl Painter {
         Ok(())
     }
 
+    /// Dirties the ground around `fallen` parts and lays crumbs there. For ten thousand parts
+    /// this takes 6 ms on a cloud core, and 17 ms when the crumbs are laid anew, so call it a few
+    /// times a second.
+    ///
+    /// # Errors
+    /// When the graphics card has no room for the crumbs.
+    pub fn litter<'a>(&mut self, dev: &wgpu::Device, queue: &wgpu::Queue, fallen: impl Iterator<Item = &'a Part>) -> Result<(), ScatterError> {
+        let Some((ground, _)) = &self.land else { return Ok(()) };
+        if self.litter.is_none() {
+            let options = ScatterOptions {
+                output: ScatterOutput::GBuffer(&[IDS, HDR]),
+                depth_format: DEPTH,
+                depth_view_format: DEPTH,
+                depth_views: 0,
+                extra_layout: None,
+            };
+            let r = ScatterRenderer::with_options(dev, &litter::prototypes(), LAND_WGSL, &options)?;
+            self.litter = Some((litter::Litter::new(ground), r));
+        }
+        let Some((l, r)) = &mut self.litter else { return Ok(()) };
+        l.fall(fallen);
+        if let Some(crumbs) = l.crumbs(self.ground as u32) {
+            r.set_instances(dev, &crumbs)?;
+            queue.write_buffer(&self.litter_buf, 0, &l.bytes());
+        }
+        Ok(())
+    }
+
     /// Puts a creature in the scene; no bones takes it out.
     #[cfg(feature = "collapse")]
     pub fn set_creature(&mut self, dev: &wgpu::Device, queue: &wgpu::Queue, bones: &[crate::creature::Bone]) {
@@ -724,6 +771,9 @@ impl Painter {
         if let Some((_, l)) = &self.land {
             l.encode_cull(queue, &mut enc, &cam, &light);
         }
+        if let Some((_, l)) = &self.litter {
+            l.encode_cull(queue, &mut enc, &cam, &light);
+        }
         let map_cam = |vp, size: u32, r: f32| ScatterCamera {
             view_proj: vp,
             position: (up(self.ball.0) + Vec3::Y * 1.0e4).into(),
@@ -765,6 +815,9 @@ impl Painter {
             });
             self.solid.draw(&mut pass);
             if let Some((_, l)) = &self.land {
+                l.draw(&mut pass);
+            }
+            if let Some((_, l)) = &self.litter {
                 l.draw(&mut pass);
             }
             #[cfg(feature = "collapse")]
@@ -812,7 +865,7 @@ impl Painter {
         let skin_bind = bind(
             dev,
             &self.skin.get_bind_group_layout(0),
-            &[self.scene.as_entire_binding(), self.looks.as_entire_binding(), tex(&ids), tex(&face), tex(&depth), self.streaks.as_entire_binding()],
+            &[self.scene.as_entire_binding(), self.looks.as_entire_binding(), tex(&ids), tex(&face), tex(&depth), self.streaks.as_entire_binding(), self.litter_buf.as_entire_binding()],
         );
         let light_bind = bind(
             dev,

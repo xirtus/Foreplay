@@ -18,6 +18,7 @@ pub mod rig;
 pub(crate) mod saloon;
 pub mod shape;
 pub mod solver;
+pub(crate) mod running;
 pub mod tailor;
 pub mod trace;
 pub mod vehicle;
@@ -58,6 +59,8 @@ garage! {
     crinoline
     serge
     loden
+    burlap
+    ripstop
     chiffon
     lame
     tulle
@@ -73,6 +76,10 @@ garage! {
     paisley
     velvet
     charmeuse
+    houndstooth
+    melton
+    madras
+    batik
 }
 
 /// One vehicle with its gear part way out: `k` = 0 stowed, 1 at work.

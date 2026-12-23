@@ -16,6 +16,7 @@ pub mod items;
 pub mod layout;
 pub mod model;
 pub mod parts;
+pub mod pitched;
 pub mod solver;
 pub mod townhouse;
 #[cfg(feature = "collapse")]

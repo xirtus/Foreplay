@@ -21,6 +21,9 @@ struct Streaks { count: vec4u, at: array<Streak> };
 @group(0) @binding(3) var t_normal: texture_2d<f32>;
 @group(0) @binding(4) var t_depth: texture_depth_2d;
 @group(0) @binding(5) var<storage, read> streaks: Streaks;
+/// How thick dust and grit lie on the land, 0 to 1, in square cells from `corner`.
+struct Litter { corner: vec2f, cell: f32, pad: f32, at: array<f32> };
+@group(0) @binding(6) var<storage, read> litter: Litter;
 
 struct Surface { seed: u32, material: u32, aux: f32, glow: f32, world_pos: vec3f, px: f32 };
 
@@ -473,6 +476,18 @@ fn weather(k0: Skin, l: PartLook, m: u32, p: vec3f, n_part: vec3f, px: f32, brok
 }
 
 /// What a fall does: chipped edges, scrapes to the bare material, plaster dust, soil.
+/// Height of a rough break in stone, mortar or brick, metres.
+fn rough_break(b: vec3f, near: f32) -> f32 {
+    return 0.060 * fbm(b * 5.0, 51u) + 0.016 * fbm(b * 24.0, 52u) + 0.004 * near * noise(b * 120.0, 53u);
+}
+/// Slope of [`rough_break`], to lean the normal with.
+fn rough_slope(b: vec3f, px: f32) -> vec3f {
+    let near = 1.0 - smoothstep(0.002, 0.012, px);
+    let e = max(0.004, px);
+    let h = rough_break(b, near);
+    return vec3f(rough_break(b + vec3f(e, 0.0, 0.0), near), rough_break(b + vec3f(0.0, e, 0.0), near), rough_break(b + vec3f(0.0, 0.0, e), near)) / e - h / e;
+}
+
 fn battered(k0: Skin, l: PartLook, m: u32, p: vec3f, n: vec3f, n_world: vec3f, px: f32, broken: bool) -> Skin {
     var k = k0;
     let b = p + l.offset + 13.0 * hash1(l.seed + 21u);
@@ -484,7 +499,7 @@ fn battered(k0: Skin, l: PartLook, m: u32, p: vec3f, n: vec3f, n_world: vec3f, p
     switch m {
         case 0u, 5u, 18u, 28u: { raw = mix(vec3f(0.40, 0.27, 0.155), vec3f(0.60, 0.43, 0.26), noise(vec3f(b.x * 8.0, b.yz * 260.0), 31u)); }
         case 1u: { raw = vec3f(0.50, 0.35, 0.19) * (0.7 + 0.6 * noise(b * 90.0, 32u)); }
-        case 2u: { raw = vec3f(0.62, 0.60, 0.555) * (0.85 + 0.25 * noise(b * 140.0, 33u)); }
+        case 2u: { raw = vec3f(0.44, 0.415, 0.37) * (0.80 + 0.25 * noise(b * 140.0, 33u)); }
         case 6u, 7u, 22u: { raw = vec3f(0.030, 0.029, 0.028); }
         case 31u: { raw = vec3f(0.13, 0.14, 0.155); }
         case 11u: { raw = vec3f(0.40, 0.155, 0.085); }
@@ -506,13 +521,66 @@ fn battered(k0: Skin, l: PartLook, m: u32, p: vec3f, n: vec3f, n_world: vec3f, p
         // dents hold shadow
         k.albedo *= 1.0 - 0.35 * smoothstep(0.66, 0.74, noise(b * 24.0, 37u)) * near;
     }
-    let soil = smoothstep(0.42, 0.66, fbm(b * 3.4, 38u)) * (0.6 + 0.6 * noise(b * 38.0, 39u));
-    k.albedo = mix(k.albedo, vec3f(0.105, 0.078, 0.052), clamp(0.85 * soil * l.wear, 0.0, 0.85));
-    // plaster dust settles on what looks up and clings everywhere a little
-    let powder = smoothstep(0.35, 0.70, fbm(b * 5.0 + 3.0, 40u) + 0.22 * n_world.y);
-    k.albedo = mix(k.albedo, vec3f(0.46, 0.43, 0.38), (0.05 + 0.34 * powder) * l.wear * (1.0 - 0.75 * smoothstep(0.1, 0.5, l.burn)));
+    let far_from_fire = 1.0 - 0.75 * smoothstep(0.1, 0.5, l.burn);
+    // every piece came from another corner of the house
+    k.albedo *= 0.72 + 0.42 * hash1(l.seed + 23u);
+    if (m == 11u && l.half.x < 0.16 && l.half.y < 0.16 && l.half.z < 0.16 && !broken) {
+        // old lime mortar still sits on the beds and the ends, in cakes that broke off
+        let bed = select(0.30, 1.0, min(l.half.x, min(l.half.y, l.half.z)) == dot(l.half, step(vec3f(0.7), abs(n))));
+        let cake = smoothstep(0.50, 0.54, fbm(b * 15.0, 41u) + 0.10 * bed + 0.10 * (hash1(l.seed + 24u) - 0.5));
+        let lime = vec3f(0.27, 0.245, 0.205) * (0.62 + 0.6 * noise(b * 190.0, 42u)) * (0.8 + 0.4 * noise(b * 45.0, 43u));
+        k.albedo = mix(k.albedo, lime, cake * (0.35 + 0.65 * bed));
+    }
+    // hollows of a break hold shadow and dirt
+    if (broken) {
+        if (m == 8u || m == 20u || m == 21u) {
+            // sand and cement, with gravel that stayed in or fell out
+            let stone = noise(b * 55.0, 47u);
+            let mine = 0.10 + 0.24 * noise(b * 21.0, 48u);
+            k.albedo = mix(vec3f(0.215, 0.195, 0.165) * (0.75 + 0.5 * noise(b * 260.0, 49u)), vec3f(mine, mine * 0.93, mine * 0.84), smoothstep(0.60, 0.66, stone));
+            k.albedo *= 1.0 - 0.6 * smoothstep(0.30, 0.22, stone);
+        }
+        if (m == 2u) { k.albedo = vec3f(0.36, 0.335, 0.29) * (0.75 + 0.5 * noise(b * 180.0, 49u)); }
+        k.albedo *= 0.40 + 1.05 * fbm(b * 24.0, 52u);
+    }
+    let soil = smoothstep(0.40, 0.64, fbm(b * 3.4, 38u)) * (0.55 + 0.7 * noise(b * 38.0, 39u));
+    k.albedo = mix(k.albedo, vec3f(0.072, 0.054, 0.037), clamp(0.80 * soil * l.wear, 0.0, 0.85));
+    // a hundred years of chimney soot, smeared by the fall
+    let smear = smoothstep(0.52, 0.72, fbm(vec3f(b.x * 2.2, b.yz * 7.0) + 11.0, 45u) + 0.16 * (hash1(l.seed + 25u) - 0.5));
+    k.albedo = mix(k.albedo, vec3f(0.022, 0.020, 0.019), 0.72 * smear * l.wear);
+    if (m == 2u) {
+        // white plaster takes the red of the bricks and the grey of the street from all it rolled over
+        let rub = smoothstep(0.30, 0.62, fbm(vec3f(b.x * 3.1, b.y * 3.7, b.z * 3.4) + 19.0, 50u));
+        let red = smoothstep(0.45, 0.60, fbm(b * 6.5 + 31.0, 54u));
+        let grime = mix(vec3f(0.205, 0.175, 0.140), vec3f(0.235, 0.118, 0.080), red) * (0.7 + 0.6 * noise(b * 70.0, 55u));
+        k.albedo = mix(k.albedo * 0.80, grime, (0.22 + 0.62 * rub) * l.wear);
+    }
+    // plaster dust settles on what looks up and hardly clings elsewhere
+    let powder = smoothstep(0.42, 0.78, fbm(b * 5.0 + 3.0, 40u) + 0.26 * n_world.y) * (0.6 + 0.5 * noise(b * 120.0, 46u));
+    k.albedo = mix(k.albedo, vec3f(0.33, 0.305, 0.265), (0.03 + 0.34 * powder * smoothstep(-0.2, 0.7, n_world.y)) * l.wear * far_from_fire);
     k.rough = mix(k.rough, 0.95, 0.7 * l.wear);
     return k;
+}
+
+fn litter_cell(i: vec2i) -> f32 {
+    let n = i32(sqrt(f32(arrayLength(&litter.at))));
+    if (any(i < vec2i(0)) || any(i >= vec2i(n))) { return 0.0; }
+    return litter.at[u32(i.x + n * i.y)];
+}
+/// Dust and grit at a place on the land: colour, and how much of it covers.
+fn grit(q: vec2f, px: f32) -> vec4f {
+    let p = (q - litter.corner) / litter.cell - 0.5;
+    let i = vec2i(floor(p));
+    let f = p - floor(p);
+    let v = mix(mix(litter_cell(i), litter_cell(i + vec2i(1, 0)), f.x), mix(litter_cell(i + vec2i(0, 1)), litter_cell(i + vec2i(1, 1)), f.x), f.y);
+    if (v < 0.01) { return vec4f(0.0); }
+    let near = 1.0 - smoothstep(0.002, 0.02, px);
+    let clay = smoothstep(0.45, 0.65, fbm(vec3f(q * 2.3, 1.0), 91u));
+    var c = mix(vec3f(0.200, 0.178, 0.148), vec3f(0.165, 0.088, 0.062), 0.75 * clay);
+    c *= 0.55 + 0.9 * fbm(vec3f(q * 9.0, 2.0), 92u);
+    c *= mix(1.0, 0.55 + 0.9 * noise(vec3f(q * 210.0, 3.0), 93u), near);
+    let w = smoothstep(0.18, 0.72, v + 0.55 * (fbm(vec3f(q * 3.1, 5.0), 94u) - 0.5) + 0.12 * (noise(vec3f(q * 60.0, 5.0), 95u) - 0.5));
+    return vec4f(c, w);
 }
 
 /// Lawn, road and grass; `t` is the height along a blade.
@@ -527,6 +595,15 @@ fn land(s: Surface, n0: vec3f, t: f32) -> Out {
     let lush = fbm(vec3f(q.xy * 0.35, 0.0), 3u);
     let dry = smoothstep(0.52, 0.75, fbm(vec3f(q.xy * 0.9, 4.0), 13u));
     let blade = mix(mix(vec3f(0.060, 0.115, 0.022), vec3f(0.105, 0.165, 0.040), lush), vec3f(0.17, 0.16, 0.065), dry * 0.3) * 0.62;
+    if (s.material >= 106u) {
+        // crumbs of mortar, brick and wood
+        let own = noise(q * 26.0, 96u);
+        c = array(vec3f(0.27, 0.245, 0.205), vec3f(0.235, 0.088, 0.055), vec3f(0.27, 0.185, 0.11))[s.material - 106u];
+        c *= (0.45 + 0.85 * own) * (0.8 + 0.4 * noise(s.world_pos * 300.0, 97u));
+        o.albedo = vec4f(c, 0.95);
+        o.normal = vec4f(n, 0.0);
+        return o;
+    }
     if (s.material >= 103u) {
         // a creature's hide, horn and heart; `t` is the crack between plates
         let p = s.world_pos * 0.5;
@@ -569,6 +646,13 @@ fn land(s: Surface, n0: vec3f, t: f32) -> Out {
         n = normalize(n + (vec3f(g, 0.0, noise(q * 55.0, 5u)) - vec3f(0.5, 0.0, 0.5)) * 0.9 * near);
         o.normal = vec4f(n, 0.0);
     }
+    if (s.material < 103u) {
+        let g = grit(q.xy, s.px);
+        // blades stick out of thin dust and are only greyed by thick
+        let w = g.w * select(0.94, 0.80, s.material == 102u);
+        c = mix(c, g.rgb, w);
+        rough = mix(rough, 0.96, w);
+    }
     o.albedo = vec4f(c, rough);
     return o;
 }
@@ -604,7 +688,17 @@ fn land(s: Surface, n0: vec3f, t: f32) -> Out {
         k.rough = mix(worn.rough, k.rough, indoors);
         k.metal = mix(worn.metal, k.metal, indoors);
     }
+    if (l.wear <= 0.02 && n0.y > 0.6 && s.world_pos.y < 0.6 && (l.material & 0x1000u) != 0u) {
+        // paths and steps that still lie where they were
+        let g = grit(vec2f(s.world_pos.x, -s.world_pos.z), s.px);
+        k.albedo = mix(k.albedo, g.rgb, 0.9 * g.w);
+        k.rough = mix(k.rough, 0.96, g.w);
+    }
     if (l.wear > 0.02) { k = battered(k, l, m, at_part, shown.np, n0, s.px, shown.broken); }
+    if (l.wear > 0.02 && (m == 8u || m == 20u || m == 21u || m == 11u)) {
+        let g = rough_slope(at_part + l.offset + 13.0 * hash1(l.seed + 21u), s.px) * select(0.16, 1.0, shown.broken) * l.wear;
+        n = normalize(n - y_up(turned(l.turn, g - shown.np * dot(g, shown.np))));
+    }
     if (l.burn > 0.35) {
         // ash lies on the char, thickest where nothing touched it
         let ash = smoothstep(0.50, 0.68, fbm(at_part * 9.0 + 5.0, l.seed) + 0.12 * n0.y) * smoothstep(0.5, 0.95, l.burn);
