@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Draws the hand-built set on TerrainForge land: the log cabin in the woods, inside and out.
 //!
-//! `cargo run --release -p foreplay-tessera-scatter --example vernacular -- [--view cabin|cabin_inside|tent|tent_inside|camp|riad|riad_court|riad_room|all]
+//! `cargo run --release -p foreplay-tessera-scatter --example vernacular -- [--view cabin|cabin_inside|tent|tent_inside|camp|riad|riad_court|riad_room|koutoubia|koutoubia_hall|koutoubia_court|all]
 //!  [--size WxH] [--samples S] [--out DIR]`
 
 mod ground;
@@ -17,6 +17,7 @@ use std::time::Instant;
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
 use foreplay_polyamour::caravan_tent::{CampSpec, TentSpec, camp_on, tent_on};
 use foreplay_polyamour::morocco_riad::{RiadSpec, riad_on};
+use foreplay_polyamour::morocco_mosque::{MosqueSpec, koutoubia_on};
 use foreplay_polyamour::woods_cabin::{CabinSpec, cabin_on};
 use foreplay_terrain::landform::MapPlace;
 use ground::{Land, mat};
@@ -31,7 +32,8 @@ fn material(s: Stuff) -> u32 {
         Stuff::Water => mat::WATER,
         Stuff::Marble => mat::MARBLE,
         Stuff::Mortar => mat::DAUB,
-        Stuff::Granite | Stuff::Sandstone | Stuff::Limestone => mat::FIELDSTONE,
+        Stuff::Granite | Stuff::Limestone => mat::FIELDSTONE,
+        Stuff::Sandstone => mat::SANDSTONE,
         Stuff::Glass => mat::GLASS,
         Stuff::Cloth | Stuff::Rope => mat::TEXTILE,
         Stuff::GlazedTile => mat::ZELLIGE,
@@ -187,6 +189,46 @@ fn main() -> Res<()> {
             let v = View { name: "riad_room", cam: cam(eye, [-3.6, floor + 1.7, -(back - 1.1)], 76.0, 0.0, 0.05, 200.0), sun: ([0.0, 5.0, 0.0], 12.0), reach: 30.0, exposure: 0.6 };
             paint(&s, &v, &Light { sun: [0.35, 0.85, 0.25], room: [0.05, 0.0, 1.0, 0.0], spots: vec![[0.0, floor + 2.3, -(c + spec.wall as f32 + spec.room as f32 * 0.5), 5.0], [0.0, floor + 2.5, -c + 0.5, 10.0]] }, &opt)?;
         }
+    }
+    if wants("koutoubia") || wants("koutoubia_hall") || wants("koutoubia_court") {
+        let t = Instant::now();
+        let land = Land::grow(MapPlace::Canyon, 23, 640.0, 1600, 95.0)?;
+        println!("land grown in {:.1} s", t.elapsed().as_secs_f32());
+        let spec = MosqueSpec::default();
+        let t = Instant::now();
+        let model = koutoubia_on(&spec, &|x, z| land.h(x, z))?;
+        let floor = model.storeys[0].elevation as f32;
+        let names = ["Amara", "Luca", "Yuki", "Kwame", "Nova", "Finn"];
+        let (hw, hd) = ((spec.width * 0.5) as f32, (spec.depth * 0.5) as f32);
+        if wants("koutoubia") {
+            let mut s = load(&model, "Koutoubia", t);
+            let eye = [95.0, land.h(95.0, 105.0) + 1.7, 105.0];
+            land.sheet(&mut s, [eye[0], eye[2]], 300.0, 0.4, 2.0);
+            let spots: Vec<(bevy_math::DVec3, f64)> = [(70.0, 80.0, 2.4), (74.0, 84.0, -2.0), (60.0, 76.0, 1.0)].iter().map(|&(x, z, a)| (ground::v3(x, land.h(x, z), z), a)).collect();
+            ground::crowd(&mut s, &spots, &names)?;
+            let v = View { name: "koutoubia", cam: cam(eye.map(|x| x as f32), [8.0, floor + 26.0, 10.0], 52.0, 0.0, 0.5, 3000.0), sun: ([0.0, 20.0, 0.0], 110.0), reach: 260.0, exposure: 0.45 };
+            paint(&s, &v, &Light { sun: [0.6, 0.5, 0.45], room: [0.0, 0.0008, 0.0, 0.0], spots: vec![] }, &opt)?;
+        }
+        if wants("koutoubia_hall") {
+            let mut s = load(&model, "Koutoubia", t);
+            land.sheet(&mut s, [0.0, 0.0], 300.0, 0.6, 2.0);
+            let qz = -hd + spec.wall as f32;
+            let spots: Vec<(bevy_math::DVec3, f64)> = [(-1.5f64, f64::from(qz) + 2.2, 3.1f64), (1.2, f64::from(qz) + 3.6, 3.3)].iter().map(|&(x, z, a)| (ground::v3(x, f64::from(floor), z), a)).collect();
+            ground::crowd(&mut s, &spots, &names)?;
+            let eye = [-17.0f32, floor + 1.6, qz + 9.5];
+            let v = View { name: "koutoubia_hall", cam: cam(eye, [2.0, floor + 4.2, qz + 1.0], 74.0, 0.0, 0.1, 600.0), sun: ([0.0, 10.0, 0.0], 50.0), reach: 80.0, exposure: 0.75 };
+            paint(&s, &v, &Light { sun: [0.6, 0.75, 0.45], room: [0.05, 0.0, 1.0, 0.0], spots: vec![[0.0, floor + 4.0, qz + 2.0, 40.0], [-10.0, floor + 4.0, qz + 2.0, 30.0], [10.0, floor + 4.0, qz + 2.0, 30.0]] }, &opt)?;
+        }
+        if wants("koutoubia_court") {
+            let mut s = load(&model, "Koutoubia", t);
+            land.sheet(&mut s, [0.0, 0.0], 300.0, 0.6, 2.0);
+            let spots: Vec<(bevy_math::DVec3, f64)> = [(-6.0, 15.0, 2.0), (-4.5, 16.0, -1.4), (5.0, 22.0, 0.3)].iter().map(|&(x, z, a)| (ground::v3(x, floor as f64 - 0.15, z), a)).collect();
+            ground::crowd(&mut s, &spots, &names)?;
+            let eye = [-19.0f32, floor + 1.5, hd - 3.0];
+            let v = View { name: "koutoubia_court", cam: cam(eye, [18.0, floor + 14.0, hd - 9.0], 72.0, 0.0, 0.1, 1200.0), sun: ([0.0, 20.0, 0.0], 70.0), reach: 140.0, exposure: 0.5 };
+            paint(&s, &v, &Light { sun: [-0.4, 0.62, -0.55], room: [0.0, 0.0006, 0.0, 0.0], spots: vec![] }, &opt)?;
+        }
+        let _ = hw;
     }
     Ok(())
 }

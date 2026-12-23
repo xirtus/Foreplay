@@ -242,6 +242,19 @@ fn zellige(s: ScatterSurface, o0: Look, w: vec3f, n0: vec3f, dist: f32) -> Look 
     var c = white;
     var edge = 1.0;
     var id = vec3i(0);
+    if (s.a > 3.5) {
+        // a band of turquoise and white tiles: small squares on the diagonal
+        let r = vec2f(q.x + q.y, q.x - q.y) * 0.7071 / 0.07;
+        let cell = floor(r);
+        let f = fract(r) - 0.5;
+        let turq = vec3f(0.05, 0.42, 0.40);
+        var cc = select(white, turq, ((i32(cell.x) + i32(cell.y)) & 1) == 1);
+        cc *= 0.85 + 0.25 * h3(vec3i(vec2i(cell), 6));
+        cc = mix(cc, grout, smoothstep(0.42, 0.5, max(abs(f.x), abs(f.y))) * 0.8 * smoothstep(30.0, 3.0, dist));
+        o.albedo = cc; o.rough = 0.15; o.f0 = 0.05;
+        o.n = bump(w, n0, 30.0, 0.02);
+        return o;
+    }
     if (s.a > 1.5 && s.a < 2.5) {
         // roof tiles: one green, glossy, darker in the laps
         c = vec3f(0.04, 0.20, 0.10) * (0.8 + 0.4 * fbm3(w * 3.0));
@@ -249,7 +262,7 @@ fn zellige(s: ScatterSurface, o0: Look, w: vec3f, n0: vec3f, dist: f32) -> Look 
         o.n = bump(w, n0, 20.0, 0.03);
         return o;
     }
-    if (s.a > 2.5) {
+    if (s.a > 2.5 && s.a < 3.5) {
         // floor: squares 6 cm set on the diagonal, white with black, a green star every so often
         let r = vec2f(q.x + q.y, q.x - q.y) * 0.7071 / 0.06;
         let cell = floor(r);
@@ -553,6 +566,27 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
         }
         case 50u: { o.albedo = vec3f(0.035, 0.032, 0.03) * (0.8 + 0.5 * fbm3(w * 8.0)); o.rough = 0.55; o.f0 = 0.2; }
         case 51u: { o = land(s, o, w, n0, dist); }
+        case 54u: {                                            // sandstone rubble laid in lifts, pink-ochre, lime-pointed
+            let lift = w.y / 0.32;
+            let row = floor(lift);
+            let side = normalize(vec3f(n0.z, 0.0, -n0.x) + vec3f(1e-4, 0.0, 0.0));
+            var along = dot(w, side);
+            if (abs(n0.y) > 0.7) { along = w.x + w.z; }
+            let k = along / (0.38 + 0.2 * h3(vec3i(i32(row), 1, 7))) + h3(vec3i(i32(row), 2, 7)) * 3.0;
+            let stone = vec2f(floor(k), row);
+            let f = vec2f(fract(k), fract(lift));
+            let pick = h3(vec3i(vec2i(stone), 11));
+            var c = mix(vec3f(0.58, 0.33, 0.24), vec3f(0.70, 0.45, 0.33), pick);
+            c = mix(c, vec3f(0.48, 0.40, 0.33), step(0.85, h3(vec3i(vec2i(stone), 12))));
+            c *= 0.82 + 0.3 * fbm3(w * 3.0);
+            let e = min(min(f.x, 1.0 - f.x) * 0.38, min(f.y, 1.0 - f.y) * 0.32) + 0.02 * (vnoise(w * 9.0) - 0.5);
+            let joint = smoothstep(0.035, 0.012, e) * smoothstep(40.0, 4.0, dist);
+            c = mix(c, vec3f(0.62, 0.56, 0.48), joint * 0.85);
+            // dark weathering streaks down from ledges
+            c *= 1.0 - 0.22 * smoothstep(0.55, 0.85, vnoise(vec3f(w.x * 2.0, w.y * 0.15, w.z * 2.0))) * (1.0 - abs(n0.y));
+            o.albedo = c; o.rough = 0.9;
+            o.n = bump(w, n0, 6.0, (0.2 + 0.4 * joint) * smoothstep(40.0, 3.0, dist));
+        }
         case 52u: {                                            // still water in a basin: dark, clear, mirror-like
             o.n = bump(w, n0, 6.0, 0.01);
             o.albedo = vec3f(0.010, 0.028, 0.030); o.rough = 0.02; o.f0 = 0.02;
