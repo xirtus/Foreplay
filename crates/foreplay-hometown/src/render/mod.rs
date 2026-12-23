@@ -6,6 +6,8 @@
 
 pub mod debris;
 #[cfg(feature = "collapse")]
+pub mod disaster;
+#[cfg(feature = "collapse")]
 pub mod gas;
 #[cfg(feature = "collapse")]
 mod giant;

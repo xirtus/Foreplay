@@ -88,12 +88,12 @@ const FIRE = vec3f(1.0, 0.40, 0.085);
     if (end > start) {
         let phase = 0.35 + 0.75 * pow(max(dot(ray, zup(s.sun.xyz)), 0.0), 3.0);
         var t = start + 0.11 * ign(pos.xy);
-        for (var i = 0; i < 420 && t < end && through > 0.012; i++) {
+        for (var i = 0; i < 640 && t < end && through > 0.012; i++) {
             let q = eye + ray * t;
             let u = (q - s.lo.xyz) / s.size.xyz;
             let raw = textureSampleLevel(gas, lin, u, 0.0);
             if (raw.x < 0.10 && raw.y < 0.012) { t += 0.20; continue; }
-            let step = 0.075 + 0.10 * (1.0 - smoothstep(0.1, 0.4, raw.x)) + 0.002 * t;
+            let step = 0.042 + 0.12 * (1.0 - smoothstep(0.1, 0.4, raw.x)) + 0.002 * t;
             let v = textureSampleLevel(vel, lin, u, 0.0).xyz;
             let edge = min(u, 1.0 - u) * s.size.xyz;
             let fade = smoothstep(0.0, 1.2, min(edge.x, edge.y)) * smoothstep(0.0, 4.5, (1.0 - u.z) * s.size.z);
