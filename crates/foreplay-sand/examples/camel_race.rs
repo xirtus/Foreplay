@@ -46,7 +46,7 @@ struct Moment {
 fn rider(under: &Mount) -> Res<(Puppet, Vec3, [Vec3; 2])> {
     let person = cast_person(cast_member("Nova").ok_or("no such person")?)?;
     let mut body = AstrideBody::new(&person).ok_or("not a whole skeleton")?;
-    let grips = [Vec3::new(0.085, 2.27, 0.80), Vec3::new(-0.085, 2.25, 0.79)];
+    let grips = [Vec3::new(0.085, 2.20, 0.80), Vec3::new(-0.085, 2.18, 0.79)];
     let mut colors = Vec::new();
     // `gone` runs through the stride; at a gallop the back throws them up and they fold to take it
     let mut posed = |gone: Option<f32>| -> Res<Moment> {
