@@ -12,7 +12,7 @@ use crate::pieces::BANK;
 use bevy_math::Vec3;
 use foreplay_lattice::util::{Rng, clamp, lerp, smooth};
 use foreplay_quarry::grid::{Grid, layers};
-use foreplay_quarry::mesh::nets;
+use foreplay_quarry::mesh::{Soup, coarser_held, nets};
 use foreplay_quarry::noise::{cell, fbm, noise};
 use foreplay_tessera_scatter::{ScatterLod, ScatterPrototype, ScatterVertex};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -68,7 +68,7 @@ fn bed(k: i32) -> Bed {
     let pack = within(k as f32 / 3.3, 0.7, 13);
     let mut r = Rng(mixed(pack, 6, 9) | 1);
     r.f();
-    let w = lerp(0.40, 1.0, r.f());
+    let w = lerp(0.55, 1.5, r.f());
     Bed {
         pack,
         floor,
@@ -152,20 +152,39 @@ fn block(land: &Land, k: i32, b: &Bed, i: i32, j: i32) -> Option<Block> {
     if deep > 0.19 - b.back - 0.75 * (1.0 - bare) + 0.16 * noise(w * 0.9 + Vec3::splat(61.0)) + 0.05 * r.s() - 0.08 * half.x.min(half.z) || deep < -1.9 {
         return None;
     }
-    // blocks settle: hairline joints, and some that stand open; four in ten never parted, so
+    // blocks settle: hairline joints, and some that stand open; half of them never parted, so
     // that what is left comes in all sizes
     let seam = |a: i32, b: i32, c: i32, of: f32| {
         let v = mixed(a, b, c) & 1023;
         if (v as f32) < 1023.0 * of { -0.03 } else { 0.002 + 0.014 * ((v & 63) as f32 / 63.0).powi(3) }
     };
-    let lo = lo + Vec3::new(seam(k, i, j ^ 0x1100, 0.42), seam(k, i ^ 0x2200, j, 0.25), seam(k ^ 0x4400, i, j, 0.42));
-    let hi = hi - Vec3::new(seam(k, i + 1, j ^ 0x1100, 0.42), seam(k + 1, i ^ 0x2200, j, 0.25), seam(k ^ 0x4400, i, j + 1, 0.42));
+    let lo = lo + Vec3::new(seam(k, i, j ^ 0x1100, 0.55), seam(k, i ^ 0x2200, j, 0.32), seam(k ^ 0x4400, i, j, 0.55));
+    let hi = hi - Vec3::new(seam(k, i + 1, j ^ 0x1100, 0.55), seam(k + 1, i ^ 0x2200, j, 0.32), seam(k ^ 0x4400, i, j + 1, 0.55));
     Some(Block {
         mid: (lo + hi) * 0.5 + Vec3::new(r.s(), 0.0, r.s()) * 0.010,
         half: (hi - lo) * 0.5,
         lean: Vec3::new(r.s(), r.s(), r.s()) * 0.025,
         round: 0.010 + 0.030 * r.f() * r.f(),
     })
+}
+
+/// Fewer triangles where the rock is plain: the skin moves by a third of a cell at most, and its
+/// rim stays put so that the squares still meet.
+fn thinned(skin: Soup, h: f32) -> Soup {
+    let mut sides = std::collections::HashMap::new();
+    for t in skin.i.chunks_exact(3) {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            *sides.entry((a.min(b), a.max(b))).or_insert(0u8) += 1;
+        }
+    }
+    let mut held = vec![false; skin.p.len()];
+    for ((a, b), _) in sides.into_iter().filter(|(_, n)| *n != 2) {
+        held[a as usize] = true;
+        held[b as usize] = true;
+    }
+    let want = skin.i.len() / 3 / 6;
+    // it stops early where nothing more can go without being seen
+    coarser_held(&skin, &[want], h * 0.33, &held).pop().unwrap_or(skin)
 }
 
 /// The bank in one square of land, if there is any.
@@ -253,8 +272,9 @@ fn cook(land: &Land, at: [f32; 2], size: f32) -> Option<ScatterPrototype> {
                 }
             }
         }
-        // and what stood out furthest broke off across the bed
-        rock = rock.max(land_off - 0.12 - 0.22 * noise(p * 1.3 + Vec3::splat(23.0)) - 0.04 * noise(p * 4.3));
+        // and what stood out furthest broke off across the bed; by the road nothing stands out
+        let out = 0.12 + 0.22 * noise(p * 1.3 + Vec3::splat(23.0)) + 0.04 * noise(p * 4.3);
+        rock = rock.max(land_off - lerp(-0.10, out, bare));
         if rock.abs() < 0.10 {
             // broken faces: broad waves, shells, and thin layers that stand out of the joints
             let bent = Vec3::new(noise(p * 23.0), noise(p * 23.0 + Vec3::splat(40.0)), noise(p * 23.0 + Vec3::splat(80.0)));
@@ -297,6 +317,7 @@ fn cook(land: &Land, at: [f32; 2], size: f32) -> Option<ScatterPrototype> {
     if skin.i.is_empty() {
         return None;
     }
+    let skin = thinned(skin, h);
     let (tight, wide) = (g.solid(0.022_f32.max(h)), g.solid(0.10));
     let vertices = skin
         .p
@@ -333,7 +354,8 @@ pub fn banks(land: &Land, eye: [f32; 2], look: [f32; 2], far: f32) -> Vec<Scatte
         if gap > far || mid.dot(ahead) < 0.35 * mid.length() - 0.8 * size {
             continue;
         }
-        if size > 1.3 && gap < 1.8 * size {
+        // far banks finer than their size asks for, or their joints are lost and only cubes stay
+        if size > 1.3 && gap < if size > 5.0 { 3.5 } else { 1.8 } * size {
             let s = size * 0.5;
             open.extend([([at[0], at[1]], s), ([at[0] + s, at[1]], s), ([at[0], at[1] + s], s), ([at[0] + s, at[1] + s], s)]);
         } else {
