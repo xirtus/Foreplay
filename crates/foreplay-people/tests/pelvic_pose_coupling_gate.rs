@@ -40,6 +40,27 @@ fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 fn len(a: [f32; 3]) -> f32 {
     (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
 }
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn unit(a: [f32; 3]) -> [f32; 3] {
+    let l = len(a).max(1e-30);
+    [a[0] / l, a[1] / l, a[2] / l]
+}
+/// Orthonormal frame [along edge, across, normal] of a triangle, or `None`
+/// when it is degenerate.
+fn frame(e1: [f32; 3], e2: [f32; 3]) -> Option<[[f32; 3]; 3]> {
+    if len(e1) < 1e-12 {
+        return None;
+    }
+    let e1 = unit(e1);
+    let n = cross(e1, e2);
+    if len(n) < 1e-12 {
+        return None;
+    }
+    let n = unit(n);
+    Some([e1, cross(n, e1), n])
+}
 fn pct(v: &mut [f32], p: f32) -> f32 {
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
     v[((v.len() - 1) as f32 * p).round() as usize]
@@ -133,28 +154,41 @@ fn measure(p: &Person, skin: &[[f32; 3]], inner: &[usize]) -> Posed {
         if ra > 1e-14 {
             area.push(pa / ra);
         }
-        // Sign of the posed triangle normal against the host triangle's own
-        // rest normal carried through its deformation. A flipped triangle is
-        // a visible fold, not a numeric curiosity.
+        // Inversion is measured against the host triangle's own rotation
+        // from rest to this pose, not against the fixed host normal. Collar
+        // and wall triangles can be ~90 deg to the skin normal (one current
+        // rest sliver is 89.996 deg), where the old sign product of two
+        // normal dots was noise: place(rest) differs from rest_positions by
+        // 1.5e-5 m and flipped that product at rest. Rotating the rest layer
+        // normal by the host frame's rest->pose rotation is exact at rest
+        // (dot = |n|^2) and only goes negative when the layer really folded
+        // relative to its host.
         let (ht, _, _) = p.pelvic.host_bind(a);
         let h = tris[ht as usize];
-        let hr = cross(
-            sub(p.body.rest_positions[h[1] as usize], p.body.rest_positions[h[0] as usize]),
-            sub(p.body.rest_positions[h[2] as usize], p.body.rest_positions[h[0] as usize]),
+        let hr0 = p.body.rest_positions[h[0] as usize];
+        let rest_f = frame(
+            sub(p.body.rest_positions[h[1] as usize], hr0),
+            sub(p.body.rest_positions[h[2] as usize], hr0),
         );
-        let hp = cross(
+        let posed_f = frame(
             sub(skin[h[1] as usize], skin[h[0] as usize]),
             sub(skin[h[2] as usize], skin[h[0] as usize]),
         );
         let nr = cross(sub(rest[b], rest[a]), sub(rest[c], rest[a]));
         let np = cross(sub(posed[b], posed[a]), sub(posed[c], posed[a]));
-        // The rest layer winding is either side of the host normal; compare
-        // the sign change so the comparison is like-with-like.
-        if (nr[0] * hr[0] + nr[1] * hr[1] + nr[2] * hr[2])
-            * (np[0] * hp[0] + np[1] * hp[1] + np[2] * hp[2])
-            < 0.0
-        {
-            inverted += 1;
+        if let (Some(fr), Some(fp)) = (rest_f, posed_f) {
+            // R = fp * fr^T, applied to the rest layer normal.
+            let c0 = dot(fr[0], nr);
+            let c1 = dot(fr[1], nr);
+            let c2 = dot(fr[2], nr);
+            let expected = [
+                fp[0][0] * c0 + fp[1][0] * c1 + fp[2][0] * c2,
+                fp[0][1] * c0 + fp[1][1] * c1 + fp[2][1] * c2,
+                fp[0][2] * c0 + fp[1][2] * c1 + fp[2][2] * c2,
+            ];
+            if dot(np, expected) < 0.0 {
+                inverted += 1;
+            }
         }
     }
     let stretch_p95 = pct(&mut stretch, 0.95);
@@ -336,13 +370,19 @@ fn wrapped_pubic_landmark_follows_the_skin() {
     let h = p.rest_height();
     let n = p.body.rest_positions.len();
     let mut d = vec![[0.0f32; 3]; n];
+    // The registered pubic landmark moved up after the vulva-Y registration
+    // (Vicky: 0.933 m ~ 0.52 h, the layer spans ~0.52..0.55 h). Centring this
+    // bump at the old 0.49 h missed the layer's host anchors, so the rebuilt
+    // layer only saw the bump's low tail (mean shift 14.6 mm < 20 mm). Follow
+    // the layer's own landmark instead of a hard-coded fraction.
+    let yc = p.pelvic.pubic_landmark()[0];
     for (i, q) in p.body.rest_positions.clone().iter().enumerate() {
         if q[2] <= 0.0 {
             continue;
         }
         // Smooth vertical bump over the anterior pelvis only.
         let gx = 1.0 - ((q[0].abs() / (0.075 * h)).min(1.0)).powi(2);
-        let gy = (1.0 - (((q[1] - 0.49 * h).abs() / (0.075 * h)).min(1.0)).powi(2)).max(0.0);
+        let gy = (1.0 - (((q[1] - yc).abs() / (0.075 * h)).min(1.0)).powi(2)).max(0.0);
         if gx > 0.0 && gy > 0.0 {
             d[i][1] = 0.036 * gx * gy * gy;
         }

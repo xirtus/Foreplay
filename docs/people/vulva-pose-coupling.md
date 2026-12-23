@@ -258,3 +258,56 @@ tear to a visible internal boundary.
   deltas (or a refit skeleton) baked as numeric data, and reference rig
   weights for the pelvic area if a better painted transition exists than the
   current MHR scan weights.
+
+## Integration addendum — merged from `codex/genny-master-merge` @8ce9eeb7
+
+After the vulva-Y registration + anterior crotch recess came in (and the
+six current wrapped presets are committed), `pelvic_pose_coupling_gate`
+failed both tests. Both were gate assumptions, not new pose regressions.
+
+### 1. Rest "1 inverted" was a near-orthogonal collar sliver, not a flip
+
+Vicky, layer triangle **4165** (verts 2242, 2364, 2363):
+layer area **0.363 mm²** vs host triangle area 94.84 mm²; cos(layer normal,
+host normal) = **7.4e-5** (89.996°). It is a steep collar/wall sliver, not a
+flipped triangle. `place(rest)` differs from `rest_positions` by up to
+**1.49e-5 m**; nr·hr = +1.02e-14 while np·hp = −2.15e-15, so the old
+`(nr·hr)*(np·hp) < 0` sign product counted it at rest (where it must
+mathematically be a square ≥ 0). Fixed the **metric**, not a threshold:
+rotate the rest layer normal by the host triangle's own rest→pose
+orthonormal frame rotation (R = fp·frᵀ) and test
+`dot(posed_normal, R·rest_normal) < 0`. At rest this equals |n|² and cannot
+flag; it only goes negative when the layer actually folds relative to its
+host. With the pin disabled the new metric still reports **535 inverted at
+hip_flex45** (old metric 544) and stretch p95 1.439 / max 29.55, so the
+gate still fails on the real failure. No threshold was raised.
+
+### 2. Wrap bump was centred on the pre-registration vulva
+
+After registration Vicky's layer is y **924.4..986.8 mm** (p50 955.7), pubic
+landmark **0.9332 m = 0.5227 h**, layer 38,452 tris / 19,649 verts, 61 host
+verts. The old 0.49 h bump (36 mm, half-width 0.075 h) only caught the
+layer's low tail: mean dy over its host anchors was **14.25 mm**, rebuilt
+layer mean-y delta **+16.42 mm** — just under the 20 mm assertion, not a
+shift-logic regression. The test now centres the bump at
+`person.pelvic.pubic_landmark()[0]` (it follows registration instead of a
+hard-coded fraction) and still fails when the landmark carry is temporarily
+disabled (pose inversion assertion fires), so the wrap coverage is intact.
+
+### Post-merge measured state (current wrapped presets)
+
+Vicky: rest introitus throat-ring opening span **12.80 mm**, area
+**121.8 mm²** (Mandy 12.81 / 122.0); rim p50/p95/max **0.2142 mm**; grid
+offset p50 1.393 p95 6.139 max 9.140 mm. All hip poses, combined, squat,
+8 Walk phases, 8 Run phases (release gate, `--nocapture`): Vicky stretch
+p95 1.0003 / max 1.0193, area 0.9889..1.0106, **0 inverted**, aperture
+12.80 mm / 121.8 mm², rim 0.2142 mm; Mandy stretch max 1.0018, area
+0.9981..1.0018, 0 inverted, aperture 12.81 mm / 122.0 mm². They are
+identical to rest (the layer is rigid with the pelvis). The re-centred
+36 mm wrap bump also passes: wrapped/hip_flex45 stretch p95 1.0003 / max
+1.0045, 0 inverted, span x1.000, rim 0.2142 mm.
+
+Changed files in this addendum: only
+`crates/foreplay-people/tests/pelvic_pose_coupling_gate.rs` (inversion
+metric + bump centre) and this doc; the probe's inversion metric now uses
+the same host-frame rotation so its diagnostics agree.

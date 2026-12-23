@@ -51,6 +51,24 @@ fn len(a: V3) -> f32 {
     dot(a, a).sqrt()
 }
 #[inline]
+fn unit(a: V3) -> V3 {
+    let l = len(a).max(1e-30);
+    mul(a, 1.0 / l)
+}
+/// Orthonormal [edge, across, normal] frame of a triangle, None if degenerate.
+fn frame(e1: V3, e2: V3) -> Option<[V3; 3]> {
+    if len(e1) < 1e-12 {
+        return None;
+    }
+    let e1 = unit(e1);
+    let n = cross(e1, e2);
+    if len(n) < 1e-12 {
+        return None;
+    }
+    let n = unit(n);
+    Some([e1, cross(n, e1), n])
+}
+#[inline]
 fn bary_point(skin: &[V3], t: [u32; 3], b: [f32; 3]) -> V3 {
     [
         skin[t[0] as usize][0] * b[0] + skin[t[1] as usize][0] * b[1] + skin[t[2] as usize][0] * b[2],
@@ -272,16 +290,26 @@ fn measure_posed(
                 sub(posed[t[1] as usize], posed[t[0] as usize]),
                 sub(posed[t[2] as usize], posed[t[0] as usize]),
             );
-            // sign relative to the host triangle's own corrected normal
-            let _ = (um, vm, rest_n, posed_n, lr, lp);
-            let mut host_n = cross(e1p, e2p);
-            // orientation relative to rest: compare angle via host normal
-            let hn = cross(e1r, e2r);
-            if dot(posed_n, host_n) * dot(rest_n, hn) < 0.0 {
-                inv += 1;
+            // Inverted relative to the host triangle's rotation: rotate the
+            // rest layer normal by the host frame's rest->pose rotation.
+            // (At rest this is |n|^2, so a steep collar sliver can no longer
+            // flip the old sign product through 1e-5 m floating error.)
+            let _ = (um, vm, lr, lp);
+            let fr = frame(e1r, e2r);
+            let fp = frame(e1p, e2p);
+            if let (Some(fr), Some(fp)) = (fr, fp) {
+                let c0 = dot(fr[0], rest_n);
+                let c1 = dot(fr[1], rest_n);
+                let c2 = dot(fr[2], rest_n);
+                let expected = [
+                    fp[0][0] * c0 + fp[1][0] * c1 + fp[2][0] * c2,
+                    fp[0][1] * c0 + fp[1][1] * c1 + fp[2][1] * c2,
+                    fp[0][2] * c0 + fp[1][2] * c1 + fp[2][2] * c2,
+                ];
+                if dot(posed_n, expected) < 0.0 {
+                    inv += 1;
+                }
             }
-            host_n = [host_n[0] / lp.max(1e-20), host_n[1] / lp.max(1e-20), host_n[2] / lp.max(1e-20)];
-            let _ = host_n;
         }
     }
     let mut host_inv = 0usize;
