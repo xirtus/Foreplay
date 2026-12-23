@@ -282,12 +282,24 @@ pub struct Stage {
     numbers: wgpu::Buffer,
     blocks: wgpu::Buffer,
     rods: wgpu::Buffer,
+    balls: wgpu::Buffer,
     scene: wgpu::RenderPipeline,
     develop: wgpu::RenderPipeline,
     scene_group: wgpu::BindGroup,
     develop_group: wgpu::BindGroup,
     hdr: wgpu::TextureView,
     depth: wgpu::TextureView,
+}
+
+const MOST_RODS: usize = 4096;
+
+/// Middle and radius of a ball that holds all of `rods`.
+fn ball(rods: &[[f32; 12]]) -> [f32; 4] {
+    let ends = || rods.iter().flat_map(|r| [(Vec3::new(r[0], r[1], r[2]), r[3]), (Vec3::new(r[4], r[5], r[6]), r[3])]);
+    let low = ends().fold(Vec3::MAX, |m, (p, _)| m.min(p));
+    let high = ends().fold(Vec3::MIN, |m, (p, _)| m.max(p));
+    let mid = (low + high) * 0.5;
+    mid.extend(ends().fold(0.0, |m: f32, (p, r)| m.max(p.distance(mid) + r)) + 1e-3).to_array()
 }
 
 impl Stage {
@@ -297,7 +309,8 @@ impl Stage {
         let buffer = |size, usage| dev.create_buffer(&wgpu::BufferDescriptor { label: Some("stage"), size, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let numbers = buffer(size_of::<Numbers>() as u64, wgpu::BufferUsages::UNIFORM);
         let blocks = buffer(48 * 64, wgpu::BufferUsages::STORAGE);
-        let rods = buffer(48 * 4096, wgpu::BufferUsages::STORAGE);
+        let rods = buffer(48 * MOST_RODS as u64, wgpu::BufferUsages::STORAGE);
+        let balls = buffer(16 * (MOST_RODS as u64 / 8 + 1), wgpu::BufferUsages::STORAGE);
         let texture = |format, usage| {
             dev.create_texture(&wgpu::TextureDescriptor {
                 label: Some("stage"),
@@ -317,7 +330,7 @@ impl Stage {
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: f, ty, count: None };
         let buf = |ty| wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None };
         let read = buf(wgpu::BufferBindingType::Storage { read_only: true });
-        let scene_layout = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("stage"), entries: &[entry(0, buf(wgpu::BufferBindingType::Uniform)), entry(1, read), entry(2, read)] });
+        let scene_layout = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("stage"), entries: &[entry(0, buf(wgpu::BufferBindingType::Uniform)), entry(1, read), entry(2, read), entry(5, read)] });
         let develop_layout = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("develop"),
             entries: &[
@@ -348,9 +361,9 @@ impl Stage {
             let entries: Vec<_> = all.iter().map(|(b, r)| wgpu::BindGroupEntry { binding: *b, resource: r.clone() }).collect();
             dev.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries: &entries })
         };
-        let scene_group = bind(&scene_layout, &[(0, numbers.as_entire_binding()), (1, blocks.as_entire_binding()), (2, rods.as_entire_binding())]);
+        let scene_group = bind(&scene_layout, &[(0, numbers.as_entire_binding()), (1, blocks.as_entire_binding()), (2, rods.as_entire_binding()), (5, balls.as_entire_binding())]);
         let develop_group = bind(&develop_layout, &[(3, wgpu::BindingResource::TextureView(&hdr)), (4, wgpu::BindingResource::Sampler(&lin))]);
-        Self { size, numbers, blocks, rods, scene, develop, scene_group, develop_group, hdr, depth }
+        Self { size, numbers, blocks, rods, balls, scene, develop, scene_group, develop_group, hdr, depth }
     }
 
     /// Draws one picture into `out`.
@@ -372,7 +385,10 @@ impl Stage {
             let (e, g) = (d.at - d.velocity * 0.012, film(d.temperature));
             rods.push([d.at.x, d.at.y, d.at.z, d.radius, e.x, e.y, e.z, 0.16, g.x, g.y, g.z, 0.0]);
         }
-        rods.truncate(4096);
+        rods.truncate(MOST_RODS);
+        // neighbours in groups of eight, each in a ball, so that a ray only looks at rods it may meet
+        rods.sort_by(|a, b| (a[1] + a[5]).total_cmp(&(b[1] + b[5])));
+        let balls: Vec<[f32; 4]> = std::iter::once(&rods[..]).chain(rods.chunks(8)).map(ball).collect();
         let blocks: Vec<[f32; 12]> = s.blocks.iter().map(|(m, h, c)| [m[0], m[1], m[2], 0.0, h[0], h[1], h[2], 0.0, c[0], c[1], c[2], 0.0]).collect();
         let numbers = Numbers {
             view_proj: view_proj.to_cols_array_2d(),
@@ -389,6 +405,7 @@ impl Stage {
         }
         if !rods.is_empty() {
             queue.write_buffer(&self.rods, 0, bytemuck::cast_slice(&rods));
+            queue.write_buffer(&self.balls, 0, bytemuck::cast_slice(&balls));
         }
         let shot = Shot { view_proj, eye: s.eye, reversed_depth: true, sun: s.sun, sun_colour, sky, ground: Vec3::new(0.28, 0.23, 0.18), picture };
         let mut enc = dev.create_command_encoder(&Default::default());
