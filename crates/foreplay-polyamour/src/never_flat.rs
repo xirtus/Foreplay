@@ -89,7 +89,14 @@ impl BuildingModel {
     /// medieval church. Returns how many pieces were bent.
     pub fn rumple(&mut self, seed: u64, strength: f64) -> usize {
         let Some((lo, hi)) = self.bounds() else { return 0 };
-        self.set_in(&Rumple::new(seed, (hi - lo).max_element(), strength).ground(0.0), seed, strength)
+        self.set_in(&Rumple::new(seed, (hi - lo).max_element(), strength).ground(0.0), seed, strength, None)
+    }
+
+    /// [`BuildingModel::rumple`] for one of many buildings in a game: the meshes that pieces get of
+    /// their own hold no more than `room` triangles together, the largest faces first. Two models
+    /// of the same house, near and far or whole, bend alike when `size` (its longest side) is the same.
+    pub fn rumple_within(&mut self, seed: u64, size: f64, strength: f64, room: usize) -> usize {
+        self.set_in(&Rumple::new(seed, size, strength).ground(0.0), seed, strength, Some(room as f64))
     }
 
     /// The model as a world shows it: as it is when it was bent before, otherwise set in one field
@@ -100,11 +107,11 @@ impl BuildingModel {
             return Cow::Borrowed(self);
         }
         let mut m = self.clone();
-        m.set_in(&Rumple::new(1, 45.0, 0.7).ground(0.0), 1, 0.7);
+        m.set_in(&Rumple::new(1, 45.0, 0.7).ground(0.0), 1, 0.7, None);
         Cow::Owned(m)
     }
 
-    fn set_in(&mut self, field: &Rumple, seed: u64, strength: f64) -> usize {
+    fn set_in(&mut self, field: &Rumple, seed: u64, strength: f64, room: Option<f64>) -> usize {
         if self.bent {
             return 0;
         }
@@ -172,7 +179,7 @@ impl BuildingModel {
             .collect();
         bend.sort_by(|a, b| b.3.total_cmp(&a.3).then(a.0.cmp(&b.0)));
         let surface: f64 = boxes.iter().map(|b| (b.half.x * b.half.y + b.half.y * b.half.z + b.half.z * b.half.x) * 8.0).sum();
-        let mut left = ROOM.max(self.triangles(0) as f64 * 0.08).max(surface * 3.0).min(ROOM * 3.0);
+        let mut left = room.unwrap_or_else(|| ROOM.max(self.triangles(0) as f64 * 0.08).max(surface * 3.0).min(ROOM * 3.0));
         bend.retain(|b| {
             let fits = b.2 <= left;
             left -= if fits { b.2 } else { 0.0 };
@@ -185,7 +192,12 @@ impl BuildingModel {
                 let mut s = self.shapes[p.shape as usize].clone();
                 let (mut lo, mut hi) = (DVec3::MAX, DVec3::MIN);
                 for (k, l) in s.lods.iter_mut().enumerate() {
-                    let mut m = standing(&l.mesh, frame(&p.m));
+                    let mut m = standing(&l.mesh, (DMat3::IDENTITY, DVec3::ZERO));
+                    m.weld();
+                    let (t, at) = frame(&p.m);
+                    let turn = t.inverse().transpose();
+                    m.at.iter_mut().for_each(|q| *q = t * *q + at);
+                    m.normal.iter_mut().for_each(|n| *n = (turn * *n).normalize_or(DVec3::Y));
                     m.bend(field, *longest, 200_000);
                     l.mesh = packed(&m, (moved[*i].0, moved[*i].1));
                     for v in l.mesh.vertices.iter().filter(|_| k == 0) {

@@ -10,6 +10,7 @@ description = "Whole suburban houses grown from a brief: floor plans, trim, stai
 bevy_math = { workspace = true }
 serde = { workspace = true }
 foreplay-hometown = { path = "../foreplay-hometown" }
+foreplay-rumple = { path = "../foreplay-rumple" }
 foreplay-polyamour = { path = "../foreplay-polyamour" }
 matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "944192b" }
 
