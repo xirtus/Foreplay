@@ -130,6 +130,12 @@ pub struct PelvicAnatomy {
     /// (indices into the welded Basis triangles), so the opening is a real
     /// hole rather than a dimple in front of closed skin.
     pub aperture_triangles: Vec<u32>,
+    /// The pubic landmark this layer was grown around (midpoint of the two
+    /// pubis tails). Carried on the layer so a body wrap can move the
+    /// landmark with the skin it was fitted to instead of leaving it on the
+    /// unwrapped skeleton.
+    y_pubis: f32,
+    z_pubis: f32,
 }
 
 #[inline]
@@ -300,10 +306,7 @@ impl PelvicAnatomy {
         state: PelvicState,
     ) -> Self {
         let state = state.clamped();
-        let verts = &body.rest_positions;
-        let tris = &body.triangles;
         let h = height.max(0.5);
-        let male = recipe.sex >= 0.5;
         // Pubic symphysis height: midpoint of the two pubis tail points.
         let bone = |name: &str| {
             bone_index(anatomy, name)
@@ -315,11 +318,45 @@ impl PelvicAnatomy {
         let y_pubis = 0.5 * (pl.tail[1] + pr.tail[1]);
         let y_pubis = if y_pubis > 0.0 { y_pubis } else { 0.506 * h };
         let z_pubis = 0.5 * (pl.tail[2] + pr.tail[2]);
+        Self::build_with_state_at(body, anatomy, recipe, height, state, y_pubis, z_pubis)
+    }
+
+    /// Grow the layer around an explicit pubic landmark. A wrapped body has
+    /// a new skin position for that landmark while its skeleton is still the
+    /// unwrapped one; [`crate::Person::add_rest_offsets`] carries the
+    /// landmark across so the rebuilt layer follows the skin.
+    pub(crate) fn build_with_state_at(
+        body: &foreplay_anatomy::rigged::GennyBody,
+        _anatomy: &AnatomyAsset,
+        recipe: &PersonRecipe,
+        height: f32,
+        state: PelvicState,
+        y_pubis: f32,
+        z_pubis: f32,
+    ) -> Self {
+        let state = state.clamped();
+        let verts = &body.rest_positions;
+        let tris = &body.triangles;
+        let h = height.max(0.5);
+        let male = recipe.sex >= 0.5;
         if male {
-            Self::male(verts, tris, y_pubis, h, recipe, state)
+            Self::male(verts, tris, y_pubis, z_pubis, h, recipe, state)
         } else {
             Self::female(verts, tris, y_pubis, z_pubis, h, recipe, state)
         }
+    }
+
+    /// The pubic landmark currently used by this layer (metres, rest space).
+    #[must_use]
+    pub fn pubic_landmark(&self) -> [f32; 2] {
+        [self.y_pubis, self.z_pubis]
+    }
+
+    /// Move the pubic landmark with the skin it was fitted to. Called with
+    /// the mean wrap displacement of the layer's host anchors.
+    pub(crate) fn shift_pubic_landmark(&mut self, shift: [f32; 3]) {
+        self.y_pubis += shift[1];
+        self.z_pubis += shift[2];
     }
 
     /// Posed positions and smooth normals for posed host skin.
@@ -386,6 +423,20 @@ impl PelvicAnatomy {
     #[must_use]
     pub fn anchor_vertex(&self, i: usize) -> u32 {
         self.anchor[i]
+    }
+
+    /// Host skin triangle this vertex rides in [`crate::Person::skin`]
+    /// (`Basis::triangles` order), its barycentric anchor on that triangle,
+    /// and its rest-frame offset from the anchor (along the a→b edge, across
+    /// the triangle plane, and along the triangle normal).
+    ///
+    /// This is the coupling contract: the posed layer is the host triangle
+    /// frame moved by [`PelvicAnatomy::place`]. Diagnostics and pose gates
+    /// read it to measure how far a vertex leaves its host skin.
+    #[must_use]
+    pub fn host_bind(&self, i: usize) -> (u32, [f32; 3], [f32; 3]) {
+        let b = &self.bind[i];
+        (b.tri, b.bary, b.local)
     }
 
     /// Multiplicative colour tint of a generated vertex.
@@ -1005,6 +1056,8 @@ impl PelvicAnatomy {
             anchor: layer.anchor,
             tint: layer.tint,
             aperture_triangles,
+            y_pubis,
+            z_pubis,
         }
     }
 
@@ -1016,6 +1069,7 @@ impl PelvicAnatomy {
         verts: &[[f32; 3]],
         tris: &[[u32; 3]],
         y_pubis: f32,
+        z_pubis: f32,
         h: f32,
         recipe: &PersonRecipe,
         state: PelvicState,
@@ -1341,6 +1395,8 @@ impl PelvicAnatomy {
             anchor: layer.anchor,
             tint: layer.tint,
             aperture_triangles: Vec::new(),
+            y_pubis,
+            z_pubis,
         }
     }
 }

@@ -83,9 +83,24 @@ Static vulva layer (`crates/foreplay-people/src/pelvic.rs`) now has:
 5. Minora has only a constant-based dimension gate; no independent built-mesh
    minora measurement (it merges with majora in the residual map).
 6. No dedicated gate for anatomical perineal/anal surface; no undercut gate.
-7. Full `Person::mesh` coupling / weights after wrap is unverified; body wrap
-   handed to Claude. `add_rest_offsets` does not refit skeleton or weights.
-   `pelvic.place(rest_skin())` anchor behaviour after wrap is untested by us.
+7. **Pose/weight coupling after wrap — measured 2026-12-23, fixed slice on
+   `codex/genny-pose-coupling`** (see `docs/people/vulva-pose-coupling.md`).
+   The reference skin blend put 40–83 % femur weight on the mons/labia host
+   skin: at hip flexion the per-triangle host frames sheared the layer up to
+   8.4x, inverted 544/38440 layer tris and moved the introitus span -8 %
+   (abduction +54 %). The host verts the layer rides are now 100 % sacrum.
+   The fitted wraps also move the pubic skin ~44 mm; the stale pubic
+   landmark made `rebuild_pelvic()` panic ("no anterior pelvic skin under
+   the vulva") for all six fitted `.fpbody`+`.fpwrap` pairs. The landmark is
+   now carried by the skin the layer rides, and all six wrapped presets
+   build with 0 inversions / 1.00x stretch in every hip pose. Gate:
+   `foreplay-people --test pelvic_pose_coupling_gate` (2 tests, would fail
+   on the old 544-inversion pose). Still open: skeleton rest/pivots and
+   non-vulva weights are **not** refit after wrap; the host crease around
+   the sacrum shield stretches up to 3.8x and needs a proper local weight
+   solve + visual review; no GPU/tissue pose gate; no images; no wrap pair
+   fits the current branch presets (the six tested are the body-shape
+   branch's older base).
 
 ## Next work, in order
 

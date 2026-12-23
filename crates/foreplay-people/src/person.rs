@@ -756,7 +756,7 @@ impl Person {
         let pelvic = PelvicAnatomy::build(&body, &anatomy, recipe, ghi - glo);
         let outfit = Outfit::random(recipe.seed, recipe.sex);
         let regions = outfit.regions(&body.rest_positions);
-        Ok(Person {
+        let mut person = Person {
             recipe: *recipe,
             outfit,
             real_hands: true,
@@ -776,7 +776,14 @@ impl Person {
             resting: RestingFace::of(recipe.seed),
             scan_expression: [0.0; SCAN_EXPRESSIONS],
             seam: seam_split(basis),
-        })
+        };
+        // The reference skin blend puts 30-80% femur on the mons and labia.
+        // The already-built layer rides those host triangles by per-triangle
+        // frames, so a hip pose shears it apart. Pin the host vertices the
+        // layer rides to the pelvis and the shield (skin and layer) rides the
+        // sacrum as one piece.
+        person.couple_pelvic_skin_weights();
+        Ok(person)
     }
 
     /// Rebuild the external pelvic layer in a procedural deformation state:
@@ -784,13 +791,17 @@ impl Person {
     /// opening. Values are clamped to `0..=1`; the default state reproduces
     /// the neutral layer exactly. Call `mesh` afterwards as usual.
     pub fn set_pelvic_state(&mut self, state: PelvicState) {
-        self.pelvic = PelvicAnatomy::build_with_state(
+        let lm = self.pelvic.pubic_landmark();
+        self.pelvic = PelvicAnatomy::build_with_state_at(
             &self.body,
             &self.anatomy,
             &self.recipe,
             self.rest_height(),
             state,
+            lm[0],
+            lm[1],
         );
+        self.couple_pelvic_skin_weights();
     }
 
     /// Rebuild the external pelvic layer after the rest skin moved (a body
@@ -799,13 +810,47 @@ impl Person {
     /// pre-wrap skin and can bury or float the vulva. State is preserved.
     pub fn rebuild_pelvic(&mut self) {
         let state = self.pelvic.state;
-        self.pelvic = PelvicAnatomy::build_with_state(
+        let lm = self.pelvic.pubic_landmark();
+        self.pelvic = PelvicAnatomy::build_with_state_at(
             &self.body,
             &self.anatomy,
             &self.recipe,
             self.rest_height(),
             state,
+            lm[0],
+            lm[1],
         );
+        self.couple_pelvic_skin_weights();
+    }
+
+    /// Pin the host skin the external pelvic layer rides to the pelvis.
+    ///
+    /// A generated layer vertex rides one host triangle frame. Where the
+    /// reference skin blend gives the mons/labia 30-80% femur weight, hip
+    /// flexion turns neighbouring host triangles by tens of degrees against
+    /// each other; the layer then shears (up to 8x edge stretch on Vicky at
+    /// 45 deg), inverts, and the introitus opens. Those are not anatomical
+    /// skin weights for vulva skin: it has to follow the pelvis. Every host
+    /// vertex any layer vertex binds to is set to the sacrum.
+    fn couple_pelvic_skin_weights(&mut self) {
+        let Some(sacrum) = foreplay_anatomy::pose::bone_index(&self.anatomy, "sacrum") else {
+            return;
+        };
+        let tris = &Basis::builtin().triangles;
+        let mut pinned = std::collections::BTreeSet::new();
+        for i in 0..self.pelvic.vertex_count() {
+            let (ht, _, _) = self.pelvic.host_bind(i);
+            for &v in &tris[ht as usize] {
+                pinned.insert(v as usize);
+            }
+        }
+        for v in pinned {
+            // The first slot always holds the dominant bone; the render skin
+            // uses four. Clearing the rest keeps the vertex exactly on one
+            // bone, so hip rotation cannot blend it at all.
+            self.body.bones[v] = [sacrum as u32, 0, 0, 0];
+            self.body.weights[v] = [1.0, 0.0, 0.0, 0.0];
+        }
     }
 
     /// Change the painted outfit.
@@ -850,6 +895,23 @@ impl Person {
             for a in 0..3 {
                 p[a] += d[a];
             }
+        }
+        // The pelvic layer is grown around the pubic landmark, which lives
+        // on the skeleton. A body wrap moves the skin, not the skeleton;
+        // carry the landmark with the skin the layer rides, or the rebuilt
+        // height field samples where the unwrapped vulva used to be (a 44 mm
+        // pubic wrap on Vicky lands outside the wrapped skin and panics).
+        // `rebuild_pelvic` then builds around this shifted landmark.
+        if self.pelvic.vertex_count() > 0 {
+            let mut shift = [0.0f32; 3];
+            let n = self.pelvic.vertex_count() as f32;
+            for i in 0..self.pelvic.vertex_count() {
+                let a = self.pelvic.anchor_vertex(i) as usize;
+                for k in 0..3 {
+                    shift[k] += offsets[a][k] / n;
+                }
+            }
+            self.pelvic.shift_pubic_landmark(shift);
         }
         self.regions = self.outfit.regions(&self.body.rest_positions);
     }

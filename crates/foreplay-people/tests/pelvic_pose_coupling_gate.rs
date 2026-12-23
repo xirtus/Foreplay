@@ -1,0 +1,370 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Pose/skinning coupling gate for the external pelvic layer, on the real
+//! built `Person` skin (no GPU required).
+//!
+//! Before the fix the reference skin blend carries 40-78% femur weight on
+//! the mons/labia host skin. Each layer vertex rides one host triangle
+//! frame, so at 45 deg hip flexion the extra `Person` mesh sheared by up to
+//! 8.4x, inverted 544 of 38,440 layer triangles, and the introitus span
+//! moved -7.8% (abduction +54%). This gate measures the posed layer, so a
+//! rest-pose-only check cannot pass it.
+//!
+//! `cargo test -p foreplay-people --test pelvic_pose_coupling_gate`
+
+use foreplay_people::body_fit::BodyPreset;
+use foreplay_people::{Person, PoseSpec};
+
+const NX: usize = 121;
+const NY: usize = 161;
+const GRID: usize = NX * NY;
+
+fn preset(name: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/people/presets")
+        .join(format!("{name}.fpbody"))
+}
+
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+fn len(a: [f32; 3]) -> f32 {
+    (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
+}
+fn pct(v: &mut [f32], p: f32) -> f32 {
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    v[((v.len() - 1) as f32 * p).round() as usize]
+}
+
+/// The introitus boundary: bound edges of the layer that are not the outer
+/// grid rim. On the accepted pass-12 layer this is the 58-vertex throat ring.
+fn aperture_loop(p: &Person) -> Vec<usize> {
+    let mut edges: std::collections::HashMap<(u32, u32), u32> = Default::default();
+    for t in &p.pelvic.triangles {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            *edges.entry(if a < b { (a, b) } else { (b, a) }).or_default() += 1;
+        }
+    }
+    let border = |v: u32| {
+        let v = v as usize;
+        v < GRID && {
+            let (i, j) = (v % NX, v / NX);
+            i == 0 || i == NX - 1 || j == 0 || j == NY - 1
+        }
+    };
+    let mut vs = std::collections::BTreeSet::new();
+    for (&(a, b), &n) in &edges {
+        if n == 1 && !(border(a) && border(b)) {
+            vs.insert(a as usize);
+            vs.insert(b as usize);
+        }
+    }
+    vs.into_iter().collect()
+}
+
+struct Posed {
+    rim_p95: f32,
+    rim_max: f32,
+    stretch_p95: f32,
+    stretch_max: f32,
+    area_min: f32,
+    area_max: f32,
+    inverted: usize,
+    open_span: f32,
+    open_area: f32,
+}
+
+fn measure(p: &Person, skin: &[[f32; 3]], inner: &[usize]) -> Posed {
+    let (posed, _) = p.pelvic.place(skin);
+    let rest = &p.pelvic.rest_positions;
+    let tris = p.triangles();
+    let mut rim = Vec::new();
+    for j in 0..NY {
+        for i in 0..NX {
+            if i != 0 && i != NX - 1 && j != 0 && j != NY - 1 {
+                continue;
+            }
+            let v = j * NX + i;
+            let (t, bary, _) = p.pelvic.host_bind(v);
+            let tr = tris[t as usize];
+            let an = [
+                skin[tr[0] as usize][0] * bary[0]
+                    + skin[tr[1] as usize][0] * bary[1]
+                    + skin[tr[2] as usize][0] * bary[2],
+                skin[tr[0] as usize][1] * bary[0]
+                    + skin[tr[1] as usize][1] * bary[1]
+                    + skin[tr[2] as usize][1] * bary[2],
+                skin[tr[0] as usize][2] * bary[0]
+                    + skin[tr[1] as usize][2] * bary[1]
+                    + skin[tr[2] as usize][2] * bary[2],
+            ];
+            rim.push(len(sub(posed[v], an)));
+        }
+    }
+    let rim_p95 = pct(&mut rim, 0.95);
+    let rim_max = rim.iter().cloned().fold(0.0f32, f32::max);
+
+    let mut stretch = Vec::new();
+    let mut area = Vec::new();
+    let mut inverted = 0usize;
+    for t in &p.pelvic.triangles {
+        if !t.iter().all(|&v| (v as usize) < GRID) {
+            continue;
+        }
+        let (a, b, c) = (t[0] as usize, t[1] as usize, t[2] as usize);
+        for (i, j) in [(a, b), (b, c), (c, a)] {
+            let r = len(sub(rest[j], rest[i]));
+            if r > 1e-9 {
+                stretch.push(len(sub(posed[j], posed[i])) / r);
+            }
+        }
+        let ra = len(cross(sub(rest[b], rest[a]), sub(rest[c], rest[a])));
+        let pa = len(cross(sub(posed[b], posed[a]), sub(posed[c], posed[a])));
+        if ra > 1e-14 {
+            area.push(pa / ra);
+        }
+        // Sign of the posed triangle normal against the host triangle's own
+        // rest normal carried through its deformation. A flipped triangle is
+        // a visible fold, not a numeric curiosity.
+        let (ht, _, _) = p.pelvic.host_bind(a);
+        let h = tris[ht as usize];
+        let hr = cross(
+            sub(p.body.rest_positions[h[1] as usize], p.body.rest_positions[h[0] as usize]),
+            sub(p.body.rest_positions[h[2] as usize], p.body.rest_positions[h[0] as usize]),
+        );
+        let hp = cross(
+            sub(skin[h[1] as usize], skin[h[0] as usize]),
+            sub(skin[h[2] as usize], skin[h[0] as usize]),
+        );
+        let nr = cross(sub(rest[b], rest[a]), sub(rest[c], rest[a]));
+        let np = cross(sub(posed[b], posed[a]), sub(posed[c], posed[a]));
+        // The rest layer winding is either side of the host normal; compare
+        // the sign change so the comparison is like-with-like.
+        if (nr[0] * hr[0] + nr[1] * hr[1] + nr[2] * hr[2])
+            * (np[0] * hp[0] + np[1] * hp[1] + np[2] * hp[2])
+            < 0.0
+        {
+            inverted += 1;
+        }
+    }
+    let stretch_p95 = pct(&mut stretch, 0.95);
+    let stretch_max = stretch.iter().cloned().fold(0.0f32, f32::max);
+    let area_min = area.iter().cloned().fold(f32::MAX, f32::min);
+    let area_max = area.iter().cloned().fold(0.0f32, f32::max);
+
+    let pts: Vec<[f32; 3]> = inner.iter().map(|&i| posed[i]).collect();
+    let n = pts.len() as f32;
+    let c = pts
+        .iter()
+        .fold([0.0f32; 3], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n, a[2] + p[2] / n]);
+    let mut open_area = 0.0f32;
+    for i in 0..pts.len() {
+        let u = sub(pts[i], c);
+        let v = sub(pts[(i + 1) % pts.len()], c);
+        open_area += 0.5 * len(cross(u, v));
+    }
+    let mut open_span = 0.0f32;
+    for i in 0..pts.len() {
+        for j in i + 1..pts.len() {
+            open_span = open_span.max(len(sub(pts[i], pts[j])));
+        }
+    }
+    Posed {
+        rim_p95,
+        rim_max,
+        stretch_p95,
+        stretch_max,
+        area_min,
+        area_max,
+        inverted,
+        open_span,
+        open_area,
+    }
+}
+
+fn poses() -> Vec<(&'static str, PoseSpec)> {
+    let mut flex = PoseSpec::rest();
+    flex.rotate_sym("femur", [1.0, 0.0, 0.0], -45.0);
+    let mut flex90 = PoseSpec::rest();
+    flex90.rotate_sym("femur", [1.0, 0.0, 0.0], -90.0);
+    let mut abd = PoseSpec::rest();
+    abd.rotate_sym("femur", [0.0, 0.0, 1.0], 30.0);
+    let mut combined = PoseSpec::rest();
+    combined.rotate_sym("femur", [1.0, 0.0, 0.0], -45.0);
+    combined.rotate_sym("femur", [0.0, 0.0, 1.0], 25.0);
+    combined.rotate("lumbar_1", [0.0, 1.0, 0.0], 25.0);
+    combined.rotate("lumbar_1", [1.0, 0.0, 0.0], 15.0);
+    let mut squat = PoseSpec::rest();
+    squat.rotate_sym("femur", [1.0, 0.0, 0.0], -90.0);
+    squat.rotate_sym("tibia", [1.0, 0.0, 0.0], 90.0);
+    squat.rotate("lumbar_1", [1.0, 0.0, 0.0], 10.0);
+    vec![
+        ("hip_flex45", flex),
+        ("hip_flex90", flex90),
+        ("hip_abd30", abd),
+        ("combined", combined),
+        ("squat90", squat),
+    ]
+}
+
+#[test]
+fn vulva_layer_rides_the_pelvis_in_hip_poses() {
+    for name in ["vicky", "mandy"] {
+        let person = BodyPreset::load(&preset(name))
+            .unwrap()
+            .person(1)
+            .unwrap();
+        assert!(
+            person.pelvic.vertex_count() > GRID,
+            "{name}: expected the female height-field layer"
+        );
+        let rest = person.rest_skin();
+        let inner = aperture_loop(&person);
+        assert!(inner.len() >= 8, "{name}: aperture loop");
+        let rest_metrics = measure(&person, &rest, &inner);
+        assert!(rest_metrics.rim_p95 < 0.0005, "{name}: rest rim not flush");
+        assert_eq!(rest_metrics.inverted, 0, "{name}: rest layer inverted");
+
+        // The host skin the layer rides must be pelvis-only now. Before the
+        // fix its femur weight was p50 0.40 / max 0.78 on Vicky.
+        let mut host_verts = std::collections::BTreeSet::new();
+        for i in 0..person.pelvic.vertex_count() {
+            let (ht, _, _) = person.pelvic.host_bind(i);
+            for &v in &person.triangles()[ht as usize] {
+                host_verts.insert(v as usize);
+            }
+        }
+        assert!(!host_verts.is_empty());
+        for &v in &host_verts {
+            let w = person.body.weights[v];
+            let b = person.body.bones[v][0] as usize;
+            let n = foreplay_anatomy::soa::fixed_name_str(&person.anatomy.bone_names()[b]);
+            assert!(
+                n == Some("sacrum") && w[0] == 1.0,
+                "{name}: layer host vertex {v} still weighted {:?} {:?}",
+                n,
+                w
+            );
+        }
+
+        for (pose_name, spec) in poses() {
+            let skin = person.pose(&spec).unwrap();
+            // The pose must actually move the body, otherwise this gate would
+            // pass on a rest-only (no-op) pose.
+            let moved = skin
+                .iter()
+                .zip(&rest)
+                .map(|(a, b)| len(sub(*a, *b)))
+                .fold(0.0f32, f32::max);
+            assert!(moved > 0.02, "{name}/{pose_name}: pose did not move the body");
+
+            let m = measure(&person, &skin, &inner);
+            eprintln!(
+                "{name}/{pose_name}: stretch p95 {:.4} max {:.4}; area {:.4}..{:.4}; inverted {}; \
+                 rim p95 {:.4}mm max {:.4}mm; aperture span {:.2}mm area {:.1}mm2",
+                m.stretch_p95,
+                m.stretch_max,
+                m.area_min,
+                m.area_max,
+                m.inverted,
+                m.rim_p95 * 1000.0,
+                m.rim_max * 1000.0,
+                m.open_span * 1000.0,
+                m.open_area * 1e6
+            );
+            assert_eq!(m.inverted, 0, "{name}/{pose_name}: inverted layer triangles");
+            assert!(
+                m.stretch_p95 < 1.02 && m.stretch_max < 1.06,
+                "{name}/{pose_name}: layer shears (p95 {:.3}, max {:.3})",
+                m.stretch_p95,
+                m.stretch_max
+            );
+            assert!(
+                m.area_min > 0.96 && m.area_max < 1.04,
+                "{name}/{pose_name}: layer area changes ({}..{})",
+                m.area_min,
+                m.area_max
+            );
+            let span_ratio = m.open_span / rest_metrics.open_span;
+            let area_ratio = m.open_area / rest_metrics.open_area;
+            assert!(
+                (span_ratio - 1.0).abs() < 0.01 && (area_ratio - 1.0).abs() < 0.02,
+                "{name}/{pose_name}: introitus changed (span x{span_ratio:.3}, area x{area_ratio:.3})"
+            );
+            assert!(
+                m.rim_p95 < 0.0006 && m.rim_max < 0.001,
+                "{name}/{pose_name}: rim leaves the skin (p95 {:.4}mm max {:.4}mm)",
+                m.rim_p95 * 1000.0,
+                m.rim_max * 1000.0
+            );
+        }
+    }
+}
+
+/// A body-wrap-like vertical lift of the anterior pelvis, the magnitude the
+/// fitted `.fpwrap` presets really carry (Vicky's pubic skin moves ~44 mm
+/// up). Before the fix `rebuild_pelvic` grew its height field around the
+/// stale skeleton landmark and panicked ("no anterior pelvic skin"); now the
+/// landmark is carried by the skin the layer rides.
+#[test]
+fn wrapped_pubic_landmark_follows_the_skin() {
+    let mut p = BodyPreset::load(&preset("vicky")).unwrap().person(1).unwrap();
+    let h = p.rest_height();
+    let n = p.body.rest_positions.len();
+    let mut d = vec![[0.0f32; 3]; n];
+    for (i, q) in p.body.rest_positions.clone().iter().enumerate() {
+        if q[2] <= 0.0 {
+            continue;
+        }
+        // Smooth vertical bump over the anterior pelvis only.
+        let gx = 1.0 - ((q[0].abs() / (0.075 * h)).min(1.0)).powi(2);
+        let gy = (1.0 - (((q[1] - 0.49 * h).abs() / (0.075 * h)).min(1.0)).powi(2)).max(0.0);
+        if gx > 0.0 && gy > 0.0 {
+            d[i][1] = 0.036 * gx * gy * gy;
+        }
+    }
+    let old = p.pelvic.rest_positions.clone();
+    p.add_rest_offsets(&d);
+    p.rebuild_pelvic();
+    let rest = p.rest_skin();
+    let inner = aperture_loop(&p);
+    assert!(inner.len() >= 8);
+    let mean_y = |v: &[[f32; 3]]| v.iter().map(|q| q[1]).sum::<f32>() / v.len() as f32;
+    assert!(
+        mean_y(&p.pelvic.rest_positions) > mean_y(&old) + 0.020,
+        "rebuilt layer did not follow the wrapped pubis"
+    );
+    let m0 = measure(&p, &rest, &inner);
+    assert!(m0.rim_p95 < 0.0005, "wrapped rim not flush: {}", m0.rim_p95);
+    assert_eq!(m0.inverted, 0);
+
+    let mut flex = PoseSpec::rest();
+    flex.rotate_sym("femur", [1.0, 0.0, 0.0], -45.0);
+    let mut abd = PoseSpec::rest();
+    abd.rotate_sym("femur", [0.0, 0.0, 1.0], 30.0);
+    for (name, spec) in [("hip_flex45", flex), ("hip_abd30", abd)] {
+        let skin = p.pose(&spec).unwrap();
+        let m = measure(&p, &skin, &inner);
+        eprintln!(
+            "wrapped/{name}: stretch p95 {:.4} max {:.4}; inverted {}; span x{:.3}; rim p95 {:.4}mm",
+            m.stretch_p95,
+            m.stretch_max,
+            m.inverted,
+            m.open_span / m0.open_span,
+            m.rim_p95 * 1000.0
+        );
+        assert_eq!(m.inverted, 0, "wrapped/{name}: inverted layer triangles");
+        assert!(m.stretch_max < 1.06, "wrapped/{name}: layer shears");
+        assert!((m.open_span / m0.open_span - 1.0).abs() < 0.01);
+    }
+}
