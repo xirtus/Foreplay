@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: MPL-2.0
-//! The desert in a browser with WebGPU: the camel race and the walk along the rims. The page draws
+//! The desert in a browser with WebGPU: the camel race, the walk along the rims and the quicksand. The page draws
 //! and plays (`Game`), a worker turns the dunes
 //! (`Turner`). `web/build.sh` makes it.
 
 #[cfg(target_arch = "wasm32")]
 mod page {
+    use foreplay_persona::robe::puppet::Puppet;
+    use foreplay_sand::dunes::live::mire::{self, Quagmire, Rope, Thing, place};
     use foreplay_sand::dunes::live::mount::Stable;
     use foreplay_sand::dunes::live::race::{Race, Rein};
     use foreplay_sand::dunes::live::burial::Stage;
+    use foreplay_sand::dunes::live::soak::Soak;
     use foreplay_sand::dunes::live::wall::Wall;
     use foreplay_sand::dunes::live::{Mill, Pack, Sandways, State, Weather, Wish};
     use foreplay_sand::dunes::render::{Looks, NEEDS};
@@ -31,7 +34,11 @@ mod page {
             console_error_panic_hook::set_once();
             Ok(Self(Mill::new(&Pack::read(file).ok_or_else(|| failed("the game file is not whole"))?.sea)))
         }
-        pub fn turn(&mut self, x: f32, z: f32, near: f32, clock: f32, wall: &[f32], digs: &[f32]) {
+        pub fn turn(&mut self, x: f32, z: f32, near: f32, clock: f32, wall: &[f32], digs: &[f32], spring: &[f32]) {
+            match spring {
+                [x, z, level, seed] => self.0.hold(Soak { mid: [*x, *z], level: *level, seed: *seed as u32 }),
+                _ => self.0.let_go(),
+            }
             if let Some(d) = digs.first_chunk::<4>() {
                 self.0.scour(*d, clock);
             }
@@ -58,6 +65,7 @@ mod page {
     enum Play {
         Race(Box<Race>),
         Walk(Box<Sandways>),
+        Mire(Box<Quagmire>),
     }
 
     #[wasm_bindgen]
@@ -70,6 +78,8 @@ mod page {
         game: Play,
         pack: Pack,
         stable: Stable,
+        /// Who goes into the quicksand, and how long the legs are.
+        wader: Option<(Puppet, f32)>,
         samples: u32,
         /// The camera of the race turned aside by hand, radians.
         side: f32,
@@ -109,13 +119,27 @@ mod page {
             config.format = config.format.remove_srgb_suffix();
             surface.configure(&dev, &config);
             let samples = samples.clamp(1, 3);
-            let game = Self::begin(&dev, &queue, config.format, samples, &pack, &stable, play);
-            Ok(Game { dev, queue, surface, config, game, pack, stable, samples, side: 0.0, waiting: Arc::default(), trouble, card })
+            let game = Self::begin(&dev, &queue, config.format, samples, &pack, &stable, None, play);
+            Ok(Game { dev, queue, surface, config, game, pack, stable, wader: None, samples, side: 0.0, waiting: Arc::default(), trouble, card })
         }
 
-        fn begin(dev: &wgpu::Device, queue: &wgpu::Queue, target: wgpu::TextureFormat, samples: u32, pack: &Pack, stable: &Stable, play: u32) -> Play {
-            let mill = Mill::new(&pack.sea);
-            if play == 0 {
+        /// The file of the quicksand, which the other games do without.
+        pub fn feed(&mut self, file: &[u8]) -> Result<(), JsValue> {
+            let read = || {
+                let (legs, rest) = file.split_first_chunk::<4>()?;
+                Some((Puppet::read(rest)?, f32::from_le_bytes(*legs)))
+            };
+            self.wader = Some(read().ok_or_else(|| failed("the quicksand's file is not whole"))?);
+            Ok(())
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        fn begin(dev: &wgpu::Device, queue: &wgpu::Queue, target: wgpu::TextureFormat, samples: u32, pack: &Pack, stable: &Stable, wader: Option<&(Puppet, f32)>, play: u32) -> Play {
+            let mut mill = Mill::new(&pack.sea);
+            if let Some((puppet, legs)) = wader.filter(|_| play == 3) {
+                let soak = place(&mut mill);
+                Play::Mire(Box::new(Quagmire::new(dev, queue, target, samples, &pack.ripples, puppet.clone(), *legs, stable.clone(), &mill, soak)))
+            } else if play == 0 {
                 Play::Race(Box::new(Race::new(dev, queue, target, samples, &pack.ripples, stable.clone(), &mill)))
             } else {
                 let mut g = Sandways::new(dev, queue, target, samples, pack.clone(), &mill);
@@ -126,9 +150,10 @@ mod page {
             }
         }
 
-        /// Starts afresh: 0 on a camel, 1 on foot, 2 at a camp with a tornado.
+        /// Starts afresh: 0 on a camel, 1 on foot, 2 at a camp with a tornado, 3 at the quicksand (see
+        /// [`Self::feed`]).
         pub fn start(&mut self, play: u32) {
-            self.game = Self::begin(&self.dev, &self.queue, self.config.format, self.samples, &self.pack, &self.stable, play);
+            self.game = Self::begin(&self.dev, &self.queue, self.config.format, self.samples, &self.pack, &self.stable, self.wader.as_ref(), play);
             self.side = 0.0;
         }
 
@@ -156,6 +181,7 @@ mod page {
             match &mut self.game {
                 Play::Race(g) => g.arrive(&self.queue, sand, still, slid, &looks, seconds),
                 Play::Walk(g) => g.arrive(&self.queue, sand, still, slid, &looks, seconds),
+                Play::Mire(g) => g.arrive(&self.queue, sand, still, slid, &looks, seconds),
             }
         }
 
@@ -167,6 +193,7 @@ mod page {
                     g.step(&self.queue, &Rein { turn: right, pace, alone }, dt);
                 }
                 Play::Walk(g) => g.step(&self.dev, &self.queue, &Wish { go: [right, ahead], run, alone }, dt),
+                Play::Mire(g) => g.step(&self.queue, &mire::Wish { go: [right, ahead], run, alone }, dt),
             }
         }
 
@@ -174,6 +201,7 @@ mod page {
             let (turn, tilt, far, near, wide) = match &mut self.game {
                 Play::Race(g) => (&mut self.side, &mut g.tilt, &mut g.far, 4.5, 60.0),
                 Play::Walk(g) => (&mut g.turn, &mut g.tilt, &mut g.far, 2.2, 40.0),
+                Play::Mire(g) => (&mut g.turn, &mut g.tilt, &mut g.far, 2.2, 40.0),
             };
             *turn += round;
             *tilt = (*tilt + up).clamp(-0.25, 1.2);
@@ -188,8 +216,31 @@ mod page {
         }
 
         pub fn pull(&mut self) {
-            if let Play::Walk(g) = &mut self.game {
-                g.pull();
+            match &mut self.game {
+                Play::Walk(g) => g.pull(),
+                Play::Mire(g) => g.kick(),
+                Play::Race(_) => {}
+            }
+        }
+
+        /// At the quicksand: 0 calls for the rope, ties it or lets go; 1 lays a plank, 2 drops a
+        /// crate, 3 a block of stone.
+        pub fn hand(&mut self, what: u32) {
+            if let Play::Mire(g) = &mut self.game {
+                match what {
+                    0 => g.call(),
+                    1 => g.let_fall(Thing::Plank),
+                    2 => g.let_fall(Thing::Crate),
+                    _ => g.let_fall(Thing::Stone),
+                }
+            }
+        }
+
+        /// The spring that the dunes have to leave where it is.
+        pub fn spring(&self) -> Vec<f32> {
+            match &self.game {
+                Play::Mire(g) => vec![g.soak.mid[0], g.soak.mid[1], g.soak.level, g.soak.seed as f32],
+                _ => Vec::new(),
             }
         }
 
@@ -197,6 +248,7 @@ mod page {
             match &mut self.game {
                 Play::Walk(g) => g.again(),
                 Play::Race(_) => self.start(0),
+                Play::Mire(_) => self.start(3),
             }
         }
 
@@ -204,7 +256,7 @@ mod page {
         pub fn digs(&self) -> Vec<f32> {
             match &self.game {
                 Play::Walk(g) => g.tempest.as_ref().map_or(Vec::new(), |t| t.digs().to_vec()),
-                Play::Race(_) => Vec::new(),
+                Play::Race(_) | Play::Mire(_) => Vec::new(),
             }
         }
 
@@ -212,7 +264,7 @@ mod page {
         pub fn wall(&self) -> Vec<f32> {
             match &self.game {
                 Play::Walk(g) => std::iter::once(g.clock()).chain(g.wall.iter().flat_map(Wall::numbers)).collect(),
-                Play::Race(_) => vec![0.0],
+                Play::Race(_) | Play::Mire(_) => vec![0.0],
             }
         }
 
@@ -221,7 +273,10 @@ mod page {
         /// in the race then place, camels and speed; on foot how hard it storms (below 0: it is coming),
         /// 1 thrown down, 2 under the sand, 3 on the way out, air left, how far they are up, where the
         /// sand is thin against the way the camera looks, seconds until the gap in the wall shuts, storms so far, 1 while a tornado has them, and metres
-        /// to that tornado (below 0: there is none).
+        /// to that tornado (below 0: there is none); at the quicksand 1 if they are in it, how they lie
+        /// (1 on the back), how firmly their legs are held, strength, 1 if it is dry, 0 no rope, 1 it is
+        /// in the air, 2 in the hand, 3 round the camel, its pull in N, and the camel's depth, hold and 1
+        /// if it is free.
         pub fn report(&self) -> Vec<f32> {
             match &self.game {
                 Play::Walk(g) => {
@@ -237,6 +292,19 @@ mod page {
                         g.burial.as_ref().map_or(1.0, |b| b.air), g.burial.as_ref().map_or(0.0, |b| b.up), g.burial.as_ref().map_or(0.0, |b| b.thin - g.turn),
                         g.wall.map_or(-1.0, |w| w.born + foreplay_sand::dunes::live::wall::SHUTS - g.clock()), g.storms as f32, f32::from(u8::from(g.flight.is_some())), g.tempest.as_ref().map_or(-1.0, |t| t.far(g.who.at))]
                 }
+                Play::Mire(g) => {
+                    let (far, turn) = g.goal();
+                    let s = g.sunk();
+                    let [down, lie, grip, strength, dry] = s.unwrap_or([0.0, 0.0, 0.0, 1.0, 0.0]);
+                    let rope = match g.rope {
+                        Rope::Coiled => 0.0,
+                        Rope::Thrown(_) => 1.0,
+                        Rope::Held => 2.0,
+                        Rope::Tied => 3.0,
+                    };
+                    let [c, hold, free] = g.camel();
+                    vec![g.who.at[0], g.who.at[1], 0.05, down, far, turn, 1.0, 1.0, g.seconds, 1.0 - strength, if g.state == mire::State::Won { 2.0 } else { 0.0 }, f32::from(u8::from(s.is_some())), lie, grip, strength, dry, rope, g.tension(), c, hold, free]
+                }
                 Play::Race(g) => {
                     let ((far, turn), r) = (g.gate(), &g.racers[0]);
                     vec![r.at()[0], r.at()[1], g.pace(), r.down, far, turn - self.side, (r.gates + 1).min(g.gates.len()) as f32, g.gates.len() as f32, r.done.unwrap_or(g.seconds), r.breath, if r.done.is_some() { 2.0 } else { 0.0 }, g.place(0) as f32, g.racers.len() as f32, r.walker.speed]
@@ -251,6 +319,7 @@ mod page {
             match &mut self.game {
                 Play::Race(g) => g.draw(&self.dev, &self.queue, &view, size, self.side),
                 Play::Walk(g) => g.draw(&self.dev, &self.queue, &view, size),
+                Play::Mire(g) => g.draw(&self.dev, &self.queue, &view, size),
             }
             self.queue.present(t);
             self.waiting.fetch_add(1, Relaxed);

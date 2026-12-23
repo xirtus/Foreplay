@@ -62,6 +62,10 @@ web-sys = { version = "0.3", features = ["HtmlCanvasElement"] }
 console_error_panic_hook = "0.1"
 
 [[example]]
+name = "quicksand"
+required-features = ["app", "live"]
+
+[[example]]
 name = "sandways"
 required-features = ["app", "live"]
 

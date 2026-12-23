@@ -28,9 +28,13 @@ pub enum Act {
     Brace,
     /// Off the ground: arms and legs reach for something to hold. A loop.
     Swept,
+    /// Up from the belly: onto hands and knees, a foot forward, and standing.
+    Rise,
+    /// Up from the back: sitting, a crouch over the feet, and standing. The body goes ahead by [`gone_ahead`].
+    Sit,
 }
 
-pub const ALL: [Act; 6] = [Act::Fall, Act::Heave, Act::Dig, Act::Climb, Act::Brace, Act::Swept];
+pub const ALL: [Act; 8] = [Act::Fall, Act::Heave, Act::Dig, Act::Climb, Act::Brace, Act::Swept, Act::Rise, Act::Sit];
 
 /// Seconds an act takes, once round for the loops.
 pub fn seconds(a: Act) -> f32 {
@@ -41,6 +45,8 @@ pub fn seconds(a: Act) -> f32 {
         Act::Climb => 2.4,
         Act::Brace => 1.6,
         Act::Swept => 1.5,
+        Act::Rise => 2.6,
+        Act::Sit => 2.8,
     }
 }
 
@@ -53,6 +59,13 @@ pub const RIM: [f32; 2] = [0.30, 0.46];
 pub fn climbed(t: f32) -> f32 {
     let x = ((t - 0.40) / 0.55).clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
+}
+
+/// How far someone who sits up and stands ([`Act::Sit`]) has come ahead of where their hips lay,
+/// metres for a body of 1.75 m. The pose leaves it out.
+pub fn gone_ahead(t: f32) -> f32 {
+    let x = ((t - 0.42) / 0.45).clamp(0.0, 1.0);
+    0.40 * x * x * (3.0 - 2.0 * x)
 }
 
 /// Hips forward and up; trunk tipped ahead, back curled, head nodded, chest
@@ -148,6 +161,30 @@ fn moment(a: Act, t: f32) -> Key {
             k[5] = 0.18 * (TAU * t).sin();
             k
         }
+        Act::Rise => {
+            let flat: Key = [0.0, 0.195, 1.42, -0.22, -0.35, 0.0, 0.34, 0.10, 0.62, 0.34, 0.10, 0.62, -0.87, 0.13, 1.45, -0.87, 0.13, 1.45];
+            let press: Key = [-0.06, 0.46, 1.12, -0.05, -0.30, 0.0, 0.27, 0.17, 0.46, 0.27, 0.17, 0.46, -0.64, 0.15, 1.42, -0.64, 0.15, 1.42];
+            let fours: Key = [-0.18, 0.50, 1.15, 0.05, -0.30, 0.0, 0.24, 0.185, 0.36, 0.24, 0.185, 0.36, -0.48, 0.13, 1.40, -0.48, 0.13, 1.40];
+            let foot: Key = [-0.06, 0.56, 0.62, 0.20, -0.20, -0.08, 0.20, 0.58, 0.38, 0.26, 0.42, 0.40, 0.26, 0.08, 0.0, -0.38, 0.14, 1.30];
+            let push: Key = [0.06, 0.78, 0.46, 0.16, -0.12, -0.04, 0.20, 0.72, 0.36, 0.25, 0.70, 0.36, 0.20, 0.08, 0.0, -0.16, 0.16, 0.80];
+            along(&[(0.0, flat), (0.22, press), (0.42, fours), (0.66, foot), (0.84, push), (1.0, STAND)], t)
+        }
+        Act::Sit => {
+            let back: Key = [0.0, 0.17, -1.40, 0.05, 0.14, 0.0, 0.62, 0.12, -0.36, 0.62, 0.12, -0.36, 0.80, 0.11, -1.0, 0.80, 0.11, -1.0];
+            let half: Key = [0.0, 0.16, -0.72, 0.30, 0.30, 0.0, 0.50, 0.17, -0.10, 0.50, 0.17, -0.10, 0.66, 0.10, -0.5, 0.62, 0.10, -0.5];
+            let sat: Key = [0.0, 0.17, -0.30, 0.50, 0.05, 0.0, 0.28, 0.42, 0.34, 0.28, 0.44, 0.38, 0.46, 0.08, 0.0, 0.42, 0.08, 0.0];
+            let crouch: Key = [0.21, 0.50, 0.24, 0.60, -0.20, 0.0, 0.30, 0.30, 0.66, 0.24, 0.36, 0.74, 0.44, 0.08, 0.0, 0.40, 0.08, 0.10];
+            let push: Key = [0.36, 0.72, 0.62, 0.22, -0.15, 0.0, 0.20, 0.62, 0.66, 0.20, 0.62, 0.66, 0.42, 0.08, 0.0, 0.40, 0.08, 0.0];
+            let mut up = STAND;
+            for q in [0, 8, 11, 12, 15] {
+                up[q] += 0.40;
+            }
+            let mut k = along(&[(0.0, back), (0.18, half), (0.38, sat), (0.62, crouch), (0.80, push), (1.0, up)], t);
+            for q in [0, 8, 11, 12, 15] {
+                k[q] -= gone_ahead(t);
+            }
+            k
+        }
         Act::Climb => {
             let rim: Key = [0.08, 0.55, 0.70, 0.12, -0.35, 0.0, 0.30, 0.52, 0.62, 0.30, 0.52, 0.60, -0.28, 0.13, 1.40, -0.28, 0.13, 1.40];
             let foot: Key = [0.10, 0.75, 0.62, 0.22, -0.40, -0.08, 0.32, 0.50, 0.64, 0.30, 0.50, 0.66, 0.40, 0.38, 0.0, -0.26, 0.14, 1.20];
@@ -177,10 +214,10 @@ fn moment(a: Act, t: f32) -> Key {
 #[derive(Clone, Debug)]
 pub struct Digger {
     pub sk: Skeleton,
-    scale: f32,
-    trunk: [usize; 7],
-    arms: [[usize; 5]; 2],
-    legs: [[usize; 5]; 2],
+    pub(crate) scale: f32,
+    pub(crate) trunk: [usize; 7],
+    pub(crate) arms: [[usize; 5]; 2],
+    pub(crate) legs: [[usize; 5]; 2],
 }
 
 impl Default for Digger {
@@ -247,7 +284,12 @@ impl Digger {
             let bent = Quat::from_rotation_x(down - (down * 0.8).clamp(0.0, 0.85));
             let tip = Quat::from_rotation_x(down) * sk.offsets[toe] + bent * sk.offsets[end];
             let ankle = Vec3::new(x, y, z) * self.scale;
-            limb(sk, g, [leg, shin, foot], ankle.with_y(ankle.y.max(-tip.y - 0.015)), Vec3::new(side * 0.16, -0.05, 1.0));
+            limb(sk, g, [leg, shin, foot], ankle.with_y(ankle.y.max(-tip.y - 0.015)), {
+                // flat on the belly the knees point down, sitting they point up
+                let back = -(ankle - g.pos[leg]).normalize_or_zero().z;
+                let ahead = (-back - 0.60).max(0.0);
+                Vec3::new(side * 0.16, -0.05 - 4.0 * (back - 0.72).max(0.0) + 5.0 * ahead, 1.0 - 2.5 * (back - 0.72).max(0.0) - 2.0 * ahead)
+            });
             g.rot[foot] = Quat::from_rotation_x(down);
             g.rot[toe] = bent;
         }

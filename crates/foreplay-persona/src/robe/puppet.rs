@@ -216,6 +216,11 @@ impl Puppet {
         self.phases.len() - 1
     }
 
+    /// Where a point of the skin is on the body itself, metres, for patterns that go along with it.
+    pub fn on_body(&self, i: usize) -> [f32; 2] {
+        self.phases.last().and_then(|p| p.skin.get(i)).map_or([0.0; 2], |p| [p.x + p.z * 0.8, p.y])
+    }
+
     /// Goes on with the body as a mix of up to four moments, whose shares make 1 together.
     pub fn play(&mut self, of: [(usize, f32); 4], wind: Vec3, floor: f32, dt: f32) {
         let mut of = of;

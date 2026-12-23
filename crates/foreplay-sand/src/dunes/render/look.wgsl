@@ -55,7 +55,7 @@ fn sky_at(d: vec3f) -> vec3f {
     let l = dot(c, vec3f(.2126, .7152, .0722)); let blue = smoothstep(1., 2.2, c.b / max(c.r, 1e-4)); return max(mix(vec3f(l), c, 1. + .45 * blue), vec3f(0.)) * (1. + .35 * blue);
 }
 fn sky_full(d: vec3f) -> vec3f {
-    var c = sky_at(d); let m = dot(d, g.sun.xyz);
+    var c = sky_at(d) + night(d); let m = dot(d, g.sun.xyz);
     if (d.y > 0.) {
         // thin high streaks, combed by a wind of their own
         let q = d.xz / (d.y + .16); let r = vec2f(q.x * .8 + q.y * .6, q.y * .8 - q.x * .6);
@@ -97,6 +97,7 @@ fn cubic_drift(x: vec2f) -> vec3f {
     return vec3f(r.x, r.yz / cell);
 }
 fn in_drift(x: vec2f) -> bool { let q = (x - g.drift.xy) / g.drift.z; return g.drift.w > .5 && all(q > vec2f(.004)) && all(q < vec2f(.996)); }
+//{ land
 fn field_uv(x: vec2f) -> vec2f { return (x - g.field.zw) / g.field.x; }
 // far off the same dunes stand higher here and lower there, so that no eye finds the repeat
 // (the field itself, the square that people walk on, keeps the heights it has)
@@ -112,6 +113,14 @@ fn quick_height(x: vec2f, grain: f32) -> f32 {
     if (in_drift(x)) { h += textureSampleLevel(drift_t, edge_s, (x - g.drift.xy) / g.drift.z, 0.).x; }
     return h;
 }
+const REALM = false;
+// 0 where water keeps the sand from rippling and blowing
+fn dry(x: vec2f) -> f32 { return 1.; }
+// sun that gets past whatever stands on the land and has no place in the shadow map
+fn sun_past(p: vec3f) -> f32 { return 1.; }
+// light of the night sky, before the high streaks
+fn night(d: vec3f) -> vec3f { return vec3f(0.); }
+//} land
 
 // ---- ripples ---- height and slopes for a wind turned by `turn` from the main one
 fn turned(a: f32) -> mat2x2f { let c = cos(a); let s = sin(a); return mat2x2f(c, s, -s, c); }
@@ -162,7 +171,7 @@ fn sky_open(p: vec3f, n: vec3f, pix: vec2f) -> f32 { // how much of the sky the 
     }
     return s / w;
 }
-fn dune_shade(p: vec3f, grain: f32) -> f32 { return shade_above(p.xz, max(p.y - quick_height(p.xz, grain), 0.), grain); }
+fn dune_shade(p: vec3f, grain: f32) -> f32 { return shade_above(p.xz, max(p.y - quick_height(p.xz, grain), 0.), grain) * sun_past(p); }
 // height of the shade, evened over the cells round it: a shadow one cell wide is a band and not a row of beads
 fn shade_at(uv: vec2f, l: f32) -> f32 {
     let n = vec2f(textureDimensions(flow_t)); let q = uv * n - .5; let i = floor(q); let f = q - i;
