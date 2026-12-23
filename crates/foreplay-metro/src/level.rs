@@ -262,6 +262,9 @@ fn cities() -> [CitySpec; 2] {
 /// Tunnel outside a station's ends that lends it light: units on each side.
 const NEAR: usize = 8;
 
+/// Kinds of car along the kerbs.
+const KINDS: usize = 14;
+
 impl Level {
     fn empty(which: Which, line: Line) -> Self {
         Self {
@@ -357,8 +360,10 @@ impl Level {
         let line = Line::new(spec);
         let mut l = Self::empty(Which::City, line);
         let trees = crate::trees::street_trees();
-        // the heaviest work of all: every kind of car, side by side
-        let cars: Vec<Works> = (0..foreplay_crumple::CARS.len()).into_par_iter().with_max_len(1).map(|n| car_at_kerb(n, None)).collect();
+        // the heaviest work of all, so not the whole garage: as many kinds as two streets show, spread over it
+        let all = foreplay_crumple::CARS.len();
+        let kinds = all.min(KINDS);
+        let cars: Vec<Works> = (0..kinds).into_par_iter().with_max_len(1).map(|n| car_at_kerb(n * all / kinds, None)).collect();
         let second = Place { at: l.line.second.0, turn: l.line.second.1 };
         let [a, b] = cities();
         for (k, (city, stop, at)) in [(a, &spec.first, Place::HOME), (b, &spec.second, second)].into_iter().enumerate() {
