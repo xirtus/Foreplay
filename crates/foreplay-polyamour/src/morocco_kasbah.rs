@@ -17,9 +17,9 @@
 use crate::building_model::{BuildingModel, Storey, Stuff};
 use crate::building_pieces::PieceMesh;
 use crate::building_trim::soft_box;
-use crate::handmade_kit::{Rng, log, noise2, rug, stone, v2, v3, vessel};
-use crate::landmark_set::{Landmark, built};
-use crate::moorish_arch::{MoorishHead, merlon, opening, pierced};
+use crate::handmade_kit::{log, noise2, rug, stone, v2, v3, vessel, Rng};
+use crate::landmark_set::{built, Landmark};
+use crate::moorish_arch::{merlon, opening, pierced, MoorishHead};
 use bevy_math::{DMat3, DVec2, DVec3};
 
 /// Measures of the house, in metres.
@@ -90,7 +90,9 @@ fn turn_along(along: DVec3) -> DMat3 {
 
 fn moved(mut mesh: PieceMesh, by: DVec3) -> PieceMesh {
     for v in &mut mesh.vertices {
-        v.pos = (DVec3::from(v.pos.map(f64::from)) + by).as_vec3().to_array();
+        v.pos = (DVec3::from(v.pos.map(f64::from)) + by)
+            .as_vec3()
+            .to_array();
     }
     mesh
 }
@@ -109,11 +111,22 @@ pub fn tighremt(s: &KasbahSpec) -> Result<BuildingModel, KasbahError> {
 }
 
 /// The house on ground of your own; `ground(x, z)` is the height of the land.
-pub fn tighremt_on(s: &KasbahSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<BuildingModel, KasbahError> {
-    if s.side < 2.0 * s.tower + 2.0 || s.well > s.side - 2.0 * s.tower || s.tower_height < s.wall_height + 2.0 || s.lift < 0.3 || s.form < 0.8 {
+pub fn tighremt_on(
+    s: &KasbahSpec,
+    ground: &dyn Fn(f64, f64) -> f64,
+) -> Result<BuildingModel, KasbahError> {
+    if s.side < 2.0 * s.tower + 2.0
+        || s.well > s.side - 2.0 * s.tower
+        || s.tower_height < s.wall_height + 2.0
+        || s.lift < 0.3
+        || s.form < 0.8
+    {
         return Err(KasbahError::TooSmall);
     }
-    let mut m = BuildingModel { bears: true, ..Default::default() };
+    let mut m = BuildingModel {
+        bears: true,
+        ..Default::default()
+    };
     let mut rng = Rng::new(s.seed);
     let h = s.side * 0.5;
     let (mut lo, mut hi) = (f64::MAX, f64::MIN);
@@ -126,10 +139,16 @@ pub fn tighremt_on(s: &KasbahSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<B
     }
     // ----- plinth of river stones laid in clay, from below the lowest ground to above the highest
     let plinth_top = hi + 0.55;
-    let shapes: Vec<u32> = (0..18).map(|_| {
-        let sz = v3(rng.span(0.28, 0.55), rng.span(0.16, 0.28), rng.span(0.25, 0.4));
-        m.shape(stone(sz, rng.span(0.05, 0.25), rng.seed()), Stuff::Granite)
-    }).collect();
+    let shapes: Vec<u32> = (0..18)
+        .map(|_| {
+            let sz = v3(
+                rng.span(0.28, 0.55),
+                rng.span(0.16, 0.28),
+                rng.span(0.25, 0.4),
+            );
+            m.shape(stone(sz, rng.span(0.05, 0.25), rng.seed()), Stuff::Granite)
+        })
+        .collect();
     for (out, along) in FACES {
         let mut y = lo - 0.25;
         let mut course = 0;
@@ -139,7 +158,12 @@ pub fn tighremt_on(s: &KasbahSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<B
                 let p = along * u + out * (h - s.wall * 0.5 + rng.pm(0.04)) + DVec3::Y * (y + 0.1);
                 // only where the stone is not buried
                 if y + 0.3 > ground(p.x, p.z) - 0.1 {
-                    m.place(shapes[rng.below(shapes.len())], p, turn_along(along) * DMat3::from_rotation_y(rng.pm(0.15)), DVec3::ONE);
+                    m.place(
+                        shapes[rng.below(shapes.len())],
+                        p,
+                        turn_along(along) * DMat3::from_rotation_y(rng.pm(0.15)),
+                        DVec3::ONE,
+                    );
                 }
                 u += rng.span(0.36, 0.5);
             }
@@ -148,7 +172,13 @@ pub fn tighremt_on(s: &KasbahSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<B
         }
     }
     m.tint = 0.0;
-    blocks(&mut m, v3(-h + s.wall * 0.2, lo - 0.25, -h + s.wall * 0.2), v3(h - s.wall * 0.2, plinth_top - 0.04, h - s.wall * 0.2), 0.05, Stuff::Earth);
+    blocks(
+        &mut m,
+        v3(-h + s.wall * 0.2, lo - 0.25, -h + s.wall * 0.2),
+        v3(h - s.wall * 0.2, plinth_top - 0.04, h - s.wall * 0.2),
+        0.05,
+        Stuff::Earth,
+    );
 
     // ----- the walls: lifts of rammed earth, each pour a piece of its own
     let base = plinth_top;
@@ -174,7 +204,12 @@ pub fn tighremt_on(s: &KasbahSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<B
                 let mid = (a + b) * 0.5;
                 let storey = ((y - base) / storey_h).floor() as i32;
                 let in_lift = y - base - storey as f64 * storey_h;
-                if l >= 4 && l < brick_from && f % 2 == 1 && in_lift < s.lift * 0.9 && (l + k as i32) % 2 == 0 {
+                if l >= 4
+                    && l < brick_from
+                    && f % 2 == 1
+                    && in_lift < s.lift * 0.9
+                    && (l + k as i32) % 2 == 0
+                {
                     holes.push(rect(mid - a - 0.22, mid - a + 0.22, 0.18, s.lift - 0.12));
                 }
                 let pieces_top = s.lift;
@@ -183,14 +218,33 @@ pub fn tighremt_on(s: &KasbahSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<B
                     continue; // the doorway cuts through three lifts; framed below
                 }
                 // the top lifts are mud brick rather than rammed earth: a paler earth
-                let stuff = if l >= brick_from { Stuff::Adobe } else { Stuff::Earth };
-                let mesh = pierced(&rect(0.0, b - a - 0.004, 0.0, pieces_top - 0.004), &holes, s.wall - inset * 0.3);
+                let stuff = if l >= brick_from {
+                    Stuff::Adobe
+                } else {
+                    Stuff::Earth
+                };
+                let mesh = pierced(
+                    &rect(0.0, b - a - 0.002, 0.0, pieces_top),
+                    &holes,
+                    s.wall - inset * 0.3,
+                );
                 m.tint = if l >= brick_from { 1.0 } else { 0.0 };
                 let id = m.shape(mesh, stuff);
                 let at = *along * a + *out * (half - (s.wall - inset * 0.3) * 0.5) + DVec3::Y * y;
-                m.place(id, at, turn_along(*along) * DMat3::from_rotation_y(rng.pm(0.003)), DVec3::ONE);
+                m.place(
+                    id,
+                    at,
+                    turn_along(*along) * DMat3::from_rotation_y(rng.pm(0.003)),
+                    DVec3::ONE,
+                );
                 if !holes.is_empty() {
-                    window(&mut m, &mut rng, *along * mid + *out * half + DVec3::Y * (y + 0.18), *along, *out);
+                    window(
+                        &mut m,
+                        &mut rng,
+                        *along * mid + *out * half + DVec3::Y * (y + 0.18),
+                        *along,
+                        *out,
+                    );
                 }
             }
         }
@@ -200,13 +254,24 @@ pub fn tighremt_on(s: &KasbahSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<B
         let y = base + s.lift * (brick_from as f64 + 0.2);
         let w = 2.0 * (top_half - t) - 0.3;
         m.tint = 1.0;
-        m.once(moved(rotate(relief(w, s.lift * 2.4, 0.36, 0.09), *along), *out * (band_half - 0.01) + DVec3::Y * y), Stuff::Adobe);
+        m.once(
+            moved(
+                rotate(relief(w, s.lift * 2.4, 0.36, 0.09), *along),
+                *out * (band_half - 0.01) + DVec3::Y * y,
+            ),
+            Stuff::Adobe,
+        );
         // merlons along the wall top
         let mer = m.shape(merlon(0.5, 0.65, 2, 0.4), Stuff::Adobe);
         let nm = (w / 0.85).floor() as i32;
         for q in 0..nm {
             let u = -w * 0.5 + w * (q as f64 + 0.5) / nm as f64;
-            m.place(mer, *along * u + *out * (top_half - 0.25) + DVec3::Y * (base + s.wall_height), turn_along(*along), DVec3::ONE);
+            m.place(
+                mer,
+                *along * u + *out * (top_half - 0.25) + DVec3::Y * (base + s.lift * lifts as f64),
+                turn_along(*along),
+                DVec3::ONE,
+            );
         }
         // palm-trunk beam ends through the wall at each floor
         let beam = m.shape(log(0.7, 0.09, 0.08, 0.01, rng.seed()), Stuff::Bark);
@@ -217,7 +282,13 @@ pub fn tighremt_on(s: &KasbahSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<B
             for q in 0..nb {
                 let u = -(half - t) + 0.35 + 0.7 * q as f64;
                 let p = *along * u + *out * (half - 0.4) + DVec3::Y * yb;
-                m.place(beam, p, DMat3::from_cols(*out, DVec3::Y, out.cross(DVec3::Y)) * DMat3::from_rotation_x(rng.pm(0.5)), DVec3::ONE);
+                m.place(
+                    beam,
+                    p,
+                    DMat3::from_cols(*out, DVec3::Y, out.cross(DVec3::Y))
+                        * DMat3::from_rotation_x(rng.pm(0.5)),
+                    DVec3::ONE,
+                );
             }
         }
     }
@@ -237,23 +308,39 @@ pub fn tighremt_on(s: &KasbahSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<B
             for (face_out, face_along) in [(*out, *along), (*along, -*out)] {
                 let c = corner - *along * (ts * 0.5 + shrink) - *out * (ts * 0.5 + shrink);
                 let start = c + face_out * (ts * 0.5) - face_along * (ts * 0.5);
-                let mesh = pierced(&rect(0.0, ts, 0.0, s.lift - 0.004), &holes, 0.6);
+                let mesh = pierced(&rect(0.0, ts, 0.0, s.lift), &holes, 0.6);
                 let decorated = l >= tower_lifts - 4;
                 m.tint = if decorated { 1.0 } else { 0.0 };
                 let id = m.shape(mesh, Stuff::Adobe);
-                m.place(id, start - face_out * 0.3 + DVec3::Y * y, turn_along(face_along), DVec3::ONE);
+                m.place(
+                    id,
+                    start - face_out * 0.3 + DVec3::Y * y,
+                    turn_along(face_along),
+                    DVec3::ONE,
+                );
                 if !holes.is_empty() {
-                    window(&mut m, &mut rng, start + face_along * (ts * 0.5) + DVec3::Y * (y + 0.15), face_along, face_out);
+                    window(
+                        &mut m,
+                        &mut rng,
+                        start + face_along * (ts * 0.5) + DVec3::Y * (y + 0.15),
+                        face_along,
+                        face_out,
+                    );
                 }
             }
             // the two inner faces of the tower, towards the house
             for (face_out, face_along) in [(-*out, -*along), (-*along, *out)] {
                 let c = corner - *along * (ts * 0.5 + shrink) - *out * (ts * 0.5 + shrink);
                 let start = c + face_out * (ts * 0.5) - face_along * (ts * 0.5);
-                let mesh = pierced(&rect(0.0, ts, 0.0, s.lift - 0.004), &[], 0.6);
+                let mesh = pierced(&rect(0.0, ts, 0.0, s.lift), &[], 0.6);
                 m.tint = 0.0;
                 let id = m.shape(mesh, Stuff::Adobe);
-                m.place(id, start - face_out * 0.3 + DVec3::Y * y, turn_along(face_along), DVec3::ONE);
+                m.place(
+                    id,
+                    start - face_out * 0.3 + DVec3::Y * y,
+                    turn_along(face_along),
+                    DVec3::ONE,
+                );
             }
         }
         // relief panels on the outer faces of the tower top
@@ -263,7 +350,18 @@ pub fn tighremt_on(s: &KasbahSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<B
         for (face_out, face_along) in [(*out, *along), (*along, -*out)] {
             m.tint = 1.0;
             let p = relief(ts - 0.3, s.lift * 3.2, 0.3, 0.08);
-            m.once(moved(rotate(p, face_along), c + face_out * (ts * 0.5 + 0.02) + DVec3::Y * (base + s.lift * (tower_lifts - 4) as f64 + 0.15)), Stuff::Adobe);
+            // carved into the face of the top lifts: ornament, hung on the tower
+            let bears = m.bears;
+            m.bears = false;
+            m.once(
+                moved(
+                    rotate(p, face_along),
+                    c + face_out * (ts * 0.5 + 0.02)
+                        + DVec3::Y * (base + s.lift * (tower_lifts - 4) as f64 + 0.15),
+                ),
+                Stuff::Adobe,
+            );
+            m.bears = bears;
         }
         // merlons and the four horns at the top of the tower
         let top = base + s.lift * tower_lifts as f64;
@@ -271,14 +369,30 @@ pub fn tighremt_on(s: &KasbahSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<B
         for (face_out, face_along) in FACES {
             for q in 0..3 {
                 let u = -ts * 0.5 + ts * (q as f64 + 0.5) / 3.0;
-                m.place(mer, c + face_out * (ts * 0.5 - 0.2) + face_along * u + DVec3::Y * top, turn_along(face_along), DVec3::ONE);
+                m.place(
+                    mer,
+                    c + face_out * (ts * 0.5 - 0.2) + face_along * u + DVec3::Y * top,
+                    turn_along(face_along),
+                    DVec3::ONE,
+                );
             }
         }
         for (a, b) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
             let p = c + DVec3::X * (a * (ts * 0.5 - 0.2)) + DVec3::Z * (b * (ts * 0.5 - 0.2));
-            m.once(moved(soft_box(v3(-0.2, 0.0, -0.2), v3(0.2, 1.05, 0.2), 0.08), p + DVec3::Y * top), Stuff::Adobe);
+            m.once(
+                moved(
+                    soft_box(v3(-0.2, 0.0, -0.2), v3(0.2, 1.05, 0.2), 0.08),
+                    p + DVec3::Y * top,
+                ),
+                Stuff::Adobe,
+            );
         }
-        m.block(c + v3(-ts * 0.5 + 0.3, top - 0.3, -ts * 0.5 + 0.3), c + v3(ts * 0.5 - 0.3, top, ts * 0.5 - 0.3), 0.03, Stuff::Earth);
+        m.block(
+            c + v3(-ts * 0.5 + 0.3, top - 0.3, -ts * 0.5 + 0.3),
+            c + v3(ts * 0.5 - 0.3, top, ts * 0.5 - 0.3),
+            0.03,
+            Stuff::Earth,
+        );
     }
 
     // ----- the front door: palm-wood lintel, earthen arch, a door of planks with iron studs
@@ -286,12 +400,27 @@ pub fn tighremt_on(s: &KasbahSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<B
     let door_w = 1.5;
     let door_h = s.lift * 3.0;
     let half0 = h;
-    let around = pierced(&rect(-s.form * 0.5, s.form * 0.5, 0.0, door_h), &[opening(door_w, door_h - 1.0, MoorishHead::ROUND)], s.wall);
+    let around = crate::wall_layup::prism(
+        &crate::wall_layup::round_doorway(
+            &rect(-s.form * 0.5, s.form * 0.5, 0.0, door_h),
+            &opening(door_w, door_h - 1.0, MoorishHead::ROUND),
+        ),
+        s.wall,
+    );
     m.tint = 0.0;
     let did = m.shape(around, Stuff::Adobe);
-    m.place(did, fo * (half0 - s.wall * 0.5) + DVec3::Y * base, turn_along(fa), DVec3::ONE);
+    m.place(
+        did,
+        fo * (half0 - s.wall * 0.5) + DVec3::Y * base,
+        turn_along(fa),
+        DVec3::ONE,
+    );
     m.tint = 1.0;
-    let leaf = soft_box(v3(0.0, 0.0, -0.04), v3(door_w * 0.5, door_h - 1.0, 0.04), 0.01);
+    let leaf = soft_box(
+        v3(0.0, 0.0, -0.04),
+        v3(door_w * 0.5, door_h - 1.0, 0.04),
+        0.01,
+    );
     let lid = m.shape(leaf, Stuff::Timber);
     for sg in [-1.0, 1.0] {
         let hinge = fa * (sg * door_w * 0.5) + fo * (half0 - s.wall * 0.7) + DVec3::Y * base;
@@ -301,7 +430,12 @@ pub fn tighremt_on(s: &KasbahSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<B
     // a step up from the ground
     let g = ground(0.0, half0 + 0.6);
     if base - g > 0.1 {
-        m.block(fa * -1.1 + fo * (half0 - 0.1) + DVec3::Y * (g - 0.2), fa * 1.1 + fo * (half0 + 0.7) + DVec3::Y * (base - 0.02), 0.06, Stuff::Granite);
+        m.block(
+            fa * -1.1 + fo * (half0 - 0.1) + DVec3::Y * (g - 0.2),
+            fa * 1.1 + fo * (half0 + 0.7) + DVec3::Y * (base - 0.02),
+            0.06,
+            Stuff::Granite,
+        );
     }
 
     // ----- floors on palm beams and reed mats, the light well open in the middle
@@ -311,13 +445,23 @@ pub fn tighremt_on(s: &KasbahSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<B
     m.tint = 0.0;
     for storey in 1..3 {
         let y = base + storey_h * storey as f64;
-        for (u0, u1, v0, v1) in [(-inner, inner, -inner, -wh), (-inner, inner, wh, inner), (-inner, -wh, -wh, wh), (wh, inner, -wh, wh)] {
+        for (u0, u1, v0, v1) in [
+            (-inner, inner, -inner, -wh),
+            (-inner, inner, wh, inner),
+            (-inner, -wh, -wh, wh),
+            (wh, inner, -wh, wh),
+        ] {
             floor_bay(&mut m, &mut rng, [u0, u1, v0, v1], y, 0.28);
         }
     }
     // roof terrace
     let yr = base + s.wall_height - 0.2;
-    for (u0, u1, v0, v1) in [(-inner, inner, -inner, -wh), (-inner, inner, wh, inner), (-inner, -wh, -wh, wh), (wh, inner, -wh, wh)] {
+    for (u0, u1, v0, v1) in [
+        (-inner, inner, -inner, -wh),
+        (-inner, inner, wh, inner),
+        (-inner, -wh, -wh, wh),
+        (wh, inner, -wh, wh),
+    ] {
         floor_bay(&mut m, &mut rng, [u0, u1, v0, v1], yr, 0.32);
     }
     // the light well's own walls, on the first storey and above
@@ -328,10 +472,20 @@ pub fn tighremt_on(s: &KasbahSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<B
             let top = storey_h - 0.3;
             for (a, b) in [(-wh - 0.2, -0.5), (0.5, wh + 0.2)] {
                 let id = m.shape(pierced(&rect(a, b, 0.0, top), &[], 0.4), Stuff::Adobe);
-                m.place(id, out * (wh + 0.2) + DVec3::Y * y, turn_along(along), DVec3::ONE);
+                m.place(
+                    id,
+                    out * (wh + 0.2) + DVec3::Y * y,
+                    turn_along(along),
+                    DVec3::ONE,
+                );
             }
             let id = m.shape(pierced(&rect(-0.5, 0.5, 2.2, top), &[], 0.4), Stuff::Adobe);
-            m.place(id, out * (wh + 0.2) + DVec3::Y * y, turn_along(along), DVec3::ONE);
+            m.place(
+                id,
+                out * (wh + 0.2) + DVec3::Y * y,
+                turn_along(along),
+                DVec3::ONE,
+            );
         }
     }
     // a few things inside on the ground floor: a rug, jars, a grinding stone; they bear nothing
@@ -339,19 +493,47 @@ pub fn tighremt_on(s: &KasbahSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<B
     let f = base;
     m.tint = 5.0;
     let flat = |_x: f64, _z: f64| f;
-    m.once(rug(v3(0.0, f, -inner * 0.6), 2.6, 1.6, 0.05, &flat, rng.seed()), Stuff::Cloth);
+    m.once(
+        rug(v3(0.0, f, -inner * 0.6), 2.6, 1.6, 0.05, &flat, rng.seed()),
+        Stuff::Cloth,
+    );
     m.tint = 0.0;
-    let jar = vessel(&[v2(0.1, 0.0), v2(0.22, 0.18), v2(0.24, 0.42), v2(0.13, 0.62), v2(0.1, 0.66), v2(0.12, 0.68)], 0.02, 18);
+    let jar = vessel(
+        &[
+            v2(0.1, 0.0),
+            v2(0.22, 0.18),
+            v2(0.24, 0.42),
+            v2(0.13, 0.62),
+            v2(0.1, 0.66),
+            v2(0.12, 0.68),
+        ],
+        0.02,
+        18,
+    );
     let jid = m.shape(jar, Stuff::Terracotta);
-    for (x, z) in [(-inner + 0.4, -inner + 0.4), (-inner + 0.9, -inner + 0.35), (inner - 0.4, -inner + 0.5)] {
-        m.place(jid, v3(x, f, z), DMat3::from_rotation_y(rng.pm(3.0)), DVec3::ONE);
+    for (x, z) in [
+        (-inner + 0.4, -inner + 0.4),
+        (-inner + 0.9, -inner + 0.35),
+        (inner - 0.4, -inner + 0.5),
+    ] {
+        m.place(
+            jid,
+            v3(x, f, z),
+            DMat3::from_rotation_y(rng.pm(3.0)),
+            DVec3::ONE,
+        );
     }
 
     let sq = |a: f64| vec![v2(-a, -a), v2(a, -a), v2(a, a), v2(-a, a)];
     let mut well = sq(wh);
     well.reverse();
     for storey in 0..3 {
-        m.storeys.push(Storey { outline: sq(inner), holes: vec![well.clone()], elevation: base + storey_h * storey as f64, height: storey_h });
+        m.storeys.push(Storey {
+            outline: sq(inner),
+            holes: vec![well.clone()],
+            elevation: base + storey_h * storey as f64,
+            height: storey_h,
+        });
     }
     Ok(m)
 }
@@ -360,7 +542,10 @@ pub fn tighremt_on(s: &KasbahSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<B
 /// face; `at` is the bottom middle of the opening on the face.
 /// A box laid as blocks no wider than 3 m each way, as a demolition would find a footing.
 fn blocks(m: &mut BuildingModel, lo: DVec3, hi: DVec3, bevel: f64, stuff: Stuff) {
-    let (nx, nz) = (((hi.x - lo.x) / 3.0).ceil().max(1.0), ((hi.z - lo.z) / 3.0).ceil().max(1.0));
+    let (nx, nz) = (
+        ((hi.x - lo.x) / 3.0).ceil().max(1.0),
+        ((hi.z - lo.z) / 3.0).ceil().max(1.0),
+    );
     for i in 0..nx as usize {
         for j in 0..nz as usize {
             let x0 = lo.x + (hi.x - lo.x) * i as f64 / nx;
@@ -389,14 +574,34 @@ fn floor_bay(m: &mut BuildingModel, rng: &mut Rng, [u0, u1, v0, v1]: [f64; 4], y
         let (at, turn) = if along_x {
             (v3(u0 - 0.15, y - deep - r, v0 + run * t), DMat3::IDENTITY)
         } else {
-            (v3(u0 + run * t, y - deep - r, v0 - 0.15), DMat3::from_rotation_y(-std::f64::consts::FRAC_PI_2))
+            (
+                v3(u0 + run * t, y - deep - r, v0 - 0.15),
+                DMat3::from_rotation_y(-std::f64::consts::FRAC_PI_2),
+            )
         };
-        m.place(id, at, turn * DMat3::from_rotation_x(rng.pm(0.6)), DVec3::ONE);
+        m.place(
+            id,
+            at,
+            turn * DMat3::from_rotation_x(rng.pm(0.6)),
+            DVec3::ONE,
+        );
     }
     m.bears = false;
-    blocks(m, v3(u0, y - deep, v0), v3(u1, y - deep + 0.04, v1), 0.01, Stuff::Thatch);
+    blocks(
+        m,
+        v3(u0, y - deep, v0),
+        v3(u1, y - deep + 0.04, v1),
+        0.01,
+        Stuff::Thatch,
+    );
     m.bears = true;
-    blocks(m, v3(u0, y - deep + 0.04, v0), v3(u1, y, v1), 0.04, Stuff::Earth);
+    blocks(
+        m,
+        v3(u0, y - deep + 0.04, v0),
+        v3(u1, y, v1),
+        0.04,
+        Stuff::Earth,
+    );
     m.bears = bears;
 }
 
@@ -412,11 +617,21 @@ fn window_in(m: &mut BuildingModel, rng: &mut Rng, at: DVec3, along: DVec3, out:
     let lintel = soft_box(v3(-0.42, 0.0, -0.08), v3(0.42, 0.1, 0.12), 0.015);
     let lid = m.shape(lintel, Stuff::Timber);
     m.tint = 0.0;
-    m.place(lid, at + DVec3::Y * (0.82 - 0.18 - 0.12 + rng.pm(0.01)), turn, DVec3::ONE);
+    m.place(
+        lid,
+        at + DVec3::Y * (0.82 - 0.18 - 0.12 + rng.pm(0.01)),
+        turn,
+        DVec3::ONE,
+    );
     let bar = soft_box(v3(-0.015, 0.0, -0.015), v3(0.015, 0.5, 0.015), 0.004);
     let bid = m.shape(bar, Stuff::Timber);
     for i in 0..4 {
-        m.place(bid, at + along * (-0.15 + 0.1 * i as f64) - out * 0.15, turn, DVec3::ONE);
+        m.place(
+            bid,
+            at + along * (-0.15 + 0.1 * i as f64) - out * 0.15,
+            turn,
+            DVec3::ONE,
+        );
     }
 }
 
@@ -424,7 +639,9 @@ fn rotate(mut mesh: PieceMesh, along: DVec3) -> PieceMesh {
     let t = turn_along(along);
     for v in &mut mesh.vertices {
         v.pos = (t * DVec3::from(v.pos.map(f64::from))).as_vec3().to_array();
-        v.normal = (t * DVec3::from(v.normal.map(f64::from))).as_vec3().to_array();
+        v.normal = (t * DVec3::from(v.normal.map(f64::from)))
+            .as_vec3()
+            .to_array();
     }
     mesh
 }
@@ -461,7 +678,12 @@ fn relief(w: f64, h: f64, cell: f64, depth: f64) -> PieceMesh {
                 continue;
             }
             let (rx, ry) = (cell * 0.3, cell * 0.4);
-            holes.push(vec![v2(cx, cy - ry), v2(cx + rx, cy), v2(cx, cy + ry), v2(cx - rx, cy)]);
+            holes.push(vec![
+                v2(cx, cy - ry),
+                v2(cx + rx, cy),
+                v2(cx, cy + ry),
+                v2(cx - rx, cy),
+            ]);
         }
     }
     let mut mesh = pierced(&outer, &holes, depth);
@@ -482,6 +704,12 @@ pub const SET: &[Landmark] = &[Landmark {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn kasbah_can_be_demolished() {
+        let m = super::tighremt(&super::KasbahSpec::default()).unwrap();
+        crate::demolish::demolishable(&m).unwrap();
+    }
+
     use super::*;
 
     #[test]
@@ -496,12 +724,29 @@ mod tests {
         let base = m.storeys[0].elevation;
         let top = hi.y - base;
         assert!(top > s.tower_height && top < s.tower_height + 2.0, "{top}");
-        assert!(m.pieces.len() > 800 && m.pieces.len() < 40_000, "{}", m.pieces.len());
+        assert!(
+            m.pieces.len() > 800 && m.pieces.len() < 40_000,
+            "{}",
+            m.pieces.len()
+        );
         assert_eq!(tighremt(&s).unwrap().pieces.len(), m.pieces.len());
-        let big = KasbahSpec { side: s.side * 1.4, tower: s.tower * 1.4, tower_height: s.tower_height * 1.4, wall_height: s.wall_height * 1.4, well: s.well * 1.4, ..s };
+        let big = KasbahSpec {
+            side: s.side * 1.4,
+            tower: s.tower * 1.4,
+            tower_height: s.tower_height * 1.4,
+            wall_height: s.wall_height * 1.4,
+            well: s.well * 1.4,
+            ..s
+        };
         assert!(tighremt(&big).unwrap().pieces.len() > m.pieces.len());
         let stuffs: std::collections::HashSet<_> = m.shapes.iter().map(|x| x.stuff).collect();
-        for st in [Stuff::Adobe, Stuff::Granite, Stuff::Timber, Stuff::Bark, Stuff::Earth] {
+        for st in [
+            Stuff::Adobe,
+            Stuff::Granite,
+            Stuff::Timber,
+            Stuff::Bark,
+            Stuff::Earth,
+        ] {
             assert!(stuffs.contains(&st), "{st:?}");
         }
     }

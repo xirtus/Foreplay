@@ -36,16 +36,31 @@ impl Core {
     /// 0.8 m in the Draa and Dades valleys (Wikipedia, "Rammed earth"; ICOMOS reports on the
     /// kasbahs of the Draa).
     pub fn rammed_earth() -> Self {
-        Self { stuff: Stuff::Earth, length: 1.9, course: 0.8, tint: 0.0 }
+        Self {
+            stuff: Stuff::Earth,
+            length: 1.9,
+            course: 0.8,
+            tint: 0.0,
+        }
     }
     /// Fired brick (`ajurr`) of Fes, laid in lime: panels of brickwork about 1 m long and 15
     /// courses (0.75 m) high, as the guide asks of brick that is rendered over.
     pub fn brickwork() -> Self {
-        Self { stuff: Stuff::Brick, length: 1.05, course: 0.75, tint: 0.0 }
+        Self {
+            stuff: Stuff::Brick,
+            length: 1.05,
+            course: 0.75,
+            tint: 0.0,
+        }
     }
     /// Sun-dried mud brick (`adobe`) of the upper storeys and towers of a kasbah.
     pub fn mud_brick() -> Self {
-        Self { stuff: Stuff::Adobe, length: 1.0, course: 0.6, tint: 0.0 }
+        Self {
+            stuff: Stuff::Adobe,
+            length: 1.0,
+            course: 0.6,
+            tint: 0.0,
+        }
     }
 }
 
@@ -62,11 +77,21 @@ pub struct Skin {
 impl Skin {
     /// Lime plaster (`tadelakt` outside, `gebs` coats inside), about 2.5 cm.
     pub fn lime(tint: f32) -> Self {
-        Self { stuff: Stuff::Plaster, thick: 0.025, bay: 2.8, tint }
+        Self {
+            stuff: Stuff::Plaster,
+            thick: 0.025,
+            bay: 2.8,
+            tint,
+        }
     }
     /// Earth render over rammed earth, about 3 cm.
     pub fn earth(tint: f32) -> Self {
-        Self { stuff: Stuff::Adobe, thick: 0.03, bay: 2.8, tint }
+        Self {
+            stuff: Stuff::Adobe,
+            thick: 0.03,
+            bay: 2.8,
+            tint,
+        }
     }
 }
 
@@ -128,11 +153,32 @@ fn free(holes: &[Vec<DVec2>], y: f64, u0: f64, u1: f64) -> Vec<(f64, f64)> {
 }
 
 impl Layup {
-    fn unit(&mut self, m: &mut BuildingModel, lo: [f64; 2], hi: [f64; 2], h: f64, depth: f64, stuff: Stuff) -> (u32, f64) {
+    fn unit(
+        &mut self,
+        m: &mut BuildingModel,
+        lo: [f64; 2],
+        hi: [f64; 2],
+        h: f64,
+        depth: f64,
+        stuff: Stuff,
+    ) -> (u32, f64) {
         let mid = (lo[0] + lo[1] + hi[0] + hi[1]) * 0.25;
-        let key = [q(lo[0] - mid), q(lo[1] - mid), q(hi[0] - mid), q(hi[1] - mid), q(h), q(depth), stuff as i64];
+        let key = [
+            q(lo[0] - mid),
+            q(lo[1] - mid),
+            q(hi[0] - mid),
+            q(hi[1] - mid),
+            q(h),
+            q(depth),
+            stuff as i64,
+        ];
         let id = *self.0.entry(key).or_insert_with(|| {
-            let p = [DVec2::new(lo[0] - mid, -h * 0.5), DVec2::new(lo[1] - mid, -h * 0.5), DVec2::new(hi[1] - mid, h * 0.5), DVec2::new(hi[0] - mid, h * 0.5)];
+            let p = [
+                DVec2::new(lo[0] - mid, -h * 0.5),
+                DVec2::new(lo[1] - mid, -h * 0.5),
+                DVec2::new(hi[1] - mid, h * 0.5),
+                DVec2::new(hi[0] - mid, h * 0.5),
+            ];
             m.shape(pierced(&p, &[], depth), stuff)
         });
         (id, mid)
@@ -171,7 +217,9 @@ impl Layup {
                     lines.push(p.y.clamp(lo.y, hi.y));
                 }
             }
-            let (b, t) = h.iter().fold((f64::MAX, f64::MIN), |(b, t), p| (b.min(p.y), t.max(p.y)));
+            let (b, t) = h
+                .iter()
+                .fold((f64::MAX, f64::MIN), |(b, t), p| (b.min(p.y), t.max(p.y)));
             let mut y = b;
             while y < t {
                 lines.push(y.clamp(lo.y, hi.y));
@@ -206,12 +254,20 @@ impl Layup {
                     let f = free(w.holes, yy, lo.x, hi.x);
                     mid = mid
                         .into_iter()
-                        .flat_map(|(a, b)| f.iter().filter_map(move |&(c, d)| (c.max(a) < d.min(b) - 0.02).then_some((c.max(a), d.min(b)))))
+                        .flat_map(|(a, b)| {
+                            f.iter().filter_map(move |&(c, d)| {
+                                (c.max(a) < d.min(b) - 0.02).then_some((c.max(a), d.min(b)))
+                            })
+                        })
                         .collect();
                 }
                 mid.into_iter().map(|s| (s, s)).collect()
             };
-            let shift = if course % 2 == 1 { w.core.length * 0.5 } else { 0.0 };
+            let shift = if course % 2 == 1 {
+                w.core.length * 0.5
+            } else {
+                0.0
+            };
             for (b, t) in pairs {
                 let (inner_lo, inner_hi) = (b.0.max(t.0), b.1.min(t.1));
                 let mut cuts = Vec::new();
@@ -224,13 +280,24 @@ impl Layup {
                 }
                 let n = cuts.len();
                 for i in 0..=n {
-                    let lo_u = [if i == 0 { b.0 } else { cuts[i - 1] }, if i == n { b.1 } else { cuts[i] }];
-                    let hi_u = [if i == 0 { t.0 } else { cuts[i - 1] }, if i == n { t.1 } else { cuts[i] }];
+                    let lo_u = [
+                        if i == 0 { b.0 } else { cuts[i - 1] },
+                        if i == n { b.1 } else { cuts[i] },
+                    ];
+                    let hi_u = [
+                        if i == 0 { t.0 } else { cuts[i - 1] },
+                        if i == n { t.1 } else { cuts[i] },
+                    ];
                     if lo_u[1] - lo_u[0] < 0.01 && hi_u[1] - hi_u[0] < 0.01 {
                         continue;
                     }
                     let (id, mid) = self.unit(m, lo_u, hi_u, yb - ya, depth, w.core.stuff);
-                    m.place(id, w.at + w.turn * DVec3::new(mid, (ya + yb) * 0.5, wc), w.turn, DVec3::ONE);
+                    m.place(
+                        id,
+                        w.at + w.turn * DVec3::new(mid, (ya + yb) * 0.5, wc),
+                        w.turn,
+                        DVec3::ONE,
+                    );
                 }
             }
         }
@@ -240,7 +307,11 @@ impl Layup {
         for (k, skin) in w.skins.iter().enumerate() {
             let Some(skin) = skin else { continue };
             m.tint = skin.tint;
-            let clear = |u: f64| w.holes.iter().all(|h| h.iter().all(|p| p.x < u - 0.06) || h.iter().all(|p| p.x > u + 0.06));
+            let clear = |u: f64| {
+                w.holes
+                    .iter()
+                    .all(|h| h.iter().all(|p| p.x < u - 0.06) || h.iter().all(|p| p.x > u + 0.06))
+            };
             let n = ((hi.x - lo.x) / skin.bay).round().max(1.0) as usize;
             let mut joints = vec![lo.x];
             for i in 1..n {
@@ -260,16 +331,38 @@ impl Layup {
             }
             joints.push(hi.x);
             joints.dedup_by(|a, b| (*a - *b).abs() < 0.2);
-            let wz = if k == 0 { -w.thick * 0.5 + skin.thick * 0.5 } else { w.thick * 0.5 - skin.thick * 0.5 };
+            let wz = if k == 0 {
+                -w.thick * 0.5 + skin.thick * 0.5
+            } else {
+                w.thick * 0.5 - skin.thick * 0.5
+            };
             for pair in joints.windows(2) {
                 let (a, b) = (pair[0], pair[1]);
-                let outer = [DVec2::new(a, lo.y), DVec2::new(b, lo.y), DVec2::new(b, hi.y), DVec2::new(a, hi.y)];
-                let mine: Vec<Vec<DVec2>> = w.holes.iter().filter(|h| h.iter().all(|p| p.x > a && p.x < b)).cloned().collect();
+                let outer = [
+                    DVec2::new(a, lo.y),
+                    DVec2::new(b, lo.y),
+                    DVec2::new(b, hi.y),
+                    DVec2::new(a, hi.y),
+                ];
+                let mine: Vec<Vec<DVec2>> = w
+                    .holes
+                    .iter()
+                    .filter(|h| h.iter().all(|p| p.x > a && p.x < b))
+                    .cloned()
+                    .collect();
                 let mid = DVec2::new((a + b) * 0.5, (lo.y + hi.y) * 0.5);
                 let local: Vec<DVec2> = outer.iter().map(|p| *p - mid).collect();
-                let holes: Vec<Vec<DVec2>> = mine.iter().map(|h| h.iter().map(|p| *p - mid).collect()).collect();
+                let holes: Vec<Vec<DVec2>> = mine
+                    .iter()
+                    .map(|h| h.iter().map(|p| *p - mid).collect())
+                    .collect();
                 let id = m.shape(pierced(&local, &holes, skin.thick), skin.stuff);
-                m.place(id, w.at + w.turn * DVec3::new(mid.x, mid.y, wz), w.turn, DVec3::ONE);
+                m.place(
+                    id,
+                    w.at + w.turn * DVec3::new(mid.x, mid.y, wz),
+                    w.turn,
+                    DVec3::ONE,
+                );
             }
         }
         m.bears = bears;
@@ -284,10 +377,186 @@ pub fn whole(m: &mut BuildingModel, w: &Wall, stuff: Stuff) {
     m.place(id, w.at, w.turn, DVec3::ONE);
 }
 
+/// The outline of a wall `outer` (a box, counter-clockwise) with a doorway `way` (as from
+/// [`crate::moorish_arch::opening`], its sill on the foot of the box) cut up into it from below:
+/// one outline round the doorway, ready for [`prism`]. A doorway whose crown would reach
+/// within 8 cm of the top is cut off flat there, as if under a lintel.
+pub fn round_doorway(outer: &[DVec2], way: &[DVec2]) -> Vec<DVec2> {
+    let (mut lo, mut hi) = (DVec2::MAX, DVec2::MIN);
+    for p in outer {
+        (lo, hi) = (lo.min(*p), hi.max(*p));
+    }
+    let cap = hi.y - 0.08;
+    let way = &below(way, cap);
+    let bl = (0..way.len())
+        .min_by(|&i, &j| (way[i].y * 1000.0 + way[i].x).total_cmp(&(way[j].y * 1000.0 + way[j].x)))
+        .unwrap_or(0);
+    let mut turned: Vec<DVec2> = way[bl..].iter().chain(way[..bl].iter()).copied().collect();
+    let first = turned.remove(0);
+    turned.reverse();
+    let mut out = vec![DVec2::new(lo.x, lo.y), DVec2::new(first.x, lo.y)];
+    out.extend(turned);
+    if let Some(last) = out.last().copied() {
+        out.push(DVec2::new(last.x, lo.y));
+    }
+    out.extend([DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)]);
+    out.dedup_by(|a, b| a.distance(*b) < 1e-5);
+    if signed_area(&out) < 0.0 {
+        out.reverse();
+    }
+    out
+}
+
+/// The polygon `p` cut off at `y = cap` (the part below).
+fn below(p: &[DVec2], cap: f64) -> Vec<DVec2> {
+    let n = p.len();
+    let mut out = Vec::new();
+    for i in 0..n {
+        let (a, b) = (p[i], p[(i + 1) % n]);
+        if a.y <= cap {
+            out.push(a);
+        }
+        if (a.y <= cap) != (b.y <= cap) {
+            let t = (cap - a.y) / (b.y - a.y);
+            out.push(a + (b - a) * t);
+        }
+    }
+    out.dedup_by(|a, b| a.distance(*b) < 1e-6);
+    out
+}
+
+fn signed_area(p: &[DVec2]) -> f64 {
+    (0..p.len())
+        .map(|i| p[i].perp_dot(p[(i + 1) % p.len()]))
+        .sum::<f64>()
+        * 0.5
+}
+
+/// A flat solid: the simple polygon `p` (any winding, may be far from convex) from `w = -thick / 2`
+/// to `thick / 2`, cut into triangles by clipping ears so it is always closed.
+pub fn prism(p: &[DVec2], thick: f64) -> PieceMesh {
+    use crate::building_pieces::PieceVertex;
+    let mut poly: Vec<DVec2> = p.to_vec();
+    poly.dedup_by(|a, b| a.distance(*b) < 1e-7);
+    if poly.len() > 1 && poly[0].distance(poly[poly.len() - 1]) < 1e-7 {
+        poly.pop();
+    }
+    if signed_area(&poly) < 0.0 {
+        poly.reverse();
+    }
+    let n = poly.len();
+    let mut m = PieceMesh::default();
+    if n < 3 {
+        return m;
+    }
+    // ears
+    let mut idx: Vec<usize> = (0..n).collect();
+    let mut tris: Vec<[usize; 3]> = Vec::new();
+    // strictly inside, or on the new diagonal a-c (which would cut the polygon in two)
+    let inside = |p: DVec2, a: DVec2, b: DVec2, c: DVec2| {
+        let (u, v, w) = (
+            (b - a).perp_dot(p - a),
+            (c - b).perp_dot(p - b),
+            (a - c).perp_dot(p - c),
+        );
+        u > 1e-12 && v > 1e-12 && w >= -1e-12
+    };
+    let mut guard = 0;
+    while idx.len() > 3 && guard < 10 * n * n {
+        guard += 1;
+        let k = idx.len();
+        let mut cut = None;
+        for i in 0..k {
+            let (ia, ib, ic) = (idx[(i + k - 1) % k], idx[i], idx[(i + 1) % k]);
+            let (a, b, c) = (poly[ia], poly[ib], poly[ic]);
+            if (b - a).perp_dot(c - b) <= 1e-14 {
+                continue;
+            }
+            if idx.iter().any(|&j| {
+                j != ia
+                    && j != ib
+                    && j != ic
+                    && poly[j] != a
+                    && poly[j] != b
+                    && poly[j] != c
+                    && inside(poly[j], a, b, c)
+            }) {
+                continue;
+            }
+            cut = Some(i);
+            tris.push([ia, ib, ic]);
+            break;
+        }
+        match cut {
+            Some(i) => {
+                idx.remove(i);
+            }
+            None => {
+                // only straight runs left: drop the middle of one
+                let i = (0..idx.len()).find(|&i| {
+                    let k = idx.len();
+                    let (a, b, c) = (
+                        poly[idx[(i + k - 1) % k]],
+                        poly[idx[i]],
+                        poly[idx[(i + 1) % k]],
+                    );
+                    (b - a).perp_dot(c - b).abs() <= 1e-14
+                });
+                match i {
+                    Some(i) => {
+                        let k = idx.len();
+                        tris.push([idx[(i + k - 1) % k], idx[i], idx[(i + 1) % k]]);
+                        idx.remove(i);
+                    }
+                    None => break,
+                }
+            }
+        }
+    }
+    if idx.len() == 3 {
+        tris.push([idx[0], idx[1], idx[2]]);
+    }
+    let h = thick * 0.5;
+    let vert = |m: &mut PieceMesh, q: DVec2, z: f64, nrm: DVec3| -> u32 {
+        m.vertices.push(PieceVertex {
+            pos: [q.x as f32, q.y as f32, z as f32],
+            normal: [nrm.x as f32, nrm.y as f32, nrm.z as f32],
+            uv: [q.x as f32, q.y as f32],
+            edge: 0.5,
+        });
+        (m.vertices.len() - 1) as u32
+    };
+    let front: Vec<u32> = poly.iter().map(|q| vert(&mut m, *q, h, DVec3::Z)).collect();
+    let back: Vec<u32> = poly
+        .iter()
+        .map(|q| vert(&mut m, *q, -h, DVec3::NEG_Z))
+        .collect();
+    for t in &tris {
+        m.indices.extend([front[t[0]], front[t[1]], front[t[2]]]);
+        m.indices.extend([back[t[0]], back[t[2]], back[t[1]]]);
+    }
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let d = (poly[j] - poly[i]).normalize_or(DVec2::X);
+        let out = DVec3::new(d.y, -d.x, 0.0);
+        let a = vert(&mut m, poly[i], h, out);
+        let b = vert(&mut m, poly[j], h, out);
+        let c = vert(&mut m, poly[j], -h, out);
+        let e = vert(&mut m, poly[i], -h, out);
+        m.indices.extend([a, e, c, a, c, b]);
+    }
+    crate::handmade_kit::outward(&mut m);
+    m
+}
+
 /// Empty mesh check used by tests: every piece of `m` from `from` on is a closed solid.
 pub fn closed(mesh: &PieceMesh) -> bool {
     let mut edges: HashMap<([i64; 3], [i64; 3]), i32> = HashMap::new();
-    let key = |i: u32| mesh.vertices[i as usize].pos.map(|v| (f64::from(v) * 1e4).round() as i64);
+    let key = |i: u32| {
+        mesh.vertices[i as usize]
+            .pos
+            .map(|v| (f64::from(v) * 1e4).round() as i64)
+    };
     for t in mesh.indices.chunks_exact(3) {
         for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
             let (ka, kb) = (key(a), key(b));

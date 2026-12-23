@@ -8,8 +8,8 @@
 //! piece of its own and break away from the rest.
 
 use crate::building_pieces::{PieceMesh, PieceVertex};
-use crate::classical::{lid, skin};
 use crate::building_trim::join;
+use crate::classical::{lid, skin};
 use bevy_math::{DVec2, DVec3};
 use std::f64::consts::{PI, TAU};
 
@@ -104,9 +104,11 @@ impl Mb {
         if c.length_squared() < 1e-20 {
             return;
         }
-        self.m
-            .indices
-            .extend(if c.dot(n) >= 0.0 { t } else { [t[0], t[2], t[1]] });
+        self.m.indices.extend(if c.dot(n) >= 0.0 {
+            t
+        } else {
+            [t[0], t[2], t[1]]
+        });
     }
     pub fn quad(&mut self, q: [u32; 4]) {
         self.tri([q[0], q[1], q[2]]);
@@ -160,7 +162,11 @@ pub fn slab(p: &[Vec<DVec3>], thick: f64) -> PieceMesh {
     for (side, s) in [(0usize, 1.0), (1, -1.0)] {
         for i in 0..nr {
             for j in 0..nc {
-                let edge = if i == 0 || j == 0 || i == nr - 1 || j == nc - 1 { 0.6 } else { 0.0 };
+                let edge = if i == 0 || j == 0 || i == nr - 1 || j == nc - 1 {
+                    0.6
+                } else {
+                    0.0
+                };
                 ids[side][i][j] = b.v(
                     p[i][j] + n[i][j] * (s * thick * 0.5),
                     n[i][j] * s,
@@ -245,7 +251,7 @@ pub fn log(len: f64, r0: f64, r1: f64, bow: f64, seed: u64) -> PieceMesh {
     let (a, z) = (&grid[0], &grid[rows]);
     join(&mut m, &lid(a, -DVec3::X));
     join(&mut m, &lid(z, DVec3::X));
-       outward(&mut m);
+    outward(&mut m);
     m
 }
 
@@ -263,8 +269,14 @@ pub fn stone(size: DVec3, round: f64, seed: u64) -> PieceMesh {
             (0..lon)
                 .map(|k| {
                     let a = TAU * k as f64 / lon as f64;
-                    let d = v3(sp(t.cos()) * sp(a.cos()), sp(t.sin()), sp(t.cos()) * sp(a.sin()));
-                    let n = 1.0 + 0.16 * ring_noise(a, t * 1.3, 1.0, s0) + 0.05 * ring_noise(a * 3.0, t * 4.0, 1.0, s0 ^ 3);
+                    let d = v3(
+                        sp(t.cos()) * sp(a.cos()),
+                        sp(t.sin()),
+                        sp(t.cos()) * sp(a.sin()),
+                    );
+                    let n = 1.0
+                        + 0.16 * ring_noise(a, t * 1.3, 1.0, s0)
+                        + 0.05 * ring_noise(a * 3.0, t * 4.0, 1.0, s0 ^ 3);
                     d * h * n
                 })
                 .collect()
@@ -273,7 +285,7 @@ pub fn stone(size: DVec3, round: f64, seed: u64) -> PieceMesh {
     let mut m = skin(&rows, true);
     join(&mut m, &lid(&rows[0], -DVec3::Y));
     join(&mut m, &lid(&rows[rows.len() - 1], DVec3::Y));
-       outward(&mut m);
+    outward(&mut m);
     m
 }
 
@@ -302,12 +314,7 @@ pub fn board(lo: DVec3, hi: DVec3, warp: f64, seed: u64) -> PieceMesh {
         1 => (0, 2),
         _ => (0, 1),
     };
-    let sec = [
-        (0.0, 0.0),
-        (1.0, 0.0),
-        (1.0, 1.0),
-        (0.0, 1.0),
-    ];
+    let sec = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
     let mut rings: Vec<Vec<DVec3>> = Vec::new();
     for i in 0..=n {
         let t = i as f64 / n as f64;
@@ -320,12 +327,16 @@ pub fn board(lo: DVec3, hi: DVec3, warp: f64, seed: u64) -> PieceMesh {
                     p[long] += t * size[long];
                     let du = if k == 0 { 0.0 } else { bev };
                     let dw = if k == 0 { bev } else { 0.0 };
-                    let (sa, sc) = (if a > 0.5 { -1.0 } else { 1.0 }, if c > 0.5 { -1.0 } else { 1.0 });
+                    let (sa, sc) = (
+                        if a > 0.5 { -1.0 } else { 1.0 },
+                        if c > 0.5 { -1.0 } else { 1.0 },
+                    );
                     p[u] += a * size[u] + sa * du;
                     p[w] += c * size[w] + sc * dw;
                     // twist along the length, cup across, waviness
                     let bend = tw * (t - 0.5) * (a - 0.5) + cup * (a - 0.5) * (a - 0.5) * 4.0;
-                    p[w] += bend + warp * 0.4 * (noise2(t * size[long] * 1.3, a * 3.0 + c, s0) - 0.5);
+                    p[w] +=
+                        bend + warp * 0.4 * (noise2(t * size[long] * 1.3, a * 3.0 + c, s0) - 0.5);
                     p
                 })
             })
@@ -347,17 +358,28 @@ pub fn board(lo: DVec3, hi: DVec3, warp: f64, seed: u64) -> PieceMesh {
 /// made apart agree and the mesh is a closed solid whose volume counts positive.
 pub fn outward(m: &mut PieceMesh) {
     use std::collections::HashMap;
-    let key = |m: &PieceMesh, i: u32| m.vertices[i as usize].pos.map(|v| (f64::from(v) * 1e5).round() as i64);
+    let key = |m: &PieceMesh, i: u32| {
+        m.vertices[i as usize]
+            .pos
+            .map(|v| (f64::from(v) * 1e5).round() as i64)
+    };
     let tris = m.indices.len() / 3;
     // the triangles on each edge, with the way each runs along it
     let mut edges: HashMap<([i64; 3], [i64; 3]), Vec<(usize, bool)>> = HashMap::new();
     for t in 0..tris {
         for k in 0..3 {
-            let (a, b) = (key(m, m.indices[3 * t + k]), key(m, m.indices[3 * t + (k + 1) % 3]));
+            let (a, b) = (
+                key(m, m.indices[3 * t + k]),
+                key(m, m.indices[3 * t + (k + 1) % 3]),
+            );
             if a == b {
                 continue;
             }
-            let (e, fwd) = if a < b { ((a, b), true) } else { ((b, a), false) };
+            let (e, fwd) = if a < b {
+                ((a, b), true)
+            } else {
+                ((b, a), false)
+            };
             edges.entry(e).or_default().push((t, fwd));
         }
     }
@@ -392,7 +414,11 @@ pub fn outward(m: &mut PieceMesh) {
         }
     }
     let p = |m: &PieceMesh, i: u32| DVec3::from(m.vertices[i as usize].pos.map(f64::from));
-    let volume: f64 = m.indices.chunks_exact(3).map(|t| p(m, t[0]).dot(p(m, t[1]).cross(p(m, t[2])))).sum();
+    let volume: f64 = m
+        .indices
+        .chunks_exact(3)
+        .map(|t| p(m, t[0]).dot(p(m, t[1]).cross(p(m, t[2]))))
+        .sum();
     if volume < 0.0 {
         for t in m.indices.chunks_exact_mut(3) {
             t.swap(1, 2);
@@ -442,7 +468,11 @@ pub fn cushion(size: DVec3, seed: u64) -> PieceMesh {
                 .map(|k| {
                     let a = TAU * k as f64 / lon as f64;
                     let sq = |c: f64, e: f64| c.signum() * c.abs().powf(e);
-                    let d = v3(sq(t.cos(), 0.25) * sq(a.cos(), 0.3), sq(t.sin(), 0.7), sq(t.cos(), 0.25) * sq(a.sin(), 0.3));
+                    let d = v3(
+                        sq(t.cos(), 0.25) * sq(a.cos(), 0.3),
+                        sq(t.sin(), 0.7),
+                        sq(t.cos(), 0.25) * sq(a.sin(), 0.3),
+                    );
                     d * h * (1.0 + 0.04 * ring_noise(a, t, 1.0, s0))
                 })
                 .collect()
@@ -451,7 +481,7 @@ pub fn cushion(size: DVec3, seed: u64) -> PieceMesh {
     let mut m = skin(&rows, true);
     join(&mut m, &lid(&rows[0], -DVec3::Y));
     join(&mut m, &lid(&rows[rows.len() - 1], DVec3::Y));
-       outward(&mut m);
+    outward(&mut m);
     m
 }
 
@@ -465,10 +495,20 @@ pub fn carpet_tint(design: u8, colourway: u64) -> f32 {
 
 /// A rug lying on uneven ground: a thin sheet that follows `ground` with its corners turned up a
 /// little and soft ripples. `w` across X, `d` across Z, centred at `at`.
-pub fn rug(at: DVec3, w: f64, d: f64, yaw: f64, ground: &dyn Fn(f64, f64) -> f64, seed: u64) -> PieceMesh {
+pub fn rug(
+    at: DVec3,
+    w: f64,
+    d: f64,
+    yaw: f64,
+    ground: &dyn Fn(f64, f64) -> f64,
+    seed: u64,
+) -> PieceMesh {
     let mut r = Rng::new(seed);
     let s0 = r.seed();
-    let (nx, nz) = (((w / 0.12) as usize).clamp(4, 40), ((d / 0.12) as usize).clamp(4, 40));
+    let (nx, nz) = (
+        ((w / 0.12) as usize).clamp(4, 40),
+        ((d / 0.12) as usize).clamp(4, 40),
+    );
     let (c, s) = (yaw.cos(), yaw.sin());
     let rows: Vec<Vec<DVec3>> = (0..=nz)
         .map(|i| {
@@ -511,7 +551,7 @@ pub fn vessel(profile: &[DVec2], wall: f64, sides: usize) -> PieceMesh {
     let mut m = skin(&rows, true);
     join(&mut m, &lid(&rows[0], -DVec3::Y));
     join(&mut m, &lid(&rows[rows.len() - 1], DVec3::Y));
-       outward(&mut m);
+    outward(&mut m);
     m
 }
 
@@ -565,8 +605,18 @@ mod tests {
         assert!(closed(&stone(v3(0.4, 0.25, 0.3), 0.4, 9)));
         assert!(closed(&board(DVec3::ZERO, v3(2.0, 0.03, 0.2), 0.01, 4)));
         assert!(closed(&cushion(v3(0.6, 0.18, 0.5), 2)));
-        let s = slab(&[vec![v3(0.0, 0.0, 0.0), v3(1.0, 0.1, 0.0)], vec![v3(0.0, 0.0, 1.0), v3(1.0, 0.0, 1.0)]], 0.01);
+        let s = slab(
+            &[
+                vec![v3(0.0, 0.0, 0.0), v3(1.0, 0.1, 0.0)],
+                vec![v3(0.0, 0.0, 1.0), v3(1.0, 0.0, 1.0)],
+            ],
+            0.01,
+        );
         assert!(closed(&s));
-        assert!(!vessel(&[v2(0.05, 0.0), v2(0.1, 0.1), v2(0.04, 0.2)], 0.006, 16).indices.is_empty());
+        assert!(
+            !vessel(&[v2(0.05, 0.0), v2(0.1, 0.1), v2(0.04, 0.2)], 0.006, 16)
+                .indices
+                .is_empty()
+        );
     }
 }
