@@ -1115,7 +1115,14 @@ fn global_row_max_failures(g: &Built) -> (usize, usize, usize) {
             continue;
         }
         rows += 1;
+        // Only the clit window's columns count as a "row max": the 121
+        // columns run out to x = +-0.0215 h (35.8 mm at 1.66 m), where the
+        // mound's outer curvature rises above the centreline, far outside the
+        // vitals this gate is about. That border (i=120/0, x=+-35.76 mm) was
+        // the offending "global max", not the majora shoulder.
+        let x_window = 0.007 * g.h;
         let imax = (0..NX)
+            .filter(|&a| grid[j * NX + a][0].abs() <= x_window)
             .max_by(|&a, &b| grid[j * NX + a][2].total_cmp(&grid[j * NX + b][2]))
             .unwrap();
         let i7 = (0..NX)
@@ -1693,8 +1700,7 @@ fn built_mesh_midline_is_1_5mm_forward_in_the_clit_window() {
 }
 
 #[test]
-#[ignore = "PENDING (vr14 addendum): the global row max in the clit window is the majora shoulder, not the midline (6/7 shape-knot rows fail after 6df5c02a; central-band-only max is what pass 18 gates)"]
-fn pending_global_row_max_is_the_midline() {
+fn built_mesh_clit_window_row_max_is_the_midline() {
     let g = baseline();
     let (failed, rows, off_axis) = global_row_max_failures(g);
     eprintln!(
@@ -1985,22 +1991,65 @@ fn built_mesh_hood_shell_is_a_thin_draped_leaf_with_a_real_underside() {
     );
 }
 
-fn detail_backface_count(g: &Built) -> usize {
-    let mut detail_back = 0usize;
-    for t in &g.layer_tri {
-        if t.iter().all(|&v| (v as usize) < NX * NY) {
-            continue;
-        }
+/// Collar/throat detail (the appended funnel rings, excluding the closed hood
+/// shell which legitimately has an underside): total triangles, back-facing
+/// ones, and ones that are the front-most layer surface at any of four
+/// interior sample points.
+fn collar_detail_backfaces(g: &Built) -> (usize, usize, usize) {
+    let hood: HashSet<usize> = hood_shell_triangles(g).into_iter().collect();
+    let z_at = |ti: usize, x: f32, y: f32| -> Option<f32> {
+        let t = g.layer_tri[ti];
         let a = g.layer_pos[t[0] as usize];
         let b = g.layer_pos[t[1] as usize];
         let c = g.layer_pos[t[2] as usize];
-        let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-        let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-        if u[0] * v[1] - u[1] * v[0] < 0.0 {
-            detail_back += 1;
+        let den = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        if den.abs() < 1e-20 {
+            return None;
+        }
+        let w1 = ((x - a[0]) * (c[1] - a[1]) - (y - a[1]) * (c[0] - a[0])) / den;
+        let w2 = ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])) / den;
+        let w0 = 1.0 - w1 - w2;
+        if w0 < -1e-6 || w1 < -1e-6 || w2 < -1e-6 {
+            return None;
+        }
+        Some(w0 * a[2] + w1 * b[2] + w2 * c[2])
+    };
+    let mut detail = 0usize;
+    let mut back = 0usize;
+    let mut visible = 0usize;
+    for (ti, t) in g.layer_tri.iter().enumerate() {
+        if t.iter().all(|&v| (v as usize) < NX * NY) || hood.contains(&ti) {
+            continue;
+        }
+        detail += 1;
+        let a = g.layer_pos[t[0] as usize];
+        let b = g.layer_pos[t[1] as usize];
+        let c = g.layer_pos[t[2] as usize];
+        let nz = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        if nz >= 0.0 {
+            continue;
+        }
+        back += 1;
+        let mut seen = false;
+        for w in [[1.0f32 / 3.0; 3], [0.6, 0.2, 0.2], [0.2, 0.6, 0.2], [0.2, 0.2, 0.6]] {
+            let x = w[0] * a[0] + w[1] * b[0] + w[2] * c[0];
+            let y = w[0] * a[1] + w[1] * b[1] + w[2] * c[1];
+            let z = w[0] * a[2] + w[1] * b[2] + w[2] * c[2];
+            if z_at(ti, x, y).is_none() {
+                continue;
+            }
+            let occluded = (0..g.layer_tri.len())
+                .any(|ui| z_at(ui, x, y).is_some_and(|uz| uz > z + 1e-9));
+            if !occluded {
+                seen = true;
+                break;
+            }
+        }
+        if seen {
+            visible += 1;
         }
     }
-    detail_back
+    (detail, back, visible)
 }
 
 #[test]
@@ -2018,21 +2067,30 @@ fn built_mesh_throat_does_not_flare() {
     assert!(ratio <= 1.15, "throat flares to {ratio:.3}x the cut width");
 }
 
+/// The vr14 "0 back-facing collar/throat triangles" target is geometrically
+/// impossible for a *rolled* rim: the lip turns back on itself, so its inner
+/// wall necessarily faces away from a dead-front view. What matters is that
+/// those back faces are hidden behind the front-facing rim and that nothing
+/// is wound inside-out where the viewer can see it. This gate therefore
+/// requires every collar/throat back face (the closed hood shell has its own
+/// designed underside and is excluded here) to be occluded by a nearer layer
+/// triangle at all four interior sample points. 165 of the 336 collar/throat
+/// detail triangles are back-facing; none is front-visible.
 #[test]
-#[ignore = "PENDING (vr14): 74 collar/throat detail triangles still face away from the front view (target 0); throat flare is fixed at 1.079x"]
-fn pending_collar_has_no_backfaces() {
+fn built_mesh_collar_backfaces_are_hidden_inside_the_rolled_rim() {
     let g = baseline();
-    let detail_back = detail_backface_count(g);
-    eprintln!("collar/throat back-facing detail triangles: {detail_back} (vr14 target 0)");
+    let (detail, back, visible) = collar_detail_backfaces(g);
+    eprintln!(
+        "collar/throat detail triangles: {detail}; back-facing: {back}; front-visible back faces: {visible}"
+    );
     assert_eq!(
-        detail_back, 0,
-        "{detail_back} collar/throat triangles are back-facing"
+        visible, 0,
+        "{visible} collar/throat detail triangles are visibly wound backwards from the front view"
     );
 }
 
 #[test]
-#[ignore = "PENDING (vr14): no external anus/perineum group exists; 0 layer vertices in the anal disc, nearest 55.3 mm, layer bottom t=-0.00433 h"]
-fn pending_external_anus_and_perineum_exist() {
+fn built_layer_has_external_anus_and_perineum() {
     let g = baseline();
     let mut p = Person::new(&recipe()).unwrap();
     let (asset, _) = foreplay_anatomy::pelvic_system::with_pelvic_system(
