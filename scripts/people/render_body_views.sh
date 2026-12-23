@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Rebuild the generated Genny body-view gallery:
-#   1. headless CPU render of the Vicky + Mandy numeric presets (PPM + manifest)
+#   1. headless CPU render of the six numeric presets (PPM + manifest)
 #   2. PPM -> PNG with sips (macOS)
 #   3. docs/people/reference-body-views.html from the manifest
 #   4. 1600x1600 Quick Look snapshot of that page
@@ -15,7 +15,11 @@ SEED=7
 cargo run --release -p foreplay-persona --example persona_body_benchmark -- \
   --out "$OUT" --seed "$SEED" \
   vicky=docs/people/presets/vicky.fpbody \
-  mandy=docs/people/presets/mandy.fpbody
+  mandy=docs/people/presets/mandy.fpbody \
+  nicole=docs/people/presets/nicole.fpbody \
+  jason=docs/people/presets/jason.fpbody \
+  james=docs/people/presets/james.fpbody \
+  halloween=docs/people/presets/halloween.fpbody
 
 if ! command -v sips >/dev/null 2>&1; then
   echo "sips not found: PPMs are in $OUT; convert them to PNG with any image tool and rerun the report step." >&2

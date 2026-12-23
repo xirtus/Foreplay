@@ -5,7 +5,9 @@ Current-fitter baseline on `codex/genny-body-shape` at `e0d3b427`
 historical 48-slice Vicky/Mandy checks: those measured with the older
 torso-girth `Profile` and their committed `.fpbody` files had **no `scan`
 line** (slider-only).  This page is the first current-fitter reference baseline
-and the source of the scan-bearing presets in [`presets/`](presets/).
+and the source of the scan-bearing presets in [`presets/`](presets/). Rendered
+nude Genny body views of all six presets (full body + chest / pelvis / rear
+close-ups, with the baseline IoUs repeated): [`reference-body-views.html`](reference-body-views.html).
 
 **Verdicts in one line**
 

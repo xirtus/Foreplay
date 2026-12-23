@@ -25,9 +25,11 @@ Reference body measurements (breast/nipple-proxy, buttock, normalized outlines),
 Vicky/Mandy fit checks: [reference-form-measurements.md](reference-form-measurements.md) — or the
 [illustrated page](reference-body-measurements.html).
 
-Generated body views — actual headless CPU renders of the Vicky and Mandy generated `Person`
-bodies (full body, chest, pelvis and rear): [reference-body-views.html](reference-body-views.html).
-`bash scripts/people/render_body_views.sh` rebuilds the 16 PNGs, the gallery and its Quick Look snapshot.
+Generated body views — actual headless CPU renders of the six current scan-bearing presets
+(Vicky, Mandy, Nicole, Jason, James, Halloween) as generated `Person` bodies (full body, chest,
+pelvis and rear): [reference-body-views.html](reference-body-views.html). Current-fitter baseline
+and silhouette IoUs: [body-baseline.md](body-baseline.md).
+`bash scripts/people/render_body_views.sh` rebuilds the 48 PNGs, the gallery and its Quick Look snapshot.
 
 Every part of the face can be moved, and faces follow hormones, age and weight:
 see [face-controls.md](face-controls.md).

@@ -7,7 +7,13 @@
 //!
 //! `cargo run --release -p foreplay-persona --example persona_body_benchmark -- \
 //!     --out docs/people/figures/body-views --seed 7 \
-//!     vicky=docs/people/presets/vicky.fpbody mandy=docs/people/presets/mandy.fpbody`
+//!     vicky=docs/people/presets/vicky.fpbody ...`
+//!
+//! A preset with `scan = ...` is built through `BodyPreset::person(seed)`
+//! (`Person::from_body_coefficients` applies its 20 MHR body-shape
+//! components); a slider-only preset falls back to
+//! `persona_person(&preset.recipe(seed))`. `scripts/people/render_body_views.sh`
+//! renders all six committed presets.
 //!
 //! Each person gets the same eight shots at one scale, camera and light:
 //! full-body front / back / side (700 x 1000), chest front / three-quarter,
@@ -123,6 +129,8 @@ struct LoadedPerson {
     slug: String,
     preset_path: String,
     preset_sha256: String,
+    uses_scan: bool,
+    scan_components: usize,
     seed: u64,
     height_m: f32,
     mass_kg: f32,
@@ -148,8 +156,9 @@ fn usage() -> ! {
     eprintln!(
         "usage: persona_body_benchmark --out OUT_DIR [--seed N] NAME=PRESET.fpbody ...\n\
          \n\
-         Builds each numeric .fpbody preset with foreplay_persona::people_bridge::persona_person,\n\
-         turns the outfit to bare skin, and writes eight PPM views per person plus manifest.json."
+         Builds scan-bearing presets with BodyPreset::person(seed) (slider-only fallback:\
+         persona_person(&preset.recipe(seed))), turns the outfit to bare skin, and writes\
+         eight PPM views per person plus manifest.json."
     );
     std::process::exit(2);
 }
@@ -324,14 +333,17 @@ fn main() {
         let text = std::fs::read_to_string(preset_path)
             .unwrap_or_else(|e| panic!("read preset {preset_path}: {e}"));
         let preset = BodyPreset::from_text(&text);
-        if preset.scan.is_some() {
-            eprintln!(
-                "note: {preset_path} carries scan coefficients; this gallery uses preset.recipe(seed) \
-                 as specified, so the scan coefficients are not applied"
-            );
-        }
+        let uses_scan = preset.scan.is_some();
+        let scan_components = preset.scan.as_ref().map_or(0, |c| c.len());
         let t0 = Instant::now();
-        let mut person = persona_person(&preset.recipe(seed)).unwrap_or_else(|e| {
+        let built = if uses_scan {
+            // Scan-bearing preset: apply its 20 MHR body-shape components.
+            preset.person(seed)
+        } else {
+            // Slider-only fallback, unchanged from the earlier gallery.
+            persona_person(&preset.recipe(seed))
+        };
+        let mut person = built.unwrap_or_else(|e| {
             panic!("build person {name:?} from {preset_path}: {e}");
         });
         nude(&mut person);
@@ -358,6 +370,8 @@ fn main() {
             slug,
             preset_path: preset_path.clone(),
             preset_sha256: hex_sha256(text.as_bytes()),
+            uses_scan,
+            scan_components,
             seed,
             height_m: person.height_m,
             mass_kg: person.mass_kg,
@@ -372,10 +386,15 @@ fn main() {
             idx: mesh.indices,
         };
         println!(
-            "{}: preset {:?}, {:.3} m, {:.1} kg, fat {:.3}, sex {:.3}; mesh {} verts / {} tris, \
+            "{}: preset {:?} ({}), {:.3} m, {:.1} kg, fat {:.3}, sex {:.3}; mesh {} verts / {} tris, \
              pelvic layer {} verts, bbox x {:.3}..{:.3} y {:.3}..{:.3} z {:.3}..{:.3}; {:.1} s",
             loaded.name,
             preset.name,
+            if uses_scan {
+                format!("scan, {scan_components} components")
+            } else {
+                "slider-only".to_string()
+            },
             loaded.height_m,
             loaded.mass_kg,
             loaded.body_fat,
@@ -466,6 +485,13 @@ fn main() {
                 "slug": p.slug.clone(),
                 "preset": p.preset_path.clone(),
                 "preset_sha256": p.preset_sha256.clone(),
+                "uses_scan": p.uses_scan,
+                "scan_components": p.scan_components,
+                "build": if p.uses_scan {
+                    "preset.person(seed) -> Person::from_body_coefficients(scan)"
+                } else {
+                    "persona_person(&preset.recipe(seed))"
+                },
                 "seed": p.seed,
                 "height_m": rounded(p.height_m, 3),
                 "mass_kg": rounded(p.mass_kg, 1),

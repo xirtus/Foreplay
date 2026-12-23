@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs" / "people"
 MANIFEST = DOCS / "figures" / "body-views" / "manifest.json"
 OUT = DOCS / "reference-body-views.html"
+BASELINE = DOCS / "body-baseline.md"
 
 # (manifest group, heading, intro, columns)
 GROUPS = [
@@ -24,7 +25,7 @@ GROUPS = [
         "Full body",
         "Front, back and side, all three in one fitted frame. The people stand in the "
         "rest (T) pose with real hands, bare feet and a shaved scalp. The frame is fitted "
-        "over every loaded person, so both silhouettes are at exactly the same scale.",
+        "over every loaded person, so all the silhouettes are at exactly the same scale.",
         3,
     ),
     (
@@ -119,14 +120,91 @@ def short_hash(value: str) -> str:
     return value[:12]
 
 
+def join_names(names: list[str]) -> str:
+    if len(names) <= 1:
+        return "".join(names)
+    return ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def parse_markdown_tables(text: str) -> list[tuple[list[str], list[list[str]]]]:
+    """Minimal pipe-table reader for body-baseline.md (header, rows)."""
+    tables, block = [], []
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("|") and s.endswith("|"):
+            block.append([c.replace("**", "").strip() for c in s[1:-1].split("|")])
+        elif block:
+            tables.append(block)
+            block = []
+    if block:
+        tables.append(block)
+    out = []
+    for block in tables:
+        if len(block) >= 2 and all(set(c) <= set("-: ") for c in block[1]):
+            out.append((block[0], block[2:]))
+    return out
+
+
+def read_baseline() -> tuple[dict, dict, dict]:
+    """{ref: {header: cell}} for the fit-results, IoU and per-region tables."""
+    fit: dict = {}
+    iou: dict = {}
+    gaps: dict = {}
+    if not BASELINE.exists():
+        return fit, iou, gaps
+    for header, rows in parse_markdown_tables(BASELINE.read_text(encoding="utf-8")):
+        low = [h.strip().lower() for h in header]
+        if not low or low[0] != "ref":
+            continue
+        for row in rows:
+            cells = {h.strip().lower(): v for h, v in zip(header, row)}
+            key = cells.get("ref", "").strip().lower()
+            if "closeness cm" in low:
+                fit[key] = cells
+            elif "front iou" in low:
+                iou[key] = cells
+            elif "hips/buttocks" in low:
+                gaps[key] = cells
+    return fit, iou, gaps
+
+
+def worst_gap(gap_row: dict) -> tuple[float, str] | None:
+    best = None
+    for k, v in gap_row.items():
+        if k == "ref":
+            continue
+        try:
+            x = float(v)
+        except ValueError:
+            continue
+        if best is None or x > best[0]:
+            best = (x, k)
+    return best
+
+
+def fmt_cell(value: object) -> str:
+    return "—" if value is None else html.escape(str(value))
+
+
+def iou_range(iou: dict, field: str) -> tuple[float, float] | None:
+    vals = []
+    for row in iou.values():
+        try:
+            vals.append(float(row[field]))
+        except (KeyError, ValueError):
+            pass
+    return (min(vals), max(vals)) if vals else None
+
+
 def main() -> None:
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
     people = manifest["people"]
     views = manifest["views"]
     seed = manifest["seed"]
     person_by_slug = {p["slug"]: p for p in people}
-    title_names = " and ".join(p["name"].title() for p in people)
+    title_names = join_names([p["name"].title() for p in people])
     per_person = len(views) // max(len(people), 1)
+    baseline_fit, baseline_iou, baseline_gaps = read_baseline()
 
     lines: list[str] = []
     add = lines.append
@@ -144,9 +222,10 @@ def main() -> None:
     add('<p class="eyebrow">Genny · foreplay-people · generated body views</p>')
     add(f"<h1>Generated body views: {esc(title_names)}</h1>")
     add(
-        '<p class="lede">Actual headless CPU renders of the procedural Genny '
-        "<code>Person</code> bodies built from the historical numeric Vicky and Mandy "
-        "presets: full body in three views, then chest, pelvis and rear close-ups at one "
+        f'<p class="lede">Actual headless CPU renders of {len(people)} procedural Genny '
+        "<code>Person</code> bodies built from the current scan-bearing numeric presets — "
+        + esc(title_names)
+        + ". Full body in three views, then chest, pelvis and rear close-ups at one "
         "scale, camera and light. These are generated bodies, not reference pixels.</p>"
     )
     add(
@@ -163,7 +242,7 @@ def main() -> None:
     add('<nav class="toc">')
     for gi, (group, heading, _intro, _cols) in enumerate(GROUPS, 1):
         add(f'<a href="#{group}">{gi} · {esc(heading)}</a>')
-    add('<a href="#presets">5 · Preset versions</a>')
+    add('<a href="#presets">5 · Presets &amp; fit baseline</a>')
     add('<a href="#method">6 · How the views are made</a>')
     add("</nav>")
     add("</header>")
@@ -172,11 +251,11 @@ def main() -> None:
         '<div class="note"><b>Generated bodies, not reference captures.</b> Every image '
         "on this page is rendered from a Genny <code>Person</code> that "
         "<code>foreplay_people</code> built inside this repository from a numbers-only "
-        "<code>.fpbody</code> preset. No reference model, mesh, texture, photo or other "
-        "source pixels are stored here or drawn into these images. The page makes no "
-        "claim that the procedural body matches a reference shape; shape comparison is "
-        'still measurement-only in the <a href="reference-body-measurements.html">body '
-        "measurement report</a>.</div>"
+        "<code>.fpbody</code> preset (20 MHR shape components plus 19 body sliders). No "
+        "reference model, mesh, texture, photo or other source pixels are stored here or "
+        "drawn into these images. The page makes no claim that the procedural body "
+        "matches a reference shape; the current fit baseline's own numbers and caveats "
+        'are in <a href="body-baseline.md">body-baseline.md</a> and summarised below.</div>'
     )
     add("")
     cards: list[str] = []
@@ -198,6 +277,13 @@ def main() -> None:
         f'<div class="card"><div class="num">700 × 1000</div>'
         '<div class="sub">full-body PNGs; close-ups are 700 × 700</div></div>'
     )
+    fr = iou_range(baseline_iou, "front iou")
+    if fr:
+        cards.append(
+            f'<div class="card"><div class="num">{fr[0]:.3f}–{fr[1]:.3f}</div>'
+            '<div class="sub">front silhouette IoU range (body-baseline.md; 1 = exact). '
+            "None is an exact match.</div></div>"
+        )
     cards.append("</div>")
     cards.append("")
 
@@ -219,10 +305,15 @@ def main() -> None:
                 add('<figure class="shot">')
                 add(f'<a href="{esc(png)}"><img src="{esc(png)}" alt="{esc(alt)}" '
                     f'width="{view["width"]}" height="{view["height"]}"></a>')
+                kind = (
+                    f"scan {person.get('scan_components', 0)} components"
+                    if person.get("uses_scan")
+                    else "slider-only"
+                )
                 add(
                     f"<figcaption><b>{esc(label)}</b>"
-                    f'<span class="viewmeta">generated Person · numeric preset · seed {seed} · '
-                    f'<a href="{esc(png)}">open PNG ↗</a></span></figcaption>'
+                    f'<span class="viewmeta">generated Person · numeric preset · {kind} · '
+                    f'seed {seed} · <a href="{esc(png)}">open PNG ↗</a></span></figcaption>'
                 )
                 add("</figure>")
         add("</div>")
@@ -238,27 +329,29 @@ def main() -> None:
             lines.extend(cards)
 
     add('<section id="presets">')
-    add("<h2>Preset versions</h2>")
+    add("<h2>Presets &amp; fit baseline</h2>")
     add(
-        "<p>Both presets are the historical Vicky / Mandy fits saved with the "
-        "2026-12-22 slider-only fit pass (commit <code>1466b1f9</code>). They contain only "
-        "numbers and body-slider values, no scan coefficients. A separate scan-space fitter "
-        "(commit <code>a2d1dc9b</code>) can also fit the 20 MHR shape components and store "
-        "them in a preset as <code>scan = ...</code>; these two files were not re-fit with "
-        "it. The SHA-256 of each "
-        "<code>.fpbody</code> file at render time is recorded below and in "
-        '<a href="figures/body-views/manifest.json"><code>figures/body-views/manifest.json</code></a>, '
-        "so a later preset change is visible. Baseline notes: "
+        "<p>The six presets are the current scan-bearing reference fits from the "
+        "2026-12-22 body-shape baseline (commit <code>7cef3898</code>, "
+        '<a href="body-baseline.md">body-baseline.md</a>): each <code>.fpbody</code> carries '
+        "the 19 body sliders and a line of 20 <code>scan = ...</code> MHR body-shape "
+        "components. The earlier slider-only Vicky/Mandy presets are superseded; "
+        '<a href="vicky-fit-check.md">vicky-fit-check.md</a> and '
+        '<a href="mandy-fit-check.md">mandy-fit-check.md</a> are kept as historical fitter '
+        "notes, not current output. The SHA-256 of each <code>.fpbody</code> at render time "
+        'is recorded below and in <a href="figures/body-views/manifest.json">'
+        "<code>figures/body-views/manifest.json</code></a>, so a later preset change is "
+        'visible. Baseline method and per-reference reports: '
+        '<a href="body-baseline.md">body-baseline.md</a> · '
         '<a href="reference-body-measurements.html">reference-body-measurements.html</a> · '
-        '<a href="vicky-fit-check.md">vicky-fit-check.md</a> · '
-        '<a href="mandy-fit-check.md">mandy-fit-check.md</a> · '
         '<a href="body-fit.md">body-fit.md</a>.</p>'
     )
     add('<div class="scroll"><table>')
     add(
         '<tr><th>person</th><th>numeric preset</th><th>preset SHA-256</th>'
         '<th class="num">sex</th><th class="num">height m</th><th class="num">mass kg</th>'
-        '<th class="num">body fat</th><th class="num">mesh verts</th><th class="num">tris</th>'
+        '<th class="num">body fat</th><th class="num">scan comps</th>'
+        '<th class="num">mesh verts</th><th class="num">tris</th>'
         '<th class="num">pelvic layer verts</th></tr>'
     )
     for person in people:
@@ -271,22 +364,64 @@ def main() -> None:
         add(
             f"<tr><td><b>{esc(person['name'].title())}</b></td><td>{preset_cell}</td>"
             f'<td><code title="{esc(sha)}">{esc(short_hash(sha))}…</code></td>'
-            f'<td class="num">{person["sex"]:.3}</td>'
-            f'<td class="num">{person["height_m"]:.3}</td>'
+            f'<td class="num">{person["sex"]:.3f}</td>'
+            f'<td class="num">{person["height_m"]:.3f}</td>'
             f'<td class="num">{person["mass_kg"]:.1f}</td>'
-            f'<td class="num">{person["body_fat"]:.3}</td>'
+            f'<td class="num">{person["body_fat"]:.3f}</td>'
+            f'<td class="num">{person.get("scan_components", 0)}</td>'
             f'<td class="num">{person["mesh_vertices"]:,}</td>'
             f'<td class="num">{person["mesh_triangles"]:,}</td>'
             f'<td class="num">{person["pelvic_layer_vertices"]:,}</td></tr>'
         )
     add("</table></div>")
     add(
-        '<p class="small">The new gallery does not re-run the fitter. It renders the '
-        "committed numeric presets through the current Person code. These pictures are "
-        "not evidence that the fit is good; the residual tape differences in the fit "
-        "checks above are unchanged by this page, and these older presets stay limited to "
-        "the shape their sliders can reach. Re-fitting them with the current scan-space "
-        "fitter is a separate step.</p>"
+        '<p class="small">The gallery does not re-run the fitter: it renders the committed '
+        "numeric presets through the current Person code. These pictures are not evidence "
+        "that the fit is good; the fitter baseline's own numbers are next.</p>"
+    )
+
+    add('<h3>Latest silhouette IoU — <a href="body-baseline.md">body-baseline.md</a></h3>')
+    fr = iou_range(baseline_iou, "front iou")
+    sr = iou_range(baseline_iou, "side iou")
+    frange = f"{fr[0]:.3f}–{fr[1]:.3f}" if fr else "—"
+    srange = f"{sr[0]:.3f}–{sr[1]:.3f}" if sr else "—"
+    add(
+        "<p>Current-fitter baseline: 64-slice outline-band probe, 20 scan components + 19 "
+        "sliders, 2 mm common-origin orthographic silhouette raster. <b>None of the six is "
+        "an exact match.</b> The mask includes the head, which the fitter does not fit "
+        "(Halloween's side IoU is low chiefly from its unfitted high-detail head/nose). "
+        f"Front IoU spans {frange} and side IoU {srange}. These are single-body checks, not "
+        "population norms.</p>"
+    )
+    add('<div class="scroll"><table>')
+    add(
+        '<tr><th>reference</th><th class="num">closeness cm</th><th class="num">start cm</th>'
+        '<th class="num">front IoU</th><th class="num">side IoU</th>'
+        '<th>largest region gap (cm)</th><th>at limit</th></tr>'
+    )
+    for person in people:
+        key = person["slug"]
+        frow = baseline_fit.get(key, {})
+        irow = baseline_iou.get(key, {})
+        grow = baseline_gaps.get(key, {})
+        wg = worst_gap(grow)
+        gap_txt = f"{wg[1]} {wg[0]:.2f}" if wg else "—"
+        add(
+            f"<tr><td><b>{esc(person['name'].title())}</b></td>"
+            f'<td class="num">{fmt_cell(frow.get("closeness cm"))}</td>'
+            f'<td class="num">{fmt_cell(frow.get("start cm"))}</td>'
+            f'<td class="num">{fmt_cell(irow.get("front iou"))}</td>'
+            f'<td class="num">{fmt_cell(irow.get("side iou"))}</td>'
+            f"<td>{esc(gap_txt)}</td><td>{fmt_cell(frow.get('at limit'))}</td></tr>"
+        )
+    add("</table></div>")
+    add(
+        '<p class="small">Source: <a href="body-baseline.md">body-baseline.md</a>. The '
+        "largest region gap is the worst of that page's six gaps (lower legs, thighs, "
+        "hips/buttocks, waist/belly, chest/breasts, shoulders/neck). The baseline's own "
+        "caveats stand: the biggest named-tape misses remain breast spacing, cleavage, fold "
+        "height, hips girth/depth and shoulders/neck — a useful silhouette, not a 99% "
+        "match.</p>"
     )
     add("</section>")
     add("")
@@ -295,9 +430,12 @@ def main() -> None:
     add("<h2>How the views are made</h2>")
     add("<ul>")
     add(
-        "<li><b>Build</b> — <code>BodyPreset::from_text</code> → "
-        "<code>persona_person(&amp;preset.recipe(seed))</code> with the same "
-        f"seed ({seed}) for both presets. The bare-skin setup follows "
+        "<li><b>Build</b> — <code>BodyPreset::from_text</code>. When <code>scan</code> is "
+        "present (all six presets here), <code>preset.person(seed)</code> applies the 20 "
+        "MHR body-shape components through <code>Person::from_body_coefficients</code>; a "
+        "slider-only preset falls back to "
+        "<code>persona_person(&amp;preset.recipe(seed))</code>. The same seed "
+        f"({seed}) is used for all six. The bare-skin setup follows "
         "<code>foreplay-people/examples/pelvic_study.rs</code>: skin albedo copied into the "
         "outfit top/bottom/shoes, <code>Hair::Shaved</code>, <code>barefoot = true</code>. "
         "<code>real_genitalia</code> stays <code>true</code> (default).</li>"
@@ -348,10 +486,11 @@ def main() -> None:
     add("</section>")
     add("")
     add('<p class="foot">Generated Genny body views · '
+        '<a href="body-baseline.md">body-baseline.md</a> · '
         '<a href="reference-body-measurements.html">body measurements</a> · '
-        '<a href="vicky-fit-check.md">Vicky fit check</a> · '
-        '<a href="mandy-fit-check.md">Mandy fit check</a> · '
         '<a href="body-fit.md">body-fit.md</a> · '
+        '<a href="vicky-fit-check.md">Vicky fit check (historical)</a> · '
+        '<a href="mandy-fit-check.md">Mandy fit check (historical)</a> · '
         '<a href="pelvic-anatomy.md">pelvic-anatomy.md</a> · '
         '<a href="README.md">people README</a></p>')
     add("</main></body></html>")
