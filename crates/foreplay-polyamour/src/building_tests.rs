@@ -1071,3 +1071,45 @@ fn placed_openings_stair_hole_and_flush_gable() {
     assert!(west(&flush).abs() < 1e-9);
     assert!(west(&plain) < -0.2);
 }
+
+#[test]
+fn mouldings_are_cut_into_stones_with_one_round_each_corner() {
+    use crate::building_trim::stone_paths;
+    let p = |x: f64, z: f64| DVec3::new(x, 0.0, z);
+    let path = [p(0.0, -8.0), p(0.0, 0.0), p(7.3, 0.0), p(7.3, -8.0)];
+    let stones = stone_paths(&path, 0.9, 0.004);
+    let len = |s: &Vec<DVec3>| s.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>();
+    assert_eq!(stones.iter().filter(|s| s.len() == 3).count(), 2);
+    assert!(stones.iter().all(|s| (0.6..1.2).contains(&len(s))));
+    // they cover the path but for the joints, in order
+    let total: f64 = stones.iter().map(len).sum();
+    assert!((total + 0.004 * (stones.len() - 1) as f64 - 23.3).abs() < 1e-9);
+    for w in stones.windows(2) {
+        assert!((w[0].last().unwrap().distance(w[1][0]) - 0.004).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn cutting_a_sheet_to_cells_keeps_its_area() {
+    use crate::building_pieces::PieceMesh;
+    use crate::building_trim::{cut_to_cells, soft_box};
+    let area = |m: &PieceMesh| -> f64 {
+        let at = |i: u32| DVec3::from(m.vertices[i as usize].pos.map(f64::from));
+        m.indices
+            .chunks_exact(3)
+            .map(|t| (at(t[1]) - at(t[0])).cross(at(t[2]) - at(t[0])).length() * 0.5)
+            .sum()
+    };
+    let sheet = soft_box(DVec3::new(-1.0, 0.5, 0.0), DVec3::new(2.5, 3.1, 0.02), 0.002);
+    let cell = DVec3::new(0.6, 0.45, 0.6);
+    let panels = cut_to_cells(&sheet, cell);
+    assert_eq!(panels.len(), 6 * 6);
+    assert!((panels.iter().map(area).sum::<f64>() - area(&sheet)).abs() < 1e-3);
+    for p in &panels {
+        for k in 0..3 {
+            let v = p.vertices.iter().map(|v| f64::from(v.pos[k]));
+            let (lo, hi) = (v.clone().fold(f64::MAX, f64::min), v.fold(f64::MIN, f64::max));
+            assert!(hi - lo < cell[k] + 1e-5);
+        }
+    }
+}
