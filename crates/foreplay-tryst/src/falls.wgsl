@@ -13,7 +13,8 @@ struct FallsParams {
     depth: vec4f,
     // x opacity, y gravity, z breakup, w brightness
     look: vec4f,
-    // x 1 if `behind_color` holds the scene without the water; y 0 clumps .. 1 long strands
+    // x 1 if `behind_color` holds the scene without the water; y 0 clumps .. 1 long strands;
+    // z 1 smooth clear water, poured
     more: vec4f,
 };
 struct Lip {
@@ -78,7 +79,8 @@ fn vs_falls(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     let before = -0.7;
     let tau = mix(before, end, pow(down, 0.85));
     let air = max(tau, 0.0);
-    let half_width = lip.shape.z * 0.5 * (1.35 + 0.35 * air) + 0.25;
+    // poured water draws itself in as it falls, thrown water spreads
+    let half_width = max(lip.shape.z * 0.5 * (1.35 + 0.35 * air * (1.0 - p.more.z)) + 0.25 - p.more.z * 0.45 * min(air, 1.0), 0.15);
     let g = vec3f(0.0, -p.look.y, 0.0);
     // outer layers leave a little faster: water thrown clear of the sheet
     let v0 = vec3f(lip.vel_tau.x, lip.vel_tau.y * step(0.0, tau), lip.vel_tau.z) * (1.0 + 0.16 * layer);
@@ -90,7 +92,7 @@ fn vs_falls(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     let nn = select(n, -n, dot(n, out3 + vec3f(0.0, 0.3, 0.0)) < 0.0);
     let born = f.time.x - tau;
     let bulge = noise(vec2f(lateral * 0.55, born * 1.7)) + 0.5 * noise(vec2f(lateral * 1.7, born * 4.1)) - 0.75;
-    let q = start + spread + v0 * tau + 0.5 * g * air * air + nn * bulge * (0.05 + 0.55 * smoothstep(0.0, 1.0, air)) + vec3f(0.0, 0.05, 0.0)
+    let q = start + spread + v0 * tau + 0.5 * g * air * air + nn * bulge * (0.05 + mix(0.55, 0.16, p.more.z) * smoothstep(0.0, 1.0, air)) + vec3f(0.0, 0.05, 0.0)
         // water heaps and dips over the uneven rock of the edge
         + vec3f(0.0, (noise(vec2f(lateral * 1.3, born * 0.8)) + 0.6 * noise(vec2f(lateral * 3.1, born * 2.6)) - 0.45) * 0.42 * exp(-tau * tau * 9.0), 0.0);
 
@@ -139,6 +141,14 @@ fn clumps(at: vec2f, speed: f32, wide: f32, long: f32, w: vec2f) -> f32 {
 
 // How much water passes here, about 0..1.
 fn water(l0: f32, born: f32, tau: f32, seed: f32, w: vec2f) -> f32 {
+    if (p.more.z > 0.5) {
+        // silk: long, soft folds that keep their place on the lip, with finer ones between
+        let sway = (noise(vec2f(l0 * 0.5, born * 0.9)) - 0.5) * 0.35 * smoothstep(0.1, 1.2, tau);
+        let s = vec2f(l0 + sway, born);
+        // the slow ones across the lip are what travels down as ripples
+        return octave(s, vec2f(0.55, 1.3), w) * 0.42 + octave(s, vec2f(1.7, 2.3), w) * 0.33
+            + octave(s, vec2f(4.6, 3.1), w) * 0.18 + octave(s, vec2f(12.0, 5.0), w) * 0.07;
+    }
     if (p.more.y > 0.5) {
         // sheets drawn out by free fall into threads, as a slow shutter sees them
         let wander = (noise(vec2f(l0 * 0.9 + seed, born * 1.9)) - 0.5) * 0.7 * smoothstep(0.0, 1.2, tau);
@@ -198,13 +208,21 @@ fn fs_falls(i: VOut) -> @location(0) vec4f {
     let broken = p.look.z * smoothstep(0.05, 1.1, air) * (1.0 - 0.45 * flow);
     let gate = mix(0.31, 0.49, broken) + layer * 0.11;
     var a = smoothstep(gate, gate + mix(0.27, 0.20, p.more.y), d);
+    // a pour stays whole until it has thinned out, then opens between its folds
+    let torn = p.look.z * smoothstep(0.5, 1.35, air) * (1.0 - 0.5 * flow) * 0.58;
+    a = mix(a, smoothstep(torn - 0.10, torn + 0.10, d), p.more.z);
     // ragged sides, so neighbouring lips run into one another
-    let ragged = abs(i.flow.z) + (d - 0.5) * 1.3;
-    a *= 1.0 - smoothstep(0.62, 1.0, ragged);
+    let ragged = abs(i.flow.z) + (d - 0.5) * mix(1.3, 0.5, p.more.z);
+    a *= 1.0 - smoothstep(mix(0.62, 0.86, p.more.z), 1.0, ragged);
     a *= 1.0 - smoothstep(0.90, 1.0, abs(i.flow.z));
     // clear on the way over the lip, white once air is in it; whole, thick water holds out longest
     let churned = i.lip.w * smoothstep(-0.25, 0.25, tau);
-    let white = clamp(max(smoothstep(0.08, 0.62, air + (0.5 - d) * 0.6), churned), 0.0, 1.0);
+    var white = clamp(max(smoothstep(0.08, 0.62, air + (0.5 - d) * 0.6), churned), 0.0, 1.0);
+    if (p.more.z > 0.5) {
+        // clear nearly all the way: a little air along the folds, more where it thins out
+        let silk = smoothstep(0.42, 0.85, d) * smoothstep(-0.1, 0.6, tau) * 0.45;
+        white = clamp(max(silk, smoothstep(0.7, 1.7, air + (d - 0.5) * 1.6) * 0.8), 0.0, 1.0);
+    }
     let glassy = p.more.x * (1.0 - white) * step(layer, 0.01);
     a *= mix(0.35, 1.0, max(white, glassy));
     a *= smoothstep(0.0, 0.3, tau + 0.72 - d * 0.75) * (1.0 - smoothstep(0.93, 1.0, tau / i.lip.z));
@@ -222,8 +240,8 @@ fn fs_falls(i: VOut) -> @location(0) vec4f {
     // aerated water: sunlight wanders inside it, so it is lit nearly all round, with the
     // strands shading one another
     let wrap = clamp(dot(i.normal, s) * 0.55 + 0.45, 0.0, 1.0);
-    let relief = clamp(0.62 + (d - toward) * mix(2.2, 4.0, p.more.y), 0.2, 1.15);
-    let hollow = mix(0.34, 1.0, smoothstep(gate, gate + 0.36, d));
+    let relief = mix(clamp(0.62 + (d - toward) * mix(2.2, 4.0, p.more.y), 0.2, 1.15), 0.62, p.more.z * 0.7);
+    let hollow = mix(mix(0.34, 1.0, smoothstep(gate, gate + 0.36, d)), 0.85, p.more.z * 0.7);
     let view = normalize(f.eye.xyz - i.world);
     let glow = pow(clamp(dot(-view, s), 0.0, 1.0), 6.0) * (1.0 - a) * 0.8;
     let lit = f.sun_color.rgb * (wrap * relief + glow) * sun_reach(i.world + i.normal * 0.3);
@@ -232,7 +250,7 @@ fn fs_falls(i: VOut) -> @location(0) vec4f {
     var col = tint * (lit * mix(0.7, 1.0, hollow) + sky) * p.look.w;
     if (glassy > 0.01) {
         // whole water is a lens: the rock behind it bends with the clumps, the sky lies on it
-        let slope = clamp(vec2f(slope_x, slope_y) * 14.0, vec2f(-1.0), vec2f(1.0));
+        let slope = clamp(vec2f(slope_x, slope_y) * mix(14.0, 9.0, p.more.z), vec2f(-1.0), vec2f(1.0));
         let shift = vec2i(slope * f32(dims.y) * 0.45 / max(here, 4.0));
         var at = clamp(vec2i(i.clip.xy) + shift, vec2i(0), dims - 1);
         if (p.depth.y / (textureLoad(scene_depth, at, 0) + p.depth.x) < here) {

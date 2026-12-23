@@ -2744,7 +2744,7 @@
     "id": "tryst",
     "name": "Tryst: one frame for all graphics",
     "category": "rendering",
-    "summary": "The one frame every graphics system draws into: one camera (reversed depth, previous matrix for motion), one sun and sky, the shared gust field, one weather, as a Rust struct and a WGSL block, with adapters that hand Tessera and Iguazu their own types filled from the same numbers. Fernbank is the first user (its graphics settings, P in the game, choose the waterfall and the forest floor). Also draws waterfalls: white water that breaks into clumps, or long strands, clear at the lip, with lacy foam where they land (falls::FallsRenderer).",
+    "summary": "The one frame every graphics system draws into: one camera (reversed depth, previous matrix for motion), one sun and sky, the shared gust field, one weather, as a Rust struct and a WGSL block, with adapters that hand Tessera and Iguazu their own types filled from the same numbers. Fernbank is the first user (its graphics settings, P in the game, choose the waterfall and the forest floor). Also draws waterfalls: white water that breaks into clumps, long strands, or a smooth clear pour, with lacy foam where they land (falls::FallsRenderer).",
     "status": "experimental",
     "crate": "foreplay-tryst",
     "paths": [
@@ -2768,7 +2768,7 @@
       "--set": "the same from the command line, for example --set falls=clumps,spray=heavy,floor=full,bright-woods=on,corner-shade=off,fine-shadows=off",
       "FALLS_DRY": "1 leaves the water out of Fernbank's falls, to look at the rock behind it",
       "FP_TRYST": "older switch, a list of iguazu (falls=clumps), tessera (floor=full, bright-woods=on), or all",
-      "P": "Fernbank's graphics settings: waterfall (Gemini's, clumps, long strands), spray, forest floor, brighter woods, corner shading, fine shadows; arrow keys change them and they are kept for next time"
+      "P": "Fernbank's graphics settings: waterfall (clear, clumps, long strands, pouring), spray, forest floor, brighter woods, corner shading, fine shadows; arrow keys change them and they are kept for next time"
     },
     "depends": [
       "iguazu",

@@ -23,6 +23,8 @@ pub enum Falls {
     Clumps,
     /// Tryst's sheets drawn out into long threads, like a slow photograph.
     Strands,
+    /// Tryst's smooth, clear water, like a cup pouring (after Rainline's creek fall).
+    Pour,
 }
 
 /// How much spray and mist hangs around the falls.
@@ -75,7 +77,7 @@ struct Row {
 
 const ON_OFF: &[(&str, &str)] = &[("off", "Off"), ("on", "On")];
 const ROWS: &[Row] = &[
-    Row { key: "falls", label: "Waterfall", choices: &[("gemini", "Gemini's"), ("clumps", "Clumps"), ("strands", "Long strands")] },
+    Row { key: "falls", label: "Waterfall", choices: &[("gemini", "Clear (Gemini's)"), ("clumps", "Clumps"), ("strands", "Long strands"), ("pour", "Pouring")] },
     Row { key: "spray", label: "Spray and mist", choices: &[("light", "Light"), ("normal", "Normal"), ("heavy", "Heavy")] },
     Row { key: "floor", label: "Forest floor", choices: &[("simple", "Simple"), ("full", "Full")] },
     Row { key: "bright-woods", label: "Brighter woods", choices: ON_OFF },
@@ -97,7 +99,7 @@ impl GraphicsSettings {
 
     fn choose(&mut self, row: usize, c: usize) {
         match row {
-            0 => self.falls = [Falls::Gemini, Falls::Clumps, Falls::Strands][c],
+            0 => self.falls = [Falls::Gemini, Falls::Clumps, Falls::Strands, Falls::Pour][c],
             1 => self.spray = [Spray::Light, Spray::Normal, Spray::Heavy][c],
             2 => self.floor = [Floor::Simple, Floor::Full][c],
             3 => self.bright_woods = c == 1,
@@ -256,7 +258,7 @@ mod tests {
         let mut p = SettingsPanel::default();
         assert!(!p.key(Key::Right), "a closed panel leaves the keys to the game");
         assert!(p.key(Key::P) && p.open);
-        for want in [Falls::Clumps, Falls::Strands, Falls::Gemini] {
+        for want in [Falls::Clumps, Falls::Strands, Falls::Pour, Falls::Gemini] {
             assert!(p.key(Key::Right));
             assert_eq!(p.settings.falls, want);
         }
