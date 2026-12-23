@@ -205,7 +205,14 @@ In the showcase `play/combat/fight.rs` picks the blow and the target and keeps t
 melee rules (hit-stop included); `play/hero/fight.rs` puts it on the hero. Slots: 4 sword,
 7 fists, 8 great sword.
 
-| checked over 1,098 variants | |
+Swords also chain: `Move::after(&last, t, blow, target, turn, feet)` starts the next cut from where the
+last one left body, blade and feet, so nothing goes back to the guard in between. `Blow::Spin` goes
+once round on the front foot and `Blow::Leap` comes down on someone further away. In the showcase
+the light chain flows, the second heavy blow is the spin, and the great sword's first heavy one is
+the leap when the target is far. Stills: `--example instinct_shots -- OUT cuts|sword 2000 near`.
+How they compare with recorded sword work: `--swings`, see [REHEARSAL.md](REHEARSAL.md).
+
+| checked over 1,206 variants and 336 pairs of cuts | |
 |---|---|
 | lands within | 15 cm at worst, most cuts 2 cm, punches 7 cm |
 | standing foot slides | under 3 cm/s |
