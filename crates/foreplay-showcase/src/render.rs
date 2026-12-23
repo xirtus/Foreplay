@@ -1971,35 +1971,94 @@ impl Renderer {
             let fr = foreplay_render::pipeline::Frustum::from_view_projection(&fvp);
             foreplay_render::gpu_foliage_cull::GpuCullUniforms::from_frustum(&fr, view.eye, 0, Vec3::ZERO, view.time)
         };
-        for (k, s) in this.sets.iter().enumerate() {
-            let mut vis: Vec<InstanceRaw> = Vec::new();
-            let mut shadow: Vec<InstanceRaw> = Vec::new();
-            let mut near: Vec<InstanceRaw> = Vec::new();
-            for (ii, inst) in s.instances.iter().enumerate() {
+        // Cull every set's instances on all cores: work items are chunks of
+        // instances, results are joined back per set in order. `FP_CULL_THREADS`
+        // sets the thread count (1 = on this thread).
+        const CHUNK: usize = 2048;
+        let items: Vec<(usize, usize, usize)> = this
+            .sets
+            .iter()
+            .enumerate()
+            .flat_map(|(k, s)| (0..s.instances.len().div_ceil(CHUNK)).map(move |c| (k, c * CHUNK, ((c + 1) * CHUNK).min(s.instances.len()))))
+            .collect();
+        let cull_item = |&(k, a, b): &(usize, usize, usize)| -> [Vec<InstanceRaw>; 3] {
+            let s = &this.sets[k];
+            let (mut vis, mut shadow, mut near) = (Vec::new(), Vec::new(), Vec::new());
+            for ii in a..b {
+                let inst = &s.instances[ii];
                 let rad = s.radius * inst.scale.max_element();
                 let d = inst.pos - view.eye;
                 let dist = d.length();
-                let raw = match s.float {
-                    Some(half) if dist < 2500.0 => InstanceRaw::from(&float_on_sea(this.sea, inst, half, view.time)),
-                    _ => InstanceRaw::from(inst),
-                };
                 let in_view = match &s.foliage {
                     Some((fi, max_tier)) => foreplay_render::gpu_foliage_cull::classify_foliage_instance_cpu(&fi[ii], &foliage_uniforms).is_some_and(|tier| tier <= *max_tier),
                     None => dist < s.max_dist + rad && (dist < rad * 2.0 + 2.0 || d.dot(fwd) / dist > (cos_half.acos() + (rad / dist).min(1.0).asin()).min(3.1).cos()),
                 };
+                let in_shadow = s.casts_shadow && Vec2::new(inst.pos.x - view.shadow_center.x, inst.pos.z - view.shadow_center.z).length() < r + rad && dist < s.max_dist.min(r * 2.5);
+                let in_near = near_on && s.casts_shadow && dist < s.max_dist + rad && {
+                    let q = shadow_near.project_point3(inst.pos);
+                    let m = 1.0 + rad / near_r;
+                    q.x.abs() < m && q.y.abs() < m && q.z < 1.0 + rad / near_back
+                };
+                if !(in_view || in_shadow || in_near) {
+                    continue;
+                }
+                // the instance matrix only for instances that are drawn somewhere
+                let raw = match s.float {
+                    Some(half) if dist < 2500.0 => InstanceRaw::from(&float_on_sea(this.sea, inst, half, view.time)),
+                    _ => InstanceRaw::from(inst),
+                };
                 if in_view {
                     vis.push(raw);
                 }
-                if s.casts_shadow && Vec2::new(inst.pos.x - view.shadow_center.x, inst.pos.z - view.shadow_center.z).length() < r + rad && dist < s.max_dist.min(r * 2.5) {
+                if in_shadow {
                     shadow.push(raw);
                 }
-                if near_on && s.casts_shadow && dist < s.max_dist + rad {
-                    let q = shadow_near.project_point3(inst.pos);
-                    let m = 1.0 + rad / near_r;
-                    if q.x.abs() < m && q.y.abs() < m && q.z < 1.0 + rad / near_back {
-                        near.push(raw);
-                    }
+                if in_near {
+                    near.push(raw);
                 }
+            }
+            [vis, shadow, near]
+        };
+        let threads = std::env::var("FP_CULL_THREADS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
+            .clamp(1, 16)
+            .min(items.len().max(1));
+        let mut culled: Vec<[Vec<InstanceRaw>; 3]> = Vec::with_capacity(items.len());
+        if threads <= 1 {
+            culled.extend(items.iter().map(cull_item));
+        } else {
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let parts: Vec<Vec<(usize, [Vec<InstanceRaw>; 3])>> = std::thread::scope(|sc| {
+                let hs: Vec<_> = (0..threads)
+                    .map(|_| {
+                        sc.spawn(|| {
+                            let mut out = Vec::new();
+                            loop {
+                                let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                let Some(it) = items.get(n) else { break };
+                                out.push((n, cull_item(it)));
+                            }
+                            out
+                        })
+                    })
+                    .collect();
+                hs.into_iter().map(|h| h.join().expect("cull thread")).collect()
+            });
+            let mut slots: Vec<Option<[Vec<InstanceRaw>; 3]>> = (0..items.len()).map(|_| None).collect();
+            for (n, r) in parts.into_iter().flatten() {
+                slots[n] = Some(r);
+            }
+            culled.extend(slots.into_iter().map(|r| r.expect("culled chunk")));
+        }
+        let mut culled = culled.into_iter().zip(items.iter()).peekable();
+        for (k, _s) in this.sets.iter().enumerate() {
+            let (mut vis, mut shadow, mut near) = (Vec::new(), Vec::new(), Vec::new());
+            while let Some(([v, sh, ne], _)) = culled.next_if(|(_, it)| it.0 == k) {
+                if vis.is_empty() { vis = v; } else { vis.extend(v); }
+                if shadow.is_empty() { shadow = sh; } else { shadow.extend(sh); }
+                if near.is_empty() { near = ne; } else { near.extend(ne); }
             }
             if live && inst_pool.len() <= k {
                 inst_pool.resize_with(k + 1, Default::default);
