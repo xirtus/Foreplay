@@ -19,18 +19,18 @@ pub const CAR: Car = Car {
     make,
 };
 
-const AXLE: f32 = 1.120;
-const REAR: f32 = 3.355;
-const TRACK: f32 = 1.430;
-const REAR_TRACK: f32 = 1.385;
-const TYRE: Tyre = Tyre { r: 0.322, wide: 0.195, bead: 0.1780, hub: 0.309, blocks: false };
+pub(crate) const AXLE: f32 = 1.120;
+pub(crate) const REAR: f32 = 3.355;
+pub(crate) const TRACK: f32 = 1.430;
+pub(crate) const REAR_TRACK: f32 = 1.385;
+pub(crate) const TYRE: Tyre = Tyre { r: 0.322, wide: 0.195, bead: 0.1780, hub: 0.309, blocks: false };
 
 /// `x` behind the face of the bumper, `y` left of the middle, `z` above the road.
-fn c(x: f32, y: f32, z: f32) -> Vec3 {
+pub(crate) fn c(x: f32, y: f32, z: f32) -> Vec3 {
     at(x - AXLE, y, z)
 }
 
-fn r(p: Vec3) -> Vec3 {
+pub(crate) fn r(p: Vec3) -> Vec3 {
     Vec3::new(AXLE - p.z, p.x.abs(), p.y)
 }
 
@@ -88,11 +88,11 @@ fn gutter(x: f32) -> f32 {
     glide(&[[0.90, 1.640], [1.10, 1.656], [1.60, 1.676], [2.40, 1.694], [3.80, 1.696]], x)
 }
 
-fn square(a: f32, b: f32, lo: f32, lo2: f32, hi: f32, hi2: f32, round: f32) -> f32 {
+pub(crate) fn square(a: f32, b: f32, lo: f32, lo2: f32, hi: f32, hi2: f32, round: f32) -> f32 {
     rounded(Vec2::new(a - 0.5 * (lo + hi), b - 0.5 * (lo2 + hi2)), Vec2::new(0.5 * (hi - lo), 0.5 * (hi2 - lo2)), round)
 }
 
-fn poly(q: Vec2, v: &[[f32; 2]], round: f32) -> f32 {
+pub(crate) fn poly(q: Vec2, v: &[[f32; 2]], round: f32) -> f32 {
     let mut k = [Vec2::ZERO; 24];
     for (a, b) in k.iter_mut().zip(v) {
         *a = Vec2::from(*b);
@@ -211,9 +211,9 @@ fn tape(p: Vec3, red: bool) -> f32 {
     d.max(0.5 - q.y)
 }
 
-fn mild() -> Matter { metal(1.8e8, 3.1e8, 0.78) }
-fn hot() -> Matter { metal(2.8e8, 4.3e8, 0.52) }
-fn plastic() -> Matter {
+pub(crate) fn mild() -> Matter { metal(1.8e8, 3.1e8, 0.78) }
+pub(crate) fn hot() -> Matter { metal(2.8e8, 4.3e8, 0.52) }
+pub(crate) fn plastic() -> Matter {
     Matter { density: 950.0, young: 1.5e9, poisson: 0.4, yield_curve: vec![[0.0, 2.2e7], [0.5, 3.4e7]], fail_strain: 0.8, ..metal(1.0, 1.0, 1.0) }
 }
 
@@ -390,7 +390,7 @@ fn ends(b: &mut Bench, walls: &Mesh) {
     }
 }
 
-fn post(k: &[[f32; 3]], w: f32, d: f32) -> Mesh {
+pub(crate) fn post(k: &[[f32; 3]], w: f32, d: f32) -> Mesh {
     let l: Vec<Vec3> = k.iter().map(|p| c(p[0], p[1], p[2])).collect();
     Mesh::sweep(&path(&l, 0.025), &[[-w, -d], [w, -d], [w, d], [-w, d]].map(Vec2::from), true, false, |_| Vec3::Z, |_| 1.0)
 }
@@ -469,7 +469,7 @@ fn shell(b: &mut Bench) {
 }
 
 /// Four cylinders in a row lying over to one side, and everything that carries and drives it.
-fn works(b: &mut Bench) {
+pub(crate) fn works(b: &mut Bench) {
     b.stage = 2;
     // the crank runs down the middle, the cylinders lean toward the left
     let o = |x: f32| c(1.230 + x, 0.030, 0.345);
@@ -538,6 +538,10 @@ fn works(b: &mut Bench) {
     b.lump("battery", boxed(c(1.930, 0.625, 0.475), [0.085, 0.080, 0.115], 0.006), Finish::Black, 15.0, "battery");
     b.lump("fuel tank", boxed(c(2.560, -0.140, 0.395), [0.250, 0.090, 0.330], 0.04), Finish::Black, 56.0, "fuel tank");
     b.lump("silencer", Mesh::sweep(&path(&[c(2.250, 0.300, 0.360), c(2.700, 0.300, 0.360)], 0.02), &ellipse(0.085, 0.060, 28), true, false, |_| Vec3::Y, |t| if (0.03..0.97).contains(&t) { 1.0 } else { 0.5 }).with(&Mesh::tube(&path(&[e(0.450, 0.110, 0.040), c(1.90, 0.230, 0.330), c(2.26, 0.300, 0.360)], 0.02), 0.023, 16)).with(&Mesh::tube(&path(&[c(2.69, 0.300, 0.360), c(3.05, 0.310, 0.400), c(3.36, 0.320, 0.455), c(3.70, 0.330, 0.390), c(4.20, 0.420, 0.350)], 0.02), 0.021, 16)), Finish::Steel, 16.0, "exhaust");
+}
+
+/// The wheels it stands on, and the spare under its tail.
+fn wheels(b: &mut Bench) {
     let tyre = TYRE.mesh();
     let (rim, _) = steel_wheel(0.1780, 0.078, 8, [0.0270, 0.0120], 5);
     b.lump("spare wheel", tyre.clone().with(&rim).turned(Quat::from_rotation_z(-PI * 0.5)).moved(c(3.830, 0.0, 0.420)), Finish::Tyre, 17.0, "spare wheel");
@@ -555,7 +559,7 @@ fn works(b: &mut Bench) {
 
 /// A velour armchair: the padding, and the frame, runners and arms that carry it.
 /// `x` is the middle of its seat, `h` the seat's top.
-fn armchair(x: f32, y: f32, h: f32, floor: f32, arms: [bool; 2]) -> (Mesh, Mesh) {
+pub(crate) fn armchair(x: f32, y: f32, h: f32, floor: f32, arms: [bool; 2]) -> (Mesh, Mesh) {
     let spine = Curve::new(&[[-0.235, -0.120], [-0.262, -0.060], [-0.245, -0.008], [-0.140, 0.008], [0.060, -0.012], [0.185, -0.022], [0.232, 0.030], [0.268, 0.160], [0.319, 0.340], [0.362, 0.500], [0.388, 0.560], [0.415, 0.552], [0.420, 0.500]]);
     let pad = Mesh::grid(130, 56, |s, t| {
         let q = t * 2.0 - 1.0;
@@ -810,6 +814,7 @@ fn make() -> (Vec<Piece>, Vec<Fix>) {
     let mut b = Bench::default();
     shell(&mut b);
     works(&mut b);
+    wheels(&mut b);
     inside(&mut b);
     panels(&mut b);
     joints(&mut b);
