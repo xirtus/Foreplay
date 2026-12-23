@@ -1,0 +1,1252 @@
+{
+ "schema": "genny.reference-face-measurements.v1",
+ "caveat": "Local, licence-unclear reference characters. Only aggregate measurements are recorded here: no mesh, weight, texture or raw geometry is stored, in this file or in the repository. Do not redistribute the references.",
+ "method": {
+  "coordinates": "+X character left, +Y up, +Z forward; landmarks relative to nasion in mm (up, forward).",
+  "profile": "x=0 frontmost ray hit every 0.25 mm, 5-tap mean smoothing; landmarks by alternating local extrema, menton at the steepest chin turn below pogonion.",
+  "eyes": "eyeball vertex least-squares sphere vs skin front depth on a 0.25 mm grid; exposed cells = palpebral fissure; IPD = distance between the two eyeball bounding-box centres.",
+  "widths": "face/jaw widths = max horizontal extent in the stated vertical band anterior to nasion.z - 40 mm (ears excluded). Alar and bridge widths = half-prominence width of the horizontal section (baseline at x = +-30 mm, resp. +-20 mm). nose_width = widest horizontal section whose surface is more than 5 mm in front of the +-30 mm cheek baseline, over subnasale + 1..9 mm (the alar-wing span).",
+  "not_measured": "trichion / upper third (hairline absent), bony orbital rim dimensions, nostril aperture shape and soft-tissue thickness (no skin/CT layer).",
+  "software": "Blender 5.2.0 LTS headless, --factory-startup --disable-autoexec"
+ },
+ "references": {
+  "Mandy": {
+   "landmarks_rel_nasion_mm": {
+    "pronasale": [
+     -42.8,
+     22.9
+    ],
+    "subnasale": [
+     -61.8,
+     4.8
+    ],
+    "labrale_superius": [
+     -69.8,
+     8.0
+    ],
+    "stomion": [
+     -78.3,
+     2.2
+    ],
+    "labrale_inferius": [
+     -83.3,
+     3.7
+    ],
+    "sublabiale": [
+     -96.3,
+     -6.1
+    ],
+    "pogonion": [
+     -105.5,
+     -5.1
+    ],
+    "nasion": [
+     0.0,
+     0.0
+    ],
+    "glabella": [
+     13.0,
+     1.1
+    ],
+    "menton": [
+     -121.5,
+     -34.8
+    ]
+   },
+   "metrics": {
+    "facial_height_mm": 121.5,
+    "upper_face_height_mm": 61.75,
+    "lower_face_height_mm": 59.75,
+    "middle_third_mm": 74.75,
+    "upper_face_to_lower_ratio": 1.03,
+    "nasal_length_mm": 61.94,
+    "nose_tip_projection_mm": 18.05,
+    "brow_ridge_mm": 1.06,
+    "chin_projection_mm": -5.07,
+    "lower_face_projection_mm": -9.87,
+    "nasofrontal_angle_deg": 147.19,
+    "nasolabial_angle_deg": 114.87,
+    "facial_convexity_deg": 164.42,
+    "mentolabial_angle_deg": 136.51,
+    "upper_lip_to_eline_mm": 2.62,
+    "lower_lip_to_eline_mm": 1.05,
+    "face_width_bizygomatic_mm": 130.4,
+    "jaw_width_bigonial_mm": 110.5,
+    "alar_base_width_mm": 35.0,
+    "nose_width_mm": 41.0,
+    "nasal_bridge_width_mm": 21.0,
+    "nasal_bridge_projection_mm": 10.78,
+    "ipd_mm": 62.6,
+    "intercanthal_mm": 36.1,
+    "eye_fissure_width_mm": 29.0,
+    "eye_fissure_height_mm": 9.88,
+    "eye_fissure_area_mm2": 201.75,
+    "canthal_tilt_deg": 3.42,
+    "globe_radius_mm": 16.48,
+    "globe_half_width_mm": 16.87,
+    "corneal_apex_to_nasion_mm": -9.79,
+    "globe_center_forward_to_nasion_mm": -28.05,
+    "brow_over_cornea_mm": 10.85
+   },
+   "eyes": {
+    "left": {
+     "globe_center_x_mm": 31.3,
+     "globe_center_up_mm": 1671.94,
+     "globe_center_forward_mm": 66.0,
+     "globe_radius_mm": 16.48,
+     "globe_mesh_half_width_mm": 16.87,
+     "corneal_apex_forward_mm": 84.26,
+     "fissure_width_mm": 29.25,
+     "fissure_height_mm": 10.0,
+     "fissure_area_mm2": 210.1,
+     "canthal_tilt_deg": 4.09,
+     "inner_canthus_x_mm": 17.8,
+     "inner_canthus_up_mm": 1669.15,
+     "outer_canthus_up_mm": 1671.25
+    },
+    "right": {
+     "globe_center_x_mm": -31.3,
+     "globe_center_up_mm": 1671.94,
+     "globe_center_forward_mm": 64.91,
+     "globe_radius_mm": 16.48,
+     "globe_mesh_half_width_mm": 16.87,
+     "corneal_apex_forward_mm": 83.18,
+     "fissure_width_mm": 28.75,
+     "fissure_height_mm": 9.75,
+     "fissure_area_mm2": 193.4,
+     "canthal_tilt_deg": 2.75,
+     "inner_canthus_x_mm": -18.3,
+     "inner_canthus_up_mm": 1669.4,
+     "outer_canthus_up_mm": 1670.78
+    }
+   },
+   "source": "mandy V1.2.blend",
+   "neutral_rule": "shape-key basis: facs/EyeLook zeroed, identity keys kept, modifiers bypassed, armature REST"
+  },
+  "Vicki": {
+   "landmarks_rel_nasion_mm": {
+    "pronasale": [
+     -35.3,
+     18.7
+    ],
+    "subnasale": [
+     -51.0,
+     0.7
+    ],
+    "labrale_superius": [
+     -59.8,
+     4.6
+    ],
+    "stomion": [
+     -68.8,
+     -0.3
+    ],
+    "labrale_inferius": [
+     -75.8,
+     1.9
+    ],
+    "sublabiale": [
+     -82.8,
+     -3.5
+    ],
+    "pogonion": [
+     -90.3,
+     -2.1
+    ],
+    "nasion": [
+     0.0,
+     0.0
+    ],
+    "glabella": [
+     24.3,
+     2.5
+    ],
+    "menton": [
+     -109.8,
+     -32.4
+    ]
+   },
+   "metrics": {
+    "facial_height_mm": 109.75,
+    "upper_face_height_mm": 51.0,
+    "lower_face_height_mm": 58.75,
+    "middle_third_mm": 75.25,
+    "upper_face_to_lower_ratio": 0.87,
+    "nasal_length_mm": 51.01,
+    "nose_tip_projection_mm": 17.97,
+    "brow_ridge_mm": 2.5,
+    "chin_projection_mm": -2.08,
+    "lower_face_projection_mm": -2.82,
+    "nasofrontal_angle_deg": 146.16,
+    "nasolabial_angle_deg": 107.21,
+    "facial_convexity_deg": 177.23,
+    "mentolabial_angle_deg": 132.06,
+    "upper_lip_to_eline_mm": 4.5,
+    "lower_lip_to_eline_mm": 1.39,
+    "face_width_bizygomatic_mm": 123.25,
+    "jaw_width_bigonial_mm": 92.52,
+    "alar_base_width_mm": 29.0,
+    "nose_width_mm": 31.0,
+    "nasal_bridge_width_mm": 18.0,
+    "nasal_bridge_projection_mm": 8.92,
+    "ipd_mm": 61.68,
+    "intercanthal_mm": 37.18,
+    "eye_fissure_width_mm": 27.5,
+    "eye_fissure_height_mm": 9.75,
+    "eye_fissure_area_mm2": 182.95,
+    "canthal_tilt_deg": 2.96,
+    "globe_radius_mm": 16.48,
+    "globe_half_width_mm": 16.87,
+    "corneal_apex_to_nasion_mm": -10.0,
+    "globe_center_forward_to_nasion_mm": -28.27,
+    "brow_over_cornea_mm": 12.5
+   },
+   "eyes": {
+    "left": {
+     "globe_center_x_mm": 31.83,
+     "globe_center_up_mm": 1672.64,
+     "globe_center_forward_mm": 64.72,
+     "globe_radius_mm": 16.48,
+     "globe_mesh_half_width_mm": 16.87,
+     "corneal_apex_forward_mm": 82.99,
+     "fissure_width_mm": 27.75,
+     "fissure_height_mm": 10.0,
+     "fissure_area_mm2": 181.3,
+     "canthal_tilt_deg": 2.42,
+     "inner_canthus_x_mm": 18.83,
+     "inner_canthus_up_mm": 1670.41,
+     "outer_canthus_up_mm": 1671.58
+    },
+    "right": {
+     "globe_center_x_mm": -29.85,
+     "globe_center_up_mm": 1672.59,
+     "globe_center_forward_mm": 62.92,
+     "globe_radius_mm": 16.48,
+     "globe_mesh_half_width_mm": 16.87,
+     "corneal_apex_forward_mm": 81.18,
+     "fissure_width_mm": 27.25,
+     "fissure_height_mm": 9.5,
+     "fissure_area_mm2": 184.6,
+     "canthal_tilt_deg": 3.51,
+     "inner_canthus_x_mm": -18.35,
+     "inner_canthus_up_mm": 1670.02,
+     "outer_canthus_up_mm": 1671.69
+    }
+   },
+   "source": "vicki.blend",
+   "neutral_rule": "shape-key basis: facs/EyeLook zeroed, identity keys kept, modifiers bypassed, armature REST"
+  },
+  "Nicole": {
+   "landmarks_rel_nasion_mm": {
+    "pronasale": [
+     -36.8,
+     19.2
+    ],
+    "subnasale": [
+     -51.3,
+     4.7
+    ],
+    "labrale_superius": [
+     -63.8,
+     9.4
+    ],
+    "stomion": [
+     -72.5,
+     3.5
+    ],
+    "labrale_inferius": [
+     -79.5,
+     7.2
+    ],
+    "sublabiale": [
+     -89.0,
+     -2.2
+    ],
+    "pogonion": [
+     -99.8,
+     -0.0
+    ],
+    "nasion": [
+     0.0,
+     0.0
+    ],
+    "glabella": [
+     17.3,
+     2.6
+    ],
+    "menton": [
+     -115.0,
+     -22.7
+    ]
+   },
+   "metrics": {
+    "facial_height_mm": 115.0,
+    "upper_face_height_mm": 51.25,
+    "lower_face_height_mm": 63.75,
+    "middle_third_mm": 68.5,
+    "upper_face_to_lower_ratio": 0.8,
+    "nasal_length_mm": 51.46,
+    "nose_tip_projection_mm": 14.55,
+    "brow_ridge_mm": 2.64,
+    "chin_projection_mm": -0.04,
+    "lower_face_projection_mm": -4.74,
+    "nasofrontal_angle_deg": 143.66,
+    "nasolabial_angle_deg": 114.26,
+    "facial_convexity_deg": 172.71,
+    "mentolabial_angle_deg": 124.44,
+    "upper_lip_to_eline_mm": 1.51,
+    "lower_lip_to_eline_mm": -0.96,
+    "face_width_bizygomatic_mm": 127.98,
+    "jaw_width_bigonial_mm": 95.22,
+    "alar_base_width_mm": 28.0,
+    "nose_width_mm": 32.0,
+    "nasal_bridge_width_mm": 18.0,
+    "nasal_bridge_projection_mm": 9.31,
+    "ipd_mm": 59.28,
+    "intercanthal_mm": 40.28,
+    "eye_fissure_width_mm": 20.5,
+    "eye_fissure_height_mm": 7.5,
+    "eye_fissure_area_mm2": 122.9,
+    "canthal_tilt_deg": -0.47,
+    "globe_radius_mm": 11.91,
+    "globe_half_width_mm": 12.79,
+    "corneal_apex_to_nasion_mm": -4.14,
+    "globe_center_forward_to_nasion_mm": -17.14,
+    "brow_over_cornea_mm": 6.78
+   },
+   "eyes": {
+    "left": {
+     "globe_center_x_mm": 29.64,
+     "globe_center_up_mm": 1588.7,
+     "globe_center_forward_mm": 78.18,
+     "globe_radius_mm": 11.91,
+     "globe_mesh_half_width_mm": 12.79,
+     "corneal_apex_forward_mm": 91.18,
+     "fissure_width_mm": 20.5,
+     "fissure_height_mm": 7.5,
+     "fissure_area_mm2": 122.9,
+     "canthal_tilt_deg": -0.47,
+     "inner_canthus_x_mm": 20.14,
+     "inner_canthus_up_mm": 1588.37,
+     "outer_canthus_up_mm": 1588.2
+    },
+    "right": {
+     "globe_center_x_mm": -29.64,
+     "globe_center_up_mm": 1588.7,
+     "globe_center_forward_mm": 78.18,
+     "globe_radius_mm": 11.91,
+     "globe_mesh_half_width_mm": 12.79,
+     "corneal_apex_forward_mm": 91.18,
+     "fissure_width_mm": 20.5,
+     "fissure_height_mm": 7.5,
+     "fissure_area_mm2": 122.9,
+     "canthal_tilt_deg": -0.47,
+     "inner_canthus_x_mm": -20.14,
+     "inner_canthus_up_mm": 1588.37,
+     "outer_canthus_up_mm": 1588.2
+    }
+   },
+   "source": "Nicole1.0.blend",
+   "neutral_rule": "shape-key basis: facs/EyeLook zeroed, identity keys kept, modifiers bypassed, armature REST"
+  },
+  "James": {
+   "landmarks_rel_nasion_mm": {
+    "pronasale": [
+     -42.3,
+     22.6
+    ],
+    "subnasale": [
+     -62.0,
+     3.8
+    ],
+    "labrale_superius": [
+     -65.0,
+     4.1
+    ],
+    "stomion": [
+     -74.3,
+     -1.4
+    ],
+    "labrale_inferius": [
+     -80.8,
+     1.6
+    ],
+    "sublabiale": [
+     -92.3,
+     -6.3
+    ],
+    "pogonion": [
+     -104.5,
+     -4.3
+    ],
+    "nasion": [
+     0.0,
+     0.0
+    ],
+    "glabella": [
+     14.8,
+     3.5
+    ],
+    "menton": [
+     -118.8,
+     -26.2
+    ]
+   },
+   "metrics": {
+    "facial_height_mm": 118.75,
+    "upper_face_height_mm": 62.0,
+    "lower_face_height_mm": 56.75,
+    "middle_third_mm": 76.75,
+    "upper_face_to_lower_ratio": 1.09,
+    "nasal_length_mm": 62.12,
+    "nose_tip_projection_mm": 18.78,
+    "brow_ridge_mm": 3.47,
+    "chin_projection_mm": -4.27,
+    "lower_face_projection_mm": -8.06,
+    "nasofrontal_angle_deg": 138.63,
+    "nasolabial_angle_deg": 130.04,
+    "facial_convexity_deg": 169.02,
+    "mentolabial_angle_deg": 136.32,
+    "upper_lip_to_eline_mm": 7.93,
+    "lower_lip_to_eline_mm": 4.0,
+    "face_width_bizygomatic_mm": 122.22,
+    "jaw_width_bigonial_mm": 95.02,
+    "alar_base_width_mm": 38.0,
+    "nose_width_mm": 49.0,
+    "nasal_bridge_width_mm": 21.0,
+    "nasal_bridge_projection_mm": 11.24,
+    "ipd_mm": 58.25,
+    "intercanthal_mm": 38.75,
+    "eye_fissure_width_mm": 21.88,
+    "eye_fissure_height_mm": 9.25,
+    "eye_fissure_area_mm2": 151.4,
+    "canthal_tilt_deg": 3.46,
+    "globe_radius_mm": 12.44,
+    "globe_half_width_mm": 13.36,
+    "corneal_apex_to_nasion_mm": -11.35,
+    "globe_center_forward_to_nasion_mm": -24.92,
+    "brow_over_cornea_mm": 14.82
+   },
+   "eyes": {
+    "left": {
+     "globe_center_x_mm": 29.29,
+     "globe_center_up_mm": 1634.36,
+     "globe_center_forward_mm": 82.95,
+     "globe_radius_mm": 12.44,
+     "globe_mesh_half_width_mm": 13.36,
+     "corneal_apex_forward_mm": 96.53,
+     "fissure_width_mm": 21.75,
+     "fissure_height_mm": 9.25,
+     "fissure_area_mm2": 150.7,
+     "canthal_tilt_deg": 2.9,
+     "inner_canthus_x_mm": 19.54,
+     "inner_canthus_up_mm": 1632.25,
+     "outer_canthus_up_mm": 1633.36
+    },
+    "right": {
+     "globe_center_x_mm": -28.96,
+     "globe_center_up_mm": 1634.43,
+     "globe_center_forward_mm": 83.47,
+     "globe_radius_mm": 12.44,
+     "globe_mesh_half_width_mm": 13.36,
+     "corneal_apex_forward_mm": 97.04,
+     "fissure_width_mm": 22.0,
+     "fissure_height_mm": 9.25,
+     "fissure_area_mm2": 152.1,
+     "canthal_tilt_deg": 4.02,
+     "inner_canthus_x_mm": -19.21,
+     "inner_canthus_up_mm": 1631.97,
+     "outer_canthus_up_mm": 1633.52
+    }
+   },
+   "source": "James_Sunderland.blend",
+   "neutral_rule": "shape-key basis: facs/EyeLook zeroed, identity keys kept, modifiers bypassed, armature REST"
+  },
+  "Jason": {
+   "landmarks_rel_nasion_mm": {
+    "pronasale": [
+     -48.0,
+     22.5
+    ],
+    "subnasale": [
+     -66.8,
+     3.9
+    ],
+    "labrale_superius": [
+     -73.8,
+     7.0
+    ],
+    "stomion": [
+     -81.8,
+     1.1
+    ],
+    "labrale_inferius": [
+     -88.5,
+     4.3
+    ],
+    "sublabiale": [
+     -99.3,
+     -3.6
+    ],
+    "pogonion": [
+     -113.0,
+     1.3
+    ],
+    "nasion": [
+     0.0,
+     0.0
+    ],
+    "glabella": [
+     11.5,
+     1.2
+    ],
+    "menton": [
+     -134.0,
+     -39.1
+    ]
+   },
+   "metrics": {
+    "facial_height_mm": 134.0,
+    "upper_face_height_mm": 66.75,
+    "lower_face_height_mm": 67.25,
+    "middle_third_mm": 78.25,
+    "upper_face_to_lower_ratio": 0.99,
+    "nasal_length_mm": 66.86,
+    "nose_tip_projection_mm": 18.62,
+    "brow_ridge_mm": 1.18,
+    "chin_projection_mm": 1.31,
+    "lower_face_projection_mm": -2.54,
+    "nasofrontal_angle_deg": 149.07,
+    "nasolabial_angle_deg": 111.19,
+    "facial_convexity_deg": 174.89,
+    "mentolabial_angle_deg": 123.56,
+    "upper_lip_to_eline_mm": 6.77,
+    "lower_lip_to_eline_mm": 4.7,
+    "face_width_bizygomatic_mm": 128.68,
+    "jaw_width_bigonial_mm": 99.39,
+    "alar_base_width_mm": 39.0,
+    "nose_width_mm": 45.0,
+    "nasal_bridge_width_mm": 23.0,
+    "nasal_bridge_projection_mm": 12.02
+   },
+   "eyes": null,
+   "source": "Jason_concept/Jason-concept.blend",
+   "neutral_rule": "shape-key basis: facs/EyeLook zeroed, identity keys kept, modifiers bypassed, armature REST"
+  },
+  "Tina": {
+   "landmarks_rel_nasion_mm": {
+    "pronasale": [
+     -38.0,
+     18.5
+    ],
+    "subnasale": [
+     -51.3,
+     4.8
+    ],
+    "labrale_superius": [
+     -57.5,
+     9.7
+    ],
+    "stomion": [
+     -65.3,
+     -11.4
+    ],
+    "labrale_inferius": [
+     -70.5,
+     5.0
+    ],
+    "sublabiale": [
+     -80.0,
+     -2.9
+    ],
+    "pogonion": [
+     -90.0,
+     -0.6
+    ],
+    "nasion": [
+     0.0,
+     0.0
+    ],
+    "glabella": [
+     12.8,
+     0.7
+    ],
+    "menton": [
+     -101.8,
+     -20.6
+    ]
+   },
+   "metrics": {
+    "facial_height_mm": 101.75,
+    "upper_face_height_mm": 51.25,
+    "lower_face_height_mm": 50.5,
+    "middle_third_mm": 64.0,
+    "upper_face_to_lower_ratio": 1.01,
+    "nasal_length_mm": 51.48,
+    "nose_tip_projection_mm": 13.7,
+    "brow_ridge_mm": 0.7,
+    "chin_projection_mm": -0.6,
+    "lower_face_projection_mm": -5.44,
+    "nasofrontal_angle_deg": 150.82,
+    "nasolabial_angle_deg": 96.42,
+    "facial_convexity_deg": 168.31,
+    "mentolabial_angle_deg": 127.36,
+    "upper_lip_to_eline_mm": 1.6,
+    "lower_lip_to_eline_mm": 1.46,
+    "face_width_bizygomatic_mm": 124.0,
+    "jaw_width_bigonial_mm": 95.64,
+    "alar_base_width_mm": 24.0,
+    "nose_width_mm": 26.0,
+    "nasal_bridge_width_mm": 17.0,
+    "nasal_bridge_projection_mm": 4.5,
+    "ipd_mm": 61.85,
+    "intercanthal_mm": 40.35,
+    "eye_fissure_width_mm": 24.88,
+    "eye_fissure_height_mm": 11.38,
+    "eye_fissure_area_mm2": 227.75,
+    "canthal_tilt_deg": 3.09,
+    "globe_radius_mm": 14.99,
+    "globe_half_width_mm": 14.98,
+    "corneal_apex_to_nasion_mm": -9.15,
+    "globe_center_forward_to_nasion_mm": -24.88,
+    "brow_over_cornea_mm": 9.85
+   },
+   "eyes": {
+    "left": {
+     "globe_center_x_mm": 31.1,
+     "globe_center_up_mm": 1574.45,
+     "globe_center_forward_mm": 51.08,
+     "globe_radius_mm": 15.1,
+     "globe_mesh_half_width_mm": 15.09,
+     "corneal_apex_forward_mm": 66.97,
+     "fissure_width_mm": 25.0,
+     "fissure_height_mm": 11.25,
+     "fissure_area_mm2": 227.3,
+     "canthal_tilt_deg": 2.87,
+     "inner_canthus_x_mm": 20.35,
+     "inner_canthus_up_mm": 1573.44,
+     "outer_canthus_up_mm": 1574.7
+    },
+    "right": {
+     "globe_center_x_mm": -30.75,
+     "globe_center_up_mm": 1574.66,
+     "globe_center_forward_mm": 51.69,
+     "globe_radius_mm": 14.88,
+     "globe_mesh_half_width_mm": 14.87,
+     "corneal_apex_forward_mm": 67.26,
+     "fissure_width_mm": 24.75,
+     "fissure_height_mm": 11.5,
+     "fissure_area_mm2": 228.2,
+     "canthal_tilt_deg": 3.31,
+     "inner_canthus_x_mm": -20.0,
+     "inner_canthus_up_mm": 1573.64,
+     "outer_canthus_up_mm": 1575.07
+    }
+   },
+   "source": "MC Tina - Persona Authored Import/MC Tina - Authored Body and Face.glb",
+   "neutral_rule": "Head prim 0 (skin), prims 2+3 (eyeballs), morph weights 0, direct GLB read"
+  }
+ },
+ "aggregate": {
+  "female": {
+   "alar_base_width_mm": {
+    "min": 24.0,
+    "max": 35.0,
+    "mean": 29.0,
+    "n": 4
+   },
+   "brow_over_cornea_mm": {
+    "min": 6.78,
+    "max": 12.5,
+    "mean": 9.99,
+    "n": 4
+   },
+   "brow_ridge_mm": {
+    "min": 0.7,
+    "max": 2.64,
+    "mean": 1.73,
+    "n": 4
+   },
+   "canthal_tilt_deg": {
+    "min": -0.47,
+    "max": 3.42,
+    "mean": 2.25,
+    "n": 4
+   },
+   "chin_projection_mm": {
+    "min": -5.07,
+    "max": -0.04,
+    "mean": -1.95,
+    "n": 4
+   },
+   "corneal_apex_to_nasion_mm": {
+    "min": -10.0,
+    "max": -4.14,
+    "mean": -8.27,
+    "n": 4
+   },
+   "eye_fissure_area_mm2": {
+    "min": 122.9,
+    "max": 227.75,
+    "mean": 183.84,
+    "n": 4
+   },
+   "eye_fissure_height_mm": {
+    "min": 7.5,
+    "max": 11.38,
+    "mean": 9.63,
+    "n": 4
+   },
+   "eye_fissure_width_mm": {
+    "min": 20.5,
+    "max": 29.0,
+    "mean": 25.47,
+    "n": 4
+   },
+   "face_width_bizygomatic_mm": {
+    "min": 123.25,
+    "max": 130.4,
+    "mean": 126.41,
+    "n": 4
+   },
+   "facial_convexity_deg": {
+    "min": 164.42,
+    "max": 177.23,
+    "mean": 170.67,
+    "n": 4
+   },
+   "facial_height_mm": {
+    "min": 101.75,
+    "max": 121.5,
+    "mean": 112.0,
+    "n": 4
+   },
+   "globe_center_forward_to_nasion_mm": {
+    "min": -28.27,
+    "max": -17.14,
+    "mean": -24.59,
+    "n": 4
+   },
+   "globe_half_width_mm": {
+    "min": 12.79,
+    "max": 16.87,
+    "mean": 15.38,
+    "n": 4
+   },
+   "globe_radius_mm": {
+    "min": 11.91,
+    "max": 16.48,
+    "mean": 14.96,
+    "n": 4
+   },
+   "intercanthal_mm": {
+    "min": 36.1,
+    "max": 40.35,
+    "mean": 38.48,
+    "n": 4
+   },
+   "ipd_mm": {
+    "min": 59.28,
+    "max": 62.6,
+    "mean": 61.35,
+    "n": 4
+   },
+   "jaw_width_bigonial_mm": {
+    "min": 92.52,
+    "max": 110.5,
+    "mean": 98.47,
+    "n": 4
+   },
+   "lower_face_height_mm": {
+    "min": 50.5,
+    "max": 63.75,
+    "mean": 58.19,
+    "n": 4
+   },
+   "lower_face_projection_mm": {
+    "min": -9.87,
+    "max": -2.82,
+    "mean": -5.72,
+    "n": 4
+   },
+   "lower_lip_to_eline_mm": {
+    "min": -0.96,
+    "max": 1.46,
+    "mean": 0.73,
+    "n": 4
+   },
+   "mentolabial_angle_deg": {
+    "min": 124.44,
+    "max": 136.51,
+    "mean": 130.09,
+    "n": 4
+   },
+   "middle_third_mm": {
+    "min": 64.0,
+    "max": 75.25,
+    "mean": 70.62,
+    "n": 4
+   },
+   "nasal_bridge_projection_mm": {
+    "min": 4.5,
+    "max": 10.78,
+    "mean": 8.38,
+    "n": 4
+   },
+   "nasal_bridge_width_mm": {
+    "min": 17.0,
+    "max": 21.0,
+    "mean": 18.5,
+    "n": 4
+   },
+   "nasal_length_mm": {
+    "min": 51.01,
+    "max": 61.94,
+    "mean": 53.97,
+    "n": 4
+   },
+   "nasofrontal_angle_deg": {
+    "min": 143.66,
+    "max": 150.82,
+    "mean": 146.96,
+    "n": 4
+   },
+   "nasolabial_angle_deg": {
+    "min": 96.42,
+    "max": 114.87,
+    "mean": 108.19,
+    "n": 4
+   },
+   "nose_tip_projection_mm": {
+    "min": 13.7,
+    "max": 18.05,
+    "mean": 16.07,
+    "n": 4
+   },
+   "nose_width_mm": {
+    "min": 26.0,
+    "max": 41.0,
+    "mean": 32.5,
+    "n": 4
+   },
+   "upper_face_height_mm": {
+    "min": 51.0,
+    "max": 61.75,
+    "mean": 53.81,
+    "n": 4
+   },
+   "upper_face_to_lower_ratio": {
+    "min": 0.8,
+    "max": 1.03,
+    "mean": 0.93,
+    "n": 4
+   },
+   "upper_lip_to_eline_mm": {
+    "min": 1.51,
+    "max": 4.5,
+    "mean": 2.56,
+    "n": 4
+   }
+  },
+  "male": {
+   "alar_base_width_mm": {
+    "min": 38.0,
+    "max": 39.0,
+    "mean": 38.5,
+    "n": 2
+   },
+   "brow_over_cornea_mm": {
+    "min": 14.82,
+    "max": 14.82,
+    "mean": 14.82,
+    "n": 1
+   },
+   "brow_ridge_mm": {
+    "min": 1.18,
+    "max": 3.47,
+    "mean": 2.33,
+    "n": 2
+   },
+   "canthal_tilt_deg": {
+    "min": 3.46,
+    "max": 3.46,
+    "mean": 3.46,
+    "n": 1
+   },
+   "chin_projection_mm": {
+    "min": -4.27,
+    "max": 1.31,
+    "mean": -1.48,
+    "n": 2
+   },
+   "corneal_apex_to_nasion_mm": {
+    "min": -11.35,
+    "max": -11.35,
+    "mean": -11.35,
+    "n": 1
+   },
+   "eye_fissure_area_mm2": {
+    "min": 151.4,
+    "max": 151.4,
+    "mean": 151.4,
+    "n": 1
+   },
+   "eye_fissure_height_mm": {
+    "min": 9.25,
+    "max": 9.25,
+    "mean": 9.25,
+    "n": 1
+   },
+   "eye_fissure_width_mm": {
+    "min": 21.88,
+    "max": 21.88,
+    "mean": 21.88,
+    "n": 1
+   },
+   "face_width_bizygomatic_mm": {
+    "min": 122.22,
+    "max": 128.68,
+    "mean": 125.45,
+    "n": 2
+   },
+   "facial_convexity_deg": {
+    "min": 169.02,
+    "max": 174.89,
+    "mean": 171.95,
+    "n": 2
+   },
+   "facial_height_mm": {
+    "min": 118.75,
+    "max": 134.0,
+    "mean": 126.38,
+    "n": 2
+   },
+   "globe_center_forward_to_nasion_mm": {
+    "min": -24.92,
+    "max": -24.92,
+    "mean": -24.92,
+    "n": 1
+   },
+   "globe_half_width_mm": {
+    "min": 13.36,
+    "max": 13.36,
+    "mean": 13.36,
+    "n": 1
+   },
+   "globe_radius_mm": {
+    "min": 12.44,
+    "max": 12.44,
+    "mean": 12.44,
+    "n": 1
+   },
+   "intercanthal_mm": {
+    "min": 38.75,
+    "max": 38.75,
+    "mean": 38.75,
+    "n": 1
+   },
+   "ipd_mm": {
+    "min": 58.25,
+    "max": 58.25,
+    "mean": 58.25,
+    "n": 1
+   },
+   "jaw_width_bigonial_mm": {
+    "min": 95.02,
+    "max": 99.39,
+    "mean": 97.2,
+    "n": 2
+   },
+   "lower_face_height_mm": {
+    "min": 56.75,
+    "max": 67.25,
+    "mean": 62.0,
+    "n": 2
+   },
+   "lower_face_projection_mm": {
+    "min": -8.06,
+    "max": -2.54,
+    "mean": -5.3,
+    "n": 2
+   },
+   "lower_lip_to_eline_mm": {
+    "min": 4.0,
+    "max": 4.7,
+    "mean": 4.35,
+    "n": 2
+   },
+   "mentolabial_angle_deg": {
+    "min": 123.56,
+    "max": 136.32,
+    "mean": 129.94,
+    "n": 2
+   },
+   "middle_third_mm": {
+    "min": 76.75,
+    "max": 78.25,
+    "mean": 77.5,
+    "n": 2
+   },
+   "nasal_bridge_projection_mm": {
+    "min": 11.24,
+    "max": 12.02,
+    "mean": 11.63,
+    "n": 2
+   },
+   "nasal_bridge_width_mm": {
+    "min": 21.0,
+    "max": 23.0,
+    "mean": 22.0,
+    "n": 2
+   },
+   "nasal_length_mm": {
+    "min": 62.12,
+    "max": 66.86,
+    "mean": 64.49,
+    "n": 2
+   },
+   "nasofrontal_angle_deg": {
+    "min": 138.63,
+    "max": 149.07,
+    "mean": 143.85,
+    "n": 2
+   },
+   "nasolabial_angle_deg": {
+    "min": 111.19,
+    "max": 130.04,
+    "mean": 120.61,
+    "n": 2
+   },
+   "nose_tip_projection_mm": {
+    "min": 18.62,
+    "max": 18.78,
+    "mean": 18.7,
+    "n": 2
+   },
+   "nose_width_mm": {
+    "min": 45.0,
+    "max": 49.0,
+    "mean": 47.0,
+    "n": 2
+   },
+   "upper_face_height_mm": {
+    "min": 62.0,
+    "max": 66.75,
+    "mean": 64.38,
+    "n": 2
+   },
+   "upper_face_to_lower_ratio": {
+    "min": 0.99,
+    "max": 1.09,
+    "mean": 1.04,
+    "n": 2
+   },
+   "upper_lip_to_eline_mm": {
+    "min": 6.77,
+    "max": 7.93,
+    "mean": 7.35,
+    "n": 2
+   }
+  },
+  "all": {
+   "alar_base_width_mm": {
+    "min": 24.0,
+    "max": 39.0,
+    "mean": 32.17,
+    "n": 6
+   },
+   "brow_over_cornea_mm": {
+    "min": 6.78,
+    "max": 14.82,
+    "mean": 10.96,
+    "n": 5
+   },
+   "brow_ridge_mm": {
+    "min": 0.7,
+    "max": 3.47,
+    "mean": 1.93,
+    "n": 6
+   },
+   "canthal_tilt_deg": {
+    "min": -0.47,
+    "max": 3.46,
+    "mean": 2.49,
+    "n": 5
+   },
+   "chin_projection_mm": {
+    "min": -5.07,
+    "max": 1.31,
+    "mean": -1.79,
+    "n": 6
+   },
+   "corneal_apex_to_nasion_mm": {
+    "min": -11.35,
+    "max": -4.14,
+    "mean": -8.89,
+    "n": 5
+   },
+   "eye_fissure_area_mm2": {
+    "min": 122.9,
+    "max": 227.75,
+    "mean": 177.35,
+    "n": 5
+   },
+   "eye_fissure_height_mm": {
+    "min": 7.5,
+    "max": 11.38,
+    "mean": 9.55,
+    "n": 5
+   },
+   "eye_fissure_width_mm": {
+    "min": 20.5,
+    "max": 29.0,
+    "mean": 24.75,
+    "n": 5
+   },
+   "face_width_bizygomatic_mm": {
+    "min": 122.22,
+    "max": 130.4,
+    "mean": 126.09,
+    "n": 6
+   },
+   "facial_convexity_deg": {
+    "min": 164.42,
+    "max": 177.23,
+    "mean": 171.1,
+    "n": 6
+   },
+   "facial_height_mm": {
+    "min": 101.75,
+    "max": 134.0,
+    "mean": 116.79,
+    "n": 6
+   },
+   "globe_center_forward_to_nasion_mm": {
+    "min": -28.27,
+    "max": -17.14,
+    "mean": -24.65,
+    "n": 5
+   },
+   "globe_half_width_mm": {
+    "min": 12.79,
+    "max": 16.87,
+    "mean": 14.97,
+    "n": 5
+   },
+   "globe_radius_mm": {
+    "min": 11.91,
+    "max": 16.48,
+    "mean": 14.46,
+    "n": 5
+   },
+   "intercanthal_mm": {
+    "min": 36.1,
+    "max": 40.35,
+    "mean": 38.53,
+    "n": 5
+   },
+   "ipd_mm": {
+    "min": 58.25,
+    "max": 62.6,
+    "mean": 60.73,
+    "n": 5
+   },
+   "jaw_width_bigonial_mm": {
+    "min": 92.52,
+    "max": 110.5,
+    "mean": 98.05,
+    "n": 6
+   },
+   "lower_face_height_mm": {
+    "min": 50.5,
+    "max": 67.25,
+    "mean": 59.46,
+    "n": 6
+   },
+   "lower_face_projection_mm": {
+    "min": -9.87,
+    "max": -2.54,
+    "mean": -5.58,
+    "n": 6
+   },
+   "lower_lip_to_eline_mm": {
+    "min": -0.96,
+    "max": 4.7,
+    "mean": 1.94,
+    "n": 6
+   },
+   "mentolabial_angle_deg": {
+    "min": 123.56,
+    "max": 136.51,
+    "mean": 130.04,
+    "n": 6
+   },
+   "middle_third_mm": {
+    "min": 64.0,
+    "max": 78.25,
+    "mean": 72.92,
+    "n": 6
+   },
+   "nasal_bridge_projection_mm": {
+    "min": 4.5,
+    "max": 12.02,
+    "mean": 9.46,
+    "n": 6
+   },
+   "nasal_bridge_width_mm": {
+    "min": 17.0,
+    "max": 23.0,
+    "mean": 19.67,
+    "n": 6
+   },
+   "nasal_length_mm": {
+    "min": 51.01,
+    "max": 66.86,
+    "mean": 57.48,
+    "n": 6
+   },
+   "nasofrontal_angle_deg": {
+    "min": 138.63,
+    "max": 150.82,
+    "mean": 145.92,
+    "n": 6
+   },
+   "nasolabial_angle_deg": {
+    "min": 96.42,
+    "max": 130.04,
+    "mean": 112.33,
+    "n": 6
+   },
+   "nose_tip_projection_mm": {
+    "min": 13.7,
+    "max": 18.78,
+    "mean": 16.95,
+    "n": 6
+   },
+   "nose_width_mm": {
+    "min": 26.0,
+    "max": 49.0,
+    "mean": 37.33,
+    "n": 6
+   },
+   "upper_face_height_mm": {
+    "min": 51.0,
+    "max": 66.75,
+    "mean": 57.33,
+    "n": 6
+   },
+   "upper_face_to_lower_ratio": {
+    "min": 0.8,
+    "max": 1.09,
+    "mean": 0.96,
+    "n": 6
+   },
+   "upper_lip_to_eline_mm": {
+    "min": 1.51,
+    "max": 7.93,
+    "mean": 4.16,
+    "n": 6
+   }
+  }
+ }
+}

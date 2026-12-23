@@ -63,6 +63,7 @@ pub mod person;
 pub mod scan_cast;
 pub mod scan_face;
 pub mod scan_feature;
+pub mod face_measure;
 
 pub use body_shape::{BodyArea, BodyShape, BodyTape};
 pub use living::{LivingSkin, SkinControls};
@@ -80,3 +81,4 @@ pub use person::{Person, PersonError, PersonMesh, PersonRecipe};
 pub use scan_cast::{GroupFace, SCAN_CAST, ScanPerson, scan_person};
 pub use scan_face::{ScanExpression, ScanFaces, ScanGroup};
 pub use scan_feature::ScanFeature;
+pub use face_measure::{FaceLandmark, FaceMeasure, LANDMARK_COUNT, midsagittal_profile};
