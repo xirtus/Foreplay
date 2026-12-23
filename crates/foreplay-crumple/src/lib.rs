@@ -33,6 +33,7 @@ pub(crate) mod wedge;
 pub(crate) mod chassis;
 pub(crate) mod damask_cabin;
 pub(crate) mod hardtop;
+pub(crate) mod spider;
 pub(crate) mod works;
 
 macro_rules! garage {
@@ -98,6 +99,7 @@ garage! {
     madras
     batik
     moleskin
+    sharkskin
 }
 
 /// One vehicle with its gear part way out: `k` = 0 stowed, 1 at work.
