@@ -50,6 +50,12 @@ fn coat(f: K, car: &Car, paint: Option<Vec3>) -> Coat {
     match f {
         K::Paint => Coat { finish: F::Lacquer, color: paint.unwrap_or(Vec3::from(car.trim.paint)) },
         K::Second => Coat { finish: F::Lacquer, color: Vec3::from(car.trim.second) * 0.8 },
+        K::Third => Coat { finish: F::Lacquer, color: Vec3::from(car.trim.carpet) },
+        K::Weave => Coat { finish: F::Cloth, color: Vec3::from(car.trim.seats) },
+        K::GlowBlue => c(F::Lamp, 0.45, 1.6, 4.2),
+        K::GlowAmber => c(F::Lamp, 4.0, 1.7, 0.25),
+        K::GlowRed => c(F::Lamp, 3.6, 0.20, 0.10),
+        K::GlowGreen => c(F::Lamp, 0.35, 3.0, 0.60),
         K::Chrome | K::Mirror => c(F::Polished, 0.80, 0.80, 0.79),
         K::Alloy | K::Silver | K::Tube | K::Brushed => c(F::Stainless, 0.55, 0.55, 0.56),
         K::Steel | K::Iron => c(F::CastIron, 0.14, 0.135, 0.13),
