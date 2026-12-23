@@ -3019,21 +3019,27 @@ mod tests {
                 // where the two-ring throat lining ends. (Pass 2 added the
                 // throat; the old assertion still expected the pass-1 count
                 // and had been stale — and failing — ever since.)
-                let on_grid_border = |v: u32| -> bool {
-                    let vi = v as usize;
-                    vi < 121 * 161
-                        && {
-                            let (i, j) = (vi % 121, vi / 121);
-                            i == 0 || i == 120 || j == 0 || j == 160
-                        }
-                };
+                // `grid_map` maps the 121x161 slots to compacted layer
+                // indices (u32::MAX for the two removed centre slots), so the
+                // perimeter check must go through it after the compaction.
+                let grid_ids: std::collections::HashSet<u32> = g
+                    .grid_map
+                    .iter()
+                    .copied()
+                    .filter(|&v| v != u32::MAX)
+                    .collect();
+                let grid_border: std::collections::HashSet<u32> = (0..121u32 * 161)
+                    .filter(|&slot| {
+                        let (i, j) = (slot % 121, slot / 121);
+                        let border = i == 0 || i == 120 || j == 0 || j == 160;
+                        border && g.grid_map[slot as usize] != u32::MAX
+                    })
+                    .map(|slot| g.grid_map[slot as usize])
+                    .collect();
                 let border_set: std::collections::HashSet<u32> = boundary
                     .iter()
                     .copied()
-                    .filter(|&v| on_grid_border(v))
-                    .collect();
-                let grid_border: std::collections::HashSet<u32> = (0..121u32 * 161)
-                    .filter(|&v| on_grid_border(v))
+                    .filter(|v| grid_border.contains(v))
                     .collect();
                 assert_eq!(
                     border_set, grid_border,
@@ -3042,11 +3048,11 @@ mod tests {
                 let inner: Vec<u32> = boundary
                     .iter()
                     .copied()
-                    .filter(|&v| !on_grid_border(v))
+                    .filter(|v| !grid_border.contains(v))
                     .collect();
                 assert!(!inner.is_empty(), "the open throat ring must be a boundary");
                 assert!(
-                    inner.iter().all(|&v| v as usize >= 121 * 161),
+                    inner.iter().all(|&v| !grid_ids.contains(&v)),
                     "the only non-rim boundary loop must be appended throat vertices"
                 );
                 // Boundary adjacency: every boundary vertex has two boundary
