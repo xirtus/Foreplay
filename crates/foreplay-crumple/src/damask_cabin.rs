@@ -7,7 +7,7 @@ use crate::chassis::Mid;
 use crate::damask_v2::ring;
 use crate::heavy::letters;
 use crate::kit::{Bench, Finish, blob, boxed, ellipse, rod, turned};
-use crate::works::bead;
+use crate::works::{bead, glide};
 use crate::shape::{Curve, Mesh, ease};
 use crate::stitch;
 use crate::tailor::{Bucket, Form, Rest, Sewn, bucket_in, grp, pedals};
@@ -115,7 +115,7 @@ fn panel(b: &mut Bench, on: Board) {
 }
 
 /// A tube swept along steps of `[toward the people, in from the edge]` round an outline.
-fn hoop(on: Board, line: &[Vec2], half: Vec2, steps: &[[f32; 2]], drop: impl Fn(f32) -> f32) -> Mesh {
+pub(crate) fn hoop(on: Board, line: &[Vec2], half: Vec2, steps: &[[f32; 2]], drop: impl Fn(f32) -> f32) -> Mesh {
     let n = line.len();
     let spine = Curve::new(steps);
     Mesh::grid(steps.len() * 6, n, |s, t| {
@@ -243,7 +243,7 @@ pub(crate) fn inside(b: &mut Bench, m: &Mid) {
     let step = Curve::new(&[[0.652, 0.215], [0.662, 0.320], [0.684, 0.372], [0.730, 0.386], [0.792, 0.372]]);
     b.rides("sill carpet ~", Mesh::grid(60, 24, |s, t| { let [y, z] = step.at(step.len() * t); c(1.500 + 1.120 * s, y, z) }), Finish::Carpet, 1.5, "floor tub");
     let post: Vec<Vec3> = crate::shape::path(&m.pillar.map(|p| form.tuck(c(p[0], p[1], p[2]), 0.052)), 0.02);
-    b.rides("pillar lining ~", Mesh::sweep(&post, &ellipse(0.028, 0.016, 24), true, false, |_| Vec3::X, |_| 1.0), Finish::Leather, 0.4, "screen pillar ~");
+    b.rides("pillar lining ~", Mesh::sweep(&post, &ellipse(0.028, 0.016, 24), true, false, |_| Vec3::X, |_| 1.0), Finish::Fascia, 0.4, "screen pillar ~");
     b.rides("kick panel ~", Mesh::grid(20, 14, |s, t| c(1.470 + 0.235 * s, 0.700 + 0.014 * s, 0.300 + 0.505 * t)), Finish::Leather, 0.5, "hinge post ~");
 
     // shelf and roll
@@ -290,10 +290,55 @@ pub(crate) fn inside(b: &mut Bench, m: &Mid) {
     b.lump("heater box", boxed(c(1.335, -0.12, 0.580), [0.190, 0.080, 0.070], 0.02), Finish::Black, 9.0, "heater box");
     b.bolt_once("heater box", "front bulkhead", c(1.420, 0.02, 0.580), 6.0);
     b.bolt_once("heater box", "front bulkhead", c(1.420, -0.26, 0.580), 6.0);
-    b.rides("headlining", Mesh::grid(30, 24, |s, t| c(2.080 + 0.76 * s, 0.205 * (2.0 * t - 1.0), 1.078 - 0.02 * (2.0 * s - 1.0).powi(2))), Finish::Lining, 1.0, "roof backbone");
+    b.rides("headlining", Mesh::grid(40, 30, |s, t| {
+        // turned up at the sides, round the edge of the opening
+        let q = 2.0 * t - 1.0;
+        c(2.060 + 0.79 * s, 0.216 * q, 1.076 - 0.02 * (2.0 * s - 1.0).powi(2) + 0.030 * ease(0.90, 1.0, q.abs()))
+    }), Finish::Fascia, 1.0, "roof backbone");
+    b.rides("header lining", Mesh::grid(14, 50, |s, t| { let y = 0.520 * (2.0 * t - 1.0); form.top(1.965 + 0.100 * s + 0.150 * (y / 0.80).abs().powf(2.2), y, -0.050 - 0.012 * (std::f32::consts::PI * s).sin()) }), Finish::Fascia, 0.6, "screen header");
+    behind(b, &form);
     let glass = Board { o: c(2.030, 0.0, 1.022), lean: 0.12 };
     b.rides("mirror", glass.slab([0.0, 0.0, 0.0], [0.112, 0.029, 0.010], 0.010).with(&rod(c(2.035, 0.0, 1.035), c(2.045, 0.0, 1.082), 0.007)), Finish::Black, 0.4, "screen header");
     b.rides("mirror face", glass.slab([0.0, 0.0, 0.0105], [0.105, 0.0235, 0.0010], 0.0008), Finish::Mirror, 0.05, "screen header");
+}
+
+/// What closes the cabin behind the seats: trim round the back of the door opening, the lining of the
+/// roof there, and a carpeted shelf up to the glass, over the engine.
+fn behind(b: &mut Bench, form: &Form) {
+    let c = |x: f32, y: f32, z: f32| form.c(x, y, z);
+    let edge = |z: f32| glide(&[[0.200, 2.510], [0.326, 2.512], [0.525, 2.692], [0.752, 2.852], [0.870, 2.884], [1.000, 2.872]], z) + 0.012;
+    let trim = Mesh::grid(60, 40, |s, t| {
+        let z = 0.250 + 0.765 * s;
+        let (jamb, back) = (ease(0.0, 0.30, t), ((t - 0.30) / 0.70).max(0.0));
+        let x = edge(z);
+        form.side(x + (2.965 - x).max(0.05) * back, z, -0.018 - 0.105 * jamb - 0.012 * back.min(1.0))
+    });
+    b.rides("rear side trim ~", trim, Finish::Fascia, 1.2, "lock post ~");
+    // padding round the post itself, which runs on up into the hoop
+    let post = |z: f32| glide(&[[0.200, 2.664], [0.470, 2.668], [0.735, 2.712], [0.900, 2.812], [1.000, 2.856]], z);
+    let mut line: Vec<Vec3> = (0..=50).map(|i| { let z = 0.250 + 0.745 * i as f32 / 50.0; form.side(post(z), z, -0.078) }).collect();
+    // the skin has a crease at the waist, the padding has none
+    for _ in 0..14 {
+        for i in 1..50 { line[i] = (line[i - 1] + line[i] * 2.0 + line[i + 1]) * 0.25; }
+    }
+    let round = |t: f32| { let (s, k) = (t * TAU).sin_cos(); let e = |v: f32| v.signum() * v.abs().powf(0.62); Vec2::new(0.064 * e(k), 0.060 * e(s)) };
+    let around: Vec<Vec2> = (0..36).map(|i| round(i as f32 / 36.0)).collect();
+    b.rides("lock post lining ~", Mesh::sweep(&line, &around, true, false, |_| Vec3::X, |_| 1.0), Finish::Fascia, 0.8, "lock post ~");
+    // and from it out to the opening
+    b.rides("lock post web ~", Mesh::grid(50, 12, |s, t| {
+        let z = 0.250 + 0.745 * s;
+        form.side(edge(z) + (post(z) - edge(z)) * t, z, -0.060 - 0.030 * t)
+    }), Finish::Fascia, 0.4, "lock post ~");
+    b.rides("rear headlining", Mesh::grid(20, 60, |s, t| {
+        let y = 0.560 * (2.0 * t - 1.0);
+        form.top(2.835 + 0.180 * s, y, -0.082 + 0.030 * ease(0.12, 0.0, s))
+    }), Finish::Fascia, 0.8, "hoop frame");
+    let line = Curve::new(&[[2.728, 0.770], [2.734, 0.800], [2.760, 0.812], [2.900, 0.815], [3.060, 0.826], [3.160, 0.868], [3.420, 0.938]]);
+    b.rides("parcel shelf", Mesh::grid(50, 60, |s, t| {
+        let [x, z] = line.at(line.len() * s);
+        let q = 2.0 * t - 1.0;
+        form.tuck(c(x, 0.690 * q, z + 0.050 * ease(0.88, 1.0, q.abs())), 0.070)
+    }), Finish::Carpet, 2.5, "engine bulkhead");
 }
 
 /// From the dash down between the seats: hide on the sides and round the edge, black in the middle.

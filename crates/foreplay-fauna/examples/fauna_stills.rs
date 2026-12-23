@@ -80,7 +80,7 @@ struct Shade {
 }
 
 const MAP: usize = 1400;
-const SPAN: f32 = 3.4;
+const SPAN: f32 = 4.6;
 
 impl Shade {
     fn at(&self, p: Vec3) -> Vec3 {
@@ -200,7 +200,11 @@ fn draw(
             let n = (posed[ids[0]].1 * k[0] + posed[ids[1]].1 * k[1] + posed[ids[2]].1 * k[2])
                 .normalize();
             let c = v[0].colour * k[0] + v[1].colour * k[1] + v[2].colour * k[2];
-            let rough = v[0].rough;
+            let rough = if v[0].hair > 0.0 {
+                v[0].rough.max(0.42)
+            } else {
+                v[0].rough
+            };
             let half = (sun - camera.ahead).normalize();
             let power = 2.0 / rough.powi(4).max(1e-5);
             let shine =
@@ -239,12 +243,21 @@ fn draw(
             let lie = mix(&|i| posed[i].2);
             let colour = mix(&|i| body.vertices[i].colour) * (0.78 + 0.44 * dice());
             let long = body.vertices[ids[0]].hair * (0.7 + 0.6 * dice());
-            let stray = vec3(dice() - 0.5, dice() - 0.5, dice() - 0.5) * 0.45;
-            let way = (lie + n * 0.42 + stray).normalize();
+            // Long hair lies flat along its lock.
+            let tame = if long > 0.025 && body.vertices[ids[0]].rough < 0.5 {
+                0.12
+            } else {
+                1.0
+            };
+            let stray = vec3(dice() - 0.5, dice() - 0.5, dice() - 0.5) * 0.45 * tame;
+            let way = (lie + n * 0.42 * tame + stray).normalize();
             let lit = shade.lit(root + n * 0.012, 0.004);
             let shine = {
                 let s = way.dot((sun - camera.ahead).normalize());
-                (1.0 - s * s).max(0.0).powf(30.0) * 0.045 * lit
+                (1.0 - s * s).max(0.0).powf(30.0)
+                    * 0.045
+                    * lit
+                    * (1.6 - body.vertices[ids[0]].rough).powi(6)
             };
             let steps = 5;
             for j in 0..steps {
@@ -279,8 +292,10 @@ fn main() {
     let (out, who, what) = (get(0, "fauna.png"), get(1, "deer"), get(2, "stand"));
     let frames: usize = get(3, "1").parse().unwrap_or(1);
     let view = get(4, "side");
+    let seed = get(5, "3").parse().unwrap_or(3);
     let plan = match who.as_str() {
         "buck" => Plan::buck(3),
+        "horse" => Plan::horse(seed),
         _ => Plan::deer(3),
     };
     let body = plan.grow(if frames > 1 { 0.009 } else { 0.0055 });
@@ -301,7 +316,8 @@ fn main() {
     let (speed, head) = match what.as_str() {
         "walk" => (1.25, Head::Easy),
         "trot" => (3.2, Head::Easy),
-        "gallop" => (9.5, Head::Easy),
+        "canter" => (6.0, Head::Easy),
+        "gallop" => (if who == "horse" { 13.0 } else { 9.5 }, Head::Easy),
         "graze" => (0.0, Head::Ground),
         "alert" => (0.0, Head::Look(vec3(4.0, 1.0, 5.0))),
         _ => (0.0, Head::Easy),
@@ -334,14 +350,23 @@ fn main() {
     let rows = frames.div_ceil(columns);
     let mut sheet = image::RgbImage::new((w * columns) as u32, (h * rows) as u32);
     for f in 0..frames {
-        let c = walker.at + vec3(0.0, 0.72, 0.05);
+        let k = plan.hip / 0.85;
+        let c = walker.at + vec3(0.0, 0.72, 0.05) * k;
         let camera = match view.as_str() {
-            "front" => Camera::new(c + vec3(1.7, 0.35, 3.6), c, 1.9),
-            "back" => Camera::new(c + vec3(2.2, 0.7, -3.4), c, 1.9),
-            "head" => Camera::new(c + vec3(1.15, 0.62, 1.55), c + vec3(0.02, 0.50, 0.62), 1.9),
-            "legs" => Camera::new(c + vec3(2.6, -0.2, 0.9), c + vec3(0.0, -0.40, 0.0), 2.2),
+            "front" => Camera::new(c + vec3(1.7, 0.35, 3.6) * k, c, 1.9),
+            "back" => Camera::new(c + vec3(2.2, 0.7, -3.4) * k, c, 1.9),
+            "head" => Camera::new(
+                c + vec3(1.15, 0.62, 1.55) * k,
+                c + vec3(0.02, 0.50, 0.62) * k,
+                1.9,
+            ),
+            "legs" => Camera::new(
+                c + vec3(2.6, -0.2, 0.9) * k,
+                c + vec3(0.0, -0.40, 0.0) * k,
+                2.2,
+            ),
             _ => Camera::new(
-                c + vec3(4.2, 0.25, 0.6),
+                c + vec3(4.2, 0.25, 0.6) * k,
                 c,
                 if speed > 5.0 { 1.75 } else { 2.1 },
             ),

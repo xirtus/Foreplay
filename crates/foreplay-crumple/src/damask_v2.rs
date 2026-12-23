@@ -7,7 +7,7 @@
 use crate::chassis::Mid;
 use crate::damask::{self, Exhaust};
 use crate::damask_cabin;
-use crate::kit::{Bench, Car, Finish, Piece, boxed, laminated, toughened, turned};
+use crate::kit::{Bench, Car, Trim, Finish, Piece, boxed, laminated, toughened, turned};
 use crate::rig::Fix;
 use crate::shape::{Mesh, ease, path};
 use crate::tailor::*;
@@ -15,7 +15,7 @@ use crate::works::{beam, bead, glide, smooth_max};
 use bevy_math::{Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-pub const CAR: Car = Car { name: "damask-v2", make, ..damask::CAR };
+pub const CAR: Car = Car { name: "damask-v2", trim: Trim { seats: [0.098, 0.100, 0.107], carpet: [0.060, 0.061, 0.065], ..damask::CAR.trim }, make, ..damask::CAR };
 
 const FORM: Form = Form { skin: body, axle: 0.925, rear: 3.333, tail: 4.267 };
 const AXLE: f32 = FORM.axle;
@@ -508,12 +508,16 @@ fn lids(b: &mut Bench, sheet: &Mesh) {
     }, "scuttle panel");
 }
 
-fn make() -> (Vec<Piece>, Vec<Fix>) {
+fn make() -> (Vec<Piece>, Vec<Fix>) { build(|_, _| ()) }
+
+/// The whole car, with `more` put into its cabin.
+pub(crate) fn build(more: impl Fn(&mut Bench, &Form)) -> (Vec<Piece>, Vec<Fix>) {
     let mut b = Bench::default();
     let m = Mid { form: FORM, ends: [0.250, 4.020], ..damask::chassis() };
     damask::frame(&mut b, &m);
     damask::works(&mut b, &m, &Exhaust { silencer: [4.020, 0.352], tip: [[4.030, 0.440, 0.345], [4.140, 0.535, 0.338], [4.262, 0.585, 0.322]] });
     damask_cabin::inside(&mut b, &m);
+    more(&mut b, &FORM);
     panels(&mut b);
     damask::joints(&mut b, &FORM, &[
         ("front lower fascia", "front bumper"), ("front lower fascia", "front valance"), ("rear lower fascia", "rear bumper"), ("rear lower fascia", "rear valance"),

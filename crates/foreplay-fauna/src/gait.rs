@@ -5,7 +5,7 @@
 //! is, and the leg above it bends to reach it. In the air it swings to where
 //! the body will need it next.
 
-use crate::plan::{Plan, bone, dice};
+use crate::plan::{Gait, Plan, bone, dice};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use std::f32::consts::{PI, TAU};
 
@@ -68,18 +68,6 @@ struct Foot {
     fold: f32,
 }
 
-/// When each leg lands, as a part of the stride: left front, right front, left
-/// hind, right hind. Walk, trot, gallop.
-const LANDS: [[f32; 4]; 3] = [
-    [0.25, 0.75, 0.0, 0.5],
-    [0.5, 1.0, 0.0, 0.5],
-    [0.60, 0.48, 0.0, 0.10],
-];
-/// The part of the stride that a foot spends on the ground.
-const DUTY: [f32; 3] = [0.64, 0.43, 0.24];
-/// How high a foot is lifted, in hip heights.
-const LIFT: [f32; 3] = [0.09, 0.16, 0.22];
-
 /// One moving animal.
 #[derive(Clone, Debug)]
 pub struct Walker {
@@ -90,7 +78,7 @@ pub struct Walker {
     pub speed: f32,
     /// 0..1 through the stride.
     pub phase: f32,
-    /// 0 walk, 1 trot, 2 gallop, and between while it changes.
+    /// Which of [`Plan::gaits`], and between two while it changes.
     pub gait: f32,
     feet: [Foot; 4],
     /// Bends of neck, nape and head, then the turn, each with its speed.
@@ -101,7 +89,18 @@ pub struct Walker {
     /// How far the shoulders are let down to reach the ground.
     bow: f32,
     alarm: f32,
+    /// Where long hair blows, with its speed.
+    stream: (Vec3, Vec3),
     time: f32,
+}
+
+/// An animal in the middle of a movement.
+#[derive(Clone, Debug)]
+pub struct Pose {
+    /// Every bone: its turn, and where it starts.
+    pub joints: Vec<(Quat, Vec3)>,
+    /// How far the end of a loose lock is blown from where it would hang.
+    pub stream: Vec3,
 }
 
 fn ease(t: f32) -> f32 {
@@ -115,12 +114,6 @@ fn toward(x: f32, to: f32, rate: f32, dt: f32) -> f32 {
 fn flat(yaw: f32, x: f32, z: f32) -> Vec2 {
     let (s, c) = yaw.sin_cos();
     vec2(c * x + s * z, c * z - s * x)
-}
-
-/// A value between the gaits.
-fn between(row: impl Fn(usize) -> f32, gait: f32) -> f32 {
-    let i = (gait as usize).min(1);
-    row(i) + (row(i + 1) - row(i)) * (gait - i as f32)
 }
 
 type Joint = (Quat, Vec3);
@@ -156,8 +149,16 @@ impl Walker {
             lean: 0.0,
             bow: 0.0,
             alarm: 0.0,
+            stream: (Vec3::ZERO, Vec3::ZERO),
             time: 0.0,
         }
+    }
+
+    /// A value between the gait it leaves and the one it takes.
+    fn between(&self, of: impl Fn(&Gait) -> f32) -> f32 {
+        let g = &self.plan.gaits;
+        let i = (self.gait as usize).min(g.len() - 2);
+        of(&g[i]) + (of(&g[i + 1]) - of(&g[i])) * (self.gait - i as f32)
     }
 
     /// Length of one stride at this speed (after R. McNeill Alexander).
@@ -196,31 +197,16 @@ impl Walker {
         self.alarm = toward(self.alarm, want.alarm, 6.0, dt);
 
         let froude = self.speed * self.speed / (9.81 * h);
-        let gait = match self.gait {
-            g if g < 0.5 => {
-                if froude > 0.55 {
-                    1.0
-                } else {
-                    0.0
-                }
-            }
-            g if g < 1.5 => {
-                if froude > 3.2 {
-                    2.0
-                } else if froude < 0.40 {
-                    0.0
-                } else {
-                    1.0
-                }
-            }
-            _ => {
-                if froude < 2.4 {
-                    1.0
-                } else {
-                    2.0
-                }
-            }
-        };
+        // It changes up when the next gait pays, and back a little later.
+        let now = self.gait.round() as usize;
+        let gaits = &self.plan.gaits;
+        let gait = if gaits.get(now + 1).is_some_and(|g| froude > g.from) {
+            now + 1
+        } else if froude < gaits[now].from * 0.73 {
+            now - 1
+        } else {
+            now
+        } as f32;
         let rate = self.speed / self.stride();
         self.gait += (gait - self.gait).clamp(-1.6 * rate * dt, 1.6 * rate * dt);
         let moving = self.speed > 0.08;
@@ -245,15 +231,31 @@ impl Walker {
             dt,
         );
         self.drop = toward(self.drop, self.short(), 24.0, dt);
-        let bow = if want.head == Head::Ground { 1.0 } else { 0.0 };
+        let bow = if want.head == Head::Ground {
+            self.plan.bow
+        } else {
+            0.0
+        };
         self.bow = toward(self.bow, bow, 3.5, dt);
         self.carry(dt, want, &ground);
+
+        // Long hair trails behind the speed, and swings against every stride.
+        let bob =
+            self.between(|g| g.bob[0] * (TAU * g.bob[1] * (self.phase - g.bob[2] - 0.12)).cos());
+        let go = 1.0 - (-0.16 * self.speed).exp();
+        let gust = (self.time * 1.3).sin() * 0.018 + (self.time * 3.1).sin() * 0.009;
+        let to = vec3(-way.x, 0.55, -way.y) * go * 0.42 * h
+            + vec3(way.y, 0.0, -way.x) * gust
+            + Vec3::Y * bob * (rate * 1.4).min(3.0) * h;
+        let (x, v) = &mut self.stream;
+        *v += (110.0 * (to - *x) - 11.0 * *v) * dt;
+        *x += *v * dt;
     }
 
     fn walk(&mut self, dt: f32, rate: f32, moving: bool, ground: &impl Fn(Vec2) -> f32) {
         let h = self.plan.hip;
-        let duty = between(|i| DUTY[i], self.gait);
-        let lift = between(|i| LIFT[i], self.gait) * h;
+        let duty = self.between(|g| g.duty);
+        let lift = self.between(|g| g.lift) * h;
         // Faster, it pushes off further over the tip of the hoof.
         let push = 0.55 + 0.45 * self.gait.min(1.0);
         let any_up = self.feet.iter().any(|f| f.air.is_some());
@@ -261,7 +263,7 @@ impl Walker {
         for i in 0..4 {
             let home = self.plan.bones[self.plan.legs[i].foot].tail;
             let front = i < 2;
-            let lands = between(|g| LANDS[g][i], self.gait);
+            let lands = self.between(|g| g.lands[i]);
             let part = (self.phase - lands).rem_euclid(1.0);
             let mut f = self.feet[i];
             let under = |ahead: f32| {
@@ -311,7 +313,7 @@ impl Walker {
                         0.0
                     };
                     let load = if moving {
-                        (PI * (part / duty).min(1.0)).sin() * 0.10 * self.gait
+                        (PI * (part / duty).min(1.0)).sin() * 0.10 * self.gait.min(2.0)
                     } else {
                         0.0
                     };
@@ -325,11 +327,12 @@ impl Walker {
 
     /// Head and neck, moved like something with weight.
     fn carry(&mut self, dt: f32, want: &Intent, ground: &impl Fn(Vec2) -> f32) {
-        let run = (self.gait - 1.0).max(0.0);
+        let run = self.between(|g| g.rush);
+        let easy = self.plan.easy;
         let easy = [
-            0.22 + 0.22 * run,
-            0.10 + 0.05 * run,
-            -0.22 - 0.12 * run,
+            easy[0] + 0.22 * run,
+            easy[1] + 0.05 * run,
+            easy[2] - 0.12 * run,
             0.0,
         ];
         let to = match want.head {
@@ -339,14 +342,14 @@ impl Walker {
                 let (mut lo, mut hi) = (0.0, 1.25);
                 for _ in 0..14 {
                     let r = 0.5 * (lo + hi);
-                    let m = self.mouth(Self::reach(r));
+                    let m = self.mouth(self.reach(r));
                     if m.y > ground(vec2(m.x, m.z)) + 0.012 {
                         lo = r
                     } else {
                         hi = r
                     }
                 }
-                Self::reach(lo)
+                self.reach(lo)
             }
             Head::Look(p) => {
                 let d = Quat::from_rotation_y(-self.yaw) * (p - self.at)
@@ -366,8 +369,9 @@ impl Walker {
     }
 
     /// The bends of a neck that goes all the way down.
-    fn reach(r: f32) -> [f32; 4] {
-        [1.40 * r, 0.66 * r, -1.12 * r, 0.0]
+    fn reach(&self, r: f32) -> [f32; 4] {
+        let g = self.plan.graze;
+        [g[0] * r, g[1] * r, g[2] * r, 0.0]
     }
 
     fn mouth(&self, neck: [f32; 4]) -> Vec3 {
@@ -410,20 +414,15 @@ impl Walker {
 
     fn trunk(&self, pose: &mut [Joint]) {
         let h = self.plan.hip;
-        let (g, ph) = (self.gait, self.phase);
+        let ph = self.phase;
         let go = (self.speed / (0.6 * h)).min(1.0);
-        let duty = between(|i| DUTY[i], g);
-        let weight = |i: f32| (1.0 - (g - i).abs()).max(0.0) * go;
-        let (walk, trot, run) = (weight(0.0), weight(1.0), weight(2.0));
-        let wave = |k: f32, at: f32| (TAU * (k * ph - at)).cos();
+        let wave = |k: f32, at: f32| (TAU * k * (ph - at)).cos();
         // Lowest when the legs are loaded, highest in the air.
-        let bob = -0.010 * walk * wave(2.0, duty)
-            - 0.026 * trot * wave(2.0, duty)
-            - 0.040 * run * wave(2.0, 0.30);
-        let rock = 0.012 * walk * wave(2.0, 0.1) - 0.085 * run * wave(1.0, 0.17);
-        let sway = 0.020 * walk * wave(1.0, 0.32);
-        let arch = 0.02 + 0.24 * run * wave(1.0, 0.95) + 0.03 * run;
-        let breath = 0.004 * (self.time * (1.6 + 2.5 * self.gait)).sin();
+        let bob = -go * self.between(|g| g.bob[0] * wave(g.bob[1], g.bob[2]));
+        let rock = -go * self.between(|g| g.rock[0] * wave(g.rock[1], g.rock[2]));
+        let sway = go * self.between(|g| g.sway) * wave(1.0, 0.32);
+        let arch = 0.02 + go * self.between(|g| g.arch[0] * (wave(1.0, g.arch[1]) + 0.12));
+        let breath = 0.004 * (self.time * (1.6 + 2.0 * self.gait)).sin();
 
         let turn = Quat::from_rotation_y(self.yaw)
             * Quat::from_rotation_x(self.pitch + rock + 0.13 * self.bow)
@@ -450,7 +449,7 @@ impl Walker {
     fn head(&self, pose: &mut [Joint], n: [f32; 4]) {
         let go = (self.speed / (0.6 * self.plan.hip)).min(1.0);
         let walk = (1.0 - self.gait).max(0.0) * go;
-        let run = (self.gait - 1.0).max(0.0) * go;
+        let run = self.between(|g| g.rush) * go;
         let nod = 0.045 * walk * (TAU * (2.0 * self.phase - 0.35)).cos()
             + 0.10 * run * (TAU * (self.phase - 0.20)).cos();
         let bend = |down: f32, side: f32| Quat::from_rotation_y(side) * Quat::from_rotation_x(down);
@@ -459,8 +458,8 @@ impl Walker {
         self.joint(pose, bone::HEAD, bend(n[2] - nod, n[3] * 0.36));
     }
 
-    /// Every bone: its turn, and where it starts. See [`crate::Body::posed`].
-    pub fn pose(&self) -> Vec<(Quat, Vec3)> {
+    /// The animal as it is now. See [`crate::Body::posed`].
+    pub fn pose(&self) -> Pose {
         let mut pose = vec![(Quat::IDENTITY, Vec3::ZERO); self.plan.bones.len()];
         self.trunk(&mut pose);
         self.head(&mut pose, self.neck.map(|n| n.0));
@@ -473,7 +472,7 @@ impl Walker {
             );
             let flick = (beat.fract() * 7.0).min(1.0) * ((1.0 - beat.fract()) * 7.0).min(1.0);
             let turned = side * (0.55 * (own - 0.35) * flick + 0.25) * (1.0 - self.alarm);
-            let back = -0.55 * (self.gait - 1.0).max(0.0);
+            let back = -0.55 * self.between(|g| g.rush);
             self.joint(
                 &mut pose,
                 id,
@@ -489,12 +488,15 @@ impl Walker {
         self.joint(
             &mut pose,
             bone::TAIL,
-            Quat::from_rotation_z(wag) * Quat::from_rotation_x(0.05 + 2.2 * self.alarm),
+            Quat::from_rotation_z(wag) * Quat::from_rotation_x(0.05 + self.plan.flag * self.alarm),
         );
         for i in 0..4 {
             self.leg(&mut pose, i);
         }
-        pose
+        Pose {
+            joints: pose,
+            stream: self.stream.0,
+        }
     }
 
     fn leg(&self, pose: &mut [Joint], i: usize) {
