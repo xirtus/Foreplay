@@ -53,7 +53,7 @@ pub struct Vertex {
     pub fresh: f32,
     /// Open air around the point.
     pub open: f32,
-    /// Calcite laid over the rock.
+    /// Calcite laid over the rock. In a mined tunnel, 1 where it was blasted.
     pub calcite: f32,
     pub wet: f32,
     /// Clay, sand and grit of the floor.
@@ -258,7 +258,7 @@ pub fn carve(spec: &CaveSpec, ground: Option<Ground>) -> Result<Cave, String> {
     // proud corners wear back a little
     let proud = g.solid((h * 2.5).max(0.14));
     let wear = if spec.kind == CaveKind::Hewn {
-        0.04
+        0.10 - 0.06 * spec.blasted
     } else {
         0.22
     };
@@ -534,6 +534,9 @@ impl<'a> Look<'a> {
                 calcite = calcite.max(smooth(0.35, 0.05, pool));
             }
         }
+        if self.spec.kind == CaveKind::Hewn {
+            calcite = s.blast;
+        }
         Vertex {
             pos: p.to_array(),
             normal: n.to_array(),
@@ -542,7 +545,11 @@ impl<'a> Look<'a> {
             open: self.open(p),
             calcite,
             wet: wet.clamp(0.0, 1.0),
-            dirt: dirt * (1.0 - calcite),
+            dirt: if self.spec.kind == CaveKind::Hewn {
+                dirt
+            } else {
+                dirt * (1.0 - calcite)
+            },
         }
     }
 }

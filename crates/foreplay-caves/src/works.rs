@@ -430,7 +430,7 @@ fn wood(m: &mut Piece, b: &Beam, detail: f32) {
         } else {
             // sawn, with corners that wore round
             let p = 1.0 / (libm::powf(c.abs(), 14.0) + libm::powf(s.abs(), 14.0)).powf(1.0 / 14.0);
-            let chip = 1.0 - 0.16 * smooth(0.25, 0.75, noise(o + Vec3::new(c, s, z * 3.0)));
+            let chip = 1.0 - 0.75 * smooth(-0.05, 0.6, noise(o + Vec3::new(c, s, z * 3.0)));
             let p = 1.0 + (p - 1.0) * chip;
             x = c * p * b.half.x;
             y = s * p * b.half.y;
@@ -440,6 +440,10 @@ fn wood(m: &mut Piece, b: &Beam, detail: f32) {
         // grain runs along: quick to change across, slow along
         let g = Vec3::new(x * 95.0, y * 95.0, z * 1.1) + o;
         let mut d = 0.0016 * noise(g) + 0.0011 * noise(g * Vec3::new(2.2, 2.2, 1.7));
+        // knocks, rot and axe cuts
+        let knock = noise(o + Vec3::new(x * 9.0, y * 9.0, z * 4.5));
+        d -= size * 0.10 * smooth(0.10, 0.55, knock);
+        d -= size * 0.035 * noise(o + Vec3::new(x * 22.0, y * 22.0, z * 9.0)).abs();
         for (at, wide, deep, seat) in &splits {
             let bend = 0.10 * noise(Vec3::new(z * 1.7, *at, 3.0)) + 0.18 * (k - 0.5) * (seat - 0.5);
             let gap = (t - at - bend + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)

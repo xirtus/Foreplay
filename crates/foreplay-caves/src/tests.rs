@@ -228,9 +228,13 @@ fn pools_hold_water_over_their_beds() {
 #[test]
 fn miners_leave_room_to_walk() {
     for seed in 1..4 {
-        let s = hall(CaveKind::Hewn, seed);
+        let mut s = hall(CaveKind::Hewn, seed);
+        s.works.drain = 0.16;
+        // cut with picks, changing on the way, blasted
+        s.blasted = [0.0, 0.5, 1.0][seed as usize - 1];
         let c = carve(&s, None).unwrap();
         let line = space::curve(&s.routes[0]);
+        assert!(c.walk.ok(&s.walker), "{:?}", c.walk);
         let count = |part| c.works.iter().filter(|w| w[0].part == part).count();
         assert!(count(Part::Timber) > 8, "{}", count(Part::Timber));
         assert!(count(Part::Iron) >= 6, "{}", count(Part::Iron));
@@ -279,6 +283,33 @@ fn miners_leave_room_to_walk() {
     };
     let c = carve(&s, None).unwrap();
     assert!(c.works.is_empty() && c.water.indices.is_empty());
+}
+
+#[test]
+fn a_tunnel_changes_from_picked_to_blasted() {
+    let mut s = CaveSpec::blasted(5);
+    s.cell = 0.16;
+    s.blasted = 0.5;
+    s.routes.push(vec![
+        Stop::new(Vec3::new(0.0, 0.0, -20.0), 1.3, 2.6),
+        Stop::new(Vec3::new(1.0, 0.0, 20.0), 1.3, 2.6),
+    ]);
+    let share = |s: &CaveSpec| {
+        let c = carve(s, None).unwrap();
+        let all: Vec<f32> = c
+            .tiles
+            .iter()
+            .flat_map(|t| &t.levels[0].vertices)
+            .map(|v| v.calcite)
+            .collect();
+        all.iter().sum::<f32>() / all.len() as f32
+    };
+    let half = share(&s);
+    assert!((0.2..0.8).contains(&half), "{half}");
+    s.blasted = 0.0;
+    assert_eq!(share(&s), 0.0);
+    s.blasted = 1.0;
+    assert_eq!(share(&s), 1.0);
 }
 
 #[test]

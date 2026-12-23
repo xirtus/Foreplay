@@ -20,6 +20,8 @@ pub struct Here {
     pub drill: f32,
     /// 1 where the rock broke along its drill holes, 0 where it broke as it liked.
     pub trim: f32,
+    /// 1 where the tunnel was blasted, 0 where picks cut it.
+    pub blast: f32,
 }
 
 /// Where a point lies along a route, seen from above.
@@ -253,6 +255,8 @@ impl<'s> Space<'s> {
         let walker = self.spec.walker;
         let mut route = f32::INFINITY;
         let (mut drill, mut trim) = (FAR, 0.0f32);
+        // the kind of cutting in the passage we are deepest in
+        let mut cut = (f32::NEG_INFINITY, 0.0f32);
         for (n, _) in self.spec.routes.iter().enumerate() {
             let mut c = FAR;
             let mut side = f32::INFINITY;
@@ -280,9 +284,13 @@ impl<'s> Space<'s> {
                 let mut bank = smooth(w * 0.55, w * 1.6, l) * 0.42 * w.min(1.5) * heap.max(0.1);
                 if self.spec.kind == CaveKind::Hewn {
                     let run = leg.run + t * leg.a.at.distance(leg.b.at);
+                    let blast = self.blast(run);
+                    if d > cut.0 {
+                        cut = (d, blast);
+                    }
                     let (o, hole) = drilled(q, side, u, w, h, run, d);
-                    d += o;
-                    if d.abs() < 1.0 {
+                    d += o * blast;
+                    if d.abs() < 1.0 && blast > 0.5 {
                         let on = smooth(-0.12, 0.25, noise(q * 0.42 + Vec3::splat(71.0)));
                         if on > trim {
                             trim = on;
@@ -292,7 +300,7 @@ impl<'s> Space<'s> {
                     // muck that nobody shovelled out lies in heaps against the left wall
                     let much = smooth(0.05, 0.50, noise(Vec3::new(3.0, run * 0.42, 8.0)));
                     if side < 0.0 {
-                        bank += 0.55 * much * smooth(w * 0.52, w * 1.15, l);
+                        bank += 0.55 * blast * much * smooth(w * 0.52, w * 1.15, l);
                     } else if self.spec.works.drain > 0.0 {
                         bank *= 0.15;
                     }
@@ -328,6 +336,7 @@ impl<'s> Space<'s> {
             clear,
             drill,
             trim,
+            blast: cut.1,
         }
     }
 
@@ -390,6 +399,19 @@ impl<'s> Space<'s> {
         let edge = (a.side - (a.half - 0.10)).abs();
         let wander = 0.05 * noise(Vec3::new(a.run * 1.3, 5.0, 2.0));
         y - works.drain * smooth(0.30, 0.10, edge + wander)
+    }
+
+    /// How much of the rock was blasted at this distance along a route.
+    fn blast(&self, run: f32) -> f32 {
+        let share = self.spec.blasted;
+        if share <= 0.0 || share >= 1.0 {
+            return share;
+        }
+        // stretches of some ten metres; the first ones already show both kinds
+        let n = 0.5
+            + 0.75 * noise(Vec3::new(run * 0.16, 17.0, self.off.x))
+            + 0.12 * noise(Vec3::new(run * 0.9, 23.0, self.off.x));
+        smooth(1.0 - share - 0.07, 1.0 - share + 0.07, n)
     }
 
     /// Rise of the track over the planned floor.

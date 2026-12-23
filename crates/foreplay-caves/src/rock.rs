@@ -301,30 +301,46 @@ impl Walls<'_> {
                 vault + 0.045 * thin + 0.05 * (0.5 - hard) + 0.10 * noise(q * 0.9)
             }
             CaveKind::Hewn => {
-                // Blasting opens the joints the rock already has: flat faces that all look the
-                // same few ways, stepping from one to the next. Along the drill holes it broke
-                // to the line.
-                let a = &self.blocks.axes;
-                let j = Vec3::new(q.dot(a[0]), q.dot(a[1]) * 0.75, q.dot(a[2]) * 1.35);
-                let near = smooth(1.2, 0.5, vault.abs());
-                let free = 1.0 - 0.72 * here.trim;
-                let mut d = vault + 0.05 * noise(q * 0.7) + 0.05 * (1.0 - here.trim);
-                if near > 0.0 {
-                    let big = split(j * 1.05 + Vec3::splat(11.0));
-                    let mid = split(Vec3::new(j.y, j.z, j.x) * 2.5);
-                    let small = split(Vec3::new(j.z, j.x, j.y) * 6.3 + Vec3::splat(3.0));
-                    let chips = split(j * 14.0);
-                    let crumbs = smooth(-0.35, 0.25, noise(q * 0.9 + Vec3::splat(27.0)));
-                    // some seams let whole slabs go
-                    let slab = split(j * Vec3::new(0.8, 0.8, 2.2) + Vec3::splat(51.0));
-                    d += near
-                        * (0.50 * free * big
-                            + 0.34 * free * smooth(0.02, 0.10, slab) * 0.5
-                            + 0.26 * (0.35 + 0.65 * free) * mid
-                            + 0.13 * (0.45 + 0.55 * crumbs) * small
-                            + 0.045 * (0.3 + 0.7 * crumbs) * chips);
-                }
-                d = d.max(here.drill);
+                let blast = here.blast;
+                let pick = if blast < 1.0 {
+                    // the rock broke past the line in big flat faces, and the pick squared up the rest
+                    vault
+                        + 0.15 * facet(q * 1.05 + Vec3::splat(11.0))
+                        + 0.13 * facet(q * 2.6)
+                        + 0.07 * facet(q * 5.6 + Vec3::splat(3.0))
+                        + 0.05 * noise(q * 0.7)
+                } else {
+                    0.0
+                };
+                let shot = if blast > 0.0 {
+                    // Blasting opens the joints the rock already has: flat faces that all look the
+                    // same few ways, stepping from one to the next. Along the drill holes it broke
+                    // to the line.
+                    let a = &self.blocks.axes;
+                    let j = Vec3::new(q.dot(a[0]), q.dot(a[1]) * 0.75, q.dot(a[2]) * 1.35);
+                    let near = smooth(1.2, 0.5, vault.abs());
+                    let free = 1.0 - 0.72 * here.trim;
+                    let mut d = vault + 0.05 * noise(q * 0.7) + 0.05 * (1.0 - here.trim);
+                    if near > 0.0 {
+                        let big = split(j * 1.05 + Vec3::splat(11.0));
+                        let mid = split(Vec3::new(j.y, j.z, j.x) * 2.5);
+                        let small = split(Vec3::new(j.z, j.x, j.y) * 6.3 + Vec3::splat(3.0));
+                        let chips = split(j * 14.0);
+                        let crumbs = smooth(-0.35, 0.25, noise(q * 0.9 + Vec3::splat(27.0)));
+                        // some seams let whole slabs go
+                        let slab = split(j * Vec3::new(0.8, 0.8, 2.2) + Vec3::splat(51.0));
+                        d += near
+                            * (0.50 * free * big
+                                + 0.34 * free * smooth(0.02, 0.10, slab) * 0.5
+                                + 0.26 * (0.35 + 0.65 * free) * mid
+                                + 0.13 * (0.45 + 0.55 * crumbs) * small
+                                + 0.045 * (0.3 + 0.7 * crumbs) * chips);
+                    }
+                    d.max(here.drill)
+                } else {
+                    0.0
+                };
+                let d = pick + (shot - pick) * blast;
                 self.broken(bent, q, vault, d)
             }
         }
@@ -389,7 +405,7 @@ fn split(p: Vec3) -> f32 {
     at(i) * (1.0 - a) + at(i + u) * (a - b) + at(i + u + v) * (b - c) + at(i + Vec3::ONE) * c
 }
 
-/// Flat facets, each tilted its own way, with worn edges between them.
+/// Flat facets, each tilted its own way, as a pick leaves them, with worn edges between them.
 /// About -0.5..0.5.
 fn facet(p: Vec3) -> f32 {
     let f = p.floor();

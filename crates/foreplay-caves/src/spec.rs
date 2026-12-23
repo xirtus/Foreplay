@@ -13,8 +13,7 @@ pub enum CaveKind {
     LavaTube,
     /// A sandstone slot cut by floods, usually open to the sky.
     Slot,
-    /// A mined tunnel, drilled and blasted round by round: flat broken faces, half drill holes,
-    /// and what the miners left ([`Works`]).
+    /// A tunnel cut by hand: an arch with tool marks, and what the miners left ([`Works`]).
     Hewn,
 }
 
@@ -127,6 +126,10 @@ pub struct CaveSpec {
     /// Levels of detail of the walls, finest included.
     pub levels: u32,
     pub works: Works,
+    /// Share of a [`CaveKind::Hewn`] tunnel that was blasted and not cut with picks: 0 is a
+    /// smooth arch, 1 is broken faces with half drill holes all the way, and between them the
+    /// tunnel changes from one to the other in stretches.
+    pub blasted: f32,
 }
 
 impl CaveSpec {
@@ -137,7 +140,7 @@ impl CaveSpec {
             CaveKind::Karst => (Lithology::Limestone, 0.55, 0.45, 0.6, 0.5, 0.42),
             CaveKind::LavaTube => (Lithology::Basalt, 0.60, 0.45, 0.0, 0.5, 0.36),
             CaveKind::Slot => (Lithology::Sandstone, 0.40, 0.0, 0.0, 0.12, 0.30),
-            CaveKind::Hewn => (Lithology::Granite, 0.80, 0.0, 0.0, 0.70, 0.18),
+            CaveKind::Hewn => (Lithology::Granite, 0.80, 0.0, 0.0, 0.35, 0.13),
         };
         Self {
             seed,
@@ -161,11 +164,12 @@ impl CaveSpec {
             swell,
             fine: 1.0,
             levels: 3,
+            blasted: 0.0,
             works: if kind == CaveKind::Hewn {
                 Works {
                     sets: 2.1,
                     gauge: 0.60,
-                    drain: 0.16,
+                    drain: 0.0,
                 }
             } else {
                 Works {
@@ -175,6 +179,17 @@ impl CaveSpec {
                 }
             },
         }
+    }
+
+    /// A tunnel that was drilled and blasted, with muck along one wall and a drain by the other.
+    #[must_use]
+    pub fn blasted(seed: u64) -> Self {
+        let mut s = Self::new(CaveKind::Hewn, seed);
+        s.blasted = 1.0;
+        s.rubble = 0.70;
+        s.swell = 0.18;
+        s.works.drain = 0.16;
+        s
     }
 
     /// # Errors
@@ -253,6 +268,7 @@ impl CaveSpec {
         if w.gauge != 0.0 {
             ok("gauge", w.gauge, 0.3, 2.0)?;
         }
+        ok("blasted", self.blasted, 0.0, 1.0)?;
         ok("drain", w.drain, 0.0, 1.0)?;
         ok("levels", self.levels as f32, 1.0, 5.0)
     }

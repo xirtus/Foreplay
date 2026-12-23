@@ -269,9 +269,15 @@ fn scene(name: &str) -> Scene {
                 ..base(s)
             }
         }
-        "tunnel" => {
-            let mut s = CaveSpec::new(CaveKind::Hewn, 5);
-            s.cell = 0.03;
+        "tunnel" | "blasted" | "mixed" => {
+            let mut s = match name {
+                "tunnel" => CaveSpec::new(CaveKind::Hewn, 5),
+                _ => CaveSpec::blasted(5),
+            };
+            if name == "mixed" {
+                s.blasted = 0.5;
+            }
+            s.cell = 0.04;
             s.routes.push(vec![
                 Stop::new(v(0.0, 0.0, -6.0), 1.25, 2.6),
                 Stop::new(v(0.2, 0.0, 1.0), 1.25, 2.6),

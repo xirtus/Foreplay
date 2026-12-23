@@ -23,7 +23,7 @@ From a saved recipe: `foreplay_core::rock_forge::cook_cave_volume(&recipe, groun
 | `Karst` | domed rooms, ledges and notches, broken ceilings, dripstone, flowstone, pools |
 | `LavaTube` | an arch with a cracked lining, lines where the lava stood, blocky falls |
 | `Slot` | a sandstone slot, thin beds standing out, usually open to the sky |
-| `Hewn` | a mined tunnel: flat blasted faces, half drill holes, a step where each round ended, rust and seeping water along the seams, timber sets, boards, rails, a wet drain |
+| `Hewn` | a tunnel cut by hand: an arch with pick marks and rust along the seams, timber sets, boards and rails, a wet drain if you ask for one |
 
 | `Cave` field | What it is |
 |---|---|
@@ -48,7 +48,9 @@ is meant for arm's length; pick a level by distance.
 heaps against the walls, tilted crust plates in a lava tube. Pools stay level, and the walker
 check runs on the finished floor.
 
-**Mines.** `spec.works` sets the space between timber sets, the gauge of the rails and the depth of
+**Mines.** `CaveSpec::new(CaveKind::Hewn, seed)` is cut with picks. `CaveSpec::blasted(seed)` is
+drilled and blasted: big broken faces, half drill holes, muck and a wet drain. `spec.blasted`
+between 0 and 1 changes from one to the other in stretches. `spec.works` sets the space between timber sets, the gauge of the rails and the depth of
 the drain; zero leaves a thing out. Sets stand only where the rock is close and the walker still
 fits between the posts. Draw works with `CaveAt.growth` 2 for timber and 3 for iron.
 
@@ -67,7 +69,8 @@ per bed: `Layer { base: bed.base_m + bedrock.shift(xz), hard: bed.hardness }`.
 `CaveSkin.through` is the share of light that comes through thin calcite.
 
 **Pictures.** A small path tracer, on any GPU or lavapipe. Scenes: `cavern`, `crystal`,
-`nook` (dripstone close up), `lava`, `slot`, `tunnel`, `mouth`.
+`nook` (dripstone close up), `lava`, `slot`, `tunnel`, `blasted`,
+`mixed`, `mouth`.
 
 ```
 cargo run --release -p foreplay-caves --features render --bin caveshot -- cavern OUT.png
