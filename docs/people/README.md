@@ -48,6 +48,7 @@ see [face-controls.md](face-controls.md).
   starts from Blender Studio's CC0 realistic female/male sculpts (Human Base Meshes, by Dan Ulrich)
   wrapped onto the MHR mesh (`data/cc0_heads.bin`, `PersonRecipe::sculpted_head`, default 1), and the
   MHR head components then vary it per person.
+- **Face measurement**: `FaceMeasure` reads ten midsagittal landmarks and the same proportions from a Person's neutral skin; `FaceLandmark` names them. Measured targets from six local reference characters, what current sliders reach and the gaps are in [reference-face-measurements.md](reference-face-measurements.md).
 - **Scanned faces** (`PersonRecipe::scan_face`, 0 to 1, default 0): faces from Google's GNM Head (Apache-2.0),
   learned from real head scans and carried onto the MHR mesh (`foreplay_people::scan_face`). At 1 the seed picks
   a person from the real spread of noses, jaws, eyes and ears, and it replaces the CC0 sculpt and the MHR head
