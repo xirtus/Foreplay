@@ -15,13 +15,34 @@ fn main() {
     let colour = IrisPreset::ALL
         .iter()
         .copied()
-        .find(|p| p.name().to_lowercase().replace(' ', "_") == a.get(2).map_or("hazel", |s| s.as_str()))
+        .find(|p| {
+            p.name().to_lowercase().replace(' ', "_") == a.get(2).map_or("hazel", |s| s.as_str())
+        })
         .unwrap_or(IrisPreset::Hazel);
     let size: u32 = a.get(3).and_then(|s| s.parse().ok()).unwrap_or(1024);
     let limbus_uv: f32 = a.get(4).and_then(|s| s.parse().ok()).unwrap_or(0.167);
     let (eye, _) = EyeRecipe::preset(colour, 21).build_pair();
-    let t = eye.bake(&UvLayout { limbus_uv, ..UvLayout::default() }, size, 1.0);
-    for (name, data) in [("albedo", &t.albedo), ("normal", &t.normal), ("occlusion", &t.occlusion), ("roughness", &t.roughness)] {
-        image::save_buffer(format!("{prefix}_{name}.png"), data, size, size, image::ColorType::Rgba8).expect("save");
+    let t = eye.bake(
+        &UvLayout {
+            limbus_uv,
+            ..UvLayout::default()
+        },
+        size,
+        1.0,
+    );
+    for (name, data) in [
+        ("albedo", &t.albedo),
+        ("normal", &t.normal),
+        ("occlusion", &t.occlusion),
+        ("roughness", &t.roughness),
+    ] {
+        image::save_buffer(
+            format!("{prefix}_{name}.png"),
+            data,
+            size,
+            size,
+            image::ColorType::Rgba8,
+        )
+        .expect("save");
     }
 }

@@ -40,10 +40,15 @@ pub enum Tissue {
     Artery,
     Vein,
     Nerve,
+    Gill,
+    /// The liver of a shark, pale with oil.
+    Oil,
+    /// Thin bags of air: the air sacs of a bird, the swim bladder of a fish.
+    Air,
 }
 
 impl Tissue {
-    fn colour(self) -> Vec3 {
+    pub(crate) fn colour(self) -> Vec3 {
         match self {
             Self::Heart => vec3(0.30, 0.035, 0.030),
             Self::Lung => vec3(0.66, 0.30, 0.28),
@@ -65,6 +70,9 @@ impl Tissue {
             Self::Artery => vec3(0.52, 0.020, 0.018),
             Self::Vein => vec3(0.050, 0.055, 0.260),
             Self::Nerve => vec3(0.72, 0.60, 0.16),
+            Self::Gill => vec3(0.46, 0.030, 0.035),
+            Self::Oil => vec3(0.40, 0.25, 0.13),
+            Self::Air => vec3(0.62, 0.66, 0.70),
         }
     }
 }
@@ -585,11 +593,11 @@ impl Trunkful<'_> {
 }
 
 /// Bones and weights for something soft: the nearest of these, blended.
-fn hang(plan: &Plan, p: Vec3, on: &[usize]) -> ([u8; 4], [f32; 4]) {
+pub(crate) fn hang(bones: &[Bone], unit: f32, p: Vec3, on: &[usize]) -> ([u8; 4], [f32; 4]) {
     let mut near: Vec<(f32, usize)> = on
         .iter()
         .map(|&id| {
-            let Bone { head, tail, .. } = plan.bones[id];
+            let Bone { head, tail, .. } = bones[id];
             let ab = tail - head;
             let t = ((p - head).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
             (p.distance(head + ab * t), id)
@@ -599,7 +607,7 @@ fn hang(plan: &Plan, p: Vec3, on: &[usize]) -> ([u8; 4], [f32; 4]) {
     let mut out = ([0u8; 4], [0.0f32; 4]);
     for (k, &(d, id)) in near.iter().take(4).enumerate() {
         out.0[k] = id as u8;
-        out.1[k] = (-(d - near[0].0) / (0.035 * plan.hip)).exp();
+        out.1[k] = (-(d - near[0].0) / (0.035 * unit)).exp();
     }
     let sum: f32 = out.1.iter().sum();
     out.1 = out.1.map(|w| w / sum);
@@ -607,7 +615,7 @@ fn hang(plan: &Plan, p: Vec3, on: &[usize]) -> ([u8; 4], [f32; 4]) {
 }
 
 /// What a closed skin holds.
-fn volume(points: &[Vec3], faces: &[u32]) -> f32 {
+pub(crate) fn volume(points: &[Vec3], faces: &[u32]) -> f32 {
     let six: f32 = faces
         .chunks(3)
         .map(|t| {
@@ -619,7 +627,7 @@ fn volume(points: &[Vec3], faces: &[u32]) -> f32 {
 }
 
 /// A smooth line through some points, evenly walked.
-fn smooth_line(points: &[Vec3], steps: usize) -> Vec<Vec3> {
+pub(crate) fn smooth_line(points: &[Vec3], steps: usize) -> Vec<Vec3> {
     let last = points.len() - 1;
     let at = |j: usize| points[j.min(last)];
     let curve: Vec<Vec3> = (0..=steps)
@@ -637,7 +645,7 @@ fn smooth_line(points: &[Vec3], steps: usize) -> Vec<Vec3> {
 }
 
 impl Innards {
-    fn close(&mut self, name: &'static str, tissue: Tissue, from: usize) {
+    pub(crate) fn close(&mut self, name: &'static str, tissue: Tissue, from: usize) {
         let mut litres = 0.0;
         if !matches!(tissue, Artery | Vein | Nerve | Diaphragm | Airway | Gullet) {
             for t in self.body.indices[from..].chunks(3) {
@@ -653,9 +661,9 @@ impl Innards {
         });
     }
 
-    fn tube(
+    pub(crate) fn tube(
         &mut self,
-        plan: &Plan,
+        (bones, unit, seed): (&[Bone], f32, u64),
         path: &[Vec3],
         on: &[usize],
         tissue: Tissue,
@@ -675,7 +683,7 @@ impl Innards {
             8.0
         };
         let colour = tissue.colour();
-        let hung: Vec<_> = path.iter().map(|&p| hang(plan, p, on)).collect();
+        let hung: Vec<_> = path.iter().map(|&p| hang(bones, unit, p, on)).collect();
         Plan::sheet(
             &mut self.body,
             (round * fine) as usize + 5,
@@ -690,7 +698,7 @@ impl Innards {
                 Vertex {
                     pos: path[i] + n * radius(v) * end,
                     normal: n,
-                    colour: colour * (0.92 + 0.16 * dice(plan.seed, i as u64)),
+                    colour: colour * (0.92 + 0.16 * dice(seed, i as u64)),
                     rough: 0.30,
                     hair: 0.0,
                     grain: way(i),
@@ -711,8 +719,8 @@ impl Plan {
             AnimalEye::Bear => &BEAR,
             AnimalEye::Raccoon => &RACCOON,
             AnimalEye::Mouse => &MOUSE,
-            AnimalEye::Wolf => &HUNTER,
             AnimalEye::Lynx => &LYNX,
+            _ => &HUNTER,
         }
     }
 
@@ -824,7 +832,7 @@ impl Plan {
                         q.x.min(-gap)
                     };
                 }
-                let (bones, weights) = hang(self, q * vec3(0.0, 1.0, 1.0), &trunk);
+                let (bones, weights) = hang(&self.bones, self.hip, q * vec3(0.0, 1.0, 1.0), &trunk);
                 let mottle = crate::coat::noise(p * 30.0 / h, self.seed);
                 all.body.vertices.push(Vertex {
                     pos: q,
@@ -854,7 +862,7 @@ impl Plan {
             let pos = place(u, r);
             let du = place(u + 0.01, r) - place(u - 0.01, r);
             let dr = place(u, (r + 0.02).min(1.0)) - place(u, (r - 0.02).max(0.0));
-            let (bones, weights) = hang(self, pos * vec3(0.0, 1.0, 1.0), &trunk);
+            let (bones, weights) = hang(&self.bones, self.hip, pos * vec3(0.0, 1.0, 1.0), &trunk);
             // Its middle is tendon.
             let cord = 1.0 - ((r - 0.35) / 0.2).clamp(0.0, 1.0);
             Vertex {
@@ -876,9 +884,14 @@ impl Plan {
             let points: Vec<Vec3> = way.iter().map(|&s| hollow.at(s)).collect();
             let path = smooth_line(&points, way.len() * (14.0 * fine) as usize);
             let n = path.len() as f32;
-            all.tube(self, &path, &trunk, tissue, fine, |v| {
-                radius * unit * (1.0 + knobs * (v * n * 0.9).sin())
-            });
+            all.tube(
+                (&self.bones, self.hip, self.seed),
+                &path,
+                &trunk,
+                tissue,
+                fine,
+                |v| radius * unit * (1.0 + knobs * (v * n * 0.9).sin()),
+            );
             all.close(name, tissue, from);
         }
         // The small intestine hangs in loops, layer over layer.
@@ -904,7 +917,14 @@ impl Plan {
             }
         }
         let path = smooth_line(&points, points.len() * (8.0 * fine) as usize);
-        all.tube(self, &path, &trunk, Gut, fine, |_| radius * unit);
+        all.tube(
+            (&self.bones, self.hip, self.seed),
+            &path,
+            &trunk,
+            Gut,
+            fine,
+            |_| radius * unit,
+        );
         all.close("small intestine", Gut, from);
 
         // Brain and tongue, in the head.
@@ -1039,9 +1059,14 @@ impl Plan {
                 // The windpipe is held open by rings.
                 let n = path.len() as f32;
                 let rings = if tissue == Airway { 0.07 } else { 0.0 };
-                all.tube(self, &path, &on, tissue, fine, |v| {
-                    (ra + (rb - ra) * v) * self.hip * (1.0 + rings * (v * n * PI).cos())
-                });
+                all.tube(
+                    (&self.bones, self.hip, self.seed),
+                    &path,
+                    &on,
+                    tissue,
+                    fine,
+                    |v| (ra + (rb - ra) * v) * self.hip * (1.0 + rings * (v * n * PI).cos()),
+                );
                 all.close(name, tissue, from);
             }
         }

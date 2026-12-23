@@ -19,17 +19,27 @@
 //! ```
 
 mod bear;
+mod bird;
+mod bird_inside;
+mod birds;
 mod coat;
+mod creature;
 mod deer;
+mod feather;
+mod fish;
 mod flesh;
 mod gait;
 mod horse;
 mod horse_coat;
+mod insect;
+mod jelly;
 mod lids;
 mod lynx;
+mod marine;
 mod mouse;
 mod muscle;
 mod organs;
+mod parts;
 mod paws;
 mod plan;
 mod raccoon;
@@ -38,6 +48,7 @@ mod wild_coat;
 mod wolf;
 
 pub use coat::Skin;
+pub use creature::{Act, Creature};
 pub use flesh::{Body, Vertex};
 pub use foreplay_eyes::AnimalEye;
 pub use gait::{Effort, Head, Intent, Pose, Walker};

@@ -32,7 +32,12 @@ pub struct UvLayout {
 
 impl Default for UvLayout {
     fn default() -> Self {
-        Self { centre: [0.5, 0.5], limbus_uv: 0.167, flip_u: false, v_down: true }
+        Self {
+            centre: [0.5, 0.5],
+            limbus_uv: 0.167,
+            flip_u: false,
+            v_down: true,
+        }
     }
 }
 
@@ -92,7 +97,11 @@ pub struct EyeTextures {
 #[must_use]
 pub fn srgb8(x: f32) -> u8 {
     let x = x.clamp(0.0, 1.0);
-    let s = if x <= 0.003_130_8 { x * 12.92 } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 };
+    let s = if x <= 0.003_130_8 {
+        x * 12.92
+    } else {
+        1.055 * x.powf(1.0 / 2.4) - 0.055
+    };
     (s * 255.0 + 0.5) as u8
 }
 
@@ -129,7 +138,11 @@ impl Eye {
         } else {
             let rho = ((r - a.pupil_edge(th)) / (lim - a.pupil_edge(th))).min(1.0);
             let s = self.iris.sample(rho, th);
-            (s.albedo * s.shade * (0.45 + 0.55 * s.cavity) * (1.0 - 0.6 * lid), 0.35 + 0.35 * s.cavity, s.height)
+            (
+                s.albedo * s.shade * (0.45 + 0.55 * s.cavity) * (1.0 - 0.6 * lid),
+                0.35 + 0.35 * s.cavity,
+                s.height,
+            )
         };
         // A small painted catchlight where the lid would hide the real one.
         let inside = match self.surface.catchlight {
@@ -159,10 +172,18 @@ impl Eye {
         let mut height = vec![0.0f32; n];
         for y in 0..size {
             for x in 0..size {
-                let uv = [(x as f32 + 0.5) / size as f32, (y as f32 + 0.5) / size as f32];
+                let uv = [
+                    (x as f32 + 0.5) / size as f32,
+                    (y as f32 + 0.5) / size as f32,
+                ];
                 let (c, o, h) = self.flat_albedo(layout, uv);
                 let k = (y * size + x) as usize;
-                albedo[k * 4..k * 4 + 4].copy_from_slice(&[srgb8(c.x), srgb8(c.y), srgb8(c.z), 255]);
+                albedo[k * 4..k * 4 + 4].copy_from_slice(&[
+                    srgb8(c.x),
+                    srgb8(c.y),
+                    srgb8(c.z),
+                    255,
+                ]);
                 let ob = ((o * socket_ambient).clamp(0.0, 1.0) * 255.0) as u8;
                 occlusion[k * 4..k * 4 + 4].copy_from_slice(&[ob, ob, ob, 255]);
                 // A real tear film is sharper than this, but a single-shell PBR
@@ -195,7 +216,13 @@ impl Eye {
                 ]);
             }
         }
-        EyeTextures { size, albedo, normal, occlusion, roughness }
+        EyeTextures {
+            size,
+            albedo,
+            normal,
+            occlusion,
+            roughness,
+        }
     }
 }
 

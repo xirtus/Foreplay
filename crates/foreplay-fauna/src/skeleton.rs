@@ -561,44 +561,50 @@ impl Plan {
         b.legs();
         b.skull();
         let bones = b.all;
-        let (points, indices) = Net::sample(&bones, &[], cell).skin();
-        // Only the bones close by shape each spot.
-        let size = 0.04 * self.hip;
-        let mut close: HashMap<IVec3, Vec<Flesh>> = HashMap::new();
-        let vertices = points
-            .into_iter()
-            .map(|mut p| {
-                let key = (p / size).floor().as_ivec3();
-                let bones = close.entry(key).or_insert_with(|| {
-                    let middle = (key.as_vec3() + 0.5) * size;
-                    let near = bones.iter().filter(|f| f.distance(middle) < 2.0 * size);
-                    near.copied().collect()
-                });
-                let n = slope(bones, p);
-                p -= n * (field(bones, p) / n.length_squared().max(0.25)).clamp(-cell, cell);
-                let on = bones
-                    .iter()
-                    .min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
-                    .map_or(0, |f| f.bone);
-                let old = noise(p * 40.0 / self.hip, self.seed) * 0.5 + 0.5;
-                Vertex {
-                    pos: p,
-                    normal: n.normalize_or(Vec3::Y),
-                    colour: vec3(0.68, 0.61, 0.47).lerp(vec3(0.52, 0.42, 0.28), old * 0.6),
-                    rough: 0.55,
-                    hair: 0.0,
-                    grain: Vec3::Y,
-                    loose: 0.0,
-                    bones: [on as u8, 0, 0, 0],
-                    weights: [1.0, 0.0, 0.0, 0.0],
-                }
-            })
-            .collect();
-        Body {
-            vertices,
-            indices,
-            rest: self.bones.iter().map(|b| b.head).collect(),
-            ..Default::default()
-        }
+        let rest = self.bones.iter().map(|b| b.head).collect();
+        cast(&bones, cell, self.hip, self.seed, rest)
+    }
+}
+
+/// Bone over these cones, each stiff on its own joint.
+pub(crate) fn cast(bones: &[Flesh], cell: f32, unit: f32, seed: u64, rest: Vec<Vec3>) -> Body {
+    let (points, indices) = Net::sample(bones, &[], cell).skin();
+    // Only the bones close by shape each spot.
+    let size = 0.04 * unit;
+    let mut close: HashMap<IVec3, Vec<Flesh>> = HashMap::new();
+    let vertices = points
+        .into_iter()
+        .map(|mut p| {
+            let key = (p / size).floor().as_ivec3();
+            let bones = close.entry(key).or_insert_with(|| {
+                let middle = (key.as_vec3() + 0.5) * size;
+                let near = bones.iter().filter(|f| f.distance(middle) < 2.0 * size);
+                near.copied().collect()
+            });
+            let n = slope(bones, p);
+            p -= n * (field(bones, p) / n.length_squared().max(0.25)).clamp(-cell, cell);
+            let on = bones
+                .iter()
+                .min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
+                .map_or(0, |f| f.bone);
+            let old = noise(p * 40.0 / unit, seed) * 0.5 + 0.5;
+            Vertex {
+                pos: p,
+                normal: n.normalize_or(Vec3::Y),
+                colour: vec3(0.68, 0.61, 0.47).lerp(vec3(0.52, 0.42, 0.28), old * 0.6),
+                rough: 0.55,
+                hair: 0.0,
+                grain: Vec3::Y,
+                loose: 0.0,
+                bones: [on as u8, 0, 0, 0],
+                weights: [1.0, 0.0, 0.0, 0.0],
+            }
+        })
+        .collect();
+    Body {
+        vertices,
+        indices,
+        rest,
+        ..Default::default()
     }
 }

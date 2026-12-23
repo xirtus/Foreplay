@@ -31,7 +31,10 @@ impl Pigment {
     /// New pigment amounts.
     #[must_use]
     pub const fn new(eumelanin: f32, pheomelanin: f32) -> Self {
-        Self { eumelanin, pheomelanin }
+        Self {
+            eumelanin,
+            pheomelanin,
+        }
     }
     /// Mix two pigments.
     #[must_use]
@@ -44,7 +47,10 @@ impl Pigment {
     /// Scale both amounts.
     #[must_use]
     pub fn scaled(self, k: f32) -> Self {
-        Self { eumelanin: self.eumelanin * k, pheomelanin: self.pheomelanin * k }
+        Self {
+            eumelanin: self.eumelanin * k,
+            pheomelanin: self.pheomelanin * k,
+        }
     }
 }
 
@@ -145,7 +151,10 @@ mod tests {
         let blue = stroma_albedo(Pigment::new(0.2, 0.0), 0.6);
         assert!(blue.z > blue.y && blue.y > blue.x, "{blue}");
         let brown = stroma_albedo(Pigment::new(4.8, 0.0), 0.6);
-        assert!(brown.x > brown.y && brown.y > brown.z && brown.x < 0.04, "{brown}");
+        assert!(
+            brown.x > brown.y && brown.y > brown.z && brown.x < 0.04,
+            "{brown}"
+        );
         let green = stroma_albedo(Pigment::new(0.6, 0.4), 0.6);
         assert!(green.z < green.y, "{green}");
     }

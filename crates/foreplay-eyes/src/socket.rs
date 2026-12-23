@@ -57,8 +57,14 @@ impl LidShape {
         let u = (ax / self.half_width).clamp(-1.0, 1.0);
         let tilt = self.tilt * u;
         let bump = |peak: f32, pw: f32| {
-            let s = if u < peak { (u + 1.0) / (peak + 1.0) } else { (1.0 - u) / (1.0 - peak) };
-            (s.clamp(0.0, 1.0) * std::f32::consts::FRAC_PI_2).sin().powf(pw)
+            let s = if u < peak {
+                (u + 1.0) / (peak + 1.0)
+            } else {
+                (1.0 - u) / (1.0 - peak)
+            };
+            (s.clamp(0.0, 1.0) * std::f32::consts::FRAC_PI_2)
+                .sin()
+                .powf(pw)
         };
         let mid = (self.upper + self.lower) * 0.5 * (1.0 - self.open.min(1.0)) * 0.6;
         let up = mid + (self.upper - mid) * self.open * bump(self.upper_peak, 0.7) + tilt;
@@ -183,7 +189,11 @@ impl Socket {
                 let (mut a, mut b) = (t - step, t);
                 for _ in 0..8 {
                     let m = 0.5 * (a + b);
-                    if self.in_skin(o + d * m) { b = m } else { a = m }
+                    if self.in_skin(o + d * m) {
+                        b = m
+                    } else {
+                        a = m
+                    }
                 }
                 return Some(b);
             }
@@ -283,12 +293,17 @@ impl Surroundings for Socket {
         let (t, b) = basis(dir);
         let k = 0.06;
         let taps = [Vec3::ZERO, t * k, -t * k, b * k, -b * k];
-        taps.iter().map(|o| self.vis_raw(p, (dir + *o).normalize())).sum::<f32>() / 5.0
+        taps.iter()
+            .map(|o| self.vis_raw(p, (dir + *o).normalize()))
+            .sum::<f32>()
+            / 5.0
     }
     fn irradiance(&self, p: Vec3, n: Vec3) -> Vec3 {
         let (ax, ay) = Self::angular(p);
-        let fx = ((ax / IRR_SPAN + 1.0) * 0.5 * (IRR_N - 1) as f32).clamp(0.0, (IRR_N - 1) as f32 - 1e-3);
-        let fy = ((ay / IRR_SPAN + 1.0) * 0.5 * (IRR_N - 1) as f32).clamp(0.0, (IRR_N - 1) as f32 - 1e-3);
+        let fx = ((ax / IRR_SPAN + 1.0) * 0.5 * (IRR_N - 1) as f32)
+            .clamp(0.0, (IRR_N - 1) as f32 - 1e-3);
+        let fy = ((ay / IRR_SPAN + 1.0) * 0.5 * (IRR_N - 1) as f32)
+            .clamp(0.0, (IRR_N - 1) as f32 - 1e-3);
         let (i, j) = (fx as usize, fy as usize);
         let (u, v) = (fx - i as f32, fy - j as f32);
         let g = |i: usize, j: usize| self.irr[j * IRR_N + i];
@@ -309,7 +324,10 @@ mod tests {
         let front = s.visibility(Vec3::new(0.0, 0.0, 13.1), Vec3::Z);
         assert!(front > 0.5, "{front}");
         // Under the upper lid looking up: blocked.
-        let up = s.visibility(Vec3::new(0.0, 5.75, 10.55), Vec3::new(0.0, 0.8, 0.6).normalize());
+        let up = s.visibility(
+            Vec3::new(0.0, 5.75, 10.55),
+            Vec3::new(0.0, 0.8, 0.6).normalize(),
+        );
         assert!(up < 0.01, "{up}");
         let e = s.irradiance(Vec3::new(0.0, 0.0, 13.1), Vec3::Z);
         let open = (s.sky_top + s.sky_horizon) * 0.5;

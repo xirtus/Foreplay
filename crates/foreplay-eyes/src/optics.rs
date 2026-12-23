@@ -194,7 +194,8 @@ impl Eye {
                 return Vec3::new(0.012, 0.009, 0.008) * env.irradiance(q, Vec3::Z) * 2.0;
             }
             // The pupil margin is never a perfect circle.
-            let pr = a.pupil_edge(th) * (1.0 + 0.02 * (5.0 * th + 1.3).sin() + 0.012 * (11.0 * th + 0.4).sin());
+            let pr = a.pupil_edge(th)
+                * (1.0 + 0.02 * (5.0 * th + 1.3).sin() + 0.012 * (11.0 * th + 0.4).sin());
             let (zs, _) = if r < pr {
                 // The pupil is an opening in a thin sheet, not a well.
                 (self.iris_z(a.pupil_edge(th), th).0 - 0.03, 0.0)
@@ -204,11 +205,16 @@ impl Eye {
             let gap = q.z - zs;
             if gap <= 0.0 {
                 // Refine between prev and q.
-                let t = if prev_gap.is_finite() && prev_gap > 0.0 { prev_gap / (prev_gap - gap) } else { 1.0 };
+                let t = if prev_gap.is_finite() && prev_gap > 0.0 {
+                    prev_gap / (prev_gap - gap)
+                } else {
+                    1.0
+                };
                 let h = prev.lerp(q, t);
                 let r = h.x.hypot(h.y);
                 let th = h.y.atan2(h.x);
-                let pr = a.pupil_edge(th) * (1.0 + 0.02 * (5.0 * th + 1.3).sin() + 0.012 * (11.0 * th + 0.4).sin());
+                let pr = a.pupil_edge(th)
+                    * (1.0 + 0.02 * (5.0 * th + 1.3).sin() + 0.012 * (11.0 * th + 0.4).sin());
                 if r < pr {
                     // The pupil: light into the eye rarely comes back out.
                     return Vec3::new(0.006, 0.0035, 0.003) * env.irradiance(h, Vec3::Z);
@@ -241,14 +247,18 @@ impl Eye {
             // Where light toward this point crossed the dome: walk from the
             // point toward the light (straight is close enough for the exit
             // point), then bend the light there.
-            let Some(t) = EyeAnatomy::sphere_exit(h, l.dir, cz, a.cornea_radius) else { continue };
+            let Some(t) = EyeAnatomy::sphere_exit(h, l.dir, cz, a.cornea_radius) else {
+                continue;
+            };
             let pc = h + l.dir * t;
             let through_cornea = smoothstep(a.limbus_z() - 0.15, a.limbus_z() + 0.25, pc.z);
             if through_cornea <= 0.0 {
                 continue; // blocked by the sclera / limbus: shadow side
             }
             let nc = (pc - cz).normalize();
-            let Some(lin) = refract(-l.dir, nc, 1.0 / a.aqueous_ior) else { continue };
+            let Some(lin) = refract(-l.dir, nc, 1.0 / a.aqueous_ior) else {
+                continue;
+            };
             let tr = 1.0 - fresnel(l.dir.dot(nc), self.surface.f0);
             // Focusing: the dome narrows the beam it bends, more so the more it bends.
             let focus = (n.dot(-lin).max(0.0) / n.dot(l.dir).max(0.08)).clamp(0.0, 3.0);
@@ -269,7 +279,13 @@ impl Eye {
 
     /// Shade a view ray (eye-local mm, `d` unit). `None` if it misses the eye.
     #[must_use]
-    pub fn trace(&self, o: Vec3, d: Vec3, env: &dyn Surroundings, lights: &[EyeLight]) -> Option<EyeHit> {
+    pub fn trace(
+        &self,
+        o: Vec3,
+        d: Vec3,
+        env: &dyn Surroundings,
+        lights: &[EyeLight],
+    ) -> Option<EyeHit> {
         let a = &self.anatomy;
         let sf = &self.surface;
         let (t, p, shell) = a.hit_outer(o, d)?;
@@ -277,12 +293,18 @@ impl Eye {
         let v = -d;
         let nv = n.dot(v).max(1e-3);
         let f = fresnel(nv, sf.f0);
-        let rough = if shell == Shell::Cornea { sf.cornea_roughness } else { sf.sclera_roughness };
+        let rough = if shell == Shell::Cornea {
+            sf.cornea_roughness
+        } else {
+            sf.sclera_roughness
+        };
         // Reflection of the surroundings and lights, occluded by the socket.
         let rdir = (d - n * 2.0 * d.dot(n)).normalize();
         let mut spec = env.sky(rdir) * env.visibility(p, rdir) * f;
         for l in lights {
-            spec += l.colour * ggx(n, v, l.dir, rough, l.size) * fresnel(n.dot((v + l.dir).normalize()), sf.f0)
+            spec += l.colour
+                * ggx(n, v, l.dir, rough, l.size)
+                * fresnel(n.dot((v + l.dir).normalize()), sf.f0)
                 * env.visibility(p, l.dir);
         }
         let rr = p.x.hypot(p.y);
@@ -315,11 +337,17 @@ impl Eye {
                 });
                 let inside = inner.unwrap_or_else(|| Vec3::new(0.01, 0.008, 0.008));
                 // Hazy rim: scleral fibres reach over the limbus.
-                let haze = smoothstep(a.limbus_radius - a.limbus_width * 0.55, a.limbus_radius, rr) * sf.rim_haze;
+                let haze = smoothstep(a.limbus_radius - a.limbus_width * 0.55, a.limbus_radius, rr)
+                    * sf.rim_haze;
                 inside.lerp(sclera_here(p, n) * 0.92, haze)
             }
         };
-        Some(EyeHit { t, radiance: body * (1.0 - f) + spec, normal: n, shell })
+        Some(EyeHit {
+            t,
+            radiance: body * (1.0 - f) + spec,
+            normal: n,
+            shell,
+        })
     }
 }
 
@@ -337,7 +365,11 @@ pub struct OpenStudio {
 impl Surroundings for OpenStudio {
     fn sky(&self, dir: Vec3) -> Vec3 {
         let y = dir.y;
-        if y >= 0.0 { self.horizon.lerp(self.top, y.sqrt()) } else { self.horizon.lerp(self.ground, (-y).sqrt()) }
+        if y >= 0.0 {
+            self.horizon.lerp(self.top, y.sqrt())
+        } else {
+            self.horizon.lerp(self.ground, (-y).sqrt())
+        }
     }
     fn visibility(&self, _p: Vec3, _dir: Vec3) -> f32 {
         1.0
@@ -365,12 +397,29 @@ mod tests {
     #[test]
     fn pupil_is_dark_iris_mid_sclera_bright() {
         let e = eye();
-        let env = OpenStudio { top: Vec3::splat(0.6), horizon: Vec3::splat(0.5), ground: Vec3::splat(0.2) };
-        let lights = [EyeLight { dir: Vec3::new(0.4, 0.5, 0.77).normalize(), colour: Vec3::splat(3.0), size: 0.1 }];
+        let env = OpenStudio {
+            top: Vec3::splat(0.6),
+            horizon: Vec3::splat(0.5),
+            ground: Vec3::splat(0.2),
+        };
+        let lights = [EyeLight {
+            dir: Vec3::new(0.4, 0.5, 0.77).normalize(),
+            colour: Vec3::splat(3.0),
+            size: 0.1,
+        }];
         let o = |x: f32, y: f32| Vec3::new(x, y, 60.0);
-        let pupil = e.trace(o(0.3, -0.3), -Vec3::Z, &env, &lights).unwrap().radiance;
-        let iris = e.trace(o(-3.5, -1.0), -Vec3::Z, &env, &lights).unwrap().radiance;
-        let white = e.trace(o(-8.0, -1.0), -Vec3::Z, &env, &lights).unwrap().radiance;
+        let pupil = e
+            .trace(o(0.3, -0.3), -Vec3::Z, &env, &lights)
+            .unwrap()
+            .radiance;
+        let iris = e
+            .trace(o(-3.5, -1.0), -Vec3::Z, &env, &lights)
+            .unwrap()
+            .radiance;
+        let white = e
+            .trace(o(-8.0, -1.0), -Vec3::Z, &env, &lights)
+            .unwrap()
+            .radiance;
         // The pupil's only light is the tear-film reflection (~2.4 % of the sky).
         assert!(pupil.length() < iris.length(), "{pupil} {iris}");
         assert!(iris.length() < white.length(), "{iris} {white}");

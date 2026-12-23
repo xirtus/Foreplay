@@ -57,11 +57,24 @@ impl Scene {
         let (eye, _) = recipe.build_pair();
         let socket = Socket::new(eye.anatomy.globe_radius, LidShape::default());
         let lights = vec![
-            EyeLight { dir: Vec3::new(-0.4, 0.72, 0.57).normalize(), colour: Vec3::new(3.6, 3.45, 3.3), size: 0.12 },
-            EyeLight { dir: Vec3::new(0.7, 0.05, 0.71).normalize(), colour: Vec3::new(0.5, 0.55, 0.62), size: 0.3 },
+            EyeLight {
+                dir: Vec3::new(-0.4, 0.72, 0.57).normalize(),
+                colour: Vec3::new(3.6, 3.45, 3.3),
+                size: 0.12,
+            },
+            EyeLight {
+                dir: Vec3::new(0.7, 0.05, 0.71).normalize(),
+                colour: Vec3::new(0.5, 0.55, 0.62),
+                size: 0.3,
+            },
         ];
         let lashes = Self::grow_lashes(&socket, seed);
-        Self { eye, socket, lights, lashes }
+        Self {
+            eye,
+            socket,
+            lights,
+            lashes,
+        }
     }
 
     /// Lash curves rooted along the lid margins, curling away from the eye.
@@ -78,14 +91,20 @@ impl Scene {
                 let dir0 = Vec3::new(ax.tan(), ay.tan(), 1.0).normalize();
                 let root = dir0 * (s.skin_radius(ax, ay) - 0.1);
                 // Longest in the middle-outer part, short at the inner corner.
-                let l = len * (0.55 + 0.45 * smoothstep(-1.0, -0.2, u)) * (0.8 + 0.25 * smoothstep(0.95, 0.2, u)) * rng.range(0.75, 1.1);
+                let l = len
+                    * (0.55 + 0.45 * smoothstep(-1.0, -0.2, u))
+                    * (0.8 + 0.25 * smoothstep(0.95, 0.2, u))
+                    * rng.range(0.75, 1.1);
                 let sign = if upper { 1.0 } else { -1.0 };
                 let out_dir = (dir0 * 1.4 + Vec3::Y * sign * 0.25 + Vec3::X * u * 0.3).normalize();
                 let curl = Vec3::Y * sign;
                 let mut pts = Vec::new();
                 for k in 0..=10 {
                     let t = k as f32 / 10.0;
-                    let p = root + out_dir * (l * t) + curl * (l * 0.55 * t * t) + Vec3::new(rng.normal(), rng.normal(), 0.0) * 0.03;
+                    let p = root
+                        + out_dir * (l * t)
+                        + curl * (l * 0.55 * t * t)
+                        + Vec3::new(rng.normal(), rng.normal(), 0.0) * 0.03;
                     pts.push(p);
                 }
                 out.push(pts);
@@ -204,9 +223,16 @@ fn render(scene: &Scene, view: &View, w: usize, h: usize, ss: usize) -> Vec<Vec3
                             let mut acc = Vec3::ZERO;
                             for sy in 0..ss {
                                 for sx in 0..ss {
-                                    let fx = (x as f32 + (sx as f32 + 0.5) / ss as f32) / w as f32 * 2.0 - 1.0;
-                                    let fy = 1.0 - (y as f32 + (sy as f32 + 0.5) / ss as f32) / h as f32 * 2.0;
-                                    let d = (fwd + right * fx * half + up * fy * half * h as f32 / w as f32).normalize();
+                                    let fx = (x as f32 + (sx as f32 + 0.5) / ss as f32) / w as f32
+                                        * 2.0
+                                        - 1.0;
+                                    let fy = 1.0
+                                        - (y as f32 + (sy as f32 + 0.5) / ss as f32) / h as f32
+                                            * 2.0;
+                                    let d = (fwd
+                                        + right * fx * half
+                                        + up * fy * half * h as f32 / w as f32)
+                                        .normalize();
                                     acc += scene.radiance(view.eye, d);
                                 }
                             }
@@ -219,7 +245,9 @@ fn render(scene: &Scene, view: &View, w: usize, h: usize, ss: usize) -> Vec<Vec3
                 })
             })
             .collect();
-        hs.into_iter().flat_map(|h| h.join().expect("render thread")).collect()
+        hs.into_iter()
+            .flat_map(|h| h.join().expect("render thread"))
+            .collect()
     });
     for (y, row) in rows {
         img[y * w..(y + 1) * w].copy_from_slice(&row);
@@ -238,18 +266,38 @@ fn render(scene: &Scene, view: &View, w: usize, h: usize, ss: usize) -> Vec<Vec3
     let px_per_mm = w as f32 / view.fov_mm;
     for lash in &scene.lashes {
         for (k, seg) in lash.windows(2).enumerate() {
-            let (Some(a), Some(b)) = (project(seg[0]), project(seg[1])) else { continue };
+            let (Some(a), Some(b)) = (project(seg[0]), project(seg[1])) else {
+                continue;
+            };
             let t = k as f32 / (lash.len() - 1) as f32;
             let width = (0.075 * (1.0 - 0.85 * t) * px_per_mm).max(0.5);
             let alpha = 0.92 * (1.0 - 0.5 * t);
-            draw_segment(&mut img, w, h, a, b, width, Vec3::new(0.012, 0.009, 0.008), alpha);
+            draw_segment(
+                &mut img,
+                w,
+                h,
+                a,
+                b,
+                width,
+                Vec3::new(0.012, 0.009, 0.008),
+                alpha,
+            );
         }
     }
     img
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_segment(img: &mut [Vec3], w: usize, h: usize, a: (f32, f32), b: (f32, f32), width: f32, col: Vec3, alpha: f32) {
+fn draw_segment(
+    img: &mut [Vec3],
+    w: usize,
+    h: usize,
+    a: (f32, f32),
+    b: (f32, f32),
+    width: f32,
+    col: Vec3,
+    alpha: f32,
+) {
     let (x0, x1) = (a.0.min(b.0) - width - 1.0, a.0.max(b.0) + width + 1.0);
     let (y0, y1) = (a.1.min(b.1) - width - 1.0, a.1.max(b.1) + width + 1.0);
     let ab = (b.0 - a.0, b.1 - a.1);
@@ -287,9 +335,21 @@ fn main() {
     let view_name = args.get(4).cloned().unwrap_or_else(|| "front".into());
     let pupil = if view_name == "dilated" { 3.0 } else { 1.65 };
     let view = match view_name.as_str() {
-        "side" => View { eye: Vec3::new(42.0, 4.0, 48.0), look: Vec3::new(0.0, 0.5, 11.0), fov_mm: 26.0 },
-        "up" => View { eye: Vec3::new(-6.0, -30.0, 55.0), look: Vec3::new(0.0, 0.5, 11.0), fov_mm: 30.0 },
-        _ => View { eye: Vec3::new(-8.0, 6.0, 70.0), look: Vec3::new(0.0, 0.5, 11.0), fov_mm: 24.0 },
+        "side" => View {
+            eye: Vec3::new(42.0, 4.0, 48.0),
+            look: Vec3::new(0.0, 0.5, 11.0),
+            fov_mm: 26.0,
+        },
+        "up" => View {
+            eye: Vec3::new(-6.0, -30.0, 55.0),
+            look: Vec3::new(0.0, 0.5, 11.0),
+            fov_mm: 30.0,
+        },
+        _ => View {
+            eye: Vec3::new(-8.0, 6.0, 70.0),
+            look: Vec3::new(0.0, 0.5, 11.0),
+            fov_mm: 24.0,
+        },
     };
     let exposure = 1.25;
     if which == "all" {
@@ -305,12 +365,25 @@ fn main() {
             }
             eprintln!("{} done", p.name());
         }
-        image::save_buffer(&out, &to_rgb8(&grid, exposure), (cw * 4) as u32, (ch * 2) as u32, image::ColorType::Rgb8)
-            .expect("save");
+        image::save_buffer(
+            &out,
+            &to_rgb8(&grid, exposure),
+            (cw * 4) as u32,
+            (ch * 2) as u32,
+            image::ColorType::Rgb8,
+        )
+        .expect("save");
     } else {
         let h = width * 2 / 3;
         let scene = Scene::new(preset(&which), 5, pupil);
         let img = render(&scene, &view, width, h, 2);
-        image::save_buffer(&out, &to_rgb8(&img, exposure), width as u32, h as u32, image::ColorType::Rgb8).expect("save");
+        image::save_buffer(
+            &out,
+            &to_rgb8(&img, exposure),
+            width as u32,
+            h as u32,
+            image::ColorType::Rgb8,
+        )
+        .expect("save");
     }
 }

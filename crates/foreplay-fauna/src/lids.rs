@@ -16,6 +16,8 @@ use std::ops::Range;
 #[derive(Clone, Debug)]
 pub struct Eyeball {
     pub who: AnimalEye,
+    /// The bone it sits on.
+    pub bone: usize,
     pub at: Vec3,
     /// Where it looks, and which way is up for it.
     pub gaze: Vec3,
@@ -30,12 +32,12 @@ impl Eyeball {
     /// Middle, and the turn from the eye's own axes (z the gaze, y up) to the
     /// world, in this pose.
     pub fn posed(&self, rest: &[Vec3], pose: &Pose) -> (Vec3, Quat) {
-        let (turn, start) = pose.joints[bone::HEAD];
+        let (turn, start) = pose.joints[self.bone];
         let x = self.up.cross(self.gaze).normalize();
         let y = self.gaze.cross(x);
         let own = Quat::from_mat3(&bevy_math::Mat3::from_cols(x, y, self.gaze));
         (
-            start + turn * (self.at - rest[bone::HEAD]),
+            start + turn * (self.at - rest[self.bone]),
             (turn * own).normalize(),
         )
     }
@@ -114,6 +116,7 @@ impl Plan {
         });
         body.eyes.push(Eyeball {
             who: self.sight,
+            bone: bone::HEAD,
             at,
             gaze,
             up,

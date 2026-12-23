@@ -43,8 +43,8 @@ pub mod pigment;
 pub mod sclera;
 pub mod socket;
 
-pub use animal::AnimalEye;
 pub use anatomy::{EyeAnatomy, EyeMesh, Shell};
+pub use animal::AnimalEye;
 pub use bake::{EyeTextures, UvLayout};
 pub use iris::{IrisMaps, IrisRecipe};
 pub use optics::{Eye, EyeHit, EyeLight, EyeSurface, OpenStudio, Surroundings};
@@ -70,7 +70,10 @@ impl EyeRecipe {
         Self {
             anatomy: EyeAnatomy::default(),
             iris: IrisRecipe::preset(colour, seed),
-            sclera: ScleraRecipe { seed: seed ^ 0xa11, ..ScleraRecipe::default() },
+            sclera: ScleraRecipe {
+                seed: seed ^ 0xa11,
+                ..ScleraRecipe::default()
+            },
         }
     }
 
