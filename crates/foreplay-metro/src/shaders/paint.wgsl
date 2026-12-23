@@ -208,6 +208,78 @@ fn skin(color: vec3f, finish: u32, s: Spot) -> Skin {
         case CLOTH: { k.base *= 0.85 + 0.3 * mid; k.rough = 0.95; }
         case LEAF: { k.base *= 0.75 + 0.5 * noise(w * 14.0); k.rough = 0.45; k.through = 0.45; }
         case EARTH: { k.base *= 0.5 + 0.9 * mid; k.rough = 0.95; }
+        case FAIENCE: {
+            k.base *= 0.86 + 0.20 * own;
+            k.base = mix(k.base, k.base * vec3f(1.0, 0.93, 0.78), other * 0.55);
+            k.base *= 0.95 + 0.10 * mid;
+            k.rough = 0.42; k.coat = 1.0; k.coat_rough = 0.045 + 0.05 * mid;
+            k.normal = bumpy(s.normal, w + drift, 0.05, 0.030, s.px);
+        }
+        case MARBLE: {
+            let warp = vec3f(fbm(w * 3.1 + drift), fbm(w * 3.1 + 17.0), fbm(w * 3.1 + 5.0)) * 1.5;
+            let vein = abs(fbm(w * 2.3 + warp + drift) - 0.5);
+            let hair = abs(fbm(w * 7.0 + warp * 2.0 + drift) - 0.5);
+            k.base *= 0.90 + 0.16 * broad;
+            k.base = mix(k.base, k.base * k.base * 0.55, 0.75 * ramp(0.035, 0.0, vein) + 0.40 * ramp(0.03, 0.0, hair) * near(s.px, 0.01));
+            k.rough = 0.5; k.coat = 0.85; k.coat_rough = 0.10 + 0.06 * mid;
+        }
+        case BRASS: {
+            k.metal = 1.0;
+            let dull = ramp(0.42, 0.85, mid * 0.7 + broad * 0.4);
+            k.base = mix(k.base, k.base * vec3f(0.62, 0.50, 0.40), dull * 0.6);
+            k.rough = 0.20 + 0.16 * dull;
+        }
+        case GILT: {
+            k.metal = 1.0;
+            k.base *= 0.80 + 0.28 * fine(w * 47.0, near(s.px, 0.02));
+            k.rough = 0.30; k.coat = 0.5; k.coat_rough = 0.10;
+            k.normal = bumpy(s.normal, w, 0.011, 0.16, s.px);
+        }
+        case VARNISH, VARNISH_UP: {
+            let q = select(s.own.yxz, s.own, finish == VARNISH) + drift * 3.0;
+            let flame = fbm(vec3f(q.x * 0.9, q.y * 9.0, q.z * 9.0) + fbm(q * vec3f(1.4, 5.0, 5.0)) * 1.6);
+            let pore = fine(vec3f(q.x * 34.0, q.y * 760.0, q.z * 760.0), near(s.px, 0.003));
+            let ribbon = noise(vec3f(q.x * 6.0, q.y * 48.0, q.z * 48.0));
+            k.base *= (0.52 + 0.72 * flame + 0.22 * ribbon) * (0.84 + 0.30 * pore) * (0.88 + 0.24 * own);
+            k.rough = 0.42; k.coat = 0.95; k.coat_rough = 0.055 + 0.05 * broad;
+            k.normal = bumpy(s.normal, w, 0.03, 0.022, s.px);
+        }
+        case CANE: {
+            let a = abs(s.normal);
+            let flat_ = a.y > max(a.x, a.z);
+            let cross_ = !flat_ && a.x > a.z;
+            let u = select(s.own.x, s.own.y, cross_);
+            let v = select(s.own.y, s.own.z, flat_ || cross_);
+            let p = u / 0.0068; let q = v / 0.0068;
+            let i = floor(p); let j = floor(q);
+            let t = i + j;
+            let over = t - 3.0 * floor(t / 3.0) < 1.5;
+            let across = select(p - i, q - j, over);
+            let along = select(q - j, p - i, over);
+            let id = select(i + 91.0, j, over);
+            let f = near(s.px, 0.0068);
+            let c1 = across * 2.0 - 1.0; let c2 = along * 2.0 - 1.0;
+            let dip = 1.0 - c2 * c2 * c2 * c2 * 0.5;
+            k.base *= (0.35 + 0.80 * sqrt(max(1.0 - c1 * c1, 0.0)) * dip) * f + 0.93 * (1.0 - f);
+            k.base *= 0.84 + 0.30 * noise(vec3f(id * 7.31, select(q, p, over) * 0.13, 2.0)) + 0.06 * mid;
+            let tu = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), cross_);
+            let tw = select(vec3f(0.0, 1.0, 0.0), vec3f(0.0, 0.0, 1.0), flat_ || cross_);
+            k.normal = normalize(s.normal + select(tu, tw, over) * c1 * 0.55 * f);
+            k.rough = 0.45; k.coat = 0.6; k.coat_rough = 0.16;
+        }
+        case LEATHER: {
+            k.base *= 0.75 + 0.4 * mid;
+            k.rough = 0.5; k.coat = 0.35; k.coat_rough = 0.28;
+            k.normal = bumpy(s.normal, w, 0.0022, 0.25, s.px);
+        }
+        case JEWEL: {
+            // its own light; level.wgsl adds the gloss
+            let q = w + drift;
+            let streak = fbm(q * vec3f(9.0, 9.0, 26.0) + fbm(q * 5.0) * 2.5);
+            k.base = color * (0.42 + 1.15 * streak) * (0.72 + 0.56 * own);
+            k.coat = 1.0; k.coat_rough = 0.06;
+            return k;
+        }
         default: {}
     }
     k.base = clamp(k.base, vec3f(0.0), vec3f(0.96));
