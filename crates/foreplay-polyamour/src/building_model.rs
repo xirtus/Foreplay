@@ -45,6 +45,23 @@ pub enum Stuff {
     Water,
     /// The unlit inside, for models without rooms.
     Dark,
+    /// Steel under a coat of paint; the piece's `tint` picks the colour.
+    PaintedSteel,
+    Stainless,
+    Aluminium,
+    Titanium,
+    Zinc,
+    /// Smooth lime plaster inside, or carved like in Morocco.
+    Plaster,
+    /// Glazed ceramic: zellige, faience, Guastavino tile.
+    GlazedTile,
+    Adobe,
+    /// Tent cloth, awnings, carpets, wool.
+    Cloth,
+    Rope,
+    Thatch,
+    /// Round wood with its bark on.
+    Bark,
 }
 
 #[derive(Clone, Debug, PartialEq)]

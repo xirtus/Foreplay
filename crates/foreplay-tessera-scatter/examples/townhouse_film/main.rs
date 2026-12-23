@@ -4,18 +4,25 @@
 //!
 //! `cargo run --release -p foreplay-tessera-scatter --example townhouse_film -- [--frames A..B]
 //!  [--every N] [--size WxH] [--samples S] [--sun PIXELS] [--sky PIXELS] [--out DIR]
-//!  [--people 0|1] [--moves FILE]`
+//!  [--people 0|1] [--moves FILE] [--ending smash --smash DIR]`
 //!
 //! Writes `f0000.png` and so on (24 a second) and skips pictures that are there already.
 //! `--moves` replaces how the main house comes apart, from second 15 on: 12 little-endian `f32`
 //! for each piece and picture (rows of a 3x4 matrix), pieces in the order `house::build` lays
 //! them. After its last picture the house stays as it lies.
+//!
+//! `--ending smash` is a film of its own that starts in the finished street: a wrecking ball
+//! brings the main house down. `DIR` is what the example `townhouse_smash` of
+//! `foreplay-hometown` wrote (use `--fps 48 --seconds 11`); the dust is worked out once and kept
+//! in `DIR/dust`, 12 MB a picture.
 
 #[path = "../townhouse/house.rs"]
 #[allow(dead_code)]
 mod house;
 #[path = "../townhouse/render.rs"]
 mod render;
+mod dust;
+mod smash;
 mod stage;
 mod timeline;
 
@@ -30,6 +37,10 @@ use timeline::{DONE, ramp};
 
 const FPS: f32 = 24.0;
 const LENGTH: f32 = 24.0;
+/// A moment when the whole street is finished and nothing has begun to come apart.
+const STANDS: f32 = 14.5;
+/// Length of the film that ends with the wrecking ball.
+const SMASH: f32 = 10.75;
 /// When the main house starts to come apart.
 const APART: f32 = 15.0;
 
@@ -103,12 +114,15 @@ struct Args {
     every: usize,
     people: bool,
     moves: Option<PathBuf>,
+    smash: Option<PathBuf>,
 }
 
 fn args() -> Res<Args> {
     let total = (LENGTH * FPS) as usize;
     let q = Quality { size: (1600, 900), samples: 2, sun_size: 4096, sky_views: 16, sky_size: 1024, sky_bias: 3.5 };
-    let mut o = Args { q, out: "townhouse_film".into(), frames: (0, total), every: 1, people: true, moves: None };
+    let mut o = Args { q, out: "townhouse_film".into(), frames: (0, total), every: 1, people: true, moves: None, smash: None };
+    let mut ending = String::from("apart");
+    let mut last = None;
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let v = it.next().ok_or_else(|| format!("{k} needs a value"))?;
@@ -126,11 +140,24 @@ fn args() -> Res<Args> {
             "--moves" => o.moves = Some(v.into()),
             "--frames" => {
                 let (a, b) = v.split_once("..").ok_or("--frames A..B")?;
-                o.frames = (a.parse()?, b.parse::<usize>()?.min(total));
+                o.frames.0 = a.parse()?;
+                last = Some(b.parse::<usize>()?);
             }
+            "--ending" => ending = v,
+            "--smash" => o.smash = Some(v.into()),
             _ => return Err(format!("unknown option {k}").into()),
         }
     }
+    let whole = match (ending.as_str(), &o.smash) {
+        ("smash", None) => return Err("--ending smash needs --smash DIR".into()),
+        ("smash", _) => (SMASH * FPS) as usize,
+        ("apart", _) => {
+            o.smash = None;
+            total
+        }
+        _ => return Err("--ending apart or --ending smash".into()),
+    };
+    o.frames.1 = last.unwrap_or(whole).min(whole);
     std::fs::create_dir_all(&o.out)?;
     Ok(o)
 }
@@ -172,7 +199,9 @@ fn main() -> Res<()> {
     let mut sway = HashMap::new();
     stage::paving(&mut s, &[(-1.05, 0.0), (wide, wide + 1.05)], &mut pieces)?;
     stage::land(&mut s, &plots, &mut pieces, &mut sway)?;
-    let cast = if opt.people { stage::people(&mut s, true)? } else { stage::Cast { people: Vec::new(), colours: "const PEOPLE = array<vec3f, 1>(vec3f(0.5));\n".into() } };
+    let cast = if opt.people { stage::people(&mut s, true, false)? } else { stage::Cast { people: Vec::new(), colours: "const PEOPLE = array<vec3f, 1>(vec3f(0.5));\n".into() } };
+    let mut smash = opt.smash.as_ref().map(|d| smash::Smash::load(d, &mut s, own, &plots)).transpose()?;
+    let crowd = if smash.is_some() && opt.people { stage::people(&mut s, true, true)?.people } else { Vec::new() };
     let still: Vec<bool> = pieces.iter().map(|p| matches!(p.how, timeline::Move::Still) && p.apart == bevy_math::Vec3::ZERO && !p.core).collect();
     let moving = still.iter().rposition(|s| !s).map_or(0, |i| i + 1);
 
@@ -195,6 +224,20 @@ fn main() -> Res<()> {
     for w in &cast.people {
         w.shapes().for_each(|p| room[p as usize] = 1);
     }
+    let mut more = Vec::new();
+    if let Some(m) = &mut smash {
+        for w in &crowd {
+            w.shapes().for_each(|p| room[p as usize] = 1);
+        }
+        more = m.extra();
+        smash::room(&mut room, &s.protos, &more);
+        // out of sight until the cut
+        more.iter_mut().for_each(timeline::hide);
+        crowd.iter().for_each(|w| more.extend(w.at(0.0, &plots)));
+        m.blow(opt.frames.1, sun(APART).dir.into())?;
+    }
+    let base = now.len();
+    now.extend(&more);
     let moves: Option<Vec<u8>> = opt.moves.as_ref().map(std::fs::read).transpose()?;
     println!(
         "{} pieces in the houses ({own} in the main one), {slices} slices of mortar and boards, {} in all, {} shapes; ready in {:.1} s",
@@ -213,7 +256,7 @@ fn main() -> Res<()> {
         }
     }
 
-    let material = format!("{}{}", cast.colours, include_str!("material.wgsl"));
+    let material = format!("const SMASH = {};\n{}{}", smash.is_some(), cast.colours, include_str!("material.wgsl"));
     let mut r = Renderer::new(&s.protos, &now, &room, &material, opt.q)?;
     let sways: Vec<Sway> = (0..s.protos.len() as u32).map(|i| sway.get(&i).copied().unwrap_or_default()).collect();
     let calm = |k: f32| -> Vec<Sway> { sways.iter().map(|s| Sway { bend: s.bend * k, shake: s.shake * k }).collect() };
@@ -228,8 +271,28 @@ fn main() -> Res<()> {
             fresh = true;
             continue;
         }
-        let t = f as f32 / FPS;
-        picture(t, &mut now);
+        let clip = f as f32 / FPS;
+        let fallen = smash.as_ref().filter(|_| clip >= smash::BEFORE - 1e-4);
+        // the ball swings in a street where time has stopped for the builders
+        let t = if smash.is_some() { smash::FROM + clip } else { clip };
+        picture(if fallen.is_some() { STANDS } else { t }, &mut now);
+        let mut dusty = 0.0;
+        if let Some(m) = fallen {
+            let at = m.when(clip);
+            m.draw(at, &mut now[..own], &mut more)?;
+            for (i, p) in pieces.iter().enumerate().skip(ranges[2].end).take(slices) {
+                if p.clock == 0 {
+                    timeline::hide(&mut now[i]);
+                }
+            }
+            now[pieces.len()..base].iter_mut().for_each(timeline::hide);
+            crowd.iter().for_each(|w| more.extend(w.at(t, &plots)));
+            dusty = m.settled(clip);
+            m.haze(&mut r, f)?;
+        } else {
+            more.iter_mut().for_each(timeline::hide);
+        }
+        now.extend(&more);
         if let Some(m) = moves.as_ref().filter(|_| t >= APART) {
             let size = own * 48;
             let k = (((t - APART) * FPS).round() as usize).min((m.len() / size).saturating_sub(1));
@@ -247,12 +310,13 @@ fn main() -> Res<()> {
         r.instances(pieces.len(), &now[pieces.len()..])?;
         // the wind drops where the film starts again, so that nothing jumps
         r.wind(Wind { velocity: [4.2, 1.2], time: t, gusts: 0.7, drift: [0.0; 2] }, &calm(ramp(0.0, 1.2, t).min(1.0 - ramp(22.8, 24.0, t))))?;
-        let c = camera(t);
+        let c = fallen.map_or_else(|| camera(t), |m| m.camera(clip));
+        r.dusty = dusty;
         let tan = (c[5].to_radians() * 0.5).tan();
         let cam = look(opt.q.size, [c[0], c[1], c[2]], [c[3], c[1], 0.0], c[5], (c[4] - c[1]) / ((c[3] - c[0]).hypot(c[2]) * tan), 0.1, 220.0);
         let v = View { name: "film", cam, sun: ([3.8, 6.0, 1.0], 21.0), reach: 40.0, exposure: 0.70 };
-        // a third of the sky's shadow maps is new in each picture
-        let (img, ms) = r.frame(&v, &sun(t), &streaks, &now, |k| fresh || opt.every > 1 || k % 3 == f % 3)?;
+        // a part of the sky's shadow maps is new in each picture
+        let (img, ms) = r.frame(&v, &sun(if fallen.is_some() { STANDS } else { t }), &streaks, &now, |k| fresh || opt.every > 1 || k % (if smash.is_some() { 4 } else { 3 }) == f % (if smash.is_some() { 4 } else { 3 }) || fallen.is_some_and(|_| clip < smash::BEFORE + 1.5 / FPS))?;
         fresh = false;
         img.save(&file)?;
         println!("picture {f}: shadows {:.0} ms, picture {:.0} ms, {:.0} s so far", ms[0], ms[1], t0.elapsed().as_secs_f32());
