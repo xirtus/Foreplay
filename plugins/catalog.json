@@ -1251,9 +1251,9 @@
   },
   {
     "id": "homestead",
-    "name": "Homestead (whole suburban houses, inside and out)",
+    "name": "Homestead (whole American houses and shops, inside and out)",
     "category": "world",
-    "summary": "Suburban houses grown from a short brief: colonial or ranch plans with a garage, or a Queen Anne Victorian with corner tower, wraparound porch, patterned slates and fireplaces; furnished rooms, turned stairs with a scroll handrail, kitchens, brick in Flemish bond with wedge-brick arches or lapped boards, chimneys, porches, sloping gardens. The plan is a Hometown building, so rooms can be edited and walls smashed. Every board, brick and chair leg is one closed solid with its own Matsynth material, seed and owner.",
+    "summary": "Suburban houses grown from a short brief: colonial or ranch plans with a garage, or a Queen Anne Victorian with corner tower, wraparound porch, patterned slates and fireplaces, or an 1890s main street shop (hardware, drugs, groceries, dry goods, books) with show windows, tin ceiling, stocked shelves, hand-lettered signs and a flat above; furnished rooms, turned stairs with a scroll handrail, kitchens, hand-laid brick in Flemish bond with wedge-brick arches or lapped boards, chimneys, porches, sloping gardens. The plan is a Hometown building, so rooms can be edited and walls smashed. Every board, brick and chair leg is one closed solid with its own Matsynth material, seed and owner.",
     "status": "experimental",
     "crate": "foreplay-homestead",
     "paths": [
@@ -1262,6 +1262,8 @@
     "entry": [
       "HouseBrief",
       "house",
+      "HouseForm::Shop",
+      "mainstreet::Trade",
       "dress",
       "HouseMesh",
       "breakable",
@@ -1278,7 +1280,9 @@
       "buildings",
       "procedural",
       "interiors",
-      "furniture"
+      "furniture",
+      "shops",
+      "main street"
     ],
     "license": "MPL-2.0",
     "docs": [
@@ -2174,7 +2178,7 @@
     "id": "polyamour",
     "name": "Polymour procedural modelling",
     "category": "tools",
-    "summary": "Houdini-class procedural geometry in our own Rust: a cached SOP graph (SopDag) with typed attributes, operator manifests, CookTrace and node info, bevel/extrude/bridge/fill/subdivide, remesh and quad remesh, SDF/VDB morphology and adaptive meshing, Voronoi and material fracture with constraint graphs, Vellum-style cloth/hair authoring, typed .fhda recipe interfaces, UV seams and UDIM layout. Half-edge mesh core shared with the Polymour 3D suite.",
+    "summary": "Houdini-class procedural geometry in our own Rust: a cached SOP graph (SopDag) with typed attributes, operator manifests, CookTrace and node info, bevel/extrude/bridge/fill/subdivide, remesh and quad remesh, SDF/VDB morphology and adaptive meshing, Voronoi and material fracture with constraint graphs, Vellum-style cloth/hair authoring, typed .fhda recipe interfaces, UV seams and UDIM layout; hand-laid brick walls with sunken mortar (brickwork) and hand-lettered 1890s signs (signwriting). Half-edge mesh core shared with the Polymour 3D suite.",
     "status": "shipping",
     "crate": "foreplay-polyamour",
     "paths": [
@@ -2188,7 +2192,9 @@
       "FractureSet",
       "ConstraintGraph",
       "FhdaInterface",
-      "RemeshSpec"
+      "RemeshSpec",
+      "Brickwork",
+      "Lettering"
     ],
     "used_by": [],
     "controls": {},

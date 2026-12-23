@@ -6,6 +6,7 @@ pub mod bevel;
 pub mod building_mesh;
 pub mod building_model;
 pub mod building_openings;
+pub mod brickwork;
 pub mod building_pieces;
 pub mod building_roof;
 pub mod building_shell;
@@ -204,6 +205,7 @@ pub mod dc_capitol;
 pub mod dc_jefferson_memorial;
 pub mod dc_supreme_court;
 pub mod us_landmarks;
+pub mod signwriting;
 pub mod us_letters;
 pub mod winding;
 #[cfg(test)]
