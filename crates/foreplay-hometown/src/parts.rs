@@ -107,6 +107,9 @@ pub struct Owner {
 pub struct Part {
     pub kind: PartKind,
     pub shape: Shape,
+    /// A shape of its own instead of `shape`: 1 is the first one given to
+    /// `render::Painter::set_shapes`, 0 is none. Everything but the picture still sees the box.
+    pub own: u32,
     pub material: Material,
     pub center: Vec3,
     pub rotation: Quat,
@@ -264,6 +267,24 @@ impl Frame {
             });
             grid = next;
         }
+        // a gap wider than `reach` is no reason to hang in the air: such a piece is fixed to the
+        // nearest thing, however far
+        for k in open {
+            let p = &pieces[k];
+            if p.center.z - p.reach().z < 0.5 {
+                continue;
+            }
+            let firm = |h: usize| if h < first { self.parts[h].kind.is_structure() || matches!(self.parts[h].kind, PartKind::Masonry | PartKind::Sheathing | PartKind::RoofSheet) } else { held[h - first].is_some_and(|x| (x.0 as usize) < first) };
+            held[k] = (0..first + pieces.len())
+                .filter(|&h| h != first + k && firm(h))
+                .map(|h| {
+                    let q = self.parts.get(h).unwrap_or_else(|| &pieces[h - first]);
+                    let local = q.rotation.inverse() * (p.center - q.center);
+                    (h as u32, q.center + q.rotation * local.clamp(-q.half, q.half))
+                })
+                .min_by(|a, b| a.1.distance(p.center).total_cmp(&b.1.distance(p.center)));
+        }
+        let bonds = self.joints.len();
         for (p, held) in pieces.iter().zip(held) {
             let i = self.parts.len() as u32;
             let mut h = p.half.to_array();
@@ -293,6 +314,14 @@ impl Frame {
                 moment: tension * h[1],
             });
             self.parts.push(*p);
+        }
+        // a brick belongs to the wall that it hangs on
+        for i in first..self.parts.len() {
+            let mut at = i;
+            while at >= first && self.parts[at].owner == Owner::default() && self.joints[at - first + bonds].b != GROUND {
+                at = self.joints[at - first + bonds].b as usize;
+            }
+            self.parts[i].owner = self.parts[at].owner;
         }
         first
     }

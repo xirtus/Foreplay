@@ -72,6 +72,14 @@ impl Ground {
         -0.24 + 0.05 * roll(Vec2::new(x / 9.0, 0.5), self.seed + 5) + smooth(12.0, 120.0, far) * 1.6 * roll(Vec2::new(x / 55.0, 3.5), self.seed + 6)
     }
 
+    /// The lowest ground within a step of a place: beside a kerb or the wall of a pit it is the
+    /// low side.
+    #[must_use]
+    pub fn lowest_near(&self, x: f32, y: f32) -> f32 {
+        const STEP: f32 = 0.45;
+        [(0.0, 0.0), (STEP, 0.0), (-STEP, 0.0), (0.0, STEP), (0.0, -STEP)].iter().map(|(a, b)| self.height(x + a, y + b)).fold(f32::MAX, f32::min)
+    }
+
     /// Height of the bare ground.
     #[must_use]
     pub fn height(&self, x: f32, y: f32) -> f32 {

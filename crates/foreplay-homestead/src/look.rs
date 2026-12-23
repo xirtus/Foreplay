@@ -22,6 +22,8 @@ pub enum Look {
     Wood,
     /// Finished, varnished wood.
     Varnish,
+    /// Old wide floorboard, nailed down.
+    Floorboard,
     Osb,
     Tile,
     Stone,
@@ -170,7 +172,7 @@ pub fn shade(look: Look, color: Vec3, seed: u32, p: Vec3, n: Vec3) -> Shade {
                 }) - n * 0.0 * h,
             )
         }
-        Look::Varnish => {
+        Look::Varnish | Look::Floorboard => {
             let (c, h) = wood(p, seed, color);
             out(c, 0.27 + 0.10 * h + 0.06 * noise(p * 9.0, 4), n)
         }
@@ -410,6 +412,7 @@ impl Frames {
             nl,
             &self.0[k],
             px,
+            piece.wear,
         )
         .unwrap_or_else(|| shade(piece.look, piece.color, piece.seed, local, nl));
         s.normal = (into.transpose() * s.normal).normalize_or(n);
@@ -497,6 +500,7 @@ fn solid(
     n: Vec3,
     f: &Frame,
     px: f32,
+    wear: f32,
 ) -> Option<Shade> {
     // colour of materials that take no tint is scaled from their usual one
     let (matter, usual) = match look {
@@ -504,6 +508,7 @@ fn solid(
         Look::Wall => (Matter::Drywall, None),
         Look::Wood => (Matter::Pine, Some(Vec3::new(0.66, 0.46, 0.25))),
         Look::Varnish => (Matter::Oak, Some(Vec3::new(0.40, 0.235, 0.11))),
+        Look::Floorboard => (Matter::Floorboard, None),
         Look::Osb => (Matter::Osb, None),
         Look::Tile => (Matter::Tile, None),
         Look::Stone => (
@@ -545,7 +550,8 @@ fn solid(
             half: f.half.to_array(),
             seed,
             px: px.max(1e-5),
-            tint: usual.is_none().then(|| color.to_array()),
+            tint: (usual.is_none() && look != Look::Floorboard).then(|| color.to_array()),
+            wear: wear.min(1.0),
             ..At::default()
         },
     );

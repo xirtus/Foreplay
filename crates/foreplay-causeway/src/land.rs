@@ -160,7 +160,9 @@ impl Land {
             let r = (0.25 / cell).ceil() as usize;
             let run = 2.0 * r as f32 * cell;
             let steep = ((at(i + r, j) - at(i.saturating_sub(r), j)) / run).hypot((at(i, j + r) - at(i, j.saturating_sub(r))) / run);
-            p.loose = smooth(0.05, 0.5, masks.fill_m[k]).max(masks.washed[k]);
+            // earth heaped up beside a road grows over in patches, so its outline never shows
+            let heaped = smooth(0.0, 0.5, masks.fill_m[k]) * smooth(0.05, 0.75, rough(x, z, 2.6, 4, 8) + 0.22 * masks.fill_m[k]);
+            p.loose = heaped.max(masks.washed[k]);
             let trod = masks.bare[k] * if p.u.abs() < NEAR { smooth(worn + 0.45, worn, p.u.abs()) } else { 1.0 };
             let patch = 0.5 * rough(x, z, 1.3, 4, 5) + 0.35 * rough(x, z, 0.28, 2, 6);
             // roots hold on up to about 40 degrees; loose and washed ground stays barer

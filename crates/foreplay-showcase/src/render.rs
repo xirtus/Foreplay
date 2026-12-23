@@ -1263,7 +1263,7 @@ impl Renderer {
             }
         };
         let tryst_spray = falls_fx.as_mut().filter(|_| crate::tryst::iguazu_wanted()).and_then(|fx| {
-            match crate::tryst::TrystSpray::new(&device, &queue, lay, fx.emitters()) {
+            match crate::tryst::TrystSpray::new(&device, &queue, lay, fx.emitters(), &fx.lips) {
                 Ok(t) => {
                     fx.fluid_spray = false;
                     eprintln!("[render] Tryst: falls spray drawn by Iguazu");
@@ -2027,7 +2027,7 @@ impl Renderer {
         let t_cull = tp.elapsed();
         // live play skips the (per-view warmed) FluidFlux falls when they are far away
         let falls_near = !live || Vec2::new(view.eye.x - this.pool_center.x, view.eye.z - this.pool_center.z).length() < FALLS_LIVE_RADIUS;
-        let falls_frame = this.falls_fx.as_ref().filter(|_| falls_near).map(|fx| {
+        let falls_frame = this.falls_fx.as_ref().filter(|fx| falls_near && fx.fluid_spray).map(|fx| {
             let t0 = std::time::Instant::now();
             let ff = fx.prepare(&this.device, &this.queue, viewm, view.fov_deg, view.eye, view.time, iw, ih, near, &t.v_depth, (&this.shadow_layers[0], &this.sampler_shadow, shadow_mat));
             if !live {
@@ -2040,6 +2040,8 @@ impl Renderer {
         if falls_near {
             if let Some(mut ts) = this.tryst_spray.as_ref().map(std::cell::RefCell::borrow_mut) {
                 let frame = ts.frame(viewm, proj, view.eye, view.fov_deg, iw, ih, near, &env, view.time);
+                let sun = foreplay_tryst::falls::SunMap { depth: &this.shadow_layers[0], sampler: &this.sampler_shadow, matrix: shadow_mat, bias: 0.0015 };
+                ts.prepare(&this.device, &this.queue, &frame, &t.v_depth, sun);
                 ts.simulate(&this.device, &this.queue, &mut enc, &frame, live);
                 if !live && std::env::var_os("FP_TRYST_LOG").is_some() {
                     this.queue.submit(Some(std::mem::replace(&mut enc, this.device.create_command_encoder(&Default::default())).finish()));
@@ -2250,15 +2252,17 @@ impl Renderer {
             fx.encode_nappe(ff, &this.device, &this.queue, &mut enc, &t.v_scene_c, &t.v_hdr);
             fx.encode_spray(ff, &this.device, &this.queue, &mut enc, &t.v_hdr);
         }
-        if let Some(ts) = this.tryst_spray.as_ref().filter(|_| falls_near) {
-            ts.borrow().draw(&mut enc, &t.v_hdr, &t.v_depth);
-        }
         // ---- play overlays (Gaussian causal fields, muzzle flashes): lit HDR + depth
         for o in overlays.iter_mut() {
             o.record(&this.device, &this.queue, &mut enc, &t.v_hdr, &t.v_depth, vp, view.eye, view.time);
         }
         // ---- Hyper GTAO/SSGI + contact shadows: hdr -> hdr2
         fullscreen(&mut enc, &t.v_hdr2, &this.p_ao, &t.bg_main, &t.bg_ao);
+        // Tryst's falls go in after the occlusion pass: it reads the rock behind the water, and
+        // would draw that rock's creases on top of the spray
+        if let Some(ts) = this.tryst_spray.as_ref().filter(|_| falls_near) {
+            ts.borrow().draw(&mut enc, &t.v_hdr2, &t.v_depth);
+        }
         // ---- underwater medium: hdr2 -> hdr
         fullscreen(&mut enc, &t.v_hdr, &this.p_medium, &t.bg_main, &t.bg_med);
         // ---- bloom

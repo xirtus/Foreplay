@@ -838,6 +838,31 @@ fn mouth_seam(space: &PersonaShapeSpace, rest_cm: &[Vec3]) -> Vec<[u32; 3]> {
         .collect()
 }
 
+/// Whether a rest triangle runs from one lip to the other, or is skin that may
+/// stretch.
+fn joins_lips(p: [Vec3; 3]) -> bool {
+    let above = p.map(|p| {
+        let u = (p.x / 2.45).clamp(-1.0, 1.0);
+        p.y > 155.77 - 0.29 * u * u
+    });
+    above[0] != above[1] || above[1] != above[2]
+}
+
+/// [`mouth_seam`] with its ragged edge filled in, out to the lip corners.
+pub(crate) fn whole_mouth_seam(space: &PersonaShapeSpace, rest_cm: &[Vec3]) -> Vec<[u32; 3]> {
+    let mut seam = mouth_seam(space, rest_cm);
+    let known: std::collections::HashSet<[u32; 3]> = seam.iter().copied().collect();
+    seam.extend(space.faces.iter().filter(|t| !known.contains(*t)).filter(|t| {
+        let p = t.map(|i| rest_cm[i as usize]);
+        let c = (p[0] + p[1] + p[2]) / 3.0;
+        c.x.abs() < 2.4
+            && (154.9..156.2).contains(&c.y)
+            && c.z > 11.5
+            && joins_lips(p)
+    }));
+    seam
+}
+
 impl FaceRig {
     /// Finds the eye openings, regions and brow roots on the mean mesh.
     ///
@@ -865,15 +890,10 @@ impl FaceRig {
                 let near = (1.0..3.0).contains(&c.x.abs())
                     && (154.9..156.2).contains(&c.y)
                     && c.z > 11.0;
-                // From one lip to the other, or it is skin that may stretch.
-                let above = p.map(|p| {
-                    let u = (p.x / 2.45).clamp(-1.0, 1.0);
-                    p.y > 155.77 - 0.29 * u * u
-                });
                 near.then(|| BesideSeam {
                     corners: t,
                     edges: std::array::from_fn(|k| p[k].distance(p[(k + 1) % 3])),
-                    joins: above[0] != above[1] || above[1] != above[2],
+                    joins: joins_lips(p),
                 })
             })
             .collect();
@@ -1023,11 +1043,17 @@ impl FaceRig {
         // Up on the posed head, square to the line between the temples.
         let across = (*pa - *pb).normalize_or(Vec3::X);
         let up = (Vec3::Y - across * across.y).normalize_or(Vec3::Y);
+        let taller = |t: &SeamTriangle| {
+            let y = t.corners.map(|i| positions[i as usize].dot(up));
+            y[0].max(y[1]).max(y[2]) - y[0].min(y[1]).min(y[2]) > (t.height + PARTED) * s
+        };
+        // Shut lips that pucker or twist stretch too.
+        if !self.seam.iter().any(taller) {
+            return self.skin_faces.clone();
+        }
         let parted = |t: &SeamTriangle| {
             let p = t.corners.map(|i| positions[i as usize]);
-            let y = p.map(|p| p.dot(up));
-            let height = y[0].max(y[1]).max(y[2]) - y[0].min(y[1]).min(y[2]);
-            height > (t.height + PARTED) * s
+            taller(t)
                 || (0..3).any(|k| (p[k] - p[(k + 1) % 3]).length() > 2.5 * t.longest * s)
         };
         // How far each side is open (rest cm from the middle).
