@@ -266,6 +266,29 @@ pub struct Quarter {
     arrives: Vec<Household>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum How {
+    Walking,
+    Driving,
+    Standing,
+    Lying,
+}
+
+/// Somebody out of doors near the player: see [`City::seen`].
+#[derive(Clone, Copy, Debug)]
+pub struct Seen {
+    pub quarter: u32,
+    pub id: Id,
+    pub soul: Soul,
+    pub how: How,
+    pub at: Vec2,
+    /// The way it goes, zero for no way in particular.
+    pub way: Vec2,
+    /// The doors it came out of and will go in at.
+    pub from: Vec2,
+    pub to: Vec2,
+}
+
 /// Where the quarters stand.
 #[derive(Clone, Debug)]
 enum Ground {
@@ -292,6 +315,8 @@ const NIGHT: Time = 4 * HOUR + 30 * MINUTE;
 pub struct City {
     pub seed: u64,
     pub now: Time,
+    /// The part of a second that a game's picture is ahead of `now`.
+    rest: f32,
     ground: Ground,
     pub quarters: Vec<Quarter>,
     /// Where the player is, and how far round it everything is open.
@@ -415,6 +440,7 @@ impl City {
         Self {
             seed,
             now: 0,
+            rest: 0.0,
             ground,
             quarters,
             near: None,
@@ -452,6 +478,61 @@ impl City {
             }
         }
         self.live(&batch, |_| now);
+        for q in &mut self.quarters {
+            if let State::Open(w) = &mut q.state {
+                w.watch(near);
+            }
+        }
+    }
+
+    /// For a game loop: any length of real frame, in game seconds.
+    pub fn frame(&mut self, seconds: f32) {
+        self.rest += seconds;
+        let whole = self.rest.floor();
+        self.rest -= whole;
+        if whole > 0.0 {
+            self.advance(whole as Time);
+        }
+        for q in &mut self.quarters {
+            if let State::Open(w) = &mut q.state {
+                w.rest = self.rest;
+            }
+        }
+    }
+
+    /// Everybody out of doors within `radius`, from the quarters that are open: what a
+    /// game shows of them.
+    pub fn seen(&self, centre: Vec2, radius: f32) -> Vec<Seen> {
+        let mut out = Vec::new();
+        for (i, q) in self.quarters.iter().enumerate() {
+            let State::Open(w) = &q.state else { continue };
+            for id in w.near(centre, radius) {
+                let b = &w.beings[id as usize];
+                let how = match &b.trip {
+                    Some(t) => match t.mode {
+                        Mode::Drive => How::Driving,
+                        _ => How::Walking,
+                    },
+                    None if w.land.places[b.at as usize].kind.open_air() => match b.act {
+                        Act::Sleep => How::Lying,
+                        _ => How::Standing,
+                    },
+                    None => continue,
+                };
+                let (at, way) = w.spot(id);
+                out.push(Seen {
+                    quarter: i as u32,
+                    id,
+                    soul: b.soul,
+                    how,
+                    at,
+                    way,
+                    from: b.trip.as_ref().map_or(at, |t| t.from),
+                    to: b.trip.as_ref().map_or(at, |t| t.to),
+                });
+            }
+        }
+        out
     }
 
     fn is_near(&self, q: &Quarter) -> bool {

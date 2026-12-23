@@ -354,6 +354,12 @@ buildings, in 98 neighborhoods. A game day takes 2.5 seconds of a 4-core machine
 cargo run --release -p foreplay-eris --features isla --example isla_life -- 30
 ```
 
+To show them, call `City::watch` with where the player is, `City::frame` with the game time of
+every picture, and `City::seen(centre, radius)`: whoever is out of doors there, with where they
+are, the way they look, where they come from and where they are going. A game draws bodies and
+cars for those and for nobody else. The window of the `isla` example does it
+(`examples/isla/life.rs` of `foreplay-tessera-scatter`).
+
 ## A million people
 
 `living::pack`.
