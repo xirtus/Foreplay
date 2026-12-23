@@ -88,12 +88,12 @@ impl CourtSpec {
 
 /// One wall of ashlar from `origin` along the face, `u` either side, with its openings.
 #[allow(clippy::too_many_arguments)]
-fn wall(m: &mut BuildingModel, b: &mut Blocks, origin: DVec3, out: DVec3, half: f64, y: [f64; 2], holes: &[Hole], s: &AshlarSpec) {
+pub(crate) fn wall(m: &mut BuildingModel, b: &mut Blocks, origin: DVec3, out: DVec3, half: f64, y: [f64; 2], holes: &[Hole], s: &AshlarSpec) {
     ashlar(m, b, &Face::Flat { origin, out }, [-half, half], y, holes, s);
 }
 
 /// Windows in bays of `bay` along a face `half` long either side, one row per storey.
-fn windows(half: f64, bay: f64, width: f64, rows: &[[f64; 2]]) -> (Vec<Hole>, Vec<f64>) {
+pub(crate) fn windows(half: f64, bay: f64, width: f64, rows: &[[f64; 2]]) -> (Vec<Hole>, Vec<f64>) {
     let n = ((2.0 * half) / bay).floor().max(1.0) as usize;
     let bay = 2.0 * half / n as f64;
     let mut holes = Vec::new();
@@ -111,7 +111,7 @@ fn windows(half: f64, bay: f64, width: f64, rows: &[[f64; 2]]) -> (Vec<Hole>, Ve
 }
 
 /// Dark glass and a bronze frame behind each opening of a face.
-fn glaze(m: &mut BuildingModel, origin: DVec3, out: DVec3, holes: &[Hole], depth: f64) {
+pub(crate) fn glaze(m: &mut BuildingModel, origin: DVec3, out: DVec3, holes: &[Hole], depth: f64) {
     let t = DVec3::Y.cross(out); // u runs along t
     m.bears = false;
     for h in holes {
@@ -134,7 +134,7 @@ fn glaze(m: &mut BuildingModel, origin: DVec3, out: DVec3, holes: &[Hole], depth
 }
 
 /// Thin unfluted pilasters at `piers` along a face, from `y0` to `y1`.
-fn pilasters(m: &mut BuildingModel, origin: DVec3, out: DVec3, piers: &[f64], y: [f64; 2], w: f64, stuff: Stuff) {
+pub(crate) fn pilasters(m: &mut BuildingModel, origin: DVec3, out: DVec3, piers: &[f64], y: [f64; 2], w: f64, stuff: Stuff) {
     let t = DVec3::Y.cross(out);
     for &u in piers {
         let c = origin + t * u;
@@ -153,7 +153,7 @@ fn pilasters(m: &mut BuildingModel, origin: DVec3, out: DVec3, piers: &[f64], y:
 }
 
 /// A plain entablature round a closed or open run, `d` the order's module.
-fn crown(m: &mut BuildingModel, pts: Vec<DVec3>, closed: bool, order: Order, d: f64, face: f64, stuff: Stuff) {
+pub(crate) fn crown(m: &mut BuildingModel, pts: Vec<DVec3>, closed: bool, order: Order, d: f64, face: f64, stuff: Stuff) {
     let run = Run::new(pts, closed);
     let e = EntablatureSpec {
         order,
