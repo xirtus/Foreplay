@@ -611,6 +611,11 @@ impl Person {
             }
         } else {
             (pos, joints, vol) = shape(&body_c);
+            // Given coefficients (a fitted preset, a cast body) get the
+            // same sculpted form as bodies made to a mass.
+            if sculpt > 0.0 {
+                vol = settle(&mut pos, &mut joints, 0.0);
+            }
         }
         let plain = recipe.body.is_scan() && recipe.layers.is_none();
         if !plain || match_mass.is_some() || finish.is_some() {
@@ -622,7 +627,7 @@ impl Person {
             });
             // Men get breasts only as far as the slider asks for them.
             let breasts = (1.0 - recipe.sex).max(bigger / (0.02 * scale)).min(1.0);
-            if sculpt > 0.0 && match_mass.is_some() {
+            if sculpt > 0.0 {
                 trunk.apply(&mut pos, &mut joints);
                 recipe.layers.apply(&mut pos, &mut joints);
                 let own = 1.0 - recipe.sex.clamp(0.0, 1.0);
@@ -640,6 +645,9 @@ impl Person {
                 f(&mut pos, &joints);
             }
             vol = mesh_volume(&pos, &basis.triangles);
+        } else {
+            // Every body gets its navel, even with nothing else changed.
+            recipe.body.apply(&mut pos, &mut joints);
         }
         let tape = BodyTape::measure(&pos, &joints);
         let rig = RiggedMesh {
