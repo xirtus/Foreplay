@@ -319,6 +319,8 @@ impl Walls<'_> {
                     let a = &self.blocks.axes;
                     let j = Vec3::new(q.dot(a[0]), q.dot(a[1]) * 0.75, q.dot(a[2]) * 1.35);
                     let near = smooth(1.2, 0.5, vault.abs());
+                    // detail too fine for the cells would come out as lumps
+                    let held = |per_metre: f32| smooth(0.75, 0.45, h * per_metre);
                     let free = 1.0 - 0.72 * here.trim;
                     let mut d = vault + 0.05 * noise(q * 0.7) + 0.05 * (1.0 - here.trim);
                     if near > 0.0 {
@@ -332,9 +334,12 @@ impl Walls<'_> {
                         d += near
                             * (0.50 * free * big
                                 + 0.34 * free * smooth(0.02, 0.10, slab) * 0.5
-                                + 0.26 * (0.35 + 0.65 * free) * mid
-                                + 0.13 * (0.45 + 0.55 * crumbs) * small
-                                + 0.045 * (0.3 + 0.7 * crumbs) * chips);
+                                + 0.26 * (0.45 + 0.10 * free) * mid
+                                + 0.13 * (0.45 + 0.55 * crumbs) * small * (0.4 + 0.6 * held(6.3))
+                                + 0.045 * (0.3 + 0.7 * crumbs) * chips * held(14.0)
+                                // no face is smooth: the break tore around the grain
+                                + 0.030 * noise(q * 6.1 + Vec3::splat(17.0)) * held(6.1)
+                                + 0.022 * noise(q * 12.7) * held(12.7));
                     }
                     d.max(here.drill)
                 } else {

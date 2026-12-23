@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Finishing: small-scale contact shade, wet ground reflecting the picture, film curve.
 
-struct Post { inv: mat4x4f, vp: mat4x4f, eye: vec4f, size: vec4f, sun: vec4f, sun_col: vec4f };
+struct Post { inv: mat4x4f, vp: mat4x4f, eye: vec4f, size: vec4f, sun: vec4f, sun_col: vec4f, air: vec4f };
 @group(0) @binding(0) var<uniform> post: Post;
 @group(0) @binding(1) var scene: texture_2d<f32>;
 @group(0) @binding(2) var normals: texture_2d<f32>;
@@ -116,7 +116,7 @@ fn fs_final(@builtin(position) pos: vec4f) -> @location(0) vec4f {
                 t = t * 1.075 + 0.02;
             }
         }
-        c = mix(c, vec3f(0.95, 0.80, 0.66), 1.0 - exp(-max(dist - 6.0, 0.0) * 0.0018));
+        c = mix(c, vec3f(0.95, 0.80, 0.66), 1.0 - exp(-max(dist - 6.0, 0.0) * post.air.x));
     }
     let dusty = haze(uv, distance(world_at(uv, d), post.eye.xyz));
     c = c * dusty.a + dusty.rgb;
