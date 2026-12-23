@@ -168,6 +168,7 @@ impl Builder {
             center: ax.at(c),
             rotation: ax.rotation,
             half,
+            fill: 0.0,
             board: Board { size: size(blo, bhi), offset: size(bc, c), seed },
             paint: k.paint,
             owner,

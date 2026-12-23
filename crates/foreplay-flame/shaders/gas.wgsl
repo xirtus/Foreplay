@@ -14,7 +14,7 @@ struct Params {
     wind: vec4f,        // x, z in m/s; y = height where it is reached; w = time step
     burn: vec4f,        // rate 1/s, soot g/kg, soot burning off 1/s, heat of a full burn in 1000 K
     cool: vec4f,        // by radiation, by mixing, gravity, drag
-    stir: vec4f,        // swirl keeping, stirring, block of stirring in cells, seed
+    stir: vec4f,        // swirl keeping, stirring, block of stirring in cells, how many blobs of wind
     level: vec4u,       // cells of this level; w = where it starts
     more: vec4u,        // where the next coarser level starts, colour, sources, 1 closed floor, 2 there are puffs
 };
@@ -120,6 +120,8 @@ fn plan(@builtin(global_invocation_id) id: vec3u) {
         want = atomicLoad(&bricks[brick_id(vec3u(o))].has) != 0u;
     }
     let was = bricks[i].on & 1u;
+    // the box has moved: nothing that was in it counts any more
+    if ((g.more.w & 4u) != 0u) { want = false; atomicStore(&bricks[i].has, 0u); }
     bricks[i].sources = mask;
     bricks[i].on = select(0u, 1u, want) | (was << 1u);
     let many = m.x * m.y * m.z;
@@ -219,6 +221,30 @@ fn range(t: texture_3d<f32>, q: vec3f) -> Range {
 }
 
 /// Takes back what `carry` blurred, then burns, cools, and lets the sources in.
+/// Blobs of wind lie behind the sources in the same buffer: both take 96 bytes, and the card may
+/// refuse a ninth buffer.
+fn blob(i: u32) -> Puff {
+    let s = sources[64u + i];
+    return Puff(s.a.xyz, s.a.w, s.b.xyz, s.b.w, s.vel, s.gas.xyz, s.gas.w, s.more.xyz, s.more.w, s.also.x, s.also.y, s.also.z, s.also.w);
+}
+/// Takes the air along with the engine's wind. It only ever hurries it: gas that is already faster
+/// that way, such as the jet that made the gust, is left alone.
+fn hurried(v: vec3f, u: vec3f, share: f32) -> vec3f {
+    let s = length(u);
+    if (s < 1e-3) { return v; }
+    return v + u / s * max(s - dot(v, u) / s, 0.0) * share;
+}
+fn blown(at_: vec3f, v: vec3f, dt: f32) -> vec3f {
+    var wind = vec3f(0.0); var front = vec3f(0.0);
+    for (var i = 0u; i < u32(g.stir.w); i++) {
+        let f = blob(i);
+        let u = puff_at(f, at_);
+        if (f.front > 0.5) { front += u; } else { wind += u; }
+    }
+    // a front has gone by within a step or two, so it has to take hold at once
+    return hurried(hurried(v, wind, 1.0 - exp(-12.0 * dt)), front, 1.0 - exp(-60.0 * dt));
+}
+
 @compute @workgroup_size(8, 8, 4)
 fn sharpen(@builtin(workgroup_id) w: vec3u, @builtin(local_invocation_id) l: vec3u) {
     let c = cell_of(w.x, l, 0u);
@@ -274,7 +300,7 @@ fn sharpen(@builtin(workgroup_id) w: vec3u, @builtin(local_invocation_id) l: vec
     // heated gas takes more room, cooling gas less
     var swell = (m.x + T0 - before) / (max(dt, 1e-5) * (m.x + T0));
 
-    if (g.more.w > 1u) {
+    if ((g.more.w & 2u) != 0u) {
         let f = brought(c);
         m += vec4f(f.gas.y, f.gas.z, f.gas.w, f.gas.x);
         if (f.vel.w > 1e-7) {
@@ -293,7 +319,7 @@ fn sharpen(@builtin(workgroup_id) w: vec3u, @builtin(local_invocation_id) l: vec
             let r = mix(o.a.w, o.b.w, a.w);
             let away = at_ - a.xyz;
             let far = length(away) / max(r, 1e-3);
-            let rag = o.more.z * (noise(at_ / max(o.more.w, 1e-3) + vec3f(f32(h * 32u + j) * 17.0, -f32(g.n.w) * dt * 1.7 + g.stir.w, 3.0)) - 0.5) * 2.0;
+            let rag = o.more.z * (noise(at_ / max(o.more.w, 1e-3) + vec3f(f32(h * 32u + j) * 17.0, -f32(g.n.w) * dt * 1.7, 3.0)) - 0.5) * 2.0;
             let f = 1.0 - smoothstep(1.0 - o.also.y, 1.0, far + rag * 0.6);
             if (f <= 0.0) { continue; }
             let keep = exp(-o.more.x * dt * f);
@@ -304,6 +330,7 @@ fn sharpen(@builtin(workgroup_id) w: vec3u, @builtin(local_invocation_id) l: vec
             swell += o.more.y * f;
         }
     }
+    v = vec4f(blown(at_, v.xyz, dt), v.w);
     // the last trace is let go, or no brick would ever rest
     m = select(m, vec4f(0.0), m < vec4f(0.004, 0.004, 0.002, 2e-5));
     let rim = vec3f(g.n.xyz) - q;

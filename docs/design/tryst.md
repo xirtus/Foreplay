@@ -108,3 +108,19 @@ level coarser than the eye sees), so ferns shade each other and the leaves under
 shadow map. Ferns are also darker at the heart and near the ground, where little sky gets in.
 Stills on cloud lavapipe with everything on: 6.24 s (forest edge), 4.00 s (forest floor), against
 6.15 s and 3.78 s before. Open: Iguazu's grains as casters, and the falls' shade on the pool.
+
+## The rock behind the falls
+
+`crates/foreplay-showcase/src/cascade/wall.rs`. The cliff is cut as one volume on RockForge's grid
+(`foreplay-quarry`): buttresses between great joints, each with its own tipped beds; blocks with
+broken, leaning faces and struck-off corners; edges worn a second time; cracks with real depth. No
+block stands out further than the free fall of the water over it. RockForge granite boulders lie on
+the brinks, the ledges and in the pool. The same rock stands behind every waterfall setting.
+
+The material (`mat::STONE`, `stone_surface` in scene.wgsl) is the scan's broad tones, RockForge's
+grain within 38 m, and Rainline's wet look (`foreplay-wetness`): soaked rock darkens, and a film
+runs down it where the falls pass. The first start cuts the rock (14 s on 4 cores) and keeps it in
+the cache folder; later starts read it in 0.1 s. `FALLS_DRY=1` leaves the water out to look at it.
+
+Whole stills without water, cloud software renderer, sum of the four falls views, two runs each:
+old rock 15.1 and 16.4 s, new rock 16.9 and 18.7 s, about 13 % more. No real graphics card timed.

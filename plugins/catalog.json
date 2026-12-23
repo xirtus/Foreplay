@@ -364,6 +364,42 @@
     "notes": ""
   },
   {
+    "id": "colossus",
+    "name": "Colossus (giants)",
+    "category": "characters",
+    "summary": "Giants for city-sized scenes. Bodies are sculpted from bones and muscles, skinned to a skeleton, and walk with the weight of their size: slow strides, planted feet, a tail that follows. Undertow, a deep-sea animal about 200 m long, is the first. Yard gives it stacks of real-size containers to wade through (rapier), and Live draws it all on any card a browser can use.",
+    "status": "experimental",
+    "crate": "foreplay-colossus",
+    "paths": [
+      "crates/foreplay-colossus",
+      "scripts/colossus_page.sh"
+    ],
+    "entry": [
+      "Undertow",
+      "Walk",
+      "Mood",
+      "Yard",
+      "Live"
+    ],
+    "used_by": [
+      "crates/foreplay-colossus/examples/colossus",
+      "crates/foreplay-colossus/examples/live",
+      "crates/foreplay-colossus/examples/page"
+    ],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "giants",
+      "destruction"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-colossus/README.md"
+    ],
+    "repo": "",
+    "notes": "Our own creatures only, never a film's. Containers are rigid: they tumble but do not dent yet."
+  },
+  {
     "id": "combat",
     "name": "Combat: guns, blade, enemies",
     "category": "gameplay",
@@ -406,7 +442,7 @@
     "id": "crumple",
     "name": "Cars, motorcycles and bicycles made of real parts that crumple",
     "category": "physics",
-    "summary": "More than thirty whole cars (open sports car, long four-door, four-wheel-drive pickup, red mid-engined two-seater, front-wheel-drive family saloon, split-window bus, wedge-nosed people carrier, open six-seater with fins, four show cars: a glass pyramid, a copper wedge, a white saucer, a silver car with glass doors, six sports and muscle cars, one in bare steel with doors that swing up, a square sports saloon of the eighties, a long four-door of the seventies, two coupes of 1970 with pickup beds, and eight everyday cars: a boxy utility with clamshell doors, a round hatchback and its open sister, five square four-doors from 1970 to 1992), each a couple of hundred real parts, five heavy vehicles (touring coach, school bus, tow truck, fire engine, ambulance) with gear that works, and eight two-wheelers (trick bicycle, road racer, town bicycle, motocrosser, sports twin, chopper, forties cruiser, scooter) down to chain links and spokes, with sheet thickness, weight, welds and bolts, drawn by code. A shell solver folds, tears and pulls them apart from yield strength, and was checked against published crash tests. Doors, hoods, lids, tailgates and canopies open on command. Path-traced stills and a film of a car lying in parts, put together, then wrecked.",
+    "summary": "More than thirty whole cars (open sports car, long four-door, four-wheel-drive pickup, red mid-engined two-seater, front-wheel-drive family saloon, split-window bus, wedge-nosed people carrier, open six-seater with fins, four show cars: a glass pyramid, a copper wedge, a white saucer, a silver car with glass doors, six sports and muscle cars, one in bare steel with doors that swing up, a square sports saloon of the eighties, a long four-door of the seventies, two coupes of 1970 with pickup beds, and eight everyday cars: a boxy utility with clamshell doors, a round hatchback and its open sister, five square four-doors from 1970 to 1992), each a couple of hundred real parts, five heavy vehicles (touring coach, school bus, tow truck, fire engine, ambulance) with gear that works, and fifteen two-wheelers (trick bicycle, road racer, town bicycle, tall bicycle, motocrosser, racing prototype, two sports twins, two choppers, forties cruiser, four-cylinder tourer, two scooters, a long road ship with covered wheels) down to chain links and spokes, with sheet thickness, weight, welds and bolts, drawn by code. A shell solver folds, tears and pulls them apart from yield strength, and was checked against published crash tests. Doors, hoods, lids, tailgates and canopies open on command. Path-traced stills and a film of a car lying in parts, put together, then wrecked.",
     "status": "experimental",
     "crate": "foreplay-crumple",
     "paths": [
@@ -441,7 +477,7 @@
       "crates/foreplay-crumple/README.md"
     ],
     "repo": "",
-    "notes": "`cycles::CYCLES` say where a rider sits, holds on and puts their feet (`Fit`); nothing drives them yet. Two solvers over the same parts: the slow one (`crash`, `film`) is the reference; `live` wrecks any of the cars in real time and is what `vehicles` drives. Pictures and films: crates/foreplay-crumple/README.md. Tests: cargo test --release -p foreplay-crumple."
+    "notes": "`cycles::CYCLES` say where a rider sits, holds on and puts their feet (`Fit`); `vehicles` rides them. Two solvers over the same parts: the slow one (`crash`, `film`) is the reference; `live` wrecks any of the cars in real time and is what `vehicles` drives. Pictures and films: crates/foreplay-crumple/README.md. Tests: cargo test --release -p foreplay-crumple."
   },
   {
     "id": "destruction",
@@ -1754,7 +1790,7 @@
     "id": "old-flame",
     "name": "Old Flame (fire, smoke, dust, explosions and hot steel)",
     "category": "vfx",
-    "summary": "Moving gas on the graphics card: petrol explosions, pool fires, fire breath and the dust of falling buildings, all from one solver in which heat swells the air, fuel needs oxygen to burn and dust weighs. Blasts tell when and how hard their pressure wave hits a piece. Steel members heat by the European fire rules, and steel frames bend, buckle, tear and drip.",
+    "summary": "Moving gas on the graphics card: petrol explosions, pool fires, fire breath and the dust of falling buildings, all from one solver in which heat swells the air, fuel needs oxygen to burn and dust weighs. Blasts tell when and how hard their pressure wave hits a piece. Steel members heat by the European fire rules, and steel frames bend, buckle, tear and drip. It feels the shared wind and adds to it: gusts bend the flames, a tornado makes a fire whirl.",
     "status": "experimental",
     "crate": "foreplay-flame",
     "paths": [
@@ -1772,7 +1808,8 @@
     "used_by": [],
     "controls": {},
     "depends": [
-      "veil"
+      "veil",
+      "air"
     ],
     "tags": [
       "fire",
@@ -2103,7 +2140,7 @@
     "id": "rail",
     "name": "Railways made of their real parts",
     "category": "world",
-    "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. A whole express steam locomotive of about 1900 with its tender: rods and valve gear that move as the real links do, and a cab with every valve and gauge. Sleeping, dining, saloon and luggage cars in varnished teak, fitted out inside: marquetry panels, buttoned velvet, laid tables, lamps, painted ceilings, beds, a piano. The whole train runs on a line that finds its own way over TerrainForge land, through cuttings, over banks and stone viaducts, with smoke and steam. It can be ridden: it runs from stop to stop or by hand, rocks on its springs, opens its doors, and people walk through every carriage while it moves; any other train can use the same system. All drawn by code, with procedural finishes and a path-traced picture tool.",
+    "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. A whole express steam locomotive of about 1900 with its tender: rods and valve gear that move as the real links do, and a cab with every valve and gauge. Sleeping, dining, saloon and luggage cars in varnished teak, fitted out inside: marquetry panels, buttoned velvet that shines along its edges, Persian carpets tied to fit, silk damask, laid tables, lamps, painted ceilings, beds, a piano. The whole train runs on a line that finds its own way over TerrainForge land, through cuttings, over banks and stone viaducts, with smoke and steam. It can be ridden: it runs from stop to stop or by hand, rocks on its springs, opens its doors, and people walk through every carriage while it moves; any other train can use the same system. All drawn by code, with procedural finishes and a path-traced picture tool.",
     "status": "experimental",
     "crate": "foreplay-rail",
     "paths": [
@@ -2750,7 +2787,8 @@
       "crates/foreplay-tryst",
       "crates/foreplay-showcase/src/tryst.rs",
       "crates/foreplay-showcase/src/tryst_floor.rs",
-      "crates/foreplay-showcase/src/settings.rs"
+      "crates/foreplay-showcase/src/settings.rs",
+      "crates/foreplay-showcase/src/cascade/wall.rs"
     ],
     "entry": [
       "Frame",
@@ -2764,6 +2802,7 @@
     ],
     "controls": {
       "--set": "the same from the command line, for example --set falls=clumps,spray=heavy,floor=full,bright-woods=on,corner-shade=off,fine-shadows=off",
+      "FALLS_DRY": "1 leaves the water out of Fernbank's falls, to look at the rock behind it",
       "FP_TRYST": "older switch, a list of iguazu (falls=clumps), tessera (floor=full, bright-woods=on), or all",
       "P": "Fernbank's graphics settings: waterfall (Gemini's, clumps, long strands), spray, forest floor, brighter woods, corner shading, fine shadows; arrow keys change them and they are kept for next time"
     },
@@ -2814,7 +2853,7 @@
     "id": "vehicles",
     "name": "Cars (crush, damage, xtricky surfaces)",
     "category": "gameplay",
-    "summary": "Drivable cars with suspension, gears, surface grip, crush damage, losing doors and hoods, wrecks and debris. Seven are made of all their real parts (`crumple`) and fold, tear and shed them in real time; 13 more models in the showcase garage.",
+    "summary": "Drivable cars and ridden motorcycles, scooters and bicycles with suspension, gears, surface grip, crush damage, losing doors and hoods, wrecks and debris. Seven are made of all their real parts (`crumple`) and fold, tear and shed them in real time; 13 more models in the showcase garage.",
     "status": "shipping",
     "crate": "foreplay-gameplay",
     "paths": [
@@ -2852,7 +2891,7 @@
     "license": "MPL-2.0",
     "docs": [],
     "repo": "",
-    "notes": "The cars made of parts wait in groups along the coast road, the first near the harbour, and are fetched when the player comes near (worked out once, then kept in the cache folder). `--spawn parts` lines the first seven up, `--spawn parts:denim,twill` the ones named, `--spawn parts_crash` sets up a ram. Planned: xtricky crawler drivetrain (4L), ruts, mud coat, fords. Report: /mnt/project-files/suprasurfer-island/reports/xtricky-driving-integration.md"
+    "notes": "Two-wheelers (`Vehicle::from_parts` with a pattern of `crumple::cycles`) lean, wheelie, hop, fall over and are picked up again; `Vehicle::saddle()` says where a rider's seat, hands and feet go. The cars made of parts wait in groups along the coast road, the first near the harbour, and are fetched when the player comes near (worked out once, then kept in the cache folder). `--spawn parts` lines the first seven up, `--spawn parts:denim,twill` the ones named, `--spawn parts_crash` sets up a ram. Planned: xtricky crawler drivetrain (4L), ruts, mud coat, fords. Report: /mnt/project-files/suprasurfer-island/reports/xtricky-driving-integration.md"
   },
   {
     "id": "veil",

@@ -116,6 +116,18 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             var c = mix(vec3f(0.10, 0.075, 0.05), vec3f(0.17, 0.125, 0.085), r);
             c *= 0.75 + 0.5 * fbm3(w * vec3f(3.0, 30.0, 3.0));
             o.albedo = c; o.rough = 0.5;
+            if (tone == 5.0) {                                 // floors: planed boards 5.5 in wide, walked grey
+                let b = 0.14; let k = floor(w.x / b); let j = floor(w.z / 3.6 + h3(vec3i(i32(k), 7, 1)));
+                let tn = h3(vec3i(i32(k), i32(j), 3));
+                var f = mix(vec3f(0.215, 0.155, 0.100), vec3f(0.33, 0.255, 0.175), 0.15 + 0.7 * tn);
+                f *= 0.74 + 0.48 * fbm3(vec3f(w.z * 2.5, w.x * 40.0, tn * 30.0));
+                let seam = smoothstep(b * 0.5 - 0.007, b * 0.5 - 0.002, abs(fract(w.x / b) - 0.5) * b);
+                let run = w.z / 3.6 + h3(vec3i(i32(k), 7, 1));
+                let butt = smoothstep(0.4985, 0.4995, abs(fract(run) - 0.5));
+                f *= 1.0 - 0.75 * max(seam, butt) * smoothstep(50.0, 10.0, dist);
+                f = mix(f, vec3f(0.27, 0.235, 0.195), smoothstep(0.35, 0.75, fbm3(w * 0.35)) * 0.45);
+                o.albedo = f; o.rough = 0.55 + 0.2 * tn; o.f0 = 0.04;
+            }
         }
         case 3u: {                                             // painted sashes and staffs
             o.albedo = vec3f(0.56, 0.53, 0.46) * (0.88 + 0.2 * fbm3(w * vec3f(9.0, 2.0, 9.0))); o.rough = 0.45;
