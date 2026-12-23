@@ -11,6 +11,7 @@ use crate::living::minds::{self, GLANCE, can_glance};
 use crate::living::nature::Season;
 use crate::living::player::Asked;
 use crate::living::rng::Rng;
+use crate::living::spaces::Project;
 use crate::living::story::{Chronicle, Event, EventId, What};
 use crate::living::street::Street;
 use bevy_math::Vec2;
@@ -69,6 +70,7 @@ pub struct World {
     /// Children at home, and those who have grown up.
     pub kids: Vec<Kid>,
     pub funerals: Vec<Funeral>,
+    pub projects: Vec<Project>,
     /// The one person whose mind is the player's.
     pub player: Option<Id>,
     /// What somebody wants to know of the player.
@@ -174,6 +176,7 @@ impl World {
             cases: Vec::new(),
             kids: Vec::new(),
             funerals: Vec::new(),
+            projects: Vec::new(),
             player: None,
             asked: None,
             estates: Vec::new(),
@@ -217,6 +220,9 @@ impl World {
                 PlaceKind::Diner if p % 2 == 0 => &[(Cook, 6, 8, 2), (Cook, 14, 8, 2)],
                 PlaceKind::Diner => &[(Cook, 11, 8, 2)],
                 PlaceKind::Grocery => &[(Clerk, 7, 7, 2), (Clerk, 14, 7, 2)],
+                PlaceKind::Office => &[(Desk, 8, 9, 6)],
+                PlaceKind::Lab => &[(Researcher, 9, 9, 3)],
+                PlaceKind::Hotel => &[(Clerk, 7, 8, 2), (Clerk, 15, 8, 2)],
                 PlaceKind::Garage => &[(Mechanic, 8, 9, 2)],
                 PlaceKind::Farm => &[(Hand, 6, 8, 6)],
                 PlaceKind::Mill => &[(Mill, 7, 8, 15), (Mill, 22, 8, 6)],
@@ -998,6 +1004,9 @@ impl World {
         self.small_life();
         self.love_hour(h, today);
         self.player_hour();
+        if h == 18 {
+            self.guests_come();
+        }
         let now = self.now;
         self.carcasses
             .retain(|c| c.meat > 0.1 && now - c.since < 5 * DAY);

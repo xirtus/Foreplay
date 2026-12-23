@@ -58,6 +58,10 @@ Second, closer drawings, fitted to photographs of the real shapes; the first one
 | Dimity-v2 | the whole outside: arcs of roof, hood and wings, lamps, handles |
 | Tweed-v2 | the whole outside: grille, lamps, bumpers, brightwork, wheels |
 | Flannel-v2 | the whole outside: lamps with real bowls, grille, bumpers, side strips |
+| Damask-v2 | the whole outside, and its cabin: ribbed hide, square instruments, high console |
+| Damask-time | Damask-v2 with a time machine in its cabin: caged light behind the seats, dates over the glove box, valves, lit tubes (our own design) |
+| Gingham-v2 | the whole outside, and its cabin: strip of speeds between two round clocks, pleated chairs, thin wheel with drilled spokes |
+| Paisley-v2 | the whole outside, and its cabin: long metal panel of clocks in a hood, pleated chairs, thick wheel |
 
 The weights of Chiffon and Lame are estimates: none was ever published for cars like them. So are
 those of Hopsack and Gauze, which depend on what their builders put on the frame.
@@ -69,6 +73,7 @@ And on two wheels, in `cycles/`:
 | Jersey | twenty-inch trick bicycle as the professionals ride it, nine-inch bars, tan-walled tyres | about 60 | 11 kg |
 | Voile | lugged steel road racer of the seventies, ten speeds, dropped bars | about 75 | 11 kg |
 | Cambric | step-through town bicycle, chain case, rack, coat net, lamps | about 85 | 20 kg |
+| Sharkskin | open two-seater of 1963, fibreglass over a ladder frame, a crease all round the car, lamps that roll over in the nose, vee-eight, leaf spring across the tail | about 280 | 1.38 t |
 | Drill | four-stroke motocross racer of 2026, twin alloy spars, bronze fork tubes, plastic in layers | about 150 | 113 kg |
 | Dupioni | red vee-twin sports machine of the nineties, trellis frame, silencers under the seat | about 165 | 200 kg |
 | Habotai | the same machine gone over again panel by panel, its frame rail in plain view | about 175 | 202 kg |

@@ -680,7 +680,7 @@
     "id": "eris",
     "name": "Eris: the AI of every character, animal, enemy and driver",
     "category": "ai",
-    "summary": "Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, homes and shops with owners and rents, friends, love, family, crime, police, wild animals and traffic, where every event knows its cause.",
+    "summary": "Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, homes, shops, offices, studios and hotels with owners and rents, many in one building, friends, love, family, crime, police, wild animals and traffic, where every event knows its cause.",
     "status": "experimental",
     "crate": "foreplay-eris",
     "paths": [
@@ -727,7 +727,7 @@
       "crates/foreplay-eris/README.md"
     ],
     "repo": "",
-    "notes": "Enemies in the sandbox: Eris decides (Cast::order), avatar-locomotion's Pilot finds the way, the Oxide body moves; Cast::thought says why. See one do it: cargo run --release -p foreplay-showcase --example raider_stills -- OUT roof|wall|shot|pool. Town log: cargo run --release -p foreplay-eris --bin eris -- --days 90. The player as one more person: World::join, choices, choose. Who finds whom: --example love; World::closeness says how two people are close, for animation. Browser pages (first life, town map): scripts/eris_page.sh. Units: metres and seconds."
+    "notes": "Enemies in the sandbox: Eris decides (Cast::order), avatar-locomotion's Pilot finds the way, the Oxide body moves; Cast::thought says why. See one do it: cargo run --release -p foreplay-showcase --example raider_stills -- OUT roof|wall|shot|pool. Town log: cargo run --release -p foreplay-eris --bin eris -- --days 90. Many spaces in one building: Land::house, World::guests, World::project. The player as one more person: World::join, choices, choose. Who finds whom: --example love; World::closeness says how two people are close, for animation. Browser pages (first life, town map): scripts/eris_page.sh. Units: metres and seconds."
   },
   {
     "id": "export",
@@ -786,6 +786,39 @@
     ],
     "repo": "",
     "notes": "Run: cargo run --release -p foreplay-face-studio. The panel is GPL-3.0-only, the drawing behind it MPL-2.0. Best with assets/persona/mhr_lod0_face.pssp (scripts/persona/fetch_mhr.sh lod0); without it the game mesh is drawn."
+  },
+  {
+    "id": "fauna",
+    "name": "Fauna: animals grown from measurements",
+    "category": "character",
+    "summary": "Animal bodies without models or clips. A plan of joints and flesh grows into one skinned mesh with a coat, and a walker moves it: it picks the walk, trot or gallop for its speed and size, plants every hoof where the ground is, grazes, drinks, looks about, and shows alarm with ears and tail. White-tailed deer, and riding horses in five colours that also canter, with mane and tail that stream.",
+    "status": "experimental",
+    "crate": "foreplay-fauna",
+    "paths": [
+      "crates/foreplay-fauna"
+    ],
+    "entry": [
+      "Plan",
+      "Body",
+      "Walker",
+      "Intent",
+      "Paint"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "animals",
+      "animation",
+      "procedural",
+      "characters"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-fauna/README.md"
+    ],
+    "repo": "",
+    "notes": "Eris decides what an animal does; Walker::step takes that as an Intent. Skin with Body::posed. Pictures without a GPU: cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck gallop 8. Units: metres and seconds, y up, facing +z."
   },
   {
     "id": "fernbank-island",
@@ -2154,7 +2187,7 @@
     "id": "persona-people",
     "name": "Persona people (realistic crowds and heroes)",
     "category": "character",
-    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, a natural resting face of their own that blinks, looks around and breathes (Person::live_face), random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 31 named adult builds from bony to very heavy with muscle definition, average bodies that measure what real adults of that height and weight do (ANSUR II), estrogen, testosterone, age, fitness and weight sliders, muscle and flesh, single muscles, tone, fat pads and bones, 62 face placement controls plus 48 draggable face points on top of the 116 face sliders, face animation from phones (ARKit names) and MetaHuman curve names, faces that follow estrogen, testosterone, age, body fat and muscle, painted everyday clothes, and loose ones that swing and fold (LooseGarment: T-shirt, baggy trousers, shoes). Any adult body model (OBJ, glTF, FBX...) becomes a slider preset with python3 scripts/people/fit_body.py, including fine body details (thigh gap, buttock cleft and fold, armpit, waist pinch, breast spacing and roundness, navel) and the model's stance. BodyScan::builtin().fit puts real bones, muscles and organs inside a person (BodyParts3D, CC BY 4.0, credit required) and surface_veins / limb_vessels run our own veins, arteries and nerves under the skin. MuscleRig makes the muscles shorten, thicken and tense in any pose, works out each one's effort from body weight and what the hands carry, and bulges the skin. Jiggle makes fat, breasts and slack muscle lag, swing, settle and breathe on every body, by each person's own fat. body_wrap::wrap lays a fitted body onto a model's skin (your own, CC0 or permitted models) and saves the surface as a .fpwrap beside the preset, so the preset rebuilds that body itself; body_wrap::wrap_person with keep_head keeps a face made with our own face tools on top, and our own hands (with nails) are posed, turned and sized onto the model's. Hands close round any handle, finger by finger (grip::Hands). In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
+    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, a natural resting face of their own that blinks, looks around and breathes (Person::live_face), random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 32 named adult builds from bony to very heavy with muscle definition and real calves, average bodies that measure what real adults of that height and weight do (ANSUR II), estrogen, testosterone, age, fitness and weight sliders, muscle and flesh, single muscles, tone, fat pads and bones, 62 face placement controls plus 48 draggable face points on top of the 116 face sliders, face animation from phones (ARKit names) and MetaHuman curve names, faces that follow estrogen, testosterone, age, body fat and muscle, painted everyday clothes, and loose ones that swing and fold (LooseGarment: T-shirt, baggy trousers, shoes). Any adult body model (OBJ, glTF, FBX...) becomes a slider preset with python3 scripts/people/fit_body.py, including fine body details (thigh gap, buttock cleft and fold, armpit, waist pinch, breast spacing and roundness, navel) and the model's stance. BodyScan::builtin().fit puts real bones, muscles and organs inside a person (BodyParts3D, CC BY 4.0, credit required) and surface_veins / limb_vessels run our own veins, arteries and nerves under the skin. MuscleRig makes the muscles shorten, thicken and tense in any pose, works out each one's effort from body weight and what the hands carry, and bulges the skin. Jiggle makes fat, breasts and slack muscle lag, swing, settle and breathe on every body, by each person's own fat. body_wrap::wrap lays a fitted body onto a model's skin (your own, CC0 or permitted models) and saves the surface as a .fpwrap beside the preset, so the preset rebuilds that body itself; BodyPreset::athletic_man is a ready-made lean, muscular man; body_wrap::wrap_person with keep_head keeps a face made with our own face tools on top, and our own hands (with nails) are posed, turned and sized onto the model's. face_fit::fit_face reads a model's face into our 170 face numbers (your own face, or with permission), and face_mix::mix_people makes new people by a line such as \"Freya nose=Marisol eyes=Yuna*0.6\". Hands close round any handle, finger by finger (grip::Hands). In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
     "status": "experimental",
     "crate": "foreplay-people",
     "paths": [
@@ -2201,6 +2234,9 @@
       "BodyPreset",
       "body_wrap::wrap",
       "body_wrap::wrap_person",
+      "face_fit::fit_face",
+      "Likeness",
+      "face_mix::mix_people",
       "BodyScan",
       "InnerRig",
       "MuscleRig",
@@ -2681,7 +2717,8 @@
     "crate": "foreplay-rumple",
     "paths": [
       "crates/foreplay-rumple",
-      "crates/foreplay-polyamour/src/never_flat.rs"
+      "crates/foreplay-polyamour/src/never_flat.rs",
+      "crates/foreplay-homestead/src/never_flat.rs"
     ],
     "entry": [
       "Rumple::new",
@@ -2689,10 +2726,13 @@
       "hand",
       "Meter",
       "BuildingModel::never_flat",
-      "BuildingModel::flat_faults"
+      "BuildingModel::flat_faults",
+      "BuildingModel::rumple_within"
     ],
     "used_by": [
-      "polyamour"
+      "polyamour",
+      "homestead",
+      "metro"
     ],
     "controls": {
       "FLAT": "1 draws the Tessera example buildings ruler-straight, to compare",

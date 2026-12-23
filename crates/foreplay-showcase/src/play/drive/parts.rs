@@ -311,6 +311,10 @@ fn paint(f: Finish, trim: &Trim) -> Paint {
         Finish::Fascia => m(trim.seats, 0.0, 0.55, 0.6),
         Finish::FasciaDark => m(trim.carpet.map(|c| c * 0.55), 0.0, 0.55, 0.6),
         Finish::Titanium => m([0.46, 0.40, 0.34], 1.0, 0.30, 0.8),
+        Finish::GlowBlue => Paint { mat: mat::EMISSIVE, ..m([0.45, 1.3, 3.0], 0.0, 0.3, 1.0) },
+        Finish::GlowAmber => Paint { mat: mat::EMISSIVE, ..m([2.6, 0.9, 0.08], 0.0, 0.3, 1.0) },
+        Finish::GlowRed => Paint { mat: mat::EMISSIVE, ..m([2.5, 0.08, 0.05], 0.0, 0.3, 1.0) },
+        Finish::GlowGreen => Paint { mat: mat::EMISSIVE, ..m([0.2, 2.0, 0.45], 0.0, 0.3, 1.0) },
     }
 }
 

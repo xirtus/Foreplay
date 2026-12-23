@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Paisley, second drawing: the same fastback with its skin, face and tail measured off the
-//! factory's own side views and photographs of the parts. Shell, engine, seats and wheels are those
-//! of the first (`paisley`). The belt lies lower, the doors sit further back, the roof falls in one
+//! factory's own side views and photographs of the parts. Shell, engine and wheels are those of the
+//! first (`paisley`), the cabin is in `muscle`. The belt lies lower, the doors sit further back, the roof falls in one
 //! line to a low tail, and the soft nose carries square lamp frames and two deep nostrils.
 
 use crate::chassis::Coupe;
@@ -318,7 +318,7 @@ fn make() -> (Vec<Piece>, Vec<Fix>) {
     face(&mut b, &s.nose);
     stern_parts(&mut b, &s.tail, &s.all);
     trim(&mut b, &k, &s.all);
-    paisley::cabin_parts(&mut b, &k, 0.090, 0.050);
+    crate::muscle::paisley(&mut b, &k);
     k.hang(&mut b);
     // the beam inside the door is carried by the hinges and the latch, not by the skin
     b.weld("door beam ~", "hinge post ~", 0.16, 0.05, 14.0);

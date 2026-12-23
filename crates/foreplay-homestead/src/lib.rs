@@ -19,6 +19,7 @@ pub mod look;
 pub mod mainstreet;
 pub mod masonry;
 pub mod mesh;
+mod never_flat;
 pub mod plan;
 pub mod roof;
 mod shopsigns;

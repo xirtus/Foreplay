@@ -428,20 +428,32 @@ pub(crate) struct Cabin<'a> {
 
 impl Cut {
     pub fn furnish(&self, b: &mut Bench, k: &Cabin) {
-        let c = &self.coupe;
-        let f = c.form;
-        let (fl, w) = (c.floor, c.wall);
+        self.chairs(b, k.seat, &k.bucket, None);
+        self.line_floor(b, k.back);
+        self.facing(b, k);
+        self.overhead(b);
+    }
+
+    /// The front seats; `own` is padding of the car's own.
+    pub fn chairs(&self, b: &mut Bench, s: [f32; 3], k: &Bucket, own: Option<Mesh>) {
+        let (f, fl) = (self.coupe.form, self.coupe.floor);
         b.stage = 5;
-        let s = k.seat;
-        bucket(b, &Bucket { front: f.c(s[0], s[1], s[2]), ..k.bucket }, fl + 0.012);
+        bucket_in(b, &Bucket { front: f.c(s[0], s[1], s[2]), ..*k }, fl + 0.012, own);
         for x in [0.10, 0.40] {
             for y in [-0.16, 0.16] {
                 b.bolt("seat shell ~", "front floor", f.c(s[0] + x, s[1] + y, fl + 0.02), 8.0);
             }
         }
+    }
+
+    /// The rear seat (its front edge and height), carpets, and the trim along the sides.
+    pub fn line_floor(&self, b: &mut Bench, back: [f32; 2]) {
+        let c = &self.coupe;
+        let f = c.form;
+        let (fl, w) = (c.floor, c.wall);
         let wide = c.rails + 0.17;
         let boxy = self.bed.is_some();
-        let [bx, bz] = k.back;
+        let [bx, bz] = back;
         let tall = (c.belt - 0.02 - bz).max(0.36);
         if !boxy {
         let (cushion, rest) = bench_seat(bx + 0.25 - f.axle, bz, 0.50, tall, wide);
@@ -487,7 +499,13 @@ impl Cut {
                 f.c(x, y - 0.085 * (1.0 - t), fl + 0.127 + 0.0015 * ((t * 40.0).sin()))
             }).flipped(), Finish::Steel, 0.6, "sill ~");
         }
-        // dash
+    }
+
+    /// Dash, wheel and pedals.
+    fn facing(&self, b: &mut Bench, k: &Cabin) {
+        let c = &self.coupe;
+        let f = c.form;
+        let (fl, w, s) = (c.floor, c.wall, k.seat);
         let line = Curve::new(k.dash);
         b.sheet("dash", Mesh::grid(76, 120, |s, t| {
             let [x, z] = line.at(line.len() * s);
@@ -502,7 +520,12 @@ impl Cut {
         b.bolt_once("steering column", "bulkhead", foot, 9.0);
         b.bolt_once("steering column", "dash", h.at - h.axis.normalize() * 0.16, 9.0);
         pedals(b, f.c(w + 0.17, s[1] - 0.115, fl + 0.13), k.pedals, 0.115, "bulkhead");
-        // mirror and visors
+    }
+
+    /// Mirror, visors and lamp.
+    pub fn overhead(&self, b: &mut Bench) {
+        let c = &self.coupe;
+        let f = c.form;
         let top = c.pillar[2];
         let m = f.top(top[0] - 0.05, 0.0, -0.085);
         b.rides("mirror", boxed(m, [0.115, 0.027, 0.010], 0.010).with(&rod(m, m + Vec3::new(0.0, 0.070, -0.015), 0.006)), Finish::Chrome, 0.4, "screen header");

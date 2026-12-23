@@ -272,7 +272,7 @@ fn a_county_is_cheap() {
 #[test]
 fn everybody_drives_for_a_reason() {
     use foreplay_eris::living::driving::Reason;
-    let (mut hated, mut late, mut staged) = (Vec::new(), Vec::new(), 0);
+    let (mut hated, mut late) = (Vec::new(), Vec::new());
     for seed in 1..7 {
         let mut w = World::county(seed, 1, 60);
         for _ in 0..60 * 200 {
@@ -292,13 +292,16 @@ fn everybody_drives_for_a_reason() {
                 }
             }
         }
-        staged += w
-            .book
-            .events
-            .iter()
-            .filter(|e| e.what == What::Staged)
-            .count();
     }
+    // Rare, and rarer where there is work: a few times a year in all of these.
+    let staged: usize = (1..25)
+        .map(|seed| {
+            let mut w = World::county(seed, 1, 60);
+            w.advance(60 * DAY);
+            let staged = w.book.events.iter().filter(|e| e.what == What::Staged);
+            staged.count()
+        })
+        .sum();
     let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
     println!(
         "{} hate it at {:.2}, {} late at {:.2}, {staged} staged",

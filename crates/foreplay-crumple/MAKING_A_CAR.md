@@ -18,6 +18,7 @@ commits or pictures, and no reference pictures or measured drawings in the repos
 | a small or large saloon with struts or trailing arms, one exhaust | `houndstooth.rs`, `melton.rs` (`running`: `struts`, `trailing`, `single_exhaust`, `stiffen`); four framed doors are `hardtop::Cut::behind`; a door zone that reaches over the glass gives a two-door frames, see `houndstooth_v2.rs` |
 | a coupe with a pickup bed | `madras.rs`, `batik.rs` (`hardtop::Cut::bed`, `Coupe::open_back`) |
 | a two-seater with the engine behind the seats | `velvet.rs`, `charmeuse.rs` (`tailor`, `chassis::Mid`, `chassis::Coupe::outline`) |
+| the cabin of an American coupe: pleated chairs, clocks with figures, drilled spokes, console | `muscle.rs` (`Chair`, `Clock`, `spokes`, `Helm`, `console`) |
 | doors that swing up | `damask.rs`, `charmeuse.rs` |
 | an open two-seater with a long nose | `roadster.rs` |
 | a bus or a truck on a ladder frame, dual rear wheels, gear that moves | `hopsack.rs`, `gauze.rs` (truck cab), `nankeen.rs`, `worsted.rs` (bus), `buckram.rs` (cab over the engine); `heavy::Gang` is both axles with springs, brakes and tyres |

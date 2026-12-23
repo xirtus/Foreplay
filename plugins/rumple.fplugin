@@ -7,7 +7,8 @@
   "crate": "foreplay-rumple",
   "paths": [
     "crates/foreplay-rumple",
-    "crates/foreplay-polyamour/src/never_flat.rs"
+    "crates/foreplay-polyamour/src/never_flat.rs",
+    "crates/foreplay-homestead/src/never_flat.rs"
   ],
   "entry": [
     "Rumple::new",
@@ -15,10 +16,13 @@
     "hand",
     "Meter",
     "BuildingModel::never_flat",
-    "BuildingModel::flat_faults"
+    "BuildingModel::flat_faults",
+    "BuildingModel::rumple_within"
   ],
   "used_by": [
-    "polyamour"
+    "polyamour",
+    "homestead",
+    "metro"
   ],
   "controls": {
     "FLAT": "1 draws the Tessera example buildings ruler-straight, to compare",
