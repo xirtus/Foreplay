@@ -142,7 +142,7 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
-| **Flora forests** `flora` | experimental (6395 lines) | Half a million grown trees with real individual leaves: space-colonised broadleaves, whorled conifers, ferns and shrubs; GPU-driven culling with stochastic leaf LOD (no popping) and octahedral impostors; seasons, weather, wet leaves, puddles, snow, and a living forest where trees die, fall and regrow. | `crates/foreplay-flora/src/lib.rs`<br>`crates/foreplay-flora/src/grow.rs`<br>`crates/foreplay-flora/src/world.rs`<br>`crates/foreplay-flora/src/env.rs`<br>`crates/foreplay-flora/src/render.rs`<br>`crates/foreplay-flora/src/shaders/cull.wgsl`<br>`crates/foreplay-flora/src/shaders/draw.wgsl` | `FloraRenderer`, `Forest`, `trees_in`, `Env`, `grow_all` |
+| **Flora forests** `flora` | experimental (6541 lines) | Half a million grown trees with real individual leaves: space-colonised broadleaves, whorled conifers, ferns and shrubs; GPU-driven culling with stochastic leaf LOD (no popping) and octahedral impostors; seasons, weather, wet leaves, puddles, snow, and a living forest where trees die, fall and regrow. | `crates/foreplay-flora/src/lib.rs`<br>`crates/foreplay-flora/src/grow.rs`<br>`crates/foreplay-flora/src/world.rs`<br>`crates/foreplay-flora/src/env.rs`<br>`crates/foreplay-flora/src/render.rs`<br>`crates/foreplay-flora/src/shaders/cull.wgsl`<br>`crates/foreplay-flora/src/shaders/draw.wgsl` | `FloraRenderer`, `Forest`, `trees_in`, `Env`, `grow_all` |
 
 ## vfx
 
@@ -579,5 +579,6 @@ Modules of 400+ lines and crates that no plugin covers. Each is either a system 
 - `crates/foreplay-player/src/showcase_district.rs` (424 lines)
 - `crates/super-persona/src/reference_bytes.rs` (424 lines)
 - `crates/foreplay-core/src/city_blocks.rs` (414 lines)
+- `crates/foreplay-flora/src/species.rs` (413 lines)
 - `crates/foreplay-player/src/showcase_audio.rs` (413 lines)
 - `crates/foreplay-core/src/ui_layout.rs` (406 lines)
