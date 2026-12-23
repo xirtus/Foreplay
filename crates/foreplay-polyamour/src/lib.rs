@@ -110,8 +110,10 @@ pub mod roman_landmarks;
 #[cfg(test)]
 mod roman_tests;
 pub mod skyline_chrysler;
+pub mod skyline_empire;
 pub mod skyline_guggenheim;
 pub mod skyline_kit;
+pub mod skyline_seagram;
 pub mod temple;
 pub mod white_house;
 pub mod us_stone;
