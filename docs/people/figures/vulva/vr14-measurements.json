@@ -423,5 +423,72 @@
   "introitus": "tests/people.rs:942 — existence/cut/ring alignment only; no state-size check; throat ring at station 1 is 17.39×9.84 mm, bigger than the 10.48×6.63 mm cut",
   "coupling": "foreplay-render/tests/pelvic_skin_coupling_gate.rs:140-200 — mean|x| band shrinks ≥5% on tet activation; not a baseline shape criterion",
   "absent": "no gate for hood overhang/undercut, no anus/perineum surface, no tint/collar facet, no open-state aperture change"
+ },
+ "vertical_landmarks_addendum2": {
+  "units": "per-mille of H; Vicky H=1.77274, Mandy H=1.77705; ours H=1.6634 abs=0.50607+t",
+  "vicky": {
+   "clit_group_centre": 508.9,
+   "glans_centre": 505.35,
+   "glans_extent": [
+    504.4,
+    506.1
+   ],
+   "urethral_centre_est": 504.4,
+   "introitus_top": 506.46,
+   "introitus_centre": 504.19,
+   "introitus_bottom": 501.91,
+   "fourchette": 502.75,
+   "perineal_body": 508.2,
+   "anus_centre": 513.62,
+   "anus_core_span": [
+    512.4,
+    514.9
+   ]
+  },
+  "mandy": {
+   "clit_group_centre": 507.3,
+   "glans_centre": 503.81,
+   "urethral_centre_est": 502.88,
+   "introitus_top": 504.88,
+   "introitus_centre": 502.64,
+   "introitus_bottom": 500.39,
+   "fourchette": 501.17,
+   "perineal_body": 506.5,
+   "anus_centre": 511.9
+  },
+  "ours": {
+   "glans_centre": 495.3,
+   "glans_extent": [
+    492.1,
+    498.5
+   ],
+   "urethral_centre": 490.3,
+   "introitus_centre": 485.6,
+   "introitus_cut_tb": [
+    487.6,
+    483.6
+   ],
+   "rim_q_tb": [
+    487.2,
+    483.9
+   ],
+   "throat_deep_tb": [
+    488.5,
+    482.6
+   ],
+   "fourchette_form": 476.9,
+   "grid_bottom": 478.1,
+   "perineal_body": 464.0,
+   "anus_anchor": 451.1
+  },
+  "gaps_permille": {
+   "glans": 10.0,
+   "urethra": 14.1,
+   "introitus_centre": 18.6,
+   "fourchette": 25.8,
+   "anus": 62.5
+  },
+  "correction": "reference anus is NOT below clit; it is 4.7 permille ABOVE clit group centre (8.4 mm) and 8.3 permille above glans centre (14.7mm); the old 0.505H pucker read was a lower cleft fold",
+  "moonshot_vs_pass19": "accept pass19 base, NO-GO moonshot m14 (jelly-bean shell, self-intersections, z+8 depth sign wrong)"
  }
 }

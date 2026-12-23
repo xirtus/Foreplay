@@ -528,3 +528,119 @@ wings are gone, the mound/groove profile matches the reference at four
 stations — so take it as the base. It is not done: global-max shoulder,
 plateau seams, no undercut/minora lips, unchanged 6.3×4.0‰ hole + bright
 collar/17.4 mm disc, no anus, and two dead/incomplete gates.
+
+---
+
+## Addendum 2 — vertical landmark heights and anus correction (2026-12-23)
+
+**Method.** Reference Vicky/Mandy in ‰ of body height H. Sources: the 0.06H
+and 0.032H tight front renders, the BVH front-depth map (0.1 mm grid, 12 mm
+box-mean high-pass), and the vertex-group z distributions re-measured from
+the evaluated rest meshes. Our built mesh: absolute ‰ = 0.50607 + t
+(y_pubis/h = 0.5061, H = 1.6634, seed 12). ±0.3–0.5 mm unless noted.
+
+### Reference landmarks (‰ H; mm = ×1.77274 for Vicky)
+
+| landmark | Vicky ‰ | Vicky mm | Mandy ‰ | how measured |
+|---|---:|---:|---:|---|
+| clitoral-group bbox centre | 508.90 | 902.3 | 507.30 | `Clitoris` group z mid (ref value used in the pass-14 brief) |
+| glans centre (most projecting midline) | **505.35** | 895.9 | 503.81 | front BVH midline protrusion max, z = −6.3 mm rel group centre (Mandy −6.2) |
+| glans extent (front) | 504.4–506.1 | | 502.9–504.6 | where midline protrusion stays > ~4 mm |
+| urethral meatus centre | 504.4 (est) | | 502.9 (est) | Nicole's `urethra1` group centre is 0.93‰ below her glans centre → applied; not visible in the Vicky/Mandy clay |
+| introitus top | 506.46 | 898.0 | 504.88 | `Labia_Minora_*` group z max (closed slit: the only measured boundary) |
+| introitus centre | 504.19 | 894.0 | 502.64 | midpoint top/bottom |
+| introitus bottom | 501.91 | 889.9 | 500.39 | `Labia_Minora_*` z min |
+| fourchette | 502.75 (501.9–502.8) | 891.3 | 501.17 | lowest finite midline surface in depth map; group z min 501.91 |
+| perineal body | 508.2 | 900.8 | 506.5 | midpoint fourchette ↔ anus centre |
+| **anus centre** | **513.6** | 910.4 | **511.9** | mean of `Anus_Left/Right/Top/Bottom` core group z means (quadrant means 513.61/513.55/514.92/512.41 Vicky) |
+| anus core span | 512.4–514.9 | | 510.7–513.1 | quadrant means |
+
+**Correction to the anus claim.** The reference anus is **not ~9 mm below the
+clit centre**. Its core centre is **513.6‰** (Vicky; 511.9 Mandy) — that is
+**4.7‰ = 8.4 mm ABOVE the clitoral-group centre 508.9‰**, and **8.3‰ = 14.7
+mm above the glans centre 505.3‰**. The earlier “0.505 H pucker” was a
+mis-read of a lower cleft fold: the broad 402-vertex `Anus` group (mean
+529.9‰, median 518.9‰) is contaminated by gluteal skin — use the
+Anus_Left/Right/Top/Bottom core. The 0.514H perineum-rear render is
+consistent with an anus at the image centre, not at its lower fold. The
+perineal body is the midpoint 502.75↔513.6 = 508.2‰; the perineum runs
+**up** from the fourchette to the anus (10.9‰ = 19.3 mm).
+
+### Our built mesh (absolute ‰ H via y_pubis 0.5061)
+
+| landmark | ‰ H | mm (H=1.6634) | t in pelvic.rs |
+|---|---:|---:|---|
+| clitoris parameter/glans centre (g2 centre) | **495.3** | 823.7 | t −0.0108 |
+| glans extent | 492.1–498.5 | | ±0.0032 h |
+| urethral meatus centre | 490.3 | 815.4 | t −0.0158 (range 489.0–491.5) |
+| introitus centre | **485.6** | 807.7 | t −0.0205 |
+| introitus cut top / bottom | 487.6 / 483.6 | | ap_ry 0.001995 h |
+| visible rim q-ring top / bottom | 487.2 / 483.9 | | 0.82× apex ellipse |
+| deepest throat ring top / bottom | 488.5 / 482.6 | | 9.84 mm tall loop |
+| fourchette (form centre) | 476.9 | 793.2 | t −0.0292 |
+| grid bottom row (clips fourchette) | 478.1 | | t −0.028 |
+| perineal body (mid fourchette–anchor) | 464.0 | 771.9 | derived |
+| anus / tet anchor | **451.1** | 750.3 | t −0.055 |
+
+### Gaps and what to move (Vicky reference − ours, ‰ H)
+
+| gap | Δ ‰ H | mm @ H 1.7727 |
+|---|---:|---:|
+| glans centre | **+10.0** (ours 495.3 → 505.35) | +17.7 |
+| urethra centre | +14.1 | +25.0 |
+| introitus centre | +18.6 | +33.0 |
+| fourchette | +25.8 | +45.7 |
+| anus centre | **+62.5** (451.1 → 513.6) | +110.8 |
+| glans → introitus centre | ours 9.7, ref 1.2 → **compress 8.5** | 15.1 |
+| glans → fourchette | ours 18.4, ref 2.6 → **compress 15.8** | 28.0 |
+| fourchette → anus | ours −25.8 (below); ref **+10.9 above** → flip and shrink | 65.1 |
+| glans → anus | ours −44.2 below; ref **+8.3 above** | 93.1 |
+
+**Recommendation.** (1) Shift the vulva complex up by ~10‰ H (so glans is at
+0.5053; the clitoral group centre then at 0.5089 and the top ≈0.512). (2)
+Compress the glans→fourchette span from 18.4‰ to ~2.6‰ (glans→introitus
+1.2‰, introitus→fourchette ~1.4‰): i.e. all the lower landmarks move up:
+urethra 504.4, introitus centre 504.2 (top 506.5, bottom 501.9), fourchette
+502.75. (3) The anus anchor must move from 451.1 to **~513.6**, which is
+**above** the fourchette (perineal body 508.2, perineal length ~10.9‰), not
+below it: the current t −0.055 h is **~66 mm too low relative to the
+clitoris** (using our clit → ref anus) and the whole 451→451+62.5 shift
+points the perineum the wrong way. Relative to our `y_pubis` (0.5061 H) the
+reference puts glans −0.7‰, introitus −1.9‰, fourchette −3.3‰, anus
+**+7.6‰**. (4) Do not trust the 402-vertex Anus broad group; quote the
+quadrant core. (5) The urethra is an inference (±1 mm); the introitus
+top/bottom are a minora-group proxy for a closed slit — neither is a hard
+independent measurement from the clay.
+
+---
+
+## Addendum 2b — moonshot m14 `4bde74f7` vs pass 18/19 (brief go/no-go)
+
+Looked at `docs/people/figures/vulva/m14-neutral-closeup.png`,
+`m14-neutral-zoom.png`, `m14-neutral-under.png` (genny-moonshot), the
+implementation doc, p18 close-up/under and p18/p19 diffs (p19 has no
+images yet — code/doc only; p19 is p18 + aperture/throat changes).
+
+**Accept pass 19 as the base; NO-GO for m14 for now.**
+
+- **m14**: the explicit closed rolled hood shell is a **large rounded
+  "jelly-bean/tongue" capsule standing out of the centre** (two forked tips
+  at its bottom) — far more prominent than the reference prepuce, with dark
+  gaps at its root; it reads more alien than p12. It also fails its own
+  depth profile at z+8: doc says −0.44 mm vs reference +1.66 mm (sign
+  wrong). **252 self-intersection pairs** is disqualifying for a closed
+  shell candidate. Its aperture state response (10.47→17.29 mm) and
+  zero-penetration claims are good ideas to carry forward, not a reason to
+  accept the shell.
+- **p18**: smooth mound (no plateau; smoothstep), global row max enforced
+  (`imax == 60`), thin low minora lips; depth 6.60/4.38/1.73/8.05 mm vs ref
+  6.7/4.4/1.7/8.0. This is clearly closer to the reference front read than
+  m14. **p19** adds the state-reactive aperture (neutral 11.30×6.39 mm,
+  open 21.48×12.13 mm, 3.61× area), contracts the throat station-1 to 1.08×
+  the cut and darkens it (.40, ring ×.80) — both were on my gap list. Still
+  no undercut (height field), neutral hole still bigger than the reference
+  closed slit, no anus. Accept as base for the undercut shell next.
+- **Next for the accepted base**: a *small, welded, thin* hood shell rooted
+  on the p19 mound (not the full m14 capsule; must be non-self-intersecting,
+  local overhang only ~18 mm² perimeter-scale, free edge just above glans),
+  then anus/perineum at the corrected 513.6‰ anchor.
