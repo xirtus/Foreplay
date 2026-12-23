@@ -37,6 +37,10 @@ pub(crate) fn keep_frame(skin: &mut [[f32; 3]], joints: &mut [[f32; 3]], height:
         bones.set_bone(Bone::Elbows, (1.0 + sex) * u + 1.2 * sex);
         bones.set_bone(Bone::Knees, (1.2 + 0.8 * sex) * u + 0.6 * sex);
     }
+    // The scans' wrists are 0.8 to 1.5 cm thinner around than those of the
+    // adults in the ANSUR II survey, women's ankles 1.2 cm.
+    bones.set_bone(Bone::Wrists, 1.0 + 0.6 * sex);
+    bones.set_bone(Bone::Ankles, 0.6 * (1.0 - sex));
     bones.apply(skin, joints);
     // Far past the scans, very heavy backs fold into a hard shelf over the
     // hips, and very thin chests pull into a pit at the armpit.
@@ -52,6 +56,14 @@ pub(crate) fn keep_frame(skin: &mut [[f32; 3]], joints: &mut [[f32; 3]], height:
             (heavy * shelf * trunk).max(thin * pit * (1.0 - ease(0.4, 0.8, limbs.arm[i])))
         });
     }
+}
+
+/// The neck runs into the back in one long curve; the scans, and thin and
+/// muscular bodies most, have a hard corner there. Run it last.
+pub(crate) fn soft_nape(skin: &mut [[f32; 3]]) {
+    soften(skin, |i, [x, y, _]| {
+        mound((x / 0.11).powi(2) + ((y - 1.45) / 0.085).powi(2)) * ease(0.1, -0.4, b_normal(i)[2])
+    });
 }
 
 /// Relaxes the skin toward its neighbours where `weight` (0..1) says so.

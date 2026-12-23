@@ -5,7 +5,7 @@
 //! [`PersonRecipe`] -> [`Person`]: a realistic, rigged, posable human.
 
 use crate::basis::Basis;
-use crate::body_frame::{keep_frame, straight_front};
+use crate::body_frame::{keep_frame, soft_nape, straight_front};
 use crate::body_layers::BodyLayers;
 use crate::body_shape::{BodyArea, BodyShape, BodyTape};
 use crate::breast::free_breasts;
@@ -589,6 +589,7 @@ impl Person {
             // Muscle and a small waist hollow the front under the chest.
             straight_front(&mut pos, recipe.sex);
             recipe.layers.apply(&mut pos, &mut joints);
+            soft_nape(&mut pos);
             free_breasts(&mut pos, breasts, bigger, higher);
             if let Some(f) = finish {
                 f(&mut pos, &joints);
