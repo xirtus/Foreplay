@@ -1,6 +1,6 @@
 //! Tryst step 2 in Fernbank: what lies and grows on the forest ground around the player, drawn
 //! by Tessera inside Fernbank's own opaque pass (its HDR target, its reversed depth, its light
-//! and shadows). Off by default; `FP_TRYST=tessera` (or `all`) switches it on.
+//! and shadows). Off by default; the forest floor setting (`crate::settings`) switches it on.
 //!
 //! Where things grow comes from the island's cover field ([`GrassField`]), which already keeps
 //! roads, buildings, sand and water clear: its fern cover marks the woods. Every place always

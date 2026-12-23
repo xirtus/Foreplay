@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Draws the hand-built set on TerrainForge land: the log cabin in the woods, inside and out.
 //!
-//! `cargo run --release -p foreplay-tessera-scatter --example vernacular -- [--view cabin|cabin_inside|tent|tent_inside|camp|riad|riad_court|riad_room|koutoubia|koutoubia_hall|koutoubia_court|kasbah|all]
+//! `cargo run --release -p foreplay-tessera-scatter --example vernacular -- [--view cabin|cabin_inside|tent|tent_inside|tent_cloth|tent_felt|camp|riad|riad_court|riad_room|koutoubia|koutoubia_hall|koutoubia_court|kasbah|all]
 //!  [--size WxH] [--samples S] [--out DIR]`
 
 mod carpet;
+mod fabric;
 mod ground;
 #[allow(dead_code)]
 #[path = "../townhouse/house.rs"]
@@ -74,8 +75,8 @@ fn paint(s: &Scene, v: &View, l: &Light, opt: &Options) -> Res<()> {
     if pages.layers.len() > 1 || pages.size[0] > 4 {
         println!("{}: {} carpet pages woven in {:.1} s", v.name, pages.layers.len(), t.elapsed().as_secs_f32());
     }
-    let look = format!("{sizes}{}\n{}", include_str!("carpet.wgsl"), include_str!("material.wgsl"));
-    let mut r = Renderer::with_pages(&s.protos, &s.instances, &[], &look, Quality::still(opt.size, opt.samples), Some(&pages))?;
+    let look = [&sizes, matsynth::solid::TOOLS_WGSL, &matsynth::cloth::cloth_wgsl(), include_str!("carpet.wgsl"), include_str!("material.wgsl")].join("\n");
+    let mut r = Renderer::with_pages(&s.protos, &s.instances, &[], &look, Quality::still(opt.size, opt.samples), &[&pages])?;
     let (img, [shadow, ms]) = r.frame(v, &sun, &lights, &s.instances, |_| true)?;
     img.save(opt.out.join(format!("{}.png", v.name)))?;
     println!("{}: {} pieces in the scene; shadow maps {shadow:.0} ms, picture {ms:.0} ms", v.name, s.instances.len());
@@ -125,12 +126,12 @@ fn main() -> Res<()> {
             paint(&s, &v, &Light { sun: [0.55, 0.62, 0.45], room: [0.035, 0.0, 1.0, 0.0], spots: vec![[fire[0], fire[1], fire[2], 14.0], [-0.6, floor + 1.0, 2.3, 9.0]] }, &opt)?;
         }
     }
-    if wants("tent") || wants("tent_inside") || wants("camp") {
+    if wants("tent") || wants("tent_inside") || wants("tent_cloth") || wants("tent_felt") || wants("camp") {
         let t = Instant::now();
         let land = Land::grow(MapPlace::Canyon, 5, 400.0, 1600, 34.0)?;
         println!("land grown in {:.1} s", t.elapsed().as_secs_f32());
         let names = ["Nova", "Kwame", "Yuki", "Amara"];
-        if wants("tent") || wants("tent_inside") {
+        if wants("tent") || wants("tent_inside") || wants("tent_cloth") || wants("tent_felt") {
             let spec = TentSpec::default();
             let t = Instant::now();
             let model = tent_on(&spec, &|x, z| land.h(x, z))?;
@@ -146,8 +147,29 @@ fn main() -> Res<()> {
                 let mut s = load(&model, "black tent", t);
                 land.sheet(&mut s, [0.0, 0.0], 170.0, 0.25, 1.0);
                 let eye = [-0.2f32, land.h(-0.2, 2.2) as f32 + 1.25, 2.2];
-                let v = View { name: "tent_inside", cam: cam(eye, [3.5, 0.55, -1.0], 66.0, 0.0, 0.05, 600.0), sun: ([2.0, 1.0, 0.0], 9.0), reach: 30.0, exposure: 0.5 };
-                paint(&s, &v, &Light { sun: [-0.45, 0.55, 0.62], room: [0.0, 0.0012, 0.0, 0.0], spots: vec![[3.2, 0.3, 1.0, 6.0]] }, &opt)?;
+                fabric::dress(&mut s, eye, 7.0);
+                let v = View { name: "tent_inside", cam: cam(eye, [3.5, 0.55, -1.0], 66.0, 0.0, 0.05, 600.0), sun: ([2.0, 1.0, 0.0], 9.0), reach: 30.0, exposure: 0.95 };
+                paint(&s, &v, &Light { sun: [-0.45, 0.55, 0.62], room: [0.22, 0.0012, 0.0, 0.0], spots: vec![[3.2, 0.3, 1.0, 6.0]] }, &opt)?;
+            }
+            if wants("tent_felt") {
+                // the felt mat on the carpet, from a hand's breadth or two away
+                let mut s = load(&model, "black tent", t);
+                land.sheet(&mut s, [2.4, 1.0], 170.0, 0.1, 1.0);
+                let at = |x: f32, up: f32, z: f32| [x, land.h(f64::from(x), f64::from(z)) as f32 + up, z];
+                let eye = at(1.83, 0.21, 1.02);
+                fabric::dress(&mut s, eye, 1.2);
+                let v = View { name: "tent_felt", cam: cam(eye, at(1.98, 0.035, 0.80), 40.0, 0.0, 0.01, 600.0), sun: ([2.0, 0.0, 0.0], 4.5), reach: 30.0, exposure: 0.40 };
+                paint(&s, &v, &Light { sun: [-0.45, 0.55, 0.62], room: [0.18, 0.0012, 0.0, 0.0], spots: vec![] }, &opt)?;
+            }
+            if wants("tent_cloth") {
+                // on one's knees at the edge of the rugs: felt, flatweave and band weave at arm's length
+                let mut s = load(&model, "black tent", t);
+                land.sheet(&mut s, [2.4, 1.0], 170.0, 0.1, 1.0);
+                let at = |x: f32, up: f32, z: f32| [x, land.h(f64::from(x), f64::from(z)) as f32 + up, z];
+                let eye = at(0.92, 0.36, 1.22);
+                fabric::dress(&mut s, eye, 1.6);
+                let v = View { name: "tent_cloth", cam: cam(eye, at(1.42, 0.0, 0.50), 42.0, 0.0, 0.02, 600.0), sun: ([1.3, 0.0, 0.0], 4.5), reach: 30.0, exposure: 0.8 };
+                paint(&s, &v, &Light { sun: [-0.45, 0.55, 0.62], room: [0.18, 0.0012, 0.0, 0.0], spots: vec![] }, &opt)?;
             }
         }
         if wants("camp") {
