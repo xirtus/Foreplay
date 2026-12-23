@@ -24,8 +24,8 @@ use bevy_math::{Vec2, Vec3};
 pub const DX: f32 = 0.5;
 const X0: f32 = -430.0;
 const X1: f32 = 248.0;
-const ROWS_TOP: usize = 12;
-const ROWS_FACE: usize = 112;
+pub(crate) const ROWS_TOP: usize = 12;
+pub(crate) const ROWS_FACE: usize = 112;
 const ROWS_FOOT: usize = 20;
 /// Total profile points per column.
 pub const ROWS: usize = ROWS_TOP + ROWS_FACE + ROWS_FOOT + 1;
@@ -139,7 +139,7 @@ pub(crate) fn h_render(lay: &Layout, x: f32, z: f32) -> f32 {
 }
 
 /// Outer envelope of the baked and the rendered terrain.
-fn h_env(lay: &Layout, x: f32, z: f32) -> f32 {
+pub(crate) fn h_env(lay: &Layout, x: f32, z: f32) -> f32 {
     lay.h(x, z).max(h_render(lay, x, z))
 }
 

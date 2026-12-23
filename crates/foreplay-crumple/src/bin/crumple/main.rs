@@ -5,70 +5,23 @@
 //! crumple still SKY.hdr OUT.png [--car NAME] [--without PART,PART] [--eye x,y,z --at x,y,z --fov DEG]
 //! crumple parts [--car NAME]
 //! crumple crash [--speed M/S] [--deck FILE.key --weigh KG]      numbers only
+//! crumple live [SKY.hdr OUT.png] [--car NAME] [--velocity x,y,z --normal x,y,z]    the light version, for playing
 //! crumple film SKY.hdr OUTDIR [--shots assembly,wall,rear,side,roll] [--every N]
 //! ```
 
+mod desk;
 mod film;
 mod paint;
 
-use bevy_math::Vec3;
+use bevy_math::{Quat, Vec3};
+use desk::{Args, car, picture, size, sky, stage};
+use foreplay_crumple::live::{Face, Pattern, STEP, Whose, Wreck};
 use foreplay_crumple::rig::Rig;
-use foreplay_crumple::solver::Wall;
-use foreplay_crumple::trace::{Bvh, Camera, Scene, Sky, Studio, develop};
-use foreplay_crumple::{CARS, deck, kit, lab};
+use foreplay_crumple::trace::{Camera, Scene};
+use foreplay_crumple::{deck, lab};
 use std::error::Error;
 use std::path::Path;
-
-/// `--name value` pairs after the command.
-#[derive(Debug)]
-pub struct Args(Vec<String>);
-
-impl Args {
-    pub fn text(&self, name: &str) -> Option<&str> {
-        self.0.iter().position(|a| a == name).and_then(|i| self.0.get(i + 1)).map(String::as_str)
-    }
-
-    pub fn number(&self, name: &str, or: f32) -> Result<f32, Box<dyn Error>> {
-        self.text(name).map_or(Ok(or), |s| s.parse().map_err(|_| format!("{name} wants a number, not {s}").into()))
-    }
-
-    fn place(&self, name: &str, or: Vec3) -> Result<Vec3, Box<dyn Error>> {
-        let Some(s) = self.text(name) else { return Ok(or) };
-        let v: Vec<f32> = s.split(',').map(str::parse).collect::<Result<_, _>>()?;
-        let [x, y, z] = v[..] else { return Err(format!("{name} wants x,y,z").into()) };
-        Ok(Vec3::new(x, y, z))
-    }
-
-    /// The `k`th word after the command.
-    pub fn word(&self, k: usize) -> Result<&str, Box<dyn Error>> {
-        self.0.get(k).map(String::as_str).ok_or_else(|| "something is missing; see the top of this file".into())
-    }
-}
-
-pub fn sky(file: &str, turn: f32) -> Result<Sky, Box<dyn Error>> {
-    let img = image::open(file)?.into_rgb32f();
-    let (w, h) = (img.width() as usize, img.height() as usize);
-    Ok(Sky::new(w, h, img.pixels().map(|p| Vec3::from(p.0)).collect(), turn, 1.0))
-}
-
-pub fn picture(scene: &Scene, sky: &Sky, cam: &Camera, size: (usize, usize), samples: u32, out: &Path) -> Result<(), Box<dyn Error>> {
-    let bvh = Bvh::new(&scene.tris);
-    let studio = Studio { scene, bvh: &bvh, sky, ground: Some(paint::asphalt()), exposure: 1.0 };
-    let px = studio.shoot_clean(cam, size.0, size.1, samples);
-    image::save_buffer(out, &develop(&px), size.0 as u32, size.1 as u32, image::ColorType::Rgb8)?;
-    Ok(())
-}
-
-pub fn size(a: &Args) -> Result<(usize, usize), Box<dyn Error>> {
-    let (w, h) = a.text("--size").unwrap_or("1280x720").split_once('x').ok_or("--size wants WIDTHxHEIGHT")?;
-    Ok((w.parse()?, h.parse()?))
-}
-
-/// `--car NAME`; the first of them when nothing is said.
-pub fn car(a: &Args) -> Result<kit::Car, Box<dyn Error>> {
-    let want = a.text("--car").unwrap_or(CARS[0].name);
-    CARS.into_iter().find(|c| c.name == want).ok_or_else(|| format!("no car {want}; there are {}", CARS.map(|c| c.name).join(", ")).into())
-}
+use std::sync::Arc;
 
 fn still(a: &Args) -> Result<(), Box<dyn Error>> {
     let mut scene = Scene::default();
@@ -81,14 +34,6 @@ fn still(a: &Args) -> Result<(), Box<dyn Error>> {
     }
     let cam = Camera { eye: a.place("--eye", Vec3::new(3.3, 1.5, 4.2))?, look_at: a.place("--at", Vec3::new(0.0, 0.45, -0.7))?, fov: a.number("--fov", 32.0)?, lens: 0.0 };
     picture(&scene, &sky(a.word(0)?, a.number("--turn", 0.0)?)?, &cam, size(a)?, a.number("--samples", 24.0)? as u32, Path::new(a.word(1)?))
-}
-
-/// A road and a wall just ahead of the car.
-pub fn stage(items: &[foreplay_crumple::rig::Item]) -> Vec<Wall> {
-    let at = |f: fn(Vec3) -> f32| items.iter().flat_map(|p| &p.mesh.points).map(move |p| f(*p));
-    let (front, low) = (at(|p| p.z).fold(f32::MIN, f32::max), at(|p| p.y).fold(f32::MAX, f32::min));
-    let still = |at: Vec3, normal: Vec3, friction: f32| Wall { at, normal, half: None, velocity: Vec3::ZERO, mass: f32::INFINITY, friction };
-    vec![still(Vec3::Y * (low - 0.001), Vec3::Y, 0.7), still(Vec3::Z * (front + 0.02), Vec3::NEG_Z, 0.4)]
 }
 
 fn crash(a: &Args) -> Result<(), Box<dyn Error>> {
@@ -126,6 +71,67 @@ fn crash(a: &Args) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// The light version of a car, run into the same wall, and a picture of what is left.
+fn live(a: &Args) -> Result<(), Box<dyn Error>> {
+    let car = car(a)?;
+    let from = std::time::Instant::now();
+    let p = Arc::new(Pattern::new(&car));
+    let (lo, hi) = p.bounds;
+    println!("{}: {:.0} kg, {:?} nodes, struts, joints, near pairs, {} triangles, {:.1?} to work out", p.name, p.mass, p.size(), p.skin.tris.len(), from.elapsed());
+    let turning: Vec<&str> = p.parts.iter().filter(|p| p.wheel == Some(0)).map(|p| p.name.as_str()).collect();
+    println!("tyre {:.3?}, wheels at {:.2?}, turning: {}", p.tyre, p.hubs, turning.join(", "));
+    let mut w = Wreck::new(p.clone());
+    w.place(Vec3::ZERO, Quat::IDENTITY, a.place("--velocity", Vec3::Z * 15.65)?, Vec3::ZERO);
+    let normal = a.place("--normal", Vec3::NEG_Z)?.normalize();
+    let far = w.at.iter().map(|x| x.dot(normal)).fold(f32::MAX, f32::min);
+    let road = Face { whose: Whose::World, at: Vec3::Y * (lo.y - 0.002), normal: Vec3::Y, velocity: Vec3::ZERO, friction: 0.7 };
+    let wall = Face { whose: Whose::World, at: normal * (far - 0.005), normal, velocity: Vec3::ZERO, friction: 0.4 };
+    let faces: Vec<_> = (0..w.at.len() as u32).flat_map(|i| [(i, road), (i, wall)]).collect();
+    let e0 = w.moving();
+    let (mut was, mut spent) = (w.cabin(), std::time::Duration::ZERO);
+    let start = w.pose().0;
+    let every = 10;
+    while w.time < a.number("--until", 0.14)? {
+        let t = std::time::Instant::now();
+        for _ in 0..every {
+            w.step(&faces);
+        }
+        w.sort_out();
+        spent += t.elapsed();
+        let c = w.cabin();
+        let g = (was - c).length() / (every as f32 * STEP) / 9.81;
+        println!("{:5.1} ms  cabin {:6.2} m/s {g:5.1} g  gone {:.2} m  moving {:.2} eaten {:.2}  joints broken {}", w.time * 1e3, c.length(), (w.pose().0 - start).length(), w.moving() / e0, w.eaten / e0, w.broken);
+        was = c;
+    }
+    let steps = w.time / STEP;
+    println!("{:.0} us a step, {:.1} ms in all; shorter by {:.2} m", spent.as_secs_f32() * 1e6 / steps, spent.as_secs_f32() * 1e3, (hi.z - lo.z) - { let z = w.at.iter().map(|p| p.z); z.clone().fold(f32::MIN, f32::max) - z.fold(f32::MAX, f32::min) });
+    let t = std::time::Instant::now();
+    let (points, _) = w.skin();
+    println!("{:.1?} to draw", t.elapsed());
+    if a.text("--heavy").is_some() {
+        let mut l: Vec<_> = p.parts.iter().map(|p| (p.tris.len(), &p.name)).collect();
+        l.sort();
+        l.iter().rev().take(30).for_each(|(n, name)| println!("{n:7} {name}"));
+    }
+    let off: Vec<&str> = p.parts.iter().enumerate().filter(|(i, _)| !w.holds(*i)).map(|(_, p)| p.name.as_str()).collect();
+    println!("come off: {}", off.join(", "));
+    let Ok(sky_file) = a.word(0).map(str::to_owned) else { return Ok(()) };
+    if sky_file.starts_with("--") {
+        return Ok(());
+    }
+    let mut scene = Scene::default();
+    for (i, part) in p.parts.iter().enumerate() {
+        if w.shattered(i) {
+            continue;
+        }
+        let r = part.points.start as usize..part.points.end as usize;
+        let tris: Vec<[u32; 3]> = p.skin.tris[part.tris.start as usize..part.tris.end as usize].iter().map(|t| t.map(|i| i - part.points.start)).collect();
+        paint::part(&mut scene, &points[r], &tris, &[], part.finish, &p.trim);
+    }
+    let cam = Camera { eye: a.place("--eye", Vec3::new(3.3, 1.5, 4.2))?, look_at: a.place("--at", Vec3::new(0.0, 0.45, -0.7))?, fov: a.number("--fov", 32.0)?, lens: 0.0 };
+    picture(&scene, &sky(&sky_file, a.number("--turn", 0.0)?)?, &cam, size(a)?, a.number("--samples", 24.0)? as u32, Path::new(a.word(1)?))
+}
+
 /// What the car is made of, one line a part.
 fn parts(a: &Args) -> Result<(), Box<dyn Error>> {
     let (mut kg, mut n) = (0.0, 0);
@@ -143,7 +149,7 @@ fn parts(a: &Args) -> Result<(), Box<dyn Error>> {
 fn main() -> Result<(), Box<dyn Error>> {
     let mut a: Vec<String> = std::env::args().skip(1).collect();
     if a.is_empty() {
-        return Err("say still, parts, crash or film".into());
+        return Err("say still, parts, crash, live or film".into());
     }
     let what = a.remove(0);
     let a = Args(a);
@@ -151,7 +157,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         "still" => still(&a),
         "parts" => parts(&a),
         "crash" => crash(&a),
+        "live" => live(&a),
         "film" => film::film(&a),
-        w => Err(format!("{w}? say still, parts, crash or film").into()),
+        w => Err(format!("{w}? say still, parts, crash, live or film").into()),
     }
 }

@@ -3,6 +3,8 @@
 
 pub mod assembly;
 #[cfg(feature = "collapse")]
+mod chips;
+#[cfg(feature = "collapse")]
 pub mod creature;
 pub mod edit;
 pub mod frame;
@@ -15,6 +17,7 @@ pub mod layout;
 pub mod model;
 pub mod parts;
 pub mod solver;
+pub mod townhouse;
 #[cfg(feature = "collapse")]
 pub mod wreck;
 #[cfg(feature = "render")]

@@ -542,6 +542,19 @@ pub fn cook_rock_cave_specimen(recipe: &RockRecipe) -> Result<RockForgeMesh, Str
         let level = &growth[growth.len() - 1];
         add(level.vertices.clone(), &level.indices);
     }
+    for work in &cave.works {
+        // wood and iron keep other things in these channels than rock does
+        let level = &work[work.len() - 1];
+        let iron = level.part == foreplay_caves::Part::Iron;
+        let vertices = level.vertices.iter().map(|v| foreplay_caves::Vertex {
+            bed: if iron { 0.1 } else { 0.35 },
+            fresh: 0.0,
+            calcite: 0.0,
+            dirt: if iron { 0.3 } else { 0.8 },
+            ..*v
+        });
+        add(vertices.collect(), &level.indices);
+    }
     for stone in &cave.stones {
         let turn = bevy_math::Mat3::from_rotation_y(stone.yaw);
         let rock = &cave.kit[stone.kit];

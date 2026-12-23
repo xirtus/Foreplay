@@ -2,19 +2,22 @@
   "id": "vehicles",
   "name": "Cars (crush, damage, xtricky surfaces)",
   "category": "gameplay",
-  "summary": "Drivable cars with suspension, gears, surface grip, crush damage, losing doors and hoods, wrecks and debris; 13 car models in the showcase garage.",
+  "summary": "Drivable cars with suspension, gears, surface grip, crush damage, losing doors and hoods, wrecks and debris. Seven are made of all their real parts (`crumple`) and fold, tear and shed them in real time; 13 more models in the showcase garage.",
   "status": "shipping",
   "crate": "foreplay-gameplay",
   "paths": [
     "crates/foreplay-gameplay/src/vehicle",
     "crates/foreplay-showcase/src/play/drive.rs",
-    "crates/foreplay-showcase/src/play/drive"
+    "crates/foreplay-showcase/src/play/drive",
+    "crates/foreplay-crumple/src/live.rs"
   ],
   "entry": [
     "Vehicle",
     "VehicleArchetype",
     "VehicleInput",
-    "Garage"
+    "Garage",
+    "from_parts",
+    "order_parts_cars"
   ],
   "used_by": [
     "crates/foreplay-showcase/src/play/drive.rs"
@@ -27,7 +30,8 @@
   },
   "depends": [
     "avatar-locomotion",
-    "surfaces"
+    "surfaces",
+    "crumple"
   ],
   "tags": [
     "sandbox",
@@ -36,5 +40,5 @@
   "license": "MPL-2.0",
   "docs": [],
   "repo": "",
-  "notes": "Planned: xtricky crawler drivetrain (4L), ruts, mud coat, fords. Report: /mnt/project-files/suprasurfer-island/reports/xtricky-driving-integration.md"
+  "notes": "The cars made of parts wait in groups along the coast road, the first near the harbour, and are fetched when the player comes near (worked out once, then kept in the cache folder). `--spawn parts` lines the first seven up, `--spawn parts:denim,twill` the ones named, `--spawn parts_crash` sets up a ram. Planned: xtricky crawler drivetrain (4L), ruts, mud coat, fords. Report: /mnt/project-files/suprasurfer-island/reports/xtricky-driving-integration.md"
 }
