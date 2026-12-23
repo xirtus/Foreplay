@@ -73,6 +73,11 @@ const mix=(a,b,t)=>{const p=x=>[1,3,5].map(i=>parseInt(x.substr(i,2),16)),u=p(a)
 let dk=0;const c2=(d,n)=>mix(d,n,dk);
 function blob(x,y,r,seed,sx=1.2){g.beginPath();for(let i=0;i<=72;i++){const a=i/72*6.283,q=r*(.86+.16*Math.sin(a*3+seed)+.08*Math.sin(a*5+seed*2));g[i?'lineTo':'moveTo'](x+Math.cos(a)*q*sx,-(y+Math.sin(a)*q))}g.closePath()}
 
+function heart(x,y,r){g.beginPath();g.moveTo(x,y+r);g.bezierCurveTo(x-r*1.7,y-r*.1,x-r*.9,y-r*1.3,x,y-r*.45);g.bezierCurveTo(x+r*.9,y-r*1.3,x+r*1.7,y-r*.1,x,y+r);g.closePath()}
+function token(k,x,y,r,t){y-=r*1.9;g.lineJoin=g.lineCap='round';g.lineWidth=r*.3;g.strokeStyle='#26231d';
+ if(k<2||k==4){const s=r*(k==1?.95+.12*Math.sin(t*5):k==4?.55:.72);heart(x,y,s);g.stroke();g.fillStyle=k==4?'#b9a6d9':k==1?'#ff4d6d':'#ff8fa3';g.fill()}
+ else if(k==2){const a=Math.sin(t*4)*.25;g.save();g.translate(x,y);g.rotate(a);for(const[w,c]of[[r*.62,'#26231d'],[r*.26,'#ffd166']]){g.strokeStyle=g.fillStyle=c;g.lineWidth=w;g.beginPath();g.moveTo(-r*.35,r*.6);g.lineTo(-r*.35,-r*.6);g.lineTo(r*.6,-r*.85);g.lineTo(r*.6,r*.35);g.stroke();for(const[u,v]of[[-r*.58,r*.62],[r*.37,r*.37]]){g.beginPath();g.ellipse(u,v,r*.28,r*.2,-.3,0,7);g.stroke();g.fill()}}g.restore()}
+ else{const j=Math.sin(t*22)*r*.06;for(const[w,c]of[[r*.7,'#26231d'],[r*.34,'#ff7a1a']]){g.strokeStyle=c;g.lineWidth=w;g.beginPath();g.moveTo(x+r*.3+j,y-r);g.lineTo(x-r*.35+j,y+r*.05);g.lineTo(x+r*.35+j,y+r*.05);g.lineTo(x-r*.25+j,y+r);g.stroke()}}}
 function draw(){
  const W=cv.width,H=cv.height,z=view.z*devicePixelRatio;dk=town.dark();
  g.setTransform(1,0,0,1,0,0);g.fillStyle=c2('#9bb062','#1f2f38');g.fillRect(0,0,W,H);
@@ -138,6 +143,8 @@ function draw(){
   if(id==follow){g.strokeStyle='#fff';g.lineWidth=2/view.z;g.beginPath();g.arc(x,y,Math.max(5,13/view.z),0,7);g.stroke();
    if(following){view.x+=(x-view.x)*.12;view.y+=(-y-view.y)*.12}}
  }
+ // Two who are close, or at odds.
+ if(view.z>.8){const c=town.close(),t=performance.now()/1000;for(let i=0;i<c.length;i+=3)token(c[i],c[i+1],-c[i+2],11/view.z,t+i)}
  if(visitor){g.fillStyle='#ff5a36';g.beginPath();g.arc(visitor[0],-visitor[1],Math.max(1.2,4/view.z),0,7);g.fill();g.fillStyle='#fff';g.font=`600 ${14/view.z}px Figtree`;g.fillText('you',visitor[0]+6/view.z,-visitor[1]-6/view.z)}
  // Names.
  g.setTransform(1,0,0,1,0,0);g.textAlign='center';const R=devicePixelRatio;g.font=`600 ${13*R}px Figtree`;g.lineJoin='round';
@@ -162,6 +169,8 @@ function who(){
  el.innerHTML=`<h2>${esc(n)}</h2>`+(p.age?`<div class="soft">${p.age}, ${esc(p.job)}. ${esc(p.is.join(', '))}</div>`:`<div class="soft">${{Nocturnal:'Out at night',Diurnal:'Out by day',Crepuscular:'Out at dawn and dusk'}[p.hours]||''}</div>`)
  +`<p>${esc(p.thinks[0].toUpperCase()+p.thinks.slice(1))}.</p><div id="needs">`+bar('Hungry',p.hunger,p.hunger>.8)+(p.age?bar('Lonely',p.lonely,p.lonely>.8):bar('Thirsty',p.thirst,p.thirst>.8))+bar('Tired',p.tired,p.tired>.9)+bar('Health',p.health,p.health<.5)+'</div>'
  +(p.age?`<div class="soft">$${p.money} in the pocket, ${esc(p.home=='no home'?'no home':'lives at '+p.home)}${p.car?', has a car':''}${p.drunk>.3?', drunk':''}</div>`:'')
+ +(p.love?`<div class="soft">${p.love[2]} ${link(p.love[0],p.love[1])}${p.love[3]?', but they are not talking':''}</div>`:'')
+ +(p.kids&&p.kids.length?`<div class="soft">Children at home: ${p.kids.map(k=>`${esc(k[0])} (${k[1]})`).join(', ')}</div>`:'')
  +(p.ties&&p.ties.length?`<div class="soft">${p.ties.map(t=>(t[2]<0?'Can\u2019t stand ':'Likes ')+link(t[0],t[1])+(t[3]?` and owes them $${t[3]}`:'')).join('. ')}.</div>`:'');
 }
 let feedKey='';

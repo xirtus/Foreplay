@@ -947,6 +947,9 @@ impl IslandGame {
                 });
             }
         }
+        if input.thoughts && !self.prev_input.thoughts {
+            self.combat.show_thoughts = !self.combat.show_thoughts;
+        }
         if input.open && !self.prev_input.open && !busy {
             let (from, own) = self.driving.map_or((self.anim.pos, None), |i| (self.garage.cars[i].seat_eye(), Some(i)));
             if let Some((i, k)) = self.garage.door_at(from, own) {
@@ -1447,7 +1450,7 @@ impl IslandGame {
                 pos: Vec2::new(0.30, 0.965),
                 size_px: 13.0,
                 rgba: dim,
-                text: if self.in_train() { "E next stop, regulator  F engine: climb down  V view".into() } else { "E talk  F car  O car door  G wingsuit  J jetpack  X roll  B surf  K skate  1-6 weapons  Q melee  Tab bag  V view".into() },
+                text: if self.in_train() { "E next stop, regulator  F engine: climb down  V view".into() } else { "E talk  F car  O car door  G wingsuit  J jetpack  X roll  B surf  K skate  1-6 weapons  Q melee  Tab bag  V view  T enemy thoughts".into() },
             },
         ];
         if let Some(s) = &self.survival {
@@ -1483,6 +1486,7 @@ impl IslandGame {
             if !self.combat.holstered {
                 texts.extend(self.combat.hud(first));
             }
+            texts.extend(self.combat.thoughts());
         }
         let mut rects = Vec::new();
         if let (Some(i), true) = (self.driving, self.view_mode != ViewMode::Free) {

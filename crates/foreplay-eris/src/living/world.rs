@@ -4,6 +4,7 @@ use crate::brain::{Brain, End};
 use crate::inner::{Habits, Hearsay, Memories, Strain};
 use crate::living::land::{Land, PlaceId, PlaceKind};
 use crate::living::life::*;
+use crate::living::love::{Funeral, Heart, Kid};
 use crate::living::market::Market;
 use crate::living::minds::{self, GLANCE, can_glance};
 use crate::living::nature::Season;
@@ -63,6 +64,10 @@ pub struct World {
     pub firms: Vec<Firm>,
     pub jobs: Vec<Job>,
     pub cases: Vec<Case>,
+    /// Children at home, and those who have grown up.
+    pub kids: Vec<Kid>,
+    pub funerals: Vec<Funeral>,
+    seed: u64,
     pub carcasses: Vec<Carcass>,
     pub book: Chronicle,
     pub town_cash: Vec<i64>,
@@ -159,6 +164,9 @@ impl World {
             firms: Vec::new(),
             jobs: Vec::new(),
             cases: Vec::new(),
+            kids: Vec::new(),
+            funerals: Vec::new(),
+            seed,
             carcasses: Vec::new(),
             book: Chronicle::default(),
             town_cash: vec![6_000_000; towns],
@@ -285,6 +293,8 @@ impl World {
                 }
             }
         }
+        let all: Vec<Id> = (first as Id..(first + people) as Id).collect();
+        self.old_loves(&all, self.seed + u64::from(town));
     }
 
     /// Wild country on a game's own map: animals, and nobody else.
@@ -371,6 +381,8 @@ impl World {
             hearsay: Hearsay::default(),
             strain: Strain::default(),
             habits: Habits::default(),
+            heart: Heart::default(),
+            parents: None,
         };
         self.outside -= money;
         self.folk.push(p);
@@ -378,7 +390,13 @@ impl World {
         let at = home
             .or_else(|| self.land.in_town(town, PlaceKind::Chapel).next())
             .unwrap_or(0);
-        self.being(name, soul, town, at)
+        let id = self.being(name, soul, town, at);
+        self.who_mut(id).heart = Heart::grown(self.seed ^ (u64::from(id) << 20));
+        id
+    }
+
+    pub(crate) fn first_name(&self, r: &mut Rng) -> &'static str {
+        FIRST[r.below(FIRST.len())]
     }
 
     pub fn animal(&mut self, s: Species, town: u16, at: PlaceId) -> Id {
@@ -905,7 +923,7 @@ impl World {
         {
             return p.0;
         }
-        let part = (self.now - t.left) as f32 + self.rest;
+        let part = (self.now.saturating_sub(t.left)) as f32 + self.rest;
         let part = (part / (t.arrive - t.left).max(1) as f32).clamp(0.0, 1.0);
         if t.mode == Mode::Wild || t.legs.is_empty() {
             return t.from.lerp(t.to, part);
@@ -952,6 +970,7 @@ impl World {
             }
         }
         self.small_life();
+        self.love_hour(h, today);
         let now = self.now;
         self.carcasses
             .retain(|c| c.meat > 0.1 && now - c.since < 5 * DAY);
@@ -978,7 +997,7 @@ impl World {
         }
     }
 
-    pub(crate) fn die(&mut self, id: Id, by: Option<Id>, cause: EventId) {
+    pub fn die(&mut self, id: Id, by: Option<Id>, cause: EventId) {
         let b = &mut self.beings[id as usize];
         if !b.alive {
             return;
@@ -1003,6 +1022,7 @@ impl World {
                 self.beings[id as usize].threads.body
             };
             let ill = self.book.events[cause as usize].what == What::FellIll;
+            let old = cause == 0 && self.who(id).age > 72;
             let e = self.note(
                 What::Died,
                 id,
@@ -1013,6 +1033,8 @@ impl World {
                     1
                 } else if ill {
                     2
+                } else if old {
+                    3
                 } else {
                     0
                 },
@@ -1020,10 +1042,6 @@ impl World {
             if let Some(j) = self.who_mut(id).job.take() {
                 self.jobs[j as usize].holder = None;
             }
-            // What was left goes to the town.
-            let left = self.who(id).money;
-            let town = self.beings[id as usize].town;
-            self.pay(Purse::Person(id), Purse::Town(town), left);
             for f in &mut self.firms {
                 if f.boss == Some(id) {
                     f.boss = None;
@@ -1039,6 +1057,7 @@ impl World {
                     self.folk[i].lonely = 1.0;
                 }
             }
+            self.leave_behind(id, e);
         } else {
             let of = &self.beings[id as usize];
             let Soul::Animal(s) = of.soul else { return };

@@ -28,6 +28,15 @@ let order = cast.order(guard);                          // where to go, what to 
 let why = cast.why(guard);                              // which facts spoke for it
 ```
 
+An order is only what somebody wants. To carry it out with the player's own body,
+hand `Order::go` to `foreplay_gameplay::Pilot`: it finds a way that runs, vaults,
+climbs, leaps and swims, and steers an `Avatar` along it. Give the body's stamina
+back to the character and Eris counts what every move costs: a tired fighter goes
+round, hangs back, and does not roll. `Cast::thought` puts what somebody is doing
+and why into one line. The raiders of the showcase are made this way
+(`crates/foreplay-showcase/src/play/combat/enemies.rs`; press T in the game to read
+their minds).
+
 ## The first life
 
 `cradle::Cradle` is an empty place with things in it. A being wakes knowing one thing: it is running down. It has to try what lies around, remember what helped and find more in time. What each look does is drawn anew for every seed, and no being reads it. Over 40 seeds a being with memory lives about five times as long as the same being without (`tests/first_life.rs`). Two or more also learn by watching each other.
@@ -151,3 +160,19 @@ Ideas only. No code or data from any of these is here.
 - Driving: the Intelligent Driver Model (Treiber, Hennecke, Helbing, 2000), as in `foreplay_core::gpu_traffic_tiers`.
 - Traffic in open world games, from public reports only: witnesses report crimes, drivers quarrel after a bump, robbed shops shut. Rockstar's patent US 11,071,916 B2 covers building a coarse graph from the detailed road graph and finding paths on it. This crate does not do that: each destination keeps a table of the next road from every junction of the plain road graph.
 - Animals at water: night and dusk peaks of leopard, hyena and wild dog, and prey avoiding hunters in time at waterholes (PeerJ 15253 and related work).
+
+## Love and family
+
+`living::love`. Nobody is written for anybody:
+
+- **Who for whom.** Everybody has something about them and something they look for, and `World::chemistry(a, b)` is not the same the other way round. It only comes to anything when the two happen to meet, and keep meeting. Both are grown up, of an age, and not family.
+- **What comes of it.** Falling in love, a yes or a no, dates at an hour when both are free, being stood up, a first kiss, moving in, a wedding, or a break. A no takes weeks to get over, and longer the second time.
+- **Arguing** has a reason, and the event keeps it: money, drink, somebody else, jail, a missed date, who does the work at home, or only a short temper. Kind people make up sooner.
+- **Children** (`World::kids`) live at home and cost money. They are not beings of the world, so nothing that happens in a town can happen to them. At eighteen they become people, with something of each parent.
+- **Goodbyes.** A funeral that friends and family go to, grief, and what was left goes to the partner or the children. Children who lose both parents are taken in.
+
+`World::closeness(id)` tells a game who is close to somebody right now, and how: holding hands, dancing, kissing, cuddling, asleep side by side, arguing, or standing together at a funeral. That is all there is to show.
+
+```sh
+cargo run --release -p foreplay-eris --example love -- 7 192    # seed, days
+```

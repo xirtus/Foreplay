@@ -38,6 +38,17 @@ All landmark recipes live in `crates/foreplay-polyamour` (MPL-2.0) and are liste
 - The ground is never flat or empty.
 - Look at the pictures next to photographs: outline and proportions first, then the rhythm of openings, then the depth of mouldings, then stone colour and weather.
 
+## Never flat
+
+Nothing real is ruler-straight, so nothing we draw is. Draw your recipe straight; the bending comes last and mostly by itself:
+
+- `Landmark::build()`, `build_solid()` and `build_far()` bend the finished model, more for older buildings. The field `build` is the bare drawing.
+- The shared picture maker bends any model that has not been bent. `FLAT=1` shows the bare drawing.
+- A model outside the landmark list: call `model.never_flat("name", year)` as the very last step, after cutting and `make_solid`. For many copies, bend each distinct building once.
+- `model.flat_faults()` says in plain words what is still flat; `cargo run --release -p foreplay-polyamour --example flat_check -- white_house` shows before and after. Under 2 % ruler-flat passes.
+- One smooth field moves all pieces, so joints stay shut and the model can still be demolished. Never add your own random wobble per vertex: it opens the joints.
+- For things that are not a `BuildingModel`, use the crate `foreplay-rumple` directly.
+
 ## Studying
 
 Study as deeply as you like: published measured drawings (HABS and HAER are in the public domain), manuals, installed programs, papers, existing models. Then write down in your own words what you learned (measures, rules, order of steps), and build from those notes with our own design. Nothing taken from a proprietary program or from someone's model goes into the repository: no meshes, textures, files, code or copied text. Measures of a building are facts and may be used; name the source.

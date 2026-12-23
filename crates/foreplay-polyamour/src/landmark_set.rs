@@ -25,11 +25,23 @@ pub struct Landmark {
     /// Year it was finished; negative = BC.
     pub year: i32,
     pub style: &'static str,
-    /// Builds it with the measures of the real building.
+    /// The drawing: the measures of the real building, ruler-straight. For measuring and for
+    /// further work on the model; what people see comes from [`Landmark::build`].
     pub build: fn() -> Result<BuildingModel, String>,
 }
 
 impl Landmark {
+    /// The building as it stands: nothing in it is quite straight, more so the older it is
+    /// ([`BuildingModel::never_flat`]).
+    pub fn build(&self) -> Result<BuildingModel, String> {
+        Ok(self.lived_in((self.build)()?))
+    }
+
+    fn lived_in(&self, mut m: BuildingModel) -> BuildingModel {
+        m.never_flat(self.id, self.year);
+        m
+    }
+
     /// The model with large walls and floors cut into blocks, every piece a closed solid that stands or hangs on another, and with all its
     /// real joints: what a wrecker needs. Takes seconds for the large ones, so keep the result; use
     /// [`Landmark::build`] for looking.
@@ -37,7 +49,7 @@ impl Landmark {
         let mut m = (self.build)()?;
         m.cut_large(7.0);
         m.make_solid(0.5);
-        Ok(m)
+        Ok(self.lived_in(m))
     }
 
     /// The light form for seeing it from afar: the recipe's own far form when [`FAR`] lists
@@ -46,8 +58,8 @@ impl Landmark {
     /// full model, so the full pieces can be swapped in storey by storey before it breaks.
     pub fn build_far(&self) -> Result<BuildingModel, String> {
         match FAR.iter().find(|(id, _)| *id == self.id) {
-            Some((_, far)) => far(),
-            None => Ok(crate::landmark_far::far_of(&(self.build)()?)),
+            Some((_, far)) => Ok(self.lived_in(far()?)),
+            None => Ok(self.lived_in(crate::landmark_far::far_of(&(self.build)()?))),
         }
     }
 }

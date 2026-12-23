@@ -20,14 +20,14 @@ table! {
     diligent, honest, bold, social, hot,
     evening, dark, awake,
     // Of one offer.
-    bare, broke, heard, temptation, habit, liking,
+    bare, broke, heard, temptation, habit, liking, love,
 }
 
 table! {
     /// What a person can do.
     Tasks of TaskId:
     idle, sleep, eat, eat_out, stock_up, shop, soup, work, seek_work, ask, sell_car, buy_car, find_home,
-    bar, visit, park, fish, steal, mug, burgle, heal, jail,
+    bar, visit, date, mourn, park, fish, steal, mug, burgle, heal, jail,
 }
 
 /// Fact and task handles, and the mind they belong to.
@@ -68,6 +68,7 @@ pub fn town() -> &'static Town {
             temptation: m.fact("temptation"),
             habit: m.fact("habit"),
             liking: m.fact("liking for it"),
+            love: m.fact("in love"),
         };
         let line = || Curve::LINE;
         let hungry = || Curve::Press {
@@ -196,6 +197,14 @@ pub fn town() -> &'static Town {
                     .weight(0.85)
                     .setback(HOUR),
             ),
+            date: m.task(
+                Task::new("go out together")
+                    .base(0.9)
+                    .pull(0.4, f.love, line())
+                    .pull(0.15, f.lonely, line())
+                    .gate(f.drunk, Curve::Line { at0: 1.0, at1: 0.4 }),
+            ),
+            mourn: m.task(Task::new("go to the funeral").base(0.95)),
             park: m.task(
                 Task::new("go to the park")
                     .pull(0.62, f.bored, longing())
