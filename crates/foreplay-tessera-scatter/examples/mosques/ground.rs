@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The land round the mosques, grown by TerrainForge, with trees grown by Flora.
 
-use bevy_math::{DVec3, Vec3};
+use bevy_math::{DVec2, DVec3, Vec3};
 use foreplay_flora::hornbeam::{HornbeamLod, HornbeamSurface, grow_hornbeam};
 use foreplay_ir::flora_recipe::FloraRecipe;
 use foreplay_polyamour::building_trim::soft_box;
@@ -17,6 +17,7 @@ pub const PAVING: u32 = 11;
 const LEAF: u32 = 17;
 const BARK: u32 = 26;
 const SEA: u32 = 46;
+const SKY: u32 = 47;
 
 /// Level of the Golden Horn under the floor of the Süleymaniye.
 const WATER: f64 = -46.0;
@@ -113,8 +114,30 @@ fn walk(s: &mut Scene, lo: [f64; 2], hi: [f64; 2], wide: f64, y: f64) {
     }
 }
 
+/// A clear sky with small clouds on a great ball round everything.
+fn sky(s: &mut Scene) {
+    let (nu, nv) = (48u32, 24u32);
+    let mut l = ScatterLod::default();
+    for j in 0..=nv {
+        for i in 0..=nu {
+            let a = std::f32::consts::TAU * i as f32 / nu as f32;
+            let b = -0.35 + (std::f32::consts::FRAC_PI_2 + 0.35) * j as f32 / nv as f32;
+            let d = Vec3::new(b.cos() * a.sin(), b.sin(), b.cos() * a.cos());
+            l.vertices.push(ScatterVertex { pos: (d * 4300.0).to_array(), normal: (-d).to_array(), uv: [0.0; 2], aux: 0.0 });
+        }
+    }
+    let w = nu + 1;
+    for k in (0..nv).flat_map(|j| (0..nu).map(move |i| j * w + i)) {
+        l.indices.extend([k, k + 1, k + w + 1, k, k + w + 1, k + w]);
+    }
+    let id = s.protos.len() as u32;
+    s.protos.push(ScatterPrototype { lods: vec![l], material: SKY, two_sided: true });
+    s.put(id, DVec3::ZERO, 0.0, DVec3::ONE, 0.0);
+}
+
 /// The third hill of Istanbul over the Golden Horn, which lies towards -Z.
 pub fn hill(s: &mut Scene) -> Res<()> {
+    sky(s);
     let config = MapConfig { seed: 1557, roads: 1, ..MapConfig::new(MapPlace::Highland) };
     let shape = |x: f64, z: f64| {
         let d = ((x.abs() - 62.0).max(0.0)).hypot((z - 25.0).abs() - 85.0f64.min((z - 25.0).abs()));
@@ -132,13 +155,16 @@ pub fn hill(s: &mut Scene) -> Res<()> {
 
 /// The plain of Isfahan round the Shah Mosque: gardens, dry ground and hills far off.
 pub fn plain(s: &mut Scene) -> Res<()> {
-    let config = MapConfig { seed: 1611, roads: 2, ..MapConfig::new(MapPlace::Highland) };
+    sky(s);
+    let config = MapConfig { seed: 1611, roads: 2, plants: 0.35, ..MapConfig::new(MapPlace::Highland) };
     let shape = |x: f64, z: f64| {
         let d = (x.abs() - 80.0).max(0.0).hypot(((z - 60.0).abs() - 110.0).max(0.0));
         let far = smooth(700.0, 1500.0, x.hypot(z - 50.0));
         -0.9 + smooth(20.0, 160.0, d) * 2.0 * (x * 0.013).sin() * (z * 0.011).cos() + far * (90.0 + 60.0 * (x * 0.0061 + 1.0).sin() * (z * 0.005).cos())
     };
-    let l = land::grown(s, config, 3200.0, 1281, shape)?;
+    let first = s.protos.len();
+    let mut l = land::grown(s, config, 3200.0, 1281, shape)?;
+    settle(s, first, &mut l, &shape);
     walk(s, [-51.0, -18.0], [51.0, 108.5], 7.0, -0.55);
     // the square before the portal
     let unit = s.proto(&soft_box(DVec3::new(-0.5, -1.0, -0.5), DVec3::new(0.5, 0.0, 0.5), 0.012), PAVING);
@@ -148,5 +174,79 @@ pub fn plain(s: &mut Scene) -> Res<()> {
             s.put(unit, DVec3::new(x + 0.75 * f64::from(j % 2), -0.05 - 0.012 * own((i * 61 + j) as u32), z), 0.0, DVec3::new(1.488, 1.0, 1.038), 0.0);
         }
     }
-    wood(s, &l, 520.0, 3600, &|x, z, _| !(x.abs() < 64.0 && (-34.0..190.0).contains(&z)) && !(z > 90.0 && x < 40.0 && z < 240.0))
+    let taken = |x: f64, z: f64| (x.abs() < 60.0 && (-28.0..118.0).contains(&z)) || (z > 112.0 && z < 330.0 && x > -45.0 && x < 90.0);
+    town(s, &l, &taken);
+    let gardens = |x: f64, z: f64| ((x * 0.021 + 2.0).sin() + (z * 0.017).sin()) > 0.75;
+    wood(s, &l, 560.0, 3800, &|x, z, _| !taken(x, z) && (gardens(x, z) || x.hypot(z - 50.0) > 330.0))
+}
+
+/// Lays the carved land down to a gently rolling plain round the town, and dries its colours.
+fn settle(s: &mut Scene, first: usize, land: &mut Land, shape: &dyn Fn(f64, f64) -> f64) {
+    let share = |x: f64, z: f64| smooth(620.0, 380.0, x.hypot(z - 50.0));
+    let low = |x: f64, z: f64| shape(x, z) + 0.25 * (x * 0.19).sin() * (z * 0.23 + 0.6).cos() * smooth(70.0, 110.0, x.abs().max((z - 50.0).abs()));
+    let (cells, cell, from) = (land.height.width, f64::from(land.height.cell_size), land.height.bounds_min);
+    for (i, y) in land.height.data.iter_mut().enumerate() {
+        let (x, z) = (f64::from(from.x) + f64::from(i as u32 % cells) * cell, f64::from(from.y) + f64::from(i as u32 / cells) * cell);
+        *y += (low(x, z) - f64::from(*y)) as f32 * share(x, z) as f32;
+    }
+    for v in s.protos[first..].iter_mut().flat_map(|p| &mut p.lods).flat_map(|l| &mut l.vertices) {
+        let (x, z) = (f64::from(v.pos[0]), f64::from(v.pos[2]));
+        let k = share(x, z) as f32;
+        v.pos[1] += (low(x, z) as f32 - v.pos[1]) * k;
+        let e = 1.0;
+        let flat = Vec3::new((low(x - e, z) - low(x + e, z)) as f32, 2.0, (low(x, z - e) - low(x, z + e)) as f32).normalize();
+        v.normal = Vec3::from(v.normal).lerp(flat, k).normalize().to_array();
+        // dust and dry grass
+        let c = [v.uv[0], v.uv[1], v.aux];
+        let light = 0.3 * c[0] + 0.6 * c[1] + 0.1 * c[2];
+        let dry = [1.30, 1.0, 0.66].map(|h: f32| h * (light * 0.8 + 0.035));
+        let k = 0.65 + 0.25 * k;
+        let c = [0, 1, 2].map(|i| c[i] + (dry[i] - c[i]) * k);
+        (v.uv, v.aux) = ([c[0], c[1]], c[2]);
+    }
+}
+
+/// Brick houses and vaulted shops of a bazaar: low blocks with a parapet and one or more low domes.
+fn town(s: &mut Scene, land: &Land, taken: &dyn Fn(f64, f64) -> bool) {
+    const BRICK: u32 = 45;
+    let block = s.proto(&soft_box(DVec3::new(-0.5, -1.0, -0.5), DVec3::new(0.5, 0.0, 0.5), 0.02), BRICK);
+    let dome: Vec<DVec2> = (0..=10).map(|i| {
+        let a = std::f64::consts::FRAC_PI_2 * f64::from(i) / 10.0;
+        DVec2::new(a.cos(), a.sin() * 0.62)
+    }).collect();
+    let dome = s.proto(&foreplay_polyamour::building_trim::lathe(&dome, DVec3::ZERO, 24), BRICK);
+    let dark = s.proto(&soft_box(DVec3::new(-0.5, 0.0, -0.5), DVec3::new(0.5, 1.0, 0.5), 0.01), 13);
+    let cell = 9.0;
+    for i in -36..36i32 {
+        for j in -32..42i32 {
+            let k = (i * 131 + j) as u32;
+            let (x, z) = (f64::from(i) * cell + 4.0, f64::from(j) * cell + 1.0);
+            let lane = i.rem_euclid(5) == 0 || j.rem_euclid(6) == 0;
+            let garden = ((x * 0.021 + 2.0).sin() + (z * 0.017).sin()) > 0.75;
+            if lane || garden || x.hypot(z - 50.0) > 330.0 || taken(x, z) || taken(x + 5.0, z) || taken(x - 5.0, z) || taken(x, z + 5.0) || taken(x, z - 5.0) {
+                continue;
+            }
+            let g = land.at(x, z);
+            let h = 3.6 + 3.8 * own(k * 5 + 1).powi(2) + 0.8 * own(k * 5 + 2);
+            // each house in a clay of its own
+            let hue = 2.0 + own(k * 5 + 4) as f32;
+            s.put(block, DVec3::new(x, g + h, z), 0.0, DVec3::new(cell - 0.02, h + 4.0, cell - 0.02), hue);
+            for (dx, dz, w, d) in [(0.0, 0.5, cell, 0.3), (0.0, -0.5, cell, 0.3), (0.5, 0.0, 0.3, cell), (-0.5, 0.0, 0.3, cell)] {
+                s.put(block, DVec3::new(x + dx * (cell - 0.3), g + h + 0.7, z + dz * (cell - 0.3)), 0.0, DVec3::new(w, 0.8, d), hue);
+            }
+            if own(k * 5 + 3) < 0.55 {
+                s.put(dome, DVec3::new(x, g + h - 0.1, z), 0.0, DVec3::splat(3.5), hue);
+            } else {
+                // a yard sunk into the roof
+                s.put(dark, DVec3::new(x, g + h - 0.02, z), 0.0, DVec3::new(3.4, 0.05, 2.8), 0.0);
+            }
+            for e in 0..3 {
+                let t = (f64::from(e) - 1.0) * 2.7;
+                for sx in [-1.0, 1.0] {
+                    s.put(dark, DVec3::new(x + sx * 0.5 * cell, g + 1.2, z + t), 0.0, DVec3::new(0.06, 1.5, 0.9), 0.0);
+                    s.put(dark, DVec3::new(x + t, g + 1.2, z + sx * 0.5 * cell), 0.0, DVec3::new(0.9, 1.5, 0.06), 0.0);
+                }
+            }
+        }
+    }
 }

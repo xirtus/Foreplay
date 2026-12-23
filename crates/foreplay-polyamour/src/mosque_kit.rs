@@ -774,7 +774,10 @@ impl DomeLine {
                 let head = Head::Pointed((rise - belly) / r);
                 let h = (t * PI * 0.5).sin() * 0.72 + t * 0.28;
                 let top = (rise - belly) / r;
-                let w = head.half_at(h * top);
+                let round = head.half_at(h * top);
+                let q = ((h - 0.45) / 0.55).clamp(0.0, 1.0);
+                let q = q * q * (3.0 - 2.0 * q) * 0.75;
+                let w = round + (((1.0 - h) * 1.45).min(round) - round) * q;
                 v2(r * w, belly + (rise - belly) * h)
             }
         }

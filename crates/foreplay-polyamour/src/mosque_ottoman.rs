@@ -574,9 +574,10 @@ impl Build {
             v2(big * a.cos(), foot + (l.drum[0] - foot) * a.sin())
         }));
         o.push(v2(-r, foot));
-        o.extend((0..=40).map(|i| {
-            let a = PI * (1.0 - f64::from(i) / 40.0);
-            v2(r * a.cos(), foot + win + rise * a.sin())
+        // a little behind the painted shell, so that its edge never shows
+        o.extend((0..=96).map(|i| {
+            let a = PI * (1.0 - f64::from(i) / 96.0);
+            v2((r + 0.04) * a.cos(), foot + win + (rise + 0.07) * a.sin())
         }));
         o.push(v2(r, foot));
         o.dedup_by(|a, b| a.distance(*b) < 1e-6);

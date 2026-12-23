@@ -41,7 +41,7 @@ const YELLOW = vec3f(0.640, 0.370, 0.050);
 const LEAFG = vec3f(0.030, 0.165, 0.065);
 const RED = vec3f(0.470, 0.050, 0.026);
 const GOLD = vec3f(0.860, 0.560, 0.200);
-const BUFF = vec3f(0.430, 0.300, 0.180);
+const BUFF = vec3f(0.350, 0.250, 0.160);
 
 var<private> GX: vec3f;
 var<private> GY: vec3f;
@@ -102,7 +102,7 @@ fn scroll(o0: Orn, p: vec2f, size: f32, px0: f32, hue: Hues, up: f32) -> Orn {
     let corner = abs(f) - 0.5;
     let odd = (i32(cell.x) + i32(cell.y)) & 1;
     if (odd == 1) { f.x = -f.x; }
-    let far = smoothstep(0.03, 0.10, px);
+    let far = smoothstep(0.05, 0.20, px);
     let n = 3.1;
     let r = length(f);
     let a = atan2(f.y, f.x) + 0.8;
@@ -123,7 +123,7 @@ fn scroll(o0: Orn, p: vec2f, size: f32, px0: f32, hue: Hues, up: f32) -> Orn {
     o = over(o, (r - 0.036) * s, px0, hue.eye, up);
     o = over(o, petals(corner, 8.0, 0.135, 0.35) * s, px0, hue.small, up);
     o = over(o, (length(corner) - 0.045) * s, px0, hue.eye, up * 0.6);
-    o.c = mix(o.c, mix(o0.c, (hue.stem + hue.leaf + hue.bloom) / 3.0, 0.32), far);
+    o.c = mix(o.c, mix(o0.c, (hue.stem + hue.leaf + hue.bloom) / 3.0, 0.13), far);
     return o;
 }
 // wide band with a waving vine; y runs from -1 to 1
@@ -215,13 +215,21 @@ fn glazed(kind: u32, uv: vec2f, aux: f32, px: f32) -> Orn {
             o = over(o, abs(d) - 0.021, px, WHITE, 0.009);
             o = over(o, abs(d) - 0.006, px, NAVY, 0.006);
         }
-        case 2u: { o = scroll(o, uv, 0.52, px, Hues(PALE * 0.9, TURQ * 1.35, WHITE, YELLOW, YELLOW), 0.006); }
-        case 13u: { o.c = TURQ; o = scroll(o, uv, 0.52, px, Hues(COBALT, COBALT * 1.4, WHITE, YELLOW, WHITE), 0.006); }
+        case 2u: {                                             // fine turquoise scrolls under large ones in gold
+                o = scroll(o, uv + 0.3, 0.44, px, Hues(TURQ * 0.75, TURQ, PALE * 0.8, COBALT, TURQ), 0.003);
+                o = scroll(o, uv, 1.55, px, Hues(YELLOW, WHITE, WHITE, RED * 1.1, YELLOW), 0.009);
+            }
+        case 13u: {
+                o.c = TURQ;
+                o = scroll(o, uv + 0.3, 0.44, px, Hues(TURQ * 0.5, COBALT * 1.4, PALE * 1.2, COBALT, COBALT), 0.003);
+                o = scroll(o, uv, 1.55, px, Hues(COBALT, COBALT, WHITE, YELLOW, WHITE), 0.009);
+            }
         case 3u: {                                             // outside of a dome, uv in gores
             let g = max(aux, 0.05); let q = px / g;
             o.c = TURQ * 0.92;
             o = scroll(o, uv + vec2f(0.25, 0.0), 0.25, q, Hues(TURQ * 0.42, COBALT, COBALT, TURQ, TURQ * 0.45), 0.0015);
-            o = scroll(o, uv, 0.5, q, Hues(WHITE, YELLOW, WHITE, COBALT, YELLOW), 0.006);
+            // broad arms of cobalt edged in white, with yellow leaves
+            o = scroll(o, uv, 1.0, q, Hues(WHITE, YELLOW, WHITE, COBALT, YELLOW), 0.006);
             o.h *= g;
         }
         case 4u: { o = vine(o, uv, aux, px, Hues(TURQ * 1.4, PALE, WHITE, YELLOW, RED), 0.007); o = rims(o, uv.y, aux, px, YELLOW, TURQ); }
@@ -294,13 +302,28 @@ fn glazed(kind: u32, uv: vec2f, aux: f32, px: f32) -> Orn {
                 let e = pow(pow(abs(f.x) / 0.43, 1.5) + pow(abs(f.y) / 0.40, 1.5), 0.6667) - 1.0;
                 let d = e * 0.36;
                 o = over(o, d, q, select(COBALT, TURQ * 0.8, k == 1), 0.0);
-                var in_ = o;
-                in_ = scroll(in_, vec2f(f.x, f.y * 2.0), 0.25, q, Hues(WHITE, YELLOW, WHITE, COBALT, YELLOW), 0.004);
+                // a flower in every shield, with leaves over and under it
+                let g = vec2f(f.x, f.y * 2.0);
+                var in_ = scroll(o, g, 0.25, q, Hues(TURQ, TURQ, PALE, YELLOW, TURQ), 0.002);
+                for (var e = -1.0; e < 2.0; e = e + 2.0) {
+                    in_ = over(in_, almond(vec2f(e * g.y - 0.30, g.x), 0.17, 0.075), q, YELLOW, 0.004);
+                    in_ = over(in_, almond(vec2f(e * g.y - 0.30, g.x), 0.11, 0.035), q, COBALT, 0.002);
+                    in_ = over(in_, almond(turn2(vec2f(e * g.x - 0.19, g.y), 0.0), 0.09, 0.045), q, YELLOW, 0.004);
+                }
+                in_ = over(in_, petals(g, 8.0, 0.165, 0.30), q, WHITE, 0.005);
+                in_ = over(in_, petals(g, 8.0, 0.105, 0.35), q, COBALT, 0.003);
+                in_ = over(in_, length(g) - 0.045, q, YELLOW, 0.006);
                 let kk = cover(d + 0.05, q);
                 o.c = mix(o.c, in_.c, kk); o.h = mix(o.h, in_.h, kk);
                 o = gilded(o, abs(d + 0.022) - 0.013, q, 0.006);
                 o = over(o, abs(d) - 0.008, q, WHITE, 0.005);
             }
+            // a golden sun in the crown
+            let sun_ = uv.y - (9.0 + 0.55 * abs(fract(uv.x * 0.5) - 0.5) * 2.0);
+            o = over(o, -sun_ - 0.35, q, NAVY, 0.0);
+            o = over(o, -sun_, q, YELLOW * 1.1, 0.004);
+            o = over(o, 10.6 - uv.y, q, COBALT, 0.0);
+            o = over(o, 11.4 - uv.y, q, YELLOW * 1.1, 0.004);
             o.h *= g;
         }
         case 11u: {                                            // buff brick with glazed bricks in lozenges
@@ -439,7 +462,7 @@ fn ashlar(o0: Look, c0: vec3f, p: vec2f, w: vec3f, n0: vec3f, px: f32, inside: b
     k *= 0.82 + 0.34 * fbm3(w * 1.7 + r * 5.0);
     if (!inside) {
         let run = vnoise(vec3f(w.x * 2.3, w.y * 0.15, w.z * 2.3)) * 0.6 + 0.4 * vnoise(vec3f(w.x * 6.0, w.y * 0.3, w.z * 6.0));
-        k *= 1.0 - 0.42 * smoothstep(0.50, 0.80, run) * (1.0 - flat);
+        k *= 1.0 - 0.17 * smoothstep(0.45, 0.85, run) * (1.0 - flat);
         k = mix(k, vec3f(0.14, 0.13, 0.115), smoothstep(0.1, -0.7, n0.y) * 0.40);
         k = mix(k, vec3f(0.22, 0.21, 0.165), smoothstep(0.7, 1.0, n0.y) * 0.5);
     }
@@ -493,7 +516,7 @@ fn marble(o0: Look, a: f32, seed: u32, uv: vec2f, aux: f32, w: vec3f, n0: vec3f,
         c = mix(c, vec3f(0.16, 0.15, 0.13), smoothstep(0.1, -0.7, n0.y) * 0.25);
         o.rough = 0.55;
     }
-    o.albedo = c;
+    o.albedo = c * select(0.86, 1.0, inside);
     return o;
 }
 
@@ -582,6 +605,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32, px: f32, uvpx: f32, s
             let j = (1.0 - smoothstep(0.004, 0.008 + px * 0.7, min(f.x, f.y))) * nr;
             var k = BUFF * mix(1.0, 0.72 + 0.56 * hash2(c, 3), mix(0.3, 1.0, nr)) * (0.76 + 0.45 * fbm3(w * 1.1));
             k = mix(k, vec3f(0.40, 0.34, 0.26), j * 0.7);
+            if (s.a > 1.5) { k *= mix(vec3f(0.62, 0.60, 0.58), vec3f(1.05, 1.02, 0.96), fract(s.a)); }
             o.albedo = k; o.rough = 0.92; o.h = nr * (-0.008 * j + 0.004 * hash2(c, 4));
             o.n = bump(w, n0, 9.0, 0.16 * nr);
         }
@@ -615,7 +639,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32, px: f32, uvpx: f32, s
                 t = tiles(p, tw, m);
             }
             o.albedo = mix(k.c * t.tone, vec3f(0.36, 0.32, 0.26), t.joint * 0.75) * (0.93 + 0.12 * vnoise(w * 3.0));
-            o.rough = mix(select(0.13, 0.55, kind == 11u), 0.8, t.joint); o.f0 = 0.05;
+            o.rough = mix(select(0.20, 0.55, kind == 11u), 0.8, t.joint); o.f0 = 0.04;
             o.metal = k.gold;
             if (k.gold > 0.0) { o.rough = mix(o.rough, 0.28, k.gold); }
             o.h = k.h - 0.0015 * t.joint;
@@ -687,15 +711,28 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32, px: f32, uvpx: f32, s
     return o;
 }
 
+// the sky of a clear day with small clouds
+fn air(d: vec3f) -> vec3f {
+    let y = max(d.y, 0.0);
+    var c = mix(vec3f(0.80, 0.90, 1.02), vec3f(0.10, 0.285, 0.78), smoothstep(-0.03, 0.42, y));
+    let s = max(dot(d, normalize(SUN)), 0.0);
+    c += vec3f(1.0, 0.82, 0.58) * (0.22 * pow(s, 6.0) + 0.8 * pow(s, 80.0));
+    let q = d / (y + 0.10);
+    let puff = fbm3(vec3f(q.x * 1.25 + 7.0, q.z * 1.25, 4.0)) + 0.22 * (fbm3(vec3f(q.x * 6.0, q.z * 6.0, 9.0)) - 0.5);
+    let k = smoothstep(0.53, 0.72, puff) * smoothstep(0.015, 0.12, y);
+    let shade = smoothstep(0.60, 0.85, puff);
+    return mix(c, mix(vec3f(1.75, 1.68, 1.58), vec3f(1.05, 1.08, 1.16), shade), k * 0.85);
+}
+
 fn sun_at(p: vec3f, n: vec3f, turn: f32) -> f32 {
     let q = env.sun_vp * vec4f(p + n * env.misc.z + normalize(SUN) * env.misc.z, 1.0);
     let uv = q.xy * vec2f(0.5, -0.5) + 0.5;
-    if (max(abs(q.x), abs(q.y)) >= 1.0) { return 1.0; }
+    if (max(abs(q.x), abs(q.y)) >= 1.0) { return 1.0 - step(0.5, env.streaks[0].z); }
     var lit = 0.0;
     for (var i = 0; i < 14; i = i + 1) {
         let r = sqrt((f32(i) + 0.5) / 14.0) * env.misc.y;
         let a = f32(i) * 2.3999632 + turn;
-        lit += textureSampleCompareLevel(sun_map, cmp, uv + r * vec2f(cos(a), sin(a)), q.z);
+        lit += textureSampleCompareLevel(sun_map, cmp, uv + r * vec2f(cos(a), sin(a)), min(q.z, 0.9999));
     }
     return lit / 14.0;
 }
@@ -713,6 +750,11 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
     let cam = frame.cam_pos_proj_scale.xyz;
     let dist = distance(cam, s.world_pos);
     let v = (cam - s.world_pos) / dist;
+    if (s.material == 47u) {
+        var o: GBufferOut;
+        o.color = vec4f(air(-v), 1.0); o.nrm = vec4f(v, 0.0);
+        return o;
+    }
     var k = look(s, n0, v, dist, px, uvpx, same, inside);
     let n = raise(k.n, dpdx(k.h), dpdy(k.h));
     let p = s.world_pos;
@@ -786,7 +828,7 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
     let Fs = f0 + (1.0 - f0) * pow(1.0 - max(dot(hv, v), 0.0), 5.0);
     let spec = min(D * V, 60.0) * Fs * ndl;
     let F = f0 + (max(vec3f(gloss), f0) - f0) * pow(1.0 - ndv, 5.0);
-    var mirror = sky(vec3f(r.x, abs(r.y) + 0.001, r.z));
+    var mirror = air(vec3f(r.x, abs(r.y) + 0.001, r.z));
     if (r.y < 0.0 && s.material != 22u) { mirror = vec3f(0.42, 0.36, 0.27); }
     if (s.material == 22u) { mirror = surroundings(vec3f(r.x, abs(r.y) + 0.001, r.z)); }
     if (inside) {
@@ -815,7 +857,7 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
     }
     // far things fade into the light over the horizon
     let now = exp(-max(dist - 6.0, 0.0) * mode.y);
-    c = mix(sky(normalize(vec3f(-v.x, 0.03, -v.z))) * 0.92, c, now);
+    c = mix(air(normalize(vec3f(-v.x, 0.02, -v.z))) * 0.92, c, now);
     var o: GBufferOut;
     o.color = vec4f(c, 1.0);
     o.nrm = vec4f(n, k.mirror * F.x * mix(open, 1.0, 0.35));

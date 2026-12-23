@@ -141,14 +141,21 @@ fn gate(m: &mut BuildingModel, f: &Face, g: &Gate) {
     f.put(m, pierced(&gate_line(g.w, g.h, g.span, g.spring, HEAD), &[], -g.thick, -0.10, DVec2::ZERO), Stuff::Brick);
     with_tint(m, g.field, |m| f.put(m, pierced(&gate_line(g.w, g.h, g.span, g.spring, HEAD), &[], -0.10, 0.0, v2(0.0, g.spring)), TILE));
     let mut e = 0.0;
-    for (share, d, tint) in [(0.07, 0.10, glaze::BEADS), (0.40, 0.05, glaze::KUFIC), (0.07, 0.10, glaze::BEADS), (0.24, 0.04, glaze::VINE), (0.06, 0.08, glaze::BEADS)] {
+    for (share, d, tint) in [(0.07, 0.10, glaze::BEADS), (0.40, 0.05, glaze::VINE), (0.07, 0.10, glaze::BEADS), (0.24, 0.04, glaze::VINE), (0.06, 0.08, glaze::BEADS)] {
         let w = share * side;
         border(m, f, &frame_line(g.w, g.h, e), w * 0.985, d * (side / 3.0).clamp(0.4, 1.4), tint, false);
         e += w;
     }
+    // writing along the top, on a raised strip
+    let (y, half) = (g.h - 0.07 * side, g.w * 0.5 - 0.47 * side);
+    border(m, &f.moved(0.0, 0.0, 0.05 * (side / 3.0).clamp(0.4, 1.4)), &[v2(-half, y), v2(half, y)], 0.394 * side, 0.04, glaze::KUFIC, false);
+    lining(m, f, &arch_line(g.span, g.spring, 0.0), g.thick.min(0.5), glaze::STARS);
     turquoise(m, f, &frame_line(g.w, g.h, 0.0), side * 0.035);
     let rope_r = side * 0.075;
     turquoise(m, f, &arch_line(g.span + rope_r, g.spring, 0.0), rope_r);
+    if g.field == glaze::SCROLL_LIGHT {
+        return;
+    }
     // marble at the foot
     let foot = (g.spring * 0.16).min(1.7);
     for sx in [-1.0, 1.0] {
@@ -158,6 +165,22 @@ fn gate(m: &mut BuildingModel, f: &Face, g: &Gate) {
 }
 fn moved_slab(x: f64, w: f64, h: f64, d: f64) -> PieceMesh {
     pierced(&rect(v2(x - w * 0.5, 0.0), v2(x + w * 0.5, h)), &[], -0.05, 0.12 + d * 0.3, v2(x, 0.0))
+}
+
+/// Lining of an arch, `deep` into the wall behind the face.
+fn lining(m: &mut BuildingModel, f: &Face, line: &[DVec2], deep: f64, tint: f32) {
+    let k = line.len() - 1;
+    let mut run = vec![0.0];
+    line.windows(2).for_each(|w| run.push(run[run.len() - 1] + w[0].distance(w[1])));
+    let at = |x: f64, v: f64| {
+        let i = ((x * k as f64).floor() as usize).min(k - 1);
+        let p = line[i].lerp(line[i + 1], x * k as f64 - i as f64);
+        // a little within the opening, so that it covers the wall
+        f.point(p.x * 0.992, line[0].y + (p.y - line[0].y) * 0.996, -deep * v)
+    };
+    let g = sheet(&at, k, 1, &|x, v| (v2(run[((x * k as f64).round() as usize).min(k)], v * deep), 0.0), false);
+    let mid = f.point(0.0, line[0].y + (line[k / 2].y - line[0].y) * 0.5, -deep * 0.5);
+    with_tint(m, tint, |m| m.once(facing(g, mid), TILE));
 }
 
 /// Hollow behind an arch: tiled walls in bands, muqarnas above.
@@ -326,7 +349,7 @@ impl Build {
                 turquoise(&mut self.m, &f, &arch_line(w + 0.2, sp, 0.0), 0.16 * u);
                 // lining of the way through
                 let line = arch_line(w, sp, 0.0);
-                self.soffit(&f, &line, t, glaze::STARS);
+                lining(&mut self.m, &f, &line, t, glaze::STARS);
             }
             let w = if i == 0 { 7.7 * u } else if i == 1 { 10.7 * u } else { span + 0.2 };
             let e = (2.0 * r - w) * 0.5;
@@ -375,6 +398,8 @@ impl Build {
                     with_tint(&mut self.m, glaze::STARS, |m| m.once(facing(g, f.point(0.0, spring * 0.5, 1.0)), TILE));
                 }
                 self.m.once(pierced_on(&Face::floor(f.point(0.0, 0.0, 0.0), -around(a)), &[v2(-side * 0.5, 0.0), v2(0.0, -deep), v2(side * 0.5, 0.0)], -0.1, 0.0), Stuff::Marble);
+                let under = Face { at: f.at - DVec3::Y * 0.1, along: f.along, up: f.out() };
+                with_tint(&mut self.m, glaze::TWELVE, |m| under.put(m, pierced(&[v2(-side * 0.5, 0.0), v2(0.0, -deep), v2(side * 0.5, 0.0)], &[], -0.05, 0.03, DVec2::ZERO), TILE));
             } else {
                 // two storeys of lattice windows
                 let b = f.moved(0.0, 0.0, -0.9 * u);
@@ -388,13 +413,15 @@ impl Build {
                     self.grille(&c.moved(0.0, 0.0, -0.25), 2.1 * u, 2.6 * k);
                 }
                 let line = arch_line(span, spring, 0.0);
-                self.soffit(&f, &line, 0.9 * u, glaze::STARS);
+                lining(&mut self.m, &f, &line, 0.9 * u, glaze::STARS);
+                let sill = Face::floor(f.at, f.out());
+                self.m.once(pierced_on(&sill, &rect(v2(-span * 0.5 - 0.02, -0.95 * u), v2(span * 0.5 + 0.02, 0.06)), -0.05, 0.05), Stuff::Marble);
             }
         }
         // plate from eight sides to the round, then writing, windows and the painted shell
         let oct: Vec<DVec2> = plan_ring(DVec3::ZERO, (r + 0.6) / (PI / 8.0).cos(), 8, PI / 8.0);
         let round = plan_ring(DVec3::ZERO, r - 0.25, 64, 0.0);
-        self.m.once(pierced_holes(&Face::floor(DVec3::Y * top, DVec3::NEG_Z), &oct, &[round], 0.0, 0.3), Stuff::Marble);
+        with_tint(&mut self.m, glaze::TWELVE, |m| m.once(pierced_holes(&Face::floor(DVec3::Y * top, DVec3::NEG_Z), &oct, &[round], 0.0, 0.3), TILE));
         let full = [0.0, TAU];
         for (y0, y1, rr, tint, edge) in [(top, top + 0.35 * k, r - 0.12, glaze::BEADS, true), (top + 0.35 * k, top + 1.75 * k, r - 0.05, glaze::KUFIC, true), (top + 1.75 * k, top + 2.05 * k, r - 0.12, glaze::BEADS, true)] {
             with_tint(&mut self.m, tint, |m| m.once(ring_band(rr, [y0, y1], true, edge, full), TILE));
@@ -418,7 +445,7 @@ impl Build {
         }
         let line = DomeLine::Round { r: r + 0.02, rise: s.height[0] - y1 };
         with_tint(&mut self.m, glaze::SUNBURST, |m| {
-            let id = m.shape(shell(&line, [0.0, PI * 0.25], 0.0, 32, true, [16, 40]), TILE);
+            let id = m.shape(shell(&line, [-0.003, PI * 0.25 + 0.003], 0.0, 32, true, [16, 40]), TILE);
             for i in 0..8 {
                 m.stand(id, DVec3::Y * y1, PI * 0.25 * f64::from(i));
             }
@@ -432,21 +459,6 @@ impl Build {
                 self.m.block(p + v3(-c * 0.5 + 0.004, -0.4, -c * 0.5 + 0.004), p + v3(c * 0.5 - 0.004, 0.0, c * 0.5 - 0.004), 0.01, Stuff::Paving);
             }
         }
-    }
-
-    /// Lining of an arch, `deep` into the wall behind the face.
-    fn soffit(&mut self, f: &Face, line: &[DVec2], deep: f64, tint: f32) {
-        let k = line.len() - 1;
-        let mut run = vec![0.0];
-        line.windows(2).for_each(|w| run.push(run[run.len() - 1] + w[0].distance(w[1])));
-        let at = |x: f64, v: f64| {
-            let i = ((x * k as f64).floor() as usize).min(k - 1);
-            let p = line[i].lerp(line[i + 1], x * k as f64 - i as f64);
-            f.point(p.x, p.y, -deep * v)
-        };
-        let g = sheet(&at, k, 1, &|x, v| (v2(run[((x * k as f64).round() as usize).min(k)], v * deep), 0.0), false);
-        let mid = f.point(0.0, line[0].y + (line[k / 2].y - line[0].y) * 0.5, -deep * 0.5);
-        with_tint(&mut self.m, tint, |m| m.once(facing(g, mid), TILE));
     }
 
     /// Lattice of glazed clay in a window, with light behind it.
@@ -475,11 +487,11 @@ impl Build {
             let d = q - p;
             // in plan (x, -z), counter-clockwise: outside lies to the right
             let out = v3(d.y, 0.0, d.x).normalize();
-            let y0 = if i % 2 == 1 { 0.0 } else { self.roof - 0.4 };
-            let y0 = if mid.y > 0.0 && i == 1 { 0.0 } else { y0 };
+            // only the prayer wall shows down to the ground
+            let y0 = if i == 5 { 0.0 } else { self.roof - 0.4 };
             let f = Face::wall(v3(mid.x, y0, -mid.y), out);
             let h = shoulder - y0;
-            f.put(&mut self.m, pierced(&rect(v2(-w * 0.5, 0.0), v2(w * 0.5, h)), &[], -0.8 * u, 0.0, DVec2::ZERO), Stuff::Brick);
+            f.put(&mut self.m, pierced(&rect(v2(-w * 0.5 - 0.03, 0.0), v2(w * 0.5 + 0.03, h)), &[], -0.8 * u, 0.0, DVec2::ZERO), Stuff::Brick);
             let n = (w / (6.0 * u)).round().max(1.0);
             let pw = w / n;
             for j in 0..n as i32 {
@@ -499,6 +511,10 @@ impl Build {
         for (a, b, tint, edge, d) in bands {
             with_tint(&mut self.m, tint, |m| m.once(ring_band(ro + d, [d0 + a * k, d0 + b * k], false, edge, full), TILE));
         }
+        // the brick wall behind the tiles
+        for inside in [true, false] {
+            self.m.once(ring_band(ro - 0.08, [d0 - 0.1, d1 + 0.05], inside, false, full), Stuff::Brick);
+        }
         let n = 16u32;
         for i in 0..n {
             let a = TAU * f64::from(i) / f64::from(n);
@@ -514,11 +530,14 @@ impl Build {
                 turquoise(&mut self.m, &g, &arch_line(1.5 * u, 1.9 * k, 0.0), 0.06 * u);
             }
         }
-        let line = DomeLine::Bulb { r: ro * 1.045, foot: ro * 1.0, rise: s.height[1] - d1 };
+        let line = DomeLine::Bulb { r: ro * 1.06, foot: ro * 0.985, rise: s.height[1] - d1 };
+        // floor between the shells: keeps daylight out of the joint
+        let (wide, open) = (plan_ring(DVec3::ZERO, ro + 0.1, 64, 0.0), plan_ring(DVec3::ZERO, r + 0.3, 64, 0.0));
+        self.m.once(pierced_holes(&Face::floor(DVec3::Y * (d1 - 0.2), DVec3::NEG_Z), &wide, &[open], 0.0, 0.3), Stuff::Brick);
         // muqarnas lip under the shell
         round_ring(&mut self.m, ro, d1 - 0.05, 0.35 * u, 0.5 * k);
         with_tint(&mut self.m, glaze::DOME, |m| {
-            let id = m.shape(shell(&line, [0.0, PI * 0.25], 0.0, 16, false, [20, 56]), TILE);
+            let id = m.shape(shell(&line, [-0.003, PI * 0.25 + 0.003], 0.0, 16, false, [20, 56]), TILE);
             for i in 0..8 {
                 m.stand(id, DVec3::Y * d1, PI * 0.25 * f64::from(i));
             }
@@ -534,7 +553,7 @@ impl Build {
         if let Some(way) = way {
             // open to the hall behind: walls, a pointed vault and the back wall round the arch
             let line = arch_line(span, spring, 0.0);
-            self.soffit(f, &line, deep, glaze::STARS);
+            lining(&mut self.m, f, &line, deep, glaze::STARS);
             let s = f.moved(0.0, 0.0, -deep);
             for sx in [-1.0, 1.0] {
                 let g = Face::wall(f.point(sx * span * 0.5, 0.0, -deep * 0.5), f.along * -sx);
@@ -563,6 +582,8 @@ impl Build {
             }
         } else {
             hollow(&mut self.m, f, span, spring, deep, 11, 27);
+            let floor = Face::floor(f.at, f.out());
+            self.m.once(pierced_on(&floor, &rect(v2(-span * 0.5 - 0.1, -deep - 0.1), v2(span * 0.5 + 0.1, 0.05)), -0.3, 0.06), Stuff::Marble);
             door(&mut self.m, &f.moved(0.0, 0.0, -deep + 0.10), 2.6 * u, 4.4 * k);
         }
         // block behind the frame, in brick
@@ -677,6 +698,7 @@ impl Build {
                 self.m.block(c + v3(-w * 0.5 + 0.004, -0.5, -d * 0.5 + 0.004), c + v3(w * 0.5 - 0.004, y, d * 0.5 - 0.004), 0.012, Stuff::Paving);
             }
         }
+        self.m.block(v3(-cx, -0.5, z0), v3(cx, -0.055, z1), 0.01, Stuff::Paving);
         let c = v3(0.0, 0.0, mid);
         let e = 1.4 * u;
         let rim = [v2(-0.45, -0.6), v2(0.05, -0.6), v2(0.05, 0.14), v2(0.0, 0.20), v2(-0.32, 0.20), v2(-0.36, 0.14), v2(-0.45, 0.12)];
@@ -700,10 +722,10 @@ impl Build {
             let ring = plan_ring(DVec3::ZERO, rad, 32, 0.0);
             let f = Face::floor(DVec3::Y * ceil, DVec3::NEG_Z);
             with_tint(m, glaze::STARS, |m| f.put(m, pierced(&rect(v2(-w * 0.5, -d * 0.5), v2(w * 0.5, d * 0.5)), &[ring], 0.0, 0.3, DVec2::ZERO), TILE));
-            let line = DomeLine::Round { r: rad + 0.02, rise: rad * 0.95 };
+            let line = DomeLine::Round { r: rad + 0.02, rise: (self.roof - ceil - 0.6).min(rad * 0.95) };
             with_tint(m, glaze::SUNBURST, |m| m.once(at_height(shell(&line, [0.0, TAU], 0.0, 16, true, [32, 16]), ceil + 0.2), TILE));
-            let line = DomeLine::Round { r: rad + 0.7 * u, rise: rad * 0.80 };
-            m.once(at_height(shell(&line, [0.0, TAU], 0.0, 0, false, [32, 12]), ceil + 3.3 * k), Stuff::Brick);
+            let line = DomeLine::Round { r: rad + 0.7 * u, rise: rad * 0.72 };
+            m.once(at_height(shell(&line, [0.0, TAU], 0.0, 0, false, [32, 12]), self.roof - 0.02), Stuff::Brick);
             // four arches that meet over the columns
             for (out, w, d) in [(DVec3::Z, w, d), (DVec3::NEG_Z, w, d), (DVec3::X, d, w), (DVec3::NEG_X, d, w)] {
                 let f = Face::wall(out * (d * 0.5 - 0.45 * u), -out);
@@ -732,26 +754,75 @@ impl Build {
                 }
             }
             self.m.block(v3((sx * inner).min(sx * hw), -0.4, -r - 0.2), v3((sx * inner).max(sx * hw), -0.01, r + 0.2), 0.02, Stuff::Paving);
+            // floor under the great arch
+            self.m.block(v3((sx * r).min(sx * inner), -0.4, -4.2 * u), v3((sx * r).max(sx * inner), -0.004, 4.2 * u), 0.02, Stuff::Paving);
             // walls of the hall towards the court
             let (a, b) = ((sx * inner).min(sx * hw), (sx * inner).max(sx * hw));
             for z in [r + 0.5 * u, -r - 0.5 * u] {
                 self.m.block(v3(a, 0.0, z - 0.5 * u), v3(b, ceil + 0.3, z + 0.5 * u), 0.05, Stuff::Brick);
+            }
+            let mut wall = Copies::new(|m| {
+                let g = Face::wall(DVec3::ZERO, DVec3::Z);
+                m.once(pierced_on(&g, &rect(v2(-w * 0.5, 0.0), v2(w * 0.5, 1.6 * k)), -0.05, 0.08), Stuff::Marble);
+                panel(m, &g, v2(-w * 0.49, 1.65 * k), v2(w * 0.49, 4.5 * k), glaze::TWELVE, glaze::VINE, 0.32 * u);
+                panel(m, &g, v2(-w * 0.49, 4.55 * k), v2(w * 0.49, ceil), glaze::SCROLL, glaze::VINE, 0.32 * u);
+            });
+            for i in 0..nx {
+                let x = sx * (inner + w * (f64::from(i) + 0.5));
+                for (z, look) in [(r - 0.02, DVec3::NEG_Z), (-r + 0.02, DVec3::Z)] {
+                    wall.on(&mut self.m, &Face::wall(v3(x, 0.0, z), look));
+                }
+            }
+            for j in 0..3 {
+                let z = (f64::from(j) - 1.0) * (2.0 * r - w) * 0.5;
+                wall.on(&mut self.m, &Face::wall(v3(sx * (hw - 1.15 * u), 0.0, z), DVec3::X * -sx));
             }
             // domed hall behind the side iwan
             let c = v3(sx * (cx + 15.5 * u), 0.0, mid);
             self.turquoise_dome(c, 6.2 * u, self.roof, 5.4 * k);
         }
         // roofs: one plate, open over the court, the great hall and the high parts
-        let e = 0.6 * u;
         let holes = [
-            rect(v2(-cx - 0.02, -z1), v2(cx + 0.02, -z0)),
+            {
+                // the court with the four iwans; in plan the depth runs against Z
+                let (cx, m) = (cx + 0.02, -mid);
+                let (a, b, c) = (7.1 * u, 5.6 * u, 6.4 * u);
+                let (da, db, dc) = (10.6 * u, 7.6 * u, 8.6 * u);
+                vec![
+                    v2(-cx, -z1), v2(-b, -z1), v2(-b, -z1 - db), v2(b, -z1 - db), v2(b, -z1), v2(cx, -z1),
+                    v2(cx, m - c), v2(cx + dc, m - c), v2(cx + dc, m + c), v2(cx, m + c),
+                    v2(cx, -z0), v2(a, -z0), v2(a, -z0 + da), v2(-a, -z0 + da), v2(-a, -z0), v2(-cx, -z0),
+                    v2(-cx, m + c), v2(-cx - dc, m + c), v2(-cx - dc, m - c), v2(-cx, m - c),
+                ]
+            },
             rect(v2(-r, -r), v2(r, r)),
-            rect(v2(-hw - 0.2 + e * 2.0, -r), v2(-inner, r)),
-            rect(v2(inner, -r), v2(hw + 0.2 - e * 2.0, r)),
-            rect(v2(-7.1 * u, -z0 + 0.6 * u), v2(7.1 * u, -r - 0.6)),
         ];
         let line = rect(v2(-hw, -front), v2(hw, -back));
         self.m.once(pierced_holes(&Face::floor(DVec3::Y * (self.roof - 0.35), DVec3::NEG_Z), &line, &holes, 0.0, 0.35), Stuff::Brick);
+        // low brick domes over the halls beside the court, each with a glazed eye
+        let step = 6.2 * u;
+        let mut low = Copies::new(|m| {
+            let (r, y) = (2.65 * u, 0.55 * k);
+            m.once(ring_band(r + 0.12, [0.0, y], false, false, [0.0, TAU]), Stuff::Brick);
+            with_tint(m, glaze::BEADS, |m| m.once(ring_band(r + 0.14, [y - 0.16, y], false, true, [0.0, TAU]), TILE));
+            m.once(at_height(shell(&DomeLine::Round { r: r + 0.12, rise: 1.45 * u }, [0.0, TAU], 0.0, 0, false, [32, 10]), y), Stuff::Brick);
+            let eye = [(0.0, 0.0), (0.42, 0.0), (0.42, 0.22), (0.34, 0.34), (0.0, 0.40)].map(|(x, h)| v2(x * u, h * u));
+            let id = with_tint(m, glaze::PLAIN, |m| turned_shape(m, &eye, 20, TILE));
+            m.stand(id, DVec3::Y * (y + 1.38 * u), 0.0);
+        });
+        let (nx, nz) = (((hw - cx - 2.4 * u) / step).floor() as i32, ((front - z0 + 11.0 * u) / step).floor() as i32);
+        for sx in [1.0, -1.0] {
+            for i in 0..nx {
+                for j in 0..nz {
+                    let x = hw - 1.0 * u - step * (f64::from(i) + 0.5);
+                    let z = front - 1.2 * u - step * (f64::from(j) + 0.5);
+                    let by_iwan = (z - mid).abs() < 10.4 * u && x < cx + 25.0 * u;
+                    if !by_iwan && z > r + 1.5 * u + step * 0.5 {
+                        low.put(&mut self.m, v3(sx * x, self.roof, z), 0.0);
+                    }
+                }
+            }
+        }
         // outer walls with flat pointed panels
         for (p, out, len) in [
             (v3(0.0, 0.0, back), DVec3::NEG_Z, 2.0 * hw),
@@ -768,7 +839,12 @@ impl Build {
             let mut bay = Copies::new(|m| {
                 let g = Face::wall(DVec3::ZERO, DVec3::Z);
                 g.put(m, pierced(&rect(v2(-w * 0.5, -0.8), v2(w * 0.5, top)), std::slice::from_ref(&o), -0.6 * u, 0.0, DVec2::ZERO), Stuff::Brick);
-                g.moved(0.0, 0.0, -0.35 * u).put(m, pierced(&o, &[], -0.2, 0.0, DVec2::ZERO), Stuff::Brick);
+                with_tint(m, glaze::BRICKS, |m| g.moved(0.0, 0.0, -0.35 * u).put(m, pierced(&o, &[], -0.2, 0.0, DVec2::ZERO), TILE));
+                let line = [v2(-w * 0.5, top - 0.15 * k), v2(w * 0.5, top - 0.15 * k)];
+                border(m, &g, &line, 0.75 * k, 0.05, glaze::VINE, false);
+                let q = [g.point(-w * 0.5, top, 0.0), g.point(w * 0.5, top, 0.0)];
+                with_tint(m, glaze::PLAIN, |m| m.once(sweep(&eave(0.14 * u, 0.2 * k), &q, DVec3::Y, false), TILE));
+                m.once(pierced_on(&g, &rect(v2(-w * 0.5, top), v2(w * 0.5, top + 0.18 * k)), -0.6 * u, 0.0), Stuff::Brick);
                 turquoise(m, &g.moved(0.0, 1.2 * k, 0.0), &arch_line(aw, sp, 0.0), 0.06 * u);
             });
             for i in 0..n as i32 {
@@ -856,10 +932,16 @@ impl Build {
             let y = 11.4 * k;
             border(&mut self.m, &g, &[v2(-len * 0.5, y + 0.8 * k), v2(len * 0.5, y + 0.8 * k)], 0.8 * k, 0.04, glaze::VINE, false);
             self.m.once(pierced_on(&g, &rect(v2(-len * 0.5, y), v2(len * 0.5, y + 0.8 * k)), -3.2 * u, 0.0), Stuff::Brick);
+            // the end wall
+            let e = Face::wall(g.point(sx * (len * 0.5 - 0.02), 0.0, -1.6 * u), g.along * sx);
+            self.m.once(pierced_on(&e, &rect(v2(-1.6 * u, 0.0), v2(1.6 * u, 12.2 * k)), -0.5 * u, 0.0), Stuff::Brick);
+            let o = HEAD.opening(1.9 * u, 6.4 * k, 18);
+            field(&mut self.m, &e.moved(0.0, 1.6 * k, 0.0), &o, glaze::BRICKS, 0.04, DVec2::ZERO);
+            turquoise(&mut self.m, &e.moved(0.0, 1.6 * k, 0.0), &arch_line(1.9 * u, 6.4 * k, 0.0), 0.08 * u);
         }
         // vestibule: a round hall that turns the way
         let v = v3(0.0, 0.0, front + 3.0 * u);
-        self.m.once(crate::building_trim::soft_box(v + v3(-9.0 * u, 0.0, -4.0 * u), v + v3(9.0 * u, self.roof, 9.0 * u), 0.05), Stuff::Brick);
+        self.m.once(crate::building_trim::soft_box(v + v3(-9.0 * u, 0.0, -4.0 * u), v + v3(4.5 * u, self.roof, 5.5 * u), 0.05), Stuff::Brick);
         self.turquoise_dome(v3(0.0, 0.0, front - 3.5 * u), 5.2 * u, self.roof, 3.0 * k);
     }
 }
