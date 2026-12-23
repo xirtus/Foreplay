@@ -473,6 +473,42 @@
     "notes": ""
   },
   {
+    "id": "face-studio",
+    "name": "Face Studio",
+    "category": "character",
+    "summary": "A window to shape a Persona face with the mouse: drag, pull out or pin 48 face points, both sides together or one alone, estrogen, testosterone, age, body fat and muscle sliders, every face slider with search, expressions played by the face's own muscles, undo, and saving as a small text file. Also in Persona Studio's Face tab. FaceStudio and StudioWorker in foreplay-persona draw it without a window.",
+    "status": "experimental",
+    "crate": "foreplay-face-studio",
+    "paths": [
+      "crates/foreplay-face-studio",
+      "crates/foreplay-persona/src/face_studio.rs"
+    ],
+    "entry": [
+      "FaceStudioPanel",
+      "FaceStudio",
+      "StudioWorker",
+      "FaceDraft"
+    ],
+    "used_by": [
+      "foreplay-editor"
+    ],
+    "controls": {},
+    "depends": [
+      "persona-people"
+    ],
+    "tags": [
+      "character",
+      "persona",
+      "tool"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [
+      "docs/people/face-controls.md"
+    ],
+    "repo": "",
+    "notes": "Run: cargo run --release -p foreplay-face-studio. The panel is GPL-3.0-only, the drawing behind it MPL-2.0. Best with assets/persona/mhr_lod0_face.pssp (scripts/persona/fetch_mhr.sh lod0); without it the game mesh is drawn."
+  },
+  {
     "id": "fernbank-island",
     "name": "Fernbank Island level",
     "category": "world",

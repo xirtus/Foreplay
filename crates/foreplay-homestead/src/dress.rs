@@ -28,6 +28,9 @@ pub struct DressOptions {
     pub plants: bool,
     /// Blades of grass per square metre in front of the house; 0 leaves the lawn a sheet.
     pub grass: f32,
+    /// How long people have lived in it, 0 new to 1 tired: paint rubs off edges and doors, floors
+    /// turn from narrow oak to old wide boards from 0.4 on.
+    pub age: f32,
 }
 
 impl Default for DressOptions {
@@ -38,6 +41,7 @@ impl Default for DressOptions {
             yard: true,
             plants: true,
             grass: 0.0,
+            age: 0.2,
         }
     }
 }
@@ -45,7 +49,10 @@ impl Default for DressOptions {
 /// Draws the whole building. Z up, metres, the ground outside at 0.
 #[must_use]
 pub fn dress(b: &Building, options: &DressOptions) -> HouseMesh {
-    let mut m = HouseMesh::default();
+    let mut m = HouseMesh {
+        age: options.age,
+        ..HouseMesh::default()
+    };
     rough(b, options, &mut m);
     for s in 0..b.storeys.len() {
         floors(b, s, &mut m);
@@ -78,7 +85,13 @@ pub fn dress(b: &Building, options: &DressOptions) -> HouseMesh {
             yard::simple_plant(&mut m, &s);
         }
     }
+    m.wear_down(&levels(b));
     m
+}
+
+/// Heights of the storeys.
+pub(crate) fn levels(b: &Building) -> Vec<f32> {
+    b.storeys.iter().map(|s| s.elevation as f32).collect()
 }
 
 /// The parts behind the finishes, straight from the shared frame.
@@ -1463,6 +1476,9 @@ fn around(a: f64, b: f64, v0: f64, v1: f64, holes: &[(P2, P2)]) -> Vec<(f64, f64
 }
 
 /// Boards, tiles and carpet, laid room by room.
+/// Joists that carry old boards lie this far apart.
+const NAILS: f64 = 0.4064;
+
 pub(crate) fn floors(b: &Building, s: usize, m: &mut HouseMesh) {
     let st = &b.storeys[s];
     let sch = scheme(b);
@@ -1483,22 +1499,27 @@ pub(crate) fn floors(b: &Building, s: usize, m: &mut HouseMesh) {
         let mut pen = Pen::new(m, at([0.0; 2], st.elevation), 0.0, own, r.id.0 as u32);
         match r.finishes.floor {
             FloorFinish::Oak | FloorFinish::Vinyl => {
-                let w = 0.0826;
+                let old = pen.mesh.age >= 0.4 && r.finishes.floor == FloorFinish::Oak;
+                let w = if old { 0.127 } else { 0.0826 };
                 let rows = ((y1 - y0) / w).ceil() as usize;
                 for i in 0..rows {
                     let (v0, v1) = (y0 + w * i as f64, (y0 + w * (i + 1) as f64).min(y1));
                     // a random start keeps end joints apart from row to row
-                    let mut u = x0 - 1.4 * f64::from(pen.chance(i as u32 * 3 + 1));
+                    let start = 1.4 * f64::from(pen.chance(i as u32 * 3 + 1));
+                    // old boards are nailed to the joists, and end on one
+                    let nailed = |l: f64| if old { (l / NAILS).ceil() * NAILS } else { l };
+                    let mut u = x0 - nailed(start);
                     let mut k = 0;
                     while u < x1 {
                         k += 1;
-                        let len = 0.55 + 1.5 * f64::from(pen.chance((i * 131 + k * 17) as u32));
+                        let len =
+                            nailed(0.55 + 1.5 * f64::from(pen.chance((i * 131 + k * 17) as u32)));
                         let (a, z) = (u.max(x0), (u + len).min(x1));
                         u += len;
                         for (a, z) in around(a, z, v0, v1, &holes) {
                             if r.contains([(a + z) / 2.0, (v0 + v1) / 2.0]) {
                                 pen.block(
-                                    Look::Varnish,
+                                    if old { Look::Floorboard } else { Look::Varnish },
                                     sch.oak,
                                     [a as f32, v0 as f32, deck],
                                     [z as f32 - 0.0003, v1 as f32 - 0.0003, 0.0],
