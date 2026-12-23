@@ -165,14 +165,17 @@ pub fn shoot(name: &str, sky_path: &str, out: &str, args: &Args, w: usize, h: us
                     continue;
                 }
                 let go = head + work.speed * k as f32 / args.num("--fps", 24.0);
+                let begun = std::time::Instant::now();
                 let mut now = s.clone();
                 let cloud = shot(&mut now, go, 0.32);
                 now.finish();
+                let built = begun.elapsed().as_secs_f32();
                 let pan = args.num("--pan", 1.0);
                 let to = at.lerp(line.at(go).transform_point3(v(0.0, args.num("--aim", 3.4), -10.0)), pan);
                 let cam = Camera { eye, at: to, fov, lens: 0.0, focus: 0.0 };
                 let film = Studio { scene: &now, sky: &sky, smoke: cloud.as_ref(), haze, haze_high: 350.0, lamps: 1.0, bounces: args.num("--bounces", 3.0) as u32 }.shoot(&cam, w, h, spp, 1 + u64::from(k));
                 crate::raw(&film, &file);
+                println!("frame {k}: built in {built:.1} s, all {:.1} s", begun.elapsed().as_secs_f32());
             }
             if frames > 0 {
                 std::process::exit(0);
