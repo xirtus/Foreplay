@@ -159,7 +159,8 @@ The "cavepeople" set: Rosa, Marina, Violet, Lime, Peony, Azure, Jade (women), Ba
 Ember (men), are soft and cartoonish on purpose. The "first real" set (`FIRST_REAL`: Iris, Freya, Naomi,
 Mei, Alma, Wren, Marco, Theo, Kofi, Jun, Dorian, Ellis) is the first true-to-life generation, kept as it is.
 The "real" set (`REAL`: Nova, Sky, Amara, Yuki, Luca, Finn, Kwame, Ren) has wider eyes with a low inner corner,
-clustered lashes, and each person's own brows, features and make-up (their `Groom`). The "eighth wave" set
+clustered lashes, and each person's own brows, features and make-up (their `Groom`). The "v3" set (`V3`: "Iris v3",
+"Wren v3", "Nova v3" and so on) has the ten women of those two sets again with a softer jaw, higher brows and larger eyes. The "eighth wave" set
 (`EIGHTH_WAVE`: Carmen, Isolde, Priya, Lark, Saffron, Tamsin, Petra, Linnea, Odette, Agnes, Bruno, Milo, Rafael,
 Viktor, Edmund) sets our own controls finely over the learned head. The newest and most lifelike set is "lifelike"
 (`LIFELIKE`: Lucia, Elowen, Leila, Fern, Maeve, Astrid, Greta, Hazel, Celeste, Edith, Otto, Oscar, Diego, Stefan,
