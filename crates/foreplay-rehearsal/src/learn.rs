@@ -80,6 +80,21 @@ impl Dice {
 
 /// Learn from `data` for about `seconds`. Prints the error as it goes.
 pub fn learn(data: &[Pair], hidden: &[usize], seconds: f32, sources: String) -> Instinct {
+    learn_with_progress(data, hidden, seconds, sources, None, |part, loss| {
+        eprintln!("  {:.0} %: error {:.4}", part * 100.0, loss);
+    })
+}
+
+/// Learn from `data` for about `seconds`, reporting `(fraction_0_to_1, recent_loss)`
+/// and stopping early if `cancel` is set.
+pub fn learn_with_progress(
+    data: &[Pair],
+    hidden: &[usize],
+    seconds: f32,
+    sources: String,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    on_progress: impl Fn(f32, f32),
+) -> Instinct {
     let mut d = Dice(0x9E37_79B9_7F4A_7C15);
     let n = data.len() as f32;
     let (mut mean, mut scale) = ([0.0f32; IN], [0.0f32; IN]);
@@ -96,13 +111,17 @@ pub fn learn(data: &[Pair], hidden: &[usize], seconds: f32, sources: String) -> 
     layers[end].0.iter_mut().for_each(|w| *w *= 0.1);
     for p in data { for i in 0..OUT { layers[end].1[i] += p.y[i] / n } }
     let mut net = Instinct { mean, scale, sizes, layers, sources };
+    if data.is_empty() { return net }
     let zero = |net: &Instinct| net.layers.iter().map(|l| (vec![0.0f32; l.0.len()], vec![0.0f32; l.1.len()])).collect::<Vec<_>>();
     let (mut m1, mut m2) = (zero(&net), zero(&net));
     const BATCH: usize = 256;
     let began = std::time::Instant::now();
     let (mut step, mut sum, mut told) = (0i32, 0.0f32, 0.0f32);
     loop {
-        let part = began.elapsed().as_secs_f32() / seconds;
+        if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
+            break;
+        }
+        let part = began.elapsed().as_secs_f32() / seconds.max(0.01);
         if part >= 1.0 { break }
         let pick: Vec<usize> = (0..BATCH).map(|_| (d.next() * n) as usize % data.len()).collect();
         let (g, loss) = pick.par_chunks(BATCH / 8).map(|c| {
@@ -133,11 +152,16 @@ pub fn learn(data: &[Pair], hidden: &[usize], seconds: f32, sources: String) -> 
             upd(&mut net.layers[l].0, &g[l].0, &mut m1[l].0, &mut m2[l].0, 1e-3);
             upd(&mut net.layers[l].1, &g[l].1, &mut m1[l].1, &mut m2[l].1, 0.0);
         }
-        if step % 200 == 0 {
-            if part > told + 0.1 { eprintln!("  {:.0} %: error {:.4}", part * 100.0, sum / 200.0); told = part }
+        if step % 100 == 0 {
+            let avg = sum / 100.0;
+            if part > told + 0.05 {
+                on_progress(part.clamp(0.0, 1.0), avg);
+                told = part;
+            }
             sum = 0.0;
         }
     }
+    on_progress(1.0, sum / (step % 100).max(1) as f32);
     net
 }
 
@@ -224,6 +248,36 @@ pub fn exam(net: &Instinct, sk: &Skeleton, body: &Body, clips: &[&Clip]) -> [[f3
     let mut e = [[0.0; 3]; 2];
     for s in &sums { for k in 0..2 { for q in 0..3 { e[k][q] += s.0[k][q] / n.max(1) as f32 } } }
     e
+}
+
+/// Mean local joint angle error (degrees) over the 22 predicted `JOINTS`
+/// on `clips`, comparing [`Instinct::pose`] directly against ground truth.
+pub fn exam_deg(net: &Instinct, sk: &Skeleton, clips: &[&Clip]) -> f32 {
+    if clips.is_empty() {
+        return 0.0;
+    }
+    let tips = TIPS.map(|n| sk.find(&[n]).unwrap());
+    let ids = JOINTS.map(|n| sk.find(&[n]).unwrap());
+    let sums: Vec<(f32, usize)> = clips.par_iter().map(|c| {
+        let mut real = Globals::default();
+        let mut pred = vec![Quat::IDENTITY; sk.len()];
+        let mut err = 0.0f32;
+        let mut count = 0usize;
+        for i in (0..c.len()).step_by(c.len().div_ceil(30).max(1)) {
+            sk.fk(c.root[i], &c.rot[i], &mut real);
+            let hips = (real.pos[0], real.rot[0]);
+            let want = tips.map(|t| real.pos[t]);
+            net.pose(sk, hips, want, &mut pred);
+            for &j in &ids {
+                err += pred[j].angle_between(c.rot[i][j]).to_degrees();
+                count += 1;
+            }
+        }
+        (err, count)
+    }).collect();
+    let total_err: f32 = sums.iter().map(|s| s.0).sum();
+    let total_n: usize = sums.iter().map(|s| s.1).sum();
+    if total_n == 0 { 0.0 } else { total_err / total_n as f32 }
 }
 
 #[cfg(test)]

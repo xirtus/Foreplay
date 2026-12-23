@@ -81,6 +81,7 @@ pub mod joints;
 pub mod metrics;
 pub mod mired;
 pub mod own;
+pub mod pack;
 pub mod riding;
 pub mod runout;
 pub mod runtime;
@@ -88,6 +89,7 @@ pub mod skeleton;
 pub mod swim;
 
 pub use bevy_math::{Quat, Vec3};
+pub use pack::{InstinctPack, PackError, PackLicense, PackMetadata};
 
 #[cfg(test)]
 mod tests;

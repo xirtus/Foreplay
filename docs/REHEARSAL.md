@@ -9,6 +9,52 @@ it, shows what our own moves lack, and trains the network that fills in a natura
 cargo run --release -p foreplay-rehearsal -- FOLDER [OUT] [--minutes 2] [--size 128] [--against OLD] [--study]
 ```
 
+## Shareable Instinct Packs (`.fipack`)
+
+To train across multiple folders and export a verified, shareable `.fipack` bundle (metadata JSON +
+embedded `FPINST01` weights + FNV-1a 64-bit checksum — **never** raw animation clips or third-party
+keyframes):
+
+```
+cargo run --release -p foreplay-rehearsal -- pack \
+  --name "My Pack" \
+  [--author "Your Name"] \
+  [--description "What it covers"] \
+  [--version 1.0.0] \
+  [--license open|private] \
+  --out /path/outside/any/git/repo \
+  [--minutes 2] [--size 128] [--against OLD] \
+  [--include PAT] [--exclude PAT] \
+  FOLDER [FOLDER2 ...]
+```
+
+This writes `<slug>.fipack`, `instinct.bin`, `report.html`, `moves.tsv`, and `manifest.json` to
+`--out` (still refusing any path inside a git repository). A pack is marked `shareable: true` only
+when `--license open` **and** every trained source clip is marked `open` in its folder's
+`rights.txt`; mixing in private clips automatically marks `shareable: false` and prints a warning.
+
+Inspect and verify any `.fipack`:
+
+```
+cargo run --release -p foreplay-rehearsal -- inspect /path/to/pack.fipack
+```
+
+## Instinct Studio (desktop GUI)
+
+Build and launch the one-stop desktop trainer and `.fipack` inspector (gated behind the `app`
+feature so headless CLI builds stay minimal):
+
+```
+cargo run --release -p foreplay-rehearsal --features app --bin instinct-studio
+```
+
+1. **Load Folders** (drag-and-drop, path input, or OS picker), apply include/exclude filters, and
+   inspect discovered clips with skeleton fit status, duration, and rights badges.
+2. **Pack Settings**: set name, author, description, license, hidden width (`128`/`256`), training
+   minutes, and output directory (defaults to `~/InstinctPacks/<slug>`).
+3. **Train & Export `.fipack`** with live progress bar and cancel button, or switch to the
+   **Inspect `.fipack`** tab to check packs shared by others.
+
 `OUT` (default `../rehearsal`) gets:
 
 | File | What it is |
