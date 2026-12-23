@@ -21,6 +21,7 @@ pub mod mesh;
 pub mod plan;
 pub mod roof;
 pub mod things;
+mod victorian;
 pub mod yard;
 
 #[cfg(test)]

@@ -40,6 +40,9 @@ struct Block {
     d: Vec<f32>,
 }
 
+/// A point of the hide: its cell, place, normal, joints, their weights, openness.
+type Found = (IVec3, Vec3, Vec3, [u16; 4], [f32; 4], f32);
+
 impl Skinned {
     /// Cuts the surface of `part`. Blocks of cells far from the surface are never looked at.
     #[must_use]
@@ -84,7 +87,7 @@ impl Skinned {
             })
             .collect();
         // one point in every cell that the surface crosses
-        let points: Vec<Vec<(IVec3, Vec3, Vec3, [u16; 4], [f32; 4], f32)>> = blocks
+        let points: Vec<Vec<Found>> = blocks
             .par_iter()
             .map(|b| {
                 let mut out = Vec::new();

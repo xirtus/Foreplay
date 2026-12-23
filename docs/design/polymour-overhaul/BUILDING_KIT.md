@@ -14,6 +14,7 @@ All landmark recipes live in `crates/foreplay-polyamour` (MPL-2.0) and are liste
 | Roman | `roman_arch.rs` | arch rings of wedge stones, arcades (straight, round, oval), barrel and groin vaults, coffered domes with an oculus |
 | Iron and glass | `iron_glass.rs` | rolled bars, rivets, lattice and plate girders, arched ribs, glazing, whole halls |
 | Depth for walls | `wall_relief.rs`, `knotwork.rs`, `carved_wall.rs` | sunk inlaid panels, bracket galleries, carved interlace, Spanish Gothic arcades and nets |
+| Stained glass | `stained_glass.rs` | painted pictures for windows: `medallions` (low lights), `prophets` (high lights), `roundels`, rose `petals`; panes from `gothic::pane` carry the uv that places them, see `examples/gothic/glazing.rs` |
 | Mosques | `mosque_kit.rs` | muqarnas half vaults and corbels, Ottoman and Persian arches, lattices, tiled bands, ropes, lead domes and swelling tiled domes, columns, rings of lamps; `examples/mosques/` draws the tile, paint and carpet patterns |
 | Brick and roofs | `building_pieces.rs`, `building_roof.rs`, `building_openings.rs` | brick bonds, slates and tiles on any roof, openings |
 

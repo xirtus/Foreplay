@@ -2023,6 +2023,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-flame"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "console_error_panic_hook",
+ "foreplay-veil",
+ "image",
+ "pollster",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "wgpu",
+]
+
+[[package]]
 name = "foreplay-flora"
 version = "1.1.0"
 dependencies = [
@@ -2678,6 +2694,15 @@ dependencies = [
  "foreplay-iguazu",
  "foreplay-tessera-scatter",
  "naga",
+ "wgpu",
+]
+
+[[package]]
+name = "foreplay-veil"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
  "wgpu",
 ]
 

@@ -225,6 +225,34 @@ fn a_wall_at_speed_bails_then_gets_up() {
     assert!(r.s.speed() > 2.0, "back on the board");
 }
 
+#[test]
+fn a_low_box_stops_the_board_and_the_player_runs_on() {
+    for speed in [4.4, 9.0] {
+        let mut w = TestWorld::flat();
+        w.boxes.push(foreplay_gameplay::testworld::SolidBox { min: Vec3::new(-5.0, -1.0, 5.0), max: Vec3::new(5.0, 0.35, 30.0) });
+        let w = keep(w);
+        let spot = flat_spot(Vec::new());
+        let mut r = Run::new(w, &spot, Vec3::ZERO, 0.0, speed);
+        assert!(r.until(2.0, COAST, |s| s.is_bailed()), "{speed} m/s: {:?}", r.log);
+        let mut was = r.s.feet();
+        for _ in 0..600 {
+            r.go(1.0 / 120.0, COAST);
+            let rider = r.s.rider(1.0).expect("legs, not a tumble");
+            let feet = r.s.feet();
+            assert!(rider.pose().pos.iter().all(|p| p.is_finite()));
+            assert!((feet - was).with_y(0.0).length() < speed * 1.2 / 120.0, "moved {was} to {feet}");
+            was = feet;
+            if r.log.contains(&SkateEvent::OnFoot) {
+                break;
+            }
+        }
+        println!("{speed} m/s: stands at {was} facing {:.2}, board at {}", r.s.yaw(), r.s.rig.board.position);
+        assert!(r.log.contains(&SkateEvent::OnFoot), "{:?}", r.log);
+        assert!((was.y - 0.35).abs() < 0.02 && was.z > 6.0, "on the box: {was}");
+        assert!(r.s.rig.board.position.z < 5.3, "the board stays at the edge");
+    }
+}
+
 /// Up the end wall of the park with W held, a grab and a turn in the air, and back down.
 #[test]
 fn the_park_throws_the_player_into_the_air_and_catches_them() {
@@ -343,7 +371,7 @@ fn island_kicker_launches_and_lands() {
             peak = peak.max(r.s.rig.board.position.y - k.origin.y);
         }
     }
-    println!("kicker: {air} airborne ticks, peak {peak:.2} m, events {:?}, speed {:.1}", r.log, r.s.speed());
+    println!("kicker: {air} airborne ticks, peak {peak:.2} m, events {:?}, {:.1?}", r.log, r.s.speed());
     assert!(air > 20, "the lip throws the board into the air");
     assert!(!r.bailed());
     assert!(r.s.grounded());

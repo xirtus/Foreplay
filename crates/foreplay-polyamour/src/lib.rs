@@ -32,6 +32,7 @@ pub mod constraint_graph;
 pub mod convex_decompose;
 pub mod convex_hull;
 pub mod curve_animate;
+pub mod demolish;
 pub mod dome_kit;
 pub mod dome_landmarks;
 #[cfg(test)]
@@ -54,6 +55,7 @@ pub mod fair_court_of_honor;
 pub mod fair_court_peristyle;
 pub mod fair_ferris_wheel;
 pub mod fair_landmarks;
+pub mod fair_pieces;
 pub mod fair_palace_capital;
 pub mod fair_palace_colonnade;
 pub mod fair_palace_dome;
@@ -66,7 +68,9 @@ pub mod gothic_landmarks;
 mod gothic_tests;
 pub mod iron_glass;
 pub mod iron_glass_landmarks;
+pub mod sf_civic;
 pub mod sf_fair_landmarks;
+pub mod sf_victorian;
 pub mod suspension_bridge;
 #[cfg(test)]
 mod iron_glass_tests;
@@ -195,6 +199,8 @@ pub mod wrangle_geo;
 pub mod wrangle_math;
 pub mod wall_relief;
 pub mod carved_wall;
+pub mod building_contacts;
+pub mod stained_glass;
 pub mod wrangle_vm;
 
 pub use arbor_geometry::*;

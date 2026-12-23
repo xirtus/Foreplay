@@ -75,7 +75,7 @@ fn paint(s: &Scene, v: &View, l: &Light, opt: &Options) -> Res<()> {
         println!("{}: {} carpet pages woven in {:.1} s", v.name, pages.layers.len(), t.elapsed().as_secs_f32());
     }
     let look = [&sizes, matsynth::solid::TOOLS_WGSL, &matsynth::cloth::cloth_wgsl(), include_str!("carpet.wgsl"), include_str!("material.wgsl")].join("\n");
-    let mut r = Renderer::with_pages(&s.protos, &s.instances, &[], &look, Quality::still(opt.size, opt.samples), Some(&pages))?;
+    let mut r = Renderer::with_pages(&s.protos, &s.instances, &[], &look, Quality::still(opt.size, opt.samples), &[&pages])?;
     let (img, [shadow, ms]) = r.frame(v, &sun, &lights, &s.instances, |_| true)?;
     img.save(opt.out.join(format!("{}.png", v.name)))?;
     println!("{}: {} pieces in the scene; shadow maps {shadow:.0} ms, picture {ms:.0} ms", v.name, s.instances.len());

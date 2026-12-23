@@ -101,13 +101,15 @@ impl HostSession {
         let mut renderer = renderer;
         renderer.live_ocean = true;
         renderer.prepare_overlays(&mut game.overlays());
+        let mut input = InputState::new();
+        input.panel = opts.live_panel()?;
         let (width, height) = (opts.width.unwrap_or(1280), opts.height.unwrap_or(720));
         let dynres = DynRes::new(opts.budget_ms.unwrap_or(16.7), 0.5, opts.render_scale);
         Ok(Self {
             scene,
             game,
             renderer,
-            input: InputState::new(),
+            input,
             opts,
             dynres,
             width,
@@ -169,7 +171,9 @@ impl HostSession {
         // marks the session live: the game opens its (virtual) sound device
         self.game.frame_stats(self.fps_ema, ms, scale);
         let alpha = (self.acc / TICK) as f32;
-        let frame = self.game.frame(alpha, self.t as f32);
+        let mut frame = self.game.frame(alpha, self.t as f32);
+        self.input.panel.draw(&mut frame);
+        self.renderer.set_graphics(self.input.panel.settings);
         let mut overlays = self.game.overlays();
         self.image = self.renderer.render_play_image(&frame, &mut overlays, self.width, self.height, scale);
         &self.image

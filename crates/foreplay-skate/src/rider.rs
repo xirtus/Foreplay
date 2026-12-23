@@ -315,6 +315,13 @@ impl Rider {
         self.runout.as_ref()
     }
 
+    /// A wall in front of somebody on foot: no further that way.
+    pub fn halt(&mut self) {
+        if let Some(run) = &mut self.runout {
+            run.halt();
+        }
+    }
+
     /// The nose-to-toes sign: which way the chest faces across the board.
     fn sign(&self) -> f32 {
         if self.goofy { -1.0 } else { 1.0 }

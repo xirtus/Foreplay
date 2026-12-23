@@ -7,6 +7,7 @@
 use super::{Game, PlayInput};
 use crate::render::{PlayTarget, Renderer};
 use crate::scene::Scene;
+use crate::settings::{GraphicsSettings, SettingsPanel};
 use bevy_math::Vec2;
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -39,7 +40,7 @@ const MAX_TICKS_PER_FRAME: u32 = 24;
 pub enum Key {
     W, A, S, D, Up, Down, Left, Right,
     /// Left and right modifiers stay separate so releasing one keeps the other held.
-    Space, Shift, ShiftRight, Ctrl, CtrlRight, C, E, F, G, B, K, J, X, V, Q, R, O, Tab,
+    Space, Shift, ShiftRight, Ctrl, CtrlRight, C, E, F, G, B, K, J, X, V, Q, R, O, P, Tab,
     /// Number row 1..=9 (dialogue choices, weapon slots).
     Digit(u8),
 }
@@ -65,7 +66,7 @@ impl Key {
             KeyCode::ControlRight => Key::CtrlRight,
             KeyCode::KeyC => Key::C, KeyCode::KeyE => Key::E, KeyCode::KeyF => Key::F, KeyCode::KeyG => Key::G,
             KeyCode::KeyB => Key::B, KeyCode::KeyK => Key::K, KeyCode::KeyJ => Key::J, KeyCode::KeyX => Key::X,
-            KeyCode::KeyV => Key::V, KeyCode::KeyQ => Key::Q, KeyCode::KeyR => Key::R, KeyCode::KeyO => Key::O, KeyCode::Tab => Key::Tab,
+            KeyCode::KeyV => Key::V, KeyCode::KeyQ => Key::Q, KeyCode::KeyR => Key::R, KeyCode::KeyO => Key::O, KeyCode::KeyP => Key::P, KeyCode::Tab => Key::Tab,
             KeyCode::Digit1 => Key::Digit(1), KeyCode::Digit2 => Key::Digit(2), KeyCode::Digit3 => Key::Digit(3),
             KeyCode::Digit4 => Key::Digit(4), KeyCode::Digit5 => Key::Digit(5), KeyCode::Digit6 => Key::Digit(6),
             KeyCode::Digit7 => Key::Digit(7), KeyCode::Digit8 => Key::Digit(8), KeyCode::Digit9 => Key::Digit(9),
@@ -87,6 +88,8 @@ pub struct InputState {
     mouse: Vec2,
     /// Radians per mouse count.
     pub sensitivity: f32,
+    /// The graphics settings; while it is open it takes the arrow keys.
+    pub panel: SettingsPanel,
 }
 
 impl InputState {
@@ -95,6 +98,9 @@ impl InputState {
     }
 
     pub fn key(&mut self, k: Key, down: bool) {
+        if down && self.panel.key(k) {
+            return;
+        }
         if down {
             self.held.insert(k);
             self.latched.insert(k);
@@ -222,11 +228,14 @@ pub struct WindowConfig {
     pub render_scale: f32,
     /// Lowest dynamic scale.
     pub min_scale: f32,
+    /// How the picture starts out, and the file that keeps what the player changes.
+    pub graphics: GraphicsSettings,
+    pub graphics_file: Option<PathBuf>,
 }
 
 impl Default for WindowConfig {
     fn default() -> Self {
-        Self { title: "Fernbank Island".into(), width: 1600, height: 900, budget_ms: Some(1000.0 / 60.0), render_scale: 1.0, min_scale: 0.5 }
+        Self { title: "Fernbank Island".into(), width: 1600, height: 900, budget_ms: Some(1000.0 / 60.0), render_scale: 1.0, min_scale: 0.5, graphics: GraphicsSettings::default(), graphics_file: None }
     }
 }
 
@@ -300,7 +309,8 @@ impl<G: Game> LiveApp<G> {
             None => self.cfg.render_scale,
         };
         self.game.frame_stats(self.fps_ema, ms, scale);
-        let frame = self.game.frame(alpha, self.t as f32);
+        let mut frame = self.game.frame(alpha, self.t as f32);
+        self.input.panel.draw(&mut frame);
         let Some(g) = &mut self.gpu else { return };
         let tex = match g.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
@@ -311,6 +321,7 @@ impl<G: Game> LiveApp<G> {
             _ => return,
         };
         let view = tex.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(g.view_format), ..Default::default() });
+        g.renderer.set_graphics(self.input.panel.settings);
         let mut overlays = self.game.overlays();
         g.renderer.render_play(&frame, &mut overlays, &PlayTarget { view: &view, format: g.view_format, width: g.config.width, height: g.config.height, render_scale: scale });
         g.window.pre_present_notify();
@@ -402,6 +413,7 @@ impl<G: Game> ApplicationHandler for LiveApp<G> {
             WindowEvent::MouseInput { state, button, .. } => {
                 if !self.grabbed {
                     if state == ElementState::Pressed && button == MouseButton::Left {
+                        self.input.panel.open = false;
                         self.grab(true);
                     }
                     return;
@@ -420,6 +432,7 @@ impl<G: Game> ApplicationHandler for LiveApp<G> {
                     if down && !event.repeat {
                         if self.grabbed {
                             self.grab(false);
+                            self.input.panel.open = true;
                         } else {
                             el.exit();
                         }
@@ -462,12 +475,15 @@ pub fn pick_surface_format(formats: &[wgpu::TextureFormat]) -> Option<(wgpu::Tex
 
 #[cfg(not(target_os = "hermit"))]
 /// Open the play window and run `game` until the window closes or Esc is
-/// pressed twice (first Esc releases the cursor, a click re-captures it).
+/// pressed twice (first Esc releases the cursor and shows the graphics
+/// settings, a click plays on).
 pub fn run_window<G: Game + 'static>(scene: Arc<Scene>, game: G, cfg: WindowConfig) -> Result<(), String> {
     let el = EventLoop::new().map_err(|e| format!("event loop: {e}"))?;
     el.set_control_flow(ControlFlow::Poll);
     let dynres = DynRes::new(cfg.budget_ms.unwrap_or(16.7), cfg.min_scale, cfg.render_scale);
-    let mut app = LiveApp { scene, game, cfg, gpu: None, input: InputState::new(), grabbed: false, acc: 0.0, t: 0.0, last: None, dynres, fps_ema: 60.0, title_timer: 0.0, error: None };
+    let mut input = InputState::new();
+    input.panel = SettingsPanel::new(cfg.graphics, cfg.graphics_file.clone());
+    let mut app = LiveApp { scene, game, cfg, gpu: None, input, grabbed: false, acc: 0.0, t: 0.0, last: None, dynres, fps_ema: 60.0, title_timer: 0.0, error: None };
     el.run_app(&mut app).map_err(|e| format!("event loop: {e}"))?;
     match app.error {
         Some(e) => Err(e),
@@ -521,6 +537,10 @@ pub struct ScriptEvent {
     pub reload: Option<Press>,
     pub inventory: Option<Press>,
     pub choice: Option<u8>,
+    /// Graphics from here on, for example `falls=clumps,floor=full`.
+    pub graphics: Option<String>,
+    /// Show or hide the graphics settings.
+    pub panel: Option<bool>,
     pub shot: Option<String>,
 }
 
@@ -535,6 +555,9 @@ impl PlayScript {
         let mut events: Vec<ScriptEvent> = serde_json::from_str(json).map_err(|e| format!("play script: {e}"))?;
         if let Some(e) = events.iter().find(|e| !e.t.is_finite() || e.t < 0.0) {
             return Err(format!("play script: bad time {}", e.t));
+        }
+        for g in events.iter().filter_map(|e| e.graphics.as_ref()) {
+            GraphicsSettings::default().set(g).map_err(|e| format!("play script: {e}"))?;
         }
         events.sort_by(|a, b| a.t.total_cmp(&b.t));
         Ok(Self { events })
@@ -659,9 +682,12 @@ pub fn run_script(renderer: &mut Renderer, game: &mut dyn Game, script: &PlayScr
     renderer.prepare_overlays(&mut game.overlays());
     let mut player = ScriptPlayer::new(script);
     let mut out = Vec::new();
-    let mut shoot = |renderer: &mut Renderer, game: &mut dyn Game, name: &str, t: f32| -> Result<(), String> {
+    let mut panel = SettingsPanel::new(renderer.graphics(), None);
+    let mut shoot = |renderer: &mut Renderer, game: &mut dyn Game, panel: &SettingsPanel, name: &str, t: f32| -> Result<(), String> {
         let t0 = Instant::now();
-        let frame = game.frame(0.0, t);
+        let mut frame = game.frame(0.0, t);
+        panel.draw(&mut frame);
+        renderer.set_graphics(panel.settings);
         let mut overlays = game.overlays();
         let img = renderer.render_play_image(&frame, &mut overlays, width, height, render_scale);
         let ms = t0.elapsed().as_secs_f32() * 1000.0;
@@ -672,17 +698,28 @@ pub fn run_script(renderer: &mut Renderer, game: &mut dyn Game, script: &PlayScr
         out.push(ShotReport { name: name.to_string(), path, t, frame_ms: ms });
         Ok(())
     };
+    let settings = |panel: &mut SettingsPanel, e: &ScriptEvent| {
+        if let Some(g) = &e.graphics {
+            panel.settings.set(g)?;
+        }
+        panel.open = e.panel.unwrap_or(panel.open);
+        Ok::<_, String>(())
+    };
     for e in script.events.iter().filter(|e| tick_at(e.t) == 0) {
+        settings(&mut panel, e)?;
         if let Some(s) = &e.shot {
-            shoot(renderer, game, s, 0.0)?;
+            shoot(renderer, game, &panel, s, 0.0)?;
         }
     }
     for n in 1..=script.ticks() {
         let (input, shots) = player.tick(n);
         let t = (n as f64 * TICK) as f32;
         game.step_120hz(&input, t);
+        for e in script.events.iter().filter(|e| tick_at(e.t) == n) {
+            settings(&mut panel, e)?;
+        }
         for s in shots {
-            shoot(renderer, game, &s, t)?;
+            shoot(renderer, game, &panel, &s, t)?;
         }
     }
     Ok(out)

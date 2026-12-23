@@ -42,6 +42,8 @@ pub const SETS: &[(&str, &[Landmark])] = &[
     ("Gothic", crate::gothic_landmarks::SET),
     ("Great domes", crate::dome_landmarks::SET),
     ("San Francisco and the World's Fairs", crate::sf_fair_landmarks::SET),
+    ("San Francisco Victorians", crate::sf_victorian::SET),
+    ("San Francisco Civic Center", crate::sf_civic::SET),
     ("Chicago fair of 1893", crate::fair_landmarks::CHICAGO),
     ("Chicago Court of Honor", crate::fair_court_of_honor::SET),
     ("San Francisco fair of 1915", crate::fair_palace_of_fine_arts::SET),
