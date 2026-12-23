@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Growing one tree from a species and a seed.
 //!
-//! * **Broadleaf / shrub:** space colonisation (attraction points fill the
+//! * **Broadleaf:** space colonisation (attraction points fill the
 //!   crown envelope; branches grow toward the free space they can reach),
 //!   with an upward light pull and an outward droop.
 //! * **Conifer:** a leader with whorls of side branches whose length follows
 //!   the crown profile, drooping secondary shoots, dead stubs low down.
+//! * **Shrub:** rods of every age from one stool, with level side shoots.
 //! * **Fern:** a rosette of curved fronds.
 //!
 //! Then: pipe-model radii (a parent is as thick as its children together),
@@ -365,46 +366,31 @@ fn grow_colonised(
             pts.push(p);
         }
     }
-    // trunk (shrubs: several stems from the ground)
-    let stems = if sp.form == Form::Shrub {
-        3 + rng.below(4)
-    } else {
-        1
-    };
+    // trunk
     let lean = (Vec3::new(rng.gauss() * 0.03, 1.0, rng.gauss() * 0.03)
         + profile.map_or(Vec3::ZERO, |profile| profile.wind_lean))
     .normalize();
-    let trunk_top = h * sp.crown_base * if sp.form == Form::Shrub { 0.4 } else { 0.85 };
-    for s in 0..stems {
-        let mut dir = if stems > 1 {
-            let a = s as f32 / stems as f32 * std::f32::consts::TAU + rng.range(-0.3, 0.3);
-            Vec3::new(a.cos() * 0.35, 1.0, a.sin() * 0.35).normalize()
-        } else {
-            lean
-        };
-        let mut id = sk.add(
-            Vec3::new(0.0, -0.3, 0.0) + if stems > 1 { dir * 0.1 } else { Vec3::ZERO },
-            -1,
-        );
-        // a trunk grows up: it wanders a little and always turns back toward its own lean
-        let single = profile.is_none() && stems == 1;
-        let top = if single {
-            trunk_top.max(h * sp.leader)
-        } else {
-            trunk_top
-        };
-        let mut y = -0.3;
-        while y < top {
-            let wander = if single { 0.022 } else { 0.04 };
-            dir += Vec3::new(rng.gauss() * wander, 0.0, rng.gauss() * wander);
-            if single {
-                dir = dir.lerp(lean, 0.07);
-            }
-            dir = dir.normalize();
-            let p = sk.nodes[id as usize].pos + dir * step;
-            y = p.y;
-            id = sk.add(p, id as i32);
+    let trunk_top = h * sp.crown_base * 0.85;
+    // it grows up: it wanders a little and always turns back toward its own lean
+    let single = profile.is_none();
+    let top = if single {
+        trunk_top.max(h * sp.leader)
+    } else {
+        trunk_top
+    };
+    let mut dir = lean;
+    let mut id = sk.add(Vec3::new(0.0, -0.3, 0.0), -1);
+    let mut y = -0.3;
+    while y < top {
+        let wander = if single { 0.022 } else { 0.04 };
+        dir += Vec3::new(rng.gauss() * wander, 0.0, rng.gauss() * wander);
+        if single {
+            dir = dir.lerp(lean, 0.07);
         }
+        dir = dir.normalize();
+        let p = sk.nodes[id as usize].pos + dir * step;
+        y = p.y;
+        id = sk.add(p, id as i32);
     }
     // space colonisation
     let di = step * 9.0;
@@ -525,6 +511,73 @@ fn relax(sk: &mut Skeleton) {
             if let Some(&next) = n.children.iter().max_by_key(|&&c| carried[c as usize]) {
                 n.pos = n.pos.lerp((old[parent] + old[next as usize]) * 0.5, 0.5);
             }
+        }
+    }
+}
+
+/// A shrub: rods of every age from one stool. The old ones stand tall and arch over at the top,
+/// the young ones lean out low around them. Side shoots leave a rod left and right in turn, lie
+/// nearly level and get shorter toward its tip.
+fn grow_shrub(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
+    use std::f32::consts::TAU;
+    let mut sk = Skeleton { nodes: Vec::new() };
+    let step = sp.step;
+    let rods = 9 + rng.below(6);
+    let old = 3 + rng.below(3);
+    // the light comes in from one side, and the bush reaches for it
+    let sun = rng.range(0.0, TAU);
+    let mut az = rng.range(0.0, TAU);
+    for rod in 0..rods {
+        az += 2.39996 + rng.range(-0.5, 0.5);
+        let out = Vec3::new(az.cos(), 0.0, az.sin());
+        let tall = if rod < old { rng.range(0.85, 1.12) } else { rng.range(0.3, 0.85) };
+        let len = h * tall * (1.0 + 0.18 * (az - sun).cos());
+        let spread = if rod < old { rng.range(0.10, 0.42) } else { rng.range(0.35, 1.0) };
+        let arch = rng.range(0.4, 1.1) * h * sp.crown_radius / len;
+        let mut dir = (Vec3::Y + out * spread).normalize();
+        let mut p = out * rng.range(0.04, 0.16) - Vec3::Y * 0.15;
+        let mut id = sk.add(p, -1);
+        let steps = (len / step).ceil().max(4.0) as usize;
+        let bare = rng.range(0.16, 0.34);
+        let mut side = if rng.f() < 0.5 { 1.0f32 } else { -1.0 };
+        for s in 1..=steps {
+            let f = s as f32 / steps as f32;
+            let bend = out * arch * f * f - Vec3::Y * 0.55 * arch * f * f * f;
+            dir = (dir + bend * step / len * 2.4 + rng.dir() * 0.045).normalize();
+            p += dir * step;
+            id = sk.add(p, id as i32);
+            sk.nodes[id as usize].leafy = f > bare;
+            if f < bare || rng.f() < 0.22 {
+                continue;
+            }
+            side = -side;
+            let room = (1.0 - f).powf(0.6) * (0.35 + 0.65 * ((f - bare) / 0.25).min(1.0));
+            let reach = len * 0.30 * room * rng.range(0.55, 1.25) + step;
+            shoot(&mut sk, id, dir, side, reach, step, 1, rng);
+        }
+    }
+    sk
+}
+
+/// One side shoot of a shrub, `reach` metres long, with its own shoots `deeper` times over.
+#[allow(clippy::too_many_arguments)]
+fn shoot(sk: &mut Skeleton, from: u32, along: Vec3, side: f32, reach: f32, step: f32, deeper: u32, rng: &mut Rng) {
+    let turned = Quat::from_axis_angle(along, rng.range(-0.8, 0.8)) * along.cross(Vec3::Y).normalize_or(Vec3::X);
+    let mut dir = (along * 0.6 + turned * side + rng.dir() * 0.2).normalize();
+    let mut p = sk.nodes[from as usize].pos;
+    let mut id = from;
+    let steps = (reach / step).round().max(1.0) as usize;
+    let mut turn = side;
+    for s in 1..=steps {
+        // level out toward the light
+        dir = (Vec3::new(dir.x, dir.y * 0.82 + 0.03, dir.z) + rng.dir() * 0.09).normalize();
+        p += dir * step;
+        id = sk.add(p, id as i32);
+        sk.nodes[id as usize].leafy = true;
+        if deeper > 0 && s < steps && rng.f() < 0.75 {
+            turn = -turn;
+            let left = (steps - s) as f32 * step * rng.range(0.4, 0.8);
+            shoot(sk, id, dir, turn, left, step, deeper - 1, rng);
         }
     }
 }
@@ -1289,7 +1342,8 @@ pub(crate) fn grow_with_profile(
     let mut rng = Rng::new(seed);
     let h = rng.range(sp.height.0, sp.height.1);
     let mut sk = match sp.form {
-        Form::Broadleaf | Form::Shrub => grow_colonised(sp, h, &mut rng, profile),
+        Form::Broadleaf => grow_colonised(sp, h, &mut rng, profile),
+        Form::Shrub => grow_shrub(sp, h, &mut rng),
         Form::Conifer => grow_conifer(sp, h, &mut rng),
         Form::Fern => {
             let mut s = Skeleton { nodes: Vec::new() };
@@ -1545,6 +1599,27 @@ mod tests {
                     assert!(d.y > 0.94, "{} {seed} leans {}", sp.name, d.y.acos());
                 }
             }
+        }
+    }
+
+    /// Hazel used to be a ball on a few sticks.
+    #[test]
+    fn a_shrub_is_an_open_bush_and_no_ball() {
+        for seed in 0..12 {
+            let t = grow(&species::HAZEL, seed);
+            let at: Vec<Vec3> = t.leaves.iter().map(|l| Vec3::from(l.pos)).collect();
+            assert!((2_000..20_000).contains(&at.len()), "{seed}: {} leaves", at.len());
+            // leaves from the knee up
+            let low = at.iter().filter(|p| p.y < t.height * 0.35).count() as f32 / at.len() as f32;
+            assert!(low > 0.06, "{seed}: only {low} of the leaves are low");
+            // the outline goes in and out: how far the leaves reach differs around the bush
+            let mut reach = [0.0f32; 12];
+            for p in &at {
+                let i = ((p.z.atan2(p.x) / std::f32::consts::TAU + 0.5) * 12.0) as usize % 12;
+                reach[i] = reach[i].max(p.x.hypot(p.z));
+            }
+            let (lo, hi) = reach.iter().fold((f32::MAX, 0.0f32), |(a, b), &r| (a.min(r), b.max(r)));
+            assert!(hi / lo > 1.25, "{seed}: as round as a ball, {lo} to {hi}");
         }
     }
 

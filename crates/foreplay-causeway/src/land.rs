@@ -40,6 +40,8 @@ pub struct Plot {
     pub green: f32,
     /// Loose stony ground: fill, scree, washed ditches, 0..1.
     pub loose: f32,
+    /// How much bare rock a cut laid open here, 0..1: steep, not grown over and off the road.
+    pub bare: f32,
 }
 
 /// The masks that come with a grid of heights. Each is as long as the heights, 0..1.
@@ -103,6 +105,8 @@ impl Land {
             let patch = 0.5 * rough(x, z, 1.3, 4, 5) + 0.35 * rough(x, z, 0.28, 2, 6);
             // roots hold on up to about 40 degrees; loose and washed ground stays barer
             p.green = smooth(1.05, 0.62, steep + 0.45 * patch) * smooth(0.95, 0.25, p.loose + 0.7 * patch) * smooth(0.75, 0.10, trod + 0.35 * patch);
+            let rock = steep + 0.45 * rough(x, z, 0.6, 2, 7) + 0.35 * (p.hard - 0.5);
+            p.bare = smooth(0.55, 0.85, rock) * smooth(0.70, 0.35, p.green) * smooth(worn + 0.1, worn + 0.6, p.u.abs());
         }
         land
     }
@@ -186,6 +190,12 @@ impl Land {
     #[must_use]
     pub fn height(&self, x: f32, z: f32) -> f32 {
         self.nine(x, z).iter().map(|&(k, w)| self.plots[k].h * w).sum()
+    }
+
+    /// How much bare rock there is at a place, 0..1.
+    #[must_use]
+    pub fn bare(&self, x: f32, z: f32) -> f32 {
+        self.nine(x, z).iter().map(|&(k, w)| self.plots[k].bare * w).sum()
     }
 
     /// The nearest grid point.

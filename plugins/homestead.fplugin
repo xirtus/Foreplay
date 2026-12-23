@@ -1,0 +1,38 @@
+{
+  "id": "homestead",
+  "name": "Homestead (whole suburban houses, inside and out)",
+  "category": "world",
+  "summary": "Suburban houses grown from a short brief: colonial or ranch plans with a garage, furnished rooms, turned stairs with a scroll handrail, kitchens, brick in Flemish bond with wedge-brick arches or lapped boards, chimneys, porches, sloping gardens. The plan is a Hometown building, so rooms can be edited and walls smashed. Every board, brick and chair leg is one closed solid with its own Matsynth material, seed and owner.",
+  "status": "experimental",
+  "crate": "foreplay-homestead",
+  "paths": [
+    "crates/foreplay-homestead"
+  ],
+  "entry": [
+    "HouseBrief",
+    "house",
+    "dress",
+    "HouseMesh",
+    "breakable",
+    "Frames"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [
+    "hometown",
+    "polyamour",
+    "matsynth"
+  ],
+  "tags": [
+    "buildings",
+    "procedural",
+    "interiors",
+    "furniture"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "crates/foreplay-homestead/README.md"
+  ],
+  "repo": "",
+  "notes": "Pictures: cargo run --release -p foreplay-homestead --example house_pictures -- OUT_DIR corner,living,cut --street --size 1200x750 --spp 24. Units: metres, Z up, ground at 0. PlantSpots are left for Flora; the example shows how to fill them. A furnished house is about 70,000 pieces and 6 million triangles at full detail."
+}

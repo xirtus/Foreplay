@@ -21,6 +21,12 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
 ![Women](bodies-builds-women.jpg)
 ![Men](bodies-builds-men.jpg)
 
+Every part of the face can be moved, and faces follow hormones, age and weight:
+see [face-controls.md](face-controls.md).
+
+## Under the skin
+`BodyScan::builtin().fit(..)` puts real bones, muscles and organs inside any person: [inner-body.md](inner-body.md).
+
 ## How it works
 - **Body**: Meta MHR scan space (Apache-2.0, shipped cooked in `crates/foreplay-people/data`).
   Component 1 is the female(+)/male(−) build axis (value from Persona's fitted presets); component 0
@@ -72,6 +78,9 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
   (where they move, which way); smile is capped at 0.6 of MHR's shape, which reads as a grimace at 1.
 - **Motion**: idle/walk curves written from gait references (hand-tuned, not capture); run is Genny's
   protocol run cycle.
+
+- **Living skin** (`LivingSkin`): skin that slides, folds, sweats, flushes and shivers, with a dial for
+  each: [living-skin.md](living-skin.md).
 
 ## Costs (this container, one CPU core, release)
 - Build a person: ~120 ms (shape + Genny skeleton fit + rig), 150 to 250 ms with body sliders and muscles. Do it at load time.
@@ -127,7 +136,7 @@ Start there. Older sets stay as they are, so a game keeps its faces.
 
 `people_bridge::persona_person(&PersonRecipe::random(seed))` makes anyone else. A `FaceRange` places each person
 between women and men, young and old, lean and heavy, over scanned head shapes; the features lean toward groups that
-the skin tone is common in, and most people run fair to tan. All 115 `FaceSculpt` controls plus `ear_free` work on
+the skin tone is common in, and most people run fair to tan. All 116 `FaceSculpt` controls work on
 top of any face. `EyeShape` is `Almond` (women), `Level` (men) or `Round` (the older sets). No outside mesh, texture
 or morph data beyond the notices in `crates/foreplay-people` is in them.
 

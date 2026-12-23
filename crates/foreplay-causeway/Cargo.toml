@@ -9,7 +9,7 @@ description = "Road surfaces grown from how roads are built and worn: asphalt st
 [features]
 default = []
 # Draw roads with wgpu, headless: Tessera places the loose pieces, a ray finds the surface.
-render = ["dep:wgpu", "dep:bytemuck", "dep:pollster", "dep:image", "dep:foreplay-tessera-scatter", "foreplay-soil/render"]
+render = ["dep:wgpu", "dep:bytemuck", "dep:pollster", "dep:image", "dep:bevy_math", "dep:foreplay-tessera-scatter", "foreplay-soil/render"]
 # Wheels throw grit and dust as Iguazu particles.
 iguazu = ["render", "dep:foreplay-iguazu"]
 
@@ -28,6 +28,7 @@ required-features = ["render"]
 
 [dependencies]
 foreplay-lattice = { path = "../foreplay-lattice" }
+foreplay-quarry = { path = "../foreplay-quarry" }
 foreplay-soil = { path = "../foreplay-soil" }
 foreplay-wetness = { path = "../foreplay-wetness" }
 foreplay-tessera-scatter = { path = "../foreplay-tessera-scatter", optional = true }

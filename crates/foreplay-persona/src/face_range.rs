@@ -515,7 +515,7 @@ const HEAD: [Row; IDENTITY] = [
 ];
 
 /// The sliders.
-const SLIDERS: [(&str, Row); 115] = [
+const SLIDERS: [(&str, Row); 116] = [
     (
         "nose_length",
         [
@@ -1194,10 +1194,14 @@ const SLIDERS: [(&str, Row); 115] = [
         "ear_free",
         [1.00, 1.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00],
     ),
+    (
+        "ear_folds",
+        [1.00, 1.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00],
+    ),
 ];
 
 /// What decades do to a face, at about 75.
-const AGED: [(&str, f32); 17] = [
+pub(crate) const AGED: [(&str, f32); 17] = [
     ("smile_fold", 1.0),
     ("cheek_low", 0.55),
     ("jowl", 0.95),
@@ -1218,7 +1222,7 @@ const AGED: [(&str, f32); 17] = [
 ];
 
 /// What a heavy build does to a face.
-const HEAVY: [(&str, f32); 15] = [
+pub(crate) const HEAVY: [(&str, f32); 15] = [
     ("cheek_fullness", 0.85),
     ("cheek_line", 0.8),
     ("cheek_mid", 0.4),

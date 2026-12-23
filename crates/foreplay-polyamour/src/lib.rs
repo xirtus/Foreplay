@@ -4,6 +4,7 @@
 pub mod arbor_geometry;
 pub mod bevel;
 pub mod building_mesh;
+pub mod building_model;
 pub mod building_openings;
 pub mod building_pieces;
 pub mod building_roof;
@@ -12,6 +13,12 @@ pub mod building_shell;
 mod building_tests;
 pub mod building_trim;
 pub mod cage_bake;
+pub mod classical;
+pub mod classical_column;
+pub mod classical_run;
+#[cfg(test)]
+mod classical_tests;
+pub mod classical_wall;
 pub mod constraint_graph;
 pub mod convex_decompose;
 pub mod convex_hull;
@@ -25,6 +32,10 @@ pub mod geo_detail;
 mod geo_fingerprint;
 pub mod glue_spread;
 pub mod instance_attrs;
+pub mod iron_glass;
+pub mod iron_glass_landmarks;
+#[cfg(test)]
+mod iron_glass_tests;
 pub mod io;
 pub mod kinefx;
 pub mod kinefx_retarget;
@@ -93,6 +104,8 @@ mod uv_raster_pack;
 pub mod uv_seams;
 pub mod vdb_mesh;
 pub mod vellum_authoring;
+pub mod temple;
+pub mod white_house;
 pub mod winding;
 #[cfg(test)]
 mod wrangle_core_tests;

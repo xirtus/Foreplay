@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Homestead: whole suburban houses, inside and out.
+//!
+//! [`plan::house`] turns a short [`plan::HouseBrief`] into a [`foreplay_hometown`] building:
+//! rooms, walls, doors, windows, stairs, roofs and furniture as data. That is the model people
+//! click on, edit and smash. [`dress::dress`] draws any such building with real carpentry on
+//! top of its studs, joists and wires.
+
+#![allow(
+    clippy::needless_range_loop,
+    clippy::too_many_arguments,
+    clippy::type_complexity
+)]
+
+mod craft;
+pub mod dress;
+pub mod look;
+pub mod masonry;
+pub mod mesh;
+pub mod outside;
+pub mod plan;
+pub mod roof;
+pub mod things;
+pub mod yard;
+
+#[cfg(test)]
+mod tests;

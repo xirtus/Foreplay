@@ -508,7 +508,8 @@ fn strength(parts: &[Part], ia: u32, ib: u32, at: Vec3, n: Vec3, patch: [f32; 2]
     } else if pair(K::FloorFinish) {
         (J::Glue, 2.0e4 * area + 20.0, 4.0e4 * area + 40.0)
     } else if pair(K::RoofSheet) || pair(K::Sheathing) || pair(K::Siding) || pair(K::Wrap) || pair(K::Deck) {
-        if a.kind == b.kind && !pair(K::Deck) {
+        // the layers of a roof are all sheets, nailed through each other into the deck
+        if a.kind == b.kind && !pair(K::Deck) && (a.kind != K::RoofSheet || a.material == b.material) {
             (J::Rest, 60.0 * long, 200.0 * long)
         } else {
             // 8d nails at 150 to 200 mm; decks are glued too

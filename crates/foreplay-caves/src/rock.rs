@@ -276,7 +276,19 @@ impl Walls<'_> {
                     + 0.11 * tide
                     + 0.05 * tide2
                     + 0.07 * noise(q * 1.7)
-                    + 0.025 * noise(q * 5.0);
+                    + 0.05 * noise(q * 3.4)
+                    + 0.03 * noise(q * 7.0);
+                // runs that crept down the wall and froze, side by side
+                let run = noise(Vec3::new(q.x * 5.5, q.y * 0.8, q.z * 5.5));
+                let on = smooth(-0.10, 0.40, noise(q * 0.55 + Vec3::splat(19.0)));
+                let lining = lining - 0.075 * on * run.max(-0.2);
+                // where the lining peeled off, the rough rock behind it shows
+                let peel = smooth(0.18, 0.30, noise(q * 0.7 + Vec3::splat(47.0)));
+                let lining = if peel > 0.0 && vault.abs() < 0.8 {
+                    lining + peel * (0.13 + 0.10 * facet(q * 3.1) + 0.06 * facet(q * 6.5))
+                } else {
+                    lining
+                };
                 self.broken(bent, q, vault, lining)
             }
             CaveKind::Slot => {
@@ -311,7 +323,10 @@ impl Walls<'_> {
         if zone <= 0.0 {
             return worn;
         }
-        let rough = 0.035 * noise(q * 2.9) + 0.018 * noise(q * 7.0);
+        let mut rough = 0.035 * noise(q * 2.9) + 0.018 * noise(q * 7.0);
+        if self.spec.kind == CaveKind::LavaTube && vault > -2.0 && vault < 0.8 {
+            rough += 0.12 * facet(q * 2.2 + Vec3::splat(5.0)) + 0.08 * facet(q * 5.0);
+        }
         let block = self.blocks.air(bent) + rough;
         worn + (block - worn) * zone
     }

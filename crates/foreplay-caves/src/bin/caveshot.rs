@@ -3,7 +3,7 @@
 //!
 //! `caveshot SCENE OUT.png [--size WxH] [--samples N] [--cell M] [--seed N] [--clay] [--eye x,y,z]
 //!  [--target x,y,z] [--fov D] [--level N] [--exposure E] [--mesh FILE]`
-//! where SCENE is one of `cavern crystal lava slot tunnel mouth`. `--mesh` draws a raw mesh in
+//! where SCENE is one of `cavern crystal nook lava slot tunnel mouth`. `--mesh` draws a raw mesh in
 //! place of the cook: u32 counts of points and indices, then points, normals and indices.
 use std::time::Instant;
 
@@ -184,9 +184,38 @@ fn scene(name: &str) -> Scene {
                 ..base(s)
             }
         }
+        // a nook seen from close by
+        "nook" => {
+            let mut s = CaveSpec::new(CaveKind::Karst, 41);
+            s.cell = 0.045;
+            s.drip = 1.0;
+            s.breakdown = 0.15;
+            s.rubble = 0.3;
+            s.routes.push(vec![
+                Stop::new(v(-1.6, 0.0, -3.0), 0.9, 2.3),
+                Stop::new(v(-1.6, 0.0, 0.0), 1.0, 2.5),
+                Stop::new(v(-1.2, 0.0, 3.2), 0.9, 2.3),
+            ]);
+            s.rooms.push(Room {
+                at: v(0.4, 0.0, 0.4),
+                size: v(5.6, 3.2, 5.6),
+                pool: None,
+            });
+            Scene {
+                eye: v(-1.3, 1.6, -1.5),
+                target: v(0.7, 1.95, 1.2),
+                fov: 58.0,
+                lamps: vec![
+                    ball([-1.9, 2.1, -0.6], 0.10, [3.6, 2.9, 2.2]),
+                    ball([1.6, 0.9, 2.2], 0.10, [6.5, 4.4, 2.6]),
+                    ball([2.2, 1.6, -0.8], 0.10, [2.4, 2.9, 3.4]),
+                ],
+                ..base(s)
+            }
+        }
         "lava" => {
             let mut s = CaveSpec::new(CaveKind::LavaTube, 8);
-            s.cell = 0.075;
+            s.cell = 0.06;
             s.routes.push(vec![
                 Stop::new(v(0.0, 0.0, -9.0), 2.7, 4.6),
                 Stop::new(v(0.6, 0.0, 0.0), 3.0, 5.0),
@@ -379,7 +408,7 @@ fn v3(s: &str) -> Vec3 {
 }
 
 /// Every mesh of the cave in one heap of triangles.
-fn gather(c: &Cave, level: usize) -> (Vec<Vert>, Vec<[u32; 4]>) {
+fn gather(c: &Cave, level: usize, eye: Vec3) -> (Vec<Vert>, Vec<[u32; 4]>) {
     let mut verts: Vec<Vert> = Vec::new();
     let mut tris: Vec<[u32; 4]> = Vec::new();
     let mut add = |vs: &mut dyn Iterator<Item = Vertex>, is: &[u32], part: u32| {
@@ -400,7 +429,9 @@ fn gather(c: &Cave, level: usize) -> (Vec<Vert>, Vec<[u32; 4]>) {
         let p = &t.levels[level.min(t.levels.len() - 1)];
         add(&mut p.vertices.iter().copied(), &p.indices, 0);
     }
-    for p in &c.dripstone {
+    for (p, f) in c.dripstone.iter().zip(&c.formations) {
+        let far = f.at.distance(eye);
+        let level = level.max(usize::from(far > 6.0) + usize::from(far > 14.0));
         let p = &p[level.min(p.len() - 1)];
         add(&mut p.vertices.iter().copied(), &p.indices, 1);
     }
@@ -563,7 +594,7 @@ fn main() {
         let f = move |x: f32, z: f32| g.expect("ground")(x, z);
         let c = carve(&s.spec, s.ground.is_some().then_some(&f)).expect("carve");
         println!(
-            "{name}: grid {:?}, {:.1} s, walls {} triangles in {} tiles, {} growths, {} stones, fell {:.1} m3, {:?}, ok {}",
+            "{name}: grid {:?}, {:.1} s, walls {} triangles in {} tiles, {} growths of {} triangles, {} stones, fell {:.1} m3, {:?}, ok {}",
             c.grid.n,
             t.elapsed().as_secs_f32(),
             c.tiles
@@ -572,12 +603,16 @@ fn main() {
                 .sum::<usize>(),
             c.tiles.len(),
             c.formations.len(),
+            c.dripstone
+                .iter()
+                .map(|p| p[0].indices.len() / 3)
+                .sum::<usize>(),
             c.stones.len(),
             c.fallen,
             c.walk,
             c.walk.ok(&s.spec.walker)
         );
-        let (mut v, mut t) = gather(&c, level);
+        let (mut v, mut t) = gather(&c, level, s.eye);
         if let Some(g) = s.ground {
             // the land around, with the cave's columns left out
             let (n, e) = (220i32, 0.5f32);

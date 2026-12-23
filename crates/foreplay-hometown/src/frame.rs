@@ -915,6 +915,7 @@ impl Builder {
     fn ceilings(&mut self, b: &Building, s: usize, st: &Storey, below: f64, f: &FloorAssembly, top: f64) {
         let ax = Axes::world();
         let z = st.elevation + below;
+        let holes: Vec<(P2, P2)> = st.stairs.iter().map(|h| bounds(&h.hole)).collect();
         for r in &st.rooms {
             if matches!(r.kind, RoomKind::Lift) || r.kind == RoomKind::StairHall && s + 1 < b.storeys.len() {
                 continue;
@@ -928,7 +929,7 @@ impl Builder {
             if hung {
                 paint = BARE;
             }
-            self.sheets(&ax, Kind { paint, ..kind(PartKind::Ceiling, m) }, true, [lo[0] + i, lo[1] + i, z - t], [hi[0] - i, hi[1] - i, z], board, self.detail.sheet * 1.05, &[], &|p| {
+            self.sheets(&ax, Kind { paint, ..kind(PartKind::Ceiling, m) }, true, [lo[0] + i, lo[1] + i, z - t], [hi[0] - i, hi[1] - i, z], board, self.detail.sheet * 1.05, &holes, &|p| {
                 r.contains(p).then_some((own, paint))
             });
             if f.ceiling.is_some() && b.construction != Construction::TimberFrame {
@@ -1041,6 +1042,7 @@ impl Builder {
         let (lo, hi) = bounds(&r.outline);
         let along_x = hi[0] - lo[0] >= hi[1] - lo[1];
         let (len, span) = if along_x { (hi[0] - lo[0], hi[1] - lo[1]) } else { (hi[1] - lo[1], hi[0] - lo[0]) };
+        let ends = b.roof_ends(r);
         // u along the ridge, v across, from the corner
         let turn = if along_x { Quat::IDENTITY } else { Quat::from_rotation_z(std::f32::consts::FRAC_PI_2) };
         let origin = if along_x { [lo[0], lo[1], r.base] } else { [hi[0], lo[1], r.base] };
@@ -1053,11 +1055,13 @@ impl Builder {
         let (rw, rd) = (0.038, 0.184);
         let n = ((len + 0.14 - rw) / RAFTER_SPACING).ceil() as usize;
         let us: Vec<f64> = (0..=n).map(|i| -0.07 + (len + 0.14 - rw) * i as f64 / n as f64).collect();
+        // no rafter inside the wall this roof leans on
+        let us: Vec<f64> = us.into_iter().filter(|u| (*u > 0.0 || ends[0] > 0.0) && (u + rw < len || ends[1] > 0.0)).collect();
         // ridge board, its top level with the rafters'
         let depth_v = rd / cs;
         let seat = 0.05;
         let ridge_top = rise + depth_v - seat - 0.03;
-        self.stick(&flat, kind(PartKind::Beam, Material::Timber), 0, [-0.07 - r.eaves * 0.6, half - 0.07 - 0.019, ridge_top - 0.30], [len + 0.07 + r.eaves * 0.6, half - 0.07 + 0.019, ridge_top], own);
+        self.stick(&flat, kind(PartKind::Beam, Material::Timber), 0, [-ends[0], half - 0.07 - 0.019, ridge_top - 0.30], [len + ends[1], half - 0.07 + 0.019, ridge_top], own);
         // two slopes: local u along the ridge, v up the slope, w out of the roof
         for side in 0..2 {
             let up = if side == 0 { 1.0 } else { -1.0 };
@@ -1076,15 +1080,15 @@ impl Builder {
                 let (y0, y1) = y(-r.eaves / cs - 0.02, top + (w + 0.006) * 0.0);
                 let k = kind(PartKind::RoofSheet, l.material);
                 let (board, seg) = if l.material == Material::Shingle { ([1.0, 0.5], 0.5_f64.max(self.detail.sheet)) } else { ([2.44, 1.22], self.detail.sheet * 1.3) };
-                self.sheets(&ax, k, true, [-0.07 - r.eaves * 0.6, y0, w], [len + 0.07 + r.eaves * 0.6, y1, w + l.thickness], board, seg, &[], &|_| Some((own, BARE)));
+                self.sheets(&ax, k, true, [-ends[0], y0, w], [len + ends[1], y1, w + l.thickness], board, seg, &[], &|_| Some((own, BARE)));
                 w += l.thickness;
             }
             // ridge caps
             let (y0, y1) = y(top - 0.15, top + 0.014);
-            self.stick(&ax, kind(PartKind::RoofSheet, Material::Shingle), 0, [-0.07 - r.eaves * 0.6, y0, w], [len + 0.07 + r.eaves * 0.6, y1, w + 0.007], own);
+            self.stick(&ax, kind(PartKind::RoofSheet, Material::Shingle), 0, [-ends[0], y0, w], [len + ends[1], y1, w + 0.007], own);
             // fascia along the eaves
             let (y0, y1) = y(-r.eaves / cs - 0.022, -r.eaves / cs - 0.002);
-            self.stick(&ax, Kind { paint: [0.82, 0.81, 0.78], ..kind(PartKind::Trim, Material::Oak) }, 0, [-0.07 - r.eaves * 0.6, y0, 0.02], [len + 0.07 + r.eaves * 0.6, y1, rd], own);
+            self.stick(&ax, Kind { paint: [0.82, 0.81, 0.78], ..kind(PartKind::Trim, Material::Oak) }, 0, [-ends[0], y0, 0.02], [len + ends[1], y1, rd], own);
         }
         // ceiling joists tie the feet of the rafters
         for &u in &us {
@@ -1100,7 +1104,10 @@ impl Builder {
         }
         // gable ends in rows, so their edge follows the slope under the overhang
         let paint = siding_paint(b.seed);
-        for (u_out, sign) in [(-0.07, -1.0), (len + 0.07, 1.0)] {
+        for (end, u_out, sign) in [(ends[0], -0.07, -1.0), (ends[1], len + 0.07, 1.0)] {
+            if end < 0.0 {
+                continue;
+            }
             let rows = (rise / 0.18).ceil() as usize;
             for i in 0..rows {
                 let (a, z) = (i as f64 * 0.18, (i + 1) as f64 * 0.18);

@@ -10,6 +10,8 @@
 //!   threads between trees.
 //! - A [`PathKind::Climb`] goes up a wall on small ledges, a hop apart.
 //!
+//! Walls also get small broken shelves all over, so there is more than one way up.
+//!
 //! Ground that is already trodden is easier to walk, so paths join up and
 //! branch instead of running side by side.
 
@@ -52,6 +54,8 @@ pub struct PathNetwork {
     pub bikes: f32,
     pub animals: f32,
     pub climbs: f32,
+    /// Share of every wall that is broken into small shelves to climb on.
+    pub shelves: f32,
     /// Width of the paths, `1` is usual. Popular or eroded ones are wider.
     pub width: f32,
     /// Jumps on each long enough bike trail.
@@ -72,6 +76,7 @@ impl Default for PathNetwork {
             bikes: 1.0,
             animals: 1.0,
             climbs: 1.0,
+            shelves: 0.7,
             width: 1.0,
             jumps: Some(JumpLine {
                 count: 2,
@@ -140,7 +145,7 @@ const fn traits(kind: PathKind) -> Traits {
             side: [0.6, 1.3],
             wander: [7.0, 21.0],
             water: 2.0,
-            reach: 1.0,
+            reach: 0.55,
             round: [4, 3],
         },
         PathKind::Animal => Traits {
@@ -158,7 +163,7 @@ const fn traits(kind: PathKind) -> Traits {
             side: [0.05, 2.6],
             wander: [0.8, 6.0],
             water: 4.0,
-            reach: 0.45,
+            reach: 0.32,
             round: [1, 0],
         },
     }
@@ -189,6 +194,8 @@ struct Plan<'a> {
     passes: Vec<u16>,
     first: Vec<Option<PathKind>>,
     road: Vec<bool>,
+    /// Ground close to a path, which a line of its own keeps away from.
+    crowded: Vec<bool>,
     cols: i32,
     rows: i32,
     cell: f32,
@@ -240,8 +247,20 @@ impl Plan<'_> {
             .min_by_key(|&p| (p - to).length_squared())
     }
 
+    /// Note a path here and keep later lines some metres away.
+    fn crowd(&mut self, p: IVec2) {
+        let reach = (6.0 / self.cell).ceil() as i32;
+        let top = IVec2::new(self.cols - 1, self.rows - 1);
+        let (low, high) = ((p - reach).max(IVec2::ZERO), (p + reach).min(top));
+        for z in low.y..=high.y {
+            let row = (z * self.cols) as usize;
+            self.crowded[row + low.x as usize..=row + high.x as usize].fill(true);
+        }
+    }
+
     /// Cheapest way for this traffic, or nothing if there is no sane one.
-    fn search(&self, kind: PathKind, from: IVec2, to: IVec2) -> Option<Vec<IVec2>> {
+    /// With `own_line` it avoids other paths instead of joining them.
+    fn search(&self, kind: PathKind, own_line: bool, from: IVec2, to: IVec2) -> Option<Vec<IVec2>> {
         let t = traits(kind);
         let span = (to - from).abs().max_element();
         let margin = IVec2::splat((span * 3 / 4).max(12));
@@ -305,7 +324,9 @@ impl Plan<'_> {
                     + self.blocked[j];
                 each += self.detour[j];
                 let trodden = self.first[j].is_some_and(|k| k <= kind);
-                if self.road[j] && kind >= PathKind::Animal {
+                if own_line {
+                    each += if self.crowded[j] { 3.0 } else { 0.0 };
+                } else if self.road[j] && kind >= PathKind::Animal {
                     each += 1.5;
                 } else if trodden || self.road[j] {
                     each *= TRODDEN;
@@ -357,6 +378,8 @@ fn plan_paths(plan: &mut Plan<'_>, network: &PathNetwork, routes: &[FormedRoute]
         }
         plan.brush(kind);
         let spacing = network.spacing_m * traits(kind).reach / amount.sqrt();
+        // Legs after this many are lines of their own.
+        let mut joined = usize::MAX;
         let legs = if kind == PathKind::Climb {
             let mut legs = walls(plan, spacing);
             // A spot on a wall that no trail got to is reached by climbing.
@@ -371,10 +394,15 @@ fn plan_paths(plan: &mut Plan<'_>, network: &PathNetwork, routes: &[FormedRoute]
             if kind == PathKind::Animal {
                 found.extend(pins.iter().copied());
             }
-            join_places(&found)
+            let mut legs = join_places(&found);
+            joined = legs.len();
+            if kind == PathKind::Bike {
+                legs.extend(downhill_runs(plan, &found, spacing));
+            }
+            legs
         };
-        for [from, to] in legs {
-            let Some(cells) = plan.search(kind, from, to) else {
+        for (n, [from, to]) in legs.into_iter().enumerate() {
+            let Some(cells) = plan.search(kind, n >= joined, from, to) else {
                 continue;
             };
             // A blank wall is no way up for anyone.
@@ -393,6 +421,9 @@ fn plan_paths(plan: &mut Plan<'_>, network: &PathNetwork, routes: &[FormedRoute]
                 let i = plan.at(p);
                 plan.passes[i] = plan.passes[i].saturating_add(1);
                 plan.first[i] = plan.first[i].or(Some(kind));
+                if kind <= PathKind::Bike {
+                    plan.crowd(p);
+                }
             }
             let mut k = 0;
             while k < cells.len() {
@@ -510,6 +541,31 @@ fn join_places(places: &[IVec2]) -> Vec<[IVec2; 2]> {
     legs.into_iter().map(|l| l.1).collect()
 }
 
+/// From each place, a ride to the spot a few places away that drops the most.
+fn downhill_runs(plan: &Plan<'_>, places: &[IVec2], spacing: f32) -> Vec<[IVec2; 2]> {
+    let height = |p: IVec2| plan.height[plan.at(p)];
+    places
+        .iter()
+        .filter_map(|&from| {
+            places
+                .iter()
+                .map(|&to| {
+                    let run = (to - from).as_vec2().length() * plan.cell;
+                    (run, (height(from) - height(to)) / run.max(1.0), to)
+                })
+                .filter(|(run, drop, _)| {
+                    (spacing * 1.3..spacing * 2.8).contains(run) && *drop > 0.0
+                })
+                .max_by(|a, b| {
+                    a.1.min(0.15)
+                        .total_cmp(&b.1.min(0.15))
+                        .then(a.0.total_cmp(&b.0))
+                })
+                .map(|(_, _, to)| [from, to])
+        })
+        .collect()
+}
+
 /// Foot and top of the steepest wall in each part of the map.
 fn walls(plan: &Plan<'_>, spacing: f32) -> Vec<[IVec2; 2]> {
     let step = (spacing / plan.cell).max(4.0) as i32;
@@ -587,6 +643,7 @@ pub(super) fn wear_paths(
             passes: vec![0; count],
             first: vec![None; count],
             road: vec![false; count],
+            crowded: vec![false; count],
             cols,
             rows,
             cell,
@@ -633,6 +690,9 @@ pub(super) fn wear_paths(
             })
             .collect::<Vec<(PathKind, Vec<Vec2>, Vec<f32>)>>()
     };
+    if network.shelves > 0.0 {
+        shelve_walls(land, formed, network.shelves, seed);
+    }
     lines
         .into_iter()
         .enumerate()
@@ -727,6 +787,65 @@ fn lay_path(
         jumps,
         ledges: Vec::new(),
     })
+}
+
+/// Break every wall into small shelves, some of them missing, that rise and dip
+/// along it. They are only cut in, so nothing hangs off the wall.
+fn shelve_walls(land: &mut CarveOutput, formed: &mut Formed, amount: f32, seed: u32) {
+    let ground = land.height.clone();
+    let (cols, cell) = (ground.width as usize, ground.cell_size);
+    // Height from one shelf to the next: a hop, or what the grid can hold.
+    let rise = (9.0 * cell).max(2.2);
+    let reach = cell.max(0.8);
+    let missing = 0.30 - 0.60 * amount.clamp(0.0, 1.0);
+    let mut cut = vec![[0.0_f32; 2]; ground.data.len()];
+    fill_rows(cols, &mut cut, |z, row| {
+        for (x, out) in row.iter_mut().enumerate() {
+            let i = z * cols + x;
+            let at = ground.cell_world_pos(x as u32, z as u32);
+            let h = |dx, dz| ground.sample_bilinear(at + Vec2::new(dx, dz));
+            let slope = Vec2::new(
+                h(reach, 0.0) - h(-reach, 0.0),
+                h(0.0, reach) - h(0.0, -reach),
+            )
+            .length()
+                / (2.0 * reach);
+            let water = land.channel.get_f32(x as u32, z as u32);
+            let wall = smoothstep(0.7, 1.05, slope)
+                * (1.0 - smoothstep(6.0, 10.0, slope))
+                * (1.0 - formed.footprint[i])
+                * (1.0 - smoothstep(0.5, 0.95, water));
+            if wall <= 0.0 {
+                continue;
+            }
+            let sway = 1.6 * fractal(at.x, at.y, rise * 8.0, 2, seed ^ 0x5E1F);
+            let step = ground.data[i] / rise + sway;
+            // Uneven from one shelf to the next.
+            let step = step + 0.2 * libm::sinf(step * 2.3);
+            let (level, up) = (step.floor(), step - step.floor());
+            let own = level * 37.0;
+            let there = fractal(at.x + own, at.y - own, rise * 4.5, 2, seed ^ 0x1ED6);
+            let there = wall * smoothstep(missing - 0.06, missing + 0.10, there);
+            // Flat for most of the way up, then a short steep face.
+            let flat = 0.68;
+            let shape = if up < flat {
+                0.12 * up
+            } else {
+                0.12 * flat + (up - flat) / (1.0 - flat) * (1.0 - 0.12 * flat)
+            };
+            let rough = 0.06 * rise * fractal(at.x, at.y, rise * 0.7, 2, seed ^ 0x90A7);
+            let depth = ((up - shape) * rise + rough).max(0.0) * there;
+            let floor = smoothstep(0.02, 0.12, up) * (1.0 - smoothstep(flat - 0.1, flat, up));
+            *out = [depth, 0.5 * there * floor];
+        }
+    });
+    for (i, [depth, dust]) in cut.into_iter().enumerate() {
+        let level = land.height.data[i] - depth;
+        land.height.data[i] = level;
+        land.rock.data[i] = land.rock.data[i].min(level);
+        formed.fill[i] = formed.fill[i].min(level - land.rock.data[i]);
+        formed.trodden[i] = formed.trodden[i].max(dust);
+    }
 }
 
 /// Bench the path into the slope: cut on the uphill side, packed out below.
@@ -995,6 +1114,7 @@ mod tests {
             bikes: amount(PathKind::Bike),
             animals: amount(PathKind::Animal),
             climbs: amount(PathKind::Climb),
+            shelves: 0.0,
             ..Default::default()
         }
     }
@@ -1036,6 +1156,51 @@ mod tests {
                 assert!(rise < 2.4, "{rise} m from one ledge to the next");
             }
         }
+    }
+
+    #[test]
+    fn shelves_all_over_a_wall_are_cut_in_and_leave_the_flats_alone() {
+        let network = |shelves| PathNetwork {
+            tracks: 0.0,
+            bikes: 0.0,
+            animals: 0.0,
+            climbs: 0.0,
+            shelves,
+            ..Default::default()
+        };
+        let (bare, broken) = (
+            form(network(0.0)).land.height,
+            form(network(0.7)).land.height,
+        );
+        let at = |land: &HeightField, x: u32, z: u32| land.data[(z * land.width + x) as usize];
+        let (mut wall, mut stands) = (0, [0, 0]);
+        for z in 2..298 {
+            for x in 2..298 {
+                let slope = |land: &HeightField, d: u32| {
+                    let run = 2.0 * d as f32 * land.cell_size;
+                    Vec2::new(
+                        at(land, x + d, z) - at(land, x - d, z),
+                        at(land, x, z + d) - at(land, x, z - d),
+                    )
+                    .length()
+                        / run
+                };
+                assert!(at(&broken, x, z) <= at(&bare, x, z) + 1e-3);
+                let steep = slope(&bare, 2);
+                if steep > 1.2 {
+                    wall += 1;
+                    stands[0] += usize::from(slope(&bare, 1) < 0.8);
+                    stands[1] += usize::from(slope(&broken, 1) < 0.8);
+                } else if steep < 0.3 {
+                    assert!((at(&broken, x, z) - at(&bare, x, z)).abs() < 0.3);
+                }
+            }
+        }
+        assert!(wall > 1000);
+        assert!(
+            stands[1] * 6 > wall && stands[1] > stands[0] * 3,
+            "footing on {stands:?} of {wall} wall cells"
+        );
     }
 
     #[test]

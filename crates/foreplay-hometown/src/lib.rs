@@ -19,6 +19,8 @@ pub mod solver;
 pub mod wreck;
 #[cfg(feature = "render")]
 pub mod render;
+#[cfg(feature = "studio")]
+pub mod studio;
 
 #[cfg(test)]
 mod tests;

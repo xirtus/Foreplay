@@ -5,6 +5,7 @@
 //! - [`species`], [`grow`]: growth recipes and the tree grower.
 pub mod dynamics;
 pub mod env;
+pub mod floor;
 pub mod flowers;
 pub mod grass;
 pub mod grow;
@@ -17,6 +18,7 @@ pub mod render;
 pub mod rng;
 pub mod rocks;
 pub mod species;
+pub mod stones;
 pub mod splat;
 pub mod understory;
 pub mod viewer;
@@ -50,8 +52,9 @@ pub fn grow_all(seed: u64) -> Vec<TreeModel> {
     let mut jobs = Vec::new();
     for (si, sp) in species::ALL.iter().enumerate() {
         for v in 0..species::VARIANTS[si] {
+            let grown = species::VARIANTS[si] - species::YOUNG[si];
             jobs.push((
-                *sp,
+                if v < grown { *sp } else { species::young(sp) },
                 seed.wrapping_mul(1_000_003)
                     .wrapping_add((si * 64 + v) as u64),
             ));

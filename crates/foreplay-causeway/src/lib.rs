@@ -13,6 +13,8 @@
 //!
 //! Without features nothing here knows about a graphics card.
 
+#[cfg(feature = "render")]
+pub mod bank;
 pub mod fracture;
 pub mod land;
 pub mod lie;

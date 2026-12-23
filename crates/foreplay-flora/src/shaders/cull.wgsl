@@ -10,6 +10,10 @@
 @group(0) @binding(5) var<storage, read_write> args: array<atomic<u32>>;
 
 const NB: u32 = 5u;
+const FERN: u32 = 9u;           // species::FIRST_UNDERSTORY
+const HAZEL: u32 = 10u;
+// species below this are broadleaf trees
+const BROADLEAVES: u32 = 4u;
 const CAP1: f32 = 0.3;
 const CAP2: f32 = 0.09;
 const CAP3: f32 = 0.03;
@@ -34,6 +38,10 @@ fn cull(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let a = archs[t.arch];
     let base = vec3<f32>(t.px, t.py, t.pz);
+    // near the eye the ferns are Tessera's (floor.rs)
+    if (a.species == FERN && distance(base.xz, frame.lod_pos.xz) < frame.shadow_dir.w) {
+        return;
+    }
     var c = base + vec3<f32>(0.0, a.height * 0.5 * t.scale, 0.0);
     var r = a.radius * t.scale;
     if (t.fall > 0.0) {
@@ -53,7 +61,7 @@ fn cull(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     // leaves per square pixel of the plant's projected height, at least a handful
     let want = max(frame.lod.x * m * m, 24.0);
-    let frac = clamp(want / f32(max(a.leaf_count, 1u)), 0.0005, 1.0);
+    var frac = clamp(want / f32(max(a.leaf_count, 1u)), 0.0005, 1.0);
     // small plants switch to impostors later (in pixels)
     let small = clamp(a.height * t.scale / 18.0, 0.35, 1.0);
     let imp_lo = frame.lod.y * small;
@@ -71,6 +79,13 @@ fn cull(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     if (is_log && m < frame.lod.w * 4.0) {
         return;
+    }
+    // a shrub or young tree close by keeps its thin stems and many leaves near their own size
+    let close = smoothstep(50.0, 220.0, m);
+    if (a.species == HAZEL) {
+        frac = max(frac, 0.7 * close);
+    } else if (a.species < BROADLEAVES && a.height * t.scale < 11.0) {
+        frac = max(frac, 0.4 * close);
     }
     var level = 3u;
     if (frac > CAP1) {
