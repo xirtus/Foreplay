@@ -6,7 +6,7 @@ use foreplay_metro::solid::{closed, standing};
 use foreplay_metro::station::{StationSpec, station, station_whole};
 use foreplay_metro::tunnel::tunnel_whole;
 use foreplay_metro::works::{Finish, Works};
-use foreplay_polyamour::demolish::demolishable;
+use foreplay_polyamour::demolish::{Findings, demolishable};
 use std::collections::HashMap;
 
 /// Kinds of finish whose shapes are open, with how many shapes and pieces.
@@ -52,6 +52,11 @@ fn a_whole_house_is_made_of_closed_solids_that_stand() {
         assert!(full.model.pieces.len() < 60_000 && bears < 20_000);
         assert!(adrift.is_empty());
         assert!(open_ones(&full).is_empty());
+        let found = Findings::of(&full.model);
+        for i in found.adrift.iter().chain(&found.floating).take(12) {
+            let (i, b) = (*i as usize, &boxes[*i as usize]);
+            println!("  hangs {:?} at {:.2} half {:.2}", full.coats[i].finish, b.center, b.half);
+        }
         demolishable(&full.model).unwrap();
     }
 }

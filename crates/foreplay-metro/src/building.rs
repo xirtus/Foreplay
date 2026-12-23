@@ -714,6 +714,7 @@ fn rooms(w: &mut Works, s: &BuildingSpec, whole: bool) {
             w.block(v(x + 0.75, f[k] + 1.3, z), v(x + 1.35, f[k] + 2.1, z + 0.03), 0.004, coat(F::Print, 0.25 + 0.4 * r(7 + i) as f32, 0.30, 0.28));
             if r(10 + i) > 0.55 {
                 let at = v(x, f[k + 1] - 0.95, z * 0.5);
+                w.block(at + v(-0.006, 0.09, -0.006), at + v(0.006, 0.60, 0.006), 0.001, coat(F::Polished, 0.45, 0.32, 0.12));
                 w.add(moved(lathe(&[p2(0.0, 0.10), p2(0.09, 0.09), p2(0.15, 0.0), p2(0.09, -0.09), p2(0.0, -0.10)], DVec3::ZERO, 20), DMat3::IDENTITY, at), coat(F::Lamp, 5.0, 3.6, 2.1));
                 w.lamps.push(crate::works::Lamp { center: at - DVec3::Y * 0.11, half_u: v(0.14, 0.0, 0.0), half_v: v(0.0, 0.0, 0.14), light: Vec3::new(16.0, 11.5, 6.7) });
             }
