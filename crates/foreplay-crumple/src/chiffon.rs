@@ -347,14 +347,15 @@ fn inside(b: &mut Bench) {
         let slat = (s * 15.0).fract();
         0.014 * (1.0 - in_) + in_ * 0.013 * (1.0 - (2.0 * slat - 1.0).abs().powi(6)) + 0.030 * ease(0.70, 0.95, q.abs()) * ease(0.02, 0.2, s) * ease(0.80, 0.70, s)
     };
+    // the one in the middle sits higher, over the tunnel
     let mut seat = |n: &str, x: f32, y: f32, lift: f32, kg: f32| {
-        let spine = [[1.600, 0.225], [1.640, 0.300], [1.760, 0.336], [1.980, 0.300], [2.190, 0.272], [2.285, 0.300], [2.345, 0.420], [2.420, 0.600], [2.500, 0.770], [2.530, 0.835], [2.556, 0.845]].map(|[a, z]| [a + x, 0.2 + (z - 0.2) * lift]);
+        let spine = [[1.600, 0.225], [1.640, 0.300], [1.760, 0.336], [1.980, 0.300], [2.190, 0.272], [2.285, 0.300], [2.345, 0.420], [2.420, 0.600], [2.500, 0.770], [2.530, 0.835], [2.556, 0.845]].map(|[a, z]| [a + x, 0.2 + (z - 0.2) * lift + if y == 0.0 { 0.042 } else { 0.0 }]);
         let (pad, shell) = shell_seat(&spine, |s| 0.235 - 0.012 * ease(0.4, 0.6, s) - 0.060 * ease(0.70, 1.0, s), pads, |a, w, z| c(a, y + w, z));
         b.lump(n, pad.with(&shell), Finish::Leather, kg, n);
     };
     seat("driver's seat", 0.0, 0.0, 1.0, 15.0);
     seat("passenger seat ~", 0.215, 0.500, 0.76, 13.0);
-    b.lump("seat pedestal", boxed(c(1.960, 0.0, 0.232), [0.150, 0.035, 0.24], 0.02), Finish::Black, 4.0, "driver's seat");
+    b.lump("seat pedestal", boxed(c(1.960, 0.0, 0.245), [0.150, 0.045, 0.24], 0.02), Finish::Black, 4.0, "driver's seat");
     b.inner("belt buckle", boxed(c(2.215, 0.262, 0.330), [0.010, 0.045, 0.014], 0.006), Finish::Red, 0.2, "driver's seat");
     let hump = |y: f32| 0.112 * ease(0.150, 0.085, y.abs());
     b.rides("carpet", Mesh::grid(60, 60, |s, t| { let (x, y) = (1.200 + 1.610 * s, -0.755 + 1.51 * t); c(x, y, 0.180 + hump(y)) }), Finish::Carpet, 9.0, "floor");
