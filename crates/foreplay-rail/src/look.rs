@@ -6,7 +6,11 @@
 
 use crate::model::{Shape, chance, mix};
 use bevy_math::{Vec2, Vec3};
+use matsynth::carpet::{Carpet, Design, weave};
+use matsynth::pile::{PILES, Pile, stand};
+use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
+use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 
 /// The sort of surface. The tint of a [`Finish`] is its main colour, linear.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -49,6 +53,9 @@ pub enum Kind {
     Damask,
     /// Woven wool carpet with a border.
     Carpet,
+    /// Carpet tied knot by knot to fit its floor: the design (as in `matsynth::carpet::Design::ALL`)
+    /// plus four times the colourway, 0 to 2. Its wool brings its own colours; the tint does nothing.
+    Persian(u8),
     /// White table linen with woven ornament.
     Linen,
     Lace,
@@ -130,6 +137,13 @@ pub mod of {
     pub const CORD: Finish = finish(Kind::Cord, 0.62, 0.40, 0.13);
 }
 
+/// Silk velvet of the seats and curtains, and the wool of the floors.
+pub const VELVET: Pile = PILES[0].1;
+pub const PLUSH: Pile = PILES[1].1;
+pub const WOOL: Pile = PILES[3].1;
+/// Silk lying flat in a satin.
+pub const SILK: Pile = PILES[4].1;
+
 /// Everything a renderer needs to know at a point.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Surface {
@@ -141,6 +155,11 @@ pub struct Surface {
     pub coat_rough: f32,
     /// Light caught by fibres that stand on end.
     pub sheen: f32,
+    /// Share of it that is velvet or carpet: standing fibres, which way they point (in the space of
+    /// the piece) and what they are. Light them with [`matsynth::pile::glance`].
+    pub pile: f32,
+    pub nap: Vec3,
+    pub fibre: Pile,
     /// Share of light that goes straight through, tinted by `base`.
     pub clear: f32,
     pub glow: Vec3,
@@ -187,6 +206,29 @@ pub fn fbm(p: Vec3, s: u32, octaves: u32) -> f32 {
 fn step(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+/// Wool pile over a colour already there.
+fn wool(s: &mut Surface, seed: u32, p: Vec3, n: Vec3, px: f32) {
+    let here = stand(&WOOL, p.to_array(), n.to_array(), [0.0, 0.0, 1.0], seed, px);
+    s.base *= here.tone;
+    s.rough = 0.95;
+    s.sheen = 0.35;
+    s.pile = 1.0;
+    s.nap = Vec3::from(here.way);
+    s.fibre = WOOL;
+}
+
+/// The carpet of this sort and size; tied once, then kept.
+fn tied(sort: u8, size: Vec2) -> Arc<Carpet> {
+    type Kept = RwLock<HashMap<(u8, [u32; 2]), Arc<Carpet>>>;
+    static KEPT: LazyLock<Kept> = LazyLock::new(Kept::default);
+    let key = (sort, size.to_array().map(f32::to_bits));
+    if let Some(c) = KEPT.read().unwrap_or_else(PoisonError::into_inner).get(&key) {
+        return c.clone();
+    }
+    let mut all = KEPT.write().unwrap_or_else(PoisonError::into_inner);
+    all.entry(key).or_insert_with(|| Arc::new(weave(Design::ALL[usize::from(sort % 4)], size.to_array(), u32::from(sort / 4)))).clone()
 }
 
 /// How much of a detail `size` wide is left when a pixel is `px` wide.
@@ -310,6 +352,15 @@ impl Lie {
     fn grain(self, p: Vec3) -> Vec3 {
         Vec3::new(p[self.long], p[self.mid], p[self.thin])
     }
+    /// The way the threads run on the wide side: up where `on` is 1, across where it is 0.
+    fn up(self, on: f32) -> Vec3 {
+        let (across, up) = match self.thin {
+            1 => (Vec3::X, Vec3::Z),
+            0 => (Vec3::Z, Vec3::Y),
+            _ => (Vec3::X, Vec3::Y),
+        };
+        if on > 0.5 { up } else { across }
+    }
     /// Across and up the wide side.
     fn flat(self, p: Vec3) -> Vec2 {
         match self.thin {
@@ -375,7 +426,7 @@ pub fn shade(shape: &Shape, seed: u32, p: Vec3, n: Vec3, px: f32) -> Surface {
     let tint = Vec3::from(f.tint);
     let half = shape.half;
     let lie = Lie::new(half);
-    let mut s = Surface { base: tint, metal: 0.0, rough: 0.5, coat: 0.0, coat_rough: 0.04, sheen: 0.0, clear: 0.0, glow: Vec3::ZERO, normal: n };
+    let mut s = Surface { base: tint, metal: 0.0, rough: 0.5, coat: 0.0, coat_rough: 0.04, sheen: 0.0, pile: 0.0, nap: n, fibre: VELVET, clear: 0.0, glow: Vec3::ZERO, normal: n };
     // bends the normal down the slope of a height, in metres
     let bump = |s: &mut Surface, step: f32, height: &dyn Fn(Vec3) -> f32| {
         let step = step.max(px * 0.7);
@@ -526,33 +577,41 @@ pub fn shade(shape: &Shape, seed: u32, p: Vec3, n: Vec3, px: f32) -> Surface {
             s.coat_rough = 0.2;
         }
         Kind::Velvet | Kind::Genoa => {
-            let brushed = fbm(p * 7.0, seed, 3) - 0.5;
+            // brushed downwards, and on a seat towards the front
+            let way = |p: Vec3| stand(&VELVET, p.to_array(), n.to_array(), Vec3::new(0.0, -1.0, 0.45).to_array(), seed, px);
             let mut pile = 1.0;
             if f.kind == Kind::Genoa {
                 let d = damask(uv / 0.17 + Vec2::new(0.0, 0.3));
                 pile = 1.0 - step(-px * 4.0, px * 4.0 + 0.006, d);
-                if d > 0.0 && pile < 0.5 {
-                    // satin ground, woven
-                    s.rough = 0.42;
-                }
             }
             let ground = tint.lerp(Vec3::new(0.62, 0.44, 0.20), 0.80);
-            let lean = 0.72 + 0.75 * brushed;
-            s.base = ground.lerp(tint * lean, pile);
+            let here = way(p);
+            s.base = ground.lerp(tint * here.tone, pile);
+            s.pile = pile;
+            s.nap = Vec3::from(here.way);
+            // the satin ground is woven; sheen and roughness for renderers that know no pile
+            s.rough = 0.42 + 0.48 * pile;
             s.sheen = pile;
-            s.rough = 0.45 + 0.45 * pile;
-            bump(&mut s, 0.0012, &|p| {
-                let up = if f.kind == Kind::Genoa { step(0.02, -0.02, damask(lie.flat(p) / 0.17 + Vec2::new(0.0, 0.3))) } else { 1.0 };
-                up * 0.0011 + noise(p * 900.0, 3) * 0.00025 * seen(0.001, px)
-            });
+            if px < 0.003 || f.kind == Kind::Genoa {
+                bump(&mut s, 0.0004, &|p| {
+                    let up = if f.kind == Kind::Genoa { step(0.02, -0.02, damask(lie.flat(p) / 0.17 + Vec2::new(0.0, 0.3))) } else { 1.0 };
+                    up * (0.0011 + way(p).height)
+                });
+            }
         }
         Kind::Damask => {
             let d = damask(uv / 0.21 + Vec2::new(0.0, 0.45));
             let on = 1.0 - step(-0.008, 0.008 + px * 4.0, d);
             let weave = ((uv.x * 2600.0).sin() * (uv.y * 2600.0).sin()) * 0.08 * seen(0.0024, px);
-            s.base = (tint * 0.62).lerp(tint * 1.35, on) * (1.0 + weave);
+            // one silk: warps on top in the figure, wefts in the ground
+            s.base = tint * (1.05 + 0.95 * on) * (1.0 + weave);
             s.rough = 0.62 - 0.2 * on;
             s.sheen = 0.5;
+            s.pile = 1.0;
+            s.fibre = SILK;
+            let slub = 0.10 * noise(Vec3::new(uv.x * 900.0, uv.y * 11.0, 0.5), seed);
+            let run = (lie.up(on) + n * slub).normalize_or(n);
+            s.nap = (run - n * run.dot(n) * 0.5).normalize_or(n);
             bump(&mut s, 0.001, &|p| step(0.02, -0.02, damask(lie.flat(p) / 0.21 + Vec2::new(0.0, 0.45))) * 0.0003);
         }
         Kind::Carpet => {
@@ -592,9 +651,17 @@ pub fn shade(shape: &Shape, seed: u32, p: Vec3, n: Vec3, px: f32) -> Surface {
             }
             s.base *= 0.75 + 0.5 * noise(Vec3::new(uv.x, uv.y, 0.0) * 700.0, seed) * seen(0.0015, px) + 0.25 * (1.0 - seen(0.0015, px));
             s.base *= 0.88 + 0.24 * fbm(Vec3::new(k.x * 2.0, k.y * 30.0, 0.0), seed, 2);
-            s.rough = 0.95;
-            s.sheen = 0.35;
+            wool(&mut s, seed, p, n, px);
             bump(&mut s, 0.0008, &|p| noise(p * 650.0, 3) * 0.0011 * seen(0.0015, px));
+        }
+        Kind::Persian(sort) => {
+            let c = tied(sort, Vec2::new(hu, hv) * 2.0);
+            let at = |uv: Vec2| c.look([uv.x.clamp(1e-3 - hu, hu - 1e-3), uv.y.clamp(1e-3 - hv, hv - 1e-3)], px);
+            s.base = Vec3::from(at(uv).albedo) * 1.25;
+            wool(&mut s, seed, p, n, px);
+            if px < 0.004 {
+                bump(&mut s, 0.0008, &|p| at(lie.flat(p)).height);
+            }
         }
         Kind::Linen | Kind::Lace => {
             let d = damask(uv / 0.13);

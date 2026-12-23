@@ -4,7 +4,7 @@
 
 use super::kit::{Fit, Guard, Head, Laced, Tread, Tubes, Tyre, cable, casting, chain, column, fins, headlamp, hex, hexes, hollow, laced, lace, light_alloy, plastic, pod, sprocket, pitch_r, tube_steel};
 use super::moto::{Fork, Hands, bars, mirror, peg};
-use super::Cycle;
+use super::{Cycle, Stand, Ways};
 use crate::kit::{Bench, Car, Drives, Finish, Piece, Trim, at, boxed, ellipse, metal, rod, turned};
 use crate::rig::Fix;
 use crate::shape::{Mesh, ease, path};
@@ -33,7 +33,9 @@ pub const CYCLE: Cycle = Cycle {
         head: Vec3::new(0.0, 1.05, -0.7757),
         up: Vec3::new(0.0, std::f32::consts::FRAC_1_SQRT_2, -std::f32::consts::FRAC_1_SQRT_2),
         cranks: None,
+        springs: [0.130, 0.0],
     },
+    ways: Ways { stand: Stand::Side, dirt: false, turns: None, fixed: false },
 };
 
 fn make() -> (Vec<Piece>, Vec<Fix>) {

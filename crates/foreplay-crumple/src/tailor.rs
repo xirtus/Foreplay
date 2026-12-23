@@ -77,6 +77,16 @@ impl Form {
         self.meet(self.c(self.tail + 0.25, y, z), Vec3::Z, off)
     }
 
+    /// The skin seen from inside, looking out along `d`.
+    pub fn from(&self, o: Vec3, d: Vec3) -> Vec3 {
+        let (mut a, mut b) = (0.0, 3.0);
+        for _ in 0..24 {
+            let m = (a + b) * 0.5;
+            if self.far(o + d * m) < 0.0 { a = m } else { b = m }
+        }
+        o + d * a
+    }
+
     /// The nearest place at least `deep` under the skin.
     pub fn tuck(&self, mut p: Vec3, deep: f32) -> Vec3 {
         for _ in 0..60 {
@@ -686,7 +696,7 @@ pub fn opened(car: &str, parts: &[Piece]) -> Vec<Option<(Vec3, Quat)>> {
         let wide = leaf.mesh.points.iter().map(|q| q.x.abs()).fold(0.0, f32::max);
         Some(match car {
             // on the backbone of the roof, up like wings
-            "damask" => (Vec3::new(0.215 * s, 1.118, 0.0), Quat::from_axis_angle(Vec3::NEG_Z, -s * 1.42)),
+            "damask" | "damask-v2" => (Vec3::new(0.215 * s, 1.118, 0.0), Quat::from_axis_angle(Vec3::NEG_Z, -s * 1.42)),
             // forward, up and out, on one strut
             "charmeuse" => (Vec3::new(0.80 * s, 0.52, fore - 0.02), Quat::from_axis_angle(Vec3::new(0.93, -0.30 * s, -0.22 * s).normalize(), 1.18)),
             _ => (Vec3::new((wide - 0.045) * s, 0.0, fore - 0.012), Quat::from_rotation_y(-s * 1.10)),

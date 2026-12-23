@@ -506,7 +506,7 @@ pub fn seated_statue(s: &SeatedSpec) -> Result<BuildingModel, String> {
     for v in &mut f.vertices {
         v.pos = (DVec3::from(v.pos.map(f64::from)) + shift).as_vec3().to_array();
     }
-    plates(&mut m, &f, s.height * 0.34, st);
+    plates(&mut m, &f, s.height * 0.34, s.height * 0.045, st);
     Ok(m)
 }
 
