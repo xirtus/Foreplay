@@ -357,12 +357,12 @@ fn tower(m: &mut BuildingModel, b: &mut Blocks, c: DVec3, d: &TowerDims) {
         ashlar(m, b, &f, [-e, e], [d.road, d.road + d.arch[1] * 0.55], &[], &portland);
     }
     let top = d.road + d.arch[1] * 0.55;
-    m.block(c + v3(-d.hx + wall, top, -d.arch[0] * 0.5), c + v3(d.hx - wall, d.road + d.arch[1] + 0.4, d.arch[0] * 0.5), 0.0, Stuff::Dark);
+    crate::city_street::bays(m, c + v3(-d.hx + wall, top, -d.arch[0] * 0.5), c + v3(d.hx - wall, d.road + d.arch[1] + 0.4, d.arch[0] * 0.5), 0.0, Stuff::Dark, 6.0);
     // dark inside: the tower has floors and stairs we do not model
     m.bears = false;
     let (ix, iz) = (d.hx - wall, d.hz - wall);
-    m.block(c + v3(-ix, d.base, -iz), c + v3(ix, d.road - 0.4, iz), 0.0, Stuff::Dark);
-    m.block(c + v3(-ix, d.road + d.arch[1] + 0.4, -iz), c + v3(ix, d.eave + 0.2, iz), 0.0, Stuff::Dark);
+    crate::city_street::bays(m, c + v3(-ix, d.base, -iz), c + v3(ix, d.road - 0.4, iz), 0.0, Stuff::Dark, 6.0);
+    crate::city_street::bays(m, c + v3(-ix, d.road + d.arch[1] + 0.4, -iz), c + v3(ix, d.eave + 0.2, iz), 0.0, Stuff::Dark, 6.0);
     for s in [-1.0, 1.0] {
         let (a, bb) = (s * (d.arch[0] * 0.5 + 0.9), s * iz);
         m.block(c + v3(-ix, d.road, a.min(bb)), c + v3(ix, d.road + d.arch[1] + 0.4, a.max(bb)), 0.0, Stuff::Dark);

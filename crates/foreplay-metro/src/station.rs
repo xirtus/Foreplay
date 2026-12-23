@@ -415,6 +415,15 @@ pub fn station(s: &StationSpec) -> Works {
     w
 }
 
+/// The station in the pieces it is built of, for when it is about to be broken: see [`crate::solid`].
+#[must_use]
+pub fn station_whole(s: &StationSpec) -> Works {
+    let mut w = station(s);
+    let (l, z) = (s.half_length(), s.wall());
+    crate::solid::dismantle(&mut w, vec![p2(-l, -z), p2(l, -z), p2(l, z), p2(-l, z)], INVERT, ROOF - INVERT);
+    w
+}
+
 fn platform(w: &mut Works, s: &StationSpec) {
     let (l, p, e, z1) = (s.half_length(), s.platform, s.edge(), s.wall());
     let grey = |k: u32| {
@@ -537,10 +546,11 @@ fn wall(w: &mut Works, s: &StationSpec) {
     w.block(v(-l, INVERT, z + 0.12), v(l, COVER, z + 0.5), 0.004, coat(F::Concrete, 0.3, 0.3, 0.28));
 }
 
-/// One jack arch between two beams, running along Z from `z0` to `z1`, middle at x = 0.
+/// One jack arch between two beams, seen from below, running along Z from `z0` to `z1`, middle at
+/// x = 0.
 fn jack(z0: f64, z1: f64) -> PieceMesh {
     let half = BENT * 0.5 - 0.012;
-    let arc: Vec<DVec2> = (0..=16).map(|i| {
+    let arc: Vec<DVec2> = (0..=16).rev().map(|i| {
         let t = f64::from(i) / 8.0 - 1.0;
         p2(t * half, 0.050 + 0.19 * (1.0 - t * t).sqrt().powf(1.15))
     }).collect();

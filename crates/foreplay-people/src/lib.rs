@@ -62,6 +62,7 @@ pub mod body_types;
 mod breast;
 pub mod extremities;
 pub mod face;
+pub mod grip;
 pub mod inner_body;
 pub mod inner_rig;
 pub mod jiggle;
