@@ -34,3 +34,28 @@ fn a_car_from_a_file_folds_the_same_way_against_a_wall() {
     let (again, ..) = crash(read);
     assert!((again - far).abs() < 1e-6, "{again} and {far}");
 }
+
+/// With the people sitting over the wheels there is less nose to fold, but there is some, and the
+/// cab must not come back like a ball.
+#[test]
+fn the_vans_fold_at_the_nose_and_stay_there() {
+    for car in [foreplay_crumple::calico::CAR, foreplay_crumple::twill::CAR] {
+        let p = Pattern::new(&car);
+        let front = p.bounds.1.z;
+        let mut w = Wreck::new(Arc::new(p));
+        w.place(Vec3::ZERO, Quat::IDENTITY, Vec3::Z * 13.0, Vec3::ZERO);
+        let wall = Face { whose: Whose::World, at: Vec3::Z * front, normal: Vec3::NEG_Z, velocity: Vec3::ZERO, friction: 0.5 };
+        let faces: Vec<_> = (0..w.at.len() as u32).map(|i| (i, wall)).collect();
+        let mut far = 0.0f32;
+        for _ in 0..(0.15 / STEP) as usize {
+            w.step(&faces);
+            far = far.max(w.pose().0.z);
+        }
+        w.sort_out();
+        let back = w.cabin().z;
+        println!("{}: crushed {far:.2} m, then {back:.2} m/s", car.name);
+        assert!((0.15..0.75).contains(&far), "{} crushed by {far} m", car.name);
+        assert!((-3.5..0.5).contains(&back), "{} left the wall at {back} m/s", car.name);
+        assert!(w.skin().0.iter().all(|x| x.is_finite()));
+    }
+}

@@ -572,7 +572,7 @@ fn armchair(x: f32, y: f32, h: f32, floor: f32, arms: [bool; 2]) -> (Mesh, Mesh)
         c(x + p.x, y + wide * q, h + p.y)
     });
     let under = Mesh::grid(20, 20, |s, t| c(x - 0.225 + 0.46 * s, y + 0.220 * (t * 2.0 - 1.0), h - 0.115 - 0.02 * (s * PI).sin()));
-    let back = Mesh::grid(20, 16, |s, t| { let q = t * 2.0 - 1.0; c(x + 0.255 + 0.170 * s - 0.018 * q * q, y + 0.225 * q, h - 0.070 + 0.590 * s) });
+    let back = Mesh::grid(20, 16, |s, t| { let q = t * 2.0 - 1.0; c(x + 0.255 + 0.170 * s - 0.060 * q.powi(4), y + (0.222 - 0.045 * ease(0.62, 1.0, s)) * q, h - 0.070 + (0.590 - 0.050 * q.powi(6)) * s) });
     let head = boxed(Vec3::ZERO, [0.128, 0.088, 0.048], 0.046).turned(Quat::from_rotation_x(-0.14)).moved(c(x + 0.418, y, h + 0.690));
     let mut soft = pad.with(&under).with(&back).with(&head);
     let mut hard = Mesh::default();

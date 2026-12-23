@@ -400,7 +400,7 @@ impl CausalFields {
                 let tint = self.rng.next_range_f32(0.9, 1.1);
                 for _ in 0..n {
                     let v = (rand_unit(&mut self.rng) + Vec3::Y * 1.2).normalize() * self.rng.next_range_f32(0.8, 3.0) * (0.6 + strength);
-                    let a = (pos + Vec3::Y * 0.05, v, self.rng.next_range_f32(0.08, 0.2) * (0.7 + strength), [0.52 * tint, 0.45 * tint, 0.35 * tint], 0.2, CausalMaterialKind::Snow, 0.6, 2.2, self.rng.next_range_f32(1.4, 3.2), 4.0, 0.0, 0.3);
+                    let a = (pos + Vec3::Y * 0.05, v, self.rng.next_range_f32(0.08, 0.2) * (0.7 + strength), [0.30 * tint, 0.26 * tint, 0.20 * tint], 0.06, CausalMaterialKind::Snow, 0.6, 2.2, self.rng.next_range_f32(1.4, 3.2), 4.0, 0.0, 0.3);
                     self.spawn(Group::Fx, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
                 }
                 if strength > 0.4 {
