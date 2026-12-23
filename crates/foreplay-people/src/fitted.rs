@@ -67,7 +67,7 @@ pub const FITS: [(&str, Fit); 17] = [
     ("bikini", Fit { bodice: Some(Bodice { front: 0.118, back: 0.215, shape: 1.4, strap: 0.018, under: 0.075, ..SCOOP }), bottom: Some(Bottom { rise: -0.090, cut: 0.165, leg: 0.0 }), ..SUIT }),
     ("bandeau bikini", Fit { bodice: Some(Bodice { strap: 0.0, front: 0.112, back: 0.20, under: 0.075, ..SCOOP }), bottom: Some(Bottom { rise: -0.090, cut: 0.160, leg: 0.0 }), ..SUIT }),
     ("high-waist bikini", Fit { bodice: Some(Bodice { front: 0.108, back: 0.20, shape: 3.0, strap: 0.028, under: 0.080, ..SCOOP }), bottom: Some(Bottom { rise: 0.020, cut: 0.165, leg: 0.0 }), ..SUIT }),
-    ("swim trunks", Fit { bodice: None, bottom: Some(Bottom { rise: -0.085, cut: 0.0, leg: 0.27 }), loose: 0.016, firm: 1.0, thick: 0.0022 }),
+    ("swim trunks", Fit { bodice: None, bottom: Some(Bottom { rise: -0.085, cut: 0.0, leg: 0.19 }), loose: 0.026, firm: 1.0, thick: 0.0022 }),
     ("jammers", Fit { bodice: None, bottom: Some(Bottom { rise: -0.080, cut: 0.0, leg: 0.40 }), ..SUIT }),
     // underwear
     ("briefs", Fit { bodice: None, bottom: Some(Bottom { rise: -0.080, cut: 0.130, leg: 0.0 }), firm: 1.0, ..SUIT }),
@@ -102,6 +102,8 @@ pub struct Fitted {
     next: Vec<Vec<u32>>,
     firm: f32,
     skin_tris: Vec<[u32; 3]>,
+    /// Points on the hem and the two beside each along it.
+    rim: Vec<(u32, [u32; 2])>,
     /// Metres inside the cloth, per point of the skin.
     cover: Vec<f32>,
 }
@@ -114,7 +116,7 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
 impl Fit {
     /// Metres inside the garment (below 0: outside) at `p` of the skin, standing with the
     /// arms out and a little down.
-    fn inside(&self, m: &Measures, chest: f32, p: Vec3) -> f32 {
+    fn inside(&self, m: &Measures, [chest, fork]: [f32; 2], p: Vec3) -> f32 {
         let [shoulder, elbow, hip, knee, ankle] = m.joints;
         let x = p.x.abs();
         let side = Vec3::new(x, p.y, p.z);
@@ -163,11 +165,11 @@ impl Fit {
                 // from the gusset up to the side: hollow in front, full behind
                 let wide = hip.x + 0.085;
                 let t = ((x - 0.036) / (wide - 0.036)).clamp(0.0, 1.0);
-                let line = m.crotch + b.cut * if back { 0.30 * t + 0.70 * t.powf(3.0) } else { t.powf(0.80) } - if back { 0.022 * (t * (1.0 - t) * 4.0) } else { 0.0 };
+                let line = fork + b.cut * if back { 0.30 * t + 0.70 * t.powf(3.0) } else { t.powf(0.80) } - if back { 0.022 * (t * (1.0 - t) * 4.0) } else { 0.0 };
                 let slope = if back { 0.6 } else { b.cut / (wide - 0.036) };
                 let d = (p.y - line) / (1.0 + slope * slope).sqrt();
                 // between the legs only the gusset
-                if x < 0.036 { d.max((0.036 - x).min(p.y - m.crotch + 0.014)) } else { d }
+                if x < 0.036 { d.max((0.036 - x).min(p.y - fork + 0.010)) } else { d }
             };
             let _ = knee;
             let d = (top - p.y).min(leg).min(if hand { -0.05 } else { 1.0 });
@@ -188,6 +190,9 @@ impl Fitted {
         let shoulder = m.joints[0];
         // where the chest stands out furthest
         let chest = skin.iter().filter(|p| p.x.abs() < 0.13 && p.y < shoulder.y - 0.06 && p.y > shoulder.y - 0.26).max_by(|a, b| a.z.total_cmp(&b.z)).map_or(shoulder.y - 0.15, |p| p.y);
+        // where the legs part, on the middle line: thighs that touch do not count
+        let fork = skin.iter().filter(|p| p.x.abs() < 0.0015 && p.y > m.joints[3].y && p.y < m.joints[2].y).map(|p| p.y).fold(f32::MAX, f32::min);
+        let fork = if fork < f32::MAX { fork } else { m.crotch };
         let mut rest = skin.clone();
         let mut from: Vec<([u32; 2], f32)> = (0..skin.len() as u32).map(|i| ([i, i], 0.0)).collect();
         // every triangle in four, so that the lines of the cut come out round
@@ -204,18 +209,20 @@ impl Fitted {
             });
             small.extend([[t[0], x, z], [x, t[1], y], [z, y, t[2]], [x, y, z]]);
         }
-        let mut field: Vec<f32> = rest.iter().map(|p| f.inside(&m, chest, *p)).collect();
+        let mut field: Vec<f32> = rest.iter().map(|p| f.inside(&m, [chest, fork], *p)).collect();
         let cover = field[..skin.len()].to_vec();
         // the scissors do not follow every bump
-        let mut round = vec![(0.0f32, 0u32); field.len()];
-        for t in &small {
-            for k in 0..3 {
-                let e = &mut round[t[k] as usize];
-                *e = (e.0 + field[t[(k + 1) % 3] as usize].clamp(-0.03, 0.03), e.1 + 1);
+        for _ in 0..4 {
+            let mut round = vec![(0.0f32, 0u32); field.len()];
+            for t in &small {
+                for k in 0..3 {
+                    let e = &mut round[t[k] as usize];
+                    *e = (e.0 + field[t[(k + 1) % 3] as usize].clamp(-0.03, 0.03), e.1 + 1);
+                }
             }
+            field.iter_mut().zip(&round).for_each(|(v, (sum, n))| if *n > 0 && v.abs() < 0.025 { *v = *v * 0.5 + sum / *n as f32 * 0.5 });
         }
-        field.iter_mut().zip(&round).for_each(|(v, (sum, n))| if *n > 0 && v.abs() < 0.02 { *v = *v * 0.6 + sum / *n as f32 * 0.4 });
-        let mut o = Self { tris: vec![], flat: vec![], edge: vec![], from: vec![], off: vec![], next: vec![], firm: f.firm, skin_tris: person.triangles().to_vec(), cover };
+        let mut o = Self { tris: vec![], flat: vec![], edge: vec![], from: vec![], off: vec![], next: vec![], rim: vec![], firm: f.firm, skin_tris: person.triangles().to_vec(), cover };
         let long = m.joints[2].y - m.joints[4].y;
         // points used so far, and points on the line between two of them
         let mut used: HashMap<u32, u32> = HashMap::new();
@@ -266,6 +273,12 @@ impl Fitted {
                 }
             }
         }
+        let mut ends: HashMap<[u32; 2], u32> = HashMap::new();
+        o.tris.iter().for_each(|t| (0..3).for_each(|k| { let (a, b) = (t[k], t[(k + 1) % 3]); *ends.entry([a.min(b), a.max(b)]).or_default() += 1 }));
+        let mut beside: HashMap<u32, Vec<u32>> = HashMap::new();
+        ends.iter().filter(|e| *e.1 == 1).for_each(|([a, b], _)| { beside.entry(*a).or_default().push(*b); beside.entry(*b).or_default().push(*a) });
+        o.rim = beside.into_iter().filter(|(_, v)| v.len() == 2).map(|(i, v)| (i, [v[0], v[1]])).collect();
+        o.rim.sort_unstable();
         // the flat cloth: unrolled round the trunk, and round each leg
         let hip = m.joints[2];
         o.flat = o.tris.iter().map(|t| {
@@ -312,6 +325,11 @@ impl Fitted {
                 p.push(pi.lerp(pj, *s) + (ni * ni.dot(d) - nj * nj.dot(d)) * (0.5 * s * (1.0 - s)));
                 n.push(ni.lerp(nj, *s).normalize_or(ni));
             }
+        }
+        // the scissors and the elastic make a clean line of the hem
+        for _ in 0..14 {
+            let new: Vec<Vec3> = self.rim.iter().map(|(i, [a, b])| p[*i as usize] * 0.5 + (p[*a as usize] + p[*b as usize]) * 0.25).collect();
+            self.rim.iter().zip(new).for_each(|((i, _), q)| p[*i as usize] = q);
         }
         let floor = p.clone();
         let mut at: Vec<Vec3> = p.iter().zip(&n).zip(&self.off).map(|((p, n), o)| *p + *n * *o).collect();

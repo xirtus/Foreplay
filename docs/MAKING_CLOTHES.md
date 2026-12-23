@@ -26,6 +26,8 @@ Then a `Fabric` (how it hangs), the name of a Matsynth cloth (how it looks), dye
 `Trim`s: collars, lapels, hoods, buttons, zips, pockets, belts, ties, straps, armour plates. Trims are
 laid on the cloth after it has fallen, so they follow every fold. `dressy` runs from 0 (the sofa) to 1 (a night out).
 
+`closet::dress_up(dressy, seed)` picks an outfit and varies its dyes and cut; `Garment::vary` does one garment.
+
 ## Something close to the skin
 
 ```rust

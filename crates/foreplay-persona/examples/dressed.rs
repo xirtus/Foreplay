@@ -8,7 +8,8 @@
 //!
 //! * who: `who=Luca`; clothes: `wear=OUTFIT`, or `wear=jeans+t-shirt` by name, inner first
 //!   (see `foreplay_people::closet`); `list=1` names them all; `under=NAME+NAME` what sits
-//!   on the skin (swimwear, leggings); with that alone, `wear=none`
+//!   on the skin (swimwear, leggings); with that alone, `wear=none`; `pick=SEED dressy=0..1`
+//!   chooses for you
 //! * pose: `raise` (arms out, degrees), `elbow`, `turn`, `step`
 //! * camera: `yaw`, `pitch`, `at=HEIGHT`, `tall=METRES`, `size=W`, `ratio`
 //! * `fine=1` cuts the cloth finer once it hangs, `live=1` wrinkles it by moving first
@@ -23,7 +24,7 @@ use bevy_math::{Vec2, Vec3};
 use foreplay_anatomy::pose::Side;
 use foreplay_drape::shoe::{Panel, Shod, Sole};
 use foreplay_drape::trim::{Piece, Stuff};
-use foreplay_people::closet::{CLOSE, CLOSET, Close, Footwear, Garment, Matter, OUTFITS, Print, Row, Trim, close_fit, footwear, garment};
+use foreplay_people::closet::{CLOSE, CLOSET, Close, Footwear, Garment, Matter, OUTFITS, Print, Row, Trim, close_fit, dress_up, footwear, garment};
 use foreplay_people::fitted::{Fitted, fit};
 use foreplay_people::{Dressed, LivingSkin, Motion};
 use foreplay_persona::face_cast::{cast_member, cast_person};
@@ -425,7 +426,9 @@ fn main() {
         CLOSE.iter().for_each(|g| println!("{}", g.name));
         OUTFITS.iter().for_each(|o| println!("{}: {}", o.0, o.1.join(", ")));
     }
-    let set = clothes(text("wear").unwrap_or("everyday"));
+    let picked = text("pick").map(|n| dress_up(num("dressy", 0.5), n.parse().expect("number")));
+    let set: Vec<&Garment> = picked.as_ref().map_or_else(|| clothes(text("wear").unwrap_or("everyday")), |p| p.0.iter().collect());
+    eprintln!("{}", set.iter().map(|g| g.name).collect::<Vec<_>>().join(", "));
 
     let mut pose = Motion::Idle.pose(&person.anatomy, 0.0);
     pose.rotate_sym("humerus", Z, num("raise", 0.0));
@@ -578,7 +581,7 @@ fn main() {
     let fits: Vec<(Fitted, Bolt, &Close)> = closest.iter().enumerate().map(|(i, c)| (Fitted::cut(&person, &fit(c.fit).expect("fit")).expect("cut"), Bolt::close(c, 40 + i as u32), *c)).collect();
     // shoes, on the feet as they stand
     let outfit = OUTFITS.iter().find(|o| Some(o.0) == text("wear")).map_or("", |o| o.2);
-    let pair = footwear(&text("shoes").unwrap_or(outfit).replace('_', " "));
+    let pair = footwear(&text("shoes").unwrap_or(outfit).replace('_', " ")).or(picked.as_ref().and_then(|p| p.1));
     let stand = person.bone_matrices(&pose).expect("pose");
     let ankles = ["talus.L", "talus.R"].map(|n| {
         let i = foreplay_anatomy::pose::bone_index(&person.anatomy, n).expect("ankle");

@@ -99,7 +99,12 @@ impl Dressed {
 
     /// As [`Self::put_on_loose`], for a [`Design`].
     pub fn wear_loose(&mut self, design: &Design, fabric: &Fabric) {
-        let sewn = design.cut(&self.measures);
+        let mut sewn = design.cut(&self.measures);
+        if !self.worn.is_empty() && !matches!(design.top, Top::Waist { .. }) {
+            // held over the shoulders of what is worn already, then let down
+            let chest = self.measures.joints[0].y - 0.10;
+            sewn.at.iter_mut().for_each(|p| p.y += 0.018 * ((p.y - chest) / 0.08).clamp(0.0, 1.0));
+        }
         self.add(Cut::Made(design.top), sewn, fabric);
     }
 
@@ -116,7 +121,7 @@ impl Dressed {
                 self.cloth.undo(&gathered);
                 let less = k as f32 / 5.0;
                 gathered = self.cloth.gather(0..self.cloth.tris.len(), |p| {
-                    if tuck { Vec2::new(1.0 - 0.42 * less * ((waist + 0.05 - p.y) / 0.05).clamp(0.0, 1.0), 1.0) } else { Vec2::splat(1.0 - 0.13 * less) }
+                    if tuck { Vec2::new(1.0 - 0.42 * less * ((waist + 0.05 - p.y) / 0.05).clamp(0.0, 1.0), 1.0) } else { Vec2::splat(1.0 - 0.17 * less) }
                 });
                 (0..4).for_each(|_| self.cloth.step(&self.body, 1.0 / 60.0));
             }

@@ -133,7 +133,7 @@ pub struct Cloth {
 
 const THREADS: usize = 4;
 /// How far each point looks round, in edges.
-const SEE: f32 = 0.6;
+const SEE: f32 = 0.33;
 
 /// Runs `f` on parts of `n` items at once and joins what they return.
 fn split<T: Send>(n: usize, f: impl Fn(std::ops::Range<usize>, &mut Vec<T>) + Sync) -> Vec<Vec<T>> {

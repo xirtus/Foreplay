@@ -665,6 +665,66 @@ impl Garment {
     }
 }
 
+/// Dyes that go with most things, plain ones first, linear.
+const DYES: [[f32; 3]; 16] = [
+    BLACK, CHARCOAL, NAVY, WHITE, [0.24, 0.245, 0.25], [0.52, 0.44, 0.31], [0.16, 0.115, 0.075], [0.055, 0.095, 0.075],
+    [0.17, 0.018, 0.022], [0.105, 0.060, 0.150], [0.020, 0.16, 0.19], [0.60, 0.22, 0.27], [0.62, 0.34, 0.055], [0.012, 0.10, 0.075], [0.46, 0.055, 0.035], [0.10, 0.16, 0.42],
+];
+
+impl Garment {
+    /// The same kind of garment as another shop would sell it: other dyes, and a cut a
+    /// little longer or shorter, wider or closer. `much` from 0 (this one) to 1.
+    #[must_use]
+    pub fn vary(&self, seed: u32, much: f32) -> Self {
+        let roll = |k: u32| chance(seed as i32, k as i32, 77);
+        let wobble = |k: u32, by: f32| (roll(k) * 2.0 - 1.0) * by * much;
+        let mut g = *self;
+        // denim, prints and patterned knits keep their dyes
+        if g.print == Print::Plain && !g.cloth.contains("denim") && g.cloth != "fair isle" && !g.cloth.contains("assuit") && roll(1) < much * 1.2 {
+            let many = if g.dressy > 0.5 { 16.0 } else { 12.0 };
+            let c = Vec3::from(DYES[(roll(2) * many) as usize % 16]);
+            let ratio = Vec3::from(g.dye[1]) / Vec3::from(g.dye[0]).max(Vec3::splat(1e-3));
+            g.dye = [c.to_array(), (c * ratio).min(Vec3::splat(0.8)).to_array()];
+        }
+        let d = &mut g.design;
+        d.ease = (d.ease + wobble(3, 0.05)).max(d.ease.min(0.0));
+        d.fit = (d.fit + wobble(4, 0.15)).clamp(0.0, 1.0);
+        match &mut d.lower {
+            Lower::Hem { to, flare } => {
+                *to += wobble(5, 0.12);
+                *flare *= 1.0 + wobble(6, 0.3);
+            }
+            Lower::Legs { to, ease, .. } => {
+                if *to < 2.8 {
+                    *to += wobble(5, 0.12);
+                }
+                *ease = (*ease + wobble(6, 0.03)).max(0.02);
+            }
+        }
+        if let Arms::Sleeve { long, wide } = &mut d.arms {
+            if *long < 0.9 {
+                *long += wobble(7, 0.08);
+            }
+            *wide = (*wide + wobble(8, 0.03)).max(0.01);
+        }
+        g
+    }
+}
+
+/// Something to wear, from `dressy` 0 (the sofa) to 1 (a night out): inner first, and the shoes.
+/// The same seed gives the same clothes.
+#[must_use]
+pub fn dress_up(dressy: f32, seed: u32) -> (Vec<Garment>, Option<&'static Footwear>) {
+    let how = |o: &(&str, &[&str], &str)| { let g: Vec<f32> = o.1.iter().filter_map(|n| garment(n)).map(|g| g.dressy).collect(); g.iter().sum::<f32>() / g.len().max(1) as f32 };
+    let best = OUTFITS.iter().enumerate().min_by(|(i, a), (j, b)| {
+        let far = |i: usize, o| (how(o) - dressy).abs() + 0.30 * chance(seed as i32, i as i32, 78);
+        far(*i, *a).total_cmp(&far(*j, *b))
+    });
+    let Some((_, (_, names, shoes))) = best else { return (vec![], None) };
+    let all = names.iter().enumerate().filter_map(|(k, n)| Some(garment(n)?.vary(seed.wrapping_add(31 * k as u32), 0.8))).collect();
+    (all, footwear(shoes))
+}
+
 impl Footwear {
     /// The pair, made for the feet of the posed `skin`; `ankles` are the joints there.
     #[must_use]
@@ -676,6 +736,23 @@ impl Footwear {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn everything_can_be_cut_for_anybody_and_varied() {
+        for p in [crate::PersonRecipe::man(3, 1.90, 98.0), crate::PersonRecipe::woman(4, 1.58, 50.0)] {
+            let m = crate::measure(&crate::Person::new(&p).unwrap()).unwrap();
+            for g in &CLOSET {
+                for seed in 0..3 {
+                    let v = g.vary(seed, seed as f32 * 0.5);
+                    let s = Design { edge: 0.03, ..v.design }.cut(&m);
+                    assert!(s.tris.len() > 80 && s.at.iter().all(|p| p.is_finite()), "{} {seed}: {}", g.name, s.tris.len());
+                    assert!(s.rest.is_empty() || s.rest.len() == s.flat.len());
+                }
+            }
+        }
+        assert!(dress_up(0.0, 1).0.iter().all(|g| g.dressy < 0.6));
+        assert!(dress_up(1.0, 1).0.iter().any(|g| g.dressy > 0.6));
+    }
 
     #[test]
     fn every_outfit_names_garments_that_exist() {
