@@ -29,6 +29,17 @@ pub struct Landmark {
     pub build: fn() -> Result<BuildingModel, String>,
 }
 
+impl Landmark {
+    /// The model with every piece a closed solid that stands or hangs on another, and with all its
+    /// real joints: what a wrecker needs. Takes seconds for the large ones, so keep the result; use
+    /// [`Landmark::build`] for looking.
+    pub fn build_solid(&self) -> Result<BuildingModel, String> {
+        let mut m = (self.build)()?;
+        m.make_solid(0.5);
+        Ok(m)
+    }
+}
+
 /// One line per set.
 pub const SETS: &[(&str, &[Landmark])] = &[
     ("Classical", CLASSICAL),
@@ -54,6 +65,8 @@ pub const SETS: &[(&str, &[Landmark])] = &[
     ("London", crate::city_london::SET),
     ("Paris", crate::city_paris::SET),
     ("Berlin", crate::city_berlin::SET),
+    ("Giza", crate::giza_khufu::SET),
+    ("Giza, the younger pyramids", crate::giza_khafre::SET),
 ];
 
 /// All landmarks of all sets.

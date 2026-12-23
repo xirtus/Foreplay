@@ -121,19 +121,28 @@ fn groove(m: &mut PieceMesh, a: DVec3, b: DVec3, out: DVec3, w: f64, relief: f64
     let (a, b) = (a - t * w * 0.35, b + t * w * 0.35);
     let mid = out * relief;
     let bottom = out * (relief - w * 0.35);
-    let quads = [
-        [a - side + mid, b - side + mid, b + bottom, a + bottom],
-        [a + bottom, b + bottom, b + side + mid, a + side + mid],
-    ];
-    for q in quads {
-        let n = (q[1] - q[0]).cross(q[3] - q[0]).normalize_or_zero();
-        let n = if n.dot(out) < 0.0 { -n } else { n };
+    // a closed wedge: the stroke's face flush with the stone, its edge cut into it
+    let (l0, r0, k0) = (a - side + mid, a + side + mid, a + bottom);
+    let (l1, r1, k1) = (b - side + mid, b + side + mid, b + bottom);
+    let faces: [&[DVec3]; 5] = [&[l0, r0, r1, l1], &[r0, k0, k1, r1], &[k0, l0, l1, k1], &[l0, k0, r0], &[l1, r1, k1]];
+    let c = (a + b) * 0.5 + (mid + bottom) * 0.5;
+    for f in faces {
+        let mut n = (f[1] - f[0]).cross(f[2] - f[0]).normalize_or_zero();
+        let outward = n.dot(f[0] - c) >= 0.0;
+        if !outward {
+            n = -n;
+        }
         let base = m.vertices.len() as u32;
-        for p in q {
+        for p in f {
             m.vertices.push(PieceVertex { pos: p.as_vec3().to_array(), normal: n.as_vec3().to_array(), uv: [0.0, 0.0], edge: 0.0 });
         }
-        // both windings, so the groove shows whichever way the face was built
-        m.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3, base, base + 2, base + 1, base, base + 3, base + 2]);
+        for k in 1..f.len() as u32 - 1 {
+            if outward {
+                m.indices.extend([base, base + k, base + k + 1]);
+            } else {
+                m.indices.extend([base, base + k + 1, base + k]);
+            }
+        }
     }
 }
 
