@@ -63,7 +63,10 @@ rest pose (`crates/foreplay-people/src/body_wrap.rs`):
 2. Our skin is pulled onto the model's (closest points both ways, mostly along the surface normal),
    held together by a stiffness that is eased off round by round, and made stiffer wherever the
    skin starts to fold. Hands ride along on the arms; skin tucked inside the mouth and behind the ears
-   is not matched; between the legs nothing is matched, so our body stays smooth there.
+   is not matched; between the legs only the broad shape is followed (the skin there is 40 times
+   stiffer), so no detail comes across and our body stays smooth. A pull along our own skin's normal
+   reaches across gaps that closest points miss, such as an armpit or a thigh gap that sits higher
+   than ours. Holes in the model (skin cut away under an add-on piece) are never matched.
 3. The offsets are turned back through each vertex's bones into our rest pose and saved as
    `NAME.fpwrap` (110 KB, tenths of a millimetre). `BodyPreset::load` reads it beside `NAME.fpbody`,
    and `preset.person(seed)` adds it on top of the sliders, so the body poses, animates and dresses
