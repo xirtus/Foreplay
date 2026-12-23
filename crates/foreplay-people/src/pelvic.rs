@@ -1154,6 +1154,63 @@ impl PelvicAnatomy {
             }
         }
         let hole_ok = aperture_cells_are_one_loop(&cell_inside, NX, NY);
+
+        // ---- folded clitoral hood ------------------------------------------
+        // A same-sheet "rolled tuck": rows J0..J1 are re-swept through a
+        // section that arches up off the glans, turns over and hangs back
+        // down over it before returning to the sheet. It is the SAME 121x161
+        // sheet (no new vertices, no new boundary loops, no separate shell),
+        // so the annulus topology is untouched and there is no shell<->grid
+        // seam to intersect. Section is (y relative to row J0, z) in mm at
+        // the mid-line; the lateral fade leaves columns |i-60|>10 exactly as
+        // they were (the gate's +-4 mm groove columns are inside the full
+        // fold, so the midline-vs-groove depth pattern is preserved).
+        // ---- clitoral-hood lip ------------------------------------------
+        // A same-sheet fold: rows J0..J1 are re-swept in the sagittal (y,z)
+        // plane as a y-wave over a monotonically rising z. The wave rises off
+        // the upper mound, turns back toward the glans (the lip / underside)
+        // and then returns to the natural row-J1 point. Because z is linear
+        // in the row index the section is always a graph over z, so the
+        // section can never cross itself; the lateral amplitude fade leaves
+        // columns beyond |i-60|>12 untouched and intermediate amplitudes
+        // stay simple curves too. It is the SAME 121x161 sheet: no new
+        // vertices, no new boundary loops, no separate shell.
+        {
+            const J0: usize = 34;
+            const J1: usize = 62;
+            const IC: usize = 60;
+            const IHW: usize = 12;
+            const AMP_MM: f32 = 4.0;
+            const FADE0: f32 = 7.0;
+            const FADE1: f32 = 12.0;
+            let y0 = layer.rest_positions[J0 * NX + IC][1];
+            let z0 = layer.rest_positions[J0 * NX + IC][2];
+            let y1 = layer.rest_positions[J1 * NX + IC][1];
+            let z1 = layer.rest_positions[J1 * NX + IC][2];
+            for j in J0..=J1 {
+                let s01 = (j - J0) as f32 / (J1 - J0) as f32;
+                let ym = layer.rest_positions[j * NX + IC][1];
+                let zm = layer.rest_positions[j * NX + IC][2];
+                let tz = z0 + (z1 - z0) * s01;
+                for i in (IC - IHW)..=(IC + IHW) {
+                    let d = (i as f32 - IC as f32).abs();
+                    let l = 1.0 - smoothstep(FADE0, FADE1, d);
+                    if l <= 0.0 {
+                        continue;
+                    }
+                    let ty = y0 + (y1 - y0) * s01
+                        + AMP_MM * 0.001 * (std::f32::consts::TAU * s01).sin();
+                    let v = j * NX + i;
+                    let mut q = layer.rest_positions[v];
+                    q[1] += (ty - ym) * l;
+                    q[2] += (tz - zm) * l;
+                    let bd = layer.bind[v];
+                    layer.rest_positions[v] = q;
+                    layer.bind[v] = bind_at(verts, tris, &bd, q);
+                }
+            }
+        }
+
         for j in 0..NY - 1 {
             for i in 0..NX - 1 {
                 if hole_ok && cell_inside[j * (NX - 1) + i] {

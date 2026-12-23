@@ -1761,8 +1761,7 @@ fn overhang_metrics(g: &Built) -> OverhangMetrics {
 }
 
 #[test]
-#[ignore = "PENDING (vr14 overhang target, absolute areas): double-hit 0.03 mm2 at 0.12 mm pitch (2 samples), projected back-facing 0.04 mm2 (1 of 5602 grid tris) - need >=8 mm2 overlap and >=1 mm2 underside patch (vr14 18.88 mm2; 33.1% back-facing of its 1665-tri window). No hood undercut built yet"]
-fn pending_clitoral_hood_has_an_overhang_and_covers_the_glans() {
+fn built_mesh_clitoral_hood_has_an_overhang() {
     let g = baseline();
     let m = overhang_metrics(g);
     eprintln!(
@@ -1874,3 +1873,4 @@ fn pending_external_anus_and_perineum_exist() {
         "no external anus geometry exists (needs a group, loop and pucker)"
     );
 }
+
