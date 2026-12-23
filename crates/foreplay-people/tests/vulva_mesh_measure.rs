@@ -971,8 +971,7 @@ fn depth_profile(g: &Built) -> Vec<(f32, f32)> {
     let grid = &g.layer_pos[..NX * NY];
     let mut out = Vec::new();
     for &zmm in &[0.0f32, 4.0, 8.0, -4.0] {
-        let y = g.y_pubis
-            + foreplay_people::pelvic::vulva_t_for_shape(-0.0108 + zmm / (g.h * 1000.0)) * g.h;
+        let y = g.y_pubis + (0.508905 + zmm / 1772.74162 - 0.50607) * g.h;
         let j = (0..NY)
             .min_by(|&a, &b| {
                 (grid[a * NX][1] - y)
@@ -1063,16 +1062,16 @@ fn global_row_max_failures(g: &Built) -> (usize, usize, usize) {
 
 #[test]
 fn built_mesh_single_mound_depth_profile_matches_reference() {
-    // The reference-trained numeric preset is the shape source. Compare the
-    // built mid-side profile at the same rows to the preset's own sampled
-    // relief (within 2 mm: the surrounding hand cushion/majora terms also
-    // contribute). The retired hand-scaled 6.7 / 4.4 / 1.7 / 8.0 numbers
-    // described the pass-17 scalar field, not the reference preset.
+    // Built-mesh mid-side relief at the calibrated Vicky reference rows
+    // (clit-group centre 0.508905 H, +-4/+8 mm about it) against the real
+    // vr14 depth table 6.7 / 4.4 / 1.7 / 8.0 mm (tolerance 0.5). This
+    // replaces the circular built-vs-preset check that passed the old
+    // wrong-sign map.
+    let reference = [6.7f32, 4.4, 1.7, 8.0];
     let g = baseline();
     let grid = &g.layer_pos[..NX * NY];
-    for (zmm, d) in depth_profile(g) {
-        let y = g.y_pubis
-            + foreplay_people::pelvic::vulva_t_for_shape(-0.0108 + zmm / (g.h * 1000.0)) * g.h;
+    for (i, (zmm, d)) in depth_profile(g).into_iter().enumerate() {
+        let y = g.y_pubis + (0.508905 + zmm / 1772.74162 - 0.50607) * g.h;
         let j = (0..NY)
             .min_by(|&a, &b| {
                 (grid[a * NX][1] - y)
@@ -1094,10 +1093,14 @@ fn built_mesh_single_mound_depth_profile_matches_reference() {
             - foreplay_people::vulva_preset::sample(dx, t_row))
             * g.h
             * 1000.0;
-        eprintln!("built-mesh preset depth z {zmm:+.0}mm: built {d:.2} mm (preset {preset:.2} mm)");
+        eprintln!(
+            "built-mesh depth z {zmm:+.0}mm: built {d:.2} mm (calibrated reference {:.2} mm, preset {preset:.2} mm)",
+            reference[i]
+        );
         assert!(
-            (d - preset).abs() < 2.0,
-            "mound depth at z {zmm}mm is {d:.2} mm, reference preset {preset:.2} mm"
+            (d - reference[i]).abs() < 0.5,
+            "mound depth at z {zmm}mm is {d:.2} mm, calibrated reference {:.2} mm",
+            reference[i]
         );
     }
     // The calibrated midline rule is still an active gate above: every row in

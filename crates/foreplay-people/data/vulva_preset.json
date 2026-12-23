@@ -49,42 +49,50 @@
   "subjects": {
     "vicky": {
       "file": "vulva_preset_vicky.i16",
-      "sha256": "ef354d7f1e79b813b0baa8ea120884cc1216826021a197aea61f54584c4f90a3",
-      "max_lift_mm": 7.93,
+      "sha256": "7ca9d6b7f8813b9afd577e414b296c69b66a0ce439aa03c73bc3f1fede785e43",
+      "max_lift_mm": 4.47,
       "source": "/Users/xmacbookm5/Projects/persona/metahuman/vicki.blend",
       "source_object": "Base female",
-      "source_sha256": "461efb0a0455a9f21e57f6e9f138d938802858d02af389a83ce7d7addc195a86"
+      "source_sha256": "461efb0a0455a9f21e57f6e9f138d938802858d02af389a83ce7d7addc195a86",
+      "min_lift_mm": -9.08
     },
     "mandy": {
       "file": "vulva_preset_mandy.i16",
-      "sha256": "32c0fc1dc887e07dbcc9937e56d52e2aadab91f7cc18980ce35f08f847656838",
-      "max_lift_mm": 7.37,
+      "sha256": "94c7c60e0ac7566aa44047f740ecea6f3a2ab137b8568fd26dc399468e4ff5b0",
+      "max_lift_mm": 3.27,
       "source": "/Users/xmacbookm5/Projects/persona/metahuman/mandy V1.2.blend",
       "source_object": "Base female",
-      "source_sha256": "8ce79a4acbfdf8e8546bb27b7899c06092fca1976a9ae39970ce6342913c777e"
+      "source_sha256": "8ce79a4acbfdf8e8546bb27b7899c06092fca1976a9ae39970ce6342913c777e",
+      "min_lift_mm": -7.98
     },
     "nicole": {
       "file": "vulva_preset_nicole.i16",
-      "sha256": "d015123818e658303e1f751bacb528de904802a0258b3bdd632cf170e5b8cb1e",
-      "max_lift_mm": 5.77,
+      "sha256": "f388b4f5de3d2cd8db5dd2386a24a64a6777e836b024033f2e9a2ba07a5bd8f4",
+      "max_lift_mm": 7.52,
       "source": "/Users/xmacbookm5/Projects/persona/metahuman/Nicole1.0.blend",
       "source_object": "MT_Smart_Body",
-      "source_sha256": "72d5f20b2f1d2dbaaf24780823990cc8c0804d8174aed5870f4a4b784c3282df"
+      "source_sha256": "72d5f20b2f1d2dbaaf24780823990cc8c0804d8174aed5870f4a4b784c3282df",
+      "min_lift_mm": -8.46
     }
   },
-  "extraction": "Blender 5.2.0 LTS --background --factory-startup --disable-autoexec; armature pose REST; modifiers disabled (Nicole Body Type nodes = Female kept as in reference plates); evaluated rest mesh only, read-only",
+  "extraction": "Blender 5.2.0 LTS --background --factory-startup --disable-autoexec; armature pose REST; modifiers disabled (Nicole Body Type nodes = Female kept); evaluated rest mesh read-only. Numeric-only: no vertices/triangles/texture/image stored.",
   "pipeline": [
-    "orthographic front ray cast along +BlenderY on 0.1mm-class grid (0.384x0.355 mm here); forward depth of the evaluated mesh",
-    "narrow slit/cavity holes filled with a 1.2 mm disc max (front envelope); this reconstructs the outer soft surface over the reference mesh's open cavities",
-    "mirror-symmetrised: 0.5*(E(x)+E(-x))",
-    "12 mm box-mean high-pass: relief = E - boxmean_valid(E, 6 mm half-width)",
-    "non-negative clamp (relief.max(0)), central window |x|<8 mm (feather 5.5-8.0), height window 0.4995..0.5185 H (feather 0.4995-0.5020 / 0.5155-0.5185)",
-    "gaussian smoothing sigma 2.0 samples (separable, zero padded) \u2014 removes the 0.4-0.6 mm cavity-fill noise while keeping the central mound/groove pair/thin flanks",
-    "quantised to int16 with LSB 1e-5 h"
+    "orthographic front ray cast on a 0.1mm-class grid (0.384x0.355 mm here); forward depth of the evaluated rest mesh",
+    "OUTER SURFACE ONLY: keep finite hits with forward depth > 36 mm (cavity/interior hits 0..36 mm are rejected, not merely max-filtered)",
+    "fill the remaining hole/cavity samples by harmonic averaging over the 4-neighbour invalid samples until every cell is defined (this was the bug: the previous map left NaNs inside a 12 mm box mean, which lowered the local mean and created spurious +10..13 mm lobes at +-4..6 mm)",
+    "mirror-symmetrise: 0.5*(E(x)+E(-x))",
+    "12 mm box-mean high-pass over the fully filled field: relief = E - boxmean(E, 6 mm half-width)",
+    "SIGNED relief (no non-negative clamp): negative = recessed groove below the baseline",
+    "central window |x|<8 mm (feather 5.5-8.0), height window 0.4995..0.5185 H (feather 0.4995-0.5020 / 0.5155-0.5185)",
+    "gaussian smoothing sigma 1.0 grid samples (separable)",
+    "quantised to signed int16 with LSB 1e-5 h; loader applies RELIEF_GAIN 1.45"
   ],
   "notes": [
-    "Vicky and Mandy nearly identical; Nicole is lower-relief. The mean of all three is the default generative preset; per-reference maps are offsets around that mean.",
+    "Vicky and Mandy nearly identical; Nicole differs after the corrected extraction (peak is not lower than Vicky any more: the old Vicky peak was a NaN-mean artefact). The mean of all three is the default generative preset.",
+    "Signed maps: the previous maps were clamped >=0 and their groove columns were missing/NaN-contaminated. The corrected map is a single central mound with negative grooves at +-4 mm, matching the vr14 depth table sign.",
     "Numeric training data only: the source meshes are not redistributed."
   ],
-  "smoothing": "separable gaussian sigma 2.0 grid samples (dx 0.384 mm, dy 0.355 mm), zero-padded, applied after quantisation scale before the final int16 write"
+  "smoothing": "separable gaussian sigma 1.0 grid samples (dx 0.384 mm, dy 0.355 mm), applied to the signed relief before quantisation",
+  "value": "lift_h = i16 * 1e-5 (SIGNED forward relief: positive = mound forward of the 12 mm box-mean baseline, negative = recessed groove), units of body height h; loader applies RELIEF_GAIN 1.45",
+  "relief_gain": 1.45
 }

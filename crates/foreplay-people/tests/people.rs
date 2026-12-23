@@ -1219,11 +1219,11 @@ fn clitoral_complex_and_labia_envelopes_match_the_measured_reference() {
 
 #[test]
 fn single_mound_depth_profile_matches_reference() {
-    // The reference-trained numeric preset is now the shape source. Reproduce
-    // its mid-side relief at the calibrated Vicky reference rows (clit-group
-    // centre 0.508905 H, and +-4/+8 mm about it) from the built mesh. The old
-    // hand-scaled 6.7 / 4.4 / 1.7 / 8.0 numbers described the retired pass-17
-    // scalar field; the reference preset's own numbers are measured here.
+    // Built-mesh mid-side relief at the calibrated Vicky reference rows
+    // (clit-group centre 0.508905 H, and +-4/+8 mm about it). This compares
+    // against the real vr14 depth table (6.7 / 4.4 / 1.7 / 8.0 mm), not
+    // against whatever the preset map happens to contain (the old built-vs-
+    // preset check was circular and passed a wrong-sign map).
     let p = Person::new(&PersonRecipe::woman(12, 1.66, 60.0)).unwrap();
     let h = p.rest_height();
     let nx = 121usize;
@@ -1263,10 +1263,23 @@ fn single_mound_depth_profile_matches_reference() {
             - foreplay_people::vulva_preset::sample(dx, t_row))
             * h
             * 1000.0;
-        eprintln!("preset depth z {zmm}: built {diff:.2} mm (preset {preset:.2} mm)");
+        // The calibrated vr14 reference depth table (Vicky; Mandy within
+        // 0.1 mm): midline - side at z = 0 / +4 / +8 / -4 mm from the
+        // clitoral-group centre is 6.7 / 4.4 / 1.7 / 8.0 mm (+-0.35 in the
+        // review). After the signed, NaN-safe re-extraction the built mesh
+        // lands within 0.4 mm of every row; gate at 0.5 mm.
+        let reference = match zmm {
+            0.0 => 6.7f32,
+            4.0 => 4.4,
+            8.0 => 1.7,
+            _ => 8.0,
+        };
+        eprintln!(
+            "preset depth z {zmm}: built {diff:.2} mm (calibrated reference {reference:.2} mm, preset {preset:.2} mm)"
+        );
         assert!(
-            (diff - preset).abs() < 2.0,
-            "built depth at z {zmm}mm is {diff:.2}, reference preset {preset:.2}"
+            (diff - reference).abs() < 0.5,
+            "built depth at z {zmm}mm is {diff:.2}, calibrated reference {reference:.2}"
         );
         assert!(
             foreplay_people::vulva_preset::sample(0.0, t_row) > 0.0,

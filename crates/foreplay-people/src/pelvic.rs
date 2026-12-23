@@ -145,7 +145,7 @@ pub fn vulva_shape_t(t: f32) -> f32 {
 /// the same dz to every column, so the cross-section relief is untouched.
 fn vulva_z_shift(t: f32) -> f32 {
     const TT: [f32; 3] = [-0.0007, -0.0019, -0.0034];
-    const DZ_MM: [f32; 3] = [-4.73, 1.98, -1.79];
+    const DZ_MM: [f32; 3] = [-5.52, 3.76, -1.75];
     if t >= 0.0006 || t <= -0.0040 {
         return 0.0;
     }
