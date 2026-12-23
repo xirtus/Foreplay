@@ -222,13 +222,14 @@
     "id": "avatar-locomotion",
     "name": "Hero locomotion and parkour",
     "category": "gameplay",
-    "summary": "One 120 Hz body rig over any WorldQuery: walk, sprint, crouch with headroom, Hyper slide (3.8 m/s gate, 0.2 s boost, stamina), jump with coyote time and stamina cost, double jump, vault, Hyper dodge roll, Hyper falling ledge catch, ledge hang with shimmy, Voyager wall run + wall kick, Voyager landing roll, coil tuck, wall climb, mantle, landing impacts; AvatarTuning::hyper() preset.",
+    "summary": "One 120 Hz body rig over any WorldQuery: walk, sprint, crouch with headroom, Hyper slide (3.8 m/s gate, 0.2 s boost, stamina), jump with coyote time and stamina cost, double jump, vault, Hyper dodge roll, Hyper falling ledge catch, ledge hang with shimmy, Voyager wall run + wall kick, Voyager landing roll, coil tuck, wall climb, mantle, landing impacts; AvatarTuning::hyper() preset. Pilot steers the same body for anybody the game controls: finds a way that runs, vaults, climbs, drops, leaps and swims, priced by the breath it takes.",
     "status": "shipping",
     "crate": "foreplay-gameplay",
     "paths": [
       "crates/foreplay-gameplay/src/avatar/mod.rs",
       "crates/foreplay-gameplay/src/avatar/ground.rs",
       "crates/foreplay-gameplay/src/avatar/moves.rs",
+      "crates/foreplay-gameplay/src/pilot.rs",
       "crates/foreplay-gameplay/src/lib.rs",
       "crates/foreplay-gameplay/src/math.rs"
     ],
@@ -237,10 +238,14 @@
       "AvatarInput",
       "AvatarTuning",
       "WorldQuery",
-      "AnimState"
+      "AnimState",
+      "Pilot",
+      "Route",
+      "Want"
     ],
     "used_by": [
-      "crates/foreplay-showcase/src/play/game.rs"
+      "crates/foreplay-showcase/src/play/game.rs",
+      "crates/foreplay-showcase/src/play/combat/enemies.rs"
     ],
     "controls": {
       "Ctrl or C": "crouch, slide, tuck legs in the air, tap just before a big landing to roll it off, drop from a ledge",
@@ -692,12 +697,18 @@
       "living::World",
       "living::street::Driver"
     ],
-    "used_by": [],
-    "controls": {},
+    "used_by": [
+      "crates/foreplay-showcase/src/play/combat/enemies.rs"
+    ],
+    "controls": {
+      "T": "show what the nearest enemies are doing and why"
+    },
     "depends": [
-      "ai"
+      "ai",
+      "avatar-locomotion"
     ],
     "tags": [
+      "sandbox",
       "ai",
       "enemies",
       "people",
@@ -713,7 +724,7 @@
       "crates/foreplay-eris/README.md"
     ],
     "repo": "",
-    "notes": "Town log: cargo run --release -p foreplay-eris --bin eris -- --days 90. Browser pages (first life, town map): scripts/eris_page.sh. Units: metres and seconds."
+    "notes": "Enemies in the sandbox: Eris decides (Cast::order), avatar-locomotion's Pilot finds the way, the Oxide body moves; Cast::thought says why. See one do it: cargo run --release -p foreplay-showcase --example raider_stills -- OUT roof|wall|shot|pool. Town log: cargo run --release -p foreplay-eris --bin eris -- --days 90. Browser pages (first life, town map): scripts/eris_page.sh. Units: metres and seconds."
   },
   {
     "id": "export",
