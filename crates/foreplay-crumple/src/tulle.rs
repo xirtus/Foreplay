@@ -169,7 +169,7 @@ fn panels(b: &mut Bench) {
     let red = |z: f32, lo: f32, hi: f32, n: usize| -> Vec<Vec3> { (0..=n).map(|i| { let x = lo + (hi - lo) * i as f32 / n as f32; side(x, belt(x) + z, -0.0045) }).collect() };
     let band = |lo: f32, hi: f32, n: usize| { let (a, z) = (red(-0.0175, lo, hi, n), red(0.0175, lo, hi, n)); Mesh::grid(n, 4, |s, t| { let i = (s * n as f32).round() as usize; a[i].lerp(z[i], t) }) };
     b.rides("red line ~", band(0.035, 2.300, 220), Finish::Tape, 0.3, "front pan");
-    b.rides("red line rear ~", band(2.300, 4.475, 200), Finish::Tape, 0.3, "rear pan");
+    b.rides("red line rear ~", band(2.300, 4.455, 200), Finish::Tape, 0.3, "rear pan");
     // windows over the wheels are open, with a dark inner skin
     b.rides("front peephole rim ~", bead(&crate::works::rim_of(&skin.keep(front_peep), 120), 0.003, 0.004, true), Finish::Black, 0.1, "front body");
     b.rides("rear peephole rim ~", bead(&crate::works::rim_of(&skin.keep(rear_peep), 160), 0.003, 0.004, true), Finish::Black, 0.1, "rear body");

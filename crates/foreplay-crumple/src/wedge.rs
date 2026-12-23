@@ -580,7 +580,7 @@ pub(crate) fn shell_seat(spine: &[[f32; 2]], wide: impl Fn(f32) -> f32, relief: 
     let back = Mesh::grid(180, 60, |s, t| {
         let q = across(t);
         let rim = q.abs().powi(8).max((2.0 * s - 1.0).abs().powi(30));
-        shape(s, q, hide(s, q.signum()) * rim - (0.062 + 0.020 * (s * PI).sin()) * (1.0 - rim))
+        shape(s, q, hide(s, q.signum()) * rim - (0.062 + 0.020 * (s * PI).sin()) * (1.0 - 0.85 * ease(0.84, 0.97, s)) * (1.0 - rim))
     }).flipped();
     (pad, back)
 }
