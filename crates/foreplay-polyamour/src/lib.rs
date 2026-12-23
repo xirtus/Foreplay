@@ -141,6 +141,7 @@ pub mod wrangle_exec;
 pub mod wrangle_geo;
 pub mod wrangle_math;
 pub mod wall_relief;
+pub mod carved_wall;
 pub mod wrangle_vm;
 
 pub use arbor_geometry::*;
