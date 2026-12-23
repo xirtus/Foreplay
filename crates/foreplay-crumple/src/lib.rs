@@ -60,6 +60,7 @@ garage! {
     chenille
     canvas
     canvas_v2
+    challis
     dimity
     dimity_v2
     seersucker
@@ -102,6 +103,7 @@ garage! {
     batik
     moleskin
     sharkskin
+    jacquard
     cretonne
     whipcord
 }

@@ -102,3 +102,7 @@ Muscle cars are heavier and stiffer: hit in the flank they tilt up to 26 degrees
 
 To see it on the island: `suprasurfer_island --play --spawn parts_clash:poplin,poplin`. One car turns across in
 front of another at 100 km/h, you stand at the roadside.
+
+On the island a hard hit (over 8000 N s) throws sparks, dust and grit the way the cars were going, breaks crumbs off
+lamps and trim, and grinds for 0.2 s. All cars run at a third of their speed for at most 0.07 s, less the further
+away you are (`Garage::hold`), so that the hit can be felt.

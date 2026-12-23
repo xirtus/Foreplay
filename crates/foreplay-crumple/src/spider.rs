@@ -117,18 +117,21 @@ impl Spider {
             f.c(x, y, self.floor_at(x, y) + swage(y, ease(self.tunnel + 0.09, self.tunnel + 0.13, y.abs()) * ease(0.66, 0.60, y.abs()) * ease(0.0, 0.05, s) * ease(1.0, 0.95, s)))
         }), u, mm, 24.0 * k, &skin);
         let sill = |x: f32| self.edge(x, fl + 0.055, 0.060);
-        let (a0, a1) = (self.hinge - 0.10, self.post + 0.10);
+        let (a0, a1) = ((self.hinge - 0.10).min(w + 0.20), self.post + 0.10);
         b.sheet("sill ~", beam(&[sill(a0), sill(0.5 * (a0 + a1)), sill(a1)], 0.036, 0.060), u, 1.4, 12.0 * k, &hot);
         let wall = |x: f32, lo: f32, hi: f32, d: f32| Mesh::grid(((hi - lo) / 0.018) as usize, 70, move |s, t| {
             let e = ease(0.0, 0.08, s) * ease(1.0, 0.92, s);
             let z = lo + (hi - lo) * s;
             let y = f.side(x, z.min(self.belt - 0.12), 0.0).x - d;
+            // its upper edge follows the skin down at the sides
+            let z = z.min(f.top(x, y * (2.0 * t - 1.0).abs(), 0.0).y - 0.030);
             f.c(x + 0.006 * ((s * (hi - lo) * 60.0).sin() * 3.0).clamp(-1.0, 1.0) * e, y * (2.0 * t - 1.0), z)
         });
         b.sheet("bulkhead", wall(w, fl + 0.115, self.cowl - 0.030, 0.085), Finish::Paint, mm, 11.0 * k, &skin);
         let e = f.tuck(c(self.hinge - 0.02, 0.95, self.cowl - 0.050), 0.070);
         let flip = |p: Vec3| Vec3::new(-p.x, p.y, p.z);
-        let bow = [flip(e), c(w + 0.12, -0.40, self.cowl - 0.038), c(w + 0.075, 0.0, self.cowl - 0.034), c(w + 0.12, 0.40, self.cowl - 0.038), e];
+        let under = |x: f32, y: f32, z: f32| c(x, y, z.min(f.top(x, y.abs(), 0.0).y - 0.040));
+        let bow = [flip(e), under(w + 0.12, -0.40, self.cowl - 0.038), under(w + 0.075, 0.0, self.cowl - 0.034), under(w + 0.12, 0.40, self.cowl - 0.038), e];
         b.sheet("scuttle beam", beam(&bow, 0.040, 0.026), u, 1.3, 8.0 * k, &hot);
         let post = |l: Vec<Vec3>, w: f32, d: f32| Mesh::sweep(&path(&l, 0.025), &[[-w, -d], [w, -d], [w, d], [-w, d]].map(Vec2::from), true, false, |_| Vec3::Z, |_| 1.0);
         let h = self.hinge;
@@ -196,7 +199,7 @@ impl Spider {
             ("floor", "sill ~", 0.09, 7.0), ("floor", "bulkhead", 0.06, 7.0), ("floor", "seat wall", 0.05, 7.0), ("floor", "frame rail ~", 0.09, 5.0),
             ("hinge post ~", "sill ~", 0.08, 11.0), ("hinge post ~", "scuttle beam", 0.10, 11.0), ("scuttle beam", "bulkhead", 0.14, 8.0), ("bulkhead", "frame rail ~", 0.12, 8.0),
             ("lock post ~", "sill ~", 0.08, 11.0), ("lock post ~", "deck beam", 0.24, 10.0), ("deck beam", "seat wall", 0.05, 7.0), ("boot floor", "seat wall", 0.06, 7.0), ("boot floor", "frame rail ~", 0.14, 8.0), ("boot floor", "tail crossmember", 0.14, 8.0),
-            ("rear wheelhouse ~", "boot floor", 0.16, 6.0), ("inner wing ~", "bulkhead", 0.06, 7.0), ("inner wing ~", "radiator support", 0.09, 7.0), ("inner wing ~", "frame rail ~", 0.16, 5.0), ("front wheelhouse ~", "inner wing ~", 0.08, 5.0), ("radiator support", "frame rail ~", 0.12, 15.0),
+            ("rear wheelhouse ~", "boot floor", 0.16, 6.0), ("inner wing ~", "bulkhead", 0.06, 7.0), ("inner wing ~", "radiator support", 0.09, 7.0), ("inner wing ~", "frame rail ~", 0.20, 5.0), ("front wheelhouse ~", "inner wing ~", 0.08, 5.0), ("radiator support", "frame rail ~", 0.12, 15.0),
         ] {
             b.weld(x, y, reach, 0.045, kn);
         }
@@ -211,8 +214,8 @@ impl Spider {
         let g0 = self.form.axle + set + 0.29 * size;
         let g1 = self.wall + 0.46;
         b.lump("gearbox", turned(c(g0, 0.0, up - 0.015), -Vec3::Z, &[[0.0, 0.0], [0.0, 0.165], [0.10, 0.155], [0.19, 0.115], [0.44, 0.095], [0.50, 0.070], [g1 - g0, 0.052], [g1 - g0, 0.0]], 36), Finish::Alloy, 44.0 * size * size, "engine");
-        b.bolt("engine block", "front crossmember", c(self.form.axle + 0.03, 0.14, self.rails[0][1] - 0.02), 95.0);
-        b.bolt_once("gearbox", "gearbox crossmember", c(self.wall + 0.30, 0.0, up - 0.08), 75.0);
+        b.bolt("engine block", "front crossmember", c(self.form.axle + 0.03, 0.14, self.rails[0][1] - 0.02), 150.0);
+        b.bolt_once("gearbox", "gearbox crossmember", c(self.wall + 0.30, 0.0, up - 0.08), 120.0);
     }
 
     pub fn bay(&self, b: &mut Bench, half: f32) {
@@ -383,6 +386,10 @@ pub(crate) struct Coat {
     pub kg: f32,
     /// How far the door's casing stands in from its plain place, toward the people.
     pub casing: Zone,
+    /// The panels round the lids are welded and filled, so that no gap shows between them.
+    pub flush: bool,
+    /// Glass that winds down into the doors.
+    pub winds: bool,
 }
 
 pub(crate) struct Skins {
@@ -393,6 +400,14 @@ pub(crate) struct Skins {
 }
 
 impl Coat {
+    /// One of the panels round the lids. A flush one runs on under its neighbour.
+    pub fn panel(&self, all: &Mesh, z: Zone) -> Mesh {
+        let r = |p: Vec3| self.on.form.r(p);
+        if !self.flush { return all.keep(|p| z(r(p)) + GAP); }
+        let lids = |q: Vec3| [self.hood, self.boot, self.door].iter().map(|z| z(q)).fold(f32::MAX, f32::min);
+        all.keep(|p| z(r(p)) - 2.5 * GAP).drop(|p| lids(r(p)) - GAP)
+    }
+
     pub fn dress(&self, b: &mut Bench) -> Skins {
         let s = &self.on;
         let f = s.form;
@@ -407,15 +422,16 @@ impl Coat {
         let mid = 0.5 * (s.hinge + s.post);
         b.stage = 7;
         b.sheet("front wing ~", fold(rest.keep(|p| r(p).x - mid), 0.002, 0.014), Finish::Paint, mm, 11.0 * k, &cloth);
-        let scuttle = zone(self.scuttle);
+        let hem = |m: Mesh| if self.flush { m } else { fold(m, 0.002, 0.012) };
+        let scuttle = self.panel(&all, self.scuttle);
         if !scuttle.tris.is_empty() {
-            b.sheet("scuttle panel", fold(scuttle, 0.002, 0.012).both(), Finish::Paint, mm, 3.0 * k, &cloth);
+            b.sheet("scuttle panel", hem(scuttle).both(), Finish::Paint, mm, 3.0 * k, &cloth);
         }
         b.stage = 5;
         b.sheet("rear wing ~", fold(rest.keep(|p| mid - r(p).x), 0.002, 0.014), Finish::Paint, mm, 14.0 * k, &cloth);
-        let deck = zone(self.deck);
+        let deck = self.panel(&all, self.deck);
         if !deck.tris.is_empty() {
-            b.sheet("deck panel", fold(deck, 0.002, 0.012).both(), Finish::Paint, mm, 5.0 * k, &cloth);
+            b.sheet("deck panel", hem(deck).both(), Finish::Paint, mm, 5.0 * k, &cloth);
             b.weld("deck panel", "rear wing ~", 0.04, 0.05, 6.0);
         }
         b.stage = 9;
@@ -436,7 +452,7 @@ impl Coat {
         let leaf = zone(self.door);
         let (x0, x1) = span(&f, &leaf);
         b.sheet("door ~", fold(leaf.clone(), 0.002, 0.024), Finish::Paint, mm, 11.0 * k, &cloth);
-        let casing = leaf.clone().offset(-0.050).keep(|p| { let q = r(p); (self.door)(q) + 0.024 }).map(|p| p - Vec3::X * (self.casing)(r(p)));
+        let casing = leaf.clone().offset(-0.050).keep(|p| { let q = r(p); ((self.door)(q) + 0.024).max(0.030 - (self.cockpit)(q)) }).map(|p| p - Vec3::X * (self.casing)(r(p)));
         b.sheet("door casing ~", casing.hem(0.004, 0.012, |_| true), Finish::Leather, 2.0, 3.0, &crate::tailor::plastic());
         let run = |z: f32, d: f32| (0..=8).map(|i| f.side(x0 + 0.05 + (x1 - x0 - 0.09) * i as f32 / 8.0, z, -d)).collect::<Vec<_>>();
         b.sheet("door beam ~", beam(&run(s.floor + 0.30, 0.036), 0.011, 0.045), Finish::Under, 1.5, 5.0, &hot());
@@ -444,8 +460,10 @@ impl Coat {
         let top = |x: f32| (0..160).map(|i| s.belt + 0.10 - 0.002 * i as f32).find(|z| { let q = r(f.side(x, *z, 0.0)); (self.door)(q) < 0.0 && (self.cockpit)(q) > 0.0 && (f.skin)(q).abs() < 0.004 }).unwrap_or(s.belt - 0.05);
         let rail = path(&(0..=10).map(|i| { let x = x0 + 0.045 + (x1 - x0 - 0.085) * i as f32 / 10.0; f.side(x, top(x) - 0.020, -0.050) }).collect::<Vec<_>>(), 0.012);
         b.rides("door rail ~", bead(&rail, 0.021, 0.026, false), Finish::Leather, 0.6, "door casing ~");
+        if self.winds {
         b.rides("door glass ~", Mesh::grid(16, 40, |a, t| { let x = x0 + 0.10 + (x1 - x0 - 0.17) * t; f.side(x, s.belt - 0.085 - 0.30 * a, -0.030) }), Finish::Glass, 5.0, "door ~");
         b.rides("window lift ~", rod(f.side(x0 + 0.20, s.belt - 0.40, -0.036), f.side(x1 - 0.25, s.belt - 0.16, -0.036), 0.007).with(&rod(f.side(x1 - 0.25, s.belt - 0.40, -0.036), f.side(x0 + 0.20, s.belt - 0.16, -0.036), 0.007)), Finish::Steel, 3.5, "door ~");
+        }
         b.weld("door casing ~", "door ~", 0.075, 0.045, 2.5);
         b.weld("door beam ~", "door ~", 0.07, 0.045, 8.0);
         let zs = [s.floor + 0.14, s.belt - 0.20];
@@ -466,7 +484,7 @@ impl Coat {
             b.weld("scuttle panel", "scuttle beam", 0.10, 0.05, 6.0);
             b.weld("scuttle panel", "front wing ~", 0.04, 0.05, 6.0);
         }
-        Skins { nose: all.keep(|p| (self.nose)(r(p)) + GAP), tail: all.keep(|p| (self.tail)(r(p)) + GAP), all }
+        Skins { nose: self.panel(&all, self.nose), tail: self.panel(&all, self.tail), all }
     }
 }
 
