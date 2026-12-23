@@ -66,3 +66,21 @@ GNM labels them), f32 spread, f32 change per BMI point, f32 average BMI, then f3
 python3 -I scripts/people/cook_gnm_face.py gnm_head.npz gnm_body.npz GNM/gnm/shape/data \
     crates/foreplay-people/data/mhr_people.fpb crates/foreplay-people/data/gnm_face.fpgf
 ```
+
+# What is under the skin (`inner_body.fpan`)
+
+Bones, muscles, ligaments, vessels, nerves and organs of one adult man, 897 named parts, cooked from
+[BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/desc.html) release 3.
+**BodyParts3D, © The Database Center for Life Science licensed under CC Attribution 4.0 International**
+([LICENSE-BODYPARTS3D.txt](LICENSE-BODYPARTS3D.txt), which also lists our changes). A game or film that shows the
+parts has to show that credit. The limb vessels in `src/vessels.rs` are our own and need none.
+
+This is the light version (`--detail 0.15`). Close-ups use the full one (`--detail 1.0`, 28 MB), which is not in the repository.
+
+| Output | SHA-256 |
+| --- | --- |
+| Cooked `inner_body.fpan` | `9fb2ef9b38c5dae75805c2ed7d6a66404cdcbe4244740d5a934489b840ef81dc` |
+
+```sh
+python3 -I scripts/anatomy/cook_bodyparts3d.py PARTS_DIR crates/foreplay-people/data/inner_body.fpan --detail 0.15
+```
