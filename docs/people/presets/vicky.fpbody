@@ -1,0 +1,26 @@
+# Foreplay body preset: our own procedural body, fitted by tape measure.
+# Load with foreplay_people::body_fit::BodyPreset::from_text.
+name = "vicky"
+sex = 0.184
+height_m = 1.773
+mass_kg = 58.7
+body_fat = 0.250
+shoulder_width = -3.00
+shoulder_slope = -0.62
+neck = -3.00
+ribcage = 0.57
+back = 0.92
+chest = -0.11
+bust = 1.14
+bust_lift = 0.18
+waist = 0.45
+belly = 0.97
+hips = 0.89
+buttocks = -1.25
+buttock_lift = -0.67
+thighs = 0.36
+calves = 1.44
+upper_arms = -3.00
+forearms = -1.78
+leg_length = -0.06
+arm_length = -0.65
