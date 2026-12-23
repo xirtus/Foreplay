@@ -134,7 +134,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
                 let mid = smoothstep(190.0, 25.0, dist);
                 let own = mix(vec3f(0.385, 0.300, 0.215), vec3f(0.56, 0.465, 0.345), clamp(0.15 + 0.6 * r + 0.5 * (bed - 0.5), 0.0, 1.0));
                 let fresh = mix(vec3f(0.60, 0.485, 0.325), vec3f(0.63, 0.545, 0.43), r2);
-                let crust = mix(vec3f(0.150, 0.099, 0.066), vec3f(0.270, 0.188, 0.126), fbm3(w * 2.3 + r * 9.0));
+                let crust = mix(vec3f(0.150, 0.106, 0.077), vec3f(0.265, 0.197, 0.146), fbm3(w * 2.3 + r * 9.0));
                 let side = 1.0 - smoothstep(0.45, 0.85, abs(n0.y));
                 let grown = fbm3(w * vec3f(0.85, 1.3, 0.85) + r * 31.0) + 0.30 * (r2 - 0.5) + 0.10 * vnoise(w * 9.0);
                 c = mix(own, crust, open * side * 0.90 * smoothstep(0.30, 0.50, grown));

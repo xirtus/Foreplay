@@ -75,22 +75,25 @@ fn main() -> Res<()> {
     let size = opt.size;
     let away = ([1.0e6, 1.0e6, 1.0e6], [1.0e6 + 1.0, 1.0e6 + 1.0, 1.0e6 + 1.0]);
     let all = opt.view == "all";
-    for name in ["hill", "hill_new", "foot", "stones", "edge", "corner", "entrance", "section", "rooms", "sphinx", "sphinx_side", "sphinx_face", "sphinx_new", "sphinx_face_new"] {
+    for name in ["hill", "hill_new", "foot", "stones", "edge", "corner", "entrance", "section", "rooms", "core", "sphinx", "sphinx_side", "sphinx_face", "sphinx_new", "sphinx_face_new"] {
         if !all && opt.view != name {
             continue;
         }
         let new = name.ends_with("_new");
         let lion = name.starts_with("sphinx");
         let dawn = lion && (new || name == "sphinx_face");
-        let age = if new || name == "section" || name == "rooms" { Age::New } else { Age::Today };
-        let near = matches!(name, "foot" | "stones" | "edge" | "corner" | "entrance" | "section" | "rooms");
+        let cut = matches!(name, "section" | "rooms" | "core");
+        let age = if new || cut { Age::New } else { Age::Today };
+        let near = matches!(name, "foot" | "stones" | "edge" | "corner" | "entrance" | "section" | "rooms" | "core");
         let detail = if lion { Detail::Far } else if near && name != "section" { Detail::Full } else { Detail::Near };
         let mut scene = Scene::default();
-        let cut = matches!(name, "section" | "rooms");
-        let mut big = khufu(&KhufuSpec { age, detail, show: (name == "rooms").then_some([AXIS - 5.5, AXIS + 0.9]), ..Default::default() })?;
-        if matches!(name, "section" | "rooms") {
+        let mut big = khufu(&KhufuSpec { age, detail, show: (cut && name != "section").then_some([AXIS - 5.5, AXIS + 0.9]), ..Default::default() })?;
+        if cut {
             // cut along the passages; the west half stays
-            big = part(&big, |c, _| c.x < AXIS + if name == "rooms" { 0.1 } else { 0.35 });
+            big = part(&big, |c, _| c.x < AXIS + if name == "section" { 0.35 } else { 0.1 });
+            if name == "core" {
+                big = part(&big, |c, _| c.x > -14.0 && (c.y - 30.0).abs() < 16.0 && (c.z + 14.0).abs() < 22.0);
+            }
         }
         println!("{name}: great pyramid {} pieces, {} triangles", big.pieces.len(), big.triangles(0));
         let mut whole = BuildingModel::default();
@@ -117,7 +120,7 @@ fn main() -> Res<()> {
             // the shader weathers casing with a tint of one and a half
             whole.pieces.iter_mut().filter(|p| p.tint == kind::CASING || p.tint == kind::LINING && lion).for_each(|p| p.tint += 0.5);
         }
-        if matches!(name, "section" | "rooms") {
+        if cut {
             // the living rock behind the passages below the ground
             whole.tint = kind::ROCK;
             let (back, cut) = (-118.0, AXIS - 1.1);
@@ -130,6 +133,12 @@ fn main() -> Res<()> {
             ] {
                 whole.block(DVec3::new(back, y[0], z[0]), DVec3::new(x, y[1], z[1]), 0.0, Stuff::Limestone);
             }
+        }
+        if cut {
+            // the sun stands in the south-west and the cut looks east: turned round, light rakes over it
+            let mut turned = BuildingModel::default();
+            turned.append(&whole, DVec3::ZERO, std::f64::consts::PI);
+            whole = turned;
         }
         scene.model(&whole, material);
         let mut config = MapConfig { seed: 2560, roads: 1, ..MapConfig::new(MapPlace::Highland) };
@@ -152,8 +161,9 @@ fn main() -> Res<()> {
             "foot" => (look(size, eye(118.5, 132.0, 1.7), [60.0, 34.0, 96.0], 62.0, 0.0, 0.1, 6000.0), sun(60.0, 40.0, 70.0, 110.0), 300.0),
             "corner" => (look(size, eye(215.0, 205.0, 1.7), [10.0, 54.0, 20.0], 50.0, 0.0, 0.2, 6000.0), sun(40.0, 50.0, 40.0, 190.0), 300.0),
             "entrance" => (look(size, eye(15.0, -132.0, 1.7), [5.2, 15.5, -98.0], 50.0, 0.0, 0.1, 6000.0), sun(5.0, 30.0, -90.0, 90.0), 300.0),
-            "section" => (look(size, [330.0, 62.0, 0.0], [0.0, 50.0, 0.0], 44.0, 0.0, 1.0, 6000.0), sun(0.0, 50.0, 0.0, 190.0), 300.0),
-            _ => (look(size, [88.0, 46.0, -8.0], [0.0, 42.0, -8.0], 40.0, 0.0, 0.5, 4000.0), sun(0.0, 45.0, -8.0, 70.0), 300.0),
+            "section" => (look(size, [-330.0, 62.0, 0.0], [0.0, 50.0, 0.0], 44.0, 0.0, 1.0, 6000.0), sun(0.0, 50.0, 0.0, 190.0), 300.0),
+            "core" => (look(size, [-24.0, 32.0, 17.0], [-7.0, 29.5, 14.0], 42.0, 0.0, 0.1, 4000.0), sun(-7.0, 30.0, 14.0, 20.0), 120.0),
+            _ => (look(size, [-88.0, 46.0, 8.0], [0.0, 42.0, 8.0], 40.0, 0.0, 0.5, 4000.0), sun(0.0, 45.0, 8.0, 70.0), 300.0),
         };
         let label: &'static str = match name {
             "hill" => "giza_hill",
@@ -165,6 +175,7 @@ fn main() -> Res<()> {
             "entrance" => "giza_entrance",
             "section" => "giza_section",
             "rooms" => "giza_rooms",
+            "core" => "giza_core",
             "sphinx" => "giza_sphinx",
             "sphinx_side" => "giza_sphinx_side",
             "sphinx_new" => "giza_sphinx_new",
@@ -172,7 +183,7 @@ fn main() -> Res<()> {
             _ => "giza_sphinx_face_new",
         };
         println!("  king's chamber {KING:.2} m up");
-        let v = View { name: label, cam, sun, reach, exposure: match name { "rooms" => 1.3, "section" => 0.8, "entrance" => 0.75, _ => 0.34 }, mirror: -1.0e5, hall: away, haze: if cut { 0.0 } else { 0.00016 } };
+        let v = View { name: label, cam, sun, reach, exposure: match name { "rooms" | "core" | "section" => 0.36, "entrance" => 0.75, _ => 0.34 }, mirror: -1.0e5, hall: away, haze: if cut { 0.0 } else { 0.00016 } };
         let mut clear = Scene::default();
         // the clear layer may not be empty: a sheet far below the ground
         let mut m = BuildingModel::default();

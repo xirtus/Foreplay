@@ -647,7 +647,7 @@ impl Masonry {
         let which = (dice(n, 78) * 5.0) as u64;
         let key = (near.to_array().map(|x| (x * 20.0).round() as i64), which + 8 * stuff as u64 + 1024 * (wear * 8.0) as u64);
         // stones inside, seen only in a cut from far off, need less detail
-        let grain = if self.grain <= 0.0 { 0.06 } else if wear < 0.4 { self.grain.max(0.12) } else { self.grain };
+        let grain = if self.grain <= 0.0 { 0.06 } else if wear < 0.4 { self.grain.max(0.085) } else { self.grain };
         let model = &mut self.model;
         let s = *self.old.entry(key).or_insert_with(|| {
             let seed = which * 7919 + key.0.iter().fold(17, |a, k| a * 31 + *k as u64);
@@ -929,9 +929,9 @@ fn strips(w: &mut Masonry, b: &Mass<'_>, zones: &[Void], k: usize, y: [f64; 2], 
                     // no two blocks were set quite alike, and the edges of the pyramid lost the most
                     let d = |i: u64| dice((k * 4 + q) as u64 ^ i << 20, j as u64);
                     let edge = (1.0 - (out - mid.abs()) / 4.0).clamp(0.0, 1.0);
-                    let odd = if age == Age::Today { 0.42 * d(0).powf(1.5) + 0.5 * edge * d(1) } else { 0.06 * d(0) };
+                    let odd = if age == Age::Today { 0.45 * d(0).powf(1.5) + 0.8 * edge * d(1) } else { 0.06 * d(0) };
                     v[1] = (v[1] - hollow(b, mid, out) - if b.casing > 0.0 { odd } else { 0.0 }).max(v[0] + 0.3);
-                    if full && open && k > 0 && d(2) < 0.035 + 0.13 * edge {
+                    if full && open && k > 0 && d(2) < 0.035 + 0.16 * edge {
                         // this one is gone; its chips are left
                         for c in 0..3 {
                             let (x, z) = side_box(q, [at + l * d(3 + c), at + l], [v[0] + 0.2 + 0.7 * d(6 + c), v[1]]);
@@ -967,8 +967,8 @@ fn strips(w: &mut Masonry, b: &Mass<'_>, zones: &[Void], k: usize, y: [f64; 2], 
                         w.chip(DVec3::new((x[0] + x[1]) * 0.5, y[0] + tall * 0.5, (z[0] + z[1]) * 0.5), DVec3::new(x[1] - x[0], tall, z[1] - z[0]));
                     }
                     // and chips that came to rest on the ledge
-                    if d(4) < 0.45 {
-                        let size = 0.10 + 0.34 * d(5).powi(2);
+                    if d(4) < 0.40 {
+                        let size = 0.07 + 0.50 * d(5).powi(4);
                         let (x, z) = side_box(q, [at - l * d(6), at - l * d(6) + size], [v[1] - 0.25 - 0.4 * d(7), v[1] - 0.25 - 0.4 * d(7) + size]);
                         w.chip(DVec3::new((x[0] + x[1]) * 0.5, y[1] + size * 0.22, (z[0] + z[1]) * 0.5), DVec3::new(size, size * 0.6, size * 0.85));
                     }
