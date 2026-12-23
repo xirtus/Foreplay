@@ -292,6 +292,7 @@ impl WeatherSystem {
             wind: self.wind(),
             flash: self.flash(),
             point_lights: [[0.0; 4]; 2],
+            bend: 0.0,
         }
     }
 

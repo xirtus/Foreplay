@@ -14,7 +14,7 @@ struct Globals {
     dome0: vec4f,
     dome1: vec4f,
     extent: vec4f,      // EXT_X, EXT_Z, CELL, nx
-    grade: vec4f,       // x saturation, y contrast, z warmth, w vignette
+    grade: vec4f,       // x saturation, y contrast, z warmth, w how far a wide view is bent
     shadow_near: mat4x4f, // near shadow cascade (layer 1)
     cascade: vec4f,     // x near texel (m), y near depth bias, z wide depth bias, w near enabled
     post: vec4f,        // x GTAO strength, y contact shadow strength, z SSGI strength, w CAS sharpen
