@@ -810,7 +810,6 @@ fn built_mesh_aperture_is_open_behind_the_slit() {
 }
 
 #[test]
-#[ignore = "PENDING (post-registration regression): row-only vulva_z_shift is added to the grid rim too - 560 rim verts vs host: median 0.192 mm, max 3.190 mm (0.00192 h); worst rim is 2.65 mm BEHIND host skin (grid x-edge rows 17/18). Before the fix max was 0.195 mm"]
 fn pending_built_mesh_rim_is_flush_with_host_skin() {
     let g = baseline();
     let t = topology(&g.layer_tri, g.layer_pos.len());

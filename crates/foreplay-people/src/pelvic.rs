@@ -1038,7 +1038,7 @@ impl PelvicAnatomy {
                 // (the rim is the host-skin seam): feather it over the first
                 // four rows and ten columns. The fourchette row is row 4.
                 let shift_w = smoothstep(0.0, 4.0, j as f32)
-                    * smoothstep(0.0, 10.0, i.min(NX - 1 - i) as f32);
+                    * smoothstep(0.0, 20.0, i.min(NX - 1 - i) as f32);
                 let lift = (f + 0.00008) * h + vulva_z_shift(t_row) * shift_w;
 
                 // Displace along world +Z (out of the pelvis), not along the
