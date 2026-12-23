@@ -117,7 +117,9 @@ pub mod dc_lincoln_memorial;
 pub mod nyc_liberty_figure;
 pub mod nyc_statue_of_liberty;
 pub mod dc_lincoln_statue;
+pub mod dc_supreme_court;
 pub mod us_landmarks;
+pub mod us_letters;
 pub mod winding;
 #[cfg(test)]
 mod wrangle_core_tests;
