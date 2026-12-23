@@ -244,7 +244,7 @@ impl Renderer {
         let empty = |label: &str, size: u64, usage: U| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
         let s = U::STORAGE;
         let long: [&[u8]; 3] = [cast_slice(&p.pieces), cast_slice(&p.corners), cast_slice(&p.index)];
-        let cut = Cut::new(long.map(<[u8]>::len), device.limits().max_storage_buffer_binding_size.into());
+        let cut = Cut::new(long.map(<[u8]>::len), device.limits().max_storage_buffer_binding_size);
         let long: [Vec<(u32, wgpu::Buffer)>; 3] = [0, 1, 2].map(|k| {
             let ((name, _, one, first), (each, parts)) = (LONG[k], cut.0[k]);
             (0..parts as usize).map(|i| {

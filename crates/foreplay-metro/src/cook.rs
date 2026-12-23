@@ -3,7 +3,9 @@
 //! detail cut into short runs of triangles, and every piece in small groups that can be left out
 //! together.
 
+use crate::letters::READ;
 use crate::level::{Level, Place, Tag, Zone};
+use crate::solid::closed;
 use crate::thin::thinned;
 use crate::works::{Coat, Finish, Works};
 use bevy_math::{DMat3, DVec3, Vec3};
@@ -78,6 +80,11 @@ pub const FAR_HOUSE: u32 = 2;
 /// Marks in a piece's coat: glass, and a mirrored shape whose triangles turn the other way.
 pub const GLASS: u32 = 1 << 23;
 pub const FLIPPED: u32 = 1 << 22;
+/// A shape that does not close, seen from behind too.
+pub const OPEN: u32 = 1 << 21;
+
+/// Finishes of stones and tiles that are only ever set in something: nobody sees behind them.
+const BEDDED: [Finish; 10] = [Finish::Glass, Finish::OldGlass, Finish::Granite, Finish::Bluestone, Finish::Brick, Finish::Tile, Finish::Mosaic, Finish::Glazed, Finish::Grout, Finish::Ballast];
 
 #[derive(Clone, Debug, Default)]
 pub struct Cooked {
@@ -95,6 +102,8 @@ pub struct Cooked {
     pub moving: Vec<[u32; 2]>,
     coat_of: HashMap<[u32; 4], u32>,
     shape_of: HashMap<[u64; 2], u32>,
+    /// Shapes that do not close.
+    open: Vec<bool>,
 }
 
 fn oct(n: Vec3) -> u32 {
@@ -152,7 +161,7 @@ impl Cooked {
         // the heaviest shapes first, so that no core is left with one of them at the end
         let mut order = fresh;
         order.sort_by_key(|i| std::cmp::Reverse(w.model.shapes[*i].lods[0].mesh.indices.len()));
-        let mut made: Vec<(usize, [f32; 4], Vec<(f64, PieceMesh)>)> = order.into_par_iter().with_max_len(1).map(|i| {
+        let mut made: Vec<(usize, bool, [f32; 4], Vec<(f64, PieceMesh)>)> = order.into_par_iter().with_max_len(1).map(|i| {
             let s = &w.model.shapes[i];
             let mid = ((s.lo + s.hi) * 0.5).as_vec3();
             let fine = &s.lods[0].mesh;
@@ -160,11 +169,13 @@ impl Cooked {
             // nobody sees what the heaviest lose here, not even with their nose on it
             let start = if fine.indices.len() > HEAVY { thinned(fine, 0.0009) } else { fine.clone() };
             let mut lods: Vec<(f64, PieceMesh)> = vec![(0.0, start)];
+            // a stroke bent by a point of the picture is seen at once
+            let hold = if fine.vertices.iter().any(|v| v.edge == READ) { 0.15 } else { 0.7 };
             for far in &FAR[1..] {
                 if *far > f64::from(r) * 0.55 || lods[lods.len() - 1].1.indices.len() <= 36 {
                     break;
                 }
-                let m = thinned(&lods[lods.len() - 1].1, *far * 0.7);
+                let m = thinned(&lods[lods.len() - 1].1, *far * hold);
                 if m.indices.is_empty() {
                     break;
                 }
@@ -172,10 +183,11 @@ impl Cooked {
                     lods.push((*far, m));
                 }
             }
-            (i, [mid.x, mid.y, mid.z, r], lods)
+            (i, !closed(fine), [mid.x, mid.y, mid.z, r], lods)
         }).collect();
         made.sort_by_key(|m| m.0);
-        for (_, ball, lods) in made {
+        for (_, open, ball, lods) in made {
+            self.open.push(open);
             let mut row = Shape { ball, ..Shape::default() };
             for k in 0..LODS {
                 if let Some((off, m)) = lods.get(k) {
@@ -199,7 +211,7 @@ impl Cooked {
             let s = self.shapes[shape_of[p.shape as usize] as usize];
             let big = c[0].length().max(c[1].length()).max(c[2].length()) as f32;
             let mid = (DMat3::from_cols(c[0], c[1], c[2]) * Vec3::new(s.ball[0], s.ball[1], s.ball[2]).as_dvec3() + o).as_vec3();
-            let flags = if matches!(w.coats[i].finish, Finish::Glass | Finish::OldGlass) { GLASS } else { 0 } | if c[0].cross(c[1]).dot(c[2]) < 0.0 { FLIPPED } else { 0 };
+            let flags = if matches!(w.coats[i].finish, Finish::Glass | Finish::OldGlass) { GLASS } else { 0 } | if c[0].cross(c[1]).dot(c[2]) < 0.0 { FLIPPED } else { 0 } | if self.open[shape_of[p.shape as usize] as usize] && !BEDDED.contains(&w.coats[i].finish) { OPEN } else { 0 };
             let coat = self.coat(w.coats[i]) | flags | u32::from(t.mirror) << 24;
             let piece = Piece { m, shape: shape_of[p.shape as usize], coat, seed: p.seed, light: u32::from(t.outer) | u32::from(t.inner) << 12 };
             let r = s.ball[3] * big;

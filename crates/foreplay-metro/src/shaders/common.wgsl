@@ -39,6 +39,9 @@ struct Shape {
 const FROM_CAR = 0xfffu;
 const GLASS = 0x800000u;
 const FLIPPED = 0x400000u;
+const OPEN = 0x200000u;
+/// in the list of what is seen: the back of a run
+const BACK = 0x80000000u;
 const PI = 3.14159265;
 
 // rows of a 3x4 matrix are kept as the columns of mat3x4f, so a point goes on the left

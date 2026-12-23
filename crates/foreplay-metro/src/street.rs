@@ -327,7 +327,7 @@ fn side_streets(w: &mut Works, g: &Ground) {
             // the mouth of the street apart: it lies in the light of the other one
             for (a, b, n) in [(a, c.line + 0.4, 8), (c.line + 0.4, b, 82)] {
                 let sheet = crate::works::sheet(24, n, |p, q| {
-                    let (x, z) = (m + half * (2.0 * p - 1.0), s * (a + (b - a) * q));
+                    let (x, z) = (m - s * half * (2.0 * p - 1.0), s * (a + (b - a) * q));
                     let sag = 0.018 * ((x * 1.3 + z * 0.37).sin() * (z * 0.61 + f64::from(k as u32)).sin());
                     v(x, g.road(x, z) + sag - 0.004, z)
                 });
@@ -340,7 +340,7 @@ fn side_streets(w: &mut Works, g: &Ground) {
                 let (hx, hz) = (0.5 + 1.0 * r(2), 0.6 + 2.4 * r(3));
                 let t = 0.05 + 0.05 * r(4) as f32;
                 let patch = crate::works::sheet(6, 8, |p, q| {
-                    let (x, z) = (x + hx * (2.0 * p - 1.0), z + hz * (2.0 * q - 1.0));
+                    let (x, z) = (x + hx * (2.0 * p - 1.0), z - hz * (2.0 * q - 1.0));
                     let edge = (1.0 - (2.0 * p - 1.0).powi(8)) * (1.0 - (2.0 * q - 1.0).powi(8));
                     let sag = 0.018 * ((x * 1.3 + z * 0.37).sin() * (z * 0.61 + f64::from(k as u32)).sin());
                     v(x, g.road(x, z) + sag - 0.012 + 0.018 * edge, z)
@@ -351,7 +351,7 @@ fn side_streets(w: &mut Works, g: &Ground) {
             for i in 0..9 {
                 let x = m - c.cross_kerb + 0.5 + f64::from(i) * 0.98;
                 let z = s * (c.kerb + 2.7);
-                let stripe = crate::works::sheet(2, 8, |p, q| { let (x, z) = (x + 0.42 * p, z + 2.6 * (q - 0.5)); v(x, g.road(x, z) + 0.022 , z) });
+                let stripe = crate::works::sheet(2, 8, |p, q| { let (x, z) = (x + 0.42 * p, z - 2.6 * (q - 0.5)); v(x, g.road(x, z) + 0.022, z) });
                 w.add(stripe, coat(F::Platform, 0.62, 0.61, 0.57));
             }
         }

@@ -38,7 +38,7 @@ fn up(s: Sheet) -> @location(0) vec4f {
 }
 @fragment
 fn finish(s: Sheet) -> @location(0) vec4f {
-    let c = textureLoad(pic, vec2i(s.clip.xy), 0).xyz + textureSampleLevel(glare, soft, s.uv, 0.0).xyz * 0.10;
+    let c = textureLoad(pic, vec2i(s.clip.xy), 0).xyz + textureSampleLevel(glare, soft, s.uv, 0.0).xyz * 0.05;
     var x = c * gain[0] * 0.95;
     let l = (x.x + x.y + x.z) / 3.0;
     x = mix(x, vec3f(l), min(l * 0.05, 0.5));

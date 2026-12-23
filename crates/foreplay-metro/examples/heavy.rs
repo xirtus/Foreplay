@@ -10,7 +10,7 @@ fn main() {
     let mut used: Vec<(u32, u32)> = vec![(0, 0); p.shapes.len()];
     for q in &p.pieces {
         used[q.shape as usize].0 += 1;
-        used[q.shape as usize].1 = q.coat & 0x3f_ffff;
+        used[q.shape as usize].1 = q.coat & 0x1f_ffff;
     }
     let mut by: HashMap<u32, [usize; 4]> = HashMap::new();
     let mut size = [[0usize; 2]; 8];

@@ -80,14 +80,14 @@ fn measure(stage: &Stage, g: &Gauge, care: Care) -> Vec<Probe> {
         let q = bevy_math::DVec3::new((i % nx) as f64, (i / nx % ny) as f64, (i / nx / ny) as f64) * g.step;
         stage.gauge(g.at.out(q).as_vec3(), care.rays, i as u32)
     }).collect();
-    let around = |i: usize, all: bool| {
+    let around = |i: usize| {
         let (x, y, z) = ((i % nx) as i64, (i / nx % ny) as i64, (i / nx / ny) as i64);
-        [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)].into_iter().filter(move |d| all || d.1 == 0).filter_map(move |(a, b, c)| {
+        [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)].into_iter().filter_map(move |(a, b, c)| {
             let q = (x + a, y + b, z + c);
             (q.0 >= 0 && q.1 >= 0 && q.2 >= 0 && q.0 < nx as i64 && q.1 < ny as i64 && q.2 < nz as i64).then(|| (q.0 + nx as i64 * (q.1 + ny as i64 * q.2)) as usize)
         })
     };
-    let mean = |from: &[Option<[Vec3; 4]>], i: usize, own: f32, all: bool| {
+    let mean = |from: &[Option<[Vec3; 4]>], i: usize, own: f32| {
         let mut sum = [Vec3::ZERO; 4];
         let mut n = 0.0;
         let mut add = |c: &[Vec3; 4], k: f32| {
@@ -97,19 +97,24 @@ fn measure(stage: &Stage, g: &Gauge, care: Care) -> Vec<Probe> {
         if let Some(c) = &from[i] {
             add(c, own);
         }
-        around(i, all).filter_map(|j| from[j].as_ref()).for_each(|c| add(c, 1.0));
+        around(i).filter_map(|j| from[j].as_ref()).for_each(|c| add(c, 1.0));
         (n > 0.0).then(|| sum.map(|s| s / n))
     };
     // a point far brighter than all round it has met a lamp by chance: no brighter than twice them
     let raw: Vec<_> = (0..raw.len()).into_par_iter().map(|i| {
-        let most = around(i, true).filter_map(|j| raw[j].as_ref()).map(|c| c[0].max_element()).fold(0.0, f32::max);
+        let most = around(i).filter_map(|j| raw[j].as_ref()).map(|c| c[0].max_element()).fold(0.0, f32::max);
         raw[i].map(|c| if most > 0.0 && c[0].max_element() > most * 2.0 { c.map(|v| v * (most * 2.0 / c[0].max_element())) } else { c })
     }).collect();
+    // hollows behind a vault or under a stair are dark: what lies before them must not be read from there
+    let raw: Vec<_> = (0..raw.len()).into_par_iter().map(|i| {
+        let most = around(i).filter_map(|j| raw[j].as_ref()).map(|c| c[0].max_element()).fold(0.0, f32::max);
+        raw[i].filter(|c| c[0].max_element() >= most * 0.04)
+    }).collect();
     // even out the grain a little, then lend light to points that lie inside things
-    let even: Vec<_> = (0..raw.len()).into_par_iter().map(|i| raw[i].and_then(|_| mean(&raw, i, 5.0, true))).collect();
+    let even: Vec<_> = (0..raw.len()).into_par_iter().map(|i| raw[i].and_then(|_| mean(&raw, i, 5.0))).collect();
     let mut full = even;
-    for _ in 0..2 {
-        full = (0..full.len()).into_par_iter().map(|i| full[i].or_else(|| mean(&full, i, 0.0, true))).collect();
+    for _ in 0..4 {
+        full = (0..full.len()).into_par_iter().map(|i| full[i].or_else(|| mean(&full, i, 0.0))).collect();
     }
     full.into_iter().map(pack).collect()
 }

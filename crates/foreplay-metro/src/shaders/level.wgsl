@@ -62,16 +62,18 @@ fn corner(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Out
         o.clip = vec4f(0.0, 0.0, -1.0, 1.0);
         return o;
     }
-    let p = piece_at(s.x);
-    // a mirrored piece needs its corners the other way round to keep its face outside
-    let at = select(v, v / 3u * 3u + 2u - v % 3u, (p.coat & FLIPPED) != 0u);
+    let id = s.x & ~BACK;
+    let p = piece_at(id);
+    // a mirrored piece needs its corners the other way round to keep its face outside, and so does
+    // the back of an open one
+    let at = select(v, v / 3u * 3u + 2u - v % 3u, ((p.coat & FLIPPED) != 0u) != (s.x != id));
     let c = corner_at(index_at(run.x + at));
     o.own = c.pos;
     o.laid = moved(o.own, p.m);
     o.normal = squared(unpack(c.normal), p.m);
     o.world = moved(o.laid, movers[mover].m);
     o.clip = view.clip * vec4f(o.world, 1.0);
-    o.id = vec2u(s.x, mover);
+    o.id = vec2u(id, mover);
     return o;
 }
 
@@ -217,7 +219,7 @@ struct Look { light: vec3f, clear: f32 }
 fn look(o: Out, front: bool, glass: bool) -> Look {
     let piece = piece_at(o.id.x);
     let mover = movers[o.id.y];
-    let coat = coats[piece.coat & 0x3fffffu];
+    let coat = coats[piece.coat & 0x1fffffu];
     let to = view.eye.xyz - o.world;
     let far = length(to);
     let v = to / far;

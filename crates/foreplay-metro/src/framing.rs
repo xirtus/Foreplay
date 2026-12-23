@@ -217,7 +217,7 @@ fn ceiling(w: &mut Works, [x0, x1, z0, z1]: [f64; 4], y: f64, shaft: Option<Shaf
             }
         }
     }
-    sheets(w, DVec2::new(x0, z0), DVec2::new(x1, z1), |a, b| free(a, b), |w, a, b, k| {
+    sheets(w, DVec2::new(x0, z0), DVec2::new(x1, z1), free, |w, a, b, k| {
         w.block(v(a.x, y - 0.026, a.y), v(b.x, y - 0.007, b.y), 0.0, coat(F::Plaster, 0.66 + 0.03 * luck(k, seed) as f32, 0.64, 0.58));
     });
 }

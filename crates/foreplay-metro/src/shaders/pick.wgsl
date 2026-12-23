@@ -50,12 +50,14 @@ fn pick(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_index) l: u32
         for (var i = 0u; i < at.y; i++) { seen[at.x + i] = vec2u(id, (s.lods[k].x + i) | word); }
         return;
     }
+    // cloth, leaves, vaults and the like are seen from behind as well
+    let sides = select(1u, 2u, (p.coat & OPEN) != 0u);
     let last = s.lods[k].x + n - 1u;
     if n > 1u {
-        let at = put(2u, n - 1u);
-        for (var i = 0u; i < at.y; i++) { seen[at.x + i] = vec2u(id, (s.lods[k].x + i) | word); }
+        let at = put(2u, (n - 1u) * sides);
+        for (var i = 0u; i < at.y; i++) { seen[at.x + i] = vec2u(id | select(0u, BACK, i % sides == 1u), (s.lods[k].x + i / sides) | word); }
     }
     let t = runs[last].y;
-    let at = put(select(select(2u, 1u, t <= 48u), 0u, t <= 12u), 1u);
-    if at.y > 0u { seen[at.x] = vec2u(id, last | word); }
+    let at = put(select(select(2u, 1u, t <= 48u), 0u, t <= 12u), sides);
+    for (var i = 0u; i < at.y; i++) { seen[at.x + i] = vec2u(id | select(0u, BACK, i == 1u), last | word); }
 }
