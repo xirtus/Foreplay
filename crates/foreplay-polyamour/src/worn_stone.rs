@@ -47,7 +47,7 @@ fn field(size: DVec3, wear: f64, seed: u64) -> impl Fn(DVec3) -> f64 + Sync {
     // each side leans its own way
     let lean: [[f64; 2]; 6] = std::array::from_fn(|i| [s(10 + i as u64) * 0.05, s(20 + i as u64) * 0.05]);
     let back: [f64; 6] = std::array::from_fn(|i| least * (0.02 + 0.05 * d(30 + i as u64)) * (0.6 + wear));
-    let round = least * (0.10 + 0.14 * d(40) + 0.20 * wear * d(41));
+    let round = least * (0.07 + 0.08 * d(40) + 0.16 * wear * d(41).powi(2));
     // broken corners and edges: planes that cut across them, mostly at the top
     let chips: Vec<(DVec3, f64)> = (0..(2.0 + 4.0 * wear) as u64)
         .map(|i| {
@@ -55,7 +55,7 @@ fn field(size: DVec3, wear: f64, seed: u64) -> impl Fn(DVec3) -> f64 + Sync {
             let side = DVec3::new(s(60 + i), up * (0.35 + 0.8 * d(70 + i)), s(80 + i)).normalize_or(DVec3::Y);
             // how far out the box reaches that way, less the piece that is gone
             let reach = h.dot(side.abs());
-            (side, reach - least * (0.12 + (0.25 + 0.40 * wear) * d(90 + i).powi(2)) - round * 0.4)
+            (side, reach - least * (0.08 + (0.25 + 0.50 * wear) * d(90 + i).powi(2)) - round * 0.4)
         })
         .collect();
     let beds = 3.2 + 3.5 * d(100);
@@ -111,7 +111,10 @@ pub fn worn_block(size: DVec3, wear: f64, seed: u64, cell: f64) -> PieceMesh {
 #[must_use]
 pub fn worn_lods(size: DVec3, wear: f64, seed: u64, cell: f64) -> Vec<PieceLod> {
     let mut lods: Vec<PieceLod> = [(1.0, 330.0), (2.2, 120.0), (4.5, 34.0)].map(|(k, min_px)| PieceLod { mesh: worn_block(size, wear, seed, cell * k), min_px }).into();
-    lods.push(PieceLod { mesh: soft_box(size * -0.5, size * 0.5, size.min_element() * 0.10), min_px: 0.0 });
+    // a chip stays a broken shape however far away; a block far off is a box
+    let small = size.max_element() < 0.7;
+    let far = if small { worn_block(size, wear, seed, 1.0) } else { soft_box(size * -0.5, size * 0.5, size.min_element() * 0.10) };
+    lods.push(PieceLod { mesh: far, min_px: 0.0 });
     lods
 }
 

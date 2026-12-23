@@ -132,12 +132,12 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
                 // every ledge. Inside the pyramid there is no crust.
                 let open = f32(tone == 0.0 || tone == 5.0) * WEATHERED;
                 let mid = smoothstep(190.0, 25.0, dist);
-                let own = mix(vec3f(0.42, 0.315, 0.205), vec3f(0.60, 0.485, 0.335), clamp(0.15 + 0.6 * r + 0.5 * (bed - 0.5), 0.0, 1.0));
-                let fresh = mix(vec3f(0.60, 0.475, 0.30), vec3f(0.66, 0.565, 0.43), r2);
-                let crust = mix(vec3f(0.205, 0.130, 0.078), vec3f(0.33, 0.225, 0.14), fbm3(w * 2.3 + r * 9.0));
+                let own = mix(vec3f(0.385, 0.300, 0.215), vec3f(0.56, 0.465, 0.345), clamp(0.15 + 0.6 * r + 0.5 * (bed - 0.5), 0.0, 1.0));
+                let fresh = mix(vec3f(0.60, 0.485, 0.325), vec3f(0.63, 0.545, 0.43), r2);
+                let crust = mix(vec3f(0.150, 0.099, 0.066), vec3f(0.270, 0.188, 0.126), fbm3(w * 2.3 + r * 9.0));
                 let side = 1.0 - smoothstep(0.45, 0.85, abs(n0.y));
                 let grown = fbm3(w * vec3f(0.85, 1.3, 0.85) + r * 31.0) + 0.30 * (r2 - 0.5) + 0.10 * vnoise(w * 9.0);
-                c = mix(own, crust, open * side * 0.88 * smoothstep(0.40, 0.60, grown));
+                c = mix(own, crust, open * side * 0.90 * smoothstep(0.30, 0.50, grown));
                 // flakes with sharp borders
                 let flake = smoothstep(0.60, 0.63, fbm3(w * vec3f(1.5, 2.2, 1.5) + r * 17.0));
                 c = mix(c, fresh, open * flake * 0.85);

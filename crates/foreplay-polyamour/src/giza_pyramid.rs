@@ -646,7 +646,9 @@ impl Masonry {
         let near = if size.max_element() < 0.6 { DVec3::splat(step(size.max_element(), 0.2)) } else { DVec3::new(step(size.x, 0.45), step(size.y, 0.3), step(size.z, 0.45)) };
         let which = (dice(n, 78) * 5.0) as u64;
         let key = (near.to_array().map(|x| (x * 20.0).round() as i64), which + 8 * stuff as u64 + 1024 * (wear * 8.0) as u64);
-        let (model, grain) = (&mut self.model, if self.grain > 0.0 { self.grain } else { 0.06 });
+        // stones inside, seen only in a cut from far off, need less detail
+        let grain = if self.grain <= 0.0 { 0.06 } else if wear < 0.4 { self.grain.max(0.12) } else { self.grain };
+        let model = &mut self.model;
         let s = *self.old.entry(key).or_insert_with(|| {
             let seed = which * 7919 + key.0.iter().fold(17, |a, k| a * 31 + *k as u64);
             model.shape_lods(worn_lods(near, wear, seed, grain), stuff)
@@ -918,7 +920,7 @@ fn strips(w: &mut Masonry, b: &Mass<'_>, zones: &[Void], k: usize, y: [f64; 2], 
             let seed = (k * 4 + q) as u64 * 13 + i as u64;
             // stones that show today, and the ones behind them where some are gone
             let open = age == Age::Today && i + 2 >= count;
-            let run = if open { uneven(u[1] - u[0], long * if full { 0.86 } else { 1.0 }, seed) } else { lengths(u[1] - u[0], long, seed) };
+            let run = if open { uneven(u[1] - u[0], long * if full { 0.95 } else { 1.0 }, seed) } else { lengths(u[1] - u[0], long, seed) };
             for (j, l) in run.into_iter().enumerate() {
                 let mid = at + l * 0.5;
                 let last = i + 1 == count;
