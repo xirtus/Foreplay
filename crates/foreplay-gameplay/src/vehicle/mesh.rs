@@ -333,6 +333,7 @@ pub fn part_box(p: PartKind, spec: &VehicleSpec) -> (Vec3, Vec3) {
             center.x += center.x.signum() * wh.x;
             (center, Vec3::new(0.032, wh.y * 0.55, wh.z * 0.55))
         }
+        PartKind::Scrap => (Vec3::ZERO, Vec3::splat(0.1)),
     }
 }
 

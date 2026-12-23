@@ -9,6 +9,7 @@ description = "Tryst: the one frame every Foreplay graphics system draws into (o
 [dependencies]
 bevy_math = { workspace = true }
 bytemuck = { workspace = true }
+wgpu = { workspace = true }
 foreplay-ground = { path = "../foreplay-ground" }
 foreplay-iguazu = { path = "../foreplay-iguazu" }
 tessera_scatter = { package = "foreplay-tessera-scatter", path = "../foreplay-tessera-scatter" }

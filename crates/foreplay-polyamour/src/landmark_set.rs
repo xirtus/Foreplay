@@ -36,6 +36,7 @@ pub const SETS: &[(&str, &[Landmark])] = &[
     ("Iron and glass", IRON_GLASS),
     ("Gothic", crate::gothic_landmarks::SET),
     ("Great domes", crate::dome_landmarks::SET),
+    ("Skyline", crate::skyline_kit::SET),
     ("Washington", crate::us_landmarks::WASHINGTON),
     ("New York", crate::us_landmarks::NEW_YORK),
 ];
