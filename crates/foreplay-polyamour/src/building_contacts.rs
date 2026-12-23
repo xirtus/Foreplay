@@ -9,6 +9,7 @@
 //! same neighbour make one [`Contact`] with their shared area. Copies of a shape share one search
 //! tree, so a cathedral takes seconds.
 
+use crate::demolish::FOOT;
 use crate::building_model::{BuildingModel, Contact, ModelBox, ModelShape, Storey};
 use bevy_math::{DMat3, DVec2, DVec3};
 use std::collections::HashMap;
@@ -294,12 +295,16 @@ impl BuildingModel {
     pub fn make_solid(&mut self, reach: f64) -> Vec<u32> {
         self.seal();
         self.number_storeys();
-        let ground = self.bounds().map_or(0.0, |b| b.0.y).max(0.0);
+        let foot = |b: &ModelBox| b.center.y - (0..3).map(|k| b.axes[k].y.abs() * b.half[k]).sum::<f64>();
+        let lowest = |any: bool| self.boxes().iter().filter(|b| any || b.bears).map(foot).fold(f64::INFINITY, f64::min);
+        // as `demolish::Structure` has it
+        let ground = Some(lowest(false)).filter(|y| y.is_finite()).unwrap_or_else(|| lowest(true)).max(0.0);
         for round in 0..6 {
             self.contacts = contacts(self, JOINT);
-            let held = grounded(self, &self.contacts, ground, 0.10);
+            let held = grounded(self, &self.contacts, ground, FOOT);
             let groups = floating(&held, &self.contacts);
             if groups.is_empty() {
+                self.mark_carriers(ground);
                 return Vec::new();
             }
             let loose: Vec<bool> = held.iter().map(|h| !h).collect();
@@ -324,13 +329,56 @@ impl BuildingModel {
         // what a move does not help, a pin does; a group may hang on another that was just held
         self.contacts = contacts(self, JOINT);
         loop {
-            let held = grounded(self, &self.contacts, ground, 0.10);
+            let held = grounded(self, &self.contacts, ground, FOOT);
             let groups = floating(&held, &self.contacts);
             let n = groups.len();
             let left = self.pin(groups, &held, reach);
             if n == 0 || left.len() == held.iter().filter(|h| !**h).count() {
+                self.mark_carriers(ground);
                 return left;
             }
+        }
+    }
+
+    /// Structure that rests on something noted as ornament, such as a drum on a cornice: what lies
+    /// between it and the ground bears too.
+    fn mark_carriers(&mut self, ground: f64) {
+        let boxes = self.boxes();
+        let mut to = vec![Vec::new(); boxes.len()];
+        for c in &self.contacts {
+            to[c.a as usize].push(c.b);
+            to[c.b as usize].push(c.a);
+        }
+        // the way down with the fewest ornaments on it
+        let mut cost = vec![u32::MAX; boxes.len()];
+        let mut below: Vec<Option<u32>> = vec![None; boxes.len()];
+        let mut todo = std::collections::VecDeque::new();
+        for (i, b) in boxes.iter().enumerate() {
+            if b.center.y - (0..3).map(|k| b.axes[k].y.abs() * b.half[k]).sum::<f64>() <= ground + FOOT {
+                cost[i] = u32::from(!self.pieces[i].bears);
+                if cost[i] == 0 { todo.push_front(i as u32) } else { todo.push_back(i as u32) }
+            }
+        }
+        while let Some(i) = todo.pop_front() {
+            for &j in &to[i as usize] {
+                let step = u32::from(!self.pieces[j as usize].bears);
+                if cost[i as usize] + step < cost[j as usize] {
+                    cost[j as usize] = cost[i as usize] + step;
+                    below[j as usize] = Some(i);
+                    if step == 0 { todo.push_front(j) } else { todo.push_back(j) }
+                }
+            }
+        }
+        for i in 0..boxes.len() {
+            if !self.pieces[i].bears || cost[i] == 0 || cost[i] == u32::MAX {
+                continue;
+            }
+            let mut at = i;
+            while let Some(b) = below[at] {
+                at = b as usize;
+                self.pieces[at].bears = true;
+            }
+            self.pieces[at].bears = true;
         }
     }
 
