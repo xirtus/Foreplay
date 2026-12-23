@@ -63,6 +63,8 @@ pub mod body_types;
 mod breast;
 pub mod extremities;
 pub mod face;
+pub mod face_fit;
+pub mod face_mix;
 pub mod grip;
 pub mod inner_body;
 pub mod inner_rig;

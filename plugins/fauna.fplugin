@@ -1,0 +1,28 @@
+{
+  "id": "fauna",
+  "name": "Fauna: animals grown from measurements",
+  "category": "character",
+  "summary": "Animal bodies without models or clips. A plan of joints and flesh grows into one skinned mesh with a coat, and a walker moves it: it picks the walk, trot or gallop for its speed and size, plants every hoof where the ground is, grazes, drinks, looks about, and shows alarm with ears and tail. White-tailed deer first.",
+  "status": "experimental",
+  "crate": "foreplay-fauna",
+  "paths": [
+    "crates/foreplay-fauna"
+  ],
+  "entry": [
+    "Plan",
+    "Body",
+    "Walker",
+    "Intent"
+  ],
+  "tags": [
+    "animals",
+    "animation",
+    "procedural",
+    "characters"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "crates/foreplay-fauna/README.md"
+  ],
+  "notes": "Eris decides what an animal does; Walker::step takes that as an Intent. Skin with Body::posed. Pictures without a GPU: cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck gallop 8. Units: metres and seconds, y up, facing +z."
+}

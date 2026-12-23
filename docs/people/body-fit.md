@@ -53,7 +53,38 @@ units are odd), `--fat 0.25` (sets the preset's mass, not its shape), `--wrap` (
 `--no-open`.
 
 Best results: one person, standing, in underwear or sportswear, hair off the shoulders. Clothes and
-long hair count as body. Hands, feet, head and face are not fitted (faces have their own tools).
+long hair count as body. Hands and feet are not fitted. The face is read with `--face`.
+
+## The face too (`--face`)
+`--face` also reads the model's face into our own 170 face numbers (`crates/foreplay-people/src/face_fit.rs`)
+and writes body and face together as `NAME.fpperson`. It needs no marks on the face and any mesh will do.
+A face is a likeness: only your own, or with permission. The `.fpbody` stays free of it.
+
+```rust
+use foreplay_people::face_fit::Likeness;
+let someone = Likeness::from_text(&std::fs::read_to_string("Coach.fpperson")?);
+let person = someone.person(seed)?;
+```
+
+For a head without a body, call `fit_marked_face` with three or more points, such as the eye corners, nose and chin.
+
+How close: on random faces of our own, cut into another mesh, the skin comes back within 0.13 mm and each
+point within 0.6 mm; on two heads an artist sculpted (Blender Studio, CC0), the skin within 0.21 mm. Face shape only: skin
+colour, hair, brows, wrinkles and an expression on the model are not read. A stylised face gives the nearest real one.
+
+## Mix people like patches on a synth
+![Freya with the nose of one person, the eyes of another and the jaw of a third](mixed-faces.jpg)
+
+```rust
+use foreplay_people::face_mix::mix_people;
+let new = mix_people("Freya nose=Marisol eyes=Yuna*0.6 jaw=Paloma body=Mina*0.5 skin=Imani*0.3", |name| my_people.get(name))?;
+```
+
+The first name gives everything not asked for. Parts: skull, brows, eyes, nose, cheeks, mouth, chin, jaw, ears,
+or `face` for all of them; `*0.6` takes 60 %, `*1.5` overdoes it. `body` blends whole bodies, not single parts. Your people are
+`.fpperson` files or `ScanPerson::likeness()` of the built-in cast. Nothing is cut and pasted: the mix is the real-looking face
+nearest to all wishes, so there are no seams, and a part keeps about 60 to 90 % of what made it special.
+To see one: `cargo run --release -p foreplay-persona --example persona_face_portrait -- out.ppm --mix "Freya nose=Marisol"`.
 
 ## Wrap: the same body, not just the same measures (`--wrap`)
 Sliders match tape measures and outlines to a centimetre or two, but not the surface between them:
@@ -96,6 +127,9 @@ only and can be shared without its wrap.
 let preset = BodyPreset::load(Path::new("Coach.fpbody"))?;   // with Coach.fpwrap if there
 let person = preset.person(seed)?;
 ```
+
+One such body is built in: `BodyPreset::athletic_man().person(seed)` is a lean, muscular man (from a CC0
+sculpt), with a different face for every seed.
 
 ## Rules
 - **Adults only.** The tool says so and asks before it runs; results stay inside our adult range.
