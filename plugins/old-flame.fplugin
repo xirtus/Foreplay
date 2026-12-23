@@ -2,7 +2,7 @@
   "id": "old-flame",
   "name": "Old Flame (fire, smoke, dust, explosions and hot steel)",
   "category": "vfx",
-  "summary": "Moving gas on the graphics card: petrol explosions, pool fires, fire breath and the dust of falling buildings, all from one solver in which heat swells the air, fuel needs oxygen to burn and dust weighs. Blasts tell when and how hard their pressure wave hits a piece. Steel members heat by the European fire rules, and steel frames bend, buckle, tear and drip.",
+  "summary": "Moving gas on the graphics card: petrol explosions, pool fires, fire breath and the dust of falling buildings, all from one solver in which heat swells the air, fuel needs oxygen to burn and dust weighs. Blasts tell when and how hard their pressure wave hits a piece. Steel members heat by the European fire rules, and steel frames bend, buckle, tear and drip. It feels the shared wind and adds to it: gusts bend the flames, a tornado makes a fire whirl.",
   "status": "experimental",
   "crate": "foreplay-flame",
   "paths": [
@@ -20,7 +20,8 @@
   "used_by": [],
   "controls": {},
   "depends": [
-    "veil"
+    "veil",
+    "air"
   ],
   "tags": [
     "fire",

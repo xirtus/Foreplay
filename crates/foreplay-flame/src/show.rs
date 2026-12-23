@@ -6,6 +6,7 @@ use crate::breath::Breath;
 use crate::gas::{Gas, Nature, Puff, Room, Solid, Source};
 use crate::frame::Frame;
 use bevy_math::{Mat4, Vec3};
+use foreplay_ground::{Air, Body, Tornado, Wind};
 use foreplay_veil::{Drawn, Look, SURFACE_WGSL, Shot, Veil};
 
 pub const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -26,6 +27,9 @@ struct Numbers {
 #[derive(Debug)]
 pub struct Scene {
     pub gas: Gas,
+    /// The wind around it all: the gas feels it, and blasts and breath add to it.
+    pub air: Air,
+    whirl: Option<Tornado>,
     pub look: Look,
     pub eye: Vec3,
     pub target: Vec3,
@@ -196,19 +200,44 @@ impl Scene {
                 }
             }
         }
+        s.air.wind = Wind { velocity: [s.gas.wind.x, s.gas.wind.z], gusts: 0.5, ..Wind::default() };
         let solids: Vec<Solid> = s.blocks.iter().map(|b| Solid { centre: b.0.into(), half: b.1.into(), turn: Default::default() }).collect();
         s.gas.set_solids(queue, &solids);
         s
     }
 
     fn plain(gas: Gas, eye: Vec3, target: Vec3, angle: f32, sun: Vec3) -> Self {
-        Self { gas, look: Look::default(), eye, target, angle, sun: sun.normalize(), ground: 0.0, blocks: Vec::new(), mast: Frame::default(), blasts: Vec::new(), breath: None, aim: None, fire: Vec::new(), tower: None, seed: 5 }
+        Self { gas, air: Air::default(), whirl: None, look: Look::default(), eye, target, angle, sun: sun.normalize(), ground: 0.0, blocks: Vec::new(), mast: Frame::default(), blasts: Vec::new(), breath: None, aim: None, fire: Vec::new(), tower: None, seed: 5 }
     }
 
     /// Sets something off at a place on the ground.
     pub fn boom(&mut self, at: Vec3, radius: f32) {
         self.seed += 1;
         self.blasts.push((self.gas.time(), Blast::new(at + Vec3::Y * radius * 0.14, radius, Some(0.0), self.seed)));
+    }
+
+    /// A whirlwind over the middle of the scene, or none.
+    pub fn whirl(&mut self, on: bool) {
+        let r = self.gas.room();
+        let tall = r.cells.y as f32 * r.cell;
+        self.whirl = on.then(|| Tornado { foot: [0.0; 3], tall: tall * 1.3, core: tall * 0.055, speed: 3.2 * tall.sqrt(), walk: [0.0; 2], time: self.gas.time() });
+    }
+
+    /// Something as big as a tenth of the scene sweeps through the air from one place in the picture
+    /// to another in `dt` seconds, and the air goes along with it.
+    pub fn sweep(&mut self, from: [f32; 2], to: [f32; 2], shape: f32, dt: f32) {
+        let back = self.view(shape).inverse();
+        let ahead = (self.target - self.eye).normalize();
+        // on the upright plane through what the camera looks at
+        let place = |[u, v]: [f32; 2]| {
+            let d = (back.project_point3(Vec3::new(u * 2.0 - 1.0, 1.0 - v * 2.0, 0.5)) - self.eye).normalize();
+            self.eye + d * ((self.target - self.eye).dot(ahead) / d.dot(ahead).max(0.1))
+        };
+        let (a, b) = (place(from), place(to));
+        let r = self.gas.room();
+        let radius = r.cells.y as f32 * r.cell * 0.07;
+        let velocity = ((b - a) / dt.max(1e-3)).clamp_length_max(radius * 12.0);
+        self.air.stir(&Body { at: b.to_array(), velocity: velocity.to_array(), area: 2.0 * radius * radius, mass: 1.0 }, 0.15);
     }
 
     /// Where the ray through a place in the picture (0..1 from the top left) meets the ground, or
@@ -252,6 +281,9 @@ impl Scene {
         self.blasts.retain(|(_, b)| !b.spent());
         for (_, b) in self.blasts.iter_mut().filter(|(at, _)| t >= *at) {
             let (mut bursts, mut trails) = (Vec::new(), Vec::new());
+            if b.age() == 0.0 {
+                self.air.puffs.extend(b.draft());
+            }
             b.feed(dt, &mut bursts, &mut trails);
             sources.extend(bursts.into_iter().map(Source::from));
             puffs.extend(trails.into_iter().map(Puff::from));
@@ -261,6 +293,7 @@ impl Scene {
             // the head sways, unless someone steers it
             b.towards = self.aim.map_or(Vec3::new(1.0, -0.10 + 0.06 * (t * 0.9).sin(), 0.05 * (t * 1.3).sin()), |a| a - b.mouth);
             sources.extend(b.source());
+            self.air.puffs.extend(b.draft(t, t + dt));
             let b = *b;
             self.mast.step(dt, 25.0, 0.0, |p| {
                 let g = b.gust(p);
@@ -271,6 +304,15 @@ impl Scene {
             t_.step(t, dt, &mut puffs);
             self.blocks[0].0[1] = t_.half.y - t_.fallen;
         }
+        self.air.step(dt);
+        let many = self.air.puffs.len();
+        if let Some(w) = &mut self.whirl {
+            w.step(dt);
+            self.air.puffs.extend(w.puffs(8));
+        }
+        self.gas.feel(&self.air);
+        // the whirl is made anew every step
+        self.air.puffs.truncate(many);
         self.gas.step(dev, queue, dt, &sources, &puffs);
     }
 }
@@ -282,12 +324,24 @@ pub struct Stage {
     numbers: wgpu::Buffer,
     blocks: wgpu::Buffer,
     rods: wgpu::Buffer,
+    balls: wgpu::Buffer,
     scene: wgpu::RenderPipeline,
     develop: wgpu::RenderPipeline,
     scene_group: wgpu::BindGroup,
     develop_group: wgpu::BindGroup,
     hdr: wgpu::TextureView,
     depth: wgpu::TextureView,
+}
+
+const MOST_RODS: usize = 4096;
+
+/// Middle and radius of a ball that holds all of `rods`.
+fn ball(rods: &[[f32; 12]]) -> [f32; 4] {
+    let ends = || rods.iter().flat_map(|r| [(Vec3::new(r[0], r[1], r[2]), r[3]), (Vec3::new(r[4], r[5], r[6]), r[3])]);
+    let low = ends().fold(Vec3::MAX, |m, (p, _)| m.min(p));
+    let high = ends().fold(Vec3::MIN, |m, (p, _)| m.max(p));
+    let mid = (low + high) * 0.5;
+    mid.extend(ends().fold(0.0, |m: f32, (p, r)| m.max(p.distance(mid) + r)) + 1e-3).to_array()
 }
 
 impl Stage {
@@ -297,7 +351,8 @@ impl Stage {
         let buffer = |size, usage| dev.create_buffer(&wgpu::BufferDescriptor { label: Some("stage"), size, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let numbers = buffer(size_of::<Numbers>() as u64, wgpu::BufferUsages::UNIFORM);
         let blocks = buffer(48 * 64, wgpu::BufferUsages::STORAGE);
-        let rods = buffer(48 * 4096, wgpu::BufferUsages::STORAGE);
+        let rods = buffer(48 * MOST_RODS as u64, wgpu::BufferUsages::STORAGE);
+        let balls = buffer(16 * (MOST_RODS as u64 / 8 + 1), wgpu::BufferUsages::STORAGE);
         let texture = |format, usage| {
             dev.create_texture(&wgpu::TextureDescriptor {
                 label: Some("stage"),
@@ -317,7 +372,7 @@ impl Stage {
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: f, ty, count: None };
         let buf = |ty| wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None };
         let read = buf(wgpu::BufferBindingType::Storage { read_only: true });
-        let scene_layout = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("stage"), entries: &[entry(0, buf(wgpu::BufferBindingType::Uniform)), entry(1, read), entry(2, read)] });
+        let scene_layout = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("stage"), entries: &[entry(0, buf(wgpu::BufferBindingType::Uniform)), entry(1, read), entry(2, read), entry(5, read)] });
         let develop_layout = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("develop"),
             entries: &[
@@ -348,9 +403,9 @@ impl Stage {
             let entries: Vec<_> = all.iter().map(|(b, r)| wgpu::BindGroupEntry { binding: *b, resource: r.clone() }).collect();
             dev.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries: &entries })
         };
-        let scene_group = bind(&scene_layout, &[(0, numbers.as_entire_binding()), (1, blocks.as_entire_binding()), (2, rods.as_entire_binding())]);
+        let scene_group = bind(&scene_layout, &[(0, numbers.as_entire_binding()), (1, blocks.as_entire_binding()), (2, rods.as_entire_binding()), (5, balls.as_entire_binding())]);
         let develop_group = bind(&develop_layout, &[(3, wgpu::BindingResource::TextureView(&hdr)), (4, wgpu::BindingResource::Sampler(&lin))]);
-        Self { size, numbers, blocks, rods, scene, develop, scene_group, develop_group, hdr, depth }
+        Self { size, numbers, blocks, rods, balls, scene, develop, scene_group, develop_group, hdr, depth }
     }
 
     /// Draws one picture into `out`.
@@ -372,7 +427,10 @@ impl Stage {
             let (e, g) = (d.at - d.velocity * 0.012, film(d.temperature));
             rods.push([d.at.x, d.at.y, d.at.z, d.radius, e.x, e.y, e.z, 0.16, g.x, g.y, g.z, 0.0]);
         }
-        rods.truncate(4096);
+        rods.truncate(MOST_RODS);
+        // neighbours in groups of eight, each in a ball, so that a ray only looks at rods it may meet
+        rods.sort_by(|a, b| (a[1] + a[5]).total_cmp(&(b[1] + b[5])));
+        let balls: Vec<[f32; 4]> = std::iter::once(&rods[..]).chain(rods.chunks(8)).map(ball).collect();
         let blocks: Vec<[f32; 12]> = s.blocks.iter().map(|(m, h, c)| [m[0], m[1], m[2], 0.0, h[0], h[1], h[2], 0.0, c[0], c[1], c[2], 0.0]).collect();
         let numbers = Numbers {
             view_proj: view_proj.to_cols_array_2d(),
@@ -389,6 +447,7 @@ impl Stage {
         }
         if !rods.is_empty() {
             queue.write_buffer(&self.rods, 0, bytemuck::cast_slice(&rods));
+            queue.write_buffer(&self.balls, 0, bytemuck::cast_slice(&balls));
         }
         let shot = Shot { view_proj, eye: s.eye, reversed_depth: true, sun: s.sun, sun_colour, sky, ground: Vec3::new(0.28, 0.23, 0.18), picture };
         let mut enc = dev.create_command_encoder(&Default::default());

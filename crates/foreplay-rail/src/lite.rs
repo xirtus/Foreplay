@@ -132,7 +132,7 @@ fn sort(s: &Shape) -> Sort {
         Kind::Etched if wide > 0.06 => Sort::Repeats([0.16, 0.256], [160, 256], true),
         Kind::Masonry => Sort::Repeats([4.0, 3.6], [512, 460], false),
         Kind::Marquetry => Sort::Whole(0.0022),
-        Kind::Carpet => Sort::Whole(0.0050),
+        Kind::Carpet | Kind::Persian(_) => Sort::Whole(0.0050),
         Kind::Fresco => Sort::Whole(0.0055),
         Kind::Paper if wide > 0.06 && s.half.min_element() < 0.02 => Sort::Whole(0.0020),
         Kind::China if s.half.x > s.half.y * 3.0 => Sort::Whole(0.0025),

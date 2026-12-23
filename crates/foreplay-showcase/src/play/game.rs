@@ -1670,7 +1670,7 @@ impl Game for IslandGame {
         let shadow_radius = (140.0 + (eye.y - ground.max(0.0)).max(0.0) * 1.5).min(760.0);
         let focus = if self.view_mode == ViewMode::Free { eye + look * 30.0 } else { feet };
         let goal = if self.view_mode == ViewMode::Free || self.driving.is_some() { 1.0 } else { self.train.as_ref().map_or(1.0, |t| t.dusk()) };
-        self.dusk += (goal - self.dusk) * (1.0 - (-2.5 * dt).exp());
+        self.dusk += (goal - self.dusk) * if dt == 0.0 { 1.0 } else { 1.0 - (-2.5 * dt).exp() };
         let view = View { name: "play".into(), eye, target, fov_deg: self.fov, time: t, shadow_center: Vec3::new(focus.x, focus.y.max(0.0), focus.z), shadow_radius, exposure: 0.78 * self.dusk };
 
         // the plaza skate spot (our own geometry, drawn when near)

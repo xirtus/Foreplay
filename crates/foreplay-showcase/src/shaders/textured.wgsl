@@ -75,7 +75,7 @@ fn vs_textured_shadow(i: TIn) -> TSOut {
     var o: TSOut;
     o.pos = g.shadow_mat * vec4f(t_world(i), 1.0);
     o.uv = i.uv;
-    o.a = select(i.color.a, 1.0, i.mat == 32u || i.mat == 33u);
+    o.a = select(i.color.a, 1.0, i.mat == 33u || i.mat == 34u);
     return o;
 }
 
@@ -108,7 +108,7 @@ fn textured_color(i: TOut, ff: bool) -> vec4f {
     var n = normalize(i.normal);
     if (!ff) { n = -n; }
     // the train's rooms: the alpha of the colour is lamplight
-    let room = i.mat == 32u || i.mat == 33u;
+    let room = i.mat == 33u || i.mat == 34u;
     let alb = textureSample(t_albedo, s_tex, i.uv) * vec4f(i.color.rgb, select(i.color.a, 1.0, room));
     let nt = textureSample(t_normal, s_tex, i.uv).xyz * 2.0 - 1.0;
     let mr = textureSample(t_mr, s_tex, i.uv);
@@ -153,7 +153,7 @@ fn textured_color(i: TOut, ff: bool) -> vec4f {
     var a = alb.a;
     let up = smoothstep(-0.2, 0.3, reflect(-v, n).y);
     let fr = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-    if (i.mat == 15u || i.mat == 33u) {
+    if (i.mat == 15u || i.mat == 34u) {
         // clear lacquer over the paint: the sky, and a sharp sun
         let h = normalize(sun_dir() + v);
         let sharp = d_ggx(max(dot(n, h), 0.0), 0.004) * 0.25 * (0.04 + 0.96 * pow(1.0 - max(dot(h, v), 0.0), 5.0));

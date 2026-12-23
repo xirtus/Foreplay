@@ -23,10 +23,10 @@ pub struct Decor {
     pub sky: Finish,
 }
 
-pub const DINING: Decor = Decor { wood: of::MAHOGANY, upper: of::MARQUETRY, lower: of::BURR, drapes: finish(Kind::Velvet, 0.300, 0.020, 0.022), carpet: finish(Kind::Carpet, 0.170, 0.016, 0.014), sky: finish(Kind::Fresco, 0.52, 0.62, 0.72) };
-pub const SLEEPING: Decor = Decor { wood: of::MAHOGANY, upper: of::MARQUETRY, lower: of::BURR, drapes: finish(Kind::Velvet, 0.032, 0.120, 0.068), carpet: finish(Kind::Carpet, 0.034, 0.100, 0.060), sky: finish(Kind::Fresco, 0.76, 0.69, 0.55) };
-pub const SALOON: Decor = Decor { wood: of::ROSEWOOD, upper: finish(Kind::Damask, 0.095, 0.180, 0.340), lower: of::MARQUETRY, drapes: finish(Kind::Velvet, 0.065, 0.135, 0.330), carpet: finish(Kind::Carpet, 0.036, 0.060, 0.160), sky: finish(Kind::Fresco, 0.50, 0.62, 0.74) };
-pub const SMOKING: Decor = Decor { wood: of::MAHOGANY, upper: CORDOVAN, lower: of::BURR, drapes: CRIMSON, carpet: finish(Kind::Carpet, 0.190, 0.030, 0.018), sky: finish(Kind::Fresco, 0.66, 0.57, 0.42) };
+pub const DINING: Decor = Decor { wood: of::MAHOGANY, upper: of::MARQUETRY, lower: of::BURR, drapes: finish(Kind::Velvet, 0.480, 0.036, 0.036), carpet: finish(Kind::Persian(9), 0.170, 0.016, 0.014), sky: finish(Kind::Fresco, 0.52, 0.62, 0.72) };
+pub const SLEEPING: Decor = Decor { wood: of::MAHOGANY, upper: of::MARQUETRY, lower: of::BURR, drapes: finish(Kind::Velvet, 0.060, 0.230, 0.125), carpet: finish(Kind::Carpet, 0.034, 0.100, 0.060), sky: finish(Kind::Fresco, 0.76, 0.69, 0.55) };
+pub const SALOON: Decor = Decor { wood: of::ROSEWOOD, upper: finish(Kind::Damask, 0.095, 0.180, 0.340), lower: of::MARQUETRY, drapes: finish(Kind::Velvet, 0.120, 0.235, 0.520), carpet: finish(Kind::Persian(1), 0.036, 0.060, 0.160), sky: finish(Kind::Fresco, 0.50, 0.62, 0.74) };
+pub const SMOKING: Decor = Decor { wood: of::MAHOGANY, upper: CORDOVAN, lower: of::BURR, drapes: CRIMSON, carpet: finish(Kind::Persian(2), 0.190, 0.030, 0.018), sky: finish(Kind::Fresco, 0.66, 0.57, 0.42) };
 
 /// Top of the wall panelling, where the cove begins.
 const TOP: f32 = 3.10;
@@ -535,7 +535,7 @@ pub fn saloon() -> Model {
     m_.append(&stool(MIDNIGHT), "", shift(0.32, f, 6.85));
     m_.append(&sofa(1.75, 0.66, 1.00, MIDNIGHT, true), "", stand(v(-0.98, f, 1.0), FRAC_PI_2));
     m_.append(&sofa(1.75, 0.66, 1.00, MIDNIGHT, true), "", stand(v(0.98, f, 3.8), -FRAC_PI_2));
-    let (blue, rose) = (armchair(MIDNIGHT), armchair(finish(Kind::Velvet, 0.23, 0.040, 0.045)));
+    let (blue, rose) = (armchair(MIDNIGHT), armchair(finish(Kind::Velvet, 0.42, 0.070, 0.085)));
     m_.copies(&blue, [stand(v(0.92, f, 1.95), -1.95), stand(v(0.92, f, 0.35), -1.15), stand(v(-0.92, f, 4.55), 1.95), stand(v(-0.92, f, 3.05), 1.15)]);
     m_.copies(&rose, [stand(v(-0.90, f, 6.95), 1.95), stand(v(-0.90, f, 5.65), 1.15), stand(v(0.90, f, -1.15), -1.45), stand(v(-0.90, f, -1.15), 1.45)]);
     for (k, (x, z)) in [(1.02f32, 1.15f32), (-1.02, 3.80), (-1.02, 6.30)].into_iter().enumerate() {

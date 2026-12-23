@@ -320,6 +320,7 @@ impl Scene {
                 let nl = Vec3::from(fwd * bevy_math::Vec3A::from(local_n)).normalize_or(Vec3::Y);
                 let mut c = look::shade(shape, seed, back.transform_point3(lp), nl, px);
                 c.normal = out(Vec3::from(back.matrix3.transpose() * bevy_math::Vec3A::from(c.normal)));
+                c.nap = out(Vec3::from(back.matrix3.transpose() * bevy_math::Vec3A::from(c.nap)));
                 (c, Some(shape.finish.kind))
             }
         };
@@ -331,6 +332,8 @@ impl Scene {
         let mut n = surface.normal;
         if n.dot(face) < 0.0 {
             n = -n;
+            // the back of a curtain has its pile too, or a lining as deep
+            surface.nap = -surface.nap;
         }
         // a normal leaning away from the eye would reflect into the surface
         let lean = n.dot(-d);
@@ -759,9 +762,15 @@ fn shade(s: &Spot, v: Vec3, l: Vec3) -> (Vec3, f32) {
         diff = diff * (1.0 - 0.45 * k.sheen * nv) + (k.base * 1.6 + 0.02) / PI * (k.sheen * edge * 1.7);
     }
     let out = (diff + f * d * smith(nv, nl, a)) * under + Vec3::splat(fc * dc * smith(nv, nl, ac));
+    let out = if k.pile > 0.0 {
+        let soft = matsynth::pile::glance(&k.fibre, k.base.to_array(), k.nap.to_array(), s.n.to_array(), v.to_array(), l.to_array());
+        (out * nl).lerp(Vec3::from(soft), k.pile)
+    } else {
+        out * nl
+    };
     let (pc, ps) = lobes(k, nv);
     let half = nh / (4.0 * vh).max(1e-4);
-    (out * nl, (1.0 - pc - ps) * nl / PI + ps * d * half + pc * dc * half)
+    (out, (1.0 - pc - ps) * nl / PI + ps * d * half + pc * dc * half)
 }
 
 fn bounce(s: &Spot, v: Vec3, r: &mut Rng) -> Vec3 {
