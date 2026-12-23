@@ -32,6 +32,11 @@ pub struct Heart {
     /// What there is about them, and what they look for in somebody.
     pub charm: [f32; 3],
     pub taste: [f32; 3],
+    /// How soon this person fears to lose the one they love.
+    pub jealous: f32,
+    pub sulked: Time,
+    /// What it was about the last time.
+    pub over: EventId,
     pub partner: Option<Id>,
     /// How close the two are, 0 to 1.
     pub bond: f32,
@@ -104,6 +109,7 @@ impl Heart {
             yearns: (r.bell() * 1.6).min(1.0),
             charm,
             taste,
+            jealous: r.bell(),
             ..Self::default()
         }
     }
@@ -214,6 +220,22 @@ impl World {
                 self.beings[x as usize].threads.love = e;
                 self.who_mut(x).tie_mut(y).because = e;
             }
+            // Not everybody keeps it to themselves, whoever is at home.
+            let p = self.who(x);
+            let holds = p.heart.bond * p.nature.honest;
+            let drawn = self
+                .chemistry(x, y)
+                .max(p.tie(y).map_or(0.0, |t| t.spark) * 2.0)
+                - 0.45;
+            if p.heart.partner.is_some()
+                && like > -0.1
+                && self
+                    .rng
+                    .chance(0.12 * drawn * (1.0 - holds) * (0.4 + 0.6 * self.who(x).nature.bold))
+            {
+                let why = self.who(x).tie(y).map_or(0, |t| t.because);
+                self.note(What::Flirted, x, Some(y), Some(here), why, 0);
+            }
         }
         // Whoever dares speaks up.
         for (x, y) in [(a, b), (b, a)] {
@@ -245,7 +267,7 @@ impl World {
         // Not in love yet, but why not find out.
         let curious = self.chemistry(y, x) * (0.4 + 0.6 * q.heart.yearns) > 0.3
             && q.likes(x) > 0.0
-            && q.tie(x).is_none_or(|t| t.hurts < 2);
+            && q.tie(x).is_none_or(|t| t.hurts < 2 && t.irked < 0.4);
         if (back > 0.28 || curious) && free {
             self.go_out(x, y, here, why);
         } else {
@@ -261,6 +283,8 @@ impl World {
         let t = self.who_mut(x).tie_mut(by);
         t.hurt(now);
         t.because = e;
+        let again = f32::from(t.hurts.saturating_sub(1).min(3));
+        self.pestered(by, x, 0.12 + 0.2 * again, e);
     }
 
     /// They are a couple now.
@@ -283,35 +307,9 @@ impl World {
     /// They agree on a time and a place where both are free, if there is one.
     pub(crate) fn say_when(&mut self, a: Id, b: Id) {
         let town = self.beings[a as usize].town;
-        if self.beings[b as usize].town != town {
+        let Some((at, h)) = self.both_free(a, b) else {
             return;
-        }
-        let today = self.now / DAY;
-        let free = |id: Id, at: Time| {
-            let p = self.who(id);
-            p.jailed_until < at
-                && p.job.is_none_or(|j| {
-                    let (from, to) = self.jobs[j as usize].shift(at.saturating_sub(HOUR));
-                    from > at + 10 * HOUR || to < at.saturating_sub(HOUR)
-                })
         };
-        let mut found = None;
-        for (d, h) in [
-            (0, 19),
-            (1, 19),
-            (1, 15),
-            (2, 19),
-            (2, 15),
-            (3, 19),
-            (3, 11),
-        ] {
-            let at = (today + d) * DAY + h * HOUR;
-            if at > self.now + 3 * HOUR && free(a, at) && free(b, at) {
-                found = Some((at, h));
-                break;
-            }
-        }
-        let Some((at, h)) = found else { return };
         let kind = match h {
             19 if self.who(a).money.min(self.who(b).money) > 6_000 => PlaceKind::Bar,
             19 => return,
@@ -335,6 +333,34 @@ impl World {
                 came: false,
             });
         }
+    }
+
+    /// The next time in a few days that suits both, and its hour.
+    pub(crate) fn both_free(&self, a: Id, b: Id) -> Option<(Time, Time)> {
+        if self.beings[a as usize].town != self.beings[b as usize].town {
+            return None;
+        }
+        let today = self.now / DAY;
+        let free = |id: Id, at: Time| {
+            let p = self.who(id);
+            p.jailed_until < at
+                && p.job.is_none_or(|j| {
+                    let (from, to) = self.jobs[j as usize].shift(at.saturating_sub(HOUR));
+                    from > at + 10 * HOUR || to < at.saturating_sub(HOUR)
+                })
+        };
+        [
+            (0, 19),
+            (1, 19),
+            (1, 15),
+            (2, 19),
+            (2, 15),
+            (3, 19),
+            (3, 11),
+        ]
+        .into_iter()
+        .map(|(d, h)| ((today + d) * DAY + h * HOUR, h))
+        .find(|&(at, _)| at > self.now + 3 * HOUR && free(a, at) && free(b, at))
     }
 
     /// Turned up for it.
@@ -366,17 +392,13 @@ impl World {
                     self.pay(Purse::Person(x), Purse::Firm(f), costs);
                 }
             }
+            for (x, y) in [(id, with), (with, id)] {
+                self.who_mut(x).tie_mut(y).kept(0.6);
+            }
             self.together(id, with, here);
         } else {
-            let b = &self.beings[with as usize];
             // What kept them.
-            let (n, why) = match b.act {
-                Act::Jail => (1, b.threads.law),
-                Act::Heal => (2, b.threads.body),
-                Act::Sleep => (3, 0),
-                Act::Work | Act::Patrol => (4, b.threads.work),
-                _ => (0, 0),
-            };
+            let (n, why) = self.kept_away(with);
             let why = if why == 0 {
                 self.beings[id as usize].threads.love
             } else {
@@ -384,6 +406,9 @@ impl World {
             };
             self.closer(id, with, if n == 0 || n == 3 { -0.14 } else { -0.04 });
             self.love_event(What::StoodUp, id, with, here, why, n);
+            let e = self.beings[id as usize].threads.love;
+            let much = if n == 0 || n == 3 { 0.6 } else { 0.15 };
+            self.who_mut(id).tie_mut(with).failed(much, e);
         }
     }
 
@@ -414,6 +439,10 @@ impl World {
             if last.what == What::StoodUp && last.who == id && self.now - last.when < 5 * DAY {
                 weigh(0.45, 7, t.love);
             }
+            if last.what == What::Jealous && self.now - last.when < 8 * DAY {
+                weigh(0.35 + 0.3 * x.heart.jealous, 5, t.love);
+            }
+            weigh((0.3 - x.tie(other).map_or(1.0, |t| t.trust)) * 2.0, 10, 0);
             weigh(x.drunk * 0.6, 2, t.body);
             if x.record > 0 && t.law != 0 {
                 let e = &self.book.events[t.law as usize];
@@ -695,7 +724,8 @@ impl World {
             let date = self.who(id).heart.date.is_some_and(|d| near(d.at));
             let last = self.funeral_for(id).is_some_and(|f| near(f.at));
             let can = can_glance(b.act) || b.act == Act::Sleep && b.tired < 0.8;
-            if (date || last) && can {
+            let met = self.expected(id).is_some_and(|(v, _)| near(v.by));
+            if (date || last || met) && can {
                 self.alarm(id, self.now);
             }
         }
@@ -988,6 +1018,7 @@ impl World {
                 for (x, y) in [(a, b), (b, a)] {
                     let t = self.who_mut(x).tie_mut(y);
                     (t.like, t.known, t.spark, t.friends) = (0.4 + bond * 0.5, 1.0, bond, true);
+                    t.trust = 0.4 + 0.5 * bond;
                     let h = &mut self.who_mut(x).heart;
                     (h.partner, h.bond, h.married, h.kissed) = (Some(y), bond, married, true);
                     h.guest = x == b;

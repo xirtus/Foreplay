@@ -194,7 +194,12 @@ mod live {
                 // The people one could ask fill a list of their own.
                 let kind = match d {
                     Do::Answer(_) => 0,
-                    Do::Talk(_) | Do::Ask(..) | Do::BreakUp => 2,
+                    Do::Talk(_)
+                    | Do::Ask(..)
+                    | Do::BreakUp
+                    | Do::Sorry(_)
+                    | Do::Listen(_)
+                    | Do::PayBack(_) => 2,
                     Do::Act(Act::Steal | Act::Mug | Act::Burgle, _) => 3,
                     _ => 1,
                 };
@@ -429,11 +434,12 @@ mod live {
                 ties.sort_by(|a, b| b.like.abs().total_cmp(&a.like.abs()));
                 let ties = list(ties.iter().take(8).map(|t| {
                     format!(
-                        "[{},{},{:.2},{}]",
+                        "[{},{},{:.2},{},{:.2}]",
                         t.who,
                         q(&w.beings[t.who as usize].name),
                         t.like,
-                        t.owes / 100
+                        t.owes / 100,
+                        t.trust
                     )
                 }));
                 let love = p.heart.partner.map_or("null".into(), |o| {
@@ -458,6 +464,8 @@ mod live {
                     w.owned_by(id)
                         .map(|h| format!("[{h},{}]", q(&w.land.places[h as usize].name))),
                 );
+                let marks = list(p.memories.marks.iter().map(|m| q(&w.say(m.event))));
+                write!(s, ",\"stress\":{:.2},\"marks\":{marks}", p.strain.0).unwrap();
                 write!(s, ",\"rent\":{},\"owns\":{owns}", w.rent_of(id) / 100).unwrap();
                 write!(s, ",\"age\":{},\"money\":{},\"job\":{},\"home\":{},\"lonely\":{:.2},\"drunk\":{:.2},\"car\":{},\"love\":{},\"kids\":{},\"is\":{is},\"ties\":{ties}", p.age, p.money / 100, q(&job), q(&home), p.lonely, p.drunk, p.car.is_some() && !p.car_broken, love, kids).unwrap();
             } else if let Soul::Animal(k) = b.soul {
