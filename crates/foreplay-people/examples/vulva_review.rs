@@ -354,11 +354,40 @@ fn build(p: &mut Person) -> Scene {
         let t = g.tint(i);
         layer_colors.push([0, 1, 2].map(|k| base_colors[a][k] * t[k]));
     }
+    // Dense skin-bed patch (same owned triangles Person::mesh appends): its
+    // coarse host triangles are hidden, its own triangles follow the layer's
+    // component. Positions are placed from the same posed skin as the body.
+    let bed = p.skin_bed.as_ref();
+    let bed_placed = bed.map(|b| {
+        let (bp, _) = b.place(&skin);
+        let (cx, cy, rx, ry) = g.aperture_ellipse(p.rest_height());
+        let bh = b.aperture_hidden(cx, cy, rx, ry);
+        (bp, bh)
+    });
     let mut positions = base_positions.clone();
-    positions.extend_from_slice(&gp);
     let mut colors = base_colors.clone();
-    colors.extend_from_slice(&layer_colors);
-    let cut: std::collections::HashSet<u32> = p.pelvic.aperture_triangles.iter().copied().collect();
+    if let (Some(b), Some((bp, _))) = (bed, bed_placed.as_ref()) {
+        positions.extend_from_slice(bp);
+        let red = std::env::var_os("VR_BED_RED").is_some();
+        for i in 0..bp.len() {
+            colors.push(if red {
+                [0.85, 0.18, 0.12]
+            } else {
+                base_colors[b.anchor_vertex(i) as usize]
+            });
+        }
+    }
+    let layer_first = positions.len() as u32;
+    let skip_layer = std::env::var_os("VR_NO_LAYER").is_some();
+    if !skip_layer {
+        positions.extend_from_slice(&gp);
+        colors.extend_from_slice(&layer_colors);
+    }
+    let mut cut: std::collections::HashSet<u32> =
+        p.pelvic.aperture_triangles.iter().copied().collect();
+    if let Some(b) = bed {
+        cut.extend(b.hidden.iter().copied());
+    }
     let base_visible: Vec<[u32; 3]> = base_tris
         .iter()
         .enumerate()
@@ -366,12 +395,18 @@ fn build(p: &mut Person) -> Scene {
         .map(|(_, t)| *t)
         .collect();
     let mut tris: Vec<[u32; 3]> = base_visible.clone();
-    for t in &g.triangles {
-        tris.push([
-            t[0] + skin.len() as u32,
-            t[1] + skin.len() as u32,
-            t[2] + skin.len() as u32,
-        ]);
+    if let (Some(b), Some((_, bh))) = (bed, bed_placed.as_ref()) {
+        let first = skin.len() as u32;
+        for (ti, t) in b.triangles.iter().enumerate() {
+            if !bh[ti] {
+                tris.push([t[0] + first, t[1] + first, t[2] + first]);
+            }
+        }
+    }
+    if !skip_layer {
+        for t in &g.triangles {
+            tris.push([t[0] + layer_first, t[1] + layer_first, t[2] + layer_first]);
+        }
     }
     let hgt = p.rest_height();
     let clip_on = |pos: &[[f32; 3]], t: &[u32; 3]| -> bool {

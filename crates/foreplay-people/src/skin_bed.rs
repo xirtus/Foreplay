@@ -1,0 +1,582 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Dense skin-bed patch — a locally owned re-tessellation of the anterior
+//! body around the registered vulva bed.
+//!
+//! The MHR anterior crotch only has a handful of vertex rows between the
+//! perineal fold and the mons (2 rows across the whole vulva window, ~6
+//! columns). No scalar field on that lattice can make a continuous recess:
+//! the pass-2 crotch recess still reads as a rectangular bench. This module
+//! replaces a contiguous block of those body triangles with a barycentric
+//! subdivision (8×8 per host triangle), *keeps every boundary vertex exactly
+//! where the body skin has it*, and shapes the interior of the new patch with
+//! a smooth dish.
+//!
+//! The patch is not stored in `Basis` (the shared 18k-vertex MHR topology the
+//! whole engine is keyed on): it lives beside the person like the pelvic
+//! layer. Each patch vertex is bound to its parent host triangle (`bary` plus
+//! a rest-frame `local` offset, the same contract as the pelvic layer), so
+//! `place(skin)` follows linear-blend skinning and pose exactly like the
+//! surrounding body. Boundary vertices are linear combinations on the
+//! original boundary edges with zero offset, so they stay on the (posed)
+//! body edges and leave no crack; interior vertices carry the dish.
+//!
+//! The body triangles the patch replaces are listed in [`SkinBed::hidden`]
+//! and filtered out in `Person::mesh`. The patch triangles that fall inside
+//! the (state-dependent) introitus ellipse are filtered with
+//! [`SkinBed::aperture_hidden`], so the layer's real cut stays open.
+
+use crate::crotch::front_recess_amount;
+use std::collections::HashMap;
+
+/// Barycentric divisions per host triangle (n² sub-triangles).
+const DIV: usize = 8;
+
+/// A patch vertex's ride on one host (`Basis::triangles`) triangle. Mirrors
+/// the pelvic layer's `Bind`.
+#[derive(Clone, Copy, Debug)]
+struct BedBind {
+    tri: u32,
+    bary: [f32; 3],
+    local: [f32; 3],
+    rest_area2: f32,
+}
+
+/// The dense anterior skin-bed patch for one person (rest pose/space).
+#[derive(Clone, Debug, Default)]
+pub struct SkinBed {
+    /// Rest positions (metres, Genny T-pose) of the dense patch.
+    pub rest_positions: Vec<[f32; 3]>,
+    /// Patch triangles (indices into `rest_positions`).
+    pub triangles: Vec<[u32; 3]>,
+    bind: Vec<BedBind>,
+    anchor: Vec<u32>,
+    boundary: Vec<bool>,
+    /// Body (`Basis::triangles` / `GennyBody::triangles`) triangles that this
+    /// patch replaces and `Person::mesh` must hide.
+    pub hidden: Vec<u32>,
+    /// Extra host (boundary) vertex whose welded normal receives the bed's
+    /// face normals so the seam shading is continuous.
+    seam_host: Vec<u32>,
+    /// Uniform x-bin acceleration for `height_at`.
+    bins: Vec<Vec<u32>>,
+    bin_x0: f32,
+    bin_dx: f32,
+}
+
+#[inline]
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+#[inline]
+fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+#[inline]
+fn mul(a: [f32; 3], s: f32) -> [f32; 3] {
+    [a[0] * s, a[1] * s, a[2] * s]
+}
+#[inline]
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+#[inline]
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+#[inline]
+fn length(a: [f32; 3]) -> f32 {
+    dot(a, a).sqrt()
+}
+#[inline]
+fn unit(a: [f32; 3]) -> [f32; 3] {
+    let l = length(a);
+    if l > 1e-20 {
+        mul(a, 1.0 / l)
+    } else {
+        [0.0, 0.0, 1.0]
+    }
+}
+
+#[inline]
+fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The smooth dish (metres, positive = recessed, along −Z) that replaces the
+/// coarse pass-2 rectangular bench inside the patch. Separable: a rounded
+/// rise from the perineal boundary to the glans, an elongated plateau through
+/// the vulva window and a rounded fall to the mons boundary; flat in x across
+/// the vulva (so the layer's mid-side relief is untouched) and smoothly
+/// tapered out to the patch's side boundary.
+fn dish_depth(x: f32, y: f32, y_pubis: f32, h: f32) -> f32 {
+    let t = (y - y_pubis) / h;
+    let ax = x.abs() / h;
+    let wx = 1.0 - smoothstep(0.014, 0.028, ax);
+    let rise = smoothstep(-0.0140, -0.0010, t);
+    let fall = 1.0 - smoothstep(0.0035, 0.0200, t);
+    0.0098 * rise * fall * wx
+}
+
+/// Midline x-relief restore (metres), linear through the four measured gap
+/// rows and tapered to zero 2 permille beyond them. Applied after the
+/// Laplacian diffusion (the diffusion flattens the anterior x-relief the
+/// depth-profile gate measures by 0.40-1.11 mm).
+fn midline_restore(t: f32) -> f32 {
+    const T: [f32; 4] = [-0.00111, -0.00068, 0.00039, 0.00168];
+    const A_MM: [f32; 4] = [0.70, 1.83, 1.66, 2.14];
+    let a = if t <= T[0] {
+        A_MM[0] * ((t - (T[0] - 0.0020)) / 0.0020).clamp(0.0, 1.0)
+    } else if t >= T[3] {
+        A_MM[3] * (1.0 - (t - T[3]) / 0.0020).clamp(0.0, 1.0)
+    } else {
+        let mut v = A_MM[3];
+        for i in 0..3 {
+            if t <= T[i + 1] {
+                let u = (t - T[i]) / (T[i + 1] - T[i]);
+                v = A_MM[i] + (A_MM[i + 1] - A_MM[i]) * u;
+                break;
+            }
+        }
+        v
+    };
+    a * 0.001
+}
+
+/// Barycentric key of a lattice point, welded across the host triangles of
+/// the selected block.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Key {
+    V(u32),
+    E(u32, u32, u32),
+    I(u32, u32, u32),
+}
+
+/// Whether `(px, py)` is inside the triangle `(ax, ay)-(bx, by)-(cx, cy)`.
+fn point_in_tri2(px: f32, py: f32, a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> bool {
+    let d = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    if d.abs() < 1e-20 {
+        return false;
+    }
+    let w0 = ((b[0] - px) * (c[1] - py) - (b[1] - py) * (c[0] - px)) / d;
+    let w1 = ((c[0] - px) * (a[1] - py) - (c[1] - py) * (a[0] - px)) / d;
+    let w2 = 1.0 - w0 - w1;
+    w0 >= -1e-6 && w1 >= -1e-6 && w2 >= -1e-6
+}
+
+impl SkinBed {
+    /// Build the patch for a body whose `resurface_front` recess has been
+    /// applied. Returns `None` for male / un-recessed bodies.
+    pub(crate) fn build(
+        verts: &[[f32; 3]],
+        tris: &[[u32; 3]],
+        y_pubis: f32,
+        z_pubis: f32,
+        h: f32,
+        sex: f32,
+    ) -> Option<Self> {
+        if sex >= 0.5 {
+            return None;
+        }
+        // The anterior winding block: 4 vertex rows (perineum → glans →
+        // upper vulva → mons) and all the coarse columns. Chosen so that the
+        // block boundary sits on un-recessed skin (the pass-2 recess support
+        // is strictly inside it: rows at t -0.0087/-0.0021/+0.0051/+0.0125,
+        // all with |x| < 0.028 h).
+        let mut in_set = vec![false; verts.len()];
+        for (i, q) in verts.iter().enumerate() {
+            let t = (q[1] - y_pubis) / h;
+            in_set[i] = q[0].abs() < 0.036 * h && t > -0.016 && t < 0.028 && q[2] > 0.0;
+        }
+        let hidden: Vec<u32> = tris
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.iter().all(|&v| in_set[v as usize]))
+            .map(|(i, _)| i as u32)
+            .collect();
+        if hidden.len() < 8 {
+            return None;
+        }
+        // Boundary edges (edge use count 1) of the selected block.
+        let mut edge_use: HashMap<(u32, u32), u32> = HashMap::new();
+        for &ti in &hidden {
+            let t = tris[ti as usize];
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                let e = if a < b { (a, b) } else { (b, a) };
+                *edge_use.entry(e).or_insert(0) += 1;
+            }
+        }
+        let boundary_edges: std::collections::HashSet<(u32, u32)> = edge_use
+            .iter()
+            .filter(|e| *e.1 == 1)
+            .map(|(e, _)| *e)
+            .collect();
+        let mut boundary_vertex = vec![false; verts.len()];
+        for &(a, b) in &boundary_edges {
+            boundary_vertex[a as usize] = true;
+            boundary_vertex[b as usize] = true;
+        }
+
+        // Un-recessed ("natural") depth of each coarse vertex, so the dense
+        // patch can be rewrapped from the natural surface: natural z =
+        // current z + recess amount, dish replaces the recess.
+        let mut recess = vec![0.0f32; verts.len()];
+        for i in 0..verts.len() {
+            if in_set[i] {
+                let q = verts[i];
+                recess[i] = front_recess_amount(q[0], q[1], q[2], y_pubis, z_pubis, h);
+            }
+        }
+        // boundary must be natural (no recess) or the seam would crack.
+        for &(a, b) in &boundary_edges {
+            debug_assert!(recess[a as usize] < 1e-6 && recess[b as usize] < 1e-6);
+        }
+
+        let mut bed = SkinBed::default();
+        let mut map: HashMap<Key, u32> = HashMap::new();
+        for &ti in &hidden {
+            let t = tris[ti as usize];
+            let [ia, ib, ic] = [t[0] as usize, t[1] as usize, t[2] as usize];
+            let (a, b, c) = (verts[ia], verts[ib], verts[ic]);
+            let mut ids = vec![u32::MAX; (DIV + 1) * (DIV + 1)];
+            for i in 0..=DIV {
+                for j in 0..=(DIV - i) {
+                    let k = DIV - i - j;
+                    let key = if i == DIV {
+                        Key::V(t[0])
+                    } else if j == DIV {
+                        Key::V(t[1])
+                    } else if k == DIV {
+                        Key::V(t[2])
+                    } else if k == 0 {
+                        let (a0, b0) = if t[0] < t[1] { (t[0], t[1]) } else { (t[1], t[0]) };
+                        let p = if t[0] == a0 { i } else { j } as u32;
+                        Key::E(a0, b0, p)
+                    } else if j == 0 {
+                        let (a0, b0) = if t[0] < t[2] { (t[0], t[2]) } else { (t[2], t[0]) };
+                        let p = if t[0] == a0 { i } else { k } as u32;
+                        Key::E(a0, b0, p)
+                    } else if i == 0 {
+                        let (a0, b0) = if t[1] < t[2] { (t[1], t[2]) } else { (t[2], t[1]) };
+                        let p = if t[1] == a0 { j } else { k } as u32;
+                        Key::E(a0, b0, p)
+                    } else {
+                        Key::I(ti, i as u32, j as u32)
+                    };
+                    let id = if let Some(&id) = map.get(&key) {
+                        id
+                    } else {
+                        let wa = i as f32 / DIV as f32;
+                        let wb = j as f32 / DIV as f32;
+                        let wc = k as f32 / DIV as f32;
+                        let base = add(
+                            add(mul(a, wa), mul(b, wb)),
+                            mul(c, wc),
+                        );
+                        let boundary = match key {
+                            Key::V(v) => boundary_vertex[v as usize],
+                            Key::E(a0, b0, _) => boundary_edges.contains(&(a0, b0)),
+                            Key::I(..) => false,
+                        };
+                        let r = wa * recess[ia] + wb * recess[ib] + wc * recess[ic];
+                        let d = dish_depth(base[0], base[1], y_pubis, h);
+                        let delta = if boundary { 0.0 } else { r - d };
+                        let mut p = base;
+                        p[2] += delta;
+                        // rest-frame bind on the parent host triangle: base
+                        // point from bary, world-Z dish shift expressed in the
+                        // triangle's frame (same convention as pelvic layer).
+                        let e1 = unit(sub(b, a));
+                        let n = unit(cross(sub(b, a), sub(c, a)));
+                        let e2 = cross(n, e1);
+                        let local = [
+                            delta * dot([0.0, 0.0, 1.0], e1),
+                            delta * dot([0.0, 0.0, 1.0], e2),
+                            delta * dot([0.0, 0.0, 1.0], n),
+                        ];
+                        let anchor = if wa >= wb && wa >= wc {
+                            t[0]
+                        } else if wb >= wc {
+                            t[1]
+                        } else {
+                            t[2]
+                        };
+                        let id = bed.rest_positions.len() as u32;
+                        bed.rest_positions.push(p);
+                        bed.bind.push(BedBind {
+                            tri: ti,
+                            bary: [wa, wb, wc],
+                            local,
+                            rest_area2: length(cross(sub(b, a), sub(c, a))),
+                        });
+                        bed.anchor.push(anchor);
+                        bed.boundary.push(boundary);
+                        map.insert(key, id);
+                        id
+                    };
+                    ids[i * (DIV + 1) + j] = id;
+                }
+            }
+            // sub-triangles (same winding as the host triangle)
+            for i in 0..DIV {
+                for j in 0..(DIV - i) {
+                    let p00 = ids[i * (DIV + 1) + j];
+                    let p10 = ids[(i + 1) * (DIV + 1) + j];
+                    let p01 = ids[i * (DIV + 1) + j + 1];
+                    bed.triangles.push([p00, p10, p01]);
+                    if i + j + 1 < DIV {
+                        let p11 = ids[(i + 1) * (DIV + 1) + j + 1];
+                        bed.triangles.push([p10, p11, p01]);
+                    }
+                }
+            }
+        }
+        bed.hidden = hidden;
+        // The natural (pre-recess) height field is only C0 across the coarse
+        // host triangle edges: its linear interpolation kinks at every old
+        // edge and the layer grown on top of it would show those creases as
+        // horizontal light bands. Diffuse the dense interior height (Jacobi
+        // Laplacian, boundary fixed) so the patch is a genuinely smooth
+        // sheet, then re-express each vertex's dish offset in its bind.
+        {
+            let n = bed.rest_positions.len();
+            let mut adj: Vec<Vec<u32>> = vec![Vec::new(); n];
+            for t in &bed.triangles {
+                for k in 0..3 {
+                    let (a, b) = (t[k], t[(k + 1) % 3]);
+                    adj[a as usize].push(b);
+                    adj[b as usize].push(a);
+                }
+            }
+            let mut z: Vec<f32> = bed.rest_positions.iter().map(|p| p[2]).collect();
+            for _ in 0..48 {
+                let mut nz = z.clone();
+                for i in 0..n {
+                    if bed.boundary[i] || adj[i].is_empty() {
+                        continue;
+                    }
+                    let avg = adj[i].iter().map(|&j| z[j as usize]).sum::<f32>()
+                        / adj[i].len() as f32;
+                    nz[i] = z[i] + 0.5 * (avg - z[i]);
+                }
+                z = nz;
+            }
+            for i in 0..n {
+                let q = bed.rest_positions[i];
+                let t = (q[1] - y_pubis) / h;
+                let ax = q[0].abs() / h;
+                let restore = midline_restore(t) * (-((ax / 0.0020).powi(2))).exp();
+                z[i] += restore;
+                bed.rest_positions[i][2] = z[i];
+                let b = bed.bind[i];
+                let t = tris[b.tri as usize];
+                let base_z = b.bary[0] * verts[t[0] as usize][2]
+                    + b.bary[1] * verts[t[1] as usize][2]
+                    + b.bary[2] * verts[t[2] as usize][2];
+                let delta = z[i] - base_z;
+                let a = verts[t[0] as usize];
+                let bb = verts[t[1] as usize];
+                let c = verts[t[2] as usize];
+                let e1 = unit(sub(bb, a));
+                let nn = unit(cross(sub(bb, a), sub(c, a)));
+                let e2 = cross(nn, e1);
+                bed.bind[i].local = [
+                    delta * dot([0.0, 0.0, 1.0], e1),
+                    delta * dot([0.0, 0.0, 1.0], e2),
+                    delta * dot([0.0, 0.0, 1.0], nn),
+                ];
+            }
+        }
+        // seam hosts = original boundary vertices the patch touches
+        let mut seam = vec![false; verts.len()];
+        for i in 0..bed.rest_positions.len() {
+            if bed.boundary[i] {
+                seam[bed.anchor[i] as usize] = true;
+            }
+        }
+        bed.seam_host = (0..verts.len())
+            .filter(|&v| seam[v])
+            .map(|v| v as u32)
+            .collect();
+        bed.reindex();
+        Some(bed)
+    }
+
+    /// Number of dense patch vertices.
+    pub fn vertex_count(&self) -> usize {
+        self.rest_positions.len()
+    }
+    /// Host vertex whose colour/UV a patch vertex inherits.
+    pub fn anchor_vertex(&self, i: usize) -> u32 {
+        self.anchor[i]
+    }
+    /// Whether patch vertex `i` lies on the patch boundary (on the untessellated
+    /// body edges; it carries no dish offset).
+    pub fn is_boundary(&self, i: usize) -> bool {
+        self.boundary[i]
+    }
+    /// Host vertices whose welded smooth normal must include the patch.
+    pub fn seam_hosts(&self) -> &[u32] {
+        &self.seam_host
+    }
+
+    /// Posed (or rest) patch positions and smooth normals from host skin
+    /// (`Basis` welded vertex order, as `Person::skin` returns).
+    pub fn place(&self, skin: &[[f32; 3]]) -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
+        let tris = &crate::basis::Basis::builtin().triangles;
+        let mut out = Vec::with_capacity(self.rest_positions.len());
+        for b in &self.bind {
+            let t = tris[b.tri as usize];
+            let a = skin[t[0] as usize];
+            let bb = skin[t[1] as usize];
+            let c = skin[t[2] as usize];
+            let e = sub(bb, a);
+            let f = sub(c, a);
+            let nn = cross(e, f);
+            let area2 = length(nn);
+            let n = if area2 > 1e-16 {
+                mul(nn, 1.0 / area2)
+            } else {
+                [0.0, 0.0, 1.0]
+            };
+            let e1 = unit(e);
+            let e2 = cross(n, e1);
+            let base = add(add(mul(a, b.bary[0]), mul(bb, b.bary[1])), mul(c, b.bary[2]));
+            let s = (area2 / b.rest_area2.max(1e-12)).sqrt().clamp(0.25, 4.0);
+            let mut p = base;
+            for k in 0..3 {
+                p[k] += s * (b.local[0] * e1[k] + b.local[1] * e2[k] + b.local[2] * n[k]);
+            }
+            out.push(p);
+        }
+        let nrm = patch_normals(&out, &self.triangles);
+        (out, nrm)
+    }
+
+    /// After a body wrap (`add_rest_offsets`), re-evaluate the patch on the
+    /// new rest skin through the same host binds so it stays sewn on.
+    pub(crate) fn reflow(&mut self, rest_skin: &[[f32; 3]]) {
+        let (p, _) = self.place(rest_skin);
+        self.rest_positions = p;
+        self.reindex();
+    }
+
+    fn reindex(&mut self) {
+        let mut minx = f32::MAX;
+        let mut maxx = f32::MIN;
+        for p in &self.rest_positions {
+            minx = minx.min(p[0]);
+            maxx = maxx.max(p[0]);
+        }
+        let dx = (maxx - minx).max(1e-4) / 64.0;
+        let mut bins = vec![Vec::new(); 64];
+        for (ti, t) in self.triangles.iter().enumerate() {
+            let mut lo = f32::MAX;
+            let mut hi = f32::MIN;
+            for &v in t {
+                let x = self.rest_positions[v as usize][0];
+                lo = lo.min(x);
+                hi = hi.max(x);
+            }
+            let i0 = (((lo - minx) / dx).floor() as isize).clamp(0, 63) as usize;
+            let i1 = (((hi - minx) / dx).floor() as isize).clamp(0, 63) as usize;
+            for b in i0..=i1 {
+                bins[b].push(ti as u32);
+            }
+        }
+        self.bins = bins;
+        self.bin_x0 = minx;
+        self.bin_dx = dx;
+    }
+
+    /// The patch's rest z at `(x, y)` (interpolated in its own xy projection),
+    /// or `None` outside the patch.
+    pub fn height_at(&self, x: f32, y: f32) -> Option<f32> {
+        if self.bins.is_empty() {
+            return None;
+        }
+        let bx = ((x - self.bin_x0) / self.bin_dx).floor();
+        if bx < 0.0 || bx >= self.bins.len() as f32 {
+            return None;
+        }
+        for &ti in &self.bins[bx as usize] {
+            let t = self.triangles[ti as usize];
+            let a = self.rest_positions[t[0] as usize];
+            let b = self.rest_positions[t[1] as usize];
+            let c = self.rest_positions[t[2] as usize];
+            let a2 = [a[0], a[1]];
+            let b2 = [b[0], b[1]];
+            let c2 = [c[0], c[1]];
+            let den = (b2[0] - a2[0]) * (c2[1] - a2[1]) - (b2[1] - a2[1]) * (c2[0] - a2[0]);
+            if den.abs() < 1e-20 {
+                continue;
+            }
+            let w1 = ((x - a2[0]) * (c2[1] - a2[1]) - (y - a2[1]) * (c2[0] - a2[0])) / den;
+            let w2 = ((b2[0] - a2[0]) * (y - a2[1]) - (b2[1] - a2[1]) * (x - a2[0])) / den;
+            let w0 = 1.0 - w1 - w2;
+            if w0 >= -1e-5 && w1 >= -1e-5 && w2 >= -1e-5 {
+                return Some(w0 * a[2] + w1 * b[2] + w2 * c[2]);
+            }
+        }
+        None
+    }
+
+    /// Patch triangles that lie in the introitus ellipse and must be hidden
+    /// so the layer's real cut stays open. Same predicate the layer's own
+    /// cut uses for its coarse host triangles (any vertex / centroid inside,
+    /// or the centre covered).
+    pub fn aperture_hidden(&self, cx: f32, cy: f32, rx: f32, ry: f32) -> Vec<bool> {
+        let inside = |x: f32, y: f32| -> bool {
+            let u = (x - cx) / rx;
+            let v = (y - cy) / ry;
+            u * u + v * v < 1.0
+        };
+        let mut out = Vec::with_capacity(self.triangles.len());
+        let p = &self.rest_positions;
+        for t in &self.triangles {
+            let a = p[t[0] as usize];
+            let b = p[t[1] as usize];
+            let c = p[t[2] as usize];
+            let mut hit = inside(a[0], a[1])
+                || inside(b[0], b[1])
+                || inside(c[0], c[1])
+                || inside((a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0)
+                || inside((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5)
+                || inside((a[0] + c[0]) * 0.5, (a[1] + c[1]) * 0.5)
+                || inside((b[0] + c[0]) * 0.5, (b[1] + c[1]) * 0.5);
+            if !hit {
+                hit = point_in_tri2(cx, cy, [a[0], a[1]], [b[0], b[1]], [c[0], c[1]]);
+            }
+            out.push(hit);
+        }
+        out
+    }
+}
+
+/// Smooth normals over one triangle list (welded, area weighted).
+pub(crate) fn patch_normals(pos: &[[f32; 3]], tris: &[[u32; 3]]) -> Vec<[f32; 3]> {
+    let mut n = vec![[0.0f32; 3]; pos.len()];
+    for t in tris {
+        let f = cross(sub(pos[t[1] as usize], pos[t[0] as usize]), sub(pos[t[2] as usize], pos[t[0] as usize]));
+        for &i in t {
+            let q = &mut n[i as usize];
+            q[0] += f[0];
+            q[1] += f[1];
+            q[2] += f[2];
+        }
+    }
+    for v in &mut n {
+        if length(*v) > 1e-20 {
+            *v = unit(*v);
+        }
+    }
+    n
+}

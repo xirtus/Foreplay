@@ -145,7 +145,7 @@ pub fn vulva_shape_t(t: f32) -> f32 {
 /// the same dz to every column, so the cross-section relief is untouched.
 fn vulva_z_shift(t: f32) -> f32 {
     const TT: [f32; 3] = [-0.0007, -0.0019, -0.0034];
-    const DZ_MM: [f32; 3] = [-4.10, 1.84, -1.55];
+    const DZ_MM: [f32; 3] = [-5.27, 1.54, -2.77];
     if t >= 0.0006 || t <= -0.0040 {
         return 0.0;
     }
@@ -458,7 +458,7 @@ impl PelvicAnatomy {
         let y_pubis = 0.5 * (pl.tail[1] + pr.tail[1]);
         let y_pubis = if y_pubis > 0.0 { y_pubis } else { 0.506 * h };
         let z_pubis = 0.5 * (pl.tail[2] + pr.tail[2]);
-        Self::try_build_with_state_at(body, anatomy, recipe, height, state, y_pubis, z_pubis)
+        Self::try_build_with_state_at(body, anatomy, recipe, height, state, y_pubis, z_pubis, None)
     }
 
     /// Grow the layer around an explicit pubic landmark. A wrapped body has
@@ -473,6 +473,7 @@ impl PelvicAnatomy {
         state: PelvicState,
         y_pubis: f32,
         z_pubis: f32,
+        bed: Option<&crate::skin_bed::SkinBed>,
     ) -> Option<Self> {
         let state = state.clamped();
         let verts = &body.rest_positions;
@@ -482,7 +483,7 @@ impl PelvicAnatomy {
         if male {
             Some(Self::male(verts, tris, y_pubis, z_pubis, h, recipe, state))
         } else {
-            Self::female(verts, tris, y_pubis, z_pubis, h, recipe, state)
+            Self::female(verts, tris, y_pubis, z_pubis, h, recipe, state, bed)
         }
     }
 
@@ -579,6 +580,21 @@ impl PelvicAnatomy {
             };
         }
         (out, nrm)
+    }
+
+    /// Current introitus aperture ellipse in rest space: `(cx, cy, rx, ry)`.
+    /// Matches the ellipse `female()` cuts its hole with (state stretch
+    /// included), so mesh consumers can mask dense beds to the same opening.
+    #[must_use]
+    pub fn aperture_ellipse(&self, height: f32) -> (f32, f32, f32, f32) {
+        let h = height.max(0.5);
+        let stretch = 1.0 + 0.90 * self.state.vestibule_open.max(self.state.labial_spread);
+        (
+            0.0,
+            self.y_pubis + foreplay_anatomy::pelvic_system::FEMALE_CANAL_INTRO_OFFSET_Y * h,
+            VULVA_APERTURE_RX_H * h * stretch,
+            VULVA_APERTURE_RY_H * h * stretch,
+        )
     }
 
     /// Host-vertex anchor whose colour and UV a generated vertex takes.
@@ -769,6 +785,7 @@ impl PelvicAnatomy {
         h: f32,
         recipe: &PersonRecipe,
         state: PelvicState,
+        bed: Option<&crate::skin_bed::SkinBed>,
     ) -> Option<Self> {
         let bf = recipe.body_fat.clamp(0.05, 0.50);
         let spread = state.labial_spread;
@@ -1039,7 +1056,16 @@ impl PelvicAnatomy {
                 // four rows and ten columns. The fourchette row is row 4.
                 let shift_w = smoothstep(0.0, 4.0, j as f32)
                     * smoothstep(0.0, 20.0, i.min(NX - 1 - i) as f32);
-                let lift = (f + 0.00008) * h + vulva_z_shift(t_row) * shift_w;
+                // Dense skin-bed patch: the layer is grown from the dense
+                // rest surface, not the coarse host facets. `height_at` gives
+                // the patch's rest z at this (x, y); the delta against the
+                // host raycast z turns the layer's host bind into the dense
+                // bed underneath (they coincide at the patch boundary).
+                let bed_delta = match bed {
+                    Some(b) => b.height_at(x, y).map_or(0.0, |z| z - hit.point[2]),
+                    None => 0.0,
+                };
+                let lift = (f + 0.00008) * h + vulva_z_shift(t_row) * shift_w + bed_delta;
 
                 // Displace along world +Z (out of the pelvis), not along the
                 // local surface normal: in the concave crotch the normals

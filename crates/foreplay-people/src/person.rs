@@ -17,6 +17,7 @@ use crate::measured;
 use crate::motion::Motion;
 use crate::outfit::{Outfit, Region};
 use crate::pelvic::{PelvicAnatomy, PelvicState};
+use crate::skin_bed::SkinBed;
 use crate::resting::RestingFace;
 use crate::scan_face::{FaceWarp, SCAN_EXPRESSIONS, ScanExpression, ScanFaces};
 use foreplay_anatomy::pose::{Affine, PoseSpec, skinning_matrices};
@@ -319,6 +320,11 @@ pub struct Person {
     /// This person's generated pelvic layer (always built, drawn according to
     /// [`Person::real_genitalia`]). Exposed for inspection and LOD tooling.
     pub pelvic: PelvicAnatomy,
+    /// Dense, locally owned anterior skin-bed patch around the vulva
+    /// (`skin_bed.rs`). Separate from the shared `Basis` topology and from
+    /// the 121×161 pelvic layer: it only replaces the coarse body triangles
+    /// under the bed so the recess can be continuous. `None` for men.
+    pub skin_bed: Option<SkinBed>,
     /// Their face when they do nothing in particular, which they start out
     /// with ([`Person::set_resting_face`]).
     pub resting: RestingFace,
@@ -382,6 +388,17 @@ fn y_range(v: &[[f32; 3]]) -> (f32, f32) {
     v.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| {
         (lo.min(p[1]), hi.max(p[1]))
     })
+}
+
+#[inline]
+fn face_normal(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> [f32; 3] {
+    let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    [
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+    ]
 }
 
 /// Enclosed volume, m^3.
@@ -801,6 +818,7 @@ impl Person {
             real_hands: true,
             real_genitalia: true,
             pelvic,
+            skin_bed: None,
             regions,
             body_coefficients: body_c,
             head_coefficients: head_c,
@@ -821,6 +839,7 @@ impl Person {
         // from that skin so the default Person path lands the reference Y and
         // Z anchors (docs/people/crotch-resurfacing-pass-2.md).
         if person.resurface_crotch_front() > 0 {
+            person.rebuild_skin_bed();
             person.rebuild_pelvic();
         }
         // The reference skin blend puts 30-80% femur on the mons and labia.
@@ -846,10 +865,25 @@ impl Person {
             state,
             lm[0],
             lm[1],
+            self.skin_bed.as_ref(),
         ) {
             self.pelvic = p;
             self.couple_pelvic_skin_weights();
         }
+    }
+
+    /// (Re)build the dense skin-bed patch from the current rest skin.
+    fn rebuild_skin_bed(&mut self) {
+        let [py, pz] = self.pelvic.pubic_landmark();
+        let h = self.rest_height();
+        self.skin_bed = SkinBed::build(
+            &self.body.rest_positions,
+            &self.body.triangles,
+            py,
+            pz,
+            h,
+            self.recipe.sex,
+        );
     }
 
     /// Rebuild the external pelvic layer after the rest skin moved (a body
@@ -859,6 +893,11 @@ impl Person {
     pub fn rebuild_pelvic(&mut self) {
         let state = self.pelvic.state;
         let lm = self.pelvic.pubic_landmark();
+        // A wrap moved the rest skin: re-evaluate the dense bed on it through
+        // its host binds before the layer is grown from the dense surface.
+        if let Some(b) = self.skin_bed.as_mut() {
+            b.reflow(&self.body.rest_positions);
+        }
         // A wrapped crotch can move out of the pubis-anchored grid; then the
         // rebuild has no valid sample and we keep the old layer (which is
         // still bound to the moved host triangles) instead of panicking.
@@ -870,6 +909,7 @@ impl Person {
             state,
             lm[0],
             lm[1],
+            self.skin_bed.as_ref(),
         ) {
             self.pelvic = p;
             self.couple_pelvic_skin_weights();
@@ -996,6 +1036,10 @@ impl Person {
             }
             self.pelvic.shift_pubic_landmark(shift);
         }
+        // Keep the dense skin-bed patch sewn to the moved rest skin.
+        if let Some(b) = self.skin_bed.as_mut() {
+            b.reflow(&self.body.rest_positions);
+        }
         self.regions = self.outfit.regions(&self.body.rest_positions);
     }
 
@@ -1100,35 +1144,11 @@ impl Person {
     /// Render mesh (split on UV seams, smooth normals) for skin positions.
     pub fn mesh(&self, skin: &[[f32; 3]]) -> PersonMesh {
         let tris = &Basis::builtin().triangles;
-        let mut n = vec![[0.0f32; 3]; skin.len()];
-        for t in tris {
-            let (a, b, c) = (
-                skin[t[0] as usize],
-                skin[t[1] as usize],
-                skin[t[2] as usize],
-            );
-            let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-            let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-            let f = [
-                u[1] * v[2] - u[2] * v[1],
-                u[2] * v[0] - u[0] * v[2],
-                u[0] * v[1] - u[1] * v[0],
-            ];
-            for &i in t {
-                for k in 0..3 {
-                    n[i as usize][k] += f[k];
-                }
-            }
-        }
-        for v in &mut n {
-            let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-12);
-            *v = [v[0] / l, v[1] / l, v[2] / l];
-        }
         let colors = self.vertex_colors();
         let source = &self.seam.source;
         let mut m = PersonMesh {
             positions: source.iter().map(|&s| skin[s as usize]).collect(),
-            normals: source.iter().map(|&s| n[s as usize]).collect(),
+            normals: vec![[0.0f32; 3]; source.len()],
             uvs: self.seam.uvs.clone(),
             colors: source.iter().map(|&s| colors[s as usize]).collect(),
             indices: Vec::new(),
@@ -1148,12 +1168,84 @@ impl Person {
         // Introitus aperture: hide the body-skin triangles under the cut so
         // the visible layer's opening is a real hole, not a dimple in front
         // of closed skin. The collar and throat of the layer line the rim.
+        // Dense skin-bed patch: the coarse body triangles it replaces are
+        // hidden together with the pelvis layer's aperture triangles.
+        let bed = if self.real_genitalia {
+            self.skin_bed.as_ref()
+        } else {
+            None
+        };
+        if let Some(b) = bed {
+            for &t in &b.hidden {
+                if let Some(h) = hidden.get_mut(t as usize) {
+                    *h = true;
+                }
+            }
+        }
         if self.real_genitalia {
             for &t in &self.pelvic.aperture_triangles {
                 if let Some(h) = hidden.get_mut(t as usize) {
                     *h = true;
                 }
             }
+        }
+        // Smooth welded normals from the *visible* body triangles only (the
+        // hidden bed block would otherwise keep its coarse normal on the
+        // boundary ring).
+        let mut wn = vec![[0.0f32; 3]; skin.len()];
+        for (ti, t) in tris.iter().enumerate() {
+            if hidden[ti] {
+                continue;
+            }
+            let f = face_normal(skin[t[0] as usize], skin[t[1] as usize], skin[t[2] as usize]);
+            for &i in t {
+                for k in 0..3 {
+                    wn[i as usize][k] += f[k];
+                }
+            }
+        }
+        let mut bed_placed: Option<(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<bool>)> = None;
+        if let Some(b) = bed {
+            let (bp, _) = b.place(skin);
+            let (cx, cy, rx, ry) = self.pelvic.aperture_ellipse(self.rest_height());
+            let bh = b.aperture_hidden(cx, cy, rx, ry);
+            // The patch's own smooth normals …
+            let mut bn = vec![[0.0f32; 3]; bp.len()];
+            for (ti, t) in b.triangles.iter().enumerate() {
+                if bh[ti] {
+                    continue;
+                }
+                let f = face_normal(bp[t[0] as usize], bp[t[1] as usize], bp[t[2] as usize]);
+                for &i in t {
+                    for k in 0..3 {
+                        bn[i as usize][k] += f[k];
+                    }
+                }
+            }
+            // … plus their faces on the seam hosts, so the untessellated
+            // boundary body vertices get the same welded smooth normal.
+            for (ti, t) in b.triangles.iter().enumerate() {
+                if bh[ti] {
+                    continue;
+                }
+                let f = face_normal(bp[t[0] as usize], bp[t[1] as usize], bp[t[2] as usize]);
+                for &i in t {
+                    if b.is_boundary(i as usize) {
+                        let a = b.anchor_vertex(i as usize) as usize;
+                        for k in 0..3 {
+                            wn[a][k] += f[k];
+                        }
+                    }
+                }
+            }
+            bed_placed = Some((bp, bn, bh));
+        }
+        for v in &mut wn {
+            let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-12);
+            *v = [v[0] / l, v[1] / l, v[2] / l];
+        }
+        for i in 0..source.len() {
+            m.normals[i] = wn[source[i] as usize];
         }
         m.indices = self
             .seam
@@ -1178,6 +1270,33 @@ impl Person {
             }
             m.indices
                 .extend(e.triangles.iter().flatten().map(|i| i + first));
+        }
+        // Dense skin-bed patch vertices, UV/colour anchored on the body vertex
+        // they are bound to (same convention as the pelvic layer).
+        if let (Some(b), Some((bp, bn, bh))) = (bed, bed_placed.as_ref()) {
+            let first = m.positions.len() as u32;
+            for i in 0..bp.len() {
+                let a = b.anchor_vertex(i) as usize;
+                m.positions.push(bp[i]);
+                let nrm = if b.is_boundary(i) {
+                    wn[a]
+                } else {
+                    let l = (bn[i][0] * bn[i][0] + bn[i][1] * bn[i][1] + bn[i][2] * bn[i][2])
+                        .sqrt()
+                        .max(1e-12);
+                    [bn[i][0] / l, bn[i][1] / l, bn[i][2] / l]
+                };
+                m.normals.push(nrm);
+                m.uvs.push(self.seam.uv_of[a]);
+                m.colors.push(colors[a]);
+                m.source.push(a as u32);
+            }
+            for (ti, t) in b.triangles.iter().enumerate() {
+                if bh[ti] {
+                    continue;
+                }
+                m.indices.extend(t.iter().map(|&i| i + first));
+            }
         }
         if self.real_genitalia {
             let g = &self.pelvic;

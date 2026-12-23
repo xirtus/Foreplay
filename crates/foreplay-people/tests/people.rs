@@ -525,7 +525,7 @@ fn pelvic_anatomy_matches_sex_scales_with_height_and_is_clean_geometry() {
             let mut k = *t;
             k.sort_unstable();
             assert!(seen.insert(k), "duplicate triangle {t:?}");
-            assert!(tri_area2(v, *t) > 1e-8, "degenerate triangle {t:?}");
+            assert!(tri_area2(v, *t) > 1e-8, "case {i} degenerate triangle {t:?} at {:?} {:?} {:?} area {}", v[t[0] as usize], v[t[1] as usize], v[t[2] as usize], tri_area2(v, *t));
         }
         // Boundary: the woman is an open sheet with a flush rim; the man is
         // closed, so his two parts must have no open edges.
@@ -596,26 +596,36 @@ fn pelvic_layer_rides_pose_and_toggles_like_the_hand_layer() {
         let skin = p.rest_skin();
         let on = p.mesh(&skin);
         let n = p.pelvic.vertex_count();
+        let bed_n = p.skin_bed.as_ref().map_or(0, |b| b.vertex_count());
 
         // LOD toggle: off gives exactly the old mesh (hands etc. included).
         p.real_genitalia = false;
         let off = p.mesh(&skin);
-        assert_eq!(off.positions.len(), on.positions.len() - n);
-        // On = off + layer triangles - the body triangles hidden under the
-        // introitus aperture (2 for this body).
+        assert_eq!(off.positions.len(), on.positions.len() - n - bed_n);
+        // On = off + dense skin-bed + layer triangles - the body triangles
+        // hidden under the introitus aperture / replaced by the dense bed.
         let cut = p.pelvic.aperture_triangles.len();
         if p.pelvic.form == foreplay_people::PelvicForm::Female {
             assert!(cut > 0);
         } else {
             assert_eq!(cut, 0);
         }
+        let bed_tris = if let Some(b) = &p.skin_bed {
+            let (cx, cy, rx, ry) = p.pelvic.aperture_ellipse(p.rest_height());
+            b.aperture_hidden(cx, cy, rx, ry).iter().filter(|h| !**h).count()
+        } else {
+            0
+        };
+        let mut cut_set: std::collections::HashSet<u32> =
+            p.pelvic.aperture_triangles.iter().copied().collect();
+        if let Some(b) = &p.skin_bed {
+            cut_set.extend(b.hidden.iter().copied());
+        }
         assert_eq!(
-            off.indices.len() + p.pelvic.triangle_count() * 3,
-            on.indices.len() + cut * 3
+            off.indices.len() + (p.pelvic.triangle_count() + bed_tris) * 3,
+            on.indices.len() + cut_set.len() * 3
         );
         assert_eq!(&on.positions[..off.positions.len()], &off.positions[..]);
-        let cut_set: std::collections::HashSet<u32> =
-            p.pelvic.aperture_triangles.iter().copied().collect();
         let mut expected: Vec<u32> = Vec::new();
         for (ti, tri) in off.indices.chunks_exact(3).enumerate() {
             if !cut_set.contains(&(ti as u32)) {
@@ -625,14 +635,26 @@ fn pelvic_layer_rides_pose_and_toggles_like_the_hand_layer() {
         assert_eq!(&on.indices[..expected.len()], expected.as_slice());
         assert_eq!(
             on.indices.len() - expected.len(),
-            p.pelvic.triangle_count() * 3
+            (p.pelvic.triangle_count() + bed_tris) * 3
         );
         p.real_genitalia = true;
+
+        // The dense skin-bed block rides the same posed host skin.
+        if let Some(b) = &p.skin_bed {
+            let (bp, _) = b.place(&skin);
+            let base0 = off.positions.len();
+            for i in 0..b.vertex_count() {
+                let d = (0..3)
+                    .map(|k| (on.positions[base0 + i][k] - bp[i][k]).abs())
+                    .fold(0.0f32, f32::max);
+                assert!(d < 1e-4, "mesh bed mismatch {d}");
+            }
+        }
 
         // The appended vertex block is the layer, with unit normals.
         let g = &p.pelvic;
         let (gp, gn) = g.place(&skin);
-        let base = off.positions.len();
+        let base = off.positions.len() + bed_n;
         for i in 0..n {
             let d = (0..3)
                 .map(|k| (on.positions[base + i][k] - gp[i][k]).abs())

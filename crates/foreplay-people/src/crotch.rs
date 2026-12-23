@@ -168,6 +168,59 @@ fn front_depth_fix(t: f32, height: f32) -> f32 {
     0.0
 }
 
+/// Positive depth (m) the pass-2 anterior recess takes off a body vertex at
+/// `(x, y, z)` before the `sex` blend. Zero outside the recess support.
+///
+/// This is the shape the coarse MHR lattice currently samples (the pass-2
+/// rectangular bench). The dense skin-bed patch (`skin_bed.rs`) needs the
+/// same number per vertex to recover the un-recessed ("natural") surface it
+/// re-samples; keep the two in lockstep through this one function.
+pub(crate) fn front_recess_amount(
+    x: f32,
+    y: f32,
+    z: f32,
+    y_pubis: f32,
+    z_pubis: f32,
+    height: f32,
+) -> f32 {
+    let ya = y_pubis + FRONT_ROW_A_T * height;
+    let yb = y_pubis + FRONT_ROW_B_T * height;
+    let da = FRONT_SHIFT_A_H * height;
+    let db = FRONT_SHIFT_B_H * height;
+    let taper_lo = FRONT_TAPER_LO_H * height;
+    let taper_hi = FRONT_TAPER_HI_H * height;
+    let xw = FRONT_HALF_W_H * height;
+    let z_min = z_pubis - 0.03 * height;
+    if z < z_min || y < ya - taper_lo || y > yb + taper_hi {
+        return 0.0;
+    }
+    let u = ((y - ya) / (yb - ya)).clamp(0.0, 1.0);
+    let mut d = da + u * (db - da);
+    if y < ya {
+        d *= ((y - (ya - taper_lo)) / taper_lo).clamp(0.0, 1.0);
+    } else if y > yb {
+        d *= (1.0 - (y - yb) / taper_hi).clamp(0.0, 1.0);
+    }
+    // Flat plateau over the vulva: the body mesh has vertices only at
+    // |x| 0/15/26/28 mm here, so a cosine from the midline made the recess
+    // 1.7x deeper at x=0 than at the +-4 mm groove and flattened the whole
+    // registered mound (mid-side 6.7 -> 2.48 mm). Hold the full shift out
+    // to the old half-width, then taper to zero outside it so the relative
+    // vulva relief is preserved.
+    let outer = xw + 0.010 * height;
+    let ax = x.abs();
+    if ax >= outer || d <= 0.0 {
+        return 0.0;
+    }
+    let wx = if ax <= xw {
+        1.0
+    } else {
+        let u = (ax - xw) / (outer - xw);
+        1.0 - u * u * (3.0 - 2.0 * u)
+    };
+    d * wx
+}
+
 pub fn resurface_front(
     pos: &mut [[f32; 3]],
     y_pubis: f32,
@@ -179,44 +232,9 @@ pub fn resurface_front(
     if strength <= 0.0 {
         return 0;
     }
-    let ya = y_pubis + FRONT_ROW_A_T * height;
-    let yb = y_pubis + FRONT_ROW_B_T * height;
-    let da = FRONT_SHIFT_A_H * height;
-    let db = FRONT_SHIFT_B_H * height;
-    let taper_lo = FRONT_TAPER_LO_H * height;
-    let taper_hi = FRONT_TAPER_HI_H * height;
-    let xw = FRONT_HALF_W_H * height;
-    let z_min = z_pubis - 0.03 * height;
     let mut moved = 0usize;
     for v in pos.iter_mut() {
-        if v[2] < z_min || v[1] < ya - taper_lo || v[1] > yb + taper_hi {
-            continue;
-        }
-        let u = ((v[1] - ya) / (yb - ya)).clamp(0.0, 1.0);
-        let mut d = da + u * (db - da);
-        if v[1] < ya {
-            d *= ((v[1] - (ya - taper_lo)) / taper_lo).clamp(0.0, 1.0);
-        } else if v[1] > yb {
-            d *= (1.0 - (v[1] - yb) / taper_hi).clamp(0.0, 1.0);
-        }
-        // Flat plateau over the vulva: the body mesh has vertices only at
-        // |x| 0/15/26/28 mm here, so a cosine from the midline made the recess
-        // 1.7x deeper at x=0 than at the +-4 mm groove and flattened the whole
-        // registered mound (mid-side 6.7 -> 2.48 mm). Hold the full shift out
-        // to the old half-width, then taper to zero outside it so the relative
-        // vulva relief is preserved.
-        let outer = xw + 0.010 * height;
-        let ax = v[0].abs();
-        if ax >= outer || d <= 0.0 {
-            continue;
-        }
-        let wx = if ax <= xw {
-            1.0
-        } else {
-            let u = (ax - xw) / (outer - xw);
-            1.0 - u * u * (3.0 - 2.0 * u)
-        };
-        let shift = d * wx * strength;
+        let shift = front_recess_amount(v[0], v[1], v[2], y_pubis, z_pubis, height) * strength;
         if shift > 1e-7 {
             v[2] -= shift;
             moved += 1;
