@@ -115,11 +115,24 @@ pub fn sfmoma(s: &SfmomaSpec) -> Result<(BuildingModel, SfmomaFacts), SkylineErr
     {
         return Err(SkylineError::TooSmall("sfmoma"));
     }
-    let mut m = BuildingModel {
-        bears: true,
-        ..Default::default()
-    };
+    // the frames bear; brick, stone, glass and the rippled screen hang on them
+    let mut m = BuildingModel::default();
     let mut kit = Kit::default();
+    // steel frames with concrete floors behind the brick (estimated bays of 30 ft), a concrete
+    // core in the larger blocks
+    let frame = Frame {
+        column: Stuff::Steel,
+        beam: Stuff::Steel,
+        slab: Stuff::Concrete,
+        core: Stuff::Concrete,
+        core_bears: true,
+        grid: DVec2::splat(30.0 * FT),
+        origin: DVec2::ZERO,
+        core_share: DVec2::new(0.25, 0.25),
+        column_min: 0.35,
+        column_max: 0.6,
+        slab_thick: 0.3,
+    };
     let (hw, d) = (s.front * 0.5, s.depth);
     let cw = s.centre_width * 0.5;
 
@@ -148,7 +161,7 @@ pub fn sfmoma(s: &SfmomaSpec) -> Result<(BuildingModel, SfmomaFacts), SkylineErr
         }
     }
     for &([x0, x1, z0, z1], top) in &blocks {
-        brick_block(&mut m, &mut kit, [x0, x1, z0, z1], top);
+        brick_block(&mut m, &mut kit, &frame, [x0, x1, z0, z1], top);
     }
     // the lintel over the opening
     m.tint = 3.0;
@@ -329,13 +342,29 @@ pub fn sfmoma(s: &SfmomaSpec) -> Result<(BuildingModel, SfmomaFacts), SkylineErr
         .collect();
     let mut plan = vec![DVec2::new(ax0 + 0.6, az1), DVec2::new(ax0 + 0.6, az0)];
     plan.extend(east.iter().copied());
-    m.once(floor_plate(&plan, 0.0, s.addition - 0.5, 0.0), Stuff::Dark);
-    for f in 1..s.addition_floors {
-        m.once(
-            floor_plate(&plan, storey * f as f64 - 0.2, storey * f as f64, 0.0),
-            Stuff::Concrete,
-        );
+    // its frame: steel on 30 ft bays round a concrete core, floors one a bay
+    let alv: Vec<f64> = (0..=s.addition_floors)
+        .map(|f| if f == s.addition_floors { s.addition - 0.5 } else { storey * f as f64 })
+        .collect();
+    for f in 0..s.addition_floors {
+        note_storey(&mut m, f, &plan, alv[f], alv[f + 1] - alv[f]);
     }
+    let tower = [Tier {
+        outline: plan.clone(),
+        floors: [0, s.addition_floors],
+    }];
+    lay_frame(
+        &mut m,
+        &mut kit,
+        &Frame {
+            core_share: DVec2::new(0.3, 0.2),
+            column_max: 0.7,
+            ..frame
+        },
+        &tower,
+        0,
+        &alv,
+    );
     // the east screen: panels two to a storey, each rippled; a few long window slots
     let east_face = |z: f64| {
         let slope = s.bow * PI / (az1 - az0) * (PI * (z - az0) / (az1 - az0)).cos();
@@ -360,7 +389,12 @@ pub fn sfmoma(s: &SfmomaSpec) -> Result<(BuildingModel, SfmomaFacts), SkylineErr
                     DVec3::new(bow_x(zb) - 1.3, y0 + 0.4, zb),
                 );
                 let h = DVec3::Y * (ph - 0.8);
-                mm.face(&[pa, pb, pb + h, pa + h], 0.0);
+                // a pane 20 mm thick
+                let mut bottom = vec![pa, pb, pb + DVec3::X * 0.02, pa + DVec3::X * 0.02];
+                if (bottom[1] - bottom[0]).cross(bottom[2] - bottom[1]).dot(h) < 0.0 {
+                    bottom.reverse();
+                }
+                mm.prism(&bottom, h);
                 m.tint = 0.0;
                 m.once(mm.done(), Stuff::Glass);
                 m.tint = 3.0;
@@ -391,7 +425,8 @@ pub fn sfmoma(s: &SfmomaSpec) -> Result<(BuildingModel, SfmomaFacts), SkylineErr
         &fr,
         [0.0, fr.len],
         [0.0, 25.0 * FT],
-        [-1.5, -1.4],
+        // this frame's outside is -z: the glass stands just inside the face, on the floor edge
+        [0.3, 0.4],
         Stuff::Glass,
     );
     m.tint = 3.0;
@@ -460,12 +495,9 @@ pub fn sfmoma(s: &SfmomaSpec) -> Result<(BuildingModel, SfmomaFacts), SkylineErr
             }
         }
     }
-    // roof edge and plant screen
-    m.once(
-        floor_plate(&grow(&plan, -1.0), s.addition - 0.5, s.addition, 0.0),
-        Stuff::Concrete,
-    );
     m.tint = 0.0;
+    // the skin and ornament on the storey they are fixed at
+    storeys_by_height(&mut m);
 
     let (_, hi) = m.bounds().unwrap_or_default();
     Ok((
@@ -479,45 +511,51 @@ pub fn sfmoma(s: &SfmomaSpec) -> Result<(BuildingModel, SfmomaFacts), SkylineErr
     ))
 }
 
-/// One brick block of the 1995 building: walls in courses with proud bands every 1.8 m, a dark
-/// stone coping, a few deep square windows on the long sides.
-fn brick_block(m: &mut BuildingModel, kit: &mut Kit, [x0, x1, z0, z1]: [f64; 4], top: f64) {
-    m.tint = 3.0;
-    m.block(
-        DVec3::new(x0 + 0.4, 0.0, z0 + 0.4),
-        DVec3::new(x1 - 0.4, top - 0.6, z1 - 0.4),
-        0.0,
-        Stuff::Brick,
-    );
+/// One brick block of the 1995 building: a steel frame with gallery storeys of about 5.5 m,
+/// faced in brick panels a storey high and at most 9 m long, with proud bands every 1.5 m, and a
+/// dark stone coping.
+fn brick_block(m: &mut BuildingModel, kit: &mut Kit, frame: &Frame, [x0, x1, z0, z1]: [f64; 4], top: f64) {
     let outline = rect(
         DVec2::new((x0 + x1) * 0.5, (z0 + z1) * 0.5),
         DVec2::new((x1 - x0) * 0.5, (z1 - z0) * 0.5),
     );
+    let body = top - 0.6;
+    let n = ((body / 5.5).round() as usize).max(1);
+    let lv: Vec<f64> = (0..=n).map(|i| body * i as f64 / n as f64).collect();
+    for f in 0..n {
+        note_storey(m, f, &outline, lv[f], lv[f + 1] - lv[f]);
+    }
+    let tier = [Tier {
+        outline: outline.clone(),
+        floors: [0, n],
+    }];
+    m.tint = 0.0;
+    lay_frame(m, kit, frame, &tier, 0, &lv);
+    m.tint = 3.0;
     for e in 0..4 {
         let fr = EdgeFrame::new(outline[e], outline[(e + 1) % 4]);
-        // the striations: a proud band of brick on edge every 1.8 m
+        let k = (fr.len / 9.0).ceil().max(1.0) as usize;
+        for f in 0..n {
+            m.storey = f as u16;
+            for i in 0..k {
+                let (u0, u1) = (fr.len * i as f64 / k as f64, fr.len * (i + 1) as f64 / k as f64);
+                kit.slab_in(m, &fr, [u0, u1], [lv[f], lv[f + 1]], [-0.4, 0.0], Stuff::Brick);
+            }
+        }
+        // the striations: a proud band of brick on edge every 1.5 m
         let mut y = 1.2;
         while y < top - 1.4 {
-            kit.slab_in(
-                m,
-                &fr,
-                [0.0, fr.len],
-                [y, y + 0.3],
-                [-0.1, 0.035],
-                Stuff::Brick,
-            );
+            m.storey = lv.iter().rposition(|&l| l <= y).unwrap_or(0).min(n - 1) as u16;
+            kit.slab_in(m, &fr, [0.0, fr.len], [y, y + 0.3], [-0.1, 0.035], Stuff::Brick);
             y += 1.5;
         }
+        // coping: black stone along the top of each wall
+        m.tint = 1.0;
+        m.storey = (n - 1) as u16;
+        kit.slab_in(m, &fr, [-0.15, fr.len + 0.15], [body, top], [-0.55, 0.15], Stuff::Granite);
+        m.tint = 3.0;
     }
-    // coping: black stone, sloped back like Botta's
-    m.tint = 1.0;
-    m.block(
-        DVec3::new(x0 - 0.15, top - 0.6, z0 - 0.15),
-        DVec3::new(x1 + 0.15, top, z1 + 0.15),
-        0.04,
-        Stuff::Granite,
-    );
-    m.tint = 3.0;
+    m.storey = 0;
 }
 
 /// A white panel rippled in flowing horizontal waves, closed behind. `face(t)` gives the face
@@ -571,24 +609,43 @@ fn ripple_panel(
             mm.quad([a, a + 1, a + (nu + 1) as u32 + 1, a + (nu + 1) as u32]);
         }
     }
-    // back and edges, 0.5 m deep
-    let (a, b, c, d) = (
-        pt(0.0, 0.0, 0.0),
-        pt(1.0, 0.0, 0.0),
-        pt(1.0, 1.0, 0.0),
-        pt(0.0, 1.0, 0.0),
-    );
-    let (ba, bb, bc, bd) = (
-        pt(0.0, 0.0, 0.5),
-        pt(1.0, 0.0, 0.5),
-        pt(1.0, 1.0, 0.5),
-        pt(0.0, 1.0, 0.5),
-    );
-    mm.face(&[ba, bd, bc, bb], 0.0);
-    mm.face(&[a, ba, bb, b], 0.0);
-    mm.face(&[d, c, bc, bd], 0.0);
-    mm.face(&[a, d, bd, ba], 0.0);
-    mm.face(&[b, bb, bc, c], 0.0);
+    // back 0.8 m deep (deeper than the deepest ripple), as a grid like the front, and the four edges stitched point by point so
+    // the panel is a closed solid
+    let mut back = Vec::new();
+    for j in 0..=nv {
+        for i in 0..=nu {
+            let (u, v) = (i as f64 / nu as f64, j as f64 / nv as f64);
+            back.push(pt(u, v, 0.8));
+        }
+    }
+    let at = |i: usize, j: usize| j * (nu + 1) + i;
+    let front_p = |i: usize, j: usize| pt(i as f64 / nu as f64, j as f64 / nv as f64, 0.0);
+    for j in 0..nv {
+        for i in 0..nu {
+            let (_, out) = face(ta + (tb - ta) * (i as f64 + 0.5) / nu as f64);
+            let n = -DVec3::new(out.x, 0.0, out.y);
+            let q = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)].map(|k| mm.v(back[k], n, DVec2::ZERO, 0.0));
+            mm.quad(q);
+        }
+    }
+    let along = {
+        let (p0, _) = face(ta);
+        let (p1, _) = face(tb);
+        let d = (p1 - p0).normalize_or(DVec2::X);
+        DVec3::new(d.x, 0.0, d.y)
+    };
+    let side = |mm: &mut Mesher, f0: DVec3, f1: DVec3, b0: DVec3, b1: DVec3, n: DVec3| {
+        let q = [f0, f1, b1, b0].map(|p| mm.v(p, n, DVec2::new(p.x + p.z, p.y), 0.0));
+        mm.quad(q);
+    };
+    for i in 0..nu {
+        side(&mut mm, front_p(i, 0), front_p(i + 1, 0), back[at(i, 0)], back[at(i + 1, 0)], -DVec3::Y);
+        side(&mut mm, front_p(i, nv), front_p(i + 1, nv), back[at(i, nv)], back[at(i + 1, nv)], DVec3::Y);
+    }
+    for j in 0..nv {
+        side(&mut mm, front_p(0, j), front_p(0, j + 1), back[at(0, j)], back[at(0, j + 1)], -along);
+        side(&mut mm, front_p(nu, j), front_p(nu, j + 1), back[at(nu, j)], back[at(nu, j + 1)], along);
+    }
     mm.done()
 }
 
@@ -616,7 +673,13 @@ mod tests {
         let (_, hi) = m.bounds().unwrap();
         assert!(hi.y >= f.skylight - 0.5);
         assert!(f.stripes > 20);
-        assert!(m.pieces.len() <= 40_000, "{} pieces", m.pieces.len());
+        // demolish-anything: the frames bear, brick, stone, glass and screen hang; a storey on
+        // every piece
+        let bearing = m.pieces.iter().filter(|p| p.bears).count();
+        assert!(m.pieces.len() <= 60_000, "{} pieces", m.pieces.len());
+        assert!(bearing <= 20_000 && bearing > 1_000, "{bearing} bearing");
+        assert!(m.pieces.iter().all(|p| (p.storey as usize) < m.storeys.len()));
+        assert!(m.boxes().iter().all(|b| !b.bears || matches!(b.stuff, Stuff::Steel | Stuff::Concrete)));
     }
 
     #[test]
@@ -647,3 +710,5 @@ mod tests {
         );
     }
 }
+
+

@@ -15,7 +15,7 @@ All landmark recipes live in `crates/foreplay-polyamour` (MPL-2.0) and are liste
 | Iron and glass | `iron_glass.rs` | rolled bars, rivets, lattice and plate girders, arched ribs, glazing, whole halls |
 | Depth for walls | `wall_relief.rs`, `knotwork.rs`, `carved_wall.rs` | sunk inlaid panels, bracket galleries, carved interlace, Spanish Gothic arcades and nets |
 | Stained glass | `stained_glass.rs` | painted pictures for windows: `medallions` (low lights), `prophets` (high lights), `roundels`, rose `petals`; panes from `gothic::pane` carry the uv that places them, see `examples/gothic/glazing.rs` |
-| Mosques | `mosque_kit.rs` | muqarnas half vaults and corbels, Ottoman and Persian arches, lattices, tiled bands, ropes, lead domes and swelling tiled domes, columns, rings of lamps; `examples/mosques/` draws the tile, paint and carpet patterns |
+| Mosques | `mosque_kit.rs` | muqarnas half vaults and corbels, Ottoman and Persian arches, lattices, tiled bands, ropes, lead domes and swelling tiled domes, columns, rings of lamps; `examples/mosques/` draws the tile, paint and carpet patterns; `examples/mosque_film/` builds the Süleymaniye from 184,000 pieces (`take_apart::cut`) |
 | Brick and roofs | `building_pieces.rs`, `building_roof.rs`, `building_openings.rs` | brick bonds, slates and tiles on any roof, openings |
 
 4. An example to copy: `crates/foreplay-tessera-scatter/examples/classical/` for a building in a landscape, `examples/roman/` for people, trees and light inside, `examples/iron_glass/` for see-through glass and water. All of them draw with `examples/townhouse/render.rs`.
@@ -41,3 +41,7 @@ All landmark recipes live in `crates/foreplay-polyamour` (MPL-2.0) and are liste
 ## Studying
 
 Study as deeply as you like: published measured drawings (HABS and HAER are in the public domain), manuals, installed programs, papers, existing models. Then write down in your own words what you learned (measures, rules, order of steps), and build from those notes with our own design. Nothing taken from a proprietary program or from someone's model goes into the repository: no meshes, textures, files, code or copied text. Measures of a building are facts and may be used; name the source.
+
+## Ivy
+
+`ivy.rs` grows ivy over any finished model. `TouchIndex::new(&model, lo, hi, 0.15)` holds the faces inside a box; `Ivy::grow(&touch, &roots, &spec)` starts a plant at each root (a point within 60 cm of a wall) and lets it feel its way up, round edges and over ledges. It keeps off the materials in `IvySpec::avoid` (glass, doors, water). `ivy.put(&mut model, &spec, age)` adds wood (`Stuff::Bark`) and leaves (`Stuff::Leaf`, `uv` in the leaf, `edge` its shade) at any age up to `ivy.age()`, so the same plant can be shown growing. Do it after `make_solid`: leaves are not solids. Example: `--example gothic -- --view ivy`.

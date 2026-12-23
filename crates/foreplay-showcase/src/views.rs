@@ -10,6 +10,21 @@ fn v(name: &str, eye: Vec3, target: Vec3, fov: f32, shadow_center: Vec3, shadow_
 
 pub fn all(lay: &Layout) -> Vec<View> {
     let mut out = Vec::new();
+    // 44. the railway: both stations, the viaduct from the beach, from the sea and from above
+    if let Some(r) = &lay.railway {
+        let at = |x: f32, y: f32, s: f32| crate::railway::place(&r.line, x, y, s);
+        for (k, st) in r.stations.iter().enumerate() {
+            let m = st.middle();
+            out.push(v(["44_railway_surf_station", "44b_railway_east_station"][k], at(-9.5, 3.4, m - 38.0), at(-3.0, 2.0, m), 62.0, at(0.0, 0.0, m), 70.0));
+            out.push(v(["44c_railway_surf_platform", "44d_railway_east_platform"][k], at(-3.0, 2.55, m - 30.0), at(-3.6, 2.4, m), 66.0, at(0.0, 0.0, m), 60.0));
+        }
+        let a = r.arches[0];
+        let q = a[0] + 260.0;
+        out.push(v("44e_railway_viaduct", at(38.0, -3.0, q - 60.0), at(0.0, -2.0, q + 20.0), 58.0, at(0.0, 0.0, q), 160.0));
+        out.push(v("44f_railway_on_arches", at(-1.0, 3.2, q), at(0.0, 0.6, q + 60.0), 62.0, at(0.0, 0.0, q + 30.0), 90.0));
+        let long = r.line.len();
+        out.push(v("44g_railway_round_the_coast", at(90.0, 70.0, long * 0.93), at(0.0, 0.0, long * 0.98), 60.0, at(0.0, 0.0, long * 0.97), 300.0));
+    }
     // 40. the limestone cave: before its mouth, looking back out, the hall and its dripstone
     {
         let foot = lay.h(lay.cave.foot.x, lay.cave.foot.y);
@@ -109,6 +124,10 @@ pub fn all(lay: &Layout) -> Vec<View> {
     out.push(v("03c_falls_lip", lip + Vec3::new(9.0, -3.0, 21.0), lip + Vec3::new(-1.0, -4.0, 0.0), 60.0, pool, 120.0));
     out.push(v("03d_falls_foot", pool + Vec3::new(-11.0, 1.6, 2.0), Vec3::new(lip.x + 2.0, 13.0, lip.z + 6.0), 68.0, pool, 120.0));
     out.push(v("03e_falls_profile", Vec3::new(lip.x - 40.0, 26.0, lip.z + 26.0), Vec3::new(lip.x - 14.0, 25.0, lip.z + 2.0), 60.0, pool, 150.0));
+    // through a long lens from the foot, to see single drops in the air
+    let foot = pool + Vec3::new(-11.0, 1.6, 2.0);
+    let ahead = (Vec3::new(lip.x + 2.0, 13.0, lip.z + 6.0) - foot).normalize();
+    out.push(v("03f_falls_drops", foot, foot + (ahead + ahead.cross(Vec3::Y).normalize() * 0.72) * 20.0, 15.0, pool, 120.0));
     // 4. town from a low aerial, plaza and church
     let t = lay.town.plaza;
     out.push(v("04_town_aerial", t + Vec3::new(150.0, 95.0, 175.0), t + Vec3::new(0.0, 5.0, 0.0), 50.0, t, 190.0));

@@ -5,6 +5,7 @@
 
 use bevy_math::{DVec2, DVec3};
 use foreplay_polyamour::building_openings::{OpeningHead, WallFrame, opening_outline};
+use foreplay_polyamour::brickwork::{self, Hand};
 use foreplay_polyamour::building_pieces::*;
 use foreplay_polyamour::building_roof::{RoofSurface, sweep_roof};
 use foreplay_polyamour::building_trim::*;
@@ -333,7 +334,8 @@ pub fn build(s: &mut Scene, sh: &Shared, c: &House) -> Result<(), Box<dyn std::e
     for (k, (origin, along, inward, len, own)) in sides.into_iter().enumerate() {
         let f = WallFrame { origin, along, inward };
         let spec = WallCoverSpec { ends: [WallEnd::Corner { own_even: own }; 2], ..WallCoverSpec::brick(BrickBond::Flemish) };
-        let set = lay_wall(&f, &box_(len, g, top - 0.075), if k == 0 { &holes } else { &[] }, &spec, c.seed + k as u64)?;
+        let hand = Hand::new(0.8, 1851);
+        let set = brickwork::lay(&f, &box_(len, g, top - 0.075), if k == 0 { &holes } else { &[] }, &spec, &hand, 0.09, c.seed + k as u64)?.bricks;
         s.mark(Part::Brick);
         s.pieces(set, mat::BRICK, 0.0, t);
         // stone blocks below the ground floor

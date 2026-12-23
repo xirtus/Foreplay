@@ -51,6 +51,12 @@ impl Strut {
     fn area(&self) -> f32 {
         2.0 * PI * self.radius * self.wall
     }
+
+    /// Metal in it, m³.
+    #[must_use]
+    pub fn metal(&self) -> f32 {
+        self.area() * self.rest
+    }
 }
 
 /// Keeps the middle of three joints in line with its neighbours.
@@ -71,12 +77,21 @@ pub struct Drop {
     pub temperature: f32,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Frame {
     pub joints: Vec<Joint>,
     pub struts: Vec<Strut>,
     pub drops: Vec<Drop>,
+    /// Radius of a drop, metres. Surface tension holds up 0.024; a big structure that would shed
+    /// thousands may shed fewer and bigger ones.
+    pub drip: f32,
     lines: Vec<Line>,
+}
+
+impl Default for Frame {
+    fn default() -> Self {
+        Self { joints: Vec::new(), struts: Vec::new(), drops: Vec::new(), drip: 0.024, lines: Vec::new() }
+    }
 }
 
 impl Frame {
@@ -252,14 +267,13 @@ impl Frame {
             s.parted |= s.whole[1] < 0.0015;
         }
         for (j, t) in self.joints.iter_mut().zip(heat) {
-            // what surface tension can hold up; more falls as several drops
-            const MOST: f32 = 0.024;
-            let one = 4.0 / 3.0 * PI * f32::powi(MOST, 3);
+            // more falls as several drops
+            let one = 4.0 / 3.0 * PI * self.drip.powi(3);
             let mut many = 0;
             while j.bead > one && many < 4 && j.at.y > floor + 0.05 {
                 j.bead -= one;
                 many += 1;
-                self.drops.push(Drop { at: j.at - Vec3::Y * (0.05 * many as f32), velocity: j.velocity, radius: MOST, temperature: t });
+                self.drops.push(Drop { at: j.at - Vec3::Y * (0.05 * many as f32), velocity: j.velocity, radius: self.drip, temperature: t });
             }
         }
         for d in &mut self.drops {

@@ -22,6 +22,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod skyline;
 pub mod falls;
 
 use bevy_math::{Mat4, Vec3, Vec4};

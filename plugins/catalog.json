@@ -515,6 +515,111 @@
     "notes": "The old destruction_cloth_crush module was folded into chaos_fracture.rs on 2026-12-21; foreplay_physics::destruction_cloth_crush stays as a re-export."
   },
   {
+    "id": "drape",
+    "name": "Tailored clothes",
+    "category": "character",
+    "summary": "Clothes cut from flat panels, sewn and worn: a shirt, trousers or a dress is measured on the person, put on and follows the pose with real folds that never pass through each other. Linen keeps its creases, jersey stretches, satin slides. Slow for now (about a third of a second a frame for one person on a processor), so for pictures and films; crowds take LooseGarment. The `dressed` example of foreplay-persona shows it.",
+    "status": "experimental",
+    "crate": "foreplay-drape",
+    "paths": [
+      "crates/foreplay-drape",
+      "crates/foreplay-people/src/wardrobe.rs",
+      "crates/foreplay-persona/examples/dressed.rs"
+    ],
+    "entry": [
+      "Cloth",
+      "Fabric",
+      "shirt",
+      "trousers",
+      "dress",
+      "Dressed"
+    ],
+    "used_by": [
+      "crates/foreplay-people"
+    ],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "cloth",
+      "people",
+      "procedural"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "dromedary",
+    "name": "Dromedary camels",
+    "category": "character",
+    "summary": "Camels grown from their anatomy: rib cage, hump, sweeping neck and long legs in one skin, any moment of the pacing walk, four coats, with saddle cloth, packs, halter and lead rope.",
+    "status": "experimental",
+    "crate": "foreplay-polyamour",
+    "paths": [
+      "crates/foreplay-polyamour/src/dromedary.rs"
+    ],
+    "entry": [
+      "dromedary::camel",
+      "dromedary::CamelSpec",
+      "dromedary::rope"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "polyamour"
+    ],
+    "tags": [
+      "sandbox",
+      "animal",
+      "desert"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/design/dunes.md"
+    ],
+    "repo": "",
+    "notes": "Seen in: cargo run --release -p foreplay-sand --features app --example dune_sea -- --view caravan --out out"
+  },
+  {
+    "id": "dunes",
+    "name": "Dunes and dust storms",
+    "category": "terrain",
+    "summary": "Dry sand in the wind: sand seas with star dunes and no flat floor, knife-edge crests that footprints break, dunes that walk, slip and erode with every grain accounted for, ripples grown from hopping grains, drifts round tents and walls, sand streaming off crests, a dusty desert sky, and a storm wall that is a real 3D flow of heavy dusty air.",
+    "status": "experimental",
+    "crate": "foreplay-sand",
+    "paths": [
+      "crates/foreplay-sand/src/dunes",
+      "crates/foreplay-sand/examples/dune_sea"
+    ],
+    "entry": [
+      "dunes::Dunes",
+      "dunes::Sea",
+      "dunes::Edge",
+      "dunes::ripples::Ripples",
+      "dunes::render::Desert",
+      "dunes::render::StormSpec"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "foreplay-sand"
+    ],
+    "tags": [
+      "sandbox",
+      "terrain",
+      "sand",
+      "weather",
+      "wind"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/design/dunes.md"
+    ],
+    "repo": "",
+    "notes": "Run: cargo run --release -p foreplay-sand --features app --example dune_sea -- --view all --out out. Tests: cargo test --release -p foreplay-sand --features render --lib dunes."
+  },
+  {
     "id": "editor",
     "name": "Foreplay editor",
     "category": "tools",
@@ -1181,9 +1286,9 @@
   },
   {
     "id": "homestead",
-    "name": "Homestead (whole suburban houses, inside and out)",
+    "name": "Homestead (whole American houses and shops, inside and out)",
     "category": "world",
-    "summary": "Suburban houses grown from a short brief: colonial or ranch plans with a garage, or a Queen Anne Victorian with corner tower, wraparound porch, patterned slates and fireplaces; furnished rooms, turned stairs with a scroll handrail, kitchens, brick in Flemish bond with wedge-brick arches or lapped boards, chimneys, porches, sloping gardens. The plan is a Hometown building, so rooms can be edited and walls smashed. Every board, brick and chair leg is one closed solid with its own Matsynth material, seed and owner.",
+    "summary": "Suburban houses grown from a short brief: colonial or ranch plans with a garage, or a Queen Anne Victorian with corner tower, wraparound porch, patterned slates and fireplaces, or an 1890s main street shop (hardware, drugs, groceries, dry goods, books) with show windows, tin ceiling, stocked shelves, hand-lettered signs and a flat above; furnished rooms, turned stairs with a scroll handrail, kitchens, hand-laid brick in Flemish bond with wedge-brick arches or lapped boards, chimneys, porches, sloping gardens. The plan is a Hometown building, so rooms can be edited and walls smashed. Every board, brick and chair leg is one closed solid with its own Matsynth material, seed and owner.",
     "status": "experimental",
     "crate": "foreplay-homestead",
     "paths": [
@@ -1192,6 +1297,8 @@
     "entry": [
       "HouseBrief",
       "house",
+      "HouseForm::Shop",
+      "mainstreet::Trade",
       "dress",
       "HouseMesh",
       "breakable",
@@ -1208,7 +1315,9 @@
       "buildings",
       "procedural",
       "interiors",
-      "furniture"
+      "furniture",
+      "shops",
+      "main street"
     ],
     "license": "MPL-2.0",
     "docs": [
@@ -1429,7 +1538,7 @@
     "id": "learned-motion",
     "name": "Learned motion (motion matching locomotion)",
     "category": "character",
-    "summary": "Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps shoulders, elbows, wrists, hips, knees, ankles and toes inside soft human limits, fighting moves made for each target (combat::Move: punches, kicks, sword and great sword cuts, blocks, dodges, being hit), running out a stumble with procedural steps, plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
+    "summary": "Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps shoulders, elbows, wrists, hips, knees, ankles and toes inside soft human limits, a sense of strain per joint that makes the whole body help a reach (comfort::Body, for any skeleton), fighting moves made for each target (combat::Move: punches, kicks, sword and great sword cuts, blocks, dodges, being hit), running out a stumble with procedural steps, plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
     "status": "experimental",
     "crate": "foreplay-motion",
     "paths": [
@@ -1446,6 +1555,8 @@
       "grow::Gait",
       "body::BodyDriver",
       "joints::limit",
+      "comfort::Body",
+      "comfort::Rule",
       "combat::Move",
       "runout::Runout",
       "own::database",
@@ -1578,13 +1689,18 @@
     "id": "metro",
     "name": "New York subway and city",
     "category": "world",
-    "summary": "A stainless subway car with its whole interior and trucks, a tiled mosaic station with stairs to the street, tunnel, track and covered third rail, and a seeded city over it: granite setts, pavements, iron fronts, brick lofts and tenements with fire escapes, shops, rooms, roofs and water tanks, going on to the horizon in light far houses. Path-traced picture tool.",
+    "summary": "Walk a dusk street, go down through the turnstiles, ride a stainless subway train to another station and come up in another street. Car with its whole interior and trucks, tiled mosaic stations, curving tunnel, and a seeded city of granite setts, iron fronts, brick lofts and tenements with stocked shops, going on to the horizon. Whole houses, station and tunnel in every real piece for demolition. Path-traced picture tool.",
     "status": "experimental",
     "crate": "foreplay-metro",
     "paths": [
       "crates/foreplay-metro"
     ],
     "entry": [
+      "Level",
+      "Renderer",
+      "Game",
+      "Trains",
+      "LineSpec",
       "CarSpec",
       "car",
       "StationSpec",
@@ -1595,10 +1711,21 @@
       "Grade",
       "city",
       "BuildingSpec",
-      "building"
+      "building",
+      "whole",
+      "station_whole",
+      "tunnel_whole"
     ],
     "used_by": [],
-    "controls": {},
+    "controls": {
+      "+ -": "detail",
+      "C": "duck",
+      "F11": "full screen",
+      "Mouse": "look",
+      "Shift": "run",
+      "Space": "jump, climb",
+      "WASD": "walk"
+    },
     "depends": [
       "rail",
       "crumple",
@@ -1616,7 +1743,7 @@
       "crates/foreplay-metro/README.md"
     ],
     "repo": "",
-    "notes": "Not in a level yet. Tests: cargo test --release -p foreplay-metro. The street follows any land through Grade::over, for example a TerrainForge map."
+    "notes": "Play: cargo run --release -p foreplay-metro --features play --bin metro (first start builds the level and measures its light, 10 to 30 minutes; --quick for a rough one). Tests: cargo test --release -p foreplay-metro --features play. The street follows any land through Grade::over."
   },
   {
     "id": "motion-library",
@@ -1799,7 +1926,7 @@
     "id": "old-flame",
     "name": "Old Flame (fire, smoke, dust, explosions and hot steel)",
     "category": "vfx",
-    "summary": "Moving gas on the graphics card: petrol explosions, pool fires, fire breath and the dust of falling buildings, all from one solver in which heat swells the air, fuel needs oxygen to burn and dust weighs. Blasts tell when and how hard their pressure wave hits a piece. Steel members heat by the European fire rules, and steel frames bend, buckle, tear and drip. It feels the shared wind and adds to it: gusts bend the flames, a tornado makes a fire whirl.",
+    "summary": "Moving gas on the graphics card: petrol explosions, pool fires, fire breath and the dust of falling buildings, all from one solver in which heat swells the air, fuel needs oxygen to burn and dust weighs. Blasts tell when and how hard their pressure wave hits a piece. Steel members heat by the European fire rules, and steel frames bend, buckle, tear and drip. It feels the shared wind and adds to it: gusts bend the flames, a tornado makes a fire whirl. A scene shows one coming down out of a storm cloud onto the Eiffel Tower, which glows, bends and drips, while its burning paint gives off black smoke and flakes of ash.",
     "status": "experimental",
     "crate": "foreplay-flame",
     "paths": [
@@ -1809,10 +1936,13 @@
       "Gas",
       "Source",
       "Puff",
+      "Flakes",
       "Blast",
       "Breath",
       "Member",
-      "Frame"
+      "Frame",
+      "Eiffel",
+      "Iron"
     ],
     "used_by": [],
     "controls": {},
@@ -2085,7 +2215,7 @@
     "id": "polyamour",
     "name": "Polymour procedural modelling",
     "category": "tools",
-    "summary": "Houdini-class procedural geometry in our own Rust: a cached SOP graph (SopDag) with typed attributes, operator manifests, CookTrace and node info, bevel/extrude/bridge/fill/subdivide, remesh and quad remesh, SDF/VDB morphology and adaptive meshing, Voronoi and material fracture with constraint graphs, Vellum-style cloth/hair authoring, typed .fhda recipe interfaces, UV seams and UDIM layout. Half-edge mesh core shared with the Polymour 3D suite.",
+    "summary": "Houdini-class procedural geometry in our own Rust: a cached SOP graph (SopDag) with typed attributes, operator manifests, CookTrace and node info, bevel/extrude/bridge/fill/subdivide, remesh and quad remesh, SDF/VDB morphology and adaptive meshing, Voronoi and material fracture with constraint graphs, Vellum-style cloth/hair authoring, typed .fhda recipe interfaces, UV seams and UDIM layout; hand-laid brick walls with sunken mortar (brickwork) and hand-lettered 1890s signs (signwriting). Half-edge mesh core shared with the Polymour 3D suite.",
     "status": "shipping",
     "crate": "foreplay-polyamour",
     "paths": [
@@ -2099,7 +2229,9 @@
       "FractureSet",
       "ConstraintGraph",
       "FhdaInterface",
-      "RemeshSpec"
+      "RemeshSpec",
+      "Brickwork",
+      "Lettering"
     ],
     "used_by": [],
     "controls": {},
@@ -2150,11 +2282,14 @@
     "id": "rail",
     "name": "Railways made of their real parts",
     "category": "world",
-    "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. A whole express steam locomotive of about 1900 with its tender: rods and valve gear that move as the real links do, and a cab with every valve and gauge. Sleeping, dining, saloon and luggage cars in varnished teak, fitted out inside: marquetry panels, buttoned velvet that shines along its edges, Persian carpets tied to fit, silk damask, laid tables, lamps, painted ceilings, beds, a piano. The whole train runs on a line that finds its own way over TerrainForge land, through cuttings, over banks and stone viaducts, with smoke and steam. It can be ridden: it runs from stop to stop or by hand, rocks on its springs, opens its doors, and people walk through every carriage while it moves; any other train can use the same system. All drawn by code, with procedural finishes and a path-traced picture tool.",
+    "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. A whole express steam locomotive of about 1900 with its tender: rods and valve gear that move as the real links do, and a cab with every valve and gauge. Sleeping, dining, saloon and luggage cars in varnished teak, fitted out inside: marquetry panels, buttoned velvet that shines along its edges, Persian carpets tied to fit, silk damask, laid tables, lamps, painted ceilings, beds, a piano. The whole train runs on a line that finds its own way over TerrainForge land, through cuttings, over banks and stone viaducts, with smoke and steam. It can be ridden: it runs from stop to stop or by hand, rocks on its springs, opens its doors, and people walk through every carriage while it moves; any other train can use the same system. Trail Island has a line round its shore with two halts and three viaducts: wait for the express, step in, walk through, or take the regulator. All drawn by code, with procedural finishes and a path-traced picture tool.",
     "status": "experimental",
     "crate": "foreplay-rail",
     "paths": [
-      "crates/foreplay-rail"
+      "crates/foreplay-rail",
+      "crates/foreplay-showcase/src/railway.rs",
+      "crates/foreplay-showcase/src/play/train.rs",
+      "crates/foreplay-audio/src/train_voice.rs"
     ],
     "entry": [
       "Alignment",
@@ -2167,6 +2302,10 @@
       "Running",
       "Plan",
       "Cars",
+      "Lite",
+      "Railway",
+      "IslandTrain",
+      "TrainTelemetry",
       "Works",
       "seek",
       "viaduct",
@@ -2176,8 +2315,15 @@
       "WheelSpec",
       "Model"
     ],
-    "used_by": [],
-    "controls": {},
+    "used_by": [
+      "foreplay-showcase",
+      "foreplay-metro"
+    ],
+    "controls": {
+      "E": "when the next train comes, the next stop, take or leave the regulator",
+      "F": "climb onto or down from the engine",
+      "W / S": "steam and brake at the regulator"
+    },
     "depends": [
       "crumple"
     ],
@@ -2191,7 +2337,7 @@
       "crates/foreplay-rail/README.md"
     ],
     "repo": "",
-    "notes": "The steam train and the subway are built on this. Not in the game yet. Tests: cargo test -p foreplay-rail."
+    "notes": "The steam train and the subway are built on this. In the game: suprasurfer_island --level trail-island --spawn station (or train, footplate). Tests: cargo test -p foreplay-rail."
   },
   {
     "id": "raindrops",
@@ -2261,6 +2407,68 @@
     "docs": [],
     "repo": "",
     "notes": ""
+  },
+  {
+    "id": "rehearsal",
+    "name": "Rehearsal (learn from a folder of animations)",
+    "category": "character",
+    "summary": "One command on a folder of GLB or BVH animations: puts every move on our skeleton whatever its bones are called, measures timing, speed, balance and strain, reports which moves our own code still lacks, and trains the network (foreplay_motion::instinct) that fills in spine, shoulders, elbows and knees between hands, feet and head. Keeps what packs allow apart (rights.txt).",
+    "status": "experimental",
+    "crate": "foreplay-rehearsal",
+    "paths": [
+      "crates/foreplay-rehearsal"
+    ],
+    "entry": [
+      "instinct::Instinct"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "learned-motion"
+    ],
+    "tags": [
+      "character",
+      "animation",
+      "tool"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/REHEARSAL.md"
+    ],
+    "repo": "",
+    "notes": "cargo run --release -p foreplay-rehearsal -- FOLDER [OUT] [--minutes 2] [--study]. OUT must be outside any git repository."
+  },
+  {
+    "id": "robe",
+    "name": "Cloak and head cloth",
+    "category": "physics",
+    "summary": "Loose clothes that hang by themselves on any posed body: a wide cloak and a square head cloth held by a cord fall, slide, fold and lean with the wind.",
+    "status": "experimental",
+    "crate": "foreplay-persona",
+    "paths": [
+      "crates/foreplay-persona/src/robe.rs"
+    ],
+    "entry": [
+      "robe::dress",
+      "robe::Dress"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "persona-people"
+    ],
+    "tags": [
+      "sandbox",
+      "cloth",
+      "clothes",
+      "desert"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/design/dunes.md"
+    ],
+    "repo": "",
+    "notes": "Seen in: cargo run --release -p foreplay-sand --features app --example dune_sea -- --view people,edge --out out"
   },
   {
     "id": "rockforge",
@@ -2825,7 +3033,7 @@
     "id": "tryst",
     "name": "Tryst: one frame for all graphics",
     "category": "rendering",
-    "summary": "The one frame every graphics system draws into: one camera (reversed depth, previous matrix for motion), one sun and sky, the shared gust field, one weather, as a Rust struct and a WGSL block, with adapters that hand Tessera and Iguazu their own types filled from the same numbers. Fernbank is the first user (its graphics settings, P in the game, choose the waterfall and the forest floor). Also draws waterfalls: white water that breaks into clumps, long strands, or a smooth clear pour, with lacy foam where they land (falls::FallsRenderer).",
+    "summary": "The one frame every graphics system draws into: one camera (reversed depth, previous matrix for motion), one sun and sky, the shared gust field, one weather, as a Rust struct and a WGSL block, with adapters that hand Tessera and Iguazu their own types filled from the same numbers. Fernbank is the first user (its graphics settings, P in the game, choose the waterfall and the forest floor). Also draws waterfalls: white water that breaks into clumps, long strands, or a smooth clear pour, with lacy foam where they land, and loose drops that are little lenses (falls::FallsRenderer). A skyline test finds what stands hidden behind hills before it is drawn (skyline::Skyline).",
     "status": "experimental",
     "crate": "foreplay-tryst",
     "paths": [
@@ -2840,7 +3048,8 @@
       "View",
       "FrameUniform",
       "FRAME_WGSL",
-      "falls::FallsRenderer"
+      "falls::FallsRenderer",
+      "skyline::Skyline"
     ],
     "used_by": [
       "fernbank-island"
@@ -2848,8 +3057,9 @@
     "controls": {
       "--set": "the same from the command line, for example --set falls=clumps,spray=heavy,floor=full,bright-woods=on,corner-shade=off,fine-shadows=off",
       "FALLS_DRY": "1 leaves the water out of Fernbank's falls, to look at the rock behind it",
+      "FP_SKYLINE": "1 skips plants, trees and props that hills hide from the eye (off until timed on a real graphics card; FP_TRYST_LOG=1 prints what it hid)",
       "FP_TRYST": "older switch, a list of iguazu (falls=clumps), tessera (floor=full, bright-woods=on), or all",
-      "P": "Fernbank's graphics settings: waterfall (clear, clumps, long strands, pouring), spray, forest floor, brighter woods, corner shading, fine shadows; arrow keys change them and they are kept for next time"
+      "P": "Fernbank's graphics settings: waterfall (glassy, clear, clumps, long strands, pouring), spray, forest floor, brighter woods, corner shading, fine shadows; arrow keys change them and they are kept for next time"
     },
     "depends": [
       "iguazu",
