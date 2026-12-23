@@ -509,7 +509,7 @@ fn monitor(m: &mut BuildingModel, s: &GuggenheimSpec) {
         ),
         Stuff::Concrete,
     );
-    m.tint = 0.0;
+    m.tint = 5.0; // plain dark glass: curved panes alias with rooms drawn behind
     m.once(
         lathe(
             &[
@@ -607,7 +607,7 @@ fn monitor(m: &mut BuildingModel, s: &GuggenheimSpec) {
     outline.push(DVec2::new(x0 + 14.0, z1));
     m.once(floor_plate(&outline, y0, y0 + 2.2, 0.03), Stuff::Concrete);
     // shop-front glass under the band
-    m.tint = 0.0;
+    m.tint = 5.0; // plain dark glass: curved panes alias with rooms drawn behind
     m.block(
         DVec3::new(x0 + 2.0, 0.05, z0 + 2.0),
         DVec3::new(x0 + 2.2, y0, z1),

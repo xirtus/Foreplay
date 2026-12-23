@@ -181,7 +181,7 @@ pub fn chrysler(s: &ChryslerSpec) -> Result<(BuildingModel, ChryslerFacts), Skyl
         },
         Tier {
             outline: notched(c, DVec2::splat(h - 1.2), 3.6),
-            floors: [f(60), f(66)],
+            floors: [f(60), f(61)],
         },
     ];
 
@@ -331,84 +331,93 @@ pub fn chrysler(s: &ChryslerSpec) -> Result<(BuildingModel, ChryslerFacts), Skyl
         }
     }
 
-    // ---- the crown: seven groin-vaulted arches, each smaller and higher, in stainless steel
-    let crown_base = lv[f(66)];
+    // ---- the crown. Seen from a street it is a bullet of seven nested stainless arches. Each
+    // arch is stilted: a half circle on straight legs that run down to the eagles, so the tiers
+    // stand inside one another like the vaults of `cross_vault`, each narrower and higher.
+    // Between one arch and the next, a crescent of ribbed steel carries triangular windows that
+    // point outward, thick at the top and thin on the legs. On each face a brick panel with
+    // windows stands proud of the lowest arch and ends in an arch of its own.
+    // Proportions from photographs (crown height against the width at the eagles).
+    let crown_base = lv[f(61)];
+    let hc = s.roof - crown_base;
     let tiers_n = s.crown_tiers;
-    let top_half = 3.7;
+    let top_half = 3.6;
     let first_half = s.shaft_half - 2.35;
-    // the arches nest like a sunburst: each crescent as thick at the top as the steps at the
-    // sides are wide, so the tops rise by `rise` and the springings by `rise + step`
     let n1 = (tiers_n.max(2) - 1) as f64;
-    let step = (first_half - top_half) / n1;
-    let rise = step * 2.4;
-    let mut arches: Vec<(f64, f64)> = Vec::new();
-    for k in 0..tiers_n {
-        let back = (tiers_n - 1 - k) as f64;
-        let w = top_half + step * back;
-        let top = s.roof - rise * back;
-        arches.push((w, top - w));
-    }
-    let first_spring = arches[0].1;
+    // (half width, springing height): the halves shrink faster near the top
+    let arches: Vec<(f64, f64)> = (0..tiers_n)
+        .map(|k| {
+            let t = k as f64 / n1;
+            let w = top_half + (first_half - top_half) * (1.0 - t.powf(1.4));
+            let apex = crown_base + hc * (0.47 + 0.53 * t);
+            (w, apex - w)
+        })
+        .collect();
     let mut crown_windows = 0;
-    // a plinth between the shaft and the first arch
-    let plinth = notched(c, DVec2::splat(first_half + 0.4), 1.2);
-    m.once(
-        floor_plate(&plinth, crown_base, crown_base + 1.2, 0.02),
-        Stuff::Brick,
-    );
-    // the top floors under the arches, in brick with windows
-    let y = crown_base + 1.2;
-    let (w0, spring0) = arches[0];
-    if spring0 > y + 2.5 {
-        let n = ((spring0 - y) / typical).round().max(1.0) as usize;
-        let lv2: Vec<f64> = (0..=n)
-            .map(|i| y + (spring0 - y) * i as f64 / n as f64)
-            .collect();
-        let tier = Tier {
-            outline: notched(c, DVec2::splat(w0 - 0.3), 1.0),
-            floors: [0, n],
-        };
-        let st = move |_: usize, _: usize, _: &Tier| {
-            Floor::Bays(Bays {
-                spandrel_tint: 1.0,
-                ..window
-            })
-        };
-        lay_tiers(&mut m, &mut kit, &[tier], &lv2, &st, Stuff::Stainless);
-    }
+    let at = DVec3::new(c.x, 0.0, c.y);
+    // the brick panel on each face: proud of the first arch, arched head 0.39 of the way up
+    let (pw, papex) = (first_half * 0.52, crown_base + hc * 0.39);
+    let panel = (pw, papex - pw);
     for (k, &(w, spring)) in arches.iter().enumerate() {
-        let base = if k == 0 {
-            first_spring
-        } else {
-            arches[k - 1].1
-        };
-        let at = DVec3::new(c.x, 0.0, c.y);
-        m.once(cross_vault(w, base, spring, at, 32), Stuff::Stainless);
-        // a raised stainless rib round each arch, on all four gables
+        // the field between the ribs is satin steel (tint 2), the ribs polished
+        let t = m.tint;
+        m.tint = 2.0;
+        m.once(cross_vault(w, crown_base, spring, at, 32), Stuff::Stainless);
+        m.tint = t;
+        // the reeded rim round each arch: three nested round mouldings
         for face in 0..4 {
             let turn = DMat3::from_rotation_y(FRAC_PI_2 * face as f64);
-            let path: Vec<DVec3> = (0..=40)
-                .map(|i| {
+            for (j, (dr, out, r)) in [(0.0, 0.16, 0.16), (-0.34, 0.1, 0.11), (-0.6, 0.06, 0.08)]
+                .into_iter()
+                .enumerate()
+            {
+                let rr = w + dr;
+                let legs = if j == 0 { 6 } else { 0 };
+                let mut path: Vec<DVec3> = Vec::new();
+                for i in 0..legs {
+                    let v = spring - 6.0 + i as f64;
+                    path.push(at + turn * DVec3::new(w + out, v, -rr));
+                }
+                for i in 0..=40 {
                     let a = PI * f64::from(i) / 40.0;
-                    at + turn * DVec3::new(w + 0.06, spring + w * a.sin(), -w * a.cos())
-                })
-                .collect();
-            m.once(crate::building_trim::tube(&path, 0.13, 8), Stuff::Stainless);
+                    path.push(at + turn * DVec3::new(w + out, spring + rr * a.sin(), -rr * a.cos()));
+                }
+                for i in (0..legs).rev() {
+                    let v = spring - 6.0 + i as f64;
+                    path.push(at + turn * DVec3::new(w + out, v, rr));
+                }
+                m.once(crate::building_trim::tube(&path, r, 8), Stuff::Stainless);
+            }
         }
-        // the arch below stands in front and hides the lower part of this gable
-        let prev = if k > 0 { Some(arches[k - 1]) } else { None };
+        // the arch in front hides the lower part of this face: the brick panel for the first
+        let front = if k > 0 { arches[k - 1] } else { panel };
         for face in 0..4 {
             let yaw = FRAC_PI_2 * face as f64;
-            let g = sunburst(w, spring, prev, at, yaw);
-            crown_windows += g.1;
-            if let Some(g) = g.0 {
+            let (glass, ribs, n) = sunburst(w, crown_base, spring, front, at, yaw);
+            crown_windows += n;
+            if let Some(g) = glass {
                 // plain dark panes, without rooms behind them
                 let t = m.tint;
                 m.tint = 5.0;
                 m.once(g, Stuff::Glass);
                 m.tint = t;
             }
+            if let Some(r) = ribs {
+                m.once(r, Stuff::Stainless);
+            }
         }
+    }
+    // the brick panels, with a grid of windows and an arched window at the head
+    let (w0, _) = arches[0];
+    for face in 0..4 {
+        let turn = DMat3::from_rotation_y(FRAC_PI_2 * face as f64);
+        let (pm, gm, nwin) = brick_panel(pw, crown_base, panel.1, w0, typical, at, turn);
+        m.once(pm, Stuff::Brick);
+        let t = m.tint;
+        m.tint = 5.0;
+        m.once(gm, Stuff::Glass);
+        m.tint = t;
+        crown_windows += nwin;
     }
 
     // ---- the needle
@@ -455,61 +464,181 @@ pub fn chrysler(s: &ChryslerSpec) -> Result<(BuildingModel, ChryslerFacts), Skyl
     ))
 }
 
-/// Triangular windows radiating from the centre of one arch face, where the lower arch in front
-/// does not hide it. Returns the panes as one mesh and how many there are.
+/// Triangular windows radiating from the centre of one arch face, pointing outward, where the
+/// shape in front (a stilted arch: half width and springing height) does not hide the face; and
+/// the stainless ribs that frame them. Returns panes, ribs and how many panes there are.
 fn sunburst(
     w: f64,
+    base: f64,
     spring: f64,
-    prev: Option<(f64, f64)>,
+    front: (f64, f64),
     at: DVec3,
     yaw: f64,
-) -> (Option<crate::building_pieces::PieceMesh>, usize) {
-    let mut mm = Mesher::default();
+) -> (
+    Option<crate::building_pieces::PieceMesh>,
+    Option<crate::building_pieces::PieceMesh>,
+    usize,
+) {
+    let (w2, s2) = front;
     let turn = DMat3::from_rotation_y(yaw);
-    // a point on the +x gable at (across u, height v), just in front of it
-    let on = |u: f64, v: f64| -> (DVec3, DVec3) {
-        (at + turn * DVec3::new(w + 0.03, v, u), turn * DVec3::X)
+    let on = |u: f64, v: f64, out: f64| at + turn * DVec3::new(w + out, v, u);
+    let out_n = turn * DVec3::X;
+    let polar = |r: f64, a: f64| (r * a.cos(), spring + r * a.sin());
+    let hidden = |u: f64, v: f64| u.abs() < w2 && (v <= s2 || u * u + (v - s2) * (v - s2) < w2 * w2);
+    // how far along a ray from the arch centre the shape in front reaches
+    let inner = |a: f64| {
+        let mut r = 0.0;
+        while r < w {
+            let (u, v) = polar(r, a);
+            if !hidden(u, v) {
+                break;
+            }
+            r += 0.05;
+        }
+        r
     };
-    let count = ((PI * w) / 2.3).round().max(5.0) as usize;
+    let count = ((PI * w) / 4.2).round().max(5.0) as usize;
+    let r1 = w - 0.7;
+    let mut glass = Mesher::default();
+    let mut ribs = Mesher::default();
+    let mut fin = |p0: (f64, f64), p1: (f64, f64), wide: f64, deep: f64| {
+        let d = DVec2::new(p1.0 - p0.0, p1.1 - p0.1);
+        if d.length() < 0.2 {
+            return;
+        }
+        let sd = d.perp().normalize() * wide * 0.5;
+        let mut q = vec![
+            on(p0.0 - sd.x, p0.1 - sd.y, 0.0),
+            on(p1.0 - sd.x, p1.1 - sd.y, 0.0),
+            on(p1.0 + sd.x, p1.1 + sd.y, 0.0),
+            on(p0.0 + sd.x, p0.1 + sd.y, 0.0),
+        ];
+        let up = out_n * deep;
+        if (q[1] - q[0]).cross(q[2] - q[1]).dot(up) < 0.0 {
+            q.reverse();
+        }
+        ribs.prism(&q, up);
+    };
     let mut made = 0;
     for i in 0..count {
-        let a0 = PI * (i as f64 + 0.14) / count as f64;
-        let a1 = PI * (i as f64 + 0.86) / count as f64;
+        let (a0, a1) = (
+            PI * (i as f64 + 0.2) / count as f64,
+            PI * (i as f64 + 0.8) / count as f64,
+        );
         let am = (a0 + a1) * 0.5;
-        // inner edge: where the arch in front stops hiding the gable, or a third of the way in
-        let inner = match prev {
-            Some((w2, s2)) => {
-                let d = s2 - spring;
-                let st = am.sin();
-                let q = d * d * st * st - d * d + w2 * w2;
-                if q < 0.0 { 0.0 } else { d * st + q.sqrt() }
-            }
-            None => w * 0.35,
-        };
-        let (r0, r1) = (inner + 0.45, w - 0.35);
-        if r1 - r0 < 1.0 {
+        let floor = 0.2 * w;
+        let (r0a, r0b) = (inner(a0).max(floor) + 0.2, inner(a1).max(floor) + 0.2);
+        // ribs between the windows, from the arch in front up to the rim
+        let ag = PI * i as f64 / count as f64;
+        if i > 0 {
+            fin(polar(inner(ag).max(floor), ag), polar(w - 0.5, ag), 0.24, 0.3);
+        }
+        if r1 - r0a.max(r0b) < 0.9 {
             continue;
         }
-        // apex inward, two corners outward
-        let pt = |r: f64, a: f64| {
-            let u = r * a.cos();
-            let v = spring + r * a.sin();
-            on(u, v)
-        };
-        let (pa, na) = pt(r0, am);
-        let (pb, nb) = pt(r1, a0);
-        let (pc, nc) = pt(r1, a1);
-        let ia = mm.v(pa, na, DVec2::ZERO, 0.0);
-        let ib = mm.v(pb, nb, DVec2::X, 0.0);
-        let ic = mm.v(pc, nc, DVec2::Y, 0.0);
-        mm.tri([ia, ib, ic]);
+        // base on the arch in front, apex out towards the rim
+        let (pa, pb, pc) = (polar(r0a, a0), polar(r0b, a1), polar(r1, am));
+        let n = turn * DVec3::X;
+        let ia = glass.v(on(pa.0, pa.1, 0.03), n, DVec2::ZERO, 0.0);
+        let ib = glass.v(on(pb.0, pb.1, 0.03), n, DVec2::X, 0.0);
+        let ic = glass.v(on(pc.0, pc.1, 0.03), n, DVec2::Y, 0.0);
+        glass.tri([ia, ib, ic]);
+        // a frame of ribs along the sloping sides and across the base, and the fluting beside
+        fin(pa, pc, 0.2, 0.26);
+        fin(pb, pc, 0.2, 0.26);
+        fin(pa, pb, 0.12, 0.1);
+        for t in [0.33, 0.66] {
+            let a = PI * (i as f64 + 0.8 + 0.4 * t) / count as f64;
+            fin(polar(inner(a).max(floor), a), polar(w - 0.5, a), 0.16, 0.2);
+        }
         made += 1;
     }
-    if made == 0 {
-        (None, 0)
-    } else {
-        (Some(mm.done()), made)
+    // reeded steel on the legs below the springing, where the shape in front leaves them bare
+    let mut u = w2 + 0.3;
+    while u < w - 0.45 {
+        for side in [-1.0, 1.0] {
+            fin((side * u, base), (side * u, spring), 0.24, 0.26);
+        }
+        u += 0.62;
     }
+    let g = if made > 0 { Some(glass.done()) } else { None };
+    (g, Some(ribs.done()), made)
+}
+
+/// The brick panel that stands proud of the first crown arch on each face: a stilted arch of
+/// brick, half width `pw`, from `base` up to its springing `spring`, in front of the arch face at
+/// `w0`, with small windows in a grid and an arched window under the head. Returns brick, glass
+/// and the number of windows.
+fn brick_panel(
+    pw: f64,
+    base: f64,
+    spring: f64,
+    w0: f64,
+    typical: f64,
+    at: DVec3,
+    turn: DMat3,
+) -> (
+    crate::building_pieces::PieceMesh,
+    crate::building_pieces::PieceMesh,
+    usize,
+) {
+    let on = |u: f64, v: f64, x: f64| at + turn * DVec3::new(x, v, u);
+    let (back, face) = (w0 - 0.4, w0 + 0.55);
+    let mut outline = vec![(pw, base), (pw, spring)];
+    for i in 1..32 {
+        let a = PI * f64::from(i) / 32.0;
+        outline.push((pw * a.cos(), spring + pw * a.sin()));
+    }
+    outline.push((-pw, spring));
+    outline.push((-pw, base));
+    let mut q: Vec<DVec3> = outline.iter().map(|&(u, v)| on(u, v, back)).collect();
+    let up = turn * DVec3::X * (face - back);
+    if (q[1] - q[0]).cross(q[2] - q[1]).dot(up) < 0.0 {
+        q.reverse();
+    }
+    let mut brick = Mesher::default();
+    brick.prism(&q, up);
+    // a stainless edge round the arched head
+    let mut glass = Mesher::default();
+    let n = turn * DVec3::X;
+    let mut pane = |u0: f64, v0: f64, u1: f64, v1: f64| {
+        let ids = [
+            glass.v(on(u0, v0, face + 0.02), n, DVec2::ZERO, 0.0),
+            glass.v(on(u1, v0, face + 0.02), n, DVec2::X, 0.0),
+            glass.v(on(u1, v1, face + 0.02), n, DVec2::ONE, 0.0),
+            glass.v(on(u0, v1, face + 0.02), n, DVec2::Y, 0.0),
+        ];
+        glass.quad(ids);
+    };
+    let mut made = 0;
+    let (ww, wh) = (0.95, 1.55);
+    let head = spring + pw - 2.6;
+    let mut v = base + 1.0;
+    while v + wh < head - 1.2 {
+        for k in [-0.72, -0.4, 0.0, 0.4, 0.72] {
+            let u = pw * k;
+            let (top, edge) = (v + wh, u.abs() + ww * 0.5);
+            let inside = top < spring || edge * edge + (top - spring).powi(2) < (pw - 0.9).powi(2);
+            if inside {
+                pane(u - ww * 0.5, v, u + ww * 0.5, top);
+                made += 1;
+            }
+        }
+        v += typical;
+    }
+    // the arched window under the head
+    let (r, cy) = (0.85, head);
+    pane(-r, cy - 2.4, r, cy);
+    let mut fan = vec![glass.v(on(0.0, cy, face + 0.02), n, DVec2::ZERO, 0.0)];
+    for i in 0..=12 {
+        let a = PI * f64::from(i) / 12.0;
+        fan.push(glass.v(on(r * a.cos(), cy + r * a.sin(), face + 0.02), n, DVec2::ZERO, 0.0));
+    }
+    for i in 1..fan.len() - 1 {
+        glass.tri([fan[0], fan[i], fan[i + 1]]);
+    }
+    made += 1;
+    (brick.done(), glass.done(), made)
 }
 
 /// A three-storey doorway: a granite surround standing proud of the wall with a stepped head,

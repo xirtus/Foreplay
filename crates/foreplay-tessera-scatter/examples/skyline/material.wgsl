@@ -283,7 +283,8 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
         case 31u: {                                            // chromium-nickel stainless steel; a = 1 painted grey steel
             o.albedo = vec3f(0.62, 0.63, 0.645) * (0.96 + 0.06 * fbm3(w * 0.6)); o.rough = 0.2; o.metal = 1.0;
             o.n = bump(w, n0, 3.0, 0.012);
-            if (s.a > 0.5 && s.a < 9.5) { o.albedo = vec3f(0.11, 0.115, 0.12); o.rough = 0.4; o.metal = 0.0; }
+            if (s.a > 0.5 && s.a < 1.5) { o.albedo = vec3f(0.11, 0.115, 0.12); o.rough = 0.4; o.metal = 0.0; }
+            if (s.a > 1.5 && s.a < 9.5) { o.albedo *= 0.62; o.rough = 0.36; }   // a = 2 satin field between ribs
         }
         case 32u: {                                            // granite; a = 1 polished black
             if (s.a > 0.5) {

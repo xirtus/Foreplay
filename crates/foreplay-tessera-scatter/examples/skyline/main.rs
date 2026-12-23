@@ -86,7 +86,7 @@ fn main() -> Res<()> {
             views.push((View { name: "chrysler", cam: cam([215.0, 120.0, 330.0], [1.6, 150.0, 0.0], 48.0, 0.0, 1.0, 3000.0), sun: ([1.6, 120.0, 0.0], 300.0), reach: 500.0, exposure: 0.48 }, [0.40, 0.60, 0.69]));
         }
         if wants("chrysler_crown") {
-            views.push((View { name: "chrysler_crown", cam: cam([120.0, 238.0, 150.0], [1.6, 262.0, 0.0], 27.0, 0.0, 1.0, 3000.0), sun: ([1.6, 250.0, 0.0], 60.0), reach: 400.0, exposure: 0.48 }, [0.40, 0.60, 0.69]));
+            views.push((View { name: "chrysler_crown", cam: cam([30.0, 232.0, 205.0], [1.6, 258.0, 0.0], 25.0, 0.0, 1.0, 3000.0), sun: ([1.6, 250.0, 0.0], 60.0), reach: 400.0, exposure: 0.48 }, [0.40, 0.60, 0.69]));
         }
         if wants("chrysler_street") {
             views.push((View { name: "chrysler_street", cam: cam([56.0, 1.7, 50.0], [10.0, 1.7, 14.0], 72.0, 0.78, 0.3, 3000.0), sun: ([20.0, 60.0, 20.0], 140.0), reach: 400.0, exposure: 0.48 }, [0.40, 0.60, 0.69]));
