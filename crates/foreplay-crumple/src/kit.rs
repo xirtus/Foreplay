@@ -57,10 +57,14 @@ pub enum Finish {
     Gold,
     /// Bare exhaust metal, tanned by the heat.
     Titanium,
+    /// Moulded trim in the colour of the seats: dash, door casings, steering column.
+    Fascia,
+    /// The darker moulding that goes with it.
+    FasciaDark,
 }
 
 impl Finish {
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 36] = [
         Self::Paint,
         Self::Second,
         Self::Under,
@@ -95,6 +99,8 @@ impl Finish {
         Self::Carbon,
         Self::Gold,
         Self::Titanium,
+        Self::Fascia,
+        Self::FasciaDark,
     ];
 }
 
