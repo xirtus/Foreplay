@@ -8,7 +8,7 @@ use crate::basis::{Basis, SparseBlock};
 use crate::body_form;
 use crate::body_frame::{keep_frame, soft_nape, straight_front};
 use crate::body_layers::BodyLayers;
-use crate::body_shape::{BodyArea, BodyShape, BodyTape, sub};
+use crate::body_shape::{BodyArea, BodyShape, BodyTape};
 use crate::breast::free_breasts;
 use crate::extremities::{self, LimbEnd};
 use crate::face::{FaceMuscles, MHR_EXPRESSIONS};
@@ -531,15 +531,13 @@ impl Person {
             body_c[0] = 0.5 * (lo + hi);
             shape(&body_c)
         };
-        let (real, scan_mass) = match match_mass {
-            Some(kg) => {
-                let t = recipe.measured.clamp(0.0, 1.0);
-                let (shape, mass) = measured::correction(recipe.sex, recipe.height_m, kg);
-                // The sculpted bodies are weighed with the correction on.
-                let t_mass = if recipe.sculpt > 0.0 { 0.0 } else { t };
-                (BodyShape::SCAN.plus(&shape, t), 1.0 + (mass - 1.0) * t_mass)
-            }
-            None => (BodyShape::SCAN, 1.0),
+        // The survey's measurements hold for the sculpted bodies.
+        let real = match match_mass {
+            Some(kg) if recipe.sculpt > 0.0 && recipe.measured > 0.0 => BodyShape::SCAN.plus(
+                &measured::correction(recipe.sex, recipe.height_m, kg),
+                recipe.measured.min(1.0),
+            ),
+            _ => BodyShape::SCAN,
         };
         let l = &recipe.layers;
         let sculpt = recipe.sculpt.clamp(0.0, 1.0);
@@ -548,7 +546,7 @@ impl Person {
             keep_frame(pos, joints, recipe.height_m, recipe.sex);
             body_form::apply(pos, joints, recipe.sex, sculpt, scale);
             crate::body_build::apply(pos, joints, recipe.sex, l.brawn, l.flesh - thinner);
-            if sculpt > 0.0 && match_mass.is_some() {
+            if !real.is_scan() {
                 real.apply(pos, joints);
             }
             mesh_volume(pos, &basis.triangles)
@@ -559,7 +557,7 @@ impl Person {
             // folds the ribs in. From there on only flesh comes off.
             // GUESS: the body mass index where that starts.
             let lightest = (19.0 + 1.5 * recipe.sex.clamp(0.0, 1.0)) * recipe.height_m.powi(2);
-            let want = m * scan_mass / recipe.density();
+            let want = m / recipe.density();
             let mut scan = want.max(lightest / recipe.density());
             (pos, joints, _) = fit(scan);
             let bare = (pos.clone(), joints.clone());
@@ -606,23 +604,6 @@ impl Person {
                 recipe.layers.apply(&mut pos, &mut joints);
                 let own = 1.0 - recipe.sex.clamp(0.0, 1.0);
                 body_form::resize_breasts(&mut pos, own, bigger, higher, scale);
-            } else if recipe.measured > 0.0 && match_mass.is_some() {
-                // Straighten the average body and shape its breasts first,
-                // so that each slider on top moves its own measurement alone.
-                real.apply(&mut pos, &mut joints);
-                straight_front(&mut pos, recipe.sex);
-                soft_nape(&mut pos);
-                let mut shaped = pos.clone();
-                free_breasts(&mut shaped, breasts, bigger, higher);
-                let chest: Vec<[f32; 3]> =
-                    shaped.iter().zip(&pos).map(|(a, b)| sub(*a, *b)).collect();
-                trunk.apply(&mut pos, &mut joints);
-                recipe.layers.apply(&mut pos, &mut joints);
-                for (p, d) in pos.iter_mut().zip(&chest) {
-                    for a in 0..3 {
-                        p[a] += d[a];
-                    }
-                }
             } else {
                 // The named builds' small waists hollow the front under the
                 // chest; take that out too.

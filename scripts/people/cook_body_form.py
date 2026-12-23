@@ -105,19 +105,20 @@ def lay_on(y, f, sculpt, sculpt_n, free, front):
     return p
 
 
+def fill(p, f, hole):
+    """`p` with the `hole` bridged by the least bent sheet from its rim."""
+    lap = (sp.eye(len(p)) - neighbour_mean(f, len(p))).tocsr()
+    bend = (lap.T @ lap).tocsr()
+    a, b = np.where(hole)[0], np.where(~hole)[0]
+    out = p.copy()
+    out[a] = splu(bend[a][:, a].tocsc()).solve(-(bend[a][:, b] @ p[b]))
+    return out
+
+
 def breasts(p, f, mean):
     """Each vertex's way from the chest wall under the breasts to `p`."""
-    out = np.zeros_like(p)
-    near = neighbour_mean(f, len(p))
     q = (np.abs(np.abs(mean[:, 0]) - 0.088) / 0.090) ** 2.5 + (np.abs(mean[:, 1] - 1.245) / 0.115) ** 2.5
-    chest = (q < 1) & (mean[:, 2] > 0)
-    # The least bent sheet through the skin around the chest.
-    lap = (sp.eye(len(p)) - near).tocsr()
-    bend = (lap.T @ lap).tocsr()
-    a, b = np.where(chest)[0], np.where(~chest)[0]
-    wall = splu(bend[a][:, a].tocsc()).solve(-(bend[a][:, b] @ p[b]))
-    out[a] = p[a] - wall
-    return out
+    return p - fill(p, f, (q < 1) & (mean[:, 2] > 0))
 
 
 def main():
@@ -191,6 +192,9 @@ def main():
         # The head moves as one piece; hands and feet ride along.
         whole = d[head > 0.95].mean(0) * [0, 1, 1]
         d += (whole - d) * ease(0.2, 0.8, head)[:, None]
+        # Between the legs the body stays our own, plain and smooth.
+        plain = (np.abs(mean[:, 0]) < 0.08) & (mean[:, 1] > 0.72) & (mean[:, 1] < 0.93) & (mean[:, 2] > -0.06)
+        d = fill(d, f, plain)
         d[:, 1] -= (x + d)[:, 1].min()
         # A joint follows the skin it bends. Then the skin is fitted around it.
         move = np.array(last[key + "j"], float) - joints
