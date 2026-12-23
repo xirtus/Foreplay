@@ -693,40 +693,52 @@ impl PelvicAnatomy {
                 };
                 let min_amp =
                     (0.0013 + 0.0018 * min_var) * (1.0 - 0.10 * spread) * (1.0 - 0.20 * open);
-                f += min_amp * env2 * latp2;
+                // Pass 17: scalar minora crest removed (mound grooves below).
+                let _ = (min_amp, env2, latp2, c2, w2, lv2);
 
-                // Clitoral hood (prepuce): an arc band over the glans, open
-                // downward, and the glans as a distinct oval below it.
-                let gt = t + 0.0108;
-                // Measured reference shape: the clitoral envelope is tall and
-                // narrow (6.5 x 13.9 permille H). An elliptical hood arc (was a
-                // round R=4.4 permille circle) + a taller/narrower glans.
-                let hr = ((dx / CLIT_HOOD_RX_H).powi(2) + (gt / CLIT_HOOD_RY_H).powi(2)).sqrt();
-                let hband = ((hr - 1.0) / CLIT_HOOD_BAND_REL).abs();
-                let harc = if hband < 1.0 {
-                    (1.0 - hband * hband).powf(1.4)
-                } else {
-                    0.0
+                // Pass 17: single longitudinal central mound (reference depth
+                // sign), replacing the old hood band + glans + upper-minora
+                // scalar terms. zmm is mm above the clit centre (z=0).
+                let zmm = (t + 0.0108) * h * 1000.0;
+                let interp = |zq: f32, pts: &[(f32, f32)]| -> f32 {
+                    if zq <= pts[0].0 { return pts[0].1; }
+                    for w in pts.windows(2) {
+                        let (a, va) = w[0];
+                        let (b, vb) = w[1];
+                        if zq <= b {
+                            return va + (vb - va) * (zq - a) / (b - a);
+                        }
+                    }
+                    pts[pts.len() - 1].1
                 };
-                let hang_angle = (dx / CLIT_HOOD_RX_H).atan2(gt / CLIT_HOOD_RY_H);
-                let hang = 1.0 - smoothstep(1.35, 1.80, hang_angle.abs());
-                // fine preputial folds around the hood band
-                let pleat = 1.0 + 0.18 * (hang_angle * 7.0).cos();
-                // Soften/lower the top band only: the pass-11 ellipse matched
-                // the envelope but the upper arc read as winged folds.
-                let top_soft = 1.0 - 0.50 * smoothstep(0.0, 1.0, (gt / CLIT_HOOD_RY_H).max(0.0));
-                f += 0.00185 * hood_var * harc * hang * pleat * top_soft;
-                // Frenulum: a small median fold from the glans down to the
-                // meeting point of the labia minora.
-                let fren = (-(dx / 0.00115).powi(2)).exp()
-                    * smoothstep(-0.0168, -0.0148, t)
-                    * (1.0 - smoothstep(-0.0125, -0.0108, t));
-                f += 0.00055 * fren;
-                let g2 = (dx / CLIT_GLANS_RX_H).powi(2) + (gt / CLIT_GLANS_RY_H).powi(2);
-                let glansmask = if g2 < 1.0 { (1.0 - g2).powf(1.2) } else { 0.0 };
-                // gentle median cleft on the glans instead of a plain ball
-                let cleft = (-(dx / 0.00045).powi(2)).exp() * glansmask;
-                f += 0.00135 * glansmask - 0.00042 * cleft;
+                let mid_mm = interp(
+                    zmm,
+                    &[
+                        (-12.0, 0.0), (-8.0, 2.2), (-4.0, 6.56), (0.0, 4.93),
+                        (4.0, 2.33), (8.0, 1.28), (12.0, 0.3), (16.0, 0.0),
+                    ],
+                );
+                let side_mm = interp(
+                    zmm,
+                    &[
+                        // grove targets tuned against the measured field so the
+                        // net mid-side delta hits the reference recess numbers.
+                        (-12.0, 0.0), (-8.0, -0.6), (-4.0, -5.36), (0.0, -6.03),
+                        (4.0, -4.30), (8.0, -1.80), (12.0, 0.0),
+                    ],
+                );
+                let mm2f = 1.0 / (h * 1000.0);
+                let (midf, sidef) = (mid_mm * mm2f, side_mm * mm2f);
+                let sig = 0.0016f32;
+                let ridge = (-(dx / sig).powi(2)).exp();
+                let ridge4 = (-(0.0024f32 / sig).powi(2)).exp();
+                let gx = (-((dx.abs() - 0.0024) / 0.0009).powi(2)).exp();
+                f += midf * ridge - (midf * ridge4 - sidef).max(0.0) * gx;
+
+                // Glans is a small low bump on the same mound (not a tall plug).
+                let glansmask = (-((zmm + 4.0) / 2.8).powi(2)).exp()
+                    * (-(dx / 0.0018).powi(2)).exp();
+                f += 0.00035 * glansmask;
 
                 // Vestibule recess and external introitus dimple. The open
                 // state widens/deepens the recess within the available skin

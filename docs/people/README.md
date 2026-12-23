@@ -180,6 +180,25 @@ stretching/erection or labial-spread/vestibule-open test state.
   7 hidden body tris) but close-up showed long vertical sliver funnel.
   Reverted fully; anus effort stopped per lead. Record in
   [vulva-shape-pass-7.md](vulva-shape-pass-7.md).
+- Vulva pass 17 (base 6d1150e0): scalar base rebuilt as single central mound
+  + ±4mm groove gaussians (old hood band/glans/minora scalar removed);
+  measured recesses 6.69/4.42/1.71/8.01 mm vs ref 6.7/4.4/1.7/8.0. Wings gone;
+  plateau artifact at top. New depth gate. `p17` renders; [pass 17](vulva-shape-pass-17.md).
+- Vulva pass 16 (base 8ba695d3): rescaled prepuce shell RX .00145h/RY
+  .0030h/PHI1.25 (3.47×6.98‰), band deleted → small central arch, large
+  tongue gone but still arch/fang and minora wings dominate; calibrated
+  single-mound target (6.9×10.3‰ complex; prepuce 0..+7mm) not reached.
+  Reverted, docs only: [vulva-shape-pass-16.md](vulva-shape-pass-16.md).
+- Vulva pass 15 (base d4fe6b6c): second route — (A) folded minora leaf
+  shells replacing scalar crest → oval pads, rejected; (B) moonshot-14 H1
+  closed rolled-section hood, scalar band deleted (425v/846t, boundary 0,
+  Euler 2) → huge pointed shield/cowl, rejected. All reverted; docs only:
+  [vulva-shape-pass-15.md](vulva-shape-pass-15.md).
+- Vulva pass 14 (folded-shell phase, base bc0261e8): isolated closed hood
+  leaf-shell (206 v / 408 t, manifold boundary 0) prototyped; interpenetrated
+  old hood field (shards) or, with old hood dropped, read as bulky cowl.
+  Wings persist with hood amplitude ~0 → they are neighbouring support, not
+  the hood band. Reverted; 12 schemes listed. [vulva-shape-pass-14.md](vulva-shape-pass-14.md).
 - Vulva surface pass 13 (base 2602736d): final review only — lateral band
   taper trial (.55 sides + rx .00295) did NOT change the winged silhouette
   (support extent); reverted, no code change. Accepted-state summary/gallery
