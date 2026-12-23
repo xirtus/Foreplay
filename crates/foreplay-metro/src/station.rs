@@ -9,7 +9,7 @@
 //!
 //! X runs with the tracks, y = 0 is the top of the rail, z = 0 the row of columns between tracks.
 
-use crate::letters::{bead, cut, frame, mosaic, stones, width};
+use crate::letters::{bead, cut, frame, mosaic, set_by_hand, stones, width};
 use crate::works::{Coat, Finish as F, Works, coat, extrude, luck, moved, round_rect, vert, face};
 use bevy_math::{DMat3, DVec2, DVec3, Vec3};
 use foreplay_polyamour::building_pieces::PieceMesh;
@@ -203,28 +203,23 @@ fn frieze(s: &StationSpec, cols: usize) -> Vec<PieceMesh> {
     })
 }
 
-/// The station's name in white stones on a dark field inside striped borders. Returns columns and
-/// rows as well.
+/// Height of the letters of the station's name.
+const NAME: f64 = 0.27;
+/// Striped border round the name, in stones.
+const BORDER: usize = 7;
+
+/// The border round the station's name, with its columns and rows.
 fn tablet(s: &StationSpec) -> (Vec<PieceMesh>, usize, usize) {
-    let words = stones(&s.name, 17);
-    let (cols, rows) = (words[0].len() + 34, 17 + 24);
-    let (wide, high) = (words[0].len(), 17);
-    let m = mosaic(cols, rows, STONE, 6, move |c, r| {
-        let (lr, lc) = (r as i64 - 12, c as i64 - 17);
-        if (0..high as i64).contains(&lr) && (0..wide as i64).contains(&lc) && words[lr as usize][lc as usize] {
-            return 5;
-        }
-        let e = c.min(cols - 1 - c).min(r).min(rows - 1 - r);
-        match e {
-            0 => 3,
-            1..=2 => 2,
-            3 => 0,
-            4..=5 => 4,
-            6 => 0,
-            _ => 1,
-        }
+    let (cols, rows) = (((width(&s.name, NAME) * 1.05 + 0.20) / STONE) as usize + 2 * BORDER, 24 + 2 * BORDER);
+    let m = mosaic(cols, rows, STONE, 7, move |c, r| match c.min(cols - 1 - c).min(r).min(rows - 1 - r) {
+        0 => 3,
+        1..=2 => 2,
+        3 => 0,
+        4..=5 => 4,
+        6 => 0,
+        _ => 6,
     });
-    (m, cols, rows)
+    (m[..6].to_vec(), cols, rows)
 }
 
 /// Tiled wall. In its own frame it is in the XY plane facing +Z, from x = 0 to `long`, standing on
@@ -491,6 +486,10 @@ fn wall(w: &mut Works, s: &StationSpec) {
     let band: Vec<u32> = frieze(s, cols).into_iter().map(|m| w.shape(m, F::Mosaic)).collect();
     let (words, tc, tr) = tablet(s);
     let words: Vec<u32> = words.into_iter().map(|m| w.shape(m, F::Mosaic)).collect();
+    let inner = p2((tc - 2 * BORDER) as f64, (tr - 2 * BORDER) as f64) * STONE;
+    let name: Vec<(u32, Coat)> = set_by_hand(&s.name, NAME, inner, STONE * 1.05).into_iter().zip([ink[5].color, s.field]).flat_map(|(shades, c)| {
+        shades.into_iter().zip([0.80, 1.0, 1.25]).map(move |(m, k)| (m, of(F::Glazed, (c * k).min(Vec3::splat(0.86)))))
+    }).map(|(m, c)| (w.shape(m, F::Glazed), c)).collect();
     let size = p2(tc as f64, tr as f64) * STONE;
     let foot = BASE + (COURSES as f64 - 3.0) * TILE.y - size.y;
     let turn = DMat3::from_rotation_y(PI);
@@ -508,6 +507,9 @@ fn wall(w: &mut Works, s: &StationSpec) {
             w.block_turned(at + turn * v(c.x, c.y, -0.002), (size + 0.10).extend(0.008), 0.001, coat(F::Grout, 0.25, 0.23, 0.20), turn);
             for (k, m) in words.iter().enumerate() {
                 w.put(*m, ink[k], at + turn * lo.extend(0.003), turn);
+            }
+            for (m, c) in &name {
+                w.put(*m, *c, at + turn * (lo + size * 0.5).extend(0.003), turn);
             }
             w.add(moved(frame(size.x + 0.004, size.y + 0.004, 0.052, 0.022), turn, at + turn * c.extend(0.0)), of(F::Tile, s.band));
         } else {

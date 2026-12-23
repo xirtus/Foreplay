@@ -79,6 +79,12 @@ pub fn skin(c: Coat, s: &Spot) -> Skin {
             k.coat_rough = 0.07 + 0.25 * soot;
             k.normal = bumpy(s.normal, s.world + drift, 0.045, 0.035, s.px);
         }
+        F::Glazed => {
+            k.base *= 1.0 - 0.25 * ramp(0.5, 0.9, broad);
+            k.rough = 0.4;
+            k.coat = 0.6;
+            k.coat_rough = 0.10;
+        }
         F::Mosaic => {
             // the stones are far smaller than a piece: colour each from its place
             let q = (s.own / 0.0165).floor() * 0.731 + drift;
