@@ -451,3 +451,31 @@ mod tests {
         }
     }
 }
+
+/// London's landmarks, for [`crate::landmark_set::SETS`].
+pub const SET: &[crate::landmark_set::Landmark] = &[
+    crate::landmark_set::Landmark {
+        id: "elizabeth_tower",
+        name: "Elizabeth Tower (Big Ben)",
+        place: "London",
+        year: 1859,
+        style: "Gothic Revival",
+        build: || crate::landmark_set::built(elizabeth_tower(&ClockTowerSpec::default())),
+    },
+    crate::landmark_set::Landmark {
+        id: "tower_bridge",
+        name: "Tower Bridge",
+        place: "London",
+        year: 1894,
+        style: "Gothic Revival, steel",
+        build: || crate::landmark_set::built(crate::city_tower_bridge::tower_bridge(&Default::default())),
+    },
+    crate::landmark_set::Landmark {
+        id: "crystal_palace",
+        name: "Crystal Palace (section)",
+        place: "London, Hyde Park",
+        year: 1851,
+        style: "Iron and glass",
+        build: || crate::landmark_set::built(crate::city_crystal_palace::crystal_palace(&Default::default())),
+    },
+];

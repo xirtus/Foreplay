@@ -361,3 +361,23 @@ mod tests {
         assert!((hi.z - lo.z - 11.0).abs() < 1.2, "depth {}", hi.z - lo.z);
     }
 }
+
+/// Berlin's landmarks, for [`crate::landmark_set::SETS`].
+pub const SET: &[crate::landmark_set::Landmark] = &[
+    crate::landmark_set::Landmark {
+        id: "brandenburg_gate",
+        name: "Brandenburg Gate",
+        place: "Berlin",
+        year: 1791,
+        style: "Neoclassical",
+        build: || crate::landmark_set::built(brandenburg_gate(&GateSpec::default())),
+    },
+    crate::landmark_set::Landmark {
+        id: "reichstag",
+        name: "Reichstag with its glass dome",
+        place: "Berlin",
+        year: 1999,
+        style: "Neo-Renaissance, glass and steel",
+        build: || crate::landmark_set::built(crate::city_reichstag::reichstag(&Default::default())),
+    },
+];

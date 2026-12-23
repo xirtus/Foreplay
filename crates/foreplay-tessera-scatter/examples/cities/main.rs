@@ -147,6 +147,19 @@ fn layers(m: &BuildingModel, material: fn(Stuff) -> u32) -> [Scene; 2] {
     })
 }
 
+/// Like [`draw`], with the air of a clear city day: far views over hundreds of metres keep their
+/// outline instead of fading into the sky.
+fn draw_clear(s: &Scene, material: &str, views: &[View], opt: &Options) -> Res<()> {
+    let mut r = render::Renderer::new(&s.protos, &s.instances, &[], material, render::Quality::still(opt.size, opt.samples))?;
+    r.distance_haze(0.0004);
+    for v in views.iter().filter(|v| opt.view == "all" || v.name.ends_with(&opt.view)) {
+        let (img, [shadow_ms, ms]) = r.frame(v, &render::Sun::default(), &s.streaks, &s.instances, |_| true)?;
+        img.save(opt.out.join(format!("{}.png", v.name)))?;
+        println!("{}: {} pieces; shadow maps {shadow_ms:.0} ms, picture {ms:.0} ms", v.name, s.instances.len());
+    }
+    Ok(())
+}
+
 fn load(m: &BuildingModel, name: &str, t: Instant) -> Scene {
     load_with(m, name, t, material)
 }
@@ -172,7 +185,7 @@ fn main() -> Res<()> {
         let t = Instant::now();
         let mut s = load(&brandenburg_gate(&GateSpec::default())?, "brandenburg gate", t);
         land::square(&mut s);
-        draw(&s, shader, &views, &opt)?;
+        draw_clear(&s, shader, &views, &opt)?;
     }
     let views = [
         View { name: "arc", cam: cam([-30.0, 1.7, 98.0], [0.0, 24.0, 0.0], 44.0, 0.22, 0.5, 900.0), sun: ([0.0, 24.0, 0.0], 40.0), reach: 120.0, exposure: 0.50 },
@@ -183,7 +196,7 @@ fn main() -> Res<()> {
         let t = Instant::now();
         let mut s = load(&arc_de_triomphe(&ArcSpec::default())?, "arc de triomphe", t);
         land::square(&mut s);
-        draw(&s, shader, &views, &opt)?;
+        draw_clear(&s, shader, &views, &opt)?;
     }
     // the Reichstag stands 40 m back, clear of the trees of the square
     let views = [
@@ -198,7 +211,7 @@ fn main() -> Res<()> {
         m.append(&reichstag(&ReichstagSpec::default())?, bevy_math::DVec3::new(0.0, 0.0, 40.0), 0.0);
         let mut s = load_with(&m, "reichstag", t, modern);
         land::square(&mut s);
-        draw(&s, shader, &views, &opt)?;
+        draw_clear(&s, shader, &views, &opt)?;
     }
     let views = [
         View { name: "paris_row", cam: cam([30.0, 1.7, 26.0], [36.0, 10.0, 0.0], 62.0, 0.30, 0.3, 600.0), sun: ([36.0, 10.0, 0.0], 40.0), reach: 80.0, exposure: 0.50 },
@@ -209,7 +222,7 @@ fn main() -> Res<()> {
         let row = haussmann_row(&RowSpec::default())?;
         let mut s = load(&row, "haussmann row", t);
         land::square(&mut s);
-        draw(&s, shader, &views, &opt)?;
+        draw_clear(&s, shader, &views, &opt)?;
     }
     let views = [
         View { name: "eiffel", cam: cam([-120.0, 1.7, 250.0], [0.0, 150.0, 0.0], 62.0, 0.16, 1.0, 3000.0), sun: ([0.0, 140.0, 0.0], 190.0), reach: 400.0, exposure: 0.50 },
@@ -219,7 +232,7 @@ fn main() -> Res<()> {
         let t = Instant::now();
         let mut s = load(&eiffel_tower(&EiffelSpec::default())?, "eiffel tower", t);
         land::square(&mut s);
-        draw(&s, shader, &views, &opt)?;
+        draw_clear(&s, shader, &views, &opt)?;
     }
     let views = [
         View { name: "bigben", cam: cam([-38.0, 1.7, 70.0], [0.0, 50.0, 0.0], 62.0, 0.0, 0.5, 900.0), sun: ([0.0, 48.0, 0.0], 60.0), reach: 150.0, exposure: 0.50 },
@@ -229,7 +242,7 @@ fn main() -> Res<()> {
         let t = Instant::now();
         let mut s = load(&elizabeth_tower(&ClockTowerSpec::default())?, "elizabeth tower", t);
         land::square(&mut s);
-        draw(&s, shader, &views, &opt)?;
+        draw_clear(&s, shader, &views, &opt)?;
     }
     let views = [
         View { name: "towerbridge", cam: cam([95.0, 4.0, 245.0], [0.0, 26.0, 0.0], 48.0, 0.12, 1.0, 3000.0), sun: ([0.0, 25.0, 0.0], 170.0), reach: 300.0, exposure: 0.50 },
@@ -239,7 +252,7 @@ fn main() -> Res<()> {
         let t = Instant::now();
         let mut s = load_with(&tower_bridge(&TowerBridgeSpec::default())?, "tower bridge", t, bridge_material);
         thames(&mut s, 133.9);
-        draw(&s, shader, &views, &opt)?;
+        draw_clear(&s, shader, &views, &opt)?;
     }
     if ["crystalpalace", "crystalpalace_inside"].iter().any(|n| opt.view == "all" || opt.view == *n) {
         let t = Instant::now();

@@ -445,3 +445,31 @@ mod tests {
         assert_eq!(a, b);
     }
 }
+
+/// Paris's landmarks and streets, for [`crate::landmark_set::SETS`].
+pub const SET: &[crate::landmark_set::Landmark] = &[
+    crate::landmark_set::Landmark {
+        id: "haussmann_row",
+        name: "Haussmann apartment row",
+        place: "Paris",
+        year: 1860,
+        style: "Haussmannian",
+        build: || crate::landmark_set::built(haussmann_row(&RowSpec::default())),
+    },
+    crate::landmark_set::Landmark {
+        id: "eiffel_tower",
+        name: "Eiffel Tower",
+        place: "Paris",
+        year: 1889,
+        style: "Wrought iron lattice",
+        build: || crate::landmark_set::built(crate::city_eiffel::eiffel_tower(&Default::default())),
+    },
+    crate::landmark_set::Landmark {
+        id: "arc_de_triomphe",
+        name: "Arc de Triomphe",
+        place: "Paris",
+        year: 1836,
+        style: "Neoclassical",
+        build: || crate::landmark_set::built(crate::city_arc::arc_de_triomphe(&Default::default())),
+    },
+];
