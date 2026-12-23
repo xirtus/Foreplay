@@ -54,6 +54,8 @@ pub const SETS: &[(&str, &[Landmark])] = &[
     ("London", crate::city_london::SET),
     ("Paris", crate::city_paris::SET),
     ("Berlin", crate::city_berlin::SET),
+    ("Giza", crate::giza_khufu::SET),
+    ("Giza, the younger pyramids", crate::giza_khafre::SET),
 ];
 
 /// All landmarks of all sets.
