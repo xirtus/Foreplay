@@ -176,6 +176,11 @@ stretching/erection or labial-spread/vestibule-open test state.
   7 hidden body tris) but close-up showed long vertical sliver funnel.
   Reverted fully; anus effort stopped per lead. Record in
   [vulva-shape-pass-7.md](vulva-shape-pass-7.md).
+- Vulva surface pass 8 (base b9944955): bright oval diagnosed as throat; throat
+  truncated to 2 rings and tint darkened to 0.55 (shadowed hole rather than
+  bright disc), collar tint desaturated slightly. Gates unchanged (people
+  23/23, coupling .8678). Bright top cap / collar facets remain; undercuts not
+  attempted. `figures/vulva/p8-*.png`; [vulva-shape-pass-8.md](vulva-shape-pass-8.md).
 - Vulva surface pass 6 (base 76c22f69): neutral introitus tuned down 16 %
   (inner .00375→.00315 h, aperture .00315×.001995 h = ≈10.5×6.6 mm), minora
   centre 0.0035→0.0032 h; coupling ratio .8678 (<.95), opening gate pass,

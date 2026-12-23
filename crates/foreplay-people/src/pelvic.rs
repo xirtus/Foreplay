@@ -898,7 +898,7 @@ impl PelvicAnatomy {
             let bd = layer.bind[b as usize];
             let an = layer.anchor[b as usize];
             let bind = bind_at(verts, tris, &bd, q);
-            q_ids.push(layer.vertex(q, bind, an, [1.0, 0.82, 0.80]));
+            q_ids.push(layer.vertex(q, bind, an, [0.94, 0.84, 0.82]));
         }
         // The rolled collar faces the viewer (+Z); orienting it "toward the
         // centre" flips individual faces and reads as petals.
@@ -920,8 +920,10 @@ impl PelvicAnatomy {
             .map(|i| theta0 + dir * std::f32::consts::TAU * i as f32 / nloop as f32)
             .collect();
         let mut prev_ids = q_ids.clone();
-        let mut tint_shade = 0.96f32;
-        for st in 0..foreplay_anatomy::pelvic_system::FEMALE_CANAL_STATIONS {
+        let mut tint_shade = 0.55f32;
+        // Two rings only: a 13 mm deep throat still reads as a hole, while
+        // the whole 5-station funnel filled the aperture with a bright disc.
+        for st in 0..2usize {
             let mut ids: Vec<u32> = Vec::with_capacity(nloop);
             let mut c = [0.0f32; 3];
             for i in 0..nloop {
@@ -949,7 +951,7 @@ impl PelvicAnatomy {
                 push_tri_toward(&mut layer, prev_ids[i], ids[k], ids[i], c);
             }
             prev_ids = ids;
-            tint_shade *= 0.92;
+            tint_shade *= 0.85;
         }
 
         // Body-skin triangles beneath the aperture (hidden by Person::mesh).
