@@ -713,13 +713,13 @@ pub fn administration_building(s: &AdministrationSpec) -> Result<BuildingModel, 
     repeat(&mut m, &part, &turns);
     great_dome(&mut m, s);
     // floor slab
-    let n = (2.0 * (h + 0.4) / 2.0).round();
-    let d = 2.0 * (h + 0.4) / n;
+    let n = (2.0 * (h - 0.45) / 2.0).round();
+    let d = 2.0 * (h - 0.45) / n;
     let flag = m.shape(soft_box(v3(-d * 0.5 + 0.001, -0.12, -d * 0.5 + 0.001), v3(d * 0.5 - 0.001, 0.02, d * 0.5 - 0.001), 0.003), STAFF);
     for i in 0..n as i32 {
         for k in 0..n as i32 {
             m.tint = if (i + k) % 2 == 0 { tone::PALE } else { tone::DARK };
-            let at = |i: i32| -h - 0.4 + d * (f64::from(i) + 0.5);
+            let at = |i: i32| -h + 0.45 + d * (f64::from(i) + 0.5);
             m.stand(flag, v3(at(i), 0.0, at(k)), 0.0);
         }
     }
