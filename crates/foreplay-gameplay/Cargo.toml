@@ -13,6 +13,14 @@ bevy_math = { workspace = true }
 neptune = { workspace = true, optional = true }
 oxide-mst = { workspace = true, optional = true }
 
+[dev-dependencies]
+# `riders`: our people on the bikes, drawn by the vehicles' path tracer.
+foreplay-crumple = { path = "../foreplay-crumple", features = ["render"] }
+foreplay-motion = { path = "../foreplay-motion" }
+foreplay-people = { path = "../foreplay-people" }
+foreplay-persona = { path = "../foreplay-persona" }
+image = { workspace = true }
+
 [features]
 # Neptune water (xirtus/neptune) for any level: `neptune_water::NeptuneWater`.
 neptune = ["dep:neptune"]

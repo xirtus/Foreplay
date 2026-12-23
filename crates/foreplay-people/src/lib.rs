@@ -50,6 +50,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod astride;
 pub mod basis;
 mod body_build;
 pub mod body_fit;

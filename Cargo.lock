@@ -2060,7 +2060,11 @@ dependencies = [
  "bevy_math",
  "foreplay-core",
  "foreplay-crumple",
+ "foreplay-motion",
+ "foreplay-people",
+ "foreplay-persona",
  "foreplay-physics",
+ "image",
  "neptune 0.4.0",
  "oxide-mst",
 ]
