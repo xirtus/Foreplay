@@ -8,6 +8,7 @@ pub mod coarse;
 mod cockpit;
 pub mod cycles;
 pub mod deck;
+mod fascia;
 pub mod heavy;
 pub(crate) mod family;
 pub mod kit;
@@ -94,6 +95,7 @@ garage! {
     melton
     madras
     batik
+    moleskin
 }
 
 /// One vehicle with its gear part way out: `k` = 0 stowed, 1 at work.
