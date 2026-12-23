@@ -78,6 +78,8 @@ pub enum What {
     WentRound,
     /// A rumour changed in the telling, and the wrong one got the blame.
     ToldWrong,
+    /// Braked on purpose to be hit, for the insurance money.
+    Staged,
 }
 
 impl What {
@@ -150,7 +152,7 @@ impl What {
             | Helped | WentHungry | CrashedAlone | LeftLying => 3.0,
             Fired | LaidOff | Reopened | Fought | Stole | Crashed | Ran | FoughtOffMugger
             | Mauled | CaughtBurglar => 4.0,
-            Evicted | Mugged | Burgled | Arrested => 5.0,
+            Evicted | Mugged | Burgled | Arrested | Staged => 5.0,
             Died => 7.0,
         }
     }

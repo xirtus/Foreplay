@@ -275,6 +275,7 @@ impl World {
         }
 
         // ---- work ----
+        let mut leaves = None;
         if let (Some(j), Some((start, end))) = (p.job, shift) {
             let job = &self.jobs[j as usize];
             let way = self.land.places[at as usize]
@@ -285,7 +286,10 @@ impl World {
             } else {
                 way / 0.95
             } * self.rules.pace;
-            let lead = travel as Time + 6 * MINUTE;
+            // The keen leave in good time. Those who hate it put it off.
+            let spare = 5.0 + 9.0 * n.diligent + 5.0 * self.job_feel(id);
+            let lead = travel as Time + (spare.max(0.0) * MINUTE as f32) as Time;
+            leaves = Some(start.saturating_sub(lead)).filter(|&l| l > now);
             if start.saturating_sub(now) <= lead && end > now + 40 * MINUTE {
                 let lasts = end.saturating_sub(now.max(start));
                 w.add(
@@ -504,6 +508,14 @@ impl World {
             &[],
             &[],
         );
+        // Keeps an eye on the clock before a shift.
+        if let Some(l) = leaves {
+            for o in &mut w.0 {
+                if matches!(o.plan.act, Act::Idle | Act::Eat) && o.plan.place == at {
+                    o.plan.lasts = o.plan.lasts.min((l - now).max(3 * MINUTE));
+                }
+            }
+        }
         let brain = &mut self.beings[id as usize].brain;
         for (fact, raw) in known {
             brain.set(fact, raw);

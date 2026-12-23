@@ -179,6 +179,10 @@ impl World {
                 if n >> 20 & 1 == 1 { ", drunk," } else { "" },
                 n & 0xfffff
             ),
+            Staged => format!(
+                "{who} had braked on purpose to be hit by {other}, and the insurance paid {}",
+                dollars(n)
+            ),
             HitAnimal => format!("{who} hit {other} with the car near {the}"),
             Helped => format!("{who} took {other}, who was hurt, to the clinic"),
             LeftLying => format!("{who} lay hurt {at} and nobody stopped"),
@@ -323,7 +327,19 @@ impl World {
             format!("{}: ", why.join(", "))
         };
         if going {
-            format!("{why}on the way to {the} to {to}")
+            let drives =
+                b.trip.as_ref().is_some_and(|t| t.mode == Mode::Drive) && self.is_person(id);
+            let how: Vec<&str> = if drives {
+                self.driving_reasons(id).iter().map(|r| r.words()).collect()
+            } else {
+                Vec::new()
+            };
+            let how = if how.is_empty() {
+                String::new()
+            } else {
+                format!(". At the wheel: {}", how.join(", "))
+            };
+            format!("{why}on the way to {the} to {to}{how}")
         } else {
             format!("{why}{doing} {}", self.at(Some(place)))
         }

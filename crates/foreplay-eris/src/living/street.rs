@@ -16,7 +16,7 @@
 
 use crate::living::land::{Land, Leg};
 use crate::living::life::*;
-use crate::living::story::What;
+use crate::living::story::{EventId, What};
 use crate::living::world::World;
 use bevy_math::Vec2;
 
@@ -43,6 +43,8 @@ pub struct Driver {
     pub drift_off: f32,
     /// Seconds of standing still before losing patience.
     pub patience: f32,
+    /// Brakes hard when somebody follows closely, to be hit.
+    pub wants_a_bump: bool,
 }
 
 /// Pedals and wheel, each as `foreplay_physics::vehicle::VehicleInput` wants them.
@@ -67,6 +69,8 @@ pub struct Car {
     accel: f32,
     next_look: f32,
     away_until: f32,
+    /// Stands on the brake on purpose until then.
+    slams_until: f32,
     stood: f32,
     /// Going round something until this much later (s).
     round_until: f32,
@@ -195,6 +199,8 @@ fn crossing(land: &Land, c: &Car, time: f32) -> Option<Crossing> {
 #[derive(Clone, Copy, Debug)]
 struct Block {
     pos: Vec2,
+    /// The crash that left it.
+    event: EventId,
     until: f32,
 }
 
@@ -289,26 +295,6 @@ pub(crate) fn way(land: &Land, legs: &[Leg], leg: usize, s: f32, side: f32) -> (
 }
 
 impl World {
-    /// How this person drives today.
-    pub fn driver(&self, id: Id) -> Driver {
-        let b = &self.beings[id as usize];
-        let p = self.who(id);
-        let n = p.nature;
-        let late = b.trip.as_ref().is_some_and(|t| t.late);
-        let sleepy = (b.tired - 0.7).max(0.0) * 2.5;
-        Driver {
-            haste: 0.86 + 0.32 * n.bold + 0.14 * n.hot + if late { 0.18 } else { 0.0 }
-                - 0.12 * (1.0 - p.wheel),
-            distance: (1.9 - 0.9 * n.hot - 0.3 * n.bold).max(0.6),
-            pull: 1.3 + 1.4 * n.bold,
-            brake: 2.0 + 1.0 * p.wheel,
-            look_every: 0.25 + 0.3 * (1.0 - p.wheel) + 0.9 * p.drunk + 0.4 * sleepy,
-            drift_off: (0.004 + 0.012 * (1.0 - n.diligent) + 0.09 * p.drunk + 0.05 * sleepy)
-                * self.rules.mishaps,
-            patience: 5.0 + 22.0 * (1.0 - n.hot),
-        }
-    }
-
     pub(crate) fn release_street(&mut self) {
         for c in std::mem::take(&mut self.street.cars) {
             self.give_back(&c);
@@ -379,6 +365,7 @@ impl World {
                     accel: 0.0,
                     next_look: 0.0,
                     away_until: 0.0,
+                    slams_until: 0.0,
                     stood: 0.0,
                     round_until: 0.0,
                     side: 0.0,
@@ -492,6 +479,12 @@ impl World {
             .filter(|&&i| self.beings[i as usize].alive && self.beings[i as usize].trip.is_some())
             .map(|&i| (i, self.position(i)))
             .collect();
+        let elsewhere: Vec<bool> = self
+            .street
+            .cars
+            .iter()
+            .map(|c| c.away_until > time)
+            .collect();
         let mut done = Vec::new();
         let mut went_round = Vec::new();
         for i in 0..n {
@@ -502,7 +495,14 @@ impl World {
             let land = &self.land;
             let c = &mut self.street.cars[i];
             let road = land.roads[c.legs[c.leg].road as usize];
-            if time >= c.away_until && roll[0] < c.driver.drift_off * dt {
+            // Everybody stares at a wreck.
+            let stare = self
+                .street
+                .blocks
+                .iter()
+                .any(|b| b.pos.distance_squared(places[i].0) < 900.0);
+            let away = c.driver.drift_off * if stare { 6.0 } else { 1.0 };
+            if time >= c.away_until && roll[0] < away * dt {
                 c.away_until = time + 0.8 + 2.4 * roll[1];
             }
             if time >= c.next_look && time >= c.away_until {
@@ -626,6 +626,23 @@ impl World {
                     }
                 }
             }
+            if c.driver.wants_a_bump && time >= c.slams_until && c.speed > 7.0 {
+                let (lane, mine) = (c.lane(c.leg), c.along(land));
+                // Close behind and quick, or looking at something else.
+                let follows = |(l, away): (&(Option<Lane>, f32, f32), &bool)| {
+                    let gap = mine - l.1 - CAR_LENGTH;
+                    l.0 == lane
+                        && l.2 > 6.0
+                        && gap > 1.0
+                        && gap < if *away { 16.0 } else { l.2 * 0.8 }
+                };
+                if lanes.iter().zip(&elsewhere).any(follows) {
+                    c.slams_until = time + 2.5;
+                }
+            }
+            if time < c.slams_until {
+                c.accel = -8.0;
+            }
             c.speed = (c.speed + c.accel * dt).max(0.0);
             c.s += c.speed * dt;
             let side = if time < c.round_until { 3.6 } else { 0.0 };
@@ -671,6 +688,24 @@ impl World {
                     self.hit_animal(a.0, animal);
                 }
             }
+            // Into a wreck, because of looking away or coming too fast.
+            let wreck = self.street.blocks.iter().find(|b| {
+                a.3 > 3.0
+                    && b.until - time < 88.0
+                    && (b.pos - a.1).dot(a.2) > 0.0
+                    && b.pos.distance(a.1) < 2.6
+            });
+            if let Some(event) = wreck.map(|w| w.event)
+                && self.beings[a.0 as usize].trip.is_some()
+            {
+                let event = self.crash(a.0, None, a.3 * 0.7, false, Some(event));
+                self.street.blocks.push(Block {
+                    pos: a.1 - a.2 * CAR_LENGTH,
+                    event,
+                    until: time + 90.0,
+                });
+                continue;
+            }
             for b in &now[i + 1..] {
                 if a.1.distance_squared(b.1) > 30.0 {
                     continue;
@@ -692,11 +727,18 @@ impl World {
                 // The one behind, or the one who was faster, is to blame.
                 let a_first = if same { a.5 < b.5 } else { a.3 > b.3 };
                 let (x, y) = if a_first { (a, b) } else { (b, a) };
+                let on_purpose = same
+                    && self
+                        .street
+                        .cars
+                        .iter()
+                        .any(|c| c.id == y.0 && time < c.slams_until + 1.0 && c.slams_until > 0.0);
+                let event = self.crash(x.0, Some(y.0), speed * 0.5, on_purpose, None);
                 self.street.blocks.push(Block {
                     pos: y.1,
+                    event,
                     until: time + 90.0,
                 });
-                self.crashed(x.0, Some(y.0), speed * 0.5, y.1);
             }
         }
     }

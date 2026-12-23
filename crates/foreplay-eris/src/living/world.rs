@@ -244,7 +244,7 @@ impl World {
         // Most posts start filled, by whoever fits best. The rest must look for work.
         let first = self.beings.len() - people;
         for j in 0..self.jobs.len() {
-            if self.land.places[self.jobs[j].place as usize].town != town || self.rng.chance(0.12) {
+            if self.land.places[self.jobs[j].place as usize].town != town || self.rng.chance(0.5) {
                 continue;
             }
             let trade = self.jobs[j].trade;
@@ -336,6 +336,7 @@ impl World {
             missed: 0,
             car,
             car_broken: false,
+            staged: 0,
             lonely: r.unit() * 0.5,
             bored: r.unit() * 0.5,
             drunk: 0.0,
@@ -744,10 +745,11 @@ impl World {
         self.land.places[from as usize].here.retain(|&o| o != id);
         let own_car = mode == Mode::Drive && self.is_person(id) && self.who(id).car == Some(from);
         let mut arrive = self.now + seconds;
-        let mut crash = false;
+        let (mut crash, mut staged) = (false, false);
         if mode == Mode::Drive {
             self.driving[self.beings[id as usize].town as usize].push(id);
-            if own_car && self.rng.chance(self.crash_risk(id, &legs)) {
+            staged = own_car && self.wants_to_be_hit(id) && self.rng.chance(0.5);
+            if staged || own_car && self.rng.chance(self.crash_risk(id, &legs)) {
                 crash = true;
                 arrive = self.now + (seconds as f32 * self.rng.range(0.15, 0.9)) as Time;
             }
@@ -774,6 +776,7 @@ impl World {
             arrive,
             held: false,
             late,
+            staged,
             crash,
         });
         self.alarm(id, arrive);

@@ -210,8 +210,12 @@ fn a_blocked_road_is_not_a_queue_for_ever() {
     // Steps out in front of the first car that has a way to go.
     let mut went = false;
     let mut honked = false;
-    for _ in 0..3 * 3600 {
+    for second in 0..3 * 3600 {
         w.advance(1);
+        // That car turned off before it got there: try another one.
+        if second % 180 == 0 && !w.street.cars.iter().any(|c| c.speed < 0.5) {
+            w.street.player = None;
+        }
         if w.street.player.is_none()
             && let Some(c) = w.street.cars.iter().find(|c| c.speed > 6.0)
             && let Some((p, h)) = w.street.place_of(c.id, &w.land)
@@ -263,4 +267,99 @@ fn a_county_is_cheap() {
         "{} decisions for {beings}",
         w.tally.decisions
     );
+}
+
+#[test]
+fn everybody_drives_for_a_reason() {
+    use foreplay_eris::living::driving::Reason;
+    let (mut hated, mut late, mut staged) = (Vec::new(), Vec::new(), 0);
+    for seed in 1..7 {
+        let mut w = World::county(seed, 1, 60);
+        for _ in 0..60 * 200 {
+            w.advance(7 * MINUTE + 12);
+            for i in people(&w).collect::<Vec<_>>() {
+                if w.beings[i as usize]
+                    .trip
+                    .as_ref()
+                    .is_some_and(|t| t.mode == Mode::Drive)
+                {
+                    let (r, d) = (w.driving_reasons(i), w.driver(i));
+                    if r.first() == Some(&Reason::HatesTheJob) {
+                        hated.push(d.haste);
+                    } else if r.first() == Some(&Reason::Late) {
+                        late.push(d.haste);
+                    }
+                }
+            }
+        }
+        staged += w
+            .book
+            .events
+            .iter()
+            .filter(|e| e.what == What::Staged)
+            .count();
+    }
+    let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
+    println!(
+        "{} hate it at {:.2}, {} late at {:.2}, {staged} staged",
+        hated.len(),
+        mean(&hated),
+        late.len(),
+        mean(&late)
+    );
+    assert!(hated.len() > 5 && late.len() > 5);
+    assert!(mean(&late) > mean(&hated) + 0.15);
+    assert!(staged > 0 && staged < 60);
+}
+
+#[test]
+fn a_staged_crash_happens_in_plain_sight() {
+    // Everybody is broke and would do it. Somebody gets hit, and is paid.
+    let paid = (1..6).any(|seed| {
+        let mut w = World::county(seed, 1, 90);
+        w.rules.pace = 24.0;
+        w.watch(Some((bevy_math::Vec2::ZERO, 1.0e5)));
+        for step in 0..60_000 {
+            if step % 600 == 0 {
+                for p in &mut w.folk {
+                    (p.nature.honest, p.nature.kind, p.nature.bold) = (0.1, 0.2, 0.7);
+                    (p.staged, p.car_broken) = (0, false);
+                    p.money = p.money.min(3_000);
+                }
+            }
+            w.frame(10.0);
+        }
+        let count = |k| w.book.events.iter().filter(|e| e.what == k).count();
+        println!(
+            "{} crashes, {} of them staged",
+            count(What::Crashed),
+            count(What::Staged)
+        );
+        count(What::Staged) > 0
+    });
+    assert!(paid);
+}
+
+#[test]
+fn a_wreck_brings_the_next_crash() {
+    let piled = (1..6).any(|seed| {
+        let mut w = World::county(seed, 1, 120);
+        w.rules.pace = 24.0;
+        w.rules.mishaps = 12.0;
+        w.watch(Some((bevy_math::Vec2::ZERO, 1.0e5)));
+        for _ in 0..40_000 {
+            w.frame(10.0);
+        }
+        let crash = |k| matches!(k, What::Crashed | What::CrashedAlone);
+        let all = w.book.events.iter().filter(|e| crash(e.what)).count();
+        let chained = w
+            .book
+            .events
+            .iter()
+            .filter(|e| crash(e.what) && crash(w.book.events[e.cause as usize].what))
+            .count();
+        println!("{all} crashes, {chained} because of a wreck");
+        chained > 0
+    });
+    assert!(piled);
 }

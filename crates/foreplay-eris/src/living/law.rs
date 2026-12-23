@@ -272,7 +272,7 @@ impl World {
     // ---- the police ----
 
     #[allow(clippy::too_many_arguments)]
-    fn report(
+    pub(crate) fn report(
         &mut self,
         by: Id,
         crime: EventId,
@@ -552,11 +552,16 @@ impl World {
             + 0.8 * dark(self.now)
             + 0.8 * p.nature.hot
             + 1.4 * (0.6 - p.wheel).max(0.0);
-        (0.007 * km * care * self.rules.mishaps).min(0.5)
+        // Speed, and a mind that is elsewhere.
+        let d = self.driver(id);
+        let calm = 0.004 + 0.012 * (1.0 - p.nature.diligent);
+        let away = (d.drift_off / self.rules.mishaps.max(1e-6) / calm)
+            .clamp(0.4, 4.0)
+            .sqrt();
+        (0.006 * km * care * d.haste * d.haste * away * self.rules.mishaps).min(0.5)
     }
 
     pub(crate) fn far_crash(&mut self, id: Id) {
-        let pos = self.position(id);
         // Into another car on the same road, if there is one.
         let town = self.beings[id as usize].town as usize;
         let mine: Vec<u32> = self.beings[id as usize]
@@ -572,14 +577,40 @@ impl World {
                     .as_ref()
                     .is_some_and(|t| t.legs.iter().any(|l| mine.contains(&l.road)))
         });
-        let speed = self.rng.range(4.0, 16.0);
-        self.crashed(id, other, speed, pos);
+        let staged = self.beings[id as usize]
+            .trip
+            .as_ref()
+            .is_some_and(|t| t.staged);
+        match other {
+            // Brakes in front of the other one, at a speed that hurts little.
+            Some(o) if staged => {
+                let speed = self.rng.range(3.0, 7.0);
+                self.crash(o, Some(id), speed, true, None);
+            }
+            None if staged => self.arrive(id),
+            _ => {
+                let speed = self.rng.range(4.0, 16.0);
+                self.crash(id, other, speed, false, None);
+            }
+        }
     }
 
     /// Two cars, or one and a tree. `speed` is the change of speed in the crash (m/s).
-    pub fn crashed(&mut self, id: Id, other: Option<Id>, speed: f32, pos: Vec2) {
+    pub fn crashed(&mut self, id: Id, other: Option<Id>, speed: f32) {
+        self.crash(id, other, speed, false, None);
+    }
+
+    /// `staged` when the other one wanted it. `into` is the crash whose wreck
+    /// was in the way.
+    pub(crate) fn crash(
+        &mut self,
+        id: Id,
+        other: Option<Id>,
+        speed: f32,
+        staged: bool,
+        into: Option<EventId>,
+    ) -> EventId {
         self.feel(id);
-        let _ = pos;
         let p = self.who(id);
         let mut why = 0;
         if p.drunk > 0.3 {
@@ -590,6 +621,9 @@ impl World {
             .is_some_and(|t| t.late)
         {
             why = self.beings[id as usize].threads.work;
+        }
+        if let Some(wreck) = into {
+            why = wreck;
         }
         let drunk = p.drunk > 0.3;
         let near = self.nearest_place(id);
@@ -628,7 +662,9 @@ impl World {
         {
             self.warm(o, id, -0.35, e);
             let n = self.who(o).nature;
-            if n.hot + n.bold * 0.4 + self.rng.range(-0.3, 0.3) > 0.95 {
+            if staged {
+                self.staged_crash(o, id, near, e);
+            } else if n.hot + n.bold * 0.4 + self.rng.range(-0.3, 0.3) > 0.95 {
                 self.fight(o, id, near, e);
             } else if self.rng.chance(0.3) && n.honest < 0.4 && speed < 8.0 {
                 self.note(What::DroveOff, o, Some(id), Some(near), e, 0);
@@ -645,6 +681,7 @@ impl World {
             }
         }
         self.mend_cars(id, other);
+        e
     }
 
     /// The garage fetches the wrecks. Those who cannot pay go on foot.

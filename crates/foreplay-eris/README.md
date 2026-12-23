@@ -94,7 +94,9 @@ At `pace` 24 a game minute is 2.5 seconds of play, so spread the step over frame
 
 **What they carry inside** (`inner.rs`): events are remembered by how they felt, and color the mood. Whoever stands by knows what somebody did, tells it, and sometimes blames the wrong one, which is logged. What did somebody good at this hour and place becomes a habit, and friends copy it.
 
-**Drivers** (`street.rs`) are people with somewhere to go. Near the player they follow, stop at lights, give way, get distracted, react late when tired or drunk, honk and go round. No crash is scripted there. Out of sight a drive is one alarm with a small risk that grows with drink, tiredness, dark and temper (`Rules::mishaps` scales it).
+**Drivers** (`street.rs`) are people with somewhere to go. Near the player they follow, stop at lights, give way, get distracted, react late when tired or drunk, honk and go round. Out of sight a drive is one alarm with a small risk that grows with drink, tiredness, dark and temper (`Rules::mishaps` scales it).
+
+**Why they drive like that** (`driving.rs`): `world.driving_reasons(id)` says it. Late and afraid for the job, they rush and follow closely. Hating the job, they crawl and stare out of the window. Upset, hungry, hurt, drunk or sleepy, they look away more. No accident is scripted: looking away makes it likelier, everybody stares at a wreck, and the next one drives into it. The one exception is wanted: somebody broke, dishonest and bold enough waits until the driver behind looks away, brakes hard, and takes the insurance money. Insurers sometimes tell the police.
 
 **The chronicle** (`story.rs`): every event names the event that caused it. A story is a chain walked back from its end, picked by weight, variety and how many people it touched.
 

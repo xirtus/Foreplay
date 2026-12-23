@@ -363,6 +363,8 @@ pub struct Trip {
     pub held: bool,
     /// Set off late.
     pub late: bool,
+    /// It ends in a crash that the driver wants.
+    pub staged: bool,
     /// Will crash on the way unless somebody is watching.
     pub crash: bool,
 }
@@ -507,6 +509,8 @@ pub struct Person {
     /// Where the car stands, when there is one, and whether it runs.
     pub car: Option<PlaceId>,
     pub car_broken: bool,
+    /// When this person last had themselves hit for the money. 0 is never.
+    pub staged: Time,
     pub lonely: f32,
     pub bored: f32,
     pub drunk: f32,
