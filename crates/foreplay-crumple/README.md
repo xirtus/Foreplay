@@ -86,6 +86,12 @@ And on two wheels, in `cycles/`:
 | Batiste | tall bicycle: two frames one on the other, one fixed gear, no brakes | about 80 | 17 kg |
 | Tricot | wedge-shaped scooter of 1986, lamp that stands up out of its nose, digital dash | about 125 | 116 kg |
 | Moire | long, low road ship of our own: covered wheels, canopy, a round window on its vee-twin | about 190 | 236 kg |
+| Bengaline | long black low rider, big vee-twin, fork raked far out, twin rear struts | about 160 | 198 kg |
+| Marquisette | red and white sports twin of 1990 steered at the hub: a swing arm at each end, no fork | about 170 | 206 kg |
+| Sarcenet | silver four of 1981, all beak and blade, air-cooled, twin shocks | about 185 | 248 kg |
+| Ottoman | endurance racer for the road, late eighties: vee-four, single-sided rear arm, twin round lamps | about 170 | 216 kg |
+| Zibeline | electric, carbon shell for a frame, one band from tail to lamp, steered at the hub | about 120 | 240 kg |
+| Grosgrain | electric roadster: finned battery, coolers for cylinders, seat on an open beam, shaft drive | about 130 | 215 kg |
 
 They are our own designs in the manner of their time. No badges, no names, no maker's drawings.
 
