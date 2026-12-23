@@ -77,6 +77,7 @@ garage! {
     velvet
     charmeuse
     houndstooth
+    houndstooth_v2
     melton
     madras
     batik

@@ -115,6 +115,11 @@ impl Cut {
         self.coupe.form.r(p)
     }
 
+    /// Does the front door carry a frame round its glass?
+    fn framed(&self) -> bool {
+        self.behind.is_some() || (self.door)(Vec3::new(self.coupe.post - 0.05, 0.62, self.coupe.belt + 0.2)) < 0.0
+    }
+
     /// A line on the side, given by (x, z), `off` above the skin.
     pub fn along(&self, l: &[[f32; 2]], off: f32) -> Vec<Vec3> {
         path(&l.iter().map(|p| Vec3::new(p[0], p[1], 0.0)).collect::<Vec<_>>(), 0.010).iter().map(|p| self.coupe.form.side(p.x, p.y, off)).collect()
@@ -201,6 +206,10 @@ impl Cut {
         };
         b.rides("windscreen moulding", bead(&ring(&|q| (self.screen)(q) - 0.009, 0.001, true), 0.0075, 0.0055, true), shine, 0.6, "windscreen");
         b.rides("rear window moulding", bead(&ring(&|q| (self.rear)(q) - 0.009, 0.001, true), 0.0075, 0.0055, true), shine, 0.6, "rear window");
+        if self.framed() && self.behind.is_none() {
+            // such a car trims its frames and gutter itself
+            return self.skins(all, &body);
+        }
         if self.behind.is_some() {
             for (n, z, on) in [("window frame ~", self.glass, "front door ~"), ("rear window frame ~", glass2, "rear door ~")] {
                 b.rides(n, bead(&ring(&|q| z(q) - 0.007, 0.002, false), 0.0085, 0.0045, true), shine, 0.6, on);
@@ -251,7 +260,7 @@ impl Cut {
         let ((cloth, mm), hot) = (self.cloth, hot());
         let mild = cloth();
         let (skin, casing_of) = (if n.is_empty() { "front door ~" } else { "rear door ~" }, format!("{n}door casing ~"));
-        let framed = self.behind.is_some();
+        let framed = self.framed();
         b.stage = 6;
         let leaf = body.keep(|p| door(r(p)) + GAP);
         b.sheet(skin, fold(leaf.clone(), 0.002, 0.022), Finish::Paint, mm, kg * c.kg, &mild);

@@ -15,7 +15,7 @@ commits or pictures, and no reference pictures or measured drawings in the repos
 | a low car with the engine in the middle and a tube frame | `taffeta.rs`; `georgette.rs` is a new skin over the same frame, engine and cabin |
 | a big car on a frame with a vee-eight in front, a pickup | `brocade.rs`, `corduroy.rs` (`works` has the vee-eight) |
 | a two-door with the engine in front, hardtops and coupes | `denim.rs`, `gingham.rs`, `paisley.rs` (`tailor` for the skin, `chassis::Coupe` for the shell, `hardtop::Cut` for the cabin and doors) |
-| a small or large saloon with struts or trailing arms, one exhaust | `houndstooth.rs`, `melton.rs` (`running`: `struts`, `trailing`, `single_exhaust`, `stiffen`); four framed doors are `hardtop::Cut::behind` |
+| a small or large saloon with struts or trailing arms, one exhaust | `houndstooth.rs`, `melton.rs` (`running`: `struts`, `trailing`, `single_exhaust`, `stiffen`); four framed doors are `hardtop::Cut::behind`; a door zone that reaches over the glass gives a two-door frames, see `houndstooth_v2.rs` |
 | a coupe with a pickup bed | `madras.rs`, `batik.rs` (`hardtop::Cut::bed`, `Coupe::open_back`) |
 | a two-seater with the engine behind the seats | `velvet.rs`, `charmeuse.rs` (`tailor`, `chassis::Mid`, `chassis::Coupe::outline`) |
 | doors that swing up | `damask.rs`, `charmeuse.rs` |
