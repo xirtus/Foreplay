@@ -69,12 +69,13 @@ impl Breath {
             radius: [self.mouth_radius, self.mouth_radius + long * 0.12],
             velocity: d * self.speed() * self.open,
             grip: 60.0,
-            heat: 1300.0,
+            // vapour comes out dark and too rich, and lights up as it meets the air
+            heat: 950.0,
             fuel: 5.0 * self.open,
-            soot: 0.3,
+            soot: 1.6,
             rate: 50.0,
-            ragged: 0.45,
-            rag_size: self.mouth_radius * 0.8,
+            ragged: 1.1,
+            rag_size: self.mouth_radius * 0.6,
             ..Source::ball(self.mouth, self.mouth_radius)
         })
     }

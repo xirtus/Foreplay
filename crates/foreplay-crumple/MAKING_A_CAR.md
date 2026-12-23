@@ -15,7 +15,7 @@ commits or pictures, and no reference pictures or measured drawings in the repos
 | a low car with the engine in the middle and a tube frame | `taffeta.rs`; `georgette.rs` is a new skin over the same frame, engine and cabin |
 | a big car on a frame with a vee-eight in front, a pickup | `brocade.rs`, `corduroy.rs` (`works` has the vee-eight) |
 | a two-door with the engine in front, hardtops and coupes | `denim.rs`, `gingham.rs`, `paisley.rs` (`tailor` for the skin, `chassis::Coupe` for the shell, `hardtop::Cut` for the cabin and doors) |
-| a small or large saloon with struts or trailing arms, one exhaust | `houndstooth.rs`, `melton.rs` (`running`: `struts`, `trailing`, `single_exhaust`, `stiffen`); four framed doors are `hardtop::Cut::behind` |
+| a small or large saloon with struts or trailing arms, one exhaust | `houndstooth.rs`, `melton.rs` (`running`: `struts`, `trailing`, `single_exhaust`, `stiffen`); four framed doors are `hardtop::Cut::behind`; a door zone that reaches over the glass gives a two-door frames, see `houndstooth_v2.rs` |
 | a coupe with a pickup bed | `madras.rs`, `batik.rs` (`hardtop::Cut::bed`, `Coupe::open_back`) |
 | a two-seater with the engine behind the seats | `velvet.rs`, `charmeuse.rs` (`tailor`, `chassis::Mid`, `chassis::Coupe::outline`) |
 | doors that swing up | `damask.rs`, `charmeuse.rs` |
@@ -38,6 +38,12 @@ commits or pictures, and no reference pictures or measured drawings in the repos
    `hem` folds the edges. `rides` puts on stripes, two-tone paint, seals and bright trim.
 4. **Inside**: rails, floors, posts, crossmembers, engine, gearbox, axles, tank, exhaust, seats, dash,
    dials, wheel, pedals, casings. About 200 to 250 parts.
+   Seats: finish them `Leather`, or `Cloth` with `seat` in the name, and the grain or weave comes by itself.
+   Stitches are a mesh of their own that rides on the seat, so they crumple with it:
+   `stitch::rows(&seat, |p| (p.x - middle).abs() - 0.15, |_, n| n.y > 0.1, 0.0065)` sews both sides of the
+   line where the function is zero (metres), wherever the second function allows; then
+   `b.rides("front seat stitches ~", rows, Finish::Lining, 0.02, "front seat cushion ~")`.
+   `stitch::piping` lays a piped edge the same way. `family::chair` has both seams already.
 5. **Joints**: `weld` for sheets, `bolt` for what comes off (hinges, latches, engine mounts, axles).
 6. `weighs` and `drives` in `CAR`, from published figures.
 
@@ -55,6 +61,7 @@ back) gets a line in `odd` in `src/live/doors.rs`. A frame under a panel is call
 
 ## What went wrong before
 
+- `mat`, `carpet` or `floor` in the name of a `Cloth` part gives it a pile, `seat` the coarse weave, anything else is canvas.
 - Only `sheet`, `caged` and `lump` parts can be welded or bolted, not `rides` or `inner`.
 - A post or rail closer than about 4 cm to the skin pokes out where the skin curves.
 - A headlining needs to clear the roof bows.

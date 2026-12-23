@@ -104,6 +104,7 @@ pub fn shah_mosque(s: &ShahMosqueSpec) -> Result<BuildingModel, String> {
         elevation: 0.0,
         height: b.roof,
     });
+    crate::mosque_kit::unload_skins(&mut b.m);
     Ok(b.m)
 }
 
@@ -326,6 +327,11 @@ fn minaret(m: &mut BuildingModel, at: DVec3, h: f64, r: f64) {
         m.stand(id, at + DVec3::Y * top, 0.0);
     });
     finial(m, at + DVec3::Y * (top + line.height() - 0.05), (h - top) * 0.20 + 0.05, 0.0);
+}
+
+/// The mosque in under 60,000 closed pieces, for a building that is going to be hit.
+pub fn shah_mosque_pieces(s: &ShahMosqueSpec) -> Result<BuildingModel, String> {
+    Ok(crate::take_apart::cut(&shah_mosque(s)?, &crate::take_apart::Blocks::coarse()))
 }
 
 impl Build {

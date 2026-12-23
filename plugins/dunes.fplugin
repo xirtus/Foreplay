@@ -1,0 +1,38 @@
+{
+  "id": "dunes",
+  "name": "Dunes and dust storms",
+  "category": "terrain",
+  "summary": "Dry sand in the wind: sand seas with star dunes and no flat floor, knife-edge crests that footprints break, dunes that walk, slip and erode with every grain accounted for, ripples grown from hopping grains, drifts round tents and walls, sand streaming off crests, a dusty desert sky, and a storm wall that is a real 3D flow of heavy dusty air.",
+  "status": "experimental",
+  "crate": "foreplay-sand",
+  "paths": [
+    "crates/foreplay-sand/src/dunes",
+    "crates/foreplay-sand/examples/dune_sea"
+  ],
+  "entry": [
+    "dunes::Dunes",
+    "dunes::Sea",
+    "dunes::Edge",
+    "dunes::ripples::Ripples",
+    "dunes::render::Desert",
+    "dunes::render::StormSpec"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [
+    "foreplay-sand"
+  ],
+  "tags": [
+    "sandbox",
+    "terrain",
+    "sand",
+    "weather",
+    "wind"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "docs/design/dunes.md"
+  ],
+  "repo": "",
+  "notes": "Run: cargo run --release -p foreplay-sand --features app --example dune_sea -- --view all --out out. Tests: cargo test --release -p foreplay-sand --features render --lib dunes."
+}

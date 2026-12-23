@@ -19,6 +19,7 @@ pub mod rig;
 pub(crate) mod saloon;
 pub mod shape;
 pub mod solver;
+pub mod stitch;
 pub mod strip;
 pub(crate) mod running;
 pub mod tailor;
@@ -76,10 +77,12 @@ garage! {
     damask_v2
     denim
     gingham
+    gingham_v2
     paisley
     velvet
     charmeuse
     houndstooth
+    houndstooth_v2
     melton
     madras
     batik

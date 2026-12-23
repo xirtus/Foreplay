@@ -20,10 +20,16 @@ pub mod draft;
 pub mod breath;
 pub mod frame;
 #[cfg(feature = "gas")]
+pub mod flakes;
+#[cfg(feature = "gas")]
 pub mod gas;
 pub mod steel;
 
 #[cfg(test)]
 mod tests;
+#[cfg(feature = "show")]
+pub mod eiffel;
+#[cfg(feature = "show")]
+pub mod iron;
 #[cfg(feature = "show")]
 pub mod show;
