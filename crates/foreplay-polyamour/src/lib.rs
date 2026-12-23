@@ -23,6 +23,7 @@ pub mod classical_wall;
 pub mod city_arc;
 pub mod city_berlin;
 pub mod city_crystal_palace;
+pub mod city_dresden;
 pub mod city_eiffel;
 pub mod city_london;
 pub mod city_paris;
