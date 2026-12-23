@@ -1205,8 +1205,9 @@ impl IslandGame {
         self.hero.set_seat(self.driving.and_then(|i| {
             let car = &self.garage.cars[i];
             car.cockpit().map(|c| {
+                let wheel = c.wheel + self.garage.wheel_pushed(i);
                 let ahead = car.lurch().dot(car.rot * Vec3::Z);
-                (Cockpit { recline: (c.recline - 1.1 * ahead).clamp(-0.6, 1.2), ..*c }, Quat::from_rotation_y(-self.seat(i).1) * car.rot)
+                (Cockpit { recline: (c.recline - 1.1 * ahead).clamp(-0.6, 1.2), turned: car.helm(), wheel, ..*c }, Quat::from_rotation_y(-self.seat(i).1) * car.rot)
             })
         }));
         self.wake_timer -= DT;
@@ -1615,6 +1616,10 @@ impl Game for IslandGame {
         let mut anim = self.anim;
         anim.pos = self.prev_anim.pos.lerp(self.anim.pos, a);
         anim.yaw = self.prev_anim.yaw + wrap_pi(self.anim.yaw - self.prev_anim.yaw) * a;
+        // cars are drawn where they are now, and so is who sits in one: a tick is 20 cm at speed
+        if self.driving.is_some() {
+            (anim.pos, anim.yaw) = (self.anim.pos, self.anim.yaw);
+        }
         let feet = anim.pos;
         let (fwd_flat, right) = yaw_axes(self.cam_yaw);
         let (sp, cp) = self.cam_pitch.sin_cos();
@@ -1651,7 +1656,12 @@ impl Game for IslandGame {
         // imported models (Andreas, townsfolk) go to the textured pass
         let mut textured = Vec::new();
         if !first {
-            draws.extend(body);
+            // at the wheel the eyes are inside the head, which is thrown about in a crash
+            if seen == ViewMode::First {
+                draws.extend(self.hero.headless(body));
+            } else {
+                draws.extend(body);
+            }
             let wet = self.hero_wet;
             textured.extend(self.hero.textured().into_iter().map(|mut d| {
                 d.wet = wet;

@@ -281,6 +281,16 @@ pub fn handles(kind: super::anim::Held, both: bool) -> Handles {
     [left.filter(|_| both), right]
 }
 
+/// Where both hands hold a steering wheel, from the driver's hips.
+pub fn at_the_wheel(k: &foreplay_gameplay::vehicle::seat::Cockpit) -> Handles {
+    [1.0, -1.0].map(|side| {
+        let (at, up) = k.on_rim(k.held_at(side));
+        // the heel of the hand on the driver's side, the fingers over the rim from outside
+        let inward = (k.wheel - at).normalize_or_zero();
+        Some(Handle::stick(at - k.hip, up, k.rim).facing(inward + k.column() * 0.45))
+    })
+}
+
 /// Hand-held weapon meshes in grip space (grip at the origin, barrel +Z).
 pub fn weapon(kind: super::anim::Held) -> Option<Mesh> {
     use super::anim::Held;
