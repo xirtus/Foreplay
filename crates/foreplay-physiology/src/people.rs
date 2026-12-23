@@ -94,7 +94,11 @@ impl FlexingBody {
         let mats = person.bone_matrices(pose)?;
         let mut states = rig.read(person, &mats, flex, load);
         let mut doing = *doing;
-        for (e, asked) in doing.effort.iter_mut().zip(effort_of(&shared(rig, &states))) {
+        for (e, asked) in doing
+            .effort
+            .iter_mut()
+            .zip(effort_of(&shared(rig, &states)))
+        {
             *e = e.max(asked);
         }
         self.inside.advance(dt, &doing);
