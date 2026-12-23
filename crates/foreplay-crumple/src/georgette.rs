@@ -358,7 +358,7 @@ fn ends(b: &mut Bench) {
     b.rides("front side lamp ~", within(blade(&nose, &[[0.009, 0.499], [0.0145, 0.496], [0.0160, 0.474], [0.0145, 0.452], [0.009, 0.449]], 1.0), 0.405, 0.470), Finish::Silver, 0.1, "front bumper");
     b.rides("front turn lamp ~", within(blade(&nose, &[[0.008, 0.500], [0.0140, 0.497], [0.0155, 0.474], [0.0140, 0.451], [0.008, 0.448]], 1.0), 0.472, 0.640), Finish::Amber, 0.3, "front bumper");
     let chin = plan(&[[0.040, 0.0], [0.050, 0.25], [0.070, 0.42], [0.102, 0.550], [0.160, 0.645], [0.262, 0.722], [0.425, 0.786]]);
-    let mouth = |p: Vec3| polygon(Vec2::new(r(p).y, r(p).z), &[[-0.6, 0.318], [0.480, 0.318], [0.525, 0.412], [-0.6, 0.412]].map(Vec2::from), 0.012);
+    let mouth = |p: Vec3| polygon(Vec2::new(r(p).y, r(p).z), &[[-0.6, 0.3185], [0.480, 0.3185], [0.525, 0.412], [-0.6, 0.412]].map(Vec2::from), 0.012);
     b.sheet("front valance", blade(&chin, &[[0.000, 0.480], [-0.002, 0.425], [-0.014, 0.360], [-0.022, 0.312], [-0.016, 0.290], [-0.018, 0.255], [-0.034, 0.222], [-0.070, 0.204], [-0.115, 0.200]], 1.0).drop(mouth).both().hem(0.0025, 0.016, |_| true), Finish::Paint, 3.0, 3.5, &grp());
     // bright egg-crate, a hand's breadth behind the mouth
     let set = |y: f32| 0.088 + 0.36 * (y.abs() / 0.6).powf(2.8) * 0.30;
