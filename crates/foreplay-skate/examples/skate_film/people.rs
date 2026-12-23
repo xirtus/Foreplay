@@ -227,6 +227,11 @@ impl Skater {
         })
     }
 
+    /// The colours of the clothes.
+    pub fn colours(&self) -> Colours {
+        self.colours
+    }
+
     /// Moves the clothes on to this pose.
     pub fn wear(&mut self, spec: &PoseSpec, dt: f32) -> Vec<[f32; 3]> {
         let skin = self.person.pose(spec).expect("a pose of known bones");
