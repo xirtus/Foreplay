@@ -165,6 +165,39 @@ pub fn liberty_statue(s: &LibertySpec) -> Result<BuildingModel, String> {
             m.once(tube(&[p0, p1], 0.05, 6), Stuff::WroughtIron);
         }
     }
+    // a cap over the posts where the arm's truss starts
+    let top = h * 0.70;
+    m.block(o + DVec3::new(-half - 0.15, top - 0.003, -half - 0.15), o + DVec3::new(half + 0.15, top + 0.2, half + 0.15), 0.01, Stuff::WroughtIron);
+    // ---- the secondary frame: flat iron struts from the posts out to the copper every storey of
+    // the pylon, in lengths of 2.5 m at most; the skin's armature hangs from their ends ----
+    let skin: Vec<crate::building_model::ModelBox> = m.boxes().into_iter().filter(|b| b.stuff == Stuff::Verdigris).collect();
+    let inside = |p: DVec3| {
+        skin.iter().filter(|b| (b.center.y - p.y).abs() < 3.0).any(|b| (0..3).all(|k| (p - b.center).dot(b.axes[k]).abs() <= b.half[k] + 0.05))
+    };
+    for lvl in 1..=posts {
+        let y = seg * lvl as f64 - 0.3;
+        for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            for dir in [DVec3::new(x, 0.0, 0.0), DVec3::new(0.0, 0.0, z)] {
+                let start = o + DVec3::new(x * half, y, z * half);
+                let Some(reach) = (2..60).map(|i| f64::from(i) * 0.2).find(|&d| inside(start + dir * d)) else { continue };
+                let n = (reach / 2.5).ceil().max(1.0);
+                for i in 0..n as usize {
+                    let a = start + dir * (reach * i as f64 / n);
+                    let b = start + dir * (reach * (i + 1) as f64 / n);
+                    let w = DVec3::new(0.05, 0.1, 0.05) + (DVec3::ONE - dir.abs()) * 0.0;
+                    m.block(a.min(b) - w + dir.abs() * 0.05, a.max(b) + w - dir.abs() * 0.05, 0.004, Stuff::WroughtIron);
+                }
+            }
+        }
+    }
+    // ---- the arm's truss from the pylon's head up to the torch, in 2.5 m lengths ----
+    let from = o + DVec3::new(0.0, top + 0.1, 0.0);
+    let n = (from.distance(base) / 2.5).ceil().max(1.0);
+    for i in 0..n as usize {
+        let a = from.lerp(base, i as f64 / n);
+        let b = from.lerp(base, (i + 1) as f64 / n);
+        m.once(tube(&[a - (b - a) * 0.02, b + (b - a) * 0.02], 0.18, 8), Stuff::WroughtIron);
+    }
     Ok(m)
 }
 
@@ -360,5 +393,7 @@ pub fn statue_of_liberty(s: &LibertySpec) -> Result<BuildingModel, String> {
     let statue = liberty_statue(s)?;
     m.append(&statue, DVec3::Y * (fh + s.pedestal), 0.0);
     seal_model(&mut m);
+    // the fort, the foundation, the pedestal, the statue to the shoulders, the arm and torch
+    storeys(&mut m, &[wall, fh, fh + s.pedestal, fh + s.pedestal + s.figure.height * 0.7]);
     Ok(m)
 }

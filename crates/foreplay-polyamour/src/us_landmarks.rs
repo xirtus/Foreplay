@@ -320,107 +320,15 @@ mod tests {
 }
 
 #[cfg(test)]
-mod solids_probe {
-    use crate::building_pieces::PieceMesh;
-    use std::collections::{BTreeMap, HashMap};
-
-    pub fn open_edges(m: &PieceMesh) -> usize {
-        let key = |i: u32| {
-            let p = m.vertices[i as usize].pos;
-            [(p[0] * 1e4).round() as i64, (p[1] * 1e4).round() as i64, (p[2] * 1e4).round() as i64]
-        };
-        let mut e: HashMap<([i64; 3], [i64; 3]), i32> = HashMap::new();
-        for t in m.indices.chunks_exact(3) {
-            for k in 0..3 {
-                let (a, b) = (key(t[k]), key(t[(k + 1) % 3]));
-                if a == b {
-                    continue;
-                }
-                *e.entry(if a < b { (a, b) } else { (b, a) }).or_default() += 1;
-            }
-        }
-        e.values().filter(|&&c| c != 2).count()
-    }
-
+mod demolition {
+    /// Every DC landmark and the Statue of Liberty can be taken apart piece by piece.
     #[test]
-    #[ignore]
-    fn which_pieces_are_open() {
-        for l in super::WASHINGTON.iter().chain(super::NEW_YORK.iter()).filter(|l| std::env::var("SHOW").map_or(true, |v| v == l.id)) {
+    fn our_landmarks_can_be_demolished() {
+        let ours = ["washington_monument", "lincoln_memorial", "supreme_court", "jefferson_memorial", "capitol", "statue_of_liberty"];
+        for l in super::WASHINGTON.iter().chain(super::NEW_YORK.iter()).filter(|l| ours.contains(&l.id)) {
             let m = (l.build)().unwrap();
-            let shut: Vec<usize> = m.shapes.iter().map(|s| if crate::us_stone::is_closed(&s.lods[0].mesh) { 0 } else { open_edges(&s.lods[0].mesh).max(1) }).collect();
-            let mut by: BTreeMap<String, (usize, usize)> = BTreeMap::new();
-            for p in &m.pieces {
-                let s = &m.shapes[p.shape as usize];
-                let e = by.entry(format!("{:?}", s.stuff)).or_default();
-                e.0 += 1;
-                if shut[p.shape as usize] > 0 {
-                    e.1 += 1;
-                }
-            }
-            println!("{} {} pieces: {:?}", l.id, m.pieces.len(), by.iter().filter(|(_, v)| v.1 > 0).collect::<Vec<_>>());
-            if std::env::var("SHOW").map_or(false, |v| v == l.id) {
-                println!("  storeys {} contacts {}", m.storeys.len(), m.contacts.len());
-                for b in m.boxes().iter().filter(|b| b.half.max_element() > 4.5) {
-                    println!("  big {:?} bears {} half {:.1?} at {:.1?}", b.stuff, b.bears, b.half, b.center);
-                }
-                let mut seen = std::collections::HashSet::new();
-                for p in &m.pieces {
-                    let s = &m.shapes[p.shape as usize];
-                    if shut[p.shape as usize] > 0 && seen.insert(p.shape) {
-                        println!("  open {:?} verts {} open {} size {:.2?} at {:.1?}", s.stuff, s.lods[0].mesh.vertices.len(), shut[p.shape as usize], s.hi - s.lo, [p.m[0][3], p.m[1][3], p.m[2][3]]);
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod hold_probe {
-    use crate::demolish::{Held, Structure, gap};
-    #[test]
-    #[ignore = "probe"]
-    fn why_not_held() {
-        for l in super::WASHINGTON.iter().chain(super::NEW_YORK.iter()).filter(|l| std::env::var("SHOW").map_or(false, |v| v == l.id)) {
-            let m = (l.build)().unwrap();
-            let s = Structure::of(&m);
-            println!("{} ground {:.2}", l.id, s.ground);
-            let held: Vec<usize> = (0..s.boxes.len()).filter(|&i| !matches!(s.held[i], Held::Not)).collect();
-            let mut by: std::collections::BTreeMap<String, usize> = Default::default();
-            let mut shown = 0;
-            let step: usize = std::env::var("STEP").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
-            for (i, b) in s.boxes.iter().enumerate().filter(|(i, b)| b.bears && s.held[*i] == Held::Not) {
-                *by.entry(format!("{:?} y{:.0}", b.stuff, (b.center.y / 10.0).floor() * 10.0)).or_default() += 1;
-                if shown % step == 0 {
-                    let near = held.iter().map(|&j| (gap(b, &s.boxes[j]), j)).fold((f64::MAX, 0), |a, c| if c.0 < a.0 { c } else { a });
-                    let nb = &s.boxes[near.1];
-                    println!("  free {i} {:?} c {:.2?} h {:.2?} | nearest held {} {:?} gap {:.3} c {:.2?} h {:.2?}", b.stuff, b.center, b.half, near.1, nb.stuff, near.0, nb.center, nb.half);
-                }
-                shown += 1;
-            }
-            println!("  {by:?}");
-            let hung: Vec<usize> = (0..s.boxes.len()).filter(|&i| !s.boxes[i].bears && s.held[i] == Held::Not).collect();
-            for &i in hung.iter().step_by((hung.len() / 6).max(1)) {
-                let b = &s.boxes[i];
-                println!("  hung-free {i} {:?} c {:.2?} h {:.2?}", b.stuff, b.center, b.half);
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod lump_probe {
-    #[test]
-    #[ignore = "probe"]
-    fn lumps() {
-        for l in super::WASHINGTON.iter().chain(super::NEW_YORK.iter()).filter(|l| std::env::var("SHOW").map_or(false, |v| v == l.id)) {
-            let m = (l.build)().unwrap();
-            for (i, b) in m.boxes().iter().enumerate() {
-                let mut h = b.half.to_array();
-                h.sort_by(f64::total_cmp);
-                if b.bears && h[1] > 7.0 {
-                    println!("  lump {i} {:?} c {:.2?} h {:.2?}", b.stuff, b.center, b.half);
-                }
+            if let Err(e) = crate::demolish::demolishable(&m) {
+                panic!("{}:\n{e}", l.id);
             }
         }
     }

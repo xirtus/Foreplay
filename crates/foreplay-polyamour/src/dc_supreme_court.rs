@@ -17,7 +17,7 @@
 
 use crate::building_model::{BuildingModel, Stuff};
 use crate::building_trim::lathe;
-use crate::classical::{ClassicalError, Order, check_size, lid, skin};
+use crate::classical::{ClassicalError, Order, check_size};
 use crate::classical_column::{ColumnSpec, column_shapes, stand_column};
 use crate::classical_run::{
     BalustradeSpec, EntablatureSpec, GableSpec, PedimentSpec, Run, balustrade, column_axes, entablature, gable_roof,

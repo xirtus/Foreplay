@@ -551,6 +551,8 @@ pub fn capitol(s: &CapitolSpec) -> Result<BuildingModel, ClassicalError> {
     m.once(lathe(&[v2(0.0, y), v2(eye * 0.5, y), v2(eye * 0.5, y + f(0.8)), v2(mast, y + f(0.8)), v2(mast, freedom_foot), v2(0.0, freedom_foot)], DVec3::ZERO, 24), iron);
     freedom(&mut m, DVec3::Y * freedom_foot, k)?;
     seal_model(&mut m);
+    // basement, principal floor, attic, the roof deck under the dome, the drum, the cupola
+    storeys(&mut m, &[s.basement, s.basement + f(20.0), deck, foot_y, balcony]);
     Ok(m)
 }
 
