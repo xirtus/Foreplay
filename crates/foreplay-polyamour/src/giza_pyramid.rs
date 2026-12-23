@@ -19,6 +19,7 @@ use crate::building_trim::soft_box;
 use crate::roman_arch::prism;
 use crate::us_stone::loft_stone;
 use bevy_math::{DMat3, DVec2, DVec3};
+use crate::worn_stone::{heap, worn_lods};
 use std::collections::HashMap;
 
 /// What a piece is, in [`crate::building_model::ModelPiece::tint`].
@@ -33,6 +34,10 @@ pub mod kind {
     pub const ROCK: f32 = 3.0;
     /// Things that stand or lie in the rooms: portcullises, plugs, coffers.
     pub const FITTING: f32 = 4.0;
+    /// Chips and mortar rubble packed between the blocks, and lying on them.
+    pub const RUBBLE: f32 = 5.0;
+    /// Sand that the wind left between the stones.
+    pub const SAND: f32 = 6.0;
 }
 
 /// How much is known about a space.
@@ -257,6 +262,14 @@ fn lengths(total: f64, want: f64, seed: u64) -> Vec<f64> {
     w.iter().map(|x| x * k).collect()
 }
 
+/// Like [`lengths`], but as uneven as the blocks of the core: short ones beside long ones.
+fn uneven(total: f64, want: f64, seed: u64) -> Vec<f64> {
+    let n = (total / want).round().max(1.0) as usize;
+    let w: Vec<f64> = (0..n).map(|i| 0.45 + 1.25 * dice(seed ^ 0x51, i as u64).powf(1.3)).collect();
+    let k = total / w.iter().sum::<f64>();
+    w.iter().map(|x| x * k).collect()
+}
+
 /// A quarried block: rounded edges, faces a little out of true. `rough` is how far they wander.
 #[must_use]
 pub fn quarried(size: DVec3, edge: f64, rough: f64, seed: u64) -> PieceMesh {
@@ -368,8 +381,12 @@ pub struct Masonry {
     /// Heights at which a new storey begins.
     pub floors: Vec<f64>,
     special: Vec<Special>,
-    /// The stones laid now show: some have lost their edges, and they stand a little apart.
-    worn: bool,
+    /// How worn the stones laid now are (see [`crate::worn_stone`]); none are plain blocks that
+    /// nobody sees.
+    wear: Option<f64>,
+    /// Size of the smallest detail on worn stones.
+    grain: f64,
+    old: HashMap<([i64; 3], u64), u32>,
 }
 
 /// Lays stones that are no plain lane or room.
@@ -600,12 +617,15 @@ impl Masonry {
         let step = |x: f64| if x < 4.0 { (x * 2.5).round().max(1.0) / 2.5 } else { x.round() };
         let near = DVec3::new(step(size.x), (size.y * 5.0).round().max(1.0) / 5.0, step(size.z));
         let n = self.model.pieces.len() as u64;
-        let which = if self.worn { (dice(n, 77) * 4.0) as u64 } else { 0 };
+        if let Some(wear) = self.wear {
+            self.put_worn(mid, size, stuff, wear, n);
+            return;
+        }
+        let which = (dice(n, 77) * 3.0) as u64;
         let key = (near.to_array().map(|x| (x * 10.0).round() as i64), which + 8 * stuff as u64);
         let model = &mut self.model;
         let (s, made) = *self.rough.entry(key).or_insert_with(|| {
-            // some came off the sledge with their edges knocked round
-            let edge = [0.05, 0.08, 0.12, 0.17][which as usize];
+            let edge = 0.05;
             let mesh = quarried(near, edge, 0.032, which + 3);
             let b = soft_box(near * -0.5, near * 0.5, edge);
             // far off the joints are too thin to draw, so the plain block fills its place
@@ -617,9 +637,54 @@ impl Masonry {
             );
             (id, model.shapes[id as usize].hi - model.shapes[id as usize].lo)
         });
-        // the wandering faces stay inside the joint, and its ends stand a little apart
-        let slack = if self.worn { DVec3::new(0.985 + 0.012 * dice(n, 5), 1.0, 0.985 + 0.012 * dice(n, 6)) } else { DVec3::ONE };
-        self.model.place(s, mid, DMat3::IDENTITY, size / made * slack);
+        // the wandering faces stay inside the joint
+        self.model.place(s, mid, DMat3::IDENTITY, size / made);
+    }
+
+    /// A stone from a stock of worn ones, stretched a little to its place, turned a little out of
+    /// line when it has stood in the open.
+    fn put_worn(&mut self, mid: DVec3, size: DVec3, stuff: Stuff, wear: f64, n: u64) {
+        let step = |x: f64, by: f64| (x / by).round().clamp(1.0, 8.0) * by;
+        let near = if size.max_element() < 0.6 { DVec3::splat(step(size.max_element(), 0.2)) } else { DVec3::new(step(size.x, 0.45), step(size.y, 0.3), step(size.z, 0.45)) };
+        let which = (dice(n, 78) * 5.0) as u64;
+        let key = (near.to_array().map(|x| (x * 20.0).round() as i64), which + 8 * stuff as u64 + 1024 * (wear * 8.0) as u64);
+        // stones inside, seen only in a cut from far off, need less detail
+        let grain = if self.grain <= 0.0 { 0.06 } else if wear < 0.4 { self.grain.max(0.085) } else { self.grain };
+        let model = &mut self.model;
+        let s = *self.old.entry(key).or_insert_with(|| {
+            let seed = which * 7919 + key.0.iter().fold(17, |a, k| a * 31 + *k as u64);
+            model.shape_lods(worn_lods(near, wear, seed, grain), stuff)
+        });
+        let half = if dice(n, 79) < 0.5 { std::f64::consts::PI } else { 0.0 };
+        let odd = |k: u64, by: f64| (dice(n, k) * 2.0 - 1.0) * by * wear;
+        let turn = DMat3::from_rotation_y(half + odd(80, 0.055)) * DMat3::from_rotation_x(odd(81, 0.018)) * DMat3::from_rotation_z(odd(82, 0.018));
+        self.model.place(s, mid, turn, size / near);
+    }
+
+    /// Sand blown into a gap or on to a ledge: `lo` and `hi` are its box, and it lies against the
+    /// stone behind it. `out` points away from the pyramid.
+    fn drift(&mut self, lo: DVec3, hi: DVec3, out: DVec3) {
+        let (mid, size) = ((lo + hi) * 0.5, hi - lo);
+        let size = if out.x.abs() > 0.5 { DVec3::new(size.z, size.y, size.x) } else { size };
+        let n = self.model.pieces.len() as u64;
+        let near = (size / 0.25).round().max(DVec3::ONE) * 0.25;
+        let which = (dice(n, 95) * 4.0) as u64;
+        let key = (near.to_array().map(|x| (x * 20.0).round() as i64), 1 << 40 | which);
+        let model = &mut self.model;
+        let s = *self.old.entry(key).or_insert_with(|| model.shape_lods(heap(near, which + 40), Stuff::Limestone));
+        let was = (self.model.bears, self.model.tint, self.model.storey);
+        (self.model.bears, self.model.tint, self.model.storey) = (false, kind::SAND, self.storey_at(mid.y));
+        self.model.place(s, mid, DMat3::from_rotation_y(out.x.atan2(out.z)), size / near);
+        (self.model.bears, self.model.tint, self.model.storey) = was;
+    }
+
+    /// Chips and rubble: in the joints, and on the ledges.
+    fn chip(&mut self, at: DVec3, size: DVec3) {
+        let was = (self.wear, self.model.bears, self.model.tint);
+        (self.wear, self.model.bears, self.model.tint) = (Some(0.5), false, kind::RUBBLE);
+        self.model.storey = self.storey_at(at.y);
+        self.put_rough(at, size, Stuff::Limestone);
+        (self.wear, self.model.bears, self.model.tint) = was;
     }
 }
 
@@ -665,6 +730,8 @@ pub struct Mass<'a> {
     /// Living rock is left standing below this, inside this half side.
     pub rock: [f64; 2],
     pub cap: Stuff,
+    /// Between these places along X every stone inside is a real one, for pictures of a cut.
+    pub show: Option<[f64; 2]>,
 }
 
 /// What [`raise`] needs to know about sizes.
@@ -715,6 +782,7 @@ pub fn raise(w: &mut Masonry, b: &Mass<'_>, detail: Detail, age: Age) {
         return;
     }
     let full = detail == Detail::Full;
+    w.grain = if full { 0.055 } else { 0.14 };
     let s = if full {
         Sizes { casing: 1.5, row: 1.5, deep: 9.0, lift: 2.9, fine: 1.5 }
     } else {
@@ -773,9 +841,21 @@ fn cells(w: &mut Masonry, b: &Mass<'_>, zones: &[Void], beds: &[[f64; 2]], half:
         for z in lines.windows(2) {
             let (lo, hi) = (DVec3::new(x[0], y[0], z[0]), DVec3::new(x[1], y[1], z[1]));
             let near: Vec<&Void> = zones.iter().filter(|v| v.near(lo, hi) && meets(v, lo, hi)).collect();
+            let shown = b.show.map(|s| [s[0].max(lo.x), s[1].min(hi.x)]).filter(|s| s[1] - s[0] > 0.3);
+            let mut x = [x[0], x[1]];
             if near.is_empty() {
-                w.put(&made(lo, hi), true);
-                continue;
+                let Some(s) = shown else {
+                    w.put(&made(lo, hi), true);
+                    continue;
+                };
+                if s[0] - lo.x > 0.3 {
+                    w.put(&made(lo, DVec3::new(s[0], hi.y, hi.z)), true);
+                    x[0] = s[0];
+                }
+                if hi.x - s[1] > 0.3 {
+                    w.put(&made(DVec3::new(s[1], lo.y, lo.z), hi), true);
+                    x[1] = s[1];
+                }
             }
             // thin courses go two and two
             let mut rows: Vec<[f64; 2]> = Vec::new();
@@ -787,17 +867,36 @@ fn cells(w: &mut Masonry, b: &Mass<'_>, zones: &[Void], beds: &[[f64; 2]], half:
             }
             for (j, r) in rows.iter().enumerate() {
                 let seed = (layer * 31 + j as u64) ^ ((x[0] * 10.0) as i64 as u64) << 20 ^ ((z[0] * 10.0) as i64 as u64) << 40;
-                let mut x0 = x[0];
-                for dx in lengths(x[1] - x[0], s.fine, seed) {
-                    let mut z0 = z[0];
-                    for dz in lengths(z[1] - z[0], s.fine, seed ^ (x0 * 100.0) as i64 as u64) {
+                let split = |t: f64, seed: u64| if b.show.is_some() { uneven(t, s.fine * 0.85, seed) } else { lengths(t, s.fine, seed) };
+                let mut z0 = z[0];
+                for dz in split(z[1] - z[0], seed) {
+                    let mut x0 = x[0];
+                    for dx in split(x[1] - x[0], seed ^ (z0 * 100.0) as i64 as u64) {
                         let (lo, hi) = (DVec3::new(x0, r[0], z0), DVec3::new(x0 + dx, r[1], z0 + dz));
-                        for p in cut(made(lo, hi), near.iter().copied()) {
-                            w.put(&p, true);
+                        x0 += dx;
+                        let seen = b.show.is_some_and(|s| hi.x > s[0] && lo.x < s[1]);
+                        let n = w.model.pieces.len() as u64;
+                        // here and there two flat stones make up one high one
+                        let mid = r[0] + (r[1] - r[0]) * (0.35 + 0.3 * dice(n, 90));
+                        let flat = seen && r[1] - r[0] > 0.8 && dice(n, 91) < 0.30;
+                        let parts = if flat { vec![[r[0], mid], [mid, r[1]]] } else { vec![*r] };
+                        w.wear = seen.then_some(0.25);
+                        for y in parts {
+                            for p in cut(made(DVec3::new(lo.x, y[0], lo.z), DVec3::new(hi.x, y[1], hi.z)), near.iter().copied()) {
+                                w.put(&p, true);
+                            }
                         }
-                        z0 += dz;
+                        w.wear = None;
+                        if seen && near.is_empty() {
+                            // the joints are packed with chips and mortar
+                            for k in 0..2 {
+                                let a = |i: u64| dice(n, 92 + i + 10 * k);
+                                let size = DVec3::new(0.3 + 0.3 * a(0), 0.12 + 0.25 * a(1), 0.10 + 0.14 * a(2));
+                                w.chip(DVec3::new(hi.x - 0.35 * a(3) - 0.1, r[0] + (r[1] - r[0]) * a(4), hi.z), size);
+                            }
+                        }
                     }
-                    x0 += dx;
+                    z0 += dz;
                 }
             }
         }
@@ -837,14 +936,42 @@ fn strips(w: &mut Masonry, b: &Mass<'_>, zones: &[Void], k: usize, y: [f64; 2], 
                 continue;
             }
             let mut at = u[0];
-            for (j, l) in lengths(u[1] - u[0], long, (k * 4 + q) as u64 * 13 + i as u64).into_iter().enumerate() {
+            let seed = (k * 4 + q) as u64 * 13 + i as u64;
+            let away = {
+                let (x, z) = side_box(q, [-0.5, 0.5], [0.5, 1.5]);
+                DVec3::new(x[0] + x[1], 0.0, z[0] + z[1]) * 0.5
+            };
+            // stones that show today, and the ones behind them where some are gone
+            let open = age == Age::Today && i + 2 >= count;
+            let run = if open { uneven(u[1] - u[0], long * if full { 0.95 } else { 1.0 }, seed) } else { lengths(u[1] - u[0], long, seed) };
+            for (j, l) in run.into_iter().enumerate() {
                 let mid = at + l * 0.5;
                 let last = i + 1 == count;
                 let mut v = v;
                 if last {
-                    // no two blocks were set quite alike
-                    let odd = dice((k * 4 + q) as u64, j as u64) * if age == Age::Today { 0.32 } else { 0.06 };
-                    v[1] -= hollow(b, mid, out) + if b.casing > 0.0 { odd } else { 0.0 };
+                    // no two blocks were set quite alike, and the edges of the pyramid lost the most
+                    let d = |i: u64| dice((k * 4 + q) as u64 ^ i << 20, j as u64);
+                    let edge = (1.0 - (out - mid.abs()) / 4.0).clamp(0.0, 1.0);
+                    let odd = if age == Age::Today { 0.45 * d(0).powf(1.5) + 0.8 * edge * d(1) } else { 0.06 * d(0) };
+                    v[1] = (v[1] - hollow(b, mid, out) - if b.casing > 0.0 { odd } else { 0.0 }).max(v[0] + 0.3);
+                    if full && open && k > 0 && d(2) < 0.035 + 0.16 * edge {
+                        // this one is gone; its chips are left, and sand
+                        let (x, z) = side_box(q, [at, at + l], [v[0], v[1]]);
+                        let (lo, hi) = (DVec3::new(x[0], y[0], z[0]), DVec3::new(x[1], y[0] + (y[1] - y[0]) * (0.30 + 0.4 * d(13)), z[1]));
+                        if (b.there)((lo + hi) * 0.5) && !zones.iter().any(|v| v.near(lo - 0.3, hi + 0.3)) {
+                            w.drift(lo, hi, away);
+                        }
+                        for c in 0..3 {
+                            let (x, z) = side_box(q, [at + l * d(3 + c), at + l], [v[0] + 0.2 + 0.7 * d(6 + c), v[1]]);
+                            let size = 0.18 + 0.35 * d(9 + c);
+                            let gone = DVec3::new(if q % 2 == 0 { x[0] } else { (x[0] + x[1]) * 0.5 }, y[0] + size * 0.3, (z[0] + z[1]) * 0.5);
+                            if (b.there)(gone) && !zones.iter().any(|v| v.near(gone - 0.5, gone + 0.5)) {
+                                w.chip(gone, DVec3::new(size, size * 0.7, size * 0.9));
+                            }
+                        }
+                        at += l;
+                        continue;
+                    }
                 }
                 let (x, z) = side_box(q, [at, at + l], v);
                 at += l;
@@ -854,11 +981,31 @@ fn strips(w: &mut Masonry, b: &Mass<'_>, zones: &[Void], k: usize, y: [f64; 2], 
                     continue;
                 }
                 let near: Vec<&Void> = zones.iter().filter(|z| z.near(lo, hi)).collect();
-                w.worn = last && age == Age::Today;
+                w.wear = open.then_some(1.0);
                 for p in cut(stone, near.into_iter()) {
                     w.put(&p, true);
                 }
-                w.worn = false;
+                w.wear = None;
+                if last && open && full && zones.iter().all(|z| !z.near(lo - 0.6, hi + 0.6)) {
+                    let d = |i: u64| dice((k * 4 + q) as u64 ^ i << 24, j as u64);
+                    // rubble in the joint beside it
+                    if d(1) < 0.65 {
+                        let (x, z) = side_box(q, [at - 0.16, at + 0.16], [v[1] - 0.75, v[1] - 0.18 - 0.2 * d(2)]);
+                        let tall = (y[1] - y[0]) * (0.35 + 0.45 * d(3));
+                        w.chip(DVec3::new((x[0] + x[1]) * 0.5, y[0] + tall * 0.5, (z[0] + z[1]) * 0.5), DVec3::new(x[1] - x[0], tall, z[1] - z[0]));
+                    }
+                    // sand on the ledge, against the next course
+                    if i > 0 && d(8) < 0.22 {
+                        let (x, z) = side_box(q, [at - l, at], [v[1] - 1.0, v[1] - 0.34]);
+                        w.drift(DVec3::new(x[0], y[1] - 0.06, z[0]), DVec3::new(x[1], y[1] + 0.08 + 0.30 * d(9), z[1]), away);
+                    }
+                    // and chips that came to rest on the ledge
+                    if d(4) < 0.40 {
+                        let size = 0.07 + 0.50 * d(5).powi(4);
+                        let (x, z) = side_box(q, [at - l * d(6), at - l * d(6) + size], [v[1] - 0.25 - 0.4 * d(7), v[1] - 0.25 - 0.4 * d(7) + size]);
+                        w.chip(DVec3::new((x[0] + x[1]) * 0.5, y[1] + size * 0.22, (z[0] + z[1]) * 0.5), DVec3::new(size, size * 0.6, size * 0.85));
+                    }
+                }
             }
         }
     }

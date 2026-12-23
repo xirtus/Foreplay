@@ -146,7 +146,7 @@ fn lamp_wall(y: f32) -> f32 { 0.128 + bow(y) }
 fn tray(y: f32, z: f32) -> f32 { 4.198 - 0.330 * (z - 0.652) - stern(y) }
 
 /// An outline with rounded corners, in even steps.
-fn ring(v: &[[f32; 2]], round: f32, step: f32) -> Vec<Vec2> {
+pub(crate) fn ring(v: &[[f32; 2]], round: f32, step: f32) -> Vec<Vec2> {
     let v: Vec<Vec2> = v.iter().map(|p| Vec2::from(*p)).collect();
     let n = v.len();
     let mut out: Vec<Vec2> = vec![];
@@ -166,7 +166,7 @@ fn ring(v: &[[f32; 2]], round: f32, step: f32) -> Vec<Vec2> {
 }
 
 /// Distance to the same outline, for cutting it out of a sheet.
-fn cut_of(v: &[[f32; 2]], round: f32) -> impl Fn(f32, f32) -> f32 {
+pub(crate) fn cut_of(v: &[[f32; 2]], round: f32) -> impl Fn(f32, f32) -> f32 {
     let v: Vec<Vec2> = v.iter().map(|p| Vec2::from(*p)).collect();
     let n = v.len();
     // drawn in by the radius first, because rounding grows it again
@@ -201,13 +201,13 @@ fn lift(half: Mesh, by: f32) -> Mesh {
 }
 
 /// Walls from a rim back to where `to` puts each of its points.
-fn walls(rim: &[Vec3], to: impl Fn(Vec3) -> Vec3) -> Mesh {
+pub(crate) fn walls(rim: &[Vec3], to: impl Fn(Vec3) -> Vec3) -> Mesh {
     let n = rim.len();
     Mesh::grid(5, n, |s, t| { let p = rim[(t * n as f32).round() as usize % n]; p.lerp(to(p), s) }).weld(1e-5)
 }
 
 /// A shallow pan let into the skin: walls and a floor.
-fn pan(rim: &[Vec3], to: impl Fn(Vec3) -> Vec3) -> Mesh {
+pub(crate) fn pan(rim: &[Vec3], to: impl Fn(Vec3) -> Vec3) -> Mesh {
     let n = rim.len();
     let floor: Vec<Vec3> = rim.iter().map(|p| to(*p)).collect();
     let mid = floor.iter().sum::<Vec3>() / n as f32;
