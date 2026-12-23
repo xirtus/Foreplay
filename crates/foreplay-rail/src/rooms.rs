@@ -149,7 +149,19 @@ fn across(m: &mut Model, z: f32, x: [f32; 2], faces: [Option<&Decor>; 2], door: 
                         m.put("door casing", boxed(v(c + e * (wide + 0.03) - 0.032, FLOOR, 0.0), v(c + e * (wide + 0.03) + 0.032, 3.02, 0.044), 0.010), d.wood);
                     }
                     m.put("door head", boxed(v(c - wide - 0.075, 3.02, 0.0), v(c + wide + 0.075, 3.085, 0.055), 0.012), d.wood);
-                    m.put("door crest", turned_smooth(v(c, 3.085, 0.020), Vec3::Y, &[[0.0, 0.09], [0.03, 0.11], [0.07, 0.07], [0.12, 0.018], [0.14, 0.0]], 16, 32).map(|p| v(p.x, p.y, 0.020 + (p.z - 0.020) * 0.22)), of::GILT);
+                    // a carved shell between two scrolls
+                    let mut crest = turned_smooth(v(c, 3.108, 0.012), Vec3::Z, &[[0.0, 0.0], [0.0, 0.022], [0.012, 0.020], [0.020, 0.012], [0.024, 0.0]], 10, 20);
+                    for k in -4i32..=4 {
+                        let t = k as f32 * 0.35;
+                        let long = 0.118 - 0.0045 * (k * k) as f32 * 0.8;
+                        crest.add(&turned_smooth(v(c + 0.012 * t.sin(), 3.106 + 0.012 * t.cos(), 0.012), v(t.sin(), t.cos(), 0.10), &[[0.0, 0.0], [long * 0.25, 0.0055], [long * 0.6, 0.0115], [long * 0.86, 0.0125], [long * 0.97, 0.007], [long, 0.0]], 12, 12));
+                    }
+                    for side in [-1.0f32, 1.0] {
+                        let curl: Vec<Vec3> = (0..=26).map(|i| { let f = i as f32 / 26.0; let (a, r) = (-1.2 + 7.4 * f, 0.034 * (1.0 - 0.78 * f)); v(c + side * (0.205 + r * a.sin()), 3.118 - r * a.cos(), 0.014) }).collect();
+                        let arm: Vec<Vec3> = (0..=8).map(|i| { let f = i as f32 / 8.0; v(c + side * (0.022 + 0.150 * f), 3.098 - 0.006 * (f * std::f32::consts::PI).sin(), 0.014) }).chain(curl).collect();
+                        crest.add(&pipe(&arm, 0.02, 0.0075));
+                    }
+                    m.put("door crest", crest, of::GILT);
                 }
                 None => wainscot(m, [a, b], d),
             }

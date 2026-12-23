@@ -267,7 +267,7 @@ fn stone(out: &mut Mesh, m: &foreplay_crumple::shape::Mesh, at: Affine3A, name: 
     let o = Vec3::from(at.translation);
     let ground = lay.h(o.x, o.z).max(-0.5);
     let base = match name {
-        "viaduct wall" | "viaduct vault" | "viaduct parapet" | "pier" => Paint::new(mat::ASHLAR, [0.86, 0.80, 0.70]),
+        "viaduct wall" | "viaduct vault" | "viaduct parapet" | "pier" => Paint::new(mat::STONE_BLOCK, [0.80, 0.72, 0.60]),
         "viaduct deck" => Paint::new(mat::CONCRETE, [0.30, 0.27, 0.24]),
         _ => Paint::new(mat::DRESSED_STONE, [0.74, 0.69, 0.60]),
     };

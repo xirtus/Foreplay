@@ -1392,6 +1392,7 @@ impl IslandGame {
                 let (fuel, _) = self.avatar.jetpack_gauge();
                 (self.avatar.vel.length() * 3.6, format!("JETPACK  fuel {:.0}%", fuel * 100.0))
             }
+            _ if self.in_train() => (self.train.as_ref().map_or(0.0, |t| t.velocity().length()) * 3.6, "ON THE TRAIN".into()),
             _ => (self.anim.speed * 3.6, mode_name(self.anim.mode).to_string()),
         };
         let fps = match self.stats {

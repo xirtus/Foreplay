@@ -148,6 +148,8 @@ pub struct IslandTrain {
     hand: Option<[f32; 2]>,
     /// The vehicle the player stands in or on.
     pub aboard: Option<usize>,
+    /// It stood at a station when last heard.
+    stood: bool,
     /// In it, under its roof.
     pub inside: bool,
 }
@@ -200,7 +202,7 @@ impl IslandTrain {
             eprintln!("[train] {e}");
         }
         let running = Running::new(Pace { top: 17.0, ..Pace::express() }, rail.stops());
-        Self { was: running.s, running, cars: Arc::default(), whole: vec![], looks: vec![None; rail.train.stock.len()], bays: vec![], from: spawned.is_ok().then_some(from), hand: None, aboard: None, inside: false, rail }
+        Self { was: running.s, running, cars: Arc::default(), whole: vec![], looks: vec![None; rail.train.stock.len()], bays: vec![], from: spawned.is_ok().then_some(from), hand: None, aboard: None, inside: false, stood: true, rail }
     }
 
     /// Takes what has got ready; `wait` for all of it (scripts and tests).
@@ -303,7 +305,7 @@ impl IslandTrain {
     #[must_use]
     pub fn dusk(&self) -> f32 {
         match (self.inside, self.aboard) {
-            (true, Some(0)) => 2.1,
+            (true, Some(0)) => 2.5,
             (true, _) => 1.15,
             _ => 1.0,
         }
@@ -389,11 +391,30 @@ impl IslandTrain {
         self.hand.map(|[r, b]| [r, b, self.running.speed])
     }
 
-    /// Speed and how hard the engine pulls 0..1, for the sound.
-    #[must_use]
-    pub fn beat(&self) -> Option<(Vec3, f32, f32, f32)> {
-        let p = self.rail.line.point(self.running.s - engine::CHIMNEY) + Vec3::Y * 4.0;
-        (!self.whole.is_empty()).then(|| (p, self.running.s, self.running.speed, (self.running.effort / self.running.pace.pull).clamp(0.0, 1.0)))
+    /// What `ears` hear of the train, and whether the whistle goes: it is leaving a station.
+    pub fn sound(&mut self, ears: Vec3) -> Option<(foreplay_audio::TrainTelemetry, bool)> {
+        if self.whole.is_empty() {
+            return None;
+        }
+        let r = &self.running;
+        let stands = r.wait.is_some();
+        let leaves = std::mem::replace(&mut self.stood, stands) && !stands;
+        let line = &self.rail.line;
+        let long = self.rail.train.len();
+        // the car at one's elbow
+        let near = (0..=(long / 6.0) as usize).map(|k| line.point(r.s - k as f32 * 6.0)).min_by(|a, b| a.distance_squared(ears).total_cmp(&b.distance_squared(ears)))?;
+        let wheel = engine::EngineSpec::moire().gear.driver_radius;
+        let tel = foreplay_audio::TrainTelemetry {
+            chimney: line.point(r.s - engine::CHIMNEY) + Vec3::Y * 4.3,
+            near,
+            speed: r.speed,
+            effort: (r.effort / r.pace.pull).clamp(0.0, 1.0),
+            beat_m: wheel * std::f32::consts::FRAC_PI_2,
+            rail_m: self.rail.track.rail_length,
+            // the cab is open to its own chimney
+            inside: self.inside && self.aboard != Some(0),
+        };
+        Some((tel, leaves))
     }
 
     /// Where a passenger starts: the platform of the first station, or inside the saloon.
@@ -505,7 +526,7 @@ mod tests {
         let running = Running::new(Pace { top: 17.0, ..Pace::express() }, rail.stops());
         let bare = Arc::new(Look { pages: vec![], steps: vec![vec![]; 4], half: 10.0, mid: 0.0, doors: vec![] });
         let looks = rail.train.stock.iter().map(|s| Some((s.plan(&s.build()).map(Arc::new), bare.clone()))).collect();
-        let mut t = IslandTrain { was: running.s, running, cars: Arc::default(), whole: vec![], looks, bays: vec![], from: None, hand: None, aboard: None, inside: false, rail };
+        let mut t = IslandTrain { was: running.s, running, cars: Arc::default(), whole: vec![], looks, bays: vec![], from: None, hand: None, aboard: None, inside: false, stood: true, rail };
         t.fetch(false);
         t
     }
