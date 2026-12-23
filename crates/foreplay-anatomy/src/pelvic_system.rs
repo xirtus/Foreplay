@@ -26,7 +26,9 @@
 //! sheets, an anal canal, or a full external skin mapping for the
 //! `foreplay-people` mesh (only the anatomy hull's lumen wall is bound).
 
-use crate::soa::{AnatomyArrays, AnatomyAsset, Fiber, MuscleGroup, SkinBinding, pack_fixed_name};
+use crate::soa::{
+    AnatomyArrays, AnatomyAsset, Fiber, MuscleGroup, MuscleVertex, SkinBinding, pack_fixed_name,
+};
 use crate::{AnatomyDna, AnatomyError};
 
 /// Which adult pelvic form the optional tissue slice describes.
@@ -435,7 +437,7 @@ pub fn with_pelvic_system(
         8,
         &|_k, _j| base + 6,
         true,
-        false,
+        true,
     );
 
     // Male shaft control chain: one 8-sector hollow tube with 6 stations,
@@ -589,6 +591,7 @@ pub fn with_pelvic_system(
         let _ = old_skin;
     }
 
+    append_pelvic_muscle_lofts(&mut arrays, h)?;
     let out = AnatomyAsset::from_arrays(arrays)?;
     let summary = PelvicSliceSummary {
         group_base: base,
@@ -816,4 +819,269 @@ impl ShaftControl {
         }
         (n > 0).then(|| [c[0] / n as f32, c[1] / n as f32, c[2] / n as f32])
     }
+}
+
+// ---------------------------------------------------------------------------
+// Canonical pelvic MuscleGroup lofts + attachments + pins
+// ---------------------------------------------------------------------------
+
+/// Name the four new bilateral pelvic muscle pairs appended by
+/// [`with_pelvic_system`]. They are original proxy lofts between canonical
+/// pelvic landmarks (pubic crest, ischial tuberosity, coccyx) — not measured
+/// anatomy and not copied from any reference rig.
+pub const PELVIC_MUSCLE_PAIR_NAMES: &[&str] = &[
+    "bulbospongiosus",
+    "ischiocavernosus",
+    "levator_ani",
+    "transverse_perineal",
+];
+
+fn landmark_by(arrays: &AnatomyArrays, name: &str, side: u32) -> Option<usize> {
+    arrays.landmarks.iter().position(|lm| {
+        crate::landmark_name(lm.landmark_id) == Some(name) && (side == 2 || lm.side == side)
+    })
+}
+
+/// Append eight canonical `MuscleGroup` rows (four bilateral pairs) with closed
+/// proxy lofts, two attachment anchors each, paired origin/insertion pins, and
+/// one centreline fiber each. Returns the index of the first new muscle group.
+fn append_pelvic_muscle_lofts(arrays: &mut AnatomyArrays, h: f32) -> Result<u32, AnatomyError> {
+    let pair_base = arrays.muscle_pair_names.len() as u32;
+    for name in PELVIC_MUSCLE_PAIR_NAMES {
+        arrays.muscle_pair_names.push(pack_fixed_name(name));
+    }
+    let group_base = arrays.muscle_groups.len() as u32;
+    let ns = 6usize;
+    let ring_t: [f32; 4] = [0.18, 0.40, 0.62, 0.85];
+    let rmax_by_pair = [0.0080f32 * h, 0.0060 * h, 0.0070 * h, 0.0050 * h];
+    // (origin landmark name, insertion landmark name, insertion is midline)
+    let defs: [(&str, &str, bool); 4] = [
+        ("pubic_crest", "ischial_tuberosity", false),
+        ("ischial_tuberosity", "pubic_crest", false),
+        ("pubic_crest", "coccyx", true),
+        ("ischial_tuberosity", "coccyx", true),
+    ];
+
+    for (p, &(o_name, i_name, i_mid)) in defs.iter().enumerate() {
+        for side in [0u32, 1u32] {
+            let oi = landmark_by(arrays, o_name, side).ok_or_else(|| {
+                AnatomyError::InvalidBlob(format!("pelvic muscle landmark missing: {o_name}"))
+            })?;
+            let ii =
+                landmark_by(arrays, i_name, if i_mid { 2 } else { side }).ok_or_else(|| {
+                    AnatomyError::InvalidBlob(format!("pelvic muscle landmark missing: {i_name}"))
+                })?;
+            let o = [
+                arrays.landmarks[oi].position[0],
+                arrays.landmarks[oi].position[1],
+                arrays.landmarks[oi].position[2],
+            ];
+            let i = [
+                arrays.landmarks[ii].position[0],
+                arrays.landmarks[ii].position[1],
+                arrays.landmarks[ii].position[2],
+            ];
+            let ax = sub(i, o);
+            let len = dot(ax, ax).sqrt();
+            if !(len > 1e-5) {
+                return Err(AnatomyError::InvalidBlob(
+                    "pelvic muscle anchor landmarks coincide".into(),
+                ));
+            }
+            let axis = unit(ax);
+            let e1 = unit(cross(axis, [0.0, 1.0, 0.0]));
+            let e2 = unit(cross(axis, e1));
+            let rmax = rmax_by_pair[p];
+
+            let g = arrays.muscle_groups.len() as u32;
+            let first_vertex = arrays.muscle_vertices.len() as u32;
+            let group_side = if side == 0 {
+                crate::soa::SIDE_LEFT
+            } else {
+                crate::soa::SIDE_RIGHT
+            };
+
+            // Ring vertices (4 rings x ns) + two cap-centre anchor vertices.
+            for (ri, &t) in ring_t.iter().enumerate() {
+                let c = [o[0] + ax[0] * t, o[1] + ax[1] * t, o[2] + ax[2] * t];
+                let r = rmax * (0.35 + 0.65 * (std::f32::consts::PI * t).sin());
+                for j in 0..ns {
+                    let a = std::f32::consts::TAU * j as f32 / ns as f32;
+                    let radial = [
+                        e1[0] * a.cos() + e2[0] * a.sin(),
+                        e1[1] * a.cos() + e2[1] * a.sin(),
+                        e1[2] * a.cos() + e2[2] * a.sin(),
+                    ];
+                    let p = [
+                        c[0] + radial[0] * r,
+                        c[1] + radial[1] * r,
+                        c[2] + radial[2] * r,
+                    ];
+                    arrays.muscle_vertices.push(MuscleVertex {
+                        position: [p[0], p[1], p[2], 1.0],
+                        normal: [radial[0], radial[1], radial[2], 0.0],
+                        group: g,
+                        flags: 0,
+                        tendon_weight: (1.0 - (std::f32::consts::PI * t).sin()).clamp(0.0, 1.0),
+                        skin_weight: 0.25,
+                        u: j as f32 / ns as f32,
+                        v: t,
+                    });
+                    let _ = ri;
+                }
+            }
+            let origin_v = arrays.muscle_vertices.len() as u32; // cap centre = pinned anchor
+            let mut mv = MuscleVertex {
+                position: [o[0], o[1], o[2], 1.0],
+                normal: [-axis[0], -axis[1], -axis[2], 0.0],
+                group: g,
+                flags: crate::soa::MUSCLE_VERTEX_PINNED
+                    | crate::soa::MUSCLE_VERTEX_TENDON
+                    | crate::soa::MUSCLE_VERTEX_CAP
+                    | crate::soa::MUSCLE_VERTEX_ORIGIN_SIDE,
+                tendon_weight: 1.0,
+                skin_weight: 0.0,
+                u: 0.5,
+                v: 0.0,
+            };
+            arrays.muscle_vertices.push(mv);
+            let insertion_v = arrays.muscle_vertices.len() as u32;
+            mv.position = [i[0], i[1], i[2], 1.0];
+            mv.normal = [axis[0], axis[1], axis[2], 0.0];
+            mv.flags = crate::soa::MUSCLE_VERTEX_PINNED
+                | crate::soa::MUSCLE_VERTEX_TENDON
+                | crate::soa::MUSCLE_VERTEX_CAP
+                | crate::soa::MUSCLE_VERTEX_INSERTION_SIDE;
+            mv.tendon_weight = 1.0;
+            mv.v = 1.0;
+            arrays.muscle_vertices.push(mv);
+
+            // Closed proxy loft: ring quads + caps.
+            let first_triangle = arrays.muscle_triangles.len() as u32;
+            let ring_v =
+                |ri: usize, j: usize| -> u32 { first_vertex + (ri * ns + (j % ns)) as u32 };
+            for ri in 0..ring_t.len() - 1 {
+                for j in 0..ns {
+                    let a = ring_v(ri, j);
+                    let b = ring_v(ri, j + 1);
+                    let c = ring_v(ri + 1, j + 1);
+                    let d = ring_v(ri + 1, j);
+                    arrays.muscle_triangles.push([a, b, c]);
+                    arrays.muscle_triangles.push([a, c, d]);
+                }
+            }
+            for j in 0..ns {
+                arrays
+                    .muscle_triangles
+                    .push([origin_v, ring_v(0, j + 1), ring_v(0, j)]);
+                let last = ring_t.len() - 1;
+                arrays
+                    .muscle_triangles
+                    .push([insertion_v, ring_v(last, j), ring_v(last, j + 1)]);
+            }
+            let triangle_count = arrays.muscle_triangles.len() as u32 - first_triangle;
+
+            // Signed volume of the closed proxy (use absolute value).
+            let mut v6 = 0.0f64;
+            for t in &arrays.muscle_triangles[first_triangle as usize..] {
+                let a = from4v(arrays.muscle_vertices[t[0] as usize].position);
+                let b = from4v(arrays.muscle_vertices[t[1] as usize].position);
+                let c = from4v(arrays.muscle_vertices[t[2] as usize].position);
+                v6 += (a[0] as f64 * (b[1] as f64 * c[2] as f64 - b[2] as f64 * c[1] as f64)
+                    - a[1] as f64 * (b[0] as f64 * c[2] as f64 - b[2] as f64 * c[0] as f64)
+                    + a[2] as f64 * (b[0] as f64 * c[1] as f64 - b[1] as f64 * c[0] as f64))
+                    / 6.0;
+            }
+            let rest_volume_m3 = v6.abs() as f32;
+
+            // One centreline fiber (4 segments along the proxy axis).
+            let first_fiber = arrays.muscle_fibers.len() as u32;
+            let first_point = arrays.fiber_points.len() as u32;
+            let npts = 5usize;
+            for k in 0..npts {
+                let t = k as f32 / (npts - 1) as f32;
+                let p = [o[0] + ax[0] * t, o[1] + ax[1] * t, o[2] + ax[2] * t];
+                arrays.fiber_points.push([p[0], p[1], p[2], t]);
+                arrays
+                    .fiber_directions
+                    .push([axis[0], axis[1], axis[2], len / (npts - 1) as f32]);
+            }
+            arrays.muscle_fibers.push(Fiber {
+                group: g,
+                first_point,
+                point_count: npts as u32,
+                flags: crate::soa::FIBER_CENTERLINE,
+            });
+
+            // Attachments (origin, insertion) + paired pins at the anchor verts.
+            let pull = axis;
+            let origin_attachment = arrays.attachments.len() as u32;
+            arrays.attachments.push(crate::soa::Attachment {
+                muscle_group: g,
+                kind: crate::soa::KIND_ORIGIN,
+                landmark: oi as u32,
+                bone: arrays.landmarks[oi].bone,
+                position: arrays.landmarks[oi].position,
+                pull_dir: [pull[0], pull[1], pull[2], 1.0],
+                area_m2: 0.00015,
+                flags: 0,
+            });
+            let insertion_attachment = arrays.attachments.len() as u32;
+            arrays.attachments.push(crate::soa::Attachment {
+                muscle_group: g,
+                kind: crate::soa::KIND_INSERTION,
+                landmark: ii as u32,
+                bone: arrays.landmarks[ii].bone,
+                position: arrays.landmarks[ii].position,
+                pull_dir: [-pull[0], -pull[1], -pull[2], 1.0],
+                area_m2: 0.00015,
+                flags: 0,
+            });
+            arrays.pins.push(crate::soa::Pin {
+                vertex: origin_v,
+                muscle_group: g,
+                attachment: origin_attachment,
+                kind: crate::soa::KIND_ORIGIN,
+                position: arrays.landmarks[oi].position,
+                direction: [pull[0], pull[1], pull[2], 1.0],
+            });
+            arrays.pins.push(crate::soa::Pin {
+                vertex: insertion_v,
+                muscle_group: g,
+                attachment: insertion_attachment,
+                kind: crate::soa::KIND_INSERTION,
+                position: arrays.landmarks[ii].position,
+                direction: [-pull[0], -pull[1], -pull[2], 1.0],
+            });
+
+            arrays.muscle_groups.push(MuscleGroup {
+                pair: pair_base + p as u32,
+                side: group_side,
+                flags: if p == 2 {
+                    crate::soa::MUSCLE_FLAG_DEEP
+                } else {
+                    crate::soa::MUSCLE_FLAG_SUPERFICIAL
+                },
+                _reserved: 0,
+                first_vertex,
+                vertex_count: (insertion_v + 1 - first_vertex) as u32,
+                first_triangle,
+                triangle_count,
+                first_fiber,
+                fiber_count: 1,
+                origin_attachment,
+                insertion_attachment,
+                max_stress_kpa: 120.0,
+                tendon_fraction: 0.2,
+                rest_volume_m3,
+                activation_scale: 1.0,
+            });
+        }
+    }
+    Ok(group_base)
+}
+
+#[inline]
+fn from4v(p: [f32; 4]) -> [f32; 3] {
+    [p[0], p[1], p[2]]
 }

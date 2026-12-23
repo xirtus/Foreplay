@@ -81,3 +81,64 @@ fn pelvic_canal_contracts_more_than_five_percent_under_activation() {
     let best = ratio.iter().cloned().fold(f32::MAX, f32::min);
     assert!(best < 0.95, "lumen contraction below 5%: best ratio {best}");
 }
+
+#[test]
+fn pelvic_anal_canal_contracts_under_its_own_group_activation() {
+    let instance = wgpu::Instance::default();
+    let adapter = match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+        apply_limit_buckets: false,
+    })) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("skipping anal gate: no wgpu adapter ({e:?})");
+            return;
+        }
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("pelvic anal gate"),
+        required_features: wgpu::Features::empty(),
+        required_limits: wgpu::Limits::default(),
+        memory_hints: wgpu::MemoryHints::Performance,
+        trace: wgpu::Trace::default(),
+        experimental_features: wgpu::ExperimentalFeatures::disabled(),
+    }))
+    .expect("device");
+    let base = generate_anatomy(&AnatomyDna::default()).unwrap();
+    let old_skin = base.rest_positions().len();
+    let (asset, summary) = with_pelvic_system(&base, PelvicSex::Female).unwrap();
+    let group_count = asset.tissue_group_names().len();
+    let mut genny = GennyCharacter::with_config(&device, asset, &GennyConfig::pelvic()).unwrap();
+    genny.settle(&device, &queue, 1.0).unwrap();
+    let skin = genny.read_skin(&device, &queue).unwrap();
+    // Canal lumen skin is the first 40 appended verts (5 rings x 8); the anal
+    // canal lumen skin is the next 32 (4 rings x 8).
+    let anal_base = old_skin + 40;
+    let rest: Vec<f32> = (0..4)
+        .map(|k| ring_radius(&skin, anal_base, k, 8))
+        .collect();
+    assert!(rest.iter().all(|r| *r > 0.002 && r.is_finite()));
+    let mut act = vec![0.0f32; group_count];
+    act[(summary.group_base + 6) as usize] = 1.0; // anal canal wall only
+    for _ in 0..60 {
+        genny
+            .step(
+                &device,
+                &queue,
+                &foreplay_anatomy::pose::PoseSpec::rest(),
+                &act,
+                1.0 / 60.0,
+            )
+            .unwrap();
+    }
+    let after = genny.read_skin(&device, &queue).unwrap();
+    let ratio: Vec<f32> = (0..4)
+        .map(|k| ring_radius(&after, anal_base, k, 8) / rest[k])
+        .collect();
+    eprintln!("anal ring ratios under activation: {ratio:?}");
+    assert!(ratio.iter().all(|r| r.is_finite()));
+    let best = ratio.iter().cloned().fold(f32::MAX, f32::min);
+    assert!(best < 0.95, "anal contraction below 5%: best ratio {best}");
+}

@@ -170,3 +170,79 @@ fn male_shaft_distributed_bend_is_anchored_finite_and_moves() {
         );
     }
 }
+
+#[test]
+fn canonical_pelvic_muscle_lofts_are_appended_with_attachments_and_pins() {
+    let a = generate_anatomy(&AnatomyDna::default()).unwrap();
+    for sex in [PelvicSex::Female, PelvicSex::Male] {
+        let (p, _) = with_pelvic_system(&a, sex).unwrap();
+        assert_eq!(p.muscle_pair_names().len(), a.muscle_pair_names().len() + 4);
+        assert_eq!(p.muscle_groups().len(), a.muscle_groups().len() + 8);
+        assert_eq!(p.muscle_groups().len(), p.muscle_pair_names().len() * 2);
+        assert_eq!(
+            p.muscle_vertices().len(),
+            a.muscle_vertices().len() + 8 * 26
+        );
+        assert_eq!(
+            p.muscle_triangles().len(),
+            a.muscle_triangles().len() + 8 * 48
+        );
+        assert_eq!(p.attachments().len(), a.attachments().len() + 8 * 2);
+        assert_eq!(p.pins().len(), a.pins().len() + 8 * 2);
+        let guides = if matches!(sex, PelvicSex::Female) {
+            104
+        } else {
+            32
+        };
+        assert_eq!(
+            p.muscle_fibers().len(),
+            a.muscle_fibers().len() + guides + 8
+        );
+        // Names are the four expected bilateral pairs, new groups last.
+        let new_names: Vec<String> = p.muscle_pair_names()[a.muscle_pair_names().len()..]
+            .iter()
+            .map(|n| {
+                let end = n.iter().position(|b| *b == 0).unwrap_or(32);
+                String::from_utf8(n[..end].to_vec()).unwrap()
+            })
+            .collect();
+        assert_eq!(
+            new_names,
+            [
+                "bulbospongiosus",
+                "ischiocavernosus",
+                "levator_ani",
+                "transverse_perineal"
+            ]
+        );
+        for (i, g) in p.muscle_groups()[a.muscle_groups().len()..]
+            .iter()
+            .enumerate()
+        {
+            assert!(g.rest_volume_m3 > 0.0);
+            assert_eq!(g.pair as usize, a.muscle_pair_names().len() + i / 2);
+            assert_eq!(g.side, (i % 2) as u32);
+            assert!(g.fiber_count >= 1);
+            // Attachment kinds and pin linkage.
+            let ao = &p.attachments()[g.origin_attachment as usize];
+            let ai = &p.attachments()[g.insertion_attachment as usize];
+            assert_eq!(ao.kind, 0);
+            assert_eq!(ai.kind, 1);
+            assert_eq!(ao.muscle_group as usize, a.muscle_groups().len() + i);
+            assert_eq!(ai.muscle_group as usize, a.muscle_groups().len() + i);
+            let op = p
+                .pins()
+                .iter()
+                .find(|q| q.muscle_group == g.pair * 2 + g.side && q.kind == 0);
+            assert!(op.is_some());
+        }
+        // Every new pinned muscle vertex is an origin/insertion cap centre.
+        let new_mv = &p.muscle_vertices()[a.muscle_vertices().len()..];
+        let pinned = new_mv.iter().filter(|v| v.flags & 1 != 0).count();
+        assert_eq!(pinned, 16);
+    }
+    // deterministic
+    let (q1, _) = with_pelvic_system(&a, PelvicSex::Female).unwrap();
+    let (q2, _) = with_pelvic_system(&a, PelvicSex::Female).unwrap();
+    assert_eq!(q1.serialize(), q2.serialize());
+}

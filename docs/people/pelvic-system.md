@@ -249,6 +249,41 @@ let glans = ctrl.glans_center(&cage_positions);
   erection, not a shape-key stack, not a solver activation); it composes
   after the solver before skin embedding. No new named muscles.
 
+### Canonical `MuscleGroup` lofts (added) and the anal gate
+
+`with_pelvic_system` now also appends four canonical bilateral muscle pairs
+(8 `MuscleGroup` rows) after the old 86: **`bulbospongiosus`**,
+**`ischiocavernosus`**, **`levator_ani`**, **`transverse_perineal`**. Each
+row has: a closed proxy loft (4 rings × 6 sectors + 2 cap-centre anchors =
+26 vertices, 48 triangles), origin/insertion `Attachment`s anchored to the
+canonical landmarks `pubic_crest`, `ischial_tuberosity` and `coccyx`
+(perineal landmarks are not in the landmark table, so these are original
+proxy lofts between those anchors — not measured anatomy), two `Pin`s at
+the cap-centre anchor vertices, one centreline `Fiber` with 5 points,
+`rest_volume_m3`, `max_stress_kpa = 120`, `tendon_fraction = 0.2`, and
+SUPERFICIAL/DEEP flags. Deltas (both sexes): pair names 43→47, groups
+86→94, muscle vertices 3,612→3,820, triangles 6,800→7,184, 16 attachments,
+16 pins, 8 fibres. **These canonical rows are metadata for authoring/
+inspection; the VBD solver still activates tet tissue groups, not
+`MuscleGroup` rows.** The old fibre-guide appending to the last old muscle
+group's fibre range still exists (now 104 guide fibres female / 32 male);
+the canonical lofts did not replace it yet.
+
+The anal canal now has circumferential fibre guides (32 fibre runs, 64
+points, both sexes) and a new GPU test
+`pelvic_anal_canal_contracts_under_its_own_group_activation` in
+`pelvic_opening_gate.rs`: activating only group `pelvic_anal_canal_wall`
+(base+6) for 60 frames contracts the anal lumen rings by **18.71 %** max
+(ratios [0.8342, 0.8129, 0.8443, 0.8952], finite, `GennyConfig::pelvic()`).
+
+Latest numbers after these additions (all gates rerun):
+- canal contraction ratios `[0.9024, 0.8346, 0.8148, 0.8065, 0.8492]`
+  (19.35 % max vs 21.25 % before the new fibre points changed nearest-
+  fibre sampling);
+- skin coupling: max 8.98 mm, mean 1.841 mm, introitus mean |x| ratio
+  0.8892 (−11.1 %), 11,507/19,481 verts in new tets;
+- shaft bend gate unchanged (finite, root anchored, volumes positive).
+
 ## Gates
 
 | gate | result |
@@ -260,12 +295,14 @@ let glans = ctrl.glans_center(&cage_positions);
 | lumen is open tube (16 rim edges, no caps) | pass |
 | skin binds to appended tets (unit barycentric, validate) | pass |
 | GPU: activation reaches new groups, bounded, finite | pass (see probe) |
-| GPU: activation contracts the lumen ring ≥5 % | **pass** — 21.25 % max at 60 frames (`pelvic_opening_gate` test) |
-| GPU: foreplay-people external pelvic layer follows solved tets | **pass** — 19,481 verts; 11,507 in new tets; max 8.04 mm, mean 1.955 mm; introitus mean |x| −8.1 % (`pelvic_skin_coupling_gate` test) |
+| GPU: activation contracts the canal lumen ring ≥5 % | **pass** — 19.35 % max at 60 frames after the canonical muscle lofts (latest ratios [0.9024,0.8346,0.8148,0.8065,0.8492]) |
+| GPU: activation contracts the anal canal ring ≥5 % (new) | **pass** — 18.71 % max at 60 frames, activating only `pelvic_anal_canal_wall` (ratios [0.8342,0.8129,0.8443,0.8952]) |
+| GPU: foreplay-people external pelvic layer follows solved tets | **pass** — 19,481 verts; 11,507 in new tets; latest max 8.98 mm, mean 1.841 mm; introitus mean |x| ratio 0.8892 (−11.1 %) (`pelvic_skin_coupling_gate` test) |
 | default behavior unchanged (opt-in coupling) | pass — no default asset/API changes; `person.anatomy` replaced only when the caller does it |
 | product API: `PelvicSkinCoupling::corrected_mesh` end-to-end | pass (same gate test; equals corrected_layer, normals unit) |
 | shaft driver: root anchored, finite, positive volumes, no glans flip | pass (CPU test; max bend 1 rad) |
-| distinct canonical muscle lofts, erectile bodies | **not implemented** (control-group names + male shaft tet chain exist; no canonical MuscleGroup lofts / attachments) |
+| canonical pelvic MuscleGroup lofts/attachments/pins (4 pairs) | **pass** (see section above; metadata only, solver still tet groups) |
+| erectile bodies, foreskin, scrotum/testicular lobes, clitoris/hood, labia, anus quadrants | **not implemented** (anal canal group is dynamic; no named quadrant tet groups yet) |
 | external skin fusion with the fixed foreplay-people vulva/penis (mesh-level topology cut, introitus continuity) | **not implemented** — coupling is by per-vertex tet correction only (this pass) |
 | performance | not benchmarked yet; GPU probe run ≈ seconds, asset validation build 0.15 s in debug test |
 
