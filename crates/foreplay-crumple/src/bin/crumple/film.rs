@@ -131,7 +131,7 @@ fn shots() -> Vec<Shot> {
         Shot { name: "wall", real: 0.130, film: 3.75, from: cam([4.2, 1.25, 0.6], [0.0, 0.55, -0.4], 38.0), to: cam([3.4, 1.55, -0.6], [0.0, 0.50, -0.1], 38.0) },
         Shot { name: "rear", real: 0.130, film: 3.25, from: cam([3.9, 1.5, -4.4], [0.0, 0.5, -2.0], 38.0), to: cam([3.2, 1.7, -3.9], [0.0, 0.5, -1.2], 38.0) },
         Shot { name: "side", real: 0.200, film: 3.25, from: cam([2.4, 2.4, 3.2], [-0.1, 0.45, -0.7], 42.0), to: cam([3.4, 2.1, 2.7], [0.6, 0.45, -0.7], 42.0) },
-        Shot { name: "roll", real: 0.900, film: 4.25, from: cam([7.0, 1.7, 5.6], [0.6, 0.7, -0.8], 34.0), to: cam([10.5, 1.9, 5.4], [6.0, 0.6, -0.8], 34.0) },
+        Shot { name: "roll", real: 1.500, film: 6.5, from: cam([6.4, 1.7, 6.4], [0.0, 0.7, -0.8], 34.0), to: cam([4.4, 1.8, 6.0], [0.0, 0.5, -0.8], 34.0) },
     ]
 }
 
@@ -214,6 +214,12 @@ pub fn film(a: &Args) -> Result<(), Box<dyn Error>> {
         if !want(s.name) {
             continue;
         }
+        // the camera goes along with a rolling car, smoothly
+        let middle: Vec<f32> = kept.iter().map(|m| m.middle().x).collect();
+        let along = |n: usize| {
+            let near = &middle[n.saturating_sub(14)..(n + 15).min(middle.len())];
+            Vec3::X * if s.name == "roll" { near.iter().sum::<f32>() / near.len() as f32 } else { 0.0 }
+        };
         for (n, m) in kept.iter().enumerate().step_by(every) {
             // a film that was broken off goes on where it stopped
             let to = out.join(format!("{}-{}-{n:04}.png", i + 1, s.name));
@@ -232,7 +238,7 @@ pub fn film(a: &Args) -> Result<(), Box<dyn Error>> {
                 paint::solid(&mut scene, &sled(*at, w.normal), Look { base: Vec3::new(0.62, 0.36, 0.02), rough: 0.5, dust: 0.2, ..Look::default() });
             }
             let k = ease(0.0, 1.0, n as f32 / frames as f32);
-            let look_at = s.from.look_at.lerp(s.to.look_at, k) + Vec3::Y * 0.5 * (tall - 1.0);
+            let look_at = s.from.look_at.lerp(s.to.look_at, k) + Vec3::Y * 0.5 * (tall - 1.0) + along(n);
             let c = Camera { eye: look_at + (s.from.eye.lerp(s.to.eye, k) - s.from.look_at.lerp(s.to.look_at, k)) * tall, look_at, fov: s.from.fov + (s.to.fov - s.from.fov) * k, lens: 0.0 };
             picture(&scene, &sky, &c, size, samples, &to)?;
         }
