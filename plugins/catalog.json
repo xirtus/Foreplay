@@ -2394,7 +2394,7 @@
       "crates/foreplay-rail/README.md"
     ],
     "repo": "",
-    "notes": "The steam train and the subway are built on this. In the game: suprasurfer_island --level trail-island --spawn station (or train, footplate). Tests: cargo test -p foreplay-rail."
+    "notes": "The steam train and the subway are built on this. In the game: suprasurfer_island --level trail-island --spawn station (or train, dining, sleeping, footplate). Tests: cargo test -p foreplay-rail."
   },
   {
     "id": "raindrops",
