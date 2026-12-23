@@ -34,6 +34,34 @@ pub struct WearAt {
     pub cell_m: f32,
 }
 
+/// A line of its own for each side of the road, `-1..=1`.
+fn wander(along_m: f32, lateral_m: f32, period: f32, seed: u32) -> f32 {
+    let side = if lateral_m < 0.0 { 0.0 } else { 211.0 };
+    fractal(along_m, side, period, 3, seed)
+}
+
+/// Where the middle of a car runs, off the middle of the road (m). Both its wheels follow, so ruts
+/// swerve together. `car` 0 is the usual line, 1 the one drivers take when that is full of water.
+fn swerve(at: &WearAt, car: u32) -> f32 {
+    let line = |period, n: u32| fractal(at.along_m, 53.0 * car as f32, period, 2, at.seed ^ n);
+    let reach = at.half_width_m * at.rough;
+    let wide = [0.62, 0.95][car.min(1) as usize];
+    (reach * (wide * line(15.0, 0x71) + 0.16 * line(5.2, 0x72)))
+        .clamp(-0.42 * at.half_width_m, 0.42 * at.half_width_m)
+}
+
+/// Distance from the middle of the nearer wheel rut of `car`, outward positive (m).
+fn from_wheel_of(at: &WearAt, car: u32) -> f32 {
+    let x = at.lateral_m - swerve(at, car);
+    let slack = wander(at.along_m, x, 7.0, at.seed ^ 0x63);
+    x.abs() - at.half_width_m * 0.47 - 0.05 * slack
+}
+
+/// Distance from the middle of the nearer wheel rut on the usual line, outward positive (m).
+pub(super) fn from_wheel(at: &WearAt) -> f32 {
+    from_wheel_of(at, 0)
+}
+
 /// Ruts, potholes, rain channels, humps and lean of an unpaved road. The same call gives the shape
 /// to draw and the shape to drive on.
 #[must_use]
@@ -48,24 +76,34 @@ pub fn wear(at: WearAt) -> Worn {
         cell_m: cell,
     } = at;
     let away = x.abs();
-    let side = if x < 0.0 { 0.0 } else { 1.0 };
-    let line = |period, n: u32| fractal(s, 211.0 * side, period, 3, seed ^ n);
+    let line = |period, n: u32| wander(s, x, period, seed ^ n);
     // A feature narrower than the grid can hold would only alias.
     let fits = |width: f32| 1.0 - smoothstep(0.45, 1.1, cell / width);
     let inside = 1.0 - smoothstep(half * 0.95, half * 1.2, away);
 
+    // Some stretches are beaten to pieces, others lie nearly smooth for a few metres.
+    let shaken = 0.22 + 1.1 * smoothstep(-0.30, 0.35, fractal(s, 0.0, 19.0, 2, seed ^ 0x73));
+
     // The road leans one way and then the other, and heaves under the wheels.
     let lean = 0.13 * rough * fractal(s, 0.0, 23.0, 2, seed ^ 0x61);
-    let heave = 0.42 * rough * fractal(s, x, 4.6, 3, seed ^ 0x62) * fits(1.2);
+    let heave = 0.46 * rough * shaken * fractal(s, x, 4.6, 3, seed ^ 0x62) * fits(1.2);
     let mut relief = x * lean + heave;
 
     // Wheels wander, and the rut is deepest where the ground stays wet.
-    let wheel = half * 0.49 + (0.05 + 0.30 * rough) * line(11.0, 0x63);
-    let from_wheel = (away - wheel).abs();
-    let rut_width = 0.17 + 0.10 * rough;
-    let rut = (1.0 - smoothstep(rut_width * 0.35, rut_width * 1.5, from_wheel)) * fits(0.4);
-    let soft = (0.55 + 1.7 * line(16.0, 0x64)).clamp(0.12, 1.5);
-    relief -= rut * (0.02 + 0.20 * rough * soft);
+    let from_wheel_m = from_wheel(&at);
+    let from_wheel = from_wheel_m.abs();
+    let rut_width = (0.17 + 0.10 * rough) * (1.0 + 0.45 * rough * line(6.0, 0x74));
+    let pressed = |d: f32| (1.0 - smoothstep(rut_width * 0.35, rut_width * 1.5, d)) * fits(0.4);
+    // Deep in soft ground, hardly there where the road is stony.
+    let soft = (0.50 + 2.3 * line(12.0, 0x64)).clamp(0.05, 1.7);
+    let mut rut = pressed(from_wheel);
+    let mut depth = rut * (0.02 + 0.20 * rough * soft);
+    // Where the usual line got too deep, drivers made a second one beside it.
+    let split = rough * smoothstep(-0.05, 0.30, fractal(s, 0.0, 17.0, 2, seed ^ 0x75));
+    let second = pressed(from_wheel_of(&at, 1).abs()) * split;
+    depth = depth.max(second * 0.15);
+    rut = rut.max(second * 0.8);
+    relief -= depth;
     // Mud squeezed out beside the rut.
     let lip = 1.0 - smoothstep(0.0, 0.16, (from_wheel - rut_width * 1.7).abs());
     relief += lip * 0.05 * rough * soft * fits(0.4);
@@ -123,7 +161,7 @@ pub fn wear(at: WearAt) -> Worn {
     }
     Worn {
         relief_m: relief,
-        from_wheel_m: away - wheel,
+        from_wheel_m,
         packed: (rut * 0.9 + 0.35 * inside * (1.0 - ridge)).min(1.0) * (1.0 - 0.5 * washed),
         washed: washed * 0.8,
     }

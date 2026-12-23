@@ -45,6 +45,7 @@ pub const SETS: &[(&str, &[Landmark])] = &[
     ("Skyline", crate::skyline_kit::SET),
     ("Washington", crate::us_landmarks::WASHINGTON),
     ("New York", crate::us_landmarks::NEW_YORK),
+    ("Great mosques", crate::mosque_ottoman::SET),
     ("London", crate::city_london::SET),
     ("Paris", crate::city_paris::SET),
     ("Berlin", crate::city_berlin::SET),

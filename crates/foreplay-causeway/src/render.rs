@@ -174,7 +174,8 @@ struct GpuCell {
 struct GpuPlot {
     h: [f32; 4],
     share: u32,
-    bare: f32,
+    /// Bare rock, and in 2 m the distance from the middle of the nearer wheel rut.
+    bare: u32,
     /// Across, in 4 m, and along, in 256 m and then over again.
     path: u32,
     /// Half width in 2 m, wear, pressed, whose path in quarters.
@@ -472,7 +473,7 @@ impl Renderer {
             let on = (p.on / 256.0).rem_euclid(1.0) * 65535.0;
             u32::from(across.round() as i16 as u16) | u32::from(on as u16) << 16
         };
-        let plots: Vec<GpuPlot> = land.iter().flat_map(|l| &l.plots).map(|p| GpuPlot { h: [p.h, p.u, p.s, p.water], share: four([p.hard, p.tone, p.green, p.loose]), bare: p.bare, path: path(p), worn: four([p.half / 2.0, p.trod, p.packed, f32::from(p.tread as u8) * 0.25]) }).collect();
+        let plots: Vec<GpuPlot> = land.iter().flat_map(|l| &l.plots).map(|p| GpuPlot { h: [p.h, p.u, p.s, p.water], share: four([p.hard, p.tone, p.green, p.loose]), bare: (p.bare.clamp(0.0, 1.0) * 65535.0) as u32 | u32::from(((p.wheel / 2.0).clamp(-1.0, 1.0) * 32767.0) as i16 as u16) << 16, path: path(p), worn: four([p.half / 2.0, p.trod, p.packed, f32::from(p.tread as u8) * 0.25]) }).collect();
         let q = &road.build;
         Loaded {
             road: GpuRoad {

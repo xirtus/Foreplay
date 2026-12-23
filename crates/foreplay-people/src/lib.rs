@@ -57,12 +57,14 @@ mod body_form;
 mod body_frame;
 pub mod body_layers;
 pub mod body_shape;
+pub mod body_wrap;
 pub mod body_types;
 mod breast;
 pub mod extremities;
 pub mod face;
 pub mod inner_body;
 pub mod inner_rig;
+pub mod jiggle;
 pub mod life;
 pub mod living;
 pub mod loose;
@@ -87,6 +89,7 @@ pub use foreplay_motion::own::Style;
 pub use inner_body::{
     BodyScan, CREDIT as BODY_SCAN_CREDIT, Fibre, InnerBody, Part, Tissue, landmarks,
 };
+pub use jiggle::{Jiggle, JiggleControls, JiggleDrive, breath_field, breathe};
 pub use life::{Hormones, Life};
 pub use motion::Motion;
 pub use living::{LivingSkin, SkinControls};

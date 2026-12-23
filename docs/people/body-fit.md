@@ -49,10 +49,42 @@ Blender when it is installed (else export glTF first). Any units (m, cm, mm, inc
 facing, T-pose, A-pose or arms down, any mesh layout, welded or not.
 
 Options: `--name`, `--sex woman|man|0..1` (default: the fit decides), `--height METRES` (when the
-units are odd), `--fat 0.25` (sets the preset's mass, not its shape), `--yes`, `--no-open`.
+units are odd), `--fat 0.25` (sets the preset's mass, not its shape), `--wrap` (below), `--yes`,
+`--no-open`.
 
 Best results: one person, standing, in underwear or sportswear, hair off the shoulders. Clothes and
 long hair count as body. Hands, feet, head and face are not fitted (faces have their own tools).
+
+## Wrap: the same body, not just the same measures (`--wrap`)
+Sliders match tape measures and outlines to a centimetre or two, but not the surface between them:
+the shape of a chest, a stomach or a face is finer than any slider. `--wrap` lays our fitted body onto
+the model's skin and keeps the difference as one smooth offset per vertex of our own mesh, in our
+rest pose (`crates/foreplay-people/src/body_wrap.rs`):
+
+1. Each shoulder, elbow, hip and knee is turned until that limb's skin lies on the model's.
+2. Our skin is pulled onto the model's (closest points both ways, mostly along the surface normal),
+   held together by a stiffness that is eased off round by round, and made stiffer wherever the
+   skin starts to fold. Hands ride along on the arms; skin tucked inside the mouth and behind the ears
+   is not matched; between the legs only the broad shape is followed (the skin there is 40 times
+   stiffer), so no detail comes across and our body stays smooth. A pull along our own skin's normal
+   reaches across gaps that closest points miss, such as an armpit or a thigh gap that sits higher
+   than ours. Holes in the model (skin cut away under an add-on piece) are never matched.
+3. The offsets are turned back through each vertex's bones into our rest pose and saved as
+   `NAME.fpwrap` (110 KB, tenths of a millimetre). `BodyPreset::load` reads it beside `NAME.fpbody`,
+   and `preset.person(seed)` adds it on top of the sliders, so the body poses, animates and dresses
+   like any other person. `preset.without_wrap()` gives the slider body alone.
+
+On a sculpted test model the average gap between the skins drops from about 9 mm to about 1 mm (chest,
+stomach, face and back 1 to 2 mm), and the preset rebuilds the wrapped body exactly.
+
+**A wrap is close to a copy of the model's shape.** Only wrap models you made yourself, CC0 models,
+or models whose owner lets you; the script asks before it wraps. The `.fpbody` alone stays numbers
+only and can be shared without its wrap.
+
+```rust
+let preset = BodyPreset::load(Path::new("Coach.fpbody"))?;   // with Coach.fpwrap if there
+let person = preset.person(seed)?;
+```
 
 ## Rules
 - **Adults only.** The tool says so and asks before it runs; results stay inside our adult range.
