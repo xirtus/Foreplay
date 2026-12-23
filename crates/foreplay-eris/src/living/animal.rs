@@ -7,17 +7,17 @@ use crate::living::mind::Offer;
 use crate::living::minds::{Wild, wild};
 use crate::living::nature::Season;
 use crate::living::story::What;
-use crate::living::world::World;
+use crate::living::world::{Purse, World};
 
 impl World {
-    fn species(&self, id: Id) -> Species {
+    pub(crate) fn species(&self, id: Id) -> Species {
         match self.beings[id as usize].soul {
             Soul::Animal(s) => s,
             Soul::Person(_) => unreachable!("{id} is a person"),
         }
     }
 
-    fn fear_of(&self, id: Id, place: PlaceId) -> f32 {
+    pub(crate) fn fear_of(&self, id: Id, place: PlaceId) -> f32 {
         self.beings[id as usize]
             .fear
             .iter()
@@ -54,6 +54,9 @@ impl World {
         } else {
             n.hours.activity_weight(hour(now))
         };
+        if self.is_pet(id) {
+            return self.weigh_pet(id, awake);
+        }
         let known = [
             (f.hunger, hunger),
             (f.thirst, b.thirst),
@@ -268,7 +271,25 @@ impl World {
                 }
             }
         }
-        if s == Species::Coyote && dark(now) > 0.7 && hunger > 0.5 && self.hens[town as usize] > 0 {
+        // What people leave out smells of food, once the streets are empty.
+        // Bears come into town when there is too little outside.
+        let bold = if s == Species::Bear { 0.6 } else { 0.3 };
+        if n.scavenges && hunger > bold && (dark(now) > 0.6 || s == Species::Crow) {
+            // The shy ones stay out of the streets.
+            let reach = if s == Species::Coyote { 700.0 } else { 1800.0 };
+            for (p, smell, far) in self.scents(id, reach) {
+                let fear = self.fear_of(id, p) + if n.mass > 10.0 { 0.25 } else { 0.0 };
+                add(
+                    t.nose,
+                    Act::Nose,
+                    p,
+                    25 * MINUTE,
+                    &[Why::Hungry, Why::SmellsFood],
+                    &[(f.fear, fear), (f.far, far), (f.lure, smell.min(1.0))],
+                );
+            }
+        }
+        if s == Species::Coyote && dark(now) > 0.7 && hunger > 0.3 && self.hens[town as usize] > 0 {
             for p in self.land.in_town(town, PlaceKind::Farm) {
                 let whim = (id as f32 * 0.53 + (now / (9 * HOUR)) as f32 * 0.271).fract();
                 add(
@@ -288,6 +309,126 @@ impl World {
         out
     }
 
+    /// Cats and dogs: home, the bowl, and whatever is going on in the street.
+    fn weigh_pet(&mut self, id: Id, awake: f32) -> Vec<Offer> {
+        let Wild {
+            facts: f, tasks: t, ..
+        } = wild();
+        let s = self.species(id);
+        let (now, b) = (self.now, &self.beings[id as usize]);
+        let (at, town, owner) = (b.at, b.town, b.owner);
+        let known = [
+            (f.hunger, b.hunger),
+            (f.thirst, b.thirst),
+            (f.tired, b.tired),
+            (f.awake, awake),
+            (f.skill, 0.0),
+        ];
+        let (hunger, thirst) = (b.hunger, b.thirst);
+        let home = self.pet_home(id).unwrap_or(at);
+        let here = self.land.places[at as usize].pos;
+        let metres = |p: PlaceId| self.land.places[p as usize].pos.distance(here);
+        let offer = |task, act, place, lasts, why: &[Why], with: &[(FactId, f32)]| Offer {
+            task,
+            plan: Plan {
+                act,
+                place,
+                lasts,
+                why: why.to_vec(),
+            },
+            with: with.to_vec(),
+        };
+        let mut out = vec![offer(
+            t.rest,
+            Act::Rest,
+            home,
+            90 * MINUTE + (id % 5) * 11 * MINUTE,
+            &[Why::Safe],
+            &[],
+        )];
+        if thirst > 0.2 {
+            out.push(offer(
+                t.drink,
+                Act::Drink,
+                home,
+                3 * MINUTE,
+                &[Why::Thirsty],
+                &[(f.fear, 0.0)],
+            ));
+        }
+        if hunger > 0.15 {
+            // The bowl is full while there is something for it.
+            if owner.is_none_or(|o| self.who(o).money > 200 || self.who(o).larder > 0) {
+                let with = [(f.far, metres(home))];
+                out.push(offer(
+                    t.bowl,
+                    Act::Bowl,
+                    home,
+                    8 * MINUTE,
+                    &[Why::Hungry],
+                    &with,
+                ));
+            }
+            for (p, smell, far) in self.scents(id, 600.0) {
+                let with = [
+                    (f.fear, self.fear_of(id, p)),
+                    (f.far, far),
+                    (f.lure, smell.min(1.0)),
+                ];
+                let why = [Why::Hungry, Why::SmellsFood];
+                out.push(offer(t.nose, Act::Nose, p, 10 * MINUTE, &why, &with));
+            }
+        }
+        // A dog goes where its owner is. A cat goes where it likes.
+        let whim = |p: PlaceId| {
+            (id as f32 * 0.37 + p as f32 * 0.61 + (now / (3 * HOUR)) as f32 * 0.283).fract()
+        };
+        let mut goals: Vec<(PlaceId, f32)> = Vec::new();
+        match (s, owner) {
+            (Species::Dog, Some(o)) => {
+                let o = &self.beings[o as usize];
+                if o.trip.is_none() && matches!(o.act, Act::Park | Act::Idle | Act::Fish | Act::Bar)
+                {
+                    goals.push((o.at, 1.0));
+                }
+            }
+            _ => goals.extend(
+                self.land.towns[town as usize]
+                    .places
+                    .clone()
+                    .filter(|&p| metres(p) < 500.0 && !matches!(self.kind(p), PlaceKind::Police))
+                    // Where there is company at night, and something falls off the table.
+                    .map(|p| match self.kind(p) {
+                        PlaceKind::Bar | PlaceKind::Diner => (p, 0.35),
+                        _ => (p, 0.0),
+                    }),
+            ),
+        }
+        goals.sort_by(|a, b| (whim(b.0) + b.1).total_cmp(&(whim(a.0) + a.1)));
+        for &(p, lure) in goals.iter().take(2) {
+            let with = [
+                (f.fear, self.fear_of(id, p)),
+                (f.luck, whim(p)),
+                (f.lure, lure),
+            ];
+            let lasts = 35 * MINUTE + (id % 7) * 5 * MINUTE;
+            out.push(offer(t.roam, Act::Roam, p, lasts, &[Why::Bored], &with));
+        }
+        let brain = &mut self.beings[id as usize].brain;
+        for (fact, raw) in known {
+            brain.set(fact, raw);
+        }
+        out
+    }
+
+    fn eats_at_home(&mut self, id: Id) {
+        if let Some(o) = self.beings[id as usize].owner {
+            self.pay(Purse::Person(o), Purse::Outside, 90);
+        }
+        self.beings[id as usize].hunger = 0.0;
+        self.tally.meals += 1;
+    }
+
     pub(crate) fn begin_animal(&mut self, id: Id, plan: Plan) {
         let here = plan.place;
         self.start(id, plan.act, plan.lasts);
@@ -296,6 +437,9 @@ impl World {
 
     /// Somebody new is here. Hunters look at prey, prey looks for hunters.
     fn meet_wild(&mut self, id: Id, here: PlaceId) {
+        if self.is_pet(id) && !self.kind(here).wild() {
+            return;
+        }
         let others: Vec<Id> = self.land.places[here as usize]
             .here
             .iter()
@@ -444,6 +588,9 @@ impl World {
     }
 
     fn meet_human(&mut self, id: Id, person: Id, here: PlaceId) {
+        if self.is_pet(id) {
+            return;
+        }
         let s = self.species(id);
         if matches!(
             self.beings[person as usize].act,
@@ -552,7 +699,14 @@ impl World {
                 self.land.places[at as usize].scraps -= ate;
                 let b = &mut self.beings[id as usize];
                 b.hunger = (b.hunger - ate / 1.2).max(0.0);
-                self.note(What::Bins, id, None, Some(at), 0, 0);
+                // Whoever cooked too much is why it is there.
+                let cook = self
+                    .jobs
+                    .iter()
+                    .filter(|j| j.place == at)
+                    .find_map(|j| j.holder);
+                let why = cook.map_or(0, |c| self.beings[c as usize].threads.work);
+                self.note(What::Bins, id, cook, Some(at), why, 0);
             }
             Act::Hens => {
                 let awake = self.land.places[at as usize]
@@ -567,13 +721,22 @@ impl World {
                     self.hens[town as usize] -= 1;
                     self.beings[id as usize].hunger =
                         (self.beings[id as usize].hunger - 0.7).max(0.0);
-                    self.note(What::TookHen, id, None, Some(at), 0, 0);
+                    let why = self.beings[id as usize].threads.body;
+                    let e = self.note(What::TookHen, id, None, Some(at), why, 0);
+                    self.may_lay_bait(at, id, e);
                     if self.rng.chance(0.4) {
                         self.frighten(id, at, 0.9);
                     }
                 }
             }
-            Act::Rest => self.maybe_breed(id, s),
+            Act::Rest => {
+                self.licks_itself(id);
+                if self.beings[id as usize].alive && !self.is_pet(id) {
+                    self.maybe_breed(id, s);
+                }
+            }
+            Act::Nose => self.follows_nose(id, at),
+            Act::Bowl => self.eats_at_home(id),
             _ => {}
         }
     }

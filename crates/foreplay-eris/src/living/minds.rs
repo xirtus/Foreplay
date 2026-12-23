@@ -360,7 +360,7 @@ table! {
 
 table! {
     WildTasks of TaskId:
-    rest, drink, graze, forage, carcass, hunt, mouse, catch, bins, hens,
+    rest, drink, graze, forage, carcass, hunt, mouse, catch, bins, hens, nose, bowl, roam,
 }
 
 #[derive(Debug)]
@@ -491,6 +491,27 @@ pub fn wild() -> &'static Wild {
                     .pull(-0.2, f.far, line()),
             ),
             bins: m.task(named("search the bins", hungry(1.05)).pull(-0.5, f.fear, line())),
+            nose: m.task(
+                named("follow a smell", hungry(0.95))
+                    .pull(0.25, f.lure, line())
+                    .pull(-0.5, f.fear, line())
+                    .pull(-0.3, f.far, line()),
+            ),
+            bowl: m.task(named("eat at home", hungry(1.0)).pull(-0.1, f.far, line())),
+            roam: m.task(
+                Task::new("look around")
+                    .base(0.2)
+                    .pull(0.35, f.luck, line())
+                    .pull(0.2, f.lure, line())
+                    .pull(-0.4, f.fear, line())
+                    .gate(
+                        f.awake,
+                        Curve::Line {
+                            at0: 0.35,
+                            at1: 1.0,
+                        },
+                    ),
+            ),
             hens: m.task(
                 named("take a hen", hungry(0.8))
                     .pull(0.4, f.luck, line())

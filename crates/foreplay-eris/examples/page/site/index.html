@@ -57,9 +57,9 @@ import init,{Town} from './eris_page.js';
 const $=i=>document.getElementById(i),cv=$('c'),g=cv.getContext('2d');
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const SPEED=[['Pause',0],['Watch',24],['Quick',240],['Fast',2400],['Very fast',14400]];
-const KIND=['Deer','Rabbit','Raccoon','Coyote','Puma','Hawk','Owl','Crow','Bear'];
-const COAT=['#a8713c','#d9c4a0','#6e6a70','#b58a56','#cf9a4e','#7d5230','#cbb798','#1c1b22','#4a3324'];
-const SIZE=[1.5,.7,.8,1.05,1.5,.8,.8,.6,1.9];
+const KIND=['Deer','Rabbit','Raccoon','Coyote','Puma','Hawk','Owl','Crow','Bear','Cat','Dog'];
+const COAT=['#a8713c','#d9c4a0','#6e6a70','#b58a56','#cf9a4e','#7d5230','#cbb798','#1c1b22','#4a3324','#e08a3c','#c9a36a'];
+const SIZE=[1.5,.7,.8,1.05,1.5,.8,.8,.6,1.9,.55,.85];
 const PEOPLE=['#fff8e4','#ffd34d','#3f7bff','#ff3b30','#ff9a3c','#c9c9d6','#ff9ad0','#8d8d99'];
 let town,land,speed=1,tab='log',follow=-1,seen=1,view={x:240,y:-20,z:1.3},standing=false,visitor=null,trees=[],last=0,bodies=[],panel=0,cars={};
 
@@ -124,6 +124,8 @@ function draw(){
  for(const t of trees){g.fillStyle='rgba(20,30,20,.22)';g.beginPath();g.arc(t[0]+1.4,-t[1]+1.8,t[2],0,7);g.fill()}
  for(const t of trees){g.fillStyle=t[3]?c2('#8fae4f','#25433d'):c2('#4c7a41','#17332f');g.beginPath();g.arc(t[0],-t[1],t[2],0,7);g.fill();g.fillStyle=t[3]?c2('#a9c468','#2d4d45'):c2('#5f8f4e','#1d3d37');g.beginPath();g.arc(t[0]-t[2]*.25,-t[1]-t[2]*.28,t[2]*.6,0,7);g.fill()}
  if(view.z>.9)for(const l of land.lights){g.fillStyle=town.green(l[0],l[1])?'#39d98a':'#ff5148';g.beginPath();g.arc(l[2],-l[3],.9,0,7);g.fill()}
+ // What lies about: liquor, glass, blood, oil, coolant, food, trash, vomit, soap, bait, pills, chocolate, a purse.
+ if(view.z>.8){const l=town.lying();for(let i=0;i<l.length;i+=3){const k=l[i],r=Math.max(.7,2.6/view.z),x=l[i+1],y=-l[i+2];g.fillStyle=['#d9a441','#c8f1f5','#a3202a','#17181c','#4be07a','#d98b4a','#6f6a55','#b9c24a','#bfe3ff','#8c1d3a','#ffffff','#5a3420','#ff4fa3'][k];g.beginPath();if(k==1)for(let j=0;j<3;j++){const a=j*2.1+i;g.moveTo(x+Math.cos(a)*r,y+Math.sin(a)*r);g.lineTo(x+Math.cos(a+.7)*r*.4,y+Math.sin(a+.7)*r*.4);g.lineTo(x+Math.cos(a-.6)*r*.5,y+Math.sin(a-.6)*r*.5)}else{g.ellipse(x,y,r,r*.7,i,0,7);g.ellipse(x+r*.8,y+r*.3,r*.5,r*.35,i,0,7)}g.fill()}}
  // Everybody.
  const b=town.beings(),cc=town.cars();cars={};for(let i=0;i<cc.length;i+=3)cars[cc[i]]=[cc[i+1],cc[i+2]];
  bodies=b;const small=Math.max(1,2.1/view.z);
