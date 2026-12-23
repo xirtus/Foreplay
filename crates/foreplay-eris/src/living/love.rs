@@ -15,6 +15,7 @@ use crate::living::rng::Rng;
 use crate::living::story::{EventId, What};
 use crate::living::ways::Vice;
 use crate::living::world::{Purse, World};
+use serde::{Deserialize, Serialize};
 
 /// Two who said a time and a place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,7 +55,7 @@ pub struct Heart {
 }
 
 /// A child at home.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Kid {
     pub name: String,
     pub parents: [Id; 2],
@@ -71,7 +72,7 @@ impl Kid {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Funeral {
     pub who: Id,
     pub place: PlaceId,
@@ -879,6 +880,7 @@ impl World {
     pub(crate) fn leave_behind(&mut self, id: Id, e: EventId) {
         let town = self.beings[id as usize].town;
         let partner = self.who_mut(id).heart.partner.take();
+        self.pass_on_pets(id, partner);
         let near: Vec<Id> = (0..self.beings.len() as Id)
             .filter(|&o| o != id && self.is_person(o) && self.beings[o as usize].alive)
             .collect();
@@ -1006,7 +1008,7 @@ impl World {
                 Close::HoldHands,
                 Close::Kiss,
             ][turn as usize],
-            (Act::Idle, Act::Idle) if self.who(id).home == Some(b.at) => {
+            (Act::Idle, Act::Idle) if [id, o].iter().any(|&p| self.who(p).home == Some(b.at)) => {
                 [Close::Cuddle, Close::Cuddle, Close::Dance, Close::Kiss][turn as usize]
             }
             _ => return None,

@@ -12,6 +12,7 @@ use crate::living::life::*;
 use crate::living::nature::Season;
 use crate::living::story::{EventId, What};
 use crate::living::world::{Purse, World};
+use serde::{Deserialize, Serialize};
 
 /// Cents, when food costs what it usually does.
 pub const MEAL_OUT: i64 = 1_400;
@@ -34,7 +35,7 @@ const FARM_HOURS: f32 = 34.0;
 /// Above this price traders find the town worth the drive.
 const TRADERS: f32 = 1.4;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Market {
     /// Meals in store.
     pub food: f32,
@@ -145,8 +146,12 @@ impl World {
         m.food -= spare;
         // What the town does not need is sold away, cheaper.
         let away = (spare * WHOLESALE as f32 * 0.8) as i64;
+        let farm = self.farm(town).is_some();
         let m = &mut self.markets[t];
-        if m.open_road && m.price > TRADERS {
+        if m.open_road && !farm {
+            // In the middle of a city lorries fill the stores every night.
+            m.food = m.food.max(keep);
+        } else if m.open_road && m.price > TRADERS {
             m.food += m.eaten * (m.price - TRADERS + 0.5);
         }
         m.reprice(season);

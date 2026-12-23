@@ -7,6 +7,7 @@
 use crate::living::nature::Small;
 use crate::living::rng::Rng;
 use bevy_math::Vec2;
+use std::collections::BTreeMap;
 use std::collections::BinaryHeap;
 
 pub type PlaceId = u32;
@@ -126,6 +127,8 @@ pub struct House {
 #[derive(Clone, Debug)]
 pub struct Town {
     pub name: String,
+    /// What a home here costs, as a multiple of the usual.
+    pub worth: f32,
     pub places: std::ops::Range<u32>,
 }
 
@@ -259,6 +262,19 @@ const STREETS: [&str; 8] = [
     "Elm", "Canal", "Mercy", "Mill", "Orchard", "Station", "Church", "Lake",
 ];
 
+/// The name of a town, or of one quarter of a city.
+pub fn quarter_name(i: usize) -> String {
+    const PARTS: [&str; 12] = [
+        "", "North ", "South ", "East ", "West ", "Old ", "New ", "Upper ", "Lower ", "Little ",
+        "Great ", "Far ",
+    ];
+    let name = format!("{}{}", PARTS[i / 12 % 12], TOWNS[i % 12]);
+    match i / 144 {
+        0 => name,
+        n => format!("{name} {}", n + 1),
+    }
+}
+
 impl Land {
     /// `towns` towns with `homes` homes each, joined by country roads.
     pub fn grow(seed: u64, towns: usize, homes: usize) -> Self {
@@ -268,7 +284,7 @@ impl Land {
         let mut gates: Vec<(NodeId, NodeId)> = Vec::new();
         for t in 0..towns {
             let at = Vec2::new((t % wide) as f32 * 2600.0, (t / wide) as f32 * 2600.0);
-            gates.push(land.town(&mut rng, t, homes, at));
+            gates.push(land.town(&mut rng, t, homes, at, true));
         }
         for t in 0..towns {
             if t % wide + 1 < wide && t + 1 < towns {
@@ -280,6 +296,34 @@ impl Land {
         }
         land.finish();
         land
+    }
+
+    /// One neighborhood of a city, number `i`. Its south-west corner stands at `at`.
+    /// `edge` gives it a farm, woods and water.
+    pub fn quarter(seed: u64, i: usize, homes: usize, at: Vec2, edge: bool) -> Self {
+        let mut land = Self::default();
+        let mut rng = Rng::new(seed ^ 0x1a4d ^ (i as u64) << 24);
+        land.town(&mut rng, i, homes, at, edge);
+        land.finish();
+        land
+    }
+
+    /// Streets from west to east and from south to north for so many homes.
+    fn grid(homes: usize) -> (usize, usize) {
+        // Two lots a side on every block.
+        let lots = homes + SHOPS.len() + 1;
+        let cols = (((lots as f32 / 8.0).sqrt() * 1.3).ceil() as usize).max(3);
+        let mut rows = 3;
+        while (cols - 1) * rows * 4 + cols * (rows - 1) * 2 < lots {
+            rows += 1;
+        }
+        (cols, rows)
+    }
+
+    /// How much room a quarter takes, with the street to the next one (m).
+    pub fn span(homes: usize) -> Vec2 {
+        let (cols, rows) = Self::grid(homes);
+        Vec2::new(cols as f32 * 118.0, rows as f32 * 96.0)
     }
 
     /// Call once every road is in, when a game builds its own land.
@@ -329,6 +373,7 @@ impl Land {
         }
         land.towns.push(Town {
             name: name.into(),
+            worth: 1.0,
             places: 0..spots.len() as u32,
         });
         land
@@ -391,16 +436,17 @@ impl Land {
         house
     }
 
-    fn town(&mut self, rng: &mut Rng, t: usize, homes: usize, at: Vec2) -> (NodeId, NodeId) {
+    fn town(
+        &mut self,
+        rng: &mut Rng,
+        t: usize,
+        homes: usize,
+        at: Vec2,
+        country: bool,
+    ) -> (NodeId, NodeId) {
         let first = self.places.len() as u32;
         let shops = SHOPS.len() + 1;
-        // Two lots a side on every block.
-        let lots = homes + shops;
-        let cols = (((lots as f32 / 8.0).sqrt() * 1.3).ceil() as usize).max(3);
-        let mut rows = 3;
-        while (cols - 1) * rows * 4 + cols * (rows - 1) * 2 < lots {
-            rows += 1;
-        }
+        let (cols, rows) = Self::grid(homes);
         let node0 = self.nodes.len() as u32;
         for y in 0..rows {
             for x in 0..cols {
@@ -435,7 +481,7 @@ impl Land {
                 .then(a.0.cmp(&b.0))
                 .then(a.2.total_cmp(&b.2))
         });
-        let tn = t as u16;
+        let tn = self.towns.len() as u16;
         for (i, (kind, names)) in SHOPS.iter().enumerate() {
             let (road, along, side) = free[i * 2 % (shops * 2).min(free.len())];
             self.place(*kind, names[t % 6].to_string(), tn, road, along, side);
@@ -479,8 +525,20 @@ impl Land {
             );
             number += 1;
         }
+        if country {
+            self.outskirts(rng, t, tn, node(cols / 2, 0), node(cols - 1, rows / 2));
+        }
+        self.towns.push(Town {
+            name: quarter_name(t),
+            worth: 1.0,
+            places: first..self.places.len() as u32,
+        });
+        (node(0, 0), node(cols - 1, rows - 1))
+    }
+
+    /// The country beyond the last houses.
+    fn outskirts(&mut self, rng: &mut Rng, t: usize, tn: u16, south: NodeId, east: NodeId) {
         // The country: a road south past the water, another out to the farm.
-        let south = node(cols / 2, 0);
         let p = self.nodes[south as usize];
         let bend = self.push(p + Vec2::new(-30.0, -230.0));
         let lake = self.push(p + Vec2::new(60.0, -520.0));
@@ -488,7 +546,6 @@ impl Land {
         let r0 = self.road(south, bend, 17.0);
         let r1 = self.road(bend, lake, 17.0);
         let r2 = self.road(lake, end, 17.0);
-        let east = node(cols - 1, rows / 2);
         let farm = self.push(self.nodes[east as usize] + Vec2::new(420.0, 30.0));
         let r3 = self.road(east, farm, 17.0);
         let j = |rng: &mut Rng| rng.range(-25.0, 25.0);
@@ -570,11 +627,6 @@ impl Land {
             360.0,
             330.0 + j(rng),
         );
-        self.towns.push(Town {
-            name: TOWNS[t % 12].into(),
-            places: first..self.places.len() as u32,
-        });
-        (node(0, 0), node(cols - 1, rows - 1))
     }
 
     fn push(&mut self, p: Vec2) -> NodeId {
@@ -624,6 +676,79 @@ impl Land {
             self.ways[to as usize] = Some(take.into_boxed_slice());
         }
         self.ways[to as usize].as_deref().unwrap_or(&[])
+    }
+
+    /// The way by road that costs least, where `cost` says how much worse than its
+    /// length a road is. For whoever wants to go round something.
+    pub fn route_round(&self, from: PlaceId, to: PlaceId, cost: impl Fn(u32) -> f32) -> Vec<Leg> {
+        let (f, t) = (&self.places[from as usize], &self.places[to as usize]);
+        if f.road == t.road {
+            return Vec::new();
+        }
+        let (rf, rt) = (self.roads[f.road as usize], self.roads[t.road as usize]);
+        let mut best: BTreeMap<NodeId, (f32, u32)> = BTreeMap::new();
+        let mut open = BinaryHeap::new();
+        let first = cost(f.road);
+        for (n, head) in [(rf.a, f.along), (rf.b, rf.length - f.along)] {
+            best.insert(n, (head * first, NOWHERE));
+            open.push(Near(head * first, n));
+        }
+        let last = cost(t.road);
+        let tail = |n: NodeId| {
+            let a = (n == rt.a).then_some(t.along * last);
+            let b = (n == rt.b).then_some((rt.length - t.along) * last);
+            a.into_iter().chain(b).fold(f32::INFINITY, f32::min)
+        };
+        let mut goal: Option<(f32, NodeId)> = None;
+        while let Some(Near(c, n)) = open.pop() {
+            if goal.is_some_and(|g| g.0 <= c) {
+                break;
+            }
+            if c > best[&n].0 {
+                continue;
+            }
+            let whole = c + tail(n);
+            if whole.is_finite() && goal.is_none_or(|g| whole < g.0) {
+                goal = Some((whole, n));
+            }
+            for &r in &self.joins[n as usize] {
+                if r == f.road || r == t.road {
+                    continue;
+                }
+                let next = self.far_end(r, n);
+                let c = c + self.roads[r as usize].length * cost(r);
+                if best.get(&next).is_none_or(|b| c < b.0) {
+                    best.insert(next, (c, r));
+                    open.push(Near(c, next));
+                }
+            }
+        }
+        let Some((_, end)) = goal else {
+            return Vec::new();
+        };
+        let mut legs = vec![Leg {
+            road: t.road,
+            s0: if end == rt.a { 0.0 } else { rt.length },
+            s1: t.along,
+        }];
+        let mut n = end;
+        while let Some(&(_, r)) = best.get(&n).filter(|b| b.1 != NOWHERE) {
+            let road = self.roads[r as usize];
+            let (s0, s1) = if road.b == n {
+                (0.0, road.length)
+            } else {
+                (road.length, 0.0)
+            };
+            legs.push(Leg { road: r, s0, s1 });
+            n = self.far_end(r, n);
+        }
+        legs.push(Leg {
+            road: f.road,
+            s0: f.along,
+            s1: if n == rf.a { 0.0 } else { rf.length },
+        });
+        legs.reverse();
+        legs
     }
 
     /// The way by road from one place to another. Empty when there is none.

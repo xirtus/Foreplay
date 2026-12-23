@@ -1,9 +1,10 @@
 //! Puts what happened, and what somebody is thinking, into plain words.
 
 use crate::living::circles::Value;
-use crate::living::land::{PlaceId, PlaceKind};
+use crate::living::land::{PlaceId, PlaceKind, quarter_name};
 use crate::living::life::*;
 use crate::living::story::*;
+use crate::living::stuff::Stuff;
 use crate::living::ways::{Part, Vice};
 use crate::living::world::World;
 
@@ -12,6 +13,7 @@ impl World {
         let b = &self.beings[id as usize];
         match b.soul {
             Soul::Person(_) => b.name.clone(),
+            Soul::Animal(_) if b.owner.is_some() => format!("the {}", b.name),
             Soul::Animal(_) => format!(
                 "{} {}",
                 if b.name.starts_with(['a', 'e', 'i', 'o', 'u']) {
@@ -227,6 +229,27 @@ impl World {
                 1 => format!("{who} finished {}, and a few people liked it", idea(n)),
                 _ => format!("{who} finished {}, and nobody came", idea(n)),
             },
+            MovedHouse | MovedAway | MovedHere => {
+                let who = match e.other {
+                    Some(_) => format!("{who} and {other}"),
+                    None => who,
+                };
+                let far = quarter_name(n as usize / 4);
+                match (e.what, n % 4) {
+                    (MovedHouse, 0) => {
+                        format!("{who} did not feel safe at home any more and moved to {the}")
+                    }
+                    (MovedHouse, _) => format!("{who} moved to {the}, where it is cheaper"),
+                    (MovedAway, 0) => format!("{who} had enough of this street and moved to {far}"),
+                    (MovedAway, 1) => format!("{who} could not pay for it here and moved to {far}"),
+                    (MovedAway, 3) => format!("{who} could afford better and moved to {far}"),
+                    (MovedAway, _) => format!("{who} moved to {far} to find work"),
+                    (_, 0) => format!("{who} came from {far}, where it was not safe"),
+                    (_, 1) => format!("{who} came from {far}, which got too dear"),
+                    (_, 3) => format!("{who} came from {far} for something better"),
+                    (_, _) => format!("{who} came from {far} to find work"),
+                }
+            }
             LeftTown => format!("{who} took the bus out of town to look for work"),
             CameToStudy => format!("{who} came to study {at}"),
             Graduated => format!("{who} finished {at} as a {}", Trade::ALL[n as usize].name()),
@@ -418,6 +441,45 @@ impl World {
             Wandered => format!("{n} {} came over the hills to {the}", animals(n, kind)),
             TookHen => format!("{who} took a hen from {the}"),
             ChasedOff => format!("{who} chased {other} from the hens {at}"),
+            WalkedHome => {
+                format!("{who} walked {other} home from {the}, so that they were not alone")
+            }
+            Threatened if n > 0 => {
+                format!("{who} made {other} pay {} to get past {the}", dollars(n))
+            }
+            Threatened => format!("{who} would not let {other} past {the}"),
+            Gathered => format!("{who} brought home berries and mushrooms from {the}"),
+            ShotGame => format!("{who} shot {other} {at}"),
+            ShotByMistake => format!("{who} took {other} for a deer {at}, and fired"),
+            Spilled => format!("{who} dropped a full glass {at}"),
+            Slipped => match e.other {
+                Some(_) => format!(
+                    "{who} slipped on {} {at}, left there by {other}",
+                    Stuff::of(n).matter().name
+                ),
+                None => format!("{who} slipped on {} {at}", Stuff::of(n).matter().name),
+            },
+            Cut => format!("{who} got cut by {} {at}", Stuff::of(n).matter().name),
+            LostPurse => format!(
+                "{who} lost a purse with {} on the way from {the}",
+                dollars(n)
+            ),
+            GaveBack => format!("{who} found the purse of {other} and gave it back"),
+            KeptFind => format!(
+                "{who} found the purse of {other}, with {}, and kept it",
+                dollars(n)
+            ),
+            Poisoned => format!("{who} was ill from {} {at}", Stuff::of(n).matter().name),
+            LaidBait => format!("{who} put out poisoned meat {at} for {other}"),
+            TookPet => format!("{who} took in {other}"),
+            PetDied if n > 0 => format!(
+                "{} of {other} died of {}",
+                self.name(e.who),
+                Stuff::of(n - 1).matter().name
+            ),
+            PetDied => format!("{} of {other} died", self.name(e.who)),
+            CameForSmell => format!("{who} came for the {} {at}", Stuff::of(n).matter().name),
+            Scared => format!("{who} met {other} {at}"),
             Bins => format!("{who} went through the bins behind {the}"),
             Starved => format!(
                 "{who} died of {} {at}",
@@ -576,6 +638,9 @@ impl World {
             Act::Hunt => ("hunt", "hunting".into()),
             Act::Carcass(_) => ("eat from a carcass", "eating from a carcass".into()),
             Act::Bins => ("search the bins", "searching the bins".into()),
+            Act::Nose => ("follow a smell", "eating what it smelled".into()),
+            Act::Bowl => ("eat at home", "eating from its bowl".into()),
+            Act::Roam => ("look around", "looking around".into()),
             Act::Hens => ("steal a hen", "stealing a hen".into()),
             Act::Rest => ("rest", "resting".into()),
         };
