@@ -130,6 +130,15 @@ windscreen.
 hood metal comes down on the glass, and round bullet holes; the pane stays until its frame lets go of it.
 `play/drive/cracks.rs` draws them.
 
+**Small dents** (`live/dent.rs`). What is finer than the nodes a crash folds lies in the sheet itself:
+a kick, a punch, a swung blade, a bullet, a parking bump. A dome pressed into a panel stretches it by
+about its depth, so the work is π · yield · thickness · depth² (200 MPa, 0.75 mm); 2 J spring back. A
+hard kick (110 J) leaves about 15 mm, a punch 9 mm, less on a stout car. Blows on one place add up.
+Bumpers forgive a walking pace (1.1 m/s), doors 0.4 m/s; from 2.5 m/s it is a crash. Plastic keeps a
+quarter of the work, rubber nothing; side windows shatter above 45 J. `Vehicle::struck` is the way in
+for anything that hits a car. The share of a bump that bends metal (12 %) and the free speeds are
+judged, not measured.
+
 **Traffic.** The island's drivers (`foreplay-showcase/src/play/traffic.rs`) sit in cars made of parts and drive like
 Eris's people (`foreplay_eris::living::street::Driver::of`): each with their own haste and distance, and each looks
 away now and then, a drunk one often. `Traffic::mishaps` scales that. After a blow a driver is dazed for as long as

@@ -24,6 +24,7 @@ mod balance;
 mod cowl;
 pub mod crack;
 pub mod dangle;
+pub mod dent;
 mod doors;
 mod keep;
 pub use balance::{Balance, Corner, Load, Pivot};
@@ -701,6 +702,7 @@ pub struct Wreck {
     pub broken: u32,
     cowl: Option<cowl::Cowl>,
     cracks: Vec<crack::Crack>,
+    dents: Vec<dent::Dent>,
 }
 
 impl Wreck {
@@ -729,6 +731,7 @@ impl Wreck {
             broken: 0,
             cowl: cowl::Cowl::of(p),
             cracks: vec![],
+            dents: vec![],
             pattern,
         }
     }
@@ -1063,6 +1066,7 @@ impl Wreck {
         let p = &self.pattern;
         let mine = part.points.start as usize..part.points.end as usize;
         let points: Vec<Vec3> = p.skin.points[mine.clone()].iter().zip(&p.skin.hang[mine.clone()]).map(|(q, (n, w))| {
+            let q = &self.pressed(part.body, *q);
             let (mut at, mut up, mut deep) = (Vec3::ZERO, Vec3::ZERO, 0.0);
             for k in 0..4 {
                 let i = n[k] as usize;
