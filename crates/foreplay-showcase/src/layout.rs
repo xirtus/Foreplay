@@ -228,6 +228,8 @@ pub struct Layout {
     pub trails: Vec<Vec<Vec3>>,
     /// Ledges to climb on its walls (`ledge.rs`).
     pub shelves: Vec<crate::ledge::Shelf>,
+    /// The skate park in the meadow (`skatepark.rs`).
+    pub skatepark: Option<std::sync::Arc<crate::skatepark::Ground>>,
 }
 
 /// A shallow river crossing: one reach where the bed rises to a gravel bar
@@ -521,6 +523,7 @@ impl Layout {
             mine: None,
             trails: Vec::new(),
             shelves: Vec::new(),
+            skatepark: None,
         };
         lay.carve_lake_falls_river();
         lay.build_town();
@@ -533,6 +536,7 @@ impl Layout {
         lay.place_landmarks();
         lay.paint_greek_village();
         lay.clear_cave_mouth(crate::cave::SITE);
+        lay.build_skatepark();
         lay.paint_forest();
         {
             let mut cas = std::mem::take(&mut lay.cascade);
@@ -579,7 +583,7 @@ impl Layout {
     // ---------------------------------------------------------------- editing
 
     /// Apply `f(old_height, world_xz) -> new_height` inside a box.
-    fn edit(&mut self, lo: Vec2, hi: Vec2, mut f: impl FnMut(f32, Vec2) -> f32) {
+    pub(crate) fn edit(&mut self, lo: Vec2, hi: Vec2, mut f: impl FnMut(f32, Vec2) -> f32) {
         let g = &mut self.height;
         let i0 = (((lo.x + EXT_X) / CELL).floor().max(0.0)) as usize;
         let i1 = (((hi.x + EXT_X) / CELL).ceil() as usize).min(g.nx - 1);
@@ -594,7 +598,7 @@ impl Layout {
         }
     }
 
-    fn paint(&mut self, lo: Vec2, hi: Vec2, mut f: impl FnMut(&mut [f32; 4], &mut f32, Vec2)) {
+    pub(crate) fn paint(&mut self, lo: Vec2, hi: Vec2, mut f: impl FnMut(&mut [f32; 4], &mut f32, Vec2)) {
         let nx = self.masks.nx;
         let nz = self.masks.nz;
         let i0 = (((lo.x + EXT_X) / CELL).floor().max(0.0)) as usize;

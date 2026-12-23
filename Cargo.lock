@@ -2487,6 +2487,7 @@ dependencies = [
  "foreplay-quarry",
  "foreplay-render",
  "foreplay-rpg",
+ "foreplay-skate",
  "foreplay-skin",
  "foreplay-terrain",
  "foreplay-tessera-scatter",

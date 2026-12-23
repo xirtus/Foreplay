@@ -40,7 +40,5 @@ stand back up. The back foot catches a touch before the front.
 
 ## Not done yet
 
-- The player on the island still rides with `play/skate.rs`'s own pose; `Rider`
-  takes the same rig and can replace it.
 - Bails end the ride; the hand-off to the ragdoll is not wired to this body.
 - Fingers stay relaxed; a grab closes the hand's reach, not each finger.
