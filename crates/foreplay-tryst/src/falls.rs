@@ -11,6 +11,8 @@
 use bevy_math::{Mat4, Vec3};
 use bytemuck::{Pod, Zeroable};
 
+use wgpu::util::DeviceExt;
+
 use crate::{FRAME_WGSL, Frame, FrameUniform};
 
 /// WGSL of the sheets (needs [`FRAME_WGSL`] in front).
@@ -48,7 +50,8 @@ impl Lip {
 /// How the sheets look.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FallsLook {
-    /// Ribbons per lip: the sheet itself and the water thrown clear of it.
+    /// Ribbons per lip: the sheet itself and the water thrown clear of it. 0 draws no sheets and
+    /// no foam, only the drops.
     pub layers: u32,
     pub opacity: f32,
     /// 0 keeps thin water whole, 1 tears it into strands on the way down.
@@ -59,6 +62,9 @@ pub struct FallsLook {
     /// Smooth, clear water that holds together like a pour from a cup: silky, drawn in at its
     /// sides, and torn only near the bottom. Drawn as one sheet, whatever `layers` says.
     pub pour: bool,
+    /// Loose drops in the air over all lips together: clear balls of water torn off on the way
+    /// down or thrown up where it lands. They need the scene behind (see [`FallsRenderer::prepare`]).
+    pub drops: u32,
     pub gravity: f32,
     /// Metres over which a sheet fades into what is behind it.
     pub soften: f32,
@@ -66,13 +72,13 @@ pub struct FallsLook {
 
 impl FallsLook {
     fn sheets(&self) -> u32 {
-        if self.pour { 1 } else { self.layers.max(1) }
+        if self.pour { self.layers.min(1) } else { self.layers }
     }
 }
 
 impl Default for FallsLook {
     fn default() -> Self {
-        Self { layers: 3, opacity: 0.95, breakup: 1.0, brightness: 1.0, strands: 0.0, pour: false, gravity: 9.81, soften: 0.35 }
+        Self { layers: 3, opacity: 0.95, breakup: 1.0, brightness: 1.0, strands: 0.0, pour: false, drops: 0, gravity: 9.81, soften: 0.35 }
     }
 }
 
@@ -99,15 +105,41 @@ struct Params {
 const COLUMNS: u32 = 10;
 const ROWS: u32 = 36;
 
+fn raw_lip(l: &Lip) -> [f32; 12] {
+    let end = l.white.clamp(0.0, 0.99) + if l.into_water { 2.0 } else { 0.0 };
+    [l.pos.x, l.pos.y, l.pos.z, l.flux, l.vel.x, l.vel.y, l.vel.z, l.fall, l.outward.x, l.outward.z, l.width, end]
+}
+
+/// Lips repeated in proportion to the drops they throw: more water and a longer fall, more drops.
+pub(crate) fn drop_sources(lips: &[Lip]) -> Vec<[f32; 12]> {
+    const PICKS: usize = 1024;
+    let weight = |l: &Lip| (l.width * l.flux.max(0.02).sqrt() * l.fall).max(1e-4);
+    let total: f32 = lips.iter().map(weight).sum();
+    let mut out = Vec::with_capacity(PICKS);
+    let mut sum = 0.0;
+    for l in lips {
+        sum += weight(l) / total * PICKS as f32;
+        while (out.len() as f32) + 0.5 < sum && out.len() < PICKS {
+            out.push(raw_lip(l));
+        }
+    }
+    if out.is_empty() {
+        out.push([0.0; 12]);
+    }
+    out
+}
+
 /// Draws [`Lip`]s as falling water.
 #[derive(Debug)]
 pub struct FallsRenderer {
     pipeline: wgpu::RenderPipeline,
     foam: wgpu::RenderPipeline,
+    drop: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     frame: wgpu::Buffer,
     params: wgpu::Buffer,
     lip_buffer: wgpu::Buffer,
+    sources: wgpu::Buffer,
     no_map: wgpu::TextureView,
     no_behind: wgpu::TextureView,
     no_sampler: wgpu::Sampler,
@@ -135,6 +167,7 @@ impl FallsRenderer {
             (S::FRAGMENT, depth_tex),
             (S::FRAGMENT, B::Sampler(wgpu::SamplerBindingType::Comparison)),
             (S::FRAGMENT, B::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
+            (S::VERTEX, buffer(wgpu::BufferBindingType::Storage { read_only: true })),
         ]
         .into_iter()
         .enumerate()
@@ -164,7 +197,7 @@ impl FallsRenderer {
             multiview_mask: None,
             cache: None,
         });
-        let (pipeline, foam) = (make("vs_falls", "fs_falls"), make("vs_foam", "fs_foam"));
+        let (pipeline, foam, drop) = (make("vs_falls", "fs_falls"), make("vs_foam", "fs_foam"), make("vs_drop", "fs_drop"));
         let buf = |label, size: u64, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let blank = |label, format| device
             .create_texture(&wgpu::TextureDescriptor {
@@ -183,10 +216,12 @@ impl FallsRenderer {
         Self {
             pipeline,
             foam,
+            drop,
             layout,
             frame: buf("tryst falls frame", size_of::<FrameUniform>() as u64, wgpu::BufferUsages::UNIFORM),
             params: buf("tryst falls params", size_of::<Params>() as u64, wgpu::BufferUsages::UNIFORM),
             lip_buffer: buf("tryst falls lips", (lips.len().max(1) * 48) as u64, wgpu::BufferUsages::STORAGE),
+            sources: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("tryst falls drop sources"), contents: bytemuck::cast_slice(&drop_sources(lips)), usage: wgpu::BufferUsages::STORAGE }),
             no_map,
             no_behind,
             no_sampler: device.create_sampler(&wgpu::SamplerDescriptor { compare: Some(wgpu::CompareFunction::LessEqual), ..Default::default() }),
@@ -214,7 +249,7 @@ impl FallsRenderer {
         queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame.uniform()));
         let params = Params {
             shadow: sun.map_or(Mat4::IDENTITY, |s| s.matrix).to_cols_array_2d(),
-            grid: [k.sheets(), COLUMNS, ROWS, u32::from(sun.is_some())],
+            grid: [k.sheets().max(1), COLUMNS, ROWS, u32::from(sun.is_some())],
             depth: [a, b, k.soften.max(1e-3), sun.map_or(0.0, |s| s.bias)],
             look: [k.opacity, k.gravity, k.breakup, k.brightness],
             more: [if behind.is_some() { 1.0 } else { 0.0 }, k.strands.clamp(0.0, 1.0), if k.pour { 1.0 } else { 0.0 }, 0.0],
@@ -222,7 +257,7 @@ impl FallsRenderer {
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
         let raw: Vec<[f32; 12]> = Self::far_to_near(&self.lips, frame.view.eye, k.gravity)
             .iter()
-            .map(|l| [l.pos.x, l.pos.y, l.pos.z, l.flux, l.vel.x, l.vel.y, l.vel.z, l.fall, l.outward.x, l.outward.z, l.width, l.white.clamp(0.0, 0.99) + if l.into_water { 2.0 } else { 0.0 }])
+            .map(raw_lip)
             .collect();
         if !raw.is_empty() {
             queue.write_buffer(&self.lip_buffer, 0, bytemuck::cast_slice(&raw));
@@ -235,6 +270,7 @@ impl FallsRenderer {
             wgpu::BindingResource::TextureView(sun.map_or(&self.no_map, |s| s.depth)),
             wgpu::BindingResource::Sampler(sun.map_or(&self.no_sampler, |s| s.sampler)),
             wgpu::BindingResource::TextureView(behind.unwrap_or(&self.no_behind)),
+            self.sources.as_entire_binding(),
         ];
         let entries: Vec<_> = resources.into_iter().enumerate().map(|(i, resource)| wgpu::BindGroupEntry { binding: i as u32, resource }).collect();
         self.group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("tryst falls"), layout: &self.layout, entries: &entries }));
@@ -244,9 +280,15 @@ impl FallsRenderer {
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         let Some(group) = self.group.as_ref().filter(|_| !self.lips.is_empty()) else { return };
         pass.set_bind_group(0, group, &[]);
-        pass.set_pipeline(&self.foam);
-        pass.draw(0..6, 0..self.lips.len() as u32);
-        pass.set_pipeline(&self.pipeline);
-        pass.draw(0..COLUMNS * ROWS * 6, 0..self.lips.len() as u32 * self.look.sheets());
+        if self.look.sheets() > 0 {
+            pass.set_pipeline(&self.foam);
+            pass.draw(0..6, 0..self.lips.len() as u32);
+            pass.set_pipeline(&self.pipeline);
+            pass.draw(0..COLUMNS * ROWS * 6, 0..self.lips.len() as u32 * self.look.sheets());
+        }
+        if self.look.drops > 0 {
+            pass.set_pipeline(&self.drop);
+            pass.draw(0..6, 0..self.look.drops);
+        }
     }
 }
