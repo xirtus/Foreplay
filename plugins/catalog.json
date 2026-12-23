@@ -1319,7 +1319,7 @@
     "id": "learned-motion",
     "name": "Learned motion (motion matching locomotion)",
     "category": "character",
-    "summary": "Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps ankles, toes and knees inside human limits, plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
+    "summary": "Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps ankles, toes and knees inside human limits, running out a stumble with procedural steps, plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
     "status": "experimental",
     "crate": "foreplay-motion",
     "paths": [
@@ -1335,6 +1335,7 @@
       "grow::Gait",
       "body::BodyDriver",
       "joints::limit",
+      "runout::Runout",
       "own::database",
       "foreplay_people::Mover"
     ],
@@ -2272,7 +2273,8 @@
       "crates/foreplay-physics/src/skate_v2.rs",
       "crates/foreplay-physics/src/skate_v2/field.rs",
       "crates/foreplay-skate",
-      "crates/foreplay-showcase/src/play/skate.rs"
+      "crates/foreplay-showcase/src/play/skate.rs",
+      "crates/foreplay-showcase/src/skatepark.rs"
     ],
     "entry": [
       "SkateRigV2",
@@ -2290,8 +2292,11 @@
       "crates/foreplay-showcase/src/play/skate.rs"
     ],
     "controls": {
+      "A / D (in the air)": "spin",
+      "Ctrl (up a wall)": "go over the lip",
       "K": "drop the board and ride / pick it up",
-      "Space (skate)": "ollie"
+      "Space (skate)": "ollie; with A, D or S a kickflip, heelflip or shove-it",
+      "Space or E (in the air)": "grab"
     },
     "depends": [
       "avatar-locomotion"
@@ -2306,7 +2311,7 @@
       "templates/skate-sandbox/README.md"
     ],
     "repo": "",
-    "notes": "The older crates/foreplay-physics/src/skate/ rig is kept for the skate-sandbox data preset. Film: cargo run --release -p foreplay-skate --example skate_film -- film OUT 1280. The island player does not use Rider yet."
+    "notes": "The older crates/foreplay-physics/src/skate/ rig is kept for the skate-sandbox data preset. Film: cargo run --release -p foreplay-skate --example skate_film -- film OUT 1280. The island player rides with the same body: --play --spawn skatepark starts in the park, K drops the board anywhere."
   },
   {
     "id": "smash-props",
