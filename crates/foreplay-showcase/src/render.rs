@@ -546,6 +546,11 @@ pub struct Renderer {
     /// Triangles submitted last live frame: main view, shadow, near shadow
     /// (instanced sets and dynamic draws; static meshes not counted).
     pub last_tris: [u64; 3],
+    /// Live play: the wide shadow map's centre, sun and radius when it was
+    /// last drawn, and how many frames ago. It is reused (not redrawn) for up
+    /// to `FP_SHADOW_EVERY` frames (default 4) while the sun and the centre
+    /// barely move; the near cascade still redraws every frame.
+    shadow_cache: Option<(Vec3, Vec3, f32, u32)>,
     hud: Option<crate::play::hud::HudRenderer>,
     tex_bgl: wgpu::BindGroupLayout,
     tex_cache: TexCache,
@@ -1296,6 +1301,7 @@ impl Renderer {
             gpu_timer: crate::gpu_timer::GpuTimer::new(&device, &queue),
             last_gpu_times: None,
             last_tris: [0; 3],
+            shadow_cache: None,
             hud: None,
             tex_bgl,
             tex_cache: TexCache::default(),
@@ -1964,6 +1970,22 @@ impl Renderer {
             }
         };
         let mut falls_cache = if live { self.falls_live.take() } else { None };
+        // wide shadow map: reuse last frame's while the light barely moved
+        let (shadow_c, reuse_shadow) = {
+            let sun = self.env.sun_dir.normalize_or(sun_dir());
+            let r = view.shadow_radius;
+            let every = std::env::var("FP_SHADOW_EVERY").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(4).max(1);
+            match self.shadow_cache {
+                Some((c, s, cr, age)) if live && age + 1 < every && cr == r && s.dot(sun) > 0.999_99 && c.distance(view.shadow_center) < r * 0.04 => {
+                    self.shadow_cache = Some((c, s, cr, age + 1));
+                    (c, true)
+                }
+                _ => {
+                    self.shadow_cache = live.then_some((view.shadow_center, sun, r, 0));
+                    (view.shadow_center, false)
+                }
+            }
+        };
         let mut inst_pool = if live { std::mem::take(&mut self.inst_pool) } else { Vec::new() };
         let this: &Self = self;
         let sea_gpu = match &sea_capture {
@@ -1981,7 +2003,7 @@ impl Renderer {
         let env = this.env;
         let sun = env.sun_dir.normalize_or(sun_dir());
         let r = view.shadow_radius;
-        let light_view = Mat4::look_at_rh(view.shadow_center + sun * r * 3.0, view.shadow_center, Vec3::Y);
+        let light_view = Mat4::look_at_rh(shadow_c + sun * r * 3.0, shadow_c, Vec3::Y);
         let light_proj = Mat4::orthographic_rh(-r, r, -r, r, 0.0, r * 6.0);
         let shadow_mat = light_proj * light_view;
         // near cascade: a tight map in front of the camera (close-ups get
@@ -2069,7 +2091,7 @@ impl Renderer {
                     Some((fi, max_tier)) => foreplay_render::gpu_foliage_cull::classify_foliage_instance_cpu(&fi[ii], &foliage_uniforms).is_some_and(|tier| tier <= *max_tier),
                     None => dist < s.max_dist + rad && (dist < rad * 2.0 + 2.0 || d.dot(fwd) / dist > (cos_half.acos() + (rad / dist).min(1.0).asin()).min(3.1).cos()),
                 };
-                let in_shadow = s.casts_shadow && Vec2::new(inst.pos.x - view.shadow_center.x, inst.pos.z - view.shadow_center.z).length() < r + rad && dist < s.max_dist.min(r * 2.5);
+                let in_shadow = !reuse_shadow && s.casts_shadow && Vec2::new(inst.pos.x - shadow_c.x, inst.pos.z - shadow_c.z).length() < r + rad && dist < s.max_dist.min(r * 2.5);
                 let in_near = near_on && s.casts_shadow && dist < s.max_dist + rad && {
                     let q = shadow_near.project_point3(inst.pos);
                     let m = 1.0 + rad / near_r;
@@ -2217,8 +2239,8 @@ impl Renderer {
         if let Some(gt) = &this.gpu_timer {
             gt.mark(&mut enc, "grass");
         }
-        // ---- shadow
-        {
+        // ---- shadow (skipped while the cached wide map still holds)
+        if !reuse_shadow {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadow"),
                 color_attachments: &[],
@@ -2244,11 +2266,11 @@ impl Renderer {
                 }
             }
             if has_dyn {
-                let c = view.shadow_center;
+                let c = shadow_c;
                 this.draw_dyn(&mut rp, |it| Vec2::new(it.pos.x - c.x, it.pos.z - c.z).length() < r + it.radius);
             }
             if has_tex {
-                let c = view.shadow_center;
+                let c = shadow_c;
                 rp.set_pipeline(&this.p_tex_shadow);
                 this.draw_tex(&mut rp, textured, Some(false), |it| Vec2::new(it.pos.x - c.x, it.pos.z - c.z).length() < r + it.radius);
             }

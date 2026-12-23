@@ -709,6 +709,9 @@ pub fn bench(renderer: &mut Renderer, game: &mut dyn Game, t0: f32, frames: u32,
         let mut overlays = game.overlays();
         let _ = renderer.render_play_image(&frame, &mut overlays, width, height, render_scale);
         out.push((s.elapsed().as_secs_f32() * 1000.0, renderer.last_play_stats.cpu_ms));
+        if let Some(g) = &renderer.last_gpu_times {
+            eprintln!("[bench] gpu {g}");
+        }
     }
     renderer.live_ocean = false;
     out
