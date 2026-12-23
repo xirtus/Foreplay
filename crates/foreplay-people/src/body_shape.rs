@@ -293,9 +293,9 @@ impl BodyTape {
 }
 
 /// Height of the mean body the areas are drawn on, metres.
-const MEAN_HEIGHT: f32 = 1.727;
+pub(crate) const MEAN_HEIGHT: f32 = 1.727;
 
-fn scale_of(v: &[[f32; 3]]) -> f32 {
+pub(crate) fn scale_of(v: &[[f32; 3]]) -> f32 {
     let (lo, hi) = v
         .iter()
         .fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p[1]), h.max(p[1])));
@@ -303,26 +303,26 @@ fn scale_of(v: &[[f32; 3]]) -> f32 {
 }
 
 /// 0 below `a`, 1 above `b`, smooth between.
-fn ease(a: f32, b: f32, x: f32) -> f32 {
+pub(crate) fn ease(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
 /// 1 between `b` and `c`, falling to 0 at `a` and `d`.
-fn plateau(a: f32, b: f32, c: f32, d: f32, x: f32) -> f32 {
+pub(crate) fn plateau(a: f32, b: f32, c: f32, d: f32, x: f32) -> f32 {
     ease(a, b, x) * (1.0 - ease(c, d, x))
 }
 
 /// A smooth mound: 1 at the middle, 0 at `q` = 1.
-fn mound(q2: f32) -> f32 {
+pub(crate) fn mound(q2: f32) -> f32 {
     let t = (1.0 - q2).max(0.0);
     t * t * (3.0 - 2.0 * t)
 }
 
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+pub(crate) fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+pub(crate) fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 fn unit(a: [f32; 3]) -> [f32; 3] {
@@ -425,7 +425,7 @@ const FOREARM_AT: f32 = 0.22;
 const THIGH_AT: f32 = 0.38;
 const CALF_AT: f32 = 0.30;
 
-const BUST: [f32; 2] = [0.082, 1.250];
+const BUST: [f32; 2] = crate::breast::CENTER;
 const BUTTOCK: [f32; 2] = [0.078, 0.875];
 
 impl Guide {
@@ -536,7 +536,16 @@ impl Guide {
                 a < 0.3 && (0.085..0.115).contains(&p[0].abs()) && p[1] > 1.435 && p[2] < 0.02
             }),
             chest: patch([0.075, 1.325], 0.03, true),
-            bust: patch(BUST, 0.035, true),
+            bust: crate::breast::places()
+                .iter()
+                .enumerate()
+                .filter(|(i, p)| {
+                    (p[0].abs() - BUST[0]).hypot(p[1] - BUST[1]) < 0.03
+                        && b_normal(*i)[2] > 0.0
+                        && p[2] > 0.0
+                })
+                .map(|(i, _)| i as u32)
+                .collect(),
             belly: patch([0.0, 1.03], 0.035, true),
             buttocks: patch(BUTTOCK, 0.035, false),
             arm,
@@ -687,7 +696,7 @@ impl Guide {
                 put(A::ArmLength, arm, along(&a, c));
             }
             // Neck and shoulders.
-            let top = 1.545 - 0.5 * z.max(0.0);
+            let top = 1.565 - 0.6 * z.max(0.0);
             let neck = plateau(1.425, 1.47, top - 0.035, top, y) * (1.0 - ease(0.07, 0.12, ax));
             put(A::Neck, neck, [p[0], 0.0, p[2] - neck_z]);
             let trap = plateau(0.02, 0.09, 0.11, 0.18, ax)
@@ -704,17 +713,24 @@ impl Guide {
                 [
                     p[0],
                     0.0,
-                    0.85 * (p[2] - rib_z).min(0.0) + 0.35 * (p[2] - rib_z).max(0.0),
+                    0.85 * (p[2] - rib_z).min(0.0)
+                        + 0.35 * ease(1.16, 1.30, y) * (p[2] - rib_z).max(0.0),
                 ],
             );
             put(
                 A::Waist,
-                plateau(0.94, 1.09, 1.13, 1.23, y) * body,
-                [p[0], 0.0, 0.8 * (p[2] - waist_z)],
+                plateau(0.92, 1.09, 1.10, 1.33, y) * body,
+                // From the sides and back: the front runs straight down, so the
+                // stomach has no shelf under a small waist.
+                [
+                    p[0],
+                    0.0,
+                    0.45 * (p[2] - waist_z).min(0.0) + 0.15 * (p[2] - waist_z).max(0.0),
+                ],
             );
             put(
                 A::Hips,
-                plateau(0.56, 0.84, 0.90, 1.12, y) * body,
+                plateau(0.56, 0.84, 0.95, 1.13, y) * body,
                 [p[0], 0.0, 0.55 * (p[2] - hip_z)],
             );
             let lat = plateau(1.17, 1.26, 1.30, 1.40, y)
@@ -728,21 +744,17 @@ impl Guide {
             // Upper chest: a flat fan from the breastbone to the armpit.
             let q = ((ax - 0.078) / 0.098).powi(2) + ((y - 1.315) / 0.082).powi(2);
             put(A::Chest, mound(q) * front, [0.0, 0.0, 1.0]);
-            // Bust: long soft upper slope, tight round lower edge.
-            let dy = y - BUST[1];
-            let ry = if dy > 0.0 { 0.122 } else { 0.076 };
-            let rx = if ax > BUST[0] { 0.095 } else { 0.110 };
-            let q = ((ax - BUST[0]) / rx).powi(2) + (dy / ry).powi(2);
-            let w = mound(q) * front * (0.55 + 0.45 * ease(0.0, 0.07, ax));
-            let lower = ease(0.6, -0.9, dy / ry);
+            // Bust: each breast grows on its own base (see `breast`).
+            let at = crate::breast::places()[i];
+            let (w, _) = crate::breast::mound(at, 1.0, 0.0);
+            put(A::Bust, w, [0.18 * s, -0.06, 1.0]);
+            let hang = w * 1.4 / k;
+            let q = ((at[0].abs() - BUST[0]) / 0.10).powi(2) + ((at[1] - BUST[1]) / 0.10).powi(2);
             put(
-                A::Bust,
-                w * (0.85 + 0.25 * lower),
-                [0.2 * normal[0], -0.10 - 0.15 * lower, 0.2 * normal[2] + 0.8],
+                A::BustLift,
+                mound(q) * ease(-0.1, 0.35, normal[2]),
+                [0.0, 1.0, 0.0],
             );
-            let hang = w * (0.5 + 0.5 * lower) * 3.0 / k;
-            let q = ((ax - BUST[0]) / 0.10).powi(2) + (dy / 0.10).powi(2);
-            put(A::BustLift, mound(q) * front, [0.0, 1.0, 0.0]);
             // Belly: one mound, deepest just under the navel.
             let ry = if y > 1.03 { 0.20 } else { 0.15 };
             let q = (x / 0.19).powi(2) + ((y - 1.03) / ry).powi(2);
@@ -809,8 +821,56 @@ impl Guide {
     }
 }
 
+/// Limb joints and arm shares on the mean body, for the other layers.
+pub(crate) struct LimbJoints {
+    /// Share of arm bones per vertex.
+    pub arm: Vec<f32>,
+    /// Share of hand bones per vertex.
+    pub hand: Vec<f32>,
+    /// Shoulder, elbow, wrist; left then right.
+    pub arms: [[usize; 3]; 2],
+    /// Hip, knee, ankle; left then right.
+    pub legs: [[usize; 3]; 2],
+    /// 1 or -1 for joints of the left or right arm.
+    pub arm_joint: Vec<f32>,
+    /// 1 for joints past the wrist.
+    pub hand_joint: Vec<f32>,
+    pub spine: usize,
+}
+
+pub(crate) fn limb_joints() -> &'static LimbJoints {
+    static L: OnceLock<LimbJoints> = OnceLock::new();
+    L.get_or_init(|| {
+        let (g, b) = (Guide::builtin(), Basis::builtin());
+        const HAND: [&str; 5] = ["pinky", "ring", "middle", "index", "thumb"];
+        let hand_joint: Vec<f32> = b
+            .joints
+            .iter()
+            .map(|j| {
+                let is_hand = HAND.iter().any(|s| j.name.contains(s)) || j.name.ends_with("_wrist");
+                f32::from(u8::from(is_hand))
+            })
+            .collect();
+        LimbJoints {
+            arm: g.arm.clone(),
+            hand: (0..b.vertex_count())
+                .map(|v| {
+                    (0..8)
+                        .map(|k| hand_joint[b.skin_joints[v][k] as usize] * b.skin_weights[v][k])
+                        .sum()
+                })
+                .collect(),
+            arms: g.arms,
+            legs: g.legs,
+            arm_joint: g.arm_joint.clone(),
+            hand_joint,
+            spine: g.spine,
+        }
+    })
+}
+
 /// Mean-body normals.
-fn b_normal(i: usize) -> [f32; 3] {
+pub(crate) fn b_normal(i: usize) -> [f32; 3] {
     static N: OnceLock<Vec<[f32; 3]>> = OnceLock::new();
     N.get_or_init(|| {
         let b = Basis::builtin();

@@ -19,6 +19,9 @@ pub enum Look<'a> {
     /// Skin in fitted sportswear: cloth of this colour where the per-vertex
     /// value is above 0 (the edge is cut per pixel).
     Sportswear(&'a [f32], Vec3),
+    /// Plain matte shop-mannequin surface of this colour with the mesh drawn
+    /// over it, for judging shape.
+    Mannequin(Vec3),
     /// Opaque tissue with a base colour (x-ray inner layers).
     Tissue(Vec3),
 }
@@ -232,6 +235,21 @@ impl Frame {
             let (Some(a), Some(b), Some(c)) = (pr[ia], pr[ib], pr[ic]) else {
                 continue;
             };
+            // Pixels from each corner to the edge across from it. The longest
+            // edge is a quad's diagonal and gets no line.
+            let across = if matches!(m.look, Look::Mannequin(..)) {
+                let area = ((b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)).abs();
+                let side = |p: usize, q: usize| m.pos[p].distance(m.pos[q]);
+                let long = [side(ib, ic), side(ic, ia), side(ia, ib)];
+                let max = long[0].max(long[1]).max(long[2]);
+                let px = |p: (f32, f32, f32), q: (f32, f32, f32)| {
+                    area / (p.0 - q.0).hypot(p.1 - q.1).max(1e-6)
+                };
+                let d = [px(b, c), px(c, a), px(a, b)];
+                std::array::from_fn(|i| if long[i] == max { f32::INFINITY } else { d[i] })
+            } else {
+                [f32::INFINITY; 3]
+            };
             raster(a, b, c, w, h, |x, y, w0, w1, w2| {
                 let z = w0 * a.2 + w1 * b.2 + w2 * c.2;
                 let i = y * w + x;
@@ -251,6 +269,13 @@ impl Frame {
                         }
                     }
                     Look::Tissue(c) => Mat::Tissue(c),
+                    Look::Mannequin(c) => {
+                        let line = [w0, w1, w2]
+                            .iter()
+                            .zip(across)
+                            .any(|(w, d)| d.is_finite() && w * d < 0.8);
+                        Mat::Cloth(if line { c * 0.25 } else { c })
+                    }
                 };
                 target[i] = Some(Frag { z, p, n, look });
             });
