@@ -4199,7 +4199,7 @@ pub static LIFELIKE: [CastMember; 16] = [
             freckles: 0.00,
             lids: 0.20,
             age: 29.00,
-            brow_shape: brows(1.06, 0.25, 0.24, 0.80, 1.00),
+            brow_shape: brows(1.24, 0.14, 0.20, 0.72, 0.90),
             eye_shade: 0.27,
             bare: 0.6,
             ..BARE_MAN
@@ -4277,7 +4277,7 @@ pub static LIFELIKE: [CastMember; 16] = [
             freckles: 0.00,
             lids: 0.20,
             age: 29.00,
-            brow_shape: brows(1.16, 0.20, 0.20, 0.70, 0.90),
+            brow_shape: brows(1.32, 0.08, 0.18, 0.62, 0.75),
             eye_shade: 0.30,
             bare: 0.6,
             ..BARE_MAN
@@ -4303,7 +4303,7 @@ pub static LIFELIKE: [CastMember; 16] = [
             freckles: 0.00,
             lids: 0.20,
             age: 29.00,
-            brow_shape: brows(1.16, 0.20, 0.20, 0.70, 0.90),
+            brow_shape: brows(1.30, 0.10, 0.22, 0.66, 0.80),
             eye_shade: 0.30,
             bare: 0.6,
             ..BARE_MAN

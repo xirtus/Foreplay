@@ -237,6 +237,33 @@ fn hillside() -> crate::Land {
     crate::Land::new(n, [-8.0; 2], cell, &h, &masks, way, 1.0)
 }
 
+/// A road along the foot of a steep bank 3 m high.
+#[cfg(feature = "render")]
+#[test]
+fn a_bank_has_overhangs_and_leaves_the_road_free() {
+    let (n, cell) = (120usize, 0.1f32);
+    let h: Vec<f32> = (0..n * n).map(|k| 3.0 * foreplay_lattice::util::smooth(1.6, 3.4, (k % n) as f32 * cell - 6.0)).collect();
+    let (none, hard) = (vec![0.0f32; n * n], vec![0.8f32; n * n]);
+    let masks = crate::land::Masks { hard: &hard, tone: &none, bare: &none, washed: &none, fill_m: &none };
+    let way = (0..12).map(|k| crate::Way { x: 0.0, z: k as f32 - 5.5, half: 1.0 }).collect();
+    let land = crate::Land::new(n, [-6.0; 2], cell, &h, &masks, way, 1.0);
+    assert!(land.bare(0.0, 0.0) == 0.0 && land.bare(2.5, 0.0) > 0.5, "{}", land.bare(2.5, 0.0));
+    let made = crate::bank::banks(&land, [0.0, -5.0], [0.0, 1.0], 30.0);
+    let all: Vec<_> = made.iter().flat_map(|p| &p.lods[0].vertices).collect();
+    assert!(all.len() > 10_000, "{} points", all.len());
+    let (mut under, mut rock) = (0, 0);
+    for v in &all {
+        let [x, y, z] = v.pos;
+        assert!(v.pos.iter().chain(&v.normal).all(|a| a.is_finite()));
+        if x.abs() < 1.0 {
+            assert!(y < land.height(x, z) + 0.03, "rock in the road at {x} {z}");
+        }
+        under += usize::from(v.normal[1] < -0.3);
+        rock += usize::from(v.uv[1] > 0.5);
+    }
+    assert!(under * 50 > all.len() && rock * 3 > all.len(), "{under} face down, {rock} rock, of {}", all.len());
+}
+
 #[test]
 fn a_road_on_land_finds_its_way_there_and_back() {
     let land = hillside();

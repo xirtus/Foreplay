@@ -186,3 +186,60 @@ fn a_whole_life_builds_and_only_adults() {
     });
     assert_eq!(r.life().age_years, 18.0);
 }
+
+#[test]
+fn average_people_measure_like_the_survey() {
+    // ANSUR II averages, read off a fit by height and weight, cm: thigh
+    // (just below the buttocks) and hips. The tape rings here sit a little
+    // lower than the survey's, so only the size is held, within 8 percent.
+    use foreplay_people::BodyArea::{Hips, Waist};
+    for (recipe, hips) in [
+        (PersonRecipe::woman(0, 1.63, 66.0), 102.0),
+        (PersonRecipe::man(0, 1.76, 77.0), 98.5),
+    ] {
+        let person = Person::new(&PersonRecipe {
+            variety: 0.0,
+            ..recipe
+        })
+        .unwrap();
+        let got = person.tape.cm(Hips);
+        assert!(
+            (got / hips - 1.0).abs() < 0.08,
+            "hips {got:.1}, survey {hips}"
+        );
+        assert!(
+            (person.mass_kg / recipe.mass_kg.unwrap() - 1.0).abs() < 0.03,
+            "{}",
+            person.mass_kg
+        );
+        // Heavier people are bigger around the waist, by more than 8 mm a kilo.
+        let heavy = PersonRecipe {
+            mass_kg: Some(recipe.mass_kg.unwrap() + 15.0),
+            variety: 0.0,
+            ..recipe
+        };
+        let more = Person::new(&heavy).unwrap().tape.cm(Waist) - person.tape.cm(Waist);
+        assert!(more > 10.0, "waist grew {more:.1} cm");
+    }
+}
+
+#[test]
+fn raised_arms_leave_no_bag_under_the_arm() {
+    use foreplay_people::PoseSpec;
+    let person = Person::new(&PersonRecipe {
+        variety: 0.0,
+        ..PersonRecipe::man(0, 1.80, 84.0)
+    })
+    .unwrap();
+    let skin = person.pose(&PoseSpec::rest()).unwrap();
+    // Lowest skin of the level arm, by distance from the middle: it must
+    // rise all the way from the armpit to the elbow, never sag again.
+    let low = |x: f32| {
+        skin.iter()
+            .filter(|p| (p[0] - x).abs() < 0.012 && p[1] > 1.1)
+            .fold(f32::MAX, |m, p| m.min(p[1]))
+    };
+    let line: Vec<f32> = (0..8).map(|i| low(0.23 + 0.02 * i as f32)).collect();
+    assert!(line.windows(2).all(|w| w[1] > w[0] - 0.006), "{line:?}");
+    assert!(line[1] - line[0] < 0.06, "a step under the arm: {line:?}");
+}

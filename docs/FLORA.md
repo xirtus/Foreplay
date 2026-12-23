@@ -16,11 +16,13 @@ Press H in the window for the controls (WASD/gamepad flight, F to walk,
 
 ## How it works
 
-1. **Growing** (`grow.rs`). Broadleaves and shrubs grow by space colonisation
-   toward attraction points in a species crown shape; conifers grow whorls;
+1. **Growing** (`grow.rs`). Broadleaves grow by space colonisation
+   toward attraction points in a species crown shape; young ones have a slim
+   shape of their own (`species::young`) until they are 7 to 10 m tall; shrubs
+   grow arching rods from one foot; conifers grow whorls;
    ferns grow frond rosettes. Pipe-model radii, twigs on every branch end,
    then real leaves along the twigs. Leaf ambient occlusion comes from a
-   leaf-density voxel grid. 8 species x 3-4 variants = 30 archetypes, grown
+   leaf-density voxel grid. 11 species x 3-6 variants = 47 archetypes, grown
    in parallel at start-up (a few seconds). Oak has about 90,000 leaves.
 2. **Stochastic leaf LOD**. Every leaf gets a spatially stratified rank. A tree
    drawn at fraction f keeps the leaves with rank < f and scales them by
@@ -54,17 +56,22 @@ Press H in the window for the controls (WASD/gamepad flight, F to walk,
    scans (`materials.rs`, `templates/coastal-materials`) in one texture array:
    triplanar soil, leaf litter and rock, scanned bark. A 64 m relief grid
    follows the camera (banks, root ridges, clods) so nothing near is flat.
-   Fern and grass clumps are stateless (hashed per cell, no buffers).
+   Trees, shrubs and rocks near the eye are raised onto those banks.
    With `FLORA_MATERIALS=matsynth` the grown materials carry height (normal
    layer alpha) and ground, bark and rock get parallax occlusion mapping with
    binary-search refinement and sun self-shadowing, at true depth (metres of
    relief over metres of tile), fading out by 7 m. `FLORA_RELIEF=0` turns it
    off for A/B. Close-up views `ground` and `rockface` show it.
-11. **Rocks** (`rocks.rs`). Eight unit archetypes from the shared
-   `foreplay_core::weathered_rock` (jointed blocks, tilted bedding, mineral and
-   deposition channels) at two detail levels, scattered as outcrop clusters on
-   slopes plus loose boulders, half buried. Moss, lichen, autumn leaves and
-   snow settle by the deposition channel. CPU picks the nearest ~4k each frame.
+11. **Forest floor** (`floor.rs`, `floor.wgsl`). Moss mats, wood sorrel, grass, ferns, fallen
+   leaves, twigs and mushrooms are Tessera's undergrowth meshes, drawn by its scatter renderer in
+   Flora's own pass, light and seasons. Tiles of 4 m are made as the eye comes near, always the
+   same for the same place: moss, sorrel and leaves in the shade, grass where the sky is open,
+   nothing inside trunks and rocks. Within 46 m Flora's own ferns give way to Tessera's.
+12. **Rocks** (`rocks.rs`, `stones.rs`). Eight shapes quarried by RockForge (granite and bands of
+   gneiss), scattered as outcrop clusters on slopes plus loose boulders, half buried, with moss
+   tufts on their shoulders in the shade. All of them are on the GPU, which picks their detail.
+   Quarrying takes many seconds the first time; the shapes are then kept in the computer's folder
+   for temporary files (`foreplay-flora/`).
 
 ## For games
 

@@ -52,6 +52,7 @@
 
 pub mod basis;
 mod body_build;
+pub mod body_fit;
 mod body_frame;
 pub mod body_layers;
 pub mod body_shape;
@@ -59,7 +60,9 @@ pub mod body_types;
 mod breast;
 pub mod extremities;
 pub mod face;
+pub mod inner_body;
 pub mod life;
+pub mod living;
 mod measured;
 pub mod motion;
 pub mod mover;
@@ -68,6 +71,8 @@ pub mod person;
 pub mod scan_cast;
 pub mod scan_face;
 pub mod scan_feature;
+pub mod skin_veins;
+pub mod vessels;
 
 pub use body_layers::{BodyLayers, Bone, FatPad, Muscle};
 pub use body_shape::{BodyArea, BodyShape, BodyTape};
@@ -75,7 +80,11 @@ pub use body_types::{BODY_TYPES, BodyType, body_type};
 pub use face::{Expression, FaceMuscles};
 pub use foreplay_anatomy::pose::{PoseSpec, Side};
 pub use foreplay_motion::own::Style;
+pub use inner_body::{
+    BodyScan, CREDIT as BODY_SCAN_CREDIT, Fibre, InnerBody, Part, Tissue, landmarks,
+};
 pub use life::{Hormones, Life};
+pub use living::{LivingSkin, SkinControls};
 pub use motion::Motion;
 pub use mover::{MotionLibrary, Mover};
 pub use outfit::{Hair, Legs, Outfit, Region, Sleeves};
@@ -83,3 +92,4 @@ pub use person::{Person, PersonError, PersonMesh, PersonRecipe};
 pub use scan_cast::{GroupFace, SCAN_CAST, ScanPerson, scan_person};
 pub use scan_face::{ScanExpression, ScanFaces, ScanGroup};
 pub use scan_feature::ScanFeature;
+pub use vessels::{Vessel, surface_veins, vessels as limb_vessels};

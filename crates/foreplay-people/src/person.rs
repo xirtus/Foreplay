@@ -4,10 +4,10 @@
 
 //! [`PersonRecipe`] -> [`Person`]: a realistic, rigged, posable human.
 
-use crate::basis::Basis;
+use crate::basis::{Basis, SparseBlock};
 use crate::body_frame::{keep_frame, soft_nape, straight_front};
 use crate::body_layers::BodyLayers;
-use crate::body_shape::{BodyArea, BodyShape, BodyTape};
+use crate::body_shape::{BodyArea, BodyShape, BodyTape, sub};
 use crate::breast::free_breasts;
 use crate::extremities::{self, LimbEnd};
 use crate::face::{FaceMuscles, MHR_EXPRESSIONS};
@@ -301,6 +301,8 @@ pub struct Person {
     /// Rest skin -> Genny space scale (head uses it for expressions).
     head_scale: f32,
     face: [f32; MHR_EXPRESSIONS],
+    /// Own expression shapes in place of the average ones.
+    face_shapes: Option<std::sync::Arc<SparseBlock>>,
     scan_expression: [f32; SCAN_EXPRESSIONS],
     seam: SeamSplit,
 }
@@ -577,7 +579,7 @@ impl Person {
         let plain = recipe.body.is_scan() && recipe.layers.is_none();
         if !plain || match_mass.is_some() || finish.is_some() {
             // The bust goes on last: its chest wall is its own surface.
-            let mut trunk = recipe.body.plus(&real, 1.0);
+            let mut trunk = recipe.body;
             let scale = recipe.height_m / crate::body_shape::MEAN_HEIGHT;
             let [bigger, higher] = [BodyArea::Bust, BodyArea::BustLift].map(|a| {
                 trunk.set(a, 0.0);
@@ -585,12 +587,32 @@ impl Person {
             });
             // Men get breasts only as far as the slider asks for them.
             let breasts = (1.0 - recipe.sex).max(bigger / (0.02 * scale)).min(1.0);
-            trunk.apply(&mut pos, &mut joints);
-            // Muscle and a small waist hollow the front under the chest.
-            straight_front(&mut pos, recipe.sex);
-            recipe.layers.apply(&mut pos, &mut joints);
-            soft_nape(&mut pos);
-            free_breasts(&mut pos, breasts, bigger, higher);
+            if recipe.measured > 0.0 && match_mass.is_some() {
+                // Straighten the average body and shape its breasts first,
+                // so that each slider on top moves its own measurement alone.
+                real.apply(&mut pos, &mut joints);
+                straight_front(&mut pos, recipe.sex);
+                soft_nape(&mut pos);
+                let mut shaped = pos.clone();
+                free_breasts(&mut shaped, breasts, bigger, higher);
+                let chest: Vec<[f32; 3]> =
+                    shaped.iter().zip(&pos).map(|(a, b)| sub(*a, *b)).collect();
+                trunk.apply(&mut pos, &mut joints);
+                recipe.layers.apply(&mut pos, &mut joints);
+                for (p, d) in pos.iter_mut().zip(&chest) {
+                    for a in 0..3 {
+                        p[a] += d[a];
+                    }
+                }
+            } else {
+                // The named builds' small waists hollow the front under the
+                // chest; take that out too.
+                trunk.apply(&mut pos, &mut joints);
+                straight_front(&mut pos, recipe.sex);
+                recipe.layers.apply(&mut pos, &mut joints);
+                soft_nape(&mut pos);
+                free_breasts(&mut pos, breasts, bigger, higher);
+            }
             if let Some(f) = finish {
                 f(&mut pos, &joints);
             }
@@ -637,6 +659,7 @@ impl Person {
             height_m: recipe.height_m,
             tape,
             head_scale,
+            face_shapes: None,
             face: face_weights(&FaceMuscles::default(), recipe.scan_face),
             scan_expression: [0.0; SCAN_EXPRESSIONS],
             seam: seam_split(basis),
@@ -701,6 +724,28 @@ impl Person {
         self.face = face_weights(m, self.recipe.scan_face);
     }
 
+    /// Gives this person their own expression shapes, laid out like
+    /// [`Basis::expressions`] (Persona's `face_tissue` makes them); `None`
+    /// goes back to the average ones.
+    pub fn set_face_shapes(&mut self, shapes: Option<std::sync::Arc<SparseBlock>>) {
+        self.face_shapes = shapes;
+    }
+
+    /// Length in rest-skin units of a metre on the mean head.
+    pub fn head_scale(&self) -> f32 {
+        self.head_scale
+    }
+
+    /// Sets the weights of the expression shapes themselves.
+    pub fn set_face_weights(&mut self, weights: [f32; MHR_EXPRESSIONS]) {
+        self.face = weights;
+    }
+
+    /// Weights of the expression shapes from the last [`Person::set_face`].
+    pub fn face_weights(&self) -> &[f32; MHR_EXPRESSIONS] {
+        &self.face
+    }
+
     /// Set how strongly a scanned expression shows (0 = off, 1 = as scanned).
     /// They add to each other and to [`Person::set_face`].
     pub fn set_scan_expression(&mut self, e: ScanExpression, amount: f32) {
@@ -711,8 +756,9 @@ impl Person {
     pub fn rest_skin(&self) -> Vec<[f32; 3]> {
         let mut v = self.body.rest_positions.clone();
         if self.face.iter().any(|&w| w != 0.0) {
-            Basis::builtin()
-                .expressions
+            self.face_shapes
+                .as_deref()
+                .unwrap_or(&Basis::builtin().expressions)
                 .add_into(&mut v, &self.face, self.head_scale);
         }
         if self.scan_expression.iter().any(|&w| w != 0.0) {

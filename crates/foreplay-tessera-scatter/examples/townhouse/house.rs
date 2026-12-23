@@ -44,16 +44,48 @@ fn rnd(i: u32) -> f64 {
     f64::from(hash(i)) / f64::from(u32::MAX)
 }
 
+/// What a run of pieces is for, so that a film can put them up in order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Part {
+    Brick,
+    BaseStone,
+    Core,
+    Plinth,
+    Belt,
+    Cornice,
+    Bracket,
+    Dentil,
+    Window,
+    Door,
+    Sill,
+    Key,
+    Hood,
+    GuardRail,
+    Surround,
+    Bell,
+    Steps,
+    Area,
+    Railing,
+    Gutter,
+    Pipe,
+    Slate,
+    Dormer,
+    Chimney,
+    Pot,
+}
+
 #[derive(Default)]
 pub struct Scene {
     pub protos: Vec<ScatterPrototype>,
     pub instances: Vec<ScatterInstance>,
     /// Where dirt runs down the front: x from, x to, height, strength.
     pub streaks: Vec<[f32; 4]>,
+    /// From this piece on, the pieces belong to this part.
+    pub marks: Vec<(usize, Part)>,
     seed: u32,
 }
 
-fn lod(m: &PieceMesh, min_px: f32) -> ScatterLod {
+pub fn lod(m: &PieceMesh, min_px: f32) -> ScatterLod {
     ScatterLod {
         vertices: m.vertices.iter().map(|v| ScatterVertex { pos: v.pos, normal: v.normal, uv: v.uv, aux: v.edge }).collect(),
         indices: m.indices.clone(),
@@ -62,12 +94,15 @@ fn lod(m: &PieceMesh, min_px: f32) -> ScatterLod {
 }
 
 impl Scene {
-    fn proto(&mut self, m: &PieceMesh, material: u32) -> u32 {
+    fn mark(&mut self, part: Part) {
+        self.marks.push((self.instances.len(), part));
+    }
+    pub fn proto(&mut self, m: &PieceMesh, material: u32) -> u32 {
         self.protos.push(ScatterPrototype { lods: vec![lod(m, 0.0)], material, two_sided: false });
         (self.protos.len() - 1) as u32
     }
     /// Places a prototype turned by `yaw` and stretched along its own axes.
-    fn put(&mut self, proto: u32, at: DVec3, yaw: f64, scale: DVec3, a: f32) {
+    pub fn put(&mut self, proto: u32, at: DVec3, yaw: f64, scale: DVec3, a: f32) {
         let (s, c) = yaw.sin_cos();
         self.seed += 1;
         let row = |x: f64, y: f64, z: f64, t: f64| [x as f32, y as f32, z as f32, t as f32];
@@ -83,13 +118,13 @@ impl Scene {
             sat: 0.0,
         });
     }
-    fn once(&mut self, m: &PieceMesh, material: u32, at: DVec3, a: f32) {
+    pub fn once(&mut self, m: &PieceMesh, material: u32, at: DVec3, a: f32) {
         if !m.indices.is_empty() {
             let p = self.proto(m, material);
             self.put(p, at, 0.0, DVec3::ONE, a);
         }
     }
-    fn block(&mut self, lo: DVec3, hi: DVec3, bevel: f64, material: u32, a: f32) {
+    pub fn block(&mut self, lo: DVec3, hi: DVec3, bevel: f64, material: u32, a: f32) {
         let c = (lo + hi) * 0.5;
         self.once(&soft_box(lo - c, hi - c, bevel), material, c, a);
     }
@@ -108,7 +143,7 @@ impl Scene {
         }
     }
     /// Takes over laid pieces; `lift` moves them up.
-    fn pieces(&mut self, set: PieceSet, main: u32, lift: f64, a: f32) {
+    pub fn pieces(&mut self, set: PieceSet, main: u32, lift: f64, a: f32) {
         let behind = if main == mat::SLATE { mat::DARK } else { mat::MORTAR };
         let set = set.y_up();
         let base = self.protos.len() as u32;
@@ -251,6 +286,7 @@ fn stack(s: &mut Scene, sh: &Shared, x: f64, z: f64, y0: f64, courses: u32, tint
     ring(s, 0.028, y0 + h, 1, seed + 20)?;
     ring(s, 0.056, y0 + h + 0.075, 3, seed + 30)?;
     let top = y0 + h + 0.3;
+    s.mark(Part::Pot);
     s.block(v3(x - 0.09, top, z - d - 0.09), v3(x + w + 0.09, top + 0.075, z + 0.09), 0.012, mat::STONE, tint);
     for i in 0..4 {
         let k = rnd(seed as u32 + i);
@@ -289,6 +325,7 @@ pub fn build(s: &mut Scene, sh: &Shared, c: &House) -> Result<(), Box<dyn std::e
         let f = WallFrame { origin, along, inward };
         let spec = WallCoverSpec { ends: [WallEnd::Corner { own_even: own }; 2], ..WallCoverSpec::brick(BrickBond::Flemish) };
         let set = lay_wall(&f, &box_(len, g, top - 0.075), if k == 0 { &holes } else { &[] }, &spec, c.seed + k as u64)?;
+        s.mark(Part::Brick);
         s.pieces(set, mat::BRICK, 0.0, t);
         // stone blocks below the ground floor
         let out = 0.045;
@@ -302,31 +339,39 @@ pub fn build(s: &mut Scene, sh: &Shared, c: &House) -> Result<(), Box<dyn std::e
         };
         let base: Vec<Vec<DVec2>> = ground.iter().map(|&u| opening_outline(u + out, -1.5, 1.0, 1.2, OpeningHead::Flat, 2)).collect();
         let set = lay_wall(&f, &box_(len + 2.0 * out, -2.4, 0.8), if k == 0 { &base } else { &[] }, &stone, c.seed + 50 + k as u64)?;
+        s.mark(Part::BaseStone);
         s.pieces(set, mat::STONE, 0.0, t + 0.5);
     }
     // what the walls enclose; keeps light out
+    s.mark(Part::Core);
     s.block(v3(x0 + 0.12, -2.4, -DEPTH + 0.05), v3(x0 + w - 0.12, top, -0.34), 0.01, mat::DARK, 0.0);
 
     let round = [v3(x0, 0.0, -DEPTH), v3(x0, 0.0, 0.0), v3(x0 + w, 0.0, 0.0), v3(x0 + w, 0.0, -DEPTH)];
     let band = |s: &mut Scene, p: &[DVec2], y: f64| s.once(&sweep(p, &round, DVec3::Y, false), mat::STONE, v3(0.0, y, 0.0), t);
     // plinth top, belt with drip, cornice
+    s.mark(Part::Plinth);
     band(s, &[v2(-0.05, 0.0), v2(0.052, 0.0), v2(0.075, 0.012), v2(0.075, 0.05), v2(0.055, 0.062), v2(0.045, 0.08), v2(0.02, 0.098), v2(-0.05, 0.104)], 0.8);
     let belt = [v2(-0.05, 0.0), v2(0.03, 0.0), v2(0.035, 0.03), v2(0.05, 0.045), v2(0.05, 0.085), v2(0.075, 0.095), v2(0.09, 0.11), v2(0.09, 0.145), v2(0.08, 0.15), v2(-0.05, 0.165)];
+    s.mark(Part::Belt);
     band(s, &belt, 4.2 + c.up);
     let (ch, cout) = (0.78, 0.33);
     let cy = top - ch;
+    s.mark(Part::Cornice);
     band(s, &cornice_profile(cout, ch), cy);
     s.streaks.push([(x0 - 0.1) as f32, (x0 + w + 0.1) as f32, (4.2 + c.up) as f32, 0.5]);
     s.streaks.push([(x0 - 0.1) as f32, (x0 + w + 0.1) as f32, cy as f32, 0.6]);
+    s.mark(Part::Bracket);
     let n = ((w + 0.05) / 0.62).round();
     for i in 0..=n as usize {
         let u = 0.09 + (w - 0.18) * i as f64 / n;
         s.put(sh.bracket, v3(x0 + u, cy + 0.70 * ch - 0.41, 0.022), 0.0, DVec3::ONE, t);
     }
+    s.mark(Part::Dentil);
     let nd = (w / 0.128).round();
     for i in 0..nd as usize {
         s.put(sh.dentil, v3(x0 + w * (i as f64 + 0.5) / nd, cy + 0.515 * ch, 0.058), 0.0, DVec3::ONE, t);
     }
+    s.mark(Part::Bracket);
     for side in [-1.0, 1.0] {
         let x = if side < 0.0 { x0 } else { x0 + w };
         for i in 0..13 {
@@ -337,20 +382,25 @@ pub fn build(s: &mut Scene, sh: &Shared, c: &House) -> Result<(), Box<dyn std::e
     // ---- windows and door ----
     let r = -0.1; // frames sit a brick depth behind the wall face
     let at = |xs: &[f64], y: f64| -> Vec<DVec3> { xs.iter().map(|&u| v3(x0 + u, y, 0.0)).collect() };
+    s.mark(Part::Window);
     s.parts(&sash_window(1.1, 2.1, seg, [3, 2], r), &at(&ground, 1.65), t);
     s.parts(&sash_window(1.1, 2.1, OpeningHead::Flat, [3, 2], r), &at(&c.bays, first), t);
     s.parts(&sash_window(1.1, 1.5, OpeningHead::Flat, [3, 2], r), &at(&c.bays, second), t);
     s.parts(&sash_window(1.0, 1.2, OpeningHead::Flat, [3, 1], r + 0.04), &at(&ground, -1.5), t);
+    s.mark(Part::Door);
     s.parts(&panel_door(1.25, 3.0, OpeningHead::Round, 2.12, r - 0.03), &[v3(x0 + door, g, 0.0)], t);
     let sill = s.proto(&window_sill(1.32, 0.11, 0.075, 0.12), mat::STONE);
     let key = s.proto(&plate(&[v2(-0.062, 0.0), v2(0.062, 0.0), v2(0.098, 0.275), v2(-0.098, 0.275)], -0.03, 0.038, 0.008), mat::STONE);
     for (y, xs, h) in [(1.65, &ground, 2.1), (first, &c.bays, 2.1), (second, &c.bays, 1.5)] {
         for &u in xs {
+            s.mark(Part::Sill);
             s.put(sill, v3(x0 + u, y - 0.105, 0.0), 0.0, DVec3::ONE, t);
+            s.mark(Part::Key);
             s.put(key, v3(x0 + u, y + h - 0.012, 0.0), 0.0, DVec3::ONE, t);
             s.streaks.push([(x0 + u - 0.66) as f32, (x0 + u + 0.66) as f32, (y - 0.1) as f32, 1.0]);
         }
     }
+    s.mark(Part::Key);
     s.put(key, v3(x0 + door, g + 2.985, 0.0), 0.0, v3(1.25, 1.05, 1.3), t);
     // hoods over the first floor
     let hood = [v2(-0.03, 0.0), v2(0.03, 0.0), v2(0.035, 0.05), v2(0.06, 0.06), v2(0.075, 0.075), v2(0.16, 0.075), v2(0.165, 0.12), v2(0.185, 0.135), v2(0.205, 0.17), v2(0.205, 0.185), v2(-0.03, 0.225)];
@@ -361,10 +411,12 @@ pub fn build(s: &mut Scene, sh: &Shared, c: &House) -> Result<(), Box<dyn std::e
     let console = s.proto(&scroll_bracket(0.095, 0.34, 0.15), mat::STONE);
     for &u in &c.bays {
         let y = first + 2.1 + 0.285;
+        s.mark(Part::Hood);
         s.put(hood, v3(x0 + u, y, 0.0), 0.0, DVec3::ONE, t);
         for e in [-0.74, 0.74] {
             s.put(console, v3(x0 + u + e, y - 0.265, 0.0), 0.0, DVec3::ONE, t);
         }
+        s.mark(Part::GuardRail);
         // guard rail across the foot of the tall windows
         let y = first + 0.01;
         for (yy, r) in [(0.36, 0.011), (0.05, 0.009), (0.29, 0.007)] {
@@ -380,6 +432,7 @@ pub fn build(s: &mut Scene, sh: &Shared, c: &House) -> Result<(), Box<dyn std::e
             s.once(&tube(&ring, 0.004, 5), mat::IRON, v3(x0 + u, y, 0.0), 0.0);
         }
     }
+    s.mark(Part::Surround);
     // impost stones where the door arch springs, and a stone surround up to them
     for e in [-1.0, 1.0] {
         let x = x0 + door + e * 0.71;
@@ -388,6 +441,7 @@ pub fn build(s: &mut Scene, sh: &Shared, c: &House) -> Result<(), Box<dyn std::e
         s.block(v3(x - 0.09, g + 0.004, -0.05), v3(x + 0.09, g + 0.18, 0.05), 0.01, mat::STONE, t);
     }
     // bell pull and number plate
+    s.mark(Part::Bell);
     s.block(v3(x0 + door + 0.86, g + 1.25, 0.0), v3(x0 + door + 0.93, g + 1.40, 0.012), 0.004, mat::BRASS, t);
 
     // ---- steps, area, railings ----
@@ -396,6 +450,7 @@ pub fn build(s: &mut Scene, sh: &Shared, c: &House) -> Result<(), Box<dyn std::e
         let k = ((z - 0.55) / 0.3).ceil().clamp(0.0, 4.0);
         0.9 - 0.18 * k
     };
+    s.mark(Part::Steps);
     for k in 0..5 {
         let z = 0.55 + 0.3 * f64::from(k);
         let y = 0.9 - 0.18 * f64::from(k);
@@ -404,15 +459,21 @@ pub fn build(s: &mut Scene, sh: &Shared, c: &House) -> Result<(), Box<dyn std::e
         s.block(v3(x0 + door - half + 0.01 - ext, if k == 4 { -0.05 } else { y - 0.19 }, -0.06), v3(x0 + door + half - 0.01 + ext, y - 0.05, z), 0.004, mat::STONE, 5.0);
     }
     s.block(v3(x0 + door - half + 0.02, -2.4, 0.04), v3(x0 + door + half - 0.02, 0.0, front + 0.1), 0.004, mat::STONE, t);
+    s.mark(Part::Area);
     s.block(v3(x0, -2.5, 0.0), v3(x0 + w, -2.4, front + 0.2), 0.004, mat::PAVING, 0.0);
     for (a, b) in [(x0, x0 + door - half - 0.03), (x0 + door + half + 0.03, x0 + w)] {
+        s.mark(Part::Area);
         s.block(v3(a, -0.10, front - 0.14), v3(b, 0.075, front + 0.15), 0.014, mat::STONE, 5.0);
         s.block(v3(a, -2.4, front - 0.10), v3(b, -0.10, front + 0.15), 0.004, mat::STONE, t);
         let (inner, outer) = if a > x0 + door { (a, b - 0.05) } else { (b, a + 0.05) };
+        s.mark(Part::Railing);
         railing(s, sh.bar, sh.post, sh.rail, v3(inner, 0.075, front), v3(outer, 0.075, front), None);
+        s.mark(Part::Area);
         s.block(v3(outer - 0.13, -0.10, 0.0), v3(outer + 0.13, 0.075, front), 0.012, mat::STONE, 5.0);
+        s.mark(Part::Railing);
         railing(s, sh.bar, sh.post, sh.rail, v3(outer, 0.075, front - 0.06), v3(outer, 0.075, 0.12), None);
     }
+    s.mark(Part::Railing);
     for e in [-1.0, 1.0] {
         let x = x0 + door + e * (half - 0.05);
         railing(s, sh.bar, sh.post, sh.rail, v3(x, 0.20, 1.66), v3(x, 0.9, 0.50), Some(&step));
@@ -420,6 +481,7 @@ pub fn build(s: &mut Scene, sh: &Shared, c: &House) -> Result<(), Box<dyn std::e
     }
 
     // ---- gutter and downpipe ----
+    s.mark(Part::Gutter);
     let ge = cout + 0.075;
     let gut = [v3(x0 - ge, 0.0, -DEPTH), v3(x0 - ge, 0.0, ge), v3(x0 + w + ge, 0.0, ge), v3(x0 + w + ge, 0.0, -DEPTH)];
     s.once(&sweep(&gutter_profile(0.07), &gut, DVec3::Y, false), mat::IRON, v3(0.0, top - 0.015, 0.0), 1.0);
@@ -427,6 +489,7 @@ pub fn build(s: &mut Scene, sh: &Shared, c: &House) -> Result<(), Box<dyn std::e
     for i in 0..=ns as usize {
         s.put(sh.strap, v3(x0 - 0.2 + (w + 0.4) * i as f64 / ns, top - 0.015, ge), 0.0, DVec3::ONE, 1.0);
     }
+    s.mark(Part::Pipe);
     let px = x0 + w - 0.22;
     let bend = |a: DVec3, b: DVec3, c: DVec3, r: f64| -> Vec<DVec3> {
         let (p, q) = (b + (a - b).normalize_or_zero() * r, b + (c - b).normalize_or_zero() * r);
@@ -464,9 +527,11 @@ pub fn build(s: &mut Scene, sh: &Shared, c: &House) -> Result<(), Box<dyn std::e
         let q = |dx: f64, h: f64| roof_point(&roof, front_face, x0 + u + dx, h);
         spec.holes.push((front_face, vec![q(-0.57, dh), q(0.57, dh), q(0.57, 2.02), q(0.0, 2.24), q(-0.57, 2.02)]));
     }
+    s.mark(Part::Slate);
     s.pieces(cover_roof(&roof, &spec, c.seed + 9)?, mat::SLATE, top, t);
 
     // ---- dormers ----
+    s.mark(Part::Dormer);
     let zf = 0.185;
     let dy = top + dh;
     s.parts(&sash_window(0.86, 1.25, OpeningHead::Flat, [2, 2], -0.05), &c.bays.iter().map(|&u| v3(x0 + u, dy + 0.075, zf)).collect::<Vec<_>>(), t);
@@ -499,7 +564,9 @@ pub fn build(s: &mut Scene, sh: &Shared, c: &House) -> Result<(), Box<dyn std::e
     }
 
     // ---- chimneys ----
+    s.mark(Part::Chimney);
     stack(s, sh, x0 + 0.42, -2.1, top + 1.3, 46, t, c.seed + 100)?;
+    s.mark(Part::Chimney);
     stack(s, sh, x0 + w - 0.42 - 0.89, -3.1, top + 1.3, 46, t, c.seed + 200)?;
     Ok(())
 }
@@ -570,4 +637,22 @@ pub fn ground(s: &mut Scene, gaps: &[(f64, f64)], from: f64, to: f64) -> Result<
         s.block(v3(a, -0.2, -9.0), v3(b, -0.004, 1.6), 0.004, mat::PAVING, 0.4);
     }
     Ok(())
+}
+
+impl Scene {
+    /// Takes over a finished model. `material` gives each stuff its number in the shader.
+    #[allow(dead_code)]
+    pub fn model(&mut self, model: &foreplay_polyamour::building_model::BuildingModel, material: impl Fn(foreplay_polyamour::building_model::Stuff) -> u32) {
+        let base = self.protos.len() as u32;
+        for s in &model.shapes {
+            self.protos.push(ScatterPrototype {
+                lods: s.lods.iter().map(|l| lod(&l.mesh, l.min_px)).collect(),
+                material: material(s.stuff),
+                two_sided: false,
+            });
+        }
+        for p in &model.pieces {
+            self.instances.push(ScatterInstance { m: p.m, proto: base + p.shape, seed: p.seed, a: p.tint, sat: 0.0 });
+        }
+    }
 }

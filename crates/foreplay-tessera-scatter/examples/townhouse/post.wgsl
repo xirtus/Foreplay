@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Finishing: small-scale contact shade, wet ground reflecting the picture, film curve.
 
-struct Post { inv: mat4x4f, vp: mat4x4f, eye: vec4f, size: vec4f };
+struct Post { inv: mat4x4f, vp: mat4x4f, eye: vec4f, size: vec4f, sun: vec4f, sun_col: vec4f };
 @group(0) @binding(0) var<uniform> post: Post;
 @group(0) @binding(1) var scene: texture_2d<f32>;
 @group(0) @binding(2) var normals: texture_2d<f32>;
@@ -27,6 +27,7 @@ fn film(x: vec3f) -> vec3f {
 }
 @fragment
 fn fs_final(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    SUN = post.sun.xyz; SUN_COL = post.sun_col.xyz; DRIFT = post.sun.w;
     let uv = pos.xy / post.size.xy;
     let ss = i32(post.size.z);
     let base = vec2i(pos.xy) * ss;

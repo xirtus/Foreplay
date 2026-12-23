@@ -580,17 +580,20 @@ pub fn skin_albedo(p: Vec3, r: &RegionSample, look: &SkinLook) -> Vec3 {
             fbm(p * 0.6 + Vec3::splat(5.0), 2, look.seed ^ 0xf3ed),
         );
         let zone = (sun * (0.35 + 0.65 * cluster)).min(1.2);
-        let (d, id) = worley(p / 0.15, look.seed ^ 0xf3ec);
-        let keep = smoothstep(1.0 - look.freckles * zone * 0.75, 1.0, id);
-        let size = 0.18 + 0.22 * (id * 17.0).fract();
-        let spot = smoothstep(size, size * 0.3, d) * keep;
-        mel += spot * (0.12 + 0.28 * (id * 7.0).fract());
-        // Larger, fainter ones among them, with ragged edges.
-        let rag = Vec3::splat(0.05 * fbm(p * 9.0, 2, look.seed ^ 0xf3ef));
-        let (d, id) = worley((p + rag) / 0.36, look.seed ^ 0xf3ee);
-        let keep = smoothstep(1.0 - look.freckles * (0.45 * r.face + 0.5 * zone), 1.0, id);
-        let size = 0.14 + 0.24 * (id * 13.0).fract();
-        mel += smoothstep(size, size * 0.55, d) * keep * (0.18 + 0.3 * (id * 5.0).fract());
+        // Ragged outlines and soft edges, faint against the skin, so they sit in it
+        // instead of on it.
+        let rag = p + Vec3::splat(0.03 * fbm(p * 14.0, 2, look.seed ^ 0xf3ef));
+        let (d, id) = worley(rag / 0.13, look.seed ^ 0xf3ec);
+        let keep = smoothstep(1.0 - look.freckles * zone * 1.1, 1.0, id);
+        let size = 0.22 + 0.3 * (id * 17.0).fract();
+        let mut spot = smoothstep(size, size * 0.2, d) * keep * (0.2 + 0.35 * (id * 7.0).fract());
+        // Larger, fainter ones among them.
+        let (d, id) = worley(rag / 0.31, look.seed ^ 0xf3ee);
+        let keep = smoothstep(1.0 - look.freckles * (0.15 * r.face + 0.75 * zone), 1.0, id);
+        let size = 0.16 + 0.24 * (id * 13.0).fract();
+        spot += smoothstep(size, size * 0.25, d) * keep * (0.2 + 0.3 * (id * 5.0).fract());
+        mel += spot;
+        blood += 0.6 * spot;
     }
     // A few moles.
     {
@@ -610,8 +613,10 @@ pub fn skin_albedo(p: Vec3, r: &RegionSample, look: &SkinLook) -> Vec3 {
         c *= Vec3::ONE.lerp(eye_shade_map(p), look.eye_shade);
     }
     if look.flush > 0.0 && r.face > 0.0 {
-        c *= Vec3::ONE.lerp(face_colour_map(p, look.seed, look.bare), look.flush * r.face)
-            * Vec3::ONE.lerp(Vec3::new(1.0, 0.92, 1.0), look.flush * r.face);
+        // Hard effort asks for more than 1; the map itself stops there.
+        let flush = look.flush.min(1.0) * r.face;
+        c *= Vec3::ONE.lerp(face_colour_map(p, look.seed, look.bare), flush)
+            * Vec3::ONE.lerp(Vec3::new(1.0, 0.92, 1.0), flush);
     }
     // Beard shadow (men), stubble under the skin.
     let stubble = r.beard * smoothstep(0.55, 1.0, look.sex_spectrum);

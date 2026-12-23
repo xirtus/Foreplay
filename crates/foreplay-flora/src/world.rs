@@ -133,7 +133,10 @@ pub struct Plant {
     pub pos: Vec3,
     pub yaw: f32,
     pub species: u8,
+    /// Archetype it is drawn with now.
     pub arch: u16,
+    /// Archetype it has, or will have, as a grown plant.
+    pub grown: u16,
     pub age: f32,
     pub max_age: f32,
     pub life: Life,
@@ -286,6 +289,7 @@ impl Forest {
         let sp = f.archs[arch].species as usize;
         let id = f.add_plant(sp, 0.0, 0.0, 400.0, 0.0);
         f.plants[id as usize].arch = arch as u16;
+        f.plants[id as usize].grown = arch as u16;
         f.plants[id as usize].yaw = 0.0;
         f.max_plants = 16;
         f
@@ -383,7 +387,7 @@ impl Forest {
                 let m = self.terrain.moisture(x, z);
                 let r = hash2(gx, gz, seed ^ 0xB3);
                 let fern = d * (0.3 + m) * 0.9;
-                let hazel = (d * (1.0 - d) * 4.0) * 0.25;
+                let hazel = (d * (1.0 - d) * 4.0) * 0.07;
                 let sp = if r < fern {
                     species::FIRST_UNDERSTORY
                 } else if r < fern + hazel {
@@ -405,13 +409,14 @@ impl Forest {
 
     fn add_plant(&mut self, sp: usize, x: f32, z: f32, age: f32, r: f32) -> u32 {
         let (a0, nv) = self.species_archs[sp];
-        let arch = a0 + ((r * 997.0) as u16 % nv);
+        let grown = a0 + ((r * 997.0) as u16 % (nv - species::YOUNG[sp] as u16));
         let spc = &species::ALL[sp];
-        let p = Plant {
+        let mut p = Plant {
             pos: Vec3::new(x, self.terrain.height(x, z), z),
             yaw: r * 6283.0 % std::f32::consts::TAU,
             species: sp as u8,
-            arch,
+            arch: grown,
+            grown,
             age,
             max_age: match spc.form {
                 Form::Fern => 25.0,
@@ -422,6 +427,7 @@ impl Forest {
             fall_dir: (r * 7919.0).fract() * std::f32::consts::TAU,
             hue: (r * 104_729.0).fract(),
         };
+        p.arch = self.shape_for(&p);
         if self.free.is_empty() && self.plants.len() >= self.max_plants {
             return u32::MAX;
         }
@@ -437,11 +443,23 @@ impl Forest {
         id
     }
 
+    /// The archetype that shows a plant at its present height: a young one while it is small.
+    fn shape_for(&self, p: &Plant) -> u16 {
+        let sp = p.species as usize;
+        let (a0, nv) = self.species_archs[sp];
+        let young = species::YOUNG[sp] as u16;
+        if young == 0 {
+            return p.grown;
+        }
+        let shape = a0 + nv - young + (p.grown - a0) % young;
+        if self.height_of(p) < self.archs[shape as usize].height * 0.9 { shape } else { p.grown }
+    }
+
     /// Height (m) a plant of this age reaches.
     #[must_use]
     pub fn height_of(&self, p: &Plant) -> f32 {
         let sp = &species::ALL[p.species as usize];
-        let full = self.archs[p.arch as usize].height;
+        let full = self.archs[p.grown as usize].height;
         full * (1.0 - (-p.age / growth_tau(sp)).exp()).max(0.03)
     }
 
@@ -476,6 +494,7 @@ impl Forest {
             match p.life {
                 Life::Growing => {
                     self.plants[i].age += years;
+                    self.plants[i].arch = self.shape_for(&self.plants[i]);
                     let h = self.height_of(&p);
                     // shade from taller neighbours
                     let mut taller = 0;
@@ -684,4 +703,51 @@ impl Forest {
 fn smooth01(x: f32) -> f32 {
     let t = x.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Young broadleaf trees have their own shape, and changing it never changes the height.
+    #[test]
+    fn a_tree_grows_from_the_young_shape_into_its_own() {
+        let mut archs = Vec::new();
+        for (si, sp) in species::ALL.iter().enumerate() {
+            for v in 0..species::VARIANTS[si] {
+                let young = v >= species::VARIANTS[si] - species::YOUNG[si];
+                let height = if young { species::young(sp).height.1 } else { sp.height.0 };
+                archs.push(ArchInfo { species: si as u8, height, trunk_radius: 0.2, crown_radius: 2.0 });
+            }
+        }
+        let cfg = WorldConfig { seed: 5, size: 128.0, grid: 33, trees: 0, understory: 0 };
+        let mut f = Forest::new(cfg, archs);
+        let ids: Vec<usize> = (0..species::ALL.len())
+            .map(|sp| f.add_plant(sp, sp as f32 * 9.0 - 45.0, 0.0, 1.0, 0.37) as usize)
+            .collect();
+        for (sp, &i) in ids.iter().enumerate() {
+            let p = f.plants[i];
+            assert_eq!(p.arch != p.grown, species::YOUNG[sp] > 0, "{}", species::ALL[sp].name);
+        }
+        let mut alive = vec![true; ids.len()];
+        let mut before: Vec<f32> = ids.iter().map(|&i| f.height_of(&f.plants[i])).collect();
+        for _ in 0..200 {
+            f.step(1.0, 0.0);
+            for (sp, &i) in ids.iter().enumerate() {
+                let p = f.plants[i];
+                // a dead plant's slot may go to a seedling
+                alive[sp] &= p.life == Life::Growing && usize::from(p.species) == sp && p.age > 1.0;
+                if !alive[sp] {
+                    continue;
+                }
+                let (h, shown) = (f.height_of(&p), f.scale_of(&p) * f.archs[p.arch as usize].height);
+                assert!((shown - h).abs() < 1e-3, "drawn {shown} m tall, is {h}");
+                assert!(h >= before[sp] && h < before[sp] + 1.5, "from {} to {h}", before[sp]);
+                before[sp] = h;
+            }
+        }
+        // every broadleaf tree that lived has its grown shape, and at least one did
+        let grown: Vec<_> = (0..4).filter(|&sp| alive[sp]).map(|sp| f.plants[ids[sp]]).collect();
+        assert!(!grown.is_empty() && grown.iter().all(|p| p.arch == p.grown));
+    }
 }

@@ -54,7 +54,7 @@ pub struct Species {
     pub crown_base: f32,
     /// Crown radius as a fraction of height.
     pub crown_radius: f32,
-    /// Attraction points in the crown.
+    /// Attraction points in the crown (broadleaf trees only).
     pub points: usize,
     /// Growth step (m).
     pub step: f32,
@@ -362,26 +362,26 @@ pub const HAZEL: Species = Species {
     name: "hazel",
     form: Form::Shrub,
     crown: Crown::Ellipsoid,
-    height: (3.0, 5.0),
-    crown_base: 0.25,
+    height: (2.4, 4.2),
+    crown_base: 0.22,
     crown_radius: 0.42,
-    points: 1800,
-    step: 0.16,
+    points: 0,
+    step: 0.12,
     tropism: 0.15,
     droop: 0.1,
     pipe: 2.2,
     twig: 0.004,
     leaf: LeafShape::Hazel,
-    leaf_len: 0.11,
+    leaf_len: 0.09,
     leaf_aspect: 0.85,
-    leaf_density: 40.0,
+    leaf_density: 13.0,
     evergreen: false,
     bark: [0.24, 0.18, 0.13],
     leaf_spring: [0.24, 0.44, 0.08],
     leaf_summer: [0.08, 0.19, 0.04],
     leaf_autumn: [0.45, 0.36, 0.06],
     bark_pattern: 1,
-    girth: 1.0,
+    girth: 0.6,
     leader: 0.0,
 };
 
@@ -391,5 +391,23 @@ pub const ALL: [Species; 11] = [
 ];
 /// Index of the first understory species in [`ALL`].
 pub const FIRST_UNDERSTORY: usize = 9;
-/// Seeded variants grown per species.
-pub const VARIANTS: [usize; 11] = [4, 4, 4, 4, 4, 4, 3, 3, 3, 3, 3];
+/// Seeded variants grown per species, the young ones included.
+pub const VARIANTS: [usize; 11] = [6, 6, 6, 6, 4, 4, 3, 3, 3, 3, 3];
+/// How many of them are young trees; these come last.
+pub const YOUNG: [usize; 11] = [2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 0];
+
+/// The species as it grows in its first decades: a slim crown from low down on a leader that is
+/// still the tallest shoot. A grown tree made small is a ball on a bare stick instead.
+#[must_use]
+pub fn young(sp: &Species) -> Species {
+    Species {
+        crown: Crown::Ovoid,
+        height: (8.0, 11.0),
+        crown_base: 0.10,
+        crown_radius: sp.crown_radius.min(0.34) * 0.8,
+        points: sp.points / 4,
+        leaf_density: sp.leaf_density * 0.7,
+        leader: 0.88,
+        ..*sp
+    }
+}
