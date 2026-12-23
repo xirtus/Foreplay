@@ -54,16 +54,21 @@ const MUSCLE: f32 = 2.0;
 const TENSED: f32 = 9.0;
 /// The breasts hang on the chest wall and swing as one mass each, not as a
 /// layer. Swings per second for one that stands 5 cm off the ribs; deeper
-/// ones are slower. GUESS, set so an average woman's move as far as measured
+/// ones are slower. GUESS, set to the loose side of what was measured
 /// on the treadmill (vertical range about 44 mm running and 12 mm walking
 /// without support, 14 to 34 mm running in sports tops, PMC6413842).
-const HANG_HZ: f32 = 4.0;
+const HANG_HZ: f32 = 3.6;
+/// How much of its movement is the whole breast sliding on the ribs; the rest
+/// turns and stretches it about its root. GUESS.
+const SLIDE: f32 = 0.6;
 /// Skin stops a breast from below sooner than from above. GUESS.
 const SKIN_STOP: f32 = 1.6;
 /// Damping, as a share of what would stop any swing. GUESS.
 const DAMPING: f32 = 0.3;
+/// How much stiffer the front half's tie to the rest is. GUESS.
+const TRAIL_STIFF: f32 = 4.0;
 /// The same for the breasts. GUESS.
-const HANG_DAMPING: f32 = 0.2;
+const HANG_DAMPING: f32 = 0.16;
 /// Flesh resists being pressed or lifted off the bone more than sliding.
 const PRESS: f32 = 3.0;
 /// Nothing moves further than this share of the layer's own thickness.
@@ -138,6 +143,9 @@ struct Hang {
     depth: f32,
     off: Vec3A,
     vel: Vec3A,
+    /// The front half trails the whole: a second, lighter mass on the first.
+    trail: Vec3A,
+    trail_vel: Vec3A,
 }
 
 impl Hang {
@@ -148,9 +156,9 @@ impl Hang {
         if most < 0.008 {
             return Self::default();
         }
-        // The middle rides along whole, the rim stays on the ribs.
+        // All of it rides along; only the rim is tied to the ribs.
         let share = |i: usize| {
-            let s = (depth[i] / (0.75 * most)).min(1.0);
+            let s = (depth[i] / (0.35 * most)).min(1.0);
             // Fades out at the breastbone, where the two sides meet.
             s * s * (3.0 - 2.0 * s) * (rest[i][0].abs() / 0.025).min(1.0)
         };
@@ -160,8 +168,7 @@ impl Hang {
                 .map(|i| (i as u32, share(i)))
                 .collect(),
             depth: most,
-            off: Vec3A::ZERO,
-            vel: Vec3A::ZERO,
+            ..Self::default()
         }
     }
 
@@ -182,7 +189,7 @@ impl Hang {
     /// One tick. `kick` is the chest's change of speed, `up` its upward side.
     fn tick(&mut self, kick: Vec3A, pull: Vec3A, up: Vec3A, out: Vec3A, firm: f32) {
         let k = self.stiffness() * firm;
-        let reach = 1.1 * self.depth;
+        let reach = 1.4 * self.depth;
         let u = self.off;
         // Loose about rest, so small steps still show, and firm at the end.
         let tight = k * (0.8 + 2.0 * (u.length() / reach).powi(2));
@@ -191,12 +198,17 @@ impl Hang {
         let inward = u.dot(out).min(0.0) * (PRESS - 1.0) * tight;
         let c = 2.0 * HANG_DAMPING * k.sqrt();
         let force = pull - u * tight - up * low - out * inward;
+        let was = self.vel;
         self.vel = (self.vel + kick + force * TICK) / (1.0 + c * TICK);
         self.off = held(u + self.vel * TICK, reach);
+        let force = pull - self.trail * (k * TRAIL_STIFF);
+        let c = 2.0 * HANG_DAMPING * (k * TRAIL_STIFF).sqrt();
+        self.trail_vel = (self.trail_vel + kick - (self.vel - was) + force * TICK) / (1.0 + c * TICK);
+        self.trail = held(self.trail + self.trail_vel * TICK, 0.4 * reach);
     }
 
-    /// Adds this breast's swing to `add`: it turns about its root on the ribs
-    /// and stretches or squashes, keeping its volume.
+    /// Adds this breast's swing to `add`: it slides on the ribs, turns about
+    /// its root and stretches or squashes, keeping its volume.
     fn swing(&self, ahead: f32, at: &[Vec3A], out: &[Vec3A], add: &mut [Vec3A]) {
         if self.share.is_empty() {
             return;
@@ -204,13 +216,19 @@ impl Hang {
         let long = self.depth + 0.03;
         let axis = self.mean(|i| out[i]).normalize_or(Vec3A::Z);
         let root = self.mean(|i| at[i]) - axis * long;
-        let tip = axis * long + self.off + self.vel * ahead;
+        let off = self.off + self.vel * ahead;
+        let slide = off * SLIDE;
+        let tip = axis * long + off - slide;
+        let trail = self.trail + self.trail_vel * ahead;
         let stretch = (tip.length() / long).clamp(0.6, 1.6);
         let turn = Quat::from_rotation_arc(axis.into(), tip.normalize_or(axis).into());
         for &(i, k) in &self.share {
             let r = at[i as usize] - root;
             let along = axis * axis.dot(r);
-            add[i as usize] += (turn * (along * stretch + (r - along) / stretch.sqrt()) - r) * k;
+            // How far forward it is: the front trails most.
+            let front = (axis.dot(r) / long).clamp(0.0, 1.0);
+            let swing = turn * (along * stretch + (r - along) / stretch.sqrt()) - r;
+            add[i as usize] += (slide + swing + trail * (front * front)) * k;
         }
     }
 }
@@ -446,6 +464,7 @@ impl Jiggle {
                     h.off = h.mean(|i| pull[i]) / h.stiffness();
                     h.off = held(h.off, h.depth);
                     h.vel = Vec3A::ZERO;
+                    (h.trail, h.trail_vel) = (Vec3A::ZERO, Vec3A::ZERO);
                 }
                 (self.left, self.started) = (0.0, true);
             }
