@@ -475,6 +475,42 @@
     "notes": ""
   },
   {
+    "id": "face-studio",
+    "name": "Face Studio",
+    "category": "character",
+    "summary": "A window to shape a Persona face with the mouse: drag, pull out or pin 48 face points, both sides together or one alone, estrogen, testosterone, age, body fat and muscle sliders, every face slider with search, expressions played by the face's own muscles, undo, and saving as a small text file. Also in Persona Studio's Face tab. FaceStudio and StudioWorker in foreplay-persona draw it without a window.",
+    "status": "experimental",
+    "crate": "foreplay-face-studio",
+    "paths": [
+      "crates/foreplay-face-studio",
+      "crates/foreplay-persona/src/face_studio.rs"
+    ],
+    "entry": [
+      "FaceStudioPanel",
+      "FaceStudio",
+      "StudioWorker",
+      "FaceDraft"
+    ],
+    "used_by": [
+      "foreplay-editor"
+    ],
+    "controls": {},
+    "depends": [
+      "persona-people"
+    ],
+    "tags": [
+      "character",
+      "persona",
+      "tool"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [
+      "docs/people/face-controls.md"
+    ],
+    "repo": "",
+    "notes": "Run: cargo run --release -p foreplay-face-studio. The panel is GPL-3.0-only, the drawing behind it MPL-2.0. Best with assets/persona/mhr_lod0_face.pssp (scripts/persona/fetch_mhr.sh lod0); without it the game mesh is drawn."
+  },
+  {
     "id": "fernbank-island",
     "name": "Fernbank Island level",
     "category": "world",
@@ -2486,6 +2522,46 @@
     "docs": [],
     "repo": "",
     "notes": ""
+  },
+  {
+    "id": "tryst",
+    "name": "Tryst: one frame for all graphics",
+    "category": "rendering",
+    "summary": "The one frame every graphics system draws into: one camera (reversed depth, previous matrix for motion), one sun and sky, the shared gust field, one weather, as a Rust struct and a WGSL block, with adapters that hand Tessera and Iguazu their own types filled from the same numbers. Fernbank is the first user (FP_TRYST=iguazu draws the falls' spray with Iguazu in Fernbank's own pass).",
+    "status": "experimental",
+    "crate": "foreplay-tryst",
+    "paths": [
+      "crates/foreplay-tryst",
+      "crates/foreplay-showcase/src/tryst.rs"
+    ],
+    "entry": [
+      "Frame",
+      "View",
+      "FrameUniform",
+      "FRAME_WGSL"
+    ],
+    "used_by": [
+      "fernbank-island"
+    ],
+    "controls": {
+      "FP_TRYST": "iguazu or all: Fernbank's falls spray drawn by Iguazu in the shared frame (off by default)"
+    },
+    "depends": [
+      "iguazu",
+      "tessera-scatter",
+      "ground"
+    ],
+    "tags": [
+      "sandbox",
+      "rendering",
+      "frame"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/design/tryst.md"
+    ],
+    "repo": "",
+    "notes": "Step 1 of 7 (docs/design/tryst.md). Build a Frame once per frame from the renderer's own view and light, then call frame.scatter_camera()/scatter_light() for Tessera and frame.iguazu_camera()/iguazu_draw()/iguazu_depth() for Iguazu (IguazuRenderer::with_depth draws into a reversed-depth pass). A/B in Fernbank: suprasurfer_island --capture DIR --views 03_falls_hero,03d_falls_foot with and without FP_TRYST=iguazu; FP_TRYST_LOG=1 prints live particle counts."
   },
   {
     "id": "unified-sandbox",

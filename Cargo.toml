@@ -1,10 +1,12 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/foreplay-tryst",
     "crates/foreplay-ir",
     "crates/foreplay-assets",
     "crates/foreplay-core",
     "crates/foreplay-persona",
+    "crates/foreplay-face-studio",
     "crates/super-persona",
     "crates/foreplay-abilities",
     "crates/foreplay-ai",

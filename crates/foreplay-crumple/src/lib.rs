@@ -18,7 +18,6 @@ pub mod shape;
 pub mod solver;
 pub mod taffeta;
 pub mod twill;
-#[cfg(feature = "render")]
 pub mod trace;
 pub mod vehicle;
 pub(crate) mod works;

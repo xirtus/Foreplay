@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The showcase: a car lies on the ground in parts, puts itself together, and is wrecked.
 
-use crate::{Args, car, paint, picture, size, sky, stage};
+use crate::desk::{Args, car, picture, size, sky, stage};
+use crate::paint;
 use bevy_math::{EulerRot, Quat, Vec3};
 use foreplay_crumple::rig::{Item, Moment, Rig};
 use foreplay_crumple::kit::{Finish, Piece, Trim};
@@ -49,20 +50,28 @@ fn lay_out(pieces: &[Piece]) -> Vec<Bed> {
     beds.sort_by(|a, b| (b.2.x * b.2.z).total_cmp(&(a.2.x * a.2.z)).then(a.0.cmp(&b.0)));
     // rows run along the car; each side has its own
     const GAP: f32 = 0.09;
-    let mut rows: Vec<(f32, f32, f32, f32)> = vec![]; // side, inner edge, depth, how far filled
-    let mut edge = [1.25f32, 1.25];
-    for (_, bed, d) in &mut beds {
-        let row = rows.iter_mut().find(|r| r.2 >= d.x && r.2 < d.x * 2.6 + 0.12 && r.3 + d.z < 6.6);
-        let row = if let Some(r) = row { r } else {
-            let s = usize::from(edge[1] < edge[0]);
-            rows.push((if s == 0 { 1.0 } else { -1.0 }, edge[s], d.x, 0.0));
-            edge[s] += d.x + GAP;
-            let n = rows.len() - 1;
-            &mut rows[n]
-        };
-        bed.lies.x = row.0 * (row.1 + row.2 * 0.5);
-        bed.lies.z = 1.9 - row.3 - d.z * 0.5;
-        row.3 += d.z + GAP;
+    // longer rows for a car with more to lay out, until the whole is about square
+    let mut run = 6.6;
+    loop {
+        let mut rows: Vec<(f32, f32, f32, f32)> = vec![]; // side, inner edge, depth, how far filled
+        let mut edge = [1.25f32, 1.25];
+        for (_, bed, d) in &mut beds {
+            let row = rows.iter_mut().find(|r| r.2 >= d.x && r.2 < d.x * 2.6 + 0.12 && r.3 + d.z < run);
+            let row = if let Some(r) = row { r } else {
+                let s = usize::from(edge[1] < edge[0]);
+                rows.push((if s == 0 { 1.0 } else { -1.0 }, edge[s], d.x, 0.0));
+                edge[s] += d.x + GAP;
+                let n = rows.len() - 1;
+                &mut rows[n]
+            };
+            bed.lies.x = row.0 * (row.1 + row.2 * 0.5);
+            bed.lies.z = 1.9 + 0.5 * (run - 6.6) - row.3 - d.z * 0.5;
+            row.3 += d.z + GAP;
+        }
+        if edge[0].max(edge[1]) < 1.15 * run {
+            break;
+        }
+        run += 0.7;
     }
     beds.sort_by_key(|b| b.0);
     let mut beds: Vec<Bed> = beds.into_iter().map(|b| b.1).collect();
@@ -161,8 +170,14 @@ pub fn film(a: &Args) -> Result<(), Box<dyn Error>> {
     let clock = std::time::Instant::now();
     let car = car(a)?;
     let (pieces, fixes) = (car.make)();
+    // the cameras are set for a low car; they stand further off from a tall one
+    let top = pieces.iter().flat_map(|p| &p.mesh.points).map(|p| p.y).fold(0.0, f32::max);
+    let tall = (top / 1.45).max(1.0);
     if want("assembly") {
         let beds = lay_out(&pieces);
+        let wide = beds.iter().map(|b| b.lies.x.abs()).fold(0.0, f32::max);
+        eprintln!("parts lie out to {wide:.1} m, tall {tall:.2}");
+        let back = (wide / 6.8).max(1.0);
         let long = beds.iter().map(|b| b.start).fold(0.0, f32::max) + FLIGHT + 1.2;
         for n in (0..(long * FPS) as usize).step_by(every) {
             let to = out.join(format!("0-assembly-{n:04}.png"));
@@ -172,7 +187,7 @@ pub fn film(a: &Args) -> Result<(), Box<dyn Error>> {
             let t = n as f32 / FPS;
             let k = ease(0.0, 1.0, t / long);
             let turn = Quat::from_euler(EulerRot::YXZ, 0.30 + 0.80 * k, 0.0, 0.0);
-            let c = Camera { eye: turn * Vec3::new(0.0, 5.6 - 3.6 * k, 7.9 - 1.9 * k) + Vec3::new(0.0, 0.0, -0.9), look_at: Vec3::new(0.0, 0.1 + 0.35 * k, -1.0 - 0.2 * k), fov: 50.0 - 14.0 * k, lens: 0.0 };
+            let c = Camera { eye: turn * Vec3::new(0.0, 5.6 - 3.6 * k, 7.9 - 1.9 * k) * (back + (tall - back) * k) + Vec3::new(0.0, 0.0, -0.9), look_at: Vec3::new(0.0, 0.1 + 0.35 * k, -1.0 - 0.2 * k), fov: 50.0 - 14.0 * k, lens: 0.0 };
             picture(&assembly(&pieces, &car.trim, &beds, t), &sky, &c, size, samples, &to)?;
         }
         eprintln!("assembly {:.1} s of film, {:?}", long, clock.elapsed());
@@ -217,7 +232,8 @@ pub fn film(a: &Args) -> Result<(), Box<dyn Error>> {
                 paint::solid(&mut scene, &sled(*at, w.normal), Look { base: Vec3::new(0.62, 0.36, 0.02), rough: 0.5, dust: 0.2, ..Look::default() });
             }
             let k = ease(0.0, 1.0, n as f32 / frames as f32);
-            let c = Camera { eye: s.from.eye.lerp(s.to.eye, k), look_at: s.from.look_at.lerp(s.to.look_at, k), fov: s.from.fov + (s.to.fov - s.from.fov) * k, lens: 0.0 };
+            let look_at = s.from.look_at.lerp(s.to.look_at, k) + Vec3::Y * 0.5 * (tall - 1.0);
+            let c = Camera { eye: look_at + (s.from.eye.lerp(s.to.eye, k) - s.from.look_at.lerp(s.to.look_at, k)) * tall, look_at, fov: s.from.fov + (s.to.fov - s.from.fov) * k, lens: 0.0 };
             picture(&scene, &sky, &c, size, samples, &to)?;
         }
         eprintln!("{} drawn, {:?}", s.name, clock.elapsed());

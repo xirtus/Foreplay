@@ -62,6 +62,9 @@ cargo run --release -p foreplay-crumple --features render -- crash --car brocade
 cargo run --release -p foreplay-crumple --features render -- film SKY frames --shots assembly,wall,rear,side,roll
 ```
 
+`scripts/films/render.sh car` (or `bus`, or `van`) draws a whole film on your own computer; see
+`scripts/films/README.md`.
+
 `crash --deck FILE` reads a crash-laboratory keyword deck you have downloaded yourself (`deck.rs`,
 `lab.rs`). None is included here.
 

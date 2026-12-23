@@ -9,69 +9,20 @@
 //! crumple film SKY.hdr OUTDIR [--shots assembly,wall,rear,side,roll] [--every N]
 //! ```
 
+mod desk;
 mod film;
 mod paint;
 
 use bevy_math::{Quat, Vec3};
+use desk::{Args, car, picture, size, sky, stage};
 use foreplay_crumple::live::{Face, Pattern, STEP, Whose, Wreck};
 use foreplay_crumple::rig::Rig;
 use foreplay_crumple::solver::Wall;
-use foreplay_crumple::trace::{Bvh, Camera, Scene, Sky, Studio, develop};
-use foreplay_crumple::{CARS, deck, kit, lab};
+use foreplay_crumple::trace::{Camera, Scene};
+use foreplay_crumple::{deck, lab};
 use std::error::Error;
 use std::path::Path;
 use std::sync::Arc;
-
-/// `--name value` pairs after the command.
-#[derive(Debug)]
-pub struct Args(Vec<String>);
-
-impl Args {
-    pub fn text(&self, name: &str) -> Option<&str> {
-        self.0.iter().position(|a| a == name).and_then(|i| self.0.get(i + 1)).map(String::as_str)
-    }
-
-    pub fn number(&self, name: &str, or: f32) -> Result<f32, Box<dyn Error>> {
-        self.text(name).map_or(Ok(or), |s| s.parse().map_err(|_| format!("{name} wants a number, not {s}").into()))
-    }
-
-    fn place(&self, name: &str, or: Vec3) -> Result<Vec3, Box<dyn Error>> {
-        let Some(s) = self.text(name) else { return Ok(or) };
-        let v: Vec<f32> = s.split(',').map(str::parse).collect::<Result<_, _>>()?;
-        let [x, y, z] = v[..] else { return Err(format!("{name} wants x,y,z").into()) };
-        Ok(Vec3::new(x, y, z))
-    }
-
-    /// The `k`th word after the command.
-    pub fn word(&self, k: usize) -> Result<&str, Box<dyn Error>> {
-        self.0.get(k).map(String::as_str).ok_or_else(|| "something is missing; see the top of this file".into())
-    }
-}
-
-pub fn sky(file: &str, turn: f32) -> Result<Sky, Box<dyn Error>> {
-    let img = image::open(file)?.into_rgb32f();
-    let (w, h) = (img.width() as usize, img.height() as usize);
-    Ok(Sky::new(w, h, img.pixels().map(|p| Vec3::from(p.0)).collect(), turn, 1.0))
-}
-
-pub fn picture(scene: &Scene, sky: &Sky, cam: &Camera, size: (usize, usize), samples: u32, out: &Path) -> Result<(), Box<dyn Error>> {
-    let bvh = Bvh::new(&scene.tris);
-    let studio = Studio { scene, bvh: &bvh, sky, ground: Some(paint::asphalt()), exposure: 1.0 };
-    let px = studio.shoot_clean(cam, size.0, size.1, samples);
-    image::save_buffer(out, &develop(&px), size.0 as u32, size.1 as u32, image::ColorType::Rgb8)?;
-    Ok(())
-}
-
-pub fn size(a: &Args) -> Result<(usize, usize), Box<dyn Error>> {
-    let (w, h) = a.text("--size").unwrap_or("1280x720").split_once('x').ok_or("--size wants WIDTHxHEIGHT")?;
-    Ok((w.parse()?, h.parse()?))
-}
-
-/// `--car NAME`; the first of them when nothing is said.
-pub fn car(a: &Args) -> Result<kit::Car, Box<dyn Error>> {
-    let want = a.text("--car").unwrap_or(CARS[0].name);
-    CARS.into_iter().find(|c| c.name == want).ok_or_else(|| format!("no car {want}; there are {}", CARS.map(|c| c.name).join(", ")).into())
-}
 
 fn still(a: &Args) -> Result<(), Box<dyn Error>> {
     let mut scene = Scene::default();
@@ -84,14 +35,6 @@ fn still(a: &Args) -> Result<(), Box<dyn Error>> {
     }
     let cam = Camera { eye: a.place("--eye", Vec3::new(3.3, 1.5, 4.2))?, look_at: a.place("--at", Vec3::new(0.0, 0.45, -0.7))?, fov: a.number("--fov", 32.0)?, lens: 0.0 };
     picture(&scene, &sky(a.word(0)?, a.number("--turn", 0.0)?)?, &cam, size(a)?, a.number("--samples", 24.0)? as u32, Path::new(a.word(1)?))
-}
-
-/// A road and a wall just ahead of the car.
-pub fn stage(items: &[foreplay_crumple::rig::Item]) -> Vec<Wall> {
-    let at = |f: fn(Vec3) -> f32| items.iter().flat_map(|p| &p.mesh.points).map(move |p| f(*p));
-    let (front, low) = (at(|p| p.z).fold(f32::MIN, f32::max), at(|p| p.y).fold(f32::MAX, f32::min));
-    let still = |at: Vec3, normal: Vec3, friction: f32| Wall { at, normal, half: None, velocity: Vec3::ZERO, mass: f32::INFINITY, friction };
-    vec![still(Vec3::Y * (low - 0.001), Vec3::Y, 0.7), still(Vec3::Z * (front + 0.02), Vec3::NEG_Z, 0.4)]
 }
 
 fn crash(a: &Args) -> Result<(), Box<dyn Error>> {
