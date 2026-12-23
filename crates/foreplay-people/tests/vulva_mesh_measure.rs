@@ -1412,15 +1412,14 @@ fn built_layer_winding_is_consistent() {
 }
 
 #[test]
-#[ignore = "PENDING: 298 non-adjacent triangle pairs self-intersect (registration)"]
-fn pending_built_layer_has_no_self_intersections() {
+fn built_layer_has_no_self_intersections() {
     let g = baseline();
     let hits = self_intersections(g).len();
     eprintln!("non-adjacent self-intersecting triangle pairs: {hits}");
     assert_eq!(hits, 0);
 }
 
-/// Coarse spatial hash + segment/triangle test. Only used by the ignored gate.
+/// Coarse spatial hash + segment/triangle test used by the self-intersection gate.
 fn self_intersections(g: &Built) -> Vec<(u32, u32)> {
     const CELL: f32 = 0.0015;
     let lp = &g.layer_pos;

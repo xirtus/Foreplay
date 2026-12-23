@@ -1348,10 +1348,16 @@ impl PelvicAnatomy {
             for k in 0..3 { c0[k] += sp[k] / nloop as f32; }
         }
         let skirt = 0.0038f32 * h;
+        // The seam oval is tilted: its z is a linear height fit in y. Copying
+        // that tilt into the skirt ring made the seam→mid band a twisted
+        // saddle (the two rims ruled with opposite z amplitudes) that folded
+        // across the sharp tips (18 detail×detail pairs). Flatten the skirt
+        // ring to the mean seam depth minus the skirt: the band then runs
+        // from a flat x–y oval to the x–z mid ellipse without the twist.
         let mut ids0: Vec<u32> = Vec::with_capacity(nloop);
         for i in 0..nloop {
             let sp = layer.rest_positions[loop_ids[i] as usize];
-            let p = [sp[0], sp[1], sp[2] - skirt];
+            let p = [sp[0], sp[1], c0[2] - skirt];
             let like = prev_ids[i];
             let bd = layer.bind[like as usize];
             let an = layer.anchor[like as usize];
@@ -1391,10 +1397,28 @@ impl PelvicAnatomy {
                 c1[1] += yy / nloop as f32;
                 c1[2] += (z0 + mid_amp * thetas[i].sin()) / nloop as f32;
             }
+            let sq = |a: [f32; 3], b: [f32; 3]| -> f32 {
+                (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)
+            };
             for i in 0..nloop {
                 let k = (i + 1) % nloop;
-                push_tri_toward(&mut layer, prev_ids[i], prev_ids[k], ids_mid[k], c1);
-                push_tri_toward(&mut layer, prev_ids[i], ids_mid[k], ids_mid[i], c1);
+                // Split the twist quad along its shorter diagonal so the
+                // chordal band stays locally Delaunay at the sharp tips.
+                let d0 = sq(
+                    layer.rest_positions[prev_ids[i] as usize],
+                    layer.rest_positions[ids_mid[k] as usize],
+                );
+                let d1 = sq(
+                    layer.rest_positions[prev_ids[k] as usize],
+                    layer.rest_positions[ids_mid[i] as usize],
+                );
+                if d1 < d0 {
+                    push_tri_toward(&mut layer, prev_ids[i], prev_ids[k], ids_mid[i], c1);
+                    push_tri_toward(&mut layer, prev_ids[k], ids_mid[k], ids_mid[i], c1);
+                } else {
+                    push_tri_toward(&mut layer, prev_ids[i], prev_ids[k], ids_mid[k], c1);
+                    push_tri_toward(&mut layer, prev_ids[i], ids_mid[k], ids_mid[i], c1);
+                }
             }
             prev_ids = ids_mid;
         }
