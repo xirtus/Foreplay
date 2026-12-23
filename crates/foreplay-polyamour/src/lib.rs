@@ -23,6 +23,10 @@ pub mod constraint_graph;
 pub mod convex_decompose;
 pub mod convex_hull;
 pub mod curve_animate;
+pub mod dome_kit;
+pub mod dome_landmarks;
+#[cfg(test)]
+mod dome_tests;
 pub mod extrude;
 pub mod fhda_interface;
 pub mod fracture_asset;
