@@ -284,7 +284,7 @@ fn shape_of(p: &Part, s: &State) -> (u32, [Vec3; 3]) {
         let both = u32::from(at(long, 0) && at(long, 1));
         return (shapes::STICK + 2 * both + pick % 2, [x, plain[mid], x.cross(plain[mid])]);
     }
-    if matches!(p.material, Material::Concrete | Material::Brick) { (shapes::CHUNK + pick % 3, plain) } else { (whole, plain) }
+    if matches!(p.material, Material::Concrete | Material::Brick | Material::Slate) { (shapes::CHUNK + pick % 3, plain) } else { (whole, plain) }
 }
 
 fn instance(p: &Part, seed: u32, s: &State) -> ScatterInstance {

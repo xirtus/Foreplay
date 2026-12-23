@@ -74,6 +74,28 @@ fn wood(p: vec3f, s: u32, pale: vec3f, dark: vec3f, rings: f32) -> vec3f {
 
 struct Skin { albedo: vec3f, rough: f32, metal: f32, bump: vec3f };
 
+/// One brick by itself: its place in the kiln, creases from the sand mould, pits.
+fn brick_skin(p: vec3f, h: vec3f, seed: u32, px: f32, broken: bool) -> Skin {
+    let r = hash1(seed); let r2 = hash1(seed + 3u); let r3 = hash1(seed + 7u);
+    let near = 1.0 - smoothstep(0.001, 0.006, px);
+    let a = vec3f(0.150, 0.054, 0.038); let b = vec3f(0.245, 0.100, 0.066);
+    var c = mix(a, b, smoothstep(0.1, 0.95, r));
+    c = mix(c, vec3f(0.066, 0.038, 0.036), smoothstep(0.80, 0.97, r2) * 0.8);
+    c = mix(c, b * vec3f(1.12, 1.22, 1.25), smoothstep(0.90, 1.0, r3) * 0.6);
+    let q = p + r * 31.0;
+    c *= 0.80 + 0.42 * fbm(q * vec3f(17.0, 17.0, 34.0), 51u);
+    c *= mix(1.0, 0.82 + 0.36 * noise(q * vec3f(130.0, 130.0, 420.0), 52u), near);
+    c *= 1.0 - 0.45 * near * smoothstep(0.73, 0.82, noise(q * 210.0, 53u));
+    // salts come out in patches over the wall
+    let salt = smoothstep(0.60, 0.78, fbm(h * 1.7 + 3.0, 54u)) * smoothstep(0.35, 0.7, noise(q * 40.0, 55u));
+    c = mix(c, vec3f(0.42, 0.37, 0.33), salt * 0.16);
+    if (broken) { c = mix(c, vec3f(0.30, 0.115, 0.066) * (0.75 + 0.5 * noise(q * 120.0, 56u)), 0.8); }
+    var k: Skin;
+    k.albedo = c; k.rough = select(0.85, 0.95, broken); k.metal = 0.0;
+    k.bump = (vec3f(noise(q * 160.0, 57u), noise(q * 160.0 + 7.0, 57u), noise(q * 160.0 + 17.0, 57u)) - 0.5) * select(0.6, 1.4, broken) * near;
+    return k;
+}
+
 fn skin_of(m: u32, q: vec3f, n: vec3f, size: vec3f, s: u32, painted: bool, paint: vec3f, broken: bool, px: f32) -> Skin {
     // q: metres in the board, x longest, y middle, z thinnest side
     var k: Skin;
@@ -196,6 +218,17 @@ fn skin_of(m: u32, q: vec3f, n: vec3f, size: vec3f, s: u32, painted: bool, paint
         case 28u: { base = vec3f(0.70, 0.57, 0.40) * (0.85 + 0.3 * noise(q * 500.0, s)); k.rough = 0.6; }
         case 29u: { base = vec3f(0.75, 0.73, 0.68) * (0.85 + 0.2 * step(0.5, fract(q.z * 600.0))); k.rough = 0.9; }
         case 30u: { base = vec3f(0.10, 0.22, 0.06) * (0.7 + 0.6 * hash1(s)); k.rough = 0.6; }
+        case 31u: {                                                                                            // roofing slate
+            let r = hash1(s); let r2 = hash1(s + 3u); let r3 = hash1(s + 7u);
+            base = mix(vec3f(0.036, 0.043, 0.056), vec3f(0.082, 0.090, 0.105), r);
+            base = mix(base, vec3f(0.064, 0.052, 0.066), smoothstep(0.70, 0.98, r2) * 0.7);
+            base = mix(base, vec3f(0.050, 0.062, 0.057), smoothstep(0.80, 1.0, r3) * 0.7);
+            // split along the bed: soft ripples on the face, fine leaves on the edge
+            base *= 0.72 + 0.55 * fbm(q * vec3f(7.0, 22.0, 22.0) + 17.0 * r, s);
+            if (!face) { base *= 0.8 + 0.5 * noise(vec3f(q.xy * 20.0, q.z * 1500.0), s); }
+            if (broken) { base *= 1.35; }
+            k.rough = 0.36 + 0.2 * r2;
+        }
         default: {}
     }
     k.albedo = base;
@@ -288,6 +321,11 @@ fn part_skin(s: Surface, l: PartLook, m: u32, n0: vec3f) -> Shown {
     let id = solid_of(m, painted, false);
     var o: Shown;
     o.local = p / l.half; o.broken = broken; o.np = n;
+    if (m == 11u && !painted && l.half.x < 0.13 && l.half.y < 0.13 && l.half.z < 0.13) {
+        o.k = brick_skin(p, l.home + turned(l.home_turn, p), l.seed, px, broken);
+        o.n = normalize(n0 + o.k.bump * 0.35);
+        return o;
+    }
     if (id == 99u) {
         o.k = skin_of(m, q, select(nq, vec3f(0.0), broken), sz, l.seed, painted, l.paint, broken, px);
         o.n = normalize(n0 + o.k.bump * 0.35);
@@ -426,7 +464,7 @@ fn weather(k0: Skin, l: PartLook, m: u32, p: vec3f, n_part: vec3f, px: f32, brok
         k.albedo = mix(k.albedo, vec3f(0.060, 0.085, 0.030), 0.55 * moss);
         k.rough = max(k.rough, 0.6 * splash + 0.4);
     }
-    if (m == 6u) {
+    if (m == 6u || m == 31u) {
         let lichen = smoothstep(0.70, 0.80, 0.6 * noise(h * 60.0, 78u) + 0.4 * noise(h * 21.0, 79u)) * smoothstep(0.46, 0.66, fbm(h * 1.3, 80u));
         k.albedo = mix(k.albedo, vec3f(0.20, 0.205, 0.15), lichen * 0.6);
         k.albedo *= 0.86 + 0.3 * fbm(vec3f(h.x * 2.2, h.y * 0.5, h.z * 0.5), 81u);
@@ -448,6 +486,7 @@ fn battered(k0: Skin, l: PartLook, m: u32, p: vec3f, n: vec3f, n_world: vec3f, p
         case 1u: { raw = vec3f(0.50, 0.35, 0.19) * (0.7 + 0.6 * noise(b * 90.0, 32u)); }
         case 2u: { raw = vec3f(0.62, 0.60, 0.555) * (0.85 + 0.25 * noise(b * 140.0, 33u)); }
         case 6u, 7u, 22u: { raw = vec3f(0.030, 0.029, 0.028); }
+        case 31u: { raw = vec3f(0.13, 0.14, 0.155); }
         case 11u: { raw = vec3f(0.40, 0.155, 0.085); }
         case 8u, 21u, 20u: { raw = vec3f(0.42, 0.40, 0.37); }
         default: { raw = k.albedo * 0.7; }

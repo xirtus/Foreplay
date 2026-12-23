@@ -21,6 +21,12 @@ const G: f32 = 9.81;
 const FASTEST: f32 = 30.0;
 /// Share of a contact's push in one step that a joint feels at once.
 const BLUNT: f32 = 0.35;
+/// Share of its bond that is left to a brick or slate once the board behind it flaps about.
+const PEELED: f32 = 0.05;
+/// Bricks and slates that may drop off falling pieces in one step, and loose bodies in motion
+/// above which they wait.
+const DROPS: usize = 80;
+const BUSY: usize = 5000;
 
 /// Something that happened in a step, for dust, sparks and sound.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,6 +73,9 @@ struct Body {
     /// Steps it has hardly moved, and whether it now counts as ground.
     still: u16,
     settled: bool,
+    /// How it moved a step ago, and whether bricks or slates hang on it.
+    was: (Vec3, Vec3),
+    faced: bool,
 }
 
 /// See the module's words.
@@ -107,6 +116,9 @@ pub struct Wreck {
     gravity_load: Vec<Pair6>,
     contact: Vec<Vec3>,
     touched: Vec<u32>,
+    /// Bricks and slates shaken off a falling piece, about to leave it.
+    shaken: std::collections::VecDeque<u32>,
+    leaving: Vec<bool>,
     standing: (Vec<u32>, Vec<u32>),
     quiet: u32,
     pub events: Vec<Event>,
@@ -222,6 +234,8 @@ impl Wreck {
             gravity_load: Vec::new(),
             contact: vec![Vec3::ZERO; n],
             touched: Vec::new(),
+            shaken: Default::default(),
+            leaving: vec![false; n],
             standing: Default::default(),
             quiet: 0,
             events: Vec::new(),
@@ -497,7 +511,8 @@ impl Wreck {
                 self.collider[k] = Some(self.world.insert_collider(c, Some(handle)));
             }
         }
-        self.bodies.push(Some(Body { handle, parts, proved: 0.0, still: 0, settled: false }));
+        let faced = parts.len() > 1 && parts.iter().any(|&i| self.rest[i as usize].kind == PartKind::Facing);
+        self.bodies.push(Some(Body { handle, parts, proved: 0.0, still: 0, settled: false, was: (v, w), faced }));
     }
 
     /// Everything that hangs on `i`, and `i`.
@@ -876,6 +891,10 @@ impl Wreck {
             let calm = rb.linvel().length_squared() < 0.04 && rb.angvel().length_squared() < 0.09;
             let (q, t) = (rb.position().rotation, rb.position().translation);
             let mut sunk = 0.0f32;
+            if b.faced {
+                self.jolt(id);
+            }
+            let Some(b) = &self.bodies[id] else { continue };
             for &i in &b.parts {
                 let (r, p) = (&self.rest[i as usize], &mut self.parts[i as usize]);
                 p.center = q * r.center + t;
@@ -896,11 +915,57 @@ impl Wreck {
                 if b.still > 40 && shake == Vec3::ZERO {
                     b.settled = true;
                     self.world.bodies[b.handle].set_body_type(r3d::RigidBodyType::Fixed, false);
+                    // the next small bits land on it, and a heap grows
+                    for &i in &b.parts {
+                        if let Some(c) = self.collider[i as usize].and_then(|c| self.world.colliders.get_mut(c)) {
+                            c.set_collision_groups(r3d::InteractionGroups::new(BIG, BIG | SMALL, Default::default()));
+                        }
+                    }
                 }
             }
         }
+        self.drop_shaken();
         self.tally.pieces_ms = clock.elapsed().as_secs_f32() * 1000.0;
         self.tally.standing_parts = self.body_of.iter().zip(&self.gone).filter(|(b, g)| **b == 0 && !**g).count();
+    }
+
+    /// Finds what a falling piece loses of its bricks and slates by landing or tumbling.
+    fn jolt(&mut self, id: usize) {
+        let Some(b) = &mut self.bodies[id] else { return };
+        let rb = &self.world.bodies[b.handle];
+        let (v, w) = (rb.linvel(), rb.angvel());
+        let (dv, dw) = (v - b.was.0, w - b.was.1);
+        b.was = (v, w);
+        if dv.length_squared() < 0.16 && dw.length_squared() < 0.25 && w.length_squared() < 9.0 {
+            return;
+        }
+        let com = rb.center_of_mass();
+        for &g in &b.parts {
+            let k = g as usize;
+            if self.rest[k].kind != PartKind::Facing || self.host[k] == NONE || self.gone[k] || self.leaving[k] {
+                continue;
+            }
+            let r = self.parts[k].center - com;
+            let pull = (dv + dw.cross(r)).length() * BLUNT / self.solver.dt + w.cross(w.cross(r)).length();
+            if self.mass[k] * pull > self.joints[self.host_joint[k] as usize].shear * PEELED {
+                self.leaving[k] = true;
+                self.shaken.push_back(g);
+            }
+        }
+    }
+
+    fn drop_shaken(&mut self) {
+        let mut left = if self.tally.awake > BUSY { 0 } else { DROPS };
+        while left > 0 {
+            let Some(g) = self.shaken.pop_front() else { break };
+            let k = g as usize;
+            // it may have left on its own, or be buried by now
+            let resting = self.bodies[self.body_of[k] as usize].as_ref().is_none_or(|b| b.settled);
+            if !self.gone[k] && self.host[k] != NONE && !resting {
+                self.tear(g);
+                left -= 1;
+            }
+        }
     }
 
     /// Bricks, slates and panes jump off a part that takes a blow, the badly bedded ones first.

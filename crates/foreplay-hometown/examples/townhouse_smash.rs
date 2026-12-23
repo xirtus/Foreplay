@@ -77,7 +77,7 @@ fn outside(s: &Scene) -> Outside {
         }
         let (material, paint) = match m {
             mat::BRICK | mat::RUBBED => (Material::Brick, BARE),
-            mat::SLATE => (Material::Brick, [0.06, 0.068, 0.08]),
+            mat::SLATE => (Material::Slate, BARE),
             mat::STONE | mat::PAVING | mat::SETT | mat::MORTAR => (Material::Concrete, [0.42, 0.38, 0.31]),
             mat::JOINERY => (Material::Timber, [0.56, 0.545, 0.50]),
             mat::DOOR => (Material::Timber, [0.006, 0.017, 0.040]),
@@ -374,8 +374,7 @@ fn main() -> Res<()> {
     wreck.add_limb(Limb { a: at, b: at + Vec3::Z * 0.02, radius: r });
 
     // the dust flies on the graphics card; the pictures to check with show every piece as its box
-    let mut eyes = None;
-    {
+    let mut eyes = {
         let instance = wgpu::Instance::default();
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
         let (dev, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_limits: Painter::limits(rest.len()).using_resolution(adapter.limits()), ..Default::default() }))?;
@@ -383,8 +382,8 @@ fn main() -> Res<()> {
         painter.set_shapes(&dev, &shell.shapes)?;
         painter.set(&dev, &queue, &b, &wreck.parts, |_| State::default())?;
         let debris = Debris::new(&dev, &queue, &ground)?;
-        eyes = Some((dev, queue, painter, debris));
-    }
+        Some((dev, queue, painter, debris))
+    };
     let row = |m: [Vec3; 4]| -> [f32; 12] { [m[0].x, m[1].x, m[2].x, m[3].x, m[0].y, m[1].y, m[2].y, m[3].y, m[0].z, m[1].z, m[2].z, m[3].z] };
     let mut pieces = std::io::BufWriter::new(std::fs::File::create(out.join("pieces.bin"))?);
     let mut boxes = std::io::BufWriter::new(std::fs::File::create(out.join("inside.bin"))?);
