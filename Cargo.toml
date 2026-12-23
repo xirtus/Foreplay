@@ -2,6 +2,8 @@
 resolver = "2"
 members = [
     "crates/foreplay-tryst",
+    "crates/foreplay-flame",
+    "crates/foreplay-veil",
     "crates/foreplay-ir",
     "crates/foreplay-assets",
     "crates/foreplay-core",

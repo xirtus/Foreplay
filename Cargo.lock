@@ -1994,6 +1994,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-flame"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "foreplay-veil",
+ "image",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
 name = "foreplay-flora"
 version = "1.1.0"
 dependencies = [
@@ -2649,6 +2661,15 @@ dependencies = [
  "foreplay-iguazu",
  "foreplay-tessera-scatter",
  "naga",
+ "wgpu",
+]
+
+[[package]]
+name = "foreplay-veil"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
  "wgpu",
 ]
 

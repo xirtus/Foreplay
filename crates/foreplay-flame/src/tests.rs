@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: MPL-2.0
+use crate::blast::Blast;
+use crate::breath::Breath;
+use crate::steel::{Bar, MELTS, Member, stiffness, strength};
+use bevy_math::Vec3;
+
+#[test]
+fn a_wave_gets_weaker_and_arrives_later_further_out() {
+    let b = Blast::new(Vec3::ZERO, 10.0, Some(0.0), 1);
+    let (near, far) = (b.hit(Vec3::X * 15.0), b.hit(Vec3::X * 60.0));
+    assert!(near.peak > far.peak * 4.0 && far.arrival > near.arrival);
+    // never slower than sound, and the front is where the arrival time says
+    assert!(far.arrival < 60.0 / 340.0);
+    assert!((b.front_at(far.arrival) - 60.0).abs() < 3.0, "{}", b.front_at(far.arrival));
+    assert_eq!(near.at(near.arrival - 1e-4), 0.0);
+    assert!(near.at(near.arrival + near.lasts * 1.5) < 0.0);
+    // the impulse is the pressure added up
+    let sum: f32 = (0..1000).map(|i| near.at(near.arrival + near.lasts * (i as f32 + 0.5) / 1000.0) * near.lasts / 1000.0).sum();
+    assert!((sum / near.impulse() - 1.0).abs() < 0.01);
+}
+
+#[test]
+fn an_explosion_is_the_same_for_the_same_seed_and_ends() {
+    let run = |seed| {
+        let mut b = Blast::new(Vec3::Y, 6.0, Some(0.0), seed);
+        let (mut a, mut c) = (Vec::new(), Vec::new());
+        let mut steps = 0;
+        while !b.spent() {
+            b.feed(1.0 / 60.0, &mut a, &mut c);
+            steps += 1;
+            assert!(steps < 600);
+        }
+        (a, c)
+    };
+    assert_eq!(run(3), run(3));
+    assert_ne!(run(3).0, run(4).0);
+    let dust: f32 = run(3).1.iter().map(|t| t.dust).sum();
+    assert!((20.0..200.0).contains(&dust), "{dust}");
+}
+
+#[test]
+fn breath_is_hottest_in_the_middle_and_ends() {
+    let b = Breath { mouth: Vec3::ZERO, towards: Vec3::X, reach: 100.0, mouth_radius: 1.5, open: 1.0 };
+    let t = |x: f32, y: f32| b.gust(Vec3::new(x, y, 0.0)).temperature;
+    assert!(t(40.0, 0.0) > 1800.0 && t(40.0, 12.0) < 700.0 && t(140.0, 0.0) < 300.0 && t(-5.0, 0.0) < 300.0);
+}
+
+#[test]
+fn steel_heats_as_the_fire_rules_say() {
+    // a bare section of 200 1/m in the standard fire is past 700 °C after a quarter of an hour
+    let mut m = Member::new(200.0);
+    let mut t = 0.0;
+    while t < 900.0 {
+        t += 1.0;
+        let gas = 293.0 + 345.0 * (8.0f32 * t / 60.0 + 1.0).log10();
+        m.step(1.0, gas, 0.0, 1.0);
+    }
+    assert!((930.0..1015.0).contains(&m.temperature), "{}", m.temperature);
+    assert!((strength(873.15) - 0.47).abs() < 1e-3 && (stiffness(773.15) - 0.6).abs() < 1e-3);
+    assert!(strength(293.0) == 1.0 && strength(1600.0) == 0.0);
+}
+
+#[test]
+fn melting_takes_heat_and_gives_it_back() {
+    let mut m = Member::new(100.0);
+    m.warm(MELTS - 293.0 + 180.0);
+    assert!((m.temperature - MELTS).abs() < 0.1 && (m.melted - 0.5).abs() < 0.01);
+    m.warm(-280.0);
+    assert!(m.melted == 0.0 && (m.temperature - (MELTS - 100.0)).abs() < 0.5);
+}
+
+#[test]
+fn a_cold_bar_stays_and_a_hot_one_sags_parts_and_drips() {
+    let bar = || Bar::new(Vec3::Y * 5.0, Vec3::new(3.0, 5.0, 0.0), 0.05, 16, true);
+    let low = |b: &Bar| b.knots.iter().map(|k| k.at.y).fold(9.0, f32::min);
+    let mut cold = bar();
+    for _ in 0..240 {
+        cold.step(1.0 / 60.0, 1.0, 0.0, |_| (293.0, 0.0));
+    }
+    assert!(low(&cold) > 4.97, "{}", low(&cold));
+
+    let mut hot = bar();
+    let whole = hot.volume();
+    let (mut sag, mut drops) = (0.0f32, 0);
+    for i in 0..1800 {
+        hot.step(1.0 / 60.0, 40.0, -50.0, |p| if (p.x - 1.5).abs() < 0.5 { (2300.0, 30.0) } else { (400.0, 0.0) });
+        if i == 200 {
+            sag = 5.0 - low(&hot);
+        }
+        drops = drops.max(hot.drops.len());
+        assert!(hot.knots.iter().all(|k| k.at.is_finite()));
+    }
+    assert!(hot.knots.iter().any(|k| k.parted), "never parted, sag {sag}");
+    assert!(drops > 0, "no drops");
+    assert!(hot.volume() < whole);
+}
+
+#[cfg(feature = "gas")]
+mod on_the_card {
+    use crate::gas::{Gas, Puff, Room, Solid, Source};
+    use bevy_math::{Quat, UVec3, Vec3};
+
+    fn card() -> Option<(wgpu::Device, wgpu::Queue)> {
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).ok()?;
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()
+    }
+
+    fn bytes(dev: &wgpu::Device, queue: &wgpu::Queue, fill: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::Buffer), size: u64) -> Vec<u8> {
+        let to = dev.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let mut enc = dev.create_command_encoder(&Default::default());
+        fill(&mut enc, &to);
+        queue.submit([enc.finish()]);
+        to.slice(..).map_async(wgpu::MapMode::Read, |r| r.expect("map"));
+        dev.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        let v = to.slice(..).get_mapped_range().expect("mapped").to_vec();
+        v
+    }
+
+    fn half(b: [u8; 2]) -> f32 {
+        let h = u32::from(u16::from_le_bytes(b));
+        let (e, m) = ((h >> 10) & 31, (h & 1023) as f32 / 1024.0);
+        let v = if e == 0 { m * 2f32.powi(-14) } else { (1.0 + m) * 2f32.powi(e as i32 - 15) };
+        if h & 0x8000 != 0 { -v } else { v }
+    }
+
+    /// All texels of a gas or velocity texture. Sides must be multiples of 32 cells.
+    fn texels(dev: &wgpu::Device, queue: &wgpu::Queue, t: &wgpu::Texture) -> Vec<[f32; 4]> {
+        let s = t.size();
+        let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(s.width * 8), rows_per_image: Some(s.height) };
+        let raw = bytes(dev, queue, |enc, to| enc.copy_texture_to_buffer(t.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: to, layout }, s), u64::from(s.width * s.height * s.depth_or_array_layers) * 8);
+        raw.chunks_exact(8).map(|c| [0, 2, 4, 6].map(|i| half([c[i], c[i + 1]]))).collect()
+    }
+
+    fn numbers(dev: &wgpu::Device, queue: &wgpu::Queue, b: &wgpu::Buffer, many: usize) -> Vec<u32> {
+        bytes(dev, queue, |enc, to| enc.copy_buffer_to_buffer(b, 0, to, 0, many as u64 * 4), many as u64 * 4).chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+    }
+
+    fn room() -> Room {
+        Room { origin: Vec3::new(-3.2, 0.0, -3.2), cell: 0.2, cells: UVec3::new(32, 64, 32), floor: true }
+    }
+
+    /// Flow out of each gas cell that the solver did not take out, over what it had to take out.
+    fn leftover(dev: &wgpu::Device, queue: &wgpu::Queue, gas: &Gas) -> f32 {
+        let n = gas.room().cells;
+        let many = (n.x * n.y * n.z) as usize;
+        let inside = gas.buffers();
+        let kind = numbers(dev, queue, inside.kind, many);
+        // rhs = flow out before, less the swelling asked for
+        let before: Vec<f32> = numbers(dev, queue, inside.divergence, many).into_iter().map(f32::from_bits).collect();
+        let (old, new) = (texels(dev, queue, inside.before), texels(dev, queue, gas.volume().velocity));
+        let flow = |v: &[[f32; 4]], i: usize| v[i + 1][0] - v[i][0] + v[i + n.x as usize][1] - v[i][1] + v[i + (n.x * n.y) as usize][2] - v[i][2];
+        let (mut bad, mut all) = (0.0f64, 0.0f64);
+        for i in (0..many).filter(|&i| kind[i] & 3 == 1) {
+            let left = flow(&new, i) - (flow(&old, i) - before[i]);
+            bad += f64::from(left * left);
+            all += f64::from(before[i] * before[i]);
+        }
+        (bad / all.max(1e-12)).sqrt() as f32
+    }
+
+    #[test]
+    fn a_fire_burns_rises_and_its_air_goes_nowhere_twice() {
+        let Some((dev, queue)) = card() else { return eprintln!("no graphics card, not checked") };
+        let mut gas = Gas::new(&dev, room());
+        gas.wind = Vec3::X * 1.0;
+        // a table over the fire
+        gas.set_solids(&queue, &[Solid { centre: Vec3::new(0.0, 4.0, 0.0), half: Vec3::new(1.2, 0.2, 1.2), turn: Quat::IDENTITY }]);
+        for _ in 0..70 {
+            gas.step(&dev, &queue, 1.0 / 40.0, &[Source::fire(Vec3::Y * 0.4, 0.8, 1.0)], &[]);
+        }
+        let left = leftover(&dev, &queue, &gas);
+        eprintln!("left over {left}");
+        assert!(left < 0.05, "{left}");
+        let now = texels(&dev, &queue, gas.volume().gas);
+        assert!(now.iter().flatten().all(|v| v.is_finite()));
+        let n = gas.room().cells;
+        let hot = |y: u32| now.iter().enumerate().filter(|(i, _)| (*i as u32 / n.x) % n.y == y).map(|(_, q)| q[0]).fold(0.0, f32::max);
+        eprintln!("heat at 1, 3, 6 m: {} {} {}", hot(5), hot(15), hot(30));
+        assert!(hot(5) > 0.7 && hot(5) < 2.2 && hot(15) > 0.3);
+        assert!(now.iter().any(|q| q[1] > 0.05), "no soot");
+    }
+
+    #[test]
+    fn dust_keeps_its_weight_and_an_empty_box_rests() {
+        let Some((dev, queue)) = card() else { return eprintln!("no graphics card, not checked") };
+        let mut gas = Gas::new(&dev, room());
+        gas.nature.stir = 0.0;
+        gas.step(&dev, &queue, 1.0 / 60.0, &[], &[]);
+        assert_eq!(numbers(&dev, &queue, gas.buffers().lists, 1)[0], 0, "still air should cost nothing");
+        let puffs: Vec<Puff> = (0..500).map(|i| Puff { at: Vec3::new((i % 10) as f32 * 0.1 - 0.5, 4.0 + (i / 100) as f32 * 0.2, (i / 10 % 10) as f32 * 0.1 - 0.5), radius: 0.5, dust: 0.002, ..Puff::default() }).collect();
+        gas.step(&dev, &queue, 1.0 / 60.0, &[], &puffs);
+        let weigh = |gas: &Gas| texels(&dev, &queue, gas.volume().gas).iter().map(|q| q[3]).sum::<f32>() * 1.2 * 0.2f32.powi(3);
+        let mid = |gas: &Gas| {
+            let t = texels(&dev, &queue, gas.volume().gas);
+            t.iter().enumerate().map(|(i, q)| q[3] * ((i as u32 / 32) % 64) as f32 * 0.2).sum::<f32>() / t.iter().map(|q| q[3]).sum::<f32>()
+        };
+        let (first, high) = (weigh(&gas), mid(&gas));
+        eprintln!("put in 1 kg, found {first}");
+        assert!((first - 1.0).abs() < 0.03, "{first}");
+        for _ in 0..60 {
+            gas.step(&dev, &queue, 1.0 / 60.0, &[], &[]);
+        }
+        let (last, low) = (weigh(&gas), mid(&gas));
+        eprintln!("after a second {last} kg, fallen {} m", high - low);
+        assert!((last - first).abs() < 0.12 && low < high - 0.1);
+    }
+}
