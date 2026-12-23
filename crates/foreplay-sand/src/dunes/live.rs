@@ -14,15 +14,17 @@ pub mod dust;
 pub mod ground;
 pub mod mount;
 pub mod race;
+pub mod tempest;
+pub mod tent;
 pub mod wall;
 
 use self::burial::{Burial, Stage};
 use self::dust::Dust;
 use self::ground::{Land, Marks};
+use self::tempest::{Flight, Tempest};
 use self::wall::Wall;
-use bevy_math::Vec3;
+use bevy_math::{Quat, Vec3};
 use foreplay_motion::buried::Act;
-use foreplay_persona::robe::Sheet;
 use foreplay_persona::robe::puppet::Puppet;
 
 use super::render::{Desert, Eye, Looks, Mood, NAMIB, Sky, StormSpec, ThingVertex, Things, kind};
@@ -38,6 +40,10 @@ const FINE: (usize, f32) = (512, 0.05);
 pub const FALLS: usize = 9;
 pub const WORKS: usize = 5;
 pub const CLIMBS: usize = 11;
+/// Then those of someone in a tornado: leaning into the wind, carried off, and one round of running.
+pub const BRACES: usize = 2;
+pub const SWEEPS: usize = 5;
+pub const RUNS: usize = 8;
 /// Seconds a storm shows on the horizon, rages, and takes to clear, and the calm after it.
 const COMES: f32 = 24.0;
 const RAGES: f32 = 15.0;
@@ -114,13 +120,15 @@ pub struct Mill {
     turns: u32,
     /// The sand under the wall, cell by cell.
     under: std::collections::BTreeMap<usize, f32>,
+    /// The clock of the game when a tornado last dug here.
+    dug: f32,
 }
 
 impl Mill {
     pub fn new(sea: &[f32]) -> Self {
         let mut dunes = Dunes::new(FIELD.0, FIELD.1);
         dunes.sand.copy_from_slice(sea);
-        let mut m = Self { dunes, looks: Looks::default(), sun: SKY.bake().sun, turns: 0, under: Default::default() };
+        let mut m = Self { dunes, looks: Looks::default(), sun: SKY.bake().sun, turns: 0, under: Default::default(), dug: 0.0 };
         m.turn(0.0, 0.0, 1.0);
         m
     }
@@ -155,6 +163,36 @@ impl Mill {
             } else if let Some(was) = self.under.get(&i) {
                 d.sand[i] = *was;
             }
+        }
+    }
+
+    /// A tornado at x, z takes sand up under its fastest wind and drops it round about, mostly behind it.
+    /// `digs` is x, z, the radius of that wind and its strength (0 to 1), see [`Tempest::digs`].
+    pub fn scour(&mut self, [x, z, core, strong]: [f32; 4], clock: f32) {
+        let dt = (clock - self.dug).clamp(0.0, 1.0);
+        self.dug = clock;
+        if strong < 0.05 || dt <= 0.0 {
+            return;
+        }
+        let d = &mut self.dunes;
+        let (n, cell) = (d.side() as i64, d.cell());
+        let reach = (3.2 * core / cell).ceil() as i64;
+        let mid = [(x / cell - 0.5).round() as i64, (z / cell - 0.5).round() as i64];
+        let (mut taken, mut room, mut ring) = (0.0, 0.0, Vec::new());
+        for j in -reach..=reach {
+            for i in -reach..=reach {
+                let k = ((mid[1] + j).rem_euclid(n) * n + (mid[0] + i).rem_euclid(n)) as usize;
+                let far = (((mid[0] + i) as f32 + 0.5) * cell - x).hypot(((mid[1] + j) as f32 + 0.5) * cell - z) / core;
+                let take = (0.62 * strong * dt * (-(far * far) * 1.1).exp()).min(d.sand[k]);
+                let give = (-(far - 2.0) * (far - 2.0) * 3.5).exp();
+                d.sand[k] -= take;
+                taken += take;
+                room += give;
+                ring.push((k, give));
+            }
+        }
+        for (k, give) in ring {
+            d.sand[k] += taken * give / room;
         }
     }
 
@@ -221,6 +259,11 @@ pub struct Sandways {
     push: Option<f32>,
     /// The dune that stands in the way.
     pub wall: Option<Wall>,
+    /// A camp and its tornado, in place of the storms and walls.
+    pub tempest: Option<Tempest>,
+    /// The tornado has them.
+    pub flight: Option<Flight>,
+    lean: Vec3,
     rest: f32,
     dust: Vec<Dust>,
     dusty: f32,
@@ -277,6 +320,9 @@ impl Sandways {
             burial: None,
             push: None,
             wall: None,
+            tempest: None,
+            flight: None,
+            lean: Vec3::ZERO,
             rest: 0.0,
             dust: Vec::new(),
             dusty: 0.05,
@@ -304,6 +350,19 @@ impl Sandways {
         g
     }
 
+    /// Pitches a camp near the first flag, and sends a tornado through it.
+    pub fn camp(&mut self) {
+        let (camp, from) = tempest::site(&self.land.now, self.flags[0]);
+        self.tempest = Some(Tempest::new(camp, from, &self.land, &self.puppet));
+        self.flags[0] = from;
+        self.who = Wader::new(from);
+        self.who.facing = (camp[1] - from[1]).atan2(camp[0] - from[0]);
+        (self.turn, self.way, self.yaw) = (self.who.facing, self.who.facing, faces(self.who.facing));
+        (self.tilt, self.far) = (0.10, 5.6);
+        self.marks.follow(from, 0.0);
+        self.look = self.feet();
+    }
+
     /// The next state of the dunes has come: glide there within `seconds`.
     pub fn arrive(&mut self, queue: &wgpu::Queue, sand: &[f32], still: Vec<f32>, slid: &[f32], looks: &Looks, seconds: f32) {
         if self.land.arrive(sand, still, slid, seconds) {
@@ -312,6 +371,9 @@ impl Sandways {
     }
 
     fn feet(&self) -> Vec3 {
+        if let Some(f) = &self.flight {
+            return f.at - Vec3::Y * 0.95;
+        }
         match &self.burial {
             Some(b) if b.stage != Stage::Out => Vec3::new(b.at()[0], b.floor(), b.at()[1]),
             _ => ground::foot(&self.land, &self.marks, self.who.at) + Vec3::Y * self.lift,
@@ -321,6 +383,11 @@ impl Sandways {
     /// Are they under the sand, or on the way there or out again?
     pub fn buried(&self) -> bool {
         self.burial.as_ref().is_some_and(|b| b.stage != Stage::Out)
+    }
+
+    /// Height of the sand under them.
+    pub fn land_height(&self) -> f32 {
+        self.land.height(self.who.at)
     }
 
     /// The clock of the game, which walls go by.
@@ -334,6 +401,42 @@ impl Sandways {
         self.burial = Some(Burial::new(self.who.at, self.who.facing, self.land.height(self.who.at), wind().toward, seed));
         (self.who.speed, self.who.down, self.stuck, self.lift) = (0.0, 0.0, 0.0, 0.0);
         self.push = None;
+    }
+
+    /// The tornado: it shoves them, lifts them, and lets them fall into the sand it threw up.
+    fn whirl(&mut self, dt: f32) {
+        let Some(t) = &mut self.tempest else { return };
+        t.step(&self.land, self.who.at, &mut self.dust, self.time, dt);
+        let at = self.feet() + Vec3::Y * 1.0;
+        let Some(t) = &self.tempest else { return };
+        let w = t.wind(at);
+        let speed = w.with_y(0.0).length();
+        self.storm += (((speed - 9.0) / 30.0).clamp(0.0, 1.0) - self.storm) * (dt * 3.0).min(1.0);
+        if let Some(f) = &mut self.flight {
+            f.step(w, &self.land, dt);
+            self.who.at = [f.at.x, f.at.z];
+            if f.still > 0.3 && speed < 20.0 {
+                let ahead = f.turn * Vec3::Z;
+                self.who.facing = ahead.z.atan2(ahead.x);
+                self.yaw = faces(self.who.facing);
+                self.flight = None;
+                self.marks.follow(self.who.at, 0.0);
+                self.fell();
+                if let Some(b) = &mut self.burial {
+                    b.lies();
+                }
+            }
+        } else if speed > tempest::TAKES && self.state == State::Walking && !self.buried() {
+            let turn = Quat::from_scaled_axis(self.lean) * Quat::from_rotation_y(self.yaw);
+            self.flight = Some(Flight { at: at - Vec3::Y * 0.05, by: w * 0.12 + Vec3::Y * 1.5, turn, spin: Vec3::Y.cross(w) * 0.05, t: 0.0, still: 0.0, round: 0.34, light: 0.0125 });
+        } else {
+            let slip = w * 0.10 * ((speed - 14.0) / 16.0).clamp(0.0, 1.0);
+            if !self.buried() {
+                self.who.at = [self.who.at[0] + slip.x * dt, self.who.at[1] + slip.z * dt];
+            }
+        }
+        let to = if self.flight.is_some() || self.buried() { Vec3::ZERO } else { tempest::lean(w) };
+        self.lean += (to - self.lean) * (dt * 4.0).min(1.0);
     }
 
     /// Storms come and go.
@@ -443,6 +546,7 @@ impl Sandways {
             self.next = 1;
             self.seconds = 0.0;
         }
+        self.flight = None;
         self.who = Wader { facing: self.turn, ..Wader::new(self.flags[self.next - 1]) };
         (self.stuck, self.state, self.burial, self.out, self.lift) = (0.0, State::Walking, None, 0.0, 0.0);
         self.marks.follow(self.who.at, 0.0);
@@ -463,9 +567,18 @@ impl Sandways {
         self.frame += 1;
         self.pull_wait -= dt;
         self.land.step(&self.desert, queue, dt);
-        self.blow(device, queue, dt);
-        self.raise(dt);
+        if self.tempest.is_some() {
+            self.whirl(dt);
+        } else {
+            self.blow(device, queue, dt);
+            self.raise(dt);
+        }
         dust::drift(&mut self.dust, Vec3::X * (2.5 + 9.0 * self.storm), self.time, dt);
+        if self.flight.is_some() {
+            self.seconds += dt;
+            self.move_on(dt);
+            return;
+        }
         if self.buried() {
             self.dig(wish, dt);
             self.marks.send(&mut self.desert, queue);
@@ -492,12 +605,20 @@ impl Sandways {
                     let now = self.land.now.firm_way(self.who.at, if far < 25.0 { to } else { to + 0.6 * turn_to(to, self.way).clamp(-1.0, 1.0) });
                     self.way += 0.5 * turn_to(self.way, now);
                 }
-                let (way, pace) = self.aim(self.way);
+                let (way, pace) = match self.tempest.as_ref().and_then(|t| t.flee(self.who.at)) {
+                    Some(f) => f,
+                    None => self.aim(self.way),
+                };
                 go = [way.cos() * pace, way.sin() * pace];
                 if self.who.down > 0.45 {
                     self.pull();
                 }
-                self.turn += turn_to(self.turn, self.who.facing) * (1.0 - (-dt * 0.5).exp());
+                // the camera keeps the tornado in the picture
+                let see = self.tempest.as_ref().and_then(|t| t.tornado).map_or(self.who.facing, |t| {
+                    let d = [t.foot[0] - self.who.at[0], t.foot[2] - self.who.at[1]];
+                    if d[0].hypot(d[1]) < 170.0 { d[1].atan2(d[0]) - 0.12 } else { self.who.facing }
+                });
+                self.turn += turn_to(self.turn, see) * (1.0 - (-dt * if self.tempest.is_some() { 1.1 } else { 0.5 }).exp());
             } else {
                 self.way = self.who.facing;
                 let l = wish.go[0].hypot(wish.go[1]);
@@ -512,7 +633,7 @@ impl Sandways {
         let went = self.who.walk(&self.land.now, go, dt);
         self.lean_on_sand(was, dt);
         let step = (self.who.at[0] - was[0]).hypot(self.who.at[1] - was[1]);
-        self.beat = (self.beat + step / 1.40 * if self.who.down > 0.3 { 1.8 } else { 1.0 }).fract();
+        self.beat = (self.beat + step / tempest::stride(self.who.speed) * if self.who.down > 0.3 { 1.8 } else { 1.0 }).fract();
         self.marks.follow(self.who.at, 5.0);
         let grade = self.land.grade(self.who.at);
         if let Some(at) = went.foot.filter(|_| self.who.down < 0.35) {
@@ -622,6 +743,7 @@ impl Sandways {
                 let at = |l: usize, k: usize| first + FALLS + l * WORKS + k % WORKS;
                 [(at(l, k), (1.0 - w) * (1.0 - v)), (at(l, k + 1), (1.0 - w) * v), (at(l + 1, k), w * (1.0 - v)), (at(l + 1, k + 1), w * v)]
             }
+            Act::Brace | Act::Swept => return None,
         })
     }
 
@@ -649,13 +771,33 @@ impl Sandways {
         // the wind they feel, with their own speed in it
         let gust = self.gust();
         let (fs, fc) = self.who.facing.sin_cos();
-        let w = Vec3::X * 7.0 * gust * (1.0 + 0.9 * self.storm) * (1.0 - 0.85 * self.burial.as_ref().map_or(0.0, Burial::covered)) - Vec3::new(fc, 0.0, fs) * self.who.speed;
+        let open = 1.0 - 0.85 * self.burial.as_ref().map_or(0.0, Burial::covered);
+        let of = match &self.tempest {
+            Some(t) => t.wind(feet + Vec3::Y) - self.flight.map_or(Vec3::ZERO, |f| f.by),
+            None => Vec3::X * 7.0 * gust * (1.0 + 0.9 * self.storm),
+        };
+        let gale = of.with_y(0.0).length();
+        let w = of * open - Vec3::new(fc, 0.0, fs) * self.who.speed;
         let (s, c) = self.yaw.sin_cos();
         // a robe held together by hand lets half of a gale go by
         let w = w / (1.0 + w.length() / 13.0);
+        self.puppet.down = Vec3::NEG_Y;
+        self.puppet.tidy = if self.buried() { 5.0 } else { 0.4 };
+        if let Some(f) = &self.flight {
+            let (w, down) = tempest::dressed(f.turn, w);
+            (self.puppet.down, self.puppet.tidy) = (down, 2.5);
+            self.puppet.play(tempest::flung(&self.puppet, f.t, (f.still * 2.0).min(0.6)), w, -4.0, dt);
+            self.dusty += (0.25 - self.dusty) * (dt / 6.0);
+            self.look += (feet - self.look) * (1.0 - (-dt * 7.0).exp());
+            return;
+        }
         let w = Vec3::new(c * w.x - s * w.z, 0.0, s * w.x + c * w.z);
         match self.moments() {
             Some(of) => self.puppet.play(of, w, 0.0, dt),
+            None if self.tempest.is_some() => {
+                let of = tempest::gait(&self.puppet, self.beat, self.who.speed, ((gale - 11.0) / 9.0).clamp(0.0, 1.0), self.time);
+                self.puppet.play(of, w, self.who.down, dt);
+            }
             None => self.puppet.go_on(self.beat, self.goes, w, self.who.down, dt),
         }
         // sand runs out of the clothes again
@@ -673,6 +815,9 @@ impl Sandways {
         if let Some(b) = &self.burial {
             b.show(&mut things);
         }
+        if let Some(t) = &self.tempest {
+            t.show(&mut things);
+        }
         for (k, f) in self.flags.iter().enumerate().skip(1) {
             let foot = Vec3::new(f[0], self.land.now.smooth_height(f[0], f[1]), f[1]);
             flag(&mut things, foot, if k < self.next { [0.10, 0.22, 0.10] } else { [0.62, 0.035, 0.020] }, k as f32 * 0.21);
@@ -685,34 +830,17 @@ impl Sandways {
         at.y = at.y.max(self.land.now.smooth_height(at.x, at.z) + 0.5);
         let eye = Eye { at, to: to + Vec3::new(c, 0.0, s) * 2.0, fov: 56.0 };
         let mood = Mood { exposure: 0.85 * (1.0 + 1.5 * self.storm), blowing: (0.5 + 1.1 * self.storm) * gust, flap: 0.8 + 0.7 * self.storm, dusty: self.dusty, sand: NAMIB, haze: 0.00010, time: t, sand_gone: t * 8.0, ripples_gone: t * 0.02, ..Default::default() };
-        self.desert.set_clouds(queue, &dust::puffs(&self.dust, at), None, t);
+        self.desert.set_clouds(queue, &dust::puffs(&self.dust, at), self.tempest.as_ref().and_then(Tempest::twister).as_ref(), t);
         let mut enc = device.create_command_encoder(&Default::default());
         self.desert.draw(device, queue, &mut enc, out, size, &eye, &mood);
         queue.submit([enc.finish()]);
     }
 
     fn show_walker(&self, t: &mut Things, feet: Vec3) {
-        let (s, c) = self.yaw.sin_cos();
-        let turn = |v: Vec3| Vec3::new(c * v.x + s * v.z, v.y, c * v.z - s * v.x);
-        let at = feet - Vec3::Y * self.who.down;
-        let p = &self.puppet;
-        let base = t.vertices.len() as u32;
-        for ((q, n), c) in p.skin.iter().zip(&p.skin_normals).zip(&p.colors) {
-            t.vertices.push(ThingVertex { pos: (turn(*q) + at).to_array(), normal: turn(*n).to_array(), uv: [0.0; 2], color: [c[0], c[1], c[2], 0.0], kind: [kind::PERSON, 0.0, 0.0, 0.0] });
-        }
-        t.indices.extend(p.triangles.iter().flatten().map(|i| i + base));
-        let mut cloth = |s: &Sheet, color: [f32; 3], seed: f32| {
-            let base = t.vertices.len() as u32;
-            for ((p, n), uv) in s.points.iter().zip(&s.normals).zip(&s.uv) {
-                t.vertices.push(ThingVertex { pos: (turn(*p) + at).to_array(), normal: turn(*n).to_array(), uv: *uv, color: [color[0], color[1], color[2], 0.0], kind: [kind::CLOTH, 8.0, seed, 0.0] });
-            }
-            t.indices.extend(s.triangles.iter().flatten().map(|i| i + base));
-        };
-        cloth(&p.cloak_now, [0.035, 0.07, 0.42], 0.13);
-        cloth(&p.head_now, [0.80, 0.30, 0.03], 0.53);
-        let line: Vec<Vec3> = p.cord_now.iter().map(|p| turn(*p) + at).collect();
-        for up in [-0.0065, 0.0065] {
-            tube(t, &line, Vec3::Y * up, 0.0075, true, kind::DARK);
+        let colors = [[0.035, 0.07, 0.42], [0.80, 0.30, 0.03]];
+        match &self.flight {
+            Some(f) => tempest::show(t, &self.puppet, colors, f.turn, Vec3::Y * 0.95, f.at),
+            None => tempest::show(t, &self.puppet, colors, Quat::from_scaled_axis(self.lean) * Quat::from_rotation_y(self.yaw), Vec3::ZERO, feet - Vec3::Y * self.who.down),
         }
     }
 }

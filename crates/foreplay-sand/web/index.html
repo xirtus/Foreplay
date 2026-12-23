@@ -17,10 +17,11 @@ canvas:active{cursor:grabbing}
 #goal small{display:block;font-size:16px;font-weight:400}
 #speed{text-align:right;font-size:15px;font-variant-numeric:tabular-nums;white-space:pre-line}
 #arrow{position:fixed;left:50%;top:18px;width:34px;height:34px;margin-left:-17px;pointer-events:none;filter:drop-shadow(0 1px 3px #000a)}
-#sink{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);text-align:center;font-size:20px;font-weight:700;pointer-events:none;text-shadow:0 1px 5px #000d}
+#foot{position:fixed;left:0;right:0;bottom:0;pointer-events:none}
+#sink{padding:0 16px;text-align:center;font-size:20px;font-weight:700;pointer-events:none;text-shadow:0 1px 5px #000d}
 #sink i{display:block;height:6px;width:220px;margin:8px auto 0;background:#0007;border-radius:3px;overflow:hidden}
 #sink b{display:block;height:100%;width:0;background:var(--flag)}
-nav{position:fixed;left:0;right:0;bottom:0;padding:12px;display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+nav{pointer-events:auto;padding:12px;display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
 button{min-height:46px;padding:0 16px;border:0;border-radius:4px;background:#2a150ae0;color:var(--paper);font:700 17px "Alegreya Sans",system-ui,sans-serif;cursor:pointer}
 [hidden]{display:none!important}
 button:hover{background:#4a2a17f0}
@@ -36,32 +37,36 @@ button[aria-pressed=true]{background:var(--flag)}
 <canvas id="view" tabindex="0" aria-label="The dunes"></canvas>
 <svg id="arrow" viewBox="-10 -10 20 20" aria-hidden="true"><path id="point" d="M0-9 7 7 0 3-7 7z" fill="#d8391f" stroke="#fff3df" stroke-width="1.2"/></svg>
 <div class="top"><div id="goal"></div><div id="speed"></div></div>
+<div id="foot">
 <div id="sink" role="status"><span id="deep"></span><i id="bar" aria-hidden="true"><b id="used"></b></i></div>
 <nav>
   <button id="pull" data-only="walk">Push (Space)</button>
   <button id="alone" aria-pressed="false">By itself</button>
   <button id="again">Start again</button>
-  <button id="other">Walk the rims</button>
+  <button id="b0" data-play="0">Race a camel</button>
+  <button id="b1" data-play="1">Walk the rims</button>
+  <button id="b2" data-play="2">Meet a tornado</button>
 </nav>
+</div>
 <div id="note"><p id="words">Loading the desert…</p><button id="go" hidden>Start walking</button></div>
 <script type="module">
 const $ = id => document.getElementById(id);
 const canvas = $('view');
 const say = (text, go) => { $('note').hidden = !text; $('words').textContent = text || ''; $('go').hidden = !go; $('go').textContent = go || ''; if (go) $('go').focus(); };
 const fit = () => { const k = Math.min(devicePixelRatio || 1, 1600 / Math.max(innerWidth, 1), 2); return [Math.max(1, Math.round(innerWidth * k)), Math.max(1, Math.round(innerHeight * k))]; };
-let race = true;
+let play = 0, race = true;
 let news = null; // the next state of the dunes: taken with a picture, so that a slow card is never flooded
 let game, broken = false, playing = false, alone = false, took = 0, wait = 0, sent = 0, ended = false;
 const keys = new Set();
 const stick = [0, 0]; let pushed = false;
 const mill = new Worker('./turner.js', { type: 'module' });
-const ask = () => { const r = game.report(); sent = performance.now(); mill.postMessage({ x: r[0], z: r[1], near: r[2], wall: game.wall() }); };
+const ask = () => { const r = game.report(); sent = performance.now(); mill.postMessage({ x: r[0], z: r[1], near: r[2], wall: game.wall(), digs: game.digs() }); };
 mill.onmessage = ({ data }) => {
   if (data.error) { console.error(data.error); broken = true; say(`The dunes stopped: ${data.error}`); return; }
   took = data.took; news = data; wait = wait ? wait * 0.7 + (performance.now() - sent) * 0.3 : performance.now() - sent;
 };
 // what to do on foot when the storm has them, or a wall is in the way
-const plight = r => r[12] === 1 ? 'The storm throws you down' : r[12] === 2 ? (r[14] > .7 ? 'Light above you! Once more!' : r[14] > .3 ? 'The crust is cracking' : 'Buried! Push with Space, in a steady beat, towards the arrow') : r[12] === 3 ? 'Out!' : r[11] < 0 ? (r[17] < 2 ? 'A storm is coming' : 'A storm is coming. Get behind a high crest!') : r[11] > .6 ? 'Hold on' : r[16] > 0 ? `The gap shuts in ${Math.ceil(r[16])}` : r[16] > -14 && r[16] < -1.01 ? 'Shut. Wait until this dune gives way' : '';
+const plight = r => r[18] ? 'It has you!' : r[12] === 1 ? play === 2 ? 'Down' : 'The storm throws you down' : r[12] === 2 ? (r[14] > .7 ? 'Light above you! Once more!' : r[14] > .3 ? 'The crust is cracking' : 'Buried! Push with Space, in a steady beat, towards the arrow') : r[12] === 3 ? 'Out!' : play === 2 ? (r[19] < 0 ? '' : r[19] < 32 ? 'Run! Out of its way, not away from it' : r[19] < 70 ? 'It is coming' : '') : r[11] < 0 ? (r[17] < 2 ? 'A storm is coming' : 'A storm is coming. Get behind a high crest!') : r[11] > .6 ? 'Hold on' : r[16] > 0 ? `The gap shuts in ${Math.ceil(r[16])}` : r[16] > -14 && r[16] < -1.01 ? 'Shut. Wait until this dune gives way' : '';
 const deep = d => d > 0.75 ? 'Up to your hips. Pull free!' : d > 0.42 ? 'Over your knees' : d > 0.2 ? 'Up to your shins' : '';
 const nth = n => ['', 'First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth'][n];
 const clock = s => `${Math.floor(s / 60)} min ${Math.floor(s % 60)} s`;
@@ -77,7 +82,7 @@ function frame(now) {
   const k = (...a) => a.some(c => keys.has(c)) ? 1 : 0;
   const right = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft') + stick[0], ahead = k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown') + stick[1];
   game.hold(!playing && !ended); // afterwards the camels run out by themselves
-  game.step(playing ? right : 0, playing ? ahead : 0, k('ShiftLeft', 'ShiftRight') > 0 || Math.hypot(...stick) > 0.95, (alone && playing) || (race && ended), dt);
+  game.step(playing ? right : 0, playing ? ahead : 0, k('ShiftLeft', 'ShiftRight') > 0 || Math.hypot(...stick) > 0.95, (alone && playing) || (race && ended), playing || race || ended ? dt : 0); // nobody is caught while they read
   if (!game.draw()) return;
   smooth += (real * 1000 - smooth) * 0.06;
   const r = game.report();
@@ -100,12 +105,14 @@ $('pull').addEventListener('click', () => { game?.pull(); canvas.focus(); });
 $('again').addEventListener('click', () => { game?.again(); if (race) { ended = false; playing = true; say(''); } canvas.focus(); });
 const RIDE = 'One round about the highest dune, through ten gates, against five others. Steer with A and D or the left and right arrows. Up urges your camel on and costs breath, down lets it get its breath back. Rims and rippled sand are fast. Smooth sand behind a crest is loose and slow, and climbing is hard work. Drag to look round. On a phone, steer with your left thumb.';
 const WALK = 'The dunes never stop moving. Keep to the rims and to rippled sand: it carries you. Smooth sand behind a crest is loose, and if you stop there you sink. Walk with W A S D or the arrow keys, run with Shift, look round by dragging, pull free with Space. When a storm buries you, push with Space in a steady beat, towards the side where the sand is thin, before your air runs out. Dunes also rise in your way, with one gap that wanders and shuts. On a phone, walk with your left thumb.';
+const CAMP = 'A tornado is on its way to the camp. It walks as fast as you run, so do not run away from it: get out of its way. If it takes you, it throws you into the sand, and you dig yourself out: push with Space in a steady beat. When it has gone, go on to the flags. Walk with W A S D or the arrow keys, run with Shift, look round by dragging. On a phone, walk with your left thumb. Press "By itself" to watch.';
 const dress = () => {
   document.querySelectorAll('[data-only]').forEach(b => { b.hidden = race; });
-  $('other').textContent = race ? 'Walk the rims' : 'Race a camel'; $('again').textContent = race ? 'Start again' : 'Back to the last flag';
-  say(race ? RIDE : WALK, race ? 'Start the race' : 'Start walking');
+  document.querySelectorAll('[data-play]').forEach(b => { b.hidden = +b.dataset.play === play; });
+  $('again').textContent = race ? 'Start again' : 'Back to the last flag';
+  say([RIDE, WALK, CAMP][play], ['Start the race', 'Start walking', 'Begin'][play]);
 };
-$('other').addEventListener('click', () => { if (!game) return; race = !race; playing = ended = false; game.start(race); dress(); });
+document.querySelectorAll('[data-play]').forEach(b => b.addEventListener('click', () => { if (!game) return; play = +b.dataset.play; race = play === 0; playing = ended = false; game.start(play); dress(); }));
 $('alone').addEventListener('click', () => { alone = !alone; $('alone').setAttribute('aria-pressed', alone); canvas.focus(); });
 addEventListener('keydown', e => { if (e.target instanceof HTMLButtonElement && (e.code === 'Space' || e.code === 'Enter')) return; if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) game?.pull(); } if (e.code.startsWith('Arrow')) e.preventDefault(); keys.add(e.code); });
 addEventListener('keyup', e => keys.delete(e.code));
@@ -128,7 +135,7 @@ try {
   const [{ default: init, Game }, file, camels] = await Promise.all([import('./sandways.js'), load('sandways.bin'), load('race.bin')]);
   await init();
   [canvas.width, canvas.height] = fit();
-  game = await Game.open(canvas, new Uint8Array(file), new Uint8Array(camels), 1, race);
+  game = await Game.open(canvas, new Uint8Array(file), new Uint8Array(camels), 1, play);
   const r = game.report(); sent = performance.now();
   mill.postMessage({ file, x: r[0], z: r[1], near: r[2] });
   dress();

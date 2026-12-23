@@ -24,9 +24,13 @@ pub enum Act {
     Dig,
     /// Hands on the rim, a foot up, and out.
     Climb,
+    /// Leaning into a gale, an arm before the face.
+    Brace,
+    /// Off the ground: arms and legs reach for something to hold. A loop.
+    Swept,
 }
 
-pub const ALL: [Act; 4] = [Act::Fall, Act::Heave, Act::Dig, Act::Climb];
+pub const ALL: [Act; 6] = [Act::Fall, Act::Heave, Act::Dig, Act::Climb, Act::Brace, Act::Swept];
 
 /// Seconds an act takes, once round for the loops.
 pub fn seconds(a: Act) -> f32 {
@@ -35,6 +39,8 @@ pub fn seconds(a: Act) -> f32 {
         Act::Heave => 1.3,
         Act::Dig => 1.2,
         Act::Climb => 2.4,
+        Act::Brace => 1.6,
+        Act::Swept => 1.5,
     }
 }
 
@@ -118,6 +124,30 @@ fn moment(a: Act, t: f32) -> Key {
             k[5] = 0.22 * s;
             k
         }
+        Act::Brace => {
+            let mut k: Key = [-0.04, 0.80, 0.34, 0.28, 0.22, 0.12, 0.06, 1.30, 0.38, 0.30, 0.92, 0.30, 0.20, 0.08, 0.0, -0.30, 0.13, 0.45];
+            let s = (TAU * t).sin();
+            k[1] += 0.015 * s;
+            k[2] += 0.05 * s;
+            k[7] += 0.03 * (TAU * t + 1.0).sin();
+            k[10] += 0.06 * (TAU * t + 2.0).sin();
+            k
+        }
+        Act::Swept => {
+            // arms go round, one behind the other, and the legs run on nothing
+            let mut k: Key = [0.0, 1.02, 0.10, -0.18, -0.12, 0.0, 0.50, 1.22, 0.20, 0.50, 1.22, 0.20, 0.0, 0.36, 0.35, 0.0, 0.36, 0.35];
+            for (h, l, p) in [(6, 12, 0.0), (9, 15, 0.42)] {
+                let a = TAU * (t + p);
+                k[h] += 0.07 * (a * 2.0).sin();
+                k[h + 1] += 0.20 * a.cos();
+                k[h + 2] += 0.12 * a.sin();
+                k[l] = 0.04 + 0.26 * (a + 0.8).sin();
+                k[l + 1] = 0.36 + 0.10 * (a + 2.2).sin();
+                k[l + 2] += 0.25 * (a + 2.2).sin();
+            }
+            k[5] = 0.18 * (TAU * t).sin();
+            k
+        }
         Act::Climb => {
             let rim: Key = [0.08, 0.55, 0.70, 0.12, -0.35, 0.0, 0.30, 0.52, 0.62, 0.30, 0.52, 0.60, -0.28, 0.13, 1.40, -0.28, 0.13, 1.40];
             let foot: Key = [0.10, 0.75, 0.62, 0.22, -0.40, -0.08, 0.32, 0.50, 0.64, 0.30, 0.50, 0.66, 0.40, 0.38, 0.0, -0.26, 0.14, 1.20];
@@ -170,7 +200,7 @@ impl Digger {
 
     /// `t` runs from 0 to 1; loops go on past it.
     pub fn at(&self, act: Act, t: f32, out: &mut Globals) {
-        let t = if matches!(act, Act::Heave | Act::Dig) { t.rem_euclid(1.0) } else { t.clamp(0.0, 1.0) };
+        let t = if matches!(act, Act::Heave | Act::Dig | Act::Brace | Act::Swept) { t.rem_euclid(1.0) } else { t.clamp(0.0, 1.0) };
         self.show(&moment(act, t), out);
     }
 

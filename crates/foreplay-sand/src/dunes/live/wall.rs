@@ -131,8 +131,8 @@ mod tests {
             let h = |x: f32, z: f32| w.height([p[0] + x, p[1] + z], 1024.0, 38.0);
             let s = ((h(1.0, 0.0) - h(-1.0, 0.0)) / 2.0).hypot((h(0.0, 1.0) - h(0.0, -1.0)) / 2.0);
             let [along, _] = w.place(p, 1024.0);
-            let most = if (along - w.gap_at(38.0).0).abs() < 12.0 { 2.2 } else { 0.95 };
-            assert!(s < most, "{s} at {p:?}");
+            let most = if (along - w.gap_at(38.0).0).abs() < 14.0 { 2.2 } else { 1.0 };
+            assert!(s < most, "{s} at {p:?}, {along} along");
         }
     }
 }

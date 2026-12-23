@@ -14,6 +14,8 @@ struct Phase {
     far: Vec<f32>,
     /// Points of the body that the clothes hold on to.
     holds: Vec<Vec3>,
+    /// How cloak and head cloth hang on it without wind.
+    drape: [Vec<Vec3>; 2],
 }
 
 /// One posed body, all of its points.
@@ -34,7 +36,8 @@ pub struct Puppet {
     cell: f32,
     /// The walk, evenly spaced over one loop, then whatever else they can do, and standing still at
     /// the end.
-    phases: Vec<Phase>,
+    /// The same for everyone who is a clone of this one.
+    phases: std::sync::Arc<Vec<Phase>>,
     /// How many of them are the walk.
     pub walk: usize,
     pub colors: Vec<[f32; 3]>,
@@ -51,9 +54,18 @@ pub struct Puppet {
     pub cloak_now: Sheet,
     pub head_now: Sheet,
     pub cord_now: Vec<Vec3>,
+    /// Which way is down for the clothes, in the puppet's own axes.
+    pub down: Vec3,
+    /// How strongly the clothes go back to the way they hang on this body, each second: 0 leaves them
+    /// to wind and weight, 5 brings them round whoever rolls and climbs.
+    pub tidy: f32,
+    /// For a plain one: which threads of the full clothes its own are.
+    every: Vec<Vec<u32>>,
 }
 
 const GRID: f32 = 0.032;
+/// Steps to a metre of the distances in a file.
+const FAR: f32 = 700.0;
 
 /// Four moments of the body at once, each as much as it counts.
 struct Between<'a> {
@@ -66,6 +78,10 @@ struct Between<'a> {
 impl Room for Between<'_> {
     fn at(&self, p: Vec3) -> (f32, Vec3) {
         let [a, b, c, d] = self.far;
+        // most of the time two moments make the whole body
+        if c.1 == 0.0 && d.1 == 0.0 {
+            return probe(self.low, self.size, self.cell, p, |i| a.0[i] * a.1 + b.0[i] * b.1);
+        }
         probe(self.low, self.size, self.cell, p, |i| a.0[i] * a.1 + b.0[i] * b.1 + c.0[i] * c.1 + d.0[i] * d.1)
     }
 }
@@ -102,10 +118,31 @@ impl Puppet {
             normals: shown.iter().map(|&i| b.normals[i as usize]).collect(),
             far: b.shape.as_ref().map_or_else(|| Body::banded(&b.points, low, size, GRID), |s| Body::on(&s.0, &s.1, low, size, GRID)).far,
             holds: held.iter().map(|&i| b.points[i as usize]).collect(),
+            drape: Default::default(),
         });
         let phases: Vec<_> = phases.collect();
         let colors = shown.iter().map(|&i| colors[i as usize]).collect();
-        Self::whole(low, size, GRID, phases, walk.len(), colors, triangles, worn.cloak, worn.head, worn.cord, worn.now.cloak.uv, worn.now.head.uv)
+        let mut p = Self::whole(low, size, GRID, phases, walk.len(), colors, triangles, worn.cloak, worn.head, worn.cord, worn.now.cloak.uv, worn.now.head.uv);
+        p.hang();
+        p
+    }
+
+    /// Goes slowly through all moments in still air, and keeps how the clothes come to hang.
+    fn hang(&mut self) {
+        let fresh = self.clone();
+        let mut drapes = vec![<[Vec<Vec3>; 2]>::default(); self.phases.len()];
+        let still = self.still();
+        for (k, last) in std::iter::once((still, still)).chain((0..still).map(|k| (k, if k == 0 { still } else { k - 1 }))) {
+            for i in 0..48 {
+                let t = (i as f32 / 30.0).min(1.0);
+                self.play([(last, 1.0 - t), (k, t), (still, 0.0), (still, 0.0)], Vec3::ZERO, 0.0, 1.0 / 60.0);
+            }
+            drapes[k] = [self.cloak.p.clone(), self.head.p.clone()];
+        }
+        *self = fresh;
+        for (p, d) in std::sync::Arc::make_mut(&mut self.phases).iter_mut().zip(drapes) {
+            p.drape = d;
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -119,7 +156,7 @@ impl Puppet {
         let last = &phases[phases.len() - 1];
         let body = Body { low, size, cell, far: last.far.clone() };
         let (cloak_now, head_now) = (cloak.sheet(&[&body], cloak_uv), head.sheet(&[&body], head_uv));
-        Self { low, size, cell, walk, colors, triangles, late: 0.0, robe: cloak.p.clone(), axis: [neck.x, neck.z], skin: last.skin.clone(), skin_normals: last.normals.clone(), phases, cloak, head, cord, cloak_now, head_now, cord_now: Vec::new() }
+        Self { low, size, cell, walk, colors, triangles, late: 0.0, robe: cloak.p.clone(), axis: [neck.x, neck.z], skin: last.skin.clone(), skin_normals: last.normals.clone(), phases: phases.into(), cloak, head, cord, cloak_now, head_now, cord_now: Vec::new(), down: Vec3::NEG_Y, tidy: 0.0, every: Vec::new() }
     }
 
     /// `beat` runs from 0 to 1 over one loop of the walk, `goes` from 0 (stands) to 1 (walks). `wind`
@@ -132,6 +169,48 @@ impl Puppet {
         self.play([(u as usize % n, (1.0 - t) * goes), ((u as usize + 1) % n, t * goes), (still, 1.0 - goes), (still, 0.0)], wind, floor, dt);
     }
 
+    /// The same person for further off: every second thread of the clothes, and half as many steps.
+    pub fn plain(&self) -> Self {
+        let mut o = self.clone();
+        let half = |c: &Cloth, now: &Sheet| {
+            let (rows, cols) = (c.rows.div_ceil(2), if c.round { c.cols / 2 } else { c.cols.div_ceil(2) });
+            let kept: Vec<usize> = (0..rows * cols).map(|i| i / cols * 2 * c.cols + i % cols * 2).collect();
+            let start: Vec<Vec3> = kept.iter().map(|&i| c.p[i]).collect();
+            let mut n = Cloth::new(&start, start.clone(), rows, cols, c.round, 0.0);
+            // as long as the threads it stands for
+            let long: std::collections::HashMap<(u32, u32), f32> = c.ties.iter().map(|t| ((t.0, t.1), t.2)).collect();
+            let soft = c.ties.last().map_or(0.1, |t| t.3);
+            let step = |a: usize, dr: usize, dc: i32| ((a / c.cols + dr) * c.cols) + (a % c.cols + (c.cols as i32 + dc) as usize) % c.cols;
+            let mut ties = Vec::new();
+            for &(a, b, _, k) in &n.ties {
+                let (r, q) = ((b as usize / cols) - (a as usize / cols), (b as usize % cols) as i32 - (a as usize % cols) as i32);
+                let q = if c.round && q.unsigned_abs() as usize > cols / 2 { q - q.signum() * cols as i32 } else { q };
+                let (u, v) = (r.min(1), q.signum());
+                let mut at = kept[a as usize];
+                let mut sum = 0.0;
+                for _ in 0..2 * r.max(q.unsigned_abs() as usize) {
+                    let to = step(at, u, v);
+                    sum += long.get(&(at as u32, to as u32)).or_else(|| long.get(&(to as u32, at as u32))).copied().unwrap_or_else(|| c.p[at].distance(c.p[to]));
+                    at = to;
+                }
+                ties.push((a, b, sum, if k == 0.0 { soft } else { k }));
+            }
+            n.ties = ties;
+            n.give = kept.iter().map(|&i| c.give[i]).collect();
+            n.pins = c.pins.iter().filter_map(|&(i, k, d)| kept.iter().position(|&j| j == i as usize).map(|j| (j as u32, k, d))).collect();
+            (n.thick, n.rate, n.rounds, n.parts) = (c.thick + 0.008, 60.0, 7, false);
+            let uv = kept.iter().map(|&i| now.uv[i]).collect();
+            let sheet = n.sheet(&[], uv);
+            (n, sheet, kept.iter().map(|&i| i as u32).collect())
+        };
+        let (a, b);
+        (o.cloak, o.cloak_now, a) = half(&self.cloak, &self.cloak_now);
+        (o.head, o.head_now, b) = half(&self.head, &self.head_now);
+        o.every = vec![a, b];
+        o.robe.clone_from(&o.cloak.p);
+        o
+    }
+
     /// The number of the moment they stand still in; the acts lie between `walk` and it.
     pub fn still(&self) -> usize {
         self.phases.len() - 1
@@ -139,9 +218,14 @@ impl Puppet {
 
     /// Goes on with the body as a mix of up to four moments, whose shares make 1 together.
     pub fn play(&mut self, of: [(usize, f32); 4], wind: Vec3, floor: f32, dt: f32) {
+        let mut of = of;
+        of.sort_by(|a, b| b.1.total_cmp(&a.1));
         let now = of.map(|(k, w)| (&self.phases[k.min(self.phases.len() - 1)], w));
         let mix = |of: fn(&Phase) -> &Vec<Vec3>| -> Vec<Vec3> {
             let [a, b, c, d] = now.map(|(p, w)| (of(p), w));
+            if c.1 == 0.0 && d.1 == 0.0 {
+                return a.0.iter().zip(b.0).map(|(p, q)| *p * a.1 + *q * b.1).collect();
+            }
             (0..a.0.len()).map(|i| a.0[i] * a.1 + b.0[i] * b.1 + c.0[i] * c.1 + d.0[i] * d.1).collect()
         };
         self.skin = mix(|p| &p.skin);
@@ -152,16 +236,34 @@ impl Puppet {
         let step = 1.0 / self.cloak.rate;
         let steps = (self.late / step).floor();
         self.late -= steps * step;
+        let moments = now;
         for (cloth, now, under) in [(&mut self.cloak, &mut self.cloak_now, None), (&mut self.head, &mut self.head_now, Some(()))] {
-            cloth.floor = floor;
+            (cloth.floor, cloth.down) = (floor, self.down);
             cloth.follow(&holds);
+            let which = usize::from(under.is_some());
+            if self.tidy > 0.0 && !moments[0].0.drape[which].is_empty() {
+                let k = 1.0 - (-self.tidy * steps * step).exp();
+                for i in 0..cloth.p.len() {
+                    let to = moments.iter().filter(|m| m.1 > 0.0).map(|m| m.0.drape[which][if self.every.is_empty() { i } else { self.every[which][i] as usize }] * m.1).sum::<Vec3>();
+                    let m = (to - cloth.p[i]) * (k * cloth.give[i].min(1.0));
+                    cloth.p[i] += m;
+                    cloth.old[i] += m * 0.9;
+                }
+            }
             cloth.fall(&[&body], wind, steps * step, 0.012);
             if under.is_some() {
                 cloth.over(&self.robe, self.axis);
             } else {
                 self.robe.clone_from(&cloth.p);
+                if !self.every.is_empty() {
+                    // threads far apart: what lies on top must feel the cloth between them as well
+                    let n = cloth.cols;
+                    let mids = cloth.p.windows(2).map(|w| (w[0], w[1])).chain(cloth.p.iter().copied().zip(cloth.p[n.min(cloth.p.len())..].iter().copied()));
+                    self.robe.extend(mids.map(|(a, b)| (a + b) * 0.5));
+                }
             }
-            *now = cloth.sheet(&[&body], std::mem::take(&mut now.uv));
+            now.points.clone_from(&cloth.p);
+            now.normals = cloth.normals();
         }
         self.cord_now = self.cord.iter().map(|&(_, k, off)| holds[k as usize] + off).collect();
     }
@@ -180,11 +282,13 @@ impl Puppet {
         self.size.to_array().iter().for_each(|v| len(&mut o, *v as usize));
         len(&mut o, self.phases.len());
         len(&mut o, self.walk);
-        for p in &self.phases {
+        for p in self.phases.iter() {
             points(&mut o, &p.skin, 1e4);
-            points(&mut o, &p.normals, 3e4);
+            o.extend(p.normals.iter().flat_map(|n| n.to_array()).map(|v| (v * 127.0).round().clamp(-127.0, 127.0) as i8 as u8));
             points(&mut o, &p.holds, 1e4);
-            p.far.iter().for_each(|v| o.extend(((v * 1e4).round().clamp(-32767.0, 32767.0) as i16).to_le_bytes()));
+            p.drape.iter().for_each(|d| points(&mut o, d, 1e4));
+            // in steps of 1.4 mm; further off than 18 cm nothing asks
+            o.extend(p.far.iter().map(|v| (v * FAR).round().clamp(-127.0, 127.0) as i8 as u8));
         }
         self.colors.iter().flatten().for_each(|v| num(&mut o, *v));
         len(&mut o, self.triangles.len());
@@ -233,7 +337,9 @@ impl Puppet {
         }
         let mut phases = Vec::new();
         for _ in 0..moments {
-            phases.push(Phase { skin: r.points(1e4)?, normals: r.points(3e4)?, holds: r.points(1e4)?, far: r.shorts(count)?.iter().map(|v| f32::from(*v) * 1e-4).collect() });
+            let skin = r.points(1e4)?;
+            let normals = r.bytes(skin.len() * 3)?.chunks_exact(3).map(|n| Vec3::new(f32::from(n[0] as i8), f32::from(n[1] as i8), f32::from(n[2] as i8)) / 127.0).collect();
+            phases.push(Phase { skin, normals, holds: r.points(1e4)?, drape: [r.points(1e4)?, r.points(1e4)?], far: r.bytes(count)?.iter().map(|v| f32::from(*v as i8) / FAR).collect() });
         }
         let shown = phases.first()?.skin.len();
         let colors = (0..shown).map(|_| r.v3().map(|v| v.to_array())).collect::<Option<_>>()?;
@@ -249,10 +355,13 @@ impl Puppet {
             if ties.iter().any(|t| t.0.max(t.1) as usize >= n) {
                 return None;
             }
-            cloths.push((Cloth { old: p.clone(), p, give, ties, rows, cols, round, thick: 0.011, floor: 0.0, time: 0.0, pins: r.pins()?, rate: 120.0, rounds: 6 }, uv));
+            cloths.push((Cloth { old: p.clone(), p, give, ties, rows, cols, round, thick: 0.011, floor: 0.0, time: 0.0, pins: r.pins()?, rate: 120.0, rounds: 6, down: Vec3::NEG_Y, parts: true }, uv));
         }
         let (head, head_uv) = cloths.pop()?;
         let (cloak, cloak_uv) = cloths.pop()?;
+        if phases.iter().any(|p| [&cloak, &head].iter().zip(&p.drape).any(|(c, d)| c.p.len() != d.len())) {
+            return None;
+        }
         let cord = r.pins()?;
         Some(Self::whole(low, size, cell, phases, walk, colors, triangles, cloak, head, cord, cloak_uv, head_uv))
     }
@@ -274,6 +383,11 @@ impl Reader<'_> {
     }
     fn v3(&mut self) -> Option<Vec3> {
         Some(Vec3::new(self.num()?, self.num()?, self.num()?))
+    }
+    fn bytes(&mut self, n: usize) -> Option<&[u8]> {
+        let (a, b) = self.0.split_at_checked(n)?;
+        self.0 = b;
+        Some(a)
     }
     fn shorts(&mut self, n: usize) -> Option<Vec<i16>> {
         let (a, b) = self.0.split_at_checked(n.checked_mul(2)?)?;

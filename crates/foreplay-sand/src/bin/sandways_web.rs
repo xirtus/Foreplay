@@ -31,7 +31,10 @@ mod page {
             console_error_panic_hook::set_once();
             Ok(Self(Mill::new(&Pack::read(file).ok_or_else(|| failed("the game file is not whole"))?.sea)))
         }
-        pub fn turn(&mut self, x: f32, z: f32, near: f32, clock: f32, wall: &[f32]) {
+        pub fn turn(&mut self, x: f32, z: f32, near: f32, clock: f32, wall: &[f32], digs: &[f32]) {
+            if let Some(d) = digs.first_chunk::<4>() {
+                self.0.scour(*d, clock);
+            }
             self.0.lay(Wall::read(wall).as_ref(), clock);
             self.0.turn(x, z, near);
         }
@@ -77,7 +80,7 @@ mod page {
 
     #[wasm_bindgen]
     impl Game {
-        pub async fn open(canvas: web_sys::HtmlCanvasElement, file: Vec<u8>, camels: Vec<u8>, samples: u32, race: bool) -> Result<Game, JsValue> {
+        pub async fn open(canvas: web_sys::HtmlCanvasElement, file: Vec<u8>, camels: Vec<u8>, samples: u32, play: u32) -> Result<Game, JsValue> {
             console_error_panic_hook::set_once();
             let pack = Pack::read(&file).ok_or_else(|| failed("the game file is not whole"))?;
             let stable = Stable::read(&camels).ok_or_else(|| failed("the camels' file is not whole"))?;
@@ -106,22 +109,26 @@ mod page {
             config.format = config.format.remove_srgb_suffix();
             surface.configure(&dev, &config);
             let samples = samples.clamp(1, 3);
-            let game = Self::begin(&dev, &queue, config.format, samples, &pack, &stable, race);
+            let game = Self::begin(&dev, &queue, config.format, samples, &pack, &stable, play);
             Ok(Game { dev, queue, surface, config, game, pack, stable, samples, side: 0.0, waiting: Arc::default(), trouble, card })
         }
 
-        fn begin(dev: &wgpu::Device, queue: &wgpu::Queue, target: wgpu::TextureFormat, samples: u32, pack: &Pack, stable: &Stable, race: bool) -> Play {
+        fn begin(dev: &wgpu::Device, queue: &wgpu::Queue, target: wgpu::TextureFormat, samples: u32, pack: &Pack, stable: &Stable, play: u32) -> Play {
             let mill = Mill::new(&pack.sea);
-            if race {
+            if play == 0 {
                 Play::Race(Box::new(Race::new(dev, queue, target, samples, &pack.ripples, stable.clone(), &mill)))
             } else {
-                Play::Walk(Box::new(Sandways::new(dev, queue, target, samples, pack.clone(), &mill)))
+                let mut g = Sandways::new(dev, queue, target, samples, pack.clone(), &mill);
+                if play == 2 {
+                    g.camp();
+                }
+                Play::Walk(Box::new(g))
             }
         }
 
-        /// Starts afresh, on a camel or on foot.
-        pub fn start(&mut self, race: bool) {
-            self.game = Self::begin(&self.dev, &self.queue, self.config.format, self.samples, &self.pack, &self.stable, race);
+        /// Starts afresh: 0 on a camel, 1 on foot, 2 at a camp with a tornado.
+        pub fn start(&mut self, play: u32) {
+            self.game = Self::begin(&self.dev, &self.queue, self.config.format, self.samples, &self.pack, &self.stable, play);
             self.side = 0.0;
         }
 
@@ -189,7 +196,15 @@ mod page {
         pub fn again(&mut self) {
             match &mut self.game {
                 Play::Walk(g) => g.again(),
-                Play::Race(_) => self.start(true),
+                Play::Race(_) => self.start(0),
+            }
+        }
+
+        /// Where a tornado digs: x, z, radius, strength.
+        pub fn digs(&self) -> Vec<f32> {
+            match &self.game {
+                Play::Walk(g) => g.tempest.as_ref().map_or(Vec::new(), |t| t.digs().to_vec()),
+                Play::Race(_) => Vec::new(),
             }
         }
 
@@ -205,7 +220,8 @@ mod page {
         /// flags, seconds, patience used or breath left (0 to 1), 0 while it goes on, 1 lost, 2 there;
         /// in the race then place, camels and speed; on foot how hard it storms (below 0: it is coming),
         /// 1 thrown down, 2 under the sand, 3 on the way out, air left, how far they are up, where the
-        /// sand is thin against the way the camera looks, and seconds until the gap in the wall shuts.
+        /// sand is thin against the way the camera looks, seconds until the gap in the wall shuts, storms so far, 1 while a tornado has them, and metres
+        /// to that tornado (below 0: there is none).
         pub fn report(&self) -> Vec<f32> {
             match &self.game {
                 Play::Walk(g) => {
@@ -219,7 +235,7 @@ mod page {
                         if g.weather == Weather::Coming && g.storm < 0.3 { -1.0 } else { g.storm },
                         g.burial.as_ref().map_or(0.0, |b| match b.stage { Stage::Falling => 1.0, Stage::Under | Stage::Lost => 2.0, Stage::Climbing => 3.0, Stage::Out => 0.0 }),
                         g.burial.as_ref().map_or(1.0, |b| b.air), g.burial.as_ref().map_or(0.0, |b| b.up), g.burial.as_ref().map_or(0.0, |b| b.thin - g.turn),
-                        g.wall.map_or(-1.0, |w| w.born + foreplay_sand::dunes::live::wall::SHUTS - g.clock()), g.storms as f32]
+                        g.wall.map_or(-1.0, |w| w.born + foreplay_sand::dunes::live::wall::SHUTS - g.clock()), g.storms as f32, f32::from(u8::from(g.flight.is_some())), g.tempest.as_ref().map_or(-1.0, |t| t.far(g.who.at))]
                 }
                 Play::Race(g) => {
                     let ((far, turn), r) = (g.gate(), &g.racers[0]);

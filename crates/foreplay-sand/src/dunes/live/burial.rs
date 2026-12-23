@@ -153,6 +153,11 @@ impl Burial {
         Self { stage: Stage::Falling, t: 0.0, from: at, facing, base, thin: toward + 1.3 * (chance(seed, 3) - 0.5), up: 0.0, air: 1.0, shove: 0.0, since: 9.0, beat: 0.0, slabs: Vec::new(), seed, heaped: 0.0 }
     }
 
+    /// They are down already: no need to fall first.
+    pub fn lies(&mut self) {
+        self.t = self.t.max(0.96 * seconds(Act::Fall));
+    }
+
     /// How much of the heap lies on them, 0 to 1.
     pub fn covered(&self) -> f32 {
         match self.stage {
@@ -180,7 +185,8 @@ impl Burial {
         match self.stage {
             Stage::Falling => (Act::Fall, (self.t / seconds(Act::Fall)).min(1.0), 0.0),
             Stage::Under | Stage::Lost => (Act::Dig, self.beat.fract(), soft(self.up * 1.15)),
-            Stage::Climbing | Stage::Out => (Act::Climb, (self.t / seconds(Act::Climb)).min(1.0), 1.0),
+            Stage::Climbing => (Act::Climb, (self.t / seconds(Act::Climb)).min(1.0), 1.0),
+            Stage::Out => (Act::Climb, 1.0, 1.0),
         }
     }
 
@@ -477,7 +483,7 @@ mod tests {
         let (b, t, deep) = play(0.5, Some(0.0));
         assert_eq!(b.stage, Stage::Out);
         assert!((6.0..16.0).contains(&t) && deep > 0.9, "{t} s, {deep} m deep");
-        assert!((b.floor() - 20.0 - RIM[0]).abs() < 1e-3);
+        assert!((b.floor() - 20.0 - RIM[0]).abs() < 1e-3, "{} over the rim", b.floor() - 20.0 - RIM[0]);
         let slow = play(0.5, Some(b.thin + PI)).1;
         assert!(slow > t + 2.0, "{slow} against the thick side, {t} through the thin one");
         assert_eq!(play(4.0, None).0.stage, Stage::Lost);

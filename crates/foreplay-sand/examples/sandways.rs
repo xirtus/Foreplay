@@ -2,7 +2,7 @@
 //! Makes the file the live game starts from, and plays it by itself for a while to look at.
 //!
 //! `cargo run --release -p foreplay-sand --features app,live --example sandways -- pack OUT.bin`
-//! `... -- play PACK.bin OUT_DIR SECONDS EVERY WxH [FROM_FRAME]`
+//! `... -- play PACK.bin OUT_DIR SECONDS EVERY WxH [FROM_FRAME [camp]]`
 
 use bevy_math::Vec3;
 use foreplay_motion::body::{BodyDriver, BodyPose, GENNY};
@@ -15,7 +15,7 @@ use foreplay_persona::face_cast::{cast_member, cast_person};
 use foreplay_persona::robe::{Dress, under_robe};
 use foreplay_persona::robe::puppet::{Posed, Puppet};
 use foreplay_sand::dunes::Sea;
-use foreplay_sand::dunes::live::{CLIMBS, FALLS, Mill, WORKS, Pack, Sandways, State, Wish};
+use foreplay_sand::dunes::live::{BRACES, CLIMBS, FALLS, RUNS, SWEEPS, Mill, WORKS, Pack, Sandways, State, Wish};
 use foreplay_sand::dunes::render::NEEDS;
 use foreplay_sand::dunes::ripples::Ripples;
 
@@ -69,9 +69,28 @@ fn puppet() -> Res<Puppet> {
     for k in 0..CLIMBS {
         acts.push(acted(&|d, g| d.at(Act::Climb, k as f32 / (CLIMBS - 1) as f32, g), 0.2)?);
     }
+    for k in 0..BRACES {
+        acts.push(acted(&|d, g| d.at(Act::Brace, k as f32 / BRACES as f32, g), 0.3)?);
+    }
+    for k in 0..SWEEPS {
+        acts.push(acted(&|d, g| d.at(Act::Swept, k as f32 / SWEEPS as f32, g), 0.15)?);
+    }
+    for k in 0..RUNS {
+        acts.push(posed(Motion::Run, Motion::Run.period() * k as f32 / RUNS as f32)?);
+    }
+    // arms, found where they reach out sideways: linen sleeves, and bare hands
+    let wide = posed(Motion::TPose, 0.0)?;
     let mesh = last.ok_or("no mesh")?;
     let tall = still.points.iter().map(|p| p.y).fold(0.0, f32::max);
     let seen: Vec<_> = still.points.iter().zip(&still.normals).zip(&mesh.colors).map(|((p, n), c)| under_robe(*p, *n, [c[0], c[1], c[2]], tall)).collect();
+    let seen: Vec<_> = seen.into_iter().enumerate().map(|(i, s)| {
+        let (out, up) = (wide.points[i].x.abs() / tall, wide.points[i].y / tall);
+        if up < 0.68 || out < 0.115 {
+            return s;
+        }
+        let (p, n, c) = (still.points[i], still.normals[i], mesh.colors[i]);
+        Some(if out > 0.395 { (p, [c[0], c[1], c[2]]) } else { (p + n * (0.010 + 0.05 * (out - 0.26).max(0.0)), [0.46, 0.40, 0.31]) })
+    }).collect();
     // the trousers hang a little loose in every step
     let loose = |a: &Posed| Posed { points: a.points.iter().zip(&a.normals).zip(still.points.iter().zip(&seen)).map(|((p, n), (q, s))| *p + *n * s.map_or(0.0, |s| s.0.distance(*q))).collect(), normals: a.normals.clone(), shape: None };
     let triangles: Vec<[u32; 3]> = mesh.indices.chunks_exact(3).filter(|f| f.iter().all(|&i| seen[i as usize].is_some())).map(|f| [f[0], f[1], f[2]]).collect();
@@ -104,6 +123,9 @@ fn main() -> Res<()> {
             let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_limits: adapter.limits(), required_features: NEEDS, ..Default::default() }))?;
             let mut mill = Mill::new(&pack.sea);
             let mut game = Sandways::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm, 2, pack, &mill);
+            if get(7) == Some("camp") {
+                game.camp();
+            }
             // coarse air: here a processor works it out
             game.air = ([40, 10, 24], 24.0);
             println!("on {}; flags at {:.0?}", adapter.get_info().name, game.flags);
@@ -115,12 +137,18 @@ fn main() -> Res<()> {
                 let t = std::time::Instant::now();
                 if k % if k + 60 < from { 40 } else { 8 } == 0 {
                     mill.lay(game.wall.as_ref(), game.clock());
+                    if let Some(t) = &game.tempest {
+                        mill.scour(t.digs(), game.clock());
+                    }
                     mill.turn(game.who.at[0], game.who.at[1], game.pace());
                     game.arrive(&queue, &mill.dunes.sand, mill.still(), &mill.dunes.slid, &mill.looks, 0.25);
                 }
                 spent[0] += t.elapsed().as_secs_f32();
                 game.step(&device, &queue, &Wish { alone: true, ..Default::default() }, dt);
                 spent[1] += t.elapsed().as_secs_f32();
+                if let Some(t) = game.tempest.as_ref().filter(|_| k % 60 == 0) {
+                    println!("{:.0} s: tornado {:.0?} strength {:.1}, ropes {:.2}, you {:.0?} wind {:.0}, flying {}, buried {}", game.clock(), t.tornado.map(|t| t.foot), t.strength(), t.holds(), game.who.at, t.wind(bevy_math::Vec3::new(game.who.at[0], game.land_height() + 1.0, game.who.at[1])).length(), game.flight.is_some(), game.buried());
+                }
                 if let Some(w) = game.wall.filter(|_| k % 60 == 0) {
                     let gap = w.gap_at(game.clock()).0;
                     let h = |along: f32| { let p = w.at(along); mill.dunes.height(p[0], p[1]) };

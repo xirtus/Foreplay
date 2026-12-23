@@ -215,6 +215,9 @@ struct Cloth {
     /// Steps a second, and rounds of pulling the threads straight in each.
     rate: f32,
     rounds: usize,
+    /// Which way it falls, and whether its folds keep apart.
+    down: Vec3,
+    parts: bool,
 }
 
 impl Cloth {
@@ -236,7 +239,7 @@ impl Cloth {
             }
         }
         let ties = ties.into_iter().map(|(a, b, k)| (a, b, rest[a as usize].distance(rest[b as usize]), k)).collect();
-        Self { old: start.clone(), give: vec![1.0; start.len()], p: start, ties, rows, cols, round, thick: 0.011, floor: 0.0, time: 0.0, pins: Vec::new(), rate: 180.0, rounds: 9 }
+        Self { old: start.clone(), give: vec![1.0; start.len()], p: start, ties, rows, cols, round, thick: 0.011, floor: 0.0, time: 0.0, pins: Vec::new(), rate: 180.0, rounds: 9, down: Vec3::NEG_Y, parts: true }
     }
 
     fn normals(&self) -> Vec<Vec3> {
@@ -275,7 +278,7 @@ impl Cloth {
                 let lee = if gale > 0.1 { bodies.first().map_or(0.0, |b| ((0.16 - b.at(p - wind * (0.22 / gale)).0) / 0.10).clamp(0.0, 1.0)) } else { 0.0 };
                 let push = (wind * gust * (1.0 - 0.75 * lee) - v).dot(n);
                 // weight, and the wind on both faces
-                let a = Vec3::NEG_Y * 9.81 + n * push * push.abs() * 0.6 / WEIGHT;
+                let a = self.down * 9.81 + n * push * push.abs() * 0.6 / WEIGHT;
                 self.old[i] = p;
                 self.p[i] += v * dt * (1.0 - drag) + a * dt * dt;
             }
@@ -307,7 +310,7 @@ impl Cloth {
                     }
                 }
             }
-            if step % 2 == 0 {
+            if self.parts && step % 2 == 0 {
                 self.part();
             }
         }

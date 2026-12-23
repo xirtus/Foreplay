@@ -30,11 +30,11 @@ struct Clouds { much: vec4f, foot: vec4f, twist: vec4f, puff: array<vec4f, 192> 
 fn twister(p: vec3f) -> f32 {
     let r0 = clouds.foot.w; let y = p.y - clouds.foot.y; let h = y / clouds.twist.x; if (h > 1. || h < -.2) { return 0.; } let t = clouds.much.y; let up = max(h, 0.);
     let mid = clouds.foot.xz + clouds.twist.yz * up * up + vec2f(sin(up * 5.1 - t * .55), cos(up * 4.3 - t * .47)) * r0 * 1.5 * up * (1.2 - up); let q = p.xz - mid; let r = length(q); let a = atan2(q.y, q.x);
-    let wide = r0 * (.55 + .5 * exp(-y / (r0 * 1.6)) + 1.1 * up + 5.5 * pow(up, 5.)); if (r > wide * 2.2 + r0 * 6. * exp(-y / (r0 * 1.2))) { return 0.; }
+    let wide = r0 * (.42 + .4 * exp(-y / (r0 * .9)) + 1.5 * up + 5.5 * pow(up, 4.)); if (r > wide * 2.2 + r0 * 6. * exp(-y / (r0 * 1.2))) { return 0.; }
     // billows wind round it and climb
-    let turn = a / 6.2832 - t * .42; let n = textureSampleLevel(puff_t, lin_s, vec3f(turn * 2. + up * 1.3, y / 46. - t * .13, r / 40.), 0.).x * .62 + textureSampleLevel(puff_t, lin_s, vec3f(turn * 5. + up * 4., y / 17. - t * .31, r / 15.), 0.).x * .38;
-    let wall = exp(-pow((r - wide * .80) / (wide * .34), 2.)) + .30 * exp(-r * r / (wide * wide)); let skirt = exp(-pow(max(y, 0.) / (r0 * (.75 + .8 * n)), 2.)) * exp(-pow((r - r0 * 1.5) / (r0 * 1.5), 2.)) * 1.5;
-    return (wall * smoothstep(.22, .72, n + .16 * (1. - up)) * (1. - smoothstep(.72, 1., h)) + skirt * smoothstep(.2, .75, n)) * clouds.twist.w;
+    let turn = a / 6.2832 - t * .42; let n = textureSampleLevel(puff_t, lin_s, vec3f(turn * 2. + up * 3., y / 46. - t * .13, r / 40.), 0.).x * .55 + textureSampleLevel(puff_t, lin_s, vec3f(turn * 5. + up * 9., y / 23. - t * .31, r / 15.), 0.).x * .45;
+    let wall = exp(-pow((r - wide * .80) / (wide * .34), 2.)) + .30 * exp(-r * r / (wide * wide)); let skirt = exp(-pow(max(y, 0.) / (r0 * (.75 + .8 * n)), 2.)) * exp(-pow((r - r0 * 1.2) / (r0 * 1.0), 2.)) * .9;
+    return (wall * (.12 + 1.5 * smoothstep(.36, .62, n + .05 * (1. - up))) * (1. - smoothstep(.72, 1., h)) + skirt * smoothstep(.2, .75, n)) * clouds.twist.w;
 }
 // light and what is left of it, both to be laid over the rest
 fn small_clouds(d: vec3f, far: f32, jit: f32, m: f32) -> vec4f {
