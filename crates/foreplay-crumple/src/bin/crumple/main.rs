@@ -113,11 +113,15 @@ fn crash(a: &Args) -> Result<(), Box<dyn Error>> {
     println!("{:.0} kg, {} joints, {} triangles", r.crash.mass(), r.joints.len(), r.crash.state().count());
     let (every, until) = (f64::from(a.number("--every", 0.005)?), f64::from(a.number("--until", 0.1)?));
     let mut was = r.crash.drift().z;
+    // how far the middle of the car has gone on since it first touched
+    let (mut cabin, mut gone) = (was, 0.0);
     while r.crash.time < until {
         r.run(every);
         let (e, v) = (r.crash.energy(), r.crash.drift().z);
-        println!("{:5.1} ms  {v:6.2} m/s  {:6.0} kN  energy {:.3} (crushed {:.0} kJ)  joints broken {}  torn {}", r.crash.time * 1e3, (was - v) / every * r.crash.mass() * 1e-3, (e.moving + e.crushed + e.rubbed) / e0, e.crushed * 1e-3, r.crash.broken_ties(), r.crash.state().filter(|s| !s.0).count());
-        was = v;
+        let c = r.crash.drift_behind(-1.2).z;
+        gone += 0.5 * (cabin + c) * every;
+        println!("{:5.1} ms  {v:6.2} m/s  {:6.0} kN  cabin {c:6.2} m/s {:5.1} g {gone:.2} m  energy {:.3} (crushed {:.0} kJ)  joints broken {}  torn {}", r.crash.time * 1e3, (was - v) / every * r.crash.mass() * 1e-3, (cabin - c) / every / 9.81, (e.moving + e.crushed + e.rubbed) / e0, e.crushed * 1e-3, r.crash.broken_ties(), r.crash.state().filter(|s| !s.0).count());
+        (was, cabin) = (v, c);
     }
     Ok(())
 }

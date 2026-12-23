@@ -179,9 +179,13 @@ pub struct Crash {
     node_part: Vec<u32>,
     node_wide: Vec<f32>,
     used: Vec<bool>,
+    /// Nodes that still hold on to some sheet.
+    whole: Vec<bool>,
     crowd: Vec<f32>,
     /// How many ties lean on each node.
     tie_crowd: Vec<f32>,
+    /// Where everything was when neighbours were last looked for, and how far the furthest had gone at the last check.
+    seen: Vec<DVec3>,
     travel: f64,
     crushed: f64,
     rubbed: f64,
@@ -191,6 +195,8 @@ pub struct Crash {
 }
 
 const REACH: f32 = 0.012;
+/// Steps between checks whether the list of neighbours has gone stale.
+const CHECK: u64 = 8;
 
 fn frame(p: [Vec3; 3]) -> (Vec3, Vec3, Vec3, f32, f32, f32) {
     let (e, g) = (p[1] - p[0], p[2] - p[0]);
@@ -391,7 +397,9 @@ impl Crash {
             node_part, node_wide, used,
             crowd: vec![0.0; n],
             tie_crowd,
-            travel: f64::MAX,
+            whole: vec![true; n],
+            seen: vec![],
+            travel: 0.0,
             crushed: 0.0,
             rubbed: 0.0,
             tick: 0,
@@ -447,6 +455,15 @@ impl Crash {
             p += l.v * l.mass;
         }
         p / self.mass()
+    }
+
+    /// Mean velocity of the sheet metal that was built behind `z`: what the people in it feel.
+    #[must_use]
+    pub fn drift_behind(&self, z: f32) -> DVec3 {
+        let (p, m) = (0..self.m.len())
+            .filter(|&i| self.lump_of[i] == u32::MAX && self.whole[i] && self.rest[i].z < z)
+            .fold((DVec3::ZERO, 0.0), |(p, m), i| (p + self.v[i].as_dvec3() * f64::from(self.m[i]), m + f64::from(self.m[i])));
+        p / m.max(1e-9)
     }
 
     #[must_use]
@@ -620,10 +637,18 @@ impl Crash {
         }
         self.time += step;
         self.tick += 1;
-        self.travel += f64::from(fast.min(400.0) * dt);
-        // relative motion is what matters; half the top speed is a fair, safe stand-in
-        if self.travel > f64::from(REACH) * 0.45 {
-            self.look_around();
+        if self.tick % CHECK == 0 {
+            // only motion of one part against another brings new neighbours, not the drive itself
+            let (x, was, whole) = (&self.x, &self.seen, &self.whole);
+            let all = x.len().max(1) as f64;
+            let mean = x.par_iter().zip(was).with_min_len(4096).map(|(x, w)| *x - *w).reduce(|| DVec3::ZERO, |a, b| a + b) / all;
+            let far = x.par_iter().zip(was).zip(whole).with_min_len(4096).map(|((x, w), u)| if *u { (*x - *w - mean).length_squared() } else { 0.0 }).reduce(|| 0.0, f64::max).sqrt();
+            // room for what may still happen before the next check
+            if far + (far - self.travel).max(0.0) > f64::from(REACH) * 0.45 {
+                self.look_around();
+            } else {
+                self.travel = far;
+            }
         }
     }
 
@@ -677,16 +702,31 @@ impl Crash {
     /// Find what lies near what.
     fn look_around(&mut self) {
         self.travel = 0.0;
+        self.seen.clone_from(&self.x);
+        // crumbs whose every triangle is gone fly on, but push on nothing
+        self.whole.fill(false);
+        for s in self.sheets.iter().filter(|s| s.alive) {
+            for i in s.n {
+                self.whole[i as usize] = true;
+            }
+        }
         const CELL: f32 = 0.045;
         let key = |p: Vec3| (p / CELL).floor().as_ivec3();
         let mix = |k: bevy_math::IVec3| (k.x.wrapping_mul(73_856_093) ^ k.y.wrapping_mul(19_349_663) ^ k.z.wrapping_mul(83_492_791)) as u32;
         let n = self.x.len();
         let bits = (n.max(1024) * 2).next_power_of_two() as u32 - 1;
         // nodes in a sorted grid
-        let mut cells: Vec<(u32, u32)> = (0..n as u32).into_par_iter().filter(|&i| self.used[i as usize]).map(|i| (mix(key(self.x[i as usize].as_vec3())) & bits, i)).collect();
-        cells.par_sort_unstable();
+        let mut cells: Vec<(u32, u32, Vec3)> = (0..n as u32)
+            .into_par_iter()
+            .filter(|&i| self.whole[i as usize])
+            .map(|i| {
+                let p = self.x[i as usize].as_vec3();
+                (mix(key(p)) & bits, i, p)
+            })
+            .collect();
+        cells.par_sort_unstable_by_key(|c| (c.0, c.1));
         let mut start = vec![u32::MAX; bits as usize + 2];
-        for (k, (c, _)) in cells.iter().enumerate().rev() {
+        for (k, (c, ..)) in cells.iter().enumerate().rev() {
             start[*c as usize] = k as u32;
         }
         let (x, lump, stuff, rest) = (&self.x, &self.lump_of, &self.stuff, &self.rest);
@@ -717,13 +757,9 @@ impl Crash {
                                     seen.push(h);
                                     let mut j = start[h as usize] as usize;
                                     while j < cells.len() && cells[j].0 == h {
-                                        let i = cells[j].1;
+                                        let (_, i, q) = cells[j];
                                         j += 1;
-                                        if s.n.contains(&i) {
-                                            continue;
-                                        }
-                                        let q = x[i as usize].as_vec3();
-                                        if q.cmplt(lo).any() || q.cmpgt(hi).any() {
+                                        if q.cmplt(lo).any() || q.cmpgt(hi).any() || (q - p[0]).dot(nrm).abs() > REACH || s.n.contains(&i) {
                                             continue;
                                         }
                                         // a solid does not touch itself
@@ -740,9 +776,6 @@ impl Crash {
                                             }
                                         }
                                         let d = (q - p[0]).dot(nrm);
-                                        if d.abs() > REACH {
-                                            continue;
-                                        }
                                         let w = crate::coarse::nearest(q, p);
                                         if (p[0] * w.x + p[1] * w.y + p[2] * w.z).distance_squared(q) > REACH * REACH {
                                             continue;
@@ -1025,7 +1058,23 @@ fn bend(p: [Vec3; 4]) -> Option<(f32, [Vec3; 4])> {
     let (g1, g2) = (n1 / a, n2 / b);
     let u = [g1 * l, g2 * l, (g1 * (p[0] - p[3]).dot(e) + g2 * (p[1] - p[3]).dot(e)) / l, -(g1 * (p[0] - p[2]).dot(e) + g2 * (p[1] - p[2]).dot(e)) / l];
     let s = n2.cross(n1).dot(e) / l;
-    Some((s.atan2(n1.dot(n2)), u))
+    Some((turn(s, n1.dot(n2)), u))
+}
+
+/// `atan2` to about a hundred-thousandth of a radian, several times quicker.
+fn turn(y: f32, x: f32) -> f32 {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let (a, b) = (y.abs(), x.abs());
+    let (lo, hi) = (a.min(b), a.max(b));
+    if hi == 0.0 {
+        return 0.0;
+    }
+    let r = lo / hi;
+    let q = r * r;
+    let t = r * (0.999_977_26 + q * (-0.332_623_47 + q * (0.193_543_46 + q * (-0.116_432_87 + q * (0.052_653_32 - q * 0.011_912_12)))));
+    let t = if a > b { FRAC_PI_2 - t } else { t };
+    let t = if x < 0.0 { PI - t } else { t };
+    if y < 0.0 { -t } else { t }
 }
 
 /// Moment of one fold; returns the work done on it.
@@ -1073,6 +1122,15 @@ fn hinge(b: &mut Fold, f: &mut [Vec3; 4], x: &[DVec3], v: &[Vec3], m: &[f32], k:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quick_turn_agrees_with_atan2() {
+        for k in 0..2000 {
+            let a = (k as f32 - 1000.0) * 0.00314;
+            assert!((turn(a.sin() * 3.0, a.cos() * 3.0) - a).abs() < 2e-5, "{a}");
+        }
+    }
+
     use crate::shape::Mesh;
     use bevy_math::Vec2;
 

@@ -591,7 +591,7 @@ fn shell(b: &mut Bench) {
         Mesh::sweep(&path(k, 0.025), &s, true, false, |_| Vec3::Y, |_| 1.0)
     };
     b.stage = 0;
-    b.sheet("front rail ~", beam(&[at(-0.70, 0.46, 0.415), at(-0.35, 0.46, 0.405), at(0.10, 0.455, 0.385), at(0.45, 0.45, 0.340), at(0.80, 0.45, 0.265)], 0.042, 0.062), Finish::Under, 2.0, 15.0, &hot);
+    b.sheet("front rail ~", beam(&[at(-0.70, 0.46, 0.415), at(-0.35, 0.46, 0.405), at(0.10, 0.455, 0.385), at(0.45, 0.45, 0.340), at(0.80, 0.45, 0.265)], 0.046, 0.066), Finish::Under, 2.7, 20.0, &hot);
     b.sheet("front torque box ~", boxed(at(0.80, 0.66, 0.262), [0.17, 0.052, 0.19], 0.012), Finish::Under, 1.8, 8.0, &hot);
     b.sheet("sill ~", beam(&[at(0.62, 0.882, 0.285), at(1.7, 0.882, 0.280), at(2.80, 0.882, 0.285)], 0.055, 0.075), Finish::Under, 1.6, 27.0, &hot);
     b.sheet("rear torque box ~", boxed(at(2.52, 0.66, 0.270), [0.17, 0.052, 0.17], 0.012), Finish::Under, 1.8, 7.5, &hot);
@@ -666,7 +666,7 @@ fn shell(b: &mut Bench) {
         // up the side of the engine bay, then out to the wing
         let (y, h) = if t < 0.7 { (0.560 + 0.02 * (t / 0.7), 0.42 + 0.43 * t / 0.7) } else { (0.580 + 0.225 * (t - 0.7) / 0.3, 0.850 + 0.030 * (t - 0.7) / 0.3) };
         at(u, y, h)
-    }), Finish::Paint, 1.0, 9.5, &mild);
+    }), Finish::Paint, 1.2, 11.0, &mild);
     // the frame the cooling stands in, and the lid hangs from
     let support = Mesh::grid(28, 80, |s, t| at(-0.640, -0.80 + 1.60 * t, 0.345 + 0.505 * s)).drop(|p| (p.x.abs() - 0.36).max(band(0.395, 0.80, p.y)));
     b.sheet("radiator support", support.hem(0.004, 0.030, |p| p.x.abs() < 0.79), Finish::Paint, 1.4, 10.5, &mild);
@@ -782,7 +782,8 @@ fn works(b: &mut Bench) {
     // live axle on leaves
     let r = at(WHEELBASE, 0.0, TYRE.hub);
     b.lump("rear axle", rod(r - Vec3::X * 0.70, r + Vec3::X * 0.70, 0.040).with(&blob(Vec3::new(0.155, 0.145, 0.150)).moved(r)).with(&turned(r + Vec3::Z * 0.10, Vec3::Z, &[[0.0, 0.10], [0.08, 0.065], [0.17, 0.050], [0.18, 0.0]], 28)), Finish::Black, 100.0, "rear axle");
-    b.lump("propeller shaft", rod(at(1.13, 0.0, 0.42), at(2.92, 0.0, 0.345), 0.040), Finish::Under, 15.0, "rear axle");
+    // its slip joint runs up inside the gearbox, so it never props the engine off the axle
+    b.inner("propeller shaft", rod(at(1.13, 0.0, 0.42), at(2.92, 0.0, 0.345), 0.040), Finish::Under, 15.0, "rear axle");
     let mut leaves = Mesh::default();
     for i in 0..7 {
         let half = 0.72 - 0.095 * i as f32;
