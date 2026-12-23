@@ -50,18 +50,20 @@ PelvicSliceSummary)`:
 | male shaft tet chain, 8 sectors, 7 stations → 5 shaft segments + glans | — | 6 control groups (288 tets / 112 verts) |
 | tissue groups appended | 7 | 13 |
 
-Additional control-topology groups after the six common groups: `pelvic_anal_canal_wall` (+6, both sexes) and male-only `pelvic_shaft_01..05` + `pelvic_glans` (+7..+12).
+Additional control-topology groups after the six common groups: `pelvic_anal_canal_wall` (+6, both sexes) and male-only `pelvic_shaft_01..05` + `pelvic_glans` (+7..+12) + `pelvic_foreskin` (+13).
 
 Counts (default 1.75 m asset): base 1,096 tets / 599 tet verts / 1,368 skin
 verts / 17 tissue groups → female **1,648 tets, 843 tet verts, 1,440 skin
-verts, 24 groups**; male **1,600 tets, 811 tet verts, 1,400 skin verts, 29
-groups** (incl. the male shaft control topology). New data: female 552 tets / 244 tet verts / 72 skin verts / 112
-skin tris / 144 fibre points; male 504 / 212 / 32 / 48 / 0.
+verts, 24 groups**; male **1,744 tets, 875 tet verts, 1,400 skin verts, 31
+groups** (incl. the male shaft + foreskin control topology). New data: female 552 tets / 244 tet verts / 72 skin verts / 112
+skin tris / 208 fibre points; male 648 / 276 / 32 / 48 / 128.
 
 Group table additions (after the six common groups below):
 `pelvic_anal_canal_wall` (+6, both sexes); male-only `pelvic_shaft_01..05`
-(+7..+11, the five station segments) and `pelvic_glans` (+12, last
-segment). The shaft tube is 8 sectors × 7 stations (6 segment layers, 288
+(+7..+11, the five station segments), `pelvic_glans` (+12, last segment),
+and male-only `pelvic_foreskin` (+13, a 4-station × 8-sector hollow sleeve
+around the distal shaft; 144 tets / 64 tet verts, circumferential fibre
+guides). The shaft tube is 8 sectors × 7 stations (6 segment layers, 288
 tets / 112 tet verts) so the glans group now has real tets.
 
 ### Groups and fibres (what is honest and what is not)
@@ -77,6 +79,7 @@ Appended `tissue_group_names` (ids = old group count + index):
 | +6 | pelvic_anal_canal_wall | posterior anal canal hollow tube (both sexes) |
 | +7..+11 | pelvic_shaft_01..05 | male only: five shaft-segment tet volumes (8-sector × 7-station tube) |
 | +12 | pelvic_glans | male only: distal segment tet volume |
+| +13 | pelvic_foreskin | male only: 4-station × 8-sector hollow ring tet sleeve around the distal shaft/glans, circumferential fibre guides |
 
 These are **solver activation groups** (per-tet group ids), not yet canonical
 `MuscleGroup` lofts: no distinct muscle-vertex triangles, `Attachment`s,
@@ -265,9 +268,16 @@ SUPERFICIAL/DEEP flags. Deltas (both sexes): pair names 43→47, groups
 86→94, muscle vertices 3,612→3,820, triangles 6,800→7,184, 16 attachments,
 16 pins, 8 fibres. **These canonical rows are metadata for authoring/
 inspection; the VBD solver still activates tet tissue groups, not
-`MuscleGroup` rows.** The old fibre-guide appending to the last old muscle
-group's fibre range still exists (now 104 guide fibres female / 32 male);
-the canonical lofts did not replace it yet.
+`MuscleGroup` rows.** The old guide-fibre-range hack is fixed: guide fibres
+(104 female / 64 male) are now appended after the new canonical muscle
+fibres and belong to the fibre range of the last new canonical group
+(`transverse_perineal` right; its centreline fibre is adjacent). Validation
+still passes contiguous fibre coverage. A mapping helper
+`pelvic_muscle_solver_activation_map(&asset)` lists the canonical rows that
+do have a solver-visible tet sleeve: female `bulbospongiosus` L/R →
+`pelvic_bulbospongiosus_l/_r`, female `levator_ani` L/R →
+`pelvic_levator_l/_r` (4 entries; male canonical rows and the other female
+rows are unmapped because no tet sleeve exists for them).
 
 The anal canal now has circumferential fibre guides (32 fibre runs, 64
 points, both sexes) and a new GPU test
@@ -284,6 +294,20 @@ Latest numbers after these additions (all gates rerun):
   0.8892 (−11.1 %), 11,507/19,481 verts in new tets;
 - shaft bend gate unchanged (finite, root anchored, volumes positive).
 
+### Male foreskin ring (new dynamic gate, this pass)
+
+`pelvic_foreskin` is a 4-station × 8-sector hollow tet sleeve around the
+distal shaft/glans with circumferential fibre guides. New GPU test
+`male_foreskin_ring_contracts_under_its_own_group_activation` in
+`pelvic_opening_gate.rs`: activate only `pelvic_foreskin` (group base+13) for
+60×1/60 s with `GennyConfig::pelvic()` → foreskin mean radial
+0.02071 → 0.02003 m (ratio 0.9673, −3.27 %), per-ring ratios
+[0.9845, 0.9638, 0.9526, 0.9681] → best ring **−4.74 %**; the gate asserts
+the best ring ratio < 0.97. This is a real VBD tet deformation of the
+foreskin control group, not a PelvicState morph. It is smaller than the
+canal/anal contraction because the ring is small and the bridge coverage
+anchors constrain it; honestly noted as ~4.7 %, not claiming ≥5 %.
+
 ## Gates
 
 | gate | result |
@@ -297,6 +321,8 @@ Latest numbers after these additions (all gates rerun):
 | GPU: activation reaches new groups, bounded, finite | pass (see probe) |
 | GPU: activation contracts the canal lumen ring ≥5 % | **pass** — 19.35 % max at 60 frames after the canonical muscle lofts (latest ratios [0.9024,0.8346,0.8148,0.8065,0.8492]) |
 | GPU: activation contracts the anal canal ring ≥5 % (new) | **pass** — 18.71 % max at 60 frames, activating only `pelvic_anal_canal_wall` (ratios [0.8342,0.8129,0.8443,0.8952]) |
+| GPU: activation contracts the male foreskin ring (new) | **pass** — mean radial −3.27 %, best ring −4.74 % at 60 frames (`pelvic_opening_gate.rs` foreskin test; gate threshold best ring <0.97) |
+| canonical MuscleGroup rows mapped to solver tet groups | **pass for 4 female rows** (`pelvic_muscle_solver_activation_map`); male rows unmapped (no male sleeve tet group) |
 | GPU: foreplay-people external pelvic layer follows solved tets | **pass** — 19,481 verts; 11,507 in new tets; latest max 8.98 mm, mean 1.841 mm; introitus mean |x| ratio 0.8892 (−11.1 %) (`pelvic_skin_coupling_gate` test) |
 | default behavior unchanged (opt-in coupling) | pass — no default asset/API changes; `person.anatomy` replaced only when the caller does it |
 | product API: `PelvicSkinCoupling::corrected_mesh` end-to-end | pass (same gate test; equals corrected_layer, normals unit) |

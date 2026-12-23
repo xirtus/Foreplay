@@ -62,6 +62,7 @@ pub const MALE_SHAFT_SUFFIXES: &[&str] = &[
     "pelvic_shaft_04",
     "pelvic_shaft_05",
     "pelvic_glans",
+    "pelvic_foreskin",
 ];
 
 /// Counts of what an optional pelvic slice added.
@@ -461,6 +462,27 @@ pub fn with_pelvic_system(
             false,
             false,
         );
+        // Foreskin sleeve: a hollow ring around the distal glans region
+        // (stations 0.70..0.97 along the shaft), circumferential fibre guides.
+        // Activation of `pelvic_foreskin` constricts this ring (new gate).
+        let fc = |t: f32| -> [f32; 3] {
+            [
+                sr[0] + (st[0] - sr[0]) * t,
+                sr[1] + (st[1] - sr[1]) * t,
+                sr[2] + (st[2] - sr[2]) * t,
+            ]
+        };
+        b.tube(
+            fc(0.70),
+            fc(0.97),
+            (0.0110 * h, 0.0105 * h),
+            (0.0135 * h, 0.0130 * h),
+            4,
+            8,
+            &|_k, _j| gb + 6,
+            false,
+            true,
+        );
     }
 
     // Append tets / groups.
@@ -501,36 +523,7 @@ pub fn with_pelvic_system(
     }
     let _ = t0;
 
-    // Fibre guide points: appended to the canonical fibre arrays (they feed
-    // the bridge's nearest-fibre sampling). The last existing muscle group's
-    // range is extended so contiguous Fibre coverage validation still holds.
     let n_fp = b.fiber_points.len();
-    let first_fp = arrays.fiber_points.len() as u32;
-    arrays.fiber_points.extend(b.fiber_points.iter());
-    arrays.fiber_directions.extend(b.fiber_dirs.iter());
-    if arrays.muscle_groups.is_empty() && !b.fiber_runs.is_empty() {
-        return Err(AnatomyError::InvalidBlob(
-            "pelvic system: no existing muscle group to carry fibre guides".into(),
-        ));
-    }
-    let n_guides = b.fiber_runs.len() as u32;
-    if n_guides > 0 {
-        let group_index = (arrays.muscle_groups.len() - 1) as u32;
-        let mut cursor = first_fp;
-        for &(first, count) in &b.fiber_runs {
-            let _ = first;
-            arrays.muscle_fibers.push(Fiber {
-                group: group_index,
-                first_point: cursor,
-                point_count: count,
-                flags: 0,
-            });
-            cursor += count;
-        }
-        if let Some(g) = arrays.muscle_groups.last_mut() {
-            g.fiber_count += n_guides;
-        }
-    }
 
     // Lumen-wall skin: add vertices, normals, UVs, triangles and bindings in
     // the asset's ordinary skin arrays. Each skin vertex is a corner of a new
@@ -592,6 +585,29 @@ pub fn with_pelvic_system(
     }
 
     append_pelvic_muscle_lofts(&mut arrays, h)?;
+    // Fibre guide points feed the bridge's nearest-fibre sampling. They now
+    // belong to the fibre range of the last canonical new muscle group
+    // (`transverse_perineal` right) instead of extending an old group's range.
+    // Contiguous: that group's centreline fibre is the last fibre before them.
+    if !b.fiber_runs.is_empty() {
+        let group_index = (arrays.muscle_groups.len() - 1) as u32;
+        let mut cursor = arrays.fiber_points.len() as u32;
+        arrays.fiber_points.extend(b.fiber_points.iter());
+        arrays.fiber_directions.extend(b.fiber_dirs.iter());
+        for &(_first, count) in &b.fiber_runs {
+            arrays.muscle_fibers.push(Fiber {
+                group: group_index,
+                first_point: cursor,
+                point_count: count,
+                flags: 0,
+            });
+            cursor += count;
+        }
+        let n_guides = b.fiber_runs.len() as u32;
+        if let Some(g) = arrays.muscle_groups.last_mut() {
+            g.fiber_count += n_guides;
+        }
+    }
     let out = AnatomyAsset::from_arrays(arrays)?;
     let summary = PelvicSliceSummary {
         group_base: base,
@@ -1084,4 +1100,37 @@ fn append_pelvic_muscle_lofts(arrays: &mut AnatomyArrays, h: f32) -> Result<u32,
 #[inline]
 fn from4v(p: [f32; 4]) -> [f32; 3] {
     [p[0], p[1], p[2]]
+}
+
+/// Explicit mapping from the canonical pelvic `MuscleGroup` rows to the
+/// solver-visible tet tissue group that currently implements the same
+/// control. Only groups that have a tet sleeve counterpart are listed:
+/// female `bulbospongiosus` -> `pelvic_bulbospongiosus_l/_r`,
+/// female `levator_ani` -> `pelvic_levator_l/_r`. The other new canonical
+/// muscle rows (ischiocavernosus, transverse perineal; and all male canonical
+/// rows) have no solver-visible tet sleeve yet, so they are not in the map.
+pub fn pelvic_muscle_solver_activation_map(asset: &AnatomyAsset) -> Vec<(u32, u32)> {
+    let named = |suffix: &str| pelvic_group_named(asset, suffix);
+    let mut out = Vec::new();
+    for (gi, g) in asset.muscle_groups().iter().enumerate() {
+        let Some(name) = crate::soa::fixed_name_str(&asset.muscle_pair_names()[g.pair as usize])
+        else {
+            continue;
+        };
+        let target = match (name, g.side) {
+            ("bulbospongiosus", 0) => named("pelvic_bulbospongiosus_l"),
+            ("bulbospongiosus", 1) => named("pelvic_bulbospongiosus_r"),
+            ("levator_ani", 0) => named("pelvic_levator_l"),
+            ("levator_ani", 1) => named("pelvic_levator_r"),
+            _ => None,
+        };
+        if let Some(t) = target {
+            // Only map to a tissue group that actually owns tet volume (the
+            // female-only sleeve groups are empty names in the male slice).
+            if asset.tet_groups().contains(&t) {
+                out.push((gi as u32, t));
+            }
+        }
+    }
+    out
 }

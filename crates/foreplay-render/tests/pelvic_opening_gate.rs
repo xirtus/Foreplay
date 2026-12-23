@@ -142,3 +142,126 @@ fn pelvic_anal_canal_contracts_under_its_own_group_activation() {
     let best = ratio.iter().cloned().fold(f32::MAX, f32::min);
     assert!(best < 0.95, "anal contraction below 5%: best ratio {best}");
 }
+
+#[test]
+fn male_foreskin_ring_contracts_under_its_own_group_activation() {
+    use foreplay_anatomy::pelvic_system::{pelvic_group_named, shaft_control};
+    let instance = wgpu::Instance::default();
+    let adapter = match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+        apply_limit_buckets: false,
+    })) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("skipping foreskin gate: no wgpu adapter ({e:?})");
+            return;
+        }
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("pelvic foreskin gate"),
+        required_features: wgpu::Features::empty(),
+        required_limits: wgpu::Limits::default(),
+        memory_hints: wgpu::MemoryHints::Performance,
+        trace: wgpu::Trace::default(),
+        experimental_features: wgpu::ExperimentalFeatures::disabled(),
+    }))
+    .expect("device");
+    let base = generate_anatomy(&AnatomyDna::default()).unwrap();
+    let (asset, summary) = with_pelvic_system(&base, PelvicSex::Male).unwrap();
+    let fg = pelvic_group_named(&asset, "pelvic_foreskin").expect("foreskin group");
+    let ctrl = shaft_control(&asset).expect("shaft control");
+    let tets = asset.tetrahedra();
+    let groups = asset.tet_groups();
+    let mut vids: Vec<u32> = (0..tets.len())
+        .filter(|&i| groups[i] == fg)
+        .flat_map(|i| tets[i].iter().copied())
+        .collect();
+    vids.sort_unstable();
+    vids.dedup();
+    assert!(vids.len() > 20, "foreskin must own tet vertices");
+    let radial = |pos: &[[f32; 3]]| -> f32 {
+        let mut s = 0.0f32;
+        for &v in &vids {
+            let d = [
+                pos[v as usize][0] - ctrl.pivot[0],
+                pos[v as usize][1] - ctrl.pivot[1],
+                pos[v as usize][2] - ctrl.pivot[2],
+            ];
+            let along = d[0] * ctrl.axis[0] + d[1] * ctrl.axis[1] + d[2] * ctrl.axis[2];
+            let rd = [
+                d[0] - ctrl.axis[0] * along,
+                d[1] - ctrl.axis[1] * along,
+                d[2] - ctrl.axis[2] * along,
+            ];
+            s += (rd[0] * rd[0] + rd[1] * rd[1] + rd[2] * rd[2]).sqrt();
+        }
+        s / vids.len() as f32
+    };
+    let group_count = asset.tissue_group_names().len();
+    let mut genny = GennyCharacter::with_config(&device, asset, &GennyConfig::pelvic()).unwrap();
+    genny.settle(&device, &queue, 1.0).unwrap();
+    let cage = genny.read_cage(&device, &queue).unwrap();
+    let rest = radial(&cage);
+    assert!(rest > 0.005 && rest.is_finite());
+    let mut act = vec![0.0f32; group_count];
+    act[fg as usize] = 1.0; // only the foreskin group
+    for _ in 0..240 {
+        genny
+            .step(
+                &device,
+                &queue,
+                &foreplay_anatomy::pose::PoseSpec::rest(),
+                &act,
+                1.0 / 60.0,
+            )
+            .unwrap();
+    }
+    let after = genny.read_cage(&device, &queue).unwrap();
+    let r1 = radial(&after);
+    let ratio = r1 / rest;
+    eprintln!("foreskin mean radial: {rest:.5} -> {r1:.5} (ratio {ratio:.4})");
+    // per station ring (sort by axial coordinate; 16 verts per ring = 8 sectors x inner/outer)
+    let mut order: Vec<u32> = vids.clone();
+    order.sort_by(|&a, &b| {
+        let pa = cage[a as usize];
+        let pb = cage[b as usize];
+        let da = (pa[0] - ctrl.pivot[0]) * ctrl.axis[0]
+            + (pa[1] - ctrl.pivot[1]) * ctrl.axis[1]
+            + (pa[2] - ctrl.pivot[2]) * ctrl.axis[2];
+        let db = (pb[0] - ctrl.pivot[0]) * ctrl.axis[0]
+            + (pb[1] - ctrl.pivot[1]) * ctrl.axis[1]
+            + (pb[2] - ctrl.pivot[2]) * ctrl.axis[2];
+        da.partial_cmp(&db).unwrap()
+    });
+    let mut ring_ratios = Vec::new();
+    for chunk in order.chunks(16) {
+        let rad = |pos: &[[f32; 3]]| -> f32 {
+            let mut ssum = 0.0f32;
+            for &v in chunk {
+                let d = [
+                    pos[v as usize][0] - ctrl.pivot[0],
+                    pos[v as usize][1] - ctrl.pivot[1],
+                    pos[v as usize][2] - ctrl.pivot[2],
+                ];
+                let along = d[0] * ctrl.axis[0] + d[1] * ctrl.axis[1] + d[2] * ctrl.axis[2];
+                let rd = [
+                    d[0] - ctrl.axis[0] * along,
+                    d[1] - ctrl.axis[1] * along,
+                    d[2] - ctrl.axis[2] * along,
+                ];
+                ssum += (rd[0] * rd[0] + rd[1] * rd[1] + rd[2] * rd[2]).sqrt();
+            }
+            ssum / chunk.len() as f32
+        };
+        ring_ratios.push(rad(&after) / rad(&cage));
+    }
+    eprintln!("foreskin ring ratios {ring_ratios:?}");
+    let best = ring_ratios.iter().cloned().fold(f32::MAX, f32::min);
+    assert!(
+        best < 0.97,
+        "foreskin contraction too small: best ring ratio {best}"
+    );
+    let _ = summary;
+}

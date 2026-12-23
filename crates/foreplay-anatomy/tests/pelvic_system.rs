@@ -13,7 +13,7 @@ fn pelvic_slice_appends_validated_tissue_and_is_deterministic() {
             112usize,
             7usize,
         ),
-        (PelvicSex::Male, 504, 212, 32, 48, 13),
+        (PelvicSex::Male, 648, 276, 32, 48, 14),
     ] {
         let (p, s) = with_pelvic_system(&a, sex).expect("pelvic slice validates");
         assert_eq!(s.group_base as usize, a.tissue_group_names().len());
@@ -192,7 +192,7 @@ fn canonical_pelvic_muscle_lofts_are_appended_with_attachments_and_pins() {
         let guides = if matches!(sex, PelvicSex::Female) {
             104
         } else {
-            32
+            64
         };
         assert_eq!(
             p.muscle_fibers().len(),
@@ -245,4 +245,43 @@ fn canonical_pelvic_muscle_lofts_are_appended_with_attachments_and_pins() {
     let (q1, _) = with_pelvic_system(&a, PelvicSex::Female).unwrap();
     let (q2, _) = with_pelvic_system(&a, PelvicSex::Female).unwrap();
     assert_eq!(q1.serialize(), q2.serialize());
+}
+
+#[test]
+fn canonical_muscle_rows_map_to_solver_tet_groups_where_they_exist() {
+    use foreplay_anatomy::pelvic_system::{
+        pelvic_group_named, pelvic_muscle_solver_activation_map,
+    };
+    let a = generate_anatomy(&AnatomyDna::default()).unwrap();
+    let (f, sf) = with_pelvic_system(&a, PelvicSex::Female).unwrap();
+    let map = pelvic_muscle_solver_activation_map(&f);
+    assert_eq!(
+        map.len(),
+        4,
+        "female: bulbospongiosus L/R + levator_ani L/R"
+    );
+    for &(mi, tg) in &map {
+        let g = f.muscle_groups()[mi as usize];
+        assert!(g.pair as usize >= a.muscle_pair_names().len());
+        let nm =
+            foreplay_anatomy::soa::fixed_name_str(&f.muscle_pair_names()[g.pair as usize]).unwrap();
+        let want = match (nm, g.side) {
+            ("bulbospongiosus", 0) => "pelvic_bulbospongiosus_l",
+            ("bulbospongiosus", 1) => "pelvic_bulbospongiosus_r",
+            ("levator_ani", 0) => "pelvic_levator_l",
+            ("levator_ani", 1) => "pelvic_levator_r",
+            _ => unreachable!(),
+        };
+        assert_eq!(pelvic_group_named(&f, want), Some(tg));
+        let _ = sf;
+    }
+    // named targets exist and actually own tets
+    assert!(pelvic_group_named(&f, "pelvic_bulbospongiosus_l").is_some());
+    assert!(pelvic_group_named(&f, "pelvic_levator_r").is_some());
+    assert!((0..f.tetrahedra().len()).any(|i| f.tet_groups()[i] == map[0].1));
+    // male canonical rows are not mapped (no male sleeve tet group yet)
+    let (m, _) = with_pelvic_system(&a, PelvicSex::Male).unwrap();
+    assert!(pelvic_muscle_solver_activation_map(&m).is_empty());
+    assert!(pelvic_group_named(&m, "pelvic_foreskin").is_some());
+    assert!(pelvic_group_named(&m, "pelvic_glans").is_some());
 }
