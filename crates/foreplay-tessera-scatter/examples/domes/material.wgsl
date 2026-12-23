@@ -151,7 +151,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             o.albedo = c; o.rough = 0.55; o.f0 = 0.07;
         }
         case 10u: {                                            // tiles in rows, brown-red with lichen
-            var c = mix(vec3f(0.215, 0.086, 0.048), vec3f(0.335, 0.160, 0.092), r * 0.22 + 0.78 * fbm3(w * 0.7));
+            var c = mix(vec3f(0.165, 0.072, 0.044), vec3f(0.262, 0.132, 0.080), r * 0.22 + 0.78 * fbm3(w * 0.7));
             let side = along(w, n0) / 0.30; let row = w.y / 0.36;
             let clear = smoothstep(130.0, 30.0, dist);
             c *= mix(1.0, 0.72 + 0.56 * h3(vec3i(i32(floor(side + 0.5 * floor(row))), i32(floor(row)), 7)), clear);
@@ -166,7 +166,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             o.albedo = c * (1.0 - 0.15 * s.aux); o.rough = 0.8;
         }
         case 30u: {                                            // London stock brick
-            var c = mix(vec3f(0.215, 0.160, 0.105), vec3f(0.200, 0.098, 0.068), step(3.5, s.a)) * (0.78 + 0.4 * r);
+            var c = mix(vec3f(0.215, 0.160, 0.105), vec3f(0.150, 0.088, 0.066), step(3.5, s.a)) * (0.78 + 0.4 * r);
             c *= 0.72 + 0.5 * fbm3(w * 1.3 + r * 5.0);
             let row = w.y / 0.075; let q = along(w, n0) / 0.225 + 0.5 * floor(row);
             let clear = smoothstep(60.0, 18.0, dist) * (1.0 - abs(n0.y));
