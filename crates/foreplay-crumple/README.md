@@ -18,7 +18,7 @@ They are our own designs in the manner of their time. No badges, no names, no ma
 ## How a car is made
 
 A car is a Rust file (`roadster.rs`, `brocade.rs`, `corduroy.rs`, `taffeta.rs`,
-`poplin.rs`, `calico.rs`, `twill.rs`). It draws a skin from a table of
+`poplin.rs`, `calico.rs`, `twill.rs`, `georgette.rs`). It draws a skin from a table of
 rows, cuts the shut lines, folds the edges, and puts everything else inside. A `kit::Bench` keeps
 each part with its finish, its sheet thickness, its weight and its role in a crash:
 

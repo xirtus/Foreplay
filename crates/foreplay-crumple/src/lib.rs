@@ -34,4 +34,5 @@ garage! {
     poplin
     calico
     twill
+    georgette
 }
