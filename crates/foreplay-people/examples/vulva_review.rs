@@ -1,0 +1,946 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Vulva snapshot review (pass-14 visual audit): matched-view renders and
+//! built-mesh measurements of the accepted external pelvic layer.
+//!
+//! Same CPU rasteriser and light rig as `pelvic_study` (the source of the
+//! p12 gallery), but the cameras here are the review set: the reference
+//! pelvis framing (0.56 m), a 0.06 H six-per-cent tight view from the front,
+//! three-quarter, pure lateral and underside, the open/spread state, an
+//! extreme clitoral zoom and a posterior perineum view.
+//!
+//! `cargo run --release -p foreplay-people --example vulva_review -- OUT_DIR`
+//!
+//! Prints the numerical review table to stdout (glass/box residuals, row
+//! peaks, boundary loops, aperture extents, hood normal census).
+
+use foreplay_anatomy::pose::bone_index;
+use foreplay_people::{Hair, Motion, PelvicState, Person, PersonRecipe, Sleeves};
+
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn norm(a: [f32; 3]) -> [f32; 3] {
+    let l = dot(a, a).sqrt().max(1e-12);
+    [a[0] / l, a[1] / l, a[2] / l]
+}
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+struct Cam {
+    right: [f32; 3],
+    up: [f32; 3],
+    fwd: [f32; 3],
+}
+
+fn cam(azimuth_deg: f32, elev_deg: f32) -> Cam {
+    let (s, c) = azimuth_deg.to_radians().sin_cos();
+    let (se, ce) = elev_deg.to_radians().sin_cos();
+    let pos = [s * ce, se, c * ce];
+    let fwd = [-pos[0], -pos[1], -pos[2]];
+    let right = norm(cross(fwd, [0.0, 1.0, 0.0]));
+    let up = cross(right, fwd);
+    Cam { right, up, fwd }
+}
+
+fn smooth_normals(pos: &[[f32; 3]], tris: &[[u32; 3]]) -> Vec<[f32; 3]> {
+    let mut nrm = vec![[0.0f32; 3]; pos.len()];
+    for t in tris {
+        let (a, b, cc) = (pos[t[0] as usize], pos[t[1] as usize], pos[t[2] as usize]);
+        let n = cross(sub(b, a), sub(cc, a));
+        for &i in t {
+            for k in 0..3 {
+                nrm[i as usize][k] += n[k];
+            }
+        }
+    }
+    for n in &mut nrm {
+        *n = norm(*n);
+    }
+    let key = |p: [f32; 3]| -> (i64, i64, i64) {
+        (
+            (p[0] * 20000.0).round() as i64,
+            (p[1] * 20000.0).round() as i64,
+            (p[2] * 20000.0).round() as i64,
+        )
+    };
+    let mut order: Vec<usize> = (0..pos.len()).collect();
+    order.sort_by_key(|&i| key(pos[i]));
+    let mut a = 0;
+    while a < order.len() {
+        let mut b = a + 1;
+        while b < order.len() && key(pos[order[b]]) == key(pos[order[a]]) {
+            b += 1;
+        }
+        if b - a > 1 {
+            let mut sum = [0.0f32; 3];
+            for &i in &order[a..b] {
+                for k in 0..3 {
+                    sum[k] += nrm[i][k];
+                }
+            }
+            let n = norm(sum);
+            for &i in &order[a..b] {
+                nrm[i] = n;
+            }
+        }
+        a = b;
+    }
+    nrm
+}
+
+struct Canvas {
+    w: usize,
+    h: usize,
+    z: Vec<f32>,
+    rgb: Vec<[f32; 3]>,
+}
+
+impl Canvas {
+    fn new(w: usize, h: usize) -> Self {
+        let mut rgb = vec![[0.0; 3]; w * h];
+        for y in 0..h {
+            let t = y as f32 / h as f32;
+            for x in 0..w {
+                rgb[y * w + x] = [0.17 - 0.07 * t, 0.18 - 0.07 * t, 0.21 - 0.07 * t];
+            }
+        }
+        Canvas {
+            w,
+            h,
+            z: vec![f32::INFINITY; w * h],
+            rgb,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw(
+        &mut self,
+        pos: &[[f32; 3]],
+        tris: &[[u32; 3]],
+        c: &Cam,
+        target: [f32; 3],
+        origin: [f32; 2],
+        scale: f32,
+        colors: &[[f32; 3]],
+        normals: &[[f32; 3]],
+    ) {
+        let proj: Vec<[f32; 3]> = pos
+            .iter()
+            .map(|p| {
+                let d = sub(*p, target);
+                [
+                    origin[0] + dot(d, c.right) * scale,
+                    origin[1] - dot(d, c.up) * scale,
+                    dot(d, c.fwd),
+                ]
+            })
+            .collect();
+        let key = norm([0.45, 0.65, 0.6]);
+        let fill = norm([-0.6, 0.2, 0.5]);
+        let eye = [-c.fwd[0], -c.fwd[1], -c.fwd[2]];
+        let (w, h) = (self.w, self.h);
+        for t in tris {
+            let (i0, i1, i2) = (t[0] as usize, t[1] as usize, t[2] as usize);
+            let (p0, p1, p2) = (proj[i0], proj[i1], proj[i2]);
+            let area = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p1[1] - p0[1]) * (p2[0] - p0[0]);
+            if area.abs() < 1e-9 {
+                continue;
+            }
+            let minx = p0[0].min(p1[0]).min(p2[0]).floor().max(0.0) as isize;
+            let maxx = (p0[0].max(p1[0]).max(p2[0]).ceil() as isize).min(w as isize - 1);
+            let miny = p0[1].min(p1[1]).min(p2[1]).floor().max(0.0) as isize;
+            let maxy = (p0[1].max(p1[1]).max(p2[1]).ceil() as isize).min(h as isize - 1);
+            for y in miny..=maxy {
+                for x in minx..=maxx {
+                    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let w0 = ((p1[0] - px) * (p2[1] - py) - (p1[1] - py) * (p2[0] - px)) / area;
+                    let w1 = ((p2[0] - px) * (p0[1] - py) - (p2[1] - py) * (p0[0] - px)) / area;
+                    let w2 = 1.0 - w0 - w1;
+                    if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
+                        continue;
+                    }
+                    let z = w0 * p0[2] + w1 * p1[2] + w2 * p2[2];
+                    let idx = y as usize * w + x as usize;
+                    if z >= self.z[idx] {
+                        continue;
+                    }
+                    self.z[idx] = z;
+                    let mut n = [0.0; 3];
+                    for k in 0..3 {
+                        n[k] = w0 * normals[i0][k] + w1 * normals[i1][k] + w2 * normals[i2][k];
+                    }
+                    let mut albedo = [0.0f32; 3];
+                    for k in 0..3 {
+                        albedo[k] = w0 * colors[i0][k] + w1 * colors[i1][k] + w2 * colors[i2][k];
+                    }
+                    let mut n = norm(n);
+                    if dot(n, eye) < 0.0 {
+                        n = [-n[0], -n[1], -n[2]];
+                    }
+                    let k_soft = ((dot(n, key) + 0.55) / 1.55).clamp(0.0, 1.0).powf(0.95);
+                    let k_sharp = (dot(n, key).max(0.0) * 1.0).powf(1.15);
+                    // The layer gets the sharper key; the body keeps the
+                    // soft wrap. Both are the pelvic_study light model.
+                    let k = k_sharp;
+                    let f = dot(n, fill).max(0.0) * 0.28;
+                    let _ = k_soft;
+                    let hv = norm([key[0] + eye[0], key[1] + eye[1], key[2] + eye[2]]);
+                    let spec = dot(n, hv).max(0.0).powf(70.0) * 0.12;
+                    let rim = (1.0 - dot(n, eye).max(0.0)).powf(5.0) * 0.10;
+                    let sss: [f32; 3] = [1.0, 0.84, 0.76];
+                    let mut col = [0.0; 3];
+                    for ch in 0..3 {
+                        col[ch] =
+                            albedo[ch] * (0.11 + 0.92 * k * sss[ch] + f) + spec + rim * albedo[ch];
+                    }
+                    self.rgb[idx] = col;
+                }
+            }
+        }
+    }
+
+    fn apply_contact_ao(&mut self, radius: usize) {
+        let (w, h) = (self.w, self.h);
+        let src = self.z.clone();
+        let mut occ = vec![0.0f32; w * h];
+        for y in radius..h.saturating_sub(radius) {
+            for x in radius..w.saturating_sub(radius) {
+                let i = y * w + x;
+                if !src[i].is_finite() {
+                    continue;
+                }
+                let zo = src[i];
+                let mut sum = 0.0f32;
+                let r = radius as isize;
+                for &(dx, dy) in &[
+                    (r, 0),
+                    (-r, 0),
+                    (0, r),
+                    (0, -r),
+                    (r, r),
+                    (-r, r),
+                    (r, -r),
+                    (-r, -r),
+                ] {
+                    let j = (y as isize + dy) as usize * w + (x as isize + dx) as usize;
+                    let dz = zo - src[j];
+                    if dz.is_finite() && dz > 0.0012 && dz < 0.03 {
+                        sum += (1.0 - dz / 0.03).max(0.0);
+                    }
+                }
+                occ[i] = (sum / 8.0).min(1.0);
+            }
+        }
+        for (c, o) in self.rgb.iter_mut().zip(&occ) {
+            let k = 1.0 - 0.55 * o;
+            *c = [c[0] * k, c[1] * k, c[2] * k];
+        }
+    }
+
+    fn save_aa(&self, path: &std::path::Path, ss: usize) {
+        let (ow, oh) = (self.w / ss, self.h / ss);
+        let mut img = image::RgbImage::new(ow as u32, oh as u32);
+        let f = |v: f32| {
+            ((v.max(0.0) / (1.0 + v.max(0.0) * 0.15)).powf(1.0 / 2.2) * 255.0).min(255.0) as u8
+        };
+        for y in 0..oh {
+            for x in 0..ow {
+                let mut acc = [0.0f32; 3];
+                for dy in 0..ss {
+                    for dx in 0..ss {
+                        let i = (y * ss + dy) * self.w + x * ss + dx;
+                        for k in 0..3 {
+                            acc[k] += self.rgb[i][k];
+                        }
+                    }
+                }
+                let n = (ss * ss) as f32;
+                img.put_pixel(
+                    x as u32,
+                    y as u32,
+                    image::Rgb([f(acc[0] / n), f(acc[1] / n), f(acc[2] / n)]),
+                );
+            }
+        }
+        img.save(path).expect("save png");
+        println!("wrote {}", path.display());
+    }
+}
+
+fn nude(p: &mut Person) {
+    let skin = p.skin_albedo();
+    let mut o = p.outfit.clone();
+    o.top = skin;
+    o.bottom = skin;
+    o.shoes = skin;
+    o.hair_color = [0.05, 0.035, 0.025];
+    o.hair = Hair::Shaved;
+    o.sleeves = Sleeves::Short;
+    o.barefoot = true;
+    p.set_outfit(o);
+    p.real_hands = false;
+}
+
+struct Scene {
+    pos: Vec<[f32; 3]>,
+    tris: Vec<[u32; 3]>,
+    colors: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    h: f32,
+    y_pubis: f32,
+    z_pubis: f32,
+    y_min: f32,
+    y_max: f32,
+    x_half: f32,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn shot(
+    path: &std::path::Path,
+    pos: &[[f32; 3]],
+    tris: &[[u32; 3]],
+    colors: &[[f32; 3]],
+    normals: &[[f32; 3]],
+    az: f32,
+    elev: f32,
+    tgt: [f32; 3],
+    span_m: f32,
+    w: usize,
+    h: usize,
+    ss: usize,
+    ao: usize,
+) {
+    let mut cv = Canvas::new(w * ss, h * ss);
+    let c = cam(az, elev);
+    let scale = (h * ss) as f32 / span_m;
+    cv.draw(
+        pos,
+        tris,
+        &c,
+        tgt,
+        [(w * ss) as f32 * 0.5, (h * ss) as f32 * 0.5],
+        scale,
+        colors,
+        normals,
+    );
+    if ao > 0 {
+        cv.apply_contact_ao(ao * ss);
+    }
+    cv.save_aa(path, ss);
+}
+
+fn build(p: &mut Person) -> Scene {
+    let skin = p.animate(Motion::Idle, 0.0).unwrap();
+    let g = &p.pelvic;
+    let base_positions = skin.clone();
+    let base_colors = p.vertex_colors();
+    let base_tris: Vec<[u32; 3]> = p.triangles().to_vec();
+    let (gp, _) = g.place(&skin);
+    let n_layer = g.vertex_count();
+    let mut layer_colors = Vec::with_capacity(n_layer);
+    for i in 0..n_layer {
+        let a = g.anchor_vertex(i) as usize;
+        let t = g.tint(i);
+        layer_colors.push([0, 1, 2].map(|k| base_colors[a][k] * t[k]));
+    }
+    let mut positions = base_positions.clone();
+    positions.extend_from_slice(&gp);
+    let mut colors = base_colors.clone();
+    colors.extend_from_slice(&layer_colors);
+    let cut: std::collections::HashSet<u32> = p.pelvic.aperture_triangles.iter().copied().collect();
+    let base_visible: Vec<[u32; 3]> = base_tris
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !cut.contains(&(*i as u32)))
+        .map(|(_, t)| *t)
+        .collect();
+    let mut tris: Vec<[u32; 3]> = base_visible.clone();
+    for t in &g.triangles {
+        tris.push([
+            t[0] + skin.len() as u32,
+            t[1] + skin.len() as u32,
+            t[2] + skin.len() as u32,
+        ]);
+    }
+    let hgt = p.rest_height();
+    let clip_on = |pos: &[[f32; 3]], t: &[u32; 3]| -> bool {
+        let mut c = [0.0f32; 3];
+        for &i in t {
+            for k in 0..3 {
+                c[k] += pos[i as usize][k] / 3.0;
+            }
+        }
+        c[0].abs() < 0.10 && c[1] > 0.38 * hgt && c[1] < 0.62 * hgt
+    };
+    let all_normals = smooth_normals(&positions, &tris);
+    let tris: Vec<[u32; 3]> = tris
+        .iter()
+        .filter(|t| clip_on(&positions, t))
+        .copied()
+        .collect();
+
+    let li = bone_index(&p.anatomy, "pubis.L").unwrap();
+    let ri = bone_index(&p.anatomy, "pubis.R").unwrap();
+    let y_pubis = 0.5 * (p.anatomy.bones()[li].tail[1] + p.anatomy.bones()[ri].tail[1]);
+    let z_pubis = 0.5 * (p.anatomy.bones()[li].tail[2] + p.anatomy.bones()[ri].tail[2]);
+    let (mut y_min, mut y_max) = (f32::MAX, f32::MIN);
+    let mut x_half = 0f32;
+    for q in &p.pelvic.rest_positions[..121 * 161] {
+        y_min = y_min.min(q[1]);
+        y_max = y_max.max(q[1]);
+        x_half = x_half.max(q[0].abs());
+    }
+
+    Scene {
+        pos: positions,
+        tris,
+        colors,
+        normals: all_normals,
+        h: hgt,
+        y_pubis,
+        z_pubis,
+        y_min,
+        y_max,
+        x_half,
+    }
+}
+
+fn boundary_loops(pos: &[[f32; 3]], tris: &[[u32; 3]]) -> Vec<Vec<u32>> {
+    let mut edges: std::collections::HashMap<(u32, u32), u32> = std::collections::HashMap::new();
+    for t in tris {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            let e = if a < b { (a, b) } else { (b, a) };
+            *edges.entry(e).or_insert(0) += 1;
+        }
+    }
+    let mut adj: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
+    for (&(a, b), &n) in &edges {
+        if n == 1 {
+            adj.entry(a).or_default().push(b);
+            adj.entry(b).or_default().push(a);
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut loops = Vec::new();
+    let mut keys: Vec<u32> = adj.keys().copied().collect();
+    keys.sort_unstable();
+    for start in keys {
+        if seen.contains(&start) {
+            continue;
+        }
+        let mut stack = vec![start];
+        let mut comp = Vec::new();
+        seen.insert(start);
+        while let Some(v) = stack.pop() {
+            comp.push(v);
+            for &n in &adj[&v] {
+                if seen.insert(n) {
+                    stack.push(n);
+                }
+            }
+        }
+        let _ = pos;
+        comp.sort_unstable();
+        loops.push(comp);
+    }
+    loops.sort_by_key(|c| c.len());
+    loops
+}
+
+fn measure(tag: &str, p: &Person, s: &Scene) {
+    let h = s.h;
+    let nx = 121usize;
+    let ny = 161usize;
+    let v = &p.pelvic.rest_positions[..nx * ny];
+    let n_extra = p.pelvic.rest_positions.len() - nx * ny;
+    let z: Vec<f32> = v.iter().map(|q| q[2]).collect();
+    let mut resid = vec![0f32; nx * ny];
+    for j in 5..ny - 5 {
+        for i in 5..nx - 5 {
+            let mut sum = 0f32;
+            for dj in 0..11 {
+                for di in 0..11 {
+                    sum += z[(j + dj - 5) * nx + i + di - 5];
+                }
+            }
+            resid[j * nx + i] = z[j * nx + i] - sum / 121.0;
+        }
+    }
+    println!("=== {tag} ===");
+    println!(
+        "h {:.4} m  y_pubis {:.4}  z_pubis {:.4}  y_pubis/h {:.4}",
+        h,
+        s.y_pubis,
+        s.z_pubis,
+        s.y_pubis / h
+    );
+    println!(
+        "layer: grid {} + extras {} = {} verts, {} tris | grid x±{:.2} mm ({:.2}‰) y t [{:.4}, {:.4}]",
+        nx * ny,
+        n_extra,
+        p.pelvic.rest_positions.len(),
+        p.pelvic.triangles.len(),
+        s.x_half * 1000.0,
+        2000.0 * s.x_half / h,
+        (s.y_min - s.y_pubis) / h,
+        (s.y_max - s.y_pubis) / h
+    );
+
+    // brightest residual component in the clitoral window (gate replica)
+    let yc = s.y_pubis - 0.0108 * h;
+    let mut best = (0f32, 0usize, 0usize);
+    for j in 5..ny - 5 {
+        for i in 5..nx - 5 {
+            let q = v[j * nx + i];
+            if q[0].abs() < 0.007 * h && (q[1] - yc).abs() < 0.012 * h && resid[j * nx + i] > best.0
+            {
+                best = (resid[j * nx + i], j, i);
+            }
+        }
+    }
+    let th = 0.00024 * h;
+    let mut seen = vec![false; nx * ny];
+    let mut stack = vec![(best.1, best.2)];
+    let (mut mnx, mut mxx, mut mnz, mut mxz) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+    let mut comp_n = 0usize;
+    while let Some((j, i)) = stack.pop() {
+        if j >= ny || i >= nx || seen[j * nx + i] || resid[j * nx + i] < th {
+            continue;
+        }
+        seen[j * nx + i] = true;
+        comp_n += 1;
+        let q = v[j * nx + i];
+        mnx = mnx.min(q[0]);
+        mxx = mxx.max(q[0]);
+        mnz = mnz.min(q[1]);
+        mxz = mxz.max(q[1]);
+        for (dj, di) in [(1isize, 0), (-1, 0), (0, 1), (0, -1)] {
+            let nj = j as isize + dj;
+            let ni = i as isize + di;
+            if nj >= 0 && ni >= 0 {
+                stack.push((nj as usize, ni as usize));
+            }
+        }
+    }
+    println!(
+        "clitoral residual component: {:.2}‰ x {:.2}‰ = {:.2} x {:.2} mm, {} verts, seed resid {:.2} mm",
+        (mxx - mnx) / h * 1000.0,
+        (mxz - mnz) / h * 1000.0,
+        (mxx - mnx) * 1000.0,
+        (mxz - mnz) * 1000.0,
+        comp_n,
+        best.0 * 1000.0
+    );
+
+    // horizontal row scans: local maxima of the 11x11 residual
+    let row_of = |t: f32| -> usize {
+        let y = s.y_pubis + t * h;
+        let f = ((y - s.y_min) / (s.y_max - s.y_min)).clamp(0.0, 1.0);
+        (f * (ny - 1) as f32).round() as usize
+    };
+    println!("row scans (t ‰ : (x mm, resid mm) peaks > 0.24 mm):");
+    for t in [
+        -0.0220, -0.0190, -0.0160, -0.0130, -0.0108, -0.0090, -0.0070, -0.0050, -0.0030, -0.0010,
+        0.0010,
+    ] {
+        let j = row_of(t);
+        let row = &resid[j * nx..(j + 1) * nx];
+        let mut peaks = Vec::new();
+        for i in 3..nx - 3 {
+            if row[i] > th && row[i] >= row[i - 1] && row[i] > row[i + 1] && row[i] >= row[i - 2] {
+                let q = v[j * nx + i];
+                peaks.push((q[0] * 1000.0, row[i] * 1000.0));
+            }
+        }
+        peaks.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+        peaks.truncate(5);
+        println!(
+            "  t {:+.3}‰ : centre {:.2} | {}",
+            t * 1000.0,
+            row[60] * 1000.0,
+            peaks
+                .iter()
+                .map(|(x, z)| format!("({:+.1},{:.2})", x, z))
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+    }
+
+    // boundary loops, aperture extents (the interior loop is the through-hole
+    // throat opening; its planform is what the eye calls the introitus)
+    let loops = boundary_loops(&p.pelvic.rest_positions, &p.pelvic.triangles);
+    println!(
+        "boundary loops: {:?}",
+        loops.iter().map(|l| l.len()).collect::<Vec<_>>()
+    );
+    if let Some(inner) = loops.first() {
+        let (mut ax, mut bx, mut ay, mut by) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+        for &i in inner {
+            let q = p.pelvic.rest_positions[i as usize];
+            ax = ax.min(q[0]);
+            bx = bx.max(q[0]);
+            ay = ay.min(q[1]);
+            by = by.max(q[1]);
+        }
+        println!(
+            "interior boundary loop: x±{:.2} mm {:.2}‰, y height {:.2} mm {:.2}‰, center y t {:.5}",
+            (bx - ax) * 500.0,
+            (bx - ax) / h * 1000.0,
+            (by - ay) * 1000.0,
+            (by - ay) / h * 1000.0,
+            ((ay + by) * 0.5 - s.y_pubis) / h
+        );
+    }
+    println!(
+        "aperture_triangles: {} (body triangles hidden under the cut)",
+        p.pelvic.aperture_triangles.len()
+    );
+
+    // tint census on the height-field grid: count strongly tinted verts
+    let mut tinted = 0usize;
+    for i in 0..nx * ny {
+        let t = p.pelvic.tint(i);
+        if t[1] < 0.8 || t[2] < 0.8 {
+            tinted += 1;
+        }
+    }
+    let mut collar_tint_hist = [0usize; 3];
+    for i in nx * ny..p.pelvic.rest_positions.len() {
+        let t = p.pelvic.tint(i);
+        collar_tint_hist[(t[0] * 2.0).min(1.999) as usize] += 1;
+    }
+    println!(
+        "tint: {tinted} grid verts tinted (<0.8 in G or B); extra-loop tint buckets {:?}",
+        collar_tint_hist
+    );
+
+    // outward normal census inside the clitoral window (is any part of the
+    // hood actually an underside / overhang? A height field cannot be).
+    let (mut n_down, mut n_tot, mut min_ny, mut n_back, mut min_nz) =
+        (0usize, 0usize, 1.0f32, 0usize, 1.0f32);
+    let (mut n_grid, mut n_grid_back, mut n_extra_win) = (0usize, 0usize, 0usize);
+    for t in &p.pelvic.triangles {
+        let a = p.pelvic.rest_positions[t[0] as usize];
+        let b = p.pelvic.rest_positions[t[1] as usize];
+        let c = p.pelvic.rest_positions[t[2] as usize];
+        let cx = (a[0] + b[0] + c[0]) / 3.0;
+        let cy = (a[1] + b[1] + c[1]) / 3.0;
+        if cx.abs() < 0.0034 * h && (cy - yc).abs() < 0.008 * h {
+            let n = norm(cross(sub(b, a), sub(c, a)));
+            n_tot += 1;
+            if n[1] < -0.25 {
+                n_down += 1;
+            }
+            if n[1] < min_ny {
+                min_ny = n[1];
+            }
+            if n[2] < 0.0 {
+                n_back += 1;
+            }
+            if n[2] < min_nz {
+                min_nz = n[2];
+            }
+            if t.iter().all(|&i| (i as usize) < nx * ny) {
+                n_grid += 1;
+                if n[2] < 0.0 {
+                    n_grid_back += 1;
+                }
+            } else {
+                n_extra_win += 1;
+            }
+        }
+    }
+    println!(
+        "clitoral window triangles {n_tot} (grid {n_grid}, extra-loop {n_extra_win}); down-slope (n_y<-0.25): {n_down}; BACK-FACING from the front view (n_z<0): {n_back} (min n_z {:.3}); of those grid-only: {n_grid_back}",
+        min_nz
+    );
+    println!(
+        "layer bottom row t {:.4} vs tet anal anchor y t -0.0550: gap {:.2} mm / {:.2}‰",
+        (s.y_min - s.y_pubis) / h,
+        (s.y_pubis - 0.055 * h - s.y_min) * 1000.0,
+        (0.055 - (s.y_pubis - s.y_min) / h) * 1000.0
+    );
+}
+
+fn main() {
+    let out = std::path::PathBuf::from(
+        std::env::args()
+            .nth(1)
+            .unwrap_or_else(|| "vulva-review-out".into()),
+    );
+    std::fs::create_dir_all(&out).expect("out dir");
+    let recipe = PersonRecipe::woman(12, 1.66, 60.0);
+
+    let mut p = Person::new(&recipe).unwrap();
+    nude(&mut p);
+    let neutral = build(&mut p);
+    measure("neutral", &p, &neutral);
+
+    let mut q = Person::new(&recipe).unwrap();
+    nude(&mut q);
+    q.set_pelvic_state(PelvicState {
+        labial_spread: 1.0,
+        vestibule_open: 1.0,
+        ..Default::default()
+    });
+    let opened = build(&mut q);
+    measure("open (spread 1, vestibule_open 1)", &q, &opened);
+
+    let h = neutral.h;
+    let cy = 0.5 * (neutral.y_min + neutral.y_max) - 0.011;
+    let close = [0.0, cy, 0.09];
+    let nat = [0.0, 0.515 * h, 0.09]; // the reference pelvis-plate camera height
+    // clitoral centre: t = -0.0108 relative to pubis.
+    let clit = [0.0, neutral.y_pubis - 0.0108 * h, 0.09];
+    // perineum / anus anchor from the tet system: y_pubis - 0.055 h.
+    let perineum = [0.0, neutral.y_pubis - 0.055 * h, 0.09];
+
+    let close_span = 0.06 * h;
+    let clit_span = 0.032 * h;
+    let per_span = 0.11 * h;
+
+    // --- matched (reference-framing) neutral set ------------------------
+    shot(
+        &out.join("vr14-natural-front.png"),
+        &neutral.pos,
+        &neutral.tris,
+        &neutral.colors,
+        &neutral.normals,
+        0.0,
+        2.0,
+        nat,
+        0.56,
+        1000,
+        1000,
+        2,
+        4,
+    );
+    shot(
+        &out.join("vr14-closeup-front.png"),
+        &neutral.pos,
+        &neutral.tris,
+        &neutral.colors,
+        &neutral.normals,
+        0.0,
+        2.0,
+        close,
+        close_span,
+        1400,
+        1400,
+        2,
+        4,
+    );
+    shot(
+        &out.join("vr14-closeup-three-quarter.png"),
+        &neutral.pos,
+        &neutral.tris,
+        &neutral.colors,
+        &neutral.normals,
+        35.0,
+        2.0,
+        close,
+        close_span,
+        1400,
+        1400,
+        2,
+        4,
+    );
+    shot(
+        &out.join("vr14-closeup-lateral.png"),
+        &neutral.pos,
+        &neutral.tris,
+        &neutral.colors,
+        &neutral.normals,
+        90.0,
+        0.0,
+        close,
+        close_span,
+        1400,
+        1400,
+        2,
+        4,
+    );
+    shot(
+        &out.join("vr14-under.png"),
+        &neutral.pos,
+        &neutral.tris,
+        &neutral.colors,
+        &neutral.normals,
+        24.0,
+        -32.0,
+        close,
+        close_span,
+        1400,
+        1400,
+        2,
+        4,
+    );
+    shot(
+        &out.join("vr14-low-front.png"),
+        &neutral.pos,
+        &neutral.tris,
+        &neutral.colors,
+        &neutral.normals,
+        12.0,
+        -16.0,
+        close,
+        close_span,
+        1400,
+        1400,
+        2,
+        4,
+    );
+
+    // --- extreme clitoral zoom (1:1 on the hood/glans) ------------------
+    shot(
+        &out.join("vr14-clit-zoom-front.png"),
+        &neutral.pos,
+        &neutral.tris,
+        &neutral.colors,
+        &neutral.normals,
+        0.0,
+        2.0,
+        clit,
+        clit_span,
+        1200,
+        1200,
+        2,
+        4,
+    );
+    shot(
+        &out.join("vr14-clit-zoom-three-quarter.png"),
+        &neutral.pos,
+        &neutral.tris,
+        &neutral.colors,
+        &neutral.normals,
+        35.0,
+        2.0,
+        clit,
+        clit_span,
+        1200,
+        1200,
+        2,
+        4,
+    );
+    shot(
+        &out.join("vr14-clit-zoom-lateral.png"),
+        &neutral.pos,
+        &neutral.tris,
+        &neutral.colors,
+        &neutral.normals,
+        90.0,
+        0.0,
+        clit,
+        clit_span,
+        1200,
+        1200,
+        2,
+        4,
+    );
+    shot(
+        &out.join("vr14-clit-zoom-under.png"),
+        &neutral.pos,
+        &neutral.tris,
+        &neutral.colors,
+        &neutral.normals,
+        24.0,
+        -32.0,
+        clit,
+        clit_span,
+        1200,
+        1200,
+        2,
+        4,
+    );
+
+    // --- open / spread state --------------------------------------------
+    shot(
+        &out.join("vr14-open-front.png"),
+        &opened.pos,
+        &opened.tris,
+        &opened.colors,
+        &opened.normals,
+        0.0,
+        2.0,
+        close,
+        close_span,
+        1400,
+        1400,
+        2,
+        4,
+    );
+    shot(
+        &out.join("vr14-open-three-quarter.png"),
+        &opened.pos,
+        &opened.tris,
+        &opened.colors,
+        &opened.normals,
+        32.0,
+        2.0,
+        close,
+        close_span,
+        1400,
+        1400,
+        2,
+        4,
+    );
+    shot(
+        &out.join("vr14-open-under.png"),
+        &opened.pos,
+        &opened.tris,
+        &opened.colors,
+        &opened.normals,
+        24.0,
+        -32.0,
+        close,
+        close_span,
+        1400,
+        1400,
+        2,
+        4,
+    );
+
+    // --- where the anus should be: posterior perineum -------------------
+    shot(
+        &out.join("vr14-perineum-rear.png"),
+        &neutral.pos,
+        &neutral.tris,
+        &neutral.colors,
+        &neutral.normals,
+        180.0,
+        0.0,
+        perineum,
+        per_span,
+        1200,
+        1200,
+        2,
+        4,
+    );
+    shot(
+        &out.join("vr14-perineum-under.png"),
+        &neutral.pos,
+        &neutral.tris,
+        &neutral.colors,
+        &neutral.normals,
+        20.0,
+        -55.0,
+        perineum,
+        per_span,
+        1200,
+        1200,
+        2,
+        4,
+    );
+}

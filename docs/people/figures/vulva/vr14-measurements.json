@@ -1,0 +1,427 @@
+{
+ "_about": "Pass-14 vulva visual review — derived numeric measurements only (no reference pixels). our = built Person::pelvic mesh, seed-12 woman(1.66 m, 60 kg), H=1.6634 m (review example `vulva_review`). reference = read-only Blender probes of the original rest meshes (Vicky H=1.77274, Mandy H=1.77705, Nicole H=1.70169), per-mille of body height (‰H) unless marked mm.",
+ "our_neutral": {
+  "H_m": 1.6634,
+  "y_pubis_over_H": 0.5061,
+  "grid": "121x161 = 19481 verts, plus 174 extra (58-vertex rings x3) = 19655 verts / 38440 tris",
+  "clit_built_residual_component": {
+   "w_permille": 3.23,
+   "h_permille": 12.69,
+   "w_mm": 5.36,
+   "h_mm": 21.1,
+   "verts": 144,
+   "seed_resid_mm": 3.25,
+   "note": "11x11 box mean, seed max in |x|<7‰ / |y-yc|<12‰ window, 4-connected flood >0.24‰; exactly the pass-12 gate output"
+  },
+  "clit_rows_peak_x_mm_and_residual_mm": {
+   "t_-13": [
+    [
+     -5.4,
+     3.08
+    ],
+    [
+     5.4,
+     3.08
+    ]
+   ],
+   "t_-10.8": [
+    [
+     -4.8,
+     1.29
+    ],
+    [
+     4.8,
+     1.34
+    ]
+   ],
+   "t_-9": [
+    [
+     -4.2,
+     1.9
+    ],
+    [
+     4.2,
+     1.89
+    ]
+   ],
+   "t_-7": [
+    [
+     -4.2,
+     2.07
+    ],
+    [
+     4.2,
+     2.06
+    ]
+   ],
+   "t_-5": [
+    [
+     -3.6,
+     1.63
+    ],
+    [
+     3.6,
+     1.63
+    ]
+   ],
+   "t_-3": "single centre peak 0.90"
+  },
+  "clit_rows_centre_residual_mm": {
+   "t_-13": 0.43,
+   "t_-10.8": 0.48,
+   "t_-9": 0.38,
+   "t_-7": -0.39,
+   "t_-5": -0.89,
+   "t_-3": 0.9
+  },
+  "boundary_loops_vertex_counts": [
+   58,
+   560
+  ],
+  "cut_ellipse_permille": [
+   6.3,
+   3.99
+  ],
+  "cut_ellipse_mm": [
+   10.48,
+   6.63
+  ],
+  "visible_rim_q_ring_mm": [
+   8.59,
+   5.44
+  ],
+  "deepest_throat_ring_mm": [
+   17.39,
+   9.84
+  ],
+  "deepest_throat_ring_permille": [
+   10.46,
+   5.91
+  ],
+  "boundary_loop_centre_t": -0.01338,
+  "aperture_body_triangles_hidden": 3,
+  "grid_backfacing_triangles_in_clit_window": "0 of 1665 grid triangles (n_z<0); 36 of 69 extra-loop triangles are backfacing (collar/throat)",
+  "clit_window_tris": 1734,
+  "clit_window_grid_tris": 1665,
+  "clit_window_extra_tris": 69,
+  "tint": "240 grid verts tinted; extra rings: 58 collar tint 0.94 at index 0.55-bucket, 116 throat, hard-coded 0.55 then 0.4675",
+  "layer_bottom_row_t": -0.028,
+  "tet_anal_anchor_t": -0.055,
+  "gap_bottom_to_anal_anchor_mm": 44.91,
+  "gap_permille": 27.0
+ },
+ "our_open_state": {
+  "state": {
+   "labial_spread": 1,
+   "vestibule_open": 1
+  },
+  "clit_built_residual_component": {
+   "w_permille": 2.51,
+   "h_permille": 5.08,
+   "w_mm": 4.17,
+   "h_mm": 8.44,
+   "verts": 86
+  },
+  "boundary_loops": [
+   58,
+   560
+  ],
+  "cut_ellipse_permille": [
+   6.3,
+   3.99
+  ],
+  "deepest_throat_ring_permille": [
+   10.46,
+   5.91
+  ],
+  "boundary_loop_centre_t": -0.01338,
+  "aperture_body_triangles_hidden": 3,
+  "verdict": "aperture geometry identical to neutral; only the surrounding height field changes. Gate would fail on open state (h 5.08‰ < 10‰)."
+ },
+ "our_perturbation_experiments_temporary_reverted": {
+  "hood_scalar_x0.04": {
+   "clit_residual_permille": [
+    2.51,
+    5.08
+   ],
+   "peaks_at_t_-9_to_-5": "gone; only <0.54mm ambient peaks remain",
+   "minora_t_-13": "unchanged (±5.4 mm, 3.08 mm)",
+   "conclusion": "the UPPER twin ridge is the hood harc band"
+  },
+  "minora_scalar_x0.04": {
+   "clit_residual_permille": [
+    1.43,
+    8.34
+   ],
+   "peaks_at_t_-9_to_-5": "unchanged (1.16,1.96,2.07,1.63)",
+   "minora_t_-13": "gone",
+   "conclusion": "the LOWER lateral lobes (the wings that survive hood removal) are the minora term"
+  }
+ },
+ "reference_groups_permille_of_H": {
+  "vicky": {
+   "H_m": 1.77274,
+   "Clitoris": [
+    6.49,
+    13.87
+   ],
+   "Labia_Minora_Left": [
+    4.54,
+    4.55
+   ],
+   "Labia_Minora_Right": [
+    4.84,
+    4.55
+   ],
+   "Labia_Majora_Left": [
+    20.1,
+    34.01
+   ],
+   "Labia_Majora_Right": [
+    20.11,
+    34.01
+   ],
+   "Genitals": [
+    77.77,
+    62.99
+   ],
+   "Anus": {
+    "n": 402,
+    "w": 29.46,
+    "h": 49.64
+   },
+   "Anus_Left": [
+    5.63,
+    15.07
+   ],
+   "Anus_Top": [
+    7.45,
+    13.27
+   ]
+  },
+  "mandy": {
+   "H_m": 1.77705,
+   "Clitoris": [
+    6.44,
+    13.78
+   ],
+   "Labia_Minora_Left": [
+    4.52,
+    4.48
+   ],
+   "Labia_Majora_Left": [
+    19.23,
+    32.38
+   ],
+   "Genitals": [
+    77.92,
+    65.33
+   ],
+   "Anus": {
+    "n": 402,
+    "w": 26.2,
+    "h": 51.79
+   },
+   "Anus_Left": [
+    5.61,
+    15.0
+   ]
+  },
+  "nicole": {
+   "H_m": 1.70169,
+   "clitoris": [
+    5.64,
+    5.46
+   ],
+   "lLabiumMinora1": [
+    5.41,
+    7.04
+   ],
+   "lLabiumMajora1": [
+    15.99,
+    20.54
+   ],
+   "anus_01": [
+    12.58,
+    24.39
+   ],
+   "anus_02": [
+    8.53,
+    20.31
+   ]
+  },
+  "note": "vertex-group bbox, weights>0.05; groups are weighted patches, not visible silhouettes. Vicky/Mandy Labia_Minora only cover the lowest ~8 mm of the visible fold."
+ },
+ "reference_depth_map_front": {
+  "method": "BVH orthographic front raycast, 0.1 mm grid, 12 mm box-mean high-pass; + = forward (towards camera); mm",
+  "vicky": {
+   "z0": {
+    "midline": 2.83,
+    "x-4mm": -3.85,
+    "x+4mm": -3.81
+   },
+   "z+4": {
+    "midline": 1.78,
+    "x-4mm": -2.53,
+    "x+4mm": -2.53
+   },
+   "z+8": {
+    "midline": 1.22,
+    "x-4mm": -0.44,
+    "x+4mm": -0.43
+   },
+   "z-4": {
+    "midline": 4.59,
+    "x-4mm": -3.39,
+    "x+4mm": -3.24
+   },
+   "max_protrusion": 5.46
+  },
+  "mandy": {
+   "z0": {
+    "midline": 2.89,
+    "x-4mm": -3.89,
+    "x+4mm": -3.87
+   },
+   "z+4": {
+    "midline": 1.79,
+    "x-4mm": -2.59,
+    "x+4mm": -2.59
+   },
+   "z+8": {
+    "midline": 1.17,
+    "x-4mm": -0.52,
+    "x+4mm": -0.52
+   },
+   "z-4": {
+    "midline": 4.7,
+    "x-4mm": -3.46,
+    "x+4mm": -3.32
+   },
+   "max_protrusion": 5.5
+  },
+  "sign": "midline is the maximum; x=±4 mm is RECESSED (grooves) — opposite sign to our twin-peak rows"
+ },
+ "reference_visible_dimensions_from_tight_ortho_pixels": {
+  "zoom": "0.032H = 56.73 mm / 1000 px (Vicky) = 0.05673 mm/px; 1‰H=31.25 px",
+  "vicky_fold_complex_front": {
+   "width_mm": 12.2,
+   "height_mm": 18.3,
+   "width_permille": 6.9,
+   "height_permille": 10.3
+  },
+  "hood_upper_mound_est": {
+   "length_mm": 7.0,
+   "width_mm": [
+    6.0,
+    7.0
+   ],
+   "length_permille": 4.0,
+   "width_permille": [
+    3.5,
+    4.0
+   ],
+   "projection_mm": [
+    1.2,
+    2.8
+   ]
+  },
+  "glans_lower_bulge_est": {
+   "width_mm": 6.0,
+   "height_mm": 5.0,
+   "width_permille": 3.4,
+   "height_permille": 2.8,
+   "projection_mm": 4.6
+  },
+  "minora_visible_lip": {
+   "length_mm": [
+    16.0,
+    17.0
+   ],
+   "length_permille": [
+    9.0,
+    9.6
+   ],
+   "free_edge_width_mm": [
+    2.0,
+    3.0
+   ],
+   "free_edge_width_permille": [
+    1.1,
+    1.7
+   ],
+   "crest_half_spacing_mm": 4.0
+  },
+  "uncertainty": "±0.3 mm luminance/depth pixel reads; glans is not sharply outlined in these clay plates"
+ },
+ "reference_front_ray_overlap": {
+  "method": "BVH front ray double hits; second surface within 6 mm behind the first; 0.12 mm pitch",
+  "vicky": {
+   "vulva_window": {
+    "near6_mm2": 36.0,
+    "near6_pct_of_hits": 1.6,
+    "near2": 12.74,
+    "near4": 25.33
+   },
+   "clit_window": {
+    "near6_mm2": 18.88,
+    "near6_pct_of_hits": 12.0,
+    "near2": 6.68,
+    "near4": 13.42
+   }
+  },
+  "mandy": {
+   "vulva_near6_mm2": 37.02,
+   "clit_near6_mm2": 18.49,
+   "clit_near6_pct": 11.7
+  },
+  "nicole": {
+   "vulva_near6_mm2": 46.58,
+   "clit_near6_mm2": 22.88,
+   "clit_near6_pct": 8.6
+  },
+  "our_heightfield": {
+   "near6_mm2": 0.0,
+   "note": "single-valued z=f(x,y) grid: one layer surface per (x,y); the extra collar/throat is a separate funnnel"
+  }
+ },
+ "reference_normal_census": {
+  "vicky_Clitoris": {
+   "tris": 468,
+   "backfrac": 0.331,
+   "downfrac": 0.778,
+   "area_mm2": 728.4
+  },
+  "vicky_Labia_Minora_Left": {
+   "tris": 307,
+   "backfrac": 0.326,
+   "downfrac": 0.684
+  },
+  "vicky_Labia_Majora_Left": {
+   "tris": 106,
+   "backfrac": 0.085
+  },
+  "mandy_Clitoris": {
+   "tris": 468,
+   "backfrac": 0.331,
+   "downfrac": 0.778
+  },
+  "nicole_clitoris": {
+   "tris": 908,
+   "backfrac": 0.351
+  },
+  "our": {
+   "clit_extra_loop_backfacing": 36,
+   "grid_backfacing": 0,
+   "grid_tris": 1665
+  }
+ },
+ "gates": {
+  "constant_envelope": "tests/people.rs:1116 — arithmetic from constants, no mesh read; clit_w=2*max(rx*(1+band),glans_rx), clit_h=ry*(1+band)+glans_ry = 6.80×13.66‰",
+  "built_relief": "tests/people.rs:1165 — bbox of a flood component over 0.00024h residual; 3.23×12.69‰; no silhouette/overhang; state-dependent (fails if run at open: 2.51×5.08‰)",
+  "meatus_labia": "tests/people.rs:828 — meatus dip gate + majora lateral to minora at one row; minora convergence check is dead code (let _ = (top, low)); no sulcus depth requirement",
+  "introitus": "tests/people.rs:942 — existence/cut/ring alignment only; no state-size check; throat ring at station 1 is 17.39×9.84 mm, bigger than the 10.48×6.63 mm cut",
+  "coupling": "foreplay-render/tests/pelvic_skin_coupling_gate.rs:140-200 — mean|x| band shrinks ≥5% on tet activation; not a baseline shape criterion",
+  "absent": "no gate for hood overhang/undercut, no anus/perineum surface, no tint/collar facet, no open-state aperture change"
+ }
+}

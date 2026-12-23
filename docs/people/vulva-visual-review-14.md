@@ -1,0 +1,436 @@
+# Vulva visual review — pass 14 matched-view snapshot audit
+
+**Date:** 2026-12-23. **Mode:** ENGINE R&D, review only.
+**Branch / base:** `codex/genny-visual-review` at `bc0261e8`.
+**Accepted geometry:** pass 12 `2602736d` — `crates/foreplay-people/src/pelvic.rs`
+is unchanged between `2602736d` and this base (review diff is example + docs only).
+**No core anatomy was edited for this report.**
+
+This is a visual reviewer's audit of the accepted built mesh against the six
+reference bodies at matched scale and view. Only derived numbers and our own
+renders are in the repo; no reference pixel, crop, mesh or byte is committed.
+
+## Verdict
+
+The numeric envelope gate passes and the p12 gallery is current, but **the
+built surface does not read like the reference at matched scale**. Read as
+shape, the accepted layer is:
+
+- a tall closed **horseshoe of two raised bands** around the glans (residual
+  row peaks ±4.8 → ±3.6 mm, 1.3–2.1 mm above the local mean over
+  t = −10.8…−5‰) — the "wings";
+- **two large minora lobes** below it at ±5.4 mm, 3.08 mm residual
+  (t = −13‰) — the wings that survive after the hood term is removed;
+- an **open 6.3 × 4.0‰ hole** with a wide, bright, flat collar and an even
+  wider throat ring (17.39 × 9.84 mm = 10.46 × 5.91‰) that reads as a
+  saucer/disc, not as a lumen;
+- **no undercut** (the whole layer is a single-valued height field:
+  0 / 1665 grid triangles face away from the front camera) and **no
+  anus/perineum**.
+
+The reference (Vicky, and Mandy to ~0.1 mm) at the same scale is a **single
+central mound on the midline with recessed grooves at x ≈ ±4 mm**, soft thin
+folds either side, and a closed slit; the hood is a small fold curling over a
+glans with a real cavity under it (33.1 % of the Vicky "Clitoris" group's
+triangles face away from the front view; 18.9 mm² of front-view double-hit
+area within 6 mm depth). The inherited "clitoral envelope" 6.5 × 13.9‰ is
+the **whole** complex (both grooves + mound + fold apices), not a hood, and
+must not be used as a hood target.
+
+## Matched-view set
+
+### Reference
+
+Inspected all 56 plates (README, framing, cameras, `framing.json`):
+six subjects — **Vicky, Mandy** (authored vulva folds), **Nicole** (much
+lower relief, a central protrusion with two tiny nubs), **Jason, James**
+(male), **Halloween** (no genital geometry). Only the front pelvis close-up
+exists in the plates: 1000 × 1000, 0.56 m vertical span (0.56 mm/px, centre
+0.515 H) — the vulva is about 45 px tall, too coarse for hood design.
+
+For this review the original rest meshes were re-rendered read-only
+(`--factory-startup --disable-autoexec`, same neutral rest state, same clay,
+sun rig and orthographic camera model as the plates) at matched scales and
+views. Output is **outside the repo** and is not for redistribution:
+`/Users/xmacbookm5/Projects/deluxeSoftware/genny-anatomy-proof/vulva-review-14/renders/`
+(script beside it: `render_reference_vulva_views.py`). Views per female
+subject: front 0.06 H, 3/4 35°, clitoral zoom 0.032 H, under 24°/−32°,
+low-front 12°/−16°, lateral 90°, perineum rear/under; Nicole: front, 3/4,
+clitoral zoom. Vicky's tight front image calibration: 1000 px = 0.06 H =
+106.36 mm → 0.1064 mm/px; clitoral zoom 1000 px = 0.032 H = 56.73 mm →
+0.05673 mm/px (1‰ H = 31.25 px). Only derived numbers are in this doc and
+`figures/vulva/vr14-measurements.json`.
+
+### Our renders (committed, our own mesh)
+
+New `crates/foreplay-people/examples/vulva_review.rs` (same CPU rasteriser,
+light rig, 2× supersampling, AO radius and `Person` recipe as `pelvic_study`:
+`PersonRecipe::woman(12, 1.66, 60.0)`, nude, `animate(Idle, 0)`, layer
+`place()`d on the animated welded skin, body aperture triangles hidden as in
+`Person::mesh`). Renders go to an `OUT_DIR`; the committed copies are under
+`docs/people/figures/vulva/vr14-*`.
+
+| file | state | az°, el° | vertical span | px → mm/px |
+|---|---|---|---|---:|
+| `vr14-natural-front.png` | neutral | 0, 2 | 0.56 m, centre 0.515 H | 1000 → 0.560 |
+| `vr14-closeup-front.png` | neutral | 0, 2 | 0.06 H = 99.8 mm | 1400 → 0.0713 |
+| `vr14-closeup-three-quarter.png` | neutral | 35, 2 | 0.06 H | 1400 |
+| `vr14-closeup-lateral.png` | neutral | 90, 0 | 0.06 H | 1400 |
+| `vr14-under.png` | neutral | 24, −32 | 0.06 H | 1400 |
+| `vr14-low-front.png` | neutral | 12, −16 | 0.06 H | 1400 |
+| `vr14-clit-zoom-front.png` | neutral | 0, 2 | 0.032 H = 53.23 mm | 1200 → 0.04436 |
+| `vr14-clit-zoom-three-quarter.png` | neutral | 35, 2 | 0.032 H | 1200 |
+| `vr14-clit-zoom-lateral.png` | neutral | 90, 0 | 0.032 H | 1200 |
+| `vr14-clit-zoom-under.png` | neutral | 24, −32 | 0.032 H | 1200 |
+| `vr14-open-front.png` | spread 1, open 1 | 0, 2 | 0.06 H | 1400 |
+| `vr14-open-three-quarter.png` | spread 1, open 1 | 32, 2 | 0.06 H | 1400 |
+| `vr14-open-under.png` | spread 1, open 1 | 24, −32 | 0.06 H | 1400 |
+| `vr14-perineum-rear.png` | neutral | 180, 0 | 0.11 H, centre y_pubis −0.055 h | 1200 |
+| `vr14-perineum-under.png` | neutral | 20, −55 | 0.11 H, same centre | 1200 |
+
+Derived sheets: [`vr14-contact-sheet.png`](figures/vulva/vr14-contact-sheet.png)
+(12 labelled views), [`vr14-gap-map.svg`](figures/vulva/vr14-gap-map.svg)
+(our clit zoom annotated with measured numbers / priorities),
+[`vr14-measurements.json`](figures/vulva/vr14-measurements.json) (all
+numbers below, ours + reference-derived).
+
+**Is the p12 gallery stale?** No. At this HEAD, `pelvic_study` reproduces
+all four `p12-*` files byte-for-byte (same SHA-256), including
+`p12-neutral-closeup.png` = `woman_vulva_closeup.png`
+(sha256 `7871d9170e03071abf657d8a218adcf80abcc090418d8323f6bb769ac022db89`).
+The review renders therefore show the same accepted mesh, at the extra
+views/scales.
+
+## Measured present state (built mesh, neutral unless stated)
+
+- grid 121 × 161 = 19 481 + 174 extra (3 × 58-vertex rings) = 19 655 verts /
+  38 440 tris; `h` = 1.6634 m; y_pubis/h = 0.5061; grid x ±35.76 mm (43‰),
+  t ∈ [−0.028, +0.030].
+- built-mesh clitoral residual component: **3.23 × 12.69‰ (5.36 × 21.10 mm,
+  144 verts)** — the pass-12 gate's number. Open state: **2.51 × 5.08‰
+  (4.17 × 8.44 mm, 86 verts)**.
+- residual row peaks (x mm, residual mm):
+  t −13‰: ±5.4, 3.08 · −10.8: ±4.8, 1.31 · −9: ±4.2, 1.90 · −7: ±4.2, 2.07
+  · −5: ±3.6, 1.63 · −3: single centre 0.90. centre residual at −7‰ is
+  **−0.39 mm** (the centre is a trough, unlike the reference midline).
+- boundary loops `[58, 560]`: cut ellipse 6.30 × 3.99‰ (10.48 × 6.63 mm);
+  visible rim q-ring 0.82× (8.59 × 5.44 mm); **deepest throat ring
+  10.46 × 5.91‰ (17.39 × 9.84 mm)**; 3 body triangles hidden under the cut.
+- `PelvicState {labial_spread: 1, vestibule_open: 1}`: boundary loops still
+  `[58, 560]`, same cut, same deepest ring, same 3 hidden triangles, same
+  centre t = −0.01338 — **the hole does not change at all**. The surrounding
+  field moves (minora lobe at t −13‰ goes ±5.4 → ±9.5 mm, 3.08 → 2.38 mm;
+  some vestibule relief changes), which is why the render looks "more open".
+- back-facing triangles (n_z < 0, front view) in the clit window: **0 of
+  1665 grid triangles** (36 of 69 extra-loop triangles are back-facing —
+  those are the collar/throat). Reference Vicky "Clitoris" group:
+  **33.1 % back-facing** (468 tris), minora group 32.6 % (307 tris).
+- layer bottom row t = −0.028; tet anal anchor t = −0.055 → **44.9 mm /
+  27.0‰ gap** below the layer; the layer has no anus/perineum geometry.
+- tint: 240 grid verts tinted; collar ring tint .94/.84/.82, throat hard-
+  coded .55 then .4675 (×.85). In `vr14-closeup-front.png` at the x=700
+  column: throat/interior luminance 117–121/255, collar/lower rim
+  152–163, nearby skin 65–95 → the "hole" renders **brighter than the
+  surrounding skin**, not as a shadowed lumen.
+
+## Reference re-read (calibrated, Vicky; Mandy identical to ~0.1 mm)
+
+**Front BVH depth map** (orthographic rays −Y, 0.1 mm grid, 12 mm box-mean
+high-pass, + = forward, mm). This is the key correction: the midline is the
+maximum, the ±4 mm columns are the grooves.
+
+| height rel. clit centre | midline | x = −4 mm | x = +4 mm |
+|---|---:|---:|---:|
+| z = 0 (clit-group centre) | **+2.83** | −3.85 | −3.81 |
+| z = +4 mm | +1.78 | −2.53 | −2.53 |
+| z = +8 mm | +1.22 | −0.44 | −0.43 |
+| z = −4 mm | **+4.59** | −3.39 | −3.24 |
+| global max | 5.46 mm | | |
+
+Mandy: z0 +2.89 / −3.89 / −3.87; z+4 +1.79 / −2.59; z+8 +1.17 / −0.52;
+z−4 +4.70 / −3.46 / −3.32; max 5.50. Same answer.
+
+From the tight ortho pixels (`vr14` calibration above; ±0.3–0.4 mm reads):
+
+- **visible fold complex** front: 12.2 mm wide × 18.3 mm tall =
+  **6.9 × 10.3‰**. This is the silhouette a viewer sees; it is *not* the
+  6.49 × 13.87‰ vertex-group bbox (the weighted patch spans both grooves +
+  mound + apices / deeper vertices). **Discard 6.8 × 13.66‰ as a hood
+  target.**
+- **hood / prepuce** = the top of the central mound: z ≈ 0…+7 mm →
+  length ≈ **7 mm (4.0‰)**, base width ≈ 6–7 mm (3.5–4.0‰), projection
+  +1.2 → +2.8 mm. It is not a separate oval; no ring exists.
+- **glans** = the lower, most projecting central bulge, z ≈ −1…−6 mm:
+  ≈ 6 mm wide × 5 mm tall (3.4 × 2.8‰), projection **+4.6 mm**. It is the
+  low/frontmost part, not a tall plug, and is not sharply outlined in these
+  clay plates.
+- **labia minora**: the lower flanking lips of the mound; visible lip
+  length from groove onset (~z +5 mm) to fourchette (~z −11 mm) ≈
+  **16–17 mm → 9.0–9.6‰** — 2× the 4.55‰ vertex-group bbox, which only
+  covers the lowest ~8 mm (`Labia_Minora_*` z = 501.9…506.5‰ vs clit-centre
+  508.9‰). Free-edge width ≈ 2–3 mm (1.1–1.7‰); crest half-spacing 4 mm.
+- reference **anus** exists: Vicky `Anus` group 402 verts (29.5 × 49.6‰,
+  sub-bands e.g. `Anus_Left` 5.63 × 15.07‰), a visible pucker at
+  **z ≈ 0.505 H** (about 7 mm below the clit centre), with the perineum
+  between it and the fourchette. The perineum-under re-render shows the
+  vulva slit and the anus star together.
+- ray overlap (front, second surface <6 mm behind first, 0.12 mm pitch):
+  Vicky vulva window 36.0 mm² (1.6 % of hits), clit window 18.88 mm²
+  (12.0 %); Mandy 37.0 / 18.49 mm²; Nicole 46.6 / 22.88 mm². Ours: **0**
+  (single-valued height field).
+- normal census: Vicky Clitoris 468 tris, 33.1 % back-facing (n_y > 0.1 in
+  the plate convention), 77.8 % downward; Labia_Minora_Left 32.6 %
+  back-facing; Labia_Majora_Left 8.5 %. Nicole clitoris 35.1 %.
+
+## What the views actually show
+
+- **Reference front / clit zoom** (Vicky, Mandy): a tight vertical fold
+  complex, no hole. A soft central mound sits on the midline; its flanking
+  grooves are the two dark vertical lines (it is *not* two raised ridges).
+  Soft thin lips taper up into the mound. Nicole: one low central
+  protrusion, two small nubs, least detail of the three.
+- **Reference low-front / under**: a thin lip curled over a small glans with
+  a dark cavity under it; under view shows the lip's underside. This is the
+  undercut the height field cannot produce.
+- **Reference 3/4**: the complex barely protrudes from the surrounding
+  skin; the folds read as low drapery, not as a freestanding ring.
+- **Our neutral front**: tall horseshoe of two raised bands; below it the
+  two blunt minora lobes; smooth glans dome between; then the big oval
+  aperture with a wide flat collar and bright disc. Centre of the hood rows
+  is a trough, not a mound.
+- **Our 3/4 / low-front / under**: every part is a convex bump; at grazing
+  angles the hood is an open-ring ribbon with a gutter, the collar is a
+  raised lip and the throat a cup. No cavity under any free edge.
+- **Our open/spread**: looks "more open" only because the surrounding
+  lobes spread; the hole geometry and boundary are bit-identical to neutral
+  (numbers above).
+- **Our perineum-under**: vulva above, then plain skin; no pucker, no
+  raphe, no perineal contour. Rear view: no anus.
+
+## Ranked gaps (prioritised; evidence → likely fix → go/no-go)
+
+### 1. Hood is a closed band around the glans, not a hood over it (P1)
+
+- **Evidence:** rows t −10.8…−5‰ have two residual peaks (x ±4.8 → ±3.6 mm,
+  1.3–2.1 mm) with a centre trough (−0.39 mm at −7‰). Reference is the
+  opposite sign (midline +2.8 mm, ±4 mm −3.9 mm). Temporary experiment:
+  hood scalar ×0.04 removes **only** the upper twin peaks and collapses the
+  clit residual component 3.23 × 12.69‰ → 2.51 × 5.08‰. Visual: the tall
+  ring disappears, the lower lobes remain.
+- **Code:** `crates/foreplay-people/src/pelvic.rs:653–668` — `harc` ellipse
+  band, `hang`, `pleat`, `top_soft`; glans `674–680`. The closed support
+  exists because `hr` is an ellipse ring `|hr−1| < band`; pass 13's band
+  taper cannot fix a closed support.
+- **Fix:** delete the ring term. Put a **solid central mound** in the height
+  field: single maximum on x = 0, apex near z = +4…0 mm, protrusion 1.2–2.8
+  mm above the ±4 mm grooves (reference numbers), merging into the glans
+  below. Then (gap 2) add the thin hood shell on top of this mound.
+- **Go/no-go (built mesh, not constants):** at t = −7‰ (5.5 mm above the
+  clit centre) the midline residual minus the max |x|∈[2.5, 6] mm residual
+  must be **≥ +3.0 mm** (reference ≈ +4.3 mm at z+4…+6); at t = −3‰ ≥ +1.0
+  mm. No row in t ∈ [−10.8, −1]‰ may have its strongest residual maximum
+  off the midline. Flood component must not collapse to ≤5‰ high.
+- **Old gate status:** `clitoral_complex…` (tests/people.rs:1116) passes
+  unchanged because it reads constants; `clitoral_relief…` (:1165) would
+  fail after the lead's ×0.04 experiment because it measures the minora
+  remnant — see Gate audit.
+
+### 2. No undercut — hood or minora — because the layer is z = f(x, y) (P2)
+
+- **Evidence:** 0 / 1665 grid triangles back-facing in the clit window;
+  reference Clitoris 33.1 %, minora 32.6 % back-facing; 18.9 mm² (clit
+  window) / 36.0 mm² (vulva window) front ray double-hits within 6 mm in
+  Vicky. The under/low-front reference renders show the curled lip and the
+  dark cavity; ours shows only convex bumps (same views).
+- **Code:** the whole thickness is in the `f +=` terms (`pelvic.rs:543–740`)
+  with `p = hit.point + [0,0,lift]`. A scalar height field can never
+  overhang. There is **no** separate layer surface after the 121×161 grid
+  except the collar/throat.
+- **Fix:** after gap 1, add one explicit two-sided **hood shell** rooted on
+  the central mound (or on the hood crest grid vertices), spanning only the
+  glans top (~|angle| ≤ 100–110° of the glans, not a full ellipse); free
+  edge curled forward/down over the glans with ~1 mm clearance, rolled
+  edge, real underside face. Add the minora free-edge shell the same way
+  (own curtain grid, root on the sulcus, free edge as a lip). Do not attach
+  a floating ribbon to the old ring (pass 9's cat ears); root it on the
+  mound with a continuous seam, and check silhouette + undercut, not only
+  manifold counts.
+- **Go/no-go (new gate, layer-only BVH):** front-view double-hit area in
+  the clit window **≥ 8 mm²** with separation < 6 mm (ref 18.9; median
+  0.8–2.5 mm) and **≥ 20 %** of the clit-window triangles back-facing
+  (ref 33 %); no non-manifold interior edges; the under/low-front render
+  must show the lip occlusion. Self-intersection check with the glans
+  (clearance ≥ 0.3 mm).
+
+### 3. Minora are two large lobes — the other "wings" (P3)
+
+- **Evidence:** t −13‰ peaks ±5.4 mm @ 3.08 mm, unchanged by hood ×0.04.
+  Minora scalar ×0.04 removes those and leaves only the hood ring (clit
+  component → 1.43 × 8.34‰). Current design: span 5.6‰ vs visible reference
+  9–9.6‰; width 4.0‰ vs free-edge 1.1–1.7‰. The gate's "reference 4.5‰"
+  came from a vertex-group bbox that covers only the lowest 8 mm of the
+  visible lip.
+- **Code:** `pelvic.rs:621–650` (`tv2`, `env2`, `c2`, `w2`, `min_amp`,
+  `f += min_amp*env2*latp2`); constants at `57–58`; gate at
+  `tests/people.rs:1141`.
+- **Fix:** change the target to **9.0–9.6‰ visible lip** (half-span
+  0.0045–0.0048 h, not 0.0028), cut half-width 0.0020 → ~0.0012–0.0015 h,
+  and give it a cusped free edge (small shell or a sharp inner-valley
+  crease), not a broad Gaussian lobe. Keep the apex converging.
+- **Go/no-go (built mesh):** visible lip length 8.5–9.6‰, free edge
+  1.1–1.7‰; lip crest residual ≥ 1 mm over the sulcus; lobe "fat width"
+  (footprint at half height) ≤ 3 mm; a ray double-hit exists under it.
+  Do not substitute the 4.5‰ group bbox.
+
+### 4. Neutral introitus is a 6.3 × 4.0‰ through-hole; open/spread does nothing (P4)
+
+- **Evidence:** boundary loop `[58, 560]` with identical extents
+  (x ±8.70 mm / 9.84 mm; centre t −0.01338) in neutral and
+  `{labial_spread:1, vestibule_open:1}`; same 3 hidden body triangles.
+  `PelvicState` only changes surrounding `f` terms (minora lobes move out).
+  Reference neutral is a closed slit. `ap_rx/ap_ry` (`pelvic.rs:783–784`)
+  are state-independent. Gate `vulva_introitus…` asserts only existence/
+  alignment.
+- **Fix:** make the aperture cut state-driven: at state 0 close it to a slit
+  (or ≤1.5 mm), at open 1 dilate and deepen it; adapt the boundary loop
+  and triangle cutoff consistently; make `ap_rx/ap_ry` functions of
+  `state.vestibule_open` (and spread as appropriate). This is also the
+  state whose tet side already has `pelvic_opening_gate` — connect the
+  visible aperture to that.
+- **Go/no-go:** neutral inner-loop width ≤ 1.5 mm (or closed seam);
+  open/neutral enclosing area ratio ≥ 2.0; or gate ≥ 5 % mean-|x| radial
+  change on the loop between states; keep `[58,560]` one loop and the tet
+  ring alignment passing in both states.
+
+### 5. Collar/throat: flared funnel, bright cap, facets, flat disc (P4/P5)
+
+- **Evidence:** deepest throat ring 17.39 × 9.84 mm = **1.66× the cut width**
+  (cut 10.48 × 6.63 mm); it is the first canal ring at station 1 (radius
+  0.00524 h vs 0.00315 h at station 0, `pelvic_system.rs:158–190`). The rim
+  skirt goes from the boundary to a 0.82× q-ring and then flares to the
+  canal ring, giving the wide flat "cap" top and the jagged petals at the
+  bottom. 36 / 69 extra-loop triangles face backwards. Hard-coded tint .55 →
+  .4675 on the throat, .94 collar. Sampled luminance (above): interior
+  117–121, collar 152–163 vs skin 65–95 → brighter than skin. Screenshot
+  `vr14-gap-map.svg`.
+- **Code:** `pelvic.rs:870–990` (boundary snap, q-ring, throat rings, tint),
+  `tint_shade` at :947 and :978.
+- **Fix:** make the tunnel near-parallel (do not flare to the station-1
+  radius behind the rim); keep one smooth rim loop; drop the flat "cap"
+  skirt; shade the throat with a depth falloff (darker than the rim) and
+  remove the hard-coded bright ring tint; smooth boundary turn distribution
+  (the 58-vertex loop can stay).
+- **Go/no-go:** deep ring width ≤ 1.15× the cut width; no extra-loop
+  triangle backfacing in the front view after smoothing; boundary turn
+  angle max < 60°; rim max luminance ≤ local skin max in the fixed render;
+  throat tint < 0.7. Do not let these get into the undercut test (new
+  layer BVH should exclude the throat).
+
+### 6. Anus / perineum missing (and the tet anchor may be misplaced) (P5)
+
+- **Evidence:** layer bottom row t = −0.028; tet anal anchor t = −0.055 →
+  **44.9 mm** gap, 0 geometry below. Reference has `Anus` groups (402
+  verts) and a visible pucker at z ≈ 0.505 H, **only ~7 mm below the
+  clitoral centre** (the perineum-under view shows vulva and anus
+  together). Relative to the clit centre, our anchor (t −0.055 vs clit
+  centre t −0.0108 → 73.5 mm below it) is ~66 mm further down than the
+  reference's anus. Check the anchor before trying another cut; the layer
+  grid does not even reach t −0.055.
+- **Code:** `foreplay-anatomy/src/pelvic_system.rs:631` (`an0 = [0,
+  y0 − 0.055h, z0 − 0.030h]`); layer grid extent `pelvic.rs:521–524`
+  (`y_bot = y_pubis − 0.028h`).
+- **Fix:** after the shell work, subdivide the sparse local body triangles
+  around the **corrected** anal anchor before cutting the boundary loop,
+  extrude to the tet ring, add radial pucker and perineal raphe; the layer
+  grid must include that area or the surface cut must be a separate body
+  patch. Do not resurrect the apron sheet.
+- **Go/no-go:** a closed anus boundary loop at the reference-equivalent
+  point (~7 mm below clit centre, posterior), radial crease depth ≥ 0.5 mm,
+  max triangle edge < 2 mm after subdivision, pucker visible in the
+  perineum-under render and a real `Anus`-like vertex set exists with
+  extent. Gate: non-empty external anus/perineum group + visible pucker.
+
+### 7. Tint / shading reads wrong at the introitus (P6)
+
+- Covered in 5: bright cap and disc, collar tint. Reference plates are clay
+  (no tint target) — so only the relative luminance reading (hole brighter
+  than skin) is evidence. Wants the darker, depth-graded lumen described
+  above. Also the gridded layer (121·161, 0.6 mm spacing) shows faceted
+  collar with 0.6 mm grid → the smoothness of the boundary loop and a
+  slightly refined rim tessellation help.
+
+## Gate audit — do the numeric gates measure the right thing?
+
+| gate | what it really measures | what it cannot see |
+|---|---|---|
+| `clitoral_complex_and_labia_envelopes_match_the_measured_reference` (`tests/people.rs:1116`) | **arithmetic on the constants** (`clit_w = 2·max(rx(1+band), glans_rx)`, `clit_h = ry(1+band)+glans_ry` = 6.80 × 13.66‰; minora 2·span; majora 2·half_w) — no mesh is read | any silhouette: wings, sign of the midline, undercut. It passes with the hood ring untouched. It also copied vertex-group bboxes as anatomical truth (minora 4.5‰ = an 8 mm patch of a 16 mm visible lip; hood target = whole complex). Constants pass → gate is tautological. |
+| `clitoral_relief_envelope_is_measured_from_the_built_mesh` (`:1165`) | bbox of the 4-connected residual > 0.00024h component (11×11 box mean, seed max) — 3.23 × 12.69‰ now. **State-dependent:** in open state it gives 2.51 × 5.08‰ and would fail its own h > 10‰ gate. Hood ×0.04 → 2.51 × 5.08‰ too (it then measures only the minora). | shape beyond a bounding box; a closed ring vs a mound; twin ridges; any overhang; the correct structure gets penalised (a correct mound of 10‰ may pass; a ring 12.7‰ does). It mixes hood and minora in one component; no separate minora measurement exists. |
+| `vulva_surface_has_meatus_and_reading_labia` (`:828`) | meatus dip < −0.25 mm; majora peak lateral of minora at one row | minor: the minora convergence measurement is dead code (`let _ = (top, low)`), no sulcus depth requirement, no lip shape. Passes for the lobes. |
+| `vulva_introitus_is_a_real_cut_aligned_to_the_canal_ring` (`:942`) | hole exists, one loop, first canal ring on the circle, tet alignment | size vs reference in neutral, state response, flare (deep ring is 1.66× cut width), the collar/facets. State not tested at all. |
+| `pelvic_skin_coupling_gate` (`foreplay-render/tests/…:140–200`) | mean \|x\| of a fixed skin band shrinks ≥5% on tet activation | any baseline shape criterion (it's a coupling response test, fine for its purpose). |
+| `pelvic_opening_gate` | tet opening | external surface (above). |
+| — | **none** for hood undercut / overlap, anus / perineum surface, tint/facets, state-dependent aperture | the six visible problems in this report all fall through these. |
+
+**What to add (built mesh, cheap):**
+1. **midline sign test** — for t ∈ [−10.8, −1]‰ the midline residual must
+   exceed the strongest off-axis groove residual by ≥ 1.5 mm (target ~4
+   mm at −7‰). This one would have refused the current accepted mesh.
+2. **overhang** — BVH of the layer only (exclude throat): front double-hit
+   area ≥ 8 mm² in the clit window, median separation 0.8–2.5 mm; ≥ 20 % of
+   clit-window triangles back-facing. (current: 0 / 0 %)
+3. **aperture state** — loop area open/neutral ≥ 2 and neutral width
+   ≤ 1.5 mm.
+4. **no flare** — deep ring width ≤ 1.15× cut width; collar backfacing = 0.
+5. **anus** — external pucker group and loop present.
+6. **minora built-mesh** — measure the lip, not the constant; length
+   8.5–9.6‰, free edge 1.1–1.7‰.
+
+## Priorities the sculpt agents should follow
+
+1. **P1 — remove the ring, build a midline mound.** Delete/rewrite
+   `harc` band (`pelvic.rs:653–668`) into a single central mound matching
+   the reference sign and protrusion (t = −7‰ midline ≥ off-axis + 3 mm).
+2. **P2 — thin hood shell** on the mound with real free edge and back face
+   (not a full ellipse ribbon); pass overhang BVH gate.
+3. **P3 — labia minora thin lips**, visible length 9–9.6‰, free edge
+   1.1–1.7‰, crests at ±4 mm — not ±5.4 mm 3 mm domes.
+4. **P4 — introitus state**: neutral closed slit, open truly opens the
+   loop; remove the 17.4 mm funnel disc and bright collar.
+5. **P5 — anus/perineum** after the shell: check the anchor (currently
+   ~66 mm too low relative to the clitoris vs reference), local-subdivide,
+   cut, pucker, raphe.
+6. **P6 — gates**: add the five built-mesh checks above; **stop using
+   vertex-group bbox 13.9‰ as a hood target and 4.5‰ as a minora target.**
+
+## Reproduction
+
+```bash
+cd .worktrees/genny-visual-review
+CARGO_TARGET_DIR=$PWD/target cargo run --release -p foreplay-people \
+  --example vulva_review -- /tmp/vr14/review
+# prints the metric table, writes the 15 vr14-*.png (copy to figures/vulva)
+CARGO_TARGET_DIR=$PWD/target cargo run --release -p foreplay-people \
+  --example pelvic_study -- /tmp/vr14/pelvic_study   # p12 regression (sha equal)
+```
+
+The Blender reference re-renders and the depth/ray/normal probes are in
+`/Users/xmacbookm5/Projects/deluxeSoftware/genny-anatomy-proof/vulva-review-14/`
+(scratch, not committed; script `render_reference_vulva_views.py`). The
+temporary perturbation edits (hood scalar ×0.04; minora scalar ×0.04) were
+reverted before any commit; no anatomy source is changed in this branch.
+
+**Tests run (this HEAD):**
+
+- `cargo test --release -p foreplay-people --test people` → **25 passed**
+- `cargo test --release -p foreplay-anatomy --test pelvic_system`
+- `cargo test --release -p foreplay-render --test pelvic_opening_gate`
+- `cargo test --release -p foreplay-render --test pelvic_skin_coupling_gate`
+  (see commit message / transcript; the same gates p12 reported green)
+
+## Files added
+
+- this report
+- `crates/foreplay-people/examples/vulva_review.rs` (new review renderer)
+- `docs/people/figures/vulva/vr14-*.png` (15 current renders), `vr14-contact-sheet.png`
+- `docs/people/figures/vulva/vr14-gap-map.svg` (our render, annotated)
+- `docs/people/figures/vulva/vr14-measurements.json`

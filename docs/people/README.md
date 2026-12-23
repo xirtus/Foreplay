@@ -203,6 +203,18 @@ stretching/erection or labial-spread/vestibule-open test state.
   old hood field (shards) or, with old hood dropped, read as bulky cowl.
   Wings persist with hood amplitude ~0 → they are neighbouring support, not
   the hood band. Reverted; 12 schemes listed. [vulva-shape-pass-14.md](vulva-shape-pass-14.md).
+- Vulva visual review pass 14 (base bc0261e8): matched-scale audit against
+  re-rendered original Vicky/Mandy/Nicole rest meshes (tight ortho 0.06H /
+  0.032H and 3/4, under, low-front, lateral, perineum views; kept outside the
+  repo). Adds a `vulva_review` example, 15 current `vr14-*.png`, an annotated
+  gap map and `vr14-measurements.json`. Reference re-read: the 6.5×13.9‰
+  "clit envelope" is the whole complex; the visible shape is a **central
+  mound with ±4 mm grooves** (midline +2.8 mm vs −3.9 mm), not twin ridges;
+  33 % back-facing / 18.9 mm² double-hit undercut exists in the reference,
+  ours is a height field (0); neutral hole 6.3×4.0‰ and the open state does
+  not change it; throat ring 17.4 mm wide; anus visible at ~clit height in
+  the reference, our anchor is ~66 mm too low. Gate audit and priorities in
+  [vulva-visual-review-14.md](vulva-visual-review-14.md). No anatomy changed.
 - Vulva surface pass 13 (base 2602736d): final review only — lateral band
   taper trial (.55 sides + rx .00295) did NOT change the winged silhouette
   (support extent); reverted, no code change. Accepted-state summary/gallery
