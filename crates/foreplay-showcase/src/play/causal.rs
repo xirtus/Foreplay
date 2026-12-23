@@ -588,6 +588,31 @@ impl CausalFields {
         }
     }
 
+    /// The instant of a hard crash at `pos`: sparks thrown wide, road dirt shaken out from under
+    /// the cars and a puff off the metal, all flying on the way the cars were going (`vel`).
+    pub fn crash_burst(&mut self, pos: Vec3, vel: Vec3, strength: f32) {
+        let s = strength.clamp(0.2, 1.5);
+        for _ in 0..(80.0 * s) as usize {
+            let v = vel * self.rng.next_range_f32(0.3, 1.0) + (rand_unit(&mut self.rng) + Vec3::Y * 0.5) * self.rng.next_range_f32(3.0, 11.0);
+            let (size, life) = (self.rng.next_range_f32(0.006, 0.017), self.rng.next_range_f32(0.2, 0.75));
+            self.spawn(Group::Fx, pos, v, size, [12.0, 6.0, 1.7], 0.95, CausalMaterialKind::Debris, 0.1, 0.3, life, 0.7, 1.0, 0.0);
+        }
+        for _ in 0..(30.0 * s) as usize {
+            let v = vel * self.rng.next_range_f32(0.15, 0.6) + (rand_unit(&mut self.rng) + Vec3::Y * 0.7) * self.rng.next_range_f32(1.0, 5.0);
+            let (size, life) = (self.rng.next_range_f32(0.18, 0.42), self.rng.next_range_f32(0.8, 2.0));
+            let dirt = self.rng.next_range_f32(0.8, 1.2);
+            let at = pos + rand_unit(&mut self.rng) * 0.7;
+            self.spawn(Group::Fx, at, v, size, [0.34 * dirt, 0.30 * dirt, 0.25 * dirt], 0.12, CausalMaterialKind::Snow, 0.7, 1.8, life, 2.6, 0.0, 0.3);
+        }
+        // clods and grit that fall again
+        for _ in 0..(26.0 * s) as usize {
+            let v = vel * self.rng.next_range_f32(0.2, 0.8) + (rand_unit(&mut self.rng) + Vec3::Y) * self.rng.next_range_f32(2.0, 6.0);
+            let (size, life) = (self.rng.next_range_f32(0.015, 0.05), self.rng.next_range_f32(0.5, 1.2));
+            self.spawn(Group::Fx, pos, v, size, [0.05, 0.045, 0.04], 0.95, CausalMaterialKind::Debris, 0.1, 0.2, life, 1.0, 0.0, 0.0);
+        }
+        self.shock(pos, 0.8, 14.0 * s, 2.0, 12.0, 0.8);
+    }
+
     /// Advance every field by `dt` at time `t` with world wind (m/s).
     pub fn step(&mut self, dt: f32, t: f32, wind: Vec3) {
         if !dt.is_finite() || dt <= 0.0 {

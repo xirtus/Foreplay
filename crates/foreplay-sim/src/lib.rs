@@ -30,6 +30,7 @@ pub mod modifiers;
 pub mod multiplayer_ops;
 pub mod narrative_orchestrator;
 pub mod npc_society;
+pub mod oxide_ride;
 pub mod progression;
 pub mod security;
 pub mod social_economy;

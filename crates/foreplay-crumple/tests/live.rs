@@ -61,10 +61,11 @@ fn the_vans_fold_at_the_nose_and_stay_there() {
     }
 }
 
-/// Opening everything on a car moves the panels and nothing else, and shutting it puts it back.
+/// Opening everything on a car moves the panels and nothing else, and shutting it puts it back. `CAR=NAME` tries one car.
 #[test]
 fn every_car_opens_and_shuts() {
-    foreplay_crumple::CARS.par_iter().with_max_len(1).for_each(|car| {
+    let one = std::env::var("CAR").ok();
+    foreplay_crumple::CARS.par_iter().with_max_len(1).filter(|c| one.as_ref().is_none_or(|n| n == c.name)).for_each(|car| {
         let mut w = Wreck::new(Arc::new(Pattern::new(car)));
         let p = w.pattern.clone();
         assert!(p.doors.len() >= 2, "{} has only {} things that open", car.name, p.doors.len());
