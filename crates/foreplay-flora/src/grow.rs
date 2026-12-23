@@ -585,10 +585,13 @@ fn shoot(sk: &mut Skeleton, from: u32, along: Vec3, side: f32, reach: f32, step:
 fn grow_conifer(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
     let mut sk = Skeleton { nodes: Vec::new() };
     let r0 = h * 0.011 * sp.girth;
+    // a redwood's fibrous bole stays thick nearly to the crown, then runs out quickly
+    let redwood = sp.bark_pattern == 4;
+    let taper = if redwood { 0.62 } else { 0.85 };
     // big trees flare at the base (redwood buttresses)
     let flare = 0.5 + (sp.girth - 1.0).max(0.0) * 0.6;
     let trunk_r = |y: f32| {
-        r0 * (1.0 - y / h).max(0.0).powf(0.85)
+        r0 * (1.0 - y / h).max(0.0).powf(taper)
             + 0.01
             + r0 * flare * (-(y + 0.3) / (0.7 * sp.girth)).exp()
     };
@@ -624,17 +627,41 @@ fn grow_conifer(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
         } else {
             (1.0 - t).powf(0.95) * (0.85 + 0.15 * (t * 9.0).sin())
         };
-        let len = (r_max * profile + 0.35) * rng.range(0.8, 1.1);
-        let n_br = if below || pine {
+        let mut len = (r_max * profile + 0.35) * rng.range(0.8, 1.1);
+        let n_br = if redwood && !below {
+            // an open crown: some tiers are missing, the rest hold a few uneven limbs
+            if rng.f() < 0.28 {
+                0
+            } else {
+                2 + rng.below(3)
+            }
+        } else if below || pine {
             3 + rng.below(3)
         } else {
             5 + rng.below(3)
         };
+        if redwood && below && rng.f() < 0.16 {
+            // epicormic sprouts: tufts of foliage straight out of the bole below the crown
+            let parent = trunk_ids[(((y + 0.3) / seg) as usize).min(trunk_ids.len() - 1)];
+            let base = sk.nodes[parent as usize].pos;
+            az += 2.39996;
+            let d = Vec3::new(az.cos(), 0.35, az.sin()).normalize();
+            let r_here = trunk_r(y);
+            let a = sk.add(base + Vec3::new(d.x, 0.0, d.z) * r_here * 0.9, parent as i32);
+            let b = sk.add(base + Vec3::new(d.x, 0.0, d.z) * r_here + d * rng.range(0.35, 0.9), a as i32);
+            for i in [a, b] {
+                sk.nodes[i as usize].fixed = Some(0.01);
+                sk.nodes[i as usize].leafy = true;
+            }
+        }
         let parent = trunk_ids[(((y + 0.3) / seg) as usize).min(trunk_ids.len() - 1)];
         let base = sk.nodes[parent as usize].pos;
         let br_r = (trunk_r(y) * 0.14).min(0.05) * (len / (r_max + 0.3)).sqrt().max(0.3);
         for _ in 0..n_br {
             az += 2.39996 + rng.range(-0.35, 0.35);
+            if redwood {
+                len = (r_max * profile + 0.35) * rng.range(0.55, 1.25);
+            }
             if below {
                 // dead stub
                 let d = Vec3::new(az.cos(), -0.1, az.sin());
@@ -648,6 +675,9 @@ fn grow_conifer(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
             }
             let rise = if pine {
                 rng.range(0.25, 0.6)
+            } else if redwood {
+                // low limbs leave the bole pointing down, high ones level or a little up
+                rng.range(-0.12, 0.12) - 0.45 * (1.0 - t) + 0.25 * t
             } else {
                 rng.range(-0.15, 0.15) - 0.25 * (1.0 - t)
             };
@@ -658,7 +688,12 @@ fn grow_conifer(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
             let mut q = base;
             for s in 1..=steps {
                 let f = s as f32 / steps as f32;
-                let droop = sp.droop * (1.0 - t * 0.6) * f * f * len * 0.6;
+                let mut droop = sp.droop * (1.0 - t * 0.6) * f * f * len * 0.6;
+                if redwood {
+                    // the tip turns up again: the dip-and-rise of a redwood limb
+                    let up = ((f - 0.55) / 0.45).clamp(0.0, 1.0);
+                    droop -= up * up * len * 0.28;
+                }
                 q += out * (len / steps as f32);
                 let qq =
                     q - Vec3::Y * droop + Vec3::new(rng.gauss(), rng.gauss(), rng.gauss()) * 0.02;
@@ -673,9 +708,15 @@ fn grow_conifer(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
                             continue;
                         }
                         let sl = (len * (1.0 - f) * 0.45 + 0.15) * rng.range(0.7, 1.1);
-                        let sd =
-                            (out * 0.55 + side * sgn + Vec3::Y * if pine { 0.3 } else { -0.15 })
-                                .normalize();
+                        // a redwood's sprays hang from the limb in flat curtains
+                        let hang = if pine {
+                            0.3
+                        } else if redwood {
+                            -0.5
+                        } else {
+                            -0.15
+                        };
+                        let sd = (out * 0.55 + side * sgn + Vec3::Y * hang).normalize();
                         let a = sk.add(qq, n as i32);
                         let tip = qq + sd * sl + Vec3::Y * (-sp.droop * sl * 0.3);
                         let mid = (qq + tip) * 0.5 + Vec3::Y * (-sp.droop * sl * 0.12);
@@ -1204,9 +1245,13 @@ fn tube(
     trunk_r: f32,
     sculpted: bool,
     rooted: bool,
+    fluted: bool,
 ) {
     let r0 = pts[0].1;
-    let sides = if sculpted {
+    let sides = if fluted {
+        // enough sides to carry the buttresses and the fibrous ridges in the outline
+        ((r0 * 40.0).round() as usize + 20).clamp(20, 44)
+    } else if sculpted {
         ((r0 * 55.0).round() as usize + 7).clamp(7, 23)
     } else if rooted {
         ((r0 * 80.0).round() as usize + 5).clamp(8, 26)
@@ -1260,7 +1305,7 @@ fn tube(
         let flex = (flex0 * 0.6 + thin * 0.5 + 0.2 * acc / total).clamp(0.0, 1.0);
         let ao = shade.light(p, dirs).powf(0.6);
         // a trunk that narrows upward faces up a little
-        let widen = if rooted && i + 1 < pts.len() {
+        let widen = if (rooted || fluted) && i + 1 < pts.len() {
             (pts[i + 1].1 - r) / p.distance(pts[i + 1].0).max(1e-3)
         } else {
             0.0
@@ -1280,6 +1325,25 @@ fn tube(
                     1.0 + flare * cs2 + 0.064 * cs3,
                     -2.0 * flare * sn2 - 0.192 * sn3,
                 )
+            } else if fluted {
+                // redwood bole: buttress lobes that run out a few diameters up, then long
+                // fibrous ridges with a slight spiral the whole way
+                let k = 0.42 * (-(p.y.max(-0.3) + 0.3) / (r0 * 2.4).max(0.1)).exp();
+                let twist = 0.035 * acc;
+                let mut shape = 1.0 + k * 0.35;
+                let mut slope = 0.0;
+                for (m, amp, ph) in [
+                    (4.0, k * 0.55, phase * 6.0),
+                    (7.0, k * 0.30, phase * 13.0),
+                    (13.0, 0.030, phase * 3.0 + twist),
+                    (19.0, 0.022, phase * 7.0 - twist * 0.7),
+                    (29.0, 0.014, phase * 11.0 + twist * 1.3),
+                ] {
+                    let (sn, cs) = (m * a + ph).sin_cos();
+                    shape += amp * cs;
+                    slope -= amp * m * sn;
+                }
+                (shape, slope)
             } else if rooted {
                 // the big roots carry their ridges a little way up the trunk
                 let k = 0.30 * (-(p.y.max(-0.1) + 0.1) / (r0 * 1.6).max(0.05)).exp();
@@ -1420,6 +1484,7 @@ pub(crate) fn grow_with_profile(
             .unwrap_or(0);
         let smooth;
         let rooted = !sculpted && sp.form == Form::Broadleaf && c.parent_radius.is_none();
+        let fluted = sp.bark_pattern == 4 && sp.form == Form::Conifer && c.parent_radius.is_none();
         let points = if sculpted {
             smooth = sculpt_branch(&c);
             smooth.as_slice()
@@ -1441,6 +1506,7 @@ pub(crate) fn grow_with_profile(
             trunk_r,
             sculpted,
             rooted,
+            fluted,
         );
     }
     let skeleton_index_count = groups.iter().map(Vec::len).sum();
@@ -1466,6 +1532,7 @@ pub(crate) fn grow_with_profile(
             &dirs,
             0,
             trunk_r,
+            false,
             false,
             false,
         );

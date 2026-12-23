@@ -33,6 +33,26 @@ Every step is switchable against the old path and judged on picture and frame ti
 6. Rays House as the ray traced top tier on the RTX.
 7. Fernbank's finish as the shared post for every game and the fpkit template.
 
+## Choosing (Fernbank's graphics settings)
+
+`crates/foreplay-showcase/src/settings.rs`. Press P in the game (Esc also shows it when it lets go
+of the mouse); arrow keys change a setting and the picture follows at once. The choices are kept in
+`foreplay/graphics.json` in the user's settings folder (`FP_SETTINGS` names another file). Captures
+and scripts leave that file out, so their pictures are the same everywhere.
+
+| Setting | `--set` | Choices (default first) |
+|---|---|---|
+| Waterfall | `falls` | `gemini` (Neptune's), `clumps`, `strands` |
+| Spray and mist | `spray` | `normal`, `light`, `heavy` |
+| Forest floor | `floor` | `simple`, `full` (Tessera) |
+| Brighter woods | `bright-woods` | `off`, `on` |
+| Corner shading | `corner-shade` | `on`, `off` |
+| Fine shadows | `fine-shadows` | `on`, `off` |
+
+A game's `Game.fpproject` can start with others (`launch.graphics`). Gemini's waterfall stays a
+choice for good (Andreas, 2026-12-23), also if another becomes the default. `FP_TRYST=iguazu` and
+`FP_TRYST=tessera` below still work and mean `falls=clumps` and `floor=full,bright-woods=on`.
+
 ## Step 1 results (cloud lavapipe, 1280x720)
 
 `FP_TRYST=iguazu` replaces the whole FluidFlux falls (glass sheets, streaks, spray volume and
@@ -88,3 +108,19 @@ level coarser than the eye sees), so ferns shade each other and the leaves under
 shadow map. Ferns are also darker at the heart and near the ground, where little sky gets in.
 Stills on cloud lavapipe with everything on: 6.24 s (forest edge), 4.00 s (forest floor), against
 6.15 s and 3.78 s before. Open: Iguazu's grains as casters, and the falls' shade on the pool.
+
+## The rock behind the falls
+
+`crates/foreplay-showcase/src/cascade/wall.rs`. The cliff is cut as one volume on RockForge's grid
+(`foreplay-quarry`): buttresses between great joints, each with its own tipped beds; blocks with
+broken, leaning faces and struck-off corners; edges worn a second time; cracks with real depth. No
+block stands out further than the free fall of the water over it. RockForge granite boulders lie on
+the brinks, the ledges and in the pool. The same rock stands behind every waterfall setting.
+
+The material (`mat::STONE`, `stone_surface` in scene.wgsl) is the scan's broad tones, RockForge's
+grain within 38 m, and Rainline's wet look (`foreplay-wetness`): soaked rock darkens, and a film
+runs down it where the falls pass. The first start cuts the rock (14 s on 4 cores) and keeps it in
+the cache folder; later starts read it in 0.1 s. `FALLS_DRY=1` leaves the water out to look at it.
+
+Whole stills without water, cloud software renderer, sum of the four falls views, two runs each:
+old rock 15.1 and 16.4 s, new rock 16.9 and 18.7 s, about 13 % more. No real graphics card timed.

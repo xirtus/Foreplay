@@ -58,12 +58,12 @@ pub fn pages() -> (String, Pages) {
     let rugs = RUGS.lock().unwrap().clone();
     if rugs.is_empty() {
         let blank = vec![vec![0u8; 4 * 4 * 4], vec![0u8; 2 * 2 * 4], vec![0u8; 4]];
-        return ("var<private> RUG_SIZE: array<vec2f, 1> = array<vec2f, 1>(vec2f(1.0, 1.0));\n".into(), Pages { size: [4, 4], layers: vec![blank] });
+        return ("var<private> RUG_SIZE: array<vec2f, 1> = array<vec2f, 1>(vec2f(1.0, 1.0));\n".into(), Pages { size: [4, 4], endless: false, layers: vec![blank] });
     }
     let sizes: Vec<String> = rugs.iter().map(|r| format!("vec2f({:?}, {:?})", r.size[0], r.size[1])).collect();
     let wgsl = format!("var<private> RUG_SIZE: array<vec2f, {n}> = array<vec2f, {n}>({});\n", sizes.join(", "), n = rugs.len());
     let layers = rugs.iter().map(bake).collect();
-    (wgsl, Pages { size: [SIDE as u32; 2], layers })
+    (wgsl, Pages { size: [SIDE as u32; 2], endless: false, layers })
 }
 
 /// Weaves one carpet so that it fills its rug, the fringe on the rug's two ends, and returns the

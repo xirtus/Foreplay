@@ -20,6 +20,7 @@ const CODE: &[&str] = &[
     include_str!("../outfit.rs"),
     include_str!("../tailor.rs"),
     include_str!("../chassis.rs"),
+    include_str!("../running.rs"),
     include_str!("../hardtop.rs"),
     include_str!("../farm.rs"),
     include_str!("../heavy.rs"),

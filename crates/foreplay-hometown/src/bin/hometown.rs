@@ -3,17 +3,17 @@
 //!
 //! `hometown [--usage office] [--storeys N] [--seed N] [--size WxH] [--samples N] [--shots DIR]
 //! [--view NAME]` with views `street`, `corner`, `back`, `cut` (front wall off), `top` (roof off)
-//! or `room:KIND`.
+//! or `room:KIND`, or `at:X,Y,Z,X,Y,Z,FOV`: from one place to another, in metres.
+//! With `--film` every `--view` is drawn; `--from N` leaves out the pictures before step N.
 //! `--film arm|giant|quake|fire [--frames N] [--every N]` plays a disaster into numbered pictures.
 
 use bevy_math::Vec3;
-use foreplay_hometown::frame::{self, Detail};
 use foreplay_hometown::ground::Ground;
 use foreplay_hometown::layout::{Brief, plan};
 use foreplay_hometown::model::{Building, Usage};
 use foreplay_hometown::parts::{Frame, Part, PartKind};
 use foreplay_hometown::render::disaster::{Cause, Disaster, tinder};
-use foreplay_hometown::render::{Daylight, Eye, Painter, State, read_back};
+use foreplay_hometown::render::{Daylight, Eye, Painter, State, dressed, read_back};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -24,11 +24,12 @@ struct Options {
     dir: PathBuf,
     views: Vec<String>,
     film: Option<(String, u32, u32)>,
+    from: u32,
 }
 
 fn options() -> Options {
     let mut brief = Brief::new(Usage::House);
-    let mut o = Options { brief, size: (1280, 720), samples: 2, dir: PathBuf::from("shots"), views: Vec::new(), film: None };
+    let mut o = Options { brief, size: (1280, 720), samples: 2, dir: PathBuf::from("shots"), views: Vec::new(), film: None, from: 0 };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut val = || args.next().unwrap_or_else(|| panic!("{a} needs a value"));
@@ -52,6 +53,7 @@ fn options() -> Options {
             "--film" => o.film = Some((val(), 240, 1)),
             "--frames" => o.film.as_mut().expect("--film first").1 = val().parse().expect("number"),
             "--every" => o.film.as_mut().expect("--film first").2 = val().parse().expect("number"),
+            "--from" => o.from = val().parse().expect("number"),
             "--view" => o.views.push(val()),
             _ => panic!("unknown option {a}"),
         }
@@ -73,6 +75,11 @@ fn view(b: &Building, name: &str) -> (Eye, Box<dyn Fn(&Part) -> bool>) {
     let r = (hi - lo).length();
     let none: Box<dyn Fn(&Part) -> bool> = Box::new(|_| false);
     let eye = |dx: f32, dy: f32, z: f32, fov| Eye { at: Vec3::new(mid.x + dx * r, lo.y + dy * r, z), target: mid - Vec3::Z * hi.z * 0.06, fov };
+    if let Some(at) = name.strip_prefix("at:") {
+        let v: Vec<f32> = at.split(',').map(|x| x.parse().expect("number")).collect();
+        let [x, y, z, a, b, c, fov] = v[..] else { panic!("at: needs seven numbers") };
+        return (Eye { at: Vec3::new(x, y, z), target: Vec3::new(a, b, c), fov }, none);
+    }
     match name {
         "street" => (eye(-0.55, -1.0, 1.7, 42.0), none),
         "corner" => (eye(-0.8, -0.75, hi.z * 0.75 + 2.0, 40.0), none),
@@ -114,7 +121,7 @@ fn main() {
     let o = options();
     let clock = Instant::now();
     let b = plan(&o.brief);
-    let f = frame::build(&b, Detail::for_building(&b));
+    let (f, own) = dressed(&b);
     println!("{} parts, {} joints, {:.0} t in {:.0} ms", f.parts.len(), f.joints.len(), f.mass() / 1000.0, clock.elapsed().as_secs_f32() * 1000.0);
     let instance = wgpu::Instance::default();
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -128,6 +135,9 @@ fn main() {
     }))
     .expect("device");
     let mut painter = Painter::new(&dev).expect("painter");
+    if !own.is_empty() {
+        painter.set_shapes(&dev, &own).expect("room for the bricks");
+    }
     std::fs::create_dir_all(&o.dir).expect("make shots dir");
     if let Some((scene, frames, every)) = &o.film {
         film(&o, &dev, &queue, &mut painter, &b, f, scene, *frames, *every);
@@ -151,13 +161,16 @@ fn main() {
 /// Plays a disaster and writes every `every`-th step as a picture.
 #[allow(clippy::too_many_arguments)]
 fn film(o: &Options, dev: &wgpu::Device, queue: &wgpu::Queue, painter: &mut Painter, b: &Building, f: Frame, scene: &str, frames: u32, every: u32) {
-    let (mut eye, _) = view(b, &o.views[0]);
+    let mut eyes: Vec<Eye> = o.views.iter().map(|v| view(b, v).0).collect();
+    let own = o.views == ["corner"];
     let (lo, hi, top) = b.extent();
     let cause = match scene {
         "arm" => Cause::Arm,
         "giant" => {
             let mid = Vec3::new(lo[0] as f32 + 1.5, (lo[1] + hi[1]) as f32 * 0.5, top as f32 * 0.62);
-            eye = Eye { at: Vec3::new(mid.x + 6.0, mid.y - 24.0, 2.0), target: mid, fov: 46.0 };
+            if own {
+                eyes = vec![Eye { at: Vec3::new(mid.x + 6.0, mid.y - 24.0, 2.0), target: mid, fov: 46.0 }];
+            }
             Cause::Giant
         }
         "quake" => Cause::Quake,
@@ -165,7 +178,9 @@ fn film(o: &Options, dev: &wgpu::Device, queue: &wgpu::Queue, painter: &mut Pain
             // from the pavement across the street
             let mid = Vec3::new((lo[0] + hi[0]) as f32 * 0.5, lo[1] as f32, top as f32 * 0.86);
             let (x, y) = (mid.x - 9.5, mid.y - 16.5);
-            eye = Eye { at: Vec3::new(x, y, Ground::around(b).height(x, y) + 1.8), target: mid, fov: 47.0 };
+            if own {
+                eyes = vec![Eye { at: Vec3::new(x, y, Ground::around(b).height(x, y) + 1.8), target: mid, fov: 47.0 }];
+            }
             Cause::Fire(tinder(b, &f.parts).expect("something to burn"))
         }
         _ => panic!("no film {scene}"),
@@ -179,7 +194,7 @@ fn film(o: &Options, dev: &wgpu::Device, queue: &wgpu::Queue, painter: &mut Pain
         let ms = d.wreck.tally.structure_ms + d.wreck.tally.pieces_ms;
         physics += ms;
         worst = worst.max(ms);
-        if i % every != 0 {
+        if i % every != 0 || i < o.from {
             continue;
         }
         println!("{i}: {:?}", d.wreck.tally);
@@ -187,10 +202,13 @@ fn film(o: &Options, dev: &wgpu::Device, queue: &wgpu::Queue, painter: &mut Pain
             println!("   fire {:.1} ms, {} flames, {:.1} MW", f.ms, f.flames.len(), f.flames.iter().map(|x| x.power).sum::<f32>() / 1000.0);
         }
         d.show(painter, dev, queue, b, |_, s| s).expect("parts");
-        let t = painter.draw(dev, queue, o.size, o.samples, &eye, &day, &mut |enc, lit| d.draw(dev, queue, enc, lit)).clone();
-        let px = read_back(dev, queue, &t);
-        let img = image::RgbaImage::from_raw(o.size.0, o.size.1, px).expect("size");
-        image::DynamicImage::ImageRgba8(img).to_rgb8().save(o.dir.join(format!("{scene}-{:04}.png", i / every))).expect("write picture");
+        for (k, eye) in eyes.iter().enumerate() {
+            let t = painter.draw(dev, queue, o.size, o.samples, eye, &day, &mut |enc, lit| d.draw(dev, queue, enc, lit)).clone();
+            let px = read_back(dev, queue, &t);
+            let img = image::RgbaImage::from_raw(o.size.0, o.size.1, px).expect("size");
+            let tail = if k == 0 { String::new() } else { format!("-{k}") };
+            image::DynamicImage::ImageRgba8(img).to_rgb8().save(o.dir.join(format!("{scene}-{:04}{tail}.png", i / every))).expect("write picture");
+        }
     }
     println!("physics {:.1} ms a step, worst {worst:.0}", physics / frames as f32);
 }

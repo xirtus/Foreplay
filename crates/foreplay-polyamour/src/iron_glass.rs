@@ -167,7 +167,7 @@ pub fn bar(s: Rolled, a: DVec3, b: DVec3, up: DVec3) -> PieceMesh {
 fn rivet(m: &mut PieceMesh, at: DVec3, n: DVec3, r: f64) {
     let turn = DMat3::from_quat(bevy_math::DQuat::from_rotation_arc(DVec3::Y, n));
     let mut k = lathe(
-        &[v2(r, 0.0), v2(r * 0.78, r * 0.55), v2(0.0, r * 0.72)],
+        &[v2(0.0, 0.0), v2(r, 0.0), v2(r * 0.78, r * 0.55), v2(0.0, r * 0.72)],
         DVec3::ZERO,
         6,
     );

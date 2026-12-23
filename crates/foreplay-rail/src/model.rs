@@ -30,6 +30,42 @@ pub struct Placed {
     pub seed: u32,
 }
 
+/// Where a door leads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    /// Out at the left or right side.
+    Side(bool),
+    /// Through the front or the back end, to the next car.
+    End(bool),
+    /// From room to room.
+    Room,
+}
+
+/// A door that turns on its hinges or slides. Its bone rests with the door shut.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Door {
+    pub bone: u16,
+    pub way: Way,
+    /// The shut leaf from above, `(x, z)`.
+    pub lo: Vec2,
+    pub hi: Vec2,
+    pub hinge: Vec3,
+    /// Turn about the hinge when fully open, radians; 0 for a sliding door.
+    pub turn: f32,
+    /// The leaf may swing to either side, away from whoever comes.
+    pub both_ways: bool,
+    /// How far a sliding door runs.
+    pub slide: Vec3,
+}
+
+impl Door {
+    /// The bone when the door is this far open: 0 shut, 1 open, less than 0 the other way round.
+    #[must_use]
+    pub fn moved(&self, open: f32) -> Affine3A {
+        Affine3A::from_translation(self.hinge + self.slide * open.abs()) * Affine3A::from_rotation_y(self.turn * open) * Affine3A::from_translation(-self.hinge)
+    }
+}
+
 /// Shapes, placements and bones. [`Model::at`] and [`Model::bone`] apply
 /// to whatever is put in next.
 #[derive(Clone, Debug)]
@@ -37,13 +73,14 @@ pub struct Model {
     pub shapes: Vec<Shape>,
     pub placed: Vec<Placed>,
     pub bones: Vec<String>,
+    pub doors: Vec<Door>,
     pub at: Affine3A,
     pub bone: u16,
 }
 
 impl Default for Model {
     fn default() -> Self {
-        Self { shapes: vec![], placed: vec![], bones: vec!["body".into()], at: Affine3A::IDENTITY, bone: 0 }
+        Self { shapes: vec![], placed: vec![], bones: vec!["body".into()], doors: vec![], at: Affine3A::IDENTITY, bone: 0 }
     }
 }
 
@@ -130,11 +167,24 @@ impl Model {
         self.at = old;
     }
 
+    /// Hangs a door in the current frame: `leaf` is its box when shut, `hinge` a point on the axis
+    /// it turns about by `turn`.
+    pub fn hang(&mut self, way: Way, leaf: [Vec3; 2], hinge: Vec3, turn: f32, both_ways: bool, draw: impl FnOnce(&mut Self)) {
+        let was = self.bone;
+        let bone = self.new_bone(&format!("door {}", self.doors.len()));
+        draw(self);
+        self.bone = was;
+        let (a, b) = (self.at.transform_point3(leaf[0]), self.at.transform_point3(leaf[1]));
+        let flat = |p: Vec3| Vec2::new(p.x, p.z);
+        self.doors.push(Door { bone, way, lo: flat(a.min(b)), hi: flat(a.max(b)), hinge: self.at.transform_point3(hinge), turn, both_ways, slide: Vec3::ZERO });
+    }
+
     /// Another model, standing at `at` on the current bone. Its bones come along, their names
     /// behind `prefix`; its body joins the current bone.
     pub fn append(&mut self, other: &Self, prefix: &str, at: Affine3A) {
         let (shapes, bones) = (self.shapes.len() as u32, self.bones.len() as u16 - 1);
         self.shapes.extend_from_slice(&other.shapes);
+        self.doors.extend(other.doors.iter().map(|d| Door { bone: d.bone + bones, ..*d }));
         self.bones.extend(other.bones[1..].iter().map(|b| format!("{prefix}{b}")));
         for p in &other.placed {
             let bone = if p.bone == 0 { self.bone } else { p.bone + bones };

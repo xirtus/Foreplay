@@ -23,10 +23,10 @@ pub struct Decor {
     pub sky: Finish,
 }
 
-pub const DINING: Decor = Decor { wood: of::MAHOGANY, upper: of::MARQUETRY, lower: of::BURR, drapes: finish(Kind::Velvet, 0.300, 0.020, 0.022), carpet: finish(Kind::Carpet, 0.170, 0.016, 0.014), sky: finish(Kind::Fresco, 0.52, 0.62, 0.72) };
-pub const SLEEPING: Decor = Decor { wood: of::MAHOGANY, upper: of::MARQUETRY, lower: of::BURR, drapes: finish(Kind::Velvet, 0.032, 0.120, 0.068), carpet: finish(Kind::Carpet, 0.034, 0.100, 0.060), sky: finish(Kind::Fresco, 0.76, 0.69, 0.55) };
-pub const SALOON: Decor = Decor { wood: of::ROSEWOOD, upper: finish(Kind::Damask, 0.095, 0.180, 0.340), lower: of::MARQUETRY, drapes: finish(Kind::Velvet, 0.065, 0.135, 0.330), carpet: finish(Kind::Carpet, 0.036, 0.060, 0.160), sky: finish(Kind::Fresco, 0.50, 0.62, 0.74) };
-pub const SMOKING: Decor = Decor { wood: of::MAHOGANY, upper: CORDOVAN, lower: of::BURR, drapes: CRIMSON, carpet: finish(Kind::Carpet, 0.190, 0.030, 0.018), sky: finish(Kind::Fresco, 0.66, 0.57, 0.42) };
+pub const DINING: Decor = Decor { wood: of::MAHOGANY, upper: of::MARQUETRY, lower: of::BURR, drapes: finish(Kind::Velvet, 0.480, 0.036, 0.036), carpet: finish(Kind::Persian(9), 0.170, 0.016, 0.014), sky: finish(Kind::Fresco, 0.52, 0.62, 0.72) };
+pub const SLEEPING: Decor = Decor { wood: of::MAHOGANY, upper: of::MARQUETRY, lower: of::BURR, drapes: finish(Kind::Velvet, 0.060, 0.230, 0.125), carpet: finish(Kind::Carpet, 0.034, 0.100, 0.060), sky: finish(Kind::Fresco, 0.76, 0.69, 0.55) };
+pub const SALOON: Decor = Decor { wood: of::ROSEWOOD, upper: finish(Kind::Damask, 0.095, 0.180, 0.340), lower: of::MARQUETRY, drapes: finish(Kind::Velvet, 0.120, 0.235, 0.520), carpet: finish(Kind::Persian(1), 0.036, 0.060, 0.160), sky: finish(Kind::Fresco, 0.50, 0.62, 0.74) };
+pub const SMOKING: Decor = Decor { wood: of::MAHOGANY, upper: CORDOVAN, lower: of::BURR, drapes: CRIMSON, carpet: finish(Kind::Persian(2), 0.190, 0.030, 0.018), sky: finish(Kind::Fresco, 0.66, 0.57, 0.42) };
 
 /// Top of the wall panelling, where the cove begins.
 const TOP: f32 = 3.10;
@@ -128,7 +128,7 @@ fn side(m: &mut Model, left: bool, z: [f32; 2], windows: &[Window], d: &Decor, d
 }
 
 /// Wall across the car (or part of it) at `z`; a doorway where `door` says, with a glazed leaf.
-fn across(m: &mut Model, z: f32, x: [f32; 2], faces: [Option<&Decor>; 2], door: Option<f32>, open: bool) {
+fn across(m: &mut Model, z: f32, x: [f32; 2], faces: [Option<&Decor>; 2], door: Option<f32>) {
     let t = 0.022;
     let mut o = vec![Vec2::new(x[0], FLOOR - 0.01), Vec2::new(x[1], FLOOR - 0.01)];
     o.extend((0..=40).map(|i| { let q = x[1] + (x[0] - x[1]) * i as f32 / 40.0; Vec2::new(q, vault(q) + 0.03) }));
@@ -160,14 +160,13 @@ fn across(m: &mut Model, z: f32, x: [f32; 2], faces: [Option<&Decor>; 2], door: 
         });
     }
     if let Some(c) = door {
-        let swing = if open { 1.45 } else { 0.0 };
-        let at = Affine3A::from_translation(v(c - wide, 0.0, z)) * Affine3A::from_rotation_y(-swing) * shift(wide, 0.0, 0.0);
-        m.within(at, |m| leaf(m, wide - 0.004, wood));
+        let w = wide - 0.004;
+        m.hang(Way::Room, [v(c - w, FLOOR, z - 0.016), v(c + w, 3.0, z + 0.016)], v(c - w, 0.0, z), 1.45, true, |m| m.within(shift(c, 0.0, z), |m| leaf(m, w, wood)));
     }
 }
 
 /// Glazed door `2 w` wide standing at the origin.
-fn leaf(m: &mut Model, w: f32, wood: Finish) {
+pub(crate) fn leaf(m: &mut Model, w: f32, wood: Finish) {
     let (y0, y1) = (FLOOR + 0.008, 3.012);
     let holes = [rect(Vec2::new(-w + 0.095, 2.08), Vec2::new(w - 0.095, y1 - 0.095), 0.03), rect(Vec2::new(-w + 0.095, y0 + 0.13), Vec2::new(w - 0.095, 1.96), 0.01)];
     m.put("room door", plate(&rect(Vec2::new(-w, y0), Vec2::new(w, y1), 0.002), &holes, 0.032, 0.003).moved(v(0.0, 0.0, -0.016)), wood);
@@ -258,8 +257,8 @@ pub fn dining() -> Model {
     shell(m_, [back, front], d, &[([-1.30, 1.30], [back + 0.06, front - 0.06])], &[(-0.18, bays[0]), (-0.18, bays[2]), (-0.18, bays[4]), (-0.18, bays[6])]);
     side(m_, true, [back, front], &l, d, true);
     side(m_, false, [back, front], &w, d, true);
-    across(m_, front, [-FACE - 0.03, FACE + 0.03], [Some(&SMOKING), Some(d)], Some(-0.18), false);
-    across(m_, back, [-FACE - 0.03, FACE + 0.03], [Some(d), None], Some(-0.90), false);
+    across(m_, front, [-FACE - 0.03, FACE + 0.03], [Some(&SMOKING), Some(d)], Some(-0.18));
+    across(m_, back, [-FACE - 0.03, FACE + 0.03], [Some(d), None], Some(-0.18));
     // tables, chairs, lamps between the windows
     let chair = dining_chair();
     let mut seats = vec![];
@@ -286,7 +285,7 @@ pub fn dining() -> Model {
     side(m_, true, [front, LOBBY], &[], &SMOKING, false);
     side(m_, false, [front, LOBBY], &[], &SMOKING, false);
     lobbies(m_, d);
-    across(m_, LOBBY, [-FACE - 0.03, FACE + 0.03], [None, Some(&SMOKING)], Some(-0.18), false);
+    across(m_, LOBBY, [-FACE - 0.03, FACE + 0.03], [None, Some(&SMOKING)], Some(-0.18));
     m
 }
 
@@ -297,7 +296,7 @@ fn kitchen(m: &mut Model, end: f32, l: &[Window], r: &[Window]) {
     shell(m, [back, end], &plain, &[], &[(-0.3, -6.5)]);
     side(m, true, [back, end], l, &plain, false);
     side(m, false, [back, end], r, &plain, false);
-    across(m, back, [-FACE - 0.03, FACE + 0.03], [Some(&plain), None], Some(-0.90), false);
+    across(m, back, [-FACE - 0.03, FACE + 0.03], [Some(&plain), None], Some(-0.90));
     // cast-iron range on the left wall
     let f = FLOOR;
     m.put("range", boxed(v(0.72, f, -6.9), v(1.34, f + 0.80, -5.3), 0.012), of::IRON);
@@ -360,7 +359,8 @@ pub fn sleeping(number: &'static str) -> Model {
     m_.put("corridor wall", boxed(v(lane - 0.011, TOP, -LOBBY), v(lane + 0.011, DECK, LOBBY), 0.0), d.wood);
     for (z0, z1, sort) in &rooms {
         side(m_, true, [z0 + 0.011, z1 - 0.011], &left, d, *sort != 'w');
-        let c = if *sort == 'w' || *sort == 'a' { (z0 + z1) * 0.5 } else { z1 - 0.52 };
+        // between the two sofas, or beside the one
+        let c = if matches!(sort, 'w' | 'a' | 'f') { (z0 + z1) * 0.5 } else { z1 - 0.52 };
         let wide = 0.30;
         for out in [1.0f32, -1.0] {
             // out = 1 faces the corridor, -1 the room
@@ -377,10 +377,13 @@ pub fn sleeping(number: &'static str) -> Model {
                 m.put("wall fill", boxed(v(r - 0.05, FLOOR, -0.011), v(b, TOP, 0.0), 0.0), d.wood);
             });
         }
-        m_.within(Affine3A::from_rotation_translation(Quat::from_rotation_y(-FRAC_PI_2), v(lane, 0.0, c)), |m| leaf(m, wide - 0.004, d.wood));
+        // hinged on the side of the glass, it opens into the room
+        let w = wide - 0.004;
+        let shut = Affine3A::from_rotation_translation(Quat::from_rotation_y(FRAC_PI_2), v(lane, 0.0, c));
+        m_.hang(Way::Room, [v(lane - 0.016, FLOOR, c - w), v(lane + 0.016, 3.0, c + w)], v(lane, 0.0, c + w), -1.45, false, |m| m.within(shut, |m| leaf(m, w, d.wood)));
     }
     for w in rooms.windows(2) {
-        across(m_, w[0].0, [lane + 0.011, FACE + 0.03], [Some(d), Some(d)], None, false);
+        across(m_, w[0].0, [lane + 0.011, FACE + 0.03], [Some(d), Some(d)], None);
     }
     for (n, (z0, z1, sort)) in rooms.iter().enumerate() {
         match sort {
@@ -398,7 +401,7 @@ pub fn sleeping(number: &'static str) -> Model {
     lobbies(m_, d);
     for s in [-1.0f32, 1.0] {
         let faces = if s > 0.0 { [None, Some(d)] } else { [Some(d), None] };
-        across(m_, s * LOBBY, [-FACE - 0.03, FACE + 0.03], faces, Some(-0.98), false);
+        across(m_, s * LOBBY, [-FACE - 0.03, FACE + 0.03], faces, Some(-0.98));
     }
     m
 }
@@ -514,13 +517,13 @@ pub fn saloon() -> Model {
             sconce(m_, wall(left, -6.475 + 1.85 * k as f32) * shift(0.0, 2.72, 0.028));
         }
     }
-    across(m_, split, ends, [Some(d), Some(&SMOKING)], Some(0.0), false);
-    across(m_, LOBBY, ends, [None, Some(d)], Some(0.0), false);
+    across(m_, split, ends, [Some(d), Some(&SMOKING)], Some(0.0));
+    across(m_, LOBBY, ends, [None, Some(d)], Some(0.0));
     m_.append(&piano(), "", stand(v(1.02, f, 6.85), -FRAC_PI_2));
     m_.append(&stool(MIDNIGHT), "", shift(0.32, f, 6.85));
     m_.append(&sofa(1.75, 0.66, 1.00, MIDNIGHT, true), "", stand(v(-0.98, f, 1.0), FRAC_PI_2));
     m_.append(&sofa(1.75, 0.66, 1.00, MIDNIGHT, true), "", stand(v(0.98, f, 3.8), -FRAC_PI_2));
-    let (blue, rose) = (armchair(MIDNIGHT), armchair(finish(Kind::Velvet, 0.23, 0.040, 0.045)));
+    let (blue, rose) = (armchair(MIDNIGHT), armchair(finish(Kind::Velvet, 0.42, 0.070, 0.085)));
     m_.copies(&blue, [stand(v(0.92, f, 1.95), -1.95), stand(v(0.92, f, 0.35), -1.15), stand(v(-0.92, f, 4.55), 1.95), stand(v(-0.92, f, 3.05), 1.15)]);
     m_.copies(&rose, [stand(v(-0.90, f, 6.95), 1.95), stand(v(-0.90, f, 5.65), 1.15), stand(v(0.90, f, -1.15), -1.45), stand(v(-0.90, f, -1.15), 1.45)]);
     for (k, (x, z)) in [(1.02f32, 1.15f32), (-1.02, 3.80), (-1.02, 6.30)].into_iter().enumerate() {
@@ -542,7 +545,7 @@ pub fn saloon() -> Model {
             sconce(m_, wall(left, -6.475 + 1.85 * k as f32) * shift(0.0, 2.72, 0.028));
         }
     }
-    across(m_, -LOBBY, ends, [Some(d), None], Some(0.0), false);
+    across(m_, -LOBBY, ends, [Some(d), None], Some(0.0));
     let club = armchair(finish(Kind::Leather, 0.150, 0.034, 0.014));
     m_.copies(&club, [stand(v(0.90, f, -7.0), -1.3), stand(v(0.90, f, -5.6), -1.85), stand(v(-0.90, f, -7.0), 1.3), stand(v(-0.90, f, -5.6), 1.85), stand(v(0.86, f, -3.9), -1.6)]);
     for (k, x) in [1.0f32, -1.0].into_iter().enumerate() {

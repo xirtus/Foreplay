@@ -41,6 +41,8 @@ pub struct Solid {
     hi: Vec3,
     /// Middle, radius and light of what glows.
     pub lamps: Vec<(Vec3, f32, Vec3)>,
+    /// No light gets through any part of it.
+    dense: bool,
 }
 
 impl Solid {
@@ -82,7 +84,11 @@ impl Solid {
     fn build(tris: Vec<[Vec3; 3]>, normals: Vec<[Vec3; 3]>, paint: Paint, lamps: Vec<(Vec3, f32, Vec3)>) -> Self {
         let (lo, hi) = tris.par_iter().fold(|| (Vec3::MAX, Vec3::MIN), |(l, h), t| (l.min(t[0]).min(t[1]).min(t[2]), h.max(t[0]).max(t[1]).max(t[2])))
             .reduce(|| (Vec3::MAX, Vec3::MIN), |a, b| (a.0.min(b.0), a.1.max(b.1)));
-        Self { bvh: Bvh::new(&tris), normals, paint, lo, hi, lamps }
+        let dense = match &paint {
+            Paint::Own(_) => true,
+            Paint::Model { shapes, pieces, .. } => !pieces.iter().any(|p| matches!(shapes[p.0 as usize].finish.kind, Kind::Glow | Kind::Glass | Kind::Crystal | Kind::Etched | Kind::Lace | Kind::Wine)),
+        };
+        Self { bvh: Bvh::new(&tris), normals, paint, lo, hi, lamps, dense }
     }
 }
 
@@ -126,6 +132,13 @@ struct Raw {
     tri: u32,
     u: f32,
     v: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Seek {
+    Nearest,
+    Dense,
+    Clear,
 }
 
 impl Scene {
@@ -175,15 +188,58 @@ impl Scene {
         let (cl, ch) = id.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), &i| (l.min(mid(i)), h.max(mid(i))));
         let d = ch - cl;
         let ax = if d.x >= d.y && d.x >= d.z { 0 } else if d.y >= d.z { 1 } else { 2 };
-        let k = id.len() / 2;
-        id.select_nth_unstable_by(k, |&i, &j| mid(i)[ax].total_cmp(&mid(j)[ax]));
+        // where a cut leaves the least surface times number on both sides
+        const BINS: usize = 16;
+        let area = |b: (Vec3, Vec3)| { let d = (b.1 - b.0).max(Vec3::ZERO); d.x * d.y + d.y * d.z + d.z * d.x };
+        let (mut best, mut cut) = (f32::MAX, None);
+        for ax in 0..3 {
+            if d[ax] < 1e-6 {
+                continue;
+            }
+            let f = BINS as f32 * 0.9999 / d[ax];
+            let mut bin = [(Vec3::MAX, Vec3::MIN, 0u32); BINS];
+            for &i in id.iter() {
+                let q = &mut bin[((mid(i)[ax] - cl[ax]) * f) as usize];
+                *q = (q.0.min(b[i as usize].0), q.1.max(b[i as usize].1), q.2 + 1);
+            }
+            let mut left = [(0.0f32, 0u32); BINS];
+            let mut all = (Vec3::MAX, Vec3::MIN, 0);
+            for k in 0..BINS {
+                all = (all.0.min(bin[k].0), all.1.max(bin[k].1), all.2 + bin[k].2);
+                left[k] = (area((all.0, all.1)), all.2);
+            }
+            let mut all = (Vec3::MAX, Vec3::MIN, 0);
+            for k in (1..BINS).rev() {
+                all = (all.0.min(bin[k].0), all.1.max(bin[k].1), all.2 + bin[k].2);
+                let c = left[k - 1].0 * left[k - 1].1 as f32 + area((all.0, all.1)) * all.2 as f32;
+                if left[k - 1].1 > 0 && all.2 > 0 && c < best {
+                    (best, cut) = (c, Some((ax, k, f)));
+                }
+            }
+        }
+        let k = if let Some((ax, at, f)) = cut {
+            let mut k = 0;
+            for i in 0..id.len() {
+                if (((mid(id[i])[ax] - cl[ax]) * f) as usize) < at {
+                    id.swap(i, k);
+                    k += 1;
+                }
+            }
+            k
+        } else {
+            let k = id.len() / 2;
+            id.select_nth_unstable_by(k, |&i, &j| mid(i)[ax].total_cmp(&mid(j)[ax]));
+            k
+        };
         let (l, r) = id.split_at_mut(k);
         Self::split(b, l, out);
         out[me].at = out.len() as u32;
         Self::split(b, r, out);
     }
 
-    fn hit(&self, o: Vec3, d: Vec3, near: f32, far: f32) -> Option<Raw> {
+    /// The nearest hit; for [`Seek::Dense`] any hit on what stops all light, for [`Seek::Clear`]
+    /// the nearest on the rest.
+    fn hit(&self, o: Vec3, d: Vec3, near: f32, far: f32, seek: Seek) -> Option<Raw> {
         if self.nodes.is_empty() {
             return None;
         }
@@ -207,10 +263,17 @@ impl Scene {
             if n.at >> 31 == 1 {
                 let k = n.at & 0x7fff_ffff;
                 let p = &self.puts[k as usize];
+                let dense = self.solids[p.solid as usize].dense;
+                if seek == Seek::Dense && !dense || seek == Seek::Clear && dense {
+                    continue;
+                }
                 let (ol, dl) = (p.back.transform_point3(o), p.back.transform_vector3(d));
                 // distances stay the same: the direction is not made unit again
-                if let Some(h) = self.solids[p.solid as usize].bvh.hit(ol, dl, near, best.t, false) {
+                if let Some(h) = self.solids[p.solid as usize].bvh.hit(ol, dl, near, best.t, seek == Seek::Dense) {
                     best = Raw { t: h.t, put: k, tri: h.tri, u: h.u, v: h.v };
+                    if seek == Seek::Dense {
+                        return Some(best);
+                    }
                 }
                 continue;
             }
@@ -233,7 +296,7 @@ impl Scene {
 
     /// First thing a ray meets, painted. `pixel` is the width of a pixel per metre of distance.
     pub fn meet(&self, o: Vec3, d: Vec3, far: f32, pixel: f32) -> Option<Spot> {
-        let h = self.hit(o, d, 1e-4, far)?;
+        let h = self.hit(o, d, 1e-4, far, Seek::Nearest)?;
         let put = &self.puts[h.put as usize];
         let s = &self.solids[put.solid as usize];
         let i = h.tri as usize;
@@ -257,6 +320,7 @@ impl Scene {
                 let nl = Vec3::from(fwd * bevy_math::Vec3A::from(local_n)).normalize_or(Vec3::Y);
                 let mut c = look::shade(shape, seed, back.transform_point3(lp), nl, px);
                 c.normal = out(Vec3::from(back.matrix3.transpose() * bevy_math::Vec3A::from(c.normal)));
+                c.nap = out(Vec3::from(back.matrix3.transpose() * bevy_math::Vec3A::from(c.nap)));
                 (c, Some(shape.finish.kind))
             }
         };
@@ -268,6 +332,8 @@ impl Scene {
         let mut n = surface.normal;
         if n.dot(face) < 0.0 {
             n = -n;
+            // the back of a curtain has its pile too, or a lining as deep
+            surface.nap = -surface.nap;
         }
         // a normal leaning away from the eye would reflect into the surface
         let lean = n.dot(-d);
@@ -280,17 +346,16 @@ impl Scene {
 
     /// Light left after the glass and lace between two points; glowing shades do not block.
     fn open(&self, mut p: Vec3, d: Vec3, mut far: f32) -> Vec3 {
+        if self.hit(p, d, 3e-4, far, Seek::Dense).is_some() {
+            return Vec3::ZERO;
+        }
         let mut left = Vec3::ONE;
         for _ in 0..14 {
-            let Some(h) = self.hit(p, d, 3e-4, far) else { return left };
+            let Some(h) = self.hit(p, d, 3e-4, far, Seek::Clear) else { return left };
             let put = &self.puts[h.put as usize];
             let s = &self.solids[put.solid as usize];
             match &s.paint {
-                Paint::Own(_) => {
-                    let q = self.meet(p, d, far, 1e-4).map_or(0.0, |s| s.s.clear);
-                    if q < 0.05 { return Vec3::ZERO; }
-                    left *= q;
-                }
+                Paint::Own(_) => return Vec3::ZERO,
                 Paint::Model { shapes, pieces, piece } => {
                     let k = shapes[pieces[piece[h.tri as usize] as usize].0 as usize].finish.kind;
                     match k {
@@ -412,6 +477,8 @@ pub struct Smoke {
     pub thick: Vec<[f32; 2]>,
     /// Sunlight left at each cell.
     pub lit: Vec<f32>,
+    /// Blocks of eight cells a side with smoke in or next to them; rays jump over the others.
+    full: Vec<bool>,
 }
 
 /// Ragged edges: rough noise in three sizes, 0 to 1.
@@ -425,6 +492,9 @@ fn wisps(p: Vec3, seed: u32) -> f32 {
     }
     sum / 0.9375
 }
+
+/// Cells along the side of a block.
+const BLOCK: usize = 8;
 
 impl Smoke {
     /// Fills cells of `cell` metres, or larger where the cloud would need more than `most`.
@@ -476,9 +546,35 @@ impl Smoke {
                 }
             }
         });
-        let mut s = Self { lo, cell, n, thick, lit: vec![] };
+        let mut s = Self { lo, cell, n, thick, lit: vec![], full: vec![] };
+        s.mark();
         s.light(sun);
         Some(s)
+    }
+
+    fn blocks(&self) -> [usize; 3] {
+        self.n.map(|n| n.div_ceil(BLOCK))
+    }
+
+    fn mark(&mut self) {
+        let b = self.blocks();
+        let own: Vec<bool> = (0..b[0] * b[1] * b[2]).into_par_iter().map(|k| {
+            let c = [k % b[0], k / b[0] % b[1], k / b[0] / b[1]].map(|c| c * BLOCK);
+            let end = |i: usize| (c[i] + BLOCK).min(self.n[i]);
+            (c[2]..end(2)).any(|z| (c[1]..end(1)).any(|y| { let r = (z * self.n[1] + y) * self.n[0]; self.thick[r + c[0]..r + end(0)].iter().any(|t| t[0] > 1e-3) }))
+        }).collect();
+        self.full = (0..own.len()).into_par_iter().map(|k| {
+            let c = [k % b[0], k / b[0] % b[1], k / b[0] / b[1]];
+            let near = |i: usize| c[i].saturating_sub(1)..(c[i] + 2).min(b[i]);
+            near(2).any(|z| near(1).any(|y| near(0).any(|x| own[(z * b[1] + y) * b[0] + x])))
+        }).collect();
+    }
+
+    /// Whether there may be smoke within a block's width of `p`.
+    fn thereabouts(&self, p: Vec3) -> bool {
+        let b = self.blocks();
+        let j = ((p - self.lo) / (self.cell * BLOCK as f32)).max(Vec3::ZERO);
+        self.full[((j.z as usize).min(b[2] - 1) * b[1] + (j.y as usize).min(b[1] - 1)) * b[0] + (j.x as usize).min(b[0] - 1)]
     }
 
     /// Light left on the way out through the cloud.
@@ -492,6 +588,10 @@ impl Smoke {
         let step = self.cell * 2.0;
         let (mut t, mut sum) = (t0 + step * r.f(), 0.0);
         while t < t1 && sum < 6.0 {
+            if !self.thereabouts(o + d * t) {
+                t += self.cell * BLOCK as f32;
+                continue;
+            }
             let j = ((o + d * t - self.lo) / self.cell).max(Vec3::ZERO);
             let (x, y, z) = ((j.x as usize).min(self.n[0] - 1), (j.y as usize).min(self.n[1] - 1), (j.z as usize).min(self.n[2] - 1));
             sum += self.thick[(z * self.n[1] + y) * self.n[0] + x][0] * step;
@@ -526,6 +626,9 @@ impl Smoke {
         let lit: Vec<f32> = (0..self.thick.len()).into_par_iter().map(|k| {
             let (x, y, z) = (k % me.n[0], k / me.n[0] % me.n[1], k / me.n[0] / me.n[1]);
             let p = me.lo + (Vec3::new(x as f32, y as f32, z as f32) + 0.5) * me.cell;
+            if me.thick[k][0] < 1e-3 && !me.thereabouts(p) {
+                return 1.0;
+            }
             let mut sum = 0.0;
             for i in 1..40 {
                 let q = p + sun * (me.cell * 1.3 * i as f32);
@@ -558,6 +661,10 @@ impl Smoke {
         let (mut out, mut left) = (Vec3::ZERO, 1.0f32);
         let mut t = t0 + step * r.f();
         while t < t1 && left > 0.01 {
+            if !self.thereabouts(o + d * t) {
+                t += self.cell * BLOCK as f32;
+                continue;
+            }
             let ([k, white], lit) = self.read(o + d * t);
             if k > 1e-3 {
                 let s = (-k * step).exp();
@@ -655,9 +762,15 @@ fn shade(s: &Spot, v: Vec3, l: Vec3) -> (Vec3, f32) {
         diff = diff * (1.0 - 0.45 * k.sheen * nv) + (k.base * 1.6 + 0.02) / PI * (k.sheen * edge * 1.7);
     }
     let out = (diff + f * d * smith(nv, nl, a)) * under + Vec3::splat(fc * dc * smith(nv, nl, ac));
+    let out = if k.pile > 0.0 {
+        let soft = matsynth::pile::glance(&k.fibre, k.base.to_array(), k.nap.to_array(), s.n.to_array(), v.to_array(), l.to_array());
+        (out * nl).lerp(Vec3::from(soft), k.pile)
+    } else {
+        out * nl
+    };
     let (pc, ps) = lobes(k, nv);
     let half = nh / (4.0 * vh).max(1e-4);
-    (out * nl, (1.0 - pc - ps) * nl / PI + ps * d * half + pc * dc * half)
+    (out, (1.0 - pc - ps) * nl / PI + ps * d * half + pc * dc * half)
 }
 
 fn bounce(s: &Spot, v: Vec3, r: &mut Rng) -> Vec3 {

@@ -64,7 +64,7 @@ pub fn shoot(name: &str, sky_path: &str, out: &str, args: &Args, w: usize, h: us
                 _ => Camera { eye: v(8.0, 3.6, -9.0), at: v(0.0, 1.8, 0.0), fov: 42.0, lens: 0.006, focus: 11.0 },
             };
         }
-        "furniture" | "table" => {
+        "furniture" | "table" | "velvet" => {
             use foreplay_rail::furniture::*;
             use foreplay_rail::look::of;
             let mut m = Model::default();
@@ -79,10 +79,10 @@ pub fn shoot(name: &str, sky_path: &str, out: &str, args: &Args, w: usize, h: us
             m.append(&washstand(0.56), "", stand(v(-1.6, 0.0, 0.5), 0.5));
             m.append(&bookcase(0.9, 1.7, 4), "", shift(0.1, 0.0, -1.7));
             s.stand(&Solid::of(&m, ALL), Affine3A::IDENTITY, &[]);
-            cam = if name == "table" { Camera { eye: v(0.95, 1.38, 0.95), at: v(0.0, 0.84, 0.0), fov: 50.0, lens: 0.003, focus: 1.35 } } else { Camera { eye: v(0.6, 1.75, 4.2), at: v(0.1, 0.62, -0.4), fov: 58.0, lens: 0.004, focus: 4.0 } };
+            cam = if name == "velvet" { Camera { eye: v(0.35, 1.25, 1.75), at: v(1.55, 0.52, -0.25), fov: 40.0, lens: 0.002, focus: 1.9 } } else if name == "table" { Camera { eye: v(0.95, 1.38, 0.95), at: v(0.0, 0.84, 0.0), fov: 50.0, lens: 0.003, focus: 1.35 } } else { Camera { eye: v(0.6, 1.75, 4.2), at: v(0.1, 0.62, -0.4), fov: 58.0, lens: 0.004, focus: 4.0 } };
         }
-        "dining" | "dining-table" | "sleeping-day" | "sleeping-night" | "corridor" | "saloon" | "smoking" | "washroom" => {
-            let car = match name { "dining" | "dining-table" => rooms::dining(), "saloon" | "smoking" => rooms::saloon(), _ => rooms::sleeping("3") };
+        "dining" | "dining-table" | "sleeping-day" | "sleeping-night" | "corridor" | "saloon" | "saloon-seat" | "smoking" | "washroom" => {
+            let car = match name { "dining" | "dining-table" => rooms::dining(), "saloon" | "saloon-seat" | "smoking" => rooms::saloon(), _ => rooms::sleeping("3") };
             println!("{name}: {} parts, {} triangles", car.placed.len(), car.triangles());
             s.stand(&Solid::of(&car, ALL), Affine3A::IDENTITY, &carriage::pose(0.4, [0.0; 2]));
             cam = match name {
@@ -92,6 +92,7 @@ pub fn shoot(name: &str, sky_path: &str, out: &str, args: &Args, w: usize, h: us
                 "sleeping-night" => Camera { eye: v(-0.42, 2.80, 5.80), at: v(0.75, 2.15, 4.3), fov: 76.0, lens: 0.0015, focus: 1.6 },
                 "corridor" => Camera { eye: v(-0.96, 2.62, 8.35), at: v(-1.0, 2.38, 2.0), fov: 50.0, lens: 0.001, focus: 3.0 },
                 "washroom" => Camera { eye: v(-0.45, 2.80, 6.62), at: v(0.80, 2.05, 5.98), fov: 74.0, lens: 0.001, focus: 1.0 },
+                "saloon-seat" => Camera { eye: v(0.55, 2.62, -0.05), at: v(-0.98, 1.92, -1.35), fov: 62.0, lens: 0.002, focus: 1.9 },
                 "smoking" => Camera { eye: v(0.25, 2.75, -3.05), at: v(-0.05, 2.0, -7.0), fov: 66.0, lens: 0.002, focus: 3.0 },
                 _ => Camera { eye: v(-0.25, 2.70, -2.45), at: v(0.10, 2.05, 3.0), fov: 66.0, lens: 0.002, focus: 3.4 },
             };
@@ -165,14 +166,17 @@ pub fn shoot(name: &str, sky_path: &str, out: &str, args: &Args, w: usize, h: us
                     continue;
                 }
                 let go = head + work.speed * k as f32 / args.num("--fps", 24.0);
+                let begun = std::time::Instant::now();
                 let mut now = s.clone();
                 let cloud = shot(&mut now, go, 0.32);
                 now.finish();
+                let built = begun.elapsed().as_secs_f32();
                 let pan = args.num("--pan", 1.0);
                 let to = at.lerp(line.at(go).transform_point3(v(0.0, args.num("--aim", 3.4), -10.0)), pan);
                 let cam = Camera { eye, at: to, fov, lens: 0.0, focus: 0.0 };
                 let film = Studio { scene: &now, sky: &sky, smoke: cloud.as_ref(), haze, haze_high: 350.0, lamps: 1.0, bounces: args.num("--bounces", 3.0) as u32 }.shoot(&cam, w, h, spp, 1 + u64::from(k));
                 crate::raw(&film, &file);
+                println!("frame {k}: built in {built:.1} s, all {:.1} s", begun.elapsed().as_secs_f32());
             }
             if frames > 0 {
                 std::process::exit(0);

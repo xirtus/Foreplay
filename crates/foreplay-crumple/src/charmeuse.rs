@@ -148,7 +148,7 @@ fn cut() -> Cut {
     Cut {
         coupe: Coupe::outline(FORM, [1.420, 2.640], [0.135, 0.820], PILLAR, 2.72, 0.76),
         cell: 0.0095, wide: 1.04, arch, low, nose: front, hood, scuttle, door, sill, roof, deck: none, boot, tail: stern, screen, rear, glass, quarter: holes,
-        vent: None, over: Finish::Second, cloth: (carbon, 1.4), bright: false,
+        vent: None, over: Finish::Second, cloth: (carbon, 1.4), bright: false, behind: None, bed: None,
     }
 }
 
@@ -202,15 +202,16 @@ fn face(b: &mut Bench, nose: &Mesh, all: &Mesh) {
     b.rides("brake duct vane ~", boxed(FORM.front(0.575, 0.248, -0.050), [0.003, 0.050, 0.040], 0.002), Finish::Black, 0.1, "front bumper cover");
     // a blade along the road, and the painted fangs that stand on it
     let edge = |t: f32, z: f32, off: f32| { let y = 0.930 * t; if y < 0.80 { FORM.front(y, z, off) } else { let u = (y - 0.80) / 0.13; let p = FORM.front(0.80, z, off); let q = FORM.side(0.560, z, off); p.lerp(q, u) } };
-    b.sheet("front splitter", Mesh::grid(10, 90, |s, t| { let p = edge(t, 0.170, 0.045 - 0.17 * s); Vec3::new(p.x, 0.142 + 0.004 * s, p.z) }).thick(0.010).both(), Finish::Black, 4.0, 4.5, &carbon());
+    b.sheet("front splitter", Mesh::grid(10, 90, |s, t| { let p = edge(t, 0.170, 0.074 - 0.20 * s); Vec3::new(p.x, 0.142 + 0.004 * s, p.z) }).thick(0.010).both(), Finish::Black, 4.0, 4.5, &carbon());
     b.sheet("front fang ~", Mesh::grid(30, 80, |s, t| {
-        // from the inner edge of the duct round to the wheel
-        let u = 0.480 + 0.520 * t;
-        let foot = edge(u, 0.170, 0.040);
-        let head = edge(u, 0.170 + 0.115 * ease(0.0, 0.10, t) * (0.72 + 0.28 * ease(0.5, 1.0, t)), 0.004);
+        // a point beside the mouth, low under the duct, then a wing that stands off the body at the wheel
+        let u = 0.462 + 0.538 * t;
+        let tall = glide(&[[0.0, 0.030], [0.030, 0.105], [0.065, 0.148], [0.110, 0.120], [0.200, 0.064], [0.320, 0.050], [0.500, 0.066], [0.800, 0.108], [1.0, 0.132]], t);
+        let foot = edge(u, 0.170, 0.078);
+        let head = edge(u, 0.170 + 0.85 * tall, 0.026 + 0.026 * ease(0.35, 0.75, t));
         let p = foot.lerp(head, s);
-        Vec3::new(p.x + 0.018 * (s * (1.0 - s)) * 2.0, 0.150 + (head.y - 0.150) * s * ease(0.0, 0.06, t).max(0.10), p.z)
-    }).drop(|p| { let q = r(p); if q.x < 0.45 { poly(q.y, q.z, &[[0.530, 0.196], [0.660, 0.205], [0.695, 0.265], [0.640, 0.330], [0.510, 0.330]], 0.012) } else { 1.0 } }).thick(0.006), Finish::Paint, 2.0, 1.4, &carbon());
+        Vec3::new(p.x - 0.010 * (s * (1.0 - s)) * 4.0, 0.150 + tall * s, p.z)
+    }).thick(0.006), Finish::Paint, 2.0, 1.4, &carbon());
     b.sheet("front bumper bar", beam(&[c(0.360, -0.62, 0.350), c(0.240, -0.36, 0.330), c(0.205, 0.0, 0.330), c(0.240, 0.36, 0.330), c(0.360, 0.62, 0.350)], 0.022, 0.026), Finish::Under, 2.4, 5.0, &alloy());
     b.sheet("bumper arm ~", beam(&[c(0.250, 0.352, 0.326), c(0.300, 0.350, 0.280), c(0.340, 0.350, 0.230)], 0.014, 0.026), Finish::Under, 2.0, 1.0, &alloy());
     b.rides("nose badge", boxed(FORM.top(0.110, 0.0, 0.002), [0.011, 0.002, 0.018], 0.002), Finish::Steel, 0.05, "hood");
@@ -404,16 +405,16 @@ fn inside(b: &mut Bench) {
     b.stage = 5;
     let m = chassis();
     let tan = Finish::Leather;
-    bucket(b, &Bucket { front: c(1.830, 0.345, 0.300), wide: 0.240, tall: 0.500, lean: 0.235, sewn: Sewn::Quilt, rest: Rest::Whole, hug: 0.060, kg: 9.0 }, 0.140);
+    bucket(b, &Bucket { front: c(1.830, 0.345, 0.250), wide: 0.240, tall: 0.500, lean: 0.235, sewn: Sewn::Quilt, rest: Rest::Whole, hug: 0.060, kg: 9.0 }, 0.140);
     for x in [1.92, 2.18] {
         for y in [0.22, 0.48] { b.bolt("seat shell ~", "floor tub", c(x, y, 0.155), 8.0); }
     }
     // four belts to one buckle over each quilted seat
-    let lap = c(2.110, 0.345, 0.345);
+    let lap = c(2.110, 0.345, 0.295);
     let mut strap = Mesh::default();
     let mut belt = |l: &[Vec3]| strap.add(&Mesh::sweep(&path(l, 0.012), &crate::kit::ellipse(0.024, 0.0016, 16), true, false, |_| Vec3::X, |_| 1.0)).points.len();
     for s in [-1.0f32, 1.0] {
-        belt(&[lap + Vec3::new(0.012 * s, 0.022, 0.0), c(2.235, 0.345 + 0.070 * s, 0.500), c(2.345, 0.345 + 0.085 * s, 0.720), c(2.440, 0.345 + 0.080 * s, 0.790)]);
+        belt(&[lap + Vec3::new(0.012 * s, 0.022, 0.0), c(2.235, 0.345 + 0.070 * s, 0.450), c(2.345, 0.345 + 0.085 * s, 0.670), c(2.440, 0.345 + 0.080 * s, 0.740)]);
     }
     b.rides("harness ~", strap, Finish::Black, 0.8, "seat ~");
     b.rides("harness buckle ~", turned(lap + Vec3::Y * 0.020, Vec3::new(0.0, 0.9, 0.44), &[[0.0, 0.030], [0.012, 0.028], [0.014, 0.0]], 40), Finish::Copper, 0.2, "seat ~");

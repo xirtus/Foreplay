@@ -11,7 +11,7 @@ use bevy_math::{Mat3, Vec3};
 use foreplay_people::{LivingSkin, Person, basis::Basis, living::SkinVertex};
 use foreplay_persona::face_detail::{RegionSample, SkinLook, fbm, skin_albedo, worley2};
 use foreplay_persona::face_space::{EyeGlobe, vertex_normals};
-use foreplay_persona::people_bridge::{PeopleFace, face_rig, people_face, people_hair, people_params};
+use foreplay_persona::people_bridge::{PeopleFace, face_rig, people_face, people_face_styled, people_hair, people_params};
 use foreplay_persona::scalp_hair::{GrownStrand, HairOpacityMap, brow_colour, shade_hair};
 use foreplay_persona::skin_shading::{
     DepthMap, SkinLight, SkinPoint, aces, ambient_occlusion, encode_srgb, ggx, shade_eye, shade_skin,
@@ -71,6 +71,9 @@ pub struct Subject<'a> {
     pub hair_strands: usize,
     /// What the eyes look at; `None` is the camera.
     pub look_at: Option<Vec3>,
+    /// A groomed look (brows, iris, lips, flush, hair colour), such as a
+    /// cast member's; `None` is the person's natural one.
+    pub look: Option<foreplay_persona::face_space::FaceParams>,
 }
 
 impl Subject<'_> {
@@ -267,7 +270,12 @@ pub fn shoot(s: &Subject, shot: &Shot) -> Vec<u8> {
     let (w, h) = (shot.width * shot.samples, shot.height * shot.samples);
     let cam = shot.camera;
     let skin: Vec<[f32; 3]> = s.skin.iter().map(|p| p.to_array()).collect();
-    let face: PeopleFace = people_face(s.person, &skin, s.look_at.unwrap_or(cam.eye).to_array()).expect("face");
+    let look_at = s.look_at.unwrap_or(cam.eye).to_array();
+    let face: PeopleFace = match &s.look {
+        Some(p) => people_face_styled(s.person, &skin, look_at, p),
+        None => people_face(s.person, &skin, look_at),
+    }
+    .expect("face");
     let tris = &face.skin_triangles;
     let nrm = vertex_normals(&s.skin, &s.living.mesh.triangles);
     let mesh = &s.living.mesh;
@@ -301,7 +309,7 @@ pub fn shoot(s: &Subject, shot: &Shot) -> Vec<u8> {
         let dense = |res: usize| 0.000_07 * 1.5 * k * res as f32 / (2.0 * half);
         [(lights[0].dir, 1024), (Vec3::new(0.15, 1.0, 0.35).normalize(), 512)].map(|(d, res)| HairOpacityMap::build(&hair, d, crown, half, res, dense(res)))
     });
-    let params = people_params(s.person);
+    let params = s.look.clone().unwrap_or_else(|| people_params(s.person));
     let mats = Mats {
         s,
         look: s.living.look(),

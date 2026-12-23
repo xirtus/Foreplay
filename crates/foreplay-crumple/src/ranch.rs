@@ -82,7 +82,7 @@ impl Ladder {
                     for d in [-half, half] {
                         let [ry, rh] = self.line(u + d);
                         b.inner(&format!("{name} spring eye {} ~", if d < 0.0 { "ahead" } else { "behind" }), rod(at(u + d, y - 0.045, eye), at(u + d, y + 0.045, eye), 0.020).with(&boxed(at(u + d, 0.5 * (y + ry), 0.5 * (eye + rh - h)), [0.040, 0.5 * (rh - h - eye).abs() + 0.010, 0.016], 0.004)), Finish::Iron, 1.4, &group);
-                        b.bolt(&format!("{name} leaf spring ~"), self.on(u + d), at(u + d, 0.5 * (y + ry), 0.5 * (eye + rh)), 34.0);
+                        b.bolt(&format!("{name} leaf spring ~"), self.on(u + d), at(u + d, 0.5 * (y + ry), 0.5 * (eye + rh)), 60.0);
                     }
                 }
                 Sprung::Coils { y, top } => {
@@ -281,7 +281,9 @@ pub(crate) fn belt(b: &mut Bench, name: &str, post: Vec3, seat: Vec3, foot: Vec3
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn pane(b: &mut Bench, n: &str, glass: &Mesh, both: bool, laminated: bool, kg: f32, seal: [f32; 2], on: &str) {
     let m = if both { glass.both() } else { glass.clone() };
-    let up = if both { Vec3::Y } else { Vec3::X };
+    // the way the seal's thickness lies: out of a pane in the side, or one in the back
+    let (lo, hi) = m.points.iter().fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p.z), h.max(p.z)));
+    let up = if both { Vec3::Y } else if hi - lo < 0.10 { Vec3::Z } else { Vec3::X };
     let (of, look) = if laminated { (crate::kit::laminated(), Finish::Glass) } else { (crate::kit::toughened(), Finish::Pane) };
     // "front door glass ~" has its seal "front door glass seal ~"
     let ring = if let Some(k) = n.strip_suffix(" ~") { format!("{k} seal ~") } else { format!("{n} seal") };
