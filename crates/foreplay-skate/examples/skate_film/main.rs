@@ -10,6 +10,7 @@
 //! cargo run --release -p foreplay-skate --example skate_film -- film OUT WIDTH [SHOT..]
 //! cargo run --release -p foreplay-skate --example skate_film -- still OUT WIDTH SHOT SECOND..
 //! ```
+//! `feet` is `still` close on the feet, `slow` the same five times slower.
 //! `park` draws parks from above, `sheet` small stills of one shot side by
 //! side, `still` single pictures, `film` numbered frames for ffmpeg.
 
@@ -524,7 +525,7 @@ fn main() {
             }
             assert!(!fell, "somebody falls: move the shot");
         }
-        "sheet" | "film" | "still" | "feet" => {
+        "sheet" | "film" | "still" | "feet" | "slow" => {
             let parks = [shots::spec(), shots::big()].map(|s| Park::grow(&s));
             let list = shots::all(&parks);
             let quick = what == "sheet" && number(5, 0.0) > 0.0;
@@ -536,7 +537,7 @@ fn main() {
             let picked = |i: usize, s: &Shot| {
                 let from = if what == "sheet" {
                     args.get(2..3)
-                } else if what == "still" || what == "feet" {
+                } else if ["still", "feet", "slow"].contains(&what) {
                     args.get(3..4)
                 } else {
                     args.get(3..)
@@ -563,8 +564,11 @@ fn main() {
                 let (w, still) = parks[usize::from(s.big)].as_ref().expect("a park");
                 let actor = &mut cast[s.who];
                 let mut take = Take::new(&w.park, s, actor.body.scale);
-                if what == "feet" {
+                if what == "feet" || what == "slow" {
                     take.view = shots::View::Feet;
+                }
+                if what == "slow" {
+                    take.slow(5.0);
                 }
                 eprintln!("{}", take.report(s));
                 if what == "film" {
@@ -604,7 +608,7 @@ fn main() {
                             }
                         },
                     );
-                } else if what == "still" || what == "feet" {
+                } else if ["still", "feet", "slow"].contains(&what) {
                     let wide = number(2, 1280.0) as usize;
                     let f = Frame {
                         wide,

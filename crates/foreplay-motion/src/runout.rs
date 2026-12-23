@@ -42,6 +42,8 @@ struct Foot {
     stood: f32,
     /// Heel up over the ball (`rad`).
     heel: f32,
+    /// Only steps down under the hips.
+    short: bool,
 }
 
 /// A body running out its speed.
@@ -92,6 +94,7 @@ impl Runout {
             print: (from.pos[l.ankle], yaw_of(from.rot[l.ankle])),
             stood: 0.0,
             heel: 0.0,
+            short: false,
         });
         let ankle = -(skeleton.offsets[l.toe].y + end);
         Some(Self {
@@ -153,7 +156,12 @@ impl Runout {
         // Side by side when it stops, near one line at a run.
         let apart = 0.115 - 0.055 * (speed / 4.0).min(1.0);
         let p = self.hips + self.velocity * (ahead + lead) + side * apart * self.leg / 0.84;
-        p.with_y(ground(p.with_y(self.hips.y)) + self.ankle)
+        // The whole foot goes on one side of an edge: past it, or short of it.
+        let dir = Quat::from_rotation_y(self.way) * Vec3::Z;
+        let floor = |by: f32| ground((p + dir * by).with_y(self.hips.y));
+        let edge = |by: f32| (floor(by) - floor(0.0)).abs() > 0.05;
+        let by = if edge(-0.09) { 0.11 } else if edge(0.20) { -0.14 } else { 0.0 };
+        (p + dir * by).with_y(floor(by) + self.ankle)
     }
 
     /// On by `dt`; `ground` is the floor's height below a point.
@@ -197,7 +205,7 @@ impl Runout {
             let mut foot = self.feet[k];
             if let Some((t, whole)) = foot.swing {
                 let t = t + dt;
-                let lead = (0.55 * whole).min(0.40 * self.leg / speed.max(0.1));
+                let lead = if foot.short { 0.05 } else { (0.55 * whole).min(0.40 * self.leg / speed.max(0.1)) };
                 let to = self.wanted(k, (whole - t).max(0.0), lead, ground);
                 let s = t / whole;
                 // Up first, then ahead: over the edge before it gets there.
@@ -205,13 +213,17 @@ impl Runout {
                 let go = smooth(s);
                 let climb = if to.y > foot.from.0.y { smooth(s * 1.9) } else { smooth(s * 1.6 - 0.6) };
                 foot.at = foot.from.0.lerp(to, go);
+                // Round the standing leg, not through it.
+                let out = Quat::from_rotation_y(self.way) * Vec3::X * self.skeleton.offsets[self.legs[k].hip].x.signum();
+                let beside = (foot.at - self.hips).dot(out);
+                foot.at += out * (0.10 - beside).clamp(0.0, 0.12) * (std::f32::consts::PI * s.min(1.0)).sin();
                 foot.at.y = foot.from.0.y + (to.y - foot.from.0.y) * climb + lift;
                 // Toes trail, then come up to meet the ground.
                 let run = (speed / 3.0).min(1.0);
-                let pitch = 0.75 * run * (1.0 - smooth(s * 1.8)) * smooth(s * 6.0) - 0.20 * run * smooth(s * 2.0 - 1.0);
+                let pitch = if foot.short { 0.25 } else { 0.55 } * run * (1.0 - smooth(s * 1.8)) * smooth(s * 6.0) - 0.20 * run * smooth(s * 2.0 - 1.0);
                 let out = 0.12 * self.skeleton.offsets[self.legs[k].hip].x.signum();
                 let flat = Quat::from_rotation_y(self.way + out);
-                foot.turn = foot.from.1.slerp(flat * Quat::from_rotation_x(pitch), smooth(s * 2.6));
+                foot.turn = foot.from.1.slerp(flat * Quat::from_rotation_x(pitch), smooth(s * 1.7));
                 foot.swing = Some((t, whole));
                 if t >= whole {
                     foot = Foot { at: to, turn: foot.turn, swing: None, print: (to, self.way + out), stood: dt, heel: 0.0, ..foot };
@@ -234,6 +246,11 @@ impl Runout {
                 foot.at = at + flat * ball - turn * ball;
             }
             // Time to lift it?
+            let first = Quat::from_rotation_y(self.way) * Vec3::Z;
+            let front = !came && {
+                let (a, b) = (foot.at.dot(first), self.feet[1 - k].from.0.dot(first));
+                a > b || (a == b && k == 0)
+            };
             let behind = (self.hips - foot.at).dot(Quat::from_rotation_y(self.way) * Vec3::Z);
             let home = self.wanted(k, 0.0, 0.0, ground);
             let misplaced = home.with_y(0.0).distance(foot.at.with_y(0.0)) > NEAR || wrap_pi(foot.print.1 - self.way).abs() > 0.5;
@@ -242,12 +259,19 @@ impl Runout {
             let go = if came {
                 (other_down && behind > -0.05 && (speed > 0.25 || misplaced) && foot.stood >= other.stood) || stretched || (other_down && misplaced && speed <= 0.25 && foot.stood > 0.12)
             } else {
-                // Off whatever stopped: the foot behind goes first.
-                let far = (self.hips - other.at).dot(Quat::from_rotation_y(self.way) * Vec3::Z);
-                (behind > far || (behind == far && k == 0)) && self.clock > 0.02 && other.swing.is_none() || other_down || self.clock > 0.13
+                // Off whatever stopped. The front foot steps down under the
+                // weight as it comes over, the back one swings past it.
+                front || other_down || self.clock > 0.06 + 0.10 * (1.0 - (speed / 2.0).min(1.0))
             };
             if go {
-                let whole = (0.36 - 0.035 * speed).clamp(0.20, 0.36);
+                let whole = if came {
+                    (0.36 - 0.035 * speed).clamp(0.20, 0.36)
+                } else if front {
+                    (0.25 - 0.022 * speed).clamp(0.14, 0.25)
+                } else {
+                    (0.38 - 0.022 * speed).clamp(0.25, 0.38)
+                };
+                foot.short = !came && front;
                 foot.from = (foot.at, foot.turn);
                 foot.swing = Some((0.0, whole));
             }
