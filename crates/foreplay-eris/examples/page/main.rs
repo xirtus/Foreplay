@@ -178,6 +178,13 @@ mod live {
             out
         }
 
+        /// Streets where something happened to people lately, two numbers each: the
+        /// road, and how bad it is.
+        pub fn rough(&self) -> Vec<f32> {
+            let streets = self.w.streets.iter().filter(|(_, s)| s.bad > 0.2);
+            streets.flat_map(|(&r, s)| [r as f32, s.bad]).collect()
+        }
+
         /// Couples who are close now, three numbers each: how, and where.
         /// 0 tender, 1 kissing, 2 dancing, 3 arguing, 4 asleep side by side.
         pub fn close(&self) -> Vec<f32> {

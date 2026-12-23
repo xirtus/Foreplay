@@ -2,21 +2,24 @@
   "id": "dromedary",
   "name": "Dromedary camels",
   "category": "character",
-  "summary": "Camels grown from their anatomy: rib cage, hump, sweeping neck and long legs in one skin, any moment of the pacing walk, four coats, with saddle cloth, packs, halter and lead rope.",
+  "summary": "Camels grown from their anatomy on foreplay-fauna's body: skeleton, working muscles, hump, carved nostrils and split lip, padded feet, one skin; walk, pace, gallop and kneeling, four coats, with saddle, girth, reins, saddle cloth, packs, halter and lead rope.",
   "status": "experimental",
   "crate": "foreplay-polyamour",
   "paths": [
-    "crates/foreplay-polyamour/src/dromedary.rs"
+    "crates/foreplay-polyamour/src/dromedary.rs",
+    "crates/foreplay-polyamour/src/dromedary/ridden.rs"
   ],
   "entry": [
     "dromedary::camel",
     "dromedary::CamelSpec",
-    "dromedary::rope"
+    "dromedary::rope",
+    "dromedary::ridden::Ridden"
   ],
   "used_by": [],
   "controls": {},
   "depends": [
-    "polyamour"
+    "polyamour",
+    "fauna"
   ],
   "tags": [
     "sandbox",

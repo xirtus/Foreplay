@@ -12,6 +12,7 @@ use crate::living::trust::Vow;
 use crate::living::ways::{Craving, Injury};
 use bevy_math::Vec2;
 use foreplay_ai::living_routines::Chronotype;
+use serde::{Deserialize, Serialize};
 
 pub type Id = u32;
 /// Seconds since the world began, on Monday at midnight.
@@ -437,10 +438,14 @@ pub enum Why {
     Belongs,
     Strikes,
     SmellsFood,
+    GoesRound,
+    NotAlone,
+    Escorts,
+    Season,
 }
 
 impl Why {
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 40] = [
         Self::Hungry,
         Self::Thirsty,
         Self::Tired,
@@ -477,6 +482,10 @@ impl Why {
         Self::Belongs,
         Self::Strikes,
         Self::SmellsFood,
+        Self::GoesRound,
+        Self::NotAlone,
+        Self::Escorts,
+        Self::Season,
     ];
 
     pub fn words(self) -> &'static str {
@@ -514,6 +523,10 @@ impl Why {
             Self::Belongs => "one of them",
             Self::Strikes => "on strike",
             Self::SmellsFood => "smells food",
+            Self::GoesRound => "keeps clear of a bad street",
+            Self::NotAlone => "has a friend along",
+            Self::Escorts => "sees a friend home",
+            Self::Season => "the time of year for it",
             Self::Promised => "gave their word",
             Self::Grieves => "says goodbye",
             Self::Idea => "cannot let go of an idea",
@@ -619,7 +632,7 @@ pub struct Being {
     pub(crate) pressed: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Trade {
     Cook,
     Clerk,
@@ -916,7 +929,7 @@ impl Person {
 }
 
 /// One post at one employer.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Job {
     pub place: PlaceId,
     pub trade: Trade,
@@ -963,7 +976,7 @@ impl Job {
 }
 
 /// A shop, mill or office that employs people.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Firm {
     pub place: PlaceId,
     pub boss: Option<Id>,
@@ -987,7 +1000,7 @@ impl Firm {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Carcass {
     pub place: PlaceId,
     pub pos: Vec2,
@@ -998,7 +1011,7 @@ pub struct Carcass {
 }
 
 /// A crime somebody told the police about.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Case {
     pub crime: EventId,
     pub town: u16,

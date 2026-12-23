@@ -9,12 +9,14 @@
 
 use crate::living::land::{PlaceId, PlaceKind};
 use crate::living::life::*;
+use crate::living::moving::Push;
 use crate::living::rng::Rng;
 use crate::living::story::What;
 use crate::living::world::{Purse, World};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Owner {
     Person(Id),
     Town(u16),
@@ -33,7 +35,7 @@ pub const AWAY: [&str; 5] = [
 const BANK: Owner = Owner::Away(4);
 
 /// A building and the paper that goes with it. All money in cents.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Estate {
     pub owner: Owner,
     /// How many can live here. A shop is let whole.
@@ -114,6 +116,7 @@ impl World {
         let base = match p.kind {
             PlaceKind::Home => {
                 13_000.0
+                    * self.land.towns[p.town as usize].worth
                     * (0.85
                         + 0.3 * (-away(PlaceKind::Grocery) / 200.0).exp()
                         + 0.35 * (-away(PlaceKind::College) / 150.0).exp())
@@ -127,7 +130,7 @@ impl World {
             // in the middle of a city.
             _ => 60_000.0 * city * city,
         };
-        base as i64 / 100 * 100
+        (base * (1.0 - 0.35 * self.rough(place))) as i64 / 100 * 100
     }
 
     /// Hands out the deeds of a town that has been there for a while.
@@ -231,7 +234,7 @@ impl World {
     }
 
     /// How many sleep in each house, children too.
-    fn roofs(&self) -> BTreeMap<PlaceId, usize> {
+    pub(crate) fn roofs(&self) -> BTreeMap<PlaceId, usize> {
         let mut roofs = BTreeMap::new();
         for id in 0..self.beings.len() as Id {
             if self.is_person(id)
@@ -270,7 +273,9 @@ impl World {
                     let at = |p: PlaceId| self.land.places[p as usize].pos;
                     at(n).distance(at(h))
                 });
-                let bad = e.rent as f32 / 14_000.0 + taken as f32 * 0.25 + far / 700.0;
+                let bad = e.rent as f32 / 14_000.0 + taken as f32 * 0.25 + far / 700.0
+                    // Those with money can be choosy.
+                    + self.rough(h) * (0.5 + 1.5 * (p.money as f32 / 200_000.0).min(1.0));
                 Some((h, bad))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
@@ -296,6 +301,7 @@ impl World {
             self.new_rent(place, town, &roofs);
         }
         self.studio_week(people);
+        self.moving_week(people);
         for t in 0..self.land.towns.len() as u16 {
             self.sell_a_house(t, people);
             self.move_away(t, people);
@@ -415,7 +421,7 @@ impl World {
             Owner::Away(_) => 1.0,
         };
         let ask = if home {
-            1.0 + (tight - 0.7) * greed * 0.5
+            1.0 + (tight - 0.7) * greed * 0.5 - 0.3 * self.rough(place)
         } else {
             1.0 + 0.04 * greed
         };
@@ -575,6 +581,9 @@ impl World {
         let Some(id) = goes.filter(|_| self.rng.chance(0.4)) else {
             return;
         };
+        if self.city.is_some() && self.leaves_for(id, Push::Idle) {
+            return;
+        }
         let at = self.beings[id as usize].at;
         let why = self.beings[id as usize].threads.work;
         self.note(What::LeftTown, id, None, None, why, 0);

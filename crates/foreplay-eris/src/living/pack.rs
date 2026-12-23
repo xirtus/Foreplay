@@ -1026,6 +1026,7 @@ impl World {
         }
         held.extend(self.cases.iter().map(|c| c.crime));
         held.extend(self.carcasses.iter().map(|c| c.event));
+        held.extend(self.streets.values().map(|s| s.event));
         held.extend(self.lying.values().flatten().map(|p| p.event));
         held.extend(self.funerals.iter().map(|f| f.because));
         held.extend(self.parties.iter().map(|p| p.because));
@@ -1062,6 +1063,70 @@ impl World {
             person(&mut s, &mut p);
         }
         s.out.into()
+    }
+
+    /// Everybody, one after the other. Of the dead only the name is left.
+    pub(crate) fn pack_all(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (id, b) in self.beings.iter().enumerate() {
+            // The last days of somebody can still matter to those who mourn.
+            let past = !b.alive && b.felt + 5 * DAY < self.now;
+            out.push(u8::from(past));
+            if past {
+                let mut s = Press {
+                    out,
+                    from: None,
+                    now: self.now,
+                    book: &self.book,
+                    me: 0,
+                    dice: 0,
+                };
+                if matches!(b.soul, Soul::Person(_)) {
+                    name(&mut s, &mut b.name.clone());
+                }
+                out = s.out;
+            } else {
+                out.extend(self.pack(id as Id));
+            }
+        }
+        out
+    }
+
+    /// Reads what [`World::pack_all`] wrote into an empty world.
+    pub(crate) fn unpack_all(&mut self, souls: &[u8], packed: &[u8]) {
+        let mut at = 0;
+        for (id, &soul) in souls.iter().enumerate() {
+            let id = id as Id;
+            let soul = match soul {
+                0 => {
+                    self.folk.push(Person::blank());
+                    Soul::Person(self.folk.len() as u32 - 1)
+                }
+                s => Soul::Animal(Species::ALL[s as usize - 1]),
+            };
+            self.being(String::new(), soul, 0, 0);
+            let past = packed[at] == 1;
+            at += 1;
+            if past {
+                let mut s = Press {
+                    out: Vec::new(),
+                    from: Some((packed, at)),
+                    now: self.now,
+                    book: &self.book,
+                    me: 0,
+                    dice: 0,
+                };
+                let b = &mut self.beings[id as usize];
+                match soul {
+                    Soul::Animal(k) => b.name = k.nature().name.to_string(),
+                    Soul::Person(_) => name(&mut s, &mut b.name),
+                }
+                at = s.from.map_or(at, |f| f.1);
+                (b.alive, b.health, b.felt) = (false, 0.0, 0);
+            } else {
+                at += self.unpack_from(id, &packed[at..]);
+            }
+        }
     }
 
     /// The whole book in few bytes. The numbers of the events stay the same.
@@ -1108,6 +1173,11 @@ impl World {
     /// Puts a being back as [`World::pack`] wrote it down, at the same time of the
     /// same world.
     pub fn unpack(&mut self, id: Id, packed: &[u8]) {
+        self.unpack_from(id, packed);
+    }
+
+    /// The same, from the start of something longer. Returns how much was read.
+    fn unpack_from(&mut self, id: Id, packed: &[u8]) -> usize {
         let mut b = self.beings[id as usize].clone();
         let mut p = Person::blank();
         let mut s = Press {
@@ -1121,8 +1191,12 @@ impl World {
         being(&mut s, &mut b, id);
         if self.is_person(id) {
             person(&mut s, &mut p);
+        }
+        let read = s.from.map_or(0, |f| f.1);
+        if self.is_person(id) {
             *self.who_mut(id) = p;
         }
         self.beings[id as usize] = b;
+        read
     }
 }

@@ -160,7 +160,7 @@ impl World {
     }
 
     /// Gets away from here.
-    fn leave(&mut self, id: Id) {
+    pub(crate) fn leave(&mut self, id: Id) {
         let b = &self.beings[id as usize];
         if !b.alive || b.trip.is_some() {
             return;
@@ -228,7 +228,6 @@ impl World {
 
     /// Has waited here for somebody alone.
     pub(crate) fn mug(&mut self, id: Id, here: PlaceId) {
-        let why = self.beings[id as usize].threads.money;
         let around = self.witnesses(here, id, id);
         let Some(&victim) = around
             .iter()
@@ -239,6 +238,12 @@ impl World {
         if self.who(id).likes(victim) > 0.2 || around.len() > 5 {
             return;
         }
+        self.rob(id, victim, here);
+    }
+
+    /// `id` wants the money of `victim`.
+    pub(crate) fn rob(&mut self, id: Id, victim: Id, here: PlaceId) {
+        let why = self.beings[id as usize].threads.money;
         let v = self.who(victim).nature;
         let fights_back = v.bold + v.hot * 0.4 + self.rng.range(-0.3, 0.3) > 0.85;
         if fights_back {
@@ -404,7 +409,10 @@ impl World {
         ];
         let k = beat[self.rng.below(if dark(self.now) > 0.5 { 5 } else { 6 })];
         let all: Vec<PlaceId> = self.land.in_town(town, k).collect();
-        if let Some(&place) = all.get(self.rng.below(all.len())) {
+        let usual = all.get(self.rng.below(all.len())).copied();
+        // Half of the time where the most has happened.
+        let worst = self.worst_corner(town).filter(|_| self.rng.chance(0.5));
+        if let Some(place) = worst.or(usual) {
             self.set_off(
                 id,
                 Plan {

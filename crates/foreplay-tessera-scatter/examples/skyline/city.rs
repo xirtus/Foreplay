@@ -58,8 +58,17 @@ pub fn material(s: Stuff) -> u32 {
     }
 }
 
-/// Gentle rise and fall of the city ground, zero at the origin.
+type Land = Box<dyn Fn(f64, f64) -> f64 + Send + Sync>;
+
+/// Land of another map to build on. Set it before anything is laid.
+#[allow(dead_code)]
+pub static LAND: std::sync::OnceLock<Land> = std::sync::OnceLock::new();
+
+/// Gentle rise and fall of the city ground, zero at the origin, or the height of [`LAND`].
 pub fn ground(x: f64, z: f64) -> f64 {
+    if let Some(land) = LAND.get() {
+        return land(x, z);
+    }
     let g = |x: f64, z: f64| 0.9 * (x / 210.0).sin() + 0.6 * (z / 150.0 + 0.7).sin() + 0.25 * ((x + z) / 70.0).sin();
     g(x, z) - g(0.0, 0.0)
 }
@@ -76,7 +85,8 @@ pub struct Road {
 pub struct Grid {
     pub avenues: Vec<Road>,
     pub streets: Vec<Road>,
-    pub extent: f64,
+    /// The city's edges: x0, x1, z0, z1.
+    pub area: [f64; 4],
     /// No streets or blocks west of this (a park).
     pub west: f64,
 }
@@ -88,10 +98,10 @@ impl Grid {
         let mut zs: Vec<(f64, f64)> = self.streets.iter().map(|r| (r.mid - r.half, r.mid + r.half)).collect();
         xs.sort_by(|a, b| a.0.total_cmp(&b.0));
         zs.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let e = self.extent;
-        let cuts = |v: &[(f64, f64)]| {
+        let [x0, x1, z0, z1] = self.area;
+        let cuts = |v: &[(f64, f64)], lo: f64, e: f64| {
             let mut out = Vec::new();
-            let mut at = -e;
+            let mut at = lo;
             for &(a, b) in v {
                 if a > at {
                     out.push((at, a));
@@ -103,7 +113,7 @@ impl Grid {
             }
             out
         };
-        let (bx, bz) = (cuts(&xs), cuts(&zs));
+        let (bx, bz) = (cuts(&xs, x0, x1), cuts(&zs, z0, z1));
         let bx: Vec<(f64, f64)> = bx.into_iter().filter(|b| b.0 >= self.west - 1.0).collect();
         bx.iter().flat_map(|&(x0, x1)| bz.iter().map(move |&(z0, z1)| [x0, x1, z0, z1])).collect()
     }
@@ -148,7 +158,7 @@ fn surface(x0: f64, x1: f64, z0: f64, z1: f64, step: f64, lift: &dyn Fn(f64, f64
 /// and fine steps are laid only within `reach` of it.
 /// `open`: lots [x0, x1, z0, z1] left unpaved, where a building lays its own plaza.
 pub fn streets(s: &mut Scene, g: &Grid, near: DVec2, reach: f64, open: &[[f64; 4]]) {
-    let e = g.extent;
+    let [x0, x1, z0, z1] = g.area;
     for r in &g.avenues {
         let crown = |x: f64, z: f64, r: &Road| {
             let d = if r.along_x { z - r.mid } else { x - r.mid };
@@ -156,9 +166,9 @@ pub fn streets(s: &mut Scene, g: &Grid, near: DVec2, reach: f64, open: &[[f64; 4
         };
         let rr = *r;
         let m = if r.along_x {
-            surface(-e, e, r.mid - r.half, r.mid + r.half, 4.0, &|x, z| crown(x, z, &rr), Some((true, r.mid, r.half)))
+            surface(x0, x1, r.mid - r.half, r.mid + r.half, 4.0, &|x, z| crown(x, z, &rr), Some((true, r.mid, r.half)))
         } else {
-            surface(r.mid - r.half, r.mid + r.half, -e, e, 4.0, &|x, z| crown(x, z, &rr), Some((false, r.mid, r.half)))
+            surface(r.mid - r.half, r.mid + r.half, z0, z1, 4.0, &|x, z| crown(x, z, &rr), Some((false, r.mid, r.half)))
         };
         s.once(&m, mat::ASPHALT, DVec3::ZERO, 0.0);
     }
@@ -166,7 +176,7 @@ pub fn streets(s: &mut Scene, g: &Grid, near: DVec2, reach: f64, open: &[[f64; 4
     let mut av: Vec<(f64, f64)> = g.avenues.iter().map(|r| (r.mid - r.half, r.mid + r.half)).collect();
     av.sort_by(|a, b| a.0.total_cmp(&b.0));
     for r in &g.streets {
-        let mut at = g.west.max(-e);
+        let mut at = g.west.max(x0);
         let mut runs = Vec::new();
         for &(a, b) in &av {
             if b <= at {
@@ -175,7 +185,7 @@ pub fn streets(s: &mut Scene, g: &Grid, near: DVec2, reach: f64, open: &[[f64; 4
             runs.push((at, a));
             at = b;
         }
-        runs.push((at, e));
+        runs.push((at, x1));
         for (a, b) in runs {
             if b - a < 1.0 {
                 continue;

@@ -293,6 +293,59 @@ ground, for a game to draw.
 Quarrels, drunk nights and illness now come from something as well: bad days, hunger,
 whoever was ill nearby, or the winter.
 
+## Dangerous places, and living off the land
+
+`living::danger`.
+
+- People learn to fear a place as animals do: from what happened to them, what they
+  saw and what they were told. It is worse in the dark and fades over weeks.
+- Whoever is afraid goes round (`Land::route_round`), takes the car, or has a friend
+  walk along. Nobody goes for fun to where they are afraid.
+- Robbers wait where many pass at night and nobody caught them before. A gang makes
+  people pay to get past its corner. The police walk where the most happened
+  (`World::streets`).
+- In the woods and meadows there are berries and mushrooms from spring to the first
+  frost, for people and bears alike. Some mushrooms are the wrong ones.
+- Some people hunt deer in autumn, or at any time when they have nothing to eat. What
+  they leave feeds others, and what was near stays away for days.
+
+## Good streets, bad streets, and a whole city
+
+`living::moving`, `living::city`, `living::fold`.
+
+- What happens in a street gives it a name (`World::rough`) that lasts for weeks.
+  Rents follow the name. Those who are afraid and can pay move away, those who are
+  short move to where it is cheap.
+- A `City` is any number of quarters, each a `World` of its own with its own shops,
+  school, police and gossip. Families move between them, for safety, work, a lower
+  rent or something better, and take their children, savings and skills along.
+- Quarters near the player live with the clock (`City::watch`, `City::open`). The
+  others are folded into bytes (`World::fold`) and live a day at a time, side by side
+  on all cores, never more than two days behind.
+- Measured: 1.2 million people in 4,000 quarters need about 75 seconds of a 4-core
+  machine for a game day (an hour of play). A quarter that has lived for five months
+  takes some 670 bytes a person, history and streets included.
+- Not yet: working or shopping in another quarter than one's own.
+
+```
+cargo run --release -p foreplay-eris --example city -- 16 60 60
+```
+
+### On a map of your own
+
+`living::plan`. A game with its own map lists its junctions, roads, buildings and
+wild places in a `Plan`. `Plan::cut(150)` makes neighborhoods of about 150 homes of
+it, and `City::on(seed, &cuts)` lets people live there.
+
+- Each neighborhood keeps to one district and takes that district's prices. Hamlets
+  join the nearest one. Houses with flats get a home on every floor.
+- Every neighborhood needs food, work, a clinic, the police and somewhere to sit in the
+  evening. Where the map has none, a house in the middle becomes one, or a house on the
+  edge for a workshop. `Cut::places` says which building each place is in, so the game
+  can hang out the right sign.
+- Roads keep their bends and every place keeps its position. Buildings on a path or on
+  a road that leads nowhere go by the nearest real road.
+
 ## A million people
 
 `living::pack`.

@@ -12,14 +12,14 @@
 //! that dial stiffens fat too, and tensing a thigh does not firm a belly.
 
 use crate::{Activity, GROUPS, Group, Physiology, Subject};
-use foreplay_people::{Bulge, Flex, Load, MUSCLE_GROUPS, MuscleRig, Person, PoseSpec};
+use foreplay_people::{Bulge, Flex, Load, MUSCLE_GROUPS, MuscleRig, MuscleState, Person, PoseSpec};
 
 /// The joint whose endurance a muscle group is counted with.
 #[must_use]
 pub fn joint_of(muscle_group: &str) -> Group {
     match muscle_group {
         "calf_muscles" => Group::Ankle,
-        "quads" | "hamstrings" | "adductors" | "glutes" => Group::Knee,
+        "quads" | "hamstrings" | "adductors" | "glutes" | "hip_flexors" => Group::Knee,
         "lower_back" | "abs" | "obliques" | "serratus" => Group::Trunk,
         "pecs" | "delts" | "traps" | "rear_shoulder" | "lats" => Group::Shoulder,
         "biceps" | "triceps" => Group::Elbow,
@@ -38,6 +38,21 @@ pub fn effort_of(flex: &Flex) -> [f32; GROUPS] {
         *e = e.max(sides[0]).max(sides[1]);
     }
     out
+}
+
+/// How much of each muscle group is at work: its muscles' efforts weighed by
+/// their strength. One small muscle at its limit does not tire a whole joint.
+#[must_use]
+pub fn shared(rig: &MuscleRig, states: &[MuscleState]) -> Flex {
+    let (mut sum, mut all) = (Flex::default(), Flex::default());
+    for (s, m) in rig.strands.iter().zip(states) {
+        sum[s.group][s.side] += m.effort * s.strength;
+        all[s.group][s.side] += s.strength;
+    }
+    for (a, b) in sum.iter_mut().flatten().zip(all.iter().flatten()) {
+        *a /= b.max(1.0e-6);
+    }
+    sum
 }
 
 /// A person's insides driven by what their muscles are doing.
@@ -79,10 +94,21 @@ impl FlexingBody {
         let mats = person.bone_matrices(pose)?;
         let mut states = rig.read(person, &mats, flex, load);
         let mut doing = *doing;
-        for (e, asked) in doing.effort.iter_mut().zip(effort_of(&rig.groups(&states))) {
+        for (e, asked) in doing
+            .effort
+            .iter_mut()
+            .zip(effort_of(&shared(rig, &states)))
+        {
             *e = e.max(asked);
         }
         self.inside.advance(dt, &doing);
+        // A flex on purpose fades as the muscle tires, and its bulge with it.
+        let mut left = *flex;
+        for (name, sides) in MUSCLE_GROUPS.iter().zip(&mut left) {
+            let most = self.inside.fatigue[joint_of(name)].capacity();
+            *sides = sides.map(|e| e.min(most));
+        }
+        states = rig.read(person, &mats, &left, load);
         for (state, strand) in states.iter_mut().zip(&rig.strands) {
             let joint = joint_of(MUSCLE_GROUPS[strand.group]);
             state.effort = state.effort.min(self.inside.fatigue[joint].capacity());

@@ -181,9 +181,10 @@ impl Skin {
             let t = (q - axis.head / self.size).dot(along);
             let up = n.dot(vec3(0.0, along.z, -along.y));
             // The short dark velvet of the muzzle and round the eye.
-            let velvet = smooth(0.44, 0.52, t + w * 0.012);
-            blend(&mut c, BARE.lerp(paint.body * 0.5, 0.3), velvet * 0.85);
-            hair *= 1.0 - 0.6 * velvet;
+            let velvet = smooth(0.39, 0.475, t - up * 0.02 + w * 0.012);
+            let grey = vec3(0.058, 0.050, 0.048).lerp(paint.body * 0.4, 0.15);
+            blend(&mut c, grey * (1.0 + 2.0 * mottle), velvet * 0.95);
+            hair *= 1.0 - 0.72 * velvet;
             let eye = vec3(q.x.abs(), q.y, q.z) - vec3(0.0935, 1.724, 1.207);
             let d = eye.length();
             blend(&mut c, BARE, smooth(0.040, 0.028, d + w * 0.004) * 0.85);
@@ -232,7 +233,7 @@ impl Skin {
     pub(crate) fn lock(&self, id: u64) -> Spot {
         let shade = 0.75 + 0.55 * dice(self.seed + 21, id);
         Spot {
-            colour: self.horse.map_or(Vec3::splat(0.1), |p| p.mane) * shade,
+            colour: self.horse.map_or(vec3(0.075, 0.040, 0.024), |p| p.mane) * shade,
             hair: 0.030 * self.size,
             rough: 0.49,
         }
