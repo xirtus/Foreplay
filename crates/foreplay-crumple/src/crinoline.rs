@@ -530,7 +530,7 @@ fn works(b: &mut Bench) {
     arms(b, TYRE.hub, TRACK, [0.48, 0.33], [0.510, 0.275], false);
     b.rides("anti-roll bar", Mesh::tube(&path(&[at(-0.04, -0.58, 0.240), at(-0.26, -0.48, 0.320), at(-0.30, -0.35, 0.330), at(-0.30, 0.35, 0.330), at(-0.26, 0.48, 0.320), at(-0.04, 0.58, 0.240)], 0.015), 0.010, 12), Finish::Black, 5.0, "nose crossmember");
     steering_gear(b, 0.16, 0.335, 0.430, TYRE.hub, TRACK);
-    Live { name: "rear", u: WHEELBASE, hub: TYRE.hub, track: TRACK, gear: 0.0, drives: true, steers: false, discs: false, sprung: Sprung::Leaves { y: 0.555, half: 0.70, n: 6, up: -0.045 }, kg: 84.0, portal: 0.0 }.fit(b);
+    Live { name: "rear", u: WHEELBASE, hub: TYRE.hub, track: TRACK, gear: 0.0, drives: true, steers: false, discs: false, sprung: Sprung::Leaves { y: 0.555, half: 0.70, n: 6, up: -0.045 }, kg: 84.0 }.fit(b);
     b.inner("propeller shaft", rod(at(1.16, 0.0, 0.415), at(2.92, 0.0, 0.350), 0.038), Finish::Under, 14.0, "rear axle");
     for (n, s) in [("left", 1.0f32), ("right", -1.0)] {
         exhaust(b, n, &[at(0.42, 0.17 * s, 0.41), at(0.60, 0.21 * s, 0.27), at(0.95, 0.32 * s, 0.180), at(1.40, 0.36 * s, 0.180), at(2.10, 0.36 * s, 0.180), at(2.50, 0.36 * s, 0.260), at(2.86, 0.36 * s, 0.510), at(3.20, 0.36 * s, 0.530), at(3.52, 0.40 * s, 0.440), at(3.90, 0.62 * s, 0.340), at(4.52, 0.64 * s, 0.350)], [1.36, 2.08], [0.088, 0.044]);

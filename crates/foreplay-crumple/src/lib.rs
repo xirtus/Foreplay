@@ -8,7 +8,6 @@ pub mod coarse;
 mod cockpit;
 pub mod cycles;
 pub mod deck;
-mod fascia;
 pub mod heavy;
 pub(crate) mod family;
 pub mod kit;
@@ -56,13 +55,18 @@ garage! {
     georgette
     chenille
     canvas
+    canvas_v2
     dimity
+    dimity_v2
     seersucker
     tweed
+    tweed_v2
     gabardine
     flannel
+    flannel_v2
     muslin
     chambray
+    cashmere
     crinoline
     serge
     loden
@@ -90,7 +94,6 @@ garage! {
     melton
     madras
     batik
-    moleskin
 }
 
 /// One vehicle with its gear part way out: `k` = 0 stowed, 1 at work.

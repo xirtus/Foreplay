@@ -21,6 +21,7 @@ pub mod crawl;
 pub mod cycle;
 pub mod damage;
 mod lateral_response;
+pub mod level;
 pub mod mesh;
 pub mod seat;
 pub mod shell;
@@ -30,6 +31,7 @@ pub mod wreck;
 
 pub use crawl::{Crawl, Grime, Winch};
 pub use cycle::{Ride, Saddle};
+pub use level::LevelRide;
 pub use damage::{Attach, Damage, Debris, GlassState, Pane, PartKind, Penalties};
 pub use mesh::{PartId, PartMesh, RenderMaterial, RenderPart};
 pub use spec::{VehicleArchetype, VehicleSpec, surface_grip};
@@ -288,6 +290,8 @@ pub struct Vehicle {
     prev_vel: Vec3,
     /// Transfer case, lockers, sway bars, tyre pressure (off-road family).
     pub crawl: Crawl,
+    /// Active suspension that keeps the body level, for cars that have it.
+    pub level: Option<LevelRide>,
     /// Winch line to an anchor, when rigged.
     pub winch: Option<Winch>,
     /// Mud coat on the body and wet tyres.
@@ -434,6 +438,7 @@ impl Vehicle {
             hinges: [Hinge::default(); 6],
             prev_vel: Vec3::ZERO,
             crawl: Crawl::new(archetype == VehicleArchetype::Outlander4x4),
+            level: None,
             winch: None,
             grime: Grime::default(),
             shell: None,
@@ -1058,6 +1063,37 @@ impl Vehicle {
         let k = spec.suspension_stiffness;
         let c = spec.suspension_damping;
         let mut loads = [0.0f32; 4];
+        // active suspension: soft air springs and pumps in place of the
+        // springs, dampers and anti-roll bars; the rubber stops stay
+        let active = self.level.as_mut().map(|level| {
+            let i = spec.inertia();
+            level.loads(&level::Ride {
+                dt,
+                mass,
+                inertia: [i[0], i[2]],
+                pos: self.pos,
+                rot: self.rot,
+                vel: self.vel,
+                ang: self.ang,
+                hubs: std::array::from_fn(|i| self.wheels[i].hub_rest),
+                ground: std::array::from_fn(|i| {
+                    let w = &self.wheels[i];
+                    let mount = self.pos
+                        + self.rot * (w.hub_rest + Vec3::Y * (spec.suspension_rest_m - sag));
+                    let drop = if ray_hit[i] { spec.suspension_rest_m - comp[i] } else { d_max };
+                    mount.y - up.y * drop - r
+                }),
+                touching: ray_hit,
+                squeeze: &comp,
+                speed: std::array::from_fn(|i| {
+                    if ray_hit[i] { (comp[i] - self.wheels[i].compression) / dt } else { 0.0 }
+                }),
+                sag,
+                travel: std::array::from_fn(|i| spec.suspension_travel_m * pen.travel_scale[i]),
+                wheel_radius: r,
+                parked: !self.occupied && speed < 0.5,
+            })
+        });
         for i in 0..4 {
             if !ray_hit[i] {
                 self.wheels[i].compression = 0.0;
@@ -1073,7 +1109,10 @@ impl Vehicle {
             } else {
                 xdot.signum() * (knee + 0.3 * (xdot.abs() - knee))
             };
-            let mut f = k * x + c * self.crawl.damping(xdot) * v_d.clamp(-2.0, 2.0);
+            let mut f = active.map_or_else(
+                || k * x + c * self.crawl.damping(xdot) * v_d.clamp(-2.0, 2.0),
+                |a| a[i],
+            );
             // crushed corners lose travel: the bump stop comes early. A
             // progressive rubber stop (quadratic over its first 4 cm) rather
             // than a steel wall, with its own light damping
@@ -1088,7 +1127,7 @@ impl Vehicle {
                 f += k * 12.0 * e + c * smoothstep(0.0, ramp, bump) * v_d.max(0.0);
             }
             let pair = i ^ 1;
-            if ray_hit[pair] {
+            if ray_hit[pair] && active.is_none() {
                 f += self.crawl.anti_roll() * k * (x - comp[pair]);
             }
             loads[i] = f.max(0.0);
@@ -1469,6 +1508,16 @@ impl Vehicle {
         force -= self.vel * self.vel.length() * aero;
         force -= up * (0.15 * self.vel.dot(fwd).powi(2));
 
+        if let Some(level) = self.level.as_mut() {
+            let (mut f, mut t) = (force + Vec3::Y * (G * mass), torque);
+            for i in 0..4 {
+                let lift = up * loads[i];
+                f -= lift;
+                t -= (self.rot * self.wheels[i].hub_rest).cross(lift);
+            }
+            level.note(f, t);
+        }
+
         // ---- integrate
         self.vel += force / mass * dt;
         self.ang += inv_inertia(self.rot, &spec, torque) * dt;
@@ -1541,8 +1590,9 @@ impl Vehicle {
             let sampling = self.causal_footprint_sampling;
             let shell = self.shell.take().map(|s| Box::new(shell::Shell::new(s.pattern().clone())));
             let (tyres, air_c, abs) = (self.tyres, self.air_c, self.abs);
+            let level = self.level.map(LevelRide::reset);
             *self = Self::with_spec(self.archetype, self.spec, Vec3::ZERO, yaw, world);
-            (self.tyres, self.air_c, self.abs) = (tyres, air_c, abs);
+            (self.tyres, self.air_c, self.abs, self.level) = (tyres, air_c, abs, level);
             self.part_boxes = boxes;
             self.panel_pivots = pivots;
             self.shell = shell;
@@ -2304,3 +2354,5 @@ fn contact_pass(a: &mut Vehicle, b: &mut Vehicle) {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod level_tests;
