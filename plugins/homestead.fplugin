@@ -9,11 +9,11 @@
     "crates/foreplay-homestead"
   ],
   "entry": [
-    "plan::HouseBrief",
-    "plan::house",
-    "dress::dress",
-    "mesh::HouseMesh::cut",
-    "look::Frames::shade"
+    "HouseBrief",
+    "house",
+    "dress",
+    "HouseMesh",
+    "Frames"
   ],
   "used_by": [],
   "controls": {},
