@@ -13,6 +13,8 @@ pub mod fire;
 pub mod furnish;
 pub mod ground;
 pub mod items;
+#[cfg(feature = "landmark")]
+pub mod landmark;
 pub mod layout;
 pub mod model;
 pub mod parts;

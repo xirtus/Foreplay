@@ -13,7 +13,9 @@ collapse = ["dep:rapier3d", "rapier3d/parallel", "dep:rayon"]
 # Draws buildings through Tessera scatter, with dust and sparks by Iguazu.
 render = ["dep:wgpu", "dep:bytemuck", "dep:pollster", "dep:image", "dep:foreplay-tessera-scatter", "dep:foreplay-iguazu", "dep:matsynth"]
 # The town house with every brick, slate and sash, laid by Polymour's building tools.
-brickwork = ["render", "dep:foreplay-polyamour"]
+brickwork = ["render", "landmark"]
+# Any building of Polymour's kit as parts that break.
+landmark = ["dep:foreplay-polyamour"]
 # The building studio: click, change, look inside, break.
 studio = ["brickwork", "collapse", "dep:egui", "dep:egui-wgpu"]
 # Its window, the program `hometown-studio`.
@@ -54,6 +56,10 @@ serde_json = { workspace = true }
 [[example]]
 name = "townhouse_smash"
 required-features = ["brickwork", "collapse"]
+
+[[example]]
+name = "demolition"
+required-features = ["landmark", "collapse"]
 
 [lints]
 workspace = true

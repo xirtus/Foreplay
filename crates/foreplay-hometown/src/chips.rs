@@ -12,6 +12,8 @@ use bevy_math::{IVec3, Mat3, Quat, Vec3};
 
 /// Edge of a grid cell, metres.
 const CELL: f32 = 0.5;
+/// Most cells in the grid.
+const MOST_CELLS: f32 = 1.0e6;
 const FRICTION: f32 = 0.65;
 const BOUNCE: f32 = 0.12;
 /// Metres that a bit may be pressed into something before it is moved out, and how far it is moved
@@ -52,6 +54,7 @@ fn reach(axes: &Mat3, half: Vec3) -> Vec3 {
 pub(crate) struct Grid {
     lo: Vec3,
     n: IVec3,
+    cell: f32,
     solids: Vec<Solid>,
     /// The box around each solid.
     bounds: Vec<(Vec3, Vec3)>,
@@ -63,7 +66,9 @@ impl Grid {
     /// Sorts the solids into cells between `lo` and `hi`; what lies outside counts to the edge.
     pub fn fill(&mut self, lo: Vec3, hi: Vec3, solids: Vec<Solid>) {
         self.lo = lo;
-        self.n = ((hi - lo) / CELL).ceil().as_ivec3().max(IVec3::ONE);
+        // larger cells for a tower, so that they stay few enough to clear in every step
+        self.cell = CELL.max(((hi - lo).element_product() / MOST_CELLS).cbrt());
+        self.n = ((hi - lo) / self.cell).ceil().as_ivec3().max(IVec3::ONE);
         let cells = (self.n.x * self.n.y * self.n.z) as usize;
         self.start.clear();
         self.start.resize(cells + 1, 0);
@@ -102,7 +107,7 @@ impl Grid {
     }
 
     fn cell(&self, p: Vec3) -> IVec3 {
-        ((p - self.lo) / CELL).floor().as_ivec3().clamp(IVec3::ZERO, self.n - IVec3::ONE)
+        ((p - self.lo) / self.cell).floor().as_ivec3().clamp(IVec3::ZERO, self.n - IVec3::ONE)
     }
 
     /// Solids whose boxes touch the box between `lo` and `hi`, each once and in order.
