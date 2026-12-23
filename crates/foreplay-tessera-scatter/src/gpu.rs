@@ -286,6 +286,8 @@ pub struct ScatterRenderer {
     draw_two_sided: wgpu::RenderPipeline,
     depth_one_sided: wgpu::RenderPipeline,
     depth_two_sided: wgpu::RenderPipeline,
+    /// Buckets [`Self::skip_unused`] found empty, per view: no draw call is made for them.
+    unused: Vec<Vec<bool>>,
     sun_map: Option<SunMap>,
     ground: Ground,
     wind: Wind,
@@ -601,6 +603,7 @@ impl ScatterRenderer {
             draw_two_sided,
             depth_one_sided,
             depth_two_sided,
+            unused: Vec::new(),
             sun_map: sun.map(|(map, _)| map),
             ground: Ground {
                 cells: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -989,6 +992,45 @@ impl ScatterRenderer {
         self.draw_with(pass, view, &self.depth_one_sided, &self.depth_two_sided);
     }
 
+    /// Works out on the CPU which (prototype, LOD) buckets `camera` leaves empty and makes no draw
+    /// calls for them in `view` until the next call. Drawing thousands of prototypes for many
+    /// shadow views is mostly empty draws, which cost a software GPU a lot. Pass the instances as
+    /// they are on the GPU, and the camera and LOD bias of this view's cull; pieces that sway or
+    /// answer to the ground are always drawn.
+    pub fn skip_unused(&mut self, view: u32, instances: &[ScatterInstance], camera: &ScatterCamera, lod_bias: f32) {
+        let planes = frustum_planes(&camera.view_proj);
+        let scale = camera.proj_scale * (-lod_bias).exp2();
+        let mut empty = vec![true; self.geometry.buckets_cpu.len()];
+        for i in instances {
+            let Some(p) = self.geometry.protos_cpu.get(i.proto as usize) else { continue };
+            let (first, n) = (p.first_bucket as usize, p.lod_count as usize);
+            if p.sway[0] > 0.0 || p.sway[1] > 0.0 || p.flags >> 1 != 0 {
+                empty[first..first + n].fill(false);
+                continue;
+            }
+            let c0 = p.center_radius;
+            let c = [0, 1, 2].map(|r| i.m[r][0] * c0[0] + i.m[r][1] * c0[1] + i.m[r][2] * c0[2] + i.m[r][3]);
+            let col = |j: usize| i.m[0][j] * i.m[0][j] + i.m[1][j] * i.m[1][j] + i.m[2][j] * i.m[2][j];
+            let r = c0[3] * col(0).max(col(1)).max(col(2)).sqrt() * 1.001 + 1e-3;
+            if planes.iter().any(|p| p[0] * c[0] + p[1] * c[1] + p[2] * c[2] + p[3] < -r) {
+                continue;
+            }
+            let d = [0, 1, 2].map(|k| c[k] - camera.position[k]);
+            let px = 2.0 * r * scale / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-4);
+            // a little room on both sides for rounding on the GPU
+            for want in [px * 0.99, px * 1.01] {
+                if let Some(l) = (0..n).find(|&l| want >= self.geometry.buckets_cpu[first + l].min_px) {
+                    empty[first + l] = false;
+                }
+            }
+        }
+        let view = view as usize;
+        if self.unused.len() <= view {
+            self.unused.resize(view + 1, Vec::new());
+        }
+        self.unused[view] = empty;
+    }
+
     fn draw_with(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
@@ -997,6 +1039,7 @@ impl ScatterRenderer {
         two_sided: &wgpu::RenderPipeline,
     ) {
         let Some(set) = &self.set else { return };
+        let skip = self.unused.get(view as usize);
         let Some(view) = set.views.get(view as usize) else { return };
         pass.set_bind_group(0, &view.frame_bind, &[]);
         pass.set_bind_group(1, &view.draw_bind, &[]);
@@ -1006,7 +1049,7 @@ impl ScatterRenderer {
         for two in [false, true] {
             pass.set_pipeline(if two { two_sided } else { one_sided });
             for (b, &cap) in set.bucket_capacity.iter().enumerate() {
-                if cap == 0 || self.geometry.two_sided[b] != two {
+                if cap == 0 || self.geometry.two_sided[b] != two || skip.is_some_and(|s| s.get(b) == Some(&true)) {
                     continue;
                 }
                 pass.set_bind_group(2, &self.draw_params_bind, &[b as u32 * self.geometry.draw_params_stride]);
