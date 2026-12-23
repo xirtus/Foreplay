@@ -1,7 +1,9 @@
 //! From flesh on bones to one closed, skinned skin.
 
-use crate::coat::{Spot, noise};
+use crate::coat::{Spot, noise, smooth};
 use crate::gait::Pose;
+use crate::lids::Eyeball;
+use crate::muscle::{Column, Muscle, bulge, columns, relief};
 use crate::plan::{Flesh, Lock, Plan, bone, dice};
 use bevy_math::{Quat, UVec3, Vec3, uvec3, vec3};
 
@@ -30,6 +32,12 @@ pub struct Body {
     /// Where each bone starts at rest. A posed bone is a turn and a new start:
     /// a point goes to `start + turn * (point - rest)`.
     pub rest: Vec<Vec3>,
+    /// The muscles under the skin. They move it: see [`Body::posed`].
+    pub muscles: Vec<Muscle>,
+    /// Which muscles lie under each vertex of the skin.
+    pub(crate) under: Vec<Column>,
+    /// The eyes, to draw with `foreplay_eyes`.
+    pub eyes: Vec<Eyeball>,
 }
 
 fn smin(a: f32, b: f32, k: f32) -> f32 {
@@ -38,7 +46,7 @@ fn smin(a: f32, b: f32, k: f32) -> f32 {
 }
 
 impl Flesh {
-    fn distance(&self, p: Vec3) -> f32 {
+    pub(crate) fn distance(&self, p: Vec3) -> f32 {
         let ab = self.b - self.a;
         let long = ab.length().max(1e-5);
         let x = (p - self.a).dot(ab) / long;
@@ -57,22 +65,33 @@ impl Flesh {
     }
 }
 
-fn field(flesh: &[Flesh], p: Vec3) -> f32 {
+pub(crate) fn field(flesh: &[Flesh], p: Vec3) -> f32 {
     flesh
         .iter()
         .fold(1.0, |d, f| smin(d, f.distance(p), f.soft))
 }
 
-fn slope(flesh: &[Flesh], p: Vec3) -> Vec3 {
+/// The flesh with its hollows cut out.
+pub(crate) fn carved(flesh: &[Flesh], hollows: &[Flesh], p: Vec3) -> f32 {
+    hollows
+        .iter()
+        .fold(field(flesh, p), |d, h| -smin(-d, h.distance(p), h.soft))
+}
+
+pub(crate) fn slope(flesh: &[Flesh], p: Vec3) -> Vec3 {
+    steepest(p, |p| field(flesh, p))
+}
+
+fn steepest(p: Vec3, f: impl Fn(Vec3) -> f32) -> Vec3 {
     let e = 0.0015;
-    let d = |v: Vec3| field(flesh, p + v * e) - field(flesh, p - v * e);
+    let d = |v: Vec3| f(p + v * e) - f(p - v * e);
     vec3(d(Vec3::X), d(Vec3::Y), d(Vec3::Z)) / (2.0 * e)
 }
 
 const BLOCK: usize = 8;
 
 /// Surface nets: one vertex in every cell the skin passes through.
-struct Net {
+pub(crate) struct Net {
     size: [usize; 3],
     low: Vec3,
     cell: f32,
@@ -84,7 +103,7 @@ impl Net {
         x + self.size[0] * (y + self.size[1] * z)
     }
 
-    fn sample(flesh: &[Flesh], cell: f32) -> Self {
+    pub(crate) fn sample(flesh: &[Flesh], hollows: &[Flesh], cell: f32) -> Self {
         let (mut low, mut high) = (Vec3::MAX, Vec3::MIN);
         for f in flesh {
             let r = Vec3::splat(f.ra.max(f.rb) * f.wide.max(1.0) + cell * 3.0);
@@ -100,7 +119,7 @@ impl Net {
             value: vec![1.0; size[0] * size[1] * size[2]],
         };
         let reach = cell * BLOCK as f32 * 0.5 * 3f32.sqrt() * 1.35;
-        let mut near = Vec::new();
+        let (mut near, mut cut) = (Vec::new(), Vec::new());
         for b in 0..blocks.element_product() {
             let at = uvec3(
                 b % blocks.x,
@@ -108,22 +127,20 @@ impl Net {
                 b / blocks.x / blocks.y,
             );
             let middle = low + (at.as_vec3() + 0.5) * cell * BLOCK as f32;
-            let d = field(flesh, middle);
+            let d = carved(flesh, hollows, middle);
             near.clear();
+            cut.clear();
             if d.abs() < reach {
-                near.extend(
-                    flesh
-                        .iter()
-                        .filter(|f| f.distance(middle) < reach + f.soft + 0.07)
-                        .copied(),
-                );
+                let close = |f: &&Flesh| f.distance(middle) < reach + f.soft + 0.07;
+                near.extend(flesh.iter().filter(close).copied());
+                cut.extend(hollows.iter().filter(close).copied());
             }
-            net.fill(at, &near, d);
+            net.fill(at, (&near, &cut), d);
         }
         net
     }
 
-    fn fill(&mut self, block: UVec3, near: &[Flesh], middle: f32) {
+    fn fill(&mut self, block: UVec3, (near, cut): (&[Flesh], &[Flesh]), middle: f32) {
         let from = block.to_array().map(|n| n as usize * BLOCK);
         for z in from[2]..=from[2] + BLOCK {
             for y in from[1]..=from[1] + BLOCK {
@@ -136,14 +153,14 @@ impl Net {
                         }
                     } else {
                         let p = self.low + vec3(x as f32, y as f32, z as f32) * self.cell;
-                        self.value[i] = field(near, p);
+                        self.value[i] = carved(near, cut, p);
                     }
                 }
             }
         }
     }
 
-    fn skin(&self) -> (Vec<Vec3>, Vec<u32>) {
+    pub(crate) fn skin(&self) -> (Vec<Vec3>, Vec<u32>) {
         let [nx, ny, nz] = self.size;
         let mut id = vec![u32::MAX; self.value.len()];
         let (mut points, mut indices) = (Vec::new(), Vec::new());
@@ -199,7 +216,7 @@ impl Net {
 }
 
 /// Along the skin, towards `way`.
-fn lie(way: Vec3, n: Vec3) -> Vec3 {
+pub(crate) fn lie(way: Vec3, n: Vec3) -> Vec3 {
     (way - n * way.dot(n))
         .try_normalize()
         .unwrap_or(n.any_orthonormal_vector())
@@ -209,26 +226,50 @@ impl Plan {
     /// Grow the animal. `cell` is the size of its smallest detail in metres:
     /// 0.005 for a close look, 0.02 for one across a meadow.
     pub fn grow(&self, cell: f32) -> Body {
+        // Every animal is grown at the size it was drawn, so that a mouse gets
+        // the same care as a horse.
+        let k = self.skin.size;
+        if k != 1.0 {
+            let mut drawn = self.clone();
+            drawn.scale(1.0 / k);
+            drawn.skin.size = 1.0;
+            let mut body = drawn.grow(cell / k);
+            body.scale(k);
+            return body;
+        }
         let mut body = Body {
             rest: self.bones.iter().map(|b| b.head).collect(),
             ..Default::default()
         };
-        let (points, indices) = Net::sample(&self.flesh, cell).skin();
+        let (points, indices) = Net::sample(&self.flesh, &self.hollows, cell).skin();
         body.indices = indices;
         for mut p in points {
             let mut n = Vec3::Y;
+            let shape = |p: Vec3| carved(&self.flesh, &self.hollows, p);
             for _ in 0..2 {
-                n = slope(&self.flesh, p);
-                p -= n * (field(&self.flesh, p) / n.length_squared().max(0.25)).clamp(-cell, cell);
+                n = steepest(p, shape);
+                p -= n * (shape(p) / n.length_squared().max(0.25)).clamp(-cell, cell);
             }
-            body.vertices.push(self.dress(p, n.normalize_or(Vec3::Y)));
+            let mut v = self.dress(p, n.normalize_or(Vec3::Y));
+            // Bare, wet skin in the nostrils and between the lips.
+            let deep = -field(&self.flesh, p);
+            let bare = smooth(0.0006, 0.0025, deep);
+            let inner = vec3(0.075, 0.034, 0.030) * smooth(0.022, 0.002, deep);
+            v.colour = v.colour.lerp(inner, bare);
+            v.hair *= 1.0 - bare;
+            v.rough += (0.36 - v.rough) * bare;
+            body.vertices.push(v);
         }
+        body.muscles = self.muscles();
+        body.under = columns(&body.muscles, &body.vertices, &body.indices);
+        let raised: Vec<f32> = body.under.iter().map(|c| self.lean * relief(c)).collect();
+        body.raise(&raised);
         let fine = (0.004 / cell).clamp(0.15, 1.0);
         for (side, id) in [(1.0, bone::EAR_L), (-1.0, bone::EAR_R)] {
             self.ear(&mut body, side, id, fine);
         }
-        for eye in self.eyes {
-            self.eye(&mut body, eye, fine);
+        for side in [1.0, -1.0] {
+            self.eye(&mut body, side, fine);
         }
         for (i, lock) in self.locks.iter().enumerate() {
             self.lock(&mut body, lock, i as u64, fine);
@@ -240,7 +281,7 @@ impl Plan {
     }
 
     /// Bones, colour and hair for a point on the skin.
-    fn dress(&self, pos: Vec3, normal: Vec3) -> Vertex {
+    pub(crate) fn dress(&self, pos: Vec3, normal: Vec3) -> Vertex {
         // The nearest bones share a point, softly.
         let mut pull = vec![0.0f32; self.bones.len()];
         let gaps: Vec<f32> = self.flesh.iter().map(|f| f.distance(pos)).collect();
@@ -302,7 +343,7 @@ impl Plan {
         }
     }
 
-    fn sheet(
+    pub(crate) fn sheet(
         body: &mut Body,
         across: usize,
         along: usize,
@@ -339,13 +380,15 @@ impl Plan {
         let open = lie(vec3(side * 0.55, 0.0, 1.0), up);
         let across = up.cross(open);
         let k = self.skin.size;
+        // A horse's is a tube for its first part.
+        let shut = 0.40 * (self.ear[1] - 2.35);
         let place = |v: f32, u: f32, thick: f32| {
             let leaf = (std::f32::consts::PI * (0.13 + 0.87 * u.powf(0.85)))
                 .sin()
                 .max(0.0)
                 .powf(0.62);
-            let r = self.ear * tall * leaf + 0.0012 * k;
-            let a = v * (2.35 + (1.15 - 2.35) * u);
+            let r = self.ear[0] * tall * leaf + 0.0012 * k;
+            let a = v * (self.ear[1] + (1.15 - self.ear[1]) * ((u - shut) / (1.0 - shut)).max(0.0));
             let bend = open * (-0.012 * k * u * u);
             let round = -open * a.cos() + across * a.sin();
             b.head + up * tall * (u - 0.06) + bend + open * r * 0.6 + round * (r + thick * leaf)
@@ -380,25 +423,6 @@ impl Plan {
         }
     }
 
-    fn eye(&self, body: &mut Body, at: Vec3, fine: f32) {
-        let n = (20.0 * fine) as usize + 6;
-        Self::sheet(body, n * 2, n, false, |u, v| {
-            let (a, b) = (u * std::f32::consts::TAU, (v - 0.5) * std::f32::consts::PI);
-            let d = vec3(a.cos() * b.cos(), b.sin(), -a.sin() * b.cos());
-            Vertex {
-                pos: at + d * self.eye_radius,
-                normal: d,
-                colour: vec3(0.012, 0.007, 0.004),
-                rough: 0.04,
-                hair: 0.0,
-                grain: Vec3::Y,
-                loose: 0.0,
-                bones: [bone::HEAD as u8, 0, 0, 0],
-                weights: [1.0, 0.0, 0.0, 0.0],
-            }
-        });
-    }
-
     /// A flat, tapering strand that falls and lies on whatever is under it.
     fn lock(&self, body: &mut Body, lock: &Lock, id: u64, fine: f32) {
         let steps = (12.0 * fine) as usize + 5;
@@ -428,7 +452,7 @@ impl Plan {
                 .normalize_or(Vec3::NEG_Y);
             let turned = Quat::from_axis_angle(along, own(5) * if tail { 6.0 } else { 0.7 });
             let out = turned * lie(out, along);
-            let half = lock.wide * 0.5 * (1.0 - 0.75 * v * v) * (u * 2.0 - 1.0);
+            let half = lock.wide * 0.5 * (1.0 - 0.93 * v * v) * (u * 2.0 - 1.0);
             Vertex {
                 pos: c + along.cross(out) * half,
                 normal: (out + along.cross(out) * (u - 0.5)).normalize_or(Vec3::Y),
@@ -496,9 +520,69 @@ impl Plan {
     }
 }
 
+/// The way each vertex of the skin faces, from the triangles round it.
+fn facing(at: &[Vec3], faces: &[u32]) -> Vec<Vec3> {
+    let mut sum = vec![Vec3::ZERO; at.len()];
+    for t in faces.chunks(3) {
+        let [a, b, c] = [t[0], t[1], t[2]].map(|i| i as usize);
+        if a.max(b).max(c) >= at.len() {
+            continue;
+        }
+        let n = (at[b] - at[a]).cross(at[c] - at[a]);
+        for i in [a, b, c] {
+            sum[i] += n;
+        }
+    }
+    for n in &mut sum {
+        *n = n.normalize_or_zero();
+    }
+    sum
+}
+
+/// Move skin along its normals, and turn the normals by as much as it turned.
+fn swell(at: &mut [Vec3], normals: &mut [Vec3], by: &[f32], faces: &[u32]) {
+    let flat = facing(at, faces);
+    for ((p, n), by) in at.iter_mut().zip(normals.iter()).zip(by) {
+        *p += *n * by;
+    }
+    for ((n, was), is) in normals.iter_mut().zip(flat).zip(facing(at, faces)) {
+        *n = (*n + is - was).normalize_or(*n);
+    }
+}
+
 impl Body {
-    /// Where a vertex is and faces in this pose, and which way its hair lies.
-    pub fn posed(&self, v: &Vertex, pose: &Pose) -> (Vec3, Vec3, Vec3) {
+    /// Raise the skin at rest.
+    fn raise(&mut self, by: &[f32]) {
+        let mut at: Vec<Vec3> = self.vertices.iter().map(|v| v.pos).collect();
+        let mut normals: Vec<Vec3> = self.vertices.iter().map(|v| v.normal).collect();
+        swell(&mut at, &mut normals, by, &self.indices);
+        for ((v, p), n) in self.vertices.iter_mut().zip(at).zip(normals) {
+            (v.pos, v.normal) = (p, n);
+        }
+    }
+
+    fn scale(&mut self, k: f32) {
+        for v in &mut self.vertices {
+            v.pos *= k;
+            v.hair *= k;
+        }
+        for p in &mut self.rest {
+            *p *= k;
+        }
+        for m in &mut self.muscles {
+            m.scale(k);
+        }
+        for c in self.under.iter_mut().flatten() {
+            c.1 *= k;
+        }
+        for e in &mut self.eyes {
+            e.at *= k;
+            e.radius *= k;
+        }
+    }
+
+    /// Where a vertex goes with its bones, before the muscles move it.
+    fn hung(&self, v: &Vertex, pose: &Pose) -> (Vec3, Vec3, Vec3) {
         let (mut p, mut n, mut g) = (Vec3::ZERO, Vec3::ZERO, Vec3::ZERO);
         for (&b, w) in v.bones.iter().zip(v.weights) {
             if w > 0.0 {
@@ -510,5 +594,27 @@ impl Body {
         }
         p += pose.stream * v.loose * v.loose;
         (p, n.normalize_or(Vec3::Y), g.normalize_or(Vec3::NEG_Y))
+    }
+
+    /// Every vertex in this pose, with the muscles at work under the skin:
+    /// where it is, which way it faces, and which way its hair lies.
+    pub fn posed(&self, pose: &Pose) -> Vec<(Vec3, Vec3, Vec3)> {
+        let mut all: Vec<_> = self.vertices.iter().map(|v| self.hung(v, pose)).collect();
+        if self.under.is_empty() {
+            return all;
+        }
+        let states: Vec<_> = self
+            .muscles
+            .iter()
+            .map(|m| m.state(&self.rest, pose))
+            .collect();
+        let by: Vec<f32> = self.under.iter().map(|c| bulge(c, &states)).collect();
+        let mut at: Vec<Vec3> = all[..by.len()].iter().map(|v| v.0).collect();
+        let mut normals: Vec<Vec3> = all[..by.len()].iter().map(|v| v.1).collect();
+        swell(&mut at, &mut normals, &by, &self.indices);
+        for ((v, p), n) in all.iter_mut().zip(at).zip(normals) {
+            (v.0, v.1) = (p, n);
+        }
+        all
     }
 }

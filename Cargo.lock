@@ -2046,6 +2046,7 @@ name = "foreplay-fauna"
 version = "1.1.0"
 dependencies = [
  "bevy_math",
+ "foreplay-eyes",
  "image",
 ]
 
@@ -2236,6 +2237,16 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "foreplay-isla"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "foreplay-ir",
+ "foreplay-terrain",
+ "image",
 ]
 
 [[package]]

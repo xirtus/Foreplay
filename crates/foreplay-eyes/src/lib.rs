@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Procedural human eyes for Foreplay, shared by Persona and People.
+//! Procedural eyes for Foreplay, shared by Persona, People and Fauna.
 //!
 //! The eye is built the way a real one is, then lit the way light really
 //! moves through it:
@@ -23,6 +23,8 @@
 //!   on the white. Occlusion comes from a [`optics::Surroundings`].
 //! * [`socket`]: a stand-in socket (lids, crease, brow) for close-ups and as
 //!   the default surroundings.
+//! * [`animal`]: the same eye for a horse, a deer, a bear, a wolf, a lynx, a
+//!   raccoon and a mouse: bigger corneas, brown whites, bar and slit pupils.
 //! * [`bake`]: textures for engines that draw the eyeball with plain PBR.
 //! * GPU (WGSL) port of [`optics`]: next round.
 //!
@@ -32,6 +34,7 @@
 #![forbid(unsafe_code)]
 
 pub mod anatomy;
+pub mod animal;
 pub mod bake;
 pub mod iris;
 pub mod noise;
@@ -40,6 +43,7 @@ pub mod pigment;
 pub mod sclera;
 pub mod socket;
 
+pub use animal::AnimalEye;
 pub use anatomy::{EyeAnatomy, EyeMesh, Shell};
 pub use bake::{EyeTextures, UvLayout};
 pub use iris::{IrisMaps, IrisRecipe};
