@@ -382,6 +382,8 @@ pub struct IslandGame {
     prev_free_pos: Vec3,
     arm: SpringArm,
     pivot: Option<Vec3>,
+    /// The eye of the last picture and the way it looked.
+    seen: (Vec3, Vec3),
     fov: f32,
     fov_scale: f32,
     shake: f32,
@@ -764,6 +766,7 @@ impl IslandGame {
             prev_free_pos: pos + Vec3::new(0.0, 3.0, 0.0),
             arm: SpringArm::default(),
             pivot: None,
+            seen: (Vec3::ZERO, Vec3::Z),
             fov: 68.0,
             fov_scale: 1.0,
             shake: 0.0,
@@ -896,6 +899,7 @@ impl IslandGame {
         self.ride(input);
         let world = IslandWorld::new(&scene.layout).with_cars(self.train.as_ref().and_then(|t| t.cars()));
         let mut vehicle_edge = input.vehicle && !self.prev_input.vehicle;
+        let mut open_edge = input.open && !self.prev_input.open;
         let lock_edge = input.melee && input.aim && !(self.prev_input.melee && self.prev_input.aim);
 
         // ---- conversations, inventory, quests
@@ -930,10 +934,15 @@ impl IslandGame {
                 }
                 Some(say.to_string())
             } else if inp.interact && !self.prev_input.interact {
-                tr.ask(feet)
+                tr.turn().or_else(|| tr.ask(feet))
+            } else if open_edge && let Some(say) = tr.open_up(feet) {
+                open_edge = false;
+                Some(say)
             } else {
                 None
             };
+            let say = tr.hold(inp.interact, DT).or(say);
+            let say = tr.fit(feet, self.seen.0, self.seen.1, self.stats.is_none(), DT).or(say);
             if tr.driven() {
                 inp.mv = Vec2::ZERO;
             }
@@ -969,7 +978,7 @@ impl IslandGame {
         if input.thoughts && !self.prev_input.thoughts {
             self.combat.show_thoughts = !self.combat.show_thoughts;
         }
-        if input.open && !self.prev_input.open && !busy {
+        if open_edge && !busy {
             let (from, own) = self.driving.map_or((self.anim.pos, None), |i| (self.garage.cars[i].seat_eye(), Some(i)));
             if let Some((i, k)) = self.garage.door_at(from, own) {
                 let car = &mut self.garage.cars[i];
@@ -1200,7 +1209,7 @@ impl IslandGame {
         }
 
         // ---- combat (on foot only)
-        self.combat.holstered = self.in_train();
+        self.combat.holstered = self.in_train() || self.train.as_ref().is_some_and(|t| t.at_work());
         if self.combat_enabled && self.driving.is_none() && self.skate.is_none() && !busy && !self.combat.holstered {
             if lock_edge {
                 self.combat.toggle_lock_on();
@@ -1470,7 +1479,7 @@ impl IslandGame {
                 pos: Vec2::new(0.30, 0.965),
                 size_px: 13.0,
                 rgba: dim,
-                text: if self.in_train() { "E next stop, regulator  F engine: climb down  V view".into() } else { "E talk  F car  O car door  G wingsuit  J jetpack  X roll  B surf  K skate  1-6 weapons  Q melee  Tab bag  V view  T enemy thoughts".into() },
+                text: if self.train.as_ref().is_some_and(|t| t.at_work()) { "E take off, put back (hold for more)  O all of it  V view  Walk away to leave it".into() } else if self.in_train() { "E next stop, regulator  F engine: climb down  V view".into() } else { "E talk  F car  O car door  G wingsuit  J jetpack  X roll  B surf  K skate  1-6 weapons  Q melee  Tab bag  V view  T enemy thoughts".into() },
             },
         ];
         if let Some(s) = &self.survival {
@@ -1483,7 +1492,7 @@ impl IslandGame {
         }
         if let Some(tr) = &self.train {
             if let Some(h) = tr.hint(self.anim.pos).filter(|_| self.driving.is_none()) {
-                texts.push(HudText { pos: Vec2::new(0.42, 0.58), size_px: 18.0, rgba: white, text: h.into() });
+                texts.push(HudText { pos: Vec2::new(0.42, 0.58), size_px: 18.0, rgba: white, text: h });
             }
             if let Some([r, b, v]) = tr.gauges() {
                 texts.push(HudText { pos: Vec2::new(0.36, 0.86), size_px: 20.0, rgba: white, text: format!("{:.0} km/h   regulator {:.0}%   brake {:.0}%", v * 3.6, r * 100.0, b * 100.0) });
@@ -1730,6 +1739,7 @@ impl Game for IslandGame {
             eye += j;
             target += j * 0.5;
         }
+        self.seen = (eye, look);
         let ground = lay.ground(eye.x, eye.z);
         if self.view_mode != ViewMode::Free && eye.y < ground + 0.2 && self.rpg.camera_override().is_none() && self.driving.is_none() && !world.in_cave(eye) {
             eye.y = ground + 0.2;
