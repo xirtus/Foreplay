@@ -348,7 +348,7 @@ fn ends(b: &mut Bench, walls: &Mesh) {
     for (k, n) in ["inner", "outer"].into_iter().enumerate() {
         let m = pair.keep(|p| cell(p, k));
         let flute = |p: Vec3| Vec3::Z * (0.0010 * ((p.x * 300.0).sin() * 0.5 + 0.5));
-        b.rides(&format!("{n} headlamp ~"), m.clone().map(|p| p + flute(p)), Finish::LampGlass, 0.6, "lamp frame ~");
+        b.rides(&format!("{n} headlamp ~"), m.clone().map(|p| p + flute(p)), Finish::Fluted, 0.6, "lamp frame ~");
         b.rides(&format!("{n} lamp rim ~"), bead(&rim_of(&m, 120).into_iter().map(|p| p + HULL.out(p) * 0.001).collect::<Vec<_>>(), 0.0032, 0.0032, true), Finish::Steel, 0.1, "lamp frame ~");
         let y = if k == 0 { 0.480 } else { 0.664 };
         let mid = on_nose(y, 0.797, -0.03);
@@ -356,7 +356,7 @@ fn ends(b: &mut Bench, walls: &Mesh) {
         b.rides(&format!("{n} lamp bulb ~"), blob(Vec3::new(0.009, 0.009, 0.012)).moved(mid + Vec3::Z * 0.008), Finish::Chrome, 0.05, "lamp frame ~");
     }
     let side = pair.keep(|p| cell(p, 2));
-    b.rides("corner lamp ~", side.clone().map(|p| p + HULL.out(p) * (0.002 + 0.0010 * ((p.y * 520.0).sin() * 0.5 + 0.5))), Finish::LampGlass, 0.3, "lamp frame ~");
+    b.rides("corner lamp ~", side.clone().map(|p| p + HULL.out(p) * (0.002 + 0.0010 * ((p.y * 520.0).sin() * 0.5 + 0.5))), Finish::Fluted, 0.3, "lamp frame ~");
     b.rides("corner lamp reflector ~", side.clone().offset(-0.014), Finish::Silver, 0.1, "lamp frame ~");
     b.rides("corner lamp rim ~", bead(&rim_of(&side, 160).into_iter().map(|p| p + HULL.out(p) * 0.002).collect::<Vec<_>>(), 0.0045, 0.0045, true), Finish::Steel, 0.1, "lamp frame ~");
 

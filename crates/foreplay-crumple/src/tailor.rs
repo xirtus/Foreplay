@@ -517,7 +517,7 @@ pub(crate) fn round_lamp(b: &mut Bench, name: &str, p: Vec3, d: Vec3, r: f32, ri
         let (s, c) = (t * TAU).sin_cos();
         let k = r * 0.97 * a;
         p + q * Vec3::new(0.012 * (1.0 - a * a) - 0.0012 * ((k * c * 420.0).sin() * 0.5 + 0.5) * ease(1.0, 0.9, a), k * c, k * s)
-    }), Finish::LampGlass, 0.5, on);
+    }), Finish::Fluted, 0.5, on);
     b.rides(&format!("{name} ring ~"), turned(p - d * 0.006, d, &[[0.0, r * 1.09], [0.008, r * 1.08], [0.012, r * 1.02], [0.009, r * 0.965], [0.0, r * 0.955]], 72), ring, 0.2, on);
 }
 
@@ -703,7 +703,7 @@ pub fn opened(car: &str, parts: &[Piece]) -> Vec<Option<(Vec3, Quat)>> {
             // on the backbone of the roof, up like wings
             "damask" | "damask-v2" | "damask-time" => (Vec3::new(0.215 * s, 1.118, 0.0), Quat::from_axis_angle(Vec3::NEG_Z, -s * 1.42)),
             // forward, up and out, on one strut
-            "charmeuse" => (Vec3::new(0.80 * s, 0.52, fore - 0.02), Quat::from_axis_angle(Vec3::new(0.93, -0.30 * s, -0.22 * s).normalize(), 1.18)),
+            "charmeuse" | "charmeuse-v2" => (Vec3::new(0.80 * s, 0.52, fore - 0.02), Quat::from_axis_angle(Vec3::new(0.93, -0.30 * s, -0.22 * s).normalize(), 1.18)),
             _ => (Vec3::new((wide - 0.045) * s, 0.0, fore - 0.012), Quat::from_rotation_y(-s * 1.10)),
         })
     }).collect()

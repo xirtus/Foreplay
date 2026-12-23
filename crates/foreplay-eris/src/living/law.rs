@@ -1,5 +1,6 @@
 //! Fights, thefts, the police who look into them, and those who stop to help.
 
+use crate::living::circles::Value;
 use crate::living::land::{Leg, PlaceId, PlaceKind};
 use crate::living::life::*;
 use crate::living::story::{EventId, What};
@@ -35,6 +36,8 @@ impl World {
         b.threads.body = cause;
         if b.health <= 0.02 {
             self.die(id, from, cause);
+        } else {
+            self.injure(id, by, from, cause);
         }
     }
 
@@ -120,6 +123,7 @@ impl World {
         let seen = clerk.filter(|_| self.rng.unit() < 0.55);
         let Some(clerk) = seen else {
             let e = self.note(What::Stole, id, None, Some(shop), why, 0);
+            self.keeps_secret(id, e, id);
             self.beings[id as usize].threads.law = e;
             // Somebody counts the shelves in the evening.
             if self.rng.chance(0.4) {
@@ -209,6 +213,7 @@ impl World {
                 loot += self.pay(Purse::Person(o), Purse::Person(id), part);
             }
             let e = self.note(What::Burgled, id, Some(owners[0]), Some(house), why, loot);
+            self.keeps_secret(id, e, id);
             self.beings[id as usize].threads.law = e;
             self.beings[id as usize].threads.money = e;
             for &o in &owners {
@@ -442,7 +447,13 @@ impl World {
                 .take(60)
                 .filter(|o| o.who == case.who)
                 .count() as f32;
-            if self.rng.chance((0.24 + 0.06 * before).min(0.9)) {
+            let town = self.beings[officer as usize].town;
+            let strict = match self.town_cares(town) {
+                Some(Value::Law) => 0.14,
+                Some(Value::Freedom) => -0.1,
+                _ => 0.0,
+            };
+            if self.rng.chance((0.24 + 0.06 * before + strict).min(0.9)) {
                 self.cases[c as usize].known = true;
                 let e = self.note(
                     What::FoundOut,
@@ -509,6 +520,9 @@ impl World {
             }
             return;
         }
+        if self.may_bribe(who, officer, c as usize, here) {
+            return;
+        }
         self.cases[c as usize].open = false;
         let e = self.note(
             What::Arrested,
@@ -551,7 +565,7 @@ impl World {
             + tired
             + 0.8 * dark(self.now)
             + 0.8 * p.nature.hot
-            + 1.4 * (0.6 - p.wheel).max(0.0);
+            + 1.4 * (0.6 - p.at_the_wheel()).max(0.0);
         // Speed, and a mind that is elsewhere.
         let d = self.driver(id);
         let calm = 0.004 + 0.012 * (1.0 - p.nature.diligent);

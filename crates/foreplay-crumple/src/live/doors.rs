@@ -131,13 +131,14 @@ fn its_own(car: &str) -> &'static [(&'static [&'static str], Way, f32)] {
                 ]
             }
         }
-        "charmeuse" => const { &[(&["front door ~"], Way::Blade, 1.05)] },
+        "charmeuse" | "charmeuse-v2" => const { &[(&["front door ~"], Way::Blade, 1.05)] },
         "madras" | "batik" => const { &[(&["tailgate"], Way::Drop, 1.5)] },
         "moleskin" | "cretonne" => const { &[(&["hatch", "hatch frame"], Way::Lid, 1.35), (&["tailgate", "tailgate frame"], Way::Drop, 1.5)] },
         "melton" => const { &[(&["hood", "hood frame", "grille shell", "grille crown", "grille back"], Way::Hood, 0.80)] },
         "sharkskin" => const { &[(&["hood", "hood frame"], Way::Nose, 0.95), (&["boot lid", "boot lid frame"], Way::Hood, 1.0)] },
         "jacquard" => const { &[(&["hood", "hood frame"], Way::Nose, 0.95)] },
         "tartan" => const { &[(&["hood", "hood frame"], Way::Nose, 0.95)] },
+        "chintz" => const { &[(&["hood", "hood frame"], Way::Hood, 0.95)] },
         "houndstooth" => const { &[(&["hood", "hood frame"], Way::Nose, 0.95)] },
         "loden" | "burlap" => const { &[(&["tailgate"], Way::Back(-1.0), 1.5)] },
         "ripstop" => const { &[(&["spare carrier"], Way::Back(-1.0), 1.7), (&["cargo door left"], Way::Tail, 1.6), (&["cargo door right"], Way::Tail, 1.6)] },

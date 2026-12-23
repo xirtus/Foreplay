@@ -66,6 +66,9 @@ Second, closer drawings, fitted to photographs of the real shapes; the first one
 | Melton-v2 | the whole outside, and its cabin: upright grille, ribbed lamps, brightwork, fifteen-window wheels, velour chairs, wood and round dials |
 | Gingham-v2 | the whole outside, and its cabin: strip of speeds between two round clocks, pleated chairs, thin wheel with drilled spokes |
 | Paisley-v2 | the whole outside, and its cabin: long metal panel of clocks in a hood, pleated chairs, thick wheel |
+| Denim-v2 | the whole outside, and its cabin: black padded dash, walnut panel with two big clocks and four small, wheel with a half ring |
+| Velvet-v2 | the whole outside, and its cabin: two square hoods, sloping middle panel, pleated chairs with separate head rests |
+| Charmeuse-v2 | the whole outside and its wheels, and its cabin: five free copper clocks, squared wheel, quilted chairs |
 
 The weights of Chiffon and Lame are estimates: none was ever published for cars like them. So are
 those of Hopsack and Gauze, which depend on what their builders put on the frame.
@@ -80,6 +83,7 @@ And on two wheels, in `cycles/`:
 | Sharkskin | open two-seater of 1963, fibreglass over a ladder frame, a crease all round the car, lamps that roll over in the nose, vee-eight, leaf spring across the tail | about 280 | 1.38 t |
 | Jacquard | small open two-seater of 1963, aluminium over two round tubes, oval egg-crate mouth, wire wheels, wooden wheel, far too much vee-eight | about 235 | 1.0 t |
 | Tartan | open two-seater of 1963 with a moulded body, brows swept back from the wheels, fluted lip over a wide mouth, lamp towers on its fins, small vee-eight | about 250 | 1.05 t |
+| Chintz | broad-shouldered open car of 1963 in two colours, pointed oval of upright bars, scoop on the hood, winding windows, folded roof, straight six | about 260 | 1.2 t |
 | Drill | four-stroke motocross racer of 2026, twin alloy spars, bronze fork tubes, plastic in layers | about 150 | 113 kg |
 | Dupioni | red vee-twin sports machine of the nineties, trellis frame, silencers under the seat | about 165 | 200 kg |
 | Habotai | the same machine gone over again panel by panel, its frame rail in plain view | about 175 | 202 kg |

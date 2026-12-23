@@ -333,7 +333,7 @@ pub(crate) fn round_lamp(b: &mut Bench, name: &str, m: Vec3, face: Vec3, r: f32,
         let (y, x) = (t * TAU).sin_cos();
         Vec3::new(r * s * x, r * s * y, bulge * (1.0 - s * s) + flute * ((r * s * x * 420.0).sin() * 0.5 + 0.5) * ease(1.0, 0.9, s))
     }).turned(Quat::from_rotation_arc(Vec3::Z, face)).moved(m + face * 0.014);
-    b.rides(&format!("{name} ~"), lens(r * 0.22, 0.0012), Finish::LampGlass, 0.6, on);
+    b.rides(&format!("{name} ~"), lens(r * 0.22, 0.0012), Finish::Fluted, 0.6, on);
     b.rides(&format!("{name} reflector ~"), lens(-r * 0.60, 0.0), Finish::Mirror, 0.2, on);
     b.rides(&format!("{name} bulb ~"), blob(Vec3::new(0.012, 0.012, 0.016)).moved(m - face * r * 0.18), Finish::Chrome, 0.05, on);
 }
@@ -353,7 +353,7 @@ pub(crate) fn square_lamp(b: &mut Bench, name: &str, m: Vec3, face: Vec3, half: 
         m + face * 0.006 + q * Vec3::new(e * c * (half[0] + 0.006), e * k * (half[1] + 0.006), 0.0)
     }).collect();
     b.rides(&format!("{name} rim ~"), Mesh::sweep(&edge, &ellipse(0.008, 0.008, 12), true, true, |_| face, |_| 1.0), Finish::Chrome, 0.3, on);
-    b.rides(&format!("{name} ~"), form(0.0, 0.006, 0.0012), Finish::LampGlass, 0.6, on);
+    b.rides(&format!("{name} ~"), form(0.0, 0.006, 0.0012), Finish::Fluted, 0.6, on);
     b.rides(&format!("{name} reflector ~"), form(-0.002, -0.045, 0.0).moved(-face * 0.004), Finish::Mirror, 0.2, on);
     b.rides(&format!("{name} bulb ~"), blob(Vec3::new(0.012, 0.010, 0.012)).moved(m - face * 0.020), Finish::Chrome, 0.05, on);
 }

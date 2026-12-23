@@ -91,6 +91,10 @@ fn within(loops: &[Vec<DVec2>], p: DVec2) -> bool {
 
 /// `edge` of the corners of letters: they must stay readable however few triangles they get.
 pub const READ: f32 = 0.9;
+/// `edge` of the corners of a layer laid against others: it must not bulge through them.
+pub const LAID: f32 = 0.7;
+/// `edge` of the corners of a relief that stands out by nothing; the metres it does are added.
+pub const RAISED: f32 = 0.8;
 
 /// Flat letters in the XY plane facing +Z, `thick` deep, centred on x = 0 with their feet on y = 0.
 #[must_use]

@@ -4,7 +4,6 @@
 //! footsteps, the city, and the echo of tiled walls.
 
 use crate::play::{Game, Spot};
-use crate::ride::CARS;
 use bevy_math::{Vec2, Vec3};
 use std::f32::consts::TAU;
 
@@ -40,12 +39,13 @@ impl Scene {
         let ear = g.eye();
         let right = ear.ahead.cross(Vec3::Y).normalize_or(Vec3::X);
         let mut s = Self { under: if g.spot == Spot::Street { 0.0 } else { 1.0 }, ..Self::default() };
+        let many = g.town.trains.many;
         for (k, t) in g.town.trains.trains.iter().enumerate() {
-            let cars = &g.town.trains.cars.cars[k * CARS..][..CARS];
+            let cars = &g.town.trains.cars.cars[k * many..][..many];
             let to = |c: &foreplay_rail::ride::Car| Vec3::from(c.at.translation) + Vec3::Y - ear.at;
             // the nearest point of the train
             let d = cars.iter().map(|c| { let q = to(c); let z = Vec3::from(c.at.matrix3.z_axis); q - z * q.dot(z).clamp(-9.0, 9.0) }).min_by(|a, b| a.length().total_cmp(&b.length())).unwrap_or(Vec3::X * 999.0);
-            let (a, b) = (Vec3::from(cars[0].at.matrix3.z_axis), Vec3::from(cars[CARS - 1].at.matrix3.z_axis));
+            let (a, b) = (Vec3::from(cars[0].at.matrix3.z_axis), Vec3::from(cars[many - 1].at.matrix3.z_axis));
             s.trains[k] = Heard {
                 speed: t.run.speed,
                 effort: (t.run.effort / if t.run.effort > 0.0 { t.run.pace.pull } else { t.run.pace.brake }).clamp(-1.0, 1.0),
@@ -56,7 +56,7 @@ impl Scene {
             };
         }
         if let Spot::Train(k) = g.spot {
-            s.aboard = Some(k / CARS);
+            s.aboard = Some(k / many);
             s.hollow = true;
         }
         s

@@ -210,7 +210,7 @@ fn face(b: &mut Bench, nose: &Mesh, all: &Mesh) {
         let split = if amber { edge(q.z) + 0.0035 - q.y } else { q.y - edge(q.z) };
         (a - q.y).max(q.y - z).max(split).max(0.6135 - q.z).max(q.z - 0.7705).max(q.x - 0.2955 - 0.40 * (q.z - 0.61))
     });
-    b.rides("headlamp glass ~", ribs(glass_(0.4165, 2.0, false), 480.0).offset(0.001).hem(0.002, 0.020, |_| true), Finish::LampGlass, 1.0, "lamp housing ~");
+    b.rides("headlamp glass ~", ribs(glass_(0.4165, 2.0, false), 480.0).offset(0.001).hem(0.002, 0.020, |_| true), Finish::Fluted, 1.0, "lamp housing ~");
     // the amber end is ribbed along the car
     let amber = glass_(0.0, 2.0, true).map(|p| p - FORM.out(p) * (0.0022 * ((p.y * 400.0).sin() * 0.5 + 0.5)));
     b.rides("turn lamp ~", amber.offset(0.001).hem(0.002, 0.014, |_| true), Finish::AmberLens, 0.4, "lamp housing ~");
@@ -289,7 +289,7 @@ fn stern_parts(b: &mut Bench, tail: &Mesh, all: &Mesh) {
     b.sheet("tail lamp housing ~", glow.clone().offset(-0.030).hem(0.002, 0.024, |_| true), Finish::Silver, 2.0, 1.6, &plastic());
     let ribs = |m: Mesh| m.map(|p| { let u = ((p.y - 0.625) / 0.0310).fract(); p + FORM.out(p) * (0.016 * (1.0 - (2.0 * u - 1.0).powi(2)).max(0.0).powf(0.6) - 0.006) });
     let fine = glow.refine(0.0048);
-    for (n, a, z, f) in [("reversing lamp ~", 0.3025f32, 0.370f32, Finish::LampGlass), ("tail lamp ~", 0.3715, 0.693, Finish::RedLens), ("rear turn lamp ~", 0.6945, 2.0, Finish::AmberLens)] {
+    for (n, a, z, f) in [("reversing lamp ~", 0.3025f32, 0.370f32, Finish::Fluted), ("tail lamp ~", 0.3715, 0.693, Finish::RedLens), ("rear turn lamp ~", 0.6945, 2.0, Finish::AmberLens)] {
         let piece = fine.keep(|p| { let q = r(p); (a - q.y).max(q.y - z).max(0.6275 - q.z).max(q.z - 0.7775).max(end(q.z) + 0.004 - q.x) });
         b.rides(n, ribs(piece).hem(0.002, 0.016, |_| true), f, 0.5, "tail lamp housing ~");
     }

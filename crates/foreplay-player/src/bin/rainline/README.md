@@ -544,3 +544,15 @@ support fixture. `--tour` writes 192 frames intended for playback at 24 fps.
 was studied for its use of canopy, rock assemblies, and flowing water. Rainline's
 layout, watercourse, road and audio were authored for Foreplay. The asset
 manifest records the CC0 material and model sources.
+
+## Deer
+
+`wildlife.rs` puts a herd of four into the ravine. Eris (`foreplay-eris`)
+decides when each one eats, drinks, rests or runs, and where; Fauna
+(`foreplay-fauna`) grows and moves the bodies. The file surveys the drawn
+ground, creek, trunks and rocks once, finds meadows, cover and drinking places
+by itself, and steers every deer between them. They watch you from 27 m, and
+run at 12 m, sooner if you run. Skins are bent on the graphics card.
+
+`rainline --capture-wildlife OUT` takes pictures of them grazing, drinking,
+resting and running without a window.

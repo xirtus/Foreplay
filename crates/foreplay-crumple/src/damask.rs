@@ -284,7 +284,7 @@ fn ends(b: &mut Bench, bright: &Mesh) {
     b.sheet("lamp frame ~", surround.drop(|p| cell(p, 0).min(cell(p, 1))).hem(0.002, 0.020, |_| true), Finish::Black, 2.0, 0.8, &soft);
     for (k, n) in ["inner", "outer"].into_iter().enumerate() {
         let m = surround.keep(|p| cell(p, k) + 0.001);
-        b.rides(&format!("{n} headlamp ~"), m.clone().map(|p| p + Vec3::Z * (0.0010 * ((p.x * 260.0).sin() * 0.5 + 0.5))), Finish::LampGlass, 0.7, "lamp frame ~");
+        b.rides(&format!("{n} headlamp ~"), m.clone().map(|p| p + Vec3::Z * (0.0010 * ((p.x * 260.0).sin() * 0.5 + 0.5))), Finish::Fluted, 0.7, "lamp frame ~");
         let o = FORM.front([0.529, 0.700][k], 0.645, -0.008);
         // a square bowl with a bright bulb in it
         b.rides(&format!("{n} lamp bowl ~"), Mesh::grid(20, 48, |a, t| {

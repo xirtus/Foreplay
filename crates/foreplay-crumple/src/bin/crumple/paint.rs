@@ -23,9 +23,10 @@ pub fn look(f: F, trim: &Trim) -> Look {
         F::Copper => m([0.80, 0.42, 0.26], 1.0, 0.16),
         F::Alloy => m([0.75, 0.75, 0.76], 1.0, 0.25),
         F::Glass | F::Pane | F::LampGlass => Look { base: Vec3::new(0.93, 0.97, 0.95), rough: 0.02, clear: 1.0, ..Look::default() },
+        F::Fluted => Look { base: Vec3::new(0.93, 0.97, 0.95), rough: 0.02, clear: 1.0, cover: Cover::Flutes, ..Look::default() },
         F::Smoked => Look { base: Vec3::new(0.16, 0.17, 0.17), rough: 0.02, clear: 1.0, ..Look::default() },
-        F::RedLens => Look { base: Vec3::new(0.80, 0.035, 0.03), rough: 0.02, clear: 1.0, ..Look::default() },
-        F::AmberLens => Look { base: Vec3::new(0.92, 0.42, 0.05), rough: 0.02, clear: 1.0, ..Look::default() },
+        F::RedLens => Look { base: Vec3::new(0.80, 0.035, 0.03), rough: 0.02, clear: 1.0, cover: Cover::Pillows, ..Look::default() },
+        F::AmberLens => Look { base: Vec3::new(0.92, 0.42, 0.05), rough: 0.02, clear: 1.0, cover: Cover::Pillows, ..Look::default() },
         F::BlueLens => Look { base: Vec3::new(0.04, 0.14, 0.90), rough: 0.02, clear: 1.0, ..Look::default() },
         F::Tape => m([0.27, 0.010, 0.018], 0.0, 0.22),
         F::Red => m([0.5, 0.01, 0.01], 0.0, 0.05),
@@ -36,6 +37,7 @@ pub fn look(f: F, trim: &Trim) -> Look {
         F::Leather => Look { cover: Cover::Leather, ..m(trim.seats, 0.0, 0.45) },
         F::Weave => Look { cover: Cover::Hopsack, ..m(trim.seats, 0.0, 0.95) },
         F::Carpet => Look { cover: Cover::Carpet, ..m(trim.carpet.map(|c| (c * 1.6).min(0.9)), 0.0, 1.0) },
+        F::Walnut => Look { coat: 0.6, coat_rough: 0.16, ..m([0.085, 0.038, 0.017], 0.0, 0.45) },
         F::Wood => Look { coat: 1.0, coat_rough: 0.05, ..m([0.28, 0.11, 0.03], 0.0, 0.4) },
         F::Cloth => Look { cover: Cover::Canvas, ..m([0.03, 0.03, 0.032], 0.0, 0.95) },
         F::Lining => m([0.42, 0.40, 0.36], 0.0, 0.95),
@@ -74,6 +76,14 @@ fn covering(name: &str, finish: F, k: Look) -> Look {
     }
     if finish == F::Carpet && ["dash", "door casing", "steering", "horn", "handle", "vinyl"].iter().any(|w| name.contains(w)) {
         return Look { cover: Cover::Leather, rough: 0.55, ..k };
+    }
+    // solid coloured lamps are clear plastic over moulded prisms
+    if matches!(finish, F::Red | F::Amber) && ["lamp", "marker", "reflector", "signal", "lens", "light"].iter().any(|w| name.contains(w)) {
+        let base = if finish == F::Red { Vec3::new(0.62, 0.018, 0.012) } else { Vec3::new(0.90, 0.33, 0.02) };
+        return Look { cover: Cover::Prisms, base, metal: 1.0, rough: 0.24, ..k };
+    }
+    if finish == F::White && ["reversing lamp", "turn lamp", "turn signal"].iter().any(|w| name.contains(w)) {
+        return Look { cover: Cover::Prisms, base: Vec3::splat(0.86), metal: 1.0, rough: 0.24, dust: 0.0, ..k };
     }
     // dials are lit from behind
     if name.starts_with("dial ") && matches!(finish, F::White | F::Red | F::Amber) {

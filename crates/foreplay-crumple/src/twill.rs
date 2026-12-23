@@ -327,7 +327,7 @@ fn ends(b: &mut Bench, walls: &Mesh) {
     for (k, n) in ["inner", "outer"].into_iter().enumerate() {
         let m = pair.keep(|p| cell(p, k));
         let flute = |p: Vec3| Vec3::Z * (0.0010 * ((p.x * 300.0).sin() * 0.5 + 0.5));
-        b.rides(&format!("{n} headlamp ~"), m.clone().map(|p| p + flute(p)), Finish::LampGlass, 0.6, "lamp frame ~");
+        b.rides(&format!("{n} headlamp ~"), m.clone().map(|p| p + flute(p)), Finish::Fluted, 0.6, "lamp frame ~");
         let mid = if k == 0 { on_nose(0.554, 0.773, -0.03) } else { on_nose(0.725, 0.773, -0.03) };
         b.rides(&format!("{n} lamp reflector ~"), m.map(|p| { let d = (1.0 - ((p - mid) * Vec3::new(1.0 / 0.085, 1.0 / 0.062, 0.0)).length()).clamp(0.0, 1.0); p - Vec3::Z * (0.012 + 0.045 * d.sqrt()) }), Finish::Mirror, 0.3, "lamp frame ~");
         b.rides(&format!("{n} lamp bulb ~"), blob(Vec3::new(0.009, 0.009, 0.012)).moved(mid + Vec3::Z * 0.008), Finish::Chrome, 0.05, "lamp frame ~");

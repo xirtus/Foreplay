@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Native window, frame pacing, WGPU presentation and repeatable captures.
 
-#[path = "../../presentation.rs"]
-mod presentation;
 
-use foreplay_render::{SurfaceSwapchainPresenter, WgpuRenderDevice};
+use foreplay_render::{SurfaceSwapchainPresenter, WgpuRenderDevice, presentation};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -307,7 +305,7 @@ impl App {
             Ok(frame) => frame,
             Err(err) => {
                 return self.retry.miss(now, err, self.smoke.is_some())
-                    .map_err(|_| format!("Fantasia window could not present ({err}). Use --capture DIR for offscreen verification."));
+                    .map_err(|why| format!("Fantasia window could not present: {why}. Use --capture DIR for offscreen verification."));
             }
         };
         canvas.draw(d, q, &frame.texture, &self.game, !self.focused);

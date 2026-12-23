@@ -5,7 +5,7 @@
 //! is, and the leg above it bends to reach it. In the air it swings to where
 //! the body will need it next.
 
-use crate::plan::{Gait, Plan, bone, dice};
+use crate::plan::{Gait, Leg, Plan, bone, dice};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use std::f32::consts::{PI, TAU};
 
@@ -92,6 +92,11 @@ pub struct Walker {
     /// How far the shoulders are let down to reach the ground.
     bow: f32,
     alarm: f32,
+    /// Whether it wants to lie, how far it is down, and how high its breastbone
+    /// is when it stands.
+    rests: bool,
+    down: f32,
+    keel: f32,
     /// Where long hair blows, with its speed.
     stream: (Vec3, Vec3),
     time: f32,
@@ -150,6 +155,12 @@ impl Walker {
                 swing: 0.0,
             }
         });
+        let keel = plan
+            .flesh
+            .iter()
+            .filter(|f| f.bone == bone::CHEST)
+            .map(|f| (f.a.y - f.ra).min(f.b.y - f.rb))
+            .fold(0.7 * plan.hip, f32::min);
         let mut plan = plan.clone();
         plan.flesh.clear();
         plan.antlers.clear();
@@ -167,6 +178,9 @@ impl Walker {
             lean: 0.0,
             bow: 0.0,
             alarm: 0.0,
+            rests: false,
+            down: 0.0,
+            keel,
             stream: (Vec3::ZERO, Vec3::ZERO),
             time: 0.0,
         }
@@ -184,6 +198,30 @@ impl Walker {
         let h = self.plan.hip;
         let froude = self.speed * self.speed / (9.81 * h);
         (2.4 * h * froude.powf(0.34)).max(0.55 * h)
+    }
+
+    /// Let it lie down, or get up again. It gets up by itself before it goes
+    /// anywhere, and stands still until it is up.
+    pub fn rest(&mut self, rests: bool) {
+        self.rests = rests;
+    }
+
+    /// 0 on its feet, 1 lying on its breastbone with its legs under it.
+    pub fn down(&self) -> f32 {
+        self.down
+    }
+
+    /// Put it down where it has been lying for a while.
+    pub fn settle(&mut self) {
+        self.rests = true;
+        self.down = 1.0;
+    }
+
+    /// How far the front and the back are let down: down on its knees first,
+    /// and up again with the hind legs first.
+    fn sunk(&self) -> [f32; 2] {
+        let part = |a: f32, b: f32| ease(((self.down - a) / (b - a)).clamp(0.0, 1.0));
+        [part(0.0, 0.62), part(0.34, 1.0)]
     }
 
     /// Which feet carry weight: left front, right front, left hind, right hind.
@@ -207,6 +245,15 @@ impl Walker {
         }
         self.time += dt;
         let h = self.plan.hip;
+        // Down takes its time; up goes as fast as it has to.
+        let lie = self.rests && self.speed < 0.05 * h;
+        let pace = if lie { 0.42 } else { 0.55 + 1.3 * want.alarm } / (h / 0.85).sqrt();
+        self.down = (self.down + if lie { pace } else { -pace } * dt).clamp(0.0, 1.0);
+        let mut want = *want;
+        if self.rests || self.down > 0.0 {
+            (want.speed, want.turn) = (0.0, 0.0);
+        }
+        let want = &want;
         let hurry = 2.5 + 5.0 * want.alarm;
         self.speed += (want.speed - self.speed).clamp(-hurry * 1.4 * dt, hurry * dt);
         self.yaw += want.turn * dt;
@@ -451,12 +498,15 @@ impl Walker {
         let arch = 0.02 + go * self.between(|g| g.arch[0] * (wave(1.0, g.arch[1]) + 0.12));
         let breath = 0.004 * (self.time * (1.6 + 2.0 * self.gait)).sin();
 
+        let [fore, hind] = self.sunk();
+        let kneel = ((fore - hind) * self.keel / (0.95 * h)).atan();
         let turn = Quat::from_rotation_y(self.yaw)
-            * Quat::from_rotation_x(self.pitch + rock + 0.13 * self.bow)
+            * Quat::from_rotation_x(self.pitch + rock + 0.13 * self.bow + kneel)
             * Quat::from_rotation_z(self.lean + sway * 0.8);
         let pivot = vec3(0.0, 0.0, 0.0);
         let mid = vec3(0.0, 0.85 * h, -0.05 * h);
-        let lift = vec3(0.0, (bob - 0.045 * self.bow) * h - self.drop, 0.0);
+        let lift = vec3(0.0, (bob - 0.045 * self.bow) * h - self.drop, 0.0)
+            - Vec3::Y * (0.5 * (fore + hind) * (self.keel - 0.012 * h));
         let still = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(self.pitch);
         let place = |p: Vec3| self.at + lift + still * (mid - pivot) + turn * (p - mid);
         let b = &self.plan.bones;
@@ -600,5 +650,63 @@ impl Walker {
             at += turn * (b[k].tail - b[k].head);
         }
         pose[leg.foot] = (hoof, at);
+        let sunk = self.sunk()[usize::from(!leg.front)];
+        if sunk > 0.0 {
+            self.fold(pose, leg, sunk);
+        }
+    }
+
+    /// The leg on its way under the body: the front one folds back at the
+    /// knee, the hind one lies forward along the belly.
+    fn fold(&self, pose: &mut [Joint], leg: Leg, part: f32) {
+        let b = &self.plan.bones;
+        let h = self.plan.hip;
+        let body = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(self.pitch);
+        let out = b[leg.upper].head.x.signum();
+        let up =
+            |p: Vec3| p.y - (self.at.y - self.pitch.tan() * (body.inverse() * (p - self.at)).z);
+        // Which way each bone points, across and along the body, and how high
+        // its far end lies.
+        let lies = if leg.front {
+            [
+                (0.10, -0.62, 0.150),
+                (0.10, 1.0, 0.052),
+                (0.16, -1.0, 0.042),
+                (0.10, -1.0, 0.022),
+            ]
+        } else {
+            [
+                (0.42, 0.80, 0.190),
+                (0.10, -1.0, 0.060),
+                (0.20, 1.0, 0.040),
+                (0.05, 1.0, 0.020),
+            ]
+        };
+        let mut at = pose[leg.upper].1;
+        for (k, (x, z, high)) in [leg.upper, leg.lower, leg.cannon, leg.foot]
+            .into_iter()
+            .zip(lies)
+        {
+            let bone = b[k].tail - b[k].head;
+            let long = bone.length();
+            let fall = ((high * h - up(at)) / long).clamp(-0.98, 0.98);
+            let along = vec2(x * out, z).normalize() * (1.0 - fall * fall).sqrt();
+            // Bend it as a joint does, about the axis across the body.
+            let own = bone.z.atan2(-bone.y);
+            let to = along.y.atan2(-fall);
+            let bend = Quat::from_rotation_x(own - to);
+            let bent = bend * bone / long;
+            let turn = Quat::from_rotation_arc(bent, vec3(along.x, fall, along.y)) * bend;
+            let mut turn = pose[k].0.slerp(body * turn, part);
+            // On the way down no part of it goes through the ground.
+            let tip = turn * bone;
+            let deep = 0.9 * high * h - up(at + tip);
+            if deep > 0.0 {
+                turn =
+                    Quat::from_rotation_arc(tip / long, (tip + Vec3::Y * deep).normalize()) * turn;
+            }
+            pose[k] = (turn, at);
+            at += turn * bone;
+        }
     }
 }
