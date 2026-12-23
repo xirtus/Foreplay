@@ -50,6 +50,7 @@ pub mod giza_plateau;
 pub mod giza_pyramid;
 pub mod glue_spread;
 pub mod instance_attrs;
+pub mod fair_agriculture_frame;
 pub mod fair_court_administration;
 pub mod fair_court_agriculture;
 pub mod fair_court_basin;
