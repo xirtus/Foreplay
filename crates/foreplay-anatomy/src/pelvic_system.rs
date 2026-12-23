@@ -113,7 +113,7 @@ pub const FEMALE_CANAL_APEX_OFFSET_Z: f32 = -0.030;
 /// First-ring (introitus) inner radius in `h` units. The old canal began at
 /// 0.0105 h, much wider than the visible introitus and 1.7 cm below it; the
 /// ring now sits inside the cut aperture.
-pub const FEMALE_CANAL_INNER_INTRO: f32 = 0.00375;
+pub const FEMALE_CANAL_INNER_INTRO: f32 = 0.00315;
 pub const FEMALE_CANAL_INNER_APEX: f32 = 0.0115;
 pub const FEMALE_CANAL_OUTER_INTRO: f32 = 0.0065;
 pub const FEMALE_CANAL_OUTER_APEX: f32 = 0.0160;

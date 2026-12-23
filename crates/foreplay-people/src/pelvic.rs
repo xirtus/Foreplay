@@ -611,7 +611,7 @@ impl PelvicAnatomy {
                 // spread toward the fourchette. A slight per-seed undulation
                 // keeps the free edge from reading as two straight bars.
                 let top_taper = smoothstep(-0.013, 0.000, t);
-                let c2 = 0.0035 * (1.0 + 0.55 * spread + 0.35 * open) - 0.00125 * top_taper
+                let c2 = 0.0032 * (1.0 + 0.55 * spread + 0.35 * open) - 0.00125 * top_taper
                     + 0.00055 * ((t + 0.0135) / 0.0185 * std::f32::consts::TAU).sin()
                     + 0.00025 * asym;
                 let w2 = 0.0020
@@ -756,8 +756,8 @@ impl PelvicAnatomy {
         // which are hidden from Person::mesh (aperture_triangles).
         let ap_cx = 0.0f32;
         let ap_cy = y_pubis + foreplay_anatomy::pelvic_system::FEMALE_CANAL_INTRO_OFFSET_Y * h;
-        let ap_rx = 0.00375 * h;
-        let ap_ry = 0.002375 * h;
+        let ap_rx = 0.00315 * h;
+        let ap_ry = 0.001995 * h;
         let inside_ap = |x: f32, y: f32| -> bool {
             let u = (x - ap_cx) / ap_rx;
             let v = (y - ap_cy) / ap_ry;

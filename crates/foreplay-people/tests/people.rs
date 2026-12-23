@@ -949,8 +949,8 @@ fn vulva_introitus_is_a_real_cut_aligned_to_the_canal_ring() {
     let y_pubis = 0.5 * (p.anatomy.bones()[li].tail[1] + p.anatomy.bones()[ri].tail[1]);
     let z_pubis = 0.5 * (p.anatomy.bones()[li].tail[2] + p.anatomy.bones()[ri].tail[2]);
     let ap_cy = y_pubis + pelvic_system::FEMALE_CANAL_INTRO_OFFSET_Y * h;
-    let ap_rx = 0.00375 * h;
-    let ap_ry = 0.002375 * h;
+    let ap_rx = 0.00315 * h;
+    let ap_ry = 0.001995 * h;
 
     // 1. The body skin under the cut is hidden, and the layer has no
     //    triangles inside the inner half of the aperture: a real hole.

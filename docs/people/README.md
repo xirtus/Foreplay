@@ -170,6 +170,11 @@ stretching/erection or labial-spread/vestibule-open test state.
   code was reverted. Record + measured failure causes + next-shape suggestion
   in [vulva-shape-pass-5.md](vulva-shape-pass-5.md). Documents the introitus
   opening-size evaluation (12.5×7.9 mm may be slightly too open).
+- Vulva surface pass 6 (base 76c22f69): neutral introitus tuned down 16 %
+  (inner .00375→.00315 h, aperture .00315×.001995 h = ≈10.5×6.6 mm), minora
+  centre 0.0035→0.0032 h; coupling ratio .8678 (<.95), opening gate pass,
+  people 23/23. Renders `figures/vulva/p6-*.png`; [vulva-shape-pass-6.md](vulva-shape-pass-6.md).
+  Anus / undercuts still not implemented.
 - Vulva surface pass 4 (base d3f6d11a): fixed the missing `* h` in the shared
   canal/anal ring helper (previous visible throat ring radius was 0.00375 m,
   not 0.00375h = 0.00624 m; alignment gate had only checked centre). New
