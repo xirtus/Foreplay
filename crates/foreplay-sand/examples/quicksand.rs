@@ -68,7 +68,7 @@ fn main() -> Res<()> {
                 spent[2] += t.elapsed().as_secs_f32();
                 let t = std::time::Instant::now();
                 if (scene == "dry" || scene == "loads") && k % 90 == 20 {
-                    game.drop([Thing::Stone, Thing::Crate][k / 90 % 2]);
+                    game.let_fall([Thing::Stone, Thing::Crate][k / 90 % 2]);
                 }
                 game.step(&queue, &Wish { alone: scene == "alone" || scene == "close", ..Default::default() }, dt);
                 spent[0] += t.elapsed().as_secs_f32();

@@ -54,6 +54,13 @@ fn cloth(uv: vec2f, tint: u32, seed: f32, base: vec3f, px: f32) -> vec3f {
             let near = smoothstep(.02, .003, px); let a = noise(v.uv * vec2f(5.1, 1.3)); let b = noise(v.uv * vec2f(17., 4.1) + a.xy * .2); c *= mix(1., .62 + .5 * b.x + .3 * a.z, .25 + .75 * near); n = normalize(n + vec3f(b.y - .5, (a.w - .5) * .6, b.z - .5) * .36 * near); }
         case 9u: { // crust of a dune: packed grains, rough where it broke, darker inside
             let near = smoothstep(.012, .002, px); let a = noise(q.xz * 9.1 + q.y * 5.3); let b = noise(q.xz * 57. + q.y * 41.); c = g.sand.rgb * (.74 + .20 * a.x + .30 * (b.x - .5) * near) * mix(.72, 1., sat(n.y * .8 + .4)); n = normalize(n + (vec3f(b.y, b.z, b.w) - .5) * (.55 * near + .1) + (vec3f(a.y, a.z, a.w) - .5) * .35); }
+        case 7u: { // skin that has seen years of sun, and linen: patterns go along with the body
+            let bare = smoothstep(.34, .44, c.r) * smoothstep(1.55, 1.75, c.r / max(c.b, .01)); let cloth_here = (1. - bare) * smoothstep(.30, .40, c.r); let near = smoothstep(.0016, .0003, px);
+            let a = noise(v.uv * 23.); let b = noise(v.uv * 160. + a.xy); let folds = noise(v.uv * vec2f(9., 21.) + a.zw * .6);
+            let tan = c * vec3f(.60, .47, .40) * (.90 + .20 * a.x) * mix(vec3f(1.), vec3f(1.07, .93, .90), a.y) * (.94 + .12 * b.x * near);
+            let weave = .90 + .14 * near * (sin(v.uv.x * 6200.) + sin(v.uv.y * 6200.)) * .5; let linen = c * (.62 + .42 * folds.x) * (.92 + .16 * a.z) * weave;
+            c = mix(mix(c, linen, cloth_here), tan, bare); shiny = .06 + .10 * bare; thin = .10 * cloth_here;
+            n = normalize(n + (folds.yzw - .5) * .42 * cloth_here + (b.yzw - .5) * .10 * near * bare); }
         default: { shiny = .06; }
     }
     // wet sand clings: thick where it was deep, in splashes at its edge, and it shines while it is wet
@@ -66,6 +73,7 @@ fn cloth(uv: vec2f, tint: u32, seed: f32, base: vec3f, px: f32) -> vec3f {
     let d = deep(v.p); let through = sun_through(d.x); let below = sky_through(d.y); let sh = dune_shade(v.p, .1) * sun_open(v.p, n * select(1., -1., dot(n, g.sun.xyz) < 0. && thin > 0.), v.pos.xy); let open = mix(.05, 1., sky_open(v.p, n, v.pos.xy));
     let nl = dot(n, g.sun.xyz); let sun = g.sun_c.rgb * through * sh; var o = c * sun * max(nl, 0.) + c / PI * sky_light(n) * below * open;
     o += c * vec3f(1.2, .75, .45) * sun * max(-nl, 0.) * thin * .30; // light through the weave
+    if (kind == 7u) { let edge = dot(n, g.sun.xyz); let bare = smoothstep(1.7, 2.0, v.c.r / max(v.c.b, .01)) * smoothstep(.34, .44, v.c.r); o += c * vec3f(.55, .13, .05) * sun * exp(-edge * edge * 22.) * .30 * bare; } // light goes round in skin
     let half = normalize(view + g.sun.xyz); if (shiny > 0.) { o += sun * mix(vec3f(.04), c, step(.5, shiny)) * pow(sat(dot(n, half)), 60.) * 5. * shiny + sky_at(reflect(-view, n)) * mix(vec3f(.02 + .5 * v.mud * pow(1. - sat(dot(n, view)), 5.)), c, step(.5, shiny)) * shiny * open * .7 * below; }
     if (kind == 0u || kind == 8u) { o += (sun * .5 + g.above.rgb * below * open * .3) * vec3f(.055, .045, .036) * pow(1. - sat(dot(n, view)), 3.); } // stray hairs catch the light
     return vec4f(o, dist);

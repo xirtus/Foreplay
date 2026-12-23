@@ -44,7 +44,7 @@ pub fn puppet(quicksand: bool) -> Res<(Puppet, f32)> {
     // a body that long in the leg, so that knees and hands come where they belong
     dig = Digger::sized(legs);
     let driver = BodyDriver::new(&dig.sk, &GENNY, bones).ok_or("bones are missing")?;
-    let mut acted = |of: &dyn Fn(&Digger, &mut Globals), fist: f32| -> Res<Posed> {
+    let acted = |of: &dyn Fn(&Digger, &mut Globals), fist: f32| -> Res<Posed> {
         let (mut g, mut pose) = (Globals::default(), BodyPose::default());
         of(&dig, &mut g);
         driver.copy(&g, 1.0, &mut pose);

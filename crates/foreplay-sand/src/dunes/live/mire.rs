@@ -564,10 +564,18 @@ impl Quagmire {
     }
 
     /// Drops something ahead of the player; a plank is laid down.
-    pub fn drop(&mut self, what: Thing) {
-        let (s, c) = self.who.facing.sin_cos();
-        let far = if what == Thing::Plank { 1.60 } else { 2.5 };
-        let at = [self.who.at[0] + c * far, self.who.at[1] + s * far];
+    pub fn let_fall(&mut self, what: Thing) {
+        let place = |aside: f32, far: f32| {
+            let (s, c) = (self.who.facing + aside).sin_cos();
+            [self.who.at[0] + c * far, self.who.at[1] + s * far]
+        };
+        let at = if what == Thing::Plank {
+            place(0.0, 1.60)
+        } else {
+            // a little aside, or whoever threw it stands in the way of the view; and where it is quickest
+            let tries = [(0.5, 2.7), (-0.5, 2.7), (0.4, 3.3), (-0.4, 3.3), (0.6, 2.2), (-0.6, 2.2), (0.25, 3.5), (-0.25, 3.5), (0.0, 2.5)].map(|(a, f)| place(a, f));
+            tries.into_iter().fold(tries[0], |best, p| if self.soak.quick(p) > self.soak.quick(best) + 0.05 { p } else { best })
+        };
         let seed = (self.frame as f32 * 0.377).fract();
         let turn = if what == Thing::Plank { 0.0 } else { seed * 3.0 };
         let mut l = Load::new(what, at, self.who.facing + turn, seed);
@@ -623,7 +631,7 @@ impl Quagmire {
         for (p, much, _) in fell {
             self.marks.sprinkle(p, much);
         }
-        if self.frame % 12 == 0 {
+        if self.frame.is_multiple_of(12) {
             self.marks.fade(wind(), dt * 12.0, 240.0);
         }
         self.marks.send(&mut self.desert, queue);
@@ -759,7 +767,7 @@ impl Quagmire {
                             stirs.push(Stir { at: [m.at[0] + fc * k, m.at[1] + fs * k], wide, room: room * share, stirs: (work + sinking) * (0.4 + 0.6 * share), press: 0.0 });
                         }
                     }
-                    if m.work == Work::Thrash && self.frame % 3 == 0 {
+                    if m.work == Work::Thrash && self.frame.is_multiple_of(3) {
                         let a = m.beat * TAU;
                         let side = 0.55 * a.sin().signum();
                         let p = [m.at[0] - fs * side + fc * 0.25, m.at[1] + fc * side + fs * 0.25];
@@ -769,7 +777,7 @@ impl Quagmire {
                     // dry: half of the room is found between the grains
                     let room = (m.under - under) * 0.45;
                     self.shove(m.at, wide, room);
-                    if m.speed[1] < -0.5 && self.frame % 2 == 0 {
+                    if m.speed[1] < -0.5 && self.frame.is_multiple_of(2) {
                         self.grit.crown(Vec3::new(m.at[0], here.top, m.at[1]), wide, 0.8 - m.speed[1] * 0.6, 0.0, 70);
                     }
                 }
@@ -898,7 +906,7 @@ impl Quagmire {
                 let p = [k.at[0] + k.facing.cos() * ahead, k.at[1] + k.facing.sin() * ahead];
                 stirs.push(Stir { at: p, wide, room: k.speed[1].min(0.0) * -0.05 * dt, stirs: 0.9 * k.fights + (speed * 2.0).min(0.6) + 0.012, press: 0.0 });
             }
-            if k.fights > 0.4 && self.frame % 4 == 0 {
+            if k.fights > 0.4 && self.frame.is_multiple_of(4) {
                 let a = self.frame as f32 * 1.7;
                 let p = Vec3::new(k.at[0] + 0.55 * a.sin(), self.soak.level + 0.05, k.at[1] + 0.55 * a.cos());
                 self.grit.crown(p, 0.12, 1.7, 1.0, 12);
@@ -1186,7 +1194,7 @@ impl Quagmire {
                     } else if safe(ahead(0.38)) {
                         wish.go = [d[0] * 0.55, d[1] * 0.55];
                     } else if t > 1.6 && !self.loads.iter().any(|l| l.air.is_some()) {
-                        self.drop(Thing::Plank);
+                        self.let_fall(Thing::Plank);
                         self.auto.1 = 0.0;
                     }
                 }

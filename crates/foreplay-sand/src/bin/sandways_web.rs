@@ -229,9 +229,9 @@ mod page {
             if let Play::Mire(g) = &mut self.game {
                 match what {
                     0 => g.call(),
-                    1 => g.drop(Thing::Plank),
-                    2 => g.drop(Thing::Crate),
-                    _ => g.drop(Thing::Stone),
+                    1 => g.let_fall(Thing::Plank),
+                    2 => g.let_fall(Thing::Crate),
+                    _ => g.let_fall(Thing::Stone),
                 }
             }
         }

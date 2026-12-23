@@ -66,13 +66,40 @@ own (a worker in the browser) and the picture glides from one state to the next.
 | `wall::Wall` | A dune that rises across the way, lets someone through a gap that wanders and shuts, then runs out. What lay under it comes back when it is gone. |
 | `tempest::Tempest` | A camp and a tornado in one `foreplay_ground::Air`. People lean, run, are carried off, land, and climb out of the sand. `Mill::scour` digs its trench and keeps every grain. |
 | `tent::Tent` | Woven cloth on poles, ropes and stakes. The pull in every link is known in newtons: stakes come out at 0.9 to 1.8 kN, seams open at 0.65 to 2.2 kN, then the rest flies and is slowly covered. |
+| `mire::Quagmire` | Quicksand round a spring, and a dry pit. A camel sits in it to the belly; the player crosses on planks, ties the rope, digs and gets it out, or goes in and floats out. |
+| `quick::Mired`, `quick::Block`, `quick::Plunge` | A body, a load and a stone in quicksand, see below. Poses: `foreplay_motion::mired`. |
+| `soak::Soak`, `soak::Skin` | Where the ground is wet and quick, and its surface: dents that run in, furrows, ripples in the mud. |
+| `grit::Grit` | Loose grains and clods in the air: splashes, and the jet out of dry sand. |
 
 ```
 cargo run --release -p foreplay-sand --features app,live --example sandways -- pack sandways.bin
 cargo run --release -p foreplay-sand --features app,live --example sandways -- play sandways.bin out 40 60 1200x675 0 camp
-sh crates/foreplay-sand/web/build.sh out        # the page with all three games
+sh crates/foreplay-sand/web/build.sh out        # the page with all four games
 ```
 
 One step of the walk costs about 6 ms of one processor core at 60 steps a second, nearly all of it the
 walker's own cloak; the camp with four people, four tents and the wind adds 5 ms (measured natively; a
-browser is slower). The rope and seam strengths are sensible guesses, not measured from real tents.
+browser is slower). The quicksand costs about 14 ms a step
+at 60 steps a second, most of it cloth and the surface near the player. The rope and seam strengths are sensible guesses, not measured from real tents.
+
+### Quicksand
+
+Two kinds, because they behave in opposite ways.
+
+- **Wet** (sand, clay and salt water): stands like firm ground until it is shaken, then turns thin, and packs again
+  below. It is about twice as heavy as a person, so nobody goes under by themselves: a body floats at the
+  waist or chest. What holds people is the packed sand round the legs, which has to be loosened slowly.
+  Thrashing thins the sand and tires; lying back spreads the weight and lets the legs come up; the rope pulls
+  with real newtons against that hold. After Khaldoun, Eiser, Wegdam and Bonn, *Liquefaction of
+  quicksand under stress*, Nature 437 (2005).
+- **Dry** (sand so loosely packed that air holds it up): a stone drops through it almost unhindered, the hole
+  falls in behind it, and the closing walls throw a thin jet of sand high into the air. After Lohse, Rauhe,
+  Bergmann and van der Meer, *Creating a dry variety of quicksand*, Nature 432 (2004).
+
+How fast it thins, sets and grips are values of ours, chosen so that these findings come out. The pool mirrors sky and
+dunes, not people or animals.
+
+```
+cargo run --release -p foreplay-sand --features app,live --example quicksand -- pack quicksand.bin
+cargo run --release -p foreplay-sand --features app,live --example quicksand -- play sandways.bin race.bin quicksand.bin out 72 60 960x540 0 alone
+```

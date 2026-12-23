@@ -70,9 +70,11 @@ fn prints(x: vec2f, px: f32) -> vec3f {
     return o * far;
 }
 
+// loose sand that ran down a steep side: across, and height
+fn tongue(q: vec2f) -> f32 { return noise(q * vec2f(.55, .07)).x * .6 + noise(q * vec2f(1.7, .16) + .4).y * .4; }
 @fragment fn fs_ground(v: V) -> @location(0) vec4f {
-    //@ first
     let x = v.p.xz; let gx = dpdx(x); let gy = dpdy(x); let to = g.eye.xyz - v.p; let dist = length(to); let view = to / dist; let px = dist * g.res.w;
+    //@ first
     let long = max(length(gx), length(gy)); let h = ground(x, max(px * 1.5, min(long, px * 6.))); let uv = field_uv(x); let lod = max(log2(px * 2. / g.field.y), 0.);
     let st = textureSampleGrad(state_t, lin_s, uv, gx / g.field.x, gy / g.field.x); let fl = textureSampleGrad(flow_t, lin_s, uv, gx / g.field.x, gy / g.field.x);
     var air = st.x; var slid = max(st.z, 0.); let trod = sat(-st.z * 1.3 - .05); var still = st.y; let near_camp = in_drift(x); let foot = clamp(long, px, px * 6.); var depth = st.w;
@@ -88,8 +90,14 @@ fn prints(x: vec2f, px: f32) -> vec3f {
     var mark = 0.; if (trod > .01) { let m = prints(x, px); let e = .02 + px; let r = grainy(x, 1.7, px).x; s += m.xy * trod + vec2f(grainy(x + vec2f(e, 0.), 1.7, px).x - r, grainy(x + vec2f(0., e), 1.7, px).x - r) / e * .035 * trod; mark = m.z * trod; }
     // slides: tongues of sand down the steep side
     if (face > 0.) {
-        let down = -h.yz / max(slope, 1e-3); let q = vec2f(dot(x, vec2f(-down.y, down.x)), v.p.y); let e = .06 + px;
-        let t0 = noise(q * vec2f(.55, .07)).x * .6 + noise(q * vec2f(1.7, .16) + .4).y * .4; let t1 = noise((q + vec2f(e, 0.)) * vec2f(.55, .07)).x * .6 + noise((q + vec2f(e, 0.)) * vec2f(1.7, .16) + .4).y * .4;
+        // which way is down is told in steps, one fading into the next: where it turns, a pattern laid along it would be wrung into rings
+        const STEP = .2617994; let e = .06 + px; let turn = atan2(-h.z, -h.y) / STEP; let first = floor(turn); let into = smoothstep(.2, .8, turn - first); let down = -h.yz / max(slope, 1e-3);
+        var t0 = 0.; var t1 = 0.;
+        for (var i = 0; i < 2; i++) {
+            let w = select(into, 1. - into, i == 0); if (w < .01) { continue; }
+            let a = (first + f32(i)) * STEP; let q = vec2f(dot(x, vec2f(-sin(a), cos(a))), v.p.y);
+            t0 += w * tongue(q); t1 += w * tongue(q + vec2f(e, 0.));
+        }
         s += vec2f(-down.y, down.x) * (t1 - t0) / e * .035 * face * smoothstep(.6, .05, px) * (.4 + 1.6 * smoothstep(.4, .7, grainy(x, 60., px).z) + min(slid * 12., 3.)); crest -= (t0 - .5) * .3 * face;
     }
     // soft unevenness everywhere: nothing is ever flat

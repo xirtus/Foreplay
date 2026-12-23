@@ -61,14 +61,18 @@ const canvas = $('view');
 const say = (text, go) => { $('note').hidden = !text; $('words').textContent = text || ''; $('go').hidden = $('games').hidden = !go; $('go').textContent = go || ''; if (go) $('go').focus(); };
 const fit = () => { const k = Math.min(devicePixelRatio || 1, 1600 / Math.max(innerWidth, 1), 2); return [Math.max(1, Math.round(innerWidth * k)), Math.max(1, Math.round(innerHeight * k))]; };
 let play = 0, race = true, quick = false, fed = false;
+let round = 0; // which game the dunes are being turned for
 let news = null; // the next state of the dunes: taken with a picture, so that a slow card is never flooded
 let game, broken = false, playing = false, alone = false, took = 0, wait = 0, sent = 0, ended = false;
 const keys = new Set();
 const stick = [0, 0]; let pushed = false;
 const mill = new Worker('./turner.js', { type: 'module' });
-const ask = () => { const r = game.report(); sent = performance.now(); mill.postMessage({ x: r[0], z: r[1], near: r[2], wall: game.wall(), digs: game.digs(), spring: game.spring() }); };
+const ask = () => { const r = game.report(); sent = performance.now(); mill.postMessage({ round, x: r[0], z: r[1], near: r[2], wall: game.wall(), digs: game.digs(), spring: game.spring() }); };
+const fresh = () => { round++; news = null; ask(); };
+const again = () => { game.again(); if (race || quick) fresh(); };
 mill.onmessage = ({ data }) => {
   if (data.error) { console.error(data.error); broken = true; say(`The dunes stopped: ${data.error}`); return; }
+  if (data.round !== round) return;
   took = data.took; news = data; wait = wait ? wait * 0.7 + (performance.now() - sent) * 0.3 : performance.now() - sent;
 };
 // what to do on foot when the storm has them, or a wall is in the way
@@ -122,9 +126,9 @@ function frame(now) {
   if (quick && r[10] && !ended) { ended = true; playing = false; setTimeout(() => ended && say(`The camel stands on firm ground, after ${clock(r[8])}.`, 'Sink it again'), 5000); }
   if (!race && !quick && r[10] && !ended) { ended = true; playing = false; say(r[10] === 1 ? 'The sand has kept you.' : `You are on the highest dune, after ${clock(r[8])}.`, r[10] === 1 ? 'Back to the last flag' : 'Walk it again'); }
 }
-$('go').addEventListener('click', () => { if (ended) { game.again(); ended = false; } playing = true; say(''); canvas.focus(); });
+$('go').addEventListener('click', () => { if (ended) { again(); ended = false; } playing = true; say(''); canvas.focus(); });
 $('pull').addEventListener('click', () => { game?.pull(); canvas.focus(); });
-$('again').addEventListener('click', () => { game?.again(); if (race || quick) { ended = false; playing = true; say(''); } canvas.focus(); });
+$('again').addEventListener('click', () => { if (!game) return; again(); if (race || quick) { ended = false; playing = true; say(''); } canvas.focus(); });
 document.querySelectorAll('[data-hand]').forEach(b => b.addEventListener('click', () => { if (playing) game?.hand(+b.dataset.hand); canvas.focus(); }));
 const RIDE = 'One round about the highest dune, through ten gates, against five others. Steer with A and D or the left and right arrows. Up urges your camel on and costs breath, down lets it get its breath back. Rims and rippled sand are fast. Smooth sand behind a crest is loose and slow, and climbing is hard work. Drag to look round. On a phone, steer with your left thumb.';
 const WALK = 'The dunes never stop moving. Keep to the rims and to rippled sand: it carries you. Smooth sand behind a crest is loose, and if you stop there you sink. Walk with W A S D or the arrow keys, run with Shift, look round by dragging, pull free with Space. When a storm buries you, push with Space in a steady beat, towards the side where the sand is thin, before your air runs out. Dunes also rise in your way, with one gap that wanders and shuts. On a phone, walk with your left thumb.';
@@ -144,7 +148,7 @@ document.querySelectorAll('[data-play]').forEach(b => b.addEventListener('click'
     say('Digging the spring…');
     try { game.feed(new Uint8Array(await unpack('quicksand.bin'))); fed = true; } catch (e) { dress(); $('words').textContent = String(e?.message ?? e); return; }
   }
-  play = +b.dataset.play; race = play === 0; playing = ended = false; game.start(play); dress();
+  play = +b.dataset.play; race = play === 0; playing = ended = false; game.start(play); fresh(); dress();
 }));
 $('menu').addEventListener('click', () => { if (!game || broken) return; playing = false; dress(); });
 $('alone').addEventListener('click', () => { alone = !alone; $('alone').setAttribute('aria-pressed', alone); canvas.focus(); });
@@ -172,7 +176,7 @@ try {
   [canvas.width, canvas.height] = fit();
   game = await Game.open(canvas, new Uint8Array(file), new Uint8Array(camels), 1, play);
   const r = game.report(); sent = performance.now();
-  mill.postMessage({ file, x: r[0], z: r[1], near: r[2] });
+  mill.postMessage({ round, file, x: r[0], z: r[1], near: r[2] });
   dress();
   self.sandways = { game, get took() { return took; }, get wait() { return wait; }, auto() { alone = playing = true; say(''); } };
   requestAnimationFrame(t => { last = t; frame(t); });
