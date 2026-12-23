@@ -101,6 +101,7 @@ impl World {
             RentCovered => format!("{who} paid {other}'s rent, {}", dollars(n)),
             FoundHome => format!("{who} moved into {the}"),
             TookIn => format!("{who} took {other} in {at}"),
+            WentHungry if n == 1 => format!("{who} had nothing to eat, and the shops were empty"),
             WentHungry => format!("{who} had nothing to eat and nothing to buy it with"),
             Gave => format!("{who} gave {other} {} for food", dollars(n)),
             Lent => format!("{who} lent {other} {}", dollars(n)),
@@ -221,6 +222,30 @@ impl World {
                     "thirst or old wounds"
                 }
             ),
+            Bonded => format!("{who} and {other} greeted each other {at} and stayed together"),
+            StoodGround => format!("{who} stood its ground {at}, and {other} gave way"),
+            Clashed => format!("{who} and {other} fought {at}, and {other} ran"),
+            CaughtFish => format!("{who} caught {n} fish {at}"),
+            CaughtMice => format!("{who} caught mice {at}"),
+            FishedOut => format!("{who} found hardly a fish left {at}"),
+            Restocked => format!("a plane dropped {n} young fish into {the}"),
+            DiedOut => format!("the last {kind} of this country died {at}"),
+            CameBack => format!(
+                "{n} {} came over the hills, where there were none left",
+                animals(n, kind)
+            ),
+            FoodDear => format!(
+                "food ran short, and {who} asks {} for a meal's worth",
+                dollars(n)
+            ),
+            FoodCheap => format!(
+                "there is enough food again: a meal's worth costs {}",
+                dollars(n)
+            ),
+            PaysMore => format!(
+                "nobody wanted the work {at}, so {who} pays {} an hour now",
+                dollars(n)
+            ),
             DroveOff => format!("{who} drove off without waiting"),
             WentRound => format!("{who} lost patience and drove round"),
         };
@@ -314,6 +339,8 @@ impl World {
             Act::Drink => ("drink", "drinking".into()),
             Act::Graze => ("graze", "grazing".into()),
             Act::Forage => ("look for small food", "looking for small food".into()),
+            Act::Mouse => ("hunt mice", "hunting mice".into()),
+            Act::Catch => ("catch fish", "catching fish".into()),
             Act::Hunt => ("hunt", "hunting".into()),
             Act::Carcass(_) => ("eat from a carcass", "eating from a carcass".into()),
             Act::Bins => ("search the bins", "searching the bins".into()),

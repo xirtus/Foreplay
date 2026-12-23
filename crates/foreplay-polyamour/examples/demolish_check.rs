@@ -15,6 +15,7 @@ fn check(l: &Landmark, solid: bool, places: bool) -> (bool, String) {
             let f = Findings::of(&m);
             let faults = f.faults();
             let head = format!("{}: {} pieces, {} bearing, {:.1} s", l.id, f.pieces, f.bearing, t.elapsed().as_secs_f32());
+            let hints: String = f.hints().iter().map(|x| format!("\n    hint: {x}")).collect();
             let boxes = m.boxes();
             let show = |v: &[u32]| -> Vec<String> {
                 let mut last = String::new();
@@ -30,7 +31,7 @@ fn check(l: &Landmark, solid: bool, places: bool) -> (bool, String) {
                 out
             };
             let faults: Vec<String> = if places { faults.into_iter().chain(show(&f.lumps)).chain(show(&f.floating)).chain(show(&f.adrift)).collect() } else { faults };
-            (f.faults().is_empty(), if faults.is_empty() { format!("{head}: ready") } else { format!("{head}\n    {}", faults.join("\n    ")) })
+            (f.faults().is_empty(), if faults.is_empty() { format!("{head}: ready{hints}") } else { format!("{head}\n    {}{hints}", faults.join("\n    ")) })
         }
     }
 }

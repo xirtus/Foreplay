@@ -175,30 +175,30 @@ impl Scenario {
                     throttle: 1.0,
                     ..Default::default()
                 },
-                660..=749 => VehicleInput {
+                660..=729 => VehicleInput {
                     throttle: 0.85,
                     steer: 1.0,
                     handbrake: true,
                     ..Default::default()
                 },
-                750..=799 => VehicleInput {
+                730..=774 => VehicleInput {
                     throttle: 0.85,
                     steer: -1.0,
                     ..Default::default()
                 },
-                800..=889 => VehicleInput {
+                775..=904 => VehicleInput {
                     throttle: 0.85,
                     steer: -1.0,
                     handbrake: true,
                     ..Default::default()
                 },
-                970..=999 => VehicleInput {
-                    throttle: 0.48,
+                990..=1019 => VehicleInput {
+                    throttle: 0.30,
                     steer: 0.55,
                     ..Default::default()
                 },
                 _ => VehicleInput {
-                    throttle: 0.48,
+                    throttle: 0.30,
                     steer: (-angle * 1.6).clamp(-0.7, 0.7),
                     ..Default::default()
                 },
@@ -220,7 +220,6 @@ impl Scenario {
                 },
                 810..=1027 => VehicleInput {
                     throttle: 1.0,
-                    steer: -1.0,
                     handbrake: true,
                     ..Default::default()
                 },

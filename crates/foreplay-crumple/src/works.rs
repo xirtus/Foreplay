@@ -137,6 +137,67 @@ pub(crate) fn bench_seat(u: f32, h: f32, deep: f32, tall: f32, wide: f32) -> (Me
     (cushion, back.with(&shell))
 }
 
+/// Sewn upholstery laid over a line seen from the side: a cushion drawn from its front edge back, or
+/// a backrest from the bottom up.
+pub(crate) struct Pad<'a> {
+    /// `x` and `z` of the line.
+    pub line: &'a [[f32; 2]],
+    /// Half the width, `h` along the line.
+    pub half: &'a dyn Fn(f32) -> f32,
+    /// Radius of the side edges, and how far the sides go on down.
+    pub roll: f32,
+    pub skirt: f32,
+    /// Seams as distance from the middle and place along the line; both sides get them.
+    pub seams: &'a [Vec<Vec2>],
+    /// How far it stands out there, besides the padding between the seams.
+    pub shape: &'a dyn Fn(f32, f32) -> f32,
+}
+
+impl Pad<'_> {
+    fn sewn(&self, p: Vec2) -> f32 {
+        self.seams.iter().flat_map(|s| s.windows(2)).map(|w| {
+            let d = w[1] - w[0];
+            p.distance(w[0] + d * ((p - w[0]).dot(d) / d.length_squared()).clamp(0.0, 1.0))
+        }).fold(1.0, f32::min)
+    }
+
+    pub(crate) fn mesh(&self, along: usize, across: usize, place: impl Fn(f32, f32, f32) -> Vec3) -> Mesh {
+        let k = Curve::new(self.line);
+        Mesh::grid(along, across, |s, t| {
+            let h = k.len() * s;
+            let ([x, z], [a, b], [e, f]) = (k.at(h), k.at((h - 0.004).max(0.0)), k.at((h + 0.004).min(k.len())));
+            let n = Vec2::new(b - f, e - a).normalize_or_zero();
+            // closer together where the edge turns; past it, straight down the side
+            let w = (2.0 * t - 1.0) * 1.12;
+            let half = (self.half)(h);
+            let u = w.clamp(-1.0, 1.0);
+            let y = half * u * (1.5 - 0.5 * u * u);
+            let edge = ((y.abs() - half + self.roll) / self.roll).clamp(0.0, 1.0);
+            let down = self.roll * (1.0 - (1.0 - edge * edge).sqrt()) + self.skirt * (w.abs() - 1.0).max(0.0) / 0.12;
+            let d = self.sewn(Vec2::new(y.abs(), h));
+            // the leather is drawn into a seam and swells away from it
+            let puff = -0.0125 * (-(d * d + 2.0e-5).sqrt() / 0.013).exp();
+            let out = (puff + (self.shape)(y.abs(), h)) * (1.0 - edge * edge) - down;
+            place(x + n.x * out, y, z + n.y * out)
+        })
+    }
+}
+
+/// A headrest: a soft pillow with a seam near each end, leaning back by `lean`.
+pub(crate) fn pillow(mid: Vec3, half: [f32; 3], lean: f32) -> Mesh {
+    let q = Quat::from_rotation_x(-lean);
+    Mesh::grid(72, 64, |s, t| {
+        let w = (2.0 * s - 1.0) * (1.5 - 0.5 * (2.0 * s - 1.0).powi(2));
+        let (b, a) = (t * TAU).sin_cos();
+        let end = (1.0 - w.abs().powi(9)).max(0.0).powf(0.42);
+        let seam = 1.0 - 0.035 * (-((w.abs() - 0.80) / 0.022).powi(2)).exp();
+        let k = |v: f32| v.signum() * v.abs().powf(0.72);
+        // flatter behind than in front, which is where the head goes
+        let deep = if a > 0.0 { half[2] } else { half[2] * 0.72 };
+        mid + q * Vec3::new(half[0] * w, half[1] * k(b) * end * seam, deep * k(a) * end * seam)
+    })
+}
+
 /// Steering wheel with a horn ring round `c`, and its column down to the bulkhead and the box.
 pub(crate) fn steering(b: &mut Bench, c: Vec3, axis: Vec3, foot: Vec3, toe: Vec3) {
     let q = Quat::from_rotation_arc(Vec3::X, axis);
@@ -545,4 +606,28 @@ pub(crate) fn glide(k: &[[f32; 2]], x: f32) -> f32 {
     let t = (x - a[0]) / h;
     let (t2, t3) = (t * t, t * t * t);
     (2.0 * t3 - 3.0 * t2 + 1.0) * a[1] + (t3 - 2.0 * t2 + t) * h * slope(i - 1) + (3.0 * t2 - 2.0 * t3) * b[1] + (t3 - t2) * h * slope(i)
+}
+
+/// A badge: a star of seven points woven from seven bars, in a ring. It faces `z`, one point up.
+pub(crate) fn seven_star(radius: f32) -> Mesh {
+    let (bar, step) = (0.062 * radius, TAU / 7.0);
+    let ring: Vec<Vec3> = (0..84).map(|i| radius * Vec3::new((i as f32 / 84.0 * TAU).cos(), (i as f32 / 84.0 * TAU).sin(), 0.0)).collect();
+    let mut m = Mesh::sweep(&ring, &ellipse(1.15 * bar, 1.7 * bar, 14), true, true, |_| Vec3::Z, |_| 1.0);
+    // each bar joins a point to the third one on and crosses four others, over and under in turn
+    let (off, half) = (radius * (1.5 * step).cos(), radius * (1.5 * step).sin());
+    let (near, far) = (off * (0.5 * step).tan(), off * step.tan());
+    let weave = |s: f32| {
+        if s < near { (0.5 * PI * s / near).sin() } else if s < far { 1.0 - 2.0 * ease(near, far, s) } else { ease(far, half, s) - 1.0 }
+    };
+    for i in 0..7 {
+        let q = Quat::from_rotation_z(i as f32 * step);
+        let line: Vec<Vec3> = (0..=64)
+            .map(|k| {
+                let s = half * (k as f32 / 32.0 - 1.0);
+                q * Vec3::new(s, -off, 0.6 * bar * weave(s.abs()) * s.signum())
+            })
+            .collect();
+        m.add(&Mesh::sweep(&line, &ellipse(1.05 * bar, 0.95 * bar, 12), true, false, |_| Vec3::Z, |_| 1.0));
+    }
+    m
 }

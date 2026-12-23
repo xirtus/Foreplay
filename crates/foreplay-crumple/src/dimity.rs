@@ -249,7 +249,7 @@ fn panels(b: &mut Bench) {
 
     // a door with a frameless look: black where the post is
     let leaf = skin.keep(|p| door(p) + GAP);
-    fam::door(b, o, Leaf { name: "door", skin: leaf.drop(window), glass: skin.keep(window), x: [1.345, 2.430], z: [0.345, 0.972], kg: [15.5, 4.6], hinge: "hinge post ~", latch: "centre post ~", backward: false, casing: Finish::Carpet, winder: false });
+    fam::door(b, o, Leaf { name: "door", skin: leaf.drop(window), glass: skin.keep(window), x: [1.345, 2.430], z: [0.345, 0.972], kg: [15.5, 4.6], hinge: "hinge post ~", latch: "centre post ~", backward: false, casing: Finish::Carpet, pane: Finish::Pane, winder: false });
     b.rides("door post cover ~", leaf.keep(|p| (r(p).x - 2.461).max(2.398 - r(p).x).max(arch_of_glass(r(p)) - 0.004)).offset(0.0015), Finish::Black, 0.2, "door ~");
     b.rides("quarter post cover ~", side_strip(&skin), Finish::Black, 0.2, "body side ~");
     fam::pull(b, o, "door", 2.300, 0.845, Finish::Paint);

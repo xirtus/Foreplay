@@ -13,9 +13,6 @@ use crate::living::life::*;
 use crate::living::story::{EventId, What};
 use crate::living::world::{Purse, World};
 
-pub const MEAL_OUT: i64 = 1_400;
-/// One meal to cook at home.
-pub const GROCERIES: i64 = 650;
 pub const RENT: i64 = 14_000;
 const CAR: i64 = 260_000;
 
@@ -215,7 +212,7 @@ impl World {
         if home.is_some() && p.larder > 0 {
             w.add(t.eat, Act::Eat, home, 30 * MINUTE, &[Why::Hungry], &[]);
         }
-        if p.money > MEAL_OUT * 3 {
+        if p.money > self.meal_price(town) * 3 {
             for d in self.land.in_town(town, PlaceKind::Diner) {
                 if self.open(d) {
                     w.add(
@@ -231,7 +228,7 @@ impl World {
         }
         let shop = near(PlaceKind::Grocery).filter(|&s| self.open(s));
         if p.larder < 3 && home.is_some() {
-            if p.money >= GROCERIES {
+            if p.money >= self.food_price(town) && self.markets[town as usize].food >= 1.0 {
                 w.add(
                     t.stock_up,
                     Act::Shop,
@@ -257,7 +254,7 @@ impl World {
                 need_money = true;
             }
         }
-        need_money |= home.is_none() && p.money < MEAL_OUT * 3;
+        need_money |= home.is_none() && p.money < self.meal_price(town) * 3;
         let broke = u8::from(need_money).into();
         let mut chain = vec![Why::Hungry];
         if need_money {
@@ -486,6 +483,11 @@ impl World {
                 };
                 let likes = 0.4 + 0.6 * ((id * 7) % 10) as f32 / 10.0;
                 let water = near(PlaceKind::Waterhole);
+                // Word gets round when nothing bites.
+                let bites = water.map_or(0.0, |w| {
+                    let small = &self.land.places[w as usize].small;
+                    0.3 + 0.7 * small.fishing().min(1.0)
+                });
                 w.add(
                     t.fish,
                     Act::Fish,
@@ -493,7 +495,7 @@ impl World {
                     150 * MINUTE,
                     &[Why::Bored],
                     &[
-                        (f.liking, dawn * likes),
+                        (f.liking, dawn * likes * bites),
                         (f.broke, broke),
                         habit(t.fish, water.unwrap_or(0)),
                     ],
@@ -527,16 +529,22 @@ impl World {
     fn go_hungry(&mut self, id: Id) {
         let p = self.who(id);
         let broke = if p.home.is_none() {
-            p.money < MEAL_OUT * 3
+            p.money < self.meal_price(self.beings[id as usize].town) * 3
         } else {
-            p.larder == 0 && p.money < GROCERIES
+            p.larder == 0 && p.money < self.food_price(self.beings[id as usize].town)
         };
-        if broke
+        // Money does not help when the shops are empty.
+        let empty =
+            p.larder == 0 && self.markets[self.beings[id as usize].town as usize].food < 1.0;
+        if (broke || empty)
             && self.beings[id as usize].hunger > 0.95
             && self.now.saturating_sub(self.last_hungry(id)) > 3 * DAY
         {
-            let cause = self.beings[id as usize].threads.money;
-            let e = self.note(What::WentHungry, id, None, None, cause, 0);
+            let mut cause = self.beings[id as usize].threads.money;
+            if cause == 0 {
+                cause = self.markets[self.beings[id as usize].town as usize].dear;
+            }
+            let e = self.note(What::WentHungry, id, None, None, cause, i64::from(!broke));
             self.beings[id as usize].threads.money = e;
         }
     }
@@ -735,7 +743,7 @@ impl World {
             .filter(|j| self.land.places[j.place as usize].town == town && fresh(j.place))
             .max_by(|a, b| {
                 let score = |j: &Job| {
-                    p.skill[j.trade as usize] * 1.2 + j.trade.wage() as f32 / 6000.0
+                    p.skill[j.trade as usize] * 1.2 + self.wage(town, j.trade) as f32 / 6000.0
                         - self.land.places[j.place as usize].pos.distance(at) / 1500.0
                 };
                 score(a).total_cmp(&score(b)).then(b.place.cmp(&a.place))
@@ -829,9 +837,10 @@ impl World {
                 if let Some(d) = counter {
                     // Something from the diner on the way in.
                     let f = Purse::Firm(self.firm_at(d) as u32);
-                    self.pay(Purse::Person(id), f, MEAL_OUT);
-                    self.pay(f, Purse::Outside, 350);
-                    self.fed(id, 0.5);
+                    if self.supply(town, f) {
+                        self.pay(Purse::Person(id), f, self.meal_price(town));
+                        self.fed(id, 0.5);
+                    }
                 } else if self.who(id).larder > 0 && hungry {
                     // A packed lunch.
                     self.who_mut(id).larder -= 1;
@@ -1111,20 +1120,27 @@ impl World {
                 }
             }
             Act::EatOut => {
-                if self.pay(Purse::Person(id), Purse::Firm(firm), MEAL_OUT) == MEAL_OUT {
-                    self.pay(Purse::Firm(firm), Purse::Outside, 350);
+                let price = self.meal_price(town);
+                if self.who(id).money >= price && self.supply(town, Purse::Firm(firm)) {
+                    self.pay(Purse::Person(id), Purse::Firm(firm), price);
                     self.fed(id, 0.85);
                     self.who_mut(id).bored *= 0.8;
                 }
             }
             Act::Shop => {
-                while self.who(id).money >= GROCERIES && self.who(id).larder < 7 {
-                    self.pay(Purse::Person(id), Purse::Firm(firm), GROCERIES);
-                    self.pay(Purse::Firm(firm), Purse::Outside, 290);
+                let price = self.food_price(town);
+                while self.who(id).money >= price
+                    && self.who(id).larder < 7
+                    && self.supply(town, Purse::Firm(firm))
+                {
+                    self.pay(Purse::Person(id), Purse::Firm(firm), price);
                     self.who_mut(id).larder += 1;
                 }
             }
-            Act::Soup => self.fed(id, 0.7),
+            Act::Soup => {
+                self.supply(town, Purse::Town(town));
+                self.fed(id, 0.7);
+            }
             Act::Bar => {
                 for _ in 0..3 {
                     if self.pay(Purse::Person(id), Purse::Firm(firm), 800) == 800 {
@@ -1158,9 +1174,13 @@ impl World {
             }
             Act::Fish => {
                 self.who_mut(id).bored *= 0.2;
-                if self.rng.chance(0.4) {
-                    self.who_mut(id).larder += 2;
-                    self.note(What::Fish, id, None, Some(at), 0, 0);
+                let got = self.catch_fish(id, at, 4.0);
+                if got >= 1.0 {
+                    // The kitchen first. What is over is sold.
+                    let keep = (6u32.saturating_sub(self.who(id).larder)).clamp(1, got as u32);
+                    self.who_mut(id).larder += keep;
+                    self.sell_fish(id, got as u32 - keep);
+                    self.note(What::Fish, id, None, Some(at), 0, got as i64);
                 }
             }
             Act::SeekWork => self.ask_for_work(id, at),
@@ -1418,8 +1438,10 @@ impl World {
         let town = self.land.places[place as usize].town;
         let worked = std::mem::take(&mut self.who_mut(id).worked).min(hours * HOUR + HOUR);
         let share = worked as f32 / (hours * HOUR) as f32;
-        let wage = trade.wage() * i64::from(worked) / i64::from(HOUR);
-        if matches!(trade, Trade::Mill | Trade::Hand) {
+        let wage = self.wage(town, trade) * i64::from(worked) / i64::from(HOUR);
+        if trade == Trade::Hand {
+            self.harvest(town, worked as f32 / HOUR as f32);
+        } else if trade == Trade::Mill {
             // What they made is sold out of town.
             self.pay(
                 Purse::Outside,
@@ -1507,6 +1529,7 @@ impl World {
     }
 
     pub(crate) fn rent_day(&mut self) {
+        self.wage_day();
         let people: Vec<Id> = (0..self.beings.len() as Id)
             .filter(|&i| self.beings[i as usize].alive && self.is_person(i))
             .collect();

@@ -43,11 +43,62 @@ pub struct Ways {
     pub fixed: bool,
 }
 
-impl Cycle {
-    /// Does this part turn with the bars?
+/// What a part moves with while the bike is ridden.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Goes {
+    Frame,
+    /// Turns with the bars, above the springs.
+    Bars,
+    /// Turns with the bars and goes up and down with the front wheel.
+    FrontWheel,
+    /// Turns round with the front wheel as well.
+    FrontSpin,
+    /// Goes up and down with the rear wheel.
+    RearWheel,
+    RearSpin,
+    /// Goes round with the cranks.
+    Cranks,
+    /// Goes round with them and stays level under the foot.
+    PedalLeft,
+    PedalRight,
+}
+
+impl Goes {
+    pub const ALL: [Self; 9] = [Self::Frame, Self::Bars, Self::FrontWheel, Self::FrontSpin, Self::RearWheel, Self::RearSpin, Self::Cranks, Self::PedalLeft, Self::PedalRight];
+
+    /// Which of them the part `name` goes with, seen at `x` (left positive).
     #[must_use]
-    pub fn steers(name: &str) -> bool {
-        ["front ", "fork", "bar ", "handlebar", "headlamp", "stem"].iter().any(|w| name.starts_with(w))
+    pub fn of(name: &str, x: f32) -> Self {
+        let starts = |words: &[&str]| words.iter().any(|w| name.starts_with(w));
+        let has = |words: &[&str]| words.iter().any(|w| name.contains(w));
+        if starts(&["pedal"]) {
+            return if x > 0.0 { Self::PedalLeft } else { Self::PedalRight };
+        }
+        if starts(&["cranks", "chain wheel", "bottom bracket axle"]) {
+            return Self::Cranks;
+        }
+        let spins = has(&["wheel", "tyre", "white wall", "beads", "hub ring", "disc"]) && !has(&["cover plates", "disc cover"]);
+        if starts(&["front "]) {
+            return match () {
+                () if has(&["derailleur"]) => Self::Frame,
+                () if has(&["number plate"]) => Self::Bars,
+                () if spins => Self::FrontSpin,
+                () => Self::FrontWheel,
+            };
+        }
+        if starts(&["fork slider", "fork foot", "fork leg", "fork lug", "fork guard", "fork disc", "fork calliper", "fork rocker", "fork ends", "fork seal", "fork wiper"]) {
+            return Self::FrontWheel;
+        }
+        if starts(&["fork", "bar ", "handlebar", "headlamp", "stem"]) {
+            return Self::Bars;
+        }
+        if starts(&["rear wheel", "rear tyre", "rear white wall", "rear beads", "rear hub ring", "rear sprocket", "rear cog"]) {
+            return Self::RearSpin;
+        }
+        if starts(&["swing arm", "engine swing arm", "rear axle", "rear brake", "rear calliper", "chain guide", "chain slider"]) {
+            return Self::RearWheel;
+        }
+        Self::Frame
     }
 }
 

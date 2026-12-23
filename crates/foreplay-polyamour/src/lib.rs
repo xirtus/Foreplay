@@ -177,6 +177,7 @@ pub mod skyline_kit;
 pub mod skyline_rockefeller;
 pub mod skyline_seagram;
 pub mod skyline_sfmoma;
+pub mod skyline_street;
 pub mod skyline_transamerica;
 pub mod temple;
 pub mod weather;
@@ -221,6 +222,7 @@ pub mod us_letters;
 pub mod winding;
 #[cfg(test)]
 mod wrangle_core_tests;
+pub mod secret_tomb;
 pub mod worn_stone;
 pub mod wrangle_exec;
 pub mod wrangle_geo;

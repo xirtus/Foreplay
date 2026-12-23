@@ -80,6 +80,25 @@ pub enum What {
     ToldWrong,
     /// Braked on purpose to be hit, for the insurance money.
     Staged,
+    /// Two animals that live together know each other by now.
+    Bonded,
+    /// Did not give way, so the other one did.
+    StoodGround,
+    Clashed,
+    CaughtFish,
+    CaughtMice,
+    /// Came for fish, and there are hardly any left.
+    FishedOut,
+    /// A plane brought young fish.
+    Restocked,
+    /// The last of its kind here is gone.
+    DiedOut,
+    CameBack,
+    /// Food costs much more than usual.
+    FoodDear,
+    FoodCheap,
+    /// A post that nobody took pays more now.
+    PaysMore,
 }
 
 impl What {
@@ -141,17 +160,18 @@ impl What {
         use What::*;
         match self {
             Nothing | WentRound => 0.0,
-            Bins | Fish | Wandered | Escaped | MetAtWater => 0.5,
-            Scavenged | RefusedFull | Recovered | ToldPolice | MissedWork | CaseCold | Born
-            | RefusedSkill => 1.0,
-            PaidBack | WouldNotLend | ToldOfWork | FellIll | Treated | Drunk | ChasedOff
-            | TookHen | CameToTown | FoundOut | ShopShut | ToldWrong => 1.5,
-            Killed | Friends | RefusedRecord | RefusedDislike | Released | SoldCar | BoughtCar
-            | FoundHome | Starved | StoleLetGo | DroveOff => 2.0,
+            Bins | Fish | CaughtFish | CaughtMice | Wandered | Escaped | MetAtWater => 0.5,
+            Scavenged | Bonded | StoodGround | RefusedFull | Recovered | ToldPolice
+            | MissedWork | CaseCold | Born | RefusedSkill => 1.0,
+            PaysMore | PaidBack | WouldNotLend | ToldOfWork | FellIll | Treated | Drunk
+            | ChasedOff | TookHen | CameToTown | FoundOut | ShopShut | ToldWrong => 1.5,
+            Killed | Clashed | Restocked | CameBack | FoodDear | FoodCheap | Friends
+            | RefusedRecord | RefusedDislike | Released | SoldCar | BoughtCar | FoundHome
+            | Starved | StoleLetGo | DroveOff => 2.0,
             Hired | TookIn | Gave | Lent | RentCovered | FellOut | MadePeace | HitAnimal
             | Helped | WentHungry | CrashedAlone | LeftLying => 3.0,
-            Fired | LaidOff | Reopened | Fought | Stole | Crashed | Ran | FoughtOffMugger
-            | Mauled | CaughtBurglar => 4.0,
+            DiedOut | FishedOut | Fired | LaidOff | Reopened | Fought | Stole | Crashed | Ran
+            | FoughtOffMugger | Mauled | CaughtBurglar => 4.0,
             Evicted | Mugged | Burgled | Arrested | Staged => 5.0,
             Died => 7.0,
         }

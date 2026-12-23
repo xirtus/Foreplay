@@ -7,7 +7,7 @@
 //! finds what holds what, for the wrecker and for the check alike, and [`demolishable`] is the test
 //! every recipe should have. The rules are in `docs/design/demolish-anything.md`.
 
-use crate::building_model::{BuildingModel, ModelBox};
+use crate::building_model::{BuildingModel, ModelBox, Stuff};
 use bevy_math::{DVec3, IVec3};
 use std::collections::HashMap;
 
@@ -185,6 +185,9 @@ pub struct Findings {
     pub no_storey: usize,
     /// Bearing pieces longer than 14 m in two directions: a storey or a floor in one lump.
     pub lumps: Vec<u32>,
+    /// Stone, brick and earth that bears nothing, in m3, and all that bears.
+    pub idle_stone: f64,
+    pub bearing_volume: f64,
 }
 
 impl Findings {
@@ -198,7 +201,20 @@ impl Findings {
         let which = |f: &dyn Fn(usize) -> bool| (0..m.pieces.len()).filter(|&i| f(i)).map(|i| i as u32).collect::<Vec<u32>>();
         // a sharp corner may be welded a hair apart
         let open = |k: usize| used[k] && m.shapes[k].lods.first().is_none_or(|l| open_edges(&l.mesh) > 0.01);
+        let inside = volumes(m);
+        let (mut idle_stone, mut bearing_volume) = (0.0, 0.0);
+        for (p, b) in m.pieces.iter().zip(&s.boxes) {
+            let col = |k: usize| DVec3::new(f64::from(p.m[0][k]), f64::from(p.m[1][k]), f64::from(p.m[2][k]));
+            let v = (inside[p.shape as usize] * col(0).dot(col(1).cross(col(2)))).abs();
+            if b.bears {
+                bearing_volume += v;
+            } else if matches!(b.stuff, Stuff::Marble | Stuff::Limestone | Stuff::Travertine | Stuff::Sandstone | Stuff::Granite | Stuff::Brick | Stuff::Adobe | Stuff::Earth) {
+                idle_stone += v;
+            }
+        }
         Self {
+            idle_stone,
+            bearing_volume,
             pieces: m.pieces.len(),
             bearing: s.boxes.iter().filter(|b| b.bears).count(),
             open_shapes: (0..m.shapes.len()).filter(|&k| open(k)).map(|k| k as u32).collect(),
@@ -233,6 +249,14 @@ impl Findings {
         say(self.pieces > MOST, format!("{} pieces, more than {MOST}", self.pieces));
         out
     }
+
+    /// What looks odd and may still be right.
+    #[must_use]
+    pub fn hints(&self) -> Vec<String> {
+        // the skin of a steel tower is less than its frame and floors
+        let idle = self.bearing > 0 && self.idle_stone > self.bearing_volume;
+        idle.then(|| format!("more stone and brick hangs ({:.0} m3) than all that bears load ({:.0} m3): do the walls carry the house? Then they need bears = true", self.idle_stone, self.bearing_volume)).into_iter().collect()
+    }
 }
 
 /// The test for a recipe: `demolishable(&model).unwrap()`.
@@ -248,7 +272,7 @@ pub fn demolishable(m: &BuildingModel) -> Result<Findings, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::building_model::{Storey, Stuff};
+    use crate::building_model::Storey;
 
     /// Two posts, a beam on them and a pane hung before it.
     fn gate(pane_at: f64, beam_at: f64) -> BuildingModel {
@@ -280,5 +304,13 @@ mod tests {
         let mut open = gate(0.35, 3.0);
         open.shapes[0].lods[0].mesh.indices.truncate(30);
         assert!(demolishable(&open).unwrap_err().contains("not closed"));
+    }
+    #[test]
+    fn a_stone_house_needs_walls_that_bear() {
+        let mut m = gate(0.35, 3.0);
+        m.block(DVec3::new(0.0, 0.0, 0.5), DVec3::new(3.0, 3.0, 1.0), 0.01, Stuff::Limestone);
+        assert_eq!(Findings::of(&m).hints().len(), 1);
+        m.pieces.last_mut().unwrap().bears = true;
+        assert!(Findings::of(&m).hints().is_empty());
     }
 }
