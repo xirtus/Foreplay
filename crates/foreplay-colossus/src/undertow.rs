@@ -79,6 +79,13 @@ impl Undertow {
         bones()
     }
 
+    /// The middle of the open mouth in a pose, and the way it points.
+    #[must_use]
+    pub fn mouth(&self, moves: &[bevy_math::Affine3A]) -> (Vec3, Vec3) {
+        let m = &moves[self.joints.head];
+        (m.transform_point3(HEAD + v(17.0, -4.2, 0.0)), m.transform_vector3(Vec3::X))
+    }
+
     /// Sculpts it. `cell` is the fineness of the hide in metres: 0.35 shows folds and scutes,
     /// 0.8 is quick.
     #[must_use]

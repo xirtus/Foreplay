@@ -8,6 +8,9 @@ use crate::walk::{Mood, Walk};
 use crate::yard::{SIZES, Yard};
 use crate::skeleton::Pose;
 use bevy_math::{Affine3A, Mat4, Vec2, Vec3};
+use foreplay_flame::breath::Breath;
+use foreplay_flame::gas::{Gas, Nature, Puff, Room, Source};
+use foreplay_veil::{Drawn, Look, SURFACE_WGSL, Shot, Veil};
 use wgpu::util::DeviceExt;
 
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -41,6 +44,8 @@ struct Targets {
     size: [u32; 2],
     color: wgpu::TextureView,
     depth: wgpu::TextureView,
+    flat: wgpu::TextureView,
+    deep: wgpu::BindGroup,
     scene: wgpu::TextureView,
     mirror_color: wgpu::TextureView,
     mirror_depth: wgpu::TextureView,
@@ -48,6 +53,56 @@ struct Targets {
     small: [wgpu::TextureView; 2],
     binds: Vec<wgpu::BindGroup>,
     world: [wgpu::BindGroup; 2],
+}
+
+/// The air of the scene in two boxes: dust over the whole yard, and a finer box for the breath
+/// that is set down in front of the head each time.
+struct Air {
+    veil: Veil,
+    dust: Gas,
+    dust_drawn: Drawn,
+    dust_look: Look,
+    fire: Gas,
+    fire_drawn: Drawn,
+    fire_look: Look,
+    /// For how many more seconds there is something in the breath's box.
+    fire_left: f32,
+    puffs: Vec<Puff>,
+    /// Time that the air is behind.
+    left: f32,
+    dice: u32,
+}
+
+impl Air {
+    fn new(dev: &wgpu::Device, mut veil: Veil) -> Self {
+        veil.shrink = 2;
+        let mut dust = Gas::new(dev, Room { origin: Vec3::new(-40.0, 0.0, -88.0), cell: 2.0, cells: bevy_math::UVec3::new(192, 32, 96), floor: true });
+        dust.nature = Nature { stir: 9.0, swirl: 0.7, ..Nature::sized(20.0) };
+        dust.wind = Vec3::new(-1.2, 0.0, 1.6);
+        let mut fire = Gas::new(dev, Room { origin: Vec3::ZERO, cell: 0.75, cells: bevy_math::UVec3::new(144, 64, 80), floor: true });
+        fire.nature = Nature { soot: 0.9, ..Nature::sized(9.0) };
+        fire.wind = dust.wind;
+        fire.cycles = 2;
+        let look = Look { fire: 5.5, ..Look::default() };
+        Self {
+            dust_drawn: veil.drawn(dev, dust.room().cells),
+            fire_drawn: veil.drawn(dev, fire.room().cells),
+            dust_look: Look { dust: Vec3::new(0.86, 0.83, 0.78), detail_cells: 2.6, detail: 0.9, ..look },
+            fire_look: look,
+            veil,
+            dust,
+            fire,
+            fire_left: 0.02,
+            puffs: Vec::new(),
+            left: 0.0,
+            dice: 7,
+        }
+    }
+
+    fn dice(&mut self) -> f32 {
+        self.dice = self.dice.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (self.dice >> 8) as f32 / 16_777_216.0
+    }
 }
 
 /// The giant, its yard, and what draws them.
@@ -60,6 +115,10 @@ pub struct Live {
     pub mood: Mood,
     /// Light of the gills, 0 to 1.
     pub gills: f32,
+    /// How wide open the fire is, 0 to 1.
+    pub breath: f32,
+    jet: Option<Breath>,
+    air: Air,
     globals: [wgpu::Buffer; 3],
     moves: wgpu::Buffer,
     sun_view: wgpu::TextureView,
@@ -74,6 +133,8 @@ pub struct Live {
     placed: [wgpu::Buffer; 2],
     counts: [u32; 2],
     lines: Lines,
+    veil_deep: wgpu::RenderPipeline,
+    deep_page: wgpu::BindGroupLayout,
     targets: Option<Targets>,
 }
 
@@ -191,16 +252,18 @@ fn container(size: Vec3) -> (Vec<[f32; 8]>, Vec<u32>) {
 impl Live {
     /// Sculpts everything at once. In a page, grow the parts one by one and call [`Self::with`].
     #[must_use]
-    pub fn new(dev: &wgpu::Device, out: wgpu::TextureFormat, cell: f32) -> Self {
+    pub fn new(dev: &wgpu::Device, queue: &wgpu::Queue, out: wgpu::TextureFormat, cell: f32) -> Self {
         let (skeleton, joints) = Undertow::bones();
         let parts = (0..PARTS).map(|k| Undertow::grow_part(&joints, k, cell)).collect();
-        Self::with(dev, out, Undertow { skeleton, joints, parts })
+        Self::with(dev, queue, out, Undertow { skeleton, joints, parts })
     }
 
     /// For a giant that is ready.
     #[must_use]
-    pub fn with(dev: &wgpu::Device, out: wgpu::TextureFormat, giant: Undertow) -> Self {
-        let module = dev.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("colossus live"), source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/live.wgsl").into()) });
+    pub fn with(dev: &wgpu::Device, queue: &wgpu::Queue, out: wgpu::TextureFormat, giant: Undertow) -> Self {
+        // what gas does to the light, once for the breath's box (veil_) and once for the dust (dust_)
+        let code = include_str!("../shaders/live.wgsl").replace("struct Globals", &format!("{}\n{}\nstruct Globals", SURFACE_WGSL.replace("VEIL_GROUP", "1"), SURFACE_WGSL.replace("VEIL_GROUP", "2").replace("veil_", "dust_").replace("Veil", "Dust")));
+        let module = dev.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("colossus live"), source: wgpu::ShaderSource::Wgsl(code.into()) });
         let both = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let frag = wgpu::ShaderStages::FRAGMENT;
         let entry = |binding, visibility, ty| wgpu::BindGroupLayoutEntry { binding, visibility, ty, count: None };
@@ -226,7 +289,9 @@ impl Live {
             entry(3, frag, uniform),
         ]);
         let whole = |l: &[Option<&wgpu::BindGroupLayout>]| dev.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("colossus"), bind_group_layouts: l, immediate_size: 0 });
-        let (world, sun, screen) = (whole(&[Some(&layout)]), whole(&[Some(&bare)]), whole(&[Some(&layout), Some(&page)]));
+        let deep_page = layout_of(&[entry(0, frag, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: true })]);
+        let air = Veil::new(dev, queue, HDR);
+        let (world, sun, screen) = (whole(&[Some(&layout), Some(air.surface_layout()), Some(air.surface_layout())]), whole(&[Some(&bare)]), whole(&[Some(&layout), Some(&page)]));
         let skin_in = wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<SkinPoint>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &SKIN };
         let box_in = [
             Some(wgpu::VertexBufferLayout { array_stride: 32, step_mode: wgpu::VertexStepMode::Vertex, attributes: &BOX }),
@@ -258,6 +323,17 @@ impl Live {
             blur: ["fs_blur_x", "fs_blur_y"].map(|f| line(&screen, "vs_full", Some(f), &[], HDR, None, 1)),
             film: line(&screen, "vs_full", Some("fs_film"), &[], out, None, 1),
         };
+        let veil_deep = dev.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("fs_deep"),
+            layout: Some(&whole(&[Some(&layout), Some(&deep_page)])),
+            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: Some(true), depth_compare: Some(wgpu::CompareFunction::Always), stencil: Default::default(), bias: Default::default() }),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some("fs_deep"), compilation_options: Default::default(), targets: &[] }),
+            multiview_mask: None,
+            cache: None,
+        });
         let room = |label, size, usage| dev.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let globals = [0; 3].map(|_| room("colossus globals", 240, wgpu::BufferUsages::UNIFORM));
         let moves = room("colossus moves", giant.skeleton.joints.len() as u64 * 48, wgpu::BufferUsages::STORAGE);
@@ -295,6 +371,11 @@ impl Live {
             time: 0.0,
             mood: Mood::default(),
             gills: 0.0,
+            breath: 0.0,
+            jet: None,
+            air: Air::new(dev, air),
+            veil_deep,
+            deep_page,
             globals,
             moves,
             sun_view: sun_tex.create_view(&Default::default()),
@@ -317,11 +398,87 @@ impl Live {
         }
         let (giant, walk, time, mood) = (&self.giant, self.walk, self.time, self.mood);
         self.yard.step(dt, &giant.skeleton, |left| pose_at(giant, &walk, time - left, mood));
+        let moves = pose_at(giant, &walk, time, mood).moves(&giant.skeleton);
+        self.jet = (self.breath > 0.0).then(|| {
+            let (mouth, ahead) = giant.mouth(&moves);
+            Breath { mouth, towards: ahead - Vec3::Y * 0.22, reach: 88.0, mouth_radius: 2.3, open: self.breath }
+        });
+        let jet = self.jet;
+        self.yard.scorch(dt, |p| jet.map_or(293.0, |j| j.gust(p).temperature));
+        self.dust(dt);
+    }
+
+    /// What feet and falling steel throw up.
+    fn dust(&mut self, dt: f32) {
+        let air = &mut self.air;
+        // nobody draws: the air does not try to catch up
+        if air.left > 0.1 {
+            air.left = 0.0;
+            air.puffs.clear();
+        }
+        air.left += dt;
+        const BLOW: f32 = 0.35;
+        for f in self.walk.footfalls(&self.giant, self.time - BLOW, self.time, |_, _| 0.0) {
+            let at = f.at + Vec3::X * START;
+            // the last air under the foot is squeezed out fastest, just before and as it lands
+            let k = 1.0 - (self.time - f.time) / BLOW;
+            for _ in 0..26 {
+                let a = air.dice() * std::f32::consts::TAU;
+                let out = Vec3::new(a.cos() * 1.25, 0.0, a.sin());
+                let (far, ray) = (5.0 + 3.0 * air.dice(), 0.4 + 1.2 * air.dice());
+                let up = air.dice();
+                air.puffs.push(Puff { at: at + out * far + Vec3::Y * (0.8 + 1.6 * up), radius: 4.2, velocity: (out * 15.0 + Vec3::Y * 5.0 * up) * k * ray, drags: 60.0, dust: 5.5 * dt * k * ray, ..Puff::default() });
+            }
+        }
+        for n in self.yard.knocks() {
+            let k = (n.hard / 6.0).min(1.6);
+            let aside = Vec3::new(air.dice() - 0.5, 0.25, air.dice() - 0.5) * 6.0 * k;
+            air.puffs.push(Puff { at: Vec3::new(n.at.x, (n.at.y - 1.2).max(0.6), n.at.z), radius: 4.0, velocity: aside, drags: 45.0, dust: 0.22 * k, ..Puff::default() });
+        }
+        if self.jet.is_some() {
+            if air.fire_left <= 0.0 {
+                // set the box down where the flames will go
+                let (m, size) = (self.jet.map_or(Vec3::ZERO, |j| j.mouth), air.fire.room().cells.as_vec3() * air.fire.room().cell);
+                air.fire.move_to(Vec3::new(m.x - 8.0, 0.0, m.z - size.z * 0.5));
+            }
+            air.fire_left = 16.0;
+        }
+    }
+
+    /// Moves the air on to where the giant is.
+    fn blow(&mut self, dev: &wgpu::Device, queue: &wgpu::Queue) {
+        let air = &mut self.air;
+        if air.left <= 0.0 {
+            return;
+        }
+        let dt = air.left.min(1.0 / 25.0);
+        air.left = 0.0;
+        let puffs = std::mem::take(&mut air.puffs);
+        air.dust.step(dev, queue, dt, &[], &puffs);
+        if air.fire_left > 0.0 {
+            air.fire_left -= dt;
+            let mut sources: Vec<Source> = self.jet.iter().filter_map(Breath::source).collect();
+            // what burns on, the hottest first
+            let mut alight: Vec<usize> = (0..self.yard.boxes.len()).filter(|k| self.yard.boxes[*k].burning > 0.3).collect();
+            alight.sort_by(|a, b| self.yard.boxes[*b].burning.total_cmp(&self.yard.boxes[*a].burning));
+            for k in alight.into_iter().take(24) {
+                let (at, turn) = self.yard.place(k);
+                let along = turn * Vec3::X * (SIZES[self.yard.boxes[k].size].x * 0.4);
+                let top = Vec3::Y * 1.5;
+                sources.push(Source { from: at - along + top, to: at + along + top, ..Source::fire(at, 1.7, (self.yard.boxes[k].burning / 6.0).min(0.8)) });
+            }
+            air.fire.step(dev, queue, dt, &sources, &[]);
+            if air.fire_left <= 0.0 {
+                air.fire.move_to(air.fire.room().origin);
+                air.fire.step(dev, queue, dt, &[], &[]);
+            }
+        }
     }
 
     /// Stacks the yard anew and sends the giant back to where it came from.
     pub fn restart(&mut self) {
         self.time = 0.0;
+        self.air.dust.move_to(self.air.dust.room().origin);
         self.yard = Yard::new(&self.giant.skeleton, &self.giant.joints, &pose_at(&self.giant, &self.walk, 0.0, self.mood));
     }
 
@@ -394,10 +551,14 @@ impl Live {
                 ],
             })
         };
+        let depth = tex(size, DEPTH, SAMPLES, true);
+        let deep = dev.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("colossus deep"), layout: &self.deep_page, entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&depth) }] });
         self.targets = Some(Targets {
             size,
             color: tex(size, HDR, SAMPLES, false),
-            depth: tex(size, DEPTH, SAMPLES, false),
+            depth,
+            deep,
+            flat: tex(size, DEPTH, 1, true),
             mirror_color: tex(half, HDR, SAMPLES, false),
             mirror_depth: tex(half, DEPTH, SAMPLES, false),
             binds: vec![page(&scene, &blank), page(&small[0], &blank), page(&small[1], &blank), page(&scene, &small[0])],
@@ -412,6 +573,7 @@ impl Live {
     /// screen values by itself.
     pub fn draw(&mut self, dev: &wgpu::Device, queue: &wgpu::Queue, out: &wgpu::TextureView, size: [u32; 2], srgb: bool, eye: Eye) {
         self.targets(dev, size);
+        self.blow(dev, queue);
         let Some(t) = &self.targets else { return };
         let moves = pose_at(&self.giant, &self.walk, self.time, self.mood).moves(&self.giant.skeleton);
         let rows: Vec<[f32; 12]> = moves.iter().map(rows).collect();
@@ -419,7 +581,7 @@ impl Live {
         let mut lists: [Vec<[f32; 8]>; 2] = Default::default();
         for (k, b) in self.yard.boxes.iter().enumerate() {
             let (p, q) = self.yard.place(k);
-            lists[b.size].push([p.x, p.y, p.z, b.paint as f32, q.x, q.y, q.z, q.w]);
+            lists[b.size].push([p.x, p.y, p.z, b.paint as f32 + b.burnt.min(0.99), q.x, q.y, q.z, q.w]);
         }
         for (l, b) in lists.iter().zip(&self.placed) {
             queue.write_buffer(b, 0, bytemuck::cast_slice(l));
@@ -458,6 +620,11 @@ impl Live {
         queue.write_buffer(&self.globals[2], 0, bytemuck::cast_slice(&globals(sun_vp, eye.at, 0.0, size)));
 
         let mut enc = dev.create_command_encoder(&Default::default());
+        let shot = Shot { view_proj: vp, eye: eye.at, reversed_depth: true, sun, sun_colour: Vec3::new(6.4, 4.7, 3.1), sky: Vec3::new(0.60, 0.61, 0.70), ground: Vec3::new(0.34, 0.30, 0.25), picture: 0 };
+        let air = &mut self.air;
+        air.veil.prepare(dev, queue, &mut enc, &air.dust.volume(), &air.dust_look, &shot, &mut air.dust_drawn);
+        air.veil.prepare(dev, queue, &mut enc, &air.fire.volume(), &air.fire_look, &shot, &mut air.fire_drawn);
+        let air = &self.air;
         let solids = |p: &mut wgpu::RenderPass, skin: &wgpu::RenderPipeline, boxes: &wgpu::RenderPipeline| {
             p.set_pipeline(skin);
             for s in self.skin.iter().filter(|s| s.count > 0) {
@@ -473,8 +640,8 @@ impl Live {
                 p.draw_indexed(0..self.boxes[k].count, 0, 0..self.counts[k]);
             }
         };
-        let deep = |view, far: f32| {
-            Some(wgpu::RenderPassDepthStencilAttachment { view, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(far), store: if far > 0.5 { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard } }), stencil_ops: None })
+        let deep = |view, far: f32, keep: bool| {
+            Some(wgpu::RenderPassDepthStencilAttachment { view, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(far), store: if keep { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard } }), stencil_ops: None })
         };
         fn onto<'a>(view: &'a wgpu::TextureView, to: Option<&'a wgpu::TextureView>) -> Option<wgpu::RenderPassColorAttachment<'a>> {
             Some(wgpu::RenderPassColorAttachment {
@@ -485,24 +652,37 @@ impl Live {
             })
         }
         {
-            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("sun"), depth_stencil_attachment: deep(&self.sun_view, 1.0), ..Default::default() });
+            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("sun"), depth_stencil_attachment: deep(&self.sun_view, 1.0, true), ..Default::default() });
             p.set_bind_group(0, &self.shadow_bind, &[]);
             solids(&mut p, &self.lines.skin_sun, &self.lines.boxes_sun);
         }
         {
-            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("mirror"), color_attachments: &[onto(&t.mirror_color, Some(&t.mirror))], depth_stencil_attachment: deep(&t.mirror_depth, 0.0), ..Default::default() });
+            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("mirror"), color_attachments: &[onto(&t.mirror_color, Some(&t.mirror))], depth_stencil_attachment: deep(&t.mirror_depth, 0.0, false), ..Default::default() });
             p.set_bind_group(0, &t.world[1], &[]);
+            p.set_bind_group(1, air.fire_drawn.surface(), &[]);
+            p.set_bind_group(2, air.dust_drawn.surface(), &[]);
             solids(&mut p, &self.lines.skin, &self.lines.boxes);
         }
         {
-            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("scene"), color_attachments: &[onto(&t.color, Some(&t.scene))], depth_stencil_attachment: deep(&t.depth, 0.0), ..Default::default() });
+            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("scene"), color_attachments: &[onto(&t.color, Some(&t.scene))], depth_stencil_attachment: deep(&t.depth, 0.0, true), ..Default::default() });
             p.set_bind_group(0, &t.world[0], &[]);
+            p.set_bind_group(1, air.fire_drawn.surface(), &[]);
+            p.set_bind_group(2, air.dust_drawn.surface(), &[]);
             solids(&mut p, &self.lines.skin, &self.lines.boxes);
             p.set_pipeline(&self.lines.land);
             p.draw(0..18, 0..1);
             p.set_pipeline(&self.lines.sky);
             p.draw(0..3, 0..1);
         }
+        {
+            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("flat depth"), depth_stencil_attachment: deep(&t.flat, 0.0, true), ..Default::default() });
+            p.set_pipeline(&self.veil_deep);
+            p.set_bind_group(0, &t.world[0], &[]);
+            p.set_bind_group(1, &t.deep, &[]);
+            p.draw(0..3, 0..1);
+        }
+        let boxes = [&air.dust_drawn, &air.fire_drawn];
+        air.veil.draw(dev, &mut enc, if air.fire_left > 0.0 { &boxes[..] } else { &boxes[..1] }, &t.flat, &t.scene);
         for (view, line, bind) in [(&t.small[0], &self.lines.bright, 0), (&t.small[1], &self.lines.blur[0], 1), (&t.small[0], &self.lines.blur[1], 2), (out, &self.lines.film, 3)] {
             let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("finish"), color_attachments: &[onto(view, None)], ..Default::default() });
             p.set_pipeline(line);

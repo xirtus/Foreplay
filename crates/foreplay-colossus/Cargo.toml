@@ -11,7 +11,7 @@ default = []
 # A container yard for the giants to wade through.
 yard = ["dep:rapier3d"]
 # Draws giants live, on any graphics card that a browser can use too.
-live = ["yard", "dep:wgpu", "dep:bytemuck"]
+live = ["yard", "dep:wgpu", "dep:bytemuck", "dep:foreplay-flame", "dep:foreplay-veil"]
 
 [dependencies]
 bevy_math = { workspace = true }
@@ -19,6 +19,8 @@ rayon = "1"
 rapier3d = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }
 bytemuck = { workspace = true, optional = true }
+foreplay-flame = { path = "../foreplay-flame", optional = true }
+foreplay-veil = { path = "../foreplay-veil", optional = true }
 
 [dev-dependencies]
 foreplay-tessera-scatter = { path = "../foreplay-tessera-scatter" }

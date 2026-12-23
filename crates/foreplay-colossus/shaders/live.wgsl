@@ -133,7 +133,8 @@ fn shade(k: Look, w: vec3f, n0: vec3f, open: f32, px: vec2f, thin: f32) -> vec3f
     // bumps that would face away from the eye are not seen: lean them back towards it
     let n = normalize(k.n + v * max(0.22 - dot(k.n, v), 0.0));
     let ndl = max(dot(n, l), 0.0) * smoothstep(-0.04, 0.08, dot(n0, l));
-    let sun = sun_at(w, n0, px);
+    let sun = sun_at(w, n0, px) * dust_sun(w) * veil_sun(w);
+    let lit_by_fire = veil_fire(w, n);
     let ndv = max(dot(n, v), 1e-3); let h = normalize(l + v); let ndh = max(dot(n, h), 0.0);
     let f0 = mix(vec3f(k.f0), k.albedo, k.metal);
     // detail smaller than a pixel widens the shine instead of sparkling
@@ -146,7 +147,7 @@ fn shade(k: Look, w: vec3f, n0: vec3f, open: f32, px: vec2f, thin: f32) -> vec3f
     let V = 0.25 / (mix(ndv, 1.0, a) * mix(max(ndl, 0.02), 1.0, a) + 0.05);
     let Fs = f0 + (1.0 - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
     let F = f0 + (max(vec3f(1.0 - k.rough), f0) - f0) * pow(1.0 - ndv, 5.0);
-    let amb = dome(n) * open * k.occ;
+    let amb = dome(n) * open * k.occ * dust_sky(w) * veil_sky(w) + lit_by_fire;
     let r = reflect(-v, n);
     let glint = mix(sky(vec3f(r.x, abs(r.y), r.z)), dome(r), smoothstep(0.05, 0.55, k.rough + wide)) * mix(open, 1.0, 0.25);
     var c = k.albedo * (1.0 - k.metal) * (SUN_COL * ndl * sun + amb);
@@ -233,14 +234,14 @@ fn fs_skin(s: Skin, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     return vec4f(shade(o, w, n0, 0.25 + 0.75 * s.open, s.clip.xy, thin), 1.0);
 }
 
-struct Box { @builtin(position) clip: vec4f, @location(0) w: vec3f, @location(1) n: vec3f, @location(2) q: vec3f, @location(3) @interpolate(flat) seed: u32, @location(4) nq: vec3f };
+struct Box { @builtin(position) clip: vec4f, @location(0) w: vec3f, @location(1) n: vec3f, @location(2) q: vec3f, @location(3) @interpolate(flat) seed: u32, @location(4) nq: vec3f, @location(5) @interpolate(flat) burnt: f32 };
 
 fn turned(q: vec4f, v: vec3f) -> vec3f { let t = 2.0 * cross(q.xyz, v); return v + q.w * t + cross(q.xyz, t); }
 
 @vertex
 fn vs_box(@location(0) p: vec4f, @location(1) n: vec4f, @location(2) at: vec4f, @location(3) turn: vec4f) -> Box {
     var o: Box;
-    o.w = turned(turn, p.xyz) + at.xyz; o.n = turned(turn, n.xyz); o.q = p.xyz; o.nq = n.xyz; o.seed = u32(at.w);
+    o.w = turned(turn, p.xyz) + at.xyz; o.n = turned(turn, n.xyz); o.q = p.xyz; o.nq = n.xyz; o.seed = u32(at.w); o.burnt = fract(at.w);
     o.clip = g.vp * vec4f(o.w, 1.0);
     return o;
 }
@@ -267,7 +268,14 @@ fn fs_box(s: Box) -> @location(0) vec4f {
     let low = smoothstep(-0.55, -1.28, s.q.y);
     let rust = smoothstep(0.68 - 0.12 * r2 * r2, 0.80, fbm3(q * vec3f(2.9, 2.1, 2.9)) + 0.16 * low + 0.12 * smoothstep(0.6, 0.9, streak));
     c = mix(c, mix(vec3f(0.16, 0.060, 0.026), vec3f(0.27, 0.12, 0.05), vnoise(q * 11.0)), rust * 0.9);
-    var o = Look(c, mix(0.42, 0.9, rust), 0.045, 0.0, 1.0, n0, vec3f(0.0), 0.0);
+    // burnt: blisters, then bare scaled steel, grey ash where it was hottest, embers at the edges
+    let blaze = fbm3(q * vec3f(0.55, 0.8, 0.55) + 40.0) * 0.75 + 0.25 * vnoise(q * 5.0);
+    let gone = smoothstep(blaze - 0.10, blaze + 0.06, s.burnt * 1.05);
+    let rim = gone * (1.0 - smoothstep(blaze + 0.02, blaze + 0.16, s.burnt * 1.05)) * step(0.01, s.burnt);
+    let bare = mix(vec3f(0.030, 0.026, 0.024), mix(vec3f(0.19, 0.17, 0.155), vec3f(0.16, 0.075, 0.04), vnoise(q * 1.7)), smoothstep(0.35, 0.75, fbm3(q * 1.1 + 9.0)) * s.burnt);
+    c = mix(c, bare, gone);
+    var o = Look(c, mix(mix(0.42, 0.9, rust), 0.88, gone), 0.045, 0.0, 1.0, n0, vec3f(0.0), 0.0);
+    o.glow = vec3f(3.2, 0.75, 0.10) * rim * smoothstep(0.55, 0.9, vnoise(q * 7.0 + vec3f(0.0, -g.eye.w * 0.6, 0.0)));
     o.n = bump(s.q, n0, 1.4, 0.045);
     let open = 0.45 + 0.35 * smoothstep(0.0, 6.0, s.w.y) + 0.20 * smoothstep(0.2, 1.0, n0.y);
     return vec4f(shade(o, s.w, n0, open, s.clip.xy, 0.0), 1.0);
@@ -411,4 +419,12 @@ fn fs_film(s: Full) -> @location(0) vec4f {
     c += (h3(vec3i(vec2i(s.clip.xy), i32(g.eye.w * 60.0))) - 0.5) / 160.0;
     if (screen_gamma.x > 0.5) { c = pow(max(c, vec3f(0.0)), vec3f(1.0 / 2.2)); }
     return vec4f(c, 1.0);
+}
+
+@group(1) @binding(0) var deep: texture_depth_multisampled_2d;
+@fragment
+fn fs_deep(s: Full) -> @builtin(frag_depth) f32 {
+    // the nearest of the samples, so that no halo of gas shows round edges
+    let c = vec2i(s.clip.xy);
+    return max(max(textureLoad(deep, c, 0), textureLoad(deep, c, 1)), max(textureLoad(deep, c, 2), textureLoad(deep, c, 3)));
 }

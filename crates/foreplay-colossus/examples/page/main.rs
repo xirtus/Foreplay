@@ -49,7 +49,7 @@ impl Page {
             self.parts.push(Undertow::grow_part(&joints, self.parts.len(), cell));
             if self.parts.len() == PARTS {
                 let giant = Undertow { skeleton, joints, parts: std::mem::take(&mut self.parts) };
-                self.live = Some(Live::with(&self.dev, self.config.format, giant));
+                self.live = Some(Live::with(&self.dev, &self.queue, self.config.format, giant));
                 return 1.0;
             }
         }

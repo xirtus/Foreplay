@@ -120,6 +120,8 @@ fn plan(@builtin(global_invocation_id) id: vec3u) {
         want = atomicLoad(&bricks[brick_id(vec3u(o))].has) != 0u;
     }
     let was = bricks[i].on & 1u;
+    // the box has moved: nothing that was in it counts any more
+    if ((g.more.w & 4u) != 0u) { want = false; atomicStore(&bricks[i].has, 0u); }
     bricks[i].sources = mask;
     bricks[i].on = select(0u, 1u, want) | (was << 1u);
     let many = m.x * m.y * m.z;

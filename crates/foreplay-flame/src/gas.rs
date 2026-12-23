@@ -271,6 +271,7 @@ pub struct Gas {
     levels: Vec<Level>,
     steps: u32,
     time: f32,
+    forget: bool,
     params: wgpu::Buffer,
     sources: wgpu::Buffer,
     solid: wgpu::Buffer,
@@ -441,7 +442,7 @@ impl Gas {
             refine0: line("refine0"),
             project: line("project"),
         };
-        Self { room, nature: Nature::default(), wind: Vec3::ZERO, wind_height: 10.0, cycles: 1, levels, steps: 0, time: 0.0, params, sources, solid, put, puffs, sums, lists, bricks, args, pressure, rhs, kind, common, put_group, args_group, turns, lines, vel, gas, pushed }
+        Self { room, nature: Nature::default(), wind: Vec3::ZERO, wind_height: 10.0, cycles: 1, levels, steps: 0, time: 0.0, forget: false, params, sources, solid, put, puffs, sums, lists, bricks, args, pressure, rhs, kind, common, put_group, args_group, turns, lines, vel, gas, pushed }
     }
 
     #[must_use]
@@ -452,6 +453,13 @@ impl Gas {
     #[must_use]
     pub fn time(&self) -> f32 {
         self.time
+    }
+
+    /// Puts the box somewhere else, its lowest corner at `origin`, with clean, still air. The next
+    /// step does the clearing and takes no sources. Solids stay where they were in the box.
+    pub fn move_to(&mut self, origin: Vec3) {
+        self.room.origin = origin;
+        self.forget = true;
     }
 
     /// What stands in the way. Replaces what stood there before; call it when a wall has gone.
@@ -484,6 +492,8 @@ impl Gas {
 
     /// Moves the air on by `dt` seconds (at most about 1/30) and hands the work to the card.
     pub fn step(&mut self, dev: &wgpu::Device, queue: &wgpu::Queue, dt: f32, sources: &[Source], puffs: &[Puff]) {
+        let forget = std::mem::take(&mut self.forget);
+        let (sources, puffs) = if forget { (&[][..], &[][..]) } else { (sources, puffs) };
         self.steps += 1;
         self.time += dt;
         let raw: Vec<RawSource> = sources
@@ -522,7 +532,7 @@ impl Gas {
                     cool: [a.glow_loss, a.mixing_loss, a.gravity, a.drag],
                     stir: [a.swirl, a.stir, a.stir_cells, 0.0],
                     level: l.n.extend(l.start).to_array(),
-                    more: [self.levels.get(i + 1).map_or(0, |l| l.start), colour, raw.len() as u32, u32::from(r.floor) | u32::from(!small.is_empty()) << 1],
+                    more: [self.levels.get(i + 1).map_or(0, |l| l.start), colour, raw.len() as u32, u32::from(r.floor) | u32::from(!small.is_empty()) << 1 | u32::from(forget) << 2],
                 };
                 queue.write_buffer(&self.params, STRIDE * (i as u64 * 2 + u64::from(colour)), bytemuck::bytes_of(&one));
             }

@@ -17,7 +17,19 @@ pub const EDGE: f32 = -62.0;
 pub struct Container {
     pub size: usize,
     pub paint: u32,
+    /// How much of its paint has burnt, 0 to 1, and for how many more seconds it burns.
+    pub burnt: f32,
+    pub burning: f32,
+    speed: Vec3,
     body: r3d::RigidBodyHandle,
+}
+
+/// A container that was hit or hit something.
+#[derive(Clone, Copy, Debug)]
+pub struct Knock {
+    pub at: Vec3,
+    /// Change of its speed, m/s.
+    pub hard: f32,
 }
 
 #[allow(missing_debug_implementations)]
@@ -26,6 +38,7 @@ pub struct Yard {
     world: r3d::PhysicsWorld,
     limbs: Vec<(usize, r3d::RigidBodyHandle)>,
     left: f32,
+    knocks: Vec<Knock>,
 }
 
 fn chance(k: u32) -> f32 {
@@ -73,7 +86,7 @@ impl Yard {
                             let shape = r3d::ColliderBuilder::cuboid(h.x, h.y, h.z).mass(mass).friction(0.42).restitution(0.05);
                             let body = world.insert_body(body);
                             world.insert_collider(shape, Some(body));
-                            boxes.push(Container { size, paint: seed, body });
+                            boxes.push(Container { size, paint: seed, burnt: 0.0, burning: 0.0, speed: Vec3::ZERO, body });
                         }
                     }
                 }
@@ -109,7 +122,7 @@ impl Yard {
             let next = j.tail.get(k + 1).map_or(at(*t) + Vec3::new(-11.0, -0.5, 0.0), |n| at(*n));
             limb(*t, &[(at(*t), next, 8.8 * (1.0 - k as f32 / 9.0).powf(0.85) + 0.8)]);
         }
-        Self { boxes, world, limbs, left: 0.0 }
+        Self { boxes, world, limbs, left: 0.0, knocks: Vec::new() }
     }
 
     /// Lets `dt` seconds pass. `pose` gives the giant at a time this many seconds before the end.
@@ -124,6 +137,35 @@ impl Yard {
                 }
             }
             self.world.step();
+            for b in &mut self.boxes {
+                let Some(body) = self.world.bodies.get(b.body) else { continue };
+                let hard = (body.linvel() - b.speed + Vec3::Y * 9.81 * STEP).length();
+                b.speed = body.linvel();
+                if hard > 1.6 && !body.is_sleeping() {
+                    self.knocks.push(Knock { at: body.translation(), hard });
+                }
+            }
+        }
+    }
+
+    /// The knocks since this was last asked.
+    pub fn knocks(&mut self) -> std::vec::Drain<'_, Knock> {
+        self.knocks.drain(..)
+    }
+
+    /// Hot gas over the yard for `dt` seconds; `heat` gives its temperature at a place, kelvin.
+    /// Paint blisters and burns from some 600 K, and goes on burning for a while.
+    pub fn scorch(&mut self, dt: f32, heat: impl Fn(Vec3) -> f32) {
+        for k in 0..self.boxes.len() {
+            let hot = heat(self.place(k).0);
+            let b = &mut self.boxes[k];
+            if hot > 600.0 {
+                b.burning = (b.burning + dt * 9.0 * (hot - 600.0) / 1000.0).min(14.0);
+            }
+            if b.burning > 0.0 {
+                b.burning = (b.burning - dt).max(0.0);
+                b.burnt = (b.burnt + dt * 0.30 * (b.burning / 3.0).min(1.0)).min(1.0);
+            }
         }
     }
 

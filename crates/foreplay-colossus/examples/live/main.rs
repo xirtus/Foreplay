@@ -24,13 +24,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (dev, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
     let t = Instant::now();
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-    let mut live = Live::new(&dev, format, 0.5);
+    let mut live = Live::new(&dev, &queue, format, 0.5);
     println!("ready in {:.1} s", t.elapsed().as_secs_f32());
-    while live.time < seconds {
-        live.step(1.0 / 60.0);
-    }
+    // `BREATH=4` has it breathe fire for the last four seconds
+    let breath: f32 = std::env::var("BREATH").ok().and_then(|b| b.parse().ok()).unwrap_or(0.0);
+    let tiny = target(&dev, [16, 16], format);
     live.gills = 0.5;
     live.mood.roar = 0.5;
+    while live.time < seconds {
+        let on = breath > 0.0 && live.time > seconds - breath;
+        live.breath = if on { ((live.time - seconds + breath) * 2.0).min(1.0) } else { 0.0 };
+        if on {
+            (live.mood.roar, live.mood.rear, live.gills) = (0.8, -0.12, 1.0);
+        }
+        live.step(1.0 / 60.0);
+        live.step(1.0 / 60.0);
+        // the air is worked out as pictures are drawn; the last seconds of it are enough
+        if live.time > seconds - 5.0 {
+            live.draw(&dev, &queue, &tiny.create_view(&Default::default()), [16, 16], true, Eye { at: Vec3::new(0.0, 50.0, 300.0), to: Vec3::ZERO, fov: 40.0 });
+            dev.poll(wgpu::PollType::wait_indefinitely())?;
+        }
+    }
+    println!("walked there in {:.1} s", t.elapsed().as_secs_f32());
     let at = live.at();
     let format_of = |name: &str| a[1].replace(".png", &format!("_{name}.png"));
     for (name, from, to, fov) in VIEWS {
@@ -48,16 +63,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 fn shot(live: &mut Live, dev: &wgpu::Device, queue: &wgpu::Queue, size: [u32; 2], eye: Eye) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-    let tex = dev.create_texture(&wgpu::TextureDescriptor {
-        label: None,
-        size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
+    let tex = target(dev, size, format);
     live.draw(dev, queue, &tex.create_view(&Default::default()), size, true, eye);
     let row = (size[0] * 4).div_ceil(256) * 256;
     let back = dev.create_buffer(&wgpu::BufferDescriptor { label: None, size: u64::from(row * size[1]), usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
@@ -69,4 +75,17 @@ fn shot(live: &mut Live, dev: &wgpu::Device, queue: &wgpu::Queue, size: [u32; 2]
     let data = back.slice(..).get_mapped_range().map_err(|e| format!("{e:?}"))?;
     let px: Vec<u8> = data.chunks(row as usize).flat_map(|r| r[..size[0] as usize * 4].iter().copied()).collect();
     Ok(image::RgbaImage::from_raw(size[0], size[1], px).ok_or("size")?)
+}
+
+fn target(dev: &wgpu::Device, size: [u32; 2], format: wgpu::TextureFormat) -> wgpu::Texture {
+    dev.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    })
 }
