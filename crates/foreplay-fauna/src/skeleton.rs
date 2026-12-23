@@ -353,7 +353,7 @@ impl Plan {
         b.legs();
         b.skull();
         let bones = b.all;
-        let (points, indices) = Net::sample(&bones, cell).skin();
+        let (points, indices) = Net::sample(&bones, &[], cell).skin();
         let vertices = points
             .into_iter()
             .map(|mut p| {

@@ -73,7 +73,7 @@ impl Paint {
         }
         if own(10) < 0.65 {
             paint.blaze = [
-                0.012 + 0.020 * own(11),
+                0.017 + 0.018 * own(11),
                 if own(12) < 0.4 { 0.22 } else { 0.95 },
             ];
         }
@@ -184,7 +184,7 @@ impl Skin {
             let velvet = smooth(0.44, 0.52, t + w * 0.012);
             blend(&mut c, BARE.lerp(paint.body * 0.5, 0.3), velvet * 0.85);
             hair *= 1.0 - 0.6 * velvet;
-            let eye = vec3(q.x.abs(), q.y, q.z) - vec3(0.0640, 1.742, 1.193);
+            let eye = vec3(q.x.abs(), q.y, q.z) - vec3(0.0935, 1.724, 1.207);
             let d = eye.length();
             blend(&mut c, BARE, smooth(0.040, 0.028, d + w * 0.004) * 0.85);
             // Star, stripe or blaze.
@@ -203,20 +203,6 @@ impl Skin {
                         * smooth(0.1, 0.35, up),
                 );
             }
-            // A nostril like a comma, and the line of the mouth.
-            let hole = vec3((q.x.abs() - 0.050) * 0.5, q.y - 1.470, (q.z - 1.428) * 0.8);
-            let hole = (hole.y + hole.z * 0.4).abs().max(hole.length() * 0.62);
-            let hole = smooth(0.0145, 0.0095, hole + w * 0.001) * smooth(-0.4, -0.1, up);
-            blend(&mut c, BARE * 0.12, hole);
-            hair *= 1.0 - hole;
-            let lip = (q - vec3(0.0, 1.425, 1.395)).dot(vec3(0.0, along.z, -along.y)) + 0.004;
-            if lip.abs() < 0.0028 && t > 0.485 {
-                return Spot {
-                    colour: BARE * 0.3,
-                    hair: 0.0,
-                    rough: 0.6,
-                };
-            }
         }
         if on == bone::TAIL {
             blend(&mut c, paint.mane, 0.8);
@@ -231,13 +217,13 @@ impl Skin {
     pub(crate) fn horse_ear(&self, paint: &Paint, across: f32, up: f32, inside: bool) -> Spot {
         let rim = smooth(0.70, 0.95, across.abs()).max(smooth(0.80, 0.98, up));
         let c = if inside {
-            paint.body * 0.9 + 0.02
+            paint.body * 0.55 + 0.06
         } else {
             paint.body
         };
         Spot {
             colour: c.lerp(paint.points, rim * 0.7),
-            hair: if inside { 0.008 } else { 0.004 } * self.size,
+            hair: if inside { 0.014 } else { 0.004 } * self.size,
             rough: 0.6,
         }
     }

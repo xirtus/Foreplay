@@ -1,6 +1,6 @@
 //! Look at an animal without a graphics card.
 //!
-//! `cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck stand|walk|trot|gallop|graze|alert [frames] [side|front|back|head|eye|legs|hill] [seed] [skin|muscles|bones]`
+//! `cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck stand|walk|trot|gallop|graze|alert [frames] [side|front|back|head|eye|legs|hill|face|profile] [seed] [skin|muscles|bones]`
 
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::optics::{EyeLight, OpenStudio, Surroundings};
@@ -456,11 +456,18 @@ fn main() {
         let camera = match view.as_str() {
             "front" => Camera::new(c + vec3(1.7, 0.35, 3.6) * k, c, 1.9),
             "back" => Camera::new(c + vec3(2.2, 0.7, -3.4) * k, c, 1.9),
-            "head" => Camera::new(
-                c + vec3(1.15, 0.62, 1.55) * k,
-                c + vec3(0.02, 0.50, 0.62) * k,
-                1.9,
-            ),
+            "head" | "face" | "profile" => {
+                let bone = plan.bones[5];
+                let (turn, start) = walker.pose().joints[5];
+                let long = bone.head.distance(bone.tail);
+                let at = start + turn * (bone.tail - bone.head) * 0.45;
+                let from = match view.as_str() {
+                    "face" => vec3(0.05, 0.10, 1.0),
+                    "profile" => vec3(1.0, 0.0, 0.0),
+                    _ => vec3(0.75, 0.10, 0.75),
+                };
+                Camera::new(at + from * 4.0 * long, at, 2.9)
+            }
             "eye" => {
                 let (at, turn) = body.eyes[0].posed(&body.rest, &walker.pose());
                 let from = turn * vec3(0.0, 0.10, 1.0) + vec3(0.0, 0.0, 0.25);
