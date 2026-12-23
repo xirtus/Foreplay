@@ -1,12 +1,14 @@
 //! Portraits: one animal in the light it lives in.
 //!
-//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|otter|otter-head|otter-side|otter-bare|flamingo|flamingo-head|flamingo-feet|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
+//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [morpho|morpho-near|morpho-scales|garibaldi|garibaldi-head|jelly|jelly-near|flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|otter|otter-head|otter-side|otter-bare|flamingo|flamingo-head|flamingo-feet|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
 
 mod camel;
 mod down;
 mod flamingo;
+mod garibaldi;
 mod hummingbird;
 mod hummingbird_inside;
+mod jelly;
 mod macaw;
 mod otter;
 mod trace;
@@ -132,11 +134,7 @@ fn hinges(middle: Vec3, open: f32) -> [Hinge; 4] {
 fn wings(stage: &mut Stage, hinges: &[Hinge; 4]) {
     for (i, h) in hinges.iter().enumerate() {
         let w = i / 2;
-        let (low, size) = if w == 0 {
-            (vec2(-0.3, -10.8), vec2(47.9, 29.0))
-        } else {
-            (vec2(-2.5, -29.0), vec2(31.8, 31.0))
-        };
+        let (low, size) = stage.wings.reach(w);
         let (nu, nv) = ((size.x * 4.0) as usize, (size.y * 4.0) as usize);
         let mut all = Vec::new();
         let skin = &stage.wings;
@@ -161,7 +159,7 @@ fn wings(stage: &mut Stage, hinges: &[Hinge; 4]) {
     }
 }
 
-fn insect(stage: &mut Stage, middle: Vec3, rng: &mut Rng) {
+fn insect(stage: &mut Stage, middle: Vec3, dye: impl Fn(Vec3) -> Vec3, rng: &mut Rng) {
     let it = Creature::monarch(4);
     let mm = 1000.0;
     let body = it.grow(0.00016);
@@ -182,7 +180,7 @@ fn insect(stage: &mut Stage, middle: Vec3, rng: &mut Rng) {
             continue;
         }
         let c = [0, 1, 2].map(|k| {
-            let mut c = corner(place(posed[ids[k]].0), posed[ids[k]].1, v[k].colour);
+            let mut c = corner(place(posed[ids[k]].0), posed[ids[k]].1, dye(v[k].colour));
             c.uv = vec2(v[k].rough, 0.0);
             c
         });
@@ -206,7 +204,7 @@ fn insect(stage: &mut Stage, middle: Vec3, rng: &mut Rng) {
             let mix = |f: &dyn Fn(usize) -> Vec3| f(0) * k[0] + f(1) * k[1] + f(2) * k[2];
             let (p, n) = (mix(&|i| c[i].p), mix(&|i| c[i].n).normalize());
             let lie = mix(&|i| posed[ids[i]].2).normalize_or(Vec3::NEG_Z);
-            let own = mix(&|i| v[i].colour);
+            let own = dye(mix(&|i| v[i].colour));
             let stray = vec3(rng.next() - 0.5, rng.next() - 0.5, rng.next() - 0.5)
                 * if lift > 0.5 { 0.9 } else { 0.25 };
             let way = (lie + n * lift + stray).normalize() * long * (0.6 + 0.7 * rng.next());
@@ -308,6 +306,15 @@ fn main() {
     if what.starts_with("camel") {
         return desert(&out, &what, (w, h), rays);
     }
+    if what.starts_with("morpho") {
+        return jungle(&out, &what, (w, h), rays);
+    }
+    if what.starts_with("garibaldi") {
+        return reef(&out, &what, (w, h), rays);
+    }
+    if what.starts_with("jelly") {
+        return deep(&out, &what, (w, h), rays);
+    }
     if what.starts_with("otter") {
         return kelp(&out, &what, (w, h), rays);
     }
@@ -330,7 +337,7 @@ fn main() {
     let close = what != "flower";
     wings(&mut stage, &hinges);
     if !close || what == "wing" {
-        insect(&mut stage, middle, &mut rng);
+        insect(&mut stage, middle, |c| c, &mut rng);
         flower(&mut stage.tris, &mut rng);
     }
     println!("{} triangles", stage.tris.len());
@@ -830,4 +837,237 @@ fn kelp(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());
     save(out, &pic, w, 0.62);
+}
+
+fn deep(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
+    let start = std::time::Instant::now();
+    let tris = jelly::bloom(&mut Rng(3));
+    println!("{} triangles", tris.len());
+    let (from, to, view, open) = match what {
+        "jelly-near" => (vec3(0.5, -0.25, 5.2), vec3(0.04, 0.05, 0.10), 0.115, 0.020),
+        _ => (vec3(0.5, -0.25, 5.2), vec3(-0.02, -0.04, 0.0), 0.25, 0.026),
+    };
+    let sky = |d: Vec3| {
+        let up = d.y + 0.05 * (d.x * 3.0).sin();
+        let deep = vec3(0.0015, 0.013, 0.042);
+        let high = vec3(0.016, 0.170, 0.36);
+        // Shafts of sun from the surface.
+        let lean = d.x + 0.35 * d.y;
+        let shaft = 0.5 + 0.28 * (lean * 41.0).sin() + 0.22 * (lean * 97.0 + 1.0).sin();
+        let k = smooth(-0.16, 0.26, up);
+        deep.lerp(high, k * k * 0.9 + k * 0.10 * (0.6 + 0.8 * shaft))
+    };
+    let matter = |k: u16, c: &Corner, _: bool, _: f32| jelly::matter(k, c);
+    let sun = (Vec3::Y, Vec3::ONE, 0.01);
+    let scene = Scene::new(tris, &matter, &sky, &sky, sun);
+    let lens = Lens {
+        eye: to + from,
+        to,
+        view,
+        open,
+        focus: from.length() - 0.30,
+    };
+    let pic = scene.glow(&lens, (w, h), rays, 0.34);
+    println!("{:.1} s", start.elapsed().as_secs_f32());
+    save(out, &pic, w, 1.0);
+}
+
+fn reef(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
+    let start = std::time::Instant::now();
+    let fish = garibaldi::Garibaldi::new(&mut Rng(3));
+    println!("{} triangles", fish.tris.len());
+    let (from, to, view, open) = match what {
+        "garibaldi-head" => (vec3(-1.5, 0.35, 4.6), vec3(0.17, 0.025, 0.05), 0.095, 0.030),
+        _ => (vec3(-1.3, 0.45, 4.6), vec3(0.60, 0.0, 0.03), 0.225, 0.040),
+    };
+    let sky = |d: Vec3| {
+        let up = vec3(0.30, 0.62, 0.60) * 1.25;
+        let level = vec3(0.045, 0.150, 0.150);
+        let down = vec3(0.030, 0.050, 0.045);
+        if d.y > 0.0 {
+            level.lerp(up, smooth(0.05, 0.9, d.y))
+        } else {
+            level.lerp(down, smooth(0.0, -0.6, d.y))
+        }
+    };
+    let backdrop = |d: Vec3| {
+        let k = smooth(-0.30, 0.10, d.y);
+        vec3(0.012, 0.055, 0.060).lerp(vec3(0.050, 0.205, 0.200), k)
+    };
+    // The way back to the eye takes red first, then the rest.
+    let eye = to + from;
+    let near = from.length();
+    let matter = |k: u16, c: &Corner, _: bool, fine: f32| {
+        let mut m = fish.matter(k, c, fine)?;
+        let far = (c.p.distance(eye) - near - 0.4).max(0.0);
+        if fine > 0.0 && far > 0.0 {
+            let murk = 1.0 - (-0.30 * far).exp();
+            m.colour = m.colour.lerp(vec3(0.030, 0.110, 0.110), murk);
+        }
+        Some(m)
+    };
+    let sun = (
+        vec3(-0.35, 0.85, 0.52),
+        vec3(3.0, 3.3, 2.9) * PI * 0.62,
+        0.05,
+    );
+    let scene = Scene::new(fish.tris.clone(), &matter, &sky, &backdrop, sun);
+    let lens = Lens {
+        eye,
+        to,
+        view,
+        open,
+        focus: near - 0.10,
+    };
+    let pic = scene.picture(&lens, (w, h), rays);
+    println!("{:.1} s", start.elapsed().as_secs_f32());
+    save(out, &pic, w, 0.72);
+}
+
+/// A blue morpho with open wings on a leaf of the forest floor.
+fn jungle(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
+    let start = std::time::Instant::now();
+    let mut rng = Rng(5);
+    let mut stage = Stage {
+        tris: Vec::new(),
+        wings: WingSkin::morpho(4),
+    };
+    let middle = vec3(0.0, 11.6, 0.0);
+    let mut hinges = hinges(middle, 0.30);
+    for (i, hinge) in hinges.iter_mut().enumerate() {
+        // Forewings drawn back a little over the hind ones.
+        let back = if i < 2 { 0.16 } else { -0.10 };
+        hinge.turn *= Quat::from_rotation_y(back);
+    }
+    wings(&mut stage, &hinges);
+    if what != "morpho-scales" {
+        let brown = |c: Vec3| {
+            let k = c.max_element().min(0.16);
+            vec3(0.030, 0.019, 0.013) + vec3(0.42, 0.29, 0.21) * k
+        };
+        insect(&mut stage, middle, brown, &mut rng);
+        for (at, turn, long) in [
+            (vec3(-8.0, 0.0, 70.0), 0.12, 150.0),
+            (vec3(-70.0, -34.0, 20.0), 1.25, 170.0),
+            (vec3(95.0, -42.0, 70.0), -0.75, 190.0),
+            (vec3(10.0, -70.0, -30.0), 2.4, 180.0),
+            (vec3(-30.0, -62.0, 120.0), 0.6, 160.0),
+        ] {
+            leaf(&mut stage.tris, at, turn, long);
+        }
+    }
+    println!("{} triangles", stage.tris.len());
+    let skin = &stage.wings;
+    let matter = |kind: u16, c: &Corner, front: bool, fine: f32| {
+        let plain = |colour: Vec3, through: Vec3, rough: f32, gloss: f32| Matter {
+            colour,
+            through,
+            rough,
+            gloss,
+            n: c.n,
+            film: Vec2::ZERO,
+        };
+        Some(match kind {
+            PLAIN => plain(c.colour, Vec3::ZERO, c.uv.x.clamp(0.2, 0.9), 0.04),
+            FUR => plain(c.colour, c.colour * 0.4, 0.55, 0.018),
+            PETAL => {
+                // Cells between the smallest veins.
+                let q = c.uv * vec2(90.0, 260.0);
+                let cell = (q.x.sin() * q.y.sin()).abs().powf(0.4);
+                let colour = c.colour * (0.86 + 0.20 * cell);
+                plain(colour, colour * vec3(1.0, 1.25, 0.35) * 0.9, 0.40, 0.032)
+            }
+            _ => {
+                let i = (kind - WING) as usize;
+                let h = hinges[i];
+                let up = front == (h.side < 0.0);
+                let s = skin.look(i / 2, c.uv, !up, fine)?;
+                let lean = h.way(vec3(s.lean.x, 0.0, s.lean.y));
+                let face = if up { c.n } else { -c.n };
+                Matter {
+                    colour: s.colour,
+                    through: s.through,
+                    rough: s.rough,
+                    gloss: if s.film.y > 0.0 { 0.030 } else { 0.010 },
+                    n: (face + lean).normalize(),
+                    film: s.film,
+                }
+            }
+        })
+    };
+    let sky = |d: Vec3| {
+        let up = d.y * 0.5 + 0.5;
+        let gap = smooth(0.86, 0.97, d.dot(vec3(-0.25, 0.92, 0.30).normalize()));
+        vec3(0.10, 0.16, 0.05).lerp(vec3(0.46, 0.62, 0.60), smooth(0.45, 0.85, up))
+            + vec3(1.5, 1.6, 1.6) * gap
+    };
+    let look = |eye: Vec3, to: Vec3, view: f32, open: f32| Lens {
+        eye,
+        to,
+        view,
+        open,
+        focus: (to - eye).length(),
+    };
+    let mut sun = vec3(0.16, 0.86, -0.36);
+    let lens = match what {
+        "morpho" => look(vec3(62.0, 235.0, 180.0), vec3(-7.0, 14.0, -4.0), 0.345, 1.5),
+        "morpho-near" => look(
+            vec3(38.0, 105.0, 78.0),
+            hinges[0].put(vec2(15.0, 7.0), 2.0),
+            0.33,
+            0.6,
+        ),
+        _ => {
+            let at = vec2(36.6, 13.5);
+            let to = hinges[0].put(at, skin.height(0, at));
+            let up = hinges[0].way(Vec3::Y);
+            let side = hinges[0].way(Vec3::X);
+            sun = up * 0.9 - side * 0.35;
+            look(to + up * 100.0 + side * 24.0, to, 0.036, 0.0)
+        }
+    };
+    let backdrop = garden(41, (lens.to - lens.eye).normalize());
+    let backdrop = |d: Vec3| backdrop(d) * 0.45;
+    let light = (sun, vec3(3.3, 3.0, 2.5) * PI * 0.80, 0.05);
+    let scene = Scene::new(stage.tris.clone(), &matter, &sky, &backdrop, light);
+    let pic = scene.picture(&lens, (w, h), rays);
+    println!("{:.1} s", start.elapsed().as_secs_f32());
+    save(out, &pic, w, 0.62);
+}
+
+/// A broad leaf with a drawn out tip; its side veins lift the skin between.
+fn leaf(tris: &mut Vec<Tri>, base: Vec3, turn: f32, long: f32) {
+    let spin = Quat::from_rotation_y(turn);
+    let at = |u: f32, v: f32| {
+        let x = u * 2.0 - 1.0;
+        let wide = 0.27 * long * (v * PI).sin().max(0.0).powf(0.62) * (1.0 - 0.55 * v) + 0.012;
+        let side = v * 13.0 - 1.9 * x.abs();
+        let rib = (-((side - side.round()) / 0.075).powi(2)).exp() * smooth(0.02, 0.12, x.abs());
+        let main = (-(x * wide / 1.1).powi(2)).exp();
+        let swell = 1.5 * (side * PI).sin().abs() * smooth(0.0, 0.4, x.abs());
+        let y = 0.09 * wide * x.abs() * 2.0 + swell
+            - 1.1 * main
+            - 0.5 * rib
+            - 0.10 * long * (v - 0.45).powi(2) * 2.0
+            + 1.2 * (v * 23.0 + 3.0 * x).sin() * x * x;
+        let p = base + spin * vec3(x * wide, y - 1.4, -v * long);
+        (p, rib.max(main))
+    };
+    sheet(tris, PETAL, 160, 520, |u, v| {
+        let n = -bent(
+            |u, v| at(u, v).0,
+            u.clamp(0.004, 0.996),
+            v.clamp(0.004, 0.996),
+        );
+        let (p, rib) = at(u, v);
+        let green = vec3(0.022, 0.066, 0.015).lerp(vec3(0.10, 0.165, 0.050), rib);
+        let blot = 0.5 + 0.5 * (p.x * 0.31 + (p.z * 0.23).sin() * 2.0).sin();
+        let mut c = corner(
+            p,
+            if n.y < 0.0 { -n } else { n },
+            green * (0.85 + 0.25 * blot),
+        );
+        c.uv = vec2(u, v);
+        c
+    });
 }
