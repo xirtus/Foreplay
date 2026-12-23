@@ -293,3 +293,48 @@ fn a_crawler_in_low_range_walks_out_over_the_exit_slab() {
     assert!(car.crawl.low_range && l.x > f.river_half + 10.0 && l.y.abs() < 4.0, "walked out: {l:?} {:?}", car.crawl);
     assert!(min_up > 0.9, "stayed upright: {min_up}");
 }
+
+/// Someone who walks the cave's route never leaves its floor, never meets a wall and always has
+/// headroom; the rock beside the route stops them and the pool is deep enough to swim.
+#[test]
+fn the_cave_can_be_walked() {
+    let lay = test_layout();
+    let w = IslandWorld::new(lay);
+    let cave = crate::cave::IslandCave::get(lay);
+    let route = &cave.spec.routes[0];
+    let mut p = route[0].at;
+    p.y = w.ground_below(p + Vec3::Y);
+    let (mut inside, mut steepest) = (0, 0.0f32);
+    for leg in route.windows(2) {
+        for k in 1..=60 {
+            let q = leg[0].at.lerp(leg[1].at, k as f32 / 60.0);
+            let mut n = Vec3::new(q.x, p.y, q.z);
+            let push = w.push_out(n, 0.30);
+            n += Vec3::new(push.x, 0.0, push.y);
+            assert!(push.length() < 0.5, "pushed {push:?} at {n:?}");
+            n.y = w.ground_below(n + Vec3::Y * 0.4);
+            steepest = steepest.max((n.y - p.y).abs());
+            if w.in_cave(n + Vec3::Y * 0.1) && !cave.hole(n.x, n.z) {
+                inside += 1;
+                assert!(!w.solid(n + Vec3::Y * 1.75), "no headroom at {n:?}");
+            }
+            p = n;
+        }
+    }
+    assert!(inside > 200, "{inside}");
+    assert!(steepest < 0.4, "{steepest}");
+    // into the side of the hall
+    let r = &cave.spec.rooms[0];
+    let mut n = r.at + Vec3::Y * 0.3;
+    for _ in 0..200 {
+        n += Vec3::new(-lay.cave.into.y, 0.0, lay.cave.into.x) * -0.1;
+        let push = w.push_out(n, 0.35);
+        n += Vec3::new(push.x, 0.0, push.y);
+        n.y = w.ground_below(n + Vec3::Y * 0.4);
+    }
+    assert!(w.in_cave(n), "walked through the wall to {n:?}");
+    let pool = r.pool.unwrap();
+    let q = r.at + Vec3::new(pool.offset.x, 0.4, pool.offset.y);
+    let level = w.water_at(q, 0.0).expect("a pool").height;
+    assert!(level - w.ground_below(q) > 1.0, "{level} over {}", w.ground_below(q));
+}

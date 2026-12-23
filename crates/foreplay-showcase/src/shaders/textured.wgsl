@@ -115,7 +115,7 @@ fn textured_color(i: TOut, ff: bool) -> vec4f {
     s.n = perturb(n, p, i.uv, normalize(vec3f(nt.xy, max(nt.z, 0.05))));
     s.metal = clamp(mr.b * i.mr.x, 0.0, 1.0);
     s.rough = clamp(mr.g * i.mr.y, 0.06, 1.0);
-    s.ao = i.ao;
+    s.ao = i.ao * cave_sky(p);
     s.transl = 0.0;
     s.emissive = vec3f(0.0);
     s.spec = 1.0;
