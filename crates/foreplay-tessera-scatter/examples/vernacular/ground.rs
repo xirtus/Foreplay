@@ -29,6 +29,8 @@ pub mod mat {
     pub const FIELDSTONE: u32 = 43;
     pub const GLASS: u32 = 44;
     pub const TEXTILE: u32 = 45;
+    pub const PILE: u32 = 60;
+    pub const FUZZ: u32 = 61;
     pub const ZELLIGE: u32 = 46;
     pub const EARTH_WALL: u32 = 47;
     pub const PLASTER: u32 = 48;
