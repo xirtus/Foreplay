@@ -2032,6 +2032,7 @@ version = "1.1.0"
 dependencies = [
  "bevy_math",
  "foreplay-core",
+ "foreplay-crumple",
  "neptune 0.4.0",
  "oxide-mst",
 ]
@@ -2357,6 +2358,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-rail"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "foreplay-crumple",
+ "image",
+ "rayon",
+]
+
+[[package]]
 name = "foreplay-raindrops"
 version = "1.1.0"
 dependencies = [
@@ -2448,6 +2459,7 @@ dependencies = [
  "foreplay-audio",
  "foreplay-caves",
  "foreplay-core",
+ "foreplay-crumple",
  "foreplay-fps",
  "foreplay-gameplay",
  "foreplay-iguazu",
@@ -2465,6 +2477,7 @@ dependencies = [
  "gltf",
  "image",
  "pollster",
+ "rayon",
  "serde",
  "serde_json",
  "wgpu",
@@ -2582,7 +2595,9 @@ dependencies = [
  "foreplay-persona",
  "foreplay-polyamour",
  "foreplay-quarry",
+ "foreplay-terrain",
  "image",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=944192b)",
  "pollster",
  "serde_json",
  "wgpu",
@@ -3580,6 +3595,14 @@ dependencies = [
 [[package]]
 name = "matsynth"
 version = "0.1.0"
+source = "git+https://github.com/xirtus/Matsynth?rev=944192b#944192bc5daa64f547e42cdb1b13f0c58b45bd69"
+dependencies = [
+ "image",
+]
+
+[[package]]
+name = "matsynth"
+version = "0.1.0"
 source = "git+https://github.com/xirtus/Matsynth?rev=b2a2a9a#b2a2a9aa176b3aae912707e0d222b3fd107bd945"
 dependencies = [
  "image",
@@ -4415,6 +4438,7 @@ dependencies = [
  "num-derive 0.5.1",
  "num-traits",
  "ordered-float",
+ "rayon",
  "rstar",
  "serde",
  "serde_arrays",
@@ -4806,6 +4830,7 @@ dependencies = [
  "num-traits",
  "parry3d",
  "profiling",
+ "rayon",
  "serde",
  "simba",
  "static_assertions",

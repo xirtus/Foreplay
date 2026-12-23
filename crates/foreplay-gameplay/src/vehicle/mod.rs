@@ -22,6 +22,7 @@ pub mod crawl;
 pub mod damage;
 mod lateral_response;
 pub mod mesh;
+pub mod shell;
 pub mod spec;
 pub mod wreck;
 
@@ -272,6 +273,8 @@ pub struct Vehicle {
     pub winch: Option<Winch>,
     /// Mud coat on the body and wet tyres.
     pub grime: Grime,
+    /// Its real parts, when it is made of them.
+    shell: Option<Box<shell::Shell>>,
 }
 
 /// Inverse world inertia applied to a vector.
@@ -420,6 +423,7 @@ impl Vehicle {
             crawl: Crawl::new(archetype == VehicleArchetype::Outlander4x4),
             winch: None,
             grime: Grime::default(),
+            shell: None,
         }
     }
 
@@ -600,6 +604,13 @@ impl Vehicle {
         self.tick = self.tick.wrapping_add(1);
         self.time += dt;
         self.trauma = (self.trauma - dt * 1.15).max(0.0);
+        self.step_scraps(world, dt);
+        if self.crashing() {
+            // the parts are the car until the metal has stopped folding
+            self.step_crash(world);
+            self.update_camera(world, dt);
+            return footprint_feedback;
+        }
         let spec = self.spec;
         let inp = if self.occupied && !self.wrecked {
             VehicleInput {
@@ -1399,13 +1410,23 @@ impl Vehicle {
         self.rot = (Quat::from_scaled_axis(w * dt) * self.rot).normalize();
 
         // ---- collisions
-        self.collide_terrain(world);
-        self.collide_props(world);
+        if !self.crashing() {
+            self.collide_terrain(world);
+        }
+        if !self.crashing() {
+            self.collide_props(world);
+        }
+        if self.crashing() {
+            self.update_camera(world, dt);
+            return footprint_feedback;
+        }
         self.scrape_hubs(world);
 
         // ---- engine, fire, hinged panels
         self.step_engine(dt);
-        self.step_hinges(dt);
+        if self.shell.is_none() {
+            self.step_hinges(dt);
+        }
 
         // ---- debris
         for d in &mut self.debris {
@@ -1438,9 +1459,11 @@ impl Vehicle {
             let pivots = self.panel_pivots;
             let relaxation = self.lateral_relaxation_length_m;
             let sampling = self.causal_footprint_sampling;
+            let shell = self.shell.take().map(|s| Box::new(shell::Shell::new(s.pattern().clone())));
             *self = Self::with_spec(self.archetype, self.spec, Vec3::ZERO, yaw, world);
             self.part_boxes = boxes;
             self.panel_pivots = pivots;
+            self.shell = shell;
             self.set_lateral_relaxation_length_m(relaxation);
             self.set_causal_footprint_sampling(sampling);
         }
@@ -1605,7 +1628,9 @@ impl Vehicle {
 
     /// Chassis hull points (car-local) used against terrain and props.
     fn hull_points(&self) -> Vec<Vec3> {
-        let [hx, hy, hz] = self.spec.half_extents;
+        let [_, hy, hz] = self.spec.half_extents;
+        let (lo, hi) = self.hull_box();
+        let (hx, zs) = (|s: f32| if s < 0.0 { -lo.x } else { hi.x }, |s: f32| if s < 0.0 { -lo.z } else { hi.z });
         let yb = -hy * 0.78;
         let roof = hy * 0.9 + self.spec.cabin_height_m;
         // off-roaders have approach / departure angles: the bumpers sit high
@@ -1619,21 +1644,21 @@ impl Vehicle {
         let mut v = Vec::with_capacity(30);
         for sx in [-1.0f32, 1.0] {
             for sz in [-1.0f32, 1.0] {
-                v.push(Vec3::new(sx * hx * 0.9, yb_end, sz * hz * 0.95));
+                v.push(Vec3::new(sx * hx(sx) * 0.9, yb_end, sz * zs(sz) * 0.95));
                 if self.crawl.capable {
                     // the belly between the axles stays low (skid plates)
                     v.push(Vec3::new(
-                        sx * hx * 0.9,
+                        sx * hx(sx) * 0.9,
                         yb,
                         sz * self.spec.wheelbase_half_z,
                     ));
                 }
-                v.push(Vec3::new(sx * hx * 0.68, roof, sz * hz * 0.25));
-                v.push(Vec3::new(sx * hx, hy * 0.6, sz * hz * 0.9));
+                v.push(Vec3::new(sx * hx(sx) * 0.68, roof, sz * zs(sz) * 0.25));
+                v.push(Vec3::new(sx * hx(sx), hy * 0.6, sz * zs(sz) * 0.9));
             }
         }
-        v.push(Vec3::new(0.0, yb_end, hz));
-        v.push(Vec3::new(0.0, yb_end, -hz));
+        v.push(Vec3::new(0.0, yb_end, hi.z));
+        v.push(Vec3::new(0.0, yb_end, lo.z));
         v
     }
 
@@ -1661,6 +1686,21 @@ impl Vehicle {
         j
     }
 
+    /// A car made of parts that runs into something fast enough to bend is handed to its parts.
+    fn crash_starts(&mut self, sum: &HitSum, fast: f32, world: &dyn WorldQuery) -> bool {
+        if self.shell.is_none() || sum.w <= 0.0 {
+            return false;
+        }
+        let (p, n) = (sum.p / sum.w, (sum.n / sum.w).normalize_or(Vec3::Y));
+        let closing = -(self.vel + self.ang.cross(p - self.pos)).dot(n);
+        if closing < fast {
+            return false;
+        }
+        let ground = world.ground_below(self.pos + Vec3::Y * 0.6);
+        self.begin_crash(p, n, closing, ground);
+        true
+    }
+
     fn collide_terrain(&mut self, world: &dyn WorldQuery) {
         let pts = self.hull_points();
         let mut sum = HitSum::default();
@@ -1682,6 +1722,9 @@ impl Vehicle {
                 sum.touch(d, p, n, lp, inv * n);
             }
         }
+        if self.crash_starts(&sum, shell::SLAM_SPEED, world) {
+            return;
+        }
         for lp in pts {
             let Some((p, n, d)) = probe(self, lp) else {
                 continue;
@@ -1701,7 +1744,9 @@ impl Vehicle {
     }
 
     fn collide_props(&mut self, world: &dyn WorldQuery) {
-        let [hx, hy, hz] = self.spec.half_extents;
+        let hy = self.spec.half_extents[1];
+        let (lo, hi) = self.hull_box();
+        let (hx, hz) = (|s: f32| if s < 0.0 { -lo.x } else { hi.x }, |s: f32| if s < 0.0 { -lo.z } else { hi.z });
         let mut pts = Vec::with_capacity(20);
         // off-roaders: bumpers sit high above the approach / departure angles
         let end_low = if self.crawl.capable {
@@ -1712,12 +1757,12 @@ impl Vehicle {
         for y in [-hy * 0.35, hy * 0.4] {
             let ye = if y < 0.0 { end_low } else { y };
             for k in [-1.0f32, -0.5, 0.0, 0.5, 1.0] {
-                pts.push(Vec3::new(k * hx, ye, hz + 0.08));
-                pts.push(Vec3::new(k * hx, ye, -hz - 0.08));
+                pts.push(Vec3::new(k * hx(k), ye, hi.z + 0.08));
+                pts.push(Vec3::new(k * hx(k), ye, lo.z - 0.08));
             }
             for k in [-0.6f32, 0.0, 0.6] {
-                pts.push(Vec3::new(hx, y, k * hz));
-                pts.push(Vec3::new(-hx, y, k * hz));
+                pts.push(Vec3::new(hi.x, y, k * hz(k)));
+                pts.push(Vec3::new(lo.x, y, k * hz(k)));
             }
         }
         let mut sum = HitSum::default();
@@ -1734,6 +1779,9 @@ impl Vehicle {
             if let Some((p, n, d)) = probe(self, lp) {
                 sum.touch(d, p, n, lp, inv * n);
             }
+        }
+        if self.crash_starts(&sum, shell::CRASH_SPEED, world) {
+            return;
         }
         for lp in pts {
             let Some((p, n, depth)) = probe(self, lp) else {
@@ -1768,7 +1816,8 @@ impl Vehicle {
 
     /// Feed an impulse into the damage model and spawn debris / glass events.
     fn structural_hit(&mut self, p: Vec3, n: Vec3, local: Vec3, local_in: Vec3, impulse: f32) {
-        if impulse <= damage::IMPACT_THRESHOLD {
+        // cars made of parts bend in `shell`, not here
+        if impulse <= damage::IMPACT_THRESHOLD || self.shell.is_some() {
             return;
         }
         let spec = self.spec;
@@ -1795,6 +1844,9 @@ impl Vehicle {
 
     /// Mirrors `spawn_debris_piece`: eject outward + up with spin.
     fn spawn_debris(&mut self, part: PartKind, n: Vec3, impulse: f32) {
+        if self.tear_off(part, n) {
+            return;
+        }
         let spec = self.spec;
         let (c, half) = self.part_box(part);
         let (wp, rot, inherited_spin, hinge_velocity, center_local, meshes) = if part.is_wheel() {
@@ -2039,6 +2091,12 @@ impl Vehicle {
         }
         self.damage.digest(&mut d);
         self.digest_wreck(&mut d);
+        if let Some(s) = &self.shell {
+            d.f(s.wreck().eaten);
+            for x in &s.wreck().at {
+                d.v3(*x);
+            }
+        }
         if self.lateral_relaxation_length_m > 0.0 {
             d.f(self.lateral_relaxation_length_m);
             for force in self.lateral_force_n {
@@ -2057,13 +2115,17 @@ pub fn collide_cars(a: &mut Vehicle, b: &mut Vehicle) {
     if a.pos.distance(b.pos) > ra + rb + 0.5 {
         return;
     }
+    if shell::collide(a, b) {
+        return;
+    }
     contact_pass(a, b);
     contact_pass(b, a);
 }
 
 fn contact_pass(a: &mut Vehicle, b: &mut Vehicle) {
-    let [hx, hy, hz] = b.spec.half_extents;
-    let [ax, ay, az] = a.spec.half_extents;
+    let hy = b.spec.half_extents[1];
+    let ay = a.spec.half_extents[1];
+    let ((blo, bhi), (alo, ahi)) = (b.hull_box(), a.hull_box());
     let mut pts = Vec::new();
     for y in [-ay * 0.3, ay * 0.5] {
         for kx in [-1.0f32, 0.0, 1.0] {
@@ -2071,6 +2133,8 @@ fn contact_pass(a: &mut Vehicle, b: &mut Vehicle) {
                 if kx == 0.0 && kz.abs() < 0.9 {
                     continue;
                 }
+                let ax = if kx < 0.0 { -alo.x } else { ahi.x };
+                let az = if kz < 0.0 { -alo.z } else { ahi.z };
                 pts.push(Vec3::new(kx * ax, y, kz * az));
             }
         }
@@ -2081,6 +2145,8 @@ fn contact_pass(a: &mut Vehicle, b: &mut Vehicle) {
         let binv = b.rot.inverse();
         let p = a.pos + a.rot * lp;
         let q = binv * (p - b.pos);
+        let hx = if q.x < 0.0 { -blo.x } else { bhi.x };
+        let hz = if q.z < 0.0 { -blo.z } else { bhi.z };
         if q.x.abs() > hx || q.z.abs() > hz || q.y.abs() > hy + cab {
             return None;
         }
@@ -2102,6 +2168,18 @@ fn contact_pass(a: &mut Vehicle, b: &mut Vehicle) {
         if let Some((p, q, n, depth)) = probe(a, b, lp) {
             sa.touch(depth, p, n, lp, ainv * n);
             sb.touch(depth, p, -n, q, binv * -n);
+        }
+    }
+    if sa.w > 0.0 && (a.shell.is_some() || b.shell.is_some()) {
+        let (p, n) = (sa.p / sa.w, (sa.n / sa.w).normalize_or(Vec3::Y));
+        let closing = -(a.vel + a.ang.cross(p - a.pos) - b.vel - b.ang.cross(p - b.pos)).dot(n);
+        if closing > shell::CRASH_SPEED {
+            // the wheels stand on the ground right now
+            let ground = |c: &Vehicle| c.wheels.iter().filter(|w| w.contact).map(|w| w.contact_point.y).fold(f32::MIN, f32::max);
+            let (ga, gb) = (ground(a), ground(b));
+            a.begin_crash(p, n, closing, ga);
+            b.begin_crash(p, -n, closing, gb);
+            return;
         }
     }
     for lp in pts {
