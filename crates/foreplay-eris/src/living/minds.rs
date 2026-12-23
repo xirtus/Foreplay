@@ -21,14 +21,14 @@ table! {
     evening, dark, awake,
     // Of one offer.
     bare, broke, heard, temptation, habit, liking, love,
-    urge, grime, craves,
+    fear, urge, grime, craves,
 }
 
 table! {
     /// What a person can do.
     Tasks of TaskId:
     idle, sleep, eat, eat_out, stock_up, shop, soup, work, seek_work, ask, sell_car, buy_car, find_home,
-    gather, picket, toilet, wash, cards, party, bar, visit, date, promise, mourn, study, make, park, fish, steal, mug, burgle, heal, jail,
+    gather, picket, toilet, wash, cards, party, bar, visit, date, promise, mourn, study, make, park, fish, berries, game, steal, mug, burgle, heal, jail,
 }
 
 /// Fact and task handles, and the mind they belong to.
@@ -72,6 +72,7 @@ pub fn town() -> &'static Town {
             love: m.fact("in love"),
             urge: m.fact("needs to go"),
             grime: m.fact("needs a wash"),
+            fear: m.fact("afraid of the way"),
             craves: m.scaled("craving", -1.0, 1.0),
         };
         let line = || Curve::LINE;
@@ -179,6 +180,7 @@ pub fn town() -> &'static Town {
             find_home: m.task(Task::new("find a home").base(0.6)),
             bar: m.task(
                 Task::new("go to the bar")
+                    .pull(-0.4, f.fear, line())
                     .pull(0.6, f.lonely, longing())
                     .pull(0.45, f.bored, longing())
                     .pull(0.12, f.low, line())
@@ -282,6 +284,7 @@ pub fn town() -> &'static Town {
             mourn: m.task(Task::new("go to the funeral").base(0.95)),
             park: m.task(
                 Task::new("go to the park")
+                    .pull(-0.6, f.fear, line())
                     .pull(0.62, f.bored, longing())
                     .pull(0.2, f.lonely, longing())
                     .pull(0.1, f.habit, line())
@@ -290,6 +293,7 @@ pub fn town() -> &'static Town {
             ),
             fish: m.task(
                 Task::new("go fishing")
+                    .pull(-0.6, f.fear, line())
                     .pull(0.8, f.bored, longing())
                     .pull(0.12, f.broke, line())
                     .pull(0.1, f.habit, line())
@@ -297,6 +301,28 @@ pub fn town() -> &'static Town {
                     .gate(f.awake, line())
                     .weight(0.85)
                     .tiring(0.12, 0, 30.0 * HOUR),
+            ),
+            berries: m.task(
+                Task::new("look for berries")
+                    .pull(0.45, f.bored, longing())
+                    .pull(0.4, f.broke, line())
+                    .pull(0.2, f.bare, line())
+                    .pull(0.1, f.habit, line())
+                    .pull(-0.6, f.fear, line())
+                    .gate(f.liking, line())
+                    .gate(f.awake, line())
+                    .weight(0.9)
+                    .tiring(0.12, 0, 40.0 * HOUR),
+            ),
+            game: m.task(
+                Task::new("go hunting")
+                    .pull(0.55, f.bored, longing())
+                    .pull(0.45, f.broke, line())
+                    .pull(0.2, f.bare, line())
+                    .pull(-0.4, f.fear, line())
+                    .gate(f.liking, line())
+                    .gate(f.awake, line())
+                    .tiring(0.12, 0, 60.0 * HOUR),
             ),
             steal: m.task(
                 Task::new("steal food")
@@ -360,7 +386,7 @@ table! {
 
 table! {
     WildTasks of TaskId:
-    rest, drink, graze, forage, carcass, hunt, mouse, catch, bins, hens,
+    rest, drink, graze, forage, carcass, hunt, mouse, catch, bins, hens, nose, bowl, roam,
 }
 
 #[derive(Debug)]
@@ -491,6 +517,27 @@ pub fn wild() -> &'static Wild {
                     .pull(-0.2, f.far, line()),
             ),
             bins: m.task(named("search the bins", hungry(1.05)).pull(-0.5, f.fear, line())),
+            nose: m.task(
+                named("follow a smell", hungry(0.95))
+                    .pull(0.25, f.lure, line())
+                    .pull(-0.5, f.fear, line())
+                    .pull(-0.3, f.far, line()),
+            ),
+            bowl: m.task(named("eat at home", hungry(1.0)).pull(-0.1, f.far, line())),
+            roam: m.task(
+                Task::new("look around")
+                    .base(0.2)
+                    .pull(0.35, f.luck, line())
+                    .pull(0.2, f.lure, line())
+                    .pull(-0.4, f.fear, line())
+                    .gate(
+                        f.awake,
+                        Curve::Line {
+                            at0: 0.35,
+                            at1: 1.0,
+                        },
+                    ),
+            ),
             hens: m.task(
                 named("take a hen", hungry(0.8))
                     .pull(0.4, f.luck, line())

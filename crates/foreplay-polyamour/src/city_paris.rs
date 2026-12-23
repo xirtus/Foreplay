@@ -291,7 +291,8 @@ pub fn haussmann(s: &HaussmannSpec) -> Result<BuildingModel, ClassicalError> {
         o.extend(line.iter().skip(1).copied());
         o.extend(line.iter().rev().skip(1).map(|q| v2(-s.depth - q.x, q.y)));
         o.push(v2(-s.depth + 0.45, 0.0));
-        let o: Vec<DVec2> = o.iter().map(|q| v2(-q.x, q.y)).collect();
+        // counter-clockwise, or the plate has no faces
+        let o: Vec<DVec2> = o.iter().rev().map(|q| v2(-q.x, q.y)).collect();
         let mesh = plate(&o, -0.2, 0.2, 0.01);
         let id = m.shape(mesh, Stuff::Plaster);
         m.place(id, v3(x, 0.0, 0.0), DMat3::from_cols(DVec3::NEG_Z, DVec3::Y, DVec3::X), DVec3::ONE);
@@ -443,6 +444,21 @@ mod tests {
         let a = haussmann_row(&RowSpec::default()).unwrap();
         let b = haussmann_row(&RowSpec::default()).unwrap();
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn the_party_walls_are_solid() {
+        let m = haussmann(&HaussmannSpec::default()).unwrap();
+        let mut walls = 0;
+        for s in m.shapes.iter().filter(|s| s.stuff == Stuff::Plaster && s.hi.y - s.lo.y > 15.0) {
+            let mesh = &s.lods[0].mesh;
+            let at = |i: u32| DVec3::from(mesh.vertices[i as usize].pos.map(f64::from));
+            let volume = mesh.indices.chunks_exact(3).map(|t| at(t[0]).dot(at(t[1]).cross(at(t[2]))) / 6.0).sum::<f64>();
+            // 0.4 m thick, under the whole roof
+            assert!(volume > 90.0, "{volume} m3");
+            walls += 1;
+        }
+        assert_eq!(walls, 2);
     }
 }
 

@@ -269,6 +269,68 @@ The player has the same: `Do::PayBack`, `Do::Sorry`, `Do::Listen`, `Do::Invite`,
 cargo run --release -p foreplay-eris --example trust -- 7 60    # seed, days
 ```
 
+## What waits along the way
+
+`living::stuff`.
+
+One table of thirteen materials (liquor, glass, blood, oil, coolant, leftovers, bait,
+a lost purse and so on) says how wet, sticky, sharp, smelly, poisonous, filling or
+valuable each is. A few laws ask nothing else:
+
+- Touching passes it on, licking swallows it, and body size sets the dose.
+- Wet floors make people slip and glass cuts, more so when they are old, drunk or in the dark.
+- Noses follow smell. Bears and raccoons come for what people leave out.
+- Whoever finds a purse gives it back or keeps it.
+- It dries or rots, or somebody mops it up, and then the floor is wet.
+
+So a couple's quarrel can end in a crash, the coolant on the road in a dead cat two
+streets away, and that in a grudge. No rule says so. Cats and dogs live with people
+(`Being::owner`) and are cared for, mourned and passed on.
+
+A new material is one entry in `Stuff::matter`. `World::lying` holds what is on the
+ground, for a game to draw.
+
+Quarrels, drunk nights and illness now come from something as well: bad days, hunger,
+whoever was ill nearby, or the winter.
+
+## Dangerous places, and living off the land
+
+`living::danger`.
+
+- People learn to fear a place as animals do: from what happened to them, what they
+  saw and what they were told. It is worse in the dark and fades over weeks.
+- Whoever is afraid goes round (`Land::route_round`), takes the car, or has a friend
+  walk along. Nobody goes for fun to where they are afraid.
+- Robbers wait where many pass at night and nobody caught them before. A gang makes
+  people pay to get past its corner. The police walk where the most happened
+  (`World::streets`).
+- In the woods and meadows there are berries and mushrooms from spring to the first
+  frost, for people and bears alike. Some mushrooms are the wrong ones.
+- Some people hunt deer in autumn, or at any time when they have nothing to eat. What
+  they leave feeds others, and what was near stays away for days.
+
+## Good streets, bad streets, and a whole city
+
+`living::moving`, `living::city`, `living::fold`.
+
+- What happens in a street gives it a name (`World::rough`) that lasts for weeks.
+  Rents follow the name. Those who are afraid and can pay move away, those who are
+  short move to where it is cheap.
+- A `City` is any number of quarters, each a `World` of its own with its own shops,
+  school, police and gossip. Families move between them, for safety, work, a lower
+  rent or something better, and take their children, savings and skills along.
+- Quarters near the player live with the clock (`City::watch`, `City::open`). The
+  others are folded into bytes (`World::fold`) and live a day at a time, side by side
+  on all cores, never more than two days behind.
+- Measured: 1.2 million people in 4,000 quarters need about 75 seconds of a 4-core
+  machine for a game day (an hour of play). A quarter that has lived for five months
+  takes some 670 bytes a person, history and streets included.
+- Not yet: working or shopping in another quarter than one's own.
+
+```
+cargo run --release -p foreplay-eris --example city -- 16 60 60
+```
+
 ## A million people
 
 `living::pack`.

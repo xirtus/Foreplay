@@ -7,10 +7,12 @@ use crate::living::circles::{Secret, Values};
 use crate::living::land::{Leg, PlaceId, PlaceKind};
 use crate::living::love::Heart;
 use crate::living::story::EventId;
+use crate::living::stuff::Smear;
 use crate::living::trust::Vow;
 use crate::living::ways::{Craving, Injury};
 use bevy_math::Vec2;
 use foreplay_ai::living_routines::Chronotype;
+use serde::{Deserialize, Serialize};
 
 pub type Id = u32;
 /// Seconds since the world began, on Monday at midnight.
@@ -49,6 +51,9 @@ pub enum Species {
     Owl,
     Crow,
     Bear,
+    /// Lives with people, as the dog does. See [`crate::living::stuff`].
+    Cat,
+    Dog,
 }
 
 /// How one kind of animal lives.
@@ -83,7 +88,7 @@ pub struct Nature {
 }
 
 impl Species {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::Deer,
         Self::Rabbit,
         Self::Raccoon,
@@ -93,11 +98,13 @@ impl Species {
         Self::Owl,
         Self::Crow,
         Self::Bear,
+        Self::Cat,
+        Self::Dog,
     ];
 
     pub fn nature(self) -> &'static Nature {
         use Chronotype::{Crepuscular, Diurnal, Nocturnal};
-        static ALL: [Nature; 9] = [
+        static ALL: [Nature; 11] = [
             Nature {
                 name: "deer",
                 hours: Crepuscular,
@@ -171,6 +178,7 @@ impl Species {
                     (Species::Rabbit, 0.34),
                     (Species::Raccoon, 0.07),
                     (Species::Deer, 0.03),
+                    (Species::Cat, 0.12),
                 ],
                 herd: 2,
                 litter_days: 300.0,
@@ -277,6 +285,44 @@ impl Species {
                 den: PlaceKind::Woods,
                 start: 2,
             },
+            Nature {
+                name: "cat",
+                hours: Crepuscular,
+                mass: 4.0,
+                speed: 1.1,
+                hunger_hours: 60.0,
+                thirst_hours: 70.0,
+                grazes: false,
+                scavenges: false,
+                forages: 0.0,
+                mouses: 0.3,
+                fishes: 0.0,
+                prey: &[],
+                herd: 1,
+                litter_days: 400.0,
+                litter: 0,
+                den: PlaceKind::Home,
+                start: 0,
+            },
+            Nature {
+                name: "dog",
+                hours: Diurnal,
+                mass: 18.0,
+                speed: 1.5,
+                hunger_hours: 90.0,
+                thirst_hours: 60.0,
+                grazes: false,
+                scavenges: false,
+                forages: 0.0,
+                mouses: 0.0,
+                fishes: 0.0,
+                prey: &[],
+                herd: 1,
+                litter_days: 400.0,
+                litter: 0,
+                den: PlaceKind::Home,
+                start: 0,
+            },
         ];
         &ALL[self as usize]
     }
@@ -345,6 +391,11 @@ pub enum Act {
     Carcass(u32),
     Bins,
     Hens,
+    /// Goes where something smells of food.
+    Nose,
+    /// A cat or dog, at home.
+    Bowl,
+    Roam,
     Rest,
 }
 
@@ -386,10 +437,15 @@ pub enum Why {
     Invited,
     Belongs,
     Strikes,
+    SmellsFood,
+    GoesRound,
+    NotAlone,
+    Escorts,
+    Season,
 }
 
 impl Why {
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 40] = [
         Self::Hungry,
         Self::Thirsty,
         Self::Tired,
@@ -425,6 +481,11 @@ impl Why {
         Self::Invited,
         Self::Belongs,
         Self::Strikes,
+        Self::SmellsFood,
+        Self::GoesRound,
+        Self::NotAlone,
+        Self::Escorts,
+        Self::Season,
     ];
 
     pub fn words(self) -> &'static str {
@@ -461,6 +522,11 @@ impl Why {
             Self::Invited => "invited",
             Self::Belongs => "one of them",
             Self::Strikes => "on strike",
+            Self::SmellsFood => "smells food",
+            Self::GoesRound => "keeps clear of a bad street",
+            Self::NotAlone => "has a friend along",
+            Self::Escorts => "sees a friend home",
+            Self::Season => "the time of year for it",
             Self::Promised => "gave their word",
             Self::Grieves => "says goodbye",
             Self::Idea => "cannot let go of an idea",
@@ -554,13 +620,19 @@ pub struct Being {
     pub bred: Time,
     /// Animals: others it has met, friends above 0 and those it gives way to below.
     pub known: Vec<(Id, f32)>,
+    /// Cats and dogs: whose they are.
+    pub owner: Option<Id>,
+    /// What sticks to shoes, paws or fur.
+    pub on: Vec<Smear>,
+    /// The poison in the body, where 1 is deadly.
+    pub dose: Option<Smear>,
     /// Decides what comes next: see [`crate::living::minds`].
     pub brain: Brain,
     /// How much pressed on it when it last set off.
     pub(crate) pressed: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Trade {
     Cook,
     Clerk,
@@ -857,7 +929,7 @@ impl Person {
 }
 
 /// One post at one employer.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Job {
     pub place: PlaceId,
     pub trade: Trade,
@@ -904,7 +976,7 @@ impl Job {
 }
 
 /// A shop, mill or office that employs people.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Firm {
     pub place: PlaceId,
     pub boss: Option<Id>,
@@ -928,7 +1000,7 @@ impl Firm {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Carcass {
     pub place: PlaceId,
     pub pos: Vec2,
@@ -939,7 +1011,7 @@ pub struct Carcass {
 }
 
 /// A crime somebody told the police about.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Case {
     pub crime: EventId,
     pub town: u16,

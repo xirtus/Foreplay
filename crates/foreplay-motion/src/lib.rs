@@ -59,6 +59,8 @@
 //! * [`metrics`]: foot skate, pops and turn behaviour as numbers.
 //!
 //! * [`swim`]: crawl, breaststroke, treading water and more, without clips.
+//! * [`duo`]: moves for two people: greeting, hugging, holding hands, talking,
+//!   arguing; hands land on the other body and do not pass through it.
 //!
 //! Units: metres, seconds, Y up, characters face +Z in their own frame.
 
@@ -70,6 +72,7 @@ pub mod combat;
 pub mod comfort;
 pub mod control;
 pub mod database;
+pub mod duo;
 pub mod grow;
 pub mod ik;
 pub mod inertia;

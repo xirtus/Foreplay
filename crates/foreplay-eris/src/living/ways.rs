@@ -6,6 +6,7 @@ use crate::living::life::*;
 use crate::living::nature::YEAR;
 use crate::living::story::{EventId, What};
 use crate::living::world::{Purse, World};
+use serde::{Deserialize, Serialize};
 
 /// What somebody can get hooked on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,7 +82,7 @@ pub struct Injury {
 const MENDS: f32 = 24.0;
 
 /// An evening at somebody's home.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Party {
     pub host: Id,
     pub place: PlaceId,
@@ -442,6 +443,7 @@ impl World {
             }
             let n = i64::from(p.came);
             let e = self.note(What::Partied, p.host, None, Some(p.place), p.because, n);
+            self.after_the_guests(p.place, p.host, p.came, e);
             // Whoever thought they were a friend hears about it.
             let hurt: Vec<Id> = (0..self.beings.len() as Id)
                 .filter(|&o| {
