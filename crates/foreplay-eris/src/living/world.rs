@@ -5,6 +5,7 @@ use crate::inner::{Habits, Hearsay, Memories, Strain};
 use crate::living::land::{Land, PlaceId, PlaceKind};
 use crate::living::life::*;
 use crate::living::minds::{self, GLANCE, can_glance};
+use crate::living::nature::Season;
 use crate::living::rng::Rng;
 use crate::living::story::{Chronicle, Event, EventId, What};
 use crate::living::street::Street;
@@ -397,6 +398,7 @@ impl World {
             stamp: 0,
             fear: Vec::new(),
             bred: self.now,
+            known: Vec::new(),
             brain: Brain::new(
                 Arc::clone(if matches!(soul, Soul::Person(_)) {
                     &minds::town().mind
@@ -675,7 +677,13 @@ impl World {
             }
             Soul::Animal(s) => {
                 let n = s.nature();
-                let slow = if asleep { 0.6 } else { 1.0 };
+                // A bear lives on its fat through the winter.
+                let winter = s == Species::Bear && Season::at(now) == Season::Winter;
+                let slow = match asleep {
+                    true if winter => 0.08,
+                    true => 0.6,
+                    false => 1.0,
+                };
                 b.hunger += h / n.hunger_hours * slow;
                 b.thirst += h / n.thirst_hours * slow;
                 b.tired += h * if asleep { -1.0 / 9.0 } else { 1.0 / 14.0 };
@@ -914,9 +922,10 @@ impl World {
         }
         let today = self.now / DAY;
         let h = self.now % DAY / HOUR;
+        let grows = self.season().growth();
         for p in &mut self.land.places {
             if p.grass_max > 0.0 {
-                p.grass = (p.grass + p.grass_max * 0.0022).min(p.grass_max);
+                p.grass = (p.grass + p.grass_max * 0.0022 * grows).min(p.grass_max);
             }
             if p.kind == PlaceKind::Diner && h == 21 {
                 p.scraps = (p.scraps + 2.5).min(6.0);
@@ -924,6 +933,7 @@ impl World {
                 p.scraps = 0.0;
             }
         }
+        self.small_life();
         let now = self.now;
         self.carcasses
             .retain(|c| c.meat > 0.1 && now - c.since < 5 * DAY);
@@ -1013,7 +1023,8 @@ impl World {
         } else {
             let of = &self.beings[id as usize];
             let Soul::Animal(s) = of.soul else { return };
-            self.wild[of.town as usize][s as usize] -= 1;
+            let town = of.town;
+            self.wild[town as usize][s as usize] -= 1;
             let mut event = cause;
             if by.is_none() && cause == 0 {
                 event = self.note(What::Starved, id, None, Some(at), 0, i64::from(hungry));
@@ -1026,6 +1037,9 @@ impl World {
                 since: self.now,
                 event,
             });
+            if self.count(town, s) == 0 {
+                self.note(What::DiedOut, id, None, Some(at), event, 0);
+            }
         }
     }
 }

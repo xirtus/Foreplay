@@ -9,6 +9,8 @@
 //!   ask friends, stand in line for soup, sell the car, or steal.
 //! - **Animals** keep their own hours. Prey and hunters need the same water,
 //!   remember where it was dangerous, and move their visits.
+//! - **Small life** ([`nature`]) is counted by place: mice live on the grass and fish
+//!   in the water, salmon come up in autumn, and all of it can be used up.
 //! - **Drivers** ([`street`]) see, get distracted, get tired and drunk, and so crash.
 //! - **The chronicle** ([`story`]) links every event to the one that caused it.
 //!
@@ -33,6 +35,7 @@ pub mod law;
 pub mod life;
 pub mod mind;
 pub mod minds;
+pub mod nature;
 pub mod rng;
 pub mod story;
 pub mod street;

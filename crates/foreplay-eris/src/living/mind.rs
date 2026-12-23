@@ -486,6 +486,11 @@ impl World {
                 };
                 let likes = 0.4 + 0.6 * ((id * 7) % 10) as f32 / 10.0;
                 let water = near(PlaceKind::Waterhole);
+                // Word gets round when nothing bites.
+                let bites = water.map_or(0.0, |w| {
+                    let small = &self.land.places[w as usize].small;
+                    0.3 + 0.7 * small.fishing().min(1.0)
+                });
                 w.add(
                     t.fish,
                     Act::Fish,
@@ -493,7 +498,7 @@ impl World {
                     150 * MINUTE,
                     &[Why::Bored],
                     &[
-                        (f.liking, dawn * likes),
+                        (f.liking, dawn * likes * bites),
                         (f.broke, broke),
                         habit(t.fish, water.unwrap_or(0)),
                     ],
@@ -1158,9 +1163,10 @@ impl World {
             }
             Act::Fish => {
                 self.who_mut(id).bored *= 0.2;
-                if self.rng.chance(0.4) {
-                    self.who_mut(id).larder += 2;
-                    self.note(What::Fish, id, None, Some(at), 0, 0);
+                let got = self.catch_fish(id, at, 4.0);
+                if got >= 1.0 {
+                    self.who_mut(id).larder += got as u32;
+                    self.note(What::Fish, id, None, Some(at), 0, got as i64);
                 }
             }
             Act::SeekWork => self.ask_for_work(id, at),
