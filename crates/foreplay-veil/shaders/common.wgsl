@@ -28,10 +28,11 @@ fn glowing(t: f32, contrast: f32) -> vec3f {
     let red = exp(-23.2 * contrast * x);
     return red * vec3f(1.0, 0.19 * exp(-3.2 * x), 0.012 * exp(-8.1 * x));
 }
-/// Light stopped a metre by soot and by dust. Hot gas is thin.
+/// Light stopped a metre by soot and by dust. Hot gas is thin. A simulation lets the last trace go
+/// at once, a whole block at a time, so that trace is left out here or its edge would be seen.
 fn thick(q: vec4f, soot: f32, dust: f32) -> vec2f {
     let rho = 1.2 * T0 / (q.x + T0);
-    return vec2f(q.y * soot, q.w * dust) * rho;
+    return vec2f(max(q.y - 0.005, 0.0) * soot, max(q.w - 2.5e-5, 0.0) * dust) * rho;
 }
 /// Soot that is glowing inside the flame before it can be seen as smoke.
 fn young(q: vec4f) -> f32 { return min(q.z, 1.0) * smoothstep(0.5, 1.0, q.x) * 0.6; }
