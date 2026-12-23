@@ -386,6 +386,19 @@ impl Build {
             let g = pendentive(&f.moved(0.0, 0.0, -0.02), wide, l.arch, full, &ring);
             with_tint(&mut self.m, paint::STENCIL, |m| m.once(g, Stuff::Plaster));
         }
+        // the narrow strips between two of them
+        let wide = span + 2.2 * u;
+        for (sx, sz) in CORNERS {
+            let top = v3(sx, 0.0, sz) * r * 0.5f64.sqrt() + DVec3::Y * (l.drum[0] + 0.05);
+            let edge = |x: f64, z: f64, out: DVec3, v: f64| {
+                let a = v3(sx * x, l.arch, sz * z);
+                a.lerp(top, v) - out * (top.y - a.y) * 0.08 * (PI * v).sin()
+            };
+            let (n, w) = (c - half + 0.02, wide * 0.5);
+            let at = |x: f64, v: f64| edge(w, n, v3(0.0, 0.0, -sz), v).lerp(edge(n, w, v3(-sx, 0.0, 0.0), v), x);
+            let g = sheet(&at, 4, 10, &|x, v| (v2((x - 0.5) * 2.0 * u, v * (l.drum[0] - l.arch)), 0.0), false);
+            with_tint(&mut self.m, paint::STENCIL, |m| m.once(facing(g, DVec3::Y * l.arch), Stuff::Plaster));
+        }
         // the four round panels between the arches
         for i in 0..4 {
             let out = around(PI * 0.25 + FRAC_PI_2 * f64::from(i));
@@ -553,6 +566,23 @@ impl Build {
             .collect();
         self.m.once(sweep(&eave(0.36 * u, 0.45 * k), &path, DVec3::Y, false), Stuff::Limestone);
 
+        // the wall between the great arch and the edge of the half dome
+        let big = s.dome * 0.5 + 1.6 * u;
+        let mut o = vec![v2(big, foot)];
+        o.extend((0..=40).map(|i| {
+            let a = PI * f64::from(i) / 40.0;
+            v2(big * a.cos(), foot + (l.drum[0] - foot) * a.sin())
+        }));
+        o.push(v2(-r, foot));
+        o.extend((0..=40).map(|i| {
+            let a = PI * (1.0 - f64::from(i) / 40.0);
+            v2(r * a.cos(), foot + win + rise * a.sin())
+        }));
+        o.push(v2(r, foot));
+        o.dedup_by(|a, b| a.distance(*b) < 1e-6);
+        let f = Face::wall(c, v3(0.0, 0.0, -side));
+        with_tint(&mut self.m, paint::STENCIL, |m| f.put(m, pierced(&o, &[], -0.5 * u, 0.12, DVec2::ZERO), Stuff::Plaster));
+
         // three equal arches under the ring; the outer two open into small half domes
         let part = 28f64.to_radians();
         let chord = 2.0 * r * part.sin();
@@ -569,7 +599,35 @@ impl Build {
             let full = Head::Pointed((foot - 0.42 * k - spring) / (chord * 0.5));
             let g = pendentive(&f.moved(0.0, 0.0, -0.015), chord, spring, full, &ring);
             with_tint(&mut self.m, paint::STENCIL, |m| m.once(g, Stuff::Plaster));
+            // masonry over the arch, and a shelf out to the round wall above
+            let e = chord * 0.5 + 0.55 * u;
+            let mut o = vec![v2(-e, spring - 0.9 * k), v2(-clear * 0.5, spring - 0.9 * k)];
+            o.extend(head.line(clear, spring, 24).iter().rev());
+            o.extend([v2(clear * 0.5, spring - 0.9 * k), v2(e, spring - 0.9 * k), v2(e, foot), v2(-e, foot)]);
+            f.put(&mut self.m, pierced(&o, &[], -0.95 * u, -0.03, DVec2::ZERO), Stuff::Limestone);
+            let q = r * part.cos();
+            let edge = (0..=10).map(|j| {
+                let a = part * 1.06 * (f64::from(j) / 5.0 - 1.0);
+                v2(ro * a.sin(), ro * a.cos() - q)
+            });
+            let mut o: Vec<DVec2> = edge.rev().collect();
+            o.extend([v2(-e, -0.4 * u), v2(e, -0.4 * u)]);
+            Face::floor(mid + DVec3::Y * (foot - 0.55 * k), out).put(&mut self.m, pierced(&o, &[], 0.0, 0.5 * k, DVec2::ZERO), Stuff::Limestone);
             if i == 0.0 {
+                // the vault outside: a low lead roof on two walls
+                let len = s.hall.y * 0.5 + 1.15 * u - mid.z.abs();
+                let (hw, y0, y1) = (clear * 0.5 + 0.7 * u, l.low - 0.4, foot - 1.6 * k);
+                let gable = [v2(-hw, y0), v2(-clear * 0.5 - 0.05, y0), v2(-clear * 0.5 - 0.05, y1 - 0.3), v2(clear * 0.5 + 0.05, y1 - 0.3), v2(clear * 0.5 + 0.05, y0), v2(hw, y0), v2(hw, y1), v2(-hw, y1)];
+                if y1 > spring + head.rise(clear) - 0.2 {
+                    f.put(&mut self.m, pierced(&gable, &[], -len, -0.9 * u, DVec2::ZERO), Stuff::Limestone);
+                } else {
+                    let mut o = vec![v2(-hw, y0), v2(-clear * 0.5, y0)];
+                    o.extend(head.line(clear + 0.1, spring, 24).iter().rev().map(|p| p.max(v2(f64::MIN, y0))));
+                    o.extend([v2(clear * 0.5, y0), v2(hw, y0)]);
+                    o.extend(head.line(2.0 * hw, spring, 24).iter().map(|p| v2(p.x, (p.y + 0.35).max(y0 + 0.1))));
+                    o.dedup_by(|a, b| a.distance(*b) < 1e-6);
+                    f.put(&mut self.m, pierced(&o, &[], -len, -0.9 * u, DVec2::ZERO), Stuff::Lead);
+                }
                 // short vault to the outer wall
                 let len = s.hall.y * 0.5 - mid.z.abs();
                 let line = head.line(clear, spring, 24);
@@ -585,6 +643,14 @@ impl Build {
                 self.exedra(l, &f, clear * 0.5, spring, head.rise(clear));
             }
         }
+        // end wall of the vault, with coloured windows
+        let y0 = l.low - 0.6;
+        let mut o = vec![v2(-clear * 0.5 - 0.3, y0), v2(clear * 0.5 + 0.3, y0)];
+        o.extend(head.line(clear + 0.6, spring.max(y0 + 0.1), 24));
+        let sill = l.low + 0.75 * k;
+        let holes = [(0.0, 1.7, 2.3), (-2.5, 1.3, 1.1), (2.5, 1.3, 1.1)].map(|(x, w, sp)| Hole { x: x * u, y: sill, w: w * u, spring: sp * k, head: Head::Pointed(1.08), fill: Fill::Stained });
+        let end = Leaves { thick: 1.0 * u, outer: STONE, inner: INNER, frames: [true, true] };
+        self.w.wall(&mut self.m, &Face::wall(v3(0.0, 0.0, side * (s.hall.y * 0.5 + 1.0 * u)), v3(0.0, 0.0, side)), &o, &holes, &end);
         // wall piers that carry the inner ends of the arches
         let ez = c.z + side * r * part.cos();
         let wall = side * s.hall.y * 0.5;
@@ -819,7 +885,7 @@ impl Build {
         for side in [1.0, -1.0] {
             let mid = side * (x0 + x1) * 0.5;
             for (z, w) in bays {
-                let r = w.min(2.0 * hx) * 0.44 - 0.75 * u;
+                let r = aisle_dome(s, w);
                 let ring = plan_ring(DVec3::ZERO, r, 40, 0.0);
                 let f = Face::floor(v3(mid, ceil, z), DVec3::NEG_Z);
                 let g = pierced(&rect(v2(-hx, -w * 0.5), v2(hx, w * 0.5)), &[ring], 0.0, 0.5, DVec2::ZERO);
@@ -885,25 +951,37 @@ impl Build {
             self.cornice(&plan, y, o, h, Stuff::Limestone);
         }
         // lead roof of the aisles, open under the domes
-        let q = s.dome * 0.5 + 0.4 * u;
+        let q = s.dome * 0.5 + 1.75 * u;
         let mid = (s.dome * 0.5 + 1.0 * u + s.hall.x * 0.5) * 0.5;
-        let r = (s.dome * 0.5 - 0.62 * u) * 0.97;
-        let mut hole = vec![v2(-q, -q)];
-        // the square under the dome and the two half rounds make one opening
+        // the square under the dome, the two half domes with the smaller ones and the vaults behind
+        // them make one opening
         let z0 = s.dome * 0.5 + 1.0 * u;
-        hole.clear();
+        let part = 28f64.to_radians();
+        let r = s.dome * 0.5 - 0.62 * u;
+        let clear = 2.0 * r * part.sin() - 0.9 * u;
+        let reach = |a: f64| {
+            let ex = {
+                // far side of the circle of a small half dome, seen from the middle of the big one
+                let (d, rr, t) = (r * part.cos(), clear * 0.5 + 0.4 * u, a.abs() - 2.0 * part);
+                let h = d * t.sin();
+                if h.abs() < rr { d * t.cos() + (rr * rr - h * h).sqrt() } else { 0.0 }
+            };
+            let vault = ((clear * 0.5 + 0.3 * u) / a.sin().abs().max(1e-6)).min((s.hall.y * 0.5 + 0.2 * u - z0) / a.cos().max(1e-6));
+            (r + 0.3 * u).max(ex).max(vault)
+        };
+        let mut hole = Vec::new();
         for sz in [-1.0, 1.0] {
-            hole.push(v2(sz * q, sz * q));
-            hole.extend((0..=20).map(|i| {
-                let a = PI * f64::from(i) / 20.0;
-                v2(sz * r * a.cos(), sz * (z0 + r * a.sin()))
+            hole.push(v2(sz * q, sz * (s.dome * 0.5 - 0.5 * u)));
+            hole.extend((0..=96).map(|i| {
+                let a = PI * (0.5 - f64::from(i) / 96.0);
+                v2(sz * reach(a) * a.sin(), sz * (z0 + reach(a) * a.cos()))
             }));
-            hole.push(v2(-sz * q, sz * q));
+            hole.push(v2(-sz * q, sz * (s.dome * 0.5 - 0.5 * u)));
         }
         let mut holes = vec![hole];
-        for (z, _) in aisle_bays(s) {
+        for (z, w) in aisle_bays(s) {
             for sx in [1.0, -1.0] {
-                holes.push(plan_ring(v3(sx * mid, 0.0, z), 2.6 * u, 20, 0.0));
+                holes.push(plan_ring(v3(sx * mid, 0.0, z), aisle_dome(s, w) + 0.3 * u, 24, 0.0));
             }
         }
         let e = v2(hx + 0.4, hz + 0.4);
@@ -1067,6 +1145,12 @@ impl Build {
             }
         }
         self.court_walls(s, &l, tops, z0);
+        // plinth and string course round the court
+        let e = hx + 1.4 * u;
+        for (y, o, h) in [(-1.6, 0.35, 1.25), (5.3 * k, 0.12, 0.28)] {
+            let path = [v3(-e, y, z0), v3(-e, y, z1 + 1.4 * u), v3(e, y, z1 + 1.4 * u), v3(e, y, z0)];
+            self.m.once(sweep(&eave(o, h), &path, DVec3::Y, false), Stuff::Limestone);
+        }
         // paving, with a step up under the domes
         let (w, d) = (dx / 3.0, dz / 3.0);
         for i in 0..nx * 3 {
@@ -1248,6 +1332,12 @@ fn aisle_bays(s: &SuleymaniyeSpec) -> [(f64, f64); 5] {
     [(-22.25, 13.0), (-10.875, 9.75), (0.0, 12.0), (10.875, 9.75), (22.25, 13.0)].map(|(z, w)| (z * q, w * q))
 }
 
+/// Radius of the dome over a bay of the width `w` beside the hall.
+fn aisle_dome(s: &SuleymaniyeSpec, w: f64) -> f64 {
+    let u = s.dome / 26.5;
+    w.min(s.hall.x * 0.5 - s.dome * 0.5 - 1.0 * u) * 0.44 - 0.75 * u
+}
+
 /// Turns a mesh so that it looks towards a point.
 pub(crate) fn facing(mut g: PieceMesh, to: DVec3) -> PieceMesh {
     let away: f64 = g
@@ -1380,8 +1470,8 @@ fn portal(m: &mut BuildingModel, f: &Face, size: [f64; 2], span: f64, spring: f6
 /// Prayer niche in a marble frame, with gilt muqarnas and two great candles.
 pub(crate) fn prayer_niche(m: &mut BuildingModel, f: &Face, w: f64, h: f64, span: f64, sp: f64, deep: f64) {
     let head = Head::Pointed(1.45);
-    let front = f.moved(0.0, 0.0, 0.55);
-    front.put(m, pierced(&gate_line(w, h, span, sp, head), &[], -0.55, 0.0, v2(0.0, sp)), Stuff::Marble);
+    let front = f.moved(0.0, 0.0, deep + 0.12);
+    front.put(m, pierced(&gate_line(w, h, span, sp, head), &[], -deep - 0.12, 0.0, v2(0.0, sp)), Stuff::Marble);
     // the hollow: half a drum below, muqarnas above
     let at = |x: f64, v: f64| {
         let a = PI * x;
@@ -1404,7 +1494,7 @@ pub(crate) fn prayer_niche(m: &mut BuildingModel, f: &Face, w: f64, h: f64, span
     let stand = turned_shape(m, &stand, 28, Stuff::Bronze);
     let wax = turned_shape(m, &[v2(0.15, 1.05), v2(0.14, 3.4), v2(0.0, 3.45)], 20, Stuff::Plaster);
     for sx in [-1.0, 1.0] {
-        let c = f.point(sx * (w * 0.5 - 0.3), 0.0, 1.55);
+        let c = f.point(sx * (w * 0.5 - 0.3), 0.0, deep + 1.1);
         m.stand(stand, c, 0.0);
         m.stand(wax, c, 0.0);
     }

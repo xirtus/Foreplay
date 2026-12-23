@@ -123,7 +123,7 @@ fn scroll(o0: Orn, p: vec2f, size: f32, px0: f32, hue: Hues, up: f32) -> Orn {
     o = over(o, (r - 0.036) * s, px0, hue.eye, up);
     o = over(o, petals(corner, 8.0, 0.135, 0.35) * s, px0, hue.small, up);
     o = over(o, (length(corner) - 0.045) * s, px0, hue.eye, up * 0.6);
-    o.c = mix(o.c, mix(o0.c, (hue.stem + hue.leaf + hue.bloom) / 3.0, 0.40), far);
+    o.c = mix(o.c, mix(o0.c, (hue.stem + hue.leaf + hue.bloom) / 3.0, 0.32), far);
     return o;
 }
 // wide band with a waving vine; y runs from -1 to 1
@@ -352,7 +352,7 @@ fn glazed(kind: u32, uv: vec2f, aux: f32, px: f32) -> Orn {
 fn painted(kind: u32, uv: vec2f, aux: f32, px: f32) -> Orn {
     let lime = vec3f(0.700, 0.665, 0.590);
     var o = Orn(lime, 0.0, 0.0);
-    let hue = Hues(COBALT * 1.7, RED * 0.95, RED, GOLD * 0.8, COBALT * 1.7);
+    let hue = Hues(COBALT * 1.2, RED * 0.85, RED * 0.9, GOLD * 0.75, COBALT * 1.2);
     switch kind {
         case 1u: {                                             // stencilled scrolls with round shields
             o = scroll(o, uv, 0.86, px, hue, 0.003);
@@ -433,8 +433,9 @@ fn ashlar(o0: Look, c0: vec3f, p: vec2f, w: vec3f, n0: vec3f, px: f32, inside: b
     let near = smoothstep(0.10, 0.02, px) * step(flat, 0.7);
     let r = hash2(c, 9); let r2 = hash2(c, 10);
     let j = 1.0 - smoothstep(0.003, 0.009 + px * 0.7, min(f.x, f.y));
-    var k = c0 * mix(1.0, 0.84 + 0.30 * r, mix(0.45, 1.0, near) * step(flat, 0.7));
-    k = mix(k, k * vec3f(1.07, 0.97, 0.84), r2 * 0.7);
+    let calm = select(1.0, 0.45, inside);
+    var k = c0 * mix(1.0, 0.84 + 0.30 * r, calm * mix(0.45, 1.0, near) * step(flat, 0.7));
+    k = mix(k, k * vec3f(1.07, 0.97, 0.84), r2 * 0.7 * calm);
     k *= 0.82 + 0.34 * fbm3(w * 1.7 + r * 5.0);
     if (!inside) {
         let run = vnoise(vec3f(w.x * 2.3, w.y * 0.15, w.z * 2.3)) * 0.6 + 0.4 * vnoise(vec3f(w.x * 6.0, w.y * 0.3, w.z * 6.0));
@@ -442,7 +443,7 @@ fn ashlar(o0: Look, c0: vec3f, p: vec2f, w: vec3f, n0: vec3f, px: f32, inside: b
         k = mix(k, vec3f(0.14, 0.13, 0.115), smoothstep(0.1, -0.7, n0.y) * 0.40);
         k = mix(k, vec3f(0.22, 0.21, 0.165), smoothstep(0.7, 1.0, n0.y) * 0.5);
     }
-    k *= 1.0 - 0.45 * j * near;
+    k *= 1.0 - select(0.45, 0.22, inside) * j * near;
     o.albedo = k; o.rough = select(0.86, 0.6, inside);
     // worn edges, chisel marks and a hollow joint
     let edge = smoothstep(0.0, 0.028, min(f.x, f.y));
@@ -455,12 +456,12 @@ fn marble(o0: Look, a: f32, seed: u32, uv: vec2f, aux: f32, w: vec3f, n0: vec3f,
     var o = o0;
     let r = h1(seed);
     // grey bands of the stone of the Marmara island
-    let q = w + 1.6 * vec3f(vnoise(w * 0.8 + r * 9.0), vnoise(w * 0.8 + 5.0 + r * 9.0), vnoise(w * 0.8 + 9.0));
+    let q = w + 0.50 * vec3f(fbm3(w * 1.3 + r * 9.0), fbm3(w * 1.3 + 5.0 + r * 9.0), fbm3(w * 1.3 + 9.0));
     let dir = normalize(vec3f(h1(seed + 1u) - 0.5, 0.9, h1(seed + 2u) - 0.5));
-    let wave = dot(q, dir) * 5.0 + r * 20.0;
+    let wave = dot(q, dir) * 7.0 + r * 20.0;
     let vein = pow(abs(vnoise(vec3f(wave, q.x * 0.5, q.z * 0.5)) - 0.5) * 2.0, 1.5);
     let fine = fbm3(w * 2.4 + r * 11.0);
-    var c = mix(vec3f(0.43, 0.43, 0.42), vec3f(0.69, 0.665, 0.61), smoothstep(0.02, 0.50, vein)) * (0.88 + 0.20 * fine) * (0.93 + 0.14 * r);
+    var c = mix(vec3f(0.50, 0.50, 0.485), vec3f(0.665, 0.645, 0.595), smoothstep(0.0, 0.42, vein)) * (0.88 + 0.20 * fine) * (0.93 + 0.14 * r);
     o.rough = 0.30;
     if (a > 4.5 && a < 5.5) {
         let sp = fbm3(w * 7.0 + r * 30.0);
@@ -517,9 +518,9 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32, px: f32, uvpx: f32, s
     switch s.material {
         case 7u: { o.albedo = vec3f(0.035, 0.034, 0.033); o.rough = 0.5; o.metal = 0.3; }
         case 8u: {                                             // lead: sheets, white bloom, dark runs
-            var c = mix(vec3f(0.185, 0.200, 0.215), vec3f(0.330, 0.350, 0.365), fbm3(w * 0.8));
+            var c = mix(vec3f(0.120, 0.135, 0.150), vec3f(0.215, 0.235, 0.255), fbm3(w * 0.8));
             c *= 0.80 + 0.4 * fbm3(w * vec3f(4.0, 1.2, 4.0) + r * 9.0);
-            c = mix(c, vec3f(0.42, 0.44, 0.44), smoothstep(0.55, 0.8, fbm3(w * vec3f(2.0, 0.5, 2.0) + 7.0)) * 0.4);
+            c = mix(c, vec3f(0.31, 0.33, 0.34), smoothstep(0.50, 0.8, fbm3(w * vec3f(2.0, 0.5, 2.0) + 7.0)) * 0.5);
             o.albedo = c; o.rough = 0.48; o.f0 = 0.09;
             o.n = bump(w, n0, 2.1, 0.10 * smoothstep(0.20, 0.03, px));
         }
@@ -565,7 +566,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32, px: f32, uvpx: f32, s
             o.albedo = vec3f(0.018, 0.050, 0.055); o.rough = 0.04; o.mirror = 1.0;
         }
         case 20u: {
-            let c = select(vec3f(0.445, 0.405, 0.335), vec3f(0.600, 0.555, 0.465), s.a > 0.5);
+            let c = select(vec3f(0.405, 0.380, 0.330), vec3f(0.590, 0.560, 0.490), s.a > 0.5);
             o = ashlar(o, c, wall, w, n0, px, inside);
         }
         case 26u: {
@@ -592,7 +593,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32, px: f32, uvpx: f32, s
         case 40u: {                                            // granite 1, porphyry 2, green 3, white 4
             let g = vnoise(w * 48.0) * smoothstep(0.03, 0.004, px) + 0.5 * (1.0 - smoothstep(0.03, 0.004, px));
             var c = mix(vec3f(0.24, 0.235, 0.23), vec3f(0.44, 0.43, 0.41), g);
-            if (kind == 2u) { c = mix(vec3f(0.155, 0.042, 0.045), vec3f(0.26, 0.090, 0.085), fbm3(w * 5.0)); c = mix(c, vec3f(0.45, 0.32, 0.29), smoothstep(0.72, 0.80, g)); }
+            if (kind == 2u) { c = mix(vec3f(0.105, 0.034, 0.038), vec3f(0.180, 0.070, 0.068), fbm3(w * 5.0)); c = mix(c, vec3f(0.36, 0.26, 0.24), smoothstep(0.70, 0.80, g) * 0.7); }
             if (kind == 3u) { c = mix(vec3f(0.028, 0.080, 0.052), vec3f(0.095, 0.180, 0.130), fbm3(w * 4.0)); c = mix(c, vec3f(0.34, 0.42, 0.35), smoothstep(0.66, 0.72, vnoise(w * 9.0)) * 0.5); }
             if (kind == 4u) { o = marble(o, 0.0, s.seed, s.uv, 0.0, w, n0, px, true); c = o.albedo; }
             o.albedo = c * (0.88 + 0.24 * fbm3(w * 1.6)); o.rough = 0.22; o.f0 = 0.045;
@@ -631,7 +632,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32, px: f32, uvpx: f32, s
                 o.h = -0.035 * smoothstep(0.110, 0.080, q.x * 0.30);
             } else if (kind == 6u || kind == 2u) {
                 o.albedo = vec3f(0.012, 0.016, 0.020); o.rough = 0.08;
-                if (kind == 2u && inside) { o.glow = light * 0.30; }
+                if (kind == 2u && inside) { o.glow = light * 0.16; }
             } else {
                 let sz = 0.205;
                 let q = panes(s.uv, sz);
@@ -639,15 +640,16 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32, px: f32, uvpx: f32, s
                 let hole = cover(d, uvpx);
                 var c = vec3f(0.92, 0.97, 0.90);
                 if (kind == 1u) {
-                    let p = floor(abs(q.y) * 1.0) + 3.0 * abs(q.z % 3.0);
-                    let e = i32(p) % 5;
-                    if (e == 0) { c = vec3f(0.95, 0.10, 0.05); } else if (e == 1) { c = vec3f(0.08, 0.22, 0.95); }
-                    else if (e == 2) { c = vec3f(0.95, 0.62, 0.10); } else if (e == 3) { c = vec3f(0.08, 0.62, 0.32); }
+                    // lozenges of red and blue round clear panes
+                    let col = i32(abs(round(q.y))); let row = i32(abs(round(q.z)));
+                    let e = (col + row) % 4;
+                    if (e == 0) { c = vec3f(0.90, 0.07, 0.035); } else if (e == 2) { c = vec3f(0.035, 0.13, 0.85); }
+                    else if (q.z > 40.0) { c = vec3f(0.95, 0.55, 0.08); } else { c = vec3f(0.75, 0.90, 0.72); }
                 }
                 // bottle glass is thick in the middle
                 c *= 0.75 + 0.35 * smoothstep(0.0, 0.05, abs(q.x * sz - 0.03));
                 o.albedo = mix(vec3f(0.62, 0.58, 0.50), vec3f(0.03), hole); o.rough = mix(0.85, 0.1, hole);
-                o.glow = c * light * hole + vec3f(0.20, 0.19, 0.17) * (1.0 - hole);
+                o.glow = c * light * select(1.0, 0.62, kind == 1u) * hole + vec3f(0.20, 0.19, 0.17) * (1.0 - hole);
                 o.h = -0.020 * smoothstep(0.012, -0.006, d);
             }
         }
@@ -734,7 +736,7 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
                 vis += textureSampleCompareLevel(sky_maps, cmp, uv + soft * (0.35 + 0.32 * f32(t)) * vec2f(cos(a), sin(a)), i, qz) / 3.0;
             }
         }
-        amb += select(sky(d), vec3f(1.0, 0.96, 0.90) * mode.x * 1.9, inside) * (c * vis); open += c0 * vis;
+        amb += select(sky(d), vec3f(1.0, 0.96, 0.90) * mode.x * 2.3, inside) * (c * vis); open += c0 * vis;
     }
     amb *= 2.0 / f32(SKY_VIEWS_U) * 0.86;
     open = open / max(total, 1e-3);
@@ -742,7 +744,7 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
     if (inside) {
         // light that comes back from walls and carpet: stronger near the big windows, warm from below
         let high = smoothstep(0.0, mode.w, p.y);
-        amb += vec3f(1.0, 0.93, 0.82) * mode.x * mix(0.30, 0.62, high) * (1.0 - 0.35 * n.y);
+        amb += vec3f(1.0, 0.93, 0.82) * mode.x * mix(0.17, 0.44, high) * (1.0 - 0.45 * n.y);
         amb += vec3f(1.0, 0.62, 0.42) * mode.x * 0.30 * down;
     } else {
         amb += vec3f(0.50, 0.41, 0.28) * down * mix(0.30, 1.0, open);
@@ -804,11 +806,9 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
         }
         c += SUN_COL * 0.0016 * beam / 20.0 * dist;
     }
-    // the finishing pass hazes for a street; undo most of it for a big view
-    let was = exp(-max(dist - 6.0, 0.0) * 0.0018);
+    // far things fade into the light over the horizon
     let now = exp(-max(dist - 6.0, 0.0) * mode.y);
-    let haze = vec3f(0.95, 0.80, 0.66);
-    c = (mix(haze * vec3f(0.80, 0.95, 1.20), c, now) - haze * (1.0 - was)) / was;
+    c = mix(sky(normalize(vec3f(-v.x, 0.03, -v.z))) * 0.92, c, now);
     var o: GBufferOut;
     o.color = vec4f(c, 1.0);
     o.nrm = vec4f(n, k.mirror * F.x * mix(open, 1.0, 0.35));

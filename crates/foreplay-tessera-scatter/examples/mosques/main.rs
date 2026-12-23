@@ -64,8 +64,8 @@ struct Shot {
 
 const SHOTS: &[Shot] = &[
     Shot { name: "su_outside", id: "suleymaniye", inside: false, eye: [-112.0, 47.0, 141.0], target: [2.0, 20.0, 14.0], fov: 38.0, rise: 0.0, sun: [-0.80, 0.52, 0.22], bright: 1.0, exposure: 0.44, around: ([0.0, 10.0, 20.0], 125.0), haze: 0.0006 },
-    Shot { name: "su_court", id: "suleymaniye", inside: false, eye: [-15.5, 1.75, 73.0], target: [1.0, 1.75, 31.0], fov: 66.0, rise: 0.62, sun: [-0.62, 0.62, 0.55], bright: 1.0, exposure: 0.46, around: ([0.0, 14.0, 30.0], 68.0), haze: 0.0009 },
-    Shot { name: "su_inside", id: "suleymaniye", inside: true, eye: [-4.0, 3.2, 27.2], target: [0.0, 14.5, -8.0], fov: 86.0, rise: 0.0, sun: [0.66, 0.60, 0.20], bright: 1.7, exposure: 0.92, around: ([0.0, 14.0, 0.0], 42.0), haze: 0.0 },
+    Shot { name: "su_court", id: "suleymaniye", inside: false, eye: [-13.0, 1.75, 69.5], target: [2.5, 1.75, 31.0], fov: 68.0, rise: 0.62, sun: [-0.62, 0.62, 0.55], bright: 1.0, exposure: 0.46, around: ([0.0, 14.0, 30.0], 68.0), haze: 0.0009 },
+    Shot { name: "su_inside", id: "suleymaniye", inside: true, eye: [-1.6, 2.4, 27.6], target: [0.6, 14.0, -6.0], fov: 84.0, rise: 0.0, sun: [0.66, 0.60, 0.20], bright: 1.7, exposure: 0.92, around: ([0.0, 14.0, 0.0], 42.0), haze: 0.0 },
     Shot { name: "su_dome", id: "suleymaniye", inside: true, eye: [0.5, 1.7, 4.0], target: [0.0, 44.0, -4.0], fov: 88.0, rise: 0.0, sun: [0.66, 0.60, 0.20], bright: 1.7, exposure: 0.95, around: ([0.0, 14.0, 0.0], 42.0), haze: 0.0 },
     Shot { name: "su_mihrab", id: "suleymaniye", inside: true, eye: [-3.0, 2.2, -12.5], target: [2.0, 6.4, -28.0], fov: 60.0, rise: 0.0, sun: [0.66, 0.60, 0.20], bright: 1.7, exposure: 0.95, around: ([0.0, 14.0, 0.0], 42.0), haze: 0.0 },
 ];
@@ -97,10 +97,12 @@ fn main() -> Res<()> {
             ground::hill(&mut s)?;
         }
         let mut r = Renderer::new(&s.protos, &s.instances, &[], &shader, Quality::still(opt.size, opt.samples))?;
+        // the shader does its own haze
+        r.distance_haze(0.0);
         for (k, v) in shots.iter().enumerate() {
             let n = v.sun.iter().map(|x| x * x).sum::<f32>().sqrt();
             let mut sun = Sun { dir: v.sun.map(|x| x / n), ..Default::default() };
-            sun.color = sun.color.map(|c| c * v.bright);
+            sun.color = [5.7, 4.75, 3.75].map(|c| c * v.bright);
             let (centre, radius) = v.around;
             let reach = radius * 1.6;
             let cut = if inside { OPEN } else { reach };
