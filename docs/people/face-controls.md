@@ -118,3 +118,37 @@ stays exactly as it was. The strengths of the hormones' own effects are tuned by
 eye, not measured.
 
 ![The same two people with different hormones](face-controls-hormones.jpg)
+![The same two people at other ages and weights](face-controls-life.jpg)
+
+## Muscles
+
+`face_tissue` moves each face by its own muscles. The skin is an elastic sheet
+over fat, tied to the skull by tissue of a known depth. Solving it backwards from
+the scanned expressions gives each muscle's pull; solving it forwards with the
+person's own fat, muscle and age gives how *their* face moves.
+
+```rust
+use foreplay_persona::face_tissue::FaceTissue;
+
+let tissue = FaceTissue::of_person(&person); // the same every time for a seed
+tissue.give(&mut person);                    // once, when the face is finished
+tissue.set_face(&mut person, &Expression::Smile.muscles());
+```
+
+- The average person gets the scanned shapes back unchanged.
+- Smiles come from GNM's scans of people smiling, split into a closed smile, what
+  parts the lips and what widens it. Each person has their own mix, their own
+  strength on each side, and their own share of eyes, dimples and neck.
+- Fat keeps its volume, so pushed-up cheeks bulge.
+- Lids close exactly, however wide the eyes are. Smiles narrow each eye by a
+  share of its own opening.
+- `FaceTissue::depths()` gives tissue depth and fat share per skin vertex.
+
+The tissue depths are rounded typical adult means. How far a pull spreads, how
+strengths vary and how often habits occur are set by eye. The solve is linear and
+runs once per person (about 0.3 s on one core, so for heroes rather than crowds); playing expressions costs what it did before. People who are
+not given a tissue move as they always did.
+
+Try it: `persona_face_portrait ... --cast Elowen --act Smile=0.8 --tissue 5`.
+
+![One smile, different people and different muscles](face-muscles-smiles.jpg)

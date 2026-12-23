@@ -33,6 +33,7 @@ pub mod face_form;
 pub mod face_lifelike;
 pub mod face_build;
 pub mod face_control;
+pub mod face_tissue;
 pub mod face_detail;
 pub mod face_sculpt;
 pub mod face_range;
