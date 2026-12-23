@@ -11,7 +11,7 @@ use crate::face::{FaceMuscles, FACE_SHAPES};
 use crate::motion::Motion;
 use crate::outfit::{Outfit, Region};
 use crate::pelvic::{PelvicAnatomy, PelvicState};
-use crate::scan_face::{ScanExpression, ScanFaces, SCAN_EXPRESSIONS};
+use crate::scan_face::{FaceWarp, ScanExpression, ScanFaces, SCAN_EXPRESSIONS};
 use foreplay_anatomy::pose::{affine_point, skinning_matrices, Affine, PoseSpec};
 use foreplay_anatomy::rigged::{fit_dna, mhr_landmarks, GennyBody, RigJoint, RiggedMesh};
 use foreplay_anatomy::{generate_anatomy, AnatomyAsset, AnatomyDna, AnatomyError};
@@ -224,6 +224,8 @@ pub fn build_axis_value(sex: f32) -> f32 {
 pub enum PersonError {
     Anatomy(AnatomyError),
     Pose(String),
+    /// A face warp did not match the built-in identity block.
+    Face(String),
 }
 
 impl std::fmt::Display for PersonError {
@@ -231,6 +233,7 @@ impl std::fmt::Display for PersonError {
         match self {
             PersonError::Anatomy(e) => write!(f, "anatomy: {e:?}"),
             PersonError::Pose(s) => write!(f, "pose: {s}"),
+            PersonError::Face(s) => write!(f, "face: {s}"),
         }
     }
 }
@@ -380,7 +383,7 @@ impl Person {
     /// Build a person from a recipe (about 10-30 ms).
     pub fn new(recipe: &PersonRecipe) -> Result<Self, PersonError> {
         let (body_c, _) = recipe.coefficients();
-        Self::build(recipe, body_c, recipe.mass_kg, None, None)
+        Self::build(recipe, body_c, recipe.mass_kg, None, None, None)
     }
 
     /// A person with this exact scanned face (up to
@@ -391,7 +394,7 @@ impl Person {
     /// If the anatomy fit fails.
     pub fn with_scan_face(recipe: &PersonRecipe, face: &[f32]) -> Result<Self, PersonError> {
         let (body_c, _) = recipe.coefficients();
-        Self::build(recipe, body_c, recipe.mass_kg, Some(face), None)
+        Self::build(recipe, body_c, recipe.mass_kg, Some(face), None, None)
     }
 
     /// A person with explicit body shape coefficients (for example from a
@@ -404,7 +407,7 @@ impl Person {
         recipe: &PersonRecipe,
         body: [f32; BODY_COMPONENTS],
     ) -> Result<Self, PersonError> {
-        Self::build(recipe, body, None, None, None)
+        Self::build(recipe, body, None, None, None, None)
     }
 
     /// [`Person::new`] with a last pass over the finished body before the
@@ -421,7 +424,7 @@ impl Person {
         finish: &dyn Fn(&mut [[f32; 3]], &[[f32; 3]]),
     ) -> Result<Self, PersonError> {
         let (body_c, _) = recipe.coefficients();
-        Self::build(recipe, body_c, recipe.mass_kg, face, Some(finish))
+        Self::build(recipe, body_c, recipe.mass_kg, face, Some(finish), None)
     }
 
     /// As [`Person::from_body_coefficients`], with this exact scanned face.
@@ -433,7 +436,44 @@ impl Person {
         body: [f32; BODY_COMPONENTS],
         face: &[f32],
     ) -> Result<Self, PersonError> {
-        Self::build(recipe, body, None, Some(face), None)
+        Self::build(recipe, body, None, Some(face), None, None)
+    }
+
+    /// [`Person::with_scan_face`] plus a dense numeric [`FaceWarp`] on top of
+    /// the 170 GNM numbers. This is what a fitted reference-face preset uses;
+    /// `recipe.scan_face` still scales both.
+    ///
+    /// # Errors
+    /// If the warp does not match the identity block or the anatomy fit fails.
+    pub fn with_scan_face_warp(
+        recipe: &PersonRecipe,
+        face: &[f32],
+        warp: &FaceWarp,
+    ) -> Result<Self, PersonError> {
+        warp.validate().map_err(PersonError::Face)?;
+        let (body_c, _) = recipe.coefficients();
+        Self::build(
+            recipe,
+            body_c,
+            recipe.mass_kg,
+            Some(face),
+            None,
+            Some(warp),
+        )
+    }
+
+    /// [`Person::from_body_and_scan_face`] plus a dense numeric [`FaceWarp`].
+    ///
+    /// # Errors
+    /// If the warp does not match the identity block or the anatomy fit fails.
+    pub fn from_body_and_scan_face_warp(
+        recipe: &PersonRecipe,
+        body: [f32; BODY_COMPONENTS],
+        face: &[f32],
+        warp: &FaceWarp,
+    ) -> Result<Self, PersonError> {
+        warp.validate().map_err(PersonError::Face)?;
+        Self::build(recipe, body, None, Some(face), None, Some(warp))
     }
 
     fn build(
@@ -442,6 +482,7 @@ impl Person {
         match_mass: Option<f32>,
         face: Option<&[f32]>,
         finish: Option<&dyn Fn(&mut [[f32; 3]], &[[f32; 3]])>,
+        face_warp: Option<&FaceWarp>,
     ) -> Result<Self, PersonError> {
         let basis = Basis::builtin();
         let (_, mut head_c) = recipe.coefficients();
@@ -462,6 +503,14 @@ impl Person {
             };
             scan_offsets = vec![[0.0; 3]; basis.base.len()];
             faces.add_into(&mut scan_offsets, c, scanned);
+            if let Some(w) = face_warp {
+                for (&vi, off) in faces.identity.index.iter().zip(&w.offsets) {
+                    let o = &mut scan_offsets[vi as usize];
+                    for a in 0..3 {
+                        o[a] += off[a] * scanned;
+                    }
+                }
+            }
             for h in &mut head_c {
                 *h *= 1.0 - scanned;
             }

@@ -59,6 +59,7 @@ see [face-controls.md](face-controls.md).
   wrapped onto the MHR mesh (`data/cc0_heads.bin`, `PersonRecipe::sculpted_head`, default 1), and the
   MHR head components then vary it per person.
 - **Face measurement**: `FaceMeasure` reads ten midsagittal landmarks and the same proportions from a Person's neutral skin; `FaceLandmark` names them. Measured targets from six local reference characters, what current sliders reach and the gaps are in [reference-face-measurements.md](reference-face-measurements.md) (or the [illustrated page](reference-face-measurements.html)).
+- **Fitted reference faces**: the six scan-bearing body presets now carry a fitted 170-number GNM face plus a dense numeric face warp (`face =` / `face_warp =` in the `.fpbody`). As-built gate 99.21–99.43 % landmark likeness, silhouettes 0.990–0.998: [reference-face-fits.md](reference-face-fits.md) · [the numbers](reference-face-fits.json) · example `cargo run --release -p foreplay-people --example face_reference_fit`.
 - **Scanned faces** (`PersonRecipe::scan_face`, 0 to 1, default 0): faces from Google's GNM Head (Apache-2.0),
   learned from real head scans and carried onto the MHR mesh (`foreplay_people::scan_face`). At 1 the seed picks
   a person from the real spread of noses, jaws, eyes and ears, and it replaces the CC0 sculpt and the MHR head

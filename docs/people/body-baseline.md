@@ -22,6 +22,8 @@ close-ups, with the baseline IoUs repeated): [`reference-body-views.html`](refer
   build the Genny anatomy (222 bones, 86 muscle groups, 1096 tets, 1368 skin
   vertices); no anatomy or pose error.
 
+Fitted faces on these six presets: [reference-face-fits.md](reference-face-fits.md).
+
 ## Sources and clean nude-body extraction
 
 All work happened outside the repo in
