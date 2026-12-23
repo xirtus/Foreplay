@@ -47,7 +47,12 @@ pub enum Look {
     Mirror,
     Screen,
     Leaf,
+    /// Potting soil and bark.
     Soil,
+    /// Dug and composted flower bed.
+    Bed,
+    /// Bare ground with its layers: `local.z` is the height above the untouched surface.
+    Ground,
     Lawn,
     /// Lamp shades and bulbs.
     Glow,
@@ -326,7 +331,7 @@ pub fn shade(look: Look, color: Vec3, seed: u32, p: Vec3, n: Vec3) -> Shade {
                 color * (0.55 + 0.9 * r(1)) * Vec3::new(0.8 + 0.5 * r(2), 1.0, 0.8 + 0.3 * r(3));
             out(c * (0.9 + 0.2 * noise(p * 90.0, seed)), 0.48, n)
         }
-        Look::Soil => out(
+        Look::Soil | Look::Bed | Look::Ground => out(
             color * (0.5 + 0.9 * fbm(p * 40.0, 4, 4)),
             0.98,
             bump(n, p, 0.004, 0.004, |q| fbm(q * 60.0, 4, 3)),
@@ -404,6 +409,17 @@ impl Frames {
         let own = basis(t.map(|i| m.local[i]));
         let into = own * world.transpose();
         let nl = into * n;
+        if matches!(piece.look, Look::Lawn | Look::Bed | Look::Ground) {
+            let at = m.positions[t[0]] * bary[0]
+                + m.positions[t[1]] * bary[1]
+                + m.positions[t[2]] * bary[2];
+            let deep = if piece.look == Look::Ground {
+                -local.z
+            } else {
+                0.0
+            };
+            return earth(piece.look, at, n, deep, px);
+        }
         let mut s = solid(
             piece.look,
             piece.color,
@@ -434,6 +450,43 @@ impl Frames {
             weather(&mut s, piece.look, at, n, &m.stains);
         }
         s
+    }
+}
+
+/// The garden: Matsynth's soils, which show the right layer at any depth. Evaluated in the world,
+/// so the lawns of neighbours meet without a seam.
+fn earth(look: Look, p: Vec3, n: Vec3, deep: f32, px: f32) -> Shade {
+    use matsynth::earth::{Earth, Here};
+    // Matsynth has Y up
+    let up = |v: Vec3| [v.x, v.z, -v.y];
+    let (kind, cover, loose, sat) = match look {
+        // a mown lawn is thin in places
+        Look::Lawn => {
+            let thin = ((fbm(p * 0.55, 14, 4) - 0.58) / 0.14).clamp(0.0, 1.0);
+            (Earth::Loam, 1.0 - 0.65 * thin, 0.0, 0.15)
+        }
+        Look::Bed => (Earth::Garden, 0.0, 14.0, 0.30),
+        // damper further down
+        _ => (Earth::Loam, 0.0, 0.0, (0.10 + 0.35 * deep).clamp(0.0, 0.5)),
+    };
+    let a = matsynth::earth::look(
+        kind,
+        &Here {
+            p: up(p),
+            n: up(n),
+            deep: deep.max(0.0),
+            px: px.max(1e-5),
+            loose,
+            sat,
+            cover,
+            ..Here::default()
+        },
+    );
+    let [x, y, z] = a.normal;
+    Shade {
+        color: Vec3::from(a.albedo).clamp(Vec3::splat(0.003), Vec3::splat(0.92)),
+        roughness: a.rough.clamp(0.04, 1.0),
+        normal: Vec3::new(x, -z, y).normalize_or(n),
     }
 }
 

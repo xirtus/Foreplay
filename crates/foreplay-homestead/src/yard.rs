@@ -125,6 +125,16 @@ fn lawn(p: &mut Pen, g: &Ground, x: [f32; 2], y: [f32; 2], skip: &dyn Fn(f32, f3
     p.cloth(Look::Lawn, [0.105, 0.165, 0.045], &rows, 0.10);
 }
 
+/// Bare ground that knows how deep every point lies, so the right layer of soil shows.
+fn ground_sheet(p: &mut Pen, g: &Ground, rows: &[Vec<Vec3>], t: f32) {
+    let first = p.mesh.positions.len();
+    p.cloth(Look::Ground, [0.23, 0.145, 0.082], rows, t);
+    for k in first..p.mesh.positions.len() {
+        let q = p.mesh.positions[k];
+        p.mesh.local[k].z = q.z - g.natural(q.x, q.y);
+    }
+}
+
 /// What a saw through the garden along `y` shows: turf on dark topsoil, subsoil and clay with
 /// stones in them, gravel and footings under the house. Down to `deep`, seen from the front.
 pub fn earth(b: &Building, y: f32, deep: f32, m: &mut HouseMesh) {
@@ -156,30 +166,21 @@ pub fn earth(b: &Building, y: f32, deep: f32, m: &mut HouseMesh) {
     let xs: Vec<f32> = (0..=((x1 - x0) / 0.11) as u32)
         .map(|i| x0 + 0.11 * i as f32)
         .collect();
-    for (k, color) in [
-        [0.075, 0.046, 0.028],
-        [0.21, 0.125, 0.066],
-        [0.30, 0.195, 0.115],
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let rows: Vec<Vec<Vec3>> = xs
-            .iter()
-            .map(|&x| {
-                let e = edges(x);
-                (0..=8)
-                    .map(|j| {
-                        let z = e[k] + (e[k + 1] - e[k]) * j as f32 / 8.0;
-                        // crumbs and spade marks
-                        let rough = 0.07 * fbm(Vec3::new(x, z, 0.0) * 5.0, seed ^ 7, 4);
-                        Vec3::new(x, y + 0.03 + rough, z)
-                    })
-                    .collect()
-            })
-            .collect();
-        pen.cloth(Look::Soil, color, &rows, 0.04);
-    }
+    let rows: Vec<Vec<Vec3>> = xs
+        .iter()
+        .map(|&x| {
+            let t = top(x);
+            (0..=24)
+                .map(|j| {
+                    let z = t + (deep.min(t) - t) * j as f32 / 24.0;
+                    // crumbs and spade marks
+                    let rough = 0.07 * fbm(Vec3::new(x, z, 0.0) * 5.0, seed ^ 7, 4);
+                    Vec3::new(x, y + 0.03 + rough, z)
+                })
+                .collect()
+        })
+        .collect();
+    ground_sheet(&mut pen, &g, &rows, 0.04);
     let mut stone = |at: Vec3, r: f32, k: u32| {
         let c = |i: u32| noise(Vec3::new(k as f32 * 1.7, i as f32 * 3.1, 0.5), seed ^ 21);
         let grey = 0.22 + 0.25 * c(1);
@@ -688,7 +689,7 @@ pub(crate) fn yard(b: &Building, grass: f32, m: &mut HouseMesh) {
                         .collect()
                 })
                 .collect();
-            pen.cloth(Look::Soil, [0.105, 0.060, 0.034], &bed, 0.05);
+            pen.cloth(Look::Bed, [0.105, 0.060, 0.034], &bed, 0.05);
             let r = 0.40 + 0.13 * c;
             let mut q = pen.within(
                 Vec3::new(x, y - 0.60, gz + 0.05),
@@ -774,7 +775,7 @@ pub(crate) fn yard(b: &Building, grass: f32, m: &mut HouseMesh) {
                     .collect()
             })
             .collect();
-        pen.cloth(Look::Soil, [0.23, 0.145, 0.082], &rows, 0.03);
+        ground_sheet(&mut pen, &ground, &rows, 0.03);
     }
     if grass > 0.0 {
         let on_slab = |x: f32, y: f32| {

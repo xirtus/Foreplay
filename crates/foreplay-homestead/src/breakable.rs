@@ -304,7 +304,7 @@ fn hold(f: &mut Frame, first: usize) {
 fn built(look: Look) -> bool {
     !matches!(
         look,
-        Look::Lawn | Look::Soil | Look::Leaf | Look::Asphalt | Look::Water
+        Look::Lawn | Look::Soil | Look::Bed | Look::Ground | Look::Leaf | Look::Asphalt | Look::Water
     )
 }
 
