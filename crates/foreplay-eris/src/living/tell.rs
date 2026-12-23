@@ -79,6 +79,16 @@ impl World {
                 dollars(n),
                 the
             ),
+            Quit => format!("{who} quit {at}"),
+            NotYet => format!(
+                "{who} said not yet when {other} spoke of {}",
+                match n {
+                    2 => "moving in together",
+                    3 => "getting married",
+                    4 => "having a child",
+                    _ => "meeting again",
+                }
+            ),
             LeftTown => format!("{who} took the bus out of town to look for work"),
             CameToStudy => format!("{who} came to study {at}"),
             Graduated => format!("{who} finished {at} as a {}", Trade::ALL[n as usize].name()),
@@ -465,6 +475,7 @@ fn rows(n: i64) -> &'static str {
         5 => "somebody else",
         6 => "trouble with the law",
         7 => "a date that one of them missed",
+        9 => "how it had become",
         8 => "who does the work at home",
         _ => "nothing much",
     }

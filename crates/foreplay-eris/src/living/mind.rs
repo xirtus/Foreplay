@@ -13,7 +13,7 @@ use crate::living::life::*;
 use crate::living::story::{EventId, What};
 use crate::living::world::{Purse, World};
 
-const CAR: i64 = 260_000;
+pub const CAR: i64 = 260_000;
 
 /// One way to meet a need, with the facts that belong to it alone.
 #[derive(Clone, Debug)]
@@ -54,6 +54,16 @@ impl Offers {
 
 impl World {
     pub(crate) fn think_person(&mut self, id: Id) {
+        if self.is_player(id) {
+            // The game decides for this one. A cell is a cell, though.
+            let left = self.who(id).jailed_until.saturating_sub(self.now);
+            if left > 0 && self.kind(self.beings[id as usize].at) == PlaceKind::Police {
+                self.start(id, Act::Jail, left.min(11 * HOUR));
+            } else {
+                self.start(id, Act::Idle, DAY);
+            }
+            return;
+        }
         self.tally.decisions += 1;
         let offers = self.weigh_person(id);
         self.go_hungry(id);
@@ -757,7 +767,7 @@ impl World {
         })
     }
 
-    fn sleepers(&self, place: Option<PlaceId>) -> usize {
+    pub(crate) fn sleepers(&self, place: Option<PlaceId>) -> usize {
         place.map_or(99, |p| {
             self.land.places[p as usize]
                 .here
@@ -920,6 +930,10 @@ impl World {
 
     /// Runs into up to three of those already there.
     fn meet_people(&mut self, id: Id, here: PlaceId) {
+        // The player walks up to people, or does not.
+        if self.is_player(id) {
+            return;
+        }
         let mut others: Vec<Id> = self.land.places[here as usize]
             .here
             .iter()
@@ -946,11 +960,12 @@ impl World {
     }
 
     pub(crate) fn meet(&mut self, a: Id, b: Id, here: PlaceId) {
-        // The same two in the same room all day meet once.
+        // The same two in the same room all day meet once. The player may go up to them again.
+        let gap = if self.is_player(a) { HOUR } else { 6 * HOUR };
         if self
             .who(a)
             .tie(b)
-            .is_some_and(|t| t.met + 6 * HOUR > self.now && t.met > 0)
+            .is_some_and(|t| t.met + gap > self.now && t.met > 0)
         {
             return;
         }
@@ -1037,6 +1052,7 @@ impl World {
                 return;
             }
             if heat > 0.72
+                && !self.is_player(angry)
                 && self
                     .rng
                     .chance((heat - 0.62) * if again { 0.05 } else { 0.3 })
@@ -1055,6 +1071,10 @@ impl World {
         self.court(a, b, here);
         // Help, and news of work.
         for (x, y) in [(a, b), (b, a)] {
+            // What the player gives is the player's to say.
+            if self.is_player(x) {
+                continue;
+            }
             let giver = self.who(x);
             let need = self.who(y);
             let hard_up = need.money < 900 && need.larder == 0;
@@ -1616,6 +1636,7 @@ impl World {
             // Somebody under the same roof may pay.
             let mate = roofs[&home].iter().copied().find(|&o| {
                 o != id
+                    && !self.is_player(o)
                     && self.who(o).home == Some(home)
                     && self.who(o).money > due * 3
                     && self.who(o).nature.kind + self.who(o).likes(id) * 0.6 > 0.45
@@ -1698,9 +1719,6 @@ impl World {
     fn reopen(&mut self, f: usize, people: &[Id]) {
         let place = self.firms[f].place;
         let town = self.land.places[place as usize].town;
-        let Some(j) = self.jobs.iter().position(|j| j.place == place) else {
-            return;
-        };
         let bosses: Vec<Id> = self.firms.iter().filter_map(|f| f.boss).collect();
         let buyer = people
             .iter()
@@ -1712,10 +1730,24 @@ impl World {
                     && self.who(p).can_work()
                     && self.who(p).jailed_until < self.now
                     && !bosses.contains(&p)
+                    && !self.is_player(p)
                     && self.who(p).nature.bold + self.who(p).nature.diligent > 0.9
             })
             .max_by_key(|&p| (self.who(p).money, p));
-        let Some(id) = buyer else { return };
+        if let Some(id) = buyer {
+            self.open_shop(f, id);
+        }
+    }
+
+    /// `id` puts most of what they have into the shop and stands behind the counter.
+    pub(crate) fn open_shop(&mut self, f: usize, id: Id) {
+        let place = self.firms[f].place;
+        let Some(j) = self.jobs.iter().position(|j| j.place == place) else {
+            return;
+        };
+        if let Some(was) = self.jobs[j].holder {
+            self.who_mut(was).job = None;
+        }
         // Gives up the old post for the new one.
         if let Some(old) = self.who_mut(id).job.take() {
             self.jobs[old as usize].holder = None;
