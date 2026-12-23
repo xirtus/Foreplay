@@ -47,6 +47,7 @@ members = [
     "crates/foreplay-rail",
     "crates/foreplay-snow",
     "crates/foreplay-sand",
+    "crates/foreplay-giza",
     "crates/foreplay-raindrops",
     "crates/foreplay-wetness",
     "crates/foreplay-soil",
