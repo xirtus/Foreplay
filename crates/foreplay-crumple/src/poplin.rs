@@ -38,14 +38,14 @@ fn r(p: Vec3) -> Vec3 {
 /// The skin above the bumpers as if nose and tail were cut off square; `swept` rounds them. Each
 /// row: x, height in the middle, crest (y, z), widest point (y, z), lower edge (y, z).
 const LINES: [[f32; 8]; 31] = [
-    [0.030, 0.604, 0.690, 0.602, 0.760, 0.520, 0.725, 0.300],
-    [0.034, 0.640, 0.694, 0.634, 0.768, 0.525, 0.732, 0.292],
-    [0.041, 0.672, 0.699, 0.662, 0.776, 0.530, 0.740, 0.285],
-    [0.052, 0.704, 0.704, 0.690, 0.783, 0.534, 0.748, 0.280],
-    [0.070, 0.737, 0.712, 0.716, 0.797, 0.538, 0.762, 0.272],
-    [0.100, 0.768, 0.724, 0.744, 0.815, 0.542, 0.782, 0.262],
-    [0.170, 0.806, 0.746, 0.779, 0.845, 0.550, 0.815, 0.248],
-    [0.330, 0.858, 0.778, 0.826, 0.875, 0.565, 0.848, 0.236],
+    [0.030, 0.604, 0.632, 0.602, 0.702, 0.520, 0.667, 0.300],
+    [0.043, 0.640, 0.644, 0.634, 0.718, 0.525, 0.682, 0.292],
+    [0.057, 0.672, 0.655, 0.662, 0.732, 0.530, 0.696, 0.285],
+    [0.076, 0.704, 0.666, 0.690, 0.745, 0.534, 0.710, 0.280],
+    [0.101, 0.737, 0.680, 0.716, 0.765, 0.538, 0.730, 0.272],
+    [0.136, 0.768, 0.699, 0.744, 0.790, 0.542, 0.757, 0.262],
+    [0.206, 0.806, 0.730, 0.779, 0.829, 0.550, 0.799, 0.248],
+    [0.350, 0.858, 0.771, 0.826, 0.868, 0.565, 0.841, 0.236],
     [0.550, 0.898, 0.802, 0.862, 0.892, 0.580, 0.870, 0.230],
     [0.760, 0.929, 0.813, 0.888, 0.899, 0.590, 0.872, 0.222],
     [1.000, 0.960, 0.820, 0.910, 0.904, 0.598, 0.868, 0.212],
@@ -58,25 +58,30 @@ const LINES: [[f32; 8]; 31] = [
     [3.670, 1.052, 0.822, 0.975, 0.905, 0.635, 0.872, 0.215],
     [4.000, 1.053, 0.808, 0.980, 0.899, 0.640, 0.868, 0.235],
     [4.250, 1.036, 0.794, 0.980, 0.889, 0.632, 0.858, 0.255],
-    [4.450, 1.022, 0.778, 0.973, 0.874, 0.618, 0.842, 0.268],
-    [4.600, 1.007, 0.764, 0.961, 0.856, 0.600, 0.822, 0.276],
-    [4.680, 0.996, 0.755, 0.950, 0.842, 0.590, 0.808, 0.282],
-    [4.715, 0.985, 0.750, 0.939, 0.834, 0.585, 0.800, 0.285],
-    [4.737, 0.966, 0.747, 0.921, 0.828, 0.582, 0.794, 0.286],
-    [4.748, 0.940, 0.745, 0.900, 0.824, 0.580, 0.790, 0.287],
-    [4.757, 0.895, 0.743, 0.868, 0.820, 0.577, 0.786, 0.288],
-    [4.764, 0.850, 0.741, 0.833, 0.816, 0.574, 0.782, 0.289],
-    [4.772, 0.790, 0.738, 0.782, 0.811, 0.570, 0.777, 0.290],
-    [4.780, 0.720, 0.735, 0.718, 0.805, 0.565, 0.772, 0.290],
-    [4.786, 0.650, 0.732, 0.650, 0.800, 0.560, 0.767, 0.290],
+    [4.450, 1.022, 0.774, 0.973, 0.870, 0.618, 0.838, 0.268],
+    [4.600, 1.007, 0.752, 0.961, 0.844, 0.600, 0.810, 0.276],
+    [4.680, 0.996, 0.733, 0.950, 0.820, 0.590, 0.786, 0.282],
+    [4.715, 0.985, 0.719, 0.939, 0.803, 0.585, 0.769, 0.285],
+    [4.737, 0.966, 0.707, 0.921, 0.788, 0.582, 0.754, 0.286],
+    [4.748, 0.940, 0.698, 0.900, 0.777, 0.580, 0.743, 0.287],
+    [4.757, 0.895, 0.689, 0.868, 0.766, 0.577, 0.732, 0.288],
+    [4.764, 0.850, 0.681, 0.833, 0.756, 0.574, 0.722, 0.289],
+    [4.772, 0.790, 0.670, 0.782, 0.743, 0.570, 0.709, 0.290],
+    [4.780, 0.720, 0.659, 0.718, 0.729, 0.565, 0.696, 0.290],
+    [4.786, 0.650, 0.648, 0.650, 0.716, 0.560, 0.683, 0.290],
 ];
 
 static SKIN: LazyLock<Loft> = LazyLock::new(|| Loft::new(&LINES, |a| a.powf(2.2), 1.9, 1.0));
 
+/// How far the nose runs back off the middle line.
+fn nose_back(y: f32) -> f32 {
+    0.235 * (y.abs() / 0.735).powf(2.6)
+}
+
 /// How far the nose and tail run back (or forward) off the middle line.
 fn sweep_by(u: f32, y: f32) -> f32 {
     let y = y.abs();
-    0.170 * (y / 0.735).powi(3) * ease(1.10, 0.10, u) - 0.100 * (y / 0.72).powf(2.8) * ease(3.75, 4.60, u)
+    nose_back(y) * ease(1.15, 0.10, u) - 0.150 * (y / 0.72).powf(2.6) * ease(3.75, 4.60, u)
 }
 
 /// Where along the square-cut body a finished point came from.
@@ -177,12 +182,21 @@ fn flat(q: Vec2, v: &[[f32; 2]], round: f32) -> f32 {
     polygon(q, &v, round)
 }
 
+/// A closed outline with every corner drawn out into a curve.
+fn soft(v: &[[f32; 2]]) -> Vec<Vec2> {
+    let mut v: Vec<Vec2> = v.iter().map(|p| Vec2::from(*p)).collect();
+    for _ in 0..3 {
+        v = (0..v.len()).flat_map(|i| { let (a, b) = (v[i], v[(i + 1) % v.len()]); [a.lerp(b, 0.25), a.lerp(b, 0.75)] }).collect();
+    }
+    v
+}
+
 /// The hood from above, before nose and tail are swept.
 fn hood(p: Vec3) -> f32 {
     let q = r(p);
     if q.z < 0.60 { return 1.0; }
-    let edge = flat(Vec2::new(q.x, q.y), &[[-0.2, -0.3], [-0.2, 0.585], [0.110, 0.592], [0.220, 0.650], [0.350, 0.694], [0.600, 0.724], [0.950, 0.745], [1.264, 0.762], [1.243, 0.60], [1.212, 0.40], [1.190, 0.20], [1.184, 0.0], [1.184, -0.3]], 0.004);
-    edge.max(0.1010 - straight(q.x, q.y))
+    let edge = flat(Vec2::new(q.x, q.y), &[[-0.2, -0.3], [-0.2, 0.585], [0.170, 0.592], [0.280, 0.650], [0.400, 0.692], [0.620, 0.724], [0.950, 0.745], [1.264, 0.762], [1.243, 0.60], [1.212, 0.40], [1.190, 0.20], [1.184, 0.0], [1.184, -0.3]], 0.004);
+    edge.max(0.1370 - straight(q.x, q.y))
 }
 
 /// How far round the nose: from the middle, along the front and down the side.
@@ -193,13 +207,15 @@ fn round(q: Vec3) -> f32 {
 fn headlamp(p: Vec3) -> f32 {
     let q = r(p);
     if q.x > 0.7 { return 1.0; }
-    flat(Vec2::new(round(q), q.z), &[[0.425, 0.618], [0.700, 0.612], [0.950, 0.620], [1.110, 0.640], [1.175, 0.684], [1.165, 0.745], [1.060, 0.792], [0.900, 0.797], [0.700, 0.780], [0.455, 0.756]], 0.010)
+    static LINE: LazyLock<Vec<Vec2>> = LazyLock::new(|| soft(&[[0.405, 0.602], [0.440, 0.604], [0.700, 0.602], [0.950, 0.612], [1.100, 0.640], [1.170, 0.695], [1.205, 0.775], [1.130, 0.806], [0.930, 0.814], [0.700, 0.794], [0.480, 0.764], [0.445, 0.758]]));
+    polygon(Vec2::new(round(q), q.z), &LINE, 0.004)
 }
 
 fn grille(p: Vec3) -> f32 {
     let q = r(p);
     if q.x > 0.3 { return 1.0; }
-    flat(Vec2::new(q.y, q.z), &[[-0.5, 0.620], [0.300, 0.620], [0.350, 0.640], [0.385, 0.690], [0.408, 0.748], [-0.5, 0.757]], 0.010)
+    static LINE: LazyLock<Vec<Vec2>> = LazyLock::new(|| soft(&[[-0.5, 0.613], [0.270, 0.613], [0.340, 0.626], [0.382, 0.668], [0.408, 0.715], [0.424, 0.758], [0.360, 0.762], [0.200, 0.765], [-0.5, 0.766]]));
+    polygon(Vec2::new(q.y, q.z), &LINE, 0.004)
 }
 
 fn tail_lamp(p: Vec3) -> f32 {
@@ -207,7 +223,8 @@ fn tail_lamp(p: Vec3) -> f32 {
     if q.x < 4.2 { return 1.0; }
     // from the middle outward and forward along the side
     let s = q.y + 0.9 * (4.79 - q.x);
-    flat(Vec2::new(s, q.z), &[[0.440, 0.682], [0.900, 0.672], [1.075, 0.692], [1.110, 0.745], [1.070, 0.850], [0.995, 0.932], [0.930, 0.950], [0.835, 0.942], [0.728, 0.815], [0.548, 0.806]], 0.010)
+    static LINE: LazyLock<Vec<Vec2>> = LazyLock::new(|| soft(&[[0.430, 0.690], [0.500, 0.688], [0.740, 0.686], [1.060, 0.680], [1.135, 0.692], [1.138, 0.760], [1.105, 0.835], [1.050, 0.905], [0.990, 0.950], [0.925, 0.968], [0.865, 0.948], [0.800, 0.888], [0.730, 0.840], [0.630, 0.806], [0.520, 0.768], [0.440, 0.730]]));
+    polygon(Vec2::new(s, q.z), &LINE, 0.004)
 }
 
 fn boot(p: Vec3) -> f32 {
@@ -215,7 +232,7 @@ fn boot(p: Vec3) -> f32 {
     if q.x < 4.0 || q.z < 0.62 { return 1.0; }
     let above = flat(Vec2::new(q.x, q.y), &[[4.136, -0.3], [4.136, 0.20], [4.112, 0.50], [4.090, 0.700], [4.900, 0.690], [4.900, -0.3]], 0.0);
     // the opening narrows between the lamps
-    let low = (q.y - (0.575 + 0.49 * (q.z - 0.68).max(0.0))).max(0.694 - q.z);
+    let low = (q.y - (0.575 + 0.49 * (q.z - 0.68).max(0.0))).max(0.682 - q.z);
     if q.z > 0.905 { above.max(0.905 - q.z).min(above.max(low)) } else { above.max(low) }
 }
 
@@ -279,7 +296,7 @@ fn panels(b: &mut Bench) {
     b.sheet("hood frame", lid.offset(-0.016).keep(ribs).hem(0.004, 0.006, |p| p.x.abs() > 1e-4).both(), Finish::Under, 0.7, 6.5, &mild);
     b.stage = 8;
     // sunk where the plate goes, under the bright bar
-    let sunk = |p: Vec3| { let q = r(p); p + Vec3::Z * if q.x > 4.6 { 0.024 * ease(0.004, -0.010, flat(Vec2::new(q.y, q.z), &[[-0.6, 0.706], [0.262, 0.706], [0.385, 0.868], [-0.6, 0.868]], 0.006)) } else { 0.0 } };
+    let sunk = |p: Vec3| { let q = r(p); p + Vec3::Z * if q.x > 4.6 { 0.024 * ease(0.006, -0.024, flat(Vec2::new(q.y, q.z), &[[-0.6, 0.706], [0.262, 0.706], [0.385, 0.868], [-0.6, 0.868]], 0.006)) } else { 0.0 } };
     let lid = open.keep(|p| boot(p) + GAP).map(sunk);
     b.sheet("boot lid", fold(lid.clone(), 0.0018, 0.013).both(), Finish::Paint, 0.7, 6.5, &mild);
     b.sheet("boot lid frame", lid.offset(-0.016).keep(|p| (-(boot(p) + 0.070)).max(boot(p) + 0.012)).hem(0.004, 0.006, |p| p.x.abs() > 1e-4).both(), Finish::Under, 0.7, 5.0, &mild);
@@ -291,15 +308,16 @@ fn panels(b: &mut Bench) {
     // lamps: a clear cover, a bright bowl a hand deep, and the turn lamp at the corner
     b.stage = 9;
     let cover = body.keep(|p| headlamp(p) + 0.0015);
-    let amber = |p: Vec3| 0.945 - round(r(p)) + 0.30 * (r(p).z - 0.69);
+    let turn = soft(&[[0.880, 0.648], [1.020, 0.645], [1.120, 0.690], [1.165, 0.770], [1.080, 0.788], [0.960, 0.745], [0.870, 0.690]]);
+    let amber = |p: Vec3| polygon(Vec2::new(round(r(p)), r(p).z), &turn, 0.003);
     b.sheet("headlamp ~", cover.drop(amber).hem(0.0015, 0.012, |_| true), Finish::LampGlass, 3.0, 1.3, &plastic());
     b.rides("turn lamp ~", cover.keep(|p| amber(p) + 0.001).hem(0.0015, 0.010, |_| true), Finish::AmberLens, 0.3, "headlamp ~");
-    let deep = |d: f32| move |p: Vec3| { let k = (headlamp(p) / -0.022).clamp(0.0, 1.0).sqrt(); p + Vec3::new(-0.35, -0.08, -0.93) * (0.006 + d * k) };
+    let deep = |d: f32| move |p: Vec3| { let k = (headlamp(p) / -0.022).clamp(0.0, 1.0).sqrt(); let t = ease(0.80, 1.10, round(r(p))); p + Vec3::new(-0.35, -0.08, -0.93).lerp(Vec3::new(-0.86, -0.08, -0.50), t) * (0.006 + d * (1.0 - 0.6 * t) * k) };
     let bowl = cover.clone().map(deep(0.062));
     b.rides("headlamp shell ~", bowl.clone(), Finish::Silver, 0.7, "headlamp ~");
     let mut cups = Mesh::default();
     for (y, z, q) in [(0.520f32, 0.688f32, 0.050f32), (0.655, 0.702, 0.062)] {
-        let m = c(0.170 * (y / 0.735f32).powi(3) + 0.122, y, z);
+        let m = c(nose_back(y) + 0.150, y, z);
         cups.add(&turned(m, Vec3::Z, &[[-0.022, 0.006], [-0.018, 0.020], [-0.004, q * 0.75], [0.022, q], [0.024, q + 0.002], [0.020, q + 0.003]], 40));
         cups.add(&blob(Vec3::new(0.007, 0.007, 0.014)).moved(m + Vec3::Z * 0.004));
     }
@@ -316,7 +334,7 @@ fn panels(b: &mut Bench) {
         let l = Curve::new(&LINES[..8].iter().map(|l| [l[0], l[1]]).collect::<Vec<_>>());
         let (mut a, mut e) = (0.0, l.len());
         for _ in 0..30 { let m = (a + e) * 0.5; if l.at(m)[1] < z { a = m } else { e = m } }
-        c(l.at(a)[0] + 0.170 * (y.abs() / 0.735).powi(3) + deep, y, z)
+        c(l.at(a)[0] + nose_back(y) + deep, y, z)
     };
     let mut bars = Mesh::default();
     for i in 0..31 {
@@ -332,7 +350,8 @@ fn panels(b: &mut Bench) {
     b.stage = 9;
     let cover = body.keep(|p| tail_lamp(p) + 0.0015);
     let on_lid = |p: Vec3| boot(p) + GAP;
-    let corner = |p: Vec3| { let q = r(p); (0.965 + 0.25 * (q.z - 0.78) - (q.y + 0.9 * (4.79 - q.x))).max((q.z - 0.775).abs() - 0.085) };
+    let patch = soft(&[[0.945, 0.700], [1.085, 0.700], [1.095, 0.750], [1.050, 0.830], [0.985, 0.890], [0.945, 0.880]]);
+    let corner = |p: Vec3| { let q = r(p); polygon(Vec2::new(q.y + 0.9 * (4.79 - q.x), q.z), &patch, 0.003) };
     b.sheet("tail lamp ~", cover.drop(|p| boot(p) - GAP).drop(corner).hem(0.0015, 0.012, |_| true), Finish::RedLens, 3.0, 1.2, &plastic());
     b.rides("reversing lamp ~", cover.keep(on_lid).hem(0.0015, 0.010, |_| true), Finish::LampGlass, 0.2, "boot lid");
     b.rides("rear turn lamp ~", cover.keep(|p| corner(p) + 0.001).hem(0.0015, 0.008, |_| true), Finish::AmberLens, 0.2, "tail lamp ~");
@@ -457,54 +476,58 @@ fn ends(b: &mut Bench) {
     let skin = plastic();
     // each cover follows the skin's own plan just where the two meet
     let nose = |x_to: f32| {
-        let mut v: Vec<[f32; 2]> = (0..=13).map(|i| { let y = 0.66 * i as f32 / 13.0; [0.030 + sweep_by(0.030, y) - AXLE, y] }).collect();
+        let mut v: Vec<[f32; 2]> = (0..=13).map(|i| { let y = 0.63 * i as f32 / 13.0; [0.030 + sweep_by(0.030, y) - AXLE, y] }).collect();
         for i in 1..=12 {
-            let x = 0.205 + (x_to - 0.205) * i as f32 / 12.0;
+            let x = 0.215 + (x_to - 0.215) * i as f32 / 12.0;
             v.push([x - AXLE, side(x, 0.590, 0.0).x]);
         }
         v
     };
     b.stage = 10;
-    let mouth = |p: Vec3| flat(Vec2::new(r(p).y, r(p).z), &[[-0.6, 0.3185], [0.390, 0.322], [0.430, 0.345], [0.412, 0.388], [-0.6, 0.396]], 0.010).max(r(p).x - 0.35);
-    let fog = |p: Vec3| { let q = r(p); if q.x > 0.4 { 1.0 } else { flat(Vec2::new(q.y, q.z), &[[0.500, 0.322], [0.645, 0.334], [0.668, 0.362], [0.648, 0.386], [0.505, 0.380]], 0.008) } };
-    let lip = [[0.000, 0.5985], [0.012, 0.5960], [0.024, 0.5860], [0.030, 0.5650], [0.032, 0.5300], [0.033, 0.4700], [0.032, 0.4200], [0.028, 0.3700], [0.020, 0.3200], [0.004, 0.2750], [-0.024, 0.2430], [-0.070, 0.2240], [-0.140, 0.2180]];
-    let cover = blade(&nose(0.60), &lip, 1.0).drop(arch);
+    let gap = soft(&[[-0.6, 0.306], [0.370, 0.310], [0.440, 0.330], [0.448, 0.372], [0.400, 0.392], [-0.6, 0.402]]);
+    let mouth = |p: Vec3| polygon(Vec2::new(r(p).y, r(p).z), &gap, 0.003).max(r(p).x - 0.35);
+    let glass = soft(&[[0.488, 0.318], [0.560, 0.316], [0.660, 0.334], [0.690, 0.372], [0.660, 0.396], [0.500, 0.390], [0.478, 0.370]]);
+    let fog = |p: Vec3| { let q = r(p); if q.x > 0.4 { 1.0 } else { polygon(Vec2::new(q.y, q.z), &glass, 0.003) } };
+    // proud across the nose, level with the wing by the time it meets the wheel
+    let near = |p: Vec3| { let q = r(p); let k = ease(0.250, 0.520, q.x); if k > 0.0 { Vec3::new(p.x + (side(q.x, q.z.clamp(0.30, 0.590), 0.002).x - 1.6 * (0.420 - q.z).max(0.0).powf(1.5) - p.x) * k, p.y, p.z) } else { p } };
+    let lip = [[0.000, 0.5985], [0.014, 0.5960], [0.031, 0.5850], [0.044, 0.5680], [0.050, 0.5470], [0.0465, 0.5340], [0.0430, 0.5000], [0.0370, 0.4400], [0.0280, 0.3900], [0.0150, 0.3400], [-0.0040, 0.2950], [-0.0280, 0.2600], [-0.0600, 0.2360], [-0.1050, 0.2210], [-0.1600, 0.2160]];
+    let cover = blade(&nose(0.60), &lip, 1.0).map(near).drop(arch);
     b.sheet("front bumper cover", cover.drop(mouth).drop(fog).both().hem(0.003, 0.014, |_| true), Finish::Paint, 3.0, 4.6, &skin);
-    b.rides("lower grille", (0..4).fold(Mesh::grid(6, 40, |s, t| { let y = -0.46 + 0.92 * t; c(0.085 + 0.170 * (y.abs() / 0.735).powi(3), y, 0.300 + 0.120 * s) }), |g, i| {
-        let l: Vec<Vec3> = (0..=40).map(|k| { let y = 0.43 * (k as f32 / 20.0 - 1.0); c(0.028 + 0.170 * (y.abs() / 0.735).powi(3), y, 0.330 + 0.0185 * i as f32) }).collect();
+    b.rides("lower grille", (0..4).fold(Mesh::grid(6, 40, |s, t| { let y = -0.46 + 0.92 * t; c(0.085 + nose_back(y), y, 0.300 + 0.120 * s) }), |g, i| {
+        let l: Vec<Vec3> = (0..=40).map(|k| { let y = 0.43 * (k as f32 / 20.0 - 1.0); c(0.028 + nose_back(y), y, 0.330 + 0.0185 * i as f32) }).collect();
         g.with(&Mesh::sweep(&l, &ellipse(0.014, 0.0034, 10), true, false, |_| Vec3::Y, |_| 1.0))
     }), Finish::Black, 0.6, "front bumper cover");
     let lens = cover.keep(|p| fog(p) + 0.002).keep(|p| 0.2 - p.x);
     b.rides("fog lamp ~", lens.clone().map(|p| p - Vec3::Z * 0.035), Finish::Silver, 0.3, "front bumper cover");
     b.rides("fog lamp glass ~", lens.offset(-0.004), Finish::LampGlass, 0.2, "front bumper cover");
     // the bright line along the shoulder
-    let line: Vec<Vec3> = { let k = blade(&nose(0.60), &[[0.0325, 0.566], [0.0325, 0.564]], 1.0); let mut l: Vec<Vec3> = (0..130).map(|i| k.points[i * k.points.len() / 131]).filter(|p| r(*p).x < 0.52).collect(); l.dedup_by(|a, b| (*a - *b).length() < 1e-4); l };
+    let line: Vec<Vec3> = { let k = blade(&nose(0.60), &[[0.0505, 0.548], [0.0505, 0.546]], 1.0).map(near); let mut l: Vec<Vec3> = (0..130).map(|i| k.points[i * k.points.len() / 131]).filter(|p| r(*p).x < 0.52).collect(); l.dedup_by(|a, b| (*a - *b).length() < 1e-4); l };
     b.rides("front bumper bright line ~", Mesh::sweep(&line, &ellipse(0.0030, 0.0045, 10), true, false, |_| Vec3::Y, |_| 1.0), Finish::Chrome, 0.1, "front bumper cover");
-    b.rides("front plate", boxed(c(-0.002, 0.0, 0.475), [0.152, 0.076, 0.0012], 0.001).with(&Mesh::default()), Finish::White, 0.3, "front bumper cover");
-    b.rides("front plate holder", boxed(c(0.004, 0.0, 0.475), [0.160, 0.084, 0.006], 0.003), Finish::Black, 0.2, "front bumper cover");
+    b.rides("front plate", boxed(c(-0.017, 0.0, 0.475), [0.152, 0.076, 0.0012], 0.001).with(&Mesh::default()), Finish::White, 0.3, "front bumper cover");
+    b.rides("front plate holder", boxed(c(-0.011, 0.0, 0.475), [0.160, 0.084, 0.006], 0.003), Finish::Black, 0.2, "front bumper cover");
     b.stage = 8;
-    b.sheet("front bumper beam", beam(&[c(0.185, -0.62, 0.430), c(0.128, -0.40, 0.430), c(0.105, 0.0, 0.430), c(0.128, 0.40, 0.430), c(0.185, 0.62, 0.430)], 0.026, 0.056), Finish::Under, 1.6, 7.0, &bar);
+    b.sheet("front bumper beam", beam(&[c(0.192, -0.60, 0.430), c(0.122, -0.40, 0.430), c(0.086, 0.0, 0.430), c(0.122, 0.40, 0.430), c(0.192, 0.60, 0.430)], 0.026, 0.056), Finish::Under, 1.6, 7.0, &bar);
     let foam = Matter { density: 60.0, young: 2.0e7, yield_curve: vec![[0.0, 4.0e5], [0.8, 9.0e5]], ..plastic() };
-    b.sheet("front bumper foam", beam(&[c(0.110, -0.52, 0.430), c(0.068, -0.35, 0.430), c(0.050, 0.0, 0.430), c(0.068, 0.35, 0.430), c(0.110, 0.52, 0.430)], 0.020, 0.050), Finish::White, 12.0, 0.8, &foam);
+    b.sheet("front bumper foam", beam(&[c(0.118, -0.52, 0.440), c(0.056, -0.35, 0.440), c(0.023, 0.0, 0.440), c(0.056, 0.35, 0.440), c(0.118, 0.52, 0.440)], 0.027, 0.062), Finish::White, 12.0, 0.8, &foam);
     // tail
     let plan = {
-        let mut v: Vec<[f32; 2]> = (0..=13).map(|i| { let y = 0.70 * i as f32 / 13.0; [4.786 + sweep_by(4.786, y) - AXLE, y] }).collect();
+        let mut v: Vec<[f32; 2]> = (0..=13).map(|i| { let y = 0.67 * i as f32 / 13.0; [4.786 + sweep_by(4.786, y) - AXLE, y] }).collect();
         for i in 1..=12 {
-            let x = 4.640 - (4.640 - 3.992) * i as f32 / 12.0;
+            let x = 4.650 - (4.650 - 3.992) * i as f32 / 12.0;
             v.push([x - AXLE, side(x, 0.640, 0.0).x]);
         }
         v
     };
     b.stage = 10;
     // it stands proud behind the lid, and dies away along the side
-    let step = [[0.000, 0.6610], [0.020, 0.6635], [0.060, 0.6600], [0.074, 0.6480], [0.081, 0.6200], [0.085, 0.5400], [0.080, 0.4600], [0.070, 0.4100], [0.058, 0.3700], [0.036, 0.3300], [0.004, 0.3030], [-0.050, 0.2900]];
-    let shy = |p: Vec3| { let q = r(p); let k = ease(4.72, 4.42, q.x); let y = side(q.x.min(4.66), q.z.clamp(0.30, 0.655), 0.003).x; Vec3::new(if k > 0.0 { p.x + (y - p.x) * k } else { p.x }, p.y, p.z) };
+    let step = [[0.000, 0.6610], [0.022, 0.6635], [0.050, 0.6590], [0.071, 0.6460], [0.086, 0.6220], [0.094, 0.5880], [0.096, 0.5560], [0.0910, 0.5420], [0.0850, 0.4900], [0.0740, 0.4350], [0.0560, 0.3850], [0.0300, 0.3430], [0.0000, 0.3130], [-0.0300, 0.2960], [-0.0800, 0.2880]];
+    let shy = |p: Vec3| { let q = r(p); let k = ease(4.72, 4.42, q.x); let y = side(q.x.min(4.66), q.z.clamp(0.30, 0.655), 0.003).x - 1.9 * (0.420 - q.z).max(0.0).powf(1.5); Vec3::new(if k > 0.0 { p.x + (y - p.x) * k } else { p.x }, p.y, p.z) };
     let cover = blade(&plan, &step, -1.0).map(shy);
     b.sheet("rear bumper cover", cover.clone().drop(arch).both().hem(0.003, 0.012, |_| true), Finish::Paint, 3.0, 4.4, &skin);
-    let line: Vec<Vec3> = { let k = blade(&plan, &[[0.0850, 0.541], [0.0850, 0.539]], -1.0).map(shy); let mut l: Vec<Vec3> = (0..130).map(|i| k.points[i * k.points.len() / 131]).filter(|p| r(*p).x > 4.45).collect(); l.dedup_by(|a, b| (*a - *b).length() < 1e-4); l };
+    let line: Vec<Vec3> = { let k = blade(&plan, &[[0.0965, 0.557], [0.0965, 0.555]], -1.0).map(shy); let mut l: Vec<Vec3> = (0..130).map(|i| k.points[i * k.points.len() / 131]).filter(|p| r(*p).x > 4.45).collect(); l.dedup_by(|a, b| (*a - *b).length() < 1e-4); l };
     b.rides("rear bumper bright line ~", Mesh::sweep(&line, &ellipse(0.0030, 0.0045, 10), true, false, |_| Vec3::Y, |_| 1.0), Finish::Chrome, 0.1, "rear bumper cover");
     b.stage = 8;
-    b.sheet("rear bumper beam", beam(&[c(4.735, -0.60, 0.480), c(4.790, 0.0, 0.480), c(4.735, 0.60, 0.480)], 0.024, 0.054), Finish::Under, 1.4, 5.5, &bar);
+    b.sheet("rear bumper beam", beam(&[c(4.700, -0.60, 0.480), c(4.790, 0.0, 0.480), c(4.700, 0.60, 0.480)], 0.024, 0.054), Finish::Under, 1.4, 5.5, &bar);
 }
 
 /// The welded shell under the skin.
@@ -560,7 +583,7 @@ fn shell(b: &mut Bench) {
         let (y, z) = if t < 0.62 { let k = t / 0.62; (0.560 + 0.045 * k - 0.065 * near * ease(0.2, 0.7, k), 0.440 + 0.342 * k) } else { let k = (t - 0.62) / 0.38; (0.605 - 0.065 * near + (0.135 + 0.065 * near) * k, 0.782 + 0.030 * near * (1.0 - k) + 0.016 * k) };
         c(x, y, z + 0.030 * ease(0.42, 1.2, x) * t)
     }), Finish::Under, 1.4, 9.5, &hot);
-    b.sheet("upper rail ~", beam(&[c(0.440, 0.725, 0.745), c(0.700, 0.745, 0.800), c(1.050, 0.757, 0.832), c(1.440, 0.775, 0.850)], 0.028, 0.030), Finish::Under, 1.5, 4.5, &hot);
+    b.sheet("upper rail ~", beam(&[c(0.485, 0.680, 0.730), c(0.720, 0.735, 0.795), c(1.050, 0.757, 0.832), c(1.440, 0.775, 0.850)], 0.028, 0.030), Finish::Under, 1.5, 4.5, &hot);
     let frame = Mesh::grid(26, 80, |s, t| c(0.425, -0.72 + 1.44 * t, 0.300 + 0.445 * s)).drop(|p| { let q = r(p); (q.y - 0.405).max((q.z - 0.525).abs() - 0.170) });
     b.sheet("radiator support", frame.hem(0.004, 0.028, |p| p.x.abs() < 0.71), Finish::Under, 1.1, 8.0, &mild);
     // posts and rails of the cabin
@@ -809,8 +832,8 @@ fn joints(b: &mut Bench) {
     b.bolt("front wing ~", "hinge post ~", c(1.440, 0.880, 0.36), 7.0);
     b.bolt("front wing ~", "scuttle box", c(1.400, 0.790, 0.920), 6.0);
     for d in [-0.035f32, 0.035] {
-        b.bolt("front bumper beam", "front rail ~", c(0.165, 0.515, 0.415 + d), 22.0);
-        b.bolt("rear bumper beam", "tail wall", c(4.735, 0.500, 0.475 + d), 18.0);
+        b.bolt("front bumper beam", "front rail ~", c(0.160, 0.515, 0.415 + d), 22.0);
+        b.bolt("rear bumper beam", "tail wall", c(4.710, 0.500, 0.475 + d), 18.0);
     }
     // the hood hangs from the scuttle and latches at the nose, so it tents instead of flying back
     for d in [-0.02f32, 0.02] {
