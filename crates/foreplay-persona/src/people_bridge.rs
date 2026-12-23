@@ -984,6 +984,38 @@ mod tests {
         assert!(f.skin_triangles.len() < p.triangles().len());
     }
 
+    /// Muscle definition stops where the forearm turns to tendon: the last
+    /// quarter before the wrist is the plain body's, with no step or dent.
+    #[test]
+    fn forearm_muscles_end_before_the_wrist() {
+        for name in ["Statue", "Bodybuilder"] {
+            let r = foreplay_people::body_type(name).unwrap().recipe(1);
+            let p = defined_person(&r, None).unwrap();
+            let plain = Person::new(&r).unwrap();
+            let bone = |n: &str| {
+                let i = foreplay_anatomy::pose::bone_index(&p.anatomy, n).unwrap();
+                let h = p.anatomy.bones()[i].head;
+                Vec3::new(h[0], h[1], h[2])
+            };
+            let (elbow, wrist) = (bone("ulna.L"), bone("carpal_proximal.L"));
+            let along = wrist - elbow;
+            let (mut upper, mut lower) = (0.0_f32, 0.0_f32);
+            for (a, b) in p.body.rest_positions.iter().zip(&plain.body.rest_positions) {
+                let q = Vec3::from(*b) - elbow;
+                let t = q.dot(along) / along.length_squared();
+                if (q - along * t).length() < 0.08 {
+                    let moved = (Vec3::from(*a) - Vec3::from(*b)).length();
+                    if (0.1..0.4).contains(&t) {
+                        upper = upper.max(moved);
+                    } else if (0.75..0.95).contains(&t) {
+                        lower = lower.max(moved);
+                    }
+                }
+            }
+            assert!(upper > 0.002 && lower < 0.0005, "{name}: {upper} by the elbow, {lower} by the wrist");
+        }
+    }
+
     #[test]
     fn shapely_people_move_toward_cc0_waist_to_hip() {
         let space = shape_space();
