@@ -12,6 +12,7 @@ use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_people::{FaceMuscles, Side};
 use foreplay_motion::body::{BodyDriver, BodyNames, BodyPose, GENNY};
 use foreplay_motion::skeleton::{Globals as MotionGlobals, Skeleton as MotionSkeleton};
+use foreplay_people::grip::{Grasp, Handles, Hands, Place};
 use foreplay_people::motion::curl_hand;
 use foreplay_people::mover::{body_bones, pose_spec};
 use foreplay_people::Person;
@@ -51,7 +52,7 @@ const GENNY_ON_RIG: BodyNames<'static> = BodyNames {
 };
 
 /// Turns the T-pose's arm onto the rig's arm at rest.
-fn arm_rest(j: usize) -> Quat {
+pub(super) fn arm_rest(j: usize) -> Quat {
     use rig::*;
     match j {
         L_UARM | L_FARM | L_HAND | L_FING1 | L_FING2 | L_THUMB => Quat::from_rotation_z(-ARM_DROP),
@@ -119,6 +120,9 @@ pub struct PersonBody {
     curl: f32,
     src: MotionGlobals,
     pose: BodyPose,
+    hands: Option<Hands>,
+    /// The thing in the hands, in character space.
+    holds: Option<Grasp>,
 }
 
 impl std::fmt::Debug for PersonBody {
@@ -147,9 +151,10 @@ impl PersonBody {
             }
         }
         let skull = bone("skull")?;
+        let hands = Hands::new(&body.person);
         let skater = SkaterBody::new(&body.person);
         let astride = AstrideBody::new(&body.person);
-        Some((Self { body, driver, joints, skull, grip: 0.0, skater, astride, riding: BodyPose::default(), on_board: 0.0, curl: 0.3, src: MotionGlobals::default(), pose: BodyPose::default() }, sk))
+        Some((Self { body, driver, joints, skull, grip: 0.0, skater, astride, riding: BodyPose::default(), on_board: 0.0, curl: 0.3, src: MotionGlobals::default(), pose: BodyPose::default(), hands, holds: None }, sk))
     }
 
     /// Leg length over the motion skeleton's, for [`Rider::new`].
@@ -158,11 +163,12 @@ impl PersonBody {
     }
 
     /// Takes over the rig's pose and draws it. `grip`: the hands hold on to
-    /// something, so they must be where the rig's are. `rider`: they skate, and
+    /// something, so they must be where the rig's are. `thing`: what they hold
+    /// and where it is in character space. `rider`: they skate, and
     /// the whole body follows the board. `bike`: they ride, on such a perch in the
     /// frame of a bike that stands so in the world. `t`: game time, `dt` since the last call.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, g: &Globals, pose: &Pose, grip: bool, rider: Option<&Rider>, bike: Option<&(Perch, Mat4)>, model: Mat4, t: f32, dt: f32) -> Vec<DynDraw> {
+    pub fn draw(&mut self, g: &Globals, pose: &Pose, grip: bool, thing: Option<(Handles, Place)>, rider: Option<&Rider>, bike: Option<&(Perch, Mat4)>, model: Mat4, t: f32, dt: f32) -> Vec<DynDraw> {
         self.src.pos.clear();
         self.src.pos.extend_from_slice(&g.pos[HIPS..]);
         self.src.rot.clear();
@@ -189,10 +195,18 @@ impl PersonBody {
         if share > 0.0 && self.riding.world.len() == self.pose.world.len() {
             self.driver.mix(&self.riding, share, &mut self.pose);
         }
+        self.holds = thing.zip(self.hands.as_mut()).map(|((handles, place), hands)| hands.take(&self.driver, &mut self.pose, &handles, place));
         let mut spec = pose_spec(&self.driver, &self.pose, 0.0);
-        for (side, finger) in [(Side::Left, rig::L_FING1), (Side::Right, rig::R_FING1)] {
+        let busy = [0, 1].map(|k| self.holds.as_ref().is_some_and(|h| h.holds[k].is_some()));
+        if let Some(h) = &self.holds {
+            h.close(&mut spec);
+        }
+        for (side, finger, busy) in [(Side::Left, rig::L_FING1, busy[0]), (Side::Right, rig::R_FING1, busy[1])] {
+            if busy {
+                continue;
+            }
             // The rig's first finger joint bends 1.35 rad in a fist.
-            let fist = (pose.rot[finger].angle_between(Quat::IDENTITY) / 1.35).clamp(0.0, 1.0);
+            let fist = (pose.rot[finger].angle_between(Quat::IDENTITY) / 1.35).clamp(0.0, 1.3);
             curl_hand(&mut spec, side, fist + (self.curl - fist) * share);
         }
         self.body.live(&FaceMuscles::default(), t);
@@ -207,9 +221,21 @@ impl PersonBody {
         }
     }
 
+    /// Where the thing in the hands is, in character space.
+    pub fn thing(&self) -> Option<(Vec3, Quat)> {
+        self.holds.as_ref().map(|h| (h.at, h.turn))
+    }
+
     /// Where the person has joint `j` of the rig, in character space.
     pub fn joint(&self, j: usize) -> Option<Vec3> {
         self.joints[j].and_then(|b| self.pose.pos.get(b)).copied()
+    }
+
+    /// How the person's joint `j` of the rig is turned against joint `from`,
+    /// both from rest.
+    pub fn turn(&self, from: usize, j: usize) -> Option<Quat> {
+        let w = |j: usize| self.joints[j].and_then(|b| self.pose.world.get(b)).copied();
+        Some((w(from)?.inverse() * w(j)?).normalize())
     }
 
     /// Between the eyes, in character space.

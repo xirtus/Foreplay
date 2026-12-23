@@ -11,7 +11,6 @@ use foreplay_rail::bogie::{Centre, WheelSpec, axlebox, brake_block, coil_spring,
 use foreplay_rail::look::{self, of};
 use foreplay_rail::model::{Mesh, Model, boxed, corner_normals, plate_x, rect, rod, shift, turned};
 use foreplay_rail::track::{Ballast, Detail, TrackSpec, bay, bays, rails};
-use std::f32::consts::PI;
 
 /// Between the middles of a car's two trucks.
 pub const TRUCK_CENTRES: f64 = 13.59;
@@ -253,16 +252,41 @@ pub fn truck_model() -> Model {
     m
 }
 
+/// Radius of a wheel.
+pub const WHEEL: f64 = 0.432;
+
+/// A truck in our axes, its middle at the origin on the rails: what does not turn, and one axle
+/// with its wheels, its middle at the origin. Axles stand at half [`WHEELBASE`], [`WHEEL`] up.
+#[must_use]
+pub fn truck_parts() -> [Works; 2] {
+    let m = truck_model();
+    let mut out = [Works::default(), Works::default()];
+    let half = WHEELBASE * 0.5;
+    for p in &m.placed {
+        let s = &m.shapes[p.shape as usize];
+        let turning = matches!(s.name.as_str(), "tyre" | "wheel" | "axle");
+        let mut at = p.at;
+        if turning {
+            if at.translation.z < 0.0 {
+                continue;
+            }
+            at = Affine3A::from_translation(-Vec3::new(0.0, WHEEL as f32, half)) * at;
+        }
+        let w = &mut out[usize::from(turning)];
+        let c = coat_of(s.finish);
+        let shape = w.shape(mesh_of(&s.mesh, 38.0), c.finish);
+        put(w, shape, c, at, DVec3::ZERO, ahead());
+    }
+    out.iter_mut().for_each(Works::tidy);
+    out
+}
+
 /// The two trucks of a car, `rolled` metres along: wheels turn by it.
 pub(crate) fn trucks(w: &mut Works, rolled: f64) {
-    let mut m = truck_model();
-    let spin = Affine3A::from_rotation_x((rolled / 0.432) as f32 % (2.0 * PI));
-    let turning: Vec<bool> = m.placed.iter().map(|p| matches!(m.shapes[p.shape as usize].name.as_str(), "tyre" | "wheel" | "axle")).collect();
-    for (p, _) in m.placed.iter_mut().zip(turning).filter(|(_, t)| *t) {
-        let axle = Affine3A::from_translation(Vec3::new(0.0, 0.432, if p.at.translation.z > 0.0 { WHEELBASE * 0.5 } else { -WHEELBASE * 0.5 }));
-        p.at = axle * spin * axle.inverse() * p.at;
-    }
-    for x in [-TRUCK_CENTRES * 0.5, TRUCK_CENTRES * 0.5] {
-        lay(w, &m, DVec3::new(x, 0.0, 0.0), ahead());
-    }
+    let [frame, axle] = truck_parts();
+    let spin = DMat3::from_rotation_z(-(rolled / WHEEL) % std::f64::consts::TAU);
+    let mids = [-TRUCK_CENTRES * 0.5, TRUCK_CENTRES * 0.5];
+    w.set(&frame, mids.map(|x| (DVec3::new(x, 0.0, 0.0), DMat3::IDENTITY)));
+    let half = f64::from(WHEELBASE) * 0.5;
+    w.set(&axle, mids.iter().flat_map(|x| [-half, half].map(|a| (DVec3::new(x + a, WHEEL, 0.0), spin))));
 }

@@ -108,7 +108,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let place = frame * v.part_place(goes) * Mat4::from_translation(-zero);
             let tris: Vec<[u32; 3]> = p.mesh.tris.iter().copied().filter(|t| !paired || (p.mesh.points[t[0] as usize].x > 0.0) == left).collect();
             let points: Vec<Vec3> = p.mesh.points.iter().map(|x| place.transform_point3(*x)).collect();
-            paint::part(&mut scene, &points, &tris, &[], p.finish, &bike.car.trim);
+            paint::part(&mut scene, &p.name, &points, &p.mesh.points, &tris, &[], p.finish, &bike.car.trim);
         }
     }
 

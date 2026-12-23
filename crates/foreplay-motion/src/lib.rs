@@ -30,6 +30,7 @@
 
 pub mod body;
 pub mod bvh;
+pub mod combat;
 pub mod control;
 pub mod database;
 pub mod grow;
