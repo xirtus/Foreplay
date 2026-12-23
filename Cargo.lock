@@ -2380,6 +2380,8 @@ version = "1.1.0"
 dependencies = [
  "bevy_math",
  "foreplay-crumple",
+ "foreplay-flora",
+ "foreplay-terrain",
  "image",
  "rayon",
 ]

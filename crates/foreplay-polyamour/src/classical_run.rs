@@ -39,6 +39,10 @@ impl Run {
         }
         Self { pts, cum, closed }
     }
+    /// The corner points.
+    pub fn points(&self) -> &[DVec3] {
+        &self.pts
+    }
     pub fn length(&self) -> f64 {
         self.cum.last().copied().unwrap_or(0.0)
     }
