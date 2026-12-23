@@ -147,7 +147,10 @@ impl Rule {
     /// the end of the range, more if it is asked past it. Signed.
     #[must_use]
     pub fn strain(&self, turn: Quat) -> [f32; 3] {
-        let v = self.read(turn);
+        self.strain_at(self.read(turn))
+    }
+
+    fn strain_at(&self, v: [f32; 3]) -> [f32; 3] {
         let spans = self.at(v);
         std::array::from_fn(|i| over(v[i], spans[i].0, spans[i].1))
     }
@@ -315,17 +318,24 @@ impl Body {
         let lever = Mat3::from_cols(Vec3::X.cross(arm), Vec3::Y.cross(arm), Vec3::Z.cross(arm));
         // Pain and how it changes with a turn about each world axis.
         const E: f32 = 1e-2;
-        let hurts = |q: Quat| Vec3::from(r.strain(q).map(hurt));
-        let v = hurts(now);
+        let bent = r.read(now);
+        let v = Vec3::from(r.strain_at(bent).map(hurt));
+        // Half a turn away the numbers jump from one end to the other. That
+        // jump is no slope: count from where the joint is, by a small step.
+        let hurts = |q: Quat| {
+            let next = r.read(q);
+            Vec3::from(r.strain_at(std::array::from_fn(|i| bent[i] + wrap(next[i] - bent[i]).clamp(-4.0 * E, 4.0 * E))).map(hurt))
+        };
         let slope = Mat3::from_cols_array_2d(&[Vec3::X, Vec3::Y, Vec3::Z].map(|a| {
             let a = base.inverse() * a;
             let [up, down] = [E, -E].map(|e| hurts(Quat::from_axis_angle(a, e) * now));
             ((up - down) / (2.0 * E)).to_array()
         }));
         let gone = base * (now * asked.inverse()).to_scaled_axis();
+        // Pain can outweigh ease a hundred million times, too much for f32.
         let cost = Mat3::from_diagonal(Vec3::splat(r.stiff)) + slope.transpose() * slope * PAIN;
         let push = gone * r.stiff + slope.transpose() * v * PAIN;
-        Some(Way { joint: j, lever, soft: cost.inverse(), push })
+        Some(Way { joint: j, lever, soft: cost.as_dmat3().inverse().as_mat3(), push })
     }
 }
 
@@ -388,6 +398,37 @@ pub fn human(name: &str) -> Option<Rule> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// However wrongly a limb is turned when it starts, it finds a way and
+    /// nothing blows up. Half a turn off is the worst case.
+    #[test]
+    fn a_limb_turned_right_round_still_finds_its_way() {
+        let sk = crate::own::skeleton();
+        let body = Body::human(&sk);
+        let j = |n: &str| sk.find(&[n]).unwrap();
+        let mut s = 7u64;
+        let mut dice = || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            (s >> 40) as f32 / (1u64 << 23) as f32 - 1.0
+        };
+        for i in 0..20_000 {
+            let (top, tip) = [("LeftLeg", "LeftFoot"), ("LeftShoulder", "LeftHand"), ("RightShoulder", "RightHand")][i % 3];
+            let (chain, tip) = (body.chain(j(top), j(tip)), j(tip));
+            let mut rot = vec![Quat::IDENTITY; sk.len()];
+            for k in &chain {
+                let way = Vec3::new(dice(), dice(), dice()).normalize_or(Vec3::Y);
+                let far = if i % 2 == 0 { std::f32::consts::PI + 1e-3 * dice() } else { 3.2 * dice() };
+                rot[*k] = Quat::from_axis_angle(if i % 4 == 0 { way.round().normalize_or(Vec3::Y) } else { way }, far);
+            }
+            let mut g = Globals::default();
+            sk.fk(Vec3::Y, &rot, &mut g);
+            let to = g.pos[chain[0]] + Vec3::new(dice(), dice(), dice()) * 0.6;
+            body.reach(&mut g, &chain, tip, to, &[]);
+            assert!(g.pos.iter().all(|p| p.is_finite()), "{i} {tip} {rot:?}");
+        }
+    }
 
     fn all() -> Vec<(String, Rule)> {
         ["Spine", "Chest", "Neck"].map(String::from).into_iter()
