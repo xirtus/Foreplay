@@ -619,7 +619,7 @@ fn main() {
     let mut skin: Vec<Vec3> = living.settle(&body).iter().map(|p| Vec3::from(*p)).collect();
     let out = foreplay_persona::face_space::vertex_normals(&skin, person.triangles());
     let fit_at: Vec<Vec<Vec3>> = fits.iter().map(|f| f.0.on(&skin)).collect();
-    d.cloth.tuck(&mut skin, &out, 0.0025);
+    d.cloth.tuck(&mut skin, &out, 0.006);
     fits.iter().for_each(|f| f.0.tuck(&mut skin, 0.0045));
     let fit_looks: Vec<_> = fits.iter().map(|(f, bolt, c)| {
         move |t: usize, b: Vec3, px: f32| {

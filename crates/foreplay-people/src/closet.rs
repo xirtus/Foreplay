@@ -115,9 +115,10 @@ const fn made(name: &'static str, design: Design, fabric: Fabric, cloth: &'stati
 const VEE: Top = Top::Neck { line: Line::Vee, wide: 0.085, front: 0.165, back: 0.016 };
 const SHIRT_NECK: Top = Top::Neck { line: Line::Round, wide: 0.076, front: 0.075, back: 0.012 };
 
-pub const CLOSET: [Garment; 41] = [
+pub const CLOSET: [Garment; 42] = [
     // tops
     made("t-shirt", top(round(0.090, 0.092), sleeve(0.35, 0.06), 0.25, 0.12, hem(0.52, 0.0)), Fabric::JERSEY, "jersey", same(WHITE), &[Trim::Neckband(0.018)], 0.1),
+    made("black t-shirt", top(round(0.090, 0.092), sleeve(0.35, 0.05), 0.4, 0.10, hem(0.52, 0.0)), Fabric::JERSEY, "jersey", same([0.022, 0.022, 0.024]), &[Trim::Neckband(0.018)], 0.2),
     made("boxy t-shirt", top(round(0.092, 0.080), sleeve(0.45, 0.13), 0.0, 0.26, hem(0.57, 0.0)), Fabric::JERSEY, "jersey", same([0.16, 0.115, 0.075]), &[Trim::Neckband(0.024)], 0.3),
     made("baby tee", top(round(0.095, 0.085), sleeve(0.24, 0.02), 0.7, 0.05, hem(0.16, 0.0)), Fabric::JERSEY, "jersey", same([0.60, 0.22, 0.27]), &[Trim::Neckband(0.012)], 0.4),
     made("tank top", top(round(0.100, 0.150), Arms::Strap(0.035), 0.8, -0.03, hem(0.37, 0.0)), Fabric::JERSEY, "rib knit", same(WHITE), &[], 0.2),
@@ -138,14 +139,14 @@ pub const CLOSET: [Garment; 41] = [
     made("zip hoodie", Design { elastic: RIBBED, ..top(round(0.096, 0.110), sleeve(1.0, 0.13), 0.05, 0.24, hem(0.47, 0.0)) }, Fabric::FLEECE, "jersey", same(CHARCOAL), &[Trim::Hood(0.20), Trim::Zip, Trim::Muff], 0.2),
     made("denim jacket", Design { elastic: Elastic { hem: 0.93, cuff: 0.9, deep: 0.04, ..NONE }, ..top(SHIRT_NECK, sleeve(1.0, 0.10), 0.2, 0.22, hem(0.17, 0.0)) }, Fabric::DENIM, "denim", INDIGO, &[Trim::Collar(0.026, 0.058, 0.022), Trim::Buttons(0.080), Trim::ChestPocket(0.12, 0.17)], 0.4),
     made("leather jacket", Design { open: 0.10, elastic: NONE, ..top(Top::Neck { line: Line::Vee, wide: 0.084, front: 0.17, back: 0.012 }, sleeve(1.0, 0.09), 0.4, 0.18, hem(0.45, 0.0)) }, Fabric::LEATHER, "hide", same([0.016, 0.014, 0.013]), &[Trim::Lapels(0.075), Trim::Collar(0.024, 0.048, 0.010)], 0.7),
-    made("suit jacket", Design { open: 0.014, ..top(Top::Neck { line: Line::Vee, wide: 0.082, front: 0.33, back: 0.010 }, sleeve(0.98, 0.07), 0.55, 0.20, hem(0.74, 0.06)) }, Fabric::SUITING, "wool twill", [NAVY, [0.015, 0.020, 0.036]], &[Trim::Lapels(0.082), Trim::Collar(0.026, 0.040, 0.004), Trim::SidePockets], 0.9),
-    made("body armour", top(round(0.092, 0.085), Arms::Strap(0.060), 0.7, 0.13, hem(-0.02, 0.0)), Fabric::DENIM, "canvas", same([0.052, 0.056, 0.036]), &[Trim::Plates], 0.2),
+    made("suit jacket", Design { open: 0.014, ..top(Top::Neck { line: Line::Vee, wide: 0.082, front: 0.33, back: 0.010 }, sleeve(0.93, 0.05), 0.75, 0.15, hem(0.72, 0.06)) }, Fabric::SUITING, "wool twill", [NAVY, [0.015, 0.020, 0.036]], &[Trim::Lapels(0.082), Trim::Collar(0.026, 0.040, 0.004), Trim::SidePockets], 0.9),
+    made("body armour", top(round(0.088, 0.075), Arms::Strap(0.050), 0.6, 0.17, hem(0.30, 0.0)), Fabric::DENIM, "canvas", same([0.052, 0.056, 0.036]), &[Trim::Plates], 0.2),
     // trousers, shorts, skirts
     made("cargo pants", bottom(-0.035, 0.45, 0.06, legs(3.0, 0.25, 0.12, 0.02)), Fabric::TWILL, "canvas", same([0.085, 0.078, 0.050]), &[Trim::Dress, Trim::Cargo, Trim::Belt([0.020, 0.018, 0.016])], 0.1),
     made("jeans", bottom(-0.040, 0.8, 0.03, legs(3.0, 0.55, 0.06, 0.0)), Fabric::DENIM, "denim", INDIGO, &[Trim::Jeans], 0.2),
     made("ripped jeans", bottom(-0.045, 0.9, 0.01, legs(3.0, 0.85, 0.035, 0.0)), Fabric::DENIM, "ripped denim", [[0.085, 0.130, 0.215], [0.60, 0.60, 0.57]], &[Trim::Jeans], 0.4),
     made("cords", bottom(-0.035, 0.6, 0.05, legs(3.0, 0.25, 0.10, 0.04)), Fabric::CORDUROY, "corduroy", [[0.22, 0.095, 0.030], [0.10, 0.045, 0.016]], &[Trim::Jeans, Trim::Belt([0.060, 0.026, 0.012])], 0.3),
-    made("dress pants", bottom(-0.025, 0.6, 0.06, legs(3.05, 0.45, 0.10, 0.0)), Fabric::SUITING, "wool twill", [NAVY, [0.015, 0.020, 0.036]], &[Trim::Dress, Trim::Belt([0.045, 0.018, 0.009])], 0.8),
+    made("dress pants", bottom(-0.025, 0.7, 0.05, legs(2.98, 0.50, 0.08, 0.0)), Fabric::SUITING, "wool twill", [NAVY, [0.015, 0.020, 0.036]], &[Trim::Dress, Trim::Belt([0.045, 0.018, 0.009])], 0.8),
     made("capris", bottom(0.02, 0.85, 0.03, legs(2.55, 0.75, 0.05, 0.0)), Fabric::TWILL, "canvas", same([0.52, 0.44, 0.31]), &[Trim::Dress], 0.4),
     made("sweatpants", Design { elastic: Elastic { waist: 0.86, hem: 0.62, deep: 0.05, ..NONE }, ..bottom(-0.030, 0.2, 0.10, legs(2.98, 0.35, 0.14, 0.02)) }, Fabric::FLEECE, "jersey", same([0.24, 0.245, 0.25]), &[], 0.0),
     made("shorts", bottom(-0.035, 0.5, 0.05, legs(1.75, 0.1, 0.13, 0.03)), Fabric::TWILL, "canvas", same([0.36, 0.28, 0.17]), &[Trim::Dress], 0.2),
@@ -397,7 +398,7 @@ pub fn footwear(name: &str) -> Option<&'static Footwear> {
 
 /// Things that go together, inner first, and the shoes to them.
 pub const OUTFITS: [(&str, &[&str], &str); 19] = [
-    ("guard", &["cargo pants", "t-shirt", "body armour"], "combat boots"),
+    ("guard", &["cargo pants", "black t-shirt", "body armour"], "combat boots"),
     ("everyday", &["jeans", "t-shirt"], "court sneakers"),
     ("hawaii", &["shorts", "hawaiian shirt"], "canvas high tops"),
     ("office", &["dress shirt", "dress pants"], "brown derbies"),
@@ -407,7 +408,7 @@ pub const OUTFITS: [(&str, &[&str], &str); 19] = [
     ("gym", &["sweatpants", "zip hoodie"], "runners"),
     ("winter", &["cords", "fisherman sweater"], "work boots"),
     ("cabin", &["jeans", "nordic sweater"], "chelsea boots"),
-    ("denim", &["cords", "t-shirt", "denim jacket"], "combat boots"),
+    ("denim", &["cords", "black t-shirt", "denim jacket"], "combat boots"),
     ("skater", &["skater skirt", "baby tee"], "skate shoes"),
     ("summer", &["sun dress"], "ballet flats"),
     ("evening", &["slip dress"], "red flats"),
@@ -535,13 +536,21 @@ impl Garment {
                 }
                 Trim::Muff => {
                     let y = low + 0.060;
-                    out.extend(lay.patch(&[Vec2::new(-0.175, y), Vec2::new(0.175, y), Vec2::new(0.175, y + 0.075), Vec2::new(0.105, y + 0.205), Vec2::new(-0.105, y + 0.205), Vec2::new(-0.175, y + 0.075)], false, thick, 0.006, 0.010, Stuff::Cloth));
+let whole = [Vec2::new(-0.175, y), Vec2::new(0.175, y), Vec2::new(0.175, y + 0.075), Vec2::new(0.105, y + 0.205), Vec2::new(-0.105, y + 0.205), Vec2::new(-0.175, y + 0.075)];
+                    if self.trims.contains(&Trim::Zip) {
+                        // two, one on each side of the zip
+                        for side in [-1.0f32, 1.0] {
+                            out.extend(lay.patch(&whole.map(|p| Vec2::new((p.x * side).max(0.014) * side, p.y)).into_iter().fold(vec![], |mut v: Vec<Vec2>, p| { if v.last().is_none_or(|l| l.distance(p) > 0.004) { v.push(p) } v }), false, thick, 0.006, 0.010, Stuff::Cloth));
+                        }
+                    } else {
+                        out.extend(lay.patch(&whole, false, thick, 0.006, 0.010, Stuff::Cloth));
+                    }
                 }
                 Trim::SidePockets => {
                     for x in [-0.125f32, 0.125] {
                         out.extend(lay.patch(&rect(Vec2::new(x, m.waist - 0.085), 0.072, 0.026), false, thick, 0.0, 0.007, Stuff::Cloth));
                     }
-                    for y in [m.waist + 0.005, m.waist - 0.095] {
+                    for y in [m.waist + 0.005, m.waist - 0.055] {
                         out.extend(lay.button(Vec2::new(self.design.open * 0.5 + 0.018, y), false, 0.0095, thick * 0.4, Stuff::Button));
                     }
                 }

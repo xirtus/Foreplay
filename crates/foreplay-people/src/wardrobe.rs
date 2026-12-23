@@ -31,6 +31,8 @@ pub struct Worn {
     pub point: usize,
     pub triangle: usize,
     fabric: Fabric,
+    /// Where an open front is buttoned, on the pattern: half the gap, and the heights.
+    button: Option<(f32, [f32; 2])>,
 }
 
 /// A person's clothes.
@@ -106,6 +108,10 @@ impl Dressed {
             sewn.at.iter_mut().for_each(|p| p.y += 0.018 * ((p.y - chest) / 0.08).clamp(0.0, 1.0));
         }
         self.add(Cut::Made(design.top), sewn, fabric);
+        // a narrow gap is there to be closed
+        if design.open > 0.0 && design.open < 0.05 && let Some(w) = self.worn.last_mut() {
+            w.button = Some((design.open * 0.5, [self.measures.waist + 0.005, self.measures.waist - 0.055]));
+        }
     }
 
     /// As [`Self::put_on`], for a [`Design`].
@@ -153,7 +159,7 @@ impl Dressed {
     fn add(&mut self, cut: Cut, sewn: Sewn, fabric: &Fabric) {
         let triangle = self.cloth.tris.len();
         let point = self.cloth.wear(&sewn, fabric);
-        self.worn.push(Worn { cut, sewn, point, triangle, fabric: *fabric });
+        self.worn.push(Worn { cut, sewn, point, triangle, fabric: *fabric, button: None });
     }
 
     /// Puts on one more garment over the others and lets it settle. Do this
@@ -182,14 +188,22 @@ impl Dressed {
     /// Trousers hang on their waistband, dungarees on their straps.
     fn hold(&mut self, which: usize) {
         let w = &self.worn[which];
+        if let Some((gap, heights)) = w.button {
+            for y in heights {
+                let near = |x: f32| w.sewn.tris.iter().zip(&w.sewn.flat).zip(&w.sewn.back).filter(|(_, b)| !**b).flat_map(|((t, q), _)| (0..3).map(|k| (t[k], q[k]))).min_by(|a, b| a.1.distance(Vec2::new(x, y)).total_cmp(&b.1.distance(Vec2::new(x, y)))).map(|p| p.0 + w.point as u32);
+                if let (Some(a), Some(b)) = (near(-gap), near(gap)) {
+                    self.cloth.button(a, b, 0.004);
+                }
+            }
+        }
         let top = w.sewn.flat.iter().flatten().map(|p| p.y).fold(f32::MIN, f32::max);
         let waist = self.measures.waist;
         let grips = |p: Vec2, open: f32| match w.cut {
             Cut::Trousers | Cut::Made(Top::Waist { .. }) => p.y > top - 0.025,
             // silicone along the edge
             Cut::Made(Top::Tube { .. }) => open < 0.016 && p.y > waist,
-            // where the straps button on
-            Cut::Made(Top::Bib { wide, high, back }) => (p.y > waist + high - 0.03 && p.x.abs() > wide - 0.035) || (p.y > waist + back - 0.02 && p.y < waist + back + 0.004 && p.x.abs() < wide * 0.42),
+            // along the top of the bib, which the straps hold up
+            Cut::Made(Top::Bib { wide, high, back }) => (p.y > waist + high - 0.03 && p.x.abs() < wide + 0.01) || (p.y > waist + back - 0.02 && p.y < waist + back + 0.004 && p.x.abs() < wide * 0.42),
             _ => false,
         };
         let mut band: Vec<u32> = w.sewn.tris.iter().zip(&w.sewn.flat).flat_map(|(t, q)| (0..3).filter(|k| grips(q[*k], w.sewn.edge[t[*k] as usize][0])).map(|k| t[k] + w.point as u32)).collect();

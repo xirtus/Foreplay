@@ -2,7 +2,7 @@
   "id": "drape",
   "name": "Wardrobe",
   "category": "character",
-  "summary": "A whole wardrobe from numbers: one pattern grammar cuts shirts, dresses, trousers, hoodies, jackets, overalls and armour vests to each person, with collars, pockets, buttons, zips, belts and ties; swimwear, underwear and leggings cut from the skin that follow any pose with no solver; and shoes built on a last of the wearer's foot. 41 garments, 20 close pieces, 14 shoes and 19 outfits, from the sofa to a night out. The sewn clothes have real folds that never pass through each other but are slow (about a third of a second a frame on a processor), so they are for pictures and films; crowds take LooseGarment.",
+  "summary": "A whole wardrobe from numbers: one pattern grammar cuts shirts, dresses, trousers, hoodies, jackets, overalls and armour vests to each person, with collars, pockets, buttons, zips, belts and ties; swimwear, underwear and leggings cut from the skin that follow any pose with no solver; and shoes built on a last of the wearer's foot. 42 garments, 20 close pieces, 14 shoes and 19 outfits, from the sofa to a night out. The sewn clothes have real folds that never pass through each other but are slow (about a third of a second a frame on a processor), so they are for pictures and films; crowds take LooseGarment.",
   "status": "experimental",
   "crate": "foreplay-drape",
   "paths": [

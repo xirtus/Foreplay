@@ -119,6 +119,8 @@ pub struct Cloth {
     rub: Vec<[f32; 2]>,
     /// Bands that hold on to the body: point, triangle, weights, how far off.
     held: Vec<(u32, u32, Vec3, f32)>,
+    /// Pairs of points buttoned together, and how far apart they may be.
+    buttons: Vec<(u32, u32, f32)>,
     /// Which way the skin faced that each point last lay on.
     side: Vec<Vec3>,
     /// Length of an edge.
@@ -272,7 +274,13 @@ impl Cloth {
         gathered.iter().for_each(|(t, [u, v])| (self.weave[*t].u, self.weave[*t].v) = (*u, *v));
     }
 
+    /// Buttons two points together: they come no further apart than `far`.
+    pub fn button(&mut self, i: u32, j: u32, far: f32) {
+        self.buttons.push((i, j, far));
+    }
+
     pub fn let_go(&mut self) {
+        self.buttons.clear();
         self.held.clear();
     }
 
@@ -352,6 +360,16 @@ impl Cloth {
                 let out = (q[1] - q[0]).cross(q[2] - q[0]).normalize_or(Vec3::Y);
                 let p = &mut self.at[*i as usize];
                 *p += (blend(q, *w) + out * *off - *p) * 0.25;
+            }
+            for (i, j, far) in &self.buttons {
+                let (i, j) = (*i as usize, *j as usize);
+                let d = self.at[j] - self.at[i];
+                let more = d.length() - far;
+                if more > 0.0 {
+                    let pull = d.normalize_or_zero() * (more * 0.2);
+                    self.at[i] += pull;
+                    self.at[j] -= pull;
+                }
             }
             self.keep_apart(&near, &was);
             self.stop_short(&near, &was, all);

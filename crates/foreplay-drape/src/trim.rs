@@ -90,7 +90,7 @@ impl<'a> Lay<'a> {
     pub fn spot(&self, p: Vec2, back: bool) -> Option<(Vec3, Vec3)> {
         let c = (p / CELL).floor();
         let mut best: Option<(f32, usize, Vec3)> = None;
-        for r in 0..4i32 {
+        for r in 0..7i32 {
             for x in -r..=r {
                 for y in -r..=r {
                     if x.abs().max(y.abs()) != r {
