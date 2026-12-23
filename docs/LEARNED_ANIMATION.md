@@ -176,6 +176,26 @@ foot that stands too far back comes up on its ball before the hips drop. Scale t
 database by `leg_ratio` first, so strides fit the person. Genny people's toes
 now bend at the ball of the foot, so heels can lift.
 
+### Joints that never break (`joints.rs`)
+
+Whatever asks for a pose (a clip, a foot lock, a slope, a skateboard), `BodyDriver` keeps the
+ankles and toes of every person it drives inside human limits, as its last step. The limits
+are soft: free over the everyday range, then stiffer up to 46° up, 52° down, 33° to the side
+and 38° round. Past them the foot tips about its ball: the heel comes up, the toes stay flat
+and the foot does not slide. Knees fold no further than flesh lets them.
+
+`joints::limit(joint, left, turn)` gives the same for any pose: rotation in, rotation out, for
+neck, shoulder, elbow, wrist, hip, knee, ankle and toes. `BodyDriver::ankles` and
+`Mover::ankles` say how far the ankles are bent, and `Ankle::is_human` checks it in tests.
+
+Worst ankle bend over 14 s of standing, walking, turning, running, sprinting and stopping, on
+eight people and styles (`cargo test -p foreplay-people --test people -- --nocapture`):
+
+| | up | down | sideways | round | planted slide |
+|---|---|---|---|---|---|
+| before | 86° | 78° | 105° | 108° | 2.1 to 3.2 cm/s |
+| with the limits | 45° | 50° | 33° | 38° | 2.2 to 3.3 cm/s |
+
 ### Measured on a Genny person
 
 Same 19 s wish script, same 28 recorded clips (with mirrors), slide measured
