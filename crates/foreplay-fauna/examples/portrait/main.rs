@@ -1,10 +1,11 @@
 //! Portraits: one animal in the light it lives in.
 //!
-//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [jelly|jelly-near|flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|otter|otter-head|otter-side|otter-bare|flamingo|flamingo-head|flamingo-feet|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
+//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [garibaldi|garibaldi-head|jelly|jelly-near|flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|otter|otter-head|otter-side|otter-bare|flamingo|flamingo-head|flamingo-feet|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
 
 mod camel;
 mod down;
 mod flamingo;
+mod garibaldi;
 mod hummingbird;
 mod hummingbird_inside;
 mod jelly;
@@ -308,6 +309,9 @@ fn main() {
     let h = w * 3 / 4;
     if what.starts_with("camel") {
         return desert(&out, &what, (w, h), rays);
+    }
+    if what.starts_with("garibaldi") {
+        return reef(&out, &what, (w, h), rays);
     }
     if what.starts_with("jelly") {
         return deep(&out, &what, (w, h), rays);
@@ -867,4 +871,56 @@ fn deep(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let pic = scene.glow(&lens, (w, h), rays, 0.34);
     println!("{:.1} s", start.elapsed().as_secs_f32());
     save(out, &pic, w, 1.0);
+}
+
+fn reef(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
+    let start = std::time::Instant::now();
+    let fish = garibaldi::Garibaldi::new(&mut Rng(3));
+    println!("{} triangles", fish.tris.len());
+    let (from, to, view, open) = match what {
+        "garibaldi-head" => (vec3(-1.5, 0.35, 4.6), vec3(0.17, 0.025, 0.05), 0.095, 0.030),
+        _ => (vec3(-1.3, 0.45, 4.6), vec3(0.60, 0.0, 0.03), 0.225, 0.040),
+    };
+    let sky = |d: Vec3| {
+        let up = vec3(0.30, 0.62, 0.60) * 1.25;
+        let level = vec3(0.045, 0.150, 0.150);
+        let down = vec3(0.030, 0.050, 0.045);
+        if d.y > 0.0 {
+            level.lerp(up, smooth(0.05, 0.9, d.y))
+        } else {
+            level.lerp(down, smooth(0.0, -0.6, d.y))
+        }
+    };
+    let backdrop = |d: Vec3| {
+        let k = smooth(-0.30, 0.10, d.y);
+        vec3(0.012, 0.055, 0.060).lerp(vec3(0.050, 0.205, 0.200), k)
+    };
+    // The way back to the eye takes red first, then the rest.
+    let eye = to + from;
+    let near = from.length();
+    let matter = |k: u16, c: &Corner, _: bool, fine: f32| {
+        let mut m = fish.matter(k, c, fine)?;
+        let far = (c.p.distance(eye) - near - 0.4).max(0.0);
+        if fine > 0.0 && far > 0.0 {
+            let murk = 1.0 - (-0.30 * far).exp();
+            m.colour = m.colour.lerp(vec3(0.030, 0.110, 0.110), murk);
+        }
+        Some(m)
+    };
+    let sun = (
+        vec3(-0.35, 0.85, 0.52),
+        vec3(3.0, 3.3, 2.9) * PI * 0.62,
+        0.05,
+    );
+    let scene = Scene::new(fish.tris.clone(), &matter, &sky, &backdrop, sun);
+    let lens = Lens {
+        eye,
+        to,
+        view,
+        open,
+        focus: near - 0.10,
+    };
+    let pic = scene.picture(&lens, (w, h), rays);
+    println!("{:.1} s", start.elapsed().as_secs_f32());
+    save(out, &pic, w, 0.72);
 }
