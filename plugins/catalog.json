@@ -2419,7 +2419,15 @@
       "Fatigue",
       "BodyMotion",
       "LivingBody",
-      "people::FlexingBody"
+      "people::FlexingBody",
+      "PhysiologySnapshot",
+      "OrganCoupling",
+      "PelvicTissueDrive",
+      "RegionalPlugin",
+      "Physiology::snapshot",
+      "Physiology::advance_with_plugins",
+      "LivingBody::step_with_plugins",
+      "people::FlexingBody::step_with_plugins"
     ],
     "used_by": [],
     "controls": {},
@@ -2437,7 +2445,7 @@
     "docs": [
       "docs/people/physiology.md"
     ],
-    "repo": "",
+    "repo": "https://github.com/xirtus/genny",
     "notes": "Not tagged sandbox on purpose: games do not load it, both because its licence is GPL-3.0-only and because a game wants foreplay-skin's cheap Vitals instead. Every number beside its published value: cargo run --release -p foreplay-physiology --example physiology_log. Checks against the papers: cargo test -p foreplay-physiology."
   },
   {

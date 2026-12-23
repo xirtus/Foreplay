@@ -125,6 +125,55 @@ would stop well before that. The load is worked out as if every moment were held
 still, so the effort of speeding a weight up is missing, and the stomach muscles
 come out too strong for the little a sit-up asks of them (0.17).
 
+## Regional & Pelvis Anatomy Plugin Contract
+
+External regional physiology and anatomy plugins (for example an external
+**`genny-pelvis`** crate) attach to `Physiology` through the mesh-free
+`foreplay_physiology::plugin` contract without editing core organ loops or
+drifting any published reference benchmark.
+
+### Licence Boundary
+
+`foreplay-physiology` is **`GPL-3.0-only`**. External plugins that depend on
+it (such as `genny-pelvis` in `https://github.com/xirtus/genny`) must likewise
+be **`GPL-3.0-only`**. Permissive crates (`foreplay-skin`, `foreplay-anatomy`,
+`foreplay-people`) never depend on `foreplay-physiology` or any pelvis plugin;
+coupling only flows inward from the GPL-3.0-only layer.
+
+### Types & Entry Points
+
+| Item | Role |
+| --- | --- |
+| `PhysiologySnapshot` | Read-only state handed to every plugin per substep (`who`, `map_mmhg`, `cvp_mmhg`, `heart_bpm`, `cardiac_output_l_min`, `blood_volume_l`, `sympathetic`, `vagal`, `core_c`, `sao2`, `paco2_mmhg`, `lactate_mmol`, `ph`, `trunk_effort`, `trunk_capacity`, `hip_effort`, `hip_capacity`, `upright`, `fear`). Note: `vagal` is derived as `1.0 - sympathetic`; `hip_effort`/`hip_capacity` read `Group::Knee` (which covers `glutes`, `hip_flexors`, and `adductors` in `people::joint_of`); `blood_volume_l` is effective central blood volume after subtracting currently pooled blood. |
+| `OrganCoupling` | Sanitized return struct fed back into the closed loop each substep: `extra_flow_l_min` (`0.0..=2.0`, routed into `Bed::Other` demand/conductance), `pooled_blood_l` (`0.0..=0.5`, transient venous sequestration subtracted via `Circulation::add_fluid` without counting as blood loss and returned exactly when pooling drops), `extra_vo2_l_min` (`0.0..=2.0`, routed into `Bed::Other` before the `VO2max` ceiling), `sympathetic_delta` (`-1.0..=1.0`), `vagal_delta` (`-1.0..=1.0`), `ventilation_drive` (`0.0..=2.0`), and `pelvic_floor_effort` (`0.0..=1.0`, coupled into `Group::Trunk` fatigue/bracing). Non-finite values sanitize to `0.0`. |
+| `PelvicTissueDrive` | Mesh-free output bundle for `genny-tissue`, `foreplay-people::Jiggle`, and `foreplay-skin` shaders: `perfusion`, `engorgement`, `compliance_scale` (`> 0.0`, default `1.0`), `moisture`, `temp_delta_c`, `color_shift`, `pelvic_floor_tone`. |
+| `RegionalPlugin` | Trait with `id(&self) -> &'static str`, `step(&mut self, dt: f32, snap: &PhysiologySnapshot) -> OrganCoupling`, and default `tissue_drive(&self) -> Option<PelvicTissueDrive>`. |
+| `Physiology::advance_with_plugins` | Steps all plugins per 0.1 s substep, applies pooled volume deltas, routes coupling through `Circulation::step_with_coupling` and `Breathing::step_with_drive`, and returns the first sanitized `PelvicTissueDrive`. `Physiology::advance()` stays behavior-identical. |
+| `LivingBody::step_with_plugins` | `skin` feature wrapper forwarding plugins into `Physiology::advance_with_plugins`. |
+| `people::FlexingBody::step_with_plugins` | `people` feature wrapper forwarding plugins into `Physiology::advance_with_plugins` and returning `(Bulge, Option<PelvicTissueDrive>)`. |
+
+### Verified `foreplay-anatomy` Pelvic Anchors
+
+Verified directly against `crates/foreplay-anatomy/src/skeleton.rs` and
+`crates/foreplay-anatomy/src/landmarks.rs`:
+
+* **Bones (exact bone names):**
+  * Axial: `sacrum`, `coccyx`
+  * Bilateral (`.L` / `.R` suffix): `ilium.L`, `ilium.R`, `ischium.L`,
+    `ischium.R`, `pubis.L`, `pubis.R` (plus `femur.L` / `femur.R` parented to
+    `ilium.{L,R}`)
+* **Landmarks (`LandmarkId` / string key / side / anchor bone):**
+  * `SacrumDorsum` (`"sacrum_dorsum"`, centre, `sacrum`)
+  * `Coccyx` (`"coccyx"`, centre, `coccyx`)
+  * `IliacCrest` (`"iliac_crest"`, bilateral, `ilium.{L,R}`)
+  * `AnteriorSuperiorIliacSpine` (`"anterior_superior_iliac_spine"`, bilateral, `ilium.{L,R}`)
+  * `PosteriorSuperiorIliacSpine` (`"posterior_superior_iliac_spine"`, bilateral, `ilium.{L,R}`)
+  * `AnteriorInferiorIliacSpine` (`"anterior_inferior_iliac_spine"`, bilateral, `ilium.{L,R}`)
+  * `GlutealSurfaceIlium` (`"gluteal_surface_ilium"`, bilateral, `ilium.{L,R}`)
+  * `PubicCrest` (`"pubic_crest"`, bilateral, `pubis.{L,R}`)
+  * `IschialTuberosity` (`"ischial_tuberosity"`, bilateral, `ischium.{L,R}`)
+  * `GreaterTrochanter` (`"greater_trochanter"`, bilateral, `femur.{L,R}`)
+
 ## What it does not do
 
 * No pulsatile pressure wave, no valves, no chambers: the circulation is mean

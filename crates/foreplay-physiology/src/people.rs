@@ -11,7 +11,7 @@
 //! It is tension under the skin and not `JiggleControls::firmness`, because
 //! that dial stiffens fat too, and tensing a thigh does not firm a belly.
 
-use crate::{Activity, GROUPS, Group, Physiology, Subject};
+use crate::{Activity, GROUPS, Group, PelvicTissueDrive, Physiology, RegionalPlugin, Subject};
 use foreplay_people::{Bulge, Flex, Load, MUSCLE_GROUPS, MuscleRig, MuscleState, Person, PoseSpec};
 
 /// The joint whose endurance a muscle group is counted with.
@@ -91,6 +91,43 @@ impl FlexingBody {
         load: Option<&Load>,
         doing: &Activity,
     ) -> Result<Bulge, foreplay_people::PersonError> {
+        let (bulge, _) =
+            self.step_inner(dt, person, rig, pose, flex, load, doing, None)?;
+        Ok(bulge)
+    }
+
+    /// Same as [`Self::step`], additionally stepping regional plugins each
+    /// substep and returning any sanitized [`PelvicTissueDrive`].
+    ///
+    /// # Errors
+    /// When the pose does not fit the person's skeleton.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_with_plugins(
+        &mut self,
+        dt: f32,
+        person: &Person,
+        rig: &MuscleRig,
+        pose: &PoseSpec,
+        flex: &Flex,
+        load: Option<&Load>,
+        doing: &Activity,
+        plugins: &mut [&mut dyn RegionalPlugin],
+    ) -> Result<(Bulge, Option<PelvicTissueDrive>), foreplay_people::PersonError> {
+        self.step_inner(dt, person, rig, pose, flex, load, doing, Some(plugins))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn step_inner(
+        &mut self,
+        dt: f32,
+        person: &Person,
+        rig: &MuscleRig,
+        pose: &PoseSpec,
+        flex: &Flex,
+        load: Option<&Load>,
+        doing: &Activity,
+        plugins: Option<&mut [&mut dyn RegionalPlugin]>,
+    ) -> Result<(Bulge, Option<PelvicTissueDrive>), foreplay_people::PersonError> {
         let mats = person.bone_matrices(pose)?;
         let mut states = rig.read(person, &mats, flex, load);
         let mut doing = *doing;
@@ -101,7 +138,13 @@ impl FlexingBody {
         {
             *e = e.max(asked);
         }
-        self.inside.advance(dt, &doing);
+        let drive = match plugins {
+            Some(plugins) => self.inside.advance_with_plugins(dt, &doing, plugins),
+            None => {
+                self.inside.advance(dt, &doing);
+                None
+            }
+        };
         // A flex on purpose fades as the muscle tires, and its bulge with it.
         let mut left = *flex;
         for (name, sides) in MUSCLE_GROUPS.iter().zip(&mut left) {
@@ -113,6 +156,6 @@ impl FlexingBody {
             let joint = joint_of(MUSCLE_GROUPS[strand.group]);
             state.effort = state.effort.min(self.inside.fatigue[joint].capacity());
         }
-        Ok(rig.bulge(&mats, &states))
+        Ok((rig.bulge(&mats, &states), drive))
     }
 }
