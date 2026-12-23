@@ -223,6 +223,8 @@ pub fn colosseum(s: &ColosseumSpec) -> Result<BuildingModel, ClassicalError> {
         }
     }
     let inner = |i: usize, d: f64| cells[i % n].moved(d, 0.0);
+    // the whole building has twice the stones: what lies behind the front comes in bigger panels
+    let big = if ruin { 1.0 } else { 2.1 };
     let ring = |span: f64, stones: u32| ArchRing {
         wear: 0.02,
         ..ArchRing::new(span, 0.62, stones)
@@ -248,8 +250,8 @@ pub fn colosseum(s: &ColosseumSpec) -> Result<BuildingModel, ClassicalError> {
                 spring: s.arches[k] - span * 0.5,
                 ring: ring(span, if covered { 9 } else { 11 }),
                 thick: 2.1,
-                course: if covered { 1.5 } else { 0.95 },
-                length: 1.7,
+                course: if covered { 1.5 * big } else { 0.95 },
+                length: 1.7 * big,
                 wear: 0.025,
                 impost: 0.36,
                 rings: 1,
@@ -277,7 +279,7 @@ pub fn colosseum(s: &ColosseumSpec) -> Result<BuildingModel, ClassicalError> {
                 let v = BarrelSpec {
                     along: true,
                     thick: 0.4,
-                    panels: [6, 1],
+                    panels: [if ruin { 6 } else { 4 }, 1],
                     coffer: None,
                     stuff: Stuff::Concrete,
                 };
@@ -291,10 +293,10 @@ pub fn colosseum(s: &ColosseumSpec) -> Result<BuildingModel, ClassicalError> {
                 let spec = ArcadeSpec {
                     height: h,
                     spring: s.arches[k] - 1.6,
-                    ring: ring(span, 9),
+                    ring: ring(span, if ruin { 9 } else { 5 }),
                     thick: 1.6,
-                    course: 1.6,
-                    length: 2.2,
+                    course: 1.6 * big,
+                    length: 2.2 * big,
                     wear: 0.03,
                     impost: 0.0,
                 rings: 1,
@@ -315,6 +317,7 @@ fn outer_ring(m: &mut BuildingModel, s: &ColosseumSpec, cells: &[Cell], floor: &
     let ruin = s.state == State::Ruin;
     let stone = Stuff::Travertine;
     let thick = 2.4;
+    let big = if ruin { 1.0 } else { 1.5 };
     let entab = [2.1, 2.05, 2.0, 2.2];
     let orders = [Order::Tuscan, Order::Ionic, Order::Corinthian, Order::Corinthian];
     let kept = |at: f64, y: f64| {
@@ -327,6 +330,14 @@ fn outer_ring(m: &mut BuildingModel, s: &ColosseumSpec, cells: &[Cell], floor: &
         let h = y / s.height();
         ruin && (at <= a && at > (23.0 + 2.0 * h) * k || at >= b && at < (59.9 - 6.1 * h) * k)
     };
+    // bays that keep their entablature
+    let spans: Vec<std::ops::Range<usize>> = (0..4)
+        .map(|k| {
+            let y = floor[k + 1] - entab[k];
+            let ([a, b], [c, d]) = (s.ends(y + 0.5), s.ends(y + 1.6));
+            if ruin { a.max(c).ceil() as usize..b.min(d).floor() as usize } else { 0..n }
+        })
+        .collect();
     for k in 0..4 {
         m.storey = k as u16;
         let (y0, h) = (floor[k], s.storeys[k]);
@@ -370,7 +381,6 @@ fn outer_ring(m: &mut BuildingModel, s: &ColosseumSpec, cells: &[Cell], floor: &
             let c = cells[i].moved(0.0, y0);
             let w = c.width();
             let keep = |q: DVec2| kept(i as f64 + q.x / w, y0 + q.y);
-            let up = |q: DVec2| keep(q + v2(0.0, foot));
             let whole = kept(i as f64 + 0.5, y0 + h * 0.8) && kept(i as f64 + 0.12, y0 + h * 0.6) && kept(i as f64 + 0.88, y0 + h * 0.6);
             let patch = |q: DVec2| brick(i as f64 + q.x / w, y0 + q.y);
             if k < 3 {
@@ -384,26 +394,25 @@ fn outer_ring(m: &mut BuildingModel, s: &ColosseumSpec, cells: &[Cell], floor: &
                         ..ArchRing::new(s.span, RING, 11)
                     },
                     thick,
-                    course: 0.96,
-                    length: 1.5,
+                    course: 0.96 * big,
+                    length: 1.5 * big,
                     wear: 0.022,
                     impost: 0.40,
                 rings: 1,
                     stuff: stone,
                 };
-                if foot > 0.0 {
-                    wall_bay(m, &c, [0.0, foot], thick, v2(2.3, foot * 0.5), None, 0.022, stone, &keep);
+                if whole && foot > 0.0 {
+                    wall_bay(m, &c, [0.0, foot], thick, v2(2.3, foot * 0.5), None, 0.022, stone, &all);
                 }
                 if whole {
-                    arcade_bay(m, &c.moved(0.0, foot), &a, &up);
-                } else {
-                    // walled up when the broken ends were propped
-                    wall_bay(m, &c, [foot, h - entab[k]], thick, v2(1.6, 0.96), None, 0.022, stone, &keep);
+                    arcade_bay(m, &c.moved(0.0, foot), &a, &all);
                 }
             } else {
                 let window = i % 2 == 0;
                 let hole = [v2(w * 0.5 - 0.8, 3.7), v2(w * 0.5 + 0.8, 6.0)];
-                wall_bay(m, &c, [0.0, h - entab[k]], thick * 0.7, v2(1.75, 1.02), window.then_some(hole), 0.022, stone, &keep);
+                if whole {
+                    wall_bay(m, &c, [0.0, h - entab[k]], thick * 0.7, v2(1.75, 1.02) * big, window.then_some(hole), 0.022, stone, &all);
+                }
                 if let Some(sh) = corbel {
                     m.bears = false;
                     for j in 0..3 {
@@ -446,8 +455,14 @@ fn outer_ring(m: &mut BuildingModel, s: &ColosseumSpec, cells: &[Cell], floor: &
                         stuff: Stuff::Brick,
                     };
                     arcade_bay(m, &c, &a, &patch);
-                } else {
-                    wall_bay(m, &c, [0.0, h], thick, v2(1.7, 0.75), None, 0.01, Stuff::Brick, &patch);
+                } else if !whole {
+                    // walled up when the broken ends were propped: stone and brick share their courses
+                    let hole = (k == 3 && i % 2 == 0).then_some([v2(w * 0.5 - 0.8, 3.7), v2(w * 0.5 + 0.8, 6.0)]);
+                    let deep = if k == 3 { thick * 0.7 } else { thick };
+                    let top = if spans[k].contains(&i) { h - entab[k] } else { h };
+                    for (what, on) in [(stone, &keep as &dyn Fn(DVec2) -> bool), (Stuff::Brick, &patch)] {
+                        wall_bay(m, &c, [0.0, top], deep, v2(1.7, 0.80), hole, 0.018, what, on);
+                    }
                 }
             }
             // order at the joint to the right
@@ -466,9 +481,7 @@ fn outer_ring(m: &mut BuildingModel, s: &ColosseumSpec, cells: &[Cell], floor: &
         // entablature over the bays that stand
         let y = y0 + h - entab[k];
         let (pts, closed) = if ruin {
-            let [a, b] = s.ends(y + 0.5);
-            let [a2, b2] = s.ends(y + 1.6);
-            let (a, b) = (a.max(a2).ceil() as usize, b.min(b2).floor() as usize);
+            let (a, b) = (spans[k].start, spans[k].end);
             ((a..=b).map(|i| cells[i % n].a + DVec3::Y * y).collect::<Vec<_>>(), false)
         } else {
             (cells.iter().map(|c| c.a + DVec3::Y * y).collect(), true)
@@ -500,6 +513,7 @@ fn cavea(m: &mut BuildingModel, s: &ColosseumSpec, cells: &[Cell], floor: &[f64;
     let d1 = s.depth;
     // height of the seats at the distance `d` from the outer face
     let up = |d: f64| s.podium + (d1 - d).max(0.0) * rise * 0.92;
+    let big = if ruin { 1.0 } else { 2.1 };
     let tread = 0.80;
     let top = 16.0;
     let gaps = [d1 - 3.2, d1 - 3.2 - (d1 - 19.0) * 0.38, 16.0];
@@ -507,7 +521,7 @@ fn cavea(m: &mut BuildingModel, s: &ColosseumSpec, cells: &[Cell], floor: &[f64;
         let k = i as i64;
         // podium wall, facing the arena
         let c = c0.moved(d1, -s.cellar).back();
-        wall_bay(m, &c, [0.0, s.cellar + s.podium - 0.3], 1.2, v2(2.2, 0.9), None, 0.02, Stuff::Brick, &|_| true);
+        wall_bay(m, &c, [0.0, s.cellar + s.podium - 0.3], 1.2, v2(2.2, 0.9) * big, None, 0.02, Stuff::Brick, &|_| true);
         let c = c0.moved(d1, 0.0);
         m.once(wedge(&c, [3.2, -0.12], [s.podium - 0.3; 2], [s.podium; 2]), Stuff::Travertine);
         // radial walls under the seats
@@ -582,8 +596,8 @@ fn cavea(m: &mut BuildingModel, s: &ColosseumSpec, cells: &[Cell], floor: &[f64;
                 spring: h - 1.0 - span * 0.5,
                 ring: ArchRing { wear: 0.015, ..ArchRing::new(span.min(w - 1.0), 0.45, 9) },
                 thick: 0.9,
-                course: 0.7,
-                length: 1.6,
+                course: 0.7 * big,
+                length: 1.6 * big,
                 wear: 0.02,
                 impost: 0.0,
                 rings: 1,
@@ -605,6 +619,7 @@ fn hypogeum(m: &mut BuildingModel, s: &ColosseumSpec) {
     let half = s.half - v2(s.depth, s.depth);
     let ruin = s.state == State::Ruin;
     let h = s.cellar;
+    let big = if ruin { 1.0 } else { 2.1 };
     let wall = |m: &mut BuildingModel, c: &Cell, k: i64| {
         let w = c.width();
         let span = (w * 0.45).min(1.7);
@@ -618,8 +633,8 @@ fn hypogeum(m: &mut BuildingModel, s: &ColosseumSpec) {
                 spring: y - span * 0.5 - 1.2,
                 ring: ArchRing { wear: 0.012, ..ArchRing::new(span, 0.35, 7) },
                 thick: 0.9,
-                course: 0.62,
-                length: 1.3,
+                course: 0.62 * big,
+                length: 1.3 * big,
                 wear: 0.02,
                 impost: 0.0,
                 rings: 1,
@@ -627,7 +642,7 @@ fn hypogeum(m: &mut BuildingModel, s: &ColosseumSpec) {
             };
             arcade_bay(m, c, &spec, &|q| !ruin || q.y < y - 0.9 * hash(k, (q.x * 1.2) as i64, 6));
         } else {
-            wall_bay(m, c, [0.0, y], 0.9, v2(1.3, 0.62), None, 0.02, stuff, &|q| !ruin || q.y < y - 0.9 * hash(k, (q.x * 1.2) as i64, 6));
+            wall_bay(m, c, [0.0, y], 0.9, v2(1.3, 0.62) * big, None, 0.02, stuff, &|q| !ruin || q.y < y - 0.9 * hash(k, (q.x * 1.2) as i64, 6));
         }
     };
     let mut k = 0;
@@ -829,7 +844,14 @@ fn hall(m: &mut BuildingModel, s: &PantheonSpec) {
             ] {
                 tinted(m, t, |m| wall_bay(m, c, [y0 * h1, y1 * h1], face, v2(2.0, (y1 - y0) * h1 / f64::from(rows)), None, 0.004, marble_, &all));
             }
-            m.once(wedge(&c.moved(face, 0.0), [0.0, -(s.wall - face - 0.85)], [0.0; 2], [h2; 2]), Stuff::Concrete);
+            // the core leaves room for the lining of the recess
+            let lining = 0.31 / c.width();
+            let core = match at {
+                4 => c.part(0.0, 1.0 - lining),
+                -4 => c.part(lining, 1.0),
+                _ => *c,
+            };
+            m.once(wedge(&core.moved(face, 0.0), [0.0, -(s.wall - face - 0.85)], [0.0; 2], [h2; 2]), Stuff::Concrete);
         } else if !big {
             // back wall of the recess, its ceiling and floor
             let b = c.moved(depth, 0.0);
@@ -845,7 +867,7 @@ fn hall(m: &mut BuildingModel, s: &PantheonSpec) {
     let wall_to = |m: &mut BuildingModel, a: f64, y: [f64; 2]| {
         // cheeks of a recess, seen from inside it
         for e in [-1.0, 1.0] {
-            let (p, q) = (polar(r, a + e * half, y[0]), polar(r + depth, a + e * half, y[0]));
+            let (p, q) = (polar(r + 0.45, a + e * half, y[0]), polar(r + depth, a + e * half, y[0]));
             let c = if e > 0.0 { Cell::flat(p, q) } else { Cell::flat(q, p) };
             tinted(m, marble::VEINED, |m| wall_bay(m, &c, [0.0, y[1] - y[0]], 0.3, v2(2.2, 3.0), None, 0.004, marble_, &all));
         }
@@ -1172,7 +1194,9 @@ fn drum(m: &mut BuildingModel, s: &PantheonSpec) {
             let (w, rad) = (c.width(), span * 0.5);
             let mut p = vec![v2(w * 0.5 - rad, 0.0), v2(w * 0.5 + rad, 0.0)];
             p.extend((0..=12).map(|k| { let a = PI * f64::from(k) / 12.0; v2(w * 0.5 + rad * a.cos(), spec.spring + rad * a.sin()) }));
-            m.once(c.bend(prism(&p, -0.8, -0.035, 0.0)), brick);
+            tinted(m, 1.0, |m| {
+                m.once(c.bend(prism(&p, -0.8, -0.06, 0.0)), brick);
+            });
         }
         let pts: Vec<DVec3> = (0..96).map(|i| polar(ro, TAU * f64::from(i) / 96.0, zones[z + 1] - 0.55)).collect();
         let out = if z == 2 { 0.95 } else { 0.62 };
@@ -1196,11 +1220,14 @@ fn drum(m: &mut BuildingModel, s: &PantheonSpec) {
     }
     // seven steps
     let (mut rad, mut y) = (ro - 1.5, top + 0.05);
-    let run = (ro - 1.5 - r * 0.80) / 7.0;
+    let run = (ro - 1.5 - r * 0.935) / 7.0;
     let lift = r * 0.032;
     for k in 0..7 {
         for c in ellipse_cells(rad, rad, 56) {
-            m.once(wedge(&c, [0.0, -(run + 1.6).min(rad * 0.4)], [y - 0.25; 2], [y + lift; 2]), if k % 2 == 0 { Stuff::Concrete } else { Stuff::Brick });
+            // no further in than the back of the inner dome
+            let back = ((r * 1.105).powi(2) - (y - 0.3 - r).max(0.0).powi(2)).max(0.0).sqrt();
+            let deep = (run + 1.6).min(rad - back).max(run + 0.05);
+            m.once(wedge(&c, [0.0, -deep], [y - 0.25; 2], [y + lift; 2]), if k % 2 == 0 { Stuff::Concrete } else { Stuff::Brick });
         }
         rad -= run;
         y += lift;
@@ -1647,6 +1674,7 @@ fn strokes(c: char) -> (&'static [&'static [(i8, i8)]], f64) {
         'E' => (&[&[(3, 0), (0, 0), (0, 6), (3, 6)], &[(0, 3), (2, 3)]], 3.0),
         'F' => (&[&[(0, 0), (0, 6), (3, 6)], &[(0, 3), (2, 3)]], 3.0),
         'G' => (&[&[(3, 3), (4, 3), (4, 0), (1, 0), (0, 1), (0, 5), (1, 6), (3, 6), (4, 5)]], 4.0),
+        'H' => (&[&[(0, 0), (0, 6)], &[(4, 0), (4, 6)], &[(0, 3), (4, 3)]], 4.0),
         'I' => (&[&[(0, 0), (0, 6)]], 0.4),
         'L' => (&[&[(0, 6), (0, 0), (3, 0)]], 3.0),
         'M' => (&[&[(0, 0), (0, 6), (2, 1), (4, 6), (4, 0)]], 4.0),
@@ -1692,7 +1720,7 @@ fn letters(m: &mut BuildingModel, c: &Cell, text: &str, u: f64, y: f64, h: f64, 
 fn figure(flat: f64) -> PieceMesh {
     use crate::building_trim::{join, shifted};
     let body = [
-        (0.0, 0.0), (0.12, 0.0), (0.125, 0.02), (0.115, 0.05), (0.13, 0.20), (0.125, 0.38), (0.14, 0.50), (0.125, 0.58), (0.145, 0.70), (0.15, 0.77), (0.12, 0.82), (0.05, 0.85), (0.045, 0.875), (0.0, 0.875),
+        (0.0, 0.0), (0.105, 0.0), (0.11, 0.02), (0.098, 0.05), (0.105, 0.20), (0.105, 0.38), (0.118, 0.50), (0.105, 0.60), (0.120, 0.70), (0.128, 0.76), (0.105, 0.805), (0.045, 0.835), (0.036, 0.87), (0.0, 0.875),
     ]
     .map(|(x, y)| v2(x, y));
     let sides = 22;
@@ -1712,10 +1740,10 @@ fn figure(flat: f64) -> PieceMesh {
         }
         b
     };
-    join(&mut m, &shifted(ball(v3(0.058, 0.078, 0.066), 8), v3(0.0, 0.925, 0.01)));
+    join(&mut m, &shifted(ball(v3(0.047, 0.066, 0.055), 8), v3(0.0, 0.918, 0.012)));
     for e in [-1.0, 1.0] {
-        join(&mut m, &shifted(ball(v3(0.042, 0.15, 0.05), 6), v3(e * 0.165, 0.66, 0.02)));
-        join(&mut m, &shifted(ball(v3(0.038, 0.10, 0.09), 6), v3(e * 0.12, 0.53, 0.07)));
+        join(&mut m, &shifted(ball(v3(0.030, 0.125, 0.040), 6), v3(e * 0.142, 0.675, 0.0)));
+        join(&mut m, &shifted(ball(v3(0.028, 0.045, 0.085), 6), v3(e * (0.125 - 0.04 * f64::from(e > 0.0)), 0.55 + 0.05 * e, 0.06)));
     }
     if flat < 1.0 {
         m.vertices.iter_mut().for_each(|v| v.pos[2] = (v.pos[2] * flat as f32).max(-0.02));
@@ -1796,7 +1824,7 @@ impl TriumphSpec {
         check_size("width", self.width, used + piers * self.column * 2.2, 90.0)?;
         check_size("height of the middle opening", self.middle.y, self.middle.x * 0.5 + 1.0, 40.0)?;
         check_size("height", self.height, self.middle.y * 1.045 + self.column * 2.5 + 3.0, 80.0)?;
-        check_size("depth", self.depth, 2.0 * self.stand() + 2.4, 30.0)?;
+        check_size("depth", self.depth, 2.0 * self.stand() + 2.0, 30.0)?;
         check_size("pedestal", self.pedestal, 0.3, self.shoulder() - self.column * 6.0)?;
         if let Some(s) = self.side {
             check_size("width of the side openings", s.x, 1.0, 12.0)?;

@@ -49,16 +49,16 @@ fn outside(d: vec3f) -> vec3f {
 fn travertine(s: ScatterSurface, o0: Look, w: vec3f, n0: vec3f, dist: f32) -> Look {
     var o = o0;
     let r = h1(s.seed); let r2 = h1(s.seed + 3u);
-    var c = mix(vec3f(0.385, 0.300, 0.200), vec3f(0.510, 0.420, 0.300), r * 0.6 + 0.4 * r2);
+    var c = mix(vec3f(0.300, 0.236, 0.162), vec3f(0.465, 0.378, 0.268), r * 0.6 + 0.4 * r2);
     c = mix(c, vec3f(0.47, 0.30, 0.17), smoothstep(0.80, 1.0, r2) * 0.5);
     let bed = vnoise(vec3f(w.x * 0.7, w.y * 9.0 + 2.0 * vnoise(w * 0.9) + r * 30.0, w.z * 0.7));
     c *= 0.86 + 0.26 * bed;
     c *= 0.74 + 0.48 * fbm3(w * 1.3 + r * 5.0);
     c = mix(c, vec3f(0.45, 0.27, 0.145), smoothstep(0.50, 0.75, fbm3(w * vec3f(0.35, 0.16, 0.35) + 11.0)) * 0.45);
-    c = mix(c, vec3f(0.20, 0.175, 0.14), smoothstep(0.48, 0.70, fbm3(w * vec3f(0.22, 0.10, 0.22) + 27.0)) * 0.50 * (1.0 - abs(n0.y)));
+    c = mix(c, vec3f(0.20, 0.175, 0.14), smoothstep(0.42, 0.68, fbm3(w * vec3f(0.22, 0.08, 0.22) + 27.0)) * 0.58 * (1.0 - abs(n0.y)));
     // rain runs
     let run = vnoise(vec3f(w.x * 2.6, w.y * 0.16, w.z * 2.6)) * 0.6 + 0.4 * vnoise(vec3f(w.x * 7.0, w.y * 0.35, w.z * 7.0));
-    c *= 1.0 - 0.42 * smoothstep(0.55, 0.80, run) * (1.0 - abs(n0.y));
+    c *= 1.0 - 0.55 * smoothstep(0.50, 0.78, run) * (1.0 - abs(n0.y));
     c = mix(c, vec3f(0.23, 0.215, 0.165), smoothstep(0.6, 1.0, n0.y) * smoothstep(0.30, 0.6, fbm3(w * 0.9 + 2.0)) * 0.75);
     c = mix(c, vec3f(0.10, 0.088, 0.072), smoothstep(0.1, -0.7, n0.y) * 0.55);
     // pits lie along the beds
@@ -67,8 +67,8 @@ fn travertine(s: ScatterSurface, o0: Look, w: vec3f, n0: vec3f, dist: f32) -> Lo
     let pit = smoothstep(0.66, 0.76, vnoise(q)) * smoothstep(0.35, 0.6, vnoise(w * vec3f(1.3, 5.0, 1.3) + 4.0));
     c *= 1.0 - 0.55 * pit * near;
     // clamp holes the scrap hunters left
-    let hole = smoothstep(0.80, 0.86, vnoise(w * 1.9 + 31.0)) * (1.0 - abs(n0.y));
-    c *= 1.0 - 0.60 * hole * step(s.a, 0.5);
+    let hole = smoothstep(0.80, 0.87, vnoise(w * 4.6 + 31.0)) * (1.0 - abs(n0.y));
+    c *= 1.0 - 0.50 * hole * step(s.a, 0.5);
     o.albedo = c; o.rough = 0.88;
     o.n = bump(w, n0, 9.0, 0.16 * smoothstep(90.0, 10.0, dist));
     return o;
@@ -171,6 +171,11 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
     let near = smoothstep(30.0, 6.0, dist);
     var o = Look(vec3f(0.4), 0.8, 0.04, 0.0, 1.0, n0, vec3f(0.0), 0.0);
     switch s.material {
+        case 2u: {                                             // basalt slabs, polished by wheels
+            let c = mix(vec3f(0.105, 0.100, 0.095), vec3f(0.20, 0.19, 0.175), r) * (0.70 + 0.6 * fbm3(w * 3.0));
+            o.albedo = mix(c, vec3f(0.27, 0.22, 0.155), smoothstep(0.42, 0.70, fbm3(w * 0.9 + 4.0)) * 0.65); o.rough = 0.55;
+            o.n = bump(w, n0, 6.0, 0.18 * near);
+        }
         case 8u: {                                             // lead
             o.albedo = mix(vec3f(0.16, 0.17, 0.18), vec3f(0.26, 0.27, 0.28), fbm3(w * 2.0)) * (0.92 + 0.16 * r); o.rough = 0.5; o.f0 = 0.08;
         }
@@ -213,9 +218,10 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             let j = max(smoothstep(0.30, 0.42, abs(fract(row) - 0.5)), smoothstep(0.44, 0.48, abs(fract(along) - 0.5)));
             c *= mix(1.0, 0.72 + 0.6 * h3(vec3i(i32(floor(along)), i32(floor(row)), 3)), clear);
             c = mix(c, vec3f(0.44, 0.37, 0.28), j * 0.62 * clear);
+            if (s.a > 0.5) { c *= 0.80; }
             // rows of bigger tiles bind the core
             c *= 1.0 - 0.16 * smoothstep(0.40, 0.47, abs(fract(w.y / 1.45) - 0.5)) * (1.0 - abs(n0.y));
-            c = mix(c, vec3f(0.16, 0.135, 0.10), smoothstep(0.50, 0.75, fbm3(w * vec3f(1.6, 0.3, 1.6) + 5.0)) * 0.55);
+            c = mix(c, vec3f(0.16, 0.135, 0.10), smoothstep(0.45, 0.80, fbm3(w * vec3f(1.6, 0.3, 1.6) + 5.0)) * 0.50);
             c = mix(c, vec3f(0.27, 0.25, 0.16), smoothstep(0.7, 1.0, n0.y) * 0.6);
             o.albedo = c; o.rough = 0.92;
             o.n = bump(w, n0, 7.0, 0.22 * smoothstep(120.0, 10.0, dist));
@@ -327,7 +333,7 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
     // soot where the rain does not reach
     if (s.material == 20u || (s.material == 33u && s.a > 4.5) || s.material == 30u) {
         let soot = smoothstep(0.75, 0.25, open) * smoothstep(0.30, 0.62, fbm3(p * vec3f(0.8, 0.45, 0.8) + 50.0));
-        k.albedo *= mix(vec3f(1.0), vec3f(0.33, 0.31, 0.295), soot * (1.0 - mode.z));
+        k.albedo *= mix(vec3f(1.0), vec3f(0.33, 0.31, 0.295), soot * (1.0 - mode.z) * select(1.0, 0.45, s.material == 30u));
     }
     // light off the sunny ground, dimmer the deeper a place is
     let down = clamp(0.5 - 0.5 * n.y, 0.0, 1.0);

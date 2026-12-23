@@ -283,7 +283,7 @@ fn boulders(s: &mut Scene, r: &Rng) -> Vec<u32> {
 /// Umbrella pine: a bare trunk under a flat, wide crown.
 fn pine(s: &mut Scene, p: &Plants, r: &Rng, at: DVec3, h: f64, w: f64) {
     let k = h / 5.2;
-    put(s, p.trunk, at - DVec3::Y * 0.2, r.span(0.0, TAU), v3(k * 0.62, k * 1.02, k * 0.62), r.next(), 0.0);
+    put(s, p.trunk, at - DVec3::Y * 0.2, r.span(0.0, TAU), v3(k * 0.62, k * 0.78, k * 0.62), r.next(), 0.0);
     let n = 70;
     for i in 0..n {
         let t = (f64::from(i) + 0.5) / f64::from(n);
@@ -306,17 +306,19 @@ fn clear(eye: [f64; 2], at: DVec2, d: f64) -> bool {
     v2(eye[0], eye[1]).distance(at) > d
 }
 
+/// Height of the ground round the Colosseum.
+pub fn games_height(half: &[f64; 2], x: f64, z: f64) -> f64 {
+    let far = ((x / half[0]).hypot(z / half[1]) - 1.0) * half[1];
+    let hill = 7.5 * smooth(28.0, 120.0, far) * smooth(-20.0, -120.0, x) + 9.0 * smooth(60.0, 200.0, far) * smooth(0.0, 90.0, z) + 6.0 * smooth(70.0, 200.0, far) * smooth(0.0, -90.0, z);
+    -0.31 + hill + (fbm(x * 0.05 + 7.0, z * 0.05) - 0.5) * 1.4 * smooth(6.0, 40.0, far) + (fbm(x * 0.6, z * 0.6) - 0.5) * 0.10 * smooth(0.0, 6.0, far)
+}
+
 /// Forum side of the Colosseum: the valley floor with paving and dry lawns, higher ground to the
 /// west, umbrella pines. `half` is the outer oval, `arena` the inner one, `deep` its cellar.
 pub fn valley_of_the_games(s: &mut Scene, half: [f64; 2], arena: [f64; 2], deep: f64, eye: [f64; 2], focus: [f64; 2]) {
     let oval = |x: f64, z: f64, a: f64, b: f64| (x / a).hypot(z / b);
     let h = move |x: f64, z: f64| -> f64 {
-        if oval(x, z, arena[0] + 0.7, arena[1] + 0.7) < 1.0 {
-            return -deep;
-        }
-        let far = (oval(x, z, half[0], half[1]) - 1.0) * half[1];
-        let hill = 7.5 * smooth(28.0, 120.0, far) * smooth(-20.0, -120.0, x) + 9.0 * smooth(60.0, 200.0, far) * smooth(0.0, 90.0, z) + 6.0 * smooth(70.0, 200.0, far) * smooth(0.0, -90.0, z);
-        -0.31 + hill + (fbm(x * 0.05 + 7.0, z * 0.05) - 0.5) * 1.4 * smooth(6.0, 40.0, far) + (fbm(x * 0.6, z * 0.6) - 0.5) * 0.10 * smooth(0.0, 6.0, far)
+        if oval(x, z, arena[0] + 0.7, arena[1] + 0.7) < 1.0 { -deep } else { games_height(&half, x, z) }
     };
     sheet(s, 900.0, focus, 0.35, 0.0, &h);
     let p = Plants::new(s);
@@ -342,7 +344,7 @@ pub fn valley_of_the_games(s: &mut Scene, half: [f64; 2], arena: [f64; 2], deep:
             put(s, drum, v3(x, h(x, z) - 0.1, z), r.span(0.0, TAU), v3(r.span(0.7, 2.2), r.span(0.4, 0.9), r.span(0.6, 1.2)), r.next(), 0.0);
         }
     }
-    for (x, z, hh, w) in [(-150.0, -96.0, 17.0, 15.0), (-128.0, -112.0, 19.0, 16.0), (-96.0, -128.0, 16.0, 14.0), (-60.0, -138.0, 18.0, 16.0), (-24.0, -142.0, 17.0, 15.0), (-122.0, 92.0, 16.0, 14.0), (-104.0, 112.0, 19.0, 17.0), (-78.0, 122.0, 17.0, 14.0), (-44.0, 128.0, 18.0, 16.0), (-8.0, 134.0, 16.0, 14.0), (60.0, 130.0, 18.0, 16.0), (120.0, 90.0, 18.0, 16.0), (140.0, 20.0, 17.0, 15.0), (134.0, -60.0, 19.0, 16.0), (40.0, -140.0, 18.0, 16.0)] {
+    for (x, z, hh, w) in [(-147.0, -20.0, 14.0, 13.0), (-131.0, 34.0, 16.0, 15.0), (-118.0, 62.0, 15.0, 14.0), (-128.0, -112.0, 19.0, 16.0), (-96.0, -128.0, 16.0, 14.0), (-60.0, -138.0, 18.0, 16.0), (-24.0, -142.0, 17.0, 15.0), (-122.0, 92.0, 16.0, 14.0), (-104.0, 112.0, 19.0, 17.0), (-78.0, 122.0, 17.0, 14.0), (-44.0, 128.0, 18.0, 16.0), (-8.0, 134.0, 16.0, 14.0), (60.0, 130.0, 18.0, 16.0), (120.0, 90.0, 18.0, 16.0), (140.0, 20.0, 17.0, 15.0), (134.0, -60.0, 19.0, 16.0), (40.0, -140.0, 18.0, 16.0)] {
         pine(s, &p, &r, v3(x, h(x, z), z), hh, w);
     }
     for i in 0..90 {
