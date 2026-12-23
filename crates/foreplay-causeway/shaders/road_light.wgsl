@@ -313,7 +313,10 @@ fn shade(s: Spot, z: f32, px: f32, pix: vec2<f32>, lift: f32) -> vec3<f32> {
     if (s.sat > 0.0) { alb = wet_albedo(alb, s.sat, 6.0, 0.72); }
     let mud = exp(-s.depth * vec3<f32>(38.0, 48.0, 70.0));
     alb = mix(vec3<f32>(0.070, 0.055, 0.038), alb, mud);
-    let dm = dome(s.q + n * lift, n, alb, clamp(sun, 0.0, 1.0), px, r1);
+    // A rock face under a ledge is open to the side, which the maps from above cannot tell: look
+    // from in front of it. The light that comes back to it is that of the ground, not its own.
+    let face = select(0.0, 1.0 - abs(n.y), V.right.w > 0.5 && lift > 0.0 && s.trans == 0.0);
+    let dm = dome(s.q + n * max(lift, 0.16 * face), n, mix(alb, vec3<f32>(0.17, 0.15, 0.12), 0.7 * face), clamp(sun, 0.0, 1.0), px, r1);
     var c = alb * dm.light * 2.6;
     // rough stone: flatter falloff than a chalk ball
     let front = max(nl, 0.0);

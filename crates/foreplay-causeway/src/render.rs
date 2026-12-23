@@ -59,6 +59,9 @@ pub struct View {
     /// How the road lies in the land. `eye`, `target`, pieces and dust are given in the road's
     /// own frame, heights above the road; [`Renderer::draw`] puts them in place.
     pub lie: Lie,
+    /// `eye` and `target` are x and z in the world, y above the land, instead of the road's frame.
+    /// Needs a road on land.
+    pub abroad: bool,
     /// Texels a side of each square of ground.
     pub ground: u32,
     /// Finest texel (m).
@@ -88,6 +91,7 @@ impl Default for View {
             tree_shade: 0.0,
             wet: false,
             lie: Lie::FLAT,
+            abroad: false,
             ground: 2048,
             texel: 0.0005,
             tallest: 0.42,
@@ -171,6 +175,10 @@ struct GpuPlot {
     h: [f32; 4],
     share: u32,
     bare: f32,
+    /// Across, in 4 m, and along, in 256 m and then over again.
+    path: u32,
+    /// Half width in 2 m, wear, pressed, whose path in quarters.
+    worn: u32,
 }
 
 /// How the pieces plug into Tessera scatter.
@@ -248,7 +256,7 @@ fn scatter_gbuffer(s: ScatterSurface, n: vec3f) -> GBufferOut {
         a.up = vec3f(0.0, 1.0, 0.0);
         a.bed = s.uv.x;
         a.fresh = 0.12 * ss(0.0, 0.35, fb(w * 1.9 + 9.0));
-        a.open = 0.5 + 0.5 * s.aux;
+        a.open = 0.82 + 0.18 * s.aux;
         a.kind = 1u;
         a.seed = 7u;
         a.px = px;
@@ -456,7 +464,12 @@ impl Renderer {
                 share: [four([c.load, c.ravel, c.dust, c.sat]), four([c.stain, c.green, c.gravel, c.print])],
             })
             .collect();
-        let plots: Vec<GpuPlot> = land.iter().flat_map(|l| &l.plots).map(|p| GpuPlot { h: [p.h, p.u, p.s, p.water], share: four([p.hard, p.tone, p.green, p.loose]), bare: p.bare }).collect();
+        let path = |p: &crate::land::Plot| {
+            let across = (p.across / 4.0).clamp(-1.0, 1.0) * 32767.0;
+            let on = (p.on / 256.0).rem_euclid(1.0) * 65535.0;
+            u32::from(across.round() as i16 as u16) | u32::from(on as u16) << 16
+        };
+        let plots: Vec<GpuPlot> = land.iter().flat_map(|l| &l.plots).map(|p| GpuPlot { h: [p.h, p.u, p.s, p.water], share: four([p.hard, p.tone, p.green, p.loose]), bare: p.bare, path: path(p), worn: four([p.half / 2.0, p.trod, p.packed, f32::from(p.tread as u8) * 0.25]) }).collect();
         let q = &road.build;
         Loaded {
             road: GpuRoad {
@@ -507,8 +520,12 @@ impl Renderer {
         let fail = |e: foreplay_tessera_scatter::ScatterError| Failure(e.to_string());
         let put = |p: [f32; 3]| road.put(&v.lie, p);
         let dust = &dust.iter().map(|d| Dust { at: put(d.at), ..*d }).collect::<Vec<_>>();
+        let stand = |p: [f32; 3]| match &road.land {
+            Some(land) if v.abroad => [p[0], land.height(p[0], p[2]) + p[1], p[2]],
+            _ => put(p),
+        };
         let above = v.eye[1];
-        let v = &View { eye: put(v.eye), target: put(v.target), ..*v };
+        let v = &View { eye: stand(v.eye), target: stand(v.target), ..*v };
         self.solid.set_instances(&self.dev, solid).map_err(fail)?;
         self.thin.set_instances(&self.dev, thin).map_err(fail)?;
         let n = v.ground;
