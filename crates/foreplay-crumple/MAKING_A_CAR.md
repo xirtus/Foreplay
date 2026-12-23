@@ -11,6 +11,7 @@ commits or pictures, and no reference pictures or measured drawings in the repos
 | Like | Copy from |
 |---|---|
 | a body that is one smooth shape: vans, wedges, hatchbacks, round cars | `twill.rs`, `calico.rs` (`works::Hull` over a signed distance function) |
+| a low car with crisp folds, a rail cage, an engine of one or two rows, reclined seats | `lame.rs`, `chiffon.rs`, `tulle.rs`, `moire.rs` (`wedge::Drape` through a few lines along the car, `wedge::Cage`, `Legs`, `Mill`) |
 | a low car with the engine in the middle and a tube frame | `taffeta.rs` |
 | a big car on a frame with a vee-eight in front, a pickup | `brocade.rs`, `corduroy.rs` (`works` has the vee-eight) |
 | an open two-seater with a long nose | `roadster.rs` |
