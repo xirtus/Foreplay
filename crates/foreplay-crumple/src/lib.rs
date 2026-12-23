@@ -35,6 +35,7 @@ pub(crate) mod damask_cabin;
 pub(crate) mod muscle;
 pub(crate) mod hardtop;
 pub(crate) mod spider;
+pub(crate) mod switchgear;
 pub(crate) mod works;
 
 macro_rules! garage {
@@ -65,6 +66,7 @@ garage! {
     dimity
     dimity_v2
     seersucker
+    seersucker_v2
     tweed
     tweed_v2
     gabardine
@@ -111,6 +113,7 @@ garage! {
     jacquard
     tartan
     chintz
+    velour
     cretonne
     whipcord
     pashmina

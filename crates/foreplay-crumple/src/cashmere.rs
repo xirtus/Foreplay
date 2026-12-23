@@ -697,17 +697,33 @@ fn inside(b: &mut Bench) {
     b.weld("parcel shelf", "body side ~", 0.14, 0.05, 6.0);
     b.weld("parcel shelf", "rear post ~", 0.16, 0.05, 6.0);
     b.stage = 5;
-    fam::rear_bench(b, o, 3.500, 0.600, [0.520, 0.560, 0.700], &[-0.40, 0.40], Finish::Leather);
-    b.inner("rear seat motors", boxed(c(3.560, 0.400, 0.440), [0.200, 0.026, 0.120], 0.012).both_sides(), Finish::Black, 48.0, "rear seat");
-    b.bolt("rear seat cushion", "rear floor", c(3.420, 0.420, 0.480), 9.0);
-    b.bolt("rear seat back", "rear seat wall", c(wall + 0.03, 0.420, 0.800), 9.0);
+    let (rx, ry, rh) = (3.470, 0.430, 0.620);
+    fam::folding_chair(b, o, &Chair { x: rx, y: ry, h: rh, floor: 0.330, wide: 0.282, tall: 0.590, bolster: 0.030, ribs: 0.004, cloth: Finish::Leather }, true);
+    b.inner("rear seat motors ~", boxed(c(rx + 0.040, ry, 0.420), [0.210, 0.066, 0.150], 0.012), Finish::Black, 24.0, "rear seat base ~");
+    // the leg rest hangs folded under the front edge
+    b.inner("rear seat leg rest ~", boxed(c(rx - 0.262, ry, rh - 0.190), [0.215, 0.105, 0.026], 0.022), Finish::Leather, 3.0, "rear seat base ~");
+    // it stands on rails of its own, like the front ones
+    b.bolt("rear seat cushion ~", "rear floor", c(rx - 0.120, ry, 0.480), 16.0);
+    b.bolt("rear seat cushion ~", "rear floor", c(rx + 0.080, ry, 0.480), 16.0);
     let chest = |x0: f32, x1: f32, w: f32, z: f32, h: f32| Mesh::grid(30, 40, move |s, t| {
         let k = t * 2.0 - 1.0;
         let edge = (1.0 - k.abs().powi(10)).max(0.0).powf(0.5);
-        c(x0 + (x1 - x0) * s, w * k.clamp(-1.0, 1.0), z - h * (1.0 - edge))
+        let end = ease(0.0, 0.05, s) * ease(1.0, 0.95, s);
+        c(x0 + (x1 - x0) * s, w * k.clamp(-1.0, 1.0), z - h * (1.0 - edge * end))
     });
-    b.rides("rear chest", chest(3.250, 3.860, 0.115, 0.790, 0.420), Finish::Leather, 4.0, "rear seat cushion");
-    b.rides("rear chest top", boxed(c(3.560, 0.0, 0.794), [0.088, 0.004, 0.220], 0.004), Finish::Wood, 0.6, "rear seat cushion");
+    b.lump("rear chest", chest(3.080, 3.900, 0.132, 0.780, 0.400), Finish::Leather, 9.0, "rear chest");
+    b.bolt_once("rear chest", "rear floor", c(3.300, 0.090, 0.420), 9.0);
+    b.bolt_once("rear chest", "rear floor", c(3.300, -0.090, 0.420), 9.0);
+    // a padded lid to lean on, a small screen, and a tray under a flap
+    b.rides("rear chest armrest", Mesh::grid(36, 72, |s, t| {
+        let (q, p) = (t * TAU).sin_cos();
+        let f = |v: f32| v.signum() * v.abs().powf(0.42);
+        let r = (s * PI).sin().max(0.0).powf(0.5);
+        c(3.735 + 0.150 * f(p) * r, 0.122 * f(q) * r, 0.792 - 0.034 * (s * PI).cos())
+    }), Finish::Leather, 1.8, "rear chest");
+    b.rides("rear chest top", boxed(c(3.330, 0.0, 0.782), [0.108, 0.004, 0.220], 0.004), Finish::Silver, 0.6, "rear chest");
+    b.rides("rear chest screen", boxed(c(3.470, 0.0, 0.787), [0.088, 0.003, 0.058], 0.003), Finish::Dial, 0.3, "rear chest");
+    b.rides("rear chest flap", boxed(c(3.290, 0.0, 0.787), [0.092, 0.002, 0.100], 0.002), Finish::Leather, 0.3, "rear chest");
     let pan = |x0: f32, x1: f32| Mesh::grid(((x1 - x0) / 0.03) as usize, 60, move |s, t| { let (x, y) = (x0 + (x1 - x0) * s, 0.810 * (t * 2.0 - 1.0)); c(x, y, fam::pan(f, x, y) + 0.016) });
     b.rides("front carpet", pan(1.480, 2.735), Finish::Carpet, 34.0, "front floor");
     b.rides("rear carpet", pan(2.745, 3.560), Finish::Carpet, 24.0, "rear floor");
@@ -747,8 +763,9 @@ fn inside(b: &mut Bench) {
         let z = glide(&[[1.84, 0.760], [1.92, 0.720], [2.10, 0.665], [2.40, 0.660], [2.62, 0.700], [2.70, 0.660]], x);
         c(x, 0.130 * k, z - 0.340 * (1.0 - (1.0 - k.abs().powi(9)).max(0.0).powf(0.5)))
     }), Finish::Leather, 5.0, "front floor");
-    b.rides("console top", boxed(c(2.250, 0.0, 0.667), [0.100, 0.005, 0.170], 0.004), Finish::Wood, 0.6, "front floor");
+    b.rides("console top", boxed(c(2.250, 0.0, 0.667), [0.100, 0.005, 0.170], 0.004), Finish::Leather, 0.6, "front floor");
     b.rides("console tray", boxed(c(2.030, 0.0, 0.693), [0.082, 0.004, 0.075], 0.004), Finish::Silver, 0.3, "front floor");
+    fam::kick_trim(b, o, f);
     helm(b);
     fam::pedals(b, "bulkhead", c(1.700, 0.400, 0.440), false);
     b.lump("heater box", boxed(c(1.620, -0.100, 0.850), [0.360, 0.120, 0.090], 0.03), Finish::Black, 22.0, "heater box");
@@ -756,7 +773,7 @@ fn inside(b: &mut Bench) {
     b.rides("cabin mirror", boxed(c(2.200, 0.0, 1.395), [0.115, 0.028, 0.010], 0.009).with(&rod(c(2.192, 0.0, 1.410), c(2.170, 0.0, 1.480), 0.007)), Finish::Black, 0.4, "roof");
     let sh = |x: f32, z: f32, d: f32| c(x, o.wall(x, z, d), z);
     fam::belt(b, "front belt ~", "centre post ~", &[sh(2.840, 1.180, 0.120), sh(2.830, 0.860, 0.160), sh(2.800, 0.400, 0.150)]);
-    fam::belt(b, "rear belt ~", "rear seat wall", &[c(wall + 0.13, 0.600, shelf - 0.03), c(3.830, 0.560, 0.980), c(3.640, 0.560, 0.660)]);
+    fam::belt(b, "rear belt ~", "rear seat wall", &[c(wall + 0.02, 0.700, shelf - 0.03), c(3.880, 0.728, 0.800), c(3.660, 0.734, 0.450)]);
     let on = |x: f32, y: f32, out: f32| o.top(x, y, out);
     b.stage = 9;
     fam::wipers(b, "cowl louvre", &[

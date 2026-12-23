@@ -3,10 +3,12 @@
 //! flanks and bumpers, doors that open from the middle like a cupboard with no post between them,
 //! a tail that splits into hatch and gate, and a floor one can hose down.
 
-use crate::family::{self as fam, Bay, Body, Chair, Four, Frame, Helm, Leaf, fold, hot, mild, plastic, poly, smooth_min, square};
+use crate::cockpit::{Face, Gauge, Wheel};
+use crate::family::{self as fam, Bay, Body, Chair, Four, Frame, Leaf, fold, hot, mild, plastic, poly, smooth_min, square};
 use crate::kit::{Bench, Car, Drives, Finish, Piece, Trim, Tyre, blob, boxed, bullet, ellipse, rod, toughened, turned};
 use crate::rig::Fix;
 use crate::shape::{Curve, Mesh, ease, path};
+use crate::switchgear::{self as gear, ROUND};
 use crate::works::{Hull, bead, beam, glide, smooth_max};
 use bevy_math::{Quat, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
@@ -518,6 +520,12 @@ fn works(b: &mut Bench) {
 }
 
 /// Four chairs, a tall plain dash and a rubber floor.
+/// The open shelf before the passenger: a dark slot across the dash.
+fn on_shelf(on: &dyn Fn(f32, f32, f32) -> Vec3) -> Mesh {
+    let slot = |u: f32, v: f32| on(-u, v, 0.012);
+    Face(&slot).tile([0.380, 1.010], [0.190, 0.030], 0.012, &[[0.0, 0.0], [0.004, 0.006], [0.009, 0.006], [0.013, 0.001]], true)
+}
+
 fn inside(b: &mut Bench) {
     let soft = plastic();
     let o = &CARCASS;
@@ -569,26 +577,65 @@ fn inside(b: &mut Bench) {
     b.weld("dash", "scuttle box", 0.13, 0.14, 4.0);
     b.bolt("dash", "hinge post ~", c(1.440, 0.750, 1.040), 8.0);
     let on = |y: f32, z: f32, d: f32| c(1.606 + d, y, z);
-    b.rides("dial panel", boxed(on(0.370, 1.108, 0.012), [0.165, 0.058, 0.010], 0.006), Finish::Black, 0.8, "dash");
-    fam::dials(b, "dash", on(0.370, 1.108, 0.0245), Quat::IDENTITY, &[[0.0, 0.004, 0.050], [0.098, -0.002, 0.036], [-0.098, -0.002, 0.036]]);
-    let stack = Mesh::grid(40, 24, |s, t| { let y = 0.135 * (t * 2.0 - 1.0); let z = 1.110 - 0.330 * s; c(1.652 + 0.020 * s - 0.012 * (y / 0.135).powi(4), y, z) }).hem(0.004, 0.040, |_| true);
-    b.rides("centre stack", stack, Finish::Silver, 1.4, "dash");
-    let face = |y: f32, z: f32, d: f32| c(1.662 + d, y, z);
-    b.rides("radio", boxed(face(0.0, 1.000, 0.004), [0.100, 0.044, 0.008], 0.004), Finish::Black, 1.6, "dash");
-    b.rides("radio display", boxed(face(0.0, 1.022, 0.0125), [0.055, 0.010, 0.001], 0.0008), Finish::Dial, 0.05, "dash");
-    let mut keys = Mesh::default();
-    for i in 0..6 { keys.add(&boxed(face(-0.052 + 0.021 * i as f32, 0.984, 0.013), [0.0085, 0.006, 0.003], 0.002)); }
-    for y in [-0.080f32, 0.080] { keys.add(&turned(face(y, 0.996, 0.012), -Vec3::Z, &[[0.0, 0.013], [0.012, 0.012], [0.014, 0.0]], 28)); }
-    b.rides("radio keys", keys, Finish::Steel, 0.2, "dash");
-    b.rides("heater knobs", [-0.075f32, 0.0, 0.075].iter().fold(Mesh::default(), |m, y| m.with(&turned(face(*y, 0.870, 0.006), -Vec3::Z, &[[0.0, 0.028], [0.006, 0.027], [0.008, 0.020], [0.024, 0.018], [0.026, 0.0]], 32))), Finish::Black, 0.4, "dash");
-    b.rides("vents", [-0.640f32, -0.066, 0.066, 0.640].iter().fold(Mesh::default(), |m, y| { let z = if y.abs() < 0.1 { 1.080 } else { 1.090 }; m.with(&fam::vent(if y.abs() < 0.1 { face(*y, z, 0.008) } else { on(*y, z, 0.034) }, [0.056, 0.026], 4)) }), Finish::Black, 0.8, "dash");
+    b.rides("dial panel", boxed(on(0.370, 1.108, 0.050), [0.165, 0.052, 0.010], 0.006), Finish::Dial, 0.8, "dash");
+    let brow = |u: f32, v: f32| on(-u, v, 0.054);
+    b.rides("dial hood", Face(&brow).frame([-0.370, 1.108], [0.174, 0.060], 0.045, 0.011, 0.034), Finish::Leather, 0.5, "dash");
+    let face = |u: f32, v: f32| on(-u, v, 0.0605);
+    let face = Face(&face);
+    b.rides("dial rings", [[-0.370f32, 1.112, 0.0530], [-0.478, 1.104, 0.0400], [-0.262, 1.104, 0.0400]].iter().fold(Mesh::default(), |g, k| { let (p, n) = face.spot(k[0], k[1]); g.with(&turned(p, n, &[[0.0, k[2]], [0.005, k[2] * 0.995], [0.006, k[2] * 0.975], [0.001, k[2] * 0.955]], 64)) }), Finish::Silver, 0.1, "dash");
+    gear::dials(b, "dash", &face, &[
+        Gauge { mid: [-0.370, 1.112], r: 0.0490, sweep: ROUND, marks: 8, fine: 3, words: &["0", "20", "40", "60", "80", "100", "120", "140"], red: 2.0, hand: 0.0 },
+        Gauge { mid: [-0.478, 1.104], r: 0.0360, sweep: ROUND, marks: 9, fine: 1, words: &["0", "1", "2", "3", "4", "5", "6", "7", "8"], red: 0.80, hand: 0.0 },
+        Gauge { mid: [-0.262, 1.104], r: 0.0360, sweep: [PI, 0.0], marks: 5, fine: 1, words: &["E", "", "", "", "F"], red: 2.0, hand: 0.70 },
+    ]);
+    // the middle: a tall silver frame round vents, radio, three knobs, and the gear lever in a ring
+    let lean = |v: f32| 1.660 + 0.11 * (1.135 - v);
+    let stack = |u: f32, v: f32| c(lean(v), -u, v);
+    let mid = Face(&stack);
+    b.rides("centre stack", mid.lid([0.0, 0.940], [0.142, 0.195], 0.045, 0.010).with(&Mesh::grid(20, 2, |s, t| { let v = 0.765 + 0.350 * s; c(lean(v) - 0.050 * t, 0.1415, v) }).both()), Finish::Silver, 2.2, "dash");
+    let inner = |u: f32, v: f32| { let (p, n) = mid.spot(u, v); p + n * 0.0105 };
+    let inner = Face(&inner);
+    b.rides("centre panel", inner.lid([0.0, 0.942], [0.122, 0.179], 0.034, 0.002), Finish::Black, 0.8, "dash");
+    b.rides("glove shelf", on_shelf(&on), Finish::Black, 0.4, "dash");
+    gear::vents(b, "dash", &inner, Finish::Silver, &[[-0.0580, 1.085, 0.0500, 0.0200], [0.0580, 1.085, 0.0500, 0.0200]]);
+    b.rides("radio", inner.lid([0.0, 1.012], [0.0900, 0.0400], 0.005, 0.0060), Finish::Steel, 1.6, "dash");
+    b.rides("radio display", inner.lid([0.0, 1.0230], [0.0450, 0.0110], 0.002, 0.0070).with(&inner.lid([0.0, 1.0440], [0.0560, 0.0018], 0.001, 0.0068)), Finish::Dial, 0.05, "dash");
+    let round = [-0.0700f32, 0.0700].iter().fold(Mesh::default(), |g, u| { let (p, n) = inner.spot(*u, 1.010); g.with(&turned(p, n, &[[0.005, 0.0145], [0.016, 0.0138], [0.018, 0.0115], [0.018, 0.0]], 40)) });
+    b.rides("radio keys", gear::row(&inner, [-0.0400, 1.0000], [0.0400, 1.0000], 5, [0.0060, 0.0050], 0.0085).with(&gear::row(&inner, [-0.0720, 0.9810], [0.0720, 0.9810], 7, [0.0100, 0.0048], 0.0085)).with(&round), Finish::Black, 0.2, "dash");
+    gear::knobs(b, "dash", &inner, &[[-0.0770, 0.9260, 0.0220, PI * 0.8], [0.0, 0.9260, 0.0220, PI * 0.5], [0.0770, 0.9260, 0.0220, PI * 0.6]]);
+    let (ring, n) = inner.spot(0.0, 0.8300);
+    b.rides("gear ring", turned(ring, n, &[[0.0, 0.0620], [0.007, 0.0610], [0.009, 0.0580], [0.008, 0.0540], [0.001, 0.0530]], 64), Finish::Silver, 0.2, "dash");
+    b.rides("gear gate", turned(ring, n, &[[0.0026, 0.0550], [0.0026, 0.0]], 48).with(&inner.frame([0.0, 0.8300], [0.0130, 0.0420], 0.008, 0.004, 0.0060)), Finish::Dial, 0.3, "dash");
+    b.rides("hazard switch", inner.lid([-0.0880, 0.8750], [0.0110, 0.0095], 0.003, 0.0060), Finish::Red, 0.03, "dash");
+    let ends = |u: f32, v: f32| c(1.628 + 0.030 * (u / 0.76f32).powi(4), -u, v);
+    for (side, u) in [("left", -0.632f32), ("right", 0.632)] {
+        let [r, l, d] = gear::puff(&Face(&ends), [u, 1.050], 0.0460, 7);
+        b.rides(&format!("end vent ring {side}"), r, Finish::Silver, 0.1, "dash");
+        b.rides(&format!("end vent {side}"), l, Finish::Black, 0.2, "dash");
+        b.rides(&format!("end vent throat {side}"), d, Finish::Dial, 0.05, "dash");
+    }
     b.rides("glove lid", Mesh::grid(14, 24, |s, t| on(-0.640 + 0.420 * t, 0.850 + 0.120 * s, 0.004 + 0.008 * (s * PI).sin())).flipped().hem(0.003, 0.008, |_| true), Finish::Leather, 0.9, "dash");
-    let k = c(1.720, 0.060, 0.930);
-    b.rides("gear lever", rod(k - Vec3::new(0.0, 0.050, -0.060), k + Vec3::new(0.0, 0.060, -0.060), 0.008).with(&blob(Vec3::new(0.021, 0.028, 0.021)).moved(k + Vec3::new(0.0, 0.074, -0.066))), Finish::Black, 0.7, "dash");
-    b.rides("gear gate", boxed(k - Vec3::new(0.015, 0.046, -0.050), [0.050, 0.008, 0.040], 0.006), Finish::Black, 0.4, "dash");
+    // the lever comes straight out of the ring, bent up to the hand
+    let k = ring + n * 0.004 - Vec3::Y * 0.010;
+    let top = k + n * 0.092 + Vec3::Y * 0.070;
+    b.rides("gear lever", Mesh::tube(&path(&[k, k + n * 0.045 + Vec3::Y * 0.014, top], 0.006), 0.0085, 16), Finish::Steel, 0.6, "dash");
+    b.rides("gear knob", blob(Vec3::new(0.0190, 0.0300, 0.0200)).turned(Quat::from_rotation_x(-0.5)).moved(top + n * 0.004 + Vec3::Y * 0.012), Finish::Black, 0.2, "dash");
+    b.rides("stack foot", gear::console(c, &[[1.660, 0.770], [1.690, 0.745], [1.690, 0.700], [1.672, 0.620], [1.680, 0.550], [1.740, 0.505], [1.800, 0.500]], [0.120, 0.100], 0.110), Finish::Leather, 1.0, "front floor");
     b.rides("console tray", Mesh::grid(30, 20, |s, t| { let w = t * 2.0 - 1.0; c(1.560 + 0.520 * s, 0.085 * w, 0.470 + 0.050 * ease(0.0, 0.12, s) + 0.040 * w.abs().powi(6)) }).thick(0.003), Finish::Leather, 1.2, "front floor");
     b.rides("hand brake", Mesh::tube(&path(&[c(2.180, 0.055, 0.520), c(2.060, 0.055, 0.590), c(1.900, 0.055, 0.615)], 0.02), 0.013, 14), Finish::Black, 0.9, "front floor");
-    fam::helm(b, &Helm { mid: c(1.735, 0.370, 1.045), axis: Vec3::new(0.0, 0.50, -0.87), r: 0.190, spokes: &[0.10, PI - 0.10, -1.25, PI + 1.25], pad: [0.082, 0.066], foot: c(1.400, 0.370, 0.860), toe: c(1.120, 0.340, 0.520) });
+    fam::kick_trim(b, &CARCASS, &BONES);
+    gear::steer(b, &gear::Helm {
+        mid: c(1.735, 0.370, 1.045),
+        axis: Vec3::new(0.0, 0.50, -0.87),
+        wheel: Wheel { r: 0.190, grip: [0.0148, 0.0158], pad: &[[0.0, 0.046], [0.060, 0.046], [0.106, 0.040], [0.122, 0.024], [0.114, -0.010], [0.094, -0.056], [0.076, -0.094], [0.052, -0.109], [0.0, -0.111]], swell: 0.018, spokes: &[([0.098, 0.016], [0.189, 0.024], [0.024, 0.034]), ([0.058, -0.082], [0.094, -0.166], [0.020, 0.032])] },
+        flat: 0.190,
+        skins: [Finish::Black, Finish::Black],
+        foot: c(1.400, 0.370, 0.860),
+        toe: c(1.120, 0.340, 0.520),
+    }, |b, on| {
+        b.inner("steering wheel keys", on.lid([0.0, -0.022], [0.034, 0.0035], 0.003, 0.0215), Finish::Black, 0.05, "steering wheel");
+        b.inner("steering wheel trim", on.lid([0.0, -0.126], [0.060, 0.0220], 0.010, 0.0020), Finish::Black, 0.1, "steering wheel");
+    });
     b.bolt_once("steering column", "dash", c(1.560, 0.370, 0.920), 7.0);
     b.bolt_once("steering column", "bulkhead", c(1.130, 0.340, 0.540), 5.0);
     fam::pedals(b, "bulkhead", c(1.290, 0.345, 0.600), false);

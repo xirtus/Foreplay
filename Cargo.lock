@@ -2369,6 +2369,7 @@ dependencies = [
 name = "foreplay-physiology"
 version = "0.1.0"
 dependencies = [
+ "foreplay-people",
  "foreplay-skin",
 ]
 

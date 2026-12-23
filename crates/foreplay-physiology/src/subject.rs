@@ -49,7 +49,8 @@ impl Subject {
             body_fat: 0.12,
             sex: 1.0,
             age_years: 28.0,
-            fitness: 0.85,
+            // Gives the 4.6 L/min they measured as these men's most.
+            fitness: 0.63,
             haemoglobin: Some(15.3),
         }
     }
