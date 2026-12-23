@@ -251,10 +251,10 @@ impl Digger {
             g.rot[foot] = Quat::from_rotation_x(down);
             g.rot[toe] = bent;
         }
-        for j in 0..sk.len() {
+        for (j, r) in rot.iter_mut().enumerate().take(sk.len()) {
             let limb = self.arms.iter().chain(&self.legs).any(|l| l.contains(&j));
             if limb && let Some(p) = sk.parents[j] {
-                rot[j] = (g.rot[p].inverse() * g.rot[j]).normalize();
+                *r = (g.rot[p].inverse() * g.rot[j]).normalize();
             }
         }
         // ends of hands and toes go with what they sit on

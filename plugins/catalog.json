@@ -706,7 +706,7 @@
     "id": "eris",
     "name": "Eris: the AI of every character, animal, enemy and driver",
     "category": "ai",
-    "summary": "Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, homes, shops, offices, studios and hotels with owners and rents, many in one building, friends, trust and promises, love, jealousy, family, parties, clubs, faiths, guilds, gangs, elections, secrets, drink and cards, injuries that stay, stress and memories that change people for good, crime, police, wild animals and traffic, where every event knows its cause.",
+    "summary": "Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, homes, shops, offices, studios and hotels with owners and rents, many in one building, friends, trust and promises, love, jealousy, family, parties, clubs, faiths, guilds, gangs, elections, secrets, drink and cards, injuries that stay, stress and memories that change people for good, crime, police, wild animals and traffic, where every event knows its cause. A person packs into under 1,000 bytes with their past.",
     "status": "experimental",
     "crate": "foreplay-eris",
     "paths": [
@@ -728,6 +728,7 @@
       "living::trust::Vow",
       "living::ways::Party",
       "living::circles::Circle",
+      "living::World::pack",
       "living::player::Do"
     ],
     "used_by": [
@@ -2376,6 +2377,45 @@
     "notes": "On master (the super-persona-wip line became master on 2026-12-22; Claude owns Persona since then). Tina fixtures live in git-ignored port_mounts; scripts/persona/test_with_fixtures.sh fails when they are missing."
   },
   {
+    "id": "physiology",
+    "name": "Physiology (circulation, breathing, effort)",
+    "category": "character",
+    "summary": "A whole-body physiology model for study and teaching, kept to published measurements rather than to what a game needs: a closed circulation with its own pressures, output and share-out of blood between brain, heart, muscle, gut, kidneys and skin; blood gases and acid-base; breathing under chemical control, breath holding included; standing up, blood loss and thin air; and muscle effort, fatigue and recovery per joint group. It can drive the living skin, the muscle rig and Jiggle in place of their simple numbers.",
+    "status": "experimental",
+    "crate": "foreplay-physiology",
+    "paths": [
+      "crates/foreplay-physiology"
+    ],
+    "entry": [
+      "Physiology",
+      "Subject",
+      "Activity",
+      "Air",
+      "Circulation",
+      "Breathing",
+      "Fatigue",
+      "BodyMotion",
+      "LivingBody"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "living-skin"
+    ],
+    "tags": [
+      "character",
+      "people",
+      "physiology",
+      "study"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [
+      "docs/people/physiology.md"
+    ],
+    "repo": "",
+    "notes": "Not tagged sandbox on purpose: games do not load it, both because its licence is GPL-3.0-only and because a game wants foreplay-skin's cheap Vitals instead. Every number beside its published value: cargo run --release -p foreplay-physiology --example physiology_log. Checks against the papers: cargo test -p foreplay-physiology."
+  },
+  {
     "id": "play-runtime",
     "name": "Play runtime (window, input, HUD, game loop)",
     "category": "core",
@@ -2484,7 +2524,7 @@
     "id": "rail",
     "name": "Railways made of their real parts",
     "category": "world",
-    "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. A whole express steam locomotive of about 1900 with its tender: rods and valve gear that move as the real links do, and a cab with every valve and gauge. Sleeping, dining, saloon and luggage cars in varnished teak, fitted out inside: marquetry panels, buttoned velvet that shines along its edges, Persian carpets tied to fit, silk damask, laid tables, lamps, painted ceilings, beds, a piano. The whole train runs on a line that finds its own way over TerrainForge land, through cuttings, over banks and stone viaducts, with smoke and steam. It can be ridden: it runs from stop to stop or by hand, rocks on its springs, opens its doors, and people walk through every carriage while it moves; any other train can use the same system. Trail Island has a line round its shore with two halts and three viaducts: wait for the express, step in, walk through, or take the regulator. The locomotive also comes apart piece by piece in the order a fitter would take it, down to boiler tubes, firebox, pistons and valves, and goes back together; so do the tender and every carriage, with all their panels and furniture. All drawn by code, with procedural finishes and a path-traced picture tool.",
+    "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. A whole express steam locomotive of about 1900 with its tender: rods and valve gear that move as the real links do, and a cab with every valve and gauge. Sleeping, dining, saloon and luggage cars in varnished teak, fitted out inside: marquetry panels, buttoned velvet that shines along its edges, Persian carpets tied to fit, silk damask, laid tables, lamps, painted ceilings, beds, a piano. The whole train runs on a line that finds its own way over TerrainForge land, through cuttings, over banks and stone viaducts, with smoke and steam. It can be ridden: it runs from stop to stop or by hand, rocks on its springs, opens its doors, and people walk through every carriage while it moves; any other train can use the same system. Trail Island has a line round its shore with two halts and three viaducts: wait for the express, step in, walk through, or take the regulator. The locomotive also comes apart piece by piece in the order a fitter would take it, down to boiler tubes, firebox, pistons and valves, and goes back together; so do the tender and every carriage, with all their panels and furniture. In the game the player does it by hand at a station, piece by piece. All drawn by code, with procedural finishes and a path-traced picture tool.",
     "status": "experimental",
     "crate": "foreplay-rail",
     "paths": [
@@ -2501,6 +2541,8 @@
       "BogieSpec",
       "EngineSpec",
       "Apart",
+      "Bench",
+      "Shop",
       "Train",
       "Running",
       "Plan",
@@ -2523,8 +2565,9 @@
       "foreplay-metro"
     ],
     "controls": {
-      "E": "when the next train comes, the next stop, take or leave the regulator",
+      "E": "when the next train comes, the next stop, take or leave the regulator; at an open vehicle, take off or put back the piece looked at",
       "F": "climb onto or down from the engine",
+      "O": "beside a vehicle that stands at a station: open it, then take all of it apart or put it back together",
       "W / S": "steam and brake at the regulator"
     },
     "depends": [

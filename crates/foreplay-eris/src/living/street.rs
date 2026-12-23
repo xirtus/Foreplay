@@ -47,6 +47,24 @@ pub struct Driver {
     pub wants_a_bump: bool,
 }
 
+impl Driver {
+    /// How somebody of this nature drives with nothing special on their mind; every number but
+    /// `drunk` and `sleepy` runs from 0 to 1. `able` is how well they drive.
+    #[must_use]
+    pub fn of(bold: f32, hot: f32, diligent: f32, able: f32, drunk: f32, sleepy: f32) -> Self {
+        Self {
+            haste: 0.86 + 0.32 * bold + 0.14 * hot - 0.12 * (1.0 - able),
+            distance: 1.9 - 0.9 * hot - 0.3 * bold,
+            pull: 1.3 + 1.4 * bold,
+            brake: 2.0 + 1.0 * able,
+            look_every: 0.25 + 0.3 * (1.0 - able) + 0.9 * drunk + 0.4 * sleepy,
+            drift_off: 0.004 + 0.012 * (1.0 - diligent) + 0.09 * drunk + 0.05 * sleepy,
+            patience: 5.0 + 22.0 * (1.0 - hot),
+            wants_a_bump: false,
+        }
+    }
+}
+
 /// Pedals and wheel, each as `foreplay_physics::vehicle::VehicleInput` wants them.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Controls {

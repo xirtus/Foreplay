@@ -679,6 +679,9 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
     format!("{common}\n{cas}\n{body}")
 }
 
+/// One-off meshes share a buffer up to this many vertices in a frame; beyond it each gets its own.
+const STREAM_VERTICES: usize = 1 << 19;
+
 fn upload_mesh(device: &wgpu::Device, m: &Mesh, label: &str) -> GpuMesh {
     let verts: &[Vertex] = if m.vertices.is_empty() { &[Vertex { pos: [0.0; 3], normal: [0.0, 1.0, 0.0], uv: [0.0; 2], color: [0.0; 4], mat: 0, aux: 0.0, wind: 0.0, ao: 0.0 }] } else { &m.vertices };
     let idx: Vec<u32> = if m.indices.is_empty() { vec![0, 0, 0] } else { m.indices.clone() };
@@ -1723,7 +1726,8 @@ impl Renderer {
                 e.streak = 1;
             }
             e.last = frame;
-            if e.gpu.is_none() && e.streak >= 2 {
+            // a whole model coming into view at once would swell the stream buffers for good
+            if e.gpu.is_none() && (e.streak >= 2 || sv.len() + d.mesh.vertices.len() > STREAM_VERTICES) {
                 e.gpu = Some(upload_mesh(&self.device, &d.mesh, "dyn mesh"));
                 c.uploads += 1;
             }
@@ -1743,7 +1747,7 @@ impl Renderer {
             inst.push(InstanceRaw::from_mat(d.model, [1.0; 3], tex.map_or(0.0, |k| textured[k].wet.clamp(0.0, 1.0))));
         }
         // evict: streamed one-offs after a frame, cached meshes after ~2 s unseen
-        c.meshes.retain(|_, e| if e.gpu.is_some() { e.last + 240 > frame } else { e.last + 2 > frame });
+        c.meshes.retain(|_, e| if e.gpu.is_some() && e.streak >= 2 { e.last + 240 > frame } else { e.last + 2 > frame });
         let dev = &self.device;
         let q = &self.queue;
         let grow = |slot: &mut Option<(wgpu::Buffer, u64)>, bytes: &[u8], usage: wgpu::BufferUsages, label: &str| {
