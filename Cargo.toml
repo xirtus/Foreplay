@@ -28,6 +28,7 @@ members = [
     "crates/foreplay-people",
     "crates/foreplay-skate",
     "crates/foreplay-skin",
+    "crates/foreplay-physiology",
     "crates/foreplay-gnm",
     "crates/foreplay-eyes",
     "crates/foreplay-motion",
