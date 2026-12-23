@@ -102,15 +102,15 @@ impl Tower {
 
     fn step(&mut self, t: f32, dt: f32, puffs: &mut Vec<Puff>) {
         let tall = self.half.y * 2.0;
-        // charges on three floors, from the middle outwards
-        for (floor, at) in [(4.0, 0.25), (30.0, 0.5), (62.0, 0.7)] {
-            for i in 0..36 {
-                let k = i as f32 / 36.0;
-                let late = at + (k * std::f32::consts::TAU).sin().abs() * 0.18;
-                if t >= late && t < late + 0.12 {
-                    let (p, out) = self.edge(k);
-                    puffs.push(Puff { at: p + Vec3::Y * floor + out * 2.0, radius: 3.0, velocity: out * 26.0, drags: 60.0, dust: 14.0 * dt / 0.12, ..Puff::default() });
-                }
+        // charges at the columns of every sixth floor, from the bottom up
+        for floor in 0..5 {
+            let at = 0.2 + floor as f32 * 0.13;
+            if t < at || t >= at + 0.1 {
+                continue;
+            }
+            for i in 0..14 {
+                let (p, out) = self.edge((i as f32 + 0.5) / 14.0);
+                puffs.push(Puff { at: p + Vec3::Y * (5.0 + 18.0 * floor as f32) + out * 1.5, radius: 2.7, velocity: out * 16.0, drags: 30.0, dust: 1.6 * dt / 0.1, ..Puff::default() });
             }
         }
         if t < 1.0 || self.fallen >= tall {
@@ -137,7 +137,12 @@ impl Tower {
             let k = self.dice();
             let (p, out) = self.edge(k);
             let y = self.dice().powi(2) * top;
-            puffs.push(Puff { at: p + out * 1.5 + Vec3::Y * y, radius: 4.0, velocity: out * 5.0 - Vec3::Y * self.speed * 0.6, drags: 25.0, dust: 0.18 * self.speed * dt, ..Puff::default() });
+            puffs.push(Puff { at: p + out * 1.5 + Vec3::Y * y, radius: 4.0, velocity: out * 3.0 - Vec3::Y * self.speed * 0.8, drags: 70.0, dust: 0.12 * self.speed * dt, ..Puff::default() });
+        }
+        // the roof draws the air down after it, or the dust would stay hanging where the tower was
+        for _ in 0..90 {
+            let at = Vec3::new((self.dice() * 2.4 - 1.2) * self.half.x, top + 9.0 * self.dice(), (self.dice() * 2.6 - 1.3) * self.half.z);
+            puffs.push(Puff { at, radius: 5.5, velocity: Vec3::NEG_Y * self.speed, drags: 160.0, ..Puff::default() });
         }
     }
 }
