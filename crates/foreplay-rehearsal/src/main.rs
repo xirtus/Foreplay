@@ -17,7 +17,7 @@
 use foreplay_motion::{comfort::Body, instinct::Instinct, own};
 use foreplay_motion::pack::PackLicense;
 use foreplay_rehearsal::pack::{
-    PackConfig, ScanOptions, inspect_pack, in_a_repository, kin, scan_and_fit,
+    PackConfig, RigMode, ScanOptions, inspect_pack, in_a_repository, kin, scan_and_fit,
     train_and_export, without_copies,
 };
 use foreplay_rehearsal::rights::{Right, Rights};
@@ -48,7 +48,7 @@ fn run() -> Result<(), String> {
 
 fn print_usage() {
     println!(
-        "usage:\n  rehearse FOLDER [OUT] [--minutes 2] [--size 128] [--against instinct.bin] [--study] [--animals] [--swings]\n  rehearse pack --name NAME [--author AUTHOR] [--description DESC] [--version VER] [--license open|private] --out OUT_DIR [--minutes 2] [--size 128] [--against BASE] [--include PAT] [--exclude PAT] FOLDER...\n  rehearse inspect PACK.fipack"
+        "usage:\n  rehearse FOLDER [OUT] [--minutes 2] [--size 128] [--against instinct.bin] [--study] [--animals] [--swings]\n  rehearse pack --name NAME [--author AUTHOR] [--description DESC] [--version VER] [--license open|private] --out OUT_DIR [--minutes 2] [--size 128] [--against BASE] [--rig auto|humanoid|universal] [--aux-bones CSV] [--tips CSV] [--include PAT] [--exclude PAT] FOLDER...\n  rehearse inspect PACK.fipack"
     );
 }
 
@@ -73,7 +73,18 @@ fn run_pack(args: &[String]) -> Result<(), String> {
     let mut against: Option<PathBuf> = None;
     let mut include: Vec<String> = Vec::new();
     let mut exclude: Vec<String> = Vec::new();
+    let mut rig_mode = RigMode::Auto;
+    let mut aux_bones: Vec<String> = Vec::new();
+    let mut tips: Vec<String> = Vec::new();
     let mut folders: Vec<PathBuf> = Vec::new();
+
+    let parse_csv = |s: &str| -> Vec<String> {
+        s.split(',')
+            .map(str::trim)
+            .filter(|x| !x.is_empty())
+            .map(ToOwned::to_owned)
+            .collect()
+    };
 
     let mut i = 0;
     while i < args.len() {
@@ -109,6 +120,12 @@ fn run_pack(args: &[String]) -> Result<(), String> {
                     .ok_or("--size needs a number from 8 to 1024")?;
             }
             "--against" => against = Some(PathBuf::from(next(&mut i, "--against")?)),
+            "--rig" => {
+                let raw = next(&mut i, "--rig")?;
+                rig_mode = RigMode::parse(&raw)?;
+            }
+            "--aux-bones" => aux_bones.extend(parse_csv(&next(&mut i, "--aux-bones")?)),
+            "--tips" => tips.extend(parse_csv(&next(&mut i, "--tips")?)),
             "--include" => include.push(next(&mut i, "--include")?),
             "--exclude" => exclude.push(next(&mut i, "--exclude")?),
             _ if a.starts_with("--") => return Err(format!("unknown option {a}")),
@@ -133,16 +150,20 @@ fn run_pack(args: &[String]) -> Result<(), String> {
     let scan_opts = ScanOptions {
         include: include.clone(),
         exclude: exclude.clone(),
+        rig_mode,
+        aux_bones: aux_bones.clone(),
+        tips: tips.clone(),
     };
     let scan = scan_and_fit(&folders, &scan_opts, |p| {
         eprintln!("[{}] {}", p.stage.label(), p.message);
     })?;
     println!(
-        "{} move(s) found ({} fitted, {} trainable across {} skeleton kind(s))",
+        "{} move(s) found ({} fitted, {} trainable across {} skeleton kind(s), rig={})",
         scan.clips.len(),
         scan.ready_count(),
         scan.trainable_count(),
-        scan.families
+        scan.families,
+        scan.rig_mode
     );
     let selected = scan.default_selection();
     let config = PackConfig {
@@ -157,6 +178,9 @@ fn run_pack(args: &[String]) -> Result<(), String> {
         against,
         include,
         exclude,
+        rig_mode,
+        aux_bones,
+        tips,
     };
     let out = train_and_export(&scan, &selected, &config, None, |p| {
         eprintln!("[{}] {}", p.stage.label(), p.message);
@@ -168,16 +192,24 @@ fn run_pack(args: &[String]) -> Result<(), String> {
     println!("Instinct: {}", out.instinct_path.display());
     println!("Manifest: {}", out.manifest_path.display());
     println!("Report:   {}", out.report_path.display());
+    println!("Rig mode: {}", out.pack.metadata().rig_summary());
+    if !out.manifest.buses.is_empty() {
+        for b in &out.manifest.buses {
+            println!(
+                "  Bus {} [class={}, schema={}, root={}, tips={}, ch={}, err={:.2}°]",
+                b.namespace, b.rig_class, b.schema_hash, b.root, b.tip_count, b.channel_count, b.holdout_err_deg
+            );
+        }
+    }
     println!(
-        "Clips: {} unique ({} train / {} holdout), {} frames, hidden={}, holdout={:.2}° (elbows {:.1} cm vs {:.1} cm), shareable={}",
+        "Clips: {} unique ({} train / {} holdout), {} frames, hidden={}, core_err={:.2}°, buses={}, shareable={}",
         out.manifest.unique_clip_count,
         out.manifest.train_clip_count,
         out.manifest.holdout_clip_count,
         out.manifest.frame_count,
         out.manifest.hidden_width,
         out.manifest.holdout_err_deg,
-        out.manifest.holdout_elbows_cm,
-        out.manifest.baseline_elbows_cm,
+        out.manifest.buses.len(),
         out.manifest.shareable
     );
     println!("Done in {:.1} s", began.elapsed().as_secs_f32());

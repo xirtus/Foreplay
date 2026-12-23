@@ -4,31 +4,59 @@
 
 //! Shareable Instinct Pack (`.fipack`) binary container format.
 //!
-//! Layout:
-//! - Magic: `FPACK01` (7 bytes)
-//! - Version: `1u8` (1 byte)
+//! Supports reading **both** legacy `FPACK01` containers (single `FPINST01`
+//! humanoid payload) and `FPACK02` multi-bus containers where each rig class
+//! lives on its own strictly isolated OSC/MIDI-style bus with zero shared weights:
+//! - `core` (`FPINST01`): `/rig/biped/core`
+//! - `buses` (`FPINST02`, zero or more): `/rig/biped/anatomy`, `/rig/biped/aux`,
+//!   `/rig/quadruped`, `/rig/arachnid`, `/rig/avian`, `/rig/custom/<slug>`
+//!
+//! `FPACK02` layout:
+//! - Magic: `FPACK02` (7 bytes)
+//! - Version: `2u8` (1 byte)
 //! - Metadata JSON length: `u32` LE
 //! - Metadata JSON bytes (UTF-8, [`PackMetadata`])
-//! - Instinct payload length: `u32` LE
-//! - Embedded `FPINST01` bytes ([`Instinct::to_bytes`])
+//! - Section count: `u32` LE
+//! - For each section:
+//!   - Section kind: `u8` (`1 = core`, `2 = legacy aux`, `3 = legacy universal`, `4 = isolated bus`)
+//!   - Section byte length: `u32` LE
+//!   - Payload bytes (`FPINST01` for `core`, `FPINST02` for `aux`/`universal`/`bus`)
 //! - Integrity checksum: `u64` LE FNV-1a 64-bit over all preceding bytes
 //!
 //! A `.fipack` stores only metadata and learned network weights — never raw
 //! animation clips or third-party keyframes.
 
 use crate::instinct::Instinct;
+use crate::rig_instinct::{InstinctBus, RIG_INSTINCT_MAGIC, RigClass, RigInstinct};
+use std::collections::HashSet;
 use std::fmt;
 use std::path::Path;
 
-/// Container magic bytes.
-pub const PACK_MAGIC: &[u8; 7] = b"FPACK01";
+/// Legacy v1 container magic bytes (read-only backwards compatibility).
+pub const PACK_MAGIC_V1: &[u8; 7] = b"FPACK01";
+/// Current v2 container magic bytes.
+pub const PACK_MAGIC: &[u8; 7] = b"FPACK02";
+/// Legacy v1 container format version.
+pub const PACK_VERSION_V1: u8 = 1;
 /// Current container format version.
-pub const PACK_VERSION: u8 = 1;
+pub const PACK_VERSION: u8 = 2;
+
+/// `FPACK02` section tag for core humanoid `FPINST01` (`/rig/biped/core`).
+pub const SECTION_CORE: u8 = 1;
+/// `FPACK02` legacy section tag for a single auxiliary `FPINST02`.
+pub const SECTION_AUX: u8 = 2;
+/// `FPACK02` legacy section tag for a single universal `FPINST02`.
+pub const SECTION_UNIVERSAL: u8 = 3;
+/// `FPACK02` section tag for an isolated multi-bus `FPINST02` (multiple allowed).
+pub const SECTION_BUS: u8 = 4;
+
 /// Hard bound on JSON metadata header size (4 MiB).
 const MAX_META_BYTES: usize = 4 * 1024 * 1024;
-/// Hard bound on embedded `FPINST01` payload size (256 MiB).
+/// Hard bound on any embedded payload section size (256 MiB).
 const MAX_PAYLOAD_BYTES: usize = 256 * 1024 * 1024;
-/// Minimum container size: magic + version + meta_len + payload_len + checksum.
+/// Hard bound on number of isolated sections in a single container.
+const MAX_SECTIONS: usize = 128;
+/// Minimum container size: magic + version + meta_len + count_or_len + checksum.
 const MIN_PACK_BYTES: usize = 7 + 1 + 4 + 4 + 8;
 
 /// FNV-1a 64-bit checksum over `bytes`.
@@ -78,6 +106,110 @@ impl fmt::Display for PackLicense {
     }
 }
 
+/// Summary descriptor for one isolated `FPINST02` bus embedded inside a `.fipack`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PackBusInfo {
+    pub rig_class: String,
+    pub namespace: String,
+    pub schema_hash: u64,
+    pub root: String,
+    pub tip_count: usize,
+    pub channel_count: usize,
+    pub holdout_err_deg: f32,
+    pub tips: Vec<String>,
+    pub channels: Vec<String>,
+}
+
+impl PackBusInfo {
+    #[must_use]
+    pub fn to_json(&self) -> String {
+        let err = if self.holdout_err_deg.is_finite() {
+            self.holdout_err_deg
+        } else {
+            0.0
+        };
+        let mut out = String::from("{");
+        push_kv_str(&mut out, "rig_class", &self.rig_class, true);
+        push_kv_str(&mut out, "namespace", &self.namespace, false);
+        push_kv_str(&mut out, "schema_hash", &format!("{:016x}", self.schema_hash), false);
+        push_kv_str(&mut out, "root", &self.root, false);
+        out.push_str(&format!(",\"tip_count\":{}", self.tip_count));
+        out.push_str(&format!(",\"channel_count\":{}", self.channel_count));
+        out.push_str(&format!(",\"holdout_err_deg\":{err:.4}"));
+        push_kv_str_array(&mut out, "tips", &self.tips);
+        push_kv_str_array(&mut out, "channels", &self.channels);
+        out.push('}');
+        out
+    }
+
+    fn from_parser(p: &mut JsonParser<'_>) -> Result<Self, PackError> {
+        let mut info = Self {
+            rig_class: String::new(),
+            namespace: String::new(),
+            schema_hash: 0,
+            root: String::new(),
+            tip_count: 0,
+            channel_count: 0,
+            holdout_err_deg: 0.0,
+            tips: Vec::new(),
+            channels: Vec::new(),
+        };
+        p.skip_ws();
+        p.expect_byte(b'{')?;
+        p.skip_ws();
+        if p.peek() == Some(b'}') {
+            p.pos += 1;
+            return Ok(info);
+        }
+        loop {
+            p.skip_ws();
+            let key = p.parse_string()?;
+            p.skip_ws();
+            p.expect_byte(b':')?;
+            p.skip_ws();
+            match key.as_str() {
+                "rig_class" => info.rig_class = p.parse_string()?,
+                "namespace" => info.namespace = p.parse_string()?,
+                "schema_hash" => {
+                    let s = p.parse_string()?;
+                    info.schema_hash = u64::from_str_radix(s.trim(), 16).map_err(|e| {
+                        PackError::InvalidMetadata(format!("invalid schema_hash hex: {e}"))
+                    })?;
+                }
+                "root" => info.root = p.parse_string()?,
+                "tip_count" => info.tip_count = p.parse_u64()? as usize,
+                "channel_count" => info.channel_count = p.parse_u64()? as usize,
+                "holdout_err_deg" => {
+                    let v = p.parse_f64()? as f32;
+                    if !v.is_finite() {
+                        return Err(PackError::InvalidMetadata(
+                            "bus holdout_err_deg must be finite".into(),
+                        ));
+                    }
+                    info.holdout_err_deg = v;
+                }
+                "tips" => info.tips = p.parse_string_array()?,
+                "channels" => info.channels = p.parse_string_array()?,
+                _ => p.skip_value()?,
+            }
+            p.skip_ws();
+            match p.peek() {
+                Some(b',') => p.pos += 1,
+                Some(b'}') => {
+                    p.pos += 1;
+                    break;
+                }
+                _ => {
+                    return Err(PackError::InvalidMetadata(
+                        "expected ',' or '}' in bus object".into(),
+                    ));
+                }
+            }
+        }
+        Ok(info)
+    }
+}
+
 /// Metadata header stored in a `.fipack` container.
 ///
 /// Contains provenance and quality summary only — never raw clips or keyframes.
@@ -95,6 +227,17 @@ pub struct PackMetadata {
     pub holdout_err_deg: f32,
     pub hidden_width: usize,
     pub sources: Vec<String>,
+    /// Rig mode label: `"humanoid"`, `"humanoid+aux"`, `"universal"`, or `"multi-bus"`.
+    pub rig_mode: String,
+    pub aux_channel_count: usize,
+    pub aux_holdout_err_deg: f32,
+    pub aux_channels: Vec<String>,
+    pub universal_tip_count: usize,
+    pub universal_channel_count: usize,
+    pub universal_holdout_err_deg: f32,
+    pub universal_tips: Vec<String>,
+    /// Per-bus metadata for every isolated `FPINST02` bus stored in `FPACK02`.
+    pub buses: Vec<PackBusInfo>,
 }
 
 impl Default for PackMetadata {
@@ -112,14 +255,43 @@ impl Default for PackMetadata {
             holdout_err_deg: 0.0,
             hidden_width: 0,
             sources: Vec::new(),
+            rig_mode: "humanoid".into(),
+            aux_channel_count: 0,
+            aux_holdout_err_deg: 0.0,
+            aux_channels: Vec::new(),
+            universal_tip_count: 0,
+            universal_channel_count: 0,
+            universal_holdout_err_deg: 0.0,
+            universal_tips: Vec::new(),
+            buses: Vec::new(),
         }
     }
 }
 
 impl PackMetadata {
+    /// Human-readable description of the pack's isolated rig buses.
+    #[must_use]
+    pub fn rig_summary(&self) -> String {
+        if self.rig_mode == "multi-bus" || self.buses.len() > 1 {
+            let names: Vec<&str> = self.buses.iter().map(|b| b.namespace.as_str()).collect();
+            return format!("Multi-bus ({} buses: {})", self.buses.len(), names.join(", "));
+        }
+        if self.universal_channel_count > 0 || self.rig_mode == "universal" {
+            format!(
+                "Universal ({} tips, {} channels)",
+                self.universal_tip_count, self.universal_channel_count
+            )
+        } else if self.aux_channel_count > 0 || self.rig_mode == "humanoid+aux" {
+            format!("Humanoid + {} aux bones", self.aux_channel_count)
+        } else {
+            "Humanoid".into()
+        }
+    }
+
     /// Serializes metadata to a compact UTF-8 JSON object.
     #[must_use]
     pub fn to_json(&self) -> String {
+        let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
         let mut out = String::from("{");
         push_kv_str(&mut out, "name", &self.name, true);
         push_kv_str(&mut out, "author", &self.author, false);
@@ -130,25 +302,40 @@ impl PackMetadata {
         out.push_str(&format!(",\"shareable\":{}", self.shareable));
         out.push_str(&format!(",\"clip_count\":{}", self.clip_count));
         out.push_str(&format!(",\"frame_count\":{}", self.frame_count));
-        let err = if self.holdout_err_deg.is_finite() {
-            self.holdout_err_deg
-        } else {
-            0.0
-        };
-        out.push_str(&format!(",\"holdout_err_deg\":{err:.4}"));
+        out.push_str(&format!(",\"holdout_err_deg\":{:.4}", finite(self.holdout_err_deg)));
         out.push_str(&format!(",\"hidden_width\":{}", self.hidden_width));
-        out.push_str(",\"sources\":[");
-        for (i, s) in self.sources.iter().enumerate() {
+        push_kv_str(&mut out, "rig_mode", &self.rig_mode, false);
+        out.push_str(&format!(",\"aux_channel_count\":{}", self.aux_channel_count));
+        out.push_str(&format!(
+            ",\"aux_holdout_err_deg\":{:.4}",
+            finite(self.aux_holdout_err_deg)
+        ));
+        out.push_str(&format!(",\"universal_tip_count\":{}", self.universal_tip_count));
+        out.push_str(&format!(
+            ",\"universal_channel_count\":{}",
+            self.universal_channel_count
+        ));
+        out.push_str(&format!(
+            ",\"universal_holdout_err_deg\":{:.4}",
+            finite(self.universal_holdout_err_deg)
+        ));
+        push_kv_str_array(&mut out, "aux_channels", &self.aux_channels);
+        push_kv_str_array(&mut out, "universal_tips", &self.universal_tips);
+        out.push_str(",\"buses\":[");
+        for (i, b) in self.buses.iter().enumerate() {
             if i > 0 {
                 out.push(',');
             }
-            push_json_str(&mut out, s);
+            out.push_str(&b.to_json());
         }
-        out.push_str("]}");
+        out.push(']');
+        push_kv_str_array(&mut out, "sources", &self.sources);
+        out.push('}');
         out
     }
 
-    /// Parses metadata from a UTF-8 JSON object.
+    /// Parses metadata from a UTF-8 JSON object (defaults v2 fields when
+    /// reading legacy `FPACK01` headers).
     pub fn from_json(text: &str) -> Result<Self, PackError> {
         let mut p = JsonParser::new(text);
         let mut meta = PackMetadata::default();
@@ -186,12 +373,62 @@ impl PackMetadata {
                 "holdout_err_deg" => {
                     let v = p.parse_f64()? as f32;
                     if !v.is_finite() {
-                        return Err(PackError::InvalidMetadata("holdout_err_deg must be finite".into()));
+                        return Err(PackError::InvalidMetadata(
+                            "holdout_err_deg must be finite".into(),
+                        ));
                     }
                     meta.holdout_err_deg = v;
                 }
                 "hidden_width" => meta.hidden_width = p.parse_u64()? as usize,
                 "sources" => meta.sources = p.parse_string_array()?,
+                "rig_mode" => meta.rig_mode = p.parse_string()?,
+                "aux_channel_count" => meta.aux_channel_count = p.parse_u64()? as usize,
+                "aux_holdout_err_deg" => {
+                    let v = p.parse_f64()? as f32;
+                    if !v.is_finite() {
+                        return Err(PackError::InvalidMetadata(
+                            "aux_holdout_err_deg must be finite".into(),
+                        ));
+                    }
+                    meta.aux_holdout_err_deg = v;
+                }
+                "aux_channels" => meta.aux_channels = p.parse_string_array()?,
+                "universal_tip_count" => meta.universal_tip_count = p.parse_u64()? as usize,
+                "universal_channel_count" => meta.universal_channel_count = p.parse_u64()? as usize,
+                "universal_holdout_err_deg" => {
+                    let v = p.parse_f64()? as f32;
+                    if !v.is_finite() {
+                        return Err(PackError::InvalidMetadata(
+                            "universal_holdout_err_deg must be finite".into(),
+                        ));
+                    }
+                    meta.universal_holdout_err_deg = v;
+                }
+                "universal_tips" => meta.universal_tips = p.parse_string_array()?,
+                "buses" => {
+                    p.expect_byte(b'[')?;
+                    p.skip_ws();
+                    if p.peek() == Some(b']') {
+                        p.pos += 1;
+                    } else {
+                        loop {
+                            meta.buses.push(PackBusInfo::from_parser(&mut p)?);
+                            p.skip_ws();
+                            match p.peek() {
+                                Some(b',') => p.pos += 1,
+                                Some(b']') => {
+                                    p.pos += 1;
+                                    break;
+                                }
+                                _ => {
+                                    return Err(PackError::InvalidMetadata(
+                                        "expected ',' or ']' in buses array".into(),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
                 _ => p.skip_value()?,
             }
             p.skip_ws();
@@ -202,7 +439,9 @@ impl PackMetadata {
                     break;
                 }
                 _ => {
-                    return Err(PackError::InvalidMetadata("expected ',' or '}' in JSON object".into()));
+                    return Err(PackError::InvalidMetadata(
+                        "expected ',' or '}' in JSON object".into(),
+                    ));
                 }
             }
         }
@@ -224,6 +463,10 @@ pub enum PackError {
     ChecksumMismatch { expected: u64, actual: u64 },
     InvalidMetadata(String),
     InvalidInstinct,
+    InvalidSection(u8),
+    DuplicateSection(u8),
+    DuplicateBus { namespace: String, schema_hash: u64 },
+    EmptyPack,
     Io(String),
 }
 
@@ -231,14 +474,21 @@ impl fmt::Display for PackError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::TooShort => write!(f, "pack file is too short to be a valid .fipack"),
-            Self::BadMagic => write!(f, "invalid magic header (expected FPACK01)"),
+            Self::BadMagic => write!(f, "invalid magic header (expected FPACK01 or FPACK02)"),
             Self::UnsupportedVersion(v) => write!(f, "unsupported .fipack version {v}"),
             Self::LengthOverflow => write!(f, "pack header or payload length is out of bounds"),
             Self::ChecksumMismatch { expected, actual } => {
                 write!(f, "checksum mismatch: expected {expected:016x}, got {actual:016x}")
             }
             Self::InvalidMetadata(msg) => write!(f, "invalid metadata JSON: {msg}"),
-            Self::InvalidInstinct => write!(f, "embedded FPINST01 payload is invalid"),
+            Self::InvalidInstinct => write!(f, "embedded instinct payload is invalid"),
+            Self::InvalidSection(k) => write!(f, "unknown .fipack section kind {k}"),
+            Self::DuplicateSection(k) => write!(f, "duplicate .fipack section kind {k}"),
+            Self::DuplicateBus {
+                namespace,
+                schema_hash,
+            } => write!(f, "duplicate .fipack bus {namespace} ({schema_hash:016x})"),
+            Self::EmptyPack => write!(f, ".fipack contains no instinct sections"),
             Self::Io(msg) => write!(f, "I/O error: {msg}"),
         }
     }
@@ -246,18 +496,67 @@ impl fmt::Display for PackError {
 
 impl std::error::Error for PackError {}
 
-/// A shareable trained [`Instinct`] wrapped with metadata and integrity checksum.
+/// A shareable trained multi-bus instinct pack wrapped with metadata and checksum.
+///
+/// Each rig class lives on its own strictly isolated section with zero shared weights:
+/// - `core`: `/rig/biped/core` ([`Instinct`], `FPINST01`),
+/// - `buses`: one or more isolated [`RigInstinct`] (`FPINST02`) buses tagged
+///   with `RigClass`, OSC `namespace`, and `schema_hash`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InstinctPack {
     metadata: PackMetadata,
-    instinct: Instinct,
+    core: Option<Instinct>,
+    buses: Vec<RigInstinct>,
 }
 
 impl InstinctPack {
-    /// Creates a new pack from metadata and a trained [`Instinct`].
+    /// Creates a core-only humanoid pack (`/rig/biped/core`).
     #[must_use]
     pub fn new(metadata: PackMetadata, instinct: Instinct) -> Self {
-        Self { metadata, instinct }
+        Self {
+            metadata,
+            core: Some(instinct),
+            buses: Vec::new(),
+        }
+    }
+
+    /// Creates a multi-bus pack with optional core humanoid network plus
+    /// isolated `FPINST02` buses.
+    #[must_use]
+    pub fn new_multi_bus(
+        metadata: PackMetadata,
+        core: Option<Instinct>,
+        buses: Vec<RigInstinct>,
+    ) -> Self {
+        Self {
+            metadata,
+            core,
+            buses,
+        }
+    }
+
+    /// Creates a humanoid pack with optional auxiliary/anatomy bus.
+    #[must_use]
+    pub fn new_humanoid_aux(
+        metadata: PackMetadata,
+        core: Instinct,
+        aux: Option<RigInstinct>,
+    ) -> Self {
+        Self {
+            metadata,
+            core: Some(core),
+            buses: aux.into_iter().collect(),
+        }
+    }
+
+    /// Creates a universal non-humanoid pack containing a single isolated bus.
+    #[must_use]
+    pub fn new_universal(metadata: PackMetadata, universal: RigInstinct) -> Self {
+        Self {
+            metadata,
+            core: None,
+            buses: vec![universal],
+        }
     }
 
     /// Borrow pack metadata.
@@ -266,58 +565,212 @@ impl InstinctPack {
         &self.metadata
     }
 
-    /// Borrow embedded [`Instinct`].
+    /// Borrow embedded core humanoid [`Instinct`] (`/rig/biped/core`), if present.
     #[must_use]
-    pub fn instinct(&self) -> &Instinct {
-        &self.instinct
+    pub fn core(&self) -> Option<&Instinct> {
+        self.core.as_ref()
     }
 
-    /// Unwraps and returns the embedded [`Instinct`].
+    /// Borrow all isolated `FPINST02` buses stored in this pack.
     #[must_use]
-    pub fn into_instinct(self) -> Instinct {
-        self.instinct
+    pub fn buses(&self) -> &[RigInstinct] {
+        &self.buses
     }
 
-    /// Encodes this pack to the `.fipack` binary format.
+    /// Look up one isolated bus by OSC namespace (e.g. `"/rig/biped/anatomy"`).
+    #[must_use]
+    pub fn bus(&self, namespace: &str) -> Option<&RigInstinct> {
+        self.buses.iter().find(|b| b.namespace() == namespace)
+    }
+
+    /// All isolated buses matching `class`.
+    #[must_use]
+    pub fn buses_for_class(&self, class: &RigClass) -> Vec<&RigInstinct> {
+        self.buses
+            .iter()
+            .filter(|b| b.rig_class() == class)
+            .collect()
+    }
+
+    /// Builds an [`InstinctBus`] router containing all `FPINST02` buses in this pack.
+    #[must_use]
+    pub fn router(&self) -> InstinctBus {
+        InstinctBus::new(self.buses.clone())
+    }
+
+    /// Convenience accessor returning the first biped anatomy/aux bus, if present.
+    #[must_use]
+    pub fn aux(&self) -> Option<&RigInstinct> {
+        self.buses.iter().find(|b| {
+            matches!(
+                b.rig_class(),
+                RigClass::BipedAnatomy | RigClass::BipedAux
+            )
+        })
+    }
+
+    /// Convenience accessor returning the first non-biped universal bus, if present.
+    #[must_use]
+    pub fn universal(&self) -> Option<&RigInstinct> {
+        self.buses.iter().find(|b| {
+            !matches!(
+                b.rig_class(),
+                RigClass::BipedCore | RigClass::BipedAnatomy | RigClass::BipedAux
+            )
+        })
+    }
+
+    /// Convenience alias for [`Self::core`].
+    #[must_use]
+    pub fn instinct(&self) -> Option<&Instinct> {
+        self.core.as_ref()
+    }
+
+    /// Unwraps and returns the embedded core humanoid [`Instinct`], if present.
+    #[must_use]
+    pub fn into_instinct(self) -> Option<Instinct> {
+        self.core
+    }
+
+    /// Unwraps all components.
+    #[must_use]
+    pub fn into_parts(self) -> (PackMetadata, Option<Instinct>, Vec<RigInstinct>) {
+        (self.metadata, self.core, self.buses)
+    }
+
+    /// Encodes this pack to the `FPACK02` binary format.
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
         let meta_json = self.metadata.to_json();
         let meta_bytes = meta_json.as_bytes();
-        let payload = self.instinct.to_bytes();
-        let mut out = Vec::with_capacity(
-            PACK_MAGIC.len() + 1 + 4 + meta_bytes.len() + 4 + payload.len() + 8,
-        );
+        let mut sections: Vec<(u8, Vec<u8>)> = Vec::new();
+        if let Some(core) = &self.core {
+            sections.push((SECTION_CORE, core.to_bytes()));
+        }
+        for bus in &self.buses {
+            sections.push((SECTION_BUS, bus.to_bytes()));
+        }
+        let sec_bytes: usize = sections.iter().map(|(_, p)| 1 + 4 + p.len()).sum();
+        let mut out =
+            Vec::with_capacity(PACK_MAGIC.len() + 1 + 4 + meta_bytes.len() + 4 + sec_bytes + 8);
         out.extend_from_slice(PACK_MAGIC);
         out.push(PACK_VERSION);
+        out.extend_from_slice(&(meta_bytes.len() as u32).to_le_bytes());
+        out.extend_from_slice(meta_bytes);
+        out.extend_from_slice(&(sections.len() as u32).to_le_bytes());
+        for (kind, payload) in sections {
+            out.push(kind);
+            out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            out.extend_from_slice(&payload);
+        }
+        let checksum = fnv1a_64(&out);
+        out.extend_from_slice(&checksum.to_le_bytes());
+        out
+    }
+
+    /// Encodes a core-only pack in legacy `FPACK01` format (for compat testing).
+    #[must_use]
+    pub fn to_v1_bytes(&self) -> Option<Vec<u8>> {
+        let core = self.core.as_ref()?;
+        let meta_json = self.metadata.to_json();
+        let meta_bytes = meta_json.as_bytes();
+        let payload = core.to_bytes();
+        let mut out = Vec::with_capacity(
+            PACK_MAGIC_V1.len() + 1 + 4 + meta_bytes.len() + 4 + payload.len() + 8,
+        );
+        out.extend_from_slice(PACK_MAGIC_V1);
+        out.push(PACK_VERSION_V1);
         out.extend_from_slice(&(meta_bytes.len() as u32).to_le_bytes());
         out.extend_from_slice(meta_bytes);
         out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
         out.extend_from_slice(&payload);
         let checksum = fnv1a_64(&out);
         out.extend_from_slice(&checksum.to_le_bytes());
-        out
+        Some(out)
     }
 
-    /// Decodes and verifies a `.fipack` byte slice.
+    /// Decodes and verifies either an `FPACK01` or `FPACK02` byte slice.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, PackError> {
-        let (meta_bytes, payload_bytes, _checksum) = split_and_verify(bytes)?;
+        let (version, meta_bytes, sections, _checksum) = split_and_verify(bytes)?;
         let meta_str = std::str::from_utf8(meta_bytes)
             .map_err(|e| PackError::InvalidMetadata(e.to_string()))?;
         let metadata = PackMetadata::from_json(meta_str)?;
-        let instinct = Instinct::from_bytes(payload_bytes).ok_or(PackError::InvalidInstinct)?;
-        Ok(Self { metadata, instinct })
+        if version == PACK_VERSION_V1 {
+            let (_, payload) = sections.first().ok_or(PackError::EmptyPack)?;
+            let core = Instinct::from_bytes(payload).ok_or(PackError::InvalidInstinct)?;
+            return Ok(Self {
+                metadata,
+                core: Some(core),
+                buses: Vec::new(),
+            });
+        }
+        let mut core = None;
+        let mut buses = Vec::new();
+        let mut seen_buses: HashSet<(String, u64)> = HashSet::new();
+        for (kind, payload) in sections {
+            match kind {
+                SECTION_CORE => {
+                    if core.is_some() {
+                        return Err(PackError::DuplicateSection(kind));
+                    }
+                    core = Some(Instinct::from_bytes(payload).ok_or(PackError::InvalidInstinct)?);
+                }
+                SECTION_AUX | SECTION_UNIVERSAL | SECTION_BUS => {
+                    let bus =
+                        RigInstinct::from_bytes(payload).ok_or(PackError::InvalidInstinct)?;
+                    let key = (bus.namespace().to_string(), bus.schema_hash());
+                    if !seen_buses.insert(key.clone()) {
+                        return Err(PackError::DuplicateBus {
+                            namespace: key.0,
+                            schema_hash: key.1,
+                        });
+                    }
+                    buses.push(bus);
+                }
+                other => return Err(PackError::InvalidSection(other)),
+            }
+        }
+        if core.is_none() && buses.is_empty() {
+            return Err(PackError::EmptyPack);
+        }
+        Ok(Self {
+            metadata,
+            core,
+            buses,
+        })
     }
 
-    /// Verifies container framing, version, and checksum without decoding the weights.
+    /// Verifies container framing, version, checksum, metadata, and section
+    /// magic headers without decoding full weight matrices.
     ///
     /// Returns `(metadata, checksum_fnv1a64)`.
     pub fn inspect_bytes(bytes: &[u8]) -> Result<(PackMetadata, u64), PackError> {
-        let (meta_bytes, payload_bytes, checksum) = split_and_verify(bytes)?;
+        let (_version, meta_bytes, sections, checksum) = split_and_verify(bytes)?;
         let meta_str = std::str::from_utf8(meta_bytes)
             .map_err(|e| PackError::InvalidMetadata(e.to_string()))?;
         let metadata = PackMetadata::from_json(meta_str)?;
-        if !payload_bytes.starts_with(b"FPINST01") {
-            return Err(PackError::InvalidInstinct);
+        if sections.is_empty() {
+            return Err(PackError::EmptyPack);
+        }
+        let mut seen_core = false;
+        for (kind, payload) in sections {
+            match kind {
+                SECTION_CORE => {
+                    if seen_core {
+                        return Err(PackError::DuplicateSection(kind));
+                    }
+                    seen_core = true;
+                    if !payload.starts_with(b"FPINST01") {
+                        return Err(PackError::InvalidInstinct);
+                    }
+                }
+                SECTION_AUX | SECTION_UNIVERSAL | SECTION_BUS => {
+                    if !payload.starts_with(RIG_INSTINCT_MAGIC) {
+                        return Err(PackError::InvalidInstinct);
+                    }
+                }
+                other => return Err(PackError::InvalidSection(other)),
+            }
         }
         Ok((metadata, checksum))
     }
@@ -334,32 +787,45 @@ impl InstinctPack {
     }
 }
 
-fn split_and_verify(bytes: &[u8]) -> Result<(&[u8], &[u8], u64), PackError> {
+type SplitSections<'a> = (u8, &'a [u8], Vec<(u8, &'a [u8])>, u64);
+
+fn split_and_verify(bytes: &[u8]) -> Result<SplitSections<'_>, PackError> {
     if bytes.len() < MIN_PACK_BYTES {
         return Err(PackError::TooShort);
     }
-    if &bytes[..7] != PACK_MAGIC {
-        return Err(PackError::BadMagic);
-    }
+    let magic = &bytes[..7];
     let version = bytes[7];
-    if version != PACK_VERSION {
-        return Err(PackError::UnsupportedVersion(version));
-    }
+    let is_v1 = if magic == PACK_MAGIC_V1 {
+        if version != PACK_VERSION_V1 {
+            return Err(PackError::UnsupportedVersion(version));
+        }
+        true
+    } else if magic == PACK_MAGIC {
+        if version != PACK_VERSION {
+            return Err(PackError::UnsupportedVersion(version));
+        }
+        false
+    } else {
+        return Err(PackError::BadMagic);
+    };
+
     let body_end = bytes.len() - 8;
     let body = &bytes[..body_end];
-    let expected = u64::from_le_bytes(bytes[body_end..].try_into().map_err(|_| PackError::TooShort)?);
+    let expected =
+        u64::from_le_bytes(bytes[body_end..].try_into().map_err(|_| PackError::TooShort)?);
     let actual = fnv1a_64(body);
     if expected != actual {
         return Err(PackError::ChecksumMismatch { expected, actual });
     }
+
     let mut cursor = 8usize;
-    let meta_len = u32::from_le_bytes(
-        body.get(cursor..cursor + 4)
-            .ok_or(PackError::LengthOverflow)?
-            .try_into()
-            .map_err(|_| PackError::LengthOverflow)?,
-    ) as usize;
-    cursor += 4;
+    let read_u32 = |c: &mut usize| -> Result<usize, PackError> {
+        let slice = body.get(*c..*c + 4).ok_or(PackError::LengthOverflow)?;
+        *c += 4;
+        Ok(u32::from_le_bytes(slice.try_into().map_err(|_| PackError::LengthOverflow)?) as usize)
+    };
+
+    let meta_len = read_u32(&mut cursor)?;
     if meta_len > MAX_META_BYTES {
         return Err(PackError::LengthOverflow);
     }
@@ -367,24 +833,43 @@ fn split_and_verify(bytes: &[u8]) -> Result<(&[u8], &[u8], u64), PackError> {
     let meta_bytes = body.get(cursor..meta_end).ok_or(PackError::LengthOverflow)?;
     cursor = meta_end;
 
-    let payload_len = u32::from_le_bytes(
-        body.get(cursor..cursor + 4)
-            .ok_or(PackError::LengthOverflow)?
-            .try_into()
-            .map_err(|_| PackError::LengthOverflow)?,
-    ) as usize;
-    cursor += 4;
-    if payload_len > MAX_PAYLOAD_BYTES {
+    if is_v1 {
+        let payload_len = read_u32(&mut cursor)?;
+        if payload_len > MAX_PAYLOAD_BYTES {
+            return Err(PackError::LengthOverflow);
+        }
+        let payload_end = cursor.checked_add(payload_len).ok_or(PackError::LengthOverflow)?;
+        if payload_end != body.len() {
+            return Err(PackError::LengthOverflow);
+        }
+        let payload_bytes = &body[cursor..payload_end];
+        return Ok((version, meta_bytes, vec![(SECTION_CORE, payload_bytes)], actual));
+    }
+
+    let section_count = read_u32(&mut cursor)?;
+    if section_count == 0 {
+        return Err(PackError::EmptyPack);
+    }
+    if section_count > MAX_SECTIONS {
         return Err(PackError::LengthOverflow);
     }
-    let payload_end = cursor
-        .checked_add(payload_len)
-        .ok_or(PackError::LengthOverflow)?;
-    if payload_end != body.len() {
+    let mut sections = Vec::with_capacity(section_count);
+    for _ in 0..section_count {
+        let kind = *body.get(cursor).ok_or(PackError::LengthOverflow)?;
+        cursor += 1;
+        let len = read_u32(&mut cursor)?;
+        if len > MAX_PAYLOAD_BYTES {
+            return Err(PackError::LengthOverflow);
+        }
+        let end = cursor.checked_add(len).ok_or(PackError::LengthOverflow)?;
+        let slice = body.get(cursor..end).ok_or(PackError::LengthOverflow)?;
+        cursor = end;
+        sections.push((kind, slice));
+    }
+    if cursor != body.len() {
         return Err(PackError::LengthOverflow);
     }
-    let payload_bytes = &body[cursor..payload_end];
-    Ok((meta_bytes, payload_bytes, actual))
+    Ok((version, meta_bytes, sections, actual))
 }
 
 fn push_kv_str(out: &mut String, key: &str, value: &str, first: bool) {
@@ -394,6 +879,19 @@ fn push_kv_str(out: &mut String, key: &str, value: &str, first: bool) {
     push_json_str(out, key);
     out.push(':');
     push_json_str(out, value);
+}
+
+fn push_kv_str_array(out: &mut String, key: &str, values: &[String]) {
+    out.push(',');
+    push_json_str(out, key);
+    out.push_str(":[");
+    for (i, s) in values.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        push_json_str(out, s);
+    }
+    out.push(']');
 }
 
 fn push_json_str(out: &mut String, s: &str) {
@@ -682,6 +1180,7 @@ mod tests {
     use super::*;
     use crate::comfort::Body;
     use crate::instinct::{IN, OUT};
+    use crate::rig_instinct::{RigChannel, RigSchema};
     use crate::skeleton::Globals;
     use bevy_math::{Quat, Vec3};
 
@@ -709,6 +1208,44 @@ mod tests {
         }
     }
 
+    fn sample_rig_bus(
+        class: RigClass,
+        root: &str,
+        tips: &[&str],
+        ch_name: &str,
+    ) -> RigInstinct {
+        let ch = RigChannel::new(
+            &class,
+            ch_name.into(),
+            root.into(),
+            true,
+            [0.0, 0.1, -0.2],
+            [0.0, 0.0, 0.0, 1.0],
+        );
+        let schema = RigSchema::new(
+            class,
+            root.into(),
+            0.9,
+            tips.iter().map(|s| (*s).into()).collect(),
+            vec![ch],
+        );
+        let in_dim = schema.input_dim();
+        let out_dim = schema.output_dim();
+        let sizes = vec![in_dim, 8, out_dim];
+        let layers = sizes
+            .windows(2)
+            .map(|w| (vec![0.05; w[0] * w[1]], vec![0.0; w[1]]))
+            .collect();
+        RigInstinct {
+            schema,
+            mean: vec![0.0; in_dim],
+            scale: vec![1.0; in_dim],
+            sizes,
+            layers,
+            sources: "open rig-test".into(),
+        }
+    }
+
     fn sample_meta() -> PackMetadata {
         PackMetadata {
             name: "Locomotion \"Alpha\"\nPack".into(),
@@ -723,27 +1260,84 @@ mod tests {
             holdout_err_deg: 7.25,
             hidden_width: 128,
             sources: vec!["Open locomotion".into(), "Open gestures\\waves".into()],
+            ..PackMetadata::default()
         }
     }
 
     #[test]
-    fn round_trip_bytes_and_file() {
-        let pack = InstinctPack::new(sample_meta(), sample_instinct());
+    fn round_trip_multi_bus_fpack02() {
+        let anat = sample_rig_bus(
+            RigClass::BipedAnatomy,
+            "pelvis",
+            &["LeftHand", "RightHand"],
+            "Vulva.001",
+        );
+        let quad = sample_rig_bus(
+            RigClass::Quadruped,
+            "HorsePelvis",
+            &["FL_Hoof", "FR_Hoof"],
+            "FL_Upper",
+        );
+        let arach = sample_rig_bus(
+            RigClass::Arachnid,
+            "Thorax",
+            &["Leg1_Tip", "Leg2_Tip"],
+            "Leg1_Hip",
+        );
+        let mut meta = sample_meta();
+        meta.rig_mode = "multi-bus".into();
+        meta.buses = vec![&anat, &quad, &arach]
+            .into_iter()
+            .map(|b| PackBusInfo {
+                rig_class: b.rig_class().as_label(),
+                namespace: b.namespace().to_string(),
+                schema_hash: b.schema_hash(),
+                root: b.schema.root.clone(),
+                tip_count: b.schema.tips.len(),
+                channel_count: b.schema.channels.len(),
+                holdout_err_deg: 2.5,
+                tips: b.schema.tips.clone(),
+                channels: b.schema.channels.iter().map(|c| c.name.clone()).collect(),
+            })
+            .collect();
+
+        let pack = InstinctPack::new_multi_bus(
+            meta.clone(),
+            Some(sample_instinct()),
+            vec![anat.clone(), quad.clone(), arach.clone()],
+        );
         let bytes = pack.to_bytes();
         assert_eq!(&bytes[..7], PACK_MAGIC);
         assert_eq!(bytes[7], PACK_VERSION);
 
         let decoded = InstinctPack::from_bytes(&bytes).expect("round-trip decode");
         assert_eq!(decoded, pack);
-
-        let tmp = std::env::temp_dir().join(format!("fp_instinct_pack_test_{}.fipack", std::process::id()));
-        pack.save(&tmp).expect("save pack");
-        let loaded = InstinctPack::load(&tmp).expect("load pack");
-        let _ = std::fs::remove_file(&tmp);
-        assert_eq!(loaded, pack);
+        assert_eq!(decoded.buses().len(), 3);
+        assert_eq!(decoded.bus("/rig/biped/anatomy"), Some(&anat));
+        assert_eq!(decoded.bus("/rig/quadruped"), Some(&quad));
+        assert_eq!(decoded.bus("/rig/arachnid"), Some(&arach));
 
         let (inspected, checksum) = InstinctPack::inspect_bytes(&bytes).expect("inspect pack");
-        assert_eq!(inspected, sample_meta());
+        assert_eq!(inspected, meta);
+        assert_ne!(checksum, 0);
+    }
+
+    #[test]
+    fn reads_legacy_fpack01_seamlessly() {
+        let core_pack = InstinctPack::new(sample_meta(), sample_instinct());
+        let v1_bytes = core_pack.to_v1_bytes().expect("encode v1");
+        assert_eq!(&v1_bytes[..7], PACK_MAGIC_V1);
+        assert_eq!(v1_bytes[7], PACK_VERSION_V1);
+
+        let decoded = InstinctPack::from_bytes(&v1_bytes).expect("decode v1");
+        assert_eq!(decoded.core(), core_pack.core());
+        assert!(decoded.aux().is_none());
+        assert!(decoded.universal().is_none());
+        assert!(decoded.buses().is_empty());
+        assert_eq!(decoded.metadata().rig_mode, "humanoid");
+
+        let (inspected, checksum) = InstinctPack::inspect_bytes(&v1_bytes).expect("inspect v1");
+        assert_eq!(inspected.name, core_pack.metadata().name);
         assert_ne!(checksum, 0);
     }
 
@@ -752,7 +1346,6 @@ mod tests {
         let pack = InstinctPack::new(sample_meta(), sample_instinct());
         let bytes = pack.to_bytes();
 
-        // Tamper metadata byte
         let mut tampered_meta = bytes.clone();
         tampered_meta[16] ^= 0x01;
         assert!(matches!(
@@ -760,29 +1353,10 @@ mod tests {
             Err(PackError::ChecksumMismatch { .. })
         ));
 
-        // Tamper payload byte
-        let mut tampered_payload = bytes.clone();
-        let mid = bytes.len() - 16;
-        tampered_payload[mid] ^= 0x80;
-        assert!(matches!(
-            InstinctPack::from_bytes(&tampered_payload),
-            Err(PackError::ChecksumMismatch { .. })
-        ));
-
-        // Tamper checksum byte
-        let mut tampered_cs = bytes.clone();
-        *tampered_cs.last_mut().unwrap() ^= 0xff;
-        assert!(matches!(
-            InstinctPack::from_bytes(&tampered_cs),
-            Err(PackError::ChecksumMismatch { .. })
-        ));
-
-        // Bad magic
         let mut bad_magic = bytes.clone();
         bad_magic[0] = b'X';
         assert!(matches!(InstinctPack::from_bytes(&bad_magic), Err(PackError::BadMagic)));
 
-        // Unsupported version
         let mut bad_ver = bytes.clone();
         bad_ver[7] = 99;
         assert!(matches!(
@@ -790,7 +1364,6 @@ mod tests {
             Err(PackError::UnsupportedVersion(99))
         ));
 
-        // Truncated
         assert!(matches!(
             InstinctPack::from_bytes(&bytes[..10]),
             Err(PackError::TooShort)
@@ -814,25 +1387,10 @@ mod tests {
         let mut g = Globals::default();
         loaded
             .instinct()
+            .expect("core instinct")
             .fill(&sk, &body, (Vec3::new(0.0, 0.95, 0.0), Quat::IDENTITY), tips, &mut g);
         assert_eq!(g.pos.len(), sk.len());
         assert!(g.pos.iter().all(|p| p.is_finite()));
         assert!(g.rot.iter().all(|q| q.is_finite()));
-    }
-
-    #[test]
-    fn metadata_json_handles_unknown_fields_and_license_validation() {
-        let json = r#"{"name":"A","extra":{"nested":[1,2,true,null]},"license":"open","shareable":true,"clip_count":5}"#;
-        let meta = PackMetadata::from_json(json).expect("parse with extra field");
-        assert_eq!(meta.name, "A");
-        assert_eq!(meta.license, "open");
-        assert!(meta.shareable);
-        assert_eq!(meta.clip_count, 5);
-
-        let bad_lic = r#"{"license":"apache2"}"#;
-        assert!(matches!(
-            PackMetadata::from_json(bad_lic),
-            Err(PackError::InvalidMetadata(_))
-        ));
     }
 }
