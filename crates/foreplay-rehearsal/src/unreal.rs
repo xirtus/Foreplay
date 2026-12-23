@@ -420,6 +420,32 @@ fn keys(r: &mut Bytes) -> Res<Option<Motion>> {
     Ok((!p.is_empty() && !q.is_empty()).then_some(Motion::Keys(p, q)))
 }
 
+/// The same keys as properties with names.
+fn named<'a>(p: &Package<'a>, r: &mut Bytes<'a>) -> Res<Option<Motion>> {
+    let (mut pos, mut rot) = (vec![], vec![]);
+    p.each(r, |t, mut r| {
+        let n = match t.name.as_str() {
+            "PosKeys" => 3,
+            "RotKeys" => 4,
+            _ => return Ok(()),
+        };
+        let count = r.count()?;
+        if count == 0 {
+            return Ok(());
+        }
+        let small = p.tag(&mut r)?.is_none_or(|t| t.size as usize == 4 * n * count);
+        for _ in 0..count {
+            let mut v = [0.0f32; 4];
+            for v in &mut v[..n] {
+                *v = if small { r.f32()? } else { f64::from_bits(r.i64()? as u64) as f32 };
+            }
+            if n == 3 { pos.push(Vec3::new(v[0], v[1], v[2])) } else { rot.push(Quat::from_array(v).normalize()) }
+        }
+        Ok(())
+    })?;
+    Ok((!pos.is_empty() && !rot.is_empty()).then_some(Motion::Keys(pos, rot)))
+}
+
 type Joints = HashMap<String, Motion>;
 
 /// From 5.1 on: curves of a control rig, one set per joint.
@@ -488,6 +514,8 @@ fn model<'a>(p: &Package<'a>, mut r: Bytes<'a>) -> Res<(Joints, f32)> {
                     p.each(&mut r, |t, mut r| {
                         match t.name.as_str() {
                             "Name" => name = p.name(&mut r)?,
+                            // Early files name each list; later ones pack them.
+                            "InternalTrackData" if ![12, 24].contains(&r.clone().i32()?) => motion = named(p, &mut r)?,
                             "InternalTrackData" => motion = keys(&mut r)?,
                             _ => {}
                         }

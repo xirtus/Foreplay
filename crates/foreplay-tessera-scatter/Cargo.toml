@@ -34,9 +34,13 @@ foreplay-polyamour = { path = "../foreplay-polyamour" }
 foreplay-people = { path = "../foreplay-people" }
 foreplay-persona = { path = "../foreplay-persona" }
 foreplay-flora = { path = "../foreplay-flora" }
+foreplay-homestead = { path = "../foreplay-homestead" }
 # The Golden Gate example (the strait) and the vernacular set stand on TerrainForge land.
 foreplay-terrain = { path = "../foreplay-terrain" }
 foreplay-ir = { path = "../foreplay-ir" }
+# The island example.
+foreplay-isla = { path = "../foreplay-isla" }
+winit = { workspace = true }
 # Paintings on the high vaults of the Gothic example.
 matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "cf93263" }
 bevy_math = { workspace = true }
