@@ -78,7 +78,11 @@ impl Area {
             Crashed | CrashedAlone | HitAnimal | Helped | LeftLying | DroveOff | WentRound => {
                 Self::Road
             }
-            Slipped | Cut => Self::Body,
+            WalkedHome => Self::Friends,
+            Threatened => Self::Crime,
+            Gathered => Self::Trade,
+            ShotGame => Self::Animals,
+            Slipped | Cut | ShotByMistake => Self::Body,
             Spilled => Self::Vice,
             LostPurse | KeptFind => Self::Money,
             GaveBack => Self::Friends,

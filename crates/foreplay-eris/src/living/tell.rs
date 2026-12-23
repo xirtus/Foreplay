@@ -420,6 +420,16 @@ impl World {
             Wandered => format!("{n} {} came over the hills to {the}", animals(n, kind)),
             TookHen => format!("{who} took a hen from {the}"),
             ChasedOff => format!("{who} chased {other} from the hens {at}"),
+            WalkedHome => {
+                format!("{who} walked {other} home from {the}, so that they were not alone")
+            }
+            Threatened if n > 0 => {
+                format!("{who} made {other} pay {} to get past {the}", dollars(n))
+            }
+            Threatened => format!("{who} would not let {other} past {the}"),
+            Gathered => format!("{who} brought home berries and mushrooms from {the}"),
+            ShotGame => format!("{who} shot {other} {at}"),
+            ShotByMistake => format!("{who} took {other} for a deer {at}, and fired"),
             Spilled => format!("{who} dropped a full glass {at}"),
             Slipped => match e.other {
                 Some(_) => format!(

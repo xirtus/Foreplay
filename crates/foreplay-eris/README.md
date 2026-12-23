@@ -293,6 +293,22 @@ ground, for a game to draw.
 Quarrels, drunk nights and illness now come from something as well: bad days, hunger,
 whoever was ill nearby, or the winter.
 
+## Dangerous places, and living off the land
+
+`living::danger`.
+
+- People learn to fear a place as animals do: from what happened to them, what they
+  saw and what they were told. It is worse in the dark and fades over weeks.
+- Whoever is afraid goes round (`Land::route_round`), takes the car, or has a friend
+  walk along. Nobody goes for fun to where they are afraid.
+- Robbers wait where many pass at night and nobody caught them before. A gang makes
+  people pay to get past its corner. The police walk where the most happened
+  (`World::streets`).
+- In the woods and meadows there are berries and mushrooms from spring to the first
+  frost, for people and bears alike. Some mushrooms are the wrong ones.
+- Some people hunt deer in autumn, or at any time when they have nothing to eat. What
+  they leave feeds others, and what was near stays away for days.
+
 ## A million people
 
 `living::pack`.

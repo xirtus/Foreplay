@@ -1007,7 +1007,7 @@ impl World {
                 Close::HoldHands,
                 Close::Kiss,
             ][turn as usize],
-            (Act::Idle, Act::Idle) if self.who(id).home == Some(b.at) => {
+            (Act::Idle, Act::Idle) if [id, o].iter().any(|&p| self.who(p).home == Some(b.at)) => {
                 [Close::Cuddle, Close::Cuddle, Close::Dance, Close::Kiss][turn as usize]
             }
             _ => return None,
