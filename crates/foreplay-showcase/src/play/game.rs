@@ -41,7 +41,7 @@ pub const SPAWNS: [&str; 7] = ["plaza", "surf_beach", "harbor", "lookout", "fall
 pub const TRAIL_SPAWNS: [&str; 2] = ["trail", "mine"];
 /// On its railway: `station` (on a platform, the train standing there), `train` (in the saloon)
 /// and `footplate` (at the regulator).
-pub const RAIL_SPAWNS: [&str; 3] = ["station", "train", "footplate"];
+pub const RAIL_SPAWNS: [&str; 5] = ["station", "train", "dining", "sleeping", "footplate"];
 /// Spawns that start an activity: `car` (beside a car), `skydive` (falling
 /// above the lookout), `surf` (paddling past the break), `skate` (board out,
 /// rolling into the plaza skate spot), `skatepark` (board out on the deck above
@@ -667,7 +667,7 @@ impl IslandGame {
         let mut train = lay.railway.clone().filter(|_| by_rail || !cfg!(test)).map(super::train::IslandTrain::new);
         if by_rail && let Some(t) = &mut train {
             t.fetch(true);
-            if let Some((p, y)) = t.start(spawn == "train") {
+            if let Some((p, y)) = t.start(spawn) {
                 avatar.place(p, y);
                 yaw = to_anim_yaw(y);
             }
