@@ -240,6 +240,9 @@ pub struct Demand {
     pub fluid_l_s: f32,
     /// Core temperature, C: a warm body beats faster.
     pub core_c: f32,
+    /// How far arterial oxygen saturation is below its usual 0.97, while
+    /// breathing: thin air quickens the pulse.
+    pub low_oxygen: f32,
 }
 
 impl Default for Demand {
@@ -253,6 +256,7 @@ impl Default for Demand {
             bleeding_l_s: 0.0,
             fluid_l_s: 0.0,
             core_c: 36.9,
+            low_oxygen: 0.0,
         }
     }
 }
@@ -420,6 +424,8 @@ impl Circulation {
             + 0.33 * error.max(0.0) * (1.0 - command.min(1.0))
             + 1.4 * underfilled * (1.0 - command.min(1.0))
             - 45.0 * self.giving_way
+            // Set so that 3842 m gives about the 15 beats measured there.
+            + 120.0 * d.low_oxygen * (1.0 - command.min(1.0))
             + 48.0 * d.fear)
             .clamp(0.5 * lo, hi);
         ease(&mut self.heart_bpm, want_hr, dt, 9.0, 48.0);
