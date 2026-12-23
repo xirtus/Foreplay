@@ -345,7 +345,7 @@ pub(crate) fn bucket(b: &mut Bench, s: &Bucket, floor: f32) {
     if !s.whole {
         let top = c(0.455 + s.lean * 1.16, 0.0, 0.585 * k);
         let rest = Mesh::grid(24, 44, |a, t| {
-            let (sa, ca) = (a * PI).sin_cos();
+            let (sa, ca) = ((a * PI).sin().max(0.0), (a * PI).cos());
             let (p, q) = (t * TAU).sin_cos();
             let e = |v: f32, n: f32| v.signum() * v.abs().powf(n);
             top + Vec3::new(0.128 * e(q, 0.5) * sa.powf(0.4), 0.062 + 0.060 * e(ca, 0.6), 0.038 * e(p, 0.7) * sa.powf(0.4))

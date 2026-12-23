@@ -17,6 +17,7 @@ pub mod trace;
 pub mod vehicle;
 pub(crate) mod wedge;
 pub(crate) mod chassis;
+pub(crate) mod hardtop;
 pub(crate) mod works;
 
 macro_rules! garage {
@@ -44,4 +45,5 @@ garage! {
     tulle
     moire
     damask
+    denim
 }

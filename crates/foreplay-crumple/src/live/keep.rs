@@ -7,7 +7,7 @@ use bevy_math::{Mat3, Vec3};
 use std::ops::Range;
 
 /// All that a pattern depends on, besides the car's own file.
-const CODE: [&str; 12] = [
+const CODE: [&str; 13] = [
     include_str!("../live.rs"),
     include_str!("keep.rs"),
     include_str!("../rig.rs"),
@@ -19,6 +19,7 @@ const CODE: [&str; 12] = [
     include_str!("../outfit.rs"),
     include_str!("../tailor.rs"),
     include_str!("../chassis.rs"),
+    include_str!("../hardtop.rs"),
     include_str!("../vehicle.rs"),
     include_str!("../solver.rs"),
     include_str!("../deck.rs"),

@@ -245,7 +245,7 @@ impl Coupe {
         let f = self.form;
         let (mild, hot, k, fl, ry) = (mild(), hot(), self.kg, self.floor, self.rails);
         let c = |x: f32, y: f32, z: f32| f.c(x, y, z);
-        let edge = |x: f32, z: f32, d: f32| f.c(x, f.tuck(f.c(x, 1.02, z), d).x, z);
+        let edge = |x: f32, z: f32, d: f32| f.c(x, f.side(x, z, 0.0).x - d, z);
         let (ax, rx, w) = (f.axle, f.rear, self.wall);
         b.stage = 0;
         let u = Finish::Under;
@@ -389,9 +389,9 @@ impl Coupe {
             b.weld(x, y, reach, 0.05, 2.5);
         }
         b.weld("front wing ~", "apron ~", 0.09, 0.15, 9.0);
-        b.weld("front wing ~", "hinge post ~", 0.13, 0.12, 8.0);
+        b.weld("front wing ~", "hinge post ~", 0.15, 0.12, 8.0);
         b.weld("front wing ~", "radiator support", 0.13, 0.12, 8.0);
-        b.weld("front wing ~", "scuttle panel", 0.03, 0.10, 6.0);
+        b.weld("front wing ~", "scuttle panel", 0.08, 0.10, 6.0);
         for d in [-0.018, 0.018] {
             b.bolt("front bumper bracket ~", "front rail ~", c(self.front, self.rails, self.floor + 0.165 + d), 22.0);
             b.bolt("rear bumper bracket ~", "rear rail ~", c(self.back - 0.12, self.rails + 0.02, self.boot - 0.050 + d), 22.0);
@@ -412,7 +412,7 @@ impl Coupe {
         let (ax, rx, w, fl, ry, hub) = (f.axle, f.rear, self.wall, self.floor, self.rails, self.tyre.hub);
         b.stage = 4;
         let crank = c(ax + set, 0.0, fl + 0.195);
-        motor(b, |d| crank + d * size, size * size * size * 0.98, &[], paint);
+        motor(b, |d| crank + d * size, size * size * size * 0.86, &[], paint);
         let (g0, g1) = (ax + set + 0.29 * size, w + 0.46);
         b.lump("gearbox", turned(c(g0, 0.0, fl + 0.180), -Vec3::Z, &[[0.0, 0.0], [0.0, 0.175], [0.10, 0.165], [0.19, 0.125], [0.44, 0.108], [0.50, 0.075], [g1 - g0, 0.055], [g1 - g0, 0.0]], 36).with(&boxed(c(g0 + 0.31, 0.0, fl + 0.075), [0.125, 0.032, 0.14], 0.015)), Finish::Alloy, 58.0, "engine");
         radiator(b, c(self.front + 0.062, 0.0, 0.5 * (self.brow + fl + 0.10)), [0.335, 0.5 * (self.brow - fl - 0.10) - 0.045], 0.0, 17.0);
