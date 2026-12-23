@@ -495,7 +495,7 @@ fn gear(b: &mut Bench, k: f32) {
     let rubber = dolly.mesh();
     let hub = turned(Vec3::X * -0.03, Vec3::X, &[[0.0, 0.0], [0.0, 0.102], [0.05, 0.102], [0.055, 0.080], [0.050, 0.040], [0.085, 0.035], [0.088, 0.0]], 32);
     let spots: Vec<Vec3> = [(4.95f32, 0.93f32), (5.33, 0.93)].iter().map(|p| c(p.0, p.1, ridge(p.0) + 0.215)).collect();
-    b.lump("dolly tyres ~", spots.iter().fold(Mesh::default(), |m, p| m.with(&rubber.clone().moved(*p))), Finish::Tyre, 18.0, "dolly ~");
+    b.lump("dolly tyres ~", spots.iter().fold(Mesh::default(), |m, p| m.with(&rubber.clone().moved(*p))), Finish::Rubber, 18.0, "dolly ~");
     b.lump("dolly wheels ~", spots.iter().fold(Mesh::default(), |m, p| m.with(&hub.clone().moved(*p))).with(&rod(spots[0] - Vec3::X * 0.09, spots[1] - Vec3::X * 0.09, 0.022)).with(&boxed(c(5.14, 0.86, ridge(5.14) + 0.045), [0.030, 0.045, 0.230], 0.006)), Finish::White, 22.0, "dolly ~");
     let _ = plate;
 

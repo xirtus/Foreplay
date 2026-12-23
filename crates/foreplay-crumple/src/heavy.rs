@@ -210,7 +210,7 @@ impl Gang {
         b.inner("rear wheel ~", deep.moved(rw), self.rim, 36.0 * kg, "rear axle");
         b.inner("rear wheel hub ~", shaft.moved(rw), self.hub, 24.0 * kg, "rear axle");
         let iw = rw - Vec3::X * twin;
-        b.lump("inner rear tyre ~", ring.moved(iw), Finish::Tyre, 52.0 * kg, "rear axle");
+        b.lump("inner rear tyre ~", ring.moved(iw), Finish::Rubber, 52.0 * kg, "rear axle");
         b.inner("inner rear wheel ~", steer.moved(iw), self.rim, 36.0 * kg, "rear axle");
     }
 

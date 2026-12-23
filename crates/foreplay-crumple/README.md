@@ -19,8 +19,14 @@ not because somebody drew a dented version.
 | Lame | copper wedge 84 cm high, 1970, the windscreen is the door, ten lamps in one slot | about 195 | 0.85 t |
 | Tulle | white saucer, 1970, twelve cylinders under a lid with 24 holes, a canopy that slides forward | about 240 | 0.9 t |
 | Moire | silver four-seater, 1967, two doors of glass down to the sill, honeycomb dash, black tiles over the engine | about 240 | 1.3 t |
+| Worsted | touring coach of the early sixties, round nose, panoramic rear corners, diesel in the tail | about 370 | 5.5 t |
+| Nankeen | long-nosed school bus of the nineties; stop arm, folding door and crossing gate move | about 365 | 8.1 t |
+| Hopsack | tow truck of the middle nineties; boom, two winches with hooks, wheel lift | about 270 | 4.5 t |
+| Flannel | fire engine of the early eighties, cab ahead of the wheels; pump, tank, hose, deck gun, ladders | about 350 | 12 t, full tank |
+| Muslin | ambulance of the 2000s, box on a van's cab; stretcher, cabinets, bench, oxygen, lockers | about 340 | 4.6 t |
 
-The weights of Chiffon and Lame are estimates: none was ever published for cars like them.
+The weights of Chiffon and Lame are estimates: none was ever published for cars like them. So are
+those of Hopsack and Muslin, which depend on what their builders put on the frame.
 
 They are our own designs in the manner of their time. No badges, no names, no maker's drawings.
 
@@ -40,7 +46,10 @@ How to add one: [MAKING_A_CAR.md](MAKING_A_CAR.md).
 
 A `~` in a name makes the part twice, left and right. `works.rs` holds what cars share: a vee-eight,
 bench seats, steering, bumper blades, box beams, cast wheels, the shape of a cabin, and `Loft`, a body
-drawn from half sections.
+drawn from half sections. `heavy.rs` holds what buses and trucks share: dual wheels on leaf springs, a diesel six,
+stepped plate, handrails, lamps, lettering.
+
+`GEAR` lists the vehicles with gear that moves: `still --car hopsack --gear 1` shows it at work, 0 stowed.
 
 ## How it crashes
 

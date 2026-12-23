@@ -179,7 +179,7 @@ fn a_heavy_car_at_town_speed_wrecks_a_light_one_but_leaves_it_a_car() {
     let mut b = Vehicle::from_parts(of("sateen"), Vec3::new(4.6, 0.0, 0.0), 0.0, &w);
     a.vel = a.forward() * 12.5;
     let mut apart = 0.0f32;
-    for n in 0..60 {
+    for _ in 0..60 {
         a.step_120hz(&VehicleInput::default(), &w);
         b.step_120hz(&VehicleInput::default(), &w);
         collide_cars(&mut a, &mut b);
@@ -201,19 +201,35 @@ fn a_fire_engine_wrecks_a_light_car_and_shoves_it_along() {
     let mut a = Vehicle::from_parts(of("flannel"), Vec3::ZERO, std::f32::consts::FRAC_PI_2, &w);
     let reach = a.spec.half_extents[2] + 1.2;
     let mut b = Vehicle::from_parts(of("sateen"), Vec3::new(reach, 0.0, 0.0), 0.0, &w);
+    a.occupied = true;
     a.vel = a.forward() * 10.0;
-    let (mut most, mut before) = (0.0f32, 0.0);
-    for n in 0..120 {
+    let mut most = 0.0f32;
+    for _ in 0..120 {
         a.step_120hz(&VehicleInput::default(), &w);
         b.step_120hz(&VehicleInput::default(), &w);
         collide_cars(&mut a, &mut b);
         most = most.max(b.vel.length());
-        before = if n == 119 { a.vel.x } else { before };
     }
     say(&a, "a");
     say(&b, "b");
-    assert!(before > 5.0, "eleven tonnes hardly slow: {before:.1} m/s");
+    assert!(a.vel.x > 6.0, "eleven tonnes hardly slow: {:.1} m/s", a.vel.x);
     assert!((5.0..15.0).contains(&most), "the light one is pushed, not shot away: {most:.1} m/s");
     assert!(b.pos.x > a.pos.x + 2.0, "and is ahead, not driven through");
     assert!(b.damage.zones[3].max(b.damage.zones[7]) > 0.2, "{:?}", b.damage.zones);
+}
+
+#[test]
+fn buses_and_trucks_pull_away_and_steer() {
+    let w = TestWorld::flat();
+    for name in ["worsted", "nankeen", "hopsack", "flannel", "muslin"] {
+        let p = Arc::new(Pattern::new(CARS.iter().find(|c| c.name == name).expect("built")));
+        let mut a = Vehicle::from_parts(p, Vec3::ZERO, 0.0, &w);
+        assert!(a.spec.wheelbase_half_z > 1.9 && a.spec.wheel_radius_m > 0.35, "{name} stands on its road wheels: {:?}", a.spec);
+        a.occupied = true;
+        go(&mut a, &w, 6.0, &VehicleInput { throttle: 1.0, ..Default::default() });
+        let v = a.vel.z;
+        assert!((4.0..16.0).contains(&v), "{name}: {v:.1} m/s after six seconds");
+        go(&mut a, &w, 2.0, &VehicleInput { throttle: 0.2, steer: 0.5, ..Default::default() });
+        assert!(a.forward().x.abs() > 0.2 && a.up().y > 0.98, "{name} turns and stays upright: {:.2} {:.2}", a.forward(), a.up());
+    }
 }

@@ -15,6 +15,7 @@ commits or pictures, and no reference pictures or measured drawings in the repos
 | a low car with the engine in the middle and a tube frame | `taffeta.rs`; `georgette.rs` is a new skin over the same frame, engine and cabin |
 | a big car on a frame with a vee-eight in front, a pickup | `brocade.rs`, `corduroy.rs` (`works` has the vee-eight) |
 | an open two-seater with a long nose | `roadster.rs` |
+| a bus or a truck on a ladder frame, dual rear wheels, gear that moves | `hopsack.rs`, `muslin.rs` (truck cab), `nankeen.rs`, `worsted.rs` (bus), `flannel.rs` (cab over the engine); `heavy::Gang` is both axles with springs, brakes and tyres |
 | a modern car, front-wheel drive, welded shell, plastic bumper covers | `poplin.rs` |
 
 `works.rs` has what cars share: seats, steering, bumper blades, box beams, cast and pressed wheels, bright lines
@@ -46,6 +47,11 @@ groups `front ~ corner` and `rear axle`.
 - A headlining needs to clear the roof bows.
 - A rigid shaft from engine to axle props the car up in a crash: make it `inner`.
 - Straight frame rails don't buckle: give them a kink ahead of the cabin.
+- Heavy ones need big bolts: 140 kN and up at axles, engine and cab, or a wall strips the frame bare.
+- `Finish::Tyre` is for the four road wheels only: the driving rig takes whatever has it for one. Inner
+  duals, dollies and spares are `Rubber`.
+- Whatever stands foremost must be a `sheet`, or the wall meets nothing that folds.
+- Dark inside? `--expose 2.5` opens the camera; it adds no light.
 - Clippy refuses 3.14, 0.318 and other near-constants in tables.
 - Chrome on everything looks like a toy. Paint, rubber and matte black do most of the work; tyres are matte.
 
