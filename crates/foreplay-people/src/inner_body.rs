@@ -1008,6 +1008,53 @@ impl BodyScan {
             // The ribs and the spine hold each other in place.
             if seg_of[i].is_some_and(|s| s > 2) { nudge(i, &out[i]) } else { out[i].clone() }
         });
+        // The back muscles of a strong person stand up beside the spine and
+        // leave a furrow over it: there the vertebrae sink in, as one bent
+        // column, and the ribs go with them where they join it.
+        let (foot, up) = (to[0].a, (to[0].b - to[0].a).normalize_or(Vec3::Y));
+        const RUNGS: usize = 40;
+        let rung = |p: Vec3| ((p - foot).dot(up) / 0.02 + 6.0).clamp(0.0, (RUNGS - 1) as f32);
+        let mut sunk = [Vec3::ZERO; RUNGS];
+        let column = |i: usize| ["vertebra", "sacrum"].iter().any(|n| self.parts[i].name.contains(n)) && seg_of[i].is_some();
+        let spine: Vec<Vec3> = all.iter().filter(|&&i| column(i)).flat_map(|&i| out[i].iter().step_by(5).copied()).collect();
+        for &p in &spine {
+            if let Some(d) = over(p, fat.max(0.0012)) {
+                let r = &mut sunk[rung(p).round() as usize];
+                if d.length_squared() > r.length_squared() {
+                    *r = d.clamp_length_max(0.03);
+                }
+            }
+        }
+        for _ in 0..6 {
+            let from = sunk;
+            for i in 1..RUNGS - 1 {
+                let mean = (from[i - 1] + from[i + 1]) * 0.5;
+                // Never less than the skin asks for.
+                if mean.length_squared() > from[i].length_squared() {
+                    sunk[i] = mean;
+                }
+            }
+        }
+        let middle = |p: Vec3| {
+            let near = |q: &&Vec3| (**q - p).dot(up).abs() < 0.015;
+            let (sum, n) = spine.iter().filter(near).fold((Vec3::ZERO, 0.0), |(s, n), q| (s + *q, n + 1.0));
+            if n > 0.0 { p.distance(sum / n) } else { f32::MAX }
+        };
+        if sunk.iter().any(|d| *d != Vec3::ZERO) {
+            out = parallel(&all, |&i| {
+                if seg_of[i].is_none_or(|s| s > 1) {
+                    return out[i].clone();
+                }
+                let whole = column(i);
+                let shift = |&p: &Vec3| {
+                    let r = rung(p);
+                    let d = sunk[r as usize].lerp(sunk[(r as usize + 1).min(RUNGS - 1)], r.fract());
+                    let share = if whole { 1.0 } else { (1.3 - middle(p) / 0.08).clamp(0.0, 1.0) };
+                    p + d * share
+                };
+                out[i].iter().map(shift).collect()
+            });
+        }
         for reach in [0.03, 0.02, 0.014, 0.010] {
             let sink: Vec<Vec<(Vec3, Vec3, u8)>> = parallel(&all, |&i| {
                 let Some(k) = keep(i) else { return Vec::new() };

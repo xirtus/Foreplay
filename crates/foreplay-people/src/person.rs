@@ -535,7 +535,9 @@ impl Person {
             Some(kg) => {
                 let t = recipe.measured.clamp(0.0, 1.0);
                 let (shape, mass) = measured::correction(recipe.sex, recipe.height_m, kg);
-                (BodyShape::SCAN.plus(&shape, t), 1.0 + (mass - 1.0) * t)
+                // The sculpted bodies are weighed with the correction on.
+                let t_mass = if recipe.sculpt > 0.0 { 0.0 } else { t };
+                (BodyShape::SCAN.plus(&shape, t), 1.0 + (mass - 1.0) * t_mass)
             }
             None => (BodyShape::SCAN, 1.0),
         };
@@ -546,6 +548,9 @@ impl Person {
             keep_frame(pos, joints, recipe.height_m, recipe.sex);
             body_form::apply(pos, joints, recipe.sex, sculpt, scale);
             crate::body_build::apply(pos, joints, recipe.sex, l.brawn, l.flesh - thinner);
+            if sculpt > 0.0 && match_mass.is_some() {
+                real.apply(pos, joints);
+            }
             mesh_volume(pos, &basis.triangles)
         };
         let (mut pos, mut joints, mut vol);
@@ -575,8 +580,8 @@ impl Person {
             }
             // The bones a thin body keeps weigh something too: fit the
             // flesh again to what is left.
-            for _ in 0..3 {
-                if (vol - want).abs() < 0.004 * want {
+            for _ in 0..8 {
+                if (vol - want).abs() < 0.002 * want {
                     break;
                 }
                 scan += want - vol;
@@ -597,7 +602,6 @@ impl Person {
             // Men get breasts only as far as the slider asks for them.
             let breasts = (1.0 - recipe.sex).max(bigger / (0.02 * scale)).min(1.0);
             if sculpt > 0.0 && match_mass.is_some() {
-                real.apply(&mut pos, &mut joints);
                 trunk.apply(&mut pos, &mut joints);
                 recipe.layers.apply(&mut pos, &mut joints);
                 let own = 1.0 - recipe.sex.clamp(0.0, 1.0);

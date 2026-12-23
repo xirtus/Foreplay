@@ -9,8 +9,9 @@
 //! `cargo run --release -p foreplay-people --example dump_form -- OUT.txt SCULPT WOMAN MAN`
 //!
 //! `SCULPT` is the amount of the present form under it (0 for a first cook,
-//! 1 to refine it); `WOMAN` and `MAN` are how far the arms are lowered from
-//! level, degrees.
+//! 1 to refine it); `WOMAN` and `MAN` are `ARMS,LEGS,KNEES,ELBOWS,BACK`: how far
+//! the arms are lowered from level, the legs moved apart, the knees and
+//! elbows bent and the arms swung back, degrees.
 
 use foreplay_anatomy::pose::PoseSpec;
 use foreplay_people::{Person, PersonRecipe};
@@ -58,7 +59,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         let mut pose = PoseSpec::rest();
-        pose.rotate_sym("humerus", [0.0, 0.0, 1.0], -arms.parse::<f32>()?);
+        let turns: Vec<f32> = arms.split(',').map(str::parse).collect::<Result<_, _>>()?;
+        let [arms, legs, knees, elbows, back] = turns[..] else {
+            return Err("ARMS,LEGS,KNEES,ELBOWS,BACK".into());
+        };
+        pose.rotate_sym("humerus", [0.0, 0.0, 1.0], -arms);
+        pose.rotate_sym("humerus", [1.0, 0.0, 0.0], back);
+        for bone in ["ulna", "radius"] {
+            pose.rotate_sym(bone, [0.0, 1.0, 0.0], -elbows);
+        }
+        pose.rotate_sym("femur", [0.0, 0.0, 1.0], legs);
+        pose.rotate_sym("tibia", [1.0, 0.0, 0.0], knees);
+        pose.rotate_sym("talus", [1.0, 0.0, 0.0], -knees);
         // The skin moves linearly with its rest place: four probes tell how.
         let mut stands = Vec::new();
         let bare = RefCell::new((Vec::new(), Vec::new()));

@@ -116,20 +116,34 @@ pub fn skin_veins(person: &Person) -> Vec<Vein> {
         Some(add(c, mul(sum, 1.0 / w.max(1e-9))))
     };
     let mut out = Vec::new();
-    let mut lay = |spots: &[(V3, V3, f32)], reach: f32| {
+    let mut lay = |spots: &[(V3, V3, f32)], tris: &[[u32; 3]], reach: f32| {
         let mut v = Vein::default();
-        for &(o, d, r) in spots {
-            if let Some(p) = surface(&skin, tris, o, d, reach) {
-                v.points.push(p);
+        let far: Vec<Option<f32>> = spots
+            .iter()
+            .map(|&(o, d, _)| surface(&skin, tris, o, d, reach).map(|p| dot(sub(p, o), d)))
+            .collect();
+        for (k, &(o, d, r)) in spots.iter().enumerate() {
+            // The middle one of five, so a ray that slips through a crease or
+            // hits the far side of a fold does not pull the vein away.
+            let mut near: Vec<f32> = far[k.saturating_sub(2)..(k + 3).min(far.len())].iter().flatten().copied().collect();
+            near.sort_by(f32::total_cmp);
+            if near.len() > 1 {
+                v.points.push(add(o, mul(d, near[near.len() / 2])));
                 v.radius.push(r * 0.001);
             }
         }
+        let hits = v.points.clone();
         // Skin is lumpy at the scale of the mesh; veins are not.
         for _ in 0..3 {
             let p = v.points.clone();
             for i in 1..p.len().saturating_sub(1) {
                 v.points[i] = mix(p[i], mix(p[i - 1], p[i + 1], 0.5), 0.5);
             }
+        }
+        // Where flesh hangs over a joint the vein still follows it.
+        for (p, h) in v.points.iter_mut().zip(&hits) {
+            let d = sub(*p, *h);
+            *p = add(*h, mul(d, (0.012 / dot(d, d).sqrt().max(1e-9)).min(1.0)));
         }
         // Ends sink out of sight instead of stopping.
         let n = v.radius.len();
@@ -171,7 +185,7 @@ pub fn skin_veins(person: &Person) -> Vec<Vein> {
         };
         if let (Some(a), Some(m), Some(z)) = (j("uparm"), j("lowarm"), j("wrist")) {
             for (i, path) in ARM.iter().enumerate() {
-                lay(&limb([a, m, z], path, i as f32, &|t| [0.0, t.sin(), t.cos()]), 0.12);
+                lay(&limb([a, m, z], path, i as f32, &|t| [0.0, t.sin(), t.cos()]), tris, 0.12);
             }
             // Back of the hand: between the knuckles, up to the wrist.
             let knuckles: Vec<V3> = ["index1", "middle1", "ring1", "pinky1"].iter().filter_map(|n| j(n)).collect();
@@ -185,12 +199,26 @@ pub fn skin_veins(person: &Person) -> Vec<Vein> {
                         (add(mix(from, to, t), [0.0, -0.004, sway]), [0.0, 1.0, 0.0], 0.8 + 0.5 * t)
                     })
                     .collect();
-                lay(&line, 0.05);
+                lay(&line, tris, 0.05);
             }
         }
         if let (Some(a), Some(m), Some(z)) = (j("upleg"), j("lowleg"), j("foot")) {
+            // Heavy thighs and calves touch: look at one leg at a time.
+            let own: Vec<[u32; 3]> =
+                tris.iter().filter(|t| t.iter().all(|&i| s * b.base[i as usize][0] > -0.02)).copied().collect();
             for (i, path) in LEG.iter().enumerate() {
-                lay(&limb([a, m, z], path, 20.0 + i as f32, &|t| [-s * t.sin(), 0.0, t.cos()]), 0.14);
+                let mut rays = limb([a, m, z], path, 20.0 + i as f32, &|t| [-s * t.sin(), 0.0, t.cos()]);
+                for (o, ..) in &mut rays {
+                    // A heavy calf hangs behind the bones: look out from
+                    // well inside the leg, not from its shin.
+                    let hit = |z: f32| surface(&skin, &own, *o, [0.0, 0.0, z], 0.14).map(|p| p[2]);
+                    if let Some(back) = hit(-1.0) {
+                        let front = hit(1.0).unwrap_or(o[2]);
+                        let edge = 0.35 * (front - back);
+                        o[2] = o[2].clamp(back + edge, front - edge);
+                    }
+                }
+                lay(&rays, &own, 0.14);
             }
         }
         // External jugular: from behind the jaw to the middle of the collarbone.
@@ -202,7 +230,7 @@ pub fn skin_veins(person: &Person) -> Vec<Vein> {
                     (mix(head, neck, 0.05 + 0.95 * t), [s * turn.cos(), 0.0, turn.sin()], 1.2 + 0.7 * t)
                 })
                 .collect();
-            lay(&line, 0.10);
+            lay(&line, tris, 0.10);
         }
     }
     out

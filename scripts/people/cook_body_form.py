@@ -13,7 +13,8 @@ people in sportswear; the sculpts have real breasts, chest muscles,
 collarbones and backs. Per sex our average scan body is laid onto the sculpt
 (non-rigid ICP) in the sculpt's pose, its vertices are spread evenly, and the
 difference is stored in the scan's rest pose, with the joints moved along.
-WOMAN and MAN (degrees) are right when the two arm angles printed here agree;
+WOMAN and MAN are `ARMS,LEGS,KNEES,ELBOWS,BACK` in degrees, right when the arm
+angles, elbows, wrists and ankles printed here agree with the sculpt's;
 then dump again as stand2.txt, with the first result built in and 1 for 0, and
 cook once more with `stand.txt stand2.txt`: that fits the skin to the joints. Head, hands and feet
 keep our own shape. For the woman the breasts are stored a second time by
@@ -143,6 +144,14 @@ def main():
     foot = share(["foot", "ball", "talocrural", "subtalar", "transversetarsal"])
     arm = share(["uparm", "lowarm", "wrist"] + FINGERS)
     free = (share(FINGERS) > 0.3) | (head > 0.6) | (foot > 0.5)
+    left = [share([f"l_{k}"]) for k in ("uparm", "lowarm", "wrist")]
+    rings = [left[0] * share(["l_clavicle", "c_spine3"]), left[0] * left[1], left[1] * left[2]]
+
+    def elbow(p):
+        a, b, c = [(w[:, None] * p).sum(0) / w.sum() for w in rings]
+        turn = (b - a) @ (c - b) / np.linalg.norm(b - a) / np.linalg.norm(c - b)
+        return np.degrees(np.arccos(turn))
+
     mirror = cKDTree(mean).query(mean * [-1, 1, 1])[1]
     front = ease(1.02, 1.08, mean[:, 1]) * (1 - ease(1.40, 1.46, mean[:, 1])) * ease(-0.02, 0.03, mean[:, 2]) * (1 - ease(0.1, 0.4, arm))
     blob = b"FPBF" + struct.pack("<3I", 1, n, len(names))
@@ -161,8 +170,15 @@ def main():
         waist = lambda p: np.ptp(z_ := p[(np.abs(p[:, 0]) < 0.06) & (np.abs(p[:, 1] - 0.675 * HEIGHT) < 0.13)][:, 2]) / 2 + z_.min()
         s[:, 2] += waist(y) - waist(s)
         down = lambda p: np.degrees(np.arctan2(*(shoulder - p[p[:, 0] > p[:, 0].max() - 0.10].mean(0))[[1, 0]] * [1, -1]))
+        apart = lambda p: np.ptp(p[np.abs(p[:, 1] - p[:, 1].min() - 0.08) < 0.015][:, 0]) / 2
+        print(f"  ankles reach {apart(y):.3f} m to the side, the sculpt's {apart(s):.3f}")
+        shin = lambda p: [np.percentile(p[np.abs(p[:, 1] - p[:, 1].min() - h) < 0.015][:, 2], [2, 98]).mean() for h in (0.45, 0.14)]
+        print(f"  ankles lie {np.diff(shin(y))[0]:.3f} m ahead of the knees, the sculpt's {np.diff(shin(s))[0]:.3f}")
         print(f"  arms {down(y):.1f} degrees below level, the sculpt's {down(s):.1f}")
         p = lay_on(y, f, s, normals(s, st), free, front)
+        print(f"  elbows bent {elbow(y):.1f} degrees, laid on the sculpt {elbow(p):.1f}")
+        for name, w in zip(("shoulder", "elbow", "wrist"), rings):
+            print(f"  {name} moved", np.round((w[:, None] * (p - y)).sum(0) / w.sum(), 3))
         np.savez(out + f'.{key}.lay.npz', y=y, p=p)
         # The skeleton fitted to the last body stands a little taller or lower.
         low, size = p[:, 1].min(), np.ptp(y[:, 1] if len(stands) == 1 else p[:, 1])
@@ -183,6 +199,12 @@ def main():
             w = w * (1 - w) if (w * (1 - w)).sum() > 0.5 else w
             if w.sum() > 1e-6:
                 move[j] = (w[:, None] * d).sum(0) / w.sum()
+        # The spine keeps its depth under the skin of the back.
+        rear = np.where((np.abs(x[:, 0]) < 0.012) & (normals(x, f)[:, 2] < -0.5) & (head < 0.1))[0]
+        for j, name in enumerate(names if len(stands) == 1 else []):
+            if name.startswith(("c_spine", "root")):
+                w = np.exp(-(((x[rear, 1] - joints[j, 1]) / 0.03) ** 2))
+                move[j, 2] = (w * d[rear, 2]).sum() / w.sum()
         # Hands ride on their wrist in one piece, fingers and all.
         for side in "lr":
             hand = share([f"{side}_{k}" for k in FINGERS] + [f"{side}_wrist"])
