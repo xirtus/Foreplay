@@ -2,6 +2,7 @@
 
 use crate::brain::{Brain, End};
 use crate::inner::{Habits, Hearsay, Memories, Strain};
+use crate::living::circles::{Circle, Mayor, Race, Values};
 use crate::living::estate::Estate;
 use crate::living::land::{Land, PlaceId, PlaceKind};
 use crate::living::life::*;
@@ -72,6 +73,11 @@ pub struct World {
     pub kids: Vec<Kid>,
     pub funerals: Vec<Funeral>,
     pub parties: Vec<Party>,
+    /// Clubs, faiths, guilds and gangs, also those that are over.
+    pub circles: Vec<Circle>,
+    /// By town.
+    pub races: Vec<Option<Race>>,
+    pub mayors: Vec<Option<Mayor>>,
     /// Who comes along with the player, and until when.
     pub(crate) along: Option<(Id, Time)>,
     pub projects: Vec<Project>,
@@ -181,6 +187,9 @@ impl World {
             kids: Vec::new(),
             funerals: Vec::new(),
             parties: Vec::new(),
+            circles: Vec::new(),
+            races: vec![None; towns],
+            mayors: vec![None; towns],
             along: None,
             projects: Vec::new(),
             player: None,
@@ -252,6 +261,8 @@ impl World {
                 public,
                 shut_until: 0,
                 slack_until: 0,
+                strike_until: 0,
+                raise: 0.0,
             });
             let scale = if kind == PlaceKind::Mill {
                 (people as f32 / 70.0).max(1.0)
@@ -327,6 +338,7 @@ impl World {
         }
         let all: Vec<Id> = (first as Id..(first + people) as Id).collect();
         self.old_loves(&all, self.seed + u64::from(town));
+        self.old_faiths(town, &all);
         self.students(town, &study);
         let all: Vec<Id> = (first as Id..self.beings.len() as Id)
             .filter(|&i| self.is_person(i))
@@ -426,6 +438,9 @@ impl World {
             prone: 0.0,
             cravings: Default::default(),
             injuries: Vec::new(),
+            values: Values::default(),
+            circles: Vec::new(),
+            secrets: Vec::new(),
             hosted: 0,
             shut_in: 0,
             habits: Habits::default(),
@@ -439,6 +454,8 @@ impl World {
             .or_else(|| self.land.in_town(town, PlaceKind::Chapel).next())
             .unwrap_or(0);
         let id = self.being(name, soul, town, at);
+        let mut r = Rng::new(self.seed ^ (u64::from(id) << 28));
+        self.who_mut(id).values = Values::grown(&nature, || r.bell());
         self.who_mut(id).prone = Rng::new(self.seed ^ (u64::from(id) << 24)).bell();
         self.who_mut(id).heart = Heart::grown(self.seed ^ (u64::from(id) << 20));
         id
@@ -1029,6 +1046,7 @@ impl World {
         self.love_hour(h, today);
         self.inner_hour();
         self.ways_hour(h);
+        self.circles_hour(h);
         self.player_hour();
         if h == 18 {
             self.guests_come();

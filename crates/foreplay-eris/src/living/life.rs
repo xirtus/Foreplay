@@ -3,6 +3,7 @@
 
 use crate::brain::Brain;
 use crate::inner::{Habits, Hearsay, Memories, Strain};
+use crate::living::circles::{Secret, Values};
 use crate::living::land::{Leg, PlaceId, PlaceKind};
 use crate::living::love::Heart;
 use crate::living::story::EventId;
@@ -300,6 +301,10 @@ pub enum Act {
     Toilet,
     /// Plays for money at the bar.
     Cards,
+    /// At a meeting of this circle.
+    Circle(u32),
+    /// Before the gate of the place they work at.
+    Picket,
     /// At the home of this person, with others.
     Party(Id),
     /// Keeps the player company.
@@ -379,6 +384,8 @@ pub enum Why {
     MustGo,
     Craves,
     Invited,
+    Belongs,
+    Strikes,
 }
 
 impl Why {
@@ -414,6 +421,8 @@ impl Why {
             Self::MustGo => "cannot wait",
             Self::Craves => "cannot leave it alone",
             Self::Invited => "invited",
+            Self::Belongs => "one of them",
+            Self::Strikes => "on strike",
             Self::Promised => "gave their word",
             Self::Grieves => "says goodbye",
             Self::Idea => "cannot let go of an idea",
@@ -678,6 +687,11 @@ pub struct Person {
     pub prone: f32,
     pub cravings: [Craving; 2],
     pub injuries: Vec<Injury>,
+    pub values: Values,
+    /// What they belong to, as places in `World::circles`.
+    pub circles: Vec<u32>,
+    /// What few others know, their own and other people's.
+    pub secrets: Vec<Secret>,
     /// When they last gave a party.
     pub hosted: Time,
     /// Wants to see nobody until then.
@@ -812,6 +826,10 @@ pub struct Firm {
     pub shut_until: Time,
     /// Orders are down and nobody is taken on until then.
     pub slack_until: Time,
+    /// The guild is out until then. 0 is no strike.
+    pub strike_until: Time,
+    /// What the guild has won on top of the usual wage, as a share.
+    pub raise: f32,
 }
 
 impl Firm {
