@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Pictures of a house: `house_pictures OUT_DIR VIEW[,VIEW...] [--form ranch] [--seed N]
-//! [--size WxH] [--spp N]`. Views: street, corner, back, cut, plan, and rooms by name such as
+//! [--size WxH] [--spp N] [--street] [--smash SECONDS]`. Views: street, corner, back, cut, plan, and rooms by name such as
 //! `living`, `kitchen`, `hall`, `dining`, `bedroom`, `bathroom`, `office`, `landing`.
 
 use bevy_math::Vec3;
 use foreplay_homestead::dress::{DressOptions, dress};
 use foreplay_homestead::look::{Frames, Look};
 use foreplay_homestead::mesh::HouseMesh;
+use foreplay_homestead::outside::breakable;
 use foreplay_homestead::plan::{HouseBrief, HouseForm, house};
+use foreplay_hometown::frame::Detail;
 use foreplay_hometown::model::*;
 use foreplay_hometown::parts::Owner;
 use foreplay_polyamour::mesh::TriangulatedMesh;
@@ -56,6 +58,49 @@ struct View {
     others: Vec<(Vec3, Vec3)>,
 }
 
+/// The house `seconds` after an iron ball on a chain starts its swing at the front corner.
+fn smash(b: &Building, seconds: f32) -> HouseMesh {
+    use foreplay_hometown::ground::Ground;
+    use foreplay_hometown::wreck::{Limb, Wreck};
+    let clock = std::time::Instant::now();
+    let h = breakable(b, Detail::for_building(b));
+    let mut w = Wreck::new(h.frame.clone(), Ground::around(b), 1.0 / 60.0);
+    println!(
+        "{} parts, {} of them outside, {} joints made stronger to stand",
+        w.parts.len(),
+        h.outside.parts.len(),
+        w.reinforced
+    );
+    let (lo, hi, top) = b.extent();
+    let aim = Vec3::new(hi[0] as f32 - 2.2, lo[1] as f32, top as f32 * 0.42);
+    let ball = |t: f32| {
+        // in through the front, out again
+        let reach = (t * 3.2).sin() * 3.4 - 1.2;
+        aim + Vec3::new(-0.5 * reach, reach, 0.10 * reach * reach)
+    };
+    let swing = std::f32::consts::PI / 3.2;
+    let limb = |t: f32| {
+        let at = ball(t.min(swing));
+        (at, at + Vec3::Z * 0.02)
+    };
+    let (a, z) = limb(0.0);
+    w.add_limb(Limb {
+        a,
+        b: z,
+        radius: 0.8,
+    });
+    let steps = (seconds * 60.0) as usize;
+    for i in 1..=steps {
+        let (a, z) = limb(i as f32 / 60.0);
+        w.move_limb(0, a, z);
+        w.step(Vec3::ZERO);
+        if i % 20 == 0 {
+            println!("{i}: {:?} {:.0} s", w.tally, clock.elapsed().as_secs_f32());
+        }
+    }
+    h.draw(&w.parts, &w.gone)
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let get = |k: &str, d: &str| {
@@ -92,6 +137,10 @@ fn main() {
             ..DressOptions::default()
         },
     );
+    let blow: f32 = get("--smash", "0").parse().unwrap();
+    if blow > 0.0 {
+        mesh = smash(&b, blow);
+    }
     if args.iter().any(|a| a == "--street") {
         neighbours(&b, &mut mesh);
     }
@@ -873,7 +922,9 @@ fn smooth(
             / (c.depth * pixel * 5.0 * dist + if edge { 0.05 } else { 0.004 } * c.depth);
         facing * (-away).exp()
     };
-    for pass in 0..6 {
+    // larger pictures have as few rays for each pixel: average over as much of the room
+    let big = (h as f32 / 750.0).max(1.0);
+    for pass in 0..if big > 1.4 { 7 } else { 6 } {
         let step = 1i32 << pass;
         let from = light;
         // single pixels are too noisy to compare: compare the averages of small neighbourhoods
@@ -901,10 +952,11 @@ fn smooth(
             let (mut a, mut b, mut k) = (calm[i].0, calm[i].1, 1.0);
             for dy in -4..=4i32 {
                 for dx in -4..=4i32 {
-                    let (u, v) = (x as i32 + dx * 5, y as i32 + dy * 5);
+                    let far = (5.0 * big) as i32;
+                    let (u, v) = (x as i32 + dx * far, y as i32 + dy * far);
                     if u >= 0 && v >= 0 && u < w as i32 && v < h as i32 {
                         let j = v as usize * w + u as usize;
-                        let q = near(i, j, 20.0);
+                        let q = near(i, j, 20.0 * big);
                         a += calm[j].0 * q;
                         b += calm[j].1 * q;
                         k += q;

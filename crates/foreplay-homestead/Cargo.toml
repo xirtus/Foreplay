@@ -14,6 +14,7 @@ foreplay-polyamour = { path = "../foreplay-polyamour" }
 matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "b2a2a9a" }
 
 [dev-dependencies]
+foreplay-hometown = { path = "../foreplay-hometown", features = ["collapse"] }
 foreplay-flora = { path = "../foreplay-flora" }
 image = { workspace = true }
 
