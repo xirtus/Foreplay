@@ -79,6 +79,7 @@ fn main() {
         }
     }
     let m = match &id {
+        Some(id) if id == "rock" => foreplay_polyamour::skyline_rockefeller::rockefeller_plaza().expect("it builds"),
         Some(id) => (foreplay_polyamour::landmark_set::landmark(id).expect("a landmark").build)().expect("it builds"),
         None => plain(storeys),
     };
@@ -99,6 +100,10 @@ fn main() {
     charges.sort_by(|a, b| a.0.total_cmp(&b.0));
     println!("{} charges", charges.len());
     const RATE: f32 = 60.0;
+    let rec = std::env::var("REC").ok();
+    let mut out = rec.map(|p| std::io::BufWriter::new(std::fs::File::create(p).unwrap()));
+    let halves: Vec<Vec3> = l.frame.parts.iter().map(|p| p.half).collect();
+    let kinds: Vec<f32> = l.frame.parts.iter().enumerate().map(|(i, p)| p.kind as u32 as f32 + if i < l.bearing { 100.0 } else { 0.0 }).collect();
     let t = std::time::Instant::now();
     let mut w = Wreck::new(l.frame, ground, 1.0 / RATE);
     println!("carries itself after {:.1} s, {} joints had to be made stronger", t.elapsed().as_secs_f32(), w.reinforced);
@@ -119,6 +124,13 @@ fn main() {
         let t = std::time::Instant::now();
         w.step(Vec3::ZERO);
         w.events.clear();
+        if let (Some(o), 0) = (&mut out, n % 6) {
+            use std::io::Write;
+            for (i, p) in w.parts.iter().enumerate() {
+                let (c, q, h) = (if w.gone[i] { Vec3::splat(-999.0) } else { p.center }, p.rotation, halves[i]);
+                for f in [c.x, c.y, c.z, q.x, q.y, q.z, q.w, h.x, h.y, h.z, kinds[i], f32::from(u8::from(w.stands(i as u32)))] { o.write_all(&f.to_le_bytes()).unwrap(); }
+            }
+        }
         let ms = t.elapsed().as_secs_f32() * 1000.0;
         took += ms;
         worst = worst.max(ms);
