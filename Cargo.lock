@@ -1993,6 +1993,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-eris"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "foreplay-ai",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "foreplay-export"
 version = "1.1.0"
 dependencies = [
