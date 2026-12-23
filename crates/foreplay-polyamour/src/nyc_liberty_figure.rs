@@ -55,7 +55,7 @@ pub struct Figure {
     pub robe: PieceMesh,
     /// Head, neck, arms and hands, and the toes that show under the hem.
     pub body: PieceMesh,
-    /// Top of the right fist, where the torch is held.
+    /// Where the torch is held: the middle of the right hand in plan, the top of the fist in height.
     pub fist: DVec3,
     /// Left hand, where the tablet rests.
     pub left_hand: DVec3,
@@ -93,6 +93,9 @@ pub fn liberty_pose() -> PoseSpec {
     p.rotate_side("talus", Right, X, -20.0);
     p.rotate_side("femur", Left, X, -3.0);
     p.rotate("lumbar_1", Z, -2.5);
+    // a closed grip round the torch, the left fingers curled under the tablet
+    foreplay_people::motion::curl_hand(&mut p, Right, 1.0);
+    foreplay_people::motion::curl_hand(&mut p, Left, 0.45);
     p
 }
 
@@ -212,6 +215,18 @@ pub fn liberty_figure(s: &FigureSpec) -> Result<Figure, String> {
             lmin = -f64::from(r[0]);
             lhand = posed_s[i];
         }
+    }
+    // the handle goes through the middle of the closed hand, not past its knuckles
+    let (mut grip, mut gn) = (DVec3::ZERO, 0.0);
+    for (i, r) in rest.iter().enumerate() {
+        if f64::from(r[0]) < -tall * 0.37 {
+            grip += posed_s[i];
+            gn += 1.0;
+        }
+    }
+    if gn > 0.0 {
+        let g = grip / gn;
+        fist = DVec3::new(g.x, fist.y, g.z);
     }
     let head_c = (hlo + hhi) * 0.5;
     let head_r = (hhi - hlo).max_element() * 0.5;

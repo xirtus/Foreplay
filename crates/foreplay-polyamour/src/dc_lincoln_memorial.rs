@@ -11,7 +11,7 @@
 //! across divide three chambers, the middle one 60 ft wide, 74 ft deep and 60 ft high; the
 //! statue's pedestal 10 ft high, 16 ft wide and 17 ft deep on a platform 34.5 by 28 ft. The
 //! depth of the walk round the walls, the wall thickness and the attic's mouldings are estimated
-//! from photographs. The seated statue is left out: it is the likeness of a real person.
+//! from photographs. The seated statue is in `dc_lincoln_statue`.
 //! The entrance looks along +Z (east, to the Reflecting Pool). Y = 0 is the plaza round the terrace.
 
 use crate::building_model::{BuildingModel, Storey, Stuff};
@@ -20,6 +20,7 @@ use crate::classical::{ClassicalError, Frame, Order, check_size, run_profile};
 use crate::classical_column::{ColumnSpec, column_shapes, stand_column};
 use crate::classical_run::{EntablatureSpec, Run, column_axes, entablature, press_stack};
 use crate::classical_wall::{AshlarSpec, Blocks, Hole, flight};
+use crate::dc_lincoln_statue::{SeatedSpec, seated_statue};
 use crate::us_stone::*;
 use bevy_math::{DMat3, DVec2, DVec3};
 use std::f64::consts::{FRAC_PI_2, TAU};
@@ -428,6 +429,11 @@ pub fn lincoln_memorial(s: &LincolnSpec) -> Result<BuildingModel, ClassicalError
         0.02,
         Stuff::Marble,
     );
+    // the seated statue on its plinth
+    let statue = SeatedSpec { height: SeatedSpec::default().height * k, chair: SeatedSpec::default().chair * k, plinth: SeatedSpec::default().plinth * k, ..SeatedSpec::default() };
+    if let Ok(st) = seated_statue(&statue) {
+        m.append(&st, v3(0.0, floor + 6.5 * 0.0254 * k + 10.0 * FT * k, pz), 0.0);
+    }
     Ok(m)
 }
 
