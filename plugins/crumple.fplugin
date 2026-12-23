@@ -15,8 +15,8 @@
     "Crash",
     "Mesh",
     "Scene",
-    "live::Pattern",
-    "live::Wreck"
+    "Pattern",
+    "Wreck"
   ],
   "used_by": [],
   "controls": {},

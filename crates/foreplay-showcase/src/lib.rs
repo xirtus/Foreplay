@@ -10,6 +10,7 @@ pub mod cave;
 pub mod cliff;
 pub mod falls_fx;
 pub mod launch;
+pub mod ledge;
 pub mod layout;
 pub mod mesh;
 pub mod noise;
