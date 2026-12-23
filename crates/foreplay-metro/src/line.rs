@@ -189,15 +189,20 @@ impl Line {
         // the drawn line cuts the corners by a hair
         let scale = long / (2.0 * reach);
         let turn = PI * r * scale;
-        // the point of the drawn line nearest to the station's middle
-        let near = |s: f64| ours(way.at(s as f32)).0.x;
-        let (mut a, mut c) = (long * 0.5 - 2.0, long * 0.5 + 2.0);
-        for _ in 0..40 {
-            let m = (a + c) * 0.5;
-            if near(m) < 0.0 { a = m } else { c = m }
-        }
-        let mid = (a + c) * 0.5;
-        Self { tracks: [draw(-TRACK), draw(TRACK)], stops: vec![mid], round: [mid - turn, mid + turn], second: (DVec3::ZERO, DMat3::IDENTITY), halves: vec![half], over: over * scale, way }
+        // where the drawn line crosses the plane through the station's middle and the ring's
+        let cross = |s: f64| {
+            let near = |s: f64| ours(way.at(s as f32)).0.x;
+            let (mut a, mut c) = (s - 2.0, s + 2.0);
+            let up = near(c) > near(a);
+            for _ in 0..40 {
+                let m = (a + c) * 0.5;
+                if (near(m) < 0.0) == up { a = m } else { c = m }
+            }
+            (a + c) * 0.5
+        };
+        let mid = cross(long * 0.5);
+        let round = [cross(mid - turn), cross(mid + turn)];
+        Self { tracks: [draw(-TRACK), draw(TRACK)], stops: vec![mid], round, second: (DVec3::ZERO, DMat3::IDENTITY), halves: vec![half], over: over * scale, way }
     }
 
     #[must_use]
