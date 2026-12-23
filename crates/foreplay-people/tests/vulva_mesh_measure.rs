@@ -1490,7 +1490,25 @@ fn built_layer_winding_is_consistent() {
 #[test]
 fn built_layer_has_no_self_intersections() {
     let g = baseline();
-    let hits = self_intersections(g).len();
+    let pairs = self_intersections(g);
+    let hits = pairs.len();
+    for (a, b) in pairs.iter().take(24) {
+        for t in [a, b] {
+            let tri = g.layer_tri[*t as usize];
+            let (mut c, mut mn, mut mx) = ([0.0f32; 3], [f32::MAX; 3], [f32::MIN; 3]);
+            for &v in &tri {
+                let q = g.layer_pos[v as usize];
+                for k in 0..3 {
+                    c[k] += q[k] / 3.0;
+                    mn[k] = mn[k].min(q[k]);
+                    mx[k] = mx[k].max(q[k]);
+                }
+            }
+            eprintln!("SI tri {t}: centroid mm ({:.2},{:.2},{:.2}) bbox y {:.2}..{:.2} z {:.2}..{:.2} t {:.4}",
+                c[0] * 1000.0, c[1] * 1000.0, c[2] * 1000.0, mn[1] * 1000.0, mx[1] * 1000.0,
+                mn[2] * 1000.0, mx[2] * 1000.0, (c[1] - g.y_pubis) / g.h);
+        }
+    }
     eprintln!("non-adjacent self-intersecting triangle pairs: {hits}");
     assert_eq!(hits, 0);
 }

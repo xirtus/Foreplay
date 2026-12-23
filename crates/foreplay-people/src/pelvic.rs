@@ -177,6 +177,35 @@ fn vulva_z_shift(t: f32) -> f32 {
     0.0
 }
 
+fn vulva_z_shift_cubic(t: f32) -> f32 {
+    // The five calibrated knots are unchanged, but the curve through them is
+    // now a C1 cubic (Hermite with zero slope at every knot: the values
+    // alternate sign, so every interior knot is a local extremum). The old
+    // piecewise-linear table had a slope jump at each knot; because the table
+    // is a function of t only and is applied across the full sheet width, it
+    // drew four hard horizontal creases / broad rectangular tonal plates
+    // across the whole layer (vulva-plates pass 1: removing it makes the sheet
+    // a smooth pillow; no-field/no-preset probes leave the plates in place).
+    // Knot values (glans -5.52, introitus +3.76, fourchette -1.75 mm) and the
+    // zero ends are identical, so every calibrated anchor and depth-difference
+    // gate is preserved.
+    const TT: [f32; 5] = [-0.0040, -0.0034, -0.0019, -0.0007, 0.0006];
+    const DZ_MM: [f32; 5] = [0.0, -1.75, 3.76, -5.52, 0.0];
+    if t <= TT[0] || t >= TT[4] {
+        return 0.0;
+    }
+    let mut i = 0usize;
+    while i < 4 && t > TT[i + 1] {
+        i += 1;
+    }
+    let h = TT[i + 1] - TT[i];
+    let u = (t - TT[i]) / h;
+    let u2 = u * u;
+    let u3 = u2 * u;
+    let val = DZ_MM[i] + (DZ_MM[i + 1] - DZ_MM[i]) * (3.0 * u2 - 2.0 * u3);
+    val * 0.001
+}
+
 /// Inverse of [`vulva_shape_t`] inside the registered window (bisection; the
 /// map is monotone). Tests use it to select the row at which a pass-18 shape
 /// landmark (for example a depth-profile knot) is actually sampled now.
@@ -1456,6 +1485,17 @@ impl PelvicAnatomy {
         bed: Option<&crate::skin_bed::SkinBed>,
     ) -> Option<Self> {
         let bf = recipe.body_fat.clamp(0.05, 0.50);
+        let dbg_no_preset = std::env::var_os("VR_NO_PRESET").is_some();
+        let dbg_preset_scale: f32 = std::env::var("VR_PRESET_SCALE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1.0);
+        let dbg_no_minora = std::env::var_os("VR_NO_MINORA").is_some();
+        let dbg_no_hood = std::env::var_os("VR_NO_HOOD").is_some();
+        let dbg_no_beddelta = std::env::var_os("VR_NO_BEDDELTA").is_some();
+        let dbg_no_field = std::env::var_os("VR_NO_FIELD").is_some();
+        let dbg_no_zshift = std::env::var_os("VR_NO_ZSHIFT").is_some();
+        let dbg_no_settle = std::env::var_os("VR_NO_SETTLE").is_some();
         let spread = state.labial_spread;
         let open = state.vestibule_open;
         let mut rng = Rng::new(recipe.seed ^ 0x51A7_0EAF_5EED);
@@ -1598,7 +1638,11 @@ impl PelvicAnatomy {
                 // pass-18 minora lips and glans bump scalar terms. The
                 // surrounding cushion/mons/majora/sulcus and the aperture-side
                 // vestibule/meatus/fourchette terms above/below stay.
-                let preset_lift = crate::vulva_preset::sample(dx, t_row);
+                let preset_lift = if dbg_no_preset {
+                    0.0
+                } else {
+                    crate::vulva_preset::sample(dx, t_row) * dbg_preset_scale
+                };
                 f += preset_lift;
                 // The reference mound raises the registered introitus cut row
                 // above its calibrated z anchor. A narrow local settle keeps
@@ -1655,7 +1699,7 @@ impl PelvicAnatomy {
                 let w = smoothstep(0.0, 0.10, vv)
                     * (1.0 - smoothstep(0.90, 1.0, vv))
                     * (1.0 - smoothstep(0.88, 1.0, (2.0 * uu - 1.0).abs()));
-                let f = (f * w).max(0.00004);
+                let f = if dbg_no_field { 0.00004 } else { (f * w).max(0.00004) };
                 // The row-only z shift must stay zero on the outer grid rim
                 // (the rim is the host-skin seam): feather it over the first
                 // four rows and ten columns. The fourchette row is row 4.
@@ -1666,15 +1710,36 @@ impl PelvicAnatomy {
                 // the patch's rest z at this (x, y); the delta against the
                 // host raycast z turns the layer's host bind into the dense
                 // bed underneath (they coincide at the patch boundary).
-                let bed_delta = match bed {
-                    Some(b) => b.surface_z(x, y).map_or(0.0, |z| z - hit.point[2]),
-                    None => 0.0,
+                let bed_delta = if dbg_no_beddelta {
+                    0.0
+                } else {
+                    match bed {
+                        Some(b) => b.surface_z(x, y).map_or(0.0, |z| z - hit.point[2]),
+                        None => 0.0,
+                    }
                 };
                 // Anchor settles are applied after the non-negative field clamp
                 // so the calibrated introitus/fourchette z rows survive the
                 // reference mound's support there.
-                let lift = (f + 0.00008) * h + vulva_z_shift(t_row) * shift_w + bed_delta
-                    - (0.00184 * intro_settle + 0.00044 * four_settle) * h;
+                let zshift = if dbg_no_zshift {
+                    0.0
+                } else {
+                    // C1 cubic blended in the lateral wings only: the extra sag
+                    // in the central glans window intersected the closed hood
+                    // shell hem (12 SI pairs), so |x| < 2.6 mm stays piecewise
+                    // linear and the wings (where the creases were widest)
+                    // get the smooth curve.
+                    let base = vulva_z_shift(t_row);
+                    let smooth = vulva_z_shift_cubic(t_row);
+                    let wing = smoothstep(0.0026, 0.0048, ax);
+                    (base + (smooth - base) * wing) * shift_w
+                };
+                let settle = if dbg_no_settle {
+                    0.0
+                } else {
+                    (0.00184 * intro_settle + 0.00044 * four_settle) * h
+                };
+                let lift = (f + 0.00008) * h + zshift + bed_delta - settle;
 
                 // Displace along world +Z (out of the pelvis), not along the
                 // local surface normal: in the concave crotch the normals
@@ -1788,7 +1853,7 @@ impl PelvicAnatomy {
         // sides (the ends taper out at |i-60|=12). Nothing is displaced
         // beyond |i-60|>12, and the amplitude returns smoothly to the
         // baseline sheet at the fade edge.
-        {
+        if !dbg_no_hood {
             const J0: usize = 34;
             const J1: usize = 62;
             const IC: usize = 60;
@@ -1837,7 +1902,7 @@ impl PelvicAnatomy {
         // The centreline is lifted only on the four rows the calibrated
         // mid-side depth table samples (see `m` below) so the table reads
         // unchanged; the rest of the centreline is untouched.
-        {
+        if !dbg_no_minora {
             const J0: usize = 14;
             const J1: usize = 63;
             const TAP: f32 = 5.0;

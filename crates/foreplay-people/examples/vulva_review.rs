@@ -104,6 +104,7 @@ struct Canvas {
     h: usize,
     z: Vec<f32>,
     rgb: Vec<[f32; 3]>,
+    flat: bool,
 }
 
 impl Canvas {
@@ -120,6 +121,7 @@ impl Canvas {
             h,
             z: vec![f32::INFINITY; w * h],
             rgb,
+            flat: std::env::var_os("VR_FLAT").is_some(),
         }
     }
 
@@ -177,8 +179,13 @@ impl Canvas {
                     }
                     self.z[idx] = z;
                     let mut n = [0.0; 3];
-                    for k in 0..3 {
-                        n[k] = w0 * normals[i0][k] + w1 * normals[i1][k] + w2 * normals[i2][k];
+                    if self.flat {
+                        let fn_ = norm(cross(sub(pos[i1], pos[i0]), sub(pos[i2], pos[i0])));
+                        n = fn_;
+                    } else {
+                        for k in 0..3 {
+                            n[k] = w0 * normals[i0][k] + w1 * normals[i1][k] + w2 * normals[i2][k];
+                        }
                     }
                     let mut albedo = [0.0f32; 3];
                     for k in 0..3 {
@@ -321,6 +328,11 @@ fn shot(
     ss: usize,
     ao: usize,
 ) {
+    if let Ok(f) = std::env::var("VR_SHOT") {
+        if !path.to_string_lossy().contains(&f) {
+            return;
+        }
+    }
     let mut cv = Canvas::new(w * ss, h * ss);
     let c = cam(az, elev);
     let scale = (h * ss) as f32 / span_m;
@@ -334,7 +346,7 @@ fn shot(
         colors,
         normals,
     );
-    if ao > 0 {
+    if ao > 0 && std::env::var_os("VR_NO_AO").is_none() {
         cv.apply_contact_ao(ao * ss);
     }
     cv.save_aa(path, ss);
