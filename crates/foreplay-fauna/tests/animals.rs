@@ -268,3 +268,37 @@ fn a_horse_breathes_through_its_nose() {
     };
     assert!(deepest(&plan) < 0.035);
 }
+
+#[test]
+fn a_deer_lies_down_and_gets_up_again() {
+    let plan = Plan::deer(3);
+    let body = plan.grow(0.03);
+    let mut deer = Walker::new(&plan, Vec3::ZERO, 0.4);
+    let lowest = |deer: &Walker| {
+        let skin = body.posed(&deer.pose());
+        let low = skin.iter().map(|v| v.0.y).fold(f32::MAX, f32::min);
+        let high = skin.iter().map(|v| v.0.y).fold(f32::MIN, f32::max);
+        (low, high)
+    };
+    for _ in 0..60 {
+        deer.step(0.02, &Intent::STAND, |_| 0.0);
+    }
+    let stood = lowest(&deer).1;
+    deer.rest(true);
+    for _ in 0..200 {
+        deer.step(0.02, &Intent::STAND, |_| 0.0);
+        assert!(lowest(&deer).0 > -0.09, "{:?}", lowest(&deer));
+    }
+    assert_eq!(deer.down(), 1.0);
+    let (low, high) = lowest(&deer);
+    assert!(low < 0.02 && high < stood - 0.35, "{low} {high} {stood}");
+    // It is asked to run: first it gets up, then it goes.
+    deer.rest(false);
+    let at = deer.at;
+    deer.step(0.02, &Intent::go(8.0), |_| 0.0);
+    assert!(deer.at.distance(at) < 0.01);
+    for _ in 0..200 {
+        deer.step(0.02, &Intent::go(8.0), |_| 0.0);
+    }
+    assert!(deer.down() == 0.0 && deer.at.distance(at) > 4.0);
+}

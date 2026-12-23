@@ -32,7 +32,7 @@ use super::{Mesh, Vertex, live_cave::LiveCave, river_surface, river_x, road, ter
 const CELL: f32 = 0.28;
 const FALL_Z: f32 = -22.0;
 const GRAVITY: f32 = 9.81;
-const SURFACE: u32 = 7;
+pub(super) const SURFACE: u32 = 7;
 const FOAM: u32 = 8;
 const FALL_BODY: u32 = 9;
 const MIN_WET: f32 = 0.024;
