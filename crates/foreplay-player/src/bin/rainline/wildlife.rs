@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! The deer of the ravine.
+//! The deer of the ravine, and those who live beside them or off them: a bear,
+//! two wolves, a lynx and two raccoons.
 //!
 //! Eris lives their lives: when each one is hungry, thirsty, tired or afraid,
 //! and where it goes for it. Fauna grows their bodies and moves them. This
@@ -12,6 +13,7 @@ use super::{Mesh, Vertex, World};
 use bevy_math::{Quat, Vec2, Vec3};
 use foreplay_eris::living::land::{Land, PlaceKind, Spot};
 use foreplay_eris::living::life::{Act, HOUR, Id, Species};
+use foreplay_eris::living::story::What;
 use foreplay_eris::living::world::World as Life;
 use foreplay_fauna::{Body, Head, Intent, Plan, Walker};
 use std::cmp::Reverse;
@@ -22,13 +24,63 @@ pub(super) const COAT: u32 = 77;
 pub(super) const EYE: u32 = 78;
 /// A day in the ravine is an hour at the screen.
 const HASTE: f32 = 24.0;
-/// They see somebody from here, and will not have them closer than this.
+/// They see somebody from here.
 const SEES: f32 = 27.0;
-const BEARS: f32 = 12.0;
+/// A hunter on its way is not suffered closer than this.
+const HUNTED: f32 = 9.0;
 /// How far ahead of its middle a drinking deer has its lips.
 const REACH: f32 = 0.9;
-const WALK: f32 = 1.15;
-const RUN: f32 = 8.0;
+
+/// What the animals of one kind have in common.
+#[derive(Clone, Copy)]
+struct Kind {
+    species: Species,
+    plan: fn(u64) -> Plan,
+    /// The size of its smallest detail in metres.
+    cell: f32,
+    /// How close somebody may come, and how fast it goes.
+    shy: f32,
+    walk: f32,
+    run: f32,
+}
+
+const fn kind(
+    species: Species,
+    plan: fn(u64) -> Plan,
+    cell: f32,
+    [shy, walk, run]: [f32; 3],
+) -> Kind {
+    Kind {
+        species,
+        plan,
+        cell,
+        shy,
+        walk,
+        run,
+    }
+}
+
+const DEER: [f32; 3] = [12.0, 1.15, 8.0];
+const DOE: Kind = kind(Species::Deer, Plan::deer, 0.007, DEER);
+const BUCK: Kind = kind(Species::Deer, Plan::buck, 0.007, DEER);
+const BEAR: Kind = kind(Species::Bear, Plan::bear, 0.009, [7.0, 1.0, 6.5]);
+const WOLF: Kind = kind(Species::Wolf, Plan::wolf, 0.007, [15.0, 1.3, 9.5]);
+const LYNX: Kind = kind(Species::Lynx, Plan::lynx, 0.007, [17.0, 0.9, 8.0]);
+const RACCOON: Kind = kind(Species::Raccoon, Plan::raccoon, 0.0045, [7.0, 0.55, 3.6]);
+
+/// Everybody who lives here, each with the seed of its body.
+const ALL: [(Kind, u64); 10] = [
+    (DOE, 3),
+    (DOE, 11),
+    (BUCK, 5),
+    (DOE, 27),
+    (BEAR, 4),
+    (WOLF, 2),
+    (WOLF, 9),
+    (LYNX, 6),
+    (RACCOON, 1),
+    (RACCOON, 8),
+];
 
 const WEST: f32 = -45.0;
 const NORTH: f32 = -58.0;
@@ -247,18 +299,27 @@ impl Ground {
 
     /// How high the water stands here, or minus infinity where it is dry.
     fn water(&self, p: Vec2) -> f32 {
-        let x = ((p.x - WEST) * FINE as f32)
-            .round()
-            .clamp(0.0, (WIDE * FINE) as f32);
-        let z = ((p.y - NORTH) * FINE as f32)
-            .round()
-            .clamp(0.0, (LONG * FINE) as f32);
-        let top = self.water[z as usize * (WIDE * FINE + 1) + x as usize];
+        let x = ((p.x - WEST) * FINE as f32).clamp(0.0, (WIDE * FINE) as f32 - 0.001);
+        let z = ((p.y - NORTH) * FINE as f32).clamp(0.0, (LONG * FINE) as f32 - 0.001);
+        // Up to the very edge, which lies between the points of the grid.
+        let (across, first) = (WIDE * FINE + 1, z as usize * (WIDE * FINE + 1) + x as usize);
+        let top = [first, first + 1, first + across, first + across + 1]
+            .map(|i| self.water[i])
+            .into_iter()
+            .fold(f32::NEG_INFINITY, f32::max);
         if top > self.at(p) + 0.05 {
             top
         } else {
             f32::NEG_INFINITY
         }
+    }
+
+    /// Whether one can lie down here without getting wet.
+    fn dry(&self, p: Vec2) -> bool {
+        (0..8).all(|k| {
+            let q = p + Vec2::from_angle(k as f32 * TAU / 8.0) * 1.3;
+            !self.water(q).is_finite()
+        }) && !self.water(p).is_finite()
     }
 
     fn slope(&self, p: Vec2) -> f32 {
@@ -446,18 +507,32 @@ impl Ground {
     }
 }
 
-/// What a deer does where it is.
+/// What an animal does where it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Doing {
     Going,
     Fleeing,
+    /// After another one, which it will get.
+    Chasing,
+    /// Its head down for something to eat.
     Grazing,
     Drinking,
     Resting,
     Standing,
+    Dead,
 }
 
-struct Deer {
+struct Beast {
+    kind: Kind,
+    plan: Plan,
+    /// Hip height against a deer's, and how far ahead of its middle its lips
+    /// come down.
+    size: f32,
+    reach: f32,
+    /// Who is after it and will get it.
+    hunter: Option<usize>,
+    /// Seconds before it takes another order.
+    busy: f32,
     id: Id,
     walker: Walker,
     rest: Vec<Vec3>,
@@ -474,13 +549,20 @@ struct Deer {
     dice: u32,
 }
 
-impl Deer {
+impl Beast {
     fn roll(&mut self) -> f32 {
         self.dice = self
             .dice
             .wrapping_mul(1_664_525)
             .wrapping_add(1_013_904_223);
         (self.dice >> 8) as f32 / 16_777_216.0
+    }
+
+    /// Dies where it is.
+    fn fall(&mut self) {
+        (self.doing, self.since) = (Doing::Dead, 0.0);
+        self.way.clear();
+        self.face = None;
     }
 
     fn at(&self) -> Vec2 {
@@ -501,24 +583,22 @@ fn heading(way: Vec2) -> f32 {
 pub(super) struct Wildlife {
     ground: Ground,
     life: Life,
-    deer: Vec<Deer>,
-    /// Their skins, each with its place among the bones already in it.
+    herd: Vec<Beast>,
+    /// Their skins, each with its place among the bones already in it. None until
+    /// they have grown: see [`Self::arrive`].
     pub(super) meshes: Vec<Mesh>,
     last_player: Option<Vec2>,
     pace: f32,
 }
 
 impl Wildlife {
+    /// Everybody, without skins yet.
     pub(super) fn new(world: &World) -> Result<Self, String> {
-        Self::with(world, 0.007)
-    }
-
-    fn with(world: &World, fine: f32) -> Result<Self, String> {
         let ground = Ground::survey(world);
         let places = ground.places();
         if places.len() < 7 {
             return Err(format!(
-                "the ravine has only {} places for deer",
+                "the ravine has only {} places for animals",
                 places.len()
             ));
         }
@@ -537,31 +617,45 @@ impl Wildlife {
             })
             .collect();
         let mut life = Life::empty(Land::country("the ravine", &spots), 0x5EED);
+        // Nobody lives here who cannot be seen.
+        life.rules.closed = true;
         life.advance(6 * HOUR + 1200);
-        let herd = [Plan::deer(3), Plan::deer(11), Plan::buck(5), Plan::deer(27)];
-        let bodies: Vec<Body> = std::thread::scope(|s| {
-            let all: Vec<_> = herd.iter().map(|p| s.spawn(|| p.grow(fine))).collect();
-            all.into_iter()
-                .map(|t| t.join().map_err(|_| "a deer did not grow".to_string()))
-                .collect::<Result<_, _>>()
-        })?;
-        let mut deer = Vec::new();
-        let mut meshes = Vec::new();
-        let mut bones = 0;
-        for (i, (plan, body)) in herd.iter().zip(&bodies).enumerate() {
-            let home = 2 + (i / 3) as u32;
-            let id = life.animal(Species::Deer, 0, home);
+        let hip = Plan::deer(3).hip;
+        let mut herd = Vec::new();
+        for (i, (kind, seed)) in ALL.into_iter().enumerate() {
+            // Does at the creek and in the clearing, the others where they sleep.
+            let home = match kind.species {
+                Species::Deer => 2 + (i / 3) as u32,
+                Species::Wolf => 6,
+                Species::Bear => 5,
+                _ => 4,
+            };
+            let id = life.animal(kind.species, 0, home);
             // Not all of them are hungry at once.
             let b = &mut life.beings[id as usize];
-            b.hunger = 0.35 + 0.1 * i as f32;
-            b.thirst = 0.94 - 0.2 * i as f32;
+            b.hunger = 0.35 + 0.1 * (i % 4) as f32;
+            b.thirst = 0.94 - 0.2 * (i % 4) as f32;
+            if kind.species == Species::Bear {
+                b.hunger = 0.75;
+            }
             let at = ground
-                .open(life.position(id), |_| true)
-                .ok_or("no open ground for the deer")?;
-            deer.push(Deer {
+                .open(life.position(id), |c| {
+                    herd.iter()
+                        .all(|d: &Beast| d.at().distance(middle(c)) > 1.9)
+                })
+                .ok_or("no open ground for the animals")?;
+            let plan = (kind.plan)(seed);
+            let size = plan.hip / hip;
+            herd.push(Beast {
+                kind,
+                size,
+                reach: REACH * size,
+                hunter: None,
+                busy: 0.0,
                 id,
-                walker: Walker::new(plan, Vec3::new(at.x, 0.0, at.y), i as f32 * 1.9),
-                rest: body.rest.clone(),
+                walker: Walker::new(&plan, Vec3::new(at.x, 0.0, at.y), i as f32 * 1.9),
+                plan,
+                rest: Vec::new(),
                 order: (Act::Idle, home),
                 way: Vec::new(),
                 face: None,
@@ -571,50 +665,106 @@ impl Wildlife {
                 beat: (0.0, true),
                 dice: 977 * (i as u32 + 1),
             });
-            meshes.push(skinned(body, bones));
-            bones += body.rest.len() as u32;
         }
         Ok(Self {
             ground,
             life,
-            deer,
-            meshes,
+            herd,
+            meshes: Vec::new(),
             last_player: None,
             pace: 0.0,
         })
     }
 
+    /// Grows all the bodies, which takes a while: do it on a thread of its own.
+    pub(super) fn grow() -> Result<Vec<Body>, String> {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let done = std::sync::Mutex::new(Vec::new());
+        // One core stays free for whoever plays meanwhile.
+        let workers = std::thread::available_parallelism().map_or(3, |n| n.get().max(2) - 1);
+        std::thread::scope(|s| {
+            for _ in 0..workers.min(ALL.len()) {
+                s.spawn(|| {
+                    while let Some((kind, seed)) =
+                        ALL.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                    {
+                        let body = (kind.plan)(*seed).grow(kind.cell);
+                        if let Ok(mut done) = done.lock() {
+                            done.push(((kind.species as usize, *seed), body));
+                        }
+                    }
+                });
+            }
+        });
+        let mut done = done.into_inner().map_err(|_| "an animal did not grow")?;
+        ALL.iter()
+            .map(|(kind, seed)| {
+                let of = (kind.species as usize, *seed);
+                let i = done.iter().position(|d| d.0 == of);
+                i.map(|i| done.swap_remove(i).1)
+                    .ok_or_else(|| "an animal did not grow".into())
+            })
+            .collect()
+    }
+
+    /// Gives everybody the body that has grown for them.
+    pub(super) fn arrive(&mut self, bodies: &[Body]) {
+        let long = |b: &Body| {
+            let front = b.vertices.iter().map(|v| v.pos.z);
+            front.fold(0.0, f32::max)
+        };
+        let mut bones = 0;
+        self.meshes.clear();
+        let deer = bodies.first().map_or(1.0, long);
+        for (d, body) in self.herd.iter_mut().zip(bodies) {
+            d.rest.clone_from(&body.rest);
+            d.reach = REACH * long(body) / deer;
+            self.meshes.push(skinned(body, bones));
+            bones += body.rest.len() as u32;
+        }
+    }
+
     /// Bones of the whole herd.
     pub(super) fn bones(&self) -> usize {
-        self.deer.iter().map(|d| d.rest.len()).sum()
+        self.herd.iter().map(|d| d.rest.len()).sum()
     }
 
     /// Every bone as a turn and a shift from where it is at rest. After them, for
-    /// each deer: its middle, how far it is down and which way it faces, and its
-    /// four hooves.
+    /// each animal: its middle, how far it is down, which way it faces and its size,
+    /// and its four feet.
     pub(super) fn poses(&self) -> Vec<([f32; 4], [f32; 4])> {
-        let touches = self.deer.iter().flat_map(|d| {
+        let touches = self.herd.iter().flat_map(|d| {
             let w = &d.walker;
             let [a, b, c, e] = w.hooves().map(|h| h.extend(0.0).to_array());
             [
                 (
                     w.at.extend(w.down()).to_array(),
-                    [w.yaw.sin(), w.yaw.cos(), 0.0, 0.0],
+                    [w.yaw.sin(), w.yaw.cos(), d.size, 0.0],
                 ),
                 (a, b),
                 (c, e),
             ]
         });
-        self.deer
+        self.herd
             .iter()
             .flat_map(|d| {
                 let pose = d.walker.pose();
+                // The dead roll over onto their side.
+                let over = if d.doing == Doing::Dead {
+                    ((d.since - 0.8) / 1.4).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let axis = Vec3::new(d.walker.yaw.sin(), 0.0, d.walker.yaw.cos());
+                let roll = Quat::from_axis_angle(axis, 1.3 * over * over * (3.0 - 2.0 * over));
+                let round = d.walker.at + Vec3::Y * 0.2 * d.size;
                 let set = pose
                     .joints
                     .iter()
                     .zip(&d.rest)
                     .map(|(&(turn, start), &rest)| {
-                        let turn: Quat = turn.normalize();
+                        let turn = (roll * turn).normalize();
+                        let start = round + roll * (start - round);
                         (
                             turn.to_array(),
                             (start - turn * rest).extend(0.0).to_array(),
@@ -626,11 +776,11 @@ impl Wildlife {
             .collect()
     }
 
-    /// Where each deer is, and what it does.
-    pub(super) fn herd(&self) -> impl Iterator<Item = (Vec3, f32, Doing)> {
-        self.deer
+    /// Where each of them is, and what it does.
+    pub(super) fn herd(&self) -> impl Iterator<Item = (Vec3, f32, Doing, Species)> {
+        self.herd
             .iter()
-            .map(|d| (d.walker.at, d.walker.yaw, d.doing))
+            .map(|d| (d.walker.at, d.walker.yaw, d.doing, d.kind.species))
     }
 
     /// Lives on by `dt` seconds, with somebody's eyes at `player`.
@@ -645,59 +795,211 @@ impl Wildlife {
             self.pace += (speed - self.pace) * (1.0 - (-4.0 * dt).exp());
         }
         self.last_player = here;
+        self.deaths();
+        self.newcomers(here);
         self.fears(here);
-        for i in 0..self.deer.len() {
+        self.chases(left);
+        for i in 0..self.herd.len() {
             self.obey(i, here);
         }
         while left > 1e-4 {
             let step = left.min(1.0 / 60.0);
             left -= step;
-            for i in 0..self.deer.len() {
+            for i in 0..self.herd.len() {
                 self.step(i, step, player);
             }
         }
     }
 
-    /// One deer that bolts takes the others near it along.
-    fn fears(&mut self, player: Option<Vec2>) {
-        let Some(player) = player else { return };
-        let near = BEARS + 1.1 * self.pace;
-        let bolts: Vec<Vec2> = self
-            .deer
-            .iter()
-            .filter(|d| d.doing != Doing::Fleeing && d.at().distance(player) < near)
-            .map(Deer::at)
-            .collect();
-        for i in 0..self.deer.len() {
-            let d = &self.deer[i];
-            let at = d.at();
-            if d.doing == Doing::Fleeing || !bolts.iter().any(|b| b.distance(at) < 14.0) {
+    /// A wolf gets the nearest deer, for pictures and tests. Whether it does is up to
+    /// Eris otherwise.
+    pub(super) fn hunt(&mut self) -> bool {
+        let of = |s: Species| move |d: &&Beast| d.kind.species == s && d.doing != Doing::Dead;
+        let Some(wolf) = self.herd.iter().find(of(Species::Wolf)) else {
+            return false;
+        };
+        let (id, at) = (wolf.id, wolf.at());
+        let near = |a: &&Beast, b: &&Beast| a.at().distance(at).total_cmp(&b.at().distance(at));
+        let Some(deer) = self.herd.iter().filter(of(Species::Deer)).min_by(near) else {
+            return false;
+        };
+        let (deer, place) = (deer.id, self.life.beings[deer.id as usize].at);
+        let killed = self
+            .life
+            .note(What::Killed, id, Some(deer), Some(place), 0, 0);
+        self.life.die(deer, Some(id), killed);
+        true
+    }
+
+    /// Whoever has died in Eris's book falls here too: at once, or once the one that
+    /// killed it has caught up with it.
+    fn deaths(&mut self) {
+        for i in 0..self.herd.len() {
+            let d = &self.herd[i];
+            if d.doing == Doing::Dead || d.hunter.is_some() || self.life.beings[d.id as usize].alive
+            {
                 continue;
             }
-            let id = d.id;
-            self.life.scare(id);
-            let mut place = self.bound(id).1;
-            let pos = |p: u32| self.life.land.places[p as usize].pos;
-            // Not past whoever frightened it.
-            let away = |p: u32| {
-                let to = pos(p);
-                to.distance(player) - 0.4 * to.distance(at)
-                    + 9.0
-                        * (to - at)
-                            .normalize_or_zero()
-                            .dot((at - player).normalize_or_zero())
-            };
-            if pos(place).distance(player) < 20.0 {
-                place = (0..self.life.land.places.len() as u32)
-                    .max_by(|&a, &b| away(a).total_cmp(&away(b)))
-                    .unwrap_or(place);
+            let killer = self
+                .life
+                .carcasses
+                .iter()
+                .find(|c| c.of == d.id)
+                .map(|c| self.life.book.events[c.event as usize])
+                .filter(|e| e.what == What::Killed)
+                .and_then(|e| self.herd.iter().position(|h| h.id == e.who));
+            match killer {
+                Some(k) if self.herd[k].hunter.is_none() && self.herd[k].doing != Doing::Dead => {
+                    let h = &mut self.herd[k];
+                    (h.doing, h.since, h.face) = (Doing::Chasing, 0.0, None);
+                    let from = h.at();
+                    self.herd[i].hunter = Some(k);
+                    self.bolt(i, from);
+                }
+                _ => self.herd[i].fall(),
             }
-            let to = self.stand(i, place);
-            let way = self.ground.way(at, to, Some(player));
-            let order = self.bound(id);
-            let d = &mut self.deer[i];
-            (d.way, d.order, d.face) = (way, order, None);
-            (d.doing, d.since, d.calm) = (Doing::Fleeing, 0.0, 0.0);
+        }
+    }
+
+    /// Hunters close in on what they will get.
+    fn chases(&mut self, dt: f32) {
+        for i in 0..self.herd.len() {
+            let Some(k) = self.herd[i].hunter else {
+                continue;
+            };
+            let (prey, at) = (self.herd[i].at(), self.herd[k].at());
+            let near = 0.7 + 0.6 * self.herd[k].size;
+            let late = self.herd[k].since > 40.0;
+            if prey.distance(at) < near || late {
+                self.herd[i].hunter = None;
+                self.herd[i].fall();
+                let h = &mut self.herd[k];
+                h.way = if late { vec![prey] } else { Vec::new() };
+                (h.doing, h.since, h.busy) = (Doing::Grazing, 0.0, 75.0);
+                (h.face, h.beat) = (Some(heading(prey - at)), (0.0, true));
+                continue;
+            }
+            if self.herd[i].way.is_empty() {
+                self.bolt(i, at);
+            }
+            let straight = self.ground.straight(at, prey);
+            let h = &mut self.herd[k];
+            h.busy -= dt;
+            if straight {
+                h.way = vec![prey];
+            } else if h.busy <= 0.0 || h.way.is_empty() {
+                h.busy = 0.6;
+                let way = self.ground.way(at, prey, None);
+                self.herd[k].way = way;
+            }
+        }
+    }
+
+    /// Where one has died and nothing is left of it, another of its kind comes in
+    /// from far off, once nobody is there to see it appear.
+    fn newcomers(&mut self, player: Option<Vec2>) {
+        for i in 0..self.herd.len() {
+            let d = &self.herd[i];
+            let gone = d.doing == Doing::Dead
+                && !self.life.carcasses.iter().any(|c| c.of == d.id)
+                && player.is_none_or(|p| p.distance(d.at()) > SEES);
+            if !gone {
+                continue;
+            }
+            let from = player.unwrap_or(d.at());
+            let joined = self.ground.joined();
+            let edge = (0..WIDE * LONG)
+                .filter(|&c| joined[c])
+                .map(middle)
+                .max_by(|a, b| {
+                    a.distance_squared(from)
+                        .total_cmp(&b.distance_squared(from))
+                });
+            let Some(at) = edge.filter(|e| e.distance(from) > SEES) else {
+                continue;
+            };
+            let id = self.life.animal(d.kind.species, 0, d.order.1);
+            let d = &mut self.herd[i];
+            d.id = id;
+            d.walker = Walker::new(&d.plan, Vec3::new(at.x, 0.0, at.y), 0.0);
+            (d.doing, d.since, d.calm) = (Doing::Standing, 0.0, 60.0);
+            // It walks to where Eris has it already.
+            d.order = (Act::Idle, u32::MAX);
+        }
+    }
+
+    /// Runs from `from` to wherever that is best done.
+    fn bolt(&mut self, i: usize, from: Vec2) {
+        let (id, at) = (self.herd[i].id, self.herd[i].at());
+        let mut place = self.bound(id).1;
+        let pos = |p: u32| self.life.land.places[p as usize].pos;
+        // Not past whoever frightened it.
+        let away = |p: u32| {
+            let to = pos(p);
+            to.distance(from) - 0.4 * to.distance(at)
+                + 9.0
+                    * (to - at)
+                        .normalize_or_zero()
+                        .dot((at - from).normalize_or_zero())
+        };
+        if pos(place).distance(from) < 20.0 {
+            place = (0..self.life.land.places.len() as u32)
+                .max_by(|&a, &b| away(a).total_cmp(&away(b)))
+                .unwrap_or(place);
+        }
+        let to = self.stand(i, place, false);
+        let way = self.ground.way(at, to, Some(from));
+        let order = self.bound(id);
+        let d = &mut self.herd[i];
+        (d.way, d.order, d.face, d.busy) = (way, order, None, 0.0);
+        (d.doing, d.since, d.calm) = (Doing::Fleeing, 0.0, 0.0);
+    }
+
+    /// Who comes too close to this one, a person or somebody who hunts its kind.
+    fn threat(&self, i: usize, player: Option<Vec2>) -> Option<Vec2> {
+        let d = &self.herd[i];
+        let at = d.at();
+        player
+            .filter(|p| p.distance(at) < d.kind.shy + 1.1 * self.pace)
+            .or_else(|| {
+                let hunts = |h: &&Beast| {
+                    let after = h.doing == Doing::Chasing
+                        || h.doing == Doing::Going && h.order.0 == Act::Hunt;
+                    after
+                        && h.kind
+                            .species
+                            .nature()
+                            .prey
+                            .iter()
+                            .any(|p| p.0 == d.kind.species)
+                        && h.at().distance(at) < HUNTED
+                };
+                self.herd.iter().find(hunts).map(Beast::at)
+            })
+    }
+
+    /// Whoever is frightened runs, and takes its own kind nearby along.
+    fn fears(&mut self, player: Option<Vec2>) {
+        let calm = |d: &Beast| {
+            d.hunter.is_none() && !matches!(d.doing, Doing::Fleeing | Doing::Chasing | Doing::Dead)
+        };
+        let bolts: Vec<(Species, Vec2, Vec2)> = (0..self.herd.len())
+            .filter(|&i| calm(&self.herd[i]))
+            .filter_map(|i| {
+                let d = &self.herd[i];
+                Some((d.kind.species, d.at(), self.threat(i, player)?))
+            })
+            .collect();
+        for i in 0..self.herd.len() {
+            let d = &self.herd[i];
+            let at = d.at();
+            let with = bolts
+                .iter()
+                .find(|b| b.0 == d.kind.species && b.1.distance(at) < 14.0);
+            if let Some(&(_, _, from)) = with.filter(|_| calm(d)) {
+                self.life.scare(d.id);
+                self.bolt(i, from);
+            }
         }
     }
 
@@ -710,56 +1012,110 @@ impl Wildlife {
     }
 
     /// Its own spot in a place, apart from the others.
-    fn stand(&self, i: usize, place: u32) -> Vec2 {
+    fn stand(&self, i: usize, place: u32, lies: bool) -> Vec2 {
         let p = &self.life.land.places[place as usize];
         let turned = Vec2::from_angle(i as f32 * 2.399 + place as f32);
-        let wish = p.pos + turned * (1.2 + 0.9 * i as f32);
+        let wish = p.pos + turned * (1.2 + 0.9 * (i % 4) as f32);
+        let mine = self.herd[i].kind.species;
         let free = |c: usize| {
             let q = middle(c);
-            let taken = self
-                .deer
-                .iter()
-                .enumerate()
-                .any(|(k, d)| k != i && d.way.last().map_or(d.at(), |w| *w).distance(q) < 1.9);
-            !taken && (p.kind != PlaceKind::Waterhole || self.ground.bank(c).is_some())
+            // Nobody settles down beside one that hunts it.
+            let taken = self.herd.iter().enumerate().any(|(k, d)| {
+                let eats = |a: Species, b: Species| a.nature().prey.iter().any(|p| p.0 == b);
+                let (a, b) = (mine, d.kind.species);
+                let apart = if eats(a, b) || eats(b, a) { 6.5 } else { 1.9 };
+                k != i
+                    && d.doing != Doing::Dead
+                    && d.way.last().map_or(d.at(), |w| *w).distance(q) < apart
+            });
+            !taken
+                && if lies {
+                    self.ground.dry(q)
+                } else {
+                    p.kind != PlaceKind::Waterhole || self.ground.bank(c).is_some()
+                }
         };
         self.ground.open(wish, free).unwrap_or(p.pos)
     }
 
     /// Takes a new order from Eris once the last thing is done.
     fn obey(&mut self, i: usize, player: Option<Vec2>) {
-        let d = &self.deer[i];
+        let d = &self.herd[i];
         let order = self.bound(d.id);
         let busy = match d.doing {
-            Doing::Going => true,
+            Doing::Going | Doing::Chasing | Doing::Dead => true,
             Doing::Fleeing => !d.way.is_empty(),
             Doing::Standing => d.since < 3.0,
             _ => d.since < 22.0,
         };
+        let busy = busy || d.hunter.is_some() || d.busy > 0.0;
         if busy || (order == d.order && d.doing != Doing::Fleeing && d.doing != Doing::Standing) {
             return;
         }
         let at = d.at();
+        // It has come all this way for a drink, and gets it, also if Eris is done.
+        if d.doing == Doing::Standing
+            && d.busy <= 0.0
+            && matches!(d.order.0, Act::Drink | Act::Catch)
+            && let Some(way) = cell(at).and_then(|c| self.ground.bank(c))
+        {
+            let d = &mut self.herd[i];
+            (d.doing, d.since, d.beat) = (Doing::Drinking, 0.0, (0.0, true));
+            d.face = Some(heading(way));
+            return;
+        }
+        // What lies dead somewhere is eaten there.
+        if let Act::Carcass(c) = order.0
+            && let Some(c) = self.life.carcasses.get(c as usize)
+            && self.life.beings[d.id as usize].trip.is_none()
+            && let Some(meat) = self
+                .herd
+                .iter()
+                .find(|m| m.id == c.of && m.doing == Doing::Dead)
+        {
+            let (lies, near) = (meat.at(), 0.6 + 0.8 * d.size);
+            if at.distance(lies) > near + 0.8 {
+                let beside = lies + (at - lies).normalize_or(Vec2::X) * near;
+                let way = self.ground.way(at, beside, player);
+                let d = &mut self.herd[i];
+                (d.doing, d.since, d.order, d.way, d.face) = (Doing::Going, 0.0, order, way, None);
+            } else {
+                let d = &mut self.herd[i];
+                (d.doing, d.since, d.order) = (Doing::Grazing, 0.0, order);
+                (d.busy, d.beat, d.face) = (20.0, (0.0, true), Some(heading(lies - at)));
+            }
+            return;
+        }
         let place = &self.life.land.places[order.1 as usize];
         let far = at.distance(place.pos);
-        if order.1 != d.order.1 || far > 9.0 {
-            let to = self.stand(i, order.1);
+        let lies = order.0 == Act::Rest;
+        // It drinks at the edge, and lies down where it is dry.
+        let wrong = match order.0 {
+            Act::Rest => !self.ground.dry(at),
+            Act::Drink | Act::Catch => cell(at).and_then(|c| self.ground.bank(c)).is_none(),
+            _ => false,
+        };
+        if order.1 != d.order.1 || far > 14.0 || wrong {
+            let to = self.stand(i, order.1, lies);
             // It does not walk up to somebody.
             if player.is_some_and(|p| p.distance(to) < 15.0) {
-                self.deer[i].doing = Doing::Standing;
-                self.deer[i].since = 0.0;
+                self.herd[i].doing = Doing::Standing;
+                self.herd[i].since = 0.0;
                 return;
             }
             let way = self.ground.way(at, to, player);
-            let d = &mut self.deer[i];
+            let d = &mut self.herd[i];
             (d.doing, d.since, d.order, d.way, d.face) = (Doing::Going, 0.0, order, way, None);
             return;
         }
         let bank = cell(at).and_then(|c| self.ground.bank(c));
-        let d = &mut self.deer[i];
+        let still = matches!(d.kind.species, Species::Wolf | Species::Lynx);
+        let d = &mut self.herd[i];
         let doing = match order.0 {
-            Act::Drink if bank.is_some() => Doing::Drinking,
-            Act::Graze => Doing::Grazing,
+            Act::Drink | Act::Catch if bank.is_some() => Doing::Drinking,
+            // Those who hunt mice listen for them, with their heads up.
+            Act::Mouse if still => Doing::Standing,
+            Act::Graze | Act::Forage | Act::Mouse | Act::Nose => Doing::Grazing,
             Act::Rest if d.calm > 14.0 => Doing::Resting,
             _ => Doing::Standing,
         };
@@ -771,20 +1127,28 @@ impl Wildlife {
     }
 
     fn step(&mut self, i: usize, dt: f32, player: Option<Vec3>) {
-        let others: Vec<Vec2> = (0..self.deer.len())
+        let others: Vec<Vec2> = (0..self.herd.len())
             .filter(|&k| k != i)
-            .map(|k| self.deer[k].at())
+            .map(|k| self.herd[k].at())
             .collect();
         let ground = &self.ground;
-        let d = &mut self.deer[i];
+        let d = &mut self.herd[i];
         d.since += dt;
         d.calm += dt;
+        if d.doing != Doing::Chasing {
+            d.busy -= dt;
+        }
+        // The dead lie still once they are down.
+        if d.doing == Doing::Dead && d.since > 4.0 {
+            return;
+        }
         let at = d.at();
         let yaw = d.walker.yaw;
         let ahead = Vec2::new(yaw.sin(), yaw.cos());
         let mut want = Intent::STAND;
         want.alarm = (1.0 - (d.calm - 4.0) / 9.0).clamp(0.0, 1.0);
-        let runs = d.doing == Doing::Fleeing;
+        let chases = d.doing == Doing::Chasing;
+        let runs = d.doing == Doing::Fleeing || chases;
         while d
             .way
             .first()
@@ -816,9 +1180,12 @@ impl Wildlife {
                 (0.55 + 0.45 * turned + at.distance(next) / 8.0).clamp(0.4, 1.0)
             });
             want.speed = if runs {
-                (RUN * corner).min(1.0 + (2.0 * 2.6 * far).sqrt()) * on
+                // The one that will be caught is a little slower than it should be.
+                let most = d.kind.run * corner * if d.hunter.is_some() { 0.7 } else { 1.0 };
+                let slows = if chases { f32::MAX } else { far };
+                most.min(1.0 + (2.0 * 2.6 * slows).sqrt()) * on
             } else {
-                WALK.min(0.35 + far) * on * on
+                d.kind.walk.min(0.35 + far) * on * on
             };
             if !runs {
                 want.head = Head::Easy;
@@ -826,7 +1193,7 @@ impl Wildlife {
         } else {
             if matches!(d.doing, Doing::Going) {
                 (d.doing, d.since) = (Doing::Standing, 3.0);
-            } else if runs && d.since > 1.0 {
+            } else if runs && !chases && d.since > 1.0 {
                 (d.doing, d.since) = (Doing::Standing, 0.0);
             }
             if d.since >= d.beat.0 {
@@ -850,19 +1217,23 @@ impl Wildlife {
                 want.turn = turn(yaw, to, 0.9);
             }
             let facing = d.face.is_none_or(|to| (to - yaw).cos() > 0.97);
-            let there = d.doing != Doing::Drinking || ground.water(at + ahead * 0.55).is_finite();
+            let there =
+                d.doing != Doing::Drinking || ground.water(at + ahead * 0.61 * d.reach).is_finite();
             if !there && facing {
                 // The last steps down to the water.
-                want.speed = 0.4;
+                want.speed = 0.4 * d.size.min(1.0);
             } else if matches!(d.doing, Doing::Grazing | Doing::Drinking) && d.beat.1 && facing {
                 want.head = Head::Ground;
             }
         }
-        if let Some(p) = seen
+        if d.doing == Doing::Dead {
+            want = Intent::STAND;
+            want.head = Head::Ground;
+        } else if let Some(p) = seen
             && !runs
         {
             // It stops what it does and watches.
-            let near = 1.0 - (p.distance(d.walker.at) - BEARS) / (SEES - BEARS);
+            let near = 1.0 - (p.distance(d.walker.at) - d.kind.shy) / (SEES - d.kind.shy);
             let long = 5.0 + 9.0 * near;
             if (d.since + d.id as f32 * 1.7).rem_euclid(long + 5.0) < long {
                 want.head = Head::Look(p);
@@ -870,12 +1241,14 @@ impl Wildlife {
                 want.speed *= 0.3;
             }
         }
-        d.walker.rest(d.doing == Doing::Resting);
+        d.walker
+            .rest(matches!(d.doing, Doing::Resting | Doing::Dead));
+        let reach = d.reach;
         let drinks = d.doing == Doing::Drinking;
         d.walker.step(dt, &want, |p| {
             let h = ground.at(p);
             // Its lips stop at the water, its hooves do not.
-            if drinks && (p - at).dot(ahead) > 0.62 {
+            if drinks && (p - at).dot(ahead) > 0.69 * reach {
                 h.max(ground.water(p))
             } else {
                 h
@@ -918,34 +1291,86 @@ mod tests {
     use super::*;
 
     #[test]
-    fn deer_live_in_the_ravine_and_run_from_people() {
+    fn animals_live_in_the_ravine_and_run_from_people() {
         let world = World::build().unwrap();
-        let mut wild = Wildlife::with(&world, 0.05).unwrap();
+        let mut wild = Wildlife::new(&world).unwrap();
         let mut seen = std::collections::HashSet::new();
-        for _ in 0..(20 * 60 * 10) {
-            let before: Vec<Vec2> = wild.deer.iter().map(Deer::at).collect();
+        for _ in 0..(40 * 60 * 10) {
+            let before: Vec<(Id, Vec2)> = wild.herd.iter().map(|d| (d.id, d.at())).collect();
             wild.frame(0.1, None);
-            for (d, was) in wild.deer.iter().zip(before) {
-                assert!(d.at().distance(was) < 0.9, "a deer jumped");
-                seen.insert(format!("{:?}", d.doing));
-                let c = cell(d.at()).expect("a deer left the map");
+            for (d, (id, was)) in wild.herd.iter().zip(before) {
+                let who = d.kind.species;
+                assert!(
+                    d.id != id || d.at().distance(was) < 1.05,
+                    "a {who:?} jumped"
+                );
+                seen.insert(format!("{who:?} {:?}", d.doing));
+                let c = cell(d.at()).expect("one left the map");
                 let deep = wild.ground.water(d.at()) - wild.ground.at(d.at());
-                assert!(deep < 0.7, "a deer in {deep} m of water at {:?}", middle(c));
+                assert!(
+                    deep < 0.7,
+                    "a {who:?} in {deep} m of water at {:?}",
+                    middle(c)
+                );
             }
         }
-        for what in ["Going", "Grazing", "Drinking", "Resting"] {
-            assert!(seen.contains(what), "no deer was ever {what}: {seen:?}");
+        let mut all: Vec<_> = seen.iter().collect();
+        all.sort();
+        println!("{all:?}");
+        for what in [
+            "Deer Going",
+            "Deer Grazing",
+            "Deer Drinking",
+            "Deer Resting",
+            "Bear Going",
+            "Bear Drinking",
+            "Wolf Going",
+            "Lynx Going",
+            "Raccoon Going",
+        ] {
+            assert!(seen.contains(what), "never {what}: {seen:?}");
         }
         // Somebody walks up to one: it lets them come, watches, and is gone.
-        let at = wild.deer[0].at();
+        let i = wild.herd.iter().position(|d| d.doing != Doing::Dead);
+        let i = i.unwrap();
+        let at = wild.herd[i].at();
         let from = at + Vec2::new(18.0, 0.0);
         let mut ran = false;
         for k in 0..400 {
             let p = from.move_towards(at, k as f32 * 0.14);
             wild.frame(0.1, Some(Vec3::new(p.x, wild.ground.at(p) + 1.7, p.y)));
-            ran |= wild.deer[0].doing == Doing::Fleeing;
+            ran |= wild.herd[i].doing == Doing::Fleeing;
         }
         assert!(ran);
-        assert!(wild.deer[0].at().distance(at) > 9.0);
+        assert!(wild.herd[i].at().distance(at) > 9.0);
+    }
+
+    #[test]
+    fn a_wolf_catches_a_deer_and_another_deer_comes() {
+        let world = World::build().unwrap();
+        let mut wild = Wildlife::new(&world).unwrap();
+        for _ in 0..600 {
+            wild.frame(0.1, None);
+        }
+        let ids: Vec<Id> = wild.herd.iter().map(|d| d.id).collect();
+        assert!(wild.hunt());
+        let mut k = 0;
+        while !wild.herd.iter().any(|d| d.doing == Doing::Dead) {
+            wild.frame(0.1, None);
+            k += 1;
+            assert!(k < 450, "it never got it");
+        }
+        let dead = wild.herd.iter().find(|d| d.doing == Doing::Dead).unwrap();
+        let wolf = wild.herd.iter().find(|d| d.busy > 60.0).unwrap();
+        println!("after {k} steps, {} m apart", dead.at().distance(wolf.at()));
+        assert!(
+            dead.at().distance(wolf.at()) < 2.0,
+            "it fell with nobody near"
+        );
+        // Days later nothing is left, and there are as many deer as before.
+        wild.life.advance(6 * 24 * HOUR);
+        wild.frame(0.1, None);
+        assert!(wild.herd.iter().zip(&ids).any(|(d, id)| d.id != *id));
+        assert!(wild.herd.iter().filter(|d| d.doing != Doing::Dead).count() >= 8);
     }
 }

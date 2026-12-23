@@ -4124,6 +4124,8 @@ struct Live {
     foot_review: Option<FootReview>,
     foot_review_resumed: bool,
     wildlife: Option<super::wildlife::Wildlife>,
+    /// Their bodies, while they grow.
+    bodies: Option<std::thread::JoinHandle<Result<Vec<foreplay_fauna::Body>, String>>>,
 }
 
 pub(super) fn reach_view() -> View {
@@ -4778,6 +4780,18 @@ impl Live {
             .deep_snow
             .as_ref()
             .map_or(first_person, |snow| snow.render_camera(first_person));
+        if self.bodies.as_ref().is_some_and(|b| b.is_finished())
+            && let Some(bodies) = self.bodies.take()
+            && let Some(wild) = &mut self.wildlife
+        {
+            match bodies.join() {
+                Ok(Ok(bodies)) => {
+                    wild.arrive(&bodies);
+                    self.graphics.set_wildlife(&wild.meshes, wild.bones());
+                }
+                _ => eprintln!("Rainline: the animals did not grow"),
+            }
+        }
         if let Some(wild) = &mut self.wildlife {
             wild.frame(dt, Some(camera.eye));
             self.graphics.pose_wildlife(&wild.poses());
@@ -4930,15 +4944,16 @@ impl App {
         } else {
             None
         };
-        // The deer stay out of reviews, which compare pictures.
+        // The animals stay out of reviews, which compare pictures.
         let quiet = self.foot_review.is_none()
             && contact_play.as_ref().is_none_or(|play| play.review.is_none());
         let wildlife = quiet
             .then(|| super::wildlife::Wildlife::new(&self.world))
             .and_then(|wild| wild.map_err(|error| eprintln!("Rainline: {error}")).ok());
-        if let Some(wild) = &wildlife {
-            graphics.set_wildlife(&wild.meshes, wild.bones());
-        }
+        // They walk in once their bodies have grown.
+        let bodies = wildlife
+            .is_some()
+            .then(|| std::thread::spawn(super::wildlife::Wildlife::grow));
         let now = Instant::now();
         let mut live = Live {
             window,
@@ -4967,6 +4982,7 @@ impl App {
             foot_review: self.foot_review.take(),
             foot_review_resumed: false,
             wildlife,
+            bodies,
         };
         let first = road::route()?.first().copied().ok_or("empty road route")?;
         live.set_view(View {
