@@ -10,7 +10,7 @@
 
 use crate::building_model::{BuildingModel, Stuff};
 use crate::building_openings::{OpeningHead, inset_outline};
-use crate::building_pieces::PieceMesh;
+use crate::building_pieces::{PieceMesh, PieceVertex};
 use crate::building_trim::{TrimPart, frame_ring, join, lathe, panel_door, plate, sash_window, soft_box, sweep, tube};
 use crate::classical::{lid, run_profile, skin};
 use crate::classical_column::{ColumnShapes, ColumnSpec, column_shapes, stand_column};
@@ -396,6 +396,7 @@ pub fn cartouche(w: f64, h: f64) -> PieceMesh {
         .collect();
     let mut m = skin(&rows, true);
     join(&mut m, &lid(&rows[rows.len() - 1], DVec3::Z));
+    join(&mut m, &lid(&rows[0], -DVec3::Z));
     let mut m = crate::roman_arch::outward(m);
     // scrolls at the shoulders and the foot
     for (x, y, r) in [(-0.44, 0.40, 0.13), (0.44, 0.40, 0.13), (-0.40, -0.18, 0.10), (0.40, -0.18, 0.10), (0.0, -0.50, 0.11), (0.0, 0.50, 0.15)] {
@@ -619,9 +620,7 @@ pub fn slope(m: &mut BuildingModel, q: [DVec3; 4], size: f64, stuff: Stuff) {
             // each row laps over the one below
             let (lift0, lift1) = (n * 0.075, n * 0.035);
             let p = [at(u0, v0) + lift0, at(u1, v0) + lift0, at(u1, v1) + lift1, at(u0, v1) + lift1];
-            let d = -n * 0.03;
-            let mut s = quad(p);
-            join(&mut s, &quad([p[0] + d, p[1] + d, p[1], p[0]]));
+            let mut s = between(&p.map(|q| q - n * 0.03), &p);
             for k in 0..4 {
                 let t = (f64::from(k) + 0.5) / 4.0;
                 let (a, b) = (p[0].lerp(p[1], t), p[3].lerp(p[2], t));
@@ -630,10 +629,7 @@ pub fn slope(m: &mut BuildingModel, q: [DVec3; 4], size: f64, stuff: Stuff) {
                 }
                 let x = (p[1] - p[0]).normalize_or_zero() * size * 0.10;
                 let top = n * size * 0.075;
-                for [e, f, g, h] in [[a - x, a + top, b + top, b - x], [a + top, a + x, b + x, b + top]] {
-                    join(&mut s, &quad([e, f, g, h]));
-                }
-                join(&mut s, &quad([a - x, a + x, a + top, a + top]));
+                join(&mut s, &between(&[b - x, b + x, b + top], &[a - x, a + x, a + top]));
             }
             m.once(s, stuff);
         }
@@ -641,15 +637,25 @@ pub fn slope(m: &mut BuildingModel, q: [DVec3; 4], size: f64, stuff: Stuff) {
     m.bears = bears;
 }
 
-fn quad(p: [DVec3; 4]) -> PieceMesh {
-    let n = (p[2] - p[0]).cross(p[3] - p[1]).normalize_or(DVec3::Y);
+/// Closed solid between two convex outlines with as many points; `to` runs anticlockwise seen from
+/// outside, past `to`. Points may coincide.
+pub fn between(from: &[DVec3], to: &[DVec3]) -> PieceMesh {
     let mut m = PieceMesh::default();
-    for q in p {
-        m.vertices.push(crate::building_pieces::PieceVertex { pos: q.as_vec3().to_array(), normal: n.as_vec3().to_array(), uv: [q.x as f32, q.z as f32], edge: 0.2 });
-    }
-    m.indices.extend([0, 1, 2]);
-    if p[2].distance(p[3]) > 1e-4 {
-        m.indices.extend([0, 2, 3]);
+    let n = to.len();
+    let mut face = |q: &[DVec3]| {
+        let nor = (1..q.len() - 1).map(|i| (q[i] - q[0]).cross(q[i + 1] - q[0])).sum::<DVec3>();
+        if nor.length() < 1e-9 {
+            return;
+        }
+        let k = m.vertices.len() as u32;
+        m.vertices.extend(q.iter().map(|q| PieceVertex { pos: q.as_vec3().to_array(), normal: nor.normalize().as_vec3().to_array(), uv: [q.x as f32, q.z as f32], edge: 0.2 }));
+        m.indices.extend((1..q.len() as u32 - 1).flat_map(|i| [k, k + i, k + i + 1]));
+    };
+    face(to);
+    face(&from.iter().rev().copied().collect::<Vec<_>>());
+    for i in 0..n {
+        let j = (i + 1) % n;
+        face(&[from[i], from[j], to[j], to[i]]);
     }
     m
 }

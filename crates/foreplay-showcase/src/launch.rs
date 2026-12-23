@@ -289,14 +289,13 @@ pub fn island_game(scene: Arc<Scene>, o: &LaunchOptions) -> PluginGate<IslandGam
     if o.plugins.as_deref().is_none_or(|l| l.iter().any(|p| p == "oxide-mst" || p == "hyper-survival")) {
         g.enable_survival();
     }
-    // Persona people (foreplay-people): passers-by become real scan-based
-    // people on Genny's skeleton. Opt-in by plugin id, so the showcase's own
-    // default (no plugin list) keeps its townsfolk models.
-    if o.plugins.as_deref().is_some_and(|l| l.iter().any(|p| p == "persona-people")) {
+    // Persona people (foreplay-people): the player and the passers-by are real
+    // scan-based people on Genny's skeleton. The skater's body needs one.
+    if o.plugins.as_deref().is_none_or(|l| l.iter().any(|p| p == "persona-people")) {
         g.use_persona_people();
     }
-    // Learned walking and running for the player, opt-in the same way.
-    if o.plugins.as_deref().is_some_and(|l| l.iter().any(|p| p == "learned-motion")) {
+    // Learned walking and running for the player.
+    if o.plugins.as_deref().is_none_or(|l| l.iter().any(|p| p == "learned-motion")) {
         g.use_learned_motion();
     }
     PluginGate { inner: g, on: gate.on }

@@ -367,7 +367,7 @@ pub(crate) fn wall(b: &Building, s: usize, w: usize, half: f32, pen: &mut Pen) {
         [e0.1, e1.1],
         heads,
         zero,
-        wall.id.0 * 31 + s as u64,
+        wall.id.0.wrapping_mul(31).wrapping_add(s as u64),
     );
 
     // stone: sills with worn drips, keystones, and a band at the floor above
