@@ -855,6 +855,7 @@ impl Person {
         // layer rides to the pelvis and the shield (skin and layer) rides the
         // sacrum as one piece.
         person.couple_pelvic_skin_weights();
+        person.couple_perineum_skin_weights();
         Ok(person)
     }
 
@@ -876,6 +877,7 @@ impl Person {
         ) {
             self.pelvic = p;
             self.couple_pelvic_skin_weights();
+            self.couple_perineum_skin_weights();
         }
     }
 
@@ -949,6 +951,7 @@ impl Person {
         ) {
             self.pelvic = p;
             self.couple_pelvic_skin_weights();
+            self.couple_perineum_skin_weights();
         }
     }
 
@@ -977,6 +980,36 @@ impl Person {
             // The first slot always holds the dominant bone; the render skin
             // uses four. Clearing the rest keeps the vertex exactly on one
             // bone, so hip rotation cannot blend it at all.
+            self.body.bones[v] = [sacrum as u32, 0, 0, 0];
+            self.body.weights[v] = [1.0, 0.0, 0.0, 0.0];
+        }
+    }
+
+    /// Pin the host skin the posterior perineum bed rides to the pelvis.
+    ///
+    /// Same contract as `couple_pelvic_skin_weights`: the dense bed rides one
+    /// host triangle frame per vertex, and the MHR crotch blend gives those
+    /// underside triangles 30-90% femur weight. A Walk hip pose then turns
+    /// neighbouring host triangles by tens of degrees against each other and
+    /// the sheet crosses itself (1521 pairs at 0.3 s). Setting every host
+    /// vertex the bed binds to the sacrum makes the buried perineum ride the
+    /// pelvis as one piece (the visible boundary ring is welded to it).
+    fn couple_perineum_skin_weights(&mut self) {
+        let Some(sacrum) = foreplay_anatomy::pose::bone_index(&self.anatomy, "sacrum") else {
+            return;
+        };
+        let Some(bed) = self.perineum_bed.as_ref() else {
+            return;
+        };
+        let tris = &Basis::builtin().triangles;
+        let mut pinned = std::collections::BTreeSet::new();
+        for i in 0..bed.vertex_count() {
+            let (ht, _, _) = bed.host_bind(i);
+            for &v in &tris[ht as usize] {
+                pinned.insert(v as usize);
+            }
+        }
+        for v in pinned {
             self.body.bones[v] = [sacrum as u32, 0, 0, 0];
             self.body.weights[v] = [1.0, 0.0, 0.0, 0.0];
         }

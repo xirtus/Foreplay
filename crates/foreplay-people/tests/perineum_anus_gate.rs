@@ -341,6 +341,21 @@ fn perineum_bed_has_no_self_intersections() {
     assert_eq!(pairs, 0, "perineum bed self-intersection pairs: {pairs}");
 }
 
+/// Pass 3: the bespoke bed must also stay self-intersection-free when the
+/// hip is posed.  The host-skin weight pin (`couple_perineum_skin_weights`)
+/// makes the whole host block ride the sacrum as one piece, so the dense
+/// sheet is a rigid motion of its rest shape at Walk 0.3 s (0 pairs; was
+/// 1,521 before the pin).
+#[test]
+fn perineum_bed_has_no_self_intersections_when_posed() {
+    let p = Person::new(&recipe()).unwrap();
+    let b = p.perineum_bed.as_ref().unwrap();
+    let skin = p.animate(Motion::Walk, 0.3).unwrap();
+    let (pp, _) = b.place(&skin);
+    let (pairs, _) = count_self_intersections(&pp, &b.triangles);
+    assert_eq!(pairs, 0, "posed perineum bed self-intersection pairs: {pairs}");
+}
+
 fn count_self_intersections(pos: &[[f32; 3]], tris: &[[u32; 3]]) -> (usize, usize) {
     fn seg_tri(o: [f32; 3], d: [f32; 3], a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> bool {
         let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];

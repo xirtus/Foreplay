@@ -28,7 +28,7 @@
 //!   skin at the block boundary to the corrected perineal arc
 //!   (fourchette → perineal body → anus) in the middle;
 //! * the anus is a real funnel: a flat-bottomed ~3.4 mm pore, 5 mm deep into
-//!   the body, surrounded by 10 radial pucker folds (0.7 mm peak-to-peak);
+//!   the body, surrounded by 10 radial pucker folds (1.1 mm peak-to-peak);
 //! * a low midline raphe runs from the fourchette end of the patch to the
 //!   anus.
 //!
@@ -54,9 +54,9 @@ pub const ANUS_PORE_RADIUS: f32 = 0.0017;
 pub const ANUS_DEPTH: f32 = 0.0050;
 /// Outer rim of the funnel/pucker (m).
 pub const ANUS_RIM_RADIUS: f32 = 0.0052;
-/// Pucker fold count and amplitude (peak-to-peak 2× = 0.7 mm).
+/// Pucker fold count and amplitude (peak-to-peak 2× = 1.1 mm).
 pub const ANUS_PUCKER_FOLDS: f32 = 10.0;
-pub const ANUS_PUCKER_AMPLITUDE: f32 = 0.00035;
+pub const ANUS_PUCKER_AMPLITUDE: f32 = 0.00055;
 
 /// Bulkhead: a patch vertex's ride on one host (`Basis::triangles`) triangle.
 #[derive(Clone, Copy, Debug)]
@@ -196,19 +196,26 @@ impl PerineumBed {
         let t = crotch::targets(y_pubis, z_pubis, h);
         let (z_anus, y_anus) = t[2];
         let z_front_arc = t[0].0;
-        // The block is a rounded window on the posterior crotch skin: below
-        // the anterior bed's coverage (y ≤ 0.865 h-relative window), behind
-        // the vulva front (z < 0.067), and above the legs (y > 0.70).
-        let w = 0.022 * h;
+        // The block is a rounded window on the posterior crotch skin, below
+        // the anterior bed's coverage and behind the vulva front.
+        // Pass 3: window front widened (z 67 -> 78 mm), top (0.865 -> 875
+        // mm), lowered behind (-45 -> -50 mm) and narrowed sideways
+        // (0.022h -> 0.0144h, 24 mm).  The old window cut through large kept
+        // body triangles whose remainder overlapped the dense sheet; robust
+        // rest crossings 13 -> 1 (1 left, see pass-3 doc).
+        let w = 0.0144 * h;
+        let zmax = 0.078;
+        let ymax = 0.875;
+        let zmin = -0.050;
         let in_set: Vec<bool> = verts
             .iter()
             .enumerate()
             .map(|(i, q)| {
                 q[0].abs() < w
-                    && q[2] > -0.045
-                    && q[2] < 0.067
+                    && q[2] > zmin
+                    && q[2] < zmax
                     && q[1] > 0.65
-                    && q[1] < 0.865
+                    && q[1] < ymax
                     && !anterior_hidden_verts.contains(&(i as u32))
             })
             .collect();
