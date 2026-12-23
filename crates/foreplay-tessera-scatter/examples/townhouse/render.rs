@@ -157,10 +157,13 @@ pub struct Renderer {
 }
 
 /// Pictures for a material: layers of one size, 8 bits a channel, colour in sRGB. The material
-/// finds them at `@group(3)`, a `texture_2d_array<f32>` at binding 4 and its sampler at 5.
+/// finds the first at `@group(3)`, a `texture_2d_array<f32>` at binding 4 and its sampler at 5, the
+/// next at 6 and 7 and so on.
 #[allow(dead_code)]
 pub struct Pages {
     pub size: [u32; 2],
+    /// Repeats up and down instead of ending at its edges.
+    pub endless: bool,
     /// For each layer its halvings, the full size first.
     pub layers: Vec<Vec<Vec<u8>>>,
 }
@@ -169,12 +172,12 @@ impl Renderer {
     /// As [`Self::with_pages`], for materials that need no pictures.
     #[allow(dead_code)]
     pub fn new(protos: &[ScatterPrototype], instances: &[ScatterInstance], room: &[u32], material: &str, q: Quality) -> Res<Self> {
-        Self::with_pages(protos, instances, room, material, q, None)
+        Self::with_pages(protos, instances, room, material, q, &[])
     }
 
     /// `material` is WGSL like `material.wgsl`. `room[p]` is the most copies of shape `p` that
     /// [`Self::instances`] will ever ask for, if that is more than `instances` holds.
-    pub fn with_pages(protos: &[ScatterPrototype], instances: &[ScatterInstance], room: &[u32], material: &str, q: Quality, pages: Option<&Pages>) -> Res<Self> {
+    pub fn with_pages(protos: &[ScatterPrototype], instances: &[ScatterInstance], room: &[u32], material: &str, q: Quality, pages: &[&Pages]) -> Res<Self> {
         let (w, h) = q.size;
         let samples = q.samples;
         let (sw, sh) = (w * samples, h * samples);
@@ -216,7 +219,7 @@ impl Renderer {
             entry(2, map(wgpu::TextureViewDimension::D2Array)),
             entry(3, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
         ];
-        let paper = pages.map(|p| {
+        let paper: Vec<_> = pages.iter().zip((4..).step_by(2)).map(|(p, slot)| {
             let size = wgpu::Extent3d { width: p.size[0], height: p.size[1], depth_or_array_layers: p.layers.len() as u32 };
             let t = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("pages"),
@@ -239,17 +242,18 @@ impl Renderer {
                     );
                 }
             }
-            slots.push(entry(4, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false }));
-            slots.push(entry(5, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)));
+            slots.push(entry(slot, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false }));
+            slots.push(entry(slot + 1, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)));
             let smooth = device.create_sampler(&wgpu::SamplerDescriptor {
                 mag_filter: wgpu::FilterMode::Linear,
                 min_filter: wgpu::FilterMode::Linear,
                 mipmap_filter: wgpu::MipmapFilterMode::Linear,
                 anisotropy_clamp: 8,
+                address_mode_v: if p.endless { wgpu::AddressMode::Repeat } else { wgpu::AddressMode::ClampToEdge },
                 ..Default::default()
             });
             (t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }), smooth)
-        });
+        }).collect();
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("env"), entries: &slots });
         let uniform = |size: u64| device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let env_buf = uniform(64 + u64::from(q.sky_views) * 80 + 64 * 16 + 64);
@@ -265,9 +269,9 @@ impl Renderer {
             wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&sky_array) },
             wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&cmp) },
         ];
-        if let Some((view, smooth)) = &paper {
-            bound_env.push(wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(view) });
-            bound_env.push(wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(smooth) });
+        for ((view, smooth), slot) in paper.iter().zip((4..).step_by(2)) {
+            bound_env.push(wgpu::BindGroupEntry { binding: slot, resource: wgpu::BindingResource::TextureView(view) });
+            bound_env.push(wgpu::BindGroupEntry { binding: slot + 1, resource: wgpu::BindingResource::Sampler(smooth) });
         }
         let env_bind = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("env"), layout: &layout, entries: &bound_env });
         let (n, sky_size) = (q.sky_views, q.sky_size);
