@@ -944,16 +944,17 @@ impl Wreck {
     /// Forces that touching pieces put on each other in the last step.
     fn read_contacts(&mut self) {
         let dt = self.solver.dt;
-        let mut found = Vec::new();
-        for c in self.world.contact_pairs() {
-            // wood and plaster give: a blow lasts longer than one step
-            let f = c.total_impulse() * (BLUNT / dt);
-            if f.length_squared() < 100.0 {
-                continue;
-            }
-            let id = |h| self.world.colliders.get(h).map_or(0, |c| c.user_data as u32);
-            found.push((id(c.collider1), id(c.collider2), f));
-        }
+        let pairs: Vec<_> = self.world.contact_pairs().collect();
+        let id = |h| self.world.colliders.get(h).map_or(0, |c| c.user_data as u32);
+        let found: Vec<(u32, u32, Vec3)> = pairs
+            .into_par_iter()
+            .with_min_len(1024)
+            .filter_map(|c| {
+                // wood and plaster give: a blow lasts longer than one step
+                let f = c.total_impulse() * (BLUNT / dt);
+                (f.length_squared() >= 100.0).then(|| (id(c.collider1), id(c.collider2), f))
+            })
+            .collect();
         for (a, b, f) in found {
             for (i, f) in [(a, -f), (b, f)] {
                 if i > 0 {
