@@ -2473,6 +2473,7 @@ dependencies = [
  "foreplay-rpg",
  "foreplay-skin",
  "foreplay-terrain",
+ "foreplay-tessera-scatter",
  "foreplay-tryst",
  "gltf",
  "image",
