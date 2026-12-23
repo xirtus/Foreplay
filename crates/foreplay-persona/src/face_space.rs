@@ -169,6 +169,8 @@ pub struct FaceParams {
     pub bare: f32,
     /// The brow's own shape; `None` gives the shared one.
     pub brow_shape: Option<BrowShape>,
+    /// The right brow's shape where it differs from `brow_shape`.
+    pub brow_shape_right: Option<BrowShape>,
     /// Lashes in small converging clusters, as they grow, instead of even rows.
     pub natural_lashes: bool,
     /// Shading of the thin skin around the eyes, 0 none .. 1 deep.
@@ -206,6 +208,7 @@ impl Default for FaceParams {
             lip_colour: 0.0,
             bare: 0.0,
             brow_shape: None,
+            brow_shape_right: None,
             eye_shade: 0.0,
             eye_shape: crate::lid_shape::EyeShape::default(),
             natural_lashes: false,
@@ -1197,7 +1200,8 @@ impl FaceRig {
         let full = params.brow_fullness.clamp(0.0, 1.0);
         // Between the two brow shapes, some hairs come from each.
         let shaped = params.brow_shape.map(|b| {
-            [0, 1].map(|k| self.wide_brow_roots[k].iter().filter_map(|r| b.cut(r)).collect())
+            let sides = [b, params.brow_shape_right.unwrap_or(b)];
+            [0, 1].map(|k| self.wide_brow_roots[k].iter().filter_map(|r| sides[k].cut(r)).collect())
         });
         let sets = match &shaped {
             Some(s) => vec![(s, true)],
