@@ -425,6 +425,48 @@ const HERS: Groom = Groom {
     ..PLAIN
 };
 
+/// [`HERS`] with lighter, finer brows.
+const HERS_LIGHT: Groom = Groom {
+    brows: 0.55,
+    lashes: 0.5,
+    brow_shape: Some(BrowShape { height: 1.36, arch: 0.3, drop: 0.15, thickness: 0.68, density: 0.7 }),
+    ..HERS
+};
+
+/// Members of the older sets whose faces were corrected with [`WOMAN`] or
+/// [`MAN`]. The rest of those sets stays as it was made.
+const REDONE: &[&str] = &["Alma", "Theo"];
+
+/// What sets a woman's face apart, on top of the shared forms: those have a
+/// wide, square lower face and a low brow, which reads as a man's.
+const WOMAN: &[(&str, f32)] = &[
+    ("jaw_width", -1.2),
+    ("jaw_angle", -0.7),
+    ("face_taper", 0.45),
+    ("chin_width", -0.6),
+    ("chin_length", -0.35),
+    ("face_length", -0.3),
+    ("brow_ridge", -0.6),
+    ("brow_height", 0.6),
+    ("glabella", -0.5),
+    ("socket_hollow", -0.5),
+    ("eye_depth", -0.4),
+    ("cheekbone_height", 0.3),
+    ("cheek_fullness", 0.35),
+    ("eye_size", 0.5),
+    ("eye_open", 0.1),
+    ("nose_width", -0.6),
+    ("nose_length", -0.4),
+    ("nose_bridge_width", -0.5),
+    ("nose_tip_up", 0.25),
+    ("lip_fullness", 0.9),
+    ("philtrum", -0.2),
+    ("neck_width", -0.5),
+];
+
+/// The shared men's forms are longer below the brow than men are.
+const MAN: &[(&str, f32)] = &[("face_length", -0.45), ("chin_length", -0.2)];
+
 /// Men's finish.
 const HIS: Groom = Groom {
     brows: 1.0,
@@ -580,12 +622,11 @@ pub const FIRST_REAL: [CastMember; 12] = [
             heritage: 0.2,
         },
         own: &[
-            ("face_length", 0.4),
-            ("face_width", -0.5),
+            ("face_width", -0.15),
             ("cheek_fullness", -0.5),
             ("nose_tip_up", 0.3),
             ("nose_width", -0.3),
-            ("jaw_width", -0.4),
+            ("jaw_width", -0.2),
         ],
         sculpted_head: 1.0,
         skin_tone: 0.28,
@@ -669,7 +710,7 @@ pub const FIRST_REAL: [CastMember; 12] = [
         hair: HairStyle::Long,
         hair_colour: [0.95, 0.35, 0.01],
         top: [0.25, 0.03, 0.9],
-        groom: HERS,
+        groom: HERS_LIGHT,
     },
     CastMember {
         name: "Wren",
@@ -1118,6 +1159,11 @@ impl CastMember {
                     *a -= m;
                 }
                 mix.add_face(&apart, &ready.sculpt, heritage);
+                if REDONE.contains(&self.name) {
+                    for &(name, v) in if self.man { MAN } else { WOMAN } {
+                        mix.add(name, v);
+                    }
+                }
                 self.finish(&mut mix);
                 mix
             }
@@ -1226,6 +1272,9 @@ mod tests {
 
     #[test]
     fn every_cast_member_builds_with_known_sliders() {
+        for (name, _) in WOMAN.iter().chain(MAN) {
+            assert!(crate::SCULPT_CONTROLS.contains(name), "{name}");
+        }
         for c in all_cast() {
             for (name, _) in look_sliders(c).iter().chain(c.own) {
                 assert!(crate::SCULPT_CONTROLS.contains(name), "{}: {name}", c.name);
