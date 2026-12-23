@@ -107,6 +107,9 @@ pub struct Owner {
 pub struct Part {
     pub kind: PartKind,
     pub shape: Shape,
+    /// A shape of its own instead of `shape`: 1 is the first one given to
+    /// `render::Painter::set_shapes`, 0 is none. Everything but the picture still sees the box.
+    pub own: u32,
     pub material: Material,
     pub center: Vec3,
     pub rotation: Quat,

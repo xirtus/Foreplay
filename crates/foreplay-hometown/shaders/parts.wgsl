@@ -282,7 +282,7 @@ fn part_skin(s: Surface, l: PartLook, m: u32, n0: vec3f) -> Shown {
     let an = abs(nq);
     let inside = dot(abs(q) - sz * 0.5, an) < -0.002 && max(an.x, max(an.y, an.z)) > 0.95;
     let made = s.material == 0u || s.material == 5u || s.material >= 6u;
-    let broken = (made && inside && s.material != 5u) || (s.material >= 6u && s.aux < 0.5);
+    let broken = (made && inside && s.material != 5u && s.material != 7u) || (s.material >= 6u && s.aux < 0.5);
     let painted = l.paint.x >= 0.0;
     let px = s.px;
     let id = solid_of(m, painted, false);

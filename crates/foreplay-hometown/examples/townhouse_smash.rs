@@ -17,7 +17,8 @@ use foreplay_hometown::layout::{Brief, plan, rewall};
 use foreplay_hometown::model::*;
 use foreplay_hometown::parts::{BARE, Board, GROUND, Frame, Part, PartKind};
 use foreplay_hometown::render::debris::Debris;
-use foreplay_hometown::render::{Daylight, Eye, Painter, State, read_back};
+use foreplay_hometown::render::{Daylight, Eye, Painter, State, fitted, read_back};
+use foreplay_tessera_scatter::ScatterPrototype;
 use foreplay_hometown::wreck::{Limb, Wreck};
 use house::{House, Scene, Shared, mat};
 use std::io::Write;
@@ -43,6 +44,8 @@ fn up(v: Vec3) -> Vec3 {
 /// A piece of the outside: its place in the example's list, and as a part.
 struct Outside {
     parts: Vec<Part>,
+    /// The bricks, stones, sashes and slates as they really look.
+    shapes: Vec<ScatterPrototype>,
     /// Number in the example's list of each part.
     from: Vec<usize>,
     /// Pieces that are one mesh around the whole house and only vanish.
@@ -50,19 +53,16 @@ struct Outside {
 }
 
 fn outside(s: &Scene) -> Outside {
-    let bounds: Vec<(Vec3, Vec3)> = s
-        .protos
-        .iter()
-        .map(|p| p.lods[0].vertices.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), v| (l.min(v.pos.into()), h.max(v.pos.into()))))
-        .collect();
-    let mut o = Outside { parts: Vec::new(), from: Vec::new(), whole: Vec::new() };
+    let fit: Vec<_> = s.protos.iter().map(fitted).collect();
+    let mut o = Outside { parts: Vec::new(), shapes: fit.iter().map(|f| f.0.clone()).collect(), from: Vec::new(), whole: Vec::new() };
     for (k, i) in s.instances.iter().enumerate() {
         let col = |c: usize| Vec3::new(i.m[0][c], i.m[1][c], i.m[2][c]);
-        let (lo, hi) = bounds[i.proto as usize];
-        let (mid, half) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
+        let (_, mid, half) = fit[i.proto as usize];
         let scale = Vec3::new(col(0).length(), col(1).length(), col(2).length());
         let mut axes = Mat3::from_cols(down(col(0) / scale.x), down(col(1) / scale.y), down(col(2) / scale.z));
-        if axes.determinant() < 0.0 {
+        // a mirrored piece keeps its box but not its own shape
+        let mirrored = axes.determinant() < 0.0;
+        if mirrored {
             axes.z_axis = -axes.z_axis;
         }
         let center = down(col(0) * mid.x + col(1) * mid.y + col(2) * mid.z + col(3));
@@ -89,6 +89,7 @@ fn outside(s: &Scene) -> Outside {
         o.from.push(k);
         o.parts.push(Part {
             kind: PartKind::Facing,
+            own: if mirrored { 0 } else { i.proto + 1 },
             material,
             center,
             rotation: Quat::from_mat3(&axes).normalize(),
@@ -379,6 +380,7 @@ fn main() -> Res<()> {
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
         let (dev, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_limits: Painter::limits(rest.len()).using_resolution(adapter.limits()), ..Default::default() }))?;
         let mut painter = Painter::new(&dev)?;
+        painter.set_shapes(&dev, &shell.shapes)?;
         painter.set(&dev, &queue, &b, &wreck.parts, |_| State::default())?;
         let debris = Debris::new(&dev, &queue, &ground)?;
         eyes = Some((dev, queue, painter, debris));
