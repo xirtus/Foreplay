@@ -10,7 +10,7 @@
 
 use crate::building_contacts::volume;
 use crate::building_mesh::triangulate_region;
-use crate::building_model::{BuildingModel, ModelShape};
+use crate::building_model::{BuildingModel, ModelShape, Stuff};
 use crate::building_pieces::{PieceMesh, PieceVertex};
 use bevy_math::{DVec2, DVec3};
 use std::collections::HashMap;
@@ -116,6 +116,21 @@ pub fn seal(m: &mut PieceMesh) -> usize {
     (m.indices.len() - before) / 3
 }
 
+/// Turns every face round, and the normals with them if they do not look outwards by then.
+fn turn_out(m: &mut PieceMesh) {
+    let mut agree = 0.0;
+    for t in m.indices.chunks_exact_mut(3) {
+        t.swap(1, 2);
+        let q = [t[0], t[1], t[2]].map(|i| m.vertices[i as usize]);
+        let p = q.map(|v| DVec3::from(v.pos.map(f64::from)));
+        let n = (p[1] - p[0]).cross(p[2] - p[0]);
+        agree += q.iter().map(|v| n.dot(DVec3::from(v.normal.map(f64::from)))).sum::<f64>();
+    }
+    if agree < 0.0 {
+        m.vertices.iter_mut().for_each(|v| v.normal = v.normal.map(|x| -x));
+    }
+}
+
 /// Closes the finest level; false, and no change, if that gives no volume.
 fn close(s: &mut ModelShape) -> bool {
     let Some(l) = s.lods.first_mut() else { return true };
@@ -124,14 +139,19 @@ fn close(s: &mut ModelShape) -> bool {
     if volume(s) > 1e-9 {
         return true;
     }
+    // inside out; dark rooms are meant to be
+    if s.stuff != Stuff::Dark && volume(s) < -1e-9 {
+        s.lods.iter_mut().for_each(|l| turn_out(&mut l.mesh));
+        return true;
+    }
     s.lods[0].mesh.vertices.truncate(points);
     s.lods[0].mesh.indices.truncate(faces);
     false
 }
 
 impl BuildingModel {
-    /// Closes the finest level of every shape that can be closed. Shapes that would have no volume,
-    /// such as single sheets, and rooms seen from inside stay as they are; their numbers come back.
+    /// Closes the finest level of every shape that can be closed. Those that are inside out
+    /// are turned round. Shapes that would have no volume, such as single sheets, and rooms seen from inside stay as they are; their numbers come back.
     pub fn seal(&mut self) -> Vec<u32> {
         let threads = std::thread::available_parallelism().map_or(1, usize::from).min(16);
         let next = std::sync::Mutex::new(self.shapes.iter_mut().enumerate());
