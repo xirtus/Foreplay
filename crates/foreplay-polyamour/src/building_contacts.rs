@@ -9,7 +9,7 @@
 //! same neighbour make one [`Contact`] with their shared area. Copies of a shape share one search
 //! tree, so a cathedral takes seconds.
 
-use crate::building_model::{BuildingModel, Contact, ModelShape};
+use crate::building_model::{BuildingModel, Contact, ModelBox, ModelShape};
 use bevy_math::{DMat3, DVec3};
 use std::collections::HashMap;
 
@@ -120,12 +120,41 @@ struct Patches {
     area: f64,
     point: DVec3,
     normal: DVec3,
+    /// Shortest way to the other piece, and its direction.
+    gap: f64,
+    way: DVec3,
 }
 
 /// Where the pieces of `m` touch: faces at most `gap` metres apart that look at each other, and
 /// parts of a piece that are sunk into another. Sorted by the numbers of the pieces, `a < b`.
 pub fn contacts(m: &BuildingModel, gap: f64) -> Vec<Contact> {
     let gap = if gap.is_finite() { gap.clamp(0.0, 0.5) } else { 0.0 };
+    let boxes = m.boxes();
+    // both sides measured the same joint: the smaller piece did it with the finer patches
+    let mut joints: HashMap<(u32, u32), [Patches; 2]> = HashMap::new();
+    for (i, list) in probe(m, &boxes, gap, None).into_iter().enumerate() {
+        for (j, p) in list {
+            let i = i as u32;
+            joints.entry((i.min(j), i.max(j))).or_default()[usize::from(i > j)] = p;
+        }
+    }
+    let size = |i: u32| boxes[i as usize].half.element_product();
+    let mut out: Vec<Contact> = joints
+        .into_iter()
+        .map(|((a, b), s)| {
+            let first = if s[0].area > 0.0 && (s[1].area == 0.0 || size(a) <= size(b)) { 0 } else { 1 };
+            let p = s[first];
+            let way = if first == 0 { 1.0 } else { -1.0 };
+            let apart = (boxes[b as usize].center - boxes[a as usize].center).normalize_or(DVec3::Y);
+            Contact { a, b, point: p.point / p.area, normal: (p.normal / p.area * way).try_normalize().filter(|_| p.normal.length() > p.area * 0.05).unwrap_or(apart), area: p.area }
+        })
+        .collect();
+    out.sort_by_key(|c| (c.a, c.b));
+    out
+}
+
+/// What the patches of every piece, or of those in `only`, find on other pieces.
+fn probe(m: &BuildingModel, boxes: &[ModelBox], gap: f64, only: Option<&[bool]>) -> Vec<Vec<(u32, Patches)>> {
     let mut used = vec![false; m.shapes.len()];
     for p in &m.pieces {
         if let Some(u) = used.get_mut(p.shape as usize) {
@@ -134,7 +163,6 @@ pub fn contacts(m: &BuildingModel, gap: f64) -> Vec<Contact> {
     }
     let threads = std::thread::available_parallelism().map_or(1, usize::from).min(16);
     let solids: Vec<Option<Solid>> = shared(m.shapes.len(), threads, |i| used[i].then(|| Solid::new(&m.shapes[i])));
-    let boxes = m.boxes();
     let round: Vec<(DVec3, DVec3)> = boxes
         .iter()
         .map(|b| {
@@ -152,10 +180,10 @@ pub fn contacts(m: &BuildingModel, gap: f64) -> Vec<Contact> {
             (a.determinant().abs() > 1e-12 && a.is_finite() && c(3).is_finite()).then(|| (a, c(3), a.inverse()))
         })
         .collect();
-    let found: Vec<Vec<(u32, Patches)>> = shared(m.pieces.len(), threads, |i| {
+    shared(m.pieces.len(), threads, |i| {
         let mut out: Vec<(u32, Patches)> = Vec::new();
         let (Some(solid), Some((turn, at, _))) = (solids.get(m.pieces[i].shape as usize).and_then(Option::as_ref), place[i]) else { return out };
-        if near[i].is_empty() || solid.tris.is_empty() {
+        if near[i].is_empty() || solid.tris.is_empty() || only.is_some_and(|o| !o[i]) {
             return out;
         }
         let flip = turn.determinant().signum();
@@ -200,34 +228,17 @@ pub fn contacts(m: &BuildingModel, gap: f64) -> Vec<Contact> {
                         &mut out[last].1
                     }
                 };
+                let way = hits.iter().filter(|h| h.1 != mirrored).map(|h| h.0.max(0.0)).fold(f64::INFINITY, f64::min);
+                if e.area == 0.0 || way < e.gap {
+                    (e.gap, e.way) = (way, normal);
+                }
                 e.area += area;
                 e.point += p * area;
                 e.normal += normal * area;
             }
         }
         out
-    });
-    // both sides measured the same joint: the smaller piece did it with the finer patches
-    let mut joints: HashMap<(u32, u32), [Patches; 2]> = HashMap::new();
-    for (i, list) in found.into_iter().enumerate() {
-        for (j, p) in list {
-            let i = i as u32;
-            joints.entry((i.min(j), i.max(j))).or_default()[usize::from(i > j)] = p;
-        }
-    }
-    let size = |i: u32| boxes[i as usize].half.element_product();
-    let mut out: Vec<Contact> = joints
-        .into_iter()
-        .map(|((a, b), s)| {
-            let first = if s[0].area > 0.0 && (s[1].area == 0.0 || size(a) <= size(b)) { 0 } else { 1 };
-            let p = s[first];
-            let way = if first == 0 { 1.0 } else { -1.0 };
-            let apart = (boxes[b as usize].center - boxes[a as usize].center).normalize_or(DVec3::Y);
-            Contact { a, b, point: p.point / p.area, normal: (p.normal / p.area * way).try_normalize().filter(|_| p.normal.length() > p.area * 0.05).unwrap_or(apart), area: p.area }
-        })
-        .collect();
-    out.sort_by_key(|c| (c.a, c.b));
-    out
+    })
 }
 
 /// For each piece, whether a chain of touching pieces carries it to one that stands within `reach`
@@ -252,6 +263,114 @@ pub fn grounded(m: &BuildingModel, joints: &[Contact], ground: f64, reach: f64) 
     }
     held
 }
+
+/// Groups of touching pieces that hang in the air, each sorted, the largest first.
+pub fn floating(held: &[bool], joints: &[Contact]) -> Vec<Vec<u32>> {
+    fn root(g: &mut [u32], mut i: u32) -> u32 {
+        while g[i as usize] != i {
+            g[i as usize] = g[g[i as usize] as usize];
+            i = g[i as usize];
+        }
+        i
+    }
+    let mut group: Vec<u32> = (0..held.len() as u32).collect();
+    for j in joints {
+        let (a, b) = (root(&mut group, j.a), root(&mut group, j.b));
+        group[a.max(b) as usize] = a.min(b);
+    }
+    let mut sets: HashMap<u32, Vec<u32>> = HashMap::new();
+    for i in (0..held.len() as u32).filter(|i| !held[*i as usize]) {
+        sets.entry(root(&mut group, i)).or_default().push(i);
+    }
+    let mut sets: Vec<_> = sets.into_values().collect();
+    sets.sort_by_key(|s| (std::cmp::Reverse(s.len()), s[0]));
+    sets
+}
+
+impl BuildingModel {
+    /// Makes the model fit to be taken apart: closes open pieces, moves groups that hang up to
+    /// `reach` metres from what should carry them until they touch it, and replaces the contacts
+    /// by the real ones. Returns the pieces that still hang in the air.
+    pub fn make_solid(&mut self, reach: f64) -> Vec<u32> {
+        self.seal();
+        let ground = self.bounds().map_or(0.0, |b| b.0.y).max(0.0);
+        for round in 0..6 {
+            self.contacts = contacts(self, JOINT);
+            let held = grounded(self, &self.contacts, ground, 0.10);
+            let groups = floating(&held, &self.contacts);
+            if groups.is_empty() {
+                return Vec::new();
+            }
+            let loose: Vec<bool> = held.iter().map(|h| !h).collect();
+            let near = probe(self, &self.boxes(), reach.clamp(0.0, 0.5), Some(&loose));
+            let mut moved = false;
+            for g in &groups {
+                let best = g.iter().flat_map(|i| &near[*i as usize]).filter(|n| held[n.0 as usize] && n.1.gap.is_finite()).min_by(|a, b| a.1.gap.total_cmp(&b.1.gap));
+                if let Some((_, p)) = best {
+                    let d = p.way * (p.gap + 0.001);
+                    for i in g {
+                        for r in 0..3 {
+                            self.pieces[*i as usize].m[r][3] += d[r] as f32;
+                        }
+                    }
+                    moved = true;
+                }
+            }
+            if !moved || round == 5 {
+                break;
+            }
+        }
+        // what a move does not help, a pin does; a group may hang on another that was just held
+        self.contacts = contacts(self, JOINT);
+        loop {
+            let held = grounded(self, &self.contacts, ground, 0.10);
+            let groups = floating(&held, &self.contacts);
+            let n = groups.len();
+            let left = self.pin(groups, &held, reach);
+            if n == 0 || left.len() == held.iter().filter(|h| !**h).count() {
+                return left;
+            }
+        }
+    }
+
+    /// Holds groups that cannot be moved onto anything at the nearest piece: where the two stand
+    /// against each other by a joint of a fifth of the smaller one's width, else by an iron pin of
+    /// 2 by 2 cm, as masons do. Returns the pieces further than `reach` from everything.
+    fn pin(&mut self, groups: Vec<Vec<u32>>, held: &[bool], reach: f64) -> Vec<u32> {
+        let boxes = self.boxes();
+        let size = |b: &ModelBox| DVec3::from([0, 1, 2].map(|r| (0..3).map(|k| b.axes[k][r].abs() * b.half[k]).sum::<f64>()));
+        let extent: Vec<DVec3> = boxes.iter().map(size).collect();
+        let mut left = Vec::new();
+        for g in groups {
+            let mut best = (f64::INFINITY, 0, 0);
+            for &i in &g {
+                let (b, e) = (&boxes[i as usize], extent[i as usize]);
+                for j in (0..boxes.len()).filter(|j| held[*j]) {
+                    let d = ((boxes[j].center - b.center).abs() - e - extent[j]).max(DVec3::ZERO).length();
+                    // of several that touch, the one that is closest to the middle
+                    let d = d + 1e-3 * boxes[j].center.distance(b.center);
+                    if d < best.0 {
+                        best = (d, i, j as u32);
+                    }
+                }
+            }
+            if best.0 > reach {
+                left.extend(g);
+                continue;
+            }
+            let (a, b) = (boxes[best.1 as usize].center, boxes[best.2 as usize].center);
+            let seat = [best.1, best.2].map(|i| (2.0 * boxes[i as usize].half.min_element()).powi(2)).into_iter().fold(f64::INFINITY, f64::min) * 0.2;
+            let area = if best.0 < 0.02 { seat.max(4e-4) } else { 4e-4 };
+            let (from, to) = (best.1.min(best.2), best.1.max(best.2));
+            let normal = (b - a).normalize_or(DVec3::Y) * if from == best.1 { 1.0 } else { -1.0 };
+            self.contacts.push(Contact { a: from, b: to, point: (a + b) * 0.5, normal, area });
+        }
+        left
+    }
+}
+
+/// Widest joint over which two faces count as touching.
+pub const JOINT: f64 = 0.004;
 
 /// Edges of the finest level that do not have a partner running the other way: 0 for a closed
 /// solid. Points closer than a hundredth of a millimetre count as one.
@@ -354,6 +473,19 @@ mod tests {
         assert_eq!(grounded(&m, &c, 0.0, 0.05), [true, true, true, false, true]);
         assert!(m.shapes.iter().all(|s| open_edges(s) == 0 && volume(s) > 0.0));
         assert!(contacts(&BuildingModel::default(), f64::NAN).is_empty());
+        // the one in the air comes down
+        assert!(m.make_solid(0.3).is_empty());
+        assert!((m.bounds().unwrap().1.y - 2.45).abs() < 0.003, "{:?}", m.bounds());
+    }
+
+    #[test]
+    fn landmarks_can_be_made_solid() {
+        for id in ["roman_temple", "arch_of_titus"] {
+            let m = landmarks().find(|l| l.id == id).unwrap().build_solid().unwrap();
+            assert!(m.shapes.iter().all(|s| volume(s) > 0.0), "{id}");
+            let ground = m.bounds().unwrap().0.y.max(0.0);
+            assert!(grounded(&m, &m.contacts, ground, 0.10).iter().all(|h| *h), "{id}");
+        }
     }
 
     /// What still has to be done: `AUDIT=gothic cargo test -- --ignored audit_landmarks`.
@@ -362,9 +494,23 @@ mod tests {
     fn audit_landmarks() {
         let want = std::env::var("AUDIT").unwrap_or_default();
         for l in landmarks().filter(|l| want.is_empty() || want.split(',').any(|w| l.id == w)) {
-            let Ok(m) = (l.build)() else { continue };
+            let Ok(mut m) = (l.build)() else { continue };
             let t = std::time::Instant::now();
-            let c = contacts(&m, 0.004);
+            let open = m.shapes.iter().filter(|s| open_edges(s) > 0).count();
+            let was = m.pieces.clone();
+            m.make_solid(0.5);
+            let moved = was.iter().zip(&m.pieces).filter(|(a, b)| a.m != b.m).count();
+            let left: Vec<u32> = (0..m.shapes.len() as u32).filter(|i| volume(&m.shapes[*i as usize]) <= 1e-9).collect();
+            println!("{} shapes, {open} open, {} cannot be closed, {moved} pieces moved, {:.1} s", m.shapes.len(), left.len(), t.elapsed().as_secs_f64());
+            for i in left.iter().step_by(left.len() / 8 + 1) {
+                let s = &m.shapes[*i as usize];
+                let n = m.pieces.iter().filter(|p| p.shape == *i).count();
+                let at = m.pieces.iter().find(|p| p.shape == *i).map(|p| [p.m[0][3], p.m[1][3], p.m[2][3]]);
+                let bears = m.pieces.iter().any(|p| p.shape == *i && p.bears);
+                println!("   {:?} x{n} bears {bears} {:.2} {:.2} {} triangles, volume {:.5} at {at:?}", s.stuff, s.lo, s.hi, s.lods[0].mesh.indices.len() / 3, volume(s));
+            }
+            let t = std::time::Instant::now();
+            let c = std::mem::take(&mut m.contacts);
             let s = t.elapsed().as_secs_f64();
             let foot = m.bounds().map_or(0.0, |b| b.0.y);
             let held = grounded(&m, &c, foot.max(0.0), 0.10);
@@ -379,6 +525,26 @@ mod tests {
                 }
                 if !held[i] {
                     loose.entry(stuff).or_default()[k] += 1;
+                }
+            }
+            // the groups that hang in the air, largest first, by their lowest piece
+            let boxes = m.boxes();
+            let sets = floating(&held, &c);
+            println!("   {} groups in the air", sets.len());
+            for g in sets.iter().take(8) {
+                let foot = |i: u32| { let b = &boxes[i as usize]; b.center.y - (0..3).map(|k| b.axes[k].y.abs() * b.half[k]).sum::<f64>() };
+                let low = *g.iter().min_by(|a, b| foot(**a).total_cmp(&foot(**b))).unwrap();
+                let b = &boxes[low as usize];
+                println!("   {} pieces, lowest {:?} #{low} at {:.2} half {:.2} foot {:.3} bears {}", g.len(), b.stuff, b.center, b.half, foot(low), b.bears);
+                let reach = |b: &ModelBox, r: usize| (0..3).map(|k| b.axes[k][r].abs() * b.half[k]).sum::<f64>();
+                let mut near: Vec<(f64, usize)> = (0..boxes.len()).filter(|i| held[*i]).map(|i| {
+                    let o = &boxes[i];
+                    (DVec3::from([0, 1, 2].map(|r| ((o.center[r] - b.center[r]).abs() - reach(o, r) - reach(b, r)).max(0.0))).length(), i)
+                }).collect();
+                near.sort_by(|a, b| a.0.total_cmp(&b.0));
+                for (d, i) in near.iter().take(3) {
+                    let o = &boxes[*i];
+                    println!("      {d:.3} away {:?} #{i} at {:.2} half {:.2}", o.stuff, o.center, DVec3::new(reach(o, 0), reach(o, 1), reach(o, 2)));
                 }
             }
             let bears = m.pieces.iter().filter(|p| p.bears).count();
