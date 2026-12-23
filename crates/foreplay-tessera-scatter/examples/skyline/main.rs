@@ -2,8 +2,11 @@
 //! Draws the skyline set: the Chrysler Building in its Manhattan blocks and the Guggenheim on
 //! Fifth Avenue, built piece by piece.
 //!
-//! `cargo run --release -p foreplay-tessera-scatter --example skyline -- [--view chrysler|chrysler_crown|chrysler_street|empire|empire_top|empire_street|seagram|seagram_plaza|transamerica|transamerica_street|sfmoma|sfmoma_drum|sfmoma_screen|rockefeller|rockefeller_side|rockefeller_entrance|rockefeller_frame|rockefeller_frame_close|guggenheim|guggenheim_inside|all]
+//! `cargo run --release -p foreplay-tessera-scatter --example skyline -- [--view chrysler|chrysler_crown|chrysler_street|empire|empire_top|empire_street|seagram|seagram_plaza|transamerica|transamerica_street|sfmoma|sfmoma_drum|sfmoma_screen|rockefeller|rockefeller_side|rockefeller_entrance|rockefeller_frame|rockefeller_frame_close|rockefeller_fall|guggenheim|guggenheim_inside|all]
 //!  [--size WxH] [--samples S] [--out DIR]`
+//!
+//! `rockefeller_fall` draws the demolition that `foreplay-hometown`'s example `demolition --id
+//! 30_rockefeller_plaza --out DIR` wrote into the same DIR, one picture a frame.
 
 mod city;
 #[allow(dead_code)]
@@ -42,6 +45,41 @@ fn paint(s: &Scene, views: &[(View, [f32; 3])], opt: &Options) -> Res<()> {
         let (img, [shadow, ms]) = r.frame(v, &sun, &[[0.0, 0.00022, 0.0, 0.0]], &s.instances, |_| true)?;
         img.save(opt.out.join(format!("{}.png", v.name)))?;
         println!("{}: {} pieces in the scene; shadow maps {shadow:.0} ms, picture {ms:.0} ms", v.name, s.instances.len());
+    }
+    Ok(())
+}
+
+/// Draws a recorded fall of the first `pieces` instances: `poses.bin` as described in
+/// `foreplay_hometown::record`. Pictures that are there already are skipped.
+fn fall(s: &mut Scene, pieces: usize, v: &View, dir: [f32; 3], opt: &Options) -> Res<()> {
+    use std::io::Read;
+    let mut r = Renderer::new(&s.protos, &s.instances, &[], include_str!("material.wgsl"), Quality::still(opt.size, opt.samples))?;
+    r.distance_haze(0.00032);
+    let n = dir.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let sun = Sun { dir: dir.map(|x| x / n), ..Default::default() };
+    let stood: Vec<_> = s.instances[..pieces].iter().map(|i| i.m).collect();
+    let mut file = std::io::BufReader::new(std::fs::File::open(opt.out.join("poses.bin"))?);
+    let mut bytes = vec![0u8; pieces * 48];
+    let mut k = 0;
+    while file.read_exact(&mut bytes).is_ok() {
+        let to = opt.out.join(format!("fall-{k:04}.png"));
+        k += 1;
+        if to.exists() {
+            continue;
+        }
+        for (i, b) in bytes.chunks_exact(48).enumerate() {
+            let a: Vec<f32> = b.chunks_exact(4).map(|x| f32::from_le_bytes([x[0], x[1], x[2], x[3]])).collect();
+            let m = &stood[i];
+            for row in 0..3 {
+                for c in 0..4 {
+                    s.instances[i].m[row][c] = (0..3).map(|j| a[row * 4 + j] * m[j][c]).sum::<f32>() + if c == 3 { a[row * 4 + 3] } else { 0.0 };
+                }
+            }
+        }
+        r.instances(0, &s.instances[..pieces])?;
+        let (img, ms) = r.frame(v, &sun, &[[0.0, 0.00022, 0.0, 0.0]], &s.instances, |_| true)?;
+        img.save(&to)?;
+        println!("{}: {ms:.0?} ms", to.display());
     }
     Ok(())
 }
@@ -296,7 +334,7 @@ fn main() -> Res<()> {
         }
         paint(&s, &views, &opt)?;
     }
-    if ["rockefeller", "rockefeller_side", "rockefeller_entrance"].iter().any(|v| wants(v)) {
+    if ["rockefeller", "rockefeller_side", "rockefeller_entrance", "rockefeller_fall"].iter().any(|v| wants(v)) {
         let t = Instant::now();
         let (m, f) = rockefeller(&RockefellerSpec::default())?;
         println!("rockefeller: roof {:.1} m, {} floors, {} windows", f.roof, f.tower.floors, f.tower.windows);
@@ -330,7 +368,14 @@ fn main() -> Res<()> {
         if wants("rockefeller_entrance") {
             views.push((View { name: "rockefeller_entrance", cam: cam([80.0, 1.7, 10.0], [50.0, 14.0, 0.0], 62.0, 0.3, 0.3, 3000.0), sun: ([50.0, 20.0, 0.0], 80.0), reach: 300.0, exposure: 0.48 }, [0.55, 0.60, 0.58]));
         }
-        paint(&s, &views, &opt)?;
+        if !views.is_empty() {
+            paint(&s, &views, &opt)?;
+        }
+        // not part of "all": it needs a recording
+        if opt.view.split(',').any(|v| v == "rockefeller_fall") {
+            let v = View { name: "rockefeller_fall", cam: cam([-330.0, 190.0, -480.0], [0.0, 110.0, 0.0], 40.0, 0.0, 1.0, 3000.0), sun: ([0.0, 130.0, 0.0], 320.0), reach: 600.0, exposure: 0.48 };
+            fall(&mut s, m.pieces.len(), &v, [0.35, 0.62, -0.70], &opt)?;
+        }
     }
     if wants("rockefeller_frame") || wants("rockefeller_frame_close") {
         // cut-away: the skin taken off the 50th Street side above the base, to show the frame

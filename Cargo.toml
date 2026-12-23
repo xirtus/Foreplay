@@ -5,6 +5,7 @@ members = [
     "crates/foreplay-colossus",
     "crates/foreplay-flame",
     "crates/foreplay-veil",
+    "crates/foreplay-tableau",
     "crates/foreplay-ir",
     "crates/foreplay-assets",
     "crates/foreplay-core",

@@ -2,6 +2,7 @@
 //! Hometown: whole buildings as data, with everything that is really inside them.
 
 pub mod assembly;
+pub mod charges;
 #[cfg(feature = "collapse")]
 mod chips;
 #[cfg(feature = "collapse")]
@@ -21,6 +22,8 @@ pub mod parts;
 pub mod pitched;
 pub mod solver;
 pub mod townhouse;
+#[cfg(feature = "collapse")]
+pub mod record;
 #[cfg(feature = "collapse")]
 pub mod wreck;
 #[cfg(feature = "render")]
