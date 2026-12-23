@@ -35,6 +35,7 @@ pub mod curve_animate;
 pub mod demolish;
 pub mod dome_kit;
 pub mod dome_landmarks;
+pub mod dromedary;
 #[cfg(test)]
 mod dome_tests;
 pub mod extrude;

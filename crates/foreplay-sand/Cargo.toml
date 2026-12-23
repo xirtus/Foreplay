@@ -39,7 +39,15 @@ cpal = { workspace = true, optional = true }
 foreplay-people = { path = "../foreplay-people", optional = true }
 foreplay-anatomy = { path = "../foreplay-anatomy", optional = true }
 
+[[example]]
+name = "dune_sea"
+required-features = ["app"]
+
 [dev-dependencies]
+# The dune sea: its tents and its people are finished ones from their own crates.
+foreplay-polyamour = { path = "../foreplay-polyamour" }
+foreplay-persona = { path = "../foreplay-persona" }
+foreplay-terrain = { path = "../foreplay-terrain" }
 naga = { version = "30.0.2", features = ["wgsl-in", "msl-out"] }
 
 [lints]

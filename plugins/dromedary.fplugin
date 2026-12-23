@@ -1,0 +1,32 @@
+{
+  "id": "dromedary",
+  "name": "Dromedary camels",
+  "category": "character",
+  "summary": "Camels grown from their anatomy: rib cage, hump, sweeping neck and long legs in one skin, any moment of the pacing walk, four coats, with saddle cloth, packs, halter and lead rope.",
+  "status": "experimental",
+  "crate": "foreplay-polyamour",
+  "paths": [
+    "crates/foreplay-polyamour/src/dromedary.rs"
+  ],
+  "entry": [
+    "dromedary::camel",
+    "dromedary::CamelSpec",
+    "dromedary::rope"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [
+    "foreplay-polyamour"
+  ],
+  "tags": [
+    "sandbox",
+    "animal",
+    "desert"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "docs/design/dunes.md"
+  ],
+  "repo": "",
+  "notes": "Seen in: cargo run --release -p foreplay-sand --features app --example dune_sea -- --view caravan --out out"
+}
