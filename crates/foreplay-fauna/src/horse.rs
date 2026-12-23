@@ -2,6 +2,7 @@
 
 use crate::coat::Skin;
 use crate::horse_coat::Paint;
+use crate::muscle::surface;
 use crate::plan::{Flesh, Gait, Limb, Lock, Plan, bone, dice};
 use bevy_math::{Vec3, vec3};
 use foreplay_eyes::AnimalEye;
@@ -101,7 +102,7 @@ impl Plan {
                 nose,
             ],
             vec3(0.0, 1.310, -0.850),
-            [vec3(0.042, 1.880, 1.085), vec3(0.068, 2.045, 1.105)],
+            [vec3(0.046, 1.862, 1.076), vec3(0.074, 2.040, 1.100)],
             [vec3(0.0, 1.290, -0.890), vec3(0.0, 1.000, -1.010)],
             &front,
             &hind,
@@ -230,97 +231,196 @@ impl Plan {
             0.72,
             0.10,
         );
-        // The head: braincase, the long straight face, the round cheek.
-        put(
-            HEAD,
-            vec3(0.0, 1.808, 1.100),
-            vec3(0.0, 1.742, 1.172),
-            0.086,
-            0.090,
-            0.92,
+        // The head, measured from the poll: across, down the face, and out of it.
+        // Sizes are those of real skulls: 54 cm long, 23 cm across the cheekbones
+        // and 27 cm deep at the jaw, with skin and muscle on top.
+        let down = (nose - poll).normalize();
+        let brow = vec3(0.0, down.z, -down.y);
+        let h = |x: f32, t: f32, u: f32| poll + Vec3::X * x + down * t + brow * u;
+        let mut part = |a: [f32; 3], b: [f32; 3], ra: f32, rb: f32, wide: f32, soft: f32| {
+            put(
+                HEAD,
+                h(a[0], a[1], a[2]),
+                h(b[0], b[1], b[2]),
+                ra,
+                rb,
+                wide,
+                soft,
+            );
+        };
+        // Braincase, face, cheeks, jaw, muzzle, upper lip, lower lip and chin.
+        part(
+            [0.0, 0.025, -0.012],
+            [0.0, 0.120, -0.008],
+            0.080,
+            0.087,
+            0.98,
             0.05,
         );
-        put(
-            HEAD,
-            vec3(0.0, 1.742, 1.172),
-            vec3(0.0, 1.520, 1.362),
-            0.088,
-            0.054,
-            0.78,
+        part(
+            [0.0, 0.120, -0.008],
+            [0.0, 0.420, -0.002],
+            0.086,
+            0.047,
+            0.90,
             0.04,
         );
-        put(
-            HEAD,
-            vec3(0.0, 1.520, 1.362),
-            vec3(0.0, 1.452, 1.408),
-            0.054,
-            0.054,
-            0.98,
-            0.03,
-        );
-        put(
-            HEAD,
-            vec3(0.0, 1.690, 1.110),
-            vec3(0.0, 1.575, 1.225),
-            0.122,
-            0.066,
-            0.60,
+        part(
+            [0.0, 0.130, -0.082],
+            [0.0, 0.290, -0.066],
+            0.114,
+            0.080,
+            0.80,
             0.04,
         );
-        put(
-            HEAD,
-            vec3(0.0, 1.575, 1.225),
-            vec3(0.0, 1.440, 1.350),
-            0.060,
-            0.034,
-            0.74,
+        part(
+            [0.0, 0.290, -0.066],
+            [0.0, 0.445, -0.052],
+            0.078,
+            0.046,
+            0.86,
+            0.04,
+        );
+        part(
+            [0.0, 0.350, -0.004],
+            [0.0, 0.505, -0.002],
+            0.045,
+            0.049,
+            1.08,
             0.03,
         );
-        put(
-            HEAD,
-            vec3(0.0, 1.432, 1.352),
-            vec3(0.0, 1.420, 1.362),
-            0.034,
-            0.032,
-            1.00,
+        part(
+            [0.0, 0.500, -0.020],
+            [0.0, 0.542, -0.019],
+            0.039,
+            0.037,
+            1.30,
+            0.03,
+        );
+        part(
+            [0.0, 0.450, -0.060],
+            [0.0, 0.522, -0.052],
+            0.035,
+            0.027,
+            1.40,
             0.02,
         );
+        part(
+            [0.0, 0.452, -0.074],
+            [0.0, 0.480, -0.072],
+            0.026,
+            0.021,
+            1.35,
+            0.03,
+        );
         for s in [1.0f32, -1.0] {
-            let v = |x: f32, y: f32, z: f32| vec3(x * s, y, z);
-            // The brow bone, the ridge down the cheek, the flare of the nostril.
-            put(
-                HEAD,
-                v(0.066, 1.772, 1.172),
-                v(0.060, 1.722, 1.222),
+            // The flat bridge of the nose.
+            part(
+                [0.024 * s, 0.140, 0.048],
+                [0.021 * s, 0.440, 0.028],
                 0.028,
-                0.020,
+                0.019,
                 1.0,
-                0.025,
+                0.03,
             );
-            put(
-                HEAD,
-                v(0.058, 1.700, 1.190),
-                v(0.036, 1.590, 1.290),
-                0.022,
-                0.010,
+            // The brow over the eye, the arch behind it, the crest of the cheek.
+            part(
+                [0.076 * s, 0.140, 0.044],
+                [0.085 * s, 0.186, 0.047],
+                0.019,
+                0.014,
                 1.0,
-                0.025,
+                0.04,
             );
-            put(
-                HEAD,
-                v(0.032, 1.488, 1.412),
-                v(0.036, 1.462, 1.420),
-                0.023,
-                0.022,
+            part(
+                [0.092 * s, 0.150, 0.004],
+                [0.080 * s, 0.070, -0.004],
+                0.019,
+                0.018,
                 1.0,
-                0.02,
+                0.04,
             );
-            put(
-                HEAD,
-                v(0.036, 1.866, 1.082),
-                v(0.044, 1.878, 1.080),
-                0.022,
+            part(
+                [0.088 * s, 0.200, -0.012],
+                [0.064 * s, 0.335, -0.014],
+                0.018,
+                0.008,
+                1.0,
+                0.032,
+            );
+            // The muscle that lifts the upper lip, from under the eye to the
+            // nostril, and the two bellies of the cheek muscle behind the
+            // corner of the mouth.
+            for (a, b, ra, rb) in [
+                // The chewing muscle again: its round front edge.
+                ([0.082, 0.150, -0.055], [0.076, 0.232, -0.085], 0.026, 0.020),
+                ([0.060, 0.250, 0.022], [0.050, 0.335, 0.024], 0.010, 0.016),
+                ([0.050, 0.335, 0.024], [0.036, 0.445, 0.030], 0.016, 0.008),
+                ([0.060, 0.300, -0.038], [0.047, 0.440, -0.030], 0.016, 0.012),
+                ([0.054, 0.300, -0.068], [0.040, 0.430, -0.056], 0.015, 0.012),
+            ] {
+                let side = |p: [f32; 3]| [p[0] * s, p[1], p[2]];
+                part(side(a), side(b), ra, rb, 1.0, 0.020);
+            }
+            // The round edge of the great chewing muscle.
+            part(
+                [0.064 * s, 0.085, -0.122],
+                [0.062 * s, 0.215, -0.114],
+                0.050,
+                0.046,
+                0.8,
+                0.05,
+            );
+            part(
+                [0.060 * s, 0.215, -0.112],
+                [0.034 * s, 0.400, -0.076],
+                0.040,
+                0.030,
+                0.8,
+                0.05,
+            );
+            // The nostril: a stiff inner wing and a soft outer one.
+            part(
+                [0.042 * s, 0.450, 0.022],
+                [0.038 * s, 0.505, 0.029],
                 0.012,
+                0.013,
+                1.0,
+                0.035,
+            );
+            part(
+                [0.038 * s, 0.505, 0.029],
+                [0.031 * s, 0.538, 0.010],
+                0.013,
+                0.012,
+                1.0,
+                0.025,
+            );
+            part(
+                [0.051 * s, 0.462, 0.014],
+                [0.052 * s, 0.505, -0.001],
+                0.009,
+                0.011,
+                1.0,
+                0.03,
+            );
+            part(
+                [0.052 * s, 0.505, -0.001],
+                [0.043 * s, 0.536, -0.008],
+                0.011,
+                0.012,
+                1.0,
+                0.025,
+            );
+        }
+        for s in [1.0f32, -1.0] {
+            // The root of the ear.
+            put(
+                HEAD,
+                vec3(0.042 * s, 1.848, 1.070),
+                vec3(0.044 * s, 1.846, 1.052),
+                0.026,
+                0.014,
                 1.0,
                 0.03,
             );
@@ -464,6 +564,135 @@ impl Plan {
             );
         }
 
+        // Cut out of the finished head: nostrils, and the line of the mouth.
+        let skull: Vec<Flesh> = flesh.iter().filter(|f| f.bone == HEAD).copied().collect();
+        let mut hollows = Vec::new();
+        let mut carve = |a: Vec3, b: Vec3, ra: f32, rb: f32, soft: f32| {
+            hollows.push(Flesh {
+                bone: HEAD,
+                a,
+                b,
+                ra,
+                rb,
+                wide: 1.0,
+                soft,
+            });
+        };
+        for s in [1.0f32, -1.0] {
+            // A comma: wide and round below, a narrow slit above, and the way in.
+            let rim = |t: f32, u: f32, ahead: f32| {
+                let way = vec3(s, 0.0, 0.0) + down * ahead + brow * 0.25;
+                surface(&skull, h(0.015 * s, t, u), way)
+            };
+            let (top, mid, low) = (
+                rim(0.462, 0.018, 0.0),
+                rim(0.490, 0.013, 0.0),
+                rim(0.508, 0.002, 0.25),
+            );
+            carve(top, mid, 0.0070, 0.0115, 0.005);
+            carve(mid, low, 0.0110, 0.0180, 0.004);
+            carve(low, h(0.022 * s, 0.470, 0.004), 0.0165, 0.0120, 0.004);
+        }
+        // From corner to corner round the front of the lips.
+        let lip: Vec<Vec3> = (-12..=12)
+            .map(|i| {
+                let a = i as f32 / 12.0;
+                let from = h(
+                    0.0,
+                    0.500 - 0.056 * a.abs().powi(3),
+                    -0.0415 - 0.006 * a * a,
+                );
+                let way = Vec3::X * (a * 1.5).sin() + down * (a * 1.5).cos();
+                surface(&skull, from, way)
+            })
+            .collect();
+        // The rolled edges of the lips above and below that line, and the chin.
+        let mut raise = |a: Vec3, b: Vec3, ra: f32, rb: f32, soft: f32| {
+            flesh.push(Flesh {
+                bone: HEAD,
+                a,
+                b,
+                ra,
+                rb,
+                wide: 1.0,
+                soft,
+            });
+        };
+        let edge = |k: usize, u: f32| {
+            let p = lip[k] + brow * u;
+            p - (p - h(0.0, 0.44, -0.0415)).normalize() * 0.0065
+        };
+        for k in 0..lip.len() - 1 {
+            raise(edge(k, 0.0105), edge(k + 1, 0.0105), 0.0088, 0.0088, 0.010);
+            raise(
+                edge(k, -0.0110),
+                edge(k + 1, -0.0110),
+                0.0125,
+                0.0125,
+                0.010,
+            );
+        }
+        // The line itself, cut where the skin now is.
+        let skull: Vec<Flesh> = flesh.iter().filter(|f| f.bone == HEAD).copied().collect();
+        let middle = h(0.0, 0.44, -0.0415);
+        let mut line: Vec<Vec3> = lip
+            .iter()
+            .map(|&p| surface(&skull, middle.lerp(p, 0.7), (p - middle).normalize()))
+            .collect();
+        for _ in 0..3 {
+            let was = line.clone();
+            for k in 1..was.len() - 1 {
+                line[k] = (was[k - 1] + was[k] * 2.0 + was[k + 1]) * 0.25;
+            }
+        }
+        for (k, w) in line.windows(2).enumerate() {
+            // Shallow towards the corners.
+            let r = |k: usize| 0.0043 - 0.0018 * (k as f32 / 12.0 - 1.0).abs().powi(4);
+            hollows.push(Flesh {
+                bone: HEAD,
+                a: w[0],
+                b: w[1],
+                ra: r(k),
+                rb: r(k + 1),
+                wide: 1.0,
+                soft: 0.0025,
+            });
+        }
+        let mut raise = |a: Vec3, b: Vec3, ra: f32, rb: f32, soft: f32| {
+            flesh.push(Flesh {
+                bone: HEAD,
+                a,
+                b,
+                ra,
+                rb,
+                wide: 1.0,
+                soft,
+            });
+        };
+        raise(
+            h(0.0, 0.470, -0.078),
+            h(0.0, 0.448, -0.082),
+            0.029,
+            0.022,
+            0.025,
+        );
+        for s in [1.0f32, -1.0] {
+            // The vein that crosses the cheek in front of the chewing muscle.
+            let vein: Vec<Vec3> = [
+                (0.300, 0.020),
+                (0.318, -0.004),
+                (0.318, -0.030),
+                (0.300, -0.058),
+                (0.282, -0.088),
+                (0.274, -0.118),
+            ]
+            .map(|(t, u)| surface(&skull, h(0.0, t, u), Vec3::X * s) - Vec3::X * s * 0.0042)
+            .to_vec();
+            for w in vein.windows(2) {
+                raise(w[0], w[1], 0.0002, 0.0020, 0.010);
+            }
+        }
+
         let mut locks = Vec::new();
         let own = |k: u64| dice(seed + 3, k);
         // The mane falls to one side.
@@ -521,18 +750,20 @@ impl Plan {
             seed,
             bones,
             flesh,
+            hollows,
             legs,
+            mass: 480.0,
             hip: 1.215,
-            mouth: vec3(0.0, 1.398, 1.395),
-            eyes: [vec3(0.0670, 1.742, 1.194), vec3(-0.0670, 1.742, 1.194)],
-            eye_radius: 0.0215,
+            mouth: h(0.0, 0.500, -0.088),
+            eyes: [h(0.0955, 0.178, 0.018), h(-0.0955, 0.178, 0.018)],
+            eye_radius: 0.0225,
             sight: AnimalEye::Horse,
-            gaze: vec3(0.90, 0.04, 0.43),
+            gaze: vec3(0.86, 0.06, 0.50),
             lean: 0.6,
             ribs: 18,
             antlers: Vec::new(),
             locks,
-            ear: 0.150,
+            ear: [0.150, std::f32::consts::PI],
             easy: [0.14, 0.06, -0.10],
             graze: [1.25, 0.70, -1.30],
             bow: 0.35,
@@ -591,7 +822,7 @@ impl Plan {
             ],
             skin: Skin::horse(seed, paint),
             paws: None,
-            whiskers: (Vec3::ZERO, 0.0),
+            whiskers: (h(0.0, 0.500, -0.066), 0.060),
         };
         plan.sockets();
         plan.scale(0.96 + 0.09 * dice(seed, 3));

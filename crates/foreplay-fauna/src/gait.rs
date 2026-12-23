@@ -289,7 +289,7 @@ impl Walker {
                 vec3(p.x, ground(p), p.y)
             };
             let was = f.air;
-            let ahead = [0.13, -0.05, 0.0, 0.0][i] * h * self.bow;
+            let ahead = [0.13, -0.05, 0.0, 0.0][i] * h * self.bow.min(1.2);
             let mut land = under(ahead);
             if moving {
                 f.air = (part >= duty).then(|| (part - duty) / (1.0 - duty));

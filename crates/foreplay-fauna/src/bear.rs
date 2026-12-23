@@ -7,8 +7,8 @@
 use crate::paws::{On, Paw, Row, Sheet};
 use crate::plan::{Gait, Plan, bone::*};
 use crate::wild_coat::Wild;
-use foreplay_eyes::AnimalEye;
 use On::{Fore, Hind, Mid, Side};
+use foreplay_eyes::AnimalEye;
 
 #[rustfmt::skip]
 const FLESH: &[Row] = &[
@@ -74,7 +74,7 @@ impl Plan {
                 ],
                 rump: [0.0, 0.790, -0.620],
                 ear: [[0.088, 0.965, 0.800], [0.122, 1.050, 0.795]],
-                ear_wide: 0.46,
+                ear_cup: [0.46, 2.35],
                 tail: [[0.0, 0.755, -0.650], [0.0, 0.680, -0.725]],
                 fore: [
                     [0.070, 0.990, 0.220],
@@ -95,15 +95,18 @@ impl Plan {
                 paws: [paw(0.060, 0.150), paw(0.034, 0.138)],
                 flesh: FLESH,
                 mouth: [0.0, 0.690, 1.060],
+                nostril: ([0.0135, 0.757, 1.136], 0.0062),
+                lips: ([[0.0, 0.722, 1.060], [0.0, 0.740, 0.935]], 0.0036),
                 eye: [0.0350, 0.848, 0.935],
                 eye_radius: 0.0125,
                 gaze: [0.62, 0.06, 0.78],
+                mass: 190.0,
                 lean: 0.25,
                 ribs: 14,
                 whiskers: ([0.0, 0.745, 1.075], 0.045),
                 easy: [0.16, 0.05, -0.05],
-                graze: [0.85, 0.55, -0.55],
-                bow: 0.35,
+                graze: [1.00, 0.63, -0.65],
+                bow: 1.5,
                 flag: 0.0,
                 gaits: vec![
                     Gait {

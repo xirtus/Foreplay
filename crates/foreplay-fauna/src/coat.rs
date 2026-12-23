@@ -1,8 +1,8 @@
 //! What colour an animal is where, and how long the hair grows there.
 
 use crate::horse_coat::Paint;
-use crate::wild_coat::Wild;
 use crate::plan::{Bone, bone, dice};
+use crate::wild_coat::Wild;
 use bevy_math::{Vec3, vec3};
 
 /// The coat of one animal.

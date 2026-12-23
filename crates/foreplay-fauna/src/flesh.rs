@@ -1,6 +1,6 @@
 //! From flesh on bones to one closed, skinned skin.
 
-use crate::coat::{Spot, noise};
+use crate::coat::{Spot, noise, smooth};
 use crate::gait::Pose;
 use crate::lids::Eyeball;
 use crate::muscle::{Column, Muscle, bulge, columns, relief};
@@ -71,9 +71,20 @@ pub(crate) fn field(flesh: &[Flesh], p: Vec3) -> f32 {
         .fold(1.0, |d, f| smin(d, f.distance(p), f.soft))
 }
 
+/// The flesh with its hollows cut out.
+pub(crate) fn carved(flesh: &[Flesh], hollows: &[Flesh], p: Vec3) -> f32 {
+    hollows
+        .iter()
+        .fold(field(flesh, p), |d, h| -smin(-d, h.distance(p), h.soft))
+}
+
 pub(crate) fn slope(flesh: &[Flesh], p: Vec3) -> Vec3 {
+    steepest(p, |p| field(flesh, p))
+}
+
+pub(crate) fn steepest(p: Vec3, f: impl Fn(Vec3) -> f32) -> Vec3 {
     let e = 0.0015;
-    let d = |v: Vec3| field(flesh, p + v * e) - field(flesh, p - v * e);
+    let d = |v: Vec3| f(p + v * e) - f(p - v * e);
     vec3(d(Vec3::X), d(Vec3::Y), d(Vec3::Z)) / (2.0 * e)
 }
 
@@ -92,7 +103,7 @@ impl Net {
         x + self.size[0] * (y + self.size[1] * z)
     }
 
-    pub(crate) fn sample(flesh: &[Flesh], cell: f32) -> Self {
+    pub(crate) fn sample(flesh: &[Flesh], hollows: &[Flesh], cell: f32) -> Self {
         let (mut low, mut high) = (Vec3::MAX, Vec3::MIN);
         for f in flesh {
             let r = Vec3::splat(f.ra.max(f.rb) * f.wide.max(1.0) + cell * 3.0);
@@ -108,7 +119,10 @@ impl Net {
             value: vec![1.0; size[0] * size[1] * size[2]],
         };
         let reach = cell * BLOCK as f32 * 0.5 * 3f32.sqrt() * 1.35;
-        let mut near = Vec::new();
+        // Thin things blend less far.
+        let soft = flesh.iter().map(|f| f.soft).fold(0.0, f32::max);
+        let slack = (0.015 + 3.0 * soft).min(0.07);
+        let (mut near, mut cut) = (Vec::new(), Vec::new());
         for b in 0..blocks.element_product() {
             let at = uvec3(
                 b % blocks.x,
@@ -116,22 +130,20 @@ impl Net {
                 b / blocks.x / blocks.y,
             );
             let middle = low + (at.as_vec3() + 0.5) * cell * BLOCK as f32;
-            let d = field(flesh, middle);
+            let d = carved(flesh, hollows, middle);
             near.clear();
+            cut.clear();
             if d.abs() < reach {
-                near.extend(
-                    flesh
-                        .iter()
-                        .filter(|f| f.distance(middle) < reach + f.soft + 0.07)
-                        .copied(),
-                );
+                let close = |f: &&Flesh| f.distance(middle) < reach + f.soft + slack;
+                near.extend(flesh.iter().filter(close).copied());
+                cut.extend(hollows.iter().filter(close).copied());
             }
-            net.fill(at, &near, d);
+            net.fill(at, (&near, &cut), d);
         }
         net
     }
 
-    fn fill(&mut self, block: UVec3, near: &[Flesh], middle: f32) {
+    fn fill(&mut self, block: UVec3, (near, cut): (&[Flesh], &[Flesh]), middle: f32) {
         let from = block.to_array().map(|n| n as usize * BLOCK);
         for z in from[2]..=from[2] + BLOCK {
             for y in from[1]..=from[1] + BLOCK {
@@ -144,7 +156,7 @@ impl Net {
                         }
                     } else {
                         let p = self.low + vec3(x as f32, y as f32, z as f32) * self.cell;
-                        self.value[i] = field(near, p);
+                        self.value[i] = carved(near, cut, p);
                     }
                 }
             }
@@ -232,15 +244,33 @@ impl Plan {
             rest: self.bones.iter().map(|b| b.head).collect(),
             ..Default::default()
         };
-        let (points, indices) = Net::sample(&self.flesh, cell).skin();
+        let (points, indices) = Net::sample(&self.flesh, &self.hollows, cell).skin();
         body.indices = indices;
         for mut p in points {
             let mut n = Vec3::Y;
+            let shape = |p: Vec3| carved(&self.flesh, &self.hollows, p);
             for _ in 0..2 {
-                n = slope(&self.flesh, p);
-                p -= n * (field(&self.flesh, p) / n.length_squared().max(0.25)).clamp(-cell, cell);
+                n = steepest(p, shape);
+                p -= n * (shape(p) / n.length_squared().max(0.25)).clamp(-cell, cell);
             }
-            body.vertices.push(self.dress(p, n.normalize_or(Vec3::Y)));
+            let mut v = self.dress(p, n.normalize_or(Vec3::Y));
+            // Bare, wet skin in the nostrils and between the lips.
+            let deep = -field(&self.flesh, p);
+            let bare = smooth(0.0006, 0.0025, deep);
+            let inner = vec3(0.016, 0.009, 0.009) * smooth(0.016, 0.001, deep);
+            v.colour = v.colour.lerp(inner, bare);
+            // Dark, moist skin along the lips and the rims of the nostrils.
+            let rim = |h: &Flesh| {
+                let wide = (h.ra * 2.4).clamp(0.0068, 0.0105);
+                smooth(wide, wide * 0.29, h.distance(p))
+            };
+            let wet = self.hollows.iter().map(rim).fold(bare, f32::max);
+            v.colour = v
+                .colour
+                .lerp(vec3(0.021, 0.017, 0.017), wet * (1.0 - bare) * 0.92);
+            v.hair *= 1.0 - wet;
+            v.rough += (0.30 - v.rough) * wet;
+            body.vertices.push(v);
         }
         body.muscles = self.muscles();
         body.under = columns(&body.muscles, &body.vertices, &body.indices);
@@ -363,13 +393,17 @@ impl Plan {
         let open = lie(vec3(side * 0.55, 0.0, 1.0), up);
         let across = up.cross(open);
         let k = self.skin.size;
+        // A horse's is a tube for its first part.
+        let shut = 0.40 * (self.ear[1] - 2.35);
+        // Broad ears are round at the tip.
+        let blunt = 0.62 - 1.7 * (self.ear[0] - 0.36).max(0.0);
         let place = |v: f32, u: f32, thick: f32| {
             let leaf = (std::f32::consts::PI * (0.13 + 0.87 * u.powf(0.85)))
                 .sin()
                 .max(0.0)
-                .powf(0.62);
-            let r = self.ear * tall * leaf + 0.0012 * k;
-            let a = v * (2.35 + (1.15 - 2.35) * u);
+                .powf(blunt);
+            let r = self.ear[0] * tall * leaf + 0.0012 * k;
+            let a = v * (self.ear[1] + (1.15 - self.ear[1]) * ((u - shut) / (1.0 - shut)).max(0.0));
             let bend = open * (-0.012 * k * u * u);
             let round = -open * a.cos() + across * a.sin();
             b.head + up * tall * (u - 0.06) + bend + open * r * 0.6 + round * (r + thick * leaf)
@@ -542,7 +576,7 @@ impl Body {
         }
     }
 
-    fn scale(&mut self, k: f32) {
+    pub(crate) fn scale(&mut self, k: f32) {
         for v in &mut self.vertices {
             v.pos *= k;
             v.hair *= k;

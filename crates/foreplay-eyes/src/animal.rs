@@ -59,7 +59,7 @@ impl EyeRecipe {
         let (clear, open, shape, inner, outer) = match who {
             AnimalEye::Horse => (0.80, 0.34, [1.75, 0.80], p(5.0, 5.0), p(3.6, 5.0)),
             AnimalEye::Deer => (0.80, 0.36, [1.65, 0.85], p(7.5, 5.0), p(6.0, 5.0)),
-            AnimalEye::Bear => (0.74, 0.36, [1.0, 1.0], p(3.6, 1.2), p(2.6, 1.4)),
+            AnimalEye::Bear => (0.74, 0.36, [1.0, 1.0], p(5.6, 0.9), p(4.6, 1.0)),
             AnimalEye::Raccoon => (0.80, 0.46, [1.0, 1.0], p(5.0, 0.3), p(4.6, 0.4)),
             AnimalEye::Mouse => (0.90, 0.80, [1.0, 1.0], p(6.0, 0.0), p(6.0, 0.0)),
             AnimalEye::Wolf => (0.72, 0.32, [1.0, 1.0], p(1.3, 2.8), p(0.8, 2.6)),

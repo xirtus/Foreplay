@@ -63,7 +63,11 @@ pub struct Plan {
     pub seed: u64,
     pub bones: Vec<Bone>,
     pub flesh: Vec<Flesh>,
+    /// What is cut out of the flesh: nostrils and the line of the mouth.
+    pub hollows: Vec<Flesh>,
     pub legs: [Leg; 4],
+    /// What it weighs, in kilograms.
+    pub mass: f32,
     /// Hip height, which sets every stride.
     pub hip: f32,
     /// Lowest point of the lips, on the head bone.
@@ -83,8 +87,9 @@ pub struct Plan {
     pub antlers: Vec<Vec<(Vec3, f32)>>,
     /// Mane, tail and forelock.
     pub locks: Vec<Lock>,
-    /// Width of the ear, in ear lengths.
-    pub ear: f32,
+    /// Width of the ear, in ear lengths, and how far round its root it closes:
+    /// 3.14 is a tube.
+    pub ear: [f32; 2],
     /// Bends of neck, nape and head when it goes easy, and all the way down.
     pub easy: [f32; 3],
     pub graze: [f32; 3],
@@ -218,7 +223,7 @@ impl Plan {
             b.head *= k;
             b.tail *= k;
         }
-        for f in &mut self.flesh {
+        for f in self.flesh.iter_mut().chain(&mut self.hollows) {
             f.a *= k;
             f.b *= k;
             f.ra *= k;
@@ -247,6 +252,7 @@ impl Plan {
         self.eye_radius *= k;
         self.mouth *= k;
         self.hip *= k;
+        self.mass *= k * k * k;
         self.skin.size *= k;
     }
 

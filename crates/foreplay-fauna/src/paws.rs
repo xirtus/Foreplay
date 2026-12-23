@@ -45,7 +45,8 @@ pub(crate) struct Sheet {
     pub spine: [[f32; 3]; 6],
     pub rump: [f32; 3],
     pub ear: [[f32; 3]; 2],
-    pub ear_wide: f32,
+    /// Width of the ear in ear lengths, and how far round its root closes.
+    pub ear_cup: [f32; 2],
     pub tail: [[f32; 3]; 2],
     /// Top of the shoulder blade, then shoulder, elbow, wrist, knuckles, toes.
     pub fore: [[f32; 3]; 6],
@@ -56,9 +57,16 @@ pub(crate) struct Sheet {
     pub paws: [Paw; 2],
     pub flesh: &'static [Row],
     pub mouth: [f32; 3],
+    /// The left nostril and its radius.
+    pub nostril: ([f32; 3], f32),
+    /// Inside the head, behind the front of the lips and beside their corner,
+    /// and how deep the line between them is.
+    pub lips: ([[f32; 3]; 2], f32),
     pub eye: [f32; 3],
     pub eye_radius: f32,
     pub gaze: [f32; 3],
+    /// Kilograms, at the size it is drawn.
+    pub mass: f32,
     pub lean: f32,
     pub ribs: u8,
     /// Where the whiskers grow on the left, and how long the longest are.
@@ -124,12 +132,46 @@ impl Plan {
             .collect();
         let gaze = v(s.gaze).normalize();
         let eye = surface(&skull, v(s.eye), gaze) - gaze * 0.55 * s.eye_radius;
+        let mut hollows = Vec::new();
+        let mut carve = |a: Vec3, b: Vec3, r: f32, soft: f32| {
+            hollows.push(Flesh {
+                bone: bone::HEAD,
+                a,
+                b,
+                ra: r,
+                rb: r * 0.8,
+                wide: 1.0,
+                soft,
+            });
+        };
+        let (hole, r) = (v(s.nostril.0), s.nostril.1);
+        for hole in [hole, mirror(hole)] {
+            // Round in front, with a slit that runs out to the side.
+            let slit = vec3(hole.x.signum() * 1.5, -0.2, -0.8) * r;
+            carve(hole + Vec3::Z * r, hole - Vec3::Z * r, r, 0.4 * r);
+            carve(hole, hole + slit, 0.55 * r, 0.4 * r);
+        }
+        let ([front, corner], deep) = (s.lips.0.map(v), s.lips.1);
+        let ahead = (front - corner).normalize();
+        let lip: Vec<Vec3> = (-14..=14)
+            .map(|i| {
+                let a = i as f32 / 14.0;
+                let from = front.lerp(corner, a.abs().powf(1.6));
+                let round = (a * 5.0).clamp(-1.5, 1.5);
+                surface(&skull, from, Vec3::X * round.sin() + ahead * round.cos())
+            })
+            .collect();
+        for w in lip.windows(2) {
+            carve(w[0], w[1], deep, deep);
+        }
         let mut plan = Self {
             name: s.name,
             seed,
             bones,
             flesh,
+            hollows,
             legs,
+            mass: s.mass,
             hip: s.hind[0][1],
             mouth: v(s.mouth),
             eyes: [eye, mirror(eye)],
@@ -140,7 +182,7 @@ impl Plan {
             ribs: s.ribs,
             antlers: Vec::new(),
             locks: Vec::new(),
-            ear: s.ear_wide,
+            ear: s.ear_cup,
             easy: s.easy,
             graze: s.graze,
             bow: s.bow,
@@ -231,8 +273,8 @@ impl Plan {
 
     /// Claws and whiskers: hard, thin things with an edge of their own.
     pub(crate) fn trim(&self, body: &mut Body, fine: f32) {
-        let Some(paws) = self.paws else { return };
         for leg in 0..4 {
+            let Some(paws) = self.paws else { break };
             let long = paws[usize::from(leg >= 2)].claw;
             if long <= 0.0 {
                 continue;
@@ -271,11 +313,11 @@ impl Plan {
                 0.30 - 0.75 * col,
             )
             .normalize();
-            let at = move |t: f32| {
-                from + (way * t + vec3(0.0, -0.16, -0.14) * t * t) * far
-            };
+            let at = move |t: f32| from + (way * t + vec3(0.0, -0.16, -0.14) * t * t) * far;
             let tint = self.skin.whisker();
-            Self::spike(body, bone::HEAD, 0.0045 * long, fine * 0.4, 0.5, at, |_| tint);
+            Self::spike(body, bone::HEAD, 0.0045 * long, fine * 0.4, 0.5, at, |_| {
+                tint
+            });
         }
     }
 
