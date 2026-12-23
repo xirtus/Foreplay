@@ -450,9 +450,21 @@ except Exception as error:
 RESULTS["_meta"]["timing"] = "median of up to 5 forced recooks of the node alone, inputs cached"
 RESULTS["_meta"]["seconds"] = {}
 if hou.isUIAvailable():
-    # Nothing is redrawn between cooks; every node is still cooked when it is measured.
-    hou.setUpdateMode(hou.updateMode.Manual)
+    # In manual mode a forced cook does nothing and every mesh comes back empty.
+    hou.setUpdateMode(hou.updateMode.AutoUpdate)
 attempt(save)
+
+
+@fixture("cooks")
+def _():
+    # Stops at once if nothing cooks, instead of writing a file full of zeros.
+    points = len(geometry(box()).points())
+    return {"box_points": points}
+
+
+if RESULTS["cooks"].get("box_points") != 8:
+    attempt(save)
+    raise SystemExit("nodes do not cook here: %s" % RESULTS["cooks"])
 
 
 @fixture("primitives")
@@ -673,7 +685,7 @@ def _():
 
     def fit():
         n = node("matchsize", [box(size=(1, 2, 3)), target()], doscale=1, uniformscale=1,
-                 scaleaxis=Any("min", "smallest", "best", names=("uniformscaleaxis",)))
+                 scaleaxis=Any("min", "smallest", "best", names=("scale_axis", "uniformscaleaxis")))
         return report(n)
 
     def stand():
