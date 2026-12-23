@@ -29,16 +29,16 @@ fn material(s: Stuff) -> u32 {
         Stuff::Stucco => 1,
         Stuff::Timber => 2,
         Stuff::PaintedWood => 3,
-        Stuff::Lead | Stuff::Zinc => 8,
+        Stuff::Lead => 8,
         Stuff::Glass => 20,
         Stuff::Water => 21,
-        Stuff::CastIron | Stuff::WroughtIron => 33,
+        Stuff::CastIron | Stuff::WroughtIron | Stuff::Steel => 33,
         Stuff::Earth => 40,
         Stuff::Paving => 41,
         Stuff::Thatch => 42,
         Stuff::Gilt => 43,
         Stuff::Cloth => 44,
-        Stuff::Slate => 45,
+        Stuff::Slate | Stuff::Zinc => 45,
         Stuff::Marble => 46,
         _ => 13,
     }
@@ -95,7 +95,10 @@ fn park(x: f64, z: f64) -> f64 {
     let roll = 2.4 * (noise(x * 0.006, z * 0.006) - 0.42) + 1.1 * (noise(x * 0.021 + 7.0, z * 0.021) - 0.5) + 0.4 * (noise(x * 0.07, z * 0.07 + 3.0) - 0.5);
     // flat under the court, free outside
     let out = (x.max(f(140.0)) - f(140.0)).max(f(-2350.0) - x).max(z.abs() - f(860.0)).max(0.0);
-    let mut y = grade - 0.75 + (roll + 0.4) * ease(10.0, 160.0, out);
+    // Manufactures reaches far north of the court; under its floor the ground is dug out
+    let hall = (x - f(-402.0)).max(f(-1190.0) - x).max(z - f(-326.0)).max(f(-2013.0) - z);
+    let out = out.min(hall.max(0.0));
+    let mut y = grade - 0.75 + (roll + 0.4) * ease(10.0, 160.0, out) - 1.2 * ease(-2.0, -8.0, hall);
     // the lake with its beach outside the quay
     let shore = f(150.0) + 40.0 * (noise(z * 0.008, 5.0) - 0.5) * ease(200.0, 400.0, z.abs());
     y += (-3.2 - y) * ease(shore - 28.0 * ease(190.0, 300.0, z.abs()) - 1.0, shore + 1.0, x);
@@ -175,6 +178,16 @@ fn main() -> Res<()> {
         v("machinery", [-1240.0, 14.0, 560.0], [-1503.0, 66.0, 600.0], 66.0, 0.10, ([-1600.0, 60.0, 580.0], 480.0), 0.55),
         v("manufactures", [-215.0, 78.0, 300.0], [-760.0, 56.0, -400.0], 50.0, 0.08, ([-760.0, 60.0, -500.0], 800.0), 0.44),
     ];
+    let mut views = views.to_vec();
+    // inside Manufactures, from the stand of W. H. Jackson's "Columbia Avenue"
+    let hall = ([f(-1188.0), h - 1.0, f(-2010.0)], [f(-404.0), h + f(230.0), f(-327.0)]);
+    for (name, eye, to, fov) in [
+        ("hall_inside", [-796.0, 45.0, -560.0], [-796.0, 45.0, -1700.0], 66.0),
+        ("hall_rib", [-640.0, 5.6, -760.0], [-600.0, 60.0, -860.0], 62.0),
+        ("hall_gallery", [-560.0, 31.0, -900.0], [-660.0, 60.0, -1060.0], 66.0),
+    ] {
+        views.push(View { hall, ..v(name, eye, to, fov, 0.0, ([-796.0, 60.0, -1000.0], 700.0), 0.9) });
+    }
     let wanted: Vec<View> = views.into_iter().filter(|v| opt.view == "all" || opt.view.split(',').any(|w| w == v.name)).collect();
     draw(&solid, &clear, include_str!("material.wgsl"), &wanted, &opt)?;
     Ok(())
