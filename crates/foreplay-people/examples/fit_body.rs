@@ -10,7 +10,7 @@
 //! ```text
 //! cargo run --release -p foreplay-people --example fit_body -- MODEL.obj|MODEL.fpm OUT_DIR
 //!     [--name NAME] [--sex woman|man|0..1] [--height METRES] [--fat 0.25]
-//!     [--wrap]
+//!     [--wrap] [--face]
 //! ```
 //!
 //! `--wrap` also lays our body onto the model's skin
@@ -18,12 +18,17 @@
 //! `OUT_DIR/NAME-wrap-compare.png`. A wrap is close to a copy of the
 //! model's shape: only wrap your own, CC0 or permitted adult models.
 //!
+//! `--face` also reads the face ([`foreplay_people::face_fit`]) and writes the whole person,
+//! body and face, to `OUT_DIR/NAME.fpperson`. A face is a likeness: only your own, or with the
+//! person's or the model's owner's permission.
+//!
 //! Writes `OUT_DIR/NAME.fpbody` (the preset), `OUT_DIR/NAME-compare.png`
 //! (the model and our body side by side, front, side and back, and both outlines
 //! on top of each other) and `OUT_DIR/NAME-report.txt`.
 
 use foreplay_people::BodyArea;
 use foreplay_people::body_fit::{BodyFit, FitMesh, FitOptions, Profile, fit, read_fpm, read_obj};
+use foreplay_people::face_fit::{FaceOptions, Likeness, fit_face};
 use foreplay_people::body_wrap::{WrapOptions, wrap, write_wrap};
 use image::{Rgb, RgbImage};
 use std::fmt::Write as _;
@@ -43,6 +48,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut opt = FitOptions::default();
     let mut name = None;
     let mut do_wrap = false;
+    let mut do_face = false;
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
@@ -59,6 +65,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "--height" => opt.height_m = Some(val()?.parse()?),
             "--fat" => opt.body_fat = val()?.parse()?,
             "--threads" => opt.threads = val()?.parse()?,
+            "--face" => {
+                do_face = true;
+                i += 1;
+                continue;
+            }
             "--wrap" => {
                 do_wrap = true;
                 i += 1;
@@ -100,6 +111,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     picture(&f).save(out.join(format!("{name}-compare.png")))?;
     print!("{report}");
     println!("wrote {}", out.join(format!("{name}.fpbody")).display());
+    if do_face {
+        let t = Instant::now();
+        let face = fit_face(&f, &FaceOptions::default())?;
+        println!(
+            "face: {:.2} mm from the model with the average face, {:.2} mm with its own; head {:.0} % of ours ({:.1} s){}",
+            face.before_mm,
+            face.after_mm,
+            100.0 * face.size,
+            t.elapsed().as_secs_f32(),
+            if face.unusual > 1.5 { "\n  this face is far from real ones, so the likeness is loose" } else { "" }
+        );
+        let path = out.join(format!("{name}.fpperson"));
+        std::fs::write(&path, Likeness::new(&f.preset, &face).to_text())?;
+        println!("wrote {}", path.display());
+    }
     if do_wrap {
         println!(
             "wrap: this copies the model's own shape; only wrap your own, CC0 or permitted adult models"
