@@ -22,6 +22,19 @@ not because somebody drew a dented version.
 
 The weights of Chiffon and Lame are estimates: none was ever published for cars like them.
 
+And on two wheels, in `cycles/`:
+
+| Cycle | What it is | Parts | Weight |
+|---|---|---|---|
+| Jersey | twenty-inch trick bicycle | about 55 | 12 kg |
+| Voile | lugged steel road racer of the seventies, ten speeds, dropped bars | about 75 | 11 kg |
+| Cambric | step-through town bicycle, chain case, rack, coat net, lamps | about 85 | 20 kg |
+| Burlap | two-stroke motocrosser, early two-thousands, twin-beam alloy frame | about 115 | 100 kg |
+| Dupioni | red vee-twin sports machine of the nineties, trellis frame, silencers under the seat | about 165 | 200 kg |
+| Fringe | long-forked chopper, tall bars, laced wheels, rigid frame | about 115 | 250 kg |
+| Cheviot | big side-valve cruiser, late forties, skirted mudguards, girder fork | about 125 | 260 kg |
+| Percale | pressed-steel scooter, middle sixties, engine beside the rear wheel | about 90 | 100 kg |
+
 They are our own designs in the manner of their time. No badges, no names, no maker's drawings.
 
 ## How a car is made
@@ -37,6 +50,9 @@ each part with its finish, its sheet thickness, its weight and its role in a cra
 - `weld` and `bolt`: what holds two parts, and how many newtons that takes to break.
 
 How to add one: [MAKING_A_CAR.md](MAKING_A_CAR.md).
+
+A `Cycle` is a car with a `Fit`: where its rider sits, holds on and puts their feet, and the line the
+bars turn about. `Cycle::steers` says which parts turn with them.
 
 A `~` in a name makes the part twice, left and right. `works.rs` holds what cars share: a vee-eight,
 bench seats, steering, bumper blades, box beams, cast wheels, the shape of a cabin, and `Loft`, a body

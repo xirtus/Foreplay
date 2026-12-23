@@ -4,6 +4,7 @@
 #![allow(clippy::needless_range_loop)] // corners of triangles read best by number
 
 pub mod coarse;
+pub mod cycles;
 pub mod deck;
 pub mod kit;
 pub mod lab;
