@@ -63,7 +63,8 @@ long hair count as body. Hands, feet, head and face are not fitted (faces have t
 Checks: `cargo test --release -p foreplay-people body_fit -- --include-ignored` (Z-up centimetre
 model facing X stands up right; known sliders found again from a scrambled A-pose triangle soup).
 The report also gives the mean absolute difference in six height bands (`REGION_BANDS`), not only
-one overall closeness number. A worked local check is in [vicky-fit-check.md](vicky-fit-check.md).
+one overall closeness number. Worked local checks are in [vicky-fit-check.md](vicky-fit-check.md)
+and [mandy-fit-check.md](mandy-fit-check.md).
 
 Gaps: muscle/flesh layers (`PersonRecipe.layers`) are fitted once they are on master; no head or
 face fit yet; a sitting or strongly posed model needs a standing one. The tape is a convex-hull

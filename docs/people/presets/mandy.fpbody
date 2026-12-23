@@ -1,0 +1,26 @@
+# Foreplay body preset: our own procedural body, fitted by tape measure.
+# Load with foreplay_people::body_fit::BodyPreset::from_text.
+name = "mandy"
+sex = 0.037
+height_m = 1.777
+mass_kg = 65.9
+body_fat = 0.250
+shoulder_width = -3.00
+shoulder_slope = -0.93
+neck = -2.28
+ribcage = 0.13
+back = 2.01
+chest = 0.76
+bust = 1.38
+bust_lift = 1.13
+waist = 0.21
+belly = 1.11
+hips = 1.56
+buttocks = -0.19
+buttock_lift = 0.22
+thighs = 1.37
+calves = 1.96
+upper_arms = -2.31
+forearms = -1.99
+leg_length = -0.30
+arm_length = -0.65
