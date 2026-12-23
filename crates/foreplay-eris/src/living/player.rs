@@ -22,6 +22,12 @@ pub enum Do {
     Talk(Id),
     Ask(Id, Wish),
     BreakUp,
+    /// Say sorry to somebody.
+    Sorry(Id),
+    /// Listen to somebody who has a hard time.
+    Listen(Id),
+    /// Hand over what is owed.
+    PayBack(Id),
     Buy(PlaceId),
     OpenShop(PlaceId),
     /// Rent a studio, for an idea.
@@ -151,6 +157,9 @@ impl World {
         if let Some(d) = p.heart.date.filter(|d| d.place == at && !d.came) {
             add(now + HOUR > d.at, Act::Date(d.with), 2 * HOUR);
         }
+        if let Some((v, _)) = self.expected(id).filter(|e| e.1 == at) {
+            add(true, Act::Meet(v.to), 90 * MINUTE);
+        }
         if let Some(f) = self.funerals.iter().find(|f| f.place == at) {
             add(now + HOUR > f.at, Act::Mourn(f.who), HOUR);
         }
@@ -240,6 +249,16 @@ impl World {
             if met == 0 || met + HOUR <= now {
                 out.push(Do::Talk(o));
             }
+            if self.owes_sorry(id, o) {
+                out.push(Do::Sorry(o));
+            }
+            if p.tie(o).is_some_and(|t| t.owes > 0 && p.money >= t.owes) {
+                out.push(Do::PayBack(o));
+            }
+            let q = self.who(o);
+            if q.strain.0 > 0.5 && (q.eased == 0 || q.eased + 3 * DAY < now) {
+                out.push(Do::Listen(o));
+            }
             if p.heart.partner.is_none() && self.may_love(id, o) {
                 out.push(Do::Ask(o, Wish::GoOut));
             }
@@ -301,6 +320,17 @@ impl World {
                     let why = self.beings[id as usize].threads.love;
                     self.part(goes, stays, at, 9, why);
                 }
+            }
+            Do::Sorry(o) => self.say_sorry(id, o, at),
+            Do::Listen(o) => {
+                let why = self.beings[o as usize].threads.body;
+                self.comfort(id, o, at, why);
+            }
+            Do::PayBack(o) => {
+                let (owed, why) = self.who(id).tie(o).map_or((0, 0), |t| (t.owes, t.because));
+                let paid = self.pay(Purse::Person(id), Purse::Person(o), owed);
+                self.note(What::PaidBack, id, Some(o), Some(at), why, paid);
+                self.paid_back(id, o);
             }
             Do::Buy(place) => return self.purchase(id, place),
             Do::OpenShop(place) => {
@@ -410,6 +440,9 @@ impl World {
             Do::Talk(o) => format!("Talk to {}", name(o)),
             Do::Ask(o, w) => format!("Ask {}", ask(name(o), w)),
             Do::BreakUp => "Break up".into(),
+            Do::Sorry(o) => format!("Say sorry to {}", name(o)),
+            Do::Listen(o) => format!("Sit down with {} and listen", name(o)),
+            Do::PayBack(o) => format!("Pay {} back", name(o)),
             Do::Buy(p) => {
                 let e = self.estate(p).map_or(0, |e| e.value() / 100);
                 format!(
@@ -446,6 +479,7 @@ impl World {
                 Act::Soup => "Have the soup".into(),
                 Act::Bar => "Have a few drinks".into(),
                 Act::Date(o) => format!("Spend the evening with {}", name(o)),
+                Act::Meet(o) => format!("Wait for {}, as promised", name(o)),
                 Act::Mourn(o) => format!("Say goodbye to {}", name(o)),
                 Act::Park => "Sit in the sun".into(),
                 Act::Fish => "Fish".into(),

@@ -231,7 +231,7 @@ fn creased(points: &[Vec3], tris: &[[u32; 3]]) -> (Vec<Vec3>, Vec<Vec3>, Vec<[u3
 fn drawn(f: Finish, solid: bool) -> (f32, f32) {
     match f {
         Finish::Paint | Finish::Second | Finish::Third | Finish::Moulded | Finish::Cladding | Finish::Carbon => (0.032, 5e-4),
-        Finish::Chrome | Finish::LampGlass | Finish::RedLens | Finish::AmberLens | Finish::BlueLens | Finish::Red | Finish::Amber | Finish::Mirror | Finish::Dial | Finish::Gold => (0.03, 5e-4),
+        Finish::Chrome | Finish::LampGlass | Finish::Fluted | Finish::RedLens | Finish::AmberLens | Finish::BlueLens | Finish::Red | Finish::Amber | Finish::Mirror | Finish::Dial | Finish::Gold => (0.03, 5e-4),
         Finish::Tyre | Finish::White => (0.04, 3e-3),
         Finish::Silver => (0.04, 1.0e-3),
         Finish::Glass | Finish::Pane | Finish::Smoked => (0.05, 5e-4),

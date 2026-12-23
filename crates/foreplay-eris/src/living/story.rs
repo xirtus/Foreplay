@@ -135,6 +135,22 @@ pub enum What {
     GaveUp,
     /// Said not now to somebody they love.
     NotYet,
+    /// Two gave each other their word to meet.
+    Promised,
+    KeptWord,
+    BrokeWord,
+    /// Made eyes at somebody, though there is somebody at home.
+    Flirted,
+    /// Of the one they love, and of somebody else (`n`).
+    Jealous,
+    Apologised,
+    Comforted,
+    /// It was too much.
+    Snapped,
+    /// Something happened that made them another person.
+    Changed,
+    /// An old memory came back.
+    Relived,
 }
 
 impl What {
@@ -147,6 +163,9 @@ impl What {
             Helped => 0.8,
             PaidBack => 0.25,
             WouldNotLend => -0.15,
+            Comforted => 0.3,
+            BrokeWord => -0.25,
+            Flirted => -0.35,
             Drunk => -0.2,
             Fought => -0.45,
             Stole | Ran | Crashed | Arrested => -0.5,
@@ -191,6 +210,12 @@ impl What {
             TurnedDown => (-0.1, -0.6),
             Dating | FirstKiss => (0.8, 0.8),
             NotYet => (0.0, -0.4),
+            KeptWord => (0.35, 0.35),
+            BrokeWord => (-0.1, -0.45),
+            Jealous => (-0.6, -0.2),
+            Apologised => (0.1, 0.3),
+            Comforted => (0.2, 0.6),
+            Snapped => (-0.5, 0.0),
             StoodUp => (-0.6, -0.1),
             Argued => (-0.4, -0.4),
             MadeUp => (0.5, 0.5),
@@ -228,6 +253,13 @@ impl What {
             FellInLove | TurnedDown | Dating | MovedIn | Buried => 3.0,
             RentRaised | BoughtToLet | CameToStudy | Graduated | LeftTown | Quit | NotYet => 2.0,
             TookStudio | GaveUp => 3.0,
+            Promised => 0.5,
+            KeptWord => 1.0,
+            Relived => 1.5,
+            Flirted | Apologised | Comforted => 2.0,
+            BrokeWord | Jealous => 3.0,
+            Snapped => 4.0,
+            Changed => 3.0,
             Finished => 5.0,
             Foreclosed | WentUnder | BoughtHouse => 5.0,
             BrokeUp | Married | ChildBorn | Adopted => 5.0,

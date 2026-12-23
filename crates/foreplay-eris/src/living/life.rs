@@ -6,6 +6,7 @@ use crate::inner::{Habits, Hearsay, Memories, Strain};
 use crate::living::land::{Leg, PlaceId, PlaceKind};
 use crate::living::love::Heart;
 use crate::living::story::EventId;
+use crate::living::trust::Vow;
 use bevy_math::Vec2;
 use foreplay_ai::living_routines::Chronotype;
 
@@ -294,6 +295,8 @@ pub enum Act {
     Soup,
     Bar,
     Visit(Id),
+    /// With somebody, as promised.
+    Meet(Id),
     /// Out with the one they love.
     Date(Id),
     /// At the funeral of this person.
@@ -362,6 +365,7 @@ pub enum Why {
     InLove,
     Grieves,
     Idea,
+    Promised,
 }
 
 impl Why {
@@ -393,6 +397,7 @@ impl Why {
             Self::TownIsQuiet => "the town is asleep",
             Self::HeardOfWork => "heard they need people",
             Self::InLove => "in love",
+            Self::Promised => "gave their word",
             Self::Grieves => "says goodbye",
             Self::Idea => "cannot let go of an idea",
         }
@@ -559,6 +564,9 @@ pub struct Nature5 {
     pub social: f32,
 }
 
+/// How far people rely on somebody they do not know.
+pub const STRANGER: f32 = 0.35;
+
 /// What one person thinks of another.
 #[derive(Clone, Copy, Debug)]
 pub struct Tie {
@@ -579,6 +587,12 @@ pub struct Tie {
     pub because: EventId,
     pub friends: bool,
     pub foes: bool,
+    /// How far they can be relied on, 0 to 1. Grows slowly and falls fast.
+    pub trust: f32,
+    /// Tired of being asked, 0 to 1. Wears off in a week or two.
+    pub irked: f32,
+    /// What the other did and has not been sorry for. 0 is nothing.
+    pub sore: EventId,
     /// When they last ran into each other, and last fought.
     pub met: Time,
     pub fought: Time,
@@ -627,6 +641,13 @@ pub struct Person {
     /// What this person knows, or thinks it knows, of what others did.
     pub hearsay: Hearsay,
     pub strain: Strain,
+    /// Words given and not yet kept.
+    pub vows: Vec<Vow>,
+    /// When it last was too much, and when a friend last helped. 0 is never.
+    pub broke: Time,
+    pub eased: Time,
+    /// Wants to see nobody until then.
+    pub shut_in: Time,
     /// Routines this person has grown.
     pub habits: Habits,
     pub heart: Heart,
@@ -664,6 +685,9 @@ impl Person {
                     because: 0,
                     friends: false,
                     foes: false,
+                    trust: STRANGER,
+                    irked: 0.0,
+                    sore: 0,
                     met: 0,
                     fought: 0,
                 };

@@ -60,7 +60,6 @@ mod hyper_view;
 mod hyper_widgets;
 mod local_apps;
 mod oxide_mst_view;
-mod presentation;
 mod showcase_audio;
 mod showcase_beacons;
 mod showcase_biome;
@@ -95,6 +94,7 @@ use foreplay_player::{
 };
 use foreplay_polyamour::{PolyLinkMessage, PolyamourLiveLinkClient};
 use foreplay_render::SurfaceSwapchainPresenter;
+use foreplay_render::presentation;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use winit::application::ApplicationHandler;
@@ -1243,7 +1243,9 @@ impl ApplicationHandler for PlayerApp {
                                     err,
                                     self.max_frames.is_some(),
                                 ) {
-                                    self.failure = Some(message);
+                                    self.failure = Some(format!(
+                                        "No display frame presented: {message}. Use --gallery with a mounted game to test offscreen."
+                                    ));
                                     event_loop.exit();
                                 }
                                 return;

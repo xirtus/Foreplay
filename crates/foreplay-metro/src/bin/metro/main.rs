@@ -5,6 +5,7 @@ mod window;
 
 use foreplay_metro::bake::{Care, dusk};
 use foreplay_metro::draw::{Eye, Frame, Mover, Renderer, open};
+use foreplay_metro::level::Which;
 use foreplay_metro::pack::{Pack, ready};
 use foreplay_metro::play::{Game, TICK};
 use foreplay_metro::sound::{Scene, Sound};
@@ -16,19 +17,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let value = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
     let care = if args.iter().any(|a| a == "--quick") { Care::QUICK } else { Care::FULL };
+    // --grand: the old station on its loop, instead of the city
+    let which = if args.iter().any(|a| a == "--grand") { Which::Loop } else { Which::City };
     let t = Instant::now();
-    let pack = ready(care, |what, share| println!("{:6.1} s  {what} {:.0} %", t.elapsed().as_secs_f32(), share * 100.0));
+    let pack = ready(which, care, |what, share| println!("{:6.1} s  {what} {:.0} %", t.elapsed().as_secs_f32(), share * 100.0));
     println!("{:6.1} s  level ready, {} MB: {} pieces, {} shapes, {} groups, corners {} MB, triangles {} MB, floors {} MB", t.elapsed().as_secs_f32(), pack.bytes() >> 20, pack.pieces.len(), pack.shapes.len(), pack.groups.len(), pack.corners.len() >> 16, pack.index.len() >> 18, (pack.columns.len() + pack.spans.len()) >> 17);
     let size = value("--size").and_then(|s| { let (a, b) = s.split_once('x')?; Some((a.parse().ok()?, b.parse().ok()?)) }).unwrap_or((960, 540));
     if args.iter().any(|a| a == "--check") {
-        return check(&pack);
+        return check(&pack, which);
     }
     if let Some(dir) = value("--film") {
         let number = |k: &str, or: f32| value(k).and_then(|v| v.parse().ok()).unwrap_or(or);
-        return film(&pack, &dir, size, number("--from", 0.0), number("--to", 1e9), number("--rate", 30.0));
+        return film(&pack, which, &dir, size, number("--from", 0.0), number("--to", 1e9), number("--rate", 30.0));
     }
     if value("--shots").is_none() {
-        return window::play(&pack);
+        return window::play(&pack, which);
     }
     let dir = value("--shots").unwrap_or_else(|| "/tmp/shots".into());
     std::fs::create_dir_all(&dir)?;
@@ -68,8 +71,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Plays the level through without drawing it.
-fn check(pack: &Pack) -> Result<(), Box<dyn std::error::Error>> {
-    let mut g = Game::new(pack);
+fn check(pack: &Pack, which: Which) -> Result<(), Box<dyn std::error::Error>> {
+    let mut g = Game::new(pack, which);
     let mut tour = Tour::new(&g);
     let (mut now, t) = (String::new(), Instant::now());
     while !tour.done() {
@@ -88,14 +91,14 @@ fn check(pack: &Pack) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Films the walk from one street to the other between two moments, with its sound.
-fn film(pack: &Pack, dir: &str, size: (u32, u32), from: f32, to: f32, rate: f32) -> Result<(), Box<dyn std::error::Error>> {
+fn film(pack: &Pack, which: Which, dir: &str, size: (u32, u32), from: f32, to: f32, rate: f32) -> Result<(), Box<dyn std::error::Error>> {
     const HEARD: u32 = 48_000;
     std::fs::create_dir_all(dir)?;
     let (_, device, queue) = open(None, &wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle()))?;
     let mut r = Renderer::new(&device, &queue, pack, wgpu::TextureFormat::Rgba8Unorm);
     let sheet = Renderer::sheet(&device, size);
     let view = sheet.create_view(&Default::default());
-    let mut g = Game::new(pack);
+    let mut g = Game::new(pack, which);
     let mut tour = Tour::new(&g);
     let mut sound = Sound::new(HEARD as f32);
     let (mut heard, mut n, mut step) = (Vec::new(), 0u32, 0.0f32);

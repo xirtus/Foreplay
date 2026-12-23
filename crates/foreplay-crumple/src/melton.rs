@@ -186,7 +186,7 @@ fn face(b: &mut Bench, nose: &Mesh, all: &Mesh) {
     b.sheet("lamp housing ~", glow.clone().offset(-0.045).hem(0.002, 0.040, |_| true), Finish::Silver, 2.0, 1.8, &plastic());
     let ribs = |m: Mesh, step: f32| m.map(|p| p - FORM.out(p) * (0.0022 * ((p.x * step).sin() * 0.5 + 0.5)));
     let part = |a: f32, z: f32| glow.keep(|p| { let q = r(p); (a - q.y).max(q.y - z).max(0.6225 - q.z).max(q.z - 0.7855).max(q.x - 0.390) });
-    b.rides("headlamp glass ~", ribs(part(0.3465, 0.680).refine(0.004), 480.0).offset(0.001).hem(0.002, 0.020, |_| true), Finish::LampGlass, 1.0, "lamp housing ~");
+    b.rides("headlamp glass ~", ribs(part(0.3465, 0.680).refine(0.004), 480.0).offset(0.001).hem(0.002, 0.020, |_| true), Finish::Fluted, 1.0, "lamp housing ~");
     let amber = part(0.686, 2.0).map(|p| p - FORM.out(p) * (0.0014 * ((p.y * 520.0).sin() * 0.5 + 0.5)));
     b.rides("turn lamp ~", amber.offset(0.001).hem(0.002, 0.014, |_| true), Finish::AmberLens, 0.4, "lamp housing ~");
     // a deep bowl for the main lamp and a smaller one inboard, each with its bulb

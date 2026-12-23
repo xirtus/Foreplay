@@ -89,6 +89,48 @@ impl World {
                     _ => "meeting again",
                 }
             ),
+            Promised => {
+                let p = self.place_name(Some(n as PlaceId));
+                format!("{who} and {other} promised to meet at {p}")
+            }
+            KeptWord => format!("{who} and {other} met {at}, as promised"),
+            BrokeWord if n >= 10 => {
+                let had = if n == 10 {
+                    ", though the money was there"
+                } else {
+                    ", and had nothing to pay with"
+                };
+                format!("{who} did not pay {other} back as promised{had}")
+            }
+            BrokeWord => format!("{other} waited {at} for {who}{}", kept(n)),
+            Flirted => format!("{who} made eyes at {other} {at}"),
+            Jealous => format!("{who} was jealous: {other} and {}", self.name(n as Id)),
+            Apologised => format!("{who} said sorry to {other} {at}"),
+            Comforted => format!("{who} sat down with {other} and listened"),
+            Snapped => match n {
+                1 => format!("{who} lost all patience and smashed things up {at}"),
+                2 => format!("{who} broke down in tears {at}"),
+                _ => format!("{who} could not take any more and wants to see nobody"),
+            },
+            Changed => format!(
+                "{who} was never quite the same after that: {}",
+                match n {
+                    0 => "less careful with work",
+                    1 => "works harder",
+                    2 => "calmer",
+                    3 => "quicker to anger",
+                    4 => "harder on others",
+                    5 => "kinder",
+                    6 => "cares less for the rules",
+                    7 => "more honest",
+                    8 => "more afraid",
+                    9 => "bolder",
+                    10 => "keeps to themselves more",
+                    _ => "seeks company more",
+                }
+            ),
+            Relived if n == 1 => format!("{who} smiled at an old memory {at}"),
+            Relived => format!("it all came back to {who} {at}"),
             TookStudio => format!("{who} rented {the} to make {}", idea(n)),
             GaveUp if n >= 100 => format!(
                 "{who} could not pay for the studio any more and gave up on {}",
@@ -111,14 +153,7 @@ impl World {
             Dating => format!("{who} asked {other} out {at}, and {other} said yes"),
             FirstKiss => format!("{who} and {other} kissed for the first time {at}"),
             StoodUp => {
-                let kept = match n {
-                    1 => ", who was in jail",
-                    2 => ", who was in the clinic",
-                    3 => ", who had fallen asleep",
-                    4 => ", who had to work",
-                    _ => ", who never came",
-                };
-                format!("{who} waited {at} for {other}{kept}")
+                format!("{who} waited {at} for {other}{}", kept(n))
             }
             Argued => format!("{who} and {other} argued about {}", rows(n)),
             MadeUp => format!("{who} and {other} made up"),
@@ -410,6 +445,10 @@ impl World {
             Act::Soup => ("get soup", "having soup".into()),
             Act::Bar => ("have a drink", "having a drink".into()),
             Act::Visit(f) => ("visit a friend", format!("visiting {}", self.name(f))),
+            Act::Meet(o) => (
+                "keep a promise",
+                format!("with {}, as promised", self.name(o)),
+            ),
             Act::Date(o) => (
                 "meet the one they love",
                 format!("out with {}", self.name(o)),
@@ -490,6 +529,17 @@ fn idea(n: i64) -> &'static str {
     crate::living::spaces::IDEAS[n as usize % 100 % crate::living::spaces::IDEAS.len()]
 }
 
+/// Why somebody did not come.
+fn kept(n: i64) -> &'static str {
+    match n {
+        1 => ", who was in jail",
+        2 => ", who was in the clinic",
+        3 => ", who had fallen asleep",
+        4 => ", who had to work",
+        _ => ", who never came",
+    }
+}
+
 /// What a couple argues about.
 fn rows(n: i64) -> &'static str {
     match n {
@@ -500,6 +550,7 @@ fn rows(n: i64) -> &'static str {
         6 => "trouble with the law",
         7 => "a date that one of them missed",
         9 => "how it had become",
+        10 => "trust",
         8 => "who does the work at home",
         _ => "nothing much",
     }
