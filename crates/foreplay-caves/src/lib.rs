@@ -27,6 +27,7 @@ mod rock;
 mod shaft;
 mod space;
 mod spec;
+mod thin;
 mod works;
 
 use bevy_math::Vec3;
@@ -881,6 +882,7 @@ pub fn cook_id() -> u64 {
         include_bytes!("shaft.rs"),
         include_bytes!("space.rs"),
         include_bytes!("spec.rs"),
+        include_bytes!("thin.rs"),
         include_bytes!("works.rs"),
     ];
     code.iter()

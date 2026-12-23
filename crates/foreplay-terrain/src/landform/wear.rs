@@ -8,8 +8,13 @@
 use super::{fractal, smoothstep};
 use crate::noise::hash2_unit;
 
-pub(super) struct Worn {
+/// The ground a worn road leaves at one place.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Worn {
     pub relief_m: f32,
+    /// How far this is from the middle of the nearer wheel rut, outward positive (m). Tyre
+    /// prints follow it.
+    pub from_wheel_m: f32,
     /// Ground packed by wheels, `0..=1`.
     pub packed: f32,
     /// Bed of a rain channel or pothole, `0..=1`.
@@ -17,8 +22,8 @@ pub(super) struct Worn {
 }
 
 /// Where on the road, and how worn it is.
-#[derive(Clone, Copy)]
-pub(super) struct WearAt {
+#[derive(Clone, Copy, Debug)]
+pub struct WearAt {
     pub along_m: f32,
     pub lateral_m: f32,
     pub half_width_m: f32,
@@ -29,7 +34,10 @@ pub(super) struct WearAt {
     pub cell_m: f32,
 }
 
-pub(super) fn wear(at: WearAt) -> Worn {
+/// Ruts, potholes, rain channels, humps and lean of an unpaved road. The same call gives the shape
+/// to draw and the shape to drive on.
+#[must_use]
+pub fn wear(at: WearAt) -> Worn {
     let WearAt {
         along_m: s,
         lateral_m: x,
@@ -115,6 +123,7 @@ pub(super) fn wear(at: WearAt) -> Worn {
     }
     Worn {
         relief_m: relief,
+        from_wheel_m: away - wheel,
         packed: (rut * 0.9 + 0.35 * inside * (1.0 - ridge)).min(1.0) * (1.0 - 0.5 * washed),
         washed: washed * 0.8,
     }

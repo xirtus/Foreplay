@@ -38,6 +38,35 @@ blender -b human_base_meshes_bundle.blend --python scripts/people/export_blender
 python3 -I scripts/people/fit_cc0_heads.py lod1.npz rig.npz OUT crates/foreplay-people/data/cc0_heads.bin
 ```
 
+# Sculpted bodies (`body_form.fpbf`)
+
+What Blender Studio's realistic woman and man (the same CC0 bundle as the heads above) have that the scan average
+lacks: chest, collarbones, waist, back and seat. Our mesh is laid onto each sculpt in the sculpt's own stance and the
+difference is kept in our rest pose. Head, hands and feet stay ours, and the groin is smooth.
+
+| Output | SHA-256 |
+| --- | --- |
+| Cooked `body_form.fpbf` | `a589698b393ebc12f4a6040c432d8a53a25c8434437e9205bdb426fa8dfec627` |
+
+The steps are at the top of `scripts/people/cook_body_form.py`. Stance used, woman then man:
+`66,5.2,8,19,6` and `64.5,8.8,8.6,12,1`.
+
+# Muscle and weight (`body_build.fpbb`)
+
+How adult bodies change with muscle and weight, from MakeHuman's macro shapes (CC0 1.0, as shipped in MPFB2 and in
+the `anny` 0.6.2 wheel on PyPI), turned into offsets on our mesh. Only the young-adult shapes are read.
+
+| Output | SHA-256 |
+| --- | --- |
+| Cooked `body_build.fpbb` | `ed5f94a4604b8816e4e3c759e5b92a4eb944c8f5e442d919b0a2f67758afb6b7` |
+
+The steps are at the top of `scripts/people/cook_body_build.py`.
+
+# Body measurements (`src/measured.rs`)
+
+Slider amounts of our own, fitted so that average bodies meet the averages of the 2012 US Army survey ANSUR II
+(public domain). No record of the survey is included.
+
 # Scanned faces (`gnm_face.fpgf`)
 
 Cooked from Google's [GNM Head v4](https://github.com/google/GNM) (weights:

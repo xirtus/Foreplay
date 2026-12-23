@@ -15,10 +15,11 @@ not because somebody drew a dented version.
 | Georgette | Taffeta's sharper sister of 1980: flat prow, black screen frame, slatted panels, long sails to a cut-off tail | about 235 | 1.2 t |
 | Chenille | open six-seater of 1959, fins the length of the rear wings, jewelled grille, X-shaped frame, coils all round | about 270 | 2.2 t |
 | Crinoline | four-door of 1958 in two colours, upright oval grille, no post between the side windows | about 260 | 2.0 t |
+| Serge | electric police car of the twenties: battery between the sills, two motors, light bar, push bar, a screen and a hard bench for guests | about 260 | 2.0 t |
 | Chiffon | glass pyramid on wheels, 1980, three seats with the driver in the middle, gas for springs | about 240 | 1.1 t |
 | Lame | copper wedge 84 cm high, 1970, the windscreen is the door, ten lamps in one slot | about 195 | 0.85 t |
 | Tulle | white saucer, 1970, twelve cylinders under a lid with 24 holes, a canopy that slides forward | about 240 | 0.9 t |
-| Moire | silver four-seater, 1967, two doors of glass down to the sill, honeycomb dash, black tiles over the engine | about 240 | 1.3 t |
+| Organdy | silver four-seater, 1967, two doors of glass down to the sill, honeycomb dash, black tiles over the engine | about 240 | 1.3 t |
 
 The weights of Chiffon and Lame are estimates: none was ever published for cars like them.
 
@@ -110,3 +111,8 @@ let (points, normals) = wreck.skin();
 
 `Vehicle::from_parts` in `foreplay-gameplay` does all of this for a car on its suspension. A
 picture of a light crash: `crumple live SKY out.png --car sateen --until 0.12`.
+
+Doors, hoods, boot lids, tailgates and canopies open on command (`Wreck::swing`, and `Vehicle::open_door`
+in the game; O on the island): each takes along whatever is fastened to nothing else, its latch is undone
+and its hinge stays. A car hit with a door open is hit with a door open, and a door bent out of line no
+longer latches. Which panel opens which way: `src/live/doors.rs`.
