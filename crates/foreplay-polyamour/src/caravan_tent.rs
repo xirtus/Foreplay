@@ -185,6 +185,27 @@ pub fn tent_on(s: &TentSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
             }
         }
     }
+    // the cloth does not fold to a point over a pole: smooth it with only the hems held, then
+    // lift it back over each pole cap with a broad bump
+    for _ in 0..60 {
+        let prev = y.clone();
+        for i in 1..nz {
+            for j in 1..nx {
+                y[i][j] = (prev[i][j] * 2.0 + prev[i - 1][j] + prev[i + 1][j] + prev[i][j - 1] + prev[i][j + 1]) / 6.0;
+            }
+        }
+    }
+    for &(px, pz, top) in &poles {
+        let j = ((px + hl) / len * nx as f64).round() as usize;
+        let i = ((pz + hd) / s.depth * nz as f64).round() as usize;
+        let lack = (top + pad - y[i.min(nz)][j.min(nx)]).max(0.0);
+        for (ii, row) in y.iter_mut().enumerate().take(nz).skip(1) {
+            for (jj, v) in row.iter_mut().enumerate().take(nx).skip(1) {
+                let d2 = ((jj as f64 - j as f64) * len / nx as f64).powi(2) * 0.6 + ((ii as f64 - i as f64) * s.depth / nz as f64).powi(2);
+                *v += lack * (-d2 / 0.45).exp();
+            }
+        }
+    }
     // a little of the weave in the surface
     let s0 = rng.seed();
     for i in 1..nz {
@@ -197,6 +218,7 @@ pub fn tent_on(s: &TentSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
     let roof = Roof { xs, zs, y };
 
     // poles
+    m.tint = 1.0;
     for &(px, pz, top) in &poles {
         m.once(pole(v3(px, gy(px, pz) - 0.12, pz), v3(px, top, pz), 0.035, rng.seed()), Stuff::Timber);
     }
@@ -252,13 +274,15 @@ pub fn tent_on(s: &TentSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
             ropes.push((at, v3(out.x, gy(out.x, out.z), out.z)));
         }
     }
-    m.tint = 0.0;
+    m.tint = 7.0;
     for (a, b) in &ropes {
         let sag = a.distance(*b) * 0.012;
         m.once(cord(&hang(*a, *b + DVec3::Y * 0.12, sag, 12), 0.009), Stuff::Rope);
         // the peg, driven in leaning away from the tent
         let lean = (*b - *a).with_y(0.0).normalize_or(DVec3::X);
+        m.tint = 1.0;
         m.once(pole(*b - DVec3::Y * 0.2 - lean * 0.04, *b + DVec3::Y * 0.16 + lean * 0.05, 0.022, rng.seed()), Stuff::Timber);
+        m.tint = 7.0;
     }
 
     // ----- the wall cloth round the back and the ends, falling in folds to the ground
@@ -480,7 +504,7 @@ pub struct CampSpec {
 
 impl Default for CampSpec {
     fn default() -> Self {
-        Self { seed: 21, tents: 4, radius: 13.0 }
+        Self { seed: 21, tents: 4, radius: 22.0 }
     }
 }
 
@@ -491,12 +515,9 @@ pub fn caravan_camp(s: &CampSpec) -> Result<BuildingModel, TentError> {
 pub fn camp_on(s: &CampSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<BuildingModel, TentError> {
     let mut rng = Rng::new(s.seed);
     let mut camp = BuildingModel::default();
-    for i in 0..s.tents {
-        // the tents open towards the middle, a little off line
-        let a = PI * 0.5 + (i as f64 - (s.tents - 1) as f64 * 0.5) * 0.62 + rng.pm(0.06);
-        let at = v3(a.cos() * s.radius, 0.0, -a.sin() * s.radius + s.radius * 0.6);
-        let yaw = a - PI * 0.5;
-        let spec = TentSpec {
+    // the tents stand round a half circle, open towards the middle, with room between them
+    let specs: Vec<TentSpec> = (0..s.tents)
+        .map(|i| TentSpec {
             seed: rng.seed(),
             middle_poles: [3, 2, 4, 1][i as usize % 4],
             spacing: rng.span(2.6, 3.1),
@@ -504,14 +525,22 @@ pub fn camp_on(s: &CampSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
             middle: rng.span(2.0, 2.35),
             furnished: true,
             ..Default::default()
-        };
-        // the tent's own ground, in its own frame
+        })
+        .collect();
+    let total: f64 = specs.iter().map(|t| t.length() + 6.0).sum();
+    let mut along = -total * 0.5;
+    for spec in &specs {
+        along += (spec.length() + 6.0) * 0.5;
+        let a = PI * 0.5 - along / s.radius + rng.pm(0.04);
+        along += (spec.length() + 6.0) * 0.5;
+        let at = v3(a.cos() * s.radius, 0.0, -a.sin() * s.radius + s.radius * 0.6);
+        let yaw = a - PI * 0.5;
         let turn = DMat3::from_rotation_y(yaw);
         let local = |x: f64, z: f64| {
             let p = turn * v3(x, 0.0, z) + at;
             ground(p.x, p.z)
         };
-        let t = tent_on(&spec, &local)?;
+        let t = tent_on(spec, &local)?;
         camp.append(&t, at, yaw);
     }
     // loads: bales in sacking and saddle bags with woven bands, round the middle

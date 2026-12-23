@@ -188,10 +188,10 @@ fn textile(s: ScatterSurface, o0: Look, w: vec3f, n0: vec3f, dist: f32) -> Look 
         c = mix(c, vec3f(0.25, 0.30, 0.42), smoothstep(0.46, 0.49, abs(fract(uv.x * 12.0) - 0.5)) * 0.6);
     } else if (k == 3u) {
         // woven strips of goat hair, sun-browned along the top, with light warp stripes
-        c = mix(vec3f(0.020, 0.018, 0.016), vec3f(0.075, 0.058, 0.045), vnoise(vec3f(uv * vec2f(3.0, 40.0), 4.0)));
+        c = mix(vec3f(0.012, 0.011, 0.010), vec3f(0.042, 0.034, 0.028), vnoise(vec3f(uv * vec2f(3.0, 40.0), 4.0)));
         let strip = fract(uv.x / 0.62);
         c = mix(c, vec3f(0.30, 0.28, 0.24), smoothstep(0.47, 0.49, abs(strip - 0.5)) * 0.25);
-        c = mix(c, vec3f(0.11, 0.085, 0.06), smoothstep(0.2, 0.9, n0.y) * 0.5);
+        c = mix(c, vec3f(0.07, 0.055, 0.04), smoothstep(0.2, 0.9, n0.y) * 0.45);
         c *= 0.8 + 0.4 * vnoise(vec3f(uv * vec2f(160.0, 4.0), 7.0));
     } else if (k == 4u) {
         // sadu: red and black bands with white teeth
@@ -209,9 +209,9 @@ fn textile(s: ScatterSurface, o0: Look, w: vec3f, n0: vec3f, dist: f32) -> Look 
         c = mix(c, vec3f(0.62, 0.50, 0.30), step(d.x + d.y, 0.06));
         c *= 0.85 + 0.25 * vnoise(vec3f(q * 50.0, 5.0));
     } else if (k == 6u) {
-        let h = r;
-        let base = clamp(abs(fract(vec3f(h) + vec3f(0.0, 0.6667, 0.3333)) * 6.0 - 3.0) - 1.0, vec3f(0.0), vec3f(1.0));
-        c = base * 0.38 + vec3f(0.04, 0.02, 0.01);
+        // madder red, indigo, saffron, deep green, undyed wool
+        let pal = array<vec3f, 5>(vec3f(0.34, 0.05, 0.04), vec3f(0.05, 0.07, 0.20), vec3f(0.50, 0.32, 0.06), vec3f(0.06, 0.15, 0.07), vec3f(0.48, 0.42, 0.33));
+        c = pal[u32(r * 4.99)] * (0.85 + 0.25 * vnoise(vec3f(uv * 20.0, 2.0)));
         c = mix(c, vec3f(0.55, 0.42, 0.12), smoothstep(0.46, 0.49, abs(fract(uv.y * 5.0) - 0.5)) * 0.8);
     } else {
         c = vec3f(0.66, 0.62, 0.54) * (0.88 + 0.16 * vnoise(vec3f(uv * 8.0, 9.0)));
@@ -399,7 +399,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             o.n = bump(w, n0, 30.0, 0.06 * smoothstep(20.0, 3.0, dist));
         }
         case 42u: {                                            // daub between the logs
-            var c = mix(vec3f(0.48, 0.45, 0.39), vec3f(0.58, 0.55, 0.49), fbm3(w * 2.0));
+            var c = mix(vec3f(0.34, 0.31, 0.26), vec3f(0.44, 0.41, 0.35), fbm3(w * 2.0));
             c *= 0.80 + 0.30 * vnoise(w * 25.0);
             c = mix(c, vec3f(0.30, 0.26, 0.20), smoothstep(0.55, 0.8, fbm3(w * 1.2 + 3.0)) * 0.35);
             if (s.a > 0.5) { c = vec3f(0.035, 0.03, 0.028) * (0.7 + 0.6 * vnoise(w * 6.0)); }   // soot

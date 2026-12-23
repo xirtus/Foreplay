@@ -17,7 +17,7 @@
 use crate::building_model::{BuildingModel, Storey, Stuff};
 use crate::handmade_kit::{Rng, board, cushion, log, noise2, pole, rug, slab, stone, v2, v3, vessel};
 use crate::landmark_set::{Landmark, built};
-use bevy_math::{DMat3, DVec2, DVec3};
+use bevy_math::{DMat3, DVec3};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 const FT: f64 = 0.3048;
@@ -181,7 +181,7 @@ pub fn cabin_on(s: &CabinSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Build
                     break;
                 }
                 // gable logs shorten with the roof; their ends are cut back under the purlins
-                let half = (ridge - course_top - d * 0.2) / pitch.tan();
+                let half = (ridge - course_top - d * 0.2) / pitch.tan() + d * 0.3;
                 if half < 0.12 {
                     break;
                 }
@@ -224,8 +224,8 @@ pub fn cabin_on(s: &CabinSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Build
                 let dz = w.dir.cross(DVec3::Y) * 0.0;
                 for (c0, c1) in chink_runs(w, y + step * 0.5, floor, r, w.span) {
                     let p0 = w.at + w.dir * c0 + DVec3::Y * (y + step * 0.5 - w.at.y) + dz;
-                    let lo = p0 - w.dir.cross(DVec3::Y).abs() * (r * 0.78) - DVec3::Y * 0.05;
-                    let hi = p0 + w.dir * (c1 - c0) + w.dir.cross(DVec3::Y).abs() * (r * 0.78) + DVec3::Y * 0.05;
+                    let lo = p0 - w.dir.cross(DVec3::Y).abs() * (r * 0.7) - DVec3::Y * 0.034;
+                    let hi = p0 + w.dir * (c1 - c0) + w.dir.cross(DVec3::Y).abs() * (r * 0.7) + DVec3::Y * 0.034;
                     if let Some(id) = m.once(board(lo.min(hi), lo.max(hi), 0.006, rng.seed()), Stuff::Mortar) {
                         let _ = id;
                     }
@@ -315,9 +315,9 @@ pub fn cabin_on(s: &CabinSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Build
             let wd = rng.span(0.18, 0.32).min(2.0 * gx - x);
             let shape = m.shape(board(DVec3::ZERO, v3(len, 0.022, wd - 0.006), 0.006, rng.seed()), Stuff::Timber);
             let turn = DMat3::from_cols(down, n, down.cross(n));
-            let at = top + DVec3::X * (x + if sgn > 0.0 { wd } else { 0.0 }) * 1.0;
-            let at = if sgn > 0.0 { at - DVec3::X * 0.0 } else { at };
-            place_on_slope(&mut m, shape, at, turn, sgn, wd);
+            // with z' = down x n the board's width runs towards -X on the +Z side
+            let at = top + DVec3::X * (x + if sgn > 0.0 { wd } else { 0.0 });
+            m.place(shape, at, turn, DVec3::ONE);
             x += wd;
         }
         shakes(&mut m, &mut rng, top + n * 0.022, down, n, 2.0 * gx, len);
@@ -329,12 +329,7 @@ pub fn cabin_on(s: &CabinSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Build
         let shape = m.shape(board(DVec3::ZERO, v3(2.0 * gx + 0.1, 0.025, 0.2), 0.008, rng.seed()), Stuff::Timber);
         let turn = DMat3::from_cols(DVec3::X, n, DVec3::X.cross(n));
         let at = v3(-gx - 0.05, ridge, 0.0) + n * 0.065 + down * (-0.02);
-        let fix = if sgn > 0.0 { DVec3::ZERO } else { DVec3::ZERO };
-        let id = m.place(shape, at + fix, turn, DVec3::ONE);
-        let _ = id;
-        // the board runs down from the ridge on this side
-        let p = m.pieces.last_mut().unwrap();
-        let _ = p;
+        m.place(shape, at, turn, DVec3::ONE);
     }
 
     // ----- chimney at the -X end, outside the logs
@@ -389,12 +384,6 @@ fn chink_runs(w: &Wall, y: f64, floor: f64, r: f64, span: f64) -> Vec<(f64, f64)
         }
     }
     runs
-}
-
-fn place_on_slope(m: &mut BuildingModel, shape: u32, at: DVec3, turn: DMat3, sgn: f64, wd: f64) {
-    // with z' = down x n the board's width runs towards -X on the +Z side and +X on the -Z side
-    let at = if sgn > 0.0 { at } else { at - DVec3::X * 0.0 + DVec3::X * wd * 0.0 };
-    m.place(shape, at, turn, DVec3::ONE);
 }
 
 /// Rows of split shakes from the ridge at `top` (left end) down a slope `len` long.
@@ -541,7 +530,9 @@ fn chimney(m: &mut BuildingModel, rng: &mut Rng, s: &CabinSpec, ground: &dyn Fn(
         let h = rng.span(0.10, 0.30).min(top - y + 0.02);
         let (hz, depth) = outline(y + h * 0.5);
         let cx = x_in - depth * 0.5;
-        m.once(crate::building_trim::soft_box(v3(cx - depth * 0.5 + 0.08, y, -hz + 0.08), v3(cx + depth * 0.5 - 0.04, y + h, hz - 0.08), 0.02), Stuff::Mortar);
+        // the core is hollow where the fire burns
+        let core_in = if y < floor + 1.05 && y + h > floor - 0.05 { x_in - 0.58 } else { cx + depth * 0.5 - 0.04 };
+        m.once(crate::building_trim::soft_box(v3(cx - depth * 0.5 + 0.08, y, -hz + 0.08), v3(core_in, y + h, hz - 0.08), 0.02), Stuff::Mortar);
         // walk round the rectangle
         let corners = [
             v3(cx + depth * 0.5, 0.0, -hz),
@@ -574,7 +565,14 @@ fn chimney(m: &mut BuildingModel, rng: &mut Rng, s: &CabinSpec, ground: &dyn Fn(
     // fire opening inside: a dark firebox, hearth stones, a lintel stone
     m.bears = false;
     let fx = -s.length * 0.5;
-    m.once(crate::building_trim::soft_box(v3(x_in - 0.55, floor - 0.05, -0.55), v3(x_in + 0.02, floor + 1.0, 0.55), 0.02), Stuff::Dark);
+    // the firebox: sooty back and cheeks
+    m.tint = 1.0;
+    m.once(crate::building_trim::soft_box(v3(x_in - 0.6, floor - 0.05, -0.6), v3(x_in - 0.55, floor + 1.02, 0.6), 0.01), Stuff::Mortar);
+    for sz in [-1.0, 1.0] {
+        m.once(crate::building_trim::soft_box(v3(x_in - 0.58, floor - 0.05, sz * 0.62 - 0.04), v3(x_in + 0.02, floor + 1.02, sz * 0.62 + 0.04), 0.01), Stuff::Mortar);
+    }
+    m.once(crate::building_trim::soft_box(v3(x_in - 0.58, floor + 0.98, -0.62), v3(x_in + 0.02, floor + 1.04, 0.62), 0.01), Stuff::Mortar);
+    m.tint = 0.0;
     m.once(stone(v3(0.5, 0.26, 1.5), 0.2, rng.seed()), Stuff::Granite).map(|id| {
         let p = &mut m.pieces[id as usize];
         p.m[0][3] = (x_in + 0.12) as f32;
@@ -765,12 +763,6 @@ fn woodpile(m: &mut BuildingModel, rng: &mut Rng, ground: &dyn Fn(f64, f64) -> f
     let block = m.shape(log(0.45, 0.2, 0.2, 0.0, rng.seed()), Stuff::Bark);
     m.place(block, v3(at.x + 1.0, g - 0.02, at.z + 0.6), DMat3::from_rotation_z(FRAC_PI_2), DVec3::ONE);
     m.once(pole(v3(at.x + 1.0, g + 0.46, at.z + 0.6), v3(at.x + 1.45, g + 0.75, at.z + 0.75), 0.017, rng.seed()), Stuff::Timber);
-}
-
-/// Placeholder so `DVec2` stays used in signatures elsewhere.
-#[allow(dead_code)]
-fn plan_point(p: DVec2) -> DVec2 {
-    p
 }
 
 pub const SET: &[Landmark] = &[Landmark {

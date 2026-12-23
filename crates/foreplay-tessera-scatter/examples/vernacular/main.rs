@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Draws the hand-built set on TerrainForge land: the log cabin in the woods, inside and out.
 //!
-//! `cargo run --release -p foreplay-tessera-scatter --example vernacular -- [--view cabin|cabin_inside|all]
+//! `cargo run --release -p foreplay-tessera-scatter --example vernacular -- [--view cabin|cabin_inside|tent|tent_inside|camp|all]
 //!  [--size WxH] [--samples S] [--out DIR]`
 
 mod ground;
@@ -15,6 +15,7 @@ mod render;
 use std::time::Instant;
 
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
+use foreplay_polyamour::caravan_tent::{CampSpec, TentSpec, camp_on, tent_on};
 use foreplay_polyamour::woods_cabin::{CabinSpec, cabin_on};
 use foreplay_terrain::landform::MapPlace;
 use ground::{Land, mat};
@@ -106,6 +107,80 @@ fn main() -> Res<()> {
             // fire light from the hearth and daylight from the door
             let fire = [-2.75f32, floor + 0.3, 0.0];
             paint(&s, &v, &Light { sun: [0.55, 0.62, 0.45], room: [0.035, 0.0, 1.0, 0.0], spots: vec![[fire[0], fire[1], fire[2], 14.0], [-0.6, floor + 1.0, 2.3, 9.0]] }, &opt)?;
+        }
+    }
+    if wants("tent") || wants("tent_inside") || wants("camp") {
+        let t = Instant::now();
+        let land = Land::grow(MapPlace::Canyon, 5, 400.0, 1600, 34.0)?;
+        println!("land grown in {:.1} s", t.elapsed().as_secs_f32());
+        let names = ["Nova", "Kwame", "Yuki", "Amara"];
+        if wants("tent") || wants("tent_inside") {
+            let spec = TentSpec::default();
+            let t = Instant::now();
+            let model = tent_on(&spec, &|x, z| land.h(x, z))?;
+            if wants("tent") {
+                let mut s = load(&model, "black tent", t);
+                let eye = [-5.5, land.h(-5.5, 11.0) + 1.6, 11.0];
+                land.sheet(&mut s, [eye[0], eye[2]], 170.0, 0.25, 1.0);
+                ground::crowd(&mut s, &[(ground::v3(1.6, land.h(1.6, 3.6), 3.6), 2.6), (ground::v3(2.6, land.h(2.6, 4.2), 4.2), -2.3)], &names)?;
+                let v = View { name: "tent", cam: cam(eye.map(|x| x as f32), [0.6, 1.2, -0.3], 50.0, 0.0, 0.2, 1200.0), sun: ([0.0, 1.5, 0.0], 14.0), reach: 60.0, exposure: 0.42 };
+                paint(&s, &v, &Light { sun: [-0.45, 0.55, 0.62], room: [0.0, 0.0012, 0.0, 0.0], spots: vec![] }, &opt)?;
+            }
+            if wants("tent_inside") {
+                let mut s = load(&model, "black tent", t);
+                land.sheet(&mut s, [0.0, 0.0], 170.0, 0.25, 1.0);
+                let eye = [-0.2f32, land.h(-0.2, 2.2) as f32 + 1.25, 2.2];
+                let v = View { name: "tent_inside", cam: cam(eye, [3.5, 0.55, -1.0], 66.0, 0.0, 0.05, 600.0), sun: ([2.0, 1.0, 0.0], 9.0), reach: 30.0, exposure: 0.5 };
+                paint(&s, &v, &Light { sun: [-0.45, 0.55, 0.62], room: [0.0, 0.0012, 0.0, 0.0], spots: vec![[3.2, 0.3, 1.0, 6.0]] }, &opt)?;
+            }
+        }
+        if wants("camp") {
+            let t = Instant::now();
+            let model = camp_on(&CampSpec::default(), &|x, z| land.h(x, z))?;
+            let mut s = load(&model, "caravan camp", t);
+            let eye = [-9.0, land.h(-9.0, 27.0) + 2.4, 27.0];
+            land.sheet(&mut s, [eye[0], eye[2]], 170.0, 0.3, 1.0);
+            let spots: Vec<(bevy_math::DVec3, f64)> = [(-1.5, 11.0, 0.8), (1.0, 12.5, 2.6), (2.2, 10.4, -2.0), (-3.0, 13.0, 1.2), (4.0, 6.0, 0.3)].iter().map(|&(x, z, a)| (ground::v3(x, land.h(x, z), z), a)).collect();
+            ground::crowd(&mut s, &spots, &names)?;
+            let v = View { name: "camp", cam: cam(eye.map(|x| x as f32), [1.5, land.h(1.5, 0.0) as f32 + 1.0, 0.0], 60.0, 0.0, 0.3, 1200.0), sun: ([0.0, 1.5, 0.0], 30.0), reach: 90.0, exposure: 0.42 };
+            paint(&s, &v, &Light { sun: [-0.5, 0.35, 0.75], room: [0.0, 0.0010, 0.0, 0.0], spots: vec![] }, &opt)?;
+        }
+    }
+    if wants("tent") || wants("tent_inside") || wants("camp") {
+        let t = Instant::now();
+        let land = Land::grow(MapPlace::Canyon, 5, 400.0, 1600, 34.0)?;
+        println!("land grown in {:.1} s", t.elapsed().as_secs_f32());
+        let names = ["Nova", "Kwame", "Yuki", "Amara"];
+        if wants("tent") || wants("tent_inside") {
+            let spec = TentSpec::default();
+            let t = Instant::now();
+            let model = tent_on(&spec, &|x, z| land.h(x, z))?;
+            if wants("tent") {
+                let mut s = load(&model, "black tent", t);
+                let eye = [-5.5, land.h(-5.5, 11.0) + 1.6, 11.0];
+                land.sheet(&mut s, [eye[0], eye[2]], 170.0, 0.25, 1.0);
+                ground::crowd(&mut s, &[(ground::v3(1.6, land.h(1.6, 3.6), 3.6), 2.6), (ground::v3(2.6, land.h(2.6, 4.2), 4.2), -2.3)], &names)?;
+                let v = View { name: "tent", cam: cam(eye.map(|x| x as f32), [0.6, 1.2, -0.3], 50.0, 0.0, 0.2, 1200.0), sun: ([0.0, 1.5, 0.0], 14.0), reach: 60.0, exposure: 0.42 };
+                paint(&s, &v, &Light { sun: [-0.45, 0.55, 0.62], room: [0.0, 0.0012, 0.0, 0.0], spots: vec![] }, &opt)?;
+            }
+            if wants("tent_inside") {
+                let mut s = load(&model, "black tent", t);
+                land.sheet(&mut s, [0.0, 0.0], 170.0, 0.25, 1.0);
+                let eye = [-0.2f32, land.h(-0.2, 2.2) as f32 + 1.25, 2.2];
+                let v = View { name: "tent_inside", cam: cam(eye, [3.5, 0.55, -1.0], 66.0, 0.0, 0.05, 600.0), sun: ([2.0, 1.0, 0.0], 9.0), reach: 30.0, exposure: 0.5 };
+                paint(&s, &v, &Light { sun: [-0.45, 0.55, 0.62], room: [0.0, 0.0012, 0.0, 0.0], spots: vec![[3.2, 0.3, 1.0, 6.0]] }, &opt)?;
+            }
+        }
+        if wants("camp") {
+            let t = Instant::now();
+            let model = camp_on(&CampSpec::default(), &|x, z| land.h(x, z))?;
+            let mut s = load(&model, "caravan camp", t);
+            let eye = [-9.0, land.h(-9.0, 27.0) + 2.4, 27.0];
+            land.sheet(&mut s, [eye[0], eye[2]], 170.0, 0.3, 1.0);
+            let spots: Vec<(bevy_math::DVec3, f64)> = [(-1.5, 11.0, 0.8), (1.0, 12.5, 2.6), (2.2, 10.4, -2.0), (-3.0, 13.0, 1.2), (4.0, 6.0, 0.3)].iter().map(|&(x, z, a)| (ground::v3(x, land.h(x, z), z), a)).collect();
+            ground::crowd(&mut s, &spots, &names)?;
+            let v = View { name: "camp", cam: cam(eye.map(|x| x as f32), [1.5, land.h(1.5, 0.0) as f32 + 1.0, 0.0], 60.0, 0.0, 0.3, 1200.0), sun: ([0.0, 1.5, 0.0], 30.0), reach: 90.0, exposure: 0.42 };
+            paint(&s, &v, &Light { sun: [-0.5, 0.35, 0.75], room: [0.0, 0.0010, 0.0, 0.0], spots: vec![] }, &opt)?;
         }
     }
     Ok(())

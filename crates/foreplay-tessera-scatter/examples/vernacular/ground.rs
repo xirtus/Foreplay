@@ -108,7 +108,7 @@ impl Land {
                     }
                 }
                 // gentle but not flat; prefer the middle a little
-                let score = (hi - lo - room * 0.06).abs() + 0.004 * DVec2::new(x - size * 0.5, z - size * 0.5).length();
+                let score = (hi - lo - room * 0.025).abs() + 0.004 * DVec2::new(x - size * 0.5, z - size * 0.5).length();
                 if score < best.0 {
                     best = (score, DVec2::new(x, z));
                 }
