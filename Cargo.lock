@@ -2594,6 +2594,7 @@ dependencies = [
  "foreplay-persona",
  "foreplay-polyamour",
  "foreplay-quarry",
+ "foreplay-terrain",
  "image",
  "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=944192b)",
  "pollster",
