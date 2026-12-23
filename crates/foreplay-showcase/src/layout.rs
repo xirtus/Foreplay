@@ -459,6 +459,13 @@ fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> (f32, f32) {
 
 impl Layout {
     pub fn new() -> Self {
+        let mut lay = Self::bare();
+        lay.build_skatepark();
+        lay
+    }
+
+    /// The island before the skate park, for land that grows on it first.
+    pub(crate) fn bare() -> Self {
         let mut height: Grid<f32> = Grid::new();
         // 1. analytic terrain
         for j in 0..height.nz {
@@ -536,7 +543,6 @@ impl Layout {
         lay.place_landmarks();
         lay.paint_greek_village();
         lay.clear_cave_mouth(crate::cave::SITE);
-        lay.build_skatepark();
         lay.paint_forest();
         {
             let mut cas = std::mem::take(&mut lay.cascade);

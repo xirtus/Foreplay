@@ -5,7 +5,7 @@
 //! walked on is the same surface; past the deck it runs into the island's
 //! terrain, which is dug out underneath.
 
-use crate::layout::{Grid, Layout};
+use crate::layout::{Grid, Road, Layout};
 use crate::mesh::{mat, Mesh, Paint};
 use bevy_math::{Vec2, Vec3};
 use foreplay_physics::skate_v2::GrindRail;
@@ -161,6 +161,16 @@ impl Layout {
     /// Digs the park into the terrain and keeps the plants off it.
     pub(crate) fn build_skatepark(&mut self) {
         let g = Arc::new(Ground::new(&self.height));
+        // Trails and dirt roads end where the grass runs up to the slab.
+        let on = |p: &Vec3| g.lip(p.x, p.z).is_some_and(|d| d < SLAB + 1.0);
+        let off = |line: &[Vec3]| -> Vec<Vec<Vec3>> {
+            line.chunk_by(|a, b| on(a) == on(b)).filter(|r| r.len() > 1 && !on(&r[0])).map(<[Vec3]>::to_vec).collect()
+        };
+        self.trails = std::mem::take(&mut self.trails).iter().flat_map(|t| off(t)).collect();
+        self.roads = std::mem::take(&mut self.roads)
+            .into_iter()
+            .flat_map(|r| if r.pts.iter().any(on) { off(&r.pts).into_iter().map(|pts| Road { pts, closed: false, ..r.clone() }).collect() } else { vec![r] })
+            .collect();
         let (lo, hi) = (AT - g.half, AT + g.half);
         self.edit(lo, hi, |old, p| {
             let Some(d) = g.lip(p.x, p.y) else { return old };
@@ -183,6 +193,7 @@ impl Layout {
             }
         });
         self.skatepark = Some(g);
+        self.paint_forest();
     }
 
     /// The ground to stand on: the terrain, or the concrete of the skate park.
@@ -218,6 +229,26 @@ mod tests {
         }
         assert!(over < -0.01, "terrain {over} m over the concrete");
         assert!(step < 0.25, "{step} m step into the meadow");
+    }
+
+    #[test]
+    fn the_park_fits_into_the_grown_land() {
+        let lay = crate::wild::layout(1);
+        let g = lay.skatepark.as_ref().unwrap();
+        let (mut step, mut low, mut high) = (0.0f32, f32::MAX, f32::MIN);
+        for i in 0..400 {
+            for j in 0..240 {
+                let (x, z) = (AT.x - g.half.x + i as f32 * 0.21, AT.y - g.half.y + j as f32 * 0.2);
+                if g.lip(x, z).is_some_and(|d| d > MEADOW - 0.3) {
+                    let h = lay.h(x, z);
+                    (step, low, high) = (step.max((h - g.height(x, z).unwrap()).abs()), low.min(h), high.max(h));
+                }
+            }
+        }
+        eprintln!("grass around the park {low:.2}..{high:.2} m, step {step:.2}");
+        assert!(step < 0.3 && high - low < 4.0, "{step} m step, grass {low}..{high} m");
+        let near = |p: &Vec3| g.lip(p.x, p.z).is_some_and(|d| d < SLAB);
+        assert!(!lay.trails.iter().flatten().chain(lay.roads.iter().flat_map(|r| &r.pts)).any(near));
     }
 
     #[test]
