@@ -11,6 +11,7 @@ pub mod car;
 pub mod cook;
 #[cfg(feature = "play")]
 pub mod draw;
+pub mod framing;
 pub mod goods;
 pub mod letters;
 pub mod line;
@@ -18,6 +19,7 @@ pub mod line;
 pub mod pack;
 pub mod parked;
 pub mod rails;
+pub mod solid;
 pub mod station;
 pub mod street;
 pub mod thin;

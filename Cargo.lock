@@ -2180,14 +2180,21 @@ name = "foreplay-metro"
 version = "1.1.0"
 dependencies = [
  "bevy_math",
+ "bytemuck",
+ "cpal",
  "foreplay-crumple",
  "foreplay-flora",
+ "foreplay-gameplay",
  "foreplay-polyamour",
  "foreplay-rail",
  "foreplay-terrain",
  "image",
+ "naga",
+ "pollster",
  "rayon",
  "ttf-parser",
+ "wgpu",
+ "winit",
 ]
 
 [[package]]

@@ -173,6 +173,7 @@ pub fn open(surface: Option<&wgpu::Surface<'static>>, instance: &wgpu::Instance)
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: surface, ..Default::default() }))?;
     let can = adapter.limits();
     let mut limits = wgpu::Limits::default().using_resolution(can.clone());
+    limits.max_texture_array_layers = can.max_texture_array_layers.min(1024);
     limits.max_buffer_size = can.max_buffer_size;
     limits.max_storage_buffer_binding_size = can.max_storage_buffer_binding_size;
     limits.max_storage_buffers_per_shader_stage = 10.min(can.max_storage_buffers_per_shader_stage);

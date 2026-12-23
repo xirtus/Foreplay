@@ -23,6 +23,10 @@ name = "metro"
 path = "src/bin/metro/main.rs"
 required-features = ["play"]
 
+[[example]]
+name = "heavy"
+required-features = ["play"]
+
 [dependencies]
 bevy_math = { workspace = true }
 foreplay-rail = { path = "../foreplay-rail" }
