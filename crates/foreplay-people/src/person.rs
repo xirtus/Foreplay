@@ -1309,6 +1309,7 @@ impl Person {
                 let t = g.tint(i);
                 m.uvs.push(self.seam.uv_of[a]);
                 m.colors.push([0, 1, 2].map(|k| colors[a][k] * t[k]));
+                m.source.push(a as u32);
             }
             m.indices
                 .extend(g.triangles.iter().flatten().map(|i| i + first));

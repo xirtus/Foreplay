@@ -322,47 +322,69 @@ impl SkinBed {
             let t = (q[1] - y_pubis) / h;
             in_set[i] = q[0].abs() < 0.036 * h && t > -0.016 && t < 0.028 && q[2] > 0.0;
         }
-        let hidden: Vec<u32> = tris
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| t.iter().all(|&v| in_set[v as usize]))
-            .map(|(i, _)| i as u32)
-            .collect();
-        if hidden.len() < 8 {
-            return None;
-        }
-        // Boundary edges (edge use count 1) of the selected block.
-        let mut edge_use: HashMap<(u32, u32), u32> = HashMap::new();
-        for &ti in &hidden {
-            let t = tris[ti as usize];
-            for k in 0..3 {
-                let (a, b) = (t[k], t[(k + 1) % 3]);
-                let e = if a < b { (a, b) } else { (b, a) };
-                *edge_use.entry(e).or_insert(0) += 1;
-            }
-        }
-        let boundary_edges: std::collections::HashSet<(u32, u32)> = edge_use
-            .iter()
-            .filter(|e| *e.1 == 1)
-            .map(|(e, _)| *e)
-            .collect();
-        let mut boundary_vertex = vec![false; verts.len()];
-        for &(a, b) in &boundary_edges {
-            boundary_vertex[a as usize] = true;
-            boundary_vertex[b as usize] = true;
-        }
-
-        // Un-recessed ("natural") depth of each coarse vertex, so the dense
-        // patch can be rewrapped from the natural surface: natural z =
+        // Un-recessed ("natural") depth of every coarse vertex: natural z =
         // current z + recess amount, dish replaces the recess.
         let mut recess = vec![0.0f32; verts.len()];
         for i in 0..verts.len() {
-            if in_set[i] {
-                let q = verts[i];
-                recess[i] = front_recess_amount(q[0], q[1], q[2], y_pubis, z_pubis, h);
+            let q = verts[i];
+            recess[i] = front_recess_amount(q[0], q[1], q[2], y_pubis, z_pubis, h);
+        }
+
+        // The block boundary must sit on un-recessed ("natural") skin or the
+        // patch seam would crack. The fixed window above only guarantees
+        // that when a coarse vertex row happens to fall between the recess
+        // support and the window edge; other bodies (different height/seed
+        // row layout, and the reference-preset recipes) land a recessed row
+        // on the boundary. Grow the block: whenever a boundary vertex still
+        // carries recess, also take every triangle that touches it, and
+        // repeat until the boundary is natural.
+        let mut hidden: Vec<u32>;
+        let mut edge_use: HashMap<(u32, u32), u32>;
+        let mut boundary_edges: std::collections::HashSet<(u32, u32)>;
+        let mut boundary_vertex: Vec<bool>;
+        loop {
+            hidden = tris
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t.iter().all(|&v| in_set[v as usize]))
+                .map(|(i, _)| i as u32)
+                .collect();
+            if hidden.len() < 8 {
+                return None;
+            }
+            // Boundary edges (edge use count 1) of the selected block.
+            edge_use = HashMap::new();
+            for &ti in &hidden {
+                let t = tris[ti as usize];
+                for k in 0..3 {
+                    let (a, b) = (t[k], t[(k + 1) % 3]);
+                    let e = if a < b { (a, b) } else { (b, a) };
+                    *edge_use.entry(e).or_insert(0) += 1;
+                }
+            }
+            boundary_edges = edge_use.iter().filter(|e| *e.1 == 1).map(|(e, _)| *e).collect();
+            boundary_vertex = vec![false; verts.len()];
+            for &(a, b) in &boundary_edges {
+                boundary_vertex[a as usize] = true;
+                boundary_vertex[b as usize] = true;
+            }
+            let mut grow = false;
+            for t in tris.iter() {
+                let bad = t
+                    .iter()
+                    .any(|&v| boundary_vertex[v as usize] && recess[v as usize] > 1e-6);
+                if bad {
+                    grow = true;
+                    for &v in t {
+                        in_set[v as usize] = true;
+                    }
+                }
+            }
+            if !grow {
+                break;
             }
         }
-        // boundary must be natural (no recess) or the seam would crack.
+        // boundary must now be natural (no recess) or the seam would crack.
         for &(a, b) in &boundary_edges {
             debug_assert!(recess[a as usize] < 1e-6 && recess[b as usize] < 1e-6);
         }

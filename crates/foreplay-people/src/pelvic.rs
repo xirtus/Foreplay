@@ -1852,7 +1852,19 @@ mod tests {
                     let off =
                         (bind.local[0].powi(2) + bind.local[1].powi(2) + bind.local[2].powi(2))
                             .sqrt();
-                    assert!(off < 0.001, "rim offset {off}");
+                    let q = g.rest_positions[b as usize];
+                    // The visible skin at the rim is the dense skin bed where
+                    // it exists (the layer is grown from it); above the patch
+                    // it is still the untessellated body (local offset check).
+                    if let Some(hz) = p.skin_bed.as_ref().and_then(|bed| bed.height_at(q[0], q[1])) {
+                        assert!(
+                            (q[2] - hz).abs() < 0.0005,
+                            "rim is off the dense bed by {}",
+                            (q[2] - hz).abs()
+                        );
+                    } else {
+                        assert!(off < 0.001, "rim offset {off}");
+                    }
                     let anchor = g.bind[b as usize].bary;
                     assert!((anchor[0] + anchor[1] + anchor[2] - 1.0).abs() < 1e-4);
                 }
