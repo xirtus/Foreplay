@@ -123,10 +123,21 @@ pub struct Spot {
     pub yaw: f64,
 }
 
+/// One of the houses, front left corner at the origin before it is placed.
+#[derive(Clone, Debug)]
+pub struct House {
+    pub spec: BuildingSpec,
+    pub at: DVec3,
+    pub yaw: f64,
+    /// Its pieces among those of the city.
+    pub pieces: std::ops::Range<usize>,
+}
+
 /// The street with its houses.
 #[derive(Clone, Debug, Default)]
 pub struct City {
     pub works: Works,
+    pub houses: Vec<House>,
     pub parking: Vec<Spot>,
     pub trees: Vec<Spot>,
 }
@@ -645,9 +656,18 @@ fn furniture(city: &mut City, g: &Ground, s: &StationSpec, blocks: &[(f64, f64)]
     }
 }
 
-/// The street, its corners and houses, over the station.
+/// The street, its corners and houses, over the station, with the city round it.
 #[must_use]
 pub fn city(c: &CitySpec, s: &StationSpec, grade: &Grade) -> City {
+    let mut t = town(c, s, grade);
+    t.works.append(&beyond(c.seed, &[Town { spec: c, grade, at: DVec3::ZERO, yaw: 0.0 }]), DVec3::ZERO, 0.0);
+    t.works.tidy();
+    t
+}
+
+/// The street, its corners and houses alone.
+#[must_use]
+pub fn town(c: &CitySpec, s: &StationSpec, grade: &Grade) -> City {
     let g = Ground { c, g: grade };
     let mut out = City::default();
     let st = s.stairs();
@@ -696,15 +716,21 @@ pub fn city(c: &CitySpec, s: &StationSpec, grade: &Grade) -> City {
         way_down(&mut e, s, &format!("{} STATION", s.name));
         w.append(&e, DVec3::ZERO, turn);
     }
-    houses(w, &g, &blocks);
+    houses(&mut out, &g, &blocks);
     furniture(&mut out, &g, s, &blocks);
     out.works.tidy();
     out
 }
 
 /// Fills the blocks with houses, corner houses dressed on both streets, and closes the far ends.
-fn houses(w: &mut Works, g: &Ground, blocks: &[(f64, f64)]) {
+fn houses(out: &mut City, g: &Ground, blocks: &[(f64, f64)]) {
     let c = g.c;
+    let City { works: w, houses, .. } = out;
+    let mut stand = |w: &mut Works, spec: BuildingSpec, at: DVec3, yaw: f64| {
+        let first = w.model.pieces.len();
+        w.append(&building(&spec), at, yaw);
+        houses.push(House { spec, at, yaw, pieces: first..w.model.pieces.len() });
+    };
     let mut seed = c.seed * 101;
     let deep = c.cross_line - c.cross_kerb;
     for (b, &(x0, x1)) in blocks.iter().enumerate() {
@@ -731,11 +757,10 @@ fn houses(w: &mut Works, g: &Ground, blocks: &[(f64, f64)]) {
                     false => (if low { Side::Street } else { Side::Party }, if high { Side::Street } else { Side::Party }),
                 };
                 let y = g.walk(x, c.line).max(g.walk(x + wide, c.line)) - 0.02;
-                let h = building(&s);
                 if side > 0.0 {
-                    w.append(&h, v(x + wide, y, c.line), PI);
+                    stand(w, s, v(x + wide, y, c.line), PI);
                 } else {
-                    w.append(&h, v(x, y, -c.line), 0.0);
+                    stand(w, s, v(x, y, -c.line), 0.0);
                 }
                 x += wide;
             }
@@ -750,69 +775,107 @@ fn houses(w: &mut Works, g: &Ground, blocks: &[(f64, f64)]) {
                 let wide = (to - from) / n as f64;
                 for i in 0..n {
                     seed += 1;
-                    let h = building(&BuildingSpec::pick(seed, wide, 15.0));
+                    let h = BuildingSpec::pick(seed, wide, 15.0);
                     let (z0, z1) = (sz * (from + i as f64 * wide), sz * (from + (i + 1) as f64 * wide));
                     let (lo, hi) = (z0.min(z1), z0.max(z1));
                     let y = g.walk(m, lo).max(g.walk(m, hi)) - 0.02;
                     // the front looks towards the side street
-                    if sx > 0.0 { w.append(&h, v(m + c.cross_line, y, lo), -FRAC_PI_2) } else { w.append(&h, v(m - c.cross_line, y, hi), FRAC_PI_2) }
+                    if sx > 0.0 { stand(w, h, v(m + c.cross_line, y, lo), -FRAC_PI_2) } else { stand(w, h, v(m - c.cross_line, y, hi), FRAC_PI_2) }
                 }
             }
         }
     }
     // rows across the ends of the streets
-    let mut row = |from: f64, to: f64, put: &mut dyn FnMut(&Works, f64, f64)| {
+    let mut row = |from: f64, to: f64, put: &mut dyn FnMut(BuildingSpec, f64, f64)| {
         let n = ((to - from) / 11.0).round().max(1.0) as usize;
         let wide = (to - from) / n as f64;
         for i in 0..n {
             seed += 1;
-            put(&building(&BuildingSpec::pick(seed, wide, 14.0)), from + i as f64 * wide, wide);
+            put(BuildingSpec::pick(seed, wide, 14.0), from + i as f64 * wide, wide);
         }
     };
     for s in [-1.0f64, 1.0] {
         let x = s * (c.half + 0.2);
         row(-c.line - 8.0, c.line + 8.0, &mut |h, a, wide| {
             let y = g.walk(x, 0.0);
-            w.append(h, v(x, y, if s > 0.0 { a } else { a + wide }), -s * FRAC_PI_2);
+            stand(w, h, v(x, y, if s > 0.0 { a } else { a + wide }), -s * FRAC_PI_2);
         });
         for &m in &c.crosses {
             row(m - 17.0, m + 17.0, &mut |h, a, wide| {
                 let z = s * (c.cross_half + 0.2);
-                w.append(h, v(if s > 0.0 { a + wide } else { a }, g.walk(m, z), z), if s > 0.0 { PI } else { 0.0 });
+                stand(w, h, v(if s > 0.0 { a + wide } else { a }, g.walk(m, z), z), if s > 0.0 { PI } else { 0.0 });
             });
         }
     }
-    distance(w, g);
     // yards
     w.block(v(-c.half - 30.0, 0.0, c.line + 0.4), v(c.half + 30.0, 5.0, c.cross_half + 30.0), 0.0, coat(F::Earth, 0.14, 0.11, 0.08));
     w.block(v(-c.half - 30.0, 0.0, -c.cross_half - 30.0), v(c.half + 30.0, 5.0, -c.line - 0.4), 0.0, coat(F::Earth, 0.14, 0.11, 0.08));
 }
 
-/// The city going on: blocks of simpler houses to the edge of sight, higher towards one side.
-fn distance(w: &mut Works, g: &Ground) {
-    let c = g.c;
+/// A finished neighbourhood, for the city beyond to leave room for.
+#[derive(Clone, Copy, Debug)]
+pub struct Town<'a> {
+    pub spec: &'a CitySpec,
+    pub grade: &'a Grade,
+    pub at: DVec3,
+    pub yaw: f64,
+}
+
+impl Town<'_> {
+    /// Half its reach along the world's X and Z.
+    fn reach(&self, more: f64) -> DVec2 {
+        let (a, b) = (self.spec.half + more, self.spec.cross_half + more);
+        if self.yaw.sin().abs() > 0.5 { p2(b, a) } else { p2(a, b) }
+    }
+    fn height(&self) -> f64 {
+        self.at.y + Ground { c: self.spec, g: self.grade }.walk(0.0, 0.0)
+    }
+}
+
+/// The city going on: blocks of simpler houses to the edge of sight round all the towns.
+///
+/// # Panics
+/// Without a town.
+#[must_use]
+pub fn beyond(seed: u32, towns: &[Town]) -> Works {
+    let mut w = Works::default();
     let kinds: Vec<(f64, Works)> = (0..14u32).map(|k| {
-        let s = BuildingSpec::pick(c.seed * 977 + k * 13, [7.6, 11.4, 15.2][k as usize % 3], 17.0);
+        let s = BuildingSpec::pick(seed * 977 + k * 13, [7.6, 11.4, 15.2][k as usize % 3], 17.0);
         (s.width, far_building(&BuildingSpec { storeys: s.storeys + if k % 5 == 4 { 4 } else { 0 }, ..s }))
     }).collect();
     let mut places: Vec<Vec<(DVec3, f64)>> = vec![vec![]; kinds.len()];
-    let (inner_x, inner_z) = (c.half + 16.0, c.cross_half + 16.0);
-    let mut seed = c.seed * 3001;
+    let (first, last) = (&towns[0], &towns[towns.len() - 1]);
+    // the land rises evenly from one town to the other
+    let across = p2(last.at.x - first.at.x, last.at.z - first.at.z);
+    let height = |x: f64, z: f64| {
+        let t = if towns.len() > 1 { (p2(x - first.at.x, z - first.at.z).dot(across) / across.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
+        first.height() + (last.height() - first.height()) * t
+    };
+    let (mut lo, mut hi) = (p2(f64::MAX, f64::MAX), p2(f64::MIN, f64::MIN));
+    for t in towns {
+        lo = lo.min(p2(t.at.x, t.at.z));
+        hi = hi.max(p2(t.at.x, t.at.z));
+    }
+    let taken = |a: DVec2, b: DVec2, more: f64| towns.iter().any(|t| {
+        let (m, r) = (p2(t.at.x, t.at.z), t.reach(more));
+        a.x < m.x + r.x && b.x > m.x - r.x && a.y < m.y + r.y && b.y > m.y - r.y
+    });
+    let mut seed = seed * 3001;
     let pitch = 52.0;
-    for r in -9i32..=9 {
+    let avenues: Vec<f64> = first.spec.crosses.iter().copied().chain([-350.0, -250.0, -150.0, 150.0, 250.0, 350.0, 450.0, 550.0, 650.0, 750.0]).collect();
+    for r in (lo.y / pitch).round() as i32 - 9..=(hi.y / pitch).round() as i32 + 9 {
         let z = f64::from(r) * pitch;
         // two rows back to back, one looking each way
         for (z, yaw) in [(z + 17.5, 0.0), (z - 17.5, PI)] {
-            let mut x = -470.0;
-            while x < 470.0 {
+            let mut x = lo.x - 470.0;
+            while x < hi.x + 470.0 {
                 seed += 1;
                 let k = (luck(seed, 1) * kinds.len() as f64 * 0.9999) as usize;
                 let wide = kinds[k].0;
                 let (z0, z1) = if yaw == 0.0 { (z - 17.0, z) } else { (z, z + 17.0) };
-                let street = c.crosses.iter().chain(&[-150.0, 150.0, -250.0, 250.0, -350.0, 350.0]).any(|m| x < m + 8.0 && x + wide > m - 8.0);
-                let ours = x < inner_x && x + wide > -inner_x && z0 < inner_z && z1 > -inner_z;
-                if !street && !ours {
-                    let y = g.walk(x.clamp(-c.half, c.half), 0.0);
+                let street = avenues.iter().any(|m| x < m + 8.0 && x + wide > m - 8.0);
+                if !street && !taken(p2(x, z0), p2(x + wide, z1), 16.0) {
+                    let y = height(x, z);
                     places[k].push(if yaw == 0.0 { (v(x, y, z), 0.0) } else { (v(x + wide, y, z), PI) });
                 }
                 x += if street { 1.5 } else { wide };
@@ -822,12 +885,35 @@ fn distance(w: &mut Works, g: &Ground) {
     for ((_, h), p) in kinds.iter().zip(places) {
         w.many(h, p);
     }
-    let (a, b) = (c.half + 14.5, c.cross_half + 14.5);
+    // the ground between them, in squares that follow the land and leave the towns out
     let ground = coat(F::Asphalt, 0.11, 0.11, 0.11);
-    let y = g.walk(0.0, 0.0) - 0.6;
-    for (lo, hi) in [(v(-600.0, y - 1.0, b), v(600.0, y, 600.0)), (v(-600.0, y - 1.0, -600.0), v(600.0, y, -b)), (v(-600.0, y - 1.0, -b), v(-a, y, b)), (v(a, y - 1.0, -b), v(600.0, y, b))] {
-        w.block(lo, hi, 0.0, ground);
+    let mut xs = vec![lo.x - 600.0, hi.x + 600.0];
+    let mut zs = vec![lo.y - 600.0, hi.y + 600.0];
+    for t in towns {
+        let r = t.reach(14.5);
+        xs.extend([t.at.x - r.x, t.at.x + r.x]);
+        zs.extend([t.at.z - r.y, t.at.z + r.y]);
     }
+    for v in [&mut xs, &mut zs] {
+        v.sort_by(f64::total_cmp);
+        let whole = v.clone();
+        for p in whole.windows(2) {
+            let n = ((p[1] - p[0]) / 60.0).ceil() as usize;
+            v.extend((1..n).map(|i| p[0] + (p[1] - p[0]) * i as f64 / n as f64));
+        }
+        v.sort_by(f64::total_cmp);
+        v.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+    }
+    for x in xs.windows(2) {
+        for z in zs.windows(2) {
+            let m = p2((x[0] + x[1]) * 0.5, (z[0] + z[1]) * 0.5);
+            if !taken(m, m, 14.5) {
+                let y = height(m.x, m.y) - 0.6;
+                w.block(v(x[0], y - 2.0, z[0]), v(x[1], y, z[1]), 0.0, ground);
+            }
+        }
+    }
+    w
 }
 
 /// What lies between the street and the line: made ground, sand and rock. Nobody sees it but in a
