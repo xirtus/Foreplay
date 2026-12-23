@@ -1,5 +1,6 @@
 //! What colour an animal is where, and how long the hair grows there.
 
+use crate::horse_coat::Paint;
 use crate::plan::{Bone, bone, dice};
 use bevy_math::{Vec3, vec3};
 
@@ -9,6 +10,8 @@ pub struct Skin {
     pub seed: u64,
     /// 0 is the short red summer coat, 1 the long grey winter one.
     pub winter: f32,
+    /// What it wears if it is a horse.
+    pub horse: Option<Paint>,
     pub(crate) size: f32,
     pub(crate) tint: f32,
 }
@@ -23,7 +26,7 @@ pub(crate) struct Spot {
     pub rough: f32,
 }
 
-fn smooth(a: f32, b: f32, x: f32) -> f32 {
+pub(crate) fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -55,6 +58,7 @@ impl Skin {
         Self {
             seed,
             winter: 0.0,
+            horse: None,
             size: 1.0,
             tint: dice(seed, 4),
         }
@@ -63,6 +67,9 @@ impl Skin {
     /// The coat at `p` on an animal at rest, with the skin facing `n`.
     pub(crate) fn at(&self, p: Vec3, n: Vec3, on: usize, bones: &[Bone]) -> Spot {
         let q = p / self.size;
+        if let Some(paint) = &self.horse {
+            return self.horse_at(paint, q, n, on, bones);
+        }
         let red = vec3(0.200, 0.090, 0.040).lerp(vec3(0.225, 0.118, 0.062), self.tint);
         let grey = vec3(0.135, 0.100, 0.075);
         let base = red.lerp(grey, self.winter);
@@ -218,6 +225,9 @@ impl Skin {
 
     /// The ear: brown outside with a dark rim, white hair inside.
     pub(crate) fn ear(&self, across: f32, up: f32, inside: bool) -> Spot {
+        if let Some(paint) = &self.horse {
+            return self.horse_ear(paint, across, up, inside);
+        }
         let base =
             vec3(0.235, 0.098, 0.040).lerp(vec3(0.135, 0.100, 0.075), 0.35 + 0.65 * self.winter);
         let rim = smooth(0.72, 0.95, across.abs()).max(smooth(0.80, 0.98, up));

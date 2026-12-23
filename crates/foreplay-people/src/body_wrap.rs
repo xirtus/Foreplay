@@ -183,7 +183,7 @@ fn closest_on_triangle(p: [f32; 3], a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> [f
 }
 
 /// Uniform grid of triangles for closest-point queries.
-struct TriGrid<'a> {
+pub(crate) struct TriGrid<'a> {
     p: &'a [[f32; 3]],
     tris: &'a [[u32; 3]],
     normals: Vec<[f32; 3]>,
@@ -192,7 +192,7 @@ struct TriGrid<'a> {
 }
 
 impl<'a> TriGrid<'a> {
-    fn new(p: &'a [[f32; 3]], tris: &'a [[u32; 3]], cell: f32) -> Self {
+    pub(crate) fn new(p: &'a [[f32; 3]], tris: &'a [[u32; 3]], cell: f32) -> Self {
         let mut cells: HashMap<[i32; 3], Vec<u32>> = HashMap::new();
         let mut normals = Vec::with_capacity(tris.len());
         for (k, t) in tris.iter().enumerate() {
@@ -225,7 +225,7 @@ impl<'a> TriGrid<'a> {
     }
 
     /// Closest point within `reach` and its face normal.
-    fn closest(&self, q: [f32; 3], reach: f32) -> Option<([f32; 3], [f32; 3], f32)> {
+    pub(crate) fn closest(&self, q: [f32; 3], reach: f32) -> Option<([f32; 3], [f32; 3], f32)> {
         let c = q.map(|v| (v / self.cell).floor() as i32);
         let r = (reach / self.cell).ceil() as i32;
         let mut best: Option<([f32; 3], [f32; 3], f32)> = None;
