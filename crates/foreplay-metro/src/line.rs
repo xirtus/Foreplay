@@ -158,7 +158,16 @@ impl Line {
         let there = DVec3::new(s.apart.x, s.climb, -s.apart.y);
         let stops = [find(DVec3::ZERO), find(there)];
         let round = [TAIL * 0.5, f64::from(way.len()) - (long / STEP).ceil() * STEP + long - TAIL * 0.5];
-        Self { tracks: [draw(-TRACK), draw(TRACK)], stops, round, second: (there, DMat3::from_rotation_y(FRAC_PI_2)), halves, way }
+        let mut l = Self { tracks: [draw(-TRACK), draw(TRACK)], stops, round, second: (there, DMat3::from_rotation_y(FRAC_PI_2)), halves, way };
+        // both at the start of the same kind of tunnel unit, so that the lamps stay where they are
+        let [a, _, b] = l.bores();
+        let count = |b: (f64, f64)| ((b.1 - b.0) / UNIT).round().max(1.0);
+        let place = |b: (f64, f64), i: f64| b.0 + (b.1 - b.0) * i / count(b);
+        let i = ((round[0] - a.0) / (a.1 - a.0) * count(a)).round();
+        let j = ((round[1] - b.0) / (b.1 - b.0) * count(b)).round();
+        let j = j + (i - j).rem_euclid(UNITS as f64);
+        l.round = [place(a, i), place(b, j)];
+        l
     }
 
     #[must_use]

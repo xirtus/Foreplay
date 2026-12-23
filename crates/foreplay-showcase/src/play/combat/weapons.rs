@@ -15,6 +15,7 @@ use foreplay_fps::heroic_combat::SplitMix64;
 use foreplay_fps::hyper_fps_rig::{HyperFpsArmSolver, HyperFpsInputState, HyperFpsMotionProfile, HyperFpsPoseOutput};
 use foreplay_fps::voyager_port::{VoyagerBallisticSolver, VoyagerShotOrigin, VoyagerStanceModifiers, VoyagerWeaponArchetype, VoyagerWeaponController, VoyagerWeaponEvent, VoyagerWeaponInput};
 use foreplay_gameplay::WorldQuery;
+use foreplay_motion::combat::Arms;
 use std::sync::Arc;
 
 pub const DT: f32 = 1.0 / 120.0;
@@ -32,11 +33,14 @@ pub enum WeaponKind {
     Sniper,
     /// Electromagnetic coil gun (Andreas's `coil_*_v2`).
     Coil,
+    Fists,
+    /// A sword for both hands.
+    Great,
 }
 
 impl WeaponKind {
-    /// Slot order (1..6).
-    pub const ALL: [WeaponKind; 6] = [WeaponKind::Rifle, WeaponKind::Pistol, WeaponKind::Shotgun, WeaponKind::Blade, WeaponKind::Sniper, WeaponKind::Coil];
+    /// Slot order (1..8).
+    pub const ALL: [WeaponKind; 8] = [WeaponKind::Rifle, WeaponKind::Pistol, WeaponKind::Shotgun, WeaponKind::Blade, WeaponKind::Sniper, WeaponKind::Coil, WeaponKind::Fists, WeaponKind::Great];
     pub fn from_slot(slot: u8) -> Option<Self> {
         Self::ALL.get((slot as usize).checked_sub(1)?).copied()
     }
@@ -48,10 +52,21 @@ impl WeaponKind {
             WeaponKind::Blade => "Blade",
             WeaponKind::Sniper => "Marksman rifle",
             WeaponKind::Coil => "Coil gun",
+            WeaponKind::Fists => "Fists",
+            WeaponKind::Great => "Great sword",
         }
     }
     pub fn is_gun(self) -> bool {
-        self != WeaponKind::Blade
+        self.arms().is_none()
+    }
+    /// Hand to hand with this? `None` for guns.
+    pub fn arms(self) -> Option<Arms> {
+        match self {
+            WeaponKind::Fists => Some(Arms::Fists),
+            WeaponKind::Blade => Some(Arms::Blade),
+            WeaponKind::Great => Some(Arms::Great),
+            _ => None,
+        }
     }
 }
 

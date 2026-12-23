@@ -761,14 +761,18 @@ pub fn vault_panel(
     };
     towards(&mut inner, away);
     towards(&mut outer, -away);
-    // wall of the ring: the side facing away from the middle must be outside
-    let side = m.indices.first_chunk::<3>().map(|t| {
-        let q = t.map(|k| DVec3::from(m.vertices[k as usize].pos.map(f64::from)));
-        (q[1] - q[0])
-            .cross(q[2] - q[0])
-            .dot((q[0] + q[1] + q[2]) / 3.0 - mid(whole, thick * 0.5))
-    });
-    if side.is_some_and(|s| s < 0.0) {
+    // wall of the ring: its faces look away from the middle, taken all together, because a single
+    // one of a twisted stone may not
+    let middle = mid(whole, thick * 0.5);
+    let side: f64 = m
+        .indices
+        .chunks_exact(3)
+        .map(|t| {
+            let q = [0, 1, 2].map(|k| DVec3::from(m.vertices[t[k] as usize].pos.map(f64::from)));
+            (q[1] - q[0]).cross(q[2] - q[0]).dot((q[0] + q[1] + q[2]) / 3.0 - middle)
+        })
+        .sum();
+    if side < 0.0 {
         m.indices.chunks_exact_mut(3).for_each(|t| t.swap(1, 2));
         m.vertices.iter_mut().for_each(|v| v.normal = v.normal.map(|x| -x));
     }
