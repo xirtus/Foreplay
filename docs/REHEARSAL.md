@@ -1,5 +1,7 @@
 # Rehearsal: learn from a folder of animations
 
+Rehearsal is how [Instinct](LEARNED_ANIMATION.md) gets its Muscle Memory.
+
 One command. Give it a folder; it reads every move in it, puts each one on our skeleton, measures
 it, shows what our own moves lack, and trains the network that fills in a natural body.
 
