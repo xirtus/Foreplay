@@ -57,6 +57,10 @@ Second, closer drawings, fitted to photographs of the real shapes; the first one
 | Dimity-v2 | the whole outside: arcs of roof, hood and wings, lamps, handles |
 | Tweed-v2 | the whole outside: grille, lamps, bumpers, brightwork, wheels |
 | Flannel-v2 | the whole outside: lamps with real bowls, grille, bumpers, side strips |
+| Damask-v2 | the whole outside, and its cabin: ribbed hide, square instruments, high console |
+| Damask-time | Damask-v2 with a time machine in its cabin: caged light behind the seats, dates over the glove box, valves, lit tubes (our own design) |
+| Gingham-v2 | the whole outside, and its cabin: strip of speeds between two round clocks, pleated chairs, thin wheel with drilled spokes |
+| Paisley-v2 | the whole outside, and its cabin: long metal panel of clocks in a hood, pleated chairs, thick wheel |
 
 The weights of Chiffon and Lame are estimates: none was ever published for cars like them. So are
 those of Hopsack and Gauze, which depend on what their builders put on the frame.

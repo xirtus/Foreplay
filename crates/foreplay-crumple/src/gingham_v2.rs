@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Gingham, second drawing: the same coupe with its skin, face and tail measured off photographs
-//! of the parts it was built from. Shell, engine, seats and wheels are those of the first
-//! (`gingham`). The lamps stand back in hooded surrounds with three gills beside each, the hood
+//! of the parts it was built from. Shell, engine and wheels are those of the first
+//! (`gingham`), the cabin is in `muscle`. The lamps stand back in hooded surrounds with three gills beside each, the hood
 //! itself is the upper lip of the mouth, and the tail sits in a frame of lid, corners and bumper.
 
 use crate::chassis::Coupe;
@@ -392,7 +392,7 @@ fn make() -> (Vec<Piece>, Vec<Fix>) {
     face(&mut b, &s.nose);
     stern_parts(&mut b, &s.tail, &s.all);
     trim(&mut b, &k);
-    gingham::cabin_parts(&mut b, &k);
+    crate::muscle::gingham(&mut b, &k);
     k.hang(&mut b);
     // the beam inside the door is carried by the hinges and the latch, not by the skin
     b.weld("door beam ~", "hinge post ~", 0.16, 0.05, 14.0);
