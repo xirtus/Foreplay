@@ -2446,6 +2446,7 @@ dependencies = [
  "foreplay-render",
  "foreplay-rpg",
  "foreplay-skin",
+ "foreplay-terrain",
  "gltf",
  "image",
  "pollster",
@@ -2568,6 +2569,7 @@ dependencies = [
  "foreplay-quarry",
  "image",
  "pollster",
+ "serde_json",
  "wgpu",
 ]
 

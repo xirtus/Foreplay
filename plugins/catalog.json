@@ -493,6 +493,7 @@
       "crates/foreplay-showcase/src/walltex.rs",
       "crates/foreplay-showcase/src/rocktex.rs",
       "crates/foreplay-showcase/src/views.rs",
+      "crates/foreplay-showcase/src/wild.rs",
       "crates/foreplay-showcase/src/mapview.rs",
       "crates/foreplay-showcase/src/noise.rs",
       "crates/foreplay-showcase/src/mesh.rs",
@@ -1691,7 +1692,7 @@
     "id": "persona-people",
     "name": "Persona people (realistic crowds and heroes)",
     "category": "character",
-    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 16 named builds with muscle definition, 62 face placement controls plus 48 draggable face points on top of the 116 face sliders, faces that follow estrogen, testosterone, age, body fat and muscle, painted everyday clothes, and loose ones that swing and fold (LooseGarment: T-shirt, baggy trousers, shoes). Any adult body model (OBJ, glTF, FBX...) becomes a slider preset with python3 scripts/people/fit_body.py. BodyScan::builtin().fit puts real bones, muscles and organs inside a person (BodyParts3D, CC BY 4.0, credit required) and surface_veins / limb_vessels run our own veins, arteries and nerves under the skin. In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
+    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 16 named builds with muscle definition, 62 face placement controls plus 48 draggable face points on top of the 116 face sliders, face animation from phones (ARKit names) and MetaHuman curve names, faces that follow estrogen, testosterone, age, body fat and muscle, painted everyday clothes, and loose ones that swing and fold (LooseGarment: T-shirt, baggy trousers, shoes). Any adult body model (OBJ, glTF, FBX...) becomes a slider preset with python3 scripts/people/fit_body.py. BodyScan::builtin().fit puts real bones, muscles and organs inside a person (BodyParts3D, CC BY 4.0, credit required) and surface_veins / limb_vessels run our own veins, arteries and nerves under the skin. MuscleRig makes the muscles shorten, thicken and tense in any pose, works out each one's effort from body weight and what the hands carry, and bulges the skin. In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
     "status": "experimental",
     "crate": "foreplay-people",
     "paths": [
@@ -1699,6 +1700,8 @@
       "crates/foreplay-persona/src/face_control",
       "crates/foreplay-persona/src/face_build.rs",
       "crates/foreplay-persona/src/face_tissue.rs",
+      "crates/foreplay-persona/src/face_curves.rs",
+      "crates/foreplay-persona/src/portrait.rs",
       "crates/foreplay-showcase/src/play/people.rs",
       "crates/foreplay-showcase/src/play/hero/person.rs",
       "crates/foreplay-showcase/src/play/crowd.rs"
@@ -1722,12 +1725,17 @@
       "FaceControls",
       "FaceBuild",
       "FaceTissue",
+      "face_curves::muscles",
+      "portrait::Scene",
       "BodyShape",
       "BodyArea",
       "BODY_TYPES",
       "body_type",
       "body_fit::fit",
-      "BodyPreset"
+      "BodyPreset",
+      "BodyScan",
+      "InnerRig",
+      "MuscleRig"
     ],
     "used_by": [
       "foreplay-showcase"
@@ -1961,7 +1969,7 @@
     "id": "rockforge",
     "name": "RockForge geology",
     "category": "world",
-    "summary": "Procedural rocks and geology: authored rock recipes cooked into fractured, weathered boulders and cliffs, rock clusters planned on terrain, terrain-bound passages and caves, glTF export. Cave and Tunnel previews are cooked as a volume with grown dripstone, floors that are never flat and baked lamp light (playable on Fernbank Island, spawn `cave`). Loose stones can be cooked as a volume with joints, wear, struck flakes and cracks, five levels of detail, a ground distance grid for scatter and a surface look without textures. CaveForge cooks caverns, lava tubes, slot canyons and mined tunnels with fallen blocks, dripstone, pools, terrain mouths and crack-free levels of detail.",
+    "summary": "Procedural rocks and geology: authored rock recipes cooked into fractured, weathered boulders and cliffs, rock clusters planned on terrain, terrain-bound passages and caves, glTF export. Cave and Tunnel previews are cooked as a volume with grown dripstone, floors that are never flat and baked lamp light (playable on Fernbank Island, spawn `cave`). Loose stones can be cooked as a volume with joints, wear, struck flakes and cracks, five levels of detail, a ground distance grid for scatter and a surface look without textures. CaveForge cooks caverns, lava tubes, slot canyons and mined tunnels (cut with picks, blasted, or changing between the two, with timber sets, roof boards and rails) with fallen blocks, dripstone, pools, terrain mouths and crack-free levels of detail.",
     "status": "shipping",
     "crate": "foreplay-core",
     "paths": [
@@ -2354,13 +2362,15 @@
     "id": "terrain",
     "name": "Terrain generation",
     "category": "world",
-    "summary": "TerrainForge: terrain graph with Merkle-cached nodes, mountain synthesis, tilted rock layers that shape cliffs, valleys and rubble, roads and BMX trails that cut the land and turn its water, rough dirt roads, dirt jumps, and a network of tracks, bike trails, animal trails and goat climbs that the land finds itself, ground colour and plant cover, hydraulic, thermal and glacial erosion, aeolian dunes, cliffs, hydrology and rivers, roads routed over the terrain with grading and roadside dressing, shore contact, local edits and a CPU/GPU compute pool.",
+    "summary": "TerrainForge, where every map starts: one call (MapConfig) grows highland, canyon, badlands or alpine land with dirt roads, bike trails and ledges. Terrain graph with Merkle-cached nodes, mountain synthesis, tilted rock layers that shape cliffs, valleys and rubble, roads and BMX trails that cut the land and turn its water, rough dirt roads, dirt jumps, and a network of tracks, bike trails, animal trails and goat climbs that the land finds itself, ground colour and plant cover, hydraulic, thermal and glacial erosion, aeolian dunes, cliffs, hydrology and rivers, roads routed over the terrain with grading and roadside dressing, shore contact, local edits and a CPU/GPU compute pool.",
     "status": "shipping",
     "crate": "foreplay-terrain",
     "paths": [
       "crates/foreplay-terrain"
     ],
     "entry": [
+      "MapConfig",
+      "GameMap",
       "TerrainGraph",
       "HeightField",
       "synthesize_mountain",
@@ -2373,7 +2383,9 @@
       "grade_terrain_with_roads",
       "GpuComputePool"
     ],
-    "used_by": [],
+    "used_by": [
+      "fernbank-island"
+    ],
     "controls": {},
     "depends": [],
     "tags": [

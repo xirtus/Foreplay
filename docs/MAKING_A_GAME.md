@@ -13,7 +13,7 @@ cd games/my-game
 cargo run --release                                                 # play
 ```
 
-You land on Fernbank Island with the whole sandbox: parkour, swimming, surfing, wingsuit and parachute, jetpack, Skate v2, cars that crush and lose panels, guns and blade with enemies, Voyager first person (V), town life with quests, Neptune water, the island renderer. `--spawn harbor|surf_beach|lookout|falls|lake|car|skydive` starts elsewhere.
+You land on a bike trail on Trail Island (Fernbank Island with its open country grown by TerrainForge: rough dirt roads, bike trails, animal trails, ledges to climb) with the whole sandbox: parkour, swimming, surfing, wingsuit and parachute, jetpack, Skate v2, cars that crush and lose panels, guns and blade with enemies, Voyager first person (V), town life with quests, Neptune water, the island renderer. `--spawn trail|plaza|harbor|surf_beach|lookout|falls|lake|car|skydive` starts elsewhere, and `--level fernbank-island` gives the older smooth island.
 
 The game folder gets:
 
@@ -25,7 +25,20 @@ The game folder gets:
 | `play-scripts/smoke.json` | Headless run with screenshots: `cargo run --release -- --play-script play-scripts/smoke.json --capture captures`. |
 | `.cargo/config.toml` | Builds into the engine's `target/` so the engine compiles once for all games. |
 
-## 2. Plugins
+## 2. The land
+
+Every map starts from TerrainForge land, never from a flat plane or bare noise:
+
+```rust
+use foreplay_terrain::landform::{MapConfig, MapPlace};
+
+let map = MapConfig { seed: 7, size_m: 800.0, ..MapConfig::new(MapPlace::Highland) }.grow()?;
+let y = map.height(400.0, 250.0);
+```
+
+`MapPlace` is `Highland`, `Canyon`, `Badlands` or `Alpine`. A map with its own shape passes it to `MapConfig::grow_on(&height_field)`; `crates/foreplay-showcase/src/wild.rs` does that for an island with a town. `map.land.paths` holds the trails and ledges, `map.land.routes` the dirt roads, `map.ground` the colours and plant cover. `routes` adds roads with pins of your own, `paths.obstacles` keeps trails away from buildings and trees, `paths.places` leads trails to a spot, `paths.sea_m` keeps them out of the water. In the editor, the terrain panel starts with the same land and **New Map** makes another. More: `docs/design/terrainforge.md`.
+
+## 3. Plugins
 
 Every engine system is described by one `plugins/<id>.fplugin` file (like an Unreal `.uplugin`): name, category, status, code paths, entry types, example code, controls, dependencies and tags. The full catalog is `docs/PLUGINS.md`.
 
@@ -38,7 +51,7 @@ cargo run -p foreplay-kit --bin fpkit -- templates
 
 Status says where the code is: `shipping` and `experimental` are in the workspace, `mac-only` is live work on the Mac not committed yet (Persona, cloth, terrain), `external` is its own repo (Neptune, Oxide).
 
-## 3. The catalog keeps up with the engine
+## 4. The catalog keeps up with the engine
 
 ```sh
 cargo run -p foreplay-kit --bin fpkit -- scan            # check
@@ -49,15 +62,15 @@ The scan checks that every plugin's files and entry types still exist (a rename 
 
 When you add, move or rename a system: add or fix its `.fplugin`, then `fpkit scan --write`. CI runs `fpkit scan --strict`. Claim big changes and post what landed on the engine hub, issue #6.
 
-## 4. Templates
+## 5. Templates
 
 `templates/<id>/template.fptemplate` picks plugins (`"skate"`, `"tag:sandbox"`, `"category:water"`, `"!jetpack"` to drop one), the start level and spawn, and a `files/` folder that is copied with `{{name}}`, `{{crate}}`, `{{engine}}`, `{{level}}`, `{{spawn}}` filled in (`.fptmpl` files lose that suffix).
 
 Today there is one full template, `sandbox`. The older folders under `templates/` (skate-sandbox, voyager-fps, hyper-rpg, neptune-aaa-starter...) are data presets without a `template.fptemplate`; `fpkit templates` lists them.
 
-## 5. What is not there yet
+## 6. What is not there yet
 
-- Levels: the runtime hosts Fernbank Island only (`foreplay_showcase::launch::LEVELS`). Next step is splitting the island out of `IslandGame` so a template can bring its own level through `WorldQuery` + `Scene`.
+- Levels: the runtime hosts Fernbank Island and Trail Island, which share one coast, town and harbour (`foreplay_showcase::launch::LEVELS`). Next step is splitting the island out of `IslandGame` so a template can bring its own level through `WorldQuery` + `Scene`.
 - Plugin switches act on player actions (the buttons of wingsuit, jetpack, surf, skate, cars, combat, town life, first person). Render and world plugins are always on in the island.
 - Persona humans and cloth are `mac-only` until Gemini's tree is committed; the sandbox picks them up automatically once their code is in the checkout.
 - The editor has no "New project from template" dialog yet; `fpkit new` is the way in.

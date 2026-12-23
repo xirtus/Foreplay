@@ -23,9 +23,15 @@ pub struct Scene {
 }
 
 impl Scene {
+    /// Fernbank Island.
     pub fn build() -> Self {
+        Self::build_level(crate::launch::LEVELS[0])
+    }
+
+    /// One of [`crate::launch::LEVELS`].
+    pub fn build_level(level: &str) -> Self {
         let t = std::time::Instant::now();
-        let layout = Layout::new();
+        let layout = crate::launch::level_layout(level);
         eprintln!("[scene] layout {:?}", t.elapsed());
         let mut content = Content::default();
         let t = std::time::Instant::now();
