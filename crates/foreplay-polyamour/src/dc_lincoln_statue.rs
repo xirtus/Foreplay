@@ -28,6 +28,7 @@ use std::f64::consts::TAU;
 
 const FT: f64 = 0.3048;
 const X: [f32; 3] = [1.0, 0.0, 0.0];
+const Y: [f32; 3] = [0.0, 1.0, 0.0];
 const Z: [f32; 3] = [0.0, 0.0, 1.0];
 
 /// Sizes in metres.
