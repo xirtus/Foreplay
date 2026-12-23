@@ -19,7 +19,7 @@
 //! model's shape: only wrap your own, CC0 or permitted adult models.
 //!
 //! Writes `OUT_DIR/NAME.fpbody` (the preset), `OUT_DIR/NAME-compare.png`
-//! (the model and our body side by side, front and side, and both outlines
+//! (the model and our body side by side, front, side and back, and both outlines
 //! on top of each other) and `OUT_DIR/NAME-report.txt`.
 
 use foreplay_people::BodyArea;
@@ -339,7 +339,7 @@ fn outline(img: &mut RgbImage, mask: &[bool], colour: [u8; 3]) {
     }
 }
 
-/// Model | ours | outlines, front row and side row.
+/// Model | ours | outlines: front, side and back rows.
 fn picture(f: &BodyFit) -> RgbImage {
     // One scale for all six views, set by height; panels widen for a
     // T-pose's arm span.
@@ -352,10 +352,17 @@ fn picture(f: &BodyFit) -> RgbImage {
     let h = f.source_profile.height_m.max(f.fitted_profile.height_m);
     let s = H as f32 * 0.92 / h;
     let w = ((2.0 * reach * s / 0.96).ceil() as u32).max(300);
-    let mut img = RgbImage::from_pixel(3 * w, 2 * H, Rgb([246, 246, 244]));
-    for (row, side) in [false, true].into_iter().enumerate() {
-        let (a, ma) = view(&f.source, side, s, w, [0.78, 0.78, 0.78]);
-        let (b, mb) = view(&f.fitted, side, s, w, [0.62, 0.74, 0.92]);
+    let mut img = RgbImage::from_pixel(3 * w, 3 * H, Rgb([246, 246, 244]));
+    // Turned round for the back row.
+    let back = |m: &FitMesh| FitMesh {
+        positions: m.positions.iter().map(|v| [-v[0], v[1], -v[2]]).collect(),
+        triangles: m.triangles.clone(),
+    };
+    let (src_back, fit_back) = (back(&f.source), back(&f.fitted));
+    for (row, side) in [false, true, false].into_iter().enumerate() {
+        let (src, fitted) = if row == 2 { (&src_back, &fit_back) } else { (&f.source, &f.fitted) };
+        let (a, ma) = view(src, side, s, w, [0.78, 0.78, 0.78]);
+        let (b, mb) = view(fitted, side, s, w, [0.62, 0.74, 0.92]);
         let mut both = RgbImage::from_pixel(w, H, Rgb([255, 255, 255]));
         outline(&mut both, &ma, [40, 40, 40]);
         outline(&mut both, &mb, [30, 110, 230]);

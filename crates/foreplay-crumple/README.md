@@ -17,6 +17,8 @@ not because somebody drew a dented version.
 | Crinoline | four-door of 1958 in two colours, upright oval grille, no post between the side windows | about 260 | 2.0 t |
 | Serge | electric police car of the twenties: battery between the sills, two motors, light bar, push bar, a screen and a hard bench for guests | about 260 | 2.0 t |
 | Loden | upright four-wheel drive wagon from the Alps: ladder frame, two live axles on coils, folded flat panels, black arches, spare wheel on the back door | about 275 | 1.9 t |
+| Burlap | long four-wheel drive wagon of the mid eighties in aluminium sheet: ladder frame, live axles on coils, windows in the shoulders of a white roof, striped doors | about 290 | 1.9 t |
+| Ripstop | short four-wheel drive of the late sixties: narrow hood between flat wings, white mask round the lamps, straight six, live axles on leaves, two back doors and a spare wheel on its own arm | about 285 | 1.8 t |
 | Chiffon | glass pyramid on wheels, 1980, three seats with the driver in the middle, gas for springs | about 240 | 1.1 t |
 | Lame | copper wedge 84 cm high, 1970, the windscreen is the door, ten lamps in one slot | about 195 | 0.85 t |
 | Tulle | white saucer, 1970, twelve cylinders under a lid with 24 holes, a canopy that slides forward | about 240 | 0.9 t |
