@@ -132,7 +132,7 @@ stays as it was. Neptune turned a sheet white wherever it ran within about a met
 on the new cliff is nearly everywhere; `set_whiteness` keeps a fifth of that. The white streaks are
 replaced by `FallsLook::drops`: loose drops that show the scene behind them upside down, with a
 dark rim, the sky on the edge and the sun as a point, as in `foreplay-raindrops`. They tear off, and
-splash up, in bursts of 24. While the picture is open (6.5 ms) a drop draws a short thread, and one
+splash up, in bursts of 24. While the picture is open (8.5 ms) a drop draws a short thread, and one
 smaller than a pixel is drawn a pixel wide at its own share, so far water glitters without turning
 to snow. Look at single drops with `--views 03f_falls_drops`.
 
