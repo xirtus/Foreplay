@@ -646,9 +646,9 @@ fn slide_over(mesh: &FaceMesh<'_>, slid: &[(usize, Vec3)], out: &mut [Vec3]) {
         let facing = Vec3::new(m.x / 57.8, 0.0, m.z / 169.0).normalize_or_zero().z;
         d.x *= smooth01(facing / 0.75);
         out[i] += d;
-        // Steep places at the temple change depth no faster than they slide.
+        // Steep places at the temple change depth no more than this.
         if let Some(z) = height(p.x + d.x, p.y + d.y, p.z) {
-            let most = 1.5 * d.length();
+            let most = 4.0 * d.length();
             out[i].z += (z - p.z).clamp(-most, most);
         }
     }

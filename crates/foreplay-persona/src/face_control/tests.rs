@@ -141,3 +141,28 @@ fn sliding_skin_stays_on_the_bone() {
     let lid = handle_position("eye_upper", Side::Left, &mean, &d).unwrap();
     assert!(lid.length() < 0.02, "{lid}");
 }
+
+#[test]
+fn moved_brows_never_fold_the_skin() {
+    let mean = mean();
+    let faces = &shape_space().faces;
+    let brows = ROWS.iter().filter(|r| r.group == Group::Brows && !matches!(r.kind, Kind::Look(_)));
+    for name in brows.map(|r| r.name) {
+        for v in [-1.5, 1.5] {
+            let mut c = FaceControls::default();
+            c.set(name, v);
+            let d = moved(&c, &mean);
+            for t in faces {
+                let m = mean[t[0] as usize];
+                // The forehead and temples, above the lids.
+                if m.z < 5.0 || !(164.0..170.0).contains(&m.y) {
+                    continue;
+                }
+                let n = |p: [Vec3; 3]| (p[1] - p[0]).cross(p[2] - p[0]);
+                let was = n(t.map(|i| mean[i as usize]));
+                let is = n(t.map(|i| mean[i as usize] + d[i as usize]));
+                assert!(was.dot(is) > 0.0 || was.length() < 1e-4, "{name}={v} folds at {m}");
+            }
+        }
+    }
+}

@@ -112,7 +112,8 @@ const fn row(
 const NOSE: (Vec3, Vec3) = (v(0.0, 159.6, 14.0), v(3.0, 3.9, 5.0));
 const MOUTH: (Vec3, Vec3) = (v(0.0, 155.7, 13.4), v(4.3, 2.9, 5.0));
 const JAW: (Vec3, Vec3) = (v(0.0, 152.6, 8.5), v(9.5, 5.2, 12.5));
-const BROW: (Vec3, Vec3) = (v(3.7, 164.75, 12.0), v(3.9, 2.0, 6.0));
+// Wide enough that the skin around a strongly moved brow never folds over.
+const BROW: (Vec3, Vec3) = (v(3.6, 165.8, 12.0), v(4.0, 3.1, 6.5));
 const EAR: (Vec3, Vec3) = (v(8.0, 159.6, 2.4), v(2.4, 4.6, 3.6));
 
 pub(super) const ROWS: [Row; 62] = [
@@ -133,9 +134,9 @@ pub(super) const ROWS: [Row; 62] = [
     row("chin_cleft", Group::Jaw, "smooth", "cleft", Kind::OneWay(&[patch(v(0.0, 151.75, 13.5), v(0.5, 1.15, 1.6), 0.0, Act::Shift(v(0.0, 0.0, -0.22)))])),
     row("chin_drop", Group::Jaw, "raised", "low", Kind::Pair(&[patch(v(0.0, 151.2, 12.4), v(2.7, 2.2, 3.6), 0.35, Act::Shift(v(0.0, -0.45, 0.0)))])),
     // The brow's hair and skin slide over the bone.
-    row("brow_up", Group::Brows, "low", "high", Kind::Pair(&[patch(BROW.0, BROW.1, 0.5, Act::Slide(0.0, 0.6))])),
-    row("brow_apart", Group::Brows, "close", "apart", Kind::Pair(&[patch(BROW.0, BROW.1, 0.5, Act::Slide(0.5, 0.0))])),
-    row("brow_turn", Group::Brows, "tails low", "tails high", Kind::Pair(&[patch(BROW.0, BROW.1, 0.5, Act::SlideTurn(0.16))])),
+    row("brow_up", Group::Brows, "low", "high", Kind::Pair(&[patch(BROW.0, BROW.1, 0.35, Act::Slide(0.0, 0.6))])),
+    row("brow_apart", Group::Brows, "close", "apart", Kind::Pair(&[patch(BROW.0, BROW.1, 0.35, Act::Slide(0.5, 0.0))])),
+    row("brow_turn", Group::Brows, "tails low", "tails high", Kind::Pair(&[patch(BROW.0, BROW.1, 0.35, Act::SlideTurn(0.16))])),
     row("brow_inner_up", Group::Brows, "inner end low", "inner end high", Kind::Pair(&[patch(v(1.9, 164.7, 13.0), v(1.9, 1.8, 3.0), 0.2, Act::Slide(0.0, 0.42))])),
     row("brow_arch", Group::Brows, "straight", "arched", Kind::Pair(&[patch(v(4.1, 164.9, 12.4), v(1.9, 1.9, 3.0), 0.15, Act::Slide(0.0, 0.42))])),
     row("brow_arch_out", Group::Brows, "arch inward", "arch outward", Kind::Pair(&[
@@ -143,7 +144,7 @@ pub(super) const ROWS: [Row; 62] = [
         patch(v(3.1, 164.8, 12.8), v(1.6, 1.9, 3.0), 0.1, Act::Slide(0.0, -0.26)),
     ])),
     row("brow_tail_up", Group::Brows, "tail low", "tail high", Kind::Pair(&[patch(v(5.6, 164.5, 11.0), v(2.0, 1.9, 4.0), 0.2, Act::Slide(0.0, 0.42))])),
-    row("brow_long", Group::Brows, "short", "long", Kind::Pair(&[patch(v(3.9, 164.75, 11.8), v(3.9, 2.0, 6.0), 0.55, Act::SlideStretch(0.13))])),
+    row("brow_long", Group::Brows, "short", "long", Kind::Pair(&[patch(v(3.8, 164.9, 11.8), v(3.6, 2.6, 6.0), 0.4, Act::SlideStretch(0.13))])),
     row("brow_thick", Group::Brows, "fine", "bushy", Kind::Look(LookPart::BrowThick)),
     row("brow_dense", Group::Brows, "sparse", "dense", Kind::Look(LookPart::BrowDense)),
     row("brow_tail_drop", Group::Brows, "level tail", "falling tail", Kind::Look(LookPart::BrowTailDrop)),
