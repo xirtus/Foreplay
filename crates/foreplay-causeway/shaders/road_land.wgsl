@@ -8,12 +8,40 @@
 // Goes with road_light.wgsl, whose `V` holds the grid: V.lie = low corner x, z, cell (m), -;
 // V.right.w = points a side, 0 where there is no land.
 
-struct Plot { h: f32, u: f32, s: f32, water: f32, share: u32, bare: u32, path: u32, worn: u32 }  // share: hard, tone, green, loose; path: across, along; worn: half width, wear, pressed, who; bare: bare rock, and how far from the middle of a wheel rut, in 2 m
+struct Plot { h: f32, u: f32, s: f32, water: f32, share: u32, bare: u32, path: u32, worn: u32 }  // share: hard, tone, green, loose; path: across, along; worn: half width, wear, pressed, who; bare: bare rock, and how far from the middle of a wheel rut, in 2 m; between them which 64 m of the tape of rides, from 1
 @group(0) @binding(7) var<storage, read> plots: array<Plot>;
+// The last four riders, a place every 0.25 m: both tyres across in 2 m; press in 4, brakes, skid.
+@group(0) @binding(8) var<storage, read> tape: array<vec2<u32>>;
+
+struct Wheels { front: f32, rear: f32, press: f32, brake: f32, skid: f32 }
+fn wheels_at(ride: f32, rider: u32) -> Wheels {
+    let last = arrayLength(&tape) / 4u - 1u;
+    let i = min(u32(ride), last);
+    let a = tape[i * 4u + rider];
+    let b = tape[min(i + 1u, last) * 4u + rider];
+    let t = fract(ride);
+    let x = mix(unpack2x16snorm(a.x), unpack2x16snorm(b.x), t) * 2.0;
+    let y = mix(unpack4x8unorm(a.y), unpack4x8unorm(b.y), t);
+    return Wheels(x.x, x.y, y.x * 4.0, y.y, y.z);
+}
+
+// One knobbly tyre `v` m beside its middle, `s` m along: x how deep the ground is pressed, 0..1
+// with the knobs at 1, y how much of the width it covers. `kind`: which pattern it has.
+fn bike_tyre(v: f32, s: f32, kind: u32, px: f32) -> vec2<f32> {
+    let pitch = select(0.0135, 0.0118, kind % 2u == 1u);
+    let row = floor(abs(v) / pitch + 0.5);
+    // rows set off by half, or arrows that point ahead
+    let shift = select(0.5 * (row % 2.0), abs(v) * 17.0, kind % 2u == 1u);
+    let along = fract(s / (0.029 + 0.003 * f32(kind)) + shift) - 0.5;
+    let near = keep(0.010, px);
+    let knob = ss(0.34, 0.20, abs(along)) * ss(0.43, 0.27, abs(abs(v) / pitch - row));
+    let wide = ss(0.031, 0.025, abs(v));
+    return vec2<f32>(wide * mix(0.55, 0.22 + 0.78 * knob, near), wide);
+}
 
 // A small path at `q` (across, along): what bikes, animals and climbers leave in the earth.
 // `worn`: half width, wear, pressed, who.
-fn trail_skin(p: vec2<f32>, q: vec2<f32>, worn: vec4<f32>, px: f32, earth: vec3<f32>) -> Skin {
+fn trail_skin(p: vec2<f32>, q: vec2<f32>, worn: vec4<f32>, px: f32, earth: vec3<f32>, ride: f32) -> Skin {
     let bike = worn.w > 0.5 && worn.w < 1.5;
     let animal = worn.w > 1.5 && worn.w < 2.5;
     let edge = abs(q.x) / max(worn.x, 0.1);
@@ -27,7 +55,62 @@ fn trail_skin(p: vec2<f32>, q: vec2<f32>, worn: vec4<f32>, px: f32, earth: vec3<
     c *= 1.0 - 0.28 * ss(0.10, 0.45, fb(vec3<f32>(p * 0.7, 73.0)));
     var b = gravel_bed(p, px, select(0.030, 0.042, bike), stony, 0.35 + 0.5 * press, c, 9u);
     var h = 0.016 * fb(vec3<f32>(p * 3.1, 74.0)) + 0.006 * fb(vec3<f32>(p * 13.0, 75.0)) * keep(0.05, px);
-    if (bike) {
+    if (bike && ride >= 0.0) {
+        let s = ride * 0.25;
+        // where nobody rolled for a while the wind has been: the older the ride, the more is gone
+        var press4 = 0.0;
+        var brakes = 0.0;
+        var groove = 0.0;
+        var landed = 0.0;
+        for (var k = 0u; k < 4u; k++) {
+            let w = wheels_at(ride, k);
+            let down = min(w.press, 1.0);
+            press4 += 0.25 * down;
+            brakes += 0.25 * w.brake * down;
+            let u = (q.x - w.rear) / 0.055;
+            groove += 0.25 * down * exp(-u * u);
+            landed += 0.25 * max(w.press - 1.0, 0.0) * exp(-0.3 * u * u);
+        }
+        // the rut that all of them share, polished at its bottom, with a soft rim
+        h -= press * (0.052 * groove + 0.030 * landed) - 0.006 * press * ss(0.05, 0.25, groove) * ss(0.6, 0.3, groove);
+        b.h *= 1.0 - 0.75 * press * clamp(groove * 1.6 + landed, 0.0, 1.0);
+        b.c = mix(b.c, c * (1.0 + 0.12 * dust), 0.7 * press * clamp(groove * 1.5 + landed, 0.0, 1.0));
+        // washboard where they brake, short waves with sharp crests
+        let wave = sin(s * 12.5 + 1.6 * vn(vec3<f32>(p * 1.3, 4.0)));
+        h += 0.026 * brakes * press * (wave + 0.25 * wave * wave) * ss(1.1, 0.5, edge);
+        for (var k = 3; k >= 0; k--) {
+            let w = wheels_at(ride, u32(k));
+            let f = f32(k);
+            let old = f / 4.0;
+            let left = ss(-0.45 + 0.60 * old, -0.10 + 0.75 * old, vn(vec3<f32>(s * 0.55, f * 7.0, 78.0)) + 0.35 * vn(vec3<f32>(p * 5.0, 79.0 + f)));
+            let there = left * ss(0.0, 0.4, w.press) * mix(1.0, 0.55, old) * (0.35 + 0.65 * press);
+            let deep = 0.0050 + 0.0045 * min(w.press, 2.5);
+            // small wobbles of the bars
+            let v1 = q.x - w.front - 0.012 * vn(vec3<f32>(s * 1.9, f * 5.0, 80.0));
+            let v2 = q.x - w.rear - 0.007 * vn(vec3<f32>(s * 1.9, f * 5.0, 80.0));
+            // earth crumbles: no knob leaves the same mark twice
+            let rough = vec2<f32>(vn(vec3<f32>(p * 95.0, 83.0 + f)), vn(vec3<f32>(p * 95.0, 93.0 + f))) * 0.0026;
+            let held = clamp(0.72 + 0.75 * vn(vec3<f32>(p * 34.0, 84.0 + f)) + 0.4 * vn(vec3<f32>(p * 7.0, 85.0)), 0.12, 1.1);
+            // a sliding wheel digs a wide smooth trough and throws the dirt to both sides
+            let wide = 1.0 + 0.9 * w.skid;
+            let rear = bike_tyre(v2 / wide + rough.x, s + rough.y, u32(k), px);
+            let front = bike_tyre(v1 + rough.x, s + 0.4 + rough.y, u32(k), px) * (1.0 - rear.y);
+            let slide = w.skid * rear.y;
+            let dug = front.x * (1.0 - 0.8 * w.skid) + mix(rear.x, 0.9 * rear.y, w.skid) * (1.0 + 1.6 * w.skid);
+            h -= there * dug * deep * held;
+            let scratch = fb(vec3<f32>(v2 * 260.0, s * 3.0, 81.0 + f)) * keep(0.004, px);
+            h += there * slide * 0.0016 * scratch;
+            // a lip of pushed dirt along each edge
+            let lip = max(ss(0.016, 0.0, abs(abs(v2) - 0.036 * wide)) * (1.0 + 2.5 * w.skid), 0.7 * ss(0.014, 0.0, abs(abs(v1) - 0.036)) * (1.0 - rear.y));
+            h += there * lip * 0.0022 * min(w.press, 2.0) * keep(0.012, px);
+            // freshly turned earth is darker, the dust between the knobs stays pale
+            b.c *= 1.0 - there * held * (0.21 - 0.15 * old) * max(max(front.x, rear.x), slide);
+        }
+        // clods that skids and landings threw aside
+        let thrown = clamp(landed * 1.5 + brakes * 0.8, 0.0, 1.0) * press;
+        let crumb = ss(0.42, 0.75, vn(vec3<f32>(p * 38.0, 82.0)) * 0.5 + 0.5) * keep(0.02, px);
+        h += 0.007 * thrown * crumb * ss(1.6, 0.4, edge) * (1.0 - clamp(groove * 2.0, 0.0, 1.0));
+    } else if (bike) {
         // the line everyone rides, a finger deep, wanders from side to side
         let line = 0.45 * worn.x * vn(vec3<f32>(q.y * 0.42, 1.0, 76.0));
         let u = (q.x - line) / (0.30 * worn.x + 0.03);
@@ -116,8 +199,8 @@ fn land_skin(p: vec2<f32>, px: f32) -> Lay {
             let q = plots[(i32(m.y) + j - 1) * n + i32(m.x) + i - 1];
             let w = wx[i] * wz[j];
             land += q.h * w;
-            bare += unpack2x16unorm(q.bare).x * w;
-            wheel += unpack2x16snorm(q.bare).y * 2.0 * w;
+            bare += unpack4x8unorm(q.bare).x * w;
+            wheel += f32(bitcast<i32>(q.bare) >> 20u) / 2047.0 * 2.0 * w;
             fall += q.h * vec2<f32>(dx[i] * wz[j], wx[i] * dz[j]);
             share += unpack4x8unorm(q.share) * w;
             if (q.water > -50.0) { wet += vec2<f32>(q.water, 1.0) * w; }
@@ -135,6 +218,9 @@ fn land_skin(p: vec2<f32>, px: f32) -> Lay {
     if (hi - lo > 1.0) { way = vec2<f32>(mid.u, mid.s); }
     let own = unpack4x8unorm(mid.worn);
     if (wide_ - close > 0.7) { path = trail_at(mid.path); }
+    let lengths = (mid.bare >> 8u) & 4095u;
+    let mark = trail_at(mid.path).y;
+    let ride = select(-1.0, max((f32(lengths) - 1.0) * 256.0 + (fract(mark / 64.0) * 64.0 + path.y - mark) * 4.0, 0.0), lengths > 0u);
     worn = vec4<f32>(own.x * 2.0, worn.y, worn.z, round(own.w * 4.0));
     let steep = length(fall) / V.lie.z;
     let hard = share.x;
@@ -176,7 +262,7 @@ fn land_skin(p: vec2<f32>, px: f32) -> Lay {
     let fray = 0.16 * fb(vec3<f32>(p * 5.0, 81.0)) + 0.10 * fb(vec3<f32>(p * 23.0, 82.0)) * keep(0.03, px);
     let trail = ss(0.10, 0.42, press + fray * ss(0.0, 0.1, press)) * step(0.01, worn.x) * ss(1.9, 1.4, abs(path.x) / max(worn.x, 0.1)) * (1.0 - ss(0.1, 0.4, bare)) * (1.0 - 0.75 * sod);
     if (trail > 0.0) {
-        let r = trail_skin(p, path, worn, px, earth);
+        let r = trail_skin(p, path, worn, px, earth, ride);
         o.h = mix(o.h, r.h, trail);
         o.c = mix(o.c, r.c, trail);
         o.rough = mix(o.rough, r.rough, trail);

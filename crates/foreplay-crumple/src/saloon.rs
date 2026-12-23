@@ -361,8 +361,12 @@ pub(crate) struct Room {
 }
 
 pub(crate) fn inside(b: &mut Bench, o: &Body, l: &Lines, f: &Frame, k: &Room) {
+    inside_with(b, o, l, f, k, None);
+}
+
+/// The same, with a dash, console and steering wheel of the car's own.
+pub(crate) fn inside_with(b: &mut Bench, o: &Body, l: &Lines, f: &Frame, k: &Room, own: Option<&dyn Fn(&mut Bench)>) {
     let c = |x: f32, y: f32, z: f32| o.c(x, y, z);
-    let soft = plastic();
     b.stage = 5;
     // the wall behind the seat, and the shelf under the rear window
     let [bx, bh, deep, tall, wide] = k.bench;
@@ -400,7 +404,33 @@ pub(crate) fn inside(b: &mut Bench, o: &Body, l: &Lines, f: &Frame, k: &Room) {
     b.rides("pillar trim ~", lined(&f.pillar[1..], 0.050), Finish::Lining, 0.4, "screen pillar ~");
     b.rides("rear pillar trim ~", Mesh::grid(20, 20, |s, t| { let z = shelf + 0.02 + (l.back[1][1] - 0.05 - shelf) * s; let x0 = l.glass2.iter().chain(l.quarter).filter(|p| p[1] > l.belt).map(|p| p[0]).fold(f32::MIN, f32::max); let e = l.back[0][0] + (l.back[1][0] - l.back[0][0]) * ((z - l.back[0][1]) / (l.back[1][1] - l.back[0][1])).clamp(0.0, 1.0) - 0.15; let x = x0 + 0.02 + (e - x0 - 0.02).max(0.02) * t; c(x, o.wall(x, z, 0.060), z) }), Finish::Lining, 0.6, "body side ~");
 
-    // the dash
+    let [dx, dz, _] = k.dash;
+    let y0 = k.chair.y;
+    match own {
+        Some(own) => own(b),
+        None => plain_dash(b, o, l, f, k),
+    }
+    fam::pedals(b, "bulkhead", c(f.fire + 0.350, y0 - 0.015, f.floor + 0.185), k.clutch);
+    let hx = (f.cowl[0] + dx) * 0.5 - 0.050;
+    b.lump("heater box", boxed(c(hx, -0.080, dz - 0.200), [0.240, 0.110, 0.080], 0.03).with(&turned(c(hx, -0.400, dz - 0.200), Vec3::X, &[[0.0, 0.0], [0.0, 0.078], [0.14, 0.078], [0.14, 0.0]], 36)), Finish::Black, 10.0, "heater box");
+    b.bolt("heater box", "bulkhead", c(f.cowl[0] - 0.05, 0.160, dz - 0.200), 5.0);
+    let hx = l.screen[1][0];
+    let up = o.top(hx + 0.060, 0.0, -0.045);
+    b.rides("cabin mirror", boxed(up + Vec3::new(0.0, -0.075, 0.010), [0.112, 0.028, 0.012], 0.010).with(&rod(up + Vec3::new(0.0, -0.065, 0.015), up + Vec3::new(0.0, 0.010, 0.035), 0.006)), Finish::Black, 0.4, "roof");
+    b.rides("sun visors", [-0.30f32, 0.30].iter().fold(Mesh::default(), |g, y| g.with(&boxed(Vec3::ZERO, [0.180, 0.066, 0.009], 0.008).turned(Quat::from_rotation_x(-1.05)).moved(o.top(hx + 0.110, *y, -0.052)))), Finish::Lining, 0.8, "roof");
+    let mid = (l.screen[1][0] + l.back[1][0]) * 0.5;
+    b.rides("roof lamp", boxed(o.top(mid, 0.0, -0.045), [0.050, 0.010, 0.032], 0.008), Finish::LampGlass, 0.2, "roof");
+    b.rides("grab handles ~", Mesh::tube(&path(&[o.top(mid + 0.32, l.gutter - 0.06, -0.045), o.top(mid + 0.35, l.gutter - 0.07, -0.085), o.top(mid + 0.47, l.gutter - 0.07, -0.085), o.top(mid + 0.50, l.gutter - 0.06, -0.045)], 0.01), 0.008, 12), Finish::Lining, 0.2, "roof");
+    let p = f.centre;
+    let sh = |i: usize, d: f32, back: f32| { let [x, z] = p[i]; c(x - back, o.wall(x, z, d), z) };
+    fam::belt(b, "front belt ~", "centre post ~", &[sh(p.len() - 1, 0.095, 0.0) - Vec3::Y * 0.05, sh(2, 0.105, 0.0), sh(1, 0.110, 0.0), sh(0, 0.110, 0.0)]);
+    fam::belt(b, "rear belt ~", "rear seat wall", &[c(wall + 0.10, 0.500, shelf - 0.02), c(bx + 0.13, 0.460, bh + 0.35), c(bx + 0.02, 0.360, bh + 0.06)]);
+}
+
+/// A shelf with a hood over two or three dials, a radio in the middle, and a wheel to match.
+fn plain_dash(b: &mut Bench, o: &Body, l: &Lines, f: &Frame, k: &Room) {
+    let c = |x: f32, y: f32, z: f32| o.c(x, y, z);
+    let soft = plastic();
     let [dx, dz, dw] = k.dash;
     let y0 = k.chair.y;
     let front = l.screen[0][0] + 0.010;
@@ -451,21 +481,6 @@ pub(crate) fn inside(b: &mut Bench, o: &Body, l: &Lines, f: &Frame, k: &Room) {
     fam::helm(b, &Helm { mid: hub, axis, r: wr, spokes: k.spokes, pad: k.pad, foot, toe });
     b.bolt_once("steering column", "dash", (hub + foot) * 0.5, 7.0);
     b.bolt_once("steering column", "bulkhead", toe, 5.0);
-    fam::pedals(b, "bulkhead", c(f.fire + 0.350, y0 - 0.015, f.floor + 0.185), k.clutch);
-    let hx = (f.cowl[0] + dx) * 0.5 - 0.050;
-    b.lump("heater box", boxed(c(hx, -0.080, dz - 0.200), [0.240, 0.110, 0.080], 0.03).with(&turned(c(hx, -0.400, dz - 0.200), Vec3::X, &[[0.0, 0.0], [0.0, 0.078], [0.14, 0.078], [0.14, 0.0]], 36)), Finish::Black, 10.0, "heater box");
-    b.bolt("heater box", "bulkhead", c(f.cowl[0] - 0.05, 0.160, dz - 0.200), 5.0);
-    let hx = l.screen[1][0];
-    let up = o.top(hx + 0.060, 0.0, -0.045);
-    b.rides("cabin mirror", boxed(up + Vec3::new(0.0, -0.075, 0.010), [0.112, 0.028, 0.012], 0.010).with(&rod(up + Vec3::new(0.0, -0.065, 0.015), up + Vec3::new(0.0, 0.010, 0.035), 0.006)), Finish::Black, 0.4, "roof");
-    b.rides("sun visors", [-0.30f32, 0.30].iter().fold(Mesh::default(), |g, y| g.with(&boxed(Vec3::ZERO, [0.180, 0.066, 0.009], 0.008).turned(Quat::from_rotation_x(-1.05)).moved(o.top(hx + 0.110, *y, -0.052)))), Finish::Lining, 0.8, "roof");
-    let mid = (l.screen[1][0] + l.back[1][0]) * 0.5;
-    b.rides("roof lamp", boxed(o.top(mid, 0.0, -0.045), [0.050, 0.010, 0.032], 0.008), Finish::LampGlass, 0.2, "roof");
-    b.rides("grab handles ~", Mesh::tube(&path(&[o.top(mid + 0.32, l.gutter - 0.06, -0.045), o.top(mid + 0.35, l.gutter - 0.07, -0.085), o.top(mid + 0.47, l.gutter - 0.07, -0.085), o.top(mid + 0.50, l.gutter - 0.06, -0.045)], 0.01), 0.008, 12), Finish::Lining, 0.2, "roof");
-    let p = f.centre;
-    let sh = |i: usize, d: f32, back: f32| { let [x, z] = p[i]; c(x - back, o.wall(x, z, d), z) };
-    fam::belt(b, "front belt ~", "centre post ~", &[sh(p.len() - 1, 0.095, 0.0) - Vec3::Y * 0.05, sh(2, 0.105, 0.0), sh(1, 0.110, 0.0), sh(0, 0.110, 0.0)]);
-    fam::belt(b, "rear belt ~", "rear seat wall", &[c(wall + 0.10, 0.500, shelf - 0.02), c(bx + 0.13, 0.460, bh + 0.35), c(bx + 0.02, 0.360, bh + 0.06)]);
 }
 
 // ---- works lying along the car ----

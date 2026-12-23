@@ -17,6 +17,7 @@
 //! clock, so it runs on a server, in a browser and in a replay.
 
 pub mod cast;
+pub mod clues;
 pub mod cradle;
 pub mod drives;
 pub mod hunt;

@@ -51,6 +51,8 @@ pub mod breathing;
 pub mod circulation;
 pub mod fatigue;
 pub mod gas;
+#[cfg(feature = "people")]
+pub mod people;
 #[cfg(feature = "skin")]
 pub mod skin;
 pub mod subject;
@@ -235,8 +237,8 @@ pub struct BodyMotion {
     pub pump: f32,
     /// Panting, 0..1: parted lips, wide nostrils.
     pub pant: f32,
-    /// How firm the working flesh is, 0 slack .. 1 braced. Soft tissue swings
-    /// less where this is high: pass it to Jiggle.
+    /// How firm the working flesh is, 0 slack .. 1 braced. One number for
+    /// the whole body; for Jiggle use the tension from the `people` feature.
     pub firmness: f32,
 }
 
@@ -457,6 +459,7 @@ impl Physiology {
             bleeding_l_s: doing.bleeding_l_s,
             fluid_l_s: doing.fluid_l_s,
             core_c: self.core_c,
+            low_oxygen: (0.97 - self.sao2).max(0.0) * (1.0 - doing.hold_breath.clamp(0.0, 1.0)),
         };
         self.blood.step(dt, &who, &d);
         self.haemoglobin = who.hb_g_dl() * (self.blood.rest_blood_hb_factor());
@@ -611,34 +614,9 @@ impl Physiology {
         self.beat_phase = (self.beat_phase + dt * self.blood.heart_bpm / 60.0).fract();
     }
 
-    /// How firm the flesh is on Jiggle's own scale, where 1 is an ordinary
-    /// relaxed body: hand it to `JiggleControls::firmness`, which squares it
-    /// into the spring stiffness. A braced body comes out near 1.9, so its
-    /// soft tissue is about three and a half times stiffer and barely swings;
-    /// a body that has gone slack after long work comes out near 0.75 and
-    /// swings further than it did fresh. The per-vertex `tension` Jiggle also
-    /// takes still comes from the muscle rig, which knows which muscle is
-    /// pulling; this is the whole-body part the rig cannot see.
-    #[must_use]
-    pub fn jiggle_firmness(&self) -> f32 {
-        let braced: f32 = Group::ALL
-            .iter()
-            .map(|g| self.fatigue[*g].active)
-            .fold(0.0, f32::max);
-        let tired: f32 = Group::ALL
-            .iter()
-            .map(|g| self.fatigue[*g].tired)
-            .fold(0.0, f32::max);
-        let gone = (0.6 * tired + 0.4 * self.fatigue.whole_body).clamp(0.0, 1.0);
-        // Whole-body work recruits each group to about a third of what it
-        // could hold on its own, so firmness is well along by then; a
-        // deliberate brace or a hard hold takes it the rest of the way.
-        (0.95 + 1.05 * smooth(0.0, 0.45, braced.clamp(0.0, 1.0)) - 0.2 * gone).max(0.4)
-    }
-
     /// How hard one group of muscles is holding now, 0 slack .. 1 all it has.
-    /// This is what makes that part of the body firm; Jiggle and the muscle
-    /// rig both read it.
+    /// This is what makes that part of the body firm. For tension under each
+    /// point of the skin, see the `people` feature.
     #[must_use]
     pub fn bracing(&self, group: Group) -> f32 {
         self.fatigue[group].active.clamp(0.0, 1.0)

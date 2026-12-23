@@ -383,6 +383,8 @@ fn thin_air_is_answered_by_breathing_harder() {
         high.breath.moved() > low.breath.moved() * 1.1,
         "should breathe more"
     );
+    let faster = high.blood.heart_bpm - low.blood.heart_bpm;
+    assert!((8.0..22.0).contains(&faster), "pulse up by {faster}");
     assert!(
         (26.0..36.0).contains(&high.paco2),
         "carbon dioxide {}",
@@ -622,40 +624,5 @@ fn fitness_shows_in_the_numbers() {
         "{} vs {}",
         fit.lactate_mmol,
         unfit.lactate_mmol
-    );
-}
-
-/// Tensed flesh is firmer than slack flesh, and flesh that has given out is
-/// slacker than flesh that never worked. Jiggle squares this number into its
-/// spring stiffness, so the braced body must come out well above 1 and the
-/// spent body below the rested one.
-#[test]
-fn bracing_makes_the_flesh_firm_and_fatigue_softens_it() {
-    let who = Subject::trained_man();
-    let rested = after(who, &[(2.0, Activity::rest())]).jiggle_firmness();
-    let braced = after(
-        who,
-        &[
-            (0.5, Activity::rest()),
-            (0.5, Activity::at_intensity(&who, 0.9)),
-        ],
-    )
-    .jiggle_firmness();
-    let spent = after(
-        who,
-        &[
-            (0.5, Activity::rest()),
-            (12.0, Activity::at_intensity(&who, 0.95)),
-        ],
-    )
-    .jiggle_firmness();
-    assert!(
-        (0.9..1.1).contains(&rested),
-        "a resting body should be ordinary: {rested}"
-    );
-    assert!(braced > 1.5, "a braced body should be firm: {braced}");
-    assert!(
-        spent < braced,
-        "a spent body should be slacker than a fresh braced one: {spent} vs {braced}"
     );
 }

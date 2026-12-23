@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 foreplay-skin = { path = "../foreplay-skin", optional = true }
+foreplay-people = { path = "../foreplay-people", optional = true }
 
 [lints]
 workspace = true
@@ -18,3 +19,5 @@ workspace = true
 default = ["skin"]
 # Drive living skin (heat, sweat, flush, veins) from this model.
 skin = ["dep:foreplay-skin"]
+# Take effort from a person's muscle rig and give Jiggle its tension.
+people = ["dep:foreplay-people"]

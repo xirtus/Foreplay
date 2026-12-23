@@ -169,7 +169,7 @@ Start there. Older sets stay as they are, so a game keeps its faces.
 
 `people_bridge::persona_person(&PersonRecipe::random(seed))` makes anyone else. A `FaceRange` places each person
 between women and men, young and old, lean and heavy, over scanned head shapes; the features lean toward groups that
-the skin tone is common in, and most people run fair to tan. All 116 `FaceSculpt` controls work on
+the skin tone is common in, and most people run fair to tan. All 117 `FaceSculpt` controls work on
 top of any face. `EyeShape` is `Almond` (women), `Level` (men) or `Round` (the older sets). No outside mesh, texture
 or morph data beyond the notices in `crates/foreplay-people` is in them.
 

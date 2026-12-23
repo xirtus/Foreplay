@@ -211,6 +211,15 @@ const SINK: f32 = 0.42;
 /// How much of it one step gets them out again, metres.
 const CLIMB: f32 = 0.24;
 
+/// How fast someone on foot turns, radians a second.
+const TURN: f32 = 5.0;
+
+/// The short way round from one direction to another, radians.
+pub fn turn_to(from: f32, to: f32) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    (to - from + PI).rem_euclid(TAU) - PI
+}
+
 /// Someone on foot. Whoever keeps going stays near the top: each step starts high and has only its
 /// own moment to sink in. Whoever stops goes down until the sand holds them.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -242,7 +251,12 @@ impl Wader {
 
     /// Share of the free pace that is left this deep.
     pub fn ease(&self) -> f32 {
-        1.0 / (1.0 + (self.down / 0.30).powi(2))
+        (1.0 / (1.0 + (self.down / 0.30).powi(2))).max(0.22)
+    }
+
+    /// One hard pull to get out, for a player who asks for it.
+    pub fn pull(&mut self) {
+        self.down = (self.down - 0.13).max(0.0);
     }
 
     /// Goes on for `dt` seconds (up to a tenth) with the velocity `go` in mind, m/s on firm ground.
@@ -254,11 +268,12 @@ impl Wader {
         }
         let want = go[0].hypot(go[1]);
         let pace = if want > 0.05 {
-            self.facing = go[1].atan2(go[0]);
+            // a body comes round quickly, not at once, and slower when it is stuck deep
+            self.facing += turn_to(self.facing, go[1].atan2(go[0])).clamp(-TURN * dt, TURN * dt) * self.ease();
             // uphill is slow, and on a slip face for every step up they slide half of it down
-            let u = [go[0] / want, go[1] / want];
+            let u = [self.facing.cos(), self.facing.sin()];
             let rise = (sand.height(self.at[0] + u[0], self.at[1] + u[1]) - sand.height(self.at[0] - u[0], self.at[1] - u[1])) * 0.5;
-            want * self.ease() * (1.0 - 1.1 * rise).clamp(0.25, 1.25)
+            want * self.ease() * (1.0 - 1.1 * rise).clamp(0.45, 1.25)
         } else {
             0.0
         };

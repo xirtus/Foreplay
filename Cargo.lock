@@ -2369,6 +2369,7 @@ dependencies = [
 name = "foreplay-physiology"
 version = "0.1.0"
 dependencies = [
+ "foreplay-people",
  "foreplay-skin",
 ]
 
@@ -2449,6 +2450,7 @@ dependencies = [
  "bytemuck",
  "foil-core",
  "foreplay-core",
+ "foreplay-fauna",
  "foreplay-ir",
  "foreplay-people",
  "foreplay-persona",
@@ -2573,11 +2575,15 @@ version = "1.1.0"
 dependencies = [
  "bevy_math",
  "bytemuck",
+ "console_error_panic_hook",
  "cpal",
  "egui",
  "egui-wgpu",
  "foreplay-anatomy",
+ "foreplay-fauna",
+ "foreplay-ground",
  "foreplay-lattice",
+ "foreplay-motion",
  "foreplay-people",
  "foreplay-persona",
  "foreplay-polyamour",
@@ -2588,6 +2594,9 @@ dependencies = [
  "libm",
  "naga",
  "pollster",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "wgpu",
  "winit",
 ]
