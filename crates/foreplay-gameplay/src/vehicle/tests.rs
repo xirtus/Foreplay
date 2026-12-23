@@ -1393,8 +1393,10 @@ fn locker_climbs_where_an_open_axle_spins_a_lifted_wheel() {
         let mut car = new_car(&w, VehicleArchetype::Outlander4x4);
         car.crawl.auto = false;
         car.crawl.low_range = lock;
-        drive(&mut car, &w, 10.0, |_| VehicleInput {
+        // the driver keeps it straight: the side that grips pulls the car round
+        drive(&mut car, &w, 10.0, |c| VehicleInput {
             throttle: 0.8,
+            steer: (2.0 * c.yaw() + 0.5 * c.pos.x).clamp(-1.0, 1.0),
             ..Default::default()
         });
         car.pos.z
@@ -1492,4 +1494,98 @@ fn rolls_over_a_step_up_to_the_wheel_radius_without_a_kick() {
             car.pos.z
         );
     }
+}
+
+#[test]
+fn a_burnout_smokes_heats_the_driven_tyres_and_in_the_end_bursts_one() {
+    let w = TestWorld::flat();
+    let mut car = new_car(&w, VehicleArchetype::VanguardMuscle);
+    let both = |_: &Vehicle| VehicleInput {
+        throttle: 1.0,
+        brake: 0.6,
+        ..Default::default()
+    };
+    drive(&mut car, &w, 5.0, both);
+    let turning = |c: &Vehicle, i: usize| c.wheels[i].omega * c.spec.wheel_radius_m;
+    assert!(car.vel.length() < 1.0, "the front holds it: {:?}", car.vel);
+    assert!(turning(&car, 2) > 10.0 && turning(&car, 0).abs() < 1.0);
+    let (rear, front) = (&car.tyres[2], &car.tyres[0]);
+    assert!(rear.smoke > 0.8 && front.smoke < 0.05);
+    assert!(rear.tread_c > 100.0 && front.tread_c < 40.0, "{}", rear.tread_c);
+    // greasy when it drives off, back again once it has cooled
+    let size = car.tyre_size();
+    let hot = rear.grip(&size, 1.0, 5.0, 0.0);
+    assert!(hot < 0.95, "{hot}");
+    let mut away = car.clone();
+    drive(&mut away, &w, 40.0, |c| VehicleInput {
+        throttle: if c.vel.length() < 15.0 { 0.3 } else { 0.0 },
+        ..Default::default()
+    });
+    assert!(away.tyres[2].grip(&size, 1.0, 5.0, 0.0) > 0.98);
+    assert_eq!(away.tyres[2].smoke.round(), 0.0);
+    // nobody lifts
+    car.tyres[2].tread_m = [0.0004; tyre::SECTORS];
+    let ev = drive(&mut car, &w, 90.0, both);
+    assert!(ev.iter().any(|e| matches!(e, VehicleEvent::TyreBurst { wheel: 2, .. })));
+    assert!(car.tyres[2].pressure_bar() == 0.0);
+    drive(&mut car, &w, 2.0, |_| VehicleInput::default());
+    let up = car.up();
+    assert!(car.rot.inverse().mul_vec3(Vec3::Y).length() > 0.99 && up.y < 0.9999, "it sits on the rim: {up:?}");
+}
+
+#[test]
+fn locked_wheels_stop_later_and_grind_flat_spots_that_shake_the_car() {
+    let w = TestWorld::flat();
+    let stop = |abs: bool| {
+        let mut car = new_car(&w, VehicleArchetype::VanguardMuscle);
+        car.abs = abs;
+        drive(&mut car, &w, 6.0, |_| gas());
+        while car.vel.length() > 27.0 {
+            car.step_120hz(&VehicleInput::default(), &w);
+        }
+        let z = car.pos.z;
+        drive(&mut car, &w, 6.0, |c| VehicleInput {
+            brake: if c.forward_speed() > 0.3 { 1.0 } else { 0.0 },
+            ..Default::default()
+        });
+        (car.pos.z - z, car)
+    };
+    let ((with, a), (without, b)) = (stop(true), stop(false));
+    assert!(with < without - 2.0, "{with} m, locked {without} m");
+    let worst = |c: &Vehicle| c.tyres.iter().map(Tyre::flat_spot).fold(0.0, f32::max);
+    assert!(worst(&a) < 0.0002, "{}", worst(&a));
+    assert!((0.0003..0.003).contains(&worst(&b)), "{}", worst(&b));
+    // and from then on it thumps along
+    let shake = |mut c: Vehicle| {
+        drive(&mut c, &w, 4.0, |c| VehicleInput {
+            throttle: if c.vel.length() < 12.0 { 0.3 } else { 0.05 },
+            ..Default::default()
+        });
+        let mut sum = 0.0;
+        for _ in 0..240 {
+            let v = c.vel.y;
+            c.step_120hz(&VehicleInput { throttle: 0.05, ..Default::default() }, &w);
+            sum += (c.vel.y - v).abs() * 120.0 / 240.0;
+        }
+        sum
+    };
+    let (smooth, rough) = (shake(a), shake(b));
+    assert!(rough > 4.0 * smooth && rough > 0.03, "{smooth} {rough} m/s2");
+}
+
+#[test]
+fn too_much_gas_in_a_bend_swings_the_tail_out() {
+    let w = TestWorld::flat();
+    let slide = |throttle: f32| {
+        let mut car = new_car(&w, VehicleArchetype::VanguardMuscle);
+        drive(&mut car, &w, 6.0, |c| VehicleInput {
+            throttle: if c.forward_speed() < 10.0 { 0.8 } else { 0.1 },
+            ..Default::default()
+        });
+        drive(&mut car, &w, 1.0, |_| VehicleInput { throttle: 0.1, steer: 0.6, ..Default::default() });
+        drive(&mut car, &w, 1.2, |_| VehicleInput { throttle, steer: 0.6, ..Default::default() });
+        car.forward().angle_between(car.vel).to_degrees()
+    };
+    let (gentle, floored) = (slide(0.1), slide(1.0));
+    assert!(gentle < 8.0 && floored > gentle + 10.0, "{gentle} {floored}");
 }

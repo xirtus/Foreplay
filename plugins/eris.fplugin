@@ -1,0 +1,44 @@
+{
+  "id": "eris",
+  "name": "Eris: the AI of every character, animal, enemy and driver",
+  "category": "ai",
+  "summary": "Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, friends, crime, police, wild animals and traffic, where every event knows its cause.",
+  "status": "experimental",
+  "crate": "foreplay-eris",
+  "paths": [
+    "crates/foreplay-eris"
+  ],
+  "entry": [
+    "brain::Brain",
+    "brain::Mind",
+    "cast::Cast",
+    "cast::Character",
+    "drives::Drives",
+    "drives::Lore",
+    "cradle::Cradle",
+    "living::World",
+    "living::street::Driver"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [
+    "ai"
+  ],
+  "tags": [
+    "ai",
+    "enemies",
+    "people",
+    "animals",
+    "traffic",
+    "economy",
+    "memory",
+    "stories",
+    "simulation"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "crates/foreplay-eris/README.md"
+  ],
+  "repo": "",
+  "notes": "Town log: cargo run --release -p foreplay-eris --bin eris -- --days 90. Browser pages (first life, town map): scripts/eris_page.sh. Units: metres and seconds."
+}

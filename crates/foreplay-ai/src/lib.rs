@@ -9,6 +9,9 @@
 //!   illumination/shadow/crouch visibility multipliers, and head/eye saccade sweeps.
 //! - [`UtilityBrain`]: Parametric response-curve scoring (`Linear`, `Quadratic`,
 //!   `Logistic`, `Step`) with hysteresis/inertia and deterministic tie-breaking.
+//! - [`brain`]: The decision maker for games: one shared `Mind` of facts, tasks, watches
+//!   and curves for each kind of being, and a small `Brain` for each one, with staying
+//!   power, weariness, setbacks, steps and reasons that can be read.
 //! - [`HtnPlanner`]: Compact Hierarchical Task Network planner with bounded
 //!   depth/expansion budgets and runtime precondition replanning.
 //! - [`goap::plan_goap_astar`]: True regressive backward-chaining A* GOAP planner with
@@ -39,6 +42,7 @@
 
 pub mod athena_ecs;
 pub mod blackboard;
+pub mod brain;
 pub mod companion;
 pub mod crowd;
 pub mod encounter_director;

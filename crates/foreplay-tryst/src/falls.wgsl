@@ -14,7 +14,7 @@ struct FallsParams {
     // x opacity, y gravity, z breakup, w brightness
     look: vec4f,
     // x 1 if `behind_color` holds the scene without the water; y 0 clumps .. 1 long strands;
-    // z 1 smooth clear water, poured
+    // z 1 smooth clear water, poured; w 1 the simulated sheet (fs_film)
     more: vec4f,
 };
 struct Lip {
@@ -376,7 +376,7 @@ struct DropOut {
 };
 
 // seconds the picture is open: what falls past is drawn as a short thread
-const SHUTTER: f32 = 0.0065;
+const SHUTTER: f32 = 0.0085;
 
 fn pcg(v: u32) -> u32 {
     let s = v * 747796405u + 2891336453u;
@@ -465,7 +465,7 @@ fn vs_drop(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     o.clip = f.view_proj * vec4f(w, 1.0);
     o.at = at;
     // a drop too small to see its face still flashes as it swings
-    let flash = 0.05 + 1.5 * pow(0.5 + 0.5 * sin(tone * f.time.x * 0.5 + u * 91.0), 9.0);
+    let flash = 0.03 + 0.7 * pow(0.5 + 0.5 * sin(tone * f.time.x * 0.5 + u * 91.0), 9.0);
     o.shape = vec4f(stretch, share * smoothstep(0.25, 0.9, far) * select(1.0, 1.0 - smoothstep(0.75, 1.0, fract(turn)), splash), smoothstep(0.8, 2.6, r / pixel), flash);
     o.centre = q;
     o.side = across;
@@ -506,8 +506,112 @@ fn fs_drop(i: DropOut) -> @location(0) vec4f {
     // light that cannot leave the rim makes it dark
     col *= 1.0 - 0.42 * smoothstep(0.72, 1.0, o2) * (1.0 - mirror);
     // the sun, mirrored on the near side and gathered to a spot on the far one
-    let glint = pow(clamp(dot(n, normalize(look + s)), 0.0, 1.0), 140.0) * 14.0;
-    let gathered = pow(clamp(dot(n, normalize(look * 0.9 - s + look * max(dot(look, s), 0.0))), 0.0, 1.0), 20.0) * 1.3 * (0.35 + 0.65 * clamp(-dot(look, s) * 0.5 + 0.5, 0.0, 1.0));
+    let glint = pow(clamp(dot(n, normalize(look + s)), 0.0, 1.0), 140.0) * 7.0;
+    let gathered = pow(clamp(dot(n, normalize(look * 0.9 - s + look * max(dot(look, s), 0.0))), 0.0, 1.0), 20.0) * 0.7 * (0.35 + 0.65 * clamp(-dot(look, s) * 0.5 + 0.5, 0.0, 1.0));
     col += f.sun_color.rgb * mix(i.shape.w, glint + gathered, i.shape.z) * lit;
+    return vec4f(col * a, a);
+}
+
+// ---- a sheet that was simulated tearing apart (film.rs), drawn as clear water
+
+@group(0) @binding(8) var torn_film: texture_2d_array<f32>;
+@group(0) @binding(9) var torn_sampler: sampler;
+
+const FILM_WIDTH: f32 = 4.0;
+const FILM_PERIOD: f32 = 1.0;
+const FILM_AIR: f32 = 2.0;
+const FILM_START: f32 = 2.0;
+
+// Water at a place on the patch `air` seconds after the ledge, 1 for the even sheet it left as.
+fn film_water(uv: vec2f, air: f32, dx: vec2f, dy: vec2f) -> f32 {
+    let last = f32(textureNumLayers(torn_film)) - 1.0;
+    let l = clamp(air / FILM_AIR, 0.0, 1.0) * last;
+    let k = floor(l);
+    let a = textureSampleGrad(torn_film, torn_sampler, uv, i32(k), dx, dy).r;
+    let b = textureSampleGrad(torn_film, torn_sampler, uv, i32(min(k + 1.0, last)), dx, dy).r;
+    let v = mix(a, b, l - k);
+    return v / max(1.0 - v, 0.02);
+}
+
+@fragment
+fn fs_film(i: VOut) -> @location(0) vec4f {
+    let tau = i.flow.w;
+    let air = max(tau, 0.0);
+    let layer = i.lip.x;
+    let speed = sqrt(FILM_START * FILM_START + p.look.y * p.look.y * air * air);
+    // a patch a little smaller than it was simulated: finer threads, finest in front
+    let per = vec2f(1.0 / FILM_WIDTH, 1.0 / FILM_PERIOD) * mix(1.2, 1.7, layer);
+    // each layer, and each stretch of ledge, plays the patch from its own place
+    let uv = i.flow.xy * per + vec2f(layer * 1.37, layer * 2.71 + noise(vec2f(i.flow.x * 0.13, 7.0)) * 1.6);
+    var dx = dpdx(i.flow.xy) * per;
+    var dy = dpdy(i.flow.xy) * per;
+    // while the picture is open the water falls on: seen as a blur along the fall
+    let open = vec2f(0.0, SHUTTER * per.y);
+    if (abs(dx.y) > abs(dy.y)) {
+        dx += open * sign(dx.y);
+    } else {
+        dy += open * select(-1.0, 1.0, dy.y >= 0.0);
+    }
+    let n = film_water(uv, air, dx, dy);
+
+    // round like the threads it is made of: the slope of the water's face, metres per metre
+    let step_x = max(0.024, 1.5 * length(vec2f(dpdx(i.flow.x), dpdy(i.flow.x))));
+    let step_y = max(0.004, 0.024 / speed);
+    let nx = film_water(uv + vec2f(step_x * per.x, 0.0), air, dx, dy);
+    let ny = film_water(uv + vec2f(0.0, step_y * per.y), air, dx, dy);
+    let deep = 0.036;
+    let slope = clamp(vec2f(sqrt(nx) - sqrt(n), sqrt(ny) - sqrt(n)) * deep / vec2f(step_x, step_y * speed), vec2f(-2.4), vec2f(2.4));
+
+    // water thinner than this has opened into a hole
+    let gone = 0.62 * p.look.z * smoothstep(0.10, 0.95, air) + layer * 0.35;
+    var a = smoothstep(gone * 0.55, gone * 1.25 + 0.06, n);
+    // ragged sides, so neighbouring lips run into one another
+    a *= 1.0 - smoothstep(0.55, 0.98, abs(i.flow.z) + (0.5 - min(n, 1.0)) * 0.35);
+    a *= smoothstep(-0.7, -0.25, tau) * (1.0 - smoothstep(0.95, 1.0, tau / i.lip.z));
+    let dims = vec2i(textureDimensions(scene_depth));
+    let behind = p.depth.y / (textureLoad(scene_depth, min(vec2i(i.clip.xy), dims - 1), 0) + p.depth.x);
+    let here = p.depth.y / (i.clip.z + p.depth.x);
+    a *= smoothstep(0.0, p.depth.z * 0.5, behind - here) * smoothstep(0.4, 1.6, here);
+    if (a < 0.004) {
+        discard;
+    }
+
+    let view = normalize(f.eye.xyz - i.world);
+    let s = f.sun_dir.xyz;
+    let side = normalize(cross(vec3f(0.0, 1.0, 0.0), i.normal) + vec3f(1e-5, 0.0, 0.0));
+    let up = normalize(cross(i.normal, side));
+    var face = select(-i.normal, i.normal, dot(i.normal, view) > 0.0);
+    // the whole sheet billows, so the sun never catches one ledge's worth of it at once
+    let billow = vec2f(noise(vec2f(i.flow.x * 1.1, i.flow.y * 2.3)) + noise(vec2f(i.flow.x * 2.7 + 9.0, i.flow.y * 5.1)),
+        noise(vec2f(i.flow.x * 1.3 + 31.0, i.flow.y * 2.9)) + noise(vec2f(i.flow.x * 3.1, i.flow.y * 6.3 + 5.0))) - 1.0;
+    // later water is above: +y on the patch is up the fall
+    var bent = normalize(face - side * (slope.x + billow.x * 0.55) - up * (slope.y + billow.y * 0.4));
+    // a face can't be seen from behind
+    bent = normalize(bent + view * max(0.05 - dot(bent, view), 0.0));
+
+    // what is behind comes through bent, as through a rod of glass
+    let right = normalize(cross(view, vec3f(0.0, 1.0, 0.0)) + vec3f(1e-5, 0.0, 0.0));
+    let off = vec2f(-dot(bent - face, right), dot(bent - face, cross(right, view)));
+    let shift = vec2i(off * f32(dims.y) * 0.55 / max(here, 4.0));
+    var at = clamp(vec2i(i.clip.xy) + shift, vec2i(0), dims - 1);
+    if (p.depth.y / (textureLoad(scene_depth, at, 0) + p.depth.x) < here) {
+        at = min(vec2i(i.clip.xy), dims - 1);
+    }
+    let thick = min(n, 6.0);
+    let through = textureLoad(behind_color, at, 0).rgb * exp(-vec3f(0.34, 0.11, 0.08) * (0.4 + 0.5 * thick));
+    let lit = sun_reach(i.world + i.normal * 0.3);
+    let facing = clamp(dot(bent, view), 0.0, 1.0);
+    let mirror = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
+    let half_way = clamp(dot(bent, normalize(view + s)), 0.0, 1.0);
+    let glint = (pow(half_way, 200.0) * 2.6 + pow(half_way, 24.0) * 0.05) * mix(0.25, 1.0, smoothstep(0.1, 0.8, length(slope)));
+    // the finest bubbles and droplets, which the patch is too coarse for, scatter a little light
+    let air_in = smoothstep(0.25, 1.5, air) * (0.09 + 0.045 * min(thick, 4.0)) + i.lip.w * 0.04;
+    let soft = tryst_ambient(f, vec3f(0.0, 0.7, 0.0)) + f.sun_color.rgb * lit * (0.28 + 0.32 * clamp(dot(bent, s), 0.0, 1.0));
+    var col = through * (1.0 - mirror) + tryst_ambient(f, reflect(-view, bent)) * mirror;
+    col = mix(col, soft * vec3f(0.86, 0.93, 0.95), clamp(air_in, 0.0, 0.5));
+    // sunlight gathered through the thread
+    let gathered = pow(clamp(dot(-view, s) * 0.5 + 0.5, 0.0, 1.0), 4.0) * length(slope) * 0.04;
+    col += f.sun_color.rgb * (glint + gathered) * lit;
+    a *= p.look.x;
     return vec4f(col * a, a);
 }

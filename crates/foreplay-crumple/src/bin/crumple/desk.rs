@@ -42,9 +42,14 @@ pub fn sky(file: &str, turn: f32, gain: f32) -> Result<Sky, Box<dyn Error>> {
 }
 
 pub fn picture(scene: &Scene, sky: &Sky, cam: &Camera, size: (usize, usize), samples: u32, out: &Path) -> Result<(), Box<dyn Error>> {
+    picture_on(scene, Some(paint::asphalt()), sky, cam, size, samples, out)
+}
+
+/// The same with another endless ground, or none for a scene that brings its own.
+pub fn picture_on(scene: &Scene, ground: Option<foreplay_crumple::trace::Look>, sky: &Sky, cam: &Camera, size: (usize, usize), samples: u32, out: &Path) -> Result<(), Box<dyn Error>> {
     let clock = std::time::Instant::now();
     let bvh = Bvh::new(&scene.tris);
-    let studio = Studio { scene, bvh: &bvh, sky, ground: Some(paint::asphalt()), exposure: 1.0 };
+    let studio = Studio { scene, bvh: &bvh, sky, ground, exposure: 1.0 };
     let px = studio.shoot_clean(cam, size.0, size.1, samples);
     // under another name first: a picture that is there is a whole one
     let half = out.with_extension("part.png");
