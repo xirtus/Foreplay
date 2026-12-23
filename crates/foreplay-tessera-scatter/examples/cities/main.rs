@@ -17,10 +17,12 @@ mod render;
 use std::time::Instant;
 
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
+use foreplay_polyamour::city_arc::{ArcSpec, arc_de_triomphe};
 use foreplay_polyamour::city_berlin::{GateSpec, brandenburg_gate};
 use foreplay_polyamour::city_eiffel::{EiffelSpec, eiffel_tower};
 use foreplay_polyamour::city_london::{ClockTowerSpec, elizabeth_tower};
 use foreplay_polyamour::city_paris::{RowSpec, haussmann_row};
+use foreplay_polyamour::city_reichstag::{ReichstagSpec, reichstag};
 use house::Scene;
 use land::mat;
 use render::{Options, Res, View, draw, look};
@@ -30,6 +32,10 @@ const DOOR_PAINT: u32 = 5;
 const ZINC: u32 = 12;
 const PLASTER: u32 = 14;
 const EIFFEL_PAINT: u32 = 15;
+/// Clear float glass seen from outside (and the mirrors of the Reichstag cone, tint 1), and steel
+/// painted white-grey. Ids 40 and 41: 20-23 were already taken by the classical materials.
+const CLEAR_GLASS: u32 = 40;
+const WHITE_STEEL: u32 = 41;
 
 fn material(s: Stuff) -> u32 {
     match s {
@@ -52,7 +58,21 @@ fn material(s: Stuff) -> u32 {
     }
 }
 
+/// Glass and steel of a modern building: clear panes, white steel, white concrete.
+fn modern(s: Stuff) -> u32 {
+    match s {
+        Stuff::Glass => CLEAR_GLASS,
+        Stuff::PaintedSteel | Stuff::Stainless => WHITE_STEEL,
+        Stuff::Concrete => mat::PAINTED,
+        _ => material(s),
+    }
+}
+
 fn load(m: &BuildingModel, name: &str, t: Instant) -> Scene {
+    load_with(m, name, t, material)
+}
+
+fn load_with(m: &BuildingModel, name: &str, t: Instant, material: fn(Stuff) -> u32) -> Scene {
     println!("{name}: {} pieces, {} shapes, {} triangles at full detail, built in {:.2} s", m.pieces.len(), m.shapes.len(), m.triangles(0), t.elapsed().as_secs_f32());
     let mut s = Scene::default();
     s.model(m, material);
@@ -72,6 +92,32 @@ fn main() -> Res<()> {
     if views.iter().any(wants) {
         let t = Instant::now();
         let mut s = load(&brandenburg_gate(&GateSpec::default())?, "brandenburg gate", t);
+        land::square(&mut s);
+        draw(&s, shader, &views, &opt)?;
+    }
+    let views = [
+        View { name: "arc", cam: cam([-30.0, 1.7, 98.0], [0.0, 24.0, 0.0], 44.0, 0.22, 0.5, 900.0), sun: ([0.0, 24.0, 0.0], 40.0), reach: 120.0, exposure: 0.50 },
+        View { name: "arc_close", cam: cam([-6.0, 1.7, 30.0], [-15.0, 13.0, 11.0], 58.0, 0.0, 0.3, 400.0), sun: ([-14.0, 12.0, 10.0], 18.0), reach: 80.0, exposure: 0.50 },
+        View { name: "arc_vault", cam: cam([2.0, 1.7, 14.0], [0.0, 24.0, -2.0], 70.0, 0.0, 0.3, 400.0), sun: ([0.0, 20.0, 0.0], 30.0), reach: 80.0, exposure: 0.60 },
+    ];
+    if views.iter().any(wants) {
+        let t = Instant::now();
+        let mut s = load(&arc_de_triomphe(&ArcSpec::default())?, "arc de triomphe", t);
+        land::square(&mut s);
+        draw(&s, shader, &views, &opt)?;
+    }
+    // the Reichstag stands 40 m back, clear of the trees of the square
+    let views = [
+        View { name: "reichstag", cam: cam([-75.0, 1.7, 215.0], [0.0, 18.0, 60.0], 50.0, 0.2, 1.0, 1500.0), sun: ([0.0, 20.0, 40.0], 110.0), reach: 160.0, exposure: 0.50 },
+        View { name: "reichstag_portico", cam: cam([-16.0, 1.7, 128.0], [0.0, 15.0, 94.0], 52.0, 0.12, 0.5, 900.0), sun: ([0.0, 15.0, 90.0], 40.0), reach: 100.0, exposure: 0.50 },
+        View { name: "reichstag_dome", cam: cam([-24.0, 25.8, 74.0], [0.0, 34.0, 40.0], 62.0, 0.0, 0.3, 600.0), sun: ([0.0, 34.0, 40.0], 34.0), reach: 80.0, exposure: 0.50 },
+        View { name: "reichstag_inside", cam: cam([0.0, 25.9, 24.0], [0.0, 36.0, 44.0], 80.0, 0.0, 0.2, 400.0), sun: ([0.0, 34.0, 40.0], 30.0), reach: 60.0, exposure: 0.65 },
+    ];
+    if views.iter().any(wants) {
+        let t = Instant::now();
+        let mut m = BuildingModel::default();
+        m.append(&reichstag(&ReichstagSpec::default())?, bevy_math::DVec3::new(0.0, 0.0, 40.0), 0.0);
+        let mut s = load_with(&m, "reichstag", t, modern);
         land::square(&mut s);
         draw(&s, shader, &views, &opt)?;
     }
