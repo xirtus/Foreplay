@@ -338,3 +338,37 @@ fn the_cave_can_be_walked() {
     let level = w.water_at(q, 0.0).expect("a pool").height;
     assert!(level - w.ground_below(q) > 1.0, "{level} over {}", w.ground_below(q));
 }
+
+/// The cave read back from its file is the one that was cooked, and a damaged file is refused.
+#[test]
+fn the_cave_survives_its_file() {
+    let lay = test_layout();
+    let cave = crate::cave::IslandCave::load_or_cook(lay);
+    let dir = std::env::temp_dir().join(format!("foreplay-cave-{}", std::process::id()));
+    let path = dir.join("island-cave-test.bin");
+    let back = cave.file_round_trip(lay, &path);
+    let mut bytes = std::fs::read(&path).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 1;
+    std::fs::write(&path, &bytes).unwrap();
+    let damaged = crate::cave::IslandCave::file_is_whole(lay, &path);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(!damaged);
+    assert_eq!(back.grid.v, cave.grid.v);
+    assert_eq!(back.sky_wgsl(), cave.sky_wgsl());
+    let mut open = 0;
+    for i in 0..60 * 40 {
+        let q = lay.cave.at((i % 60) as f32 * 0.25 - 8.0, (i / 60) as f32 * 0.25 - 5.0);
+        assert_eq!(back.hole(q.x, q.y), cave.hole(q.x, q.y));
+        open += i32::from(cave.hole(q.x, q.y));
+    }
+    assert!(open > 50, "{open}");
+    let (a, b) = (cave.mesh(lay), back.mesh(lay));
+    assert_eq!(a.indices, b.indices);
+    for (a, b) in a.vertices.iter().zip(&b.vertices) {
+        assert_eq!((a.pos, a.mat, a.aux, a.wind), (b.pos, b.mat, b.aux, b.wind));
+        let near = |x: f32, y: f32| (x - y).abs() < 1.0e-3;
+        assert!(near(a.ao, b.ao) && a.normal.iter().zip(b.normal).all(|(x, y)| near(*x, y)));
+        assert!(a.color.iter().chain(&a.uv).zip(b.color.iter().chain(&b.uv)).all(|(x, y)| near(*x, *y)), "{a:?} {b:?}");
+    }
+}

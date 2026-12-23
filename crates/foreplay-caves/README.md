@@ -69,7 +69,9 @@ cargo run --release -p foreplay-caves --features render --bin caveshot -- cavern
 ```
 
 **Cost.** 5 to 12 s for a room or 30 m of cave at a 0.10 m cell on 4 cores, about 40 s for a hero
-room at 0.05. Cook at load or bake; it is not a per-frame job. `cell` sets both cost and detail.
+room at 0.05. Cook once and keep the result in a file
+named after `cook_id()`, which changes with this crate's code, as `foreplay-showcase`'s
+`cave/file.rs` does; it is not a per-frame job. `cell` sets both cost and detail.
 
 **In the editor.** RockForge's Cave and Tunnel previews cook with this crate. **Not here yet:**
 digging while the game runs, and the editor's terrain-bound cave, which still uses

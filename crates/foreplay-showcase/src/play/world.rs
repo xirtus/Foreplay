@@ -1223,7 +1223,7 @@ impl WorldQuery for IslandWorld<'_> {
 
     fn solid(&self, p: Vec3) -> bool {
         if self.cave(p).is_some() {
-            return crate::cave::IslandCave::get(self.lay).cave.grid.sample(p) < 0.05;
+            return crate::cave::IslandCave::get(self.lay).grid.sample(p) < 0.05;
         }
         if self.room_floor(p).is_some() {
             return self.push_out(p, 0.05) != Vec2::ZERO;
