@@ -12,9 +12,9 @@ use super::seat::Cockpit;
 use super::spec::{VehicleArchetype, VehicleSpec};
 use super::{SIM_DT, Vehicle, VehicleEvent};
 use crate::WorldQuery;
-use bevy_math::{Quat, Vec2, Vec3};
+use bevy_math::{IVec3, Quat, Vec2, Vec3};
 use foreplay_crumple::kit::Drives;
-use foreplay_crumple::live::{Balance, Corner, Door, Face, Hold, Pattern, STEP, Scrap, Whose, Wreck};
+use foreplay_crumple::live::{Balance, Corner, Door, Face, Hold, Pattern, STEP, Scrap, Whose, Wreck, step_both};
 use std::sync::Arc;
 
 /// Closing speed (m/s) at which metal starts to give.
@@ -398,7 +398,7 @@ impl Vehicle {
         self.shell.as_ref().map_or((-h, h), |s| s.hull)
     }
 
-    pub(super) fn crashing(&self) -> bool {
+    pub fn crashing(&self) -> bool {
         self.shell.as_ref().is_some_and(|s| s.crashing)
     }
 
@@ -413,6 +413,7 @@ impl Vehicle {
         s.wreck.place(to, rot, vel + ang.cross(to - pos), ang);
         s.crashing = true;
         (s.since, s.calm, s.owed) = (0.0, 0.0, 0.0);
+        s.wreck.tick = if self.far { 2.0 * STEP } else { STEP };
         (s.blow, s.total, s.closing, s.sprung) = (Blow::default(), Vec3::ZERO, 0.0, false);
         s.wall = None;
         s.eaten = s.wreck.eaten;
@@ -437,7 +438,7 @@ impl Vehicle {
     /// One tick of a crash: find what every node may touch, then step (unless another car does).
     pub(super) fn step_crash(&mut self, world: &dyn WorldQuery) {
         let Some(s) = &mut self.shell else { return };
-        if s.linked && s.owed >= STEP {
+        if s.linked && s.owed >= s.wreck.tick {
             // the other car has not come by; go on alone
             s.linked = false;
             run(s, None);
@@ -642,21 +643,25 @@ impl Vehicle {
 }
 
 /// Step a car by what it is owed, with another next to it if they touch.
-fn run(s: &mut Shell, mut with: Option<(&mut Shell, &mut [Pair])>) {
-    let owed = with.as_ref().map_or(s.owed, |w| s.owed.max(w.0.owed));
-    let steps = (owed / STEP + 1e-3) as usize;
-    for _ in 0..steps {
-        s.wreck.step(&s.faces);
-        if let Some((o, pairs)) = &mut with {
-            o.wreck.step(&o.faces);
-            meet(&mut s.wreck, &mut o.wreck, pairs, &mut s.blow);
+fn run(s: &mut Shell, with: Option<(&mut Shell, &mut [Pair])>) {
+    let tick = s.wreck.tick;
+    let Some((o, pairs)) = with else {
+        let steps = (s.owed / tick + 1e-3) as usize;
+        s.owed -= steps as f32 * tick;
+        (0..steps).for_each(|_| s.wreck.step(&s.faces));
+        s.wreck.sort_out();
+        return;
+    };
+    // (in a pile-up one of them may have had its steps with a third car)
+    let steps = (s.owed.max(o.owed) / tick + 1e-3) as usize;
+    let moves = [s.owed >= tick, o.owed >= tick];
+    let blow = &mut s.blow;
+    step_both(steps, moves, (&mut s.wreck, &s.faces), (&mut o.wreck, &o.faces), |a, b| meet(a, b, pairs, blow));
+    for (s, moved) in [(s, moves[0]), (o, moves[1])] {
+        if moved {
+            s.owed = (s.owed - steps as f32 * tick).max(0.0);
         }
-    }
-    s.owed -= steps as f32 * STEP;
-    s.wreck.sort_out();
-    if let Some((o, ..)) = with {
-        o.owed = s.owed;
-        o.wreck.sort_out();
+        s.wreck.sort_out();
     }
 }
 
@@ -683,6 +688,7 @@ const DIG: f32 = 2.0e5;
 
 /// Keep the nodes of two cars apart. What one gets the other gives, and nothing is ever flung.
 fn meet(a: &mut Wreck, b: &mut Wreck, list: &mut [Pair], blow: &mut Blow) {
+    let dt = a.tick;
     for m in list {
         let (i, j) = (m.a as usize, m.b as usize);
         let d = b.at[j] - a.at[i];
@@ -693,18 +699,18 @@ fn meet(a: &mut Wreck, b: &mut Wreck, list: &mut [Pair], blow: &mut Blow) {
         let n = d / l;
         let (wa, wb) = (a.lightness(i), b.lightness(j));
         // no more than stops them, and no harder than the metal bears; the rest stays squeezed
-        let stop = ((a.speed[i] - b.speed[j]).dot(n) * STEP).max(0.0);
-        let fix = (m.near - l).min(stop).min(m.most * STEP * STEP * (wa + wb));
+        let stop = ((a.speed[i] - b.speed[j]).dot(n) * dt).max(0.0);
+        let fix = (m.near - l).min(stop).min(m.most * dt * dt * (wa + wb));
         m.near = l + fix;
         let push = n * (fix / (wa + wb));
         // rubbing
         let slip = a.speed[i] - b.speed[j] + m.runs;
         let slip = slip - n * slip.dot(n);
-        let rub = (slip / (wa + wb)).clamp_length_max(m.rough * fix / (wa + wb) / STEP) * STEP;
+        let rub = (slip / (wa + wb)).clamp_length_max(m.rough * fix / (wa + wb) / dt) * dt;
         a.shove(i, -(push + rub) * wa);
         b.shove(j, (push + rub) * wb);
-        let hard = push.length() / STEP;
-        blow.push -= (push + rub) / STEP;
+        let hard = push.length() / dt;
+        blow.push -= (push + rub) / dt;
         blow.at += a.at[i] * hard;
         blow.much += hard;
     }
@@ -716,22 +722,33 @@ fn pairs(a: &Wreck, b: &Wreck, turning: [&[Vec3; 4]; 2], lets: f32) -> Vec<Pair>
     const AHEAD: f32 = 0.45;
     const CELL: f32 = SKIN + AHEAD;
     let (lo, hi) = b.at.iter().enumerate().filter(|(i, _)| b.there(*i)).fold((Vec3::MAX, Vec3::MIN), |(l, h), (_, x)| (l.min(*x), h.max(*x)));
-    let mut cells: std::collections::HashMap<[i32; 3], Vec<u32>> = std::collections::HashMap::new();
     let near = |x: Vec3, lo: Vec3, hi: Vec3| x.cmpge(lo - CELL).all() && x.cmple(hi + CELL).all();
     let ours: Vec<usize> = (0..a.at.len()).filter(|&i| a.there(i) && near(a.at[i], lo, hi)).collect();
     if ours.is_empty() {
         return vec![];
     }
     let (la, ha) = ours.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), &i| (l.min(a.at[i]), h.max(a.at[i])));
-    for (j, x) in b.at.iter().enumerate().filter(|(j, x)| b.there(*j) && near(**x, la, ha)) {
-        cells.entry((*x / CELL).floor().as_ivec3().to_array()).or_default().push(j as u32);
+    // theirs, sorted into cells
+    let theirs: Vec<(usize, Vec3)> = b.at.iter().copied().enumerate().filter(|(j, x)| b.there(*j) && near(*x, la, ha)).collect();
+    let cell = |x: Vec3| (x / CELL).floor().as_ivec3();
+    let (lo, hi) = theirs.iter().fold((IVec3::MAX, IVec3::MIN), |(l, h), x| (l.min(cell(x.1)), h.max(cell(x.1))));
+    if theirs.is_empty() {
+        return vec![];
+    }
+    let size = hi - lo + 1;
+    let place = |k: IVec3| (k.cmpge(lo).all() && k.cmple(hi).all()).then(|| ((k.x - lo.x) + size.x * ((k.y - lo.y) + size.y * (k.z - lo.z))) as usize);
+    let mut cells: Vec<Vec<u32>> = vec![vec![]; (size.x * size.y * size.z) as usize];
+    for (j, x) in theirs {
+        if let Some(c) = place(cell(x)) {
+            cells[c].push(j as u32);
+        }
     }
     let mut out = vec![];
     for i in ours {
         let (x, v) = (a.at[i], a.speed[i]);
-        let k = (x / CELL).floor().as_ivec3();
+        let k = cell(x);
         for n in 0..27 {
-            for &j in cells.get(&[k.x + n % 3 - 1, k.y + n / 3 % 3 - 1, k.z + n / 9 - 1]).into_iter().flatten() {
+            for &j in place(k + IVec3::new(n % 3 - 1, n / 3 % 3 - 1, n / 9 - 1)).into_iter().flat_map(|c| &cells[c]) {
                 let (d, u) = (b.at[j as usize] - x, v - b.speed[j as usize]);
                 // where they are nearest in this tick
                 let t = (d.dot(u) / u.length_squared().max(1e-6)).clamp(0.0, SIM_DT);
@@ -773,7 +790,10 @@ pub(super) fn collide(a: &mut Vehicle, b: &mut Vehicle) -> bool {
     let turning = [&*a, &*b].map(|c| c.wheels.each_ref().map(|w| if w.attached { c.rot * Vec3::X * w.omega } else { Vec3::ZERO }));
     match (&mut a.shell, &mut b.shell) {
         (Some(s), Some(o)) if s.crashing && o.crashing => {
-            if s.owed.max(o.owed) >= STEP {
+            // both step together, as finely as the one that is looked at
+            let tick = s.wreck.tick.min(o.wreck.tick);
+            (s.wreck.tick, o.wreck.tick) = (tick, tick);
+            if s.owed.max(o.owed) >= tick {
                 // once one is on its way up, torn metal lets it go
                 let lets = if s.sprung { 1.0 - 0.9 * drama.min(1.0) } else { 1.0 };
                 let mut list = pairs(&s.wreck, &o.wreck, [&turning[0], &turning[1]], lets);
@@ -801,6 +821,10 @@ fn spring_back(s: &mut Shell, o: &mut Shell, drama: f32) {
         return;
     }
     s.total += now.push;
+    // it is not over while they still shove each other about, a third car behind them perhaps
+    if now.much > 0.5 * s.pattern().mass.min(o.pattern().mass) {
+        (s.calm, o.calm) = (0.0, 0.0);
+    }
     // (they push each other along; the odd edge that rides up is in the metal already)
     let (n, p) = (s.total.with_y(0.0).normalize_or_zero(), now.at / now.much);
     if s.sprung || n == Vec3::ZERO {
@@ -835,8 +859,8 @@ fn against(a: &mut Vehicle, b: &mut Vehicle) {
     let (hy, cab) = (b.spec.half_extents[1], b.spec.cabin_height_m);
     let back = b.rot.inverse();
     let Some(s) = &mut a.shell else { return };
-    // these are used in the next tick, when the other one has moved on
-    s.linked = false;
+    // (these are used in the next tick, when the other one has moved on; a third car it folds
+    // together with still steps it)
     for (i, x) in s.wreck.at.iter().enumerate().filter(|(i, _)| s.wreck.there(*i)) {
         let q = back * (*x + s.wreck.speed[i] * SIM_DT - (b.pos + b.vel * SIM_DT));
         if q.x < lo.x || q.x > hi.x || q.z < lo.z || q.z > hi.z || q.y < -hy || q.y > hy + cab {
@@ -853,6 +877,15 @@ fn against(a: &mut Vehicle, b: &mut Vehicle) {
         let r = at - b.pos;
         b.knock(at, -push);
         let n = -push.normalize_or(Vec3::Y);
+        // hard enough, and it folds as well from the next tick on
+        let closing = -(b.vel + b.ang.cross(r) - a.vel - a.ang.cross(at - a.pos)).dot(n);
+        if b.shell.is_some() && closing > CRASH_SPEED {
+            // a new blow: it will be thrown back from this one too
+            (s.total, s.closing, s.sprung, s.since, s.calm) = (Vec3::ZERO, 0.0, false, 0.0, 0.0);
+            let ground = b.wheels.iter().filter(|w| w.contact).map(|w| w.contact_point.y).fold(f32::MIN, f32::max);
+            b.begin_crash(at, n, closing, ground);
+            return;
+        }
         let (local, local_in) = (back * r, back * n);
         b.structural_hit(at, n, local, local_in, push.length());
     }

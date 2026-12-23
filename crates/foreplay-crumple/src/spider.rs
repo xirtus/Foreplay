@@ -3,12 +3,14 @@
 //! under a light body, a screen that stands free, and nothing overhead. A car gives its skin and a
 //! few places on it; frame, tub, running gear and what every such body is hung from come from here.
 
+use crate::damask_v2::ring;
 use crate::kit::{Bench, Finish, Tyre, blob, boxed, ellipse, laminated, rod, turned};
+use crate::roadster::wire_wheel;
 use crate::shape::{Curve, Mesh, ease, path};
-use crate::tailor::{Bucket, Form, Leg, battery, fold, hot, mild, motor, radiator, servo, silencer, tip, wishbones};
+use crate::tailor::{Bucket, Form, Leg, battery, fold, hot, mild, motor, radiator, servo, shoe, silencer, tip, wishbones};
 use crate::vehicle::Matter;
 use crate::works::{bead, beam};
-use bevy_math::{Vec2, Vec3};
+use bevy_math::{Quat, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 
 pub(crate) const GAP: f32 = 0.0022;
@@ -135,7 +137,8 @@ impl Spider {
         b.sheet("scuttle beam", beam(&bow, 0.040, 0.026), u, 1.3, 8.0 * k, &hot);
         let post = |l: Vec<Vec3>, w: f32, d: f32| Mesh::sweep(&path(&l, 0.025), &[[-w, -d], [w, -d], [w, d], [-w, d]].map(Vec2::from), true, false, |_| Vec3::Z, |_| 1.0);
         let h = self.hinge;
-        b.sheet("hinge post ~", post(vec![self.edge(h, fl + 0.06, 0.066), self.edge(h, fl + 0.30, 0.060), self.edge(h, self.cowl - 0.08, 0.075)], 0.028, 0.042), u, 1.6, 6.0 * k, &hot);
+        let tip = (self.cowl - 0.08).min(f.top(h - 0.05, 0.52, 0.0).y - 0.040);
+        b.sheet("hinge post ~", post(vec![self.edge(h, fl + 0.06, 0.066), self.edge(h, fl + 0.30, 0.060), self.edge(h, tip, 0.075)], 0.028, 0.042), u, 1.6, 6.0 * k, &hot);
         let p = self.post + 0.055;
         b.sheet("lock post ~", post(vec![self.edge(p, fl + 0.06, 0.066), self.edge(p, fl + 0.30, 0.060), self.edge(p + 0.01, self.belt - 0.09, 0.078)], 0.026, 0.040), u, 1.6, 5.0 * k, &hot);
         b.sheet("seat wall", Mesh::grid(30, 70, |s, t| {
@@ -235,9 +238,9 @@ impl Spider {
         b.bolt_once("wiper motor", "bulkhead", c(w, 0.12, self.cowl - 0.10), 5.0);
         battery(b, c(w - 0.150, -0.40, self.cowl - 0.225), 16.0);
         b.sheet("battery tray", boxed(c(w - 0.115, -0.40, self.cowl - 0.327), [0.105, 0.006, 0.170], 0.004), Finish::Black, 1.5, 0.9, &mild());
-        b.weld("battery tray", "bulkhead", 0.07, 0.04, 6.0);
+        b.weld("battery tray", "bulkhead", 0.07, 0.04, 14.0);
         for x in [0.08, 0.20] {
-            b.bolt_once("battery", "battery tray", c(w - x, -0.40, self.cowl - 0.322), 4.0);
+            b.bolt_once("battery", "battery tray", c(w - x, -0.40, self.cowl - 0.322), 9.0);
         }
         for s in [-1.0f32, 1.0] {
             b.bolt_once("radiator", "radiator support", c(self.front + 0.02, s * half, rt), 6.0);
@@ -269,7 +272,6 @@ impl Spider {
     }
 
     /// A live axle on leaves.
-    #[allow(dead_code)] // for the cars of this kind that still ride on one
     pub fn live_axle(&self, b: &mut Bench, up: f32, brake: f32, kg: f32) {
         let c = |x: f32, y: f32, z: f32| self.c(x, y, z);
         let (rx, hub, g1) = (self.form.rear, self.tyre.hub, self.wall + 0.46);
@@ -503,6 +505,8 @@ pub(crate) struct Screen<'a> {
     /// Half thickness of the frame below, above and at the sides.
     pub bars: [f32; 3],
     pub frame: Finish,
+    /// Where the posts end inside the body, on the left; straight down if not given.
+    pub leg: Option<Vec3>,
 }
 
 impl Screen<'_> {
@@ -525,7 +529,7 @@ impl Screen<'_> {
         b.sheet("screen sill", bar(&run(0.0), lo), self.frame, 1.5, 1.6, &hot());
         // the post goes on down into the body
         let d = (side[0] - side[4]).normalize();
-        let mut post = vec![side[0] + d * 0.16 - Vec3::X * 0.004, side[0] + d * 0.06];
+        let mut post = match self.leg { Some(p) => vec![p, side[0].lerp(p, 0.45) - Vec3::Y * 0.012], None => vec![side[0] + d * 0.16 - Vec3::X * 0.004, side[0] + d * 0.06] };
         post.extend(side.iter().step_by(4));
         b.sheet("screen pillar ~", Mesh::sweep(&path(&post, 0.02), &ellipse(at_side, at_side * 1.35, 16), true, false, |_| Vec3::X, |_| 1.0), self.frame, 2.4, 2.6, &hot());
         for (x, y, reach, kn) in [("screen pillar ~", "screen header", 0.05, 12.0), ("screen pillar ~", "screen sill", 0.05, 9.0), ("screen pillar ~", "hinge post ~", 0.16, 14.0), ("screen pillar ~", "scuttle beam", 0.14, 14.0), ("screen sill", on, 0.05, 6.0), ("windscreen", "screen header", 0.04, 2.5), ("windscreen", "screen sill", 0.04, 2.5), ("windscreen", "screen pillar ~", 0.05, 2.5)] {
@@ -533,6 +537,58 @@ impl Screen<'_> {
         }
         b.rides("screen seal", bead(&{ let mut l: Vec<Vec3> = run(0.03).iter().map(|p| *p + Vec3::Z * 0.003).collect(); l.extend(run(0.97).iter().rev().map(|p| *p + Vec3::Z * 0.003)); l }, 0.004, 0.004, true), Finish::Rubber, 0.3, "windscreen");
     }
+}
+
+/// A round lamp of seven inches standing upright in a rim of its own: bowl, bulb, fluted glass, and
+/// a painted shell reaching `deep` back into the wing.
+pub(crate) fn headlamp(b: &mut Bench, p: Vec3, d: Vec3, deep: f32, on: &str) {
+    b.rides("headlamp shell ~", turned(p, d, &[[-deep, 0.093], [-0.040, 0.1000], [-0.006, 0.1010], [0.002, 0.0990]], 90), Finish::Paint, 0.5, on);
+    b.rides("headlamp bowl ~", turned(p - d * 0.075, d, &[[0.0, 0.0], [0.004, 0.030], [0.030, 0.064], [0.070, 0.086], [0.078, 0.088]], 72).flipped(), Finish::Mirror, 0.8, on);
+    b.rides("headlamp bulb ~", turned(p - d * 0.060, d, &[[0.0, 0.010], [0.030, 0.012], [0.042, 0.008], [0.045, 0.0]], 24), Finish::White, 0.1, on);
+    let glass = Mesh::grid(50, 120, |s, t| {
+        let (sn, cs) = (t * TAU).sin_cos();
+        let q = 0.0865 * s;
+        // upright flutes in the glass
+        let flute = 0.0007 * (q * cs * TAU / 0.0085).sin() * ease(0.0865, 0.078, q);
+        Vec3::new(0.024 - 2.6 * q * q + flute, q * cs, q * sn)
+    }).turned(Quat::from_rotation_z(PI * 0.5)).turned(Quat::from_rotation_arc(Vec3::Y, d)).moved(p);
+    b.rides("headlamp lens ~", glass, Finish::Fluted, 0.5, on);
+    b.rides("headlamp ring ~", turned(p, d, &[[-0.012, 0.1015], [0.004, 0.1010], [0.012, 0.0970], [0.015, 0.0915], [0.010, 0.0870], [0.002, 0.0860]], 90), Finish::Chrome, 0.3, on);
+}
+
+/// Four wire wheels with eared nuts, and a fifth lying in the boot.
+pub(crate) fn wired(b: &mut Bench, s: &Spider, spare: Vec3) {
+    b.stage = 6;
+    let (rim, wires, nut) = wire_wheel();
+    let (f, tyre) = (s.form, s.tyre);
+    for (axle, group, x, track) in [("front", "front ~ corner", f.axle, s.track[0]), ("rear", "rear axle", f.rear, s.track[1])] {
+        shoe(b, axle, group, f.c(x, track * 0.5, tyre.hub), tyre, (rim.clone(), Finish::Silver), vec![("wires", wires.clone(), Finish::Brushed), ("spinner", nut.clone(), Finish::Chrome)], [9.0, 7.5]);
+    }
+    b.lump("spare wheel", Tyre { hub: tyre.r - 0.005, ..tyre }.mesh().with(&rim).with(&wires).turned(Quat::from_rotation_z(PI * 0.5)).map(|p| Vec3::new(p.x * 0.92, p.y * 0.85, p.z * 0.92)).moved(spare), Finish::Rubber, 13.0, "spare wheel");
+    b.bolt("spare wheel", "boot floor", spare + Vec3::new(0.18, -0.07, 0.0), 7.0);
+}
+
+/// Carpet on floor, toe board and seat wall, plates on the sills, panels ahead of the doors, and the
+/// loom behind the dash.
+pub(crate) fn lining(b: &mut Bench, s: &Spider) {
+    let fl = s.floor;
+    let c = |x: f32, y: f32, z: f32| s.c(x, y, z);
+    let w = s.wall;
+    let half = s.edge(w + 0.10, fl + 0.25, 0.150).x;
+    b.rides("carpet", Mesh::grid(60, 80, |a, t| { let x = w + 0.030 + (s.seat - w - 0.060) * a; let y = (s.edge(x.max(w + 0.18), fl + 0.06, 0.110).x) * (2.0 * t - 1.0); c(x, y, s.floor_at(x, y) + 0.014) }), Finish::Carpet, 5.0, "floor");
+    b.rides("toe board", Mesh::grid(20, 60, |a, t| { let y = half * (2.0 * t - 1.0); c(w + 0.030 - 0.012 * a, y, s.floor_at(w + 0.03, y) + 0.014 + 0.30 * a) }), Finish::Carpet, 1.5, "bulkhead");
+    let up = s.belt - fl - 0.095;
+    b.rides("rear carpet", Mesh::grid(30, 60, |a, t| { let z = fl + 0.02 + up * a; let y = (half + 0.01) * (2.0 * t - 1.0); c(s.seat - 0.015 + 0.080 * a, y, z.max(s.floor_at(s.seat - 0.01, y) + 0.01)) }), Finish::Carpet, 2.0, "seat wall");
+    let (d0, d1) = (s.hinge + 0.060, s.post - 0.015);
+    b.rides("sill plate ~", Mesh::grid(50, 8, |a, t| { let x = d0 + (d1 - d0) * a; let y = s.edge(x, fl + 0.12, 0.030).x; c(x, y - 0.085 * (1.0 - t), fl + 0.118 + 0.0015 * (t * 40.0).sin()) }).flipped(), Finish::Brushed, 0.5, "sill ~");
+    b.rides("kick panel ~", Mesh::grid(20, 24, |a, t| s.edge(w + 0.040 + (s.hinge - w - 0.080) * a, fl + 0.05 + 0.40 * t, 0.115)).flipped(), Finish::Leather, 0.7, "hinge post ~");
+    let z = s.cowl - 0.160;
+    b.rides("wiring loom", bead(&path(&[c(w + 0.060, 0.08 - half, z), c(w + 0.060, 0.0, z + 0.02), c(w + 0.060, half - 0.08, z)], 0.02), 0.010, 0.010, false), Finish::Black, 4.0, "scuttle beam");
+}
+
+/// A bright tube, rounded off at both ends.
+pub(crate) fn horn(l: &[Vec3], half: [f32; 2]) -> Mesh {
+    Mesh::sweep(&path(l, 0.008), &ellipse(half[0], half[1], 28), true, false, |_| Vec3::X, |t| { let e = (t.min(1.0 - t) / 0.085).min(1.0); (1.0 - (1.0 - e).powi(2)).max(0.01).sqrt() })
 }
 
 /// The upholstered back of a seat from `tailor::bucket`, seen by whoever stands behind an open car.
@@ -551,6 +607,51 @@ pub(crate) fn seat_back(b: &mut Bench, s: &Bucket) {
     });
     b.inner("seat back ~", back, Finish::Leather, 2.5, "seat ~");
     b.parts.iter_mut().filter(|p| p.name.starts_with("seat shell")).for_each(|p| p.finish = Finish::Leather);
+}
+
+/// A small separate cushion and a back that comes round the shoulders, each with a sunk panel of
+/// long pleats inside a line of piping. `s.hug` is how far the back comes round.
+pub(crate) fn tub(b: &mut Bench, s: &Bucket, floor: f32, piping: Finish) {
+    // an upholstered slab on an outline: `q` across and `v` along run from -1 to 1
+    let slab = |half: Vec2, n: f32, panel: Vec2, fat: [f32; 2], place: &dyn Fn(f32, f32, f32) -> Vec3| {
+        let sheet = |face: bool| Mesh::grid(84, 220, |a, t| {
+            let (r, (sn, cs)) = ((a * PI * 0.5).sin(), (t * TAU).sin_cos());
+            let o = r * (cs.abs().powf(n) + sn.abs().powf(n)).powf(-1.0 / n);
+            let (q, v) = (cs * o, sn * o);
+            let round = (1.0 - r.powf(5.0)).max(0.0).sqrt();
+            if !face { return place(q, v, -fat[1] * round); }
+            let e = Vec2::new((q * half.x).abs() - panel.x + 0.05, (v * half.y).abs() - panel.y + 0.05);
+            let d = e.max(Vec2::ZERO).length() + e.max_element().min(0.0) - 0.05;
+            let sunk = 0.007 * ease(0.022, 0.0, d);
+            let pleat = 0.0052 * (q * half.x * PI / 0.044).cos().abs().sqrt() * ease(-0.004, -0.020, d);
+            place(q, v, fat[0] * round - sunk + pleat)
+        });
+        let l: Vec<Vec3> = ring(&[[-panel.x, -panel.y], [panel.x, -panel.y], [panel.x, panel.y], [-panel.x, panel.y]], 0.05, 0.010).iter().map(|p| {
+            let (q, v) = (p.x / half.x, p.y / half.y);
+            let r: f32 = (q.abs().powf(n) + v.abs().powf(n)).powf(1.0 / n);
+            place(q, v, fat[0] * (1.0 - r.powf(5.0)).max(0.0).sqrt() - 0.0045)
+        }).collect();
+        (sheet(true).with(&sheet(false).flipped()), bead(&l, 0.0030, 0.0030, true))
+    };
+    let deep = 0.245f32;
+    let (seat, line) = slab(Vec2::new(s.wide, deep), 4.2, Vec2::new(s.wide * 0.60, deep * 0.66), [0.044, 0.070], &|q, v, t| {
+        let x = deep * (1.0 - v);
+        s.front + Vec3::new(s.wide * q * (1.0 - 0.05 * v), t - 0.030 - 0.075 * x + 0.020 * q.abs().powi(3), -x)
+    });
+    let k = s.tall / 0.55;
+    let (foot, head) = (Vec2::new(0.470 + s.lean * 0.05, 0.010), Vec2::new(0.470 + s.lean * 1.05, 0.565 * k));
+    let (mid, up) = ((foot + head) * 0.5, (head - foot).normalize());
+    let (tall, out) = ((head - foot).length() * 0.5, Vec2::new(up.y, -up.x));
+    let (back, over) = slab(Vec2::new(s.wide, tall), 3.0, Vec2::new(s.wide * 0.56, tall * 0.60), [0.040, 0.034], &|q, v, t| {
+        let u = mid + up * tall * v - out * (t + s.hug * q.abs().powf(2.6) - 0.012 * (1.0 - v * v));
+        s.front + Vec3::new(s.wide * q * (1.0 - 0.07 * v), u.y, -u.x)
+    });
+    b.lump("seat ~", seat.with(&back), Finish::Leather, s.kg * 0.6, "seat ~");
+    b.inner("seat piping ~", line.with(&over), piping, 0.1, "seat ~");
+    let (top, low) = (s.front.y - 0.090, floor + 0.004);
+    b.lump("seat shell ~", boxed(Vec3::new(s.front.x, 0.5 * (top + low), s.front.z - deep), [s.wide * 0.88, 0.5 * (top - low), deep * 0.86], 0.02), Finish::Black, s.kg * 0.4, "seat ~");
+    let run = |y: f32| boxed(Vec3::new(s.front.x + y, floor + 0.012, s.front.z - 0.23), [0.013, 0.010, 0.25], 0.004);
+    b.inner("seat runner ~", run(s.wide * 0.72).with(&run(-s.wide * 0.72)), Finish::Steel, 1.5, "seat ~");
 }
 
 /// The roof folded away under its lid: three bows and the cloth rolled round them.

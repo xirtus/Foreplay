@@ -9,9 +9,8 @@ use crate::damask_v2::ring;
 use crate::fascia::{Board, Dial};
 use crate::kit::{Bench, Car, Drives, Finish, Piece, Trim, Tyre, boxed, bullet, ellipse, rod, turned};
 use crate::rig::Fix;
-use crate::roadster::wire_wheel;
 use crate::shape::{Curve, Mesh, ease, path};
-use crate::spider::{Coat, Screen, Spider, seat_back};
+use crate::spider::{Coat, Screen, Spider, headlamp, horn, lining, tub, wired};
 use crate::tailor::*;
 use crate::works::{bead, glide, rim_of, smooth_max};
 use bevy_math::{Vec2, Vec3};
@@ -137,7 +136,7 @@ fn screen() -> Screen<'static> {
         [[1.690, 0.0], [1.702, 0.18], [1.738, 0.36], [1.790, 0.500], [1.840, 0.585]].map(|[x, y]| { let p = FORM.top(x, y, 0.0); Vec3::new(p.x, p.y + 0.010, p.z) }).to_vec(),
         [[1.965, 0.0, 1.238], [1.972, 0.18, 1.234], [1.992, 0.34, 1.220], [2.018, 0.450, 1.196], [2.038, 0.510, 1.166], [2.052, 0.540, 1.120]].map(|[x, y, z]| c(x, y, z)).to_vec(),
     ]);
-    Screen { foot: &LINES[0], head: &LINES[1], swell: 0.010, bars: [0.0080, 0.0085, 0.0095], frame: Finish::Chrome }
+    Screen { foot: &LINES[0], head: &LINES[1], swell: 0.010, bars: [0.0080, 0.0085, 0.0095], frame: Finish::Chrome, leg: None }
 }
 
 /// Half width and half height of the mouth, and its middle.
@@ -154,20 +153,8 @@ fn face(b: &mut Bench, nose: &Mesh) {
     b.sheet("nose panel", nose.drop(mouth).drop(lamp).drop(turn).both(), Finish::Paint, 1.4, 6.5, &skin);
 
     // round lamps standing upright in rims of their own
-    let p = c(0.050, LAMP[0], LAMP[1]);
     let d = Vec3::new(0.02, 0.0, 1.0).normalize();
-    b.rides("headlamp shell ~", turned(p, d, &[[-0.150, 0.093], [-0.040, 0.1000], [-0.006, 0.1010], [0.002, 0.0990]], 90), Finish::Paint, 0.5, "nose panel");
-    b.rides("headlamp bowl ~", turned(p - d * 0.075, d, &[[0.0, 0.0], [0.004, 0.030], [0.030, 0.064], [0.070, 0.086], [0.078, 0.088]], 72).flipped(), Finish::Mirror, 0.8, "nose panel");
-    b.rides("headlamp bulb ~", turned(p - d * 0.060, d, &[[0.0, 0.010], [0.030, 0.012], [0.042, 0.008], [0.045, 0.0]], 24), Finish::White, 0.1, "nose panel");
-    let glass = Mesh::grid(50, 120, |s, t| {
-        let (sn, cs) = (t * TAU).sin_cos();
-        let q = 0.0865 * s;
-        // upright flutes in the glass
-        let flute = 0.0007 * (q * cs * TAU / 0.0085).sin() * ease(0.0865, 0.078, q);
-        Vec3::new(0.024 - 2.6 * q * q + flute, q * cs, q * sn)
-    }).turned(bevy_math::Quat::from_rotation_z(PI * 0.5)).turned(bevy_math::Quat::from_rotation_arc(Vec3::Y, d)).moved(p);
-    b.rides("headlamp lens ~", glass, Finish::Fluted, 0.5, "nose panel");
-    b.rides("headlamp ring ~", turned(p, d, &[[-0.012, 0.1015], [0.004, 0.1010], [0.012, 0.0970], [0.015, 0.0915], [0.010, 0.0870], [0.002, 0.0860]], 90), Finish::Chrome, 0.3, "nose panel");
+    headlamp(b, c(0.050, LAMP[0], LAMP[1]), d, 0.150, "nose panel");
     let p = FORM.front(0.492, 0.428, 0.0);
     b.rides("turn lamp bowl ~", turned(p - d * 0.022, d, &[[0.0, 0.0], [0.004, 0.018], [0.024, 0.030]], 40).flipped(), Finish::Mirror, 0.05, "nose panel");
     b.rides("turn lamp lens ~", turned(p, d, &[[0.0, 0.0300], [0.012, 0.0275], [0.019, 0.0190], [0.022, 0.0]], 48), Finish::LampGlass, 0.05, "nose panel");
@@ -201,18 +188,13 @@ fn face(b: &mut Bench, nose: &Mesh) {
     b.rides("nose badge", turned(p, FORM.out(p), &[[0.0, 0.027], [0.003, 0.026], [0.005, 0.021], [0.0035, 0.018], [0.0045, 0.0]], 40), Finish::Chrome, 0.05, "nose panel");
 
     // two upright horns ahead of the mouth
-    let horn = [[0.020f32, 0.318f32], [-0.012, 0.330], [-0.034, 0.362], [-0.044, 0.420], [-0.040, 0.500], [-0.018, 0.560], [0.020, 0.590]].map(|[x, z]| c(x + 0.012, 0.372, z));
-    b.sheet("front overrider ~", horn_of(&horn), Finish::Chrome, 2.0, 1.6, &hot());
+    let line = [[0.020f32, 0.318f32], [-0.012, 0.330], [-0.034, 0.362], [-0.044, 0.420], [-0.040, 0.500], [-0.018, 0.560], [0.020, 0.590]].map(|[x, z]| c(x + 0.012, 0.372, z));
+    b.sheet("front overrider ~", horn(&line, [0.0270, 0.0300]), Finish::Chrome, 2.0, 1.6, &hot());
     b.weld("front overrider ~", "front bumper bracket ~", 0.06, 0.03, 12.0);
     b.weld("front overrider ~", "nose panel", 0.07, 0.05, 4.0);
 }
 
 fn nose_at(y: f32, z: f32) -> f32 { r(FORM.front(y.abs(), z, 0.0)).x }
-
-/// A bright tube, rounded off at both ends.
-fn horn_of(l: &[Vec3]) -> Mesh {
-    Mesh::sweep(&path(l, 0.008), &ellipse(0.0270, 0.0300, 28), true, false, |_| Vec3::X, |t| { let e = (t.min(1.0 - t) / 0.085).min(1.0); (1.0 - (1.0 - e).powi(2)).max(0.01).sqrt() })
-}
 
 fn stern_parts(b: &mut Bench, tail: &Mesh) {
     let pipe = |p: Vec3| { let q = r(p); (Vec2::new(q.y - 0.430, q.z - 0.335).length() - 0.046).max(3.2 - q.x) };
@@ -243,8 +225,8 @@ fn stern_parts(b: &mut Bench, tail: &Mesh) {
     let q = FORM.back(0.0, 0.650, 0.0);
     b.rides("plate lamp", Mesh::block(Vec3::new(0.052, 0.019, 0.026), 0.016).moved(q + Vec3::new(0.0, 0.004, -0.014)), Finish::Chrome, 0.2, "boot lid");
     // over-riders and the pipes
-    let horn = [[3.600f32, 0.330f32], [3.690, 0.340], [3.742, 0.385], [3.768, 0.450], [3.772, 0.530], [3.752, 0.590], [3.715, 0.618]].map(|[x, z]| c(x + 0.012, 0.398, z));
-    b.sheet("rear overrider ~", horn_of(&horn), Finish::Chrome, 2.0, 1.6, &hot());
+    let line = [[3.600f32, 0.330f32], [3.690, 0.340], [3.742, 0.385], [3.768, 0.450], [3.772, 0.530], [3.752, 0.590], [3.715, 0.618]].map(|[x, z]| c(x + 0.012, 0.398, z));
+    b.sheet("rear overrider ~", horn(&line, [0.0270, 0.0300]), Finish::Chrome, 2.0, 1.6, &hot());
     b.weld("rear overrider ~", "rear bumper bracket ~", 0.07, 0.03, 12.0);
     b.weld("rear overrider ~", "tail panel", 0.09, 0.05, 4.0);
     // the quick filler on the deck: a lid on a hinge with a lever across it
@@ -283,37 +265,19 @@ fn trim(b: &mut Bench) {
     b.rides("hood lock ~", { let p = FORM.top(1.560, 0.330, 0.0); turned(p, FORM.out(p), &[[0.0, 0.017], [0.004, 0.016], [0.006, 0.0]], 28).with(&boxed(p + Vec3::Y * 0.010, [0.018, 0.005, 0.004], 0.003)) }, Finish::Chrome, 0.1, "hood");
 }
 
-fn wheels(b: &mut Bench, s: &Spider) {
-    b.stage = 6;
-    let (rim, wires, nut) = wire_wheel();
-    for (axle, group, x, track) in [("front", "front ~ corner", FORM.axle, s.track[0]), ("rear", "rear axle", FORM.rear, s.track[1])] {
-        shoe(b, axle, group, c(x, track * 0.5, TYRE.hub), TYRE, (rim.clone(), Finish::Silver), vec![("wires", wires.clone(), Finish::Brushed), ("spinner", nut.clone(), Finish::Chrome)], [9.0, 7.5]);
-    }
-    let lie = bevy_math::Quat::from_rotation_z(PI * 0.5);
-    b.lump("spare wheel", Tyre { hub: 0.330, ..TYRE }.mesh().with(&rim).with(&wires).turned(lie).map(|p| Vec3::new(p.x * 0.92, p.y * 0.85, p.z * 0.92)).moved(c(3.300, 0.0, 0.560)), Finish::Rubber, 13.0, "spare wheel");
-    b.bolt("spare wheel", "boot floor", c(3.300, 0.18, 0.490), 7.0);
-}
-
 const HOOD_AT: f32 = 0.325;
 
 fn cabin(b: &mut Bench, s: &Spider, toe: Vec3) {
     b.stage = 5;
     let fl = s.floor;
-    let seat = Bucket { front: c(1.790, HOOD_AT, 0.415), wide: 0.222, tall: 0.455, lean: 0.200, sewn: Sewn::Along, rest: Rest::None, hug: 0.044, kg: 11.0 };
-    bucket(b, &seat, fl + 0.012);
-    seat_back(b, &seat);
+    let seat = Bucket { front: c(1.790, HOOD_AT, 0.415), wide: 0.222, tall: 0.455, lean: 0.200, sewn: Sewn::Along, rest: Rest::None, hug: 0.075, kg: 11.0 };
+    tub(b, &seat, fl + 0.012, Finish::Leather);
     for x in [1.90, 2.16] {
         for y in [0.21, 0.44] {
             b.bolt("seat shell ~", "floor", c(x, y, fl + 0.02), 8.0);
         }
     }
-    let on = |x: f32, y: f32, up: f32| c(x, y, s.floor_at(x, y) + up);
-    b.rides("carpet", Mesh::grid(60, 80, |a, t| { let x = 1.450 + 1.110 * a; let y = (s.edge(x.max(1.6), fl + 0.06, 0.110).x) * (2.0 * t - 1.0); on(x, y, 0.014) }), Finish::Carpet, 5.0, "floor");
-    b.rides("toe board", Mesh::grid(20, 60, |a, t| { let y = 0.56 * (2.0 * t - 1.0); c(1.450 - 0.012 * a, y, s.floor_at(1.45, y) + 0.014 + 0.30 * a) }), Finish::Carpet, 1.5, "bulkhead");
-    b.rides("rear carpet", Mesh::grid(30, 60, |a, t| { let z = fl + 0.02 + 0.440 * a; let y = 0.560 * (2.0 * t - 1.0); c(2.575 + 0.080 * a, y, z.max(s.floor_at(2.58, y) + 0.01)) }), Finish::Carpet, 2.0, "seat wall");
-    b.rides("sill plate ~", Mesh::grid(50, 8, |a, t| { let x = 1.930 + 0.620 * a; let y = s.edge(x, fl + 0.12, 0.030).x; c(x, y - 0.085 * (1.0 - t), fl + 0.118 + 0.0015 * (t * 40.0).sin()) }).flipped(), Finish::Brushed, 0.5, "sill ~");
-    b.rides("kick panel ~", Mesh::grid(20, 24, |a, t| s.edge(1.460 + 0.370 * a, fl + 0.05 + 0.40 * t, 0.115)).flipped(), Finish::Leather, 0.7, "hinge post ~");
-    b.rides("wiring loom", bead(&path(&[c(1.480, -0.48, 0.74), c(1.480, 0.0, 0.76), c(1.480, 0.48, 0.74)], 0.02), 0.010, 0.010, false), Finish::Black, 4.0, "scuttle beam");
+    lining(b, s);
     // a padded edge all round the back of the cockpit
     let roll: Vec<Vec3> = [[2.470f32, 0.600f32], [2.610, 0.544], [2.678, 0.420], [2.690, 0.20], [2.690, 0.0], [2.690, -0.20], [2.678, -0.420], [2.610, -0.544], [2.470, -0.600]].iter().map(|q| { let p = FORM.top(q[0] + 0.012, q[1].abs() + 0.006, 0.0); c(q[0] - 0.004, q[1], p.y - 0.006) }).collect();
     b.rides("cockpit roll", bead(&path(&roll, 0.02), 0.012, 0.012, false), Finish::Black, 0.6, "deck beam");
@@ -419,7 +383,7 @@ fn make() -> (Vec<Piece>, Vec<Fix>) {
     s.free_axle(&mut b, crank[1], 0.140);
     s.exhausts(&mut b, crank, 0.225, [3.790, 0.430, 0.318]);
     s.tank(&mut b, c(2.880, 0.0, 0.660), [0.300, 0.085, 0.120], FORM.top(2.840, 0.150, -0.02), 58.0, "boot floor");
-    wheels(&mut b, s);
+    wired(&mut b, s, c(3.300, 0.0, 0.560));
     let m = k.dress(&mut b);
     face(&mut b, &m.nose);
     stern_parts(&mut b, &m.tail);

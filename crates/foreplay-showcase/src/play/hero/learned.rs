@@ -8,12 +8,14 @@ use super::rig::{self, Globals, Pose, Skeleton, HIPS, NJ, PARENT, ROOT};
 use bevy_math::{Quat, Vec3};
 use foreplay_motion::body::{BodyBone, BodyDriver, BodyNames, BodyPose};
 use foreplay_motion::database::Database;
+use foreplay_motion::comfort::Body;
+use foreplay_motion::instinct::Instinct;
 use foreplay_motion::own::{self, Style};
 use foreplay_motion::runtime::{Matcher, Output};
 use foreplay_motion::skeleton::Globals as MotionGlobals;
 use foreplay_gameplay::{AnimState, AvatarMode};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// The last part of a leg's reach that is eased into.
 const EASE: f32 = 0.015;
@@ -43,6 +45,7 @@ const NAMES: BodyNames<'static> = BodyNames {
     ],
     leg: ["UpLeg", "Leg", "Foot", "ToeBase", "Heel"],
     arm: ["Arm", "ForeArm", "", "Hand"],
+    knuckle: "",
     sides: [".L", ".R"],
 };
 
@@ -284,6 +287,47 @@ pub fn onto_ground(sk: &Skeleton, pose: &mut Pose, ground: impl Fn(Vec3) -> f32)
         rig::two_bone_ik(sk, pose, l.thigh, l.shin, l.foot, target, pole);
         let now = Globals::solve(sk, pose);
         pose.rot[l.foot] = (now.rot[l.shin].inverse() * tilt * g.rot[l.foot]).normalize();
+    }
+}
+
+/// The network that Rehearsal trained, if this computer has one: the file
+/// named by `FOREPLAY_INSTINCT`, else `<repo>/assets-local/instinct.bin`. It may
+/// come from packs that nobody else may have, so it is never in the repository
+/// and everything works without it.
+pub fn instinct() -> Option<Arc<Instinct>> {
+    static LOADED: OnceLock<Option<Arc<Instinct>>> = OnceLock::new();
+    LOADED
+        .get_or_init(|| {
+            let path = std::env::var_os("FOREPLAY_INSTINCT").map(std::path::PathBuf::from).unwrap_or_else(|| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets-local/instinct.bin")
+            });
+            let bytes = std::fs::read(&path).ok()?;
+            let net = Instinct::from_bytes(&bytes);
+            if net.is_none() {
+                eprintln!("{} is no trained network; going on without", path.display());
+            }
+            net.map(Arc::new)
+        })
+        .clone()
+}
+
+/// The trained network with the body it advises.
+pub struct Adviser {
+    net: Arc<Instinct>,
+    body: Body,
+}
+
+/// How much it has to say. Halfway our own moves lose most of their strain
+/// and keep their character.
+const ADVICE: f32 = 0.5;
+
+impl Adviser {
+    pub fn new(sk: &foreplay_motion::skeleton::Skeleton) -> Option<Self> {
+        Some(Self { net: instinct()?, body: Body::human(sk) })
+    }
+
+    pub fn advise(&self, sk: &foreplay_motion::skeleton::Skeleton, g: &mut MotionGlobals) {
+        self.net.advise(sk, &self.body, ADVICE, g);
     }
 }
 

@@ -160,6 +160,8 @@ pub struct Pattern {
     pub corners: [Corner; 4],
     /// What the suspension turns on.
     pub pivots: Vec<Pivot>,
+    /// See [`Pattern::plain`]; made when it is first wanted.
+    plain: std::sync::OnceLock<Vec<Vec3>>,
 }
 
 /// Spread nodes over `points`, `apart` metres from each other, at least `least` of them.
@@ -253,6 +255,19 @@ pub fn stout(name: &str) -> f32 {
 }
 
 impl Pattern {
+    /// Normals of the triangles round each point of the unhurt car.
+    fn plain(&self) -> &[Vec3] {
+        self.plain.get_or_init(|| {
+            let mut old = vec![Vec3::ZERO; self.skin.points.len()];
+            for t in &self.skin.tris {
+                let o = t.map(|i| self.skin.points[i as usize]);
+                let m = (o[1] - o[0]).cross(o[2] - o[0]);
+                t.iter().for_each(|i| old[*i as usize] += m);
+            }
+            old.iter().map(|n| n.normalize_or_zero()).collect()
+        })
+    }
+
     /// Work out the light version of a car. Takes a second or so.
     #[must_use]
     pub fn new(car: &Car) -> Self {
@@ -526,7 +541,7 @@ impl Pattern {
         let mass = bodies.iter().map(|b| b.mass).sum();
         let middle = nodes.iter().zip(&weight).map(|(p, w)| *p / *w).sum::<Vec3>() / weight.iter().map(|w| 1.0 / w).sum::<f32>();
         let (corners, pivots) = (balance::corners(items, &parts, &hubs, tyre), balance::pivots(&parts, &fixes, &hubs));
-        let mut p = Self { name: car.name, trim: car.trim, parts, skin, hubs, tyre, mass, middle, bounds, wheel_body, bodies, nodes, weight, body_of, struts, bends, joints, apart, ring, square, out, core, core_body, doors: vec![], corners, pivots };
+        let mut p = Self { name: car.name, trim: car.trim, parts, skin, hubs, tyre, mass, middle, bounds, wheel_body, bodies, nodes, weight, body_of, struts, bends, joints, apart, ring, square, out, core, core_body, doors: vec![], corners, pivots, plain: Default::default() };
         p.doors = doors::find(&p);
         p
     }
@@ -671,6 +686,8 @@ pub struct Wreck {
     was: Vec<Vec3>,
     /// Seconds spent crashing.
     pub time: f32,
+    /// Length of a step (s). [`STEP`], or more for a car that nobody looks at closely.
+    pub tick: f32,
     /// Joules eaten by bent metal and torn joints so far.
     pub eaten: f32,
     /// Push of the ground and walls, and of the other thing, since last asked: newton seconds, and
@@ -700,6 +717,7 @@ impl Wreck {
             group: vec![p.core_body; p.bodies.len()],
             was: p.nodes.clone(),
             time: 0.0,
+            tick: STEP,
             eaten: 0.0,
             pushed: Default::default(),
             taken: vec![false; p.bodies.len()],
@@ -724,7 +742,9 @@ impl Wreck {
     #[allow(clippy::too_many_lines)]
     pub fn step(&mut self, faces: &[(u32, Face)]) {
         let p = std::sync::Arc::clone(&self.pattern);
-        let (w, dt) = (&p.weight, STEP);
+        let (w, dt) = (&p.weight, self.tick);
+        // as much creep in a second, whatever the step
+        let creep = 1.0 - (1.0 - CREEP).powf(dt / STEP);
         self.time += dt;
         self.was.copy_from_slice(&self.at);
         for ((x, v), b) in self.at.iter_mut().zip(&mut self.speed).zip(&p.body_of) {
@@ -757,7 +777,7 @@ impl Wreck {
             }
             // metal near its limit creeps, so that little of the blow is given back
             if fix.abs() > 0.4 * most {
-                let slip = CREEP * (fix - 0.4 * fix.signum() * most);
+                let slip = creep * (fix - 0.4 * fix.signum() * most);
                 *long += slip;
                 eaten += force * slip.abs();
             }
@@ -782,7 +802,7 @@ impl Wreck {
                 eaten += s.force * (c - fix).abs();
             }
             if fix.abs() > 0.4 * most {
-                let slip = CREEP * (fix - 0.4 * fix.signum() * most);
+                let slip = creep * (fix - 0.4 * fix.signum() * most);
                 *high += slip;
                 eaten += s.force * slip.abs();
             }
@@ -807,7 +827,7 @@ impl Wreck {
                     *near = l + most;
                 }
                 if -fix > 0.4 * most {
-                    *near -= CREEP * (-fix - 0.4 * most);
+                    *near -= creep * (-fix - 0.4 * most);
                 }
                 let f = d * (fix / (l * ww));
                 x[a] += f * w[a];
@@ -979,8 +999,20 @@ impl Wreck {
     #[must_use]
     pub fn skin(&self) -> (Vec<Vec3>, Vec<Vec3>) {
         let p = &self.pattern;
-        // turn, stretch and shortening at each node
-        let field: Vec<(Mat3, Vec3, f32, Vec3)> = (0..self.at.len()).into_par_iter().with_min_len(64).map(|i| {
+        let field = self.field();
+        let done: Vec<_> = p.parts.par_iter().map(|part| self.bent(&field, part)).collect();
+        let (mut points, mut normals) = (Vec::with_capacity(p.skin.points.len()), Vec::with_capacity(p.skin.points.len()));
+        for (x, n) in done {
+            points.extend(x);
+            normals.extend(n);
+        }
+        (points, normals)
+    }
+
+    /// Turn, stretch, normal and shortening at each node.
+    fn field(&self) -> Vec<(Mat3, Vec3, f32, Vec3)> {
+        let p = &self.pattern;
+        (0..self.at.len()).into_par_iter().with_min_len(64).map(|i| {
             if p.ring[i].is_empty() {
                 let q = self.turned[p.body_of[i] as usize];
                 return (Mat3::from_quat(q), q * Vec3::Y, 0.0, Vec3::Z);
@@ -1007,8 +1039,14 @@ impl Wreck {
                 }
             }
             (f, up, best.0.clamp(0.25, 1.0), best.1)
-        }).collect();
-        let points: Vec<Vec3> = p.skin.points.par_iter().zip(&p.skin.hang).with_min_len(512).map(|(q, (n, w))| {
+        }).collect()
+    }
+
+    /// One part as bent: its points and their normals.
+    fn bent(&self, field: &[(Mat3, Vec3, f32, Vec3)], part: &Part) -> (Vec<Vec3>, Vec<Vec3>) {
+        let p = &self.pattern;
+        let mine = part.points.start as usize..part.points.end as usize;
+        let points: Vec<Vec3> = p.skin.points[mine.clone()].iter().zip(&p.skin.hang[mine.clone()]).map(|(q, (n, w))| {
             let (mut at, mut up, mut deep) = (Vec3::ZERO, Vec3::ZERO, 0.0);
             for k in 0..4 {
                 let i = n[k] as usize;
@@ -1033,22 +1071,19 @@ impl Wreck {
             at + up.normalize_or_zero() * deep
         }).collect();
         let mut sum = vec![Vec3::ZERO; points.len()];
-        let mut old = vec![Vec3::ZERO; points.len()];
-        for t in &p.skin.tris {
-            let c = t.map(|i| points[i as usize]);
-            let o = t.map(|i| p.skin.points[i as usize]);
-            let (n, m) = ((c[1] - c[0]).cross(c[2] - c[0]), (o[1] - o[0]).cross(o[2] - o[0]));
-            for i in t {
-                sum[*i as usize] += n;
-                old[*i as usize] += m;
-            }
+        for t in &p.skin.tris[part.tris.start as usize..part.tris.end as usize] {
+            let t = t.map(|i| (i - part.points.start) as usize);
+            let c = t.map(|i| points[i]);
+            let n = (c[1] - c[0]).cross(c[2] - c[0]);
+            t.iter().for_each(|i| sum[*i] += n);
         }
-        let normals = (0..points.len()).into_par_iter().with_min_len(512).map(|i| {
+        let plain = p.plain();
+        let normals = mine.zip(sum).map(|(i, sum)| {
             let (n, w) = &p.skin.hang[i];
             let f = &field[n[(0..4).max_by(|a, b| w[*a].total_cmp(&w[*b])).unwrap_or(0)] as usize].0;
             // keep the fine normal where nothing has folded
-            let kept = (*f * p.skin.normals[i]).normalize_or_zero() - (*f * old[i].normalize_or_zero()).normalize_or_zero();
-            (sum[i].normalize_or_zero() + kept).normalize_or(p.skin.normals[i])
+            let kept = (*f * p.skin.normals[i]).normalize_or_zero() - (*f * plain[i]).normalize_or_zero();
+            (sum.normalize_or_zero() + kept).normalize_or(p.skin.normals[i])
         }).collect();
         (points, normals)
     }
@@ -1069,7 +1104,7 @@ impl Wreck {
     /// Move a node in the middle of a step.
     pub fn shove(&mut self, node: usize, by: Vec3) {
         self.at[node] += by;
-        self.speed[node] += by / STEP;
+        self.speed[node] += by / self.tick;
     }
 
     /// Is it part of a casting, a wheel or a pane rather than of a sheet?
@@ -1219,7 +1254,7 @@ impl Wreck {
         let mut groups: Vec<u32> = (0..p.bodies.len()).filter(|k| self.loose[*k] && !self.taken[*k] && !self.gone[*k]).map(|k| self.group[k]).collect();
         groups.sort_unstable();
         groups.dedup();
-        let skin = if groups.is_empty() { None } else { Some(self.skin()) };
+        let field = if groups.is_empty() { vec![] } else { self.field() };
         for g in groups {
             let of: Vec<u32> = (0..p.bodies.len() as u32).filter(|k| self.group[*k as usize] == g && !self.taken[*k as usize] && !self.gone[*k as usize]).collect();
             let (mut m, mut c, mut v) = (0.0, Vec3::ZERO, Vec3::ZERO);
@@ -1248,17 +1283,19 @@ impl Wreck {
             }
             let mut mesh = Skin::default();
             let mut parts = vec![];
-            let (points, normals) = skin.as_ref().expect("drawn for the first group");
             let (mut low, mut high) = (Vec3::MAX, Vec3::MIN);
-            for (n, part) in p.parts.iter().enumerate().filter(|x| of.contains(&x.1.body)) {
-                let r = part.points.start as usize..part.points.end as usize;
+            let bent: Vec<_> = p.parts.par_iter().enumerate().filter(|x| of.contains(&x.1.body)).map(|(n, part)| {
+                let (mut points, mut normals) = self.bent(&field, part);
+                points.iter_mut().for_each(|x| *x = back * (*x - c));
+                normals.iter_mut().for_each(|x| *x = back * *x);
+                let (low, high) = points.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), x| (l.min(*x), h.max(*x)));
+                (n, part, points, normals, low, high)
+            }).collect();
+            for (n, part, points, normals, l, h) in bent {
                 let (a, t) = (mesh.points.len() as u32, mesh.tris.len() as u32);
-                for (x, nn) in points[r.clone()].iter().zip(&normals[r]) {
-                    let q = back * (*x - c);
-                    (low, high) = (low.min(q), high.max(q));
-                    mesh.points.push(q);
-                    mesh.normals.push(back * *nn);
-                }
+                (low, high) = (low.min(l), high.max(h));
+                mesh.points.extend(points);
+                mesh.normals.extend(normals);
                 mesh.tris.extend(p.skin.tris[part.tris.start as usize..part.tris.end as usize].iter().map(|t| t.map(|i| i - part.points.start + a)));
                 parts.push((n as u32, a..mesh.points.len() as u32, t..mesh.tris.len() as u32));
             }
@@ -1281,6 +1318,17 @@ impl Wreck {
         self.speed.fill(Vec3::ZERO);
         Settled { at, turn, speed: kept.1 / kept.0, spin, middle: mid, off }
     }
+}
+
+/// Step two cars side by side, `steps` times; after each step `meet` keeps them apart.
+/// One that has been stepped already for this moment (`moves` false) only takes the pushes.
+pub fn step_both(steps: usize, moves: [bool; 2], a: (&mut Wreck, &[(u32, Face)]), b: (&mut Wreck, &[(u32, Face)]), mut meet: impl FnMut(&mut Wreck, &mut Wreck) + Send) {
+    rayon::scope(|_| {
+        for _ in 0..steps {
+            rayon::join(|| if moves[0] { a.0.step(a.1) }, || if moves[1] { b.0.step(b.1) });
+            meet(a.0, b.0);
+        }
+    });
 }
 
 /// How a body hangs on the car.

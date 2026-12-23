@@ -5,6 +5,7 @@
 //! bulkhead, floor, posts and axles stand; `x` runs back from the nose, `z` up from the road.
 
 use crate::kit::{Bench, Finish, Tyre, at, blob, boxed, bullet, coil, ellipse, laminated, metal, rod, toughened, turned};
+use crate::rig::Role;
 use crate::shape::{Curve, Mesh, ease, path, polygon, rounded};
 use crate::vehicle::Matter;
 use crate::works::{Hull, bead, beam, glide, rim_of};
@@ -336,6 +337,25 @@ pub(crate) fn seams(b: &mut Bench) {
     }
 }
 
+/// Cars of today are pressed from much stronger steel and glued as well as welded. This makes the
+/// steel in the bones of a finished shell `steel` times as strong, and all that joins them `join`
+/// times; gauge and weight stay.
+pub(crate) fn stiffen(b: &mut Bench, steel: f32, join: f32) {
+    const BONES: [&str; 14] = ["front rail", "rail foot", "apron", "upper rail", "bulkhead", "bulkhead crossmember", "kick panel", "hinge post", "sill", "front floor", "rear floor", "floor crossmember 1", "floor crossmember 2", "scuttle box"];
+    let bone = |n: &str| BONES.contains(&n.trim_end_matches(" left").trim_end_matches(" right"));
+    for p in b.parts.iter_mut().filter(|p| bone(&p.name)) {
+        if let Role::Sheet(of) = &mut p.role {
+            of.yield_curve.iter_mut().for_each(|y| y[1] *= steel);
+        }
+    }
+    for f in &mut b.fixes {
+        let (crate::rig::Fix::Seam { a, b, strength, .. } | crate::rig::Fix::Pin { a, b, strength, .. }) = f;
+        if bone(a) || bone(b) {
+            *strength *= join;
+        }
+    }
+}
+
 // ---- engines ----
 
 /// How a row of four sits: the middle of its crank, and whether it lies across the car (belts to
@@ -513,7 +533,7 @@ pub(crate) fn brake(b: &mut Bench, axle: &str, hub: Vec3, disc: f32, kg: f32, g:
 }
 
 /// Damper and spring in one leg, from the hub up to `top`.
-fn leg(b: &mut Bench, axle: &str, foot: Vec3, top: Vec3, coil_r: f32, g: &str) {
+pub(crate) fn leg(b: &mut Bench, axle: &str, foot: Vec3, top: Vec3, coil_r: f32, g: &str) {
     b.lump(&format!("{axle} damper ~"), rod(foot, foot.lerp(top, 0.60), 0.0255).with(&rod(foot, top, 0.0100)), Finish::Black, 4.0, g);
     let (lo, hi) = (foot.lerp(top, 0.42), top - (top - foot).normalize() * 0.025);
     b.inner(&format!("{axle} spring ~"), coil(lo, hi, coil_r, 0.0068, 5.2), Finish::Black, 3.0, g);
@@ -1018,6 +1038,34 @@ pub(crate) fn chair(b: &mut Bench, o: &Body, k: &Chair) {
     b.inner("front belt buckle ~", Mesh::tube(&path(&[c(x + 0.20, y - k.wide - 0.004, k.floor + 0.05), c(x + 0.16, y - k.wide - 0.014, h - 0.02)], 0.02), 0.007, 8).with(&boxed(c(x + 0.155, y - k.wide - 0.014, h + 0.012), [0.010, 0.036, 0.016], 0.006)).with(&boxed(c(x + 0.155, y - k.wide - 0.014, h + 0.050), [0.007, 0.004, 0.012], 0.002)), Finish::Black, 0.4, g);
 }
 
+/// The same chair with a back that folds: cushion and back are two bodies on one hinge. As `rear` it
+/// is called the rear seat and stands on nothing yet.
+pub(crate) fn folding_chair(b: &mut Bench, o: &Body, k: &Chair, rear: bool) {
+    let from = b.count();
+    chair(b, o, k);
+    let behind = |n: &str| ["front seat back", "front seat shell", "front headrest"].iter().any(|w| n.starts_with(w));
+    let call = |n: &str| if rear { n.replacen("front", "rear", 1) } else { n.to_owned() };
+    for p in &mut b.parts[from..] {
+        let side = if p.name.ends_with("left") { "left" } else { "right" };
+        match &mut p.role {
+            Role::Lump(of, _) => *of = call(&format!("front seat {} {side}", if behind(&p.name) { "back" } else { "base" })),
+            Role::Rides(on) => *on = call(on),
+            Role::Sheet(_) => {}
+        }
+        p.name = call(&p.name);
+    }
+    if rear {
+        b.parts.retain(|p| !p.name.starts_with("rear seat runners"));
+    }
+    let n = if rear { "rear" } else { "front" };
+    let (on, back) = (format!("{n} seat cushion ~"), format!("{n} seat back ~"));
+    for s in [-0.80f32, 0.80] {
+        b.bolt(&back, &on, o.c(k.x + 0.215, k.y + s * k.wide, k.h - 0.030), 14.0);
+    }
+    // the catch that keeps the back up sits well above the hinge
+    b.bolt(&back, &on, o.c(k.x + 0.235, k.y + 0.90 * k.wide, k.h + 0.215), 9.0);
+}
+
 /// The belt from the post behind the chair, over its shoulder edge, to the sill.
 pub(crate) fn belt(b: &mut Bench, n: &str, on: &str, k: &[Vec3]) {
     let l = path(k, 0.02);
@@ -1111,6 +1159,19 @@ pub(crate) fn vent(mid: Vec3, half: [f32; 2], slats: usize) -> Mesh {
         m.add(&boxed(mid + Vec3::Y * h * ((i as f32 + 0.5) / slats as f32 * 2.0 - 1.0) - Vec3::Z * 0.003, [w, 0.0014, 0.007], 0.001));
     }
     m
+}
+
+/// The same bench with its back upholstered at the sides too, for cars whose rear doors show it.
+pub(crate) fn whole_bench(b: &mut Bench, o: &Body, x: f32, h: f32, size: [f32; 3], rests: &[f32], cloth: Finish) {
+    rear_bench(b, o, x, h, size, rests, cloth);
+    let [deep, tall, wide] = size;
+    let side = Mesh::grid(40, 10, |a, t| {
+        let e = (1.0 - (a * 2.0 - 1.0).abs().powf(7.0)).max(0.0).powf(0.35);
+        o.c(x + 0.5 * deep + 0.023 + 0.17 * a - 0.112 * e * t, wide * (1.0 - 0.02 * a) + 0.001 + 0.006 * e * (1.0 - (2.0 * t - 1.0).powi(4)), h - 0.02 + tall * a)
+    }).both();
+    if let Some(p) = b.parts.iter_mut().rev().find(|p| p.name == "rear seat back") {
+        p.mesh = std::mem::take(&mut p.mesh).with(&side);
+    }
 }
 
 /// Seat for two or three behind: cushion, back and headrests over a pan.

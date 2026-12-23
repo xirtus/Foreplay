@@ -106,3 +106,10 @@ front of another at 100 km/h, you stand at the roadside.
 On the island a hard hit (over 8000 N s) throws sparks, dust and grit the way the cars were going, breaks crumbs off
 lamps and trim, and grinds for 0.2 s. All cars run at a third of their speed for at most 0.07 s, less the further
 away you are (`Garage::hold`), so that the hit can be felt.
+
+**Pile-ups.** A car between two others is stepped once a tick, however many it touches. One that
+runs into a wreck folds as well, and every new blow throws the cars back on its own. Two cars that fold together
+run side by side on two cores; a car further than 50 m from the player (`Vehicle::far`) folds in steps twice as long,
+which comes out up to a third deeper. Of the cars on screen that fold in one moment, one is bent anew each frame.
+`crash_bench pile poplin,denim` (`FAR=1` for the coarse steps) prints what a 60 Hz frame costs. On a cloud machine
+with four slow cores, twelve cars running into a queue: 14 ms while metal folds and 45 to 50 ms at worst, with four folding in one moment.

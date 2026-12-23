@@ -49,6 +49,8 @@ not because somebody drew a dented version.
 | Batik | long pickup coupe of 1970, pointed nose with four lamps deep in one mouth, scooped hood | about 310 | 1.68 t |
 | Cashmere | electric saloon of 2025, 5.3 m long: battery for a floor, a motor on each axle, air springs with a pump at every wheel, steering by wire | about 390 | 2.7 t |
 | Challis | family van of the early 2000s, 5.1 m long: seven seats in three rows, a door that slides on each side, a vee-six across the nose | 424 | 2.0 t |
+| Pashmina | electric people carrier of the mid 2020s in white over green: battery floor, a motor on each axle, seven seats, a door that slides on each side | 457 | 2.8 t |
+| Pongee | low hybrid hatchback of 2023: lamps like brackets, a tail that is mostly glass, rear door handles hidden in the posts, two electric motors beside a four | 415 | 1.5 t |
 
 Second, closer drawings, fitted to photographs of the real shapes; the first ones stay as they are:
 
@@ -78,6 +80,7 @@ And on two wheels, in `cycles/`:
 | Cambric | step-through town bicycle, chain case, rack, coat net, lamps | about 85 | 20 kg |
 | Sharkskin | open two-seater of 1963, fibreglass over a ladder frame, a crease all round the car, lamps that roll over in the nose, vee-eight, leaf spring across the tail | about 280 | 1.38 t |
 | Jacquard | small open two-seater of 1963, aluminium over two round tubes, oval egg-crate mouth, wire wheels, wooden wheel, far too much vee-eight | about 235 | 1.0 t |
+| Tartan | open two-seater of 1963 with a moulded body, brows swept back from the wheels, fluted lip over a wide mouth, lamp towers on its fins, small vee-eight | about 250 | 1.05 t |
 | Drill | four-stroke motocross racer of 2026, twin alloy spars, bronze fork tubes, plastic in layers | about 150 | 113 kg |
 | Dupioni | red vee-twin sports machine of the nineties, trellis frame, silencers under the seat | about 165 | 200 kg |
 | Habotai | the same machine gone over again panel by panel, its frame rail in plain view | about 175 | 202 kg |
@@ -146,12 +149,16 @@ tests of cars like them, at 56 km/h into a wall:
 | Tweed | 0.68 m | 0.72 m | 30 g | |
 | Flannel, 57 km/h | 0.38 m | 0.47 m | 51 g | |
 | Gabardine, 49 km/h | 0.38 m | 0.49 m | 45 g | |
+| Pashmina | 0.54 m | 0.52 m | | |
+| Pongee | 0.44 m | 0.46 m | | |
 | Dimity, 40 km/h | 0.30 m | 0.17 m | 39 g | |
 
-The last five are the travel once the car has come back off the wall, less the 20 mm it starts away
-from it. Dimity folds nearly twice as far as it should, and we do not know why yet. Cashmere's nose
-is too soft as well (about 1.1 m in the quick crash) and is still to be tuned. The cabin peaks of these five
-are the largest of the values printed every 5 ms.
+Canvas, Tweed, Flannel, Gabardine and Dimity show the travel once the car has come back off the wall,
+less the 20 mm it starts away from it; their cabin peaks are the largest of the values printed every
+5 ms. Pashmina and Pongee show how much shorter the quick crash (`crumple live`) leaves them, set against
+the length the real one lost. Dimity folds nearly twice as far as it should, and we do not know why yet.
+Cars of today have far stronger steel in their bones than the older ones (`family::stiffen`); Cashmere
+has it too and gives 0.58 m, with no published test to hold it against.
 
 It is not real time. A tenth of a second of crash takes a few minutes on four cores. It is the
 reference a quicker model is fitted to.
@@ -222,7 +229,7 @@ let (points, normals) = wreck.skin();
 `Vehicle::from_parts` in `foreplay-gameplay` does all of this for a car on its suspension. A
 picture of a light crash: `crumple live SKY out.png --car sateen --until 0.12`.
 
-Doors, hoods, boot lids, tailgates and canopies open on command (`Wreck::swing`, and `Vehicle::open_door`
+Doors, hoods, boot lids, tailgates and canopies, and the folding seats of Canvas-v2, move on command (`Wreck::swing`; in a still, `--swing "rear seat back left,…"`, and `Vehicle::open_door`
 in the game; O on the island): each takes along whatever is fastened to nothing else, its latch is undone
 and its hinge stays. A car hit with a door open is hit with a door open, and a door bent out of line no
 longer latches. Which panel opens which way: `src/live/doors.rs`.

@@ -17,6 +17,8 @@ foreplay-assets = { path = "../foreplay-assets" }
 foreplay-persona = { path = "../foreplay-persona" }
 foreplay-eyes = { path = "../foreplay-eyes" }
 super-persona = { path = "../super-persona" }
+foreplay-eris = { path = "../foreplay-eris" }
+foreplay-fauna = { path = "../foreplay-fauna" }
 foreplay-core = { path = "../foreplay-core" }
 foreplay-abilities = { path = "../foreplay-abilities" }
 foreplay-ai = { path = "../foreplay-ai" }
