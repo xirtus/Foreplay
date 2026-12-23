@@ -13,6 +13,7 @@ not because somebody drew a dented version.
 | Calico | small bus of the early sixties, split windscreen, flat four in the tail, three rows of benches | about 240 | 1.15 t |
 | Twill | wedge-nosed people carrier, late eighties, engine under the front seats, sliding door, armchairs | about 250 | 1.4 t |
 | Chenille | open six-seater of 1959, fins the length of the rear wings, jewelled grille, X-shaped frame, coils all round | about 270 | 2.2 t |
+| Crinoline | four-door of 1958 in two colours, upright oval grille, no post between the side windows | about 260 | 2.0 t |
 
 They are our own designs in the manner of their time. No badges, no names, no maker's drawings.
 
@@ -20,7 +21,7 @@ They are our own designs in the manner of their time. No badges, no names, no ma
 
 A car is a Rust file (`roadster.rs`, `brocade.rs`, `corduroy.rs`, `taffeta.rs`,
 `poplin.rs`, `calico.rs`, `twill.rs`,
-`chenille.rs`). It draws a skin from a table of
+`chenille.rs`, `crinoline.rs`). It draws a skin from a table of
 rows, cuts the shut lines, folds the edges, and puts everything else inside. A `kit::Bench` keeps
 each part with its finish, its sheet thickness, its weight and its role in a crash:
 

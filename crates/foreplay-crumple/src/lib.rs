@@ -36,4 +36,5 @@ garage! {
     calico
     twill
     chenille
+    crinoline
 }
