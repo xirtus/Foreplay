@@ -783,6 +783,15 @@ fn capture_road_review(output: &Path, paved: bool) -> Result<(), Box<dyn Error>>
                 fov: 51.0,
             },
         ),
+        (
+            // standing in the road, looking down along the wheel ruts
+            "road-ruts",
+            View {
+                eye: Vec3::new(-19.2, 4.9, 37.9),
+                target: Vec3::new(-15.4, 3.1, 32.2),
+                fov: 54.0,
+            },
+        ),
         ("causeway", view(0)),
     ] {
         device

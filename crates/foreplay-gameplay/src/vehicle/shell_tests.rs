@@ -194,6 +194,82 @@ fn a_heavy_car_at_town_speed_wrecks_a_light_one_but_leaves_it_a_car() {
     assert!(loose < 8, "{loose} pieces on the road");
 }
 
+fn door(car: &Vehicle, name: &str) -> usize {
+    car.shell().expect("parts").doors().iter().position(|d| d.name == name).expect("it has one")
+}
+
+#[test]
+fn doors_open_shut_and_latch() {
+    let w = TestWorld::flat();
+    let mut car = Vehicle::from_parts(saloon(), Vec3::ZERO, 0.0, &w);
+    let still = VehicleInput::default();
+    let names: Vec<_> = car.shell().expect("parts").doors().iter().map(|d| d.name.clone()).collect();
+    assert_eq!(names.len(), 6, "four doors, a hood and a boot lid: {names:?}");
+    let before = car.shell().expect("parts").skin(car.pos, car.rot).0;
+    let beside = car.pos + car.rot * Vec3::new(1.6, 0.0, 0.3);
+    assert_eq!(car.door_near(beside, 1.5), Some(door(&car, "front door left")), "the one within reach");
+    assert_eq!(car.door_near(beside + Vec3::X * 9.0, 1.5), None);
+    for k in 0..names.len() {
+        assert!(car.open_door(k, true));
+    }
+    go(&mut car, &w, 1.0, &still);
+    let s = car.shell().expect("parts");
+    let open = s.skin(car.pos, car.rot).0;
+    let far = |name: &str| {
+        let r = &s.pattern().parts.iter().find(|p| p.name == name).expect("a part").points;
+        (r.start as usize..r.end as usize).map(|i| (open[i] - before[i]).length()).fold(0.0, f32::max)
+    };
+    for n in ["front door left", "front door glass left", "front door casing right", "rear door right", "hood", "hood frame", "boot lid"] {
+        assert!((0.45..2.0).contains(&far(n)), "{n} moved {} m", far(n));
+    }
+    for n in ["front wing left", "roof", "windscreen", "centre console"].into_iter().filter(|n| s.pattern().body(&[*n]).is_some()) {
+        assert!(far(n) < 1e-3, "{n} moved {} m", far(n));
+    }
+    // doors keep their shape: only a turn
+    for d in s.doors() {
+        for p in s.pattern().parts.iter().filter(|p| d.bodies.contains(&p.body)) {
+            let (a, b) = (p.points.start as usize, p.points.end as usize - 1);
+            assert!(((open[a] - open[b]).length() - (before[a] - before[b]).length()).abs() < 2e-3, "{} is bent", p.name);
+        }
+    }
+    for k in 0..names.len() {
+        assert!(car.open_door(k, false));
+    }
+    go(&mut car, &w, 1.0, &still);
+    let shut = car.shell().expect("parts").skin(car.pos, car.rot).0;
+    let off = shut.iter().zip(&before).map(|(a, b)| (*a - *b).length()).fold(0.0, f32::max);
+    assert!(off < 1e-3, "shut again to {off} m");
+    assert_eq!(car.damage.parts, [Attach::Intact; 10], "opening a door breaks nothing");
+}
+
+#[test]
+fn a_door_left_open_is_open_in_the_crash() {
+    let mut w = TestWorld::flat();
+    w.boxes.push(SolidBox { min: Vec3::new(-5.0, 0.0, 8.0), max: Vec3::new(5.0, 3.0, 12.0) });
+    let crash = |open: bool| {
+        let mut car = Vehicle::from_parts(saloon(), Vec3::ZERO, 0.0, &w);
+        let k = door(&car, "rear door left");
+        car.open_door(k, open);
+        go(&mut car, &w, 1.0, &VehicleInput::default());
+        car.vel = Vec3::Z * 13.0;
+        go(&mut car, &w, 1.0, &VehicleInput::default());
+        say(&car, if open { "open" } else { "shut" });
+        assert!(car.damage.zones[1] > 0.2 && car.pos.is_finite() && car.up().y > 0.9);
+        car
+    };
+    let (shut, mut open) = (crash(false), crash(true));
+    assert!((shut.pos.z - open.pos.z).abs() < 0.6, "one door does not change the crash");
+    let k = door(&open, "rear door left");
+    let s = open.shell().expect("parts");
+    assert!(!s.wreck().swings(k) || s.wreck().open(k) == 1.0);
+    // whatever still hangs can still be moved, or says that it can't
+    for k in 0..6 {
+        let hangs = open.shell().expect("parts").wreck().swings(k);
+        assert_eq!(open.open_door(k, true), hangs);
+    }
+    go(&mut open, &w, 1.0, &VehicleInput::default());
+    assert!(open.shell().expect("parts").skin(open.pos, open.rot).0.iter().all(|p| p.is_finite()));
+
 #[test]
 fn a_fire_engine_wrecks_a_light_car_and_shoves_it_along() {
     let w = TestWorld::flat();

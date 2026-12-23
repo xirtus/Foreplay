@@ -39,7 +39,7 @@ const MAX_TICKS_PER_FRAME: u32 = 24;
 pub enum Key {
     W, A, S, D, Up, Down, Left, Right,
     /// Left and right modifiers stay separate so releasing one keeps the other held.
-    Space, Shift, ShiftRight, Ctrl, CtrlRight, C, E, F, G, B, K, J, X, V, Q, R, Tab,
+    Space, Shift, ShiftRight, Ctrl, CtrlRight, C, E, F, G, B, K, J, X, V, Q, R, O, Tab,
     /// Number row 1..=9 (dialogue choices, weapon slots).
     Digit(u8),
 }
@@ -65,7 +65,7 @@ impl Key {
             KeyCode::ControlRight => Key::CtrlRight,
             KeyCode::KeyC => Key::C, KeyCode::KeyE => Key::E, KeyCode::KeyF => Key::F, KeyCode::KeyG => Key::G,
             KeyCode::KeyB => Key::B, KeyCode::KeyK => Key::K, KeyCode::KeyJ => Key::J, KeyCode::KeyX => Key::X,
-            KeyCode::KeyV => Key::V, KeyCode::KeyQ => Key::Q, KeyCode::KeyR => Key::R, KeyCode::Tab => Key::Tab,
+            KeyCode::KeyV => Key::V, KeyCode::KeyQ => Key::Q, KeyCode::KeyR => Key::R, KeyCode::KeyO => Key::O, KeyCode::Tab => Key::Tab,
             KeyCode::Digit1 => Key::Digit(1), KeyCode::Digit2 => Key::Digit(2), KeyCode::Digit3 => Key::Digit(3),
             KeyCode::Digit4 => Key::Digit(4), KeyCode::Digit5 => Key::Digit(5), KeyCode::Digit6 => Key::Digit(6),
             KeyCode::Digit7 => Key::Digit(7), KeyCode::Digit8 => Key::Digit(8), KeyCode::Digit9 => Key::Digit(9),
@@ -143,6 +143,7 @@ impl InputState {
             crouch: on(Key::Ctrl) || on(Key::CtrlRight) || on(Key::C),
             interact: on(Key::E),
             vehicle: on(Key::F),
+            open: on(Key::O),
             wingsuit: on(Key::G),
             surf: on(Key::B),
             skate: on(Key::K),
@@ -490,7 +491,7 @@ pub const DEFAULT_PRESS: f32 = 0.1;
 
 /// One timeline entry. Fields left out keep their previous value.
 /// Held state: `mv`, `look_rate`, `sprint`, `crouch`, `fire`, `aim`.
-/// Momentary: `jump`, `interact`, `vehicle`, `wingsuit`, `surf`, `skate`, `jetpack`, `dodge`, `view`,
+/// Momentary: `jump`, `interact`, `vehicle`, `open`, `wingsuit`, `surf`, `skate`, `jetpack`, `dodge`, `view`,
 /// `melee`, `reload`, `inventory`, `choice` (pressed for `DEFAULT_PRESS` or
 /// the given seconds). `look` adds a one-tick delta (rad); `shot` saves a PNG
 /// once every tick up to `t` has run.
@@ -508,6 +509,7 @@ pub struct ScriptEvent {
     pub jump: Option<Press>,
     pub interact: Option<Press>,
     pub vehicle: Option<Press>,
+    pub open: Option<Press>,
     pub wingsuit: Option<Press>,
     pub surf: Option<Press>,
     pub skate: Option<Press>,
@@ -561,12 +563,12 @@ pub struct ScriptPlayer {
     held: PlayInput,
     look_rate: Vec2,
     /// Momentary buttons: release tick (exclusive) per button.
-    until: [u64; 13],
+    until: [u64; 14],
 }
 
 impl ScriptPlayer {
     pub fn new(script: &PlayScript) -> Self {
-        Self { events: script.events.clone(), next: 0, held: PlayInput::default(), look_rate: Vec2::ZERO, until: [0; 13] }
+        Self { events: script.events.clone(), next: 0, held: PlayInput::default(), look_rate: Vec2::ZERO, until: [0; 14] }
     }
 
     /// Input for tick `n` (1-based; the tick that runs from (n-1)/120 to n/120).
@@ -599,7 +601,7 @@ impl ScriptPlayer {
             if let Some(v) = e.aim {
                 self.held.aim = v;
             }
-            let presses = [e.jump, e.interact, e.vehicle, e.wingsuit, e.surf, e.view, e.melee, e.reload, e.inventory, e.choice.map(|c| Press::Flag(c > 0)), e.skate, e.jetpack, e.dodge];
+            let presses = [e.jump, e.interact, e.vehicle, e.wingsuit, e.surf, e.view, e.melee, e.reload, e.inventory, e.choice.map(|c| Press::Flag(c > 0)), e.skate, e.jetpack, e.dodge, e.open];
             for (k, p) in presses.iter().enumerate() {
                 if let Some(p) = p {
                     let secs = match *p {
@@ -630,6 +632,7 @@ impl ScriptPlayer {
         input.skate = on(10);
         input.jetpack = on(11);
         input.dodge = on(12);
+        input.open = on(13);
         let shots = self.events.iter().filter(|e| e.shot.is_some() && tick_at(e.t) == n).filter_map(|e| e.shot.clone()).collect();
         (input, shots)
     }

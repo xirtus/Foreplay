@@ -15,7 +15,7 @@ const X: [f32; 3] = [1.0, 0.0, 0.0];
 const Y: [f32; 3] = [0.0, 1.0, 0.0];
 const Z: [f32; 3] = [0.0, 0.0, 1.0];
 /// Humerus from T-pose down to the side.
-const ARMS_DOWN_DEG: f32 = 78.0;
+const ARMS_DOWN_DEG: f32 = 81.0;
 use std::f32::consts::{PI, TAU};
 
 /// A looping body motion.
@@ -112,14 +112,23 @@ fn relaxed_arms(p: &mut PoseSpec, swing: [f32; 2], elbow: f32) {
     }
 }
 
+/// The scans stand with the head poked forward, as people do in a scanner.
+/// This brings it back over the shoulders and keeps the gaze level.
+fn stand_tall(p: &mut PoseSpec) {
+    p.rotate("thoracic_4", X, -5.0);
+    p.rotate("cervical_7", X, -7.0);
+    p.rotate("cervical_2", X, 12.0);
+}
+
 fn idle(phase: f32) -> PoseSpec {
     let mut p = PoseSpec::rest();
     let breath = (TAU * phase).sin();
     p.root_translation = [0.0, -0.004 + 0.002 * breath, 0.0];
     p.rotate("thoracic_4", X, -1.0 * breath);
     p.rotate("cervical_5", X, 2.0 + 0.6 * breath);
-    // Weight a little on the left leg.
-    p.rotate_sym("femur", Z, 2.0);
+    // Feet under the hips.
+    p.rotate_sym("femur", Z, -0.5);
+    stand_tall(&mut p);
     relaxed_arms(&mut p, [3.0 + 1.0 * breath, 3.0 + 1.0 * breath], 12.0);
     p
 }
@@ -128,6 +137,7 @@ fn walk(asset: &AnatomyAsset, phase: f32) -> PoseSpec {
     let mut p = PoseSpec::rest();
     let w = TAU * phase;
     let thigh = segment_length(asset, "femur.L").unwrap_or(0.41);
+    stand_tall(&mut p);
     // Two dips per stride (double support), highest at mid-stance.
     let bob = 0.018 * (thigh / 0.41) * (2.0 * w).cos();
     p.root_translation = [0.0, bob - 0.012, 0.0];

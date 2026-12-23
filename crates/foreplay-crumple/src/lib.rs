@@ -4,11 +4,13 @@
 #![allow(clippy::needless_range_loop)] // corners of triangles read best by number
 
 pub mod coarse;
+pub mod cycles;
 pub mod deck;
 pub mod heavy;
 pub mod kit;
 pub mod lab;
 pub mod live;
+pub(crate) mod farm;
 pub(crate) mod outfit;
 pub mod rig;
 pub mod shape;
@@ -40,10 +42,11 @@ garage! {
     georgette
     chenille
     crinoline
+    serge
     chiffon
     lame
     tulle
-    moire
+    organdy
     worsted
     nankeen
     hopsack
