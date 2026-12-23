@@ -16,6 +16,7 @@ foreplay-core = { path = "../foreplay-core" }
 foreplay-audio = { path = "../foreplay-audio" }
 foreplay-gameplay = { path = "../foreplay-gameplay", features = ["neptune", "oxide"] }
 foreplay-physics = { path = "../foreplay-physics" }
+foreplay-rail = { path = "../foreplay-rail" }
 foreplay-crumple = { path = "../foreplay-crumple" }
 rayon = "1.11"
 foreplay-terrain = { path = "../foreplay-terrain" }

@@ -75,7 +75,7 @@ fn vs_textured_shadow(i: TIn) -> TSOut {
     var o: TSOut;
     o.pos = g.shadow_mat * vec4f(t_world(i), 1.0);
     o.uv = i.uv;
-    o.a = i.color.a;
+    o.a = select(i.color.a, 1.0, i.mat == 32u || i.mat == 33u);
     return o;
 }
 
@@ -107,7 +107,9 @@ fn textured_color(i: TOut, ff: bool) -> vec4f {
     let v = normalize(g.cam_pos.xyz - p);
     var n = normalize(i.normal);
     if (!ff) { n = -n; }
-    let alb = textureSample(t_albedo, s_tex, i.uv) * i.color;
+    // the train's rooms: the alpha of the colour is lamplight
+    let room = i.mat == 32u || i.mat == 33u;
+    let alb = textureSample(t_albedo, s_tex, i.uv) * vec4f(i.color.rgb, select(i.color.a, 1.0, room));
     let nt = textureSample(t_normal, s_tex, i.uv).xyz * 2.0 - 1.0;
     let mr = textureSample(t_mr, s_tex, i.uv);
     var s: Surface;
@@ -123,6 +125,13 @@ fn textured_color(i: TOut, ff: bool) -> vec4f {
         // fabric / skin: a touch of wrap (thin cloth, ears, fingers)
         s.transl = 0.12;
         s.spec = 0.6;
+    }
+    if (room) {
+        if (i.color.a >= 1.0) {
+            s.emissive = alb.rgb * min(i.color.a - 1.0, 9.0) * 0.6;
+        } else {
+            s.emissive = alb.rgb * vec3f(1.0, 0.70, 0.40) * i.color.a * 1.5 * mix(1.0, 0.6, s.metal);
+        }
     }
     // wet (Lagarde's porous model): water fills the pores of rough
     // dielectrics (cloth, hair, matte plastic) and darkens them by up to ~2x;
@@ -142,7 +151,7 @@ fn textured_color(i: TOut, ff: bool) -> vec4f {
     var a = alb.a;
     let up = smoothstep(-0.2, 0.3, reflect(-v, n).y);
     let fr = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-    if (i.mat == 15u) {
+    if (i.mat == 15u || i.mat == 33u) {
         // clear lacquer over the paint: the sky, and a sharp sun
         let h = normalize(sun_dir() + v);
         let sharp = d_ggx(max(dot(n, h), 0.0), 0.004) * 0.25 * (0.04 + 0.96 * pow(1.0 - max(dot(h, v), 0.0), 5.0));

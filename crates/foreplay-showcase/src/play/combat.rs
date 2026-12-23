@@ -116,6 +116,8 @@ pub struct Combat {
     guns: Vec<Gun>,
     blade_mesh: Arc<Mesh>,
     pub weapon: WeaponKind,
+    /// Weapons put away, hands free.
+    pub holstered: bool,
     pub melee: MeleeRig,
     pub ballistics: Ballistics,
     pub enemies: Vec<Enemy>,
@@ -217,6 +219,7 @@ impl Combat {
         let mut player = DuelState::new(100.0, AtbGauge::default(), PostureState::new(100.0, 18, 90));
         player.poise = foreplay_abilities::duel::PoiseAndHyperarmor::new(40.0, 150, 0.8);
         Self {
+            holstered: false,
             car_targets: Vec::new(),
             guns: vec![Gun::new(WeaponKind::Rifle), Gun::new(WeaponKind::Pistol), Gun::new(WeaponKind::Shotgun), Gun::new(WeaponKind::Sniper), Gun::new(WeaponKind::Coil)],
             blade_mesh: Arc::new(meshes::blade()),
@@ -896,7 +899,9 @@ impl Combat {
             out.push(DynDraw { mesh: self.post_mesh.clone(), model: Mat4::from_rotation_translation(Quat::from_rotation_y(p.yaw), p.base + p.offset(t)) });
             out.push(DynDraw { mesh: self.plate_mesh.clone(), model: p.plate_xf(t) });
         }
-        if self.first_person && self.player.hp > 0.0 && self.body.mode != AvatarMode::Driving {
+        if self.holstered {
+            // nothing in the hands
+        } else if self.first_person && self.player.hp > 0.0 && self.body.mode != AvatarMode::Driving {
             let mut tex = Vec::new();
             self.viewmodel(&mut out, &mut tex);
             self.textured = tex;

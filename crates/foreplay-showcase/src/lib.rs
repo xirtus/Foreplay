@@ -21,6 +21,7 @@ pub mod marine;
 pub mod skatepark;
 pub mod town;
 pub mod vegetation;
+pub mod railway;
 pub mod render;
 pub mod rocktex;
 pub mod groundtex;
