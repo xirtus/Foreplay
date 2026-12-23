@@ -134,6 +134,8 @@ pub mod skyline_empire;
 pub mod skyline_guggenheim;
 pub mod skyline_kit;
 pub mod skyline_seagram;
+pub mod skyline_sfmoma;
+pub mod skyline_transamerica;
 pub mod temple;
 pub mod white_house;
 pub mod handmade_kit;
