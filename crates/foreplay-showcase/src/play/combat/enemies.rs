@@ -19,6 +19,9 @@ use foreplay_fps::ballistics::{HitZone, Projectile, SurfaceMaterial};
 use foreplay_fps::heroic_combat::SplitMix64;
 use foreplay_fps::voyager_port::{VoyagerMeleeController, VoyagerMeleeKind, VoyagerStanceModifiers, VoyagerWeaponArchetype, VoyagerWeaponController, VoyagerWeaponEvent, VoyagerWeaponInput};
 use foreplay_gameplay::WorldQuery;
+use foreplay_motion::combat::Arms;
+use super::fight::Fighter;
+use super::melee::MoveId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnemyKind {
@@ -56,6 +59,22 @@ impl Behaviour {
         }
     }
 }
+
+/// The pose a raider was last drawn in, to fall from.
+pub struct Limp {
+    pub sk: std::sync::Arc<crate::play::hero::skin::Character>,
+    pub globals: crate::play::hero::rig::Globals,
+    pub model: bevy_math::Mat4,
+}
+
+impl std::fmt::Debug for Limp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Limp")
+    }
+}
+
+/// Ticks of a raider's blow: wind-up (the telegraph), landing, recovery.
+const BLOW: [f32; 3] = [54.0, 8.0, 52.0];
 
 /// One hostile.
 #[derive(Debug)]
@@ -105,6 +124,14 @@ pub struct Enemy {
     /// Crouched behind cover this tick (lower hit spheres, posing).
     pub ducked: bool,
     since_hit: f32,
+    /// The body in hand to hand, and the blow under way with its tick.
+    pub fight: Fighter,
+    pub arms: Arms,
+    blow: Option<(MoveId, u32)>,
+    blows: u32,
+    pub limp: Option<Limp>,
+    /// Up or down to what it aims at.
+    pub aim_pitch: f32,
 }
 
 /// Bind skeleton the raider ragdolls are built on.
@@ -225,7 +252,34 @@ impl Enemy {
             peek_t: 0.0,
             ducked: false,
             since_hit: 10.0,
+            fight: Fighter::paced(BLOW),
+            arms: if (seed / 7919) % 4 == 3 { Arms::Great } else { Arms::Blade },
+            blow: None,
+            blows: seed as u32 % 5,
+            limp: None,
+            aim_pitch: 0.0,
         }
+    }
+
+    /// Its body as a ragdoll, from the pose it is in.
+    fn fall(&mut self) -> crate::play::ragdoll::Ragdoll {
+        self.fight.cue = None;
+        self.blow = None;
+        let vel = self.vel.with_y(0.0);
+        match &self.limp {
+            Some(l) => crate::play::ragdoll::Ragdoll::from_pose(&l.sk.sk, &l.globals, l.model, vel),
+            None => crate::play::ragdoll::Ragdoll::standing(raider_skeleton(), self.pos, self.yaw, vel),
+        }
+    }
+
+    /// Struck hand to hand by something going `dir`: it reels and steps back,
+    /// unless it is in the middle of its own blow and keeps its poise.
+    pub fn reel(&mut self, dir: Vec3, height: f32, power: f32) {
+        if self.kind != EnemyKind::Raider || !self.alive() || self.ragdoll.is_some() || (self.windup > 0 && self.stagger <= 0.0) {
+            return;
+        }
+        (self.blow, self.windup, self.vel) = (None, 0, Vec3::ZERO);
+        self.fight.hurt(self.arms, self.pos, self.yaw, dir, self.pos.y + height, power);
     }
 
     pub fn alive(&self) -> bool {
@@ -242,6 +296,11 @@ impl Enemy {
             EnemyKind::Drone => self.pos,
             EnemyKind::Raider => self.pos + Vec3::Y * 1.2,
         }
+    }
+
+    pub fn right(&self) -> Vec3 {
+        let f = self.forward();
+        Vec3::new(-f.z, 0.0, f.x)
     }
 
     pub fn forward(&self) -> Vec3 {
@@ -305,8 +364,16 @@ impl Enemy {
             self.life = Life::Dying(0.0);
             self.death_dir = Vec3::new(dir.x, 0.0, dir.z).normalize_or(-self.forward());
             if self.kind == EnemyKind::Raider {
-                let mut rd = crate::play::ragdoll::Ragdoll::standing(raider_skeleton(), self.pos, self.yaw, self.vel.with_y(0.0));
-                rd.impulse(crate::play::ragdoll::pt::CHEST, dir.normalize_or(Vec3::Z) * (90.0 + damage * 2.0));
+                let mut rd = self.fall();
+                // The blow turns the chest, the knees give: it crumples rather
+                // than flies.
+                use crate::play::ragdoll::pt;
+                rd.legs = 0.6;
+                let dir = dir.normalize_or(Vec3::Z);
+                rd.impulse(pt::CHEST, dir * (30.0 + damage * 0.6).min(90.0));
+                let side = if dir.dot(self.right()) > 0.0 { [pt::L_KN, pt::R_KN] } else { [pt::R_KN, pt::L_KN] };
+                rd.impulse(side[0], self.forward() * 26.0);
+                rd.impulse(side[1], self.forward() * 14.0);
                 self.ragdoll = Some(rd);
             }
             if self.kind == EnemyKind::Drone {
@@ -325,7 +392,7 @@ impl Enemy {
             return;
         }
         if knockdown && self.ragdoll.is_none() {
-            self.ragdoll = Some(crate::play::ragdoll::Ragdoll::standing(raider_skeleton(), self.pos, self.yaw, self.vel.with_y(0.0)));
+            self.ragdoll = Some(self.fall());
         }
         if let Some(r) = self.ragdoll.as_mut() {
             let zone = crate::play::ragdoll::Zone::classify(self.pos, self.yaw, point, 1.82);
@@ -495,6 +562,31 @@ impl Enemy {
             want *= 0.15;
         }
 
+        // ---- hand to hand: the body steps where its move takes it
+        let mut held_yaw = None;
+        if self.kind == EnemyKind::Raider {
+            let close = self.alert > 0.0 && ((self.behaviour == Behaviour::Melee && dist < 5.0) || dist < 2.6);
+            if close {
+                self.fight.keep_ready();
+            }
+            if staggered && self.windup == 0 {
+                self.blow = None;
+            }
+            let arms = (close || self.blow.is_some() || self.fight.acting()).then_some(self.arms);
+            let (go, face) = self.fight.step(arms, self.blow, None, false, false, self.pos, self.yaw, self.vel.with_y(0.0).length());
+            if let Some((_, tick)) = &mut self.blow {
+                *tick += 1;
+                if *tick as f32 >= BLOW[0] + BLOW[1] + BLOW[2] {
+                    self.blow = None;
+                }
+            }
+            if self.fight.acting() {
+                (want, self.vel) = (Vec3::ZERO, Vec3::ZERO);
+                held_yaw = face;
+                self.go(world, go, ground);
+            }
+        }
+
         // ---- facing
         let look = if self.alert > 0.0 && self.last_seen.is_some() { flat } else { want.normalize_or_zero() };
         if look.length_squared() > 0.01 {
@@ -504,6 +596,7 @@ impl Enemy {
             let rate = if self.windup > 0 { 2.5 } else { 7.0 };
             self.yaw += dy.clamp(-rate * DT, rate * DT);
         }
+        self.yaw = held_yaw.unwrap_or(self.yaw);
 
         match self.kind {
             EnemyKind::Raider => self.move_raider(world, want, ground),
@@ -519,6 +612,8 @@ impl Enemy {
             self.accuracy = (self.accuracy - DT * 0.5).max(0.0);
             self.burst = 0.0;
         }
+        let pitch = if aiming && sees { (to_p.y - 0.18).atan2(to_p.with_y(0.0).length()) } else { 0.0 };
+        self.aim_pitch += (pitch - self.aim_pitch) * (8.0 * DT);
         let (on, cycle) = if self.kind == EnemyKind::Drone { (0.45, 1.6) } else { (0.35, 1.4) };
         let trigger = aiming && sees && (self.burst % cycle) < on && self.burst > 0.35;
         let input = VoyagerWeaponInput { trigger_held: trigger, reload_pressed: self.gun.total_loaded_rounds() == 0, stance_modifiers: VoyagerStanceModifiers::default(), ..Default::default() };
@@ -552,7 +647,11 @@ impl Enemy {
                     slots.release_slot(self.entity(idx));
                 }
             } else if self.behaviour == Behaviour::Melee && dist < 2.4 && !staggered && self.melee.cooldown_s <= 0.0 {
-                self.windup = 54;
+                self.windup = BLOW[0] as u32;
+                let id = [MoveId::Light1, MoveId::Heavy1, MoveId::Light2, MoveId::Light3, MoveId::Heavy2][self.blows as usize % 5];
+                self.blows += 1;
+                self.blow = Some((id, 0));
+                self.fight.attack(self.arms, id, self.pos, self.yaw, Some((player.chest, 0.18)));
                 acts.push(EnemyAct::Telegraph);
             }
         }
@@ -574,7 +673,11 @@ impl Enemy {
         let accel = 14.0;
         let dv = (want - self.vel.with_y(0.0)).clamp_length_max(accel * DT);
         self.vel += dv;
-        let mut next = self.pos + self.vel * DT;
+        self.go(world, self.vel * DT, ground);
+    }
+
+    fn go(&mut self, world: &dyn WorldQuery, by: Vec3, ground: f32) {
+        let mut next = self.pos + by;
         let push = world.push_out(next, 0.35);
         next.x += push.x;
         next.z += push.y;

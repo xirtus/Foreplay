@@ -161,6 +161,8 @@ pub enum Held {
     Rifle,
     Pistol,
     Machete,
+    /// A sword for both hands.
+    Great,
 }
 
 pub fn smooth(t: f32) -> f32 {
@@ -904,7 +906,8 @@ pub fn upper_layer(c: &Ctx, base: &mut Pose) {
         let recoil = if id == 4 && act >= 0.0 { (1.0 - act).powi(3) * 0.05 } else { 0.0 };
         let (grip, fore) = match c.held {
             Held::Pistol => (Vec3::new(0.02, -0.04, 0.42), Vec3::new(0.05, -0.06, 0.40)),
-            _ => (Vec3::new(-0.01, -0.07, 0.14), Vec3::new(0.06, -0.05, 0.42)),
+            // The butt in the pocket of the shoulder.
+            _ => (Vec3::new(-0.05, -0.05, 0.24), Vec3::new(0.04, -0.03, 0.50)),
         };
         let grip_w = shoulder + aim_q * (grip * s - Vec3::Z * recoil);
         let mut fore_w = shoulder + aim_q * (fore * s - Vec3::Z * recoil);
@@ -1134,6 +1137,11 @@ pub struct Animator {
     pub idle: super::idle::IdleStyle,
     /// Learned walking and running (plugin `learned-motion`), once built.
     pub learned: Option<super::learned::Learned>,
+    /// Hand to hand (plugin `combat`), and what the fight wants now.
+    pub fight: Option<super::fight::Fight>,
+    pub cue: Option<crate::play::combat::fight::Cue>,
+    /// Torso giving to a hit: back and sideways, radians.
+    pub flinch: Vec2,
     /// The imported body plants its own feet: leave them on a flat floor.
     pub flat_feet: bool,
     /// The learned motion drove the last frame.
@@ -1168,6 +1176,9 @@ impl Animator {
             look_at: None,
             idle: super::idle::IdleStyle::HERO,
             learned: None,
+            fight: None,
+            cue: None,
+            flinch: Vec2::ZERO,
             flat_feet: false,
             learned_on: false,
             jump: Default::default(),
@@ -1298,16 +1309,44 @@ impl Animator {
                 None => land_layer(&c, &mut pose),
             }
         }
-        if matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch | AvatarMode::Air | AvatarMode::Slide) {
+        if self.flinch != Vec2::ZERO {
+            let give = Quat::from_rotation_x(-0.6 * self.flinch.x) * Quat::from_rotation_z(0.5 * self.flinch.y);
+            for j in [SPINE, CHEST] {
+                pose.rot[j] = (Quat::IDENTITY.slerp(give, 0.5) * pose.rot[j]).normalize();
+            }
+        }
+        // ---- hand to hand
+        let mut planted = None;
+        let fighting = match self.fight.as_mut() {
+            Some(f) => {
+                let shown = f.apply(sk, a, self.cue.as_ref(), dt, &mut pose);
+                if shown.whole {
+                    if !self.flat_feet {
+                        super::learned::onto_ground(sk, &mut pose, |p| c.ground_local(p));
+                    }
+                    planted = Some(super::fight::ankles(sk, &pose));
+                }
+                if let Some(s) = shown.fade {
+                    (self.from, self.blend_dur, self.blend_t) = (self.last, s, 0.0);
+                }
+                f.on()
+            }
+            None => false,
+        };
+        if !fighting && matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch | AvatarMode::Air | AvatarMode::Slide) {
             upper_layer(&c, &mut pose);
         }
         talk_layer(&c, &mut pose);
-        if !matches!(a.mode, AvatarMode::Wipeout | AvatarMode::Swim | AvatarMode::Dive | AvatarMode::Wingsuit) {
+        if !fighting && !matches!(a.mode, AvatarMode::Wipeout | AvatarMode::Swim | AvatarMode::Dive | AvatarMode::Wingsuit) {
             look_layer(&c, &mut pose);
         }
         if self.blend_t < 1.0 {
             self.blend_t = (self.blend_t + dt / self.blend_dur.max(1e-3)).min(1.0);
             pose = self.from.blend(&pose, smooth(self.blend_t));
+            // A fighter's feet stand through the change.
+            if let Some(feet) = &planted {
+                super::fight::replant(sk, &mut pose, feet, smooth(self.blend_t * 2.5));
+            }
         }
         self.last = pose;
         (pose, model)

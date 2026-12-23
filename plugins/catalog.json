@@ -401,9 +401,9 @@
   },
   {
     "id": "combat",
-    "name": "Combat: guns, blade, enemies",
+    "name": "Combat: guns, swords, fists, enemies",
     "category": "gameplay",
-    "summary": "First-person and over-the-shoulder shooting, weapon models, recoil, hit FX, a third-person blade with combos, and enemies that patrol, take cover and fight.",
+    "summary": "First-person and over-the-shoulder shooting, weapon models, recoil, hit FX, third-person fists, kicks, a sword and a great sword whose moves are made on the spot for the enemy who is there (learned-motion), and enemies that patrol, take cover and fight.",
     "status": "experimental",
     "crate": "foreplay-showcase",
     "paths": [
@@ -419,22 +419,27 @@
       "crates/foreplay-showcase/src/play/game.rs"
     ],
     "controls": {
-      "1-6": "weapons",
+      "1-8": "weapons (4 sword, 7 fists, 8 great sword)",
       "Left mouse": "fire",
+      "Left mouse with hands or swords": "light combo",
       "Q": "melee",
+      "Q with hands or swords": "heavy blow or kick",
       "R": "reload",
       "Right mouse": "aim"
     },
     "depends": [
       "voyager-weapons",
-      "avatar-locomotion"
+      "avatar-locomotion",
+      "learned-motion"
     ],
     "tags": [
       "sandbox",
       "combat"
     ],
     "license": "GPL-3.0-only",
-    "docs": [],
+    "docs": [
+      "docs/LEARNED_ANIMATION.md"
+    ],
     "repo": "",
     "notes": ""
   },
@@ -1494,13 +1499,14 @@
     "id": "learned-motion",
     "name": "Learned motion (motion matching locomotion)",
     "category": "character",
-    "summary": "Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps ankles, toes and knees inside human limits, running out a stumble with procedural steps, plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
+    "summary": "Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps shoulders, elbows, wrists, hips, knees, ankles and toes inside soft human limits, fighting moves made for each target (combat::Move: punches, kicks, sword and great sword cuts, blocks, dodges, being hit), running out a stumble with procedural steps, plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
     "status": "experimental",
     "crate": "foreplay-motion",
     "paths": [
       "crates/foreplay-motion",
       "crates/foreplay-showcase/src/play/hero/learned.rs",
-      "crates/foreplay-showcase/src/play/hero/jump.rs"
+      "crates/foreplay-showcase/src/play/hero/jump.rs",
+      "crates/foreplay-showcase/src/play/hero/fight.rs"
     ],
     "entry": [
       "bvh::parse",
@@ -1510,6 +1516,7 @@
       "grow::Gait",
       "body::BodyDriver",
       "joints::limit",
+      "combat::Move",
       "runout::Runout",
       "own::database",
       "foreplay_people::Mover"
@@ -1641,13 +1648,18 @@
     "id": "metro",
     "name": "New York subway and city",
     "category": "world",
-    "summary": "A stainless subway car with its whole interior and trucks, a tiled mosaic station with stairs to the street, tunnel, track and covered third rail, and a seeded city over it: granite setts, pavements, iron fronts, brick lofts and tenements with fire escapes, shops, rooms, roofs and water tanks, going on to the horizon in light far houses. Path-traced picture tool.",
+    "summary": "Walk a dusk street, go down through the turnstiles, ride a stainless subway train to another station and come up in another street. Car with its whole interior and trucks, tiled mosaic stations, curving tunnel, and a seeded city of granite setts, iron fronts, brick lofts and tenements with stocked shops, going on to the horizon. Whole houses, station and tunnel in every real piece for demolition. Path-traced picture tool.",
     "status": "experimental",
     "crate": "foreplay-metro",
     "paths": [
       "crates/foreplay-metro"
     ],
     "entry": [
+      "Level",
+      "Renderer",
+      "Game",
+      "Trains",
+      "LineSpec",
       "CarSpec",
       "car",
       "StationSpec",
@@ -1658,10 +1670,21 @@
       "Grade",
       "city",
       "BuildingSpec",
-      "building"
+      "building",
+      "whole",
+      "station_whole",
+      "tunnel_whole"
     ],
     "used_by": [],
-    "controls": {},
+    "controls": {
+      "+ -": "detail",
+      "C": "duck",
+      "F11": "full screen",
+      "Mouse": "look",
+      "Shift": "run",
+      "Space": "jump, climb",
+      "WASD": "walk"
+    },
     "depends": [
       "rail",
       "crumple",
@@ -1679,7 +1702,7 @@
       "crates/foreplay-metro/README.md"
     ],
     "repo": "",
-    "notes": "Not in a level yet. Tests: cargo test --release -p foreplay-metro. The street follows any land through Grade::over, for example a TerrainForge map."
+    "notes": "Play: cargo run --release -p foreplay-metro --features play --bin metro (first start builds the level and measures its light, 10 to 30 minutes; --quick for a rough one). Tests: cargo test --release -p foreplay-metro --features play. The street follows any land through Grade::over."
   },
   {
     "id": "motion-library",
@@ -1997,7 +2020,7 @@
     "id": "persona-people",
     "name": "Persona people (realistic crowds and heroes)",
     "category": "character",
-    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, a natural resting face of their own that blinks, looks around and breathes (Person::live_face), random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 31 named adult builds from bony to very heavy with muscle definition, average bodies that measure what real adults of that height and weight do (ANSUR II), estrogen, testosterone, age, fitness and weight sliders, muscle and flesh, single muscles, tone, fat pads and bones, 62 face placement controls plus 48 draggable face points on top of the 116 face sliders, face animation from phones (ARKit names) and MetaHuman curve names, faces that follow estrogen, testosterone, age, body fat and muscle, painted everyday clothes, and loose ones that swing and fold (LooseGarment: T-shirt, baggy trousers, shoes). Any adult body model (OBJ, glTF, FBX...) becomes a slider preset with python3 scripts/people/fit_body.py, including fine body details (thigh gap, buttock cleft and fold, armpit, waist pinch, breast spacing and roundness, navel) and the model's stance. BodyScan::builtin().fit puts real bones, muscles and organs inside a person (BodyParts3D, CC BY 4.0, credit required) and surface_veins / limb_vessels run our own veins, arteries and nerves under the skin. MuscleRig makes the muscles shorten, thicken and tense in any pose, works out each one's effort from body weight and what the hands carry, and bulges the skin. Jiggle makes fat, breasts and slack muscle lag, swing, settle and breathe on every body, by each person's own fat. body_wrap::wrap lays a fitted body onto a model's skin (your own, CC0 or permitted models) and saves the surface as a .fpwrap beside the preset, so the preset rebuilds that body itself; body_wrap::wrap_person with keep_head keeps a face made with our own face tools on top, and our own hands (with nails) are posed, turned and sized onto the model's. In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
+    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, a natural resting face of their own that blinks, looks around and breathes (Person::live_face), random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 31 named adult builds from bony to very heavy with muscle definition, average bodies that measure what real adults of that height and weight do (ANSUR II), estrogen, testosterone, age, fitness and weight sliders, muscle and flesh, single muscles, tone, fat pads and bones, 62 face placement controls plus 48 draggable face points on top of the 116 face sliders, face animation from phones (ARKit names) and MetaHuman curve names, faces that follow estrogen, testosterone, age, body fat and muscle, painted everyday clothes, and loose ones that swing and fold (LooseGarment: T-shirt, baggy trousers, shoes). Any adult body model (OBJ, glTF, FBX...) becomes a slider preset with python3 scripts/people/fit_body.py, including fine body details (thigh gap, buttock cleft and fold, armpit, waist pinch, breast spacing and roundness, navel) and the model's stance. BodyScan::builtin().fit puts real bones, muscles and organs inside a person (BodyParts3D, CC BY 4.0, credit required) and surface_veins / limb_vessels run our own veins, arteries and nerves under the skin. MuscleRig makes the muscles shorten, thicken and tense in any pose, works out each one's effort from body weight and what the hands carry, and bulges the skin. Jiggle makes fat, breasts and slack muscle lag, swing, settle and breathe on every body, by each person's own fat. body_wrap::wrap lays a fitted body onto a model's skin (your own, CC0 or permitted models) and saves the surface as a .fpwrap beside the preset, so the preset rebuilds that body itself; body_wrap::wrap_person with keep_head keeps a face made with our own face tools on top, and our own hands (with nails) are posed, turned and sized onto the model's. Hands close round any handle, finger by finger (grip::Hands). In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
     "status": "experimental",
     "crate": "foreplay-people",
     "paths": [
@@ -2026,6 +2049,7 @@
       "Outfit",
       "BodyDetail",
       "LooseGarment",
+      "grip::Hands",
       "ScanFaces",
       "ScanFeature",
       "SCAN_CAST",
