@@ -64,6 +64,15 @@ pub struct SkinBed {
     bins: Vec<Vec<u32>>,
     bin_x0: f32,
     bin_dx: f32,
+    /// Analytic C∞ height field: the natural-surface thin-plate spline minus
+    /// the separable dish while `formula` is true; after a body wrap `reflow`
+    /// refits the spline directly to the moved dense sheet (`formula=false`).
+    tps: Option<Tps>,
+    formula: bool,
+    y_pubis: f32,
+    h: f32,
+    /// Checksum of the rest skin the spline was built on (wrap detection).
+    rest_checksum: f64,
 }
 
 #[inline]
@@ -171,6 +180,124 @@ fn point_in_tri2(px: f32, py: f32, a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> boo
     w0 >= -1e-6 && w1 >= -1e-6 && w2 >= -1e-6
 }
 
+/// Thin-plate spline (`r^2 log r` + affine) through the natural surface
+/// samples: a C∞ analytic height field so the layer can sample the dense
+/// bed without a piecewise-linear kink at every dense triangle edge.
+#[derive(Clone, Debug, Default)]
+struct Tps {
+    cx: f32,
+    cy: f32,
+    scale: f32,
+    w: Vec<f64>,
+    a: [f64; 3],
+    pts: Vec<(f32, f32)>,
+}
+
+/// Regularisation of the natural-surface spline. 0 = exact interpolation;
+/// a small value keeps it from ringing between irregularly spaced samples.
+const TPS_SMOOTH: f64 = 0.0;
+
+impl Tps {
+    /// Fit a (regularised) thin-plate spline to `(x, y, z)` samples.
+    fn fit(pts: &[[f32; 3]]) -> Option<Self> {
+        let n = pts.len();
+        if n < 4 {
+            return None;
+        }
+        let (mut cx, mut cy) = (0.0f64, 0.0f64);
+        for p in pts {
+            cx += p[0] as f64;
+            cy += p[1] as f64;
+        }
+        cx /= n as f64;
+        cy /= n as f64;
+        let mut scale = 0.0f64;
+        for p in pts {
+            let dx = p[0] as f64 - cx;
+            let dy = p[1] as f64 - cy;
+            scale = scale.max((dx * dx + dy * dy).sqrt());
+        }
+        let scale = if scale > 1e-9 { scale } else { 1.0 };
+        let mut q = vec![(0.0f64, 0.0f64); n];
+        for i in 0..n {
+            q[i] = ((pts[i][0] as f64 - cx) / scale, (pts[i][1] as f64 - cy) / scale);
+        }
+        // Collocation matrix [[K, P], [P^T, 0]] (n+3 square), solved with
+        // Gaussian elimination + partial pivoting in f64.
+        let m = n + 3;
+        let mut a = vec![vec![0.0f64; m + 1]; m];
+        for i in 0..n {
+            for j in 0..n {
+                let dx = q[i].0 - q[j].0;
+                let dy = q[i].1 - q[j].1;
+                let r2 = dx * dx + dy * dy;
+                a[i][j] = if r2 <= 0.0 { 0.0 } else { 0.5 * r2 * r2.ln() };
+            }
+            a[i][i] += 1e-10 + TPS_SMOOTH;
+            a[i][n] = 1.0;
+            a[i][n + 1] = q[i].0;
+            a[i][n + 2] = q[i].1;
+            a[n][i] = 1.0;
+            a[n + 1][i] = q[i].0;
+            a[n + 2][i] = q[i].1;
+            a[i][m] = pts[i][2] as f64;
+        }
+        for col in 0..m {
+            let mut piv = col;
+            for r in col + 1..m {
+                if a[r][col].abs() > a[piv][col].abs() {
+                    piv = r;
+                }
+            }
+            if a[piv][col].abs() < 1e-18 {
+                continue;
+            }
+            if piv != col {
+                a.swap(piv, col);
+            }
+            let d = a[col][col];
+            for c in col..=m {
+                a[col][c] /= d;
+            }
+            for r in 0..m {
+                if r == col {
+                    continue;
+                }
+                let f = a[r][col];
+                if f != 0.0 {
+                    for c in col..=m {
+                        a[r][c] -= f * a[col][c];
+                    }
+                }
+            }
+        }
+        let sol: Vec<f64> = (0..m).map(|i| a[i][m]).collect();
+        Some(Tps {
+            cx: cx as f32,
+            cy: cy as f32,
+            scale: scale as f32,
+            w: sol[..n].to_vec(),
+            a: [sol[n], sol[n + 1], sol[n + 2]],
+            pts: q.iter().map(|p| (p.0 as f32, p.1 as f32)).collect(),
+        })
+    }
+
+    fn eval(&self, x: f32, y: f32) -> f32 {
+        let u = (x as f64 - self.cx as f64) / self.scale as f64;
+        let v = (y as f64 - self.cy as f64) / self.scale as f64;
+        let mut z = self.a[0] + self.a[1] * u + self.a[2] * v;
+        for (i, &w) in self.w.iter().enumerate() {
+            let dx = u - self.pts[i].0 as f64;
+            let dy = v - self.pts[i].1 as f64;
+            let r2 = dx * dx + dy * dy;
+            if r2 > 0.0 {
+                z += w * 0.5 * r2 * r2.ln();
+            }
+        }
+        z as f32
+    }
+}
+
 impl SkinBed {
     /// Build the patch for a body whose `resurface_front` recess has been
     /// applied. Returns `None` for male / un-recessed bodies.
@@ -240,6 +367,37 @@ impl SkinBed {
             debug_assert!(recess[a as usize] < 1e-6 && recess[b as usize] < 1e-6);
         }
 
+        // Fit the analytic natural surface: a thin-plate spline through the
+        // un-recessed heights of the block's coarse vertices. The dense patch
+        // and the layer both sample this smooth field (minus the dish), not a
+        // piecewise-linear interpolant.
+        let mut nat_samples: Vec<[f32; 3]> = Vec::new();
+        {
+            let mut seen = vec![false; verts.len()];
+            for &ti in &hidden {
+                for &v in &tris[ti as usize] {
+                    if !seen[v as usize] {
+                        seen[v as usize] = true;
+                        nat_samples.push([
+                            verts[v as usize][0],
+                            verts[v as usize][1],
+                            verts[v as usize][2] + recess[v as usize],
+                        ]);
+                    }
+                }
+            }
+        }
+        let tps = Tps::fit(&nat_samples);
+        if let Some(t) = &tps {
+            let mut rmax = 0.0f32;
+            for p in &nat_samples {
+                rmax = rmax.max((t.eval(p[0], p[1]) - p[2]).abs());
+            }
+            if std::env::var_os("BED_DEBUG").is_some() {
+                eprintln!("TPS samples {} max residual {:.4} mm", nat_samples.len(), rmax * 1000.0);
+            }
+        }
+
         let mut bed = SkinBed::default();
         let mut map: HashMap<Key, u32> = HashMap::new();
         for &ti in &hidden {
@@ -286,9 +444,15 @@ impl SkinBed {
                             Key::E(a0, b0, _) => boundary_edges.contains(&(a0, b0)),
                             Key::I(..) => false,
                         };
-                        let r = wa * recess[ia] + wb * recess[ib] + wc * recess[ic];
                         let d = dish_depth(base[0], base[1], y_pubis, h);
-                        let delta = if boundary { 0.0 } else { r - d };
+                        let natural = base[2] + wa * recess[ia] + wb * recess[ib] + wc * recess[ic];
+                        let s = match &tps {
+                            Some(t) => t.eval(base[0], base[1]) - d,
+                            None => natural - d,
+                        };
+                        // Boundary-edge vertices stay straight on the host edge;
+                        // interior vertices sit on the analytic smooth surface.
+                        let delta = if boundary { 0.0 } else { s - base[2] };
                         let mut p = base;
                         p[2] += delta;
                         // rest-frame bind on the parent host triangle: base
@@ -340,60 +504,16 @@ impl SkinBed {
             }
         }
         bed.hidden = hidden;
-        // The natural (pre-recess) height field is only C0 across the coarse
-        // host triangle edges: its linear interpolation kinks at every old
-        // edge and the layer grown on top of it would show those creases as
-        // horizontal light bands. Diffuse the dense interior height (Jacobi
-        // Laplacian, boundary fixed) so the patch is a genuinely smooth
-        // sheet, then re-express each vertex's dish offset in its bind.
+        bed.tps = tps;
+        bed.formula = true;
+        bed.y_pubis = y_pubis;
+        bed.h = h;
         {
-            let n = bed.rest_positions.len();
-            let mut adj: Vec<Vec<u32>> = vec![Vec::new(); n];
-            for t in &bed.triangles {
-                for k in 0..3 {
-                    let (a, b) = (t[k], t[(k + 1) % 3]);
-                    adj[a as usize].push(b);
-                    adj[b as usize].push(a);
-                }
+            let mut sum = 0.0f64;
+            for q in verts {
+                sum += q[0] as f64 + q[1] as f64 + q[2] as f64;
             }
-            let mut z: Vec<f32> = bed.rest_positions.iter().map(|p| p[2]).collect();
-            for _ in 0..48 {
-                let mut nz = z.clone();
-                for i in 0..n {
-                    if bed.boundary[i] || adj[i].is_empty() {
-                        continue;
-                    }
-                    let avg = adj[i].iter().map(|&j| z[j as usize]).sum::<f32>()
-                        / adj[i].len() as f32;
-                    nz[i] = z[i] + 0.5 * (avg - z[i]);
-                }
-                z = nz;
-            }
-            for i in 0..n {
-                let q = bed.rest_positions[i];
-                let t = (q[1] - y_pubis) / h;
-                let ax = q[0].abs() / h;
-                let restore = midline_restore(t) * (-((ax / 0.0020).powi(2))).exp();
-                z[i] += restore;
-                bed.rest_positions[i][2] = z[i];
-                let b = bed.bind[i];
-                let t = tris[b.tri as usize];
-                let base_z = b.bary[0] * verts[t[0] as usize][2]
-                    + b.bary[1] * verts[t[1] as usize][2]
-                    + b.bary[2] * verts[t[2] as usize][2];
-                let delta = z[i] - base_z;
-                let a = verts[t[0] as usize];
-                let bb = verts[t[1] as usize];
-                let c = verts[t[2] as usize];
-                let e1 = unit(sub(bb, a));
-                let nn = unit(cross(sub(bb, a), sub(c, a)));
-                let e2 = cross(nn, e1);
-                bed.bind[i].local = [
-                    delta * dot([0.0, 0.0, 1.0], e1),
-                    delta * dot([0.0, 0.0, 1.0], e2),
-                    delta * dot([0.0, 0.0, 1.0], nn),
-                ];
-            }
+            bed.rest_checksum = sum;
         }
         // seam hosts = original boundary vertices the patch touches
         let mut seam = vec![false; verts.len()];
@@ -426,6 +546,16 @@ impl SkinBed {
     /// Host vertices whose welded smooth normal must include the patch.
     pub fn seam_hosts(&self) -> &[u32] {
         &self.seam_host
+    }
+
+    /// Host triangle this patch vertex rides on (`Basis::triangles` index),
+    /// its barycentric anchor, and the rest-frame local offset from it (the
+    /// same coupling contract as `PelvicAnatomy::host_bind`). Boundary
+    /// vertices have `local == 0` and a zero barycentric coordinate (they lie
+    /// exactly on the original body edge).
+    pub fn host_bind(&self, i: usize) -> (u32, [f32; 3], [f32; 3]) {
+        let b = &self.bind[i];
+        (b.tri, b.bary, b.local)
     }
 
     /// Posed (or rest) patch positions and smooth normals from host skin
@@ -462,11 +592,24 @@ impl SkinBed {
     }
 
     /// After a body wrap (`add_rest_offsets`), re-evaluate the patch on the
-    /// new rest skin through the same host binds so it stays sewn on.
+    /// new rest skin through the same host binds so it stays sewn on, then
+    /// refit the analytic layer surface to the moved dense sheet.
     pub(crate) fn reflow(&mut self, rest_skin: &[[f32; 3]]) {
+        let mut sum = 0.0f64;
+        for q in rest_skin {
+            sum += q[0] as f64 + q[1] as f64 + q[2] as f64;
+        }
+        if (sum - self.rest_checksum).abs() < 1e-12 {
+            // Same rest skin the spline was built on (initial rebuild).
+            return;
+        }
         let (p, _) = self.place(rest_skin);
         self.rest_positions = p;
+        self.rest_checksum = sum;
         self.reindex();
+        // The analytic formula belonged to the unwrapped natural samples;
+        // the reflowed sheet is the dense surface itself, so sample it.
+        self.formula = false;
     }
 
     fn reindex(&mut self) {
@@ -497,9 +640,9 @@ impl SkinBed {
         self.bin_dx = dx;
     }
 
-    /// The patch's rest z at `(x, y)` (interpolated in its own xy projection),
-    /// or `None` outside the patch.
-    pub fn height_at(&self, x: f32, y: f32) -> Option<f32> {
+    /// Locate `(x, y)` in the patch's rest xy projection: the dense triangle
+    /// and its barycentric weights, or `None` outside the patch.
+    pub fn locate(&self, x: f32, y: f32) -> Option<(u32, [f32; 3])> {
         if self.bins.is_empty() {
             return None;
         }
@@ -512,21 +655,47 @@ impl SkinBed {
             let a = self.rest_positions[t[0] as usize];
             let b = self.rest_positions[t[1] as usize];
             let c = self.rest_positions[t[2] as usize];
-            let a2 = [a[0], a[1]];
-            let b2 = [b[0], b[1]];
-            let c2 = [c[0], c[1]];
-            let den = (b2[0] - a2[0]) * (c2[1] - a2[1]) - (b2[1] - a2[1]) * (c2[0] - a2[0]);
+            let den = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
             if den.abs() < 1e-20 {
                 continue;
             }
-            let w1 = ((x - a2[0]) * (c2[1] - a2[1]) - (y - a2[1]) * (c2[0] - a2[0])) / den;
-            let w2 = ((b2[0] - a2[0]) * (y - a2[1]) - (b2[1] - a2[1]) * (x - a2[0])) / den;
+            let w1 = ((x - a[0]) * (c[1] - a[1]) - (y - a[1]) * (c[0] - a[0])) / den;
+            let w2 = ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])) / den;
             let w0 = 1.0 - w1 - w2;
             if w0 >= -1e-5 && w1 >= -1e-5 && w2 >= -1e-5 {
-                return Some(w0 * a[2] + w1 * b[2] + w2 * c[2]);
+                return Some((ti, [w0, w1, w2]));
             }
         }
         None
+    }
+
+    /// The dense patch's rest z at `(x, y)` (linear interpolation inside its
+    /// dense triangle projection), or `None` outside the patch.
+    pub fn height_at(&self, x: f32, y: f32) -> Option<f32> {
+        let (ti, w) = self.locate(x, y)?;
+        let t = self.triangles[ti as usize];
+        let p = &self.rest_positions;
+        Some(
+            w[0] * p[t[0] as usize][2]
+                + w[1] * p[t[1] as usize][2]
+                + w[2] * p[t[2] as usize][2],
+        )
+    }
+
+    /// The analytic C∞ surface the vulva layer is grown from (same field the
+    /// dense patch vertices are set from). `None` outside the patch.
+    /// While `formula` holds this is `tps(x, y) − dish(x, y)`; after a wrap
+    /// reflow it is the refitted spline through the moved dense sheet.
+    pub fn surface_z(&self, x: f32, y: f32) -> Option<f32> {
+        if self.formula {
+            self.locate(x, y)?;
+            let t = self.tps.as_ref()?;
+            Some(t.eval(x, y) - dish_depth(x, y, self.y_pubis, self.h))
+        } else {
+            // After a body wrap the dense sheet is a reflowed copy of this
+            // surface; sampling it bilinearly keeps the layer sewn on it.
+            self.height_at(x, y)
+        }
     }
 
     /// Patch triangles that lie in the introitus ellipse and must be hidden

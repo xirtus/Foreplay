@@ -4,8 +4,19 @@
 use foreplay_people::{Person, PersonRecipe};
 
 fn main() {
-    let recipe = PersonRecipe::woman(12, 1.66, 60.0);
-    let p = Person::new(&recipe).unwrap();
+    let recipe = if std::env::var_os("BED_W3").is_some() {
+        PersonRecipe::woman(3, 1.50, 48.0)
+    } else {
+        PersonRecipe::woman(12, 1.66, 60.0)
+    };
+    let p = if let Some(name) = std::env::var_os("BED_PRESET") {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/people/presets")
+            .join(format!("{}.fpbody", name.to_string_lossy()));
+        foreplay_people::body_fit::BodyPreset::load(&path).unwrap().person(1).unwrap()
+    } else {
+        Person::new(&recipe).unwrap()
+    };
     let h = p.rest_height();
     let [py, pz] = p.pelvic.pubic_landmark();
     println!("h {h:.4} y_pubis {py:.5} z_pubis {pz:.5}");
@@ -104,6 +115,45 @@ fn main() {
             let q2 = g.rest_positions[(j+5)*121+60];
             println!("  layer j {} t {:.4} z {:.3} dz5 {:.3}mm dy {:.3}mm", j, (q[1]-py)/h, (q[2]-pz)*1000.0, (q2[2]-q[2])*1000.0, (q2[1]-q[1])*1000.0);
         }
+        {
+            let mut emax = 0.0f32; let mut emax_t = 0usize;
+            for (ti, t) in b.triangles.iter().enumerate() {
+                let a = b.rest_positions[t[0] as usize]; let bb = b.rest_positions[t[1] as usize]; let c = b.rest_positions[t[2] as usize];
+                for &(p0, p1) in &[(a, bb), (bb, c), (c, a)] {
+                    let mx = 0.5*(p0[0]+p1[0]); let my = 0.5*(p0[1]+p1[1]);
+                    if let (Some(h), Some(s)) = (b.height_at(mx, my), b.surface_z(mx, my)) {
+                        let e = (h-s).abs();
+                        if e > emax { emax = e; emax_t = ti; }
+                    }
+                }
+            }
+            println!("max |height_at - surface_z| at dense edge midpoints: {:.4} mm (tri {emax_t})", emax*1000.0);
+            // edge length stats
+            let mut lmax = 0.0f32;
+            for t in &b.triangles { for k in 0..3 { let a=b.rest_positions[t[k] as usize]; let q=b.rest_positions[t[(k+1)%3] as usize]; lmax = lmax.max(((a[0]-q[0]).powi(2)+(a[1]-q[1]).powi(2)+(a[2]-q[2]).powi(2)).sqrt()); } }
+            println!("max dense edge length {:.3} mm", lmax*1000.0);
+        }
+        {
+            let mut cnt = 0usize; let mut cmx = 0.0f32; let mut bad = 0usize;
+            for i in 0..b.vertex_count() {
+                if let Some(sv) = b.surface_z(b.rest_positions[i][0], b.rest_positions[i][1]) {
+                    let e = (b.rest_positions[i][2] - sv).abs();
+                    if e > 1e-4 { cnt += 1; cmx = cmx.max(e); if !b.is_boundary(i) { bad += 1; } }
+                }
+            }
+            println!("vertex mismatch count {cnt} (non-boundary {bad}) max {:.4} mm", cmx*1000.0);
+            // is tri 4189 next to the boundary?
+            let t = b.triangles[4189];
+            println!("tri 4189 [{},{},{}] boundary flags {:?}", t[0], t[1], t[2], t.map(|v| b.is_boundary(v as usize)));
+        }
+        for &j in &[0usize, 1, 80, 160] {
+            let q = g.rest_positions[j*121+60];
+            println!("row {j} q {:?} h_at {:?} surf {:?}", q, b.height_at(q[0], q[1]).map(|z| (z-q[2])*1000.0), b.surface_z(q[0], q[1]).map(|z| (z-q[2])*1000.0));
+        }
+        for &i in &[23usize, 60, 100] {
+            let q = g.rest_positions[i];
+            println!("j0 i{i} q {:?} h_at {:?} surf {:?}", q, b.height_at(q[0], q[1]).map(|z| (z-q[2])*1000.0), b.surface_z(q[0], q[1]).map(|z| (z-q[2])*1000.0));
+        }
         // depth profile (same probe as the people gate)
         for &zmm in &[0.0f32, 4.0, 8.0, -4.0] {
             let y = py + foreplay_people::pelvic::vulva_t_for_shape(-0.0108 + zmm / (h * 1000.0)) * h;
@@ -118,6 +168,38 @@ fn main() {
             println!("  h(x={xmm}mm,t={tmm}): {:?}", b.height_at(x,y).map(|z| format!("{:.3}mm", (z-pz)*1000.0)));
         }
     } else { println!("no skin_bed"); }
+    // aperture loop membership (non-outer-boundary edges with one use)
+    {
+        let g = &p.pelvic;
+        let nx = 121usize;
+        let mut edges: std::collections::HashMap<(u32, u32), u32> = Default::default();
+        for t in &g.triangles {
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                *edges.entry(if a < b { (a, b) } else { (b, a) }).or_default() += 1;
+            }
+        }
+        let border = |v: u32| { let v = v as usize; v < 121*161 && { let (i, j) = (v % nx, v / nx); i == 0 || i == nx-1 || j == 0 || j == 160 } };
+        let mut loopv: Vec<u32> = Vec::new();
+        for (&(a, b), &n) in &edges {
+            if n == 1 && !(border(a) && border(b)) { loopv.push(a); loopv.push(b); }
+        }
+        loopv.sort_unstable(); loopv.dedup();
+        println!("aperture loop verts {} members 1505 {} 1506 {} 1627 {}", loopv.len(), loopv.contains(&1505), loopv.contains(&1506), loopv.contains(&1627)); println!("loopv {:?}", &loopv[..loopv.len().min(60)]);
+        for v in [1505usize, 1506, 1627] {
+            let q = g.rest_positions[v];
+            println!("  v{v} rest {:?} inloop {}", q, loopv.contains(&(v as u32)));
+        }
+        let (mut amin, mut ati) = (f32::MAX, 0usize);
+        for (ti, t) in g.triangles.iter().enumerate() {
+            let a = g.rest_positions[t[0] as usize]; let b = g.rest_positions[t[1] as usize]; let cc = g.rest_positions[t[2] as usize];
+            let u = [b[0]-a[0], b[1]-a[1], b[2]-a[2]]; let w = [cc[0]-a[0], cc[1]-a[1], cc[2]-a[2]];
+            let n = [u[1]*w[2]-u[2]*w[1], u[2]*w[0]-u[0]*w[2], u[0]*w[1]-u[1]*w[0]];
+            let ar = (n[0]*n[0]+n[1]*n[1]+n[2]*n[2]).sqrt();
+            if ar < amin { amin = ar; ati = ti; }
+        }
+        println!("min tri area {amin:e} at {ati} {:?}", g.triangles[ati]);
+    }
     // Layer grid dump: the first 121*161 are the height field?
     let g = &p.pelvic;
     println!("pelvic verts {} tris {}", g.vertex_count(), g.triangle_count());
