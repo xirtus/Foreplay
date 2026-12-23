@@ -64,7 +64,6 @@ fn spec(drift: bool) -> VehicleSpec {
         peak_drive_force_n: if drift { 7300.0 } else { 5400.0 },
         brake_force_n: 6900.0,
         tire_grip: 0.95,
-        drift_grip_scale: 0.22,
         front_drive_bias: if drift { 0.0 } else { 1.0 },
         top_speed_mps: 39.0,
         ram_resistance: 0.62,

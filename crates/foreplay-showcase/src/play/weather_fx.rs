@@ -296,7 +296,7 @@ impl Alive {
                 let s = step_surface(w.surface, wet_ground);
                 let last = a.wheel_marks[i][k];
                 let moved = w.contact_point.distance(last);
-                let skid = w.skid > 0.35;
+                let skid = car.tyres[k].mark > 0.35;
                 if moved > 0.22 && moved < 3.0 && (soft(s) || skid) {
                     let v = Vec2::new(car.vel.x, car.vel.z);
                     let depth = if soft(s) { if s == StepSurface::WetSand || s == StepSurface::Dirt { 0.05 } else { 0.035 } } else { 0.0 };
