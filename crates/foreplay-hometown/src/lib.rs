@@ -9,6 +9,8 @@ pub mod charges;
 mod chips;
 #[cfg(feature = "collapse")]
 pub mod creature;
+#[cfg(feature = "collapse")]
+pub mod creature_skin;
 pub mod edit;
 pub mod frame;
 #[cfg(feature = "collapse")]

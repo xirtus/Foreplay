@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-//! The block where things happen: a house made of all its pieces and a car to drive into it.
+//! The block where things happen: a house made of all its pieces, a car to drive into it, and our
+//! giant, Big Crush, who comes when called.
 
 use std::collections::HashMap;
 use std::f32::consts::FRAC_PI_2;
@@ -12,6 +13,8 @@ use foreplay_homestead::dress::DressOptions;
 use foreplay_homestead::look::Look;
 use foreplay_homestead::plan::{self, HouseBrief, HouseForm};
 use foreplay_hometown::block::{Block, STEP, car_side, house_side};
+use foreplay_hometown::creature::{Hide, Pose, visit};
+use foreplay_hometown::creature_skin::CreatureSkin;
 use foreplay_hometown::frame::Detail;
 use foreplay_hometown::ground::Ground;
 use foreplay_hometown::assembly::Material;
@@ -74,6 +77,62 @@ struct Drawn {
     a: f32,
 }
 
+/// Big Crush, and where it goes: the house's left wall, the line it walks on, the ridge.
+struct Giant {
+    skin: CreatureSkin,
+    proto: u32,
+    /// Drawn points: number in the skin and colour. Where two colours meet a point is there twice.
+    paint: Vec<(usize, f32)>,
+    path: [f32; 3],
+    /// Seconds since it was called.
+    since: Option<f32>,
+}
+
+impl Giant {
+    fn pose(&self) -> Pose {
+        visit(self.since.unwrap_or(0.0), self.path[0], self.path[1], self.path[2])
+    }
+
+    fn new(s: &mut Scene, path: [f32; 3]) -> Self {
+        let first = visit(0.0, path[0], path[1], path[2]);
+        let skin = CreatureSkin::new(&first.bones(|_| 0.0), first.heading, 0.055);
+        // one colour a triangle: plate, crack, horn or glow
+        let colours = [[0.105, 0.098, 0.075], [0.030, 0.026, 0.021], [0.40, 0.33, 0.23], [1.0, 0.30, 0.04]].map(packed);
+        let mut paint = Vec::new();
+        let mut known: HashMap<(u32, usize), u32> = HashMap::new();
+        let mut indices = Vec::new();
+        for t in skin.triangles() {
+            let of = t.to_array().map(|i| skin.cover[i as usize]);
+            let k = match of[0].0 {
+                Hide::Plates => usize::from(of.iter().map(|c| c.1).sum::<f32>() > 1.6),
+                Hide::Horn => 2,
+                Hide::Glow => 3,
+            };
+            indices.extend(t.to_array().map(|i| {
+                *known.entry((i, k)).or_insert_with(|| {
+                    paint.push((i as usize, colours[k]));
+                    paint.len() as u32 - 1
+                })
+            }));
+        }
+        let mut g = Self { skin, proto: s.protos.len() as u32, paint, path, since: None };
+        let vertices = g.vertices(&first);
+        s.protos.push(ScatterPrototype { lods: vec![ScatterLod { vertices, indices, min_px: 0.0 }], material: COLOURED, two_sided: false });
+        g
+    }
+
+    /// The skin in a pose, about the place it stands on.
+    fn vertices(&mut self, pose: &Pose) -> Vec<ScatterVertex> {
+        let bones = pose.bones(|q| if self.since.is_some() { land(q.x, q.y) } else { 0.0 });
+        let v = |(p, n): (Vec3, Vec3), c: f32| ScatterVertex { pos: car_side(p).to_array(), normal: car_side(n).to_array(), uv: [c, 0.0], aux: f32::from(Kind::Paint as u8) };
+        let now = self.skin.follow(&bones, pose.heading);
+        let mut out: Vec<_> = self.paint.iter().map(|&(i, c)| v((now[i].0 - pose.at, now[i].1), c)).collect();
+        // two loose points keep room for raised arms in the size of the shape
+        out.extend([-5.0, 17.0].map(|z| v((Vec3::Z * z, Vec3::Z), 0.0)));
+        out
+    }
+}
+
 pub struct Action {
     pub block: Block,
     pub first: usize,
@@ -83,6 +142,7 @@ pub struct Action {
     /// Meshes the car's shapes have now.
     skin: HashMap<u32, Arc<PartMesh>>,
     instances: Vec<ScatterInstance>,
+    giant: Giant,
     site: Site,
     late: f32,
 }
@@ -184,7 +244,9 @@ impl Action {
         let first = s.instances.len();
         let before = s.protos.len();
         let drawn = pieces(s, &house);
-        let mut a = Self { block, first, drawn, car: HashMap::new(), skin: HashMap::new(), instances: Vec::new(), site, late: 0.0 };
+        let (_, _, top) = b.extent();
+        let giant = Giant::new(s, [lo[0] as f32, (lo[1] + hi[1]) as f32 * 0.5, top as f32]);
+        let mut a = Self { block, first, drawn, giant, car: HashMap::new(), skin: HashMap::new(), instances: Vec::new(), site, late: 0.0 };
         for p in a.block.car.render_parts() {
             a.known(s, &p);
         }
@@ -224,6 +286,8 @@ impl Action {
         for (id, _) in free.into_values().flatten() {
             self.instances.push(instance(Mat4::ZERO, id, 1, 0.0));
         }
+        let on = if self.giant.since.is_some() { site * Mat4::from_translation(car_side(self.giant.pose().at)) } else { Mat4::ZERO };
+        self.instances.push(instance(on, self.giant.proto, 1, 0.0));
     }
 
     /// Moves the block on by `dt` seconds and hands the renderer what changed. `shown` holds what
@@ -232,6 +296,10 @@ impl Action {
         self.late += dt;
         let mut n = 0;
         while self.late >= STEP && n < MOST {
+            if let Some(t) = &mut self.giant.since {
+                *t += STEP;
+                self.block.giant(self.giant.pose().bones(|q| land(q.x, q.y)));
+            }
             self.block.step(drive);
             self.late -= STEP;
             n += 1;
@@ -249,6 +317,10 @@ impl Action {
                 self.skin.insert(id, p.mesh);
             }
         }
+        if self.giant.since.is_some() {
+            let pose = self.giant.pose();
+            r.reshape(self.giant.proto, &self.giant.vertices(&pose))?;
+        }
         self.lay();
         shown[self.first..self.first + self.instances.len()].copy_from_slice(&self.instances);
         r.instances(self.first, &self.instances)
@@ -257,6 +329,11 @@ impl Action {
     /// Middle of the house on the island.
     pub fn house(&self) -> Vec3 {
         self.site.at
+    }
+
+    /// Big Crush comes to the house, once.
+    pub fn call(&mut self) {
+        self.giant.since.get_or_insert(0.0);
     }
 
     /// Points the car at the house at a speed.

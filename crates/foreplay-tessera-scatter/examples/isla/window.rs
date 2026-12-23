@@ -4,7 +4,7 @@
 //! Click to look around, Escape lets go. W A S D move, Space and C rise and sink, Shift is fast,
 //! F puts the feet on the ground or takes off again, 1 to 9 jump to the districts. B goes to the
 //! block with the car and the house that breaks, E gets in and out: then W and S drive and brake,
-//! A and D steer, Space is the handbrake.
+//! A and D steer, Space is the handbrake. G calls our giant to the house.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -250,6 +250,11 @@ impl ApplicationHandler for App<'_> {
                             self.turn = Vec2::new((-to.x).atan2(-to.z), -0.2);
                         }
                     }
+                    K::KeyG => {
+                        if let Some(a) = &mut self.action {
+                            a.call();
+                        }
+                    }
                     K::KeyE => {
                         let near = self.action.as_ref().is_some_and(|a| a.seat().0.distance(self.eye) < 14.0);
                         if self.driving {
@@ -300,7 +305,7 @@ impl ApplicationHandler for App<'_> {
 
 /// Opens the window and stays until it is closed.
 pub fn open(r: Renderer, s: &Scene, isla: &Isla, action: Option<Action>, size: (u32, u32)) -> Res<()> {
-    println!("click to look around; W A S D, Space and C to move, Shift faster, F walk or fly, 1 to 9 the districts, B the block with the car, E in and out of it, Escape to leave");
+    println!("click to look around; W A S D, Space and C to move, Shift faster, F walk or fly, 1 to 9 the districts, B the block with the car, E in and out of it, G the giant, Escape to leave");
     let now = Instant::now();
     let still = &s.instances[..action.as_ref().map_or(s.instances.len(), |a| a.first)];
     let mut app = App {
