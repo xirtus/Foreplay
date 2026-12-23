@@ -131,10 +131,10 @@ pub(crate) fn spokes(on: Board, r: f32, from: f32, list: &[f32], wide: [f32; 2],
         let half = |l: f32| wide[0] + (wide[1] - wide[0]) * (l - from) / (r - from);
         // drawn flat, holes cut, then dished
         let blade = Mesh::grid(90, 16, |s, t| { let l = from + (r - from) * s; Vec3::new((2.0 * t - 1.0) * half(l), l, 0.0) });
-        let blade = blade.drop(|p| (0..holes).map(|i| {
+        let blade = blade.drop(|p| -(0..holes).map(|i| {
             let l = from + (r - from) * (0.20 + 0.66 * i as f32 / (holes - 1).max(1) as f32);
             half(l) * (0.56 - 0.05 * i as f32) - Vec2::new(p.x, p.y - l).length()
-        }).fold(f32::MIN, f32::max) * -1.0);
+        }).fold(f32::MIN, f32::max));
         all.add(&blade.map(|p| {
             let q = d * p.y + n * p.x;
             // the edges are turned back a little
