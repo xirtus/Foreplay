@@ -283,7 +283,7 @@ fn boulders(s: &mut Scene, r: &Rng) -> Vec<u32> {
 /// Umbrella pine: a bare trunk under a flat, wide crown.
 fn pine(s: &mut Scene, p: &Plants, r: &Rng, at: DVec3, h: f64, w: f64) {
     let k = h / 5.2;
-    put(s, p.trunk, at - DVec3::Y * 0.2, r.span(0.0, TAU), v3(k * 0.62, k * 0.78, k * 0.62), r.next(), 0.0);
+    put(s, p.trunk, at - DVec3::Y * 0.2, r.span(0.0, TAU), v3(k * 0.45, k * 0.78, k * 0.45), r.next(), 0.0);
     let n = 70;
     for i in 0..n {
         let t = (f64::from(i) + 0.5) / f64::from(n);

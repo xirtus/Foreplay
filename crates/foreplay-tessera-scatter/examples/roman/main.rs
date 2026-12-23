@@ -120,7 +120,7 @@ fn main() -> Res<()> {
         let eye = [-11.5, 1.75, 37.0];
         ground::via(&mut s, f(eye));
         ground::crowd(&mut s, &ground::groups([-8.0, 6.0], [9.0, 22.0], 13, 3, &|x, _| (x.abs() < 9.0).then_some(-0.05)))?;
-        let v = View { name: "arch", cam: cam(eye, [0.2, 1.75, 0.0], 39.0, 0.68, 0.3, 900.0), sun: ([0.0, 9.0, 2.0], 34.0), reach: 80.0, exposure: 0.46 };
+        let v = View { name: "arch", cam: cam(eye, [0.2, 1.75, 0.0], 41.5, 0.68, 0.3, 900.0), sun: ([0.0, 9.0, 2.0], 34.0), reach: 80.0, exposure: 0.46 };
         paint(&s, &v, &Light { sun: [-0.66, 0.60, 0.50], room: [0.0, 0.0012, 0.0, 0.0], spots: vec![] }, &opt)?;
     }
     Ok(())

@@ -224,7 +224,7 @@ pub fn colosseum(s: &ColosseumSpec) -> Result<BuildingModel, ClassicalError> {
     }
     let inner = |i: usize, d: f64| cells[i % n].moved(d, 0.0);
     // the whole building has twice the stones: what lies behind the front comes in bigger panels
-    let big = if ruin { 1.0 } else { 2.1 };
+    let big = if ruin { 1.0 } else { 2.5 };
     let ring = |span: f64, stones: u32| ArchRing {
         wear: 0.02,
         ..ArchRing::new(span, 0.62, stones)
@@ -317,7 +317,7 @@ fn outer_ring(m: &mut BuildingModel, s: &ColosseumSpec, cells: &[Cell], floor: &
     let ruin = s.state == State::Ruin;
     let stone = Stuff::Travertine;
     let thick = 2.4;
-    let big = if ruin { 1.0 } else { 1.5 };
+    let big = if ruin { 1.0 } else { 1.65 };
     let entab = [2.1, 2.05, 2.0, 2.2];
     let orders = [Order::Tuscan, Order::Ionic, Order::Corinthian, Order::Corinthian];
     let kept = |at: f64, y: f64| {
@@ -513,7 +513,7 @@ fn cavea(m: &mut BuildingModel, s: &ColosseumSpec, cells: &[Cell], floor: &[f64;
     let d1 = s.depth;
     // height of the seats at the distance `d` from the outer face
     let up = |d: f64| s.podium + (d1 - d).max(0.0) * rise * 0.92;
-    let big = if ruin { 1.0 } else { 2.1 };
+    let big = if ruin { 1.0 } else { 2.5 };
     let tread = 0.80;
     let top = 16.0;
     let gaps = [d1 - 3.2, d1 - 3.2 - (d1 - 19.0) * 0.38, 16.0];
@@ -619,7 +619,7 @@ fn hypogeum(m: &mut BuildingModel, s: &ColosseumSpec) {
     let half = s.half - v2(s.depth, s.depth);
     let ruin = s.state == State::Ruin;
     let h = s.cellar;
-    let big = if ruin { 1.0 } else { 2.1 };
+    let big = if ruin { 1.0 } else { 2.5 };
     let wall = |m: &mut BuildingModel, c: &Cell, k: i64| {
         let w = c.width();
         let span = (w * 0.45).min(1.7);
@@ -954,7 +954,7 @@ fn hall(m: &mut BuildingModel, s: &PantheonSpec) {
                 mid + DVec3::Y * (h2 + 0.25) + (p.normalize_or(DVec3::X) * e.cos() + DVec3::Y * e.sin()) * (rad + d)
             };
             tinted(m, marble::YELLOW, |m| {
-                vault_web(m, &at, [11, 4], 0.35, coffer, 3, false, Stuff::Concrete);
+                vault_web(m, &at, [11, 4], 0.35, coffer, 3, false, marble_);
             });
         }
     }
