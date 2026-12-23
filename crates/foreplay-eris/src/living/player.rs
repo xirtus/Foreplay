@@ -222,6 +222,11 @@ impl World {
                 add(open && p.money >= 800, Act::Bar, 2 * HOUR);
                 add(open && p.money >= 2_000, Act::Cards, 2 * HOUR);
             }
+            PlaceKind::Woods | PlaceKind::Meadow => {
+                let berries = self.land.places[at as usize].small.berries;
+                add(berries > 0.15, Act::Forage, 2 * HOUR);
+                add(true, Act::Hunt, 150 * MINUTE);
+            }
             PlaceKind::Park => add(true, Act::Park, HOUR),
             PlaceKind::Waterhole => add(true, Act::Fish, 150 * MINUTE),
             PlaceKind::Clinic => add(b.health < 0.8, Act::Heal, 9 * HOUR),
@@ -558,6 +563,8 @@ impl World {
                 Act::Mourn(o) => format!("Say goodbye to {}", name(o)),
                 Act::Park => "Sit in the sun".into(),
                 Act::Fish => "Fish".into(),
+                Act::Forage => "Look for berries and mushrooms".into(),
+                Act::Hunt => "Hunt deer".into(),
                 Act::Mug => "Rob somebody".into(),
                 Act::Burgle => "Break in".into(),
                 Act::BuyCar => format!("Buy a car (${})", CAR / 100),

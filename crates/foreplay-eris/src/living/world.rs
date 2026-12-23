@@ -3,6 +3,7 @@
 use crate::brain::{Brain, End};
 use crate::inner::Habits;
 use crate::living::circles::{Circle, Mayor, Race, Values};
+use crate::living::danger;
 use crate::living::estate::Estate;
 use crate::living::land::{Land, PlaceId, PlaceKind};
 use crate::living::life::*;
@@ -15,10 +16,11 @@ use crate::living::rng::Rng;
 use crate::living::spaces::Project;
 use crate::living::story::{Chronicle, Event, EventId, What};
 use crate::living::street::Street;
+use crate::living::stuff::{Pile, Spot};
 use crate::living::ways::{Part, Party};
 use bevy_math::Vec2;
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::{BTreeMap, BinaryHeap};
 use std::sync::Arc;
 
 /// Where money can be. It only ever moves from one purse to another.
@@ -94,6 +96,14 @@ pub struct World {
     pub estates: Vec<Option<Estate>>,
     seed: u64,
     pub carcasses: Vec<Carcass>,
+    /// What the streets have seen lately, by road.
+    pub streets: BTreeMap<u32, danger::Street>,
+    /// Who waits for somebody to rob.
+    pub(crate) lurking: Vec<Id>,
+    /// Who has been walking whom home, and since when.
+    pub(crate) escorts: BTreeMap<(Id, Id), Time>,
+    /// What lies on the ground, by where.
+    pub lying: BTreeMap<Spot, Vec<Pile>>,
     pub book: Chronicle,
     pub town_cash: Vec<i64>,
     /// Money that went to the rest of the country, less what came from it.
@@ -202,6 +212,10 @@ impl World {
             estates: Vec::new(),
             seed,
             carcasses: Vec::new(),
+            streets: BTreeMap::new(),
+            lurking: Vec::new(),
+            escorts: BTreeMap::new(),
+            lying: BTreeMap::new(),
             book: Chronicle::default(),
             town_cash: vec![6_000_000; towns],
             outside: 0,
@@ -349,6 +363,7 @@ impl World {
             .filter(|&i| self.is_person(i))
             .collect();
         self.deeds(town, &all, self.seed + u64::from(town));
+        self.first_pets(first as Id);
     }
 
     /// Wild country on a game's own map: animals, and nobody else.
@@ -475,6 +490,9 @@ impl World {
             fear: Vec::new(),
             bred: self.now,
             known: Vec::new(),
+            owner: None,
+            on: Vec::new(),
+            dose: None,
             brain: Brain::new(
                 Arc::clone(if matches!(soul, Soul::Person(_)) {
                     &minds::town().mind
@@ -564,6 +582,7 @@ impl World {
                 self.remember(id, e, feel);
             }
         }
+        self.marks_the_place(e);
         e
     }
 
@@ -754,6 +773,10 @@ impl World {
                     + if p.heart.cross { 0.12 } else { 0.0 }
                     - 0.5 * p.memories.mood(f64::from(now)).min(0.2);
                 p.strain.live(load.clamp(0.0, 1.0), p.nature.bold, h);
+                for f in &mut b.fear {
+                    f.1 *= 1.0 - (h / 24.0 / danger::FORGETS).min(1.0);
+                }
+                b.fear.retain(|f| f.1 > 0.05);
                 // The town has taps. Only the wild has thirst.
                 if b.trip.is_none() {
                     b.thirst = 0.0;
@@ -815,10 +838,21 @@ impl World {
             self.land.places[plan.place as usize].pos,
         );
         let pace = self.rules.pace;
-        let (mode, legs, seconds) = if let Soul::Animal(s) = self.beings[id as usize].soul {
+        let mut along = None;
+        let (mode, legs, seconds) = if self.is_pet(id) {
+            // Cats and dogs use the streets.
+            let legs = self.land.route(from, plan.place);
+            let metres: f32 = legs.iter().map(|l| l.length()).sum();
+            (Mode::Walk, legs, metres / self.mass_speed(id))
+        } else if let Soul::Animal(s) = self.beings[id as usize].soul {
             (Mode::Wild, Vec::new(), a.distance(b) / s.nature().speed)
         } else {
             let legs = self.land.route(from, plan.place);
+            let (legs, uneasy) = if plan.why.contains(&Why::Escorts) {
+                (legs, false)
+            } else {
+                self.careful_way(id, from, plan.place, legs)
+            };
             let metres: f32 = legs.iter().map(|l| l.length()).sum();
             let walk = metres / 1.4;
             let p = self.who(id);
@@ -829,7 +863,7 @@ impl World {
                 && p.jailed_until <= self.now
                 && !matches!(plan.act, Act::Heal | Act::Burgle);
             // A car left at the shop has to come home, however short the way.
-            if (can && sober && (walk > 240.0 || p.home != Some(from)))
+            if (can && sober && (walk > 240.0 || uneasy || p.home != Some(from)))
                 || matches!(plan.act, Act::Jail | Act::Heal | Act::Answer(_))
             {
                 let s = legs
@@ -838,6 +872,9 @@ impl World {
                     .sum();
                 (Mode::Drive, legs, s)
             } else {
+                if uneasy {
+                    along = self.walks_with(id, from, &legs);
+                }
                 (Mode::Walk, legs, walk)
             }
         };
@@ -853,7 +890,7 @@ impl World {
                 crash = true;
                 arrive = self.now + (seconds as f32 * self.rng.range(0.15, 0.9)) as Time;
             }
-        } else if mode == Mode::Wild {
+        } else if !self.is_person(id) {
             self.cross_roads(id, a, b, seconds as f32);
             if !self.beings[id as usize].alive {
                 return;
@@ -880,6 +917,18 @@ impl World {
             crash,
         });
         self.alarm(id, arrive);
+        if let Some(friend) = along {
+            let place = self.beings[id as usize].trip.as_ref().map(|t| t.plan.place);
+            self.interrupt(
+                friend,
+                Plan {
+                    act: Act::Idle,
+                    place: place.unwrap_or(from),
+                    lasts: 5 * MINUTE,
+                    why: vec![Why::Escorts],
+                },
+            );
+        }
     }
 
     /// Ends the journey where it was going and starts what was planned there.
@@ -902,7 +951,29 @@ impl World {
                 p.car = Some(place);
             }
         }
-        self.begin(id, trip.plan);
+        if trip.mode != Mode::Drive {
+            self.walked(id, &trip.legs);
+            if self.beings[id as usize].alive {
+                self.passes_by(id, &trip.legs);
+            }
+            if self.is_person(id) && self.beings[id as usize].alive {
+                let mid = trip.legs.get(trip.legs.len() / 2);
+                self.may_lose_purse(id, mid.map(|l| (l.road, (l.s0 + l.s1) * 0.5)));
+            }
+        }
+        if self.beings[id as usize].alive {
+            self.steps_in(id, place);
+        }
+        if self.beings[id as usize].alive && self.beings[id as usize].trip.is_none() {
+            self.begin(id, trip.plan);
+        }
+    }
+
+    fn mass_speed(&self, id: Id) -> f32 {
+        match self.beings[id as usize].soul {
+            Soul::Animal(s) => s.nature().speed,
+            Soul::Person(_) => 1.4,
+        }
     }
 
     pub(crate) fn off_the_road(&mut self, id: Id) {
@@ -1030,7 +1101,13 @@ impl World {
         self.inner_hour();
         self.ways_hour(h);
         self.circles_hour(h);
-        if let Some(days) = self.rules.keeps.filter(|_| h == 4 && today.is_multiple_of(7)) {
+        self.stuff_hour(h, today);
+        self.danger_hour();
+        if let Some(days) = self
+            .rules
+            .keeps
+            .filter(|_| h == 4 && today.is_multiple_of(7))
+        {
             self.forget(days);
         }
         self.player_hour();
@@ -1131,7 +1208,8 @@ impl World {
             self.wild[town as usize][s as usize] -= 1;
             let mut event = cause;
             if by.is_none() && cause == 0 {
-                event = self.note(What::Starved, id, None, Some(at), 0, i64::from(hungry));
+                let cause = self.beings[id as usize].threads.body;
+                event = self.note(What::Starved, id, None, Some(at), cause, i64::from(hungry));
             }
             self.carcasses.push(Carcass {
                 place: at,
@@ -1141,7 +1219,8 @@ impl World {
                 since: self.now,
                 event,
             });
-            if self.count(town, s) == 0 {
+            self.mourn_pet(id, event);
+            if self.count(town, s) == 0 && s.nature().start > 0 {
                 self.note(What::DiedOut, id, None, Some(at), event, 0);
             }
         }

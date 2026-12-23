@@ -33,9 +33,9 @@ use crate::inner_rig::{InnerRig, KNEECAP, Ride, affine, mix};
 use crate::person::{Person, PersonError};
 
 /// Muscle groups, in the order of the body's single-muscle sliders.
-pub const MUSCLE_GROUPS: [&str; 17] = [
+pub const MUSCLE_GROUPS: [&str; 18] = [
     "pecs", "delts", "traps", "rear_shoulder", "lats", "lower_back", "abs", "obliques", "serratus",
-    "glutes", "biceps", "triceps", "forearm_muscles", "quads", "adductors", "hamstrings", "calf_muscles",
+    "glutes", "biceps", "triceps", "forearm_muscles", "quads", "adductors", "hamstrings", "calf_muscles", "hip_flexors",
 ];
 
 /// Effort of each group, 0 slack .. 1 all it has, left then right.
@@ -48,6 +48,14 @@ const TENDON_GIVE: f32 = 0.035;
 /// How much rounder a belly gets at full effort, beyond keeping its volume.
 /// Read off ultrasound of a tensed upper arm, about a fifth; a guess for the rest.
 const ROUNDING: f32 = 0.16;
+/// How hard the shoulder blade's muscles work for each part of what the arm's
+/// do. GUESS.
+const BLADE: f32 = 0.6;
+/// A knee or elbow bent less than this can lock, degrees. GUESS.
+const STRAIGHT: f32 = 14.0;
+/// Metres of lever the point of the elbow gives the triceps, from about 2.0 to
+/// 2.5 cm in measured arms.
+const ELBOW_POINT: f32 = 0.022;
 const NODES: usize = 12;
 /// Ends (0 origin, 1 insertion) and the bone each is fixed to.
 const FIXED: [(&str, usize, &str); 9] = [
@@ -61,6 +69,16 @@ const FIXED: [(&str, usize, &str); 9] = [
     ("short head of right biceps brachii", 1, "radius"),
     ("ulnar head of", 1, "carpal_proximal"),
 ];
+
+/// Metres a muscle's fibres are long at most. Those along the spine are chains
+/// of short ones, each from rib to rib or bone to bone, not one long rope:
+/// about 12, 14 and 5 cm in dissected bodies. The rest have no limit.
+fn fibres_of(name: &str) -> f32 {
+    [("longissimus", 0.12), ("iliocostalis", 0.14), ("multifidus", 0.055), ("spinalis", 0.055)]
+        .iter()
+        .find(|f| name.contains(f.0))
+        .map_or(f32::MAX, |f| f.1)
+}
 
 fn group_of(name: &str) -> Option<usize> {
     let has = |k: &[&str]| k.iter().any(|x| name.contains(x));
@@ -77,6 +95,7 @@ fn group_of(name: &str) -> Option<usize> {
         () if has(&["rectus abdominis"]) => "abs",
         () if has(&["external oblique", "internal oblique", "transversus abdominis"]) => "obliques",
         () if has(&["serratus anterior"]) => "serratus",
+        () if has(&["iliacus", "psoas major"]) => "hip_flexors",
         () if has(&["gluteus", "tensor fasciae"]) => "glutes",
         () if has(&["biceps brachii", "brachialis", "coracobrachialis"]) => "biceps",
         () if has(&["triceps", "anconeus"]) => "triceps",
@@ -137,16 +156,22 @@ pub struct Bulge {
 /// Weights the muscles have to hold.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Load {
-    /// Kilograms in the left and right hand.
+    /// Kilograms in the left and right hand. Less than nought when the hand
+    /// pushes on the floor and carries that much of the body, as in a push-up.
     pub hands: [f32; 2],
     /// Share of the body's weight on the left and right foot. `None` shares it
     /// by how near the body's centre of mass stands to each foot that is down.
+    /// `Some([0.0; 2])` is a body that sits or lies.
     pub feet: Option<[f32; 2]>,
+    /// How far hands and feet push against each other along the floor, for
+    /// each newton straight down: 0 on ice, about 0.5 for bare feet on a mat.
+    /// It lets wide legs carry the body as struts.
+    pub brace: f32,
 }
 
 impl Default for Load {
     fn default() -> Self {
-        Self { hands: [0.0; 2], feet: None }
+        Self { hands: [0.0; 2], feet: None, brace: 0.5 }
     }
 }
 
@@ -421,7 +446,7 @@ impl MuscleRig {
                 length,
                 belly: belly.clamp(0.35, 1.0),
                 // Fibres run at a slant, over about half of the belly.
-                strength: TENSION * volume / (0.5 * length * belly.clamp(0.35, 1.0)),
+                strength: TENSION * volume / (0.5 * length * belly.clamp(0.35, 1.0)).min(fibres_of(&part.name)),
             });
         }
         for (i, p) in flesh.points.iter().enumerate() {
@@ -537,11 +562,18 @@ impl MuscleRig {
         // Every weight with the bone that carries it.
         let mut pulls: Vec<(Vec3, usize, f32)> =
             self.bodies.iter().map(|m| (head(m.from).lerp(head(m.to), m.at), m.from, -m.share * self.weight)).collect();
+        // What the hands hold hangs from the grip; the floor meets the palm.
+        let mut ground: Vec<(Vec3, usize, f32)> = Vec::new();
         for (h, kg) in self.hands.iter().zip(load.hands) {
-            pulls.push((head(h[1]), h[0], -kg * 9.81));
+            if kg < 0.0 {
+                ground.push((head(h[0]).lerp(head(h[1]), 0.4), h[0], -kg * 9.81));
+            } else {
+                pulls.push((head(h[1]), h[0], -kg * 9.81));
+            }
         }
         let total: f32 = pulls.iter().map(|p| p.2).sum();
         let centre = pulls.iter().map(|p| p.0 * p.2).sum::<Vec3>() / total;
+        let left = (-total - ground.iter().map(|g| g.2).sum::<f32>()).max(0.0);
         let soles = self.feet.map(|f| (head(f[0]), head(f[1])));
         let low = soles.iter().map(|s| s.0.y.min(s.1.y)).fold(f32::MAX, f32::min);
         let share = load.feet.unwrap_or_else(|| {
@@ -556,19 +588,55 @@ impl MuscleRig {
             // The ground pushes under the centre of mass, within the foot.
             let along = b - a;
             let t = ((centre - a).dot(along) / along.length_squared().max(1e-6)).clamp(0.2, 1.0);
-            pulls.push((a + along * t, f[0], -total * s));
+            ground.push((a + along * t, f[0], left * s));
         }
+        // Hands and feet push along the floor towards the centre of mass, and
+        // what they push along the floor comes to nothing in all.
+        let mut sideways: Vec<Vec3> = ground
+            .iter()
+            .map(|g| {
+                let to = centre - g.0;
+                Vec3::new(to.x, 0.0, to.z) / to.y.max(0.1)
+            })
+            .map(|t| t.clamp_length_max(load.brace.max(0.0)))
+            .zip(&ground)
+            .map(|(t, g)| t * g.2)
+            .collect();
+        let (rest, down) = (sideways.iter().sum::<Vec3>(), ground.iter().map(|g| g.2).sum::<f32>().max(1.0));
+        sideways.iter_mut().zip(&ground).for_each(|(s, g)| *s -= rest * (g.2 / down));
+        let pulls: Vec<(Vec3, usize, Vec3)> = pulls
+            .into_iter()
+            .map(|p| (p.0, p.1, Vec3::Y * p.2))
+            .chain(ground.iter().zip(sideways).map(|(g, s)| (g.0, g.1, Vec3::Y * g.2 + s)))
+            .collect();
         let mut effort = vec![0.0_f32; lines.len()];
         for (k, j) in self.joints.iter().enumerate() {
             let at = head(j.bone);
-            let turn: Vec3 = pulls.iter().filter(|p| j.beyond[p.1] > 0.5).map(|p| (p.0 - at).cross(Vec3::Y * p.2)).sum();
+            let turn: Vec3 = pulls.iter().filter(|p| j.beyond[p.1] > 0.5).map(|p| (p.0 - at).cross(p.2)).sum();
             let need = turn.length();
-            if need < 0.2 {
+            if need < 0.2 || self.locked(k, mats, &head, turn) {
                 continue;
             }
             let axis = -turn / need;
             // What each strand that crosses the joint could do about it.
-            let could: Vec<f32> = self.strands.iter().zip(lines).map(|(s, line)| if s.over.contains(&k) && !(k == 0 && MUSCLE_GROUPS[s.group] == "lats") { self.lever(s, line, j, at, axis) * s.strength } else { 0.0 }).collect();
+            let extends = self.bends(k, mats).map_or(0.0, |b| -axis.dot(b));
+            let could: Vec<f32> = self
+                .strands
+                .iter()
+                .zip(lines)
+                .map(|(s, line)| {
+                    if !s.over.contains(&k) || k == 0 && MUSCLE_GROUPS[s.group] == "lats" {
+                        return 0.0;
+                    }
+                    let mut lever = self.lever(s, line, j, at, axis);
+                    // The point of the elbow holds the triceps' tendon off the
+                    // joint however far it bends; a straight line cuts past it.
+                    if k % 6 == 2 && s.name.contains("triceps brachii") {
+                        lever = lever.max(ELBOW_POINT * extends);
+                    }
+                    lever * s.strength
+                })
+                .collect();
             let all: f32 = could.iter().filter(|c| **c > 0.0).sum();
             let most = could.iter().copied().fold(0.0, f32::max);
             if all < 1.0 {
@@ -584,7 +652,42 @@ impl MuscleRig {
                 }
             }
         }
-        effort.into_iter().map(|e| 1.0 - (-e * 1.3).exp()).collect()
+        let mut effort: Vec<f32> = effort.into_iter().map(|e| 1.0 - (-e * 1.3).exp()).collect();
+        // The shoulder blade is no joint of its own here, but it has to be
+        // held: these work along with what moves the arm.
+        for side in 0..2 {
+            let most = |g: &str| self.strands.iter().zip(&effort).filter(|(s, _)| s.side == side && MUSCLE_GROUPS[s.group] == g).map(|x| *x.1).fold(0.0, f32::max);
+            let (raise, push) = (most("delts"), most("pecs"));
+            for (s, e) in self.strands.iter().zip(&mut effort).filter(|x| x.0.side == side) {
+                match MUSCLE_GROUPS[s.group] {
+                    "traps" => *e = e.max(BLADE * raise),
+                    "serratus" => *e = e.max(BLADE * raise.max(push)),
+                    _ => {}
+                }
+            }
+        }
+        effort
+    }
+
+    /// Whether joint `k` is a straight knee or elbow that `turn` presses
+    /// further straight: the bones and bands carry that, not muscle.
+    fn locked(&self, k: usize, mats: &[Affine], head: &impl Fn(usize) -> Vec3, turn: Vec3) -> bool {
+        let Some(bends) = self.bends(k, mats) else { return false };
+        let [a, b, c] = [k - 1, k, k + 1].map(|i| head(self.joints[i].bone));
+        (b - a).angle_between(c - b).to_degrees() < STRAIGHT && turn.dot(bends) < 0.0
+    }
+
+    /// The axis a knee or elbow bends about in this pose, if `k` is one.
+    fn bends(&self, k: usize, mats: &[Affine]) -> Option<Vec3> {
+        // The lower back comes first, then six joints a side: shoulder,
+        // elbow, wrist, hip, knee, ankle.
+        let closes = match (k.checked_sub(1)? % 6, (k - 1) / 6) {
+            (4, _) => Vec3::X,
+            (1, 0) => Vec3::NEG_Y,
+            (1, _) => Vec3::Y,
+            _ => return None,
+        };
+        Some(affine(&mats[self.joints[k - 1].bone]).transform_vector3(closes))
     }
 
     /// Metres of lever a strand has at a joint, to turn what lies beyond it

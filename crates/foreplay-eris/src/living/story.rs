@@ -195,10 +195,44 @@ pub enum What {
     Runs,
     Elected,
     Feast,
+    /// Dropped a glass. `n` is the [`Stuff`](crate::living::stuff::Stuff).
+    Spilled,
+    /// On what somebody (`other`) had left there.
+    Slipped,
+    /// By something sharp on the ground.
+    Cut,
+    /// With so many cents in it.
+    LostPurse,
+    /// Found a purse and brought it back.
+    GaveBack,
+    /// Found a purse and said nothing.
+    KeptFind,
+    /// An animal has swallowed too much of `n`.
+    Poisoned,
+    /// Put out poisoned meat for an animal.
+    LaidBait,
+    /// Took in a cat or a dog.
+    TookPet,
+    /// Somebody's (`other`) cat or dog. `n` is 1 more than the poison, or 0.
+    PetDied,
+    /// An animal came for what smelled.
+    CameForSmell,
+    /// Met a big animal by the house.
+    Scared,
+    /// Went along with a friend (`other`) who did not want to go alone.
+    WalkedHome,
+    /// Made somebody pay to go down the street.
+    Threatened,
+    /// Berries and mushrooms, so many meals.
+    Gathered,
+    /// Shot an animal to eat it.
+    ShotGame,
+    /// Took somebody for a deer.
+    ShotByMistake,
 }
 
 impl What {
-    pub const ALL: [Self; 152] = {
+    pub const ALL: [Self; 169] = {
         use What::*;
         [
             Nothing,
@@ -353,6 +387,23 @@ impl What {
             Runs,
             Elected,
             Feast,
+            Spilled,
+            Slipped,
+            Cut,
+            LostPurse,
+            GaveBack,
+            KeptFind,
+            Poisoned,
+            LaidBait,
+            TookPet,
+            PetDied,
+            CameForSmell,
+            Scared,
+            WalkedHome,
+            Threatened,
+            Gathered,
+            ShotGame,
+            ShotByMistake,
         ]
     };
 
@@ -367,6 +418,10 @@ impl What {
             WouldNotLend => -0.15,
             Comforted => 0.3,
             Alms => 0.5,
+            GaveBack => 0.5,
+            WalkedHome => 0.3,
+            Threatened | ShotByMistake => -0.6,
+            LaidBait => -0.4,
             Betrayed => -0.4,
             Smashed => -0.8,
             BrokeWord => -0.25,
@@ -421,6 +476,17 @@ impl What {
             LostFaith => (-0.4, 0.0),
             Joined => (0.3, 0.0),
             Alms => (0.2, 0.5),
+            Slipped | Cut => (-0.3, 0.0),
+            LostPurse => (-0.6, 0.0),
+            GaveBack => (0.3, 0.7),
+            KeptFind => (0.2, 0.0),
+            TookPet => (0.5, 0.0),
+            PetDied => (0.0, -0.8),
+            Scared => (-0.4, 0.0),
+            WalkedHome => (0.2, 0.4),
+            Threatened => (0.0, -0.6),
+            Gathered | ShotGame => (0.3, 0.0),
+            ShotByMistake => (-0.9, -0.9),
             RaiseWon => (0.6, 0.0),
             StrikeLost => (-0.5, 0.2),
             Extorted => (0.0, -0.6),
@@ -487,6 +553,19 @@ impl What {
             Promised | Invited | NoCompany => 0.5,
             CameAlong | Joined | LeftCircle => 1.0,
             Confided | Alms | Runs => 1.5,
+            CameForSmell | Gathered => 0.5,
+            WalkedHome | ShotGame => 1.0,
+            Threatened => 3.0,
+            ShotByMistake => 5.0,
+            Spilled | Cut => 1.0,
+            Slipped | Scared | KeptFind => 1.5,
+            LostPurse | TookPet => 2.0,
+            Poisoned => 2.0,
+            GaveBack | LaidBait => 3.0,
+            PetDied => 4.0,
+            // There are so many that a season is enough for each.
+            FellOut => 2.5,
+            Arrested => 4.0,
             FoundFaith | LostFaith | Founded | Disbanded | WouldNotPay => 3.0,
             RaiseWon | Strike | StrikeLost | Feast | Bribed | Betrayed | Blackmailed => 4.0,
             Extorted | Smashed | Exposed | Elected => 5.0,
@@ -502,11 +581,11 @@ impl What {
             Finished => 5.0,
             Foreclosed | WentUnder | BoughtHouse => 5.0,
             BrokeUp | Married | ChildBorn | Adopted => 5.0,
-            Hired | TookIn | Gave | Lent | RentCovered | FellOut | MadePeace | HitAnimal
-            | Helped | WentHungry | CrashedAlone | LeftLying => 3.0,
+            Hired | TookIn | Gave | Lent | RentCovered | MadePeace | HitAnimal | Helped
+            | WentHungry | CrashedAlone | LeftLying => 3.0,
             DiedOut | FishedOut | Fired | LaidOff | Reopened | Fought | Stole | Crashed | Ran
             | FoughtOffMugger | Mauled | CaughtBurglar => 4.0,
-            Evicted | Mugged | Burgled | Arrested | Staged => 5.0,
+            Evicted | Mugged | Burgled | Staged => 5.0,
             Died => 7.0,
         }
     }

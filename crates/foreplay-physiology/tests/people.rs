@@ -50,13 +50,16 @@ fn tensed_thighs_hold_still_until_they_are_spent() {
     let step = |body: &mut FlexingBody, dt: f32, flex: &Flex| {
         body.step(dt, &person, &rig, &pose, flex, None, &doing)
             .unwrap()
-            .tension
     };
 
-    let slack = step(&mut FlexingBody::new(who), 1.0, &Flex::default());
+    let slack = step(&mut FlexingBody::new(who), 1.0, &Flex::default()).tension;
     let mut body = FlexingBody::new(who);
     let fresh = step(&mut body, 1.0, &flex);
     let spent = step(&mut body, 180.0, &flex);
+    // The bulge goes down with the strength.
+    let [tall, low] = [&fresh, &spent].map(|b| b.offset.iter().map(|o| o.length()).sum::<f32>());
+    assert!(low < 0.8 * tall, "the bulge stayed: {tall} to {low}");
+    let (fresh, spent) = (fresh.tension, spent.tension);
 
     // Where the thighs tense, and the front of the belly.
     let thigh: Vec<usize> = (0..fresh.len()).filter(|&i| fresh[i] > 0.6).collect();

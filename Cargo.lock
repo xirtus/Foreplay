@@ -2522,6 +2522,7 @@ name = "foreplay-rehearsal"
 version = "0.1.0"
 dependencies = [
  "bevy_math",
+ "foreplay-core",
  "foreplay-motion",
  "gltf",
  "miniz_oxide 0.8.9",
@@ -2771,8 +2772,10 @@ dependencies = [
  "bytemuck",
  "foreplay-flora",
  "foreplay-ground",
+ "foreplay-homestead",
  "foreplay-iguazu",
  "foreplay-ir",
+ "foreplay-isla",
  "foreplay-people",
  "foreplay-persona",
  "foreplay-polyamour",
@@ -2783,6 +2786,7 @@ dependencies = [
  "pollster",
  "serde_json",
  "wgpu",
+ "winit",
 ]
 
 [[package]]

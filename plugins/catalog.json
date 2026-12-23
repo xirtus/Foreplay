@@ -706,7 +706,7 @@
     "id": "eris",
     "name": "Eris: the AI of every character, animal, enemy and driver",
     "category": "ai",
-    "summary": "Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, homes, shops, offices, studios and hotels with owners and rents, many in one building, friends, trust and promises, love, jealousy, family, parties, clubs, faiths, guilds, gangs, elections, secrets, drink and cards, injuries that stay, stress and memories that change people for good, crime, police, wild animals and traffic, where every event knows its cause. A person packs into under 1,000 bytes with their past.",
+    "summary": "Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, homes, shops, offices, studios and hotels with owners and rents, many in one building, friends, trust and promises, love, jealousy, family, parties, clubs, faiths, guilds, gangs, elections, secrets, drink and cards, injuries that stay, spilled drinks, broken glass and lost purses that wait along the way and stick to shoes and paws, cats and dogs, streets people are afraid of, berries and hunting, stress and memories that change people for good, crime, police, wild animals and traffic, where every event knows its cause. A person packs into under 1,000 bytes with their past.",
     "status": "experimental",
     "crate": "foreplay-eris",
     "paths": [
@@ -731,6 +731,8 @@
       "living::ways::Party",
       "living::circles::Circle",
       "living::World::pack",
+      "living::stuff::Stuff",
+      "living::World::streets",
       "living::player::Do"
     ],
     "used_by": [
@@ -1604,7 +1606,8 @@
     "status": "experimental",
     "crate": "foreplay-isla",
     "paths": [
-      "crates/foreplay-isla"
+      "crates/foreplay-isla",
+      "crates/foreplay-tessera-scatter/examples/isla"
     ],
     "entry": [
       "Isla::grow",
@@ -1627,7 +1630,7 @@
       "crates/foreplay-isla/README.md"
     ],
     "repo": "",
-    "notes": "Map picture: cargo run --release -p foreplay-isla --example isla_map -- OUT.png 1024. Growing takes about 30 s at 8 m a cell and longer at the default 4 m, on the CPU."
+    "notes": "Fly over it or walk in it: cargo run --release -p foreplay-tessera-scatter --example isla -- --view window. Map picture: cargo run --release -p foreplay-isla --example isla_map -- OUT.png 1024. Growing takes about 30 s at 8 m a cell and longer at the default 4 m, on the CPU."
   },
   {
     "id": "island-renderer",

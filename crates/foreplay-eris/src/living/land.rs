@@ -7,6 +7,7 @@
 use crate::living::nature::Small;
 use crate::living::rng::Rng;
 use bevy_math::Vec2;
+use std::collections::BTreeMap;
 use std::collections::BinaryHeap;
 
 pub type PlaceId = u32;
@@ -624,6 +625,79 @@ impl Land {
             self.ways[to as usize] = Some(take.into_boxed_slice());
         }
         self.ways[to as usize].as_deref().unwrap_or(&[])
+    }
+
+    /// The way by road that costs least, where `cost` says how much worse than its
+    /// length a road is. For whoever wants to go round something.
+    pub fn route_round(&self, from: PlaceId, to: PlaceId, cost: impl Fn(u32) -> f32) -> Vec<Leg> {
+        let (f, t) = (&self.places[from as usize], &self.places[to as usize]);
+        if f.road == t.road {
+            return Vec::new();
+        }
+        let (rf, rt) = (self.roads[f.road as usize], self.roads[t.road as usize]);
+        let mut best: BTreeMap<NodeId, (f32, u32)> = BTreeMap::new();
+        let mut open = BinaryHeap::new();
+        let first = cost(f.road);
+        for (n, head) in [(rf.a, f.along), (rf.b, rf.length - f.along)] {
+            best.insert(n, (head * first, NOWHERE));
+            open.push(Near(head * first, n));
+        }
+        let last = cost(t.road);
+        let tail = |n: NodeId| {
+            let a = (n == rt.a).then_some(t.along * last);
+            let b = (n == rt.b).then_some((rt.length - t.along) * last);
+            a.into_iter().chain(b).fold(f32::INFINITY, f32::min)
+        };
+        let mut goal: Option<(f32, NodeId)> = None;
+        while let Some(Near(c, n)) = open.pop() {
+            if goal.is_some_and(|g| g.0 <= c) {
+                break;
+            }
+            if c > best[&n].0 {
+                continue;
+            }
+            let whole = c + tail(n);
+            if whole.is_finite() && goal.is_none_or(|g| whole < g.0) {
+                goal = Some((whole, n));
+            }
+            for &r in &self.joins[n as usize] {
+                if r == f.road || r == t.road {
+                    continue;
+                }
+                let next = self.far_end(r, n);
+                let c = c + self.roads[r as usize].length * cost(r);
+                if best.get(&next).is_none_or(|b| c < b.0) {
+                    best.insert(next, (c, r));
+                    open.push(Near(c, next));
+                }
+            }
+        }
+        let Some((_, end)) = goal else {
+            return Vec::new();
+        };
+        let mut legs = vec![Leg {
+            road: t.road,
+            s0: if end == rt.a { 0.0 } else { rt.length },
+            s1: t.along,
+        }];
+        let mut n = end;
+        while let Some(&(_, r)) = best.get(&n).filter(|b| b.1 != NOWHERE) {
+            let road = self.roads[r as usize];
+            let (s0, s1) = if road.b == n {
+                (0.0, road.length)
+            } else {
+                (road.length, 0.0)
+            };
+            legs.push(Leg { road: r, s0, s1 });
+            n = self.far_end(r, n);
+        }
+        legs.push(Leg {
+            road: f.road,
+            s0: f.along,
+            s1: if n == rf.a { 0.0 } else { rf.length },
+        });
+        legs.reverse();
+        legs
     }
 
     /// The way by road from one place to another. Empty when there is none.

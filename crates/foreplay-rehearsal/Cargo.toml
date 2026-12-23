@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 bevy_math = { workspace = true }
+foreplay-core = { path = "../foreplay-core" }
 foreplay-motion = { path = "../foreplay-motion" }
 gltf = { workspace = true }
 miniz_oxide = "0.8"
