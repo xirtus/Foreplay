@@ -58,11 +58,13 @@ pub struct KhufuSpec {
     pub age: Age,
     /// Leaves out what is inside.
     pub solid: bool,
+    /// Between these places along X every stone inside is a real one, for pictures of a cut.
+    pub show: Option<[f64; 2]>,
 }
 
 impl Default for KhufuSpec {
     fn default() -> Self {
-        Self { side: 230.33, height: 146.6, casing: 1.25, detail: Detail::Near, age: Age::New, solid: false }
+        Self { side: 230.33, height: 146.6, casing: 1.25, detail: Detail::Near, age: Age::New, solid: false, show: None }
     }
 }
 
@@ -468,6 +470,7 @@ pub fn khufu(s: &KhufuSpec) -> Result<BuildingModel, ClassicalError> {
         left: if today { COURSES.len() } else { usize::MAX },
         rock: [5.8, 45.0],
         cap: Stuff::Limestone,
+        show: s.show,
     };
     raise(&mut m, &body, s.detail, s.age);
     Ok(m.model)

@@ -175,6 +175,7 @@ pub fn khafre(s: &PyramidSpec) -> Result<BuildingModel, ClassicalError> {
         left: if today { left } else { usize::MAX },
         rock: [0.0, 0.0],
         cap: LIME,
+        show: None,
     };
     raise(&mut m, &body, s.detail, s.age);
     Ok(m.model)
@@ -294,6 +295,7 @@ pub fn menkaure(s: &PyramidSpec) -> Result<BuildingModel, ClassicalError> {
         left: if today { left } else { usize::MAX },
         rock: [0.0, 0.0],
         cap: LIME,
+        show: None,
     };
     raise(&mut m, &body, s.detail, s.age);
     Ok(m.model)

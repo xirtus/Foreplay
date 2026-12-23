@@ -124,7 +124,7 @@ Do not copy a pin from a guide, a sibling checkout or a branch without checking
 
 | System | Declared pin | Locked revision | Status in this checkout |
 | --- | --- | --- | --- |
-| Neptune | Workspace `rev = 33c80a93` (v0.4.2 + whitecaps) in [Cargo.toml](../../Cargo.toml), used by foreplay-render, foreplay-gameplay and foreplay-showcase; `neptune v0.3.0` + feature `vapor` in [foreplay-player](../../crates/foreplay-player/Cargo.toml) | see `Cargo.lock` (two entries) | Two pins until foreplay-player moves to the workspace one. A newer local Neptune checkout is **not** a dependency. |
+| Neptune | Workspace `rev = 4f86433e` (v0.4.2 + whitecaps + clear nappe) in [Cargo.toml](../../Cargo.toml), used by foreplay-render, foreplay-gameplay and foreplay-showcase; `neptune v0.3.0` + feature `vapor` in [foreplay-player](../../crates/foreplay-player/Cargo.toml) | see `Cargo.lock` (two entries) | Two pins until foreplay-player moves to the workspace one. A newer local Neptune checkout is **not** a dependency. |
 | Oxide MST | `oxide-mst v0.1.0` in [foreplay-player](../../crates/foreplay-player/Cargo.toml) | `d2a367d8fb910e78f68eb4c4631d47ad7859f365` | Used by `--oxide` / `--mst` and the `oxide_mst` adapter modules. |
 | Causeway | `rev = c80c625…` in [foreplay-terrain](../../crates/foreplay-terrain/Cargo.toml) | `c80c625058bd0dc9a9bfb993293d008b5255885e` | Used for road/trail support and runoff. |
 | Sisko | — | — | Not in this Cargo graph. `sisko-core v0.1.0` exists separately; do not import it from a GAME task until the pin and adapter are added in ENGINE R&D. |

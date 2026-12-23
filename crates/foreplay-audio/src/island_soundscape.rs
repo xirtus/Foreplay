@@ -13,6 +13,7 @@
 //! - Cars ([`EngineTelemetry`]): firing-order engine by RPM and load with
 //!   intake / exhaust filtering, Doppler, tyre roll noise by surface, squeal
 //!   by slip on hard ground, crunch on gravel and sand.
+//! - A steam train ([`TrainTelemetry`]), see `train_voice`.
 //! - One-shots ([`IslandSound`]): crashes and glass on modal resonator banks
 //!   ([`ModalResonatorBank`]), explosions, footsteps by surface, UI blips,
 //!   skateboard pop / land; the skateboard roll and grind is
@@ -24,6 +25,7 @@
 use crate::fernbank_soundscape::{FernbankSoundscapeEngine, SoundscapeEnvState, SoundscapeEvent};
 use crate::physical_metasound::{ModalResonatorBank, SurfaceMaterialModalPreset};
 use crate::procedural_synth::SkateFoleySynth;
+use crate::train_voice::{TrainTelemetry, TrainVoice};
 use crate::spatial3d::{AttenuationModel, AudioListener3D, AudioStreamPlayer3D};
 use bevy_math::Vec3;
 use std::f32::consts::TAU;
@@ -129,23 +131,27 @@ pub enum IslandSound {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Rng(u64);
+pub(crate) struct Rng(u64);
 
 impl Rng {
-    fn f(&mut self) -> f32 {
+    #[cfg(test)]
+    pub(crate) fn new(seed: u64) -> Self {
+        Self(seed | 1)
+    }
+    pub(crate) fn f(&mut self) -> f32 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         (self.0 >> 40) as f32 / 16_777_216.0
     }
-    fn n(&mut self) -> f32 {
+    pub(crate) fn n(&mut self) -> f32 {
         self.f() * 2.0 - 1.0
     }
 }
 
 /// State-variable filter (low, band, high).
 #[derive(Clone, Copy, Debug, Default)]
-struct Svf {
+pub(crate) struct Svf {
     lo: f32,
     bp: f32,
 }
@@ -153,7 +159,7 @@ struct Svf {
 impl Svf {
     /// Trapezoidal (zero-delay feedback) state-variable filter: stable at any
     /// cutoff and Q. Returns (low, band, high).
-    fn run(&mut self, x: f32, hz: f32, q: f32, sr: f32) -> (f32, f32, f32) {
+    pub(crate) fn run(&mut self, x: f32, hz: f32, q: f32, sr: f32) -> (f32, f32, f32) {
         let g = (std::f32::consts::PI * (hz / sr).clamp(1e-4, 0.49)).tan();
         let k = 1.0 / q.max(0.3);
         let a1 = 1.0 / (1.0 + g * (g + k));
@@ -172,13 +178,13 @@ impl Svf {
 
 /// Listener-relative placement: stereo gains and an air-absorption cutoff.
 #[derive(Clone, Copy, Debug)]
-struct Place {
-    l: f32,
-    r: f32,
+pub(crate) struct Place {
+    pub(crate) l: f32,
+    pub(crate) r: f32,
     air_hz: f32,
 }
 
-fn place(listener: &AudioListener3D, pos: Vec3, unit: f32, max_d: f32) -> Place {
+pub(crate) fn place(listener: &AudioListener3D, pos: Vec3, unit: f32, max_d: f32) -> Place {
     let mut e = AudioStreamPlayer3D::new();
     e.position = pos;
     e.unit_size = unit;
@@ -265,6 +271,7 @@ pub struct IslandSoundscape {
     skate: SkateFoleySynth,
     skate_pos: Option<Vec3>,
     skate_gain: f32,
+    train: Option<TrainVoice>,
     rng: Rng,
     bed_l: Vec<f32>,
     bed_r: Vec<f32>,
@@ -300,6 +307,7 @@ impl IslandSoundscape {
             skate: SkateFoleySynth::new(),
             skate_pos: None,
             skate_gain: 0.0,
+            train: None,
             rng: Rng(0x9e37_79b9_7f4a_7c15),
             bed_l: Vec::new(),
             bed_r: Vec::new(),
@@ -373,6 +381,16 @@ impl IslandSoundscape {
             None => {
                 self.skate.set_telemetry(0.0, 0.0, false, 0.0);
             }
+        }
+    }
+
+    /// The steam train; it fades when not updated for a while. `whistle` starts a blast of it.
+    pub fn set_train(&mut self, tel: TrainTelemetry, whistle: bool) {
+        let v = self.train.get_or_insert_with(|| TrainVoice::new(tel));
+        v.tel = tel;
+        v.stale = 0;
+        if whistle {
+            v.blow();
         }
     }
 
@@ -481,6 +499,11 @@ impl IslandSoundscape {
         let blocks_quarter_s = ((0.25 * sr) as usize / n.max(1)).max(2) as u32;
         engines.retain(|v| v.stale < blocks_quarter_s || v.gain > 1e-3);
         self.engines = engines;
+        if let Some(v) = &mut self.train {
+            v.render(&listener, &mut self.rng, sr, out);
+            v.stale += 1;
+        }
+        self.train = self.train.filter(|v| v.stale < blocks_quarter_s || v.gain > 1e-3);
         // skateboard
         if let Some(p) = self.skate_pos {
             self.skate_buf.resize(n, [0.0; 2]);

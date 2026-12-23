@@ -515,6 +515,41 @@
     "notes": "The old destruction_cloth_crush module was folded into chaos_fracture.rs on 2026-12-21; foreplay_physics::destruction_cloth_crush stays as a re-export."
   },
   {
+    "id": "drape",
+    "name": "Tailored clothes",
+    "category": "character",
+    "summary": "Clothes cut from flat panels, sewn and worn: a shirt, trousers or a dress is measured on the person, put on and follows the pose with real folds that never pass through each other. Linen keeps its creases, jersey stretches, satin slides. Slow for now (about a third of a second a frame for one person on a processor), so for pictures and films; crowds take LooseGarment. The `dressed` example of foreplay-persona shows it.",
+    "status": "experimental",
+    "crate": "foreplay-drape",
+    "paths": [
+      "crates/foreplay-drape",
+      "crates/foreplay-people/src/wardrobe.rs",
+      "crates/foreplay-persona/examples/dressed.rs"
+    ],
+    "entry": [
+      "Cloth",
+      "Fabric",
+      "shirt",
+      "trousers",
+      "dress",
+      "Dressed"
+    ],
+    "used_by": [
+      "crates/foreplay-people"
+    ],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "cloth",
+      "people",
+      "procedural"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
     "id": "dromedary",
     "name": "Dromedary camels",
     "category": "character",
@@ -1251,9 +1286,9 @@
   },
   {
     "id": "homestead",
-    "name": "Homestead (whole suburban houses, inside and out)",
+    "name": "Homestead (whole American houses and shops, inside and out)",
     "category": "world",
-    "summary": "Suburban houses grown from a short brief: colonial or ranch plans with a garage, or a Queen Anne Victorian with corner tower, wraparound porch, patterned slates and fireplaces; furnished rooms, turned stairs with a scroll handrail, kitchens, brick in Flemish bond with wedge-brick arches or lapped boards, chimneys, porches, sloping gardens. The plan is a Hometown building, so rooms can be edited and walls smashed. Every board, brick and chair leg is one closed solid with its own Matsynth material, seed and owner.",
+    "summary": "Suburban houses grown from a short brief: colonial or ranch plans with a garage, or a Queen Anne Victorian with corner tower, wraparound porch, patterned slates and fireplaces, or an 1890s main street shop (hardware, drugs, groceries, dry goods, books) with show windows, tin ceiling, stocked shelves, hand-lettered signs and a flat above; furnished rooms, turned stairs with a scroll handrail, kitchens, hand-laid brick in Flemish bond with wedge-brick arches or lapped boards, chimneys, porches, sloping gardens. The plan is a Hometown building, so rooms can be edited and walls smashed. Every board, brick and chair leg is one closed solid with its own Matsynth material, seed and owner.",
     "status": "experimental",
     "crate": "foreplay-homestead",
     "paths": [
@@ -1262,6 +1297,8 @@
     "entry": [
       "HouseBrief",
       "house",
+      "HouseForm::Shop",
+      "mainstreet::Trade",
       "dress",
       "HouseMesh",
       "breakable",
@@ -1278,7 +1315,9 @@
       "buildings",
       "procedural",
       "interiors",
-      "furniture"
+      "furniture",
+      "shops",
+      "main street"
     ],
     "license": "MPL-2.0",
     "docs": [
@@ -1499,7 +1538,7 @@
     "id": "learned-motion",
     "name": "Learned motion (motion matching locomotion)",
     "category": "character",
-    "summary": "Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps shoulders, elbows, wrists, hips, knees, ankles and toes inside soft human limits, fighting moves made for each target (combat::Move: punches, kicks, sword and great sword cuts, blocks, dodges, being hit), running out a stumble with procedural steps, plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
+    "summary": "Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps shoulders, elbows, wrists, hips, knees, ankles and toes inside soft human limits, a sense of strain per joint that makes the whole body help a reach (comfort::Body, for any skeleton), fighting moves made for each target (combat::Move: punches, kicks, sword and great sword cuts, blocks, dodges, being hit), swimming (swim::Swimmer: crawl, breaststroke, under water, treading), running out a stumble with procedural steps, plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
     "status": "experimental",
     "crate": "foreplay-motion",
     "paths": [
@@ -1516,6 +1555,9 @@
       "grow::Gait",
       "body::BodyDriver",
       "joints::limit",
+      "comfort::Body",
+      "swim::Swimmer",
+      "comfort::Rule",
       "combat::Move",
       "runout::Runout",
       "own::database",
@@ -2174,7 +2216,7 @@
     "id": "polyamour",
     "name": "Polymour procedural modelling",
     "category": "tools",
-    "summary": "Houdini-class procedural geometry in our own Rust: a cached SOP graph (SopDag) with typed attributes, operator manifests, CookTrace and node info, bevel/extrude/bridge/fill/subdivide, remesh and quad remesh, SDF/VDB morphology and adaptive meshing, Voronoi and material fracture with constraint graphs, Vellum-style cloth/hair authoring, typed .fhda recipe interfaces, UV seams and UDIM layout. Half-edge mesh core shared with the Polymour 3D suite.",
+    "summary": "Houdini-class procedural geometry in our own Rust: a cached SOP graph (SopDag) with typed attributes, operator manifests, CookTrace and node info, bevel/extrude/bridge/fill/subdivide, remesh and quad remesh, SDF/VDB morphology and adaptive meshing, Voronoi and material fracture with constraint graphs, Vellum-style cloth/hair authoring, typed .fhda recipe interfaces, UV seams and UDIM layout; hand-laid brick walls with sunken mortar (brickwork) and hand-lettered 1890s signs (signwriting). Half-edge mesh core shared with the Polymour 3D suite.",
     "status": "shipping",
     "crate": "foreplay-polyamour",
     "paths": [
@@ -2188,7 +2230,9 @@
       "FractureSet",
       "ConstraintGraph",
       "FhdaInterface",
-      "RemeshSpec"
+      "RemeshSpec",
+      "Brickwork",
+      "Lettering"
     ],
     "used_by": [],
     "controls": {},
@@ -2239,11 +2283,14 @@
     "id": "rail",
     "name": "Railways made of their real parts",
     "category": "world",
-    "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. A whole express steam locomotive of about 1900 with its tender: rods and valve gear that move as the real links do, and a cab with every valve and gauge. Sleeping, dining, saloon and luggage cars in varnished teak, fitted out inside: marquetry panels, buttoned velvet that shines along its edges, Persian carpets tied to fit, silk damask, laid tables, lamps, painted ceilings, beds, a piano. The whole train runs on a line that finds its own way over TerrainForge land, through cuttings, over banks and stone viaducts, with smoke and steam. It can be ridden: it runs from stop to stop or by hand, rocks on its springs, opens its doors, and people walk through every carriage while it moves; any other train can use the same system. All drawn by code, with procedural finishes and a path-traced picture tool.",
+    "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. A whole express steam locomotive of about 1900 with its tender: rods and valve gear that move as the real links do, and a cab with every valve and gauge. Sleeping, dining, saloon and luggage cars in varnished teak, fitted out inside: marquetry panels, buttoned velvet that shines along its edges, Persian carpets tied to fit, silk damask, laid tables, lamps, painted ceilings, beds, a piano. The whole train runs on a line that finds its own way over TerrainForge land, through cuttings, over banks and stone viaducts, with smoke and steam. It can be ridden: it runs from stop to stop or by hand, rocks on its springs, opens its doors, and people walk through every carriage while it moves; any other train can use the same system. Trail Island has a line round its shore with two halts and three viaducts: wait for the express, step in, walk through, or take the regulator. All drawn by code, with procedural finishes and a path-traced picture tool.",
     "status": "experimental",
     "crate": "foreplay-rail",
     "paths": [
-      "crates/foreplay-rail"
+      "crates/foreplay-rail",
+      "crates/foreplay-showcase/src/railway.rs",
+      "crates/foreplay-showcase/src/play/train.rs",
+      "crates/foreplay-audio/src/train_voice.rs"
     ],
     "entry": [
       "Alignment",
@@ -2256,6 +2303,10 @@
       "Running",
       "Plan",
       "Cars",
+      "Lite",
+      "Railway",
+      "IslandTrain",
+      "TrainTelemetry",
       "Works",
       "seek",
       "viaduct",
@@ -2265,8 +2316,15 @@
       "WheelSpec",
       "Model"
     ],
-    "used_by": [],
-    "controls": {},
+    "used_by": [
+      "foreplay-showcase",
+      "foreplay-metro"
+    ],
+    "controls": {
+      "E": "when the next train comes, the next stop, take or leave the regulator",
+      "F": "climb onto or down from the engine",
+      "W / S": "steam and brake at the regulator"
+    },
     "depends": [
       "crumple"
     ],
@@ -2280,7 +2338,7 @@
       "crates/foreplay-rail/README.md"
     ],
     "repo": "",
-    "notes": "The steam train and the subway are built on this. Not in the game yet. Tests: cargo test -p foreplay-rail."
+    "notes": "The steam train and the subway are built on this. In the game: suprasurfer_island --level trail-island --spawn station (or train, footplate). Tests: cargo test -p foreplay-rail."
   },
   {
     "id": "raindrops",
@@ -2350,6 +2408,36 @@
     "docs": [],
     "repo": "",
     "notes": ""
+  },
+  {
+    "id": "rehearsal",
+    "name": "Rehearsal (learn from a folder of animations)",
+    "category": "character",
+    "summary": "One command on a folder of GLB or BVH animations: puts every move on our skeleton whatever its bones are called, measures timing, speed, balance and strain, reports which moves our own code still lacks, and trains the network (foreplay_motion::instinct) that fills in spine, shoulders, elbows and knees between hands, feet and head. Keeps what packs allow apart (rights.txt).",
+    "status": "experimental",
+    "crate": "foreplay-rehearsal",
+    "paths": [
+      "crates/foreplay-rehearsal"
+    ],
+    "entry": [
+      "instinct::Instinct"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "learned-motion"
+    ],
+    "tags": [
+      "character",
+      "animation",
+      "tool"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/REHEARSAL.md"
+    ],
+    "repo": "",
+    "notes": "cargo run --release -p foreplay-rehearsal -- FOLDER [OUT] [--minutes 2] [--study]. OUT must be outside any git repository."
   },
   {
     "id": "robe",
@@ -2948,7 +3036,7 @@
     "id": "tryst",
     "name": "Tryst: one frame for all graphics",
     "category": "rendering",
-    "summary": "The one frame every graphics system draws into: one camera (reversed depth, previous matrix for motion), one sun and sky, the shared gust field, one weather, as a Rust struct and a WGSL block, with adapters that hand Tessera and Iguazu their own types filled from the same numbers. Fernbank is the first user (its graphics settings, P in the game, choose the waterfall and the forest floor). Also draws waterfalls: white water that breaks into clumps, long strands, or a smooth clear pour, with lacy foam where they land (falls::FallsRenderer).",
+    "summary": "The one frame every graphics system draws into: one camera (reversed depth, previous matrix for motion), one sun and sky, the shared gust field, one weather, as a Rust struct and a WGSL block, with adapters that hand Tessera and Iguazu their own types filled from the same numbers. Fernbank is the first user (its graphics settings, P in the game, choose the waterfall and the forest floor). Also draws waterfalls: white water that breaks into clumps, long strands, or a smooth clear pour, with lacy foam where they land, and loose drops that are little lenses (falls::FallsRenderer). A skyline test finds what stands hidden behind hills before it is drawn (skyline::Skyline).",
     "status": "experimental",
     "crate": "foreplay-tryst",
     "paths": [
@@ -2963,7 +3051,8 @@
       "View",
       "FrameUniform",
       "FRAME_WGSL",
-      "falls::FallsRenderer"
+      "falls::FallsRenderer",
+      "skyline::Skyline"
     ],
     "used_by": [
       "fernbank-island"
@@ -2971,8 +3060,9 @@
     "controls": {
       "--set": "the same from the command line, for example --set falls=clumps,spray=heavy,floor=full,bright-woods=on,corner-shade=off,fine-shadows=off",
       "FALLS_DRY": "1 leaves the water out of Fernbank's falls, to look at the rock behind it",
+      "FP_SKYLINE": "1 skips plants, trees and props that hills hide from the eye (off until timed on a real graphics card; FP_TRYST_LOG=1 prints what it hid)",
       "FP_TRYST": "older switch, a list of iguazu (falls=clumps), tessera (floor=full, bright-woods=on), or all",
-      "P": "Fernbank's graphics settings: waterfall (clear, clumps, long strands, pouring), spray, forest floor, brighter woods, corner shading, fine shadows; arrow keys change them and they are kept for next time"
+      "P": "Fernbank's graphics settings: waterfall (glassy, clear, clumps, long strands, pouring), spray, forest floor, brighter woods, corner shading, fine shadows; arrow keys change them and they are kept for next time"
     },
     "depends": [
       "iguazu",

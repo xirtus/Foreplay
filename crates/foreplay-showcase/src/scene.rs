@@ -54,6 +54,8 @@ impl Scene {
             content.opaque.append(&cave.mesh(&layout, which), bevy_math::Mat4::IDENTITY);
             content.opaque.append(&cave.lanterns(), bevy_math::Mat4::IDENTITY);
         }
+        crate::railway::clear(&layout, &mut content.instanced);
+        content.merge(crate::railway::build(&layout));
         let atlas = crate::vegetation::foliage_atlas();
         let roads = build_roads(&layout);
         let inland_water = build_inland_water(&layout);

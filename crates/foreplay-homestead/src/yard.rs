@@ -268,6 +268,10 @@ pub fn earth(b: &Building, y: f32, deep: f32, m: &mut HouseMesh) {
 
 #[allow(clippy::too_many_lines)]
 pub(crate) fn yard(b: &Building, grass: f32, m: &mut HouseMesh) {
+    if crate::mainstreet::is_shop(b) {
+        crate::mainstreet::pavement(b, m);
+        return;
+    }
     let Some(st) = b.storeys.first() else { return };
     let sch = scheme(b);
     let (lo, hi, _) = b.extent();

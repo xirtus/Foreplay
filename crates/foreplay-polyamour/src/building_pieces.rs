@@ -466,6 +466,8 @@ struct Wear {
     rough: f64,
     chips: u32,
     chip_size: f64,
+    /// How far the middle of the face may stand out or lie back, as clay slumps in its mould.
+    dish: f64,
 }
 
 impl PieceMesh {
@@ -562,6 +564,7 @@ fn slab(poly: &[DVec2], thick: f64, w: &Wear, seed: u64, level: u32) -> PieceMes
             m.quad(rows[1][i], rows[1][j], rows[2][j], rows[2][i]);
         }
         if is_convex(poly) {
+            let dish = (r.s() * w.dish).min(bevel * 0.5);
             // an even ring inside the worn one keeps the face flat and free of folds
             let deep = drop.iter().fold(0.0f64, |a, b| a.max(*b));
             let deep = (2.2 * deep + w.rough + 2.0 * bevel).min(room * 0.6);
@@ -574,13 +577,17 @@ fn slab(poly: &[DVec2], thick: f64, w: &Wear, seed: u64, level: u32) -> PieceMes
                             let inn = (b - a).normalize_or_zero().perp();
                             q += inn * (deep - (q - a).dot(inn)).max(0.0);
                         }
-                        m.vert(q.extend(thick), DVec3::Z, 0.0)
+                        // clay is never quite flat: every corner sits and leans its own way
+                        let lift = dish * 0.4 + r.s() * w.dish * 0.35;
+                        let lean = pts[i].1 * (dish * 0.6 / deep.max(0.004));
+                        m.vert(q.extend(thick + lift), lean.extend(1.0), 0.0)
                     })
                     .collect()
             } else {
                 rows[2].clone()
             };
-            let c = m.vert(mid.extend(thick), DVec3::Z, 0.0);
+            let rise = if level == 0 { dish } else { 0.0 };
+            let c = m.vert(mid.extend(thick + rise), DVec3::Z, 0.0);
             for i in 0..k {
                 let j = (i + 1) % k;
                 if level == 0 {
@@ -960,6 +967,7 @@ pub fn cover_roof(
                 rough: 0.005,
                 chips: 2,
                 chip_size: 0.016,
+                dish: 0.0,
             },
         ),
         RoofCoverKind::PlainTile => (
@@ -970,6 +978,7 @@ pub fn cover_roof(
                 rough: 0.0015,
                 chips: 1,
                 chip_size: 0.009,
+                dish: 0.0,
             },
         ),
         RoofCoverKind::AsphaltShingle => (
@@ -980,6 +989,7 @@ pub fn cover_roof(
                 rough: 0.0015,
                 chips: 0,
                 chip_size: 0.0,
+                dish: 0.0,
             },
         ),
     };
@@ -1434,12 +1444,15 @@ pub fn lay_wall(
             joint,
             ..
         } => {
+            // beyond ordinary work the bricks themselves are hand-moulded: rounder and less true
+            let soft = (wob - 1.0).clamp(0.0, 3.0);
             wear = Wear {
-                bevel: (height * 0.05).min(0.006),
+                bevel: (height * 0.05).min(0.006) * (1.0 + 0.32 * soft),
                 segment: height * 0.36,
-                rough: height * 0.026,
+                rough: height * 0.026 * (1.0 + 0.45 * soft),
                 chips: 2,
-                chip_size: height * 0.2,
+                chip_size: height * 0.2 * (1.0 + 0.25 * soft),
+                dish: 0.0009 * soft,
             };
             let half = (length - joint) * 0.5;
             for (len, n) in [
@@ -1497,6 +1510,7 @@ pub fn lay_wall(
                 rough: 0.001,
                 chips: 0,
                 chip_size: 0.0,
+                dish: 0.0,
             };
             let ids = (0..6)
                 .map(|_| {

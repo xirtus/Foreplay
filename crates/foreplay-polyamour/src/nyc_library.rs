@@ -12,7 +12,7 @@
 //! arched windows of the reading room, with eight small pedimented doorways between them.
 //!
 //! Bay widths and mouldings are read off photographs. The figures and the two lions are our own, not
-//! copies of the real sculptures; the rooms inside are not built. The front looks along +Z (Fifth
+//! copies of the real sculptures. What stands inside is in `nyc_library_rooms`. The front looks along +Z (Fifth
 //! Avenue). Y = 0 is the terrace.
 
 use crate::building_model::{BuildingModel, Storey, Stuff};
@@ -23,7 +23,10 @@ use crate::classical_run::{BalustradeSpec, PedimentSpec, Run, balustrade, pedime
 use crate::classical_wall::{AshlarSpec, Face, Hood, WindowSpec, flight, hood, merge, surround, window_shapes};
 use crate::nyc_facade::{Fill, Head, Opening, Works, base_profile, cap_profile, cartouche, cornice_profile, engaged_column, festoon, keystone, lettering, slope};
 use crate::nyc_figures::{Stance, lion, robed};
+use crate::nyc_library_rooms::{INNER, Lines, rooms};
 use crate::nyc_masonry::{FT, v2, v3};
+use crate::nyc_structure::{Wall, Way};
+use crate::take_apart::close;
 use bevy_math::{DVec2, DVec3};
 use std::f64::consts::PI;
 
@@ -44,6 +47,8 @@ pub struct LibrarySpec {
     pub arches: u32,
     /// Height of the six figures.
     pub figure: f64,
+    /// Builds what is inside; without it there are dark blocks, for views from far away.
+    pub rooms: bool,
 }
 
 impl Default for LibrarySpec {
@@ -59,6 +64,7 @@ impl Default for LibrarySpec {
             side_bays: 11,
             arches: 9,
             figure: 11.0 * FT,
+            rooms: true,
         }
     }
 }
@@ -70,6 +76,8 @@ const PEDESTAL: f64 = 5.4;
 const HEAD: f64 = 15.0;
 const CORNICE: f64 = 17.4;
 const FLOOR: f64 = 3.9;
+const SECOND: f64 = 10.9;
+const THIRD: f64 = 14.9;
 /// Depth of the recess the columns stand in.
 const RECESS: f64 = 1.05;
 
@@ -83,6 +91,7 @@ struct Kit {
     hood: u32,
     marble: AshlarSpec,
     quoin: AshlarSpec,
+    rooms: bool,
 }
 
 const M: Stuff = Stuff::Marble;
@@ -108,7 +117,7 @@ enum Part {
 }
 
 /// One floor of the podium under a stretch: rusticated, with pairs of small windows.
-fn podium(w: &mut Works, kit: &Kit, f: &Face, u: [f64; 2], windows: &[f64], pairs: bool) {
+fn podium(w: &mut Works, kit: &Kit, f: &Face, u: [f64; 2], windows: &[f64], pairs: bool) -> Vec<Opening> {
     let k = kit.k;
     let f0 = pushed(f, 0.16 * k);
     let g = AshlarSpec { thick: 1.0 * k, course: 0.45 * k, length: 1.7 * k, edge: 0.012, stuff: M };
@@ -123,6 +132,18 @@ fn podium(w: &mut Works, kit: &Kit, f: &Face, u: [f64; 2], windows: &[f64], pair
     w.wall(&f0, u, [-1.0, PLINTH * k], &[], 0.0, &g);
     let r = AshlarSpec { thick: 0.92 * k, course: 0.52 * k, edge: 0.045 * k, ..g };
     w.wall(&pushed(f, 0.08 * k), u, [PLINTH * k, PODIUM * k], &open, 0.0, &r);
+    open
+}
+
+/// Brick behind the marble of a stretch: from the depth `t[0]` to `t[1]` behind the face, with ways
+/// at the openings and plaster on the inside.
+fn lining(w: &mut Works, f: &Face, u: [f64; 2], t: [f64; 2], y: [f64; 2], open: &[Opening], k: f64) {
+    let plan = |s: f64, t: f64| {
+        let (p, o) = f.at(u[0] + s, 0.0, 0.0);
+        v2(p.x - o.x * t, p.z - o.z * t)
+    };
+    let ways: Vec<Way> = open.iter().map(|o| [o.u - o.w * 0.5 - u[0], o.u + o.w * 0.5 - u[0], o.sill, o.sill + o.h]).collect();
+    Wall { plan: &plan, long: u[1] - u[0], t, y0: y[0], top: &|_| y[1], ways: &ways, bend: 1, stuff: Stuff::Brick, coat: [false, true], ends: [false; 2], size: 2.9 * k }.lay(w);
 }
 
 fn pushed(f: &Face, by: f64) -> Face {
@@ -150,29 +171,46 @@ fn bay(w: &mut Works, kit: &Kit, f: &Face, c: f64) -> Vec<Opening> {
 }
 
 /// Lays one stretch from the podium to the head of the order. `f` is the plane of the piers.
-fn stretch(w: &mut Works, kit: &Kit, f: &Face, u: [f64; 2], part: Part) {
+fn stretch(w: &mut Works, kit: &Kit, f: &Face, u: [f64; 2], part: Part, inner: [f64; 2]) {
     let k = kit.k;
     let y = [PODIUM * k, HEAD * k];
     let back = pushed(f, -RECESS * k);
     let mid = (u[0] + u[1]) * 0.5;
     let wide = u[1] - u[0];
+    // the brick goes from the marble to one plane; ends as wide as the corners allow
+    let brick = |w: &mut Works, low: &[Opening], open: &[Opening], back: f64| {
+        if kit.rooms {
+            lining(w, f, inner, [0.84 * k, INNER * k], [-2.5 * k, PODIUM * k], low, k);
+            lining(w, f, inner, [back * k, INNER * k], [PODIUM * k, HEAD * k], open, k);
+            // up to the stones of the entablature, which it carries
+            lining(w, f, inner, [0.88 * k, INNER * k], [HEAD * k, 17.7 * k], &[], k);
+        }
+    };
+    // the brick carries the floors and roofs; the marble before it counts as its skin
+    let skin = |w: &mut Works, face: &Face, open: &[Opening], ring: f64, s: &AshlarSpec| {
+        let bears = std::mem::replace(&mut w.m.bears, !kit.rooms);
+        w.wall(face, u, y, open, ring, s);
+        w.m.bears = bears;
+    };
     match part {
         Part::Pier(rough) => {
             podium(w, kit, f, u, &[], false);
-            w.wall(f, u, y, &[], 0.0, if rough { &kit.quoin } else { &kit.marble });
+            skin(w, f, &[], 0.0, if rough { &kit.quoin } else { &kit.marble });
+            brick(w, &[], &[], 1.15);
         }
         Part::Columns(n) | Part::Bays(n) => {
             let columns = matches!(part, Part::Columns(_));
             let pitch = wide / f64::from(n);
             let at = |i: u32| u[0] + pitch * (f64::from(i) + 0.5);
             let c: Vec<f64> = (0..n).map(at).collect();
-            podium(w, kit, f, u, &c, !columns);
+            let low = podium(w, kit, f, u, &c, !columns);
             let face = if columns { back } else { pushed(f, -0.32 * k) };
             let mut open = Vec::new();
             for &c in &c {
                 open.extend(bay(w, kit, &face, c));
             }
-            w.wall(&face, u, [PODIUM * k, HEAD * k], &open, 0.42 * k, &AshlarSpec { thick: 0.7 * k, ..kit.marble });
+            skin(w, &face, &open, 0.42 * k, &AshlarSpec { thick: 0.7 * k, ..kit.marble });
+            brick(w, &low, &open, if columns { RECESS + 0.7 } else { 1.02 });
             if columns {
                 // the bench the columns stand on
                 for i in 0..=(2 * n) {
@@ -210,7 +248,13 @@ fn stretch(w: &mut Works, kit: &Kit, f: &Face, u: [f64; 2], part: Part) {
             let sill = PODIUM * k + 0.004;
             let arch = Opening { u: mid, sill, w: 2.0 * r, h: 6.4 * k, head: Head::Round, fill: Fill::Open, back: 0.0 };
             let up = Opening::flat(mid, 11.75 * k, 1.75 * k, 2.55 * k, Fill::Open);
-            w.wall(f, u, y, &[arch, up], 0.45 * k, &kit.marble);
+            skin(w, f, &[arch, up], 0.45 * k, &kit.marble);
+            // the niche stands in the brick, with a thinner wall behind it
+            let niche = Opening { w: 2.0 * r + 0.84 * k, h: 6.84 * k, ..arch };
+            brick(w, &[], &[niche, up], 1.15);
+            if kit.rooms {
+                lining(w, f, [mid - niche.w * 0.5 - 0.3 * k, mid + niche.w * 0.5 + 0.3 * k], [(INNER + 0.02) * k, (INNER + 0.30) * k], [PODIUM * k, sill + 7.0 * k], &[], k);
+            }
             w.light(|w| {
                 kit.window.put(&mut w.m, f, mid, 11.75 * k);
                 f.put(&mut w.m, kit.key, mid, sill + 6.4 * k, 0.0);
@@ -263,7 +307,9 @@ fn parapet(w: &mut Works, run: &Run, top: f64, bay: f64, k: f64) {
         posts.push(up.length());
     }
     // sits a little behind the face
+    w.m.bears = false;
     balustrade(&mut w.m, &shifted(&up, -0.48 * k), &rescaled(&up, &posts, -0.48 * k), &BalustradeSpec { post: 1.7 * k, thick: 0.62 * k, pitch: 0.42 * k, height: top - y - low, stuff: M });
+    w.m.bears = true;
 }
 
 /// The same run moved `by` out of its face.
@@ -287,6 +333,17 @@ fn rescaled(run: &Run, at: &[f64], by: f64) -> Vec<f64> {
     v.sort_by(f64::total_cmp);
     v.dedup_by(|a, b| (*a - *b).abs() < 0.5);
     v
+}
+
+fn column_height(c: &ColumnSpec) -> f64 {
+    c.height.unwrap_or_default()
+}
+
+/// Top of the attic over the portico, whose columns end at `head`.
+fn attic_top(k: f64, head: f64) -> f64 {
+    let d = great_column(k).diameter;
+    let e = crate::classical_run::EntablatureSpec { order: Order::Corinthian, diameter: d, tall: 1.09, face: 0.0, back: 0.0, stone: 1.0, bearings: vec![], triglyphs: vec![], crown: true, stuff: M };
+    head + e.height() + 5.7 * k
 }
 
 /// The block with the portico, its attic and figures.
@@ -324,7 +381,7 @@ fn portico(w: &mut Works, s: &LibrarySpec, k: f64, zc: f64, zw: f64) -> Result<(
         );
         w.m.once(urn, M);
         w.cube(v3(c, -0.8, zc + 1.5 * k), v3(2.7 * k, floor + 0.80 * k, 2.6 * k), 0.0, 0.02, M);
-        w.cube(v3(c, floor, zc + 1.5 * k), v3(2.0 * k, 0.61 * k, 2.0 * k), 0.0, 0.02, M);
+        w.cube(v3(c, floor, zc + 1.5 * k), v3(2.0 * k, 0.618 * k, 2.0 * k), 0.0, 0.02, M);
     }
     // wall with the three arches, vaulted passages and the doors behind
     let f = Face::Flat { origin: v3(0.0, 0.0, zwall), out: DVec3::Z };
@@ -378,7 +435,9 @@ fn portico(w: &mut Works, s: &LibrarySpec, k: f64, zc: f64, zw: f64) -> Result<(
     }
     // floor, columns on their pedestals
     w.slabs(v2(-inside - 0.55 * k, zwall - deep), v2(inside + 0.55 * k, zc + 0.35 * k), [floor - 0.25 * k, floor], 1.7 * k, M);
-    w.m.block(v3(-inside - 0.5 * k, -1.0, zwall - deep), v3(inside + 0.5 * k, floor - 0.26 * k, zc + 0.30 * k), 0.0, M);
+    if !s.rooms {
+        w.m.block(v3(-inside - 0.5 * k, -1.0, zwall - deep), v3(inside + 0.5 * k, floor - 0.26 * k, zc + 0.30 * k), 0.0, M);
+    }
     let xs = [-1.5, -0.5, 0.5, 1.5].map(|i| i * pitch);
     let mut axes = Vec::new();
     for (i, x) in xs.into_iter().enumerate() {
@@ -451,6 +510,9 @@ fn portico(w: &mut Works, s: &LibrarySpec, k: f64, zc: f64, zw: f64) -> Result<(
         w.light(|w| robed(&mut w.m, at, 0.0, s.figure, 1909 + id, Stance::ALL[i % Stance::ALL.len()], M))?;
         w.cube(v3(x, ay[0] + 0.004, za + 0.60 * k), v3(1.35 * k, 0.615 * k, 1.15 * k), 0.0, 0.015, M);
     }
+    if s.rooms {
+        return Ok(());
+    }
     w.slabs(v2(-hx + 0.82 * k, zw - 6.0 * k), v2(hx - 0.82 * k, za - 0.82 * k), [ay[1] - 1.0 * k, ay[1] - 0.7 * k], 2.4 * k, Stuff::Lead);
     w.light(|w| {
         w.m.block(v3(-half + 1.1 * k, 0.0, zw - 6.0 * k), v3(half - 1.1 * k, ay[1] - 1.05 * k, zwall - deep - 0.95 * k), 0.0, Stuff::Dark);
@@ -475,7 +537,7 @@ fn approach(w: &mut Works, s: &LibrarySpec, k: f64, zc: f64) {
     flight(&mut w.m, v3(0.0, floor, z), 2.0 * half, floor - land, up, tread, g);
     let wide = half + 4.6 * k;
     w.slabs(v2(-wide, z1), v2(wide, z1 + 4.2 * k), [land - 0.2 * k, land], 1.8 * k, g);
-    w.m.block(v3(-wide + 0.02, -0.8, z1 + 0.02), v3(wide - 0.02, land - 0.202 * k, z1 + 4.18 * k), 0.0, g);
+    w.slabs(v2(-wide + 0.02, z1 + 0.02), v2(wide - 0.02, z1 + 4.18 * k), [-0.8, land - 0.2 * k], 3.0 * k, Stuff::Concrete);
     flight(&mut w.m, v3(0.0, land, z1 + 4.2 * k + 0.003), 2.0 * wide, land, n - up, tread, g);
     for e in [-1.0, 1.0] {
         let x = e * (wide + 1.75 * k);
@@ -517,6 +579,7 @@ pub fn public_library(s: &LibrarySpec) -> Result<BuildingModel, String> {
         hood: w.m.shape(hood(1.35 * k, Hood::Triangular), M),
         marble: AshlarSpec { thick: 1.15 * k, course: 0.60 * k, length: 1.7 * k, edge: 0.007, stuff: M },
         quoin: AshlarSpec { thick: 1.15 * k, course: 0.60 * k, length: 1.7 * k, edge: 0.05 * k, stuff: M },
+        rooms: s.rooms,
     };
     let (hw, hd) = (s.width * 0.5, s.depth * 0.5);
     let zc = hd;
@@ -575,10 +638,25 @@ pub fn public_library(s: &LibrarySpec) -> Result<BuildingModel, String> {
                         u[1] -= thick;
                     }
                 }
+                // the brick of the long sides goes between that of the others
+                let (first, last) = (from == 0.0, (to - len).abs() < 1e-9);
+                let mut v = [from - len * 0.5, to - len * 0.5];
+                if out.x.abs() > 0.5 {
+                    v[0] += if first { INNER * k } else { 0.0 };
+                    v[1] -= if last { INNER * k } else { 0.0 };
+                } else if a.x.abs().max(b.x.abs()) > hw - 0.01 {
+                    // a pavilion: outer corner at one end, the step in the wall at the other
+                    let outer = if mirror { b.x.abs() > hw - 0.01 } else { a.x.abs() > hw - 0.01 };
+                    let outer = if mirror { !outer } else { outer };
+                    let (at_first, at_last) = if outer { (thick, 0.6 * k) } else { (0.6 * k, thick) };
+                    v[0] += if first { at_first } else { 0.0 };
+                    v[1] -= if last { at_last } else { 0.0 };
+                }
                 if mirror {
                     u = [-u[1], -u[0]];
+                    v = [-v[1], -v[0]];
                 }
-                stretch(&mut w, &kit, &f, u, part);
+                stretch(&mut w, &kit, &f, u, part, v);
                 from = to;
             }
         }
@@ -612,6 +690,7 @@ pub fn public_library(s: &LibrarySpec) -> Result<BuildingModel, String> {
     // pediments over the pavilions and the middle of the sides
     let mut ped = BuildingModel { bears: true, tint: 3.0, ..Default::default() };
     pediment(&mut ped, &PedimentSpec { order: Order::Corinthian, diameter: col.diameter, half: 5.6 * k, pitch: 0.44, front: 0.0, foot: 0.0, back: 1.0 * k, stone: 1.6 * k, stuff: M });
+    ped.bears = false;
     let relief = ped.shape(cartouche(1.5 * k, 1.5 * k), M);
     ped.stand(relief, v3(0.0, 1.05 * k, 0.02 * k), 0.0);
     let garland = ped.shape(festoon(2.0 * k, 0.42 * k), M);
@@ -642,6 +721,14 @@ pub fn public_library(s: &LibrarySpec) -> Result<BuildingModel, String> {
     };
     let nine = arches(s.arches, &|_| true);
     w.wall(&back, [-span * 0.5, span * 0.5], [17.9 * k, cy], &nine, 0.62 * k, &wall);
+    if s.rooms {
+        let ends = [-span * 0.5, span * 0.5];
+        // the stacks end below the top of their windows
+        let third = THIRD * k;
+        let slits: Vec<Opening> = strips.iter().map(|o| Opening { h: o.h.min(third - 0.7 * k - o.sill), ..*o }).collect();
+        lining(&mut w, &back, ends, [0.90 * k, 1.5 * k], [-2.5 * k, 17.9 * k], &slits, k);
+        lining(&mut w, &back, ends, [0.90 * k, 1.5 * k], [17.9 * k, cy], &nine, k);
+    }
     let edge = |y: f64| Run::new(vec![v3(xp, y, zb), v3(-xp, y, zb)], false);
     w.moulding(&edge(PODIUM * k), &cap_profile(0.26 * k, 0.4 * k, 0.02 * k), 1.8 * k, M);
     w.moulding(&edge(17.5 * k), &cap_profile(0.34 * k, 0.62 * k, 0.02 * k), 1.8 * k, M);
@@ -670,18 +757,27 @@ pub fn public_library(s: &LibrarySpec) -> Result<BuildingModel, String> {
         let g = Face::Flat { origin: v3(e * xp, 0.0, (zb + zr) * 0.5), out: DVec3::X * e };
         let l = (zr - zb) * 0.5 - wall.thick;
         w.wall(&g, [-l, l], [low, cy], &[], 0.0, &wall);
+        if s.rooms {
+            let (a, b) = (if e > 0.0 { cat } else { -xp + 0.9 * k }, if e > 0.0 { xp - 0.9 * k } else { -cat });
+            lining(&mut w, &east, [a, b], [0.0, 0.9 * k], [-2.5 * k, low], &[], k);
+        }
     }
     let ring = |y: f64| Run::new(vec![v3(-xp, y, zr), v3(xp, y, zr), v3(xp, y, zb), v3(-xp, y, zb)], true);
     w.moulding(&ring(cy - 0.9 * k), &cap_profile(0.12 * k, 0.22 * k, 0.02 * k), 2.0 * k, M);
     w.moulding(&ring(cy), &cornice_profile(1.05 * k, 2.1 * k, 0.9 * k), 1.6 * k, M);
     w.light(|w| w.row(&ring(cy + 0.52 * k), 0.95 * k, 0.45 * k, 0.0, v3(0.34, 0.42, 0.62) * k, 0.03 * k, M));
     let tile = Stuff::Slate;
+    let mut roofs: Vec<[DVec3; 4]> = Vec::new();
+    let mut tiled = |m: &mut BuildingModel, q: [DVec3; 4], size: f64, stuff: Stuff| {
+        slope(m, q, size, stuff);
+        roofs.push(q);
+    };
     let (x0, x1, z0, z1, y0) = (xp + 0.8 * k, xp - 9.5 * k, zr + 0.8 * k, zb - 0.8 * k, s.back_height + 0.01);
     let (zm, yr) = ((z0 + z1) * 0.5, s.back_height + 3.6 * k);
-    slope(&mut w.m, [v3(-x0, y0, z0), v3(x0, y0, z0), v3(x1, yr, zm), v3(-x1, yr, zm)], 1.1 * k, tile);
-    slope(&mut w.m, [v3(x0, y0, z1), v3(-x0, y0, z1), v3(-x1, yr, zm), v3(x1, yr, zm)], 1.1 * k, tile);
+    tiled(&mut w.m, [v3(-x0, y0, z0), v3(x0, y0, z0), v3(x1, yr, zm), v3(-x1, yr, zm)], 1.1 * k, tile);
+    tiled(&mut w.m, [v3(x0, y0, z1), v3(-x0, y0, z1), v3(-x1, yr, zm), v3(x1, yr, zm)], 1.1 * k, tile);
     for e in [-1.0, 1.0] {
-        slope(&mut w.m, if e > 0.0 { [v3(x0, y0, z0), v3(x0, y0, z1), v3(x1, yr, zm), v3(x1, yr, zm)] } else { [v3(-x0, y0, z1), v3(-x0, y0, z0), v3(-x1, yr, zm), v3(-x1, yr, zm)] }, 1.1 * k, tile);
+        tiled(&mut w.m, if e > 0.0 { [v3(x0, y0, z0), v3(x0, y0, z1), v3(x1, yr, zm), v3(x1, yr, zm)] } else { [v3(-x0, y0, z1), v3(-x0, y0, z0), v3(-x1, yr, zm), v3(-x1, yr, zm)] }, 1.1 * k, tile);
     }
 
     // ---- the gabled hall behind the portico ----
@@ -702,10 +798,18 @@ pub fn public_library(s: &LibrarySpec) -> Result<BuildingModel, String> {
     pediment(&mut gab, &PedimentSpec { order: Order::Corinthian, diameter: 0.92 * k, half: cat, pitch: 0.45, front: 0.0, foot: 0.0, back: 1.0 * k, stone: 1.8 * k, stuff: M });
     merge(&mut w.m, &gab, v3(0.0, ge + 1.3 * k, zg), 0.0, 1);
     let (ex, ey, ry) = (cat + 0.8 * k, ge + 1.31 * k, ge + 1.31 * k + (cat + 0.8 * k) * 0.45 + 0.62 * k);
+    // up to the eaves of the reading room it ends at the wall, above them in a valley on that roof
+    let (ze, foot) = (zg - 0.3 * k, ey + 0.3 * k);
+    let part = (y0 - foot) / (ry - foot);
+    let valley = z0 + (ry - y0) * (zm - z0) / (yr - y0);
     for e in [-1.0, 1.0] {
-        let (a, b) = (v3(e * ex, ey + 0.3 * k, zg - 0.3 * k), v3(e * ex, ey + 0.3 * k, zm));
-        let (c, d) = (v3(0.0, ry, zm), v3(0.0, ry, zg - 0.3 * k));
-        slope(&mut w.m, if e > 0.0 { [a, b, c, d] } else { [b, a, d, c] }, 1.1 * k, tile);
+        let xm = e * ex * (1.0 - part);
+        for q in [
+            [v3(e * ex, foot, ze), v3(e * ex, foot, z0), v3(xm, y0, z0), v3(xm, y0, ze)],
+            [v3(xm, y0, ze), v3(xm, y0, z0), v3(0.0, ry, valley), v3(0.0, ry, ze)],
+        ] {
+            tiled(&mut w.m, if e > 0.0 { q } else { [q[1], q[0], q[3], q[2]] }, 1.1 * k, tile);
+        }
     }
 
     // ---- lower roofs, courts, the dark inside ----
@@ -718,13 +822,18 @@ pub fn public_library(s: &LibrarySpec) -> Result<BuildingModel, String> {
         let xr = (xo + xi) * 0.5;
         let (zo, zi) = (zw - inset, zw - 13.0 * k);
         let zq = (zo + zi) * 0.5;
+        // over the stairs the roof ends at the catalogue room
+        let xs = if s.rooms { cat + 0.02 } else { xc };
         // front wing
-        slope(&mut w.m, m([v3(xc, y, zo), v3(xo, y, zo), v3(xr, ry, zq), v3(xc, ry, zq)]), 1.1 * k, tile);
-        slope(&mut w.m, m([v3(xi, y, zi), v3(xc, y, zi), v3(xc, ry, zq), v3(xr, ry, zq)]), 1.1 * k, tile);
+        tiled(&mut w.m, m([v3(xc, y, zo), v3(xo, y, zo), v3(xr, ry, zq), v3(xc, ry, zq)]), 1.1 * k, tile);
+        tiled(&mut w.m, m([v3(xi, y, zi), v3(xs, y, zi), v3(xs, ry, zq), v3(xr, ry, zq)]), 1.1 * k, tile);
         // side wing, hipped at the back
-        slope(&mut w.m, m([v3(xo, y, zo), v3(xo, y, -hd + inset), v3(xr, ry, -hd + inset + (xo - xr)), v3(xr, ry, zq)]), 1.1 * k, tile);
-        slope(&mut w.m, m([v3(xi, y, -hd + inset), v3(xi, y, zi), v3(xr, ry, zq), v3(xr, ry, -hd + inset + (xo - xr))]), 1.1 * k, tile);
-        slope(&mut w.m, m([v3(xo, y, -hd + inset), v3(xi, y, -hd + inset), v3(xr, ry, -hd + inset + (xo - xr)), v3(xr, ry, -hd + inset + (xo - xr))]), 1.1 * k, tile);
+        tiled(&mut w.m, m([v3(xo, y, zo), v3(xo, y, -hd + inset), v3(xr, ry, -hd + inset + (xo - xr)), v3(xr, ry, zq)]), 1.1 * k, tile);
+        tiled(&mut w.m, m([v3(xi, y, -hd + inset), v3(xi, y, zi), v3(xr, ry, zq), v3(xr, ry, -hd + inset + (xo - xr))]), 1.1 * k, tile);
+        tiled(&mut w.m, m([v3(xo, y, -hd + inset), v3(xi, y, -hd + inset), v3(xr, ry, -hd + inset + (xo - xr)), v3(xr, ry, -hd + inset + (xo - xr))]), 1.1 * k, tile);
+        if s.rooms {
+            continue;
+        }
         w.light(|w| {
             let b = |w: &mut Works, x: [f64; 2], z: [f64; 2], y: [f64; 2]| w.m.block(v3((e * x[0]).min(e * x[1]), y[0], z[0]), v3((e * x[0]).max(e * x[1]), y[1], z[1]), 0.0, Stuff::Dark);
             let deep = 2.2 * k;
@@ -737,6 +846,17 @@ pub fn public_library(s: &LibrarySpec) -> Result<BuildingModel, String> {
         w.slabs(if e > 0.0 { v2(cat + 0.01, zr + 0.01) } else { v2(-xi + 1.0 * k, zr + 0.01) }, if e > 0.0 { v2(xi - 1.0 * k, zi) } else { v2(-cat - 0.01, zi) }, [low - 0.5 * k, low], 3.0 * k, Stuff::Lead);
     }
 
+    if s.rooms {
+        let neck = 1.12 * k * 0.5 * Order::Corinthian.canon().top;
+        let zcol = zc - neck - 0.05 * k;
+        let head = 5.6 * k + column_height(&great_column(k));
+        let l = Lines {
+            k, deep: -2.5 * k, ground: -0.4 * k, first: FLOOR * k, second: SECOND * k, third: THIRD * k, eaves: 17.7 * k, low,
+            cat, xc, xp, hw, hd, zw, zi: zw - 13.0 * k, zg, zr, zb,
+            zf: zcol - (2.0 + 3.4 + 0.9) * k, za: zc - 1.55 * k, attic: attic_top(k, head) - 0.7 * k, cy, ge,
+        };
+        rooms(&mut w, s, &l, &roofs);
+    }
     portico(&mut w, s, k, zc, zw)?;
     // figures over the fountains in the alcoves
     for e in [-1.0, 1.0] {
@@ -751,8 +871,17 @@ pub fn public_library(s: &LibrarySpec) -> Result<BuildingModel, String> {
     w.m.tint = 0.0;
 
     let outline = vec![v2(-hw, -zp), v2(hw, -zp), v2(hw, hd), v2(-hw, hd)];
-    for (a, b) in [(0.0, FLOOR), (FLOOR, 11.0), (11.0, CORNICE)] {
+    for (a, b) in [(0.0, FLOOR), (FLOOR, SECOND), (SECOND, THIRD), (THIRD, s.back_height / k)] {
         w.m.storeys.push(Storey { outline: outline.clone(), holes: vec![], elevation: a * k, height: (b - a) * k });
+    }
+    // every piece belongs to the storey its middle lies in
+    let ys: Vec<f64> = w.m.boxes().iter().map(|b| b.center.y / k).collect();
+    for (p, y) in w.m.pieces.iter_mut().zip(ys) {
+        p.storey = [FLOOR, SECOND, THIRD].iter().filter(|l| y >= **l).count() as u16;
+    }
+    // stones that are drawn without their hidden backs
+    for l in w.m.shapes.iter_mut().flat_map(|s| &mut s.lods) {
+        l.mesh = close(std::mem::take(&mut l.mesh));
     }
     Ok(w.m)
 }
@@ -760,6 +889,13 @@ pub fn public_library(s: &LibrarySpec) -> Result<BuildingModel, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn it_can_be_demolished() {
+        let m = public_library(&LibrarySpec::default()).unwrap();
+        crate::demolish::demolishable(&m).unwrap();
+        assert!(public_library(&LibrarySpec { rooms: false, ..Default::default() }).unwrap().pieces.len() < 20_000);
+    }
 
     #[test]
     fn matches_the_library_fact_sheet() {
@@ -777,7 +913,7 @@ mod tests {
         for (what, got, feet) in [("width", hi.x - lo.x, 390.0), ("depth", hi.z - lo.z, 270.0)] {
             assert!((got / (feet * FT) - 1.0).abs() < 0.02, "{what}: {got} against {}", feet * FT);
         }
-        assert!(m.pieces.len() <= 40_000, "{}", m.pieces.len());
+        assert!(m.pieces.len() <= 60_000, "{}", m.pieces.len());
     }
 
     #[test]
