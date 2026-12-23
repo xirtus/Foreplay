@@ -400,6 +400,24 @@ fn forearm_belly(p: Vec3, arms: &[[Vec3; 2]; 2]) -> f32 {
         .fold(1.0, f32::min)
 }
 
+/// The same for the lower leg: the relief is softer there, and gone where
+/// the calf runs into the heel tendon, or it ends in a step above the ankle.
+fn calf_belly(p: Vec3, legs: &[[Vec3; 2]; 2]) -> f32 {
+    legs.iter()
+        .map(|&[knee, ankle]| {
+            let bone = ankle - knee;
+            let t = (p - knee).dot(bone) / bone.length_squared();
+            let near = (p - knee - bone * t).length() < 0.15;
+            // GUESS: strength and ends by eye.
+            if near && (0.0..1.4).contains(&t) {
+                (1.0 - 0.45 * smoothstep(0.0, 0.15, t)) * (1.0 - smoothstep(0.3, 0.62, t))
+            } else {
+                1.0
+            }
+        })
+        .fold(1.0, f32::min)
+}
+
 /// Grows (or wastes) single muscles under the skin.
 fn grow_muscles(
     body: &mut [Vec3],
@@ -451,6 +469,7 @@ fn grow_muscles(
 pub fn sculpt_definition(body: &mut [Vec3], faces: &[[u32; 3]], rig: &PersonaRig, joints: &[Vec3], params: DefinitionParams) -> Vec<f32> {
     let j = |n: &str| joints[rig.joint(n).expect("MHR joint")];
     let forearms = [[j("l_lowarm"), j("l_wrist")], [j("r_lowarm"), j("r_wrist")]];
+    let shins = [[j("l_lowleg"), j("l_talocrural")], [j("r_lowleg"), j("r_talocrural")]];
     let mut muscles = definition_muscles(rig, joints, body, faces, params.muscle, params.female);
     if params.sizes != [[0.0; 2]; MUSCLES] {
         grow_muscles(body, faces, &muscles, &params.sizes, &forearms);
@@ -538,7 +557,7 @@ pub fn sculpt_definition(body: &mut [Vec3], faces: &[[u32; 3]], rig: &PersonaRig
         }
     }
     for (r, p) in relief.iter_mut().zip(body.iter()) {
-        *r *= forearm_belly(*p, &forearms);
+        *r *= forearm_belly(*p, &forearms) * calf_belly(*p, &shins);
     }
     for (i, p) in body.iter_mut().enumerate() {
         let r = relief[i].clamp(-0.006, 0.005);

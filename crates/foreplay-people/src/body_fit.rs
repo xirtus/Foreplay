@@ -1049,6 +1049,19 @@ impl BodyPreset {
         Ok(p)
     }
 
+    /// A built-in body: a lean, muscular man of 1.69 m, wrapped onto Blender
+    /// Studio's CC0 realistic male sculpt with muscle, forearms, buttocks
+    /// and calves shaped on top (`data/README.md`). Our own head, hands and
+    /// feet; the face comes from the seed given to [`BodyPreset::person`].
+    #[must_use]
+    pub fn athletic_man() -> Self {
+        let mut p = Self::from_text(include_str!("../data/athletic_man.fpbody"));
+        let wrap = crate::body_wrap::read_wrap(include_bytes!("../data/athletic_man.fpwrap"))
+            .expect("the built-in wrap reads");
+        p.wrap = Some(std::sync::Arc::new(wrap));
+        p
+    }
+
     /// The same body without its wrap: sliders only.
     #[must_use]
     pub fn without_wrap(&self) -> Self {
@@ -1737,6 +1750,44 @@ mod tests {
         FitMesh {
             positions: p.pose(&pose_of(arm, 0.0, Stance::default())).unwrap(),
             triangles: p.triangles().to_vec(),
+        }
+    }
+
+    /// The built-in man is there with his whole shape, whatever face he
+    /// gets, and tapers the way legs do: no step above the ankle.
+    #[test]
+    fn athletic_man_is_built_in() {
+        let p = BodyPreset::athletic_man();
+        let plain = p.without_wrap().person(1).unwrap();
+        let n = plain.body.rest_positions.len();
+        assert_eq!(p.wrap.as_ref().unwrap().len(), n);
+        for seed in [1, 7] {
+            let man = p.person(seed).unwrap();
+            // Standing at ease, as he is seen.
+            let idle = crate::Motion::Idle.pose(&man.anatomy, 0.0);
+            let r = man.skin(&man.bone_matrices(&idle).unwrap());
+            let floor = r.iter().map(|q| q[1]).fold(f32::MAX, f32::min);
+            let k = man.rest_height() / 1.7;
+            // Outline of the outer lower leg, every centimetre from the calf
+            // to the ankle, where the skin crosses each height.
+            let outer: Vec<f32> = (0..24)
+                .map(|i| {
+                    let y = floor + (0.36 - 0.01 * i as f32) * k;
+                    let mut far = 0.0f32;
+                    for t in man.triangles() {
+                        for e in 0..3 {
+                            let (a, b) = (r[t[e] as usize], r[t[(e + 1) % 3] as usize]);
+                            if a[0] > 0.0 && (a[1] - y) * (b[1] - y) < 0.0 {
+                                far = far.max(a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]));
+                            }
+                        }
+                    }
+                    far
+                })
+                .collect();
+            let step = outer.windows(3).map(|w| w[0] - w[2]).fold(0.0, f32::max);
+            println!("seed {seed}: outer leg {outer:.3?}, steepest 2 cm {step:.4}");
+            assert!(step < 0.0095, "a step of {step} m down the calf");
         }
     }
 

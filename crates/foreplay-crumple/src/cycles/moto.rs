@@ -2,12 +2,12 @@
 //! What the motorcycles share: telescopic forks and their yokes, handlebars with everything on
 //! them, callipers, foot pegs, mirrors, lamps, and panels of bodywork.
 
-use super::kit::{Head, Tubes, cable, casting, grip, hexes, lever, outward};
+use super::kit::{Head, Tubes, Tyre, cable, casting, disc, grip, hex, hexes, lever, light_alloy, outward, rim, spider};
 use crate::kit::{Bench, Finish, at, blob, boxed, ellipse, resample, rod, turned};
 use crate::shape::{Mesh, path};
 use crate::vehicle::Matter;
-use bevy_math::{Quat, Vec3};
-use std::f32::consts::PI;
+use bevy_math::{Quat, Vec2, Vec3};
+use std::f32::consts::{PI, TAU};
 
 /// A panel seen from the side: its outline as (u, h), standing `out(u, h)` from the middle.
 pub(crate) fn panel(outline: &[[f32; 2]], out: impl Fn(f32, f32) -> f32, thick: f32) -> Mesh {
@@ -191,4 +191,82 @@ pub(crate) fn cast(n: usize, hub: [f32; 2], reach: f32, wide: [f32; 2], deep: f3
         })));
     }
     m
+}
+
+/// A line of paint along a flank: through `line` as (u, h), `half` its width to each side.
+pub(crate) fn stripe(line: &[[f32; 2]], half: f32, out: impl Fn(f32, f32) -> f32) -> Mesh {
+    let l = path(&line.iter().map(|p| at(p[0], 0.0, p[1])).collect::<Vec<_>>(), 0.006);
+    let n = l.len() - 1;
+    let m = Mesh::grid(n, 2, |a, t| {
+        let i = (a * n as f32).round() as usize;
+        let d = (l[(i + 1).min(n)] - l[i.max(1) - 1]).normalize_or_zero();
+        let p = l[i] + d.cross(Vec3::X) * (half * (2.0 * t - 1.0));
+        Vec3::new(out(-p.z, p.y), p.y, p.z)
+    });
+    outward(m.thick(0.0006))
+}
+
+/// Short bars clamped to the fork legs under or over the upper yoke, with all that hangs on them.
+/// `r` is the radius of a leg, `end` the left tip.
+pub(crate) fn clip_ons(b: &mut Bench, h: Head, y: f32, r: f32, high: f32, end: Vec3, metal: Finish, fluid: [bool; 2]) {
+    let c = h.leg(high, y);
+    let d = (end - c).normalize();
+    let long = c.distance(end);
+    let mut t = Tubes::new(Finish::Black, light_alloy());
+    t.put(b, "handlebar ~", &[c + d * (r - 0.003), end], 0.0112, 4.0);
+    let up = h.up();
+    b.rides("bar clamp ~", turned(c - up * 0.016, up, &[[0.0, r], [0.0, r + 0.0085], [0.032, r + 0.0085], [0.032, r]], 40).with(&rod(c + d * (r + 0.003), c + d * (r + 0.033), 0.0155)), Finish::Black, 0.25, "handlebar ~");
+    b.bolt("handlebar ~", "stem upper yoke", c + d * (r + 0.003), 14.0);
+    let hands = Hands { inner: end - d * (0.118f32).min(long - 0.10), outer: end, ahead: (h.ahead() * 0.9 - Vec3::Y * 0.55).normalize(), r: 0.0160, long: 0.150, finish: metal, fluid, switches: true };
+    hands.build(b, "handlebar ~");
+}
+
+/// One end's tyre on its cast wheel, with the axle through it out to `axle` each side.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn rolling(b: &mut Bench, end: &str, hub: Vec3, tyre: Tyre, half: f32, star: &Mesh, finish: Finish, kg: [f32; 2], axle: f32) {
+    let g = format!("{end} wheel");
+    b.lump(&format!("{end} tyre"), tyre.mesh().moved(hub), Finish::Tyre, kg[0], &g);
+    b.lump(&format!("{end} wheel casting"), rim(tyre.bead, half, 0.023).with(star).moved(hub), finish, kg[1], &g);
+    let x = Vec3::X;
+    b.inner(&format!("{end} wheel valve"), rod(hub + Vec3::Y * (tyre.bead - 0.020), hub + Vec3::Y * (tyre.bead - 0.052), 0.0034), Finish::Black, 0.02, &g);
+    b.inner(&format!("{end} axle"), rod(hub - x * axle, hub + x * axle, 0.0120).with(&hex(hub + x * axle, x, 0.014)).with(&hex(hub - x * axle, -x, 0.014)), Finish::Steel, 0.7, &g);
+}
+
+/// A drilled brake disc on a bell, held by a ring of buttons, `s` metres left of the hub.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn brake_disc(b: &mut Bench, end: &str, side: &str, hub: Vec3, s: f32, r: [f32; 2], bell: Finish, arms: usize) {
+    let g = format!("{end} wheel");
+    let x = Vec3::X;
+    let c = hub + x * s;
+    b.lump(&format!("{end} wheel disc {side}"), disc(r[0], r[1], 0.005, true).moved(c), Finish::Steel, 5.6 * (r[0] * r[0] - r[1] * r[1]) * 20.0, &g);
+    b.inner(&format!("{end} wheel disc bell {side}"), spider(0.046, r[1] - 0.003, 0.005, arms, 0.011).moved(c - x * (0.002 * s.signum())), bell, 0.35, &g);
+    let buttons = (0..arms).fold(Mesh::default(), |m, i| {
+        let (p, q) = ((i as f32 + 0.5) / arms as f32 * TAU).sin_cos();
+        m.with(&turned(c + Vec3::new(-0.004 * s.signum(), (r[1] - 0.001) * q, (r[1] - 0.001) * p), x * s.signum(), &[[0.0, 0.0], [0.0, 0.0084], [0.0085, 0.0084], [0.0095, 0.0068], [0.0095, 0.0034], [0.0080, 0.0]], 20))
+    });
+    b.inner(&format!("{end} wheel disc buttons {side}"), buttons, Finish::Steel, 0.08, &g);
+}
+
+/// Slotted screw heads standing on a flank.
+pub(crate) fn screws(places: &[[f32; 2]], r: f32, out: impl Fn(f32, f32) -> f32) -> Mesh {
+    places.iter().fold(Mesh::default(), |m, p| m.with(&turned(at(p[0], out(p[0], p[1]), p[1]), Vec3::X, &[[0.0, 0.0], [0.0, r], [0.3 * r, 0.84 * r], [0.34 * r, 0.0]], 18)))
+}
+
+/// Points for a hole, seen from the side.
+pub(crate) fn seen(p: Vec3) -> Vec2 {
+    Vec2::new(-p.z, p.y)
+}
+
+/// What stands in for the yokes where there is no fork: a post in the head tube from `low`, and at
+/// `high` a bridge with a stub on each side, `y` out, for the bars.
+pub(crate) fn post(b: &mut Bench, h: Head, y: f32, low: f32, high: f32) {
+    let up = h.up();
+    let mut yoke = rod(h.leg(high + 0.033, y), h.leg(high + 0.033, -y), 0.0115).with(&turned(h.axis(high + 0.021), up, &[[0.0, 0.0], [0.0, 0.026], [0.022, 0.026], [0.026, 0.014], [0.034, 0.012], [0.034, 0.0]], 36));
+    for s in [1.0f32, -1.0] {
+        yoke.add(&turned(h.leg(high, s * y), up, &[[0.0, 0.0], [0.0, 0.0215], [0.048, 0.0215], [0.052, 0.018], [0.052, 0.0]], 36));
+    }
+    b.lump("stem upper yoke", yoke, Finish::Black, 1.2, "stem");
+    b.lump("stem", rod(h.axis(low), h.axis(high + 0.027), 0.0130).with(&boxed(h.axis(low + 0.004) + at(0.0, 0.03, 0.0), [0.045, 0.008, 0.014], 0.004)), Finish::Steel, 0.8, "stem");
+    b.bolt_once("head tube", "stem", h.axis(low + 0.045), 50.0);
+    b.bolt_once("head tube", "stem", h.axis(high + 0.005), 50.0);
 }

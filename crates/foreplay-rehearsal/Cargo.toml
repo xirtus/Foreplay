@@ -16,4 +16,5 @@ path = "src/main.rs"
 bevy_math = { workspace = true }
 foreplay-motion = { path = "../foreplay-motion" }
 gltf = { workspace = true }
+miniz_oxide = "0.8"
 rayon = "1.12"

@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/foreplay-rumple",
     "crates/foreplay-drape",
     "crates/foreplay-tryst",
     "crates/foreplay-colossus",
@@ -40,6 +41,7 @@ members = [
     "crates/foreplay-crumple",
     "crates/foreplay-metro",
     "crates/foreplay-eris",
+    "crates/foreplay-fauna",
     "crates/foreplay-rail",
     "crates/foreplay-snow",
     "crates/foreplay-sand",

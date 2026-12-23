@@ -4,6 +4,7 @@
 use crate::brain::Brain;
 use crate::inner::{Habits, Hearsay, Memories, Strain};
 use crate::living::land::{Leg, PlaceId, PlaceKind};
+use crate::living::love::Heart;
 use crate::living::story::EventId;
 use bevy_math::Vec2;
 use foreplay_ai::living_routines::Chronotype;
@@ -293,6 +294,14 @@ pub enum Act {
     Soup,
     Bar,
     Visit(Id),
+    /// Out with the one they love.
+    Date(Id),
+    /// At the funeral of this person.
+    Mourn(Id),
+    /// In class.
+    Study,
+    /// Making something of their own in a studio.
+    Make,
     Park,
     Fish,
     Steal,
@@ -350,6 +359,9 @@ pub enum Why {
     Winter,
     TownIsQuiet,
     HeardOfWork,
+    InLove,
+    Grieves,
+    Idea,
 }
 
 impl Why {
@@ -380,6 +392,9 @@ impl Why {
             Self::Winter => "sleeps through the winter",
             Self::TownIsQuiet => "the town is asleep",
             Self::HeardOfWork => "heard they need people",
+            Self::InLove => "in love",
+            Self::Grieves => "says goodbye",
+            Self::Idea => "cannot let go of an idea",
         }
     }
 }
@@ -436,6 +451,9 @@ pub struct Threads {
     pub body: EventId,
     pub law: EventId,
     pub home: EventId,
+    pub love: EventId,
+    /// What they rent a studio for.
+    pub dream: EventId,
 }
 
 #[derive(Clone, Debug)]
@@ -483,10 +501,14 @@ pub enum Trade {
     Barkeep,
     Nurse,
     Officer,
+    /// In an office.
+    Desk,
+    /// In a lab.
+    Researcher,
 }
 
 impl Trade {
-    pub const COUNT: usize = 8;
+    pub const COUNT: usize = 10;
     pub const ALL: [Self; Self::COUNT] = [
         Self::Cook,
         Self::Clerk,
@@ -496,6 +518,8 @@ impl Trade {
         Self::Barkeep,
         Self::Nurse,
         Self::Officer,
+        Self::Desk,
+        Self::Researcher,
     ];
 
     pub fn name(self) -> &'static str {
@@ -508,17 +532,19 @@ impl Trade {
             "barkeep",
             "nurse",
             "officer",
+            "office worker",
+            "researcher",
         ][self as usize]
     }
 
     /// The least skill a boss will take.
     pub fn needs(self) -> f32 {
-        [0.2, 0.05, 0.45, 0.0, 0.1, 0.15, 0.55, 0.5][self as usize]
+        [0.2, 0.05, 0.45, 0.0, 0.1, 0.15, 0.55, 0.5, 0.25, 0.6][self as usize]
     }
 
     /// Cents an hour.
     pub fn wage(self) -> i64 {
-        [1500, 1300, 2100, 1300, 1700, 1400, 2600, 2400][self as usize]
+        [1500, 1300, 2100, 1300, 1700, 1400, 2600, 2400, 2200, 3600][self as usize]
     }
 }
 
@@ -541,6 +567,12 @@ pub struct Tie {
     pub like: f32,
     /// 0 stranger, 1 knows them well.
     pub known: f32,
+    /// In love with them, 0 to 1. Only between adults.
+    pub spark: f32,
+    /// The heart does not move before then: slept on it, or getting over a no.
+    pub still: Time,
+    /// How often it came to nothing between the two.
+    pub hurts: u8,
     /// Cents this person owes the other.
     pub owes: i64,
     /// What made it so.
@@ -589,15 +621,25 @@ pub struct Person {
     pub wheel: f32,
     /// Done with work, and paid a little every week.
     pub pension: bool,
+    /// At the college until then.
+    pub student: Option<Time>,
     pub memories: Memories,
     /// What this person knows, or thinks it knows, of what others did.
     pub hearsay: Hearsay,
     pub strain: Strain,
     /// Routines this person has grown.
     pub habits: Habits,
+    pub heart: Heart,
+    /// Known only of those who were born here.
+    pub parents: Option<[Id; 2]>,
 }
 
 impl Person {
+    /// Not retired and not at the college.
+    pub fn can_work(&self) -> bool {
+        !self.pension && self.student.is_none()
+    }
+
     pub fn tie(&self, who: Id) -> Option<&Tie> {
         self.ties.iter().find(|t| t.who == who)
     }
@@ -615,6 +657,9 @@ impl Person {
                     who,
                     like: 0.0,
                     known: 0.0,
+                    spark: 0.0,
+                    still: 0,
+                    hurts: 0,
                     owes: 0,
                     because: 0,
                     friends: false,
@@ -626,8 +671,12 @@ impl Person {
                     self.ties.push(new);
                     self.ties.len() - 1
                 } else {
-                    let least =
-                        |t: &Tie| t.known + t.like.abs() * 2.0 + if t.owes > 0 { 5.0 } else { 0.0 };
+                    let least = |t: &Tie| {
+                        t.known
+                            + t.like.abs() * 2.0
+                            + t.spark * 4.0
+                            + if t.owes > 0 { 5.0 } else { 0.0 }
+                    };
                     let i = (0..self.ties.len())
                         .min_by(|&a, &b| least(&self.ties[a]).total_cmp(&least(&self.ties[b])))
                         .unwrap_or(0);

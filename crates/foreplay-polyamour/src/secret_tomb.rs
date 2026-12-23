@@ -18,6 +18,7 @@ use crate::building_model::{BuildingModel, Storey, Stuff};
 use crate::building_trim::{lathe, soft_box, tube};
 use crate::giza_carve::chunk;
 use crate::worn_stone::{dice, heap, worn_block};
+use crate::tomb_goods::casket;
 use bevy_math::{DMat3, DVec2, DVec3};
 use std::f64::consts::{FRAC_PI_2, TAU};
 
@@ -271,10 +272,10 @@ pub fn secret_tomb(s: &TombSpec) -> Result<BuildingModel, String> {
     // ---- the hall ----
     let dark = Stuff::Granite;
     w.wall(cell([hx[0] - thick, hx[1] + thick], [-thick, 0.0], [hz[0] - thick, hz[1] + thick]), 0, 2, [1.3, 1.8], part::FLOOR, dark);
+    w.dressed = true;
     for z in [[hz[0] - thick, hz[0]], [hz[1], hz[1] + thick]] {
         w.wall(cell([hx[0] - thick, hx[1] + thick], [0.0, HALL.y], z), 1, 0, [1.0, 2.5], part::DARK, dark);
     }
-    w.dressed = true;
     w.wall(cell([hx[0] - thick, hx[0]], [0.0, HALL.y], hz), 1, 2, [1.0, 2.5], part::DARK, dark);
     w.dressed = false;
     w.wall(cell([hx[1], hx[1] + thick], [0.0, HALL.y], hz), 1, 2, [1.0, 2.5], part::DARK, dark);
@@ -305,9 +306,12 @@ pub fn secret_tomb(s: &TombSpec) -> Result<BuildingModel, String> {
     for sz in [-2.9, 2.9] {
         w.wall(cell([hx[0], hx[1]], [4.4, HALL.y], [sz - 0.42, sz + 0.42]), 1, 0, [0.6, 3.3], part::DARK, dark);
     }
+    w.dressed = true;
     for z in [[hz[0] - thick, -2.9], [-2.9, 2.9], [2.9, hz[1] + thick]] {
         w.wall(cell([hx[0] - thick, hx[1] + thick], [HALL.y, HALL.y + thick], z), 0, 2, [1.15, 9.0], part::CEILING, dark);
     }
+
+    w.dressed = false;
 
     // ---- the machine ----
     let at = DVec3::new(c.x, 0.0, 0.0);
@@ -362,14 +366,14 @@ pub fn secret_tomb(s: &TombSpec) -> Result<BuildingModel, String> {
         let k = cell([c.x + a[0], c.x + a[1]], [-0.004, 0.003], b);
         w.m.once(soft_box(k.lo, k.hi, 0.001), Stuff::Gilt);
     }
-    // jars on a bench along both walls: clay outside, a copper rod in pitch inside
+    // the builders sleep upright along both walls; one of them has gone
     for sz in [-1.0, 1.0] {
         let z = sz * (hz[1] - 0.36);
-        w.lay(cell([c.x - 3.6, c.x + 3.6], [0.0, 0.38], [z - 0.35, z + 0.35]), part::MACHINE, dark, 0.01);
-        for i in 0..7 {
-            let at = DVec3::new(c.x + (f64::from(i) - 3.0) * 1.08, 0.38, z);
-            w.turned(&[[0.0, 0.0], [0.13, 0.0], [0.19, 0.12], [0.235, 0.36], [0.225, 0.56], [0.15, 0.70], [0.125, 0.76], [0.15, 0.80], [0.0, 0.80]], at, 48, part::MACHINE, Stuff::Marble, true);
-            w.turned(&[[0.0, 0.80], [0.13, 0.80], [0.10, 0.84], [0.028, 0.86], [0.028, 1.08], [0.05, 1.12], [0.0, 1.15]], at, 32, part::MACHINE, Stuff::Bronze, true);
+        w.lay(cell([c.x - 3.6, c.x + 3.6], [0.0, 0.30], [z - 0.35, z + 0.35]), part::MACHINE, dark, 0.01);
+        for i in 0..4 {
+            let at = DVec3::new(c.x + (f64::from(i) - 1.5) * 1.84, 0.30, z);
+            w.m.storey = 1;
+            casket(&mut w.m, at, if sz > 0.0 { TAU * 0.5 } else { 0.0 }, sz < 0.0 && i == 1);
         }
     }
 
