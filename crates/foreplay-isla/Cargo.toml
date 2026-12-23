@@ -1,0 +1,18 @@
+[package]
+name = "foreplay-isla"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "One tropical island for every game: mountains, a valley city of many districts, farms, forest and beaches, with highways, streets, dirt roads and bike trails"
+
+[dependencies]
+bevy_math = { workspace = true }
+foreplay-ir = { path = "../foreplay-ir" }
+foreplay-terrain = { path = "../foreplay-terrain" }
+
+[dev-dependencies]
+image = { workspace = true }
+
+[lints]
+workspace = true

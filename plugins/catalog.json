@@ -800,7 +800,7 @@
     "id": "fauna",
     "name": "Fauna: animals grown from measurements",
     "category": "character",
-    "summary": "Animal bodies without models or clips. A plan of joints and flesh grows into one skinned mesh with a coat, and a walker moves it: it picks the walk, trot or gallop for its speed and size, plants every hoof where the ground is, grazes, drinks, looks about, and shows alarm with ears and tail. White-tailed deer, and riding horses in five colours that also canter, with mane and tail that stream.",
+    "summary": "Animal bodies without models or clips. A plan of joints and flesh grows into one skinned mesh with a coat, and a walker moves it: it picks the walk, trot or gallop for its speed and size, plants every hoof where the ground is, grazes, drinks, looks about, and shows alarm with ears and tail. Under the skin are a skeleton and 41 named muscles a side that thicken and tense as it moves, by Genny's rules, and it looks at you with our own eyes. White-tailed deer, and riding horses in five colours that also canter, with mane and tail that stream.",
     "status": "experimental",
     "crate": "foreplay-fauna",
     "paths": [
@@ -811,7 +811,9 @@
       "Body",
       "Walker",
       "Intent",
-      "Paint"
+      "Paint",
+      "Muscle",
+      "Eyeball"
     ],
     "used_by": [],
     "controls": {},
@@ -1569,6 +1571,39 @@
     "formerly": [
       "continuum"
     ]
+  },
+  {
+    "id": "isla",
+    "name": "Isla: the shared island with its valley city",
+    "category": "world",
+    "summary": "One tropical island for every game, about 7 km across, grown by TerrainForge: a cordillera, a green valley with nine districts, farms, forest, rivers and beaches, joined by a motorway, a shore road, a mountain road, rough dirt roads and thousands of bike, animal and climbing paths. Districts say which building sets belong in them and how many people live there.",
+    "status": "experimental",
+    "crate": "foreplay-isla",
+    "paths": [
+      "crates/foreplay-isla"
+    ],
+    "entry": [
+      "Isla::grow",
+      "IslaSpec",
+      "District",
+      "DISTRICTS",
+      "Quarter"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "terrain",
+      "city",
+      "world"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-isla/README.md"
+    ],
+    "repo": "",
+    "notes": "Map picture: cargo run --release -p foreplay-isla --example isla_map -- OUT.png 1024. Growing takes about 30 s at 8 m a cell and longer at the default 4 m, on the CPU."
   },
   {
     "id": "island-renderer",
@@ -2352,7 +2387,7 @@
     "id": "polyamour",
     "name": "Polymour procedural modelling",
     "category": "tools",
-    "summary": "Houdini-class procedural geometry in our own Rust: a cached SOP graph (SopDag) with typed attributes, operator manifests, CookTrace and node info, bevel/extrude/bridge/fill/subdivide, remesh and quad remesh, SDF/VDB morphology and adaptive meshing, Voronoi and material fracture with constraint graphs, Vellum-style cloth/hair authoring, typed .fhda recipe interfaces, UV seams and UDIM layout; hand-laid brick walls with sunken mortar (brickwork) and hand-lettered 1890s signs (signwriting). Half-edge mesh core shared with the Polymour 3D suite.",
+    "summary": "Houdini-class procedural geometry in our own Rust: a cached SOP graph (SopDag) with typed attributes, operator manifests, CookTrace and node info, bevel/extrude/bridge/fill/subdivide, remesh and quad remesh, SDF/VDB morphology and adaptive meshing, Voronoi and material fracture with constraint graphs, Vellum-style cloth/hair authoring, typed .fhda recipe interfaces, UV seams and UDIM layout; hand-laid brick walls with sunken mortar (brickwork) and hand-lettered 1890s signs (signwriting), modelled facades with cornices, fire escapes and roof plant (facade), and melted steel and broken concrete (burnt). Half-edge mesh core shared with the Polymour 3D suite.",
     "status": "shipping",
     "crate": "foreplay-polyamour",
     "paths": [
@@ -2368,7 +2403,11 @@
       "FhdaInterface",
       "RemeshSpec",
       "Brickwork",
-      "Lettering"
+      "Lettering",
+      "Tiles",
+      "Cut",
+      "melted",
+      "broken"
     ],
     "used_by": [],
     "controls": {},
@@ -2419,7 +2458,7 @@
     "id": "rail",
     "name": "Railways made of their real parts",
     "category": "world",
-    "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. A whole express steam locomotive of about 1900 with its tender: rods and valve gear that move as the real links do, and a cab with every valve and gauge. Sleeping, dining, saloon and luggage cars in varnished teak, fitted out inside: marquetry panels, buttoned velvet that shines along its edges, Persian carpets tied to fit, silk damask, laid tables, lamps, painted ceilings, beds, a piano. The whole train runs on a line that finds its own way over TerrainForge land, through cuttings, over banks and stone viaducts, with smoke and steam. It can be ridden: it runs from stop to stop or by hand, rocks on its springs, opens its doors, and people walk through every carriage while it moves; any other train can use the same system. Trail Island has a line round its shore with two halts and three viaducts: wait for the express, step in, walk through, or take the regulator. All drawn by code, with procedural finishes and a path-traced picture tool.",
+    "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. A whole express steam locomotive of about 1900 with its tender: rods and valve gear that move as the real links do, and a cab with every valve and gauge. Sleeping, dining, saloon and luggage cars in varnished teak, fitted out inside: marquetry panels, buttoned velvet that shines along its edges, Persian carpets tied to fit, silk damask, laid tables, lamps, painted ceilings, beds, a piano. The whole train runs on a line that finds its own way over TerrainForge land, through cuttings, over banks and stone viaducts, with smoke and steam. It can be ridden: it runs from stop to stop or by hand, rocks on its springs, opens its doors, and people walk through every carriage while it moves; any other train can use the same system. Trail Island has a line round its shore with two halts and three viaducts: wait for the express, step in, walk through, or take the regulator. The locomotive also comes apart piece by piece in the order a fitter would take it, down to boiler tubes, firebox, pistons and valves, and goes back together. All drawn by code, with procedural finishes and a path-traced picture tool.",
     "status": "experimental",
     "crate": "foreplay-rail",
     "paths": [
@@ -2435,6 +2474,7 @@
       "rails",
       "BogieSpec",
       "EngineSpec",
+      "Apart",
       "Train",
       "Running",
       "Plan",

@@ -32,6 +32,12 @@ pub enum Hold {
     Glue,
     /// A tyre on its rim.
     Bead,
+    /// Heads chiselled off and driven out.
+    Rivet,
+    /// An iron tyre shrunk onto its wheel: it lets go when it is hot.
+    Shrunk,
+    /// Wheels and pins forced into place.
+    Press,
 }
 
 impl Hold {
@@ -39,7 +45,7 @@ impl Hold {
     #[must_use]
     pub fn tool(self) -> String {
         match self {
-            Self::Bolt(m) => format!("{} mm socket", match m { 0..=5 => 8, 6 => 10, 7..=8 => 12, 9..=10 => 14, 11..=12 => 17, 13..=14 => 19, _ => 24 }),
+            Self::Bolt(m) => format!("{} mm socket", match m { 0..=5 => 8, 6 => 10, 7..=8 => 12, 9..=10 => 14, 11..=12 => 17, 13..=14 => 19, 15..=18 => 24, 19..=22 => 32, 23..=27 => 36, _ => 46 }),
             Self::Screw => "screwdriver".into(),
             Self::Clip => "trim lever".into(),
             Self::Latch => "by hand".into(),
@@ -47,11 +53,14 @@ impl Hold {
             Self::Hem => "grinder and chisel".into(),
             Self::Glue => "cutting wire".into(),
             Self::Bead => "tyre machine".into(),
+            Self::Rivet => "chisel and punch".into(),
+            Self::Shrunk => "ring of gas flames".into(),
+            Self::Press => "wheel press".into(),
         }
     }
 
     const fn fast(self) -> bool {
-        matches!(self, Self::SpotWeld | Self::Hem | Self::Bead)
+        matches!(self, Self::SpotWeld | Self::Hem | Self::Bead | Self::Press)
     }
 }
 
@@ -132,6 +141,13 @@ fn centre(b: IVec3) -> Vec3 {
 /// Where two parts meet: boxes of `a` close to one of `b`.
 fn meet(a: &[IVec3], b: &HashSet<IVec3>, reach: f32) -> Vec<Vec3> {
     let r = (reach / BOX).ceil() as i32;
+    // most of a large part is nowhere near: leave that out first
+    let block = |p: &IVec3| *p >> 4;
+    let blocks: HashSet<IVec3> = b.iter().map(block).collect();
+    let a: Vec<IVec3> = a.iter().copied().filter(|p| r > 16 || (-1..=1).any(|x| (-1..=1).any(|y| (-1..=1).any(|z| blocks.contains(&(block(p) + IVec3::new(x, y, z))))))).collect();
+    if a.is_empty() {
+        return vec![];
+    }
     for r in 0..=r.max(12) {
         let hits: Vec<Vec3> = a
             .iter()
@@ -231,7 +247,7 @@ fn hosts(parts: &[Piece]) -> Vec<Option<u32>> {
 }
 
 /// Everything that holds the car together, one by one.
-fn fasten(parts: &[Piece], fixes: &[Fix], host: &[Option<u32>], grid: &[Vec<IVec3>], turn: &[f32]) -> Vec<Fastener> {
+fn fasten(car: &str, parts: &[Piece], fixes: &[Fix], host: &[Option<u32>], grid: &[Vec<IVec3>], turn: &[f32]) -> Vec<Fastener> {
     let index: HashMap<&str, usize> = parts.iter().enumerate().map(|(i, p)| (p.name.as_str(), i)).collect();
     let sets: Vec<HashSet<IVec3>> = grid.par_iter().map(|g| g.iter().copied().collect()).collect();
     let glass = |i: usize| matches!(&parts[i].role, Role::Sheet(m) if (2300.0..2650.0).contains(&m.density) && turn[i] < 7.0);
@@ -285,7 +301,9 @@ fn fasten(parts: &[Piece], fixes: &[Fix], host: &[Option<u32>], grid: &[Vec<IVec
             let (p, on) = (&parts[i], &parts[h as usize]);
             let name = rules::plain(&p.name);
             let lump = matches!(p.role, Role::Lump(..));
-            let (hold, most) = if name.contains(" tyre ") && !lump_word(&on.name, "tyre") {
+            let (hold, most) = if let Some((hold, most)) = rules::hold(car, &p.name) {
+                (hold, most)
+            } else if name.contains(" tyre ") && !lump_word(&on.name, "tyre") {
                 (Hold::Bead, 2)
             } else if ["belts", "belt", "fan belt", "letters", "whitewall"].iter().any(|w| name.ends_with(&format!(" {w} "))) || name.contains(" nuts ") {
                 // slips off, or is the fastener itself
@@ -338,7 +356,7 @@ impl Strip {
             })
             .collect();
         let first: Vec<f32> = book.iter().map(|b| b.1).collect();
-        let fasteners = fasten(parts, fixes, &host, &grid, &first);
+        let fasteners = fasten(car, parts, fixes, &host, &grid, &first);
         let mut held = vec![vec![]; n];
         let mut near: Vec<Vec<u32>> = vec![vec![]; n];
         for (k, f) in fasteners.iter().enumerate() {
@@ -445,7 +463,10 @@ impl Strip {
             g.iter().for_each(|b| full.entry(*b).or_default().push(i as u32));
         }
         let mut s = Self { cards: vec![], fasteners, order, turn, near };
-        let found: Vec<(Vec<u32>, Vec<u32>, Vec3, f32)> = (0..n).into_par_iter().map(|i| s.ways(i, parts, &grid[i], &full, &bench, &first)).collect();
+        let found: Vec<(Vec<u32>, Vec<u32>, Vec3, f32)> = {
+            let hinged: Vec<usize> = (0..n).filter(|&k| rules::opens(&parts[k].name) && bench[k].is_none()).collect();
+            (0..n).into_par_iter().map(|i| s.ways(i, parts, &grid[i], &full, &bench, &first, &hinged)).collect()
+        };
         for (c, (needs, opens, out, clear)) in cards.iter_mut().zip(found) {
             (c.needs, c.opens, c.out, c.clear) = (needs, opens, out, clear);
         }
@@ -485,7 +506,7 @@ impl Strip {
         self.cards.get(k).is_some_and(|c| c.bench == Some(i as u32))
     }
 
-    fn ways(&self, i: usize, parts: &[Piece], own: &[IVec3], full: &HashMap<IVec3, Vec<u32>>, bench: &[Option<u32>], first: &[f32]) -> (Vec<u32>, Vec<u32>, Vec3, f32) {
+    fn ways(&self, i: usize, parts: &[Piece], own: &[IVec3], full: &HashMap<IVec3, Vec<u32>>, bench: &[Option<u32>], first: &[f32], hinged: &[usize]) -> (Vec<u32>, Vec<u32>, Vec3, f32) {
         let n = parts.len();
         if let Some(h) = bench[i] {
             return (vec![h], vec![], Vec3::Y, 1.0);
@@ -545,7 +566,7 @@ impl Strip {
                 continue;
             }
             // anything that swings out of the way takes its own parts along
-            let hung = (0..n as u32).find(|&k| rules::opens(&parts[k as usize].name) && k as usize != i && bench[k as usize].is_none() && self.on_top(j, k, bench));
+            let hung = hinged.iter().map(|&k| k as u32).find(|&k| k as usize != i && self.on_top(j, k, bench));
             match hung {
                 Some(k) if parts[i].mass < 60.0 && over(k as usize) => opens.push(k),
                 _ => needs.push(j),
@@ -553,7 +574,7 @@ impl Strip {
         }
         // out of the cabin through the nearest door
         if (5.3..5.9).contains(&first[i]) {
-            let door = (0..n).filter(|&k| rules::opens(&parts[k].name) && lump_word(&parts[k].name, "door") && bench[k].is_none() && over(k) && stays[k]).min_by(|&a, &b| {
+            let door = hinged.iter().copied().filter(|&k| lump_word(&parts[k].name, "door") && over(k) && stays[k]).min_by(|&a, &b| {
                 let d = |k: usize| parts[k].mesh.points.iter().step_by(97).map(|p| p.distance_squared(middle)).fold(f32::MAX, f32::min);
                 d(a).total_cmp(&d(b))
             });
@@ -573,6 +594,13 @@ impl Strip {
             return true;
         }
         self.turn[j as usize] < self.turn[k as usize] && self.near[j as usize].iter().all(|&m| m == k || bench[m as usize] == Some(k) || (self.turn[m as usize] < self.turn[k as usize] && self.near[m as usize].contains(&k)))
+    }
+
+    /// Page of the parts book and turn of a part by its name, when the book knows it. Low turns
+    /// come off first.
+    #[must_use]
+    pub fn known(car: &str, name: &str) -> Option<(u8, f32)> {
+        rules::look(car, name)
     }
 
     #[must_use]

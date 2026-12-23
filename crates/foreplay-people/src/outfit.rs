@@ -54,6 +54,9 @@ pub struct Outfit {
     pub hair: Hair,
     /// No shoes: the feet show, with toes and nails.
     pub barefoot: bool,
+    /// Nothing painted on: skin all over, for clothes with a mesh of their
+    /// own. See [`Outfit::base_body`].
+    pub plain: bool,
 }
 
 fn srgb(c: u32) -> [f32; 3] {
@@ -102,6 +105,19 @@ impl Outfit {
                 _ => Hair::Long,
             },
             barefoot: false,
+            plain: false,
+        }
+    }
+
+    /// The same hair on the bare base body: even skin from neck to toes and
+    /// no painted clothes, for real clothes to go over. The body underneath
+    /// is smooth like a doll's, without intimate detail.
+    #[must_use]
+    pub fn base_body(self) -> Self {
+        Self {
+            barefoot: true,
+            plain: true,
+            ..self
         }
     }
 
@@ -160,6 +176,9 @@ impl Outfit {
                     } else {
                         Region::Skin
                     };
+                }
+                if self.plain {
+                    return Region::Skin;
                 }
                 if has("foot")
                     || has("ball")

@@ -22,8 +22,11 @@ modules, corner and roof rules), written fresh for our model:
 4. **Crowns.** `cross_vault` is two barrel vaults crossing: four arched gables with valleys on the
    diagonals, the Art Deco crown tier. Stacked smaller and higher, they nest like a sunburst.
    `square_lathe` turns a profile with square rings for ziggurats and needles.
-5. **Far towers.** Blocks of street towers far from the eye are one slab per side and tier; the
-   shader draws their windows. Near ones get every window as a piece.
+5. **Modelled walls.** `facade.rs` cuts one bay of wall as real relief (`Cut`: fluted or reeded
+   piers, sunk or carved panels, arches, hoods and keystones, sashes, storefronts). Far buildings
+   place a bay as one tile with coarser levels; near ones get the same bay as closed pieces that
+   can fall. Cornices with brackets, string courses, fire escapes, water tanks and roof machines
+   come from the same module. No wall is a picture of a wall.
 
 The Guggenheim is lofted instead: `loft` sweeps a changing section (slab, leaning band, slot,
 parapet) round the vertical. The total turning angle is solved so that the ramp's sloped middle
@@ -37,9 +40,17 @@ photographs. Tests hold the published ones within 2 % (windows within 5 %).
 ## The city between the landmarks
 
 `skyline_street.rs` lays the ordinary buildings: fourteen kinds (`TowerKind`), each with its own
-plan, structure, windows, stone and roof, in three grades of detail (`Detail`): far (one slab a
-side, windows drawn by the renderer after `Pattern`), walls (every window a piece) and whole
+plan, structure, windows, stone and roof, in two grades of detail (`Detail`): `Skin` (modelled
+walls and roofs, rooms drawn behind the glass by the shader) and `Whole`
 (frame and core inside, passes the demolition check). `examples/skyline/city.rs` plans the blocks:
 tall on the avenues, brownstone rows, tenements and lofts in the side streets, now and then a tower
 on a plaza. Views: `rockefeller_side`; `rockefeller_rubble` draws the end of a recorded fall from
-close by.
+close by. `rockefeller_rubble_close` stands on the heap, and
+`rockefeller_steel` lifts the loose concrete off a bowl of it to show the frame.
+
+## After the fire
+
+`burnt.rs` turns a clean piece into what a fire leaves: `melted` steel sags, tears and drips by its
+heat; `broken` concrete and stone lose corners and faces, and reinforcing bars stick out. The
+shapes are shared: pieces of about one size use one of four (`examples/skyline/ruin.rs`). This is
+the look of the end state, worked out from each piece's size and seed, not a heat simulation.

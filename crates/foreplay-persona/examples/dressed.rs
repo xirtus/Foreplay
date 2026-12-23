@@ -442,7 +442,9 @@ fn main() {
     let text = |k: &str| a.iter().filter_map(|s| s.split_once('=')).find(|p| p.0 == k).map(|p| p.1);
     let num = |k: &str, or: f32| text(k).map_or(or, |v| v.parse::<f32>().expect("number"));
     let member = cast_member(text("who").unwrap_or("Luca")).expect("cast member");
-    let person = cast_person(member).expect("person");
+    let mut person = cast_person(member).expect("person");
+    // The clothes are real, so nothing is painted on the skin.
+    person.set_outfit(person.outfit.base_body());
     if text("list").is_some() {
         CLOSET.iter().for_each(|g| println!("{}", g.name));
         CLOSE.iter().for_each(|g| println!("{}", g.name));
