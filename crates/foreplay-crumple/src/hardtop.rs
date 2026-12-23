@@ -6,6 +6,7 @@ use crate::chassis::Coupe;
 use crate::kit::{Bench, Finish, boxed, laminated, resample, rod, toughened, turned};
 use crate::shape::{Curve, Mesh, ease, path};
 use crate::tailor::*;
+use crate::vehicle::Matter;
 use crate::works::{bead, beam, bench_seat, rim_of};
 use bevy_math::Vec3;
 
@@ -39,6 +40,8 @@ pub(crate) struct Cut {
     /// The post of the little window ahead of the door glass, if there is one: foot and head, x and z.
     pub vent: Option<[[f32; 2]; 2]>,
     pub over: Finish,
+    /// What the panels are made of, and how thick they are in millimetres.
+    pub cloth: (fn() -> Matter, f32),
     /// Bright metal along the edges of glass and arches.
     pub bright: bool,
 }
@@ -69,8 +72,10 @@ impl Cut {
     pub fn dress(&self, b: &mut Bench) -> Skins {
         let f = self.coupe.form;
         let r = |p: Vec3| f.r(p);
-        let (mild, hot) = (mild(), hot());
-        let all = f.half(self.cell, 0.16, 1.42, self.wide).drop(|p| (self.arch)(r(p))).keep(|p| { let q = r(p); (self.low)(q.x) - q.z });
+        let ((cloth, mm), hot) = (self.cloth, hot());
+        let mild = cloth();
+        let lowest = (0..50).map(|i| (self.low)(0.1 * i as f32) - 0.03).fold(0.16, f32::min);
+        let all = f.half(self.cell, lowest, 1.42, self.wide).drop(|p| (self.arch)(r(p))).keep(|p| { let q = r(p); (self.low)(q.x) - q.z });
         let glass = |q: Vec3| (self.screen)(q).min((self.rear)(q)).min((self.glass)(q)).min((self.quarter)(q));
         let body = all.drop(|p| glass(r(p)));
         let zone = |z: Zone| body.keep(|p| z(r(p)) + GAP);
@@ -83,15 +88,15 @@ impl Cut {
         let c = &self.coupe;
         let mid = 0.5 * (c.wall + c.post);
         b.stage = 7;
-        b.sheet("front wing ~", fold(rest.keep(|p| r(p).x - mid), 0.002, 0.014), Finish::Paint, 0.9, 13.0 * c.kg, &mild);
-        b.sheet("scuttle panel", fold(zone(self.scuttle), 0.002, 0.012).both(), Finish::Paint, 0.9, 4.0 * c.kg, &mild);
-        b.sheet("sill panel ~", fold(sill, 0.0015, 0.010), Finish::Paint, 0.9, 3.0 * c.kg, &mild);
+        b.sheet("front wing ~", fold(rest.keep(|p| r(p).x - mid), 0.002, 0.014), Finish::Paint, mm, 13.0 * c.kg, &mild);
+        b.sheet("scuttle panel", fold(zone(self.scuttle), 0.002, 0.012).both(), Finish::Paint, mm, 4.0 * c.kg, &mild);
+        b.sheet("sill panel ~", fold(sill, 0.0015, 0.010), Finish::Paint, mm, 3.0 * c.kg, &mild);
         b.stage = 5;
-        b.sheet("roof", roof.clone().hem(0.002, 0.016, seam).both(), self.over, 0.9, 19.0 * c.kg, &mild);
-        b.sheet("quarter panel ~", rest.keep(|p| mid - r(p).x).hem(0.002, 0.014, seam), Finish::Paint, 0.9, 24.0 * c.kg, &mild);
+        b.sheet("roof", roof.clone().hem(0.002, 0.016, seam).both(), self.over, mm, 19.0 * c.kg, &mild);
+        b.sheet("quarter panel ~", rest.keep(|p| mid - r(p).x).hem(0.002, 0.014, seam), Finish::Paint, mm, 24.0 * c.kg, &mild);
         let deck = zone(self.deck);
         if !deck.tris.is_empty() {
-            b.sheet("deck panel", fold(deck, 0.002, 0.012).both(), Finish::Paint, 0.9, 4.0 * c.kg, &mild);
+            b.sheet("deck panel", fold(deck, 0.002, 0.012).both(), Finish::Paint, mm, 4.0 * c.kg, &mild);
         }
         // under the roof: one lining from screen to rear window, down over the pillars
         let lining = roof.keep(|p| { let q = r(p); (c.belt + 0.02 - q.z).max(q.x - c.quarter[2][0] - 0.05) });
@@ -102,13 +107,13 @@ impl Cut {
             let (x0, x1) = m.points.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(r(*p).x), b.max(r(*p).x)));
             let xm = x0 + (x1 - x0) * cross;
             let ribs = |q: Vec3| (-(z(q) + 0.080)).min(((q.y - 0.10 - 0.42 * ((q.x - xm) / (x1 - x0)).abs()).abs() - 0.032).min((q.x - xm).abs() - 0.035));
-            b.sheet(&format!("{n} frame"), m.clone().offset(-0.018).keep(|p| { let q = r(p); ribs(q).max(z(q) + 0.012) }).hem(0.004, 0.008, |p| p.x.abs() > 1e-4).both(), Finish::Paint, 0.9, kg * 0.45 * c.kg, &mild);
-            b.sheet(n, fold(m, 0.002, 0.014).both(), Finish::Paint, 0.9, kg * c.kg, &mild);
+            b.sheet(&format!("{n} frame"), m.clone().offset(-0.018).keep(|p| { let q = r(p); ribs(q).max(z(q) + 0.012) }).hem(0.004, 0.008, |p| p.x.abs() > 1e-4).both(), Finish::Paint, mm, kg * 0.45 * c.kg, &mild);
+            b.sheet(n, fold(m, 0.002, 0.014).both(), Finish::Paint, mm, kg * c.kg, &mild);
         }
 
         b.stage = 6;
         let leaf = zone(self.door);
-        b.sheet("front door ~", fold(leaf.clone(), 0.002, 0.022), Finish::Paint, 0.9, 17.0 * c.kg, &mild);
+        b.sheet("front door ~", fold(leaf.clone(), 0.002, 0.022), Finish::Paint, mm, 17.0 * c.kg, &mild);
         // the casing leans in to an arm rest, with a roll along the top
         let (x0, x1) = leaf.points.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(r(*p).x), b.max(r(*p).x)));
         let (rest_z, belt) = (c.floor + 0.385, c.belt);
@@ -125,8 +130,10 @@ impl Cut {
         b.sheet("door casing ~", casing.map(pressed).hem(0.004, 0.014, |_| true), Finish::Leather, 2.0, 4.0, &plastic());
         let at = |x: f32, z: f32, d: f32| f.side(x, z, -d);
         let zb = c.floor + 0.33;
-        b.sheet("door beam ~", beam(&[at(x0 + 0.06, zb, 0.050), at(0.5 * (x0 + x1), zb, 0.044), at(x1 - 0.05, zb, 0.050)], 0.014, 0.045), Finish::Under, 1.5, 6.0, &hot);
-        b.sheet("window lift ~", beam(&[at(x0 + 0.30, belt - 0.10, 0.045), at(x1 - 0.12, belt - 0.10, 0.045)], 0.008, 0.016), Finish::Under, 1.5, 2.2, &hot);
+        // bars follow the panel they stiffen
+        let run = |a: f32, z: f32, h: f32, d: f32| (0..=8).map(|i| at(a + (z - a) * i as f32 / 8.0, h, d)).collect::<Vec<_>>();
+        b.sheet("door beam ~", beam(&run(x0 + 0.06, x1 - 0.05, zb, 0.047), 0.014, 0.045), Finish::Under, 1.5, 6.0, &hot);
+        b.sheet("window lift ~", beam(&run(x0 + 0.30, x1 - 0.12, belt - 0.10, 0.045), 0.008, 0.016), Finish::Under, 1.5, 2.2, &hot);
         // pull, winder and lock on the casing
         let inner = |x: f32, z: f32, d: f32| f.side(x, z, -0.058 - d);
         let w = inner(x0 + 0.33, rest_z + 0.075, 0.004);

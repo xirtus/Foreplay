@@ -169,10 +169,10 @@ impl Mid {
             ("front lower rail ~", "scuttle lower beam", 0.07, 43.0), ("front upper rail ~", "scuttle leg ~", 0.07, 36.0), ("scuttle leg ~", "scuttle lower beam", 0.06, 29.0), ("scuttle leg ~", "scuttle upper beam", 0.12, 29.0),
             ("scuttle lower beam", "main rail ~", 0.09, 47.0), ("hinge post ~", "main rail ~", 0.09, 36.0), ("hinge post ~", "sill rail ~", 0.08, 25.0), ("hinge post ~", "scuttle upper beam", 0.10, 36.0),
             ("floor cross beam 1", "main rail ~", 0.10, 25.0), ("floor cross beam 2", "main rail ~", 0.10, 25.0), ("tunnel rail ~", "scuttle lower beam", 0.07, 22.0), ("tunnel rail ~", "rear bulkhead lower beam", 0.07, 22.0), ("tunnel rail ~", "floor cross beam 1", 0.04, 18.0), ("tunnel rail ~", "floor cross beam 2", 0.04, 18.0),
-            ("rear bulkhead lower beam", "main rail ~", 0.09, 47.0), ("lock post ~", "main rail ~", 0.09, 36.0), ("lock post ~", "sill rail ~", 0.08, 25.0), ("lock post ~", "rear bulkhead upper beam", 0.12, 32.0), ("hoop frame", "lock post ~", 0.15, 32.0), ("hoop frame", "rear bulkhead upper beam", 0.14, 29.0),
+            ("rear bulkhead lower beam", "main rail ~", 0.09, 47.0), ("lock post ~", "main rail ~", 0.09, 36.0), ("lock post ~", "sill rail ~", 0.08, 25.0), ("lock post ~", "rear bulkhead upper beam", 0.12, 32.0), ("hoop frame", "lock post ~", 0.23, 32.0), ("hoop frame", "rear bulkhead upper beam", 0.14, 29.0),
             ("rear lower rail ~", "rear bulkhead lower beam", 0.07, 43.0), ("rear upper rail ~", "rear bulkhead upper beam", 0.09, 36.0), ("rear brace ~", "rear lower rail ~", 0.06, 25.0), ("rear brace ~", "rear upper rail ~", 0.06, 25.0),
             ("tail crossmember", "rear upper rail ~", 0.09, 25.0), ("tail upright ~", "rear lower rail ~", 0.06, 22.0), ("tail upright ~", "rear upper rail ~", 0.06, 22.0), ("engine cradle front", "rear lower rail ~", 0.06, 32.0), ("engine cradle rear", "rear lower rail ~", 0.07, 32.0),
-            ("screen pillar ~", "hinge post ~", 0.07, 29.0),
+            ("screen pillar ~", "hinge post ~", 0.12, 29.0),
         ] {
             b.weld(x, y, reach, 0.020, kn * s);
         }
@@ -413,14 +413,33 @@ impl Coupe {
     /// Engine, gearbox, axles, tank, exhaust and what sits under the hood. The engine stands
     /// `set` behind the axle; `paint` says how each of its parts is finished.
     pub fn works(&self, b: &mut Bench, set: f32, size: f32, paint: impl Fn(&str, Finish) -> Finish, disc: bool) {
+        self.power(b, set, size, paint);
+        self.bay(b, set);
+        self.front_legs(b, disc);
+        self.live_axle(b, size);
+        self.mounts(b);
+        self.exhausts(b, set);
+        self.tank(b);
+    }
+
+    /// The shared vee-eight with its gearbox.
+    pub fn power(&self, b: &mut Bench, set: f32, size: f32, paint: impl Fn(&str, Finish) -> Finish) {
         let f = self.form;
         let c = |x: f32, y: f32, z: f32| f.c(x, y, z);
-        let (ax, rx, w, fl, ry, hub) = (f.axle, f.rear, self.wall, self.floor, self.rails, self.tyre.hub);
+        let (ax, w, fl) = (self.form.axle, self.wall, self.floor);
         b.stage = 4;
         let crank = c(ax + set, 0.0, fl + 0.195);
         motor(b, |d| crank + d * size, size * size * size * 0.86, &[], paint);
         let (g0, g1) = (ax + set + 0.29 * size, w + 0.46);
         b.lump("gearbox", turned(c(g0, 0.0, fl + 0.180), -Vec3::Z, &[[0.0, 0.0], [0.0, 0.175], [0.10, 0.165], [0.19, 0.125], [0.44, 0.108], [0.50, 0.075], [g1 - g0, 0.055], [g1 - g0, 0.0]], 36).with(&boxed(c(g0 + 0.31, 0.0, fl + 0.075), [0.125, 0.032, 0.14], 0.015)), Finish::Alloy, 58.0 * size * size, "engine");
+    }
+
+    /// Radiator, battery, servo, heater and wiper motor.
+    pub fn bay(&self, b: &mut Bench, set: f32) {
+        let f = self.form;
+        let c = |x: f32, y: f32, z: f32| f.c(x, y, z);
+        let (ax, w, fl, ry) = (f.axle, self.wall, self.floor, self.rails);
+        b.stage = 4;
         radiator(b, c(self.front + 0.062, 0.0, 0.5 * (self.brow + fl + 0.10)), [0.335, 0.5 * (self.brow - fl - 0.10) - 0.045], 0.0, 17.0);
         let (rt, rb) = (self.brow - 0.10, fl + 0.20);
         b.rides("radiator hoses", Mesh::tube(&path(&[c(self.front + 0.085, 0.27, rt), c(self.front + 0.16, 0.22, rt + 0.01), c(ax + set - 0.30, 0.10, rt - 0.03)], 0.01), 0.020, 16).with(&Mesh::tube(&path(&[c(self.front + 0.085, -0.27, rb), c(self.front + 0.17, -0.20, rb), c(ax + set - 0.30, -0.10, rb + 0.06)], 0.01), 0.022, 16)), Finish::Rubber, 2.4, "radiator");
@@ -440,6 +459,16 @@ impl Coupe {
         b.bolt_once("heater box", "bulkhead", c(w - 0.006, -0.20, self.cowl - 0.20), 6.0);
         b.bolt_once("heater box", "bulkhead", c(w - 0.006, -0.42, self.cowl - 0.24), 6.0);
         b.bolt_once("wiper motor", "bulkhead", c(w, 0.10, self.cowl - 0.11), 5.0);
+        b.bolt_once("radiator", "radiator support", c(self.front + 0.02, 0.335, rt), 6.0);
+        b.bolt_once("radiator", "radiator support", c(self.front + 0.02, -0.335, rt), 6.0);
+        b.bolt("radiator", "radiator support", c(self.front + 0.02, 0.335, rb), 6.0);
+    }
+
+    /// Two wishbones and a coil at each front wheel, and the steering box.
+    pub fn front_legs(&self, b: &mut Bench, disc: bool) {
+        let f = self.form;
+        let c = |x: f32, y: f32, z: f32| f.c(x, y, z);
+        let (ax, fl, ry, hub) = (f.axle, self.floor, self.rails, self.tyre.hub);
         // legs
         let to = c(ax, self.track[0] * 0.5, hub);
         b.stage = 3;
@@ -455,7 +484,13 @@ impl Coupe {
         for x in [0.17, 0.26] {
             b.bolt_once("steering box", "front rail left", c(ax + x, ry - 0.045, fl + 0.190), 14.0);
         }
-        // a live axle on leaves; its shaft slides in the gearbox, so it never props the engine
+    }
+
+    /// A live axle on leaves; its shaft slides in the gearbox, so it never props the engine.
+    pub fn live_axle(&self, b: &mut Bench, size: f32) {
+        let f = self.form;
+        let c = |x: f32, y: f32, z: f32| f.c(x, y, z);
+        let (rx, fl, ry, hub, g1) = (f.rear, self.floor, self.rails, self.tyre.hub, self.wall + 0.46);
         let r = c(rx, 0.0, hub);
         let half = self.track[1] * 0.5;
         b.lump("rear axle", rod(r - Vec3::X * (half - 0.07), r + Vec3::X * (half - 0.07), 0.038).with(&blob(Vec3::new(0.145, 0.135, 0.140)).moved(r)).with(&turned(r + Vec3::Z * 0.10, Vec3::Z, &[[0.0, 0.095], [0.08, 0.062], [0.17, 0.048], [0.18, 0.0]], 28)).with(&boxed(r - Vec3::Z * 0.125, [0.095, 0.095, 0.012], 0.010)), Finish::Black, 74.0 * size, "rear axle");
@@ -480,10 +515,23 @@ impl Coupe {
         let (d0, d1) = (r + Vec3::new(ry - 0.02, -0.050, -0.07), r + Vec3::new(ry - 0.10, 0.225, 0.075));
         b.inner("rear damper ~", rod(d0, d0.lerp(d1, 0.6), 0.024).with(&rod(d0, d1, 0.008)), Finish::Black, 1.8, "rear axle");
         b.inner("rear brake ~", turned(r + Vec3::X * (half - 0.085), Vec3::X, &[[0.0, 0.0], [0.0, 0.130], [0.012, 0.135], [0.065, 0.131], [0.070, 0.118], [0.072, 0.0]], 64), Finish::Iron, 12.0, "rear axle");
+    }
+
+    pub fn mounts(&self, b: &mut Bench) {
+        let f = self.form;
+        let c = |x: f32, y: f32, z: f32| f.c(x, y, z);
+        let (ax, w, fl, ry) = (f.axle, self.wall, self.floor, self.rails);
         b.bolt("engine block", "front crossmember", c(ax + 0.03, 0.14, fl + 0.050), 18.0);
         b.bolt_once("gearbox", "gearbox crossmember", c(w + 0.32, 0.0, fl + 0.055), 14.0);
         b.bolt("gearbox crossmember", "front torque box ~", c(w + 0.31, ry + 0.03, fl), 14.0);
-        // two lines of exhaust
+    }
+
+    /// Two lines of exhaust.
+    pub fn exhausts(&self, b: &mut Bench, set: f32) {
+        let f = self.form;
+        let c = |x: f32, y: f32, z: f32| f.c(x, y, z);
+        let (ax, rx, w, fl, hub) = (f.axle, f.rear, self.wall, self.floor, self.tyre.hub);
+        b.stage = 3;
         for (n, s) in [("left", 1.0f32), ("right", -1.0)] {
             let lump = format!("exhaust {n}");
             let (y, z) = (0.285 * s, fl - 0.028);
@@ -497,14 +545,18 @@ impl Coupe {
             b.bolt("silencer ~", if x < 0.0 { "front floor" } else { "rear floor" }, c(self.post + x, 0.285, fl), 3.0);
         }
         b.bolt("tail pipe ~", "rear crossmember", c(rx + 0.52, 0.40, self.boot - 0.09), 2.0);
+    }
+
+    pub fn tank(&self, b: &mut Bench) {
+        let f = self.form;
+        let c = |x: f32, y: f32, z: f32| f.c(x, y, z);
+        let (rx, ry) = (f.rear, self.rails);
+        b.stage = 3;
         let (tx, tz) = ((rx + 0.70).min(self.back - 0.300), self.boot - 0.108);
         b.lump("fuel tank", boxed(c(tx, 0.0, tz), [ry - 0.075, 0.062, 0.21], 0.03).with(&Mesh::tube(&path(&[c(tx + 0.18, 0.0, tz + 0.02), c(self.back - 0.10, 0.0, self.boot - 0.02), c(self.back - 0.03, 0.0, self.boot + 0.06)], 0.015), 0.022, 16)), Finish::Black, 48.0, "fuel tank");
         for x in [-0.08, 0.14] {
             b.bolt("fuel tank", "boot floor", c(tx + x, 0.20, self.boot - 0.035), 7.0);
         }
-        b.bolt_once("radiator", "radiator support", c(self.front + 0.02, 0.335, rt), 6.0);
-        b.bolt_once("radiator", "radiator support", c(self.front + 0.02, -0.335, rt), 6.0);
-        b.bolt("radiator", "radiator support", c(self.front + 0.02, 0.335, rb), 6.0);
     }
 
     fn tail_pipe(&self) -> [f32; 3] {

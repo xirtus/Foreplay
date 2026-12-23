@@ -52,4 +52,5 @@ garage! {
     gingham
     paisley
     velvet
+    charmeuse
 }
