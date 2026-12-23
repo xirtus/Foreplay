@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Tents, poles, ropes, loads and people. Cloth moves in the wind between the points that hold it.
-struct In { @location(0) p: vec3f, @location(1) n: vec3f, @location(2) uv: vec2f, @location(3) c: vec4f, @location(4) k: vec4f } // c.a: how freely it hangs; k: kind, tint, seed, 0
-struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) n: vec3f, @location(2) uv: vec2f, @location(3) c: vec4f, @location(4) @interpolate(flat) k: vec4f }
+struct In { @location(0) p: vec3f, @location(1) n: vec3f, @location(2) uv: vec2f, @location(3) c: vec4f, @location(4) k: vec4f } // c.a: how freely it hangs; k: kind, tint, seed, wet sand on it 0..1
+struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) n: vec3f, @location(2) uv: vec2f, @location(3) c: vec4f, @location(4) @interpolate(flat) k: vec4f, @location(5) mud: f32 }
 
 fn flap(p: vec3f, n: vec3f, free: f32) -> array<vec3f, 2> {
     if (free <= 0. || g.ripple.w <= 0.) { return array<vec3f, 2>(p, n); }
@@ -15,7 +15,7 @@ fn flap(p: vec3f, n: vec3f, free: f32) -> array<vec3f, 2> {
     let dir = normalize(vec3f(n.x * .5, abs(n.y) + .15, n.z * .5) * 1. + w * .35); let grad = w * slope + vec3f(-w.z, .6, w.x) * side;
     return array<vec3f, 2>(p + dir * d + w * .05 * amp, normalize(n - (grad - n * dot(grad, n)) * up));
 }
-@vertex fn vs_things(i: In) -> V { let q = flap(i.p, i.n, i.c.a); return V(g.vp * vec4f(q[0], 1.), q[0], q[1], i.uv, i.c, i.k); }
+@vertex fn vs_things(i: In) -> V { let q = flap(i.p, i.n, i.c.a); return V(g.vp * vec4f(q[0], 1.), q[0], q[1], i.uv, i.c, i.k, i.k.w); }
 @vertex fn vs_sun(i: In) -> @builtin(position) vec4f { return g.sun_vp * vec4f(flap(i.p, i.n, i.c.a)[0], 1.); }
 struct Which { k: vec4u }
 @group(1) @binding(0) var<uniform> dome: Which;
@@ -56,12 +56,17 @@ fn cloth(uv: vec2f, tint: u32, seed: f32, base: vec3f, px: f32) -> vec3f {
             let near = smoothstep(.012, .002, px); let a = noise(q.xz * 9.1 + q.y * 5.3); let b = noise(q.xz * 57. + q.y * 41.); c = g.sand.rgb * (.74 + .20 * a.x + .30 * (b.x - .5) * near) * mix(.72, 1., sat(n.y * .8 + .4)); n = normalize(n + (vec3f(b.y, b.z, b.w) - .5) * (.55 * near + .1) + (vec3f(a.y, a.z, a.w) - .5) * .35); }
         default: { shiny = .06; }
     }
+    // wet sand clings: thick where it was deep, in splashes at its edge, and it shines while it is wet
+    if (v.mud > .01) {
+        let a = noise(vec2f(q.x * 1.3 + q.z, q.y - q.z * .6) * 4.7); let b = noise(vec2f(q.x + q.z * 1.4, q.y * 1.2) * 31. + a.xy); let much = smoothstep(.38, .62, v.mud + (a.x - .5) * .45 + (b.y - .5) * .55); let near = smoothstep(.01, .0015, px);
+        c = mix(c, g.sand.rgb * vec3f(.40, .37, .38) * (.72 + .5 * a.z + .3 * (b.x - .5) * near), much * .94); n = normalize(n + (vec3f(b.x, b.z, b.w) - .5) * .34 * much * near); shiny = mix(shiny, .20 + .25 * a.w, much); thin *= 1. - much;
+    }
     // sand settles on whatever faces up or into the wind
     let lay = g.side.w * smoothstep(.35, .95, n.y + .45 * dot(n, vec3f(-g.wind.x, 0., -g.wind.y)) + (f.z - .5) * .7 + (f.w - .5) * .4) * select(1., .25, kind >= 7u || (kind == 0u && v.k.y > 7.5)); c = mix(c, g.sand.rgb * .95, lay * .92);
     let d = deep(v.p); let through = sun_through(d.x); let below = sky_through(d.y); let sh = dune_shade(v.p, .1) * sun_open(v.p, n * select(1., -1., dot(n, g.sun.xyz) < 0. && thin > 0.), v.pos.xy); let open = mix(.05, 1., sky_open(v.p, n, v.pos.xy));
     let nl = dot(n, g.sun.xyz); let sun = g.sun_c.rgb * through * sh; var o = c * sun * max(nl, 0.) + c / PI * sky_light(n) * below * open;
     o += c * vec3f(1.2, .75, .45) * sun * max(-nl, 0.) * thin * .30; // light through the weave
-    let half = normalize(view + g.sun.xyz); if (shiny > 0.) { o += sun * mix(vec3f(.04), c, step(.5, shiny)) * pow(sat(dot(n, half)), 60.) * 5. * shiny + sky_at(reflect(-view, n)) * mix(vec3f(.02), c, step(.5, shiny)) * shiny * open * .7 * below; }
+    let half = normalize(view + g.sun.xyz); if (shiny > 0.) { o += sun * mix(vec3f(.04), c, step(.5, shiny)) * pow(sat(dot(n, half)), 60.) * 5. * shiny + sky_at(reflect(-view, n)) * mix(vec3f(.02 + .5 * v.mud * pow(1. - sat(dot(n, view)), 5.)), c, step(.5, shiny)) * shiny * open * .7 * below; }
     if (kind == 0u || kind == 8u) { o += (sun * .5 + g.above.rgb * below * open * .3) * vec3f(.055, .045, .036) * pow(1. - sat(dot(n, view)), 3.); } // stray hairs catch the light
     return vec4f(o, dist);
 }

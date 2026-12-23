@@ -15,9 +15,11 @@ fn depth_here(x: vec2f, d: f32) -> f32 {
 fn lay(x: vec2f, cell: f32, grain: f32, edge: f32) -> f32 {
     var h = ground(x, grain); if (grain > 3.) { return h.x; }
     let st = textureSampleLevel(state_t, lin_s, field_uv(x), 0.);
-    if (cell < .06 && edge > 0.) { h.x += ripples(x, textureSampleLevel(flow_t, lin_s, field_uv(x), 0.).x, g.ripple.x, vec2f(cell, 0.), vec2f(0., cell), g.wind.w).x * ripple_room(st, length(h.yz)) * g.ripple.y * edge; }
+    if (cell < .06 && edge > 0.) { h.x += ripples(x, textureSampleLevel(flow_t, lin_s, field_uv(x), 0.).x, g.ripple.x, vec2f(cell, 0.), vec2f(0., cell), g.wind.w).x * ripple_room(st, length(h.yz)) * dry(x) * g.ripple.y * edge; }
     return stone(h, x, depth_here(x, st.w)).h.x;
 }
+//{ cover
+//} cover
 @vertex fn vs_ground(@location(0) c: vec2f) -> V {
     let cell = ring.at.z; let x = ring.at.xy + c * cell; let half = ring.at.w; var h: f32;
     if (max(abs(c.x), abs(c.y)) > half - .5) {
@@ -25,6 +27,7 @@ fn lay(x: vec2f, cell: f32, grain: f32, edge: f32) -> f32 {
         var a = vec2f(0.); if (abs(c.x) > half - .5) { a.y = abs(c.y) % 2.; } else { a.x = abs(c.x) % 2.; }
         h = lay(x + a * cell, cell, cell * 2., 0.); if (a.x + a.y > .5) { h = .5 * (h + lay(x - a * cell, cell, cell * 2., 0.)); }
     } else { h = lay(x, cell, cell, smoothstep(1., .75, max(abs(c.x), abs(c.y)) / half * select(.5, 1., cell > .03))); }
+    //@ level
     // the ball of the earth
     let d = length(x - g.eye.xz); let p = vec3f(x.x, h - d * d / 12.7e6, x.y); return V(g.vp * vec4f(p, 1.), p);
 }
@@ -68,6 +71,7 @@ fn prints(x: vec2f, px: f32) -> vec3f {
 }
 
 @fragment fn fs_ground(v: V) -> @location(0) vec4f {
+    //@ first
     let x = v.p.xz; let gx = dpdx(x); let gy = dpdy(x); let to = g.eye.xyz - v.p; let dist = length(to); let view = to / dist; let px = dist * g.res.w;
     let long = max(length(gx), length(gy)); let h = ground(x, max(px * 1.5, min(long, px * 6.))); let uv = field_uv(x); let lod = max(log2(px * 2. / g.field.y), 0.);
     let st = textureSampleGrad(state_t, lin_s, uv, gx / g.field.x, gy / g.field.x); let fl = textureSampleGrad(flow_t, lin_s, uv, gx / g.field.x, gy / g.field.x);
@@ -75,7 +79,7 @@ fn prints(x: vec2f, px: f32) -> vec3f {
     if (near_camp) { let d = textureSampleLevel(drift_t, edge_s, (x - g.drift.xy) / g.drift.z, 0.); air = min(air, d.y * 1.2) ; slid = max(slid, d.z * 2.); still = max(still, d.w); depth = depth_here(x, depth); }
     let slope = length(h.yz); let rock = stone(h, x, depth); var s = rock.h.yz; let bare = 1. - smoothstep(.02, .16, depth); let face = smoothstep(.50, .62, slope) * (1. - bare);
     // ripples a hand wide, and long low ones that a man steps over
-    let room = ripple_room(vec4f(0., still, 0., depth), slope) * g.ripple.y * (1. - trod); var crest = 0.; var small = vec4f(0.);
+    let room = ripple_room(vec4f(0., still, 0., depth), slope) * dry(x) * g.ripple.y * (1. - trod); var crest = 0.; var small = vec4f(0.);
     let patchy = .55 + .75 * noise(x / 17.).y;
     if (room > .01) {
         small = ripples(x, fl.x, g.ripple.x, gx, gy, g.wind.w) * room * patchy; s += small.yz; crest = small.w;
@@ -104,10 +108,11 @@ fn prints(x: vec2f, px: f32) -> vec3f {
         if (rock.much > 0.) { let e = .06 + px; let r = grainy(x, 5., foot).x * .8 + grainy(x, 1.4, foot).z * .3; let rx = grainy(x + vec2f(e, 0.), 5., foot).x * .8 + grainy(x + vec2f(e, 0.), 1.4, foot).z * .3; let rz = grainy(x + vec2f(0., e), 5., foot).x * .8 + grainy(x + vec2f(0., e), 1.4, foot).z * .3; s += vec2f(rx - r, rz - r) / e * .30 * rock.much; }
     }
 
-    let n0 = normalize(vec3f(-h.y, 1., -h.z)); let n1 = normalize(vec3f(-s.x, 1., -s.y)); let z = grains(v.p, n1, px); let n = z.n;
+    //@ colour
+    let n0 = normalize(vec3f(-h.y, 1., -h.z)); let n1 = normalize(vec3f(-s.x, 1., -s.y)); var z = grains(v.p, n1, px); let n = z.n;
     c *= 1. + z.tone * .38;
     let d = deep(v.p); let through = sun_through(d.x); let below = sky_through(d.y);
-    var sh = shade_above(x, 0., px); if (near_camp) { sh *= sun_open(v.p, n0, v.pos.xy); }
+    var sh = shade_above(x, 0., px) * sun_past(v.p); if (near_camp || REALM) { sh *= sun_open(v.p, n0, v.pos.xy); }
     // footprints and small drifts shade themselves
     if (near_camp && px < .05 && sh > 0.) {
         let l = normalize(g.sun.xz); let h0 = quick_height(x, .01); let up = max(g.sun.w, dot(h.yz, l) + .04); var w = 1.; for (var i = 0; i < 9; i++) { let t = .045 * pow(1.45, f32(i)); w = min(w, 1. - smoothstep(-.004, .012 + t * .02, quick_height(x + l * t, .01) - h0 - up * t)); }
@@ -120,8 +125,9 @@ fn prints(x: vec2f, px: f32) -> vec3f {
     }
     // hollows see less sky: compare with the land a little and a lot smoother
     let hollow = sat((quick_height(x, 14.) - h.x) * .055) * .55 + sat((quick_height(x, 40.) - h.x) * .02) * .35; var ao = 1. - hollow; ao *= 1. - .22 * room * smoothstep(.02, .002, px) * sat(.5 - small.x * 160.);
-    if (near_camp) { ao *= mix(.12, 1., sky_open(v.p, n0, v.pos.xy)); }
+    if (near_camp || REALM) { ao *= mix(.12, 1., sky_open(v.p, n0, v.pos.xy)); }
     let sun = g.sun_c.rgb * through * sh; var o = c / PI * sun * PI * rough_light(n, view, g.sun.xyz) * .92; o += c / PI * sky_light(n) * below * ao;
+    //@ last
     let half = normalize(view + g.sun.xyz); o += sun * z.glint * smoothstep(.965, .998, dot(z.facet, half)) * 2.2 * smoothstep(-.05, .1, dot(n1, g.sun.xyz));
 
     // the blowing sand, layer over layer towards the eye

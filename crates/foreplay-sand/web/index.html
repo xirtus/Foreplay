@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Camel race on moving dunes</title>
-<meta name="claude:search" content="A desert in 3D with WebGPU. Race a camel against five others round the highest dune while the sand moves under you, or walk the firm rims from flag to flag before soft sand keeps you.">
+<title>Moving dunes: camel race, sandstorm, tornado, quicksand</title>
+<meta name="claude:search" content="A desert in 3D with WebGPU. Race a camel against five others round the highest dune while the sand moves under you, or walk the firm rims from flag to flag before soft sand keeps you, or get a camel out of quicksand.">
 <style>
 :root{color-scheme:dark;--paper:#fff3df;--shade:#2a150a;--flag:#d8391f}
 *{box-sizing:border-box;min-width:0}
@@ -43,32 +43,51 @@ button[aria-pressed=true]{background:var(--flag)}
 <div id="foot">
 <div id="sink" role="status"><span id="deep"></span><i id="bar" aria-hidden="true"><b id="used"></b></i></div>
 <nav>
-  <button id="pull" data-only="walk">Push (Space)</button>
+  <button id="pull" data-only="1 2 3">Push (Space)</button>
+  <button id="rope" data-only="3" data-hand="0">Rope (E)</button>
+  <button data-only="3" data-hand="1">Plank (1)</button>
+  <button data-only="3" data-hand="2">Crate (2)</button>
+  <button data-only="3" data-hand="3">Stone (3)</button>
   <button id="alone" aria-pressed="false">By itself</button>
   <button id="again">Start again</button>
   <button id="menu">Other games</button>
 </nav>
 </div>
 <div id="note"><p id="words">Loading the desert…</p><button id="go" hidden>Start walking</button>
-<div id="games" hidden><button id="b0" data-play="0">Race a camel</button><button id="b1" data-play="1">Walk the rims</button><button id="b2" data-play="2">Meet a tornado</button></div></div>
+<div id="games" hidden><button id="b0" data-play="0">Race a camel</button><button id="b1" data-play="1">Walk the rims</button><button id="b2" data-play="2">Meet a tornado</button><button id="b3" data-play="3">Go into the quicksand</button></div></div>
 <script type="module">
 const $ = id => document.getElementById(id);
 const canvas = $('view');
 const say = (text, go) => { $('note').hidden = !text; $('words').textContent = text || ''; $('go').hidden = $('games').hidden = !go; $('go').textContent = go || ''; if (go) $('go').focus(); };
 const fit = () => { const k = Math.min(devicePixelRatio || 1, 1600 / Math.max(innerWidth, 1), 2); return [Math.max(1, Math.round(innerWidth * k)), Math.max(1, Math.round(innerHeight * k))]; };
-let play = 0, race = true;
+let play = 0, race = true, quick = false, fed = false;
 let news = null; // the next state of the dunes: taken with a picture, so that a slow card is never flooded
 let game, broken = false, playing = false, alone = false, took = 0, wait = 0, sent = 0, ended = false;
 const keys = new Set();
 const stick = [0, 0]; let pushed = false;
 const mill = new Worker('./turner.js', { type: 'module' });
-const ask = () => { const r = game.report(); sent = performance.now(); mill.postMessage({ x: r[0], z: r[1], near: r[2], wall: game.wall(), digs: game.digs() }); };
+const ask = () => { const r = game.report(); sent = performance.now(); mill.postMessage({ x: r[0], z: r[1], near: r[2], wall: game.wall(), digs: game.digs(), spring: game.spring() }); };
 mill.onmessage = ({ data }) => {
   if (data.error) { console.error(data.error); broken = true; say(`The dunes stopped: ${data.error}`); return; }
   took = data.took; news = data; wait = wait ? wait * 0.7 + (performance.now() - sent) * 0.3 : performance.now() - sent;
 };
 // what to do on foot when the storm has them, or a wall is in the way
 const plight = r => r[18] ? 'It has you!' : r[12] === 1 ? play === 2 ? 'Down' : 'The storm throws you down' : r[12] === 2 ? (r[14] > .7 ? 'Light above you! Once more!' : r[14] > .3 ? 'The crust is cracking' : 'Buried! Push with Space, in a steady beat, towards the arrow') : r[12] === 3 ? 'Out!' : play === 2 ? (r[19] < 0 ? '' : r[19] < 32 ? 'Run! Out of its way, not away from it' : r[19] < 70 ? 'It is coming' : '') : r[11] < 0 ? (r[17] < 2 ? 'A storm is coming' : 'A storm is coming. Get behind a high crest!') : r[11] > .6 ? 'Hold on' : r[16] > 0 ? `The gap shuts in ${Math.ceil(r[16])}` : r[16] > -14 && r[16] < -1.01 ? 'Shut. Wait until this dune gives way' : '';
+// what to do in the quicksand
+const mire = r => {
+  if (r[11]) {
+    if (r[15]) return 'Dry quicksand: nothing floats in it. Call for the rope with E';
+    if (r[16] === 1) return 'Here comes the rope';
+    if (r[16] === 2) return r[13] > .5 ? 'It has set round your legs. The camel pulls, hold on' : 'The camel pulls you out';
+    if (r[12] > .8) return 'You float. Paddle slowly to firm ground';
+    if (r[12] > .15) return 'Good. Keep leaning back, legs slowly up';
+    return r[3] < .2 ? 'It gives way. Keep going!' : r[14] < .35 ? 'Fighting tires you and takes you down. Lean back: hold S or Down' : r[3] > .6 ? 'Up to your waist. Lean back: hold S or Down' : 'You sink. Do not stop here';
+  }
+  if (r[16] === 3) return r[20] ? '' : r[17] > 300 ? 'It pulls. Dig its legs free with Space!' : 'Tied. Dig its legs free with Space';
+  if (r[16] === 1) return 'Here comes the rope';
+  if (r[4] < 2.4) return r[16] === 2 ? 'Tie the rope round the camel with E' : 'Call for the rope with E';
+  return r[4] < 8 ? 'Smooth sand is quick. Lay planks with 1 and walk on them' : '';
+};
 const deep = d => d > 0.75 ? 'Up to your hips. Pull free!' : d > 0.42 ? 'Over your knees' : d > 0.2 ? 'Up to your shins' : '';
 const nth = n => ['', 'First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth'][n];
 const clock = s => `${Math.floor(s / 60)} min ${Math.floor(s % 60)} s`;
@@ -88,36 +107,48 @@ function frame(now) {
   if (!game.draw()) return;
   smooth += (real * 1000 - smooth) * 0.06;
   const r = game.report();
-  $('point').setAttribute('transform', `rotate(${(!race && r[12] === 2 ? r[15] : r[5]) * 57.3})`);
+  $('point').setAttribute('transform', `rotate(${(!race && !quick && r[12] === 2 ? r[15] : r[5]) * 57.3})`);
   if (now - shown > 200) {
     shown = now;
     const small = document.createElement('small');
-    small.textContent = race ? `Gate ${r[6]} of ${r[7]}, ${Math.round(r[4])} m` : `${Math.round(r[4])} m to go`;
-    $('goal').replaceChildren(race ? `${nth(r[11])} of ${r[12]}` : `Flag ${r[6]} of ${r[7]}`, small);
+    small.textContent = race ? `Gate ${r[6]} of ${r[7]}, ${Math.round(r[4])} m` : quick ? `${Math.round(r[4])} m to it, ${r[18] > 1 ? 'sunk to its belly' : 'on its way out'}` : `${Math.round(r[4])} m to go`;
+    $('goal').replaceChildren(race ? `${nth(r[11])} of ${r[12]}` : quick ? 'Get the camel out' : `Flag ${r[6]} of ${r[7]}`, small);
     const t = Math.max(r[8], 0);
     $('speed').textContent = `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}\n${race ? `${Math.round(r[13] * 3.6)} km/h\n` : ''}${Math.round(1000 / Math.max(smooth, 1))} pictures a second`;
-    $('deep').textContent = !race ? plight(r) || deep(r[3]) : r[8] < 0 ? `${Math.ceil(-r[8])}` : r[8] < 1 ? 'Go!' : r[9] < 0.03 ? 'Out of breath' : r[3] > 0.14 ? 'Loose sand' : '';
-    const under = !race && r[12] === 2; $('bar').style.visibility = race || under || r[9] > 0.02 ? 'visible' : 'hidden'; $('used').style.width = `${(under ? r[13] : r[9]) * 100}%`;
+    $('deep').textContent = quick ? mire(r) : !race ? plight(r) || deep(r[3]) : r[8] < 0 ? `${Math.ceil(-r[8])}` : r[8] < 1 ? 'Go!' : r[9] < 0.03 ? 'Out of breath' : r[3] > 0.14 ? 'Loose sand' : '';
+    const under = !race && !quick && r[12] === 2; $('bar').style.visibility = race || under || r[9] > 0.02 ? 'visible' : 'hidden'; $('used').style.width = `${(under ? r[13] : r[9]) * 100}%`;
   }
   if (race && r[10] && !ended) { ended = true; playing = false; say(`${nth(r[11])} of ${r[12]}, after ${clock(r[8])}.`, 'Race again'); }
-  if (!race && r[10] && !ended) { ended = true; playing = false; say(r[10] === 1 ? 'The sand has kept you.' : `You are on the highest dune, after ${clock(r[8])}.`, r[10] === 1 ? 'Back to the last flag' : 'Walk it again'); }
+  if (quick && r[10] && !ended) { ended = true; playing = false; setTimeout(() => ended && say(`The camel stands on firm ground, after ${clock(r[8])}.`, 'Sink it again'), 5000); }
+  if (!race && !quick && r[10] && !ended) { ended = true; playing = false; say(r[10] === 1 ? 'The sand has kept you.' : `You are on the highest dune, after ${clock(r[8])}.`, r[10] === 1 ? 'Back to the last flag' : 'Walk it again'); }
 }
 $('go').addEventListener('click', () => { if (ended) { game.again(); ended = false; } playing = true; say(''); canvas.focus(); });
 $('pull').addEventListener('click', () => { game?.pull(); canvas.focus(); });
-$('again').addEventListener('click', () => { game?.again(); if (race) { ended = false; playing = true; say(''); } canvas.focus(); });
+$('again').addEventListener('click', () => { game?.again(); if (race || quick) { ended = false; playing = true; say(''); } canvas.focus(); });
+document.querySelectorAll('[data-hand]').forEach(b => b.addEventListener('click', () => { if (playing) game?.hand(+b.dataset.hand); canvas.focus(); }));
 const RIDE = 'One round about the highest dune, through ten gates, against five others. Steer with A and D or the left and right arrows. Up urges your camel on and costs breath, down lets it get its breath back. Rims and rippled sand are fast. Smooth sand behind a crest is loose and slow, and climbing is hard work. Drag to look round. On a phone, steer with your left thumb.';
 const WALK = 'The dunes never stop moving. Keep to the rims and to rippled sand: it carries you. Smooth sand behind a crest is loose, and if you stop there you sink. Walk with W A S D or the arrow keys, run with Shift, look round by dragging, pull free with Space. When a storm buries you, push with Space in a steady beat, towards the side where the sand is thin, before your air runs out. Dunes also rise in your way, with one gap that wanders and shuts. On a phone, walk with your left thumb.';
 const CAMP = 'A tornado is on its way to the camp. It walks as fast as you run, so do not run away from it: get out of its way. If it takes you, it throws you into the sand, and you dig yourself out: push with Space in a steady beat. When it has gone, go on to the flags. Walk with W A S D or the arrow keys, run with Shift, look round by dragging. On a phone, walk with your left thumb. Press "By itself" to watch.';
+const SINK = 'A camel is stuck to its belly by a spring between the dunes. Smooth, shiny sand there is quick: cross it without stopping, or lay planks with 1. If it takes you, do not fight. Hold S or Down to lean back until you float, then paddle to firm ground. E calls for the rope and ties it to the camel, Space digs its legs free, and your own camel pulls. Drop crates and stone blocks with 2 and 3 and see what floats. The ring of sticks marks dry quicksand: throw a stone in. Walk with W A S D or the arrow keys, look round by dragging. On a phone, walk with your left thumb. Press "By itself" to watch.';
 const dress = () => {
-  document.querySelectorAll('[data-only]').forEach(b => { b.hidden = race; });
+  quick = play === 3;
+  document.querySelectorAll('[data-only]').forEach(b => { b.hidden = !b.dataset.only.includes(play); });
+  $('pull').textContent = quick ? 'Kick, dig (Space)' : 'Push (Space)';
   document.querySelectorAll('[data-play]').forEach(b => { b.hidden = +b.dataset.play === play; });
-  $('again').textContent = race ? 'Start again' : 'Back to the last flag';
-  say([RIDE, WALK, CAMP][play], ['Start the race', 'Start walking', 'Begin'][play]);
+  $('again').textContent = race || quick ? 'Start again' : 'Back to the last flag';
+  say([RIDE, WALK, CAMP, SINK][play], ['Start the race', 'Start walking', 'Begin', 'Begin'][play]);
 };
-document.querySelectorAll('[data-play]').forEach(b => b.addEventListener('click', () => { if (!game) return; play = +b.dataset.play; race = play === 0; playing = ended = false; game.start(play); dress(); }));
+document.querySelectorAll('[data-play]').forEach(b => b.addEventListener('click', async () => {
+  if (!game) return;
+  if (b.dataset.play === '3' && !fed) {
+    say('Digging the spring…');
+    try { game.feed(new Uint8Array(await unpack('quicksand.bin'))); fed = true; } catch (e) { dress(); $('words').textContent = String(e?.message ?? e); return; }
+  }
+  play = +b.dataset.play; race = play === 0; playing = ended = false; game.start(play); dress();
+}));
 $('menu').addEventListener('click', () => { if (!game || broken) return; playing = false; dress(); });
 $('alone').addEventListener('click', () => { alone = !alone; $('alone').setAttribute('aria-pressed', alone); canvas.focus(); });
-addEventListener('keydown', e => { if (e.target instanceof HTMLButtonElement && (e.code === 'Space' || e.code === 'Enter')) return; if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) game?.pull(); } if (e.code.startsWith('Arrow')) e.preventDefault(); keys.add(e.code); });
+addEventListener('keydown', e => { if (e.target instanceof HTMLButtonElement && (e.code === 'Space' || e.code === 'Enter')) return; if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) game?.pull(); } const hand = ['KeyE', 'Digit1', 'Digit2', 'Digit3'].indexOf(e.code); if (hand >= 0 && playing && !e.repeat) game?.hand(hand); if (e.code.startsWith('Arrow')) e.preventDefault(); keys.add(e.code); });
 addEventListener('keyup', e => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
 // a finger low on the left walks, everything else looks round
@@ -132,9 +163,10 @@ const up = e => { const f = fingers.get(e.pointerId); fingers.delete(e.pointerId
 canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
 canvas.addEventListener('wheel', e => { e.preventDefault(); game?.look(0, 0, Math.exp(e.deltaY * 0.001)); }, { passive: false });
 addEventListener('resize', () => { if (!game) return; [canvas.width, canvas.height] = fit(); game.resize(canvas.width, canvas.height); });
+const load = name => fetch(`./${name}`).then(r => { if (!r.ok) throw new Error('The desert could not be loaded.'); return r.arrayBuffer(); });
+const unpack = async name => new Response(new Blob([await load(name)]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
 try {
   if (!navigator.gpu) throw new Error('This desert is worked out on your graphics card and needs WebGPU. Open it in a current Chrome, Edge or Safari.');
-  const load = name => fetch(`./${name}`).then(r => { if (!r.ok) throw new Error('The desert could not be loaded.'); return r.arrayBuffer(); });
   const [{ default: init, Game }, file, camels] = await Promise.all([import('./sandways.js'), load('sandways.bin'), load('race.bin')]);
   await init();
   [canvas.width, canvas.height] = fit();

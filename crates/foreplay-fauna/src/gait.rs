@@ -232,6 +232,18 @@ impl Walker {
     }
 
     /// Move on by `dt`. `ground` gives the height of the ground at x, z.
+    /// Puts it somewhere else in the middle of its movement, turned by `turn` about the upright.
+    pub fn bring(&mut self, to: Vec3, turn: f32) {
+        let was = self.at;
+        let q = Quat::from_rotation_y(turn);
+        for f in &mut self.feet {
+            f.toe = to + q * (f.toe - was);
+            f.from = to + q * (f.from - was);
+        }
+        self.at = to;
+        self.yaw += turn;
+    }
+
     pub fn step(&mut self, dt: f32, want: &Intent, ground: impl Fn(Vec2) -> f32) {
         if self.time == 0.0 {
             // It is put down wherever the ground is.
