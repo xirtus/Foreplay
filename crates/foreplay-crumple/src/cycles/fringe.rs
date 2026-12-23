@@ -33,6 +33,7 @@ pub const CYCLE: Cycle = Cycle {
         head: Vec3::new(0.0, 1.05, -0.7757),
         up: Vec3::new(0.0, std::f32::consts::FRAC_1_SQRT_2, -std::f32::consts::FRAC_1_SQRT_2),
         cranks: None,
+        springs: [0.130, 0.0],
     },
 };
 

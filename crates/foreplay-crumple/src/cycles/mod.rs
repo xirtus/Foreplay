@@ -27,6 +27,20 @@ impl Cycle {
     }
 }
 
+impl Cycle {
+    /// The two-wheeler of this name.
+    #[must_use]
+    pub fn named(name: &str) -> Option<&'static Self> {
+        CYCLES.iter().find(|c| c.car.name == name)
+    }
+
+    /// Goes by the rider's legs?
+    #[must_use]
+    pub fn pedalled(&self) -> bool {
+        self.fit.cranks.is_some()
+    }
+}
+
 macro_rules! shed {
     ($($bike:ident)*) => {
         $(pub mod $bike;)*
@@ -39,5 +53,5 @@ macro_rules! shed {
 
 // A new one is a file of its own and its name here.
 shed! {
-    jersey burlap dupioni fringe cheviot percale voile cambric
+    jersey burlap dupioni fringe cheviot percale voile cambric shantung melton bullion
 }

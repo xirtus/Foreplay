@@ -2033,6 +2033,7 @@ dependencies = [
  "bevy_math",
  "foreplay-core",
  "foreplay-crumple",
+ "foreplay-physics",
  "neptune 0.4.0",
  "oxide-mst",
 ]

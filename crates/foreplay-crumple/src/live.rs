@@ -220,8 +220,8 @@ fn creased(points: &[Vec3], tris: &[[u32; 3]]) -> (Vec<Vec3>, Vec<Vec3>, Vec<[u3
 /// How long the edges of a part may be drawn, and how far off its true shape.
 fn drawn(f: Finish, solid: bool) -> (f32, f32) {
     match f {
-        Finish::Paint | Finish::Second => (0.032, 5e-4),
-        Finish::Chrome | Finish::LampGlass | Finish::RedLens | Finish::AmberLens | Finish::BlueLens | Finish::Red | Finish::Amber | Finish::Mirror | Finish::Dial => (0.03, 5e-4),
+        Finish::Paint | Finish::Second | Finish::Carbon => (0.032, 5e-4),
+        Finish::Chrome | Finish::LampGlass | Finish::RedLens | Finish::AmberLens | Finish::BlueLens | Finish::Red | Finish::Amber | Finish::Mirror | Finish::Dial | Finish::Gold => (0.03, 5e-4),
         Finish::Tyre | Finish::White => (0.04, 3e-3),
         Finish::Silver => (0.04, 1.0e-3),
         Finish::Glass | Finish::Pane => (0.05, 5e-4),
@@ -428,7 +428,7 @@ impl Pattern {
         let mut hubs = [Vec3::ZERO; 4];
         let mut wheel_body = [u32::MAX; 4];
         let mut tyre = (0.3, 0.2);
-        for (i, p) in items.iter().enumerate().filter(|(i, p)| finish[*i] == Finish::Tyre && !p.name.contains("spare")) {
+        for (i, p) in items.iter().enumerate().filter(|(i, p)| (finish[*i] == Finish::Tyre || p.name.ends_with(" tyre")) && !p.name.contains("spare")) {
             let (lo, hi) = p.mesh.points.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
             let k = usize::from(p.name.contains("rear")) * 2 + usize::from(p.name.contains("right"));
             hubs[k] = 0.5 * (lo + hi);

@@ -29,6 +29,7 @@ pub const CYCLE: Cycle = Cycle {
         head: Vec3::new(0.0, 0.62, -0.131),
         up: Vec3::new(0.0, 0.965_925_8, -0.258_819_04),
         cranks: Some((Vec3::new(0.0, 0.292, -0.602), 0.175)),
+        springs: [0.0, 0.0],
     },
 };
 

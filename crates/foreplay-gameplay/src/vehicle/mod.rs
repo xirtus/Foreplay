@@ -19,6 +19,7 @@
 //! Car-local frame: +Z forward, +Y up, +X left. Steering +1 turns right.
 
 pub mod crawl;
+pub mod cycle;
 pub mod damage;
 mod lateral_response;
 pub mod mesh;
@@ -27,6 +28,7 @@ pub mod spec;
 pub mod wreck;
 
 pub use crawl::{Crawl, Grime, Winch};
+pub use cycle::{Ride, Saddle};
 pub use damage::{Attach, Damage, Debris, GlassState, Pane, PartKind, Penalties};
 pub use mesh::{PartId, PartMesh, RenderMaterial, RenderPart};
 pub use spec::{VehicleArchetype, VehicleSpec, surface_grip};
@@ -68,6 +70,10 @@ pub enum VehicleEvent {
     PartDetached {
         part: PartKind,
         pos: Vec3,
+    },
+    /// The rider came off a two-wheeler and flies on at this velocity.
+    Thrown {
+        velocity: Vec3,
     },
     GlassCracked {
         pane: Pane,
@@ -275,6 +281,8 @@ pub struct Vehicle {
     pub grime: Grime,
     /// Its real parts, when it is made of them.
     shell: Option<Box<shell::Shell>>,
+    /// How it is ridden, when it has two wheels.
+    ride: Option<Box<cycle::Ride>>,
 }
 
 /// Inverse world inertia applied to a vector.
@@ -424,6 +432,7 @@ impl Vehicle {
             winch: None,
             grime: Grime::default(),
             shell: None,
+            ride: None,
         }
     }
 
@@ -555,6 +564,7 @@ impl Vehicle {
         self.ang = Vec3::ZERO;
         self.lateral_force_n = [0.0; 4];
         self.wheel_contact_telemetry = [None; 4];
+        self.pick_up(world);
     }
 
     /// Solved tire contacts in FL, FR, RL, RR order. An unloaded or missing tire is `None`.
@@ -608,6 +618,11 @@ impl Vehicle {
         if self.crashing() {
             // the parts are the car until the metal has stopped folding
             self.step_crash(world);
+            self.update_camera(world, dt);
+            return footprint_feedback;
+        }
+        // on two wheels, until they are no longer under it
+        if self.step_ride(input, world) {
             self.update_camera(world, dt);
             return footprint_feedback;
         }

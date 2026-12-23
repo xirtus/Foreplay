@@ -80,6 +80,8 @@ pub(crate) enum Tread {
     Blocks,
     /// Fine file marks.
     File,
+    /// Bare: a racing slick.
+    Slick,
 }
 
 /// Radius to the crown, width, radius of the bead, how far the weight presses it down.
@@ -145,6 +147,7 @@ impl Tyre {
                 let t = ((b * n + 0.5 * col.rem_euclid(2.0)).rem_euclid(1.0) - 0.5).abs() * round / n;
                 0.0026 * ease(0.0040, 0.0030, across) * ease(0.0074, 0.0062, t) * ease(0.96, 0.90, side)
             }
+            Tread::Slick => 0.0,
             Tread::File => {
                 let n = (round / 0.0042).round();
                 -0.0005 * ((b * n + side * 5.0).fract() - 0.5).abs() * 2.0 * ease(0.30, 0.36, side) * ease(0.92, 0.86, side)
@@ -159,6 +162,7 @@ impl Tyre {
             Tread::Knobs => (110, 960),
             Tread::Blocks => (90, 1000),
             Tread::File => (40, 500),
+            Tread::Slick => (72, 240),
             _ => (96, 800),
         };
         outward(Mesh::grid(na, nb, |a, b| {
@@ -446,16 +450,22 @@ pub(crate) struct Guard<'a> {
 impl Guard<'_> {
     /// The second colour on its sides: everything `band` below the crown.
     pub fn sides(&self, band: f32) -> Mesh {
+        self.strip(band, 9.0, 0.0014)
+    }
+
+    /// The part of its skin between two distances below the crown, laid `out` over it.
+    pub fn strip(&self, from: f32, to: f32, out: f32) -> Mesh {
         let c = Curve::at_knots(self.rows.iter().map(|r| r[0]).collect(), self.rows.to_vec());
         let hub = self.hub;
-        let m = self.mesh().map(|p| p + Vec3::X * (0.0014 * (p.x - hub.x).signum()));
+        let m = self.mesh().map(|p| p + Vec3::X * (out * (p.x - hub.x).signum()));
         m.keep(|p| {
             let d = p - hub;
             let mut t = d.y.atan2(d.z).to_degrees();
             if t < -90.0 {
                 t += 360.0;
             }
-            (d.y.hypot(d.z) - (c.at(t.clamp(self.from, self.to))[1] - band)).max(0.02 - d.x.abs()).clamp(-0.02, 0.02)
+            let below = c.at(t.clamp(self.from, self.to))[1] - d.y.hypot(d.z);
+            (from - below).max(below - to).max(0.02 - d.x.abs()).clamp(-0.02, 0.02)
         })
     }
 
@@ -680,6 +690,8 @@ pub struct Fit {
     pub up: Vec3,
     /// Pedals go round: their axle and the length of the cranks.
     pub cranks: Option<(Vec3, f32)>,
+    /// Suspension stroke at the front and the rear wheel, metres; none where the frame is rigid.
+    pub springs: [f32; 2],
 }
 
 impl Head {

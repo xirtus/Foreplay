@@ -262,8 +262,12 @@ impl Vehicle {
     /// A parked car made of its real parts.
     #[must_use]
     pub fn from_parts(pattern: Arc<Pattern>, at: Vec3, yaw: f32, world: &dyn WorldQuery) -> Self {
-        let t = foreplay_crumple::CARS.iter().find(|c| c.name == pattern.name).expect("a pattern is of a car in the garage").drives;
+        let bike = foreplay_crumple::cycles::Cycle::named(pattern.name);
+        let t = bike.map(|b| &b.car).or_else(|| foreplay_crumple::CARS.iter().find(|c| c.name == pattern.name)).expect("a pattern is of a car in the garage").drives;
         let mut car = Self::with_spec(archetype(&t), spec_for(&pattern, &t), at, yaw, world);
+        if let Some(b) = bike {
+            car.make_cycle(b, &pattern, world);
+        }
         car.shell = Some(Box::new(Shell::new(pattern)));
         car
     }
