@@ -31,11 +31,11 @@ pelvis and rear): [reference-body-views.html](reference-body-views.html). Curren
 and silhouette IoUs: [body-baseline.md](body-baseline.md).
 `bash scripts/people/render_body_views.sh` rebuilds the 48 PNGs, the gallery and its Quick Look snapshot.
 
-**Current handoff (round 13, 2026-12-23):** the composed candidate now has a
-closed neutral slit (1.48 mm), rim-taper fix, top-bed coverage, open anus lumen
-and smooth hood leaf; 21 vulva mesh gates active, 1 pending, in
-[genny-anatomy-round-13-handoff.md](genny-anatomy-round-13-handoff.md). Visual
-acceptance still not signed off. Earlier chapters:
+**Current handoff (round 14, 2026-12-23):** the composed candidate now has the
+global affine rest-space bind, depth-composition gate (0 competing px), and
+22/22 vulva mesh gates with no pending; visual acceptance is still NO-GO, in
+[genny-anatomy-round-14-handoff.md](genny-anatomy-round-14-handoff.md). Earlier
+chapters: [round 13](genny-anatomy-round-13-handoff.md),
 [round 12](genny-anatomy-round-12-handoff.md),
 [round 11](genny-anatomy-round-11-handoff.md),
 [round 10](genny-anatomy-round-10-handoff.md),
