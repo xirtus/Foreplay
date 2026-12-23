@@ -20,6 +20,7 @@ let look = skin.look();                          // flush, water, goosebumps, ve
 ![Effort](living-skin-effort.jpg)
 ![Sliding](living-skin-slide.jpg)
 ![Dials](living-skin-dials.jpg)
+![Close up](living-skin-closeups.jpg)
 
 ## The body: `Vitals`
 Tell it what the person does (`Drive::run(speed)`, `Drive::work(amount)`, `fear`, `embarrassment`) and
@@ -49,7 +50,7 @@ Order each frame: pose, soft body (fat, muscle, breathing), then skin.
 stylised hero. `set_age` loosens the skin.
 
 ## Costs
-About 13 ms a frame for one person on one CPU core of the build container (18,439 vertices), so use it
+About 10 ms a frame for one person on one CPU core of the build container (18,439 vertices), so use it
 for heroes, not crowds. `Vitals` alone costs almost nothing and suits everybody.
 
 ## Known gaps
