@@ -2601,6 +2601,7 @@ dependencies = [
  "foreplay-iguazu",
  "foreplay-tessera-scatter",
  "naga",
+ "wgpu",
 ]
 
 [[package]]
