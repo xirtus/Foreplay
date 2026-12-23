@@ -10,8 +10,8 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
-| **AI: GOAP, HTN, utility, crowds** `ai` | shipping (23322 lines) | GOAP and HTN planners, utility AI, state trees with smart objects, perception, crowds, flocks, companions, encounter director, Athena influence maps. | `crates/foreplay-ai` | `GoapWorldState`, `InfluenceMap2D` |
-| **Busybody (a world of people, animals and traffic that lives by itself)** `busybody` | experimental (5071 lines) | People, wild animals and cars that go on day and night. People get hungry, tired and lonely, need money, ask for work that may be refused, make friends and enemies, lend, steal, fight, help and get arrested. Night and day animals share one waterhole and hunt each other. Drivers have tempers, get tired and drunk, and crash by not looking. Every event knows the one that caused it, so the log tells stories. | `crates/foreplay-busybody` | `World`, `Land`, `Chronicle`, `Driver`, `Controls` |
+| **AI: GOAP, HTN, utility, crowds** `ai` | shipping (24278 lines) | GOAP and HTN planners, utility AI, state trees with smart objects, perception, crowds, flocks, companions, encounter director, Athena influence maps. | `crates/foreplay-ai` | `GoapWorldState`, `InfluenceMap2D` |
+| **Eris: the AI of every character, animal, enemy and driver** `eris` | experimental (10304 lines) | Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, friends, crime, police, wild animals and traffic, where every event knows its cause. | `crates/foreplay-eris` | `brain::Brain`, `brain::Mind`, `cast::Cast`, `cast::Character`, `drives::Drives`, `drives::Lore`, `cradle::Cradle`, `living::World`, `living::street::Driver` |
 
 ## audio
 
@@ -286,6 +286,15 @@ Data-only presets (no `template.fptemplate` yet, cannot be used with `fpkit new`
 - note `dunes`: entry `dunes::ripples::Ripples` is not defined in its paths (renamed or moved?)
 - note `dunes`: entry `dunes::render::Desert` is not defined in its paths (renamed or moved?)
 - note `dunes`: entry `dunes::render::StormSpec` is not defined in its paths (renamed or moved?)
+- note `eris`: entry `brain::Brain` is not defined in its paths (renamed or moved?)
+- note `eris`: entry `brain::Mind` is not defined in its paths (renamed or moved?)
+- note `eris`: entry `cast::Cast` is not defined in its paths (renamed or moved?)
+- note `eris`: entry `cast::Character` is not defined in its paths (renamed or moved?)
+- note `eris`: entry `drives::Drives` is not defined in its paths (renamed or moved?)
+- note `eris`: entry `drives::Lore` is not defined in its paths (renamed or moved?)
+- note `eris`: entry `cradle::Cradle` is not defined in its paths (renamed or moved?)
+- note `eris`: entry `living::World` is not defined in its paths (renamed or moved?)
+- note `eris`: entry `living::street::Driver` is not defined in its paths (renamed or moved?)
 - note `face-studio`: used_by foreplay-editor no longer exists
 - note `genny`: entry `GennyCharacter::step_protocol` is not defined in its paths (renamed or moved?)
 - note `genny`: entry `pose::protocol_pose` is not defined in its paths (renamed or moved?)

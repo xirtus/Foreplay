@@ -264,44 +264,6 @@
     "notes": "Every activity plugin hands the body back to this rig. A level implements WorldQuery (ground, solids, water, surface type; blocked_span for crawl spaces) and gets all of it. Sources: Hyper first (roll/catch/slide/traversal numbers), then Voyager fp_parkour (wall run, landing roll, coil), plus the island thread's ledge hang and Traversal IK targets. Gap table: docs/LOCOMOTION_GAPS.md."
   },
   {
-    "id": "busybody",
-    "name": "Busybody (a world of people, animals and traffic that lives by itself)",
-    "category": "ai",
-    "summary": "People, wild animals and cars that go on day and night. People get hungry, tired and lonely, need money, ask for work that may be refused, make friends and enemies, lend, steal, fight, help and get arrested. Night and day animals share one waterhole and hunt each other. Drivers have tempers, get tired and drunk, and crash by not looking. Every event knows the one that caused it, so the log tells stories.",
-    "status": "experimental",
-    "crate": "foreplay-busybody",
-    "paths": [
-      "crates/foreplay-busybody"
-    ],
-    "entry": [
-      "World",
-      "Land",
-      "Chronicle",
-      "Driver",
-      "Controls"
-    ],
-    "used_by": [],
-    "controls": {},
-    "depends": [
-      "ai"
-    ],
-    "tags": [
-      "ai",
-      "people",
-      "animals",
-      "traffic",
-      "economy",
-      "stories",
-      "simulation"
-    ],
-    "license": "MPL-2.0",
-    "docs": [
-      "crates/foreplay-busybody/README.md"
-    ],
-    "repo": "",
-    "notes": "Log: cargo run --release -p foreplay-busybody --bin busybody -- --days 90. Browser map: scripts/busybody_page.sh. The name is a working name. Units: metres and seconds."
-  },
-  {
     "id": "causal-fields",
     "name": "Gaussian causal fields",
     "category": "render",
@@ -673,6 +635,50 @@
     "docs": [],
     "repo": "",
     "notes": "foreplay-core holds many systems in one crate; `fpkit scan` lists its big modules as uncatalogued until they get their own plugin."
+  },
+  {
+    "id": "eris",
+    "name": "Eris: the AI of every character, animal, enemy and driver",
+    "category": "ai",
+    "summary": "Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, friends, crime, police, wild animals and traffic, where every event knows its cause.",
+    "status": "experimental",
+    "crate": "foreplay-eris",
+    "paths": [
+      "crates/foreplay-eris"
+    ],
+    "entry": [
+      "brain::Brain",
+      "brain::Mind",
+      "cast::Cast",
+      "cast::Character",
+      "drives::Drives",
+      "drives::Lore",
+      "cradle::Cradle",
+      "living::World",
+      "living::street::Driver"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "ai"
+    ],
+    "tags": [
+      "ai",
+      "enemies",
+      "people",
+      "animals",
+      "traffic",
+      "economy",
+      "memory",
+      "stories",
+      "simulation"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-eris/README.md"
+    ],
+    "repo": "",
+    "notes": "Town log: cargo run --release -p foreplay-eris --bin eris -- --days 90. Browser pages (first life, town map): scripts/eris_page.sh. Units: metres and seconds."
   },
   {
     "id": "export",
