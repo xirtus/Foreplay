@@ -121,11 +121,13 @@ pub fn liberty_figure(s: &FigureSpec) -> Result<Figure, String> {
 /// One of our women in any `pose`, in a gown and cloak like Liberty's. The left arm, or a lowered
 /// right one, hangs outside the cloth.
 pub fn robed_figure(s: &FigureSpec, pose: &PoseSpec) -> Result<Figure, String> {
-    let person = Person::new(&PersonRecipe {
+    let mut person = Person::new(&PersonRecipe {
         body_fat: 0.24,
         ..PersonRecipe::woman(s.seed, 1.70, 62.0)
     })
     .map_err(|e| format!("{e:?}"))?;
+    // Carved, not alive: no trace of a smile.
+    person.set_face(&foreplay_people::FaceMuscles::default());
     let rest = person.rest_skin();
     let posed = person.pose(pose).map_err(|e| format!("{e:?}"))?;
     let mesh = person.mesh(&posed);

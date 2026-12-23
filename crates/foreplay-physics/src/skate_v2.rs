@@ -1932,12 +1932,20 @@ impl SkateRigV2 {
         self.board.flip_vel = eject_ang.z;
         self.board.shuv_vel = eject_ang.y;
         self.board.pitch_vel = eject_ang.x;
+        if reason == BailReason::WallImpact {
+            // It stops at the wall and drops; the rider is what flies on.
+            // `rider_vel` points back already.
+            self.board.linear_velocity = self.rider_vel * 0.8 + Vec3::Y * 0.9;
+            self.board.flip_vel = 0.8;
+            self.board.shuv_vel = 1.1;
+            self.board.pitch_vel = -3.2;
+        }
 
         let handoff = BailImpulseHandoff {
             linear_impulse,
             angular_impulse,
             struck_segment,
-            board_eject_velocity: eject_vel,
+            board_eject_velocity: self.board.linear_velocity,
             board_eject_angular_velocity: eject_ang,
             impact_misalignment_rad: misalignment_rad,
             reason,
@@ -1955,7 +1963,11 @@ impl SkateRigV2 {
         self.board.pitch_angle += self.board.pitch_vel * dt;
 
         let surface = env.sample_surface(self.board.position);
-        let min_y = surface.height_y + DECK_RIDE_HEIGHT * 0.5;
+        // Wheels, deck or an end of it: whichever is lowest.
+        let (tip, side) = (self.board.pitch_angle.sin(), self.board.flip_angle.sin());
+        let stands = 0.5 + 0.5 * self.board.pitch_angle.cos() * self.board.flip_angle.cos();
+        let min_y = surface.height_y
+            + (DECK_RIDE_HEIGHT * stands).max(0.38 * tip.abs()).max(DECK_HALF_WIDTH * side.abs());
         if self.board.position.y <= min_y {
             self.board.position.y = min_y;
             if self.board.linear_velocity.y < 0.0 {
@@ -1967,6 +1979,13 @@ impl SkateRigV2 {
             self.board.flip_vel *= damp;
             self.board.shuv_vel *= damp;
             self.board.pitch_vel *= damp;
+        }
+        if self.board.position.y < min_y + 0.03 {
+            // It tips over onto its wheels or its back.
+            let fall = (9.0 * dt).min(1.0);
+            for angle in [&mut self.board.pitch_angle, &mut self.board.flip_angle] {
+                *angle += ((*angle / PI).round() * PI - *angle) * fall;
+            }
         }
         self.update_board_orientation_airborne();
     }

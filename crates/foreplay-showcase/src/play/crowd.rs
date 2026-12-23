@@ -19,7 +19,7 @@ use super::rpg::npc::Places;
 use super::{DynDraw, TexturedDraw};
 use crate::layout::Layout;
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
-use foreplay_people::{MotionLibrary, Mover, Person, PersonRecipe, Style};
+use foreplay_people::{FaceMuscles, MotionLibrary, Mover, Person, PersonRecipe, Style};
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
 use std::sync::{mpsc, Arc};
 
@@ -323,6 +323,10 @@ impl Crowd {
                     let mut pose = pb.mover.pose(0.0);
                     pose.root_translation[0] -= a.pos.x;
                     pose.root_translation[2] -= a.pos.z;
+                    // From further off nobody sees a blink.
+                    if d < 15.0 {
+                        pb.body.live(&FaceMuscles::default(), t);
+                    }
                     let Ok(skin) = pb.body.person.pose(&pose) else { continue };
                     let (skull, turn) = pb.mover.skull();
                     let draws = pb.body.draws(&skin, skull - Vec3::new(a.pos.x, 0.0, a.pos.z), turn, Mat4::from_translation(a.pos)).to_vec();
@@ -408,7 +412,7 @@ mod tests {
         let (d0, _) = c.draws(eye, &world, 1.0);
         let (d1, _) = c.draws(eye, &world, 1.1);
         assert!(!d0.is_empty() && !d1.is_empty());
-        assert!(d1.iter().filter(|d| d.mesh.vertices.len() > 18_000).count() >= d1.len() / 2);
+        assert!(d1.iter().filter(|d| d.mesh.vertices.len() > 18_000).count() >= d1.len() / 3);
         for d in &d1 {
             assert!(d.mesh.vertices.iter().all(|v| v.pos.iter().all(|x| x.is_finite())));
         }

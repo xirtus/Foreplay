@@ -46,6 +46,8 @@ enum Way {
     Wing,
     /// Hung at its front corner, rises like a blade.
     Blade,
+    /// In the tail, hung at its outer edge.
+    Tail,
     Slide { clear: Vec3, along: Vec3 },
 }
 
@@ -75,6 +77,24 @@ fn odd(car: &str) -> &'static [(&'static [&'static str], Way, f32)] {
         "lame" => const { &[(&["canopy frame"], Way::Hood, 0.95)] },
         "tulle" => const { &[(&["canopy", "canopy front bow", "canopy arch", "canopy rail left", "canopy rail right"], Way::Slide { clear: Vec3::new(0.0, 0.16, 0.10), along: Vec3::new(0.0, 0.10, 1.05) }, 0.0)] },
         "organdy" => const { &[(&["door ~"], Way::Wing, 1.25)] },
+        "worsted" => const { &[(&["luggage flap 1 ~"], Way::Wing, 1.35), (&["luggage flap 2 ~"], Way::Wing, 1.35)] },
+        "nankeen" => const { &[(&["hood"], Way::Nose, 0.8), (&["entry door front leaf"], Way::Front, 1.45), (&["entry door rear leaf"], Way::Rear, 1.45), (&["emergency door"], Way::Tail, 1.7)] },
+        "hopsack" => const { &[(&["locker door 1 ~"], Way::Front, 1.5), (&["locker door 2 ~"], Way::Front, 1.5)] },
+        "buckram" => const { &[(&["locker door 1 ~"], Way::Front, 1.6), (&["locker door 2 ~"], Way::Front, 1.6), (&["locker door 3 ~"], Way::Front, 1.6)] },
+        "gauze" => {
+            const {
+                &[
+                    (&["side entry door"], Way::Front, 1.45),
+                    (&["tail door ~"], Way::Tail, 1.95),
+                    (&["locker door 1"], Way::Front, 1.7),
+                    (&["locker door 2"], Way::Front, 1.7),
+                    (&["locker door 3"], Way::Front, 1.7),
+                    (&["locker door 4"], Way::Front, 1.7),
+                    (&["locker door 5"], Way::Front, 1.7),
+                    (&["locker door 6"], Way::Front, 1.7),
+                ]
+            }
+        }
         "charmeuse" => const { &[(&["front door ~"], Way::Blade, 1.05)] },
         _ => &[],
     }
@@ -131,6 +151,7 @@ pub(super) fn find(p: &Pattern) -> Vec<Door> {
                 Way::Hood => (Vec3::new(0.0, hi.y, lo.z), Vec3::NEG_X),
                 Way::Drop => (Vec3::new(0.0, lo.y, mid.z), Vec3::NEG_X),
                 Way::Wing => (Vec3::new(if s > 0.0 { lo.x } else { hi.x }, hi.y, mid.z), Vec3::Z * s),
+                Way::Tail => (Vec3::new(if s > 0.0 { hi.x } else { lo.x }, mid.y, lo.z), Vec3::NEG_Y * s),
                 // leans outward a little, clear of the screen
                 Way::Blade => (Vec3::new(wide(hi.z), lo.y + 0.35 * (hi.y - lo.y), hi.z - 0.05), Vec3::new(1.0, -0.22 * s, 0.0).normalize()),
                 Way::Slide { .. } => (mid, Vec3::ZERO),
