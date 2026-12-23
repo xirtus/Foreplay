@@ -75,8 +75,8 @@ fn fs_final(@builtin(position) pos: vec4f) -> @location(0) vec4f {
         // wet ground: march the mirrored ray through the depth picture
         if (nr.w > 0.002) {
             let dir = reflect(ray / dist, n);
-            var t = 0.05 + 0.05 * grain(pos.xy + 3.0); var last = 0.0;
-            for (var i = 0; i < 72; i = i + 1) {
+            var t = 0.05 + 0.004 * dist + 0.05 * grain(pos.xy + 3.0); var last = 0.0;
+            for (var i = 0; i < 90; i = i + 1) {
                 let q = p + dir * t;
                 let h = post.vp * vec4f(q, 1.0);
                 let quv = h.xy / h.w * vec2f(0.5, -0.5) + 0.5;
