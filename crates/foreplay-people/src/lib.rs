@@ -53,5 +53,5 @@ pub use foreplay_motion::own::Style;
 pub use motion::Motion;
 pub use mover::{MotionLibrary, Mover};
 pub use outfit::{Hair, Legs, Outfit, Region, Sleeves};
-pub use pelvic::{PelvicAnatomy, PelvicForm};
+pub use pelvic::{PelvicAnatomy, PelvicForm, PelvicState};
 pub use person::{Person, PersonError, PersonMesh, PersonRecipe};

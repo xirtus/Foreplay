@@ -342,11 +342,12 @@ fn pelvic_anatomy_matches_sex_scales_with_height_and_is_clean_geometry() {
         rel_extents[(*form == PelvicForm::Male) as usize].push((hi - lo) / h);
         let skin = p.animate(Motion::Walk, 0.3).unwrap();
         let (pos, nrm) = g.place(&skin);
-        assert!(pos
-            .iter()
-            .chain(nrm.iter())
-            .flatten()
-            .all(|x| x.is_finite()));
+        assert!(
+            pos.iter()
+                .chain(nrm.iter())
+                .flatten()
+                .all(|x| x.is_finite())
+        );
         for n in &nrm {
             let l = n[0] * n[0] + n[1] * n[1] + n[2] * n[2];
             assert!((l - 1.0).abs() < 1e-3, "normal {n:?}");
@@ -481,7 +482,7 @@ fn pelvic_layer_differs_between_seeds_and_body_fat_softens_the_mons() {
         .map(|(f, l)| f[2] - l[2])
         .fold(f32::MIN, f32::max);
     assert!(dz > 0.001, "fat cushion should be fuller, got {dz}");
-    let mons_mid = 56 * 49 + 24; // near the top of the grid, mid-line
+    let mons_mid = 74 * 61 + 30; // near the top of the 61 x 81 grid, mid-line
     assert!(
         full.pelvic.rest_positions[mons_mid][2] > lean.pelvic.rest_positions[mons_mid][2],
         "mons fat pad follows body fat"
@@ -500,4 +501,88 @@ fn pelvic_layer_differs_between_seeds_and_body_fat_softens_the_mons() {
     })
     .unwrap();
     assert_eq!(female_ish.pelvic.form, PelvicForm::Female);
+}
+
+#[test]
+fn pelvic_state_controls_are_bounded_and_keep_the_geometry_clean() {
+    use foreplay_people::PelvicState;
+    let mut man = Person::new(&PersonRecipe::man(3, 1.78, 78.0)).unwrap();
+    let base = man.pelvic.rest_positions.clone();
+    let base_n = man.pelvic.vertex_count();
+    let zmax = |v: &[[f32; 3]]| v.iter().map(|q| q[2]).fold(f32::MIN, f32::max);
+    man.set_pelvic_state(PelvicState {
+        erection: 1.0,
+        ..Default::default()
+    });
+    assert_eq!(man.pelvic.state.erection, 1.0);
+    assert_eq!(man.pelvic.vertex_count(), base_n);
+    assert!(
+        man.pelvic
+            .rest_positions
+            .iter()
+            .flatten()
+            .all(|x| x.is_finite())
+    );
+    assert_ne!(man.pelvic.rest_positions, base);
+    assert!(zmax(&man.pelvic.rest_positions) > zmax(&base) + 0.02);
+    assert!(boundary_vertices(&man.pelvic.triangles).is_empty());
+    for t in &man.pelvic.triangles {
+        assert!(tri_area2(&man.pelvic.rest_positions, *t) > 1e-9);
+    }
+    // Current state goes through mesh/place; resetting restores the neutral layer.
+    let s = man.rest_skin();
+    let (pp, nn) = man.pelvic.place(&s);
+    assert!(pp.iter().chain(nn.iter()).flatten().all(|x| x.is_finite()));
+    man.set_pelvic_state(PelvicState::default());
+    assert_eq!(man.pelvic.rest_positions, base);
+    // Values outside 0..=1 clamp to the end states.
+    man.set_pelvic_state(PelvicState {
+        erection: 5.0,
+        ..Default::default()
+    });
+    assert_eq!(man.pelvic.state.erection, 1.0);
+    man.set_pelvic_state(PelvicState {
+        erection: 0.0,
+        stretch: 1.0,
+        ..Default::default()
+    });
+    assert!(
+        man.pelvic
+            .rest_positions
+            .iter()
+            .flatten()
+            .all(|x| x.is_finite())
+    );
+    for t in &man.pelvic.triangles {
+        assert!(tri_area2(&man.pelvic.rest_positions, *t) > 1e-9);
+    }
+    assert!(boundary_vertices(&man.pelvic.triangles).is_empty());
+
+    let mut woman = Person::new(&PersonRecipe::woman(3, 1.66, 60.0)).unwrap();
+    let wbase = woman.pelvic.rest_positions.clone();
+    let nb = boundary_vertices(&woman.pelvic.triangles).len();
+    woman.set_pelvic_state(PelvicState {
+        labial_spread: 1.0,
+        vestibule_open: 1.0,
+        ..Default::default()
+    });
+    assert_eq!(woman.pelvic.state.labial_spread, 1.0);
+    assert_ne!(woman.pelvic.rest_positions, wbase);
+    assert!(
+        woman
+            .pelvic
+            .rest_positions
+            .iter()
+            .flatten()
+            .all(|x| x.is_finite())
+    );
+    assert_eq!(boundary_vertices(&woman.pelvic.triangles).len(), nb);
+    for t in &woman.pelvic.triangles {
+        assert!(tri_area2(&woman.pelvic.rest_positions, *t) > 1e-9);
+    }
+    let s = woman.rest_skin();
+    let (pp, nn) = woman.pelvic.place(&s);
+    assert!(pp.iter().chain(nn.iter()).flatten().all(|x| x.is_finite()));
+    woman.set_pelvic_state(PelvicState::default());
+    assert_eq!(woman.pelvic.rest_positions, wbase);
 }

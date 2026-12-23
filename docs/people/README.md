@@ -60,10 +60,13 @@ real toes instead of shoes. Both ride on the body, so they fit every shape and p
 Persona's anatomy layer: `cargo run --release -p foreplay-persona --example cook_hands_feet`, then
 `scripts/people/cook_hands_feet.py`, which writes `crates/foreplay-people/data/hands_feet.fphf`.
 
-The pelvic layer adds ~3.0k vertices / 5.8k triangles for a woman and ~0.9k / 1.8k for a man
+The pelvic layer adds ~4.9k vertices / 9.6k triangles for a woman and ~1.9k / 3.7k for a man
 per rendered person (`Person::pelvic`); `real_genitalia = false` removes exactly that block.
 `cargo run --release -p foreplay-people --example pelvic_study -- OUT_DIR` renders an owned CPU
-proof sheet (front / three-quarter / side for both, plus vulva close-ups and a layer-off base).
+proof sheet at 960 × 1120 (2× supersampled; front / three-quarter / side for both, vulva
+close-up + zoom, layer-off base, male side close-up, underside and glans close-ups).
+`Person::set_pelvic_state(PelvicState { .. })` rebuilds the layer in a procedural
+stretching/erection or labial-spread/vestibule-open test state.
 
 ## Known gaps
 - Eyeballs, lashes and brows come from Persona (`people_face`); the game crowd draw path does not use

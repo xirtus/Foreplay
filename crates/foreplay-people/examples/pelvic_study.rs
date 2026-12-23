@@ -6,6 +6,11 @@
 //! CPU (no GPU, no texture). Front, three-quarter and side views of the same
 //! woman and man, with the painted outfit turned to bare skin tones.
 //!
+//! Rendered at 2x supersampling with a depth-based contact darkening pass,
+//! so the folds read instead of being washed out by flat fill light. The
+//! geometry is the real `Person::mesh` output (layer on); only the camera,
+//! lighting and background are the proof's own.
+//!
 //! `cargo run --release -p foreplay-people --example pelvic_study -- OUT_DIR`
 
 use foreplay_people::{Hair, Motion, Person, PersonRecipe, Sleeves};
@@ -44,6 +49,54 @@ fn cam(azimuth_deg: f32, elev_deg: f32) -> Cam {
     Cam { right, up, fwd }
 }
 
+fn smooth_normals(pos: &[[f32; 3]], tris: &[[u32; 3]]) -> Vec<[f32; 3]> {
+    let mut nrm = vec![[0.0f32; 3]; pos.len()];
+    for t in tris {
+        let (a, b, cc) = (pos[t[0] as usize], pos[t[1] as usize], pos[t[2] as usize]);
+        let n = cross(sub(b, a), sub(cc, a));
+        for &i in t {
+            for k in 0..3 {
+                nrm[i as usize][k] += n[k];
+            }
+        }
+    }
+    for n in &mut nrm {
+        *n = norm(*n);
+    }
+    // Some meshes keep position-duplicate vertices at seams; give the copies
+    // the same normal so the proof does not show seam facets.
+    let key = |p: [f32; 3]| -> (i64, i64, i64) {
+        (
+            (p[0] * 20000.0).round() as i64,
+            (p[1] * 20000.0).round() as i64,
+            (p[2] * 20000.0).round() as i64,
+        )
+    };
+    let mut order: Vec<usize> = (0..pos.len()).collect();
+    order.sort_by_key(|&i| key(pos[i]));
+    let mut a = 0;
+    while a < order.len() {
+        let mut b = a + 1;
+        while b < order.len() && key(pos[order[b]]) == key(pos[order[a]]) {
+            b += 1;
+        }
+        if b - a > 1 {
+            let mut sum = [0.0f32; 3];
+            for &i in &order[a..b] {
+                for k in 0..3 {
+                    sum[k] += nrm[i][k];
+                }
+            }
+            let n = norm(sum);
+            for &i in &order[a..b] {
+                nrm[i] = n;
+            }
+        }
+        a = b;
+    }
+    nrm
+}
+
 struct Canvas {
     w: usize,
     h: usize,
@@ -78,17 +131,16 @@ impl Canvas {
         origin: [f32; 2],
         scale: f32,
         colors: &[[f32; 3]],
+        normals: Option<&[[f32; 3]]>,
+        focus: Option<&[f32]>,
     ) {
-        let mut nrm = vec![[0.0f32; 3]; pos.len()];
-        for t in tris {
-            let (a, b, cc) = (pos[t[0] as usize], pos[t[1] as usize], pos[t[2] as usize]);
-            let n = cross(sub(b, a), sub(cc, a));
-            for &i in t {
-                for k in 0..3 {
-                    nrm[i as usize][k] += n[k];
-                }
-            }
-        }
+        // Normals are accumulated over the WHOLE mesh before any view
+        // clipping; otherwise the cut rim would lose triangle contributions
+        // and show faceted shading inside the crop.
+        let nrm: Vec<[f32; 3]> = match normals {
+            Some(n) => n.to_vec(),
+            None => smooth_normals(pos, tris),
+        };
         let proj: Vec<[f32; 3]> = pos
             .iter()
             .map(|p| {
@@ -142,18 +194,28 @@ impl Canvas {
                     if dot(n, eye) < 0.0 {
                         n = [-n[0], -n[1], -n[2]];
                     }
-                    let wrap = |l: [f32; 3]| ((dot(n, l) + 0.35) / 1.35).max(0.0);
-                    let k = wrap(key);
-                    let f = wrap(fill) * 0.35;
+                    // A directional clay-style key + weak fill + ambient.
+                    // Less wrap than the first proof: the shape's slopes have
+                    // to cast readable value breaks on a soft surface.
+                    // Broad body skin gets a soft wrap light (its own large
+                    // triangles must not read as facets); the layer gets the
+                    // sharper directional key so its folds are defined.
+                    let m = match focus {
+                        Some(f) => w0 * f[i0] + w1 * f[i1] + w2 * f[i2],
+                        None => 1.0,
+                    };
+                    let k_soft = ((dot(n, key) + 0.55) / 1.55).clamp(0.0, 1.0).powf(0.95);
+                    let k_sharp = dot(n, key).max(0.0).powf(1.15);
+                    let k = k_soft * (1.0 - m) + k_sharp * m;
+                    let f = dot(n, fill).max(0.0) * 0.28 * m + 0.25 * (1.0 - m);
                     let hv = norm([key[0] + eye[0], key[1] + eye[1], key[2] + eye[2]]);
-                    let spec = dot(n, hv).max(0.0).powf(40.0) * 0.06;
-                    let rim = (1.0 - dot(n, eye).max(0.0)).powf(4.0) * 0.12;
-                    let sss: [f32; 3] = [1.0, 0.82, 0.75];
+                    let spec = dot(n, hv).max(0.0).powf(70.0) * 0.12;
+                    let rim = (1.0 - dot(n, eye).max(0.0)).powf(5.0) * 0.10;
+                    let sss: [f32; 3] = [1.0, 0.84, 0.76];
                     let mut col = [0.0; 3];
                     for ch in 0..3 {
-                        col[ch] = albedo[ch] * (0.12 + 1.1 * k * sss[ch].powf(1.0 - k) + f)
-                            + spec
-                            + rim * albedo[ch];
+                        col[ch] =
+                            albedo[ch] * (0.11 + 0.92 * k * sss[ch] + f) + spec + rim * albedo[ch];
                     }
                     self.rgb[idx] = col;
                 }
@@ -161,17 +223,72 @@ impl Canvas {
         }
     }
 
-    fn save(&self, path: &std::path::Path) {
-        let mut img = image::RgbImage::new(self.w as u32, self.h as u32);
-        for (i, c) in self.rgb.iter().enumerate() {
-            let f = |v: f32| {
-                ((v.max(0.0) / (1.0 + v.max(0.0) * 0.15)).powf(1.0 / 2.2) * 255.0).min(255.0) as u8
-            };
-            img.put_pixel(
-                (i % self.w) as u32,
-                (i / self.w) as u32,
-                image::Rgb([f(c[0]), f(c[1]), f(c[2])]),
-            );
+    /// Cheap contact darkening: pixels that sit behind nearer neighbouring
+    /// depths (concavities) lose a little light. It is a depth-buffer cue, not
+    /// a screen-space fake of the relief; flat areas are unaffected.
+    fn apply_contact_ao(&mut self, radius: usize) {
+        let (w, h) = (self.w, self.h);
+        let src = self.z.clone();
+        let mut occ = vec![0.0f32; w * h];
+        for y in radius..h.saturating_sub(radius) {
+            for x in radius..w.saturating_sub(radius) {
+                let i = y * w + x;
+                if !src[i].is_finite() {
+                    continue;
+                }
+                let zo = src[i];
+                let mut sum = 0.0f32;
+                let r = radius as isize;
+                for &(dx, dy) in &[
+                    (r, 0),
+                    (-r, 0),
+                    (0, r),
+                    (0, -r),
+                    (r, r),
+                    (-r, r),
+                    (r, -r),
+                    (-r, -r),
+                ] {
+                    let j = (y as isize + dy) as usize * w + (x as isize + dx) as usize;
+                    let dz = zo - src[j];
+                    if dz.is_finite() && dz > 0.0012 && dz < 0.03 {
+                        sum += (1.0 - dz / 0.03).max(0.0);
+                    }
+                }
+                occ[i] = (sum / 8.0).min(1.0);
+            }
+        }
+        for (c, o) in self.rgb.iter_mut().zip(&occ) {
+            let k = 1.0 - 0.55 * o;
+            *c = [c[0] * k, c[1] * k, c[2] * k];
+        }
+    }
+
+    /// Box-filter down by `ss` (the supersampling factor) and tone-map.
+    fn save_aa(&self, path: &std::path::Path, ss: usize) {
+        let (ow, oh) = (self.w / ss, self.h / ss);
+        let mut img = image::RgbImage::new(ow as u32, oh as u32);
+        let f = |v: f32| {
+            ((v.max(0.0) / (1.0 + v.max(0.0) * 0.15)).powf(1.0 / 2.2) * 255.0).min(255.0) as u8
+        };
+        for y in 0..oh {
+            for x in 0..ow {
+                let mut acc = [0.0f32; 3];
+                for dy in 0..ss {
+                    for dx in 0..ss {
+                        let i = (y * ss + dy) * self.w + x * ss + dx;
+                        for k in 0..3 {
+                            acc[k] += self.rgb[i][k];
+                        }
+                    }
+                }
+                let n = (ss * ss) as f32;
+                img.put_pixel(
+                    x as u32,
+                    y as u32,
+                    image::Rgb([f(acc[0] / n), f(acc[1] / n), f(acc[2] / n)]),
+                );
+            }
         }
         img.save(path).expect("save png");
         println!("wrote {}", path.display());
@@ -192,6 +309,42 @@ fn nude(p: &mut Person) {
     p.real_hands = false;
 }
 
+#[allow(clippy::too_many_arguments)]
+fn shot(
+    path: &std::path::Path,
+    pos: &[[f32; 3]],
+    tris: &[[u32; 3]],
+    colors: &[[f32; 3]],
+    az: f32,
+    elev: f32,
+    tgt: [f32; 3],
+    scale: f32,
+    w: usize,
+    h: usize,
+    ss: usize,
+    ao: usize,
+    normals: Option<&[[f32; 3]]>,
+    focus: Option<&[f32]>,
+) {
+    let mut cv = Canvas::new(w, h);
+    let c = cam(az, elev);
+    cv.draw(
+        pos,
+        tris,
+        &c,
+        tgt,
+        [w as f32 * 0.5, h as f32 * 0.5],
+        scale,
+        colors,
+        normals,
+        focus,
+    );
+    if ao > 0 {
+        cv.apply_contact_ao(ao);
+    }
+    cv.save_aa(path, ss);
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let out = std::path::PathBuf::from(args.get(1).cloned().unwrap_or_else(|| "pelvic-out".into()));
@@ -200,124 +353,219 @@ fn main() {
         ("woman", PersonRecipe::woman(12, 1.66, 60.0)),
         ("man", PersonRecipe::man(12, 1.78, 78.0)),
     ];
-    let (cell_w, cell_h) = (520usize, 620usize);
-    let views = [("front", 0.0f32), ("three_quarter", 32.0), ("side", 90.0)];
+    // 2x supersampling; the saved sheets are 960 x 1120 px per view.
+    const SS: usize = 2;
+    const AO_R: usize = 4;
+    let (cell_w, cell_h) = (960usize * SS, 1120usize * SS);
+    let zf = cell_w as f32 / 520.0; // same framing as the first proof sheet
+    let views = [
+        ("front", 0.0f32, 2.0f32),
+        ("three_quarter", 32.0, 2.0),
+        ("side", 90.0, 2.0),
+    ];
     for (name, recipe) in people {
         let mut p = Person::new(&recipe).unwrap();
         nude(&mut p);
         let skin = p.animate(Motion::Idle, 0.0).unwrap();
-        let mesh = p.mesh(&skin);
-        let all_tris: Vec<[u32; 3]> = mesh
-            .indices
-            .chunks_exact(3)
-            .map(|t| [t[0], t[1], t[2]])
-            .collect();
+        let g = &p.pelvic;
+        // Draw the WELDED skin (not the UV-seam-split render mesh) so the
+        // proof's smooth normals are not broken at texture seams, then append
+        // the layer's own vertices with their anchor colours.
+        let base_positions = skin.clone();
+        let base_colors = p.vertex_colors();
+        let base_tris: Vec<[u32; 3]> = p.triangles().to_vec();
+        let (gp, _) = g.place(&skin);
+        let n_layer = g.vertex_count();
+        let mut layer_colors = Vec::with_capacity(n_layer);
+        for i in 0..n_layer {
+            let a = g.anchor_vertex(i) as usize;
+            let t = g.tint(i);
+            layer_colors.push([0, 1, 2].map(|k| base_colors[a][k] * t[k]));
+        }
+        let mut positions = base_positions.clone();
+        positions.extend_from_slice(&gp);
+        let mut colors = base_colors.clone();
+        colors.extend_from_slice(&layer_colors);
+        let mut tris: Vec<[u32; 3]> = base_tris.clone();
+        for t in &g.triangles {
+            tris.push([
+                t[0] + skin.len() as u32,
+                t[1] + skin.len() as u32,
+                t[2] + skin.len() as u32,
+            ]);
+        }
         let hgt = p.rest_height();
-        let clip = |t: &[u32; 3]| -> bool {
+        let clip_on = |pos: &[[f32; 3]], t: &[u32; 3]| -> bool {
             let mut c = [0.0f32; 3];
             for &i in t {
                 for k in 0..3 {
-                    c[k] += mesh.positions[i as usize][k] / 3.0;
+                    c[k] += pos[i as usize][k] / 3.0;
                 }
             }
             c[0].abs() < 0.10 && c[1] > 0.38 * hgt && c[1] < 0.62 * hgt
         };
-        let tris: Vec<[u32; 3]> = all_tris.iter().filter(|t| clip(t)).copied().collect();
-        let g = &p.pelvic;
+        let all_tris = tris.clone();
+        let all_normals = smooth_normals(&positions, &all_tris);
+        let tris: Vec<[u32; 3]> = tris
+            .iter()
+            .filter(|t| clip_on(&positions, t))
+            .copied()
+            .collect();
+        let base_normals = smooth_normals(&base_positions, &base_tris);
         let (mut lo, mut hi) = (f32::MAX, f32::MIN);
         for q in &g.rest_positions {
             lo = lo.min(q[1]);
             hi = hi.max(q[1]);
         }
         let target = [0.0, 0.5 * (lo + hi), 0.07];
-        for (vname, az) in views {
-            let mut cv = Canvas::new(cell_w, cell_h);
-            let c = cam(az, 2.0);
-            cv.draw(
-                &mesh.positions,
+        for (vname, az, el) in views {
+            shot(
+                &out.join(format!("{name}_{vname}.png")),
+                &positions,
                 &tris,
-                &c,
+                &colors,
+                az,
+                el,
                 target,
-                [cell_w as f32 * 0.5, cell_h as f32 * 0.51],
-                3300.0,
-                &mesh.colors,
+                3300.0 * zf,
+                cell_w,
+                cell_h,
+                SS,
+                AO_R,
+                Some(&all_normals),
+                None,
             );
-            cv.save(&out.join(format!("{name}_{vname}.png")));
         }
         if name == "woman" {
             // Tighter view of the vulva itself.
-            let mut cv = Canvas::new(cell_w, cell_h);
-            let c = cam(0.0, 2.0);
+            let c_az = 0.0f32;
+            let c_el = 2.0f32;
             let tgt = [0.0, 0.5 * (lo + hi) - 0.011, 0.09];
-            cv.draw(
-                &mesh.positions,
+            shot(
+                &out.join("woman_vulva_closeup.png"),
+                &positions,
                 &tris,
-                &c,
+                &colors,
+                c_az,
+                c_el,
                 tgt,
-                [cell_w as f32 * 0.5, cell_h as f32 * 0.5],
-                6900.0,
-                &mesh.colors,
+                6900.0 * zf,
+                cell_w,
+                cell_h,
+                SS,
+                AO_R,
+                Some(&all_normals),
+                None,
             );
-            cv.save(&out.join("woman_vulva_closeup.png"));
-            let mut base = p.clone();
-            base.real_genitalia = false;
-            let bm = base.mesh(&skin);
-            let btris: Vec<[u32; 3]> = bm
-                .indices
-                .chunks_exact(3)
-                .map(|t| [t[0], t[1], t[2]])
-                .filter(|t| {
-                    let mut ctr = [0.0f32; 3];
-                    for &i in t {
-                        for k in 0..3 {
-                            ctr[k] += bm.positions[i as usize][k] / 3.0;
-                        }
-                    }
-                    ctr[0].abs() < 0.10 && ctr[1] > 0.38 * hgt && ctr[1] < 0.62 * hgt
-                })
+            let btris: Vec<[u32; 3]> = base_tris
+                .iter()
+                .filter(|t| clip_on(&base_positions, t))
+                .copied()
                 .collect();
-            let mut cvb = Canvas::new(cell_w, cell_h);
-            cvb.draw(
-                &bm.positions,
+            shot(
+                &out.join("woman_vulva_base.png"),
+                &base_positions,
                 &btris,
-                &c,
+                &base_colors,
+                c_az,
+                c_el,
                 tgt,
-                [cell_w as f32 * 0.5, cell_h as f32 * 0.5],
-                6900.0,
-                &bm.colors,
+                6900.0 * zf,
+                cell_w,
+                cell_h,
+                SS,
+                AO_R,
+                Some(&base_normals),
+                None,
             );
-            cvb.save(&out.join("woman_vulva_base.png"));
-            let mut cvl = Canvas::new(cell_w, cell_h);
-            let lc: Vec<[f32; 3]> = (0..g.vertex_count())
-                .map(|i| {
-                    let t = g.tint(i);
-                    let a = p.skin_albedo();
-                    [a[0] * t[0], a[1] * t[1], a[2] * t[2]]
-                })
-                .collect();
-            let (lp, _) = g.place(&skin);
-            cvl.draw(
-                &lp,
+            shot(
+                &out.join("woman_vulva_layer.png"),
+                &gp,
                 &g.triangles,
-                &c,
+                &layer_colors,
+                c_az,
+                c_el,
                 tgt,
-                [cell_w as f32 * 0.5, cell_h as f32 * 0.5],
-                6900.0,
-                &lc,
+                6900.0 * zf,
+                cell_w,
+                cell_h,
+                SS,
+                AO_R,
+                None,
+                None,
             );
-            cvl.save(&out.join("woman_vulva_layer.png"));
-            let mut cvz = Canvas::new(cell_w, cell_h);
             let tz = [0.0, tgt[1] - 0.002, 0.08];
-            cvz.draw(
-                &mesh.positions,
+            shot(
+                &out.join("woman_vulva_zoom.png"),
+                &positions,
                 &tris,
-                &c,
+                &colors,
+                c_az,
+                c_el,
                 tz,
-                [cell_w as f32 * 0.5, cell_h as f32 * 0.5],
-                13500.0,
-                &mesh.colors,
+                13500.0 * zf,
+                cell_w,
+                cell_h,
+                SS,
+                AO_R,
+                Some(&all_normals),
+                None,
             );
-            cvz.save(&out.join("woman_vulva_zoom.png"));
+        }
+        if name == "man" {
+            // Three-quarter side closeup: shaft profile, corona, scrotal folds.
+            let mid = [0.0, 0.5 * (lo + hi), 0.06];
+            shot(
+                &out.join("man_side_closeup.png"),
+                &positions,
+                &tris,
+                &colors,
+                90.0,
+                2.0,
+                mid,
+                6900.0 * zf,
+                cell_w,
+                cell_h,
+                SS,
+                AO_R,
+                Some(&all_normals),
+                None,
+            );
+            // Underside: the meatus slit at the glans tip and the scrotum.
+            let under = [0.0, lo + 0.030, 0.10];
+            shot(
+                &out.join("man_underside.png"),
+                &positions,
+                &tris,
+                &colors,
+                15.0,
+                -46.0,
+                under,
+                10000.0 * zf,
+                cell_w,
+                cell_h,
+                SS,
+                AO_R,
+                Some(&all_normals),
+                None,
+            );
+            // Tight glans/meatus closeup from below-front.
+            shot(
+                &out.join("man_glans_closeup.png"),
+                &positions,
+                &tris,
+                &colors,
+                25.0,
+                -30.0,
+                under,
+                13500.0 * zf,
+                cell_w,
+                cell_h,
+                SS,
+                AO_R,
+                Some(&all_normals),
+                None,
+            );
         }
     }
 }

@@ -9,7 +9,7 @@ use crate::extremities::{self, LimbEnd};
 use crate::face::{FaceMuscles, MHR_EXPRESSIONS};
 use crate::motion::Motion;
 use crate::outfit::{Outfit, Region};
-use crate::pelvic::PelvicAnatomy;
+use crate::pelvic::{PelvicAnatomy, PelvicState};
 use foreplay_anatomy::pose::{Affine, PoseSpec, affine_point, skinning_matrices};
 use foreplay_anatomy::rigged::{GennyBody, RigJoint, RiggedMesh, fit_dna, mhr_landmarks};
 use foreplay_anatomy::{AnatomyAsset, AnatomyDna, AnatomyError, generate_anatomy};
@@ -442,6 +442,20 @@ impl Person {
             face: FaceMuscles::default().mhr_weights(),
             seam: seam_split(basis),
         })
+    }
+
+    /// Rebuild the external pelvic layer in a procedural deformation state:
+    /// male erection / axial stretch or female labial spread / vestibular
+    /// opening. Values are clamped to `0..=1`; the default state reproduces
+    /// the neutral layer exactly. Call `mesh` afterwards as usual.
+    pub fn set_pelvic_state(&mut self, state: PelvicState) {
+        self.pelvic = PelvicAnatomy::build_with_state(
+            &self.body,
+            &self.anatomy,
+            &self.recipe,
+            self.rest_height(),
+            state,
+        );
     }
 
     /// Change the painted outfit.

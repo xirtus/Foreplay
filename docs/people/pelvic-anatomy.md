@@ -15,7 +15,7 @@ layer for the same body and pose path.
 | | female | male |
 | --- | --- | --- |
 | forms | mons pubis, labia majora, labia minora, clitoral hood, glans, vestibule and external introitus, posterior fourchette | penis shaft, glans, coronal sulcus, urethral meatus (recessed slit), scrotum, two testicular lobes, median raphe |
-| rest geometry | ray-projected height field over the anterior pelvic skin: 49 × 61 = 2,989 vertices, 5,760 triangles | swept elliptical shaft (28 path stations + 11 glans rings, 16 around) with a meatal pit; closed two-lobed scrotum (13 × 24 rings): 900 vertices, 1,792 triangles |
+| rest geometry | ray-projected compact-support height field over the anterior pelvic skin: 61 × 81 = 4,941 vertices, 9,600 triangles | swept elliptical shaft (35 path stations + 17 glans rings, 24 around) with a meatal pit; closed two-lobed scrotum (19 × 32 rings): 1,876 vertices, 3,744 triangles |
 | storage | generated at `Person::new`; nothing shipped | same |
 
 Both are closed-form, deterministic and parameterised from:
@@ -51,9 +51,20 @@ let bare = p.mesh(&p.rest_skin());   // the previous mesh exactly
   Toggling only appends/omits the layer: the length of index/vertex arrays
   changes, earlier content is unchanged (tested).
 * `Person::pelvic: PelvicAnatomy` — public read-only data for tooling:
-  `form`, `rest_positions`, `triangles`, and accessors for colour tint and
-  host anchor. Both forms are always built (the build is cheaper than
-  re-ray-casting at draw time); only the mesh path checks the toggle.
+  `form`, `state`, `rest_positions`, `triangles`, and accessors for colour
+  tint and host anchor. Both forms are always built (the build is cheaper
+  than re-ray-casting at draw time); only the mesh path checks the toggle.
+* `PelvicState { erection, stretch, labial_spread, vestibule_open }`
+  (0..=1, default 0) + `Person::set_pelvic_state(state)` — rebuilds the
+  layer in a procedural deformation state for stretching / tumescence
+  tests. Male: erection ×1.43 length, ×1.25 girth, shaft rises forward,
+  glans engorges, scrotum lifts; `stretch` is axial traction (+30 % length,
+  -8 % girth) kept separate. Female: `labial_spread` parts and flattens the
+  folds; `vestibule_open` widens/deepens the vestibule and introitus.
+  Values clamp. This is a geometric control layer for tests, **not** an
+  anatomical simulation and not a set of reference shape keys. The
+  reference tools' 165-bone/24-bone rigs were not adopted; there are no
+  helper bones and no shape keys.
 
 ### Attachment and pose
 
@@ -80,7 +91,7 @@ triangle is hidden or changed.
 
 For the vulva, the grid is ray-cast over the anterior pelvic window. Start is
 `y_pubis + 0.030 h`; bottom starts at `y_pubis − 0.028 h` and is **lifted**
-per body (in 0.0012 h steps) until all 2,989 rays hit front-facing skin. That
+per body (in 0.0012 h steps) until all 4,941 rays hit front-facing skin. That
 avoids the concave crotch floor (measured: below ≈ −0.033 h the ray map jumps
 several centimetres across a single grid row on the test bodies). The
 feather is in grid coordinates, so the silhouette stays closed after a lift.
@@ -152,24 +163,42 @@ Measured in headless Blender and in `foreplay-people` probes (woman
 
 ### Original design parameters (all × standing height h unless noted)
 
+**Second fidelity pass (2026-12-22).** The first pass was a regular grid of
+low-frequency Gaussian bumps. The current field uses compact-support leaves
+`(1 - r²)^p` so every fold has a defined edge that meets skin with zero
+slope; the union of supports is an organic shield (no rectangle). Female:
+mons oval, yellow-fat cushion, anterior commissure bridge, paired labia
+majora leaves, interlabial sulcus, thinner labia minora leaves with a
+lengthwise undulation, clitoral hood as an arc band over a distinct glans
+oval, vestibule recess + introitus dimple, posterior fourchette; small
+seeded left/right asymmetry. Grid 61 × 81 (≈1.2 mm spacing at 1.66 m).
+Male: coronally flared glans over a deeper sulcus, retracted preputial
+collar ring, root flare into the pubic skin, gentle distal taper, dorsal
+fullness / ventral flatness, ventral urethral groove and frenulum ridge,
+seeded twist, scrotal lobulations, deeper raphe, transverse rugae and
+asymmetry; 24 segments around the shaft and 32 around the scrotum.
+The first-pass counts were 2,989 v / 5,760 t and 900 v / 1,792 t.
+
 | female feature | peak lift |
 | --- | --- |
-| mons pubis | `(0.0006 + 0.010·bf) h` (= 5.6 mm at bf 0.28, h 1.66) |
-| labia majora | `(0.0020 + 0.0060·bf) h · seed` (= 6.1 mm) |
-| labia minora | `(0.0008 + 0.0015·seed) h` (= 3.8 mm) |
-| clitoral hood / glans | `0.0018 h · seed` / `0.0012 h` (3.0 / 2.0 mm) |
-| vestibule / introitus recess | `−0.0009 h` / `−0.0010 h` |
-| grid | x ±0.0215 h; y −0.028 h … +0.030 h; 49 × 61 samples |
+| mons pubis | `(0.0008 + 0.011·bf) h` (= 6.6 mm at bf 0.28, h 1.66) |
+| labia majora leaf | `(0.0022 + 0.0060·bf) h · seed · ±6 % side asym` (≈ 6.4 mm) |
+| labia minora leaf | `(0.0011 + 0.0016·seed) h` (≈ 4.5 mm), undulating centre-line |
+| clitoral hood arc / glans | `0.0023 h · seed` / `0.0017 h` (3.8 / 2.8 mm) |
+| vestibule / introitus recess | `−0.0008 h` / `−0.0011 h`; anterior commissure +0.0008 h, fourchette +0.0009 h |
+| leaf extents | majora ±0.0050 h wide around ±0.0092 h; minora ±0.0020 h around ±0.0035 h; hood arc r 0.0052 h |
+| grid | x ±0.0215 h; y −0.028 h … +0.030 h (bottom lifted if needed); 61 × 81 samples, feathered flush at the rim |
 
 | male parameter | value |
 | --- | --- |
-| exposed flaccid length | `0.051 h · seed · fat` (≈ 9.1 cm at h 1.78, seed mean) |
+| exposed flaccid length | `0.051 h · seed · fat · (1+0.43 e) · (1+0.30 s)` (≈ 9.1 cm at h 1.78, seed mean) |
 | buried root | `0.011 h` |
-| shaft radius (mid) | `0.0084 h · seed` (girth ≈ 9.4 cm at h 1.78) |
-| glans length / radius | `0.0138 h` / ×1.06 of shaft at the corona, with sulcus |
-| resting direction | 15° forward of vertical at the root → 3° at the tip |
-| meatus | sagittal slit: 0.7 × 2.4 mm, recessed 2.2 mm |
-| scrotum | rx 0.0148 h, ry 0.0215 h, rz 0.0115 h, centre 0.0330 h below root; left lobe 0.0022 h lower; median raphe groove |
+| shaft radius (mid) | `0.0084 h · seed · (1+0.25 e) · (1−0.08 s)` (girth ≈ 9.4 cm at h 1.78) |
+| glans length / radius | `0.0138 h` (×1.18 at e=1) / flare 1.14 of shaft at the corona, sulcus −12 %, preputial collar +4.5 % |
+| resting direction | 15° forward of vertical at the root → 3° at the tip (erection → 88° / 83°) |
+| cross-section | `r·(1 + 0.045 dorsal² − 0.025 ventral²)`, ventral groove −5.5 %, frenulum ridge +4.5 %, twist 0.16·t² rad |
+| meatus | sagittal slit: 0.8 × 2.6 mm, recessed 0.9 + 2.2 mm; tinted dark |
+| scrotum | rx 0.0148 h, ry 0.0215 h, rz 0.0115 h, centre 0.0330 h below root; left lobe 0.0022 h lower; raphe groove, 2 lobe bulges, rugae ripple 2 % |
 | seed variation | length 0.92–1.08, girth 0.94–1.06, scrotum 0.94–1.06 |
 
 Sanity target for the adult male mean: published systematic review of 15,521
@@ -201,6 +230,10 @@ CARGO_TARGET_DIR=/tmp/genny-anatomy-detail-target cargo test -p foreplay-people
   * `pelvic_layer_differs_between_seeds_and_body_fat_softens_the_mons` —
     seed changes shape; the same grid on a 0.38 vs 0.16 fat recipe grows
     > 1 mm; sex threshold is 0.5.
+  * `pelvic_state_controls_are_bounded_and_keep_the_geometry_clean` —
+    erection increases forward extent, clamps to 0..=1, reset returns to
+    the exact neutral layer; spread/open stays finite and keeps edge count
+    and non-degenerate triangles.
 * `crates/foreplay-people/src/pelvic.rs` unit tests:
   * `a_rigid_body_motion_carries_the_whole_layer` — the binding is exactly
     covariant under a 30° Y rotation + 5 cm translation.
@@ -212,7 +245,7 @@ CARGO_TARGET_DIR=/tmp/genny-anatomy-detail-target cargo test -p foreplay-people
   its stated purpose was to check the gloves-only base. All other existing
   tests pass unchanged.
 
-Last run (worktree, release target dir): 2 lib + 11 integration + 1 doctest
+Last run (worktree, release target dir): 2 lib + 12 integration + 1 doctest
 passed. `people_showcase` still builds; `people_bench` was not rerun here.
 
 ### Visual proof
@@ -223,29 +256,61 @@ CARGO_TARGET_DIR=/tmp/genny-anatomy-detail-target \
 ```
 
 The example is an owned CPU rasteriser (same style as `people_showcase`); it
-sets outfit colours to `skin_albedo()` so the anatomy is visible and clips
-the side views to the pelvis window (so the arm does not cover it). It
-writes six views (`woman_front`, `woman_three_quarter`, `woman_side`,
-`man_front`, `man_three_quarter`, `man_side`) plus `woman_vulva_closeup`,
-`woman_vulva_zoom`, `woman_vulva_base` (layer off) and
-`woman_vulva_layer` (layer only) to the output directory. Captures stay
-outside the repository; no PNG was committed.
+sets outfit colours to `skin_albedo()` so the anatomy is visible, draws the
+welded skin plus the layer (normals over the full mesh before the view crop)
+and clips the side views to the pelvis window (so the arm does not cover
+it). The second pass renders at 960 × 1120 px with 2× supersampling, a
+sharper key/fill/rim clay light and a depth-based contact-darkening pass
+(no geometry replaced). It writes six views (`woman_front`,
+`woman_three_quarter`, `woman_side`, `man_front`, `man_three_quarter`,
+`man_side`) plus `woman_vulva_closeup`, `woman_vulva_zoom`,
+`woman_vulva_base` (layer off), `woman_vulva_layer` (layer only),
+`man_side_closeup`, `man_underside` (meatus + scrotum from below) and
+`man_glans_closeup`. Captures stay outside the repository; no PNG was
+committed.
 
-Observed in the proof: smooth layer attachment with no visible rim; female
-mons/labia/cleft read as one soft surface; male shaft, glans, scrotal lobes
-and median raphe read from front/three-quarter; meatus is not visible from
-the front (it faces down) — verify it from below with the layer-only view.
-Remaining softness is the empty untextured CPU shading, not a UV/texture
-claim.
+Observed in the new proof: female outline is organic with no rectangular
+rim; the hood arc and glans are separately readable, minora leaves show a
+real edge against the vestibule, and the fourchette narrows the fold tips.
+The male profile has a defined corona/sulcus, a visible meatal slit from
+below, a preputial collar ring and fuller scrotal lobes. Remaining artefacts:
+the broad body skin (large MHR triangles re-lit) can show soft facet
+shading in three-quarter views — it is a proof-renderer limitation, not
+layer geometry; the untextured CPU clay still cannot show skin micro
+relief. The proof is not a photoreal render.
+
+### Read-only reference comparison (not committed)
+
+Reference meshes were rendered in headless Blender Workbench to `/tmp`
+only (`ref_vulva_front/side/three_quarter.png`, `ref_penis_side/front/
+three_quarter.png`, `refresting_vulva_front.png`; see the audit hashes).
+The V_and_A file's authored rest state (all shape keys 0, armature
+included) is an **extreme spread/stretched** vignette — elongated clitoris,
+wide flanking skin wings, exposed anus — not a neutral vulva; the
+`Resting` action produces the same shape. It therefore cannot be used as a
+1:1 neutral silhouette target. It did confirm the structures to match:
+hood + glans, paired labia with a central cleft, fold tips toward the
+fourchette, and an anus (ours does not include anus; still a gap). The
+penis reference is a ~39 cm horizontal straight shaft with a foreskin and a
+wide root fan — stylised, erect-like proportions, not the adult flaccid
+mean; it shows the corona/sulcus read and preputial fold worth having, but
+its size and straightness were not followed. Side-by-side montage order:
+reference first, our proof second; no reference pixels are in the repo.
+
+**Houdini:** not used for this pass. It was available (Houdini 22.0.540
+hython), but the work fit the owned CPU rasteriser plus read-only Blender
+measurement; no Houdini scene, export or dependency exists.
 
 ## Unresolved limits (do not overclaim)
 
 * **No canal**: the vestibule is a recess in the surface; no vaginal or anal
   lumen, no internal tissue, no anus. No internal anatomy from
   `foreplay-anatomy` is changed.
-* **Flaccid only**: no arousal, retraction, foreskin, openness, hardness or
-  other state controls. The reference tools' 165-bone/24-bone rigs were not
-  adopted; there are no helper bones and no shape keys.
+* **Resting shape is still the default**: `PelvicState` gives procedural
+  erection/stretch and labial-spread/vestibule-open controls (see Control),
+  but no foreskin retraction, arousal physiology, openness shaping beyond
+  the described recess widening, or shape-key/rig controls. There is still
+  no vaginal/anal canal. The reference tools' rigs were not adopted.
 * **No secondary motion**: soft tissue is skinned to host triangles. A
   jiggle/soft-body pass (GN Tools / Wiggy style) is future work, not done.
 * **No pubic hair / texture / UV island**: colour is vertex-colour tint only;

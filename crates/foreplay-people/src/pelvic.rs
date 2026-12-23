@@ -34,8 +34,8 @@
 //! recess between the labia, not an opening through the body.
 
 use crate::person::{PersonRecipe, Rng};
-use foreplay_anatomy::pose::bone_index;
 use foreplay_anatomy::AnatomyAsset;
+use foreplay_anatomy::pose::bone_index;
 
 /// Which adult form the layer has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +44,41 @@ pub enum PelvicForm {
     Female,
     /// Penis with glans and urethral meatus, scrotum with two testicular lobes.
     Male,
+}
+
+/// Procedural deformation state of the external layer, all in `0..=1`.
+///
+/// The defaults are the neutral, resting adult shape. The controls exist so
+/// the layer can be exercised for soft-tissue deformation tests (and for a
+/// caller that wants a non-resting state); the builder clamps out-of-range
+/// values. Fields for the other sex's form are ignored.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PelvicState {
+    /// Male: tumescence, `0` flaccid → `1` erect. Length ≈ ×1.43 and
+    /// circumference ≈ ×1.25 at 1 (adult clinical mean ratios), the shaft
+    /// rises from hanging to forward, the glans engorges and the scrotum
+    /// lifts slightly toward the body.
+    pub erection: f32,
+    /// Male: axial soft-tissue traction, `0` → `1` (length +30 %, girth −8 %).
+    /// Kept separate so stretching can be tested without tumescence.
+    pub stretch: f32,
+    /// Female: lateral parting of the labia (0 → 1 widens the cleft and
+    /// flattens the labial folds).
+    pub labial_spread: f32,
+    /// Female: vestibular openness (0 → 1 widens and deepens the vestibule
+    /// and introitus recess, and spreads the labia minora).
+    pub vestibule_open: f32,
+}
+
+impl PelvicState {
+    fn clamped(self) -> Self {
+        PelvicState {
+            erection: self.erection.clamp(0.0, 1.0),
+            stretch: self.stretch.clamp(0.0, 1.0),
+            labial_spread: self.labial_spread.clamp(0.0, 1.0),
+            vestibule_open: self.vestibule_open.clamp(0.0, 1.0),
+        }
+    }
 }
 
 /// How a generated vertex rides the host skin.
@@ -67,6 +102,8 @@ struct Bind {
 #[derive(Clone, Debug)]
 pub struct PelvicAnatomy {
     pub form: PelvicForm,
+    /// The deformation state this layer was built for.
+    pub state: PelvicState,
     /// Generated vertex positions at rest, before any pose.
     pub rest_positions: Vec<[f32; 3]>,
     /// Generated triangles (indices into `rest_positions`).
@@ -121,11 +158,6 @@ fn bell(x: f32) -> f32 {
 fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
-}
-
-/// 0 below `lo`, 1 between `a` and `b`, 0 above `hi` (smooth edges).
-fn band(x: f32, lo: f32, a: f32, b: f32, hi: f32) -> f32 {
-    smoothstep(lo, a, x) * (1.0 - smoothstep(b, hi, x))
 }
 
 fn rest_area2(verts: &[[f32; 3]], t: [u32; 3]) -> f32 {
@@ -239,6 +271,18 @@ impl PelvicAnatomy {
         recipe: &PersonRecipe,
         height: f32,
     ) -> Self {
+        Self::build_with_state(body, anatomy, recipe, height, PelvicState::default())
+    }
+
+    /// Grow the layer in a deformation state (values are clamped to 0..=1).
+    pub fn build_with_state(
+        body: &foreplay_anatomy::rigged::GennyBody,
+        anatomy: &AnatomyAsset,
+        recipe: &PersonRecipe,
+        height: f32,
+        state: PelvicState,
+    ) -> Self {
+        let state = state.clamped();
         let verts = &body.rest_positions;
         let tris = &body.triangles;
         let h = height.max(0.5);
@@ -254,9 +298,9 @@ impl PelvicAnatomy {
         let y_pubis = 0.5 * (pl.tail[1] + pr.tail[1]);
         let y_pubis = if y_pubis > 0.0 { y_pubis } else { 0.506 * h };
         if male {
-            Self::male(verts, tris, y_pubis, h, recipe)
+            Self::male(verts, tris, y_pubis, h, recipe, state)
         } else {
-            Self::female(verts, tris, y_pubis, h, recipe)
+            Self::female(verts, tris, y_pubis, h, recipe, state)
         }
     }
 
@@ -387,19 +431,23 @@ impl PelvicAnatomy {
         y_pubis: f32,
         h: f32,
         recipe: &PersonRecipe,
+        state: PelvicState,
     ) -> Self {
         let bf = recipe.body_fat.clamp(0.05, 0.50);
+        let spread = state.labial_spread;
+        let open = state.vestibule_open;
         let mut rng = Rng::new(recipe.seed ^ 0x51A7_0EAF_5EED);
         let lab_var = 0.88 + 0.24 * rng.uniform();
         let min_var = 0.78 + 0.44 * rng.uniform();
         let hood_var = 0.85 + 0.30 * rng.uniform();
+        let asym = (rng.uniform() - 0.5) * 2.0;
 
         let half_w = 0.0215 * h;
         let y_top = y_pubis + 0.030 * h;
         // Every grid point must hit anterior skin. Start at the designed
         // perineal edge and lift the bottom edge if a crotch gap misses.
-        const NX: usize = 49;
-        const NY: usize = 61;
+        const NX: usize = 61;
+        const NY: usize = 81;
         let mut y_bot = y_pubis - 0.028 * h;
         let mut hits: Vec<Option<Hit>> = Vec::new();
         for attempt in 0..20 {
@@ -443,63 +491,127 @@ impl PelvicAnatomy {
                 let hit = hits[j * NX + i].expect("pelvic skin ray hit");
 
                 // ---- anatomical height field, in units of standing height
+                // Every feature has compact support `(1 - r^2)^p`, so its
+                // edge returns to the surrounding skin with zero slope. The
+                // union of those supports is an organic shield, not the grid
+                // rectangle; outside them the patch is coincident with skin.
                 let mut f = 0.0f32;
 
-                // Soft base cushion so the cleft floor stays above the scan
-                // skin instead of z-fighting with it.
-                let footprint = bell(dx / 0.014) * band(t, -0.035, -0.026, 0.014, 0.030);
-                f += (0.0008 + 0.0016 * bf) * footprint;
+                // Soft tissue volume under the vulva (a leaf-shaped cushion).
+                let b2 = (dx / 0.0122).powi(2) + ((t + 0.0095) / 0.0225).powi(2);
+                let base = if b2 < 1.0 { (1.0 - b2).powf(1.5) } else { 0.0 };
+                f += 0.0015 * base;
 
-                // Mons pubis: suprapubic fat pad, grows with body fat.
-                let mons = bell((t - 0.015) / 0.012) * bell(dx / 0.014);
-                f += (0.0006 + 0.010 * bf) * mons;
+                // Mons pubis: suprapubic fat pad, a separate oval above the cleft.
+                let m2 = (dx / 0.0165).powi(2) + ((t - 0.0150) / 0.0130).powi(2);
+                let mons = if m2 < 1.0 { (1.0 - m2).powf(1.5) } else { 0.0 };
+                f += (0.0008 + 0.011 * bf) * mons;
 
-                // Labia majora: two longitudinal folds flanking the cleft.
-                let lat_maj = bell((ax - 0.0096) / 0.0040);
-                let y_maj = band(t, -0.034, -0.027, 0.002, 0.010);
-                let shape_maj = 0.80 + 0.20 * bell((t + 0.011) / 0.017);
-                f += (0.0020 + 0.0060 * bf) * lab_var * lat_maj * y_maj * shape_maj;
+                // Anterior commissure: the two folds meet in a soft bridge.
+                let ac2 = (dx / 0.0038).powi(2) + ((t - 0.0036) / 0.0021).powi(2);
+                if ac2 < 1.0 {
+                    f += 0.0008 * (1.0 - ac2).powf(1.2);
+                }
 
-                // Pudendal cleft: a little lower than the fold crests.
-                f -= 0.0008 * bell(dx / 0.0032) * y_maj;
+                // Labia majora: a pair of leaves around the cleft, wider in the
+                // middle and pointed at both ends. Slightly asymmetric (seed).
+                let tv = (t + 0.0125) / 0.0165;
+                let env = if tv.abs() < 1.0 {
+                    (1.0 - tv * tv).powf(0.80)
+                } else {
+                    0.0
+                };
+                let mc = 0.0092 * (1.0 + 0.32 * spread);
+                let mw = 0.0050 * (1.0 + 0.15 * spread);
+                let lv = (ax - mc) / mw;
+                let latp = if lv.abs() < 1.0 {
+                    (1.0 - lv * lv).powf(1.15)
+                } else {
+                    0.0
+                };
+                let side = if dx >= 0.0 { 1.0 } else { -1.0 };
+                let maj_amp = (0.0022 + 0.0060 * bf)
+                    * lab_var
+                    * (1.0 - 0.28 * spread)
+                    * (1.0 + 0.06 * asym * side);
+                f += maj_amp * env * latp * (0.86 + 0.14 * bell((t + 0.012) / 0.012));
 
-                // Labia minora: thin, slightly wavy inner folds.
-                let lat_min = bell((ax - 0.0036) / 0.0017);
-                let y_min = band(t, -0.031, -0.025, -0.007, -0.002);
-                let shape_min = 0.75 + 0.25 * bell((t + 0.016) / 0.014);
-                f += (0.0008 + 0.0015 * min_var) * lat_min * y_min * shape_min;
+                // Interlabial sulcus: the shallow groove between majora and minora.
+                let q = (ax - 0.0065) / 0.0013;
+                if q.abs() < 1.0 {
+                    f -= 0.00055 * (1.0 - q * q) * env;
+                }
 
-                // Clitoral hood (prepuce) and glans.
-                let hood = bell(dx / 0.0050) * bell((t + 0.0045) / 0.0042);
-                f += 0.0018 * hood_var * hood;
-                let glans = bell(dx / 0.0019) * bell((t + 0.0102) / 0.0024);
-                f += 0.0012 * glans;
+                // Labia minora: thin leaves inside the cleft, with a slight
+                // undulation along their length (not mirrored exactly).
+                let tv2 = (t + 0.0135) / 0.0125;
+                let env2 = if tv2.abs() < 1.0 {
+                    (1.0 - tv2 * tv2).powf(0.72)
+                } else {
+                    0.0
+                };
+                let c2 = 0.0035 * (1.0 + 0.55 * spread + 0.35 * open)
+                    + 0.00055 * ((t + 0.0135) / 0.0185 * std::f32::consts::TAU).sin()
+                    + 0.00025 * asym;
+                let w2 = 0.0020 * (1.0 + 0.10 * open);
+                let lv2 = (ax - c2) / w2;
+                let latp2 = if lv2.abs() < 1.0 {
+                    (1.0 - lv2 * lv2).powf(1.25)
+                } else {
+                    0.0
+                };
+                let min_amp =
+                    (0.0011 + 0.0016 * min_var) * (1.0 - 0.10 * spread) * (1.0 - 0.20 * open);
+                f += min_amp * env2 * latp2;
 
-                // Vestibule recess and external introitus dimple.
-                let vest = bell(dx / 0.0042) * band(t, -0.030, -0.024, -0.016, -0.008);
-                f -= 0.0009 * vest;
-                let introitus = bell(dx / 0.0030) * bell((t + 0.0215) / 0.0050);
-                f -= 0.0010 * introitus;
+                // Clitoral hood (prepuce): an arc band over the glans, open
+                // downward, and the glans as a distinct oval below it.
+                let gt = t + 0.0105;
+                let hr = (dx * dx + gt * gt).sqrt();
+                let hband = ((hr - 0.0052) / 0.0016).abs();
+                let harc = if hband < 1.0 {
+                    (1.0 - hband * hband).powf(1.4)
+                } else {
+                    0.0
+                };
+                let hang = 1.0 - smoothstep(1.45, 1.85, dx.atan2(gt).abs());
+                f += 0.0023 * hood_var * harc * hang;
+                let g2 = (dx / 0.0022).powi(2) + (gt / 0.0027).powi(2);
+                let glansmask = if g2 < 1.0 { (1.0 - g2).powf(1.2) } else { 0.0 };
+                f += 0.0017 * glansmask;
 
-                // Posterior fourchette.
-                f += 0.0008 * bell(dx / 0.0026) * bell((t + 0.031) / 0.0022);
+                // Vestibule recess and external introitus dimple. The open
+                // state widens/deepens the recess within the available skin
+                // relief (there is no canal in this layer).
+                let v2e =
+                    (dx / (0.0048 * (1.0 + 0.25 * open))).powi(2) + ((t + 0.0170) / 0.0105).powi(2);
+                let vest = if v2e < 1.0 {
+                    (1.0 - v2e).powf(1.2)
+                } else {
+                    0.0
+                };
+                f -= 0.0008 * (1.0 + 0.80 * open) * vest;
+                let i2 = (dx / (0.0030 * (1.0 + 0.45 * open))).powi(2)
+                    + ((t + 0.0205) / (0.0048 * (1.0 + 0.25 * open))).powi(2);
+                let intr = if i2 < 1.0 { 1.0 - i2 } else { 0.0 };
+                f -= 0.0011 * (1.0 + 1.40 * open) * intr;
 
-                let f = f.max(0.0004);
+                // Posterior fourchette: the folds meet again at the bottom.
+                let f2 = (dx / 0.0042).powi(2) + ((t + 0.0292) / 0.0018).powi(2);
+                if f2 < 1.0 {
+                    f += 0.0009 * (1.0 - f2).powf(1.2);
+                }
 
-                // Feather the features to zero toward the rim, in grid
-                // coordinates (the bottom edge is lifted per body until every
-                // ray hits). Where the feather reaches zero the patch lies on
-                // the scan skin, so there is no seam and no hole to hide.
+                // Feather the field to zero at the grid rim as a last
+                // safety: a compact support can still touch the bottom
+                // edge, and the rim must stay flush with the scan skin.
                 let vv = j as f32 / (NY - 1) as f32;
                 let uu = i as f32 / (NX - 1) as f32;
-                let w = smoothstep(0.0, 0.22, vv)
-                    * (1.0 - smoothstep(0.68, 1.0, vv))
-                    * (1.0 - smoothstep(0.52, 1.0, (2.0 * uu - 1.0).abs()));
-                // The rim is flush with the scan skin (a tenth of a
-                // millimetre above it, so the overlay never z-fights) and
-                // tangent to it: the patch feathers out instead of ending
-                // in a visible step.
-                let lift = (w * f + 0.00008) * h;
+                let w = smoothstep(0.0, 0.10, vv)
+                    * (1.0 - smoothstep(0.90, 1.0, vv))
+                    * (1.0 - smoothstep(0.88, 1.0, (2.0 * uu - 1.0).abs()));
+                let f = (f * w).max(0.00004);
+                let lift = (f + 0.00008) * h;
 
                 // Displace along world +Z (out of the pelvis), not along the
                 // local surface normal: in the concave crotch the normals
@@ -528,17 +640,17 @@ impl PelvicAnatomy {
                     dot([0.0, 0.0, lift], hit.normal),
                 ];
 
-                // Mucosal tint: inner labia, vestibule and glans. Multiplicative
-                // so the clothed body colour stays the cloth colour.
-                let inner = bell(dx / 0.0040) * band(t, -0.030, -0.024, -0.006, -0.0015);
-                let deep = inner * (0.55 + 0.45 * bell((t + 0.020) / 0.012));
+                // Mucosal gradation: inner folds, vestibule and glans. It is
+                // multiplicative so a clothed body keeps the cloth colour.
+                let mut m = 0.0f32;
+                m = m.max(vest * 0.90);
+                m = m.max(env2 * latp2 * 0.60);
+                m = m.max(glansmask);
                 let mut tint = [1.0f32; 3];
-                tint[1] *= 1.0 - 0.22 * deep;
-                tint[2] *= 1.0 - 0.20 * deep;
-                let gm = glans.max(0.0) * 1.0;
-                tint[1] *= 1.0 - 0.10 * gm.min(1.0);
-                tint[2] *= 1.0 - 0.10 * gm.min(1.0);
-
+                tint[1] *= 1.0 - 0.22 * m;
+                tint[2] *= 1.0 - 0.20 * m;
+                tint[1] *= 1.0 - 0.10 * intr.min(1.0);
+                tint[2] *= 1.0 - 0.10 * intr.min(1.0);
                 let bind = Bind {
                     tri: hit.tri,
                     bary: hit.bary,
@@ -562,6 +674,7 @@ impl PelvicAnatomy {
         }
         PelvicAnatomy {
             form: PelvicForm::Female,
+            state,
             rest_positions: layer.rest_positions,
             triangles: layer.triangles,
             bind: layer.bind,
@@ -580,8 +693,11 @@ impl PelvicAnatomy {
         y_pubis: f32,
         h: f32,
         recipe: &PersonRecipe,
+        state: PelvicState,
     ) -> Self {
         let bf = recipe.body_fat.clamp(0.05, 0.50);
+        let e = state.erection;
+        let stretch = state.stretch;
         let mut rng = Rng::new(recipe.seed ^ 0x9E75_1E11_5EED);
         let len_var = 0.92 + 0.16 * rng.uniform();
         let girth_var = 0.94 + 0.12 * rng.uniform();
@@ -634,12 +750,16 @@ impl PelvicAnatomy {
         // shaft radius ~1.5 cm (girth ~9.3 cm). Body fat buries a little of
         // the base in the suprapubic fat pad.
         let fat_bury = 1.0 - 0.10 * smoothstep(0.15, 0.45, bf);
-        let exposed = 0.051 * h * len_var * fat_bury;
+        // Tumescence: adult clinical mean flaccid→erect length ×1.43 and
+        // circumference ×1.25 (Veale et al. 2015). Traction is kept separate.
+        let exposed = 0.051 * h * len_var * fat_bury * (1.0 + 0.43 * e) * (1.0 + 0.30 * stretch);
         let burial = 0.011 * h;
         let total = exposed + burial;
         let n_seg = 28usize;
-        let theta0 = 15.0f32.to_radians();
-        let theta1 = 3.0f32.to_radians();
+        // From hanging (15° forward of vertical) to forward, nearly level:
+        // direction angle from straight-down is 90° when horizontal.
+        let theta0 = (15.0 + 73.0 * e).to_radians();
+        let theta1 = (3.0 + 80.0 * e).to_radians();
 
         let mut centre: Vec<[f32; 3]> = Vec::with_capacity(n_seg + 1);
         let mut tangents: Vec<[f32; 3]> = Vec::with_capacity(n_seg + 1);
@@ -662,35 +782,39 @@ impl PelvicAnatomy {
         }
 
         // ---- radius profile
-        let r_mid = 0.0084 * h * girth_var;
-        let glans_len = 0.0138 * h * girth_var;
+        let r_mid = 0.0084 * h * girth_var * (1.0 + 0.25 * e) * (1.0 - 0.08 * stretch);
+        let glans_len = 0.0138 * h * girth_var * (1.0 + 0.18 * e) * (1.0 - 0.04 * stretch);
         let t_g = 1.0 - (glans_len / total).clamp(0.05, 0.45);
 
         // Station path fraction list: uniform shaft + dedicated glans rings.
         let mut stations: Vec<(f32, f32)> = Vec::new(); // (t along path, radius)
-        let shaft_n = 24usize;
+        let shaft_n = 34usize;
         let last_shaft_t = t_g * 0.985;
         for k in 0..=shaft_n {
             let t = last_shaft_t * k as f32 / shaft_n as f32;
-            let mut r = r_mid * (1.0 + 0.055 * bell((t - 0.08) / 0.16));
-            // A small dorsal curve of the shaft is already in the centreline.
-            // Coronal sulcus: a slight narrowing just behind the glans.
-            let sul = bell((t - t_g) / 0.030);
-            r *= 1.0 - 0.10 * sul;
-            // Fade the root inside the body to the buried radius.
-            let root_taper = 0.86 + 0.14 * smoothstep(0.0, 0.10, t);
-            r *= root_taper;
+            let mut r = r_mid
+                * (1.0 + 0.055 * bell((t - 0.08) / 0.16))
+                // Gentle distal taper of the flaccid shaft.
+                * (1.0 - 0.045 * smoothstep(0.35, t_g, t));
+            // Retracted preputial collar just behind the coronal sulcus.
+            r *= 1.0 + 0.045 * bell((t - (t_g - 0.033)) / 0.024);
+            // Coronal sulcus: narrowing just behind the glans.
+            r *= 1.0 - 0.12 * bell((t - t_g) / 0.026);
+            // Root flare: the base widens where it blends into pubic skin.
+            r *= 1.0 + 0.17 * bell((t - 0.05) / 0.085);
             stations.push((t, r));
         }
         let glans_u = [
-            0.0f32, 0.07, 0.15, 0.26, 0.40, 0.55, 0.68, 0.79, 0.88, 0.94, 0.985,
+            0.0f32, 0.04, 0.09, 0.15, 0.22, 0.30, 0.39, 0.48, 0.57, 0.66, 0.74, 0.81, 0.87, 0.92,
+            0.955, 0.98, 0.995,
         ];
         for &u in &glans_u {
             let t = t_g + (1.0 - t_g) * u;
-            let flare = 0.90 + 0.16 * smoothstep(0.0, 0.18, u);
+            // Corona flares wider than the shaft, then the glans narrows.
+            let flare = 0.86 + 0.28 * smoothstep(0.0, 0.14, u);
             let cap = (1.0 - 0.985 * u.powf(2.6)).max(0.0).sqrt();
             // Keep the last ring non-degenerate: the meatal ring follows it.
-            let r = r_mid * flare * cap.max(0.11);
+            let r = r_mid * flare * cap.max(0.10);
             stations.push((t, r));
         }
         let n_st = stations.len();
@@ -705,17 +829,32 @@ impl PelvicAnatomy {
             (p, tan)
         };
 
-        const NS: usize = 16;
+        const NS: usize = 24;
         let mut rings: Vec<Vec<u32>> = Vec::with_capacity(n_st);
         for &(t, r) in &stations {
             let (c0, tan) = at(t);
             let e1 = [1.0, 0.0, 0.0];
             let e2 = unit(cross(tan, e1));
+            // A small seed-driven twist of the cross-section along the shaft.
+            let tw = 0.16 * t * t;
+            let (ts, tc) = tw.sin_cos();
+            let t1 = add(mul(e1, tc), mul(e2, ts));
+            let t2 = add(mul(e2, tc), mul(e1, -ts));
+            // A soft midline groove on the ventral distal shaft (urethral
+            // groove line), and the frenulum ridge on the ventral glans.
+            let groove_t = smoothstep(0.18, 0.42, t) * (1.0 - smoothstep(t_g - 0.05, t_g, t));
+            let gl_region = smoothstep(t_g, t_g + 0.05, t);
             let mut ring = Vec::with_capacity(NS);
             for k in 0..NS {
                 let a = std::f32::consts::TAU * k as f32 / NS as f32;
-                // Slightly wider than deep; the dorsoventral radius is 0.94 r.
-                let p = add(c0, add(mul(e1, r * a.cos()), mul(e2, r * 0.94 * a.sin())));
+                let (sa, ca) = a.sin_cos();
+                let dorsal = sa.max(0.0);
+                let ventral = (-sa).max(0.0);
+                // Dorsal fullness, ventral flatness, ventral groove, frenulum.
+                let mut q = 1.0 + 0.045 * dorsal * dorsal - 0.025 * ventral * ventral;
+                q -= 0.055 * ventral.powi(10) * groove_t;
+                q += 0.045 * ventral.powi(20) * gl_region;
+                let p = add(c0, add(mul(t1, r * q * ca), mul(t2, r * q * 0.94 * sa)));
                 // Glans tint: the distal cap is mucosal.
                 let gl = smoothstep(t_g, t_g + 0.035, t);
                 let tint = [1.0, 1.0 - 0.14 * gl, 1.0 - 0.14 * gl];
@@ -743,13 +882,18 @@ impl PelvicAnatomy {
         let (c_end, tan_end) = at(1.0);
         let e1 = [1.0, 0.0, 0.0];
         let e2 = unit(cross(tan_end, e1));
+        // Same twist as the last shaft ring, so the slit stays aligned.
+        let tw_end: f32 = 0.16;
+        let (ts, tc) = tw_end.sin_cos();
+        let te1 = add(mul(e1, tc), mul(e2, ts));
+        let te2 = add(mul(e2, tc), mul(e1, -ts));
         let mut meatus = Vec::with_capacity(NS);
         for k in 0..NS {
             let a = std::f32::consts::TAU * k as f32 / NS as f32;
             // sagittal slit: narrow laterally, longer dorsoventrally.
-            let rx = 0.0007 * h / 1.78;
-            let ry = 0.0024 * h / 1.78;
-            let p = add(c_end, add(mul(e1, rx * a.cos()), mul(e2, ry * a.sin())));
+            let rx = 0.0008 * h / 1.78;
+            let ry = 0.0026 * h / 1.78;
+            let p = add(c_end, add(mul(te1, rx * a.cos()), mul(te2, ry * a.sin())));
             meatus.push(layer.vertex(p, root_bind(p), root_anchor, [0.62, 0.44, 0.43]));
         }
         let last = &rings[n_st - 1];
@@ -771,7 +915,7 @@ impl PelvicAnatomy {
             let a = std::f32::consts::TAU * k as f32 / NS as f32;
             let p = add(
                 rc,
-                add(mul(e1, 0.00045 * a.cos()), mul(e2, 0.0009 * a.sin())),
+                add(mul(te1, 0.0005 * a.cos()), mul(te2, 0.0009 * a.sin())),
             );
             inner.push(layer.vertex(p, root_bind(p), root_anchor, [0.52, 0.36, 0.35]));
         }
@@ -783,15 +927,16 @@ impl PelvicAnatomy {
         }
 
         // ---- scrotum: one closed two-lobed surface hanging below the root
-        let sc_cy = root.point[1] - 0.0330 * h * sc_var;
+        let sc_cy = root.point[1] - 0.0330 * h * sc_var + 0.006 * h * e;
         let sc_cz = root.point[2] - 0.0180 * h * sc_var;
         let sc_c = [0.0, sc_cy, sc_cz];
         let sc_rx = 0.0148 * h * sc_var * (0.94 + 0.10 * bell((bf - 0.25) / 0.18));
-        let sc_ry = 0.0215 * h * sc_var;
+        let sc_ry = 0.0215 * h * sc_var * (1.0 - 0.06 * e);
         let sc_rz = 0.0115 * h * sc_var;
 
-        const SR: usize = 13;
-        const SN: usize = 24;
+        const SR: usize = 19;
+        const SN: usize = 32;
+        let rug_phase = rng.uniform() * std::f32::consts::TAU;
         let scrotum_point = |theta: f32, phi: f32| -> [f32; 3] {
             let (st, ct) = theta.sin_cos();
             let (sp, cp) = phi.sin_cos();
@@ -801,16 +946,21 @@ impl PelvicAnatomy {
             // Left lobe sits a little lower and wider (normal asymmetry).
             let left = smoothstep(-0.35, 0.35, dx);
             let lower = (1.0 - dy) * 0.5;
-            let px = dx * sc_rx * (1.0 + 0.06 * left * lower);
-            let py = sc_c[1] + dy * sc_ry - 0.0022 * h * left * lower;
+            let mut px = dx * sc_rx * (1.0 + 0.06 * left * lower);
+            let py0 = sc_c[1] + dy * sc_ry - 0.0022 * h * left * lower;
             let mut pz = sc_c[2] + dz * sc_rz;
             // Median raphe: a soft vertical groove on the scrotal front.
             let front = smoothstep(-0.1, 0.6, dz);
-            let groove = 0.20 * sc_rz * bell(dx / 0.32) * front * st;
+            let groove = 0.26 * sc_rz * bell(dx / 0.30) * front * st;
             pz -= groove;
-            // Two subtle testicular lobulations.
+            // Two testicular lobulations.
             let lobe = bell((dx.abs() - 0.50) / 0.30) * front * (0.65 + 0.35 * (1.0 - dy));
-            pz += 0.07 * sc_rz * lobe * st;
+            pz += 0.10 * sc_rz * lobe * st;
+            // Subtle transverse rugae (shallow ripples around the sac).
+            let rug = 1.0 + 0.020 * (theta * 11.0 + rug_phase).sin() * (0.4 + 0.6 * st);
+            px *= rug;
+            pz = sc_c[2] + (pz - sc_c[2]) * rug;
+            let py = sc_c[1] + (py0 - sc_c[1]) * rug;
             [px + sc_c[0], py, pz]
         };
         let sc_tint = |theta: f32| -> [f32; 3] {
@@ -859,6 +1009,7 @@ impl PelvicAnatomy {
 
         PelvicAnatomy {
             form: PelvicForm::Male,
+            state,
             rest_positions: layer.rest_positions,
             triangles: layer.triangles,
             bind: layer.bind,
@@ -930,7 +1081,7 @@ mod tests {
             let g = &p.pelvic;
             let boundary = boundary_vertices(&g.triangles);
             if female {
-                assert_eq!(boundary.len(), 2 * (49 + 61) - 4);
+                assert_eq!(boundary.len(), 2 * (61 + 81) - 4);
                 for &b in &boundary {
                     let bind = g.bind[b as usize];
                     let off =
