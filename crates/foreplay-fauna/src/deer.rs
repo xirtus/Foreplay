@@ -527,6 +527,8 @@ impl Plan {
                     arch: [0.0, 0.0],
                     sway: 0.020,
                     rush: 0.0,
+                    stride: 1.0,
+                    tip: 1.0,
                 },
                 Gait {
                     name: "trot",
@@ -539,6 +541,8 @@ impl Plan {
                     arch: [0.0, 0.0],
                     sway: 0.0,
                     rush: 0.0,
+                    stride: 1.0,
+                    tip: 1.0,
                 },
                 // A deer flies twice a stride: stretched out, and gathered.
                 Gait {
@@ -552,6 +556,8 @@ impl Plan {
                     arch: [0.24, 0.95],
                     sway: 0.0,
                     rush: 1.0,
+                    stride: 1.0,
+                    tip: 1.0,
                 },
             ],
             skin: Skin::white_tail(seed),

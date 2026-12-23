@@ -122,6 +122,8 @@ impl Plan {
                         arch: [0.0, 0.0],
                         sway: 0.030,
                         rush: 0.0,
+                        stride: 1.0,
+                        tip: 1.0,
                     },
                     Gait {
                         name: "trot",
@@ -134,6 +136,8 @@ impl Plan {
                         arch: [0.0, 0.0],
                         sway: 0.0,
                         rush: 0.05,
+                        stride: 1.0,
+                        tip: 1.0,
                     },
                     // Long leaps off both hind feet.
                     Gait {
@@ -147,6 +151,8 @@ impl Plan {
                         arch: [0.38, 0.93],
                         sway: 0.0,
                         rush: 0.8,
+                        stride: 1.0,
+                        tip: 1.0,
                     },
                 ],
                 size: 1.0,

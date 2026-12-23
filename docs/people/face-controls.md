@@ -53,7 +53,7 @@ It draws a quick picture while something moves and a finished one when it rests.
 
 ## Placement controls
 
-The 116 shape sliders of `face_sculpt` work here too, by the same names.
+The 117 shape sliders of `face_sculpt` work here too, by the same names.
 
 | Group | Control | -1 | +1 |
 |---|---|---|---|

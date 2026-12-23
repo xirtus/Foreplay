@@ -16,6 +16,7 @@
     "render::Renderer",
     "wheel::Spray",
     "land::Land",
+    "land::Wheels",
     "bank::banks"
   ],
   "used_by": [],
@@ -37,5 +38,5 @@
     "crates/foreplay-causeway/README.md"
   ],
   "repo": "",
-  "notes": "Pictures: cargo run --release -p foreplay-causeway --features iguazu --bin roadshots -- DIR (--only NAME, --size WxH, --samples N, --ground N). Tests: cargo test --release -p foreplay-causeway --features iguazu. On TerrainForge's hills: --features terrain --bin landshots."
+  "notes": "Pictures: cargo run --release -p foreplay-causeway --features iguazu --bin roadshots -- DIR (--only NAME, --size WxH, --samples N, --ground N). Tests: cargo test --release -p foreplay-causeway --features iguazu. On TerrainForge's hills: --features terrain --bin landshots. Bike trails show the tyre tracks of four riders (Trail::rides)."
 }

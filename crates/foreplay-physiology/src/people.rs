@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Joining this model to a person's muscles and to Jiggle.
+//!
+//! The muscle rig knows what each muscle is asked for, from the pose, the
+//! load and any flexing on purpose. This model knows what a tired muscle can
+//! still give. [`FlexingBody`] puts the two together once a frame, and the
+//! answer goes to Jiggle as tension under each point of the skin: a tensed
+//! muscle holds still, a slack or spent one swings.
+//!
+//! It is tension under the skin and not `JiggleControls::firmness`, because
+//! that dial stiffens fat too, and tensing a thigh does not firm a belly.
+
+use crate::{Activity, GROUPS, Group, Physiology, Subject};
+use foreplay_people::{Bulge, Flex, Load, MUSCLE_GROUPS, MuscleRig, Person, PoseSpec};
+
+/// The joint whose endurance a muscle group is counted with.
+#[must_use]
+pub fn joint_of(muscle_group: &str) -> Group {
+    match muscle_group {
+        "calf_muscles" => Group::Ankle,
+        "quads" | "hamstrings" | "adductors" | "glutes" => Group::Knee,
+        "lower_back" | "abs" | "obliques" | "serratus" => Group::Trunk,
+        "pecs" | "delts" | "traps" | "rear_shoulder" | "lats" => Group::Shoulder,
+        "biceps" | "triceps" => Group::Elbow,
+        "forearm_muscles" => Group::Grip,
+        _ => Group::General,
+    }
+}
+
+/// What the rig asks of each joint: its hardest working muscle, either side.
+/// The endurance data is for one joint, so left and right tire together.
+#[must_use]
+pub fn effort_of(flex: &Flex) -> [f32; GROUPS] {
+    let mut out = [0.0_f32; GROUPS];
+    for (name, sides) in MUSCLE_GROUPS.iter().zip(flex) {
+        let e = &mut out[joint_of(name) as usize];
+        *e = e.max(sides[0]).max(sides[1]);
+    }
+    out
+}
+
+/// A person's insides driven by what their muscles are doing.
+#[derive(Clone, Debug)]
+pub struct FlexingBody {
+    /// Heart, vessels, breathing, blood, muscle.
+    pub inside: Physiology,
+}
+
+impl FlexingBody {
+    #[must_use]
+    pub fn new(who: Subject) -> Self {
+        Self {
+            inside: Physiology::new(who),
+        }
+    }
+
+    /// Moves the body on by `dt` seconds in this pose and returns the bulge
+    /// and tension of its muscles. Add the offsets to the skin and pass
+    /// `tension` to `JiggleDrive`.
+    ///
+    /// `doing.effort` is raised to what the pose, the load and `flex` need;
+    /// the rest of `doing` is taken as it is. A spent muscle gives only what
+    /// it has left, so its tension drops while the pose stays the caller's.
+    ///
+    /// # Errors
+    /// When the pose does not fit the person's skeleton.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step(
+        &mut self,
+        dt: f32,
+        person: &Person,
+        rig: &MuscleRig,
+        pose: &PoseSpec,
+        flex: &Flex,
+        load: Option<&Load>,
+        doing: &Activity,
+    ) -> Result<Bulge, foreplay_people::PersonError> {
+        let mats = person.bone_matrices(pose)?;
+        let mut states = rig.read(person, &mats, flex, load);
+        let mut doing = *doing;
+        for (e, asked) in doing.effort.iter_mut().zip(effort_of(&rig.groups(&states))) {
+            *e = e.max(asked);
+        }
+        self.inside.advance(dt, &doing);
+        for (state, strand) in states.iter_mut().zip(&rig.strands) {
+            let joint = joint_of(MUSCLE_GROUPS[strand.group]);
+            state.effort = state.effort.min(self.inside.fatigue[joint].capacity());
+        }
+        Ok(rig.bulge(&mats, &states))
+    }
+}

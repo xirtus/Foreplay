@@ -3,14 +3,16 @@
 //! black surrounds with amber round the corners, and bumpers like railway sleepers. Four cylinders
 //! lie along the car and turn a live axle.
 
+use crate::cockpit::{Face, Gauge, Wheel};
 use crate::family::{self as fam, Bay, Body, Chair, Four, Frame, plastic, square};
 use crate::kit::{Bench, Car, Drives, Finish, Piece, Trim as Colours, Tyre, blob, boxed, rod, turned};
 use crate::rig::Fix;
 use crate::saloon::{self, Lines, Room, Trim};
-use crate::shape::{Mesh, ease, path};
-use crate::works::{Hull, bead, rim_of};
+use crate::shape::{Curve, Mesh, ease, path};
+use crate::switchgear as gear;
+use crate::works::{Hull, bead, glide, rim_of};
 use bevy_math::{Vec2, Vec3};
-use std::f32::consts::PI;
+use std::f32::consts::{PI, TAU};
 
 pub const CAR: Car = Car {
     name: "tweed-v2",
@@ -315,11 +317,130 @@ const ROOM: Room = Room {
     cloth: Finish::Leather,
 };
 
+/// The dash of 1975: a padded roll over a square box of dials, a row with the clock between two
+/// vents, and a framed panel of switches over the radio.
+fn dash(b: &mut Bench) {
+    let y0 = 0.365;
+    let prof = Curve::new(&[[1.500, 0.940], [1.620, 0.957], [1.790, 0.956], [1.868, 0.944], [1.892, 0.922], [1.884, 0.898], [1.872, 0.880], [1.868, 0.820], [1.880, 0.800], [1.884, 0.780], [1.872, 0.700], [1.840, 0.630], [1.770, 0.605], [1.690, 0.600]]);
+    // the box of dials stands higher and nearer than the rest, with steep sides
+    let hump = |y: f32, x: f32, z: f32| ease(0.262, 0.236, (y - y0).abs()) * ease(1.66, 1.84, x) * ease(0.80, 0.88, z);
+    b.sheet("dash", Mesh::grid(64, 150, |s, t| {
+        let [x, z] = prof.at(prof.len() * s);
+        let y = 0.690 * (t * 2.0 - 1.0);
+        c(x + 0.022 * hump(y, x, z), y, z + 0.052 * hump(y, x, z))
+    }), Finish::Carpet, 3.0, 13.0, &fam::plastic());
+    b.weld("dash", "scuttle box", 0.17, 0.14, 4.0);
+    b.bolt("dash", "hinge post ~", c(1.750, 0.690, 0.830), 8.0);
+
+    // dials: square ones, side by side, deep in the box; lamp switches and a vent left of them
+    let box_ = |u: f32, v: f32| c(1.902, -u, v);
+    let box_ = Face(&box_);
+    b.rides("dial panel", boxed(c(1.898, y0, 0.912), [0.236, 0.063, 0.006], 0.005), Finish::Black, 0.9, "dash");
+    b.rides("dial hood", box_.frame([-y0, 0.914], [0.243, 0.070], 0.012, 0.010, 0.036), Finish::Carpet, 0.6, "dash");
+    let face = |u: f32, v: f32| c(1.9065, -u, v);
+    let face = Face(&face);
+    let squares = [[-0.375f32, 0.0560], [-0.258, 0.0470]];
+    b.rides("dials", squares.iter().fold(Mesh::default(), |g, k| g.with(&face.lid([k[0], 0.914], [k[1], k[1]], 0.004, 0.0010))), Finish::Dial, 0.4, "dash");
+    b.rides("dial frames", squares.iter().fold(Mesh::default(), |g, k| g.with(&face.frame([k[0], 0.914], [k[1] + 0.0025, k[1] + 0.0025], 0.005, 0.0025, 0.0050))), Finish::Black, 0.2, "dash");
+    gear::dials(b, "dash", &face, &[
+        Gauge { mid: [-0.375, 0.912], r: 0.0500, sweep: [PI * 1.25, -PI * 0.25], marks: 13, fine: 1, words: &["10", "20", "30", "40", "50", "60", "70", "80", "90", "100", "110", "120", "130"], red: 2.0, hand: 0.0 },
+        Gauge { mid: [-0.258, 0.904], r: 0.0350, sweep: [PI * 1.15, -PI * 0.15], marks: 8, fine: 1, words: &["0", "1", "2", "3", "4", "5", "6", "7"], red: 0.80, hand: 0.0 },
+    ]);
+    b.rides("tank dial", face.lid([-0.170, 0.914], [0.0200, 0.0500], 0.004, 0.0010).with(&face.lid([-0.290, 0.950], [0.0100, 0.0040], 0.001, 0.0025)), Finish::Dial, 0.1, "dash");
+    b.rides("lamp switch", face.knob([-0.548, 0.888], 0.0135, 0.018, PI * 0.5).0.with(&face.lid([-0.548, 0.930], [0.0220, 0.0100], 0.003, 0.0060)), Finish::Black, 0.1, "dash");
+    b.rides("lamp switch marks", face.text("LIGHTS", [-0.548, 0.930], 0.0055, 0.0064), Finish::White, 0.01, "dash");
+
+    // the row between the rolls: vent, square clock, vent
+    let front = |u: f32, v: f32| c(1.876, -u, v);
+    let on = Face(&front);
+    b.rides("dash middle", boxed(c(1.868, -0.012, 0.850), [0.108, 0.034, 0.010], 0.006).with(&on.frame([0.012, 0.850], [0.1125, 0.0375], 0.010, 0.006, 0.010)), Finish::Black, 1.0, "dash");
+    let row = |u: f32, v: f32| c(1.8785, -u, v);
+    let row = Face(&row);
+    gear::vents(b, "dash", &row, Finish::Black, &[[-0.0570, 0.850, 0.0340, 0.0230], [0.0830, 0.850, 0.0240, 0.0230]]);
+    b.rides("clock", row.lid([0.0180, 0.850], [0.0270, 0.0230], 0.003, 0.0040).with(&row.frame([0.0180, 0.850], [0.0300, 0.0260], 0.004, 0.0030, 0.0090)), Finish::Dial, 0.2, "dash");
+    let hand = |a: f32, l: f32| row.lay(Mesh::block(Vec3::new(l * 0.5, 0.0009, 0.0003), 0.0002).map(|q| { let d = Vec2::from_angle(a); let p = d * (q.x + l * 0.5) + d.perp() * q.y; Vec3::new(0.0180 + p.x, 0.850 + p.y, 0.0052 + q.z) }));
+    let ticks = (0..12).fold(Mesh::default(), |g, i| { let d = Vec2::from_angle(i as f32 * TAU / 12.0) * 0.0190; g.with(&row.lid([0.0180 + d.x, 0.850 + d.y], [0.0011, 0.0011], 0.0008, 0.0048)) });
+    b.rides("clock hands", hand(PI * 0.68, 0.0110).with(&hand(PI * 0.28, 0.0160)).with(&ticks), Finish::White, 0.01, "dash");
+
+    // the framed panel: switches above, the belt lamp in red at their end, warm air below
+    b.rides("switch panel", boxed(c(1.884, -0.012, 0.728), [0.132, 0.064, 0.034], 0.012), Finish::Carpet, 1.4, "dash");
+    let own = |u: f32, v: f32| c(1.9182, 0.0 - u, v);
+    let own = Face(&own);
+    b.rides("switch panel frame", own.frame([0.012, 0.728], [0.1270, 0.0590], 0.014, 0.0100, 0.0070), Finish::Black, 0.3, "dash");
+    b.rides("switch plate", own.lid([0.012, 0.753], [0.1130, 0.0230], 0.003, 0.0030), Finish::Black, 0.3, "dash");
+    b.rides("dash switches", gear::row(&own, [-0.0470, 0.753], [0.0370, 0.753], 4, [0.0092, 0.0165], 0.0085), Finish::Dial, 0.2, "dash");
+    b.rides("dash switch marks", gear::row(&own, [-0.0470, 0.7430], [0.0370, 0.7430], 4, [0.0040, 0.0010], 0.0092), Finish::White, 0.01, "dash");
+    b.rides("belt lamp", own.lid([0.1060, 0.753], [0.0100, 0.0180], 0.002, 0.0070), Finish::Red, 0.05, "dash");
+    let (p, n) = own.spot(-0.0850, 0.753);
+    b.rides("cigar lighter", turned(p, n, &[[0.002, 0.0095], [0.012, 0.0085], [0.014, 0.0070], [0.014, 0.0]], 32), Finish::Chrome, 0.05, "dash");
+    let mut round = Mesh::default();
+    for (u, v) in [(-0.0650f32, 0.7000f32), (0.0890, 0.6950)] {
+        let (p, n) = own.spot(u, v);
+        round.add(&turned(p, n, &[[0.0, 0.0165], [0.006, 0.0160], [0.008, 0.0140], [0.019, 0.0125], [0.0205, 0.0110], [0.0205, 0.0]], 40));
+    }
+    b.rides("heater knobs", round, Finish::Black, 0.2, "dash");
+    b.rides("heater keys", gear::row(&own, [-0.0100, 0.6980], [0.0340, 0.6980], 3, [0.0100, 0.0100], 0.0055), Finish::Dial, 0.1, "dash");
+    b.rides("heater marks", own.lid([-0.0800, 0.7225], [0.0120, 0.0016], 0.001, 0.0010).with(&own.arc([0.0890, 0.6950], [0.0200, 0.0212], PI * 0.15, PI * 0.85, 0.0010)), Finish::White, 0.01, "dash");
+    b.rides("heater warm marks", own.lid([-0.0500, 0.7225], [0.0120, 0.0016], 0.001, 0.0010), Finish::Red, 0.01, "dash");
+
+    // the radio, low in the console
+    b.rides("radio", boxed(c(1.898, -0.012, 0.628), [0.098, 0.028, 0.030], 0.006), Finish::Black, 1.6, "dash");
+    let low = |u: f32, v: f32| c(1.9284, -u, v);
+    let low = Face(&low);
+    b.rides("radio display", low.lid([0.012, 0.633], [0.0450, 0.0130], 0.002, 0.0015), Finish::Dial, 0.05, "dash");
+    b.rides("radio marks", (0..12).fold(Mesh::default(), |g, i| g.with(&low.lid([-0.026 + 0.0069 * i as f32, 0.636], [0.0004, if i % 3 == 0 { 0.0050 } else { 0.0028 }], 0.0003, 0.0020))), Finish::White, 0.01, "dash");
+    b.rides("radio needle", low.lid([-0.006, 0.634], [0.0007, 0.0095], 0.0005, 0.0024), Finish::Red, 0.01, "dash");
+    b.rides("radio keys", gear::row(&low, [-0.022, 0.6120], [0.046, 0.6120], 5, [0.0070, 0.0040], 0.0060), Finish::Chrome, 0.1, "dash");
+    b.rides("radio knobs", [-0.0640f32, 0.0880].iter().fold(Mesh::default(), |g, u| { let (p, n) = low.spot(*u, 0.629); g.with(&turned(p, n, &[[0.0, 0.0170], [0.004, 0.0165], [0.005, 0.0125], [0.017, 0.0115], [0.018, 0.0]], 36)) }), Finish::Black, 0.1, "dash");
+
+    // before the passenger a deep lid with a round lock, a ledge under it, vents at the ends
+    let side = |u: f32, v: f32| c(glide(&[[0.700, 1.874], [0.780, 1.886], [0.820, 1.870], [0.890, 1.878]], v), -u, v);
+    let side = Face(&side);
+    b.rides("glove lid", side.lid([0.375, 0.851], [0.215, 0.0360], 0.006, 0.006), Finish::Carpet, 1.1, "dash");
+    b.rides("lower glove lid", side.lid([0.375, 0.748], [0.225, 0.0440], 0.008, 0.006), Finish::Carpet, 1.0, "dash");
+    let (p, n) = side.spot(0.375, 0.851);
+    b.rides("glove latch", turned(p, n, &[[0.004, 0.0190], [0.008, 0.0185], [0.009, 0.0125], [0.012, 0.0120], [0.013, 0.0]], 40), Finish::Chrome, 0.1, "dash");
+    b.rides("knee panel", side.lid([-0.400, 0.735], [0.220, 0.0500], 0.008, 0.005), Finish::Carpet, 0.9, "dash");
+    for (n, u) in [("left", -0.648f32), ("right", 0.640)] {
+        let (l, d) = side.vent([u, 0.851], [0.0290, 0.0280], 6);
+        b.rides(&format!("end vent {n}"), l, Finish::Black, 0.2, "dash");
+        b.rides(&format!("end vent throat {n}"), d, Finish::Dial, 0.05, "dash");
+    }
+
+    // a console down to the floor, the ball of the gear lever, and the brake beside the belts
+    b.rides("console", gear::console(c, &[[1.862, 0.668], [1.900, 0.650], [1.905, 0.590], [1.915, 0.520], [1.960, 0.462], [2.060, 0.445], [2.220, 0.440], [2.330, 0.462], [2.420, 0.500], [2.560, 0.505], [2.590, 0.470]], [0.116, 0.092], 0.110), Finish::Carpet, 3.0, "front floor");
+    let k = c(2.040, 0.0, 0.446);
+    b.rides("gear lever", rod(k, k + Vec3::new(0.0, 0.200, -0.030), 0.0070), Finish::Chrome, 0.5, "front floor");
+    b.rides("gear knob", blob(Vec3::new(0.0245, 0.0215, 0.0245)).moved(k + Vec3::new(0.0, 0.212, -0.031)), Finish::Dial, 0.2, "front floor");
+    b.rides("gear gaiter", turned(k - Vec3::Y * 0.002, Vec3::Y, &[[0.0, 0.056], [0.012, 0.050], [0.020, 0.042], [0.028, 0.040], [0.036, 0.029], [0.044, 0.027], [0.056, 0.012]], 36), Finish::Rubber, 0.2, "front floor");
+    b.rides("hand brake", Mesh::tube(&path(&[c(2.420, 0.060, 0.515), c(2.330, 0.060, 0.530), c(2.180, 0.060, 0.555)], 0.02), 0.0125, 14), Finish::Black, 0.9, "front floor");
+
+    // four broad spokes in a cross, and a wide pad with a raised plate between two grooves
+    let mid = c(2.067, y0, 0.885);
+    let axis = Vec3::new(0.0, 0.42f32.sin(), -0.42f32.cos());
+    fam::kick_trim(b, &SHAPE, &BONES);
+    gear::steer(b, &gear::Helm {
+        mid,
+        axis,
+        wheel: Wheel { r: 0.200, grip: [0.0130, 0.0140], pad: &[[0.0, 0.052], [0.060, 0.055], [0.104, 0.064], [0.121, 0.056], [0.118, 0.026], [0.114, 0.000], [0.117, -0.036], [0.117, -0.066], [0.100, -0.076], [0.055, -0.066], [0.0, -0.062]], swell: 0.006, spokes: &[([0.100, 0.044], [0.177, 0.094], [0.023, 0.029]), ([0.098, -0.056], [0.166, -0.112], [0.023, 0.029])] },
+        flat: 0.200,
+        skins: [Finish::Black, Finish::Black],
+        foot: mid - axis * 0.360,
+        toe: c(1.390, 0.335, 0.420),
+    }, |b, on| {
+        let high = |u: f32, v: f32| { let (p, n) = on.spot(u, v); p + n * 0.0105 };
+        let plate = Wheel { r: 0.200, grip: [0.01, 0.01], pad: &[[0.0, 0.024], [0.055, 0.028], [0.092, 0.043], [0.104, 0.036], [0.104, -0.038], [0.092, -0.050], [0.052, -0.036], [0.0, -0.033]], swell: 0.003, spokes: &[] };
+        b.inner("steering wheel plate", plate.meshes(&Face(&high)).1, Finish::Black, 0.2, "steering wheel");
+    });
+    b.bolt_once("steering column", "dash", mid - axis * 0.180, 7.0);
+    b.bolt_once("steering column", "bulkhead", c(1.390, 0.335, 0.420), 5.0);
+}
+
 fn make() -> (Vec<Piece>, Vec<Fix>) {
     let mut b = Bench::default();
     fam::shell(&mut b, &SHAPE, &BONES);
     works(&mut b);
-    saloon::inside(&mut b, &SHAPE, &LINES, &BONES, &ROOM);
+    saloon::inside_with(&mut b, &SHAPE, &LINES, &BONES, &ROOM, Some(&dash));
     let skin = saloon::panels(&mut b, &SHAPE, &LINES, &TRIM, face, stern, |_| 0.0);
     ends_of_it(&mut b, &skin);
     saloon::joints(&mut b, &SHAPE, &LINES, &BONES, &BAY);

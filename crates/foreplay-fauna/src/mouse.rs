@@ -117,6 +117,8 @@ impl Plan {
                         arch: [0.0, 0.0],
                         sway: 0.030,
                         rush: 0.0,
+                        stride: 1.0,
+                        tip: 1.0,
                     },
                     Gait {
                         name: "trot",
@@ -129,6 +131,8 @@ impl Plan {
                         arch: [0.0, 0.0],
                         sway: 0.010,
                         rush: 0.1,
+                        stride: 1.0,
+                        tip: 1.0,
                     },
                     Gait {
                         name: "bound",
@@ -141,6 +145,8 @@ impl Plan {
                         arch: [0.34, 0.93],
                         sway: 0.0,
                         rush: 0.6,
+                        stride: 1.0,
+                        tip: 1.0,
                     },
                 ],
                 size: 1.0 / 16.0,

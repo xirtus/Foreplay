@@ -3,7 +3,7 @@ use foreplay_fauna::{Body, Effort, Head, Intent, Plan, Pose, Walker, bone};
 use std::collections::HashMap;
 
 /// Every kind there is.
-fn all(seed: u64) -> [Plan; 7] {
+fn all(seed: u64) -> [Plan; 8] {
     [
         Plan::deer(seed),
         Plan::horse(seed),
@@ -12,6 +12,7 @@ fn all(seed: u64) -> [Plan; 7] {
         Plan::mouse(seed),
         Plan::wolf(seed),
         Plan::lynx(seed),
+        Plan::camel(seed),
     ]
 }
 

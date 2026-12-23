@@ -46,6 +46,10 @@ cloven prints and grass pressed over the way they run; two-rut tracks and scuffe
 wears off by use, so a faint path stays mostly grown over.
 `Land::rain` lets water run off and stand, level, only where the ground has no way out.
 
+Bike trails carry tyre tracks (`Trail::rides`): `foreplay_terrain::landform::tyres::ride` lets four riders go over
+the trail, each with their own line, and gives where the wheels press, brake, skid or leave the ground at a jump.
+The shader draws knobs, ruts and skids from that. `landshots --path N:M:UP` looks at metre M of trail N.
+
 ```sh
 cargo run --release -p foreplay-causeway --features terrain --bin landshots -- DIR
 #   --at 0:36,1:84 looks along route 0 from 36 m and along route 1 from 84 m

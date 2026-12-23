@@ -138,6 +138,11 @@ pub struct Gait {
     pub sway: f32,
     /// 0 at ease, 1 flat out: neck out, ears back.
     pub rush: f32,
+    /// Length of a stride against that of most animals of its height.
+    pub stride: f32,
+    /// How far a foot tips over its toes before it leaves the ground: 1 for a
+    /// hoof, little for a broad pad.
+    pub tip: f32,
 }
 
 pub(crate) fn mirror(v: Vec3) -> Vec3 {

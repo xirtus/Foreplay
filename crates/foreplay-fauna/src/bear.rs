@@ -120,6 +120,8 @@ impl Plan {
                         arch: [0.0, 0.0],
                         sway: 0.050,
                         rush: 0.0,
+                        stride: 1.0,
+                        tip: 1.0,
                     },
                     Gait {
                         name: "running walk",
@@ -132,6 +134,8 @@ impl Plan {
                         arch: [0.0, 0.0],
                         sway: 0.030,
                         rush: 0.1,
+                        stride: 1.0,
+                        tip: 1.0,
                     },
                     Gait {
                         name: "canter",
@@ -144,6 +148,8 @@ impl Plan {
                         arch: [0.12, 0.95],
                         sway: 0.0,
                         rush: 0.3,
+                        stride: 1.0,
+                        tip: 1.0,
                     },
                     Gait {
                         name: "gallop",
@@ -156,6 +162,8 @@ impl Plan {
                         arch: [0.24, 0.93],
                         sway: 0.0,
                         rush: 0.8,
+                        stride: 1.0,
+                        tip: 1.0,
                     },
                 ],
                 size: 1.0,
