@@ -2366,6 +2366,45 @@
     "notes": "On master (the super-persona-wip line became master on 2026-12-22; Claude owns Persona since then). Tina fixtures live in git-ignored port_mounts; scripts/persona/test_with_fixtures.sh fails when they are missing."
   },
   {
+    "id": "physiology",
+    "name": "Physiology (circulation, breathing, effort)",
+    "category": "character",
+    "summary": "A whole-body physiology model for study and teaching, kept to published measurements rather than to what a game needs: a closed circulation with its own pressures, output and share-out of blood between brain, heart, muscle, gut, kidneys and skin; blood gases and acid-base; breathing under chemical control, breath holding included; standing up, blood loss and thin air; and muscle effort, fatigue and recovery per joint group. It can drive the living skin, the muscle rig and Jiggle in place of their simple numbers.",
+    "status": "experimental",
+    "crate": "foreplay-physiology",
+    "paths": [
+      "crates/foreplay-physiology"
+    ],
+    "entry": [
+      "Physiology",
+      "Subject",
+      "Activity",
+      "Air",
+      "Circulation",
+      "Breathing",
+      "Fatigue",
+      "BodyMotion",
+      "LivingBody"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "living-skin"
+    ],
+    "tags": [
+      "character",
+      "people",
+      "physiology",
+      "study"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [
+      "docs/people/physiology.md"
+    ],
+    "repo": "",
+    "notes": "Not tagged sandbox on purpose: games do not load it, both because its licence is GPL-3.0-only and because a game wants foreplay-skin's cheap Vitals instead. Every number beside its published value: cargo run --release -p foreplay-physiology --example physiology_log. Checks against the papers: cargo test -p foreplay-physiology."
+  },
+  {
     "id": "play-runtime",
     "name": "Play runtime (window, input, HUD, game loop)",
     "category": "core",
