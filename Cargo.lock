@@ -2445,6 +2445,7 @@ dependencies = [
  "foreplay-quarry",
  "foreplay-render",
  "foreplay-rpg",
+ "foreplay-skin",
  "foreplay-terrain",
  "gltf",
  "image",

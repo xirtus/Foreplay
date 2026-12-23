@@ -140,8 +140,8 @@ impl PersonBody {
     }
 
     /// Takes over the rig's pose and draws it. `grip`: the hands hold on to
-    /// something, so they must be where the rig's are.
-    pub fn draw(&mut self, g: &Globals, pose: &Pose, grip: bool, model: Mat4) -> Vec<DynDraw> {
+    /// something, so they must be where the rig's are. `t`: game time.
+    pub fn draw(&mut self, g: &Globals, pose: &Pose, grip: bool, model: Mat4, t: f32) -> Vec<DynDraw> {
         self.src.pos.clear();
         self.src.pos.extend_from_slice(&g.pos[HIPS..]);
         self.src.rot.clear();
@@ -154,7 +154,12 @@ impl PersonBody {
             curl_hand(&mut spec, side, (pose.rot[finger].angle_between(Quat::IDENTITY) / 1.35).clamp(0.0, 1.0));
         }
         match self.body.person.pose(&spec) {
-            Ok(skin) => self.body.draws(&skin, self.pose.pos[self.skull], self.pose.world[self.skull], model).into(),
+            Ok(mut skin) => {
+                if let Some(s) = self.body.skin.as_mut() {
+                    s.lay(&mut skin, t);
+                }
+                self.body.draws(&skin, self.pose.pos[self.skull], self.pose.world[self.skull], model).into()
+            }
             Err(_) => Vec::new(),
         }
     }

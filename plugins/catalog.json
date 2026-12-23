@@ -1317,7 +1317,9 @@
     "paths": [
       "crates/foreplay-skin",
       "crates/foreplay-people/src/living.rs",
-      "crates/foreplay-people/src/skin_veins.rs"
+      "crates/foreplay-people/src/skin_veins.rs",
+      "crates/foreplay-showcase/src/play/skin.rs",
+      "crates/foreplay-showcase/src/shaders/skin.wgsl"
     ],
     "entry": [
       "LivingSkin",
@@ -1329,9 +1331,12 @@
       "Wrinkles",
       "look::beads",
       "VeinMap",
-      "PhysiologicalSkinState::from_vitals"
+      "PhysiologicalSkinState::from_vitals",
+      "GameSkin"
     ],
-    "used_by": [],
+    "used_by": [
+      "foreplay-showcase"
+    ],
     "controls": {},
     "depends": [
       "persona-people"
@@ -1348,7 +1353,7 @@
       "docs/people/living-skin.md"
     ],
     "repo": "",
-    "notes": "Body numbers alone: cargo run --release -p foreplay-skin --example vitals_log. Pictures and film frames: cargo run --release -p foreplay-persona --example persona_living_skin -- OUT a:build=Statue,run=15,speed=3.8,at=thoracic_4,tall=0.7. The CPU studio draws every reaction; the game's GPU skin shader so far takes only pulse, sweat and blush through PhysiologicalSkinState::from_vitals."
+    "notes": "Body numbers alone: cargo run --release -p foreplay-skin --example vitals_log. Pictures and film frames: cargo run --release -p foreplay-persona --example persona_living_skin -- OUT a:build=Statue,run=15,speed=3.8,at=thoracic_4,tall=0.7. In the island game the player wears it (persona-people plugin): GameSkin settles it on a worker thread and skin.wgsl draws folds, sweat, flush, goosebumps and veins; stills with the foreplay-showcase example skin_stills."
   },
   {
     "id": "mass-city",
@@ -1687,7 +1692,7 @@
     "id": "persona-people",
     "name": "Persona people (realistic crowds and heroes)",
     "category": "character",
-    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 16 named builds with muscle definition, 62 face placement controls plus 48 draggable face points on top of the 116 face sliders, faces that follow estrogen, testosterone, age, body fat and muscle, and painted everyday clothes. Any adult body model (OBJ, glTF, FBX...) becomes a slider preset with python3 scripts/people/fit_body.py. BodyScan::builtin().fit puts real bones, muscles and organs inside a person (BodyParts3D, CC BY 4.0, credit required) and surface_veins / limb_vessels run our own veins, arteries and nerves under the skin. In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
+    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 16 named builds with muscle definition, 62 face placement controls plus 48 draggable face points on top of the 116 face sliders, face animation from phones (ARKit names) and MetaHuman curve names, faces that follow estrogen, testosterone, age, body fat and muscle, and painted everyday clothes. Any adult body model (OBJ, glTF, FBX...) becomes a slider preset with python3 scripts/people/fit_body.py. BodyScan::builtin().fit puts real bones, muscles and organs inside a person (BodyParts3D, CC BY 4.0, credit required) and surface_veins / limb_vessels run our own veins, arteries and nerves under the skin. MuscleRig makes the muscles shorten, thicken and tense in any pose, works out each one's effort from body weight and what the hands carry, and bulges the skin. In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
     "status": "experimental",
     "crate": "foreplay-people",
     "paths": [
@@ -1695,6 +1700,8 @@
       "crates/foreplay-persona/src/face_control",
       "crates/foreplay-persona/src/face_build.rs",
       "crates/foreplay-persona/src/face_tissue.rs",
+      "crates/foreplay-persona/src/face_curves.rs",
+      "crates/foreplay-persona/src/portrait.rs",
       "crates/foreplay-showcase/src/play/people.rs",
       "crates/foreplay-showcase/src/play/hero/person.rs",
       "crates/foreplay-showcase/src/play/crowd.rs"
@@ -1717,12 +1724,17 @@
       "FaceControls",
       "FaceBuild",
       "FaceTissue",
+      "face_curves::muscles",
+      "portrait::Scene",
       "BodyShape",
       "BodyArea",
       "BODY_TYPES",
       "body_type",
       "body_fit::fit",
-      "BodyPreset"
+      "BodyPreset",
+      "BodyScan",
+      "InnerRig",
+      "MuscleRig"
     ],
     "used_by": [
       "foreplay-showcase"

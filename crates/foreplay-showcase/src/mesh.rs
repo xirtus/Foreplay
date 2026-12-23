@@ -78,6 +78,9 @@ pub mod mat {
     /// colour = openness, calcite, wetness, dirt; aux = 0 rock, 1 dripstone,
     /// 2 water; wind = baked lamp light; ao = share of the sky it sees.
     pub const CAVE: u32 = 30;
+    /// People: living skin, clothes and scalp (`play/skin.rs`, skin.wgsl).
+    /// colour = skin or dye; every other field is packed, see `play::skin`.
+    pub const PERSON_SKIN: u32 = 31;
 }
 
 /// PLASTER / ASHLAR / DRESSED_STONE weathering inputs: ground level under the

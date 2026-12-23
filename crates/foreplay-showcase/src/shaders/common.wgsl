@@ -42,7 +42,7 @@ struct Globals {
 @group(0) @binding(8) var t_scene_depth: texture_depth_2d;
 @group(0) @binding(9) var s_clamp: sampler;
 // [alive] GroundDeformField: r height delta (m), g compaction, b wetness, a age (s)
-@group(0) @binding(17) var<storage, read> b_deform: array<vec4f>; // [alive] 256x256 ground marks
+@group(0) @binding(17) var<storage, read> b_deform: array<vec4f>; // [alive] 256x256 ground marks, then the player's veins (skin.wgsl)
 
 const PI: f32 = 3.14159265;
 
