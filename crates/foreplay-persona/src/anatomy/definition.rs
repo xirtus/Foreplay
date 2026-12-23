@@ -504,6 +504,16 @@ pub fn sculpt_definition(body: &mut [Vec3], faces: &[[u32; 3]], rig: &PersonaRig
     let low = smooth(&raw, &adj, 60);
     let mut relief: Vec<f32> = raw.iter().zip(&low).map(|(a, b)| (a - b) * vis).collect();
     relief = smooth(&relief, &adj, 2);
+    // Trunk and arm muscles meet over the shoulder blade's tip, where bone
+    // lies right under the skin: no relief there, or it stands up as a knob.
+    for tip in ["l_uparm", "r_uparm"].map(&j) {
+        for (r, p) in relief.iter_mut().zip(body.iter()) {
+            let d = *p - tip;
+            if d.y > -0.05 && d.z < 0.02 {
+                *r *= smoothstep(0.05, 0.13, d.length());
+            }
+        }
+    }
     for (i, p) in body.iter_mut().enumerate() {
         let r = relief[i].clamp(-0.006, 0.005);
         relief[i] = r;

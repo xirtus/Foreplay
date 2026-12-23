@@ -71,9 +71,7 @@ fn patch() -> &'static Patch {
                 let c = b.base[i as usize];
                 let across = c[0].abs() / 0.168;
                 let up = (c[1] - 1.225) / 0.170;
-                across.powi(4) + up.powi(4) < 1.0
-                    && c[2] > 0.0
-                    && b_normal(i as usize)[2] > -0.2
+                across.powi(4) + up.powi(4) < 1.0 && c[2] > 0.0 && b_normal(i as usize)[2] > -0.2
             })
             .collect();
         let free = verts.len();
@@ -112,9 +110,11 @@ impl Patch {
     /// Bend at each row: a place minus the mean of its neighbours.
     fn bend(&self, x: &[f64], out: &mut Vec<f64>) {
         out.clear();
-        out.extend(self.near.iter().enumerate().map(|(i, n)| {
-            x[i] - n.iter().map(|&o| x[o as usize]).sum::<f64>() / n.len() as f64
-        }));
+        out.extend(
+            self.near.iter().enumerate().map(|(i, n)| {
+                x[i] - n.iter().map(|&o| x[o as usize]).sum::<f64>() / n.len() as f64
+            }),
+        );
     }
 
     /// The transpose of [`Self::bend`], on the free vertices only.

@@ -713,7 +713,8 @@ impl Guide {
                 [
                     p[0],
                     0.0,
-                    0.85 * (p[2] - rib_z).min(0.0) + 0.35 * ease(1.16, 1.30, y) * (p[2] - rib_z).max(0.0),
+                    0.85 * (p[2] - rib_z).min(0.0)
+                        + 0.35 * ease(1.16, 1.30, y) * (p[2] - rib_z).max(0.0),
                 ],
             );
             put(
@@ -749,7 +750,11 @@ impl Guide {
             put(A::Bust, w, [0.18 * s, -0.06, 1.0]);
             let hang = w * 1.4 / k;
             let q = ((at[0].abs() - BUST[0]) / 0.10).powi(2) + ((at[1] - BUST[1]) / 0.10).powi(2);
-            put(A::BustLift, mound(q) * ease(-0.1, 0.35, normal[2]), [0.0, 1.0, 0.0]);
+            put(
+                A::BustLift,
+                mound(q) * ease(-0.1, 0.35, normal[2]),
+                [0.0, 1.0, 0.0],
+            );
             // Belly: one mound, deepest just under the navel.
             let ry = if y > 1.03 { 0.20 } else { 0.15 };
             let q = (x / 0.19).powi(2) + ((y - 1.03) / ry).powi(2);

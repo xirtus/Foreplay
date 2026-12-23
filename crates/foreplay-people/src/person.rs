@@ -5,14 +5,14 @@
 //! [`PersonRecipe`] -> [`Person`]: a realistic, rigged, posable human.
 
 use crate::basis::Basis;
-use crate::breast::free_breasts;
 use crate::body_frame::{keep_frame, straight_front};
 use crate::body_layers::BodyLayers;
 use crate::body_shape::{BodyArea, BodyShape, BodyTape};
+use crate::breast::free_breasts;
 use crate::extremities::{self, LimbEnd};
 use crate::face::{FaceMuscles, MHR_EXPRESSIONS};
-use crate::motion::Motion;
 use crate::life::{Hormones, Life};
+use crate::motion::Motion;
 use crate::outfit::{Outfit, Region};
 use crate::scan_face::{SCAN_EXPRESSIONS, ScanExpression, ScanFaces};
 use foreplay_anatomy::pose::{Affine, PoseSpec, affine_point, skinning_matrices};
@@ -148,7 +148,11 @@ impl PersonRecipe {
             // Fair to light tan for most, deep for about one in seven.
             skin_tone: {
                 let t = r.uniform();
-                if t < 0.85 { 0.1 + t * 0.44 } else { 0.56 + (t - 0.85) * 2.2 }
+                if t < 0.85 {
+                    0.1 + t * 0.44
+                } else {
+                    0.56 + (t - 0.85) * 2.2
+                }
             },
             sculpted_head: 1.0,
             head_size: 1.0,
@@ -535,7 +539,11 @@ impl Person {
                     thinner = 0.5 * (lo + hi);
                     (pos, joints) = bare.clone();
                     vol = settle(&mut pos, &mut joints, thinner);
-                    if vol > want { lo = thinner } else { hi = thinner }
+                    if vol > want {
+                        lo = thinner
+                    } else {
+                        hi = thinner
+                    }
                 }
             }
             // The bones a thin body keeps weigh something too: fit the
