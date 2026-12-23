@@ -194,7 +194,7 @@ impl Walker {
     pub fn stride(&self) -> f32 {
         let h = self.plan.hip;
         let froude = self.speed * self.speed / (9.81 * h);
-        (2.4 * h * froude.powf(0.34)).max(0.55 * h)
+        (2.4 * h * froude.powf(0.34)).max(0.55 * h) * self.between(|g| g.stride)
     }
 
     /// Let it lie down, or get up again. It gets up by itself before it goes
@@ -319,7 +319,8 @@ impl Walker {
         let duty = self.between(|g| g.duty);
         let lift = self.between(|g| g.lift) * h;
         // Faster, it pushes off further over the tip of the hoof.
-        let push = 0.55 + 0.45 * self.gait.min(1.0);
+        let push = (0.55 + 0.45 * self.gait.min(1.0)) * self.between(|g| g.tip);
+        let tip = 0.4 + 0.6 * self.between(|g| g.tip);
         let any_up = self.feet.iter().any(|f| f.air.is_some());
         let mut free = !any_up;
         for i in 0..4 {
@@ -359,7 +360,7 @@ impl Walker {
                     let k = flying / (0.22 * h);
                     // The hoof folds back as it leaves, and opens to land.
                     let bow = (PI * s.powf(0.7)).sin().max(0.0);
-                    let roll = push * (1.0 - s).powi(3) + (1.1 + 0.9 * k) * bow * (1.0 - 0.6 * s)
+                    let roll = push * (1.0 - s).powi(3) + (1.1 + 0.9 * k) * bow * (1.0 - 0.6 * s) * tip
                         - 0.12 * s;
                     f.roll = toward(f.roll, roll, 60.0, dt);
                 }

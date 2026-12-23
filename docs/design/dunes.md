@@ -31,10 +31,10 @@ draws prints instead of ripples. The camels are `foreplay_polyamour::dromedary`,
 
 ## Known gaps
 
-- Bike trails show the same prints as camel paths, not tire tracks.
+- Bike trails in the dune pictures show the same prints as camel paths. Tyre tracks exist on Causeway's trails.
 - The storm does not yet take `foreplay_ground::Air` as a push, nor does cloth: both use one wind.
-- Cloak and head cloth are simulated once for a pose, then only flutter in the shader. There is no
-  contact between the cloak and the legs of a walk that goes on.
+- In the still pictures and films cloak and head cloth are simulated once for a pose, then flutter in the
+  shader. In the live games they are simulated all the time (`foreplay_persona::robe::puppet`).
 - The field repeats every kilometre. Heights vary far off, but the eye can find the great dune again.
 - Times on a real graphics card are not measured. In software (4 cores) a 1600 x 1100 picture with
   9 samples a pixel takes 7 to 10 s, one storm step of half a second about 1 s.
@@ -54,3 +54,25 @@ run through every loose bed, so there is always a way. The firm rims move with t
 
 The stiffness values (1.6 MPa/m packed, 0.02 MPa/m loosest) are chosen to give 2 cm and hip depth for 75 kg;
 they are not measured from a sample.
+
+## Live games (`dunes/live`)
+
+`Sandways` walks over the moving dunes, `Race` rides camels round them. The dunes turn in a `Mill` of their
+own (a worker in the browser) and the picture glides from one state to the next.
+
+| Part | What it does |
+|---|---|
+| `burial::Burial` | A storm throws the walker down and covers them. A steady beat of pushes lifts the heap; its crust breaks into plates that fit together, tilt, burst and crumble. Poses: `foreplay_motion::buried`. |
+| `wall::Wall` | A dune that rises across the way, lets someone through a gap that wanders and shuts, then runs out. What lay under it comes back when it is gone. |
+| `tempest::Tempest` | A camp and a tornado in one `foreplay_ground::Air`. People lean, run, are carried off, land, and climb out of the sand. `Mill::scour` digs its trench and keeps every grain. |
+| `tent::Tent` | Woven cloth on poles, ropes and stakes. The pull in every link is known in newtons: stakes come out at 0.9 to 1.8 kN, seams open at 0.65 to 2.2 kN, then the rest flies and is slowly covered. |
+
+```
+cargo run --release -p foreplay-sand --features app,live --example sandways -- pack sandways.bin
+cargo run --release -p foreplay-sand --features app,live --example sandways -- play sandways.bin out 40 60 1200x675 0 camp
+sh crates/foreplay-sand/web/build.sh out        # the page with all three games
+```
+
+One step of the walk costs about 6 ms of one processor core at 60 steps a second, nearly all of it the
+walker's own cloak; the camp with four people, four tents and the wind adds 5 ms (measured natively; a
+browser is slower). The rope and seam strengths are sensible guesses, not measured from real tents.

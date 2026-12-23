@@ -40,6 +40,10 @@ fn main() -> std::io::Result<()> {
             println!("   {line}");
         }
     }
+    println!("\nCame from nowhere, with no cause:");
+    for (what, none, all) in report.and_then().into_iter().take(15) {
+        println!("   {what:?}: {none} of {all}");
+    }
     println!("\nNever led to each other:");
     let none = report.untouched();
     for a in foreplay_eris::hunt::Area::ALL {

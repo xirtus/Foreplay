@@ -56,10 +56,11 @@ Second, closer drawings, fitted to photographs of the real shapes; the first one
 
 | Car | What was gone over again |
 |---|---|
-| Canvas-v2 | the whole outside: mask, lamps, plastic sides, doors, tailgate |
-| Dimity-v2 | the whole outside: arcs of roof, hood and wings, lamps, handles |
-| Tweed-v2 | the whole outside: grille, lamps, bumpers, brightwork, wheels |
-| Flannel-v2 | the whole outside: lamps with real bowls, grille, bumpers, side strips |
+| Canvas-v2 | the whole outside: mask, lamps, plastic sides, doors, tailgate; chairs that fold; its cabin: tall silver stack with the gear lever in a ring, three round dials |
+| Dimity-v2 | the whole outside: arcs of roof, hood and wings, lamps, handles; its cabin: domed middle with two round vents, one big dial, a rail before the passenger |
+| Seersucker-v2 | the whole outside: arcs, tilted oval lamps, mouth, lid with its wing, roof cover; its cabin: painted dash, three round dials, split lower spoke |
+| Tweed-v2 | the whole outside: grille, lamps, bumpers, brightwork, wheels; its cabin: square dials, a clock between two vents, a wheel with crossed spokes |
+| Flannel-v2 | the whole outside: lamps with real bowls, grille, bumpers, side strips; its cabin: one long box of dials, switches and radio, square console |
 | Damask-v2 | the whole outside, and its cabin: ribbed hide, square instruments, high console |
 | Damask-time | Damask-v2 with a time machine in its cabin: caged light behind the seats, dates over the glove box, valves, lit tubes (our own design) |
 | Twill-v2 | the whole outside, and its cabin: wedge nose, stepped roof with glass, lamps, armchairs in velour, instruments in a pod |

@@ -118,7 +118,7 @@ fn solid(c: vec3i) -> bool { return c.y < 0 || (f32(c.y) + .5) * b.size.w < land
     let p = vec3f(c) + .5; var s = 0.; var t = .6; let jit = hash(p) * .5;
     for (var i = 0; i < 22; i++) {
         let d = .7 + t * .16; let q = p + b.sun.xyz * (t + d * jit);
-        if (q.y > f32(n.y) || q.x < 0. && b.sun.y > .9) { break; }
+        if (q.y > f32(n.y) || (q.x < 0. && b.sun.y > .9)) { break; }
         s += air_at(q).w * d; t += d;
     }
     var k = 0.; t = .5;

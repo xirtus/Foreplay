@@ -678,6 +678,8 @@ impl Plan {
                     arch: [0.0, 0.0],
                     sway: 0.022,
                     rush: 0.0,
+                    stride: 1.0,
+                    tip: 1.0,
                 },
                 Gait {
                     name: "trot",
@@ -690,6 +692,8 @@ impl Plan {
                     arch: [0.0, 0.0],
                     sway: 0.0,
                     rush: 0.0,
+                    stride: 1.0,
+                    tip: 1.0,
                 },
                 // Three beats: a hind foot, a pair, and the leading forefoot.
                 Gait {
@@ -703,6 +707,8 @@ impl Plan {
                     arch: [0.07, 0.95],
                     sway: 0.0,
                     rush: 0.25,
+                    stride: 1.0,
+                    tip: 1.0,
                 },
                 // Four beats, then all of it in the air, gathered.
                 Gait {
@@ -716,6 +722,8 @@ impl Plan {
                     arch: [0.11, 0.93],
                     sway: 0.0,
                     rush: 1.0,
+                    stride: 1.0,
+                    tip: 1.0,
                 },
             ],
             skin: Skin::horse(seed, paint),
