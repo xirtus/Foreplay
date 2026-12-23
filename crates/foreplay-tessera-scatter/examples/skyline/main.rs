@@ -34,6 +34,8 @@ fn paint(s: &Scene, views: &[(View, [f32; 3])], opt: &Options) -> Res<()> {
     for (v, dir) in views {
         let n = dir.iter().map(|x| x * x).sum::<f32>().sqrt();
         let sun = Sun { dir: dir.map(|x| x / n), ..Default::default() };
+        // clear air over the city: far views fade slowly, street views a little more
+        r.distance_haze(if v.reach >= 400.0 { 0.00032 } else { 0.0009 });
         let (img, [shadow, ms]) = r.frame(v, &sun, &[[0.0, 0.00022, 0.0, 0.0]], &s.instances, |_| true)?;
         img.save(opt.out.join(format!("{}.png", v.name)))?;
         println!("{}: {} pieces in the scene; shadow maps {shadow:.0} ms, picture {ms:.0} ms", v.name, s.instances.len());
