@@ -3,6 +3,7 @@
 //! the public domain (iNaturalist, CC0). Counts and courses of the feathers
 //! follow Clark 1906 and Wetmore 1936, the mirrors of the throat Giraldo 2018.
 
+use crate::down::{self, BARB};
 use crate::hummingbird_inside::{self as inside, BONE, SOFT};
 use crate::macaw::{hash, noise, quilt, tube};
 use crate::trace::{Corner, Matter, Rng, Tri};
@@ -22,7 +23,6 @@ const FOOT: u16 = 5;
 const TONGUE: u16 = 6;
 const PETAL: u16 = 7;
 const STEM: u16 = 8;
-const BARB: u16 = 10;
 const PLUME: u16 = 64;
 
 const BODY: u8 = 0;
@@ -286,12 +286,12 @@ fn quills() -> Vec<Laid> {
     // Ten of the hand, the last of them longest, and six of the arm.
     let hand = [16.4, 17.8, 19.6, 21.8, 24.4, 27.2, 30.0, 32.2, 33.6, 33.4];
     for i in 0..hand.len() + 6 {
-        let (x, long, way, half) = if i < 10 {
+        let (x, long, way, half) = if let Some(&long) = hand.get(i) {
             let t = i as f32 / 9.0;
             let way = 1.42 - 1.30 * t.powf(0.92);
             (
                 WRIST + 0.5 + (TIP - WRIST - 0.5) * t,
-                hand[i],
+                long,
                 way,
                 3.3 - 0.8 * t,
             )
@@ -858,68 +858,18 @@ impl Hummingbird {
     }
 }
 
-/// The soft feathers of breast, face and legs: every barb a strand of its own,
-/// loose at the end, so that one feather melts into the next.
 fn fluff(tris: &mut Vec<Tri>, f: &Feather3, body: &Loft, rng: &mut Rng) {
-    let long = f.vane.long;
-    let half = f.vane.half[0];
-    let many = (30.0 + long * 1.6) as usize;
-    let turn = f.aim;
-    for side in [1.0f32, -1.0] {
-        for i in 0..many {
-            let s = 0.22 + 0.76 * (i as f32 + rng.next()) / many as f32;
-            let way = vec2(turn.cos(), turn.sin());
-            let mut q = f.root + way * (s * long) / body.stretch(f.root.x, f.root.y);
-            // Barbs near the tip are short and point nearly along the shaft.
-            let reach = (0.20 + 0.16 * (s * PI).sin()) * long * (0.75 + 0.5 * rng.next());
-            let open =
-                (half / reach * (1.15 - 0.75 * s)).min(1.0).asin() * (0.7 + 0.6 * rng.next());
-            let stray = 0.22 * (rng.next() - 0.5);
-            let lift = (0.02 + 0.10 * rng.next() * rng.next()) * MM;
-            let wide = 0.0125 * MM * (0.8 + 0.5 * rng.next());
-            let steps = 5;
-            let shade = 0.88 + 0.24 * rng.next();
-            let mut line = Vec::with_capacity(steps + 1);
-            for k in 0..=steps {
-                let t = k as f32 / steps as f32;
-                let v = (s + t * reach / long).min(1.15);
-                let n = body.out(q.x, q.y);
-                let h = f.rise[0] * smooth(0.0, 0.30, v) + f.rise[1] * v + lift * t + 0.02 * MM;
-                line.push((body.at(q.x, q.y) + n * h, n, v));
-                let a = turn + side * open * (1.0 - 0.65 * t) + stray * t;
-                q += vec2(a.cos(), a.sin()) * (reach / steps as f32) / body.stretch(q.x, q.y);
-            }
-            let colour = |v: f32| {
-                let (c, film) = dye(f, v.min(1.0), 0.5 * side);
-                // Too fine to carry mirrors: a green cast is enough.
-                let c = if film > 0.0 {
-                    c.lerp(vec3(0.035, 0.085, 0.022), 0.75)
-                } else {
-                    c
-                };
-                c * shade
-            };
-            let at = |k: usize, x: f32| {
-                let (p, n, v) = line[k];
-                let run = line[(k + 1).min(steps)].0 - line[k.saturating_sub(1)].0;
-                let across = n.cross(run).normalize_or(Vec3::X);
-                let w = wide * (1.0 - 0.8 * k as f32 / steps as f32);
-                corner(
-                    p + across * w * x,
-                    (n + across * x * 0.7).normalize(),
-                    colour(v),
-                )
-            };
-            for k in 0..steps {
-                for c in [
-                    [at(k, -1.0), at(k, 1.0), at(k + 1, -1.0)],
-                    [at(k, 1.0), at(k + 1, 1.0), at(k + 1, -1.0)],
-                ] {
-                    tris.push(Tri { c, kind: BARB });
-                }
-            }
+    let many = (30.0 + f.vane.long * 1.6) as usize;
+    let colour = |v: f32, side: f32| {
+        let (c, film) = dye(f, v, 0.5 * side);
+        // Too fine to carry mirrors: a green cast is enough.
+        if film > 0.0 {
+            c.lerp(vec3(0.035, 0.085, 0.022), 0.75)
+        } else {
+            c
         }
-    }
+    };
+    down::fluff(tris, f, body, MM, many, colour, rng);
 }
 
 fn thigh(body: &Loft, side: f32) -> Loft {

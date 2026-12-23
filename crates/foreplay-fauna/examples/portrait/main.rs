@@ -1,11 +1,14 @@
 //! Portraits: one animal in the light it lives in.
 //!
-//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
+//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|otter|otter-head|otter-side|otter-bare|flamingo|flamingo-head|flamingo-feet|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
 
 mod camel;
+mod down;
+mod flamingo;
 mod hummingbird;
 mod hummingbird_inside;
 mod macaw;
+mod otter;
 mod trace;
 
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
@@ -304,6 +307,12 @@ fn main() {
     let h = w * 3 / 4;
     if what.starts_with("camel") {
         return desert(&out, &what, (w, h), rays);
+    }
+    if what.starts_with("otter") {
+        return kelp(&out, &what, (w, h), rays);
+    }
+    if what.starts_with("flamingo") {
+        return lagoon(&out, &what, (w, h), rays);
     }
     if what.starts_with("hummingbird") {
         return hover(&out, &what, (w, h), rays);
@@ -622,6 +631,91 @@ fn hover(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     save(out, &pic, w, 0.62);
 }
 
+fn lagoon(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
+    let start = std::time::Instant::now();
+    let bird = flamingo::Flamingo::new(&mut Rng(3));
+    println!("{} triangles", bird.tris.len());
+    let (from, to, view, open) = match what {
+        "flamingo" => (
+            vec3(5200.0, 330.0, 900.0),
+            vec3(0.0, -178.0, 6.0),
+            0.172,
+            14.0,
+        ),
+        "flamingo-head" => (
+            vec3(2300.0, 150.0, 700.0),
+            flamingo::at(103.0, 100.0),
+            0.115,
+            6.0,
+        ),
+        _ => (
+            vec3(1500.0, 900.0, 1100.0),
+            bird.feet[0] + vec3(-25.0, 22.0, -2.0),
+            0.128,
+            5.0,
+        ),
+    };
+    let eye = to + from;
+    let ahead = (to - eye).normalize();
+    // Mangroves on the far side: leaves in sun and shade, trunks, gaps.
+    let side = ahead.cross(Vec3::Y).normalize();
+    let level = vec3(ahead.x, 0.0, ahead.z).normalize();
+    let mut r = Rng(12);
+    let mut leaves = Vec::new();
+    for _ in 0..900 {
+        let up = r.next();
+        let d = level + side * (r.next() - 0.5) * 0.5 + Vec3::Y * (0.16 * up - 0.004);
+        let k = r.next() + 0.35 * up;
+        let c = if k < 0.55 {
+            vec3(0.018, 0.030, 0.012)
+        } else if k < 1.0 {
+            vec3(0.075, 0.125, 0.030)
+        } else if k < 1.27 {
+            vec3(0.19, 0.27, 0.075)
+        } else {
+            vec3(0.50, 0.58, 0.42)
+        };
+        leaves.push((
+            d.normalize(),
+            0.004 + 0.011 * r.next(),
+            c * (0.7 + 0.6 * r.next()),
+        ));
+    }
+    let trees = move |d: Vec3| {
+        let mut c = vec3(0.045, 0.070, 0.022);
+        for (at, size, colour) in &leaves {
+            let away = d.distance(*at) / size;
+            if away < 1.3 {
+                c = c.lerp(*colour, 0.6 * smooth(1.3, 0.4, away));
+            }
+        }
+        c
+    };
+    let sky = |d: Vec3| {
+        let blue = vec3(0.70, 0.78, 0.86).lerp(vec3(0.22, 0.38, 0.62), smooth(0.05, 0.8, d.y));
+        let far = vec3(0.075, 0.105, 0.050);
+        far.lerp(blue, smooth(0.10, 0.24, d.y)) * 0.95
+    };
+    let backdrop = |d: Vec3| trees(d) * 1.1;
+    let matter = |k: u16, c: &Corner, _: bool, fine: f32| bird.matter(k, c, fine);
+    let sun = (
+        vec3(0.72, 0.80, 0.42),
+        vec3(3.3, 3.0, 2.5) * PI * 0.72,
+        0.03,
+    );
+    let scene = Scene::new(bird.tris.clone(), &matter, &sky, &backdrop, sun);
+    let lens = Lens {
+        eye,
+        to,
+        view,
+        open,
+        focus: (to - eye).length() - 25.0,
+    };
+    let pic = scene.picture(&lens, (w, h), rays);
+    println!("{:.1} s", start.elapsed().as_secs_f32());
+    save(out, &pic, w, 0.62);
+}
+
 fn desert(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let start = std::time::Instant::now();
     let close = what == "camel-head";
@@ -679,6 +773,59 @@ fn desert(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         view,
         open,
         focus: (to - eye).length() - if close { 0.12 } else { 0.0 },
+    };
+    let pic = scene.picture(&lens, (w, h), rays);
+    println!("{:.1} s", start.elapsed().as_secs_f32());
+    save(out, &pic, w, 0.62);
+}
+
+fn kelp(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
+    let start = std::time::Instant::now();
+    let (cells, hairs) = match what {
+        "otter-bare" => ([0.0010, 0.0024], [0, 0]),
+        "otter-head" => ([0.0006, 0.0024], [1_100_000, 700_000]),
+        _ => ([0.0010, 0.0020], [600_000, 1_500_000]),
+    };
+    let otter = otter::Otter::new(cells, hairs, &mut Rng(3));
+    println!(
+        "{} triangles, {:.1} s",
+        otter.tris.len(),
+        start.elapsed().as_secs_f32()
+    );
+    let (from, to, view, open) = match what {
+        "otter-head" => (
+            vec3(1.55, 0.42, 2.1),
+            otter.face + vec3(0.028, 0.0, 0.0),
+            0.096,
+            0.010,
+        ),
+        "otter-side" => (vec3(0.0, 1.4, 5.0), vec3(0.44, 0.06, 0.0), 0.17, 0.004),
+        _ => (vec3(2.0, 1.05, 4.3), vec3(0.41, 0.050, 0.0), 0.156, 0.014),
+    };
+    let eye = to + from;
+    let sky = |d: Vec3| {
+        let up = d.y.max(0.0);
+        let blue = vec3(0.80, 0.84, 0.88).lerp(vec3(0.16, 0.32, 0.62), 1.0 - (-3.0 * up).exp());
+        let cloud = smooth(
+            0.1,
+            0.8,
+            (d.x * 7.0 + 2.0 * d.z).sin() * (d.z * 5.0 - d.x).cos() + 0.4 * (d.y * 17.0).sin(),
+        );
+        blue.lerp(vec3(0.95, 0.95, 0.95), 0.55 * cloud * smooth(0.02, 0.3, up)) * 0.95
+    };
+    let sun = (
+        vec3(0.10, 0.62, 0.72),
+        vec3(3.5, 3.05, 2.45) * PI * 0.74,
+        0.012,
+    );
+    let matter = |k: u16, c: &Corner, _: bool, fine: f32| otter.matter(k, c, fine);
+    let scene = Scene::new(otter.tris.clone(), &matter, &sky, &sky, sun);
+    let lens = Lens {
+        eye,
+        to,
+        view,
+        open,
+        focus: from.length() - if what == "otter-head" { 0.05 } else { 0.06 },
     };
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());

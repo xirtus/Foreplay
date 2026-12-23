@@ -500,7 +500,7 @@ pub fn quilt(tris: &mut Vec<Tri>, mut grid: Vec<Corner>, across: usize, rows: us
 }
 
 /// One half of the bill.
-fn bill(tris: &mut Vec<Tri>, kind: u16, line: &[Slice], back: Vec3, square: f32) {
+pub fn bill(tris: &mut Vec<Tri>, kind: u16, line: &[Slice], back: Vec3, square: f32) {
     let mut l = Loft::new(line, back);
     l.square = square;
     let long = l.long();
