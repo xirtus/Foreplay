@@ -974,7 +974,9 @@ impl IslandGame {
                 car.open_door(k, open);
             }
         }
-        self.garage.fetch_near(self.driving.map_or(self.anim.pos, |i| self.garage.cars[i].pos));
+        let here = self.driving.map_or(self.anim.pos, |i| self.garage.cars[i].pos);
+        self.garage.fetch_near(here);
+        self.garage.seen_from(here);
         if let Some(i) = self.driving {
             let vi = VehicleInput {
                 throttle: inp.mv.y.max(0.0),
