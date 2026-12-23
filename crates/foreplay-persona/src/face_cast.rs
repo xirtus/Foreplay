@@ -1128,23 +1128,19 @@ const V3_NOSE: &[(&str, f32)] = &[
     ("nostril_height", 0.2),
 ];
 
-/// Sky's sliders for [`V3`]: no hump, and a soft line from cheek to chin. The
-/// taper narrows the whole lower face; a narrow `jaw_width` alone leaves a
-/// corner beside the mouth.
+/// Sky's sliders for [`V3`]: no hump on the nose, and no bump on the jaw's edge
+/// beside the mouth. Narrowing the whole lower face for that ruins her.
 const SKY_V3: &[(&str, f32)] = &[
     ("face_length", 0.4),
-    ("face_taper", 1.2),
-    ("jaw_width", 1.0),
-    ("cheek_line", -0.4),
-    ("cheek_low", 0.3),
+    ("jaw_width", -0.4),
+    ("cheek_line", -0.5),
+    ("jaw_edge", -0.8),
     ("nose_bridge", 0.35),
     ("nose_bridge_width", 0.2),
     ("nose_tip_width", -0.2),
     ("nose_tip_ball", -0.2),
     ("nose_tip_up", 0.15),
-    ("nose_tip_low", 0.4),
     ("nose_wing", -0.3),
-    ("nose_wing_low", -0.4),
     ("lip_fullness", -0.4),
 ];
 
