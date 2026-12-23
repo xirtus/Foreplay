@@ -797,7 +797,7 @@ impl Macaw {
         if kind >= PLUME {
             let f = &self.bird.feathers[usize::from(kind - PLUME)];
             let b = f.look(c.uv.x, c.uv.y, fine)?;
-            let (colour, thin) = dye(f, b.u, b.v);
+            let (colour, _) = dye(f, b.u, b.v);
             let quill = if matches!(f.kind, SECOND | PRIMARY | TAIL | GREATER) {
                 vec3(0.018, 0.014, 0.014)
             } else {
@@ -811,19 +811,16 @@ impl Macaw {
             );
             let along = c.n.cross(c.colour).normalize_or(Vec3::Y);
             let n = (c.n + c.colour * b.lean.x + along * b.lean.y).normalize();
-            let _ = thin;
             let big = matches!(f.kind, SECOND | PRIMARY | TAIL | GREATER | ALULA);
             return Some(Matter {
                 colour,
                 through: colour * if b.shaft > 0.0 { 0.0 } else { 0.38 },
-                rough: if b.shaft > 0.0 {
-                    0.35
-                } else if big {
-                    0.44
-                } else {
-                    0.58
+                rough: match (big, b.shaft > 0.0) {
+                    (true, true) => 0.35,
+                    (true, false) => 0.44,
+                    (false, _) => 0.72,
                 },
-                gloss: if big { 0.045 } else { 0.028 },
+                gloss: if big { 0.045 } else { 0.014 },
                 n,
             });
         }
