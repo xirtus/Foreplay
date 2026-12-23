@@ -984,7 +984,7 @@ impl BodyPreset {
     /// If the anatomy fit fails.
     pub fn person(&self, seed: u64) -> Result<Person, PersonError> {
         let mut p = match self.scan {
-            Some(c) => Person::from_body_coefficients(&self.recipe(seed), c)?,
+            Some(c) => Person::from_measured(&self.recipe(seed), c)?,
             None => Person::new(&self.recipe(seed))?,
         };
         if let Some(w) = &self.wrap {

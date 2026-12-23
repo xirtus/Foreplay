@@ -32,8 +32,8 @@ const WARP: Finish = finish(Kind::Cord, 0.56, 0.47, 0.33);
 /// Pale walnut of the carvings.
 const CARVED: Finish = finish(Kind::Wood, 0.600, 0.330, 0.130);
 
-pub const DINING: Decor = Decor { wood: of::MAHOGANY, upper: of::MARQUETRY, lower: of::BURR, drapes: finish(Kind::Velvet, 0.480, 0.036, 0.036), carpet: finish(Kind::Persian(9), 0.170, 0.016, 0.014), sky: finish(Kind::Fresco, 0.52, 0.62, 0.72), carved: true };
-pub const SLEEPING: Decor = Decor { wood: of::MAHOGANY, upper: of::MARQUETRY, lower: of::BURR, drapes: finish(Kind::Velvet, 0.060, 0.230, 0.125), carpet: finish(Kind::Carpet, 0.034, 0.100, 0.060), sky: finish(Kind::Fresco, 0.76, 0.69, 0.55), carved: false };
+pub const DINING: Decor = Decor { wood: of::MAHOGANY, upper: of::MARQUETRY, lower: of::BURR, drapes: finish(Kind::Velvet, 0.480, 0.036, 0.036), carpet: finish(Kind::Persian(9), 0.170, 0.016, 0.014), sky: finish(Kind::Mural(0), 0.52, 0.62, 0.72), carved: true };
+pub const SLEEPING: Decor = Decor { wood: of::MAHOGANY, upper: of::MARQUETRY, lower: of::BURR, drapes: finish(Kind::Velvet, 0.060, 0.230, 0.125), carpet: finish(Kind::Carpet, 0.034, 0.100, 0.060), sky: finish(Kind::Mural(2), 0.76, 0.69, 0.55), carved: true };
 pub const SALOON: Decor = Decor { wood: of::ROSEWOOD, upper: finish(Kind::Damask, 0.095, 0.180, 0.340), lower: of::BURR, drapes: finish(Kind::Velvet, 0.120, 0.235, 0.520), carpet: finish(Kind::Persian(1), 0.036, 0.060, 0.160), sky: finish(Kind::Mural(1), 0.50, 0.62, 0.74), carved: true };
 pub const SMOKING: Decor = Decor { wood: of::MAHOGANY, upper: CORDOVAN, lower: of::BURR, drapes: CRIMSON, carpet: finish(Kind::Persian(2), 0.190, 0.030, 0.018), sky: finish(Kind::Mural(0), 0.66, 0.57, 0.42), carved: true };
 
@@ -499,7 +499,7 @@ fn kitchen(m: &mut Model, end: f32, l: &[Window], r: &[Window]) {
     m.put("dresser top", boxed(v(-1.36, f + 0.86, -8.42), v(-1.10, f + 0.89, -5.18), 0.004), of::MARBLE);
     for k in 0..5 {
         let r = 0.16 - 0.016 * k as f32;
-        let c = v(-1.27, 2.74 - r, -8.0 + 0.24 * k as f32 + 3.0);
+        let c = v(-1.27, 2.74 - r, -7.0 + 0.24 * k as f32);
         m.put("copper pan", turned(c, Vec3::X, &[[0.0, 0.0], [0.0, r], [0.07, r * 1.03], [0.072, r * 1.0], [0.006, r * 0.96], [0.006, 0.0]], 36).with(&rod(c + v(0.02, r, 0.0), v(-1.25, 2.92, c.z), 0.007)), of::COPPER);
     }
 }
@@ -605,7 +605,8 @@ fn bedroom(m: &mut Model, z: [f32; 2], lane: f32, sort: char, seed: u32) {
     let f = FLOOR + 0.009;
     let (x0, x1) = (lane + 0.045, FACE - 0.01);
     let (w, mid) = (x1 - x0 - 0.02, (x0 + x1) * 0.5);
-    let velvet = if seed % 3 == 0 { CRIMSON } else { BOTTLE };
+    // carpet work by day, in two of its colourways
+    let velvet = if seed % 3 == 0 { finish(Kind::Turkey(1), 0.42, 0.070, 0.085) } else { finish(Kind::Turkey(5), 0.036, 0.060, 0.160) };
     let depth = 0.66;
     let night = sort == 'n';
     let mut sides = vec![(z[0] + 0.036 + depth * 0.5, 0.0f32)];
@@ -727,7 +728,8 @@ pub fn saloon() -> Model {
         }
     }
     across(m_, -LOBBY, ends, [Some(d), None], Some(0.0));
-    let club = armchair(finish(Kind::Leather, 0.150, 0.034, 0.014));
+    // leather outside, knotted wool where one sits
+    let club = clad(finish(Kind::Leather, 0.150, 0.034, 0.014), finish(Kind::Turkey(6), 0.036, 0.060, 0.160));
     m_.copies(&club, [stand(v(0.90, f, -7.0), -1.3), stand(v(0.90, f, -5.6), -1.85), stand(v(-0.90, f, -7.0), 1.3), stand(v(-0.90, f, -5.6), 1.85), stand(v(0.86, f, -3.9), -1.6)]);
     for (k, x) in [1.0f32, -1.0].into_iter().enumerate() {
         m_.append(&side_table(0.24, 0.62), "", shift(x * 1.05, f, -6.30));
@@ -737,7 +739,7 @@ pub fn saloon() -> Model {
         }
         m_.append(&bookcase(0.88, 1.58, 11 + k as u32), "", stand(v(x * 0.86, f, -LOBBY + 0.21), 0.0));
     }
-    m_.append(&sofa(1.45, 0.66, 1.0, finish(Kind::Leather, 0.150, 0.034, 0.014), true), "", stand(v(-0.98, f, -3.85), FRAC_PI_2));
+    m_.append(&sofa(1.45, 0.66, 1.0, finish(Kind::Turkey(6), 0.036, 0.060, 0.160), true), "", stand(v(-0.98, f, -3.85), FRAC_PI_2));
     lobbies(m_, d);
     m
 }

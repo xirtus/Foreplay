@@ -160,3 +160,58 @@ Ideas only. No code or data from any of these is here.
 - Driving: the Intelligent Driver Model (Treiber, Hennecke, Helbing, 2000), as in `foreplay_core::gpu_traffic_tiers`.
 - Traffic in open world games, from public reports only: witnesses report crimes, drivers quarrel after a bump, robbed shops shut. Rockstar's patent US 11,071,916 B2 covers building a coarse graph from the detailed road graph and finding paths on it. This crate does not do that: each destination keeps a table of the next road from every junction of the plain road graph.
 - Animals at water: night and dusk peaks of leopard, hyena and wild dog, and prey avoiding hunters in time at waterholes (PeerJ 15253 and related work).
+
+## Love and family
+
+`living::love`. Nobody is written for anybody:
+
+- **Who for whom.** Everybody has something about them and something they look for, and `World::chemistry(a, b)` is not the same the other way round. It only comes to anything when the two happen to meet, and keep meeting. Both are grown up, of an age, and not family.
+- **What comes of it.** Falling in love, a yes or a no, dates at an hour when both are free, being stood up, a first kiss, moving in, a wedding, or a break. A no takes weeks to get over, and longer the second time.
+- **Arguing** has a reason, and the event keeps it: money, drink, somebody else, jail, a missed date, who does the work at home, or only a short temper. Kind people make up sooner.
+- **Children** (`World::kids`) live at home and cost money. They are not beings of the world, so nothing that happens in a town can happen to them. At eighteen they become people, with something of each parent.
+- **Goodbyes.** A funeral that friends and family go to, grief, and what was left goes to the partner or the children. Children who lose both parents are taken in.
+
+`World::closeness(id)` tells a game who is close to somebody right now, and how: holding hands, dancing, kissing, cuddling, asleep side by side, arguing, or standing together at a funeral. That is all there is to show.
+
+```sh
+cargo run --release -p foreplay-eris --example love -- 7 192    # seed, days
+```
+
+## Buildings, rents and owners
+
+`living::estate`. Every home and shop has an `Estate`: an owner, a rent, a price, and often a loan. Money is in real dollars.
+
+- **Owners** are the people who live there, landlords in town, the town itself, or somebody rich and far away.
+- **What a room is worth** hangs on where it is: near the shops, near the college, how full the town is. Empty rooms get cheaper. When nothing is free landlords ask for more, and a cold one asks for more than a kind one.
+- **Mortgages.** People with a little saved buy with a loan. Miss four weeks and the bank takes the house.
+- **Shops** pay rent too. In a village that is some 600 dollars a week; the same shop in the middle of a big city costs many times that. One that cannot pay for four weeks goes out of business, and everybody who worked there knows why. It stands empty and gets cheaper until somebody with savings and nerve tries again.
+- **Students** live round the college, three to a house, and pay room by room. When they finish they look for work.
+- Where there is no work, those with nothing to stay for take the bus out of town.
+
+```sh
+cargo run --release -p foreplay-eris --example estate -- 7 240    # seed, days
+```
+
+## The player is one more person
+
+`living::player`. `World::join` puts a person in town who has the same purse, landlord, bosses, police and hearts as everybody else. Only the deciding is left to the game:
+
+```rust
+let me = world.join(0, "Robin Vale", 27);
+world.player_enters(place);                 // the game's own body has walked in here
+for what in world.choices() {               // everything possible here and now
+    menu.add(world.choice_says(what), what);
+}
+world.choose(picked);
+if let Some(q) = world.asked { /* somebody waits for an answer: `Do::Answer` */ }
+```
+
+Rent a room, ask for work, buy a house or a shop with a loan, open a shop that went under, fish, steal, rob, break in, get caught. Talk to anybody; ask any grown person out who might say yes or no by the same rules as between two others, and they may ask first. Nobody is set aside for the player. Miss the date, the shift or the rent and it goes as it would for anybody.
+
+## Many spaces in one building
+
+`living::spaces`. `Land::house` stacks places at one address, floor by floor: each keeps its own use, rent, owner and people. The demo town has one with a hotel, an office, a lab, three studios and flats.
+
+- **Offices and labs** give work and live off customers all over the country.
+- **Hotels** take people on holiday, most in summer, people on business, most midweek, and couples for an evening. `World::guests(hotel)` says how many are there tonight.
+- **Studios** go to people with an idea that will not leave them alone, often after a broken heart or a lost job: a museum of lost buttons, songs for owls. They pay the rent, work on it after hours, and finish it or give up. Now and then people come from far away for it.

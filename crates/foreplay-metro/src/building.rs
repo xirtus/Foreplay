@@ -916,7 +916,17 @@ fn roof(w: &mut Works, s: &BuildingSpec, whole: bool) {
 /// The building as the street shows it: what nobody can see is left out or is one plain block.
 #[must_use]
 pub fn building(s: &BuildingSpec) -> Works {
-    make(s, false)
+    let mut w = make(s, false);
+    crooked(&mut w, s, NEAR_ROOM);
+    w
+}
+
+/// Triangles that the bent walls of a house on the street may take.
+const NEAR_ROOM: usize = 24_000;
+
+/// More than a hundred years on filled land: no wall is straight and no floor level any more.
+fn crooked(w: &mut Works, s: &BuildingSpec, room: usize) {
+    w.model.rumple_within(u64::from(s.seed), s.height().max(s.depth).max(s.width), 1.0, room);
 }
 
 /// The same building with everything it is made of, each piece a closed solid of one material:
@@ -939,6 +949,7 @@ pub fn whole(s: &BuildingSpec) -> Works {
     let last = w.model.storeys.len().max(1) - 1;
     let on: Vec<u16> = w.model.boxes().iter().map(|b| f.partition_point(|y| *y <= b.center.y + 0.05).saturating_sub(1).min(last) as u16).collect();
     w.model.pieces.iter_mut().zip(on).for_each(|(p, k)| p.storey = k);
+    crooked(&mut w, s, 400_000);
     w
 }
 

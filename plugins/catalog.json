@@ -680,7 +680,7 @@
     "id": "eris",
     "name": "Eris: the AI of every character, animal, enemy and driver",
     "category": "ai",
-    "summary": "Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, friends, crime, police, wild animals and traffic, where every event knows its cause.",
+    "summary": "Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, homes, shops, offices, studios and hotels with owners and rents, many in one building, friends, love, family, crime, police, wild animals and traffic, where every event knows its cause.",
     "status": "experimental",
     "crate": "foreplay-eris",
     "paths": [
@@ -695,7 +695,10 @@
       "drives::Lore",
       "cradle::Cradle",
       "living::World",
-      "living::street::Driver"
+      "living::street::Driver",
+      "living::love::Close",
+      "living::estate::Estate",
+      "living::player::Do"
     ],
     "used_by": [
       "crates/foreplay-showcase/src/play/combat/enemies.rs"
@@ -724,7 +727,7 @@
       "crates/foreplay-eris/README.md"
     ],
     "repo": "",
-    "notes": "Enemies in the sandbox: Eris decides (Cast::order), avatar-locomotion's Pilot finds the way, the Oxide body moves; Cast::thought says why. See one do it: cargo run --release -p foreplay-showcase --example raider_stills -- OUT roof|wall|shot|pool. Town log: cargo run --release -p foreplay-eris --bin eris -- --days 90. Browser pages (first life, town map): scripts/eris_page.sh. Units: metres and seconds."
+    "notes": "Enemies in the sandbox: Eris decides (Cast::order), avatar-locomotion's Pilot finds the way, the Oxide body moves; Cast::thought says why. See one do it: cargo run --release -p foreplay-showcase --example raider_stills -- OUT roof|wall|shot|pool. Town log: cargo run --release -p foreplay-eris --bin eris -- --days 90. Many spaces in one building: Land::house, World::guests, World::project. The player as one more person: World::join, choices, choose. Who finds whom: --example love; World::closeness says how two people are close, for animation. Browser pages (first life, town map): scripts/eris_page.sh. Units: metres and seconds."
   },
   {
     "id": "export",
@@ -783,6 +786,38 @@
     ],
     "repo": "",
     "notes": "Run: cargo run --release -p foreplay-face-studio. The panel is GPL-3.0-only, the drawing behind it MPL-2.0. Best with assets/persona/mhr_lod0_face.pssp (scripts/persona/fetch_mhr.sh lod0); without it the game mesh is drawn."
+  },
+  {
+    "id": "fauna",
+    "name": "Fauna: animals grown from measurements",
+    "category": "character",
+    "summary": "Animal bodies without models or clips. A plan of joints and flesh grows into one skinned mesh with a coat, and a walker moves it: it picks the walk, trot or gallop for its speed and size, plants every hoof where the ground is, grazes, drinks, looks about, and shows alarm with ears and tail. White-tailed deer first.",
+    "status": "experimental",
+    "crate": "foreplay-fauna",
+    "paths": [
+      "crates/foreplay-fauna"
+    ],
+    "entry": [
+      "Plan",
+      "Body",
+      "Walker",
+      "Intent"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "animals",
+      "animation",
+      "procedural",
+      "characters"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-fauna/README.md"
+    ],
+    "repo": "",
+    "notes": "Eris decides what an animal does; Walker::step takes that as an Intent. Skin with Body::posed. Pictures without a GPU: cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck gallop 8. Units: metres and seconds, y up, facing +z."
   },
   {
     "id": "fernbank-island",
@@ -1590,6 +1625,37 @@
     "notes": "No flame VFX or backpack mesh yet; the HUD shows fuel."
   },
   {
+    "id": "late-look",
+    "name": "Late look",
+    "category": "render",
+    "summary": "The GPU's last step turns each finished frame to the newest mouse sample, so the picture answers the mouse in milliseconds instead of a whole frame.",
+    "status": "shipping",
+    "crate": "foreplay-showcase",
+    "paths": [
+      "crates/foreplay-showcase/src/late_look.rs",
+      "crates/foreplay-showcase/src/late_look",
+      "crates/foreplay-showcase/src/shaders/late_look.wgsl"
+    ],
+    "entry": [
+      "LateLook",
+      "LateView",
+      "LateMouse"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "island-renderer"
+    ],
+    "tags": [
+      "render",
+      "input"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [],
+    "repo": "",
+    "notes": "Vulkan only. A host turns it on with HostSession::late_look, passes HostSession::late_pointer and keeps writing the input page; elsewhere the frame is shown as drawn."
+  },
+  {
     "id": "learned-motion",
     "name": "Instinct (procedural animation)",
     "category": "character",
@@ -2393,7 +2459,7 @@
       "crates/foreplay-rail/README.md"
     ],
     "repo": "",
-    "notes": "The steam train and the subway are built on this. In the game: suprasurfer_island --level trail-island --spawn station (or train, footplate). Tests: cargo test -p foreplay-rail."
+    "notes": "The steam train and the subway are built on this. In the game: suprasurfer_island --level trail-island --spawn station (or train, dining, sleeping, footplate). Tests: cargo test -p foreplay-rail."
   },
   {
     "id": "raindrops",
@@ -2637,6 +2703,49 @@
     "docs": [],
     "repo": "",
     "notes": ""
+  },
+  {
+    "id": "rumple",
+    "name": "Rumple: nothing is ever flat",
+    "category": "geometry",
+    "summary": "Takes the ruler out of any model. One smooth field moves everything that stands in it by millimetres and centimetres, a little more than nature would, so walls wave, floors dip and towers lean while joints stay shut and buildings can still be demolished. Every landmark and every BuildingModel that is drawn gets it without asking (BuildingModel::never_flat). A flatness meter says in plain words what is still ruler-straight, and where.",
+    "status": "experimental",
+    "crate": "foreplay-rumple",
+    "paths": [
+      "crates/foreplay-rumple",
+      "crates/foreplay-polyamour/src/never_flat.rs",
+      "crates/foreplay-homestead/src/never_flat.rs"
+    ],
+    "entry": [
+      "Rumple::new",
+      "Mesh::bend",
+      "hand",
+      "Meter",
+      "BuildingModel::never_flat",
+      "BuildingModel::flat_faults",
+      "BuildingModel::rumple_within"
+    ],
+    "used_by": [
+      "polyamour",
+      "homestead",
+      "metro"
+    ],
+    "controls": {
+      "FLAT": "1 draws the Tessera example buildings ruler-straight, to compare",
+      "flat_check": "cargo run --release -p foreplay-polyamour --example flat_check -- [id ...]: how flat each landmark was and is"
+    },
+    "depends": [],
+    "tags": [
+      "geometry",
+      "buildings",
+      "realism"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/design/polymour-overhaul/BUILDING_KIT.md"
+    ],
+    "repo": "",
+    "notes": "A model of your own that is not a BuildingModel: fill a foreplay_rumple::Mesh, make one Rumple for the whole object and bend every part with it, so parts that touch stay together."
   },
   {
     "id": "sisko",

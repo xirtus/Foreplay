@@ -296,9 +296,14 @@ pub fn skin_veins(person: &Person) -> Vec<Vein> {
                 for (o, ..) in &mut rays {
                     // A heavy calf hangs behind the bones: look out from
                     // well inside the leg, not from its shin.
-                    let hit = |z: f32| surface(&skin, &own, *o, [0.0, 0.0, z], 0.14).map(|p| p[2]);
-                    if let Some(back) = hit(-1.0) {
-                        let front = hit(1.0).unwrap_or(o[2]);
+                    let hit = |o: V3, z: f32| surface(&skin, &own, o, [0.0, 0.0, z], 0.14).map(|p| p[2]);
+                    if let Some(mut back) = hit(*o, -1.0) {
+                        let mut front = hit(*o, 1.0).unwrap_or(o[2]);
+                        // On a lean shin the bones' line can run just in
+                        // front of the skin: then that hit was the front.
+                        if let Some(b) = hit([o[0], o[1], back], -1.0) {
+                            (front, back) = (back, b);
+                        }
                         let edge = 0.35 * (front - back);
                         o[2] = o[2].clamp(back + edge, front - edge);
                     }
