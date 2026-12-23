@@ -8,7 +8,7 @@ use foreplay_crumple::rig::{Item, Rig};
 use foreplay_crumple::solver::Wall;
 use std::sync::Arc;
 
-/// Run a check on all of them and name the ones that fail. `BIKE=burlap` tries only one.
+/// Run a check on all of them and name the ones that fail. `BIKE=drill` tries only one.
 fn each(check: impl Fn(&Cycle) + std::panic::RefUnwindSafe) {
     let only = std::env::var("BIKE").ok();
     let bad: Vec<_> = CYCLES.iter().filter(|c| only.as_deref().is_none_or(|o| o == c.car.name)).filter(|c| std::panic::catch_unwind(|| check(c)).is_err()).map(|c| c.car.name).collect();

@@ -704,3 +704,101 @@ impl Head {
         Self { rake, trail, offset }
     }
 }
+
+/// A moulded cover between rows of points: flat between them, with edges just eased. Places on it
+/// are given in rows and columns.
+pub(crate) struct Cover {
+    rows: Vec<Vec<Vec3>>,
+    /// How much of the way to the next row, and to the next column, an edge takes to turn.
+    soft: [f32; 2],
+    /// Somewhere inside.
+    heart: Vec3,
+}
+
+impl Cover {
+    pub(crate) fn new(rows: Vec<Vec<Vec3>>, soft: [f32; 2], heart: Vec3) -> Self {
+        Self { rows, soft, heart }
+    }
+
+    /// From rows of the left half that end in the middle: the right half is its mirror image.
+    pub(crate) fn both(rows: &[&[[f32; 3]]], soft: [f32; 2], heart: Vec3) -> Self {
+        let rows = rows.iter().map(|r| {
+            let left: Vec<Vec3> = r.iter().map(|p| at(p[0], p[1], p[2])).collect();
+            left.iter().copied().chain(left.iter().rev().skip(1).map(|p| p.with_x(-p.x))).collect()
+        }).collect();
+        Self::new(rows, soft, heart)
+    }
+
+    fn flat(&self, a: f32, t: f32) -> Vec3 {
+        let (n, m) = (self.rows.len(), self.rows[0].len());
+        let (i, j) = ((a.max(0.0) as usize).min(n - 2), (t.max(0.0) as usize).min(m - 2));
+        let (a, t) = (a - i as f32, t - j as f32);
+        let r = |i: usize| self.rows[i][j].lerp(self.rows[i][j + 1], t);
+        r(i).lerp(r(i + 1), a)
+    }
+
+    pub(crate) fn p(&self, a: f32, t: f32) -> Vec3 {
+        const W: [f32; 5] = [0.1, 0.24, 0.32, 0.24, 0.1];
+        let mut p = Vec3::ZERO;
+        for (i, x) in W.iter().enumerate() {
+            for (j, y) in W.iter().enumerate() {
+                p += self.flat(a + self.soft[0] * (i as f32 - 2.0) * 0.5, t + self.soft[1] * (j as f32 - 2.0) * 0.5) * (x * y);
+            }
+        }
+        p
+    }
+
+    /// Outwards at a place.
+    pub(crate) fn out(&self, a: f32, t: f32) -> Vec3 {
+        let n = (self.p(a + 0.01, t) - self.p(a - 0.01, t)).cross(self.p(a, t + 0.01) - self.p(a, t - 0.01)).normalize_or_zero();
+        if n.dot(self.p(a, t) - self.heart) < 0.0 { -n } else { n }
+    }
+
+    /// A piece `thick` deep with its back `lift` above the cover. `from` and `to` give the two
+    /// ends of the piece in rows and columns for a place 0..1 along the other edge.
+    pub(crate) fn piece(&self, n: [usize; 2], lift: f32, thick: f32, place: impl Fn(f32, f32) -> [f32; 2]) -> Mesh {
+        let face = |d: f32| Mesh::grid(n[0], n[1], |x, y| { let [a, t] = place(x, y); self.p(a, t) + self.out(a, t) * d });
+        let (top, low) = (face(lift + thick), face(lift));
+        let k = top.points.len() as u32;
+        let mut m = top;
+        let edges = m.edges();
+        m.add(&low.flipped());
+        for [i, j] in edges {
+            m.tris.push([j, i, i + k]);
+            m.tris.push([j, i + k, j + k]);
+        }
+        outward(m)
+    }
+
+    /// The piece between two rows and two columns.
+    pub(crate) fn part(&self, a: [f32; 2], t: [f32; 2], n: [usize; 2], lift: f32, thick: f32) -> Mesh {
+        self.piece(n, lift, thick, |x, y| [a[0] + (a[1] - a[0]) * x, t[0] + (t[1] - t[0]) * y])
+    }
+
+    /// All of it.
+    pub(crate) fn all(&self, n: [usize; 2], lift: f32, thick: f32) -> Mesh {
+        self.part([0.0, (self.rows.len() - 1) as f32], [0.0, (self.rows[0].len() - 1) as f32], n, lift, thick)
+    }
+}
+
+/// The outline of a bar with flat sides and round corners, half as high and half as deep as given.
+pub(crate) fn slab(high: f32, deep: f32, n: usize) -> Vec<bevy_math::Vec2> {
+    (0..n).map(|i| {
+        let (s, c) = (i as f32 / n as f32 * TAU).sin_cos();
+        let e = |v: f32| v.abs().powf(0.36).copysign(v);
+        bevy_math::Vec2::new(high * e(c), deep * e(s))
+    }).collect()
+}
+
+/// Straight runs between the points, with each corner rounded over `r` metres to both sides.
+pub(crate) fn bent(p: &[Vec3], r: f32) -> Vec<Vec3> {
+    let mut out = vec![p[0]];
+    for w in p.windows(3) {
+        let (a, b, c) = (w[0], w[1], w[2]);
+        let (i, o) = (b + (a - b).normalize() * r.min(0.45 * a.distance(b)), b + (c - b).normalize() * r.min(0.45 * c.distance(b)));
+        out.extend((0..=8).map(|k| { let t = k as f32 / 8.0; i.lerp(b, t).lerp(b.lerp(o, t), t) }));
+    }
+    out.push(p[p.len() - 1]);
+    // the long runs in between are cut up as well
+    out.windows(2).flat_map(|w| { let n = (w[0].distance(w[1]) / 0.012).ceil().max(1.0) as usize; (0..n).map(move |k| w[0].lerp(w[1], k as f32 / n as f32)) }).chain([p[p.len() - 1]]).collect()
+}

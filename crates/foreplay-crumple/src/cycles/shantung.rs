@@ -481,6 +481,21 @@ fn fairing(b: &mut Bench) {
     b.rides("cowl intake", outward(tube.thick(0.0014)), Finish::Black, 0.15, "cowl");
     b.rides("cowl intake vane", casting(&[[-0.120, 0.752], [-0.110, 0.812], [0.080, 0.830], [0.080, 0.770]], -0.0018, 0.0018, 0.0012, 0.0), Finish::Carbon, 0.03, "cowl");
     // two fine white lines from the tip up to the screen
+    // for the road: a slit on each side of the tip, with a row of small lamps behind clear glass
+    let slit = |m: [usize; 2], lift: f32, a: [f32; 2], b: [f32; 2], edge: f32| Mesh::grid(m[0], m[1], move |t, v| {
+        // it climbs outwards and comes to a point
+        let y = a[0] + (a[1] - a[0]) * t;
+        let k = (y - 0.20) / 0.58;
+        let mid = 0.848 + 0.040 * k;
+        let half = (0.0135 * (1.0 - 0.62 * k) + edge) * (b[0] + (b[1] - b[0]) * v);
+        place(mid + half, y, lift)
+    });
+    let both = |m: Mesh| { let r = m.mirrored(); m.with(&r) };
+    b.rides("cowl lamp slits", both(outward(slit([60, 10], 0.0004, [0.185, 0.800], [-1.0, 1.0], 0.0035).thick(0.0016))), Finish::Black, 0.05, "cowl");
+    let row = (0..9).fold(Mesh::default(), |m, i| { let y = 0.225 + 0.058 * i as f32; m.with(&slit([8, 6], 0.0022, [y, y + 0.046], [-0.72, 0.30], 0.0)) });
+    b.rides("cowl lamp cells", both(outward(row.thick(0.0012))), Finish::Chrome, 0.05, "cowl");
+    b.rides("cowl lamp line", both(outward(slit([60, 4], 0.0024, [0.205, 0.775], [0.52, 0.88], 0.0).thick(0.0014))), Finish::White, 0.03, "cowl");
+    b.rides("cowl lamp glass", both(outward(slit([60, 10], 0.0048, [0.195, 0.788], [-1.0, 1.0], 0.0012).thick(0.0010))), Finish::LampGlass, 0.06, "cowl");
     b.rides("cowl lines", outward(skin(0.832, 1.052, 0.0008).keep(split).keep(|p| ((p.x.abs() - (0.030 + 0.22 * (p.y - 0.832))).abs() - 0.0042).max(-0.05 - p.z).clamp(-0.02, 0.02)).thick(0.0008)), Finish::Second, 0.02, "cowl");
     // the upper loops
     let fwd = at(-1.0, 0.0, 0.16).normalize();

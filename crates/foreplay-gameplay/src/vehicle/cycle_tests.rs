@@ -110,11 +110,11 @@ fn hills(x: f32, z: f32) -> f32 {
 #[test]
 fn rough_ground_a_jump_and_too_hard_a_landing() {
     let w = TestWorld::with_ground(hills);
-    for name in ["burlap", "jersey", "cambric"] {
+    for name in ["drill", "jersey", "cambric"] {
         let mut v = on(name, Vec3::ZERO, &w);
         let mut low = f32::MAX;
         for k in 0..100 {
-            assert!(!go(&mut v, &w, 0.1, VehicleInput { throttle: if name == "burlap" { 0.5 } else { 1.0 }, steer: 0.3 * (k as f32 * 0.1).sin(), ..GAS }), "{name} falls on the hills at {k} going {}", v.vel);
+            assert!(!go(&mut v, &w, 0.1, VehicleInput { throttle: if name == "drill" { 0.5 } else { 1.0 }, steer: 0.3 * (k as f32 * 0.1).sin(), ..GAS }), "{name} falls on the hills at {k} going {}", v.vel);
             if k < 10 {
                 // still being lifted off its side
                 continue;
@@ -157,7 +157,7 @@ fn the_hands_stay_on_the_bars_and_the_feet_go_round() {
         assert!((s.feet[0].distance(s.feet[1])) > 0.3, "one foot down, one up");
     }
     assert!((seen[1] - seen[0] - 0.34).abs() < 0.03, "a full turn of the cranks: {seen:?}");
-    let mut v = on("burlap", Vec3::ZERO, &w);
+    let mut v = on("drill", Vec3::ZERO, &w);
     go(&mut v, &w, 0.6, VehicleInput::default());
     let a = v.saddle().unwrap();
     assert!(a.on_ground[0] > 0.9, "a foot is down at rest");

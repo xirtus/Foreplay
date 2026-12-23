@@ -12,13 +12,13 @@ use crate::works::glide;
 use bevy_math::{Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 
-const HEAD: Head = Head::new(24.5, 0.097, 0.036);
+pub(super) const HEAD: Head = Head::new(24.5, 0.097, 0.036);
 const BASE: f32 = 1.41;
 const FRONT: Tyre = Tyre { r: 0.300, wide: 0.120, bead: 0.2185, sag: 0.004, tread: Tread::Sport };
 const REAR: Tyre = Tyre { r: 0.313, wide: 0.188, bead: 0.2185, sag: 0.005, tread: Tread::Sport };
-const PITCH: f32 = 0.015_875;
-const PIVOT: [f32; 2] = [0.950, 0.400];
-const CRANK: [f32; 2] = [0.705, 0.365];
+pub(super) const PITCH: f32 = 0.015_875;
+pub(super) const PIVOT: [f32; 2] = [0.950, 0.400];
+pub(super) const CRANK: [f32; 2] = [0.705, 0.365];
 
 pub const CYCLE: Cycle = Cycle {
     car: Car {
@@ -100,7 +100,8 @@ fn make() -> (Vec<Piece>, Vec<Fix>) {
     b.bolt_once("frame cross tube", "shock rocker", at(0.945, 0.02, 0.630), 22.0);
     b.bolt_once("swing arm cross tube", "shock damper", at(0.990, 0.0, 0.365), 30.0);
     b.stage = 3;
-    front_end(&mut b, front);
+    let guard = Guard { hub: front, from: -8.0, to: 158.0, rows: &[[-8.0, 0.332, 0.040, 0.310], [15.0, 0.328, 0.066, 0.300], [70.0, 0.326, 0.072, 0.282], [92.0, 0.326, 0.074, 0.240], [118.0, 0.326, 0.072, 0.275], [158.0, 0.328, 0.060, 0.300]], crown: 0.026 };
+    front_end(&mut b, front, &guard);
     b.stage = 4;
     wheels(&mut b, front, rear);
     b.stage = 5;
@@ -109,7 +110,8 @@ fn make() -> (Vec<Piece>, Vec<Fix>) {
     b.done()
 }
 
-fn front_end(b: &mut Bench, front: Vec3) {
+/// Fork, bars and what hangs on them, under a mudguard.
+pub(super) fn front_end(b: &mut Bench, front: Vec3, guard: &Guard) {
     let x = Vec3::X;
     let fork = Fork { head: HEAD, y: 0.104, upper: [0.500, 0.952, 0.0275], lower: [0.322, 0.640, 0.0215], mm: [3.0, 3.0], finish: [Finish::Silver, Finish::Chrome], yokes: [0.752, 0.925], thick: [0.046, 0.030], yoke: Finish::Silver, neck: [0.785, 0.890] };
     fork.build(b, &light_alloy(), &tube_steel());
@@ -127,7 +129,6 @@ fn front_end(b: &mut Bench, front: Vec3) {
     hands.build(b, "handlebar ~");
     let hose = |s: f32| cable(&[c + d * 0.05 + HEAD.ahead() * 0.035, HEAD.leg(0.80, 0.070) + HEAD.ahead() * 0.040, HEAD.leg(0.62, 0.080) + HEAD.ahead() * 0.040, at(0.095, 0.120, 0.440), at(0.120, 0.098, 0.360)], 0.0036).map(|p| Vec3::new(p.x * s, p.y, p.z));
     b.rides("fork hoses", hose(1.0).with(&outward(hose(-1.0))), Finish::Black, 0.25, "fork tube left");
-    let guard = Guard { hub: front, from: -8.0, to: 158.0, rows: &[[-8.0, 0.332, 0.040, 0.310], [15.0, 0.328, 0.066, 0.300], [70.0, 0.326, 0.072, 0.282], [92.0, 0.326, 0.074, 0.240], [118.0, 0.326, 0.072, 0.275], [158.0, 0.328, 0.060, 0.300]], crown: 0.026 };
     b.sheet("front mudguard", guard.mesh().thick(0.0025), Finish::Paint, 2.5, 0.9, &plastic());
     b.bolt("front mudguard", "fork slider ~", HEAD.leg(0.540, 0.080), 3.0);
 }
@@ -169,7 +170,8 @@ fn wheels(b: &mut Bench, front: Vec3, rear: Vec3) {
 
 /// Crankcase, one cylinder nearly level ahead and one nearly upright, their toothed belts under
 /// covers on the right, the dry clutch behind them.
-fn engine(b: &mut Bench) {
+/// The motor by itself, with nothing that ties it to a frame: its crank turns at [`CRANK`].
+pub(super) fn motor(b: &mut Bench) {
     let x = Vec3::X;
     let g = "engine";
     let c = at(CRANK[0], 0.0, CRANK[1]);
@@ -214,6 +216,10 @@ fn engine(b: &mut Bench) {
         bodies.add(&turned(a, z - a, &[[0.0, 0.0], [0.0, 0.029], [0.04, 0.030], [0.045, 0.034], [a.distance(z), 0.040], [a.distance(z), 0.0]], 36));
     }
     b.lump("engine throttle bodies", bodies, Finish::Alloy, 2.0, g);
+}
+
+pub(super) fn engine(b: &mut Bench) {
+    motor(b);
     b.lump("airbox", casting(&[[0.445, 0.700], [0.440, 0.745], [0.900, 0.745], [0.905, 0.690], [0.840, 0.655], [0.560, 0.640]], -0.098, 0.098, 0.020, 0.0), Finish::Black, 2.6, "airbox");
     b.bolt("airbox", "frame rung three ~", at(0.62, 0.105, 0.640), 4.0);
     b.lump("battery", boxed(at(0.560, 0.160, 0.440), [0.022, 0.060, 0.055], 0.006), Finish::Black, 4.2, "battery");
@@ -298,7 +304,7 @@ fn body(b: &mut Bench) {
         polygon(Vec2::new(y, p.y), &v, 0.004)
     };
     b.sheet("cowl", outward(skin(0.0).drop(lamp).thick(0.0025)), Finish::Paint, 2.5, 1.9, &shell);
-    b.rides("headlamp glass", outward(skin(-0.0015).keep(|p| lamp(p) - 0.004).thick(0.003)), Finish::LampGlass, 0.5, "cowl");
+    b.rides("cowl lamp glass", outward(skin(-0.0015).keep(|p| lamp(p) - 0.004).thick(0.003)), Finish::LampGlass, 0.5, "cowl");
     let mut bowls = Mesh::default();
     let mut box_ = Mesh::default();
     for s in [1.0f32, -1.0] {
@@ -308,8 +314,8 @@ fn body(b: &mut Bench) {
         }
         box_.add(&boxed(at(0.105, s * 0.082, 0.795), [0.074, 0.040, 0.030], 0.012));
     }
-    b.rides("headlamp bowls", bowls, Finish::Chrome, 0.4, "cowl");
-    b.rides("headlamp box", box_, Finish::Black, 1.0, "cowl");
+    b.rides("cowl lamp bowls", bowls, Finish::Chrome, 0.4, "cowl");
+    b.rides("cowl lamp box", box_, Finish::Black, 1.0, "cowl");
     let pane = Mesh::grid(40, 70, |t, s| {
         let h = 0.976 + 0.114 * t;
         let y = s * 2.0 - 1.0;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Burlap: a four-stroke motocross racer of 2026. A single of 450 cc between two alloy spars, long
+//! Drill: a four-stroke motocross racer of 2026. A single of 450 cc between two alloy spars, long
 //! upside-down forks with bronze tubes, knobbly tyres on black rims, and red plastic in layers that
 //! bends before it breaks.
 
@@ -20,7 +20,7 @@ const PIVOT: [f32; 2] = [0.900, 0.408];
 
 pub const CYCLE: Cycle = Cycle {
     car: Car {
-        name: "burlap",
+        name: "drill",
         trim: Trim { paint: [0.62, 0.012, 0.010], second: [0.82, 0.82, 0.80], metal: 0.0, seats: [0.40, 0.010, 0.009], carpet: [0.02; 3] },
         weighs: 113.0,
         drives: Drives { low: false, top_speed: 38.0, to_sixty: 3.4, grip: 0.95, front_drive: 0.0, redline_rpm: 11_200.0, drag_area: 0.50, spring: 9_000.0 },
