@@ -48,8 +48,8 @@ real time yet, so the studio shows disasters slower than life there and says how
 adds about 150 ms a step on that machine; none of this has been timed on a graphics card. The brick
 town house has about 34,000 parts, 24,500 of them bricks, slates and trim. While it falls,
 single bricks, slates and short boards (`chips`, about four in five of what moves) each meet the world by
-themselves, on every core, and rapier only carries the bigger pieces. The whole 9.8 s fall takes 38 s to
-work out there at 60 steps a second: about 50 ms a step while it breaks up and 70 to 75 ms at the worst,
-where real time needs 17.
+themselves, on every core, and rapier only carries the bigger pieces. The whole 9.8 s fall takes 35 s to
+work out there at 60 steps a second: about 50 ms a step while it breaks up, 70 ms at the worst and 43 ms
+once the rubble lies, where real time needs 17.
 
 ![The brick town house comes down between its neighbours](../../docs/media/hometown/townhouse-smash.jpg)

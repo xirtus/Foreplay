@@ -25,6 +25,8 @@ pub struct Look {
     /// Fine unevenness of the surface normal and its size in metres.
     pub bump: f32,
     pub bump_size: f32,
+    /// Brushed lengthways: how far the fine scratches tip the light across them.
+    pub brush: f32,
     /// Broken but held together: size of the splinters in metres, 0 for whole glass.
     pub craze: f32,
     /// Road dust: 0 clean, 1 caked near the ground.
@@ -46,6 +48,7 @@ impl Default for Look {
             glow: Vec3::ZERO,
             bump: 0.0,
             bump_size: 0.01,
+            brush: 0.0,
             craze: 0.0,
             dust: 0.0,
             weave: 0.0,
@@ -502,6 +505,15 @@ impl Studio<'_> {
             let (t, side) = if over { (along[1], q.x.rem_euclid(1.0) - 0.5) } else { (along[0], q.y.rem_euclid(1.0) - 0.5) };
             let lit = n.cross(t).normalize_or_zero().dot(d).abs();
             look.base *= (0.45 + 2.6 * (1.0 - lit).powi(3)) * (1.0 - 1.6 * side * side);
+        }
+        if look.brush > 0.0 {
+            // scratches run along the car, on its ends across it
+            let along = (Vec3::Z - n * n.z).try_normalize().filter(|_| n.z.abs() < 0.86).unwrap_or_else(|| (Vec3::X - n * n.x).normalize_or(Vec3::Y));
+            let over = n.cross(along);
+            let scratch = |wide: f32, long: f32| hash3(Vec3::new((p.dot(over) / wide).floor(), (p.dot(along) / long + hash3(Vec3::splat((p.dot(over) / wide).floor())) * 9.0).floor(), long)) - 0.5;
+            let (fine, broad) = (scratch(0.00025, 0.03) + scratch(0.0004, 0.011), scratch(0.0021, 0.17));
+            n = (n + over * ((fine * 1.6 + broad * 0.35) * look.brush)).normalize_or(n);
+            look.base *= 1.0 + 0.10 * fine + 0.05 * broad;
         }
         if look.dust > 0.0 {
             let low = (1.0 - p.y / 0.8).clamp(0.0, 1.0);
