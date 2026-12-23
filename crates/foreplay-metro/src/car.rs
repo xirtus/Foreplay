@@ -130,10 +130,8 @@ fn bench_seats(long: f64) -> usize {
     (long / 0.445).floor().max(0.0) as usize
 }
 
-/// The whole car on its trucks.
-#[must_use]
-pub fn car(s: &CarSpec) -> Works {
-    let k = Kit {
+fn kit(s: &CarSpec) -> Kit {
+    Kit {
         steel: coat(F::Stainless, 0.62, 0.62, 0.61),
         bright: coat(F::Polished, 0.70, 0.70, 0.69),
         wall: coat(F::Moulded, 0.70, 0.62, 0.40),
@@ -144,17 +142,75 @@ pub fn car(s: &CarSpec) -> Works {
         paint: Coat { finish: F::Stainless, color: s.door_paint },
         seat: Coat { finish: F::Moulded, color: s.seat },
         under: coat(F::CastIron, 0.05, 0.047, 0.043),
-    };
-    let mut w = Works::default();
+    }
+}
+
+/// The whole car on its trucks.
+#[must_use]
+pub fn car(s: &CarSpec) -> Works {
+    let p = parts(s);
+    let mut w = p.body;
     for (yaw, open) in [(0.0, s.open[0]), (PI, s.open[1])] {
+        let turn = DMat3::from_rotation_y(yaw);
+        for (leaves, h) in p.leaves.iter().zip([-1.0, 1.0]) {
+            w.append(leaves, turn * v(h * open * p.slide, 0.0, 0.0), yaw);
+        }
+    }
+    trucks(&mut w, f64::from(s.number % 97) * 0.31);
+    w
+}
+
+/// A car taken apart where it moves.
+#[derive(Clone, Debug)]
+pub struct CarParts {
+    /// Everything carried on the springs but the doors.
+    pub body: Works,
+    /// Door leaves of the +Z side, shut: those that slide towards -X, and towards +X. The other
+    /// side's are the same turned by half a circle.
+    pub leaves: [Works; 2],
+    /// How far a leaf slides.
+    pub slide: f64,
+}
+
+/// The car without its trucks, doors apart. Trucks: [`crate::rails::truck_parts`].
+#[must_use]
+pub fn parts(s: &CarSpec) -> CarParts {
+    let k = kit(s);
+    let mut body = Works::default();
+    for yaw in [0.0, PI] {
         let mut half = Works::default();
-        side(&mut half, s, &k, open);
+        side(&mut half, s, &k);
         end(&mut half, s, &k);
         under(&mut half, s, &k);
-        w.append(&half, DVec3::ZERO, yaw);
+        body.append(&half, DVec3::ZERO, yaw);
     }
-    shell(&mut w, s, &k);
-    w
+    shell(&mut body, s, &k);
+    let leaves = [-1.0, 1.0].map(|h| {
+        let mut w = Works::default();
+        door_centres(s).into_iter().for_each(|x| leaf(&mut w, s, &k, x, h));
+        w.tidy();
+        w
+    });
+    CarParts { body, leaves, slide: s.door_width * 0.5 - 0.035 }
+}
+
+/// One shut leaf of the doorway at `x`, on its `h` side (-1 or +1).
+fn leaf(w: &mut Works, s: &CarSpec, k: &Kit, x: f64, h: f64) {
+    let (f, z, d) = (s.floor, s.width * 0.5, s.door_width * 0.5);
+    let (lo, hi) = (f + 0.012, f + 1.93);
+    let at = v(x + h * d * 0.5, 0.0, z - 0.055);
+    let hw = d * 0.5 - 0.004;
+    let pane = (p2(-0.190, f + 0.90), p2(0.190, f + 1.70));
+    w.add(moved(pierced(&[p2(-hw, lo), p2(hw, lo), p2(hw, hi), p2(-hw, hi)], &[round_rect(pane.0, pane.1, 0.06)], -0.015, 0.015), DMat3::IDENTITY, at), k.paint);
+    for (z0, z1) in [(-0.019, -0.013), (0.013, 0.019)] {
+        w.add(moved(pierced(&round_rect(pane.0 - 0.018, pane.1 + 0.018, 0.078), &[round_rect(pane.0, pane.1, 0.06)], z0, z1), DMat3::IDENTITY, at), k.bright);
+    }
+    w.block(at + v(pane.0.x, pane.0.y, -0.003), at + v(pane.1.x, pane.1.y, 0.003), 0.001, k.glass);
+    // soft edge where the leaves meet
+    w.block(at + v(-h * (hw + 0.004) - 0.010, lo, -0.014), at + v(-h * (hw + 0.004) + 0.010, hi, 0.014), 0.006, k.rubber);
+    let back = DMat3::from_rotation_y(PI);
+    plate(w, "DO NOT HOLD DOORS", 0.020, at + v(0.0, f + 1.815, -0.0150), back);
+    plate(w, "DO NOT LEAN ON DOOR", 0.018, at + v(0.0, f + 0.815, -0.0150), back);
 }
 
 /// Floor, roof, ceiling, poles in the middle.
@@ -274,7 +330,7 @@ fn card(w: &mut Works, at: DVec3, turn: DMat3, size: DVec2, seed: u32) {
 }
 
 /// Everything along the +Z side, inside and out.
-fn side(w: &mut Works, s: &CarSpec, k: &Kit, open: f64) {
+fn side(w: &mut Works, s: &CarSpec, k: &Kit) {
     let (l, f, z) = (s.length * 0.5 - 0.18, s.floor, s.width * 0.5);
     let (sill, belt, top, eave) = (f - 0.13, f + 0.80, f + 1.62, s.height - 0.62);
     let doors = door_centres(s);
@@ -436,23 +492,6 @@ fn side(w: &mut Works, s: &CarSpec, k: &Kit, open: f64) {
 
     // doors
     for (i, x) in doors.iter().enumerate() {
-        let (lo, hi) = (f + 0.012, f + 1.93);
-        for h in [-1.0, 1.0] {
-            let c = x + h * (d * 0.5 + open * (d - 0.035));
-            let at = v(c, 0.0, z - 0.055);
-            let hw = d * 0.5 - 0.004;
-            let pane = (p2(-0.190, f + 0.90), p2(0.190, f + 1.70));
-            w.add(moved(pierced(&[p2(-hw, lo), p2(hw, lo), p2(hw, hi), p2(-hw, hi)], &[round_rect(pane.0, pane.1, 0.06)], -0.015, 0.015), DMat3::IDENTITY, at), k.paint);
-            for (z0, z1) in [(-0.019, -0.013), (0.013, 0.019)] {
-                w.add(moved(pierced(&round_rect(pane.0 - 0.018, pane.1 + 0.018, 0.078), &[round_rect(pane.0, pane.1, 0.06)], z0, z1), DMat3::IDENTITY, at), k.bright);
-            }
-            w.block(at + v(pane.0.x, pane.0.y, -0.003), at + v(pane.1.x, pane.1.y, 0.003), 0.001, k.glass);
-            // soft edge where the leaves meet
-            w.block(at + v(-h * (hw + 0.004) - 0.010, lo, -0.014), at + v(-h * (hw + 0.004) + 0.010, hi, 0.014), 0.006, k.rubber);
-            let back = DMat3::from_rotation_y(PI);
-            plate(w, "DO NOT HOLD DOORS", 0.020, at + v(0.0, f + 1.815, -0.0150), back);
-            plate(w, "DO NOT LEAN ON DOOR", 0.018, at + v(0.0, f + 0.815, -0.0150), back);
-        }
         for h in [-1.0, 1.0] {
             let q = x + h * (d + 0.012);
             w.block(v(q - 0.014, f, wall - 0.012), v(q + 0.014, f + 1.95, z - 0.004), 0.006, k.steel);
@@ -633,7 +672,6 @@ fn end(w: &mut Works, s: &CarSpec, k: &Kit) {
 
 /// Trucks, boxes, tanks and pipes under the floor.
 fn under(w: &mut Works, s: &CarSpec, k: &Kit) {
-    trucks(w, f64::from(s.number % 97) * 0.31);
     let f = s.floor - 0.16;
     for (x, long, z0, z1, deep) in [(0.4, 1.5, 0.55, 1.36, 0.52), (2.1, 0.9, 0.62, 1.34, 0.46), (3.2, 0.7, 0.55, 1.38, 0.40), (-1.4, 1.2, 0.60, 1.36, 0.55), (-3.0, 1.2, 0.72, 1.34, 0.36)] {
         w.block(v(x, f - deep, z0), v(x + long, f, z1), 0.02, k.under);
