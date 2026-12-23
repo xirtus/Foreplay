@@ -153,10 +153,20 @@ impl HostSession {
         self.late_base = at.map(|(x, y)| Vec2::new(x as f32, y as f32));
     }
 
+    /// The picture [`Self::frame`] returned last.
+    pub fn image(&self) -> &image::RgbaImage {
+        &self.image
+    }
+
+    /// How many frames the returned picture is behind the one just encoded.
+    pub fn frames_behind(&self) -> u32 {
+        self.renderer.pipelined_readback as u32
+    }
+
     /// What the frame [`Self::frame`] returned last took from the page.
     pub fn late_taken(&self) -> Option<Taken> {
         let l = self.renderer.late_look.as_ref()?;
-        l.taken(l.frame().wrapping_sub(self.renderer.pipelined_readback as u32))
+        l.taken(l.frame().wrapping_sub(self.frames_behind()))
     }
 
     /// The host's window changed size (pixels).
