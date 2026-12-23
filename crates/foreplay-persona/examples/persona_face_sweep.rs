@@ -233,7 +233,7 @@ fn main() {
     build.age_years = params.age_years;
     let actor = HeadActor::new(&space, FaceTissue::of(u64::from(params.seed), build), &head, height);
     let mean_cm: Vec<Vec3> = space.mean.iter().map(|p| *p * 100.0).collect();
-    let mouth = MouthRig::new(&mean_cm);
+    let mouth = MouthRig::new(&mean_cm).seated(&mean_cm, &head);
     let eyes_at = {
         let e = rig.eyes(&head, Vec3::new(0.0, 1.6, 2.0));
         0.5 * (e[0].centre + e[1].centre)

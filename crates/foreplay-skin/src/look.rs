@@ -219,4 +219,73 @@ impl VeinMap {
         }
         best
     }
+
+    /// The map as plain numbers for a shader, four to a row.
+    ///
+    /// Row 0: cells (a power of two), first row of the lists, first row of the
+    /// pieces, 0. Then one row per cell: its key and `start * 64 + count`, 0
+    /// when empty; look from [`cell_hash`] on, one cell further at a time.
+    /// Then the lists of piece numbers, four to a row; then two rows per
+    /// piece: end and radius, end and radius.
+    #[must_use]
+    pub fn table(&self) -> Vec<[f32; 4]> {
+        let slots = (self.cells.len() * 2).next_power_of_two().max(4);
+        let mut cells = vec![[0.0f32; 4]; slots];
+        let mut lists: Vec<f32> = Vec::new();
+        let mut order: Vec<_> = self.cells.iter().collect();
+        order.sort_unstable_by_key(|(k, _)| **k);
+        for (key, ids) in order {
+            let n = ids.len().min(63);
+            let mut at = cell_hash(*key) as usize & (slots - 1);
+            while cells[at][3] != 0.0 {
+                at = (at + 1) & (slots - 1);
+            }
+            let [x, y, z] = key.map(|k| k as f32);
+            cells[at] = [x, y, z, (lists.len() * 64 + n) as f32];
+            lists.extend(ids[..n].iter().map(|&i| i as f32));
+        }
+        lists.resize(lists.len().next_multiple_of(4), 0.0);
+        let pieces = 1 + slots + lists.len() / 4;
+        let mut t = vec![[slots as f32, (1 + slots) as f32, pieces as f32, 0.0]];
+        t.append(&mut cells);
+        t.extend(lists.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]));
+        for (a, b, ra, rb) in &self.pieces {
+            t.push([a[0], a[1], a[2], *ra]);
+            t.push([b[0], b[1], b[2], *rb]);
+        }
+        t
+    }
+}
+
+/// Where [`VeinMap::table`] starts looking for a cell.
+#[must_use]
+pub fn cell_hash(key: [i32; 3]) -> u32 {
+    hash(key, 0x7E1A)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shader_table_holds_every_vein() {
+        let vein = |k: usize| Vein {
+            points: (0..20).map(|i| [0.01 * i as f32, 0.02 * k as f32, 0.003 * (i * k % 5) as f32]).collect(),
+            radius: vec![0.001; 20],
+        };
+        let map = VeinMap::new(&(0..9).map(vein).collect::<Vec<_>>());
+        let t = map.table();
+        let [slots, lists, pieces, _] = t[0].map(|x| x as usize);
+        assert_eq!(t.len(), pieces + 2 * map.pieces.len());
+        for (key, ids) in &map.cells {
+            let mut at = cell_hash(*key) as usize & (slots - 1);
+            while t[1 + at][..3] != key.map(|k| k as f32) {
+                assert_ne!(t[1 + at][3], 0.0, "cell {key:?} is missing");
+                at = (at + 1) & (slots - 1);
+            }
+            let (start, n) = (t[1 + at][3] as usize / 64, t[1 + at][3] as usize % 64);
+            let got: Vec<u32> = (start..start + n).map(|i| t[lists + i / 4][i % 4] as u32).collect();
+            assert_eq!(&got, ids);
+        }
+    }
 }

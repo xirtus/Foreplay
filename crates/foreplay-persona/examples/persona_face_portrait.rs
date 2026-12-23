@@ -449,7 +449,9 @@ fn main() {
         for (p, d) in head.iter_mut().zip(moves) {
             *p += d;
         }
+        let mut mouth = MouthRig::new(&mean_cm);
         if let Some(m) = &act {
+            mouth = mouth.seated(&mean_cm, &head);
             let own = match tissue.as_deref() {
                 Some("average") => FaceTissue { build: built, ..FaceTissue::AVERAGE },
                 Some(seed) => FaceTissue::of(seed.parse().expect("seed"), built),
@@ -464,7 +466,7 @@ fn main() {
             params.frown = both(m.corrugator);
             params.squint = both(m.orbicularis_oculi);
         }
-        let mouth = MouthRig::new(&mean_cm).pose(&mean_cm, &head);
+        let mouth = mouth.pose_tongue(&mean_cm, &head, act.as_ref().map_or(0.0, |m| m.tongue_out));
         let faces = r.visible_faces(&head);
         let (pos, t) = match (&detail, &lod1) {
             (Some(d), Some(l1)) => {

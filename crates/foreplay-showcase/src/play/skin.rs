@@ -1,0 +1,381 @@
+//! Living skin (`foreplay-skin`) on the people of the island: what the body
+//! does and feels goes in, and every skin vertex carries folds, sweat, blood,
+//! goosebumps and veins to the skin shader (`mat::PERSON_SKIN`, skin.wgsl).
+//!
+//! The player's skin is settled on a worker thread, because sliding and
+//! folding cost about 10 ms: a frame takes the newest finished skin, one or
+//! two frames old, and lays it on the body it draws.
+
+use crate::mesh::{mat, Vertex};
+use bevy_math::Vec3;
+use foreplay_gameplay::{AnimState, AvatarMode};
+use foreplay_people::living::{SkinControls, SkinVertex};
+use foreplay_people::{LivingSkin, Person, PersonMesh, Region};
+use foreplay_skin::wrinkle::Fold;
+use foreplay_skin::{Drive, Surroundings, Vitals};
+use std::f32::consts::TAU;
+use std::sync::{mpsc, Arc};
+
+/// Folds shallower than this are left out, metres.
+const FLAT: f32 = 0.000_05;
+/// Deepest fold a vertex can carry, metres.
+pub const DEEPEST: f32 = 0.012;
+/// Most water a vertex can carry, g/m^2.
+pub const WETTEST: f32 = 100.0;
+/// Phases are carried from `-PHASE` to `PHASE` radians.
+pub const PHASE: f32 = 64.0;
+/// Rest places are carried from `-REST` to `REST` metres.
+pub const REST: f32 = 2.6;
+
+/// A person's surface veins as the shader reads them ([`foreplay_skin::VeinMap::table`]).
+pub type VeinTable = Arc<Vec<[f32; 4]>>;
+
+/// The skin after one [`LivingSkin::settle`].
+#[derive(Default)]
+struct Settled {
+    /// How far each vertex slid over the body.
+    slid: Vec<Vec3>,
+    folds: Vec<Fold>,
+    look: Vec<SkinVertex>,
+}
+
+struct Job {
+    body: Vec<[f32; 3]>,
+    dt: f32,
+    drive: Drive,
+    around: Surroundings,
+    controls: SkinControls,
+}
+
+/// The living skin of one person, settled on its own thread.
+pub struct GameSkin {
+    pub controls: SkinControls,
+    /// What the person does now.
+    pub drive: Drive,
+    /// Air, rain and clothes.
+    pub around: Surroundings,
+    /// Body time against game time: real people need minutes to sweat, a
+    /// chase in a game is over in one.
+    pub pace: f32,
+    /// Waits for every frame's own skin (films and stills).
+    pub in_step: bool,
+    pub veins: VeinTable,
+    jobs: mpsc::Sender<Job>,
+    done: mpsc::Receiver<(Settled, Vitals)>,
+    vitals: Vitals,
+    now: Settled,
+    /// Game time the worker has not been given yet.
+    owed: f32,
+    busy: bool,
+    last_t: Option<f32>,
+}
+
+impl GameSkin {
+    /// Rested skin for `person` (about 150 ms: use a worker thread).
+    pub fn new(person: &Person) -> Self {
+        let mut skin = LivingSkin::new(person);
+        let mut veins = skin.veins.table();
+        // Fat hides veins; about this much lies over them.
+        veins[0][3] = 0.35 * person.recipe.body_fat.max(0.04).powi(2) * 0.09;
+        let vitals = skin.vitals.clone();
+        let (jobs, todo) = mpsc::channel::<Job>();
+        let (tx, done) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("living-skin".into())
+            .spawn(move || {
+                while let Ok(j) = todo.recv() {
+                    skin.controls = j.controls;
+                    // Long gaps in steps the body model is happy with.
+                    let n = (j.dt / 0.25).ceil().max(1.0);
+                    for _ in 0..n as u32 {
+                        skin.vitals.step(j.dt / n, &j.drive, &j.around);
+                    }
+                    let slid = skin.settle(&j.body).iter().zip(&j.body).map(|(a, b)| Vec3::from(*a) - Vec3::from(*b)).collect();
+                    let s = Settled { slid, folds: skin.folds.folds.clone(), look: skin.look() };
+                    if tx.send((s, skin.vitals.clone())).is_err() {
+                        return;
+                    }
+                }
+            })
+            .ok();
+        Self {
+            controls: SkinControls::default(),
+            drive: Drive::REST,
+            around: Surroundings::mild(),
+            pace: 5.0,
+            in_step: false,
+            veins: Arc::new(veins),
+            jobs,
+            done,
+            vitals,
+            now: Settled::default(),
+            owed: 0.0,
+            busy: false,
+            last_t: None,
+        }
+    }
+
+    /// Heart, breath and heat as of the newest skin.
+    pub fn vitals(&self) -> &Vitals {
+        &self.vitals
+    }
+
+    /// Hands `body` to the worker if it is free, and lays the newest skin on it.
+    pub fn lay(&mut self, body: &mut [[f32; 3]], t: f32) {
+        self.owed += self.last_t.map_or(0.0, |l| (t - l).clamp(0.0, 1.0));
+        self.last_t = Some(t);
+        self.take(false);
+        if !self.busy {
+            let dt = std::mem::take(&mut self.owed) * self.pace;
+            let job = Job { body: body.to_vec(), dt, drive: self.drive, around: self.around, controls: self.controls };
+            self.busy = self.jobs.send(job).is_ok();
+        }
+        if self.in_step {
+            self.take(true);
+        }
+        for (p, d) in body.iter_mut().zip(&self.now.slid) {
+            *p = (Vec3::from(*p) + *d).into();
+        }
+    }
+
+    fn take(&mut self, wait: bool) {
+        if !self.busy {
+            return;
+        }
+        let got = if wait { self.done.recv().ok() } else { self.done.try_recv().ok() };
+        if let Some((s, v)) = got {
+            (self.now, self.vitals, self.busy) = (s, v, false);
+        }
+    }
+
+    /// Lets the body live for `seconds` of its own time, for a scene that
+    /// starts after a long run or a cold night.
+    pub fn live(&mut self, body: &[[f32; 3]], seconds: f32) {
+        self.take(true);
+        let job = Job { body: body.to_vec(), dt: seconds, drive: self.drive, around: self.around, controls: self.controls };
+        self.busy = self.jobs.send(job).is_ok();
+        self.take(true);
+    }
+}
+
+/// How hard the body works at what the avatar does.
+pub fn drive(a: &AnimState) -> Drive {
+    let busy = if a.action >= 0.0 && matches!(a.action_id, 1..=3) { 0.7 } else { 0.0 };
+    let mut d = match a.mode {
+        AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch | AvatarMode::Slide | AvatarMode::Air => {
+            // Uphill costs more than the speed alone.
+            let mut d = Drive::run(a.speed);
+            d.oxygen += 0.9 * a.velocity.y.clamp(0.0, 4.0) * f32::from(u8::from(a.grounded)) * 60.0;
+            d
+        }
+        AvatarMode::Climb => Drive::work(0.8),
+        AvatarMode::Swim | AvatarMode::Dive => Drive::work(0.2 + 0.4 * a.speed),
+        AvatarMode::Paddle => Drive::work(0.6),
+        AvatarMode::Surf | AvatarMode::Skate | AvatarMode::Grind => Drive::work(0.4),
+        AvatarMode::Wingsuit | AvatarMode::Parachute => Drive { airflow_ms: a.speed.min(12.0), fear: 0.5, ..Drive::REST },
+        _ => Drive::REST,
+    };
+    d.oxygen = d.oxygen.max(Drive::work(busy).oxygen);
+    d
+}
+
+/// The air and water around someone outdoors. `rain`, `night` 0..1;
+/// `soaked` 0..1 is how much of them is under water.
+pub fn outdoors(rain: f32, night: f32, wind_ms: f32, soaked: f32) -> Surroundings {
+    let mut s = Surroundings::at(25.0 - 7.0 * night - 5.0 * rain);
+    s.humidity = 0.55 + 0.35 * rain;
+    // Bodies feel a third of the wind measured high up.
+    s.wind_ms = 0.15 + 0.35 * wind_ms;
+    s.rain = 0.9 * rain + 40.0 * soaked;
+    s
+}
+
+/// What stays the same from frame to frame of a person's skin and clothes.
+pub struct SkinCoat {
+    /// Rest place of each vertex of [`Person::skin`].
+    rest: Vec<Vec3>,
+    /// Rest place of each vertex drawn (real hands have their own).
+    drawn: Vec<Vec3>,
+    /// How much cloth or shoe lies over each vertex of the skin, 0..1; the hem
+    /// runs where it is a half.
+    cloth: Vec<f32>,
+    /// Each drawn vertex, with the parts that never change filled in.
+    fixed: Vec<Packed>,
+    /// Pigment, 0 fair .. 1 deep.
+    melanin: f32,
+}
+
+impl SkinCoat {
+    /// `skin` is the colour of the bare skin at every vertex drawn, also under
+    /// the clothes.
+    pub fn new(person: &Person, skin: &[[f32; 3]], melanin: f32) -> Self {
+        let rest = person.rest_skin();
+        let m = person.mesh(&rest);
+        let regions = person.regions();
+        let part = |want: &[Region]| -> Vec<f32> { regions.iter().map(|r| f32::from(u8::from(want.contains(r)))).collect() };
+        let near = neighbours(rest.len(), person.triangles());
+        // Hems follow the triangles; blurred, they run smoothly between them.
+        let cloth = blur(part(&[Region::Top, Region::Bottom, Region::Shoes]), &near);
+        let lower = blur(part(&[Region::Bottom]), &near);
+        let knee = person.rest_height() * 0.27;
+        let o = &person.outfit;
+        let fixed = (0..m.source.len())
+            .map(|i| {
+                let v = m.source[i] as usize;
+                // Trousers meet the shirt at the top and the shoes below.
+                let other = if rest[v][1] > knee { o.top } else { o.shoes };
+                let mut p = Packed::default();
+                p.place(m.positions[i].into());
+                p.cloth(cloth[v], lower[v]);
+                for (k, c) in [skin[i], other, o.bottom].into_iter().enumerate() {
+                    p.colour(k, c);
+                }
+                p
+            })
+            .collect();
+        Self { rest: rest.iter().map(|p| Vec3::from(*p)).collect(), drawn: m.positions.iter().map(|p| Vec3::from(*p)).collect(), cloth, fixed, melanin }
+    }
+
+    /// `m` ready for the shader, with what `skin` shows now. `indices` are the
+    /// triangles of `m` to draw; folded ones get vertices of their own.
+    pub fn dress(&self, m: &PersonMesh, indices: &[u32], skin: Option<&GameSkin>) -> (Vec<Vertex>, Vec<u32>) {
+        let place = |i: usize, p: &Packed| p.vertex(m.positions[i], m.normals[i]);
+        let Some(now) = skin.map(|s| &s.now).filter(|n| !n.folds.is_empty()) else {
+            return (self.fixed.iter().enumerate().map(|(i, p)| place(i, p)).collect(), indices.to_vec());
+        };
+        let looks: Vec<Packed> = now
+            .look
+            .iter()
+            .map(|f| {
+                // Pigment hides most of a flush.
+                let blood = if f.flush > 0.0 { 1.75 * (1.0 - 0.6 * self.melanin) * f.flush } else { 0.9 * f.flush };
+                let mut p = Packed::default();
+                p.look(blood + 0.7 * f.nip, f);
+                p
+            })
+            .collect();
+        let live = |i: usize| self.fixed[i].and(&looks[m.source[i] as usize]);
+        let mut vertices: Vec<Vertex> = (0..m.positions.len()).map(|i| place(i, &live(i))).collect();
+        let mut out = Vec::with_capacity(indices.len());
+        for t in indices.chunks_exact(3) {
+            let at = [0, 1, 2].map(|k| t[k] as usize);
+            let v = at.map(|i| m.source[i] as usize);
+            let deep = v.map(|v| now.folds[v].height * (1.0 - 2.0 * self.cloth[v]).max(0.0));
+            // A triangle whose corners share a vertex (nails, finger ends) has no folds.
+            let whole = v[0] != v[1] && v[1] != v[2] && v[2] != v[0];
+            let phases = (whole && deep.iter().any(|d| *d > FLAT)).then(|| phases(&v.map(|v| now.folds[v]), v.map(|v| self.rest[v]), at.map(|i| self.drawn[i]))).flatten();
+            let Some(phases) = phases else {
+                out.extend_from_slice(t);
+                continue;
+            };
+            for k in 0..3 {
+                let mut p = live(at[k]);
+                p.fold(phases[k], k as u32, deep[k], TAU / Vec3::from(now.folds[v[k]].wave).length().max(1.0));
+                out.push(vertices.len() as u32);
+                vertices.push(place(at[k], &p));
+            }
+        }
+        (vertices, out)
+    }
+}
+
+fn neighbours(n: usize, tris: &[[u32; 3]]) -> Vec<Vec<u32>> {
+    let mut near = vec![Vec::new(); n];
+    for t in tris {
+        for k in 0..3 {
+            near[t[k] as usize].push(t[(k + 1) % 3]);
+        }
+    }
+    near
+}
+
+fn blur(mut x: Vec<f32>, near: &[Vec<u32>]) -> Vec<f32> {
+    for _ in 0..5 {
+        x = (0..x.len()).map(|i| 0.4 * x[i] + 0.6 / near[i].len().max(1) as f32 * near[i].iter().map(|&j| x[j as usize]).sum::<f32>()).collect();
+    }
+    x
+}
+
+/// The fold phase of all three corners at each corner. Within the triangle
+/// they run straight, so the shader finds [`foreplay_skin::Wrinkles::relief`]
+/// from them exactly. None when the folds are too fine for the triangle.
+///
+/// `rest`: where the folds are known; `drawn`: the corners themselves.
+fn phases(f: &[Fold; 3], rest: [Vec3; 3], drawn: [Vec3; 3]) -> Option<[[f32; 3]; 3]> {
+    let wave = f.map(|f| Vec3::from(f.wave));
+    let mut at = [[0.0; 3]; 3];
+    for k in 0..3 {
+        let sign = if wave[k].dot(wave[0]) < 0.0 { -1.0 } else { 1.0 };
+        for (j, at) in at.iter_mut().enumerate() {
+            at[k] = sign * (f[k].phase.rem_euclid(TAU) + wave[k].dot(drawn[j] - rest[k]));
+            if at[k].abs() >= PHASE {
+                return None;
+            }
+        }
+    }
+    Some(at)
+}
+
+/// What one vertex carries to the skin shader, in nine whole numbers of 24
+/// bits, which `f32` keeps exactly: the vertex format has no other room.
+/// skin.wgsl `skin_carried` reads it back.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Packed([u32; 9]);
+
+impl Packed {
+    /// Writes `x` (0..1) as `bits` bits from bit `at` up of number `word`.
+    fn put(&mut self, word: usize, at: u32, bits: u32, x: f32) {
+        let most = (1u32 << bits) - 1;
+        self.0[word] |= ((x.clamp(0.0, 1.0) * most as f32).round() as u32) << at;
+    }
+
+    fn place(&mut self, rest: Vec3) {
+        for (k, x) in rest.to_array().into_iter().enumerate() {
+            self.put(k, 8, 16, x / (2.0 * REST) + 0.5);
+        }
+    }
+
+    /// `flush`: -1 drained .. 3 deep.
+    fn look(&mut self, flush: f32, l: &SkinVertex) {
+        self.put(0, 0, 8, (flush + 1.0) / 4.0);
+        self.put(1, 0, 8, (l.water / WETTEST).max(0.0).sqrt());
+        self.put(3, 5, 6, l.goose / 1.5);
+        self.put(4, 5, 6, l.veins / 1.5);
+    }
+
+    /// `corner` of a folded triangle: the phases of all three there, the depth
+    /// and the distance between folds, metres.
+    fn fold(&mut self, phases: [f32; 3], corner: u32, height: f32, wide: f32) {
+        for (k, p) in phases.into_iter().enumerate() {
+            self.put(3 + k, 11, 13, p / (2.0 * PHASE) + 0.5);
+        }
+        self.put(2, 0, 8, (height / DEEPEST).max(0.0).sqrt());
+        self.put(3, 0, 5, (wide.max(0.001) / 0.001).log2() / 6.5);
+        self.0[4] |= corner;
+    }
+
+    /// Cloth over skin, and trousers over the other cloth.
+    fn cloth(&mut self, cloth: f32, lower: f32) {
+        self.put(5, 0, 5, cloth);
+        self.put(5, 5, 5, lower);
+    }
+
+    /// 0 skin, 1 shirt or shoes, 2 trousers.
+    fn colour(&mut self, k: usize, c: [f32; 3]) {
+        for (i, x) in c.into_iter().enumerate() {
+            self.put(6 + k, 8 * i as u32, 8, x.max(0.0).sqrt());
+        }
+    }
+
+    fn and(&self, o: &Self) -> Self {
+        Self(std::array::from_fn(|k| self.0[k] | o.0[k]))
+    }
+
+    fn vertex(&self, pos: [f32; 3], normal: [f32; 3]) -> Vertex {
+        let [a, b, c, d, e, f, g, h, i] = self.0.map(|x| x as f32);
+        Vertex { pos, normal, uv: [a, b], color: [c, d, e, f], mat: mat::PERSON_SKIN, aux: g, wind: h, ao: i }
+    }
+}
+
+#[cfg(test)]
+mod tests;

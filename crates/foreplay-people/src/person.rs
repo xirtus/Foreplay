@@ -245,6 +245,9 @@ pub struct PersonMesh {
     /// Linear RGB per vertex: skin tone, painted clothes and hair.
     pub colors: Vec<[f32; 3]>,
     pub indices: Vec<u32>,
+    /// The vertex of [`Person::skin`] each vertex is, or lies nearest to
+    /// (real hands and feet have vertices of their own).
+    pub source: Vec<u32>,
 }
 
 /// A realistic, rigged person on Genny's anatomy skeleton.
@@ -731,6 +734,7 @@ impl Person {
             uvs: self.seam.uvs.clone(),
             colors: source.iter().map(|&s| colors[s as usize]).collect(),
             indices: Vec::new(),
+            source: source.clone(),
         };
         let parts: Vec<_> = extremities::builtin()
             .iter()
@@ -758,6 +762,7 @@ impl Person {
             m.normals.extend(n);
             for ((&v, &nail), c) in e.nearest.iter().zip(&e.nail).zip(e.blend_colors(&colors)) {
                 m.uvs.push(self.seam.uv_of[v as usize]);
+                m.source.push(v);
                 // Nail plates are a little lighter and pinker than the skin.
                 let tint = [1.12, 1.02, 1.06];
                 m.colors

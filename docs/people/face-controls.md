@@ -164,6 +164,7 @@ use foreplay_persona::face_curves::muscles;
 use foreplay_persona::people_bridge::HeadActor;
 
 let muscles = muscles(|name| curves.get(name).copied().unwrap_or(0.0));
+let mouth_rig = MouthRig::new(&mean_cm).seated(&mean_cm, &calm_head); // teeth fit these lips
 let head = actor.pose(&muscles);              // HeadActor: one person's head
 let mouth = mouth_rig.pose_tongue(&mean_cm, &head, muscles.tongue_out);
 ```
