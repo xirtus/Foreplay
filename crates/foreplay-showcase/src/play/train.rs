@@ -103,8 +103,8 @@ fn vertex(d: &foreplay_rail::lite::Dot, clear: bool) -> Vertex {
         normal: d.normal,
         uv: d.uv,
         color: [d.color[0], d.color[1], d.color[2], if clear { d.color[3] } else { d.lamp }],
-        mat: if clear { mat::GLASS_CLEAR } else if glossy { mat::ROOM_GLOSS } else { mat::ROOM },
-        aux: d.metal,
+        mat: if clear { mat::ROOM_GLASS } else if glossy { mat::ROOM_GLOSS } else { mat::ROOM },
+        aux: if clear { d.lamp } else { d.metal },
         wind: d.rough,
         ao: d.sky,
     }
@@ -482,14 +482,21 @@ impl IslandTrain {
         Some((tel, leaves))
     }
 
-    /// Where a passenger starts: the platform of the first station, or inside the saloon.
+    /// Where a passenger starts: the platform of the first station, or inside a car: `train` is
+    /// the saloon, `dining` the dining car, `sleeping` a room of a sleeping car.
     #[must_use]
-    pub fn start(&self, on_board: bool) -> Option<(Vec3, f32)> {
-        if on_board {
-            let i = self.rail.train.stock.iter().position(|s| *s == Stock::Saloon)?;
+    pub fn start(&self, spawn: &str) -> Option<(Vec3, f32)> {
+        let car: Option<(fn(&Stock) -> bool, f32)> = match spawn {
+            "train" => Some((|s| *s == Stock::Saloon, 0.0)),
+            "dining" => Some((|s| *s == Stock::Dining, -0.18)),
+            "sleeping" => Some((|s| matches!(s, Stock::Sleeping(_)), 0.35)),
+            _ => None,
+        };
+        if let Some((is, x)) = car {
+            let i = self.rail.train.stock.iter().position(is)?;
             let c = &self.cars.cars[self.whole.iter().position(|w| *w == i)?];
             let free = |q: Vec2| c.plan.push_out(q, 0.28, &c.open) == Vec2::ZERO;
-            let q = (0..80).map(|k| Vec2::new(0.0, -4.0 + k as f32 * 0.1)).find(|q| free(*q))?;
+            let q = (0..80).map(|k| Vec2::new(x, -4.0 + k as f32 * 0.1)).find(|q| free(*q))?;
             let z = c.at.matrix3.z_axis;
             return Some((c.at.transform_point3(Vec3::new(q.x, c.plan.floor, q.y)), z.x.atan2(z.z)));
         }
@@ -610,7 +617,7 @@ mod tests {
     #[test]
     fn a_passenger_rides_to_the_next_station_and_the_engine_can_be_driven() {
         let mut t = train();
-        let (mut p, _) = t.start(true).expect("a place in the saloon");
+        let (mut p, _) = t.start("train").expect("a place in the saloon");
         let own = |t: &IslandTrain, p: Vec3| t.cars.cars.iter().map(|c| c.at.inverse().transform_point3(p)).min_by(|a, b| a.length().total_cmp(&b.length())).expect("cars");
         let seat = own(&t, p);
         let (mut top, mut stood) = (0.0f32, false);

@@ -13,8 +13,7 @@ use crate::living::life::*;
 use crate::living::story::{EventId, What};
 use crate::living::world::{Purse, World};
 
-pub const RENT: i64 = 14_000;
-const CAR: i64 = 260_000;
+pub const CAR: i64 = 260_000;
 
 /// One way to meet a need, with the facts that belong to it alone.
 #[derive(Clone, Debug)]
@@ -55,6 +54,16 @@ impl Offers {
 
 impl World {
     pub(crate) fn think_person(&mut self, id: Id) {
+        if self.is_player(id) {
+            // The game decides for this one. A cell is a cell, though.
+            let left = self.who(id).jailed_until.saturating_sub(self.now);
+            if left > 0 && self.kind(self.beings[id as usize].at) == PlaceKind::Police {
+                self.start(id, Act::Jail, left.min(11 * HOUR));
+            } else {
+                self.start(id, Act::Idle, DAY);
+            }
+            return;
+        }
         self.tally.decisions += 1;
         let offers = self.weigh_person(id);
         self.go_hungry(id);
@@ -310,7 +319,7 @@ impl World {
         let mut stuck = false;
         let asked_today = p.asked.iter().filter(|a| now - a.1 < DAY / 2).count();
         if p.job.is_none()
-            && !p.pension
+            && p.can_work()
             && asked_today < 1
             && health > 0.5
             && p.drunk < 0.2
@@ -415,11 +424,11 @@ impl World {
                 }
             }
         }
-        if home.is_none() && p.money > RENT * 3 / 2 {
+        if home.is_none() {
             w.add(
                 t.find_home,
                 Act::FindHome,
-                self.free_home(town),
+                self.free_room(id),
                 30 * MINUTE,
                 &[Why::NoHome],
                 &[],
@@ -431,6 +440,17 @@ impl World {
                 Act::BuyCar,
                 near(PlaceKind::Garage).filter(|&g| self.open(g)),
                 40 * MINUTE,
+                &[],
+                &[],
+            );
+        }
+
+        if p.student.is_some() && (8.0..15.0).contains(&h) && now / DAY % 7 < 5 {
+            w.add(
+                t.study,
+                Act::Study,
+                near(PlaceKind::College),
+                (((15.5 - h) * HOUR as f32) as Time).min(4 * HOUR),
                 &[],
                 &[],
             );
@@ -724,7 +744,7 @@ impl World {
     }
 
     /// A choice that stays the same within one hour, so that weighing has no side effects.
-    fn rng_peek(&self, id: Id, n: u32) -> u32 {
+    pub(crate) fn rng_peek(&self, id: Id, n: u32) -> u32 {
         (((id.wrapping_mul(2_654_435_761) ^ (self.now / HOUR).wrapping_mul(97_531)) >> 7) & 0xffff)
             % n
     }
@@ -747,7 +767,7 @@ impl World {
         })
     }
 
-    fn sleepers(&self, place: Option<PlaceId>) -> usize {
+    pub(crate) fn sleepers(&self, place: Option<PlaceId>) -> usize {
         place.map_or(99, |p| {
             self.land.places[p as usize]
                 .here
@@ -802,27 +822,6 @@ impl World {
                     && matches!(b.soul, Soul::Person(i) if self.folk[i as usize].home == Some(home))
             })
             .count()
-    }
-
-    fn free_home(&self, town: u16) -> Option<PlaceId> {
-        let mut living = std::collections::BTreeMap::new();
-        for (b, p) in self.beings.iter().filter_map(|b| {
-            if let Soul::Person(i) = b.soul {
-                Some((b, &self.folk[i as usize]))
-            } else {
-                None
-            }
-        }) {
-            if b.alive
-                && let Some(h) = p.home
-            {
-                *living.entry(h).or_insert(0) += 1;
-            }
-        }
-        self.land
-            .in_town(town, PlaceKind::Home)
-            .min_by_key(|h| (living.get(h).copied().unwrap_or(0), *h))
-            .filter(|h| living.get(h).copied().unwrap_or(0) < 3)
     }
 
     // ---- getting there ----
@@ -931,6 +930,10 @@ impl World {
 
     /// Runs into up to three of those already there.
     fn meet_people(&mut self, id: Id, here: PlaceId) {
+        // The player walks up to people, or does not.
+        if self.is_player(id) {
+            return;
+        }
         let mut others: Vec<Id> = self.land.places[here as usize]
             .here
             .iter()
@@ -957,11 +960,12 @@ impl World {
     }
 
     pub(crate) fn meet(&mut self, a: Id, b: Id, here: PlaceId) {
-        // The same two in the same room all day meet once.
+        // The same two in the same room all day meet once. The player may go up to them again.
+        let gap = if self.is_player(a) { HOUR } else { 6 * HOUR };
         if self
             .who(a)
             .tie(b)
-            .is_some_and(|t| t.met + 6 * HOUR > self.now && t.met > 0)
+            .is_some_and(|t| t.met + gap > self.now && t.met > 0)
         {
             return;
         }
@@ -1048,6 +1052,7 @@ impl World {
                 return;
             }
             if heat > 0.72
+                && !self.is_player(angry)
                 && self
                     .rng
                     .chance((heat - 0.62) * if again { 0.05 } else { 0.3 })
@@ -1066,6 +1071,10 @@ impl World {
         self.court(a, b, here);
         // Help, and news of work.
         for (x, y) in [(a, b), (b, a)] {
+            // What the player gives is the player's to say.
+            if self.is_player(x) {
+                continue;
+            }
             let giver = self.who(x);
             let need = self.who(y);
             let hard_up = need.money < 900 && need.larder == 0;
@@ -1219,6 +1228,11 @@ impl World {
                     self.meet(id, friend, at);
                 }
             }
+            Act::Study => {
+                let p = self.who_mut(id);
+                p.lonely *= 0.7;
+                p.bored = (p.bored + 0.1).min(1.0);
+            }
             Act::Park => {
                 self.who_mut(id).bored *= 0.5;
             }
@@ -1259,7 +1273,12 @@ impl World {
                 }
             }
             Act::FindHome => {
-                if self.pay(Purse::Person(id), Purse::Town(town), RENT) == RENT {
+                // Somebody else may have been quicker.
+                let e = self.estate(at).copied();
+                let free =
+                    e.filter(|e| self.lives(at) < e.rooms as usize && self.who(id).money >= e.rent);
+                if let Some(e) = free {
+                    self.pay(Purse::Person(id), self.landlord(at), e.rent);
                     let p = self.who_mut(id);
                     p.home = Some(at);
                     p.weeks_owed = 0;
@@ -1594,13 +1613,22 @@ impl World {
             if self.who(id).pension {
                 self.pay(Purse::Outside, Purse::Person(id), 38_000);
             }
+            if self.who(id).student.is_some() {
+                // From home, or a loan.
+                self.pay(Purse::Outside, Purse::Person(id), 31_000);
+            }
             let Some(home) = self.who(id).home else {
                 continue;
             };
-            let town = self.beings[id as usize].town;
-            let due = RENT * (1 + i64::from(self.who(id).weeks_owed));
+            let rent = self.rent_of(id);
+            if rent == 0 {
+                self.who_mut(id).weeks_owed = 0;
+                continue;
+            }
+            let landlord = self.landlord(home);
+            let due = rent * (1 + i64::from(self.who(id).weeks_owed));
             if self.who(id).money >= due {
-                self.pay(Purse::Person(id), Purse::Town(town), due);
+                self.pay(Purse::Person(id), landlord, due);
                 self.who_mut(id).weeks_owed = 0;
                 continue;
             }
@@ -1608,12 +1636,13 @@ impl World {
             // Somebody under the same roof may pay.
             let mate = roofs[&home].iter().copied().find(|&o| {
                 o != id
+                    && !self.is_player(o)
                     && self.who(o).home == Some(home)
                     && self.who(o).money > due * 3
                     && self.who(o).nature.kind + self.who(o).likes(id) * 0.6 > 0.45
             });
             if let Some(m) = mate {
-                self.pay(Purse::Person(m), Purse::Town(town), due);
+                self.pay(Purse::Person(m), landlord, due);
                 let e = self.note(What::RentCovered, m, Some(id), Some(home), why, due);
                 self.who_mut(id).weeks_owed = 0;
                 self.warm(id, m, 0.3, e);
@@ -1631,6 +1660,7 @@ impl World {
                 self.beings[id as usize].threads.money = e;
             }
         }
+        self.estate_week(&people);
         for f in 0..self.firms.len() {
             let place = self.firms[f].place;
             if self.kind(place) == PlaceKind::Mill
@@ -1689,9 +1719,6 @@ impl World {
     fn reopen(&mut self, f: usize, people: &[Id]) {
         let place = self.firms[f].place;
         let town = self.land.places[place as usize].town;
-        let Some(j) = self.jobs.iter().position(|j| j.place == place) else {
-            return;
-        };
         let bosses: Vec<Id> = self.firms.iter().filter_map(|f| f.boss).collect();
         let buyer = people
             .iter()
@@ -1700,13 +1727,27 @@ impl World {
                 self.beings[p as usize].alive
                     && self.beings[p as usize].town == town
                     && self.who(p).money > 320_000
-                    && !self.who(p).pension
+                    && self.who(p).can_work()
                     && self.who(p).jailed_until < self.now
                     && !bosses.contains(&p)
+                    && !self.is_player(p)
                     && self.who(p).nature.bold + self.who(p).nature.diligent > 0.9
             })
             .max_by_key(|&p| (self.who(p).money, p));
-        let Some(id) = buyer else { return };
+        if let Some(id) = buyer {
+            self.open_shop(f, id);
+        }
+    }
+
+    /// `id` puts most of what they have into the shop and stands behind the counter.
+    pub(crate) fn open_shop(&mut self, f: usize, id: Id) {
+        let place = self.firms[f].place;
+        let Some(j) = self.jobs.iter().position(|j| j.place == place) else {
+            return;
+        };
+        if let Some(was) = self.jobs[j].holder {
+            self.who_mut(was).job = None;
+        }
         // Gives up the old post for the new one.
         if let Some(old) = self.who_mut(id).job.take() {
             self.jobs[old as usize].holder = None;
@@ -1733,7 +1774,7 @@ impl World {
             .iter()
             .filter(|j| j.holder.is_none() && self.land.places[j.place as usize].town == town)
             .count();
-        let looking = self.beings.iter().filter(|b| b.alive && b.town == town && matches!(b.soul, Soul::Person(i) if self.folk[i as usize].job.is_none() && !self.folk[i as usize].pension)).count();
+        let looking = self.beings.iter().filter(|b| b.alive && b.town == town && matches!(b.soul, Soul::Person(i) if self.folk[i as usize].job.is_none() && self.folk[i as usize].can_work())).count();
         if open < 2 + looking / 3 {
             return;
         }

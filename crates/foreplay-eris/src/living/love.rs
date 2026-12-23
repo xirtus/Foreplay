@@ -10,6 +10,7 @@ use crate::living::land::{PlaceId, PlaceKind};
 use crate::living::life::*;
 use crate::living::minds::can_glance;
 use crate::living::nature::YEAR;
+use crate::living::player::Wish;
 use crate::living::rng::Rng;
 use crate::living::story::{EventId, What};
 use crate::living::world::{Purse, World};
@@ -140,7 +141,7 @@ impl World {
     }
 
     /// Both grown up, not family, and of an age.
-    fn may_love(&self, a: Id, b: Id) -> bool {
+    pub(crate) fn may_love(&self, a: Id, b: Id) -> bool {
         let (x, y) = (self.who(a).age, self.who(b).age);
         x.min(y) >= 18 && x.min(y) >= x.max(y) / 2 + 7 && !self.kin(a, b)
     }
@@ -149,7 +150,7 @@ impl World {
         self.who(id).heart.partner
     }
 
-    fn live_together(&self, a: Id, b: Id) -> bool {
+    pub(crate) fn live_together(&self, a: Id, b: Id) -> bool {
         self.who(a).home.is_some() && self.who(a).home == self.who(b).home
     }
 
@@ -167,6 +168,10 @@ impl World {
             return;
         }
         for (x, y) in [(a, b), (b, a)] {
+            // What the player feels is nobody else's to say.
+            if self.is_player(x) {
+                continue;
+            }
             let p = self.who(x);
             let true_to = if p.heart.partner.is_some() {
                 p.heart.bond * (0.6 + 0.4 * p.nature.honest)
@@ -218,45 +223,65 @@ impl World {
             if spark < 0.45 || p.heart.partner.is_some() && p.heart.bond > 0.35 {
                 continue;
             }
-            if !self.rng.chance(dares) {
-                continue;
+            if self.rng.chance(dares) {
+                self.ask_out(x, y, here);
+                return;
             }
-            let q = self.who(y);
-            let back = q.tie(x).map_or(0.0, |t| t.spark);
-            let why = self.who(x).tie(y).map_or(0, |t| t.because);
-            let free = q.heart.partner.is_none() || q.heart.bond < 0.3 && q.nature.honest < 0.6;
-            // Not in love yet, but why not find out.
-            let curious = self.chemistry(y, x) * (0.4 + 0.6 * q.heart.yearns) > 0.3
-                && q.likes(x) > 0.0
-                && q.tie(x).is_none_or(|t| t.hurts < 2);
-            if (back > 0.28 || curious) && free {
-                for z in [x, y] {
-                    if let Some(old) = self.partner(z) {
-                        self.part(z, old, here, 5, why);
-                    }
-                }
-                let now = self.now;
-                for (z, o) in [(x, y), (y, x)] {
-                    let h = &mut self.who_mut(z).heart;
-                    (h.partner, h.bond, h.since) = (Some(o), 0.34, now);
-                    (h.married, h.guest, h.kissed, h.cross) = (false, false, false, false);
-                }
-                self.love_event(What::Dating, x, y, here, why, 0);
-                self.say_when(x, y);
-            } else {
-                let e = self.note(What::TurnedDown, y, Some(x), Some(here), why, 0);
-                self.beings[x as usize].threads.love = e;
-                let now = self.now;
-                let t = self.who_mut(x).tie_mut(y);
-                t.hurt(now);
-                t.because = e;
-            }
-            return;
         }
     }
 
+    /// `x` asks `y`, who says yes or no.
+    pub(crate) fn ask_out(&mut self, x: Id, y: Id, here: PlaceId) {
+        if self.is_player(y) {
+            if self.partner(y).is_none() {
+                self.ask_player(x, Wish::GoOut);
+            }
+            return;
+        }
+        let q = self.who(y);
+        let back = q.tie(x).map_or(0.0, |t| t.spark);
+        let why = self.who(x).tie(y).map_or(0, |t| t.because);
+        let free = q.heart.partner.is_none() || q.heart.bond < 0.3 && q.nature.honest < 0.6;
+        // Not in love yet, but why not find out.
+        let curious = self.chemistry(y, x) * (0.4 + 0.6 * q.heart.yearns) > 0.3
+            && q.likes(x) > 0.0
+            && q.tie(x).is_none_or(|t| t.hurts < 2);
+        if (back > 0.28 || curious) && free {
+            self.go_out(x, y, here, why);
+        } else {
+            self.turned_down(x, y, here);
+        }
+    }
+
+    pub(crate) fn turned_down(&mut self, x: Id, by: Id, here: PlaceId) {
+        let why = self.who(x).tie(by).map_or(0, |t| t.because);
+        let e = self.note(What::TurnedDown, by, Some(x), Some(here), why, 0);
+        self.beings[x as usize].threads.love = e;
+        let now = self.now;
+        let t = self.who_mut(x).tie_mut(by);
+        t.hurt(now);
+        t.because = e;
+    }
+
+    /// They are a couple now.
+    pub(crate) fn go_out(&mut self, x: Id, y: Id, here: PlaceId, why: EventId) {
+        for z in [x, y] {
+            if let Some(old) = self.partner(z) {
+                self.part(z, old, here, 5, why);
+            }
+        }
+        let now = self.now;
+        for (z, o) in [(x, y), (y, x)] {
+            let h = &mut self.who_mut(z).heart;
+            (h.partner, h.bond, h.since) = (Some(o), 0.34, now);
+            (h.married, h.guest, h.kissed, h.cross) = (false, false, false, false);
+        }
+        self.love_event(What::Dating, x, y, here, why, 0);
+        self.say_when(x, y);
+    }
+
     /// They agree on a time and a place where both are free, if there is one.
-    fn say_when(&mut self, a: Id, b: Id) {
+    pub(crate) fn say_when(&mut self, a: Id, b: Id) {
         let town = self.beings[a as usize].town;
         if self.beings[b as usize].town != town {
             return;
@@ -351,7 +376,7 @@ impl World {
         }
     }
 
-    fn closer(&mut self, a: Id, b: Id, by: f32) {
+    pub(crate) fn closer(&mut self, a: Id, b: Id, by: f32) {
         for x in [a, b] {
             let h = &mut self.who_mut(x).heart;
             h.bond = (h.bond + by).clamp(0.0, 1.0);
@@ -467,41 +492,68 @@ impl World {
             }
             self.love_event(What::FirstKiss, a, b, here, love, 0);
         } else if h.bond > 0.56 && days >= 6 && !self.live_together(a, b) {
-            self.move_in(a, b, love);
+            self.agree(a, b, Wish::MoveIn, here);
         } else if h.bond > 0.74
             && days >= 20
             && !h.married
             && self.who(a).money.min(self.who(b).money) > 40_000
         {
-            let town = self.beings[a as usize].town;
-            for x in [a, b] {
-                self.pay(Purse::Person(x), Purse::Town(town), 15_000);
-                self.who_mut(x).heart.married = true;
-            }
-            let chapel = self.land.in_town(town, PlaceKind::Chapel).next();
-            self.love_event(What::Married, a, b, chapel.unwrap_or(here), love, 0);
+            self.agree(a, b, Wish::Marry, here);
         } else if h.bond > 0.68
             && h.due == 0
             && self.live_together(a, b)
-            && self.who(a).age.max(self.who(b).age) < 46
-            && self.who(a).money + self.who(b).money > 60_000
+            && self.may_have_child(a, b)
         {
-            let have = self
-                .kids
-                .iter()
-                .filter(|k| !k.gone && k.with.is_some_and(|w| w == a || w == b))
-                .count();
-            if have < 3 && self.rng.chance(0.05 / (1 + have) as f32) {
-                let due = self.now + CARRIED * DAY;
-                for x in [a, b] {
-                    self.who_mut(x).heart.due = due;
-                }
-                self.love_event(What::Expecting, a, b, here, love, 0);
+            let have = self.children(a, b);
+            if self.rng.chance(0.05 / (1 + have) as f32) {
+                self.agree(a, b, Wish::Child, here);
             }
         }
     }
 
-    fn move_in(&mut self, a: Id, b: Id, why: EventId) {
+    /// Both have come to want it. The player is asked first.
+    fn agree(&mut self, a: Id, b: Id, wish: Wish, here: PlaceId) {
+        if self.is_player(a) {
+            self.ask_player(b, wish);
+        } else if self.is_player(b) {
+            self.ask_player(a, wish);
+        } else {
+            self.grant(a, b, wish, here);
+        }
+    }
+
+    fn children(&self, a: Id, b: Id) -> usize {
+        self.kids
+            .iter()
+            .filter(|k| !k.gone && k.with.is_some_and(|w| w == a || w == b))
+            .count()
+    }
+
+    pub(crate) fn may_have_child(&self, a: Id, b: Id) -> bool {
+        self.who(a).age.max(self.who(b).age) < 46
+            && self.who(a).money + self.who(b).money > 60_000
+            && self.children(a, b) < 3
+    }
+
+    pub(crate) fn expect_child(&mut self, a: Id, b: Id, here: PlaceId, why: EventId) {
+        let due = self.now + CARRIED * DAY;
+        for x in [a, b] {
+            self.who_mut(x).heart.due = due;
+        }
+        self.love_event(What::Expecting, a, b, here, why, 0);
+    }
+
+    pub(crate) fn marry(&mut self, a: Id, b: Id, here: PlaceId, why: EventId) {
+        let town = self.beings[a as usize].town;
+        for x in [a, b] {
+            self.pay(Purse::Person(x), Purse::Town(town), 15_000);
+            self.who_mut(x).heart.married = true;
+        }
+        let chapel = self.land.in_town(town, PlaceKind::Chapel).next();
+        self.love_event(What::Married, a, b, chapel.unwrap_or(here), why, 0);
+    }
+
+    pub(crate) fn move_in(&mut self, a: Id, b: Id, why: EventId) {
         // Into the home with room, or the one there is.
         let room = |x: Id| {
             self.who(x)
@@ -531,7 +583,7 @@ impl World {
     }
 
     /// It is over. `goes` moves out if they lived together.
-    fn part(&mut self, goes: Id, stays: Id, here: PlaceId, about: i64, why: EventId) {
+    pub(crate) fn part(&mut self, goes: Id, stays: Id, here: PlaceId, about: i64, why: EventId) {
         let shared = self.live_together(goes, stays) && self.who(goes).heart.guest;
         let now = self.now;
         for x in [goes, stays] {
@@ -566,7 +618,10 @@ impl World {
     pub(crate) fn love_hour(&mut self, h: Time, today: Time) {
         self.time_to_go();
         match h {
-            5 => self.birthdays(today),
+            5 => {
+                self.birthdays(today);
+                self.college_day();
+            }
             6 => self.births(),
             9 => {
                 for (a, b) in self.couples() {
@@ -648,7 +703,7 @@ impl World {
             if !self.is_person(id) || !self.beings[id as usize].alive {
                 continue;
             }
-            if today == 0 || (today + id * 7) % YEAR != 0 {
+            if today == 0 || !(today + id * 7).is_multiple_of(YEAR) {
                 continue;
             }
             self.who_mut(id).age += 1;
@@ -821,6 +876,7 @@ impl World {
                 self.beings[o as usize].threads.money = e;
             }
         }
+        self.pass_on(id, heirs.first().copied(), town);
         if heirs.is_empty() {
             self.pay(Purse::Person(id), Purse::Town(town), left);
         }

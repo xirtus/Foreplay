@@ -2,12 +2,14 @@
 
 use crate::brain::{Brain, End};
 use crate::inner::{Habits, Hearsay, Memories, Strain};
+use crate::living::estate::Estate;
 use crate::living::land::{Land, PlaceId, PlaceKind};
 use crate::living::life::*;
 use crate::living::love::{Funeral, Heart, Kid};
 use crate::living::market::Market;
 use crate::living::minds::{self, GLANCE, can_glance};
 use crate::living::nature::Season;
+use crate::living::player::Asked;
 use crate::living::rng::Rng;
 use crate::living::story::{Chronicle, Event, EventId, What};
 use crate::living::street::Street;
@@ -67,6 +69,12 @@ pub struct World {
     /// Children at home, and those who have grown up.
     pub kids: Vec<Kid>,
     pub funerals: Vec<Funeral>,
+    /// The one person whose mind is the player's.
+    pub player: Option<Id>,
+    /// What somebody wants to know of the player.
+    pub asked: Option<Asked>,
+    /// For each place, the building and who owns it.
+    pub estates: Vec<Option<Estate>>,
     seed: u64,
     pub carcasses: Vec<Carcass>,
     pub book: Chronicle,
@@ -166,6 +174,9 @@ impl World {
             cases: Vec::new(),
             kids: Vec::new(),
             funerals: Vec::new(),
+            player: None,
+            asked: None,
+            estates: Vec::new(),
             seed,
             carcasses: Vec::new(),
             book: Chronicle::default(),
@@ -187,8 +198,17 @@ impl World {
     /// Opens the shops of a town, fills its homes and its country.
     pub fn found(&mut self, town: u16) {
         use Trade::*;
-        let homes: Vec<PlaceId> = self.land.in_town(town, PlaceKind::Home).collect();
+        let mut homes: Vec<PlaceId> = self.land.in_town(town, PlaceKind::Home).collect();
         let people = homes.len() * 5 / 3;
+        // The houses round the college are let to students, room by room.
+        let mut study = Vec::new();
+        if let Some(c) = self.land.in_town(town, PlaceKind::College).next() {
+            let at = |p: PlaceId| self.land.places[p as usize].pos;
+            let far = |p: PlaceId| at(p).distance_squared(at(c));
+            homes.sort_by(|&a, &b| far(a).total_cmp(&far(b)).then(a.cmp(&b)));
+            study = homes.drain(..homes.len() / 15).collect();
+            homes.sort_unstable();
+        }
         let places = self.land.towns[town as usize].places.clone();
         for p in places {
             let kind = self.land.places[p as usize].kind;
@@ -262,7 +282,7 @@ impl World {
             let trade = self.jobs[j].trade;
             let best = (first..self.beings.len())
                 .map(|i| i as Id)
-                .filter(|&i| self.who(i).job.is_none() && !self.who(i).pension)
+                .filter(|&i| self.who(i).job.is_none() && self.who(i).can_work())
                 .max_by(|&a, &b| {
                     self.who(a).skill[trade as usize].total_cmp(&self.who(b).skill[trade as usize])
                 });
@@ -295,6 +315,11 @@ impl World {
         }
         let all: Vec<Id> = (first as Id..(first + people) as Id).collect();
         self.old_loves(&all, self.seed + u64::from(town));
+        self.students(town, &study);
+        let all: Vec<Id> = (first as Id..self.beings.len() as Id)
+            .filter(|&i| self.is_person(i))
+            .collect();
+        self.deeds(town, &all, self.seed + u64::from(town));
     }
 
     /// Wild country on a game's own map: animals, and nobody else.
@@ -377,6 +402,7 @@ impl World {
             tip: None,
             wheel: 0.35 + 0.65 * r.bell(),
             pension: age > 57,
+            student: None,
             memories: Memories::default(),
             hearsay: Hearsay::default(),
             strain: Strain::default(),
@@ -971,6 +997,7 @@ impl World {
         }
         self.small_life();
         self.love_hour(h, today);
+        self.player_hour();
         let now = self.now;
         self.carcasses
             .retain(|c| c.meat > 0.1 && now - c.since < 5 * DAY);

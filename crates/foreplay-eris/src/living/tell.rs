@@ -64,6 +64,34 @@ impl World {
                 "{who} came to town on the bus with {} and no place to stay",
                 dollars(self.who(e.who).money.min(99_999) / 100 * 100)
             ),
+            RentRaised if e.other.is_some() => {
+                format!("{other} put {who}'s rent up to {} a week", dollars(n))
+            }
+            RentRaised => format!("{who}'s rent went up to {} a week", dollars(n)),
+            BoughtHouse => format!("{who} bought {} for {}", the, dollars(n)),
+            BoughtToLet => format!("{who} bought {} for {}, to let the rooms", the, dollars(n)),
+            Foreclosed => format!(
+                "{who} could not pay the mortgage, and the bank took {}",
+                the
+            ),
+            WentUnder => format!(
+                "{who} could not pay the {} of rent for {}, and it went out of business",
+                dollars(n),
+                the
+            ),
+            Quit => format!("{who} quit {at}"),
+            NotYet => format!(
+                "{who} said not yet when {other} spoke of {}",
+                match n {
+                    2 => "moving in together",
+                    3 => "getting married",
+                    4 => "having a child",
+                    _ => "meeting again",
+                }
+            ),
+            LeftTown => format!("{who} took the bus out of town to look for work"),
+            CameToStudy => format!("{who} came to study {at}"),
+            Graduated => format!("{who} finished {at} as a {}", Trade::ALL[n as usize].name()),
             FellInLove => format!("{who} fell in love with {other} {at}"),
             TurnedDown => format!("{who} turned {other} down {at}"),
             Dating => format!("{who} asked {other} out {at}, and {other} said yes"),
@@ -130,6 +158,7 @@ impl World {
                 format!("{who} asked for work {at}, but {other} can't stand them and said no")
             }
             Fired => format!("{who} was fired from {the} for not turning up"),
+            LaidOff if n == 2 => format!("{who} lost the job {at}: it went out of business"),
             LaidOff if n == 1 => {
                 format!("{who} lost the job {at}: orders were down and somebody had to go")
             }
@@ -372,6 +401,7 @@ impl World {
                 format!("out with {}", self.name(o)),
             ),
             Act::Mourn(o) => ("say goodbye", format!("at the funeral of {}", self.name(o))),
+            Act::Study => ("go to class", "in class".into()),
             Act::Park => ("sit outside", "sitting outside".into()),
             Act::Fish => ("fish", "fishing".into()),
             Act::Steal => ("steal food", "stealing food".into()),
@@ -445,6 +475,7 @@ fn rows(n: i64) -> &'static str {
         5 => "somebody else",
         6 => "trouble with the law",
         7 => "a date that one of them missed",
+        9 => "how it had become",
         8 => "who does the work at home",
         _ => "nothing much",
     }

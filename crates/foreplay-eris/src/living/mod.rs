@@ -32,6 +32,7 @@
 
 pub mod animal;
 pub mod driving;
+pub mod estate;
 pub mod land;
 pub mod law;
 pub mod life;
@@ -40,6 +41,7 @@ pub mod market;
 pub mod mind;
 pub mod minds;
 pub mod nature;
+pub mod player;
 pub mod rng;
 pub mod story;
 pub mod street;

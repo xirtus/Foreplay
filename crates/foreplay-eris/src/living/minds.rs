@@ -27,7 +27,7 @@ table! {
     /// What a person can do.
     Tasks of TaskId:
     idle, sleep, eat, eat_out, stock_up, shop, soup, work, seek_work, ask, sell_car, buy_car, find_home,
-    bar, visit, date, mourn, park, fish, steal, mug, burgle, heal, jail,
+    bar, visit, date, mourn, study, park, fish, steal, mug, burgle, heal, jail,
 }
 
 /// Fact and task handles, and the mind they belong to.
@@ -203,6 +203,11 @@ pub fn town() -> &'static Town {
                     .pull(0.4, f.love, line())
                     .pull(0.15, f.lonely, line())
                     .gate(f.drunk, Curve::Line { at0: 1.0, at1: 0.4 }),
+            ),
+            study: m.task(
+                Task::new("go to class")
+                    .base(0.5)
+                    .pull(0.3, f.diligent, line()),
             ),
             mourn: m.task(Task::new("go to the funeral").base(0.95)),
             park: m.task(
