@@ -10,6 +10,8 @@ description = "Railways made of their real parts: track that follows the land, w
 default = []
 # Path-traced pictures on the processor: the `railshots` program.
 render = ["dep:image", "dep:rayon", "foreplay-crumple/render"]
+# The train in TerrainForge country with Flora's trees.
+country = ["render", "dep:foreplay-terrain", "dep:foreplay-flora"]
 
 [[bin]]
 name = "railshots"
@@ -21,6 +23,8 @@ bevy_math = { workspace = true }
 foreplay-crumple = { path = "../foreplay-crumple" }
 rayon = { version = "1.11", optional = true }
 image = { workspace = true, optional = true }
+foreplay-terrain = { path = "../foreplay-terrain", optional = true }
+foreplay-flora = { path = "../foreplay-flora", optional = true }
 
 [lints]
 workspace = true
