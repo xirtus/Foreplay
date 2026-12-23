@@ -67,6 +67,7 @@ pub mod fair_frame;
 pub mod fair_landmarks;
 pub mod fair_machinery_frame;
 pub mod fair_manufactures_frame;
+pub mod fair_peristyle_frame;
 pub mod fair_pieces;
 pub mod fair_palace_capital;
 pub mod fair_palace_colonnade;

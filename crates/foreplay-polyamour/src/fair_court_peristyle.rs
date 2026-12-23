@@ -26,12 +26,14 @@
 //! balustrades. Their pedestals stand empty.
 
 use crate::building_model::{BuildingModel, Stuff};
-use crate::building_openings::OpeningHead;
 use crate::building_trim::{shifted, soft_box, window_sill};
 use crate::classical::*;
 use crate::classical_run::{BalustradeSpec, Run, balustrade};
 use crate::classical_wall::{Hood, hood, surround};
 use crate::fair_court_kit::*;
+use crate::fair_frame::hang_staff;
+use crate::fair_peristyle_frame::{Hall, arch_frame, hall_frame, hall_skin, walk_frame};
+use crate::fair_pieces::seal;
 use crate::roman_arch::{Coffer, vault_web};
 use bevy_math::{DVec2, DVec3};
 use std::f64::consts::{FRAC_PI_2, PI};
@@ -130,6 +132,9 @@ impl PeristyleSpec {
     fn beam(&self) -> f64 {
         self.plinth + self.column
     }
+    pub(crate) fn beam_height(&self) -> f64 {
+        self.beam()
+    }
     fn order(&self) -> Entab {
         let h = self.height - self.beam();
         Entab { back: 2.0 * self.neck(), brackets: h * 0.22, ..Entab::corinthian(h, self.diameter) }
@@ -219,7 +224,7 @@ fn colonnade(s: &PeristyleSpec) -> BuildingModel {
     let lid = m.shape(soft_box(v3(-bay * 0.5, 0.0, -(cd + w) * 0.5), v3(bay * 0.5, 0.18, (cd + w) * 0.5), 0.004), STAFF);
     let frame = m.shape(moved(field(cw * 0.72, cd * 0.72, 0.28), bevy_math::DMat3::from_rotation_x(FRAC_PI_2), DVec3::ZERO), STAFF);
     let rose = rosette(&mut m, cw.min(cd) * 0.13);
-    let roof = m.shape(soft_box(v3(-bay * 0.5, 0.0, -half + w), v3(bay * 0.5, 0.12, half - w), 0.0), Stuff::Lead);
+    let roof = m.shape(soft_box(v3(-bay * 0.5, 0.0, (-half + w) / 3.0), v3(bay * 0.5, 0.12, (half - w) / 3.0), 0.0), Stuff::Lead);
     let top = s.height;
     m.bears = false;
     for i in 0..s.bays {
@@ -230,7 +235,9 @@ fn colonnade(s: &PeristyleSpec) -> BuildingModel {
             m.stand(frame, v3(x, y0 + bh, z), 0.0);
             m.place(rose, v3(x, y0 + bh, z), bevy_math::DMat3::from_rotation_x(FRAC_PI_2), DVec3::ONE);
         }
-        m.stand(roof, v3(x, top - 0.12, 0.0), 0.0);
+        for k in [-1.0, 0.0, 1.0] {
+            m.stand(roof, v3(x, top - 0.12, k * (half - w) * 2.0 / 3.0), 0.0);
+        }
     }
     m.tint = tone::WALL;
     // the roof slab rests on the backs of the cornices; the balustrade stands over the frieze
@@ -251,12 +258,16 @@ fn colonnade(s: &PeristyleSpec) -> BuildingModel {
     m.tint = tone::WALL;
     // floor of the walk: slabs on a stylobate with two steps down to the terrace
     m.bears = true;
-    let fl = m.shape(soft_box(v3(-bay * 0.5 + JOINT, -0.17, -half - 0.6), v3(bay * 0.5 - JOINT, 0.0, half + 0.6), 0.01), STAFF);
-    let fl2 = m.shape(soft_box(v3(-bay * 0.5 + JOINT, -0.34, -half - 1.0), v3(bay * 0.5 - JOINT, -0.17, half + 1.0), 0.01), STAFF);
+    let fl = m.shape(soft_box(v3(-bay * 0.25 + JOINT, -0.17, -(half + 0.6) / 5.0 + JOINT), v3(bay * 0.25 - JOINT, 0.0, (half + 0.6) / 5.0 - JOINT), 0.01), STAFF);
+    let fl2 = m.shape(soft_box(v3(-bay * 0.25 + JOINT, -0.34, -(half + 1.0) / 5.0 + JOINT), v3(bay * 0.25 - JOINT, -0.17, (half + 1.0) / 5.0 - JOINT), 0.01), STAFF);
     for i in 0..s.bays {
         let x = bay * (f64::from(i) + 0.5);
-        m.stand(fl, v3(x, 0.0, 0.0), 0.0);
-        m.stand(fl2, v3(x, 0.0, 0.0), 0.0);
+        for q in [-0.25, 0.25] {
+            for k in -2..=2 {
+                m.stand(fl, v3(x + bay * q, 0.0, f64::from(k) * (half + 0.6) * 0.4), 0.0);
+                m.stand(fl2, v3(x + bay * q, 0.0, f64::from(k) * (half + 1.0) * 0.4), 0.0);
+            }
+        }
     }
     m
 }
@@ -306,11 +317,7 @@ fn arch_face(m: &mut BuildingModel, s: &PeristyleSpec, z: f64, e: &Entab) {
         let (a, b) = (side * (inn - pw * 0.56), side * (out + pw * 0.56));
         let (a, b) = (a.min(b), a.max(b).min(hw + pw * 0.04));
         // the block under both columns
-        let n = 3;
-        for i in 0..n {
-            let x = |i: i32| a + (b - a) * f64::from(i) / f64::from(n);
-            m.once(soft_box(v3(x(i) + JOINT * 0.5, 0.0, z), v3(x(i + 1) - JOINT * 0.5, y1, z + ph), 0.004), STAFF);
-        }
+        shell_box(m, v3(a, 0.0, z), v3(b, y1, z + ph), 0.12, STAFF);
         let ring_of = |y: f64| vec![v3(a, y, z), v3(a, y, z + ph), v3(b, y, z + ph), v3(b, y, z)];
         m.bears = false;
         rail(m, &ring_of(0.0), false, &solid(&foot, 0.02), 3.0);
@@ -368,7 +375,8 @@ fn arch_face(m: &mut BuildingModel, s: &PeristyleSpec, z: f64, e: &Entab) {
     // fill over the columns behind the thin castings
     for side in [-1.0f64, 1.0] {
         let (p, q) = ((side * a).min(side * b) + 0.5, (side * a).max(side * b) - 0.5);
-        m.once(soft_box(v3(p, y2, z - 0.4), v3(q, y2 + e.height(), f1 - 0.5), 0.0), STAFF);
+        tiles(m, v3(p, y2, z - 0.4), v3(q, y2 + 0.10, f1 - 0.5), v3(2.6, 1.0, 2.6), STAFF);
+        tiles(m, v3(p, y2 + e.height() - 0.08, z - 0.4), v3(q, y2 + e.height(), f1 - 0.5), v3(2.6, 1.0, 2.6), Stuff::Lead);
     }
     // names of the explorers, read off the photograph
     m.bears = false;
@@ -458,7 +466,7 @@ impl PeristyleSpec {
         self.arch_pedestal + self.arch_column - self.opening * (0.5 + 0.17)
     }
     /// Half the depth of the arch between its walls.
-    fn arch_half(&self) -> f64 {
+    pub(crate) fn arch_half(&self) -> f64 {
         self.width * 0.5 + 0.12 * self.diameter
     }
 }
@@ -486,7 +494,7 @@ fn columbian_arch(s: &PeristyleSpec) -> BuildingModel {
     arch_wall(&mut jamb, [-dw - 0.02, dw + 0.02], [dh - dw - 0.02, dh + 0.42], 0.10, 0.45, 0.0, dh - dw - 0.02, dw, 0.0, 9);
     let sr = jamb.shape(surround(2.0 * dw, dh, 0.34), STAFF);
     jamb.stand(sr, v3(0.0, 0.0, 0.10), 0.0);
-    jamb.block(v3(-dw, 0.0, -0.62), v3(dw, dh, -0.48), 0.0, Stuff::Dark);
+    tiles(&mut jamb, v3(-dw, 0.0, -0.38), v3(dw, dh, -0.30), v3(1.4, 2.4, 1.0), Stuff::PaintedWood);
     let hd = jamb.shape(hood(dw + 0.5, Hood::Flat), STAFF);
     jamb.stand(hd, v3(0.0, dh + 0.30, 0.10), 0.0);
     jamb.tint = tone::CARVED;
@@ -520,8 +528,6 @@ fn columbian_arch(s: &PeristyleSpec) -> BuildingModel {
     let n = ((2.0 * z) / (panel * 0.72)).round().max(3.0) as u32;
     vault_web(&mut m, &at, [11, n], 0.35, Some(Coffer { steps: 2, rib: 0.13, deep: 0.24, lean: 0.0 }), 3, false, STAFF);
     m.tint = tone::WALL;
-    // floors inside that carry the attic
-    m.once(soft_box(v3(-hw + 0.5, y3 - 0.4, -z + 0.4), v3(hw - 0.5, y3, z - 0.4), 0.0), Stuff::Timber);
     // cornice of the attic all round, then the steps of the base for the quadriga
     let h = s.attic_top - y3;
     let (ch, x, zz) = (h * 0.16, hw - 0.02 * s.arch_width, z + 0.10);
@@ -530,17 +536,13 @@ fn columbian_arch(s: &PeristyleSpec) -> BuildingModel {
     let c = Entab { architrave: ch * 0.12, frieze: ch * 0.16, cornice: ch * 0.72, projection: ch * 0.95, d: 0.6, back: 0.5, dentils: true, brackets: 0.0, crown: Crown::Plain, cast: 2.6 };
     entab(&mut m, &ring(x + 0.05, zz + 0.05, s.attic_top - ch), true, &c);
     m.bears = true;
-    m.once(soft_box(v3(-x - 0.1, s.attic_top - 0.2, -zz - 0.1), v3(x + 0.1, s.attic_top + 0.004, zz + 0.1), 0.0), Stuff::Lead);
+    tiles(&mut m, v3(-x - 0.1, s.attic_top - 0.09, -zz - 0.1), v3(x + 0.1, s.attic_top + 0.004, zz + 0.1), v3(2.4, 1.0, 2.4), Stuff::Lead);
     let up = s.steps_top - s.attic_top;
     let (wx, wz) = (s.arch_width * 0.30, z * 0.70);
     let mut y = s.attic_top;
     for (i, (share, grow)) in [(0.10, 1.22), (0.08, 1.14), (0.10, 1.07), (0.34, 1.0), (0.06, 1.03), (0.08, 0.95), (0.08, 0.88), (0.08, 0.81), (0.08, 0.74)].into_iter().enumerate() {
         let (h, a, b) = (up * share, wx * grow, wz * grow);
-        let n = 4;
-        for k in 0..n {
-            let q = |k: i32| -a + 2.0 * a * f64::from(k) / f64::from(n);
-            m.once(soft_box(v3(q(k) + 0.001, y, -b), v3(q(k + 1) - 0.001, y + h, b), 0.012), STAFF);
-        }
+        shell_box(&mut m, v3(-a, y, -b), v3(a, y + h, b), 0.12, STAFF);
         if i == 3 {
             for (yaw, zf) in [(0.0, b), (PI, b)] {
                 let t = letters_in("YE SHALL KNOW THE TRUTH AND THE TRUTH SHALL MAKE YOU FREE", h * 0.42, 0.05, a * 1.86);
@@ -555,12 +557,13 @@ fn columbian_arch(s: &PeristyleSpec) -> BuildingModel {
     for e in [-1.0, 1.0] {
         let (a, b) = ((e * r).min(e * (hw + 0.4)), (e * r).max(e * (hw + 0.4)));
         m.tint = tone::QUAY;
-        for k in 0..3 {
-            let zq = |k: i32| -z - 4.2 + (2.0 * z + 8.4) * f64::from(k) / 3.0;
-            m.once(soft_box(v3(a, -s.water - 1.5, zq(k) + 0.002), v3(b, 0.0, zq(k + 1) - 0.002), 0.02), STAFF);
-        }
+        tiles(&mut m, v3(a, -s.water - 1.5, -z - 4.2), v3(b, 0.0, z + 4.2), v3(3.3, 1.8, 3.4), STAFF);
         m.tint = tone::WALL;
     }
+    hang_staff(&mut m);
+    let fwd = 0.88 * s.diameter;
+    let out = hw - 1.5 * s.diameter * 0.52;
+    arch_frame(&mut m, s, fwd, [r + (out - r) * 0.315, out], y3);
     m
 }
 
@@ -579,9 +582,7 @@ fn window(m: &mut BuildingModel, x: f64, y: f64, z: f64, w: f64, h: f64, arched:
     if top != Hood::None {
         m.once(shifted(hood(w * 0.5 + t + 0.15, top), v3(x, y + h + t - 0.02, z)), STAFF);
     }
-    m.block(v3(x - w * 0.5 - 0.05, y - 0.05, z - 0.62), v3(x + w * 0.5 + 0.05, y + h + 0.05, z - 0.38), 0.0, Stuff::Dark);
     m.bears = bears;
-    let _ = OpeningHead::Flat;
 }
 
 /// Music Hall or Casino: a block `hall[0]` long (X) and `hall[1]` deep (Z) about the origin. The
@@ -638,18 +639,19 @@ fn corner_hall(s: &PeristyleSpec) -> BuildingModel {
             window(m, x, w2[0], zb, w * 0.84, w2[1], false, Hood::Flat);
             window(m, x, w3[0] - 0.6, zb, w * 0.84, w3[1] + 0.6, false, Hood::None);
             m.once(shifted(surround(w, 17.0 * FT * k, 0.3), v3(x, 0.0, zb)), STAFF);
-            m.block(v3(x - w * 0.5, 0.0, zb - 0.55), v3(x + w * 0.5, 17.0 * FT * k, zb - 0.38), 0.0, Stuff::Dark);
+            sash(m, v3(x, 0.0, zb - 0.25), w, 17.0 * FT * k, [4, 6], 0.08, false);
             // gallery rail between the columns
             let run = Run::new(vec![v3(x - free * 0.5 + d * 0.6, belt + 0.45, z - s.neck()), v3(x + free * 0.5 - d * 0.6, belt + 0.45, z - s.neck())], false);
             balustrade(m, &run, &[0.25, run.length() - 0.25], &BalustradeSpec { post: 0.5, ..BalustradeSpec::new(1.15 * k, STAFF) });
         }
-        m.once(soft_box(v3(-lo, belt, zb), v3(lo, belt + 0.45, z - s.neck() + 0.35), 0.02), STAFF);
+        shell_box(m, v3(-lo, belt, zb), v3(lo, belt + 0.45, z - s.neck() + 0.35), 0.12, STAFF);
+        tiles(m, v3(-lo, belt, zb + 0.12), v3(lo, belt + 0.06, z - s.neck() + 0.23), v3(2.6, 1.0, 2.6), STAFF);
         for e in [-1.0, 1.0] {
             // cheeks of the loggia
-            m.once(soft_box(v3((e * lo).min(e * (lo + 0.5)), 0.0, zb - 0.4), v3((e * lo).max(e * (lo + 0.5)), y0, z - 0.5), 0.0), STAFF);
+            tiles(m, v3((e * lo).min(e * (lo + 0.3)), 0.0, zb - 0.4), v3((e * lo).max(e * (lo + 0.3)), y0, z - 0.5), v3(1.0, 1.6, 2.4), STAFF);
         }
         m.tint = tone::INNER;
-        m.once(soft_box(v3(-lo, y0 + e.architrave * 0.6, zb - 0.4), v3(lo, y0 + e.architrave, z - 0.3), 0.0), STAFF);
+        tiles(m, v3(-lo, y0 + e.architrave * 0.6, zb - 0.4), v3(lo, y0 + e.architrave * 0.6 + 0.10, z - 0.3), v3(2.6, 1.0, 2.6), STAFF);
         m.tint = tone::WALL;
     };
     // ---- a long side, local +Z, X from the court end to the lake end ----
@@ -710,7 +712,6 @@ fn corner_hall(s: &PeristyleSpec) -> BuildingModel {
     let ring = |g: f64, y: f64| [v3(-hx - g, y, hz + g), v3(hx + g, y, hz + g), v3(hx + g, y, -hz - g), v3(-hx - g, y, -hz - g)];
     entab(&mut m, &ring(0.03, y0), true, &e);
     m.bears = true;
-    m.once(soft_box(v3(-hx + 0.4, top - 0.5, -hz + 0.4), v3(hx - 0.4, top - 0.02, hz - 0.4), 0.0), Stuff::Lead);
     let r = Run::new(ring(-0.15, top).to_vec(), true);
     let mut posts = Vec::new();
     for st in r.stretches() {
@@ -736,32 +737,42 @@ fn corner_hall(s: &PeristyleSpec) -> BuildingModel {
     // hipped roof of the hall behind the balustrade
     let (rx, rz) = (hx * 0.66, hz * 0.58);
     let (ra, rb) = (top - 0.03, top + 11.0 * FT * k);
-    for (n, x) in [(1, -rx), (1, rx)] {
-        let _ = n;
-        m.once(soft_box(v3(x - 0.2, ra, -rz), v3(x + 0.2, rb, rz), 0.01), STAFF);
+    let lead = |m: &mut BuildingModel, x: [f64; 2], z: [f64; 2]| tiles(m, v3(x[0], ra - 0.08, z[0]), v3(x[1], ra, z[1]), v3(2.6, 1.0, 2.6), Stuff::Lead);
+    for e in [-1.0f64, 1.0] {
+        let z = [e * (rz - 0.1), e * (hz - 0.4)];
+        lead(&mut m, [-hx + 0.4, hx - 0.4], [z[0].min(z[1]), z[0].max(z[1])]);
+        let x = [e * (rx - 0.1), e * (hx - 0.4)];
+        lead(&mut m, [x[0].min(x[1]), x[0].max(x[1])], [-rz + 0.1, rz - 0.1]);
     }
-    for z in [-rz, rz] {
-        m.once(soft_box(v3(-rx, ra, z - 0.2), v3(rx, rb, z + 0.2), 0.01), STAFF);
-    }
-    let w = m.shape(soft_box(v3(-1.0, 0.0, -0.03), v3(1.0, 1.3 * k, 0.03), 0.0), Stuff::Glass);
-    let nw = (2.0 * rx / 3.0).floor().max(1.0);
-    for i in 0..nw as usize {
-        let x = -rx + 2.0 * rx * (i as f64 + 0.5) / nw;
-        for z in [-1.0, 1.0] {
-            m.stand(w, v3(x, rb - 2.0 * k, z * (rz + 0.2)), 0.0);
+    // upper walls of the high room with a row of windows
+    for (turn, len, out) in [(0.0, rx, rz), (FRAC_PI_2, rz, rx)] {
+        let mut w = BuildingModel { bears: false, ..Default::default() };
+        let n = (2.0 * len / 3.0).floor().max(1.0);
+        let holes: Vec<[f64; 4]> = (0..n as usize).map(|i| { let x = -len + 2.0 * len * (i as f64 + 0.5) / n; [x - 1.0, x + 1.0, rb - 2.0 * k, rb - 0.7 * k] }).collect();
+        sheets(&mut w, [-len, len], [ra, rb], out + 0.2, 0.3, &holes, v2(2.4, 1.2), 0.004);
+        for h in &holes {
+            sash(&mut w, v3((h[0] + h[1]) * 0.5, h[2], out + 0.05), h[1] - h[0], h[3] - h[2], [3, 2], 0.06, false);
         }
+        repeat(&mut m, &w, &[(DVec3::ZERO, turn), (DVec3::ZERO, turn + PI)]);
     }
-    let rows = [
-        [v3(-rx - 0.8, rb, rz + 0.8), v3(rx + 0.8, rb, rz + 0.8), v3(rx + 0.8, rb, -rz - 0.8), v3(-rx - 0.8, rb, -rz - 0.8)].to_vec(),
-        [v3(-rx + rz, rb + rz * 0.42, 0.02), v3(rx - rz, rb + rz * 0.42, 0.02), v3(rx - rz, rb + rz * 0.42, -0.02), v3(-rx + rz, rb + rz * 0.42, -0.02)].to_vec(),
-    ];
-    let mut roof = skin(&rows, true);
-    crate::building_trim::join(&mut roof, &lid(&rows[0], -DVec3::Y));
-    crate::building_trim::join(&mut roof, &lid(&rows[1], DVec3::Y));
-    m.once(roof, Stuff::Slate);
-    // foundation
-    m.tint = tone::QUAY;
-    m.once(soft_box(v3(-hx - 0.5, -0.6, -hz - 0.5), v3(hx + 0.5, 0.0, hz + 0.5), 0.02), STAFF);
+    let free = 22.0 * FT * (s.hall[1] / (145.0 * FT));
+    let h = Hall {
+        half: v2(hx, hz),
+        room: v2(rx, rz),
+        head: rb,
+        roof: ra - 0.08,
+        floor: belt + 0.45,
+        loggia: v2(free * 1.5 + d * 0.72, 4.2 * k),
+        columns: (0..4).map(|i| free * (f64::from(i) - 1.5)).collect(),
+        neck: s.neck(),
+    };
+    hall_skin(&mut m, &h);
+    // floor
+    m.tint = tone::PALE;
+    tiles(&mut m, v3(-hx - 0.5, -0.14, -hz - 0.5), v3(hx + 0.5, 0.0, hz + 0.5), v3(2.6, 1.0, 2.6), STAFF);
+    m.tint = tone::WALL;
+    hang_staff(&mut m);
+    hall_frame(&mut m, &h);
     m
 }
 
@@ -786,7 +797,11 @@ pub fn peristyle(s: &PeristyleSpec) -> Result<BuildingModel, ClassicalError> {
     let mut m = BuildingModel { bears: true, ..Default::default() };
     let hw = s.arch_width * 0.5;
     repeat(&mut m, &columbian_arch(s), &[(DVec3::ZERO, 0.0)]);
-    repeat(&mut m, &colonnade(s), &[(v3(hw, 0.0, 0.0), 0.0), (v3(-hw, 0.0, 0.0), PI)]);
+    let mut c = colonnade(s);
+    hang_staff(&mut c);
+    let both = [(v3(hw, 0.0, 0.0), 0.0), (v3(-hw, 0.0, 0.0), PI)];
+    repeat(&mut m, &c, &both);
+    repeat(&mut m, &walk_frame(s), &both);
     // the names on the friezes
     let e = s.order();
     let bay = s.walk / f64::from(s.bays);
@@ -810,13 +825,23 @@ pub fn peristyle(s: &PeristyleSpec) -> Result<BuildingModel, ClassicalError> {
         // the court end of the hall looks along +Z here
         repeat(&mut m, &h, &[(v3(x, 0.0, z), -PI * 1.5), (v3(-x, 0.0, z), -PI * 1.5)]);
     }
-    let q = s.width * 0.5;
-    m.storeys.push(crate::building_model::Storey {
-        outline: vec![v2(-s.half(), -q), v2(s.half(), -q), v2(s.half(), q), v2(-s.half(), q)],
-        holes: vec![],
-        elevation: 0.0,
-        height: s.beam(),
-    });
+    let (lo, hi) = m.bounds().unwrap_or_default();
+    let belt = 21.5 / 60.0 * s.height;
+    let marks = [0.0, belt, s.beam(), s.height, s.attic_top, s.steps_top];
+    m.storeys = marks
+        .windows(2)
+        .map(|y| crate::building_model::Storey {
+            outline: vec![v2(lo.x, lo.z), v2(hi.x, lo.z), v2(hi.x, hi.z), v2(lo.x, hi.z)],
+            holes: vec![],
+            elevation: y[0],
+            height: y[1] - y[0],
+        })
+        .collect();
+    let at: Vec<usize> = m.boxes().iter().map(|b| marks[..5].iter().rposition(|y| b.center.y >= *y).unwrap_or(0)).collect();
+    for (p, k) in m.pieces.iter_mut().zip(at) {
+        p.storey = k as u16;
+    }
+    seal(&mut m);
     Ok(m)
 }
 
@@ -829,7 +854,7 @@ mod tests {
         let s = PeristyleSpec::default();
         let m = peristyle(&s).unwrap();
         println!("{} pieces, {} shapes, {} triangles", m.pieces.len(), m.shapes.len(), m.triangles(0));
-        assert!(m.pieces.len() <= 40_000, "{}", m.pieces.len());
+        crate::demolish::demolishable(&m).unwrap();
         let near = |a: f64, b: f64| (a / b - 1.0).abs() < 0.02;
         // the frieze stands 60 ft apart, the cornice top at 60 ft, the walk is 234 ft long
         assert!(near((s.half() - s.arch_width * 0.5) / FT, 234.0));

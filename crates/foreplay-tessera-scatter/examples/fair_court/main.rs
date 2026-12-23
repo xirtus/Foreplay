@@ -220,6 +220,14 @@ fn main() -> Res<()> {
     ] {
         views.push(View { hall, ..v(name, eye, to, fov, 0.0, ([-1926.0, 90.0, 0.0], 300.0), 1.2) });
     }
+    // inside the Music Hall
+    let hall = ([f(-215.0), h - 1.0, f(-432.0)], [f(45.0), h + f(90.0), f(-282.0)]);
+    for (name, eye, to, fov) in [
+        ("music_hall", [-150.0, 6.0, -340.0], [40.0, 34.0, -366.0], 74.0),
+        ("music_hall_gallery", [-140.0, 29.0, -306.0], [0.0, 40.0, -390.0], 74.0),
+    ] {
+        views.push(View { hall, ..v(name, eye, to, fov, 0.0, ([-85.0, 40.0, -357.0], 200.0), 1.2) });
+    }
     let wanted: Vec<View> = views.into_iter().filter(|v| opt.view == "all" || opt.view.split(',').any(|w| w == v.name)).collect();
     draw(&solid, &clear, include_str!("material.wgsl"), &wanted, &opt)?;
     Ok(())
