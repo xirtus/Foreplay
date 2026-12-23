@@ -799,6 +799,15 @@ impl DomeLine {
     }
 }
 
+/// Lead, tiles, plaster, glass and the like carry nothing: only stone, brick and timber keep their
+/// mark as bearing.
+pub(crate) fn unload_skins(m: &mut BuildingModel) {
+    use Stuff::*;
+    for p in &mut m.pieces {
+        p.bears &= !matches!(m.shapes[p.shape as usize].stuff, Lead | Plaster | GlazedTile | Gilt | Bronze | WroughtIron | StainedGlass | Glass | Cloth | Paving | Water | Dark);
+    }
+}
+
 /// Part of a dome shell between two angles (radians from +Z towards +X), `d` metres outside the
 /// line. With `gores` the ornament is measured in widths of a gore, so that it shrinks towards
 /// the top without being pulled out of shape; otherwise in metres.
