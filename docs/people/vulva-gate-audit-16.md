@@ -1,5 +1,7 @@
 # Vulva gate audit 16 — re-registered anchors (PCHIP Y + front recess)
 
+**Geometry fix 6df5c02a: see `docs/people/vulva-gate-audit-17.md`.**
+
 **Mode:** ENGINE R&D. **Branch:** `codex/genny-gate-audit-3` from
 `codex/genny-master-merge` @ **8ce9eeb7** (PCHIP Y anchors, front recess
 default, registered geometry). **No anatomy changed**; only
