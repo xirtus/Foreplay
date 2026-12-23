@@ -259,7 +259,7 @@ fn main() {
         let (name, c) = &frames[i];
         let m = muscles(|n| c.get(n).copied().unwrap_or(0.0));
         let head = actor.pose(&m);
-        let mouth = mouth.pose_tongue(&mean_cm, &head, m.tongue_out);
+        let mouth = mouth.pose_tongue(&mean_cm, &head, &m);
         let tris = rig.visible_faces(&head);
         let ours = if has("--clay") {
             let teeth = mouth.indices.clone();

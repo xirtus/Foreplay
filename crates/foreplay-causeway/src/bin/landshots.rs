@@ -4,14 +4,15 @@
 
 //! Pictures of a gravel road and a BMX trail on hills that TerrainForge formed together with
 //! them: `landshots DIR [--only NAME] [--size 1920x1080] [--samples 2] [--ground 2048]
-//! [--at ROUTE:METRES,...]`.
+//! [--at ROUTE:METRES,...] [--path NUMBER:METRES[:EYE HEIGHT],...] [--list]`.
 use bevy_math::Vec2;
 use foreplay_causeway::pieces::{Litter, Things, scatter, scatter_land};
 use foreplay_causeway::render::{Renderer, View};
-use foreplay_causeway::{Build, Land, Lie, Road};
+use foreplay_causeway::land::{Trail, Tread};
+use foreplay_causeway::{Way, Build, Land, Lie, Road};
 use foreplay_ir::road::{BmxTrailProfile, RoadMaterial, RoadSpec};
 use foreplay_terrain::HeightField;
-use foreplay_terrain::landform::{BedrockConfig, CarveConfig, LandRoute, RouteCarveConfig, RouteCarveOutput, carve_with_routes};
+use foreplay_terrain::landform::{BedrockConfig, CarveConfig, LandRoute, RouteCarveConfig, RouteCarveOutput, PathNetwork, carve_with_routes};
 use foreplay_terrain::noise::{NoiseConfig, fbm_2d};
 use std::error::Error;
 use std::sync::Arc;
@@ -44,7 +45,15 @@ fn hills() -> Result<RouteCarveOutput, Box<dyn Error>> {
         max_grade: 0.2,
         ..Default::default()
     };
-    Ok(carve_with_routes(&g, &RouteCarveConfig { carve, routes: vec![road, trail], ..Default::default() })?)
+    Ok(carve_with_routes(&g, &RouteCarveConfig { carve, routes: vec![road, trail], paths: Some(PathNetwork { spacing_m: 55.0, ..Default::default() }), ..Default::default() })?)
+}
+
+/// From `s` m along small path `k`, `up` m above the ground, looking on along it.
+fn along(formed: &RouteCarveOutput, k: usize, s: f32, up: f32, like: View) -> View {
+    let way = formed.paths[k].stations.iter().map(|s| Way { x: s.center.x, z: s.center.z, half: s.half_width_m }).collect();
+    let trail = Trail { tread: Tread::Bike, way };
+    let (eye, to) = (trail.spot(s), trail.spot(s + 3.0 + 3.0 * up));
+    View { eye: [eye[0], up, eye[1]], target: [to[0], 0.2, to[1]], fov: 50.0, abroad: true, ..like }
 }
 
 struct Shot {
@@ -55,7 +64,8 @@ struct Shot {
     view: View,
 }
 
-fn shots() -> Vec<Shot> {
+fn shots(formed: &RouteCarveOutput) -> Vec<Shot> {
+    let path = |name: &str, k, s, up, like| Shot { name: name.into(), route: 0, rain: 0.0, view: along(formed, k, s, up, like) };
     let v = View { texel: 0.000_6, blur: 0.0015, exposure: 0.44, haze: 0.0022, sun: [0.55, 0.50, -0.45], ..View::default() };
     let wet = View { wet: true, clouds: 0.55, sun_strength: 3.4, sky_colour: [0.50, 0.56, 0.64], exposure: 0.54, haze: 0.004, ..v };
     let at = |eye: [f32; 3], target: [f32; 3], fov: f32, v: View| View { eye, target, fov, ..v };
@@ -66,6 +76,10 @@ fn shots() -> Vec<Shot> {
         Shot { name: "land-wet".into(), route: 0, rain: 0.09, view: at([-0.6, 1.2, 28.0], [0.2, 0.0, 36.0], 48.0, wet) },
         Shot { name: "trail-climb".into(), route: 1, rain: 0.0, view: at([-0.2, 1.4, 122.0], [0.1, 0.3, 131.0], 50.0, v) },
         Shot { name: "trail-berm".into(), route: 1, rain: 0.0, view: at([0.2, 1.3, 144.0], [0.0, 0.3, 152.0], 50.0, v) },
+        path("bike-trail", 28, 20.0, 1.5, v),
+        path("bike-ledge", 49, 20.0, 1.4, v),
+        path("animal-path", 148, 6.0, 1.6, v),
+        path("trails-above", 49, 40.0, 7.0, v),
     ]
 }
 
@@ -79,8 +93,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     let formed = hills()?;
     println!("hills with two routes after {:.1?}", t.elapsed());
     let mut things = Things::grow(7);
+    if args.iter().any(|a| a == "--list") {
+        for (k, p) in formed.paths.iter().enumerate() {
+            let s = p.stations[p.stations.len() / 2];
+            println!("{k}: {:?} {:.0} m, {} jumps, wear {:.2}, grade {:.2}, middle {:.0} {:.0}", p.kind, p.length_m, p.jumps.len(), s.wear, s.grade, s.center.x, s.center.z);
+        }
+        return Ok(());
+    }
     let mut kept: Option<(usize, Road, Land)> = None;
-    let mut all = shots();
+    let mut all = shots(&formed);
     // any other place: `--at 1:84,1:100` looks along route 1 from 84 m and from 100 m
     if let Some(places) = after("--at") {
         let like = all.remove(0).view;
@@ -89,6 +110,16 @@ fn main() -> Result<(), Box<dyn Error>> {
             let (r, s) = p.split_once(':').ok_or("--at ROUTE:METRES")?;
             let (route, s): (usize, f32) = (r.parse()?, s.parse()?);
             all.push(Shot { name: format!("at-{route}-{s}"), route, rain: 0.0, view: View { eye: [-0.2, 1.4, s], target: [0.1, 0.3, s + 9.0], fov: 50.0, ..like } });
+        }
+    }
+    // along a small path, from its own middle
+    if let Some(places) = after("--path") {
+        let like = shots(&formed).remove(0).view;
+        all.clear();
+        for p in places.split(',') {
+            let v: Vec<f32> = p.split(':').map(str::parse).collect::<Result<_, _>>()?;
+            let (&[k, s], up) = (v.get(..2).and_then(|v| v.try_into().ok()).ok_or("--path NUMBER:METRES")?, v.get(2).copied().unwrap_or(1.4));
+            all.push(Shot { name: format!("path-{k}-{s}"), route: 0, rain: 0.0, view: along(&formed, k as usize, s, up, like) });
         }
     }
     for mut s in all {
@@ -122,12 +153,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             land.rain(s.rain);
             laid.rain(0.012);
         }
-        let from = s.view.eye[2];
+        // far from the road this is where the road comes closest
+        let from = if s.view.abroad { land.plot(s.view.eye[0], s.view.eye[2]).s } else { s.view.eye[2] };
         let half = road.build.half;
         // stones on the road, in its own frame
         let (mut stones, _) = scatter(&laid, &things, &Litter { span: [from - 1.0, from + 26.0], leaves: 0.0, grass: 0.0, tall: 0.0, seed: 3 });
         stones.retain(|i| i.m[0][3].abs() < half + 0.2);
-        let (eye, to) = (land.spot(s.view.eye[0], s.view.eye[2]), land.spot(s.view.target[0], s.view.target[2]));
+        let on = |p: [f32; 3]| if s.view.abroad { [p[0], p[2]] } else { land.spot(p[0], p[2]) };
+        let (eye, to) = (on(s.view.eye), on(s.view.target));
         let look = [to[0] - eye[0], to[1] - eye[1]];
         let cook = Instant::now();
         things.lay_open(&land, eye, look);

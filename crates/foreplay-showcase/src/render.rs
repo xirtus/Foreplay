@@ -521,6 +521,9 @@ pub struct Renderer {
     tunnel2: [f32; 4],
     domes: [[f32; 4]; 2],
     falls_fx: Option<crate::falls_fx::FallsFx>,
+    /// Tryst step 1: Iguazu draws the falls' spray in this frame (`FP_TRYST=iguazu`).
+    /// (In a cell: the frame is encoded through a shared borrow.)
+    tryst_spray: Option<std::cell::RefCell<crate::tryst::TrystSpray>>,
     pool_center: Vec3,
     bg_ocean: wgpu::BindGroup,
     post_mod: wgpu::ShaderModule,
@@ -1252,13 +1255,26 @@ impl Renderer {
         let t = &lay.tunnel;
         let d0 = t.domes.first().copied().unwrap_or(Vec3::splat(1e6));
         let d1 = t.domes.get(1).copied().unwrap_or(Vec3::splat(1e6));
-        let falls_fx = match crate::falls_fx::FallsFx::new(&device, &queue, lay, HDR) {
+        let mut falls_fx = match crate::falls_fx::FallsFx::new(&device, &queue, lay, HDR) {
             Ok(f) => Some(f),
             Err(e) => {
                 eprintln!("[render] FluidFlux falls unavailable ({e})");
                 None
             }
         };
+        let tryst_spray = falls_fx.as_mut().filter(|_| crate::tryst::iguazu_wanted()).and_then(|fx| {
+            match crate::tryst::TrystSpray::new(&device, &queue, lay, fx.emitters(), &fx.lips) {
+                Ok(t) => {
+                    fx.fluid_spray = false;
+                    eprintln!("[render] Tryst: falls spray drawn by Iguazu");
+                    Some(std::cell::RefCell::new(t))
+                }
+                Err(e) => {
+                    eprintln!("[render] Tryst Iguazu spray unavailable ({e})");
+                    None
+                }
+            }
+        });
         let bg_ocean = sea_ocean.bind_group(&device);
         // [alive] footprints / tyre ruts around the camera
         let deform = foreplay_render::mst_ground_system::GroundDeformField::new(&device, &queue, [-DEFORM_SIZE * 0.5, -DEFORM_SIZE * 0.5], [DEFORM_SIZE, DEFORM_SIZE]);
@@ -1266,6 +1282,7 @@ impl Renderer {
         final_pipes.insert(OUT, p_final);
         Self {
             falls_fx,
+            tryst_spray,
             pool_center: lay.pool_center,
             bg_ocean,
             post_mod,
@@ -2010,7 +2027,7 @@ impl Renderer {
         let t_cull = tp.elapsed();
         // live play skips the (per-view warmed) FluidFlux falls when they are far away
         let falls_near = !live || Vec2::new(view.eye.x - this.pool_center.x, view.eye.z - this.pool_center.z).length() < FALLS_LIVE_RADIUS;
-        let falls_frame = this.falls_fx.as_ref().filter(|_| falls_near).map(|fx| {
+        let falls_frame = this.falls_fx.as_ref().filter(|fx| falls_near && fx.fluid_spray).map(|fx| {
             let t0 = std::time::Instant::now();
             let ff = fx.prepare(&this.device, &this.queue, viewm, view.fov_deg, view.eye, view.time, iw, ih, near, &t.v_depth, (&this.shadow_layers[0], &this.sampler_shadow, shadow_mat));
             if !live {
@@ -2019,6 +2036,19 @@ impl Renderer {
             (fx, ff)
         });
         let mut enc = this.device.create_command_encoder(&Default::default());
+        // Tryst: one frame (Fernbank's camera, depth and light) handed to Iguazu
+        if falls_near {
+            if let Some(mut ts) = this.tryst_spray.as_ref().map(std::cell::RefCell::borrow_mut) {
+                let frame = ts.frame(viewm, proj, view.eye, view.fov_deg, iw, ih, near, &env, view.time);
+                let sun = foreplay_tryst::falls::SunMap { depth: &this.shadow_layers[0], sampler: &this.sampler_shadow, matrix: shadow_mat, bias: 0.0015 };
+                ts.prepare(&this.device, &this.queue, &frame, &t.v_depth, sun);
+                ts.simulate(&this.device, &this.queue, &mut enc, &frame, live);
+                if !live && std::env::var_os("FP_TRYST_LOG").is_some() {
+                    this.queue.submit(Some(std::mem::replace(&mut enc, this.device.create_command_encoder(&Default::default())).finish()));
+                    eprintln!("[tryst] live drops, mist: {:?}", ts.live_counts(&this.device, &this.queue));
+                }
+            }
+        }
         if let Some(gr) = &this.grass {
             let fvp = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
             let fr = foreplay_render::pipeline::Frustum::from_view_projection(&fvp);
@@ -2228,6 +2258,11 @@ impl Renderer {
         }
         // ---- Hyper GTAO/SSGI + contact shadows: hdr -> hdr2
         fullscreen(&mut enc, &t.v_hdr2, &this.p_ao, &t.bg_main, &t.bg_ao);
+        // Tryst's falls go in after the occlusion pass: it reads the rock behind the water, and
+        // would draw that rock's creases on top of the spray
+        if let Some(ts) = this.tryst_spray.as_ref().filter(|_| falls_near) {
+            ts.borrow().draw(&mut enc, &t.v_hdr2, &t.v_depth);
+        }
         // ---- underwater medium: hdr2 -> hdr
         fullscreen(&mut enc, &t.v_hdr, &this.p_medium, &t.bg_main, &t.bg_med);
         // ---- bloom

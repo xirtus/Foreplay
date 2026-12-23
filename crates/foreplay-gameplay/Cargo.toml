@@ -7,6 +7,7 @@ license = "MPL-2.0"
 
 [dependencies]
 foreplay-core = { path = "../foreplay-core" }
+foreplay-crumple = { path = "../foreplay-crumple" }
 bevy_math = { workspace = true }
 neptune = { workspace = true, optional = true }
 oxide-mst = { workspace = true, optional = true }

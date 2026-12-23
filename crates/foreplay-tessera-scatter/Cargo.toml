@@ -8,8 +8,8 @@ description = "Tessera scatter: hundreds of thousands of instances of many small
 
 [features]
 default = []
-# The forest: its rocks come from RockForge, its flying soil from Iguazu.
-demo = ["dep:image", "dep:foreplay-quarry", "dep:foreplay-iguazu"]
+# The forest: its rocks come from RockForge, its flying soil from Iguazu, its earth from Matsynth.
+demo = ["dep:image", "dep:foreplay-quarry", "dep:foreplay-iguazu", "dep:matsynth"]
 
 [[bin]]
 name = "scatter_demo"
@@ -24,6 +24,7 @@ pollster = { workspace = true }
 image = { workspace = true, optional = true }
 foreplay-quarry = { path = "../foreplay-quarry", optional = true }
 foreplay-iguazu = { path = "../foreplay-iguazu", optional = true }
+matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "944192b", optional = true }
 
 [dev-dependencies]
 foreplay-quarry = { path = "../foreplay-quarry" }
@@ -33,9 +34,9 @@ foreplay-polyamour = { path = "../foreplay-polyamour" }
 foreplay-people = { path = "../foreplay-people" }
 foreplay-persona = { path = "../foreplay-persona" }
 foreplay-flora = { path = "../foreplay-flora" }
-foreplay-ir = { path = "../foreplay-ir" }
-# The hand-built set (vernacular example) stands on TerrainForge land.
+# The Golden Gate example (the strait) and the vernacular set stand on TerrainForge land.
 foreplay-terrain = { path = "../foreplay-terrain" }
+foreplay-ir = { path = "../foreplay-ir" }
 bevy_math = { workspace = true }
 image = { workspace = true }
 # What the wrecking ball did, for the film.

@@ -1,0 +1,20 @@
+[package]
+name = "foreplay-face-studio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-only"
+description = "Face Studio: drag and pin points on a Persona face, move every face, hormone and age slider, and try expressions, with undo and save"
+
+[[bin]]
+name = "face-studio"
+path = "src/main.rs"
+
+[dependencies]
+foreplay-persona = { path = "../foreplay-persona" }
+foreplay-people = { path = "../foreplay-people" }
+egui = { workspace = true }
+eframe = { workspace = true }
+
+[lints]
+workspace = true

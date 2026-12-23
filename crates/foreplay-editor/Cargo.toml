@@ -25,6 +25,7 @@ foreplay-export = { path = "../foreplay-export" }
 foreplay-player = { path = "../foreplay-player" }
 foreplay-polyamour = { path = "../foreplay-polyamour" }
 foreplay-persona = { path = "../foreplay-persona" }
+foreplay-face-studio = { path = "../foreplay-face-studio" }
 super-persona = { path = "../super-persona" }
 foreplay-assets = { path = "../foreplay-assets" }
 foreplay-terrain = { path = "../foreplay-terrain" }
