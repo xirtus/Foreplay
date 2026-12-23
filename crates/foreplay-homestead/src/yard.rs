@@ -972,7 +972,6 @@ fn lantern(p: &mut Pen, c: Vec3) {
     );
 }
 
-/// Bush: leaves on a lumpy ball, denser and darker inside.
 /// Draws a plant without Flora.
 pub fn simple_plant(m: &mut HouseMesh, s: &PlantSpot) {
     let mut p = Pen::new(m, s.at, s.yaw, s.owner, s.seed);
@@ -984,7 +983,7 @@ pub fn simple_plant(m: &mut HouseMesh, s: &PlantSpot) {
             } else {
                 [0.050, 0.105, 0.035]
             };
-            bush(&mut p, s.width / 2.0, s.height, green, 2600);
+            bush(&mut p, s.width / 2.0, s.height, green, 1500);
         }
         PlantKind::Flowers => {}
         PlantKind::Potted => potted(&mut p, s.width, s.height),
@@ -1057,44 +1056,125 @@ fn potted(p: &mut Pen, w: f32, h: f32) {
     }
 }
 
-fn bush(p: &mut Pen, r: f32, h: f32, green: [f32; 3], n: u32) {
-    // the dark inside, dull so that the sun does not glint on it
+/// Clipped box: twigs that fork off stems inside the bush and carry pairs of small oval leaves,
+/// young and pale at the tips, old and dark further in.
+fn bush(p: &mut Pen, r: f32, h: f32, green: [f32; 3], twigs: u32) {
+    let seed = p.chance(5).to_bits();
+    let wood = [0.17, 0.135, 0.095];
+    let heart = Vec3::new(0.0, 0.0, h * 0.40);
+    // where the shears went, never quite round
+    let skin = |d: Vec3| {
+        let lump = 0.88 + 0.30 * fbm(d * 2.3 + Vec3::splat(4.0), seed, 3);
+        Vec3::new(d.x * r, d.y * r, d.z * h * 0.58) * lump
+    };
+    for k in 0..9 {
+        let a = k as f32 * 2.4 + p.chance(k + 60);
+        let d = Vec3::new(a.cos(), a.sin(), 0.35 + 0.9 * p.chance(k + 70)).normalize();
+        let to = heart + skin(d) * 0.62;
+        p.bar(
+            Look::Soil,
+            wood,
+            [a.cos() * 0.03, a.sin() * 0.03, -0.02],
+            to.to_array(),
+            0.007,
+            6,
+        );
+    }
+    // a small shaded middle, so that no daylight shows through; well behind the leaves
     p.cushion(
         Look::Fabric,
-        green.map(|c| c * 0.18),
-        [-r * 0.72, -r * 0.72, 0.02],
-        [r * 0.72, r * 0.72, h * 0.78],
+        green.map(|c| c * 0.10),
+        [-r * 0.46, -r * 0.46, 0.05],
+        [r * 0.46, r * 0.46, h * 0.62],
         0.9,
     );
-    for k in 0..n {
-        let t = (k as f32 + 0.5) / n as f32;
-        let a = k as f32 * 2.399_963;
-        let z = 1.0 - 1.45 * t;
+    for k in 0..twigs {
+        let c = |i: u32| hashed(seed, k, i);
+        // every third twig ends deeper inside and closes the gaps
+        let inner = k % 3 == 2;
+        let z = 1.0 - 1.62 * (k as f32 + 0.5) / twigs as f32;
         let ring = (1.0 - z * z).max(0.0).sqrt();
-        let d = Vec3::new(ring * a.cos(), ring * a.sin(), z);
-        let lump =
-            1.0 + 0.10 * (d.x * 7.0 + 1.0).sin() * (d.y * 6.0).cos() + 0.07 * (d.z * 9.0).sin();
-        let s = lump * (0.82 + 0.22 * p.chance(k));
-        let q = Vec3::new(d.x * r * s, d.y * r * s, h * 0.45 + d.z * h * 0.55 * s);
-        if q.z < 0.03 {
+        let a = k as f32 * 2.399_963;
+        let d = (Vec3::new(ring * a.cos(), ring * a.sin(), z)
+            + Vec3::new(c(1) - 0.5, c(2) - 0.5, c(3) - 0.5) * 0.12)
+            .normalize_or(Vec3::Z);
+        let end = heart + skin(d) * if inner { 0.80 } else { 0.95 + 0.09 * c(4) };
+        if end.z < 0.04 {
             continue;
         }
-        let j = Vec3::new(
-            p.chance(k + 10_000) - 0.5,
-            p.chance(k + 20_000) - 0.5,
-            p.chance(k + 30_000) - 0.2,
+        // twigs grow outwards and turn up to the light
+        let way = (d + Vec3::new(c(5) - 0.5, c(6) - 0.5, 0.25 + 0.5 * c(7)) * 0.9).normalize();
+        let long = 0.075 + 0.045 * c(8);
+        let start = end - way * long;
+        p.bar(
+            Look::Soil,
+            wood,
+            start.to_array(),
+            end.to_array(),
+            0.0011,
+            3,
         );
-        leaf(p, green, q, d + j * 1.7, d + j.zxy(), 0.046, 0.026);
+        let (u, v) = way.any_orthonormal_pair();
+        let spin = c(9) * TAU;
+        const PAIRS: u32 = 5;
+        for i in 0..PAIRS {
+            let t = (i as f32 + 1.0) / PAIRS as f32;
+            let young = if inner { 0.0 } else { t * t };
+            let tone = (0.55 + 0.55 * t) * if inner { 0.55 } else { 1.0 };
+            let color = [
+                green[0] * tone * (1.0 + 0.95 * young),
+                green[1] * tone * (1.0 + 0.55 * young),
+                green[2] * tone * (1.0 + 0.10 * young),
+            ];
+            // each pair stands across the one below it
+            let turn = spin + i as f32 * PI * 0.5;
+            for s in [0.0, PI] {
+                let q = i * 2 + u32::from(s > 0.0) + 20;
+                let out = u * (turn + s).cos() + v * (turn + s).sin();
+                let dir = out + way * (0.55 + 0.6 * t + 0.4 * (c(q) - 0.5));
+                let size = (0.030 + 0.012 * c(q + 20)) * (1.0 - 0.35 * young);
+                oval(p, color, start + way * long * t, dir, way, size);
+            }
+        }
     }
 }
 
-trait Swizzle {
-    fn zxy(self) -> Self;
-}
-impl Swizzle for Vec3 {
-    fn zxy(self) -> Self {
-        Self::new(self.z, self.x, self.y)
+/// Small rounded leaf, folded a little along its middle and bent back at the tip.
+fn oval(p: &mut Pen, c: [f32; 3], base: Vec3, dir: Vec3, up: Vec3, len: f32) {
+    let d = dir.normalize_or(Vec3::Z);
+    let side = d.cross(up).normalize_or(Vec3::X);
+    let n = side.cross(d);
+    let piece = p.begin(Look::Leaf, c);
+    let first = p.mesh.positions.len() as u32;
+    // along, half width
+    const EDGE: [[f32; 2]; 5] = [
+        [0.0, 0.03],
+        [0.26, 0.24],
+        [0.56, 0.29],
+        [0.84, 0.18],
+        [1.0, 0.03],
+    ];
+    for [a, w] in EDGE {
+        let mid = d * a * len - n * a * a * 0.16 * len;
+        for s in [-1.0f32, 0.0, 1.0] {
+            let q = mid + side * s * w * len + n * s.abs() * w * 0.30 * len;
+            p.vertex(base + q, (n - side * s * 0.35).normalize(), q);
+        }
     }
+    for i in 0..EDGE.len() as u32 - 1 {
+        for s in 0..2 {
+            let v = first + i * 3 + s;
+            p.quad(piece, [v, v + 3, v + 4, v + 1]);
+        }
+    }
+}
+
+/// Evenly spread chance in 0..1.
+fn hashed(seed: u32, k: u32, i: u32) -> f32 {
+    let mut h = seed ^ k.wrapping_mul(0x9e37_79b9) ^ i.wrapping_mul(0x85eb_ca6b);
+    h = (h ^ (h >> 15)).wrapping_mul(0x2c1b_3c6d);
+    h = (h ^ (h >> 12)).wrapping_mul(0x297a_2d39);
+    ((h ^ (h >> 15)) >> 8) as f32 / (1u32 << 24) as f32
 }
 
 /// Broadleaf street tree: a trunk that forks, twigs, and leaves at the twig ends.
