@@ -7,7 +7,14 @@ use std::io::{Error, Result, Write};
 use std::path::{Path, PathBuf};
 
 const MAGIC: u64 = 0x3145_5641_4345_5046; // "FPECAVE1"
-const NAME: &str = "island-cave-";
+
+/// How the names of a cave's files start.
+pub(super) fn name(which: Which) -> &'static str {
+    match which {
+        Which::Hall => "island-cave-",
+        Which::Mine => "island-mine-",
+    }
+}
 
 /// One vertex of the file. The colours and shares lie in 0..4, in steps far below what shows.
 #[repr(C)]
@@ -42,19 +49,33 @@ pub(crate) fn folder() -> Option<PathBuf> {
 }
 
 /// Where this cave is kept.
-pub fn path(lay: &Layout, spec: &CaveSpec, lamps: &[Lamp]) -> Option<PathBuf> {
+pub(super) fn path(lay: &Layout, which: Which, plan: &Plan) -> Option<PathBuf> {
     let dir = folder()?;
     let mut key = hash(foreplay_caves::cook_id(), include_bytes!("../cave.rs"));
     key = hash(key, include_bytes!("file.rs"));
-    key = hash(key, format!("{spec:?} {lamps:?}").as_bytes());
-    // the hill over and around it
-    for j in -60..=140 {
-        for i in -80..=80 {
-            let q = lay.cave.at(j as f32 * 0.5, i as f32 * 0.5);
-            key = hash(key, &crate::cliff::h_render(lay, q.x, q.y).to_le_bytes());
+    if which == Which::Mine {
+        key = hash(key, include_bytes!("mine.rs"));
+    }
+    key = hash(key, format!("{:?} {:?}", plan.spec, plan.lamps).as_bytes());
+    // the hill over and around it, but no further, so that both islands can share the hall
+    let (site, long) = match (which, &lay.mine) {
+        (Which::Mine, Some([a, b])) => (*a, a.foot.distance(b.foot)),
+        _ => (lay.cave, 48.0),
+    };
+    for j in -20..=(long * 2.0) as i32 + 20 {
+        for i in -60..=60 {
+            let q = site.at(j as f32 * 0.5, i as f32 * 0.5);
+            if which == Which::Mine || q.distance(site.at(24.0, 0.0)) < 38.0 {
+                key = hash(key, &crate::cliff::h_render(lay, q.x, q.y).to_le_bytes());
+            }
         }
     }
-    Some(dir.join(format!("{NAME}{key:016x}.bin")))
+    Some(dir.join(format!("{}{key:016x}.bin", name(which))))
+}
+
+/// The headings of timber and iron start below zero.
+fn shift(aux: f32) -> f32 {
+    if aux % KINDS >= TIMBER { 1.0 } else { 0.0 }
 }
 
 fn pack(v: &Vertex) -> Packed {
@@ -63,7 +84,7 @@ fn pack(v: &Vertex) -> Packed {
         pos: v.pos,
         lamp: v.wind,
         normal: v.normal.map(|x| (x.clamp(-1.0, 1.0) * 32767.0).round() as i16),
-        share: [share(v.uv[0]), share(v.uv[1]), share(v.color[0]), share(v.color[1]), share(v.color[2]), share(v.color[3]), share(v.ao)],
+        share: [share(v.uv[0]), share(v.uv[1]), share(v.color[0]), share(v.color[1]), share(v.color[2]), share(v.color[3] + shift(v.aux)), share(v.ao)],
     }
 }
 
@@ -73,7 +94,7 @@ fn unpack(p: &Packed, aux: f32) -> Vertex {
         pos: p.pos,
         normal: p.normal.map(|x| f32::from(x) / 32767.0),
         uv: [s[0], s[1]],
-        color: [s[2], s[3], s[4], s[5]],
+        color: [s[2], s[3], s[4], s[5] - shift(aux)],
         mat: mat::CAVE,
         aux,
         wind: p.lamp,
@@ -81,7 +102,7 @@ fn unpack(p: &Packed, aux: f32) -> Vertex {
     }
 }
 
-pub fn save(path: &Path, c: &IslandCave) -> Result<()> {
+pub(super) fn save(path: &Path, name: &str, c: &IslandCave) -> Result<()> {
     let drawn = c.drawn.lock().map_err(|_| Error::other("the mesh is in use"))?;
     let Some(mesh) = drawn.as_ref() else { return Ok(()) };
     let mut out: Vec<u8> = Vec::new();
@@ -98,11 +119,17 @@ pub fn save(path: &Path, c: &IslandCave) -> Result<()> {
     part(bytemuck::cast_slice(&[c.hole.origin[0], c.hole.origin[1], c.hole.cell]));
     part(&c.hole.open.iter().map(|o| u8::from(*o)).collect::<Vec<_>>());
     part(bytemuck::cast_slice(&c.pools));
-    part(c.sky_src.as_bytes());
+    part(bytemuck::cast_slice(&c.lamps.iter().map(|l| l.at.extend(l.power).to_array()).collect::<Vec<_>>()));
+    part(bytemuck::cast_slice(&c.balls.iter().map(|b| [b.0[0], b.0[1], b.0[2], b.0[3], b.1]).collect::<Vec<_>>()));
+    let sets = c.sets.iter().map(|s| {
+        let p = |v: Vec3| v.to_array();
+        ([p(s.posts[0][0]), p(s.posts[0][1]), p(s.posts[1][0]), p(s.posts[1][1]), p(s.cap[0]), p(s.cap[1])], [s.post_radius, s.cap_radius, 0.0])
+    });
+    part(bytemuck::cast_slice(&sets.flat_map(|(p, r)| p.into_iter().chain([r])).collect::<Vec<[f32; 3]>>()));
     part(bytemuck::cast_slice(&mesh.vertices.iter().map(pack).collect::<Vec<_>>()));
     part(&mesh.vertices.iter().map(|v| v.aux as u8).collect::<Vec<_>>());
     part(bytemuck::cast_slice(&mesh.indices));
-    write(path, NAME, &out)
+    write(path, name, &out)
 }
 
 /// Write a cooked file and remove the ones it replaces, whose names also start with `name`.
@@ -142,7 +169,7 @@ pub(crate) fn read(path: &Path) -> Option<Vec<u8>> {
 }
 
 /// `None` when there is no such file or it is not whole.
-pub fn load(path: &Path, spec: &CaveSpec, lamps: &[Lamp]) -> Option<IslandCave> {
+pub(super) fn load(path: &Path, spec: &CaveSpec) -> Option<IslandCave> {
     let all = read(path)?;
     let word = |at: usize| all.get(at..at + 8).map(|b| u64::from_le_bytes(b.try_into().unwrap()));
     let mut at = 0;
@@ -162,7 +189,13 @@ pub fn load(path: &Path, spec: &CaveSpec, lamps: &[Lamp]) -> Option<IslandCave> 
     let ho: [f32; 3] = list(part()?)?.try_into().ok()?;
     let hole = Hole { origin: [ho[0], ho[1]], cell: ho[2], n: hn.map(|n| n as usize), open: part()?.iter().map(|b| *b != 0).collect() };
     let pools: Vec<f32> = list(part()?)?;
-    let sky_src = String::from_utf8(part()?.to_vec()).ok()?;
+    let lamps = list::<[f32; 4]>(part()?)?.iter().map(|l| Lamp { at: Vec3::new(l[0], l[1], l[2]), power: l[3] }).collect();
+    let balls = list::<[f32; 5]>(part()?)?.iter().map(|b| ([b[0], b[1], b[2], b[3]], b[4])).collect();
+    let set = |s: &[[f32; 3]]| {
+        let p = |k: usize| Vec3::from(s[k]);
+        TimberSet { posts: [[p(0), p(1)], [p(2), p(3)]], cap: [p(4), p(5)], post_radius: s[6][0], cap_radius: s[6][1] }
+    };
+    let sets = list::<[f32; 3]>(part()?)?.chunks_exact(7).map(set).collect();
     let packed: Vec<Packed> = list(part()?)?;
     let aux = part()?;
     let indices: Vec<u32> = list(part()?)?;
@@ -172,9 +205,10 @@ pub fn load(path: &Path, spec: &CaveSpec, lamps: &[Lamp]) -> Option<IslandCave> 
         hi: grid.point(grid.n[0] - 1, grid.n[1] - 1, grid.n[2] - 1),
         grid,
         hole,
-        lamps: lamps.to_vec(),
+        lamps,
+        sets,
+        balls,
         spec: spec.clone(),
-        sky_src,
         pools,
         drawn: Mutex::new(Some(Mesh { vertices, indices })),
     })

@@ -82,6 +82,7 @@ struct Params {
     grid: [u32; 4],
     depth: [f32; 4],
     look: [f32; 4],
+    more: [f32; 4],
 }
 
 const COLUMNS: u32 = 10;
@@ -97,6 +98,7 @@ pub struct FallsRenderer {
     params: wgpu::Buffer,
     lip_buffer: wgpu::Buffer,
     no_map: wgpu::TextureView,
+    no_behind: wgpu::TextureView,
     no_sampler: wgpu::Sampler,
     group: Option<wgpu::BindGroup>,
     lips: Vec<Lip>,
@@ -121,6 +123,7 @@ impl FallsRenderer {
             (S::FRAGMENT, depth_tex),
             (S::FRAGMENT, depth_tex),
             (S::FRAGMENT, B::Sampler(wgpu::SamplerBindingType::Comparison)),
+            (S::FRAGMENT, B::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
         ]
         .into_iter()
         .enumerate()
@@ -152,18 +155,20 @@ impl FallsRenderer {
         });
         let (pipeline, foam) = (make("vs_falls", "fs_falls"), make("vs_foam", "fs_foam"));
         let buf = |label, size: u64, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        let no_map = device
+        let blank = |label, format| device
             .create_texture(&wgpu::TextureDescriptor {
-                label: Some("tryst falls: no sun map"),
+                label: Some(label),
                 size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Depth32Float,
+                format,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
                 view_formats: &[],
             })
             .create_view(&Default::default());
+        let no_map = blank("tryst falls: no sun map", wgpu::TextureFormat::Depth32Float);
+        let no_behind = blank("tryst falls: no scene behind", wgpu::TextureFormat::Rgba8Unorm);
         Self {
             pipeline,
             foam,
@@ -172,6 +177,7 @@ impl FallsRenderer {
             params: buf("tryst falls params", size_of::<Params>() as u64, wgpu::BufferUsages::UNIFORM),
             lip_buffer: buf("tryst falls lips", (lips.len().max(1) * 48) as u64, wgpu::BufferUsages::STORAGE),
             no_map,
+            no_behind,
             no_sampler: device.create_sampler(&wgpu::SamplerDescriptor { compare: Some(wgpu::CompareFunction::LessEqual), ..Default::default() }),
             group: None,
             lips: lips.to_vec(),
@@ -189,7 +195,9 @@ impl FallsRenderer {
     }
 
     /// Uploads this frame; `scene_depth` is the depth the pass will test against (read only).
-    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: &Frame, scene_depth: &wgpu::TextureView, sun: Option<SunMap<'_>>) {
+    /// `behind` is a copy of the scene without the water, the same size as the target: with it,
+    /// water that is still whole is clear and bends what is behind it.
+    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: &Frame, scene_depth: &wgpu::TextureView, sun: Option<SunMap<'_>>, behind: Option<&wgpu::TextureView>) {
         let k = &self.look;
         let [a, b] = frame.view.depth_linear();
         queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame.uniform()));
@@ -198,6 +206,7 @@ impl FallsRenderer {
             grid: [k.layers.max(1), COLUMNS, ROWS, u32::from(sun.is_some())],
             depth: [a, b, k.soften.max(1e-3), sun.map_or(0.0, |s| s.bias)],
             look: [k.opacity, k.gravity, k.breakup, k.brightness],
+            more: [if behind.is_some() { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
         };
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
         let raw: Vec<[f32; 12]> = Self::far_to_near(&self.lips, frame.view.eye, k.gravity)
@@ -214,6 +223,7 @@ impl FallsRenderer {
             wgpu::BindingResource::TextureView(scene_depth),
             wgpu::BindingResource::TextureView(sun.map_or(&self.no_map, |s| s.depth)),
             wgpu::BindingResource::Sampler(sun.map_or(&self.no_sampler, |s| s.sampler)),
+            wgpu::BindingResource::TextureView(behind.unwrap_or(&self.no_behind)),
         ];
         let entries: Vec<_> = resources.into_iter().enumerate().map(|(i, resource)| wgpu::BindGroupEntry { binding: i as u32, resource }).collect();
         self.group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("tryst falls"), layout: &self.layout, entries: &entries }));

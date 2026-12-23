@@ -202,7 +202,6 @@ pub(crate) fn round_lamp(b: &mut Bench, n: &str, mid: Vec3, axis: Vec3, r: f32, 
 /// How an axle is sprung.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Sprung {
-    #[allow(dead_code)] // the next cars from this file sit on leaves
     /// Leaves this far from the middle, half this long, this many, and how high over the hub.
     Leaves { y: f32, half: f32, n: usize, up: f32 },
     /// Coils this far from the middle, with their upper seat this high above the road.
@@ -439,4 +438,59 @@ pub(crate) fn exhaust(b: &mut Bench, n: &str, line: &[Vec3], cut: [f32; 2], oval
 
 pub(crate) fn smooth_min(a: f32, b: f32, r: f32) -> f32 {
     -crate::works::smooth_max(-a, -b, r)
+}
+
+/// Round dials on a panel, gathered as they are placed: faces, rims, and marks with needles.
+pub(crate) struct Dials {
+    pub faces: Mesh,
+    pub rims: Mesh,
+    pub marks: Mesh,
+}
+
+impl Dials {
+    pub fn new() -> Self {
+        Self { faces: Mesh::default(), rims: Mesh::default(), marks: Mesh::default() }
+    }
+
+    /// `at` on the panel, `face` toward the driver, a needle turned `turn` from upright.
+    pub fn add(&mut self, at: Vec3, face: Vec3, r: f32, turn: f32) {
+        let q = Quat::from_rotation_arc(Vec3::NEG_Z, face.normalize());
+        let on = |a: f32, l: f32, d: f32| at + q * Vec3::new(-a.sin() * l, a.cos() * l, -d);
+        self.faces.add(&turned(at, face, &[[0.0035, r], [0.0035, 0.0]], 48));
+        self.rims.add(&hoop(at + face * 0.004, face, r, 0.0040, 0.0030));
+        for i in 0..=20 {
+            let a = -2.2 + 4.4 * i as f32 / 20.0;
+            let long = if i % 5 == 0 { 0.22 } else { 0.11 };
+            self.marks.add(&rod(on(a, r * 0.90, 0.0045), on(a, r * (0.90 - long), 0.0045), if i % 5 == 0 { 0.0010 } else { 0.0006 }));
+        }
+        self.marks.add(&rod(on(turn + PI, r * 0.15, 0.006), on(turn, r * 0.74, 0.006), 0.0011)).add(&turned(on(0.0, 0.0, 0.004), face, &[[0.0, 0.005], [0.004, 0.004], [0.005, 0.0]], 16));
+    }
+
+    pub fn fit(self, b: &mut Bench, on: &str) {
+        b.rides("dials", self.faces, Finish::Dial, 0.8, on);
+        b.rides("dial rims", self.rims, Finish::Chrome, 0.3, on);
+        b.rides("dial marks", self.marks, Finish::White, 0.1, on);
+    }
+}
+
+/// A steering wheel of `r` with `spokes`, and its column down to the bulkhead and the box.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn helm(b: &mut Bench, mid: Vec3, axis: Vec3, r: f32, thick: f32, spokes: &[f32], foot: Vec3, toe: Vec3, rim: Finish) {
+    let axis = axis.normalize();
+    let up = (Vec3::Y - axis * axis.y).normalize();
+    let side = up.cross(axis).normalize();
+    let dir = |a: f32| up * a.cos() + side * a.sin();
+    let mut w = hoop(mid, axis, r, thick, thick * 1.15);
+    // the rim is notched behind for the fingers
+    for i in 0..36 {
+        w.add(&blob(Vec3::splat(thick * 0.55)).moved(mid + dir(i as f32 / 36.0 * TAU) * (r - thick * 0.35) - axis * thick * 0.75));
+    }
+    b.lump("steering wheel", w, rim, 1.9, "steering wheel");
+    let mut arms = turned(mid - axis * 0.075, axis, &[[0.0, 0.0], [0.0, 0.034], [0.040, 0.044], [0.050, 0.046], [0.058, 0.040], [0.064, 0.022], [0.066, 0.0]], 44);
+    for a in spokes {
+        arms.add(&Mesh::sweep(&path(&[mid - axis * 0.036 + dir(*a) * 0.030, mid - axis * 0.026 + dir(*a) * 0.55 * r, mid - axis * 0.004 + dir(*a) * (r - 0.004)], 0.01), &ellipse(0.013, 0.0055, 14), true, false, |_| axis, |_| 1.0));
+    }
+    b.inner("steering wheel spokes", arms, Finish::Black, 1.0, "steering wheel");
+    b.lump("steering column", rod(mid - axis * 0.070, foot, 0.026).with(&rod(foot, toe, 0.011)), Finish::Black, 6.0, "steering wheel");
+    b.rides("stalks", rod(mid - axis * 0.095, mid - axis * 0.080 + side * 0.170 + up * 0.02, 0.0055).with(&rod(mid - axis * 0.095, mid - axis * 0.080 - side * 0.165 + up * 0.02, 0.0055)), Finish::Black, 0.2, "steering column");
 }
