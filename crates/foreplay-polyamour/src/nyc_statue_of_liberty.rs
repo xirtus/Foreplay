@@ -22,6 +22,8 @@ use bevy_math::{DMat3, DVec2, DVec3};
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 const FT: f64 = 0.3048;
+/// The copper skin is 3/32 in thick (NPS).
+const COPPER: f64 = 3.0 / 32.0 * 0.0254;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LibertySpec {
@@ -60,8 +62,8 @@ pub fn liberty_statue(s: &LibertySpec) -> Result<BuildingModel, String> {
     let mut m = BuildingModel { bears: true, ..Default::default() };
     let h = s.figure.height;
     m.bears = false;
-    plates(&mut m, &f.robe, s.figure.plate, Stuff::Verdigris);
-    plates(&mut m, &f.body, s.figure.plate * 0.8, Stuff::Verdigris);
+    plates(&mut m, &f.robe, s.figure.plate, COPPER, Stuff::Verdigris);
+    plates(&mut m, &f.body, s.figure.plate * 0.8, COPPER, Stuff::Verdigris);
 
     // ---- torch: handle in the fist, cup with its balcony, gilded flame ----
     let up = (s.statue - f.fist.y).max(3.0);
@@ -163,6 +165,59 @@ pub fn liberty_statue(s: &LibertySpec) -> Result<BuildingModel, String> {
             m.once(tube(&[p0, p1], 0.05, 6), Stuff::WroughtIron);
         }
     }
+    // a cap over the posts where the arm's truss starts
+    let top = h * 0.70;
+    m.block(o + DVec3::new(-half - 0.15, top - 0.003, -half - 0.15), o + DVec3::new(half + 0.15, top + 0.2, half + 0.15), 0.01, Stuff::WroughtIron);
+    // ---- the secondary frame: flat iron struts from the posts out to the copper every storey of
+    // the pylon, in lengths of 2.5 m at most; the skin's armature hangs from their ends ----
+    let skin: Vec<crate::building_model::ModelBox> = m.boxes().into_iter().filter(|b| b.stuff == Stuff::Verdigris).collect();
+    let inside = |p: DVec3| {
+        skin.iter().filter(|b| (b.center.y - p.y).abs() < 3.0).any(|b| (0..3).all(|k| (p - b.center).dot(b.axes[k]).abs() <= b.half[k] + 0.05))
+    };
+    for lvl in 1..=posts {
+        let y = seg * lvl as f64 - 0.3;
+        for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            for dir in [DVec3::new(x, 0.0, 0.0), DVec3::new(0.0, 0.0, z)] {
+                let start = o + DVec3::new(x * half, y, z * half);
+                let Some(reach) = (2..60).map(|i| f64::from(i) * 0.2).find(|&d| inside(start + dir * d)) else { continue };
+                let n = (reach / 2.5).ceil().max(1.0);
+                for i in 0..n as usize {
+                    let a = start + dir * (reach * i as f64 / n);
+                    let b = start + dir * (reach * (i + 1) as f64 / n);
+                    let w = DVec3::new(0.05, 0.1, 0.05) + (DVec3::ONE - dir.abs()) * 0.0;
+                    m.block(a.min(b) - w + dir.abs() * 0.05, a.max(b) + w - dir.abs() * 0.05, 0.004, Stuff::WroughtIron);
+                }
+            }
+        }
+    }
+    // ---- the armature: stainless bars (1986, in place of the old puddled iron) shaped to the
+    // copper about 15 cm inside it, every 15 degrees round and every 1.2 m up; each sheet is
+    // riveted to the bars by copper saddles ----
+    let bar = m.shape(soft_box(DVec3::new(-0.025, -0.6, -0.05), DVec3::new(0.025, 0.6, 0.05), 0.005), Stuff::Stainless);
+    let rows = (top / 1.2).floor() as usize;
+    m.bears = false;
+    for row in 0..rows {
+        let y = 0.6 + 1.2 * row as f64;
+        for j in 0..24 {
+            let a = TAU * f64::from(j) / 24.0;
+            let dir = DVec3::new(a.sin(), 0.0, a.cos());
+            let start = o + DVec3::Y * y;
+            let Some(reach) = (3..120).map(|i| f64::from(i) * 0.1).find(|&d| inside(start + dir * d)) else { continue };
+            if reach < half + 0.5 {
+                continue;
+            }
+            m.place(bar, start + dir * (reach - 0.15), DMat3::from_rotation_y(a), DVec3::ONE);
+        }
+    }
+    m.bears = true;
+    // ---- the arm's truss from the pylon's head up to the torch, in 2.5 m lengths ----
+    let from = o + DVec3::new(0.0, top + 0.1, 0.0);
+    let n = (from.distance(base) / 2.5).ceil().max(1.0);
+    for i in 0..n as usize {
+        let a = from.lerp(base, i as f64 / n);
+        let b = from.lerp(base, (i + 1) as f64 / n);
+        m.once(tube(&[a - (b - a) * 0.02, b + (b - a) * 0.02], 0.18, 8), Stuff::WroughtIron);
+    }
     Ok(m)
 }
 
@@ -187,7 +242,7 @@ pub fn liberty_pedestal(s: &LibertySpec) -> BuildingModel {
     };
     let inner = move |yy: f64| (outer(yy) - 3.2 * k).max(2.0);
     let mut shapes = StoneShapes::default();
-    let tower = Tower { outer: &outer, inner: &inner, stone: 1.9 * k, facing: 0.9 * k, edge: 0.045, joint: 0.004, stuff: Stuff::Granite, backing: Stuff::Concrete };
+    let tower = Tower { outer: &outer, inner: &inner, stone: 1.9 * k, facing: 0.9 * k, edge: 0.045, joint: 0.003, stuff: Stuff::Granite, backing: Stuff::Concrete };
     let door = [1.6 * k, 6.4 * k];
     let loggia = [2.9 * k, y[3] + 0.9 * k, y[3] + 7.0 * k];
     let mut yy = 0.0;
@@ -277,7 +332,7 @@ pub fn liberty_pedestal(s: &LibertySpec) -> BuildingModel {
         let back = turn * DVec3::new(0.0, 0.0, inner(loggia[1]) - 0.1);
         let a = back + turn * DVec3::new(-loggia[0], loggia[1], -0.1);
         let b = back + turn * DVec3::new(loggia[0], loggia[2], 0.1);
-        m.block(a.min(b), a.max(b), 0.01, Stuff::Dark);
+        m.block(a.min(b), a.max(b), 0.01, Stuff::Concrete);
         let dz = inner(y[1]) - 0.1;
         let a = turn * DVec3::new(-door[0], y[1], dz - 0.1);
         let b = turn * DVec3::new(door[0], y[1] + door[1], dz + 0.1);
@@ -325,15 +380,13 @@ pub fn statue_of_liberty(s: &LibertySpec) -> Result<BuildingModel, String> {
         let q = DVec3::new(a.x, 0.0, -a.y);
         m.block(q + DVec3::new(-1.2, wall - 0.02, -1.2), q + DVec3::new(1.2, wall + 0.45, 1.2), 0.04, Stuff::Granite);
     }
-    m.bears = false;
+    // the fort's earth carries the pedestal
     let ring = |y: f64, k: f64| -> Vec<DVec3> { star.iter().map(|p| DVec3::new(p.x * k, y, -p.y * k)).collect() };
     let fill_k = (s.star.2 - 2.4) / s.star.2;
     let (r0, r1) = (ring(-0.8, fill_k), ring(wall - 0.35, fill_k));
-    let mut fill = crate::classical::skin(&[r0.clone(), r1.clone()], true);
-    crate::building_trim::join(&mut fill, &crate::classical::lid(&r1, DVec3::Y));
-    crate::building_trim::join(&mut fill, &crate::classical::lid(&r0, -DVec3::Y));
-    m.once(fill, Stuff::Earth);
-    m.bears = true;
+    // the fort's earth, in cells as a wrecker digs it
+    let plan: Vec<DVec2> = r0.iter().map(|p| DVec2::new(p.x, p.z)).collect();
+    fill_cells(&mut m, &plan, [r0[0].y, r1[0].y], 9.0, Stuff::Earth);
 
     // ---- foundation: a leaning block of granite-faced concrete in steps ----
     let fh = s.foundation;
@@ -347,7 +400,7 @@ pub fn statue_of_liberty(s: &LibertySpec) -> Result<BuildingModel, String> {
     };
     let fi = move |yy: f64| fo(yy) - 4.0;
     let mut shapes = StoneShapes::default();
-    let found = Tower { outer: &fo, inner: &fi, stone: 2.1, facing: 0.9, edge: 0.03, joint: 0.004, stuff: Stuff::Granite, backing: Stuff::Concrete };
+    let found = Tower { outer: &fo, inner: &fi, stone: 2.1, facing: 0.9, edge: 0.03, joint: 0.003, stuff: Stuff::Granite, backing: Stuff::Concrete };
     let courses = (fh / 0.92).round() as usize;
     for i in 0..courses {
         let y0 = fh * i as f64 / courses as f64;
@@ -359,5 +412,8 @@ pub fn statue_of_liberty(s: &LibertySpec) -> Result<BuildingModel, String> {
     m.append(&ped, DVec3::Y * fh, 0.0);
     let statue = liberty_statue(s)?;
     m.append(&statue, DVec3::Y * (fh + s.pedestal), 0.0);
+    seal_model(&mut m);
+    // the fort, the foundation, the pedestal, the statue to the shoulders, the arm and torch
+    storeys(&mut m, &[wall, fh, fh + s.pedestal, fh + s.pedestal + s.figure.height * 0.7]);
     Ok(m)
 }

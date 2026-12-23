@@ -48,6 +48,10 @@ const LINES: Lines = Lines {
     panes: [[0.790, 0.660], [0.740, 0.640]],
     arch: [[0.372, 0.0], [0.366, 0.06]],
     hub: 0.334,
+    flare: 0.0,
+    crease: [0.80, 0.80, 0.80, 0.0],
+    ridge: [0.40, 0.40, 0.0],
+    skirt: 0.32732,
     gutter: 0.680,
     belt: 0.940,
 };
@@ -109,6 +113,7 @@ const TRIM: Trim = Trim {
     mirror: Some([2.120, 1.045]),
     mirror_: Finish::Chrome,
     winder: false,
+    bars: &[],
     kg: 1.08,
     face: [0.900, 0.250],
     stern: [5.040, 0.900],

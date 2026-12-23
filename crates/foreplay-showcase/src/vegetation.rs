@@ -2002,22 +2002,6 @@ fn vine_curtain(seed: u64, w: f32, h: f32) -> Mesh {
     m
 }
 
-/// One of the seven `BOULDERS` prototypes (same seeds / shapes) at a given
-/// geosphere frequency (5 = the instanced ones, 7 = hero blocks).
-pub(crate) fn boulder_proto(i: usize, freq: usize) -> Mesh {
-    const P: [(u64, Vec3, usize); 7] = [
-        (101, Vec3::new(1.0, 0.85, 1.0), 7),
-        (102, Vec3::new(1.35, 0.55, 1.0), 9),
-        (103, Vec3::new(0.9, 1.15, 0.95), 10),
-        (104, Vec3::new(1.5, 0.7, 0.8), 8),
-        (105, Vec3::new(0.75, 1.4, 0.9), 11),
-        (106, Vec3::new(1.4, 0.42, 1.2), 9),
-        (107, Vec3::new(1.0, 0.95, 1.05), 12),
-    ];
-    let (seed, stretch, cuts) = P[i % 7];
-    boulder(seed, freq, stretch, cuts)
-}
-
 /// Boulder: a fractured block, unit size (radius ~1). A lumpy geosphere is
 /// split by `cuts` fracture planes (one optionally near-horizontal, for slabs),
 /// then the sharp edges where two fractures meet are chipped by small chamfer

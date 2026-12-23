@@ -5,7 +5,7 @@
 //! can snap in the middle and drywall can crack across a board. [`Detail`] sets how fine.
 
 use crate::assembly::{
-    DRYWALL, FLAT_ROOF, FloorAssembly, LayerRole, Material, PITCHED_ROOF, RAFTER_SPACING,
+    DRYWALL, FLAT_ROOF, FloorAssembly, Layer, LayerRole, Material, PITCHED_ROOF, RAFTER_SPACING,
 };
 use crate::items::item_parts;
 use crate::model::*;
@@ -168,6 +168,7 @@ impl Builder {
             center: ax.at(c),
             rotation: ax.rotation,
             half,
+            fill: 0.0,
             board: Board { size: size(blo, bhi), offset: size(bc, c), seed },
             paint: k.paint,
             owner,
@@ -295,6 +296,9 @@ impl Builder {
         if b.construction != Construction::TimberFrame {
             self.skeleton(b, s, floor);
         }
+        if b.construction == Construction::TimberFrame {
+            self.lintels(b, s, floor);
+        }
         for stair in &st.stairs {
             self.stairs(b, st, stair, own);
         }
@@ -416,6 +420,10 @@ impl Builder {
         let ax = Axes::world();
         let under = if s == 0 { &b.storeys[0].walls } else { &b.storeys[s - 1].walls };
         let half = f.joist_width / 2.0;
+        if between_party_walls(b) {
+            self.party_joists(outline, bottom, top, holes, own);
+            return;
+        }
         if outline.len() > 4 {
             self.odd_joists(under, outline, bottom, top, f, holes, own);
             return;
@@ -529,6 +537,126 @@ impl Builder {
         for h in holes {
             for (a, z) in [(h.0[1] - 2.0 * f.joist_width, h.0[1]), (h.1[1], h.1[1] + 2.0 * f.joist_width)] {
                 self.stick(&ax, kind(PartKind::Header, f.joist), 0, [h.0[0], a, bottom], [h.1[0], z, top], own);
+            }
+        }
+    }
+
+    /// Heavy joists that span a narrow building from one brick side wall to the other, with their
+    /// ends in pockets of the brickwork.
+    fn party_joists(
+        &mut self,
+        outline: &[P2],
+        bottom: f64,
+        top: f64,
+        holes: &[(P2, P2)],
+        own: Owner,
+    ) {
+        let (lo, hi) = bounds(outline);
+        let (half, pocket) = (0.032, 0.06);
+        let ax = Axes::world();
+        let k = kind(PartKind::Joist, Material::Timber);
+        let count = ((hi[1] - lo[1] - 0.30) / 0.406).ceil().max(1.0);
+        let mut ys: Vec<f64> = (0..=count as usize)
+            .map(|i| lo[1] + 0.15 + (hi[1] - lo[1] - 0.30) * i as f64 / count)
+            .collect();
+        for h in holes {
+            for y in [h.0[1] - half, h.1[1] + half] {
+                ys.retain(|o| (o - y).abs() > 2.04 * half);
+                ys.push(y);
+            }
+        }
+        for y in ys {
+            for (from, to) in pitched::chords(outline, 1, y + 1.7e-5) {
+                let end = |x: f64, s: f64| {
+                    if (x - lo[0]).abs() < 1e-6 || (x - hi[0]).abs() < 1e-6 {
+                        x - s * pocket
+                    } else {
+                        x
+                    }
+                };
+                let (from, to) = (end(from, 1.0), end(to, -1.0));
+                let cut = holes
+                    .iter()
+                    .find(|h| y > h.0[1] && y < h.1[1] && h.0[0] < to && h.1[0] > from);
+                let runs = match cut {
+                    Some(h) => vec![(from, h.0[0] - 2.0 * half), (h.1[0] + 2.0 * half, to)],
+                    None => vec![(from, to)],
+                };
+                for (a, z) in runs {
+                    if z - a > 0.05 {
+                        self.stick(&ax, k, 0, [a, y - half, bottom], [z, y + half, top], own);
+                    }
+                }
+            }
+        }
+        for h in holes {
+            for (a, z) in [(h.0[0] - 2.0 * half, h.0[0]), (h.1[0], h.1[0] + 2.0 * half)] {
+                if a > lo[0] + 0.1 && z < hi[0] - 0.1 {
+                    self.stick(
+                        &ax,
+                        kind(PartKind::Header, Material::Timber),
+                        1,
+                        [a, h.0[1], bottom],
+                        [z, h.1[1], top],
+                        own,
+                    );
+                }
+            }
+        }
+    }
+
+    /// Steel under every stretch of an outside wall that has no wall below it, such as the brick
+    /// front over a shop's set-back door.
+    fn lintels(&mut self, b: &Building, s: usize, f: &FloorAssembly) {
+        let Some(below) = s.checked_sub(1).map(|k| &b.storeys[k].walls) else {
+            return;
+        };
+        let st = &b.storeys[s];
+        for w in st
+            .walls
+            .iter()
+            .filter(|w| w.is_exterior() && w.assembly == WallAssembly::OldBrick)
+        {
+            let held = |u: f64| {
+                let p = w.at(u, 0.0);
+                below.iter().any(|o| {
+                    let l = o.length().max(1e-9);
+                    let d = [(o.b[0] - o.a[0]) / l, (o.b[1] - o.a[1]) / l];
+                    let v = [p[0] - o.a[0], p[1] - o.a[1]];
+                    let along = v[0] * d[0] + v[1] * d[1];
+                    (v[0] * d[1] - v[1] * d[0]).abs() < 0.05 && along > -0.01 && along < l + 0.01
+                })
+            };
+            let n = (w.length() / 0.05).ceil() as usize;
+            let at = |i: usize| w.length() * i as f64 / n as f64;
+            let mut from = None;
+            for i in 0..=n {
+                let free = i < n && !held((at(i) + at(i + 1)) / 2.0);
+                match (from, free) {
+                    (None, true) => from = Some(at(i)),
+                    (Some(a), false) => {
+                        let (a, z) = ((a - 0.30).max(0.0), (at(i) + 0.30).min(w.length()));
+                        let top = -FINISH - f.deck_thickness;
+                        let k = Kind {
+                            shape: Shape::IBeam,
+                            ..kind(PartKind::Beam, Material::Steel)
+                        };
+                        self.stick(
+                            &Axes::wall(w, st.elevation),
+                            k,
+                            0,
+                            [a, -0.09, top - f.joist_depth],
+                            [z, 0.09, top],
+                            Owner {
+                                storey: s as u16,
+                                wall: w.id,
+                                ..Default::default()
+                            },
+                        );
+                        from = None;
+                    }
+                    _ => {}
+                }
             }
         }
     }
@@ -1140,6 +1268,59 @@ impl Builder {
         let (lo, hi) = bounds(&r.outline);
         let ax = Axes::world();
         match r.shape {
+            RoofShape::Flat { parapet } if b.construction == Construction::TimberFrame => {
+                // joists on the last walls, boards, insulation and felt between brick parapets
+                let f = b.construction.floor();
+                let mut z = r.base + f.joist_depth;
+                self.party_joists(&r.outline, r.base, z, &[], own);
+                for l in [Layer {
+                    material: f.deck,
+                    thickness: f.deck_thickness,
+                    role: LayerRole::Sheet,
+                }]
+                .iter()
+                .chain(&FLAT_ROOF)
+                {
+                    let e = 0.105;
+                    let k = kind(
+                        if l.material == f.deck {
+                            PartKind::Deck
+                        } else {
+                            PartKind::RoofSheet
+                        },
+                        l.material,
+                    );
+                    self.sheets(
+                        &ax,
+                        k,
+                        true,
+                        [lo[0] + e, lo[1] + e, z],
+                        [hi[0] - e, hi[1] - e, z + l.thickness],
+                        [2.4, 1.2],
+                        self.detail.sheet * 1.4,
+                        &[],
+                        &|_| Some((own, BARE)),
+                    );
+                    z += l.thickness;
+                }
+                let k = kind(PartKind::Masonry, Material::Brick);
+                let (o, i) = (0.0115, 0.101);
+                for (p, q) in [
+                    ([lo[0] - o, lo[1] - o], [hi[0] + o, lo[1] + i]),
+                    ([lo[0] - o, hi[1] - i], [hi[0] + o, hi[1] + o]),
+                    ([lo[0] - o, lo[1] + i], [lo[0] + i, hi[1] - i]),
+                    ([hi[0] - i, lo[1] + i], [hi[0] + o, hi[1] - i]),
+                ] {
+                    let axis = usize::from(q[1] - p[1] > q[0] - p[0]);
+                    let mut a = r.base - FINISH;
+                    let courses = ((z + parapet - a) / 0.55).ceil().max(1.0);
+                    let step = (z + parapet - a) / courses;
+                    for _ in 0..courses as usize {
+                        self.stick(&ax, k, axis, [p[0], p[1], a], [q[0], q[1], a + step], own);
+                        a += step;
+                    }
+                }
+            }
             RoofShape::Flat { parapet } => {
                 let f = b.construction.floor();
                 let (z0, e) = (r.base - FINISH - f.deck_thickness, 0.10);
@@ -1376,6 +1557,14 @@ impl Builder {
 
 /// Floor finish thickness; the deck lies this far under the finished floor.
 const FINISH: f64 = 0.012;
+
+/// Timber floors under a flat roof: the shops of a main street, between two brick side walls.
+fn between_party_walls(b: &Building) -> bool {
+    b.construction == Construction::TimberFrame
+        && b.roofs
+            .iter()
+            .any(|r| matches!(r.shape, RoofShape::Flat { .. }))
+}
 
 /// First side of an outline that is neither level nor upright on the plan.
 fn slanted(outline: &[P2]) -> Option<usize> {

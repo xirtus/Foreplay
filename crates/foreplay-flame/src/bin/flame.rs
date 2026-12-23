@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Films of fire, smoke and dust, and how long they take to work out.
 //!
-//! `flame --scene petrol|fire|breath|collapse [--seconds S] [--fps N] [--from S] [--cells N]
+//! `flame --scene petrol|fire|breath|collapse|eiffel [--seconds S] [--fps N] [--from S] [--cells N]
 //! [--size WxH] [--shrink N] [--looks N] [--out DIR]` writes numbered pictures.
+//! `--iron FILE` gives the mesh of the Eiffel Tower (made by `eiffel_bake` of `foreplay-polyamour`).
+//! `--whirl 1` puts a whirlwind over the scene.
 //! `flame --scene petrol --bench 120` draws without writing and prints the time of each part.
 
 use foreplay_flame::show::{HDR, Scene, Stage};
@@ -21,10 +23,12 @@ struct Options {
     looks: f32,
     out: PathBuf,
     bench: Option<u32>,
+    whirl: bool,
+    iron: Option<PathBuf>,
 }
 
 fn options() -> Options {
-    let mut o = Options { scene: "petrol".into(), seconds: 4.0, from: 0.0, fps: 24, cells: 128, size: (1280, 720), shrink: 1, looks: 2.5, out: PathBuf::from("flame"), bench: None };
+    let mut o = Options { scene: "petrol".into(), seconds: 4.0, from: 0.0, fps: 24, cells: 128, size: (1280, 720), shrink: 1, looks: 2.5, out: PathBuf::from("flame"), bench: None, whirl: false, iron: None };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let v = args.next().unwrap_or_else(|| panic!("{a} needs a value"));
@@ -37,8 +41,10 @@ fn options() -> Options {
             "--cells" => o.cells = whole(),
             "--looks" => o.looks = v.parse().expect("looks a cell"),
             "--shrink" => o.shrink = whole(),
+            "--iron" => o.iron = Some(v.into()),
             "--out" => o.out = PathBuf::from(v),
             "--bench" => o.bench = Some(whole()),
+            "--whirl" => o.whirl = whole() > 0,
             "--size" => {
                 let (w, h) = v.split_once('x').expect("WxH");
                 o.size = (w.parse().expect("width"), h.parse().expect("height"));
@@ -58,13 +64,17 @@ fn main() {
     let (dev, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
     let mut s = Scene::new(&dev, &queue, &o.scene, o.cells);
     s.look.steps = o.looks;
+    s.whirl(o.whirl);
     let room = s.gas.room();
     println!("{} cells of {:.2} m", room.cells, room.cell);
 
     let mut veil = Veil::new(&dev, &queue, HDR);
     veil.shrink = o.shrink;
     let mut drawn = veil.drawn(&dev, room.cells);
-    let stage = Stage::new(&dev, &veil, o.size, wgpu::TextureFormat::Rgba8Unorm);
+    let mut stage = Stage::new(&dev, &veil, o.size, wgpu::TextureFormat::Rgba8Unorm);
+    if let Some(p) = &o.iron {
+        assert!(stage.iron(&dev, &queue, &veil, &std::fs::read(p).expect("the file of --iron")), "{} is not a baked mesh", p.display());
+    }
     let out = dev.create_texture(&wgpu::TextureDescriptor {
         label: Some("picture"),
         size: wgpu::Extent3d { width: o.size.0, height: o.size.1, depth_or_array_layers: 1 },

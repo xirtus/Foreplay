@@ -85,15 +85,17 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             let run = smoothstep(0.50, 0.80, vnoise(vec3f(along * 2.1, w.y * 0.16, 3.0))) * 0.55
                 + smoothstep(0.55, 0.85, vnoise(vec3f(along * 9.0, w.y * 0.30, 9.0))) * 0.45;
             let where_ = smoothstep(0.30, 0.62, vnoise(vec3f(w.x * 0.21, w.y * 0.23, w.z * 0.21)));
-            c *= mix(vec3f(1.0), vec3f(0.74, 0.725, 0.70), run * where_ * wall * 0.70);
+            // rooms are dry: tones 3 (walls), 6 and 7 (floors)
+            let dry = tone == 3.0 || tone == 6.0 || tone == 7.0;
+            c *= mix(vec3f(1.0), vec3f(0.74, 0.725, 0.70), run * where_ * wall * select(0.70, 0.12, dry));
             // soot settles on ledges and sticks under them
-            let ledge = smoothstep(0.75, 0.98, n0.y);
+            let ledge = smoothstep(0.75, 0.98, n0.y) * select(1.0, 0.25, dry);
             c *= mix(vec3f(1.0), vec3f(0.70, 0.68, 0.65), ledge * (0.35 + 0.5 * vnoise(w * 2.3)));
             c *= mix(vec3f(1.0), vec3f(0.84, 0.82, 0.79), smoothstep(-0.5, -0.95, n0.y));
             if (tone == 1.0) { c *= mix(vec3f(0.93), vec3f(1.02), smoothstep(-0.4, 0.5, n0.y + 0.4 * wall)); }
             if (tone == 3.0) { c *= 0.86; }
             if (tone == 4.0) { c *= vec3f(0.42, 0.40, 0.37); }
-            if (tone == 2.0 || w.y < 1.4) {                    // splash and weed over the water line
+            if (tone == 2.0 || (w.y < 1.4 && !dry)) {                    // splash and weed over the water line
                 let d = w.y + 0.35 * (vnoise(vec3f(along * 1.3, 0.0, 1.0)) - 0.5) + 0.12 * vnoise(vec3f(along * 7.0, w.y, 1.0));
                 c *= mix(vec3f(1.0), vec3f(0.62, 0.60, 0.54), smoothstep(1.3, 0.25, d));
                 c = mix(c, vec3f(0.085, 0.090, 0.050), 0.85 * smoothstep(0.30, 0.06, d));
@@ -105,6 +107,11 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             let cr = abs(vnoise(w * vec3f(2.3, 1.6, 2.3) + 0.5 * vnoise(w * 9.0)) - 0.5);
             c *= 1.0 - 0.28 * smoothstep(0.004, 0.0008, cr) * near * smoothstep(0.58, 0.72, vnoise(w * 0.55));
             o.albedo = c; o.rough = 0.78; o.f0 = 0.035;
+            if (tone >= 6.0) {                                 // floors: worn slabs, pale and grey-red
+                let vein = 0.8 + 0.4 * fbm3(w * vec3f(2.1, 1.0, 2.7) + r * 9.0);
+                o.albedo = select(vec3f(0.50, 0.455, 0.385), vec3f(0.235, 0.155, 0.125), tone > 6.5) * vein * (0.93 + 0.12 * r2);
+                o.rough = 0.36; o.f0 = 0.04;
+            }
             // the mould's unevenness: slow waves over a sheet, then the grain of the plaster
             let mid = smoothstep(120.0, 20.0, dist);
             o.n = bump(w + r * 7.0, n0, 1.9, 0.030 * mid);
@@ -116,6 +123,18 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             var c = mix(vec3f(0.10, 0.075, 0.05), vec3f(0.17, 0.125, 0.085), r);
             c *= 0.75 + 0.5 * fbm3(w * vec3f(3.0, 30.0, 3.0));
             o.albedo = c; o.rough = 0.5;
+            if (tone == 5.0) {                                 // floors: planed boards 5.5 in wide, walked grey
+                let b = 0.14; let k = floor(w.x / b); let j = floor(w.z / 3.6 + h3(vec3i(i32(k), 7, 1)));
+                let tn = h3(vec3i(i32(k), i32(j), 3));
+                var f = mix(vec3f(0.215, 0.155, 0.100), vec3f(0.33, 0.255, 0.175), 0.15 + 0.7 * tn);
+                f *= 0.74 + 0.48 * fbm3(vec3f(w.z * 2.5, w.x * 40.0, tn * 30.0));
+                let seam = smoothstep(b * 0.5 - 0.007, b * 0.5 - 0.002, abs(fract(w.x / b) - 0.5) * b);
+                let run = w.z / 3.6 + h3(vec3i(i32(k), 7, 1));
+                let butt = smoothstep(0.4985, 0.4995, abs(fract(run) - 0.5));
+                f *= 1.0 - 0.75 * max(seam, butt) * smoothstep(50.0, 10.0, dist);
+                f = mix(f, vec3f(0.27, 0.235, 0.195), smoothstep(0.35, 0.75, fbm3(w * 0.35)) * 0.45);
+                o.albedo = f; o.rough = 0.55 + 0.2 * tn; o.f0 = 0.04;
+            }
         }
         case 3u: {                                             // painted sashes and staffs
             o.albedo = vec3f(0.56, 0.53, 0.46) * (0.88 + 0.2 * fbm3(w * vec3f(9.0, 2.0, 9.0))); o.rough = 0.45;

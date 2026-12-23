@@ -36,6 +36,7 @@ pub mod people;
 pub mod skin;
 pub mod flora;
 pub mod ragdoll;
+pub mod train;
 pub mod traverse;
 pub mod survival;
 pub mod host;
@@ -61,6 +62,8 @@ pub struct PlayInput {
     pub vehicle: bool,
     /// O: open or shut the car door, hood or lid at hand.
     pub open: bool,
+    /// T: show what the enemies are thinking.
+    pub thoughts: bool,
     /// G: open the wingsuit in the air.
     pub wingsuit: bool,
     /// B: paddle out / pop up on a surfboard in the sea.

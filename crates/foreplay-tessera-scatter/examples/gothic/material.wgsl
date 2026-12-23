@@ -55,9 +55,38 @@ fn picture(layer: i32, q: vec2f, px: f32) -> vec4f {
     let level = log2(max(px * f32(textureDimensions(glass_pages).x), 1.0));
     return textureSampleLevel(glass_pages, glass_smooth, vec2f(q.x, q.y / 6.0), layer, max(level - 0.4, 0.0));
 }
+// Two chapel windows tell the Passion: the Mount of Olives, the fourteen Stations of the Cross and the
+// Resurrection, by `foreplay-tableau`. Each light has two pictures, read like a page, on a foot of
+// tracery. Layers 16 to 21 hold the medallions for the head and the foot of the lights, three to a
+// layer, no two alike; those at the foot carry the signs of the Passion. at: window and light from
+// the left.
+@group(3) @binding(PASSION_SLOT) var passion_pages: texture_2d_array<f32>;
+@group(3) @binding(PASSION_SLOT_SMOOTH) var passion_smooth: sampler;
+fn passion(q: vec2f, at: vec2i, px: f32) -> vec4f {
+    let size = vec2f(textureDimensions(passion_pages));
+    let high = size.y / size.x;
+    let foot = high / 3.0;
+    let y = (q.y - foot) / high;
+    let place = at.x * 8 + at.y;
+    var layer = place + select(4, 0, y >= 1.0); var v = fract(y); var x = q.x;
+    if (y < 0.0 || y >= 2.0) {
+        let k = place + select(4, 0, y >= 2.0);
+        layer = 16 + k / 3;
+        var up = select(q.y / foot, (y - 2.0) * 3.0, y >= 2.0);
+        if (up > 0.985) {
+            // the point over the panel: more of its ground, a free patch folded over and over
+            x = 0.17 + 0.10 * abs(1.0 - 2.0 * fract((q.x - 0.5) / 0.20));
+            up = 0.86 + 0.08 * abs(1.0 - 2.0 * fract((up - 0.985) / 0.16));
+        }
+        v = (f32(k % 3) + clamp(up, 0.002, 0.998)) / 3.0;
+    }
+    let level = max(log2(max(px * size.x, 1.0)) - 0.4, 0.0);
+    return textureSampleLevel(passion_pages, passion_smooth, vec2f(x, v), layer, level);
+}
 // lancet `wide` m wide that is the light number `id`
 fn lancet(q: vec2f, wide: f32, id: vec3i, px: f32) -> vec4f {
     let k = h3(id);
+    if (wide < 1.15 && id.z == 7 && (id.x == 44 || id.x == 45)) { return passion(q, vec2i(45 - id.x, 5 - id.y), px / wide); }
     if (wide > 1.15) { return picture(6 + ((id.x + id.y * 2) & 3), q + vec2f(0.0, 3.0 * floor(k * 1.99)), px / wide); }
     // every third window has ruby grounds, the others blue
     return picture(select(array(0, 1, 3, 4)[i32(floor(k * 3.99))], select(2, 5, k > 0.5), id.x % 3 == 0), q + vec2f(0.0, floor(fract(k * 37.0) * 5.99)), px / wide);
@@ -122,7 +151,17 @@ fn travertine(s: ScatterSurface, o0: Look, w: vec3f, n0: vec3f, dist: f32) -> Lo
     c = mix(c, vec3f(0.385, 0.375, 0.345), smoothstep(0.70, 1.0, r) * 0.35);
     c *= 0.90 + 0.18 * vnoise(vec3f(w.x * 0.8, w.y * 7.0 + r * 30.0, w.z * 0.8));
     c *= 0.80 + 0.36 * fbm3(w * 1.1 + r * 5.0);
-    if (env.streaks[0].z < 0.5) {
+    if (s.aux > 1.5) {
+        // aged stone: the building says where dirt, damp and fresh breaks are
+        let worn = clamp(s.aux - 2.0, 0.0, 1.0); let dirt = s.uv.x; let damp = s.uv.y;
+        c = mix(c, vec3f(0.60, 0.535, 0.425), smoothstep(0.10, 0.65, worn) * 0.55);
+        let grain = 0.75 + 0.5 * fbm3(w * 14.0);
+        c = mix(c, vec3f(0.120, 0.108, 0.092), clamp(dirt * grain, 0.0, 0.86));
+        c *= mix(vec3f(1.0), vec3f(0.56, 0.58, 0.46), clamp(damp * (0.6 + 0.7 * fbm3(w * 3.0)), 0.0, 1.0));
+        // orange and grey lichen in the open
+        c = mix(c, vec3f(0.46, 0.34, 0.13), smoothstep(0.70, 0.80, fbm3(w * 5.0 + 17.0)) * (1.0 - dirt) * 0.40);
+        c *= 1.0 - 0.10 * smoothstep(0.70, 0.84, vnoise(w * 55.0)) * smoothstep(20.0, 4.0, dist);
+    } else if (env.streaks[0].z < 0.5) {
         c = mix(c, vec3f(0.27, 0.245, 0.205), smoothstep(0.46, 0.74, fbm3(w * vec3f(0.20, 0.07, 0.20) + 27.0)) * 0.42 * side);
         // rain runs
         let run = vnoise(vec3f(w.x * 2.2, w.y * 0.14, w.z * 2.2)) * 0.6 + 0.4 * vnoise(vec3f(w.x * 6.0, w.y * 0.30, w.z * 6.0));
@@ -450,6 +489,22 @@ let p = mosaic(w, dist);
             let calm = smoothstep(0.35, 0.65, fbm3(q * 0.12));
             o.albedo = mix(vec3f(0.030, 0.055, 0.045), vec3f(0.050, 0.085, 0.062), calm); o.rough = 0.05; o.f0 = 0.04; o.mirror = 1.0;
         }
+        case 43u: {                                            // ivy; uv lies in the leaf, stalk at 0; aux its shade
+            let q = s.uv; let own = s.aux;
+            var c = mix(vec3f(0.022, 0.058, 0.014), vec3f(0.060, 0.112, 0.022), own);
+            c = mix(c, vec3f(0.125, 0.165, 0.040), smoothstep(0.90, 1.0, own));
+            // five pale veins from the stalk
+            var vein = 1.0;
+            for (var i = 0; i < 5; i = i + 1) {
+                let a = (f32(i) - 2.0) * 0.62; let d = vec2f(sin(a), cos(a));
+                let p = q - vec2f(0.0, 0.10); let t = max(dot(p, d), 0.0);
+                vein = min(vein, length(p - d * t) + t * 0.004);
+            }
+            let close = smoothstep(9.0, 3.0, dist);
+            c = mix(c, vec3f(0.150, 0.190, 0.085), smoothstep(0.022, 0.006, vein) * 0.75 * close);
+            c *= 0.80 + 0.4 * vnoise(w * 60.0 + own * 40.0);
+            o.albedo = c; o.rough = mix(0.34, 0.55, fract(own * 7.0)); o.f0 = 0.04;
+        }
         case 26u: {
             let g = fbm3(w * vec3f(9.0, 2.0, 9.0));
             o.albedo = mix(vec3f(0.075, 0.060, 0.045), vec3f(0.19, 0.16, 0.125), g); o.rough = 0.9;
@@ -569,7 +624,7 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
     var c = k.albedo * (1.0 - k.metal) * (SUN_COL * tint * ndl * sun + amb) + k.glow;
     c += SUN_COL * tint * spec * sun + env_spec;
     // sun through leaves and grass
-    if (s.material == 17u || s.material == 18u) {
+    if (s.material == 17u || s.material == 18u || s.material == 43u) {
         let back = max(dot(-n0, l), 0.0) * 0.55 + 0.10;
         c += k.albedo * vec3f(1.15, 1.25, 0.55) * SUN_COL * back * sun_at(p, l, turn) * k.occ;
     }

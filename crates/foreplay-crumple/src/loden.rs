@@ -43,6 +43,7 @@ const LADDER: Ladder = Ladder {
     sprung: [Sprung::Coils { y: 0.500, top: 0.760 }, Sprung::Coils { y: 0.500, top: 0.770 }],
     axle_kg: [96.0, 88.0],
     transfer: [1.130, 0.500],
+    portal: 0.0,
 };
 
 const HUT: Hut = Hut {
@@ -51,6 +52,7 @@ const HUT: Hut = Hut {
     hump: 0.150,
     bulkhead: [0.600, 0.735, 0.660, 1.170],
     sill: [0.752, 0.545],
+    sill_run: [0.655, 2.360],
     posts: &[
         ("hinge post", 0.044, &[[0.700, 0.545], [0.700, 1.150]]),
         ("screen post", 0.020, &[[0.715, 1.110], [0.745, 1.250], [0.890, 1.520], [1.030, 1.775]]),

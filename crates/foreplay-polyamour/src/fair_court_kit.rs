@@ -36,6 +36,38 @@ pub mod tone {
     pub const INNER: f32 = 3.0;
     /// Back walls of passages and porches, where little light comes.
     pub const DEEP: f32 = 4.0;
+    /// Slabs of a floor indoors, pale and dark.
+    pub const PALE: f32 = 6.0;
+    pub const DARK: f32 = 7.0;
+}
+
+/// A block cut into a grid of blocks no larger than `most` along each axis.
+pub(crate) fn tiles(m: &mut BuildingModel, lo: DVec3, hi: DVec3, most: DVec3, stuff: Stuff) {
+    let n = ((hi - lo) / most).ceil().max(DVec3::ONE);
+    let d = (hi - lo) / n;
+    let shape = m.shape(soft_box(-d * 0.5 + 0.001, d * 0.5 - 0.001, 0.004), stuff);
+    for i in 0..n.x as i32 {
+        for j in 0..n.y as i32 {
+            for k in 0..n.z as i32 {
+                m.stand(shape, lo + d * (v3(f64::from(i), f64::from(j), f64::from(k)) + 0.5), 0.0);
+            }
+        }
+    }
+}
+
+/// A hollow block of plates `t` thick: top and four sides, open below.
+pub(crate) fn shell_box(m: &mut BuildingModel, lo: DVec3, hi: DVec3, t: f64, stuff: Stuff) {
+    let most = v3(2.6, 1.6, 2.6);
+    tiles(m, v3(lo.x, hi.y - t.min((hi.y - lo.y) * 0.4), lo.z), hi, most, stuff);
+    let y = hi.y - t.min((hi.y - lo.y) * 0.4);
+    for (a, b) in [
+        (v3(lo.x, lo.y, hi.z - t), v3(hi.x, y, hi.z)),
+        (v3(lo.x, lo.y, lo.z), v3(hi.x, y, lo.z + t)),
+        (v3(lo.x, lo.y, lo.z + t), v3(lo.x + t, y, hi.z - t)),
+        (v3(hi.x - t, lo.y, lo.z + t), v3(hi.x, y, hi.z - t)),
+    ] {
+        tiles(m, a, b, most, stuff);
+    }
 }
 
 /// Bends or moves every point of a mesh; normals follow the turn `t`.

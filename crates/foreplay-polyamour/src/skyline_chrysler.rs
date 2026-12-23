@@ -116,11 +116,19 @@ pub fn chrysler(s: &ChryslerSpec) -> Result<(BuildingModel, ChryslerFacts), Skyl
     if s.roof <= s.top_floor || s.tip <= s.roof {
         return Err(SkylineError::TooSmall("roof"));
     }
-    let mut m = BuildingModel {
-        bears: true,
-        ..Default::default()
-    };
+    // ornament and skin hang on the frame; the frame sets its own pieces bearing
+    let mut m = BuildingModel::default();
     let mut kit = Kit::default();
+    // riveted steel frame on bays of about 18 ft (estimated), concrete floors, lift banks walled in brick and clay tile
+    kit.frame = Some(Frame {
+        column: Stuff::Steel,
+        beam: Stuff::Steel,
+        slab: Stuff::Concrete,
+        core: Stuff::Brick,
+        core_bears: false,
+        grid: DVec2::splat(18.0 * FT),
+        ..Frame::default()
+    });
     let typical = (s.top_floor - s.ground_floor) / (s.floors - 2) as f64;
     let lv = levels(s.floors, s.ground_floor, typical);
 
@@ -201,6 +209,7 @@ pub fn chrysler(s: &ChryslerSpec) -> Result<(BuildingModel, ChryslerFacts), Skyl
         spandrel_tint: 0.0,
         spandrel_out: 0.0,
         frame: Stuff::Stainless,
+        glass: None,
     };
     let (f4, f20, f23, f24, f28, f30, f31, f60) =
         (f(4), f(20), f(23), f(24), f(28), f(30), f(31), f(60));
@@ -861,7 +870,14 @@ mod tests {
         // 3,862 windows in all
         let all = f.tower.windows + f.crown_windows;
         assert!((all as f64 / 3862.0 - 1.0).abs() < 0.05, "{all} windows");
-        assert!(m.pieces.len() <= 40_000, "{} pieces", m.pieces.len());
+        // demolish-anything: up to 60,000 pieces, 20,000 of them bearing; a storey for every
+        // floor; the frame bears, the skin hangs
+        let bearing = m.pieces.iter().filter(|p| p.bears).count();
+        assert!(m.pieces.len() <= 60_000, "{} pieces", m.pieces.len());
+        assert!(bearing <= 20_000 && bearing > 5_000, "{bearing} bearing");
+        assert!(m.pieces.iter().all(|p| (p.storey as usize) < m.storeys.len()));
+        let boxes = m.boxes();
+        assert!(boxes.iter().all(|b| !b.bears || matches!(b.stuff, Stuff::Steel | Stuff::Concrete)));
         let (lo, hi) = m.bounds().unwrap();
         assert!(hi.x - lo.x < 64.0 && hi.z - lo.z < 64.0, "{lo} {hi}");
     }
@@ -898,3 +914,4 @@ mod tests {
         assert!(f.crown_windows >= 7 * 4 * 2, "{}", f.crown_windows);
     }
 }
+

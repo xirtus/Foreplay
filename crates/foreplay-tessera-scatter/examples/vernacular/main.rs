@@ -42,7 +42,8 @@ fn material(s: Stuff) -> u32 {
         Stuff::GlazedTile => mat::ZELLIGE,
         Stuff::Adobe | Stuff::Earth => mat::EARTH_WALL,
         Stuff::Plaster | Stuff::Stucco => mat::PLASTER,
-        Stuff::Terracotta | Stuff::Brick => mat::CLAY,
+        Stuff::Terracotta => mat::CLAY,
+        Stuff::Brick => mat::BRICKWORK,
         Stuff::CastIron | Stuff::WroughtIron | Stuff::Steel => mat::IRON,
         Stuff::Bronze | Stuff::Gilt => mat::BRASS,
         _ => mat::DARK,
@@ -183,11 +184,12 @@ fn main() -> Res<()> {
             paint(&s, &v, &Light { sun: [-0.5, 0.35, 0.75], room: [0.0, 0.0010, 0.0, 0.0], spots: vec![] }, &opt)?;
         }
     }
-    if wants("riad") || wants("riad_court") || wants("riad_room") {
+    if wants("riad") || wants("riad_court") || wants("riad_room") || wants("riad_bones") {
         let t = Instant::now();
         let land = Land::grow(MapPlace::Canyon, 9, 400.0, 1600, 20.0)?;
         println!("land grown in {:.1} s", t.elapsed().as_secs_f32());
-        let spec = RiadSpec::default();
+        // the near version: brickwork walls under plaster panels, ready to be demolished
+        let spec = RiadSpec { near: true, ..RiadSpec::default() };
         let t = Instant::now();
         let model = riad_on(&spec, &|x, z| land.h(x, z))?;
         let floor = model.storeys[0].elevation as f32;
@@ -198,6 +200,17 @@ fn main() -> Res<()> {
             land.sheet(&mut s, [eye[0], eye[2]], 170.0, 0.25, 2.0);
             ground::crowd(&mut s, &[(ground::v3(4.2, land.h(4.2, 10.4), 10.4), 2.8), (ground::v3(7.6, land.h(7.6, 11.2), 11.2), -1.9)], &names)?;
             let v = View { name: "riad", cam: cam(eye.map(|x| x as f32), [5.2, floor + 3.6, 8.2], 64.0, 0.0, 0.2, 1200.0), sun: ([0.0, 5.0, 0.0], 22.0), reach: 70.0, exposure: 0.45 };
+            paint(&s, &v, &Light { sun: [0.45, 0.62, 0.55], room: [0.0, 0.0012, 0.0, 0.0], spots: vec![] }, &opt)?;
+        }
+        if wants("riad_bones") {
+            // the same house with its plaster, tiles and carving taken off: the brickwork
+            let mut s = load(&model, "Fes house", t);
+            let skin = [mat::PLASTER, mat::ZELLIGE];
+            let keep: Vec<_> = s.instances.iter().filter(|i| !skin.contains(&s.protos[i.proto as usize].material)).cloned().collect();
+            s.instances = keep;
+            let eye = [17.0, land.h(17.0, 19.0) + 9.0, 19.0];
+            land.sheet(&mut s, [eye[0], eye[2]], 170.0, 0.25, 2.0);
+            let v = View { name: "riad_bones", cam: cam(eye.map(|x| x as f32), [0.0, floor + 3.0, 0.0], 55.0, 0.0, 0.2, 1200.0), sun: ([0.0, 5.0, 0.0], 24.0), reach: 70.0, exposure: 0.45 };
             paint(&s, &v, &Light { sun: [0.45, 0.62, 0.55], room: [0.0, 0.0012, 0.0, 0.0], spots: vec![] }, &opt)?;
         }
         if wants("riad_court") {
@@ -225,7 +238,7 @@ fn main() -> Res<()> {
         let t = Instant::now();
         let land = Land::grow(MapPlace::Canyon, 23, 640.0, 1600, 95.0)?;
         println!("land grown in {:.1} s", t.elapsed().as_secs_f32());
-        let spec = MosqueSpec::default();
+        let spec = MosqueSpec { near: true, ..MosqueSpec::default() };
         let t = Instant::now();
         let model = koutoubia_on(&spec, &|x, z| land.h(x, z))?;
         let floor = model.storeys[0].elevation as f32;

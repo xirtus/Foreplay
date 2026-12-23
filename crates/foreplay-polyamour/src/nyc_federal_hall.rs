@@ -10,17 +10,20 @@
 //! because the ground rises towards Pine Street. The frieze carries triglyphs with one between each
 //! pair of columns; along the sides stand square piers with windows between them.
 //!
-//! Pier spacing, window sizes and mouldings are read off photographs. Not built: the rotunda
-//! inside, and the bronze statue of George Washington on the pedestal in front of the steps.
+//! Pier spacing, window sizes and mouldings are read off photographs. What stands inside, from the
+//! footings to the roof beams, is in `nyc_federal_rooms`. Not built: the bronze statue of George
+//! Washington on the pedestal in front of the steps.
 //! The front looks along +Z (Wall Street). Y = 0 is the pavement of Wall Street.
 
 use crate::building_model::{BuildingModel, Storey, Stuff};
 use crate::classical::{ClassicalError, Order, check_count, check_size, rect};
 use crate::classical_column::{ColumnSpec, column_shapes};
-use crate::classical_run::{EntablatureSpec, GableSpec, PedimentSpec, Run, entablature, gable_roof, pediment, triglyph_places};
+use crate::classical_run::{EntablatureSpec, GableSpec, PedimentSpec, Run, entablature, gable_roof, gable_tiles, pediment, triglyph_places};
 use crate::classical_wall::{AshlarSpec, Face, Hood, WindowSpec, flight, merge, railing, window_shapes};
 use crate::nyc_facade::{Fill, Opening, Works};
+use crate::nyc_federal_rooms::{Shell, rooms};
 use crate::nyc_masonry::{FT, v2, v3};
+use crate::nyc_structure::COAT;
 use crate::us_stone::{rect_axes, rect_faces, rect_run};
 use bevy_math::{DVec2, DVec3};
 use std::f64::consts::PI;
@@ -42,6 +45,8 @@ pub struct FederalHallSpec {
     pub pine_street: f64,
     pub steps: u32,
     pub pitch: f64,
+    /// Builds what is inside; without it there is one dark block, for views from far away.
+    pub rooms: bool,
 }
 
 impl Default for FederalHallSpec {
@@ -57,6 +62,7 @@ impl Default for FederalHallSpec {
             pine_street: 1.95,
             steps: 18,
             pitch: 0.262,
+            rooms: true,
         }
     }
 }
@@ -100,7 +106,6 @@ pub fn federal_hall(s: &FederalHallSpec) -> Result<BuildingModel, ClassicalError
     }
     let over = Run::new(rect_run(hw - 0.06, hl - 0.06, y0 - lid), true);
     w.moulding(&over, &[v2(-1.0, 0.0), v2(0.05, 0.0), v2(0.06, 0.012), v2(0.06, lid - 0.012), v2(0.05, lid), v2(-1.0, lid)], 1.9 * k, st);
-    w.slabs(v2(-hw + 1.07, -hl + 1.07), v2(hw - 1.07, hl - 1.07), [y0 - lid, y0], 1.6 * k, st);
 
     w.m.tint = 0.0;
     let cheek = 1.35 * k;
@@ -247,6 +252,13 @@ pub fn federal_hall(s: &FederalHallSpec) -> Result<BuildingModel, ClassicalError
         }
         open.retain(|o| o.u.abs() + o.w * 0.5 < e - 0.3);
         w.wall(&f, [-e, e], [y0, head], &open, 0.0, &wall);
+        if s.rooms {
+            // plaster on the inside, round the same openings
+            let (f, e) = rect_faces(inside.x, inside.y)[i];
+            let through: Vec<Opening> = open.iter().map(|o| Opening { fill: Fill::Open, ..*o }).collect();
+            let coat = AshlarSpec { thick: COAT, course: 1.6 * k, length: 1.9 * k, edge: 0.0, stuff: Stuff::Plaster };
+            w.light(|w| w.wall(&f, [-e, e], [y0, head], &through, 0.0, &coat));
+        }
         // what the outer beam does not cover, up to the ceiling
         let inner = AshlarSpec { thick: wall.thick * 0.9, ..wall };
         if i % 2 == 0 {
@@ -274,14 +286,41 @@ pub fn federal_hall(s: &FederalHallSpec) -> Result<BuildingModel, ClassicalError
             }
         }
     }
-    w.m.storeys.push(Storey { outline: rect(inside.x, inside.y).to_vec(), holes: vec![], elevation: y0, height: s.column_height * 0.5 });
-    w.m.storeys.push(Storey { outline: rect(inside.x, inside.y).to_vec(), holes: vec![], elevation: y0 + s.column_height * 0.5, height: s.column_height * 0.5 });
-    // ceiling and the dark inside
-    let e = v2(ax - neck, az - neck) - 0.003;
-    w.slabs(-e, e, [ceil + 0.003, ceil + 0.32], 2.1 * k, st);
-    w.light(|w| {
-        w.m.block(v3(-inside.x + 0.05, y0 + 0.01, -inside.y + 0.05), v3(inside.x - 0.05, ceil - 0.01, inside.y - 0.05), 0.0, Stuff::Dark);
-    });
+    // paving of the platform round the walls
+    let (px, pz, qx, qz) = (hw - 1.06, hl - 1.06, inside.x, inside.y);
+    let joints = |n: f64, l: f64, i: usize| [i, i + 1].map(|i| -l + 2.0 * l * i as f64 / n);
+    for e in [-1.0, 1.0] {
+        let (n, m) = ((2.0 * px / (1.6 * k)).round(), (2.0 * qz / (1.6 * k)).round());
+        for i in 0..n as usize {
+            let x = joints(n, px, i);
+            let mid = (qz + pz) * 0.5;
+            for z in [[qz, mid], [mid, pz]] {
+                w.m.block(v3(x[0] + 0.001, y0 - lid, (e * z[0]).min(e * z[1])), v3(x[1] - 0.001, y0, (e * z[0]).max(e * z[1]) - 0.002), 0.006, st);
+            }
+        }
+        for i in 0..m as usize {
+            let z = joints(m, qz, i);
+            w.m.block(v3((e * qx).min(e * px), y0 - lid, z[0] + 0.001), v3((e * qx).max(e * px), y0, z[1] - 0.001), 0.006, st);
+        }
+    }
+    let story = |elevation: f64, height: f64| Storey { outline: rect(inside.x, inside.y).to_vec(), holes: vec![], elevation, height };
+    let attic = s.column_height + 0.1 * k;
+    w.m.storeys = vec![story(y0, 4.9 * k), story(y0 + 4.9 * k, attic - 4.9 * k), story(y0 + attic, top + s.pitch * hw - y0 - attic)];
+    // ceilings of the porches, in slabs from the wall to the beam
+    let (ex, ez) = (ax - neck - 0.003, az - neck - 0.003);
+    let from = wz - 0.2 * k;
+    let n = (2.0 * ex / (2.1 * k)).round();
+    for e in [-1.0, 1.0] {
+        for i in 0..n as usize {
+            let x = joints(n, ex, i);
+            w.m.block(v3(x[0] + 0.001, ceil + 0.003, (e * from).min(e * ez)), v3(x[1] - 0.001, ceil + 0.32, (e * from).max(e * ez)), 0.006, st);
+        }
+    }
+    if !s.rooms {
+        w.light(|w| {
+            w.m.block(v3(-inside.x + 0.05, y0 + 0.01, -inside.y + 0.05), v3(inside.x - 0.05, ceil - 0.01, inside.y - 0.05), 0.0, Stuff::Dark);
+        });
+    }
 
     // ---- pediments and roof ----
     let out = (canon.projection + 0.05) * d;
@@ -290,10 +329,43 @@ pub fn federal_hall(s: &FederalHallSpec) -> Result<BuildingModel, ClassicalError
     pediment(&mut p, &ped);
     merge(&mut w.m, &p, DVec3::ZERO, 0.0, 1);
     merge(&mut w.m, &p, DVec3::ZERO, PI, 1);
-    gable_roof(
+    let half = ped.half + out - 0.02;
+    let tiles = ped.front - 0.15;
+    let first = w.m.pieces.len();
+    let roof = if s.rooms { gable_tiles } else { gable_roof };
+    roof(
         &mut w.m,
-        &GableSpec { half: ped.half + out - 0.02, eaves: top, pitch: s.pitch, from: -ped.front + 0.15, to: ped.front - 0.15, tile: DVec2::new(1.05, 1.25) * k, thick: 0.05, antefixes: true, stuff: st },
+        &GableSpec { half, eaves: top, pitch: s.pitch, from: -ped.front + 0.15, to: ped.front - 0.15, tile: DVec2::new(1.05, 1.25) * k, thick: 0.05, antefixes: true, stuff: st },
     );
+    if s.rooms {
+        // the skylight stands in a gap between the tiles
+        let gap = 2.75 * k;
+        let mut i = 0;
+        w.m.pieces.retain(|p| {
+            i += 1;
+            i <= first || f64::from(p.m[0][3]).hypot(f64::from(p.m[2][3])) > gap
+        });
+        w.m.tint = 0.0;
+        rooms(
+            &mut w,
+            &Shell {
+                k,
+                inside,
+                wall: wall.thick,
+                foot: v2(hw - 0.06, hl - 0.06),
+                floor: y0,
+                head,
+                ceiling: ceil + 0.32,
+                eaves: top,
+                beam: ax - neck,
+                half,
+                pitch: s.pitch,
+                gable: ped.front - ped.back,
+                tiles,
+                tile: 1.05 * k,
+            },
+        );
+    }
     w.m.tint = 0.0;
     Ok(w.m)
 }
@@ -325,6 +397,44 @@ mod tests {
         near("floor", s.floor, 2.97);
         assert!(hi.x - lo.x > 90.0 * FT && hi.x - lo.x < 96.0 * FT, "{}", hi.x - lo.x);
         assert!(m.pieces.len() <= 40_000, "{}", m.pieces.len());
+    }
+
+    #[test]
+    fn it_can_be_demolished() {
+        let m = federal_hall(&FederalHallSpec::default()).unwrap();
+        let f = crate::demolish::Findings::of(&m);
+        assert_eq!((f.floating.len(), f.adrift.len(), f.no_storey, f.lumps.len()), (0, 0, 0, 0));
+        assert!(f.bearing < crate::demolish::MOST_BEARING, "{}", f.bearing);
+        // no dark block and no solid timber stand in for anything
+        assert!(m.pieces.iter().all(|p| !matches!(m.shapes[p.shape as usize].stuff, Stuff::Dark | Stuff::Timber)));
+        // capitals, pilasters and triglyphs come from the shared orders, all else is closed here
+        assert!(f.open_shapes.len() <= 14, "{:?}", f.open_shapes);
+        let open: Vec<_> = f.open_shapes.iter().filter(|&&s| m.shapes[s as usize].stuff != Stuff::Marble).collect();
+        assert!(open.is_empty(), "{open:?}");
+        // the light version has the same floors
+        let far = federal_hall(&FederalHallSpec { rooms: false, ..FederalHallSpec::default() }).unwrap();
+        assert_eq!(far.storeys, m.storeys);
+        assert!(far.pieces.len() * 2 < m.pieces.len());
+    }
+
+    #[test]
+    fn the_rotunda_is_sixty_feet_across() {
+        let m = federal_hall(&FederalHallSpec::default()).unwrap();
+        // nearest marble to the axis between floor and capitals: the pilasters' faces
+        let near = m
+            .boxes()
+            .iter()
+            .filter(|b| b.stuff == Stuff::Marble && b.center.y > 6.0 && b.center.y < 7.5 && b.half.x < 0.6)
+            .map(|b| b.center.x.hypot(b.center.z) - b.half.x.min(b.half.z))
+            .fold(f64::MAX, f64::min);
+        near_to(2.0 * near, 60.0 * FT, 0.5);
+        // the dome stays under the roof, its skylight stands out above the ridge
+        let top = |s: Stuff| m.boxes().iter().filter(|b| b.stuff == s && b.center.x.hypot(b.center.z) < 3.0).map(|b| b.center.y).fold(0.0, f64::max);
+        assert!(top(Stuff::Glass) > 20.0, "{}", top(Stuff::Glass));
+    }
+
+    fn near_to(got: f64, want: f64, by: f64) {
+        assert!((got - want).abs() < by, "built {got:.3}, published {want:.3}");
     }
 
     #[test]

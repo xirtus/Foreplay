@@ -1896,6 +1896,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-colossus"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "console_error_panic_hook",
+ "foreplay-flame",
+ "foreplay-polyamour",
+ "foreplay-tessera-scatter",
+ "foreplay-veil",
+ "image",
+ "pollster",
+ "rapier3d",
+ "rayon",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "wgpu",
+]
+
+[[package]]
 name = "foreplay-core"
 version = "1.1.0"
 dependencies = [
@@ -1919,7 +1940,15 @@ version = "1.1.0"
 dependencies = [
  "bevy_math",
  "image",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=cf93263)",
  "rayon",
+]
+
+[[package]]
+name = "foreplay-drape"
+version = "0.1.0"
+dependencies = [
+ "bevy_math",
 ]
 
 [[package]]
@@ -1961,6 +1990,15 @@ dependencies = [
  "sha2",
  "super-persona",
  "wgpu",
+]
+
+[[package]]
+name = "foreplay-eris"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "foreplay-ai",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -2010,6 +2048,7 @@ dependencies = [
  "bevy_math",
  "bytemuck",
  "console_error_panic_hook",
+ "foreplay-ground",
  "foreplay-veil",
  "image",
  "pollster",
@@ -2057,8 +2096,14 @@ name = "foreplay-gameplay"
 version = "1.1.0"
 dependencies = [
  "bevy_math",
+ "foreplay-causeway",
  "foreplay-core",
  "foreplay-crumple",
+ "foreplay-motion",
+ "foreplay-people",
+ "foreplay-persona",
+ "foreplay-physics",
+ "image",
  "neptune 0.4.0",
  "oxide-mst",
 ]
@@ -2206,14 +2251,21 @@ name = "foreplay-metro"
 version = "1.1.0"
 dependencies = [
  "bevy_math",
+ "bytemuck",
+ "cpal",
  "foreplay-crumple",
  "foreplay-flora",
+ "foreplay-gameplay",
  "foreplay-polyamour",
  "foreplay-rail",
  "foreplay-terrain",
  "image",
+ "naga",
+ "pollster",
  "rayon",
  "ttf-parser",
+ "wgpu",
+ "winit",
 ]
 
 [[package]]
@@ -2241,6 +2293,7 @@ version = "0.1.0"
 dependencies = [
  "bevy_math",
  "foreplay-anatomy",
+ "foreplay-drape",
  "foreplay-motion",
  "foreplay-skin",
  "image",
@@ -2255,11 +2308,13 @@ dependencies = [
  "bytemuck",
  "foreplay-anatomy",
  "foreplay-core",
+ "foreplay-drape",
  "foreplay-eyes",
  "foreplay-people",
  "foreplay-skin",
  "gltf",
  "image",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=cf93263)",
  "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=daf0bd23dbc0ae10b444f85f3fe440f231559944)",
  "naga",
  "pollster",
@@ -2279,6 +2334,7 @@ dependencies = [
  "base64 0.22.1",
  "bevy_math",
  "foreplay-core",
+ "foreplay-crumple",
  "foreplay-gameplay",
  "foreplay-ir",
  "foreplay-persona",
@@ -2365,12 +2421,14 @@ dependencies = [
  "foreplay-ir",
  "foreplay-people",
  "foreplay-persona",
+ "foreplay-rumple",
  "gltf",
  "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=316e1f7cba4b2082f26c083a7bdd2e7c7ca0548f)",
  "rayon",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "ttf-parser",
  "wgpu",
 ]
 
@@ -2409,6 +2467,7 @@ dependencies = [
  "foreplay-flora",
  "foreplay-terrain",
  "image",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=cf93263)",
  "rayon",
 ]
 
@@ -2423,6 +2482,16 @@ dependencies = [
  "pollster",
  "wgpu",
  "winit",
+]
+
+[[package]]
+name = "foreplay-rehearsal"
+version = "0.1.0"
+dependencies = [
+ "bevy_math",
+ "foreplay-motion",
+ "gltf",
+ "rayon",
 ]
 
 [[package]]
@@ -2460,6 +2529,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-rumple"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+]
+
+[[package]]
 name = "foreplay-sand"
 version = "1.1.0"
 dependencies = [
@@ -2471,6 +2547,9 @@ dependencies = [
  "foreplay-anatomy",
  "foreplay-lattice",
  "foreplay-people",
+ "foreplay-persona",
+ "foreplay-polyamour",
+ "foreplay-terrain",
  "foreplay-wetness",
  "glam 0.33.12",
  "image",
@@ -2496,6 +2575,7 @@ dependencies = [
 name = "foreplay-showcase"
 version = "1.1.0"
 dependencies = [
+ "ash",
  "bevy_math",
  "bytemuck",
  "foreplay-abilities",
@@ -2505,6 +2585,7 @@ dependencies = [
  "foreplay-caves",
  "foreplay-core",
  "foreplay-crumple",
+ "foreplay-eris",
  "foreplay-fps",
  "foreplay-gameplay",
  "foreplay-iguazu",
@@ -2513,6 +2594,7 @@ dependencies = [
  "foreplay-persona",
  "foreplay-physics",
  "foreplay-quarry",
+ "foreplay-rail",
  "foreplay-render",
  "foreplay-rpg",
  "foreplay-skate",
@@ -2520,6 +2602,7 @@ dependencies = [
  "foreplay-terrain",
  "foreplay-tessera-scatter",
  "foreplay-tryst",
+ "foreplay-wetness",
  "gltf",
  "image",
  "pollster",
@@ -2608,6 +2691,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-tableau"
+version = "0.1.0"
+dependencies = [
+ "bevy_math",
+ "foreplay-anatomy",
+ "foreplay-people",
+ "foreplay-persona",
+ "image",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=910d241)",
+]
+
+[[package]]
 name = "foreplay-terrain"
 version = "1.1.0"
 dependencies = [
@@ -2643,7 +2738,7 @@ dependencies = [
  "foreplay-quarry",
  "foreplay-terrain",
  "image",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=2b7daa9)",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=cf93263)",
  "pollster",
  "serde_json",
  "wgpu",
@@ -3650,7 +3745,7 @@ dependencies = [
 [[package]]
 name = "matsynth"
 version = "0.1.0"
-source = "git+https://github.com/xirtus/Matsynth?rev=2b7daa9#2b7daa917df71b2879a85fb02d1967024017034f"
+source = "git+https://github.com/xirtus/Matsynth?rev=316e1f7cba4b2082f26c083a7bdd2e7c7ca0548f#316e1f7cba4b2082f26c083a7bdd2e7c7ca0548f"
 dependencies = [
  "image",
 ]
@@ -3658,7 +3753,7 @@ dependencies = [
 [[package]]
 name = "matsynth"
 version = "0.1.0"
-source = "git+https://github.com/xirtus/Matsynth?rev=316e1f7cba4b2082f26c083a7bdd2e7c7ca0548f#316e1f7cba4b2082f26c083a7bdd2e7c7ca0548f"
+source = "git+https://github.com/xirtus/Matsynth?rev=910d241#910d241f09a1e1876f23e8c14463eb0b35b42606"
 dependencies = [
  "image",
 ]
@@ -3675,6 +3770,14 @@ dependencies = [
 name = "matsynth"
 version = "0.1.0"
 source = "git+https://github.com/xirtus/Matsynth?rev=b2a2a9a#b2a2a9aa176b3aae912707e0d222b3fd107bd945"
+dependencies = [
+ "image",
+]
+
+[[package]]
+name = "matsynth"
+version = "0.1.0"
+source = "git+https://github.com/xirtus/Matsynth?rev=cf93263#cf93263e8f9423701ff7804c2eaa4b4dab589a84"
 dependencies = [
  "image",
 ]
@@ -3864,7 +3967,7 @@ dependencies = [
 [[package]]
 name = "neptune"
 version = "0.4.0"
-source = "git+https://github.com/xirtus/neptune?rev=33c80a93#33c80a9366cd88e33b62c62a3fd1ad6d1bc89f75"
+source = "git+https://github.com/xirtus/neptune?rev=4f86433e#4f86433e5767872b8fb1d3bc70040b52150e4e57"
 dependencies = [
  "bevy_math",
  "bytemuck",

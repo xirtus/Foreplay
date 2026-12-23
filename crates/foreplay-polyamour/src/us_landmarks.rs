@@ -215,7 +215,7 @@ mod tests {
             r = r.max((b.center.x.abs() + ext.x).max(b.center.z.abs() + ext.z));
         }
         near("dome", 2.0 * r, 135.0 * FT);
-        assert!(m.pieces.len() <= 40_000, "{} pieces", m.pieces.len());
+        assert!(m.pieces.len() <= crate::demolish::MOST, "{} pieces", m.pieces.len());
     }
 
     #[test]
@@ -315,6 +315,21 @@ mod tests {
             assert_eq!(a.pieces.len(), b.pieces.len(), "{}", l.id);
             assert_eq!(a.bounds(), b.bounds(), "{}", l.id);
             assert_eq!(a.triangles(0), b.triangles(0), "{}", l.id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod demolition {
+    /// Every DC landmark and the Statue of Liberty can be taken apart piece by piece.
+    #[test]
+    fn our_landmarks_can_be_demolished() {
+        let ours = ["washington_monument", "lincoln_memorial", "supreme_court", "jefferson_memorial", "capitol", "statue_of_liberty"];
+        for l in super::WASHINGTON.iter().chain(super::NEW_YORK.iter()).filter(|l| ours.contains(&l.id)) {
+            let m = (l.build)().unwrap();
+            if let Err(e) = crate::demolish::demolishable(&m) {
+                panic!("{}:\n{e}", l.id);
+            }
         }
     }
 }

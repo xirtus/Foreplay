@@ -15,7 +15,7 @@ commits or pictures, and no reference pictures or measured drawings in the repos
 | a low car with the engine in the middle and a tube frame | `taffeta.rs`; `georgette.rs` is a new skin over the same frame, engine and cabin |
 | a big car on a frame with a vee-eight in front, a pickup | `brocade.rs`, `corduroy.rs` (`works` has the vee-eight) |
 | a two-door with the engine in front, hardtops and coupes | `denim.rs`, `gingham.rs`, `paisley.rs` (`tailor` for the skin, `chassis::Coupe` for the shell, `hardtop::Cut` for the cabin and doors) |
-| a small or large saloon with struts or trailing arms, one exhaust | `houndstooth.rs`, `melton.rs` (`running`: `struts`, `trailing`, `single_exhaust`, `stiffen`); four framed doors are `hardtop::Cut::behind` |
+| a small or large saloon with struts or trailing arms, one exhaust | `houndstooth.rs`, `melton.rs` (`running`: `struts`, `trailing`, `single_exhaust`, `stiffen`); four framed doors are `hardtop::Cut::behind`; a door zone that reaches over the glass gives a two-door frames, see `houndstooth_v2.rs` |
 | a coupe with a pickup bed | `madras.rs`, `batik.rs` (`hardtop::Cut::bed`, `Coupe::open_back`) |
 | a two-seater with the engine behind the seats | `velvet.rs`, `charmeuse.rs` (`tailor`, `chassis::Mid`, `chassis::Coupe::outline`) |
 | doors that swing up | `damask.rs`, `charmeuse.rs` |
@@ -38,6 +38,12 @@ commits or pictures, and no reference pictures or measured drawings in the repos
    `hem` folds the edges. `rides` puts on stripes, two-tone paint, seals and bright trim.
 4. **Inside**: rails, floors, posts, crossmembers, engine, gearbox, axles, tank, exhaust, seats, dash,
    dials, wheel, pedals, casings. About 200 to 250 parts.
+   Seats: finish them `Leather`, or `Cloth` with `seat` in the name, and the grain or weave comes by itself.
+   Stitches are a mesh of their own that rides on the seat, so they crumple with it:
+   `stitch::rows(&seat, |p| (p.x - middle).abs() - 0.15, |_, n| n.y > 0.1, 0.0065)` sews both sides of the
+   line where the function is zero (metres), wherever the second function allows; then
+   `b.rides("front seat stitches ~", rows, Finish::Lining, 0.02, "front seat cushion ~")`.
+   `stitch::piping` lays a piped edge the same way. `family::chair` has both seams already.
 5. **Joints**: `weld` for sheets, `bolt` for what comes off (hinges, latches, engine mounts, axles).
 6. `weighs` and `drives` in `CAR`, from published figures.
 
@@ -55,6 +61,7 @@ back) gets a line in `odd` in `src/live/doors.rs`. A frame under a panel is call
 
 ## What went wrong before
 
+- `mat`, `carpet` or `floor` in the name of a `Cloth` part gives it a pile, `seat` the coarse weave, anything else is canvas.
 - Only `sheet`, `caged` and `lump` parts can be welded or bolted, not `rides` or `inner`.
 - A post or rail closer than about 4 cm to the skin pokes out where the skin curves.
 - A headlining needs to clear the roof bows.
@@ -67,6 +74,23 @@ back) gets a line in `odd` in `src/live/doors.rs`. A frame under a panel is call
 - Dark inside? `--expose 2.5` opens the camera; it adds no light.
 - Clippy refuses 3.14, 0.318 and other near-constants in tables.
 - Chrome on everything looks like a toy. Paint, rubber and matte black do most of the work; tyres are matte.
+
+## How it comes apart
+
+`Strip::of(&CAR)` works out by itself how a car is taken apart: from the part names, what welds and
+bolts them, and what stands in the way. Help it like this:
+
+- Use the names a mechanic would, the thing last: `front bumper cover`, `lower arm ~`, `front door glass ~`.
+  Numbers go after the thing: `crossmember 2`.
+- Make each part one that is sold on its own: cover, foam, beam and bracket, not one `bumper`.
+- Say truthfully what holds it: `bolt` for real bolts and hinges, `weld` for spot welds, `rides` for what is
+  clipped or screwed onto another part.
+- Read the result with `crumple book --car NAME`. A part that comes off at a silly moment needs its words in
+  `USUAL` in `src/strip/rules.rs`, or a line in `its_own` when only this car does it so.
+- `cargo test --release -p foreplay-crumple --test strip` takes every car apart and puts it back.
+
+A second, closer drawing of a car goes beside the first: `NAME_v2.rs`, called `NAME-v2`. It uses the lines of
+the first in `strip/rules.rs` and `live/doors.rs` until it has its own.
 
 ## On two wheels
 

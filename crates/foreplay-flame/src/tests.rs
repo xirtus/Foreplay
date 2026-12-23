@@ -48,6 +48,31 @@ fn breath_is_hottest_in_the_middle_and_ends() {
 }
 
 #[test]
+fn blasts_and_breath_move_the_shared_air() {
+    use foreplay_ground::Air;
+    let b = Blast::new(Vec3::Y, 10.0, Some(0.0), 1);
+    let mut air = Air { puffs: b.draft().to_vec(), ..Air::default() };
+    let place = [40.0, 1.0, 0.0];
+    let mut most = (0.0f32, 0.0);
+    for i in 0..600 {
+        let v = air.at(place)[0];
+        if v > most.0 {
+            most = (v, i as f32 * 1e-3);
+        }
+        air.step(1e-3);
+    }
+    // it comes when the pressure wave does, about as hard as the wave says
+    let hit = b.hit(Vec3::from(place));
+    assert!((most.1 - hit.arrival).abs() < 0.05, "{most:?} {hit:?}");
+    assert!((20.0..120.0).contains(&most.0), "{most:?}");
+    let jet = Breath { mouth: Vec3::ZERO, towards: Vec3::X, reach: 40.0, mouth_radius: 1.0, open: 1.0 };
+    let whole = jet.draft(0.0, 1.0).len();
+    let cut: usize = (0..60).map(|i| jet.draft(i as f32 / 60.0, (i + 1) as f32 / 60.0).len()).sum();
+    assert!(whole >= 8 && cut >= whole && cut < 16, "{whole} {cut}");
+    assert!(crate::draft::fire(Vec3::ZERO, 1.0, 6000.0).wind([1.0, 1.0, 0.0])[0] < 0.0, "a fire draws air in");
+}
+
+#[test]
 fn steel_heats_as_the_fire_rules_say() {
     // a bare section of 200 1/m in the standard fire is past 700 °C after a quarter of an hour
     let mut m = Member::new(200.0);
@@ -232,6 +257,58 @@ mod on_the_card {
     }
 
     #[test]
+    fn a_gust_carries_smoke_off() {
+        let Some((dev, queue)) = card() else { return eprintln!("no graphics card, not checked") };
+        let middle = |air: &foreplay_ground::Air| {
+            let mut gas = Gas::new(&dev, room());
+            let puffs = [Puff { at: Vec3::Y * 4.0, radius: 0.6, dust: 0.05, ..Puff::default() }];
+            for i in 0..30 {
+                gas.feel(air);
+                gas.step(&dev, &queue, 1.0 / 60.0, &[], if i == 0 { &puffs } else { &[] });
+            }
+            let t = texels(&dev, &queue, gas.volume().gas);
+            t.iter().enumerate().map(|(i, q)| q[3] * (i % 32) as f32 * 0.2).sum::<f32>() / t.iter().map(|q| q[3]).sum::<f32>()
+        };
+        let mut air = foreplay_ground::Air::default();
+        let still = middle(&air);
+        air.puffs.push(foreplay_ground::Puff::gust([0.0, 4.0, 0.0], 1.5, [4.0, 0.0, 0.0]));
+        let blown = middle(&air);
+        eprintln!("a gust of 4 m/s took it {} m in half a second", blown - still);
+        assert!((0.5..2.1).contains(&(blown - still)), "{still} {blown}");
+    }
+
+    #[test]
+    fn flakes_ride_the_wind_and_sink_and_burn_out() {
+        use crate::flakes::{Flake, Flakes};
+        let Some((dev, queue)) = card() else { return eprintln!("no graphics card, not checked") };
+        let mut gas = Gas::new(&dev, room());
+        gas.wind = Vec3::X * 2.0;
+        gas.wind_height = 5.0;
+        let mut flakes = Flakes::new(&dev, wgpu::TextureFormat::Rgba16Float);
+        let from = Vec3::new(0.0, 5.0, 0.0);
+        let mut new: Vec<Flake> = (0..200).map(|i| Flake::new(from, Vec3::ZERO, 0.05, 1300.0, 9.0, i as f32 / 200.0)).collect();
+        // a splinter flies on, a flake is stopped by the air
+        let throw = Vec3::Z * 10.0;
+        new.push(Flake::new(from, throw, 0.05, 300.0, 9.0, 0.5));
+        new.push(new[200]);
+        new[201].sinks = 20.0;
+        for i in 0..60 {
+            gas.step(&dev, &queue, 1.0 / 60.0, &[], &[]);
+            flakes.step(&dev, &queue, &gas, 1.0 / 60.0, if i == 0 { &new } else { &[] });
+        }
+        let raw = numbers(&dev, &queue, flakes.buffer(), new.len() * size_of::<Flake>() / 4);
+        let now: Vec<Flake> = bytemuck::cast_slice::<u32, Flake>(&raw).to_vec();
+        let mean = |k: usize| now[..200].iter().map(|f| f.at[k]).sum::<f32>() / 200.0;
+        eprintln!("after a second at {} {} {}", mean(0), mean(1), mean(2));
+        assert!((1.0..2.6).contains(&mean(0)), "goes with a wind of 2 m/s");
+        assert!((3.0..4.6).contains(&mean(1)), "sinks a metre or two");
+        // some stay carbon, others end as ash
+        let ash = now[..200].iter().map(|f| f.ash).sum::<f32>() / 200.0;
+        assert!((0.15..0.5).contains(&ash), "{ash}");
+        assert!(now[201].at[2] > 6.0 && now[200].at[2] < 3.5, "{} {}", now[201].at[2], now[200].at[2]);
+    }
+
+    #[test]
     fn dust_keeps_its_weight_and_an_empty_box_rests() {
         let Some((dev, queue)) = card() else { return eprintln!("no graphics card, not checked") };
         let mut gas = Gas::new(&dev, room());
@@ -255,4 +332,74 @@ mod on_the_card {
         eprintln!("after a second {last} kg, fallen {} m", high - low);
         assert!((last - first).abs() < 0.12 && low < high - 0.1);
     }
+}
+
+#[cfg(feature = "show")]
+#[test]
+fn the_eiffel_tower_stands_until_the_whirl_reaches_it() {
+    let mut e = crate::eiffel::Eiffel::new();
+    let dt = 1.0 / 60.0;
+    let tip = e.rest.len() - 1;
+    let mut say = String::new();
+    for i in 0..60 * 20 {
+        let t = i as f32 * dt;
+        e.whirl(t, dt);
+        e.step(t, dt);
+        let moved = e.frame.joints[tip].at - e.rest[tip];
+        if t < 3.0 {
+            // the wind alone moves the real one by a few centimetres
+            assert!(moved.length() < 0.3 && e.frame.struts.iter().all(|s| !s.parted), "it gives way cold: {moved} at {t} s");
+        }
+        if i % 60 == 0 {
+            let hot = e.frame.struts.iter().map(|s| s.heat.temperature).fold(0.0, f32::max);
+            say += &format!("{t:.0} s: tip {moved:.1}, hottest {hot:.0} K, parted {}, drops {}\n", e.frame.struts.iter().filter(|s| s.parted).count(), e.frame.drops.len());
+        }
+    }
+    println!("{say}");
+    let down = e.rest[tip].y - e.frame.joints[tip].at.y;
+    assert!(down > 20.0, "it should have come down: {down} m");
+    let aside = (e.frame.joints[tip].at - e.rest[tip]).with_y(0.0).length();
+    assert!(aside > 20.0, "it should bend over, not sink: {aside} m");
+    // the legs under the second floor are out of the fire
+    assert!(e.frame.joints[4 * 6..4 * 7].iter().zip(&e.rest[4 * 6..]).all(|(j, r)| j.at.distance(*r) < 3.0));
+}
+
+/// Needs a graphics card or a stand-in for one; says so and passes where there is none.
+#[cfg(feature = "gas")]
+#[test]
+fn a_moved_box_is_empty_and_fills_again() {
+    use crate::gas::{Gas, Room, Source};
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+        println!("no graphics card here: not checked");
+        return;
+    };
+    let (dev, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+    // bricks at work in the last step, and bricks that were wiped in it
+    let bricks = |gas: &Gas| {
+        let to = dev.create_buffer(&wgpu::BufferDescriptor { label: None, size: 8, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+        let mut enc = dev.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(gas.buffers().lists, 0, &to, 0, 8);
+        queue.submit([enc.finish()]);
+        to.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        dev.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let data = to.slice(..).get_mapped_range().unwrap();
+        let n: [u32; 2] = *bytemuck::from_bytes(&data);
+        n
+    };
+    let mut gas = Gas::new(&dev, Room::on_ground(Vec3::ZERO, Vec3::splat(32.0), 32));
+    let fire = |at: Vec3| [Source::fire(at, 3.0, 1.0)];
+    for _ in 0..4 {
+        gas.step(&dev, &queue, 1.0 / 60.0, &fire(Vec3::Y * 4.0), &[]);
+    }
+    let busy = bricks(&gas)[0];
+    assert!(busy > 0);
+    let there = Vec3::X * 500.0;
+    gas.move_to(there + gas.room().origin);
+    gas.step(&dev, &queue, 1.0 / 60.0, &fire(there + Vec3::Y * 4.0), &[]);
+    assert_eq!(bricks(&gas), [0, busy], "everything that was at work is wiped");
+    gas.step(&dev, &queue, 1.0 / 60.0, &[], &[]);
+    assert_eq!(bricks(&gas), [0, 0], "nothing comes back by itself");
+    gas.step(&dev, &queue, 1.0 / 60.0, &fire(there + Vec3::Y * 4.0), &[]);
+    assert!(bricks(&gas)[0] > 0);
 }

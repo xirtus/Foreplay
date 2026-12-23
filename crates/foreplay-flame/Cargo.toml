@@ -33,6 +33,7 @@ wgpu = { workspace = true, optional = true }
 bytemuck = { workspace = true, optional = true }
 pollster = { workspace = true, optional = true }
 image = { workspace = true, optional = true }
+foreplay-ground = { path = "../foreplay-ground" }
 foreplay-veil = { path = "../foreplay-veil", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

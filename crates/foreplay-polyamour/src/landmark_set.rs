@@ -25,9 +25,47 @@ pub struct Landmark {
     /// Year it was finished; negative = BC.
     pub year: i32,
     pub style: &'static str,
-    /// Builds it with the measures of the real building.
+    /// The drawing: the measures of the real building, ruler-straight. For measuring and for
+    /// further work on the model; what people see comes from [`Landmark::build`].
     pub build: fn() -> Result<BuildingModel, String>,
 }
+
+impl Landmark {
+    /// The building as it stands: nothing in it is quite straight, more so the older it is
+    /// ([`BuildingModel::never_flat`]).
+    pub fn build(&self) -> Result<BuildingModel, String> {
+        Ok(self.lived_in((self.build)()?))
+    }
+
+    fn lived_in(&self, mut m: BuildingModel) -> BuildingModel {
+        m.never_flat(self.id, self.year);
+        m
+    }
+
+    /// The model with large walls and floors cut into blocks, every piece a closed solid that stands or hangs on another, and with all its
+    /// real joints: what a wrecker needs. Takes seconds for the large ones, so keep the result; use
+    /// [`Landmark::build`] for looking.
+    pub fn build_solid(&self) -> Result<BuildingModel, String> {
+        let mut m = (self.build)()?;
+        m.cut_large(7.0);
+        m.make_solid(0.5);
+        Ok(self.lived_in(m))
+    }
+
+    /// The light form for seeing it from afar: the recipe's own far form when [`FAR`] lists
+    /// one, otherwise the model with only the pieces that can be seen from outside
+    /// ([`crate::landmark_far::far_of`]). Same storeys, each piece on the same storey as in the
+    /// full model, so the full pieces can be swapped in storey by storey before it breaks.
+    pub fn build_far(&self) -> Result<BuildingModel, String> {
+        match FAR.iter().find(|(id, _)| *id == self.id) {
+            Some((_, far)) => Ok(self.lived_in(far()?)),
+            None => Ok(self.lived_in(crate::landmark_far::far_of(&(self.build)()?))),
+        }
+    }
+}
+
+/// Landmarks with a far form of their own, by id.
+pub const FAR: &[(&str, fn() -> Result<BuildingModel, String>)] = &[];
 
 /// One line per set.
 pub const SETS: &[(&str, &[Landmark])] = &[
@@ -35,6 +73,7 @@ pub const SETS: &[(&str, &[Landmark])] = &[
     ("Roman", ROMAN),
     ("Iron and glass", IRON_GLASS),
     ("Woods", crate::woods_cabin::SET),
+    ("Bridges", crate::stone_bridge::SET),
     ("Desert tents", crate::caravan_tent::SET),
     ("Morocco", crate::morocco_riad::SET),
     ("Morocco kasbahs", crate::morocco_kasbah::SET),
@@ -54,6 +93,9 @@ pub const SETS: &[(&str, &[Landmark])] = &[
     ("London", crate::city_london::SET),
     ("Paris", crate::city_paris::SET),
     ("Berlin", crate::city_berlin::SET),
+    ("Giza", crate::giza_khufu::SET),
+    ("Giza, the younger pyramids", crate::giza_khafre::SET),
+    ("Giza, the Sphinx", crate::giza_sphinx::SET),
 ];
 
 /// All landmarks of all sets.

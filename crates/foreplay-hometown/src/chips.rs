@@ -12,12 +12,14 @@ use bevy_math::{IVec3, Mat3, Quat, Vec3};
 
 /// Edge of a grid cell, metres.
 const CELL: f32 = 0.5;
+/// Most cells in the grid.
+const MOST_CELLS: f32 = 1.0e6;
 const FRICTION: f32 = 0.65;
 const BOUNCE: f32 = 0.12;
-/// Metres that a bit may be pressed into something before it is moved out, and how far it is moved
-/// in a step at most.
+/// Metres that a bit may be pressed into something before it is moved out, and how fast it is moved
+/// at most, metres a second.
 const SLOP: f32 = 0.002;
-const OUT: f32 = 0.02;
+const OUT: f32 = 1.2;
 /// Fastest turn, radians a second.
 const SPIN: f32 = 45.0;
 /// Contacts of one bit that are looked at.
@@ -52,6 +54,7 @@ fn reach(axes: &Mat3, half: Vec3) -> Vec3 {
 pub(crate) struct Grid {
     lo: Vec3,
     n: IVec3,
+    cell: f32,
     solids: Vec<Solid>,
     /// The box around each solid.
     bounds: Vec<(Vec3, Vec3)>,
@@ -63,7 +66,9 @@ impl Grid {
     /// Sorts the solids into cells between `lo` and `hi`; what lies outside counts to the edge.
     pub fn fill(&mut self, lo: Vec3, hi: Vec3, solids: Vec<Solid>) {
         self.lo = lo;
-        self.n = ((hi - lo) / CELL).ceil().as_ivec3().max(IVec3::ONE);
+        // larger cells for a tower, so that they stay few enough to clear in every step
+        self.cell = CELL.max(((hi - lo).element_product() / MOST_CELLS).cbrt());
+        self.n = ((hi - lo) / self.cell).ceil().as_ivec3().max(IVec3::ONE);
         let cells = (self.n.x * self.n.y * self.n.z) as usize;
         self.start.clear();
         self.start.resize(cells + 1, 0);
@@ -102,7 +107,7 @@ impl Grid {
     }
 
     fn cell(&self, p: Vec3) -> IVec3 {
-        ((p - self.lo) / CELL).floor().as_ivec3().clamp(IVec3::ZERO, self.n - IVec3::ONE)
+        ((p - self.lo) / self.cell).floor().as_ivec3().clamp(IVec3::ZERO, self.n - IVec3::ONE)
     }
 
     /// Solids whose boxes touch the box between `lo` and `hi`, each once and in order.
@@ -252,7 +257,8 @@ impl Chip {
         };
         // thin boards must not be jumped over in one step
         let mut first: Option<(f32, usize, f32, u32)> = None;
-        for &i in near.iter() {
+        let leaps = from.distance_squared(to) > inner * inner;
+        for &i in near.iter().filter(|_| leaps) {
             let s = &a.grid.solids[i as usize];
             let back = s.axes.transpose();
             if let Some((t, k, side)) = enters(back * (from - s.center), back * (to - s.center), s.half + Vec3::splat(inner))
@@ -355,19 +361,26 @@ impl Chip {
         let touches = &touches[..count];
         let mut hardest = None;
         if count > 0 {
+            let light = 1.0 / mass;
             let sq = half * half * (mass / 3.0);
             let ease = Vec3::new(1.0 / (sq.y + sq.z), 1.0 / (sq.x + sq.z), 1.0 / (sq.x + sq.y));
-            let turn = |t: Vec3| axes * (ease * (axes.transpose() * t));
-            let heavy = |arm: Vec3, n: Vec3| 1.0 / (1.0 / mass + turn(arm.cross(n)).cross(arm).dot(n));
+            // how a blow turns it, worked out once for all its contacts
+            let spin = Mat3::from_cols(axes.x_axis * ease.x, axes.y_axis * ease.y, axes.z_axis * ease.z) * axes.transpose();
+            let turn = |t: Vec3| spin * t;
+            let heavy = |arm: Vec3, n: Vec3| 1.0 / (light + turn(arm.cross(n)).cross(arm).dot(n));
             let mut held = [(0.0f32, Vec3::ZERO); MOST];
+            let mut firm = [0.0f32; MOST];
+            for (t, f) in touches.iter().zip(&mut firm) {
+                *f = heavy(t.arm, t.n);
+            }
             let aim = touches.iter().map(|t| (-(self.v + self.w.cross(t.arm) - t.v).dot(t.n) * BOUNCE - 0.1).max(0.0)).fold(0.0, f32::max);
             for _ in 0..4 {
-                for (t, h) in touches.iter().zip(&mut held) {
+                for ((t, h), firm) in touches.iter().zip(&mut held).zip(firm) {
                     let slide = self.v + self.w.cross(t.arm) - t.v;
                     let was = h.0;
-                    h.0 = (was + (aim - slide.dot(t.n)) * heavy(t.arm, t.n)).max(0.0);
+                    h.0 = (was + (aim - slide.dot(t.n)) * firm).max(0.0);
                     let push = t.n * (h.0 - was);
-                    self.v += push / mass;
+                    self.v += push * light;
                     self.w += turn(t.arm.cross(push));
                     let slide = self.v + self.w.cross(t.arm) - t.v;
                     let along = slide - t.n * slide.dot(t.n);
@@ -377,7 +390,7 @@ impl Chip {
                         let was = h.1;
                         h.1 = (was - way * (speed * heavy(t.arm, way))).clamp_length_max(h.0 * FRICTION);
                         let push = h.1 - was;
-                        self.v += push / mass;
+                        self.v += push * light;
                         self.w += turn(t.arm.cross(push));
                     }
                 }
@@ -386,11 +399,11 @@ impl Chip {
             for t in touches {
                 out += t.n * (t.depth - SLOP - out.dot(t.n)).max(0.0);
             }
-            to += (out * 0.5).clamp_length_max(OUT);
+            to += (out * 0.5).clamp_length_max(OUT * dt);
             // crumbs of mortar and splinters keep it from rocking for ever
             if self.v.length_squared() < 0.16 && self.w.length_squared() < 4.0 {
-                self.v *= 0.92;
-                self.w *= 0.85;
+                self.v *= 1.0 - 4.8 * dt;
+                self.w *= 1.0 - 9.0 * dt;
             }
             self.v = self.v.clamp_length_max(a.fastest);
             self.w = self.w.clamp_length_max(SPIN);

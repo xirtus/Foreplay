@@ -21,7 +21,7 @@ pub const CAR: Car = Car {
 };
 
 const FORM: Form = Form { skin: body, axle: 0.800, rear: 3.543, tail: 4.590 };
-const TYRE: Tyre = Tyre { r: 0.325, wide: 0.178, bead: 0.1830, hub: 0.316, blocks: false };
+pub(crate) const TYRE: Tyre = Tyre { r: 0.325, wide: 0.178, bead: 0.1830, hub: 0.316, blocks: false };
 
 fn c(x: f32, y: f32, z: f32) -> Vec3 { FORM.c(x, y, z) }
 fn r(p: Vec3) -> Vec3 { FORM.r(p) }
@@ -296,7 +296,7 @@ fn trim(b: &mut Bench, k: &Cut) {
     b.rides("boot lock", turned(p, Vec3::NEG_Z, &[[0.0, 0.014], [0.006, 0.013], [0.008, 0.0]], 28), Finish::Chrome, 0.1, "tail panel");
 }
 
-fn wheels(b: &mut Bench) {
+pub(crate) fn wheels(b: &mut Bench) {
     // a full cover: fine rings, twelve pressed vanes, a cap with three ears left off
     let half = 0.072;
     let grow = TYRE.bead / 0.190;
@@ -321,7 +321,7 @@ fn wheels(b: &mut Bench) {
     }
 }
 
-fn cabin_parts(b: &mut Bench, k: &Cut) {
+pub(crate) fn cabin_parts(b: &mut Bench, k: &Cut) {
     let axis = Vec3::new(0.0, 0.40, -0.92).normalize();
     k.furnish(b, &Cabin {
         seat: [2.060, 0.345, 0.415],
@@ -365,11 +365,16 @@ fn cabin_parts(b: &mut Bench, k: &Cut) {
     k.console(b, &[[1.850, 0.470], [1.900, 0.488], [2.000, 0.480], [2.250, 0.462], [2.500, 0.462], [2.680, 0.470], [2.700, 0.430]], 0.080, 2.070, Finish::Black);
 }
 
+/// The engine and all that turns with it, black with coloured covers.
+pub(crate) fn power(k: &Cut, b: &mut Bench) {
+    k.coupe.works(b, 0.060, 0.88, |n, f| match n { "engine block" | "cylinder head left" | "cylinder head right" | "inlet manifold" => Finish::Black, "rocker cover left" | "rocker cover right" | "air cleaner" => Finish::Second, _ => f }, false);
+}
+
 fn make() -> (Vec<Piece>, Vec<Fix>) {
     let mut b = Bench::default();
     let k = cut();
     k.coupe.build(&mut b);
-    k.coupe.works(&mut b, 0.060, 0.88, |n, f| match n { "engine block" | "cylinder head left" | "cylinder head right" | "inlet manifold" => Finish::Black, "rocker cover left" | "rocker cover right" | "air cleaner" => Finish::Second, _ => f }, false);
+    power(&k, &mut b);
     wheels(&mut b);
     let s = k.dress(&mut b);
     face(&mut b, &s.nose);

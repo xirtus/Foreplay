@@ -1036,9 +1036,11 @@ fn dome(m: &mut BuildingModel, s: &ReichstagSpec, reach: f64) -> Result<(), Clas
         let pts: Vec<DVec3> = (0..=up as usize).map(|j| cnode(j, f64::from(i))).collect();
         m.once(tube(&pts, 0.045, 6), Stuff::PaintedSteel);
     }
+    // the hoops in lengths from rib to rib, as they are bolted
     for j in 0..=up as usize {
-        let pts: Vec<DVec3> = (0..=around).map(|i| cnode(j, f64::from(i))).collect();
-        m.once(tube(&pts, 0.04, 6), Stuff::PaintedSteel);
+        for i in 0..around {
+            m.once(tube(&[cnode(j, f64::from(i)), cnode(j, f64::from(i + 1))], 0.04, 6), Stuff::PaintedSteel);
+        }
     }
     Ok(())
 }

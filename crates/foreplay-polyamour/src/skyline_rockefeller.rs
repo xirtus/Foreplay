@@ -101,11 +101,24 @@ pub fn rockefeller(s: &RockefellerSpec) -> Result<(BuildingModel, RockefellerFac
     if s.slab_long >= s.base_long {
         return Err(SkylineError::TooSmall("base_long"));
     }
-    let mut m = BuildingModel {
-        bears: true,
-        ..Default::default()
-    };
+    // ornament and skin hang on the frame; the frame sets its own pieces bearing
+    let mut m = BuildingModel::default();
     let mut kit = Kit::default();
+    // riveted steel frame on a grid of about 27 ft (estimated from the window pitch: three
+    // windows a bay), cinder-concrete floor arches, lift banks in hollow clay tile
+    kit.frame = Some(Frame {
+        column: Stuff::Steel,
+        beam: Stuff::Steel,
+        slab: Stuff::Concrete,
+        core: Stuff::Terracotta,
+        core_bears: false,
+        grid: DVec2::splat(s.bay * 3.0),
+        origin: DVec2::new(s.slab_long * 0.5, 0.0),
+        core_share: DVec2::new(0.45, 0.3),
+        column_min: 0.3,
+        column_max: 0.8,
+        slab_thick: 0.3,
+    });
     let n = s.floors;
     let typical = (s.roof - s.ground) / (n - 1) as f64;
     let lv = levels(n, s.ground, typical);
@@ -207,6 +220,7 @@ pub fn rockefeller(s: &RockefellerSpec) -> Result<(BuildingModel, RockefellerFac
         spandrel_tint: 1.0,
         spandrel_out: -0.12,
         frame: Stuff::PaintedSteel,
+        glass: None,
     };
     let style = move |floor: usize, _e: usize, _t: &Tier| -> Floor {
         if floor == 0 {
@@ -476,7 +490,91 @@ mod tests {
             ((hi.x - lo.x) / (535.0 * FT) - 1.0).abs() < 0.03,
             "{lo} {hi}"
         );
-        assert!(m.pieces.len() <= 40_000, "{} pieces", m.pieces.len());
+        // demolish-anything: up to 60,000 pieces, 20,000 of them bearing
+        let bearing = m.pieces.iter().filter(|p| p.bears).count();
+        eprintln!("30 Rock: {} pieces, {bearing} bearing", m.pieces.len());
+        assert!(m.pieces.len() <= 60_000, "{} pieces", m.pieces.len());
+        assert!(bearing <= 20_000, "{bearing} bearing");
+    }
+
+    #[test]
+    fn rockefeller_is_made_of_its_real_pieces() {
+        let (m, _) = rockefeller(&RockefellerSpec::default()).unwrap();
+        // one storey a floor, each with its outline, and every piece on one of them
+        assert_eq!(m.storeys.len(), 66);
+        assert!(
+            m.storeys
+                .iter()
+                .all(|s| s.outline.len() >= 4 && s.height > 2.0)
+        );
+        assert!(
+            m.pieces
+                .iter()
+                .all(|p| (p.storey as usize) < m.storeys.len())
+        );
+        let boxes = m.boxes();
+        let count = |f: &dyn Fn(&crate::building_model::ModelBox) -> bool| {
+            boxes.iter().filter(|b| f(b)).count()
+        };
+        // a steel frame carries it; skin, glass and tile walls do not
+        assert!(count(&|b| b.bears && b.stuff == Stuff::Steel) > 5_000);
+        assert!(count(&|b| b.bears && b.stuff == Stuff::Concrete) > 3_000);
+        assert_eq!(count(&|b| b.bears && b.stuff == Stuff::Glass), 0);
+        assert_eq!(count(&|b| b.bears && b.stuff == Stuff::Limestone), 0);
+        assert!(count(&|b| !b.bears && b.stuff == Stuff::Terracotta) > 1_000);
+        // slabs one a bay: none longer than 9.5 m
+        for b in boxes
+            .iter()
+            .filter(|b| b.bears && b.stuff == Stuff::Concrete)
+        {
+            let w = b.half.x.max(b.half.z).max(b.half.y) * 2.0;
+            assert!(w < 9.6, "slab {w} m at {}", b.center);
+        }
+        // columns stand on something: the lowest piece of every column line reaches the ground
+        let low = boxes
+            .iter()
+            .filter(|b| b.bears && b.stuff == Stuff::Steel)
+            .map(|b| b.center.y - b.half.x.max(b.half.y).max(b.half.z))
+            .fold(f64::MAX, f64::min);
+        assert!(low < 0.5, "{low}");
+        // bearing pieces are closed solids: every edge shared by two triangles
+        let mut seen = std::collections::HashSet::new();
+        for p in m.pieces.iter().filter(|p| p.bears) {
+            if !seen.insert(p.shape) {
+                continue;
+            }
+            let mesh = &m.shapes[p.shape as usize].lods[0].mesh;
+            let key = |i: u32| {
+                mesh.vertices[i as usize]
+                    .pos
+                    .map(|c| (c * 1e4).round() as i64)
+            };
+            let mut edges = std::collections::HashMap::new();
+            for t in mesh.indices.chunks(3) {
+                for k in 0..3 {
+                    // oriented: each edge once each way round
+                    let (a, b) = (key(t[k]), key(t[(k + 1) % 3]));
+                    *edges
+                        .entry(if a < b { (a, b) } else { (b, a) })
+                        .or_insert(0) += if a < b { 1 } else { -1 };
+                }
+            }
+            let odd = edges.values().filter(|&&c| c != 0).count();
+            assert!(
+                odd == 0,
+                "shape {} ({:?}, {} tris) has {odd} open edges",
+                p.shape,
+                m.shapes[p.shape as usize].stuff,
+                mesh.indices.len() / 3
+            );
+        }
+        // every floor has steel on it
+        for fl in 0..66 {
+            assert!(
+                m.pieces.iter().any(|p| p.storey as usize == fl && p.bears),
+                "floor {fl}"
+            );
+        }
     }
 
     #[test]

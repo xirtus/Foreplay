@@ -122,7 +122,7 @@ mod tests {
     /// A driver of each of the low cars sits between seat, wheel and roof.
     #[test]
     fn drivers_fit_under_the_roof() {
-        for name in ["damask", "denim", "gingham", "paisley", "velvet", "charmeuse"] {
+        for name in ["damask", "denim", "gingham", "paisley", "velvet", "charmeuse", "cashmere", "canvas-v2", "dimity-v2", "tweed-v2", "flannel-v2"] {
             let car = foreplay_crumple::CARS.iter().find(|c| c.name == name).expect("a car of that name");
             let p = Arc::new(Pattern::new(car));
             let roof = p.bounds.1.y;

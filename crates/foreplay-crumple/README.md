@@ -43,9 +43,20 @@ not because somebody drew a dented version.
 | Velvet | yellow wedge of 1971, vee-eight behind two seats, transaxle | about 300 | 1.42 t |
 | Charmeuse | carbon two-seater in the manner of a sixties racer, doors that swing up and forward, blown vee-eight under glass | about 295 | 1.35 t |
 | Houndstooth | two-door sports saloon of the eighties, square flared arches, tall tail wing, four in a row leaning over | about 305 | 1.24 t |
+| Houndstooth-v2 | the same saloon drawn a second time from measurements: outline, glass, lamps, grille, wing, framed doors and dashboard; the first one stays | about 305 | 1.25 t |
 | Melton | long four-door saloon of the seventies, four framed doors, upright chrome grille that lifts with the hood | about 345 | 1.97 t |
 | Madras | half coupe, half pickup, 1970, split black grille, grained roof, long ribbed bed | about 315 | 1.68 t |
 | Batik | long pickup coupe of 1970, pointed nose with four lamps deep in one mouth, scooped hood | about 310 | 1.68 t |
+| Cashmere | electric saloon of 2025, 5.3 m long: battery for a floor, a motor on each axle, air springs with a pump at every wheel, steering by wire | about 390 | 2.7 t |
+
+Second, closer drawings, fitted to photographs of the real shapes; the first ones stay as they are:
+
+| Car | What was gone over again |
+|---|---|
+| Canvas-v2 | the whole outside: mask, lamps, plastic sides, doors, tailgate |
+| Dimity-v2 | the whole outside: arcs of roof, hood and wings, lamps, handles |
+| Tweed-v2 | the whole outside: grille, lamps, bumpers, brightwork, wheels |
+| Flannel-v2 | the whole outside: lamps with real bowls, grille, bumpers, side strips |
 
 The weights of Chiffon and Lame are estimates: none was ever published for cars like them. So are
 those of Hopsack and Gauze, which depend on what their builders put on the frame.
@@ -54,14 +65,21 @@ And on two wheels, in `cycles/`:
 
 | Cycle | What it is | Parts | Weight |
 |---|---|---|---|
-| Jersey | twenty-inch trick bicycle | about 55 | 12 kg |
+| Jersey | twenty-inch trick bicycle as the professionals ride it, nine-inch bars, tan-walled tyres | about 60 | 11 kg |
 | Voile | lugged steel road racer of the seventies, ten speeds, dropped bars | about 75 | 11 kg |
 | Cambric | step-through town bicycle, chain case, rack, coat net, lamps | about 85 | 20 kg |
-| Burlap | two-stroke motocrosser, early two-thousands, twin-beam alloy frame | about 115 | 100 kg |
+| Drill | four-stroke motocross racer of 2026, twin alloy spars, bronze fork tubes, plastic in layers | about 150 | 113 kg |
 | Dupioni | red vee-twin sports machine of the nineties, trellis frame, silencers under the seat | about 165 | 200 kg |
+| Habotai | the same machine gone over again panel by panel, its frame rail in plain view | about 175 | 202 kg |
 | Fringe | long-forked chopper, tall bars, laced wheels, rigid frame | about 115 | 250 kg |
 | Cheviot | big side-valve cruiser, late forties, skirted mudguards, girder fork | about 125 | 260 kg |
 | Percale | pressed-steel scooter, middle sixties, engine beside the rear wheel | about 90 | 100 kg |
+| Shantung | red racing prototype of 2026, wings, carbon forks and brakes, vee-four | about 215 | 172 kg with fuel |
+| Barathea | cream and green tourer of 1941, four cylinders in line, fringed saddle, three lamps | about 200 | 264 kg |
+| Bullion | black and purple chopper, blown vee-twin, open belt drive, 296 mm rear tyre | about 160 | 312 kg |
+| Batiste | tall bicycle: two frames one on the other, one fixed gear, no brakes | about 80 | 17 kg |
+| Tricot | wedge-shaped scooter of 1986, lamp that stands up out of its nose, digital dash | about 125 | 116 kg |
+| Moire | long, low road ship of our own: covered wheels, canopy, a round window on its vee-twin | about 190 | 236 kg |
 
 They are our own designs in the manner of their time. No badges, no names, no maker's drawings.
 
@@ -80,7 +98,8 @@ each part with its finish, its sheet thickness, its weight and its role in a cra
 How to add one: [MAKING_A_CAR.md](MAKING_A_CAR.md).
 
 A `Cycle` is a car with a `Fit`: where its rider sits, holds on and puts their feet, and the line the
-bars turn about. `Cycle::steers` says which parts turn with them.
+bars turn about. `Cycle::steers` says which parts turn with them, and `Ways` how it is parked and pedalled.
+`foreplay-gameplay` rides them all (`vehicle/cycle.rs`).
 
 A `~` in a name makes the part twice, left and right. `works.rs` holds what cars share: a vee-eight,
 bench seats, steering, bumper blades, box beams, cast wheels, the shape of a cabin, and `Loft`, a body
@@ -107,17 +126,52 @@ tests of cars like them, at 56 km/h into a wall:
 |---|---|---|---|---|
 | Brocade | 0.82 m | 0.72 m | 27 g | 27 to 33 g |
 | Corduroy | 0.73 m | 0.75 m | 33 g | 27 g |
-| Canvas | 0.53 m | 0.51 m | 41 g | |
-| Tweed | 0.71 m | 0.72 m | 30 g | |
-| Flannel, 57 km/h | 0.46 m | 0.47 m | 51 g | |
-| Gabardine, 49 km/h | 0.45 m | 0.49 m | 45 g | |
-| Dimity, 40 km/h | 0.34 m | 0.17 m | 39 g | |
+| Canvas | 0.50 m | 0.51 m | 41 g | |
+| Tweed | 0.68 m | 0.72 m | 30 g | |
+| Flannel, 57 km/h | 0.38 m | 0.47 m | 51 g | |
+| Gabardine, 49 km/h | 0.38 m | 0.49 m | 45 g | |
+| Dimity, 40 km/h | 0.30 m | 0.17 m | 39 g | |
 
-Dimity folds twice as far as it should, and we do not know why yet. The cabin peaks of these five
+The last five are the travel once the car has come back off the wall, less the 20 mm it starts away
+from it. Dimity folds nearly twice as far as it should, and we do not know why yet. Cashmere's nose
+is too soft as well (about 1.1 m in the quick crash) and is still to be tuned. The cabin peaks of these five
 are the largest of the values printed every 5 ms.
 
 It is not real time. A tenth of a second of crash takes a few minutes on four cores. It is the
 reference a quicker model is fitted to.
+
+## A drive, drawn
+
+`foreplay-physics`'s `champagne` example drives Cashmere over fourteen staggered ramps with 55 full glasses
+stacked loose on its hood, once on its active suspension and once on ordinary springs, and `crumple ride`
+draws what happened:
+
+```text
+cargo run --release -p foreplay-physics --example champagne -- a.txt active
+cargo run --release -p foreplay-crumple --features render -- ride a.txt SKY.hdr frames
+```
+
+At 5 m/s the body leans 0.13 degrees and every glass stands; on springs it leans 3 degrees and one does.
+
+## How it comes apart
+
+`strip.rs` takes any of them apart piece by piece, in the order a mechanic would, and puts it back:
+
+```rust
+let strip = Strip::of(&poplin::CAR);
+let mut job = Job::new(&strip);
+let engine = strip.find("engine block").unwrap();
+match job.take(engine) {
+    Ok(off) => {}                      // off the car: it and whatever hangs on it
+    Err(Stuck::First(l)) => {}         // these have to come off before it
+    Err(Stuck::Done) => {}             // it already is
+}
+```
+
+A `Card` is one line of the parts book: label, our own part number, page, weight, what holds it, what is in
+its way, and which way it comes out. `Strip::undo` lists the bolts, clips, glue and welds with the tool for
+each. `crumple book --car NAME` prints the whole book. Cars made elsewhere use
+`Strip::new(name, &pieces, &fixes)`.
 
 ## Pictures and films
 

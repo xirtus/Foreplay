@@ -1,0 +1,32 @@
+{
+  "id": "robe",
+  "name": "Cloak and head cloth",
+  "category": "physics",
+  "summary": "Loose clothes that hang by themselves on any posed body: a wide cloak and a square head cloth held by a cord fall, slide, fold and lean with the wind.",
+  "status": "experimental",
+  "crate": "foreplay-persona",
+  "paths": [
+    "crates/foreplay-persona/src/robe.rs"
+  ],
+  "entry": [
+    "robe::dress",
+    "robe::Dress"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [
+    "persona-people"
+  ],
+  "tags": [
+    "sandbox",
+    "cloth",
+    "clothes",
+    "desert"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "docs/design/dunes.md"
+  ],
+  "repo": "",
+  "notes": "Seen in: cargo run --release -p foreplay-sand --features app --example dune_sea -- --view people,edge --out out"
+}

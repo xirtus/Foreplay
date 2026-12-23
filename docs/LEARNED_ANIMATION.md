@@ -1,4 +1,15 @@
-# Learned character animation (plan, stage 1 and the body driver)
+# Instinct, our procedural animation system
+
+Its home is [xirtus/instinct](https://github.com/xirtus/instinct); until the code moves there it is
+the crate `foreplay-motion`, plugin `learned-motion`. It has two halves:
+
+* **Body Language**: how a body moves and shows its state, within what its joints find easy. Today:
+  gait, stance, breathing at rest, fighting, swimming, stumbling and the sense of strain
+  (`own`, `combat`, `swim`, `runout`, `comfort`). Planned: tiredness, fear and mood in every move.
+* **Muscle Memory**: what it has learned from many moves. Today: how spine, shoulders, elbows and
+  knees go with hands, feet and head (`instinct`, trained by [Rehearsal](REHEARSAL.md)). Planned:
+  how muscles flex with the work, and timing.
+
 
 Goal: characters that walk, turn, start, stop and react like people, learned
 from the motion we have, running live in Foreplay on every body Genny makes.
@@ -176,6 +187,43 @@ foot that stands too far back comes up on its ball before the hips drop. Scale t
 database by `leg_ratio` first, so strides fit the person. Genny people's toes
 now bend at the ball of the foot, so heels can lift.
 
+### Fighting (`combat.rs`)
+
+No clips. `combat::Move::new(blow, arms, target, left_leads, feet)` writes one move for the
+enemy who is there and the feet as they stand: jab, cross, hook, uppercut, overhand, knee,
+front, round and side kick, cuts at any angle, thrusts, blocks, slips, ducks, dodges and being
+hit from any side. `Move::at` gives the pose at any moment, `Move::place` how far the body has
+gone, `Move::beat` ties it to a game's wind-up, active and recovery frames.
+
+- The blow is tried and corrected until the fist, foot or edge lands on the target.
+- Power runs from the hips to the chest to the hand; feet step or turn on the ball, and stand
+  otherwise. The body travels as far as its feet carry it, instead of being pushed.
+- A sword is aimed, then the arm is solved for it: edge along the cut, second hand on the grip
+  of a great sword, wrist and forearm inside their range.
+
+In the showcase `play/combat/fight.rs` picks the blow and the target and keeps time with the
+melee rules (hit-stop included); `play/hero/fight.rs` puts it on the hero. Slots: 4 sword,
+7 fists, 8 great sword.
+
+| checked over 1,098 variants | |
+|---|---|
+| lands within | 15 cm at worst, most cuts 2 cm, punches 7 cm |
+| standing foot slides | under 3 cm/s |
+| hand or foot peak speed | punches from 9 m/s, round kick from 12, blades from 15 |
+
+Enemies are Persona people with the same moves (`play/combat/people.rs`). Limbs are planned over
+the whole move inside what joints allow (`limbs.rs`), so hips and shoulders never spin round.
+
+Missing: throws, ground fighting and shields.
+
+### Holding things (`foreplay_people::grip`)
+
+`Hands::take` puts any handle in one or both hands. The hand is measured from the drawn skin, the
+handle is laid on the palm, and every finger joint and the thumb bend until the skin touches. A
+tool only lists its handles (`Handle::stick`, `facing`, `sliding`) and where it is (`Place::InHand`
+follows the hand, `Place::At` pulls the hands to it). Checked on three people for handles 22 to
+60 mm thick: fingers within 1 mm. In the showcase the sword, great sword, rifle and pistol use it.
+
 ### Joints that never break (`joints.rs`)
 
 Whatever asks for a pose (a clip, a foot lock, a slope, a skateboard), `BodyDriver` keeps the
@@ -188,6 +236,13 @@ and the foot does not slide. Knees fold no further than flesh lets them.
 neck, shoulder, elbow, wrist, hip, knee, ankle and toes. `BodyDriver::ankles` and
 `Mover::ankles` say how far the ankles are bent, and `Ankle::is_human` checks it in tests.
 
+Arms and legs run through the same limits before feet and held hands are placed
+(`joints::hold_arm`, `hold_leg`): the further a joint is pushed the wrong way, the less it
+follows, and a hand turned too far takes its forearm along.
+
+Skin follows with dual quaternions (`foreplay_anatomy::skinning`), so a high kick or a bent elbow
+no longer folds the way plain blending does.
+
 Worst ankle bend over 14 s of standing, walking, turning, running, sprinting and stopping, on
 eight people and styles (`cargo test -p foreplay-people --test people -- --nocapture`):
 
@@ -195,6 +250,30 @@ eight people and styles (`cargo test -p foreplay-people --test people -- --nocap
 |---|---|---|---|---|---|
 | before | 86° | 78° | 105° | 108° | 2.1 to 3.2 cm/s |
 | with the limits | 45° | 50° | 33° | 38° | 2.2 to 3.3 cm/s |
+
+### A body with a sense of pain (`comfort.rs`)
+
+Every joint has a `Rule`: where it rests, how far it goes at ease, how far it goes at all, how
+stiff it is, and how a neighbour opens it up (an arm raised to the side turns further). Inside its
+ease a joint costs nothing. Past it, the cost climbs faster the further it goes, so a limb is held
+back softly and never hits a wall.
+
+`Body::reach` shares one reach over a whole chain. When a hand is pulled behind the back, the
+collarbone, chest and hips turn a little each until no joint hurts more than it must; a high kick
+tilts the hips and leans the chest away. An easy pose is not touched at all. The answer depends
+only on the pose it is given, so nothing jumps from frame to frame.
+
+The rules are data and `Body::new` takes any skeleton: `Body::human` is ours, a camel or a robot
+arm brings its own table. `BodyDriver` uses it for every person; `Body::pain` says how strained a
+joint is. To see it, the arm or leg alone on the left and the whole body on the right:
+`cargo run --release -p foreplay-showcase --example comfort_pull -- OUT_DIR behind|low|kick`.
+
+### Instinct (`instinct.rs`)
+
+A small network that is told where hips, hands, feet and head are and answers with the spine,
+collar bones, elbows and knees that go with them. `Instinct::fill` does both steps: ask it, then
+bring hands and feet exactly to their places. It is trained from a folder of animations by
+`foreplay-rehearsal`, see [REHEARSAL.md](REHEARSAL.md). No trained file ships yet.
 
 ### Running it out (`runout.rs`)
 
@@ -220,3 +299,15 @@ Search takes about 0.4 ms (18,132 rows, brute force) every third frame; a
 tree or the learned stage 2 is needed before crowds use it.
 
 Missing: slopes and stairs for the passers-by, motion that differs by mass and age.
+
+## Swimming
+
+`foreplay_motion::swim` makes front crawl, breaststroke, swimming under water,
+treading water and a flutter kick from paths of the hands and feet; no clips.
+`Swimmer::at(stroke, phase, climb, &mut moment)` gives any moment, `metres` and
+`seconds` how far and how long one loop goes. Its tests hold every joint inside
+the easy range of `comfort`, let no joint jump, and check that a crawler
+breathes above the water. In the showcase `play/hero/swimming.rs` picks the
+stroke by speed and fades between them. Look at it with
+`cargo run --release -p foreplay-showcase --example swim_stills -- OUT_DIR 2.6`
+(or `1.4`, `still`, `dive`).

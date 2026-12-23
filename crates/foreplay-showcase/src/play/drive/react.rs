@@ -119,6 +119,14 @@ impl DriveReact {
                             causal.scrape_sparks(pos, car.vel, intensity);
                         }
                     }
+                    // the scrape that comes with a hard strike throws the sparks
+                    VehicleEvent::RimStrike { joules, .. } if Some(i) == driving => out.shake += (joules / 8000.0).min(0.4),
+                    VehicleEvent::TyreBurst { pos, .. } | VehicleEvent::TyreShed { pos, .. } => {
+                        causal.impulse(pos, 0.3, ImpulseKind::ImpactDust);
+                        if Some(i) == driving {
+                            out.shake += 0.15;
+                        }
+                    }
                     VehicleEvent::Exploded { pos } => blasts.push(pos),
                     _ => {}
                 }
@@ -149,7 +157,7 @@ impl DriveReact {
                 fx.tyre_acc -= 1.0;
                 if speed > 0.4 || car.wheels.iter().any(|w| w.omega.abs() * car.spec.wheel_radius_m > 1.0) {
                     let fwd = car.forward();
-                    for w in &car.wheels {
+                    for (w, tyre) in car.wheels.iter().zip(&car.tyres) {
                         if !w.contact || !w.attached {
                             continue;
                         }
@@ -164,9 +172,10 @@ impl DriveReact {
                             let k = (speed / 8.0).min(1.0) + slip;
                             causal.tyre_contact(w.contact_point, kick, side, (r.dust.max(r.plume * 0.8) * k).min(1.2), r.mud * k, r.splash * (speed / 3.0).min(1.5), r.tint);
                         }
-                        // hard surfaces smoke when the tyre slides
-                        if w.skid > 0.35 && r.dust < 0.1 && r.splash < 0.1 {
-                            causal.tyre_smoke(w.contact_point, car.vel, w.skid);
+                        // rubber smokes when it is hot enough, thrown back off the tread
+                        if tyre.smoke > 0.03 {
+                            let thrown = -fwd * (w.omega * car.spec.wheel_radius_m - car.forward_speed()).clamp(-6.0, 6.0) * 0.35;
+                            causal.tyre_smoke(w.contact_point, car.vel + thrown, tyre.smoke);
                         }
                     }
                 }

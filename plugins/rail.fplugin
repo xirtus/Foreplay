@@ -2,11 +2,14 @@
   "id": "rail",
   "name": "Railways made of their real parts",
   "category": "world",
-  "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. A whole express steam locomotive of about 1900 with its tender: rods and valve gear that move as the real links do, and a cab with every valve and gauge. Sleeping, dining, saloon and luggage cars in varnished teak, fitted out inside: marquetry panels, buttoned velvet, laid tables, lamps, painted ceilings, beds, a piano. The whole train runs on a line that finds its own way over TerrainForge land, through cuttings, over banks and stone viaducts, with smoke and steam. It can be ridden: it runs from stop to stop or by hand, rocks on its springs, opens its doors, and people walk through every carriage while it moves; any other train can use the same system. All drawn by code, with procedural finishes and a path-traced picture tool.",
+  "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. A whole express steam locomotive of about 1900 with its tender: rods and valve gear that move as the real links do, and a cab with every valve and gauge. Sleeping, dining, saloon and luggage cars in varnished teak, fitted out inside: marquetry panels, buttoned velvet that shines along its edges, Persian carpets tied to fit, silk damask, laid tables, lamps, painted ceilings, beds, a piano. The whole train runs on a line that finds its own way over TerrainForge land, through cuttings, over banks and stone viaducts, with smoke and steam. It can be ridden: it runs from stop to stop or by hand, rocks on its springs, opens its doors, and people walk through every carriage while it moves; any other train can use the same system. Trail Island has a line round its shore with two halts and three viaducts: wait for the express, step in, walk through, or take the regulator. All drawn by code, with procedural finishes and a path-traced picture tool.",
   "status": "experimental",
   "crate": "foreplay-rail",
   "paths": [
-    "crates/foreplay-rail"
+    "crates/foreplay-rail",
+    "crates/foreplay-showcase/src/railway.rs",
+    "crates/foreplay-showcase/src/play/train.rs",
+    "crates/foreplay-audio/src/train_voice.rs"
   ],
   "entry": [
     "Alignment",
@@ -19,6 +22,10 @@
     "Running",
     "Plan",
     "Cars",
+    "Lite",
+    "Railway",
+    "IslandTrain",
+    "TrainTelemetry",
     "Works",
     "seek",
     "viaduct",
@@ -28,8 +35,12 @@
     "WheelSpec",
     "Model"
   ],
-  "used_by": [],
-  "controls": {},
+  "used_by": ["foreplay-showcase", "foreplay-metro"],
+  "controls": {
+    "F": "climb onto or down from the engine",
+    "E": "when the next train comes, the next stop, take or leave the regulator",
+    "W / S": "steam and brake at the regulator"
+  },
   "depends": [
     "crumple"
   ],
@@ -43,5 +54,5 @@
     "crates/foreplay-rail/README.md"
   ],
   "repo": "",
-  "notes": "The steam train and the subway are built on this. Not in the game yet. Tests: cargo test -p foreplay-rail."
+  "notes": "The steam train and the subway are built on this. In the game: suprasurfer_island --level trail-island --spawn station (or train, dining, sleeping, footplate). Tests: cargo test -p foreplay-rail."
 }

@@ -754,18 +754,31 @@ pub fn hair_style(person: &Person) -> HairStyle {
 /// colour of their outfit. `strands` around 20k-60k; the roots follow `skin`.
 #[must_use]
 pub fn people_hair(person: &Person, skin: &[[f32; 3]], strands: usize) -> Vec<GrownStrand> {
+    people_hair_styled(person, skin, strands, &people_params(person))
+}
+
+/// [`people_hair`] in the cut and colour of a groomed look, such as a cast
+/// member's, so that hair, brows and the paint under the hair always match.
+#[must_use]
+pub fn people_hair_styled(person: &Person, skin: &[[f32; 3]], strands: usize, look: &FaceParams) -> Vec<GrownStrand> {
     let pos: Vec<Vec3> = skin.iter().map(|&p| v3(p)).collect();
     let nrm = vertex_normals(&pos, person.triangles());
     let params = HairParams {
-        style: hair_style(person),
-        colour: v3(person.outfit.hair_color),
+        style: look.hair,
+        colour: look.hair_colour,
         grey: 0.0,
-        dark_roots: 0.0,
-        part: if person.recipe.sex > 0.5 { 0.6 } else { 0.3 },
+        dark_roots: look.dark_roots,
+        part: hair_part(person),
         strands,
         seed: person.recipe.seed as u32,
     };
     scalp().grow(&pos, &nrm, &params, person.height_m)
+}
+
+/// Where a person parts their hair ([`HairParams::part`]).
+#[must_use]
+pub fn hair_part(person: &Person) -> f32 {
+    if person.recipe.sex > 0.5 { 0.6 } else { 0.3 }
 }
 
 /// Persona's skin, hair and iris settings for a person, for its skin shader
