@@ -7,14 +7,19 @@
 pub mod bake;
 pub mod building;
 pub mod car;
+mod cartoon;
+pub mod coach;
 #[cfg(feature = "play")]
 pub mod cook;
 #[cfg(feature = "play")]
 pub mod draw;
 pub mod framing;
 pub mod goods;
+pub mod grand;
+pub mod laying;
 pub mod letters;
 pub mod line;
+mod mezzanine;
 #[cfg(feature = "play")]
 pub mod pack;
 pub mod parked;
