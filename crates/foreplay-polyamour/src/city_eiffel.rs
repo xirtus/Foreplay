@@ -532,7 +532,7 @@ pub fn eiffel_tower(s: &EiffelSpec) -> Result<BuildingModel, ClassicalError> {
 /// arch rib, deck plank and rail its own closed piece of puddled iron (about 40,000 pieces), with
 /// the rivet heads kept on the member they hold. [`eiffel_tower`] stays the light far version.
 pub fn eiffel_tower_pieces(s: &EiffelSpec) -> Result<BuildingModel, ClassicalError> {
-    Ok(crate::city_street::apart(&eiffel_tower(s)?))
+    Ok(crate::take_apart::apart(&eiffel_tower(s)?))
 }
 
 #[cfg(test)]
@@ -573,7 +573,7 @@ mod tests {
         assert!(m.pieces.len() > 20_000 && m.pieces.len() <= 60_000, "{} pieces", m.pieces.len());
         let mut open = 0;
         for s in &m.shapes {
-            let f = crate::city_street::solid_fault(&s.lods[0].mesh);
+            let f = crate::take_apart::solid_fault(&s.lods[0].mesh);
             assert_eq!(f.lumps, 1, "a piece holds several parts");
             open += usize::from(f.open_edges > 0);
         }
