@@ -59,11 +59,11 @@ struct View {
 }
 
 /// The house `seconds` after an iron ball on a chain starts its swing at the front corner.
-fn smash(b: &Building, seconds: f32) -> HouseMesh {
+fn smash(b: &Building, seconds: f32, grass: f32) -> HouseMesh {
     use foreplay_hometown::ground::Ground;
     use foreplay_hometown::wreck::{Limb, Wreck};
     let clock = std::time::Instant::now();
-    let h = breakable(b, Detail::for_building(b));
+    let h = breakable(b, Detail::for_building(b), grass);
     let mut w = Wreck::new(h.frame.clone(), Ground::around(b), 1.0 / 60.0);
     println!(
         "{} parts, {} of them outside, {} joints made stronger to stand",
@@ -72,22 +72,24 @@ fn smash(b: &Building, seconds: f32) -> HouseMesh {
         w.reinforced
     );
     let (lo, hi, top) = b.extent();
-    let aim = Vec3::new(hi[0] as f32 - 2.2, lo[1] as f32, top as f32 * 0.42);
-    let ball = |t: f32| {
-        // in through the front, out again
-        let reach = (t * 3.2).sin() * 3.4 - 1.2;
-        aim + Vec3::new(-0.5 * reach, reach, 0.10 * reach * reach)
-    };
-    let swing = std::f32::consts::PI / 3.2;
+    // every swing goes in through the front and out through the side, the next one higher
+    let swing = 0.9;
+    let blows = [0.20f32, 0.42, 0.66].map(|k| top as f32 * k);
     let limb = |t: f32| {
-        let at = ball(t.min(swing));
+        let k = ((t / swing) as usize).min(blows.len() - 1);
+        let u = (t / swing - k as f32).min(1.0) * 2.0 - 1.0;
+        let at = Vec3::new(
+            hi[0] as f32 - 1.6 + 5.0 * u,
+            lo[1] as f32 + 1.2 + 4.2 * u,
+            blows[k] + 1.6 * u * u,
+        );
         (at, at + Vec3::Z * 0.02)
     };
     let (a, z) = limb(0.0);
     w.add_limb(Limb {
         a,
         b: z,
-        radius: 0.8,
+        radius: 1.0,
     });
     let steps = (seconds * 60.0) as usize;
     for i in 1..=steps {
@@ -139,7 +141,7 @@ fn main() {
     );
     let blow: f32 = get("--smash", "0").parse().unwrap();
     if blow > 0.0 {
-        mesh = smash(&b, blow);
+        mesh = smash(&b, blow, get("--grass", "0").parse().unwrap());
     }
     if args.iter().any(|a| a == "--street") {
         neighbours(&b, &mut mesh);
@@ -250,6 +252,12 @@ fn view(b: &Building, name: &str) -> View {
         "corner" => open(
             Vec3::new(hi[0] + 7.5, lo[1] - 11.0, 2.4),
             Vec3::new(c.x + 1.0, lo[1] + 1.5, top * 0.55),
+            52.0,
+            vec![],
+        ),
+        "hit" => open(
+            Vec3::new(hi[0] + 6.0, lo[1] - 9.0, 2.2),
+            Vec3::new(hi[0] - 2.2, lo[1] + 0.5, top * 0.44),
             52.0,
             vec![],
         ),

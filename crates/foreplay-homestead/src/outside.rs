@@ -98,9 +98,10 @@ fn plain(p: &Part) -> (Look, [f32; 3]) {
     }
 }
 
-/// Every piece of the outside that can come off.
+/// Every piece of the outside that can come off. `grass`: blades per square metre of the lawn
+/// that is drawn with it.
 #[must_use]
-pub fn outside(b: &Building) -> Outside {
+pub fn outside(b: &Building, grass: f32) -> Outside {
     let mut m = HouseMesh::default();
     for s in 0..b.storeys.len() {
         for w in 0..b.storeys[s].walls.len() {
@@ -120,7 +121,7 @@ pub fn outside(b: &Building) -> Outside {
     roof::roofs(b, &mut m);
     dress::chimney(b, &mut m);
     let garden = m.pieces.len();
-    yard::yard(b, 0.0, &mut m);
+    yard::yard(b, grass, &mut m);
 
     let boxes = boxes(&m);
     let mut out = Outside::default();
@@ -154,10 +155,10 @@ pub fn outside(b: &Building) -> Outside {
     out
 }
 
-/// The frame of the house with its outside, joined and standing.
+/// The frame of the house with its outside, joined and standing. See [`outside`] for `grass`.
 #[must_use]
-pub fn breakable(b: &Building, detail: Detail) -> Breakable {
-    let outside = outside(b);
+pub fn breakable(b: &Building, detail: Detail, grass: f32) -> Breakable {
+    let outside = outside(b, grass);
     let exterior: HashSet<Id> = b
         .storeys
         .iter()

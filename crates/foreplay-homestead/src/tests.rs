@@ -155,7 +155,7 @@ fn the_outside_hangs_on_the_house() {
             seed,
             ..HouseBrief::new(form)
         });
-        let h = breakable(&b, Detail::for_building(&b));
+        let h = breakable(&b, Detail::for_building(&b), 0.0);
         let m = &h.outside.mesh;
         let mut part = vec![usize::MAX; m.pieces.len()];
         for (k, &p) in h.outside.piece.iter().enumerate() {
