@@ -125,6 +125,9 @@ struct Frame {
     snow_shadow_settings: [f32; 4],
 }
 
+/// Room for the bones of a herd.
+const WILDLIFE_BONES: usize = 320;
+
 struct Uploaded {
     vertex: wgpu::Buffer,
     index: wgpu::Buffer,
@@ -252,6 +255,11 @@ pub struct Graphics {
     patch_wind: Vec3,
     wind_poses: Vec<HornbeamWindPose>,
     wind_buffer: wgpu::Buffer,
+    /// Animals: their skins, and where their bones start in the wind buffer.
+    wildlife: Vec<Uploaded>,
+    wildlife_bones: u64,
+    /// Where the places they touch start in that buffer, and how many animals.
+    wildlife_contacts: [f32; 2],
     frame_group: wgpu::BindGroup,
     material_group: wgpu::BindGroup,
     mud_coating: wgpu::Texture,
@@ -1011,9 +1019,10 @@ impl Graphics {
             mapped_at_creation: false,
         });
         let wind_rig = world.hero.wind_rig.clone();
+        let wind_joints = wind_rig.joint_count();
         let wind_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Rainline hornbeam joint transforms"),
-            size: ((wind_rig.joint_count() + world.hero.patch_rig.joint_count())
+            size: ((wind_rig.joint_count() + world.hero.patch_rig.joint_count() + WILDLIFE_BONES)
                 * std::mem::size_of::<HornbeamWindPose>()) as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -1055,7 +1064,7 @@ impl Graphics {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
-                    visibility: wgpu::ShaderStages::VERTEX,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     count: None,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Storage { read_only: true },
@@ -1439,6 +1448,10 @@ impl Graphics {
             patch_wind: world.hero.patch_wind,
             wind_poses: Vec::new(),
             wind_buffer,
+            wildlife: Vec::new(),
+            wildlife_contacts: [0.0; 2],
+            wildlife_bones: ((wind_joints + world.hero.patch_rig.joint_count())
+                * std::mem::size_of::<HornbeamWindPose>()) as u64,
             frame_group,
             material_group,
             mud_coating,
@@ -1688,6 +1701,52 @@ impl Graphics {
                 "Snow impact density surface",
             )
         });
+    }
+
+    /// Puts animals into the world. `bones` is how many they have together.
+    pub(super) fn set_wildlife(&mut self, skins: &[Mesh], bones: usize) {
+        self.wildlife_contacts = [0.0; 2];
+        self.wildlife = if bones + 3 * skins.len() > WILDLIFE_BONES {
+            eprintln!("Rainline: {bones} animal bones are more than {WILDLIFE_BONES}");
+            Vec::new()
+        } else {
+            let first = self.wildlife_bones / std::mem::size_of::<HornbeamWindPose>() as u64;
+            self.wildlife_contacts = [(first + bones as u64) as f32, skins.len() as f32];
+            skins
+                .iter()
+                .map(|skin| {
+                    // Every skin counts its bones from the start of the buffer.
+                    let first = (self.wildlife_bones
+                        / std::mem::size_of::<HornbeamWindPose>() as u64)
+                        as u32;
+                    let mut vertices = skin.vertices.clone();
+                    for v in &mut vertices {
+                        v.hinge_axis += first;
+                    }
+                    Uploaded::buffers(&self.device, &vertices, &skin.indices, "Rainline animal")
+                })
+                .collect()
+        };
+    }
+
+    /// Moves every bone of the animals, a turn and a shift from rest, and then
+    /// for each animal its middle and its hooves.
+    pub(super) fn pose_wildlife(&self, poses: &[([f32; 4], [f32; 4])]) {
+        if self.wildlife.is_empty() {
+            return;
+        }
+        let poses: Vec<_> = poses
+            .iter()
+            .map(|&(rotation, translation)| HornbeamWindPose {
+                rotation,
+                translation,
+            })
+            .collect();
+        self.queue.write_buffer(
+            &self.wind_buffer,
+            self.wildlife_bones,
+            bytemuck::cast_slice(&poses),
+        );
     }
 
     pub(super) fn set_walk_body(&mut self, mesh: &Mesh) {
@@ -1986,6 +2045,9 @@ impl Graphics {
         {
             seasonal.draw(pass);
         }
+        for animal in &self.wildlife {
+            animal.draw(pass);
+        }
         if let Some(ledge) = &self.snow_ledge {
             ledge.mesh.draw(pass);
         }
@@ -2103,7 +2165,12 @@ impl Graphics {
                     self.lamina_material[1],
                     self.lamina_material[2],
                 ],
-                wind: [self.wind_rig.strength(), 0.0, 0.0, 0.0],
+                wind: [
+                    self.wind_rig.strength(),
+                    self.wildlife_contacts[0],
+                    self.wildlife_contacts[1],
+                    0.0,
+                ],
                 k10: self
                     .mud_vehicle
                     .as_ref()
@@ -4056,6 +4123,7 @@ struct Live {
     contact_play: Option<ContactPlay>,
     foot_review: Option<FootReview>,
     foot_review_resumed: bool,
+    wildlife: Option<super::wildlife::Wildlife>,
 }
 
 pub(super) fn reach_view() -> View {
@@ -4710,6 +4778,10 @@ impl Live {
             .deep_snow
             .as_ref()
             .map_or(first_person, |snow| snow.render_camera(first_person));
+        if let Some(wild) = &mut self.wildlife {
+            wild.frame(dt, Some(camera.eye));
+            self.graphics.pose_wildlife(&wild.poses());
+        }
         let precipitation_weather = self.live_precipitation_weather();
         self.graphics
             .set_precipitation_weather(precipitation_weather);
@@ -4858,6 +4930,15 @@ impl App {
         } else {
             None
         };
+        // The deer stay out of reviews, which compare pictures.
+        let quiet = self.foot_review.is_none()
+            && contact_play.as_ref().is_none_or(|play| play.review.is_none());
+        let wildlife = quiet
+            .then(|| super::wildlife::Wildlife::new(&self.world))
+            .and_then(|wild| wild.map_err(|error| eprintln!("Rainline: {error}")).ok());
+        if let Some(wild) = &wildlife {
+            graphics.set_wildlife(&wild.meshes, wild.bones());
+        }
         let now = Instant::now();
         let mut live = Live {
             window,
@@ -4885,6 +4966,7 @@ impl App {
             contact_play,
             foot_review: self.foot_review.take(),
             foot_review_resumed: false,
+            wildlife,
         };
         let first = road::route()?.first().copied().ok_or("empty road route")?;
         live.set_view(View {

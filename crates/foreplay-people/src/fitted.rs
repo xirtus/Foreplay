@@ -282,7 +282,7 @@ impl Fitted {
                 o.edge.push(e.max(0.0));
                 // a cup is lined, and stands a little off the fold under the breast
                 let lined = if f.bodice.is_some_and(|b| b.cups.is_some()) && p.y > m.waist { 0.0032 } else { 0.0 };
-                o.off.push((f.thick + lined * 0.6) * smooth(-0.0005, 0.0025, e) + 0.0010 + lined * 0.4 + f.loose * hang);
+                o.off.push((f.thick + lined * 0.6) * smooth(-0.0005, 0.0025, e) + 0.0018 + lined * 0.4 + f.loose * hang);
                 at.len() as u32 - 1
             };
             let mut poly: Vec<u32> = vec![];
@@ -431,7 +431,7 @@ impl Fitted {
     pub fn tuck(&self, skin: &mut [Vec3], under: f32) {
         let out = normals(skin, &self.skin_tris);
         for ((p, n), c) in skin.iter_mut().zip(out).zip(&self.cover) {
-            *p -= n * (under * smooth(-0.001, 0.011, *c));
+            *p -= n * (under * smooth(-0.004, 0.030, *c));
         }
     }
 

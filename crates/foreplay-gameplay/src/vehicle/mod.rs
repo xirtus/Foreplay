@@ -286,6 +286,8 @@ pub struct Vehicle {
     /// How cars leave a hard crash with each other: 0 as the metal alone has it, 1 like in a film,
     /// the corner that was hit thrown into the air.
     pub drama: f32,
+    /// Nobody looks at it closely: its metal is followed in coarser steps when it crashes.
+    pub far: bool,
     pub time: f32,
     shift_timer: f32,
     target_gear: i8,
@@ -295,6 +297,11 @@ pub struct Vehicle {
     tyre: Arc<PartMesh>,
     rim: Arc<PartMesh>,
     cam_eye: Vec3,
+    /// Where a head on a belted body is thrown, against the seat (m, world), how fast, and the
+    /// speed of the car a tick ago.
+    lurch: Vec3,
+    lurch_speed: Vec3,
+    was_going: Vec3,
     tick: u32,
     smoke_sent: bool,
     fire_sent: bool,
@@ -459,6 +466,7 @@ impl Vehicle {
             airborne_time: 0.0,
             trauma: 0.0,
             drama: 0.6,
+            far: false,
             time: 0.0,
             shift_timer: 0.0,
             target_gear: 1,
@@ -468,6 +476,9 @@ impl Vehicle {
             tyre,
             rim,
             cam_eye: pos - fwd * 7.0 + Vec3::Y * 2.5,
+            lurch: Vec3::ZERO,
+            lurch_speed: Vec3::ZERO,
+            was_going: Vec3::ZERO,
             tick: 0,
             smoke_sent: false,
             fire_sent: false,
@@ -690,6 +701,7 @@ impl Vehicle {
         self.time += dt;
         self.trauma = (self.trauma - dt * 1.15).max(0.0);
         self.step_scraps(world, dt);
+        self.step_dangling(world, dt);
         if self.crashing() {
             // the parts are the car until the metal has stopped folding
             self.step_crash(world);
@@ -2284,15 +2296,45 @@ impl Vehicle {
     /// Mirrors `chase_camera_eye_and_target`: speed-reactive distance & FOV,
     /// terrain clearance, crash trauma shake; plus eye smoothing.
     fn update_camera(&mut self, world: &dyn WorldQuery, dt: f32) {
+        self.step_lurch(dt);
         let ff = Vec3::new(self.forward().x, 0.0, self.forward().z).normalize_or(Vec3::Z);
         let sp = (self.vel.length() / self.spec.top_speed_mps).clamp(0.0, 1.0);
         let want = self.pos - ff * lerp(6.6, 8.4, sp) + Vec3::Y * lerp(2.35, 2.8, sp);
         let k = 1.0 - (-6.0 * dt).exp();
+        // (it goes along with the car, or at speed it falls metres behind)
+        self.cam_eye += self.vel * (dt * 0.7);
         self.cam_eye += (want - self.cam_eye) * k;
         let g = world.ground_below(self.cam_eye + Vec3::Y * 2.0);
         if self.cam_eye.y < g + 0.85 {
             self.cam_eye.y = g + 0.85;
         }
+    }
+
+    /// The body goes on when the car does not: the belt gives a little, then catches it hard.
+    fn step_lurch(&mut self, dt: f32) {
+        /// Natural frequency of a body on its belt (rad/s), how far it goes before the belt is
+        /// taut (m), and its damping.
+        const LOOSE: f32 = 14.0;
+        const TAUT: f32 = 0.15;
+        const DAMPED: f32 = 0.55;
+        let lost = self.was_going - self.vel;
+        self.was_going = self.vel;
+        // set down elsewhere, or set going by somebody: nobody feels that
+        if lost.length() > 25.0 {
+            return;
+        }
+        self.lurch_speed += lost;
+        let tight = 1.0 + self.lurch.length_squared() / (TAUT * TAUT);
+        self.lurch_speed -= self.lurch * (LOOSE * LOOSE * tight * dt);
+        self.lurch_speed *= 1.0 / (1.0 + 2.0 * DAMPED * LOOSE * tight.sqrt() * dt);
+        self.lurch = (self.lurch + self.lurch_speed * dt).clamp_length_max(0.6);
+    }
+
+    /// How far the head of a belted driver is thrown out of its place right now (m, world):
+    /// a few centimetres under braking, half a metre when the car hits a wall at 40 mph.
+    #[must_use]
+    pub fn lurch(&self) -> Vec3 {
+        self.lurch
     }
 
     /// Chase camera pose for `ChaseCamera` style follow.

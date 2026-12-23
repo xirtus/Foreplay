@@ -98,7 +98,7 @@ impl Spider {
             b.weld(n, "frame rail ~", half[0] + rw + 0.03, 0.025, 16.0);
         }
         // arms that carry the body: from the rail out to the sill
-        for (i, x) in [w + 0.10, 0.5 * (w + self.post) + 0.10, rx - 0.56].into_iter().enumerate() {
+        for (i, x) in [(w + 0.10).max((self.hinge - 0.10).min(w + 0.20) + 0.02), 0.5 * (w + self.post) + 0.10, rx - 0.56].into_iter().enumerate() {
             let (p, q) = (y_in(x), self.edge(x, fl + 0.02, 0.115));
             let q = Vec3::new(q.x.max(p.x + 0.05), fl - 0.022, q.z);
             let n = format!("body arm {} ~", i + 1);
@@ -214,7 +214,12 @@ impl Spider {
         b.stage = 4;
         let crank = c(self.form.axle + set, 0.0, up);
         motor(b, |d| crank + d * size, size * size * size * light, skip, paint);
-        let g0 = self.form.axle + set + 0.29 * size;
+        self.gears(b, self.form.axle + set + 0.29 * size, up, size);
+    }
+
+    /// The gearbox from `g0` back, and what engine and gearbox stand on.
+    pub fn gears(&self, b: &mut Bench, g0: f32, up: f32, size: f32) {
+        let c = |x: f32, y: f32, z: f32| self.c(x, y, z);
         let g1 = self.wall + 0.46;
         b.lump("gearbox", turned(c(g0, 0.0, up - 0.015), -Vec3::Z, &[[0.0, 0.0], [0.0, 0.165], [0.10, 0.155], [0.19, 0.115], [0.44, 0.095], [0.50, 0.070], [g1 - g0, 0.052], [g1 - g0, 0.0]], 36), Finish::Alloy, 44.0 * size * size, "engine");
         b.bolt("engine block", "front crossmember", c(self.form.axle + 0.03, 0.14, self.rails[0][1] - 0.02), 150.0);
@@ -243,8 +248,8 @@ impl Spider {
             b.bolt_once("battery", "battery tray", c(w - x, -0.40, self.cowl - 0.322), 9.0);
         }
         for s in [-1.0f32, 1.0] {
-            b.bolt_once("radiator", "radiator support", c(self.front + 0.02, s * half, rt), 6.0);
-            b.bolt_once("radiator", "radiator support", c(self.front + 0.02, s * half, rb), 6.0);
+            b.bolt_once("radiator", "radiator support", c(self.front + 0.02, s * half, rt), 16.0);
+            b.bolt_once("radiator", "radiator support", c(self.front + 0.02, s * half, rb), 16.0);
         }
     }
 
@@ -361,7 +366,7 @@ impl Spider {
         b.stage = 3;
         b.lump("fuel tank", boxed(mid, half, 0.03).with(&Mesh::tube(&path(&[mid + Vec3::Y * half[1] * 0.8, mid.lerp(filler, 0.5) + Vec3::Z * 0.02, filler], 0.015), 0.024, 16)), Finish::Black, kg, "fuel tank");
         for s in [-0.6, 0.6] {
-            b.bolt("fuel tank", on, mid + Vec3::new(half[0] * 0.6, half[1], half[2] * s), 15.0);
+            b.bolt("fuel tank", on, mid + Vec3::new(half[0] * 0.6, half[1], half[2] * s), 32.0);
         }
     }
 }
@@ -552,7 +557,7 @@ pub(crate) fn headlamp(b: &mut Bench, p: Vec3, d: Vec3, deep: f32, on: &str) {
         let flute = 0.0007 * (q * cs * TAU / 0.0085).sin() * ease(0.0865, 0.078, q);
         Vec3::new(0.024 - 2.6 * q * q + flute, q * cs, q * sn)
     }).turned(Quat::from_rotation_z(PI * 0.5)).turned(Quat::from_rotation_arc(Vec3::Y, d)).moved(p);
-    b.rides("headlamp lens ~", glass, Finish::LampGlass, 0.5, on);
+    b.rides("headlamp lens ~", glass, Finish::Fluted, 0.5, on);
     b.rides("headlamp ring ~", turned(p, d, &[[-0.012, 0.1015], [0.004, 0.1010], [0.012, 0.0970], [0.015, 0.0915], [0.010, 0.0870], [0.002, 0.0860]], 90), Finish::Chrome, 0.3, on);
 }
 
@@ -652,6 +657,45 @@ pub(crate) fn tub(b: &mut Bench, s: &Bucket, floor: f32, piping: Finish) {
     b.lump("seat shell ~", boxed(Vec3::new(s.front.x, 0.5 * (top + low), s.front.z - deep), [s.wide * 0.88, 0.5 * (top - low), deep * 0.86], 0.02), Finish::Black, s.kg * 0.4, "seat ~");
     let run = |y: f32| boxed(Vec3::new(s.front.x + y, floor + 0.012, s.front.z - 0.23), [0.013, 0.010, 0.25], 0.004);
     b.inner("seat runner ~", run(s.wide * 0.72).with(&run(-s.wide * 0.72)), Finish::Steel, 1.5, "seat ~");
+}
+
+/// A slim curved blade from corner to corner; `l` are its places on the left half, (x, y), from the
+/// corner inward.
+pub(crate) fn blade(b: &mut Bench, f: &Form, name: &str, l: &[[f32; 2]], z: f32, skin: &str) {
+    let mut line: Vec<Vec3> = l.iter().map(|p| f.c(p[0], p[1], z)).collect();
+    line.extend(l.iter().rev().skip(1).map(|p| f.c(p[0], -p[1], z)));
+    let line = path(&line, 0.012);
+    let section: Vec<Vec2> = (0..28).map(|i| { let (s, k) = (i as f32 / 28.0 * TAU).sin_cos(); Vec2::new(0.019 * s.signum() * s.abs().powf(0.9), 0.041 * k.signum() * k.abs().powf(0.9)) }).collect();
+    let end = |t: f32| { let e = (t.min(1.0 - t) / 0.035).min(1.0); 0.55 + 0.45 * (1.0 - (1.0 - e).powi(2)).max(0.0).sqrt() };
+    let m = Mesh::sweep(&line, &section, true, false, |_| Vec3::Y, end);
+    b.sheet(name, m, Finish::Chrome, 2.2, 7.0, &hot());
+    b.weld(name, &format!("{name} bracket ~"), 0.07, 0.03, 14.0);
+    b.weld(name, skin, 0.10, 0.08, 3.0);
+}
+
+/// The roof folded away under a buttoned cover on the deck panel, from `x0` to `x1`, `high` at its
+/// fullest.
+pub(crate) fn roof_bag(b: &mut Bench, f: &Form, [x0, x1]: [f32; 2], half: f32, high: f32) {
+    let long = x1 - x0;
+    let lie = |x: f32, y: f32| {
+        let (u, v) = (((x - x0) / long).clamp(0.0, 1.0), (y.abs() / half).min(1.0));
+        let swell = (1.0 - (1.0 - u).powi(4)) * (1.0 - u.powi(5)) * (1.0 - v.powi(8)).max(0.0).sqrt();
+        f.top(x.max(x0 + 0.005), y.abs(), 0.0).y + 0.004 + (high + 0.005 * (y * 23.0 + 4.0 * u).sin() + 0.003 * (y * 61.0 - 9.0 * u).sin()) * swell
+    };
+    let edge = |w: f32| 0.020 * w.powi(6);
+    let cover = Mesh::grid(64, 160, |s, t| {
+        let (y, w) = (half * (2.0 * t - 1.0), 2.0 * t - 1.0);
+        let lap = 0.10;
+        let x = x0 + (long - 0.005) * ((s - lap) / (1.0 - lap)).max(0.0) - edge(w);
+        Vec3::new(y, lie(x, y) - 0.070 * ((lap - s) / lap).max(0.0), f.axle - x)
+    });
+    b.rides("roof cover", cover.both(), Finish::Cloth, 14.0, "deck panel");
+    let studs = (0..9).fold(Mesh::default(), |m, i| {
+        let y = half * 0.2375 * (i as f32 - 4.0);
+        let x = x1 - 0.016 - edge(y / half);
+        m.with(&turned(Vec3::new(y, lie(x, y), f.axle - x), Vec3::Y, &[[0.0, 0.0085], [0.003, 0.0075], [0.0045, 0.0]], 20))
+    });
+    b.rides("roof cover studs", studs, Finish::Chrome, 0.1, "deck panel");
 }
 
 /// The roof folded away under its lid: three bows and the cloth rolled round them.

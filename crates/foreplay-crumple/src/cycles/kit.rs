@@ -663,7 +663,7 @@ pub(crate) fn headlamp(b: &mut Bench, c: Vec3, d: Vec3, r: f32, shell: Finish, o
         // upright flutes in the glass
         Vec3::new(0.008 + 0.10 * r * (1.0 - a * a) + 0.0007 * (y * 520.0).sin() * ease(0.95, 0.8, a), a * r * 0.95 * k, y)
     }).weld(1e-6).thick(0.003));
-    b.rides("headlamp glass", glass.turned(Quat::from_rotation_arc(Vec3::X, d.normalize())).moved(c), Finish::LampGlass, 0.3, on);
+    b.rides("headlamp glass", glass.turned(Quat::from_rotation_arc(Vec3::X, d.normalize())).moved(c), Finish::Fluted, 0.3, on);
 }
 
 /// A handlebar grip of rubber from `a` out to `b`, ribbed.

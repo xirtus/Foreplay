@@ -450,3 +450,47 @@ fn the_base_body_is_plain_skin_with_nothing_painted_on() {
     assert!(p.regions().iter().all(|r| matches!(r, Region::Skin | Region::Hair)));
     assert!(p.outfit.barefoot);
 }
+
+#[test]
+fn hands_hang_in_line_with_the_forearm() {
+    let p = Person::new(&PersonRecipe::woman(4, 1.68, 62.0)).unwrap();
+    let mats = p.bone_matrices(&Motion::Idle.pose(&p.anatomy, 0.0)).unwrap();
+    let at = |name: &str| -> [f32; 3] {
+        let i = foreplay_anatomy::pose::bone_index(&p.anatomy, name).unwrap();
+        let (m, h) = (&mats[i], p.anatomy.bones()[i].head);
+        std::array::from_fn(|r| m[r][0] * h[0] + m[r][1] * h[1] + m[r][2] * h[2] + m[r][3])
+    };
+    for s in ["L", "R"] {
+        let [elbow, wrist, knuckle] =
+            ["ulna", "carpal_proximal", "finger_proximal_3"].map(|b| at(&format!("{b}.{s}")));
+        // Seen from the side: how far each leans forward, degrees.
+        let lean = |a: [f32; 3], b: [f32; 3]| (b[2] - a[2]).atan2(a[1] - b[1]).to_degrees();
+        let bend = lean(wrist, knuckle) - lean(elbow, wrist);
+        assert!((-25.0..5.0).contains(&bend), "{s}: the hand is cocked {bend} degrees");
+    }
+}
+
+#[test]
+fn the_wrist_joint_sits_inside_the_wrist() {
+    for recipe in [PersonRecipe::woman(4, 1.68, 62.0), PersonRecipe::man(5, 1.80, 80.0)] {
+        let p = Person::new(&recipe).unwrap();
+        let head = |b: &str| {
+            let i = foreplay_anatomy::pose::bone_index(&p.anatomy, b).unwrap();
+            p.anatomy.bones()[i].head
+        };
+        let (elbow, wrist) = (head("ulna.L"), head("carpal_proximal.L"));
+        // The arm lies along X here. A ring of skin just above the wrist.
+        let x = wrist[0] - 0.12 * (wrist[0] - elbow[0]);
+        let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for q in p.body.rest_positions.iter().filter(|q| (q[0] - x).abs() < 0.01) {
+            for k in 0..2 {
+                lo[k] = lo[k].min(q[k + 1]);
+                hi[k] = hi[k].max(q[k + 1]);
+            }
+        }
+        for k in 0..2 {
+            let off = 0.5 * (lo[k] + hi[k]) - wrist[k + 1];
+            assert!(off.abs() < 0.012, "the wrist joint is {off} m off the middle");
+        }
+    }
+}

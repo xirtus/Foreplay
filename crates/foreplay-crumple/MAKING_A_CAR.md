@@ -45,6 +45,10 @@ commits or pictures, and no reference pictures or measured drawings in the repos
    line where the function is zero (metres), wherever the second function allows; then
    `b.rides("front seat stitches ~", rows, Finish::Lining, 0.02, "front seat cushion ~")`.
    `stitch::piping` lays a piped edge the same way. `family::chair` has both seams already.
+   Lamps: a headlamp is a `Mirror` bowl, a bulb and a cover in `Fluted` (ribs that bend the light) or
+   `LampGlass` (clear, for newer cars); draw no ribs of your own. A coloured cover over a real bowl is
+   `RedLens` or `AmberLens`. A solid lens is `Red`, `Amber` or `White` with `lamp`, `marker` or
+   `reflector` in its name, and the moulded prisms come by themselves.
 5. **Joints**: `weld` for sheets, `bolt` for what comes off (hinges, latches, engine mounts, axles).
 6. `weighs` and `drives` in `CAR`, from published figures.
 

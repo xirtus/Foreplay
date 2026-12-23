@@ -198,7 +198,7 @@ fn face(b: &mut Bench, nose: &Mesh) {
     let lens = nose.keep(turn);
     let rim = rim_of(&lens, 160);
     b.rides("turn lamp bowl ~", walls(&rim, |q| Vec3::new(0.624 + (q.x - 0.624) * 0.6, 0.456 + (q.y - 0.456) * 0.6, q.z - 0.040)).with(&lens.clone().map(|p| Vec3::new(0.624 + (p.x - 0.624) * 0.62, 0.456 + (p.y - 0.456) * 0.62, p.z - 0.040))), Finish::Mirror, 0.2, "front valance");
-    b.rides("turn lamp ~", lens.clone().map(|p| p - Vec3::Z * (0.006 + 0.0015 * ((p.y * 420.0).sin() * 0.5 + 0.5))).hem(0.002, 0.008, |_| true), Finish::LampGlass, 0.2, "front valance");
+    b.rides("turn lamp ~", lens.clone().map(|p| p - Vec3::Z * (0.006 + 0.0015 * ((p.y * 420.0).sin() * 0.5 + 0.5))).hem(0.002, 0.008, |_| true), Finish::Fluted, 0.2, "front valance");
     let across = |a: [f32; 2], z: [f32; 2]| beam(&(0..=8).map(|i| { let t = i as f32 / 8.0; FORM.front(a[0] + (z[0] - a[0]) * t, a[1] + (z[1] - a[1]) * t, 0.001) }).collect::<Vec<_>>(), 0.0028, 0.0028);
     b.rides("turn lamp frame ~", bead(&rim, 0.0040, 0.0040, true).with(&across([0.550, 0.456], [0.698, 0.456])).with(&across([0.624, 0.414], [0.6241, 0.498])), Finish::Chrome, 0.1, "front valance");
     b.sheet("front bumper bar", beam(&[c(0.420, -0.66, 0.455), c(0.330, -0.40, 0.455), c(0.300, 0.0, 0.455), c(0.330, 0.40, 0.455), c(0.420, 0.66, 0.455)], 0.018, 0.036), Finish::Under, 2.4, 10.0, &hot());

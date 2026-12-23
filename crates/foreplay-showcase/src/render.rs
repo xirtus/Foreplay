@@ -43,6 +43,16 @@ pub struct View {
     pub exposure: f32,
 }
 
+/// Name of the view from a driver's own eyes.
+pub const AT_THE_WHEEL: &str = "at the wheel";
+
+impl View {
+    /// Nothing nearer than this is drawn (m). The driver's own arms are.
+    fn near(&self) -> f32 {
+        if self.name == AT_THE_WHEEL { 0.05 } else { NEAR }
+    }
+}
+
 // ============================================================================
 // [alive] time of day, weather, wet surfaces, night lights, ground marks.
 // Owned by the play/weather* worker. The sky / cloud / sea shading reads
@@ -1653,7 +1663,7 @@ impl Renderer {
                     target: view.target,
                     fov_deg: frame.view.fov_deg,
                     aspect: iw as f32 / ih as f32,
-                    near: NEAR,
+                    near: view.near(),
                     depth: &depth.v_depth,
                     out: target.view,
                     format: target.format,
@@ -2027,7 +2037,7 @@ impl Renderer {
 
         // ---- camera
         let aspect = iw as f32 / ih as f32;
-        let near = NEAR;
+        let near = view.near();
         let proj = Mat4::perspective_infinite_reverse_rh(view.fov_deg.to_radians(), aspect, near);
         let viewm = Mat4::look_at_rh(view.eye, view.target, Vec3::Y);
         let vp = proj * viewm;
