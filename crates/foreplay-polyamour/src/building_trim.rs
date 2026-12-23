@@ -127,6 +127,12 @@ pub fn sweep(profile: &[DVec2], path: &[DVec3], up: DVec3, closed: bool) -> Piec
     if profile.len() < 2 || n < 2 {
         return m;
     }
+    // a profile that stops at the wall gets its back, so that the moulding is a solid
+    let mut whole = profile.to_vec();
+    if profile.len() > 2 && profile[0].distance(profile[profile.len() - 1]) > 1e-9 {
+        whole.push(profile[0]);
+    }
+    let last = profile.len() - 1;
     let segs = if closed { n } else { n - 1 };
     let dir = |i: usize| (path[(i + 1) % n] - path[i % n]).normalize_or_zero();
     let outs: Vec<DVec3> = (0..n)
@@ -151,14 +157,14 @@ pub fn sweep(profile: &[DVec2], path: &[DVec3], up: DVec3, closed: bool) -> Piec
         let len = path[i].distance(path[j]);
         let mut along = 0.0;
         // normals are shared between profile segments that nearly line up
-        let seg_n: Vec<DVec2> = profile
+        let seg_n: Vec<DVec2> = whole
             .windows(2)
             .map(|p| {
                 let d = (p[1] - p[0]).normalize_or_zero();
                 DVec2::new(d.y, -d.x)
             })
             .collect();
-        for (k, p) in profile.windows(2).enumerate() {
+        for (k, p) in whole.windows(2).enumerate() {
             let soft = |a: DVec2, b: DVec2| {
                 if a.dot(b) > 0.7 {
                     (a + b).normalize_or(b)
@@ -166,12 +172,12 @@ pub fn sweep(profile: &[DVec2], path: &[DVec3], up: DVec3, closed: bool) -> Piec
                     b
                 }
             };
-            let n0 = if k > 0 {
+            let n0 = if k > 0 && k != last {
                 soft(seg_n[k - 1], seg_n[k])
             } else {
                 seg_n[k]
             };
-            let n1 = if k + 1 < seg_n.len() {
+            let n1 = if k + 1 < last {
                 soft(seg_n[k + 1], seg_n[k])
             } else {
                 seg_n[k]
@@ -226,7 +232,13 @@ pub fn sweep(profile: &[DVec2], path: &[DVec3], up: DVec3, closed: bool) -> Piec
                 .map(|q| vert(&mut m, path[e] + outs[e] * q.x + up * q.y, nor, *q, 0.4))
                 .collect();
             for t in triangulate_region(&[ring]) {
-                tri(&mut m, t.map(|i| ids[i as usize]));
+                let t = t.map(|i| ids[i as usize]);
+                let p = t.map(|i| DVec3::from(m.vertices[i as usize].pos.map(f64::from)));
+                if (p[1] - p[0]).cross(p[2] - p[0]).length_squared() < 1e-18 {
+                    m.indices.extend(t);
+                } else {
+                    tri(&mut m, t);
+                }
             }
         }
     }
@@ -430,7 +442,7 @@ pub fn lathe(profile: &[DVec2], at: DVec3, sides: usize) -> PieceMesh {
     m
 }
 
-/// Plate with the outline `p` in the XY plane from `z0` to `z1`.
+/// Closed plate with the outline `p` in the XY plane from `z0` to `z1`; the front has the bevel.
 pub fn plate(p: &[DVec2], z0: f64, z1: f64, bevel: f64) -> PieceMesh {
     let mut m = PieceMesh::default();
     let n = p.len();
@@ -465,13 +477,18 @@ pub fn plate(p: &[DVec2], z0: f64, z1: f64, bevel: f64) -> PieceMesh {
             quad(&mut m, [w[0][i], w[0][j], w[1][j], w[1][i]]);
         }
     }
+    // flat triangles between points in a row stay, or the edges beside them would be open
     for t in triangulate_region(&[small]) {
-        tri(&mut m, t.map(|i| rows[2][i as usize]));
+        m.indices.extend(t.map(|i| rows[2][i as usize]));
+    }
+    let back = ring(&mut m, p, z0, -DVec2::Y);
+    for t in triangulate_region(&[p.to_vec()]) {
+        m.indices.extend([t[0], t[2], t[1]].map(|i| back[i as usize]));
     }
     m
 }
 
-/// Frame between `outer` and the same outline moved in by `width`, from `z0` to `z1`, with a
+/// Closed frame between `outer` and the same outline moved in by `width`, from `z0` to `z1`, with a
 /// moulded inner edge `slope` wide.
 pub fn frame_ring(outer: &[DVec2], width: f64, z0: f64, z1: f64, slope: f64) -> PieceMesh {
     let mut m = PieceMesh::default();
@@ -484,6 +501,8 @@ pub fn frame_ring(outer: &[DVec2], width: f64, z0: f64, z1: f64, slope: f64) -> 
         (inset_outline(outer, width - slope * 0.7), z1 - slope * 0.35),
         (inset_outline(outer, width), z1 - slope),
         (inset_outline(outer, width), z0),
+        // the back, against the wall
+        (outer.to_vec(), z0),
     ];
     for i in 0..n {
         let j = (i + 1) % n;
@@ -515,6 +534,9 @@ fn top_at(p: &[DVec2], x: f64) -> f64 {
         })
         .fold(f64::MIN, f64::max)
 }
+
+/// Thickness of a pane.
+const PANE: f64 = 0.004;
 
 /// Sliding sash window filling an opening `w` by `h` from `z = back` inwards: box frame, two
 /// sashes one behind the other, glazing bars and panes. `panes` is per sash.
@@ -567,13 +589,7 @@ pub fn sash_window(w: f64, h: f64, head: OpeningHead, panes: [u32; 2], back: f64
                 DVec2::new(gx1, y + 0.011),
             );
         }
-        let ids: Vec<u32> = g
-            .iter()
-            .map(|p| vert(&mut glass, p.extend(z - 0.02), DVec3::Z, *p, 0.0))
-            .collect();
-        for t in triangulate_region(std::slice::from_ref(&g)) {
-            tri(&mut glass, t.map(|i| ids[i as usize]));
-        }
+        join(&mut glass, &plate(&g, z - 0.02 - PANE, z - 0.02, 0.0));
     }
     // inner sill and the bottom of the box
     join(
@@ -635,13 +651,7 @@ pub fn panel_door(w: f64, h: f64, head: OpeningHead, leaf: f64, back: f64) -> Tr
             .collect()
     };
     let gz = back - 0.09;
-    let ids: Vec<u32> = light
-        .iter()
-        .map(|p| vert(&mut glass, p.extend(gz), DVec3::Z, *p, 0.0))
-        .collect();
-    for t in triangulate_region(std::slice::from_ref(&light)) {
-        tri(&mut glass, t.map(|i| ids[i as usize]));
-    }
+    join(&mut glass, &plate(&light, gz - PANE, gz, 0.0));
     let hub = DVec2::new(0.0, leaf + 0.09);
     for i in 1..6 {
         let a = PI * f64::from(i) / 6.0;
@@ -754,6 +764,7 @@ pub fn panel_door(w: f64, h: f64, head: OpeningHead, leaf: f64, back: f64) -> Tr
         // lathe about Y, laid over to point outwards
         let mut m = lathe(
             &[
+                DVec2::ZERO,
                 DVec2::new(0.034, 0.0),
                 DVec2::new(0.034, 0.006),
                 DVec2::new(0.014, 0.012),
@@ -994,6 +1005,48 @@ mod tests {
         assert!((s - 0.01).abs() < 1e-6, "{s}");
         assert!(volume(&scroll_bracket(0.1, 0.3, 0.25)) > 0.002);
         assert!(volume(&window_sill(1.3, 0.1, 0.07, 0.1)) > 0.01);
+    }
+
+    /// Every edge of a closed solid is used once each way.
+    fn closed(m: &PieceMesh) -> bool {
+        let mut edges = std::collections::HashMap::<_, i32>::new();
+        for t in m.indices.chunks_exact(3) {
+            let k = [0, 1, 2].map(|i| m.vertices[t[i] as usize].pos.map(|v| (v * 5000.0).round() as i64));
+            for (a, b) in [(k[0], k[1]), (k[1], k[2]), (k[2], k[0])] {
+                if a < b {
+                    *edges.entry((a, b)).or_default() += 1;
+                } else if b < a {
+                    *edges.entry((b, a)).or_default() -= 1;
+                }
+            }
+        }
+        edges.values().all(|v| *v == 0)
+    }
+
+    #[test]
+    fn trim_plates_and_frames_are_closed_solids() {
+        for head in [OpeningHead::Flat, OpeningHead::Round] {
+            let o = opening_outline(0.0, 0.0, 1.2, 2.2, head, 20);
+            for bevel in [0.0, 0.01] {
+                let m = plate(&o, 0.1, 0.15, bevel);
+                assert!(closed(&m), "{head:?} {bevel}");
+                assert!(volume(&m) > 0.0);
+            }
+            let f = frame_ring(&o, 0.08, -0.1, 0.02, 0.02);
+            assert!(closed(&f) && volume(&f) > 0.0);
+            for (part, m) in &sash_window(1.1, 2.1, head, [3, 2], -0.1) {
+                assert!(closed(m) && volume(m) > 0.0, "{part:?}");
+            }
+        }
+        for (part, m) in &panel_door(1.25, 3.0, OpeningHead::Round, 2.1, -0.1) {
+            assert!(volume(m) > 0.0, "{part:?}");
+        }
+        let nose = [DVec2::ZERO, DVec2::new(0.1, 0.0), DVec2::new(0.1, 0.1), DVec2::new(0.0, 0.1)];
+        for path in [&[DVec3::ZERO, DVec3::X][..], &[DVec3::ZERO, DVec3::X, DVec3::new(1.0, 0.0, -1.0)]] {
+            assert!(closed(&sweep(&nose, path, DVec3::Y, false)));
+        }
+        let glass = &sash_window(1.0, 2.0, OpeningHead::Flat, [1, 1], 0.0)[1].1;
+        assert!((volume(glass) - 0.006).abs() < 0.001, "{}", volume(glass));
     }
 
     #[test]

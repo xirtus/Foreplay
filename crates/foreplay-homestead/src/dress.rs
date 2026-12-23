@@ -5,11 +5,12 @@
 use crate::look::Look;
 use crate::masonry::{self, Cladding, Clay};
 use crate::mesh::{HouseMesh, P, Pen, Stain};
-use crate::{craft, roof, things, yard};
+use crate::{craft, roof, things, victorian, yard};
 use bevy_math::{Quat, Vec3};
 use foreplay_hometown::frame::{self, Detail};
 use foreplay_hometown::model::*;
 use foreplay_hometown::parts::{Owner, Part, PartKind, Shape};
+use foreplay_hometown::pitched;
 use std::f32::consts::{FRAC_PI_2, PI};
 
 /// Trim enamel.
@@ -74,9 +75,7 @@ pub fn dress(b: &Building, options: &DressOptions) -> HouseMesh {
             things::furnish(b, s, &mut m);
         }
     }
-    corner_boards(b, &mut m);
-    roof::roofs(b, &mut m);
-    chimney(b, &mut m);
+    outside(b, &mut m);
     if options.yard {
         yard::yard(b, options.grass, &mut m);
     }
@@ -89,6 +88,17 @@ pub fn dress(b: &Building, options: &DressOptions) -> HouseMesh {
     m
 }
 
+/// What the house wears outside besides its walls.
+pub(crate) fn outside(b: &Building, m: &mut HouseMesh) {
+    if b.era == Era::Victorian {
+        victorian::outside(b, m);
+    } else {
+        corner_boards(b, m);
+        roof::roofs(b, m);
+        chimney(b, m);
+    }
+}
+
 /// Heights of the storeys.
 pub(crate) fn levels(b: &Building) -> Vec<f32> {
     b.storeys.iter().map(|s| s.elevation as f32).collect()
@@ -99,9 +109,24 @@ fn rough(b: &Building, options: &DressOptions, m: &mut HouseMesh) {
     let f = frame::build(b, Detail::for_building(b));
     for p in &f.parts {
         if let Some((look, color)) = finish(p, options.structure) {
-            solid(m, p, look, color);
+            let paper = p.kind == PartKind::Drywall
+                && b.room(p.owner.room).is_some_and(|r| wallpaper(b, r.1.kind));
+            solid(m, p, if paper { Look::Papered } else { look }, color);
         }
     }
+}
+
+/// The best rooms of an old house wear wallpaper.
+pub(crate) fn wallpaper(b: &Building, room: RoomKind) -> bool {
+    b.era == Era::Victorian
+        && matches!(
+            room,
+            RoomKind::Living
+                | RoomKind::Dining
+                | RoomKind::Hall
+                | RoomKind::Office
+                | RoomKind::Bedroom
+        )
 }
 
 /// Look and colour of a part of the frame; nothing for what the finished house draws better.
@@ -223,6 +248,10 @@ pub fn at(p: P2, z: f64) -> Vec3 {
     Vec3::new(p[0] as f32, p[1] as f32, z as f32)
 }
 
+fn same2(a: P2, b: P2) -> bool {
+    (a[0] - b[0]).abs() < 1e-4 && (a[1] - b[1]).abs() < 1e-4
+}
+
 /// Wall faces around a room.
 #[must_use]
 pub fn runs(st: &Storey, room: Id) -> Vec<Run> {
@@ -255,10 +284,18 @@ pub fn runs(st: &Storey, room: Id) -> Vec<Run> {
                         continue;
                     };
                     let v = [far[0] - c[0], far[1] - c[1]];
+                    let l = v[0].hypot(v[1]).max(1e-9);
+                    let v = [v[0] / l, v[1] / l];
                     let across = v[0] * left[0] + v[1] * left[1];
                     if across.abs() > 1e-3 {
-                        let s = across.signum();
-                        return (s * o.assembly.thickness() / 2.0, s as f32);
+                        // way into the room from the other wall, which comes before or after
+                        // this one around the room
+                        let first = same2(c, p);
+                        let n = if first { [v[1], -v[0]] } else { [-v[1], v[0]] };
+                        let along = (d[0] * n[0] + d[1] * n[1]) * if first { 1.0 } else { -1.0 };
+                        let lean = left[0] * n[0] + left[1] * n[1];
+                        let t = (o.assembly.thickness() / 2.0 - half * lean) / along;
+                        return (t, ((1.0 - lean) / along) as f32);
                     }
                 }
                 (0.0, 0.0)
@@ -420,6 +457,7 @@ pub(crate) fn trim(b: &Building, s: usize, r: usize, m: &mut HouseMesh) {
         return;
     }
     let ceiling = crate::plan::ceiling(b, s);
+    let (wood, stain) = joinery(b);
     let formal = matches!(
         room.kind,
         RoomKind::Dining | RoomKind::Living | RoomKind::Hall | RoomKind::Office
@@ -433,8 +471,8 @@ pub(crate) fn trim(b: &Building, s: usize, r: usize, m: &mut HouseMesh) {
         };
         let mut pen = run.pen(m, st.elevation, own);
         for (a, z, e) in run.between(0.088, &|i| foot(st, run.wall, i)) {
-            pen.mould(Look::Paint, WHITE, &BASE, a as f32, z as f32, mitre(e));
-            pen.mould(Look::Paint, WHITE, &SHOE, a as f32, z as f32, mitre(e));
+            pen.mould(wood, stain, &BASE, a as f32, z as f32, mitre(e));
+            pen.mould(wood, stain, &SHOE, a as f32, z as f32, mitre(e));
         }
         if formal {
             let mut top = pen.within(Vec3::Z * ceiling as f32, Quat::IDENTITY);
@@ -462,7 +500,7 @@ pub(crate) fn trim(b: &Building, s: usize, r: usize, m: &mut HouseMesh) {
                         if a == 0.0 { run.ends[0] } else { 0.0 },
                         if i == steps && free { run.ends[1] } else { 0.0 },
                     ];
-                    top.mould(Look::Paint, WHITE, &CROWN, a as f32, x as f32, mitre(e));
+                    top.mould(wood, stain, &CROWN, a as f32, x as f32, mitre(e));
                     from = None;
                 }
             }
@@ -472,16 +510,16 @@ pub(crate) fn trim(b: &Building, s: usize, r: usize, m: &mut HouseMesh) {
             for (a, z, e) in run.between(0.088, &|_| true) {
                 let (a, z) = (a as f32, z as f32);
                 pen.within(Vec3::Z * rail, Quat::IDENTITY).mould(
-                    Look::Paint,
-                    WHITE,
+                    wood,
+                    stain,
                     &RAIL,
                     a,
                     z,
                     mitre(e),
                 );
                 pen.mould(
-                    Look::Paint,
-                    WHITE,
+                    wood,
+                    stain,
                     &[
                         [0.0005, 0.131],
                         [0.0035, 0.131],
@@ -500,8 +538,8 @@ pub(crate) fn trim(b: &Building, s: usize, r: usize, m: &mut HouseMesh) {
                         let mut p = pen.within(Vec3::Y * 0.0035, Quat::IDENTITY);
                         picture_frame(
                             &mut p,
-                            Look::Paint,
-                            WHITE,
+                            wood,
+                            stain,
                             &PANEL,
                             [x + 0.09, x + w - 0.09],
                             [0.24, rail - 0.13],
@@ -542,14 +580,27 @@ pub(crate) fn wall_pen<'a>(b: &Building, s: usize, w: usize, m: &'a mut HouseMes
 /// Colours that belong to the house as a whole.
 #[derive(Clone, Copy, Debug)]
 pub struct Scheme {
+    pub era: Era,
     pub siding: [f32; 3],
     pub accent: [f32; 3],
     pub roof: [f32; 3],
+    /// Boards around windows, corners and eaves.
+    pub trim: [f32; 3],
+    /// Patterned shingles between the storeys and in the gables.
+    pub belt: [f32; 3],
     pub counter: [f32; 3],
     pub cabinet: [f32; 3],
     pub oak: [f32; 3],
     pub cladding: Cladding,
     pub clay: Clay,
+}
+
+/// Woodwork of the rooms: white enamel, or dark stained wood in an old house.
+pub(crate) fn joinery(b: &Building) -> (Look, [f32; 3]) {
+    match b.era {
+        Era::Modern => (Look::Paint, WHITE),
+        Era::Victorian => (Look::Varnish, victorian::stain(b)),
+    }
 }
 
 #[must_use]
@@ -586,11 +637,17 @@ pub fn scheme(b: &Building) -> Scheme {
     const TOP: [[f32; 3]; 3] = [[0.80, 0.79, 0.77], [0.055, 0.055, 0.06], [0.62, 0.58, 0.52]];
     let i = b.seed as usize;
     let (siding, accent, roof) = S[(i + 4) % 5];
+    if b.era == Era::Victorian {
+        return victorian::scheme(b);
+    }
     let oak = [OAK, [0.30, 0.155, 0.070], [0.60, 0.41, 0.235]][(i / 2) % 3];
     Scheme {
+        era: b.era,
         siding,
         accent,
         roof,
+        trim: WHITE,
+        belt: siding,
         counter: TOP[i % 3],
         cabinet: CAB[(i + 3) % 4],
         oak,
@@ -612,6 +669,13 @@ pub(crate) fn openings(b: &Building, s: usize, w: usize, m: &mut HouseMesh) {
     let out = wall.is_exterior();
     let front = out && wall.b[0] - wall.a[0] > 0.9 * wall.length();
     let mut pen = wall_pen(b, s, w, m);
+    let (wood, stain) = joinery(b);
+    let (jl, jc) = if out {
+        (Look::Paint, sch.trim)
+    } else {
+        (wood, stain)
+    };
+    let old = b.era == Era::Victorian;
     for op in &wall.openings {
         let (x0, x1) = (
             (op.along - op.width / 2.0) as f32,
@@ -622,15 +686,9 @@ pub(crate) fn openings(b: &Building, s: usize, w: usize, m: &mut HouseMesh) {
         let garage = op.style == OpeningStyle::GarageDoor;
         // jambs fill the wall from face to face
         let (j0, j1) = (-half - 0.002, half + 0.002);
-        pen.block(Look::Paint, WHITE, [x0, j0, z0], [x0 + t, j1, z1], 0.001);
-        pen.block(Look::Paint, WHITE, [x1 - t, j0, z0], [x1, j1, z1], 0.001);
-        pen.block(
-            Look::Paint,
-            WHITE,
-            [x0 + t, j0, z1 - t],
-            [x1 - t, j1, z1],
-            0.001,
-        );
+        pen.block(jl, jc, [x0, j0, z0], [x0 + t, j1, z1], 0.001);
+        pen.block(jl, jc, [x1 - t, j0, z0], [x1, j1, z1], 0.001);
+        pen.block(jl, jc, [x0 + t, j0, z1 - t], [x1 - t, j1, z1], 0.001);
         let window = op.style.is_window();
         // casing on the room sides
         for side in 0..2 {
@@ -654,8 +712,8 @@ pub(crate) fn openings(b: &Building, s: usize, w: usize, m: &mut HouseMesh) {
             }
             picture_frame(
                 &mut p,
-                Look::Paint,
-                WHITE,
+                wood,
+                stain,
                 &CASING,
                 [a + t - rev, z - t + rev],
                 [if window { z0 } else { 0.0 }, z1 - t + rev],
@@ -663,28 +721,42 @@ pub(crate) fn openings(b: &Building, s: usize, w: usize, m: &mut HouseMesh) {
             );
             if window {
                 p.block(
-                    Look::Paint,
-                    WHITE,
+                    wood,
+                    stain,
                     [a - 0.085, -0.060, z0 - 0.024],
                     [z + 0.085, 0.048, z0 + 0.001],
                     0.008,
                 );
                 p.mould(
-                    Look::Paint,
-                    WHITE,
+                    wood,
+                    stain,
                     &CASING.map(|c| [c[0], z0 - 0.024 - 0.083 + c[1]]),
                     a - 0.066,
                     z + 0.066,
                     [[0.0; 2]; 2],
                 );
-                hangings(&mut p, kind(id), [a, z], [z0, z1], op.id);
+                if b.era == Era::Victorian {
+                    victorian::drapes(&mut p, (id, kind(id)), [a, z], [z0, z1], op.id);
+                } else {
+                    hangings(&mut p, kind(id), [a, z], [z0, z1], op.id);
+                }
             }
         }
         if out {
             if masonry::is_brick(b, wall) {
                 brick_mould(&mut pen, op, [x0, x1], [z0, z1], &sch, front && !garage);
             } else {
-                outside_trim(&mut pen, op, [x0, x1], [z0, z1], &sch, front && !garage);
+                outside_trim(
+                    &mut pen,
+                    op,
+                    [x0, x1],
+                    [z0, z1],
+                    &sch,
+                    front && !garage && !old,
+                );
+                if old {
+                    victorian::hood(&mut pen, [x0, x1], z1, &sch);
+                }
             }
         } else if op.style != OpeningStyle::CasedOpening {
             // saddle under the leaf
@@ -706,6 +778,7 @@ pub(crate) fn openings(b: &Building, s: usize, w: usize, m: &mut HouseMesh) {
         }
         let (a, z) = (x0 + t, x1 - t);
         match op.style {
+            _ if window && old => victorian::sashes(&mut pen, [a, z], [z0, z1 - t], &sch),
             _ if window => sashes(&mut pen, [a, z], [z0, z1 - t], op.width < 2.0),
             OpeningStyle::GarageDoor => garage_door(&mut pen, [x0, x1], z1),
             OpeningStyle::SlidingGlassDoor => {
@@ -739,8 +812,8 @@ pub(crate) fn openings(b: &Building, s: usize, w: usize, m: &mut HouseMesh) {
                 // stops
                 for (p, q) in [([a, 0.0], [a + 0.011, 0.0]), ([z - 0.011, 0.0], [z, 0.0])] {
                     pen.block(
-                        Look::Paint,
-                        WHITE,
+                        jl,
+                        jc,
                         [p[0], y - into * 0.055, 0.0],
                         [q[0], y - into * 0.022, z1 - t],
                         0.002,
@@ -773,7 +846,12 @@ pub(crate) fn openings(b: &Building, s: usize, w: usize, m: &mut HouseMesh) {
                 let mut p = pen.within(Vec3::new(hx, y, 0.008), Quat::from_rotation_z(yaw));
                 let color = if out { sch.accent } else { WHITE };
                 let flip = if op.hinge_at_a { into } else { -into };
-                panel_door(&mut p, z - a - 0.004, z1 - t - 0.011, color, flip);
+                if old {
+                    let size = [z - a - 0.004, z1 - t - 0.011];
+                    victorian::door(&mut p, size, (wood, stain), out, flip);
+                } else {
+                    panel_door(&mut p, z - a - 0.004, z1 - t - 0.011, color, flip);
+                }
                 if out {
                     pen.block(
                         Look::Steel,
@@ -831,6 +909,7 @@ fn panel_door(p: &mut Pen, w: f32, h: f32, color: [f32; 3], hinge_side: f32) {
             for s in [-1.0, 1.0] {
                 raised(
                     p,
+                    Look::Paint,
                     color,
                     [a + i, z - i],
                     [z0 + i, z1 - i],
@@ -854,7 +933,7 @@ fn panel_door(p: &mut Pen, w: f32, h: f32, color: [f32; 3], hinge_side: f32) {
     knobs(p, w - 0.066, 0.93, t);
 }
 
-fn knobs(p: &mut Pen, x: f32, z: f32, t: f32) {
+pub(crate) fn knobs(p: &mut Pen, x: f32, z: f32, t: f32) {
     let brass = [0.74, 0.53, 0.25];
     for s in [-1.0f32, 1.0] {
         let turn = Quat::from_rotation_x(-s * FRAC_PI_2);
@@ -880,8 +959,18 @@ fn knobs(p: &mut Pen, x: f32, z: f32, t: f32) {
 }
 
 /// Raised panel field standing off a surface at `y0` to `y0 + dy`, its edge sloping over `bevel`.
-fn raised(p: &mut Pen, color: [f32; 3], x: [f32; 2], z: [f32; 2], y0: f32, dy: f32, bevel: f32) {
-    let piece = p.begin(Look::Paint, color);
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn raised(
+    p: &mut Pen,
+    look: Look,
+    color: [f32; 3],
+    x: [f32; 2],
+    z: [f32; 2],
+    y0: f32,
+    dy: f32,
+    bevel: f32,
+) {
+    let piece = p.begin(look, color);
     let bevel = bevel.min((x[1] - x[0]) * 0.4).min((z[1] - z[0]) * 0.4);
     let ring = |i: f32| {
         [
@@ -1046,28 +1135,35 @@ fn sashes(p: &mut Pen, x: [f32; 2], z: [f32; 2], bars: bool) {
 }
 
 /// Boards, sill, drip cap and shutters around an opening, on the weather side (-Y).
-fn outside_trim(p: &mut Pen, op: &Opening, x: [f32; 2], z: [f32; 2], sch: &Scheme, shutters: bool) {
+pub(crate) fn outside_trim(
+    p: &mut Pen,
+    op: &Opening,
+    x: [f32; 2],
+    z: [f32; 2],
+    sch: &Scheme,
+    shutters: bool,
+) {
     let w = 0.089;
     let (y0, y1) = (-HALF - 0.030, -HALF);
     let window = op.style.is_window();
     let foot = if window { z[0] } else { -0.02 };
     p.block(
         Look::Paint,
-        WHITE,
+        sch.trim,
         [x[0] - w, y0, foot],
         [x[0] + 0.004, y1, z[1]],
         0.002,
     );
     p.block(
         Look::Paint,
-        WHITE,
+        sch.trim,
         [x[1] - 0.004, y0, foot],
         [x[1] + w, y1, z[1]],
         0.002,
     );
     p.block(
         Look::Paint,
-        WHITE,
+        sch.trim,
         [x[0] - w - 0.012, y0 - 0.004, z[1] - 0.004],
         [x[1] + w + 0.012, y1, z[1] + 0.115],
         0.002,
@@ -1076,7 +1172,7 @@ fn outside_trim(p: &mut Pen, op: &Opening, x: [f32; 2], z: [f32; 2], sch: &Schem
     let c = z[1] + 0.115;
     p.mould(
         Look::Paint,
-        WHITE,
+        sch.trim,
         &[
             [y1, c],
             [y0 - 0.030, c],
@@ -1092,7 +1188,7 @@ fn outside_trim(p: &mut Pen, op: &Opening, x: [f32; 2], z: [f32; 2], sch: &Schem
         let c = z[0];
         p.mould(
             Look::Paint,
-            WHITE,
+            sch.trim,
             &[
                 [y1, c - 0.045],
                 [y0 - 0.028, c - 0.052],
@@ -1286,6 +1382,7 @@ fn garage_door(p: &mut Pen, x: [f32; 2], h: f32) {
             } else {
                 raised(
                     p,
+                    Look::Paint,
                     WHITE,
                     [a + 0.055, a + w - 0.055],
                     [z0 + 0.075, z1 - 0.075],
@@ -1497,6 +1594,35 @@ pub(crate) fn floors(b: &Building, s: usize, m: &mut HouseMesh) {
         let e = 0.060;
         let (x0, x1, y0, y1) = (lo[0] + e, hi[0] - e, lo[1] + e, hi[1] - e);
         let mut pen = Pen::new(m, at([0.0; 2], st.elevation), 0.0, own, r.id.0 as u32);
+        // rooms with slanted walls: boards are sawn to the wall
+        let slant = r.outline.len() > 4;
+        let parts: Vec<Vec<P2>> = if slant {
+            let shrink = |q: Vec<P2>| {
+                let n = r.outline.len();
+                pitched::sides(&r.outline, -e)
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(i, _)| {
+                        // only sides of the room, not the cuts through it
+                        let (a, b) = (r.outline[*i], r.outline[(*i + 1) % n]);
+                        (0..q.len()).any(|k| {
+                            let (c, d) = (q[k], q[(k + 1) % q.len()]);
+                            let off = |p: P2| {
+                                ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]))
+                                    .abs()
+                            };
+                            off(c) < 1e-6 && off(d) < 1e-6
+                        })
+                    })
+                    .fold(q.clone(), |p, (_, c)| pitched::clip(&p, c))
+            };
+            pitched::convex_parts(&r.outline)
+                .into_iter()
+                .map(shrink)
+                .collect()
+        } else {
+            Vec::new()
+        };
         match r.finishes.floor {
             FloorFinish::Oak | FloorFinish::Vinyl => {
                 let old = pen.mesh.age >= 0.4 && r.finishes.floor == FloorFinish::Oak;
@@ -1516,6 +1642,16 @@ pub(crate) fn floors(b: &Building, s: usize, m: &mut HouseMesh) {
                             nailed(0.55 + 1.5 * f64::from(pen.chance((i * 131 + k * 17) as u32)));
                         let (a, z) = (u.max(x0), (u + len).min(x1));
                         u += len;
+                        if slant {
+                            for q in &parts {
+                                let t = pitched::common(&rect(a, v0, z - 0.0003, v1 - 0.0003), q);
+                                if signed_area(&t) > 1e-4 {
+                                    let t: Vec<P> = t.iter().map(|p| p.map(|v| v as f32)).collect();
+                                    pen.prism(Look::Varnish, sch.oak, &t, deck, 0.0);
+                                }
+                            }
+                            continue;
+                        }
                         for (a, z) in around(a, z, v0, v1, &holes) {
                             if r.contains([(a + z) / 2.0, (v0 + v1) / 2.0]) {
                                 pen.block(
@@ -1626,13 +1762,20 @@ pub(crate) fn siding(b: &Building, s: usize, w: usize, m: &mut HouseMesh) {
             // wall leaving to the weather side makes an inside corner
             let right = v[0] * d[1] - v[1] * d[0];
             if o.is_exterior() && right.abs() > 1e-3 {
-                return if right > 0.0 { -HALF - 0.012 } else { HALF };
+                let l = v[0].hypot(v[1]);
+                let turn = -(v[0] * d[0] + v[1] * d[1]) / l * if start { -1.0 } else { 1.0 };
+                // half the turn: 1 at a square corner
+                let k = ((1.0 + turn) / (1.0 - turn)).max(0.0).sqrt() as f32;
+                return if right > 0.0 {
+                    -(HALF + 0.012) * k
+                } else {
+                    HALF * k
+                };
             }
             if right > 1e-3 {
                 return -0.057 - 0.012;
             }
         }
-        let _ = start;
         0.0
     };
     let (u0, u1) = (-end(wall.a, true), len + end(wall.b, false));
@@ -1642,10 +1785,17 @@ pub(crate) fn siding(b: &Building, s: usize, w: usize, m: &mut HouseMesh) {
     let first = (lo / show).ceil() as i64;
     let last = ((hi / show).ceil() as i64) - 1;
     let mut pen = wall_pen(b, s, w, m);
+    let bands = victorian::belts(b, s);
+    for q in &bands {
+        victorian::belt(&mut pen, wall, [u0, u1], q, &sch);
+    }
     // starter strip and boards; heights are on one grid for the whole house
     for row in first..=last {
         let z0 = (row as f64 * show - st.elevation) as f32;
         let z1 = z0 + show as f32 + 0.028;
+        if bands.iter().any(|q| z0 + 0.03 > q[0] && z0 + 0.03 < q[1]) {
+            continue;
+        }
         // back leans on the sheathing, the butt stands on the board below
         let depth = |z: f32, face: bool| {
             let t = (z - z0) / (z1 - z0);
@@ -1939,6 +2089,10 @@ pub(crate) fn stairs(b: &Building, s: usize, i: usize, m: &mut HouseMesh) {
     let st = &b.storeys[s];
     let stair = &st.stairs[i];
     let sch = scheme(b);
+    let (wood, stain) = joinery(b);
+    let old = b.era == Era::Victorian;
+    // rails and posts
+    let post = if old { stain } else { sch.oak };
     let hw = stair.width as f32 / 2.0;
     let (run, rise) = (stair.run as f32, stair.rise as f32);
     let mut z = st.elevation;
@@ -1979,8 +2133,8 @@ pub(crate) fn stairs(b: &Building, s: usize, i: usize, m: &mut HouseMesh) {
                 0.009,
             );
             pen.block(
-                Look::Paint,
-                WHITE,
+                wood,
+                stain,
                 [x0, -hw, top - rise],
                 [x0 + 0.018, hw, top - 0.027],
                 0.0,
@@ -1992,7 +2146,7 @@ pub(crate) fn stairs(b: &Building, s: usize, i: usize, m: &mut HouseMesh) {
                     [0.20, 0.032, 0.036],
                     [0.045, 0.070, 0.115],
                     [0.055, 0.090, 0.062],
-                ][(b.seed % 3) as usize];
+                ][if old { 0 } else { (b.seed % 3) as usize }];
                 let nose = 0.028 + 0.006;
                 let path = [
                     [x0 - 0.004, top - rise + 0.004],
@@ -2040,8 +2194,8 @@ pub(crate) fn stairs(b: &Building, s: usize, i: usize, m: &mut HouseMesh) {
             }
             // scotia under the nosing
             pen.block(
-                Look::Paint,
-                WHITE,
+                wood,
+                stain,
                 [x0 - 0.012, -hw, top - 0.041],
                 [x0, hw, top - 0.027],
                 0.005,
@@ -2050,8 +2204,8 @@ pub(crate) fn stairs(b: &Building, s: usize, i: usize, m: &mut HouseMesh) {
         if last {
             let (x0, top) = (run * n as f32, rise * (n + 1) as f32);
             pen.block(
-                Look::Paint,
-                WHITE,
+                wood,
+                stain,
                 [x0, -hw, top - rise],
                 [x0 + 0.018, hw, top - 0.027],
                 0.0,
@@ -2088,37 +2242,51 @@ pub(crate) fn stairs(b: &Building, s: usize, i: usize, m: &mut HouseMesh) {
                 ]);
             }
             let y = side * hw;
-            plate(&mut pen, Look::Paint, WHITE, &poly, y - 0.010, y + 0.010);
+            plate(&mut pen, wood, stain, &poly, y - 0.010, y + 0.010);
             if is_open {
                 // closed underneath: the wall of the closet below the stair
                 let wall = room.map_or([0.8; 3], |r| r.finishes.wall);
                 let clear = [0.24 / slope + 0.02, end];
                 let top = |x: f32| x * slope - 0.13;
-                plate(
-                    &mut pen,
-                    Look::Wall,
-                    wall,
-                    &[
-                        [clear[0] + 0.2, 0.0],
-                        [clear[1], 0.0],
-                        [clear[1], top(clear[1])],
-                        [clear[0] + 0.2, top(clear[0] + 0.2)],
-                    ],
-                    y - side * 0.013,
-                    y,
-                );
+                if !old {
+                    plate(
+                        &mut pen,
+                        Look::Wall,
+                        wall,
+                        &[
+                            [clear[0] + 0.2, 0.0],
+                            [clear[1], 0.0],
+                            [clear[1], top(clear[1])],
+                            [clear[0] + 0.2, top(clear[0] + 0.2)],
+                        ],
+                        y - side * 0.013,
+                        y,
+                    );
+                }
                 let mut base = pen.within(
                     Vec3::new(0.0, y, 0.0),
                     Quat::from_rotation_z(if side > 0.0 { 0.0 } else { PI }),
                 );
                 let (a, z) = (clear[0] + 0.02, clear[1] - 0.004);
                 let (a, z) = if side > 0.0 { (a, z) } else { (-z, -a) };
-                base.mould(Look::Paint, WHITE, &BASE, a, z, [[0.0; 2]; 2]);
+                base.mould(wood, stain, &BASE, a, z, [[0.0; 2]; 2]);
+                if old {
+                    // panels all the way down, on the side of the room
+                    let (from, to) = (clear[0] + 0.2, clear[1]);
+                    if side > 0.0 {
+                        let mut q =
+                            pen.within(Vec3::new(from + to, y, 0.0), Quat::from_rotation_z(PI));
+                        victorian::spandrel(&mut q, [from, to], |x| top(from + to - x), stain);
+                    } else {
+                        let mut q = pen.within(Vec3::new(0.0, y, 0.0), Quat::IDENTITY);
+                        victorian::spandrel(&mut q, [from, to], top, stain);
+                    }
+                }
                 // the railing
                 let ry = side * (hw - 0.035);
                 let height = 0.90;
                 let line = |x: f32| (x / run + 1.0) * rise;
-                let scroll = fi == 0;
+                let scroll = fi == 0 && !old;
                 for k in 0..n {
                     let top = rise * (k + 1) as f32;
                     for j in 0..3 {
@@ -2126,7 +2294,13 @@ pub(crate) fn stairs(b: &Building, s: usize, i: usize, m: &mut HouseMesh) {
                         if k == 0 && j < 1 {
                             continue;
                         }
-                        craft::baluster(&mut pen, [x, ry, top], line(x) + height - 0.022 - top, j);
+                        craft::baluster(
+                            &mut pen,
+                            [x, ry, top],
+                            line(x) + height - 0.022 - top,
+                            j,
+                            (wood, stain),
+                        );
                     }
                     // carved scroll under the end of the tread
                     let x0 = run * k as f32;
@@ -2136,8 +2310,8 @@ pub(crate) fn stairs(b: &Building, s: usize, i: usize, m: &mut HouseMesh) {
                         .collect();
                     plate(
                         &mut pen,
-                        Look::Paint,
-                        WHITE,
+                        wood,
+                        stain,
                         &c,
                         (y + side * 0.010).min(y + side * 0.019),
                         (y + side * 0.010).max(y + side * 0.019),
@@ -2146,8 +2320,8 @@ pub(crate) fn stairs(b: &Building, s: usize, i: usize, m: &mut HouseMesh) {
                         Vec3::new(x0 + run * 0.23, y + side * 0.018, top - 0.029 - rise * 0.30);
                     pen.within(eye, Quat::from_rotation_x(-side * FRAC_PI_2))
                         .lathe(
-                            Look::Paint,
-                            WHITE,
+                            wood,
+                            stain,
                             [0.0; 3],
                             &[
                                 [0.020, 0.0],
@@ -2185,8 +2359,8 @@ pub(crate) fn stairs(b: &Building, s: usize, i: usize, m: &mut HouseMesh) {
                     );
                     craft::slab(
                         &mut q,
-                        Look::Paint,
-                        WHITE,
+                        wood,
+                        stain,
                         [0.172, 0.172],
                         0.172,
                         &[
@@ -2198,8 +2372,8 @@ pub(crate) fn stairs(b: &Building, s: usize, i: usize, m: &mut HouseMesh) {
                     );
                     craft::slab(
                         &mut q,
-                        Look::Paint,
-                        WHITE,
+                        wood,
+                        stain,
                         [0.184, 0.184],
                         0.184,
                         &[[0.0, 0.0], [0.0, 0.085], [0.010, 0.100]],
@@ -2212,16 +2386,27 @@ pub(crate) fn stairs(b: &Building, s: usize, i: usize, m: &mut HouseMesh) {
                             [c.x + 0.112 * a.cos(), c.y + 0.112 * a.sin(), rise],
                             level - 0.022,
                             k,
+                            (wood, stain),
                         );
                     }
                     craft::newel(&mut pen, [c.x, c.y, rise], level - 0.024, sch.oak, false);
                 } else {
-                    craft::newel(&mut pen, [0.06, ry, rise], height + 0.20, sch.oak, true);
+                    if old {
+                        victorian::newel(
+                            &mut pen,
+                            [0.01, ry, 0.0],
+                            height + rise + 0.24,
+                            stain,
+                            fi == 0,
+                        );
+                    } else {
+                        craft::newel(&mut pen, [0.06, ry, rise], height + 0.20, sch.oak, true);
+                    }
                     handrail(
                         &mut pen,
                         [0.10, ry, line(0.10) + height],
                         [end - 0.04, ry, line(end - 0.04) + height],
-                        sch.oak,
+                        post,
                     );
                 }
                 // the guard rail of the floor above brings its own post
@@ -2230,7 +2415,7 @@ pub(crate) fn stairs(b: &Building, s: usize, i: usize, m: &mut HouseMesh) {
                         &mut pen,
                         [end + 0.03, ry, rise * (n + 1) as f32],
                         1.16,
-                        sch.oak,
+                        post,
                         true,
                     );
                 }
@@ -2256,8 +2441,8 @@ pub(crate) fn stairs(b: &Building, s: usize, i: usize, m: &mut HouseMesh) {
                 0.006,
             );
             l.block(
-                Look::Paint,
-                WHITE,
+                wood,
+                stain,
                 [(lo[0] - w) as f32, y0 as f32, -0.22],
                 [(hi[0] + w) as f32, y1 as f32, -0.027],
                 0.0,
@@ -2284,6 +2469,9 @@ fn well(b: &Building, s: usize, stair: &Stair, m: &mut HouseMesh, sch: &Scheme) 
         room: room.id,
         ..Owner::default()
     };
+    let (wood, stain) = joinery(b);
+    let old = b.era == Era::Victorian;
+    let post = if old { stain } else { sch.oak };
     let depth = b.construction.floor().depth as f32;
     let f = stair.flights.last().map_or([0.0; 2], |f| f[f.len() - 1]);
     let corners = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
@@ -2298,8 +2486,8 @@ fn well(b: &Building, s: usize, stair: &Stair, m: &mut HouseMesh, sch: &Scheme) 
         let arrives = (f[0] - mid[0]).hypot(f[1] - mid[1]) < stair.width * 0.5;
         let l = len as f32;
         pen.block(
-            Look::Paint,
-            WHITE,
+            wood,
+            stain,
             [0.0, -0.002, -depth - 0.012],
             [l, 0.012, -0.027],
             0.001,
@@ -2317,11 +2505,21 @@ fn well(b: &Building, s: usize, stair: &Stair, m: &mut HouseMesh, sch: &Scheme) 
         let y = -0.045;
         let n = (l / 0.115).round();
         for i in 1..n as usize {
-            craft::baluster(&mut pen, [l * i as f32 / n, y, 0.004], 0.925, i);
+            craft::baluster(
+                &mut pen,
+                [l * i as f32 / n, y, 0.004],
+                0.925,
+                i,
+                (wood, stain),
+            );
         }
-        handrail(&mut pen, [0.0, y, 0.955], [l, y, 0.955], sch.oak);
+        handrail(&mut pen, [0.0, y, 0.955], [l, y, 0.955], post);
         for x in [0.0, l] {
-            craft::newel(&mut pen, [x, y, 0.004], 1.13, sch.oak, true);
+            if old {
+                victorian::newel(&mut pen, [x, y, 0.004], 1.10, stain, false);
+            } else {
+                craft::newel(&mut pen, [x, y, 0.004], 1.13, sch.oak, true);
+            }
         }
     }
 }

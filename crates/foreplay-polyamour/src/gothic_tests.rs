@@ -110,7 +110,8 @@ fn gothic_tracery_circles_touch() {
     rose(&mut m, &Cell::flat(DVec3::ZERO, DVec3::X), 0.0, 0.0, &RoseSpec { radius: 6.0, petals: 12, rings: 3, z: [-0.2, 0.2], bar: 0.2, stuff: Stuff::Limestone });
     sound("rose", &m);
     solid("rose", &m);
-    assert_eq!(m.pieces.len(), 2 * (1 + 12 + 24 + 48));
+    // two small round lights fit beside each petal of the two inner rings
+    assert_eq!(m.pieces.len(), 2 * (1 + 12 + 24 + 48) + 2 * (12 + 24));
 }
 
 #[test]
