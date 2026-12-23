@@ -2,7 +2,7 @@
   "id": "eris",
   "name": "Eris: the AI of every character, animal, enemy and driver",
   "category": "ai",
-  "summary": "Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, friends, love, family, crime, police, wild animals and traffic, where every event knows its cause.",
+  "summary": "Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, homes and shops with owners and rents, friends, love, family, crime, police, wild animals and traffic, where every event knows its cause.",
   "status": "experimental",
   "crate": "foreplay-eris",
   "paths": [
@@ -18,7 +18,8 @@
     "cradle::Cradle",
     "living::World",
     "living::street::Driver",
-    "living::love::Close"
+    "living::love::Close",
+    "living::estate::Estate"
   ],
   "used_by": [
     "crates/foreplay-showcase/src/play/combat/enemies.rs"

@@ -566,7 +566,10 @@ impl World {
     pub(crate) fn love_hour(&mut self, h: Time, today: Time) {
         self.time_to_go();
         match h {
-            5 => self.birthdays(today),
+            5 => {
+                self.birthdays(today);
+                self.college_day();
+            }
             6 => self.births(),
             9 => {
                 for (a, b) in self.couples() {
@@ -821,6 +824,7 @@ impl World {
                 self.beings[o as usize].threads.money = e;
             }
         }
+        self.pass_on(id, heirs.first().copied(), town);
         if heirs.is_empty() {
             self.pay(Purse::Person(id), Purse::Town(town), left);
         }

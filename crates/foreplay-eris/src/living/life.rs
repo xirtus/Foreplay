@@ -298,6 +298,8 @@ pub enum Act {
     Date(Id),
     /// At the funeral of this person.
     Mourn(Id),
+    /// In class.
+    Study,
     Park,
     Fish,
     Steal,
@@ -605,6 +607,8 @@ pub struct Person {
     pub wheel: f32,
     /// Done with work, and paid a little every week.
     pub pension: bool,
+    /// At the college until then.
+    pub student: Option<Time>,
     pub memories: Memories,
     /// What this person knows, or thinks it knows, of what others did.
     pub hearsay: Hearsay,
@@ -617,6 +621,11 @@ pub struct Person {
 }
 
 impl Person {
+    /// Not retired and not at the college.
+    pub fn can_work(&self) -> bool {
+        !self.pension && self.student.is_none()
+    }
+
     pub fn tie(&self, who: Id) -> Option<&Tie> {
         self.ties.iter().find(|t| t.who == who)
     }
