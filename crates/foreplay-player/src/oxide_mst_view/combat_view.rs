@@ -22,7 +22,7 @@ pub(super) struct HostedCombatView {
     pub(super) defeated: bool,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(super) struct ActionPose {
     pub(super) strike: Option<f32>,
     pub(super) hurt: Option<f32>,

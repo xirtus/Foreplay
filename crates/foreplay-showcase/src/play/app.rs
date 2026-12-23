@@ -547,6 +547,8 @@ pub struct ScriptEvent {
     pub graphics: Option<String>,
     /// Show or hide the graphics settings.
     pub panel: Option<bool>,
+    /// Show or hide the player's numbers and hints.
+    pub hud: Option<bool>,
     pub shot: Option<String>,
 }
 
@@ -689,9 +691,14 @@ pub fn run_script(renderer: &mut Renderer, game: &mut dyn Game, script: &PlayScr
     let mut player = ScriptPlayer::new(script);
     let mut out = Vec::new();
     let mut panel = SettingsPanel::new(renderer.graphics(), None);
+    let numbers = |t: f32| script.events.iter().take_while(|e| tick_at(e.t) <= tick_at(t)).filter_map(|e| e.hud).last().unwrap_or(true);
     let mut shoot = |renderer: &mut Renderer, game: &mut dyn Game, panel: &SettingsPanel, name: &str, t: f32| -> Result<(), String> {
         let t0 = Instant::now();
         let mut frame = game.frame(0.0, t);
+        if !numbers(t) {
+            frame.hud.clear();
+            frame.rects.clear();
+        }
         panel.draw(&mut frame);
         renderer.set_graphics(panel.settings);
         let mut overlays = game.overlays();

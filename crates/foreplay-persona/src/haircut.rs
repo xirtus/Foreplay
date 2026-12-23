@@ -360,7 +360,7 @@ impl Haircut {
                 turn: 2.1,
                 spiral: 1.0,
                 mess: 0.4,
-                clump: 0.85,
+                clump: 0.95,
                 per_lock: 60,
                 frizz: 0.04,
                 uneven: 0.25,
@@ -370,16 +370,16 @@ impl Haircut {
                 strokes: both(&[
                     ([1.0, 168.0, 12.0], [0.2, 0.9, 0.0], [0.3, 0.0, -1.0], 13.0),
                     ([4.5, 168.5, 9.5], [0.35, 0.6, -0.4], [0.1, -0.35, -1.0], 13.0),
-                    ([2.5, 174.0, 6.0], [0.25, 0.4, -0.8], [0.12, -0.25, -1.0], 14.0),
-                    ([3.5, 175.0, -1.0], [0.15, 0.2, -0.9], [0.0, -0.8, -0.7], 13.0),
+                    ([2.5, 174.0, 6.0], [0.25, 0.4, -0.8], [0.12, -0.4, -1.0], 13.0),
+                    ([3.5, 175.0, -1.0], [0.15, 0.1, -0.9], [0.0, -1.0, -0.3], 11.5),
                     ([7.0, 167.0, 5.0], [0.35, -0.1, -0.9], [-0.05, -0.55, -1.0], 10.0),
                     ([7.0, 162.0, 6.0], [0.2, -0.6, -0.6], [0.0, -0.6, -1.0], 4.0),
-                    ([6.0, 165.0, -4.0], [0.2, -0.6, -0.6], [-0.15, -1.0, -0.1], 8.0),
-                    ([2.0, 166.0, -8.0], [0.0, -0.7, -0.6], [-0.05, -1.0, 0.1], 7.0),
+                    ([6.0, 165.0, -4.0], [0.2, -0.6, -0.6], [-0.2, -1.0, 0.1], 6.0),
+                    ([2.0, 166.0, -8.0], [0.0, -0.7, -0.6], [-0.05, -1.0, 0.25], 6.0),
                     ([2.5, 158.0, -6.0], [0.0, -0.9, -0.3], [0.0, -1.0, 0.0], 3.0),
                 ]),
                 gravity: 1.8,
-                volume: 0.5,
+                volume: 0.35,
                 curl: 0.35,
                 turn: 7.0,
                 mess: 0.07,
@@ -472,15 +472,15 @@ impl Haircut {
                 ..base
             },
             Self::CurtainLayers => CutPlan {
-                hairline: Hairline::WidowsPeak,
                 strokes: [
-                    falling(1.0, 50.0, 0.0).into_iter().filter(|s| s.at.z < 11.0).collect(),
+                    falling(1.0, 50.0, 0.0).into_iter().filter(|s| s.at.z < 9.0).collect(),
                     both(&[
                         // Curtain bangs: up and out from the middle, round the eyes.
-                        ([1.0, 167.6, 12.2], [0.45, 0.65, 0.8], [0.75, -1.0, 0.1], 9.5),
-                        ([2.8, 167.6, 11.6], [0.6, 0.5, 0.7], [0.6, -1.0, 0.0], 10.8),
-                        ([1.2, 170.6, 10.6], [0.5, 0.6, 0.8], [0.8, -0.9, 0.15], 13.0),
-                        ([3.4, 170.0, 9.8], [0.6, 0.5, 0.6], [0.6, -1.0, 0.0], 14.0),
+                        ([1.0, 167.6, 12.2], [0.3, 0.45, 1.0], [0.5, -1.0, 0.15], 11.0),
+                        ([2.8, 167.6, 11.6], [0.4, 0.35, 1.0], [0.5, -1.0, 0.1], 12.5),
+                        ([1.2, 170.6, 10.6], [0.4, 0.5, 0.9], [0.6, -0.9, 0.2], 14.0),
+                        ([3.4, 170.0, 9.8], [0.5, 0.4, 0.8], [0.5, -1.0, 0.1], 15.0),
+                        ([5.0, 168.3, 9.3], [0.6, 0.2, 0.5], [0.3, -1.0, 0.0], 17.0),
                     ]),
                 ]
                 .concat(),
@@ -502,14 +502,14 @@ impl Haircut {
                 part: Some(2.0),
                 gravity: 1.8,
                 volume: 2.4,
-                curl: 0.85,
+                curl: 0.72,
                 turn: 3.6,
                 spiral: 1.0,
-                mess: 0.22,
-                clump: 0.88,
-                per_lock: 110,
-                frizz: 0.08,
-                uneven: 0.3,
+                mess: 0.12,
+                clump: 0.86,
+                per_lock: 80,
+                frizz: 0.05,
+                uneven: 0.2,
                 ..base
             },
             Self::Ponytail => CutPlan {
@@ -678,7 +678,7 @@ impl CutPlan {
         if let Some((tie, _)) = self.gather {
             length += (tie - root).length() * 1.25;
         }
-        let step = if self.curl > 0.0 { (self.turn / 11.0).min(0.9) } else { 0.8 }.min(length / 5.0);
+        let step = if self.curl > 0.0 { (self.turn / 13.0).min(0.9) } else { 0.8 }.min(length / 5.0);
         let steps = ((length / step).ceil() as usize).clamp(3, 220);
         let step = length / steps as f32;
         let turn_in = (0.75 * length).min(7.0);
@@ -718,29 +718,34 @@ impl CutPlan {
             p = q;
             spine.push(p);
         }
-        if self.curl > 0.0 {
-            self.wind(&mut spine, n, step, seed, root, luck);
-        }
         spine
     }
 
-    /// Winds a guide round its own line into waves or curls.
-    fn wind(&self, spine: &mut [Vec3], n: Vec3, step: f32, seed: u32, root: Vec3, luck: [f32; 3]) {
+    /// How far a hair's wave or curl takes it off its lock's smooth line, cm,
+    /// `gone` centimetres from the root where the line runs `along`. `lock`
+    /// is the luck of the whole lock and `own` that of this hair (0 .. 1).
+    ///
+    /// Kept apart from [`CutPlan::guide`], so that the way hair falls is
+    /// solved for smooth lines and the curl never bends it. The hairs of a
+    /// lock wind next to each other, which makes a ribbon and not a wire.
+    #[must_use]
+    pub fn wave(&self, root: Vec3, n: Vec3, along: Vec3, gone: f32, seed: u32, lock: [f32; 3], own: [f32; 2]) -> Vec3 {
+        if self.curl <= 0.0 {
+            return Vec3::ZERO;
+        }
         // Waves run together across locks; spirals each start anywhere.
         let shared = value_noise(root / 3.0, seed ^ 0x77) * 2.0;
-        let phase = shared + luck[1] * (0.6 + 5.7 * self.spiral);
-        let turn = self.turn * (1.0 + (luck[0] - 0.5) * (0.15 + 0.6 * self.spiral));
-        let hand = if luck[2] < 0.5 { 1.0 } else { -1.0 };
-        let line = spine.to_vec();
-        for i in 1..line.len() {
-            let along = (line[(i + 1).min(line.len() - 1)] - line[i - 1]).normalize_or(Vec3::NEG_Y);
-            let side = along.cross(n).normalize_or(Vec3::X);
-            let out = side.cross(along);
-            let gone = i as f32 * step;
-            let r = self.curl * (1.0 + (luck[1] - 0.5) * 0.7 * self.spiral) * smooth01(gone / (1.5 + self.turn * 0.8));
-            let (sin, cos) = (gone / turn * std::f32::consts::TAU + phase).sin_cos();
-            spine[i] += side * (r * sin * hand) + out * (r * cos * (0.25 + 0.75 * self.spiral));
-        }
+        let phase = shared + lock[1] * (0.6 + 5.7 * self.spiral) + (own[0] - 0.5) * (0.5 + 0.4 * self.spiral);
+        let turn = self.turn * (1.0 + (lock[0] - 0.5) * (0.15 + 0.5 * self.spiral));
+        let hand = if lock[2] < 0.5 { 1.0 } else { -1.0 };
+        let side = along.cross(n).normalize_or(Vec3::X);
+        let out = side.cross(along);
+        let r = self.curl
+            * (1.0 + (lock[1] - 0.5) * 0.6 * self.spiral)
+            * (0.85 + 0.3 * own[1])
+            * smooth01(gone / (1.5 + self.turn * 0.8));
+        let (sin, cos) = (gone / turn * std::f32::consts::TAU + phase).sin_cos();
+        side * (r * sin * hand) + out * (r * cos * (0.25 + 0.75 * self.spiral))
     }
 }
 
@@ -763,6 +768,18 @@ mod tests {
             assert!(at(160.0) <= 0.05, "{c:?} is down to the skin: {}", at(160.0));
             assert!(at(160.0) < at(164.0) && at(164.0) < at(166.0), "{c:?} grows upwards");
         }
+    }
+
+    #[test]
+    fn a_lock_curls_as_one() {
+        let plan = Haircut::LongCurls.plan();
+        let at = |lock: f32, own: f32| {
+            let root = Vec3::new(5.0, 170.0, 3.0);
+            plan.wave(root, Vec3::X, Vec3::NEG_Y, 20.0, 1, [0.5, lock, 0.2], [own, 0.5])
+        };
+        assert!((at(0.3, 0.0) - at(0.3, 1.0)).length() < plan.curl, "hairs of a lock stay together");
+        assert!((at(0.3, 0.5) - at(0.8, 0.5)).length() > plan.curl, "locks go their own way");
+        assert_eq!(plan.wave(Vec3::Y, Vec3::X, Vec3::NEG_Y, 0.0, 1, [0.5; 3], [0.5; 2]), Vec3::ZERO);
     }
 
     #[test]
