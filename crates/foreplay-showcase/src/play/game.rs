@@ -97,6 +97,11 @@ pub fn spawn_point(lay: &Layout, name: &str) -> Option<(Vec3, f32)> {
             }
             (p, c)
         }
+        // the start of the longest bike trail, looking down it
+        "trail" => {
+            let t = lay.trails.iter().filter(|t| t.len() > 12).max_by_key(|t| t.len())?;
+            (t[2], t[12])
+        }
         "cave" => {
             let v = |s: f32| lay.cave.at(s, 0.0).extend(0.0);
             let (a, b) = (v(-11.0), v(0.0));
@@ -1388,6 +1393,12 @@ impl Game for IslandGame {
         // feet stand on what is drawn (road ribbons over the gameplay floor)
         let feet_ground = super::hero::ground::FootGround { world: &world, roads: super::hero::ground::island_roads(lay) };
         self.hero.limb_ik = if self.driving.is_none() && self.skate.is_none() && !self.phys.is_down() { self.traverse.limbs(&self.avatar, dt) } else { None };
+        {
+            let e = self.alive.weather.env();
+            let a = &self.avatar;
+            let depth = world.water_at(a.pos + Vec3::Y * 0.3, t).map_or(0.0, |w| w.height - a.pos.y);
+            self.hero.around = super::skin::outdoors(e.rain, e.night, e.wind.length(), (depth / 1.6).clamp(0.0, 1.0));
+        }
         let body = if self.phys.active() && self.driving.is_none() { self.hero.pose_with(&anim, &feet_ground, t, Some(&mut self.phys)) } else { self.hero.pose(&anim, &feet_ground, t) };
         let first = self.view_mode == ViewMode::First && self.driving.is_none();
         // always hand combat the hero's grip so it never draws its stand-in weapon
@@ -1523,7 +1534,7 @@ impl Game for IslandGame {
         self.causal.set_camera(eye);
         self.causal.step(dt.max(1.0 / 120.0), t, Vec3::new(2.6, 0.0, -2.2));
         let (hud, rects) = self.hud(t);
-        let mut frame = PlayFrame { view, draws, hud, rects, textured, trample: crate::grassfield::trample_spheres(self.driving.is_none().then_some(feet), self.garage.cars.iter().flat_map(|c| c.wheels.iter().filter(|w| w.contact).map(|w| w.contact_point))), env: Default::default(), ground_stamps: Vec::new() };
+        let mut frame = PlayFrame { view, draws, hud, rects, textured, trample: crate::grassfield::trample_spheres(self.driving.is_none().then_some(feet), self.garage.cars.iter().flat_map(|c| c.wheels.iter().filter(|w| w.contact).map(|w| w.contact_point))), env: Default::default(), ground_stamps: Vec::new(), veins: self.hero.veins() };
         super::weather_fx::Alive::frame(self, &mut frame, dt, t);
         // muzzle flashes light the scene for a frame or two
         for (slot, l) in frame.env.point_lights.iter_mut().zip(self.combat.fx.lights()) {

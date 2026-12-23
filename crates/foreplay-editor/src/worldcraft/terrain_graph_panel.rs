@@ -16,7 +16,7 @@ use egui::{
 use foreplay_terrain::graph::{ColorizePreset, default_ridged_noise};
 use foreplay_terrain::landform::{
     CarveConfig, DistortConfig, FeatureMaskConfig, GroundConfig, GroundLook, JumpLine, LandRoute,
-    PathNetwork, RouteCarveConfig, TerraceConfig,
+    MapConfig, MapPlace, PathNetwork, RouteCarveConfig, TerraceConfig,
 };
 use foreplay_terrain::roads::corridor::{RoadCorridorStyle, RoadEdge, RoadMaterial};
 use foreplay_terrain::{
@@ -106,15 +106,90 @@ pub struct TerrainGraphPanelState {
     pub walkthrough_requested: bool,
     pub drive_sculpt_live: bool,
     pub status_message: String,
+    /// Place, seed and size that the "New Map" button uses.
+    pub new_map: MapConfig,
 }
 
 impl Default for TerrainGraphPanelState {
+    /// Every map starts as land with dirt roads, bike trails and climbing ledges.
     fn default() -> Self {
-        Self::starter_preset()
+        Self::map_preset(&starting_map())
     }
 }
 
+/// The map that the panel opens with.
+fn starting_map() -> MapConfig {
+    let mut map = MapConfig {
+        size_m: 512.0,
+        cells: 256,
+        ..MapConfig::new(MapPlace::Highland)
+    };
+    map.paths.spacing_m = 75.0;
+    map
+}
+
 impl TerrainGraphPanelState {
+    /// A new map as an editable graph: `Noise -> [Mountain] -> land with roads
+    /// and trails -> ground colour -> Output`, from [`MapConfig::nodes`].
+    #[must_use]
+    pub fn map_preset(map: &MapConfig) -> Self {
+        let nodes = match map.nodes() {
+            Ok(nodes) => nodes,
+            Err(err) => {
+                return Self {
+                    status_message: format!("New map failed: {err}"),
+                    ..Self::starter_preset()
+                };
+            }
+        };
+        let preview_resolution = ResolutionTier::Res256;
+        let mut graph = TerrainGraph::new(map.origin, map.size_m, preview_resolution);
+        let mut last = None;
+        let mut land = None;
+        let output = TerrainNodeKind::Output(OutputConfig {
+            emit_analytical_masks: true,
+            emit_scatter: true,
+            scatter_spacing_m: 16.0,
+        });
+        for (n, kind) in nodes.into_iter().chain([output]).enumerate() {
+            let label = match &kind {
+                TerrainNodeKind::NoiseFbm(_) => "Hills",
+                TerrainNodeKind::Mountain(_) => "Mountain",
+                TerrainNodeKind::CarveWithRoutes(_) => "Rock, Roads & Trails",
+                TerrainNodeKind::PaintGround(_) => "Ground Colour",
+                _ => "World Chunk Output",
+            };
+            let is_land = matches!(kind, TerrainNodeKind::CarveWithRoutes(_));
+            let id = graph.add_node(kind);
+            if let Ok(node) = graph.get_node_mut(id) {
+                node.label = format!("{:02} · {label}", n + 1);
+            }
+            if let Some(last) = last {
+                // A chain of new nodes has no cycle.
+                let _ = graph.connect(last, id, 0);
+            }
+            last = Some(id);
+            if is_land {
+                land = Some(id);
+            }
+        }
+        Self {
+            graph,
+            cache: GraphCache::new(),
+            selected_node: land,
+            preview_resolution,
+            last_eval_report: None,
+            last_eval_ms: 0.0,
+            walkthrough_requested: false,
+            drive_sculpt_live: false,
+            status_message: format!(
+                "New {:?} map with roads, trails and ledges — click Evaluate Dirty Nodes",
+                map.place
+            ),
+            new_map: map.clone(),
+        }
+    }
+
     /// Construct the rich starter Gaea-class preset DAG:
     /// `NoiseFbm -> Mountain(Imposing) -> HydraulicErosion -> RoadNetwork -> SRiver -> Colorize -> Output`.
     #[must_use]
@@ -230,6 +305,7 @@ impl TerrainGraphPanelState {
             status_message:
                 "Starter 7-node Gaea DAG ready (256px preview) — click Evaluate Dirty Nodes"
                     .to_owned(),
+            new_map: starting_map(),
         }
     }
 
@@ -521,6 +597,8 @@ fn draw_header_and_actions(ui: &mut Ui, state: &mut TerrainGraphPanelState) {
     });
 
     ui.add_space(6.0);
+    draw_new_map(ui, state);
+    ui.add_space(6.0);
 
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(6.0, 5.0);
@@ -574,6 +652,36 @@ fn draw_header_and_actions(ui: &mut Ui, state: &mut TerrainGraphPanelState) {
             CHROMA_GOLD_POLYAMOUR,
         ) {
             state.toggle_drive_sculpt();
+        }
+    });
+}
+
+/// Place, seed and size of a new map, and the button that starts it.
+fn draw_new_map(ui: &mut Ui, state: &mut TerrainGraphPanelState) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(6.0, 5.0);
+        let map = &mut state.new_map;
+        egui::ComboBox::from_id_salt("terrain_new_map_place")
+            .selected_text(format!("{:?}", map.place))
+            .width(92.0)
+            .show_ui(ui, |ui| {
+                for place in MapPlace::ALL {
+                    ui.selectable_value(&mut map.place, place, format!("{place:?}"));
+                }
+            });
+        ui.add(egui::DragValue::new(&mut map.seed).prefix("Seed "));
+        ui.add(
+            egui::DragValue::new(&mut map.size_m)
+                .range(100.0..=4000.0)
+                .speed(8.0)
+                .suffix(" m"),
+        );
+        let label = format!("{} New Map", icon("mountain"));
+        if action_pill_button(ui, &label, CHROMA_EMERALD_THREEJS)
+            .on_hover_text("Replace the graph with new land: dirt roads, bike trails, ledges")
+            .clicked()
+        {
+            *state = TerrainGraphPanelState::map_preset(&state.new_map);
         }
     });
 }
@@ -2392,7 +2500,7 @@ mod tests {
 
     #[test]
     fn starter_preset_is_acyclic_and_evaluates_cleanly_via_cpu_parallel() {
-        let mut state = TerrainGraphPanelState::default();
+        let mut state = TerrainGraphPanelState::starter_preset();
         assert_eq!(state.graph.node_count(), 7);
         assert_eq!(state.preview_resolution, ResolutionTier::Res256);
 
@@ -2430,7 +2538,7 @@ mod tests {
 
     #[test]
     fn downstream_resolution_and_param_edits_preserve_upstream_cache() {
-        let mut state = TerrainGraphPanelState::default();
+        let mut state = TerrainGraphPanelState::starter_preset();
         let backend = CpuParallelBackend::new(2);
 
         let order = state.graph.topological_order().unwrap();
@@ -2488,6 +2596,29 @@ mod tests {
         );
         assert_eq!(rep_res.output.heightfield.width, 512);
         assert_eq!(rep_res.output.heightfield.height, 512);
+    }
+
+    #[test]
+    fn a_new_map_starts_with_roads_and_trails() {
+        let default = TerrainGraphPanelState::default();
+        for place in [MapPlace::Highland, MapPlace::Alpine] {
+            let map = MapConfig {
+                place,
+                seed: 5,
+                ..default.new_map.clone()
+            };
+            let mut state = TerrainGraphPanelState::map_preset(&map);
+            let nodes = if place == MapPlace::Alpine { 5 } else { 4 };
+            assert_eq!(state.graph.node_count(), nodes, "{place:?}");
+            let output = &state.evaluate_dirty().expect("a new map evaluates").output;
+            for mask in ["path_trodden", "road_footprint"] {
+                let mask = output.masks.get(mask).expect(mask);
+                let worn = (0..mask.width * mask.height)
+                    .filter(|k| mask.get_f32(k % mask.width, k / mask.width) > 0.3)
+                    .count();
+                assert!(worn > 100, "{place:?}: {worn} worn cells");
+            }
+        }
     }
 
     #[test]

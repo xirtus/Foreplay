@@ -141,6 +141,9 @@ const DEFORM_SIZE: f32 = 24.0;
 const DEFORM_SNAP: f32 = 4.0;
 /// Cells per side of the deform buffer (the field's own grid).
 const DEFORM_RES: usize = 256;
+/// Rows for the player's veins behind the ground marks (skin.wgsl `SKIN_VEINS`):
+/// one buffer, because some devices allow very few.
+const VEIN_ROWS: usize = 32768;
 
 /// Light points from every emissive (`mat::EMISSIVE`) vertex cluster of the
 /// static scene and the instanced props (street lamps, wall lanterns, the
@@ -518,6 +521,9 @@ pub struct Renderer {
     tunnel2: [f32; 4],
     domes: [[f32; 4]; 2],
     falls_fx: Option<crate::falls_fx::FallsFx>,
+    /// Tryst step 1: Iguazu draws the falls' spray in this frame (`FP_TRYST=iguazu`).
+    /// (In a cell: the frame is encoded through a shared borrow.)
+    tryst_spray: Option<std::cell::RefCell<crate::tryst::TrystSpray>>,
     pool_center: Vec3,
     bg_ocean: wgpu::BindGroup,
     post_mod: wgpu::ShaderModule,
@@ -558,6 +564,8 @@ pub struct Renderer {
     cave: Arc<crate::cave::IslandCave>,
     deform: Option<foreplay_render::mst_ground_system::GroundDeformField>,
     deform_buf: wgpu::Buffer,
+    /// The veins in `deform_buf`.
+    veins: Option<crate::play::skin::VeinTable>,
     deform_t: Option<f32>,
     deform_sent: f32,
 }
@@ -607,7 +615,7 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
                 "{common}\n{cas}\n{}\n{}\n{}\n{gf}\n{motion}\n{}\n{}",
                 foreplay_quarry::ROCK_LOOK_WGSL,
                 foreplay_caves::CAVE_LOOK_WGSL,
-                src("scene.wgsl", include_str!("shaders/scene.wgsl")),
+                src("scene.wgsl", concat!(include_str!("shaders/scene.wgsl"), "\n", include_str!("shaders/skin.wgsl"))),
                 src("grass.wgsl", include_str!("shaders/grass.wgsl")),
                 src("visbuf.wgsl", include_str!("shaders/visbuf.wgsl"))
             );
@@ -1247,13 +1255,26 @@ impl Renderer {
         let t = &lay.tunnel;
         let d0 = t.domes.first().copied().unwrap_or(Vec3::splat(1e6));
         let d1 = t.domes.get(1).copied().unwrap_or(Vec3::splat(1e6));
-        let falls_fx = match crate::falls_fx::FallsFx::new(&device, &queue, lay, HDR) {
+        let mut falls_fx = match crate::falls_fx::FallsFx::new(&device, &queue, lay, HDR) {
             Ok(f) => Some(f),
             Err(e) => {
                 eprintln!("[render] FluidFlux falls unavailable ({e})");
                 None
             }
         };
+        let tryst_spray = falls_fx.as_mut().filter(|_| crate::tryst::iguazu_wanted()).and_then(|fx| {
+            match crate::tryst::TrystSpray::new(&device, &queue, lay, fx.emitters()) {
+                Ok(t) => {
+                    fx.fluid_spray = false;
+                    eprintln!("[render] Tryst: falls spray drawn by Iguazu");
+                    Some(std::cell::RefCell::new(t))
+                }
+                Err(e) => {
+                    eprintln!("[render] Tryst Iguazu spray unavailable ({e})");
+                    None
+                }
+            }
+        });
         let bg_ocean = sea_ocean.bind_group(&device);
         // [alive] footprints / tyre ruts around the camera
         let deform = foreplay_render::mst_ground_system::GroundDeformField::new(&device, &queue, [-DEFORM_SIZE * 0.5, -DEFORM_SIZE * 0.5], [DEFORM_SIZE, DEFORM_SIZE]);
@@ -1261,6 +1282,7 @@ impl Renderer {
         final_pipes.insert(OUT, p_final);
         Self {
             falls_fx,
+            tryst_spray,
             pool_center: lay.pool_center,
             bg_ocean,
             post_mod,
@@ -1287,7 +1309,8 @@ impl Renderer {
             ground_stamps: Vec::new(),
             alive_lamps: alive_lamp_lights(scene),
             cave,
-            deform_buf: device.create_buffer(&wgpu::BufferDescriptor { label: Some("alive deform cells"), size: (DEFORM_RES * DEFORM_RES * 16) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
+            veins: None,
+            deform_buf: device.create_buffer(&wgpu::BufferDescriptor { label: Some("alive deform cells"), size: ((DEFORM_RES * DEFORM_RES + VEIN_ROWS) * 16) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
             deform: Some(deform),
             deform_t: None,
             deform_sent: f32::NEG_INFINITY,
@@ -1512,6 +1535,10 @@ impl Renderer {
         let draws = self.prepare_dyn(&frame.draws, &frame.textured);
         self.trample.clone_from(&frame.trample);
         self.env = frame.env;
+        if let Some(v) = frame.veins.as_ref().filter(|v| v.len() <= VEIN_ROWS && self.veins.as_ref().is_none_or(|old| !Arc::ptr_eq(old, v))) {
+            self.queue.write_buffer(&self.deform_buf, (DEFORM_RES * DEFORM_RES * 16) as u64, bytemuck::cast_slice(v));
+            self.veins = Some(v.clone());
+        }
         self.ground_stamps.clone_from(&frame.ground_stamps);
         let mut enc = self.encode_frame(&frame.view, iw, ih, true, &frame.draws, &frame.textured, overlays, target.view, target.format);
         let hud = self.hud.get_or_insert_with(|| crate::play::hud::HudRenderer::new(&self.device, &self.queue));
@@ -2009,6 +2036,17 @@ impl Renderer {
             (fx, ff)
         });
         let mut enc = this.device.create_command_encoder(&Default::default());
+        // Tryst: one frame (Fernbank's camera, depth and light) handed to Iguazu
+        if falls_near {
+            if let Some(mut ts) = this.tryst_spray.as_ref().map(std::cell::RefCell::borrow_mut) {
+                let frame = ts.frame(viewm, proj, view.eye, view.fov_deg, iw, ih, near, &env, view.time);
+                ts.simulate(&this.device, &this.queue, &mut enc, &frame, live);
+                if !live && std::env::var_os("FP_TRYST_LOG").is_some() {
+                    this.queue.submit(Some(std::mem::replace(&mut enc, this.device.create_command_encoder(&Default::default())).finish()));
+                    eprintln!("[tryst] live drops, mist: {:?}", ts.live_counts(&this.device, &this.queue));
+                }
+            }
+        }
         if let Some(gr) = &this.grass {
             let fvp = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
             let fr = foreplay_render::pipeline::Frustum::from_view_projection(&fvp);
@@ -2211,6 +2249,9 @@ impl Renderer {
             copy_tex(&mut enc, &t.depth, &t.scene_d, iw, ih);
             fx.encode_nappe(ff, &this.device, &this.queue, &mut enc, &t.v_scene_c, &t.v_hdr);
             fx.encode_spray(ff, &this.device, &this.queue, &mut enc, &t.v_hdr);
+        }
+        if let Some(ts) = this.tryst_spray.as_ref().filter(|_| falls_near) {
+            ts.borrow().draw(&mut enc, &t.v_hdr, &t.v_depth);
         }
         // ---- play overlays (Gaussian causal fields, muzzle flashes): lit HDR + depth
         for o in overlays.iter_mut() {

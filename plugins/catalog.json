@@ -493,6 +493,7 @@
       "crates/foreplay-showcase/src/walltex.rs",
       "crates/foreplay-showcase/src/rocktex.rs",
       "crates/foreplay-showcase/src/views.rs",
+      "crates/foreplay-showcase/src/wild.rs",
       "crates/foreplay-showcase/src/mapview.rs",
       "crates/foreplay-showcase/src/noise.rs",
       "crates/foreplay-showcase/src/mesh.rs",
@@ -1316,7 +1317,9 @@
     "paths": [
       "crates/foreplay-skin",
       "crates/foreplay-people/src/living.rs",
-      "crates/foreplay-people/src/skin_veins.rs"
+      "crates/foreplay-people/src/skin_veins.rs",
+      "crates/foreplay-showcase/src/play/skin.rs",
+      "crates/foreplay-showcase/src/shaders/skin.wgsl"
     ],
     "entry": [
       "LivingSkin",
@@ -1328,9 +1331,12 @@
       "Wrinkles",
       "look::beads",
       "VeinMap",
-      "PhysiologicalSkinState::from_vitals"
+      "PhysiologicalSkinState::from_vitals",
+      "GameSkin"
     ],
-    "used_by": [],
+    "used_by": [
+      "foreplay-showcase"
+    ],
     "controls": {},
     "depends": [
       "persona-people"
@@ -1347,7 +1353,7 @@
       "docs/people/living-skin.md"
     ],
     "repo": "",
-    "notes": "Body numbers alone: cargo run --release -p foreplay-skin --example vitals_log. Pictures and film frames: cargo run --release -p foreplay-persona --example persona_living_skin -- OUT a:build=Statue,run=15,speed=3.8,at=thoracic_4,tall=0.7. The CPU studio draws every reaction; the game's GPU skin shader so far takes only pulse, sweat and blush through PhysiologicalSkinState::from_vitals."
+    "notes": "Body numbers alone: cargo run --release -p foreplay-skin --example vitals_log. Pictures and film frames: cargo run --release -p foreplay-persona --example persona_living_skin -- OUT a:build=Statue,run=15,speed=3.8,at=thoracic_4,tall=0.7. In the island game the player wears it (persona-people plugin): GameSkin settles it on a worker thread and skin.wgsl draws folds, sweat, flush, goosebumps and veins; stills with the foreplay-showcase example skin_stills."
   },
   {
     "id": "mass-city",
@@ -1686,7 +1692,7 @@
     "id": "persona-people",
     "name": "Persona people (realistic crowds and heroes)",
     "category": "character",
-    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 16 named builds with muscle definition, 62 face placement controls plus 48 draggable face points on top of the 116 face sliders, faces that follow estrogen, testosterone, age, body fat and muscle, and painted everyday clothes. Any adult body model (OBJ, glTF, FBX...) becomes a slider preset with python3 scripts/people/fit_body.py. BodyScan::builtin().fit puts real bones, muscles and organs inside a person (BodyParts3D, CC BY 4.0, credit required) and surface_veins / limb_vessels run our own veins, arteries and nerves under the skin. In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
+    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 16 named builds with muscle definition, 62 face placement controls plus 48 draggable face points on top of the 116 face sliders, face animation from phones (ARKit names) and MetaHuman curve names, faces that follow estrogen, testosterone, age, body fat and muscle, painted everyday clothes, and loose ones that swing and fold (LooseGarment: T-shirt, baggy trousers, shoes). Any adult body model (OBJ, glTF, FBX...) becomes a slider preset with python3 scripts/people/fit_body.py. BodyScan::builtin().fit puts real bones, muscles and organs inside a person (BodyParts3D, CC BY 4.0, credit required) and surface_veins / limb_vessels run our own veins, arteries and nerves under the skin. MuscleRig makes the muscles shorten, thicken and tense in any pose, works out each one's effort from body weight and what the hands carry, and bulges the skin. In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
     "status": "experimental",
     "crate": "foreplay-people",
     "paths": [
@@ -1694,6 +1700,8 @@
       "crates/foreplay-persona/src/face_control",
       "crates/foreplay-persona/src/face_build.rs",
       "crates/foreplay-persona/src/face_tissue.rs",
+      "crates/foreplay-persona/src/face_curves.rs",
+      "crates/foreplay-persona/src/portrait.rs",
       "crates/foreplay-showcase/src/play/people.rs",
       "crates/foreplay-showcase/src/play/hero/person.rs",
       "crates/foreplay-showcase/src/play/crowd.rs"
@@ -1709,6 +1717,7 @@
       "Expression",
       "Motion",
       "Outfit",
+      "LooseGarment",
       "ScanFaces",
       "ScanFeature",
       "SCAN_CAST",
@@ -1716,12 +1725,17 @@
       "FaceControls",
       "FaceBuild",
       "FaceTissue",
+      "face_curves::muscles",
+      "portrait::Scene",
       "BodyShape",
       "BodyArea",
       "BODY_TYPES",
       "body_type",
       "body_fit::fit",
-      "BodyPreset"
+      "BodyPreset",
+      "BodyScan",
+      "InnerRig",
+      "MuscleRig"
     ],
     "used_by": [
       "foreplay-showcase"
@@ -1955,7 +1969,7 @@
     "id": "rockforge",
     "name": "RockForge geology",
     "category": "world",
-    "summary": "Procedural rocks and geology: authored rock recipes cooked into fractured, weathered boulders and cliffs, rock clusters planned on terrain, terrain-bound passages and caves, glTF export. Cave and Tunnel previews are cooked as a volume with grown dripstone, floors that are never flat and baked lamp light (playable on Fernbank Island, spawn `cave`). Loose stones can be cooked as a volume with joints, wear, struck flakes and cracks, five levels of detail, a ground distance grid for scatter and a surface look without textures. CaveForge cooks caverns, lava tubes, slot canyons and mined tunnels with fallen blocks, dripstone, pools, terrain mouths and crack-free levels of detail.",
+    "summary": "Procedural rocks and geology: authored rock recipes cooked into fractured, weathered boulders and cliffs, rock clusters planned on terrain, terrain-bound passages and caves, glTF export. Cave and Tunnel previews are cooked as a volume with grown dripstone, floors that are never flat and baked lamp light (playable on Fernbank Island, spawn `cave`). Loose stones can be cooked as a volume with joints, wear, struck flakes and cracks, five levels of detail, a ground distance grid for scatter and a surface look without textures. CaveForge cooks caverns, lava tubes, slot canyons and mined tunnels (cut with picks, blasted, or changing between the two, with timber sets, roof boards and rails) with fallen blocks, dripstone, pools, terrain mouths and crack-free levels of detail.",
     "status": "shipping",
     "crate": "foreplay-core",
     "paths": [
@@ -2120,20 +2134,28 @@
     "id": "skate",
     "name": "Skateboarding (Skate v2)",
     "category": "gameplay",
-    "summary": "The skate_v2 rig: push, ollie, flip tricks, manuals, grinds on rails and ledges, powerslides, bails with ragdoll hand-off, trick lines and scoring. Andreas: the best skate setup we have.",
+    "summary": "The skate_v2 rig: push, ollie, flip tricks, manuals, grinds on rails and ledges, powerslides, bails with ragdoll hand-off, trick lines and scoring. Rides any curved ground (bowls, banks, coping) with airs that land back on the wall, spins and grabs; foreplay-skate adds a park grown from a seed, a procedural rider body with no motion clips, and a pilot that skates a planned line. Andreas: the best skate setup we have.",
     "status": "shipping",
     "crate": "foreplay-physics",
     "paths": [
       "crates/foreplay-physics/src/skate_v2.rs",
+      "crates/foreplay-physics/src/skate_v2/field.rs",
+      "crates/foreplay-skate",
       "crates/foreplay-showcase/src/play/skate.rs"
     ],
     "entry": [
       "SkateRigV2",
       "SkateInput",
       "SkateTrick",
-      "SkateSession"
+      "SkateSession",
+      "SkateField",
+      "Park",
+      "Rider",
+      "Pilot",
+      "SkaterBody"
     ],
     "used_by": [
+      "crates/foreplay-skate/examples/skate_film",
       "crates/foreplay-showcase/src/play/skate.rs"
     ],
     "controls": {
@@ -2149,10 +2171,11 @@
     ],
     "license": "MPL-2.0",
     "docs": [
+      "crates/foreplay-skate/README.md",
       "templates/skate-sandbox/README.md"
     ],
     "repo": "",
-    "notes": "The older crates/foreplay-physics/src/skate/ rig is kept for the skate-sandbox data preset."
+    "notes": "The older crates/foreplay-physics/src/skate/ rig is kept for the skate-sandbox data preset. Film: cargo run --release -p foreplay-skate --example skate_film -- film OUT 1280. The island player does not use Rider yet."
   },
   {
     "id": "smash-props",
@@ -2339,13 +2362,15 @@
     "id": "terrain",
     "name": "Terrain generation",
     "category": "world",
-    "summary": "TerrainForge: terrain graph with Merkle-cached nodes, mountain synthesis, tilted rock layers that shape cliffs, valleys and rubble, roads and BMX trails that cut the land and turn its water, rough dirt roads, dirt jumps, and a network of tracks, bike trails, animal trails and goat climbs that the land finds itself, ground colour and plant cover, hydraulic, thermal and glacial erosion, aeolian dunes, cliffs, hydrology and rivers, roads routed over the terrain with grading and roadside dressing, shore contact, local edits and a CPU/GPU compute pool.",
+    "summary": "TerrainForge, where every map starts: one call (MapConfig) grows highland, canyon, badlands or alpine land with dirt roads, bike trails and ledges. Terrain graph with Merkle-cached nodes, mountain synthesis, tilted rock layers that shape cliffs, valleys and rubble, roads and BMX trails that cut the land and turn its water, rough dirt roads, dirt jumps, and a network of tracks, bike trails, animal trails and goat climbs that the land finds itself, ground colour and plant cover, hydraulic, thermal and glacial erosion, aeolian dunes, cliffs, hydrology and rivers, roads routed over the terrain with grading and roadside dressing, shore contact, local edits and a CPU/GPU compute pool.",
     "status": "shipping",
     "crate": "foreplay-terrain",
     "paths": [
       "crates/foreplay-terrain"
     ],
     "entry": [
+      "MapConfig",
+      "GameMap",
       "TerrainGraph",
       "HeightField",
       "synthesize_mountain",
@@ -2358,7 +2383,9 @@
       "grade_terrain_with_roads",
       "GpuComputePool"
     ],
-    "used_by": [],
+    "used_by": [
+      "fernbank-island"
+    ],
     "controls": {},
     "depends": [],
     "tags": [
@@ -2457,6 +2484,46 @@
     "docs": [],
     "repo": "",
     "notes": ""
+  },
+  {
+    "id": "tryst",
+    "name": "Tryst: one frame for all graphics",
+    "category": "rendering",
+    "summary": "The one frame every graphics system draws into: one camera (reversed depth, previous matrix for motion), one sun and sky, the shared gust field, one weather, as a Rust struct and a WGSL block, with adapters that hand Tessera and Iguazu their own types filled from the same numbers. Fernbank is the first user (FP_TRYST=iguazu draws the falls' spray with Iguazu in Fernbank's own pass).",
+    "status": "experimental",
+    "crate": "foreplay-tryst",
+    "paths": [
+      "crates/foreplay-tryst",
+      "crates/foreplay-showcase/src/tryst.rs"
+    ],
+    "entry": [
+      "Frame",
+      "View",
+      "FrameUniform",
+      "FRAME_WGSL"
+    ],
+    "used_by": [
+      "fernbank-island"
+    ],
+    "controls": {
+      "FP_TRYST": "iguazu or all: Fernbank's falls spray drawn by Iguazu in the shared frame (off by default)"
+    },
+    "depends": [
+      "iguazu",
+      "tessera-scatter",
+      "ground"
+    ],
+    "tags": [
+      "sandbox",
+      "rendering",
+      "frame"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/design/tryst.md"
+    ],
+    "repo": "",
+    "notes": "Step 1 of 7 (docs/design/tryst.md). Build a Frame once per frame from the renderer's own view and light, then call frame.scatter_camera()/scatter_light() for Tessera and frame.iguazu_camera()/iguazu_draw()/iguazu_depth() for Iguazu (IguazuRenderer::with_depth draws into a reversed-depth pass). A/B in Fernbank: suprasurfer_island --capture DIR --views 03_falls_hero,03d_falls_foot with and without FP_TRYST=iguazu; FP_TRYST_LOG=1 prints live particle counts."
   },
   {
     "id": "unified-sandbox",

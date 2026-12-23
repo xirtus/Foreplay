@@ -26,7 +26,7 @@
 //! +-3 standard deviations, adult mass per height).
 
 use crate::body_shape::{AREAS, BodyArea, BodyShape};
-use crate::person::{Person, PersonError, PersonRecipe};
+use crate::person::{BODY_COMPONENTS, Person, PersonError, PersonRecipe};
 use foreplay_anatomy::pose::PoseSpec;
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -348,6 +348,13 @@ fn slice(p: &[[f32; 3]], tris: &[[u32; 3]], y: f32) -> Vec<Vec<[f32; 2]>> {
         let mut n = 0;
         for e in 0..3 {
             let (a, b) = (v[e], v[(e + 1) % 3]);
+            // Same edge, same point, whichever triangle it comes from (meshes
+            // that are not welded give each triangle its own corners).
+            let (a, b) = if (a[0], a[1], a[2]) < (b[0], b[1], b[2]) {
+                (a, b)
+            } else {
+                (b, a)
+            };
             if (a[1] < y) != (b[1] < y) {
                 let s = (y - a[1]) / (b[1] - a[1]);
                 cut[n] = [a[0] + s * (b[0] - a[0]), a[2] + s * (b[2] - a[2])];
@@ -388,6 +395,49 @@ fn slice(p: &[[f32; 3]], tris: &[[u32; 3]], y: f32) -> Vec<Vec<[f32; 2]>> {
         }
     }
     kept
+}
+
+/// Girth of the torso at a height, leaving out arms that touch it: only
+/// points within `half` of the middle line count.
+fn torso_tape(p: &[[f32; 3]], tris: &[[u32; 3]], y: f32, half: f32) -> f32 {
+    slice(p, tris, y)
+        .iter()
+        .filter(|g| g.iter().any(|q| q[0].abs() < 0.03))
+        .map(|g| {
+            let pts: Vec<[f32; 2]> = g.iter().filter(|q| q[0].abs() < half).copied().collect();
+            hull_perimeter(&pts)
+        })
+        .fold(0.0, f32::max)
+}
+
+/// Every segment where a horizontal plane cuts the mesh, as (x, z) pairs.
+fn slice_segments(p: &[[f32; 3]], tris: &[[u32; 3]], y: f32) -> Vec<[[f32; 2]; 2]> {
+    let mut out = Vec::new();
+    for t in tris {
+        let v = t.map(|i| p[i as usize]);
+        let mut cut = [[0.0f32; 2]; 2];
+        let mut n = 0;
+        for e in 0..3 {
+            let (a, b) = (v[e], v[(e + 1) % 3]);
+            if (a[1] < y) != (b[1] < y) && n < 2 {
+                let s = (y - a[1]) / (b[1] - a[1]);
+                cut[n] = [a[0] + s * (b[0] - a[0]), a[2] + s * (b[2] - a[2])];
+                n += 1;
+            }
+        }
+        if n == 2 {
+            out.push(cut);
+        }
+    }
+    out
+}
+
+/// Front-most skin straight ahead of `x` on a cut (exact, between points).
+fn front_at(segs: &[[[f32; 2]; 2]], x: f32) -> Option<f32> {
+    segs.iter()
+        .filter(|s| (s[0][0] - x) * (s[1][0] - x) <= 0.0 && (s[0][0] - s[1][0]).abs() > 1e-7)
+        .map(|s| s[0][1] + (x - s[0][0]) / (s[1][0] - s[0][0]) * (s[1][1] - s[0][1]))
+        .fold(None, |m: Option<f32>, z| Some(m.map_or(z, |m| m.max(z))))
 }
 
 fn box2(g: &[[f32; 2]]) -> [f32; 4] {
@@ -438,24 +488,25 @@ fn hull_perimeter(pts: &[[f32; 2]]) -> f32 {
 }
 
 /// Slice heights, as fractions of standing height: ankles to chin.
-pub const SLICES: usize = 48;
-
-/// Bands of standing height for reporting fit error by body region:
-/// (name, from, to) with `from` inclusive and `to` exclusive.
-pub const REGION_BANDS: [(&str, f32, f32); 6] = [
-    ("lower legs", 0.0, 0.29),
-    ("thighs", 0.29, 0.47),
-    ("hips/buttocks", 0.47, 0.56),
-    ("waist/belly", 0.56, 0.66),
-    ("chest/breasts", 0.66, 0.76),
-    ("shoulders/neck", 0.76, 1.0),
-];
+pub const SLICES: usize = 64;
 
 fn slice_height(i: usize) -> f32 {
-    0.04 + 0.82 * i as f32 / (SLICES - 1) as f32
+    0.03 + 0.85 * i as f32 / (SLICES - 1) as f32
 }
 
-/// The tape measurements of one standing body.
+fn slice_index(f: f32) -> usize {
+    (((f - 0.03) / 0.85 * (SLICES - 1) as f32).round().max(0.0) as usize).min(SLICES - 1)
+}
+
+/// Columns across the body where the front and back outlines are read, as
+/// fractions of height from the middle line (+ is the person's left). At
+/// chest height they run through the breastbone, each breast's inner slope
+/// and peak and its outer side; at the hips through the buttocks.
+pub const BANDS: usize = 7;
+const BAND_X: [f32; BANDS] = [-0.09, -0.06, -0.03, 0.0, 0.03, 0.06, 0.09];
+const BAND_HALF: f32 = 0.012;
+
+/// The tape measurements and outlines of one standing body.
 #[derive(Clone, Debug)]
 pub struct Profile {
     /// Standing height, metres.
@@ -466,25 +517,31 @@ pub struct Profile {
     pub leg_spread_deg: f32,
     /// Per slice: sum of the girths of every piece, metres.
     pub girth: [f32; SLICES],
-    /// Per slice: girth of the cut pieces that contain the middle line,
-    /// metres.  Where the cut has no such piece (the two legs below the
-    /// crotch) this is the sum of every piece, like `girth`.  Above the
-    /// crotch it is the torso piece only: arms and hands hanging beside the
-    /// torso do not stand in for the chest and waist.  When an arm is still
-    /// joined to the torso in the cut, they are one piece and its girth is
-    /// used.
-    pub core_girth: [f32; SLICES],
-    /// Per slice: front of the body on the middle line, metres (+Z).
-    pub front: [f32; SLICES],
-    /// Per slice: back of the body on the middle line, metres (-Z).
-    pub back: [f32; SLICES],
-    /// Per slice: half the full width (left reach + right reach) / 2.
+    /// Per slice: girth of the piece on the middle line (torso), metres.
+    pub torso: [f32; SLICES],
+    /// Per slice: width of that piece, metres.
+    pub width: [f32; SLICES],
+    /// Per slice and column: front of the body (+Z), metres.
+    pub front: [[f32; BANDS]; SLICES],
+    /// Per slice and column: back of the body (-Z), metres.
+    pub back: [[f32; BANDS]; SLICES],
+    /// Per slice: half the full width, arms included.
     pub reach: [f32; SLICES],
-    /// Named tape measures for the report, centimetres.
+    /// Named anatomical measures (see [`Profile::measures`]).
     pub tape: Vec<(&'static str, f32)>,
     /// Middle of the waist, front to back, before centring (metres).
     pub mid_z: f32,
 }
+
+/// Body regions for the gap report, by slice height.
+pub const REGIONS: [(&str, f32, f32); 6] = [
+    ("lower legs", 0.0, 0.30),
+    ("thighs", 0.30, 0.46),
+    ("hips and buttocks", 0.46, 0.57),
+    ("waist and belly", 0.57, 0.66),
+    ("chest and breasts", 0.66, 0.80),
+    ("shoulders and neck", 0.80, 1.0),
+];
 
 impl Profile {
     /// Measures an aligned body (metres, +Y up, feet at 0, facing +Z).
@@ -493,80 +550,74 @@ impl Profile {
         let (lo, hi) = bounds(p);
         let h = hi[1] - lo[1];
         let mut girth = [0.0; SLICES];
-        let mut core_girth = [0.0; SLICES];
-        let mut front = [0.0; SLICES];
-        let mut back = [0.0; SLICES];
+        let mut torso = [0.0; SLICES];
+        let mut width = [0.0; SLICES];
+        let mut front = [[0.0; BANDS]; SLICES];
+        let mut back = [[0.0; BANDS]; SLICES];
         let mut reach = [0.0; SLICES];
-        let band = 0.045 * h;
-        // Middle line depth: at the waist, so a body leaning a little does
-        // not move every front and back.
-        let mut torso_pieces = Vec::with_capacity(SLICES);
+        let mut slices = Vec::with_capacity(SLICES);
         for i in 0..SLICES {
-            let y = lo[1] + slice_height(i) * h;
-            let pieces = slice(p, tris, y);
+            let pieces = slice(p, tris, lo[1] + slice_height(i) * h);
             girth[i] = pieces.iter().map(|g| hull_perimeter(g)).sum();
-            let centre: f32 = pieces
+            if let Some(t) = pieces
                 .iter()
-                .filter(|g| {
-                    let b = box2(g);
-                    b[0] <= 0.0 && b[2] >= 0.0
-                })
-                .map(|g| hull_perimeter(g))
-                .sum();
-            core_girth[i] = if centre > 0.0 { centre } else { girth[i] };
-            let mid: Vec<f32> = pieces
+                .filter(|g| g.iter().any(|q| q[0].abs() < 0.05 * h))
+                .max_by(|a, b| hull_perimeter(a).total_cmp(&hull_perimeter(b)))
+            {
+                torso[i] = hull_perimeter(t);
+                let b = box2(t);
+                width[i] = b[2] - b[0];
+            }
+            // Outlines: only points near the trunk, so arms hanging close
+            // by don't count as chest or hips.
+            let near: Vec<[f32; 2]> = pieces
                 .iter()
                 .flatten()
-                .filter(|q| q[0].abs() < band)
-                .map(|q| q[1])
+                .filter(|q| q[0].abs() < 0.11 * h)
+                .copied()
                 .collect();
-            // Between the legs there is no middle line: use the nearest
-            // points to it instead.
-            let (f, b) = if mid.is_empty() {
-                let near = pieces
+            for (k, &bx) in BAND_X.iter().enumerate() {
+                let x = bx * h;
+                let mut col: Vec<f32> = near
                     .iter()
-                    .flatten()
-                    .fold(f32::MAX, |m, q| m.min(q[0].abs()));
-                let ring: Vec<f32> = pieces
-                    .iter()
-                    .flatten()
-                    .filter(|q| q[0].abs() < near + band)
+                    .filter(|q| (q[0] - x).abs() < BAND_HALF * h)
                     .map(|q| q[1])
                     .collect();
-                (
-                    ring.iter().cloned().fold(f32::MIN, f32::max),
-                    ring.iter().cloned().fold(f32::MAX, f32::min),
-                )
-            } else {
-                (
-                    mid.iter().cloned().fold(f32::MIN, f32::max),
-                    mid.iter().cloned().fold(f32::MAX, f32::min),
-                )
-            };
-            front[i] = if f.is_finite() && f > f32::MIN {
-                f
-            } else {
-                0.0
-            };
-            back[i] = if b.is_finite() && b < f32::MAX {
-                b
-            } else {
-                0.0
-            };
+                if col.is_empty() {
+                    // A gap (between the legs, beside a narrow waist): the
+                    // nearest skin to that column.
+                    let d = near.iter().fold(f32::MAX, |m, q| m.min((q[0] - x).abs()));
+                    col = near
+                        .iter()
+                        .filter(|q| (q[0] - x).abs() < d + 0.005 * h)
+                        .map(|q| q[1])
+                        .collect();
+                }
+                if !col.is_empty() {
+                    front[i][k] = col.iter().copied().fold(f32::MIN, f32::max);
+                    back[i][k] = col.iter().copied().fold(f32::MAX, f32::min);
+                }
+            }
             let (l, r) = pieces
                 .iter()
                 .flatten()
                 .fold((0.0f32, 0.0f32), |(l, r), q| (l.max(q[0]), r.max(-q[0])));
             reach[i] = 0.5 * (l + r);
-            torso_pieces.push(pieces);
+            slices.push(near);
         }
-        let waist_i = (0..SLICES)
-            .find(|&i| slice_height(i) >= 0.61)
-            .unwrap_or(SLICES / 2);
-        let zc = 0.5 * (front[waist_i] + back[waist_i]);
+        let mid = BANDS / 2;
+        let wi = slice_index(0.61);
+        let zc = 0.5 * (front[wi][mid] + back[wi][mid]);
         for i in 0..SLICES {
-            front[i] -= zc;
-            back[i] -= zc;
+            for k in 0..BANDS {
+                front[i][k] -= zc;
+                back[i][k] -= zc;
+            }
+        }
+        for s in &mut slices {
+            for q in s.iter_mut() {
+                q[1] -= zc;
+            }
         }
         // Arm angle: the points beyond the shoulders, above the hips.
         let mut drops = Vec::new();
@@ -595,7 +646,6 @@ impl Profile {
             drops.push((-a).to_degrees().clamp(-30.0, 85.0));
         }
         let arm_drop_deg = 0.5 * (drops[0] + drops[1]);
-        // Leg spread: ankle centres apart, against crotch height.
         let ank = slice(p, tris, lo[1] + 0.06 * h);
         let mut cx: Vec<f32> = ank
             .iter()
@@ -608,110 +658,220 @@ impl Profile {
             0.0
         };
         let leg_spread_deg = (0.5 * gap / (0.45 * h)).atan().to_degrees();
-        let at = |f: f32| {
-            let i = ((f - 0.04) / 0.82 * (SLICES - 1) as f32).round() as usize;
-            i.min(SLICES - 1)
-        };
-        // Named tapes (report only): the biggest or smallest torso piece in
-        // each zone.
-        let torso_girth = |i: usize| {
-            torso_pieces[i]
-                .iter()
-                .filter(|g| g.iter().any(|q| q[0].abs() < band))
-                .map(|g| hull_perimeter(g))
-                .fold(0.0f32, f32::max)
-        };
-        let limb = |i: usize| {
-            let mut gs: Vec<f32> = torso_pieces[i].iter().map(|g| hull_perimeter(g)).collect();
-            gs.sort_by(|a, b| b.total_cmp(a));
-            gs.first().copied().unwrap_or(0.0)
-        };
-        let zone_max = |a: f32, b: f32, f: &dyn Fn(usize) -> f32| {
-            (at(a)..=at(b)).map(f).fold(0.0f32, f32::max)
-        };
-        let zone_min = |a: f32, b: f32, f: &dyn Fn(usize) -> f32| {
-            let m = (at(a)..=at(b))
-                .map(f)
-                .filter(|&g| g > 0.0)
-                .fold(f32::MAX, f32::min);
-            if m == f32::MAX { 0.0 } else { m }
-        };
-        let tape = vec![
-            ("height", h * 100.0),
-            ("chest / bust", zone_max(0.68, 0.71, &torso_girth) * 100.0),
-            ("waist", zone_min(0.57, 0.66, &torso_girth) * 100.0),
-            ("hips", zone_max(0.46, 0.54, &torso_girth) * 100.0),
-            ("thigh", zone_max(0.38, 0.44, &limb) * 100.0),
-            ("calf", zone_max(0.15, 0.25, &limb) * 100.0),
-            (
-                "bust depth",
-                zone_max(0.66, 0.76, &|i| front[i] - back[i]) * 100.0,
-            ),
-            (
-                "seat depth",
-                zone_max(0.44, 0.54, &|i| front[i] - back[i]) * 100.0,
-            ),
-        ];
-        Self {
+        let mut prof = Self {
             height_m: h,
             arm_drop_deg,
             leg_spread_deg,
             girth,
-            core_girth,
+            torso,
+            width,
             front,
             back,
             reach,
-            tape,
+            tape: Vec::new(),
             mid_z: zc,
-        }
+        };
+        let _ = slices;
+        prof.tape = prof.measures(p, tris, lo[1]);
+        prof
     }
 
-    /// Mean absolute tape difference per [`REGION_BANDS`] region,
-    /// centimetres.  The four readings are the ones [`Profile::residuals`]
-    /// uses: half the girth difference, the front and back differences, and
-    /// half the side-reach difference, averaged over the slices in the band.
-    #[must_use]
-    pub fn region_errors_cm(&self, target: &Profile) -> [f32; 6] {
-        let mut sum = [0.0f64; 6];
-        let mut count = [0usize; 6];
-        for i in 0..SLICES {
-            let h = slice_height(i);
-            let r = {
-                let g = 100.0 * (self.core_girth[i] - target.core_girth[i]) * 0.5;
-                let f = 100.0 * (self.front[i] - target.front[i]);
-                let b = 100.0 * (self.back[i] - target.back[i]);
-                let s = 100.0 * (self.reach[i] - target.reach[i]) * 0.5;
-                (g.abs() + f.abs() + b.abs() + s.abs()) as f64
+    /// Named anatomical measures, centimetres (heights in % of height,
+    /// slopes in degrees).
+    fn measures(&self, p: &[[f32; 3]], tris: &[[u32; 3]], floor: f32) -> Vec<(&'static str, f32)> {
+        let h = self.height_m;
+        let cm = |m: f32| m * 100.0;
+        let range = |a: f32, b: f32| slice_index(a)..=slice_index(b);
+        let arg = |a: f32, b: f32, f: &dyn Fn(usize) -> f32, max: bool| {
+            range(a, b)
+                .filter(|&i| f(i) > 0.0 || !max)
+                .max_by(|&i, &j| {
+                    if max {
+                        f(i).total_cmp(&f(j))
+                    } else {
+                        f(j).total_cmp(&f(i))
+                    }
+                })
+                .unwrap_or(slice_index(a))
+        };
+        let pct = |i: usize| 100.0 * slice_height(i);
+        let side_front = |i: usize| {
+            self.front[i][1]
+                .max(self.front[i][2])
+                .max(self.front[i][4])
+                .max(self.front[i][5])
+        };
+        let side_back = |i: usize| {
+            -self.back[i][1]
+                .min(self.back[i][2])
+                .min(self.back[i][4])
+                .min(self.back[i][5])
+        };
+        let t = |i: usize| self.torso[i];
+        // Chest: the bust is the slice where the breasts stand out most.
+        // A flat-topped profile has no single peak: take the middle of the
+        // slices within 3 mm of the most forward one.
+        let bust = {
+            let top = range(0.66, 0.78).map(side_front).fold(f32::MIN, f32::max);
+            let near: Vec<usize> = range(0.66, 0.78)
+                .filter(|&i| side_front(i) >= top - 0.003)
+                .collect();
+            near[near.len() / 2]
+        };
+        let fold = arg(0.60, slice_height(bust), &side_front, false);
+        let under = arg(0.62, slice_height(bust), &t, false);
+        let upper = slice_index(slice_height(bust) + 0.06);
+        // Across the bust, 5 mm columns: two peaks and the valley. The bust
+        // slice may sit a little off the peaks, so take the fullest of the
+        // cuts around it.
+        let mut best: Option<(f32, f32, f32)> = None; // spacing, cleavage, peak z
+        for dy in [-0.01f32, -0.005, 0.0, 0.005, 0.01] {
+            let segs = slice_segments(p, tris, floor + (slice_height(bust) + dy) * h);
+            let cols: Vec<(f32, f32)> = (-24..=24)
+                .filter_map(|k| {
+                    let x = k as f32 * 0.005;
+                    front_at(&segs, x).map(|z| (x, z - self.mid_z))
+                })
+                .filter(|c| c.0.abs() < 0.12 * h)
+                .collect();
+            let peak = |sd: f32| {
+                cols.iter()
+                    .filter(|c| c.0 * sd > 0.01 * h)
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                    .copied()
             };
-            if let Some(k) = REGION_BANDS
-                .iter()
-                .position(|&(_, from, to)| h >= from && h < to)
-            {
-                sum[k] += r;
-                count[k] += 1;
+            if let (Some(l), Some(r)) = (peak(1.0), peak(-1.0)) {
+                let valley = cols
+                    .iter()
+                    .filter(|c| c.0 > r.0 && c.0 < l.0)
+                    .map(|c| c.1)
+                    .fold(f32::MAX, f32::min);
+                let top = 0.5 * (l.1 + r.1);
+                if best.is_none_or(|b| top > b.2) {
+                    best = Some((
+                        l.0 - r.0,
+                        if valley < f32::MAX { top - valley } else { 0.0 },
+                        top,
+                    ));
+                }
             }
         }
-        std::array::from_fn(|k| {
-            if count[k] == 0 {
-                0.0
-            } else {
-                (sum[k] / (4 * count[k]) as f64) as f32
-            }
-        })
+        let (spacing, cleavage) = best.map_or((0.0, 0.0), |b| (b.0, b.1));
+        // The ribcage below the breasts sets how wide the torso is, so arms
+        // resting against the chest stay out of the bust tape.
+        let half = {
+            let pieces = slice(p, tris, floor + 0.62 * h);
+            let w = pieces
+                .iter()
+                .filter(|g| g.iter().any(|q| q[0].abs() < 0.03))
+                .flatten()
+                .fold(0.0f32, |m, q| m.max(q[0].abs()));
+            1.15 * w
+        };
+        let projection = side_front(bust) - side_front(fold);
+        let slope = ((side_front(bust) - side_front(upper))
+            / ((slice_height(upper) - slice_height(bust)) * h))
+            .atan()
+            .to_degrees();
+        // Buttocks.
+        let seat = arg(0.42, 0.58, &side_back, true);
+        let small = arg(slice_height(seat), 0.66, &side_back, false);
+        let gfold = range(0.30, slice_height(seat))
+            .rev()
+            .find(|&i| side_back(i) < side_back(seat) - 0.6 * (side_back(seat) - side_back(small)))
+            .unwrap_or(slice_index(0.40));
+        vec![
+            ("height", cm(h)),
+            (
+                "bust girth",
+                cm(torso_tape(p, tris, floor + slice_height(bust) * h, half)),
+            ),
+            (
+                "underbust girth",
+                cm(torso_tape(p, tris, floor + slice_height(under) * h, half)),
+            ),
+            ("bust height %", pct(bust)),
+            ("breast projection", cm(projection)),
+            ("breast spacing", cm(spacing)),
+            ("cleavage depth", cm(cleavage)),
+            ("upper breast slope deg", slope),
+            ("breast fold height %", pct(fold)),
+            (
+                "waist girth",
+                cm({
+                    let w = range(0.57, 0.66)
+                        .map(t)
+                        .filter(|&g| g > 0.0)
+                        .fold(f32::MAX, f32::min);
+                    if w == f32::MAX { 0.0 } else { w }
+                }),
+            ),
+            (
+                "hip girth",
+                cm(range(0.45, 0.56).map(t).fold(0.0, f32::max)),
+            ),
+            (
+                "hip width",
+                cm(range(0.45, 0.56).map(|i| self.width[i]).fold(0.0, f32::max)),
+            ),
+            ("buttock projection", cm(side_back(seat) - side_back(small))),
+            ("buttock height %", pct(seat)),
+            ("gluteal fold height %", pct(gfold)),
+            (
+                "belly depth",
+                cm(range(0.52, 0.64)
+                    .map(|i| self.front[i][BANDS / 2] - self.back[i][BANDS / 2])
+                    .fold(0.0, f32::max)),
+            ),
+            (
+                "thigh girth (two-leg average)",
+                cm(range(0.36, 0.45).map(|i| self.girth[i]).fold(0.0, f32::max) * 0.5),
+            ),
+            (
+                "calf girth",
+                cm(range(0.15, 0.26).map(|i| self.girth[i]).fold(0.0, f32::max) * 0.5),
+            ),
+            (
+                "shoulder slice width",
+                cm(range(0.78, 0.82).map(|i| self.width[i]).fold(0.0, f32::max)),
+            ),
+        ]
     }
 
-    /// Differences from `target`, centimetres, one number per measurement
-    /// (girths, fronts, backs, side reach).
+    /// Differences from `target`, centimetres, one number per measurement.
     #[must_use]
     pub fn residuals(&self, target: &Profile) -> Vec<f32> {
-        let mut r = Vec::with_capacity(4 * SLICES);
+        let mut r = Vec::with_capacity((5 + 2 * BANDS) * SLICES);
         for i in 0..SLICES {
-            r.push(100.0 * (self.core_girth[i] - target.core_girth[i]) * 0.5);
-            r.push(100.0 * (self.front[i] - target.front[i]));
-            r.push(100.0 * (self.back[i] - target.back[i]));
-            r.push(100.0 * (self.reach[i] - target.reach[i]) * 0.5);
+            r.push(50.0 * (self.girth[i] - target.girth[i]));
+            r.push(50.0 * (self.torso[i] - target.torso[i]));
+            r.push(50.0 * (self.width[i] - target.width[i]));
+            r.push(50.0 * (self.reach[i] - target.reach[i]));
+            for k in 0..BANDS {
+                r.push(70.0 * (self.front[i][k] - target.front[i][k]));
+                r.push(70.0 * (self.back[i][k] - target.back[i][k]));
+            }
+            r.push(0.0);
         }
         r
+    }
+
+    /// Root mean square difference per [`REGIONS`] entry, centimetres:
+    /// where our body can't follow the model.
+    #[must_use]
+    pub fn region_gaps(&self, target: &Profile) -> Vec<(&'static str, f32)> {
+        let r = self.residuals(target);
+        let per = r.len() / SLICES;
+        REGIONS
+            .iter()
+            .map(|&(name, a, b)| {
+                let rows: Vec<f32> = (0..SLICES)
+                    .filter(|&i| slice_height(i) >= a && slice_height(i) < b)
+                    .flat_map(|i| r[i * per..(i + 1) * per].iter().copied())
+                    .collect();
+                (name, rms(&rows))
+            })
+            .collect()
     }
 }
 
@@ -721,29 +881,48 @@ impl Profile {
 #[derive(Clone, Debug, PartialEq)]
 pub struct BodyPreset {
     pub name: String,
-    /// 0 woman .. 1 man.
+    /// 0 woman .. 1 man (face and skeleton; the shape is in `scan`).
     pub sex: f32,
     pub height_m: f32,
-    /// Mass asked of the scan body before the sliders, kg.
+    /// Mass of the finished body, kg (from its volume and `body_fat`).
     pub mass_kg: f32,
     pub body_fat: f32,
+    /// Scan body shape components ([`BODY_COMPONENTS`] numbers, standard
+    /// deviations of Meta's MHR scan space). `None` = the average scan body
+    /// at `mass_kg`, shaped by the sliders only.
+    pub scan: Option<[f32; BODY_COMPONENTS]>,
     pub shape: BodyShape,
 }
 
 impl BodyPreset {
-    /// The recipe that builds this body (mean scan body, so the sliders say
-    /// everything). Faces and skin come from `seed` as usual.
+    /// The recipe for this body (without `scan`, the whole shape; with it,
+    /// use [`BodyPreset::person`]). Faces and skin come from `seed`.
     #[must_use]
     pub fn recipe(&self, seed: u64) -> PersonRecipe {
         PersonRecipe {
             seed,
             sex: self.sex,
             height_m: self.height_m,
-            mass_kg: Some(self.mass_kg),
+            mass_kg: if self.scan.is_some() {
+                None
+            } else {
+                Some(self.mass_kg)
+            },
             body_fat: self.body_fat,
             variety: 0.0,
             body: self.shape,
             ..PersonRecipe::default()
+        }
+    }
+
+    /// Builds the person.
+    ///
+    /// # Errors
+    /// If the anatomy fit fails.
+    pub fn person(&self, seed: u64) -> Result<Person, PersonError> {
+        match self.scan {
+            Some(c) => Person::from_body_coefficients(&self.recipe(seed), c),
+            None => Person::new(&self.recipe(seed)),
         }
     }
 
@@ -757,13 +936,17 @@ impl BodyPreset {
         );
         let _ = writeln!(
             s,
-            "# Load with foreplay_people::body_fit::BodyPreset::from_text."
+            "# Load with foreplay_people::body_fit::BodyPreset::from_text, build with .person(seed)."
         );
         let _ = writeln!(s, "name = {:?}", self.name);
         let _ = writeln!(s, "sex = {:.3}", self.sex);
         let _ = writeln!(s, "height_m = {:.3}", self.height_m);
         let _ = writeln!(s, "mass_kg = {:.1}", self.mass_kg);
         let _ = writeln!(s, "body_fat = {:.3}", self.body_fat);
+        if let Some(c) = &self.scan {
+            let v: Vec<String> = c.iter().map(|x| format!("{x:.3}")).collect();
+            let _ = writeln!(s, "scan = {}", v.join(", "));
+        }
         for a in BodyArea::ALL {
             let _ = writeln!(s, "{} = {:.2}", a.name(), self.shape.get(a));
         }
@@ -780,6 +963,7 @@ impl BodyPreset {
             height_m: 1.70,
             mass_kg: 65.0,
             body_fat: 0.25,
+            scan: None,
             shape: BodyShape::SCAN,
         };
         for line in text.lines() {
@@ -793,6 +977,14 @@ impl BodyPreset {
             let (k, v) = (k.trim(), v.trim());
             if k == "name" {
                 p.name = v.trim_matches('"').to_string();
+                continue;
+            }
+            if k == "scan" {
+                let mut c = [0.0; BODY_COMPONENTS];
+                for (slot, w) in c.iter_mut().zip(v.split(',')) {
+                    *slot = w.trim().parse().unwrap_or(0.0);
+                }
+                p.scan = Some(c);
                 continue;
             }
             let Ok(x) = v.parse::<f32>() else { continue };
@@ -827,27 +1019,61 @@ pub struct BodyFit {
     pub fitted: FitMesh,
     /// Root mean square of every tape difference, centimetres.
     pub rms_cm: f32,
-    /// Same, before any slider moved (the average body of that height).
+    /// Same, for the best plain body of that height and mass, before any
+    /// shape was fitted.
     pub start_rms_cm: f32,
+    /// [`Profile::region_gaps`] of the fit: where our body can't follow.
+    pub gaps: Vec<(&'static str, f32)>,
+    /// Sliders or scan components that ended on their limit (the model is
+    /// beyond our range there).
+    pub at_limit: Vec<String>,
     /// How many of our bodies were built.
     pub builds: usize,
 }
 
-/// Parameters the fit moves: sex, mass per height squared, then sliders.
-const P: usize = 2 + AREAS;
-const SLIDER_LIMIT: f32 = 3.0;
+/// Parameters: sex, the scan components, then the sliders.
+const C0: usize = 1;
+const S0: usize = C0 + BODY_COMPONENTS;
+const P: usize = S0 + AREAS;
+/// Sliders may go this far (standard deviations among adults).
+pub const SLIDER_LIMIT: f32 = 4.0;
+/// Scan components may go this far: the 90 lb to 300 lb range needs the
+/// mass component well past the scanned population.
+pub const SCAN_LIMIT: f32 = 6.0;
+
+/// Cost of one standard deviation, in centimetres of tape difference, so
+/// shapes the tape can't see stay at the average.
+fn prior(k: usize) -> f32 {
+    match k {
+        0 => 0.0,
+        k if k == C0 || k == C0 + 1 => 0.05,
+        k if k < S0 => 0.25,
+        _ => 0.5,
+    }
+}
+
+fn limit(k: usize) -> (f32, f32) {
+    match k {
+        0 => (0.0, 1.0),
+        k if k < S0 => (-SCAN_LIMIT, SCAN_LIMIT),
+        _ => (-SLIDER_LIMIT, SLIDER_LIMIT),
+    }
+}
 
 fn preset_of(x: &[f32; P], height: f32, body_fat: f32) -> BodyPreset {
     let mut shape = BodyShape::SCAN;
     for (k, a) in BodyArea::ALL.into_iter().enumerate() {
-        shape.set(a, x[2 + k].clamp(-SLIDER_LIMIT, SLIDER_LIMIT));
+        shape.set(a, x[S0 + k]);
     }
+    let mut scan = [0.0; BODY_COMPONENTS];
+    scan.copy_from_slice(&x[C0..S0]);
     BodyPreset {
         name: String::new(),
         sex: x[0].clamp(0.0, 1.0),
         height_m: height,
-        mass_kg: x[1].clamp(15.0, 45.0) * height * height,
+        mass_kg: 0.0,
         body_fat,
+        scan: Some(scan),
         shape,
     }
 }
@@ -859,17 +1085,14 @@ fn pose_of(arm: f32, legs: f32) -> PoseSpec {
     p
 }
 
-/// Our body for a preset, posed, as a mesh.
-fn body_mesh(preset: &BodyPreset, arm: f32, legs: f32) -> Result<FitMesh, PersonError> {
-    let person = Person::new(&preset.recipe(1))?;
+fn posed(person: &Person, arm: f32, legs: f32) -> Result<FitMesh, PersonError> {
     let positions = person.pose(&pose_of(arm, legs))?;
     let (lo, _) = bounds(&positions);
-    let positions = positions
-        .into_iter()
-        .map(|v| [v[0], v[1] - lo[1], v[2]])
-        .collect();
     Ok(FitMesh {
-        positions,
+        positions: positions
+            .into_iter()
+            .map(|v| [v[0], v[1] - lo[1], v[2]])
+            .collect(),
         triangles: person.triangles().to_vec(),
     })
 }
@@ -882,7 +1105,6 @@ fn run_parallel<T: Send, F: Fn(usize) -> T + Sync>(n: usize, threads: usize, f: 
     }
     .clamp(1, n.max(1));
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let mut out: Vec<Option<T>> = (0..n).map(|_| None).collect();
     let slots: Vec<std::sync::Mutex<Option<T>>> =
         (0..n).map(|_| std::sync::Mutex::new(None)).collect();
     std::thread::scope(|s| {
@@ -899,10 +1121,10 @@ fn run_parallel<T: Send, F: Fn(usize) -> T + Sync>(n: usize, threads: usize, f: 
             });
         }
     });
-    for (o, s) in out.iter_mut().zip(slots) {
-        *o = s.into_inner().unwrap();
-    }
-    out.into_iter().map(|o| o.expect("every job ran")).collect()
+    slots
+        .into_iter()
+        .map(|s| s.into_inner().unwrap().expect("every job ran"))
+        .collect()
 }
 
 fn cost(r: &[f32]) -> f32 {
@@ -916,11 +1138,8 @@ fn cost(r: &[f32]) -> f32 {
         .sum()
 }
 
-/// How much a slider standard deviation costs, in centimetres of tape
-/// difference: keeps sliders that the tape can't see at 0.
-const PRIOR_CM: f32 = 0.6;
-
-/// Fits sex, mass and the body sliders to a body model.
+/// Fits sex, the scan shape components and the body sliders to a body
+/// model.
 ///
 /// # Errors
 /// If the model can't be read or our body can't be built.
@@ -928,163 +1147,138 @@ pub fn fit(mesh: &FitMesh, opt: &FitOptions) -> Result<BodyFit, FitError> {
     let (source, alignment) = align(mesh, opt.height_m)?;
     let target = Profile::measure(&source.positions, &source.triangles);
     let height = target.height_m;
-    let bmi0 = 22.0;
     let sexes: Vec<f32> = match opt.sex {
         Some(s) => vec![s.clamp(0.0, 1.0)],
         None => vec![0.0, 0.5, 1.0],
     };
     let mut builds = 0usize;
-    // Pose: match arm and leg angles on the average body (cheap: one build,
-    // many poses).
-    let probe = preset_of(
-        &{
-            let mut x = [0.0; P];
-            x[0] = sexes[sexes.len() / 2];
-            x[1] = bmi0;
-            x
-        },
-        height,
-        opt.body_fat,
-    );
-    let person = Person::new(&probe.recipe(1))?;
+    let base = |sex: f32| PersonRecipe {
+        sex,
+        height_m: height,
+        body_fat: opt.body_fat,
+        variety: 0.0,
+        ..PersonRecipe::default()
+    };
+    // Pose: match arm and leg angles on the average body (one build, many
+    // poses).
+    let person = Person::new(&PersonRecipe {
+        mass_kg: Some(22.0 * height * height),
+        ..base(sexes[sexes.len() / 2])
+    })?;
     builds += 1;
-    let tris = person.triangles().to_vec();
     let (mut arm, mut legs) = (target.arm_drop_deg, target.leg_spread_deg);
     for _ in 0..4 {
-        let pos = person.pose(&pose_of(arm, legs))?;
-        let (lo, _) = bounds(&pos);
-        let pos: Vec<[f32; 3]> = pos
-            .into_iter()
-            .map(|v| [v[0], v[1] - lo[1], v[2]])
-            .collect();
-        let m = Profile::measure(&pos, &tris);
-        arm += target.arm_drop_deg - m.arm_drop_deg;
-        legs += target.leg_spread_deg - m.leg_spread_deg;
-        arm = arm.clamp(-30.0, 88.0);
-        legs = legs.clamp(-5.0, 30.0);
+        let m = posed(&person, arm, legs)?;
+        let prof = Profile::measure(&m.positions, &m.triangles);
+        arm = (arm + target.arm_drop_deg - prof.arm_drop_deg).clamp(-30.0, 88.0);
+        legs = (legs + target.leg_spread_deg - prof.leg_spread_deg).clamp(-5.0, 30.0);
     }
-    let eval = |x: &[f32; P]| -> Result<(Vec<f32>, Profile), PersonError> {
+    let eval = |x: &[f32; P]| -> Result<(Vec<f32>, Profile, Person), PersonError> {
         let preset = preset_of(x, height, opt.body_fat);
-        let m = body_mesh(&preset, arm, legs)?;
+        let person = preset.person(1)?;
+        let m = posed(&person, arm, legs)?;
         let prof = Profile::measure(&m.positions, &m.triangles);
         let mut r = prof.residuals(&target);
-        for k in 0..AREAS {
-            r.push(PRIOR_CM * x[2 + k]);
+        for k in C0..P {
+            r.push(prior(k) * x[k]);
         }
-        Ok((r, prof))
+        Ok((r, prof, person))
     };
-    // Start: for each sex, the mass whose girths match best (a few tries),
-    // then keep the best sex.
-    let masses = [16.5f32, 19.0, 22.0, 26.0, 31.0, 37.0];
-    let starts: Vec<[f32; P]> = sexes
+    // Start: for each sex, the plain scan body whose size matches best over
+    // a range of builds from very thin to very heavy.
+    let bmis = [13.5f32, 16.0, 19.0, 22.5, 27.0, 32.0, 38.0, 45.0, 52.0];
+    let starts: Vec<(f32, f32)> = sexes
         .iter()
-        .flat_map(|&s| {
-            masses.iter().map(move |&b| {
-                let mut x = [0.0; P];
-                x[0] = s;
-                x[1] = b;
-                x
-            })
-        })
+        .flat_map(|&s| bmis.iter().map(move |&b| (s, b)))
         .collect();
-    let tried = run_parallel(starts.len(), opt.threads, |i| {
-        eval(&starts[i]).map(|(r, _)| cost(&r))
-    });
-    builds += starts.len();
-    let mut best = (0, f32::MAX);
-    for (i, c) in tried.into_iter().enumerate() {
-        let c = c?;
-        if c < best.1 {
-            best = (i, c);
+    let tried = run_parallel(
+        starts.len(),
+        opt.threads,
+        |i| -> Result<([f32; P], f32), PersonError> {
+            let (sex, bmi) = starts[i];
+            let p = Person::new(&PersonRecipe {
+                mass_kg: Some(bmi * height * height),
+                ..base(sex)
+            })?;
+            let mut x = [0.0; P];
+            x[0] = sex;
+            x[C0..S0].copy_from_slice(&p.body_coefficients);
+            for k in C0..S0 {
+                x[k] = x[k].clamp(-SCAN_LIMIT, SCAN_LIMIT);
+            }
+            let (r, _, _) = eval(&x)?;
+            Ok((x, cost(&r)))
+        },
+    );
+    builds += 2 * starts.len();
+    let mut best: Option<([f32; P], f32)> = None;
+    for t in tried {
+        let t = t?;
+        if best.is_none_or(|b| t.1 < b.1) {
+            best = Some(t);
         }
     }
-    let best = best.0;
-    let mut x = starts[best];
-    let (mut r, _) = eval(&x)?;
+    let mut x = best.expect("at least one start").0;
+    let (mut r, _, _) = eval(&x)?;
     builds += 1;
-    let start_rms = rms(&r[..4 * SLICES]);
-    let free_sex = opt.sex.is_none();
+    let start_rms = rms(&r[..r.len() - (P - C0)]);
+    // Sex only picks the start (the face and skeleton); the scan components
+    // carry the shape from here.
     for _ in 0..opt.rounds {
-        // Jacobian by finite differences, one body per parameter.
         let steps: Vec<f32> = (0..P)
-            .map(|k| match k {
-                0 => {
-                    if x[0] > 0.5 {
-                        -0.15
-                    } else {
-                        0.15
-                    }
-                }
-                1 => 1.0,
-                _ => {
-                    if x[k] > 0.0 {
-                        -0.35
-                    } else {
-                        0.35
-                    }
+            .map(|k| {
+                if k < S0 {
+                    if x[k] > 0.0 { -0.25 } else { 0.25 }
+                } else if x[k] > 0.0 {
+                    -0.35
+                } else {
+                    0.35
                 }
             })
             .collect();
-        let cols = run_parallel(P, opt.threads, |k| {
-            if k == 0 && !free_sex {
-                return Ok(vec![0.0; r.len()]);
-            }
+        let cols = run_parallel(P - C0, opt.threads, |j| {
+            let k = j + C0;
             let mut y = x;
             y[k] += steps[k];
-            eval(&y).map(|(d, _)| {
+            eval(&y).map(|(d, _, _)| {
                 d.iter()
                     .zip(&r)
                     .map(|(a, b)| (a - b) / steps[k])
                     .collect::<Vec<f32>>()
             })
         });
-        builds += P;
-        let mut jac: Vec<Vec<f32>> = Vec::with_capacity(P);
+        builds += P - C0;
+        let mut jac: Vec<Vec<f32>> = vec![vec![0.0; r.len()]];
         for c in cols {
             jac.push(c?);
         }
-        // Weighted normal equations (Huber weights), Levenberg damping.
         let w: Vec<f32> = r
             .iter()
             .map(|e| if e.abs() < 3.0 { 1.0 } else { 3.0 / e.abs() })
             .collect();
         let mut a = [[0.0f32; P]; P];
         let mut b = [0.0f32; P];
-        for i in 0..P {
-            for j in 0..P {
+        for i in C0..P {
+            for j in C0..P {
                 a[i][j] = (0..r.len()).map(|n| w[n] * jac[i][n] * jac[j][n]).sum();
             }
             b[i] = -(0..r.len()).map(|n| w[n] * jac[i][n] * r[n]).sum::<f32>();
         }
+        a[0][0] = 1.0;
         let c0 = cost(&r);
         let mut improved = false;
-        for lambda in [0.05f32, 0.5, 5.0] {
+        for lambda in [0.02f32, 0.2, 2.0, 20.0] {
             let mut m = a;
-            for i in 0..P {
+            for i in C0..P {
                 m[i][i] += lambda * (a[i][i] + 1.0);
             }
-            if !free_sex {
-                for j in 0..P {
-                    m[0][j] = 0.0;
-                    m[j][0] = 0.0;
-                }
-                m[0][0] = 1.0;
-            }
-            let mut rhs = b;
-            if !free_sex {
-                rhs[0] = 0.0;
-            }
-            let step = solve_n(m, rhs);
+            let step = solve_n(m, b);
             let mut y = x;
-            for k in 0..P {
-                y[k] += step[k];
+            for k in C0..P {
+                let (lo, hi) = limit(k);
+                y[k] = (y[k] + step[k]).clamp(lo, hi);
             }
-            y[0] = y[0].clamp(0.0, 1.0);
-            y[1] = y[1].clamp(15.0, 45.0);
-            for k in 2..P {
-                y[k] = y[k].clamp(-SLIDER_LIMIT, SLIDER_LIMIT);
-            }
-            let (d, _) = eval(&y)?;
+            let (d, _, _) = eval(&y)?;
             builds += 1;
             if cost(&d) < c0 {
                 x = y;
@@ -1093,23 +1287,36 @@ pub fn fit(mesh: &FitMesh, opt: &FitOptions) -> Result<BodyFit, FitError> {
                 break;
             }
         }
-        if !improved {
+        if !improved || c0 - cost(&r) < 1e-3 * c0 {
             break;
         }
     }
     let mut preset = preset_of(&x, height, opt.body_fat);
-    // Mass that comes out is what the body weighs at its density.
-    let fitted = body_mesh(&preset, arm, legs)?;
+    let (_, fitted_profile, person) = eval(&x)?;
     builds += 1;
-    let fitted_profile = Profile::measure(&fitted.positions, &fitted.triangles);
+    preset.mass_kg = (person.mass_kg * 10.0).round() / 10.0;
+    let mut fitted = posed(&person, arm, legs)?;
     let rms_cm = rms(&fitted_profile.residuals(&target));
+    let gaps = fitted_profile.region_gaps(&target);
+    let mut at_limit = Vec::new();
+    for k in C0..P {
+        let (lo, hi) = limit(k);
+        if x[k] <= lo + 1e-3 || x[k] >= hi - 1e-3 {
+            at_limit.push(if k < S0 {
+                format!("scan component {}", k - C0)
+            } else {
+                BodyArea::ALL[k - S0].name().to_string()
+            });
+        }
+    }
     // Both stand on the same middle line for pictures.
-    let centre = |m: &mut FitMesh, z: f32| m.positions.iter_mut().for_each(|v| v[2] -= z);
-    let mut fitted = fitted;
     let mut source = source;
-    centre(&mut fitted, fitted_profile.mid_z);
-    centre(&mut source, target.mid_z);
-    preset.mass_kg = (preset.mass_kg * 10.0).round() / 10.0;
+    for v in &mut fitted.positions {
+        v[2] -= fitted_profile.mid_z;
+    }
+    for v in &mut source.positions {
+        v[2] -= target.mid_z;
+    }
     Ok(BodyFit {
         preset,
         alignment,
@@ -1119,6 +1326,8 @@ pub fn fit(mesh: &FitMesh, opt: &FitOptions) -> Result<BodyFit, FitError> {
         fitted,
         rms_cm,
         start_rms_cm: start_rms,
+        gaps,
+        at_limit,
         builds,
     })
 }
@@ -1131,7 +1340,7 @@ fn solve_n(mut a: [[f32; P]; P], mut b: [f32; P]) -> [f32; P] {
     for c in 0..P {
         let piv = (c..P)
             .max_by(|&i, &j| a[i][c].abs().total_cmp(&a[j][c].abs()))
-            .unwrap();
+            .unwrap_or(c);
         a.swap(c, piv);
         b.swap(c, piv);
         let d = a[c][c];
@@ -1249,6 +1458,7 @@ mod tests {
             height_m: 1.66,
             mass_kg: 58.5,
             body_fat: 0.24,
+            scan: Some(std::array::from_fn(|i| 0.125 * i as f32 - 1.0)),
             shape: BodyShape::of(&[(BodyArea::Waist, -1.25), (BodyArea::Hips, 0.75)]),
         };
         assert_eq!(BodyPreset::from_text(&p.to_text()), p);
@@ -1283,17 +1493,17 @@ mod tests {
     }
 
     /// Builds a body with known sliders in an A-pose, scrambles its layout,
-    /// and checks the fit finds the sliders again. Slow in debug builds:
-    /// `cargo test --release -p foreplay-people body_fit -- --ignored`.
+    /// and checks the fit follows it to within a few millimetres. Slow in
+    /// debug builds: `cargo test --release -p foreplay-people body_fit -- --ignored`.
     #[test]
-    #[ignore = "builds about 130 bodies; run in release"]
-    fn finds_known_sliders_again() {
+    #[ignore = "builds a few hundred bodies; run in release"]
+    fn follows_a_known_body() {
         let mut r = PersonRecipe::woman(5, 1.64, 58.0);
-        r.variety = 0.0;
+        r.variety = 1.0;
         r.body = BodyShape::of(&[
             (BodyArea::Waist, -1.0),
             (BodyArea::Hips, 1.2),
-            (BodyArea::Thighs, 0.6),
+            (BodyArea::Bust, 1.0),
         ]);
         let m = our(&r, 50.0);
         let soup = FitMesh {
@@ -1309,77 +1519,16 @@ mod tests {
         };
         let f = fit(&soup, &FitOptions::default()).unwrap();
         assert!(f.rms_cm < 0.4, "rms {}", f.rms_cm);
-        for (a, want) in [
-            (BodyArea::Waist, -1.0),
-            (BodyArea::Hips, 1.2),
-            (BodyArea::Thighs, 0.6),
-        ] {
-            let got = f.preset.shape.get(a);
-            assert!((got - want).abs() < 0.3, "{a:?}: {got} vs {want}");
+        assert!(f.preset.sex < 0.3);
+        for ((n, a), (_, b)) in f.source_profile.tape.iter().zip(&f.fitted_profile.tape) {
+            if n.ends_with("cm") || n.contains("girth") || n.contains("projection") {
+                assert!((a - b).abs() < 2.5, "{n}: model {a}, ours {b}");
+            }
         }
-        assert!(f.preset.sex < 0.2);
-    }
-
-    fn box_mesh(x0: f32, x1: f32, z0: f32, z1: f32, y0: f32, y1: f32) -> FitMesh {
-        let positions = vec![
-            [x0, y0, z0],
-            [x1, y0, z0],
-            [x1, y0, z1],
-            [x0, y0, z1],
-            [x0, y1, z0],
-            [x1, y1, z0],
-            [x1, y1, z1],
-            [x0, y1, z1],
-        ];
-        let triangles = vec![
-            [0, 2, 1],
-            [0, 3, 2],
-            [4, 5, 6],
-            [4, 6, 7],
-            [0, 1, 5],
-            [0, 5, 4],
-            [1, 2, 6],
-            [1, 6, 5],
-            [2, 3, 7],
-            [2, 7, 6],
-            [3, 0, 4],
-            [3, 4, 7],
-        ];
-        FitMesh {
-            positions,
-            triangles,
-        }
-    }
-
-    #[test]
-    fn core_girth_leaves_out_an_arm_beside_the_torso() {
-        let mut m = box_mesh(-0.05, 0.05, -0.05, 0.05, 0.0, 1.6);
-        let arm = box_mesh(0.20, 0.25, -0.02, 0.02, 0.0, 1.6);
-        let off = m.positions.len() as u32;
-        m.positions.extend(arm.positions);
-        m.triangles
-            .extend(arm.triangles.iter().map(|t| t.map(|i| i + off)));
-        let p = Profile::measure(&m.positions, &m.triangles);
-        let i = 20;
-        assert!((p.girth[i] - 0.58).abs() < 0.01, "girth {}", p.girth[i]);
-        assert!(
-            (p.core_girth[i] - 0.40).abs() < 0.01,
-            "core {}",
-            p.core_girth[i]
-        );
-        assert!(p.core_girth[i] < p.girth[i]);
-    }
-
-    #[test]
-    fn region_bands_cover_every_slice() {
-        let mut n = [0usize; REGION_BANDS.len()];
-        for i in 0..SLICES {
-            let h = slice_height(i);
-            n[REGION_BANDS
-                .iter()
-                .position(|&(_, from, to)| h >= from && h < to)
-                .unwrap()] += 1;
-        }
-        assert_eq!(n, [15, 10, 5, 6, 6, 6]);
+        // The preset rebuilds the same body.
+        let again = BodyPreset::from_text(&f.preset.to_text())
+            .person(1)
+            .unwrap();
+        assert!((again.mass_kg - f.preset.mass_kg).abs() < 0.5);
     }
 }

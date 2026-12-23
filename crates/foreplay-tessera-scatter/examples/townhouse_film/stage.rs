@@ -426,7 +426,8 @@ pub struct Cast {
     pub colours: String,
 }
 
-pub fn people(s: &mut Scene, full: bool) -> Res<Cast> {
+/// `watch`: they all stand behind the barriers at the ends of the street and look at the house.
+pub fn people(s: &mut Scene, full: bool, watch: bool) -> Res<Cast> {
     // name, top, trousers, hair colour, walks?, place, facing, when
     let street: [(&str, u32, u32, u32, bool, [f32; 2], f32, f32); 8] = [
         ("Nova", 0xff2d95, 0x20208c, 0x07070a, true, [2.8, 5.5], 1.0, 14.0),
@@ -438,6 +439,16 @@ pub fn people(s: &mut Scene, full: bool) -> Res<Cast> {
         ("Sky", 0xf6f6ff, 0xc81e78, 0xe06018, false, [-3.4, 9.9], 0.42, 0.0),
         ("Ren", 0xe8303a, 0x1a2a55, 0x070709, false, [10.4, 8.9], -0.35, 0.0),
     ];
+    let behind = [[17.0, 5.0], [16.9, 7.1], [18.0, 6.1], [17.3, 8.6], [18.4, 4.0], [17.9, 9.6], [18.9, 7.6], [17.1, 3.1]];
+    let street = std::array::from_fn::<_, 8, _>(|i| {
+        let mut p = street[i];
+        if watch {
+            p.4 = false;
+            p.5 = behind[i];
+            p.6 = (4.0 - p.5[0]).atan2(-2.0 - p.5[1]) - std::f32::consts::PI + 0.3 * (own(i as u32 + 77) - 0.5);
+        }
+        p
+    });
     let lin = |c: u32| [16, 8, 0].map(|k| (((c >> k) & 255) as f32 / 255.0).powf(2.2));
     let mut colours = String::from("const PEOPLE = array<vec3f, 40>(");
     let mut out = Vec::new();

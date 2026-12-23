@@ -404,7 +404,8 @@ impl Wreck {
         w.integration_parameters.normalized_max_corrective_velocity = 1.5;
         w.integration_parameters.num_solver_iterations = 4;
         // the ground: rapier's height fields are Y up
-        let (n, step) = (321usize, 0.5f32);
+        // land laid out by hand has kerbs and pits, and is small
+        let (n, step) = if self.ground.shape.is_some() { (501usize, 0.16f32) } else { (321, 0.5) };
         let (from, z) = self.ground.grid(n, step);
         let side = (n - 1) as f32 * step;
         let heights = r3d::Array2::from_fn(n, n, |i, j| z[(n - 1 - i) * n + j]);
@@ -677,6 +678,12 @@ impl Wreck {
         &self.joints
     }
 
+    /// Something solid that is not part of the building and never moves, such as the house next door.
+    pub fn add_block(&mut self, center: Vec3, half: Vec3) {
+        let shape = r3d::ColliderBuilder::cuboid(half.x, half.y, half.z).translation(center).friction(0.7);
+        self.world.insert_collider(shape, None);
+    }
+
     /// Lets a limb take part from now on.
     pub fn add_limb(&mut self, l: Limb) -> usize {
         let mid = (l.a + l.b) * 0.5;
@@ -706,8 +713,8 @@ impl Wreck {
         self.contact[part as usize] += f;
     }
 
-    /// Lets settled pieces inside a box move again.
-    fn stir(&mut self, lo: Vec3, hi: Vec3) {
+    /// Lets settled pieces inside a box move again, for when what they lie on is about to go.
+    pub fn stir(&mut self, lo: Vec3, hi: Vec3) {
         for b in self.bodies.iter_mut().flatten().filter(|b| b.settled) {
             let near = b.parts.iter().any(|&i| {
                 let c = self.parts[i as usize].center;

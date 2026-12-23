@@ -1,5 +1,9 @@
 # Vicky nude body: end-to-end fit check
 
+> Historical revision note: this check ran on the integrated `d320549f` base with the torso-girth
+> correction. After the later master merge, `body_fit.rs` uses the newer outline-band `Profile`
+> (`a2d1dc9b`); these exact numbers have not been recomputed on that newer fitter.
+
 A measured test of `scripts/people/fit_body.py` on the local Vicky reference, on
 branch `codex/genny-body-shape` (from `origin/master` at `d320549f`).  Only
 derived numbers are committed.  No reference mesh, weights, textures or images

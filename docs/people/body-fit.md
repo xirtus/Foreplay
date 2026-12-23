@@ -5,9 +5,14 @@ python3 scripts/people/fit_body.py              # pick a file in a window
 python3 scripts/people/fit_body.py body.glb     # or name it (drag it into the terminal)
 ```
 
-Drop in an adult body model and get back a **body preset**: our own procedural body (sex, height,
-mass and the 19 `BodyShape` sliders) matched to the model's shape, a side-by-side picture and a
-closeness score. A few seconds on a laptop.
+Drop in an adult body model (or a whole folder of them) and get back a **body preset**: our own
+procedural body (sex, height, the 20 scan shape components and the 19 `BodyShape` sliders) matched
+to the model's shape, a side-by-side picture, a closeness score, anatomical measures and a report of
+where our controls can't follow. A few seconds per body on a laptop.
+
+```sh
+python3 scripts/people/fit_body.py ~/Scans/      # a whole folder: presets + summary.csv + reach.md
+```
 
 ![Fit of two bodies: model grey, ours blue, outlines on top](body-fit.jpg)
 
@@ -17,14 +22,23 @@ difference. Right: a T-pose man, 0.87 cm. Grey is the model, blue is our fitted 
 ## What you get (in `~/Foreplay Bodies`, or `--out`)
 - `NAME.fpbody`: the preset, a dozen numbers in a text file. Nothing of the model is in it.
 - `NAME-compare.png`: model and our body from the front and side, and both outlines on top of each other.
-- `NAME-report.txt`: how the model was stood up, closeness, tape measures (model vs ours), every slider.
+- `NAME-report.txt` and `.json`: how the model was stood up, closeness, anatomical measures (model vs ours),
+  the difference per body region, sliders that hit their limit, every slider.
+- For several models: `summary.csv` (one row per body: every measure, gap and slider, ready for
+  setting procedural targets and ranges) and `reach.md` (where our controls fall short, per body and
+  on average; hand it to the body slider work).
+
+Anatomical measures: height; bust and underbust girth; bust height; breast projection, spacing (peak
+to peak), cleavage depth (peaks to the valley between them), upper breast slope and fold height;
+waist, hip girth and hip width; buttock projection, buttock height and gluteal fold height; belly
+depth; thigh and calf girth; shoulder width.
 
 Use it in a game:
 
 ```rust
 use foreplay_people::{Person, body_fit::BodyPreset};
 let preset = BodyPreset::from_text(&std::fs::read_to_string("Coach.fpbody")?);
-let person = Person::new(&preset.recipe(seed))?;   // face, skin and clothes from the seed
+let person = preset.person(seed)?;   // face, skin and clothes from the seed
 ```
 
 ## Models it reads
@@ -50,23 +64,29 @@ long hair count as body. Hands, feet, head and face are not fitted (faces have t
    as wide as it is tall still reads right), feet are the wider end, units are whichever of m/cm/mm/in
    gives an adult height, the torso's wide axis is left-right, and the toes say which way is front
    (the hips when there are no feet).
-2. **Tape measure** (`Profile`): 48 horizontal slices from ankles to chin. In each: the summed girth
-   (convex hull, as a tape reads) of every piece for the named tapes, the **torso girth** (the pieces
-   that cross the middle line, so arms hanging beside the body cannot stand in for the chest or waist),
-   the front and back on the middle line, and the side reach. The fit compares torso girth.
+2. **Measure** (`Profile`): 64 horizontal slices from ankles to chin. In each: the girth (convex
+   hull, as a tape reads) of every piece and of the torso, the torso's width, the side reach, and the
+   front and back outline in 7 columns across the body (middle line, each breast's inner slope, peak
+   and outer side; each buttock the same way).
 3. **Match the pose**: arm and leg angles are read off the model, and our body is posed the same.
-4. **Fit**: sex and mass per height squared from a small grid, then Gauss-Newton with Levenberg
-   damping over sex, mass and the 19 sliders (bodies built in parallel), Huber loss at 3 cm so one bad
-   slice (a hand on a hip) can't pull the fit, and a small pull to 0 so sliders the tape can't see stay
-   put. Sliders are held to +-3.
+4. **Fit**: the best plain scan body over sex and a build range from BMI 13.5 to 52 (about 90 to
+   300 lb at average heights), then Gauss-Newton with Levenberg damping over the 20 scan shape
+   components and the 19 sliders (bodies built in parallel), Huber loss at 3 cm so one bad slice (a
+   hand on a hip) can't pull the fit, and a small pull to 0 so shapes the tape can't see stay put.
+   Sliders are held to +-4, scan components to +-6.
+
+Our own extreme bodies, fitted (average difference, cm): 45 kg / 1.78 m woman 0.19, 120 kg / 1.62 m
+woman 0.79, 135 kg / 1.75 m man 0.26, full-busted woman 0.24, lean man 0.28.
 
 Checks: `cargo test --release -p foreplay-people body_fit -- --include-ignored` (Z-up centimetre
-model facing X stands up right; known sliders found again from a scrambled A-pose triangle soup).
-The report also gives the mean absolute difference in six height bands (`REGION_BANDS`), not only
-one overall closeness number. Worked local checks are in [vicky-fit-check.md](vicky-fit-check.md)
-and [mandy-fit-check.md](mandy-fit-check.md).
+model facing X stands up right; a scrambled A-pose triangle soup of a known body is followed within
+0.4 cm and its preset rebuilds the same body).
 
 Gaps: muscle/flesh layers (`PersonRecipe.layers`) are fitted once they are on master; no head or
-face fit yet; a sitting or strongly posed model needs a standing one. The tape is a convex-hull
-profile only (it cannot see breast spacing/projection or other concavity), and a slice where the
-arms join the torso, or the thighs join, is a topology step rather than a smooth shape error.
+face fit yet; a sitting or strongly posed model needs a standing one; arms resting against the chest
+can shift the bust tape by about 2 cm.
+
+Worked local checks: [vicky-fit-check.md](vicky-fit-check.md) and [mandy-fit-check.md](mandy-fit-check.md).
+Both were recorded on the earlier torso-girth fit base; later master's outline-band fitter
+(`a2d1dc9b`) supersedes that measurement code, so those tables are historical evidence, not current
+fitter output.

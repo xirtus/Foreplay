@@ -144,10 +144,11 @@ fn every_piece_of_a_dressed_house_is_closed() {
     }
 }
 
-/// The outside as parts: each box holds the piece it moves, and all of it hangs on the house.
+/// The finishes as parts: each box holds the piece it moves, and all of it hangs on the house.
 #[test]
-fn the_outside_hangs_on_the_house() {
-    use crate::outside::breakable;
+fn the_finishes_hang_on_the_house() {
+    use crate::breakable::breakable;
+    use crate::dress::DressOptions;
     use foreplay_hometown::frame::Detail;
     use foreplay_hometown::parts::GROUND;
     for (seed, form) in [(1, HouseForm::Colonial), (2, HouseForm::Ranch)] {
@@ -155,14 +156,14 @@ fn the_outside_hangs_on_the_house() {
             seed,
             ..HouseBrief::new(form)
         });
-        let h = breakable(&b, Detail::for_building(&b), 0.0);
-        let m = &h.outside.mesh;
+        let h = breakable(&b, Detail::for_building(&b), &DressOptions::default());
+        let m = &h.skin.mesh;
         let mut part = vec![usize::MAX; m.pieces.len()];
-        for (k, &p) in h.outside.piece.iter().enumerate() {
+        for (k, &p) in h.skin.piece.iter().enumerate() {
             part[p as usize] = k;
         }
         for (t, &p) in m.triangles.iter().zip(&m.piece_of) {
-            let Some(q) = h.outside.parts.get(part[p as usize]) else {
+            let Some(q) = h.skin.parts.get(part[p as usize]) else {
                 continue;
             };
             for i in t {
@@ -176,7 +177,7 @@ fn the_outside_hangs_on_the_house() {
             }
         }
         let mut kinds = std::collections::BTreeMap::<String, usize>::new();
-        for &p in &h.outside.piece {
+        for &p in &h.skin.piece {
             *kinds
                 .entry(format!("{:?}", m.pieces[p as usize].look))
                 .or_default() += 1;
@@ -188,13 +189,13 @@ fn the_outside_hangs_on_the_house() {
             .filter(|j| j.a as usize >= h.first && j.b == GROUND && j.at.z > 0.4)
             .map(|j| {
                 let k = j.a as usize - h.first;
-                (m.pieces[h.outside.piece[k] as usize].look, j.at)
+                (m.pieces[h.skin.piece[k] as usize].look, j.at)
             })
             .collect();
         println!(
-            "{form:?}: {} parts, {} outside {kinds:?}, {} adrift {:?}",
+            "{form:?}: {} parts, {} finishes {kinds:?}, {} adrift {:?}",
             h.first,
-            h.outside.parts.len(),
+            h.skin.parts.len(),
             adrift.len(),
             &adrift[..adrift.len().min(12)]
         );

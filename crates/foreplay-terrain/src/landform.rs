@@ -15,6 +15,7 @@
 //! - [`route`]: roads and trails cut into the land, and the water they turn.
 //! - [`paths`]: tracks, bike trails, animal trails and climbs worn into it.
 //! - [`ground`]: colour and roughness from those layers.
+//! - [`map`]: all of it in one call. Every new map starts here.
 //!
 //! Every length is in metres and every angle in degrees, so a recipe gives the
 //! same landscape at any grid resolution.
@@ -23,6 +24,7 @@ pub mod bedrock;
 pub mod carve;
 pub mod ground;
 pub mod jump;
+pub mod map;
 pub mod masks;
 pub mod paths;
 pub mod route;
@@ -33,6 +35,7 @@ pub use bedrock::{Bed, Bedrock, BedrockConfig};
 pub use carve::{CarveConfig, CarveOutput, carve_bedrock};
 pub use ground::{GroundConfig, GroundLayers, GroundLook, GroundOutput, paint_ground};
 pub use jump::{JumpLine, PlacedJump};
+pub use map::{GameMap, MapConfig, MapPlace};
 pub use masks::{FeatureMaskConfig, concavity_mask, facing_mask, feature_mask, openness_mask};
 pub use paths::{LandPath, Ledge, PathKind, PathNetwork};
 pub use route::{
@@ -188,4 +191,29 @@ pub(crate) fn fill_rows<T: Send>(width: usize, out: &mut [T], f: impl Fn(usize, 
             });
         }
     });
+}
+
+/// A number that changes with the code of this module. A game that keeps its
+/// grown land in a file names the file after it.
+#[must_use]
+pub fn cook_id() -> u64 {
+    let code: &[&[u8]] = &[
+        include_bytes!("landform.rs"),
+        include_bytes!("landform/bedrock.rs"),
+        include_bytes!("landform/carve.rs"),
+        include_bytes!("landform/jump.rs"),
+        include_bytes!("landform/map.rs"),
+        include_bytes!("landform/masks.rs"),
+        include_bytes!("landform/paths.rs"),
+        include_bytes!("landform/route.rs"),
+        include_bytes!("landform/shape.rs"),
+        include_bytes!("landform/wear.rs"),
+        include_bytes!("noise.rs"),
+        include_bytes!("roads.rs"),
+    ];
+    code.iter()
+        .flat_map(|f| f.iter())
+        .fold(0xcbf2_9ce4_8422_2325, |h, b| {
+            (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+        })
 }

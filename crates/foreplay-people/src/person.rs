@@ -7,7 +7,7 @@
 use crate::basis::{Basis, SparseBlock};
 use crate::body_shape::{BodyShape, BodyTape};
 use crate::extremities::{self, LimbEnd};
-use crate::face::{FaceMuscles, MHR_EXPRESSIONS};
+use crate::face::{FaceMuscles, FACE_SHAPES};
 use crate::motion::Motion;
 use crate::outfit::{Outfit, Region};
 use crate::pelvic::{PelvicAnatomy, PelvicState};
@@ -250,6 +250,9 @@ pub struct PersonMesh {
     /// Linear RGB per vertex: skin tone, painted clothes and hair.
     pub colors: Vec<[f32; 3]>,
     pub indices: Vec<u32>,
+    /// The vertex of [`Person::skin`] each vertex is, or lies nearest to
+    /// (real hands and feet have vertices of their own).
+    pub source: Vec<u32>,
 }
 
 /// A realistic, rigged person on Genny's anatomy skeleton.
@@ -285,7 +288,7 @@ pub struct Person {
     regions: Vec<Region>,
     /// Rest skin -> Genny space scale (head uses it for expressions).
     head_scale: f32,
-    face: [f32; MHR_EXPRESSIONS],
+    face: [f32; FACE_SHAPES],
     /// Own expression shapes in place of the average ones.
     face_shapes: Option<std::sync::Arc<SparseBlock>>,
     scan_expression: [f32; SCAN_EXPRESSIONS],
@@ -329,7 +332,7 @@ fn seam_split(b: &Basis) -> SeamSplit {
 
 /// MHR expression weights for `m`. A scanned face's lids already rest where
 /// that person's do, so it goes without the scan mean's lid correction.
-fn face_weights(m: &FaceMuscles, scan_face: f32) -> [f32; MHR_EXPRESSIONS] {
+fn face_weights(m: &FaceMuscles, scan_face: f32) -> [f32; FACE_SHAPES] {
     let mut w = m.mhr_weights();
     for (k, raised) in [14, 15].into_iter().zip(m.levator_palpebrae) {
         let rest = FaceMuscles::LID_REST * (1.0 - raised.clamp(0.0, 1.0));
@@ -653,12 +656,12 @@ impl Person {
     }
 
     /// Sets the weights of the expression shapes themselves.
-    pub fn set_face_weights(&mut self, weights: [f32; MHR_EXPRESSIONS]) {
+    pub fn set_face_weights(&mut self, weights: [f32; FACE_SHAPES]) {
         self.face = weights;
     }
 
     /// Weights of the expression shapes from the last [`Person::set_face`].
-    pub fn face_weights(&self) -> &[f32; MHR_EXPRESSIONS] {
+    pub fn face_weights(&self) -> &[f32; FACE_SHAPES] {
         &self.face
     }
 
@@ -760,6 +763,7 @@ impl Person {
             uvs: self.seam.uvs.clone(),
             colors: source.iter().map(|&s| colors[s as usize]).collect(),
             indices: Vec::new(),
+            source: source.clone(),
         };
         let parts: Vec<_> = extremities::builtin()
             .iter()
@@ -787,6 +791,7 @@ impl Person {
             m.normals.extend(n);
             for ((&v, &nail), c) in e.nearest.iter().zip(&e.nail).zip(e.blend_colors(&colors)) {
                 m.uvs.push(self.seam.uv_of[v as usize]);
+                m.source.push(v);
                 // Nail plates are a little lighter and pinker than the skin.
                 let tint = [1.12, 1.02, 1.06];
                 m.colors

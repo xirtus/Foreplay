@@ -33,6 +33,7 @@ pub mod audio;
 pub mod traffic;
 pub mod crowd;
 pub mod people;
+pub mod skin;
 pub mod flora;
 pub mod ragdoll;
 pub mod traverse;
@@ -149,6 +150,8 @@ pub struct PlayFrame {
     pub env: crate::render::Env,
     /// Footprints, tyre ruts and skid marks pressed in this frame.
     pub ground_stamps: Vec<crate::render::GroundStamp>,
+    /// The veins under the player's living skin (the last ones stay on).
+    pub veins: Option<skin::VeinTable>,
 }
 
 /// An imported RGBA8 texture. The renderer keeps one GPU copy per `Arc`.

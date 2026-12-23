@@ -31,6 +31,26 @@ and the words for its two ends, `handles()` every point.
 Try them: `persona_face_portrait OUT.ppm --pssp FILE --cast Elowen --control
 brow_up=1 --build estrogen=0.5,testosterone=0.5,age=40,body_fat=0.3,muscle=1.5`.
 
+## Face Studio
+
+`cargo run --release -p foreplay-face-studio` opens a window to do all of this with
+the mouse. It is also in Persona Studio, on the Face tab.
+
+![Face Studio](face-studio.jpg)
+
+- Drag a point to move that part of the face. Hold Shift to pull it out or push it
+  in. Alt-click pins a point, double-click lets it go.
+- Drag beside the face to turn the head, scroll to zoom.
+- *Both sides together* off moves one side alone.
+- Pick an expression to see the face move by its own muscles.
+- Undo and redo with the buttons or Ctrl/Cmd+Z and Shift+Z.
+- Save writes a small text file; `face-studio FILE` or Open brings it back.
+
+It draws a quick picture while something moves and a finished one when it rests.
+`foreplay_persona::face_studio` is the same without a window, for other tools:
+`FaceDraft` is what is edited, `StudioWorker` draws it on its own thread, and
+`Picture::drag` turns a mouse move into a move of a face point.
+
 ## Placement controls
 
 The 116 shape sliders of `face_sculpt` work here too, by the same names.
@@ -152,3 +172,39 @@ not given a tissue move as they always did.
 Try it: `persona_face_portrait ... --cast Elowen --act Smile=0.8 --tissue 5`.
 
 ![One smile, different people and different muscles](face-muscles-smiles.jpg)
+
+## Playing face animation made elsewhere
+
+`face_curves::muscles` turns named animation curves into `FaceMuscles`: the 52
+shapes phones record (`mouthSmileLeft`, `jawOpen`) and MetaHuman's rig controls
+(`mouthCornerPullL`, with or without `CTRL_expressions_`).
+
+```rust
+use foreplay_persona::face_curves::muscles;
+use foreplay_persona::people_bridge::HeadActor;
+
+let muscles = muscles(|name| curves.get(name).copied().unwrap_or(0.0));
+let mouth_rig = MouthRig::new(&mean_cm).seated(&mean_cm, &calm_head); // teeth fit these lips
+let head = actor.pose(&muscles);              // HeadActor: one person's head
+let mouth = mouth_rig.pose_tongue(&mean_cm, &head, muscles.tongue_out);
+```
+
+The lids follow `look_side` and `look_up`; whoever draws the eyeballs turns them
+(`portrait::Scene::look` does). A tongue put out opens the mouth by itself.
+
+See every shape on a cast member, one picture each:
+
+`cargo run --release -p foreplay-persona --example persona_face_sweep -- OUT_FOLDER --pssp mhr_lod0_face.pssp --cast Elowen`
+
+`--clip` plays a clip of your own, and `--dna` draws that rig's own head beside
+ours in plain clay. Neither comes with this repository.
+
+Not there yet: the tongue only goes straight out, the lips cannot stick together
+in the corners as the mouth opens, and lip shapes come from the average scan, not
+from each person's own.
+
+## Pictures from code
+
+`portrait` draws a finished face with skin, eyes, hair and lights: fill a `Scene`,
+pick a `Shot` (view, size, turn, shadows) and call `Scene::draw`. `Shadows::Draft`
+is for moving pictures, `Shadows::Fine` for stills.
