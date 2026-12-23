@@ -905,7 +905,7 @@ impl World {
         {
             return p.0;
         }
-        let part = (self.now - t.left) as f32 + self.rest;
+        let part = (self.now.saturating_sub(t.left)) as f32 + self.rest;
         let part = (part / (t.arrive - t.left).max(1) as f32).clamp(0.0, 1.0);
         if t.mode == Mode::Wild || t.legs.is_empty() {
             return t.from.lerp(t.to, part);

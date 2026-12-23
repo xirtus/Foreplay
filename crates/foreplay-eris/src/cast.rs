@@ -886,7 +886,7 @@ impl Cast {
                 let across = Vec3::new(-out.z, 0.0, out.x).normalize_or(Vec3::X);
                 let side = match c.cover {
                     Some(p) => (p - c.at).dot(across).signum(),
-                    None if (now * 0.4) as u32 % 2 == 0 => turned,
+                    None if ((now * 0.4) as u32).is_multiple_of(2) => turned,
                     None => -turned,
                 };
                 Order {
