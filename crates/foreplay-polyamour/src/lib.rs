@@ -35,6 +35,7 @@ pub mod curve_animate;
 pub mod demolish;
 pub mod dome_kit;
 pub mod dome_landmarks;
+pub mod dromedary;
 #[cfg(test)]
 mod dome_tests;
 pub mod extrude;
@@ -140,8 +141,8 @@ pub mod sparse_sdf;
 #[cfg(test)]
 mod speed_tests;
 pub mod surface_walk;
-pub mod terrain_pick;
 pub mod take_apart;
+pub mod terrain_pick;
 pub mod topo_delta;
 pub mod uv_atlas;
 pub mod uv_autoseam;

@@ -6,6 +6,7 @@ seconds, kilograms, kelvin.
 | Module | What it does | Needs a graphics card |
 | --- | --- | --- |
 | `gas` | A box of moving air that burns, swells, rises and carries soot and dust | yes |
+| `flakes` | Burnt scraps and splinters that ride the gas, glow and turn to ash | yes |
 | `blast` | One explosion: what it feeds the gas, and the pressure wave as numbers | no |
 | `breath` | A jet of fire, and how hot it is where | no |
 | `steel` | How hot a member gets, the strength it has left, its glow | no |
@@ -23,6 +24,8 @@ let volume = gas.volume();                        // draw it with foreplay-veil
 - **Use little dust.** 20 to 50 g per kg of air looks solid. Ten times that falls like water instead
   of billowing. What drives the cloud of a falling building outwards is the air its floors squeeze
   out: say so with `Puff::drags`.
+- `Flakes::step` after `Gas::step`, `Flakes::draw` after `Veil::draw`: up to 16,384 `Flake`s. Give one a
+  high `sinks` and it is a splinter that flies on by itself.
 - `Blast::push` gives the impulse on a wall or piece for a step of any length.
 - `Room::cell` should be a fifteenth of the width of the smallest source or less.
 
@@ -42,8 +45,23 @@ cargo run --release -p foreplay-flame --features film --bin flame -- --scene pet
 crates/foreplay-flame/web/build.sh          # the same scenes live in a browser
 ```
 
-Scenes: `petrol`, `fire`, `breath`, `collapse`. The tower in `collapse` is a plain block that sinks
+Scenes: `petrol`, `fire`, `breath`, `collapse`, `eiffel`. The tower in `collapse` is a plain block that sinks
 into its own dust; real buildings are `foreplay-hometown`'s work.
+
+`eiffel` brings a fire whirl down out of a storm cloud onto the Eiffel Tower. Polymour's model of
+the tower is baked into a small file first; without it the scene shows the frame alone.
+
+```sh
+cargo run --release -p foreplay-polyamour --example eiffel_bake -- eiffel.bin
+cargo run --release -p foreplay-flame --features film --bin flame -- --scene eiffel --iron eiffel.bin --seconds 18 --out eiffel
+```
+
+The tower gives way as a `Frame` of 34 levels with four joints each, loaded and stressed about like
+the real one (10,000 t, some 55 MPa in the chords). `iron.rs` hangs the 121,000 triangles of the
+lattice in the cells of that frame. The iron heats `eiffel::HURRY` (180) times faster than it would,
+and the whirl's heat on the iron follows its shape, not the gas on the card. Its paint burns: that is
+where the black smoke and the flakes come from. The flakes high up are drawn bigger than life, up to
+2.2 m, or nothing of them would show, and the first ash reaches the camera far too early.
 
 ## Wind
 
@@ -77,7 +95,8 @@ in a Mac of your own). Gas and fire are drawn at half width and height, then enl
 | falling tower | 128 | 5.3 | 8.9 | 14.2 |
 
 These runners differ: an earlier run of the same explosion and tower code took 15 to 50 % longer.
-60 frames a second needs 16.7. Measured before the shared wind joined in, and on no
+60 frames a second needs 16.7. `eiffel` takes 32 (64 cells) to 37 (128) over its first six seconds, 24 to
+29 of it for the picture; its black smoke comes later and is not in that. The table was measured before the shared wind joined in, and on no
 other card. The workflow `flame-bench` repeats these on every change.
 
 ## Not there yet
