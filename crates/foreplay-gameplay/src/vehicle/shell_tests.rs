@@ -269,6 +269,7 @@ fn a_door_left_open_is_open_in_the_crash() {
     }
     go(&mut open, &w, 1.0, &VehicleInput::default());
     assert!(open.shell().expect("parts").skin(open.pos, open.rot).0.iter().all(|p| p.is_finite()));
+}
 
 #[test]
 fn a_fire_engine_wrecks_a_light_car_and_shoves_it_along() {
