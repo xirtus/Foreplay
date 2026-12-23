@@ -107,6 +107,8 @@ garage! {
     tartan
     cretonne
     whipcord
+    pashmina
+    pongee
 }
 
 /// One vehicle with its gear part way out: `k` = 0 stowed, 1 at work.
