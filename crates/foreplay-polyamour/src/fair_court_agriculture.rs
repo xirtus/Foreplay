@@ -31,7 +31,11 @@ use crate::classical::*;
 use crate::classical_column::stand_column;
 use crate::classical_run::{BalustradeSpec, PedimentSpec, Run, balustrade, pediment};
 use crate::classical_wall::{Hood, flight, hood, surround};
+use crate::fair_agriculture_frame::{Plan, crossing};
+use crate::fair_court_halls::sheet;
 use crate::fair_court_kit::*;
+use crate::fair_frame::{Works, hang_staff};
+use crate::fair_pieces::seal;
 use bevy_math::{DMat3, DVec2, DVec3};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -194,7 +198,7 @@ fn pavilion(m: &mut BuildingModel, l: &Lay, w: f64, axes: &[f64], z: f64) {
     let t = 0.26;
     m.once(shifted(surround(door[0], door[1], t), v3(0.0, y0, z)), STAFF);
     m.once(shifted(hood(door[0] * 0.5 + t + 0.25, Hood::Triangular), v3(0.0, y0 + door[1] + t - 0.02, z)), STAFF);
-    m.block(v3(-door[0] * 0.5, y0, z - 0.62), v3(door[0] * 0.5, y0 + door[1], z - 0.46), 0.0, Stuff::Dark);
+    m.block(v3(-door[0] * 0.5, y0, z - 0.42), v3(door[0] * 0.5, y0 + door[1], z - 0.34), 0.0, Stuff::PaintedWood);
     let q = m.shape(field(4.6 * f, 3.6 * f, 0.10), STAFF);
     m.stand(q, v3(0.0, y0 + 23.0 * f, z), 0.0);
     m.tint = tone::CARVED;
@@ -260,11 +264,9 @@ fn arches(m: &mut BuildingModel, l: &Lay, bay: f64, n: u32) {
     for i in 0..n {
         let mid = bay * (f64::from(i) + 0.5);
         sash(m, v3(mid, y0 + 0.3, back - 0.15), r * 1.6, 20.0 * f - 0.3, [4, 5], 0.09, false);
-        m.block(v3(mid - r * 0.85, y0, back - 1.2), v3(mid + r * 0.85, y0 + 20.0 * f, back - 0.28), 0.0, Stuff::Dark);
         m.once(soft_box(v3(mid - bay * 0.5, cap + 2.9 * f, back - 0.3), v3(mid + bay * 0.5, cap + 3.3 * f, -thick + 0.05), 0.0), STAFF);
     }
     m.tint = tone::WALL;
-    m.block(v3(0.0, spring - 0.6, -1.9), v3(len, l.beam, -0.76), 0.0, Stuff::Dark);
 }
 
 fn sash_lunette(m: &mut BuildingModel, at: DVec3, r: f64) {
@@ -326,7 +328,7 @@ pub(crate) fn drum(m: &mut BuildingModel, c: DVec3, p: &[DVec2], size: f64, stuf
     }
 }
 
-fn central_dome(m: &mut BuildingModel, s: &AgricultureSpec, l: &Lay, c: DVec3) {
+fn central_dome(m: &mut BuildingModel, s: &AgricultureSpec, l: &Lay, c: DVec3) -> Vec<DVec2> {
     let (f, r) = (l.f, s.drum * 0.5);
     let at = |y: f64| c + DVec3::Y * y;
     let (y0, y1) = (l.low, s.dome);
@@ -335,8 +337,20 @@ fn central_dome(m: &mut BuildingModel, s: &AgricultureSpec, l: &Lay, c: DVec3) {
     let b = r * 1.04;
     m.bears = true;
     for (g, a, z) in [(1.0, 0.0, 0.05), (0.985, 0.05, 0.10)] {
-        for e in [-1.0, 1.0] {
-            m.once(shifted(soft_box(v3(-b * g, h * a, e * b * g * 0.5 - b * g * 0.5), v3(b * g, h * z, e * b * g * 0.5 + b * g * 0.5), 0.02), at(y0)), STAFF);
+        let (q, y, t) = (b * g, [h * a, h * z], 0.5);
+        for e in [-1.0f64, 1.0] {
+            tiles(m, at(y0) + v3(-q, y[0], (e * q).min(e * (q - t))), at(y0) + v3(q, y[1], (e * q).max(e * (q - t))), v3(3.6, 2.0, 1.0), STAFF);
+            tiles(m, at(y0) + v3((e * q).min(e * (q - t)), y[0], -q + t), at(y0) + v3((e * q).max(e * (q - t)), y[1], q - t), v3(1.0, 2.0, 3.6), STAFF);
+        }
+    }
+    // tin in the corners between the square and the round wall
+    for i in 0..4 {
+        let a = PI * 0.5 * f64::from(i);
+        for k in 0..6 {
+            let g = |k: i32| a + PI * 0.5 * f64::from(k) / 6.0;
+            let round = |g: f64| at(y0 + h * 0.095) + v3(g.cos(), 0.0, g.sin()) * (r - 0.3);
+            let square = |g: f64| at(y0 + h * 0.095) + v3(g.cos(), 0.0, g.sin()) * ((b - 0.3) / g.cos().abs().max(g.sin().abs()));
+            m.once(sheet(&[round(g(k)), round(g(k + 1))], &[square(g(k)), square(g(k + 1))], 0.04), Stuff::Lead);
         }
     }
     let yy = |t: f64| h * t;
@@ -364,7 +378,7 @@ fn central_dome(m: &mut BuildingModel, s: &AgricultureSpec, l: &Lay, c: DVec3) {
     // upper drum, three steps, the cap in tin
     let r1 = r * 0.905;
     drum(m, at(y0), &[v2(r1 - 0.6, yy(0.535)), v2(r1, yy(0.535)), v2(r1, yy(0.655)), v2(r1 + 0.10, yy(0.66)), v2(r1 + 0.30, yy(0.685)), v2(r1 + 0.32, yy(0.70)), v2(r1 - 0.6, yy(0.705))], 3.6, STAFF);
-    m.once(shifted(turned(&[v2(0.0, yy(0.515)), v2(r - 0.1, yy(0.515)), v2(r - 0.1, yy(0.54)), v2(0.0, yy(0.54))], 48), at(y0)), Stuff::Lead);
+    drum(m, at(y0), &[v2(r1 - 0.2, yy(0.54) - 0.05), v2(r - 0.1, yy(0.54) - 0.05), v2(r - 0.1, yy(0.54)), v2(r1 - 0.2, yy(0.54))], 2.6, Stuff::Lead);
     let mut rr = r1 - 0.25;
     let mut y = yy(0.70);
     for _ in 0..4 {
@@ -397,8 +411,21 @@ fn central_dome(m: &mut BuildingModel, s: &AgricultureSpec, l: &Lay, c: DVec3) {
     let rb = cap(0.84).x + 0.1;
     let yb = cap(0.84).y;
     drum(m, at(y0), &[v2(rb - 0.7, yb - 0.3), v2(rb + 0.1, yb - 0.25), v2(rb + 0.1, yb + (h - yb) * 0.25), v2(rb, yb + (h - yb) * 0.32), v2(rb, h - 0.25), v2(rb + 0.18, h - 0.16), v2(rb + 0.18, h), v2(rb - 0.7, h)], 2.2, STAFF);
-    m.once(shifted(turned(&[v2(0.0, h - 0.5), v2(rb, h - 0.5), v2(rb, h - 0.1), v2(0.0, h - 0.06)], 36), at(y0)), Stuff::Lead);
+    // the eye: glass on twelve bars, and the stand of the figure
+    for i in 0..12 {
+        let g = |i: i32| TAU * f64::from(i) / 12.0;
+        let to = |i: i32, q: f64, y: f64| at(y0 + y) + v3(g(i).cos(), 0.0, g(i).sin()) * q;
+        let (lo, hi) = (h - 0.32, h - 0.12);
+        m.once(sheet(&[to(i, rb - 0.6, lo), to(i + 1, rb - 0.6, lo)], &[to(i, 0.55, hi), to(i + 1, 0.55, hi)], 0.012), Stuff::Glass);
+        m.once(crate::suspension_bridge::member(to(i, rb - 0.5, lo - 0.08), to(i, 0.2, hi - 0.08), 0.07, 0.14, DVec3::Y), Stuff::Steel);
+    }
+    m.once(shifted(turned(&[v2(0.0, h - 0.4), v2(0.62, h - 0.4), v2(0.62, h - 0.06), v2(0.0, h - 0.06)], 24), at(y0)), Stuff::Steel);
     m.once(shifted(pedestal(1.6 * f, 1.0 * f, 1.6 * f), at(y1 - 0.08)), STAFF);
+    // shape of the frame under the skin, for the ribs
+    let mut line = vec![v2(r - 0.85, yy(0.20)), v2(r - 0.85, yy(0.42)), v2(r1 - 0.85, yy(0.55)), v2(r1 - 0.85, yy(0.70)), v2(rr - 0.35, ya - 0.10)];
+    line.extend([0.25, 0.5].map(|t| cap(t) - v2(0.14, 0.28)));
+    line.push(v2(rb - 0.75, yb - 0.32));
+    line.iter().map(|q| v2(q.x, q.y + y0)).collect()
 }
 
 /// Corner pavilion with fronts on +Z and on +X (turned), its middle at the origin.
@@ -414,12 +441,12 @@ fn corner(s: &AgricultureSpec, l: &Lay) -> BuildingModel {
     let ch = 1.7 * f;
     entab(&mut m, &ring(-0.30, l.high - ch), true, &attic_cornice(ch));
     m.bears = true;
-    m.once(soft_box(v3(-half + 0.1, l.high - 0.5, -half + 0.1), v3(half - 0.1, l.high - 0.03, half - 0.1), 0.0), Stuff::Lead);
+    tiles(&mut m, v3(-half + 0.1, l.high - 0.10, -half + 0.1), v3(half - 0.1, l.high - 0.03, half - 0.1), v3(2.4, 1.0, 2.4), Stuff::Lead);
     // steps for the sculpture, then the low dome with cut corners
     for i in 0..3 {
         let k = half * (0.90 - 0.09 * f64::from(i));
         let y = l.high - 0.04 + 0.9 * f * f64::from(i);
-        m.once(soft_box(v3(-k, y, -k), v3(k, y + 0.9 * f, k), 0.02), STAFF);
+        shell_box(&mut m, v3(-k, y, -k), v3(k, y + 0.9 * f, k), 0.2, STAFF);
     }
     let y0 = l.high + 2.6 * f;
     let hd = s.corner_dome - y0;
@@ -428,18 +455,34 @@ fn corner(s: &AgricultureSpec, l: &Lay) -> BuildingModel {
         let c = r * 0.62;
         vec![v2(-c, -r), v2(c, -r), v2(r, -c), v2(r, c), v2(c, r), v2(-c, r), v2(-r, c), v2(-r, -c)]
     };
-    m.once(shifted(plan_solid(&plan(r), &[v2(0.12, 0.0), v2(0.12, 0.3), v2(0.0, 0.4), v2(0.0, hd * 0.40), v2(0.14, hd * 0.44), v2(0.24, hd * 0.47), v2(0.24, hd * 0.50)]), DVec3::Y * y0), STAFF);
+    let walls = plan(r);
+    for i in 0..8 {
+        let (a, b) = (walls[i], walls[(i + 1) % 8]);
+        let (mid, d) = ((a + b) * 0.5, b - a);
+        let w = d.length() * 0.5;
+        let q = [v2(0.12, 0.0), v2(0.12, 0.3), v2(0.0, 0.4), v2(0.0, hd * 0.40), v2(0.14, hd * 0.44), v2(0.24, hd * 0.47), v2(0.24, hd * 0.50), v2(-0.24, hd * 0.50), v2(-0.24, 0.0)];
+        // cut on the mitre of the corner
+        let face = |e: f64| -> Vec<DVec3> { q.iter().map(|q| v3(e * (w + q.x * (PI / 8.0).tan()), q.y, q.x)).collect() };
+        let rows = [face(-1.0), face(1.0)];
+        let mut p = skin(&rows, true);
+        join(&mut p, &lid(&rows[0], -DVec3::X));
+        join(&mut p, &lid(&rows[1], DVec3::X));
+        let out = v2(mid.x, mid.y).normalize();
+        m.once(moved(crate::roman_arch::outward(p), DMat3::from_rotation_y(out.x.atan2(out.y)), v3(mid.x, y0, mid.y)), STAFF);
+    }
     let rows: Vec<Vec<DVec3>> = (0..=8)
         .map(|i| {
             let a = FRAC_PI_2 * f64::from(i) / 8.0 * 0.80;
             plan(r * a.cos()).iter().map(|p| v3(p.x, y0 + hd * 0.49 + a.sin() / (FRAC_PI_2 * 0.8).sin() * hd * 0.43, p.y)).collect()
         })
         .collect();
-    let mut roof = skin(&rows, true);
-    join(&mut roof, &fan_lid(&rows[0], -DVec3::Y));
-    join(&mut roof, &fan_lid(&rows[8], DVec3::Y));
     m.tint = 1.0;
-    m.once(crate::roman_arch::outward(roof), Stuff::Slate);
+    for q in rows.windows(2) {
+        for i in 0..8 {
+            let k = (i + 1) % 8;
+            m.once(sheet(&[q[0][i], q[0][k]], &[q[1][i], q[1][k]], 0.05), Stuff::Slate);
+        }
+    }
     m.tint = tone::WALL;
     m.once(shifted(pedestal(r * 0.42, hd * 0.12, r * 0.42), DVec3::Y * (y0 + hd * 0.88)), STAFF);
     m
@@ -473,7 +516,6 @@ fn wing(s: &AgricultureSpec, l: &Lay, len: f64, groups: u32) -> (BuildingModel, 
         let mid = v3((o[0] + o[1]) * 0.5, (o[2] + o[3]) * 0.5, 0.0);
         group.stand(lat, mid - DVec3::Z * 0.85, 0.0);
         group.stand(q, mid - DVec3::Z * 0.70, 0.0);
-        group.block(v3(o[0] - 0.1, o[2] - 0.1, -1.4), v3(o[1] + 0.1, o[3] + 0.1, -1.08), 0.0, Stuff::Dark);
     }
     let strip = group.shape(soft_box(v3(-1.6 * f, 0.0, -0.02), v3(1.6 * f, h - 1.0 * f, 0.16), 0.006), STAFF);
     for i in 1..s.arches {
@@ -493,7 +535,7 @@ fn wing(s: &AgricultureSpec, l: &Lay, len: f64, groups: u32) -> (BuildingModel, 
     for i in 0..3 {
         let k = f64::from(i);
         pav.bears = true;
-        pav.once(soft_box(v3(-w * (0.46 - 0.05 * k), y0 + 2.2 * f * k, -2.0), v3(w * (0.46 - 0.05 * k), y0 + 2.2 * f * (k + 1.0), fwd - 0.2 - 0.7 * k * f), 0.02), STAFF);
+        shell_box(&mut pav, v3(-w * (0.46 - 0.05 * k), y0 + 2.2 * f * k, -2.0), v3(w * (0.46 - 0.05 * k), y0 + 2.2 * f * (k + 1.0), fwd - 0.2 - 0.7 * k * f), 0.2, STAFF);
     }
     sheets(&mut pav, [-w * 0.5, w * 0.5], [y0, y1 - 0.9 * f], -0.7, 0.4, &[], v2(2.6, 1.5), 0.004);
     for e in [-1.0, 1.0] {
@@ -510,7 +552,7 @@ fn wing(s: &AgricultureSpec, l: &Lay, len: f64, groups: u32) -> (BuildingModel, 
     entab(&mut m, &[v3(0.0, y1 - 1.0 * f, -0.7), v3(len, y1 - 1.0 * f, -0.7)], false, &Entab { dentils: false, ..attic_cornice(1.0 * f) });
     m.bears = true;
     // small ornaments on the attic and the roof behind
-    m.once(soft_box(v3(0.0, y1 - 0.5, -9.0), v3(len, y1 - 0.02, -1.05), 0.0), Stuff::Lead);
+    tiles(&mut m, v3(0.0, y1 - 0.09, -4.3), v3(len, y1 - 0.02, -1.05), v3(2.4, 1.0, 2.0), Stuff::Lead);
     (m, fwds)
 }
 
@@ -549,7 +591,7 @@ pub fn agricultural_building(s: &AgricultureSpec) -> Result<BuildingModel, Class
     for i in 0..3 {
         let k = f64::from(i);
         p.bears = true;
-        p.once(soft_box(v3(-pw * (0.42 - 0.05 * k), l.high - 0.04 + 1.1 * f * k, -9.0 * f), v3(pw * (0.42 - 0.05 * k), l.high - 0.04 + 1.1 * f * (k + 1.0), out - 1.5 * f - 0.9 * k * f), 0.02), STAFF);
+        shell_box(&mut p, v3(-pw * (0.42 - 0.05 * k), l.high - 0.04 + 1.1 * f * k, -9.0 * f), v3(pw * (0.42 - 0.05 * k), l.high - 0.04 + 1.1 * f * (k + 1.0), out - 1.5 * f - 0.9 * k * f), 0.15, STAFF);
     }
     repeat(&mut m, &p, &[(v3(px, 0.0, 0.0), 0.0), (v3(-px, 0.0, 0.0), 0.0)]);
     // portico: four free columns, two rows of pilasters on its side walls
@@ -562,16 +604,16 @@ pub fn agricultural_building(s: &AgricultureSpec) -> Result<BuildingModel, Class
     }
     let half = 33.5 * f + neck;
     let zf = zp + neck;
-    let (inn, deepp) = (px - pw * 0.5, 30.0 * f);
+    let (inn, deepp) = (px - pw * 0.5, 20.0 * f);
     // recess beside the portico and the side walls of the porch
     for e in [-1.0f64, 1.0] {
         let (a, b) = ((e * (half - 0.9)).min(e * inn), (e * (half - 0.9)).max(e * inn));
         sheets(&mut m, [a, b], [s.floor, beam], out - 1.6 * f, 0.5, &[], v2(2.4, 1.5), 0.004);
         let x = e * (half - 0.9);
-        m.once(soft_box(v3(x.min(x + e * 0.6), s.floor, out - 1.6 * f - deepp), v3(x.max(x + e * 0.6), beam, out - 1.6 * f - 0.5), 0.0), STAFF);
+        tiles(&mut m, v3(x.min(x + e * 0.3), s.floor, out - 1.6 * f - deepp), v3(x.max(x + e * 0.3), beam, out - 1.6 * f - 0.5), v3(1.0, 1.5, 3.0), STAFF);
         let q = staff_pilaster(&mut m, Order::Corinthian, l.d * 0.9, 0.3 * l.d, s.column, 7, 0.0);
         for k in 0..2 {
-            stand_column(&mut m, &q, v3(x, s.floor, out - (6.0 + 15.0 * f64::from(k)) * f), if e > 0.0 { -FRAC_PI_2 } else { FRAC_PI_2 }, DVec3::ONE);
+            stand_column(&mut m, &q, v3(x, s.floor, out - (5.5 + 10.0 * f64::from(k)) * f), if e > 0.0 { -FRAC_PI_2 } else { FRAC_PI_2 }, DVec3::ONE);
         }
         // second column behind the outer ones
         set_column(&mut m, &col, v3(e * 33.5 * f, s.floor, zp - 11.0 * f), 0.0);
@@ -588,23 +630,22 @@ pub fn agricultural_building(s: &AgricultureSpec) -> Result<BuildingModel, Class
         let x = (a + b) * 0.5;
         m.once(shifted(surround(8.0 * f, 17.0 * f, 0.36), v3(x, s.floor + 7.5 * f, zb)), STAFF);
         m.once(shifted(hood(5.6 * f, Hood::Triangular), v3(x, s.floor + 25.5 * f, zb)), STAFF);
-        m.block(v3(x - 4.0 * f, s.floor + 7.5 * f, zb - 0.02), v3(x + 4.0 * f, s.floor + 24.5 * f, zb + 0.02), 0.0, Stuff::Dark);
+        m.block(v3(x - 4.0 * f, s.floor + 7.5 * f, zb - 0.02), v3(x + 4.0 * f, s.floor + 24.5 * f, zb + 0.04), 0.0, Stuff::PaintedWood);
     }
     sash(&mut m, v3(0.0, s.floor, zb - 0.35), 2.0 * r, 32.5 * f + r, [5, 7], 0.12, true);
-    m.block(v3(-r - 0.3, s.floor, zb - 1.6), v3(r + 0.3, spring + r + 0.3, zb - 0.48), 0.0, Stuff::Dark);
     let band = Entab { architrave: 1.4 * f, frieze: 1.8 * f, cornice: 1.8 * f, projection: 1.2 * f, d: 1.0, back: 0.3, dentils: false, brackets: 0.0, crown: Crown::Plain, cast: 3.0 };
     entab(&mut m, &[v3(-r, spring - 5.0 * f, zb + 0.1), v3(r, spring - 5.0 * f, zb + 0.1)], false, &band);
     // ceiling of the porch in three sunk fields
     m.bears = true;
-    m.once(soft_box(v3(-half + 0.5, beam + e.architrave, zb - 0.4), v3(half - 0.5, beam + e.architrave + 0.4, zf - 0.6), 0.0), STAFF);
+    tiles(&mut m, v3(-half + 0.5, beam + e.architrave, zb - 0.4), v3(half - 0.5, beam + e.architrave + 0.06, zf - 0.6), v3(3.0, 1.0, 3.0), STAFF);
     m.bears = false;
     for (x, w) in [(-23.0 * f, 17.0 * f), (0.0, 21.0 * f), (23.0 * f, 17.0 * f)] {
-        for z in [zp - 8.0 * f, zp - 25.0 * f] {
+        for z in [zp - 6.6 * f, zp - 19.8 * f] {
             m.once(shifted(moved(field(w, 13.0 * f, 0.4), DMat3::from_rotation_x(FRAC_PI_2), DVec3::ZERO), v3(x, beam + e.architrave, z)), STAFF);
         }
     }
     m.bears = true;
-    m.once(soft_box(v3(-hw, beam, zb - 0.5), v3(hw, beam + e.architrave + 0.1, zb), 0.0), STAFF);
+    m.once(soft_box(v3(-hw, beam, zb - 0.5), v3(hw, beam + e.architrave, zb), 0.0), STAFF);
     for x in [-12.5 * f, 12.5 * f] {
         m.once(soft_box(v3(x - neck, beam, zb), v3(x + neck, beam + e.architrave + 0.02, zf - 0.8), 0.01), STAFF);
     }
@@ -640,7 +681,7 @@ pub fn agricultural_building(s: &AgricultureSpec) -> Result<BuildingModel, Class
     let mut x = -hx + s.corner;
     while x < hx - s.corner - 0.01 {
         let x1 = (x + 6.1).min(hx - s.corner);
-        m.once(soft_box(v3(x, s.floor, zw), v3(x1 - 0.003, beam, zw + 0.5), 0.004), STAFF);
+        tiles(&mut m, v3(x, s.floor, zw), v3(x1, beam, zw + 0.3), v3(3.1, 1.6, 1.0), STAFF);
         m.once(soft_box(v3(x, s.cornice, zw + 0.3), v3(x1 - 0.003, l.low, zw + 0.7), 0.004), STAFF);
         x = x1;
     }
@@ -671,7 +712,7 @@ pub fn agricultural_building(s: &AgricultureSpec) -> Result<BuildingModel, Class
     let ch = 1.7 * f;
     for e in [-1.0f64, 1.0] {
         let x = e * (half - 0.1);
-        m.once(soft_box(v3(x.min(x - e * 0.5), l.top, -hc * 0.3), v3(x.max(x - e * 0.5), l.high, za - 0.45), 0.0), STAFF);
+        tiles(&mut m, v3(x.min(x - e * 0.4), l.top, -12.0 * f), v3(x.max(x - e * 0.4), l.high, za - 0.45), v3(1.0, 1.5, 2.6), STAFF);
         let (a, b) = ((e * half).min(e * inn), (e * half).max(e * inn));
         sheets(&mut m, [a, b], [l.top, l.high], out - 2.4 * f, 0.4, &[], v2(2.6, 1.5), 0.004);
     }
@@ -688,26 +729,29 @@ pub fn agricultural_building(s: &AgricultureSpec) -> Result<BuildingModel, Class
         &attic_cornice(ch),
     );
     m.bears = true;
-    m.once(soft_box(v3(-po2 + 0.3, l.high - 0.4, -10.0 * f), v3(po2 - 0.3, l.high - 0.03, zq - 0.3), 0.0), Stuff::Lead);
-    m.once(soft_box(v3(-hh + 0.3, l.high - 0.4, -10.0 * f), v3(hh - 0.3, l.high - 0.03, za - 0.4), 0.0), Stuff::Lead);
+    tiles(&mut m, v3(-po2 + 0.3, l.high - 0.10, -10.0 * f), v3(po2 - 0.3, l.high - 0.03, zq - 0.3), v3(2.4, 1.0, 2.4), Stuff::Lead);
+    tiles(&mut m, v3(-hh + 0.3, l.high - 0.10, zq - 0.3), v3(hh - 0.3, l.high - 0.03, za - 0.4), v3(2.4, 1.0, 2.4), Stuff::Lead);
     let gd = l.d * 0.55;
     let pitch = 17.2 / 38.0;
     let ridge = pediment(&mut m, &PedimentSpec { order: Order::Corinthian, diameter: gd, half: hh, pitch, front: za, foot: l.high, back: 0.5, stone: 2.6, stuff: STAFF });
     // roof behind the gable
-    let rows = [-1.0, 0.0, 1.0].map(|t: f64| {
-        let y = l.high + (1.0 - t.abs()) * (ridge - l.high - 0.35 * f);
-        vec![v3(t * (hh - 0.2), y, za - 0.6), v3(t * (hh - 0.2), y, -hc * 0.42)]
-    });
-    let mut roof = skin(&rows, false);
-    join(&mut roof, &skin(&rows.iter().rev().map(|r| r.iter().map(|p| *p - DVec3::Y * 0.2).collect()).collect::<Vec<Vec<DVec3>>>(), false));
-    let up: f32 = roof.vertices.iter().take(4).map(|v| v.normal[1]).sum();
-    if up < 0.0 {
-        roof.indices.chunks_exact_mut(3).for_each(|t| t.swap(1, 2));
-        for v in &mut roof.vertices {
-            v.normal = v.normal.map(|n| -n);
+    let at = |t: f64, z: f64| v3(t * (hh - 0.2), l.high + (1.0 - t.abs()) * (ridge - l.high - 0.35 * f), z);
+    let (ga, gb) = (za - 0.6, -12.0 * f);
+    for e in [-1.0, 1.0] {
+        for i in 0..4 {
+            for k in 0..3 {
+                let t = |i: i32| e * (1.0 - f64::from(i) / 4.0);
+                let z = |k: i32| ga + (gb - ga) * f64::from(k) / 3.0;
+                m.once(sheet(&[at(t(i), z(k)), at(t(i), z(k + 1))], &[at(t(i + 1), z(k)), at(t(i + 1), z(k + 1))], 0.05), Stuff::Slate);
+            }
+        }
+        // back of the gable
+        for k in 0..4 {
+            let t = |k: i32| e * f64::from(k) / 4.0;
+            let (a, b) = (at(t(k), gb), at(t(k + 1), gb));
+            m.once(sheet(&[v3(a.x, l.high, gb), v3(b.x, l.high, gb)], &[v3(a.x, l.high, gb - 0.12), v3(b.x, l.high, gb - 0.12)], 0.04), STAFF);
         }
     }
-    m.once(roof, Stuff::Slate);
     let tri = m.shape(pedestal(3.0 * f, 2.6 * f, 3.0 * f), STAFF);
     for e in [-1.0, 1.0] {
         m.stand(tri, v3(e * (hh - 0.4 * f), l.high + 1.4 * f, za - 0.6 * f), 0.0);
@@ -718,28 +762,51 @@ pub fn agricultural_building(s: &AgricultureSpec) -> Result<BuildingModel, Class
     m.bears = true;
     for e in [-1.0f64, 1.0] {
         let x = e * po2;
-        m.once(soft_box(v3(x.min(x - e * 0.4), l.top - 0.5, out - s.centre), v3(x.max(x - e * 0.4), l.high - 0.05, out - 1.0), 0.0), STAFF);
-        m.once(soft_box(v3((e * (hc - 0.4)).min(e * hc), 0.0, -1.0), v3((e * (hc - 0.4)).max(e * hc), l.top, 0.0), 0.0), STAFF);
+        tiles(&mut m, v3(x.min(x - e * 0.4), l.top - 0.5, out - s.centre), v3(x.max(x - e * 0.4), l.high - 0.05, out - 1.0), v3(1.0, 1.5, 2.6), STAFF);
+        tiles(&mut m, v3((e * (hc - 0.4)).min(e * hc), 0.0, -1.0), v3((e * (hc - 0.4)).max(e * hc), l.top, 0.0), v3(1.0, 1.5, 2.0), STAFF);
     }
-    m.once(soft_box(v3(-po2, l.top - 0.5, out - s.centre), v3(po2, l.high - 0.05, out - s.centre + 0.4), 0.0), STAFF);
-    m.once(soft_box(v3(-po2 + 0.2, l.low - 0.6, out - s.centre + 0.2), v3(po2 - 0.2, l.low, -9.9 * f), 0.0), Stuff::Lead);
-    central_dome(&mut m, s, &l, v3(0.0, 0.0, zc));
+    tiles(&mut m, v3(-po2, l.top - 0.5, out - s.centre), v3(po2, l.high - 0.05, out - s.centre + 0.4), v3(2.6, 1.5, 1.0), STAFF);
+    // tin deck of the block, open over the rotunda
+    let (da, db) = (v2(-po2 + 0.2, out - s.centre + 0.2), v2(po2 - 0.2, -9.9 * f));
+    let n = ((db - da) / 1.8).round();
+    let step = (db - da) / n;
+    let deck = m.shape(soft_box(v3(-step.x * 0.5, -0.05, -step.y * 0.5), v3(step.x * 0.5, 0.0, step.y * 0.5), 0.0), Stuff::Lead);
+    for i in 0..n.x as i32 {
+        for k in 0..n.y as i32 {
+            let c = da + step * (v2(f64::from(i), f64::from(k)) + 0.5);
+            if c.distance(v2(0.0, zc)) > s.drum * 0.5 + 0.2 {
+                m.stand(deck, v3(c.x, l.low, c.y), 0.0);
+            }
+        }
+    }
+    let shell = central_dome(&mut m, s, &l, v3(0.0, 0.0, zc));
 
     // ---- plinth, steps, low walls before the wings ----
     let terrace = 7.0 * f;
     m.bears = true;
     let mut x = -hx - 1.0;
-    let slab = 4.8;
+    let slab = 2.4;
+    let front = |x: f64| if x > -hc && x < hc { zf + 3.0 * f } else { out + terrace };
     while x < hx + 0.9 {
         let x1 = (x + slab).min(hx + 1.0);
-        let z1 = if x1.min(hx) > -hc && x < hc { zf + 3.0 * f } else { out + terrace };
-        m.once(soft_box(v3(x + 0.001, 0.0, -4.4), v3(x1 - 0.001, s.floor, z1), 0.012), STAFF);
+        let z1 = front((x + x1) * 0.5);
+        tiles(&mut m, v3(x, s.floor - 0.10, -4.25), v3(x1, s.floor, z1), v3(3.0, 1.0, 2.4), STAFF);
+        tiles(&mut m, v3(x, 0.0, z1 - 0.2), v3(x1, s.floor - 0.10, z1), v3(3.0, 2.0, 1.0), STAFF);
+        // piers of the terrace
+        for z in [out + 0.4, z1 - 1.0] {
+            m.once(soft_box(v3(x - 0.13, 0.0, z - 0.13), v3(x + 0.13, s.floor - 0.10, z + 0.13), 0.01), Stuff::Timber);
+        }
         x = x1;
     }
     for e in [-1.0f64, 1.0] {
+        let (a, z) = (e * hc, [out + terrace, zf + 3.0 * f - 0.2]);
+        tiles(&mut m, v3(a.min(a - e * 0.2), 0.0, z[0].min(z[1])), v3(a.max(a - e * 0.2), s.floor - 0.10, z[0].max(z[1])), v3(1.0, 2.0, 3.0), STAFF);
         let x = e * (hx + 0.6);
-        m.once(soft_box(v3(x.min(x - e * 5.4), 0.0, out - s.depth - 0.6), v3(x.max(x - e * 5.4), s.floor - 0.002, -4.4), 0.012), STAFF);
+        let z = [out - s.depth - 0.6, -4.25];
+        tiles(&mut m, v3(x.min(x - e * 6.4), s.floor - 0.10, z[0]), v3(x.max(x - e * 6.4), s.floor, z[1]), v3(2.4, 1.0, 3.0), STAFF);
+        tiles(&mut m, v3(x.min(x - e * 0.2), 0.0, z[0]), v3(x.max(x - e * 0.2), s.floor - 0.10, out + terrace - 0.2), v3(1.0, 2.0, 3.0), STAFF);
     }
+    tiles(&mut m, v3(-hx - 0.6, 0.0, zw - 0.2), v3(hx + 0.6, s.floor, zw + 0.1), v3(3.0, 1.2, 1.0), STAFF);
     let n = (s.floor / 0.152).round().max(2.0) as u32;
     let mut st = BuildingModel { bears: true, ..Default::default() };
     flight(&mut st, DVec3::ZERO, s.centre * 0.985, s.floor, n, 0.36, STAFF);
@@ -772,22 +839,44 @@ pub fn agricultural_building(s: &AgricultureSpec) -> Result<BuildingModel, Class
         }
         flag(&mut m, v3(e * px, l.high + 3.0 * f, -6.0 * f), 28.0 * f, 13.0 * f, 1.0, -0.5);
     }
-    // long roofs of the halls behind
-    m.bears = true;
-    for e in [-1.0f64, 1.0] {
-        let (a, b) = (po + 0.5, hx - 9.0);
-        let (z1, z2) = (-9.0, out - s.depth + 12.0);
-        let y = l.low - 0.3;
-        let n = 4;
-        for k in 0..n {
-            let q = |k: i32| z1 + (z2 - z1) * f64::from(k) / f64::from(n);
-            let (za, zb) = (q(k), q(k + 1));
-            let rows = [vec![v3(e * a, y, za), v3(e * b, y, za)], vec![v3(e * a, y + 5.0 * f, (za + zb) * 0.5), v3(e * b, y + 5.0 * f, (za + zb) * 0.5)], vec![v3(e * a, y, zb), v3(e * b, y, zb)]];
-            let mut g = skin(&rows, false);
-            join(&mut g, &skin(&[rows[2].clone(), rows[0].clone()], false));
-            m.once(crate::roman_arch::outward(g), Stuff::Slate);
-        }
+    // ---- all that was plaster on a frame: here are the frame and the halls ----
+    hang_staff(&mut m);
+    crossing(
+        &mut m,
+        s,
+        &Plan {
+            f,
+            low: l.low,
+            high: l.high,
+            gallery: s.floor + 28.5 * f,
+            dome: v3(0.0, 0.0, zc),
+            shell,
+            block: po2,
+            porch: zb,
+            back: out - s.centre,
+            door: hw,
+            half: hx - out - 4.25,
+            north: -4.25,
+            south: zw + 0.85,
+        },
+    )?;
+    let mut w = Works::new(&mut m);
+    let q = s.corner * 0.5 - 0.95;
+    let a = s.corner * 0.5 * 0.40;
+    let y = [0.0, s.floor + 14.0 * f, s.floor + 28.5 * f, beam, l.high - 0.12];
+    for (x, z) in [(cx, cz), (-cx, cz), (cx, cz - s.corner - deep), (-cx, cz - s.corner - deep)] {
+        w.cage(v3(x, 0.0, z), 0.0, &[-q, -a, a, q], &[-q, -a, a, q], &y, 0.30);
+        let top = l.high + 2.6 * f + (s.corner_dome - l.high - 2.6 * f) * 0.86;
+        w.cage(v3(x, 0.0, z), 0.0, &[-a, a], &[-a, a], &[0.0, y[1], y[2], y[3], y[4], y[4] + (top - y[4]) * 0.55, top], 0.24);
     }
+    m.bears = false;
+    let gallery = m.storeys.get(1).map_or(0.0, |s| s.elevation);
+    let high: Vec<bool> = m.boxes().iter().map(|b| b.center.y > gallery).collect();
+    for (p, h) in m.pieces.iter_mut().zip(high) {
+        p.storey = u16::from(h);
+    }
+    m.tint = tone::WALL;
+    seal(&mut m);
     Ok(m)
 }
 
@@ -800,7 +889,8 @@ mod tests {
         let s = AgricultureSpec::default();
         let m = agricultural_building(&s).unwrap();
         println!("{} pieces, {} shapes, {} triangles", m.pieces.len(), m.shapes.len(), m.triangles(0));
-        assert!(m.pieces.len() <= 40_000);
+        assert!(m.pieces.len() <= crate::demolish::MOST);
+        crate::demolish::demolishable(&m).unwrap();
         let near = |a: f64, b: f64| (a / b - 1.0).abs() < 0.02;
         let (lo, hi) = m.bounds().unwrap();
         assert!(near((hi.x - lo.x) / FT, 806.0), "{}", (hi.x - lo.x) / FT);
@@ -834,7 +924,7 @@ mod tests {
                 pavilion: s.pavilion * k,
                 ..s
             };
-            assert!(agricultural_building(&t).unwrap().pieces.len() < 40_000);
+            assert!(agricultural_building(&t).unwrap().pieces.len() < crate::demolish::MOST);
         }
         assert!(agricultural_building(&AgricultureSpec { length: 1.0, ..s }).is_err());
     }

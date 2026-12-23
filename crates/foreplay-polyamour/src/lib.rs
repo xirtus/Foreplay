@@ -46,6 +46,7 @@ pub mod geo_detail;
 mod geo_fingerprint;
 pub mod glue_spread;
 pub mod instance_attrs;
+pub mod fair_agriculture_frame;
 pub mod fair_court_administration;
 pub mod fair_court_agriculture;
 pub mod fair_court_basin;
