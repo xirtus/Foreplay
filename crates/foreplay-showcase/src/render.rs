@@ -550,6 +550,9 @@ pub struct Renderer {
     pub late_early: bool,
     /// That picture was already complete when the wait for it would have begun.
     pub readback_early: bool,
+    /// The copy the next [`Self::render_play`] ends with, and the submission it went in.
+    play_copy: Option<PlayCopy>,
+    play_index: Option<wgpu::SubmissionIndex>,
     /// `name=ms` per GPU span of the last read frame.
     pub last_gpu_times: Option<String>,
     /// Triangles submitted last live frame: main view, shadow, near shadow
@@ -586,6 +589,8 @@ pub struct Renderer {
     /// frame renders (one frame of latency, CPU and GPU overlap). Live hosts
     /// turn it on; captures keep it off.
     pub pipelined_readback: bool,
+    /// Copy the picture out in a submission of its own (`FP_READBACK_SPLIT=1`).
+    readback_split: bool,
     pending_read: Option<PendingRead>,
     /// Where the last live `encode_frame` spent its CPU time (ms): ocean + sea,
     /// culling, falls particles (0 when off or far), everything else, and the
@@ -1316,6 +1321,8 @@ impl Renderer {
             late_look: None,
             late_early: false,
             readback_early: false,
+            play_copy: None,
+            play_index: None,
             last_gpu_times: None,
             last_tris: [0; 3],
             shadow_cache: None,
@@ -1333,6 +1340,7 @@ impl Renderer {
             last_readback_ms: (0.0, 0.0),
             skip_readback_copy: false,
             pipelined_readback: false,
+            readback_split: std::env::var("FP_READBACK_SPLIT").is_ok_and(|v| v != "0"),
             pending_read: None,
             last_encode_ms: ([0.0; 7], false),
             grass,
@@ -1616,8 +1624,12 @@ impl Renderer {
             gt.mark(&mut enc, "hud");
             gt.finish(&mut enc);
         }
+        if let Some(c) = self.play_copy.take() {
+            c.encode(&mut enc);
+        }
         let ts = std::time::Instant::now();
         let index = self.queue.submit([skin_enc.finish(), enc.finish()]);
+        self.play_index = Some(index.clone());
         if let Some(gt) = &self.gpu_timer {
             gt.submitted(index);
         }
@@ -1631,8 +1643,18 @@ impl Renderer {
     pub fn render_play_image(&mut self, frame: &PlayFrame, overlays: &mut [&mut dyn OverlayPass], width: u32, height: u32, render_scale: f32) -> image::RgbaImage {
         let out = self.out_texture(width, height);
         let view = out.create_view(&Default::default());
-        self.render_play(frame, overlays, &PlayTarget { view: &view, format: OUT, width, height, render_scale });
-        let started = self.readback_start(&out, width, height);
+        let target = PlayTarget { view: &view, format: OUT, width, height, render_scale };
+        // The copy to the CPU is part of the frame's own submission: as a second one it was
+        // done a whole frame late on SexOS. `FP_READBACK_SPLIT=1` brings that back to compare.
+        let started = if self.readback_split {
+            self.render_play(frame, overlays, &target);
+            self.readback_start(&out, width, height)
+        } else {
+            let copy = self.play_copy(&out, width, height);
+            self.play_copy = Some(copy.clone());
+            self.render_play(frame, overlays, &target);
+            copy.start(self.play_index.take().expect("submitted"))
+        };
         let ready = if self.pipelined_readback {
             // hand back the previous frame while this one renders (one frame of delay)
             match self.pending_read.replace(started) {
@@ -2635,6 +2657,13 @@ impl Renderer {
 
     /// Copy `tex` into a fresh mappable buffer and ask for the mapping.
     fn readback_start(&self, tex: &wgpu::Texture, w: u32, h: u32) -> PendingRead {
+        let copy = self.play_copy(tex, w, h);
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        copy.encode(&mut enc);
+        copy.start(self.queue.submit([enc.finish()]))
+    }
+
+    fn play_copy(&self, tex: &wgpu::Texture, w: u32, h: u32) -> PlayCopy {
         let bpr = (w * 4).div_ceil(256) * 256;
         let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("readback"),
@@ -2642,18 +2671,7 @@ impl Renderer {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let mut enc = self.device.create_command_encoder(&Default::default());
-        enc.copy_texture_to_buffer(
-            tex.as_image_copy(),
-            wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bpr), rows_per_image: Some(h) } },
-            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-        );
-        let index = self.queue.submit([enc.finish()]);
-        let (tx, rx) = std::sync::mpsc::channel();
-        buf.slice(..).map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
-        PendingRead { buf, rx: std::sync::Mutex::new(rx), index, w, h, bpr }
+        PlayCopy { tex: tex.clone(), buf, w, h, bpr }
     }
 
     /// Wait for a started readback (only its own submission) and copy the pixels out.
@@ -2683,6 +2701,35 @@ impl Renderer {
         let done = std::time::Instant::now();
         self.last_readback_ms = ((t_copy - t_wait).as_secs_f32() * 1000.0, (done - t_copy).as_secs_f32() * 1000.0);
         img
+    }
+}
+
+/// A frame's copy into a buffer the CPU can read.
+#[derive(Clone)]
+struct PlayCopy {
+    tex: wgpu::Texture,
+    buf: wgpu::Buffer,
+    w: u32,
+    h: u32,
+    bpr: u32,
+}
+
+impl PlayCopy {
+    fn encode(&self, enc: &mut wgpu::CommandEncoder) {
+        enc.copy_texture_to_buffer(
+            self.tex.as_image_copy(),
+            wgpu::TexelCopyBufferInfo { buffer: &self.buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(self.bpr), rows_per_image: Some(self.h) } },
+            wgpu::Extent3d { width: self.w, height: self.h, depth_or_array_layers: 1 },
+        );
+    }
+
+    /// Ask for the pixels once submission `index`, which holds the copy, is done.
+    fn start(self, index: wgpu::SubmissionIndex) -> PendingRead {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.buf.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        PendingRead { buf: self.buf, rx: std::sync::Mutex::new(rx), index, w: self.w, h: self.h, bpr: self.bpr }
     }
 }
 
