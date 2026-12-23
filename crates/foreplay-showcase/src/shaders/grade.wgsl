@@ -67,11 +67,27 @@ fn hdr_at(uv: vec2f) -> vec3f {
     return textureSampleLevel(t_a, s_clamp, clamp(uv, vec2f(0.0), vec2f(1.0)), 0.0).rgb;
 }
 
+// Pannini's way of drawing a wide room: seen on a cylinder from a little behind its axis. The
+// corners of the picture stay corners; what is at the sides is no longer stretched.
+fn bent(uv: vec2f, d: f32) -> vec2f {
+    let corner = g.inv_view_proj * vec4f(1.0, 0.0, 1.0, 1.0);
+    let middle = g.inv_view_proj * vec4f(0.0, 0.0, 1.0, 1.0);
+    let half = acos(clamp(dot(normalize(corner.xyz / corner.w - g.cam_pos.xyz), normalize(middle.xyz / middle.w - g.cam_pos.xyz)), 0.0, 1.0));
+    let q = uv * 2.0 - 1.0;
+    let x = q.x * sin(half) / (d + cos(half));
+    // the angle whose sin / (d + cos) is x
+    let k = x * x;
+    let c = (sqrt(max(1.0 + k * (1.0 - d * d), 0.0)) - k * d) / (1.0 + k);
+    let y = q.y * cos(half) / (d + cos(half)) * (d + c) / c;
+    return vec2f(x * (d + c) / c / tan(half), y) * 0.5 + 0.5;
+}
+
 @fragment
 fn fs_final(i: FOut) -> @location(0) vec4f {
-    let uv = i.uv;
+    var uv = i.uv;
+    if (g.grade.w > 0.0) { uv = bent(uv, g.grade.w); }
     let exposure = g.sun_color.w;
-    let centered = uv * 2.0 - 1.0;
+    let centered = i.uv * 2.0 - 1.0;
     let r2 = dot(centered, centered);
     let r = sqrt(r2);
     // radial chromatic aberration toward the frame edges
