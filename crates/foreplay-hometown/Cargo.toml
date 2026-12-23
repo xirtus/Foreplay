@@ -9,7 +9,7 @@ description = "Whole buildings as data: rooms, walls, furniture and the real lay
 [features]
 default = []
 # Buildings that bend, break and fall: rapier3d moves the pieces.
-collapse = ["dep:rapier3d"]
+collapse = ["dep:rapier3d", "rapier3d/parallel"]
 # Draws buildings through Tessera scatter, with dust and sparks by Iguazu.
 render = ["dep:wgpu", "dep:bytemuck", "dep:pollster", "dep:image", "dep:foreplay-tessera-scatter", "dep:foreplay-iguazu", "dep:matsynth"]
 # The town house with every brick, slate and sash, laid by Polymour's building tools.
