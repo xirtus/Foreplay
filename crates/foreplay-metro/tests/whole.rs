@@ -90,3 +90,28 @@ fn station_and_tunnel_come_apart_too() {
         }
     }
 }
+
+#[test]
+fn the_grand_station_comes_apart() {
+    let full = foreplay_metro::grand::grand_whole(foreplay_metro::grand::NAME);
+    let (bears, adrift) = standing(&full, 0.004);
+    let boxes = full.model.boxes();
+    println!("{} pieces of {} shapes, {bears} bear, {} adrift, open {:?}", full.model.pieces.len(), full.model.shapes.len(), adrift.len(), open_ones(&full));
+    for (p, (c, b)) in full.model.pieces.iter().zip(full.coats.iter().zip(&boxes)) {
+        if !closed(&full.model.shapes[p.shape as usize].lods[0].mesh) {
+            println!("  open {:?} at {:.2} half {:.3}", c.finish, b.center, b.half);
+        }
+    }
+    let found = Findings::of(&full.model);
+    for i in found.adrift.iter().chain(&found.floating).take(16) {
+        let (i, b) = (*i as usize, &boxes[*i as usize]);
+        println!("  hangs {:?} at {:.2} half {:.2}", full.coats[i].finish, b.center, b.half);
+    }
+    assert!(adrift.is_empty() && bears > 800 && bears < 20_000);
+    assert!(open_ones(&full).is_empty());
+    assert!(full.model.pieces.len() < 75_000);
+    demolishable(&full.model).unwrap();
+    // the vault over the platform is part of what stands
+    let crown = boxes.iter().filter(|b| b.stuff == foreplay_polyamour::building_model::Stuff::Concrete && b.center.y > 5.5 && b.center.z < 6.0);
+    assert!(crown.clone().count() > 60 && crown.clone().all(|b| b.bears));
+}

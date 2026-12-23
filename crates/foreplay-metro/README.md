@@ -56,6 +56,24 @@ Not there yet: people, moving road traffic, turnstile arms that turn, houses to 
 measured beforehand and does not change when something is moved; light from passing trains casts no
 shadows. The frame rate on a real graphics card has not been measured.
 
+## The grand station
+
+`--grand` opens another place: Crown Square, a station as proud cities built them about 1904, kept as
+if it had opened this morning. A ticket hall under a tiled dome with a leaded skylight, an oak booth,
+bronze gates and lamps, a stair under a barrel vault, and a platform on a sharp bend below eleven
+vaults of herringbone tile with mosaic lunettes, marble, chandeliers and benches. A train of three
+wooden cars (mahogany, clerestory, coloured glass, cane seats) calls there and runs round a loop of
+628 m, so one gets on, rides once round and gets off where one began.
+
+```
+cargo run --release -p foreplay-metro --features play --bin metro -- --grand
+```
+
+`grand::grand(name)` builds the station, `coach::coach(open)` a car, `laying` sets tiles, tesserae,
+herringbone, lead and mouldings on any curved surface. Every tile and stone is a solid of its own with
+its own joint, tilt and shade. Nothing in it is a copy: name, pictures and patterns are invented. The
+sources it learned from are at the end.
+
 ## Whole houses
 
 `building::building` is the light house of the street. `building::whole` is the same house with all that
@@ -102,3 +120,9 @@ Compared side by side with photographs (looked at only; none are in the reposito
 - Name tablets, with one picture of a station of 1904: letters are now two courses of stones bent
   along each stroke, in a ground of broken rows. Border and colours stay our own.
 - Not compared: the underside of the car, the station's roof and stairs, the houses.
+
+The grand station and the wooden car: City Hall station of 1904 (platform on a curve of 147 ft radius,
+tile vaults of the Guastavino kind, leaded skylights, chandeliers, a vaulted mezzanine with an oak
+booth; ours has a wider bend and two tracks) and the wooden cars of the elevated lines (49 ft long,
+8 ft 9 in wide, clerestory roof, rattan seats, bare bulbs, gates or closed platforms), after
+nycsubway.org, the New York Transit Museum's page on the BU cars, and Wikipedia's article on the station.

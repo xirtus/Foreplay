@@ -8,6 +8,8 @@ use bevy_math::{DMat3, DVec3, Vec3};
 use foreplay_crumple::CARS;
 use foreplay_crumple::kit::{Car, Finish as K};
 use rayon::prelude::*;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// One of the garage's cars standing on y = 0, its nose along +X, its middle at the origin.
 #[must_use]
@@ -20,7 +22,11 @@ pub fn car_at_kerb(number: usize, paint: Option<Vec3>) -> Works {
 pub fn bicycle(number: u32) -> Works {
     // the ones that are pedalled
     let all: Vec<_> = foreplay_crumple::cycles::CYCLES.iter().filter(|c| c.car.weighs < 40.0).collect();
-    stood(&all[number as usize % all.len()].car, None, 0.0008)
+    // many shops show the same few
+    static MADE: Mutex<BTreeMap<usize, Arc<OnceLock<Works>>>> = Mutex::new(BTreeMap::new());
+    let n = number as usize % all.len();
+    let one = MADE.lock().unwrap_or_else(PoisonError::into_inner).entry(n).or_default().clone();
+    one.get_or_init(|| stood(&all[n].car, None, 0.0008)).clone()
 }
 
 /// `far`: how far its surfaces may be from the garage's own, metres.

@@ -3,7 +3,7 @@
 //! street at the other end. It proves that the level can be played through, and films it.
 
 use crate::play::{Game, Spot, TICK};
-use crate::ride::CARS;
+use crate::level::Which;
 use bevy_math::Vec3;
 
 /// What the guide is about to do.
@@ -28,6 +28,8 @@ pub struct Tour {
     pub since: f32,
     door: usize,
     inside: bool,
+    /// The train has left since one got on.
+    moved: bool,
     /// Seconds without getting on, and of a step to the side.
     held: f32,
     aside: f32,
@@ -37,6 +39,9 @@ impl Tour {
     /// From the first station to the second.
     #[must_use]
     pub fn new(g: &Game) -> Self {
+        if g.town.which == Which::Loop {
+            return Self::round(g);
+        }
         let (a, b) = (g.town.station(0).clone(), g.town.station(1).clone());
         let way = |s: &crate::station::StationSpec| {
             let st = s.stairs();
@@ -54,7 +59,26 @@ impl Tour {
         list.extend(u.iter().rev().map(|p| Do::Go(1, *p)));
         list.push(Do::Go(1, u[0] + Vec3::new(6.0, 0.0, -0.6)));
         list.push(Do::End);
-        Self { list, at: 0, since: 0.0, door: 0, inside: false, held: 0.0, aside: 0.0 }
+        Self::through(list)
+    }
+
+    fn through(list: Vec<Do>) -> Self {
+        Self { list, at: 0, since: 0.0, door: 0, inside: false, moved: false, held: 0.0, aside: 0.0 }
+    }
+
+    /// From the hall of the grand station down to the train, once round and up again.
+    fn round(_: &Game) -> Self {
+        use crate::grand::{PLATFORM, WALL};
+        use crate::mezzanine::{HALL, MIDDLE, SIDE};
+        let (hall, low) = (HALL as f32, PLATFORM as f32);
+        let (near, wall) = ((MIDDLE - SIDE) as f32, WALL as f32);
+        let way = [Vec3::new(0.3, hall, near + 0.8), Vec3::new(0.3, hall, near - 0.9), Vec3::new(0.3, low, wall - 0.9)];
+        let mut list: Vec<Do> = way.iter().map(|p| Do::Go(0, *p)).collect();
+        list.extend([Do::Go(0, Vec3::new(-6.0, low, 5.6)), Do::Board(0), Do::Ride(0), Do::Leave(0)]);
+        list.extend([Do::Go(0, Vec3::new(-2.6, low, 6.0))]);
+        list.extend(way.iter().rev().map(|p| Do::Go(0, *p)));
+        list.push(Do::End);
+        Self::through(list)
     }
 
     #[must_use]
@@ -72,18 +96,19 @@ impl Tour {
     /// a point inside, one in the doorway and one outside.
     fn door(&mut self, g: &Game, pick: bool) -> [Vec3; 3] {
         let cars = &g.town.trains.cars.cars;
+        let n = cars[0].plan.doors.len();
         let spots = |k: usize| {
-            let c = &cars[k / 8];
-            let d = &c.plan.doors[k % 8];
+            let c = &cars[k / n];
+            let d = &c.plan.doors[k % n];
             let m = (d.lo + d.hi) * 0.5;
             let at = |x: f32| c.at.transform_point3(Vec3::new(x, c.plan.floor, m.y));
             [at(0.0), at(m.x), at(m.x * 1.75)]
         };
         if pick {
-            // right-hand doors are the last four of each car
-            let own = (0..CARS * 8).filter(|k| k % 8 >= 4);
+            // right-hand doors are the second half of each car's
+            let own = (0..g.town.trains.many * n).filter(|k| k % n >= n / 2);
             let near = |k: &usize| spots(*k)[1].distance(g.who.pos);
-            self.door = own.min_by(|a, b| near(a).total_cmp(&near(b))).unwrap_or(4);
+            self.door = own.min_by(|a, b| near(a).total_cmp(&near(b))).unwrap_or(n / 2);
         }
         spots(self.door)
     }
@@ -91,6 +116,7 @@ impl Tour {
     /// One step of the game.
     pub fn step(&mut self, g: &mut Game) {
         self.since += TICK;
+        let calls = g.town.trains.trains[0].calls();
         let next = match self.list[self.at] {
             Do::Go(k, p) => {
                 let p = g.town.place(k, p);
@@ -116,7 +142,7 @@ impl Tour {
             }
             Do::Board(k) => {
                 let run = &g.town.trains.trains[0].run;
-                let here = run.wait.is_some_and(|t| t > 6.0) && run.next % 2 == k && run.doors[1] > 0.95;
+                let here = run.wait.is_some_and(|t| t > 6.0) && run.next % calls == k && run.doors[1] > 0.95;
                 if self.inside || here {
                     let d = self.door(g, !self.inside);
                     self.inside = true;
@@ -138,18 +164,27 @@ impl Tour {
                 }
             }
             Do::Ride(k) => {
-                let c = g.town.trains.cars.cars[self.door / 8].at;
+                let c = &g.town.trains.cars.cars[self.door / g.town.trains.cars.cars[0].plan.doors.len()].at;
+                let c = *c;
+                // from the door to the middle of the saloon, where such a train has one
+                let place = &g.town.trains.cars.cars[0].plan.doors;
+                let deep = if place.len() < 6 { let d = &place[self.door % place.len()]; ((d.lo + d.hi) * 0.5).y * 0.42 } else { 0.0 };
+                let floor = g.town.trains.cars.cars[0].plan.floor;
                 let t = self.since;
                 // along the car first, then out of the window
                 let look = if t < 7.0 || t % 40.0 > 28.0 { Vec3::new(0.3, 2.3, 30.0) } else { Vec3::new(-3.5, 2.5, 4.0) };
-                let p = g.who.pos;
+                let p = if deep == 0.0 { g.who.pos } else { c.transform_point3(Vec3::new(0.0, floor, deep)) };
+                let look = if deep > 0.0 { Vec3::new(look.x, look.y, -look.z) } else { look };
                 g.walk_to(p, Some(c.transform_point3(look)), false);
                 let run = &g.town.trains.trains[0].run;
-                run.next % 2 == k && run.wait.is_some() && run.doors[1] > 0.95
+                self.moved |= run.speed > 3.0;
+                self.moved && run.next % calls == k && run.wait.is_some() && run.doors[1] > 0.95
             }
             Do::Leave(_) => {
                 let d = self.door(g, false);
-                g.walk_to(d[2], None, false) && !matches!(g.spot, Spot::Train(_))
+                // first back to the door
+                self.inside &= (d[0] - g.who.pos).with_y(0.0).length() > 0.3;
+                g.walk_to(if self.inside { d[0] } else { d[2] }, None, false) && !matches!(g.spot, Spot::Train(_))
             }
             Do::End => {
                 let p = g.who.pos;
