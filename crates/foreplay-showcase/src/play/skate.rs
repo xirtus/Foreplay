@@ -7,7 +7,8 @@
 //! island's floors, bridge decks and boardwalk, the plaza spot's ledges and
 //! kicker, and the banks, bowls and gap of the skate park. On top of it this
 //! session stops the board at walls, scrubs speed on grass / sand / dirt, and
-//! owns the bail tumble and get-up. The rider's body is
+//! owns the bail: over something low the skater steps off and runs it out, then
+//! goes on on foot; the rest is a tumble and a get-up. The rider's body is
 //! [`foreplay_skate::rider::Rider`], which answers the rig joint by joint.
 //! Keyboard and mouse drive the rig's two sticks:
 //!
@@ -29,7 +30,7 @@
 use super::world::SkateSpot;
 use bevy_math::{Vec2, Vec3};
 use foreplay_gameplay::{AnimState, AvatarMode, BoardAnim, Surface, WorldQuery};
-use foreplay_physics::skate_v2::{FootStance, SkateConfig, SkateEnvironment, SkateField, SkateGrab, SkateInput, SkateRigV2, SkateState, SkateTrick, DECK_RIDE_HEIGHT, FIXED_DT_120HZ};
+use foreplay_physics::skate_v2::{BailReason, FootStance, SkateConfig, SkateEnvironment, SkateField, SkateGrab, SkateInput, SkateRigV2, SkateState, SkateTrick, DECK_RIDE_HEIGHT, FIXED_DT_120HZ};
 use foreplay_skate::rider::Rider;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
@@ -39,10 +40,21 @@ const DT: f32 = FIXED_DT_120HZ;
 const STEP_UP: f32 = 0.16;
 /// Seconds lying after a bail before getting back on the board.
 const BAIL_SECS: f32 = 1.9;
+/// What a leg swings over (m): anything higher throws the skater.
+const STEP_OVER: f32 = 0.62;
 
 /// The highest floor at or below a point, `y` in metres ([`WorldQuery::ground_below`]
 /// of a world that outlives the session).
 pub type Floors = Arc<dyn Fn(Vec3) -> f32 + Send + Sync>;
+
+#[derive(Clone)]
+struct Ground(Floors);
+
+impl std::fmt::Debug for Ground {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Ground")
+    }
+}
 
 /// Skate controls for one tick (already mapped from keys and mouse).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -70,6 +82,8 @@ pub enum SkateEvent {
     GrindStart(SkateTrick),
     Bailed,
     GotUp,
+    /// Ran out a bail and stands beside the board: walk on from here.
+    OnFoot,
     /// Rolled into water: the board is gone, swim.
     Splash,
 }
@@ -193,13 +207,17 @@ impl Combo {
     }
 }
 
-/// Bail tumble: the rider's feet point slides and tumbles to a stop.
+/// Bail: the rider's feet point slides and tumbles to a stop, or `on_foot`
+/// goes where the legs run.
 #[derive(Clone, Copy, Debug)]
 struct Bail {
     t: f32,
     pos: Vec3,
     vel: Vec3,
     yaw: f32,
+    on_foot: bool,
+    /// From under the hips to `pos`, fading.
+    off: Vec3,
 }
 
 /// The skateboarding session while the board is out.
@@ -213,6 +231,8 @@ pub struct SkateSession {
     /// The body now and a tick ago.
     rider: [Rider; 2],
     scale: f32,
+    /// What the skater runs on without the board.
+    floor: Ground,
     /// Current trick line and the last finished one (with its show time).
     pub combo: Combo,
     pub last_combo: Option<(Combo, f32)>,
@@ -259,22 +279,28 @@ impl SkateSession {
         let fwd = Vec3::new(yaw.sin(), 0.0, yaw.cos());
         rig.rider_vel = fwd * Vec3::new(vel.x, 0.0, vel.z).dot(fwd).max(0.0);
         let reach = Arc::new(AtomicU32::new((feet.y + STEP_UP).to_bits()));
-        let field = {
-            let (reach, spot) = (reach.clone(), spot.clone());
-            SkateField::new(move |x, z| {
-                let p = Vec3::new(x, f32::from_bits(reach.load(Ordering::Relaxed)), z);
+        let floor: Floors = {
+            let (floors, spot) = (floors.clone(), spot.clone());
+            Arc::new(move |p| {
                 let g = floors(p);
                 spot.top_at(p, 0.0).map_or(g, |t| g.max(t))
             })
         };
+        let field = {
+            let (reach, floor) = (reach.clone(), floor.clone());
+            SkateField::new(move |x, z| {
+                floor(Vec3::new(x, f32::from_bits(reach.load(Ordering::Relaxed)), z))
+            })
+        };
         let env = SkateEnvironment { ground_y: feet.y, rails: spot.rails.clone(), transitions: Vec::new(), walls: Vec::new(), field: Some(field) };
-        let rider = Rider::new(&rig, 1.0, false);
+        let rider = Self::body(&rig, 1.0, &floor);
         Self {
             rig,
             env,
             reach,
             rider: [rider.clone(), rider],
             scale: 1.0,
+            floor: Ground(floor),
             combo: Combo::default(),
             last_combo: None,
             idle: 0.0,
@@ -303,15 +329,20 @@ impl SkateSession {
         }
     }
 
+    fn body(rig: &SkateRigV2, scale: f32, floor: &Floors) -> Rider {
+        let floor = floor.clone();
+        Rider::new(rig, scale, false).on_floor(move |p| floor(p))
+    }
+
     fn stand(&mut self) {
-        let rider = Rider::new(&self.rig, self.scale, false);
+        let rider = Self::body(&self.rig, self.scale, &self.floor.0);
         self.rider = [rider.clone(), rider];
     }
 
     /// The body to draw, `alpha` of the way from the last tick to this one;
     /// `None` while it tumbles.
     pub fn rider(&self, alpha: f32) -> Option<Rider> {
-        self.bail.is_none().then(|| self.rider[0].between(&self.rider[1], alpha))
+        self.bail.is_none_or(|b| b.on_foot).then(|| self.rider[0].between(&self.rider[1], alpha))
     }
 
     /// Rider feet (m, world): the deck top, or the tumbling body in a bail.
@@ -320,6 +351,11 @@ impl SkateSession {
             Some(b) => b.pos,
             None => self.rig.board.position + Vec3::Y * (0.5 * 0.024),
         }
+    }
+
+    /// Way the rider faces along (rad, 0 = +Z, positive towards +X).
+    pub fn yaw(&self) -> f32 {
+        self.bail.map_or(self.rig.rider_yaw, |b| b.yaw)
     }
 
     pub fn is_bailed(&self) -> bool {
@@ -403,6 +439,10 @@ impl SkateSession {
     pub fn step(&mut self, c: &SkateControls, world: &dyn WorldQuery, spot: &SkateSpot, t: f32) {
         self.events.clear();
         self.time = t;
+        if let Some(b) = self.bail.filter(|b| b.on_foot) {
+            self.run_it_out(b, world);
+            return;
+        }
         if let Some(mut b) = self.bail {
             // tumble: slide with friction, settle on the ground, then get up
             b.t += DT;
@@ -474,6 +514,7 @@ impl SkateSession {
         self.revert_prev = c.revert;
 
         let prev_state = self.rig.state;
+        let before = self.rig.rider_vel;
         let was_grounded = self.grounded();
         let prev_board = self.rig.board.position;
         let ahead = prev_board + self.rig.rider_vel * DT;
@@ -485,8 +526,9 @@ impl SkateSession {
         let wall = world.blocked(feet_level, 0.28) || spot.blocks(feet_level, if was_grounded { STEP_UP } else { 0.05 });
         if wall && !grinding {
             let spd = self.speed();
-            if spd > 6.5 && was_grounded {
-                self.start_bail(world);
+            // over something low the legs run on from a jog already
+            if was_grounded && (spd > 6.5 || spd > 3.0 && self.steps_over(world, spot, before)) {
+                self.start_bail(world, spot);
                 return;
             }
             // bounce back off the obstacle
@@ -591,7 +633,7 @@ impl SkateSession {
             self.idle = 0.0;
         }
         if ev.bail_handoff.is_some() {
-            self.begin_bail_from_rig();
+            self.begin_bail_from_rig(world, spot, before);
             return;
         }
         if matches!(self.rig.state, SkateState::Rolling | SkateState::Pumping) && !self.combo.parts.is_empty() && prev_state != SkateState::Airborne || self.rig.state == SkateState::Rolling && self.combo.parts.is_empty() {
@@ -608,29 +650,73 @@ impl SkateSession {
         now.follow(&self.rig, &input, DT);
     }
 
-    fn begin_bail_from_rig(&mut self) {
+    /// Can legs carry on along `vel` over what stopped the board?
+    fn steps_over(&self, world: &dyn WorldQuery, spot: &SkateSpot, vel: Vec3) -> bool {
+        let way = vel.with_y(0.0).normalize_or_zero();
+        let feet = self.rig.board.position - Vec3::Y * DECK_RIDE_HEIGHT;
+        way != Vec3::ZERO
+            && (1..=5).all(|i| {
+                let p = feet + way * (0.3 * i as f32) + Vec3::Y * STEP_OVER;
+                !world.blocked(p, 0.25) && !spot.blocks(p, 0.0)
+            })
+    }
+
+    /// On foot after a bail, until both feet stand.
+    fn run_it_out(&mut self, mut b: Bail, world: &dyn WorldQuery) {
+        b.t += DT;
+        self.reach.store((self.rig.board.position.y + 0.3).to_bits(), Ordering::Relaxed);
+        let input = SkateInput::default();
+        let _ = self.rig.step_120hz(&input, &self.env);
+        let [was, now] = &mut self.rider;
+        was.clone_from(now);
+        now.follow(&self.rig, &input, DT);
+        let Some(run) = now.runout() else {
+            self.bail = Some(Bail { on_foot: false, ..b });
+            return;
+        };
+        let (hips, vel) = (run.hips(), run.velocity());
+        let ahead = hips + vel.with_y(0.0).normalize_or_zero() * 0.2;
+        // the hips weren't over the board's middle: the followed point glides there
+        b.off = if b.t <= DT { (b.pos - hips).with_y(0.0) } else { b.off * (-6.0 * DT).exp() };
+        b.pos = (hips + b.off).with_y((self.floor.0)(hips));
+        b.vel = vel.with_y(0.0);
+        b.yaw = run.facing();
+        let done = run.stands() || b.t > 4.0;
+        if vel.with_y(0.0) != Vec3::ZERO && world.blocked(ahead, 0.25) {
+            now.halt();
+        }
+        self.bail = Some(b);
+        if done {
+            self.events.push(SkateEvent::OnFoot);
+        }
+    }
+
+    /// `before`: how the rider moved until this tick.
+    fn begin_bail_from_rig(&mut self, world: &dyn WorldQuery, spot: &SkateSpot, before: Vec3) {
         let h = self.rig.last_bail;
+        let on_foot = h.is_some_and(|h| h.reason == BailReason::WallImpact) && self.steps_over(world, spot, before);
         let vel = match h {
             Some(h) => h.linear_impulse / foreplay_physics::active_ragdoll_locomotion::ActiveRagdollRig::total_mass_kg(),
             None => self.rig.rider_vel,
         };
-        self.enter_bail(vel);
+        self.enter_bail(if on_foot { before } else { vel }, on_foot);
     }
 
-    fn start_bail(&mut self, _world: &dyn WorldQuery) {
+    fn start_bail(&mut self, world: &dyn WorldQuery, spot: &SkateSpot) {
         // hit a wall at speed: the rider flies on, the board stops
         let v = self.rig.rider_vel;
+        let on_foot = self.steps_over(world, spot, v);
         self.rig.state = SkateState::Bailed;
-        self.rig.board.linear_velocity = -v * 0.2 + Vec3::Y * 1.5;
-        self.rig.board.flip_vel = 6.0;
-        self.rig.board.shuv_vel = 3.0;
+        self.rig.board.linear_velocity = -v * 0.2 + Vec3::Y * if on_foot { 0.9 } else { 1.5 };
+        self.rig.board.flip_vel = if on_foot { 0.8 } else { 6.0 };
+        self.rig.board.shuv_vel = if on_foot { 1.1 } else { 3.0 };
         self.rig.board.board_caught = false;
-        self.enter_bail(Vec3::new(v.x * 0.35, 2.0, v.z * 0.35));
+        self.enter_bail(if on_foot { v } else { Vec3::new(v.x * 0.35, 2.0, v.z * 0.35) }, on_foot);
     }
 
-    fn enter_bail(&mut self, vel: Vec3) {
+    fn enter_bail(&mut self, vel: Vec3, on_foot: bool) {
         let pos = self.rig.board.position - Vec3::Y * DECK_RIDE_HEIGHT;
-        self.bail = Some(Bail { t: 0.0, pos, vel, yaw: self.rig.rider_yaw });
+        self.bail = Some(Bail { t: 0.0, pos, vel, yaw: self.rig.rider_yaw, on_foot, off: Vec3::ZERO });
         let mut lost = std::mem::take(&mut self.combo);
         if !lost.parts.is_empty() {
             lost.bailed = true;
