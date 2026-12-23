@@ -17,7 +17,8 @@ use foreplay_rail::train::{Stock, Working, puffs};
 use foreplay_rail::{cab, engine};
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::sync::{Arc, LazyLock};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
 
 /// Bones, pages and corners of one piece, ready to draw.
 #[derive(Clone, Debug)]
@@ -37,6 +38,57 @@ struct Look {
     half: f32,
     mid: f32,
     doors: Vec<Door>,
+    /// The finest step weighs more than all the others: it stays in its file until someone comes
+    /// close. Without a file it is `steps[0]`.
+    fine: Option<PathBuf>,
+    close: Mutex<Close>,
+}
+
+/// The finest step of a vehicle.
+#[derive(Debug, Default)]
+enum Close {
+    #[default]
+    Away,
+    Coming(Receiver<Vec<Part>>),
+    Here(Arc<Vec<Part>>),
+}
+
+/// It is fetched this near and let go this far off, metres.
+const FETCH: f32 = 14.0;
+const LEAVE: f32 = 45.0;
+
+impl Look {
+    /// The finest step for somebody `far` away; `None` while it is on its way.
+    fn close(&self, far: f32, wait: bool) -> Option<Arc<Vec<Part>>> {
+        let path = self.fine.as_ref()?;
+        let mut c = self.close.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if far > LEAVE {
+            *c = Close::Away;
+        } else if far < FETCH && matches!(*c, Close::Away) {
+            let (tell, from) = std::sync::mpsc::channel();
+            let path = path.clone();
+            let spawned = std::thread::Builder::new().name("train near".into()).spawn(move || {
+                let step = file::read(&path).and_then(|b| Lite::from_bytes(&b)).and_then(|l| l.steps.into_iter().next());
+                // nobody listens any more: they have walked away
+                let _ = tell.send(step.unwrap_or_default().into_iter().map(part).collect());
+            });
+            if spawned.is_ok() {
+                *c = Close::Coming(from);
+            }
+        }
+        if let Close::Coming(from) = &*c {
+            let got = if wait { from.recv().ok() } else { from.try_recv().ok() };
+            if let Some(g) = got {
+                *c = Close::Here(Arc::new(g));
+            }
+        }
+        // an empty step is a file that went away: the next step does
+        if let Close::Here(p) = &*c { (!p.is_empty()).then(|| p.clone()) } else { None }
+    }
+}
+
+fn part(p: Piece) -> Part {
+    Part { bone: p.bone, page: p.page, clear: p.clear, mesh: Arc::new(Mesh { vertices: p.dots.iter().map(|d| vertex(d, p.clear)).collect(), indices: p.tris }) }
 }
 
 enum News {
@@ -58,35 +110,48 @@ fn vertex(d: &foreplay_rail::lite::Dot, clear: bool) -> Vertex {
     }
 }
 
-fn look(l: Lite, doors: Vec<Door>) -> Look {
+fn look(l: Lite, doors: Vec<Door>, fine: Option<PathBuf>) -> Look {
     let image = |w: u32, h: u32, b: Vec<u8>| -> Texture { Arc::new(image::RgbaImage::from_raw(w, h, b).expect("a whole page")) };
     let (mut lo, mut hi) = (f32::MAX, f32::MIN);
     for d in l.steps.iter().flatten().flat_map(|p| &p.dots) {
         (lo, hi) = (lo.min(d.pos[2]), hi.max(d.pos[2]));
     }
-    let part = |p: Piece| Part { bone: p.bone, page: p.page, clear: p.clear, mesh: Arc::new(Mesh { vertices: p.dots.iter().map(|d| vertex(d, p.clear)).collect(), indices: p.tris }) };
     Look {
         pages: l.pages.into_iter().map(|p| [image(p.wide, p.high, p.color), image(p.wide, p.high, p.bend), image(p.wide, p.high, p.shine)]).collect(),
         steps: l.steps.into_iter().map(|s| s.into_iter().map(part).collect()).collect(),
         half: (hi - lo) * 0.5,
         mid: (hi + lo) * 0.5,
         doors,
+        fine,
+        close: Mutex::default(),
     }
 }
 
 const NAME: &str = "train-";
 
-/// Reads a light model from its file, or works it out and writes the file.
-fn fetch(name: &str, id: u64, make: impl FnOnce() -> Lite) -> Lite {
-    let path = if cfg!(test) { None } else { file::folder().map(|d| d.join(format!("{NAME}{name}-{id:016x}.bin"))) };
-    if let Some(l) = path.as_deref().and_then(file::read).and_then(|b| Lite::from_bytes(&b)) {
-        return l;
+/// Reads a light model from its files, or works it out and writes them. The finest step has a file
+/// of its own, named in the answer, when there is a coarser one; `steps[0]` is empty then.
+fn fetch(name: &str, id: u64, make: impl FnOnce() -> Lite) -> (Lite, Option<PathBuf>) {
+    let folder = if cfg!(test) { None } else { file::folder() };
+    let path = |part: &str| folder.as_ref().map(|d| d.join(format!("{NAME}{name}{part}-{id:016x}.bin")));
+    let (all, fine) = (path("_far"), path("_near"));
+    if let Some(l) = all.as_deref().and_then(file::read).and_then(|b| Lite::from_bytes(&b)) {
+        let split = l.steps.first().is_some_and(Vec::is_empty);
+        if !split || fine.as_ref().is_some_and(|f| f.exists()) {
+            return (l, fine.filter(|_| split));
+        }
     }
-    let l = make();
-    if let Some(Err(e)) = path.map(|p| file::write(&p, &format!("{NAME}{name}-"), &l.to_bytes())) {
-        eprintln!("[train] {name} not kept: {e}");
+    let mut l = make();
+    let keep = |p: &Path, part: &str, l: &Lite| file::write(p, &format!("{NAME}{name}{part}-"), &l.to_bytes()).map_err(|e| eprintln!("[train] {name} not kept: {e}")).is_ok();
+    let mut apart = None;
+    if l.steps.len() > 1 && let Some(p) = fine {
+        let near = Lite { pages: vec![], steps: vec![std::mem::take(&mut l.steps[0])] };
+        if keep(&p, "_near", &near) { apart = Some(p) } else { l.steps[0] = near.steps.into_iter().next().unwrap_or_default() }
     }
-    l
+    if let Some(p) = all {
+        keep(&p, "_far", &l);
+    }
+    (l, apart)
 }
 
 /// Vehicles that differ only in their number share a model.
@@ -107,7 +172,7 @@ fn work(rail: &Railway, tell: &std::sync::mpsc::Sender<News>) {
     let t = std::time::Instant::now();
     let id = cook_id();
     let near = [Step { fine: 0.0025, long: 9.0, least: 0.0, painted: true }];
-    let looks = (0..VARIANTS).map(|v| look(fetch(&format!("bay{v}"), id, || Lite::new(&railway::near_bay(&rail.track, v), &[], &near)), vec![])).collect();
+    let looks = (0..VARIANTS).map(|v| look(fetch(&format!("bay{v}"), id, || Lite::new(&railway::near_bay(&rail.track, v), &[], &near)).0, vec![], None)).collect();
     if tell.send(News::Bays(looks)).is_err() {
         return;
     }
@@ -122,8 +187,8 @@ fn work(rail: &Railway, tell: &std::sync::mpsc::Sender<News>) {
             if matches!(s, Stock::Engine | Stock::Tender) {
                 (steps[0].fine, steps[1].fine) = (0.0005, 0.002);
             }
-            let l = fetch(kind(*s), id, || Lite::new(&model, &rest[i].pose, &steps));
-            (s.plan(&model).map(Arc::new), Arc::new(look(l, model.doors)))
+            let (l, fine) = fetch(kind(*s), id, || Lite::new(&model, &rest[i].pose, &steps));
+            (s.plan(&model).map(Arc::new), Arc::new(look(l, model.doors, fine)))
         });
         if tell.send(News::Car(i, plan.clone(), look.clone())).is_err() {
             return;
@@ -438,8 +503,8 @@ impl IslandTrain {
     }
 
     /// Everything of the railway that moves, and the track close to `eye`; `alpha` between the
-    /// last tick and this one.
-    pub fn draws(&self, eye: Vec3, alpha: f32, wind: Vec3, out: &mut Vec<TexturedDraw>) {
+    /// last tick and this one. With `wait` nothing is left out because it is still on its way.
+    pub fn draws(&self, eye: Vec3, alpha: f32, wind: Vec3, wait: bool, out: &mut Vec<TexturedDraw>) {
         let mut put = |p: &Part, l: &Look, model: Mat4| {
             let [albedo, bend, shine] = &l.pages[p.page as usize];
             out.push(TexturedDraw { mesh: p.mesh.clone(), model, albedo: albedo.clone(), normal: Some(bend.clone()), metal_rough: Some(shine.clone()), blend: p.clear, wet: 0.0 });
@@ -457,13 +522,24 @@ impl IslandTrain {
         let mut now = self.running.clone();
         let gone = if line.is_round() { (now.s - self.was + line.len() * 0.5).rem_euclid(line.len()) - line.len() * 0.5 } else { now.s - self.was };
         now.s -= gone * (1.0 - alpha);
-        for (i, c) in self.rail.train.running(line, &now).iter().enumerate() {
-            let Some((_, l)) = &self.looks[i] else { continue };
+        let cars = self.rail.train.running(line, &now);
+        let far: Vec<f32> = cars.iter().zip(&self.looks).map(|(c, l)| l.as_ref().map_or(f32::MAX, |(_, l)| {
             let e = c.at.inverse().transform_point3(eye) - Vec3::Z * l.mid;
-            let far = Vec3::new((e.x.abs() - 1.5).max(0.0), (e.y - 4.0).max(0.0), (e.z.abs() - l.half).max(0.0)).length();
-            let step = FAR.iter().position(|f| far < *f).unwrap_or(FAR.len());
+            Vec3::new((e.x.abs() - 1.5).max(0.0), (e.y - 4.0).max(0.0), (e.z.abs() - l.half).max(0.0)).length()
+        })).collect();
+        for (i, c) in cars.iter().enumerate() {
+            let Some((_, l)) = &self.looks[i] else { continue };
+            let step = FAR.iter().position(|f| far[i] < *f).unwrap_or(FAR.len());
             let open = self.whole.iter().position(|w| *w == i).map(|k| &self.cars.cars[k].open);
-            for p in &l.steps[step] {
+            // vehicles that share a look share its finest step
+            let nearest = (0..far.len()).filter(|k| self.looks[*k].as_ref().is_some_and(|o| Arc::ptr_eq(&o.1, l))).map(|k| far[k]).fold(f32::MAX, f32::min);
+            let close = l.close(nearest, wait && step == 0);
+            let parts = match (step, &close) {
+                (0, Some(p)) => p.as_slice(),
+                (0, None) if l.fine.is_some() => &l.steps[1],
+                _ => &l.steps[step],
+            };
+            for p in parts {
                 let bone = p.bone as usize;
                 let own = match l.doors.iter().position(|d| usize::from(d.bone) == bone) {
                     Some(k) => l.doors[k].moved(open.map_or(0.0, |o| o[k])),
@@ -524,7 +600,7 @@ mod tests {
         let lay = crate::launch::level_layout("trail-island");
         let rail = lay.railway.clone().expect("a railway");
         let running = Running::new(Pace { top: 17.0, ..Pace::express() }, rail.stops());
-        let bare = Arc::new(Look { pages: vec![], steps: vec![vec![]; 4], half: 10.0, mid: 0.0, doors: vec![] });
+        let bare = Arc::new(Look { pages: vec![], steps: vec![vec![]; 4], half: 10.0, mid: 0.0, doors: vec![], fine: None, close: Mutex::default() });
         let looks = rail.train.stock.iter().map(|s| Some((s.plan(&s.build()).map(Arc::new), bare.clone()))).collect();
         let mut t = IslandTrain { was: running.s, running, cars: Arc::default(), whole: vec![], looks, bays: vec![], from: None, hand: None, aboard: None, inside: false, stood: true, rail };
         t.fetch(false);

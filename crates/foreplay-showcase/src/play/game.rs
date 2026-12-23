@@ -1686,7 +1686,7 @@ impl Game for IslandGame {
         textured.extend(car_tex);
         if let Some(tr) = &self.train {
             let w = self.alive.weather.env().wind;
-            tr.draws(eye, a, Vec3::new(w.x, 0.0, w.y) * 0.5, &mut textured);
+            tr.draws(eye, a, Vec3::new(w.x, 0.0, w.y) * 0.5, self.stats.is_none(), &mut textured);
         }
         self.rpg.set_camera(eye);
         draws.extend(self.rpg.draws(t));
