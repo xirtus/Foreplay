@@ -95,7 +95,8 @@ in a Mac of your own). Gas and fire are drawn at half width and height, then enl
 | falling tower | 128 | 5.3 | 8.9 | 14.2 |
 
 These runners differ: an earlier run of the same explosion and tower code took 15 to 50 % longer.
-60 frames a second needs 16.7. Measured before the shared wind joined in, and on no
+60 frames a second needs 16.7. `eiffel` takes 32 (64 cells) to 37 (128) over its first six seconds, 24 to
+29 of it for the picture; its black smoke comes later and is not in that. The table was measured before the shared wind joined in, and on no
 other card. The workflow `flame-bench` repeats these on every change.
 
 ## Not there yet

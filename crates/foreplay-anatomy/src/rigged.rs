@@ -20,7 +20,8 @@
 //! their own shape (uniform scale), the torso, neck and head are mapped by a
 //! uniform stature scale.
 
-use crate::pose::{Affine, affine_mul, affine_point, bone_index};
+use crate::skinning::{Arm, blend};
+use crate::pose::{Affine, affine_mul, bone_index};
 use crate::{AnatomyAsset, AnatomyDna, AnatomyError, generate_anatomy};
 
 /// One joint of a [`RiggedMesh`].
@@ -382,6 +383,8 @@ pub struct GennyBody {
 pub struct ArmRaise {
     /// The upper arm, and the bone of the rib cage it is judged against.
     pub humerus: u32,
+    /// The forearm bone that carries the skin.
+    pub radius: u32,
     pub chest: u32,
     /// +1 for the left arm (along +X at rest), -1 for the right.
     pub side: f32,
@@ -532,6 +535,7 @@ impl GennyBody {
             let bone = |n: &str| bone_index(asset, &format!("{n}.{s}")).unwrap_or(0) as u32;
             out.arm_raise[k] = ArmRaise {
                 humerus: bone("humerus"),
+                radius: bone("radius"),
                 chest: asset.bones()[bone("clavicle") as usize].parent,
                 side: if k == 0 { 1.0 } else { -1.0 },
                 from: along[1],
@@ -656,22 +660,16 @@ impl GennyBody {
         }
     }
 
-    /// Linear-blend skinning with Genny bone matrices.
+    /// Skin positions for Genny bone matrices.
     pub fn skin(&self, mats: &[Affine]) -> Vec<[f32; 3]> {
-        let mut rest = self.rest_positions.clone();
+        self.skin_from(self.rest_positions.clone(), mats)
+    }
+
+    /// As [`skin`](Self::skin), from this rest skin (a face pulled, say).
+    pub fn skin_from(&self, mut rest: Vec<[f32; 3]>, mats: &[Affine]) -> Vec<[f32; 3]> {
         self.raise_arms(&mut rest, mats);
-        rest.iter()
-            .zip(self.bones.iter().zip(&self.weights))
-            .map(|(p, (b, w))| {
-                let mut acc = [0.0f32; 3];
-                for k in 0..4 {
-                    if w[k] > 0.0 {
-                        acc = add(acc, scale(affine_point(&mats[b[k] as usize], *p), w[k]));
-                    }
-                }
-                acc
-            })
-            .collect()
+        let arms = [0, 1].map(|s| Arm { humerus: self.arm_raise[s].humerus, forearm: self.arm_raise[s].radius });
+        blend(&rest, &self.bones, &self.weights, mats, arms)
     }
 }
 

@@ -145,7 +145,9 @@ pub fn close(mesh: PieceMesh) -> PieceMesh {
             directed.insert((weld[t[k] as usize], weld[t[(k + 1) % 3] as usize]));
         }
     }
-    let rim: Vec<(u32, u32)> = directed.iter().copied().filter(|&(a, b)| a != b && !directed.contains(&(b, a))).collect();
+    let mut rim: Vec<(u32, u32)> = directed.iter().copied().filter(|&(a, b)| a != b && !directed.contains(&(b, a))).collect();
+    // a set gives its members in another order each time; the same mesh must close the same way
+    rim.sort_unstable();
     if rim.is_empty() {
         return mesh;
     }
@@ -271,10 +273,30 @@ pub fn apart(m: &BuildingModel) -> BuildingModel {
 /// Like [`apart`], but shapes of a stuff that `glued` picks stay one piece each (closed all the
 /// same): the glazing bars of one roof slope are one sash, a course of slates one strip.
 pub fn apart_but(m: &BuildingModel, glued: impl Fn(Stuff) -> bool) -> BuildingModel {
+    apart_with(m, glued, 0.0)
+}
+
+/// Cross-section of a closed part: its volume over its longest extent, in square metres.
+fn section(m: &PieceMesh) -> f64 {
+    let p = |i: u32| DVec3::from(m.vertices[i as usize].pos.map(f64::from));
+    let v: f64 = m.indices.chunks_exact(3).map(|t| p(t[0]).dot(p(t[1]).cross(p(t[2]))) / 6.0).sum();
+    let (mut lo, mut hi) = (DVec3::MAX, DVec3::MIN);
+    for q in &m.vertices {
+        let q = DVec3::from(q.pos.map(f64::from));
+        (lo, hi) = (lo.min(q), hi.max(q));
+    }
+    v.abs() / (hi - lo).max_element().max(1e-3)
+}
+
+/// Like [`apart_but`]; besides, in a lattice taken apart, the light bracing hangs on the main
+/// members instead of carrying load: a part whose cross-section is less than `bracing` times the
+/// biggest one of the same assembly gets `bears` false (lacing bars, sub-struts, ornament rings).
+/// `bracing` 0 keeps every part's load flag as it was.
+pub fn apart_with(m: &BuildingModel, glued: impl Fn(Stuff) -> bool, bracing: f64) -> BuildingModel {
     use std::collections::HashMap;
     let mut out = BuildingModel { storeys: m.storeys.clone(), ..Default::default() };
     // per source shape: its parts, each as (shape in `out`, offset of the part from the shape's frame)
-    let mut parts: Vec<Option<Vec<(u32, DVec3)>>> = vec![None; m.shapes.len()];
+    let mut parts: Vec<Option<Vec<(u32, DVec3, bool)>>> = vec![None; m.shapes.len()];
     let mut same: HashMap<(u8, Vec<[i32; 3]>), u32> = HashMap::new();
     for p in &m.pieces {
         let si = p.shape as usize;
@@ -291,7 +313,10 @@ pub fn apart_but(m: &BuildingModel, glued: impl Fn(Stuff) -> bool) -> BuildingMo
             } else {
                 keep_small_on_big(split)
             };
-            for mut part in split {
+            let sections: Vec<f64> = split.iter().map(section).collect();
+            let main = sections.iter().copied().fold(0.0, f64::max);
+            for (mut part, a) in split.into_iter().zip(sections) {
+                let carries = a >= bracing * main;
                 let at = part.vertices.first().map_or(DVec3::ZERO, |v| DVec3::from(v.pos.map(f64::from)));
                 let key: Vec<[i32; 3]> = part
                     .vertices
@@ -306,7 +331,7 @@ pub fn apart_but(m: &BuildingModel, glued: impl Fn(Stuff) -> bool) -> BuildingMo
                 }
                 let stuff = shape.stuff as u8;
                 let id = *same.entry((stuff, key)).or_insert_with(|| out.shape(part, shape.stuff));
-                list.push((id, at));
+                list.push((id, at, carries));
             }
             parts[si] = Some(list);
         }
@@ -316,8 +341,8 @@ pub fn apart_but(m: &BuildingModel, glued: impl Fn(Stuff) -> bool) -> BuildingMo
             DVec3::new(f64::from(p.m[0][2]), f64::from(p.m[1][2]), f64::from(p.m[2][2])),
         );
         let base = DVec3::new(f64::from(p.m[0][3]), f64::from(p.m[1][3]), f64::from(p.m[2][3]));
-        for &(id, at) in parts[si].as_ref().into_iter().flatten() {
-            (out.tint, out.bears, out.storey) = (p.tint, p.bears, p.storey);
+        for &(id, at, carries) in parts[si].as_ref().into_iter().flatten() {
+            (out.tint, out.bears, out.storey) = (p.tint, p.bears && carries, p.storey);
             let k = out.place(id, base + turn * at, turn, DVec3::ONE);
             out.pieces[k as usize].seed = p.seed;
         }
