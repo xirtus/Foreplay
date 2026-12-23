@@ -15,7 +15,7 @@ layer for the same body and pose path.
 | | female | male |
 | --- | --- | --- |
 | forms | mons pubis, labia majora, labia minora, clitoral hood, glans, vestibule and external introitus, posterior fourchette | penis shaft, glans, coronal sulcus, urethral meatus (recessed slit), scrotum, two testicular lobes, median raphe |
-| rest geometry | ray-projected compact-support height field over the anterior pelvic skin: 61 × 81 = 4,941 vertices, 9,600 triangles | swept elliptical shaft (35 path stations + 17 glans rings, 24 around) with a meatal pit; closed two-lobed scrotum (19 × 32 rings): 1,876 vertices, 3,744 triangles |
+| rest geometry | ray-projected compact-support height field over the anterior pelvic skin: 121 × 161 = 19,481 vertices, 38,400 triangles | swept elliptical shaft (35 path stations + 17 glans rings, 24 around) with a meatal pit; closed two-lobed scrotum (19 × 32 rings): 1,876 vertices, 3,744 triangles |
 | storage | generated at `Person::new`; nothing shipped | same |
 
 Both are closed-form, deterministic and parameterised from:
@@ -91,7 +91,7 @@ triangle is hidden or changed.
 
 For the vulva, the grid is ray-cast over the anterior pelvic window. Start is
 `y_pubis + 0.030 h`; bottom starts at `y_pubis − 0.028 h` and is **lifted**
-per body (in 0.0012 h steps) until all 4,941 rays hit front-facing skin. That
+per body (in 0.0012 h steps) until all 19,481 rays hit front-facing skin. That
 avoids the concave crotch floor (measured: below ≈ −0.033 h the ray map jumps
 several centimetres across a single grid row on the test bodies). The
 feather is in grid coordinates, so the silhouette stays closed after a lift.
@@ -171,7 +171,7 @@ mons oval, yellow-fat cushion, anterior commissure bridge, paired labia
 majora leaves, interlabial sulcus, thinner labia minora leaves with a
 lengthwise undulation, clitoral hood as an arc band over a distinct glans
 oval, vestibule recess + introitus dimple, posterior fourchette; small
-seeded left/right asymmetry. Grid 61 × 81 (≈1.2 mm spacing at 1.66 m).
+seeded left/right asymmetry. Grid 61 × 81 (≈1.2 mm spacing at 1.66 m) in the second pass; the third pass densifies to **121 × 161 (≈0.6 mm spacing)**, matching the Houdini warning that the 61×81 grid still facets at 1200×1400 close-up.
 Male: coronally flared glans over a deeper sulcus, retracted preputial
 collar ring, root flare into the pubic skin, gentle distal taper, dorsal
 fullness / ventral flatness, ventral urethral groove and frenulum ridge,
@@ -187,7 +187,7 @@ The first-pass counts were 2,989 v / 5,760 t and 900 v / 1,792 t.
 | clitoral hood arc / glans | `0.0023 h · seed` / `0.0017 h` (3.8 / 2.8 mm) |
 | vestibule / introitus recess | `−0.0008 h` / `−0.0011 h`; anterior commissure +0.0008 h, fourchette +0.0009 h |
 | leaf extents | majora ±0.0050 h wide around ±0.0092 h; minora ±0.0020 h around ±0.0035 h; hood arc r 0.0052 h |
-| grid | x ±0.0215 h; y −0.028 h … +0.030 h (bottom lifted if needed); 61 × 81 samples, feathered flush at the rim |
+| grid | x ±0.0215 h; y −0.028 h … +0.030 h (bottom lifted if needed); 121 × 161 samples, feathered flush at the rim |
 
 | male parameter | value |
 | --- | --- |
@@ -259,9 +259,11 @@ The example is an owned CPU rasteriser (same style as `people_showcase`); it
 sets outfit colours to `skin_albedo()` so the anatomy is visible, draws the
 welded skin plus the layer (normals over the full mesh before the view crop)
 and clips the side views to the pelvis window (so the arm does not cover
-it). The second pass renders at 960 × 1120 px with 2× supersampling, a
+it). The second pass rendered at 960 × 1120 px with 2× supersampling, a
 sharper key/fill/rim clay light and a depth-based contact-darkening pass
-(no geometry replaced). It writes six views (`woman_front`,
+(no geometry replaced). The third pass renders at **1200 × 1400 px** after the
+female grid densification (61×81 → 121×161), so the 1200-wide close-up sees
+the denser surface rather than the old 1.2 mm cells. It writes six views (`woman_front`,
 `woman_three_quarter`, `woman_side`, `man_front`, `man_three_quarter`,
 `man_side`) plus `woman_vulva_closeup`, `woman_vulva_zoom`,
 `woman_vulva_base` (layer off), `woman_vulva_layer` (layer only),

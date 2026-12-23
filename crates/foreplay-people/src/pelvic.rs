@@ -446,8 +446,8 @@ impl PelvicAnatomy {
         let y_top = y_pubis + 0.030 * h;
         // Every grid point must hit anterior skin. Start at the designed
         // perineal edge and lift the bottom edge if a crotch gap misses.
-        const NX: usize = 61;
-        const NY: usize = 81;
+        const NX: usize = 121;
+        const NY: usize = 161;
         let mut y_bot = y_pubis - 0.028 * h;
         let mut hits: Vec<Option<Hit>> = Vec::new();
         for attempt in 0..20 {
@@ -1081,7 +1081,7 @@ mod tests {
             let g = &p.pelvic;
             let boundary = boundary_vertices(&g.triangles);
             if female {
-                assert_eq!(boundary.len(), 2 * (61 + 81) - 4);
+                assert_eq!(boundary.len(), 2 * (121 + 161) - 4);
                 for &b in &boundary {
                     let bind = g.bind[b as usize];
                     let off =

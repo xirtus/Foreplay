@@ -60,10 +60,10 @@ real toes instead of shoes. Both ride on the body, so they fit every shape and p
 Persona's anatomy layer: `cargo run --release -p foreplay-persona --example cook_hands_feet`, then
 `scripts/people/cook_hands_feet.py`, which writes `crates/foreplay-people/data/hands_feet.fphf`.
 
-The pelvic layer adds ~4.9k vertices / 9.6k triangles for a woman and ~1.9k / 3.7k for a man
+The pelvic layer adds ~19.5k vertices / 38.4k triangles for a woman and ~1.9k / 3.7k for a man
 per rendered person (`Person::pelvic`); `real_genitalia = false` removes exactly that block.
 `cargo run --release -p foreplay-people --example pelvic_study -- OUT_DIR` renders an owned CPU
-proof sheet at 960 × 1120 (2× supersampled; front / three-quarter / side for both, vulva
+proof sheet at 1200 × 1400 (2× supersampled; front / three-quarter / side for both, vulva
 close-up + zoom, layer-off base, male side close-up, underside and glans close-ups).
 `Person::set_pelvic_state(PelvicState { .. })` rebuilds the layer in a procedural
 stretching/erection or labial-spread/vestibule-open test state.
@@ -74,6 +74,11 @@ stretching/erection or labial-spread/vestibule-open test state.
 - No real hair, clothes, or textures yet: `skin_albedo` is a flat tone stand-in for Matsynth skin.
 - Fingers follow one Genny carpal bone, so hands stay open in every pose.
 - Face muscles are a linear control layer on learned shapes; a physical face-muscle simulation is next.
+- The optional pelvic soft-tissue slice (`foreplay_anatomy::pelvic_system::with_pelvic_system`) adds
+  hollow canal/urethra tets, activation-group sleeves, fibre guides and a lumen-wall skin bound to
+  those tets through the existing AnatomyAsset/bridge/solver path — first vertical slice only:
+  no distinct muscle-loft groups yet, no anal canal, and the GPU probe currently shows activation
+  reaches groups without measurably changing the lumen ring. See [pelvic-system.md](pelvic-system.md).
 - Pelvic anatomy is a resting external layer: no canal, hair, texture, state controls or secondary
   motion yet. Painted clothing passes its colour through (the default pelvis is painted `Bottom`), and
   there is no garment occlusion; see [pelvic-anatomy.md](pelvic-anatomy.md).

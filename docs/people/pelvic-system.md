@@ -1,0 +1,184 @@
+# Pelvic anatomy subsystem — vertical slice (ENGINE R&D)
+
+**Status:** first honest vertical slice, not a finished full system.
+**Mode:** ENGINE R&D. **Owner of canonical data:** `foreplay-anatomy`.
+**Render consumer:** existing `foreplay-render::anatomy` (`AnatomyBridge`,
+`AnatomySolver`, `GennyCharacter`) — no second solver. **License:** MPL-2.0.
+No reference mesh, weights, rig or code was imported (clean-room; see
+[the audit](../persona/anatomy-reference-tools.md) and
+[pelvic-anatomy.md](pelvic-anatomy.md)).
+
+## What the user asked for vs what this slice is
+
+The full system is a moving pelvic anatomy: separate active muscles
+(bulbospongiosus, ischiocavernosus, levator sling, transverse perineal),
+erectile soft parts, real open lumens, dynamic coupling through the VBD
+solver and visible skin following the solved tissue. **This slice does not
+deliver all of that yet.** It delivers the first end-to-end data path with
+real geometry and a real solver run; the dynamic opening gate is **not
+passed** (see Gates).
+
+## Architecture (implemented)
+
+`crates/foreplay-anatomy/src/pelvic_system.rs` — opt-in
+`with_pelvic_system(&asset, PelvicSex::{Female, Male}) -> (AnatomyAsset,
+PelvicSliceSummary)`:
+
+* keeps the canonical ABI v1 blob layout. All additions are appended to the
+  existing arrays of `AnatomyAsset` via the new `AnatomyAsset::to_arrays()`
+  / `from_arrays()` round trip: `tet_positions`, `tetrahedra`,
+  `tet_inv_rest`, `tet_groups`, `tissue_group_names`, `fiber_points`,
+  `fiber_directions`, `muscle_fibers` (+ last group's `fiber_count`) and the
+  skin arrays (`rest_positions`, `rest_normals`, `rest_uv`,
+  `skin_triangles`, `skin_bindings`);
+* the default asset from `generate_anatomy()` is unchanged (byte-exact), so
+  all existing counts and gates stay valid. Callers that want the slice
+  must call the opt-in function;
+* the added records validate with the existing semantic validator (positive
+  tet volume, exact inverse-rest affine, barycentric skin reconstruction,
+  unit fibre directions, contiguous fibre ranges, group name rules).
+
+### What exists in the slice
+
+| item | female | male |
+| --- | --- | --- |
+| hollow tet tube, 8 sectors, 5 stations, wall 0.004 h | vaginal canal (introitus → apex, 1.6–2.7 cm radius) | — |
+| hollow tet tube, 6 sectors, 3 stations | urethra (bladder neck → perineum, 3.7–4.2 mm radius) | same |
+| hollow tet "sleeve", 8 sectors, 4 stations | perineal + levator activation groups (4) | — |
+| lumen-wall skin (new skin verts, open tube) | 40 v / 64 tris | 0 |
+| tissue groups appended | 6 | 6 |
+
+Counts (default 1.75 m asset): base 1,096 tets / 599 tet verts / 1,368 skin
+verts / 17 tissue groups → female **1,504 tets, 779 tet verts, 1,408 skin
+verts, 23 groups**; male **1,168 tets, 635 tet verts, 23 groups**. New data:
+female 408 tets / 180 tet verts / 40 skin verts / 64 skin tris / 64 fibre
+points; male 72 / 36 / 0 / 0 / 0.
+
+### Groups and fibres (what is honest and what is not)
+
+Appended `tissue_group_names` (ids = old group count + index):
+
+| idx | name | what it is here |
+| --- | --- | --- |
+| +0 | pelvic_canal_wall | hollow canal wall tets (female only) |
+| +1 | pelvic_urethra_wall | urethral tube tets |
+| +2/+3 | pelvic_bulbospongiosus_l/_r | lower sleeve sectors (female) |
+| +4/+5 | pelvic_levator_l/_r | upper sleeve sectors (female) |
+
+These are **solver activation groups** (per-tet group ids), not yet canonical
+`MuscleGroup` lofts: no distinct muscle-vertex triangles, `Attachment`s,
+`Pin`s or per-group material parameters exist for them. "Bulbospongiosus /
+levator" naming follows the anatomical place of the sleeve; ischiocavernosus,
+superficial transverse perineal, corpora cavernosa/clitoridis, corpus
+spongiosum, glans and vestibular bulbs are **not yet modelled**. The
+existing 86 muscle loft groups are untouched.
+
+Fibre guide points (64, in `fiber_points`/`fiber_directions`, with two-point
+`Fiber` records appended to the last existing muscle group range so
+contiguity validation still holds): mid-sleeve, tangential (circumferential)
+direction around each station. The bridge's existing nearest-fibre sampling
+picks the closest of them for the new tets. This is a direction guide for
+the VBD solver, not a per-muscle canonical fibre.
+
+### Lumen topology
+
+* The canal and urethra are hollow tet walls (no caps). The lumen is the
+  empty inside of a ring of tets, not a dimple: the inner ring radii are
+  0.0105 h→0.0115 h (canal, inner wall) up to 0.016 h outer.
+* The inner wall is part of the anatomy asset's skin arrays: 40 new skin
+  vertices (8×5), 64 triangles, each vertex bound by a unit barycentric to a
+  new tet (`SkinBinding { tet: new tet, bary: e_slot }`) and one nearest-bone
+  weight. The wall has 16 boundary edges = two open rims (introitus and
+  apex); no cap triangles.
+* The lumen wall therefore goes through `GennyCharacter::read_skin`'s
+  existing "skin = linear blend + tet barycentric correction" path, i.e. it
+  is the same mechanism as the generated skin hull.
+* **No anal canal** in this slice. No external introitus opening in the
+  `foreplay-people` MHR external layer yet; the two layers are not fused.
+* All anatomy is standard, non-sexualised, adult external/pelvic anatomy;
+  no arousal/erotic content, no state controls here.
+
+### Landmarks and dimensions
+
+From the canonical skeleton: `pubis.L`/`pubis.R` tail midpoint gives
+`y0` ≈ 0.506 h and `z0` ≈ 0.045–0.06 h; the tube centreline is anchored to
+that point (`y0 − 0.031 h … y0 + 0.008 h`, `z0 + 0.013 h … z0 − 0.030 h`).
+All radii/lengths are fractions of `dna.stature_m`. Tets are generated with
+a Kuhn 6-tet split of each ring cube; orientation is fixed by signed volume;
+`tet_inv_rest` is recomputed from the actual tet edges (row-major barycentric
+affine, as the validator expects). All geometry is original procedural code.
+
+## Dynamic evidence (GPU run, Apple M5, wgpu)
+
+`crates/foreplay-render/examples/genny_pelvic_probe.rs` builds the default
+DNA, applies the female slice, runs `GennyCharacter::from_asset` → settle
+(1 s) → 120 × 1/60 s steps with activation 1.0 on the four perineal/levator
+groups (others 0) and prints cage and lumen-ring radii.
+
+Run: `cargo run --release -p foreplay-render --example genny_pelvic_probe`
+→ adapter: Apple M5.
+
+Observed:
+* `AnatomyBridge::from_asset` accepts the appended asset: 1,504 tets, 23
+  groups, 1,408 skin verts; no special bridge code.
+* Activation reaches the appended groups: `activation_target = 1`,
+  `active_strain ≈ 1` at 60 and 120 frames; the cage stays finite.
+* New pelvic tet vertices moved up to **3.32 mm** (old cage ≤ 0.14 mm).
+* **The measured canal ring radius did not change** (ratios
+  0.9999998–1.0000008 at all five rings) at 60 or 120 frames. The dynamic
+  "opening/closing" gate therefore **fails** for this slice: the sleeve's
+  active stress is being restrained by the bridge's hard coverage anchors
+  (4 per group, weight 1.0) and/or the chosen fibre placement does not
+  produce radial change. `PelvicState`/surface morphs are not used here and
+  do not count.
+* No self-intersection, NaN or blow-up observed; bounded movement only.
+
+## Gates
+
+| gate | result |
+| --- | --- |
+| canonical asset validates after append (both sexes) | pass (`tests/pelvic_system.rs`, `AnatomyAsset::from_arrays`) |
+| deterministic (same DNA → identical blob) | pass |
+| default asset untouched | pass (`1096` tets / 599 / 1368 / 17 before) |
+| bridge accepts slice; group/tet/skin counts | pass (render `anatomy::tests::pelvic_slice_bridges_into_the_existing_solver_mesh`) |
+| lumen is open tube (16 rim edges, no caps) | pass |
+| skin binds to appended tets (unit barycentric, validate) | pass |
+| GPU: activation reaches new groups, bounded, finite | pass (see probe) |
+| GPU: activation closes/opens the lumen measurably | **fail** (ring radius unchanged) |
+| distinct canonical muscle lofts, erectile bodies, anal canal | **not implemented** |
+| external skin fusion with `foreplay-people` vulva / penis | **not implemented** |
+| performance | not benchmarked yet; GPU probe run ≈ seconds, asset validation build 0.15 s in debug test |
+
+## Tests run
+
+```sh
+CARGO_TARGET_DIR=/tmp/genny-anatomy-detail-target cargo test -q -p foreplay-anatomy --test pelvic_system
+CARGO_TARGET_DIR=/tmp/genny-anatomy-detail-target cargo test -q -p foreplay-render --lib anatomy::tests::pelvic_slice
+CARGO_TARGET_DIR=/tmp/genny-anatomy-detail-target cargo run --release -p foreplay-render --example genny_pelvic_probe
+```
+
+## Next work (not claimed)
+
+1. Replace sleeve-id activation groups with real `MuscleGroup`/fibre lofts
+   (bulbospongiosus, ischiocavernosus, levator sling, transverse perineal)
+   and add erectile bodies with distinct passive properties.
+2. Fix the dynamic opening gate: tune anchors/fibre direction (or use a
+   dedicated bridge config for pelvic groups) so activation actually
+   changes the lumen radius; then add an automated gate.
+3. Fuse the open lumen with the external layer (introitus continuity), add
+   the anal canal, urethral meatus at the glans, and the female
+   clitoral/vestibular erectile bodies.
+4. Bind `foreplay-people` skin vertices near the opening into the new tets
+   (via the existing `GennyCharacter::embed_mesh` path) and measure the
+   visible skin response, not only the anatomy hull's inner wall.
+5. Measure performance and add a GPU test/receipt.
+
+## Clean-room / license
+
+No data, code, rig, weights or textures from the license-unresolved
+references were imported. Dimensions are original design values informed by
+the read-only measurement note in
+[pelvic-anatomy.md](pelvic-anatomy.md); no Houdini asset or dependency is in
+the crate. The Houdini look-dev files live outside the repo
+(`/Users/xmacbookm5/Projects/deluxeSoftware/genny-anatomy-proof/houdini/`)
+and were not used in this slice.

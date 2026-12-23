@@ -1,0 +1,543 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Optional authored pelvic soft-tissue slice on top of the canonical
+//! [`AnatomyAsset`].
+//!
+//! This is the first, deliberately small, end-to-end data slice of the
+//! pelvic system: a hollow canal / urethra tube of tissue tets, an
+//! activatable muscle sleeve around the canal (left/right perineal and
+//! levator groups), circumferential fibre guide points, and an inner lumen
+//! wall that is part of the asset's own skin arrays and is embedded into the
+//! new tets through ordinary [`crate::soa::SkinBinding`] records.
+//!
+//! It is **opt-in**: [`with_pelvic_system`] takes a generated asset and
+//! returns a new, validated asset with extra tet positions, tets, tissue
+//! group names, fibre guide points and skin arrays appended. The defaults
+//! from [`crate::generate_anatomy`] are byte-for-byte unchanged, so every
+//! existing count/gate stays valid. No new solver exists: the appended tets
+//! are ordinary canonical tets that go through `AnatomyBridge::from_asset`
+//! and `AnatomySolver` exactly like the tissue cage.
+//!
+//! Scope: see `docs/people/pelvic-system.md`. What this slice does not yet
+//! include: distinct bulbospongiosus/ischiocavernosus/transverse perineal
+//! muscle-loft records, corpora cavernosa/clitoridis, suspensory fascia
+//! sheets, an anal canal, or a full external skin mapping for the
+//! `foreplay-people` mesh (only the anatomy hull's lumen wall is bound).
+
+use crate::soa::{AnatomyArrays, AnatomyAsset, Fiber, MuscleGroup, SkinBinding, pack_fixed_name};
+use crate::{AnatomyDna, AnatomyError};
+
+/// Which adult pelvic form the optional tissue slice describes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PelvicSex {
+    Female,
+    Male,
+}
+
+/// Name suffixes appended to `tissue_group_names`; indices are relative to
+/// the first new group id returned by [`with_pelvic_system`] (group base =
+/// old tissue group count). Order is stable.
+pub const GROUP_SUFFIXES: &[&str] = &[
+    "pelvic_canal_wall",
+    "pelvic_urethra_wall",
+    "pelvic_bulbospongiosus_l",
+    "pelvic_bulbospongiosus_r",
+    "pelvic_levator_l",
+    "pelvic_levator_r",
+];
+
+/// Counts of what an optional pelvic slice added.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PelvicSliceSummary {
+    /// First new tissue group id (an index into `tissue_group_names`).
+    pub group_base: u32,
+    pub new_tet_vertices: usize,
+    pub new_tets: usize,
+    pub new_skin_vertices: usize,
+    pub new_skin_triangles: usize,
+    pub new_fiber_points: usize,
+    /// True for the female form (vaginal canal + urethra); false = urethra only.
+    pub female: bool,
+}
+
+#[inline]
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+#[inline]
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+#[inline]
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+#[inline]
+fn unit(a: [f32; 3]) -> [f32; 3] {
+    let l = dot(a, a).sqrt().max(1e-20);
+    [a[0] / l, a[1] / l, a[2] / l]
+}
+
+/// Signed tet volume (positive when (b-a, c-a, d-a) is right handed).
+fn tet_signed_volume(p: [[f32; 3]; 4]) -> f32 {
+    dot(sub(p[1], p[0]), cross(sub(p[2], p[0]), sub(p[3], p[0]))) / 6.0
+}
+
+/// Canonical three row-major affine rows mapping a rest point to the
+/// barycentric coordinates of vertices 1, 2 and 3 of a tet.
+fn tet_inv_rest_rows(p: [[f32; 3]; 4]) -> [[f32; 4]; 3] {
+    // Solve [e1 e2 e3]^T * lam = p - p0  (rows are the edge vectors with the
+    // constant folded into the 4th column).
+    let b = sub(p[1], p[0]);
+    let c = sub(p[2], p[0]);
+    let d = sub(p[3], p[0]);
+    let m = [[b[0], c[0], d[0]], [b[1], c[1], d[1]], [b[2], c[2], d[2]]];
+    let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+        - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    let inv = 1.0 / det;
+    let minv = [
+        [
+            (m[1][1] * m[2][2] - m[1][2] * m[2][1]) * inv,
+            (m[0][2] * m[2][1] - m[0][1] * m[2][2]) * inv,
+            (m[0][1] * m[1][2] - m[0][2] * m[1][1]) * inv,
+        ],
+        [
+            (m[1][2] * m[2][0] - m[1][0] * m[2][2]) * inv,
+            (m[0][0] * m[2][2] - m[0][2] * m[2][0]) * inv,
+            (m[0][2] * m[1][0] - m[0][0] * m[1][2]) * inv,
+        ],
+        [
+            (m[1][0] * m[2][1] - m[1][1] * m[2][0]) * inv,
+            (m[0][1] * m[2][0] - m[0][0] * m[2][1]) * inv,
+            (m[0][0] * m[1][1] - m[0][1] * m[1][0]) * inv,
+        ],
+    ];
+    let p0 = p[0];
+    std::array::from_fn(|r| {
+        [
+            minv[r][0],
+            minv[r][1],
+            minv[r][2],
+            -(minv[r][0] * p0[0] + minv[r][1] * p0[1] + minv[r][2] * p0[2]),
+        ]
+    })
+}
+
+struct Builder {
+    verts: Vec<[f32; 3]>,
+    tets: Vec<[u32; 4]>,
+    groups: Vec<u32>,
+    fiber_points: Vec<[f32; 4]>,
+    fiber_dirs: Vec<[f32; 4]>,
+    fiber_runs: Vec<(u32, u32)>, // (first_point, point_count) of appended guides
+    /// (skin position, inward normal, uv, first tet that contains it)
+    lumen_skin: Vec<([f32; 3], [f32; 3], [f32; 2], u32)>,
+    lumen_tris: Vec<[u32; 3]>,
+    group_base: u32,
+}
+
+impl Builder {
+    #[allow(clippy::too_many_arguments)]
+    fn tube(
+        &mut self,
+        a: [f32; 3],
+        b: [f32; 3],
+        r_in: (f32, f32),
+        r_out: (f32, f32),
+        stations: usize,
+        ns: usize,
+        group_of: &dyn Fn(usize, usize) -> u32,
+        skin: bool,
+        fibres: bool,
+    ) -> Vec<u32> {
+        let axis = unit(sub(b, a));
+        let e1 = unit(cross(axis, [0.0, 0.0, 1.0]));
+        let e2 = unit(cross(axis, e1));
+        let base = self.verts.len() as u32;
+        let vid = |k: usize, j: usize, outer: bool| -> u32 {
+            base + ((k * ns + ((j + ns) % ns)) * 2 + usize::from(outer)) as u32
+        };
+        let mut inner_skin_ids = Vec::new();
+        for k in 0..stations {
+            let t = k as f32 / (stations - 1).max(1) as f32;
+            let c = [
+                a[0] + (b[0] - a[0]) * t,
+                a[1] + (b[1] - a[1]) * t,
+                a[2] + (b[2] - a[2]) * t,
+            ];
+            let ri = r_in.0 + (r_in.1 - r_in.0) * t;
+            let ro = r_out.0 + (r_out.1 - r_out.0) * t;
+            for j in 0..ns {
+                let ang = std::f32::consts::TAU * j as f32 / ns as f32;
+                let radial = [
+                    e1[0] * ang.cos() + e2[0] * ang.sin(),
+                    e1[1] * ang.cos() + e2[1] * ang.sin(),
+                    e1[2] * ang.cos() + e2[2] * ang.sin(),
+                ];
+                self.verts.push([
+                    c[0] + radial[0] * ri,
+                    c[1] + radial[1] * ri,
+                    c[2] + radial[2] * ri,
+                ]);
+                self.verts.push([
+                    c[0] + radial[0] * ro,
+                    c[1] + radial[1] * ro,
+                    c[2] + radial[2] * ro,
+                ]);
+                if skin {
+                    inner_skin_ids.push(self.lumen_skin.len() as u32);
+                    self.lumen_skin.push((
+                        self.verts[base as usize + ((k * ns + j) * 2)],
+                        [-radial[0], -radial[1], -radial[2]],
+                        [j as f32 / ns as f32, t],
+                        0,
+                    ));
+                }
+                if fibres {
+                    // Circumferential guide point on the sleeve's mid-surface.
+                    let rm = 0.5 * (ri + ro);
+                    let p = [
+                        c[0] + radial[0] * rm,
+                        c[1] + radial[1] * rm,
+                        c[2] + radial[2] * rm,
+                    ];
+                    let tangent = unit(cross(axis, radial));
+                    let q0 = self.fiber_points.len() as u32;
+                    self.fiber_points.push([p[0], p[1], p[2], 0.0]);
+                    self.fiber_dirs
+                        .push([tangent[0], tangent[1], tangent[2], 0.01]);
+                    self.fiber_points.push([p[0], p[1], p[2], 1.0]);
+                    self.fiber_dirs
+                        .push([tangent[0], tangent[1], tangent[2], 0.01]);
+                    self.fiber_runs.push((q0, 2));
+                }
+            }
+        }
+        // Tets: one 2x2x2 cube per (station segment, sector), Kuhn 6-tet split.
+        let mut first_tet_of_vertex = vec![u32::MAX; self.verts.len() - base as usize];
+        let perms = [
+            [0usize, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ];
+        for k in 0..stations - 1 {
+            for j in 0..ns {
+                let mut cube = [0u32; 8];
+                for bit0 in 0..2 {
+                    for bit1 in 0..2 {
+                        for bit2 in 0..2 {
+                            let idx = bit0 + 2 * bit1 + 4 * bit2;
+                            cube[idx] = vid(k + bit1, j + bit0, bit2 == 1);
+                        }
+                    }
+                }
+                for perm in perms {
+                    let mut t = [
+                        cube[0],
+                        cube[1 << perm[0]],
+                        cube[(1 << perm[0]) | (1 << perm[1])],
+                        cube[7],
+                    ];
+                    let p = t.map(|i| self.verts[i as usize]);
+                    if tet_signed_volume(p) < 0.0 {
+                        t.swap(1, 2);
+                    }
+                    let ti = self.tets.len();
+                    self.tets.push(t);
+                    self.groups.push(group_of(k, j));
+                    for &vi in &t {
+                        let rel = vi as usize - base as usize;
+                        if first_tet_of_vertex[rel] == u32::MAX {
+                            first_tet_of_vertex[rel] = ti as u32;
+                        }
+                    }
+                }
+            }
+        }
+        if skin {
+            for (slot, &sp) in inner_skin_ids.iter().enumerate() {
+                // Record a tet that contains (is adjacent to) this inner ring vertex.
+                let vi = base + (slot as u32) * 2;
+                let rel = vi as usize - base as usize;
+                self.lumen_skin[sp as usize].3 = first_tet_of_vertex[rel];
+            }
+            // Inner wall skin triangles: two per quad; wind so the geometric
+            // normal points into the lumen (flip if it points outward).
+            for k in 0..stations - 1 {
+                for j in 0..ns {
+                    let a0 = inner_skin_ids[k * ns + j];
+                    let b0 = inner_skin_ids[k * ns + (j + 1) % ns];
+                    let c0 = inner_skin_ids[(k + 1) * ns + j];
+                    let d0 = inner_skin_ids[(k + 1) * ns + (j + 1) % ns];
+                    for mut tri in [[a0, b0, d0], [a0, d0, c0]] {
+                        let p = tri.map(|i| self.lumen_skin[i as usize].0);
+                        let gn = cross(sub(p[1], p[0]), sub(p[2], p[0]));
+                        let want = self.lumen_skin[tri[0] as usize].1;
+                        if dot(gn, want) < 0.0 {
+                            tri.swap(1, 2);
+                        }
+                        self.lumen_tris.push(tri);
+                    }
+                }
+            }
+        }
+        inner_skin_ids
+    }
+}
+
+/// Add the optional pelvic soft-tissue slice to `asset` (female: a vaginal
+/// canal + urethra; male: urethra). Returns the new validated asset plus
+/// its summary.
+pub fn with_pelvic_system(
+    asset: &AnatomyAsset,
+    sex: PelvicSex,
+) -> Result<(AnatomyAsset, PelvicSliceSummary), AnatomyError> {
+    let mut arrays: AnatomyArrays = asset.to_arrays();
+    let dna: AnatomyDna = arrays.dna[0];
+    let h = dna.stature_m.max(0.5);
+    // Pubic bone (symphysis) from the canonical skeleton.
+    let mut ys = 0.0f32;
+    let mut zs = 0.0f32;
+    let mut nn = 0.0f32;
+    for name in ["pubis.L", "pubis.R"] {
+        for i in 0..arrays.bones.len() {
+            if asset.bone_name(i) == Some(name) {
+                ys += arrays.bones[i].tail[1];
+                zs += arrays.bones[i].tail[2];
+                nn += 1.0;
+            }
+        }
+    }
+    if nn == 0.0 {
+        return Err(AnatomyError::InvalidBlob(
+            "pelvic system: canonical skeleton has no pubis bones".into(),
+        ));
+    }
+    let y0 = ys / nn;
+    let z0 = zs / nn;
+
+    let old_groups = arrays.tissue_group_names.len() as u32;
+    let base = old_groups;
+    let total = base + GROUP_SUFFIXES.len() as u32;
+    let ms = arrays.muscle_pair_names.len() as u32; // appended names use a new pair each side?
+    let _ = ms;
+
+    let mut b = Builder {
+        verts: Vec::new(),
+        tets: Vec::new(),
+        groups: Vec::new(),
+        fiber_points: Vec::new(),
+        fiber_dirs: Vec::new(),
+        fiber_runs: Vec::new(),
+        lumen_skin: Vec::new(),
+        lumen_tris: Vec::new(),
+        group_base: base,
+    };
+
+    // Female vaginal canal: introitus -> apex; hollow tet ring (no caps).
+    if sex == PelvicSex::Female {
+        let intro = [0.0, y0 - 0.031 * h, z0 + 0.013 * h];
+        let apex = [0.0, y0 + 0.008 * h, z0 - 0.030 * h];
+        b.tube(
+            intro,
+            apex,
+            (0.0105 * h, 0.0115 * h),
+            (0.0145 * h, 0.0160 * h),
+            5,
+            8,
+            &|_k, _j| base,
+            true,
+            false,
+        );
+        // Perineal + levator sleeve around the middle and upper canal.
+        b.tube(
+            [
+                intro[0] + 0.005 * h,
+                intro[1] + 0.020 * h,
+                intro[2] + 0.002 * h,
+            ],
+            [
+                apex[0] + 0.005 * h,
+                apex[1] - 0.004 * h,
+                apex[2] + 0.005 * h,
+            ],
+            (0.0150 * h, 0.0160 * h),
+            (0.0230 * h, 0.0250 * h),
+            4,
+            8,
+            &|k, j| {
+                if k < 2 {
+                    if j < 4 { base + 2 } else { base + 3 }
+                } else if j < 4 {
+                    base + 4
+                } else {
+                    base + 5
+                }
+            },
+            false,
+            true,
+        );
+    }
+
+    // Urethra: a narrow hollow tube from the bladder neck to the perineum
+    // (the female meatus is just above the introitus).
+    let u0 = [0.0, y0 - 0.026 * h, z0 + 0.020 * h];
+    let u1 = [0.0, y0 + 0.012 * h, z0 + 0.004 * h];
+    b.tube(
+        u0,
+        u1,
+        (0.0022 * h, 0.0026 * h),
+        (0.0036 * h, 0.0042 * h),
+        3,
+        6,
+        &|_k, _j| base + 1,
+        false,
+        false,
+    );
+
+    // Append tets / groups.
+    let t0 = arrays.tetrahedra.len();
+    let v0 = arrays.tet_positions.len() as u32;
+    let tet_positions_new: Vec<[f32; 4]> =
+        b.verts.iter().map(|p| [p[0], p[1], p[2], 1.0]).collect();
+    let mut new_tets = Vec::new();
+    let mut new_inv: Vec<[f32; 12]> = Vec::new();
+    for t in &b.tets {
+        let mut tt = [t[0] + v0, t[1] + v0, t[2] + v0, t[3] + v0];
+        let p = tt.map(|i| b.verts[(i - v0) as usize]);
+        if tet_signed_volume(p) < 0.0 {
+            tt.swap(1, 2);
+        }
+        let p = tt.map(|i| b.verts[(i - v0) as usize]);
+        new_tets.push(tt);
+        let rows = tet_inv_rest_rows(p);
+        let mut flat = [0.0f32; 12];
+        for r in 0..3 {
+            for c in 0..4 {
+                flat[r * 4 + c] = rows[r][c];
+            }
+        }
+        new_inv.push(flat);
+    }
+    arrays.tet_positions.extend(tet_positions_new);
+    arrays.tetrahedra.extend(new_tets);
+    arrays.tet_inv_rest.extend(new_inv);
+    arrays.tet_groups.extend(b.groups.iter().map(|g| *g));
+    for suffix in GROUP_SUFFIXES {
+        arrays.tissue_group_names.push(pack_fixed_name(suffix));
+    }
+    let _ = t0;
+
+    // Fibre guide points: appended to the canonical fibre arrays (they feed
+    // the bridge's nearest-fibre sampling). The last existing muscle group's
+    // range is extended so contiguous Fibre coverage validation still holds.
+    let n_fp = b.fiber_points.len();
+    let first_fp = arrays.fiber_points.len() as u32;
+    arrays.fiber_points.extend(b.fiber_points.iter());
+    arrays.fiber_directions.extend(b.fiber_dirs.iter());
+    if arrays.muscle_groups.is_empty() && !b.fiber_runs.is_empty() {
+        return Err(AnatomyError::InvalidBlob(
+            "pelvic system: no existing muscle group to carry fibre guides".into(),
+        ));
+    }
+    let n_guides = b.fiber_runs.len() as u32;
+    if n_guides > 0 {
+        let group_index = (arrays.muscle_groups.len() - 1) as u32;
+        let mut cursor = first_fp;
+        for &(first, count) in &b.fiber_runs {
+            let _ = first;
+            arrays.muscle_fibers.push(Fiber {
+                group: group_index,
+                first_point: cursor,
+                point_count: count,
+                flags: 0,
+            });
+            cursor += count;
+        }
+        if let Some(g) = arrays.muscle_groups.last_mut() {
+            g.fiber_count += n_guides;
+        }
+    }
+
+    // Lumen-wall skin: add vertices, normals, UVs, triangles and bindings in
+    // the asset's ordinary skin arrays. Each skin vertex is a corner of a new
+    // tet (barycentric [1,0,0,0]); its one-bone weight is the nearest bone.
+    let old_skin = arrays.rest_positions.len() as u32;
+    let mut new_skin_v = 0usize;
+    let mut new_skin_t = 0usize;
+    if !b.lumen_skin.is_empty() {
+        // nearest bone to a point (head/tail segment distance squared)
+        let nearest_bone = |p: [f32; 3]| -> u32 {
+            let mut best = (f32::INFINITY, 0u32);
+            for (bi, bn) in arrays.bones.iter().enumerate() {
+                for seg in [
+                    [bn.head[0], bn.head[1], bn.head[2]],
+                    [bn.tail[0], bn.tail[1], bn.tail[2]],
+                ] {
+                    let d = sub(seg, p);
+                    let l2 = dot(d, d);
+                    if l2 < best.0 {
+                        best = (l2, bi as u32);
+                    }
+                }
+            }
+            best.1
+        };
+        let mut skin_map: Vec<u32> = Vec::with_capacity(b.lumen_skin.len());
+        for (i, (p, n, uv, tet)) in b.lumen_skin.iter().enumerate() {
+            let si = arrays.rest_positions.len() as u32;
+            skin_map.push(si);
+            arrays.rest_positions.push([p[0], p[1], p[2], 1.0]);
+            arrays.rest_normals.push([n[0], n[1], n[2], 0.0]);
+            arrays.rest_uv.push(*uv);
+            let bi = nearest_bone(*p);
+            let mut sb = SkinBinding::default();
+            sb.bones[0] = bi;
+            sb.weights[0] = 1.0;
+            sb.tet = t0 as u32 + *tet;
+            let tt = arrays.tetrahedra[sb.tet as usize];
+            let tv = v0 + i as u32 * 2;
+            if let Some(slot) = tt.iter().position(|&x| x == tv) {
+                sb.bary[slot] = 1.0;
+            } else {
+                return Err(AnatomyError::InvalidBlob(
+                    "pelvic system: lumen skin vertex not on its tet".into(),
+                ));
+            }
+            arrays.skin_bindings.push(sb);
+        }
+        for tri in &b.lumen_tris {
+            arrays.skin_triangles.push([
+                skin_map[tri[0] as usize],
+                skin_map[tri[1] as usize],
+                skin_map[tri[2] as usize],
+            ]);
+            new_skin_t += 1;
+        }
+        new_skin_v = b.lumen_skin.len();
+        let _ = old_skin;
+    }
+
+    let out = AnatomyAsset::from_arrays(arrays)?;
+    let summary = PelvicSliceSummary {
+        group_base: base,
+        new_tet_vertices: b.verts.len(),
+        new_tets: b.tets.len(),
+        new_skin_vertices: new_skin_v,
+        new_skin_triangles: new_skin_t,
+        new_fiber_points: n_fp,
+        female: sex == PelvicSex::Female,
+    };
+    let _ = (total, ms, MuscleGroup::default());
+    Ok((out, summary))
+}

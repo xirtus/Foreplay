@@ -73,8 +73,10 @@ pub const ANATOMY_ALIGN_BYTES: usize = 16;
 /// Byte offset of the array directory.
 pub const ANATOMY_DIRECTORY_OFFSET: usize = ANATOMY_HEADER_BYTES;
 /// Byte offset where the first array starts (128 + 30*32 = 1088).
-pub const ANATOMY_DATA_OFFSET: usize =
-    align_up(ANATOMY_DIRECTORY_OFFSET + ANATOMY_ARRAY_COUNT * size_of::<ArrayDesc>(), ANATOMY_ALIGN_BYTES);
+pub const ANATOMY_DATA_OFFSET: usize = align_up(
+    ANATOMY_DIRECTORY_OFFSET + ANATOMY_ARRAY_COUNT * size_of::<ArrayDesc>(),
+    ANATOMY_ALIGN_BYTES,
+);
 
 /// `u32::MAX` parent value for the unique skeleton root bone.
 pub const NO_PARENT: u32 = u32::MAX;
@@ -129,8 +131,10 @@ pub const ANATOMY_FLAG_HAS_TETS: u32 = 1 << 0;
 pub const ANATOMY_FLAG_HAS_FIBERS: u32 = 1 << 1;
 pub const ANATOMY_FLAG_HAS_FASCIA: u32 = 1 << 2;
 pub const ANATOMY_FLAG_HAS_CAPSULES: u32 = 1 << 3;
-pub const ANATOMY_FLAG_ALL: u32 =
-    ANATOMY_FLAG_HAS_TETS | ANATOMY_FLAG_HAS_FIBERS | ANATOMY_FLAG_HAS_FASCIA | ANATOMY_FLAG_HAS_CAPSULES;
+pub const ANATOMY_FLAG_ALL: u32 = ANATOMY_FLAG_HAS_TETS
+    | ANATOMY_FLAG_HAS_FIBERS
+    | ANATOMY_FLAG_HAS_FASCIA
+    | ANATOMY_FLAG_HAS_CAPSULES;
 
 /// Round `value` up to the next multiple of `align` (power of two).
 pub const fn align_up(value: usize, align: usize) -> usize {
@@ -645,6 +649,44 @@ impl AnatomyAsset {
 
     /// Serializes owned arrays into the canonical blob, validates it and
     /// returns the owning asset. Use this from generators/tests.
+    /// Copy every canonical array out of the asset.  This is the inverse of
+    /// [`Self::from_arrays`]; callers that add optional layers (for example
+    /// the pelvic tissue module) append to the arrays and re-run validation.
+    pub fn to_arrays(&self) -> AnatomyArrays {
+        AnatomyArrays {
+            rest_positions: self.rest_positions().to_vec(),
+            rest_normals: self.rest_normals().to_vec(),
+            rest_uv: self.rest_uv().to_vec(),
+            skin_triangles: self.skin_triangles().to_vec(),
+            skin_bindings: self.skin_bindings().to_vec(),
+            bones: self.bones().to_vec(),
+            bone_rest_matrices: self.bone_rest_matrices().to_vec(),
+            bone_inverse_bind: self.bone_inverse_bind().to_vec(),
+            bone_names: self.bone_names().to_vec(),
+            muscle_pair_names: self.muscle_pair_names().to_vec(),
+            muscle_groups: self.muscle_groups().to_vec(),
+            muscle_vertices: self.muscle_vertices().to_vec(),
+            muscle_triangles: self.muscle_triangles().to_vec(),
+            muscle_fibers: self.muscle_fibers().to_vec(),
+            fiber_points: self.fiber_points().to_vec(),
+            fiber_directions: self.fiber_directions().to_vec(),
+            tet_positions: self.tet_positions().to_vec(),
+            tetrahedra: self.tetrahedra().to_vec(),
+            tet_inv_rest: self.tet_inv_rest().to_vec(),
+            tet_groups: self.tet_groups().to_vec(),
+            tissue_group_names: self.tissue_group_names().to_vec(),
+            landmarks: self.landmarks().to_vec(),
+            attachments: self.attachments().to_vec(),
+            pins: self.pins().to_vec(),
+            fascia_vertices: self.fascia_vertices().to_vec(),
+            fascia_triangles: self.fascia_triangles().to_vec(),
+            fascia_cells: self.fascia_cells().to_vec(),
+            fascia_regions: self.fascia_regions().to_vec(),
+            capsules: self.capsules().to_vec(),
+            dna: self.dna().to_vec(),
+        }
+    }
+
     pub fn from_arrays(arrays: AnatomyArrays) -> Result<Self, AnatomyError> {
         let counts = arrays.counts();
         if counts.iter().any(|&c| c > u32::MAX as usize) {
@@ -797,9 +839,7 @@ impl AnatomyAsset {
             ));
         }
         if h.data_offset as usize != ANATOMY_DATA_OFFSET {
-            return Err(AnatomyError::InvalidBlob(
-                "unexpected data_offset".into(),
-            ));
+            return Err(AnatomyError::InvalidBlob("unexpected data_offset".into()));
         }
 
         let dir = self.directory();
@@ -828,12 +868,14 @@ impl AnatomyAsset {
                     ANATOMY_ARRAY_NAMES[i], d.offset
                 )));
             }
-            let byte_len = (d.count as usize).checked_mul(d.element_bytes as usize).ok_or_else(|| {
-                AnatomyError::InvalidBlob(format!("directory[{i}] byte length overflow"))
-            })?;
-            let end = (d.offset as usize).checked_add(byte_len).ok_or_else(|| {
-                AnatomyError::InvalidBlob(format!("directory[{i}] end overflow"))
-            })?;
+            let byte_len = (d.count as usize)
+                .checked_mul(d.element_bytes as usize)
+                .ok_or_else(|| {
+                    AnatomyError::InvalidBlob(format!("directory[{i}] byte length overflow"))
+                })?;
+            let end = (d.offset as usize)
+                .checked_add(byte_len)
+                .ok_or_else(|| AnatomyError::InvalidBlob(format!("directory[{i}] end overflow")))?;
             if end > self.len {
                 return Err(AnatomyError::InvalidBlob(format!(
                     "directory[{i}] ({}) extends to {end} beyond blob length {}",
@@ -859,35 +901,119 @@ impl AnatomyAsset {
         // Cross-check every header count against its array length(s).
         let c = |r: ArrayRole| dir[r as usize].count;
         let checks: [(&str, u32, u32); 30] = [
-            ("skin_vertex_count", h.skin_vertex_count, c(ArrayRole::RestPositions)),
-            ("skin_triangle_count", h.skin_triangle_count, c(ArrayRole::SkinTriangles)),
+            (
+                "skin_vertex_count",
+                h.skin_vertex_count,
+                c(ArrayRole::RestPositions),
+            ),
+            (
+                "skin_triangle_count",
+                h.skin_triangle_count,
+                c(ArrayRole::SkinTriangles),
+            ),
             ("bone_count", h.bone_count, c(ArrayRole::Bones)),
-            ("muscle_pair_count", h.muscle_pair_count, c(ArrayRole::MusclePairNames)),
-            ("muscle_group_count", h.muscle_group_count, c(ArrayRole::MuscleGroups)),
-            ("muscle_vertex_count", h.muscle_vertex_count, c(ArrayRole::MuscleVertices)),
-            ("muscle_triangle_count", h.muscle_triangle_count, c(ArrayRole::MuscleTriangles)),
+            (
+                "muscle_pair_count",
+                h.muscle_pair_count,
+                c(ArrayRole::MusclePairNames),
+            ),
+            (
+                "muscle_group_count",
+                h.muscle_group_count,
+                c(ArrayRole::MuscleGroups),
+            ),
+            (
+                "muscle_vertex_count",
+                h.muscle_vertex_count,
+                c(ArrayRole::MuscleVertices),
+            ),
+            (
+                "muscle_triangle_count",
+                h.muscle_triangle_count,
+                c(ArrayRole::MuscleTriangles),
+            ),
             ("fiber_count", h.fiber_count, c(ArrayRole::MuscleFibers)),
-            ("fiber_point_count", h.fiber_point_count, c(ArrayRole::FiberPoints)),
-            ("tet_vertex_count", h.tet_vertex_count, c(ArrayRole::TetPositions)),
+            (
+                "fiber_point_count",
+                h.fiber_point_count,
+                c(ArrayRole::FiberPoints),
+            ),
+            (
+                "tet_vertex_count",
+                h.tet_vertex_count,
+                c(ArrayRole::TetPositions),
+            ),
             ("tet_count", h.tet_count, c(ArrayRole::Tetrahedra)),
-            ("tissue_group_count", h.tissue_group_count, c(ArrayRole::TissueGroupNames)),
+            (
+                "tissue_group_count",
+                h.tissue_group_count,
+                c(ArrayRole::TissueGroupNames),
+            ),
             ("landmark_count", h.landmark_count, c(ArrayRole::Landmarks)),
-            ("attachment_count", h.attachment_count, c(ArrayRole::Attachments)),
+            (
+                "attachment_count",
+                h.attachment_count,
+                c(ArrayRole::Attachments),
+            ),
             ("pin_count", h.pin_count, c(ArrayRole::Pins)),
-            ("fascia_vertex_count", h.fascia_vertex_count, c(ArrayRole::FasciaVertices)),
-            ("fascia_triangle_count", h.fascia_triangle_count, c(ArrayRole::FasciaTriangles)),
-            ("fascia_cell_count", h.fascia_cell_count, c(ArrayRole::FasciaCells)),
-            ("fascia_region_count", h.fascia_region_count, c(ArrayRole::FasciaRegions)),
+            (
+                "fascia_vertex_count",
+                h.fascia_vertex_count,
+                c(ArrayRole::FasciaVertices),
+            ),
+            (
+                "fascia_triangle_count",
+                h.fascia_triangle_count,
+                c(ArrayRole::FasciaTriangles),
+            ),
+            (
+                "fascia_cell_count",
+                h.fascia_cell_count,
+                c(ArrayRole::FasciaCells),
+            ),
+            (
+                "fascia_region_count",
+                h.fascia_region_count,
+                c(ArrayRole::FasciaRegions),
+            ),
             ("capsule_count", h.capsule_count, c(ArrayRole::Capsules)),
             // Companion arrays that must have matching lengths.
-            ("skin_vertex_count/normals", h.skin_vertex_count, c(ArrayRole::RestNormals)),
-            ("skin_vertex_count/uv", h.skin_vertex_count, c(ArrayRole::RestUv)),
-            ("skin_vertex_count/bindings", h.skin_vertex_count, c(ArrayRole::SkinBindings)),
-            ("bone_count/rest_matrices", h.bone_count, c(ArrayRole::BoneRestMatrices)),
-            ("bone_count/inverse_bind", h.bone_count, c(ArrayRole::BoneInverseBind)),
+            (
+                "skin_vertex_count/normals",
+                h.skin_vertex_count,
+                c(ArrayRole::RestNormals),
+            ),
+            (
+                "skin_vertex_count/uv",
+                h.skin_vertex_count,
+                c(ArrayRole::RestUv),
+            ),
+            (
+                "skin_vertex_count/bindings",
+                h.skin_vertex_count,
+                c(ArrayRole::SkinBindings),
+            ),
+            (
+                "bone_count/rest_matrices",
+                h.bone_count,
+                c(ArrayRole::BoneRestMatrices),
+            ),
+            (
+                "bone_count/inverse_bind",
+                h.bone_count,
+                c(ArrayRole::BoneInverseBind),
+            ),
             ("bone_count/names", h.bone_count, c(ArrayRole::BoneNames)),
-            ("muscle_vertex_count/muscles", h.muscle_vertex_count, c(ArrayRole::MuscleVertices)),
-            ("fiber_point_count/directions", h.fiber_point_count, c(ArrayRole::FiberDirections)),
+            (
+                "muscle_vertex_count/muscles",
+                h.muscle_vertex_count,
+                c(ArrayRole::MuscleVertices),
+            ),
+            (
+                "fiber_point_count/directions",
+                h.fiber_point_count,
+                c(ArrayRole::FiberDirections),
+            ),
             ("tet_count/inv_rest", h.tet_count, c(ArrayRole::TetInvRest)),
             ("tet_count/groups", h.tet_count, c(ArrayRole::TetGroups)),
         ];
@@ -925,7 +1051,9 @@ impl AnatomyAsset {
 
     /// Name text for a tissue (tet/fascia) group.
     pub fn tissue_group_name(&self, index: usize) -> Option<&str> {
-        self.tissue_group_names().get(index).and_then(fixed_name_str)
+        self.tissue_group_names()
+            .get(index)
+            .and_then(fixed_name_str)
     }
 }
 

@@ -482,7 +482,7 @@ fn pelvic_layer_differs_between_seeds_and_body_fat_softens_the_mons() {
         .map(|(f, l)| f[2] - l[2])
         .fold(f32::MIN, f32::max);
     assert!(dz > 0.001, "fat cushion should be fuller, got {dz}");
-    let mons_mid = 74 * 61 + 30; // near the top of the 61 x 81 grid, mid-line
+    let mons_mid = 148 * 121 + 60; // near the top of the 121 x 161 grid, mid-line
     assert!(
         full.pelvic.rest_positions[mons_mid][2] > lean.pelvic.rest_positions[mons_mid][2],
         "mons fat pad follows body fat"

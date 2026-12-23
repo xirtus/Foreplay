@@ -353,10 +353,10 @@ fn main() {
         ("woman", PersonRecipe::woman(12, 1.66, 60.0)),
         ("man", PersonRecipe::man(12, 1.78, 78.0)),
     ];
-    // 2x supersampling; the saved sheets are 960 x 1120 px per view.
+    // 2x supersampling; the saved sheets are 1200 x 1400 px per view.
     const SS: usize = 2;
     const AO_R: usize = 4;
-    let (cell_w, cell_h) = (960usize * SS, 1120usize * SS);
+    let (cell_w, cell_h) = (1200usize * SS, 1400usize * SS);
     let zf = cell_w as f32 / 520.0; // same framing as the first proof sheet
     let views = [
         ("front", 0.0f32, 2.0f32),

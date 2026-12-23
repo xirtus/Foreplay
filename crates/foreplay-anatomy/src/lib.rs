@@ -61,21 +61,22 @@
 use core::fmt;
 
 pub mod dna;
+mod fascia;
 pub mod kinematics;
 pub mod landmarks;
+mod math;
+mod muscles;
+pub mod pelvic_system;
 pub mod pose;
 pub mod rigged;
-pub mod soa;
 mod skeleton;
 mod skin;
-mod muscles;
-mod fascia;
-mod math;
+pub mod soa;
 mod validate;
 
 pub use dna::{AnatomyDna, MorphPreset};
 pub use landmarks::{LANDMARK_DEFS, LandmarkDef, LandmarkId, landmark_name};
-pub use soa::{AnatomyAsset, AnatomyArrays, AnatomyHeader, ArrayRole};
+pub use soa::{AnatomyArrays, AnatomyAsset, AnatomyHeader, ArrayRole};
 /// Shared data-contract name requested by the integration brief.  `AnatomyAsset`
 /// is an owning aligned blob handle (not itself `#[repr(C)]`); its fixed
 /// records live in `soa` and every array in the blob is `#[repr(C)]` + Pod +
@@ -145,7 +146,10 @@ impl fmt::Display for AnatomyError {
                 write!(f, "DNA field {field} invalid: {reason}")
             }
             AnatomyError::BlobTooShort { len, need } => {
-                write!(f, "anatomy blob too short: {len} bytes, need at least {need}")
+                write!(
+                    f,
+                    "anatomy blob too short: {len} bytes, need at least {need}"
+                )
             }
             AnatomyError::BadMagic => write!(f, "not a foreplay-anatomy blob (bad magic)"),
             AnatomyError::UnsupportedVersion { found, supported } => write!(
