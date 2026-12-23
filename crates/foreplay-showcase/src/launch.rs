@@ -36,6 +36,8 @@ pub struct LaunchOptions {
     /// Frame budget for dynamic resolution; `None` = fixed resolution.
     pub budget_ms: Option<f32>,
     pub bench_frames: u32,
+    /// Still captures: this many frames of each view at 24 a second, instead of one picture.
+    pub film_frames: u32,
     /// Gameplay plugins switched on (`None` = all of them).
     pub plugins: Option<Vec<String>>,
 }
@@ -55,6 +57,7 @@ impl Default for LaunchOptions {
             render_scale: 1.0,
             budget_ms: Some(1000.0 / 60.0),
             bench_frames: 0,
+            film_frames: 0,
             plugins: None,
         }
     }
@@ -80,6 +83,7 @@ impl LaunchOptions {
                 "--spawn" => { self.spawn = val(i); i += 1; }
                 "--scale" => { self.render_scale = val(i).parse().expect("--scale"); i += 1; }
                 "--budget-ms" => { self.budget_ms = Some(val(i).parse().expect("--budget-ms")); i += 1; }
+                "--film" => { self.film_frames = val(i).parse().expect("--film"); i += 1; }
                 "--fixed-res" => self.budget_ms = None,
                 "--bench" => { self.bench_frames = val(i).parse().expect("--bench"); i += 1; }
                 // read by play::weather::WeatherSystem::from_args
@@ -224,6 +228,17 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
             continue;
         }
         let t = std::time::Instant::now();
+        if o.film_frames > 0 {
+            let start = view.time;
+            let mut view = view;
+            for k in 0..o.film_frames {
+                view.time = start + k as f32 / 24.0;
+                let path = dir.join(format!("{}-{k:04}.png", view.name));
+                r.render(&view, w, h, o.supersample).save(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            }
+            eprintln!("[launch] {} frames of {} in {:?}", o.film_frames, view.name, t.elapsed());
+            continue;
+        }
         let img = r.render(&view, w, h, o.supersample);
         let path = dir.join(format!("{}.png", view.name));
         img.save(&path).map_err(|e| format!("{}: {e}", path.display()))?;

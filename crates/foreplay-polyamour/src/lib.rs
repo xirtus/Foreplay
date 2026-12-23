@@ -23,6 +23,10 @@ pub mod constraint_graph;
 pub mod convex_decompose;
 pub mod convex_hull;
 pub mod curve_animate;
+pub mod dome_kit;
+pub mod dome_landmarks;
+#[cfg(test)]
+mod dome_tests;
 pub mod extrude;
 pub mod fhda_interface;
 pub mod fracture_asset;
@@ -32,6 +36,10 @@ pub mod geo_detail;
 mod geo_fingerprint;
 pub mod glue_spread;
 pub mod instance_attrs;
+pub mod gothic;
+pub mod gothic_landmarks;
+#[cfg(test)]
+mod gothic_tests;
 pub mod iron_glass;
 pub mod iron_glass_landmarks;
 pub mod sf_fair_landmarks;
@@ -41,6 +49,7 @@ mod iron_glass_tests;
 pub mod io;
 pub mod kinefx;
 pub mod kinefx_retarget;
+pub mod knotwork;
 pub mod live_bakers;
 pub mod live_link;
 pub mod mesh;
@@ -125,13 +134,16 @@ pub mod dc_lincoln_memorial;
 pub mod nyc_liberty_figure;
 pub mod nyc_statue_of_liberty;
 pub mod dc_lincoln_statue;
+pub mod dc_supreme_court;
 pub mod us_landmarks;
+pub mod us_letters;
 pub mod winding;
 #[cfg(test)]
 mod wrangle_core_tests;
 pub mod wrangle_exec;
 pub mod wrangle_geo;
 pub mod wrangle_math;
+pub mod wall_relief;
 pub mod wrangle_vm;
 
 pub use arbor_geometry::*;
