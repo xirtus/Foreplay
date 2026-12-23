@@ -98,17 +98,54 @@ fn vs_falls(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     return o;
 }
 
+// One size of falling clump, `wide` by `long` metres. Free fall would stretch a pattern fixed at
+// the lip into ever longer strings; real water keeps breaking up instead, so clumps keep their
+// length and a finer set takes over as the water speeds up (as in Neptune's falls). Each clump is
+// a comet: a round, dense head that hits the air, and a thin veil trailing above it.
+fn comets(q: vec2f) -> f32 {
+    let i = floor(q);
+    var sum = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let c = i + vec2f(f32(x), f32(y));
+            let r = vec2f(h2(c), h2(c + vec2f(37.0, 91.0)));
+            let e = q - c - r;
+            // later-born water is above: the tail
+            let along = select(e.y * 2.1, e.y * 0.95, e.y > 0.0);
+            let across = e.x * mix(1.25, 0.95, clamp(e.y, 0.0, 1.0));
+            let m = max(1.0 - along * along - across * across, 0.0);
+            sum += m * m * (0.55 + 0.45 * r.x);
+        }
+    }
+    // overlapping clumps run into one another softly
+    return 1.0 - exp(-1.5 * sum);
+}
+fn clumps(at: vec2f, speed: f32, wide: f32, long: f32, w: vec2f) -> f32 {
+    let lod = max(log2(speed / long), 0.0);
+    let k = floor(lod);
+    let t = smoothstep(0.2, 0.8, lod - k);
+    let per = exp2(k);
+    let x = at.x / wide;
+    let one = comets(vec2f(x + k * 17.31, at.y * per));
+    let two = comets(vec2f(x + (k + 1.0) * 17.31, at.y * per * 2.0));
+    let fine = max(w.x / wide, w.y * per);
+    return mix(mix(one, two, t), 0.5, smoothstep(0.3, 0.9, fine));
+}
+
 // How much water passes here, about 0..1.
 fn water(l0: f32, born: f32, tau: f32, seed: f32, w: vec2f) -> f32 {
-    // strands wander sideways a little more the longer they have been in the air
-    let wander = (noise(vec2f(l0 * 0.9 + seed, born * 1.9)) - 0.5) * 0.7 * smoothstep(0.0, 1.2, tau);
-    let q = vec2f(l0 + wander + seed * 17.0, born);
-    let surge = octave(q, vec2f(0.38, 0.8), w);
-    let ropes = octave(q, vec2f(1.5, 2.4), w);
-    let strands = octave(q, vec2f(4.7, 7.0), w);
-    let threads = octave(q, vec2f(13.0, 19.0), w);
-    let drops = octave(q, vec2f(34.0, 60.0), w);
-    return surge * 0.27 + ropes * 0.27 + strands * 0.23 + threads * 0.15 + drops * 0.08;
+    let speed = p.look.y * tau + 2.0;
+    // the sheet wanders sideways as it falls, more the longer it has been in the air
+    let air = smoothstep(0.0, 1.0, tau);
+    let bend = noise(vec2f(l0 * 0.6 + seed, born * 1.3 + tau * 0.7)) - 0.5;
+    let curl = noise(vec2f(l0 * 2.3 + seed, born * 4.0 + tau * 2.0)) - 0.5;
+    let q = vec2f(l0 + (bend * 1.1 + curl * 0.35) * air + seed * 17.0, born + curl * 0.05 * air);
+    let surge = octave(q, vec2f(0.33, 0.7), w);
+    let billows = clumps(q, speed, 1.5, 5.5, w);
+    let lumps = clumps(q + 5.3, speed, 0.5, 2.2, w);
+    let crumbs = clumps(q + 9.1, speed, 0.16, 0.8, w);
+    let grain = octave(q, vec2f(30.0, speed * 5.0), w);
+    return surge * 0.28 + billows * 0.32 + lumps * 0.22 + crumbs * 0.12 + grain * 0.06;
 }
 
 fn sun_reach(q: vec3f) -> f32 {
@@ -146,7 +183,7 @@ fn fs_falls(i: VOut) -> @location(0) vec4f {
     let flow = clamp(i.lip.y * 0.6, 0.0, 1.0);
     let broken = p.look.z * smoothstep(0.05, 1.1, air) * (1.0 - 0.45 * flow);
     let gate = mix(0.31, 0.49, broken) + layer * 0.11;
-    var a = smoothstep(gate, gate + 0.20, d);
+    var a = smoothstep(gate, gate + 0.27, d);
     // ragged sides, so neighbouring lips run into one another
     let ragged = abs(i.flow.z) + (d - 0.5) * 1.3;
     a *= 1.0 - smoothstep(0.62, 1.0, ragged);
@@ -169,7 +206,7 @@ fn fs_falls(i: VOut) -> @location(0) vec4f {
     // aerated water: sunlight wanders inside it, so it is lit nearly all round, with the
     // strands shading one another
     let wrap = clamp(dot(i.normal, s) * 0.55 + 0.45, 0.0, 1.0);
-    let relief = clamp(0.62 + (d - toward) * 4.0, 0.08, 1.3);
+    let relief = clamp(0.62 + (d - toward) * 2.2, 0.2, 1.15);
     let hollow = mix(0.34, 1.0, smoothstep(gate, gate + 0.36, d));
     let view = normalize(f.eye.xyz - i.world);
     let glow = pow(clamp(dot(-view, s), 0.0, 1.0), 6.0) * (1.0 - a) * 0.8;
