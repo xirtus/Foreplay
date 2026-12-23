@@ -282,7 +282,7 @@ mod tests {
                 .iter()
                 .all(|(_, w)| (w.iter().sum::<f32>() - 1.0).abs() < 1e-3)
         );
-        for speed in [1.4, 5.0, 12.0] {
+        for speed in [1.4, 5.0, 14.0] {
             let mut w = r.walker(Vec3::ZERO, 0.0);
             let mut out = vec![Vec3::ZERO; r.camel.points.len()];
             for _ in 0..900 {
