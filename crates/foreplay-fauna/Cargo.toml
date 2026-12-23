@@ -1,0 +1,16 @@
+[package]
+name = "foreplay-fauna"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Animals grown from measurements: bones, muscles, coat, and a walk that finds its footing"
+
+[dependencies]
+bevy_math = { workspace = true }
+
+[dev-dependencies]
+image = { workspace = true }
+
+[lints]
+workspace = true

@@ -43,6 +43,10 @@ pub fn look(f: F, trim: &Trim) -> Look {
         F::Fascia => Look { bump: 0.05, bump_size: 0.0007, ..m(trim.seats, 0.0, 0.52) },
         F::FasciaDark => Look { bump: 0.05, bump_size: 0.0007, ..m(trim.carpet.map(|c| c * 0.55), 0.0, 0.50) },
         F::Titanium => m([0.46, 0.40, 0.34], 1.0, 0.28),
+        F::GlowBlue => Look { glow: Vec3::new(0.45, 1.6, 4.2), ..m([0.10, 0.20, 0.30], 0.0, 0.3) },
+        F::GlowAmber => Look { glow: Vec3::new(3.4, 1.15, 0.10), ..m([0.30, 0.12, 0.02], 0.0, 0.3) },
+        F::GlowRed => Look { glow: Vec3::new(3.2, 0.10, 0.06), ..m([0.30, 0.02, 0.02], 0.0, 0.3) },
+        F::GlowGreen => Look { glow: Vec3::new(0.25, 2.6, 0.55), ..m([0.03, 0.25, 0.06], 0.0, 0.3) },
     }
 }
 
@@ -63,7 +67,7 @@ fn covering(name: &str, finish: F, k: Look) -> Look {
     if finish == F::Leather && name.contains("woven") {
         return Look { cover: Cover::Hopsack, rough: 0.95, ..k };
     }
-    if finish == F::Carpet && ["dash", "door casing", "steering", "horn", "handle"].iter().any(|w| name.contains(w)) {
+    if finish == F::Carpet && ["dash", "door casing", "steering", "horn", "handle", "vinyl"].iter().any(|w| name.contains(w)) {
         return Look { cover: Cover::Leather, rough: 0.55, ..k };
     }
     // dials are lit from behind

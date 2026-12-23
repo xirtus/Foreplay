@@ -11,8 +11,9 @@ use bevy_math::{Mat3, Vec2, Vec3};
 use foreplay_people::{LivingSkin, Person, basis::Basis, living::SkinVertex};
 use foreplay_persona::face_detail::{RegionSample, SkinLook, fbm, skin_albedo, worley2};
 use foreplay_persona::face_space::{EyeGlobe, vertex_normals};
-use foreplay_persona::people_bridge::{PeopleFace, face_rig, people_face, people_face_styled, people_hair, people_params};
-use foreplay_persona::scalp_hair::{GrownStrand, HairOpacityMap, brow_colour, shade_hair};
+use foreplay_persona::people_bridge::{PeopleFace, face_rig, people_face, hair_part, people_face_styled, people_hair_styled, people_params, scalp};
+use foreplay_persona::haircut::CutPlan;
+use foreplay_persona::scalp_hair::{HairStyle, GrownStrand, HairOpacityMap, brow_colour, hair_under_hair, shade_hair};
 use foreplay_persona::skin_shading::{
     DepthMap, SkinLight, SkinPoint, aces, ambient_occlusion, encode_srgb, ggx, shade_eye, shade_skin,
 };
@@ -238,6 +239,9 @@ struct Mats<'a> {
     mean: &'static [[f32; 3]],
     seed: u32,
     hair: Vec3,
+    part: f32,
+    cut: Option<CutPlan>,
+    ears: Vec<f32>,
 }
 
 impl Mats<'_> {
@@ -433,8 +437,9 @@ pub fn shoot_dressed(s: &Subject, shot: &Shot, garb: &[Garb]) -> Vec<u8> {
         all_t.extend(g.tris.iter().map(|t| t.map(|i| i + k)));
     }
     let ao = ambient_occlusion(&all, &all_n, &all_t, mid, half, &vec![true; all.len()], 40, 1024);
+    let params = s.look.clone().unwrap_or_else(|| people_params(s.person));
     let hair: Vec<GrownStrand> = if s.hair_strands > 0 {
-        people_hair(s.person, &skin, s.hair_strands)
+        people_hair_styled(s.person, &skin, s.hair_strands, &params)
     } else {
         Vec::new()
     };
@@ -445,7 +450,11 @@ pub fn shoot_dressed(s: &Subject, shot: &Shot, garb: &[Garb]) -> Vec<u8> {
         let dense = |res: usize| 0.000_07 * 1.5 * k * res as f32 / (2.0 * half);
         [(lights[0].dir, 1024), (Vec3::new(0.15, 1.0, 0.35).normalize(), 512)].map(|(d, res)| HairOpacityMap::build(&hair, d, crown, half, res, dense(res)))
     });
-    let params = s.look.clone().unwrap_or_else(|| people_params(s.person));
+    // The same cut that `people_hair_styled` grows.
+    let cut = match params.hair {
+        HairStyle::Cut(c) => Some(c.plan().varied(s.person.recipe.seed as u32)),
+        _ => None,
+    };
     let mats = Mats {
         s,
         look: s.living.look(),
@@ -463,6 +472,9 @@ pub fn shoot_dressed(s: &Subject, shot: &Shot, garb: &[Garb]) -> Vec<u8> {
         mean: &Basis::builtin().base,
         seed: params.seed,
         hair: params.hair_colour,
+        part: cut.as_ref().map_or_else(|| hair_part(s.person), |c| c.part.map_or(9.0, |p| p / 3.5)),
+        cut,
+        ears: scalp().ears(),
     };
     let pr: Vec<_> = fine.pos.iter().map(|&p| cam.project(p, w, h)).collect();
     let eyes: Vec<(Vec<Option<Vec3>>, Vec<[u32; 3]>)> = face
@@ -705,16 +717,23 @@ fn skin_pixel(m: &Mats, fine: &Fine, tris: &[[u32; 3]], hit: &Hit, cam: &Camera,
     albedo *= Vec3::ONE.lerp(Vec3::new(0.86, 0.90, 1.0) * (1.0 + 0.14 * net), 0.75 * drained);
     // Veins: the skin over them takes the red out.
     albedo *= Vec3::ONE.lerp(Vec3::new(0.70, 0.86, 0.90), 0.55 * vein.tint);
-    // Hair roots close over the scalp.
+    // More hair under the hair, where the strands let the skin through.
+    let mut scalp = 0.0;
     if s.hair_strands > 0 {
-        let scalp = at(&|i| f32::from(u8::from(s.living.region(i) == SkinRegion::Scalp)));
-        albedo = albedo.lerp(m.hair * 0.35, 0.85 * scalp);
+        let (hair, hidden) = hair_under_hair(q, m.hair, m.part, m.seed, px * 100.0);
+        let (hair, hidden) = match &m.cut {
+            Some(c) => c.under(q, (hair, hidden), m.hair, m.seed, px * 100.0),
+            None => (hair, hidden),
+        };
+        scalp = hidden * (1.0 - at(&|i| m.ears[i]));
+        albedo = albedo.lerp(hair, scalp);
     }
     // Water between beads soaks and darkens the surface a little.
     let w = w0;
     albedo *= 1.0 - 0.10 * w.film;
     let nail = 0.0_f32;
     let rough = (0.50 - 0.05 * r.face - 0.05 * nail) * (1.0 - 0.45 * w.film);
+    let rough = rough + (0.85 - rough) * scalp;
     let pt = SkinPoint {
         p,
         n,

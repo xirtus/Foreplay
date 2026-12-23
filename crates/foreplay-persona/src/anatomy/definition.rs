@@ -385,8 +385,47 @@ pub fn muscle_cover(body: &[Vec3], muscles: &[DefinitionMuscle]) -> Vec<Vec<(u8,
         .collect()
 }
 
+/// How much forearm muscle there still is at `p`: all of it below the elbow,
+/// none in the last third, where only tendons run on to the wrist. Without
+/// this the muscles end in a step above the wrist. 1 away from the forearms.
+fn forearm_belly(p: Vec3, arms: &[[Vec3; 2]; 2]) -> f32 {
+    arms.iter()
+        .map(|&[elbow, wrist]| {
+            let bone = wrist - elbow;
+            let t = (p - elbow).dot(bone) / bone.length_squared();
+            let near = (p - elbow - bone * t).length() < 0.12;
+            // GUESS: ends by eye, from where the bellies turn to tendon.
+            if near && t < 1.4 { 1.0 - smoothstep(0.22, 0.66, t) } else { 1.0 }
+        })
+        .fold(1.0, f32::min)
+}
+
+/// The same for the lower leg: the relief is softer there, and gone where
+/// the calf runs into the heel tendon, or it ends in a step above the ankle.
+fn calf_belly(p: Vec3, legs: &[[Vec3; 2]; 2]) -> f32 {
+    legs.iter()
+        .map(|&[knee, ankle]| {
+            let bone = ankle - knee;
+            let t = (p - knee).dot(bone) / bone.length_squared();
+            let near = (p - knee - bone * t).length() < 0.15;
+            // GUESS: strength and ends by eye.
+            if near && (0.0..1.4).contains(&t) {
+                (1.0 - 0.45 * smoothstep(0.0, 0.15, t)) * (1.0 - smoothstep(0.3, 0.62, t))
+            } else {
+                1.0
+            }
+        })
+        .fold(1.0, f32::min)
+}
+
 /// Grows (or wastes) single muscles under the skin.
-fn grow_muscles(body: &mut [Vec3], faces: &[[u32; 3]], muscles: &[DefinitionMuscle], sizes: &[[f32; 2]; MUSCLES]) {
+fn grow_muscles(
+    body: &mut [Vec3],
+    faces: &[[u32; 3]],
+    muscles: &[DefinitionMuscle],
+    sizes: &[[f32; 2]; MUSCLES],
+    forearms: &[[Vec3; 2]; 2],
+) {
     let raw: Vec<f32> = body
         .iter()
         .map(|&p| {
@@ -410,6 +449,7 @@ fn grow_muscles(body: &mut [Vec3], faces: &[[u32; 3]], muscles: &[DefinitionMusc
                     *o = o.max(step * m.cover(p));
                 }
             }
+            on[Muscle::Forearms as usize].iter_mut().for_each(|w| *w *= forearm_belly(p, forearms));
             on.iter().flatten().zip(sizes.iter().flatten()).map(|(a, b)| a * b).sum()
         })
         .collect();
@@ -427,15 +467,17 @@ fn grow_muscles(body: &mut [Vec3], faces: &[[u32; 3]], muscles: &[DefinitionMusc
 /// Panics if the rig lacks MHR's body joints.
 #[must_use]
 pub fn sculpt_definition(body: &mut [Vec3], faces: &[[u32; 3]], rig: &PersonaRig, joints: &[Vec3], params: DefinitionParams) -> Vec<f32> {
+    let j = |n: &str| joints[rig.joint(n).expect("MHR joint")];
+    let forearms = [[j("l_lowarm"), j("l_wrist")], [j("r_lowarm"), j("r_wrist")]];
+    let shins = [[j("l_lowleg"), j("l_talocrural")], [j("r_lowleg"), j("r_talocrural")]];
     let mut muscles = definition_muscles(rig, joints, body, faces, params.muscle, params.female);
     if params.sizes != [[0.0; 2]; MUSCLES] {
-        grow_muscles(body, faces, &muscles, &params.sizes);
+        grow_muscles(body, faces, &muscles, &params.sizes, &forearms);
         muscles = definition_muscles(rig, joints, body, faces, params.muscle, params.female);
         for m in &mut muscles {
             m.radii.y *= (1.0 + 0.22 * params.sizes[m.group() as usize][m.side()]).max(0.4);
         }
     }
-    let j = |n: &str| joints[rig.joint(n).expect("MHR joint")];
     // Nearest-bone regions.
     let mut segs = vec![
         Seg { a: j("root"), b: j("c_spine1"), region: Region::Torso },
@@ -513,6 +555,9 @@ pub fn sculpt_definition(body: &mut [Vec3], faces: &[[u32; 3]], rig: &PersonaRig
                 *r *= smoothstep(0.05, 0.13, d.length());
             }
         }
+    }
+    for (r, p) in relief.iter_mut().zip(body.iter()) {
+        *r *= forearm_belly(*p, &forearms) * calf_belly(*p, &shins);
     }
     for (i, p) in body.iter_mut().enumerate() {
         let r = relief[i].clamp(-0.006, 0.005);

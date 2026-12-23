@@ -100,6 +100,8 @@ pub enum Deed {
     Circle(Who),
     Strike(Who),
     Shoot(Who),
+    /// Throws itself out of the way: `go` says to where.
+    Dodge(Who),
     Hide,
     Flee,
     /// Shouts to its own side, or for help.
@@ -116,6 +118,10 @@ pub struct Order {
     pub deed: Deed,
     pub go: Option<Vec3>,
     pub run: bool,
+    /// As fast as it can, down to `spare`.
+    pub sprint: bool,
+    /// Stamina it means to keep for what comes after, from 0 to 1.
+    pub spare: f32,
     pub face: Option<Vec3>,
 }
 
@@ -123,6 +129,8 @@ const STAND: Order = Order {
     deed: Deed::Stand,
     go: None,
     run: false,
+    sprint: false,
+    spare: 0.0,
     face: None,
 };
 
@@ -178,6 +186,13 @@ pub struct Character {
     /// From 0 to 1.
     pub bold: f32,
     pub hunger: f32,
+    /// Breath left for sprinting, climbing and rolling, from 0 to 1. The game
+    /// keeps it, if its bodies tire.
+    pub stamina: f32,
+    /// Stamina a dodge takes. `None` for those who cannot.
+    pub dodge: Option<f32>,
+    /// The next corner of its way, when the game finds ways by itself.
+    pub via: Option<Vec3>,
     /// Seconds until a lost enemy is forgotten.
     pub memory: f32,
     pub leader: Option<Who>,
@@ -228,6 +243,9 @@ impl Character {
             range: 0.0,
             bold: 0.5,
             hunger: 0.5,
+            stamina: 1.0,
+            dodge: None,
+            via: None,
             memory: 25.0,
             leader: None,
             round: vec![at],
@@ -271,9 +289,20 @@ impl Character {
         self
     }
 
+    /// Can throw itself out of the way for this much stamina.
+    pub fn nimble(mut self, cost: f32) -> Self {
+        self.dodge = Some(cost);
+        self
+    }
+
     /// Whom it is after or afraid of.
     pub fn foe(&self) -> Option<&Foe> {
         self.foe.as_ref()
+    }
+
+    /// Where it hides, or means to.
+    pub fn cover(&self) -> Option<Vec3> {
+        self.cover
     }
 
     fn eye(&self) -> Vec3 {
@@ -317,6 +346,14 @@ impl Cast {
         who
     }
 
+    /// Somebody new in an old place, who knows nothing of what was before.
+    pub fn renew(&mut self, who: Who, c: Character) {
+        let last = self.all.len() - 1;
+        self.add(c);
+        self.all.swap_remove(who as usize);
+        debug_assert_eq!(self.all.len(), last + 1);
+    }
+
     /// These two sides fight, or one eats the other.
     pub fn enemies(&mut self, a: u8, b: u8) {
         self.hostile.push((a, b));
@@ -355,6 +392,53 @@ impl Cast {
             from,
             when: self.now,
         });
+    }
+
+    /// Lets a character know where an enemy is, as if somebody had pointed.
+    pub fn tell(&mut self, who: Who, foe: Who, at: Vec3) {
+        let now = self.now;
+        let c = &mut self.all[who as usize];
+        c.foe = Some(Foe {
+            who: foe,
+            at,
+            when: now,
+            sure: 1.0,
+            seen_now: c.foe.is_some_and(|f| f.who == foe && f.seen_now),
+        });
+        c.next = now;
+    }
+
+    /// What it is doing and what moved it to, in a few words: the task, then
+    /// the facts that weighed most.
+    pub fn thought(&self, who: Who) -> String {
+        let b = &self.all[who as usize].brain;
+        let Some(d) = b.doing() else {
+            return "nothing".into();
+        };
+        let mut out = b.mind().tasks[d.task.0 as usize].name.clone();
+        let mut sep = ": ";
+        for r in self
+            .why(who)
+            .iter()
+            // What let it, as well as what drew it or held it back.
+            .filter(|r| {
+                if r.gate {
+                    r.value > 0.5 && r.gives > 0.5
+                } else {
+                    r.gives.abs() > 0.02
+                }
+            })
+            .take(3)
+        {
+            out += sep;
+            out += &if r.gate {
+                r.fact.clone()
+            } else {
+                format!("{} {:+.2}", r.fact, r.gives)
+            };
+            sep = ", ";
+        }
+        out
     }
 
     /// Gives a character another role, keeping what it knows.
@@ -629,6 +713,16 @@ impl Cast {
             }
         };
         let pressed = now - c.hurt_at < 4.0;
+        // It hears the shot and sees where the gun points.
+        let shot_at = c.foe.filter(|f| f.seen_now).is_some_and(|f| {
+            let o = &self.all[f.who as usize];
+            let line = (c.at - o.at).with_y(0.0).normalize_or_zero();
+            o.face.with_y(0.0).normalize_or_zero().dot(line) > 0.995
+                && self
+                    .sounds
+                    .iter()
+                    .any(|s| s.noise == Noise::Bang && s.from == Some(f.who) && now - s.when < 0.4)
+        });
         let cover = if fights && c.foe.is_some() && (pressed || c.health < 0.5) {
             // Stays with a good spot.
             let threat = c.foe.map_or(c.at, |f| f.at + Vec3::Y * 1.6);
@@ -663,6 +757,10 @@ impl Cast {
             }),
         );
         b.set(f.hunger, c.hunger);
+        b.set(f.tired, 1.0 - c.stamina);
+        let close = turn.is_offensive() && turn != CombatRoleToken::SuppressRanged;
+        b.set(f.turn, u8::from(close && c.range > 0.0).into());
+        b.set(f.shot_at, u8::from(shot_at || now - c.hurt_at < 0.5).into());
         b.set(f.astray, leader.map_or(0.0, |l| l.1.distance(c.at)));
         let in_reach = gap <= c.reach * 1.15;
         let can_shoot = c.range > 0.0 && gap <= c.range && !in_reach;
@@ -684,6 +782,9 @@ impl Cast {
             }
             if turn.is_offensive() && can_shoot {
                 look.offer(t.shoot, target, &[]);
+            }
+            if c.dodge.is_some_and(|cost| c.stamina > cost + 0.1) {
+                look.offer(t.dodge, target, &[]);
             }
             if cover.is_some() {
                 look.offer(t.hide, 0, &[]);
@@ -723,6 +824,7 @@ impl Cast {
                     go: to,
                     run: false,
                     face: to,
+                    ..STAND
                 }
             }
             Some(d) if d == t.search => {
@@ -736,6 +838,7 @@ impl Cast {
                     go: to,
                     run: since < 4.0,
                     face: None,
+                    ..STAND
                 }
             }
             Some(d) if d == t.chase => Order {
@@ -743,6 +846,7 @@ impl Cast {
                 go: foe_at,
                 run: true,
                 face: foe_at,
+                ..STAND
             },
             Some(d) if d == t.circle => {
                 let to = foe_at.map(|p| {
@@ -759,6 +863,7 @@ impl Cast {
                     go: to,
                     run: false,
                     face: foe_at,
+                    ..STAND
                 }
             }
             Some(d) if d == t.strike => Order {
@@ -766,30 +871,52 @@ impl Cast {
                 go: None,
                 run: false,
                 face: foe_at,
+                ..STAND
             },
             Some(d) if d == t.shoot => Order {
                 deed: Deed::Shoot(target),
                 go: None,
                 run: false,
                 face: foe_at,
+                ..STAND
             },
+            Some(d) if d == t.dodge => {
+                // Across the line of fire, towards cover if there is some.
+                let out = foe_at.map_or(-c.face, |p| p - c.at).with_y(0.0);
+                let across = Vec3::new(-out.z, 0.0, out.x).normalize_or(Vec3::X);
+                let side = match c.cover {
+                    Some(p) => (p - c.at).dot(across).signum(),
+                    None if ((now * 0.4) as u32).is_multiple_of(2) => turned,
+                    None => -turned,
+                };
+                Order {
+                    deed: Deed::Dodge(target),
+                    go: Some(c.at + across * side * 3.2),
+                    run: true,
+                    face: foe_at,
+                    ..STAND
+                }
+            }
             Some(d) if d == t.hide => Order {
                 deed: Deed::Hide,
                 go: c.cover,
                 run: true,
                 face: foe_at,
+                ..STAND
             },
             Some(d) if d == t.flee => Order {
                 deed: Deed::Flee,
                 go: away,
                 run: true,
                 face: None,
+                ..STAND
             },
             Some(d) if d == t.call => Order {
                 deed: Deed::Call,
                 go: None,
                 run: false,
                 face: foe_at,
+                ..STAND
             },
             Some(d) if d == t.follow => {
                 let (l, at) = leader.unwrap_or((me, c.at));
@@ -801,6 +928,7 @@ impl Cast {
                     go: (gap > 3.0).then_some(at + side),
                     run: gap > 9.0,
                     face: None,
+                    ..STAND
                 }
             }
             Some(d) if d == t.eat => Order {
@@ -808,12 +936,14 @@ impl Cast {
                 go: None,
                 run: false,
                 face: None,
+                ..STAND
             },
             Some(_) => Order {
                 deed: Deed::Walk,
                 go: (c.at.xz().distance(post.xz()) > 1.0).then_some(post),
                 run: false,
                 face: None,
+                ..STAND
             },
             None => STAND,
         };
@@ -824,6 +954,15 @@ impl Cast {
                 Deed::Stand
             };
         }
+        // What it still needs its breath for.
+        (order.sprint, order.spare) = match order.deed {
+            Deed::Flee => (true, 0.0),
+            Deed::Hide => (true, 0.1),
+            Deed::Chase(_) => (gap > 9.0, 0.4 - 0.2 * c.bold),
+            Deed::Search => (order.run && gap > 15.0, 0.5),
+            Deed::Follow(_) => (order.run, 0.3),
+            _ => (false, 0.3),
+        };
         c.order = order;
         if started && order.deed == Deed::Call {
             let (at, side_foe) = (foe_at.unwrap_or(c.at), known.then_some(target));
@@ -844,7 +983,7 @@ impl Cast {
             self.all[me as usize].velocity = Vec3::ZERO;
             return;
         };
-        let next = ground.way(c.at, go);
+        let next = c.via.unwrap_or_else(|| ground.way(c.at, go));
         let to = (next - c.at).with_y(0.0);
         let limp = if c.health < 0.35 { 0.7 } else { 1.0 };
         let speed = if c.order.run { c.run } else { c.walk } * limp;
@@ -911,6 +1050,9 @@ struct Facts {
     danger: FactId,
     hunger: FactId,
     astray: FactId,
+    tired: FactId,
+    turn: FactId,
+    shot_at: FactId,
 }
 
 #[derive(Debug)]
@@ -927,6 +1069,7 @@ struct Tasks {
     flee: TaskId,
     call: TaskId,
     follow: TaskId,
+    dodge: TaskId,
 }
 
 /// The mind behind a role, to read, change or save. Give a changed one back
@@ -1004,6 +1147,9 @@ fn grow(role: Role) -> RoleMind {
         danger: m.fact("danger"),
         hunger: m.fact("hungry"),
         astray: m.scaled("far from the leader", 0.0, 20.0),
+        tired: m.fact("out of breath"),
+        turn: m.fact("its turn to strike"),
+        shot_at: m.fact("shot at"),
     };
     let (line, less) = (|| Curve::LINE, || Curve::LESS);
     let brave = matches!(role, Role::Fighter | Role::Companion);
@@ -1088,6 +1234,9 @@ fn grow(role: Role) -> RoleMind {
                 .base(0.55)
                 .pull(0.3, f.gap, Curve::Power(0.5))
                 .pull(0.1, f.bold, line())
+                .pull(0.3, f.turn, line())
+                // Hangs back to breathe, though not at once.
+                .pull(-0.45, f.tired, Curve::Power(2.0))
                 .gate(f.known, line())
                 .gate(f.seen, line()),
         )),
@@ -1139,6 +1288,19 @@ fn grow(role: Role) -> RoleMind {
         }),
         flee: m.task(flee),
         call: m.task(call),
+        dodge: m.task(if brave {
+            Task::new("dodge")
+                .base(1.15)
+                .pull(-0.6, f.tired, line())
+                .pull(-0.2, f.bold, line())
+                .gate(f.shot_at, line())
+                .to_the_end()
+                .step("roll", Some(0.9))
+                .tiring(0.5, 1, 5.0)
+                .priority(2)
+        } else {
+            Task::new("dodge").weight(0.0)
+        }),
         follow: m.task(if role == Role::Companion {
             Task::new("follow")
                 .base(0.3)

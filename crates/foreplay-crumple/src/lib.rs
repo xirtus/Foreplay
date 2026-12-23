@@ -32,6 +32,7 @@ pub mod vehicle;
 pub(crate) mod wedge;
 pub(crate) mod chassis;
 pub(crate) mod damask_cabin;
+pub(crate) mod muscle;
 pub(crate) mod hardtop;
 pub(crate) mod works;
 
@@ -85,6 +86,7 @@ garage! {
     gauze
     damask
     damask_v2
+    damask_time
     denim
     gingham
     gingham_v2
@@ -98,6 +100,7 @@ garage! {
     madras
     batik
     moleskin
+    cretonne
 }
 
 /// One vehicle with its gear part way out: `k` = 0 stowed, 1 at work.

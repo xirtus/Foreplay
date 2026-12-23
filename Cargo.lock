@@ -2042,6 +2042,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-fauna"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "image",
+]
+
+[[package]]
 name = "foreplay-flame"
 version = "1.1.0"
 dependencies = [
@@ -2183,6 +2191,7 @@ dependencies = [
  "foreplay-flora",
  "foreplay-hometown",
  "foreplay-polyamour",
+ "foreplay-rumple",
  "image",
  "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=944192b)",
  "serde",
@@ -2421,6 +2430,7 @@ dependencies = [
  "foreplay-ir",
  "foreplay-people",
  "foreplay-persona",
+ "foreplay-rumple",
  "gltf",
  "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=316e1f7cba4b2082f26c083a7bdd2e7c7ca0548f)",
  "rayon",
@@ -2528,6 +2538,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-rumple"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+]
+
+[[package]]
 name = "foreplay-sand"
 version = "1.1.0"
 dependencies = [
@@ -2567,6 +2584,7 @@ dependencies = [
 name = "foreplay-showcase"
 version = "1.1.0"
 dependencies = [
+ "ash",
  "bevy_math",
  "bytemuck",
  "foreplay-abilities",
@@ -2576,6 +2594,7 @@ dependencies = [
  "foreplay-caves",
  "foreplay-core",
  "foreplay-crumple",
+ "foreplay-eris",
  "foreplay-fps",
  "foreplay-gameplay",
  "foreplay-iguazu",
