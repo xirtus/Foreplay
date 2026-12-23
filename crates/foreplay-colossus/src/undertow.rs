@@ -9,7 +9,7 @@
 use crate::flesh::{Hide, Lump, cells, noise};
 use crate::mesh::{Part, Skinned};
 use crate::skeleton::Skeleton;
-use bevy_math::{Quat, Vec3};
+use bevy_math::Vec3;
 
 fn v(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)
@@ -70,6 +70,12 @@ fn tail_thick(t: f32) -> f32 {
 }
 
 impl Undertow {
+    /// Its skeleton alone.
+    #[must_use]
+    pub fn bones() -> (Skeleton, Joints) {
+        bones()
+    }
+
     /// Sculpts it. `cell` is the fineness of the hide in metres: 0.35 shows folds and scutes,
     /// 0.8 is quick.
     #[must_use]
@@ -342,13 +348,12 @@ fn flesh(j: &Joints) -> Vec<Lump> {
             o.push(l(joint, foot, tip, 0.60, 0.20).melt(0.7));
         }
     }
-    for (n, side) in SIDES.into_iter().enumerate() {
+    for side in SIDES {
         for k in 0..6 {
             let [a, b, c] = frill(k).map(|p| mirror(p, side));
             o.push(l(j.neck[usize::from(k < 3)], a, b, 0.85, 0.55).melt(1.2));
             o.push(l(j.neck[usize::from(k < 3)], b, c, 0.55, 0.16).melt(0.4));
         }
-        let _ = n;
     }
     o
 }
@@ -493,12 +498,6 @@ fn gills(j: &Joints) -> Vec<Lump> {
         }
     }
     o
-}
-
-/// Turn that carries direction `a` to direction `b`.
-#[must_use]
-pub fn towards(a: Vec3, b: Vec3) -> Quat {
-    Quat::from_rotation_arc(a.normalize_or(Vec3::X), b.normalize_or(Vec3::X))
 }
 
 #[cfg(test)]

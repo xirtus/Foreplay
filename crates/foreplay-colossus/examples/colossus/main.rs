@@ -15,6 +15,7 @@ use foreplay_colossus::flesh::Hide;
 use foreplay_colossus::mesh::Skinned;
 use foreplay_colossus::skeleton::Pose;
 use foreplay_colossus::undertow::Undertow;
+use foreplay_colossus::walk::{Mood, Walk};
 use foreplay_tessera_scatter::{ScatterLod, ScatterPrototype, ScatterVertex};
 use render::{Options, Quality, Renderer, Res, Sun, View, look};
 use std::time::Instant;
@@ -46,6 +47,10 @@ fn main() -> Res<()> {
         pose.turn[u.joints.jaw] = Quat::from_rotation_z(-0.42);
         pose.turn[u.joints.head] = Quat::from_rotation_z(0.10);
         pose.turn[u.joints.neck[0]] = Quat::from_rotation_z(0.12);
+    }
+    if let Some(t) = std::env::var("WALK").ok().and_then(|t| t.parse::<f32>().ok()) {
+        pose = Walk::default().pose(&u, t, Mood { roar: 0.1, ..Mood::default() }, |_, _| 0.0);
+        pose.at.x -= Walk::default().speed * t;
     }
     let moves = pose.moves(&u.skeleton);
     let t = Instant::now();

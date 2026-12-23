@@ -9,3 +9,4 @@ pub mod flesh;
 pub mod mesh;
 pub mod skeleton;
 pub mod undertow;
+pub mod walk;
