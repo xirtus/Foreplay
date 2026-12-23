@@ -114,6 +114,13 @@ pub mod skyline_guggenheim;
 pub mod skyline_kit;
 pub mod temple;
 pub mod white_house;
+pub mod us_stone;
+pub mod dc_washington_monument;
+pub mod dc_lincoln_memorial;
+pub mod nyc_liberty_figure;
+pub mod nyc_statue_of_liberty;
+pub mod dc_lincoln_statue;
+pub mod us_landmarks;
 pub mod winding;
 #[cfg(test)]
 mod wrangle_core_tests;

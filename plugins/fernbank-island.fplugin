@@ -20,6 +20,7 @@
     "crates/foreplay-showcase/src/rocktex.rs",
     "crates/foreplay-showcase/src/views.rs",
     "crates/foreplay-showcase/src/wild.rs",
+    "crates/foreplay-showcase/src/ledge.rs",
     "crates/foreplay-showcase/src/mapview.rs",
     "crates/foreplay-showcase/src/noise.rs",
     "crates/foreplay-showcase/src/mesh.rs",

@@ -34,3 +34,6 @@ cargo run --release -p foreplay-homestead --example house_pictures -- OUT corner
 # three swings of a wrecking ball
 cargo run --release -p foreplay-homestead --example house_pictures -- OUT hit --smash 3.6 --grass 400
 ```
+
+`DressOptions::age` (`--age`) runs from 0, new, to 1, tired. Paint rubs off where hands, shoes and
+weather reach, and from 0.4 on the oak floors are old wide boards, each one different.

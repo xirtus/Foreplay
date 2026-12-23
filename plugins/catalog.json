@@ -259,7 +259,7 @@
     "id": "causeway-roads",
     "name": "Causeway road surfaces: asphalt, pavement and dirt, stone by stone",
     "category": "terrain",
-    "summary": "Roads grown from how they are built and worn. Traffic load polishes, ruts and tires the road; a spring-net solver runs cold cracks, alligator cracks and mud plates; loose pieces leave potholes; wheels sweep loose stone into berms; rain fills the low places. road_skin (WGSL) gives height, colour and roughness of single stones, bitumen, worn paint, sealed cracks, broomed concrete and tyre prints with no repeating tile. Tessera draws the loose stones, grass and leaves; an Iguazu wheel digs, throws the road's own stones and raises dust with a closed count. Road::contact gives a tyre height, slope, water, looseness and grip. Land lays a gravel road or a BMX trail on hills and routes that TerrainForge formed, with puddles where the land holds them; bank cuts the rock of a road cut as one volume in the hill, with beds, joints, ledges and overhangs.",
+    "summary": "Roads grown from how they are built and worn. Traffic load polishes, ruts and tires the road; a spring-net solver runs cold cracks, alligator cracks and mud plates; loose pieces leave potholes; wheels sweep loose stone into berms; rain fills the low places. road_skin (WGSL) gives height, colour and roughness of single stones, bitumen, worn paint, sealed cracks, broomed concrete and tyre prints with no repeating tile. Tessera draws the loose stones, grass and leaves; an Iguazu wheel digs, throws the road's own stones and raises dust with a closed count. Road::contact gives a tyre height, slope, water, looseness and grip. Land lays a gravel road or a BMX trail on hills and routes that TerrainForge formed, with puddles where the land holds them; bank cuts the rock of a road cut as one volume in the hill, with beds, joints, ledges and overhangs. lay_trails draws TerrainForge's small paths: bike trails with a ridden line and tyre prints, animal paths with hoof prints and flattened grass, two-rut tracks and climbs.",
     "status": "experimental",
     "crate": "foreplay-causeway",
     "paths": [
@@ -473,6 +473,42 @@
     "notes": ""
   },
   {
+    "id": "face-studio",
+    "name": "Face Studio",
+    "category": "character",
+    "summary": "A window to shape a Persona face with the mouse: drag, pull out or pin 48 face points, both sides together or one alone, estrogen, testosterone, age, body fat and muscle sliders, every face slider with search, expressions played by the face's own muscles, undo, and saving as a small text file. Also in Persona Studio's Face tab. FaceStudio and StudioWorker in foreplay-persona draw it without a window.",
+    "status": "experimental",
+    "crate": "foreplay-face-studio",
+    "paths": [
+      "crates/foreplay-face-studio",
+      "crates/foreplay-persona/src/face_studio.rs"
+    ],
+    "entry": [
+      "FaceStudioPanel",
+      "FaceStudio",
+      "StudioWorker",
+      "FaceDraft"
+    ],
+    "used_by": [
+      "foreplay-editor"
+    ],
+    "controls": {},
+    "depends": [
+      "persona-people"
+    ],
+    "tags": [
+      "character",
+      "persona",
+      "tool"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [
+      "docs/people/face-controls.md"
+    ],
+    "repo": "",
+    "notes": "Run: cargo run --release -p foreplay-face-studio. The panel is GPL-3.0-only, the drawing behind it MPL-2.0. Best with assets/persona/mhr_lod0_face.pssp (scripts/persona/fetch_mhr.sh lod0); without it the game mesh is drawn."
+  },
+  {
     "id": "fernbank-island",
     "name": "Fernbank Island level",
     "category": "world",
@@ -494,6 +530,7 @@
       "crates/foreplay-showcase/src/rocktex.rs",
       "crates/foreplay-showcase/src/views.rs",
       "crates/foreplay-showcase/src/wild.rs",
+      "crates/foreplay-showcase/src/ledge.rs",
       "crates/foreplay-showcase/src/mapview.rs",
       "crates/foreplay-showcase/src/noise.rs",
       "crates/foreplay-showcase/src/mesh.rs",

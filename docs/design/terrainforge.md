@@ -24,6 +24,8 @@ let map = MapConfig { seed: 7, size_m: 800.0, ..MapConfig::new(MapPlace::Highlan
 
 The ledges and dirt jumps need cells of about 0.25 m; on a 1 m grid the trails and roads are there but the ledges are coarse. Growing a 2048 by 2048 map takes about 20 seconds on four cores, so a game grows it once and keeps the result, as `crates/foreplay-showcase/src/wild.rs` does under a name made from `landform::cook_id()`. Pictures: `cargo run --release -p foreplay-terrain --example terrainshot -- map-highland roads out.png 2048 1600`.
 
+A coarse map gets its ledges as shapes of their own instead: `crates/foreplay-showcase/src/ledge.rs` grows shelves up Trail Island's escarpment and its bare rock walls, each in reach of the one it grew from (`Shelf::reaches`), draws them as broken rock and gives gameplay the same shapes to stand on (`Shelf::blocks`).
+
 ## Research and design decisions
 
 | Reference | What Foreplay can use |

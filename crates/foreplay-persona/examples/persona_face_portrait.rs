@@ -466,7 +466,7 @@ fn main() {
             params.frown = both(m.corrugator);
             params.squint = both(m.orbicularis_oculi);
         }
-        let mouth = mouth.pose_tongue(&mean_cm, &head, act.as_ref().map_or(0.0, |m| m.tongue_out));
+        let mouth = mouth.pose_tongue(&mean_cm, &head, &act.unwrap_or_default());
         let faces = r.visible_faces(&head);
         let (pos, t) = match (&detail, &lod1) {
             (Some(d), Some(l1)) => {
