@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Pictures of a house: `house_pictures OUT_DIR VIEW[,VIEW...] [--form ranch] [--seed N]
-//! [--size WxH] [--spp N] [--street] [--smash SECONDS] [--age 0..1]`. Views: street, corner, back, cut, plan, and rooms by name such as
+//! [--size WxH] [--spp N] [--street] [--smash SECONDS] [--age 0..1]`. Views: street, corner, bed, back, cut, plan, and rooms by name such as
 //! `living`, `kitchen`, `hall`, `dining`, `bedroom`, `bathroom`, `office`, `landing`.
 
 use bevy_math::{Vec3, Vec4};
@@ -289,6 +289,13 @@ fn view(b: &Building, name: &str) -> View {
             Vec3::new(hi[0] + 7.5, lo[1] - 11.0, 2.4),
             Vec3::new(c.x + 1.0, lo[1] + 1.5, top * 0.55),
             52.0,
+            vec![],
+        ),
+        "bed" => open(
+            // kneeling at the flower bed
+            Vec3::new(hi[0] - 0.2, lo[1] - 3.3, 1.05),
+            Vec3::new(hi[0] - 2.3, lo[1] - 0.7, 0.15),
+            54.0,
             vec![],
         ),
         "hit" => open(
@@ -1150,7 +1157,8 @@ fn smooth(
                     }
                 }
             }
-            trust * (b / k).sqrt() + 0.13 * a / k + 1e-4
+            // light without the sun can average a little below nothing
+            trust * (b / k).sqrt() + 0.13 * f32::max(a, 0.0) / k + 1e-4
         });
         let mut to = vec![(Vec3::ZERO, 0.0); w * h];
         rows(&mut to, w, &|x, y| {

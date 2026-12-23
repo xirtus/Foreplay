@@ -2113,7 +2113,7 @@ dependencies = [
  "foreplay-hometown",
  "foreplay-polyamour",
  "image",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=bb158c7)",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=944192b)",
  "serde",
 ]
 
@@ -2472,6 +2472,7 @@ dependencies = [
  "foreplay-rpg",
  "foreplay-skin",
  "foreplay-terrain",
+ "foreplay-tessera-scatter",
  "foreplay-tryst",
  "gltf",
  "image",
@@ -2594,6 +2595,7 @@ dependencies = [
  "foreplay-persona",
  "foreplay-polyamour",
  "foreplay-quarry",
+ "foreplay-terrain",
  "image",
  "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=944192b)",
  "pollster",
@@ -3602,14 +3604,6 @@ dependencies = [
 name = "matsynth"
 version = "0.1.0"
 source = "git+https://github.com/xirtus/Matsynth?rev=b2a2a9a#b2a2a9aa176b3aae912707e0d222b3fd107bd945"
-dependencies = [
- "image",
-]
-
-[[package]]
-name = "matsynth"
-version = "0.1.0"
-source = "git+https://github.com/xirtus/Matsynth?rev=bb158c7#bb158c7c736028873dd4eb83db3e93cfe7e6bdf5"
 dependencies = [
  "image",
 ]
