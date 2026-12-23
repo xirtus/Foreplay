@@ -318,6 +318,13 @@ pub fn zwinger(s: &ZwingerSpec) -> Result<BuildingModel, ClassicalError> {
     for (sx, sz) in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
         pavilion(&mut m, v3(sx * px, 0.0, sz * pz), v2(ph, ph), [terrace, upper], false, st);
         copper_roof(&mut m, v3(sx * px, upper + 1.2, sz * pz), v2(ph + 0.3, ph + 0.3), [(3.4, 1.6), (1.6, 2.4)]);
+        let b = m.bears;
+        m.bears = false;
+        for (k, (dx, dz)) in [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)].iter().enumerate() {
+            let fig = m.shape(crate::dome_kit::statue(2.0, k as u32), st);
+            m.stand(fig, v3(sx * px + dx * (ph - 0.3), upper + 1.05, sz * pz + dz * (ph - 0.3)), dx.atan2(*dz));
+        }
+        m.bears = b;
     }
 
     // the four curved galleries, to the Wallpavillon (north-west, -x) and Glockenspielpavillon
@@ -354,6 +361,26 @@ pub fn zwinger(s: &ZwingerSpec) -> Result<BuildingModel, ClassicalError> {
     }
     let kz = -hw - depth * 0.5;
     pavilion(&mut m, v3(0.0, 0.0, kz), v2(gate, gate), [terrace, upper], true, st);
+    // paired columns on every face of the gate, both storeys, and figures on the parapet's corners
+    for side in 0..4 {
+        let a = FRAC_PI_2 * f64::from(side);
+        let (out, along) = (v3(a.sin(), 0.0, a.cos()), v3(a.cos(), 0.0, -a.sin()));
+        for u in [-gate + 0.75, -gate + 1.85, gate - 1.85, gate - 0.75] {
+            let at = v3(0.0, 0.0, kz) + out * (gate + 0.55) + along * u;
+            m.storey = 0;
+            column(&mut m, at, 0.36, terrace - 1.4, st);
+            m.storey = 1;
+            column(&mut m, at.with_y(terrace), 0.34, upper - terrace - 1.4, st);
+        }
+        let b = m.bears;
+        m.bears = false;
+        let fig = m.shape(crate::dome_kit::statue(2.2, side as u32), st);
+        for u in [-gate + 0.3, gate - 0.3] {
+            m.stand(fig, v3(0.0, upper + 1.05, kz) + out * (gate - 0.3) + along * u, a);
+        }
+        m.bears = b;
+    }
+    m.storey = 0;
     // the crown: drum, onion of copper, gilt crown
     let b = m.bears;
     let top = upper + 1.2;

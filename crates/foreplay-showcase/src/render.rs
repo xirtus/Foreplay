@@ -548,6 +548,8 @@ pub struct Renderer {
     /// (In a cell: the frame is encoded through a shared borrow.)
     /// Loose drops of the clear falls, made the first time they are chosen.
     clear_drops: Option<std::cell::RefCell<foreplay_tryst::falls::FallsRenderer>>,
+    /// The simulated falls, likewise.
+    thread_falls: Option<std::cell::RefCell<foreplay_tryst::falls::FallsRenderer>>,
     tryst_spray: Option<std::cell::RefCell<crate::tryst::TrystSpray>>,
     tryst_floor: Option<std::cell::RefCell<crate::tryst_floor::TrystFloor>>,
     /// What the player chose; the parts above are made when first chosen.
@@ -1305,6 +1307,7 @@ impl Renderer {
         Self {
             falls_fx,
             clear_drops: None,
+            thread_falls: None,
             tryst_spray: None,
             tryst_floor: None,
             graphics: crate::settings::GraphicsSettings::default(),
@@ -1440,9 +1443,13 @@ impl Renderer {
         }
         if let Some(fx) = &mut self.falls_fx {
             fx.set_spray(want.spray);
-            fx.set_clear(want.falls == Falls::Clear);
+            fx.set_clear(matches!(want.falls, Falls::Clear | Falls::Threads), want.falls == Falls::Threads);
+            if want.falls == Falls::Threads {
+                let threads = self.thread_falls.get_or_insert_with(|| std::cell::RefCell::new(crate::tryst::threads(&self.device, &self.queue, &fx.lips)));
+                threads.get_mut().look.drops = crate::tryst::clear_drop_count(want.spray) / 2;
+            }
             if want.falls == Falls::Clear {
-                let drops = self.clear_drops.get_or_insert_with(|| std::cell::RefCell::new(crate::tryst::clear_drops(&self.device, &fx.lips)));
+                let drops = self.clear_drops.get_or_insert_with(|| std::cell::RefCell::new(crate::tryst::clear_drops(&self.device, &self.queue, &fx.lips)));
                 drops.get_mut().look.drops = crate::tryst::clear_drop_count(want.spray);
             }
         }
@@ -2135,7 +2142,12 @@ impl Renderer {
             (fx, ff)
         });
         let mut enc = this.device.create_command_encoder(&Default::default());
-        let clear_drops = this.clear_drops.as_ref().filter(|_| falls_frame.is_some() && this.graphics.falls == crate::settings::Falls::Clear);
+        let clear_drops = match this.graphics.falls {
+            crate::settings::Falls::Clear => this.clear_drops.as_ref(),
+            crate::settings::Falls::Threads => this.thread_falls.as_ref(),
+            _ => None,
+        }
+        .filter(|_| falls_frame.is_some());
         if let Some(d) = clear_drops {
             let frame = crate::tryst::frame(viewm, proj, view.eye, view.fov_deg, iw, ih, near, &env, view.time);
             let sun = foreplay_tryst::falls::SunMap { depth: &this.shadow_layers[0], sampler: &this.sampler_shadow, matrix: shadow_mat, bias: 0.0015 };

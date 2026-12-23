@@ -5,8 +5,10 @@
 #![allow(clippy::approx_constant)] // a place 3.14 m behind the nose is not pi
 
 pub mod coarse;
+mod cockpit;
 pub mod cycles;
 pub mod deck;
+mod fascia;
 pub mod heavy;
 pub(crate) mod family;
 pub mod kit;
@@ -15,10 +17,12 @@ pub mod live;
 pub(crate) mod farm;
 pub(crate) mod ranch;
 pub(crate) mod outfit;
+mod poplin_cabin;
 pub mod rig;
 pub(crate) mod saloon;
 pub mod shape;
 pub mod solver;
+pub mod plush;
 pub mod stitch;
 pub mod strip;
 pub(crate) mod running;
@@ -86,6 +90,7 @@ garage! {
     melton
     madras
     batik
+    moleskin
 }
 
 /// One vehicle with its gear part way out: `k` = 0 stowed, 1 at work.

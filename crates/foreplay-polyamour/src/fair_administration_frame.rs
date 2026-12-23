@@ -13,14 +13,14 @@
 //! MISSING: the painting itself, the inscribed tablets, stairs and lifts, partitions of the
 //! offices, furniture.
 
-use crate::building_model::{BuildingModel, Storey, Stuff};
+use crate::building_model::{BuildingModel, Storey};
 use crate::classical::*;
 use crate::classical_column::stand_column;
 use crate::fair_court_administration::{AdministrationSpec, octagon, swell_line};
 use crate::fair_court_agriculture::drum;
 use crate::fair_court_halls::sheet;
 use crate::fair_court_kit::*;
-use crate::fair_frame::{BOARDS, Works};
+use crate::fair_frame::Works;
 use crate::iron_glass::railing;
 use bevy_math::{DVec2, DVec3};
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
@@ -433,24 +433,13 @@ pub(crate) fn frame(m: &mut BuildingModel, s: &AdministrationSpec) {
         w.cage(v3(c * f, 0.0, c * f), 0.0, &[-11.85 * f, 0.0, 10.45 * f], &[-11.85 * f, 0.0, 10.45 * f], &[y2 - 0.12, y2 + 12.3 * f], 0.26);
 
         // joists and boards of the offices
-        let deck = |w: &mut Works, x: [f64; 2], z: [f64; 2], y: f64| {
-            let n = ((x[1] - x[0]) * f / 2.4).round().max(1.0) as i32;
-            let step = (x[1] - x[0]) / f64::from(n);
-            for i in 0..n {
-                let a = x[0] + step * f64::from(i);
-                w.timber(g(a, y - 0.21 / f, z[0]), g(a, y - 0.21 / f, z[1]), 0.14, 0.30);
-                w.m.tint = BOARDS;
-                w.slab(g(a + step * 0.5, y, (z[0] + z[1]) * 0.5), 0.0, v2(step, z[1] - z[0]) * f, 0.06, Stuff::Timber);
-                w.m.tint = 0.0;
-            }
-        };
         for (n, &y) in floors.iter().enumerate() {
             for i in 0..4 {
                 for j in 0..4 {
                     if n < 3 && i == 0 && j == 0 {
                         continue;
                     }
-                    deck(&mut w, [ROWS[i], ROWS[i + 1]], [ROWS[j], ROWS[j + 1]], y);
+                    w.boards([ROWS[i], ROWS[i + 1]].map(|v| v * f), [ROWS[j], ROWS[j + 1]].map(|v| v * f), y * f, 0.30);
                 }
             }
         }

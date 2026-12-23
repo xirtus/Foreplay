@@ -361,6 +361,10 @@ impl Garage {
         let count = self.cars.len();
         for i in 0..count {
             let p = a + f * (4.0 + i as f32 * 3.6);
+            if let Some(s) = self.cars[i].shell() {
+                self.cars[i] = Vehicle::from_parts(s.pattern().clone(), p, yaw, world);
+                continue;
+            }
             let fresh = Vehicle::with_spec(self.cars[i].archetype, self.cars[i].spec, p, yaw, world);
             self.cars[i].pos = fresh.pos;
             self.cars[i].rot = fresh.rot;

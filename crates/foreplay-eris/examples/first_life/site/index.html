@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>First life</title>
+<meta name="claude:search" content="A live simulation of two creatures that wake in an empty place while their energy runs down. One keeps what it learns about shapes that restore or hurt it, the other forgets. People watch them side by side, change the speed and start new worlds.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#eef3ee,#121a1c);--ink:light-dark(#18231f,#e4ede6);--soft:light-dark(#55655e,#98aaa1);--line:light-dark(#c9d6cd,#2c3a3c);--good:light-dark(#1d7a4c,#5fd39a);--bad:light-dark(#b23a22,#ff8a6a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif;padding:24px clamp(16px,4vw,48px) 48px}
+h1{font-size:30px;line-height:1.15;margin:0 0 6px;font-weight:650}
+.lead{max-width:62ch;margin:0 0 18px;color:var(--soft)}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px}
+button{font:inherit;min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:6px;background:none;color:var(--ink);cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+button:focus-visible{outline:3px solid var(--good);outline-offset:2px}
+main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:32px}
+h2{font-size:19px;margin:0 0 8px}
+canvas{display:block;width:100%;aspect-ratio:1;border:1px solid var(--line);border-radius:6px}
+.level{display:grid;grid-template-columns:64px 1fr;align-items:center;gap:10px;margin-top:10px}
+.level i{height:12px;background:var(--line);border-radius:3px;overflow:hidden}
+.level b{display:block;height:100%;background:var(--good)}.level b.low{background:var(--bad)}
+.say{margin:12px 0 10px;min-height:48px}
+ul{list-style:none;margin:0;padding:0;font-size:15px}
+li{display:flex;align-items:center;gap:10px;padding:5px 0;border-top:1px solid var(--line);min-height:36px}
+li canvas{width:22px;height:22px;border:0;flex:none;border-radius:0}
+.soft{color:var(--soft)}
+@media(max-width:760px){main{grid-template-columns:1fr}}
+</style></head><body>
+<h1>First life</h1>
+<p class="lead">Both creatures wake in the same place and know one thing: they are running down. Nobody told them which shape is a battery. The left one keeps what it learns, the right one forgets everything at once.</p>
+<div class="bar"><button id="play" aria-pressed="false">Pause</button><button data-v="1">1×</button><button data-v="4" aria-pressed="true">4×</button><button data-v="16">16×</button><button id="again">New world</button></div>
+<main><section><h2>With memory</h2><canvas></canvas><div class="out"></div><ul></ul></section><section><h2>Without memory</h2><canvas></canvas><div class="out"></div><ul></ul></section></main>
+<script type="module">
+import init,{Life} from './first_life_page.js';
+const $=q=>[...document.querySelectorAll(q)],secs=$('main section'),probe=document.body.appendChild(document.createElement('i')),cv=n=>{probe.style.color=`var(${n})`;return getComputedStyle(probe).color};
+const names=['the round one','the square','the triangle','the star','the drop'],hues=[205,42,285,340,165];
+let lives=[],speed=4,playing=true,seed=4,trails=[[],[]];
+function shape(g,k,x,y,r,a=1){g.globalAlpha=a;g.fillStyle=`hsl(${hues[k]} 62% 52%)`;g.beginPath();
+ if(k==0)g.arc(x,y,r*.85,0,7);else if(k==1)g.rect(x-r*.75,y-r*.75,r*1.5,r*1.5);
+ else if(k==4){g.moveTo(x,y-r*1.1);g.quadraticCurveTo(x+r*1.3,y+r*.9,x,y+r*.9);g.quadraticCurveTo(x-r*1.3,y+r*.9,x,y-r*1.1)}
+ else{const n=k==2?3:10;for(let i=0;i<n;i++){const q=k==3&&i%2?.45:1.05,t=-Math.PI/2+i*2*Math.PI/n;g.lineTo(x+Math.cos(t)*r*q,y+Math.sin(t)*r*q)}}
+ g.fill();g.globalAlpha=1}
+function size(c){const d=devicePixelRatio||1,w=Math.round(c.clientWidth*d);if(c.width!=w)c.width=c.height=w;return[c.getContext('2d'),w,d]}
+function effect(k){const p=[];const say=(v,w)=>{if(Math.abs(v)>.02)p.push(v>0?`restores ${w}`:`costs ${w}`)};say(k[1],'energy');say(k[2],'the body');return p.length?p.join(', '):'does nothing'}
+const mins=s=>s<60?`${Math.floor(s)} s`:`${Math.floor(s/60)} min ${Math.floor(s%60)} s`;
+function thought(b){if(!b.alive)return`Ran out after ${mins(b.age)}.`;
+ const left=b.left<9000?`About ${mins(b.left)} left. `:'';
+ return left+({'go for what helps':`It knows ${names[b.target]??'something'} helps, and goes for it.`,'try something unknown':`It has never tried ${names[b.target]??'this'}. It might help.`,search:'It is looking for something, anything.',rest:'It feels fine and saves its energy.'}[b.doing]??'')}
+let shown=['',''];
+function draw(i){const s=JSON.parse(lives[i].state()),b=s.beings[0],sec=secs[i],[g,w,d]=size(sec.querySelector('canvas')),m=v=>(v+63)/126*w;
+ g.clearRect(0,0,w,w);const t=trails[i];if(b.alive)t.push([b.x,b.y]);if(t.length>900)t.shift();
+ g.strokeStyle=cv('--line');g.lineWidth=2*d;g.beginPath();t.forEach(p=>g.lineTo(m(p[0]),m(p[1])));g.stroke();
+ g.strokeStyle=cv('--soft');g.lineWidth=d;for(const p of b.places){g.beginPath();g.arc(m(p[0]),m(p[1]),w*.021,0,7);g.stroke()}
+ for(const q of s.things)if(q[3])shape(g,q[2],m(q[0]),m(q[1]),w*.013);
+ if(b.alive){g.strokeStyle=cv('--line');g.beginPath();g.arc(m(b.x),m(b.y),18/126*w,0,7);g.stroke()}
+ const r=w*.019;g.fillStyle=cv('--bg');g.strokeStyle=cv('--ink');g.lineWidth=2*d;g.beginPath();g.arc(m(b.x),m(b.y),r,0,7);g.fill();g.stroke();
+ g.fillStyle=b.alive?cv(b.energy<.3?'--bad':'--good'):cv('--line');g.beginPath();const a=Math.acos(1-2*b.energy);g.arc(m(b.x),m(b.y),r*.78,Math.PI/2-a,Math.PI/2+a);g.fill();
+ const lv=(n,v)=>`<div class="level"><span>${n}</span><i><b class="${v<.3?'low':''}" style="width:${v*100}%"></b></i></div>`;
+ sec.querySelector('.out').innerHTML=lv('Energy',b.energy)+lv('Body',b.body)+`<p class="say">${thought(b)}<br><span class="soft">Alive for ${mins(b.age)}</span></p>`;
+ const key=JSON.stringify(b.lore.map(k=>[k[0],effect(k)]));if(key!=shown[i]){shown[i]=key;const ul=sec.querySelector('ul');ul.innerHTML=b.lore.length?'':'<li class="soft">It knows nothing yet.</li>';if(i&&!b.lore.length)ul.innerHTML='<li class="soft">It remembers nothing.</li>';
+  for(const k of b.lore){const li=document.createElement('li'),c=document.createElement('canvas');c.width=c.height=44;shape(c.getContext('2d'),k[0],22,22,18);li.append(c,`${names[k[0]][0].toUpperCase()+names[k[0]].slice(1)} ${effect(k)}`);ul.append(li)}}
+ return b.alive}
+function born(){lives.forEach(l=>l.free());lives=[new Life(seed,1,true),new Life(seed,1,false)];trails=[[],[]];shown=['','']}
+await init();born();let last=performance.now(),carry=0;
+function frame(t){const dt=Math.min(.1,(t-last)/1000);last=t;if(playing){carry+=dt*speed;while(carry>=.05){lives.forEach(l=>l.step(.05));carry-=.05}}lives.forEach((_,i)=>draw(i));requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+$('[data-v]').forEach(b=>{b.setAttribute('aria-pressed',b.dataset.v==4);b.onclick=()=>{speed=+b.dataset.v;$('[data-v]').forEach(o=>o.setAttribute('aria-pressed',o==b))}});
+document.querySelector('#play').onclick=e=>{playing=!playing;e.target.textContent=playing?'Pause':'Play'};
+document.querySelector('#play').removeAttribute('aria-pressed');
+document.querySelector('#again').onclick=()=>{seed=1+Math.floor(Math.random()*1e6);born()};
+</script></body></html>

@@ -1993,6 +1993,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-eris"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "foreplay-ai",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "foreplay-export"
 version = "1.1.0"
 dependencies = [
@@ -2087,9 +2096,14 @@ name = "foreplay-gameplay"
 version = "1.1.0"
 dependencies = [
  "bevy_math",
+ "foreplay-causeway",
  "foreplay-core",
  "foreplay-crumple",
+ "foreplay-motion",
+ "foreplay-people",
+ "foreplay-persona",
  "foreplay-physics",
+ "image",
  "neptune 0.4.0",
  "oxide-mst",
 ]
@@ -2674,7 +2688,7 @@ dependencies = [
  "foreplay-people",
  "foreplay-persona",
  "image",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=8582ab0)",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=910d241)",
 ]
 
 [[package]]
@@ -3728,7 +3742,7 @@ dependencies = [
 [[package]]
 name = "matsynth"
 version = "0.1.0"
-source = "git+https://github.com/xirtus/Matsynth?rev=8582ab0#8582ab052a1de4f8f972ba2d635aefe83e709a4f"
+source = "git+https://github.com/xirtus/Matsynth?rev=910d241#910d241f09a1e1876f23e8c14463eb0b35b42606"
 dependencies = [
  "image",
 ]

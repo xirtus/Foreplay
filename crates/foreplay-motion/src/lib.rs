@@ -22,11 +22,15 @@
 //!   moved and turned by the game, cross-faded, like how our people move today.
 //! * [`joints`]: how far human ankles, toes and knees go; [`body`] keeps every
 //!   driven person inside that, whatever asked for the pose.
+//! * [`riding`]: astride a motorcycle or bicycle, from where its seat, grips
+//!   and pedals are.
 //! * [`comfort`]: which poses are easy and which hurt, per joint, as data for
 //!   any skeleton; the rest of the body helps a hand or foot pulled too far.
 //! * [`instinct`]: a small network that fills in the body between hands, feet
 //!   and head; `foreplay-rehearsal` trains it from a folder of animations.
 //! * [`metrics`]: foot skate, pops and turn behaviour as numbers.
+//!
+//! * [`swim`]: crawl, breaststroke, treading water and more, without clips.
 //!
 //! Units: metres, seconds, Y up, characters face +Z in their own frame.
 
@@ -43,9 +47,11 @@ pub mod instinct;
 pub mod joints;
 pub mod metrics;
 pub mod own;
+pub mod riding;
 pub mod runout;
 pub mod runtime;
 pub mod skeleton;
+pub mod swim;
 
 pub use bevy_math::{Quat, Vec3};
 

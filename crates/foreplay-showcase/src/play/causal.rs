@@ -513,12 +513,12 @@ impl CausalFields {
 
     /// White tyre smoke from a sliding tyre on a hard surface.
     pub fn tyre_smoke(&mut self, pos: Vec3, vel: Vec3, amount: f32) {
-        // four locked wheels call this about a hundred times a second, so most calls add nothing
-        let n = usize::from(self.rng.next_f32_unit() < 0.55 * amount);
+        // four locked wheels call this about a hundred times a second, so a wisp mostly adds nothing
+        let n = (2.2 * amount * amount + self.rng.next_f32_unit()) as usize;
         for _ in 0..n {
             let v = vel * 0.3 + rand_unit(&mut self.rng) * 0.4 + Vec3::Y * 0.5;
             let g = self.rng.next_range_f32(0.34, 0.42);
-            let a = (pos + Vec3::Y * 0.2, v, self.rng.next_range_f32(0.25, 0.45), [g, g, g], 0.025 + 0.035 * amount.min(1.0), CausalMaterialKind::Smoke, 0.7, 1.0, self.rng.next_range_f32(1.0, 2.2), 4.0, 0.0, 0.35);
+            let a = (pos + Vec3::Y * 0.2, v, self.rng.next_range_f32(0.25, 0.45), [g, g, g], 0.02 + 0.07 * amount.min(1.0), CausalMaterialKind::Smoke, 0.7, 1.0, self.rng.next_range_f32(1.0, 2.2) * (1.0 + amount), 4.0, 0.0, 0.35);
             self.spawn(Group::Fx, a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11);
         }
     }

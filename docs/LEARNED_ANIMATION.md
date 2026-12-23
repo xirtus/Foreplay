@@ -288,3 +288,15 @@ Search takes about 0.4 ms (18,132 rows, brute force) every third frame; a
 tree or the learned stage 2 is needed before crowds use it.
 
 Missing: slopes and stairs for the passers-by, motion that differs by mass and age.
+
+## Swimming
+
+`foreplay_motion::swim` makes front crawl, breaststroke, swimming under water,
+treading water and a flutter kick from paths of the hands and feet; no clips.
+`Swimmer::at(stroke, phase, climb, &mut moment)` gives any moment, `metres` and
+`seconds` how far and how long one loop goes. Its tests hold every joint inside
+the easy range of `comfort`, let no joint jump, and check that a crawler
+breathes above the water. In the showcase `play/hero/swimming.rs` picks the
+stroke by speed and fades between them. Look at it with
+`cargo run --release -p foreplay-showcase --example swim_stills -- OUT_DIR 2.6`
+(or `1.4`, `still`, `dive`).
