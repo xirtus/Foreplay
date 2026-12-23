@@ -16,6 +16,8 @@ use std::ops::Range;
 #[derive(Clone, Debug)]
 pub struct Eyeball {
     pub who: AnimalEye,
+    /// The bone it sits on.
+    pub bone: usize,
     pub at: Vec3,
     /// Where it looks, and which way is up for it.
     pub gaze: Vec3,
@@ -30,22 +32,26 @@ impl Eyeball {
     /// Middle, and the turn from the eye's own axes (z the gaze, y up) to the
     /// world, in this pose.
     pub fn posed(&self, rest: &[Vec3], pose: &Pose) -> (Vec3, Quat) {
-        let (turn, start) = pose.joints[bone::HEAD];
+        let (turn, start) = pose.joints[self.bone];
         let x = self.up.cross(self.gaze).normalize();
         let y = self.gaze.cross(x);
         let own = Quat::from_mat3(&bevy_math::Mat3::from_cols(x, y, self.gaze));
         (
-            start + turn * (self.at - rest[bone::HEAD]),
+            start + turn * (self.at - rest[self.bone]),
             (turn * own).normalize(),
         )
     }
 }
 
 /// How far from the gaze the rim of the lids is. `a` is 0 towards the nose,
-/// a quarter turn is up.
-fn rim(a: f32) -> f32 {
+/// a quarter turn is up. A heavy upper lid hangs lower.
+fn rim(a: f32, heavy: f32) -> f32 {
     let (s, c) = a.sin_cos();
-    let open: f32 = if s > 0.0 { 0.86 } else { 0.84 };
+    let open: f32 = if s > 0.0 {
+        0.86 - heavy
+    } else {
+        0.84 - 0.4 * heavy
+    };
     // An almond: two arcs that meet in the corners, the front one drawn out.
     let corner = if c > 0.0 { 1.32 } else { 1.20 };
     let high = s.abs();
@@ -76,6 +82,7 @@ impl Plan {
         let r = self.eye_radius;
         let [nose, up, gaze] = self.eye_axes(side);
         let round = |a: f32| nose * a.cos() + up * a.sin();
+        let heavy = if self.name == "dromedary" { 0.44 } else { 0.0 };
         // The skin of the head goes in under the lids.
         let skin = body.under.len();
         for v in &mut body.vertices[..skin] {
@@ -85,7 +92,7 @@ impl Plan {
             if high < -0.3 * r || d.length() > 3.0 * r {
                 continue;
             }
-            let edge = rim(d.dot(up).atan2(d.dot(nose))).sin();
+            let edge = rim(d.dot(up).atan2(d.dot(nose)), heavy).sin();
             if away < (edge + DIVE) * r {
                 let out = (d - gaze * high) / away.max(1e-6);
                 v.pos = at + out * away.min(0.8 * r) - gaze * 0.25 * r;
@@ -114,6 +121,7 @@ impl Plan {
         });
         body.eyes.push(Eyeball {
             who: self.sight,
+            bone: bone::HEAD,
             at,
             gaze,
             up,
@@ -123,7 +131,7 @@ impl Plan {
 
         // The lid: out of the eye over its wet rim, then back onto the head.
         let place = |a: f32, v: f32| {
-            let edge = rim(a);
+            let edge = rim(a, heavy);
             if v < RIM {
                 let d = round(a) * edge.sin() + gaze * edge.cos();
                 return at + d * r * (0.99 + 0.075 * v / RIM);
@@ -166,12 +174,12 @@ impl Plan {
             skin
         });
         // Lashes: out from the upper lid, and drooping.
-        let count = (self.lash() * 46.0 * fine) as u64;
+        let count = (self.lash()[0] * 46.0 * fine) as u64;
         for i in 0..count {
             let own = |k: u64| dice(self.seed + 31, i * 4 + k) - 0.5;
             let a = 0.35 + 2.45 * (i as f32 + own(0)) / count as f32;
             let root = place(a, RIM * (1.0 + 0.6 * own(1)));
-            let long = r * (0.45 + 0.45 * a.sin()) * (1.0 + 0.5 * own(2));
+            let long = r * self.lash()[1] * (0.45 + 0.45 * a.sin()) * (1.0 + 0.5 * own(2));
             let way = (gaze + round(a) * 0.55 + nose * 0.5 * own(3)).normalize();
             Self::sheet(body, 1, 5, false, |u, v| {
                 let bend = Vec3::NEG_Y * 0.55 * v * v;
@@ -185,12 +193,14 @@ impl Plan {
         }
     }
 
-    /// How many lashes, 1 for a horse.
-    fn lash(&self) -> f32 {
-        match self.sight {
-            AnimalEye::Horse => 1.0,
-            AnimalEye::Deer => 0.9,
-            _ => 0.0,
+    /// How many lashes and how long, 1 for a horse.
+    fn lash(&self) -> [f32; 2] {
+        match (self.sight, self.name) {
+            // Two thick rows, against the sand.
+            (_, "dromedary") => [3.2, 2.1],
+            (AnimalEye::Horse, _) => [1.0; 2],
+            (AnimalEye::Deer, _) => [0.9, 1.0],
+            _ => [0.0; 2],
         }
     }
 }

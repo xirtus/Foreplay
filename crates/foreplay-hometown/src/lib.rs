@@ -2,11 +2,15 @@
 //! Hometown: whole buildings as data, with everything that is really inside them.
 
 pub mod assembly;
+#[cfg(feature = "block")]
+pub mod block;
 pub mod charges;
 #[cfg(feature = "collapse")]
 mod chips;
 #[cfg(feature = "collapse")]
 pub mod creature;
+#[cfg(feature = "collapse")]
+pub mod creature_skin;
 pub mod edit;
 pub mod frame;
 #[cfg(feature = "collapse")]

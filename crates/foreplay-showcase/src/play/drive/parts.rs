@@ -4,6 +4,8 @@
 //! Working a car out takes some ten seconds, so that is done once, beside the game, and kept in a
 //! file; the cars appear on the shoulder of the coast road as they get ready.
 
+use super::airbag::{self, Bag};
+use super::cracks::{self, Web};
 use super::{Garage, spot_on};
 use crate::layout::{Layout, RoadKind};
 use crate::mesh::{Mesh, Vertex, mat};
@@ -13,6 +15,7 @@ use foreplay_crumple::cycles::{CYCLES, Goes, Stand};
 use foreplay_crumple::kit::{Car, Finish, Trim};
 use foreplay_crumple::live::{Pattern, Scrap, Skin};
 use foreplay_crumple::{CARS, live};
+use foreplay_gameplay::vehicle::seat;
 use foreplay_gameplay::vehicle::shell::Shell;
 use foreplay_gameplay::{Vehicle, WorldQuery};
 use std::path::{Path, PathBuf};
@@ -409,10 +412,30 @@ pub struct PartsSkin {
     body: Vec<(Goes, Pair)>,
     /// With their tyres, and without.
     wheels: [[Pair; 2]; 4],
+    /// What turns with the steering, and the middle of it.
+    helm: Pair,
+    boss: Vec3,
+    pushed: Vec3,
+    webs: Vec<Web>,
+    cracks: Option<Arc<Mesh>>,
+    bags: Vec<Bag>,
+    /// The cloth as it lies in the end.
+    empty: Vec<Arc<Mesh>>,
     /// Panels that hang and swing, in the order of [`Shell::dangling`].
     dangling: Vec<Pair>,
     scraps: Vec<(Arc<Scrap>, Pair)>,
     under: Option<Arc<Mesh>>,
+}
+
+/// The parts that turn with the steering, the rim first.
+fn helm(pat: &Pattern) -> Option<Vec<usize>> {
+    let rim = pat.parts.iter().position(|p| p.name == "steering wheel rim" || p.name == "steering wheel")?;
+    let r = |k: usize| &pat.skin.points[pat.parts[k].points.start as usize..pat.parts[k].points.end as usize];
+    let (lo, hi) = r(rim).iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+    // what belongs to it and lies within it
+    let within = |k: &usize| r(*k).iter().all(|p| p.cmpge(lo - 0.05).all() && p.cmple(hi + 0.05).all());
+    let mine = (0..pat.parts.len()).filter(|k| *k != rim && pat.parts[*k].body == pat.parts[rim].body && seat::turns(&pat.parts[*k].name)).filter(within);
+    Some(std::iter::once(rim).chain(mine).collect())
 }
 
 /// The dark under a car: a soft patch in the frame of its footprint, one metre to a side.
@@ -438,6 +461,12 @@ fn shade() -> Mesh {
 }
 
 impl PartsSkin {
+    /// How far the steering wheel is from where it was built (frame of the car).
+    #[must_use]
+    pub fn wheel_pushed(&self) -> Vec3 {
+        self.pushed
+    }
+
     /// How many ticks of folding the mesh is behind; none if it cannot wait.
     #[must_use]
     pub fn behind(&self, shell: &Shell) -> Option<u32> {
@@ -465,7 +494,26 @@ impl PartsSkin {
             self.revision = Some(shell.revision());
             let (points, normals) = shell.skin(pos, rot);
             let hangs = |k: &usize| shell.dangling().iter().any(|d| d.bodies.contains(&pat.parts[*k].body));
-            let own = |k: &usize| pat.parts[*k].wheel.is_none() && shell.wreck().drawn(*k) && !hangs(k);
+            let wheel = helm(pat).filter(|_| car.cockpit().is_some() && car.ride().is_none());
+            let turns = |k: &usize| wheel.as_ref().is_some_and(|w| w.contains(k));
+            let own = |k: &usize| pat.parts[*k].wheel.is_none() && shell.wreck().drawn(*k) && !hangs(k) && !turns(k);
+            if let Some(w) = &wheel {
+                let r = &pat.parts[w[0]].points;
+                let rim = &points[r.start as usize..r.end as usize];
+                self.boss = rim.iter().sum::<Vec3>() / rim.len() as f32;
+                let new = &pat.skin.points[r.start as usize..r.end as usize];
+                self.pushed = self.boss - (new.iter().sum::<Vec3>() / new.len() as f32 - shell.origin());
+                self.helm = Pair::new(pat, w.iter().copied().filter(|k| shell.wreck().drawn(*k) && !hangs(k)).map(share), None, &points, &normals, &pat.skin.tris, self.boss);
+            }
+            let seen = shell.wreck().cracks();
+            // a web that grows a little is not drawn anew
+            if seen.len() != self.webs.len() || seen.iter().zip(&self.webs).any(|(c, w)| c.size > 1.2 * w.of.size || c.at != w.of.at) {
+                self.webs = seen.iter().filter_map(|c| Web::new(pat, *c)).collect();
+            }
+            let there = (0..pat.parts.len()).any(|k| live::crack::laminated(&pat.parts[k].name) && own(&k));
+            self.cracks = (there && !self.webs.is_empty()).then(|| Arc::new(cracks::mesh(&self.webs, pat, &points)));
+            self.bags = car.cockpit().map_or_else(Vec::new, |c| airbag::bags(pat, &points, c.column()));
+            self.empty.clear();
             self.dangling = shell.dangling().iter().map(|d| Pair::new(pat, d.parts.iter().map(|k| *k as usize).filter(|k| shell.wreck().drawn(*k)).map(share), None, &points, &normals, &pat.skin.tris, Vec3::ZERO)).collect();
             let some = |goes: Goes| {
                 let left = match goes {
@@ -524,6 +572,26 @@ impl PartsSkin {
             // it turns in the frame of the drawing, the mesh is in that of the car
             pair.draw(frame * Mat4::from_rotation_translation(q, q * o + m - o), out);
         }
+        if let Some(c) = car.cockpit() {
+            let turn = Quat::from_axis_angle(c.column(), car.helm());
+            self.helm.draw(frame * Mat4::from_rotation_translation(turn, self.boss), out);
+        }
+        if let Some(mesh) = &self.cracks {
+            out.push(TexturedDraw { mesh: mesh.clone(), model: frame, albedo: PLAIN.clone(), normal: None, metal_rough: None, blend: true, wet: 0.0 });
+        }
+        if let Some(t) = car.airbags() {
+            let cloth = |mesh: Arc<Mesh>| TexturedDraw { mesh, model: frame, albedo: PLAIN.clone(), normal: None, metal_rough: None, blend: false, wet: 0.0 };
+            if t < airbag::LIES {
+                let head = car.cockpit().filter(|_| car.occupied).map(|c| c.eye() + rot.inverse() * car.lurch());
+                // the first bag is the driver's
+                out.extend(self.bags.iter().enumerate().map(|(k, b)| cloth(Arc::new(b.mesh(t, head.filter(|_| k == 0))))));
+            } else {
+                if self.empty.is_empty() {
+                    self.empty = self.bags.iter().map(|b| Arc::new(b.mesh(airbag::LIES, None))).collect();
+                }
+                out.extend(self.empty.iter().cloned().map(cloth));
+            }
+        }
         for (goes, pair) in &self.body {
             pair.draw(frame * car.part_place(*goes), out);
         }
@@ -539,6 +607,32 @@ pub fn shell_named(name: &str) -> Arc<Pattern> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_blow_on_the_windscreen_draws_a_web_within_the_glass() {
+        let p = shell_named("poplin");
+        let r = &p.parts.iter().find(|x| x.name == "windscreen").expect("glass").points;
+        let glass = &p.skin.points[r.start as usize..r.end as usize];
+        let at = glass.iter().sum::<Vec3>() / glass.len() as f32;
+        let from = std::time::Instant::now();
+        let web = Web::new(&p, live::crack::Crack { at, size: 0.5 }).expect("a web");
+        let m = cracks::mesh(&[web], &p, &p.skin.points);
+        println!("{} lines in {:?}", m.vertices.len() / 4, from.elapsed());
+        assert!((150..3000).contains(&(m.vertices.len() / 4)));
+        let far = m.vertices.iter().map(|v| Vec3::from(v.pos)).map(|v| glass.iter().map(|g| g.distance(v)).fold(f32::MAX, f32::min)).fold(0.0, f32::max);
+        assert!(far < 0.08, "{far} m off the glass");
+    }
+
+    #[test]
+    fn the_steering_wheel_is_told_from_its_column() {
+        for name in ["poplin", "denim", "twill"] {
+            let p = shell_named(name);
+            let turning: Vec<&str> = helm(&p).expect("a wheel").iter().map(|k| p.parts[*k].name.as_str()).collect();
+            println!("{name}: {turning:?}");
+            assert!(turning.len() > 1 && turning.len() < 14);
+            assert!(!turning.iter().any(|n| n.contains("column")));
+        }
+    }
 
     #[test]
     fn every_car_finds_a_place_apart_from_the_others_round_the_island() {
@@ -583,10 +677,45 @@ mod tests {
                     seen[i] = (seen[i].0.max(c.pos.y - from[i]), seen[i].1.max(c.up().y.clamp(-1.0, 1.0).acos().to_degrees()));
                 }
             }
-            println!("{names:?} {kmh} {seen:.2?}");
+            println!("{names:?} {kmh} {seen:.2?}, airbags {:?}", g.cars[0].airbags());
+            // only the saloon has any
+            assert_eq!(g.cars[0].airbags().is_some(), names[0] == 0);
             best = best.max(seen[0].0).max(seen[1].0);
         }
         assert!(best > 0.6, "{best} m");
+    }
+
+    /// One crash says little, the next km/h may throw a car twice as high: twelve of them do.
+    #[test]
+    fn cars_that_meet_jump_high_on_average_and_no_hood_stays_in_a_cabin() {
+        use rayon::prelude::*;
+        let lay = crate::play::world::test_layout();
+        let shell = shell_named("poplin");
+        let r: Vec<(f32, f32, f32)> = (0..12).into_par_iter().with_max_len(1).map(|k| {
+            let kmh = 62.0 + 4.0 * k as f32;
+            let world = crate::play::world::IslandWorld::new(lay);
+            let mut g = Garage::new();
+            for z in [0.0, 20.0] {
+                g.push(Vehicle::from_parts(shell.clone(), Vec3::new(0.0, 50.0, z), 0.0, &world), [1.0; 4]);
+            }
+            g.clash_course(lay, &world, kmh).expect("road");
+            let from = [0, 1].map(|i| g.cars[i].pos.y);
+            let (mut high, mut tilt) = (0.0f32, 0.0f32);
+            for _ in 0..240 {
+                g.step_120hz(None, &world);
+                for i in 0..2 {
+                    high = high.max(g.cars[i].pos.y - from[i]);
+                    tilt = tilt.max(g.cars[i].up().y.clamp(-1.0, 1.0).acos().to_degrees());
+                }
+            }
+            let deep = g.cars[0].shell().expect("parts").wreck().hood_in_cabin();
+            assert!(deep < 0.02, "{kmh} km/h: the hood is {deep} m in the cabin");
+            (kmh, high, tilt)
+        }).collect();
+        let n = r.len() as f32;
+        let (high, tilt) = (r.iter().map(|x| x.1).sum::<f32>() / n, r.iter().map(|x| x.2).sum::<f32>() / n);
+        println!("{high:.2} m and {tilt:.0} degrees on average: {r:.2?}");
+        assert!(high > 1.3, "only {high:.2} m on average");
     }
 
     #[test]

@@ -15,6 +15,7 @@ use crate::living::rng::Rng;
 use crate::living::story::{EventId, What};
 use crate::living::ways::Vice;
 use crate::living::world::{Purse, World};
+use serde::{Deserialize, Serialize};
 
 /// Two who said a time and a place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,7 +55,7 @@ pub struct Heart {
 }
 
 /// A child at home.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Kid {
     pub name: String,
     pub parents: [Id; 2],
@@ -71,7 +72,7 @@ impl Kid {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Funeral {
     pub who: Id,
     pub place: PlaceId,

@@ -510,7 +510,7 @@ impl IslandGame {
         // `parts:denim,tweed` and `parts_crash:..` name the cars
         let (spawn, names) = spawn.split_once(':').unwrap_or((spawn, ""));
         let base = match spawn {
-            "car" | "lineup" | "crash" | "parts" | "parts_crash" | "parts_clash" | "parts_seat" | "props_smash" | "explode" | "beach" | "ford" | "crawl" | "palms" | "lamps" => "harbor",
+            "car" | "lineup" | "crash" | "parts" | "parts_crash" | "parts_clash" | "parts_seat" | "parts_kick" | "props_smash" | "explode" | "beach" | "ford" | "crawl" | "palms" | "lamps" => "harbor",
             "skydive" => "lookout",
             "surf" => "surf_beach",
             "skate" | "skatepark" => "plaza",
@@ -644,6 +644,15 @@ impl IslandGame {
                 if let Some((p, face)) = garage.clash_course(lay, &world, 100.0) {
                     yaw = face.x.atan2(-face.z);
                     avatar.place(p, to_anim_yaw(yaw));
+                }
+            }
+            // an arm's length from the front door of a parked car, facing it
+            "parts_kick" => {
+                if let Some(c) = garage.cars.first() {
+                    let p = c.pos + c.rot * Vec3::new(c.spec.half_extents[0] + 0.75, 0.0, 0.35);
+                    let face = c.rot * Vec3::NEG_X;
+                    yaw = face.x.atan2(-face.z);
+                    avatar.place(p.with_y(world.height(p.x, p.z)), to_anim_yaw(yaw));
                 }
             }
             // the same, at the wheel of the one that goes straight on
@@ -1142,6 +1151,7 @@ impl IslandGame {
             if !indoors {
                 self.traverse.post_step(&mut self.avatar, &world, &ai);
             }
+            self.clear_of_cars(&world);
             if self.phys_push != Vec3::ZERO && !self.combat.fight.acting() {
                 // stagger steps: the body walks off the disturbance
                 let q = self.avatar.pos + self.phys_push * DT;
@@ -1214,8 +1224,9 @@ impl IslandGame {
         self.hero.set_seat(self.driving.and_then(|i| {
             let car = &self.garage.cars[i];
             car.cockpit().map(|c| {
+                let wheel = c.wheel + self.garage.wheel_pushed(i);
                 let ahead = car.lurch().dot(car.rot * Vec3::Z);
-                (Cockpit { recline: (c.recline - 1.1 * ahead).clamp(-0.6, 1.2), ..*c }, Quat::from_rotation_y(-self.seat(i).1) * car.rot)
+                (Cockpit { recline: (c.recline - 1.1 * ahead).clamp(-0.6, 1.2), turned: car.helm(), wheel, ..*c }, Quat::from_rotation_y(-self.seat(i).1) * car.rot)
             })
         }));
         self.wake_timer -= DT;
@@ -1253,6 +1264,13 @@ impl IslandGame {
                     car.bullet_hit(p, d, dmg);
                 }
             }
+            for b in &ce.car_blows {
+                if let Some(car) = self.garage.cars.get_mut(b.car)
+                    && let Some((at, _)) = car.struck(b.from, b.dir, b.reach, b.wide, b.joules, b.push)
+                {
+                    self.combat.car_struck(b, at);
+                }
+            }
             for (p, s, k) in &ce.causal {
                 self.causal.impulse(*p, *s, *k);
             }
@@ -1265,6 +1283,7 @@ impl IslandGame {
                 if !world.blocked(p, 0.3) {
                     self.avatar.pos = Vec3::new(p.x, p.y.max(world.height(p.x, p.z)), p.z);
                 }
+                self.clear_of_cars(&world);
             }
             if let Some(y) = ce.face_yaw {
                 self.avatar.yaw = y;
@@ -1360,6 +1379,27 @@ impl IslandGame {
                     e.take_hit(120.0 * s, 80.0, h.impulse.normalize_or(Vec3::Y));
                 }
             }
+        }
+    }
+
+    /// A car that stands or creeps is as solid as a wall to someone on foot; a faster one strikes
+    /// ([`Self::car_strikes`]).
+    fn clear_of_cars(&mut self, world: &IslandWorld) {
+        if self.driving.is_some() || self.skate.is_some() || !matches!(self.avatar.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch) {
+            return;
+        }
+        for c in &self.garage.cars {
+            if c.pos.distance_squared(self.avatar.pos) > 15.0 * 15.0 || c.vel.length_squared() > 2.5 * 2.5 {
+                continue;
+            }
+            let aside = c.step_aside(self.avatar.pos, 0.3);
+            let p = self.avatar.pos + aside;
+            if aside == Vec3::ZERO || world.blocked(p + Vec3::Y * 0.3, 0.25) {
+                continue;
+            }
+            self.avatar.pos = p;
+            let out = aside.normalize_or_zero();
+            self.avatar.vel -= out * self.avatar.vel.dot(out).min(0.0);
         }
     }
 
@@ -1624,6 +1664,10 @@ impl Game for IslandGame {
         let mut anim = self.anim;
         anim.pos = self.prev_anim.pos.lerp(self.anim.pos, a);
         anim.yaw = self.prev_anim.yaw + wrap_pi(self.anim.yaw - self.prev_anim.yaw) * a;
+        // cars are drawn where they are now, and so is who sits in one: a tick is 20 cm at speed
+        if self.driving.is_some() {
+            (anim.pos, anim.yaw) = (self.anim.pos, self.anim.yaw);
+        }
         let feet = anim.pos;
         let (fwd_flat, right) = yaw_axes(self.cam_yaw);
         let (sp, cp) = self.cam_pitch.sin_cos();
@@ -1660,7 +1704,12 @@ impl Game for IslandGame {
         // imported models (Andreas, townsfolk) go to the textured pass
         let mut textured = Vec::new();
         if !first {
-            draws.extend(body);
+            // at the wheel the eyes are inside the head, which is thrown about in a crash
+            if seen == ViewMode::First {
+                draws.extend(self.hero.headless(body));
+            } else {
+                draws.extend(body);
+            }
             let wet = self.hero_wet;
             textured.extend(self.hero.textured().into_iter().map(|mut d| {
                 d.wet = wet;

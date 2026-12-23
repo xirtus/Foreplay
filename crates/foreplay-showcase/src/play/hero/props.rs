@@ -272,13 +272,23 @@ pub fn handles(kind: super::anim::Held, both: bool) -> Handles {
         Held::Machete => [None, Some(Handle::stick(Vec3::ZERO, Vec3::Z, 0.0175))],
         Held::Great => [Some(Handle::stick(Vec3::new(0.0, 0.0, -0.16), Vec3::Z, 0.0175).sliding(0.055)), Some(Handle::stick(Vec3::ZERO, Vec3::Z, 0.0175))],
         Held::Rifle => [
-            Some(Handle::stick(Vec3::new(0.0, 0.055, 0.33), Vec3::Z, 0.031).facing(Vec3::new(-0.5, 0.85, 0.0)).sliding(0.10)),
+            Some(Handle::stick(Vec3::new(0.0, 0.055, 0.33), Vec3::Z, 0.031).facing(Vec3::new(-0.5, 0.85, 0.0)).sliding(0.12)),
             Some(Handle::stick(Vec3::new(0.0, -0.025, 0.02), butt, 0.019).facing(trigger)),
         ],
         // The left hand closes round the right.
         Held::Pistol => [Some(Handle::stick(Vec3::new(0.0, -0.03, 0.01), butt, 0.028).facing(Vec3::new(-0.85, 0.0, 0.5))), Some(Handle::stick(Vec3::new(0.0, -0.015, 0.0), butt, 0.017).facing(trigger))],
     };
     [left.filter(|_| both), right]
+}
+
+/// Where both hands hold a steering wheel, from the driver's hips.
+pub fn at_the_wheel(k: &foreplay_gameplay::vehicle::seat::Cockpit) -> Handles {
+    [1.0, -1.0].map(|side| {
+        let (at, up) = k.on_rim(k.held_at(side));
+        // the heel of the hand on the driver's side, the fingers over the rim from outside
+        let inward = (k.wheel - at).normalize_or_zero();
+        Some(Handle::stick(at - k.hip, up, k.rim).facing(inward + k.column() * 0.45))
+    })
 }
 
 /// Hand-held weapon meshes in grip space (grip at the origin, barrel +Z).

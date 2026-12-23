@@ -25,7 +25,7 @@ const TRACK: f32 = 1.560;
 const REAR_TRACK: f32 = 1.500;
 const TYRE: Tyre = Tyre { r: 0.2990, wide: 0.186, bead: 0.1840, hub: 0.289, blocks: false };
 
-fn c(x: f32, y: f32, z: f32) -> Vec3 {
+pub(crate) fn c(x: f32, y: f32, z: f32) -> Vec3 {
     at(x - AXLE, y, z)
 }
 fn r(p: Vec3) -> Vec3 {
@@ -216,7 +216,7 @@ fn panels(b: &mut Bench) {
 }
 
 /// C, H, I, F, F, O, N in dots.
-const SIGN: [[u8; 7]; 7] = [[14, 17, 16, 16, 16, 17, 14], [17, 17, 17, 31, 17, 17, 17], [14, 4, 4, 4, 4, 4, 14], [31, 16, 16, 30, 16, 16, 16], [31, 16, 16, 30, 16, 16, 16], [14, 17, 17, 17, 17, 17, 14], [17, 25, 25, 21, 19, 19, 17]];
+pub(crate) const SIGN: [[u8; 7]; 7] = [[14, 17, 16, 16, 16, 17, 14], [17, 17, 17, 31, 17, 17, 17], [14, 4, 4, 4, 4, 4, 14], [31, 16, 16, 30, 16, 16, 16], [31, 16, 16, 30, 16, 16, 16], [14, 17, 17, 17, 17, 17, 14], [17, 25, 25, 21, 19, 19, 17]];
 
 fn ends(b: &mut Bench, skin: &Mesh) {
     b.stage = 8;
@@ -301,8 +301,9 @@ fn legs<'a>(wheel: &'a (Mesh, Mesh)) -> [Legs<'a>; 2] {
     [one("front", AXLE, TRACK, 0.470, [0.420, 0.235], 0.560), one("rear", REAR, REAR_TRACK, 0.480, [0.410, 0.250], 0.480)]
 }
 
-fn works(b: &mut Bench) {
-    CAGE.build(b, |x, z| SKIN.side(x, z), |x, y| SKIN.top(x, y));
+/// The frame, wheels, engine and tanks; `edge` is the fold of the pyramid over them.
+pub(crate) fn works(b: &mut Bench, edge: impl Fn(f32) -> Vec2, side: impl Fn(f32, f32) -> f32, top: impl Fn(f32, f32) -> f32) {
+    CAGE.build(b, side, top);
     let steel = hot();
     b.stage = 1;
     let tube = |b: &mut Bench, n: &str, k: &[[f32; 3]], w: f32, h: f32, kg: f32| b.sheet(n, beam(&k.iter().map(|p| c(p[0], p[1], p[2])).collect::<Vec<_>>(), w, h), Finish::Under, 1.8, kg, &steel);
@@ -430,7 +431,7 @@ fn inside(b: &mut Bench) {
     b.rides("door speaker ~", turned(c(1.560, 0.848, 0.575), -Vec3::X, &[[0.0, 0.062], [0.006, 0.062], [0.007, 0.055], [0.004, 0.0]], 40), Finish::Black, 0.8, "door casing ~");
 }
 
-fn joints(b: &mut Bench) {
+pub(crate) fn joints(b: &mut Bench) {
     for l in legs(&(Mesh::default(), Mesh::default())) {
         l.hold(b);
     }
@@ -486,7 +487,7 @@ fn joints(b: &mut Bench) {
 
 fn make() -> (Vec<Piece>, Vec<Fix>) {
     let mut b = Bench::default();
-    works(&mut b);
+    works(&mut b, edge, |x, z| SKIN.side(x, z), |x, y| SKIN.top(x, y));
     inside(&mut b);
     panels(&mut b);
     joints(&mut b);

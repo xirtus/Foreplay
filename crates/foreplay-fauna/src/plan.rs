@@ -1,6 +1,7 @@
 //! An animal on paper: joints from real measurements, and flesh on the bones.
 
 use crate::coat::Skin;
+use crate::paws::Paw;
 use bevy_math::{Vec3, vec3};
 use foreplay_eyes::AnimalEye;
 
@@ -36,6 +37,8 @@ pub struct Leg {
     pub cannon: usize,
     pub foot: usize,
     pub front: bool,
+    /// It stands on the whole sole, heel and all.
+    pub sole: bool,
 }
 
 /// Where the bones of a four-legged animal are in [`Plan::bones`].
@@ -63,6 +66,8 @@ pub struct Plan {
     /// What is cut out of the flesh: nostrils and the line of the mouth.
     pub hollows: Vec<Flesh>,
     pub legs: [Leg; 4],
+    /// What it weighs, in kilograms.
+    pub mass: f32,
     /// Hip height, which sets every stride.
     pub hip: f32,
     /// Lowest point of the lips, on the head bone.
@@ -95,6 +100,10 @@ pub struct Plan {
     /// How it goes, from slow to fast.
     pub gaits: Vec<Gait>,
     pub skin: Skin,
+    /// Front and hind paws; none for hooves.
+    pub paws: Option<[Paw; 2]>,
+    /// Where the whiskers grow, and how long the longest are.
+    pub whiskers: (Vec3, f32),
 }
 
 /// Long hair that falls: where it grows, and which way it sets out.
@@ -186,6 +195,7 @@ impl Plan {
             cannon: 0,
             foot: 0,
             front: false,
+            sole: false,
         }; 4];
         for (i, leg) in legs.iter_mut().enumerate() {
             let limb = if i < 2 { front } else { hind };
@@ -237,9 +247,17 @@ impl Plan {
             l.long *= k;
             l.wide *= k;
         }
+        for p in self.paws.iter_mut().flatten() {
+            p.wide *= k;
+            p.toe *= k;
+            p.claw *= k;
+        }
+        self.whiskers.0 *= k;
+        self.whiskers.1 *= k;
         self.eye_radius *= k;
         self.mouth *= k;
         self.hip *= k;
+        self.mass *= k * k * k;
         self.skin.size *= k;
     }
 

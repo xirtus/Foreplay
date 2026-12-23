@@ -735,6 +735,27 @@ impl World {
                 }
             }
         }
+        // Nor does anybody go for fun to where it takes half the day to get.
+        let speed = if self.who(id).car == Some(at) && !self.who(id).car_broken {
+            12.0
+        } else {
+            1.4
+        };
+        let reach = 3.0 * HOUR as f32 / self.rules.pace * speed;
+        let from = self.land.places[at as usize].pos;
+        w.0.retain(|o| {
+            let to = o.plan.place;
+            ![t.park, t.bar, t.fish, t.berries, t.game].contains(&o.task)
+                || to == at
+                || self.land.places[to as usize].pos.distance(from) < reach
+                    && self
+                        .land
+                        .route(at, to)
+                        .iter()
+                        .map(|l| l.length())
+                        .sum::<f32>()
+                        < reach
+        });
         // Nobody goes for fun to where they are afraid.
         if !self.beings[id as usize].fear.is_empty() {
             let night = 0.4 + 0.6 * dark(now);
@@ -2063,6 +2084,7 @@ impl World {
             .jobs
             .iter()
             .filter(|j| j.holder.is_none() && self.land.places[j.place as usize].town == town)
+            .filter(|j| self.firm(j.place).is_some_and(|f| f.hires(self.now)))
             .count();
         let looking = self.beings.iter().filter(|b| b.alive && b.town == town && matches!(b.soul, Soul::Person(i) if self.folk[i as usize].job.is_none() && self.folk[i as usize].can_work())).count();
         if open < 2 + looking / 3 {

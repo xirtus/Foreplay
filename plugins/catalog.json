@@ -574,21 +574,24 @@
     "id": "dromedary",
     "name": "Dromedary camels",
     "category": "character",
-    "summary": "Camels grown from their anatomy: rib cage, hump, sweeping neck and long legs in one skin, any moment of the pacing walk, four coats, with saddle cloth, packs, halter and lead rope.",
+    "summary": "Camels grown from their anatomy on foreplay-fauna's body: skeleton, working muscles, hump, carved nostrils and split lip, padded feet, one skin; walk, pace, gallop and kneeling, four coats, with saddle, girth, reins, saddle cloth, packs, halter and lead rope.",
     "status": "experimental",
     "crate": "foreplay-polyamour",
     "paths": [
-      "crates/foreplay-polyamour/src/dromedary.rs"
+      "crates/foreplay-polyamour/src/dromedary.rs",
+      "crates/foreplay-polyamour/src/dromedary/ridden.rs"
     ],
     "entry": [
       "dromedary::camel",
       "dromedary::CamelSpec",
-      "dromedary::rope"
+      "dromedary::rope",
+      "dromedary::ridden::Ridden"
     ],
     "used_by": [],
     "controls": {},
     "depends": [
-      "polyamour"
+      "polyamour",
+      "fauna"
     ],
     "tags": [
       "sandbox",
@@ -606,7 +609,7 @@
     "id": "dunes",
     "name": "Dunes and dust storms",
     "category": "terrain",
-    "summary": "Dry sand in the wind: sand seas with star dunes and no flat floor, knife-edge crests that footprints break, dunes that walk, slip and erode with every grain accounted for, ripples grown from hopping grains, drifts round tents and walls, sand streaming off crests, a dusty desert sky, and a storm wall that is a real 3D flow of heavy dusty air. Live games on top: walking the rims, a storm that buries the player under a crust that cracks open, dunes that rise as walls with a gap that shuts, a camel race, and a tornado that tears a camp of tents apart and carries people off.",
+    "summary": "Dry sand in the wind: sand seas with star dunes and no flat floor, knife-edge crests that footprints break, dunes that walk, slip and erode with every grain accounted for, ripples grown from hopping grains, drifts round tents and walls, sand streaming off crests, a dusty desert sky, and a storm wall that is a real 3D flow of heavy dusty air. Live games on top: walking the rims, a storm that buries the player under a crust that cracks open, dunes that rise as walls with a gap that shuts, a camel race, wet and dry quicksand with a camel to pull out, and a tornado that tears a camp of tents apart and carries people off.",
     "status": "experimental",
     "crate": "foreplay-sand",
     "paths": [
@@ -614,6 +617,7 @@
       "crates/foreplay-sand/examples/dune_sea",
       "crates/foreplay-sand/examples/sandways.rs",
       "crates/foreplay-sand/examples/camel_race.rs",
+      "crates/foreplay-sand/examples/quicksand.rs",
       "crates/foreplay-sand/src/bin/sandways_web.rs",
       "crates/foreplay-sand/web"
     ],
@@ -629,7 +633,8 @@
       "dunes::live::wall::Wall",
       "dunes::live::race::Race",
       "dunes::live::tempest::Tempest",
-      "dunes::live::tent::Tent"
+      "dunes::live::tent::Tent",
+      "dunes::live::mire::Quagmire"
     ],
     "used_by": [],
     "controls": {},
@@ -706,7 +711,7 @@
     "id": "eris",
     "name": "Eris: the AI of every character, animal, enemy and driver",
     "category": "ai",
-    "summary": "Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, homes, shops, offices, studios and hotels with owners and rents, many in one building, friends, trust and promises, love, jealousy, family, parties, clubs, faiths, guilds, gangs, elections, secrets, drink and cards, injuries that stay, spilled drinks, broken glass and lost purses that wait along the way and stick to shoes and paws, cats and dogs, streets people are afraid of, berries and hunting, stress and memories that change people for good, crime, police, wild animals and traffic, where every event knows its cause. A person packs into under 1,000 bytes with their past.",
+    "summary": "Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, homes, shops, offices, studios and hotels with owners and rents, many in one building, friends, trust and promises, love, jealousy, family, parties, clubs, faiths, guilds, gangs, elections, secrets, drink and cards, injuries that stay, spilled drinks, broken glass and lost purses that wait along the way and stick to shoes and paws, cats and dogs, streets people are afraid of, rents that follow, cities of a million people, berries and hunting, stress and memories that change people for good, crime, police, wild animals and traffic, where every event knows its cause. A person packs into under 1,000 bytes with their past.",
     "status": "experimental",
     "crate": "foreplay-eris",
     "paths": [
@@ -733,6 +738,9 @@
       "living::World::pack",
       "living::stuff::Stuff",
       "living::World::streets",
+      "living::city::City",
+      "living::plan::Plan",
+      "living::isla::plan",
       "living::player::Do"
     ],
     "used_by": [
@@ -826,7 +834,7 @@
     "id": "fauna",
     "name": "Fauna: animals grown from measurements",
     "category": "character",
-    "summary": "Animal bodies without models or clips. A plan of joints and flesh grows into one skinned mesh with a coat, and a walker moves it: it picks the walk, trot or gallop for its speed and size, plants every hoof where the ground is, grazes, drinks, lies down, looks about, and shows alarm with ears and tail. Under the skin are a skeleton and 41 named muscles a side that thicken and tense as it moves, by Genny's rules, and it looks at you with our own eyes. White-tailed deer, and riding horses in five colours that also canter, with mane and tail that stream.",
+    "summary": "Animal bodies without models or clips. A plan of joints and flesh grows into one skinned mesh with a coat, and a walker moves it: it picks the walk, trot or gallop for its speed and size, plants every foot where the ground is, grazes, drinks, lies down, looks about, and shows alarm with ears and tail. White-tailed deer, riding horses in five colours, bear, raccoon, house mouse, wolf and lynx have a skeleton, 44 named muscles a side that tense as they move, and organs, vessels and nerves that weigh what they should. Creature adds fourteen that do not walk on four legs, each with its own anatomy: condor, flamingo, hummingbird, scarlet macaw and toucan with real feathers, sea lion, sea otter, garibaldi, leopard shark, bat ray, honey bee, monarch, blue morpho and moon jelly. They look at you with our own eyes.",
     "status": "experimental",
     "crate": "foreplay-fauna",
     "paths": [
@@ -834,11 +842,14 @@
     ],
     "entry": [
       "Plan",
+      "Creature",
+      "Act",
       "Body",
       "Walker",
       "Intent",
       "Paint",
       "Muscle",
+      "Innards",
       "Eyeball"
     ],
     "used_by": [],
@@ -855,7 +866,7 @@
       "crates/foreplay-fauna/README.md"
     ],
     "repo": "",
-    "notes": "Eris decides what an animal does; Walker::step takes that as an Intent. Skin with Body::posed. Pictures without a GPU: cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck gallop 8. Units: metres and seconds, y up, facing +z."
+    "notes": "Eris decides what an animal does; Walker::step takes that as an Intent. A Creature has no walker yet: Creature::pose(act, time) is its movement and the game carries it along. Skin with Body::posed. Pictures without a GPU: cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck gallop 8. Units: metres and seconds, y up, facing +z."
   },
   {
     "id": "fernbank-island",
@@ -1458,7 +1469,7 @@
     "id": "hometown",
     "name": "Hometown (smashable buildings made of real parts)",
     "category": "world",
-    "summary": "Procedural houses, flats, offices, shops, hotels, schools and brick town houses with planned rooms and full furniture, built from their real parts (studs, wires, insulation, sheetrock, glass, roof layers) with a fastener at every joint. The structure carries its own weight; push it hard and nails bend, boards splinter, walls sag and storeys come down, under a giant, a quake, a fire or a wrecking ball. Click any room, wall, item or building to change it, in a ready studio window. Drawn with Tessera, Matsynth solid materials and Iguazu dust.",
+    "summary": "Procedural houses, flats, offices, shops, hotels, schools and brick town houses with planned rooms and full furniture, built from their real parts (studs, wires, insulation, sheetrock, glass, roof layers) with a fastener at every joint. The structure carries its own weight; push it hard and nails bend, boards splinter, walls sag and storeys come down, under a giant, a quake, a fire or a wrecking ball. Cars crash through weak walls and carry fire to the house and back. Click any room, wall, item or building to change it, in a ready studio window. Drawn with Tessera, Matsynth solid materials and Iguazu dust.",
     "status": "experimental",
     "crate": "foreplay-hometown",
     "paths": [
@@ -1470,6 +1481,8 @@
       "frame::build",
       "edit::Project",
       "wreck::Wreck",
+      "block::Block",
+      "creature_skin::CreatureSkin",
       "render::Painter",
       "render::debris::Debris",
       "render::gas::Gas",
@@ -1602,18 +1615,24 @@
     "id": "isla",
     "name": "Isla: the shared island with its valley city",
     "category": "world",
-    "summary": "One tropical island for every game, about 7 km across, grown by TerrainForge: a cordillera, a green valley with nine districts, farms, forest, rivers and beaches, joined by a motorway, a shore road, a mountain road, rough dirt roads and thousands of bike, animal and climbing paths. Districts say which building sets belong in them and how many people live there.",
+    "summary": "One tropical island for every game, about 7 km across, grown by TerrainForge: a cordillera, a green valley with nine districts, farms, forest, rivers and beaches, joined by a motorway, a shore road, a mountain road, rough dirt roads and thousands of bike, animal and climbing paths. Districts say which building sets belong in them and how many people live there. Every building with address, use, size and floors, the street network and the wild places also come as plain data.",
     "status": "experimental",
     "crate": "foreplay-isla",
     "paths": [
-      "crates/foreplay-isla"
+      "crates/foreplay-isla",
+      "crates/foreplay-tessera-scatter/examples/isla"
     ],
     "entry": [
       "Isla::grow",
       "IslaSpec",
       "District",
       "DISTRICTS",
-      "Quarter"
+      "Quarter",
+      "town::town",
+      "Town",
+      "Lot",
+      "Road",
+      "WildPlace"
     ],
     "used_by": [],
     "controls": {},
@@ -1629,7 +1648,7 @@
       "crates/foreplay-isla/README.md"
     ],
     "repo": "",
-    "notes": "Map picture: cargo run --release -p foreplay-isla --example isla_map -- OUT.png 1024. Growing takes about 30 s at 8 m a cell and longer at the default 4 m, on the CPU."
+    "notes": "Fly over it or walk in it: cargo run --release -p foreplay-tessera-scatter --example isla -- --view window. B goes to a car and a house that breaks into its real pieces, E gets in, G calls our giant to it. Map picture: cargo run --release -p foreplay-isla --example isla_map -- OUT.png 1024. Growing takes about 30 s at 8 m a cell and longer at the default 4 m, on the CPU."
   },
   {
     "id": "island-renderer",

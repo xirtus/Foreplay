@@ -20,15 +20,50 @@ pub struct Cockpit {
     pub hip: Vec3,
     /// How far the back leans from upright (rad).
     pub recline: f32,
-    /// Middle of the steering wheel, its radius, and how far its top leans ahead (rad).
+    /// Middle of the steering wheel, the radius of the middle of its rim, half the rim's thickness,
+    /// and how far its top leans ahead (rad).
     pub wheel: Vec3,
     pub radius: f32,
+    pub rim: f32,
     pub tilt: f32,
+    /// How far it is turned to the right (rad).
+    pub turned: f32,
     /// Where the heels rest, between the pedals.
     pub feet: Vec3,
 }
 
+/// How far the steering wheel goes to either side (rad): hands need not leave it.
+pub const LOCK: f32 = 1.75;
+
+/// Does this part turn with the steering wheel?
+#[must_use]
+pub fn turns(part: &str) -> bool {
+    !["column", "stalk", "shroud", "paddles"].iter().any(|n| part.contains(n))
+}
+
 impl Cockpit {
+    /// The way the steering column points: ahead and down.
+    #[must_use]
+    pub fn column(&self) -> Vec3 {
+        Quat::from_rotation_x(self.tilt) * Vec3::Z
+    }
+
+    /// A point on the rim, `angle` from its top towards the left as the wheel stands straight, and
+    /// the way the rim runs there, upwards on either side.
+    #[must_use]
+    pub fn on_rim(&self, angle: f32) -> (Vec3, Vec3) {
+        let (s, c) = angle.sin_cos();
+        let q = Quat::from_rotation_x(self.tilt);
+        (self.wheel + q * Vec3::new(s, c, 0.0) * self.radius, q * Vec3::new(-c, s, 0.0) * if s < 0.0 { -1.0 } else { 1.0 })
+    }
+
+    /// Where a hand holds the wheel (`side` 1 left, -1 right), as an angle for [`Cockpit::on_rim`].
+    /// It goes round with the wheel, and further on lets the rim slide through.
+    #[must_use]
+    pub fn held_at(&self, side: f32) -> f32 {
+        side * 1.25 - 0.9 * (self.turned / 0.9).tanh()
+    }
+
     /// Between the driver's eyes.
     #[must_use]
     pub fn eye(&self) -> Vec3 {
@@ -44,6 +79,11 @@ impl Cockpit {
         let low = rim.iter().copied().min_by(|a, b| a.y.total_cmp(&b.y))?;
         let wheel = 0.5 * (top + low);
         let up = top - low;
+        let axis = up.cross(Vec3::X).normalize_or(Vec3::Z);
+        // near the top the rim is by itself, without spokes
+        let outer = 0.5 * up.length();
+        let bare = |v: &&Vec3| (**v - wheel).dot(up.normalize_or(Vec3::Y)) > 0.86 * outer;
+        let thick = rim.iter().filter(bare).map(|v| (*v - wheel).dot(axis).abs()).fold(0.0, f32::max).clamp(0.008, 0.022);
 
         let others = ["rear", "middle", "last", "passenger", "jump"];
         let seat = tris(p, |n| (n.contains("seat") || n.contains("bench")) && !others.iter().any(|o| n.starts_with(o)));
@@ -71,7 +111,7 @@ impl Cockpit {
         let heel = (ground + 0.08).min(hip.y - 0.02);
         let reach = (0.80_f32.powi(2) - (hip.y - heel).powi(2)).max(0.1).sqrt();
         let feet = Vec3::new(wheel.x, heel, (hip.z + reach).min(pedals.map_or(f32::MAX, |z| z.max(hip.z + 0.45))));
-        Some(Self { hip: hip - origin, recline, wheel: wheel - origin, radius: 0.5 * up.length(), tilt: up.z.atan2(up.y), feet: feet - origin })
+        Some(Self { hip: hip - origin, recline, wheel: wheel - origin, radius: outer - thick, rim: thick, turned: 0.0, tilt: up.z.atan2(up.y), feet: feet - origin })
     }
 }
 

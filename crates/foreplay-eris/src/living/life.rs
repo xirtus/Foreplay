@@ -12,6 +12,7 @@ use crate::living::trust::Vow;
 use crate::living::ways::{Craving, Injury};
 use bevy_math::Vec2;
 use foreplay_ai::living_routines::Chronotype;
+use serde::{Deserialize, Serialize};
 
 pub type Id = u32;
 /// Seconds since the world began, on Monday at midnight.
@@ -53,6 +54,9 @@ pub enum Species {
     /// Lives with people, as the dog does. See [`crate::living::stuff`].
     Cat,
     Dog,
+    /// No town starts with these. A game puts them where they belong.
+    Wolf,
+    Lynx,
 }
 
 /// How one kind of animal lives.
@@ -87,7 +91,7 @@ pub struct Nature {
 }
 
 impl Species {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::Deer,
         Self::Rabbit,
         Self::Raccoon,
@@ -99,11 +103,13 @@ impl Species {
         Self::Bear,
         Self::Cat,
         Self::Dog,
+        Self::Wolf,
+        Self::Lynx,
     ];
 
     pub fn nature(self) -> &'static Nature {
         use Chronotype::{Crepuscular, Diurnal, Nocturnal};
-        static ALL: [Nature; 11] = [
+        static ALL: [Nature; 13] = [
             Nature {
                 name: "deer",
                 hours: Crepuscular,
@@ -320,6 +326,48 @@ impl Species {
                 litter_days: 400.0,
                 litter: 0,
                 den: PlaceKind::Home,
+                start: 0,
+            },
+            Nature {
+                name: "wolf",
+                hours: Crepuscular,
+                mass: 38.0,
+                speed: 2.1,
+                hunger_hours: 260.0,
+                thirst_hours: 80.0,
+                grazes: false,
+                scavenges: true,
+                forages: 0.1,
+                mouses: 0.1,
+                fishes: 0.0,
+                prey: &[
+                    (Species::Deer, 0.14),
+                    (Species::Rabbit, 0.2),
+                    (Species::Raccoon, 0.1),
+                ],
+                herd: 4,
+                litter_days: 365.0,
+                litter: 4,
+                den: PlaceKind::Ridge,
+                start: 0,
+            },
+            Nature {
+                name: "lynx",
+                hours: Crepuscular,
+                mass: 20.0,
+                speed: 1.3,
+                hunger_hours: 200.0,
+                thirst_hours: 90.0,
+                grazes: false,
+                scavenges: false,
+                forages: 0.0,
+                mouses: 0.35,
+                fishes: 0.0,
+                prey: &[(Species::Rabbit, 0.35), (Species::Deer, 0.03)],
+                herd: 1,
+                litter_days: 365.0,
+                litter: 2,
+                den: PlaceKind::Woods,
                 start: 0,
             },
         ];
@@ -631,7 +679,7 @@ pub struct Being {
     pub(crate) pressed: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Trade {
     Cook,
     Clerk,
@@ -928,7 +976,7 @@ impl Person {
 }
 
 /// One post at one employer.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Job {
     pub place: PlaceId,
     pub trade: Trade,
@@ -975,7 +1023,7 @@ impl Job {
 }
 
 /// A shop, mill or office that employs people.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Firm {
     pub place: PlaceId,
     pub boss: Option<Id>,
@@ -999,7 +1047,7 @@ impl Firm {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Carcass {
     pub place: PlaceId,
     pub pos: Vec2,
@@ -1010,7 +1058,7 @@ pub struct Carcass {
 }
 
 /// A crime somebody told the police about.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Case {
     pub crime: EventId,
     pub town: u16,

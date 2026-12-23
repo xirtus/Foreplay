@@ -3,6 +3,7 @@
 use crate::brain::{Brain, End};
 use crate::inner::Habits;
 use crate::living::circles::{Circle, Mayor, Race, Values};
+use crate::living::city::{Household, View};
 use crate::living::danger;
 use crate::living::estate::Estate;
 use crate::living::land::{Land, PlaceId, PlaceKind};
@@ -19,6 +20,7 @@ use crate::living::street::Street;
 use crate::living::stuff::{Pile, Spot};
 use crate::living::ways::{Part, Party};
 use bevy_math::Vec2;
+use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
 use std::sync::Arc;
@@ -34,7 +36,7 @@ pub enum Purse {
 }
 
 /// What a game may tune.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Rules {
     /// Game seconds that pass in one second of real movement. 1 is real life; a
     /// game with a one-hour day uses 24, so a walk takes a fitting part of the day.
@@ -45,6 +47,9 @@ pub struct Rules {
     /// somebody still remembers, stays in the book: see [`World::forget`]. `None`
     /// keeps everything, for tests and for reading whole stories.
     pub keeps: Option<Time>,
+    /// No animals wander in from beyond the hills and none are born: the game brings
+    /// in newcomers itself, for a place where every animal has a body to be seen.
+    pub closed: bool,
 }
 
 impl Default for Rules {
@@ -53,12 +58,13 @@ impl Default for Rules {
             pace: 1.0,
             mishaps: 1.0,
             keeps: None,
+            closed: false,
         }
     }
 }
 
 /// Counters for tests and tuning.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct Tally {
     pub decisions: u64,
     pub meals: u64,
@@ -94,7 +100,7 @@ pub struct World {
     pub asked: Option<Asked>,
     /// For each place, the building and who owns it.
     pub estates: Vec<Option<Estate>>,
-    seed: u64,
+    pub(crate) seed: u64,
     pub carcasses: Vec<Carcass>,
     /// What the streets have seen lately, by road.
     pub streets: BTreeMap<u32, danger::Street>,
@@ -102,6 +108,9 @@ pub struct World {
     pub(crate) lurking: Vec<Id>,
     /// Who has been walking whom home, and since when.
     pub(crate) escorts: BTreeMap<(Id, Id), Time>,
+    /// The other quarters, when this is one of a city, and who leaves for them.
+    pub city: Option<View>,
+    pub(crate) leaving: Vec<Household>,
     /// What lies on the ground, by where.
     pub lying: BTreeMap<Spot, Vec<Pile>>,
     pub book: Chronicle,
@@ -117,10 +126,10 @@ pub struct World {
     /// Animals alive, by town and kind.
     pub(crate) wild: Vec<[u32; Species::ALL.len()]>,
     pub(crate) rng: Rng,
-    alarms: BinaryHeap<Reverse<(Time, u32, Id)>>,
-    next_hour: Time,
+    pub(crate) alarms: BinaryHeap<Reverse<(Time, u32, Id)>>,
+    pub(crate) next_hour: Time,
     /// Part of a second not yet lived through.
-    rest: f32,
+    pub(crate) rest: f32,
 }
 
 pub(crate) const FIRST: [&str; 48] = [
@@ -215,6 +224,8 @@ impl World {
             streets: BTreeMap::new(),
             lurking: Vec::new(),
             escorts: BTreeMap::new(),
+            city: None,
+            leaving: Vec::new(),
             lying: BTreeMap::new(),
             book: Chronicle::default(),
             town_cash: vec![6_000_000; towns],
@@ -310,10 +321,14 @@ impl World {
                 }
             }
         }
+        let worth = self.land.towns[town as usize].worth;
         for i in 0..people {
             let id = self.person(town, Some(homes[i % homes.len()]));
             let p = self.who_mut(id);
-            p.money = p.money.max(2_000);
+            // Where homes are dear live those who can pay for them.
+            let had = p.money;
+            p.money = ((had as f32 * worth * worth) as i64).max(2_000);
+            self.outside -= self.who(id).money - had;
         }
         // Most posts start filled, by whoever fits best. The rest must look for work.
         let first = self.beings.len() - people;
@@ -465,7 +480,7 @@ impl World {
         id
     }
 
-    fn being(&mut self, name: String, soul: Soul, town: u16, at: PlaceId) -> Id {
+    pub(crate) fn being(&mut self, name: String, soul: Soul, town: u16, at: PlaceId) -> Id {
         let id = self.beings.len() as Id;
         let r = &mut self.rng;
         self.beings.push(Being {
@@ -1033,6 +1048,11 @@ impl World {
 
     /// How far along its road each traveller is, for drawing and for near misses.
     pub fn position(&self, id: Id) -> Vec2 {
+        self.spot(id).0
+    }
+
+    /// Where it is and the way it looks, zero for no way in particular.
+    pub(crate) fn spot(&self, id: Id) -> (Vec2, Vec2) {
         let b = &self.beings[id as usize];
         let Some(t) = &b.trip else {
             let place = &self.land.places[b.at as usize];
@@ -1043,28 +1063,34 @@ impl World {
             } else {
                 1.5 + (id % 5) as f32
             };
-            return place.pos + Vec2::new(turn.cos(), turn.sin()) * r;
+            let out = Vec2::new(turn.cos(), turn.sin());
+            return (place.pos + out * r, Vec2::ZERO);
         };
         if t.held
             && let Some(p) = self.street.place_of(id, &self.land)
         {
-            return p.0;
+            return p;
         }
         let part = (self.now.saturating_sub(t.left)) as f32 + self.rest;
         let part = (part / (t.arrive - t.left).max(1) as f32).clamp(0.0, 1.0);
         if t.mode == Mode::Wild || t.legs.is_empty() {
-            return t.from.lerp(t.to, part);
+            return (t.from.lerp(t.to, part), (t.to - t.from).normalize_or_zero());
         }
         let total: f32 = t.legs.iter().map(|l| l.length()).sum();
         let mut go = total * part;
-        let side = if t.mode == Mode::Drive { -2.0 } else { -5.5 };
         for (i, l) in t.legs.iter().enumerate() {
             if go <= l.length() {
-                return crate::living::street::way(&self.land, &t.legs, i, go, side).0;
+                let road = self.land.roads[l.road as usize];
+                return match t.mode {
+                    Mode::Drive => {
+                        crate::living::street::way(&self.land, &t.legs, i, go, -road.lane())
+                    }
+                    _ => crate::living::street::on_foot(&self.land, &t.legs, i, go, id),
+                };
             }
             go -= l.length();
         }
-        t.to
+        (t.to, Vec2::ZERO)
     }
 
     /// Everybody within `radius`, alive and out in the world.
@@ -1122,7 +1148,9 @@ impl World {
         }
         if h == 4 {
             for t in 0..self.land.towns.len() as u16 {
-                self.wander_in(t);
+                if !self.rules.closed {
+                    self.wander_in(t);
+                }
                 self.market_day(t);
                 self.hens[t as usize] =
                     (self.hens[t as usize] + u32::from(today.is_multiple_of(3))).min(24);

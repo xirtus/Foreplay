@@ -121,6 +121,12 @@ impl Vehicle {
             depth: 0.025,
             radius: 0.12,
         });
+        if let Some(s) = &mut self.shell
+            && !s.crashing()
+        {
+            // a small deep pock
+            s.pock(local, local_in);
+        }
         // glass: the pane the round went through
         let roof = hy + self.spec.cabin_height_m * 0.2;
         if local.y > roof * 0.75 {
@@ -135,13 +141,20 @@ impl Vehicle {
             } else {
                 Pane::Rear
             };
+            // laminated glass keeps the hole and a web round it
+            if pane == Pane::Windshield
+                && let Some(s) = &mut self.shell
+            {
+                s.star(local, 0.14);
+            }
+            let laminated = pane == Pane::Windshield && self.shell.is_some();
             let g = &mut self.damage.glass[pane as usize];
             match *g {
                 GlassState::Intact => {
                     *g = GlassState::Cracked;
                     self.events.push(VehicleEvent::GlassCracked { pane });
                 }
-                GlassState::Cracked if damage > 20.0 => {
+                GlassState::Cracked if damage > 20.0 && !laminated => {
                     *g = GlassState::Shattered;
                     self.events
                         .push(VehicleEvent::GlassShattered { pane, pos: p });

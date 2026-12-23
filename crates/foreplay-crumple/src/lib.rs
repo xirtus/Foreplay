@@ -81,7 +81,9 @@ garage! {
     burlap
     ripstop
     chiffon
+    chiffon_v2
     lame
+    lame_v2
     tulle
     organdy
     worsted
@@ -107,7 +109,9 @@ garage! {
     melton
     melton_v2
     madras
+    madras_v2
     batik
+    batik_v2
     moleskin
     sharkskin
     jacquard

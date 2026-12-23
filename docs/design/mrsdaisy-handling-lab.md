@@ -119,6 +119,26 @@ the rest: on a hinge if they lie in a row, else on one bent bolt. It swings with
 road with sparks, and drops off when it is worn or its bolts are tired. The next crash takes it as it hangs.
 `DANGLE=1` lists them in `crash_bench`.
 
+**At the wheel.** `Cockpit` (read off the car's own drawing) knows the rim's thickness and where the hands go
+(`held_at`, `on_rim`); the driver takes it with `foreplay_people::grip`. The wheel turns with `Vehicle::helm`. Cars
+with parts named `driver airbag` or `front passenger airbag` fire them (`Vehicle::airbags`) once a body is about to go
+forward at 20 km/h; `play/drive/airbag.rs` draws the cloth. `live/cowl.rs` gets the hood out of the
+cabin: it gives like thin sheet during the blow (a firm stop there halves how high cars jump), then rides up the
+windscreen.
+
+**Windscreens** are laminated: `live/crack.rs` keeps up to five webs of cracks, where the frame has bent 6 mm, where
+hood metal comes down on the glass, and round bullet holes; the pane stays until its frame lets go of it.
+`play/drive/cracks.rs` draws them.
+
+**Small dents** (`live/dent.rs`). What is finer than the nodes a crash folds lies in the sheet itself:
+a kick, a punch, a swung blade, a bullet, a parking bump. A dome pressed into a panel stretches it by
+about its depth, so the work is π · yield · thickness · depth² (200 MPa, 0.75 mm); 2 J spring back. A
+hard kick (110 J) leaves about 15 mm, a punch 9 mm, less on a stout car. Blows on one place add up.
+Bumpers forgive a walking pace (1.1 m/s), doors 0.4 m/s; from 2.5 m/s it is a crash. Plastic keeps a
+quarter of the work, rubber nothing; side windows shatter above 45 J. `Vehicle::struck` is the way in
+for anything that hits a car. The share of a bump that bends metal (12 %) and the free speeds are
+judged, not measured.
+
 **Traffic.** The island's drivers (`foreplay-showcase/src/play/traffic.rs`) sit in cars made of parts and drive like
 Eris's people (`foreplay_eris::living::street::Driver::of`): each with their own haste and distance, and each looks
 away now and then, a drunk one often. `Traffic::mishaps` scales that. After a blow a driver is dazed for as long as

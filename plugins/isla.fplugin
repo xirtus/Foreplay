@@ -2,11 +2,11 @@
   "id": "isla",
   "name": "Isla: the shared island with its valley city",
   "category": "world",
-  "summary": "One tropical island for every game, about 7 km across, grown by TerrainForge: a cordillera, a green valley with nine districts, farms, forest, rivers and beaches, joined by a motorway, a shore road, a mountain road, rough dirt roads and thousands of bike, animal and climbing paths. Districts say which building sets belong in them and how many people live there.",
+  "summary": "One tropical island for every game, about 7 km across, grown by TerrainForge: a cordillera, a green valley with nine districts, farms, forest, rivers and beaches, joined by a motorway, a shore road, a mountain road, rough dirt roads and thousands of bike, animal and climbing paths. Districts say which building sets belong in them and how many people live there. Every building with address, use, size and floors, the street network and the wild places also come as plain data.",
   "status": "experimental",
   "crate": "foreplay-isla",
-  "paths": ["crates/foreplay-isla"],
-  "entry": ["Isla::grow", "IslaSpec", "District", "DISTRICTS", "Quarter"],
+  "paths": ["crates/foreplay-isla", "crates/foreplay-tessera-scatter/examples/isla"],
+  "entry": ["Isla::grow", "IslaSpec", "District", "DISTRICTS", "Quarter", "town::town", "Town", "Lot", "Road", "WildPlace"],
   "used_by": [],
   "controls": {},
   "depends": [],
@@ -14,5 +14,5 @@
   "license": "MPL-2.0",
   "docs": ["crates/foreplay-isla/README.md"],
   "repo": "",
-  "notes": "Map picture: cargo run --release -p foreplay-isla --example isla_map -- OUT.png 1024. Growing takes about 30 s at 8 m a cell and longer at the default 4 m, on the CPU."
+  "notes": "Fly over it or walk in it: cargo run --release -p foreplay-tessera-scatter --example isla -- --view window. B goes to a car and a house that breaks into its real pieces, E gets in, G calls our giant to it. Map picture: cargo run --release -p foreplay-isla --example isla_map -- OUT.png 1024. Growing takes about 30 s at 8 m a cell and longer at the default 4 m, on the CPU."
 }

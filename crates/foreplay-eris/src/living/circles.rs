@@ -10,9 +10,10 @@ use crate::living::nature::YEAR;
 use crate::living::story::{EventId, What};
 use crate::living::ways::Party;
 use crate::living::world::{Purse, World};
+use serde::{Deserialize, Serialize};
 
 /// What somebody can hold dear.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Value {
     Family,
     Money,
@@ -45,7 +46,7 @@ impl Value {
 }
 
 /// From -1 (means nothing, or worse) to 1 (above all), by [`Value`].
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Values(pub [f32; 6]);
 
 impl Values {
@@ -83,7 +84,7 @@ impl Values {
 }
 
 /// What a club is about.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Pastime {
     Fishing,
     Singing,
@@ -122,7 +123,7 @@ impl Pastime {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CircleKind {
     Club(Pastime),
     Faith,
@@ -132,7 +133,7 @@ pub enum CircleKind {
 }
 
 /// People who belong together.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Circle {
     pub kind: CircleKind,
     pub name: String,
@@ -159,7 +160,7 @@ pub struct Secret {
     pub of: Id,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Runner {
     pub who: Id,
     /// What they promise to care for.
@@ -168,14 +169,14 @@ pub struct Runner {
 }
 
 /// Two weeks of campaign.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Race {
     pub runners: Vec<Runner>,
     /// Whom the player will vote for.
     pub mine: Option<Id>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Mayor {
     pub who: Id,
     pub cares: Value,

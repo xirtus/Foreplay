@@ -1,7 +1,7 @@
 //! Puts what happened, and what somebody is thinking, into plain words.
 
 use crate::living::circles::Value;
-use crate::living::land::{PlaceId, PlaceKind};
+use crate::living::land::{PlaceId, PlaceKind, quarter_name};
 use crate::living::life::*;
 use crate::living::story::*;
 use crate::living::stuff::Stuff;
@@ -229,6 +229,27 @@ impl World {
                 1 => format!("{who} finished {}, and a few people liked it", idea(n)),
                 _ => format!("{who} finished {}, and nobody came", idea(n)),
             },
+            MovedHouse | MovedAway | MovedHere => {
+                let who = match e.other {
+                    Some(_) => format!("{who} and {other}"),
+                    None => who,
+                };
+                let far = quarter_name(n as usize / 4);
+                match (e.what, n % 4) {
+                    (MovedHouse, 0) => {
+                        format!("{who} did not feel safe at home any more and moved to {the}")
+                    }
+                    (MovedHouse, _) => format!("{who} moved to {the}, where it is cheaper"),
+                    (MovedAway, 0) => format!("{who} had enough of this street and moved to {far}"),
+                    (MovedAway, 1) => format!("{who} could not pay for it here and moved to {far}"),
+                    (MovedAway, 3) => format!("{who} could afford better and moved to {far}"),
+                    (MovedAway, _) => format!("{who} moved to {far} to find work"),
+                    (_, 0) => format!("{who} came from {far}, where it was not safe"),
+                    (_, 1) => format!("{who} came from {far}, which got too dear"),
+                    (_, 3) => format!("{who} came from {far} for something better"),
+                    (_, _) => format!("{who} came from {far} to find work"),
+                }
+            }
             LeftTown => format!("{who} took the bus out of town to look for work"),
             CameToStudy => format!("{who} came to study {at}"),
             Graduated => format!("{who} finished {at} as a {}", Trade::ALL[n as usize].name()),

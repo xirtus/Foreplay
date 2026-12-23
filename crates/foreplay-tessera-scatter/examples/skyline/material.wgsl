@@ -604,6 +604,103 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             c = mix(c, vec3f(0.12, 0.10, 0.07), smoothstep(0.62, 0.85, vnoise(vec3f(w.x * 3.0, w.y * 0.3, w.z * 3.0))) * 0.5);
             o.albedo = c * (1.0 - 0.25 * step(0.93, fract(along_face(w, n0) / 0.6))); o.rough = 0.6;
         }
+        case 45u: {                                            // open land: uv.x plants, uv.y dirt road or path, aux rock
+            let steep = smoothstep(0.80, 0.55, n0.y);
+            let tuft = vnoise(w * vec3f(1.7, 1.0, 1.7)); let field = fbm3(w * vec3f(0.013, 0.0, 0.013));
+            var c = mix(vec3f(0.105, 0.120, 0.035), vec3f(0.036, 0.075, 0.018), clamp(s.uv.x * 1.2 + (field - 0.5) * 0.8, 0.0, 1.0));
+            c *= 0.72 + 0.56 * mix(0.5, tuft, smoothstep(700.0, 60.0, dist));
+            let bed = vnoise(vec3f(w.x * 0.004, w.y * 0.17 + 1.5 * vnoise(w * 0.02), w.z * 0.004));
+            let crag = fbm3(w * vec3f(0.045, 0.09, 0.045));
+            var stone = mix(vec3f(0.075, 0.066, 0.056), vec3f(0.185, 0.158, 0.126), bed) * (0.45 + 1.1 * crag) * (0.7 + 0.6 * fbm3(w * 0.21));
+            // moss and ferns hold on wherever the rock leaves a ledge
+            stone = mix(stone, vec3f(0.040, 0.070, 0.020), smoothstep(0.42, 0.62, fbm3(w * vec3f(0.02, 0.07, 0.02) + 5.0)) * smoothstep(0.35, 0.75, n0.y + 0.2) * 0.8);
+            c = mix(c, stone, clamp(max(steep, s.aux * 0.9) + (fbm3(w * 0.09) - 0.5) * 0.7, 0.0, 1.0));
+            let dirt = mix(vec3f(0.235, 0.150, 0.088), vec3f(0.315, 0.222, 0.140), fbm3(w * 0.4)) * (0.75 + 0.5 * vnoise(w * 3.1));
+            c = mix(c, dirt, clamp(s.uv.y, 0.0, 1.0));
+            // the beach and the wet sand at its foot
+            let sand = mix(vec3f(0.62, 0.52, 0.36), vec3f(0.25, 0.20, 0.135), smoothstep(1.1, 0.2, w.y)) * (0.86 + 0.28 * fbm3(w * 0.5));
+            c = mix(c, sand, smoothstep(4.6, 3.0, w.y + 1.4 * (fbm3(w * vec3f(0.03, 0.0, 0.03)) - 0.5)) * (1.0 - steep));
+            o.albedo = c; o.rough = 0.93;
+            o.n = bump(w, bump(w, n0, 0.045, 0.55 * steep), 0.35, 0.35 * smoothstep(900.0, 40.0, dist) * (0.4 + steep));
+        }
+        case 46u: {                                            // sea: uv.x depth in metres; the bed shows where it is shallow
+            let far = smoothstep(2500.0, 100.0, dist);
+            let q = w * vec3f(0.06, 0.0, 0.06);
+            let a = vec2f(fbm3(q) + 0.4 * vnoise(w * 0.9), fbm3(q + 19.0) + 0.4 * vnoise(w * 0.9 + 7.0)) - 0.7;
+            o.n = normalize(vec3f(a.x * (0.05 + 0.16 * far), 1.0, a.y * (0.05 + 0.16 * far)));
+            let deep = s.uv.x;
+            var c = mix(vec3f(0.30, 0.42, 0.32), vec3f(0.018, 0.200, 0.215), smoothstep(0.0, 4.0, deep));
+            c = mix(c, vec3f(0.006, 0.040, 0.075), smoothstep(3.0, 14.0, deep));
+            // surf: two broken lines that follow the shore
+            let run = deep * 2.6 + 1.5 * vnoise(w * vec3f(0.02, 0.0, 0.02));
+            let foam = smoothstep(0.80, 0.98, sin(run * 3.0)) * smoothstep(2.4, 0.5, deep) * smoothstep(0.35, 0.65, vnoise(w * vec3f(0.35, 0.0, 0.35)));
+            c = mix(c, vec3f(0.80), clamp(foam + smoothstep(0.30, 0.02, deep) * 0.7, 0.0, 1.0));
+            o.albedo = c; o.rough = mix(0.10, 0.6, foam); o.f0 = 0.03;
+        }
+        case 48u: {                                            // colour in the vertices: uv.x packed, aux 0 paint, 1 brick, 2 shingles, 3 plants, 4 ground, 5 metal
+            let n = i32(s.uv.x + 0.5); let kind = i32(s.aux + 0.5);
+            var c = vec3f(f32(n / 1024), f32((n / 32) % 32), f32(n % 32)) / 31.0;
+            c *= c;
+            // the walls are a little bent, so the direction along them must not follow the normal
+            let u = select(w.x, w.z, abs(n0.x) > abs(n0.z));
+            let wide = fbm3(w * vec3f(1.3, 0.5, 1.3));
+            c *= 0.80 + 0.38 * wide;
+            o.rough = 0.62; o.f0 = 0.04;
+            if (kind == 0) {                                   // rain runs and dust under every ledge
+                let run = vnoise(vec3f(u * 6.0, w.y * 0.35, 3.0));
+                c *= 1.0 - 0.22 * smoothstep(0.55, 0.85, run) * (1.0 - abs(n0.y));
+                c = mix(c, vec3f(0.16, 0.14, 0.11), 0.18 * smoothstep(0.55, 0.8, fbm3(w * 0.8 + 3.0)));
+            } else if (kind == 6) {                            // yard side: plaster with tall windows, some shuttered
+                let q = vec2f(s.local_pos.x / 2.35 + 40.5, (s.local_pos.y - 0.9) / 3.05);
+                let id = floor(q); let f = fract(q);
+                let own = h3(vec3i(i32(id.x), i32(id.y), i32(s.seed % 997u)));
+                c *= 1.0 - 0.25 * smoothstep(0.55, 0.85, vnoise(vec3f(u * 5.0, w.y * 0.3, 3.0)));
+                let frame = f.x > 0.26 && f.x < 0.74 && f.y > 0.05 && f.y < 0.68 && id.y >= 0.0 && id.y < 6.0 && own > 0.1;
+                let pane = frame && abs(f.x - 0.5) > 0.02 && abs(f.x - 0.5) < 0.20 && abs(fract(f.y / 0.21) - 0.5) < 0.44;
+                if (frame) { c = vec3f(0.55, 0.53, 0.48); }
+                if (pane) { c = mix(vec3f(0.025, 0.03, 0.035), vec3f(0.20, 0.18, 0.15), step(0.72, own)); o.rough = 0.12; }
+            } else if (kind == 1) {
+                let row = floor(w.y / 0.075);
+                let q = vec2f(u / 0.215 + 0.5 * (row - 2.0 * floor(row * 0.5)), w.y / 0.075);
+                let tone = h3(vec3i(i32(floor(q.x)), i32(row), 5));
+                let seen = smoothstep(90.0, 20.0, dist);
+                let j = max(step(0.94, fract(q.x)), step(0.86, fract(q.y)));
+                c = mix(c, c * (0.62 + 0.75 * tone), seen);
+                c = mix(c, vec3f(0.36, 0.33, 0.29), j * seen * (1.0 - abs(n0.y)) * 0.8);
+                o.rough = 0.88;
+            } else if (kind == 2) {
+                let row = floor(w.y / 0.11);
+                let tone = h3(vec3i(i32(floor(u / 0.24 + 0.37 * row)), i32(row), 9));
+                c *= mix(1.0, 0.65 + 0.7 * tone, smoothstep(160.0, 30.0, dist));
+                c = mix(c, vec3f(0.07, 0.085, 0.035), 0.4 * smoothstep(0.6, 0.8, fbm3(w * 0.6)));
+                o.rough = 0.9;
+            } else if (kind == 3) {
+                c *= 0.6 + 0.8 * vnoise(w * 7.0); o.rough = 0.75;
+                o.n = bump(w, n0, 9.0, 0.6);
+            } else if (kind == 4) {
+                c *= 0.7 + 0.6 * vnoise(w * 2.3); o.rough = 0.92;
+                o.n = bump(w, n0, 6.0, 0.25 * smoothstep(60.0, 8.0, dist));
+            } else {
+                o.rough = 0.4; o.f0 = 0.25;
+            }
+            o.albedo = c;
+        }
+        case 47u: {                                            // crowns of the rain forest from afar
+            let own = h1(s.seed);
+            var c = mix(vec3f(0.020, 0.052, 0.012), vec3f(0.070, 0.115, 0.022), own);
+            c = mix(c, vec3f(0.150, 0.125, 0.030), step(0.965, own));
+            c *= 0.45 + 0.75 * smoothstep(-0.6, 0.8, n0.y) * (0.55 + 0.9 * vnoise(s.local_pos * 9.0 + own * 50.0));
+            o.albedo = c; o.rough = 0.8;
+            if (s.aux > 2.5) {                                 // wood of a tree that stands near
+                o.albedo = vec3f(0.115, 0.098, 0.078) * (0.6 + 0.8 * vnoise(w * vec3f(9.0, 2.0, 9.0)));
+            } else if (s.aux > 0.9) {                          // its leaves
+                let deep = smoothstep(-0.5, 0.9, s.local_pos.y);
+                o.albedo = mix(vec3f(0.026, 0.062, 0.012), vec3f(0.085, 0.135, 0.024), own * 0.6 + 0.4 * (s.aux - 1.0)) * (0.45 + 0.75 * deep);
+                o.rough = 0.55;
+            } else {
+                o.n = bump(s.local_pos * 1.0 + own * 9.0, n0, 7.0, 0.9);
+            }
+        }
         case 44u: {                                            // cedar staves gone grey, wet and mossy below
             let a = atan2(s.local_pos.z, s.local_pos.x) * 28.0 / 6.2831853;
             let id = floor(a);
@@ -634,6 +731,41 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             let k = i32(r * 5.99);
             var c = array<vec3f, 6>(vec3f(0.03, 0.03, 0.035), vec3f(0.30, 0.035, 0.03), vec3f(0.03, 0.10, 0.07), vec3f(0.55, 0.52, 0.44), vec3f(0.03, 0.06, 0.16), vec3f(0.16, 0.09, 0.05))[k];
             o.albedo = c * (0.85 + 0.3 * fbm3(w * 2.0)); o.rough = 0.45; o.f0 = 0.05;
+        }
+        case 49u: {                                            // people and car paint: aux 0 skin, 1 hair cap, 2 top, 3 trousers, 4 shoes, 4.25 to 4.75 parts of cars, 5 and 6 eyes, 9 paint, 1.1 to 1.9 hair; uv.x packed
+            let n = i32(s.uv.x + 0.5); let kind = i32(s.aux + 0.01);
+            var c = vec3f(f32(n / 1024), f32((n / 32) % 32), f32(n % 32)) / 31.0;
+            c *= c;
+            let q = s.local_pos;
+            o.rough = 0.85; o.f0 = 0.03;
+            if (kind == 0) {
+                c = mix(c, c * vec3f(1.12, 0.78, 0.74), 0.5 * smoothstep(0.45, 0.75, fbm3(q * 16.0)));
+                o.rough = 0.48; o.f0 = 0.035;
+            } else if (kind == 1) {
+                let strand = (fract(s.aux) - 0.1) / 0.8;
+                if (strand < -0.05) { c *= 0.55; } else { c *= (0.55 + 0.8 * strand) * (0.7 + 0.5 * s.uv.y); o.rough = 0.42; o.f0 = 0.045; }
+            } else if (kind == 2 || kind == 3) {                 // everybody dresses their own way
+                let own = h1(s.seed + u32(kind) * 77u);
+                let pick = u32(own * 9.99);
+                var tops = array<vec3f, 10>(vec3f(1.0, 0.03, 0.30), vec3f(1.0, 0.64, 0.01), vec3f(0.01, 0.58, 0.80), vec3f(1.0, 0.10, 0.02), vec3f(0.20, 0.75, 0.04), vec3f(0.03, 0.14, 1.0), vec3f(0.92, 0.92, 1.0), vec3f(0.42, 0.05, 0.85), vec3f(0.02, 0.45, 0.32), vec3f(0.04, 0.04, 0.06));
+                var legs = array<vec3f, 10>(vec3f(0.02, 0.03, 0.09), vec3f(0.03, 0.07, 0.20), vec3f(0.06, 0.13, 0.30), vec3f(0.01, 0.01, 0.02), vec3f(0.78, 0.78, 0.84), vec3f(0.55, 0.02, 0.20), vec3f(0.05, 0.02, 0.25), vec3f(0.02, 0.03, 0.09), vec3f(0.05, 0.08, 0.14), vec3f(0.30, 0.32, 0.36));
+                c = select(tops[pick], legs[pick], kind == 3) * (0.86 + 0.22 * vnoise(q * 420.0));
+                let fold = select(vec3f(16.0, 30.0, 16.0), vec3f(34.0, 12.0, 34.0), kind == 3);
+                o.n = bump(q * fold / 20.0, n0, 20.0, 0.32);
+            } else if (kind == 4 && fract(s.aux) > 0.1) {      // cars: 4.25 dull, 4.5 metal, 4.75 gloss
+                let part = fract(s.aux);
+                if (part < 0.4) { o.rough = 0.8; }
+                else if (part < 0.6) { o.rough = 0.28; o.metal = 1.0; o.f0 = 0.5; }
+                else { o.rough = 0.12; o.f0 = 0.05; }
+            } else if (kind == 4) { c = select(vec3f(0.80, 0.80, 0.84), vec3f(0.03, 0.03, 0.04), h1(s.seed + 5u) > 0.6); o.rough = 0.6;
+            } else if (kind == 5) { c = vec3f(0.62, 0.60, 0.57); o.rough = 0.1; }
+            else if (kind == 6) { c = vec3f(0.05, 0.035, 0.03); o.rough = 0.08; }
+            else if (kind == 9) {
+                var paints = array<vec3f, 8>(vec3f(0.80, 0.81, 0.83), vec3f(0.015, 0.016, 0.02), vec3f(0.30, 0.32, 0.35), vec3f(0.62, 0.02, 0.03), vec3f(0.02, 0.10, 0.50), vec3f(0.95, 0.50, 0.01), vec3f(0.01, 0.30, 0.34), vec3f(0.75, 0.05, 0.32));
+                c = paints[u32(h1(s.seed) * 7.99)];
+                o.rough = 0.22; o.f0 = 0.05;
+            }
+            o.albedo = c;
         }
         default: { o.albedo = vec3f(0.02); o.rough = 0.9; }
     }
@@ -668,11 +800,13 @@ fn sun_at(p: vec3f, n: vec3f, turn: f32) -> f32 {
     let q = env.sun_vp * vec4f(p + n * env.misc.z + normalize(SUN) * env.misc.z, 1.0);
     let uv = q.xy * vec2f(0.5, -0.5) + 0.5;
     if (max(abs(q.x), abs(q.y)) >= 1.0) { return 1.0; }
+    // land lower than the far end of the map is not in its shadow
+    let z = min(q.z, 0.99999);
     var lit = 0.0;
     for (var i = 0; i < 14; i = i + 1) {
         let r = sqrt((f32(i) + 0.5) / 14.0) * env.misc.y;
         let a = f32(i) * 2.3999632 + turn;
-        lit += textureSampleCompareLevel(sun_map, cmp, uv + r * vec2f(cos(a), sin(a)), q.z);
+        lit += textureSampleCompareLevel(sun_map, cmp, uv + r * vec2f(cos(a), sin(a)), z);
     }
     return lit / 14.0;
 }
@@ -724,7 +858,7 @@ fn scatter_gbuffer(s0: ScatterSurface, n0: vec3f) -> GBufferOut {
             vis = 0.0;
             for (var t = 0; t < 3; t = t + 1) {
                 let a = turn + f32(t) * 2.0943951 + f32(i) * 1.7;
-                vis += textureSampleCompareLevel(sky_maps, cmp, uv + soft * (0.35 + 0.32 * f32(t)) * vec2f(cos(a), sin(a)), i, q.z) / 3.0;
+                vis += textureSampleCompareLevel(sky_maps, cmp, uv + soft * (0.35 + 0.32 * f32(t)) * vec2f(cos(a), sin(a)), i, min(q.z, 0.99999)) / 3.0;
             }
         }
         amb += sky(d) * (c * vis); open += c0 * vis;
@@ -754,7 +888,9 @@ fn scatter_gbuffer(s0: ScatterSurface, n0: vec3f) -> GBufferOut {
     let gloss = 1.0 - k.rough;
     let F = f0 + (max(vec3f(gloss), f0) - f0) * pow(1.0 - ndv, 5.0);
     let r = reflect(-v, n);
+    // out at sea there is no city to reflect
     var mirror = outside(r);
+    if (s0.material == 46u) { mirror = sky(vec3f(r.x, max(r.y, 0.02), r.z)); }
     let blur = smoothstep(0.12, 0.6, k.rough);
     let env_spec = mix(mirror, amb * 0.9 + 0.03, blur) * F * mix(open, 1.0, 0.35 * (1.0 - blur));
     var c = k.albedo * (1.0 - k.metal) * (SUN_COL * ndl * sun + amb);

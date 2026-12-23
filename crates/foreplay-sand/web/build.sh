@@ -14,4 +14,5 @@ wasm-bindgen --target web --no-typescript --out-dir "$out" --out-name sandways "
 cp "$here/index.html" "$here/turner.js" "$out/"
 # dunes after years of wind, ripples, the walker, and the camels with their riders
 [ -f "$out/sandways.bin" ] || cargo run --release -p foreplay-sand --features app,live --example sandways -- pack "$out/sandways.bin"
+[ -f "$out/quicksand.bin" ] || { cargo run --release -p foreplay-sand --features app,live --example quicksand -- pack "$out/quicksand.raw" && gzip -9 -c "$out/quicksand.raw" > "$out/quicksand.bin" && rm "$out/quicksand.raw"; }
 [ -f "$out/race.bin" ] || cargo run --release -p foreplay-sand --features app,live --example camel_race -- pack "$out/race.bin"

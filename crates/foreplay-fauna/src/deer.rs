@@ -499,6 +499,7 @@ impl Plan {
             flesh,
             hollows: Vec::new(),
             legs,
+            mass: 62.0,
             hip: 0.85,
             mouth: vec3(0.0, 1.178, 0.872),
             eyes: [vec3(0.0385, 1.291, 0.7245), vec3(-0.0385, 1.291, 0.7245)],
@@ -560,6 +561,8 @@ impl Plan {
                 },
             ],
             skin: Skin::white_tail(seed),
+            paws: None,
+            whiskers: (Vec3::ZERO, 0.0),
         };
         plan.sockets();
         plan.scale((if buck { 1.06 } else { 0.97 }) * (0.95 + 0.1 * dice(seed, 3)));

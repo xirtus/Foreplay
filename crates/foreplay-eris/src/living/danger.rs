@@ -17,9 +17,10 @@ use crate::living::nature::YEAR;
 use crate::living::story::{EventId, What};
 use crate::living::stuff::{Spot, Stuff};
 use crate::living::world::{Purse, World};
+use serde::{Deserialize, Serialize};
 
 /// What a street has seen.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct Street {
     /// Who passed on foot after dark lately.
     pub feet: f32,
@@ -27,6 +28,8 @@ pub struct Street {
     pub bad: f32,
     /// The last of it.
     pub event: EventId,
+    /// What people say of it, from 0 for a good street to 1.
+    pub name: f32,
 }
 
 impl What {
@@ -313,10 +316,11 @@ impl World {
 
     /// Streets forget too.
     pub(crate) fn danger_hour(&mut self) {
+        self.names_hour();
         self.streets.retain(|_, s| {
             s.feet *= 0.99;
             s.bad *= 0.996;
-            s.feet + s.bad > 0.05
+            s.feet + s.bad > 0.05 || s.name > 0.02
         });
         let now = self.now;
         self.escorts.retain(|_, since| *since + YEAR * DAY > now);

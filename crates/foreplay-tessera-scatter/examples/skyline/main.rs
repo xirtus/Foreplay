@@ -124,7 +124,7 @@ fn midtown() -> city::Grid {
     city::Grid {
         avenues: vec![av(-328.0, 9.0), av(-170.8, 15.0), av(42.84, 7.0), av(193.0, 9.0), av(349.0, 9.0), av(505.0, 11.0)],
         streets: vec![st(-365.5, 5.5), st(-284.3, 5.5), st(-203.1, 5.5), st(-121.9, 5.5), st(-40.7, 5.5), st(46.2, 11.0), st(132.9, 5.5), st(214.1, 5.5), st(295.3, 5.5), st(376.5, 5.5), st(457.7, 5.5)],
-        extent: 760.0,
+        area: [-760.0, 760.0, -760.0, 760.0],
         west: -760.0,
     }
 }
@@ -156,7 +156,7 @@ fn main() -> Res<()> {
                 if side > 55.0 || t <= 0.0 { lim } else { lim.min(foot.y + (e.y - foot.y) * t - 8.0) }
             })
         };
-        let towns = city::towers(&g, &city::Town { keep_out: &[[-36.0, 36.0, -36.0, 36.0]], whole: (near, 120.0), eyes: &[near], tallest: 40, seed: 11, limit: &limit });
+        let (towns, _) = city::towers(&g, &city::Town { keep_out: &[[-36.0, 36.0, -36.0, 36.0]], whole: (near, 120.0), eyes: &[near], tallest: 40, seed: 11, limit: &limit });
         load(&mut s, &towns, "midtown", t);
         let _ = DVec3::ZERO;
         let mut views = Vec::new();
@@ -192,7 +192,7 @@ fn main() -> Res<()> {
                 if side > 90.0 || t <= 0.0 { lim } else { lim.min(foot.y + (e.y - foot.y) * t - 25.0) }
             })
         };
-        let towns = city::towers(&g, &city::Town { keep_out: &[[-66.0, 66.0, -32.0, 32.0]], whole: (near, 120.0), eyes: &[near], tallest: 36, seed: 23, limit: &limit });
+        let (towns, _) = city::towers(&g, &city::Town { keep_out: &[[-66.0, 66.0, -32.0, 32.0]], whole: (near, 120.0), eyes: &[near], tallest: 36, seed: 23, limit: &limit });
         load(&mut s, &towns, "herald square", t);
         let mut views = Vec::new();
         if wants("empire") {
@@ -216,7 +216,7 @@ fn main() -> Res<()> {
         let near = DVec2::new(10.0, 30.0);
         city::streets(&mut s, &g, near, 240.0, &[[0.0, 57.0, -24.0, 24.0]]);
         let t = Instant::now();
-        let towns = city::towers(&g, &city::Town { keep_out: &[[-1.0, 92.0, -32.0, 32.0]], whole: (near, 110.0), eyes: &[near], tallest: 34, seed: 31, limit: &|_, _| f64::MAX });
+        let (towns, _) = city::towers(&g, &city::Town { keep_out: &[[-1.0, 92.0, -32.0, 32.0]], whole: (near, 110.0), eyes: &[near], tallest: 34, seed: 31, limit: &|_, _| f64::MAX });
         load(&mut s, &towns, "park avenue", t);
         // ginkgos in the beds east of the pools
         let mut at = Vec::new();
@@ -245,7 +245,7 @@ fn main() -> Res<()> {
         let g = upper_east_side();
         let near = DVec2::new(-30.0, 20.0);
         city::streets(&mut s, &g, near, 220.0, &[]);
-        let towns = city::towers(&g, &city::Town { keep_out: &[[-24.0, 48.0, -52.0, 24.0]], whole: (near, 110.0), eyes: &[near], tallest: 22, seed: 5, limit: &|_, _| f64::MAX });
+        let (towns, _) = city::towers(&g, &city::Town { keep_out: &[[-24.0, 48.0, -52.0, 24.0]], whole: (near, 110.0), eyes: &[near], tallest: 22, seed: 5, limit: &|_, _| f64::MAX });
         load(&mut s, &towns, "upper east side", Instant::now());
         city::park(&mut s, -700.0, -43.8, -700.0, 700.0, -43.8);
         let mut at = Vec::new();
@@ -295,7 +295,7 @@ fn main() -> Res<()> {
                 if side > 60.0 || t <= 0.0 { lim } else { lim.min(foot.y + (e.y - foot.y) * t - 10.0) }
             })
         };
-        let towns = city::towers(&g, &city::Town { keep_out: &[[-28.0, 70.0, -40.0, 40.0]], whole: (near, 110.0), eyes: &[near], tallest: 30, seed: 41, limit: &limit });
+        let (towns, _) = city::towers(&g, &city::Town { keep_out: &[[-28.0, 70.0, -40.0, 40.0]], whole: (near, 110.0), eyes: &[near], tallest: 30, seed: 41, limit: &limit });
         load(&mut s, &towns, "financial district", t);
         let mut views = Vec::new();
         if wants("transamerica") {
@@ -327,7 +327,7 @@ fn main() -> Res<()> {
                 if side > 70.0 || t <= 0.0 { lim } else { lim.min(foot.y + (e.y - foot.y) * t - 4.0) }
             })
         };
-        let towns = city::towers(&g, &city::Town { keep_out: &[[-2.0, 112.0, -62.0, 82.0]], whole: (near, 110.0), eyes: &[near], tallest: 30, seed: 53, limit: &limit });
+        let (towns, _) = city::towers(&g, &city::Town { keep_out: &[[-2.0, 112.0, -62.0, 82.0]], whole: (near, 110.0), eyes: &[near], tallest: 30, seed: 53, limit: &limit });
         load(&mut s, &towns, "south of market", t);
         // Yerba Buena Gardens across Third Street: a lawn on gentle mounds
         let t = Instant::now();
@@ -399,7 +399,7 @@ fn main() -> Res<()> {
                 if side > 70.0 || t <= 0.0 { lim } else { lim.min((foot.y + (e.y - foot.y) * t - 6.0).max(if side > 20.0 { 24.0 } else { 0.0 })) }
             })
         };
-        let towns = city::towers(
+        let (towns, _) = city::towers(
             &g,
             &city::Town {
                 keep_out: &[[-118.0, 56.0, -31.0, 31.0], open[0], [634.0, 712.0, 534.0, 603.0]],
@@ -481,7 +481,7 @@ fn rockefeller_center() -> city::Grid {
     city::Grid {
         avenues: vec![av(-445.0, 15.0), av(-290.0, 15.0), av(-128.0, 15.0), av(57.5, 6.5), av(196.0, 15.0), av(350.0, 12.0), av(505.0, 12.0), av(719.0, 7.0), av(869.0, 9.0)],
         streets: vec![st(-363.0, 9.0), st(-282.0, 9.0), st(-200.0, 9.0), st(-120.0, 9.0), st(-40.0, 9.0), st(40.0, 9.0), st(120.0, 9.0), st(200.0, 9.0), st(282.0, 9.0), st(363.0, 9.0), st(444.0, 9.0), st(525.0, 9.0), st(612.0, 11.0), st(699.0, 9.0), st(780.0, 9.0), st(861.0, 9.0)],
-        extent: 1000.0,
+        area: [-1000.0, 1000.0, -1000.0, 1000.0],
         west: -1000.0,
     }
 }
@@ -494,7 +494,7 @@ fn south_of_market() -> city::Grid {
     city::Grid {
         avenues: vec![av(-14.0, 12.0), av(150.0, 10.0), av(290.0, 12.0), av(440.0, 12.0)],
         streets: vec![st(-330.0, 12.0), st(-170.0, 12.0), st(94.0, 12.0), st(260.0, 12.0), st(420.0, 12.0)],
-        extent: 700.0,
+        area: [-700.0, 700.0, -700.0, 700.0],
         west: -26.0,
     }
 }
@@ -507,7 +507,7 @@ fn financial_district() -> city::Grid {
     city::Grid {
         avenues: vec![av(-375.0, 10.0), av(-250.0, 10.0), av(-125.0, 10.0), av(-40.0, 12.0), av(86.0, 10.0), av(212.0, 10.0), av(338.0, 10.0)],
         streets: vec![st(-330.0, 10.0), st(-215.0, 10.0), st(-131.0, 8.0), st(-52.0, 10.0), st(52.0, 10.0), st(136.0, 10.0), st(220.0, 10.0), st(304.0, 10.0)],
-        extent: 700.0,
+        area: [-700.0, 700.0, -700.0, 700.0],
         west: -700.0,
     }
 }
@@ -520,7 +520,7 @@ fn herald_square() -> city::Grid {
     city::Grid {
         avenues: vec![av(-526.0, 15.0), av(-230.8, 15.0), av(79.6, 15.0), av(234.0, 12.0), av(390.0, 12.0), av(545.0, 12.0)],
         streets: vec![st(-381.2, 9.0), st(-297.3, 9.0), st(-213.4, 9.0), st(-129.5, 9.0), st(-45.15, 15.0), st(39.15, 9.0), st(117.5, 9.0), st(195.8, 9.0), st(274.1, 15.0), st(352.4, 9.0), st(430.7, 9.0)],
-        extent: 760.0,
+        area: [-760.0, 760.0, -760.0, 760.0],
         west: -760.0,
     }
 }
@@ -533,7 +533,7 @@ fn park_avenue() -> city::Grid {
     city::Grid {
         avenues: vec![av(-445.0, 12.0), av(-290.0, 12.0), av(-142.0, 12.0), av(-21.5, 17.5), av(131.0, 12.0), av(282.0, 12.0), av(433.0, 12.0)],
         streets: vec![st(-282.8, 9.0), st(-201.7, 9.0), st(-120.6, 9.0), st(-39.5, 9.0), st(39.5, 9.0), st(120.6, 9.0), st(201.7, 9.0), st(282.8, 9.0)],
-        extent: 760.0,
+        area: [-760.0, 760.0, -760.0, 760.0],
         west: -760.0,
     }
 }
@@ -546,7 +546,7 @@ fn upper_east_side() -> city::Grid {
     city::Grid {
         avenues: vec![av(-30.7, 8.5), av(112.8, 7.0), av(266.0, 12.0), av(408.0, 9.0)],
         streets: vec![st(-379.0, 5.5), st(-298.0, 5.5), st(-217.3, 5.5), st(-136.1, 5.5), st(-54.9, 5.5), st(26.3, 5.5), st(107.5, 5.5), st(192.2, 9.0), st(276.0, 5.5), st(357.0, 5.5)],
-        extent: 700.0,
+        area: [-700.0, 700.0, -700.0, 700.0],
         west: -39.2,
     }
 }

@@ -83,19 +83,40 @@ pub fn weapon_data(arms: Arms, id: MoveId) -> MoveData {
     let mut d = move_data(id);
     let (time, reach, hurt) = match arms {
         Arms::Fists => (0.8, -0.65, 0.5),
-        Arms::Blade => return d,
+        Arms::Blade => (1.0, 0.0, 1.0),
         Arms::Great => (1.4, 0.35, 1.6),
+    };
+    // Once round, or up in the air, takes its time.
+    let windup = match (arms, id) {
+        (Arms::Great, MoveId::Heavy1) => 1.25,
+        (Arms::Great, MoveId::Heavy2) => 1.45,
+        (Arms::Blade, MoveId::Heavy2) => 1.3,
+        _ => 1.0,
     };
     let s = &mut d.spec;
     for f in [&mut s.startup_frames, &mut s.recovery_frames] {
         *f = (*f as f32 * time).round() as u16;
     }
+    s.startup_frames = (s.startup_frames as f32 * windup).round() as u16;
     s.reach_m += reach;
     s.damage *= hurt;
     d.stamina *= 0.5 + 0.5 * hurt;
     d.posture_damage *= hurt;
     d.poise_damage *= hurt;
     d
+}
+
+/// What strikes a hard thing: its width (m), the work in it (J) and the mass behind it (kg). A
+/// punch has some 40 J, a hard kick or a swung bat 100 to 150, a two-handed swing twice that.
+pub fn weight_of(arms: Arms, heavy: bool) -> (f32, f32, f32) {
+    match (arms, heavy) {
+        (Arms::Fists, false) => (0.05, 40.0, 3.0),
+        (Arms::Fists, true) => (0.09, 110.0, 10.0),
+        (Arms::Blade, false) => (0.04, 60.0, 1.5),
+        (Arms::Blade, true) => (0.05, 140.0, 2.0),
+        (Arms::Great, false) => (0.06, 160.0, 3.0),
+        (Arms::Great, true) => (0.07, 320.0, 4.0),
+    }
 }
 
 /// 120 Hz ticks of one move phase (frame specs are 60 Hz).

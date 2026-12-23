@@ -17,6 +17,8 @@
 pub mod fit;
 pub mod glb;
 mod meshopt;
+pub mod airbag;
+pub mod cracks;
 pub mod parts;
 pub mod react;
 pub mod skin;
@@ -112,6 +114,29 @@ pub struct GlassShard {
     pub age: f32,
     /// Material and colour.
     pub look: (u32, [f32; 4]),
+}
+
+/// A broken bit as a solid: a crooked plate, five corners round it above and below, no two alike.
+/// Glass crumbles into stubby dice, the rest breaks in thinner chips.
+fn chip(s: &GlassShard) -> impl Iterator<Item = [Vec3; 3]> + use<> {
+    const N: usize = 5;
+    // the corners come from the axis it tumbles about, which every bit has its own of
+    let h = |k: usize| (s.axis.x * (12.9 + k as f32) + s.axis.y * (78.2 - 3.0 * k as f32) + s.axis.z * 37.7).sin();
+    let thick = s.size * if s.look.0 == mat::GLASS_DARK { 0.38 } else { 0.18 };
+    let ring: [[Vec3; 2]; N] = std::array::from_fn(|k| {
+        let (sin, cos) = ((k as f32 + 0.35 * h(k)) / N as f32 * std::f32::consts::TAU).sin_cos();
+        let r = s.size * (0.72 + 0.28 * h(k + N));
+        // bent over a little, as torn trim is
+        let lift = 0.25 * r * cos * h(2 * N);
+        [1.0, -1.0].map(|up| Vec3::new(r * cos * (1.0 - 0.08 * up), thick * up + lift, r * 0.75 * sin))
+    });
+    (0..N).flat_map(move |k| {
+        let ([a, b], [c, d]) = (ring[k], ring[(k + 1) % N]);
+        let [top, low] = ring[0];
+        // the two sides at the first corner need no more
+        let caps = if k == 0 || k == N - 1 { 2 } else { 4 };
+        [[a, c, d], [a, d, b], [top, c, a], [low, b, d]].into_iter().take(caps)
+    })
 }
 
 /// Metres from the player within which a crash is followed as finely as can be.
@@ -470,6 +495,12 @@ impl Garage {
         self.cars.iter_mut().for_each(|c| c.far = c.pos.distance_squared(player) > CLOSE * CLOSE);
     }
 
+    /// How far a crash has pushed the steering wheel of car `i` out of its place (frame of the car).
+    #[must_use]
+    pub fn wheel_pushed(&self, i: usize) -> Vec3 {
+        self.parts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&i).map_or(Vec3::ZERO, parts::PartsSkin::wheel_pushed)
+    }
+
     /// Slow every car to a third for this long (s): the instant of a hard hit.
     pub fn hold(&mut self, seconds: f32) {
         self.held = self.held.max((seconds / foreplay_gameplay::SIM_DT) as u32);
@@ -564,7 +595,7 @@ impl Garage {
                             axis: Vec3::new(h(8), h(9), h(10)).normalize_or(Vec3::X),
                             angle: h(11) * 3.0,
                             spin: h(12) * 25.0,
-                            size: 0.015 + 0.05 * h(13).abs() * h(14).abs(),
+                            size: 0.010 + 0.036 * h(13).abs() * h(14).abs(),
                             age: 0.0,
                             look: CRUMBS[s as usize % CRUMBS.len()],
                         });
@@ -633,15 +664,14 @@ impl Garage {
         let mut m = Mesh::default();
         for s in &self.shards {
             let q = bevy_math::Quat::from_axis_angle(s.axis, s.angle);
-            let a = q * Vec3::new(s.size, 0.0, 0.0);
-            let b = q * Vec3::new(-s.size * 0.5, 0.0, s.size * 0.9);
-            let c = q * Vec3::new(-s.size * 0.4, 0.0, -s.size * 0.8);
-            let n = (q * Vec3::Y).to_array();
-            let base = m.vertices.len() as u32;
-            for p in [a, b, c] {
-                m.vertices.push(Vertex { pos: (s.pos + p).to_array(), normal: n, uv: [0.0; 2], color: s.look.1, mat: s.look.0, aux: 0.0, wind: 0.0, ao: 1.0 });
+            for [a, b, c] in chip(s) {
+                let n = (q * (b - a).cross(c - a)).normalize_or(Vec3::Y).to_array();
+                let base = m.vertices.len() as u32;
+                for p in [a, b, c] {
+                    m.vertices.push(Vertex { pos: (s.pos + q * p).to_array(), normal: n, uv: [0.0; 2], color: s.look.1, mat: s.look.0, aux: 0.0, wind: 0.0, ao: 1.0 });
+                }
+                m.indices.extend_from_slice(&[base, base + 1, base + 2]);
             }
-            m.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 1]);
         }
         Some(m)
     }

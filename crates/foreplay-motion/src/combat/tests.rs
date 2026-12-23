@@ -145,7 +145,53 @@ fn every_blow_lands_with_planted_feet_and_whole_joints() {
         wrong
     })
     .concat();
-    assert!(wrong.is_empty(), "{} of them, first {:#?}", wrong.len(), &wrong[..wrong.len().min(12)]);
+    assert!(wrong.is_empty(), "{} of them, first {:#?}", wrong.len(), wrong.iter().step_by(wrong.len().div_ceil(40)).collect::<Vec<_>>());
+}
+
+/// Cuts that flow into each other: no jump where one takes over from the
+/// other, and each lands as well as from the guard.
+#[test]
+fn a_cut_flows_into_the_next_one() {
+    let (sk, rig) = body();
+    let mut wrong = vec![];
+    for arms in [Arms::Blade, Arms::Great] {
+        for left in [true, false] {
+            for k in 0..12 {
+                let angle = -180.0 + 30.0 * k as f32;
+                let to = |b| Target::at(reach(b, arms) + 0.15, 1.25);
+                let one = Blow::Cut { angle };
+                let first = Move::new(one, arms, to(one), left, None);
+                let back = [150.0, 180.0, 210.0].map(|d: f32| Blow::Cut { angle: (angle + d + 180.0).rem_euclid(360.0) - 180.0 });
+                for next in back.into_iter().chain([Blow::Thrust, Blow::Spin { left: true }, Blow::Spin { left: false }, Blow::Leap]) {
+                    let m = Move::after(&first, first.through, next, to(next), 0.0, None);
+                    let (mut a, mut b) = (Frame::default(), Frame::default());
+                    first.at(first.through, 0.0, &sk, &rig, &mut a);
+                    m.at(0.0, 0.0, &sk, &rig, &mut b);
+                    let place = first.place(first.through);
+                    let (j, off) = a.globals.pos.iter().zip(&b.globals.pos).map(|(p, q)| (*p - place).distance(*q)).enumerate().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+                    let turn = a.blade.unwrap().1.angle_between(b.blade.unwrap().1).to_degrees();
+                    let (s, h, miss) = (play(&m), human(&m), nearest(&m, to(next)));
+                    let mut check = |ok: bool, what: String| {
+                        if !ok {
+                            wrong.push(format!("{one:?} then {next:?} {arms:?} left {left}: {what}"));
+                        }
+                    };
+                    check(off < 0.05, format!("{} jumps {off} m", sk.names[j]));
+                    check(turn < 12.0, format!("the blade jumps {turn} degrees"));
+                    check(miss < 0.15, format!("misses by {miss}"));
+                    check(s.slide < 0.03, format!("a standing foot slides {} m/s", s.slide));
+                    check(s.pop < 3600.0, format!("a joint jumps, {} m/s2 at {:?}", s.pop, s.at));
+                    check(s.off < 0.08, format!("second hand {} m off the grip", s.off));
+                    for ((over, at, side), joint) in h.over.iter().zip(["shoulder", "elbow", "wrist", "hip", "knee"]) {
+                        check(*over < 15.0, format!("{side} {joint} {over} degrees past its range at {at}"));
+                    }
+                    check(h.inside[0].0 < 0.045, format!("an arm {} m in the body at {}", h.inside[0].0, h.inside[0].1));
+                    check(h.inside[1].0 < 0.05, format!("the blade {} m in the body at {}", h.inside[1].0, h.inside[1].1));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of them {:#?}", wrong.len(), wrong.iter().step_by(wrong.len().div_ceil(40)).collect::<Vec<_>>());
 }
 
 #[test]
