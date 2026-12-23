@@ -2,7 +2,7 @@
 //! Brings a tower down with timed charges and says how fast that runs.
 //!
 //! `cargo run --release -p foreplay-hometown --features landmark,collapse --example demolition --
-//!  [--id LANDMARK | --storeys N] [--seconds S] [--stand S] [--levels M,M,...] [--spread S] [--out DIR] [--fps N]`
+//!  [--id LANDMARK | --storeys N] [--seconds S] [--stand S] [--levels M,M,...] [--spread S] [--rate STEPS] [--out DIR] [--fps N]`
 //!
 //! `--levels` are the heights of the cuts in metres, `--spread` the seconds from the middle of the
 //! house to its corners. `--out` writes where every piece is in each frame, see `foreplay_hometown::record`; the view
@@ -20,7 +20,7 @@ use foreplay_polyamour::demolish::Findings;
 
 fn main() {
     let (mut id, mut storeys, mut seconds, mut stand) = (None, 66usize, 6.0f32, 1.0f32);
-    let (mut levels, mut spread) = (None, None);
+    let (mut levels, mut spread, mut rate) = (None, None, 60.0f32);
     let (mut out, mut fps) = (None::<std::path::PathBuf>, 24u32);
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
@@ -32,6 +32,7 @@ fn main() {
             "--stand" => stand = v.parse().expect("number"),
             "--levels" => levels = Some(v.split(',').map(|z| z.parse().expect("metres")).collect()),
             "--spread" => spread = Some(v.parse().expect("number")),
+            "--rate" => rate = v.parse().expect("number"),
             "--out" => out = Some(v.into()),
             "--fps" => fps = v.parse().expect("number"),
             _ => panic!("unknown option {k}"),
@@ -57,15 +58,14 @@ fn main() {
     plan.spread = spread.unwrap_or(plan.spread);
     let mut charges = plan.charges(&l.frame);
     println!("{} charges at {:.0?} m, the last after {:.1} s", charges.len(), plan.levels, charges.last().map_or(0.0, |c| c.second));
-    const RATE: f32 = 60.0;
     let mut film = out.map(|o| Recorder::new(&o, l.frame.parts.clone(), l.from.clone(), m.pieces.len()).expect("a folder to write to"));
     let t = std::time::Instant::now();
-    let mut w = Wreck::new(l.frame, ground, 1.0 / RATE);
+    let mut w = Wreck::new(l.frame, ground, 1.0 / rate);
     println!("carries itself after {:.1} s, {} joints had to be made stronger", t.elapsed().as_secs_f32(), w.reinforced);
-    let steps = (seconds * RATE) as usize;
+    let steps = (seconds * rate) as usize;
     let (mut took, mut worst) = (0.0f32, 0.0f32);
     for n in 0..steps {
-        let now = n as f32 / RATE;
+        let now = n as f32 / rate;
         let fire: Vec<(u32, Vec3)> = charges.iter().take_while(|c| stand + c.second <= now).map(|c| (c.part, c.kick)).collect();
         charges.drain(..fire.len());
         if !fire.is_empty() {
@@ -84,9 +84,9 @@ fn main() {
         }
         took += ms;
         worst = worst.max(ms);
-        if n % 30 == 29 {
+        if n % (rate * 0.5) as usize == 0 && n > 0 {
             let top = w.parts.iter().zip(&w.gone).filter(|p| !p.1).map(|p| p.0.center.z).fold(0.0, f32::max);
-            println!("{:5.1} s: top {top:6.1} m, {:.0} ms a step ({:.0} standing, {:.0} pieces), {} stand, {} loose, {} awake, strain {:.2}", now + 1.0 / RATE, took / 30.0, w.tally.structure_ms, w.tally.pieces_ms, w.tally.standing_parts, w.tally.loose_bodies, w.tally.awake, w.tally.strain);
+            println!("{:5.1} s: top {top:6.1} m, {:.0} ms a step ({:.0} standing, {:.0} pieces), {} stand, {} loose, {} awake, strain {:.2}", now + 1.0 / rate, took / (rate * 0.5), w.tally.structure_ms, w.tally.pieces_ms, w.tally.standing_parts, w.tally.loose_bodies, w.tally.awake, w.tally.strain);
             took = 0.0;
         }
     }

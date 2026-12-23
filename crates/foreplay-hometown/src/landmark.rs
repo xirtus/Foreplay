@@ -50,6 +50,7 @@ fn material(s: Stuff) -> (Material, [f32; 3]) {
         S::Timber | S::Bark => (Material::Timber, BARE),
         S::PaintedWood => (Material::Timber, [0.56, 0.545, 0.50]),
         S::Thatch => (Material::Leaf, [0.32, 0.24, 0.11]),
+        S::Leaf => (Material::Leaf, [0.06, 0.10, 0.03]),
         S::Glass | S::StainedGlass | S::Water => (Material::Glass, BARE),
         S::CastIron | S::WroughtIron => (Material::Steel, [0.03, 0.03, 0.033]),
         S::Steel | S::PaintedSteel | S::Dark => (Material::Steel, [0.10, 0.045, 0.030]),

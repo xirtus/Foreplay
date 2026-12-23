@@ -176,6 +176,7 @@ pub mod skyline_kit;
 pub mod skyline_rockefeller;
 pub mod skyline_seagram;
 pub mod skyline_sfmoma;
+pub mod skyline_street;
 pub mod skyline_transamerica;
 pub mod temple;
 pub mod weather;
