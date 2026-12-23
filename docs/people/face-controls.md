@@ -118,6 +118,7 @@ stays exactly as it was. The strengths of the hormones' own effects are tuned by
 eye, not measured.
 
 ![The same two people with different hormones](face-controls-hormones.jpg)
+![The same two people at other ages and weights](face-controls-life.jpg)
 
 ## Muscles
 
@@ -145,7 +146,7 @@ tissue.set_face(&mut person, &Expression::Smile.muscles());
 
 The tissue depths are rounded typical adult means. How far a pull spreads, how
 strengths vary and how often habits occur are set by eye. The solve is linear and
-runs once per person; playing expressions costs what it did before. People who are
+runs once per person (about 0.3 s on one core, so for heroes rather than crowds); playing expressions costs what it did before. People who are
 not given a tissue move as they always did.
 
 Try it: `persona_face_portrait ... --cast Elowen --act Smile=0.8 --tissue 5`.
