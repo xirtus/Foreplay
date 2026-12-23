@@ -144,6 +144,7 @@ pub mod white_house;
 pub mod handmade_kit;
 pub mod woods_cabin;
 pub mod caravan_tent;
+pub mod cloth_hang;
 pub mod moorish_arch;
 pub mod morocco_kasbah;
 pub mod morocco_mosque;
