@@ -393,6 +393,12 @@ pub fn levels(j: &Job, fine: f32) -> Vec<Piece> {
         j.radius / 9.0,
         j.radius / if fine < 0.5 { 2.6 } else { 2.9 },
     );
+    // people walk past stalagmites at arm's length: keep their heads round
+    let h = if j.kind == Growth::Stalagmite && j.len < 1.6 {
+        h.min(0.015)
+    } else {
+        h
+    };
     let h = h.max(0.0045);
     [1.0, 2.1, 4.2]
         .iter()
