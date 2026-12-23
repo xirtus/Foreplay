@@ -6,7 +6,7 @@
 //!
 //! `cargo run --release -p foreplay-persona --example dressed -- OUT.png key=value ...`
 //!
-//! * who: `who=Luca`; clothes: `wear=linen|tee|satin|wool`, `edge=METRES`
+//! * who: `who=Luca` or `build=Statue` with `seed`; clothes: `wear=linen|tee|satin|wool`, `edge=METRES`
 //! * pose: `raise` (arms out, degrees), `elbow`, `turn`, `step`
 //! * camera: `yaw`, `pitch`, `at=HEIGHT`, `tall=METRES`, `size=W`, `ratio`
 //! * `fine=1` cuts the cloth finer once it hangs, `live=1` wrinkles it by moving first
@@ -20,8 +20,9 @@ mod studio;
 use bevy_math::{Vec2, Vec3};
 use foreplay_anatomy::pose::Side;
 use foreplay_drape::{Fabric, Style};
-use foreplay_people::{Cut, Dressed, LivingSkin, Motion};
+use foreplay_people::{Cut, Dressed, LivingSkin, Motion, body_type};
 use foreplay_persona::face_cast::{cast_member, cast_person};
+use foreplay_persona::people_bridge::persona_person;
 use matsynth::cloth::{Bind, Cloth, Spot, cloth, look};
 use studio::{Camera, Garb, Paint, Shot, Subject, Woven, shoot_dressed, write_png};
 
@@ -101,7 +102,11 @@ fn main() {
     let text = |k: &str| a.iter().filter_map(|s| s.split_once('=')).find(|p| p.0 == k).map(|p| p.1);
     let num = |k: &str, or: f32| text(k).map_or(or, |v| v.parse::<f32>().expect("number"));
     let member = cast_member(text("who").unwrap_or("Luca")).expect("cast member");
-    let person = cast_person(member).expect("person");
+    // A named build instead of someone from the cast.
+    let build = text("build").map(|b| body_type(b).expect("a build's name").recipe(num("seed", 1.0) as u64));
+    let mut person = build.map_or_else(|| cast_person(member), |r| persona_person(&r)).expect("person");
+    // The clothes are real, so nothing is painted on the skin.
+    person.set_outfit(person.outfit.base_body());
     let set = clothes(text("wear").unwrap_or("linen"), num("edge", 0.012));
 
     let mut pose = Motion::Idle.pose(&person.anatomy, 0.0);
@@ -212,7 +217,7 @@ fn main() {
     }
     let mut skin: Vec<Vec3> = living.settle(&body).iter().map(|p| Vec3::from(*p)).collect();
     let out = foreplay_persona::face_space::vertex_normals(&skin, person.triangles());
-    d.cloth.tuck(&mut skin, &out, 0.0025);
+    d.cloth.tuck(&mut skin, &out, 0.006);
     let (yaw, pitch) = (num("yaw", 20.0).to_radians(), num("pitch", 3.0).to_radians());
     let dir = Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos());
     let tall = num("tall", 1.95);
@@ -237,7 +242,7 @@ fn main() {
         cloth_colour: Vec3::ZERO,
         hair_strands: num("hair", 60_000.0) as usize,
         look_at: None,
-        look: Some(member.params()),
+        look: build.is_none().then(|| member.params()),
     };
     write_png(std::path::Path::new(&a[0]), shot.width, shot.height, &shoot_dressed(&subject, &shot, &garb));
     eprintln!("{} in {:.1} s", a[0], t.elapsed().as_secs_f32());

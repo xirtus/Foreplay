@@ -2,7 +2,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The calf's own shape. Averaged scans blur it into a tube; a real one
+//! Calves and wrists, on top of the scans and the sculpted form.
+//!
+//! The calf's own shape: averaged scans blur it into a tube; a real one
 //! swells high at the back, inner head lower and fuller than the outer, and
 //! narrows to the heel tendon.
 
@@ -16,7 +18,7 @@ use crate::person::PersonRecipe;
 const BULGE: f32 = 0.24;
 
 /// How much calf muscle shows, left and right: 1 = an ordinary adult.
-pub(crate) fn strength(recipe: &PersonRecipe) -> [f32; 2] {
+pub(crate) fn calf_strength(recipe: &PersonRecipe) -> [f32; 2] {
     let l: &BodyLayers = &recipe.layers;
     let covered = 1.0 - 0.5 * ease(0.28, 0.48, recipe.body_fat);
     l.muscle(Muscle::Calves).map(|m| {
@@ -29,7 +31,7 @@ pub(crate) fn strength(recipe: &PersonRecipe) -> [f32; 2] {
 
 /// Moves flesh of both lower legs to where the muscle sits. The girth stays
 /// close to what it was: what the back gains, the front and sides give.
-pub(crate) fn apply(skin: &mut [[f32; 3]], joints: &[[f32; 3]], strength: [f32; 2]) {
+pub(crate) fn shape_calves(skin: &mut [[f32; 3]], joints: &[[f32; 3]], strength: [f32; 2]) {
     let basis = Basis::builtin();
     let limbs = limb_joints();
     let mut moves = Vec::new();
@@ -93,5 +95,50 @@ pub(crate) fn apply(skin: &mut [[f32; 3]], joints: &[[f32; 3]], strength: [f32; 
     for (i, d) in moves {
         skin[i][0] += d[0];
         skin[i][2] += d[1];
+    }
+}
+
+/// The sculpted woman's forearms run straight on from the elbow and meet the
+/// hands at the little finger's side, which reads as a broken wrist. This
+/// leads the lower forearm over to the middle of the hand. `amount` = 1 for a
+/// woman of average height.
+pub(crate) fn line_up_wrists(skin: &mut [[f32; 3]], joints: &[[f32; 3]], amount: f32) {
+    /// GUESS: metres, from the offset a man's forearm has there.
+    const OVER: f32 = 0.026;
+    if amount <= 0.0 {
+        return;
+    }
+    let basis = Basis::builtin();
+    let limbs = limb_joints();
+    for (side, letter) in ["l", "r"].into_iter().enumerate() {
+        let knuckle = |finger: &str| {
+            let name = format!("{letter}_{finger}1");
+            basis.joints.iter().position(|j| j.name == name)
+        };
+        let (Some(index), Some(little)) = (knuckle("index"), knuckle("pinky")) else {
+            continue;
+        };
+        let [_, elbow, wrist] = limbs.arms[side];
+        let e = joints[elbow];
+        let axis = sub(joints[wrist], e);
+        let len2 = dot(axis, axis);
+        // Toward the thumb, square to the forearm.
+        let across = sub(joints[index], joints[little]);
+        let along = dot(across, axis) / len2;
+        let thumb: [f32; 3] = std::array::from_fn(|q| across[q] - axis[q] * along);
+        let size = OVER * amount / dot(thumb, thumb).sqrt().max(1e-6);
+        let out = if basis.joint_rest[elbow][0] < 0.0 {
+            -1.0
+        } else {
+            1.0
+        };
+        for (i, p) in skin.iter_mut().enumerate() {
+            if limbs.arm[i] < 0.5 || basis.base[i][0] * out < 0.0 {
+                continue;
+            }
+            let t = dot(sub(*p, e), axis) / len2;
+            let w = size * plateau(0.1, 0.8, 0.86, 1.2, t);
+            (0..3).for_each(|q| p[q] += thumb[q] * w);
+        }
     }
 }

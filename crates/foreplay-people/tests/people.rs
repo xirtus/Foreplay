@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use foreplay_people::basis::Basis;
-use foreplay_people::{Expression, Motion, Person, PersonRecipe};
+use foreplay_people::{Expression, Motion, Person, PersonRecipe, Region};
 
 #[test]
 fn builtin_basis_reads() {
@@ -440,5 +440,32 @@ fn scan_feature_sliders_keep_to_their_own_measurement() {
                 assert!(mm.abs() < 0.4, "{f:?} moved {g:?} by {mm} mm");
             }
         }
+    }
+}
+
+#[test]
+fn the_base_body_is_plain_skin_with_nothing_painted_on() {
+    let mut p = Person::new(&PersonRecipe::woman(4, 1.68, 62.0)).unwrap();
+    p.set_outfit(p.outfit.base_body());
+    assert!(p.regions().iter().all(|r| matches!(r, Region::Skin | Region::Hair)));
+    assert!(p.outfit.barefoot);
+}
+
+#[test]
+fn hands_hang_in_line_with_the_forearm() {
+    let p = Person::new(&PersonRecipe::woman(4, 1.68, 62.0)).unwrap();
+    let mats = p.bone_matrices(&Motion::Idle.pose(&p.anatomy, 0.0)).unwrap();
+    let at = |name: &str| -> [f32; 3] {
+        let i = foreplay_anatomy::pose::bone_index(&p.anatomy, name).unwrap();
+        let (m, h) = (&mats[i], p.anatomy.bones()[i].head);
+        std::array::from_fn(|r| m[r][0] * h[0] + m[r][1] * h[1] + m[r][2] * h[2] + m[r][3])
+    };
+    for s in ["L", "R"] {
+        let [elbow, wrist, knuckle] =
+            ["ulna", "carpal_proximal", "finger_proximal_3"].map(|b| at(&format!("{b}.{s}")));
+        // Seen from the side: how far each leans forward, degrees.
+        let lean = |a: [f32; 3], b: [f32; 3]| (b[2] - a[2]).atan2(a[1] - b[1]).to_degrees();
+        let bend = lean(wrist, knuckle) - lean(elbow, wrist);
+        assert!((-25.0..5.0).contains(&bend), "{s}: the hand is cocked {bend} degrees");
     }
 }

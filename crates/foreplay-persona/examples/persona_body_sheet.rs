@@ -166,7 +166,7 @@ fn portrait(person: &Person, body: &[[f32; 3]], job: &Job, out: &std::path::Path
         folded: true,
         paint: studio::Paint::Skin,
         cloth: &cloth,
-        cloth_colour: Vec3::new(0.02, 0.35, 0.55),
+        cloth_colour: Vec3::new(0.028, 0.03, 0.036),
         hair_strands: job.hair,
         // Straight ahead, wherever the camera is.
         look_at: Some(Vec3::new(0.0, person.height_m * 0.93, 6.0)),
