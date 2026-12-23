@@ -19,12 +19,16 @@ const REACH: f32 = 2.4;
 /// The furthest either lip is moved, cm.
 const FURTHEST: f32 = 1.0;
 
+/// Smiles up to here keep the lips together.
+pub(crate) const RESTING_SMILE: f32 = 0.3;
+
 /// How firmly the lips of `m` are held shut, `[left, right]`, 0 to 1.
 #[must_use]
 pub fn held_shut(m: &FaceMuscles) -> [f32; 2] {
     let most = |a: [f32; 2]| a[0].max(a[1]);
-    // Both corners up is an open smile. One corner alone is a closed one.
-    let smile = m.zygomaticus_major[0].min(m.zygomaticus_major[1]);
+    // Both corners well up is an open smile. One corner alone, or the trace of
+    // a smile on a resting face, is a closed one.
+    let smile = m.zygomaticus_major[0].min(m.zygomaticus_major[1]) - RESTING_SMILE;
     // A funnel opens the lips, unless they are puckered shut.
     let open = (6.0 * m.jaw_open)
         .max(2.0 * most(m.depressor_labii))

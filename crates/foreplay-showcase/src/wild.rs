@@ -25,9 +25,11 @@ fn config(seed: u64) -> MapConfig {
 
 /// The island's layout with the grown land in it.
 pub fn layout(seed: u64) -> Layout {
-    let mut lay = Layout::new();
+    let mut lay = Layout::bare();
     grow(&mut lay, &config(seed)).expect("the island's land");
     lay.open_mine();
+    // last, so the land and its ledges don't depend on it
+    lay.build_skatepark();
     lay
 }
 

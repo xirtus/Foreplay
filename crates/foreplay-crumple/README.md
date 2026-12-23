@@ -23,6 +23,11 @@ not because somebody drew a dented version.
 | Lame | copper wedge 84 cm high, 1970, the windscreen is the door, ten lamps in one slot | about 195 | 0.85 t |
 | Tulle | white saucer, 1970, twelve cylinders under a lid with 24 holes, a canopy that slides forward | about 240 | 0.9 t |
 | Organdy | silver four-seater, 1967, two doors of glass down to the sill, honeycomb dash, black tiles over the engine | about 240 | 1.3 t |
+| Worsted | touring coach of the early sixties, round nose, panoramic rear corners, diesel in the tail | about 370 | 5.5 t |
+| Nankeen | long-nosed school bus of the nineties; stop arm, folding door and crossing gate move | about 365 | 8.1 t |
+| Hopsack | tow truck of the middle nineties; boom, two winches with hooks, wheel lift | about 270 | 4.5 t |
+| Buckram | fire engine of the early eighties, cab ahead of the wheels; pump, tank, hose, deck gun, ladders | about 350 | 12 t, full tank |
+| Gauze | ambulance of the 2000s, box on a van's cab; stretcher, cabinets, bench, oxygen, lockers | about 340 | 4.6 t |
 | Canvas | boxy four-seat utility of 2003, plastic wings and sills, rear doors hinged at the back, no centre post, split tailgate | about 385 | 1.6 t |
 | Dimity | round two-door hatchback of 2002, separate round wings, a vase on the dash | about 340 | 1.25 t |
 | Seersucker | its flatter open sister of 2012, roof folded on the tail, turbo four | about 350 | 1.5 t |
@@ -38,7 +43,8 @@ not because somebody drew a dented version.
 | Velvet | yellow wedge of 1971, vee-eight behind two seats, transaxle | about 300 | 1.42 t |
 | Charmeuse | carbon two-seater in the manner of a sixties racer, doors that swing up and forward, blown vee-eight under glass | about 295 | 1.35 t |
 
-The weights of Chiffon and Lame are estimates: none was ever published for cars like them.
+The weights of Chiffon and Lame are estimates: none was ever published for cars like them. So are
+those of Hopsack and Gauze, which depend on what their builders put on the frame.
 
 And on two wheels, in `cycles/`:
 
@@ -76,6 +82,10 @@ A `~` in a name makes the part twice, left and right. `works.rs` holds what cars
 bench seats, steering, bumper blades, box beams, cast wheels, the shape of a cabin, and `Loft`, a body
 drawn from half sections. `family.rs` holds the welded shell of an ordinary family car with its engine,
 axles, doors and seats; `saloon.rs` draws a square four-door from a page of numbers.
+`heavy.rs` holds what buses and trucks share: dual wheels on leaf springs, a diesel six,
+stepped plate, handrails, lamps, lettering.
+
+`GEAR` lists the vehicles with gear that moves: `still --car hopsack --gear 1` shows it at work, 0 stowed.
 
 ## How it crashes
 

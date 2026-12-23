@@ -21,6 +21,10 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
 ![Women](bodies-builds-women.jpg)
 ![Men](bodies-builds-men.jpg)
 
+People in these pictures come with their own skin, eyes, brows and hair; `grid=1` draws a plain grey mannequin
+instead, for judging shape, and `hair=0` leaves the hair out.
+
+Everyone has a natural [resting face](face-controls.md#at-rest) and blinks and looks around in games.
 Every part of the face can be moved, and faces follow hormones, age and weight:
 see [face-controls.md](face-controls.md).
 

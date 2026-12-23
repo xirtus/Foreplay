@@ -83,6 +83,8 @@ fn main() {
     let mut controls = FaceControls::default();
     let mut build: Vec<(String, f32)> = Vec::new();
     let mut act: Option<FaceMuscles> = None;
+    // Seconds into the resting face; `--rest off` shows the plain shape.
+    let mut rest = Some(0.0_f32);
     let mut tissue: Option<String> = None;
     let mut yaw = 0.0_f32;
     let mut pitch = 0.0_f32;
@@ -144,6 +146,7 @@ fn main() {
                 let full = e.expect("expression name").muscles();
                 act = Some(FaceMuscles::default().lerp(&full, amount.parse().expect("amount")));
             }
+            "--rest" => rest = v.parse().ok(),
             "--tissue" => tissue = Some(v.clone()),
             // Another build for the same face: see `face_build`.
             "--build" => {
@@ -375,6 +378,10 @@ fn main() {
     let mut scene;
     let tris: Vec<[u32; 3]>;
     let rig;
+    let mut gaze = FaceMuscles::default();
+    if let (Some(t), Some(c), true) = (rest, cast, person.is_none()) {
+        act = Some(c.resting_face().under(&act.unwrap_or_default(), t));
+    }
     if let Some(bsp) = &before {
         let pos = bsp.evaluate(&body, height);
         tris = bsp.faces.clone();
@@ -398,7 +405,10 @@ fn main() {
         let r = FaceRig::new(sp, params.seed).expect("face rig");
         let mut head = r.evaluate(sp, &body, &params, height);
         if let Some(p) = &mut person {
-            p.set_face(&expression.muscles());
+            match rest {
+                Some(t) => gaze = p.live_face(&expression.muscles(), t),
+                None => p.set_face(&expression.muscles()),
+            }
             if let Some((e, amount)) = scan_expression {
                 p.set_scan_expression(e, amount);
             }
@@ -467,6 +477,9 @@ fn main() {
             params.squint = both(m.orbicularis_oculi);
         }
         let mouth = mouth.pose_tongue(&mean_cm, &head, &act.unwrap_or_default());
+        if let Some(m) = act {
+            gaze = m;
+        }
         let faces = r.visible_faces(&head);
         let (pos, t) = match (&detail, &lod1) {
             (Some(d), Some(l1)) => {
@@ -490,6 +503,7 @@ fn main() {
             top,
             mouth,
             ambient: 1.0,
+            look: [0, 1].map(|k| [gaze.look_side[k], gaze.look_up[k]]),
             ..Scene::default()
         };
         rig = Some(r);

@@ -15,6 +15,10 @@
 //! `--dna`, the rig those controls belong to. With `--dna` that rig's own head
 //! is drawn beside ours in plain clay, as something to compare with. Clips and
 //! rigs are the reader's own files; none come with this repository.
+//!
+//! `--idle SECONDS` puts the clip on their own resting face, with so many
+//! seconds from one frame to the next; `--idle 0.033 --frames 300` alone is ten
+//! seconds of someone doing nothing.
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -181,6 +185,7 @@ fn main() {
     std::fs::create_dir_all(out).expect("the folder");
     let other = value("--dna").map(|p| Other::open(p));
     let frames: Vec<(String, Curves)> = match value("--clip") {
+        None if value("--frames").is_some() => vec![(String::new(), Curves::new()); number("--frames", 1)],
         None => std::iter::once("neutral")
             .chain(PHONE_SHAPES)
             .map(|n| (n.to_string(), Curves::from([(n.to_string(), 1.0)])))
@@ -254,10 +259,16 @@ fn main() {
         zoom: 1.02,
         ..Shot::default()
     };
+    let rest = who.resting_face();
+    // Seconds between frames of a face at rest.
+    let idle = value("--idle").map(|v| v.parse::<f32>().expect("--idle SECONDS"));
     let last = number("--to", frames.len() - 1).min(frames.len() - 1);
     for i in (number("--from", 0)..=last).step_by(number("--step", 1)) {
         let (name, c) = &frames[i];
-        let m = muscles(|n| c.get(n).copied().unwrap_or(0.0));
+        let mut m = muscles(|n| c.get(n).copied().unwrap_or(0.0));
+        if let Some(step) = idle {
+            m = rest.under(&m, i as f32 * step);
+        }
         let head = actor.pose(&m);
         let mouth = mouth.pose_tongue(&mean_cm, &head, &m);
         let tris = rig.visible_faces(&head);

@@ -154,6 +154,7 @@ fn run(out: &std::path::Path, name: &str, keys: &[(&str, &str)]) {
             samples: num("samples", 2.0) as usize,
             split: num("split", 4.0) as u32,
             exposure: num("exposure", 0.8),
+            light_yaw: 0.0,
         };
         let t1 = std::time::Instant::now();
         let rgb = shoot(
@@ -171,6 +172,7 @@ fn run(out: &std::path::Path, name: &str, keys: &[(&str, &str)]) {
                 cloth: &cloth,
                 cloth_colour: Vec3::new(0.02, 0.35, 0.55),
                 hair_strands: num("hair", 0.0) as usize,
+                look_at: None,
             },
             &shot,
         );

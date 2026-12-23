@@ -22,6 +22,7 @@ const CODE: &[&str] = &[
     include_str!("../chassis.rs"),
     include_str!("../hardtop.rs"),
     include_str!("../farm.rs"),
+    include_str!("../heavy.rs"),
     include_str!("../family.rs"),
     include_str!("../saloon.rs"),
     include_str!("../ranch.rs"),
