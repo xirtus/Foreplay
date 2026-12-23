@@ -79,6 +79,8 @@ pub struct FallsFrame {
     spray_frame: FluidSprayVolumeFrame,
     cam: FluidWaterfallStreaksCamera,
     convert_bg: wgpu::BindGroup,
+    /// Particle clock of the last step (s), for stepping live frames incrementally.
+    sim_time: f32,
 }
 
 fn hash(a: f32, b: f32) -> f32 {
@@ -330,7 +332,6 @@ impl FallsFx {
         rev_depth_view: &wgpu::TextureView,
         shadow: (&wgpu::TextureView, &wgpu::Sampler, Mat4),
     ) -> FallsFrame {
-        let sun = crate::render::sun_dir();
         let std_depth = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("falls std depth"),
             size: wgpu::Extent3d { width: iw, height: ih, depth_or_array_layers: 1 },
@@ -367,14 +368,40 @@ impl FallsFx {
         particles.step_substeps(device, queue, 1.0 / 30.0, steps);
 
         // ---- spray volume over the particle buffers
-        let aspect = iw as f32 / ih as f32;
-        let proj = Mat4::perspective_rh(fov_deg.to_radians(), aspect, STD_NEAR, STD_FAR);
-        let vp = proj * view;
         let mut spray = FluidSprayVolume::new(device, particles.particle_buffer(), particles.alive_indices_buffer(), crate::render::HDR, iw, ih, &std_depth_view);
         // Gemini's SprayVolumeRig runs the library defaults
         spray.params = FluidSprayVolumeParams::default();
         spray.set_shadow_map(device, &std_depth_view, shadow.0, shadow.1, shadow.2.to_cols_array_2d());
+        let (spray_frame, cam) = self.view_frame(&mut spray, view, fov_deg, eye, time, iw, ih, shadow.2);
+        FallsFrame { _std_depth: std_depth, std_depth_view, particles, spray, spray_frame, cam, convert_bg, sim_time: time }
+    }
+
+    /// Live play: reuse `f` (built by [`Self::prepare`] for the same render size)
+    /// for a new view, stepping the particles only by the time since the last
+    /// frame instead of rebuilding them and re-running the 4 s warm-up.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_live(&self, f: &mut FallsFrame, device: &wgpu::Device, queue: &wgpu::Queue, view: Mat4, fov_deg: f32, eye: Vec3, time: f32, iw: u32, ih: u32, near_rev: f32, shadow_mat: Mat4) {
+        queue.write_buffer(&self.convert_ubo, 0, bytemuck::cast_slice(&[near_rev, STD_NEAR, STD_FAR, 0.0f32]));
+        let dt = time - f.sim_time;
+        if dt > 0.0 {
+            // the same 1/30 s step as the warm-up, at most 4 steps a frame
+            let n = ((dt * 30.0).ceil() as u32).clamp(1, 4);
+            f.particles.step_substeps(device, queue, (dt / n as f32).min(1.0 / 30.0), n);
+        }
+        f.sim_time = time;
+        let (spray_frame, cam) = self.view_frame(&mut f.spray, view, fov_deg, eye, time, iw, ih, shadow_mat);
+        f.spray_frame = spray_frame;
+        f.cam = cam;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn view_frame(&self, spray: &mut FluidSprayVolume, view: Mat4, fov_deg: f32, eye: Vec3, time: f32, iw: u32, ih: u32, shadow_mat: Mat4) -> (FluidSprayVolumeFrame, FluidWaterfallStreaksCamera) {
+        let sun = crate::render::sun_dir();
+        spray.update_shadow_matrix(shadow_mat.to_cols_array_2d());
         spray.set_time_s(time);
+        let aspect = iw as f32 / ih as f32;
+        let proj = Mat4::perspective_rh(fov_deg.to_radians(), aspect, STD_NEAR, STD_FAR);
+        let vp = proj * view;
         let (sun_vp, sun_range) = spray_sun_view_proj(&self.emitters, &self.lips, POOL_LEVEL, sun);
         let inv_view = view.inverse();
         let right = inv_view.x_axis.truncate().normalize();
@@ -397,7 +424,7 @@ impl FallsFx {
         cam.exposure = EXPOSURE;
         cam.near_plane = STD_NEAR;
         cam.far_plane = STD_FAR;
-        FallsFrame { _std_depth: std_depth, std_depth_view, particles, spray, spray_frame, cam, convert_bg }
+        (spray_frame, cam)
     }
 
     /// Encode the depth convert and the glassy nappe into `hdr`.

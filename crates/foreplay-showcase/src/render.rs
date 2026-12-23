@@ -518,6 +518,9 @@ pub struct Renderer {
     tunnel2: [f32; 4],
     domes: [[f32; 4]; 2],
     falls_fx: Option<crate::falls_fx::FallsFx>,
+    /// Live play keeps the falls particles across frames, keyed by the render
+    /// targets they were built for (`FP_FALLS_REBUILD=1` rebuilds every frame).
+    falls_live: Option<(usize, crate::falls_fx::FallsFrame)>,
     pool_center: Vec3,
     bg_ocean: wgpu::BindGroup,
     post_mod: wgpu::ShaderModule,
@@ -549,6 +552,10 @@ pub struct Renderer {
     /// Skip the pixel copy in `render_play_image` (still submit and wait), to test
     /// whether reading the mapped buffer is what costs the time.
     pub skip_readback_copy: bool,
+    /// Where the last live `encode_frame` spent its CPU time (ms): ocean + sea,
+    /// culling, falls particles (0 when off or far), everything else, and the
+    /// `queue.submit` of the frame; plus whether the falls ran.
+    pub last_encode_ms: ([f32; 5], bool),
     /// Per-blade ground foliage (None with `GRASS_OFF`).
     grass: Option<GrassPass>,
     /// Trample spheres `(centre, radius)` bending the grass this frame
@@ -1257,6 +1264,7 @@ impl Renderer {
         final_pipes.insert(OUT, p_final);
         Self {
             falls_fx,
+            falls_live: None,
             pool_center: lay.pool_center,
             bg_ocean,
             post_mod,
@@ -1279,6 +1287,7 @@ impl Renderer {
             last_play_stats: PlayStats::default(),
             last_readback_ms: (0.0, 0.0),
             skip_readback_copy: false,
+            last_encode_ms: ([0.0; 5], false),
             grass,
             trample: Vec::new(),
             env: Env::default(),
@@ -1513,7 +1522,9 @@ impl Renderer {
         let mut enc = self.encode_frame(&frame.view, iw, ih, true, &frame.draws, &frame.textured, overlays, target.view, target.format);
         let hud = self.hud.get_or_insert_with(|| crate::play::hud::HudRenderer::new(&self.device, &self.queue));
         hud.encode(&self.device, &self.queue, &mut enc, target.view, target.format, target.width, target.height, &frame.rects, &frame.hud);
+        let ts = std::time::Instant::now();
         self.queue.submit([enc.finish()]);
+        self.last_encode_ms.0[4] = ts.elapsed().as_secs_f32() * 1000.0;
         let stats = PlayStats { internal: (iw, ih), draws, streamed_vertices: self.dyn_cache.streamed_vertices, uploads: self.dyn_cache.uploads, cpu_ms: t0.elapsed().as_secs_f32() * 1000.0 };
         self.last_play_stats = stats;
         stats
@@ -1867,6 +1878,7 @@ impl Renderer {
                 None => [0.0, 0.0, 0.0, 0.0],
             }
         };
+        let mut falls_cache = if live { self.falls_live.take() } else { None };
         let this: &Self = self;
         let sea_gpu = match &sea_capture {
             Some(m) => m,
@@ -1991,15 +2003,27 @@ impl Renderer {
 
         let t_cull = tp.elapsed();
         // live play skips the (per-view warmed) FluidFlux falls when they are far away
-        let falls_near = !live || Vec2::new(view.eye.x - this.pool_center.x, view.eye.z - this.pool_center.z).length() < FALLS_LIVE_RADIUS;
+        // `FP_FALLS=0` turns them off.
+        let falls_on = std::env::var("FP_FALLS").map_or(true, |v| v != "0");
+        let falls_near = falls_on && (!live || Vec2::new(view.eye.x - this.pool_center.x, view.eye.z - this.pool_center.z).length() < FALLS_LIVE_RADIUS);
+        let falls_key = Arc::as_ptr(&t) as usize;
+        let falls_rebuild = std::env::var_os("FP_FALLS_REBUILD").is_some();
         let falls_frame = this.falls_fx.as_ref().filter(|_| falls_near).map(|fx| {
             let t0 = std::time::Instant::now();
-            let ff = fx.prepare(&this.device, &this.queue, viewm, view.fov_deg, view.eye, view.time, iw, ih, near, &t.v_depth, (&this.shadow_layers[0], &this.sampler_shadow, shadow_mat));
-            if !live {
-                eprintln!("[render] falls fx prepare {:?}", t0.elapsed());
-            }
+            let ff = match falls_cache.take().filter(|(k, _)| live && !falls_rebuild && *k == falls_key) {
+                Some((_, mut ff)) => {
+                    fx.update_live(&mut ff, &this.device, &this.queue, viewm, view.fov_deg, view.eye, view.time, iw, ih, near, shadow_mat);
+                    ff
+                }
+                None => {
+                    let ff = fx.prepare(&this.device, &this.queue, viewm, view.fov_deg, view.eye, view.time, iw, ih, near, &t.v_depth, (&this.shadow_layers[0], &this.sampler_shadow, shadow_mat));
+                    eprintln!("[render] falls fx prepare {:?}", t0.elapsed());
+                    ff
+                }
+            };
             (fx, ff)
         });
+        let t_falls = tp.elapsed();
         let mut enc = this.device.create_command_encoder(&Default::default());
         if let Some(gr) = &this.grass {
             let fvp = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
@@ -2218,13 +2242,19 @@ impl Renderer {
         fullscreen(&mut enc, &t.v_b1, &this.p_blur_v, &t.bg_main, &t.bg_v);
         // ---- Fernbank grade (AgX, CAS, aerial perspective, god rays, lens)
         fullscreen(&mut enc, out_view, final_pipe, &t.bg_main, &t.bg_f);
-        drop(falls_frame);
+        let falls_keep = falls_frame.map(|(_, ff)| (falls_key, ff));
         if let Some(n) = std::env::var("FP_BENCH_STATIC").ok().and_then(|s| s.parse::<u32>().ok()).filter(|_| !live) {
             let frustum_vp = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
             this.bench_statics(&t, vp, proj, &frustum_vp, view.eye, near, n);
         }
         if prof {
             eprintln!("[play] encode: ocean+sea {:?}, culling {:?}, falls {}, total {:?}", t_ocean, t_cull - t_ocean, falls_near, tp.elapsed());
+        }
+        if live {
+            self.falls_live = falls_keep;
+            let ms = |d: std::time::Duration| d.as_secs_f32() * 1000.0;
+            let total = tp.elapsed();
+            self.last_encode_ms = ([ms(t_ocean), ms(t_cull - t_ocean), ms(t_falls - t_cull), ms(total - t_falls), 0.0], falls_near);
         }
         enc
     }
