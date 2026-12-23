@@ -43,8 +43,26 @@ Mortar is never a piece. It is the strength of the joint, and the drawn line bet
 | Cloth | squares of 0.5 to 1 m |
 
 Near version: up to 20,000 bearing pieces and 60,000 in all. A model with more has to say which
-part of it is the near one. These numbers are first guesses from a town house (34,576 parts); the
-first tower will correct them.
+part of it is the near one.
+
+## What the first tower showed
+
+30 Rockefeller Plaza (51,925 pieces, 16,979 of them bearing) was the first landmark to come down,
+with its lowest columns cut. The rules held, and these made it work:
+
+- Columns two storeys long, passing through the slab between, are fine.
+- Slabs one a bay matter most: the falling block punches through them one by one. One slab a floor
+  would catch it.
+- A quarter of its joints had to be made stronger before it carried itself. That is done for you,
+  so sizes of steel need not be exact.
+- Skin and glass one a bay a floor come off as single pieces and are cheap: up to a fifty-thousandth
+  of the building's weight each, they are worked out by themselves (`chips`).
+
+## Taking finished models apart
+
+Don't write your own step. `foreplay_polyamour::take_apart` separates parts that were put into one
+mesh (cutting solid walls and domes into blocks is on its way there); `BuildingModel::make_solid` closes open pieces and
+fills in the contacts. Take apart first, because that empties the contacts.
 
 ## The check
 

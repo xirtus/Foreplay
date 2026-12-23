@@ -33,6 +33,8 @@ Buildings made of what buildings are made of, so they can be lived in and taken 
 # the studio: click to select, click again for the larger thing, drag to turn, scroll to come closer
 cargo run --release -p foreplay-hometown --features app --bin hometown-studio -- --usage townhouse
 cargo run --release -p foreplay-hometown --features brickwork,collapse --example townhouse_smash -- --every 24
+# any landmark of the building kit, its lowest columns cut; --out records it for other renderers
+cargo run --release -p foreplay-hometown --features landmark,collapse --example demolition -- --id 30_rockefeller_plaza --seconds 13 --out DIR
 cargo run --release -p foreplay-hometown --features render,collapse --bin hometown -- --view street --view cut
 cargo run --release -p foreplay-hometown --features render,collapse --bin hometown -- --usage office --storeys 4 --view room:bathroom
 cargo run --release -p foreplay-hometown --features render,collapse --bin hometown -- --film arm --frames 180 --every 2
@@ -52,5 +54,9 @@ single bricks, slates and short boards (`chips`, about four in five of what move
 themselves, on every core, and rapier only carries the bigger pieces. The whole 9.8 s fall takes 33 s to
 work out there at 60 steps a second: about 50 ms a step while it breaks up, 63 ms at the worst and 38 ms
 once the rubble lies, where real time needs 17.
+
+30 Rockefeller Plaza (51,925 pieces, 256,000 t) falls in about 9 s of its own time. On that machine
+a step takes 95 to 205 ms on average while it falls and 280 ms at the worst, so it is far from real
+time there.
 
 ![The brick town house comes down between its neighbours](../../docs/media/hometown/townhouse-smash.jpg)

@@ -11,7 +11,7 @@ use crate::chips::{Around, Chip, Grid, Solid};
 use crate::ground::Ground;
 use crate::parts::{Frame, GROUND, Joint, JointKind, Part, PartKind};
 use crate::solver::{Node, Pair6, Solver, Spring};
-use bevy_math::{Quat, Vec3};
+use bevy_math::{Quat, Vec2, Vec3};
 use rapier3d::prelude as r3d;
 use rayon::prelude::*;
 
@@ -62,6 +62,161 @@ pub enum Event {
     Ash { part: u32 },
     /// Loose pieces struck something.
     Impact { at: Vec3, material: Material, force: f32 },
+}
+
+/// Numbers of things sorted by the cells their boxes reach into, in one flat list.
+struct Near {
+    cell: f32,
+    /// Where each bucket's things start in `items`; one more than there are buckets.
+    start: Vec<u32>,
+    items: Vec<u32>,
+}
+
+impl Near {
+    fn cells(cell: f32, at: Vec3, reach: Vec3, mut f: impl FnMut(u32)) {
+        let (lo, hi) = (((at - reach) / cell).floor().as_ivec3(), ((at + reach) / cell).floor().as_ivec3());
+        for x in lo.x..=hi.x {
+            for y in lo.y..=hi.y {
+                for z in lo.z..=hi.z {
+                    let h = (x as u32).wrapping_mul(73_856_093) ^ (y as u32).wrapping_mul(19_349_663) ^ (z as u32).wrapping_mul(83_492_791);
+                    f(h ^ (h >> 15));
+                }
+            }
+        }
+    }
+
+    /// `place` gives the middle and the reach of a thing.
+    fn new(cell: f32, things: Vec<u32>, place: impl Fn(u32) -> (Vec3, Vec3) + Sync) -> Self {
+        let buckets = (things.len() * 2).next_power_of_two().max(16);
+        let mask = buckets as u32 - 1;
+        let pairs: Vec<(u32, u32)> = things
+            .par_iter()
+            .flat_map_iter(|&i| {
+                let (at, reach) = place(i);
+                let mut own = Vec::new();
+                Self::cells(cell, at, reach, |h| own.push((h & mask, i)));
+                own
+            })
+            .collect();
+        let mut start = vec![0u32; buckets + 1];
+        for p in &pairs {
+            start[p.0 as usize + 1] += 1;
+        }
+        for k in 0..buckets {
+            start[k + 1] += start[k];
+        }
+        let mut next = start.clone();
+        let mut items = vec![0; pairs.len()];
+        for (b, i) in pairs {
+            items[next[b as usize] as usize] = i;
+            next[b as usize] += 1;
+        }
+        Self { cell, start, items }
+    }
+
+    /// Everything whose cells the box touches, some of it more than once, and now and then
+    /// something from far away.
+    fn around(&self, at: Vec3, reach: Vec3, mut f: impl FnMut(u32)) {
+        let mask = self.start.len() as u32 - 2;
+        Self::cells(self.cell, at, reach, |h| {
+            let b = (h & mask) as usize;
+            for &i in &self.items[self.start[b] as usize..self.start[b + 1] as usize] {
+                f(i);
+            }
+        });
+    }
+}
+
+/// A part as far as it matters for what lies on what.
+struct Lump {
+    at: Vec3,
+    reach: Vec3,
+    mass: f32,
+    body: u32,
+    /// Touches the ground.
+    low: bool,
+    /// Stands, and can be leant on.
+    firm: bool,
+}
+
+struct Heap {
+    cell: f32,
+    lumps: Vec<Lump>,
+    /// Which bodies lie still.
+    rests: Vec<bool>,
+}
+
+impl Heap {
+    /// The resting bodies that lie on nothing, or not under their middle.
+    fn adrift(&self) -> Vec<u32> {
+        let rests = |p: &Lump| self.rests[p.body as usize];
+        let all = || (0..self.lumps.len() as u32).map(|i| (i, &self.lumps[i as usize]));
+        let near = Near::new(self.cell, all().filter(|(_, p)| rests(p) || p.firm).map(|(i, _)| i).collect(), |i| {
+            let p = &self.lumps[i as usize];
+            (p.at, p.reach + Vec3::splat(0.05))
+        });
+        let mut of: Vec<Vec<u32>> = vec![Vec::new(); self.rests.len()];
+        for (i, p) in all().filter(|(_, p)| rests(p)) {
+            of[p.body as usize].push(i);
+        }
+        // up from the ground and from what stands or still moves, which will be looked at later
+        let mut open: Vec<u32> = all().filter(|(_, p)| !rests(p) || p.low).map(|(i, _)| i).collect();
+        let mut held = vec![false; self.rests.len()];
+        let mut seen = vec![false; self.lumps.len()];
+        while let Some(i) = open.pop() {
+            if std::mem::replace(&mut seen[i as usize], true) {
+                continue;
+            }
+            let p = &self.lumps[i as usize];
+            if rests(p) && !std::mem::replace(&mut held[p.body as usize], true) {
+                // all of a piece is held where one part of it is
+                open.extend(&of[p.body as usize]);
+            }
+            let r = p.reach + Vec3::splat(0.05);
+            near.around(p.at, r, |k| {
+                let o = &self.lumps[k as usize];
+                if !seen[k as usize] && rests(o) && (o.at - p.at).abs().cmple(r + o.reach).all() {
+                    open.push(k);
+                }
+            });
+        }
+        let mut mids = vec![(Vec3::ZERO, 0.0f32); self.rests.len()];
+        for p in &self.lumps {
+            let m = &mut mids[p.body as usize];
+            *m = (m.0 + p.at * p.mass, m.1 + p.mass);
+        }
+        // what lies on something must have it under its middle, or it tips over
+        let mut under = vec![(Vec2::MAX, Vec2::MIN); self.rests.len()];
+        for p in self.lumps.iter().filter(|p| held[p.body as usize]) {
+            let r = p.reach + Vec3::splat(0.03);
+            let on = &mut under[p.body as usize];
+            let m = mids[p.body as usize];
+            let mid = m.0 / m.1.max(1.0e-6);
+            let done = |on: &(Vec2, Vec2)| on.0.cmple(mid.truncate()).all() && on.1.cmpge(mid.truncate()).all();
+            if p.low {
+                *on = (on.0.min((p.at - r).truncate()), on.1.max((p.at + r).truncate()));
+            }
+            if done(on) {
+                continue;
+            }
+            near.around(p.at, r, |k| {
+                let o = &self.lumps[k as usize];
+                if o.body != p.body {
+                    let (lo, hi) = ((p.at - r).max(o.at - o.reach), (p.at + r).min(o.at + o.reach));
+                    if lo.cmple(hi).all() && lo.z < mid.z {
+                        *on = (on.0.min(lo.truncate()), on.1.max(hi.truncate()));
+                    }
+                }
+            });
+        }
+        (1..self.rests.len())
+            .filter(|&id| {
+                let mid = (mids[id].0 / mids[id].1.max(1.0e-6)).truncate();
+                self.rests[id] && (!held[id] || mid.cmplt(under[id].0).any() || mid.cmpgt(under[id].1).any())
+            })
+            .map(|id| id as u32)
+            .collect()
+    }
 }
 
 /// A thick limb of something huge, pushed through the world.
@@ -152,6 +307,9 @@ pub struct Wreck {
     /// Height of the building, and how fast its pieces may get.
     top: f32,
     fastest: f32,
+    /// Heaviest and longest (half) single piece that counts as a bit: bricks in a house, whole
+    /// panels and beams in a tower.
+    bit: (f32, f32),
     world: r3d::PhysicsWorld,
     limbs: Vec<(Limb, r3d::RigidBodyHandle)>,
     /// Solid things that are not part of the building: middle and half size.
@@ -164,6 +322,8 @@ pub struct Wreck {
     contact: Vec<Vec3>,
     /// The same with pushes from below and above added up instead of cancelling out.
     pressed: Vec<Vec3>,
+    /// Gives the resting pieces that float, once they are found.
+    adrift: Option<Box<dyn FnOnce() -> Vec<u32> + Send + Sync>>,
     touched: Vec<u32>,
     /// Bricks and slates shaken off a falling piece, about to leave it.
     shaken: std::collections::VecDeque<u32>,
@@ -214,8 +374,8 @@ fn upright(turn: Quat) -> usize {
 }
 
 /// Whether a part on its own is small enough to fly as a [`Chip`].
-fn is_bit(p: &Part, mass: f32) -> bool {
-    mass < 16.0 && p.half.max_element() < 0.75
+fn is_bit(p: &Part, mass: f32, most: (f32, f32)) -> bool {
+    mass < most.0 && p.half.max_element() < most.1
 }
 
 /// Small bits hit the ground, the building and big pieces, but not each other.
@@ -304,6 +464,7 @@ impl Wreck {
             ground,
             top,
             fastest: (2.0 * G * top).sqrt().max(FASTEST),
+            bit: ((mass.iter().sum::<f32>() * 2.0e-5).max(16.0), (top * 0.02).max(0.75)),
             world: r3d::PhysicsWorld::new(),
             blocks: Vec::new(),
             grid: Grid::default(),
@@ -312,6 +473,7 @@ impl Wreck {
             gravity_load: Vec::new(),
             contact: vec![Vec3::ZERO; n],
             pressed: vec![Vec3::ZERO; n],
+            adrift: None,
             touched: Vec::new(),
             shaken: Default::default(),
             leaving: vec![false; n],
@@ -594,7 +756,7 @@ impl Wreck {
             (p / m).clamp_length_max(6.0)
         } else { self.velocity_at(from, q * com + t) };
         if let [i] = parts[..]
-            && is_bit(&self.rest[i as usize], total)
+            && is_bit(&self.rest[i as usize], total, self.bit)
         {
             let k = i as usize;
             if let Some(c) = self.collider[k].take() {
@@ -1157,8 +1319,21 @@ impl Wreck {
         self.pieces_break(&load);
         self.sag();
         self.steps += 1;
+        // found on a core of its own and heeded half a second later, always at the same step
         if self.steps.is_multiple_of(60) && self.bodies.len() > 1 {
-            self.drop_floating();
+            let heap = self.heap();
+            self.adrift = Some(if cfg!(target_arch = "wasm32") {
+                let found = heap.adrift();
+                Box::new(|| found)
+            } else {
+                let search = std::thread::spawn(move || heap.adrift());
+                Box::new(|| search.join().unwrap_or_default())
+            });
+        }
+        if self.steps % 60 == 30
+            && let Some(found) = self.adrift.take()
+        {
+            self.drop_floating(&found());
         }
         self.tally.structure_ms = clock.elapsed().as_secs_f32() * 1000.0;
         let clock = std::time::Instant::now();
@@ -1222,9 +1397,18 @@ impl Wreck {
             }
             // a blow from a limb throws things up; what falls on a heap or wakes in it must not leap
             let v = self.world.bodies[b.handle].linvel();
-            let most = b.before.z.max(b.before.length() * BOUNCE).max(HOP);
+            // the heavier it is, the less
+            let light = (HEAVY / self.world.bodies[b.handle].mass().max(HEAVY)).cbrt();
+            let most = b.before.z.max(b.before.length() * BOUNCE * light).max(HOP * light);
             if v.z > most && !struck {
                 self.world.bodies[b.handle].set_linvel(v.with_z(most), true);
+            }
+            // nor may the rubble that it sank into lift it out again
+            let rb = &mut self.world.bodies[handle];
+            let rise = rb.center_of_mass().z - from.z - v.z.clamp(0.0, most.max(0.0)) * dt;
+            if light < 0.5 && rise > 0.0 && !struck {
+                let p = *rb.position();
+                rb.set_position(r3d::Pose::from_parts(p.translation - Vec3::Z * rise, p.rotation), true);
             }
             let rb = &self.world.bodies[b.handle];
             let (q, t) = (rb.position().rotation, rb.position().translation);
@@ -1328,7 +1512,12 @@ impl Wreck {
             .par_iter()
             .with_min_len(64)
             .map_init(Vec::new, |near, &(id, i, mut c)| {
+                let before = c.v;
                 let knock = c.fly(core_of(self.rest[i as usize].half), self.mass[i as usize], &around, near);
+                // squeezed between big pieces it may not leap out, but a limb throws it
+                if limbs.is_empty() {
+                    c.v.z = c.v.z.min(before.z.max(before.length() * BOUNCE).max(HOP));
+                }
                 (id, i, c, knock)
             })
             .collect();
@@ -1338,7 +1527,7 @@ impl Wreck {
             self.changed[k] = true;
             if let Some(b) = &mut self.bodies[id as usize] {
                 b.chip = Some(c);
-                if b.lies(c.center, c.rotation, 0.0, self.solver.dt) && shake == Vec3::ZERO {
+                if b.lies(c.center, c.rotation, self.mass[k], self.solver.dt) && shake == Vec3::ZERO {
                     b.settled = true;
                     b.chip = Some(Chip { v: Vec3::ZERO, w: Vec3::ZERO, ..c });
                     // the next bits land on it, and a heap grows
@@ -1538,110 +1727,38 @@ impl Wreck {
     }
 
     /// Wakes pieces that came to rest on something that has left since, or beside their balance.
-    fn drop_floating(&mut self) {
+    fn drop_floating(&mut self, adrift: &[u32]) {
+        for &id in adrift {
+            // it may have broken or been struck since
+            if self.bodies[id as usize].is_some() && self.rests(id) {
+                self.wake(id as usize);
+            }
+        }
+    }
+
+    /// How everything lies now, to find out in peace what floats.
+    fn heap(&self) -> Heap {
         // slabs and beams would fill hundreds of cells made for bricks
         let across: f32 = self.rest.iter().map(|p| p.half.max_element()).sum();
-        let cell = (across / self.rest.len().max(1) as f32).clamp(0.4, 4.0);
-        let key = |v: Vec3| (v / cell).floor().as_ivec3();
-        let mut grid: std::collections::HashMap<bevy_math::IVec3, Vec<u32>> = std::collections::HashMap::new();
-        let mut solid = grid.clone();
-        let resting = |s: &Self, id: u32| s.rests(id);
-        // up from the ground and from what stands or still moves, which will be looked at later
-        let mut open = Vec::new();
-        for (i, p) in self.parts.iter().enumerate() {
-            if self.gone[i] {
-                continue;
-            }
-            let r = p.reach();
-            if !resting(self, self.body_of[i]) || p.center.z - r.z < self.ground.height(p.center.x, p.center.y) + 0.12 {
-                open.push(i as u32);
-            }
-            let lies = resting(self, self.body_of[i]);
-            if lies || (self.body_of[i] == 0 && !flimsy(p)) {
-                let (lo, hi) = (key(p.center - r - Vec3::splat(0.05)), key(p.center + r + Vec3::splat(0.05)));
-                for x in lo.x..=hi.x {
-                    for y in lo.y..=hi.y {
-                        for z in lo.z..=hi.z {
-                            let at = bevy_math::IVec3::new(x, y, z);
-                            solid.entry(at).or_default().push(i as u32);
-                            if lies {
-                                grid.entry(at).or_default().push(i as u32);
-                            }
-                        }
-                    }
+        let rests: Vec<bool> = (0..self.bodies.len() as u32).map(|id| self.rests(id)).collect();
+        let lumps = self
+            .parts
+            .par_iter()
+            .enumerate()
+            .filter(|(i, _)| !self.gone[*i])
+            .map(|(i, p)| {
+                let (reach, body) = (p.reach(), self.body_of[i]);
+                Lump {
+                    at: p.center,
+                    reach,
+                    mass: self.mass[i],
+                    body,
+                    low: p.center.z - reach.z < self.ground.height(p.center.x, p.center.y) + 0.12,
+                    firm: body == 0 && !flimsy(p),
                 }
-            }
-        }
-        let mut held = vec![false; self.bodies.len()];
-        let mut seen = vec![false; self.parts.len()];
-        while let Some(i) = open.pop() {
-            if std::mem::replace(&mut seen[i as usize], true) {
-                continue;
-            }
-            let id = self.body_of[i as usize];
-            if resting(self, id) && !std::mem::replace(&mut held[id as usize], true) {
-                // all of a piece is held where one part of it is
-                open.extend(self.bodies[id as usize].iter().flat_map(|b| &b.parts).filter(|&&k| !self.gone[k as usize]));
-            }
-            let p = &self.parts[i as usize];
-            let r = p.reach() + Vec3::splat(0.05);
-            let (lo, hi) = (key(p.center - r), key(p.center + r));
-            for x in lo.x..=hi.x {
-                for y in lo.y..=hi.y {
-                    for z in lo.z..=hi.z {
-                        for &k in grid.get(&bevy_math::IVec3::new(x, y, z)).into_iter().flatten() {
-                            let o = &self.parts[k as usize];
-                            if !seen[k as usize] && (o.center - p.center).abs().cmple(r + o.reach()).all() {
-                                open.push(k);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        // what lies on something must have it under its middle, or it tips over
-        let mut under = vec![(bevy_math::Vec2::MAX, bevy_math::Vec2::MIN); self.bodies.len()];
-        let mut mids = vec![(Vec3::ZERO, 0.0f32); self.bodies.len()];
-        for (i, p) in self.parts.iter().enumerate().filter(|(i, _)| !self.gone[*i]) {
-            let m = &mut mids[self.body_of[i] as usize];
-            *m = (m.0 + p.center * self.mass[i], m.1 + self.mass[i]);
-        }
-        for (i, p) in self.parts.iter().enumerate() {
-            let id = self.body_of[i] as usize;
-            if self.gone[i] || !held[id] {
-                continue;
-            }
-            let r = p.reach() + Vec3::splat(0.03);
-            let mid = mids[id].0 / mids[id].1;
-            let mut lean = |lo: Vec3, hi: Vec3| {
-                if lo.cmple(hi).all() && lo.z < mid.z {
-                    under[id] = (under[id].0.min(lo.truncate()), under[id].1.max(hi.truncate()));
-                }
-            };
-            if p.center.z - r.z < self.ground.height(p.center.x, p.center.y) + 0.12 {
-                lean(p.center - r, p.center + r);
-            }
-            let (lo, hi) = (key(p.center - r), key(p.center + r));
-            for x in lo.x..=hi.x {
-                for y in lo.y..=hi.y {
-                    for z in lo.z..=hi.z {
-                        for &k in solid.get(&bevy_math::IVec3::new(x, y, z)).into_iter().flatten() {
-                            let o = &self.parts[k as usize];
-                            if self.body_of[k as usize] as usize != id {
-                                lean((p.center - r).max(o.center - o.reach()), (p.center + r).min(o.center + o.reach()));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        for id in 1..self.bodies.len() {
-            let mid = (mids[id].0 / mids[id].1.max(1.0e-6)).truncate();
-            let tips = held[id] && (mid.cmplt(under[id].0).any() || mid.cmpgt(under[id].1).any());
-            if (!held[id] || tips) && resting(self, id as u32) {
-                self.wake(id);
-            }
-        }
+            })
+            .collect();
+        Heap { cell: (across / self.rest.len().max(1) as f32).clamp(0.4, 4.0), lumps, rests }
     }
 
     /// Moves what still stands to where the structure has bent to.

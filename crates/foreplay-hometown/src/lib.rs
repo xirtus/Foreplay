@@ -22,6 +22,8 @@ pub mod pitched;
 pub mod solver;
 pub mod townhouse;
 #[cfg(feature = "collapse")]
+pub mod record;
+#[cfg(feature = "collapse")]
 pub mod wreck;
 #[cfg(feature = "render")]
 pub mod render;
