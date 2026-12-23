@@ -87,9 +87,10 @@ fn pebble(p: vec2f, cell: f32, share: f32) -> vec4f {
 
 fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
     let w = s.world_pos;
-    let r = h1(s.seed); let r2 = h1(s.seed + 3u);
     let near = smoothstep(26.0, 6.0, dist);
     let tone = floor(s.a + 0.1);
+    // living rock is one stone, however it is cut
+    let r = select(h1(s.seed), 0.45, tone == 3.0);
     var o = Look(vec3f(0.4), 0.8, 0.04, 1.0, n0, vec3f(0.0));
     switch s.material {
         case 1u, 3u: {                                         // limestone; a: 0 core, 1 casing, 2 lining, 3 rock
@@ -116,6 +117,10 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             } else if (tone == 2.0) {
                 c = mix(vec3f(0.52, 0.445, 0.34), vec3f(0.64, 0.565, 0.45), r) * (0.88 + 0.2 * fbm3(w * 2.0));
                 rough = 0.75;
+                if (fract(s.a + 0.1) > 0.4) {
+                    c = mix(vec3f(0.36, 0.275, 0.175), vec3f(0.53, 0.43, 0.295), r) * (0.72 + 0.5 * fbm3(w * 2.6 + r * 7.0));
+                    rough = 0.9;
+                }
                 o.n = bump(w, n0, 9.0, 0.05 * near);
             } else {
                 let stain = smoothstep(0.45, 0.75, fbm3(w * vec3f(0.6, 0.9, 0.6) + r * 20.0));
@@ -158,7 +163,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             for (var i = 0; i < 3; i = i + 1) {
                 let size = 0.055 * pow(3.1, f32(i));
                 let k = pebble(w.xz + f32(i) * 7.3, size, much * (1.0 - 0.28 * f32(i)));
-                let seen = k.x * smoothstep(420.0 * size, 60.0 * size, dist);
+                let seen = k.x * smoothstep(240.0 * size, 50.0 * size, dist);
                 c = mix(c, stone * (0.75 + 0.5 * k.w), seen);
                 o.n = normalize(mix(o.n, normalize(vec3f(k.y, 0.62, k.z)), seen * 0.8));
             }
