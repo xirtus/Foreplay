@@ -37,6 +37,27 @@ pub fn all(lay: &Layout) -> Vec<View> {
             out.push(v("41c_dirt_road", up(r.pts[1], 1.8), up(r.pts[8], 0.4), 70.0, r.pts[8], 60.0));
         }
     }
+    // 42. ledges to climb (`ledge.rs`): the escarpment, a flight of them close up, a smaller wall
+    if !lay.shelves.is_empty() {
+        if let Some(c) = lay.cliff.column(-175.0) {
+            let foot = Vec3::new(c.x, c.h_bot, c.z_bot);
+            out.push(v("42_cliff_ledges", foot + Vec3::new(26.0, 9.0, 40.0), foot + Vec3::new(-6.0, 19.0, -8.0), 62.0, foot, 90.0));
+        }
+        let near = |a: Vec3, b: Vec3| a.distance_squared(b);
+        if let Some(s) = lay.shelves.iter().filter(|s| s.cliff).min_by(|a, b| near(a.stand(), Vec3::new(-190.0, 34.0, -30.0)).total_cmp(&near(b.stand(), Vec3::new(-190.0, 34.0, -30.0)))) {
+            let m = s.stand();
+            out.push(v("42b_ledge_close", m + Vec3::new(5.0, 2.6, 6.5), m + Vec3::new(-2.0, 1.0, 0.0), 66.0, m, 30.0));
+        }
+        let walls: Vec<Vec3> = lay.shelves.iter().filter(|s| !s.cliff).map(|s| s.stand()).collect();
+        let crowd = |m: &Vec3| walls.iter().filter(|q| near(*m, **q) < 150.0).count();
+        if let Some(m) = walls.iter().step_by(5).filter(|m| m.x > 100.0 || m.z > 100.0).max_by_key(|m| crowd(m)) {
+            let e = 3.0;
+            let down = -Vec3::new(lay.h(m.x + e, m.z) - lay.h(m.x - e, m.z), 0.0, lay.h(m.x, m.z + e) - lay.h(m.x, m.z - e)).normalize_or_zero();
+            let eye = *m + down * 13.0;
+            let eye = eye.with_y((lay.h(eye.x, eye.z) + 2.0).max(m.y + 1.0));
+            out.push(v("42c_wall_ledges", eye, *m, 66.0, *m, 50.0));
+        }
+    }
     let c = Vec3::new(0.0, 20.0, 0.0);
     // 1. hero aerial from the south-south-east, tunnel ring and domes in view (concept 05)
     out.push(v("01_aerial_hero", Vec3::new(260.0, 520.0, 1050.0), Vec3::new(-20.0, 0.0, 20.0), 50.0, c, 760.0));
