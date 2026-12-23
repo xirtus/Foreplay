@@ -37,7 +37,7 @@ fn hills() -> Result<RouteCarveOutput, Box<dyn Error>> {
         outlet_drop_m: 5.0,
         ..Default::default()
     };
-    let road = LandRoute { spec: RoadSpec { points_m: pins(&[[-79.9, -30.0], [0.0, 6.0], [79.9, -14.0]]), half_width_m: 2.2, ..Default::default() }, follow_land: true, max_grade: 0.18, rough: 0.9, ..Default::default() };
+    let road = LandRoute { spec: RoadSpec { points_m: pins(&[[-79.9, -30.0], [-58.0, -8.0], [-36.0, -22.0], [-14.0, 8.0], [10.0, -8.0], [34.0, 10.0], [56.0, -12.0], [79.9, -14.0]]), half_width_m: 2.2, ..Default::default() }, follow_land: true, max_grade: 0.18, rough: 0.9, ..Default::default() };
     let bmx = BmxTrailProfile { spacing_m: 9.0, roller_height_m: 0.65, dip_depth_m: 0.25, berm_height_m: 0.6 };
     let trail = LandRoute {
         spec: RoadSpec { points_m: pins(&[[-79.9, 60.0], [-10.0, 34.0], [40.0, 48.0], [79.9, 22.0]]), half_width_m: 1.2, material: RoadMaterial::Dirt, bmx: Some(bmx), ..Default::default() },
@@ -158,7 +158,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         let half = road.build.half;
         // stones on the road, in its own frame
         let (mut stones, _) = scatter(&laid, &things, &Litter { span: [from - 1.0, from + 26.0], leaves: 0.0, grass: 0.0, tall: 0.0, seed: 3 });
-        stones.retain(|i| i.m[0][3].abs() < half + 0.2);
+        stones.retain(|i| {
+            let [x, z] = land.spot(i.m[0][3], i.m[2][3]);
+            i.m[0][3].abs() < half + 0.2 && land.plot(x, z).wheel.abs() > 0.12
+        });
         let on = |p: [f32; 3]| if s.view.abroad { [p[0], p[2]] } else { land.spot(p[0], p[2]) };
         let (eye, to) = (on(s.view.eye), on(s.view.target));
         let look = [to[0] - eye[0], to[1] - eye[1]];
