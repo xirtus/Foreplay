@@ -217,7 +217,9 @@ pub fn standing_figure(seed: u64, height: f64) -> Result<PieceMesh, String> {
 /// One of our people in `pose`, clothed in smooth cloth with hair and a beard, scaled to `height`
 /// from sole to crown, soles at `y = 0`. Also returns where a chair must hold a seated figure.
 fn clothed(seed: u64, pose: &PoseSpec, height: f64) -> Result<(PieceMesh, [f64; 8]), String> {
-    let person = Person::new(&PersonRecipe::man(seed, 1.93, 82.0)).map_err(|e| format!("{e:?}"))?;
+    let mut person = Person::new(&PersonRecipe::man(seed, 1.93, 82.0)).map_err(|e| format!("{e:?}"))?;
+    // Carved, not alive: no trace of a smile.
+    person.set_face(&foreplay_people::FaceMuscles::default());
     let rest = person.rest_skin();
     let posed = person.pose(pose).map_err(|e| format!("{e:?}"))?;
     let mesh = person.mesh(&posed);

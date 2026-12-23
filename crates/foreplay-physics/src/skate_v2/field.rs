@@ -21,6 +21,9 @@ use bevy_math::{Quat, Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
+/// From the middle of the deck to the front of the wheels (`m`).
+const NOSE_REACH: f32 = 0.25;
+
 type Height = dyn Fn(f32, f32) -> f32 + Send + Sync;
 
 /// A riding surface: height (`m`) at every `(x, z)`. Slopes up to about 80° work;
@@ -472,7 +475,15 @@ impl SkateRigV2 {
         }
         let next = from + self.rider_vel * dt;
         let mut there = field.contact(next);
-        if there.gap < -self.config.step_up {
+        // The front wheels meet an edge before the middle of the deck does.
+        let on = self.forward * speed.signum();
+        let hits = self.up.y > 0.9 && !manual && {
+            let q = next + on * NOSE_REACH;
+            let edge = field.height(q.x + on.x * 0.05, q.z + on.z * 0.05);
+            let step = self.config.step_up;
+            edge - field.height(q.x, q.z) > step && edge - (q.y - DECK_RIDE_HEIGHT) > step
+        };
+        if hits || there.gap < -self.config.step_up {
             // An upright face: a curb, the side of a ledge, a wall.
             self.rider_vel = -self.rider_vel * 0.15;
             if speed.abs() > 3.0 {

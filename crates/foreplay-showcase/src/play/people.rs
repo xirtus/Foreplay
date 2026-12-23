@@ -7,7 +7,7 @@ use super::DynDraw;
 use crate::mesh::{mat, Mesh, Vertex};
 use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_people::basis::Basis;
-use foreplay_people::{Outfit, Person, PoseSpec, Region};
+use foreplay_people::{FaceMuscles, Outfit, Person, PoseSpec, Region};
 use foreplay_persona::face_cast::{cast_member, cast_person};
 use foreplay_persona::face_detail::{iris_colour, skin_albedo, RegionSample, SkinLook};
 use foreplay_persona::face_space::{vertex_normals, EyeGlobe, FaceParams};
@@ -31,8 +31,11 @@ pub const FAR_HAIR: usize = 1_800;
 /// One person, ready to draw.
 pub struct GamePerson {
     pub person: Person,
-    /// Eyes, lashes, brows and hair at rest.
-    head: Arc<Mesh>,
+    /// Hair at rest.
+    hair: Arc<Mesh>,
+    /// Eyes, lashes and brows as they are now.
+    face: Arc<Mesh>,
+    parts: FaceParts,
     /// The living skin; without one it lies still.
     pub skin: Option<GameSkin>,
     coat: SkinCoat,
@@ -119,46 +122,97 @@ impl GamePerson {
             .copied()
             .collect();
 
-        let mut head = Mesh::default();
+        let mut front = Mesh::default();
         for g in &face.eyes {
-            let first = head.vertices.len() as u32;
+            let first = front.vertices.len() as u32;
             for v in &g.positions {
                 let out = (*v - g.centre).normalize_or(g.gaze);
                 // Just inside the lid margin, so that the lids overlap it.
-                head.vertices.push(vertex(*v - out * 0.0007, out, eye_colour(out, g, looks), mat::GLOSS_PAINT));
+                front.vertices.push(vertex(*v - out * 0.0007, out, eye_colour(out, g, looks), mat::GLOSS_PAINT));
             }
-            head.indices.extend(g.indices.iter().map(|i| i + first));
+            front.indices.extend(g.indices.iter().map(|i| i + first));
         }
+        // Each hair of lash and brow follows the skin at its root.
+        let near: Vec<u32> = (0..skin.len() as u32).filter(|&v| Vec3::from(skin[v as usize]).distance(face.eyes[0].centre.midpoint(face.eyes[1].centre)) < 0.09).collect();
+        let mut roots = Vec::new();
+        let mut follow = |m: &Mesh, root: Vec3| {
+            let at = near.iter().copied().min_by(|&a, &b| root.distance_squared(skin[a as usize].into()).total_cmp(&root.distance_squared(skin[b as usize].into())));
+            roots.resize(m.vertices.len(), at.unwrap_or(0));
+        };
+        let eye_vertices = front.vertices.len();
+        follow(&front, Vec3::ZERO);
         let centre = (face.eyes[0].centre + face.eyes[1].centre) * 0.5 - Vec3::Z * 0.06;
         for l in &face.hairs[..face.lash_count] {
-            ribbon(&mut head, &l.points, l.root_width * 1.5, l.tip_width, Vec3::new(0.012, 0.009, 0.007), centre);
+            ribbon(&mut front, &l.points, l.root_width * 1.5, l.tip_width, Vec3::new(0.012, 0.009, 0.007), centre);
+            follow(&front, l.points[0]);
         }
         let pos: Vec<Vec3> = skin.iter().map(|p| Vec3::from(*p)).collect();
         let normals = vertex_normals(&pos, person.triangles());
         for l in face_rig().ok()?.brows(&pos, &normals, looks, &face.eyes) {
-            ribbon(&mut head, &l.points, l.root_width * 1.5, l.tip_width, brow_colour(looks.hair_colour), centre);
+            ribbon(&mut front, &l.points, l.root_width * 1.5, l.tip_width, brow_colour(looks.hair_colour), centre);
+            follow(&front, l.points[0]);
         }
+        roots.drain(..eye_vertices);
+        let mut hair = Mesh::default();
         let wide = (HAIR as f32 / strands.max(1) as f32).sqrt();
         for s in people_hair(&person, &skin, strands) {
-            ribbon(&mut head, &s.strand.points, 0.0024 * wide, 0.0009 * wide, s.colour, centre);
+            ribbon(&mut hair, &s.strand.points, 0.0024 * wide, 0.0009 * wide, s.colour, centre);
         }
         let coat = SkinCoat::new(&person, &colors, looks.melanin);
-        Some(Self { skin: None, coat, head: Arc::new(head), indices, skull: Vec3::new(h[0], h[1], h[2]), eyes: (face.eyes[0].centre + face.eyes[1].centre) * 0.5, person })
+        let eyes = (face.eyes[0].centre + face.eyes[1].centre) * 0.5;
+        let parts = FaceParts { still: front.clone(), roots, skin: person.rest_skin(), globes: face.eyes, looks: looks.clone() };
+        Some(Self { skin: None, coat, hair: Arc::new(hair), face: Arc::new(front), parts, indices, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
+    }
+
+    /// The face at game time `t`, before [`Person::pose`]: `meant` on top of
+    /// their own resting face, which blinks, looks around and breathes.
+    pub fn live(&mut self, meant: &FaceMuscles, t: f32) {
+        let m = self.person.live_face(meant, t);
+        let now = self.person.rest_skin();
+        let (parts, face) = (&self.parts, Arc::make_mut(&mut self.face));
+        let mut at = 0;
+        for (k, g) in parts.globes.iter().enumerate() {
+            // As the portrait renderer turns them.
+            let turn = Quat::from_rotation_y((m.look_side[k] * 33.0).to_radians()) * Quat::from_rotation_x((-m.look_up[k] * 24.0).to_radians());
+            let g = EyeGlobe { gaze: turn * g.gaze, ..g.clone() };
+            for v in &mut face.vertices[at..at + g.positions.len()] {
+                let c = eye_colour(v.normal.into(), &g, &parts.looks);
+                v.color = [c.x, c.y, c.z, 1.0];
+            }
+            at += g.positions.len();
+        }
+        for ((v, still), &root) in face.vertices[at..].iter_mut().zip(&parts.still.vertices[at..]).zip(&parts.roots) {
+            let (a, b) = (parts.skin[root as usize], now[root as usize]);
+            v.pos = [0, 1, 2].map(|k| still.pos[k] + b[k] - a[k]);
+        }
     }
 
     /// Draws the person with `skin` from [`Person::pose`], the skull's joint at
     /// `skull` turned by `turn` from rest; everything placed by `model`.
-    pub fn draws(&self, skin: &[[f32; 3]], skull: Vec3, turn: Quat, model: Mat4) -> [DynDraw; 2] {
+    pub fn draws(&self, skin: &[[f32; 3]], skull: Vec3, turn: Quat, model: Mat4) -> [DynDraw; 3] {
         let m = self.person.mesh(skin);
         let (vertices, indices) = self.coat.dress(&m, &self.indices, self.skin.as_ref());
         let head = Mat4::from_rotation_translation(turn, skull) * Mat4::from_translation(-self.skull);
-        [DynDraw { mesh: Arc::new(Mesh { vertices, indices }), model }, DynDraw { mesh: self.head.clone(), model: model * head }]
+        let head = |m: &Arc<Mesh>| DynDraw { mesh: m.clone(), model: model * head };
+        [DynDraw { mesh: Arc::new(Mesh { vertices, indices }), model }, head(&self.face), head(&self.hair)]
     }
 
     /// Between the eyes, for a skull as in [`Self::draws`].
     pub fn eyes(&self, skull: Vec3, turn: Quat) -> Vec3 {
         skull + turn * (self.eyes - self.skull)
     }
+}
+
+/// What [`GamePerson::live`] moves.
+struct FaceParts {
+    /// Both eyes, then lashes and brows, on the face at rest.
+    still: Mesh,
+    /// The skin vertex each vertex of lashes and brows moves with.
+    roots: Vec<u32>,
+    /// The skin they were made on.
+    skin: Vec<[f32; 3]>,
+    globes: [EyeGlobe; 2],
+    looks: FaceParams,
 }
 
 fn vertex(pos: Vec3, normal: Vec3, c: Vec3, mat: u32) -> Vertex {
