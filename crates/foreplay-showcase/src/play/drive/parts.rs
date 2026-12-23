@@ -9,7 +9,8 @@ use crate::layout::{Layout, RoadKind};
 use crate::mesh::{Mesh, Vertex, mat};
 use crate::play::{Texture, TexturedDraw};
 use bevy_math::{Mat4, Quat, Vec3};
-use foreplay_crumple::kit::{Finish, Trim};
+use foreplay_crumple::cycles::{CYCLES, Goes, Stand};
+use foreplay_crumple::kit::{Car, Finish, Trim};
 use foreplay_crumple::live::{Pattern, Scrap, Skin};
 use foreplay_crumple::{CARS, live};
 use foreplay_gameplay::vehicle::shell::Shell;
@@ -51,9 +52,14 @@ fn keep(dir: &Path, name: &str, file: &Path, p: &Pattern) -> std::io::Result<()>
     Ok(())
 }
 
+/// The cars made of parts, then the two-wheelers.
+fn made(k: usize) -> &'static Car {
+    CARS.get(k).unwrap_or_else(|| &CYCLES[k - CARS.len()].car)
+}
+
 /// Read a car from its file, or work it out and write the file.
 fn ready(k: usize) -> Pattern {
-    let car = &CARS[k];
+    let car = made(k);
     let dir = folder();
     let file = dir.as_ref().map(|d| d.join(format!("{NAME}{}-{:016x}.bin", car.name, live::key())));
     if let Some(p) = file.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|b| Pattern::from_bytes(&b)) {
@@ -68,7 +74,7 @@ fn ready(k: usize) -> Pattern {
     p
 }
 
-/// A parking place, and which car of [`CARS`] belongs there.
+/// A parking place, and which car ([`made`]) belongs there.
 #[derive(Clone, Copy, Debug)]
 struct Spot {
     at: Vec3,
@@ -94,7 +100,7 @@ const APART: usize = 14;
 
 /// What a bus or a truck needs beyond the room of a car, metres to each end.
 fn extra(car: usize) -> f32 {
-    if CARS[car].weighs > 3500.0 { 3.5 } else { 0.0 }
+    if made(car).weighs > 3500.0 { 3.5 } else { 0.0 }
 }
 
 /// A thread beside the game that gets one car after another ready.
@@ -145,11 +151,61 @@ fn spots(lay: &Layout, world: &dyn WorldQuery, parked: &[Vehicle], which: &[usiz
     out
 }
 
+/// Places for the two-wheelers: side by side across the road from the cars at the harbour, noses to
+/// the road. Those for rough ground wait beside a bike trail, where the land has them.
+fn racks(lay: &Layout, world: &dyn WorldQuery, parked: &[Vec3], which: &[usize]) -> Vec<Spot> {
+    /// From one to the next, m.
+    const STEP: f32 = 1.7;
+    let mut out: Vec<Spot> = vec![];
+    let (dirt, road): (Vec<usize>, Vec<usize>) = which.iter().partition(|k| {
+        let c = &CYCLES[**k - CARS.len()];
+        !lay.trails.is_empty() && (c.ways.dirt || c.ways.stand == Stand::None && c.pedalled() && !c.ways.fixed && c.fit.springs == [0.0; 2] && c.fit.seat.y < 0.8)
+    });
+    let ring = lay.roads.iter().filter(|r| matches!(r.kind, RoadKind::Asphalt)).max_by_key(|r| r.pts.len()).map(|r| &r.pts);
+    let trail = lay.trails.iter().filter(|t| t.len() > 8).min_by(|a, b| near(a, lay.harbor.plaza).1.total_cmp(&near(b, lay.harbor.plaza).1));
+    for (wanted, line, side, turn) in [(road, ring, -5.2f32, std::f32::consts::FRAC_PI_2), (dirt, trail, 1.6, 0.0)] {
+        let Some(line) = line else { continue };
+        let along = if turn == 0.0 { 3.0 } else { STEP };
+        // the closest point to the harbour, then on from there
+        let start = near(line, lay.harbor.plaza).0;
+        let (mut k, mut left) = (0, 0.0);
+        let mut todo = wanted.into_iter().peekable();
+        while let (Some(&car), true) = (todo.peek(), k < line.len()) {
+            let (p, yaw) = spot_on(line, start + k, side);
+            let long = line[(start + k) % line.len()].distance(line[(start + k + 1) % line.len()]);
+            if left > long || long > 40.0 {
+                left = (left - long).max(0.0);
+                k += 1;
+                continue;
+            }
+            let at = p + Vec3::new(yaw.sin(), 0.0, yaw.cos()) * left;
+            left += along;
+            let at = at.with_y(world.height(at.x, at.z));
+            let even = [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z].iter().all(|d| (world.height(at.x + d.x * 0.8, at.z + d.z * 0.8) - at.y).abs() < 0.30);
+            let dry = at.y > 0.5 && !world.blocked(at, 0.9);
+            if even && dry && parked.iter().all(|q| q.distance(at) > 4.0) && out.iter().all(|o| o.at.distance(at) > 0.9 * STEP) {
+                out.push(Spot { at, yaw: yaw + turn, car, asked: false });
+                todo.next();
+            }
+        }
+    }
+    out
+}
+
+/// The point of a line nearest to `to`, and how far off it is.
+fn near(line: &[Vec3], to: Vec3) -> (usize, f32) {
+    line.iter().map(|p| p.with_y(to.y).distance(to)).enumerate().min_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, f32::MAX))
+}
+
 impl Garage {
     /// Have the cars made of parts wait along the coast road; each comes when the player is near.
     pub fn order_parts_cars(&mut self, lay: &Layout, world: &dyn WorldQuery) {
         let all: Vec<usize> = (0..CARS.len()).collect();
-        match order(spots(lay, world, &self.cars, &all)) {
+        let mut places = spots(lay, world, &self.cars, &all);
+        let parked: Vec<Vec3> = self.cars.iter().map(|c| c.pos).chain(places.iter().map(|s| s.at)).collect();
+        let bikes: Vec<usize> = (CARS.len()..CARS.len() + CYCLES.len()).collect();
+        places.extend(racks(lay, world, &parked, &bikes));
+        match order(places) {
             Ok(c) => self.coming = Some(c),
             Err(e) => eprintln!("parts: no thread to work the cars out on: {e}"),
         }
@@ -158,12 +214,16 @@ impl Garage {
     /// Only cars made of parts, waited for: the named ones, or the first seven.
     #[must_use]
     pub fn parts_cars(lay: &Layout, world: &dyn WorldQuery, names: &str) -> Self {
-        let mut which: Vec<usize> = names.split(',').filter_map(|n| CARS.iter().position(|c| c.name == n)).collect();
+        let mut which: Vec<usize> = names.split(',').filter_map(|n| (0..CARS.len() + CYCLES.len()).find(|k| made(*k).name == n)).collect();
         if which.is_empty() {
             which = (0..CARS.len().min(7)).collect();
         }
         let mut g = Self::new();
-        for s in spots(lay, world, &[], &which) {
+        let (cars, bikes): (Vec<usize>, Vec<usize>) = which.into_iter().partition(|k| *k < CARS.len());
+        let mut places = spots(lay, world, &[], &cars);
+        let parked: Vec<Vec3> = places.iter().map(|s| s.at).collect();
+        places.extend(racks(lay, world, &parked, &bikes));
+        for s in places {
             g.push(Vehicle::from_parts(Arc::new(ready(s.car)), s.at, s.yaw, world), [1.0; 4]);
         }
         g
@@ -186,7 +246,7 @@ impl Garage {
                 let Some(k) = c.spots.iter().position(|s| s.car == car) else { return };
                 let s = c.spots.remove(k);
                 // not on top of someone who has stopped there meanwhile
-                if self.cars.iter().all(|c| c.pos.distance(s.at) > 6.0) {
+                if self.cars.iter().all(|o| o.pos.distance(s.at) > if car < CARS.len() || o.ride().is_none() { if car < CARS.len() { 6.0 } else { 3.5 } } else { 1.2 }) {
                     self.push(Vehicle::from_parts(Arc::new(p), s.at, s.yaw, world), [1.0; 4]);
                 }
             }
@@ -265,7 +325,9 @@ struct Pair {
 type Share = (u32, std::ops::Range<u32>, std::ops::Range<u32>);
 
 impl Pair {
-    fn new(pat: &Pattern, shares: impl Iterator<Item = Share>, points: &[Vec3], normals: &[Vec3], tris: &[[u32; 3]], off: Vec3) -> Self {
+    /// `only` picks triangles by where a corner of them is across the car, left positive.
+    #[allow(clippy::too_many_arguments)]
+    fn new(pat: &Pattern, shares: impl Iterator<Item = Share>, only: Option<bool>, points: &[Vec3], normals: &[Vec3], tris: &[[u32; 3]], off: Vec3) -> Self {
         let mut m = [Mesh::default(), Mesh::default()];
         for (part, p, t) in shares {
             let f = pat.parts[part as usize].finish;
@@ -283,7 +345,8 @@ impl Pair {
                 wind: look.rough,
                 ao: look.open,
             }));
-            m.indices.extend(tris[t.start as usize..t.end as usize].iter().flatten().map(|i| i - p.start + to));
+            let mine = |t: &&[u32; 3]| only.is_none_or(|left| (pat.skin.points[t[0] as usize].x > 0.0) == left);
+            m.indices.extend(tris[t.start as usize..t.end as usize].iter().filter(mine).flatten().map(|i| i - p.start + to));
         }
         let [solid, clear] = m.map(|m| (!m.indices.is_empty()).then(|| Arc::new(m)));
         Self { solid, clear }
@@ -305,7 +368,8 @@ static PLAIN: LazyLock<Texture> = LazyLock::new(|| Arc::new(image::RgbaImage::fr
 #[derive(Default)]
 pub struct PartsSkin {
     revision: Option<u32>,
-    body: Pair,
+    /// The body; that of a two-wheeler in as many shares as move by themselves.
+    body: Vec<(Goes, Pair)>,
     wheels: [Pair; 4],
     scraps: Vec<(Arc<Scrap>, Pair)>,
     under: Option<Arc<Mesh>>,
@@ -341,14 +405,24 @@ impl PartsSkin {
         let share = |k: usize| (k as u32, pat.parts[k].points.clone(), pat.parts[k].tris.clone());
         if self.revision.is_none() {
             let s: &Skin = &pat.skin;
-            self.wheels = std::array::from_fn(|w| Pair::new(pat, (0..pat.parts.len()).filter(|&k| pat.parts[k].wheel == Some(w as u8)).map(share), &s.points, &s.normals, &s.tris, pat.hubs[w]));
+            self.wheels = std::array::from_fn(|w| Pair::new(pat, (0..pat.parts.len()).filter(|&k| pat.parts[k].wheel == Some(w as u8)).map(share), None, &s.points, &s.normals, &s.tris, pat.hubs[w]));
         }
         // while metal folds the mesh is in the frame of this very moment
         if self.revision != Some(shell.revision()) || shell.crashing() {
             self.revision = Some(shell.revision());
             let (points, normals) = shell.skin(pos, rot);
-            let own = (0..pat.parts.len()).filter(|&k| pat.parts[k].wheel.is_none() && shell.wreck().drawn(k)).map(share);
-            self.body = Pair::new(pat, own, &points, &normals, &pat.skin.tris, Vec3::ZERO);
+            let own = |k: &usize| pat.parts[*k].wheel.is_none() && shell.wreck().drawn(*k);
+            let some = |goes: Goes| {
+                let left = match goes {
+                    Goes::PedalLeft => Some(true),
+                    Goes::PedalRight => Some(false),
+                    _ => None,
+                };
+                let x = if left == Some(true) { 1.0 } else { -1.0 };
+                let mine = (0..pat.parts.len()).filter(own).filter(|k| car.ride().is_none() || Goes::of(&pat.parts[*k].name, x) == goes);
+                (goes, Pair::new(pat, mine.map(share), left, &points, &normals, &pat.skin.tris, Vec3::ZERO))
+            };
+            self.body = if car.ride().is_some() { Goes::ALL.map(some).to_vec() } else { vec![some(Goes::Frame)] };
         }
         let frame = Mat4::from_rotation_translation(rot, pos);
         for (w, pair) in self.wheels.iter().enumerate() {
@@ -356,6 +430,12 @@ impl PartsSkin {
                 continue;
             }
             let wheel = &car.wheels[w];
+            if car.ride().is_some_and(|r| !r.down()) && !shell.crashing() {
+                // round its own axle, then about the steering head, which leans back
+                let goes = if w < 2 { Goes::FrontSpin } else { Goes::RearSpin };
+                pair.draw(frame * car.part_place(goes) * Mat4::from_translation(wheel.hub_rest), out);
+                continue;
+            }
             let hub = rot.inverse() * (wheel.hub - pos);
             let bent = shell.wheel(w, pos, rot).1;
             pair.draw(frame * Mat4::from_rotation_translation(bent * Quat::from_rotation_y(-wheel.steer) * Quat::from_rotation_x(wheel.spin), hub), out);
@@ -377,13 +457,15 @@ impl PartsSkin {
         for x in &shell.scraps {
             if !self.scraps.iter().any(|(s, _)| Arc::ptr_eq(s, &x.scrap)) {
                 let m = &x.scrap.mesh;
-                self.scraps.push((x.scrap.clone(), Pair::new(pat, x.scrap.parts.iter().cloned(), &m.points, &m.normals, &m.tris, Vec3::ZERO)));
+                self.scraps.push((x.scrap.clone(), Pair::new(pat, x.scrap.parts.iter().cloned(), None, &m.points, &m.normals, &m.tris, Vec3::ZERO)));
             }
             if let Some((_, pair)) = self.scraps.iter().find(|(s, _)| Arc::ptr_eq(s, &x.scrap)) {
                 pair.draw(Mat4::from_rotation_translation(x.body.rot, x.body.pos), out);
             }
         }
-        self.body.draw(frame, out);
+        for (goes, pair) in &self.body {
+            pair.draw(frame * car.part_place(*goes), out);
+        }
     }
 }
 
@@ -400,6 +482,14 @@ mod tests {
         assert_eq!(s.iter().map(|s| s.car).collect::<Vec<_>>(), which);
         for (i, a) in s.iter().enumerate() {
             assert!(s[..i].iter().all(|b| a.at.distance(b.at) > 9.0), "{i} stands too near another");
+        }
+        let parked: Vec<Vec3> = s.iter().map(|x| x.at).collect();
+        let bikes: Vec<usize> = (CARS.len()..CARS.len() + CYCLES.len()).collect();
+        let r = racks(lay, &world, &parked, &bikes);
+        assert_eq!(r.len(), bikes.len(), "every two-wheeler has a place");
+        for (i, a) in r.iter().enumerate() {
+            assert!(r[..i].iter().all(|b| a.at.distance(b.at) > 1.4) && parked.iter().all(|p| a.at.distance(*p) > 4.0), "{} stands too near another", made(a.car).name);
+            assert!(a.at.distance(lay.harbor.plaza) < 400.0 || !lay.trails.is_empty(), "{} is {} m from the harbour", made(a.car).name, a.at.distance(lay.harbor.plaza));
         }
         let near = s.iter().filter(|x| x.at.distance(s[0].at) < FETCH).count();
         assert!((FIRST..30).contains(&near), "{near} cars would load at the harbour");

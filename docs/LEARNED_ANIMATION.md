@@ -1,4 +1,15 @@
-# Learned character animation (plan, stage 1 and the body driver)
+# Instinct, our procedural animation system
+
+Its home is [xirtus/instinct](https://github.com/xirtus/instinct); until the code moves there it is
+the crate `foreplay-motion`, plugin `learned-motion`. It has two halves:
+
+* **Body Language**: how a body moves and shows its state, within what its joints find easy. Today:
+  gait, stance, breathing at rest, fighting, swimming, stumbling and the sense of strain
+  (`own`, `combat`, `swim`, `runout`, `comfort`). Planned: tiredness, fear and mood in every move.
+* **Muscle Memory**: what it has learned from many moves. Today: how spine, shoulders, elbows and
+  knees go with hands, feet and head (`instinct`, trained by [Rehearsal](REHEARSAL.md)). Planned:
+  how muscles flex with the work, and timing.
+
 
 Goal: characters that walk, turn, start, stop and react like people, learned
 from the motion we have, running live in Foreplay on every body Genny makes.

@@ -521,7 +521,7 @@ fn works(b: &mut Bench) {
     arms(b, TYRE.hub, TRACK, [0.50, 0.34], [0.520, 0.270], false);
     b.rides("anti-roll bar", Mesh::tube(&path(&[at(-0.04, -0.60, 0.235), at(-0.26, -0.50, 0.290), at(-0.30, -0.35, 0.300), at(-0.30, 0.35, 0.300), at(-0.26, 0.50, 0.290), at(-0.04, 0.60, 0.235)], 0.015), 0.011, 12), Finish::Black, 6.0, "nose crossmember");
     steering_gear(b, 0.16, 0.345, 0.420, TYRE.hub, TRACK);
-    Live { name: "rear", u: WHEELBASE, hub: TYRE.hub, track: TRACK, gear: 0.0, drives: true, steers: false, discs: false, sprung: Sprung::Coils { y: 0.485, top: 0.610 }, kg: 92.0 }.fit(b);
+    Live { name: "rear", u: WHEELBASE, hub: TYRE.hub, track: TRACK, gear: 0.0, drives: true, steers: false, discs: false, sprung: Sprung::Coils { y: 0.485, top: 0.610 }, kg: 92.0, portal: 0.0 }.fit(b);
     // two arms below, a wishbone above
     let hub = at(WHEELBASE, 0.0, TYRE.hub);
     b.lump("trailing arm ~", rod(at(2.62, 0.44, 0.250), hub + Vec3::new(0.52, -0.075, 0.02), 0.020), Finish::Black, 5.0, "rear axle");

@@ -40,6 +40,19 @@ impl PlaceKind {
         )
     }
 
+    /// The most grazing it carries (kg).
+    fn grass(self) -> f32 {
+        match self {
+            Self::Meadow => 2600.0,
+            Self::Woods => 1400.0,
+            Self::Waterhole => 700.0,
+            Self::Ridge => 500.0,
+            Self::Park => 160.0,
+            Self::Farm => 400.0,
+            _ => 0.0,
+        }
+    }
+
     /// Places where somebody can hide, or be robbed without being seen.
     pub fn cover(self) -> f32 {
         match self {
@@ -68,8 +81,20 @@ pub struct Place {
     pub scraps: f32,
     /// Mice and fish.
     pub small: Small,
+    /// How far from the middle those who are here spread out (m).
+    pub size: f32,
     /// Who is here now.
     pub here: Vec<u32>,
+}
+
+/// One place of a game's own map, for [`Land::country`].
+#[derive(Clone, Copy, Debug)]
+pub struct Spot<'a> {
+    pub kind: PlaceKind,
+    pub name: &'a str,
+    pub pos: Vec2,
+    /// How far from the middle animals spread out (m).
+    pub size: f32,
 }
 
 /// A two-way road between two junctions.
@@ -261,6 +286,34 @@ impl Land {
     }
 
     /// Puts a place `side` metres to the side of a road, `along` metres from its start.
+    /// Wild country made of a game's own places, without roads or people. Name at least
+    /// one woods, one meadow, one ridge and one waterhole, or whoever needs them is missing.
+    pub fn country(name: &str, spots: &[Spot]) -> Self {
+        let mut land = Self::default();
+        for s in spots {
+            let grass_max = s.kind.grass();
+            land.places.push(Place {
+                name: s.name.into(),
+                kind: s.kind,
+                town: 0,
+                pos: s.pos,
+                road: NOWHERE,
+                along: 0.0,
+                grass: grass_max * 0.8,
+                grass_max,
+                scraps: 0.0,
+                small: Small::of(s.kind),
+                size: s.size,
+                here: Vec::new(),
+            });
+        }
+        land.towns.push(Town {
+            name: name.into(),
+            places: 0..spots.len() as u32,
+        });
+        land
+    }
+
     pub fn place(
         &mut self,
         kind: PlaceKind,
@@ -273,15 +326,7 @@ impl Land {
         let foot = self.on_road(road, along);
         let r = self.roads[road as usize];
         let ahead = (self.nodes[r.b as usize] - self.nodes[r.a as usize]).normalize_or_zero();
-        let grass_max = match kind {
-            PlaceKind::Meadow => 2600.0,
-            PlaceKind::Woods => 1400.0,
-            PlaceKind::Waterhole => 700.0,
-            PlaceKind::Ridge => 500.0,
-            PlaceKind::Park => 160.0,
-            PlaceKind::Farm => 400.0,
-            _ => 0.0,
-        };
+        let grass_max = kind.grass();
         self.places.push(Place {
             name,
             kind,
@@ -293,6 +338,7 @@ impl Land {
             grass_max,
             scraps: 0.0,
             small: Small::of(kind),
+            size: if kind.wild() { 58.0 } else { 5.5 },
             here: Vec::new(),
         });
         self.places.len() as u32 - 1

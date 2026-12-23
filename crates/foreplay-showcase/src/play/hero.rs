@@ -64,6 +64,8 @@ pub struct Hero {
     wheel: (Arc<Mesh>, [Vec3; 4]),
     /// The whole-body skater of this frame, consumed by the next pose.
     pub rider: Option<foreplay_skate::rider::Rider>,
+    /// The bike ridden this frame: where it holds the body, and where it stands.
+    pub bike: Option<(foreplay_motion::riding::Perch, Mat4)>,
     last_t: f32,
     weapons: Vec<(Held, Arc<Mesh>)>,
     board_tier: u8,
@@ -132,6 +134,7 @@ impl Hero {
             skateboard: Arc::new(props::skateboard()),
             wheel: props::skate_wheel(),
             rider: None,
+            bike: None,
             last_t: 0.0,
             weapons: [Held::Rifle, Held::Pistol, Held::Machete, Held::Great].into_iter().filter_map(|k| props::weapon(k).map(|m| (k, Arc::new(m)))).collect(),
             board_tier: 0,
@@ -248,7 +251,7 @@ impl Hero {
         self.globals = Globals::solve(&self.ch.sk, &self.pose);
         self.anim.last = self.pose;
         match self.person.as_mut() {
-            Some(b) => b.draw(&self.globals, &self.pose, false, None, None, frame, t, 1.0 / 60.0),
+            Some(b) => b.draw(&self.globals, &self.pose, false, None, None, None, frame, t, 1.0 / 60.0),
             None => Vec::new(),
         }
     }
@@ -381,7 +384,7 @@ impl Hero {
                 (s.drive, s.around) = (crate::play::skin::drive(anim), self.around);
             }
             let dt = (t - self.last_t).clamp(0.0, 0.25);
-            out.extend(p.draw(&self.globals, &pose, grip, thing, self.rider.as_ref(), model, t, dt));
+            out.extend(p.draw(&self.globals, &pose, grip, thing.filter(|_| self.bike.is_none()), self.rider.as_ref(), self.bike.as_ref(), model, t, dt));
         } else {
             Arc::make_mut(&mut self.body);
             let body = Arc::get_mut(&mut self.body).expect("unique after make_mut");
@@ -391,6 +394,7 @@ impl Hero {
         self.last_t = t;
         self.props(anim, &mut out);
         self.rider = None;
+        self.bike = None;
         out
     }
 

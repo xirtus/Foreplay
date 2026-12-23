@@ -11,6 +11,7 @@ use crate::living::land::{Place, PlaceId, PlaceKind};
 use crate::living::life::*;
 use crate::living::story::{EventId, What};
 use crate::living::world::World;
+use bevy_math::Vec2;
 
 /// Days in a year. With a day of one real hour, that is two real days.
 pub const YEAR: Time = 48;
@@ -192,6 +193,25 @@ impl World {
             self.land.places[at as usize].small.noticed = e;
         }
         got
+    }
+
+    /// Somebody the world does not know, such as the player, is at `pos`. Animals
+    /// within `radius` that are awake take fright, run, and avoid the place for a while.
+    /// Says who ran.
+    pub fn startle(&mut self, pos: Vec2, radius: f32) -> Vec<Id> {
+        let mut ran = self.near(pos, radius);
+        ran.retain(|&i| {
+            let b = &self.beings[i as usize];
+            matches!(b.soul, Soul::Animal(s) if s != Species::Bear)
+                && b.trip.is_none()
+                && b.act != Act::Rest
+        });
+        for &i in &ran {
+            let here = self.beings[i as usize].at;
+            self.frighten(i, here, 0.5);
+            self.flee(i, here);
+        }
+        ran
     }
 
     // ---- meetings ----
