@@ -521,8 +521,6 @@ pub fn empire(s: &EmpireSpec) -> Result<(BuildingModel, EmpireFacts), SkylineErr
     let (_, hi) = m.bounds().unwrap_or_default();
     tower.floors = 102;
     tower.top_floor = lv[n - 1];
-    // every shape a closed solid, panes of glass 12 mm thick
-    seal(&mut m, 0.012);
     Ok((
         m,
         EmpireFacts {

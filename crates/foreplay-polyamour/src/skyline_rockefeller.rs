@@ -450,8 +450,6 @@ pub fn rockefeller(s: &RockefellerSpec) -> Result<(BuildingModel, RockefellerFac
         Stuff::Concrete,
     );
 
-    // every shape a closed solid, panes of glass 12 mm thick
-    seal(&mut m, 0.012);
     Ok((
         m,
         RockefellerFacts {

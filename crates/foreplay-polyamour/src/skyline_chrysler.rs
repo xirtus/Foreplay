@@ -461,8 +461,6 @@ pub fn chrysler(s: &ChryslerSpec) -> Result<(BuildingModel, ChryslerFacts), Skyl
     // floors 65 to 77 are inside the crown
     tower.floors = s.floors;
     tower.top_floor = lv[s.floors - 1];
-    // every shape a closed solid, panes of glass 12 mm thick
-    seal(&mut m, 0.012);
     Ok((
         m,
         ChryslerFacts {
