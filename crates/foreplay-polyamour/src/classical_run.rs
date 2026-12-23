@@ -512,7 +512,7 @@ pub fn entablature(m: &mut BuildingModel, run: &Run, s: &EntablatureSpec) -> Vec
     ];
     let bears = m.bears;
     for (i, (p, y, size, cuts)) in layers.into_iter().enumerate() {
-        m.bears = bears && i < 2;
+        // the cornice stones reach back over the beam and carry the roof or the pediment
         for (a, b) in run.stones(size, cuts) {
             let f = lift(run.frames(a, b), y);
             let id = m.once(run_profile(&p, &f, false), s.stuff);
@@ -931,14 +931,9 @@ pub struct GableSpec {
     pub stuff: Stuff,
 }
 
-/// Pan and cover tiles on both slopes, ridge tiles, and what carries them. The ridge runs along Z.
+/// Pan and cover tiles on both slopes, ridge tiles, and solid wedges under them in place of a roof
+/// frame. The ridge runs along Z.
 pub fn gable_roof(m: &mut BuildingModel, s: &GableSpec) {
-    let k = (1.0 + s.pitch * s.pitch).sqrt();
-    let len = s.half * k;
-    let nu = ((s.to - s.from) / s.tile.x).round().max(1.0);
-    let nv = (len / s.tile.y).round().max(1.0);
-    let (w, l) = ((s.to - s.from) / nu, len / nv);
-    let bears = m.bears;
     let core = [
         v2(-s.half + 0.05, 0.0),
         v2(s.half - 0.05, 0.0),
@@ -952,6 +947,18 @@ pub fn gable_roof(m: &mut BuildingModel, s: &GableSpec) {
             Stuff::Timber,
         );
     }
+    gable_tiles(m, s);
+}
+
+/// The tiles of [`gable_roof`] alone, for a roof whose rafters are built. Their undersides lie in
+/// the plane from the eaves up, with a joint every `(to - from) / tile.x`, rounded.
+pub fn gable_tiles(m: &mut BuildingModel, s: &GableSpec) {
+    let k = (1.0 + s.pitch * s.pitch).sqrt();
+    let len = s.half * k;
+    let nu = ((s.to - s.from) / s.tile.x).round().max(1.0);
+    let nv = (len / s.tile.y).round().max(1.0);
+    let (w, l) = ((s.to - s.from) / nu, len / nv);
+    let bears = m.bears;
     m.bears = false;
     let pan = m.shape(
         soft_box(
