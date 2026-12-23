@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1560 1900" width="1560" height="1900" font-family="Helvetica,Arial,sans-serif">
+<rect width="1560" height="1900" fill="#f7f5f1"/>
+<text x="24" y="36" font-size="24" font-weight="bold" fill="#1d1d1f">Genny vulva — pass-14 visual gap map (our own render, annotated)</text>
+<text x="24" y="60" font-size="14" fill="#444">vr14-clit-zoom-front.png · neutral · seed 12 · H=1.6634 m · 1200 px = 0.032 H = 53.23 mm → 22.544 px/mm · 1‰H = 37.5 px · camera az 0°, el 2°</text>
+<image href="vr14-clit-zoom-front.png" x="24" y="80" width="1200" height="1200"/>
+<g fill="none" stroke-width="3">
+<ellipse cx="600" cy="964.0" rx="118.1" ry="74.8" stroke="#20b3c6" stroke-dasharray="12 8"/>
+<ellipse cx="600" cy="964.0" rx="96.8" ry="61.4" stroke="#f2c14e" stroke-dasharray="4 6"/>
+<ellipse cx="600" cy="600.0" rx="54.3" ry="120" stroke="#c65252" stroke-dasharray="8 7"/>
+<rect x="425" y="300" width="350" height="250" stroke="#e0823a" stroke-dasharray="10 7" rx="18"/>
+<rect x="425" y="595" width="350" height="290" stroke="#9b59b6" stroke-dasharray="10 7" rx="18"/>
+</g>
+<circle cx="780" cy="340" r="19" fill="#e0823a"/><text x="780" y="347" text-anchor="middle" font-size="24" font-weight="bold" fill="white">1</text>
+<circle cx="780" cy="150" r="19" fill="#c65252"/><text x="780" y="157" text-anchor="middle" font-size="24" font-weight="bold" fill="white">2</text>
+<circle cx="780" cy="640" r="19" fill="#9b59b6"/><text x="780" y="647" text-anchor="middle" font-size="24" font-weight="bold" fill="white">3</text>
+<circle cx="790" cy="1010" r="19" fill="#20b3c6"/><text x="790" y="1017" text-anchor="middle" font-size="24" font-weight="bold" fill="white">4</text>
+<circle cx="260" cy="1010" r="19" fill="#666666"/><text x="260" y="1017" text-anchor="middle" font-size="24" font-weight="bold" fill="white">5</text>
+<text x="806" y="347" font-size="19" fill="#8a4b16" font-weight="bold">HOOD BAND (harc): twin peaks x=±4.2 mm, residual 2.07 mm (t −7‰)</text>
+<text x="806" y="370" font-size="15" fill="#444">rows t −10.8…−5‰: peaks ±4.8 → ±3.6 mm; centre is the valley, not a mound</text>
+<text x="806" y="388" font-size="15" fill="#444">hood scalar ×0.04 → section gone; not minora (see 3)</text>
+<text x="806" y="165" font-size="19" fill="#8f2f2f" font-weight="bold">GLANS dome: 0 / 1665 grid triangles face away (no overhang)</text>
+<text x="806" y="188" font-size="15" fill="#444">reference Vicky Clitoris group: 33.1% back-facing, 18.9 mm² front double-hit</text>
+<text x="806" y="647" font-size="19" fill="#5b2d84" font-weight="bold">MINORA LOBES: x=±5.4 mm, residual 3.08 mm (t −13‰)</text>
+<text x="806" y="670" font-size="15" fill="#444">these are the “lateral wings” left after hood is removed;</text>
+<text x="806" y="688" font-size="15" fill="#444">minora scalar ×0.04 → they go away (hood band stays)</text>
+<text x="806" y="1017" font-size="19" fill="#0e6572" font-weight="bold">INTROITUS: cut 6.30 × 3.99‰ (cyan); visible rim ring 0.82× (gold);</text>
+<text x="806" y="1040" font-size="15" fill="#444">deepest throat ring 10.46 × 5.91‰ (17.39 × 9.84 mm) = bright disc</text>
+<text x="806" y="1058" font-size="15" fill="#444">boundary loop [58,560] identical neutral &amp; open → state opens nothing</text>
+<text x="30" y="1020" font-size="19" fill="#444" font-weight="bold">LOWER COLLAR: bright flat cap + jagged petals</text>
+<text x="30" y="1043" font-size="15" fill="#444">collar tint .94 vs throat .55→.47; pixel luminance 117–121 interior,</text>
+<text x="30" y="1061" font-size="15" fill="#444">152–163 collar edge vs 65–95 nearby skin → reads bright not lumen</text>
+<line x1="800" y1="350" x2="720" y2="430" stroke="#e0823a" stroke-width="2"/>
+<line x1="800" y1="165" x2="640" y2="300" stroke="#c65252" stroke-width="2"/>
+<line x1="800" y1="650" x2="725" y2="665" stroke="#9b59b6" stroke-width="2"/>
+<line x1="800" y1="1015" x2="690" y2="1010" stroke="#20b3c6" stroke-width="2"/>
+<line x1="270" y1="1030" x2="520" y2="1010" stroke="#666" stroke-width="2"/>
+<rect x="24" y="1284" width="1512" height="590" rx="10" fill="#efece6" stroke="#c9c3b8"/>
+<text x="42" y="1310" font-size="19" font-weight="bold" fill="#1d1d1f">WHAT HAS TO CHANGE — the reference read is a central mound with lateral grooves, not twin ridges</text>
+<text x="42" y="1332" font-size="13.8" font-weight="normal" fill="#333">Reference (Vicky, same scale; Mandy identical to ~0.1 mm):</text>
+<text x="42" y="1350" font-size="13.8" font-weight="normal" fill="#333">  • front-depth map (BVH, 0.1 mm grid, minus 12 mm box mean): midline at clit centre +2.8 mm; x=±4 mm ARE 3.9 mm RECESSED.</text>
+<text x="42" y="1368" font-size="13.8" font-weight="normal" fill="#333">     z=+4 mm: midline +1.8 mm, grooves −2.5 mm.  z=+8 mm: midline +1.2 mm.  Max +4.6 mm at z=−4 mm (glans).</text>
+<text x="42" y="1386" font-size="13.8" font-weight="normal" fill="#333">  • visible fold complex 12.2 mm wide × 18.3 mm tall (6.9 × 10.3‰); the 6.49 × 13.87‰ vertex-group bbox is the whole</text>
+<text x="42" y="1404" font-size="13.8" font-weight="normal" fill="#333">     complex (grooves + mound + apices), NOT a hood/prepuce envelope.  Discard 6.8×13.66‰ as a hood target.</text>
+<text x="42" y="1422" font-size="13.8" font-weight="normal" fill="#333">  • hood/prepuce = top of the central mound: ~7 mm long, 6–7 mm wide base (4.0‰ × 3.5–4.0‰), +1.2…+2.8 mm forward.</text>
+<text x="42" y="1440" font-size="13.8" font-weight="normal" fill="#333">  • glans = lower, most projecting central bulge: ~6×5 mm (3.4×2.8‰), +4.6 mm; not a tall plug.</text>
+<text x="42" y="1458" font-size="13.8" font-weight="normal" fill="#333">  • minora lips: visible length ~16–17 mm (9.0–9.6‰) — 2× the 4.55‰ weighted-patch bbox; free edge 2–3 mm (1.1–1.7‰).</text>
+<text x="42" y="1486" font-size="17" font-weight="bold" fill="#1d1d1f">OUR BUILT MESH (seed 12, neutral) — all numbers re-measured from Person::pelvic.rest_positions / triangles:</text>
+<text x="42" y="1508" font-size="13.8" font-weight="normal" fill="#333">  clit residual component 3.23 × 12.69‰ (5.36 × 21.10 mm, 144 verts) — bbox only; same component in open state is 2.51 × 5.08‰.</text>
+<text x="42" y="1526" font-size="13.8" font-weight="normal" fill="#333">  row t=−13‰: ±5.4 mm @ 3.08 mm; t=−10.8: ±4.8 @ 1.31; t=−9: ±4.2 @ 1.90; t=−7: ±4.2 @ 2.07; t=−5: ±3.6 @ 1.63; t=−3: centre+0.90.</text>
+<text x="42" y="1544" font-size="13.8" font-weight="normal" fill="#333">  boundary loops [58,560]: cut 6.30×3.99‰ ; rim q-ring 0.82× (8.59×5.44 mm) ; deepest throat ring 10.46×5.91‰ (17.39×9.84 mm).</text>
+<text x="42" y="1562" font-size="13.8" font-weight="normal" fill="#333">  aperture triangles 3; PELVIC STATE open(1,1): same [58,560] loop, same extents → the introitus does not open at all.</text>
+<text x="42" y="1580" font-size="13.8" font-weight="normal" fill="#333">  grid-only back-facing triangles in clit window: 0 / 1665.  layer bottom t=−0.028 h; tet anal anchor t=−0.055 h → 45 mm gap.</text>
+<text x="42" y="1598" font-size="13.8" font-weight="normal" fill="#333">  tint: 240 grid verts tinted; collar ring .94/.84/.82, throat .55 then .4675 (hard-coded) → bright disc/cap.</text>
+<text x="42" y="1626" font-size="17" font-weight="bold" fill="#1d1d1f">PRIORITIES FOR THE SCULPT AGENTS</text>
+<text x="42" y="1648" font-size="13.8" font-weight="normal" fill="#333">  P1 remove the ring: delete/replace harc band (pelvic.rs:653–668) with a single midline mound in the height field;</text>
+<text x="42" y="1666" font-size="13.8" font-weight="normal" fill="#333">  P2 make a real hood: thin shell, free edge 1.0–1.5 mm above glans, back face, overhang 1–2 mm (not another ring);</text>
+<text x="42" y="1684" font-size="13.8" font-weight="normal" fill="#333">  P3 labia minora: thin lips 9–9.6‰ long ×1.1–1.7‰ wide with free edge, not two 3 mm high lobes;</text>
+<text x="42" y="1702" font-size="13.8" font-weight="normal" fill="#333">  P4 introitus: neutral closed slit, open only with state; replace bright throat disc/skirt with a shadowed 1–2 mm collar;</text>
+<text x="42" y="1720" font-size="13.8" font-weight="normal" fill="#333">  P5 anus/perineum: local subdivision cut at ~clit height (ref anus groups visible at z≈0.505 H), with perineal raphe;</text>
+<text x="42" y="1738" font-size="13.8" font-weight="normal" fill="#333">  P6 gates: bbox gates cannot see any of P1–P5; add midline-vs-groove sign test, ray double-hit (overhang), state aperture area ratio.</text>
+</svg>
