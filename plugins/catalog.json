@@ -516,15 +516,17 @@
   },
   {
     "id": "drape",
-    "name": "Tailored clothes",
+    "name": "Wardrobe",
     "category": "character",
-    "summary": "Clothes cut from flat panels, sewn and worn: a shirt, trousers or a dress is measured on the person, put on and follows the pose with real folds that never pass through each other. Linen keeps its creases, jersey stretches, satin slides. Slow for now (about a third of a second a frame for one person on a processor), so for pictures and films; crowds take LooseGarment. The `dressed` example of foreplay-persona shows it.",
+    "summary": "A whole wardrobe from numbers: one pattern grammar cuts shirts, dresses, trousers, hoodies, jackets, overalls and armour vests to each person, with collars, pockets, buttons, zips, belts and ties; swimwear, underwear and leggings cut from the skin that follow any pose with no solver; and shoes built on a last of the wearer's foot. 41 garments, 20 close pieces, 14 shoes and 19 outfits, from the sofa to a night out. The sewn clothes have real folds that never pass through each other but are slow (about a third of a second a frame on a processor), so they are for pictures and films; crowds take LooseGarment.",
     "status": "experimental",
     "crate": "foreplay-drape",
     "paths": [
       "crates/foreplay-drape",
       "crates/foreplay-people/src/wardrobe.rs",
-      "crates/foreplay-persona/examples/dressed.rs"
+      "crates/foreplay-persona/examples/dressed.rs",
+      "crates/foreplay-people/src/closet.rs",
+      "crates/foreplay-people/src/fitted.rs"
     ],
     "entry": [
       "Cloth",
@@ -532,7 +534,12 @@
       "shirt",
       "trousers",
       "dress",
-      "Dressed"
+      "Dressed",
+      "Design",
+      "Fitted",
+      "Shoe",
+      "CLOSET",
+      "OUTFITS"
     ],
     "used_by": [
       "crates/foreplay-people"
@@ -545,7 +552,9 @@
       "procedural"
     ],
     "license": "MPL-2.0",
-    "docs": [],
+    "docs": [
+      "docs/MAKING_CLOTHES.md"
+    ],
     "repo": "",
     "notes": ""
   },

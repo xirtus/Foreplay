@@ -256,7 +256,7 @@ impl Shoe {
         let high = (self.collar[0] + 0.03 - crease.y).max(0.0);
         let ups = (high / 0.005) as usize;
         for k in 0..ups {
-            let from = crease + Vec2::new(-0.02 * k as f32 / ups.max(1) as f32, high * (1.0 - k as f32 / ups as f32));
+            let from = crease + Vec2::Y * (high * (1.0 - k as f32 / ups as f32));
             if let Some((middle, r)) = slice(from, Vec2::NEG_X) {
                 rings.push(Ring { from, way: Vec2::NEG_X, middle, r });
             }
@@ -346,12 +346,17 @@ impl Shoe {
         let collar = |z: f32| {
             let t = z / long;
             let [top, dip] = self.collar;
-            top - dip * soft(0.02, 0.26, t) * (1.0 - 0.75 * soft(0.30, 0.50, t))
+            let side = top - dip * soft(0.02, 0.26, t);
+            match self.close {
+                // one line all round, up over the instep
+                Close::Slip => side + 0.10 * soft(self.throat - 0.24, self.throat + 0.03, t).powf(1.6),
+                // the facings stand higher than the quarters
+                _ => side + (0.75 * dip + if top < 0.10 { 0.030 } else { 0.0 }) * soft(0.31, 0.50, t),
+            }
         };
         let gap = match self.close {
             Close::Laces { gap, .. } => gap,
-            Close::Slip => 0.030,
-            Close::Gore => 0.0,
+            _ => 0.0,
         };
         let throat = self.throat * long;
         let mut open: Vec<[f32; 2]> = rings.iter().map(|r| {
@@ -361,7 +366,7 @@ impl Shoe {
                     let p = r.at(a * s, 0.0);
                     let over = p.y > collar(p.z);
                     // the throat narrows to its end like a tongue
-                    let slot = p.z < throat && p.y > 0.12 * long && self.close != Close::Gore && (p.x - r.middle.x).abs() < gap * ((throat - p.z) / (0.05 * long)).clamp(0.0, 1.0).sqrt() && a < 1.5;
+                    let slot = p.z < throat && p.y > 0.12 * long && matches!(self.close, Close::Laces { .. }) && (p.x - r.middle.x).abs() < gap * ((throat - p.z) / (0.05 * long)).clamp(0.0, 1.0).sqrt() && a < 1.5;
                     if !over && !slot {
                         break;
                     }
@@ -638,7 +643,7 @@ impl Shoe {
             // whichever way they were wound, out is away from the last
             let heart = back(Vec3::new(rings[rings.len() / 2].middle.x, 0.045, 0.45 * long));
             cover.iter().zip(&mut n).for_each(|(p, n)| if n.dot(*p - heart) < 0.0 { *n = -*n });
-            let lace = |a: Vec3, by: &[Vec3], b: Vec3| strap(&cover, &n, a, by, b, 0.0062, 0.0016);
+            let lace = |a: Vec3, by: &[Vec3], b: Vec3| strap(&cover, &n, a, by, b, 0.0062, 0.0024);
             let holes: Vec<Option<[(Vec3, Vec3); 2]>> = (0..rows).map(|k| { let f = k as f32 / (rows - 1).max(1) as f32; Some([hole(f, 1.0)?, hole(f, -1.0)?]) }).collect();
             for (k, h) in holes.iter().enumerate() {
                 let Some(h) = h else { continue };
