@@ -17,6 +17,30 @@ pub struct Cycle {
     /// Its parts, finish, weight and how it goes. `drives` counts the rider's weight nowhere.
     pub car: Car,
     pub fit: Fit,
+    pub ways: Ways,
+}
+
+/// What holds it up when nobody does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stand {
+    /// Nothing: it is laid on its side.
+    None,
+    /// A leg on the left.
+    Side,
+    /// It stands upright.
+    Centre,
+}
+
+/// How it is parked and ridden.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ways {
+    pub stand: Stand,
+    /// Made for rough ground: its rider stands up on the pegs there.
+    pub dirt: bool,
+    /// Turns of the rear wheel for one of the cranks, in the gear it starts in.
+    pub turns: Option<f32>,
+    /// No freewheel: the cranks go round whenever the wheel does.
+    pub fixed: bool,
 }
 
 impl Cycle {
@@ -24,6 +48,20 @@ impl Cycle {
     #[must_use]
     pub fn steers(name: &str) -> bool {
         ["front ", "fork", "bar ", "handlebar", "headlamp", "stem"].iter().any(|w| name.starts_with(w))
+    }
+}
+
+impl Cycle {
+    /// The two-wheeler of this name.
+    #[must_use]
+    pub fn named(name: &str) -> Option<&'static Self> {
+        CYCLES.iter().find(|c| c.car.name == name)
+    }
+
+    /// Goes by the rider's legs?
+    #[must_use]
+    pub fn pedalled(&self) -> bool {
+        self.fit.cranks.is_some()
     }
 }
 
@@ -39,5 +77,5 @@ macro_rules! shed {
 
 // A new one is a file of its own and its name here.
 shed! {
-    jersey burlap dupioni fringe cheviot percale voile cambric
+    jersey drill dupioni fringe cheviot percale voile cambric shantung barathea bullion batiste tricot habotai moire
 }

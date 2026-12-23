@@ -1,0 +1,36 @@
+{
+  "id": "colossus",
+  "name": "Colossus (giants)",
+  "category": "characters",
+  "summary": "Giants for city-sized scenes. Bodies are sculpted from bones and muscles, skinned to a skeleton, and walk with the weight of their size: slow strides, planted feet, a tail that follows. Undertow, a deep-sea animal about 200 m long, is the first. Yard gives it stacks of real-size containers to wade through (rapier), and Live draws it all on any card a browser can use.",
+  "status": "experimental",
+  "crate": "foreplay-colossus",
+  "paths": [
+    "crates/foreplay-colossus",
+    "scripts/colossus_page.sh"
+  ],
+  "entry": [
+    "Undertow",
+    "Walk",
+    "Mood",
+    "Yard",
+    "Live"
+  ],
+  "used_by": [
+    "crates/foreplay-colossus/examples/colossus",
+    "crates/foreplay-colossus/examples/live",
+    "crates/foreplay-colossus/examples/page"
+  ],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "giants",
+    "destruction"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "crates/foreplay-colossus/README.md"
+  ],
+  "repo": "",
+  "notes": "Our own creatures only, never a film's. Containers are rigid: they tumble but do not dent yet."
+}
