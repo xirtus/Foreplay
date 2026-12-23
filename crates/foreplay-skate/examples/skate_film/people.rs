@@ -232,6 +232,13 @@ impl Skater {
         self.colours
     }
 
+    /// For every point of the shoes, millimetres above the edge of the sole.
+    pub fn soles(&self) -> Vec<f32> {
+        let k = self.person.height_m / 1.75;
+        let shoes = self.clothes.iter().find(|c| c.piece == Piece::Shoes);
+        shoes.map_or(vec![], |c| c.rest.iter().map(|p| (p.y - 0.026 * k) * 1000.0).collect())
+    }
+
     /// Moves the clothes on to this pose.
     pub fn wear(&mut self, spec: &PoseSpec, dt: f32) -> Vec<[f32; 3]> {
         let skin = self.person.pose(spec).expect("a pose of known bones");

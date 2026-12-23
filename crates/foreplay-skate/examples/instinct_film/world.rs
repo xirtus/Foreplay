@@ -200,6 +200,8 @@ pub struct World {
     dirs: Vec<Vec3>,
     pub marks: Vec<Mark>,
     pub now: f32,
+    /// Everybody's shoes, for [`Stuff::Rubber`] with a colour below nought.
+    pub shoes: Vec<Vec3>,
 }
 
 /// Evenly spread directions.
@@ -422,7 +424,7 @@ impl World {
             rough,
             dirs: sphere(96),
             marks: vec![],
-            now: 0.0,
+            now: 0.0, shoes: vec![],
         };
         for i in 0..still {
             let light = w.ambient(&w.drawn[i], None);
@@ -718,7 +720,13 @@ impl World {
                 rough = 0.95;
                 shine = Vec3::splat(0.02);
             }
-            Stuff::Rubber => rough = 0.55,
+            Stuff::Rubber => {
+                rough = 0.55;
+                if colour.z < 0.0 {
+                    let upper = self.shoes.get(colour.y.round() as usize).copied().unwrap_or(Vec3::splat(0.2));
+                    colour = Vec3::splat(0.72).lerp(upper, step(-0.4, 0.4, colour.x));
+                }
+            }
             Stuff::Eye => {
                 rough = 0.06;
                 shine = Vec3::splat(0.05);

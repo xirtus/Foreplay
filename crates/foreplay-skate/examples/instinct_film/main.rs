@@ -38,6 +38,8 @@ pub const FPS: f32 = 30.0;
 /// Share of a frame the shutter is open, and the moments drawn in it.
 const SHUTTER: f32 = 0.45;
 const MOMENTS: usize = 4;
+/// Steps a second for the clothes: as far apart as two moments are.
+const CLOTH: f32 = FPS * MOMENTS as f32 / SHUTTER;
 
 /// Somebody or something of a take, ready to be drawn.
 struct Cast {
@@ -119,6 +121,10 @@ impl Cast {
                 for d in all.iter_mut().filter(|d| d.stuff == Some(Stuff::Cloth) && d.colour.contains(&c.shirt)) {
                     d.colour.fill(c.shirt);
                 }
+            }
+            // Which shoe, and how high on it: the sole's edge is found per pixel.
+            for d in all.iter_mut().filter(|d| d.stuff == Some(Stuff::Rubber)) {
+                d.colour = self.people[i].soles().iter().map(|h| Vec3::new(*h, i as f32, -1.0)).collect();
             }
             all
         });
@@ -428,11 +434,15 @@ fn film(w: &mut World, still: &Scene, cast: &mut Cast, take: &mut Take, every: f
         for k in 0..MOMENTS {
             let film_s = start + SHUTTER / FPS * k as f32 / MOMENTS as f32;
             let t = take.warp(film_s);
-            // Gaps let the clothes run through what happens between.
-            while t - clock > 1.0 / 45.0 {
-                clock += 1.0 / 60.0;
+            // Gaps let the clothes run through what happens between, always in
+            // steps of one length: cloth that takes a short step and then a
+            // long one shakes itself to rags.
+            let n = ((t - clock) * CLOTH - 0.01).ceil().max(1.0);
+            let step = (t - clock) / n;
+            for _ in 1..n as usize {
+                clock += step;
                 let between = take.at(clock);
-                cast.wear(&between, 1.0 / 60.0);
+                cast.wear(&between, step);
             }
             let shown = take.at(t);
             moments.push(cast.moment(&shown, (t - clock).max(1e-4), first));
@@ -440,6 +450,7 @@ fn film(w: &mut World, still: &Scene, cast: &mut Cast, take: &mut Take, every: f
             eyes.push((take.eye)(film_s));
         }
         w.now = take.warp(start);
+        w.shoes = cast.people.iter().map(|p| p.colours().shoes).collect();
         let light = draw(w, still, cast, &mut moments, &eyes, f, i);
         out(i, develop(&light, f, i));
     }
