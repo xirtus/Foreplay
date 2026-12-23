@@ -2553,6 +2553,7 @@ dependencies = [
  "foreplay-persona",
  "foreplay-polyamour",
  "foreplay-quarry",
+ "foreplay-terrain",
  "image",
  "pollster",
  "serde_json",

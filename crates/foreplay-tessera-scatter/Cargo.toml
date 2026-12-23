@@ -34,6 +34,8 @@ foreplay-people = { path = "../foreplay-people" }
 foreplay-persona = { path = "../foreplay-persona" }
 foreplay-flora = { path = "../foreplay-flora" }
 foreplay-ir = { path = "../foreplay-ir" }
+# The hand-built set (vernacular example) stands on TerrainForge land.
+foreplay-terrain = { path = "../foreplay-terrain" }
 bevy_math = { workspace = true }
 image = { workspace = true }
 # What the wrecking ball did, for the film.

@@ -111,6 +111,9 @@ pub mod roman_landmarks;
 mod roman_tests;
 pub mod temple;
 pub mod white_house;
+pub mod handmade_kit;
+pub mod woods_cabin;
+pub mod caravan_tent;
 pub mod winding;
 #[cfg(test)]
 mod wrangle_core_tests;
