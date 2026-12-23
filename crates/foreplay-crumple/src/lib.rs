@@ -10,6 +10,7 @@ pub mod kit;
 pub mod lab;
 pub mod live;
 pub(crate) mod farm;
+pub(crate) mod ranch;
 pub(crate) mod outfit;
 pub mod rig;
 pub mod shape;
@@ -42,6 +43,7 @@ garage! {
     chenille
     crinoline
     serge
+    loden
     chiffon
     lame
     tulle
