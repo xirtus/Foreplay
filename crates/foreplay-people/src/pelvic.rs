@@ -1034,7 +1034,12 @@ impl PelvicAnatomy {
                     * (1.0 - smoothstep(0.90, 1.0, vv))
                     * (1.0 - smoothstep(0.88, 1.0, (2.0 * uu - 1.0).abs()));
                 let f = (f * w).max(0.00004);
-                let lift = (f + 0.00008) * h + vulva_z_shift(t_row);
+                // The row-only z shift must stay zero on the outer grid rim
+                // (the rim is the host-skin seam): feather it over the first
+                // four rows and ten columns. The fourchette row is row 4.
+                let shift_w = smoothstep(0.0, 4.0, j as f32)
+                    * smoothstep(0.0, 10.0, i.min(NX - 1 - i) as f32);
+                let lift = (f + 0.00008) * h + vulva_z_shift(t_row) * shift_w;
 
                 // Displace along world +Z (out of the pelvis), not along the
                 // local surface normal: in the concave crotch the normals
