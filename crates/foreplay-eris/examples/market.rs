@@ -22,7 +22,7 @@ fn main() {
                 m.price,
                 m.wage.map(|x| format!("{x:.2}")).join(" "),
                 folk().count(),
-                folk().filter(|p| p.job.is_none() && !p.pension).count(),
+                folk().filter(|p| p.job.is_none() && p.can_work()).count(),
             );
         }
         use What::*;

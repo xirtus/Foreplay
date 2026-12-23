@@ -29,15 +29,18 @@ fn no_harvest(open_road: bool, days: Time) -> World {
 
 #[test]
 fn food_is_dear_at_the_end_of_winter_and_cheap_in_summer() {
-    let mut w = World::small(1);
-    w.advance(YEAR * DAY);
+    // One year may have a bad harvest or a mild winter, so several towns.
     let (mut summer, mut winter) = (0.0, 0.0);
-    for _ in 0..YEAR {
-        w.advance(DAY);
-        match w.season() {
-            Season::Summer => summer += w.markets[0].price,
-            Season::Winter => winter += w.markets[0].price,
-            _ => {}
+    for seed in 1..=4 {
+        let mut w = World::small(seed);
+        w.advance(YEAR * DAY);
+        for _ in 0..YEAR {
+            w.advance(DAY);
+            match w.season() {
+                Season::Summer => summer += w.markets[0].price,
+                Season::Winter => winter += w.markets[0].price,
+                _ => {}
+            }
         }
     }
     assert!(winter > summer * 1.15, "winter {winter}, summer {summer}");

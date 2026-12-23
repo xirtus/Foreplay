@@ -132,7 +132,7 @@ fn sort(s: &Shape) -> Sort {
         Kind::Lace => Sort::Repeats([0.13, 0.208], [160, 256], true),
         Kind::Etched if wide > 0.06 => Sort::Repeats([0.16, 0.256], [160, 256], true),
         Kind::Masonry => Sort::Repeats([4.0, 3.6], [512, 460], false),
-        Kind::Marquetry => Sort::Whole(0.0022),
+        Kind::Marquetry => Sort::Whole(0.0020),
         Kind::Carpet | Kind::Persian(_) => Sort::Whole(0.0036),
         Kind::Turkey(_) if wide > 0.06 => Sort::Repeats([look::TURKEY; 2], [360, 360], true),
         Kind::Fresco => Sort::Whole(0.0045),
@@ -152,7 +152,7 @@ fn srgb(x: f32) -> u8 {
 fn opacity(k: Kind, s: &Surface) -> f32 {
     match k {
         Kind::Glass => 0.10,
-        Kind::Crystal => 0.30,
+        Kind::Crystal => 0.14,
         Kind::Etched => if s.clear > 0.9 { 0.14 } else { 0.62 },
         Kind::Wine => 0.80,
         Kind::Lace => (1.0 - s.clear * 1.25).clamp(0.0, 1.0),
@@ -560,6 +560,10 @@ fn cut(s: &Shape, place: Place, step: &Step) -> Option<(Vec<Dot>, Vec<u32>)> {
     }
     // small things may lose a seventh of their size at most
     let fine = step.fine.min(s.half.max_element() * 0.15);
+    // and table silver must not be pressed flat: its two sides would change places
+    let fine = if s.finish.kind == Kind::Nickel || s.finish.kind == Kind::Steel { fine.min((s.half.min_element() * 0.5).max(0.0003)) } else { fine };
+    // a folded napkin keeps its folds
+    let fine = if s.finish.kind == Kind::Linen && s.half.max_element() < 0.1 { fine.min(0.0005) } else { fine };
     let mesh = split(&thinned(&s.mesh, f64::from(fine)), step.long);
     if mesh.tris.is_empty() {
         return None;

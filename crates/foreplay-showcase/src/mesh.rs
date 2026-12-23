@@ -86,6 +86,8 @@ pub mod mat {
     pub const ROOM: u32 = 33;
     /// The same under varnish or enamel.
     pub const ROOM_GLOSS: u32 = 34;
+    /// Its glass and lace: colour alpha = what one cannot see through, aux = light of its lamps.
+    pub const ROOM_GLASS: u32 = 35;
     /// RockForge granite (`foreplay-quarry`), wet or dry. uv = bed hardness, freshness;
     /// aux = openness; colour alpha = dryness.
     pub const STONE: u32 = 32;

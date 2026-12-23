@@ -50,6 +50,24 @@ pub fn pairs(sk: &Skeleton, clip: &Clip, most: usize) -> Vec<Pair> {
     out
 }
 
+/// A move as `n` questions spread over it, and the same in a mirror.
+pub fn looks(sk: &Skeleton, clip: &Clip, n: usize) -> [Vec<[f32; IN]>; 2] {
+    let tips = TIPS.map(|n| sk.find(&[n]).unwrap());
+    let mut g = Globals::default();
+    let v: Vec<_> = (0..n).map(|i| {
+        let i = i * (clip.len() - 1) / (n - 1).max(1);
+        sk.fk(clip.root[i], &clip.rot[i], &mut g);
+        ask((g.pos[0], g.rot[0]), tips.map(|t| g.pos[t]))
+    }).collect();
+    let m = v.iter().map(mirror).collect();
+    [v, m]
+}
+
+/// How far apart hands, feet and head are in two questions, in leg lengths.
+pub fn apart(a: &[f32; IN], b: &[f32; IN]) -> f32 {
+    (0..5).map(|k| (0..3).map(|i| (a[k * 3 + i] - b[k * 3 + i]).powi(2)).sum::<f32>().sqrt()).sum::<f32>() / 5.0
+}
+
 struct Dice(u64);
 impl Dice {
     fn next(&mut self) -> f32 {

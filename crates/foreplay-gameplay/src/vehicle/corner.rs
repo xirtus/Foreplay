@@ -196,6 +196,20 @@ impl Corner {
         }
     }
 
+    /// May an edge strike again yet?
+    #[must_use]
+    pub fn ready(&self) -> bool {
+        self.ready <= 0.0
+    }
+
+    /// Pushed in along its axle with `push` newton seconds.
+    pub fn bend(&mut self, push: f32, side: f32) {
+        let knock = 1.4e-5 * push;
+        self.camber = (self.camber - side * knock).clamp(-0.25, 0.25);
+        self.toe = (self.toe - side * 0.4 * knock).clamp(-0.30, 0.30);
+        self.bent_m += 4.0e-6 * push;
+    }
+
     /// Work done on stops and damper (J).
     fn tire(&mut self, joules: f32) {
         self.damper = (self.damper - joules / TIRED).max(0.15);
