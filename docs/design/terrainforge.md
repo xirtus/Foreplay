@@ -2,6 +2,28 @@
 
 TerrainForge adds metre-scale relief to an authored or surveyed surface. The reference landscape is the target for scale and composition: a readable ridge silhouette, uneven soil in the foreground, broken rock at transitions, and vegetation seated in the ground. The Neural Terrain Paint screenshot is a reference for interactive shaping and layer visualization. Its application labels and controls describe Houdini’s interface. [SideFX Neural Terrain Paint](https://www.sidefx.com/contentlibrary/neural-terrain-paint/)
 
+## Every map starts here
+
+`landform::MapConfig` grows a whole piece of land in one call, and it is where every Foreplay map starts:
+
+```rust
+let map = MapConfig { seed: 7, size_m: 800.0, ..MapConfig::new(MapPlace::Highland) }.grow()?;
+```
+
+| Need | Use |
+| --- | --- |
+| Kind of country | `MapPlace::Highland`, `Canyon`, `Badlands`, `Alpine` |
+| Another map of the same kind | `seed` |
+| A map with its own shape (island, survey) | `grow_on(&height_field)`, with `paths.sea_m` for a coast |
+| Height for gameplay | `GameMap::height(x, z)`, `GameMap::height_field()` |
+| Trails, climbs, ledges and jumps | `map.land.paths`, `paths.*` settings, `map.land.trodden` |
+| Dirt roads | `roads` for automatic ones, `routes` for pins of your own, `map.land.routes` |
+| Trails around buildings and trees, or to a place | `paths.obstacles`, `paths.places` |
+| Colour, grass, trees, snow | `map.ground` |
+| An editable graph | `nodes()`; the editor's **New Map** button uses it |
+
+The ledges and dirt jumps need cells of about 0.25 m; on a 1 m grid the trails and roads are there but the ledges are coarse. Growing a 2048 by 2048 map takes about 20 seconds on four cores, so a game grows it once and keeps the result, as `crates/foreplay-showcase/src/wild.rs` does under a name made from `landform::cook_id()`. Pictures: `cargo run --release -p foreplay-terrain --example terrainshot -- map-highland roads out.png 2048 1600`.
+
 ## Research and design decisions
 
 | Reference | What Foreplay can use |

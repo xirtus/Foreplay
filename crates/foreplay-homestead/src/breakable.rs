@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: MPL-2.0
-//! The outside of a house as parts that break: boards, bricks, casings, shutters, windows,
-//! gutters, shingles, chimney and porch, fixed to the studs and rafters behind them.
+//! A finished house as parts that break. Outside: bricks, boards, casings, shutters, windows,
+//! gutters, shingles, chimney and porch. Inside: floor boards, tiles, trim, doors, stairs and
+//! furniture. All of it is fixed to the studs, decks and rafters behind.
 
-use crate::dress;
+use crate::dress::{self, DressOptions};
 use crate::look::Look;
 use crate::mesh::{HouseMesh, Piece};
-use crate::{masonry, roof, yard};
+use crate::{masonry, roof, things, yard};
 use bevy_math::{Mat3, Quat, Vec3};
 use foreplay_hometown::assembly::Material;
 use foreplay_hometown::frame::{self, Detail};
-use foreplay_hometown::model::{Building, Construction, Id};
+use foreplay_hometown::model::{Building, Construction, FloorFinish, Id};
 use foreplay_hometown::parts::{BARE, Board, Frame, GROUND, Part, PartKind};
 use std::collections::HashSet;
 
@@ -18,37 +19,39 @@ const REACH: f32 = 0.32;
 /// Level the footings stand on.
 const FOOTING: f32 = -0.45;
 
-/// The drawn outside of a house and the same pieces as parts, in the same order.
+/// The drawn finishes of a house and the same pieces as parts, in the same order.
 #[derive(Clone, Debug, Default)]
-pub struct Outside {
+pub struct Skin {
     pub mesh: HouseMesh,
     pub parts: Vec<Part>,
     /// Piece of the mesh that each part moves.
     pub piece: Vec<u32>,
+    /// Rooms whose floor is one wide sheet and is left to the frame.
+    pub plain_floors: HashSet<Id>,
 }
 
-/// A house ready for a `Wreck` of Hometown: its frame with the outside hung on it.
+/// A house ready for a `Wreck` of Hometown: its frame with its finishes hung on it.
 #[derive(Clone, Debug, Default)]
 pub struct Breakable {
     pub frame: Frame,
-    /// Parts of the frame from here on are the pieces of `outside`.
+    /// Parts of the frame from here on are the pieces of `skin`.
     pub first: usize,
-    pub outside: Outside,
+    pub skin: Skin,
 }
 
 impl Breakable {
     /// Draws the house with its parts where they are now, such as in a
-    /// `Wreck` of Hometown. Furniture and room trim show as Hometown builds them.
+    /// `Wreck` of Hometown.
     #[must_use]
     pub fn draw(&self, now: &[Part], gone: &[bool]) -> HouseMesh {
-        let mut m = self.outside.mesh.clone();
+        let mut m = self.skin.mesh.clone();
         let mut part = vec![usize::MAX; m.pieces.len()];
-        for (k, &p) in self.outside.piece.iter().enumerate() {
+        for (k, &p) in self.skin.piece.iter().enumerate() {
             part[p as usize] = k;
         }
         let mut done = vec![false; m.positions.len()];
         for (t, &p) in m.triangles.iter().zip(&m.piece_of) {
-            let Some(from) = self.outside.parts.get(part[p as usize]) else {
+            let Some(from) = self.skin.parts.get(part[p as usize]) else {
                 continue;
             };
             let to = &now[self.first + part[p as usize]];
@@ -98,15 +101,17 @@ fn plain(p: &Part) -> (Look, [f32; 3]) {
     }
 }
 
-/// Every piece of the outside that can come off. `grass`: blades per square metre of the lawn
-/// that is drawn with it.
+/// Every piece of a finished house that can come off. Without `furniture` the rooms are left out.
 #[must_use]
-pub fn outside(b: &Building, grass: f32) -> Outside {
+pub fn skin(b: &Building, options: &DressOptions) -> Skin {
     let mut m = HouseMesh::default();
     for s in 0..b.storeys.len() {
         for w in 0..b.storeys[s].walls.len() {
             let wall = &b.storeys[s].walls[w];
             if !wall.is_exterior() {
+                if options.furniture {
+                    dress::openings(b, s, w, &mut m);
+                }
                 continue;
             }
             dress::openings(b, s, w, &mut m);
@@ -116,21 +121,41 @@ pub fn outside(b: &Building, grass: f32) -> Outside {
                 dress::siding(b, s, w, &mut m);
             }
         }
+        if options.furniture {
+            dress::floors(b, s, &mut m);
+            for r in 0..b.storeys[s].rooms.len() {
+                dress::trim(b, s, r, &mut m);
+            }
+            for i in 0..b.storeys[s].stairs.len() {
+                dress::stairs(b, s, i, &mut m);
+            }
+            things::furnish(b, s, &mut m);
+        }
     }
     dress::corner_boards(b, &mut m);
     roof::roofs(b, &mut m);
     dress::chimney(b, &mut m);
     let garden = m.pieces.len();
-    yard::yard(b, grass, &mut m);
+    if options.yard {
+        yard::yard(b, options.grass, &mut m);
+    }
 
     let boxes = boxes(&m);
-    let mut out = Outside::default();
+    let mut out = Skin::default();
+    let mut sheets = Vec::new();
     for (i, (piece, place)) in m.pieces.iter().zip(boxes).enumerate() {
         let Some((center, rotation, half)) = place else {
             continue;
         };
         // of the yard only the porch belongs to the house
         if i >= garden && (!built(piece.look) || !beside(b, center)) {
+            continue;
+        }
+        if i < garden && sheet(piece, half) {
+            sheets.push(i as u32);
+            if piece.look == Look::Carpet {
+                out.plain_floors.insert(piece.owner.room);
+            }
             continue;
         }
         let (material, paint) = stuff(piece);
@@ -151,14 +176,29 @@ pub fn outside(b: &Building, grass: f32) -> Outside {
         });
         out.piece.push(i as u32);
     }
+    let sheets: HashSet<u32> = sheets.into_iter().collect();
+    let mut keep = m.piece_of.iter().map(|p| !sheets.contains(p));
+    m.triangles.retain(|_| keep.next().expect("one each"));
+    m.piece_of.retain(|p| !sheets.contains(p));
     out.mesh = m;
     out
 }
 
-/// The frame of the house with its outside, joined and standing. See [`outside`] for `grass`.
+/// A floor as wide as its room cannot fall in one piece: Hometown's, cut into parts, stays.
+fn sheet(p: &Piece, half: Vec3) -> bool {
+    let mut h = half.to_array();
+    h.sort_by(f32::total_cmp);
+    p.owner.item == Id::NONE
+        && p.owner.wall == Id::NONE
+        && p.owner.room != Id::NONE
+        && h[1] > 0.6
+        && matches!(p.look, Look::Carpet | Look::Concrete)
+}
+
+/// The frame of a house with its finishes, joined and standing.
 #[must_use]
-pub fn breakable(b: &Building, detail: Detail, grass: f32) -> Breakable {
-    let outside = outside(b, grass);
+pub fn breakable(b: &Building, detail: Detail, options: &DressOptions) -> Breakable {
+    let skin = skin(b, options);
     let exterior: HashSet<Id> = b
         .storeys
         .iter()
@@ -166,14 +206,23 @@ pub fn breakable(b: &Building, detail: Detail, grass: f32) -> Breakable {
         .filter(|w| w.is_exterior())
         .map(|w| w.id)
         .collect();
+    // garages keep their bare floor too
+    let plain = |id: Id| {
+        skin.plain_floors.contains(&id)
+            || b.room(id)
+                .is_none_or(|r| r.1.finishes.floor == FloorFinish::Bare)
+    };
+    let inside = options.furniture;
     let mut frame = frame::pieces(b, detail);
-    // the plain boards, windows and shingles make way for the finished ones
+    // the plain boards, windows, shingles and furniture make way for the finished ones
     frame.parts.retain(|p| {
-        let outer = exterior.contains(&p.owner.wall);
+        let outer = inside || exterior.contains(&p.owner.wall);
         match p.kind {
             PartKind::Siding => false,
             PartKind::WindowFrame | PartKind::Glass | PartKind::DoorLeaf => !outer,
             PartKind::Trim => !outer && p.owner.storey as usize != b.storeys.len(),
+            PartKind::Stair | PartKind::Item => !inside,
+            PartKind::FloorFinish => !inside || plain(p.owner.room),
             PartKind::RoofSheet => p.material != Material::Shingle,
             _ => true,
         }
@@ -184,13 +233,9 @@ pub fn breakable(b: &Building, detail: Detail, grass: f32) -> Breakable {
         0.0
     });
     frame.prune();
-    let first = frame.face(&outside.parts, REACH);
+    let first = frame.face(&skin.parts, REACH);
     hold(&mut frame, first);
-    Breakable {
-        frame,
-        first,
-        outside,
-    }
+    Breakable { frame, first, skin }
 }
 
 /// Fixes wide pieces, such as the panes of a sliding door, by their edges: their middles are too
@@ -223,7 +268,10 @@ fn hold(f: &mut Frame, first: usize) {
                         && far < q.half.length() + p.half.length() + 0.1
                 })
                 .flat_map(|(i, q)| {
-                    rim.iter().map(move |&r| {
+                    // a small part inside a large one, such as a wheel in its arch
+                    let inner = p.rotation.inverse() * (q.center - p.center);
+                    let inner = p.center + p.rotation * inner.clamp(-p.half, p.half);
+                    rim.iter().copied().chain([inner]).map(move |r| {
                         let local = q.rotation.inverse() * (r - q.center);
                         let at = q.center + q.rotation * local.clamp(-q.half, q.half);
                         (at.distance(r), i as u32, at)

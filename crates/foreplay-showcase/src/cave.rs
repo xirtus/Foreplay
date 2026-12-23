@@ -12,7 +12,7 @@ use foreplay_caves::{carve, Cave, Hole, CaveKind, CaveSpec, Growth, Pool, Room, 
 use foreplay_quarry::grid::Grid;
 use std::sync::{Arc, Mutex, OnceLock};
 
-mod file;
+pub(crate) mod file;
 
 /// What a cave vertex is (`Vertex::aux`, material [`mat::CAVE`]).
 const WALL: f32 = 0.0;
