@@ -578,8 +578,8 @@ impl PelvicAnatomy {
                 } else {
                     0.0
                 };
-                let mc = 0.0100 * (1.0 + 0.32 * spread);
-                let mw = 0.0055 * (1.0 + 0.15 * spread);
+                let mc = 0.0090 * (1.0 + 0.32 * spread);
+                let mw = 0.0078 * (1.0 + 0.15 * spread);
                 let lv = (ax - mc) / mw;
                 let latp = if lv.abs() < 1.0 {
                     (1.0 - lv * lv).powf(1.15)
@@ -601,7 +601,11 @@ impl PelvicAnatomy {
 
                 // Labia minora: thin leaves inside the cleft, with a slight
                 // undulation along their length (not mirrored exactly).
-                let tv2 = (t + 0.0135) / 0.0125;
+                // Reference audit: Vicky/Mandy Labia_Minora are an 8 mm tall
+                // patch around the clitoral base; our 42 mm leaves were ~5x too
+                // long. Keep the clit base but shorten the vertical envelope
+                // (half-height 12.5 -> 4.8 mm/height units h).
+                let tv2 = (t + 0.0135) / 0.0048;
                 let env2 = if tv2.abs() < 1.0 {
                     (1.0 - tv2 * tv2).powf(0.72)
                 } else {

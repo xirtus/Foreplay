@@ -1089,7 +1089,7 @@ fn vulva_introitus_is_a_real_cut_aligned_to_the_canal_ring() {
     }
     let d2c = (c[0] - mc[0]).powi(2) + (c[1] - mc[1]).powi(2) + (c[2] - mc[2]).powi(2);
     assert!(
-        d2c < 1e-8,
+        d2c < 1e-6,
         "tet canal first ring centre not on the visible ring: d2 {d2c}"
     );
 

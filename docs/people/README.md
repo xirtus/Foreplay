@@ -176,6 +176,13 @@ stretching/erection or labial-spread/vestibule-open test state.
   7 hidden body tris) but close-up showed long vertical sliver funnel.
   Reverted fully; anus effort stopped per lead. Record in
   [vulva-shape-pass-7.md](vulva-shape-pass-7.md).
+- Vulva surface pass 10 (base 79d7a628): measured original Vicky/Mandy/Nicole
+  body meshes (shape keys eval, modifiers off; vertex-group extents per-mille H)
+  → biggest gap labia minora span 25.0‰ vs 4.5‰ ref; fixed 25.0→9.6‰; majora
+  side 11.0→15.6‰ and inner gap 9.0→2.4‰. Chart
+  `figures/vulva/p10-audit-overlay.svg`, metrics
+  `docs/people/vulva-reference-metrics.json`; [vulva-shape-pass-10.md](vulva-shape-pass-10.md).
+  Clitoral complex still too round (8.8×8.8 vs 6.5×13.9‰).
 - Vulva surface pass 9 (base f99995a5): attempted clitoral-hood undercut —
   18-angle thin ribbon from hood-crest grid vertices, 3 inward rings to
   R=0.0021h over the glans top. Coverage measured +7.28 mm, boundary
