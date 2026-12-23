@@ -698,6 +698,7 @@ pub fn city(c: &CitySpec, s: &StationSpec, grade: &Grade) -> City {
     }
     houses(w, &g, &blocks);
     furniture(&mut out, &g, s, &blocks);
+    out.works.tidy();
     out
 }
 

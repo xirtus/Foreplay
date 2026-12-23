@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Sizes against the published ones, clearances, and that everything can be built other sizes too.
 
-use bevy_math::DVec3;
+use bevy_math::{DVec3, Vec3};
 use foreplay_metro::building::{BuildingSpec, Style, building, far_building};
 use foreplay_metro::car::{CarSpec, car, seats};
 use foreplay_metro::parked::car_at_kerb;
@@ -166,4 +166,53 @@ fn garage_cars_stand_on_the_road() {
     let (lo, hi) = reach(&w, |_, _| true);
     assert!(lo.y.abs() < 0.03, "{}", lo.y);
     assert!(hi.x - lo.x > hi.z - lo.z, "its nose points along the kerb");
+}
+
+/// Every trade fills its shop, and nothing on the shelves outweighs the house it is in.
+#[test]
+fn every_shop_has_its_own_light_stock() {
+    use foreplay_metro::goods::{SHOPS, room, window};
+    let mut seen = Vec::new();
+    for (name, trade) in SHOPS {
+        let mut w = Works::default();
+        window(&mut w, trade, 0.2, 2.8, 0.6, 3);
+        room(&mut w, trade, 9.0, -9.0, 0.0, 3);
+        let own: usize = w.model.shapes.iter().map(|s| s.lods[0].mesh.indices.len() / 3).sum();
+        assert!(w.model.pieces.len() > 8, "{name} is empty");
+        assert!(own < 400_000, "{name} has {own} triangles");
+        assert_eq!(w.model.pieces.len(), w.coats.len());
+        let whole = (w.model.pieces.len(), own);
+        assert!(!seen.contains(&whole), "{name} sells what another shop sells");
+        seen.push(whole);
+    }
+}
+
+/// Thinning keeps the shape: a ball stays a ball within the distance asked for.
+#[test]
+fn thinned_pieces_keep_their_shape() {
+    use foreplay_polyamour::building_trim::lathe;
+    let ball: Vec<_> = (0..=60).map(|i| bevy_math::DVec2::from_angle((f64::from(i) / 60.0 - 0.5) * std::f64::consts::PI)).collect();
+    let fine = lathe(&ball, DVec3::ZERO, 120);
+    let few = foreplay_metro::thin::thinned(&fine, 0.01);
+    assert!(few.indices.len() * 5 < fine.indices.len(), "{} of {}", few.indices.len() / 3, fine.indices.len() / 3);
+    for t in few.indices.chunks_exact(3) {
+        let p = [t[0], t[1], t[2]].map(|i| Vec3::from(few.vertices[i as usize].pos));
+        let r = ((p[0] + p[1] + p[2]) / 3.0).length();
+        assert!((0.95..1.02).contains(&r), "a face lies at {r}");
+        assert!((p[1] - p[0]).cross(p[2] - p[0]).dot(p[0]) > 0.0, "a face looks inwards");
+    }
+}
+
+/// Keeping equal shapes once changes nothing that is drawn.
+#[test]
+fn tidy_keeps_every_piece() {
+    use foreplay_metro::building::{BuildingSpec, building};
+    let h = building(&BuildingSpec::pick(4, 7.6, 15.0));
+    let mut w = Works::default();
+    w.append(&h, DVec3::ZERO, 0.0);
+    w.append(&h, DVec3::new(8.0, 0.0, 0.0), 0.0);
+    let (pieces, triangles, shapes) = (w.model.pieces.len(), w.model.triangles(0), w.model.shapes.len());
+    w.tidy();
+    assert_eq!((pieces, triangles), (w.model.pieces.len(), w.model.triangles(0)));
+    assert!(w.model.shapes.len() * 2 <= shapes, "{} of {shapes}", w.model.shapes.len());
 }

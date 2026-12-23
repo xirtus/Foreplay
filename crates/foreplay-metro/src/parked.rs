@@ -7,6 +7,7 @@ use crate::works::{Coat, Finish as F, Works};
 use bevy_math::{DMat3, DVec3, Vec3};
 use foreplay_crumple::CARS;
 use foreplay_crumple::kit::{Car, Finish as K};
+use rayon::prelude::*;
 
 /// One of the garage's cars standing on y = 0, its nose along +X, its middle at the origin.
 #[must_use]
@@ -32,9 +33,9 @@ fn stood(car: &Car, paint: Option<Vec3>, far: f64) -> Works {
     let turn = DMat3::from_rotation_y(std::f64::consts::FRAC_PI_2);
     let mid = -(turn * DVec3::new(0.0, 0.0, f64::from(lo.z + hi.z) * 0.5));
     let mut w = Works::default();
-    for p in &parts {
+    let light: Vec<_> = parts.par_iter().map(|p| thinned(&mesh_of(&p.mesh, 42.0), far)).collect();
+    for (p, mesh) in parts.iter().zip(light) {
         let c = coat(p.finish, car, paint);
-        let mesh = thinned(&mesh_of(&p.mesh, 42.0), far);
         if mesh.indices.is_empty() {
             continue;
         }

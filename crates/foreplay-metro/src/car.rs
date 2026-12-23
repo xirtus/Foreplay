@@ -189,7 +189,7 @@ fn shell(w: &mut Works, s: &CarSpec, k: &Kit) {
         w.add(extrude(&line, -l + 0.06, l - 0.06), k.ceiling);
         // a slot of bright strips on each side of the middle, dark behind: that is where the air comes in
         for i in 0..4 {
-            let q = z * (0.318 + f64::from(i) * 0.029);
+            let q = z * (0.3175 + f64::from(i) * 0.029);
             w.add(extrude(&[p2(q - 0.004, c - 0.010), p2(q + 0.004, c + 0.016)], -l + 0.06, l - 0.06), k.bright);
         }
         w.block(v(-l + 0.06, c + 0.03, (z * 0.29).min(z * 0.44)), v(l - 0.06, c + 0.04, (z * 0.29).max(z * 0.44)), 0.001, k.black);

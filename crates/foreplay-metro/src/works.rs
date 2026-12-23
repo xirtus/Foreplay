@@ -6,10 +6,11 @@
 
 use bevy_math::{DMat3, DVec2, DVec3, Vec3};
 use foreplay_polyamour::building_mesh::triangulate_region;
-use foreplay_polyamour::building_model::{BuildingModel, Stuff};
+use foreplay_polyamour::building_model::{BuildingModel, ModelShape, Stuff};
 use foreplay_polyamour::building_pieces::{PieceMesh, PieceSet, PieceTag, PieceVertex};
 use foreplay_polyamour::building_trim::soft_box;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 
 /// How the outside of a piece was finished. [`Stuff`] says what it is made of; this says what
 /// one sees.
@@ -209,6 +210,33 @@ impl Works {
             self.coats.extend_from_slice(&other.coats);
             self.light(other, turn, at);
         }
+    }
+
+    /// Keeps equal shapes once, wherever they came from.
+    pub fn tidy(&mut self) {
+        let mut seen: HashMap<u64, Vec<u32>> = HashMap::new();
+        let old = std::mem::take(&mut self.model.shapes);
+        let mut kept: Vec<ModelShape> = Vec::new();
+        let mut now = Vec::with_capacity(old.len());
+        for s in old {
+            let m = &s.lods[0].mesh;
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            m.indices.hash(&mut h);
+            m.vertices.iter().for_each(|v| v.pos.map(f32::to_bits).hash(&mut h));
+            let same = seen.entry(h.finish()).or_default();
+            let twin = same.iter().copied().find(|&k| {
+                let o = &kept[k as usize].lods[0].mesh;
+                o.indices == m.indices && o.vertices.len() == m.vertices.len() && o.vertices.iter().zip(&m.vertices).all(|(a, b)| a.pos == b.pos && a.normal == b.normal)
+            });
+            now.push(twin.unwrap_or_else(|| {
+                kept.push(s);
+                same.push(kept.len() as u32 - 1);
+                kept.len() as u32 - 1
+            }));
+        }
+        self.model.shapes = kept;
+        self.model.pieces.iter_mut().for_each(|p| p.shape = now[p.shape as usize]);
+        self.blocks.values_mut().for_each(|k| *k = now[*k as usize]);
     }
 
     fn light(&mut self, other: &Self, turn: DMat3, at: DVec3) {

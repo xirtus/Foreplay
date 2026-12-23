@@ -151,6 +151,7 @@ fn build(scene: Scene) -> (Works, Option<Day>) {
         Scene::Dusk | Scene::Section => Day::dusk(Vec3::new(-0.9, 0.06, 0.25)),
         _ => Day::afternoon(Vec3::new(0.80, 0.62, 0.24)),
     };
+    w.tidy();
     (w, Some(day))
 }
 
@@ -177,7 +178,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         let (works, day) = build(s);
         let made = t.elapsed().as_secs_f32();
         let stage = Stage::new(&works, day);
-        println!("{} pieces of {} shapes, {} triangles, {} lamps: built in {made:.1} s, ready in {:.1} s", works.model.pieces.len(), works.model.shapes.len(), works.model.triangles(0), works.lamps.len(), t.elapsed().as_secs_f32());
+        let own: usize = works.model.shapes.iter().map(|s| s.lods[0].mesh.indices.len() / 3).sum();
+        println!("{} pieces of {} shapes ({own} triangles), {} drawn, {} lamps: built in {made:.1} s, ready in {:.1} s", works.model.pieces.len(), works.model.shapes.len(), works.model.triangles(0), works.lamps.len(), t.elapsed().as_secs_f32());
         for v in views.iter().filter(|v| v.scene == s) {
             let t = Instant::now();
             let cam = Camera { eye: a.place("--eye")?.unwrap_or(Vec3::from(v.eye)), at: a.place("--at")?.unwrap_or(Vec3::from(v.at)), fov: a.text("--fov").map_or(Ok(v.fov), str::parse)?, cut: (s == Scene::Section).then_some(7.45) };
