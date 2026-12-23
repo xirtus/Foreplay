@@ -6,17 +6,23 @@
 pub mod coarse;
 pub mod cycles;
 pub mod deck;
+pub(crate) mod family;
 pub mod kit;
 pub mod lab;
 pub mod live;
 pub(crate) mod farm;
+pub(crate) mod ranch;
 pub(crate) mod outfit;
 pub mod rig;
+pub(crate) mod saloon;
 pub mod shape;
 pub mod solver;
+pub mod tailor;
 pub mod trace;
 pub mod vehicle;
 pub(crate) mod wedge;
+pub(crate) mod chassis;
+pub(crate) mod hardtop;
 pub(crate) mod works;
 
 macro_rules! garage {
@@ -40,10 +46,25 @@ garage! {
     twill
     georgette
     chenille
+    canvas
+    dimity
+    seersucker
+    tweed
+    gabardine
+    flannel
+    muslin
+    chambray
     crinoline
     serge
+    loden
     chiffon
     lame
     tulle
     organdy
+    damask
+    denim
+    gingham
+    paisley
+    velvet
+    charmeuse
 }
