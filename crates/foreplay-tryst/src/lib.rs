@@ -24,6 +24,7 @@
 
 pub mod skyline;
 pub mod falls;
+pub mod film;
 
 use bevy_math::{Mat4, Vec3, Vec4};
 

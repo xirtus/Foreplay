@@ -84,6 +84,8 @@ pub struct FallsFx {
     spray_thickness: f32,
     /// Without the whitewater and the white streaks; somebody else draws the drops.
     clear: bool,
+    /// Somebody else draws the sheets too.
+    haze_only: bool,
 }
 
 /// Per-view resources (sized to the internal resolution, warmed for `View.time`).
@@ -326,7 +328,7 @@ impl FallsFx {
             cache: None,
         });
         let convert_ubo = device.create_buffer(&wgpu::BufferDescriptor { label: Some("falls depth convert ubo"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        Ok(Self { streaks, lips, emitters, ledges, convert_pipeline, convert_bgl, convert_ubo, droplets, spray_thickness: 1.0, clear: false })
+        Ok(Self { streaks, lips, emitters, ledges, convert_pipeline, convert_bgl, convert_ubo, droplets, spray_thickness: 1.0, clear: false, haze_only: false })
     }
 
     /// Build the per-view resources and warm the particles up deterministically
@@ -439,8 +441,9 @@ impl FallsFx {
     }
 
     /// Clear water: hardly any white where the sheets meet rock and pool, and no streaks.
-    pub fn set_clear(&mut self, clear: bool) {
+    pub fn set_clear(&mut self, clear: bool, haze_only: bool) {
         self.clear = clear;
+        self.haze_only = haze_only;
         self.streaks.set_whiteness(if clear { CLEAR_WHITE } else { 1.0 });
         let sky = if clear { CLEAR_SKY } else { GEMINI_SKY };
         let config = self.streaks.config_mut();
@@ -465,7 +468,9 @@ impl FallsFx {
             rp.set_bind_group(0, &f.convert_bg, &[]);
             rp.draw(0..3, 0..1);
         }
-        self.streaks.render_nappe(device, queue, enc, &f.cam, scene_color, &f.std_depth_view, hdr, None);
+        if !self.haze_only {
+            self.streaks.render_nappe(device, queue, enc, &f.cam, scene_color, &f.std_depth_view, hdr, None);
+        }
     }
 
     /// Encode the droplet streaks and the lit spray volume (after `encode_nappe`
