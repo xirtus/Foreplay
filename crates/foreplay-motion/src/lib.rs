@@ -28,6 +28,8 @@
 //!   and head; `foreplay-rehearsal` trains it from a folder of animations.
 //! * [`metrics`]: foot skate, pops and turn behaviour as numbers.
 //!
+//! * [`swim`]: crawl, breaststroke, treading water and more, without clips.
+//!
 //! Units: metres, seconds, Y up, characters face +Z in their own frame.
 
 pub mod body;
@@ -46,6 +48,7 @@ pub mod own;
 pub mod runout;
 pub mod runtime;
 pub mod skeleton;
+pub mod swim;
 
 pub use bevy_math::{Quat, Vec3};
 

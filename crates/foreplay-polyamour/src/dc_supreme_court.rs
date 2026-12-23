@@ -249,7 +249,7 @@ fn wing(m: &mut BuildingModel, b: &mut Blocks, s: &CourtSpec, c: DVec2, h: DVec2
             let mut levels = vec![base, s.podium];
             levels.extend((1..s.storeys).map(|i| s.podium + story * f64::from(i)));
             levels.push(roof[0]);
-            frame(m, a, bb, &levels, 0.3 * k, 7.0 * k, 0.3 * k, 0.0, Stuff::Concrete, true);
+            frame(m, a, bb, &levels, 0.3 * k, 7.0 * k, 0.3 * k, 0.0, Stuff::Concrete, true, None);
         }
     }
     // a low balustrade on the roof's edge
@@ -466,7 +466,7 @@ pub fn supreme_court(s: &CourtSpec) -> Result<BuildingModel, ClassicalError> {
         }
     }
     // the courtroom's ceiling deck at the cornice, on columns, carries the attic and the roof
-    frame(&mut m, DVec2::new(-bodyh.x + body.thick, bc - bodyh.y + body.thick), DVec2::new(bodyh.x - body.thick, bc + bodyh.y - body.thick), &[floor, cornice], 0.5 * k, 8.0 * k, 0.4 * k, floor - 0.5 * k, Stuff::Concrete, true);
+    frame(&mut m, DVec2::new(-bodyh.x + body.thick, bc - bodyh.y + body.thick), DVec2::new(bodyh.x - body.thick, bc + bodyh.y - body.thick), &[floor, cornice], 0.5 * k, 8.0 * k, 0.4 * k, floor - 0.5 * k, Stuff::Concrete, true, None);
     // pilasters along the body's sides under the entablature
     for side in [-1.0, 1.0] {
         let n = ((zt - zb) / (2.6 * d)).round().max(2.0) as usize;

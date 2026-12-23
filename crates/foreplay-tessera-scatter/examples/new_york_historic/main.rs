@@ -183,6 +183,38 @@ fn main() -> Res<()> {
     }
     let view = |name, cam, sun, reach, exposure| View { name, cam, sun, reach, exposure };
     let views = [
+        View { name: "library_cut", cam: cam([-105.0, 62.0, 62.0], [4.0, 8.0, 0.0], 40.0, 0.0, 1.0, 2500.0), sun: ([0.0, 12.0, 0.0], 90.0), reach: 300.0, exposure: 0.40 },
+        View { name: "library_section", cam: cam([-125.0, 16.0, 2.0], [0.0, 14.0, 2.0], 38.0, 0.0, 1.0, 2500.0), sun: ([0.0, 12.0, 0.0], 90.0), reach: 300.0, exposure: 0.40 },
+    ];
+    if views.iter().any(wants) {
+        inside(&views, &public_library(&LibrarySpec::default())?, "public library, cut open", include_str!("city_rotunda.wgsl"), &shader, &opt)?;
+    }
+    // the main reading room, in its own paints and light
+    let views = [
+        view("library_reading", cam([-41.0, 18.8, -27.35], [40.0, 21.4, -27.35], 74.0, 0.0, 0.1, 400.0), ([0.0, 20.0, -27.0], 60.0), 90.0, 0.62),
+        view("library_tables", cam([-13.0, 16.7, -20.6], [-36.0, 18.2, -36.5], 66.0, 0.0, 0.05, 400.0), ([0.0, 20.0, -27.0], 60.0), 90.0, 0.62),
+        view("library_ceiling", cam([-30.0, 16.6, -27.35], [-14.0, 29.0, -27.0], 74.0, 0.0, 0.05, 400.0), ([0.0, 20.0, -27.0], 60.0), 90.0, 0.62),
+        view("library_desk", cam([-16.0, 17.0, -31.0], [0.0, 17.6, -25.5], 62.0, 0.0, 0.05, 400.0), ([0.0, 20.0, -27.0], 60.0), 90.0, 0.62),
+    ];
+    if views.iter().any(wants) {
+        let mut s = Scene::default();
+        s.model(&public_library(&LibrarySpec::default())?, |s| match s {
+            Stuff::Travertine | Stuff::Marble => city::mat::HALL,
+            Stuff::Timber => 54,
+            Stuff::Cloth => 55,
+            Stuff::Terracotta => 56,
+            Stuff::Plaster => 57,
+            Stuff::Bronze => 58,
+            Stuff::Glass => 59,
+            Stuff::StainedGlass => city::mat::LIGHT,
+            s => material(s),
+        });
+        let lit = shader.replacen("    let l = normalize(SUN);", "    if (dist < 400.0) { return reading_light(s, k, n0, p, v, dist); }\n    let l = normalize(SUN);", 1) + include_str!("reading_room.wgsl");
+        assert!(lit.contains("return reading_light("), "the light of the reading room found its place");
+        paint(&s, &lit, &views, 0.0, &opt)?;
+    }
+
+    let views = [
         view("terminal_front", cam([0.0, 7.6, 150.0], [0.0, 25.0, 52.0], 42.0, 0.0, 0.3, 2500.0), ([0.0, 20.0, 58.0], 62.0), 180.0, 0.46),
         view("terminal_street", cam([-37.0, 1.7, 100.0], [3.0, 21.5, 52.0], 66.0, 0.0, 0.2, 2500.0), ([0.0, 20.0, 58.0], 62.0), 180.0, 0.46),
         view("terminal_clock", cam([5.0, 21.0, 122.0], [0.0, 44.4, 53.0], 19.0, 0.0, 1.0, 2500.0), ([0.0, 43.5, 53.0], 15.0), 120.0, 0.46),

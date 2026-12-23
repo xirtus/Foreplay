@@ -215,7 +215,7 @@ mod tests {
             r = r.max((b.center.x.abs() + ext.x).max(b.center.z.abs() + ext.z));
         }
         near("dome", 2.0 * r, 135.0 * FT);
-        assert!(m.pieces.len() <= 40_000, "{} pieces", m.pieces.len());
+        assert!(m.pieces.len() <= crate::demolish::MOST, "{} pieces", m.pieces.len());
     }
 
     #[test]
