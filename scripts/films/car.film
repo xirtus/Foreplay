@@ -1,0 +1,12 @@
+# The roadster: in parts, put together, wrecked. Read by scripts/films/render.sh.
+PACKAGE=foreplay-crumple
+EXAMPLE=car_film
+WIDTH=1280
+# One word: each hit starts from the wreck the last one left.
+SHOTS="assembly,wall,rear,side,roll"
+export FILM_CAR=sateen FILM_SKY=$home/sky.hdr
+# A sky from Poly Haven (CC0).
+if [ ! -f "$FILM_SKY" ]; then
+    curl -fsSL -o "$FILM_SKY.part" https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/4k/kloofendal_48d_partly_cloudy_puresky_4k.hdr
+    mv "$FILM_SKY.part" "$FILM_SKY"
+fi

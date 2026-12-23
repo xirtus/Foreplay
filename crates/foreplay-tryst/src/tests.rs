@@ -103,3 +103,29 @@ fn uniform_is_352_bytes_and_wgsl_parses() {
         assert_eq!(span, 352);
     }
 }
+
+fn lip(pos: Vec3) -> crate::falls::Lip {
+    crate::falls::Lip { pos, vel: Vec3::new(0.0, 0.0, 2.0), outward: Vec3::Z, width: 2.0, flux: 1.0, fall: 1.43, white: 0.0, into_water: true }
+}
+
+#[test]
+fn falls_shader_is_valid() {
+    let module = naga::front::wgsl::parse_str(&format!("{FRAME_WGSL}\n{}", crate::falls::FALLS_WGSL)).expect("falls.wgsl parses");
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).expect("falls.wgsl is valid");
+}
+
+#[test]
+fn water_falls_ten_metres_in_free_fall() {
+    // a 10 m drop lands at 14 m/s
+    let l = lip(Vec3::ZERO);
+    let (a, b) = (l.at(1.427, 9.81), l.at(1.428, 9.81));
+    assert!((a.y + 10.0).abs() < 0.05, "{a}");
+    assert!((((a.y - b.y) / 0.001) - 14.0).abs() < 0.2, "{}", (a.y - b.y) / 0.001);
+}
+
+#[test]
+fn sheets_blend_far_to_near() {
+    let lips = [lip(Vec3::new(0.0, 10.0, 0.0)), lip(Vec3::new(0.0, 30.0, -20.0)), lip(Vec3::new(0.0, 20.0, -10.0))];
+    let z: Vec<f32> = crate::falls::FallsRenderer::far_to_near(&lips, Vec3::new(0.0, 2.0, 40.0), 9.81).iter().map(|l| l.pos.z).collect();
+    assert_eq!(z, [-20.0, -10.0, 0.0]);
+}

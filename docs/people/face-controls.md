@@ -186,11 +186,12 @@ use foreplay_persona::people_bridge::HeadActor;
 let muscles = muscles(|name| curves.get(name).copied().unwrap_or(0.0));
 let mouth_rig = MouthRig::new(&mean_cm).seated(&mean_cm, &calm_head); // teeth fit these lips
 let head = actor.pose(&muscles);              // HeadActor: one person's head
-let mouth = mouth_rig.pose_tongue(&mean_cm, &head, muscles.tongue_out);
+let mouth = mouth_rig.pose_tongue(&mean_cm, &head, &muscles);
 ```
 
 The lids follow `look_side` and `look_up`; whoever draws the eyeballs turns them
-(`portrait::Scene::look` does). A tongue put out opens the mouth by itself.
+(`portrait::Scene::look` does). A tongue put out opens the mouth by itself;
+`tongue_side` and `tongue_up` point it, inside the mouth or out.
 
 See every shape on a cast member, one picture each:
 
@@ -199,8 +200,14 @@ See every shape on a cast member, one picture each:
 `--clip` plays a clip of your own, and `--dna` draws that rig's own head beside
 ours in plain clay. Neither comes with this repository.
 
-Not there yet: the tongue only goes straight out, the lips cannot stick together
-in the corners as the mouth opens, and lip shapes come from the average scan, not
+The lips stay shut until a muscle opens them (`lip_seal`): a pucker, a smirk or
+puffed cheeks leave no slit, while a smile with both corners, a raised or lowered
+lip or an open jaw part them. `lips_together` holds them shut over an open jaw.
+
+![Smirk, pucker, puffed cheeks, tongue](face-lips.jpg)
+
+Not there yet: the lips cannot stick together in the corners as the mouth opens,
+and lip shapes come from the average scan, not
 from each person's own.
 
 ## Pictures from code

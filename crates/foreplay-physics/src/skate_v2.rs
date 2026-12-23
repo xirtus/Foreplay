@@ -843,6 +843,8 @@ pub struct SkateConfig {
     pub max_landing_angle_rad: f32,
     /// How fast the rider spins in the air at full stick (`rad/s`), on a [`SkateField`].
     pub air_spin_rate: f32,
+    /// Highest edge the wheels roll up, on a [`SkateField`] (`m`).
+    pub step_up: f32,
 }
 
 impl Default for SkateConfig {
@@ -861,6 +863,7 @@ impl Default for SkateConfig {
             wallride_gravity_scale: 0.28,
             max_landing_angle_rad: MAX_LANDING_MISALIGNMENT_RAD,
             air_spin_rate: 5.2,
+            step_up: 0.06,
         }
     }
 }

@@ -25,7 +25,8 @@ Every step is switchable against the old path and judged on picture and frame ti
 ## Steps
 
 1. `foreplay-tryst` + Iguazu reversed depth + Iguazu spray in Fernbank (`FP_TRYST=iguazu`). DONE.
-2. Tessera in Fernbank's pass (as Flora does), replacing the CPU instance loop for those.
+2. Tessera in Fernbank's pass (`FP_TRYST=tessera`): the forest floor. DONE. Next: Fernbank's own
+   instanced sets (trees, props), to replace the CPU instance loop.
 3. One sun map for Fernbank's casters, Tessera and Iguazu; baked far shadows.
 4. One Hi-Z for visbuf, Tessera and Iguazu.
 5. Shared ground cell in Fernbank (Rainline wetness, footprints, dug soil, snow and sand).
@@ -34,15 +35,56 @@ Every step is switchable against the old path and judged on picture and frame ti
 
 ## Step 1 results (cloud lavapipe, 1280x720)
 
-The FluidFlux spray needs a standard-depth copy of the scene and, as written, builds a new
-particle pool and warms it with 120+ substeps every frame. Iguazu keeps its particles across
-frames and tests Fernbank's depth directly.
+`FP_TRYST=iguazu` replaces the whole FluidFlux falls (glass sheets, streaks, spray volume and
+the standard-depth copy they need) with:
 
-| View | FluidFlux spray prepare | Iguazu |
+- `foreplay_tryst::falls`: white sheets along each lip's free-fall path. The pattern is a
+  function of where and when the water left the lip, so strands stretch as they speed up; thin
+  water tears apart, and foam with round holes spreads over the pool where the falls land.
+- Iguazu's drops and mist, kept on the GPU between frames and faded against the scene's depth.
+
+The falls are drawn after the ambient occlusion pass, which reads the rock behind them and
+would otherwise draw that rock's creases on top of the spray.
+
+Whole live frame at the falls (`--spawn falls --bench 7`, two runs each, software renderer):
+FluidFlux 9.10 and 9.31 s, Tryst 8.90 and 8.39 s. That is a small gain, close to the noise (one
+earlier pair of runs had FluidFlux ahead, 6.73 against 8.67 s). The time the CPU is held up in a
+frame falls from about 9 s to 0.06 s, because FluidFlux warms a new particle pool with 120+
+submits every frame. An earlier version of this file gave 933 ms against 0.1 ms for the spray;
+that compared only the FluidFlux set-up call, not Iguazu's own work, and was not a fair
+comparison. No real graphics card has been timed yet, so the switch stays off by default until
+the x17 has run both.
+
+## Step 2 results (cloud lavapipe, 1280x720)
+
+`FP_TRYST=tessera` draws the forest floor with Tessera in Fernbank's opaque pass: fallen leaves,
+moss, sorrel, mushrooms and twigs to 26 m, ferns to 60 m, about 34,000 to 56,000 things in the two
+test views, lit by Fernbank's sun, shadows, lamps and fog. Its ferns replace Fernbank's flat ones.
+The eye opens up to 3x under trees, where the picture used to be nearly black.
+
+| View (whole still, one run each) | Off | On |
 |---|---|---|
-| 03_falls_hero | 933 ms | 0.1 ms |
-| 03d_falls_foot | 343 ms | 0.1 ms |
+| 23_grass_forest_edge | 5.55 s | 6.15 s |
+| 23b_forest_floor | 3.63 s | 3.78 s |
 
-Picture: the foot boil, side ribbons and crest spray are there; the whitened face of the fall
-that FluidFlux's spray volume gives is not yet matched, so the switch stays off by default.
-Real-card timing comes from the x17 RTX.
+So on the software renderer it costs 4 to 11 % more for much more on the ground. No real graphics
+card timed yet.
+
+## Falls, second pass
+
+The sheets looked like combed strings: a pattern fixed at the lip is stretched by free fall into
+ever longer threads. As in Neptune's falls, the pattern now keeps its length: a finer set of clumps
+takes over as the water speeds up. Each clump is a comet with a dense head and a thin tail.
+Film any view with `--film FRAMES` (24 a second), for example
+`--capture DIR --views 03e_falls_profile --film 48`. Judge falls in motion and close up.
+Water that is still whole (at the lip, before air is in it) is clear: it bends the scene behind it,
+which the host passes to `FallsRenderer::prepare`. The lip itself heaps and dips over the rock.
+Open: the foot is too evenly white up close.
+
+## Step 3, first part: Tessera draws into Fernbank's sun map
+
+The forest floor is a caster in Fernbank's near shadow cascade (a depth-only Tessera view, one mesh
+level coarser than the eye sees), so ferns shade each other and the leaves under them. No second
+shadow map. Ferns are also darker at the heart and near the ground, where little sky gets in.
+Stills on cloud lavapipe with everything on: 6.24 s (forest edge), 4.00 s (forest floor), against
+6.15 s and 3.78 s before. Open: Iguazu's grains as casters, and the falls' shade on the pool.

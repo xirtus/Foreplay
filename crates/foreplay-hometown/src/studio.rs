@@ -6,15 +6,14 @@
 //! an editor pane or a test: [`Studio::frame`].
 
 use crate::edit::{Control, ControlKind, Edit, Project, Target, pick};
-use crate::frame::{self, Detail};
 use crate::layout::Brief;
 use crate::model::Building;
 use crate::parts::{Frame, Part, PartKind};
 use crate::render::disaster::{Cause, Disaster, STEP, tinder};
-use crate::render::{Daylight, Eye, Painter, State};
+use crate::render::{Daylight, Eye, Painter, State, dressed};
 use bevy_math::{Vec2, Vec3};
 use egui::{Color32, RichText, Sense};
-use foreplay_tessera_scatter::ScatterError;
+use foreplay_tessera_scatter::{ScatterError, ScatterPrototype};
 use std::collections::HashMap;
 
 /// What is left out of the picture so that you can see in.
@@ -116,6 +115,8 @@ pub struct Studio {
     pub chosen: Option<Target>,
     ladder: Vec<Target>,
     frame: Frame,
+    /// Shapes the frame's parts have of their own, until the painter has them.
+    shapes: Option<Vec<ScatterPrototype>>,
     /// Set while something is happening to the building.
     pub disaster: Option<Disaster>,
     pub paused: bool,
@@ -191,7 +192,7 @@ impl Studio {
     /// When the graphics card cannot draw the building.
     pub fn new(dev: &wgpu::Device, brief: Brief) -> Result<Self, ScatterError> {
         let project = Project::new(brief);
-        let frame = frame::build(&project.building, Detail::for_building(&project.building));
+        let (frame, shapes) = dressed(&project.building);
         let ctx = egui::Context::default();
         dress(&ctx);
         let mut s = Self {
@@ -202,6 +203,7 @@ impl Studio {
             chosen: None,
             ladder: Vec::new(),
             frame,
+            shapes: Some(shapes),
             disaster: None,
             paused: false,
             pace: 0.0,
@@ -232,10 +234,12 @@ impl Studio {
     }
 
     fn step_back(&mut self) {
-        let (lo, hi, top) = self.project.building.extent();
+        let (lo, hi, _) = self.project.building.extent();
+        // roofs and chimneys too
+        let top = self.frame.parts.iter().map(|p| p.center.z + p.reach().z).fold(3.0, f32::max);
         let (dx, dy) = ((hi[0] - lo[0]) as f32, (hi[1] - lo[1]) as f32);
-        self.look.at = Vec3::new((lo[0] + hi[0]) as f32 * 0.5, (lo[1] + hi[1]) as f32 * 0.5, top as f32 * 0.42);
-        self.look.away = Vec3::new(dx, dy, top as f32).length() * 1.45;
+        self.look.at = Vec3::new((lo[0] + hi[0]) as f32 * 0.5, (lo[1] + hi[1]) as f32 * 0.5, top * 0.45);
+        self.look.away = Vec3::new(dx, dy, top).length() * 1.45;
         self.look.walking = false;
         if self.look.pitch > -0.1 {
             self.look.pitch = -0.24;
@@ -267,7 +271,9 @@ impl Studio {
     /// Builds the parts again after the plan changed.
     fn rebuild(&mut self) {
         let b = &self.project.building;
-        self.frame = frame::build(b, Detail::for_building(b));
+        let shapes;
+        (self.frame, shapes) = dressed(b);
+        self.shapes = Some(shapes);
         self.disaster = None;
         self.fresh = true;
         if let Cut::Above(s) = self.cut
@@ -331,7 +337,18 @@ impl Studio {
                     self.rebuild();
                 }
             }
-            Wish::Cut(c) => self.repaint(queue, self.chosen, c),
+            Wish::Cut(c) => {
+                if let Cut::Above(s) = c
+                    && let Some(st) = self.project.building.storeys.get(s)
+                {
+                    // look down into the floor, which may be far below the middle of the building
+                    let (lo, hi, _) = self.project.building.extent();
+                    let wide = Vec2::new((hi[0] - lo[0]) as f32, (hi[1] - lo[1]) as f32).length();
+                    let at = Vec3::new((lo[0] + hi[0]) as f32 * 0.5, (lo[1] + hi[1]) as f32 * 0.5, st.elevation as f32 + 0.8);
+                    self.look = Look { at, yaw: self.look.yaw, pitch: self.look.pitch.min(-0.75), away: wide * 1.3 + 3.0, walking: false };
+                }
+                self.repaint(queue, self.chosen, c);
+            }
             Wish::LookInside => {
                 if let Some((s, mid, wide)) = self.place() {
                     self.repaint(queue, self.chosen, Cut::Above(s));
@@ -500,7 +517,10 @@ impl Studio {
         let mut wrong = None;
         if std::mem::take(&mut self.fresh) {
             let parts = &self.frame.parts;
-            wrong = self.painter.set(dev, queue, b, parts, |i| dress(&parts[i], State::default())).err();
+            if let Some(own) = self.shapes.take() {
+                wrong = self.painter.set_shapes(dev, &own).err();
+            }
+            wrong = self.painter.set(dev, queue, b, parts, |i| dress(&parts[i], State::default())).err().or(wrong);
         }
         if let Some(d) = &mut self.disaster {
             if !self.paused {
@@ -741,10 +761,12 @@ impl Studio {
                     slider = slider.custom_formatter(|n, _| if n < 0.5 { "auto".into() } else { format!("{n:.0}") });
                 }
                 let r = ui.add(slider);
+                // egui moves a value between two steps to the nearest one by itself; nobody asked for that
+                let near = min + ((value - min) / step).round() * step;
                 // the building follows when the slider is let go
                 if r.dragged() {
                     self.held.insert(c.name.clone(), v);
-                } else if (self.held.remove(&c.name).is_some() || r.changed()) && (v - value).abs() > step * 0.25 {
+                } else if (self.held.remove(&c.name).is_some() || r.changed()) && (v - near).abs() > step * 0.25 {
                     wishes.push(Wish::Turn(c.name.clone(), v));
                 }
             }

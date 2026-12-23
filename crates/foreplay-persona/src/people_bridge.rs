@@ -15,9 +15,10 @@ use crate::face_form::FormMix;
 use crate::face_range::FaceRange;
 use crate::face_tissue::{FaceTissue, SCANNED};
 use crate::lid_shape::EyeShape;
+use crate::lip_seal::{LipSeal, held_shut};
 use crate::face_sculpt::{FaceSculpt, MEAN_HEIGHT_CM, SCULPT_CONTROLS};
 use crate::scalp_hair::{GrownStrand, HairParams, HairStyle, ScalpHair};
-use crate::face_space::{BrowShape, EyeGlobe, FaceParams, FaceRig, FaceRigError, HairStrand, IrisColour, vertex_normals};
+use crate::face_space::{BrowShape, EyeGlobe, FaceParams, FaceRig, FaceRigError, HairStrand, IrisColour, vertex_normals, whole_mouth_seam};
 use crate::shape_space::ShapeTargets;
 use crate::shape_space::{
     PersonaShapeSpace, REGION_ARM, REGION_THIGH_CORE, REGION_TORSO, REGION_UPPER_ARM_CORE,
@@ -27,7 +28,7 @@ use bevy_math::Vec3;
 use foreplay_people::basis::{Basis, HeadSculpts, SparseBlock};
 use foreplay_people::person::Rng;
 use foreplay_people::scan_face::SCAN_EXPRESSIONS;
-use foreplay_people::{FaceMuscles, Person, PersonRecipe, ScanExpression, ScanFaces};
+use foreplay_people::{FaceMuscles, Muscle, Person, PersonRecipe, ScanExpression, ScanFaces};
 use std::sync::OnceLock;
 
 fn v3(p: [f32; 3]) -> Vec3 {
@@ -615,8 +616,9 @@ pub fn defined_person(recipe: &PersonRecipe, face: Option<&[f32]>) -> Result<Per
     let params = DefinitionParams {
         body_fat: recipe.body_fat,
         muscle: recipe.muscle,
-        amount: 1.0,
+        amount: recipe.layers.tone,
         female: 1.0 - recipe.sex,
+        sizes: Muscle::ALL.map(|m| recipe.layers.muscle(m)),
     };
     Person::sculpted(recipe, face, &|skin, joints| {
         let mut body: Vec<Vec3> = skin.iter().map(|&p| v3(p)).collect();
@@ -639,7 +641,7 @@ pub fn persona_person(recipe: &PersonRecipe) -> Result<Person, foreplay_people::
     let own = with_face(recipe, &face);
     let scan = face.scan.as_ref().map(|s| &s[..]);
     let mut p = match scan {
-        _ if !recipe.body.is_scan() => defined_person(&own, scan)?,
+        _ if !recipe.body.is_scan() || !recipe.layers.is_none() => defined_person(&own, scan)?,
         Some(scan) => Person::with_scan_face(&own, scan)?,
         None => Person::new(&own)?,
     };
@@ -838,6 +840,16 @@ pub struct HeadActor<'a> {
     height: f32,
     carry: HeadCarry,
     shapes: SparseBlock,
+    seal: LipSeal,
+}
+
+/// Air behind the cheeks pushes the soft part between jaw and cheekbone out
+/// into a ball. The scanned shape alone only fills the hollow.
+fn blown_cheek_cm(rest: Vec3, puff: [f32; 2]) -> Vec3 {
+    let side = if rest.x < 0.0 { 1 } else { 0 };
+    let far = (Vec3::new(rest.x.abs(), rest.y, rest.z) - Vec3::new(4.3, 156.3, 9.9)) / Vec3::new(2.3, 2.0, 2.6);
+    let out = Vec3::new(0.62_f32.copysign(rest.x), -0.05, 0.5);
+    out * puff[side].clamp(0.0, 1.0) * (-far.length_squared()).exp()
 }
 
 impl<'a> HeadActor<'a> {
@@ -871,11 +883,15 @@ impl<'a> HeadActor<'a> {
                 if p.y > 1.4 { to_fine(p) } else { p * k }.to_array()
             })
             .collect();
+        let rest_cm: Vec<Vec3> = space.mean.iter().map(|p| *p * 100.0).collect();
+        let mean = space.evaluate_with_face(&[], &[], &[], height);
+        let seam = whole_mouth_seam(space, &rest_cm);
         Self {
             shapes: tissue.shapes(&rest, k),
             tissue,
             still: head.to_vec(),
-            mean: space.evaluate_with_face(&[], &[], &[], height),
+            seal: LipSeal::new(&rest_cm, &space.faces, &seam),
+            mean,
             height,
             carry: HeadCarry::new(&space.mean, &space.faces),
             space,
@@ -898,7 +914,16 @@ impl<'a> HeadActor<'a> {
         let change = self.carry.apply(&change);
         let moved = self.space.evaluate_with_face(&[], &[], fine, self.height);
         let k = self.height * 100.0 / crate::face_sculpt::MEAN_HEIGHT_CM;
-        (0..self.still.len()).map(|i| self.still[i] + moved[i] - self.mean[i] + change[i] * k).collect()
+        let mut head: Vec<Vec3> = (0..self.still.len())
+            .map(|i| self.still[i] + moved[i] - self.mean[i] + change[i] * k)
+            .collect();
+        if m.cheek_puff.iter().any(|v| *v > 0.0) {
+            for (p, rest) in head.iter_mut().zip(&self.space.mean) {
+                *p += blown_cheek_cm(*rest * 100.0, m.cheek_puff) * k * 0.01;
+            }
+        }
+        self.seal.close(&self.still, &mut head, k * 0.01, held_shut(m));
+        head
     }
 
     /// The muscles behind [`HeadActor::pose`].

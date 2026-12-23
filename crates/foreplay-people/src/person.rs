@@ -5,9 +5,15 @@
 //! [`PersonRecipe`] -> [`Person`]: a realistic, rigged, posable human.
 
 use crate::basis::{Basis, SparseBlock};
-use crate::body_shape::{BodyShape, BodyTape};
+use crate::body_form;
+use crate::body_frame::{keep_frame, soft_nape, straight_front};
+use crate::body_layers::BodyLayers;
+use crate::body_shape::{BodyArea, BodyShape, BodyTape};
+use crate::breast::free_breasts;
 use crate::extremities::{self, LimbEnd};
 use crate::face::{FaceMuscles, FACE_SHAPES};
+use crate::life::{Hormones, Life};
+use crate::measured;
 use crate::motion::Motion;
 use crate::outfit::{Outfit, Region};
 use crate::pelvic::{PelvicAnatomy, PelvicState};
@@ -53,9 +59,23 @@ pub struct PersonRecipe {
     /// fuller faces): 0 = none, 1 = all of it, replacing
     /// the scan mean's own variety and `sculpted_head`.
     pub scan_face: f32,
+    /// How far the body moves from the scans' average to what real adults of
+    /// this height and weight measure (1 = all the way). Off for the named
+    /// builds, which are drawn on the scan body, and without a `mass_kg`.
+    pub measured: f32,
+    /// How much of the sculpted form the body has: real breasts, chest
+    /// muscles, collarbones and back instead of the scans' blurred ones
+    /// (0 = none, 1 = all).
+    pub sculpt: f32,
     /// Sliders per body area, on top of the height and mass above (the mass
     /// changes with them; [`Person::mass_kg`] is the result).
     pub body: BodyShape,
+    /// Single muscles, tone, fat pads and bones, on top of the sliders.
+    pub layers: BodyLayers,
+    /// Set with [`PersonRecipe::set_hormones`]; `None` = typical for `sex`.
+    pub hormones: Option<Hormones>,
+    /// Set with [`PersonRecipe::set_life`]; `None` = an ordinary 30.
+    pub life: Option<Life>,
 }
 
 impl Default for PersonRecipe {
@@ -73,7 +93,12 @@ impl Default for PersonRecipe {
             sculpted_head: 1.0,
             head_size: 1.0,
             scan_face: 0.0,
+            measured: 1.0,
+            sculpt: 1.0,
             body: BodyShape::SCAN,
+            layers: BodyLayers::NONE,
+            hormones: None,
+            life: None,
         }
     }
 }
@@ -145,7 +170,12 @@ impl PersonRecipe {
             sculpted_head: 1.0,
             head_size: 1.0,
             scan_face: 0.0,
+            measured: 1.0,
+            sculpt: 1.0,
             body: BodyShape::SCAN,
+            layers: BodyLayers::NONE,
+            hormones: None,
+            life: None,
         }
     }
 
@@ -367,6 +397,24 @@ pub fn mesh_volume(v: &[[f32; 3]], tris: &[[u32; 3]]) -> f32 {
     (s / 6.0).abs() as f32
 }
 
+/// Lets the pit of the stomach fall in under the ribs, as it does on thin
+/// people: the shapes that take flesh off leave it standing out in front of
+/// the breastbone. `t` 1 is about 1.6 cm.
+fn hollow(skin: &mut [[f32; 3]], t: f32, scale: f32) {
+    if t <= 0.0 {
+        return;
+    }
+    // GUESS: place and size, by eye and by the profile of thin bodies.
+    for p in skin.iter_mut() {
+        let [x, y, z] = p.map(|c| c / scale);
+        let up = (y - 1.165) / if y > 1.165 { 0.05 } else { 0.075 };
+        let side = x / 0.11;
+        let front = (z / 0.07).clamp(0.0, 1.0);
+        let w = (-0.5 * (up * up + side * side)).exp() * front * front * (3.0 - 2.0 * front);
+        p[2] -= 0.016 * t * w * scale;
+    }
+}
+
 impl Person {
     /// A random everyday adult. Same seed, same person.
     pub fn random(seed: u64) -> Result<Self, PersonError> {
@@ -546,28 +594,117 @@ impl Person {
             let vol = mesh_volume(&v, &basis.triangles);
             (v, j, vol)
         };
-        // Component 0 is overall mass: bisect it to the requested mass.
-        if let Some(m) = match_mass {
-            let want = m / recipe.density();
-            let (mut lo, mut hi) = (-3.0f32, 3.5f32);
-            for _ in 0..22 {
-                let mid = 0.5 * (lo + hi);
-                body_c[0] = mid;
-                if shape(&body_c).2 < want {
-                    lo = mid
-                } else {
-                    hi = mid
-                }
+        // The survey's measurements hold for the sculpted bodies.
+        let real = match match_mass {
+            Some(kg) if recipe.sculpt > 0.0 && recipe.measured > 0.0 => BodyShape::SCAN.plus(
+                &measured::correction(recipe.sex, recipe.height_m, kg),
+                recipe.measured.min(1.0),
+            ),
+            _ => BodyShape::SCAN,
+        };
+        let l = &recipe.layers;
+        let sculpt = recipe.sculpt.clamp(0.0, 1.0);
+        let scale = recipe.height_m / crate::body_shape::MEAN_HEIGHT;
+        let settle = |pos: &mut [[f32; 3]], joints: &mut [[f32; 3]], thinner: f32| {
+            keep_frame(pos, joints, recipe.height_m, recipe.sex);
+            body_form::apply(pos, joints, recipe.sex, sculpt, scale);
+            // Thin people have less muscle too, and the sculpted man is a
+            // strong one.
+            let weaker = thinner * (0.3 + 0.2 * recipe.sex.clamp(0.0, 1.0)) * sculpt;
+            crate::body_build::apply(pos, joints, recipe.sex, l.brawn - weaker, l.flesh - thinner);
+            hollow(pos, thinner.max(0.0) * (0.3 + 0.7 * recipe.sex.clamp(0.0, 1.0)), scale);
+            if !real.is_scan() {
+                real.apply(pos, joints);
             }
-            body_c[0] = 0.5 * (lo + hi);
+            mesh_volume(pos, &basis.triangles)
+        };
+        let (mut pos, mut joints, mut vol);
+        if let Some(m) = match_mass {
+            // Component 0 is overall mass. Below a light but healthy body it
+            // folds the ribs in: from there on only flesh comes off, and
+            // the ribs give way last of all.
+            // GUESS: where that starts, in the component's own spread.
+            const LIGHT: f32 = -1.6;
+            let want = m / recipe.density();
+            let mut build = |mass: f32, thinner: f32| {
+                body_c[0] = mass;
+                let (mut p, mut j, _) = shape(&body_c);
+                let v = settle(&mut p, &mut j, thinner);
+                (p, j, v)
+            };
+            let most = (1.5 + l.flesh).max(0.0);
+            // Runs `x` from lighter to heavier until the volume is right.
+            let mut find = |mut lo: f32, mut hi: f32, at: &dyn Fn(f32) -> (f32, f32)| {
+                let (mut below, mut above) = (None, None);
+                let mut best = None;
+                for k in 0..24 {
+                    // A straight line between the two ends, or halfway.
+                    let x = match (below, above) {
+                        (Some(a), Some(b)) if k % 3 != 2 => lo + (hi - lo) * (want - a) / (b - a),
+                        _ => 0.5 * (lo + hi),
+                    };
+                    let (mass, thinner) = at(x);
+                    let made: (_, _, f32) = build(mass, thinner);
+                    let v = made.2;
+                    best = Some(made);
+                    if (v - want).abs() < 0.0005 * want {
+                        break;
+                    }
+                    if v < want {
+                        (lo, below) = (x, Some(v));
+                    } else {
+                        (hi, above) = (x, Some(v));
+                    }
+                }
+                best.expect("at least one round")
+            };
+            let light = |thinner: f32| (LIGHT, thinner);
+            (pos, joints, vol) = find(LIGHT, 3.5, &|x| (x, 0.0));
+            if vol > 1.002 * want && most > 0.0 {
+                (pos, joints, vol) = find(-most, 0.0, &|x| light(-x));
+            }
+            if vol > 1.002 * want {
+                (pos, joints, vol) = find(-3.0, LIGHT, &|x| (x, most));
+            }
+        } else {
+            (pos, joints, vol) = shape(&body_c);
+            // Given coefficients (a fitted preset, a cast body) get the
+            // same sculpted form as bodies made to a mass.
+            if sculpt > 0.0 {
+                vol = settle(&mut pos, &mut joints, 0.0);
+            }
         }
-        let (mut pos, mut joints, mut vol) = shape(&body_c);
-        if !recipe.body.is_scan() || finish.is_some() {
-            recipe.body.apply(&mut pos, &mut joints);
+        let plain = recipe.body.is_scan() && recipe.layers.is_none();
+        if !plain || match_mass.is_some() || finish.is_some() {
+            // The bust goes on last: its chest wall is its own surface.
+            let mut trunk = recipe.body;
+            let [bigger, higher] = [BodyArea::Bust, BodyArea::BustLift].map(|a| {
+                trunk.set(a, 0.0);
+                0.01 * a.step_cm() * recipe.body.get(a) * scale
+            });
+            // Men get breasts only as far as the slider asks for them.
+            let breasts = (1.0 - recipe.sex).max(bigger / (0.02 * scale)).min(1.0);
+            if sculpt > 0.0 {
+                trunk.apply(&mut pos, &mut joints);
+                recipe.layers.apply(&mut pos, &mut joints);
+                let own = 1.0 - recipe.sex.clamp(0.0, 1.0);
+                body_form::resize_breasts(&mut pos, own, bigger, higher, scale);
+            } else {
+                // The named builds' small waists hollow the front under the
+                // chest; take that out too.
+                trunk.apply(&mut pos, &mut joints);
+                straight_front(&mut pos, recipe.sex);
+                recipe.layers.apply(&mut pos, &mut joints);
+                soft_nape(&mut pos);
+                free_breasts(&mut pos, breasts, bigger, higher);
+            }
             if let Some(f) = finish {
                 f(&mut pos, &joints);
             }
             vol = mesh_volume(&pos, &basis.triangles);
+        } else {
+            // Every body gets its navel, even with nothing else changed.
+            recipe.body.apply(&mut pos, &mut joints);
         }
         let tape = BodyTape::measure(&pos, &joints);
         let rig = RiggedMesh {
@@ -749,7 +886,8 @@ impl Person {
 
     /// Skin positions for bone matrices (linear blend, 4 bones per vertex).
     pub fn skin(&self, mats: &[Affine]) -> Vec<[f32; 3]> {
-        let rest = self.rest_skin();
+        let mut rest = self.rest_skin();
+        self.body.raise_arms(&mut rest, mats);
         rest.iter()
             .zip(self.body.bones.iter().zip(&self.body.weights))
             .map(|(p, (b, w))| {

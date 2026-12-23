@@ -10,13 +10,38 @@ not because somebody drew a dented version.
 | Corduroy | short-bed four-wheel-drive pickup, early eighties, ladder frame, two solid axles | about 220 | 2.2 t |
 | Taffeta | low red two-seater, late seventies, tube frame, engine behind the seats, lift-out roof | about 230 | 1.2 t |
 | Poplin | big front-wheel-drive saloon, about 2000, welded shell, plastic bumper covers over steel beams | about 235 | 1.55 t |
+| Calico | small bus of the early sixties, split windscreen, flat four in the tail, three rows of benches | about 240 | 1.15 t |
+| Twill | wedge-nosed people carrier, late eighties, engine under the front seats, sliding door, armchairs | about 250 | 1.4 t |
+| Georgette | Taffeta's sharper sister of 1980: flat prow, black screen frame, slatted panels, long sails to a cut-off tail | about 235 | 1.2 t |
+| Chenille | open six-seater of 1959, fins the length of the rear wings, jewelled grille, X-shaped frame, coils all round | about 270 | 2.2 t |
+| Crinoline | four-door of 1958 in two colours, upright oval grille, no post between the side windows | about 260 | 2.0 t |
+| Serge | electric police car of the twenties: battery between the sills, two motors, light bar, push bar, a screen and a hard bench for guests | about 260 | 2.0 t |
+| Chiffon | glass pyramid on wheels, 1980, three seats with the driver in the middle, gas for springs | about 240 | 1.1 t |
+| Lame | copper wedge 84 cm high, 1970, the windscreen is the door, ten lamps in one slot | about 195 | 0.85 t |
+| Tulle | white saucer, 1970, twelve cylinders under a lid with 24 holes, a canopy that slides forward | about 240 | 0.9 t |
+| Organdy | silver four-seater, 1967, two doors of glass down to the sill, honeycomb dash, black tiles over the engine | about 240 | 1.3 t |
+
+The weights of Chiffon and Lame are estimates: none was ever published for cars like them.
+
+And on two wheels, in `cycles/`:
+
+| Cycle | What it is | Parts | Weight |
+|---|---|---|---|
+| Jersey | twenty-inch trick bicycle | about 55 | 12 kg |
+| Voile | lugged steel road racer of the seventies, ten speeds, dropped bars | about 75 | 11 kg |
+| Cambric | step-through town bicycle, chain case, rack, coat net, lamps | about 85 | 20 kg |
+| Burlap | two-stroke motocrosser, early two-thousands, twin-beam alloy frame | about 115 | 100 kg |
+| Dupioni | red vee-twin sports machine of the nineties, trellis frame, silencers under the seat | about 165 | 200 kg |
+| Fringe | long-forked chopper, tall bars, laced wheels, rigid frame | about 115 | 250 kg |
+| Cheviot | big side-valve cruiser, late forties, skirted mudguards, girder fork | about 125 | 260 kg |
+| Percale | pressed-steel scooter, middle sixties, engine beside the rear wheel | about 90 | 100 kg |
 
 They are our own designs in the manner of their time. No badges, no names, no maker's drawings.
 
 ## How a car is made
 
 A car is a Rust file (`roadster.rs`, `brocade.rs`, `corduroy.rs`, `taffeta.rs`,
-`poplin.rs`). It draws a skin from a table of
+`poplin.rs`, `calico.rs`, `twill.rs`, and so on). It draws a skin from a table of
 rows, cuts the shut lines, folds the edges, and puts everything else inside. A `kit::Bench` keeps
 each part with its finish, its sheet thickness, its weight and its role in a crash:
 
@@ -24,6 +49,11 @@ each part with its finish, its sheet thickness, its weight and its role in a cra
 - `lump`: solid, such as an engine. `inner`: part of a lump that touches nothing.
 - `rides`: goes wherever another part goes.
 - `weld` and `bolt`: what holds two parts, and how many newtons that takes to break.
+
+How to add one: [MAKING_A_CAR.md](MAKING_A_CAR.md).
+
+A `Cycle` is a car with a `Fit`: where its rider sits, holds on and puts their feet, and the line the
+bars turn about. `Cycle::steers` says which parts turn with them.
 
 A `~` in a name makes the part twice, left and right. `works.rs` holds what cars share: a vee-eight,
 bench seats, steering, bumper blades, box beams, cast wheels, the shape of a cabin, and `Loft`, a body
@@ -60,5 +90,29 @@ cargo run --release -p foreplay-crumple --features render -- crash --car brocade
 cargo run --release -p foreplay-crumple --features render -- film SKY frames --shots assembly,wall,rear,side,roll
 ```
 
+`scripts/films/render.sh car` (or `bus`, or `van`) draws a whole film on your own computer; see
+`scripts/films/README.md`.
+
 `crash --deck FILE` reads a crash-laboratory keyword deck you have downloaded yourself (`deck.rs`,
 `lab.rs`). None is included here.
+
+## Wrecking them while somebody drives
+
+`live` holds the light version: every part keeps its place, weight, welds and bolts, but a pressing
+hangs on a handful of nodes. A whole crash costs some 20 ms of processor time.
+
+```rust
+let pattern = Arc::new(Pattern::new(&poplin::CAR)); // ten seconds; `to_bytes` keeps it
+let mut wreck = Wreck::new(pattern);
+wreck.place(at, turn, speed, spin);
+wreck.step(&faces);                                 // half a millisecond, against what it touches
+let (points, normals) = wreck.skin();
+```
+
+`Vehicle::from_parts` in `foreplay-gameplay` does all of this for a car on its suspension. A
+picture of a light crash: `crumple live SKY out.png --car sateen --until 0.12`.
+
+Doors, hoods, boot lids, tailgates and canopies open on command (`Wreck::swing`, and `Vehicle::open_door`
+in the game; O on the island): each takes along whatever is fastened to nothing else, its latch is undone
+and its hinge stays. A car hit with a door open is hit with a door open, and a door bent out of line no
+longer latches. Which panel opens which way: `src/live/doors.rs`.

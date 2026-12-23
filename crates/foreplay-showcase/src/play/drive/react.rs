@@ -109,7 +109,7 @@ impl DriveReact {
                         // a crash sheds many parts in one tick: a few puffs, not a whiteout
                         if t >= self.part_dust_ready {
                             self.part_dust_ready = t + 0.25;
-                            causal.impulse(pos, 0.6, ImpulseKind::ImpactDust);
+                            causal.impulse(pos, 0.25, ImpulseKind::ImpactDust);
                         }
                     }
                     VehicleEvent::Scrape { pos, intensity } => {

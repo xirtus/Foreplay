@@ -1,24 +1,32 @@
-//! Tryst step 1 in Fernbank: the falls' spray and mist drawn by Iguazu inside Fernbank's own
-//! frame (its HDR target, its reversed depth, its sun), from the same emitters the FluidFlux
-//! spray uses. Off by default; `FP_TRYST=iguazu` (or `all`) swaps it in for the FluidFlux
-//! particles + spray volume, so the two can be compared picture for picture and millisecond
-//! for millisecond. The glassy nappe and the droplet streaks stay FluidFlux's for now.
+//! Tryst step 1 in Fernbank: the falls drawn inside Fernbank's own frame (its HDR target, its
+//! reversed depth, its sun). The falling sheets are Tryst's (`foreplay_tryst::falls`), the
+//! spray and mist Iguazu's, from the same lips and emitters the FluidFlux falls use. Off by
+//! default; `FP_TRYST=iguazu` (or `all`) swaps the whole FluidFlux falls out for it, so the two
+//! can be compared picture for picture and millisecond for millisecond.
 //!
 //! What it saves: the FluidFlux spray needs a standard-depth copy of the scene every frame and
 //! (as written for captures) a fresh particle pool warmed with 120+ substeps; Iguazu keeps its
 //! particles on the GPU across frames, steps them once and tests Fernbank's depth directly.
 
 use bevy_math::{Mat4, Vec3};
+use foreplay_render::fluid_lip_extractor::GpuLipSegment;
 use foreplay_render::neptune::particles::{FluidParticleEmitter, FluidParticleKind};
+use foreplay_tryst::falls::{FallsLook, FallsRenderer, Lip, SunMap};
 use foreplay_tryst::{Frame, Sky, Sun, View, Weather, Wind};
 use iguazu::{DrawSettings, HeightField, IguazuConfig, IguazuRenderer, IguazuSystem, Look, Particle};
 
 use crate::layout::{Layout, POOL_LEVEL};
 
+/// Whether `FP_TRYST` (a comma-separated list, or `all`) asks for `part`.
+#[must_use]
+pub fn wanted(part: &str) -> bool {
+    std::env::var("FP_TRYST").is_ok_and(|v| v.split(',').any(|p| p == part || p == "all"))
+}
+
 /// Whether `FP_TRYST` asks for Iguazu's spray.
 #[must_use]
 pub fn iguazu_wanted() -> bool {
-    std::env::var("FP_TRYST").is_ok_and(|v| v.split(',').any(|p| p == "iguazu" || p == "all"))
+    wanted("iguazu")
 }
 
 /// Seconds simulated before a still capture, so the spray has filled in.
@@ -42,8 +50,12 @@ struct Stream {
 pub struct TrystSpray {
     drops: Stream,
     mist: Stream,
+    /// The falling sheets themselves.
+    sheets: FallsRenderer,
     /// Simulated time so far (None until the first frame).
     clock: Option<f32>,
+    /// The depth buffer the soft looks fade against (rebound when the targets change).
+    depth: Option<wgpu::TextureView>,
     seed: u32,
     previous: Option<View>,
 }
@@ -123,7 +135,8 @@ impl Stream {
                 let o = Vec3::from_slice(&e.origin_radius[..3]);
                 let along = Vec3::from_slice(&e.extent_spread[..3]);
                 let a = (r() - 0.5) * 2.0;
-                let disc = e.origin_radius[3] * r().sqrt();
+                // mist leaves from all over the splash, or it hangs there as one white ball
+                let disc = e.origin_radius[3] * r().sqrt() * if mist { 2.6 } else { 1.0 };
                 let ang = r() * std::f32::consts::TAU;
                 let p = o + along * a + Vec3::new(ang.cos() * disc, 0.0, ang.sin() * disc) * 0.5;
                 let dir = Vec3::from_slice(&e.dir_speed[..3]).normalize_or(Vec3::Y);
@@ -133,10 +146,10 @@ impl Stream {
                 let life = e.size_life_bias[1] + (e.size_life_bias[2] - e.size_life_bias[1]) * r();
                 let base = e.size_life_bias[0];
                 let (radius, color) = if mist {
-                    (base * (0.8 + 1.0 * r()), [1.5, 1.55, 1.6])
+                    (base * (1.2 + 2.4 * r()), [0.75, 0.78, 0.8])
                 } else {
-                    // aerated clumps of droplets, as big as FluidFlux draws them
-                    (base * (0.25 + 0.5 * r()), [1.0, 1.05, 1.08])
+                    // flying drops and small torn-off clumps
+                    (base * (0.05 + 0.16 * r() * r()), [0.95, 1.0, 1.02])
                 };
                 out.push(Particle::new(p.to_array(), v.to_array(), life, color, radius));
             }
@@ -153,7 +166,7 @@ fn is_mist(e: &FluidParticleEmitter) -> bool {
 }
 
 impl TrystSpray {
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, lay: &Layout, emitters: &[FluidParticleEmitter]) -> Result<Self, String> {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, lay: &Layout, emitters: &[FluidParticleEmitter], lips: &[GpuLipSegment]) -> Result<Self, String> {
         let hf = height_field(lay, emitters);
         let pool = IguazuConfig {
             drag: 0.6,
@@ -178,14 +191,43 @@ impl TrystSpray {
             device,
             queue,
             &hf,
-            Look::Dust,
+            Look::Spray,
             MIST,
-            DrawSettings { opacity: 0.22, size_scale: 1.0, ..Default::default() },
+            DrawSettings { opacity: 0.02, size_scale: 1.0, ..Default::default() },
             // mist floats: little gravity, much drag, a slow swirl
             IguazuConfig { gravity: [0.0, -0.6, 0.0], drag: 1.4, curl_amplitude: 0.9, curl_frequency: 0.25, ..pool },
             emitters.iter().filter(|e| is_mist(e)).copied().collect(),
         )?;
-        Ok(Self { drops, mist, clock: None, seed: 0x1234_5678, previous: None })
+        // lips below the crest are fed by the tier above, so their water is already white
+        let crest = lips.iter().map(|l| l.pos_q[1]).fold(f32::MIN, f32::max);
+        let lips: Vec<Lip> = lips
+            .iter()
+            .map(|l| Lip {
+                pos: Vec3::from_slice(&l.pos_q[..3]),
+                vel: Vec3::from_slice(&l.vel_tau[..3]),
+                outward: Vec3::new(l.outward_meta[0], 0.0, l.outward_meta[1]),
+                width: l.outward_meta[2],
+                flux: l.pos_q[3],
+                fall: l.vel_tau[3],
+                white: if l.pos_q[1] < crest - 4.0 { 0.7 } else { 0.0 },
+                into_water: crate::falls_fx::lip_impact(l).y < POOL_LEVEL + 0.6,
+            })
+            .collect();
+        let sheets = FallsRenderer::new(device, crate::render::HDR, crate::render::DEPTH, true, &lips, FallsLook::default());
+        Ok(Self { drops, mist, sheets, clock: None, depth: None, seed: 0x1234_5678, previous: None })
+    }
+
+    /// Readies the sheets for this frame, and lets the spray fade where it meets Fernbank's
+    /// scene (its depth buffer `depth`).
+    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: &Frame, depth: &wgpu::TextureView, sun: SunMap<'_>, behind: &wgpu::TextureView) {
+        self.sheets.prepare(device, queue, frame, depth, Some(sun), Some(behind));
+        if self.depth.as_ref() == Some(depth) {
+            return;
+        }
+        for s in [&mut self.drops, &mut self.mist] {
+            s.look.set_scene_depth(device, &s.sys, Some(frame.iguazu_scene_depth(depth, 1.2)));
+        }
+        self.depth = Some(depth.clone());
     }
 
     /// Moves the spray to `frame.time` (warming it first for a still capture) and records it.
@@ -205,6 +247,8 @@ impl TrystSpray {
             let mut own = (k + 1 < steps).then(|| device.create_command_encoder(&Default::default()));
             for (s, mist) in [(&mut self.drops, false), (&mut self.mist, true)] {
                 s.emit(queue, dt, &mut self.seed, mist);
+            }
+            for s in [&mut self.drops, &mut self.mist] {
                 s.sys.step(queue, own.as_mut().unwrap_or(enc), &s.config, dt, t);
             }
             if let Some(e) = own {
@@ -234,36 +278,47 @@ impl TrystSpray {
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: depth,
-                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                // read only: the soft looks read this depth while they are tested against it
+                depth_ops: None,
                 stencil_ops: None,
             }),
             ..Default::default()
         });
+        self.sheets.draw(&mut rp);
         self.mist.look.draw_live(&self.mist.sys, &mut rp);
         self.drops.look.draw_live(&self.drops.sys, &mut rp);
     }
 
-    /// The Tryst frame for Fernbank's view and light.
+    /// [`frame`], remembering the last view for motion.
+    #[allow(clippy::too_many_arguments)]
     pub fn frame(&mut self, viewm: Mat4, proj: Mat4, eye: Vec3, fov_deg: f32, iw: u32, ih: u32, near: f32, env: &crate::render::Env, time: f32) -> Frame {
-        let mut view = View::from_matrices(viewm, proj, eye, fov_deg.to_radians(), iw, ih, near, None, true);
+        let mut f = frame(viewm, proj, eye, fov_deg, iw, ih, near, env, time);
         if let Some(p) = &self.previous {
-            view = view.after(p);
+            f.view = f.view.after(p);
         }
-        self.previous = Some(view);
-        let sun = env.sun_dir.normalize_or(crate::render::sun_dir());
-        Frame {
-            view,
-            time,
-            dt: STEP,
-            // Fernbank's light as its scene shader sees it (common.wgsl: Lambert sun / PI, sky
-            // dome and ground bounce times the weather's ambient)
-            sun: Sun { dir: sun, color: env.sun_color * env.sun_intensity / std::f32::consts::PI },
-            sky: Sky {
-                color: Vec3::new(0.34, 0.45, 0.62) * 1.05 * env.sky_tint * env.ambient,
-                ground: Vec3::new(0.22, 0.20, 0.15) * 0.55 * env.ambient,
-            },
-            wind: Wind { velocity: env.wind.to_array(), gusts: 0.5, time, drift: (env.wind * time).to_array() },
-            weather: Weather { rain_mm_h: env.rain * 20.0, wetness: env.wet, snow_cover: 0.0 },
-        }
+        self.previous = Some(f.view);
+        f
+    }
+}
+
+/// The Tryst frame for Fernbank's view and light.
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn frame(viewm: Mat4, proj: Mat4, eye: Vec3, fov_deg: f32, iw: u32, ih: u32, near: f32, env: &crate::render::Env, time: f32) -> Frame {
+    let view = View::from_matrices(viewm, proj, eye, fov_deg.to_radians(), iw, ih, near, None, true);
+    let sun = env.sun_dir.normalize_or(crate::render::sun_dir());
+    Frame {
+        view,
+        time,
+        dt: STEP,
+        // Fernbank's light as its scene shader sees it (common.wgsl: Lambert sun / PI, sky
+        // dome and ground bounce times the weather's ambient)
+        sun: Sun { dir: sun, color: env.sun_color * env.sun_intensity / std::f32::consts::PI },
+        sky: Sky {
+            color: Vec3::new(0.34, 0.45, 0.62) * 1.05 * env.sky_tint * env.ambient,
+            ground: Vec3::new(0.22, 0.20, 0.15) * 0.55 * env.ambient,
+        },
+        wind: Wind { velocity: env.wind.to_array(), gusts: 0.5, time, drift: (env.wind * time).to_array() },
+        weather: Weather { rain_mm_h: env.rain * 20.0, wetness: env.wet, snow_cover: 0.0 },
     }
 }

@@ -22,6 +22,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod falls;
+
 use bevy_math::{Mat4, Vec3, Vec4};
 
 pub use foreplay_ground::Wind;
@@ -120,11 +122,17 @@ impl View {
     /// Distance along the view axis of a depth-buffer value `d`.
     #[must_use]
     pub fn linear_depth(&self, d: f32) -> f32 {
-        // clip w = view-space distance; z/w = d; invert with the projection's z and w rows
-        let p = self.proj;
-        let (a, b) = (p.z_axis.z, p.w_axis.z);
-        // d = (a * z + b) / -z  with z = -distance
+        let [a, b] = self.depth_linear();
         b / (d + a)
+    }
+
+    /// `[a, b]` with distance = `b / (d + a)` for a depth value `d` (normal or reversed, finite
+    /// or infinite): the projection's z column and w column, z row. Shaders use it to turn the
+    /// depth buffer back into metres (soft particles, fog, depth of field).
+    #[must_use]
+    pub fn depth_linear(&self) -> [f32; 2] {
+        // clip z = a * z_view + b, clip w = -z_view = distance, d = clip z / clip w
+        [self.proj.z_axis.z, self.proj.w_axis.z]
     }
 }
 
@@ -232,6 +240,12 @@ impl Frame {
     #[must_use]
     pub fn iguazu_depth(&self) -> iguazu::DepthOrder {
         if self.view.reversed_depth { iguazu::DepthOrder::Reversed } else { iguazu::DepthOrder::Normal }
+    }
+
+    /// Iguazu's soft-particle input for this frame's depth buffer `depth`.
+    #[must_use]
+    pub fn iguazu_scene_depth<'a>(&self, depth: &'a wgpu::TextureView, soften: f32) -> iguazu::SceneDepth<'a> {
+        iguazu::SceneDepth { depth, linear: self.view.depth_linear(), soften }
     }
 
     /// The frame as the shader block [`FRAME_WGSL`] declares.

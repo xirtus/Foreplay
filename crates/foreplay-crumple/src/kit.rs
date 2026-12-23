@@ -32,6 +32,10 @@ pub enum Finish {
     /// Coloured lamp covers one can see the reflector through.
     RedLens,
     AmberLens,
+    /// The lens over a police lamp.
+    BlueLens,
+    /// Deep red tape along the sides.
+    Tape,
     Tyre,
     /// The band on a whitewall tyre.
     White,
@@ -44,6 +48,40 @@ pub enum Finish {
     Lining,
     Black,
     Dial,
+}
+
+impl Finish {
+    pub const ALL: [Self; 29] = [
+        Self::Paint,
+        Self::Second,
+        Self::Under,
+        Self::Chrome,
+        Self::Steel,
+        Self::Iron,
+        Self::Alloy,
+        Self::Silver,
+        Self::Tube,
+        Self::Glass,
+        Self::Pane,
+        Self::LampGlass,
+        Self::Mirror,
+        Self::Red,
+        Self::Amber,
+        Self::RedLens,
+        Self::AmberLens,
+        Self::BlueLens,
+        Self::Tape,
+        Self::Tyre,
+        Self::White,
+        Self::Rubber,
+        Self::Leather,
+        Self::Carpet,
+        Self::Wood,
+        Self::Cloth,
+        Self::Lining,
+        Self::Black,
+        Self::Dial,
+    ];
 }
 
 /// One part, in place on the car.
@@ -381,11 +419,33 @@ pub struct Trim {
     pub carpet: [f32; 3],
 }
 
+/// How a car goes; its weight and size come from the parts.
+#[derive(Clone, Copy, Debug)]
+pub struct Drives {
+    /// Low and quick to turn, rather than soft and heavy.
+    pub low: bool,
+    /// Metres a second.
+    pub top_speed: f32,
+    /// Seconds from standing to 27 m/s.
+    pub to_sixty: f32,
+    pub grip: f32,
+    /// Share of the pull at the front wheels.
+    pub front_drive: f32,
+    pub redline_rpm: f32,
+    /// Drag coefficient times frontal area, m2.
+    pub drag_area: f32,
+    /// Spring rate at each wheel, N/m.
+    pub spring: f32,
+}
+
 /// One of the cars: how it is made, and how it is finished.
 #[derive(Clone, Copy, Debug)]
 pub struct Car {
     pub name: &'static str,
     pub trim: Trim,
+    /// What one like it weighs at the kerb, kilograms; the parts have to add up to it.
+    pub weighs: f32,
+    pub drives: Drives,
     /// Its parts, and what holds them together.
     pub make: fn() -> (Vec<Piece>, Vec<Fix>),
 }
