@@ -1131,6 +1131,8 @@ pub struct Animator {
     /// Hand to hand (plugin `combat`), and what the fight wants now.
     pub fight: Option<super::fight::Fight>,
     pub cue: Option<crate::play::combat::fight::Cue>,
+    /// Torso giving to a hit: back and sideways, radians.
+    pub flinch: Vec2,
     /// The imported body plants its own feet: leave them on a flat floor.
     pub flat_feet: bool,
     /// The learned motion drove the last frame.
@@ -1166,6 +1168,7 @@ impl Animator {
             learned: None,
             fight: None,
             cue: None,
+            flinch: Vec2::ZERO,
             flat_feet: false,
             learned_on: false,
             jump: Default::default(),
@@ -1293,6 +1296,12 @@ impl Animator {
                     l.apply(sk, &mut pose);
                 }
                 None => land_layer(&c, &mut pose),
+            }
+        }
+        if self.flinch != Vec2::ZERO {
+            let give = Quat::from_rotation_x(-0.6 * self.flinch.x) * Quat::from_rotation_z(0.5 * self.flinch.y);
+            for j in [SPINE, CHEST] {
+                pose.rot[j] = (Quat::IDENTITY.slerp(give, 0.5) * pose.rot[j]).normalize();
             }
         }
         // ---- hand to hand

@@ -204,6 +204,41 @@ impl Hero {
         self.person_rx = Some(rx);
     }
 
+    /// A person ready made, walking on `moves` (other fighters than the player).
+    pub fn of_person(body: crate::play::people::GamePerson, moves: Arc<foreplay_motion::database::Database>) -> Option<Self> {
+        let (body, sk) = person::PersonBody::new(body)?;
+        let mut h = Self::from_character(Arc::new(Character { sk, mesh: Default::default() }), Gait::BRAWLER);
+        h.person = Some(body);
+        h.anim.fight = fight::Fight::new(&h.ch.sk);
+        h.anim.learned = learned::Learned::new(moves.clone(), &h.ch.sk);
+        h.learned_db = Some(moves);
+        Some(h)
+    }
+
+    /// Is this one of the weapons a hand holds?
+    pub fn is_weapon(&self, mesh: &Arc<Mesh>) -> bool {
+        self.weapons.iter().any(|(_, m)| Arc::ptr_eq(m, mesh))
+    }
+
+    /// The torso gives to a hit: back and sideways, radians.
+    pub fn set_flinch(&mut self, f: bevy_math::Vec2) {
+        self.anim.flinch = f;
+    }
+
+    /// Lying or falling as `body` does; the next [`Self::pose`] gets up from it.
+    pub fn pose_limp(&mut self, body: &crate::play::ragdoll::Ragdoll, t: f32) -> Vec<DynDraw> {
+        let p = body.pelvis();
+        let frame = Mat4::from_translation(Vec3::new(p.x, p.y - self.ch.sk.bind[rig::HIPS].y, p.z));
+        self.pose = body.to_pose(&self.ch.sk, frame);
+        self.model = frame;
+        self.globals = Globals::solve(&self.ch.sk, &self.pose);
+        self.anim.last = self.pose;
+        match self.person.as_mut() {
+            Some(b) => b.draw(&self.globals, &self.pose, false, frame, t),
+            None => Vec::new(),
+        }
+    }
+
     /// The veins under the hero's living skin.
     pub fn veins(&self) -> Option<crate::play::skin::VeinTable> {
         Some(self.person.as_ref()?.body.skin.as_ref()?.veins.clone())

@@ -21,6 +21,7 @@ pub mod enemies;
 pub mod fight;
 pub mod fx;
 pub mod melee;
+pub mod people;
 pub mod meshes;
 pub mod models;
 pub mod posing;
@@ -127,6 +128,9 @@ pub struct Combat {
     pub range: range::Range,
     pub fx: fx::Fx,
     enemy_meshes: posing::EnemyMeshes,
+    /// Raiders as people, once asked for, and who was drawn as one.
+    raiders: people::Raiders,
+    as_people: Vec<bool>,
     post_mesh: Arc<Mesh>,
     plate_mesh: Arc<Mesh>,
     fp_forearm: Arc<Mesh>,
@@ -233,6 +237,8 @@ impl Combat {
             range,
             fx: fx::Fx::default(),
             enemy_meshes: posing::EnemyMeshes::default(),
+            raiders: people::Raiders::default(),
+            as_people: Vec::new(),
             post_mesh: Arc::new(meshes::range_post()),
             plate_mesh: Arc::new(meshes::range_plate()),
             fp_forearm: Arc::new(meshes::fp_forearm()),
@@ -880,8 +886,12 @@ impl Combat {
                 e.duel.posture.apply_posture_damage(data.posture_damage);
                 e.take_hit(dmg, data.poise_damage as f32, facing)
             };
-            // knock back along the swing
-            e.vel += facing * data.spec.pushback_distance * 6.0;
+            // Raiders step back with the blow, drones are knocked.
+            if e.kind == EnemyKind::Drone {
+                e.vel += facing * data.spec.pushback_distance * 6.0;
+            } else {
+                e.reel(facing, 1.45, if sw.id.is_heavy() { 1.0 } else { 0.7 });
+            }
             self.melee.apply_hit_stop(hl.attacker_hitlag_ticks + data.spec.hitstop_frames as u32);
             ev.hit_stop_s = ev.hit_stop_s.max((hl.defender_hitlag_ticks + data.spec.hitstop_frames as u32) as f32 * DT);
             ev.camera_shake = ev.camera_shake.max(if sw.id.is_heavy() { 0.45 } else { 0.2 });
@@ -932,13 +942,36 @@ impl Combat {
         std::mem::take(&mut self.textured)
     }
 
+    /// Raiders become Persona people (plugin `persona-people`), built on a
+    /// worker thread.
+    pub fn use_persona_people(&mut self, seed: u64) {
+        let who = (0..self.enemies.len()).filter(|i| self.enemies[*i].kind == EnemyKind::Raider).collect();
+        self.raiders = people::Raiders::build(self.enemies.len(), who, seed);
+    }
+
+    /// The raiders who are near `eye`, as people. Call before [`Self::draws`],
+    /// which draws the rest.
+    pub fn draw_people(&mut self, eye: Vec3, world: &dyn WorldQuery, t: f32) -> Vec<DynDraw> {
+        let mut out = Vec::new();
+        self.raiders.poll(std::env::var_os("FP_WAIT_MODELS").is_some());
+        self.raiders.next_frame();
+        self.as_people = (0..self.enemies.len())
+            .map(|i| {
+                let e = &mut self.enemies[i];
+                e.kind == EnemyKind::Raider && (e.alive() || e.dead_time < 40.0) && self.raiders.draw(i, e, eye, world, t, &mut out)
+            })
+            .collect();
+        out
+    }
+
     /// Everything combat draws this frame: hostiles, the range, effects and
     /// (in first person) the viewmodel with arms.
     pub fn draws(&mut self, t: f32) -> Vec<DynDraw> {
         let mut out = Vec::new();
         self.textured.clear();
-        for e in &self.enemies {
-            if e.alive() || e.dead_time < 40.0 {
+        let drawn = std::mem::take(&mut self.as_people);
+        for (i, e) in self.enemies.iter().enumerate() {
+            if !drawn.get(i).is_some_and(|d| *d) && (e.alive() || e.dead_time < 40.0) {
                 self.enemy_meshes.draws(e, &mut out);
             }
         }

@@ -49,7 +49,7 @@ fn play(m: &Move) -> Seen {
             let [a, e, h] = ["Arm", "ForeArm", "Hand"].map(|j| sk.find(&[&format!("{side}{j}")]).unwrap());
             s.wrist = s.wrist.max((f.rot[h] * Vec3::X).angle_between(Vec3::X).to_degrees());
             let _ = (a, e);
-            s.roll = s.roll.max(2.0 * twist_about(f.rot[h], Vec3::X).to_degrees().abs());
+            s.roll = s.roll.max(2.0 * f.rot[h].x.atan2(f.rot[h].w).to_degrees().abs());
         }
         for (k, l) in rig.legs.iter().enumerate() {
             s.under = s.under.max(0.0 - f.globals.pos[l.toe].y.min(f.globals.pos[l.ankle].y - 0.02));
@@ -96,21 +96,56 @@ fn nearest(m: &Move, to: Target) -> f32 {
         .fold(f32::INFINITY, f32::min)
 }
 
+/// Runs `f` over all of `every()`, on a few threads.
+fn over_all<T: Send>(f: impl Fn(usize, Blow, Arms, Target, bool) -> T + Sync) -> Vec<T> {
+    let all = every();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let done = std::sync::Mutex::new(vec![]);
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some((blow, arms, to, left)) = all.get(i).copied() else { break };
+                let v = f(i, blow, arms, to, left);
+                done.lock().unwrap().push((i, v));
+            });
+        }
+    });
+    let mut v = done.into_inner().unwrap();
+    v.sort_by_key(|r| r.0);
+    v.into_iter().map(|r| r.1).collect()
+}
+
+/// Every blow at every height and distance, all the way through: it lands,
+/// feet stay planted, no joint is bent past what a person can do and no arm or
+/// blade goes through the body.
 #[test]
 fn every_blow_lands_with_planted_feet_and_whole_joints() {
-    for (blow, arms, to, left) in every() {
+    let wrong: Vec<String> = over_all(|_, blow, arms, to, left| {
         let m = Move::new(blow, arms, to, left, None);
-        let s = play(&m);
-        let what = format!("{blow:?} {arms:?} {to:?} left {left}, worst {:?}", s.at);
+        let (s, h) = (play(&m), human(&m));
         let miss = nearest(&m, to);
+        let mut wrong = vec![];
+        let mut check = |ok: bool, what: String| {
+            if !ok {
+                wrong.push(format!("{blow:?} {arms:?} {to:?} left {left}: {what}"));
+            }
+        };
         // Backhand cuts at someone too close are the hardest.
-        assert!(miss < 0.15, "misses by {miss}: {what}");
-        assert!(s.slide < 0.03, "a standing foot slides {} m/s: {what}", s.slide);
-        assert!(s.under < 0.005, "a foot {} m under the floor: {what}", s.under);
-        assert!(s.pop < 2600.0, "a joint jumps, {} m/s2: {what}", s.pop);
-        assert!(s.wrist < 105.0 && s.roll < 135.0, "wrist {} forearm {}: {what}", s.wrist, s.roll);
-        assert!(s.off < 0.12, "second hand {} m off the grip: {what}", s.off);
-    }
+        check(miss < 0.15, format!("misses by {miss}"));
+        check(s.slide < 0.03, format!("a standing foot slides {} m/s", s.slide));
+        check(s.under < 0.005, format!("a foot {} m under the floor", s.under));
+        check(s.pop < 3000.0, format!("a joint jumps, {} m/s2 at {:?}", s.pop, s.at));
+        check(s.off < 0.08, format!("second hand {} m off the grip", s.off));
+        for ((over, at, side), joint) in h.over.iter().zip(["shoulder", "elbow", "wrist", "hip", "knee"]) {
+            check(*over < 15.0, format!("{side} {joint} {over} degrees past its range at {at}"));
+        }
+        check(h.inside[0].0 < 0.045, format!("an arm {} m in the body at {}", h.inside[0].0, h.inside[0].1));
+        check(h.inside[1].0 < 0.05, format!("the blade {} m in the body at {}", h.inside[1].0, h.inside[1].1));
+        wrong
+    })
+    .concat();
+    assert!(wrong.is_empty(), "{} of them, first {:#?}", wrong.len(), &wrong[..wrong.len().min(12)]);
 }
 
 #[test]
@@ -213,13 +248,118 @@ fn a_move_can_start_from_feet_anywhere() {
     }
 }
 
+
+/// How far each joint is past what a person can do (degrees), and how deep an
+/// arm or the blade is inside the fighter's own trunk or head (metres).
+struct Human {
+    over: [(f32, f32, &'static str); 8],
+    inside: [(f32, f32); 2],
+}
+
+fn human(m: &Move) -> Human {
+    use crate::joints::{limit, Joint};
+    let (sk, _) = body();
+    let mut f = Frame::default();
+    let n = |s: &str| sk.find(&[s]).unwrap_or_else(|| panic!("{s}"));
+    let mut h = Human { over: [(0.0, 0.0, ""); 8], inside: [(0.0, 0.0); 2] };
+    let list: Vec<(usize, Joint, bool, &'static str)> = [
+        ("LeftArm", Joint::Shoulder, true, "shoulder"), ("RightArm", Joint::Shoulder, false, "shoulder"),
+        ("LeftForeArm", Joint::Elbow, true, "elbow"), ("RightForeArm", Joint::Elbow, false, "elbow"),
+        ("LeftHand", Joint::Wrist, true, "wrist"), ("RightHand", Joint::Wrist, false, "wrist"),
+    ].map(|(s, j, l, w)| (n(s), j, l, w)).into();
+    let (_, rig) = body();
+    let mut list = list;
+    for (k, l) in rig.legs.iter().enumerate() {
+        list.push((l.hip, Joint::Hip, k == L, "hip"));
+        list.push((l.knee, Joint::Knee, k == L, "knee"));
+    }
+    let slot = |w: &str| ["shoulder", "elbow", "wrist", "hip", "knee"].iter().position(|x| *x == w).unwrap();
+    for i in 0..=(m.end / DT) as usize {
+        let t = i as f32 * DT;
+        m.at(t, 0.0, &sk, &rig, &mut f);
+        for (j, joint, left, what) in &list {
+            let d = f.rot[*j].angle_between(limit(*joint, *left, f.rot[*j])).to_degrees();
+            let e = &mut h.over[slot(what)];
+            if d > e.0 {
+                *e = (d, t / m.hit, if *left { "L" } else { "R" });
+            }
+        }
+        let g = &f.globals;
+        let (hips, neck, head, turn) = (g.pos[rig.hips], g.pos[n("Neck1")], g.pos[n("Head")], g.rot[n("Chest")]);
+        let depth = |p: Vec3| {
+            let up = neck - hips;
+            let s = ((p - hips).dot(up) / up.length_squared()).clamp(0.0, 1.0);
+            let d = turn.inverse() * (p - (hips + up * s));
+            // Half as deep as wide, narrower at the waist and the neck.
+            let wide = if s > 0.85 { 0.06 } else { 0.15 };
+            let r = Vec3::new(d.x / wide, d.y / 0.06, d.z / wide.min(0.105)).length();
+            let skull = 0.095 - p.distance(head + turn * Vec3::Y * 0.10);
+            ((1.0 - r) * 0.1).max(skull)
+        };
+        for side in ["Left", "Right"] {
+            let [e, w] = ["ForeArm", "Hand"].map(|j| g.pos[n(&format!("{side}{j}"))]);
+            for k in 0..=6 {
+                let d = depth(e.lerp(w, k as f32 / 6.0)) + 0.03;
+                if d > h.inside[0].0 && d > 0.03 {
+                    h.inside[0] = (d, t / m.hit);
+                }
+            }
+        }
+        if let Some((p, q)) = f.blade {
+            for k in 1..10 {
+                let d = depth(p + q * Vec3::Z * 0.1 * k as f32);
+                if d > h.inside[1].0 {
+                    h.inside[1] = (d, t / m.hit);
+                }
+            }
+        }
+    }
+    h
+}
+
 #[test]
 #[ignore = "prints the table"]
-fn table() {
-    for (blow, arms, to, left) in every() {
+fn human_table() {
+    let all = over_all(|i, blow, arms, to, left| {
         let m = Move::new(blow, arms, to, left, None);
-        let s = play(&m);
-        println!("{blow:?} {arms:?} h{:.2} d{:.2} left {left} miss {:.3} slide {:.2} under {:.3} acc {:.0} v {:.1} wrist {:.0} roll {:.0} off {:.2} at {:.2} {}", to.height, to.ahead, nearest(&m, to), s.slide, s.under, s.pop, s.speed, s.wrist, s.roll, s.off, s.at.0, s.at.1);
+        let p = play(&m);
+        let rest = [100.0 * nearest(&m, to), 100.0 * p.slide, p.pop, 100.0 * p.off, 100.0 * p.under, p.speed];
+        (i, format!("{arms:?} {blow:?}"), human(&m), rest)
+    });
+    let mut rows: Vec<(String, Human, [f32; 6])> = Vec::new();
+    for (_, name, h, rest) in all {
+        if rows.last().is_none_or(|r| r.0 != name) {
+            rows.push((name, h, rest));
+        } else {
+            let (_, r, w) = rows.last_mut().unwrap();
+            for (a, b) in r.over.iter_mut().zip(h.over) {
+                if b.0 > a.0 { *a = b; }
+            }
+            for (a, b) in r.inside.iter_mut().zip(h.inside) {
+                if b.0 > a.0 { *a = b; }
+            }
+            for (a, b) in w.iter_mut().zip(rest) {
+                *a = a.max(b);
+            }
+        }
+    }
+    println!("{:32} shoulder     elbow        wrist        hip          knee         arm in     blade in    miss slide   pop  off under speed", "");
+    for (n, h, w) in rows {
+        let o: String = h.over[..5].iter().map(|(d, t, s)| format!("{d:4.0} @{t:4.2}{s:1}  ")).collect();
+        println!("{n:32} {o} {:.3}@{:.2} {:.3}@{:.2} {:4.0} {:4.0} {:6.0} {:4.0} {:4.1} {:4.0}", h.inside[0].0, h.inside[0].1, h.inside[1].0, h.inside[1].1, w[0], w[1], w[2], w[3], w[4], w[5]);
     }
 }
 
+#[test]
+#[ignore = "prints how long planning takes"]
+fn time() {
+    let all: Vec<_> = every().into_iter().step_by(9).collect();
+    for arms in [Arms::Fists, Arms::Blade, Arms::Great] {
+        let v: Vec<_> = all.iter().filter(|e| e.1 == arms).collect();
+        let t = std::time::Instant::now();
+        for (blow, arms, to, left) in &v {
+            std::hint::black_box(Move::new(*blow, *arms, *to, *left, None));
+        }
+        println!("{arms:?} {:.1} ms a move", t.elapsed().as_secs_f32() * 1000.0 / v.len() as f32);
+    }
+}

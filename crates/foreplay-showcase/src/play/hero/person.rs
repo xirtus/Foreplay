@@ -169,6 +169,13 @@ impl PersonBody {
         self.joints[j].and_then(|b| self.pose.pos.get(b)).copied()
     }
 
+    /// How the person's joint `j` of the rig is turned against joint `from`,
+    /// both from rest.
+    pub fn turn(&self, from: usize, j: usize) -> Option<Quat> {
+        let w = |j: usize| self.joints[j].and_then(|b| self.pose.world.get(b)).copied();
+        Some((w(from)?.inverse() * w(j)?).normalize())
+    }
+
     /// Between the eyes, in character space.
     pub fn eyes(&self) -> Option<Vec3> {
         Some(self.body.eyes(*self.pose.pos.get(self.skull)?, self.pose.world[self.skull]))

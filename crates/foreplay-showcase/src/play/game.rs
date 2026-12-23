@@ -479,6 +479,7 @@ impl IslandGame {
         if let Some(c) = self.alive.crowd.as_mut() {
             c.use_persona_people(7);
         }
+        self.combat.use_persona_people(11);
     }
 
     pub fn new(scene: Arc<Scene>, spawn: &str) -> Self {
@@ -1561,6 +1562,7 @@ impl Game for IslandGame {
         self.rpg.set_camera(eye);
         draws.extend(self.rpg.draws(t));
         textured.extend(self.rpg.textured());
+        draws.extend(self.combat.draw_people(eye, &world, t));
         draws.extend(self.combat.draws(t));
         textured.extend(self.combat.take_textured());
         // rain wets everything out in the open (people, cars) at least as

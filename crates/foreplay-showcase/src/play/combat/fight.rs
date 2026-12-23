@@ -51,6 +51,8 @@ pub struct Fighter {
     pub feet: Option<Feet>,
     /// Size of the body against the 1.75 m the moves are written for.
     pub scale: f32,
+    /// Ticks of wind-up, landing and recovery, when they are not the player's.
+    pub pace: Option<[f32; 3]>,
     pub cue: Option<Cue>,
     doing: Doing,
     left_leads: bool,
@@ -60,7 +62,7 @@ pub struct Fighter {
 
 impl Default for Fighter {
     fn default() -> Self {
-        Self { feet: None, scale: 1.0, cue: None, doing: Doing::Ready, left_leads: true, ready: 0.0, serial: 0 }
+        Self { feet: None, scale: 1.0, pace: None, cue: None, doing: Doing::Ready, left_leads: true, ready: 0.0, serial: 0 }
     }
 }
 
@@ -156,6 +158,16 @@ impl Fighter {
         self.ready = READY;
     }
 
+    /// A fighter whose blows take `pace` ticks to wind up, land and recover.
+    pub fn paced(pace: [f32; 3]) -> Self {
+        Self { pace: Some(pace), ..Self::default() }
+    }
+
+    /// Someone is close: the guard stays up.
+    pub fn keep_ready(&mut self) {
+        self.ready = READY;
+    }
+
     /// Is a move under way that owns the legs?
     pub fn acting(&self) -> bool {
         self.cue.as_ref().is_some_and(|c| !c.guard)
@@ -210,8 +222,10 @@ impl Fighter {
         c.time = match (doing, swing, dodge) {
             _ if frozen => was,
             (Doing::Attack, Some((id, tick)), _) => {
-                let s = weapon_data(arms, id).spec;
-                let (up, on, back) = (s.startup_frames as f32 * 2.0, s.active_frames as f32 * 2.0, s.recovery_frames as f32 * 2.0);
+                let [up, on, back] = self.pace.unwrap_or_else(|| {
+                    let s = weapon_data(arms, id).spec;
+                    [s.startup_frames, s.active_frames, s.recovery_frames].map(|f| f as f32 * 2.0)
+                });
                 let t = tick as f32 + 1.0;
                 c.play.beat(t / up, (t - up) / on, (t - up - on) / back)
             }

@@ -166,7 +166,10 @@ pub fn limit(joint: Joint, left: bool, turn: Quat) -> Quat {
     let spun = swing.inverse() * turn;
     let spin = 2.0 * Vec3::new(spun.x, spun.y, spun.z).dot(r.bone).atan2(spun.w);
     let spin = if spin > std::f32::consts::PI { spin - std::f32::consts::TAU } else if spin < -std::f32::consts::PI { spin + std::f32::consts::TAU } else { spin };
-    let held_spin = soft_limit(spin, 0.85 * r.spin, 0.15 * r.spin);
+    // An arm held out in front hangs its elbow, a quarter turn from the T-pose's
+    // way: the middle of its range moves there with it.
+    let mid = if joint == Joint::Shoulder { -0.87 * way.z.max(0.0) * out.x } else { 0.0 };
+    let held_spin = mid + soft_limit(spin - mid, 0.85 * r.spin, 0.15 * r.spin);
     let held_way = if joint == Joint::Shoulder {
         shoulder(way, out)
     } else {
@@ -176,25 +179,29 @@ pub fn limit(joint: Joint, left: bool, turn: Quat) -> Quat {
         let (f, l) = (within(fold, r.folds), within(lean, r.leans));
         if f == fold && l == lean { way } else { (r.bone * f.cos() + r.fold * f.sin()) * l.cos() + side * l.sin() }
     };
-    if held_way == way && held_spin == spin {
+    if held_way == way && (held_spin - spin).abs() < 1e-6 {
         return turn;
     }
     (Quat::from_rotation_arc(r.bone, held_way) * Quat::from_axis_angle(r.bone, held_spin)).normalize()
 }
 
 /// An upper arm goes up and down freely, back about 55° and across the chest
-/// about 50° past straight ahead or straight down.
+/// about 50° past straight ahead. The nearer it is to straight up or down, the
+/// less its heading matters.
 fn shoulder(way: Vec3, out: Vec3) -> Vec3 {
-    let (mut x, y, mut z) = (way.dot(out), way.y, way.z);
-    let back = within(z.clamp(-1.0, 1.0).asin(), [0.96, 2.0]).sin();
-    if back != z {
-        z = back;
-        x = (1.0 - y * y - z * z).max(0.0).sqrt().copysign(x.max(0.0));
+    const MIDDLE: f32 = 0.74;
+    const EACH: f32 = 1.70;
+    let (x, z) = (way.dot(out), way.z);
+    let flat = x.hypot(z);
+    let most = EACH / flat.max(1e-3);
+    if most >= std::f32::consts::PI {
+        return way;
     }
-    let across = within(x.clamp(-1.0, 1.0).asin(), [0.87, 2.0]).sin();
-    if across != x {
-        x = across;
-        z = (1.0 - y * y - x * x).max(0.0).sqrt().copysign(z);
+    let heading = (z.atan2(x) - MIDDLE + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+    let held = soft_limit(heading, 0.85 * most, 0.15 * most);
+    if held == heading {
+        return way;
     }
-    (out * x + Vec3::Y * y + Vec3::Z * z).normalize_or(way)
+    let (s, c) = (held + MIDDLE).sin_cos();
+    out * (flat * c) + Vec3::Y * way.y + Vec3::Z * (flat * s)
 }
