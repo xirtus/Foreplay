@@ -115,22 +115,27 @@ fn outside(s: &Scene) -> Outside {
             axes.z_axis = -axes.z_axis;
         }
         let center = down(col(0) * mid.x + col(1) * mid.y + col(2) * mid.z + col(3));
-        let half = half * scale;
+        // boards and mortar panels are sheets without thickness
+        let half = (half * scale).max(Vec3::splat(0.006));
         let m = s.protos[i.proto as usize].material;
         let mut dims = half.to_array();
         dims.sort_by(f32::total_cmp);
-        // rings round the house and sheets behind whole walls cannot fall as one box
-        if m == mat::DARK || (dims[2] > 1.4 && dims[1] > 0.6) {
+        // the block that keeps light out, the cores of the chimneys and the floor of the front area
+        if matches!(m, mat::DARK | mat::MORTAR | mat::PAVING) && dims[2] > 1.4 && dims[1] > 0.6 {
             o.whole.push(k);
             continue;
         }
         let (material, paint) = match m {
             mat::BRICK | mat::RUBBED => (Material::Brick, BARE),
             mat::SLATE => (Material::Slate, BARE),
-            mat::STONE | mat::PAVING | mat::SETT | mat::MORTAR => (Material::Concrete, [0.42, 0.38, 0.31]),
+            // thin panels: they crumble when they are hit, as mortar does
+            mat::MORTAR => (Material::Drywall, [0.36, 0.33, 0.28]),
+            mat::STONE | mat::PAVING | mat::SETT => (Material::Concrete, [0.42, 0.38, 0.31]),
             mat::JOINERY => (Material::Timber, [0.56, 0.545, 0.50]),
             mat::DOOR => (Material::Timber, [0.006, 0.017, 0.040]),
             mat::TIMBER => (Material::Timber, BARE),
+            // boards under the slates
+            mat::DARK => (Material::Osb, BARE),
             mat::GLASS => (Material::Glass, BARE),
             mat::CLAY => (Material::Ceramic, [0.33, 0.18, 0.10]),
             _ => (Material::Steel, [0.03, 0.03, 0.033]),

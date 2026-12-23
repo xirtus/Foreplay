@@ -31,9 +31,9 @@ Buildings made of what buildings are made of, so they can be lived in and taken 
 # the studio: click to select, click again for the larger thing, drag to turn, scroll to come closer
 cargo run --release -p foreplay-hometown --features app --bin hometown-studio -- --usage townhouse
 cargo run --release -p foreplay-hometown --features brickwork,collapse --example townhouse_smash -- --every 24
-cargo run --release -p foreplay-hometown --features render,collapse --bin hometown -- --view street --view cut
-cargo run --release -p foreplay-hometown --features render,collapse --bin hometown -- --usage office --storeys 4 --view room:bathroom
-cargo run --release -p foreplay-hometown --features render,collapse --bin hometown -- --film arm --frames 180 --every 2
+cargo run --release -p foreplay-hometown --features brickwork,collapse --bin hometown -- --view street --view cut
+cargo run --release -p foreplay-hometown --features brickwork,collapse --bin hometown -- --usage office --storeys 4 --view room:bathroom
+cargo run --release -p foreplay-hometown --features brickwork,collapse --bin hometown -- --film arm --frames 180 --every 2
 # also: --film giant, --film quake, --film fire
 cargo test --release -p foreplay-hometown --features studio
 ```

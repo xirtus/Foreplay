@@ -38,7 +38,8 @@ fn modules(width: f64) -> u32 {
 fn bays(modules: u32) -> Vec<f64> {
     let w = f64::from(modules) * MODULE + 0.215;
     let gaps = ((w - 2.64) / 2.33).round().max(1.0);
-    (0..=gaps as usize).map(|i| 1.32 + (w - 2.64) * i as f64 / gaps).collect()
+    // set out to the centimetre, as a bricklayer would
+    (0..=gaps as usize).map(|i| ((1.32 + (w - 2.64) * i as f64 / gaps) * 100.0).round() / 100.0).collect()
 }
 
 /// The front of a planned town house.

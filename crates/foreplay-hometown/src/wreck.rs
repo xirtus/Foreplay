@@ -30,6 +30,14 @@ const BUSY: usize = 5000;
 /// Radians and metres that a part of the standing structure may be out of its place.
 const SWING: f32 = 0.16;
 const STRAY: f32 = 0.35;
+/// How far a piece pressed into the lawn comes up again in a step.
+const LIFT: f32 = 0.012;
+/// Share of its speed with which a falling piece may bounce, and the speed, m/s, that anything may
+/// get upwards from a push.
+const BOUNCE: f32 = 0.25;
+const HOP: f32 = 1.2;
+/// Speed, m/s, that a push may give in one step to what no limb touches.
+const SHOVE: f32 = 4.0;
 
 /// Something that happened in a step, for dust, sparks and sound.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -78,6 +86,9 @@ struct Body {
     settled: bool,
     /// How it moved a step ago, and whether bricks or slates hang on it.
     was: (Vec3, Vec3),
+    /// Its speed and place after the last step.
+    before: Vec3,
+    place: (Quat, Vec3),
     faced: bool,
 }
 
@@ -146,6 +157,13 @@ fn carries(p: &Part) -> bool {
 /// Too light or soft to stop anything.
 fn flimsy(p: &Part) -> bool {
     matches!(p.kind, PartKind::Wire | PartKind::Wrap | PartKind::Insulation | PartKind::Hanger | PartKind::Facing)
+}
+
+/// Whether a place is where a limb may touch it.
+fn near(l: &Limb, at: Vec3) -> bool {
+    let ab = l.b - l.a;
+    let on = l.a + ab * ((at - l.a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
+    on.distance_squared(at) < (l.radius + 1.0).powi(2)
 }
 
 /// Small bits hit the ground, the building and big pieces, but not each other.
@@ -423,7 +441,8 @@ impl Wreck {
         w.integration_parameters.normalized_max_corrective_velocity = 1.5;
         w.integration_parameters.num_solver_iterations = 4;
         // the ground: rapier's height fields are Y up
-        let (n, step) = (321usize, 0.5f32);
+        // land laid out by hand has kerbs and pits, and is small
+        let (n, step) = if self.ground.shape.is_some() { (501usize, 0.16f32) } else { (321, 0.5) };
         let (from, z) = self.ground.grid(n, step);
         let side = (n - 1) as f32 * step;
         let heights = r3d::Array2::from_fn(n, n, |i, j| z[(n - 1 - i) * n + j]);
@@ -455,7 +474,9 @@ impl Wreck {
         match self.bodies.get(body as usize) {
             Some(Some(b)) => {
                 let rb = &self.world.bodies[b.handle];
-                rb.linvel() + rb.angvel().cross(at - rb.center_of_mass())
+                // a piece made in this very step has no middle yet
+                let arm = if rb.mass() > 0.0 { at - rb.center_of_mass() } else { Vec3::ZERO };
+                rb.linvel() + rb.angvel().cross(arm)
             }
             _ => Vec3::ZERO,
         }
@@ -498,8 +519,8 @@ impl Wreck {
                     m += k;
                 }
             }
-            q = Quat::from_scaled_axis(turn / m);
-            t = com + off / m - q * com;
+            q = Quat::from_scaled_axis((turn / m).clamp_length_max(SWING * 1.5));
+            t = com + (off / m).clamp_length_max(STRAY) - q * com;
             w = (spin / m).clamp_length_max(3.0);
             (p / m).clamp_length_max(6.0)
         } else { self.velocity_at(from, q * com + t) };
@@ -526,8 +547,12 @@ impl Wreck {
                 self.collider[k] = Some(self.world.insert_collider(c, Some(handle)));
             }
         }
+        // a part moves with one piece only, or the two would tug it to and fro
+        if let Some(Some(b)) = self.bodies.get_mut(from as usize) {
+            b.parts.retain(|&i| self.body_of[i as usize] == from);
+        }
         let faced = parts.len() > 1 && parts.iter().any(|&i| self.rest[i as usize].kind == PartKind::Facing);
-        self.bodies.push(Some(Body { handle, parts, proved: 0.0, still: 0, settled: false, was: (v, w), faced }));
+        self.bodies.push(Some(Body { handle, parts, proved: 0.0, still: 0, settled: false, was: (v, w), before: v, place: (q, t), faced }));
     }
 
     /// Everything that hangs on `i`, and `i`.
@@ -714,6 +739,12 @@ impl Wreck {
         &self.joints
     }
 
+    /// Something solid that is not part of the building and never moves, such as the house next door.
+    pub fn add_block(&mut self, center: Vec3, half: Vec3) {
+        let shape = r3d::ColliderBuilder::cuboid(half.x, half.y, half.z).translation(center).friction(0.7);
+        self.world.insert_collider(shape, None);
+    }
+
     /// Lets a limb take part from now on.
     pub fn add_limb(&mut self, l: Limb) -> usize {
         let mid = (l.a + l.b) * 0.5;
@@ -743,8 +774,8 @@ impl Wreck {
         self.contact[part as usize] += f;
     }
 
-    /// Lets settled pieces inside a box move again.
-    fn stir(&mut self, lo: Vec3, hi: Vec3) {
+    /// Lets settled pieces inside a box move again, for when what they lie on is about to go.
+    pub fn stir(&mut self, lo: Vec3, hi: Vec3) {
         for b in self.bodies.iter_mut().flatten().filter(|b| b.settled) {
             let near = b.parts.iter().any(|&i| {
                 let c = self.parts[i as usize].center;
@@ -900,7 +931,7 @@ impl Wreck {
             self.tally.awake += 1;
             let c = rb.center_of_mass();
             let ground = self.ground.height(c.x, c.y);
-            if c.z < ground - 0.25 {
+            if c.z < ground - 0.25 && c.z < self.ground.lowest_near(c.x, c.y) - 0.25 {
                 // slipped through the lawn: put it back on top
                 let up = Vec3::Z * (ground + 0.2 - c.z);
                 let handle = b.handle;
@@ -915,10 +946,32 @@ impl Wreck {
                 let v = rb.linvel().clamp_length_max(FASTEST * 0.6);
                 self.world.bodies[b.handle].set_linvel(v, true);
             }
+            let struck = shake != Vec3::ZERO || self.limbs.iter().any(|(l, _)| near(l, c));
+            // a lump that wakes up wedged between others can be flung a metre in one step: it is
+            // put back and may only creep out
+            let rb = &self.world.bodies[b.handle];
+            let dt = self.solver.dt;
+            let (q0, t0) = b.place;
+            let mid = rb.position().rotation.inverse() * (c - rb.position().translation);
+            let from = q0 * mid + t0;
+            let far = b.before.length() * 1.2 + SHOVE;
+            let handle = b.handle;
+            if !struck && c.distance_squared(from) > (far * dt).powi(2) {
+                let v = rb.linvel().clamp_length_max(far * 0.5);
+                let rb = &mut self.world.bodies[handle];
+                rb.set_position(r3d::Pose::from_parts(t0 + v * dt, q0), true);
+                rb.set_linvel(v, true);
+            }
+            // a blow from a limb throws things up; what falls on a heap or wakes in it must not leap
+            let v = self.world.bodies[b.handle].linvel();
+            let most = b.before.z.max(b.before.length() * BOUNCE).max(HOP);
+            if v.z > most && !struck {
+                self.world.bodies[b.handle].set_linvel(v.with_z(most), true);
+            }
             let rb = &self.world.bodies[b.handle];
             let calm = rb.linvel().length_squared() < 0.04 && rb.angvel().length_squared() < 0.09;
             let (q, t) = (rb.position().rotation, rb.position().translation);
-            let mut sunk = 0.0f32;
+            let (mut sunk, mut arm) = (0.0f32, 0.0f32);
             if b.faced {
                 self.jolt(id);
             }
@@ -928,17 +981,31 @@ impl Wreck {
                 p.center = q * r.center + t;
                 p.rotation = q * r.rotation;
                 self.changed[i as usize] = true;
-                sunk = sunk.max(self.ground.height(p.center.x, p.center.y) - p.center.z);
+                arm = arm.max(r.half.max_element());
+                if b.parts.len() > 1 {
+                    arm = arm.max(p.center.distance(c));
+                }
+                let deep = self.ground.height(p.center.x, p.center.y) - p.center.z;
+                if deep > sunk.max(0.4) {
+                    sunk = sunk.max(self.ground.lowest_near(p.center.x, p.center.y) - p.center.z);
+                }
+            }
+            let spin = self.world.bodies[b.handle].angvel();
+            if spin.length() * arm > FASTEST * 0.6 {
+                self.world.bodies[b.handle].set_angvel(spin.clamp_length_max(FASTEST * 0.6 / arm), true);
             }
             if sunk > 0.4 {
                 // one end of something long, such as a run of wire, was pressed into the lawn: it
                 // comes up again bit by bit
                 let rb = &mut self.world.bodies[b.handle];
-                rb.set_position(r3d::Pose::from_parts(t + Vec3::Z * (sunk - 0.2).min(0.12), q), true);
+                rb.set_position(r3d::Pose::from_parts(t + Vec3::Z * (sunk - 0.2).min(LIFT), q), true);
                 let v = rb.linvel();
                 rb.set_linvel(v.with_z(v.z.max(0.0)), true);
             }
             if let Some(b) = &mut self.bodies[id] {
+                let rb = &self.world.bodies[b.handle];
+                b.before = rb.linvel();
+                b.place = (rb.position().rotation, rb.position().translation);
                 b.still = if calm { b.still + 1 } else { 0 };
                 if b.still > 40 && shake == Vec3::ZERO {
                     b.settled = true;
@@ -1444,6 +1511,13 @@ impl Wreck {
             }
         }
         out
+    }
+
+    /// Parts that more than one loose piece claims to carry.
+    #[cfg(test)]
+    pub(crate) fn shared_parts(&self) -> usize {
+        let mut seen = std::collections::HashSet::new();
+        self.bodies.iter().flatten().flat_map(|b| &b.parts).filter(|&&i| !seen.insert(i)).count()
     }
 
     /// True while a part still belongs to the standing building.

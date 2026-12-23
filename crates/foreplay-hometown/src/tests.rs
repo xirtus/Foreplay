@@ -504,4 +504,5 @@ fn bricks_drop_off_what_falls() {
     }
     let loose = (t.inner..w.parts.len()).filter(|&i| !w.gone[i] && !w.stands(i as u32)).count();
     assert!(loose > 200, "{loose} bricks came off");
+    assert_eq!(w.shared_parts(), 0, "a part moves with one piece only");
 }
