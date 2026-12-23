@@ -1401,8 +1401,7 @@ fn pending_built_layer_has_no_unreferenced_vertices() {
 }
 
 #[test]
-#[ignore = "PENDING: 54 interior rim/collar edges are traversed in the same direction by both triangles"]
-fn pending_built_layer_winding_is_consistent() {
+fn built_layer_winding_is_consistent() {
     let g = baseline();
     let t = topology(&g.layer_tri, g.layer_pos.len());
     eprintln!(

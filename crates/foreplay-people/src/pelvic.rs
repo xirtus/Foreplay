@@ -745,6 +745,60 @@ fn push_tri_toward(layer: &mut Layer, a: u32, b: u32, c: u32, toward: [f32; 3]) 
     }
 }
 
+/// Make every shared edge in the layer traversed in opposite directions by
+/// its two triangles, anchored on the height-field sheet (whose rows are
+/// wound front-facing, +z). `push_tri_toward` chooses each collar/throat
+/// quad's winding from one point independently, so a quad whose normal flips
+/// sign against that point ends up inconsistently wound. A BFS over the
+/// edge-adjacency graph repairs the winding without moving geometry.
+fn orient_layer_consistently(triangles: &mut [[u32; 3]], grid_verts: usize) {
+    use std::collections::{HashMap, VecDeque};
+    let mut edge: HashMap<(u32, u32), Vec<(usize, bool)>> = HashMap::new();
+    for (ti, t) in triangles.iter().enumerate() {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            let (lo, hi, fwd) = if a < b { (a, b, true) } else { (b, a, false) };
+            edge.entry((lo, hi)).or_default().push((ti, fwd));
+        }
+    }
+    let mut adjacency: Vec<Vec<(usize, bool)>> = vec![Vec::new(); triangles.len()];
+    for uses in edge.values() {
+        if let [(x, fx), (y, fy)] = uses[..] {
+            // Same traversal direction on the shared edge => exactly one of
+            // the two triangles must be flipped.
+            let differ = fx == fy;
+            adjacency[x].push((y, differ));
+            adjacency[y].push((x, differ));
+        }
+    }
+    let mut flip = vec![false; triangles.len()];
+    let mut seen = vec![false; triangles.len()];
+    let mut queue: VecDeque<usize> = VecDeque::new();
+    // Multi-source from the untouched grid sheet so its established +z front
+    // orientation is the reference and can never be inverted here.
+    for (ti, t) in triangles.iter().enumerate() {
+        if t.iter().all(|&v| (v as usize) < grid_verts) {
+            seen[ti] = true;
+            queue.push_back(ti);
+        }
+    }
+    while let Some(ti) = queue.pop_front() {
+        for &(nb, differ) in &adjacency[ti] {
+            if seen[nb] {
+                continue;
+            }
+            seen[nb] = true;
+            flip[nb] = flip[ti] ^ differ;
+            queue.push_back(nb);
+        }
+    }
+    for (ti, t) in triangles.iter_mut().enumerate() {
+        if flip[ti] {
+            t.swap(1, 2);
+        }
+    }
+}
+
 struct Layer {
     rest_positions: Vec<[f32; 3]>,
     triangles: Vec<[u32; 3]>,
@@ -1323,6 +1377,12 @@ impl PelvicAnatomy {
             prev_ids = ids;
             tint_shade *= 0.80;
         }
+
+        // Per-quad "face toward" winding is only local; glue the collar and
+        // throat rings to the height field's established +z orientation so
+        // shared edges never disagree. (The throat's own back-facing is a
+        // geometry issue: its canal-axis rings cross the front sheet.)
+        orient_layer_consistently(&mut layer.triangles, NX * NY);
 
         // Body-skin triangles beneath the aperture (hidden by Person::mesh).
         for (ti, t) in tris.iter().enumerate() {
