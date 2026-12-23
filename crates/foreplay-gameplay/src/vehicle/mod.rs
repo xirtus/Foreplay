@@ -286,6 +286,8 @@ pub struct Vehicle {
     /// How cars leave a hard crash with each other: 0 as the metal alone has it, 1 like in a film,
     /// the corner that was hit thrown into the air.
     pub drama: f32,
+    /// Nobody looks at it closely: its metal is followed in coarser steps when it crashes.
+    pub far: bool,
     pub time: f32,
     shift_timer: f32,
     target_gear: i8,
@@ -459,6 +461,7 @@ impl Vehicle {
             airborne_time: 0.0,
             trauma: 0.0,
             drama: 0.6,
+            far: false,
             time: 0.0,
             shift_timer: 0.0,
             target_gear: 1,

@@ -200,6 +200,19 @@ fn rotate_pose(p: vec3<f32>, q: vec4<f32>) -> vec3<f32> {
     let x = 2.0*cross(q.xyz,p);
     return p+q.w*x+cross(q.xyz,x);
 }
+// An animal: four bones, each with its weight, counted from the first of its own.
+fn animal_value(v: Vertex, value: vec3<f32>, point: bool) -> vec3<f32> {
+    var sum = vec3(0.0);
+    var all = 0.0;
+    for (var i=0u;i<4u;i++) {
+        let w = f32((v.skin.y>>(8u*i))&255u);
+        if w == 0.0 { continue; }
+        let bone = hornbeam_poses[v.hinge_axis+((v.skin.x>>(8u*i))&255u)];
+        sum += w*(rotate_pose(value,bone.rotation)+select(vec3(0.0),bone.translation.xyz,point));
+        all += w;
+    }
+    return sum/max(all,1.0e-4);
+}
 fn skinned_value(v: Vertex, value: vec3<f32>, point: bool) -> vec3<f32> {
     if v.skin.x == 0u { return value; }
     let first = v.skin.x&65535u;
@@ -249,6 +262,7 @@ fn wind(v: Vertex) -> vec3<f32> {
         }
         return (frame.k10[v.skin.x]*vec4(p,1.0)).xyz;
     }
+    if v.surface == 77u || v.surface == 78u { return animal_value(v,v.position,true); }
     if v.surface == 61u {
         return v.position + vec3(0.0,mud_wave(v).x,0.0);
     }
@@ -324,6 +338,8 @@ fn masked(uv: vec2<f32>, surface: u32) -> bool {
     let k10 = v.surface == 64u || v.surface == 65u;
     if k10 {
         normal = (frame.k10[v.skin.x]*vec4(normal,0.0)).xyz;
+    } else if v.surface == 77u || v.surface == 78u {
+        normal = animal_value(v,normal,false);
     } else {
         normal = skinned_value(v,normal,false);
     }
@@ -336,6 +352,8 @@ fn masked(uv: vec2<f32>, surface: u32) -> bool {
         wood = v.hinge.xy;
         wood_axis = vec3<f32>(vec3<u32>(v.hinge_axis,v.hinge_axis>>10u,v.hinge_axis>>20u)
             & vec3(1023u)) / 1023.0;
+    } else if v.surface == 77u {
+        wood_axis = v.hinge;
     } else if v.surface == 76u || v.surface == 5u {
         wood = v.hinge.xy;
         wood_axis.x = select(wood_axis.x,v.hinge.z,v.surface == 5u);
@@ -1231,6 +1249,54 @@ fn receiver_texel(shaded: vec3<f32>, shape: vec3<f32>, surface: u32) -> vec4<f32
     let q = floor((oct_in(shape)*0.5+0.5)*4095.0+0.5);
     return vec4(oct_in(shaded),q.x+4096.0*q.y,receiver_kind(surface));
 }
+// Short hair: noise drawn out along the way the hair lies, so that it runs in
+// streaks without ever needing coordinates on the skin.
+// The shadow map is too coarse for the place where a hoof meets the ground, so
+// that is darkened here, and so is the ground under one that lies down.
+fn animal_contact(p: vec3<f32>, n: vec3<f32>) -> f32 {
+    var dark = 0.0;
+    let first = u32(frame.wind.y);
+    for (var i=0u;i<u32(frame.wind.z);i++) {
+        let body = hornbeam_poses[first+i*3u];
+        let d = p-body.rotation.xyz;
+        if dot(d,d) > 2.6 { continue; }
+        let way = body.translation.xy;
+        let along = dot(d.xz,way);
+        let across = dot(d.xz,vec2(way.y,-way.x));
+        let down = body.rotation.w;
+        let under = exp(-along*along*2.7-across*across*mix(9.0,15.0,down))*exp(-abs(d.y)*3.0);
+        dark = max(dark,under*mix(0.24,0.72,down)*max(n.y,0.0));
+        for (var k=1u;k<3u;k++) {
+            let pair = hornbeam_poses[first+i*3u+k];
+            let a = p-pair.rotation.xyz;
+            let b = p-pair.translation.xyz;
+            dark = max(dark,0.66*exp(-dot(a,a)*230.0)*(1.0-down));
+            dark = max(dark,0.66*exp(-dot(b,b)*230.0)*(1.0-down));
+        }
+    }
+    return 1.0-dark;
+}
+fn combed(p: vec3<f32>, grain: vec3<f32>, per_m: f32, long: f32) -> f32 {
+    var sum = 0.0;
+    for (var i=-2;i<=2;i++) {
+        sum += grain_noise((p+grain*(f32(i)*0.25*long))*per_m);
+    }
+    return clamp((sum*0.2-0.5)*2.0+0.5,0.0,1.0);
+}
+fn coat_material(v: Pixel, face: vec3<f32>, footprint: f32) -> Material {
+    let hair = smoothstep(0.0,0.006,v.uv.y);
+    let grain = normalize(v.wood_axis+vec3(0.0,1.0e-4,0.0));
+    let near = 1.0-smoothstep(0.0005,0.0026,footprint);
+    let mid = 1.0-smoothstep(0.003,0.013,footprint);
+    var strand = 0.5;
+    var tuft = 0.5;
+    if near*hair > 0.0 { strand = combed(v.rest,grain,620.0,0.014); }
+    if mid*hair > 0.0 { tuft = combed(v.rest,grain,130.0,0.040); }
+    let broad = grain_noise(v.rest*8.0);
+    let light = 1.0+hair*((strand-0.5)*0.55*near+(tuft-0.5)*0.34*mid+(broad-0.5)*0.18);
+    let tilt = vec3(tuft-0.5,strand-0.5,0.5-tuft)*vec3(0.30*mid,0.34*near,0.24*mid)*hair;
+    return Material(v.color*light,normalize(face+tilt),mix(v.uv.x,max(v.uv.x,0.62),hair));
+}
 @fragment fn scene_fragment(v: Pixel, @builtin(front_facing) front: bool) -> Opaque {
     let coord_dx = dpdx(v.uv);
     let coord_dy = dpdy(v.uv);
@@ -1372,6 +1438,10 @@ fn receiver_texel(shaded: vec3<f32>, shape: vec3<f32>, surface: u32) -> vec4<f32
         let soil = mix(thin_clay,wet_clay,max(wet_runout,caked_mud*0.88))*(1.0-0.16*seam_retention*caked_mud);
         let rough_soil = mix(0.63+0.20*grit,0.27+0.19*micro,wet_runout*0.88);
         m = Material(mix(v.color,soil,clay),normal,mix(clamp(v.uv.x,0.17,0.95),rough_soil,clay));
+    } else if v.surface == 77u {
+        m = coat_material(v,face,max(length(world_dx),length(world_dy)));
+    } else if v.surface == 78u {
+        m = Material(v.color,face,0.07);
     } else if v.surface == 76u {
         m = granite(v,face,max(length(world_dx),length(world_dy)));
     } else if (v.surface >= 11u && v.surface <= 26u) || v.surface == 37u {
@@ -1486,6 +1556,17 @@ fn receiver_texel(shaded: vec3<f32>, shape: vec3<f32>, surface: u32) -> vec4<f32
             tire_contact = max(tire_contact,shadow);
         }
         result *= 1.0-0.54*tire_contact;
+    }
+    if v.surface != 77u && v.surface != 78u && frame.wind.z > 0.0 {
+        result *= animal_contact(v.world,n);
+    }
+    if v.surface == 77u {
+        // Light catches in the tips along the outline.
+        let rim = pow(1.0-clamp(dot(face,to_eye),0.0,1.0),3.0)*smoothstep(0.0,0.006,v.uv.y);
+        result += (m.color*0.5+0.02)*rim*(sky_bounce*openness*0.9+sun_light*0.24*sunlight);
+    } else if v.surface == 78u {
+        let fresnel = 0.03+0.97*pow(1.0-clamp(dot(n,to_eye),0.0,1.0),5.0);
+        result += sky_color(reflect(-to_eye,n))*fresnel*contact*1.4;
     }
     return Opaque(vec4(tone(fog(result,v.world,-to_eye,distance)),1.0),receiver_texel(n,face,v.surface));
 }

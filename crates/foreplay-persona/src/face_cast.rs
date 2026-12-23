@@ -4,7 +4,8 @@
 
 //! The house cast: ready people with fixed faces, hair and colours, in named
 //! sets ([`CAST_SETS`]): "cavepeople" (soft, light-hearted), "first real"
-//! and "real" (the first true-to-life generations), "eighth wave", and
+//! and "real" (the first true-to-life generations), "v3" (the women of those
+//! two with softer faces), "eighth wave", and
 //! "lifelike" (scanned heads, the closest to real people).
 //!
 //! Each [`CastMember`] is a set of [`FaceSculpt`] sliders over the shared base
@@ -425,6 +426,52 @@ const HERS: Groom = Groom {
     ..PLAIN
 };
 
+/// [`HERS`] with lighter, finer brows.
+const HERS_LIGHT: Groom = Groom {
+    brows: 0.55,
+    lashes: 0.5,
+    brow_shape: Some(BrowShape { height: 1.36, arch: 0.3, drop: 0.15, thickness: 0.68, density: 0.7 }),
+    ..HERS
+};
+
+/// Members of the older sets whose faces were corrected with [`WOMAN`] or
+/// [`MAN`]. The rest of those sets stays as it was made; [`V3`] has the
+/// corrected versions of the other women.
+const REDONE: &[&str] = &["Alma", "Theo"];
+
+/// Ending of the names in [`V3`].
+const V3_NAME: &str = " v3";
+
+/// What sets a woman's face apart, on top of the shared forms: those have a
+/// wide, square lower face and a low brow, which reads as a man's.
+const WOMAN: &[(&str, f32)] = &[
+    ("jaw_width", -1.2),
+    ("jaw_angle", -0.7),
+    ("face_taper", 0.45),
+    ("chin_width", -0.6),
+    ("chin_length", -0.35),
+    ("face_length", -0.3),
+    ("brow_ridge", -0.6),
+    ("brow_height", 0.6),
+    ("glabella", -0.5),
+    ("socket_hollow", -0.5),
+    ("eye_depth", -0.4),
+    ("cheekbone_height", 0.3),
+    ("cheek_fullness", 0.35),
+    ("eye_size", 0.5),
+    ("eye_open", 0.1),
+    ("nose_width", -0.6),
+    ("nose_length", -0.4),
+    ("nose_bridge_width", -0.5),
+    ("nose_tip_up", 0.25),
+    ("lip_fullness", 0.9),
+    ("philtrum", -0.2),
+    ("neck_width", -0.5),
+];
+
+/// The shared men's forms are longer below the brow than men are.
+const MAN: &[(&str, f32)] = &[("face_length", -0.45), ("chin_length", -0.2)];
+
 /// Men's finish.
 const HIS: Groom = Groom {
     brows: 1.0,
@@ -580,12 +627,11 @@ pub const FIRST_REAL: [CastMember; 12] = [
             heritage: 0.2,
         },
         own: &[
-            ("face_length", 0.4),
-            ("face_width", -0.5),
+            ("face_width", -0.15),
             ("cheek_fullness", -0.5),
             ("nose_tip_up", 0.3),
             ("nose_width", -0.3),
-            ("jaw_width", -0.4),
+            ("jaw_width", -0.2),
         ],
         sculpted_head: 1.0,
         skin_tone: 0.28,
@@ -669,7 +715,7 @@ pub const FIRST_REAL: [CastMember; 12] = [
         hair: HairStyle::Long,
         hair_colour: [0.95, 0.35, 0.01],
         top: [0.25, 0.03, 0.9],
-        groom: HERS,
+        groom: HERS_LIGHT,
     },
     CastMember {
         name: "Wren",
@@ -1054,11 +1100,44 @@ pub const REAL: [CastMember; 9] = [
     },
 ];
 
+/// `c` under a new name, for [`V3`].
+const fn v3(name: &'static str, c: CastMember) -> CastMember {
+    CastMember { name, ..c }
+}
+
+/// [`v3`] with the lighter brows of [`HERS_LIGHT`]; the "real" women have
+/// brows of their own.
+const fn v3_light(name: &'static str, c: CastMember) -> CastMember {
+    let groom = Groom {
+        brows: HERS_LIGHT.brows,
+        lashes: HERS_LIGHT.lashes,
+        brow_shape: HERS_LIGHT.brow_shape,
+        ..c.groom
+    };
+    CastMember { name, groom, ..c }
+}
+
+/// The women of [`FIRST_REAL`] and [`REAL`] again, with the softer jaw, higher
+/// brow and larger eyes of [`WOMAN`]. The originals stay as they were made.
+pub const V3: [CastMember; 10] = [
+    v3_light("Iris v3", FIRST_REAL[0]),
+    v3_light("Freya v3", FIRST_REAL[1]),
+    v3_light("Naomi v3", FIRST_REAL[2]),
+    v3_light("Mei v3", FIRST_REAL[3]),
+    v3_light("Wren v3", FIRST_REAL[9]),
+    v3("Nova v3", REAL[0]),
+    v3("Sky v3", REAL[1]),
+    v3("Amara v3", REAL[2]),
+    v3("Yuki v3", REAL[3]),
+    v3("Juno v3", REAL[4]),
+];
+
 /// The named sets of ready people.
-pub static CAST_SETS: [(&str, &[CastMember]); 5] = [
+pub static CAST_SETS: [(&str, &[CastMember]); 6] = [
     ("cavepeople", &CAVEPEOPLE),
     ("first real", &FIRST_REAL),
     ("real", &REAL),
+    ("v3", &V3),
     ("eighth wave", &EIGHTH_WAVE),
     ("lifelike", &LIFELIKE),
 ];
@@ -1118,6 +1197,11 @@ impl CastMember {
                     *a -= m;
                 }
                 mix.add_face(&apart, &ready.sculpt, heritage);
+                if REDONE.contains(&self.name) || self.name.ends_with(V3_NAME) {
+                    for &(name, v) in if self.man { MAN } else { WOMAN } {
+                        mix.add(name, v);
+                    }
+                }
                 self.finish(&mut mix);
                 mix
             }
@@ -1134,7 +1218,8 @@ impl CastMember {
     /// Their own face when they do nothing in particular.
     #[must_use]
     pub fn resting_face(&self) -> RestingFace {
-        RestingFace::of(self.name.bytes().fold(17, |h: u64, b| h.wrapping_mul(31).wrapping_add(b.into())))
+        let name = self.name.strip_suffix(V3_NAME).unwrap_or(self.name);
+        RestingFace::of(name.bytes().fold(17, |h: u64, b| h.wrapping_mul(31).wrapping_add(b.into())))
     }
 
     /// Settings for Persona's face rig, skin shader and portrait renderer. A
@@ -1226,6 +1311,9 @@ mod tests {
 
     #[test]
     fn every_cast_member_builds_with_known_sliders() {
+        for (name, _) in WOMAN.iter().chain(MAN) {
+            assert!(crate::SCULPT_CONTROLS.contains(name), "{name}");
+        }
         for c in all_cast() {
             for (name, _) in look_sliders(c).iter().chain(c.own) {
                 assert!(crate::SCULPT_CONTROLS.contains(name), "{}: {name}", c.name);
@@ -1237,6 +1325,16 @@ mod tests {
             let p = cast_person(c).unwrap();
             let skin = p.animate(foreplay_people::Motion::Idle, 0.0).unwrap();
             assert!(skin.iter().flatten().all(|v| v.is_finite()), "{}", c.name);
+        }
+    }
+
+    #[test]
+    fn v3_women_are_the_same_people_with_softer_faces() {
+        for c in &V3 {
+            let old = cast_member(c.name.strip_suffix(V3_NAME).unwrap()).unwrap();
+            assert!(!c.man && !old.man, "{}", c.name);
+            assert_eq!((old.base, old.shape, old.own), (c.base, c.shape, c.own));
+            assert_ne!(old.face().sculpt, c.face().sculpt, "{}", c.name);
         }
     }
 }

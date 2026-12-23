@@ -643,7 +643,17 @@ impl Shoe {
             // whichever way they were wound, out is away from the last
             let heart = back(Vec3::new(rings[rings.len() / 2].middle.x, 0.045, 0.45 * long));
             cover.iter().zip(&mut n).for_each(|(p, n)| if n.dot(*p - heart) < 0.0 { *n = -*n });
+            // laces lie on the outside, not on the lining a leather's thickness under it, nor on
+            // the sides of the tongue, which are under the leather too
+            let shows = |i: usize| shod.rim.get(i).map_or_else(|| t.edge[i - shod.rim.len()] > 0.012, |r| *r >= 0.0);
+            let (cover, n): (Vec<Vec3>, Vec<Vec3>) = cover.into_iter().zip(n).enumerate().filter(|(i, _)| shows(*i)).map(|x| x.1).unzip();
             let lace = |a: Vec3, by: &[Vec3], b: Vec3| strap(&cover, &n, a, by, b, 0.0062, 0.0024);
+            // `p`, at least `off` outside
+            let clear = |p: Vec3, off: f32| {
+                let k = (0..cover.len()).min_by(|i, j| cover[*i].distance_squared(p).total_cmp(&cover[*j].distance_squared(p))).unwrap_or(0);
+                p + n[k] * (off - (p - cover[k]).dot(n[k])).max(0.0)
+            };
+            let hole = |f: f32, s: f32| hole(f, s).map(|(p, d)| (clear(p, 0.0006), d));
             let holes: Vec<Option<[(Vec3, Vec3); 2]>> = (0..rows).map(|k| { let f = k as f32 / (rows - 1).max(1) as f32; Some([hole(f, 1.0)?, hole(f, -1.0)?]) }).collect();
             for (k, h) in holes.iter().enumerate() {
                 let Some(h) = h else { continue };
@@ -666,16 +676,17 @@ impl Shoe {
                 let mid = (h[0].0 + h[1].0) * 0.5 + up * (0.004 + pad);
                 let low = holes.iter().rev().nth(1).and_then(|h| *h).map_or(mid + front, |h| (h[0].0 + h[1].0) * 0.5);
                 let ahead = { let d = low - mid; (d - up * d.dot(up)).normalize_or(front) };
-                let o = ahead.cross(up);
+                // the bow of a high shoe hangs down the tongue, not round the shaft
+                let o = ahead.cross(up) * if self.collar[0] > 0.10 { 0.55 } else { 1.0 };
                 for s in [-1.0f32, 1.0] {
                     let e = h[usize::from((h[0].0 - mid).dot(o) * s < 0.0)];
                     shod.laces.push(lace(e.0, &[], mid));
                     let at = |x: f32, z: f32, y: f32| mid + o * (s * x) + ahead * z + up * y;
-                    let ring = |list: &[[f32; 3]]| list.iter().map(|q| at(q[0], q[1], q[2])).collect::<Vec<_>>();
+                    let ring = |list: &[[f32; 3]]| list.iter().map(|q| clear(at(q[0], q[1], q[2]), 0.0034)).collect::<Vec<_>>();
                     let l = ring(&[[0.012, 0.006, 0.008], [0.030, 0.014, 0.008], [0.041, 0.024, 0.001], [0.037, 0.031, -0.004], [0.022, 0.022, 0.000]]);
                     shod.laces.push(lace(mid, &l, at(0.001, 0.004, 0.002)));
                     let l = ring(&[[0.010, 0.016, 0.004], [0.022, 0.034, -0.002], [0.031, 0.050, -0.010]]);
-                    shod.laces.push(lace(mid, &l, at(0.036 + 0.004 * s, 0.066, -0.018)));
+                    shod.laces.push(lace(mid, &l, clear(at(0.036 + 0.004 * s, 0.066, -0.018), 0.0034)));
                 }
                 shod.laces.push(strap(&[], &[], mid - ahead * 0.005 + up * 0.002, &[], mid + ahead * 0.005 + up * 0.002, 0.009, 0.0055));
             }

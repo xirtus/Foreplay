@@ -3,10 +3,10 @@
 //! every part of them is at this moment.
 
 use crate::draw::{Glow, Mover};
-use crate::level::car_model_spec;
+use crate::level::{Stock, Which};
 use crate::line::Line;
 use crate::pack::{Pack, Stretch};
-use crate::rails::{TRUCK_CENTRES, WHEEL, WHEELBASE, ahead};
+use crate::rails::{WHEEL, WHEELBASE, ahead};
 use crate::station::{StationSpec, TRACK};
 use crate::walk::Floor;
 use bevy_math::{Affine3A, Mat3, Mat3A, Vec2, Vec3};
@@ -15,9 +15,6 @@ use foreplay_rail::model::{Door, Way};
 use foreplay_rail::ride::{Cars, Driver, Pace, Plan, Running, Stop};
 use std::sync::Arc;
 
-pub const CARS: usize = 3;
-/// From car to car.
-const PITCH: f32 = 18.66;
 /// Seconds at a platform.
 const DWELL: f32 = 22.0;
 
@@ -44,10 +41,15 @@ pub struct Train {
     leap: [f32; 2],
     /// How far the wheels have rolled.
     rolled: f32,
+    /// Stations it calls at, half the length of a car, from car to car, and between trucks.
+    calls: usize,
+    half: f32,
+    pitch: f32,
+    trucks: f32,
 }
 
 impl Train {
-    fn new(l: &Line, back: bool) -> Self {
+    fn new(l: &Line, k: &Stock, back: bool) -> Self {
         let track = &l.tracks[usize::from(back)];
         let mut keys: Vec<Vec3> = (0..=(track.len() / 2.0) as usize).map(|i| track.point(i as f32 * 2.0)).collect();
         if back {
@@ -72,18 +74,20 @@ impl Train {
             let (a, b) = (along[i - 1], along[i]);
             i as f32 - 1.0 + ((s - a) / (b - a)).clamp(0.0, 1.0)
         };
-        let half = (PITCH * (CARS as f32 - 1.0) + 18.36) * 0.5;
+        let (pitch, length) = (k.pitch() as f32, k.length as f32);
+        let half = (pitch * (k.cars as f32 - 1.0) + length) * 0.5;
         let order = if back { [1, 0] } else { [0, 1] };
         let round = order.map(|k| find(l.round[k]));
         let leap = [round[1] + half, round[1] - round[0]];
-        let mut stops: Vec<Stop> = order.iter().map(|k| Stop { at: find(l.stops[*k]) + half, dwell: DWELL, sides: [false, true] }).collect();
+        let calls = l.stops.len();
+        let mut stops: Vec<Stop> = order.iter().filter(|k| **k < calls).map(|k| Stop { at: find(l.stops[*k]) + half, dwell: DWELL, sides: [false, true] }).collect();
         // the first stop again, one round on
         stops.push(Stop { at: stops[0].at + leap[1], ..stops[0] });
         // on its way in when the game begins, so that nobody waits long for the first
-        let mut run = Running::new(Pace { top: 15.5, ..Pace::metro() }, stops);
-        (run.wait, run.speed) = (None, 11.0);
+        let mut run = Running::new(Pace { top: k.top as f32, ..Pace::metro() }, stops);
+        (run.wait, run.speed) = (None, 11.0f32.min(k.top as f32));
         run.s -= if back { 60.0 } else { 175.0 };
-        Self { run, way, along, heads, leap, rolled: 0.0 }
+        Self { run, way, along, heads, leap, rolled: 0.0, calls, half: length * 0.5, pitch, trucks: k.trucks as f32 }
     }
 
     fn step(&mut self, dt: f32) {
@@ -92,21 +96,27 @@ impl Train {
         self.rolled = (self.rolled + self.run.s - was) % (std::f32::consts::TAU * WHEEL as f32);
         if self.run.s > self.leap[0] {
             self.run.s -= self.leap[1];
-            if self.run.next == 2 {
+            if self.run.next == self.calls {
                 self.run.next = 0;
             }
         }
     }
 
+    /// Stations it calls at on its way round.
+    #[must_use]
+    pub fn calls(&self) -> usize {
+        self.calls
+    }
+
     /// Middle of car `k`, along the track.
     fn middle(&self, k: usize) -> f32 {
-        self.run.s - 9.18 - PITCH * k as f32
+        self.run.s - self.half - self.pitch * k as f32
     }
 
     /// Frame of car `k` in the world, in the axes of the railway kit: z ahead, x left.
     fn frame(&self, k: usize) -> Affine3A {
         let m = self.middle(k);
-        world() * self.way.chord(m, TRUCK_CENTRES as f32 * 0.5) * self.run.rock(k, m)
+        world() * self.way.chord(m, self.trucks * 0.5) * self.run.rock(k, m)
     }
 
     /// Distance along the middle of the line.
@@ -124,7 +134,9 @@ fn world() -> Affine3A {
 /// Both trains, for the eye and for people on foot.
 #[derive(Clone, Debug)]
 pub struct Trains {
-    pub trains: [Train; 2],
+    pub trains: Vec<Train>,
+    /// Cars in each.
+    pub many: usize,
     /// All cars, those of the first train first.
     pub cars: Cars,
     bore: Vec<Stretch>,
@@ -134,14 +146,16 @@ pub struct Trains {
 
 impl Trains {
     #[must_use]
-    pub fn new(l: &Line, p: &Pack) -> Self {
-        let plan = Arc::new(plan(p));
+    pub fn new(l: &Line, p: &Pack, which: Which) -> Self {
+        let k = which.stock();
+        let plan = Arc::new(plan(p, &k));
         let mut t = Self {
-            trains: [Train::new(l, false), Train::new(l, true)],
-            cars: Cars::new(std::iter::repeat_n(plan, CARS * 2)),
+            trains: (0..which.trains()).map(|i| Train::new(l, &k, i == 1)).collect(),
+            many: k.cars,
+            cars: Cars::new(std::iter::repeat_n(plan, k.cars * which.trains())),
             bore: p.bore.clone(),
             round: p.volumes.iter().map(|v| v.round > 0.0).collect(),
-            slide: (car_model_spec().door_width * 0.5 - 0.035) as f32,
+            slide: k.slide as f32,
         };
         t.stand();
         t
@@ -149,7 +163,7 @@ impl Trains {
 
     fn stand(&mut self) {
         for (i, c) in self.cars.cars.iter_mut().enumerate() {
-            c.at = self.trains[i / CARS].frame(i % CARS);
+            c.at = self.trains[i / self.many].frame(i % self.many);
         }
     }
 
@@ -161,7 +175,7 @@ impl Trains {
         self.trains.iter_mut().for_each(|t| t.step(dt));
         self.stand();
         for (i, c) in self.cars.cars.iter_mut().enumerate() {
-            let d = self.trains[i / CARS].run.doors;
+            let d = self.trains[i / self.many].run.doors;
             for (o, door) in c.open.iter_mut().zip(&c.plan.doors) {
                 *o = match door.way { Way::Side(left) => d[usize::from(!left)], _ => 0.0 };
             }
@@ -201,9 +215,9 @@ impl Trains {
             if Vec3::from(c.at.translation).distance(near) > reach {
                 continue;
             }
-            let t = &self.trains[i / CARS];
-            let m = t.middle(i % CARS);
-            let (light, cut) = self.light(t, m, 9.2);
+            let t = &self.trains[i / self.many];
+            let m = t.middle(i % self.many);
+            let (light, cut) = self.light(t, m, t.half + 0.02);
             let mut put = |at: Affine3A, light: [u32; 4], cut: f32, kind: usize| {
                 let a = at.matrix3.transpose();
                 let row = |r: Vec3, w: f32| [r.x, r.y, r.z, w];
@@ -221,7 +235,7 @@ impl Trains {
                 }
             }
             for x in [-0.5, 0.5] {
-                let s = m + TRUCK_CENTRES as f32 * x;
+                let s = m + t.trucks * x;
                 let (light, cut) = self.light(t, s, 1.5);
                 let truck = world() * t.way.chord(s, WHEELBASE * 0.5) * Affine3A { matrix3: laid, translation: Vec3::ZERO.into() };
                 put(truck, light, cut, TRUCK);
@@ -242,9 +256,9 @@ impl Trains {
             let ahead = c.at.transform_vector3(Vec3::Z);
             g.cars[i * 2] = row(c.at.transform_point3(Vec3::Y * 2.35), 1.0);
             g.cars[i * 2 + 1] = row(ahead, 0.0);
-            if i % CARS == 0 {
-                let k = i / CARS * 2;
-                g.heads[k] = row(c.at.transform_point3(Vec3::new(0.0, 1.0, 9.4)), 38.0);
+            if i % self.many == 0 {
+                let k = i / self.many * 2;
+                g.heads[k] = row(c.at.transform_point3(Vec3::new(0.0, 1.0, self.trains[0].half + 0.22)), 38.0);
                 g.heads[k + 1] = row(ahead, 0.0);
             }
         }
@@ -254,18 +268,17 @@ impl Trains {
     /// Which train car `k` belongs to.
     #[must_use]
     pub fn train_of(&self, k: usize) -> &Train {
-        &self.trains[k / CARS]
+        &self.trains[k / self.many]
     }
 }
 
 /// The car's floor with what stands on it, taken from the car that is drawn.
-fn plan(p: &Pack) -> Plan {
-    let s = car_model_spec();
+fn plan(p: &Pack, s: &Stock) -> Plan {
     let floor = s.floor as f32;
     // out to the edge of the platform, so that nobody falls between
     let half = Vec2::new((StationSpec::default().edge() - TRACK) as f32 + 0.01, s.length as f32 * 0.5);
     let mut plan = Plan::new(-half, half, floor);
-    let inside = Floor::new(p, 2);
+    let inside = Floor::new(p, p.grounds.len() - 1);
     let step = 0.05;
     let n = (half * 2.0 / step).ceil().as_uvec2();
     for i in 0..n.x {
@@ -290,10 +303,9 @@ fn plan(p: &Pack) -> Plan {
         }
     }
     let wide = s.door_width as f32 * 0.5 - 0.03;
-    let pitch = (s.length as f32 - 0.36) / s.doors as f32;
     for left in [true, false] {
-        for i in 0..s.doors {
-            let z = (i as f32 - (s.doors as f32 - 1.0) * 0.5) * pitch;
+        for z in &s.doors {
+            let z = *z as f32;
             let x = if left { 1.0 } else { -1.0 };
             let (a, b) = (Vec2::new(x * 1.28, z - wide), Vec2::new(x * half.x, z + wide));
             plan.fill(a.min(b), a.max(b), false);

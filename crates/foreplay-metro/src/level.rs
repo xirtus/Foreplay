@@ -100,6 +100,8 @@ pub struct Volume {
 #[derive(Clone, Copy, Debug)]
 pub struct Mirror {
     pub scene: usize,
+    /// Axes of what follows, within the scene.
+    pub axes: Place,
     pub at: DVec3,
     pub lo: DVec3,
     pub hi: DVec3,
@@ -155,7 +157,7 @@ pub struct Hood {
 /// Parts of a car, drawn once for every car of every train.
 #[derive(Debug)]
 pub struct CarModel {
-    pub spec: CarSpec,
+    pub stock: Stock,
     pub body: Works,
     pub leaves: [Works; 2],
     pub slide: f64,
@@ -163,8 +165,77 @@ pub struct CarModel {
     pub axle: Works,
 }
 
+/// The places there are to ride through.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Which {
+    /// Two neighbourhoods and the line between them.
+    #[default]
+    City,
+    /// The grand station of about 1904 on its loop, with a train of old wooden cars.
+    Loop,
+}
+
+/// What must be known of the cars of a train besides how they look.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stock {
+    /// Cars in a train.
+    pub cars: usize,
+    pub length: f64,
+    pub width: f64,
+    pub floor: f64,
+    /// Clear height over the floor.
+    pub high: f64,
+    /// Between coupled cars.
+    pub gap: f64,
+    /// Between the middles of the trucks.
+    pub trucks: f64,
+    /// Middles of the doorways of a side, and how wide they are.
+    pub doors: Vec<f64>,
+    pub door_width: f64,
+    /// How far the leaves slide apart.
+    pub slide: f64,
+    /// Metres a second at most.
+    pub top: f64,
+}
+
+impl Stock {
+    #[must_use]
+    pub fn metro() -> Self {
+        let s = car_model_spec();
+        let pitch = (s.length - 0.36) / s.doors as f64;
+        Self { cars: 3, length: s.length, width: s.width, floor: s.floor, high: 2.13, gap: 0.30, trucks: TRUCK_CENTRES, doors: (0..s.doors).map(|i| (i as f64 - (s.doors as f64 - 1.0) * 0.5) * pitch).collect(), door_width: s.door_width, slide: s.door_width * 0.5 - 0.035, top: 15.5 }
+    }
+    #[must_use]
+    pub fn coach() -> Self {
+        use crate::coach::{DOOR, DOOR_WIDE, FLOOR, LENGTH, TRUCKS, WIDTH};
+        Self { cars: 3, length: LENGTH, width: WIDTH, floor: FLOOR, high: 2.36, gap: 0.42, trucks: TRUCKS, doors: vec![-DOOR, DOOR], door_width: DOOR_WIDE, slide: -(DOOR_WIDE - 0.05), top: 8.6 }
+    }
+    /// From car to car.
+    #[must_use]
+    pub fn pitch(&self) -> f64 {
+        self.length + self.gap
+    }
+}
+
+impl Which {
+    #[must_use]
+    pub fn stock(self) -> Stock {
+        match self { Self::City => Stock::metro(), Self::Loop => Stock::coach() }
+    }
+    #[must_use]
+    pub fn line(self) -> Line {
+        match self { Self::City => Line::new(&LineSpec::default()), Self::Loop => Line::ring(crate::grand::BEND, crate::grand::half_length()) }
+    }
+    /// Trains at work, each on its own track.
+    #[must_use]
+    pub fn trains(self) -> usize {
+        match self { Self::City => 2, Self::Loop => 1 }
+    }
+}
+
 #[derive(Debug)]
 pub struct Level {
+    pub which: Which,
     pub line: Line,
     pub hoods: Vec<Hood>,
     pub blocks: Vec<Block>,
@@ -191,12 +262,13 @@ fn cities() -> [CitySpec; 2] {
 /// Tunnel outside a station's ends that lends it light: units on each side.
 const NEAR: usize = 8;
 
+/// Kinds of car along the kerbs.
+const KINDS: usize = 14;
+
 impl Level {
-    /// Builds everything. Takes some seconds; the light is measured elsewhere.
-    #[must_use]
-    pub fn new(spec: &LineSpec) -> Self {
-        let line = Line::new(spec);
-        let mut l = Self {
+    fn empty(which: Which, line: Line) -> Self {
+        Self {
+            which,
             line,
             hoods: Vec::new(),
             blocks: Vec::new(),
@@ -204,21 +276,102 @@ impl Level {
             gauges: Vec::new(),
             volumes: vec![Volume { gauge: usize::MAX, at: Place::HOME, in_car: false }],
             mirrors: Vec::new(),
-            car: car_model(),
+            car: car_model(which),
             car_light: (0, 0),
             bore: Vec::new(),
             middles: vec![DVec3::ZERO],
-        };
+        }
+    }
+
+    /// Any of the places.
+    #[must_use]
+    pub fn of(which: Which) -> Self {
+        match which { Which::City => Self::new(&LineSpec::default()), Which::Loop => Self::ring() }
+    }
+
+    /// The grand station and its ring of tunnel.
+    #[must_use]
+    pub fn ring() -> Self {
+        use crate::grand::{ACROSS, BAY, BAYS, BEND, NAME, PLATFORM, WALL, bent, grand, half_length};
+        use crate::mezzanine::{HALL, MIDDLE, SIDE};
+        let line = Which::Loop.line();
+        let mut l = Self::empty(Which::Loop, line);
+        let mut works = grand(NAME);
+        works.tidy();
+        let half = half_length();
+        // light: one box over the bend, one each for the stairs and the hall
+        let step = DVec3::splat(0.38);
+        let end = bent(half + 0.5, 0.0, ACROSS - 0.4);
+        let boxes = [
+            (v(-1.80, PLATFORM - 0.1, WALL + 0.35), v(1.80, HALL + 3.2, MIDDLE - SIDE - 0.30)),
+            (v(-SIDE - 0.3, HALL - 0.1, MIDDLE - SIDE - 0.32), v(SIDE + 0.3, HALL + 6.2, MIDDLE + SIDE + 0.32)),
+            (v(-1.80, HALL - 0.1, MIDDLE + SIDE + 0.30), v(1.80, HALL + 4.6, MIDDLE + SIDE + 4.3)),
+            (v(-end.x - 1.4, INVERT - 0.1, end.z), v(end.x + 1.4, 6.6, WALL + 0.36)),
+        ];
+        let own: Vec<(u16, Gauge)> = boxes.iter().map(|(lo, hi)| {
+            let g = Gauge::between(0, Place::HOME, *lo, *hi, step);
+            (l.volume(g, Place::HOME, false), g)
+        }).collect();
+        for i in (0..BAYS).step_by(2) {
+            let s = (i as f64 - (BAYS as f64 - 1.0) * 0.5) * BAY;
+            let axes = Place::new(bent(s, 0.0, 0.0), s / BEND);
+            l.mirrors.push(Mirror { scene: 0, axes, at: v(0.0, PLATFORM + 1.55, 4.2), lo: v(-14.0, PLATFORM, ACROSS), hi: v(14.0, 6.0, WALL) });
+        }
+        let halls = l.mirrors.len();
+        l.mirrors.push(Mirror { scene: 0, axes: Place::HOME, at: v(0.7, HALL + 1.65, MIDDLE), lo: v(-SIDE, HALL, MIDDLE - SIDE), hi: v(SIDE, HALL + 5.0, MIDDLE + SIDE) });
+        l.mirrors.push(Mirror { scene: 0, axes: Place::HOME, at: v(0.0, (PLATFORM + HALL) * 0.5 + 1.6, (WALL + MIDDLE - SIDE) * 0.5), lo: v(-1.45, PLATFORM, WALL), hi: v(1.45, HALL + 2.8, MIDDLE - SIDE) });
+        let tags = works.model.pieces.par_iter().map(|p| {
+            let s = &works.model.shapes[p.shape as usize];
+            let m = (s.lo + s.hi) * 0.5;
+            let row = |r: usize| f64::from(p.m[r][0]) * m.x + f64::from(p.m[r][1]) * m.y + f64::from(p.m[r][2]) * m.z + f64::from(p.m[r][3]);
+            let c = v(row(0), row(1), row(2));
+            let outer = own.iter().find(|o| o.1.holds(c)).map_or(own[3].0, |o| o.0);
+            let mirror = if c.z > MIDDLE - SIDE - 0.35 && c.y > HALL - 0.4 { halls } else if c.z > WALL + 0.35 && c.x.abs() < 2.0 { halls + 1 } else {
+                (0..halls).min_by(|a, b| l.mirrors[*a].axes.at.distance_squared(c).total_cmp(&l.mirrors[*b].axes.at.distance_squared(c))).unwrap_or(0)
+            };
+            Tag { outer, inner: 0, mirror: mirror as u16, house: 0, far: false, zone: Zone::Under }
+        }).collect();
+        // measured with its tracks and a little of the tunnel
+        let mut scene = works.clone();
+        let mid = l.line.stops[0];
+        for (i, t) in l.line.tracks.iter().enumerate() {
+            let k = f64::from(t.len()) / l.line.len();
+            let (a, b) = ((mid - half - 25.0) * k, (mid + half + 25.0) * k);
+            scene.append(&track_along(t, a as f32, b as f32), DVec3::ZERO, 0.0);
+            let n = ((b - a) / UNIT) as usize;
+            scene.set(&third_rail_unit(UNIT, if i == 0 { -1.0 } else { 1.0 }), (0..n).map(|k| ours(t.chord((a + (k as f64 + 0.5) * UNIT) as f32, (UNIT * 0.5) as f32))));
+        }
+        let close = half + 25.0;
+        let units = l.line.units();
+        for q in 0..UNITS {
+            scene.set(&unit(q), units.iter().filter(|u| u.0 == q && u.1.z > -45.0 && u.1.length() < close).map(|u| (u.1, u.2)));
+        }
+        scene.tidy();
+        l.scenes.push(Scene { works: scene, night: false });
+        l.blocks.push(Block { works, at: Place::HOME, tags });
+        l.tunnels(&[(mid - half, own[3].0)]);
+        l.carriage();
+        l
+    }
+
+    /// Builds everything. Takes some seconds; the light is measured elsewhere.
+    #[must_use]
+    pub fn new(spec: &LineSpec) -> Self {
+        let line = Line::new(spec);
+        let mut l = Self::empty(Which::City, line);
         let trees = crate::trees::street_trees();
-        // the heaviest work of all: every kind of car, side by side
-        let cars: Vec<Works> = (0..foreplay_crumple::CARS.len()).into_par_iter().with_max_len(1).map(|n| car_at_kerb(n, None)).collect();
+        // the heaviest work of all, so not the whole garage: as many kinds as two streets show, spread over it
+        let all = foreplay_crumple::CARS.len();
+        let kinds = all.min(KINDS);
+        let cars: Vec<Works> = (0..kinds).into_par_iter().with_max_len(1).map(|n| car_at_kerb(n * all / kinds, None)).collect();
         let second = Place { at: l.line.second.0, turn: l.line.second.1 };
         let [a, b] = cities();
         for (k, (city, stop, at)) in [(a, &spec.first, Place::HOME), (b, &spec.second, second)].into_iter().enumerate() {
             l.hood(k, city, stop, at, &trees, &cars);
         }
         l.far_city();
-        l.tunnels();
+        let stations: Vec<(f64, u16)> = l.hoods.iter().enumerate().map(|(k, h)| (l.line.stops[k] - h.station.half_length(), l.outer_of(k))).collect();
+        l.tunnels(&stations);
         l.carriage();
         l
     }
@@ -277,17 +430,17 @@ impl Level {
         let first_mirror = self.mirrors.len();
         for x in [-24.0, -8.0, 8.0, 24.0] {
             for s in [-1.0, 1.0] {
-                self.mirrors.push(Mirror { scene: id, at: v(x, stop.platform + 1.55, s * (stop.edge() + 2.3)), lo: v(-h, stop.platform, if s > 0.0 { -1.9 } else { -wall }), hi: v(h, COVER - 0.9, if s > 0.0 { wall } else { 1.9 }) });
+                self.mirrors.push(Mirror { scene: id, axes: Place::HOME, at: v(x, stop.platform + 1.55, s * (stop.edge() + 2.3)), lo: v(-h, stop.platform, if s > 0.0 { -1.9 } else { -wall }), hi: v(h, COVER - 0.9, if s > 0.0 { wall } else { 1.9 }) });
             }
         }
         let under = self.mirrors.len();
         for i in 0..9 {
             let x = -84.0 + 21.0 * f64::from(i);
-            self.mirrors.push(Mirror { scene: id, at: v(x, base(x) + 1.7, 0.0), lo: v(-city.half, base(x) - 0.1, -city.line), hi: v(city.half, base(x) + 22.0, city.line) });
+            self.mirrors.push(Mirror { scene: id, axes: Place::HOME, at: v(x, base(x) + 1.7, 0.0), lo: v(-city.half, base(x) - 0.1, -city.line), hi: v(city.half, base(x) + 22.0, city.line) });
         }
         for m in &city.crosses {
             for s in [-1.0, 1.0] {
-                self.mirrors.push(Mirror { scene: id, at: v(*m, base(*m) + 1.7, s * 34.0), lo: v(m - city.cross_line, base(*m) - 0.1, (s * city.line).min(s * city.cross_half)), hi: v(m + city.cross_line, base(*m) + 20.0, (s * city.line).max(s * city.cross_half)) });
+                self.mirrors.push(Mirror { scene: id, axes: Place::HOME, at: v(*m, base(*m) + 1.7, s * 34.0), lo: v(m - city.cross_line, base(*m) - 0.1, (s * city.line).min(s * city.cross_half)), hi: v(m + city.cross_line, base(*m) + 20.0, (s * city.line).max(s * city.cross_half)) });
             }
         }
         let last = self.mirrors.len();
@@ -362,7 +515,8 @@ impl Level {
         }
     }
 
-    fn tunnels(&mut self) {
+    /// Tunnels and tracks; `stations` says where along the line each begins, and its light.
+    fn tunnels(&mut self, stations: &[(f64, u16)]) {
         // measured once, in a straight tunnel
         let id = self.scenes.len();
         let (around, long) = (5 * UNITS, UNIT * UNITS as f64);
@@ -374,7 +528,7 @@ impl Level {
         let g = Gauge::between(id, Place::HOME, v(from - 0.4, INVERT - 0.1, -TUNNEL_WALL - 0.3), v(from + long + 0.4, COVER - 0.35, TUNNEL_WALL + 0.3), DVec3::splat(0.4));
         self.gauges.push(g);
         let gauge = self.gauges.len() - 1;
-        self.mirrors.push(Mirror { scene: id, at: v(from + long * 0.5, 2.0, 1.98), lo: v(from - 60.0, 0.0, -TUNNEL_WALL), hi: v(from + 60.0, 3.8, TUNNEL_WALL) });
+        self.mirrors.push(Mirror { scene: id, axes: Place::HOME, at: v(from + long * 0.5, 2.0, 1.98), lo: v(from - 60.0, 0.0, -TUNNEL_WALL), hi: v(from + 60.0, 3.8, TUNNEL_WALL) });
         let mirror = self.mirrors.len() as u16 - 1;
         let units = self.line.units();
         let mut works = Works::default();
@@ -393,29 +547,38 @@ impl Level {
             }
         }
         // the ends, a long way from any passenger
-        for s in [0.0, self.line.len()] {
+        let ring = self.line.over > 0.0;
+        for s in if ring { vec![] } else { vec![0.0, self.line.len()] } {
             let (at, turn) = self.line.at(s);
             works.block_turned(at + v(0.0, 2.0, 0.0), v(0.3, 7.0, 10.0), 0.0, coat(Finish::Concrete, 0.01, 0.01, 0.01), turn);
         }
         let laid = works.model.pieces.len();
         for (i, t) in self.line.tracks.iter().enumerate() {
-            works.append(&track_along(t, 0.0, t.len()), DVec3::ZERO, 0.0);
+            let a = self.line.over * f64::from(t.len()) / self.line.len();
+            let b = f64::from(t.len()) - a;
+            works.append(&track_along(t, a as f32, b as f32), DVec3::ZERO, 0.0);
             let long = UNIT;
-            let n = (f64::from(t.len()) / long) as usize;
-            works.set(&third_rail_unit(long, if i == 0 { -1.0 } else { 1.0 }), (0..n).map(|k| ours(t.chord(((k as f64 + 0.5) * long) as f32, (long * 0.5) as f32))));
+            let n = ((b - a) / long) as usize;
+            works.set(&third_rail_unit(long, if i == 0 { -1.0 } else { 1.0 }), (0..n).map(|k| ours(t.chord((a + (k as f64 + 0.5) * long) as f32, (long * 0.5) as f32))));
         }
         // where along the line each stretch of light begins
         let mut bore = Vec::new();
         let mut n = 0;
         for (a, b) in self.line.bores() {
-            let count = ((b - a) / UNIT).round().max(1.0) as usize;
+            let count = self.line.units_in(b - a);
             for i in 0..count {
                 bore.push((a + (b - a) * i as f64 / count as f64, (first + n) as u16));
                 n += 1;
             }
         }
-        let stations: Vec<(f64, u16)> = self.hoods.iter().enumerate().map(|(k, h)| (self.line.stops[k] - h.station.half_length(), self.outer_of(k))).collect();
         bore.extend(stations);
+        // where a ring lies over itself the light is that of the other end
+        if self.line.over > 0.0 {
+            let turn = self.line.round[1] - self.line.round[0];
+            let all = bore.clone();
+            bore.extend(all.iter().filter(|b| b.0 + turn < self.line.len()).map(|b| (b.0 + turn, b.1)));
+            bore.extend(all.iter().filter(|b| b.0 >= turn).map(|b| (b.0 - turn, b.1)));
+        }
         bore.sort_by(|a, b| a.0.total_cmp(&b.0));
         self.bore = bore;
         // track and rails take the light of the place they lie in
@@ -424,7 +587,7 @@ impl Level {
             let n = ((end - s) / UNIT).round().max(1.0) as usize;
             (0..n).map(|k| (self.line.at(s + (k as f64 + 0.5) * (end - s) / n as f64).0, *id)).collect::<Vec<_>>()
         }).collect();
-        let more: Vec<Tag> = works.model.pieces[laid - 2..].par_iter().map(|p| {
+        let more: Vec<Tag> = works.model.pieces[laid - if ring { 0 } else { 2 }..].par_iter().map(|p| {
             let s = &works.model.shapes[p.shape as usize];
             let m = (s.lo + s.hi) * 0.5;
             let row = |r: usize| f64::from(p.m[r][0]) * m.x + f64::from(p.m[r][1]) * m.y + f64::from(p.m[r][2]) * m.z + f64::from(p.m[r][3]);
@@ -452,11 +615,11 @@ impl Level {
         }
         w.tidy();
         self.scenes.push(Scene { works: w, night: false });
-        let s = &self.car.spec;
-        let (l, f, z) = (s.length * 0.5 - 0.24, s.floor, s.width * 0.5 - 0.09);
-        let g = Gauge::between(id, Place::HOME, v(-l, f - 0.02, -z), v(l, f + 2.13, z), DVec3::splat(0.24));
+        let s = &self.car.stock;
+        let (l, f, z, high) = (s.length * 0.5 - 0.24, s.floor, s.width * 0.5 - 0.09, s.high);
+        let g = Gauge::between(id, Place::HOME, v(-l, f - 0.02, -z), v(l, f + high, z), DVec3::splat(0.24));
         let volume = self.volume(g, Place::HOME, true);
-        self.mirrors.push(Mirror { scene: id, at: v(0.6, f + 1.5, 0.0), lo: v(-l, f, -1.38), hi: v(l, f + 2.1, 1.38) });
+        self.mirrors.push(Mirror { scene: id, axes: Place::HOME, at: v(0.6, f + 1.5, 0.0), lo: v(-l, f, 0.05 - z), hi: v(l, f + high, z - 0.05) });
         self.car_light = (volume, self.mirrors.len() as u16 - 1);
     }
 }
@@ -467,12 +630,10 @@ pub fn car_model_spec() -> CarSpec {
     CarSpec::default()
 }
 
-fn car_model() -> CarModel {
-    let spec = car_model_spec();
-    let p = parts(&spec);
+fn car_model(which: Which) -> CarModel {
+    let p = match which { Which::City => parts(&car_model_spec()), Which::Loop => crate::coach::coach_parts() };
     let mut body = p.body;
     body.tidy();
     let [truck, axle] = truck_parts();
-    debug_assert!(TRUCK_CENTRES < spec.length);
-    CarModel { spec, body, leaves: p.leaves, slide: p.slide, truck, axle }
+    CarModel { stock: which.stock(), body, leaves: p.leaves, slide: p.slide, truck, axle }
 }

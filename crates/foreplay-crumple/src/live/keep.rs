@@ -86,7 +86,7 @@ fields! {
     Strut { a, b, long, pull, push }
     Bend { a, b, mid, high, force }
     Joint { a, b, from, to }
-    Pattern { name, trim, parts, skin, hubs, tyre, mass, middle, bounds, wheel_body, bodies, nodes, weight, body_of, struts, bends, joints, apart, ring, square, out, core, core_body, doors, corners, pivots }
+    Pattern { name, trim, parts, skin, hubs, tyre, mass, middle, bounds, wheel_body, bodies, nodes, weight, body_of, struts, bends, joints, apart, ring, square, out, core, core_body, doors, corners, pivots, plain }
     Door { name, bodies, pivot, swing, clear, along }
 }
 
@@ -219,6 +219,14 @@ impl Kept for Frame {
     fn take(from: &mut &[u8]) -> Option<Self> {
         let k = u8::take(from)?;
         [Self::Sheet, Self::Solid, Self::Glass].into_iter().find(|f| *f as u8 == k)
+    }
+}
+
+/// Made again when it is wanted, so nothing is written down.
+impl Kept for std::sync::OnceLock<Vec<Vec3>> {
+    fn put(&self, _: &mut Vec<u8>) {}
+    fn take(_: &mut &[u8]) -> Option<Self> {
+        Some(Self::new())
     }
 }
 
