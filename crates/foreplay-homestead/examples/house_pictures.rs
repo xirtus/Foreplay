@@ -508,6 +508,8 @@ struct Guide {
     open: Vec4,
     /// Direct sun, as the share of full sun that lands here.
     sun: f32,
+    /// How open the place is: low in joints, grooves and under ledges.
+    air: f32,
 }
 
 fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
@@ -627,7 +629,7 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
                 half_v: y_up(w[2]),
             })
             .collect(),
-        glows: sunny_floor(v),
+        glows: sunny_places(v, &bvh),
         indirect_clamp: if v.inside { 6.0 } else { f32::INFINITY },
         ground_color: GROUND,
         ..Default::default()
@@ -705,6 +707,17 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
     let side = to_sun.any_orthonormal_pair();
     // how much of the sun reaches a point, past any window glass
     let sunlit = |mut from: Vec3, ray: Vec3| {
+        // indoors only the windows let it in, not the seams of a wall drawn without its layers
+        let enters = |p: &PathTracerPortal| {
+            let n = p.half_u.cross(p.half_v);
+            let t = (p.center - from).dot(n) / ray.dot(n);
+            let q = from + ray * t - p.center;
+            let within = |h: Vec3| q.dot(h).abs() < h.length_squared() * 1.02;
+            t > 0.0 && within(p.half_u) && within(p.half_v)
+        };
+        if v.inside && !scene.portals.iter().any(enters) {
+            return 0.0;
+        }
         let mut share = 1.0;
         for _ in 0..4 {
             let Some(hit) = bvh.ray_closest(from, ray, 1e-4, 1e4) else {
@@ -719,8 +732,13 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
         }
         0.0
     };
+    // neighbouring pixels look in other directions
+    let spin = |x: usize, y: usize| ((x % 3) * 3 + y % 3) as f32 * 0.7;
     let guide = |x: usize, y: usize| {
-        let mut g = Guide::default();
+        let mut g = Guide {
+            air: 1.0,
+            ..Guide::default()
+        };
         for k in 0..6 {
             let (jx, jy) = (
                 [0.17, 0.5, 0.83, 0.33, 0.67, 0.05][k],
@@ -758,6 +776,18 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
                     let s = look(hit.triangle as usize, hit.barycentric, hit.position, n);
                     albedo = s.0;
                     normal = s.2;
+                    // short rays all around: the nearer the obstacle, the darker
+                    let (a, c) = n.any_orthonormal_pair();
+                    for q in 0..4 {
+                        let i = (k * 4 + q) as f32;
+                        let (i, spin) = ((i + 0.5) / 24.0, 2.4 * i + spin(x, y));
+                        let ray =
+                            (a * spin.cos() + c * spin.sin()) * i.sqrt() + n * (1.0 - i).sqrt();
+                        let near = bvh
+                            .ray_closest(hit.position + n * 1e-3, ray, 1e-4, AIR)
+                            .map_or(0.0, |h| 1.0 - h.t / AIR);
+                        g.air -= near / 24.0;
+                    }
                     if !matches!(slot(l), 1 | 4) {
                         let turn = 2.4 * (k + (x * 7 + y * 3) % 5 * 6) as f32;
                         let ray = (to_sun
@@ -780,6 +810,27 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
     };
     let mut guides = vec![Guide::default(); w * h];
     rows(&mut guides, w, &|x, y| guide(x, y));
+    // nine pixels share their rays, if they see the same surface
+    let mut air = vec![1.0f32; w * h];
+    rows(&mut air, w, &|x, y| {
+        let c = &guides[y * w + x];
+        let (mut sum, mut all) = (0.0, 0.0);
+        for v in y.saturating_sub(1)..=(y + 1).min(h - 1) {
+            for u in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                let q = &guides[v * w + u];
+                let k = c.normal.dot(q.normal).max(0.0).powi(16)
+                    * (-(c.depth - q.depth).abs() / (0.004 * c.depth)).exp()
+                    + if (u, v) == (x, y) { 1e-3 } else { 0.0 };
+                sum += q.air * k;
+                all += k;
+            }
+        }
+        // light bounces in a crease, so it is never black
+        0.30 + 0.70 * sum / all
+    });
+    for (g, a) in guides.iter_mut().zip(air) {
+        g.air = a;
+    }
 
     let n = passes as f32;
     // direct sun is known without chance: taken out before the smoothing and put back after it,
@@ -791,6 +842,8 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
         Vec3::new(r[i][0], r[i][1], r[i][2]) / (guides[i].albedo + Vec3::splat(0.03))
             - direct(&guides[i])
     };
+    // the same for the shade in creases
+    let raw = |i: usize, r: &Vec<[f32; 4]>| raw(i, r) / guides[i].air;
     let mut whole = vec![0.0f32; w * h];
     rows(&mut whole, w, &|x, y| {
         runs.iter()
@@ -809,7 +862,7 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
                 k += 1.0;
             }
         }
-        let cap = 25.0 * f32::max(around, 0.0) / k + 0.02;
+        let cap = 80.0 * f32::max(around, 0.0) / k + 0.02;
         let i = y * w + x;
         let s: Vec<Vec3> = runs
             .iter()
@@ -827,7 +880,7 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
         // eight passes say little about one pixel's noise: never trust a lucky calm one
         (mean, var.max((mean.element_sum() / 3.0).powi(2) * 0.01))
     });
-    let light = smooth(despeckle(&light, w, h), &guides, w, h, pixel);
+    let light = smooth(despeckle(&light, w, h), &guides, w, h, pixel, v.inside);
     let mut out: Vec<Vec3> = light
         .iter()
         .zip(&guides)
@@ -836,7 +889,7 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
             if g.open.w > 0.99 {
                 return g.open.truncate();
             }
-            ((l.0 + direct(g)) * (g.albedo + Vec3::splat(0.03)) + g.sky).max(Vec3::ZERO)
+            ((l.0 * g.air + direct(g)) * (g.albedo + Vec3::splat(0.03)) + g.sky).max(Vec3::ZERO)
         })
         .collect();
 
@@ -878,29 +931,55 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
     .expect("write the picture");
 }
 
-/// Where the sun through the windows lands on the floor of the room: small and bright, it lights
-/// the wall and ceiling around the windows, which rays by chance would seldom learn.
-fn sunny_floor(v: &View) -> Vec<PathTracerPortal> {
-    let Some((lo, hi)) = v.near.filter(|_| v.inside && v.sun.z > 0.05) else {
+/// Where the sun through the windows lands in the room, on floor, worktop or wall: small and
+/// bright, these places light the ceiling, which rays by chance would seldom learn. Y up.
+fn sunny_places(v: &View, bvh: &SahBvh) -> Vec<PathTracerPortal> {
+    if !v.inside || v.sun.z < 0.05 {
         return vec![];
-    };
-    let floor = |p: Vec3| p - v.sun * ((p.z - lo.z) / v.sun.z);
-    v.windows
-        .iter()
-        .map(|w| (floor(w[0]), w))
-        .filter(|(c, _)| {
-            c.x > lo.x - 0.5 && c.x < hi.x + 0.5 && c.y > lo.y - 0.5 && c.y < hi.y + 0.5
-        })
-        .map(|(c, w)| {
-            let flat = |h: Vec3| y_up(h - v.sun * (h.z / v.sun.z));
-            PathTracerPortal {
-                center: y_up(c),
-                half_u: flat(w[1]),
-                half_v: flat(w[2]),
+    }
+    let sun = y_up(v.sun).normalize();
+    let mut all = Vec::new();
+    for w in &v.windows {
+        let w = w.map(y_up);
+        // flat patches, told apart by the way they face and how far along that way they lie
+        let mut found = std::collections::BTreeMap::<(usize, i32), (Vec3, Vec3, u32)>::new();
+        const N: i32 = 40;
+        for i in 0..N * N {
+            let side = |k: i32| (k as f32 + 0.5) / N as f32 * 2.0 - 1.0;
+            let at = w[0] + w[1] * side(i % N) + w[2] * side(i / N);
+            if bvh.ray_closest(at, sun, 1e-3, 1e4).is_some() {
+                continue;
             }
-        })
-        .collect()
+            let Some(hit) = bvh.ray_closest(at, -sun, 1e-3, 20.0) else {
+                continue;
+            };
+            let n = hit.geom_normal.abs();
+            let axis = (0..3)
+                .find(|&k| n[k] > 0.95)
+                .map(|k| (k, (hit.position[k] / 0.04).round() as i32));
+            if let Some(key) = axis {
+                let e = found.entry(key).or_insert((Vec3::MAX, Vec3::MIN, 0));
+                *e = (e.0.min(hit.position), e.1.max(hit.position), e.2 + 1);
+            }
+        }
+        for ((axis, _), (lo, hi, count)) in found {
+            if count < 3 {
+                continue;
+            }
+            let (c, h) = ((lo + hi) / 2.0, (hi - lo) / 2.0 + Vec3::splat(0.02));
+            let side = |k: usize| Vec3::AXES[(axis + k) % 3] * h[(axis + k) % 3];
+            all.push(PathTracerPortal {
+                center: c,
+                half_u: side(1),
+                half_v: side(2),
+            });
+        }
+    }
+    all
 }
+
+/// Reach of the shade in creases, metres.
+const AIR: f32 = 0.30;
 
 /// Sunlight on a surface that faces it.
 const SUN: Vec3 = Vec3::new(7.5, 6.675, 5.55);
@@ -1007,7 +1086,11 @@ fn smooth(
     w: usize,
     h: usize,
     pixel: f32,
+    inside: bool,
 ) -> Vec<(Vec3, f32)> {
+    // the sun is taken out already: what is left in a room changes slowly, and a dark place is
+    // more often short of rays than in shadow
+    let trust = if inside { 16.0 } else { 5.0 };
     let lum = |c: Vec3| c.element_sum() / 3.0;
     let near = |i: usize, j: usize, dist: f32| {
         let (c, q) = (&g[i], &g[j]);
@@ -1063,7 +1146,7 @@ fn smooth(
                     }
                 }
             }
-            5.0 * (b / k).sqrt() + 0.13 * a / k + 1e-4
+            trust * (b / k).sqrt() + 0.13 * a / k + 1e-4
         });
         let mut to = vec![(Vec3::ZERO, 0.0); w * h];
         rows(&mut to, w, &|x, y| {
