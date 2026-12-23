@@ -51,6 +51,8 @@ fn street(x: f32, y: f32) -> f32 {
     lie + ease(10.7, 16.0, z) * 0.45 + (-9.0 - z).max(0.0) * 0.055
 }
 
+/// Steps a second.
+const RATE: f32 = 60.0;
 const TURN: f32 = 1.85;
 /// It is drawn back first: the share of a turn before the first swing.
 const LEAD: f32 = 0.12;
@@ -119,7 +121,7 @@ fn main() -> Res<()> {
     println!("{} parts inside, {} pieces outside, {} left whole, {} joints, {:.0} t", inner, shell.from.len(), shell.whole.len(), f.joints.len(), f.mass() / 1000.0);
 
     let ground = Ground { shape: Some(street), ..Ground::around(&b) };
-    let mut wreck = Wreck::new(f, ground, 1.0 / 120.0);
+    let mut wreck = Wreck::new(f, ground, 1.0 / RATE);
     // the neighbours
     for (a, b) in [(-7.34, -1.05), (8.3525, 14.6425)] {
         wreck.add_block(Vec3::new((a + b) * 0.5, 4.0, 5.5), Vec3::new((b - a) * 0.5, 4.0, 8.0));
@@ -155,17 +157,13 @@ fn main() -> Res<()> {
     let mut done = 0u32;
     let clock = std::time::Instant::now();
     for n in 0..frames {
-        let until = (n as f32 * 120.0 / fps as f32).round() as u32;
+        let until = (n as f32 * RATE / fps as f32).round() as u32;
         while done < until {
-            let (_, at) = ball((done + 1) as f32 / 120.0);
+            let (_, at) = ball((done + 1) as f32 / RATE);
             wreck.move_limb(0, at, at + Vec3::Z * 0.02);
-            // nothing comes to rest for good on a house that is coming down
-            if done % 30 == 0 {
-                wreck.stir(Vec3::new(-20.0, -20.0, 0.8), Vec3::new(30.0, 20.0, 40.0));
-            }
             // the last blow takes the legs from under it: walls that stand on nothing give way storey by storey
-            let top = 0.8 + (done as f32 / 120.0 - LAST - 0.10) * GIVE;
-            if top > 0.8 && top < 20.0 && done % 6 == 0 {
+            let top = 0.8 + (done as f32 / RATE - LAST - 0.10) * GIVE;
+            if top > 0.8 && top < 20.0 && done % 3 == 0 {
                 for i in 0..inner as u32 {
                     let z = rest[i as usize].center.z;
                     if z > 0.6 && z < top && wreck.stands(i) {
@@ -191,11 +189,11 @@ fn main() -> Res<()> {
                     _ => 0.0,
                 };
                 let (at, v) = (up(at), up(v));
-                heard.write_all(bytemuck::cast_slice(&[done as f32 / 120.0, kind, at.x, at.y, at.z, v.x, v.y, v.z, much, sort]))?;
+                heard.write_all(bytemuck::cast_slice(&[done as f32 / RATE, kind, at.x, at.y, at.z, v.x, v.y, v.z, much, sort]))?;
             }
             if let Some((dev, queue, _, debris)) = &mut eyes {
                 debris.hear(&wreck.events, &wreck.parts);
-                debris.step(dev, queue, 1.0 / 120.0);
+                debris.step(dev, queue, 1.0 / RATE);
             }
         }
         let moved = |i: usize, col: [Vec3; 4]| -> [f32; 12] {
@@ -225,7 +223,7 @@ fn main() -> Res<()> {
                 dust.write_all(bytemuck::cast_slice(&[at.x, at.y, at.z, p.radius, p.density, r, g, b]))?;
             }
         }
-        let (hook, at) = ball(done as f32 / 120.0);
+        let (hook, at) = ball(done as f32 / RATE);
         strikes.push([up(hook).to_array(), up(at).to_array()]);
         if n % 12 == 0 {
             println!("frame {n}: {:?}, {:.0} s", wreck.tally, clock.elapsed().as_secs_f32());

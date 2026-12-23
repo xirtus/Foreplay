@@ -20,18 +20,18 @@ pub const CAR: Car = Car {
     make,
 };
 
-const AXLE: f32 = 0.980;
-const REAR: f32 = 3.320;
-const TRACK: f32 = 1.460;
-const TYRE: Tyre = Tyre { r: 0.3215, wide: 0.205, bead: 0.1810, hub: 0.312, blocks: false };
+pub(crate) const AXLE: f32 = 0.980;
+pub(crate) const REAR: f32 = 3.320;
+pub(crate) const TRACK: f32 = 1.460;
+pub(crate) const TYRE: Tyre = Tyre { r: 0.3215, wide: 0.205, bead: 0.1810, hub: 0.312, blocks: false };
 
 /// `x` behind the nose, `y` left of the middle, `z` above the road.
-fn c(x: f32, y: f32, z: f32) -> Vec3 {
+pub(crate) fn c(x: f32, y: f32, z: f32) -> Vec3 {
     at(x - AXLE, y, z)
 }
 
 /// The same place read back: x, distance from the middle, z.
-fn r(p: Vec3) -> Vec3 {
+pub(crate) fn r(p: Vec3) -> Vec3 {
     Vec3::new(AXLE - p.z, p.x.abs(), p.y)
 }
 
@@ -110,7 +110,7 @@ fn arch(p: Vec3) -> f32 {
 }
 
 /// Half a shut line.
-const GAP: f32 = 0.0024;
+pub(crate) const GAP: f32 = 0.0024;
 const WAIST: f32 = 0.482;
 
 /// From above: negative inside the outline.
@@ -147,7 +147,7 @@ fn door(p: Vec3) -> f32 {
 
 /// A sheet with rows of blades pressed up out of it, each open to the rear. `f` takes place along,
 /// place across and how far the blade stands up there.
-fn blades(n: usize, across: usize, tall: f32, f: impl Fn(f32, f32, f32) -> Vec3) -> Mesh {
+pub(crate) fn blades(n: usize, across: usize, tall: f32, f: impl Fn(f32, f32, f32) -> Vec3) -> Mesh {
     let m = Mesh::grid(n * 10, across, |a, b| {
         let k = (a * n as f32 + 1e-4).fract();
         let w = ease(0.0, 0.04, b) * ease(1.0, 0.96, b);
@@ -163,12 +163,12 @@ fn blades(n: usize, across: usize, tall: f32, f: impl Fn(f32, f32, f32) -> Vec3)
     Mesh { tris, points: m.points }.tidy()
 }
 
-fn grp() -> Matter {
+pub(crate) fn grp() -> Matter {
     // glass mat in resin: springs back until it cracks
     Matter { kind: MatterKind::Metal, density: 1700.0, young: 9.0e9, poisson: 0.32, yield_curve: vec![[0.0, 9.0e7], [0.02, 9.5e7]], fail_strain: 0.025, ..Matter::default() }
 }
 
-fn alloy() -> Matter {
+pub(crate) fn alloy() -> Matter {
     Matter { density: 2700.0, young: 7.0e10, poisson: 0.33, rate_c: 0.0, ..metal(1.3e8, 2.4e8, 0.35) }
 }
 
@@ -452,7 +452,7 @@ fn ends(b: &mut Bench) {
 }
 
 /// Tubes, tubs and bulkheads.
-fn frame(b: &mut Bench) {
+pub(crate) fn frame(b: &mut Bench) {
     let tube = metal(2.9e8, 4.3e8, 0.45);
     b.stage = 0;
     let mut put = |n: &str, k: &[[f32; 3]], w: f32, h: f32, mm: f32, kg: f32| b.sheet(n, beam(&k.iter().map(|p| c(p[0], p[1], p[2])).collect::<Vec<_>>(), w, h), Finish::Under, mm, kg, &tube);
@@ -528,7 +528,7 @@ fn wheel() -> (Mesh, Mesh) {
 }
 
 /// Legs, brakes, engine and everything that feeds it.
-fn works(b: &mut Bench) {
+pub(crate) fn works(b: &mut Bench, (star, nuts): (Mesh, Mesh)) {
     b.stage = 2;
     let flip = |p: Vec3| Vec3::new(-p.x, p.y, p.z);
     for (axle, x, inner, kg) in [("front", AXLE, 0.375f32, 1.0f32), ("rear", REAR, 0.495, 1.2)] {
@@ -583,7 +583,6 @@ fn works(b: &mut Bench) {
     b.lump("fuel tank ~", boxed(c(2.880, 0.590, 0.450), [0.085, 0.155, 0.135], 0.03), Finish::Alloy, 27.0, "fuel tank ~");
     // nose: spare wheel lying flat, radiator leaning ahead of it, battery
     let tyre = TYRE.mesh();
-    let (star, nuts) = wheel();
     b.stage = 4;
     b.lump("spare wheel", Tyre { wide: 0.120, r: 0.295, hub: 0.294, ..TYRE }.mesh().with(&star.clone().map(|p| Vec3::new(p.x * 0.6, p.y, p.z))).turned(Quat::from_rotation_z(PI * 0.5)).moved(c(0.720, 0.0, 0.408)), Finish::Tyre, 13.0, "spare wheel");
     let mut fins = boxed(c(0.245, 0.0, 0.365), [0.265, 0.135, 0.018], 0.004);
@@ -607,7 +606,7 @@ fn works(b: &mut Bench) {
 }
 
 /// Seats, dash and the rest of the cabin.
-fn inside(b: &mut Bench) {
+pub(crate) fn inside(b: &mut Bench) {
     b.stage = 5;
     // a bucket in one piece: cushion, back and head rest from one bent sheet of padding
     let spine = Curve::new(&[[1.870, 0.262], [1.878, 0.330], [1.920, 0.352], [2.080, 0.322], [2.240, 0.292], [2.320, 0.319], [2.370, 0.420], [2.430, 0.600], [2.492, 0.780], [2.515, 0.850], [2.545, 0.930], [2.572, 0.945], [2.585, 0.920]]);
@@ -696,7 +695,8 @@ fn inside(b: &mut Bench) {
     b.rides("wipers", w, Finish::Black, 1.0, "front body");
 }
 
-fn joints(b: &mut Bench) {
+/// `lamp` and `lid` are where the headlamps and the front edge of the engine lid stand, behind the nose.
+pub(crate) fn joints(b: &mut Bench, lamp: f32, lid: f32) {
     // the cage: every tube brazed to its neighbours
     for (x, y, reach, kn) in [
         ("front lower crossmember", "front lower tube ~", 0.06, 25.2), ("front upper crossmember", "front upper tube ~", 0.06, 25.2), ("front axle crossmember", "front lower tube ~", 0.06, 32.4),
@@ -744,18 +744,17 @@ fn joints(b: &mut Bench) {
     b.bolt("front bumper bar", "bumper arm ~", c(0.050, 0.348, 0.445), 20.0);
     b.bolt("rear bumper bar", "rear bumper arm ~", c(4.160, 0.350, 0.495), 20.0);
     b.bolt("rear bumper bar", "rear bumper arm ~", c(4.160, 0.350, 0.470), 20.0);
-    b.bolt("front bumper", "front body", c(0.400, 0.790, 0.500), 4.0);
     b.bolt("rear bumper", "rear body", c(3.880, 0.845, 0.510), 4.0);
     b.bolt("rear valance", "tail upright ~", c(4.070, 0.45, 0.400), 4.0);
     b.bolt("exhaust shroud", "tail crossmember", c(4.080, 0.30, 0.410), 5.0);
     // lids: hinged at the front edge of each, latched at the other end
     b.bolt("front lid frame", "front body", c(0.235, 0.27, 0.630), 7.0);
     b.bolt_once("front lid frame", "scuttle upper tube", c(1.265, 0.0, 0.755), 5.0);
-    b.bolt("engine lid frame", "rear body", c(2.880, 0.36, 0.845), 9.0);
+    b.bolt("engine lid frame", "rear body", c(lid, 0.36, 0.845), 9.0);
     b.bolt("engine lid frame", "rear body", c(4.070, 0.50, 0.832), 5.0);
-    b.bolt("lamp pod ~", "lamp motor ~", c(0.700, 0.512, 0.650), 5.0);
-    b.bolt("lamp motor ~", "front body", c(0.560, 0.640, 0.610), 6.0);
-    b.bolt("lamp motor ~", "front upper tube ~", c(0.560, 0.400, 0.530), 8.0);
+    b.bolt("lamp pod ~", "lamp motor ~", c(lamp + 0.140, 0.512, 0.650), 5.0);
+    b.bolt("lamp motor ~", "front body", c(lamp, 0.640, 0.610), 6.0);
+    b.bolt("lamp motor ~", "front upper tube ~", c(lamp, 0.400, 0.530), 8.0);
     b.bolt("roof panel", "screen header", c(2.010, 0.30, 1.085), 3.0);
     b.bolt("roof panel", "roof hoop", c(2.555, 0.42, 1.080), 3.0);
     for z in [0.40, 0.62] {
@@ -795,11 +794,12 @@ fn joints(b: &mut Bench) {
 fn make() -> (Vec<Piece>, Vec<Fix>) {
     let mut b = Bench::default();
     frame(&mut b);
-    works(&mut b);
+    works(&mut b, wheel());
     inside(&mut b);
     panels(&mut b);
     upper(&mut b);
     ends(&mut b);
-    joints(&mut b);
+    joints(&mut b, 0.560, 2.880);
+    b.bolt("front bumper", "front body", c(0.400, 0.790, 0.500), 4.0);
     b.done()
 }

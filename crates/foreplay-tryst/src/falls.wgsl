@@ -13,6 +13,8 @@ struct FallsParams {
     depth: vec4f,
     // x opacity, y gravity, z breakup, w brightness
     look: vec4f,
+    // x 1 if `behind_color` holds the scene without the water
+    more: vec4f,
 };
 struct Lip {
     pos_flux: vec4f,
@@ -27,6 +29,7 @@ struct Lip {
 @group(0) @binding(3) var scene_depth: texture_depth_2d;
 @group(0) @binding(4) var sun_map: texture_depth_2d;
 @group(0) @binding(5) var sun_cmp: sampler_comparison;
+@group(0) @binding(6) var behind_color: texture_2d<f32>;
 
 fn h2(q: vec2f) -> f32 {
     var a = fract(vec3f(q.xyx) * 0.1031);
@@ -87,7 +90,9 @@ fn vs_falls(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     let nn = select(n, -n, dot(n, out3 + vec3f(0.0, 0.3, 0.0)) < 0.0);
     let born = f.time.x - tau;
     let bulge = noise(vec2f(lateral * 0.55, born * 1.7)) + 0.5 * noise(vec2f(lateral * 1.7, born * 4.1)) - 0.75;
-    let q = start + spread + v0 * tau + 0.5 * g * air * air + nn * bulge * (0.05 + 0.55 * smoothstep(0.0, 1.0, air)) + vec3f(0.0, 0.05, 0.0);
+    let q = start + spread + v0 * tau + 0.5 * g * air * air + nn * bulge * (0.05 + 0.55 * smoothstep(0.0, 1.0, air)) + vec3f(0.0, 0.05, 0.0)
+        // water heaps and dips over the uneven rock of the edge
+        + vec3f(0.0, (noise(vec2f(lateral * 1.3, born * 0.8)) + 0.6 * noise(vec2f(lateral * 3.1, born * 2.6)) - 0.45) * 0.42 * exp(-tau * tau * 9.0), 0.0);
 
     var o: VOut;
     o.world = q;
@@ -177,6 +182,8 @@ fn fs_falls(i: VOut) -> @location(0) vec4f {
     // the same water a step toward the sun: how much of it stands in the light
     let side = normalize(cross(vec3f(0.0, 1.0, 0.0), i.normal) + vec3f(1e-5, 0.0, 0.0));
     let s = f.sun_dir.xyz;
+    let slope_x = dpdx(d);
+    let slope_y = dpdy(d);
     let toward = water(i.flow.x + sign(dot(s, side)) * 0.10, i.flow.y + 0.035, air, seed, w);
 
     // thin water breaks into strands; the more flows, the later. Outer layers are only strands.
@@ -188,9 +195,11 @@ fn fs_falls(i: VOut) -> @location(0) vec4f {
     let ragged = abs(i.flow.z) + (d - 0.5) * 1.3;
     a *= 1.0 - smoothstep(0.62, 1.0, ragged);
     a *= 1.0 - smoothstep(0.90, 1.0, abs(i.flow.z));
-    // clear on the way over the lip, white once air is in it
-    let white = clamp(max(smoothstep(0.02, 0.42, air + (d - 0.5) * 0.5), i.lip.w), 0.0, 1.0);
-    a *= mix(0.35, 1.0, white);
+    // clear on the way over the lip, white once air is in it; whole, thick water holds out longest
+    let churned = i.lip.w * smoothstep(-0.25, 0.25, tau);
+    let white = clamp(max(smoothstep(0.08, 0.62, air + (0.5 - d) * 0.6), churned), 0.0, 1.0);
+    let glassy = p.more.x * (1.0 - white) * step(layer, 0.01);
+    a *= mix(0.35, 1.0, max(white, glassy));
     a *= smoothstep(0.0, 0.3, tau + 0.72 - d * 0.75) * (1.0 - smoothstep(0.93, 1.0, tau / i.lip.z));
     a *= p.look.x * mix(0.95, 0.6, layer);
 
@@ -213,7 +222,25 @@ fn fs_falls(i: VOut) -> @location(0) vec4f {
     let lit = f.sun_color.rgb * (wrap * relief + glow) * sun_reach(i.world + i.normal * 0.3);
     let sky = tryst_ambient(f, normalize(i.normal + vec3f(0.0, 0.5, 0.0))) * hollow;
     let tint = mix(vec3f(0.30, 0.46, 0.47), vec3f(0.90, 0.94, 0.95), white * mix(0.55, 1.0, hollow));
-    let col = tint * (lit * mix(0.7, 1.0, hollow) + sky) * p.look.w;
+    var col = tint * (lit * mix(0.7, 1.0, hollow) + sky) * p.look.w;
+    if (glassy > 0.01) {
+        // whole water is a lens: the rock behind it bends with the clumps, the sky lies on it
+        let slope = clamp(vec2f(slope_x, slope_y) * 14.0, vec2f(-1.0), vec2f(1.0));
+        let shift = vec2i(slope * f32(dims.y) * 0.45 / max(here, 4.0));
+        var at = clamp(vec2i(i.clip.xy) + shift, vec2i(0), dims - 1);
+        if (p.depth.y / (textureLoad(scene_depth, at, 0) + p.depth.x) < here) {
+            at = min(vec2i(i.clip.xy), dims - 1);
+        }
+        let through = textureLoad(behind_color, at, 0).rgb * exp(-vec3f(0.55, 0.16, 0.12) * (0.4 + 1.6 * d));
+        let right = normalize(cross(view, vec3f(0.0, 1.0, 0.0)));
+        let bent = normalize(i.normal + right * slope.x * 0.5 + vec3f(0.0, slope.y * 0.5, 0.0));
+        let facing = clamp(dot(bent, view), 0.0, 1.0);
+        let mirror = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
+        let glint = pow(clamp(dot(bent, normalize(view + s)), 0.0, 1.0), 50.0) * 0.9;
+        let clear = through * (1.0 - mirror) + tryst_ambient(f, reflect(-view, bent)) * mirror
+            + f.sun_color.rgb * glint * sun_reach(i.world + i.normal * 0.3);
+        col = mix(col, clear, glassy);
+    }
     return vec4f(col * a, a);
 }
 

@@ -209,7 +209,7 @@ impl TrystSpray {
                 width: l.outward_meta[2],
                 flux: l.pos_q[3],
                 fall: l.vel_tau[3],
-                white: if l.pos_q[1] < crest - 4.0 { 0.85 } else { 0.0 },
+                white: if l.pos_q[1] < crest - 4.0 { 0.7 } else { 0.0 },
                 into_water: crate::falls_fx::lip_impact(l).y < POOL_LEVEL + 0.6,
             })
             .collect();
@@ -219,8 +219,8 @@ impl TrystSpray {
 
     /// Readies the sheets for this frame, and lets the spray fade where it meets Fernbank's
     /// scene (its depth buffer `depth`).
-    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: &Frame, depth: &wgpu::TextureView, sun: SunMap<'_>) {
-        self.sheets.prepare(device, queue, frame, depth, Some(sun));
+    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: &Frame, depth: &wgpu::TextureView, sun: SunMap<'_>, behind: &wgpu::TextureView) {
+        self.sheets.prepare(device, queue, frame, depth, Some(sun), Some(behind));
         if self.depth.as_ref() == Some(depth) {
             return;
         }

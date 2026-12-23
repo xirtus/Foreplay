@@ -68,7 +68,7 @@ The eye opens up to 3x under trees, where the picture used to be nearly black.
 | 23b_forest_floor | 3.63 s | 3.78 s |
 
 So on the software renderer it costs 4 to 11 % more for much more on the ground. No real graphics
-card timed yet. The plants do not cast shadows yet (step 3, one sun map).
+card timed yet.
 
 ## Falls, second pass
 
@@ -77,4 +77,14 @@ ever longer threads. As in Neptune's falls, the pattern now keeps its length: a 
 takes over as the water speeds up. Each clump is a comet with a dense head and a thin tail.
 Film any view with `--film FRAMES` (24 a second), for example
 `--capture DIR --views 03e_falls_profile --film 48`. Judge falls in motion and close up.
-Open: clear refracting water at the lip, straight cuts where ledges cross a sheet.
+Water that is still whole (at the lip, before air is in it) is clear: it bends the scene behind it,
+which the host passes to `FallsRenderer::prepare`. The lip itself heaps and dips over the rock.
+Open: the foot is too evenly white up close.
+
+## Step 3, first part: Tessera draws into Fernbank's sun map
+
+The forest floor is a caster in Fernbank's near shadow cascade (a depth-only Tessera view, one mesh
+level coarser than the eye sees), so ferns shade each other and the leaves under them. No second
+shadow map. Ferns are also darker at the heart and near the ground, where little sky gets in.
+Stills on cloud lavapipe with everything on: 6.24 s (forest edge), 4.00 s (forest floor), against
+6.15 s and 3.78 s before. Open: Iguazu's grains as casters, and the falls' shade on the pool.
