@@ -3,11 +3,11 @@
 //! [--size WxH] [--spp N] [--street] [--smash SECONDS]`. Views: street, corner, back, cut, plan, and rooms by name such as
 //! `living`, `kitchen`, `hall`, `dining`, `bedroom`, `bathroom`, `office`, `landing`.
 
-use bevy_math::Vec3;
+use bevy_math::{Vec3, Vec4};
 use foreplay_homestead::breakable::breakable;
 use foreplay_homestead::dress::{DressOptions, dress};
 use foreplay_homestead::look::{Frames, Look};
-use foreplay_homestead::mesh::HouseMesh;
+use foreplay_homestead::mesh::{HouseMesh, Pen};
 use foreplay_homestead::plan::{HouseBrief, HouseForm, house};
 use foreplay_hometown::frame::Detail;
 use foreplay_hometown::model::*;
@@ -172,10 +172,16 @@ fn main() {
         let mut v = view(&b, name);
         let mut m = std::borrow::Cow::Borrowed(&mesh);
         for (p, n) in &v.cut {
-            m = std::borrow::Cow::Owned(m.cut(*p, *n, &|q| {
-                matches!(q.look, Look::Lawn | Look::Asphalt)
-                    || q.look == Look::Concrete && q.owner == Owner::default()
-            }));
+            let across = n.z.abs() < 0.5;
+            let mut half = m.cut(*p, *n, &|q| {
+                !across && matches!(q.look, Look::Lawn | Look::Asphalt)
+                    || !across && q.look == Look::Concrete && q.owner == Owner::default()
+            });
+            if across {
+                foreplay_homestead::yard::earth(&b, p.y, DEEP, &mut half);
+                studio(&mut half, p.y);
+            }
+            m = std::borrow::Cow::Owned(half);
         }
         let t = std::time::Instant::now();
         render(
@@ -187,6 +193,20 @@ fn main() {
         );
         println!("{name}: {:.0} s", t.elapsed().as_secs_f32());
     }
+}
+
+/// How far down a cut house shows the ground.
+const DEEP: f32 = -1.45;
+
+/// A pale floor for a cut house to stand on.
+fn studio(m: &mut HouseMesh, y: f32) {
+    Pen::new(m, Vec3::ZERO, 0.0, Owner::default(), 5).block(
+        Look::Paint,
+        [0.16, 0.16, 0.165],
+        [-90.0, y - 60.0, DEEP - 0.2],
+        [90.0, y + 0.2, DEEP],
+        0.0,
+    );
 }
 
 /// Houses on both sides, drawn from the outside only.
@@ -313,9 +333,9 @@ fn view(b: &Building, name: &str) -> View {
                 })
                 .unwrap_or(f64::from(c.y)) as f32;
             open(
-                Vec3::new(c.x + 2.6, y - 16.0, top * 0.62),
-                Vec3::new(c.x + 0.2, y, top * 0.47),
-                50.0,
+                Vec3::new(c.x + 2.6, y - 16.5, top * 0.55),
+                Vec3::new(c.x + 0.2, y, top * 0.52),
+                46.0,
                 vec![(Vec3::new(0.0, y, 0.0), Vec3::NEG_Y)],
             )
         }
@@ -484,6 +504,8 @@ struct Guide {
     depth: f32,
     /// Clouds minus plain sky, where the sky shows.
     sky: Vec3,
+    /// Clouds seen past everything, and the share of the pixel they fill.
+    open: Vec4,
     /// Direct sun, as the share of full sun that lands here.
     sun: f32,
 }
@@ -712,7 +734,11 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
             let (mut albedo, mut normal, mut through) = (Vec3::ONE, -d, 1.0);
             for _ in 0..4 {
                 let Some(hit) = bvh.ray_closest(from, d, 1e-3, 1e4) else {
-                    g.sky += (clouds(d, y_up(v.sun).normalize()) - plain_sky(d)) / 6.0;
+                    let seen = clouds(d, to_sun);
+                    g.sky += (seen - plain_sky(d)) / 6.0;
+                    if through == 1.0 {
+                        g.open += seen.extend(1.0) / 6.0;
+                    }
                     break;
                 };
                 let l = m.pieces[m.piece_of[kept[hit.triangle as usize] as usize] as usize].look;
@@ -783,7 +809,7 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
                 k += 1.0;
             }
         }
-        let cap = 25.0 * around / k + 0.02;
+        let cap = 25.0 * f32::max(around, 0.0) / k + 0.02;
         let i = y * w + x;
         let s: Vec<Vec3> = runs
             .iter()
@@ -805,7 +831,13 @@ fn render(m: &HouseMesh, v: &mut View, size: [u32; 2], spp: u32, path: &str) {
     let mut out: Vec<Vec3> = light
         .iter()
         .zip(&guides)
-        .map(|(l, g)| ((l.0 + direct(g)) * (g.albedo + Vec3::splat(0.03)) + g.sky).max(Vec3::ZERO))
+        .map(|(l, g)| {
+            // nothing but sky: known, so the smoothing must not touch it
+            if g.open.w > 0.99 {
+                return g.open.truncate();
+            }
+            ((l.0 + direct(g)) * (g.albedo + Vec3::splat(0.03)) + g.sky).max(Vec3::ZERO)
+        })
         .collect();
 
     // expose for the middle tones and roll the highlights off like film
