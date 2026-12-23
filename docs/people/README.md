@@ -31,10 +31,12 @@ pelvis and rear): [reference-body-views.html](reference-body-views.html). Curren
 and silhouette IoUs: [body-baseline.md](body-baseline.md).
 `bash scripts/people/render_body_views.sh` rebuilds the 48 PNGs, the gallery and its Quick Look snapshot.
 
-**Current handoff (round 11, 2026-12-23):** the composed candidate now has the
-C1 plate fix, the corrected tet anal anchor, and an asymmetric hood leaf, in
-[genny-anatomy-round-11-handoff.md](genny-anatomy-round-11-handoff.md). It is
+**Current handoff (round 12, 2026-12-23):** the composed candidate now has the
+full-sheet dense bed, an open anus lumen into the moved tet canal, and the
+smooth asymmetric dome hood leaf, in
+[genny-anatomy-round-12-handoff.md](genny-anatomy-round-12-handoff.md). It is
 still not visually accepted. Earlier chapters:
+[round 11](genny-anatomy-round-11-handoff.md),
 [round 10](genny-anatomy-round-10-handoff.md),
 [round 9](genny-anatomy-round-9-handoff.md),
 [round 8](genny-anatomy-round-8-handoff.md),
