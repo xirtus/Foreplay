@@ -18,6 +18,8 @@
 //! `--scan-cast NAME` draws one of [`foreplay_people::SCAN_CAST`],
 //! `--scan-expr Happy=0.8` adds a scanned expression, `--tone 0..1` sets the
 //! skin of a `--person`.
+//! `--mix "Freya nose=Paloma eyes=Yuna*0.6"` mixes them into someone new
+//! ([`foreplay_people::face_mix::mix_people`]).
 //! `--control TEXT` changes any part of the face, for example
 //! `brow_up=0.5,eye_apart:l=0.3,@nose_tip=0/0.2/0` ([`FaceControls::parse`]).
 //! `--before LOD1.pssp` renders the same framing the way Persona drew faces
@@ -78,6 +80,7 @@ fn main() {
     let mut tone: Option<f32> = None;
     // Someone from the named scanned people.
     let mut named: Option<&foreplay_people::ScanPerson> = None;
+    let mut mixed: Option<foreplay_people::face_fit::Likeness> = None;
     let mut scan_expression: Option<(ScanExpression, f32)> = None;
     let mut expression = Expression::Neutral;
     let mut controls = FaceControls::default();
@@ -119,6 +122,12 @@ fn main() {
             }
             "--scan-cast" => {
                 named = Some(foreplay_people::scan_person(&v).expect("scan cast name"));
+            }
+            "--mix" => {
+                let all: Vec<_> = foreplay_people::SCAN_CAST.iter().map(|p| (p.name, p.likeness().expect("person"))).collect();
+                let find = |n: &str| all.iter().find(|p| p.0 == n).map(|p| &p.1);
+                mixed = Some(foreplay_people::face_mix::mix_people(&v, find).expect("a line like the one above"));
+                named = v.split_whitespace().next().and_then(foreplay_people::scan_person);
             }
             "--tone" => tone = v.parse().ok(),
             "--cast" => {
@@ -220,7 +229,10 @@ fn main() {
         made.expect("person")
     });
     if let Some(p) = named {
-        person = Some(p.person().expect("person"));
+        person = Some(match &mixed {
+            Some(m) => m.person(p.seed).expect("person"),
+            None => p.person().expect("person"),
+        });
     }
     if let Some(p) = &person {
         params = people_params(p);
