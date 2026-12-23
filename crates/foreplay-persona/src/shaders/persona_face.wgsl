@@ -530,16 +530,17 @@ fn skin_albedo(p: vec3<f32>, r: Region, look: SkinLook) -> vec3<f32> {
         let sun = (1.2 * r.nose + r.cheeks + 0.25 * r.forehead) * r.face * (1.0 - r.lips) * (1.0 - r.lids);
         let cluster = smoothstep_r(-0.15, 0.45, fbm(p * 0.6 + vec3<f32>(5.0), 2u, look.seed ^ 0xf3edu));
         let zone = min(sun * (0.35 + 0.65 * cluster), 1.2);
-        let w = worley(p / 0.15, look.seed ^ 0xf3ecu);
-        let keep = smoothstep_r(1.0 - look.freckles * zone * 0.75, 1.0, w.y);
-        let size = 0.18 + 0.22 * fract(w.y * 17.0);
-        let spot = smoothstep_r(size, size * 0.3, w.x) * keep;
-        mel += spot * (0.12 + 0.28 * fract(w.y * 7.0));
-        let rag = vec3<f32>(0.05 * fbm(p * 9.0, 2u, look.seed ^ 0xf3efu));
-        let b = worley((p + rag) / 0.36, look.seed ^ 0xf3eeu);
-        let keep_b = smoothstep_r(1.0 - look.freckles * (0.45 * r.face + 0.5 * zone), 1.0, b.y);
-        let size_b = 0.14 + 0.24 * fract(b.y * 13.0);
-        mel += smoothstep_r(size_b, size_b * 0.55, b.x) * keep_b * (0.18 + 0.3 * fract(b.y * 5.0));
+        let rag = p + vec3<f32>(0.03 * fbm(p * 14.0, 2u, look.seed ^ 0xf3efu));
+        let w = worley(rag / 0.13, look.seed ^ 0xf3ecu);
+        let keep = smoothstep_r(1.0 - look.freckles * zone * 1.1, 1.0, w.y);
+        let size = 0.22 + 0.3 * fract(w.y * 17.0);
+        var spot = smoothstep_r(size, size * 0.2, w.x) * keep * (0.2 + 0.35 * fract(w.y * 7.0));
+        let b = worley(rag / 0.31, look.seed ^ 0xf3eeu);
+        let keep_b = smoothstep_r(1.0 - look.freckles * (0.15 * r.face + 0.75 * zone), 1.0, b.y);
+        let size_b = 0.16 + 0.24 * fract(b.y * 13.0);
+        spot += smoothstep_r(size_b, size_b * 0.25, b.x) * keep_b * (0.2 + 0.3 * fract(b.y * 5.0));
+        mel += spot;
+        blood += 0.6 * spot;
     }
     {
         let w = worley(p / 1.7, look.seed ^ 0x301eu);
