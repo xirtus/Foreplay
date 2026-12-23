@@ -4,6 +4,7 @@
 use crate::brain::Brain;
 use crate::inner::{Habits, Hearsay, Memories, Strain};
 use crate::living::land::{Leg, PlaceId, PlaceKind};
+use crate::living::love::Heart;
 use crate::living::story::EventId;
 use bevy_math::Vec2;
 use foreplay_ai::living_routines::Chronotype;
@@ -293,6 +294,10 @@ pub enum Act {
     Soup,
     Bar,
     Visit(Id),
+    /// Out with the one they love.
+    Date(Id),
+    /// At the funeral of this person.
+    Mourn(Id),
     Park,
     Fish,
     Steal,
@@ -350,6 +355,8 @@ pub enum Why {
     Winter,
     TownIsQuiet,
     HeardOfWork,
+    InLove,
+    Grieves,
 }
 
 impl Why {
@@ -380,6 +387,8 @@ impl Why {
             Self::Winter => "sleeps through the winter",
             Self::TownIsQuiet => "the town is asleep",
             Self::HeardOfWork => "heard they need people",
+            Self::InLove => "in love",
+            Self::Grieves => "says goodbye",
         }
     }
 }
@@ -436,6 +445,7 @@ pub struct Threads {
     pub body: EventId,
     pub law: EventId,
     pub home: EventId,
+    pub love: EventId,
 }
 
 #[derive(Clone, Debug)]
@@ -541,6 +551,12 @@ pub struct Tie {
     pub like: f32,
     /// 0 stranger, 1 knows them well.
     pub known: f32,
+    /// In love with them, 0 to 1. Only between adults.
+    pub spark: f32,
+    /// The heart does not move before then: slept on it, or getting over a no.
+    pub still: Time,
+    /// How often it came to nothing between the two.
+    pub hurts: u8,
     /// Cents this person owes the other.
     pub owes: i64,
     /// What made it so.
@@ -595,6 +611,9 @@ pub struct Person {
     pub strain: Strain,
     /// Routines this person has grown.
     pub habits: Habits,
+    pub heart: Heart,
+    /// Known only of those who were born here.
+    pub parents: Option<[Id; 2]>,
 }
 
 impl Person {
@@ -615,6 +634,9 @@ impl Person {
                     who,
                     like: 0.0,
                     known: 0.0,
+                    spark: 0.0,
+                    still: 0,
+                    hurts: 0,
                     owes: 0,
                     because: 0,
                     friends: false,
@@ -626,8 +648,12 @@ impl Person {
                     self.ties.push(new);
                     self.ties.len() - 1
                 } else {
-                    let least =
-                        |t: &Tie| t.known + t.like.abs() * 2.0 + if t.owes > 0 { 5.0 } else { 0.0 };
+                    let least = |t: &Tie| {
+                        t.known
+                            + t.like.abs() * 2.0
+                            + t.spark * 4.0
+                            + if t.owes > 0 { 5.0 } else { 0.0 }
+                    };
                     let i = (0..self.ties.len())
                         .min_by(|&a, &b| least(&self.ties[a]).total_cmp(&least(&self.ties[b])))
                         .unwrap_or(0);

@@ -194,6 +194,10 @@ impl World {
         if until_work < 12.0 && !on_shift {
             sleep = sleep.min((until_work - 0.9).max(0.7));
         }
+        // Only a nap before going out.
+        if let Some(d) = p.heart.date.filter(|d| d.at > now) {
+            sleep = sleep.min(((d.at - now) as f32 / HOUR as f32 - 0.7).max(0.5));
+        }
         w.add(
             t.sleep,
             Act::Sleep,
@@ -428,6 +432,34 @@ impl World {
                 near(PlaceKind::Garage).filter(|&g| self.open(g)),
                 40 * MINUTE,
                 &[],
+                &[],
+            );
+        }
+
+        // ---- love, and goodbye ----
+        if let Some(d) = p
+            .heart
+            .date
+            .filter(|d| now + 70 * MINUTE > d.at && now < d.at + HOUR && !on_shift && health > 0.5)
+        {
+            let close = [(f.love, p.heart.bond.max(0.3))];
+            let lasts = (d.at + 2 * HOUR).saturating_sub(now).min(150 * MINUTE);
+            w.add(
+                t.date,
+                Act::Date(d.with),
+                Some(d.place),
+                lasts,
+                &[Why::InLove],
+                &close,
+            );
+        }
+        if let Some(g) = self.funeral_for(id) {
+            w.add(
+                t.mourn,
+                Act::Mourn(g.who),
+                Some(g.place),
+                70 * MINUTE,
+                &[Why::Grieves],
                 &[],
             );
         }
@@ -762,7 +794,7 @@ impl World {
     }
 
     /// How many live under this roof.
-    fn lives(&self, home: PlaceId) -> usize {
+    pub(crate) fn lives(&self, home: PlaceId) -> usize {
         self.beings
             .iter()
             .filter(|b| {
@@ -863,6 +895,23 @@ impl World {
             }
             Act::SeekWork => {
                 self.start(id, Act::SeekWork, lasts);
+            }
+            Act::Jail => {
+                // Whoever is brought in hungry gets something first.
+                if self.beings[id as usize].hunger > 0.6 {
+                    self.fed(id, 1.0);
+                }
+                self.start(id, Act::Jail, lasts);
+            }
+            Act::Date(_) => {
+                self.came_to_date(id);
+                self.start(id, plan.act, lasts);
+            }
+            Act::Mourn(of) => {
+                if let Some(f) = self.funerals.iter_mut().find(|f| f.who == of) {
+                    f.came += 1;
+                }
+                self.start(id, plan.act, lasts);
             }
             Act::Steal => self.steal(id, here),
             Act::Burgle => self.burgle(id, here),
@@ -1014,6 +1063,7 @@ impl World {
             }
         }
         self.swap_habits(a, b);
+        self.court(a, b, here);
         // Help, and news of work.
         for (x, y) in [(a, b), (b, a)] {
             let giver = self.who(x);
@@ -1242,6 +1292,7 @@ impl World {
                 }
             }
             Act::Mug => self.mug(id, at),
+            Act::Date(with) => self.after_date(id, with, at),
             Act::Patrol => {
                 self.settle_work(id);
                 self.beings[id as usize].act = Act::Idle;
@@ -1698,6 +1749,7 @@ impl World {
             body: 0,
             law: 0,
             home: e,
+            love: 0,
         };
     }
 }
