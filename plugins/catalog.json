@@ -2384,12 +2384,14 @@
       "Breathing",
       "Fatigue",
       "BodyMotion",
-      "LivingBody"
+      "LivingBody",
+      "people::FlexingBody"
     ],
     "used_by": [],
     "controls": {},
     "depends": [
-      "living-skin"
+      "living-skin",
+      "persona-people"
     ],
     "tags": [
       "character",
