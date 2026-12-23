@@ -772,8 +772,8 @@ pub struct IslandWorld<'a> {
     /// Knockable palms / lamps collide (off for cars: [`crate::play::flora`]
     /// handles their strikes).
     flora: bool,
-    /// The one cooked cave belongs to this layout.
-    cave: bool,
+    /// The game's one cave, rocks and trees belong to this layout.
+    shared: bool,
 }
 
 impl std::fmt::Debug for IslandWorld<'_> {
@@ -787,20 +787,20 @@ impl<'a> IslandWorld<'a> {
     /// process (the layout is deterministic) and shared.
     pub fn new(lay: &'a Layout) -> Self {
         let st = STATICS.get_or_init(|| Arc::new(build_statics(lay))).clone();
-        Self { lay, st, flora: true, cave: true }
+        Self { lay, st, flora: true, shared: true }
     }
 
     /// A world of its own for a layout that is not the shared one.
     #[cfg(test)]
     pub fn apart(lay: &'a Layout) -> Self {
-        Self { lay, st: Arc::new(build_statics(lay)), flora: true, cave: false }
+        Self { lay, st: Arc::new(build_statics(lay)), flora: true, shared: false }
     }
 
     /// The same world without the knockable flora colliders (for cars,
     /// which meet palms and lamps in [`crate::play::flora::Flora::step`]).
     #[must_use]
     pub fn without_flora(&self) -> Self {
-        Self { lay: self.lay, st: self.st.clone(), flora: false, cave: self.cave }
+        Self { lay: self.lay, st: self.st.clone(), flora: false, shared: self.shared }
     }
 
     /// Register the knockable flora's trunk colliders: (centre, radius,
@@ -880,7 +880,7 @@ impl<'a> IslandWorld<'a> {
     /// Floor, clearance and way in when `p` is in the island's cave.
     fn cave(&self, p: Vec3) -> Option<(f32, f32, Vec2)> {
         // far from it, do not even cook it
-        if !self.cave || v2(p).distance_squared(self.lay.cave.at(24.0, 0.0)) > 45.0 * 45.0 {
+        if !self.shared || v2(p).distance_squared(self.lay.cave.at(24.0, 0.0)) > 45.0 * 45.0 {
             return None;
         }
         crate::cave::IslandCave::get(self.lay).probe(self.lay, p)
@@ -928,7 +928,7 @@ impl<'a> IslandWorld<'a> {
                 g = s.top;
             }
         }
-        if let Some(props) = PROPS.get() {
+        if let Some(props) = PROPS.get().filter(|_| self.shared) {
             for &i in props.cells.at(q) {
                 let (c, rad, bottom, top, walk) = props.items[i as usize];
                 if walk && q.distance(c) <= rad {
@@ -1039,7 +1039,7 @@ impl<'a> IslandWorld<'a> {
         }
         if p.y > h + 0.25 {
             // on a boulder (domed prop) or a walkable roof / wall top
-            let on_rock = PROPS.get().is_some_and(|pr| pr.cells.at(q).iter().any(|&i| {
+            let on_rock = PROPS.get().filter(|_| self.shared).is_some_and(|pr| pr.cells.at(q).iter().any(|&i| {
                 let (c, rad, _, _, walk) = pr.items[i as usize];
                 walk && q.distance(c) <= rad
             }));
@@ -1255,7 +1255,7 @@ impl WorldQuery for IslandWorld<'_> {
         if let Some(face) = &st.face {
             out.y += face.push(Vec3::new(p.x + out.x, p.y, p.z + out.y), r);
         }
-        if let Some(props) = PROPS.get() {
+        if let Some(props) = PROPS.get().filter(|_| self.shared) {
             for &i in props.cells.at(q) {
                 let (c, rad, bottom, top, walk) = props.items[i as usize];
                 // a rock's dome is a floor: only the part below the rim pushes
