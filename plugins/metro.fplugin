@@ -1,0 +1,44 @@
+{
+  "id": "metro",
+  "name": "New York subway and city",
+  "category": "world",
+  "summary": "A stainless subway car with its whole interior and trucks, a tiled mosaic station with stairs to the street, tunnel, track and covered third rail, and a seeded city over it: granite setts, pavements, iron fronts, brick lofts and tenements with fire escapes, shops, rooms, roofs and water tanks, going on to the horizon in light far houses. Path-traced picture tool.",
+  "status": "experimental",
+  "crate": "foreplay-metro",
+  "paths": [
+    "crates/foreplay-metro"
+  ],
+  "entry": [
+    "CarSpec",
+    "car",
+    "StationSpec",
+    "station",
+    "both_tracks",
+    "tunnel",
+    "CitySpec",
+    "Grade",
+    "city",
+    "BuildingSpec",
+    "building"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [
+    "rail",
+    "crumple",
+    "polyamour",
+    "flora",
+    "terrain"
+  ],
+  "tags": [
+    "sandbox",
+    "city",
+    "trains"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "crates/foreplay-metro/README.md"
+  ],
+  "repo": "",
+  "notes": "Not in a level yet. Tests: cargo test --release -p foreplay-metro. The street follows any land through Grade::over, for example a TerrainForge map."
+}
