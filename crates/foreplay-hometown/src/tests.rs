@@ -357,3 +357,86 @@ mod gas {
         assert!(above < below * 0.25, "smoke upstairs {above} of {below}");
     }
 }
+
+#[cfg(feature = "studio")]
+mod studio {
+    use super::*;
+    use crate::edit::Target;
+    use crate::render::Painter;
+    use crate::studio::{Cut, Studio};
+    use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
+
+    const SIZE: (u32, u32) = (900, 1000);
+
+    /// Clicks go through the real interface: a room is found under the pointer, emptied and
+    /// brought back, and an earthquake leaves nothing behind once the building is put back.
+    #[test]
+    fn a_click_reaches_the_room_behind_it() {
+        let instance = wgpu::Instance::default();
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+            println!("no graphics adapter, nothing tested");
+            return;
+        };
+        let required_limits = Painter::limits(60_000).using_resolution(adapter.limits());
+        let (dev, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_limits, ..Default::default() })).expect("device");
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let out = dev
+            .create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d { width: SIZE.0, height: SIZE.1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        let mut s = Studio::new(&dev, Brief::new(Usage::House)).expect("studio");
+        s.seen = Some(Vec::new());
+        let mut time = 0.0;
+        let mut frame = |s: &mut Studio, events: Vec<Event>| {
+            time += 0.2;
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(SIZE.0 as f32, SIZE.1 as f32)));
+            let input = egui::RawInput { screen_rect, time: Some(time), events, focused: true, ..Default::default() };
+            s.frame(&dev, &queue, input, SIZE, 1.0 / 60.0, &out, format);
+        };
+        let mut click = |s: &mut Studio, at: Pos2| {
+            let button = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            frame(s, vec![Event::PointerMoved(at)]);
+            frame(s, vec![button(true)]);
+            frame(s, vec![button(false)]);
+            frame(s, Vec::new());
+        };
+        let on = |s: &Studio, words: &str| {
+            let seen = s.seen.as_ref().expect("a list");
+            seen.iter().find(|w| w.0 == words).unwrap_or_else(|| panic!("no {words:?} on screen")).1
+        };
+        let middle = pos2(290.0, 470.0);
+        click(&mut s, middle);
+        let at = on(&s, "G");
+        click(&mut s, at);
+        assert_eq!(s.cut, Cut::Above(0));
+        click(&mut s, middle);
+        let at = on(&s, "Room");
+        click(&mut s, at);
+        let Some(Target::Room(id)) = s.chosen else { panic!("{:?} instead of a room", s.chosen) };
+        let things = |s: &Studio| s.project.building.room(id).expect("the room").1.items.len();
+        let before = things(&s);
+        let at = on(&s, "Empty");
+        click(&mut s, at);
+        // the ceiling light stays
+        assert_eq!(things(&s), 1);
+        let at = on(&s, "Undo");
+        click(&mut s, at);
+        assert_eq!(things(&s), before);
+        assert!(before > 1);
+        let at = on(&s, "Earthquake");
+        click(&mut s, at);
+        assert!(s.disaster.as_ref().is_some_and(|d| d.time > 0.0));
+        let at = on(&s, "Put it back");
+        click(&mut s, at);
+        assert!(s.disaster.is_none());
+        assert_eq!(s.message, "");
+    }
+}
