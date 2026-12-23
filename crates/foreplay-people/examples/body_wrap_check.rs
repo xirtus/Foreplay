@@ -20,9 +20,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let br = b.rest_skin();
         let same = ar.len() == br.len() && ar.iter().zip(&br).all(|(x, y)| x == y);
         let face = preset.face.is_some();
-        println!("CHECK {:?} wrap_offsets={} rest_verts={} same_twice={} face={} sculpt={:.1} measured={:.1}", 
-            path.file_stem().and_then(|s| s.to_str()).unwrap_or("?"), n, ar.len(), same, face, preset.sculpt, preset.measured);
-        if same && n == ar.len() { ok += 1; }
+        // A wrapped body must not silently ship without its vulva layer: the
+        // post-wrap pelvic rebuild can fail and keep the previous layer, but
+        // an empty layer would mean no external anatomy at all.
+        let pelvic_verts = a.pelvic.vertex_count();
+        println!("CHECK {:?} wrap_offsets={} rest_verts={} same_twice={} face={} sculpt={:.1} measured={:.1} pelvic_verts={}", 
+            path.file_stem().and_then(|s| s.to_str()).unwrap_or("?"), n, ar.len(), same, face, preset.sculpt, preset.measured, pelvic_verts);
+        if pelvic_verts == 0 {
+            eprintln!("MISSING PELVIC LAYER for {:?}: the wrapped body has no vulva/shaft geometry", path.file_stem().and_then(|s| s.to_str()).unwrap_or("?"));
+        }
+        if same && n == ar.len() && pelvic_verts > 0 { ok += 1; }
     }
     println!("CHECKED {ok} presets with a matching wrap of their own rest-skin length");
     Ok(())

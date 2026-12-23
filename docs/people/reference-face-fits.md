@@ -12,6 +12,19 @@ measured face-shape gate: landmark RMS likeness **99.21–99.43 %**, face silhou
 2D similarity, scale free). **Absolute** built `FaceMeasure` lengths are still several mm out
 (see [Blockers](#blockers--what-is-not-99-yet)) — that is not excused by the gate.
 
+> **Correction (2026-12-23 integration lane): the as-built 99.21–99.43 % row above is not
+> reproducible.** Re-running the same ten-landmark, scale+translation gate on
+> `BodyPreset::load(...).person(1)` with `genny_face_gate` gives Vicky **98.77 %**, Mandy
+> **99.30 %**, Nicole **97.47 %**, Jason **99.15 %**, James **99.29 %** (Halloween has no
+> reference landmarks in `reference-face-measurements.json`, so its similarity is not
+> recomputable). A bisect at this file's own commit `e1776f3d` gives the same Vicky landmarks
+> and RMS **1.224 mm** (vs the 0.862 mm recorded here), so this is **not** a later-merge
+> regression: the recorded `landmark_residual_mm_as_built` rows never matched the built
+> presets. Do not cite the 99.2–99.4 % row; use `genny_face_gate` (current output
+> `body-wrap-gate.json` companion) and the absolute-size table, which stands: facial height
+> +7…+13 mm too large except Halloween (all body presets are now the sculpted fits and are
+> re-measured in [body-wrap-baseline.md](body-wrap-baseline.md)).
+
 ![face-shape likeness scorecard](figures/face-fit-scorecard.svg)
 
 Machine-readable: [reference-face-fits.json](reference-face-fits.json) (schema

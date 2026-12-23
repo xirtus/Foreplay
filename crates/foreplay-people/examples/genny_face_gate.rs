@@ -87,7 +87,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for (ci, (name, key)) in NAMES.iter().enumerate() {
         let path = format!("{ROOT}/presets/{name}.fpbody");
         let preset = BodyPreset::load(std::path::Path::new(&path))?;
-        let mut person = preset.person(1)?;
+        let mut person = if args.iter().any(|a| a == "--no-wrap") {
+            preset.without_wrap().person(1)?
+        } else {
+            preset.person(1)?
+        };
         if args.iter().any(|a| a == "--neutral") {
             // FaceMeasure target is the neutral rest skin. Since the resting
             // face commit the as-built Person carries a per-seed resting

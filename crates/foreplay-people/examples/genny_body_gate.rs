@@ -439,7 +439,7 @@ fn json_str(s: &str) -> String {
 }
 
 struct Case {
-    name: &'static str,
+    name: String,
     keep_head: Option<bool>,
     keep_hands: Option<bool>,
     passes: Option<String>,
@@ -451,6 +451,10 @@ struct Case {
     body_iou: Vec<(String, f64)>,
     body_mean_iou: f64,
     body_min_iou: f64,
+    before_mean_iou: Option<f64>,
+    before_min_iou: Option<f64>,
+    before_our_mean: Option<f64>,
+    before_ref_mean: Option<f64>,
     our_mean: f64,
     our_p95: f64,
     our_max: f64,
@@ -464,12 +468,12 @@ struct Case {
 }
 
 fn score(
-    name: &'static str,
+    name: String,
     root: &Path,
     res: f64,
     body_cut_frac: Option<f64>,
 ) -> Result<Case, String> {
-    let dir = root.join(name);
+    let dir = root.join(&name);
     let src_path = dir.join("source.fpm");
     let our_path = dir.join("wrapped.fpm");
     for p in [&src_path, &our_path] {
@@ -489,7 +493,6 @@ fn score(
     let ours = read_fpm(&std::fs::read(&our_path).map_err(|e| format!("{}: {e}", our_path.display()))?)
         .map_err(|e| format!("{}: {e:?}", our_path.display()))?;
     let opts = read_options(&dir);
-
     let mut ious = Vec::new();
     for (label, deg) in VIEWS {
         ious.push((label.to_string(), iou(&src, &ours, deg, res, None)));
@@ -501,6 +504,34 @@ fn score(
     // Exact surface distances both ways.
     let bvh_src = Bvh::new(&src);
     let bvh_ours = Bvh::new(&ours);
+    // Optional unwrapped dump (same fit before any wrap) = the "before"
+    // numbers for the before/after table.
+    let before: Option<(f64, f64, f64, f64)> = {
+        let p = dir.join("unwrapped.fpm");
+        if p.is_file() {
+            let u = read_fpm(&std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?)
+                .map_err(|e| format!("{}: {e:?}", p.display()))?;
+            let mut v = Vec::new();
+            for (_, deg) in VIEWS {
+                v.push(iou(&src, &u, deg, res, None));
+            }
+            let bu = Bvh::new(&u);
+            let ms: Vec<f64> = u
+                .positions
+                .iter()
+                .map(|&q| bvh_src.nearest_m(q) * 1000.0)
+                .collect();
+            let rs: Vec<f64> = src
+                .positions
+                .iter()
+                .map(|&q| bu.nearest_m(q) * 1000.0)
+                .collect();
+            Some((mean(&v), v.iter().cloned().fold(1.0f64, f64::min), mean(&ms), mean(&rs)))
+        } else {
+            None
+        }
+    };
+
     let mut a: Vec<f64> = ours
         .positions
         .iter()
@@ -559,6 +590,10 @@ fn score(
         body_iou,
         body_mean_iou,
         body_min_iou,
+        before_mean_iou: before.map(|b| b.0),
+        before_min_iou: before.map(|b| b.1),
+        before_our_mean: before.map(|b| b.2),
+        before_ref_mean: before.map(|b| b.3),
         our_mean,
         our_p95,
         our_max,
@@ -582,7 +617,7 @@ fn json_out(cases: &[Case], res: f64) -> String {
     let _ = writeln!(s, "  \"cases\": [");
     for (ci, c) in cases.iter().enumerate() {
         let _ = writeln!(s, "    {{");
-        let _ = writeln!(s, "      \"name\": {},", json_str(c.name));
+        let _ = writeln!(s, "      \"name\": {},", json_str(&c.name));
         let _ = writeln!(s, "      \"keep_head\": {},", c.keep_head.map(|v| v.to_string()).unwrap_or_else(|| "null".into()));
         let _ = writeln!(s, "      \"keep_hands\": {},", c.keep_hands.map(|v| v.to_string()).unwrap_or_else(|| "null".into()));
         let _ = writeln!(s, "      \"passes\": {},", c.passes.as_deref().map(json_str).unwrap_or_else(|| "null".into()));
@@ -606,6 +641,9 @@ fn json_out(cases: &[Case], res: f64) -> String {
         }
         let _ = writeln!(s, "      \"our_to_ref_mm\": {{\"mean\": {:.4}, \"p95\": {:.4}, \"max\": {:.4}}},", c.our_mean, c.our_p95, c.our_max);
         let _ = writeln!(s, "      \"ref_to_our_mm\": {{\"mean\": {:.4}, \"p95\": {:.4}, \"max\": {:.4}}},", c.ref_mean, c.ref_p95, c.ref_max);
+        if let (Some(bm), Some(bn)) = (c.before_mean_iou, c.before_min_iou) {
+            let _ = writeln!(s, "      \"before_unwrapped\": {{\"mean_iou\": {:.6}, \"min_iou\": {:.6}, \"our_to_ref_mean_mm\": {:.4}, \"ref_to_our_mean_mm\": {:.4}}},", bm, bn, c.before_our_mean.unwrap_or(0.0), c.before_ref_mean.unwrap_or(0.0));
+        }
         let _ = writeln!(s, "      \"symmetric_mean_mm\": {:.4},", c.sym_mean);
         let _ = writeln!(s, "      \"normalized_surface_similarity\": {:.4},", c.normalized);
         let _ = writeln!(s, "      \"stature_m\": {:.5},", c.stature_m);
@@ -641,6 +679,20 @@ fn markdown_out(cases: &[Case], _res: f64) -> String {
     let _ = writeln!(s);
     let _ = writeln!(s, "2 mm common-origin raster; view order from `body_wrap_metrics`'s standard orthographic projections. `keep_head=?` means the old `metric-options.txt` did not record it.");
     let _ = writeln!(s);
+    if cases.iter().any(|c| c.before_mean_iou.is_some()) {
+        let _ = writeln!(s, "Before (unwrapped fit) → after (dense wrap), same gate inputs:");
+        let _ = writeln!(s);
+        let _ = writeln!(s, "| ref | unwrapped mean / min IoU | wrapped mean / min IoU | our→ref mean mm before → after | ref→ours mean mm before → after |");
+        let _ = writeln!(s, "|---|---:|---:|---:|---:|");
+        for c in cases {
+            if let Some(bm) = c.before_mean_iou {
+                let _ = writeln!(s, "| {} | {:.5} / {:.5} | {:.5} / {:.5} | {:.2} → {:.2} | {:.2} → {:.2} |",
+                    c.name, bm, c.before_min_iou.unwrap_or(0.0), c.mean_iou, c.min_iou,
+                    c.before_our_mean.unwrap_or(0.0), c.our_mean, c.before_ref_mean.unwrap_or(0.0), c.ref_mean);
+            }
+        }
+        let _ = writeln!(s);
+    }
     if cases.iter().any(|c| c.body_cut_frac.is_some()) {
         let _ = writeln!(s, "Supplementary body-only silhouette (everything below {:.2} x stature; the head/face is judged separately and `keep_head` intentionally keeps our own skull dome):", cases.iter().find_map(|c| c.body_cut_frac).unwrap_or(0.0));
         let _ = writeln!(s);
@@ -770,9 +822,12 @@ fn main() {
         eprintln!("  source.fpm + wrapped.fpm (written by body_wrap_metrics).");
         exit(2);
     };
+    let names: Vec<String> = arg_val("--names")
+        .map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect())
+        .unwrap_or_else(|| NAMES.iter().map(|s| s.to_string()).collect());
     let mut cases = Vec::new();
-    for name in NAMES {
-        match score(name, &root, res, body_cut_frac) {
+    for name in names {
+        match score(name.clone(), &root, res, body_cut_frac) {
             Ok(c) => cases.push(c),
             Err(e) => {
                 eprintln!("genny_body_gate: {e}");

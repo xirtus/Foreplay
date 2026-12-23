@@ -11,13 +11,14 @@ use foreplay_people::scan_face::FaceWarp;
 
 const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/people/presets");
 // (file stem, facial height in mm of the built Person — see reference-face-fits.json)
+// 2026-12-23 sculpted-body refits (no wrap; from_text ignores the .fpwrap).
 const PRESETS: [(&str, f32); 6] = [
-    ("vicky", 122.2),
+    ("vicky", 122.75),
     ("mandy", 128.5),
-    ("nicole", 128.0),
-    ("jason", 145.0),
-    ("james", 126.5),
-    ("halloween", 119.0),
+    ("nicole", 128.5),
+    ("jason", 145.5),
+    ("james", 127.75),
+    ("halloween", 118.5),
 ];
 
 #[test]
