@@ -6,6 +6,7 @@ struct Post { inv: mat4x4f, vp: mat4x4f, eye: vec4f, size: vec4f, sun: vec4f, su
 @group(0) @binding(1) var scene: texture_2d<f32>;
 @group(0) @binding(2) var normals: texture_2d<f32>;
 @group(0) @binding(3) var depths: texture_depth_2d;
+@group(0) @binding(4) var air: texture_2d<f32>;
 
 @vertex
 fn vs_full(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -24,6 +25,26 @@ fn world_at(uv: vec2f, d: f32) -> vec3f {
 fn film(x: vec3f) -> vec3f {
     let a = max(x, vec3f(0.0));
     return clamp((a * (2.51 * a + 0.03)) / (a * (2.43 * a + 0.59) + 0.14), vec3f(0.0), vec3f(1.0));
+}
+// dust in front of a place `there` metres away: light and what still shows through. Its picture
+// is smaller, so neighbours that lie at another depth are left out.
+fn haze(uv: vec2f, there: f32) -> vec4f {
+    let n = vec2i(textureDimensions(air));
+    if (n.x < 2) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+    let q = uv * vec2f(n) - 0.5;
+    let c = vec2i(floor(q)); let f = q - floor(q);
+    var sum = vec4f(0.0); var all = 0.0;
+    for (var y = -1; y < 3; y = y + 1) {
+        for (var x = -1; x < 3; x = x + 1) {
+            let i = clamp(c + vec2i(x, y), vec2i(0), n - 1);
+            let at = (vec2f(i) + 0.5) / vec2f(n);
+            let deep = min(distance(world_at(at, textureLoad(depths, px_of(at), 0)), post.eye.xyz), 90.0);
+            let e = (vec2f(f32(x), f32(y)) - f) / 1.6;
+            let w = max(1.0 - dot(e, e) * 0.55, 0.0) * exp(-abs(deep - min(there, 90.0)) * 1.2) + 1e-5;
+            sum += textureLoad(air, i, 0) * w; all += w;
+        }
+    }
+    return sum / all;
 }
 @fragment
 fn fs_final(@builtin(position) pos: vec4f) -> @location(0) vec4f {
@@ -97,6 +118,8 @@ fn fs_final(@builtin(position) pos: vec4f) -> @location(0) vec4f {
         }
         c = mix(c, vec3f(0.95, 0.80, 0.66), 1.0 - exp(-max(dist - 6.0, 0.0) * 0.0018));
     }
+    let dusty = haze(uv, distance(world_at(uv, d), post.eye.xyz));
+    c = c * dusty.a + dusty.rgb;
     let e = uv - 0.5;
     c *= (1.0 - 0.45 * dot(e, e)) * post.size.w;
     c = film(c);

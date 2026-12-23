@@ -4,6 +4,8 @@
 //!
 //! `cargo run --release -p foreplay-hometown --features render,collapse --example townhouse_smash --
 //!  [--out DIR] [--seconds S] [--fps N] [--every N] [--size WxH]`
+//!
+//! `townhouse_film --ending smash --smash DIR` draws what this writes.
 
 #[path = "../../foreplay-tessera-scatter/examples/townhouse/house.rs"]
 mod house;
@@ -18,7 +20,7 @@ use foreplay_hometown::model::*;
 use foreplay_hometown::parts::{BARE, Board, GROUND, Frame, Part, PartKind};
 use foreplay_hometown::render::debris::Debris;
 use foreplay_hometown::render::{Daylight, Eye, Painter, State, read_back};
-use foreplay_hometown::wreck::{Limb, Wreck};
+use foreplay_hometown::wreck::{Event, Limb, Wreck};
 use house::{House, Scene, Shared, mat};
 use std::io::Write;
 use std::path::PathBuf;
@@ -66,22 +68,27 @@ fn outside(s: &Scene) -> Outside {
             axes.z_axis = -axes.z_axis;
         }
         let center = down(col(0) * mid.x + col(1) * mid.y + col(2) * mid.z + col(3));
-        let half = half * scale;
+        // boards and mortar panels are sheets without thickness
+        let half = (half * scale).max(Vec3::splat(0.006));
         let m = s.protos[i.proto as usize].material;
         let mut dims = half.to_array();
         dims.sort_by(f32::total_cmp);
-        // rings round the house and sheets behind whole walls cannot fall as one box
-        if m == mat::DARK || (dims[2] > 1.4 && dims[1] > 0.6) {
+        // the block that keeps light out, the cores of the chimneys and the floor of the front area
+        if matches!(m, mat::DARK | mat::MORTAR | mat::PAVING) && dims[2] > 1.4 && dims[1] > 0.6 {
             o.whole.push(k);
             continue;
         }
         let (material, paint) = match m {
             mat::BRICK | mat::RUBBED => (Material::Brick, BARE),
             mat::SLATE => (Material::Brick, [0.06, 0.068, 0.08]),
-            mat::STONE | mat::PAVING | mat::SETT | mat::MORTAR => (Material::Concrete, [0.42, 0.38, 0.31]),
+            // thin panels: they crumble when they are hit, as mortar does
+            mat::MORTAR => (Material::Drywall, [0.36, 0.33, 0.28]),
+            mat::STONE | mat::PAVING | mat::SETT => (Material::Concrete, [0.42, 0.38, 0.31]),
             mat::JOINERY => (Material::Timber, [0.56, 0.545, 0.50]),
             mat::DOOR => (Material::Timber, [0.006, 0.017, 0.040]),
             mat::TIMBER => (Material::Timber, BARE),
+            // boards under the slates
+            mat::DARK => (Material::Osb, BARE),
             mat::GLASS => (Material::Glass, BARE),
             mat::CLAY => (Material::Ceramic, [0.33, 0.18, 0.10]),
             _ => (Material::Steel, [0.03, 0.03, 0.033]),
@@ -292,20 +299,48 @@ fn inside_of(p: &[P2], q: P2) -> bool {
     foreplay_hometown::model::inside(p, q)
 }
 
+fn ease(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The street of the film: pavement, kerbs, a cambered road, and the pits that the houses and
+/// their front areas stand in. Same shape as `townhouse_film/stage.rs`.
+fn street(x: f32, y: f32) -> f32 {
+    let z = -y;
+    let off = (x - 3.65).abs();
+    let lie = -0.026 * (x - 3.65) + ease(10.0, 22.0, off) * 0.35 * (x * 0.21 + 0.8).sin();
+    let plot = |a: f32, b: f32| x > a - 0.16 && x < b + 0.16 && z > -8.3 && z < 1.63;
+    if plot(0.0, 7.3025) || plot(-7.34, -1.05) || plot(8.3525, 14.6425) {
+        return lie * f32::from(!plot(0.0, 7.3025)) - 2.43;
+    }
+    if (4.49..10.55).contains(&z) {
+        return lie - 0.14 + 0.05 * (1.0 - ((z - 7.5) / 3.1).powi(2));
+    }
+    lie + ease(10.7, 16.0, z) * 0.45 + (-9.0 - z).max(0.0) * 0.055
+}
+
+const TURN: f32 = 1.85;
+/// It is drawn back first: the share of a turn before the first swing.
+const LEAD: f32 = 0.12;
+/// When the last swing goes through the front, and how fast what is left gives way upwards from there.
+const LAST: f32 = (2.0 + 0.33 + LEAD) * TURN;
+const GIVE: f32 = 28.0;
+
 /// Where the ball hangs, and where it is at `t`: three swings from the street. It moves along the
 /// front only while it is outside.
 fn ball(t: f32) -> (Vec3, Vec3) {
-    const TURN: f32 = 2.2;
-    let hits = [Vec3::new(2.2, 0.0, 6.6), Vec3::new(5.4, 0.0, 4.4), Vec3::new(3.6, 0.0, 9.6)];
+    let hits = [Vec3::new(2.2, 0.0, 6.6), Vec3::new(5.4, 0.0, 8.8), Vec3::new(3.4, 0.0, 3.0)];
     // comes out of the street, is through the front wall at a third of a turn
-    let turns = t / TURN + 0.12;
+    let turns = t / TURN - LEAD;
     let k = (turns as usize).min(hits.len() - 1);
     let phase = turns - k as f32;
-    let next = hits[(k + 1).min(hits.len() - 1)];
+    // afterwards the crane lifts it out of the way
+    let next = *hits.get(k + 1).unwrap_or(&Vec3::new(3.4, 0.0, 15.0));
     let along = ((phase - 0.72) / 0.28).clamp(0.0, 1.0);
     let aim = hits[k].lerp(next, along * along * (3.0 - 2.0 * along));
-    // the last swing hangs still inside the street
-    let y = -2.6 - 6.6 * (std::f32::consts::TAU * phase.min(1.0)).cos();
+    // and it swings out
+    let y = -2.6 - 6.6 * (std::f32::consts::TAU * phase).cos() * (-0.6 * (phase - 0.8).max(0.0)).exp();
     let hook = Vec3::new(aim.x, -2.6, 26.0);
     let len = hook.z - aim.z;
     let z = hook.z - (len * len - (y - hook.y).powi(2)).sqrt();
@@ -360,12 +395,32 @@ fn main() -> Res<()> {
     f.prune();
     let inner = f.parts.len();
     f.face(&shell.parts, 0.32);
+    // what stands further out, such as the dormers' windows, hangs on the nearest timber or wall
+    let (parts, joints) = (&f.parts, &mut f.joints);
+    for j in joints.iter_mut().filter(|j| j.b == GROUND && j.a as usize >= inner && j.at.z > 0.4) {
+        let c = parts[j.a as usize].center;
+        let near = (0..inner).filter(|&i| parts[i].kind.is_structure() || matches!(parts[i].kind, PartKind::Masonry | PartKind::RoofSheet)).map(|i| {
+            let q = &parts[i];
+            let at = q.center + q.rotation * (q.rotation.inverse() * (c - q.center)).clamp(-q.half, q.half);
+            (i, at, at.distance(c))
+        });
+        if let Some((i, at, _)) = near.min_by(|a, b| a.2.total_cmp(&b.2)) {
+            (j.b, j.at, j.normal) = (i as u32, at, (at - c).normalize_or(Vec3::NEG_Z));
+        }
+    }
     let adrift = f.joints.iter().filter(|j| j.b == GROUND && j.a as usize >= inner && j.at.z > 0.4).count();
     println!("{adrift} pieces hang on nothing");
+    for &i in &shell.whole {
+        println!("left whole: {:?}", s.marks[s.marks.partition_point(|m| m.0 <= i) - 1].1);
+    }
     println!("{} parts inside, {} pieces outside, {} left whole, {} joints, {:.0} t", inner, shell.parts.len(), shell.whole.len(), f.joints.len(), f.mass() / 1000.0);
 
-    let ground = Ground::around(&b);
+    let ground = Ground { shape: Some(street), ..Ground::around(&b) };
     let mut wreck = Wreck::new(f, ground, 1.0 / 120.0);
+    // the neighbours
+    for (a, b) in [(-7.34, -1.05), (8.3525, 14.6425)] {
+        wreck.add_block(Vec3::new((a + b) * 0.5, 4.0, 5.5), Vec3::new((b - a) * 0.5, 4.0, 8.0));
+    }
     println!("{} joints made stronger to stand", wreck.reinforced);
     let rest = wreck.parts.clone();
     let r = 0.75f32;
@@ -386,11 +441,13 @@ fn main() -> Res<()> {
     let row = |m: [Vec3; 4]| -> [f32; 12] { [m[0].x, m[1].x, m[2].x, m[3].x, m[0].y, m[1].y, m[2].y, m[3].y, m[0].z, m[1].z, m[2].z, m[3].z] };
     let mut pieces = std::io::BufWriter::new(std::fs::File::create(out.join("pieces.bin"))?);
     let mut boxes = std::io::BufWriter::new(std::fs::File::create(out.join("inside.bin"))?);
+    let mut heard = std::io::BufWriter::new(std::fs::File::create(out.join("events.bin"))?);
     let mut part_of = vec![None; s.instances.len()];
     for (k, &i) in shell.from.iter().enumerate() {
         part_of[i] = Some(inner + k);
     }
     let mut strikes = Vec::new();
+    let (mut still, mut was) = (vec![0.0f32; rest.len()], vec![Vec3::ZERO; rest.len()]);
     let frames = (seconds * fps as f32) as usize;
     let mut done = 0u32;
     let clock = std::time::Instant::now();
@@ -399,19 +456,61 @@ fn main() -> Res<()> {
         while done < until {
             let (_, at) = ball((done + 1) as f32 / 120.0);
             wreck.move_limb(0, at, at + Vec3::Z * 0.02);
+            // nothing comes to rest for good on a house that is coming down
+            if done % 30 == 0 {
+                wreck.stir(Vec3::new(-20.0, -20.0, 0.8), Vec3::new(30.0, 20.0, 40.0));
+            }
+            // the last blow takes the legs from under it: walls that stand on nothing give way storey by storey
+            let top = 0.8 + (done as f32 / 120.0 - LAST - 0.10) * GIVE;
+            if top > 0.8 && top < 20.0 && done % 6 == 0 {
+                for i in 0..inner as u32 {
+                    let z = rest[i as usize].center.z;
+                    if z > 0.6 && z < top && wreck.stands(i) {
+                        wreck.weaken(i, 0.02);
+                    }
+                }
+            }
             wreck.step(Vec3::ZERO);
             done += 1;
+            for e in &wreck.events {
+                let (kind, at, v, much, material) = match *e {
+                    Event::Crack { at, material, area } => (0.0, at, Vec3::ZERO, area, material),
+                    Event::Shatter { part, velocity } => (1.0, wreck.parts[part as usize].center, velocity, wreck.parts[part as usize].volume(), Material::Glass),
+                    Event::Crumble { part, velocity } => (2.0, wreck.parts[part as usize].center, velocity, wreck.parts[part as usize].volume(), wreck.parts[part as usize].material),
+                    Event::Ash { .. } => continue,
+                    Event::Impact { at, material, force } => (3.0, at, Vec3::ZERO, force, material),
+                };
+                let sort = match material {
+                    Material::Brick => 1.0,
+                    Material::Drywall | Material::CeilingTile | Material::Concrete => 2.0,
+                    Material::Timber | Material::Oak | Material::Osb | Material::Laminate => 3.0,
+                    Material::Glass => 4.0,
+                    _ => 0.0,
+                };
+                let (at, v) = (up(at), up(v));
+                heard.write_all(bytemuck::cast_slice(&[done as f32 / 120.0, kind, at.x, at.y, at.z, v.x, v.y, v.z, much, sort]))?;
+            }
             if let Some((dev, queue, _, debris)) = &mut eyes {
                 debris.hear(&wreck.events, &wreck.parts);
                 debris.step(dev, queue, 1.0 / 120.0);
             }
         }
+        // a few loose bricks stay asleep in the air when what they lay on goes: they fall here
+        for i in 0..rest.len() {
+            let c = wreck.parts[i].center;
+            let loose = !wreck.gone[i] && c.distance(rest[i].center) > 0.3 && c.z > 2.6;
+            still[i] = if loose && c == was[i] { still[i] + 1.0 / fps as f32 } else { 0.0 };
+            was[i] = c;
+        }
         let moved = |i: usize, col: [Vec3; 4]| -> [f32; 12] {
             if wreck.gone[i] {
                 return [0.0; 12];
             }
+            let c = wreck.parts[i].center;
+            let fall = (still[i] - 0.10).max(0.0);
+            let fall = Vec3::Z * (4.9 * fall * fall).min(c.z - street(c.x, c.y) - 0.05);
             let q = wreck.parts[i].rotation * rest[i].rotation.inverse();
-            let t = wreck.parts[i].center - q * rest[i].center;
+            let t = wreck.parts[i].center - fall - q * rest[i].center;
             row([up(q * col[0]), up(q * col[1]), up(q * col[2]), up(q * col[3] + t)])
         };
         for (k, i) in s.instances.iter().enumerate() {
@@ -448,6 +547,7 @@ fn main() -> Res<()> {
     let note = serde_json::json!({
         "frames": frames, "fps": fps, "pieces": s.instances.len(), "inside": inner,
         "layout": "for each frame, for each piece: 12 little-endian f32, rows of a 3x4 matrix, metres, Y up; all zero = shattered",
+        "events": "events.bin, 10 f32 each: second, kind (0 joint gone, 1 pane shattered, 2 crushed, 3 blow), place, speed, how much (m2, m3, m3, N), stuff (1 brick, 2 plaster and stone, 3 wood, 4 glass)",
         "inside_box": "matrices of inside.bin place a cube from -0.5 to 0.5",
         "whole": shell.whole, "ball_radius": r, "hook_and_ball": strikes, "inside_parts": list,
     });
