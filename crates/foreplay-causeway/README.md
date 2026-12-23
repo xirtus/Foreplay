@@ -22,8 +22,10 @@ surface follows from how the road was built and what it went through.
 5. **Rain.** `Road::rain` fills the low places of the real heights; `Road::contact` tells a tyre
    height, slope, water depth, looseness and grip.
 
-A cut through a hill lays its rock open (`bank`): beds that run through the whole hill, split by
-joints, with the blocks that lost their hold fallen out. It is a volume meshed with RockForge's
+A cut through a hill lays its rock open (`bank`): beds that run through the whole hill, broken into
+many-sided lumps. Most lumps hang together in masses, and each mass broke off along one slanting
+face, further out or in than the next, so big slabs stand beside rubble and no grid shows.
+It is a volume meshed with RockForge's
 grid, so ledges, niches and overhangs are real shape. `Things::lay_open` cooks what is near the
 eye: about a minute for a stretch of road on 4 cores, some 3 million triangles, so bake it with the land, not in a frame.
 
@@ -38,11 +40,16 @@ wheel ruts, rollers, berms, cuts, fill and ditches are TerrainForge's, and `Buil
 and `Build::trail_on_land` add only what is finer. `shaders/road_land.wgsl` bends the road's own
 frame along the route and covers the ground beside it: grass where roots can hold, loose stones on
 fill and in ditches, and where a cut is too steep for soil the beds of rock, broken into blocks.
+Small paths come from TerrainForge's `PathNetwork` (`Land::lay_trails`): bike trails of packed
+earth with a ridden line, knobbly prints and stones thrown to the edges; narrow animal paths with
+cloven prints and grass pressed over the way they run; two-rut tracks and scuffed climbs. The grass
+wears off by use, so a faint path stays mostly grown over.
 `Land::rain` lets water run off and stand, level, only where the ground has no way out.
 
 ```sh
 cargo run --release -p foreplay-causeway --features terrain --bin landshots -- DIR
 #   --at 0:36,1:84 looks along route 0 from 36 m and along route 1 from 84 m
+#   --list names the small paths, --path 28:20:1.5 looks along number 28 from 20 m in, 1.5 m up
 ```
 
 `road_skin(p, px)` in `shaders/road_surface.wgsl` turns that field into millimetres: four sizes of

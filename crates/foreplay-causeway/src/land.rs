@@ -21,6 +21,49 @@ pub struct Way {
     pub half: f32,
 }
 
+/// Who wore a small path into the land.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Tread {
+    /// Two ruts with a grown strip between them.
+    #[default]
+    Track = 0,
+    /// Smooth packed earth with prints of knobbly tyres.
+    Bike = 1,
+    /// A narrow line of hoof prints and flattened grass.
+    Animal = 2,
+    /// Scuffed footholds up a wall.
+    Climb = 3,
+}
+
+/// A path narrower and fainter than the road.
+#[derive(Clone, Debug)]
+pub struct Trail {
+    pub tread: Tread,
+    pub way: Vec<Way>,
+}
+
+impl Trail {
+    /// Length (m).
+    #[must_use]
+    pub fn length(&self) -> f32 {
+        self.way.windows(2).map(|w| (w[1].x - w[0].x).hypot(w[1].z - w[0].z)).sum()
+    }
+    /// The place `s` m from its start, as x and z.
+    #[must_use]
+    pub fn spot(&self, mut s: f32) -> [f32; 2] {
+        for w in self.way.windows(2) {
+            let l = (w[1].x - w[0].x).hypot(w[1].z - w[0].z);
+            if s <= l {
+                let t = s / l.max(1e-6);
+                return [lerp(w[0].x, w[1].x, t), lerp(w[0].z, w[1].z, t)];
+            }
+            s -= l;
+        }
+        self.way.last().map_or([0.0; 2], |w| [w.x, w.z])
+    }
+}
+
 /// What the land is at one grid point.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Plot {
@@ -42,6 +85,16 @@ pub struct Plot {
     pub loose: f32,
     /// How much bare rock a cut laid open here, 0..1: steep, not grown over and off the road.
     pub bare: f32,
+    /// How worn a small path is here, 0 untouched .. 1 bare and packed.
+    pub trod: f32,
+    /// How hard its wheels or feet pressed here, 0..1.
+    pub packed: f32,
+    /// Across from the middle of the nearest small path (m), and along it.
+    pub across: f32,
+    pub on: f32,
+    /// Its half width (m), 0 where none is near.
+    pub half: f32,
+    pub tread: Tread,
 }
 
 /// The masks that come with a grid of heights. Each is as long as the heights, 0..1.
@@ -55,6 +108,10 @@ pub struct Masks<'a> {
     pub washed: &'a [f32],
     /// Loose ground on top (m).
     pub fill_m: &'a [f32],
+    /// Wear of the small paths; below 0.06 is only what grows beside them.
+    pub trodden: &'a [f32],
+    /// Where their wheels and feet pressed the ground.
+    pub packed: &'a [f32],
 }
 
 /// A square of land with one road to lay.
@@ -69,8 +126,11 @@ pub struct Land {
     pub way: Vec<Way>,
     /// Distance along the road at each [`Way`].
     along: Vec<f32>,
+    pub trails: Vec<Trail>,
 }
 
+/// How far from its middle a small path's own frame is kept (m).
+pub const BESIDE: f32 = 2.4;
 /// How far from its middle a road's own frame is kept (m).
 const NEAR: f32 = 9.0;
 pub const DRY: f32 = -99.0;
@@ -90,7 +150,7 @@ impl Land {
         let plots = (0..n * n)
             .map(|k| Plot { h: height[k] - base, u: 1e3, s: 0.0, water: DRY, hard: masks.hard[k], tone: masks.tone[k], ..Plot::default() })
             .collect();
-        let mut land = Land { n, from, cell, base, plots, way, along };
+        let mut land = Land { n, from, cell, base, plots, way, along, trails: Vec::new() };
         land.ease_walls(masks.bare);
         land.find_way();
         for (k, p) in land.plots.iter_mut().enumerate() {
@@ -105,8 +165,15 @@ impl Land {
             let patch = 0.5 * rough(x, z, 1.3, 4, 5) + 0.35 * rough(x, z, 0.28, 2, 6);
             // roots hold on up to about 40 degrees; loose and washed ground stays barer
             p.green = smooth(1.05, 0.62, steep + 0.45 * patch) * smooth(0.95, 0.25, p.loose + 0.7 * patch) * smooth(0.75, 0.10, trod + 0.35 * patch);
+            // feet and wheels wear the grass off in patches, the middle first; a faint path
+            // keeps most of it
+            p.trod = smooth(0.06, 0.50, masks.trodden[k]);
+            p.packed = masks.packed[k];
+            let worn_off = p.trod.max(1.4 * p.packed);
+            p.green *= smooth(0.85, 0.12, worn_off + 0.22 * patch);
             let rock = steep + 0.45 * rough(x, z, 0.6, 2, 7) + 0.35 * (p.hard - 0.5);
-            p.bare = smooth(0.55, 0.85, rock) * smooth(0.70, 0.35, p.green) * smooth(worn + 0.1, worn + 0.6, p.u.abs());
+            // a tread is never this steep, so there a path only touches the rock
+            p.bare = smooth(0.55, 0.85, rock) * smooth(0.70, 0.35, p.green) * smooth(worn + 0.1, worn + 0.6, p.u.abs()) * smooth(0.25, 0.08, p.packed).max(smooth(0.9, 1.3, steep));
         }
         land
     }
@@ -115,7 +182,7 @@ impl Land {
     /// road itself keeps every centimetre.
     fn ease_walls(&mut self, bare: &[f32]) {
         let n = self.n;
-        for _ in 0..3 {
+        for _ in 0..10 {
             let h: Vec<f32> = self.plots.iter().map(|p| p.h).collect();
             for j in 1..n - 1 {
                 for i in 1..n - 1 {
@@ -130,6 +197,55 @@ impl Land {
                 }
             }
         }
+    }
+
+    /// Lay small paths: each grid point beside one learns its place across and along it. Where two
+    /// meet, the one whose middle is nearer in its own widths counts.
+    pub fn lay_trails(&mut self, trails: Vec<Trail>) {
+        let (n, cell) = (self.n, self.cell);
+        for trail in &trails {
+            let mut along = 0.0;
+            for w in trail.way.windows(2) {
+                let (a, b) = (w[0], w[1]);
+                let (ex, ez) = (b.x - a.x, b.z - a.z);
+                let l = ex.hypot(ez).max(1e-5);
+                let cells = |lo: f32, hi: f32, from: f32| {
+                    let i = |v: f32| clamp((v - from) / cell, 0.0, (n - 1) as f32) as usize;
+                    i(lo - BESIDE)..=i(hi + BESIDE)
+                };
+                for j in cells(a.z.min(b.z), a.z.max(b.z), self.from[1]) {
+                    for i in cells(a.x.min(b.x), a.x.max(b.x), self.from[0]) {
+                        let (dx, dz) = (self.from[0] + i as f32 * cell - a.x, self.from[1] + j as f32 * cell - a.z);
+                        let t = clamp((dx * ex + dz * ez) / (l * l), 0.0, 1.0);
+                        let far = (dx - t * ex).hypot(dz - t * ez);
+                        let half = lerp(a.half, b.half, t);
+                        let p = &mut self.plots[j * n + i];
+                        if far < BESIDE && (p.half == 0.0 || far / half < p.across.abs() / p.half) {
+                            p.across = if ex * dz - ez * dx < 0.0 { -far } else { far };
+                            p.on = along + t * l;
+                            p.half = half;
+                            p.tread = trail.tread;
+                        }
+                    }
+                }
+                along += l;
+            }
+        }
+        for p in self.plots.iter_mut().filter(|p| p.half > 0.0 && p.tread == Tread::Bike) {
+            // tyres throw the stones out to both edges
+            let edge = p.across.abs() / p.half;
+            p.loose = p.loose.max(0.45 * p.trod.max(0.3) * smooth(0.6, 1.0, edge) * smooth(1.7, 1.1, edge));
+        }
+        self.trails = trails;
+    }
+
+    /// Which way the small path beside a place runs, as an angle from x toward z.
+    #[must_use]
+    pub fn heading(&self, x: f32, z: f32) -> f32 {
+        let d = |a: &Plot, b: &Plot| if (a.across - b.across).abs() < 1.0 { a.across - b.across } else { 0.0 };
+        let e = self.cell;
+        let (gx, gz) = (d(self.plot(x + e, z), self.plot(x - e, z)), d(self.plot(x, z + e), self.plot(x, z - e)));
+        (-gx).atan2(gz)
     }
 
     /// Give each grid point near the road its place across and along it.
@@ -319,14 +435,28 @@ impl Land {
         let all = |m: &foreplay_terrain::MaskField| -> Vec<f32> { (0..n * n).map(|k| m.get_f32((k % n) as u32, (k / n) as u32)).collect() };
         let from = g.cell_world_pos(0, 0);
         let way = o.routes[route].stations.iter().map(|s| Way { x: s.center.x, z: s.center.z, half: s.half_width_m }).collect();
-        Land::new(
+        let mut land = Land::new(
             n,
             [from.x, from.y],
             g.cell_size,
             &g.data,
-            &Masks { hard: &all(&o.land.hardness), tone: &all(&o.land.bed_tone), bare: &all(&o.footprint), washed: &all(&o.washed), fill_m: &all(&o.fill_m) },
+            &Masks { hard: &all(&o.land.hardness), tone: &all(&o.land.bed_tone), bare: &all(&o.footprint), washed: &all(&o.washed), fill_m: &all(&o.fill_m), trodden: &all(&o.trodden), packed: &all(&o.compaction) },
             way,
             worn,
-        )
+        );
+        land.lay_trails(o.paths.iter().map(trail).collect());
+        land
     }
+}
+
+#[cfg(feature = "terrain")]
+fn trail(p: &foreplay_terrain::landform::LandPath) -> Trail {
+    use foreplay_terrain::landform::PathKind;
+    let tread = match p.kind {
+        PathKind::Track => Tread::Track,
+        PathKind::Bike => Tread::Bike,
+        PathKind::Animal => Tread::Animal,
+        PathKind::Climb => Tread::Climb,
+    };
+    Trail { tread, way: p.stations.iter().map(|s| Way { x: s.center.x, z: s.center.z, half: p.half_width_m }).collect() }
 }
