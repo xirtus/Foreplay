@@ -31,11 +31,12 @@ pelvis and rear): [reference-body-views.html](reference-body-views.html). Curren
 and silhouette IoUs: [body-baseline.md](body-baseline.md).
 `bash scripts/people/render_body_views.sh` rebuilds the 48 PNGs, the gallery and its Quick Look snapshot.
 
-**Current handoff (round 8, 2026-12-23):** the composed candidate now also
-has measurable thin minora folds and the visual audit blame map (bind-frame
-blocks + duplicate-surface visibility), in
-[genny-anatomy-round-8-handoff.md](genny-anatomy-round-8-handoff.md). It is
+**Current handoff (round 9, 2026-12-23):** the composed candidate now includes
+the visibility fix (duplicate bed/base hidden) and the bind-continuity and
+hood-drape negative results, in
+[genny-anatomy-round-9-handoff.md](genny-anatomy-round-9-handoff.md). It is
 still not visually accepted. Earlier chapters:
+[round 8](genny-anatomy-round-8-handoff.md),
 [round 7](genny-anatomy-round-7-handoff.md),
 [round 6](genny-anatomy-round-6-handoff.md),
 [round 5](genny-anatomy-round-5-handoff.md),
