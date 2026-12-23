@@ -116,8 +116,13 @@ fn unsprung(name: &str, wheel: Option<u8>, l: &Load, hubs: &[Vec3; 4]) -> [f32; 
     if away.length() < 0.30 && has(&["hub", "knuckle", "upright", "brake", "caliper", "calliper", "disc", "drum", "axle", "wheel", "tyre"]) {
         out[near] = 1.0;
     } else if away.length() < 0.75 && has(&["arm", "link", "strut", "spring", "damper", "shock", "shaft", "tie rod", "track rod", "torque rod", "fork"]) && !has(&["prop", "crossmember", "bridge", "subframe"]) {
-        // one end on the car, the other on the wheel
-        out[near] = 0.5;
+        // one end on the car, the other on the wheel; a leaf lying across the car has both wheels
+        if name.contains("spring") && l.middle.x.abs() < 0.1 {
+            out[near] = 0.25;
+            out[mate] = 0.25;
+        } else {
+            out[near] = 0.5;
+        }
     }
     out
 }

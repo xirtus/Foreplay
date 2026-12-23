@@ -108,6 +108,7 @@ garage! {
     sharkskin
     jacquard
     tartan
+    chintz
     cretonne
     whipcord
     pashmina

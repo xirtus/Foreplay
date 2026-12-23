@@ -10,7 +10,7 @@ use crate::fascia::{Board, Dial};
 use crate::kit::{Bench, Car, Drives, Finish, Piece, Trim, Tyre, blob, boxed, bullet, ellipse, rod, turned};
 use crate::rig::Fix;
 use crate::shape::{Curve, Mesh, ease, path};
-use crate::spider::{Coat, Screen, Spider, headlamp, horn, lining, teeth, tub, wired};
+use crate::spider::{Coat, Screen, Spider, blade, headlamp, horn, lining, roof_bag, teeth, tub, wired};
 use crate::tailor::*;
 use crate::works::{bead, glide, rim_of, smooth_max};
 use bevy_math::{Vec2, Vec3};
@@ -210,24 +210,10 @@ fn face(b: &mut Bench, nose: &Mesh) {
         b.weld(x, y, reach, 0.05, kn);
     }
     let l = [[0.236f32, 0.768f32], [0.140, 0.735], [0.070, 0.660], [0.018, 0.540], [-0.022, 0.360], [-0.040, 0.180], [-0.046, 0.0]];
-    blade(b, "front bumper", &l, 0.372, "nose panel");
+    blade(b, &FORM, "front bumper", &l, 0.372, "nose panel");
     let line = [[-0.022f32, 0.272f32], [-0.052, 0.290], [-0.070, 0.330], [-0.076, 0.390], [-0.070, 0.450], [-0.050, 0.492], [-0.024, 0.505]].map(|[x, z]| c(x, 0.335, z));
     b.sheet("front overrider ~", horn(&line, [0.0250, 0.0290]), Finish::Chrome, 2.0, 1.5, &hot());
     b.weld("front overrider ~", "front bumper", 0.05, 0.03, 10.0);
-}
-
-/// A slim curved blade from corner to corner; `l` are its places on the left half, (x, y), from the
-/// corner inward.
-fn blade(b: &mut Bench, name: &str, l: &[[f32; 2]], z: f32, skin: &str) {
-    let mut line: Vec<Vec3> = l.iter().map(|p| c(p[0], p[1], z)).collect();
-    line.extend(l.iter().rev().skip(1).map(|p| c(p[0], -p[1], z)));
-    let line = path(&line, 0.012);
-    let section: Vec<Vec2> = (0..28).map(|i| { let (s, k) = (i as f32 / 28.0 * TAU).sin_cos(); Vec2::new(0.019 * s.signum() * s.abs().powf(0.9), 0.041 * k.signum() * k.abs().powf(0.9)) }).collect();
-    let end = |t: f32| { let e = (t.min(1.0 - t) / 0.035).min(1.0); 0.55 + 0.45 * (1.0 - (1.0 - e).powi(2)).max(0.0).sqrt() };
-    let m = Mesh::sweep(&line, &section, true, false, |_| Vec3::Y, end);
-    b.sheet(name, m, Finish::Chrome, 2.2, 7.0, &hot());
-    b.weld(name, &format!("{name} bracket ~"), 0.07, 0.03, 14.0);
-    b.weld(name, skin, 0.07, 0.08, 3.0);
 }
 
 fn stern_parts(b: &mut Bench, tail: &Mesh) {
@@ -254,7 +240,7 @@ fn stern_parts(b: &mut Bench, tail: &Mesh) {
     let p = FORM.back(0.0, 0.522, 0.0);
     b.rides("boot lock", turned(p, Vec3::NEG_Z, &[[0.0, 0.021], [0.007, 0.020], [0.010, 0.014], [0.006, 0.010], [0.008, 0.0]], 40), Finish::Chrome, 0.1, "tail panel");
     let l = [[3.700f32, 0.772f32], [3.840, 0.764], [3.925, 0.730], [3.972, 0.650], [3.994, 0.480], [4.004, 0.250], [4.008, 0.0]];
-    blade(b, "rear bumper", &l, 0.385, "tail panel");
+    blade(b, &FORM, "rear bumper", &l, 0.385, "tail panel");
     let line = [[3.978f32, 0.272f32], [4.010, 0.290], [4.030, 0.330], [4.036, 0.400], [4.030, 0.470], [4.006, 0.522], [3.976, 0.536]].map(|[x, z]| c(x, 0.490, z));
     b.sheet("rear overrider ~", horn(&line, [0.0250, 0.0290]), Finish::Chrome, 2.0, 1.5, &hot());
     b.weld("rear overrider ~", "rear bumper", 0.05, 0.03, 10.0);
@@ -298,20 +284,7 @@ fn trim(b: &mut Bench) {
     b.rides("scuttle grid", vents, Finish::Chrome, 0.1, "scuttle panel");
     // the roof, folded away under a buttoned cover
     b.stage = 7;
-    let lie = |x: f32, y: f32| {
-        let (u, v) = (((x - 2.655) / 0.275).clamp(0.0, 1.0), (y.abs() / 0.560).min(1.0));
-        let swell = (1.0 - (1.0 - u).powi(4)) * (1.0 - u.powi(5)) * (1.0 - v.powi(8)).max(0.0).sqrt();
-        FORM.top(x.max(2.660), y.abs(), 0.0).y + 0.004 + (0.052 + 0.005 * (y * 23.0 + 4.0 * u).sin() + 0.003 * (y * 61.0 - 9.0 * u).sin()) * swell
-    };
-    let cover = Mesh::grid(64, 160, |s, t| {
-        let (y, w) = (0.560 * (2.0 * t - 1.0), 2.0 * t - 1.0);
-        let lap = 0.10;
-        let x = 2.656 + 0.270 * ((s - lap) / (1.0 - lap)).max(0.0) - 0.020 * w.powi(6);
-        Vec3::new(y, lie(x, y) - 0.070 * ((lap - s) / lap).max(0.0), FORM.axle - x)
-    });
-    b.rides("roof cover", cover.both(), Finish::Cloth, 14.0, "deck panel");
-    let studs = (0..9).fold(Mesh::default(), |m, i| { let y = 0.133 * (i as f32 - 4.0); let x = 2.914 - 0.020 * (y / 0.560).powi(6); m.with(&turned(Vec3::new(y, lie(x, y), FORM.axle - x), Vec3::Y, &[[0.0, 0.0085], [0.003, 0.0075], [0.0045, 0.0]], 20)) });
-    b.rides("roof cover studs", studs, Finish::Chrome, 0.1, "deck panel");
+    roof_bag(b, &FORM, [2.655, 2.930], 0.560, 0.052);
 }
 
 const HOOD_AT: f32 = 0.335;
