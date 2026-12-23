@@ -16,6 +16,7 @@ use crate::{ContactPatch, WorldQuery};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use foreplay_crumple::cycles::{Cycle, Fit, Goes, Stand};
 use foreplay_crumple::live::Pattern;
+use foreplay_motion::balance::{Balance, Ridden, Sway};
 use foreplay_motion::riding::Perch;
 use foreplay_physics::bmx::{BmxInput, BmxRig, BmxSurface, BmxWorld, TwoWheelFrame};
 
@@ -58,6 +59,8 @@ pub struct Ride {
     out_of_saddle: f32,
     crouch: f32,
     foot_down: f32,
+    /// The rider's weight on the bike, pushed about by the ride.
+    balance: Balance,
     /// The springs are held down for a jump.
     loading: bool,
     /// How often its shape had changed when last looked at.
@@ -90,6 +93,8 @@ pub struct Saddle {
     pub lean: f32,
     pub steer: f32,
     pub speed: f32,
+    /// How the ride moves the body about its place.
+    pub sway: Sway,
 }
 
 impl Saddle {
@@ -111,6 +116,7 @@ impl Saddle {
             lean: self.lean,
             look: self.look,
             sole,
+            sway: self.sway,
         }
     }
 }
@@ -280,8 +286,17 @@ impl Ride {
         self.rig.lean * (1.0 - k) + self.stand() * k
     }
 
+    /// How far the rider's arms tip the bike from side to side while pedalling (rad, right positive).
+    fn rock(&self) -> f32 {
+        self.balance.rock() * (1.0 - smoothstep(0.0, 1.0, self.parked))
+    }
+
     /// Place and turn of the vehicle for where the solver has the wheels.
     fn pose(&self) -> (Vec3, Quat) {
+        self.pose_at(self.lean() + self.rock())
+    }
+
+    fn pose_at(&self, lean: f32) -> (Vec3, Quat) {
         let r = &self.rig;
         let f = &r.frame;
         let ahead = r.forward();
@@ -291,7 +306,7 @@ impl Ride {
         let pitch = r.pitch + ((up[0] - up[1]) / f.wheelbase).atan();
         let flat = yaw * Quat::from_rotation_x(-pitch);
         let low = r.position + Vec3::Y * (0.5 * (up[0] + up[1])) - flat * Vec3::Y * (0.5 * (f.radii[0] + f.radii[1]));
-        let rot = (flat * Quat::from_rotation_z(self.lean())).normalize();
+        let rot = (flat * Quat::from_rotation_z(lean)).normalize();
         (low + rot * Vec3::Y * self.origin.y, rot)
     }
 
@@ -351,7 +366,9 @@ impl Ride {
         let [front, rear] = self.rig.wheels;
         let flying = !front.contact && !rear.contact;
         let speed = self.rig.speed();
-        self.effort = approach(self.effort, if ridden && self.bike.pedalled() && i.brake < 0.05 { i.throttle } else { 0.0 }, 5.0 * dt);
+        // leant right over, a pedal would hit the ground
+        let clear = self.bike.ways.fixed || self.rig.lean.abs() < 0.42;
+        self.effort = approach(self.effort, if ridden && self.bike.pedalled() && clear && i.brake < 0.05 { i.throttle } else { 0.0 }, 5.0 * dt);
         if self.bike.pedalled() {
             let turn = std::f32::consts::TAU;
             let legs = rear.omega / self.bike.ways.turns.unwrap_or(2.0);
@@ -362,10 +379,16 @@ impl Ride {
                 let legs = legs.clamp(0.0, 1.9 * turn);
                 self.crank = (self.crank + legs * dt).rem_euclid(turn);
             } else {
-                // feet level: whichever is nearer
+                // Feet level, whichever is nearer; well over in a bend the outside one goes down
+                // and takes the weight.
                 let half = 0.5 * turn;
-                let goal = (self.crank / half).round() * half;
-                self.crank = approach(self.crank, goal, 5.0 * dt);
+                let goal = if self.rig.lean.abs() > 0.30 && !flying {
+                    let down = 0.5 * half * self.rig.lean.signum();
+                    down + ((self.crank - down) / turn).round() * turn
+                } else {
+                    (self.crank / half).round() * half
+                };
+                self.crank = approach(self.crank, goal, 4.0 * dt);
             }
         }
         let rough = (front.travel_rate.abs() + rear.travel_rate.abs()) * 0.5;
@@ -376,6 +399,9 @@ impl Ride {
             1.0
         } else if self.bike.pedalled() && i.boost && self.effort > 0.4 {
             0.9
+        } else if dirt && self.bike.pedalled() {
+            // the saddle of a BMX is only there to be stood over
+            smoothstep(1.0, 3.0, speed)
         } else if dirt {
             smoothstep(0.15, 0.7, rough).max(if i.handbrake { 1.0 } else { 0.0 })
         } else {
@@ -388,6 +414,27 @@ impl Ride {
         self.crouch += (bent - self.crouch) * (1.0 - (-14.0 * dt).exp());
         let foot = if ridden && speed < 0.9 { 1.0 } else { 0.0 };
         self.foot_down = approach(self.foot_down, foot, 3.2 * dt);
+        if !ridden {
+            self.balance = Balance::default();
+            return;
+        }
+        let most = (0.78 * 0.5 * (front.surface.friction + rear.surface.friction) * G).min(9.5);
+        self.balance.step(
+            &Ridden {
+                velocity: self.rig.velocity,
+                turn: self.pose_at(self.lean()).1,
+                lean: self.rig.lean,
+                wanted: (i.steer.clamp(-1.0, 1.0) * most / G).atan() * smoothstep(1.0, 4.0, speed),
+                crank: self.crank,
+                effort: if flying { 0.0 } else { self.effort },
+                standing: self.out_of_saddle,
+                // light ones are thrown about under the body, heavy ones leant with
+                loose: if dirt { 1.0 } else if self.bike.pedalled() { 0.6 } else { 0.1 },
+                flying,
+                held: self.foot_down,
+            },
+            dt,
+        );
     }
 }
 
@@ -431,6 +478,7 @@ impl Vehicle {
             out_of_saddle: 0.0,
             crouch: 0.0,
             foot_down: 0.0,
+            balance: Balance::default(),
             loading: false,
             shape: 0,
         };
@@ -465,6 +513,7 @@ impl Vehicle {
         let Some(mut r) = self.ride.take() else { return };
         r.rig = self.stood_up(r.rig.frame, world);
         (r.down, r.pull, r.loose, r.still, r.air) = (false, 0.0, 0.0, 0.0, 0.0);
+        r.balance = Balance::default();
         self.follow_ride(&mut r, 0.0);
         self.ride = Some(r);
     }
@@ -634,6 +683,7 @@ impl Vehicle {
             // whoever gets on picks it up first
             r.rig = self.stood_up(r.rig.frame, world);
             (r.down, r.pull, r.loose, r.still, r.parked) = (false, 0.0, 0.0, 0.0, 1.0);
+            r.balance = Balance::default();
             // nothing from before the fall counts as a knock
             (self.vel, self.ang) = (Vec3::ZERO, Vec3::ZERO);
             r.gave = (self.pos, self.vel);
@@ -866,9 +916,11 @@ impl Vehicle {
             out_of_saddle: r.out_of_saddle,
             crouch: r.crouch,
             on_ground,
-            lean: r.lean(),
+            // what the bike does under the body, the shoulders do not
+            lean: r.lean() + r.rock(),
             steer: r.rig.steer,
             speed: r.rig.speed(),
+            sway: r.balance.sway(),
         })
     }
 }
