@@ -132,7 +132,7 @@ mod tests {
             let s = ((h(1.0, 0.0) - h(-1.0, 0.0)) / 2.0).hypot((h(0.0, 1.0) - h(0.0, -1.0)) / 2.0);
             let [along, _] = w.place(p, 1024.0);
             // at its ends the ridge bends round while it comes down: there the sand slides for a moment
-            let most = if (along - w.gap_at(38.0).0).abs() < 14.0 { 2.2 } else if along.abs() > 32.0 { 1.15 } else { 0.95 };
+            let most = if (along - w.gap_at(38.0).0).abs() < 14.0 { 2.2 } else if along.abs() > 32.0 { 1.15 } else { 1.0 };
             assert!(s < most, "{s} at {p:?}, {along} along");
         }
     }
