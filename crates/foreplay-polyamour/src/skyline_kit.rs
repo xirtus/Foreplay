@@ -832,6 +832,26 @@ pub fn note_storey(
     }
 }
 
+/// Gives every non-bearing piece still on storey 0 the storey it hangs at, from the height of
+/// its middle and the elevations in [`BuildingModel::storeys`].
+pub fn storeys_by_height(m: &mut BuildingModel) {
+    if m.storeys.len() < 2 {
+        return;
+    }
+    let boxes = m.boxes();
+    for (p, b) in m.pieces.iter_mut().zip(&boxes) {
+        if p.bears || p.storey != 0 {
+            continue;
+        }
+        let y = b.center.y;
+        p.storey = m
+            .storeys
+            .iter()
+            .rposition(|s| s.elevation <= y)
+            .unwrap_or(0) as u16;
+    }
+}
+
 /// Whether `q` lies inside the outline.
 pub fn inside(p: &[DVec2], q: DVec2) -> bool {
     let mut c = false;
@@ -989,7 +1009,7 @@ pub fn lay_frame(
             .any(|u| u.floors[0] == f1 && inside(&grow(&u.outline, -0.42), q))
     };
     let st = fr.slab_thick;
-    let old_bears = m.bears;
+    let (old_bears, old_storey) = (m.bears, m.storey);
     // slabs and beams for each floor of the tier and its roof
     for fl in f0..=f1 {
         let y = levels[fl];
@@ -1113,6 +1133,7 @@ pub fn lay_frame(
         }
     }
     m.bears = old_bears;
+    m.storey = old_storey;
 }
 
 /// Floor elevations: a ground floor of `ground`, then `n - 1` floors of `typical`.
