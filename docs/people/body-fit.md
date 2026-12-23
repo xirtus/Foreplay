@@ -69,6 +69,8 @@ rest pose (`crates/foreplay-people/src/body_wrap.rs`):
    stiffer), so no detail comes across and our body stays smooth. A pull along our own skin's normal
    reaches across gaps that closest points miss, such as an armpit or a thigh gap that sits higher
    than ours. Holes in the model (skin cut away under an add-on piece) are never matched.
+   Armpit skin (shared between the upper arm and the trunk) is lifted to the top of the model's
+   fold right above it, so a closed, arms-down armpit opens into a slit instead of a web.
 3. The offsets are turned back through each vertex's bones into our rest pose and saved as
    `NAME.fpwrap` (110 KB, tenths of a millimetre). `BodyPreset::load` reads it beside `NAME.fpbody`,
    and `preset.person(seed)` adds it on top of the sliders, so the body poses, animates and dresses
