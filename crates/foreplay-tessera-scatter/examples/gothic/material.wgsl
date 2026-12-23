@@ -55,9 +55,26 @@ fn picture(layer: i32, q: vec2f, px: f32) -> vec4f {
     let level = log2(max(px * f32(textureDimensions(glass_pages).x), 1.0));
     return textureSampleLevel(glass_pages, glass_smooth, vec2f(q.x, q.y / 6.0), layer, max(level - 0.4, 0.0));
 }
+// Two chapel windows tell the Passion: the Mount of Olives, the fourteen Stations of the Cross and the
+// Resurrection, by `foreplay-tableau`. Each light has two pictures, read like a page, on a foot of
+// gold foils; the last layer is the panel without a picture. at: window and light from the left.
+@group(3) @binding(PASSION_SLOT) var passion_pages: texture_2d_array<f32>;
+@group(3) @binding(PASSION_SLOT_SMOOTH) var passion_smooth: sampler;
+fn passion(q: vec2f, at: vec2i, px: f32) -> vec4f {
+    let size = vec2f(textureDimensions(passion_pages));
+    let high = size.y / size.x;
+    let foot = high / 3.0;
+    let y = (q.y - foot) / high;
+    var layer = 16; var v = q.y / high;
+    if (y >= 0.0 && y < 2.0) { layer = at.x * 8 + at.y + select(4, 0, y >= 1.0); v = fract(y); }
+    if (y >= 2.0) { v = y - 2.0; }
+    let level = max(log2(max(px * size.x, 1.0)) - 0.4, 0.0);
+    return textureSampleLevel(passion_pages, passion_smooth, vec2f(q.x, v), layer, level);
+}
 // lancet `wide` m wide that is the light number `id`
 fn lancet(q: vec2f, wide: f32, id: vec3i, px: f32) -> vec4f {
     let k = h3(id);
+    if (wide < 1.15 && id.z == 7 && (id.x == 44 || id.x == 45)) { return passion(q, vec2i(45 - id.x, 5 - id.y), px / wide); }
     if (wide > 1.15) { return picture(6 + ((id.x + id.y * 2) & 3), q + vec2f(0.0, 3.0 * floor(k * 1.99)), px / wide); }
     // every third window has ruby grounds, the others blue
     return picture(select(array(0, 1, 3, 4)[i32(floor(k * 3.99))], select(2, 5, k > 0.5), id.x % 3 == 0), q + vec2f(0.0, floor(fract(k * 37.0) * 5.99)), px / wide);
