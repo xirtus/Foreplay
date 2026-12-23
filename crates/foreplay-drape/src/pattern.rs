@@ -116,6 +116,8 @@ pub struct Sewn {
     pub tris: Vec<[u32; 3]>,
     /// Where each corner of each triangle lies on its flat piece.
     pub flat: Vec<[Vec2; 3]>,
+    /// The same as cut, where a full skirt is spread out like a fan; empty when it is no different.
+    pub rest: Vec<[Vec2; 3]>,
     /// The triangle is of the back.
     pub back: Vec<bool>,
     /// Per point: metres to the nearest open edge and along it, metres to the
@@ -155,6 +157,10 @@ impl Sewn {
     pub fn finer(&self) -> (Self, HashMap<[u32; 2], u32>) {
         let mut s = Self { at: self.at.clone(), edge: self.edge.clone(), arm: self.arm, ..Self::default() };
         s.snug = self.snug.iter().flat_map(|x| [*x; 4]).collect();
+        s.rest = self.rest.iter().flat_map(|q| {
+            let [x, y, z] = [0, 1, 2].map(|k| (q[k] + q[(k + 1) % 3]) * 0.5);
+            [[q[0], x, z], [x, q[1], y], [z, y, q[2]], [x, y, z]]
+        }).collect();
         let mut halves = HashMap::new();
         for ((t, q), back) in self.tris.iter().zip(&self.flat).zip(&self.back) {
             let mid = [0, 1, 2].map(|k| {

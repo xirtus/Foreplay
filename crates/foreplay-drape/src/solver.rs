@@ -195,7 +195,7 @@ impl Cloth {
         for (n, (t, q)) in g.tris.iter().zip(&g.flat).enumerate() {
             // elastic was sewn on stretched: at rest the cloth is shorter there
             let short = |p: Vec2| g.snug.get(n).map_or(p, |(way, k)| p - *way * (p.dot(*way) * (1.0 - k)));
-            let q = &q.map(short);
+            let q = &g.rest.get(n).unwrap_or(q).map(short);
             let (e1, e2) = (q[1] - q[0], q[2] - q[0]);
             let det = e1.perp_dot(e2);
             let area = det.abs() * 0.5;
@@ -248,6 +248,28 @@ impl Cloth {
                 self.held.push((i, t, on_triangle(p, q[0], q[1], q[2]).0, 0.0025));
             }
         }
+    }
+
+    /// Draws triangles `which` in, across and along their warp, to the share `k` says at a
+    /// place, as a hand gathers a shirt before it is tucked in. Give what this returns to
+    /// [`Self::undo`] to let it out again.
+    pub fn gather(&mut self, which: std::ops::Range<usize>, k: impl Fn(Vec3) -> Vec2) -> Vec<(usize, [Vec2; 2])> {
+        let mut old = Vec::new();
+        for t in which {
+            let p = self.weave[t].ids.map(|i| self.at[i as usize]);
+            let k = k((p[0] + p[1] + p[2]) / 3.0);
+            if k.min_element() < 0.999 {
+                let w = &mut self.weave[t];
+                old.push((t, [w.u, w.v]));
+                w.u /= k.x;
+                w.v /= k.y;
+            }
+        }
+        old
+    }
+
+    pub fn undo(&mut self, gathered: &[(usize, [Vec2; 2])]) {
+        gathered.iter().for_each(|(t, [u, v])| (self.weave[*t].u, self.weave[*t].v) = (*u, *v));
     }
 
     pub fn let_go(&mut self) {

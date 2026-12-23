@@ -105,8 +105,28 @@ impl Dressed {
 
     /// As [`Self::put_on`], for a [`Design`].
     pub fn wear(&mut self, design: &Design, fabric: &Fabric) {
+        // A shirt is tucked into what closes at the waist, and lies flat while a coat goes on.
+        let waist = self.measures.waist;
+        let tuck = matches!(design.top, Top::Waist { .. });
+        let need = if tuck { self.cloth.at.iter().any(|p| p.y < waist - 0.03) } else { !self.worn.is_empty() };
+        let mut gathered = Vec::new();
+        if need {
+            // little by little, so that it lies down without a fold
+            for k in 1..=5 {
+                self.cloth.undo(&gathered);
+                let less = k as f32 / 5.0;
+                gathered = self.cloth.gather(0..self.cloth.tris.len(), |p| {
+                    if tuck { Vec2::new(1.0 - 0.42 * less * ((waist + 0.05 - p.y) / 0.05).clamp(0.0, 1.0), 1.0) } else { Vec2::splat(1.0 - 0.13 * less) }
+                });
+                (0..4).for_each(|_| self.cloth.step(&self.body, 1.0 / 60.0));
+            }
+        }
         self.wear_loose(design, fabric);
         self.settle();
+        if need {
+            self.cloth.undo(&gathered);
+            (0..10).for_each(|_| self.cloth.step(&self.body, 1.0 / 60.0));
+        }
     }
 
     #[must_use]
@@ -141,6 +161,10 @@ impl Dressed {
     fn settle(&mut self) {
         // Cloth taken off a hanger does not whip about.
         let drag = std::mem::replace(&mut self.cloth.drag, 9.0);
+        // a bib would fall over before anything held it
+        if matches!(self.worn.last().map(|w| w.cut), Some(Cut::Made(Top::Bib { .. }))) {
+            self.hold(self.worn.len() - 1);
+        }
         for k in 0..24 {
             if k == 12 {
                 self.hold(self.worn.len() - 1);

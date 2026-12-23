@@ -254,6 +254,30 @@ impl Design {
         let deep = if matches!(self.lower, Lower::Legs { .. }) { 0.85 } else { 0.75 };
         let mut s = sew_all(&fronts, &back, self.edge, deep, &|p| m.middle(p));
         s.arm = arm;
+        if let Lower::Hem { flare, .. } = self.lower {
+            let stop = hem.max(hip.y - 0.02);
+            let (seat, long) = (side(stop), stop - hem);
+            let slope = flare / 4.0 / long.max(0.01);
+            if slope > 0.12 {
+                // A full skirt is a slice of a ring at the top as well as at the hem, or
+                // all its width would hang in two corners at the sides.
+                let (apex, wide) = (Vec2::new(0.0, stop + seat / slope), slope.atan());
+                let (r0, r1, round) = (seat / slope, seat / wide, seat / slope + long);
+                s.rest = s.flat.iter().map(|q| {
+                    if (q[0].y + q[1].y + q[2].y) / 3.0 > stop {
+                        return *q;
+                    }
+                    q.map(|p| {
+                        let d = p - apex;
+                        let turn = d.x.atan2(-d.y);
+                        let top = r0 / turn.cos();
+                        let far = r1 + long * (d.length() - top) / (round - top).max(0.01);
+                        let (x, y) = turn.sin_cos();
+                        Vec2::new(x, -y) * far
+                    })
+                }).collect();
+            }
+        }
         self.draw_in(&mut s, m, [hem, band], cuffs);
         s
     }

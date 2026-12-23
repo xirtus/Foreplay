@@ -27,6 +27,7 @@ pub mod near;
 mod design;
 mod pattern;
 mod solver;
+pub mod shoe;
 mod tailor;
 pub mod trim;
 

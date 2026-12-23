@@ -22,6 +22,12 @@ pub enum Stuff {
     Zip,
     Strap,
     Metal,
+    /// Belt leather.
+    Leather,
+    /// Silk of a tie.
+    Silk,
+    /// Heavy cloth with rows of tape sewn across it, to hang pouches from.
+    Webbing,
 }
 
 /// A piece of trim. Same layout as [`Sewn`].
@@ -111,6 +117,26 @@ impl<'a> Lay<'a> {
         let ids = self.sewn.tris[t];
         let mix = |v: &[Vec3]| (0..3).map(|k| v[ids[k] as usize] * b[k]).sum::<Vec3>();
         Some((mix(self.at), mix(&self.out).normalize_or(Vec3::Z)))
+    }
+
+    /// How far the nearest point of the cloth is, if one is near, and how far `p` stands out over it.
+    #[must_use]
+    pub fn near(&self, p: Vec3) -> Option<(f32, f32)> {
+        let c = (p / ROOM).floor().to_array().map(|v| v as i32);
+        let mut best: Option<(f32, u32)> = None;
+        for x in -1..=1 {
+            for y in -1..=1 {
+                for z in -1..=1 {
+                    for i in self.space.get(&[c[0] + x, c[1] + y, c[2] + z]).into_iter().flatten() {
+                        let d = self.at[*i as usize].distance_squared(p);
+                        if best.is_none_or(|b| d < b.0) {
+                            best = Some((d, *i));
+                        }
+                    }
+                }
+            }
+        }
+        best.map(|(d, i)| (d.sqrt(), (p - self.at[i as usize]).dot(self.out[i as usize])))
     }
 
     /// `p` put down on the cloth, `off` over it.
@@ -268,13 +294,20 @@ impl<'a> Lay<'a> {
             l.reverse();
         }
         // even and smooth
+        let ring = l[0] == l[l.len() - 1];
         let mut p: Vec<Vec3> = l.iter().map(|i| self.at[*i as usize]).collect();
         let mut n: Vec<Vec3> = l.iter().map(|i| self.out[*i as usize]).collect();
         for _ in 0..6 {
             let (q, m) = (p.clone(), n.clone());
-            for i in 1..p.len() - 1 {
+            let k = p.len();
+            for i in 1..k - 1 {
                 p[i] = q[i] * 0.5 + (q[i - 1] + q[i + 1]) * 0.25;
                 n[i] = m[i] * 0.5 + (m[i - 1] + m[i + 1]) * 0.25;
+            }
+            if ring {
+                p[0] = q[0] * 0.5 + (q[1] + q[k - 2]) * 0.25;
+                n[0] = m[0] * 0.5 + (m[1] + m[k - 2]) * 0.25;
+                (p[k - 1], n[k - 1]) = (p[0], n[0]);
             }
         }
         let long: f32 = p.windows(2).map(|w| w[0].distance(w[1])).sum();
@@ -290,12 +323,13 @@ impl<'a> Lay<'a> {
             out.push((p[k].lerp(p[k + 1], f), n[k].lerp(n[k + 1], f).normalize_or(Vec3::Z)));
         }
         let m = out.len();
+        let mid = out.iter().map(|o| o.0).sum::<Vec3>() / m as f32;
         (0..m).map(|i| {
-            let along = (out[(i + 1).min(m - 1)].0 - out[i.saturating_sub(1)].0).normalize_or(Vec3::X);
+            let (a, b) = if ring { ((i + m - 2) % (m - 1), (i + 1) % (m - 1)) } else { (i.saturating_sub(1), (i + 1).min(m - 1)) };
+            let along = (out[b].0 - out[a].0).normalize_or(Vec3::X);
             let (at, n) = out[i];
-            // seen from outside the ring runs from the wearer's right over the back
             let away = along.cross(n).normalize_or(Vec3::NEG_Y);
-            let away = if self.drape(at + away * 0.02, 0.0).distance(at + away * 0.02) > self.drape(at - away * 0.02, 0.0).distance(at - away * 0.02) + 0.002 { -away } else { away };
+            let away = if away.dot(at - mid) + 0.02 * away.dot(Vec3::NEG_Y) < 0.0 { -away } else { away };
             [at, along, away, n]
         }).collect()
     }
@@ -303,7 +337,7 @@ impl<'a> Lay<'a> {
     /// Something that goes round the neck. `shape(s, t)` with `s` 0..1 round the
     /// neck and `t` 0..1 across the piece says: how far up off the neckline, how far out over
     /// the cloth, how far off the cloth, and how far on along the neck.
-    fn round(&self, rows: usize, stuff: Stuff, wide: f32, shape: impl Fn(f32, f32) -> [f32; 4]) -> Option<Piece> {
+    fn round(&self, rows: usize, stuff: Stuff, wide: f32, rise: f32, shape: impl Fn(f32, f32) -> [f32; 4]) -> Option<Piece> {
         let ring = self.neckline();
         if ring.len() < 8 {
             return None;
@@ -320,7 +354,7 @@ impl<'a> Lay<'a> {
             let s = i as f32 / (m - 1) as f32;
             // up is along the neck, not in to it
             let lean = (mid - *at).with_y(0.0).normalize_or(Vec3::ZERO);
-            let up = (-*away * 0.55 + Vec3::Y * 0.75 + lean * 0.10).normalize();
+            let up = (-*away * (1.0 - rise) + Vec3::Y * rise + lean * 0.10).normalize();
             for j in 0..=rows {
                 let t = j as f32 / rows as f32;
                 let [h, d, off, on] = shape(s, t);
@@ -349,7 +383,7 @@ impl<'a> Lay<'a> {
     /// Ribbed band standing up from the neckline, doubled over.
     #[must_use]
     pub fn neckband(&self, high: f32, thick: f32) -> Option<Piece> {
-        self.round(10, Stuff::Rib, high * 2.0, |_, t| {
+        self.round(10, Stuff::Rib, high * 2.0, 0.22, |_, t| {
             // up outside, over, and down again inside
             let a = (t * 2.0 - 1.0).abs();
             let side = if t < 0.5 { 1.0 } else { -0.4 };
@@ -361,7 +395,7 @@ impl<'a> Lay<'a> {
     /// drawn out by `point` at the front.
     #[must_use]
     pub fn collar(&self, stand: f32, fall: f32, point: f32) -> Option<Piece> {
-        self.round(18, Stuff::Cloth, stand + fall, move |s, t| {
+        self.round(18, Stuff::Cloth, stand + fall, 0.60, move |s, t| {
             let front = (2.0 * s - 1.0).abs();
             let turn = stand / (stand + fall);
             let stand = stand * (1.0 - 0.25 * front.powi(4));
@@ -373,7 +407,7 @@ impl<'a> Lay<'a> {
             let wide = fall + point * front.powi(6);
             let h = stand * (1.0 - k * 1.25).max(0.0).powf(0.8) + 0.003 * (1.0 - (k * 6.0 - 0.6).abs()).max(0.0);
             // the leaf swings out toward its points, and the two do not meet
-            let on = (if s < 0.5 { 1.0 } else { -1.0 }) * front.powi(10) * (0.012 - 0.9 * point * k);
+            let on = (if s < 0.5 { 1.0 } else { -1.0 }) * front.powi(5) * (0.003 + (0.012 + point) * k);
             [h, 0.004 + wide * k * 0.92, 0.0045 - 0.0015 * k, on]
         })
     }
@@ -381,7 +415,7 @@ impl<'a> Lay<'a> {
     /// A hood hanging down the back.
     #[must_use]
     pub fn hood(&self, size: f32) -> Option<Piece> {
-        self.round(30, Stuff::Cloth, size * 2.2, move |s, t| {
+        self.round(30, Stuff::Cloth, size * 2.2, 0.55, move |s, t| {
             let back = 1.0 - (2.0 * s - 1.0).abs();
             let k = back * back * (3.0 - 2.0 * back);
             let wide = 0.045 + (size - 0.045) * k;
