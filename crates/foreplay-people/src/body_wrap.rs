@@ -1,0 +1,1044 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Wrap: our body laid onto a model's skin, past what the sliders can do.
+//!
+//! [`crate::body_fit::fit`] matches tape measures and outlines with sliders;
+//! that gets a body of the same size and build, but not the same surface:
+//! the shape of a chest, a stomach or a face is finer than any slider. A
+//! wrap moves every vertex of our own fitted body onto the model's skin
+//! (closest points both ways, held together by a stiffness that is eased
+//! off round by round, so the mesh slides on without tearing) and keeps the
+//! result as one smooth offset per vertex, in our rest pose. Played back on
+//! the same preset, it rebuilds the model's shape as our own procedural
+//! person: our mesh, skeleton, muscles and skin.
+//!
+//! **A wrap is close to a copy of the model's shape.** Only wrap models you
+//! made yourself, CC0 models, or models whose owner lets you; adults only.
+//! The offsets are kept beside the preset in their own `.fpwrap` file, so a
+//! preset can always be shared without its wrap.
+//!
+//! Between the legs only the broad shape is followed (how high the legs
+//! part, the gap between the thighs): the skin there is made 40 times
+//! stiffer, so no detail of the model's comes across and our body stays
+//! smooth. Holes in the model (skin cut away under an add-on piece) are
+//! never matched.
+
+use crate::body_fit::{BodyFit, FitError, FitMesh};
+use crate::person::Person;
+use std::collections::HashMap;
+
+/// How [`wrap`] runs.
+#[derive(Clone, Debug)]
+pub struct WrapOptions {
+    /// Skin further away than this is not matched (metres).
+    pub reach_m: f32,
+    /// Stiffness of each round, stiff to soft. The last is repeated four
+    /// more times, each time stiffer wherever the skin folded over.
+    pub rounds: Vec<f32>,
+    /// Smallest cosine between the two skins' normals for a match.
+    pub min_cos: f32,
+    /// How much of each pull goes along the model's surface normal only
+    /// (0 = straight to the closest point, 1 = onto its tangent plane).
+    /// Sliding along the skin is what folds thin parts such as ears and
+    /// fingers.
+    pub along_normal: f32,
+}
+
+impl Default for WrapOptions {
+    fn default() -> Self {
+        Self {
+            reach_m: 0.06,
+            rounds: vec![40.0, 20.0, 10.0, 5.0, 2.5, 1.2, 0.6, 0.3],
+            min_cos: 0.3,
+            along_normal: 0.7,
+        }
+    }
+}
+
+/// What [`wrap`] found.
+#[derive(Clone, Debug)]
+pub struct BodyWrap {
+    /// The fit's pose with each limb joint turned onto the model.
+    pub pose: foreplay_anatomy::pose::PoseSpec,
+    /// One offset per skin vertex of the fitted person, in its rest pose
+    /// (metres); add with [`Person::add_rest_offsets`].
+    pub offsets: Vec<[f32; 3]>,
+    /// Our body, posed like the model, with the wrap on.
+    pub wrapped: FitMesh,
+    /// The same, without the wrap (sliders only).
+    pub unwrapped: FitMesh,
+    /// Average distance from our skin to the model's, before and after (mm).
+    pub before_mm: f32,
+    pub after_mm: f32,
+    /// Same, the model's skin to ours (finds parts we don't cover).
+    pub back_before_mm: f32,
+    pub back_after_mm: f32,
+    /// Vertices between the legs that follow only the broad shape.
+    pub held_smooth: usize,
+}
+
+// ------------------------------------------------------------ geometry
+
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+fn mul(a: [f32; 3], s: f32) -> [f32; 3] {
+    [a[0] * s, a[1] * s, a[2] * s]
+}
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+fn norm(a: [f32; 3]) -> [f32; 3] {
+    let l = dot(a, a).sqrt();
+    if l > 1e-12 {
+        mul(a, 1.0 / l)
+    } else {
+        [0.0, 1.0, 0.0]
+    }
+}
+
+fn face_normals(p: &[[f32; 3]], tris: &[[u32; 3]]) -> Vec<[f32; 3]> {
+    tris.iter()
+        .map(|t| {
+            let [a, b, c] = t.map(|i| p[i as usize]);
+            norm(cross(sub(b, a), sub(c, a)))
+        })
+        .collect()
+}
+
+fn vertex_normals(p: &[[f32; 3]], tris: &[[u32; 3]]) -> Vec<[f32; 3]> {
+    let mut n = vec![[0.0f32; 3]; p.len()];
+    for t in tris {
+        let [a, b, c] = t.map(|i| i as usize);
+        let f = cross(sub(p[b], p[a]), sub(p[c], p[a]));
+        for i in [a, b, c] {
+            n[i] = add(n[i], f);
+        }
+    }
+    n.into_iter().map(norm).collect()
+}
+
+/// Closest point on triangle `abc` to `p` (Ericson, Real-Time Collision
+/// Detection, 5.1.5).
+fn closest_on_triangle(p: [f32; 3], a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> [f32; 3] {
+    let ab = sub(b, a);
+    let ac = sub(c, a);
+    let ap = sub(p, a);
+    let d1 = dot(ab, ap);
+    let d2 = dot(ac, ap);
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return a;
+    }
+    let bp = sub(p, b);
+    let d3 = dot(ab, bp);
+    let d4 = dot(ac, bp);
+    if d3 >= 0.0 && d4 <= d3 {
+        return b;
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        return add(a, mul(ab, d1 / (d1 - d3)));
+    }
+    let cp = sub(p, c);
+    let d5 = dot(ab, cp);
+    let d6 = dot(ac, cp);
+    if d6 >= 0.0 && d5 <= d6 {
+        return c;
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        return add(a, mul(ac, d2 / (d2 - d6)));
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return add(b, mul(sub(c, b), w));
+    }
+    let denom = 1.0 / (va + vb + vc);
+    add(a, add(mul(ab, vb * denom), mul(ac, vc * denom)))
+}
+
+/// Uniform grid of triangles for closest-point queries.
+struct TriGrid<'a> {
+    p: &'a [[f32; 3]],
+    tris: &'a [[u32; 3]],
+    normals: Vec<[f32; 3]>,
+    cell: f32,
+    cells: HashMap<[i32; 3], Vec<u32>>,
+}
+
+impl<'a> TriGrid<'a> {
+    fn new(p: &'a [[f32; 3]], tris: &'a [[u32; 3]], cell: f32) -> Self {
+        let mut cells: HashMap<[i32; 3], Vec<u32>> = HashMap::new();
+        let mut normals = Vec::with_capacity(tris.len());
+        for (k, t) in tris.iter().enumerate() {
+            let v = t.map(|i| p[i as usize]);
+            normals.push(norm(cross(sub(v[1], v[0]), sub(v[2], v[0]))));
+            let mut lo = [i32::MAX; 3];
+            let mut hi = [i32::MIN; 3];
+            for q in v {
+                for a in 0..3 {
+                    let c = (q[a] / cell).floor() as i32;
+                    lo[a] = lo[a].min(c);
+                    hi[a] = hi[a].max(c);
+                }
+            }
+            for x in lo[0]..=hi[0] {
+                for y in lo[1]..=hi[1] {
+                    for z in lo[2]..=hi[2] {
+                        cells.entry([x, y, z]).or_default().push(k as u32);
+                    }
+                }
+            }
+        }
+        Self {
+            p,
+            tris,
+            normals,
+            cell,
+            cells,
+        }
+    }
+
+    /// Closest point within `reach` and its face normal.
+    fn closest(&self, q: [f32; 3], reach: f32) -> Option<([f32; 3], [f32; 3], f32)> {
+        let c = q.map(|v| (v / self.cell).floor() as i32);
+        let r = (reach / self.cell).ceil() as i32;
+        let mut best: Option<([f32; 3], [f32; 3], f32)> = None;
+        // Grow the search ring by ring; stop once the ring is further than
+        // the best found.
+        for ring in 0..=r {
+            if let Some((_, _, d)) = best {
+                if d < (ring as f32 - 1.0).max(0.0) * self.cell {
+                    break;
+                }
+            }
+            for x in -ring..=ring {
+                for y in -ring..=ring {
+                    for z in -ring..=ring {
+                        if x.abs().max(y.abs()).max(z.abs()) != ring {
+                            continue;
+                        }
+                        let Some(list) = self.cells.get(&[c[0] + x, c[1] + y, c[2] + z]) else {
+                            continue;
+                        };
+                        for &k in list {
+                            let t = self.tris[k as usize];
+                            let v = t.map(|i| self.p[i as usize]);
+                            let s = closest_on_triangle(q, v[0], v[1], v[2]);
+                            let d = dot(sub(s, q), sub(s, q)).sqrt();
+                            if d <= reach && best.is_none_or(|b| d < b.2) {
+                                best = Some((s, self.normals[k as usize], d));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        best
+    }
+}
+
+impl TriGrid<'_> {
+    /// Whether a ray from `o` along unit `dir` hits a triangle within
+    /// `len` (skips triangles touching vertex `skip`).
+    fn hits(&self, o: [f32; 3], dir: [f32; 3], len: f32, skip: Option<u32>) -> bool {
+        self.ray(o, dir, len, skip, true).is_some()
+    }
+
+    /// Nearest hit of a ray from `o` along unit `dir` within `len`:
+    /// distance and triangle (skips triangles touching vertex `skip`).
+    /// With `first`, returns the first hit found, not the nearest.
+    fn ray(
+        &self,
+        o: [f32; 3],
+        dir: [f32; 3],
+        len: f32,
+        skip: Option<u32>,
+        first: bool,
+    ) -> Option<(f32, u32)> {
+        let steps = (len / (0.5 * self.cell)).ceil().max(1.0) as i32;
+        let mut seen: Vec<[i32; 3]> = Vec::new();
+        let mut best: Option<(f32, u32)> = None;
+        for k in 0..=steps {
+            let q = add(o, mul(dir, len * k as f32 / steps as f32));
+            let c = q.map(|v| (v / self.cell).floor() as i32);
+            if seen.contains(&c) {
+                continue;
+            }
+            seen.push(c);
+            let Some(list) = self.cells.get(&c) else {
+                continue;
+            };
+            for &t in list {
+                let tri = self.tris[t as usize];
+                if skip.is_some_and(|s| tri.contains(&s)) {
+                    continue;
+                }
+                let v = tri.map(|i| self.p[i as usize]);
+                // Moller-Trumbore.
+                let e1 = sub(v[1], v[0]);
+                let e2 = sub(v[2], v[0]);
+                let pv = cross(dir, e2);
+                let det = dot(e1, pv);
+                if det.abs() < 1e-12 {
+                    continue;
+                }
+                let inv = 1.0 / det;
+                let tv = sub(o, v[0]);
+                let u = dot(tv, pv) * inv;
+                if !(0.0..=1.0).contains(&u) {
+                    continue;
+                }
+                let qv = cross(tv, e1);
+                let w = dot(dir, qv) * inv;
+                if w < 0.0 || u + w > 1.0 {
+                    continue;
+                }
+                let d = dot(e2, qv) * inv;
+                if d > 1e-4 && d <= len && best.is_none_or(|b| d < b.0) {
+                    best = Some((d, t));
+                    if first {
+                        return best;
+                    }
+                }
+            }
+            // Cells are walked in order along the ray; a hit in an earlier
+            // cell can still be beaten only by the next cell or so.
+            if let Some((d, _)) = best {
+                if d < len * (k as f32 - 1.0) / steps as f32 {
+                    return best;
+                }
+            }
+        }
+        best
+    }
+}
+
+/// Skin that faces other skin within `gap` along its normal: inside the
+/// mouth, behind the ears, in the eye corners. Only for points above
+/// `above_y`.
+fn tucked(p: &[[f32; 3]], tris: &[[u32; 3]], gap: f32, above_y: f32) -> Vec<bool> {
+    let g = TriGrid::new(p, tris, 0.02);
+    let n = vertex_normals(p, tris);
+    (0..p.len())
+        .map(|i| p[i][1] > above_y && g.hits(add(p[i], mul(n[i], 2e-4)), n[i], gap, Some(i as u32)))
+        .collect()
+}
+
+/// Uniform grid of points for nearest-vertex queries.
+struct PointGrid {
+    cell: f32,
+    cells: HashMap<[i32; 3], Vec<u32>>,
+}
+
+impl PointGrid {
+    fn new(p: &[[f32; 3]], cell: f32) -> Self {
+        let mut cells: HashMap<[i32; 3], Vec<u32>> = HashMap::new();
+        for (i, q) in p.iter().enumerate() {
+            cells
+                .entry(q.map(|v| (v / cell).floor() as i32))
+                .or_default()
+                .push(i as u32);
+        }
+        Self { cell, cells }
+    }
+
+    fn nearest(
+        &self,
+        p: &[[f32; 3]],
+        q: [f32; 3],
+        reach: f32,
+        ok: impl Fn(usize) -> bool,
+    ) -> Option<(usize, f32)> {
+        let c = q.map(|v| (v / self.cell).floor() as i32);
+        let r = (reach / self.cell).ceil() as i32;
+        let mut best: Option<(usize, f32)> = None;
+        for x in -r..=r {
+            for y in -r..=r {
+                for z in -r..=r {
+                    let Some(list) = self.cells.get(&[c[0] + x, c[1] + y, c[2] + z]) else {
+                        continue;
+                    };
+                    for &i in list {
+                        let i = i as usize;
+                        let d = dot(sub(p[i], q), sub(p[i], q)).sqrt();
+                        if d <= reach && best.is_none_or(|b| d < b.1) && ok(i) {
+                            best = Some((i, d));
+                        }
+                    }
+                }
+            }
+        }
+        best
+    }
+}
+
+fn mean_distance(from: &[[f32; 3]], to: &TriGrid<'_>, reach: f32) -> f32 {
+    let mut s = 0.0f64;
+    let mut n = 0usize;
+    for &q in from {
+        if let Some((_, _, d)) = to.closest(q, reach) {
+            s += f64::from(d);
+            n += 1;
+        } else {
+            s += f64::from(reach);
+            n += 1;
+        }
+    }
+    (s / n.max(1) as f64) as f32 * 1000.0
+}
+
+/// Edges of the mesh, each vertex's neighbours.
+fn neighbours(n: usize, tris: &[[u32; 3]]) -> Vec<Vec<u32>> {
+    let mut nb: Vec<Vec<u32>> = vec![Vec::new(); n];
+    for t in tris {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            if !nb[a as usize].contains(&b) {
+                nb[a as usize].push(b);
+            }
+            if !nb[b as usize].contains(&a) {
+                nb[b as usize].push(a);
+            }
+        }
+    }
+    nb
+}
+
+/// Solves `(W + s L) d = W t` for the offsets `d`, one axis at a time, by
+/// conjugate gradients from the last answer. `L` is the graph Laplacian.
+/// `k` scales the stiffness around each vertex (edge `ij` gets the mean of
+/// `k[i]` and `k[j]`).
+fn solve(nb: &[Vec<u32>], w: &[f32], t: &[[f32; 3]], s: f32, k: &[f32], d: &mut [[f32; 3]]) {
+    let n = w.len();
+    let apply = |x: &[f32], out: &mut [f32]| {
+        for i in 0..n {
+            let mut l = 0.0;
+            for &j in &nb[i] {
+                let j = j as usize;
+                l += 0.5 * (k[i] + k[j]) * (x[i] - x[j]);
+            }
+            out[i] = w[i] * x[i] + s * l;
+        }
+    };
+    for a in 0..3 {
+        let b: Vec<f32> = (0..n).map(|i| w[i] * t[i][a]).collect();
+        let mut x: Vec<f32> = d.iter().map(|v| v[a]).collect();
+        let mut ax = vec![0.0; n];
+        apply(&x, &mut ax);
+        let mut r: Vec<f32> = (0..n).map(|i| b[i] - ax[i]).collect();
+        let mut p = r.clone();
+        let mut rr: f32 = r.iter().map(|v| v * v).sum();
+        let bb: f32 = b.iter().map(|v| v * v).sum::<f32>().max(1e-20);
+        let mut ap = vec![0.0; n];
+        for _ in 0..400 {
+            if rr < 1e-10 * bb {
+                break;
+            }
+            apply(&p, &mut ap);
+            let pap: f32 = p.iter().zip(&ap).map(|(u, v)| u * v).sum();
+            if pap <= 0.0 {
+                break;
+            }
+            let alpha = rr / pap;
+            for i in 0..n {
+                x[i] += alpha * p[i];
+                r[i] -= alpha * ap[i];
+            }
+            let rr2: f32 = r.iter().map(|v| v * v).sum();
+            let beta = rr2 / rr;
+            rr = rr2;
+            for i in 0..n {
+                p[i] = r[i] + beta * p[i];
+            }
+        }
+        for i in 0..n {
+            d[i][a] = x[i];
+        }
+    }
+}
+
+fn invert3(m: [[f32; 3]; 3]) -> Option<[[f32; 3]; 3]> {
+    let c0 = cross(m[1], m[2]);
+    let det = dot(m[0], c0);
+    if det.abs() < 1e-9 {
+        return None;
+    }
+    let c1 = cross(m[2], m[0]);
+    let c2 = cross(m[0], m[1]);
+    let k = 1.0 / det;
+    // Rows of m; inverse columns are the cross products.
+    Some([
+        [c0[0] * k, c1[0] * k, c2[0] * k],
+        [c0[1] * k, c1[1] * k, c2[1] * k],
+        [c0[2] * k, c1[2] * k, c2[2] * k],
+    ])
+}
+
+/// Turns shoulders, elbows, hips, knees and ankles, one joint at a time,
+/// to bring each limb's skin onto the model.
+fn refine_limbs(
+    person: &Person,
+    pose: &foreplay_anatomy::pose::PoseSpec,
+    shift: [f32; 3],
+    grid: &TriGrid<'_>,
+) -> Result<foreplay_anatomy::pose::PoseSpec, FitError> {
+    use foreplay_anatomy::pose::Side;
+    const REACH: f32 = 0.12;
+    let mut pose = pose.clone();
+    for side in [Side::Left, Side::Right] {
+        let sfx = match side {
+            Side::Left => ".L",
+            Side::Right => ".R",
+        };
+        for (joints, below) in [
+            (
+                &["humerus"][..],
+                &[
+                    "humerus",
+                    "ulna",
+                    "radius",
+                    "carpal",
+                    "metacarpal",
+                    "phalanx",
+                ][..],
+            ),
+            (
+                &["ulna", "radius"][..],
+                &["ulna", "radius", "carpal", "metacarpal", "phalanx"][..],
+            ),
+            (
+                &["femur"][..],
+                &[
+                    "femur",
+                    "tibia",
+                    "fibula",
+                    "talus",
+                    "calcaneus",
+                    "tarsal",
+                    "toe",
+                    "cuboid",
+                    "navicular",
+                    "cuneiform",
+                ][..],
+            ),
+            (
+                &["tibia"][..],
+                &[
+                    "tibia",
+                    "fibula",
+                    "talus",
+                    "calcaneus",
+                    "tarsal",
+                    "toe",
+                    "cuboid",
+                    "navicular",
+                    "cuneiform",
+                ][..],
+            ),
+        ] {
+            let skin_of = on_bones(person, |n| {
+                n.ends_with(sfx) && below.iter().any(|b| n.contains(b))
+            });
+            let idx: Vec<usize> = (0..skin_of.len()).filter(|&i| skin_of[i]).collect();
+            if idx.is_empty() {
+                continue;
+            }
+            let cost = |p: &foreplay_anatomy::pose::PoseSpec| -> Result<f32, FitError> {
+                let v = person.pose(p)?;
+                let mut s = 0.0;
+                for &i in idx.iter().step_by(3) {
+                    let q = add(v[i], shift);
+                    s += grid.closest(q, REACH).map_or(REACH, |c| c.2);
+                }
+                Ok(s)
+            };
+            let mut best = cost(&pose)?;
+            for step in [6.0f32, 3.0, 1.5, 0.75] {
+                let mut moved = true;
+                let mut rounds = 0;
+                while moved && rounds < 6 {
+                    moved = false;
+                    rounds += 1;
+                    for axis in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] {
+                        for sign in [1.0, -1.0] {
+                            let mut p = pose.clone();
+                            for j in joints {
+                                p.rotate_side(j, side, axis, sign * step);
+                            }
+                            let c = cost(&p)?;
+                            if c < best - 1e-6 {
+                                best = c;
+                                pose = p;
+                                moved = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(pose)
+}
+
+/// Vertices mostly bound to bones whose names pass `pick` (hands: fingers
+/// are too thin to match one by one when the model's fingers are posed
+/// another way; they ride along on the arm instead).
+fn on_bones(person: &Person, pick: impl Fn(&str) -> bool) -> Vec<bool> {
+    let names = person.anatomy.bone_names();
+    let picked: Vec<bool> = names
+        .iter()
+        .map(|n| foreplay_anatomy::soa::fixed_name_str(n).is_some_and(&pick))
+        .collect();
+    person
+        .body
+        .bones
+        .iter()
+        .zip(&person.body.weights)
+        .map(|(b, w)| {
+            (0..4)
+                .filter(|&k| picked.get(b[k] as usize).copied().unwrap_or(false))
+                .map(|k| w[k])
+                .sum::<f32>()
+                > 0.3
+        })
+        .collect()
+}
+
+/// Vertices within `reach` of a hole in the mesh (an open edge, once
+/// vertices at the same place are taken as one). A model with an add-on
+/// piece often has the skin under it cut away; the cut is not body and is
+/// not matched.
+fn near_holes(p: &[[f32; 3]], tris: &[[u32; 3]], reach: f32) -> Vec<bool> {
+    let mut id: HashMap<[i32; 3], u32> = HashMap::new();
+    let weld: Vec<u32> = p
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            *id.entry(v.map(|c| (c * 1e5).round() as i32))
+                .or_insert(i as u32)
+        })
+        .collect();
+    let mut edges: HashMap<(u32, u32), u32> = HashMap::new();
+    for t in tris {
+        let t = t.map(|i| weld[i as usize]);
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            *edges.entry((a.min(b), a.max(b))).or_default() += 1;
+        }
+    }
+    let open: Vec<[f32; 3]> = edges
+        .iter()
+        .filter(|&(_, &n)| n == 1)
+        .map(|(&(a, b), _)| mul(add(p[a as usize], p[b as usize]), 0.5))
+        .collect();
+    if open.is_empty() {
+        return vec![false; p.len()];
+    }
+    let g = PointGrid::new(&open, reach);
+    p.iter()
+        .map(|&q| g.nearest(&open, q, reach, |_| true).is_some())
+        .collect()
+}
+
+/// Stiffness between the legs, against 1 elsewhere.
+const LEGS_STIFF: f32 = 40.0;
+/// The model-to-ours pass looks this much further than `reach_m`: it is
+/// what pulls our skin up into an armpit or a crotch that sits higher than
+/// ours.
+const BACK_REACH: f32 = 1.7;
+
+/// Vertices between the legs, on our posed body: kept smooth.
+fn between_the_legs(p: &[[f32; 3]]) -> Vec<bool> {
+    let h = p.iter().map(|v| v[1]).fold(f32::MIN, f32::max);
+    // The crotch is the lowest point of the middle line between knee and
+    // chest height.
+    let mut crotch: Option<[f32; 3]> = None;
+    for &v in p {
+        if v[0].abs() < 0.012
+            && v[1] > 0.3 * h
+            && v[1] < 0.7 * h
+            && crotch.is_none_or(|c| v[1] < c[1])
+        {
+            crotch = Some(v);
+        }
+    }
+    let Some(c) = crotch else {
+        return vec![false; p.len()];
+    };
+    p.iter()
+        .map(|v| {
+            let (dx, dy) = (v[0] / 0.075, (v[1] - (c[1] + 0.03)) / 0.075);
+            dx * dx + dy * dy < 1.0 && v[2] > c[2] - 0.02
+        })
+        .collect()
+}
+
+/// Lays `fit`'s body onto its source model. See the module notes.
+///
+/// # Errors
+/// If our body can't be built or posed.
+pub fn wrap(fit: &BodyFit, opt: &WrapOptions) -> Result<BodyWrap, FitError> {
+    let person = fit.preset.person(1)?;
+    let src = &fit.source;
+    let grid = TriGrid::new(&src.positions, &src.triangles, 0.02);
+    // The fit only matched arm and leg angles; first turn each limb
+    // joint until its skin lies on the model's (a misplaced arm would
+    // otherwise be dragged over by the wrap and fold).
+    let pose = refine_limbs(&person, &fit.pose, fit.shift, &grid)?;
+    let mats = person.bone_matrices(&pose)?;
+    let base: Vec<[f32; 3]> = person
+        .skin(&mats)
+        .into_iter()
+        .map(|v| add(v, fit.shift))
+        .collect();
+    let tris = person.triangles().to_vec();
+    let n = base.len();
+    let src_normals = vertex_normals(&src.positions, &src.triangles);
+    let nb = neighbours(n, &tris);
+    let legs = between_the_legs(&base);
+    let hands = on_bones(&person, |n| {
+        n.contains("carpal") || (n.contains("phalanx") && !n.starts_with("toe"))
+    });
+    let top = base.iter().map(|v| v[1]).fold(f32::MIN, f32::max);
+    let inner = tucked(&base, &tris, 0.012, 0.84 * top);
+    let held: Vec<bool> = (0..base.len()).map(|i| hands[i] || inner[i]).collect();
+    // The source's own vertices between the legs, and its own tucked-in
+    // skin, are not matched either.
+    let src_top = src.positions.iter().map(|v| v[1]).fold(f32::MIN, f32::max);
+    let src_inner = tucked(&src.positions, &src.triangles, 0.012, 0.84 * src_top);
+    let src_open = near_holes(&src.positions, &src.triangles, 0.04);
+    let src_held = {
+        let pg = PointGrid::new(&base, 0.03);
+        src.positions
+            .iter()
+            .enumerate()
+            .map(|(k, &q)| {
+                src_inner[k]
+                    || src_open[k]
+                    || pg
+                        .nearest(&base, q, 0.06, |_| true)
+                        .is_some_and(|(i, _)| hands[i])
+            })
+            .collect::<Vec<bool>>()
+    };
+    let before_mm = mean_distance(&base, &grid, 2.0 * opt.reach_m);
+    let ours = |p: &[[f32; 3]]| FitMesh {
+        positions: p.to_vec(),
+        triangles: tris.clone(),
+    };
+    let back_before_mm = {
+        let m = ours(&base);
+        let g = TriGrid::new(&m.positions, &m.triangles, 0.02);
+        mean_distance(&src.positions, &g, 2.0 * opt.reach_m)
+    };
+
+    let mut d = vec![[0.0f32; 3]; n];
+    let base_n = face_normals(&base, &tris);
+    // Stiffer where the skin folded over in an earlier round.
+    // Between the legs the skin follows only the broad shape (how high
+    // the legs part, the gap between the thighs): stiff enough there that
+    // no detail of the model's comes across.
+    let mut k: Vec<f32> = legs
+        .iter()
+        .map(|&l| if l { LEGS_STIFF } else { 1.0 })
+        .collect();
+    let last = *opt.rounds.last().unwrap_or(&1.0);
+    let rounds: Vec<f32> = opt.rounds.iter().copied().chain([last; 4]).collect();
+    for (round, &stiff) in rounds.iter().enumerate() {
+        if round >= 4 {
+            let cur: Vec<[f32; 3]> = (0..n).map(|i| add(base[i], d[i])).collect();
+            let now = face_normals(&cur, &tris);
+            for (t, (a, b)) in tris.iter().zip(base_n.iter().zip(&now)) {
+                if dot(*a, *b) < 0.5 {
+                    for &i in t {
+                        k[i as usize] = (k[i as usize] * 4.0).min(200.0);
+                    }
+                }
+            }
+        }
+        let cur: Vec<[f32; 3]> = (0..n).map(|i| add(base[i], d[i])).collect();
+        let nrm = vertex_normals(&cur, &tris);
+        let mut w = vec![0.0f32; n];
+        let mut acc = vec![[0.0f32; 3]; n];
+        // Ours to theirs.
+        for i in 0..n {
+            if held[i] {
+                continue;
+            }
+            if let Some((s, fnrm, _)) = grid.closest(cur[i], opt.reach_m) {
+                if dot(fnrm, nrm[i]) >= opt.min_cos {
+                    acc[i] = add(
+                        acc[i],
+                        add(d[i], pull(sub(s, cur[i]), fnrm, opt.along_normal)),
+                    );
+                    w[i] += 1.0;
+                }
+            }
+        }
+        // Along our own normal, both ways: finds the model's skin across a
+        // gap the closest point can't see, such as the top of an armpit or
+        // the crotch sitting higher than ours (our skin there faces down,
+        // the sides of the model's notch face sideways).
+        for i in 0..n {
+            if held[i] {
+                continue;
+            }
+            let mut hit: Option<([f32; 3], [f32; 3], f32)> = None;
+            for sign in [-1.0f32, 1.0] {
+                let dir = mul(nrm[i], sign);
+                if let Some((t, tri)) = grid.ray(cur[i], dir, 2.0 * opt.reach_m, None, false) {
+                    let fnrm = grid.normals[tri as usize];
+                    if dot(fnrm, nrm[i]) >= opt.min_cos && hit.is_none_or(|h| t < h.2) {
+                        hit = Some((add(cur[i], mul(dir, t)), fnrm, t));
+                    }
+                }
+            }
+            if let Some((s, fnrm, _)) = hit {
+                acc[i] = add(
+                    acc[i],
+                    add(d[i], pull(sub(s, cur[i]), fnrm, opt.along_normal)),
+                );
+                w[i] += 1.0;
+            }
+        }
+        // Theirs to ours: pulls our skin out into bumps the first pass
+        // misses (a chest, a stomach, a nose).
+        let pg = PointGrid::new(&cur, 0.02);
+        for (k, &q) in src.positions.iter().enumerate() {
+            if src_held[k] {
+                continue;
+            }
+            let sn = src_normals[k];
+            if let Some((i, _)) = pg.nearest(&cur, q, BACK_REACH * opt.reach_m, |i| {
+                !held[i] && dot(sn, nrm[i]) >= opt.min_cos
+            }) {
+                acc[i] = add(
+                    acc[i],
+                    add(d[i], pull(sub(q, cur[i]), sn, opt.along_normal)),
+                );
+                w[i] += 1.0;
+            }
+        }
+        let t: Vec<[f32; 3]> = (0..n)
+            .map(|i| {
+                if w[i] > 0.0 {
+                    mul(acc[i], 1.0 / w[i])
+                } else {
+                    d[i]
+                }
+            })
+            .collect();
+        let w: Vec<f32> = w.iter().map(|&x| x.min(2.0)).collect();
+        solve(&nb, &w, &t, stiff, &k, &mut d);
+    }
+
+    let wrapped: Vec<[f32; 3]> = (0..n).map(|i| add(base[i], d[i])).collect();
+    let after_mm = mean_distance(&wrapped, &grid, 2.0 * opt.reach_m);
+    let back_after_mm = {
+        let g = TriGrid::new(&wrapped, &tris, 0.02);
+        mean_distance(&src.positions, &g, 2.0 * opt.reach_m)
+    };
+    // Back to the rest pose: undo each vertex's blend of bone matrices.
+    let offsets = unpose(&person, &mats, &d, &nb);
+    Ok(BodyWrap {
+        pose,
+        offsets,
+        unwrapped: FitMesh {
+            positions: base,
+            triangles: tris.clone(),
+        },
+        wrapped: FitMesh {
+            positions: wrapped,
+            triangles: tris,
+        },
+        before_mm,
+        after_mm,
+        back_before_mm,
+        back_after_mm,
+        held_smooth: legs.iter().filter(|&&h| h).count(),
+    })
+}
+
+/// A pull `v` toward the model, part of it only along the normal `n`.
+fn pull(v: [f32; 3], n: [f32; 3], along: f32) -> [f32; 3] {
+    add(mul(v, 1.0 - along), mul(n, along * dot(v, n)))
+}
+
+/// Posed offsets to rest offsets, through each vertex's skinning blend.
+/// Where the blend squashes the skin (deep in an armpit, the matrices of
+/// two bones averaged), undoing it would blow the offset up; there the
+/// offset is taken from the neighbours instead (as
+/// `scripts/people/cook_body_form.py` does).
+fn unpose(
+    person: &Person,
+    mats: &[foreplay_anatomy::pose::Affine],
+    d: &[[f32; 3]],
+    nb: &[Vec<u32>],
+) -> Vec<[f32; 3]> {
+    let b = &person.body;
+    let mut squashed = vec![false; d.len()];
+    let mut out: Vec<[f32; 3]> = d
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| {
+            let mut m = [[0.0f32; 3]; 3];
+            for k in 0..4 {
+                let wk = b.weights[i][k];
+                if wk > 0.0 {
+                    let a = &mats[b.bones[i][k] as usize];
+                    for r in 0..3 {
+                        for c in 0..3 {
+                            m[r][c] += wk * a[r][c];
+                        }
+                    }
+                }
+            }
+            if dot(m[0], cross(m[1], m[2])) < 0.6 {
+                squashed[i] = true;
+            }
+            invert3(m).map_or(v, |inv| [dot(inv[0], v), dot(inv[1], v), dot(inv[2], v)])
+        })
+        .collect();
+    for _ in 0..20 {
+        for i in 0..out.len() {
+            if squashed[i] && !nb[i].is_empty() {
+                let mut s = [0.0f32; 3];
+                for &j in &nb[i] {
+                    s = add(s, out[j as usize]);
+                }
+                out[i] = mul(s, 1.0 / nb[i].len() as f32);
+            }
+        }
+    }
+    out
+}
+
+/// `.fpwrap` file: `FPWRAP1\0`, vertex count (u32 LE), then each offset as
+/// three i16 LE in tenths of a millimetre.
+#[must_use]
+pub fn write_wrap(offsets: &[[f32; 3]]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(12 + offsets.len() * 6);
+    out.extend_from_slice(b"FPWRAP1\0");
+    out.extend_from_slice(&(offsets.len() as u32).to_le_bytes());
+    for v in offsets {
+        for a in v {
+            let q = (a * 10_000.0).round().clamp(-32767.0, 32767.0) as i16;
+            out.extend_from_slice(&q.to_le_bytes());
+        }
+    }
+    out
+}
+
+/// Reads [`write_wrap`].
+///
+/// # Errors
+/// If the bytes are not a wrap file.
+pub fn read_wrap(bytes: &[u8]) -> Result<Vec<[f32; 3]>, FitError> {
+    if bytes.len() < 12 || &bytes[..8] != b"FPWRAP1\0" {
+        return Err(FitError::BadMesh("not a .fpwrap file".into()));
+    }
+    let n = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
+    if bytes.len() != 12 + n * 6 {
+        return Err(FitError::BadMesh(".fpwrap has the wrong length".into()));
+    }
+    Ok((0..n)
+        .map(|i| {
+            let o = 12 + i * 6;
+            let g = |k: usize| {
+                f32::from(i16::from_le_bytes([bytes[o + k], bytes[o + k + 1]])) / 10_000.0
+            };
+            [g(0), g(2), g(4)]
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::body_fit::{FitOptions, fit};
+    use crate::person::PersonRecipe;
+    use foreplay_anatomy::pose::PoseSpec;
+
+    #[test]
+    fn wrap_file_round_trips() {
+        let v = vec![
+            [0.0123, -0.0456, 0.0789],
+            [0.0, 0.0, 0.0],
+            [-0.3, 0.3, 0.001],
+        ];
+        let back = read_wrap(&write_wrap(&v)).unwrap();
+        for (a, b) in v.iter().zip(&back) {
+            for k in 0..3 {
+                assert!((a[k] - b[k]).abs() < 1e-4);
+            }
+        }
+        assert!(read_wrap(b"nope").is_err());
+    }
+
+    /// A body with a shape no slider makes (a soft bump on the belly and a
+    /// flattened upper back): the sliders can't follow it, the wrap can.
+    #[test]
+    #[ignore = "builds a few hundred bodies; run in release"]
+    fn wrap_follows_what_sliders_cannot() {
+        let r = PersonRecipe::woman(3, 1.68, 62.0);
+        let person = Person::sculpted(&r, None, &|skin: &mut [[f32; 3]], _| {
+            for v in skin.iter_mut() {
+                let (dx, dy) = (v[0] / 0.07, (v[1] - 1.0) / 0.07);
+                let bump = (-(dx * dx + dy * dy)).exp();
+                if v[2] > 0.0 {
+                    v[2] += 0.02 * bump;
+                }
+                if v[2] < -0.05 && v[1] > 1.25 && v[1] < 1.4 {
+                    v[2] = v[2].max(-0.09);
+                }
+            }
+        })
+        .unwrap();
+        let mut pose = PoseSpec::rest();
+        pose.rotate_sym("humerus", [0.0, 0.0, 1.0], -50.0);
+        let model = FitMesh {
+            positions: person.pose(&pose).unwrap(),
+            triangles: person.triangles().to_vec(),
+        };
+        let f = fit(
+            &model,
+            &FitOptions {
+                sex: Some(0.0),
+                ..FitOptions::default()
+            },
+        )
+        .unwrap();
+        let w = wrap(&f, &WrapOptions::default()).unwrap();
+        assert!(w.after_mm < 2.0, "{} mm after", w.after_mm);
+        assert!(
+            w.after_mm < 0.4 * w.before_mm,
+            "{} -> {} mm",
+            w.before_mm,
+            w.after_mm
+        );
+        assert!(w.held_smooth > 0, "nothing held between the legs");
+        // The preset plays it back.
+        let mut p = f.preset.clone();
+        p.wrap = Some(std::sync::Arc::new(w.offsets.clone()));
+        let again = p.person(1).unwrap().pose(&w.pose).unwrap();
+        for (a, b) in again.iter().zip(&w.wrapped.positions) {
+            let d: f32 = (0..3)
+                .map(|k| (a[k] + f.shift[k] - b[k]).powi(2))
+                .sum::<f32>()
+                .sqrt();
+            assert!(d < 1e-3, "played back {d} m off");
+        }
+    }
+}

@@ -8,6 +8,11 @@ use crate::dc_jefferson_memorial::{JeffersonSpec, jefferson_memorial};
 use crate::dc_supreme_court::{CourtSpec, supreme_court};
 use crate::dc_washington_monument::{MonumentSpec, washington_monument};
 use crate::landmark_set::{Landmark, built};
+use crate::nyc_brooklyn_bridge::{BrooklynSpec, brooklyn_bridge};
+use crate::nyc_city_hall::{CityHallSpec, city_hall};
+use crate::nyc_federal_hall::{FederalHallSpec, federal_hall};
+use crate::nyc_grand_central::{GrandCentralSpec, grand_central};
+use crate::nyc_library::{LibrarySpec, public_library};
 use crate::nyc_statue_of_liberty::{LibertySpec, statue_of_liberty};
 
 /// Washington, D.C. (the White House is in the Classical set).
@@ -55,14 +60,56 @@ pub const WASHINGTON: &[Landmark] = &[
 ];
 
 /// New York.
-pub const NEW_YORK: &[Landmark] = &[Landmark {
-    id: "statue_of_liberty",
-    name: "Statue of Liberty",
-    place: "New York",
-    year: 1886,
-    style: "Neoclassical colossus",
-    build: || statue_of_liberty(&LibertySpec::default()),
-}];
+pub const NEW_YORK: &[Landmark] = &[
+    Landmark {
+        id: "statue_of_liberty",
+        name: "Statue of Liberty",
+        place: "New York",
+        year: 1886,
+        style: "Neoclassical colossus",
+        build: || statue_of_liberty(&LibertySpec::default()),
+    },
+    Landmark {
+        id: "brooklyn_bridge",
+        name: "Brooklyn Bridge",
+        place: "New York",
+        year: 1883,
+        style: "Gothic Revival suspension bridge",
+        build: || built(brooklyn_bridge(&BrooklynSpec::default()).map(|r| r.0)),
+    },
+    Landmark {
+        id: "federal_hall",
+        name: "Federal Hall",
+        place: "New York",
+        year: 1842,
+        style: "Greek Revival",
+        build: || built(federal_hall(&FederalHallSpec::default())),
+    },
+    Landmark {
+        id: "new_york_city_hall",
+        name: "New York City Hall",
+        place: "New York",
+        year: 1812,
+        style: "French Renaissance and Federal",
+        build: || city_hall(&CityHallSpec::default()),
+    },
+    Landmark {
+        id: "new_york_public_library",
+        name: "New York Public Library",
+        place: "New York",
+        year: 1911,
+        style: "Beaux-Arts",
+        build: || public_library(&LibrarySpec::default()),
+    },
+    Landmark {
+        id: "grand_central_terminal",
+        name: "Grand Central Terminal",
+        place: "New York",
+        year: 1913,
+        style: "Beaux-Arts",
+        build: || grand_central(&GrandCentralSpec::default()),
+    },
+];
 
 #[cfg(test)]
 mod tests {

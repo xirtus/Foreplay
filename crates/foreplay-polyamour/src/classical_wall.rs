@@ -181,9 +181,13 @@ pub fn ashlar(
                 .filter(|h| h.y[0] < y0 + 0.01 && h.y[1] > y1 - 0.01)
                 .map(|h| h.u)
                 .collect();
+            // no lintel where the hole goes on above, as in the head of a round window
+            let open = |u: [f64; 2]| {
+                cut.iter().any(|c| c[0] < u[0] + 0.01 && c[1] > u[1] - 0.01)
+            };
             let over: Vec<[f64; 2]> = holes
                 .iter()
-                .filter(|h| (h.y[1] - y0).abs() < 0.02)
+                .filter(|h| (h.y[1] - y0).abs() < 0.02 && !open(h.u))
                 .map(|h| [(h.u[0] - 0.22).max(u[0]), (h.u[1] + 0.22).min(u[1])])
                 .collect();
             cut.extend(over.iter());

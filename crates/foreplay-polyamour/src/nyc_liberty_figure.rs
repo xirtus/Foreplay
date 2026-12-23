@@ -118,7 +118,8 @@ pub fn liberty_figure(s: &FigureSpec) -> Result<Figure, String> {
     robed_figure(s, &liberty_pose())
 }
 
-/// One of our women in `pose`, in a gown and cloak like Liberty's.
+/// One of our women in any `pose`, in a gown and cloak like Liberty's. The left arm, or a lowered
+/// right one, hangs outside the cloth.
 pub fn robed_figure(s: &FigureSpec, pose: &PoseSpec) -> Result<Figure, String> {
     let person = Person::new(&PersonRecipe {
         body_fat: 0.24,
