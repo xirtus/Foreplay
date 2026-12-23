@@ -2,14 +2,14 @@
 //! Playable, fixed-step trials built from original Foreplay IR scenes.
 //! Interactive play and the scripted acceptance runs share each controller.
 mod adventure;
-pub mod beacon;
-pub mod village;
-mod progress;
 pub mod api;
+pub mod beacon;
+pub mod harbor;
 mod mobility;
+mod progress;
 mod skating;
 pub mod terrain;
-pub mod harbor;
+pub mod village;
 
 use adventure::Adventure;
 use api::{LabInput, LabView, Trial};
@@ -26,7 +26,13 @@ pub enum Game {
 }
 
 impl Game {
-    pub const ALL: [Self; 5] = [Self::Adventure, Self::Driving, Self::Skating, Self::Flying, Self::Hyper];
+    pub const ALL: [Self; 5] = [
+        Self::Adventure,
+        Self::Driving,
+        Self::Skating,
+        Self::Flying,
+        Self::Hyper,
+    ];
     pub fn parse(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|g| g.id() == name)
     }
@@ -84,18 +90,28 @@ impl Game {
             Self::Flying => (mobility::SKY, "start", Shape::Glider),
         };
         let scene = IrScene::from_fscn_str(source).map_err(|e| e.to_string())?;
-        let binding = scene.nodes.values()
+        let binding = scene
+            .nodes
+            .values()
             .find(|n| n.groups.iter().any(|g| g == group))
-            .and_then(|n| n.properties.get(if alternate && self == Self::Driving {
-                "alternate_model"
-            } else {
-                "model"
-            }));
+            .and_then(|n| {
+                n.properties.get(if alternate && self == Self::Driving {
+                    "alternate_model"
+                } else {
+                    "model"
+                })
+            });
         let Some(IrValue::String(uri)) = binding else {
             return Err(format!("{} missing actor model", self.title()));
         };
-        let name = uri.strip_prefix("res://models/").ok_or("Invalid model root")?;
-        if !name.ends_with(".glb") || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)) {
+        let name = uri
+            .strip_prefix("res://models/")
+            .ok_or("Invalid model root")?;
+        if !name.ends_with(".glb")
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        {
             return Err(format!("Invalid model file name {name}"));
         }
         Ok((shape, name.to_owned()))
@@ -138,7 +154,9 @@ impl Session {
     pub fn new(game: Game, replay: bool) -> Result<Self, String> {
         Ok(Self {
             trial: game.load()?,
-            harbor: (game == Game::Driving).then(harbor::Street::new).transpose()?,
+            harbor: (game == Game::Driving)
+                .then(harbor::Street::new)
+                .transpose()?,
             game,
             tick: 0,
             elapsed: 0,
@@ -149,8 +167,12 @@ impl Session {
         })
     }
 
-    pub fn journal(&self) -> Option<Vec<(String,String)>> { self.trial.journal() }
-    pub fn bearing(&self) -> Option<f32> { self.trial.bearing() }
+    pub fn journal(&self) -> Option<Vec<(String, String)>> {
+        self.trial.journal()
+    }
+    pub fn bearing(&self) -> Option<f32> {
+        self.trial.bearing()
+    }
 
     pub fn game(&self) -> Game {
         self.game

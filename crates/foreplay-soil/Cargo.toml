@@ -1,0 +1,66 @@
+[package]
+name = "foreplay-soil"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Forest-floor dirt: a moss mat, leaf litter, dark humus, brown topsoil and lighter subsoil in every column; dig it and the layers show, step on it and the moss crushes and squeezes water, rain soaks it through the shared wetness model, all under one mass ledger"
+
+[features]
+default = []
+# Draw close-ups with wgpu: a ray-marched height field shaded by shaders/soil_look.wgsl.
+render = ["dep:wgpu", "dep:bytemuck", "dep:pollster", "dep:image", "dep:foreplay-tessera-scatter"]
+# Dug soil flies as Iguazu particles and becomes ground again where it lands.
+iguazu = ["dep:foreplay-iguazu", "dep:wgpu"]
+# `forestlive` opens a window to walk around in.
+app = ["render", "dep:winit"]
+# `forestshow` films the showcase, with the sand's bare hands.
+show = ["render", "dep:foreplay-sand", "dep:bevy_math"]
+
+[[bin]]
+name = "soilpatch"
+path = "src/bin/soilpatch.rs"
+required-features = ["render"]
+
+[[bin]]
+name = "forestfloor"
+path = "src/bin/forestfloor.rs"
+required-features = ["render"]
+
+[[bin]]
+name = "forestlive"
+path = "src/bin/forestlive.rs"
+required-features = ["render"]
+
+[[bin]]
+name = "forestshow"
+path = "src/bin/forestshow/main.rs"
+required-features = ["show"]
+
+[[bin]]
+name = "soilthrow"
+path = "src/bin/soilthrow.rs"
+required-features = ["render", "iguazu"]
+
+[dependencies]
+libm = "0.2.16"
+foreplay-lattice = { path = "../foreplay-lattice" }
+foreplay-ground = { path = "../foreplay-ground" }
+foreplay-quarry = { path = "../foreplay-quarry" }
+foreplay-wetness = { path = "../foreplay-wetness" }
+foreplay-sand = { path = "../foreplay-sand", features = ["play"], optional = true }
+bevy_math = { workspace = true, optional = true }
+foreplay-tessera-scatter = { path = "../foreplay-tessera-scatter", optional = true }
+foreplay-iguazu = { path = "../foreplay-iguazu", optional = true }
+wgpu = { workspace = true, optional = true }
+bytemuck = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
+winit = { workspace = true, optional = true }
+
+[dev-dependencies]
+pollster = { workspace = true }
+naga = { version = "30.0.2", features = ["wgsl-in"] }
+
+[lints]
+workspace = true

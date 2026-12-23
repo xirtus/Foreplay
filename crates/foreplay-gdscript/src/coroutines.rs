@@ -1,4 +1,7 @@
 //! Coroutines and `await` execution frames for GDScript 2.0.
+//!
+//! Mirrors `GDScriptFunctionState` (`modules/gdscript/gdscript_function.h`) with
+//! multi-emitter signal routing and result capture on resumption.
 
 use crate::vm::VmExecutionResult;
 use foreplay_ir::IrValue;
@@ -38,6 +41,13 @@ pub struct GdCoroutineFrame {
     pub locals: BTreeMap<String, IrValue>,
     pub call_stack: Vec<GdStackFrame>,
     pub await_target: AwaitTarget,
+    /// Optional variable name that receives the awaited signal payload upon resumption
+    /// (`var res = await emitter.signal_name` or `res = await emitter.signal_name`).
+    #[serde(default)]
+    pub result_target: Option<String>,
+    /// Whether `result_target` should be written into `locals` (true) vs `member_vars` (false).
+    #[serde(default)]
+    pub result_is_local: bool,
 }
 
 /// Outcome of invoking a function via `GdVm::call_or_suspend`.

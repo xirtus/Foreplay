@@ -618,12 +618,12 @@ impl ContinuousBeamWeapon {
 
         let left_dir = (primary_focal_point - input.left_origin).normalize_or_zero();
         let right_dir = (primary_focal_point - input.right_origin).normalize_or_zero();
-        let convergence_angle_deg = if left_dir.length_squared() > 0.5 && right_dir.length_squared() > 0.5
-        {
-            left_dir.dot(right_dir).clamp(-1.0, 1.0).acos().to_degrees()
-        } else {
-            0.0
-        };
+        let convergence_angle_deg =
+            if left_dir.length_squared() > 0.5 && right_dir.length_squared() > 0.5 {
+                left_dir.dot(right_dir).clamp(-1.0, 1.0).acos().to_degrees()
+            } else {
+                0.0
+            };
 
         BeamTickReport {
             is_firing: true,
@@ -780,7 +780,8 @@ fn trace_closest(
         if tgt.entity_id == owner_id || tgt.health <= 0.0 {
             continue;
         }
-        if let Some((dist, point)) = intersect_ray_sphere(origin, dir, max_len, tgt.center, tgt.radius)
+        if let Some((dist, point)) =
+            intersect_ray_sphere(origin, dir, max_len, tgt.center, tgt.radius)
             && best.is_none_or(|b| dist < b.dist())
         {
             best = Some(RayHit::Target {
@@ -1436,9 +1437,9 @@ impl SupersonicScreenFx {
             } else {
                 (1.0 - (-self.config.response_rate * dt).exp()).clamp(0.0, 1.0)
             };
-            self.radial_blur_intensity =
-                (self.radial_blur_intensity + (target_blur - self.radial_blur_intensity) * alpha)
-                    .clamp(0.0, 1.0);
+            self.radial_blur_intensity = (self.radial_blur_intensity
+                + (target_blur - self.radial_blur_intensity) * alpha)
+                .clamp(0.0, 1.0);
             self.fov_kick_norm =
                 (self.fov_kick_norm + (target_fov - self.fov_kick_norm) * alpha).clamp(0.0, 1.0);
 
@@ -1447,10 +1448,10 @@ impl SupersonicScreenFx {
             .clamp(0.0, 1.0);
 
             let desired_chroma = target_chroma.max(self.shockwave_pulse).clamp(0.0, 1.0);
-            self.chromatic_shockwave =
-                (self.chromatic_shockwave + (desired_chroma - self.chromatic_shockwave) * alpha)
-                    .max(self.shockwave_pulse)
-                    .clamp(0.0, 1.0);
+            self.chromatic_shockwave = (self.chromatic_shockwave
+                + (desired_chroma - self.chromatic_shockwave) * alpha)
+                .max(self.shockwave_pulse)
+                .clamp(0.0, 1.0);
         }
 
         SupersonicFxOutput {
@@ -1489,8 +1490,8 @@ impl SupersonicScreenFx {
 
         // Gaussian transonic wave bump peaking at Mach 1.0.
         let transonic_dist = (mach - 1.0) / 0.14;
-        let transonic_bump =
-            (-transonic_dist * transonic_dist).exp() * self.config.transonic_peak_intensity.max(0.0);
+        let transonic_bump = (-transonic_dist * transonic_dist).exp()
+            * self.config.transonic_peak_intensity.max(0.0);
         let target_chroma = (mach_factor * self.config.chromatic_mach_weight
             + accel_factor * self.config.chromatic_accel_weight
             + transonic_bump)
@@ -1618,8 +1619,7 @@ mod tests {
                 ..BeamWeaponConfig::default()
             },
         );
-        let fire_input =
-            BeamFireInput::from_eye_rig(Vec3::ZERO, Vec3::X, Vec3::Z, 0.06, true);
+        let fire_input = BeamFireInput::from_eye_rig(Vec3::ZERO, Vec3::X, Vec3::Z, 0.06, true);
 
         // Fire for 1.0s -> heat 0.5 (Warm), fire another 1.0s -> heat 1.0 (Overheated + locked).
         let r1 = beam.step(1, 1.0, fire_input, &[], &mut []);
@@ -1680,8 +1680,7 @@ mod tests {
             health: 500.0,
         }];
 
-        let fire_input =
-            BeamFireInput::from_eye_rig(Vec3::ZERO, Vec3::X, Vec3::Z, 0.08, true);
+        let fire_input = BeamFireInput::from_eye_rig(Vec3::ZERO, Vec3::X, Vec3::Z, 0.08, true);
         let report = beam.step(10, 0.5, fire_input, &[mirror], &mut hidden_target);
         assert!(report.impacts.iter().any(|imp| matches!(
             imp,
@@ -1773,7 +1772,11 @@ mod tests {
         assert_eq!(events_a, events_b);
         assert_eq!(spawner_a.active_meteors, spawner_b.active_meteors);
 
-        assert!(events_a.iter().any(|e| matches!(e, MeteorEvent::Spawned { .. })));
+        assert!(
+            events_a
+                .iter()
+                .any(|e| matches!(e, MeteorEvent::Spawned { .. }))
+        );
         assert!(
             events_a
                 .iter()
@@ -1795,7 +1798,8 @@ mod tests {
         let mid_sample = impact
             .evaluate_aoe(impact.impact_position + Vec3::new(10.0, 0.0, 0.0))
             .expect("10m inside 20m blast");
-        let outside_sample = impact.evaluate_aoe(impact.impact_position + Vec3::new(21.0, 0.0, 0.0));
+        let outside_sample =
+            impact.evaluate_aoe(impact.impact_position + Vec3::new(21.0, 0.0, 0.0));
         assert!((center_sample.damage - 100.0).abs() < 1e-3);
         assert!((mid_sample.damage - 25.0).abs() < 1e-3); // (1 - 10/20)^2 = 0.25
         assert!(mid_sample.impulse.x > 0.0 && mid_sample.impulse.y > 0.0);
@@ -1881,8 +1885,7 @@ mod tests {
             health: 200.0,
         }];
 
-        let fire_input =
-            BeamFireInput::from_eye_rig(Vec3::ZERO, Vec3::X, Vec3::Z, 0.08, true);
+        let fire_input = BeamFireInput::from_eye_rig(Vec3::ZERO, Vec3::X, Vec3::Z, 0.08, true);
         let rep = beam.step(1, 0.5, fire_input, &[mirror_1, mirror_2], &mut targets);
         assert_eq!(rep.reflected_segments.len(), 2);
         // 100 DPS * 0.5 * 0.5 (two bounces) * 0.5s = 12.5 dmg.
@@ -2006,7 +2009,8 @@ mod tests {
         let mut fx = SupersonicScreenFx::default();
 
         beam.apply_feel_knob("heroic.beam.base_dps", 240.0).unwrap();
-        beam.apply_feel_knob("heroic.beam.max_range", 300.0).unwrap();
+        beam.apply_feel_knob("heroic.beam.max_range", 300.0)
+            .unwrap();
         beam.apply_feel_knob("heroic.beam.falloff_start_range", 80.0)
             .unwrap();
         beam.apply_feel_knob("heroic.beam.heat_per_second", 0.5)
@@ -2032,7 +2036,11 @@ mod tests {
             .apply_feel_knob("heroic.meteor.warning_telegraph_lead_time", 3.0)
             .unwrap();
         assert!((spawner.config.spawn_altitude - 250.0).abs() < 1e-6);
-        assert!(spawner.apply_feel_knob("heroic.meteor.unknown", 1.0).is_err());
+        assert!(
+            spawner
+                .apply_feel_knob("heroic.meteor.unknown", 1.0)
+                .is_err()
+        );
 
         fx.apply_feel_knob("heroic.fx.mach_fx_start", 0.4).unwrap();
         fx.apply_feel_knob("heroic.fx.mach_fx_full", 1.8).unwrap();

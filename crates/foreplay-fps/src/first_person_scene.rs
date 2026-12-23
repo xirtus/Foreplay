@@ -393,7 +393,10 @@ pub fn evaluate_first_person_view_projection(
         );
         (proj, z_cap)
     } else {
-        (perspective_rh_zero_to_one(fp_fov_rad, aspect, near, far), 1.0)
+        (
+            perspective_rh_zero_to_one(fp_fov_rad, aspect, near, far),
+            1.0,
+        )
     };
 
     let first_person_view_projection = first_person_projection * world_to_view;
@@ -596,8 +599,10 @@ impl FirstPersonSceneCollector {
         tag: FirstPersonPrimitiveTag,
         world_bounds: FirstPersonAabb,
     ) {
-        let visible_in_primary_view =
-            !matches!(tag, FirstPersonPrimitiveTag::FirstPersonWorldSpaceRepresentation);
+        let visible_in_primary_view = !matches!(
+            tag,
+            FirstPersonPrimitiveTag::FirstPersonWorldSpaceRepresentation
+        );
         if let Some(existing) = self
             .entries
             .iter_mut()
@@ -633,7 +638,9 @@ impl FirstPersonSceneCollector {
                 FirstPersonPrimitiveTag::None => {}
                 FirstPersonPrimitiveTag::FirstPersonViewmodel { .. } => {
                     // Conservative union of world bounds and WorldToFirstPerson-transformed bounds.
-                    let fp_transformed = entry.world_bounds.transform_by(matrices.world_to_first_person);
+                    let fp_transformed = entry
+                        .world_bounds
+                        .transform_by(matrices.world_to_first_person);
                     let conservative = entry.world_bounds.union(fp_transformed);
                     out.first_person_bounds = Some(match out.first_person_bounds {
                         Some(acc) => acc.union(conservative),
@@ -752,7 +759,8 @@ mod tests {
         assert!(mats.is_finite_and_invertible());
 
         // Check M * M^-1 == I for first_person_view_projection and world_to_first_person.
-        let prod_fp = mats.first_person_view_projection * mats.first_person_view_projection.inverse();
+        let prod_fp =
+            mats.first_person_view_projection * mats.first_person_view_projection.inverse();
         let prod_w2fp = mats.world_to_first_person * mats.first_person_to_world;
         for col in 0..4 {
             for row in 0..4 {
@@ -795,7 +803,8 @@ mod tests {
         assert_eq!(out.lighting_world_position, vertex_world);
         assert!((out.lighting_world_normal - normal_world.normalize()).length() < 1e-6);
         assert!(
-            (out.shadow_ray_origin - (vertex_world + normal_world.normalize() * cfg.shadow_normal_bias))
+            (out.shadow_ray_origin
+                - (vertex_world + normal_world.normalize() * cfg.shadow_normal_bias))
                 .length()
                 < 1e-6
         );
@@ -867,10 +876,12 @@ mod tests {
         let mut cfg = FirstPersonRenderConfig::default();
         let knobs = cfg.feel_specs();
         assert_eq!(knobs.len(), 4);
-        cfg.apply_feel_knob("fp_scene.world_fov_y_deg", 120.0).unwrap();
+        cfg.apply_feel_knob("fp_scene.world_fov_y_deg", 120.0)
+            .unwrap();
         cfg.apply_feel_knob("fp_scene.first_person_fov_y_deg", 60.0)
             .unwrap();
-        cfg.apply_feel_knob("fp_scene.fp_depth_range", 0.15).unwrap();
+        cfg.apply_feel_knob("fp_scene.fp_depth_range", 0.15)
+            .unwrap();
         cfg.apply_feel_knob("fp_scene.first_person_scale", 0.25)
             .unwrap();
         assert!(cfg.apply_feel_knob("fp_scene.unknown", 1.0).is_err());

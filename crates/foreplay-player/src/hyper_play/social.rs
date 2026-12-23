@@ -346,19 +346,38 @@ impl Social {
     }
 }
 impl PlayState {
-    pub(crate) fn exhibit_doe(&self) -> Option<Vec3> { self.social.doe.map(|(_, p)| p) }
+    pub(crate) fn exhibit_doe(&self) -> Option<Vec3> {
+        self.social.doe.map(|(_, p)| p)
+    }
     pub(crate) fn social_id(&self) -> u64 {
         self.social.source
     }
-    pub(super) fn memory_pads(&self)->Option<[Vec3;4]>{
-        let find=|kind| self.social.pads.iter().find(|p|p.kind==kind && p.tag==Tag::Seen).map(|p|p.center-Vec3::Y*1.1);
-        Some([find(Event::Remember)?,find(Event::Forget)?,find(Event::Recall)?,find(Event::Launch)?])
+    pub(super) fn memory_pads(&self) -> Option<[Vec3; 4]> {
+        let find = |kind| {
+            self.social
+                .pads
+                .iter()
+                .find(|p| p.kind == kind && p.tag == Tag::Seen)
+                .map(|p| p.center - Vec3::Y * 1.1)
+        };
+        Some([
+            find(Event::Remember)?,
+            find(Event::Forget)?,
+            find(Event::Recall)?,
+            find(Event::Launch)?,
+        ])
     }
-    pub(super) fn has_seen_player(&self)->bool{
-        self.social.state.as_ref().is_some_and(|s|s.flags&Tag::Seen.bits()!=0)
+    pub(super) fn has_seen_player(&self) -> bool {
+        self.social
+            .state
+            .as_ref()
+            .is_some_and(|s| s.flags & Tag::Seen.bits() != 0)
     }
-    pub fn memory_display(&self,feet:Vec3)->Option<bool>{
-        self.memory_pads()?.iter().any(|&v|v.distance_squared(feet)<11.*11.).then(||self.has_seen_player())
+    pub fn memory_display(&self, feet: Vec3) -> Option<bool> {
+        self.memory_pads()?
+            .iter()
+            .any(|&v| v.distance_squared(feet) < 11. * 11.)
+            .then(|| self.has_seen_player())
     }
     pub(crate) fn social_focus(&mut self, feet: Vec3) {
         self.social.focus(feet)

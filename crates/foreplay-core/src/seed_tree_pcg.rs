@@ -86,7 +86,9 @@ pub enum SeedLevel {
 
 /// Canonical, zero-allocation addressable path in the procedural seed tree:
 /// `World -> District -> Block -> Lot -> Building -> Floor -> Room -> Prop`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct SeedPath {
     pub district: Option<i32>,
     pub block: Option<i32>,
@@ -544,8 +546,7 @@ impl WorldInfluenceFields {
         // Water proximity: coast height + continuous meandering river channel
         let height_above_sea = (elevation_m - self.sea_level_m).max(0.0);
         let coast_prox = libm::expf(-height_above_sea / 14.0);
-        let river_center_z =
-            (fbm_2d(river_seed, x * 0.0012, 0.0, 3) - 0.5) * 420.0;
+        let river_center_z = (fbm_2d(river_seed, x * 0.0012, 0.0, 3) - 0.5) * 420.0;
         let river_dist = libm::fabsf(z - river_center_z);
         let river_prox = libm::expf(-river_dist / self.water_decay_m.max(1.0));
         let water_proximity = coast_prox.max(river_prox).clamp(0.0, 1.0);
@@ -569,8 +570,8 @@ impl WorldInfluenceFields {
         let dist_z = periodic_line_distance(z + warp_z, spacing);
         let nearest_road = dist_x.min(dist_z);
         let road_decay = (spacing * 0.22).max(4.0);
-        let road_access = (libm::expf(-nearest_road / road_decay) * slope_factor * dry_factor)
-            .clamp(0.0, 1.0);
+        let road_access =
+            (libm::expf(-nearest_road / road_decay) * slope_factor * dry_factor).clamp(0.0, 1.0);
 
         // Climate moisture: low-frequency fBm boosted by water proximity, reduced at high altitude
         let base_moisture = fbm_2d(moisture_seed, x * 0.0008, z * 0.0008, 3);
@@ -663,7 +664,9 @@ fn fbm_2d(seed: u64, x: f32, z: f32, octaves: u32) -> f32 {
 // ============================================================================
 
 /// Integer grid coordinate on a shared building floor grid.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct GridCoord {
     pub x: i32,
     pub y: i32,
@@ -1015,9 +1018,9 @@ impl ModularKitCatalog {
         let size_boost = ((influence.land_use_density + influence.road_access) * 3.0) as i32;
         let grid_width = (10 + size_boost + rng.range_i32(0, 3)).clamp(8, 18);
         let grid_height = (10 + size_boost + rng.range_i32(0, 3)).clamp(8, 18);
-        let target_rooms = (4 + (influence.land_use_density * 5.0) as usize
-            + rng.range_u32(0, 3) as usize)
-            .clamp(4, 10);
+        let target_rooms =
+            (4 + (influence.land_use_density * 5.0) as usize + rng.range_u32(0, 3) as usize)
+                .clamp(4, 10);
 
         let mut occupancy: BTreeMap<GridCoord, u32> = BTreeMap::new();
         let mut rooms: Vec<RoomDef> = Vec::new();
@@ -1273,19 +1276,18 @@ impl ModularKitCatalog {
                         .get(&coord)
                         .is_some_and(|list| list.iter().any(|s| s.dir == dir));
                     if !already_door {
-                        let socket_kind = if room_def.archetype == RoomArchetype::Utility
-                            && rng.chance(0.45)
-                        {
-                            Some(SocketKind::Pipe)
-                        } else if rng.chance(0.35) {
-                            if floor_index == 0 && rng.chance(0.30) {
-                                Some(SocketKind::Vault)
+                        let socket_kind =
+                            if room_def.archetype == RoomArchetype::Utility && rng.chance(0.45) {
+                                Some(SocketKind::Pipe)
+                            } else if rng.chance(0.35) {
+                                if floor_index == 0 && rng.chance(0.30) {
+                                    Some(SocketKind::Vault)
+                                } else {
+                                    Some(SocketKind::Window)
+                                }
                             } else {
-                                Some(SocketKind::Window)
-                            }
-                        } else {
-                            None
-                        };
+                                None
+                            };
 
                         if let Some(kind) = socket_kind {
                             let mount = SocketMount {
@@ -1718,10 +1720,8 @@ impl ProceduralDiffLog {
             }
             match &entry.op {
                 DiffOp::SetDoorOpen { open } => {
-                    if let Some(portal) = plan
-                        .door_portals
-                        .iter_mut()
-                        .find(|p| p.path == entry.path)
+                    if let Some(portal) =
+                        plan.door_portals.iter_mut().find(|p| p.path == entry.path)
                     {
                         portal.is_open = *open;
                         summary.doors_updated += 1;
@@ -1963,7 +1963,10 @@ mod tests {
 
         // Test across 12 distinct lots to verify zero overlaps and zero softlocks
         for lot_idx in 0..12 {
-            let lot_path = SeedPath::world().district(0).block(lot_idx / 4).lot(lot_idx);
+            let lot_path = SeedPath::world()
+                .district(0)
+                .block(lot_idx / 4)
+                .lot(lot_idx);
             let sample = fields.sample(lot_idx as f32 * 48.0, (lot_idx % 4) as f32 * 48.0);
             let plan = catalog.generate_floor_plan(world_seed, rules, lot_path, 0, 0, sample);
 
@@ -1993,14 +1996,8 @@ mod tests {
         let rules = RuleSetVersion::default();
         let fields = WorldInfluenceFields::new(77, rules);
         let lot_path = SeedPath::world().district(1).block(1).lot(1);
-        let mut plan = catalog.generate_floor_plan(
-            77,
-            rules,
-            lot_path,
-            0,
-            0,
-            fields.sample(32.0, 32.0),
-        );
+        let mut plan =
+            catalog.generate_floor_plan(77, rules, lot_path, 0, 0, fields.sample(32.0, 32.0));
 
         assert!(validate_floor_plan(&plan).is_valid);
 
@@ -2060,8 +2057,7 @@ mod tests {
         let lot_path = SeedPath::world().district(2).block(3).lot(4);
         let sample = fields.sample(200.0, 120.0);
 
-        let initial_plan =
-            catalog.generate_floor_plan(world_seed, rules, lot_path, 0, 0, sample);
+        let initial_plan = catalog.generate_floor_plan(world_seed, rules, lot_path, 0, 0, sample);
         let door_path = initial_plan.door_portals[0].path;
         let removed_prop_path = initial_plan.props[0].path;
         let placed_prop_path = initial_plan.floor_path.room(0).prop(99_999);

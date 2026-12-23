@@ -12,31 +12,31 @@ use crate::VerificationReceipt;
 use bevy_math::{Mat4, Vec3};
 use foreplay_atlas::timetravel::{LeaseError, SubtreeLeaseManager};
 use foreplay_audio::timeline::{AudioClip, AudioTimeline, AudioTimelineTrack};
-use foreplay_core::rollback::{state_hash, SpeculativeFrameBuffer};
 use foreplay_core::SceneTree;
+use foreplay_core::rollback::{SpeculativeFrameBuffer, state_hash};
 use foreplay_ir::{IrNode, IrScene, IrValue, NodeId};
 use foreplay_physics::trimesh_convex::{
-    closest_point_on_triangle, gjk_intersects, ConvexHullCollider3D, RagdollRig3D,
-    TriMeshCollider3D,
+    ConvexHullCollider3D, RagdollRig3D, TriMeshCollider3D, closest_point_on_triangle,
+    gjk_intersects,
 };
 use foreplay_polyamour::io::{
-    import_gltf_json, import_obj, import_ply, import_stl, BlendFileSummary,
+    BlendFileSummary, import_gltf_json, import_obj, import_ply, import_stl,
 };
 use foreplay_polyamour::mesh::{HalfEdgeMesh, PolyMesh};
-use foreplay_polyamour::modifiers::{evaluate_modifier_stack, PolyModifier};
-use foreplay_polyamour::ops::{boolean_csg, extrude_faces, inset_faces, knife_bisect, BooleanOp};
-use foreplay_polyamour::polyops::{run_polyops, PolyObject, PolyScene};
+use foreplay_polyamour::modifiers::{PolyModifier, evaluate_modifier_stack};
+use foreplay_polyamour::ops::{BooleanOp, boolean_csg, extrude_faces, inset_faces, knife_bisect};
+use foreplay_polyamour::polyops::{PolyObject, PolyScene, run_polyops};
 use foreplay_polyamour::primitives::{
     primitive_cube, primitive_quarterpipe, primitive_stair_set, primitive_torus,
 };
-use foreplay_render::meshlet::{build_meshlets, MAX_MESHLET_TRIANGLES, MAX_MESHLET_VERTICES};
+use foreplay_render::meshlet::{MAX_MESHLET_TRIANGLES, MAX_MESHLET_VERTICES, build_meshlets};
 use foreplay_render::pbr_gi::{
-    render_shaded_pbr_viewport_rgba8, PbrMaterialDesc, PbrViewportParams, RenderTriangleMesh,
+    PbrMaterialDesc, PbrViewportParams, RenderTriangleMesh, render_shaded_pbr_viewport_rgba8,
 };
 use foreplay_render::perceptual::{compute_psnr_rgba8, compute_ssim_rgba8};
 use foreplay_threejs::{
-    compile_ir_to_threejs_project, export_ir_to_threejs_json, import_threejs_json_to_ir,
-    ThreeJsExportOptions, ThreeToneMapping,
+    ThreeJsExportOptions, ThreeToneMapping, compile_ir_to_threejs_project,
+    export_ir_to_threejs_json, import_threejs_json_to_ir,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -424,7 +424,8 @@ pub fn verify_polyamour_blend_io_and_polyops_hostile_suite() -> VerificationRece
 
     // A script that modifies scene and then explicitly aborts:
     // Must return Err and leave `scene` 100% identical to backup_scene
-    let abort_script = "polyops 1\nbegin\nadd_primitive cube 2.0 as $C\nabort \"adversarial_test_abort\"\nend\n";
+    let abort_script =
+        "polyops 1\nbegin\nadd_primitive cube 2.0 as $C\nabort \"adversarial_test_abort\"\nend\n";
     cases_executed += 1;
     let res = run_polyops(&mut scene, abort_script);
     if res.is_ok() {
@@ -491,16 +492,12 @@ pub fn verify_threejs_compiler_and_bidirectional_roundtrip_suite() -> Verificati
     let child2_id = NodeId::new(3, 1).expect("valid ID");
 
     let mut root_node = make_node(root_id, "RootWorld", "Node3D", None);
-    root_node.properties.insert(
-        "position".into(),
-        IrValue::Vec3([0.0, 1.0, 0.0]),
-    );
+    root_node
+        .properties
+        .insert("position".into(), IrValue::Vec3([0.0, 1.0, 0.0]));
 
     let mut child1 = make_node(child1_id, "SkaterPlayer", "CharacterBody3D", Some(root_id));
-    child1.properties.insert(
-        "speed".into(),
-        IrValue::F64(12.5),
-    );
+    child1.properties.insert("speed".into(), IrValue::F64(12.5));
 
     let child2 = make_node(child2_id, "ParkQuarterpipe", "StaticBody3D", Some(root_id));
 
@@ -510,9 +507,7 @@ pub fn verify_threejs_compiler_and_bidirectional_roundtrip_suite() -> Verificati
     test_scene
         .feel_overrides
         .insert("skate.pop_force".into(), 450.0);
-    test_scene
-        .feel_overrides
-        .insert("camera.fov".into(), 75.0);
+    test_scene.feel_overrides.insert("camera.fov".into(), 75.0);
 
     cases_executed += 1;
     let json_export = export_ir_to_threejs_json(&test_scene);
@@ -549,6 +544,7 @@ pub fn verify_threejs_compiler_and_bidirectional_roundtrip_suite() -> Verificati
             include_feel_dev_hud: true,
             include_atlas_json: true,
             tone_mapping: ThreeToneMapping::AgX,
+            ..Default::default()
         },
         ThreeJsExportOptions {
             project_name: "TestWebGL".into(),
@@ -556,6 +552,7 @@ pub fn verify_threejs_compiler_and_bidirectional_roundtrip_suite() -> Verificati
             include_feel_dev_hud: false,
             include_atlas_json: false,
             tone_mapping: ThreeToneMapping::ACESFilmic,
+            ..Default::default()
         },
         ThreeJsExportOptions {
             project_name: "TestNeutral".into(),
@@ -563,6 +560,7 @@ pub fn verify_threejs_compiler_and_bidirectional_roundtrip_suite() -> Verificati
             include_feel_dev_hud: true,
             include_atlas_json: false,
             tone_mapping: ThreeToneMapping::Neutral,
+            ..Default::default()
         },
     ];
 
@@ -648,7 +646,9 @@ pub fn verify_ue6_speculative_rollback_determinism_suite() -> VerificationReceip
     // 1. Bit-Exact Speculative Rollback State-Hash Determinism
     let root_id = NodeId::new(1, 1).expect("valid ID");
     let mut init_scene = IrScene::new("RollbackScene");
-    init_scene.nodes.insert(root_id, make_node(root_id, "WorldRoot", "Node3D", None));
+    init_scene
+        .nodes
+        .insert(root_id, make_node(root_id, "WorldRoot", "Node3D", None));
     let mut tree = SceneTree::from_ir(init_scene);
 
     let mut frame_buffer = SpeculativeFrameBuffer::new(64);
@@ -659,12 +659,12 @@ pub fn verify_ue6_speculative_rollback_determinism_suite() -> VerificationReceip
         cases_executed += 1;
         let node_id = NodeId::new((tick + 2) as u32, 1).expect("valid ID");
         let mut node = make_node(node_id, format!("Entity_{tick}"), "Node3D", Some(root_id));
-        node.properties.insert(
-            "tick_val".into(),
-            IrValue::I64(tick as i64 * 100),
-        );
+        node.properties
+            .insert("tick_val".into(), IrValue::I64(tick as i64 * 100));
         tree.active_scene.nodes.insert(node_id, node);
-        tree.active_scene.feel_overrides.insert(format!("feel.tick_{tick}"), tick as f64 * 0.1);
+        tree.active_scene
+            .feel_overrides
+            .insert(format!("feel.tick_{tick}"), tick as f64 * 0.1);
         tree.step_frame();
 
         let h = state_hash(&tree);
@@ -681,7 +681,12 @@ pub fn verify_ue6_speculative_rollback_determinism_suite() -> VerificationReceip
     for tick in 10..15u64 {
         cases_executed += 1;
         let node_id = NodeId::new((tick + 2) as u32, 1).expect("valid ID");
-        let node = make_node(node_id, format!("SpeculativeEntity_{tick}"), "Node3D", Some(root_id));
+        let node = make_node(
+            node_id,
+            format!("SpeculativeEntity_{tick}"),
+            "Node3D",
+            Some(root_id),
+        );
         tree.active_scene.nodes.insert(node_id, node);
         tree.step_frame();
         frame_buffer.record_tick(&tree, tick);
@@ -788,7 +793,10 @@ pub fn verify_ue6_speculative_rollback_determinism_suite() -> VerificationReceip
 
     // Now Agent 2 can acquire ChildA!
     cases_executed += 1;
-    if lease_mgr.acquire_lease("agent_2", n_child_a, &lease_scene).is_err() {
+    if lease_mgr
+        .acquire_lease("agent_2", n_child_a, &lease_scene)
+        .is_err()
+    {
         invariants_held = false;
     }
 
@@ -1017,7 +1025,10 @@ pub fn verify_trimesh_gjk_ragdoll_and_moan_timeline_suite() -> VerificationRecei
     let box_b = ConvexHullCollider3D::new_box(Vec3::new(0.8, 0.8, 0.8));
 
     let test_transforms = [
-        (Mat4::IDENTITY, Mat4::from_translation(Vec3::new(0.5, 0.0, 0.0))),
+        (
+            Mat4::IDENTITY,
+            Mat4::from_translation(Vec3::new(0.5, 0.0, 0.0)),
+        ),
         (
             Mat4::from_translation(Vec3::new(1.0, 2.0, 0.0)),
             Mat4::from_translation(Vec3::new(1.2, 2.1, 0.0)),
@@ -1043,10 +1054,7 @@ pub fn verify_trimesh_gjk_ragdoll_and_moan_timeline_suite() -> VerificationRecei
 
     // 3. 6-Body Articulated Skater Ragdoll Step Stability
     let mut ragdoll = RagdollRig3D::new();
-    ragdoll.activate_from_skater_velocity(
-        Vec3::new(0.0, 3.0, 0.0),
-        Vec3::new(5.0, 2.0, 0.0),
-    );
+    ragdoll.activate_from_skater_velocity(Vec3::new(0.0, 3.0, 0.0), Vec3::new(5.0, 2.0, 0.0));
 
     for _step_idx in 0..60 {
         cases_executed += 1;

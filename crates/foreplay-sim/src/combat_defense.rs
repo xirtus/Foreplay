@@ -235,7 +235,9 @@ impl WeaponSpec {
             reload_ticks: reload_ticks.max(1),
             shots_per_fire: 1,
             range_m: 100.0,
-            accepted_fire_modes: FireMode::BIT_SINGLE | FireMode::BIT_BURST | FireMode::BIT_AUTOMATIC,
+            accepted_fire_modes: FireMode::BIT_SINGLE
+                | FireMode::BIT_BURST
+                | FireMode::BIT_AUTOMATIC,
             compatibility_mask: u64::MAX,
             attack_window: AttackWindow {
                 windup_ticks: 0,
@@ -310,7 +312,11 @@ impl WeaponCombatState {
     /// Attempts to begin an attack, validating cooldown, reload, stamina, and ammo.
     ///
     /// Returns the stamina cost spent on success.
-    pub fn try_start_attack(&mut self, spec: &WeaponSpec, attacker_stamina: &mut f64) -> Result<f64, CombatError> {
+    pub fn try_start_attack(
+        &mut self,
+        spec: &WeaponSpec,
+        attacker_stamina: &mut f64,
+    ) -> Result<f64, CombatError> {
         if self.reload_remaining_ticks > 0 {
             return Err(CombatError::Reloading {
                 remaining_ticks: self.reload_remaining_ticks,
@@ -644,7 +650,8 @@ pub fn resolve_incoming_hit(
         && current_tick >= raised_tick
         && (current_tick - raised_tick) <= u64::from(attrs.perfect_parry_window_ticks)
     {
-        let parry_stamina = (base_stamina_cost * attrs.parry_stamina_scale.clamp(0.0, 1.0)).min(state.stamina);
+        let parry_stamina =
+            (base_stamina_cost * attrs.parry_stamina_scale.clamp(0.0, 1.0)).min(state.stamina);
         state.stamina = (state.stamina - parry_stamina).max(0.0);
         let reflected = damage * attrs.parry_reflect_fraction.max(0.0);
         return (
@@ -888,7 +895,10 @@ impl AttachmentLoadout {
     }
 
     /// Removes and returns the attachment in `slot`.
-    pub fn detach(&mut self, slot: AttachmentSlot) -> Result<WeaponAttachmentSpec, AttachmentError> {
+    pub fn detach(
+        &mut self,
+        slot: AttachmentSlot,
+    ) -> Result<WeaponAttachmentSpec, AttachmentError> {
         let Some(pos) = self.equipped.iter().position(|a| a.slot == slot) else {
             return Err(AttachmentError::SlotEmpty(slot));
         };
@@ -908,7 +918,9 @@ impl AttachmentLoadout {
             total.crit_multiplier_add += d.crit_multiplier_add;
             total.armor_penetration_add += d.armor_penetration_add;
             total.mag_size_add = total.mag_size_add.saturating_add(d.mag_size_add);
-            total.reload_ticks_delta = total.reload_ticks_delta.saturating_add(d.reload_ticks_delta);
+            total.reload_ticks_delta = total
+                .reload_ticks_delta
+                .saturating_add(d.reload_ticks_delta);
             total.range_mul *= d.range_mul;
             total.recoil_mul *= d.recoil_mul;
             total.spread_mul *= d.spread_mul;
@@ -976,7 +988,9 @@ mod tests {
         let mut stamina = 100.0;
 
         assert_eq!(state.current_phase(&sword), AttackPhase::Idle);
-        let spent = state.try_start_attack(&sword, &mut stamina).expect("melee start");
+        let spent = state
+            .try_start_attack(&sword, &mut stamina)
+            .expect("melee start");
         assert!((spent - 15.0).abs() < 1e-9);
         assert!((stamina - 85.0).abs() < 1e-9);
         assert_eq!(state.current_phase(&sword), AttackPhase::Windup);
@@ -1044,16 +1058,22 @@ mod tests {
         let mut stamina = 10.0;
 
         // Fire 2 rounds to empty magazine.
-        state.try_start_attack(&rifle, &mut stamina).expect("shot 1");
+        state
+            .try_start_attack(&rifle, &mut stamina)
+            .expect("shot 1");
         assert_eq!(state.ammo_in_mag, 1);
         assert_eq!(
             state.try_start_attack(&rifle, &mut stamina),
-            Err(CombatError::OnCooldown { remaining_ticks: 12 })
+            Err(CombatError::OnCooldown {
+                remaining_ticks: 12
+            })
         );
         for _ in 0..12 {
             state.step_tick(&rifle);
         }
-        state.try_start_attack(&rifle, &mut stamina).expect("shot 2");
+        state
+            .try_start_attack(&rifle, &mut stamina)
+            .expect("shot 2");
         assert_eq!(state.ammo_in_mag, 0);
         for _ in 0..12 {
             state.step_tick(&rifle);
@@ -1067,7 +1087,9 @@ mod tests {
         state.try_reload(&rifle).expect("reload start");
         assert_eq!(
             state.try_start_attack(&rifle, &mut stamina),
-            Err(CombatError::Reloading { remaining_ticks: 24 })
+            Err(CombatError::Reloading {
+                remaining_ticks: 24
+            })
         );
         for _ in 0..24 {
             state.step_tick(&rifle);
@@ -1332,7 +1354,10 @@ mod tests {
             },
             visual_overrides: vec![AttachmentVisualOverride::MuzzleVfx(88)],
         };
-        let replaced = loadout.swap(compensator).expect("swap muzzle").expect("had suppressor");
+        let replaced = loadout
+            .swap(compensator)
+            .expect("swap muzzle")
+            .expect("had suppressor");
         assert_eq!(replaced.id, 102);
         assert_eq!(
             loadout.active_visual_overrides(),
@@ -1340,7 +1365,9 @@ mod tests {
         );
 
         // Detach underbarrel -> laser can now be attached cleanly.
-        let removed = loadout.detach(AttachmentSlot::Underbarrel).expect("detach underbarrel");
+        let removed = loadout
+            .detach(AttachmentSlot::Underbarrel)
+            .expect("detach underbarrel");
         assert_eq!(removed.id, 104);
         assert_eq!(
             loadout.detach(AttachmentSlot::Underbarrel),

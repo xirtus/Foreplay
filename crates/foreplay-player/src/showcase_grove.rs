@@ -11,10 +11,10 @@ use foreplay_player::showcase::{
 };
 use std::f32::consts::TAU;
 
-#[path = "showcase_grove_stock.rs"]
-pub(crate) mod stock;
 #[path = "showcase_grove_copse.rs"]
 mod copse;
+#[path = "showcase_grove_stock.rs"]
+pub(crate) mod stock;
 pub(crate) use copse::margins;
 
 const LEAF: u32 = 1 << 24;
@@ -92,28 +92,28 @@ fn leaf(face: &mut Faces, base: Vec3, tip: Vec3, half: Vec3, color: u32) {
 // Branch-aligned sprays. Tags encode the species and the two triangles
 // sharing a UV diagonal. These never face the camera. Both the sun and
 // the colour pass use the same alpha silhouette from showcase_botany.
-fn spray(f:&mut Faces, root:Vec3, axis:Vec3, side:Vec3, color:u32, needle:bool) {
-    let tag=if needle {18}else{16};
-    let c=(color&0x00ffffff)|(tag<<24);
-    let a=root-side;
-    let b=root+side;
-    let end=root+axis;
-    f([a,b,end+side],c);
-    f([a,end+side,end-side],c+(1<<24));
+fn spray(f: &mut Faces, root: Vec3, axis: Vec3, side: Vec3, color: u32, needle: bool) {
+    let tag = if needle { 18 } else { 16 };
+    let c = (color & 0x00ffffff) | (tag << 24);
+    let a = root - side;
+    let b = root + side;
+    let end = root + axis;
+    f([a, b, end + side], c);
+    f([a, end + side, end - side], c + (1 << 24));
 }
 
-fn crown(f:&mut Faces,r:&mut Seed,p:Vec3,size:Vec3,angle:f32,color:u32,n:usize){
+fn crown(f: &mut Faces, r: &mut Seed, p: Vec3, size: Vec3, angle: f32, color: u32, n: usize) {
     for i in 0..n {
-        let v=radial(angle+GOLDEN*i as f32+r.range(-0.27,0.27));
-        let t=i as f32/n as f32;
-        let rise=1.58*t-0.42;
-        let axis=(v*(1.-0.57*t*t)+UP*rise)*size*r.range(1.02,1.28);
-        let w=UP.cross(v);
-        let u=w.cross(axis).normalize();
-        let tilt=r.range(-1.22,1.22);
-        let side=(w*tilt.cos()+u*tilt.sin())*size*0.55;
-        let hue=tint(color,r.range(0.73,1.24)*(0.82+0.36*t));
-        spray(f,p-axis*0.12,axis,side,hue,false);
+        let v = radial(angle + GOLDEN * i as f32 + r.range(-0.27, 0.27));
+        let t = i as f32 / n as f32;
+        let rise = 1.58 * t - 0.42;
+        let axis = (v * (1. - 0.57 * t * t) + UP * rise) * size * r.range(1.02, 1.28);
+        let w = UP.cross(v);
+        let u = w.cross(axis).normalize();
+        let tilt = r.range(-1.22, 1.22);
+        let side = (w * tilt.cos() + u * tilt.sin()) * size * 0.55;
+        let hue = tint(color, r.range(0.73, 1.24) * (0.82 + 0.36 * t));
+        spray(f, p - axis * 0.12, axis, side, hue, false);
     }
 }
 
@@ -168,7 +168,7 @@ fn trunk<const N: usize>(
     center
 }
 
-fn orchard(f: &mut Faces, r: &mut Seed, p: Vec3, h: f32, color: u32, sprays:usize) {
+fn orchard(f: &mut Faces, r: &mut Seed, p: Vec3, h: f32, color: u32, sprays: usize) {
     let axis = trunk::<10>(f, r, p, h, vec3(h * 0.034, 0., 0.19), true);
     let angle = r.angle();
     // Fan the longest limbs along the garden boundary, away from the walk.
@@ -199,7 +199,7 @@ fn orchard(f: &mut Faces, r: &mut Seed, p: Vec3, h: f32, color: u32, sprays:usiz
             } else {
                 base
             };
-            crown(f,r,bud,size,a,tone,sprays);
+            crown(f, r, bud, size, a, tone, sprays);
         }
     }
 }
@@ -251,32 +251,66 @@ fn evergreen(f: &mut Faces, r: &mut Seed, p: Vec3, h: f32, pine: bool, detail: b
             let joint = start + travel * 0.45 + UP * (0.42 * rise - 0.024 * h);
             stem::<4>(f, start, joint, h * 0.013, h * 0.009, WOOD | 0x825437);
             stem::<4>(f, joint, tip, h * 0.010, h * 0.003, WOOD | 0x98694c);
-            let side=UP.cross(dir);
+            let side = UP.cross(dir);
             for j in 0..5 {
-                let u=j as f32/5.;
-                let pivot=if j<2 {start.lerp(joint,0.87*u*2.)}else{joint.lerp(tip,(u-0.35)*1.53)};
-                for s in [-1.,1.] {
-                    let bend=r.range(0.43,0.96);
-                    let span=dir*span*(0.35-0.06*u)+side*s*(width*(1.04-u*0.33))
-                        +UP*thick*r.range(-0.79,0.92);
-                    let cross=(UP*(s*bend)-side*0.63+dir*s*0.27)*(width*0.60+thick*0.34);
-                    spray(f,pivot-span*0.09,span,cross,tint(tone,r.range(0.79,1.38)),true);
+                let u = j as f32 / 5.;
+                let pivot = if j < 2 {
+                    start.lerp(joint, 0.87 * u * 2.)
+                } else {
+                    joint.lerp(tip, (u - 0.35) * 1.53)
+                };
+                for s in [-1., 1.] {
+                    let bend = r.range(0.43, 0.96);
+                    let span = dir * span * (0.35 - 0.06 * u)
+                        + side * s * (width * (1.04 - u * 0.33))
+                        + UP * thick * r.range(-0.79, 0.92);
+                    let cross = (UP * (s * bend) - side * 0.63 + dir * s * 0.27)
+                        * (width * 0.60 + thick * 0.34);
+                    spray(
+                        f,
+                        pivot - span * 0.09,
+                        span,
+                        cross,
+                        tint(tone, r.range(0.79, 1.38)),
+                        true,
+                    );
                 }
             }
-            let leader=tip-joint;
-            for cross in [UP,side] {
-                spray(f,joint-leader*0.15,leader*1.69,cross*width*0.79,tint(tone,1.16),true);
+            let leader = tip - joint;
+            for cross in [UP, side] {
+                spray(
+                    f,
+                    joint - leader * 0.15,
+                    leader * 1.69,
+                    cross * width * 0.79,
+                    tint(tone, 1.16),
+                    true,
+                );
             }
         } else {
             stem::<3>(f, start, tip, h * 0.014, h * 0.004, WOOD | 0x734c37);
-            for cross in [UP,UP.cross(dir)] {
-                spray(f,start,(tip-start)*1.29,cross*(width*1.29+thick*0.21),tone,true);
+            for cross in [UP, UP.cross(dir)] {
+                spray(
+                    f,
+                    start,
+                    (tip - start) * 1.29,
+                    cross * (width * 1.29 + thick * 0.21),
+                    tone,
+                    true,
+                );
             }
         }
     }
     for k in 0..5 {
-        let v=radial(phase+k as f32*GOLDEN);
-        spray(f,axis(0.82),h*(0.075*v+UP*0.22),UP.cross(v)*h*0.10,tint(green,1.14),true);
+        let v = radial(phase + k as f32 * GOLDEN);
+        spray(
+            f,
+            axis(0.82),
+            h * (0.075 * v + UP * 0.22),
+            UP.cross(v) * h * 0.10,
+            tint(green, 1.14),
+            true,
+        );
     }
 }
 
@@ -339,7 +373,15 @@ fn thicket(f: &mut Faces, r: &mut Seed, p: Vec3, size: f32, autumn: bool) {
     } else {
         LEAF | 0x427e52
     };
-    crown(f,r,p+UP*size*0.18,vec3(0.55,0.43,0.49)*size,phase,tone,12);
+    crown(
+        f,
+        r,
+        p + UP * size * 0.18,
+        vec3(0.55, 0.43, 0.49) * size,
+        phase,
+        tone,
+        12,
+    );
     let color = if autumn {
         0xffb72d
     } else if phase < 3. {
@@ -369,14 +411,23 @@ fn thicket(f: &mut Faces, r: &mut Seed, p: Vec3, size: f32, autumn: bool) {
 // anchor but vary the rim, bedding and contour of each exposed outcrop.
 fn crag(f: &mut Faces, r: &mut Seed, p: Vec3, radius: f32, height: f32) -> Vec3 {
     let phase = r.angle();
-    let edge: [Vec3; 8] =
-        std::array::from_fn(|i| radial(phase + TAU * i as f32 / 8. + r.range(-0.19,0.19)) * radius * r.range(0.67, 1.19));
+    let edge: [Vec3; 8] = std::array::from_fn(|i| {
+        radial(phase + TAU * i as f32 / 8. + r.range(-0.19, 0.19)) * radius * r.range(0.67, 1.19)
+    });
     let foot = edge.map(|v| p + v - UP * height * 0.18);
-    let lean=radial(r.angle())*radius*0.11;
-    let belt = edge.map(|v| p + v * r.range(0.83,1.06) + lean + UP * (height * (r.range(0.29,0.49) + 0.13 * v.x / radius)));
+    let lean = radial(r.angle()) * radius * 0.11;
+    let belt = edge.map(|v| {
+        p + v * r.range(0.83, 1.06)
+            + lean
+            + UP * (height * (r.range(0.29, 0.49) + 0.13 * v.x / radius))
+    });
     let cap = p + UP * height;
-    let lip = edge.map(|v| cap + v * r.range(0.48,0.89) + lean*0.7 - UP * height * r.range(0.095, 0.33));
-    let top = edge.map(|v| cap + v * r.range(0.26,0.45) + UP*height*(0.055*v.x/radius+r.range(-0.083,0.041)));
+    let lip = edge
+        .map(|v| cap + v * r.range(0.48, 0.89) + lean * 0.7 - UP * height * r.range(0.095, 0.33));
+    let top = edge.map(|v| {
+        cap + v * r.range(0.26, 0.45)
+            + UP * height * (0.055 * v.x / radius + r.range(-0.083, 0.041))
+    });
     let stone = tint(ROCK | 0x738084, r.range(0.74, 1.12));
     join(f, foot, belt, tint(stone, 0.76));
     join(f, belt, lip, stone);
@@ -393,7 +444,7 @@ fn garden(out: &mut Faces, r: &mut Seed, base: Vec3, h: f32, color: u32) {
     let f = &mut |points: [Vec3; 3], c| {
         out(points.map(|p| base + (p - base) * vec3(0.72, 1., 0.94)), c);
     };
-    orchard(f, r, base, h, LEAF | color,12);
+    orchard(f, r, base, h, LEAF | color, 12);
     for i in 0..9 {
         let mut p = base + r.offset(0.51);
         p.z = base.z + (i as f32 - 4.) * 0.35;
@@ -449,8 +500,11 @@ fn verge(f: &mut Faces, r: &mut Seed, base: Vec3, side: f32, air: bool, slot: us
 fn islet(f: &mut Faces, r: &mut Seed, foot: Vec3, radius: f32, height: f32, near: bool) {
     // The natural crown is not level. Root the plants against the exact
     // triangles of this skerry instead of a plane through its high point.
-    let mut rock=Vec::with_capacity(392);
-    let mut deposit=|tri,c|{rock.push(tri);f(tri,c);};
+    let mut rock = Vec::with_capacity(392);
+    let mut deposit = |tri, c| {
+        rock.push(tri);
+        f(tri, c);
+    };
     let cap = crag(&mut deposit, r, foot, radius, height);
     let phase = r.angle();
     for i in 0..6 {
@@ -462,16 +516,16 @@ fn islet(f: &mut Faces, r: &mut Seed, foot: Vec3, radius: f32, height: f32, near
     let h = r.range(4.9, 8.5);
     copse::maritime(f, r, copse::shelf(&rock, cap).unwrap_or(cap), h, true, near);
     if !near {
-        let foot=copse::shelf(&rock,cap - Vec3::Z * radius * 0.24).unwrap_or(cap);
+        let foot = copse::shelf(&rock, cap - Vec3::Z * radius * 0.24).unwrap_or(cap);
         copse::maritime(f, r, foot, h * 0.66, false, false);
     }
     for i in 0..4 {
         let p = cap + radial(phase + i as f32 * GOLDEN) * radius * 0.25;
-        let p=copse::shelf(&rock,p).unwrap_or(cap);
+        let p = copse::shelf(&rock, p).unwrap_or(cap);
         thicket(f, r, p, 0.82, false);
         fern(f, r, p, 0.66);
     }
-    copse::rock_roses(f,&rock,cap,phase,radius,near);
+    copse::rock_roses(f, &rock, cap, phase, radius, near);
 }
 
 /// Stream the static geometry directly to the host's vertex builder.
@@ -529,18 +583,24 @@ pub(crate) fn emit(game: Game, view: &LabView, mut face: impl FnMut([Vec3; 3], u
         let mut base = tree.position.with_y(top);
         match game {
             Game::Hyper => {
-                let height=tree.size.y*r.range(0.88,1.14);
+                let height = tree.size.y * r.range(0.88, 1.14);
                 // A village has over a hundred trees and its own continuous
                 // understory. Retain the branching silhouette without repeating
                 // a nine-plant garden bed underneath every individual tree.
-                let p=base.with_y(0.);
-                let mut local=|points:[Vec3;3],color| {
-                    f(points.map(|q|p+(q-p)*vec3(0.72,1.,0.82)),color)
+                let p = base.with_y(0.);
+                let mut local = |points: [Vec3; 3], color| {
+                    f(points.map(|q| p + (q - p) * vec3(0.72, 1., 0.82)), color)
                 };
-                orchard(&mut local,&mut r,p,height,LEAF|tree.color,7);
-                let foot=p+r.offset(0.72);
-                crag(&mut local,&mut r,foot,0.38,0.25);
-                bloom(&mut local,&mut r,foot+Vec3::X*0.42,0.36,FLOWER|0xffba46);
+                orchard(&mut local, &mut r, p, height, LEAF | tree.color, 7);
+                let foot = p + r.offset(0.72);
+                crag(&mut local, &mut r, foot, 0.38, 0.25);
+                bloom(
+                    &mut local,
+                    &mut r,
+                    foot + Vec3::X * 0.42,
+                    0.36,
+                    FLOWER | 0xffba46,
+                );
             }
             Game::Adventure => {
                 base.z = base.z.max(center.z - half.z + 1.95);
@@ -582,11 +642,11 @@ pub(crate) fn emit(game: Game, view: &LabView, mut face: impl FnMut([Vec3; 3], u
 #[cfg(test)]
 mod tests {
     use super::*;
-    use foreplay_player::showcase::{Session,terrain};
+    use foreplay_player::showcase::{Session, terrain};
 
     fn audit(game: Game, view: &LabView) -> (usize, u64) {
         let (mid, clear, envelope, z_min, z_max) = match game {
-            Game::Hyper => (0.,0.,35.,-55.,27.),
+            Game::Hyper => (0., 0., 35., -55., 27.),
             Game::Adventure => (0., 6.1, 8.5, -19., 13.),
             Game::Driving => (0., 12.1, 37., -158., 26.),
             Game::Flying => (5., 22., 50., -520., 20.),
@@ -596,8 +656,11 @@ mod tests {
         let mut counts = [0usize; 4];
         let mut add = |v: u32| hash = (hash ^ u64::from(v)).wrapping_mul(0x100000001b3);
         emit(game, view, |points, color| {
-            let class=match color>>24 {16..=19=>1,c=>c};
-            counts[(class-1) as usize] += 1;
+            let class = match color >> 24 {
+                16..=19 => 1,
+                c => c,
+            };
+            counts[(class - 1) as usize] += 1;
             add(color);
             let [a, b, c] = points;
             assert!((b - a).cross(c - a).length_squared() > 1e-14);
@@ -608,15 +671,19 @@ mod tests {
             let side = (a.x - mid).signum();
             for p in points {
                 assert!(p.is_finite());
-                if game==Game::Hyper {
+                if game == Game::Hyper {
                     // Curved, branching trails must leave a walkable central strip.
-                    assert!(p.y>2.2 || terrain::village_clearance(p.x,p.z)>0.1, "{p:?}");
+                    assert!(
+                        p.y > 2.2 || terrain::village_clearance(p.x, p.z) > 0.1,
+                        "{p:?}"
+                    );
                 }
-                let lateral = if game==Game::Hyper {(p.x-mid).abs()} else {side*(p.x-mid)};
-                assert!(
-                    (clear..=envelope).contains(&lateral),
-                    "{game:?} {p:?}"
-                );
+                let lateral = if game == Game::Hyper {
+                    (p.x - mid).abs()
+                } else {
+                    side * (p.x - mid)
+                };
+                assert!((clear..=envelope).contains(&lateral), "{game:?} {p:?}");
                 assert!((z_min..=z_max).contains(&p.z), "{game:?} {p:?}");
                 if game == Game::Skating && color >> 24 != 3 {
                     assert!(p.y > -1.70, "submerged plant {p:?}");
@@ -677,94 +744,121 @@ mod tests {
 /// spacing, so a dense, damp hollow opens into shorter grass on a crest.
 /// Each paired spray is oriented across the slope and rooted in the
 /// collision mesh. Material 22/23 selects the arched meadow blades.
-pub(crate) fn understory(game:Game, mut face:impl FnMut([Vec3;3],u32)){
+pub(crate) fn understory(game: Game, mut face: impl FnMut([Vec3; 3], u32)) {
     use foreplay_player::showcase::terrain;
-    let mut seed=Seed(0xe591_f337);
-    let (tries,xmin,xmax,zmin,zmax)=match game{
-        Game::Hyper=>(14800,3.,32.,-51.,23.),
-        Game::Adventure=>(6300,2.68,8.58,-17.4,12.3),
-        Game::Driving=>(6700,12.48,23.,-151.,18.),
-        Game::Skating=>(1200,6.08,7.44,-54.,4.),
-        Game::Flying=>(6800,0.,46.,-515.,16.),
+    let mut seed = Seed(0xe591_f337);
+    let (tries, xmin, xmax, zmin, zmax) = match game {
+        Game::Hyper => (14800, 3., 32., -51., 23.),
+        Game::Adventure => (6300, 2.68, 8.58, -17.4, 12.3),
+        Game::Driving => (6700, 12.48, 23., -151., 18.),
+        Game::Skating => (1200, 6.08, 7.44, -54., 4.),
+        Game::Flying => (6800, 0., 46., -515., 16.),
     };
-    let mut groves=0;
+    let mut groves = 0;
     for i in 0..tries {
-        let side=if i%2==0{-1.}else{1.};
-        let x=side*seed.range(xmin,xmax)+if game==Game::Flying {5.}else{0.};
-        let z=seed.range(zmin,zmax);
-        if game==Game::Hyper && (terrain::village_clearance(x,z)<0.45 ||
-            foreplay_player::showcase::village::blocked(Vec3::new(x,0.,z),0.5)){continue;}
-        if game==Game::Flying &&
-            ((x.abs()<10.7&&z> -76.) || ((x-12.).abs()<14.6&&z< -376.)){continue;}
-        let y=terrain::offset(game,x,z);
-        if y< -1.11 {continue;}
-        let pos=vec3(x,y,z);
-        let normal=terrain::normal(game,x,z);
-        let openness=(0.49*x+z*0.32).sin()*0.32+(z*0.65-x*0.46).cos()*0.48
-            +((x*0.31).sin()*0.83+z*0.13).cos()*0.35;
-        let cluster=openness+0.25*seed.range(-1.,1.);
-        if game==Game::Flying && groves<96 && (x-5.).abs()>9.5
-            && z> -374. && z< -80. && normal.y>0.8 && cluster>0.57 && i%3==0 {
-            // Low stands in sheltered gullies. Stay below the flight path.
-            let h=seed.range(1.25,3.65)*(1.-(y*0.05).clamp(0.,0.5));
-            copse::maritime(&mut face,&mut seed,pos,h,i%4==0,false);
-            groves+=1;
+        let side = if i % 2 == 0 { -1. } else { 1. };
+        let x = side * seed.range(xmin, xmax) + if game == Game::Flying { 5. } else { 0. };
+        let z = seed.range(zmin, zmax);
+        if game == Game::Hyper
+            && (terrain::village_clearance(x, z) < 0.45
+                || foreplay_player::showcase::village::blocked(Vec3::new(x, 0., z), 0.5))
+        {
+            continue;
         }
-        if cluster< -0.43 || normal.y<0.68 {
-            if i%11==4{
-                let s=seed.range(0.61,1.31)*match game{
-                    Game::Flying=>0.83,
-                    Game::Adventure=>0.15,
-                    _=>0.30,
-                };
-                let h=seed.range(0.4,1.)*s;
-                crag(&mut face,&mut seed,pos-UP*h*0.17,s,h);
+        if game == Game::Flying
+            && ((x.abs() < 10.7 && z > -76.) || ((x - 12.).abs() < 14.6 && z < -376.))
+        {
+            continue;
+        }
+        let y = terrain::offset(game, x, z);
+        if y < -1.11 {
+            continue;
+        }
+        let pos = vec3(x, y, z);
+        let normal = terrain::normal(game, x, z);
+        let openness = (0.49 * x + z * 0.32).sin() * 0.32
+            + (z * 0.65 - x * 0.46).cos() * 0.48
+            + ((x * 0.31).sin() * 0.83 + z * 0.13).cos() * 0.35;
+        let cluster = openness + 0.25 * seed.range(-1., 1.);
+        if game == Game::Flying
+            && groves < 96
+            && (x - 5.).abs() > 9.5
+            && z > -374.
+            && z < -80.
+            && normal.y > 0.8
+            && cluster > 0.57
+            && i % 3 == 0
+        {
+            // Low stands in sheltered gullies. Stay below the flight path.
+            let h = seed.range(1.25, 3.65) * (1. - (y * 0.05).clamp(0., 0.5));
+            copse::maritime(&mut face, &mut seed, pos, h, i % 4 == 0, false);
+            groves += 1;
+        }
+        if cluster < -0.43 || normal.y < 0.68 {
+            if i % 11 == 4 {
+                let s = seed.range(0.61, 1.31)
+                    * match game {
+                        Game::Flying => 0.83,
+                        Game::Adventure => 0.15,
+                        _ => 0.30,
+                    };
+                let h = seed.range(0.4, 1.) * s;
+                crag(&mut face, &mut seed, pos - UP * h * 0.17, s, h);
             }
             continue;
         }
-        let base=match game{
-            Game::Adventure=>0.23*(((x.abs()-3.0)*0.6).clamp(0.21,1.)),
-            Game::Driving=>0.39, Game::Flying=>0.86, Game::Skating=>0.31, Game::Hyper=>0.32,
+        let base = match game {
+            Game::Adventure => 0.23 * (((x.abs() - 3.0) * 0.6).clamp(0.21, 1.)),
+            Game::Driving => 0.39,
+            Game::Flying => 0.86,
+            Game::Skating => 0.31,
+            Game::Hyper => 0.32,
         };
-        let size=base*seed.range(0.51,1.33)*(0.87+0.32*cluster);
-        let dry=(x*0.53+z*0.42).sin()+0.35*seed.range(-1.,1.)+y*0.19;
-        let tone=if dry>0.81{0xc4ab62}else if cluster>0.45{0x738945}else{0x95a34d};
-        let color=tint(tone,seed.range(0.81,1.15));
-        let heading=seed.angle();
+        let size = base * seed.range(0.51, 1.33) * (0.87 + 0.32 * cluster);
+        let dry = (x * 0.53 + z * 0.42).sin() + 0.35 * seed.range(-1., 1.) + y * 0.19;
+        let tone = if dry > 0.81 {
+            0xc4ab62
+        } else if cluster > 0.45 {
+            0x738945
+        } else {
+            0x95a34d
+        };
+        let color = tint(tone, seed.range(0.81, 1.15));
+        let heading = seed.angle();
         for j in 0..2 {
-            let dir=radial(heading+j as f32*1.34);
-            let cross=dir.cross(normal).normalize()*size*seed.range(0.87,1.43);
-            let lift=(UP+dir*0.23+Vec3::X*0.11)*size;
-            let p=pos-UP*(0.12*size);
-            let [a,b,c,d]=[p-cross,p+cross,p+cross+lift,p-cross+lift];
-            face([a,b,c],(22<<24)|color);
-            face([a,c,d],(23<<24)|color);
+            let dir = radial(heading + j as f32 * 1.34);
+            let cross = dir.cross(normal).normalize() * size * seed.range(0.87, 1.43);
+            let lift = (UP + dir * 0.23 + Vec3::X * 0.11) * size;
+            let p = pos - UP * (0.12 * size);
+            let [a, b, c, d] = [p - cross, p + cross, p + cross + lift, p - cross + lift];
+            face([a, b, c], (22 << 24) | color);
+            face([a, c, d], (23 << 24) | color);
         }
-        if game==Game::Adventure && i%25==0 {
-            let sun=seed.range(0.19,0.38);
-            let c=if i%3==0{0xfdc677}else{0xfff6d7};
-            bloom(&mut face,&mut seed,pos,sun,FLOWER|c);
+        if game == Game::Adventure && i % 25 == 0 {
+            let sun = seed.range(0.19, 0.38);
+            let c = if i % 3 == 0 { 0xfdc677 } else { 0xfff6d7 };
+            bloom(&mut face, &mut seed, pos, sun, FLOWER | c);
         }
     }
 }
 
 #[test]
-fn ground_cover_budget_and_shared_terrain_roots(){
+fn ground_cover_budget_and_shared_terrain_roots() {
     use foreplay_player::showcase::terrain;
     for game in Game::ALL {
-        let mut count=0;
-        let mut rooted=0;
-        understory(game,|p,c|{
-            count+=1;
-            assert!(p.iter().all(|q|q.is_finite()));
-            assert!((p[1]-p[0]).cross(p[2]-p[0]).length_squared()>1e-15);
-            if c>>24==22{
-                let base=(p[0]+p[1])*0.5;
-                let sink=terrain::offset(game,base.x,base.z)-base.y;
+        let mut count = 0;
+        let mut rooted = 0;
+        understory(game, |p, c| {
+            count += 1;
+            assert!(p.iter().all(|q| q.is_finite()));
+            assert!((p[1] - p[0]).cross(p[2] - p[0]).length_squared() > 1e-15);
+            if c >> 24 == 22 {
+                let base = (p[0] + p[1]) * 0.5;
+                let sink = terrain::offset(game, base.x, base.z) - base.y;
                 assert!((-0.0001..0.3).contains(&sink));
-                rooted+=1;
+                rooted += 1;
             }
         });
-        assert!(count<65_000 && rooted>600,"{game:?} {count} {rooted}");
+        assert!(count < 65_000 && rooted > 600, "{game:?} {count} {rooted}");
     }
 }

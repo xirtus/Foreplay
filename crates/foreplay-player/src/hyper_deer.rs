@@ -218,6 +218,46 @@ impl HyperActor<Doe> {
         )
         .map(Some)
     }
+    /// Load the cooked `Doe` rig for dynamic Hyper demo herds without requiring
+    /// a showcase ragdoll actor placement in the current scene.
+    pub(super) fn herd_rig(
+        d: &Device,
+        q: &Queue,
+        format: TextureFormat,
+        samples: u32,
+        archive: &Path,
+        source: &Path,
+    ) -> Result<Option<Self>, String> {
+        if !archive
+            .join("motion/doe.json")
+            .try_exists()
+            .map_err(|e| e.to_string())?
+            || !archive
+                .join("motion/doe.fpa")
+                .try_exists()
+                .map_err(|e| e.to_string())?
+        {
+            return Ok(None);
+        }
+        Self::load_skin(
+            d,
+            q,
+            format,
+            samples,
+            archive,
+            source,
+            "doe",
+            |mount, _, bytes, count| {
+                if count != N {
+                    return Err("doe joint count".into());
+                }
+                let info =
+                    serde_json::from_slice(&read(mount, "doe.json")?).map_err(|e| e.to_string())?;
+                Ok((solve(bytes, info, Mat4::IDENTITY)?, N, None))
+            },
+        )
+        .map(Some)
+    }
     pub(super) fn exhibit_frame(&mut self, q: &Queue, clip: Mat4, eye: Vec3) {
         self.ready = eye.distance_squared(self.rig.actor.w_axis.truncate()) < 100. * 100.;
         if !self.ready {

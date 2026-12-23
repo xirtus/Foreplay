@@ -143,8 +143,8 @@ impl PlayState {
         let Menu::Pack(deposit) = self.menu else {
             return None;
         };
-        let choices=self.choices();
-        let selected=choices.get(self.cursor);
+        let choices = self.choices();
+        let selected = choices.get(self.cursor);
         let mut seen = false;
         let cells = self
             .pack
@@ -161,7 +161,9 @@ impl PlayState {
                     count: slot.quantity,
                     freshness: self.food.freshness(Some(OWNER), id),
                     selected: current,
-                    choice:(!deposit).then(||choices.iter().position(|k|k==id)).flatten(),
+                    choice: (!deposit)
+                        .then(|| choices.iter().position(|k| k == id))
+                        .flatten(),
                 }
             })
             .collect();

@@ -225,8 +225,14 @@ impl<'a> Canvas<'a> {
             Align2::CENTER_CENTER,
         );
     }
-    fn wordmark(&self, at: Pos2, alignment: Align2, size: f32) {
-        scenic::wordmark(self.painter, at, alignment, size * self.scale);
+    fn wordmark(
+        &self,
+        at: Pos2,
+        alignment: Align2,
+        size: f32,
+        profile: foreplay_player::asset_profile::AssetProfile,
+    ) {
+        scenic::wordmark(self.painter, at, alignment, size * self.scale, profile);
     }
     fn trim(&self, rect: Rect) {
         self.trim_color(rect, GOLD);
@@ -388,7 +394,12 @@ impl Widgets {
                 ),
             );
         }
-        c.wordmark(mid - vec2(0., 110.) * c.scale, Align2::CENTER_CENTER, 112.);
+        c.wordmark(
+            mid - vec2(0., 110.) * c.scale,
+            Align2::CENTER_CENTER,
+            112.,
+            self.profile,
+        );
         let glow = 0.86 + 0.14 * (seconds * 3.2).cos();
         let prompt = self.surface_label(&self.spec.prompt);
         let prompt_ink = brand.map_or(GOLD, |t| t.accent_amber).gamma_multiply(glow);
@@ -420,6 +431,7 @@ impl Widgets {
             center + vec2(0., 132.) * c.scale,
             Align2::CENTER_CENTER,
             77.,
+            self.profile,
         );
         let width = l.width - 40.;
         let height = width * l.brush[1] / l.brush[0];
@@ -459,6 +471,27 @@ impl Widgets {
             self.hits.push(row);
         }
         true
+    }
+
+    pub(crate) fn hero_badge(&self, ui: &egui::Ui, hero: &str) {
+        let rect = ui.max_rect();
+        let p = ui.painter();
+        let pos = rect.right_top() + vec2(-50., 46.);
+        let label = format!("HERO  /  {}     F7", hero.to_uppercase());
+        p.text(
+            pos + vec2(0., 1.),
+            Align2::RIGHT_CENTER,
+            &label,
+            FontId::new(15., egui::FontFamily::Name("Coast Figures".into())),
+            Color::from_black_alpha(190),
+        );
+        p.text(
+            pos,
+            Align2::RIGHT_CENTER,
+            &label,
+            FontId::new(15., egui::FontFamily::Name("Coast Figures".into())),
+            GOLD,
+        );
     }
 
     pub(crate) fn switcher(&mut self, ui: &mut egui::Ui, selection: usize) -> bool {
@@ -598,7 +631,7 @@ impl Widgets {
         let length = 1410. + line * lines.len() as f32;
         let offset = (seconds.max(0.) * 60. + 820.) % length;
         let start = c.rect.center() + vec2(0., 660. - offset) * c.scale;
-        c.wordmark(start, Align2::CENTER_CENTER, 84.);
+        c.wordmark(start, Align2::CENTER_CENTER, 84., profile);
         for (i, text) in lines.iter().enumerate() {
             let y = start.y + (182. + line * i as f32) * c.scale;
             if y > c.rect.top() && y < c.rect.bottom() {
@@ -753,7 +786,8 @@ impl Widgets {
             status::conditions(&c, state.conditions(), pack, !rows.is_empty());
         }
         let status = self.surface_label(&state.status());
-        let action = if (game.player.mounted && state.walking()) || game.gate_prompt().is_some()
+        let action = if (game.player.mounted && state.walking())
+            || game.gate_prompt().is_some()
             || rows
                 .first()
                 .is_some_and(|r| matches!(r.0.as_str(), "Loadouts" | "Local classes"))
@@ -1017,6 +1051,318 @@ impl Widgets {
             }
         }
         true
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct DemoBossHud {
+    pub name: &'static str,
+    pub state_label: &'static str,
+    pub hp: f32,
+    pub max_hp: f32,
+    pub poise: f32,
+    pub max_poise: f32,
+    pub alert_color: Color,
+    pub defeated: bool,
+    pub victory: bool,
+    pub distance_m: f32,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct DemoHudState {
+    pub hero_name: &'static str,
+    pub hp: f32,
+    pub max_hp: f32,
+    pub stamina: f32,
+    pub max_stamina: f32,
+    pub weapon_name: &'static str,
+    pub guarding: bool,
+    pub arrows: u32,
+    pub tonics: u32,
+    pub wood: u32,
+    pub stone: u32,
+    pub herbs: u32,
+    pub iron: u32,
+    pub nearby_prompt: Option<String>,
+    pub craft_hint: Option<String>,
+    pub boss: Option<DemoBossHud>,
+}
+
+fn draw_hud_bar(
+    painter: &egui::Painter,
+    rect: Rect,
+    fraction: f32,
+    fill_color: Color,
+    track_color: Color,
+) {
+    let frac = fraction.clamp(0.0, 1.0);
+    painter.rect_filled(rect, 3.0, track_color);
+    if frac > 0.001 {
+        let fill = Rect::from_min_size(rect.min, vec2(rect.width() * frac, rect.height()));
+        painter.rect_filled(fill, 3.0, fill_color);
+    }
+}
+
+impl Widgets {
+    /// Clean Studio Obsidian & Chroma HUD overlay for active `HyperDemoWorld` gameplay.
+    pub(crate) fn demo_hud(&self, ui: &egui::Ui, state: &DemoHudState) {
+        let rect = ui.max_rect();
+        let scale = (rect.width() / 1280.0)
+            .min(rect.height() / 720.0)
+            .clamp(0.65, 1.8);
+        let painter = ui.painter();
+        let dark_bg = Color::from_rgba_unmultiplied(10, 17, 24, 224);
+        let border_gold = GOLD.gamma_multiply(0.42);
+        let track_bg = Color::from_rgba_unmultiplied(255, 255, 255, 34);
+        let font_ui = |sz: f32| FontId::new(sz * scale, egui::FontFamily::Name("Coast".into()));
+
+        if let Some(boss) = &state.boss
+            && (boss.victory || boss.defeated || boss.distance_m < 45.0)
+        {
+            if boss.victory || boss.defeated {
+                let banner_w = 420.0 * scale;
+                let banner_h = 56.0 * scale;
+                let center_x = rect
+                    .center()
+                    .x
+                    .max(rect.min.x + 510.0 * scale + banner_w * 0.5);
+                let top_left = pos2(
+                    (center_x - banner_w * 0.5).min(rect.max.x - banner_w - 20.0 * scale),
+                    rect.min.y + 24.0 * scale,
+                );
+                let box_rect = Rect::from_min_size(top_left, vec2(banner_w, banner_h));
+                painter.rect_filled(box_rect, 8.0 * scale, dark_bg);
+                painter.rect_stroke(
+                    box_rect,
+                    8.0 * scale,
+                    egui::Stroke::new(1.5, GOLD),
+                    egui::StrokeKind::Inside,
+                );
+                let headline = if boss.victory {
+                    "VICTORY  ·  RUIN BEHEMOTH VANQUISHED"
+                } else {
+                    "BOSS FELLED  ·  CLAIM RELIC DROP (E)"
+                };
+                painter.text(
+                    box_rect.center() - vec2(0.0, 9.0 * scale),
+                    Align2::CENTER_CENTER,
+                    headline,
+                    font_ui(15.0),
+                    GOLD,
+                );
+                let sub = if boss.victory {
+                    "Oxide Adventure Demo Complete"
+                } else {
+                    "Approach the gilded relic chest to claim the Trophy Core"
+                };
+                painter.text(
+                    box_rect.center() + vec2(0.0, 12.0 * scale),
+                    Align2::CENTER_CENTER,
+                    sub,
+                    font_ui(12.0),
+                    LIGHT,
+                );
+            } else {
+                let bar_w = 360.0 * scale;
+                let bar_h = 58.0 * scale;
+                let desired_x = rect.center().x - bar_w * 0.5;
+                let safe_min_x = if rect.width() >= 1200.0 {
+                    desired_x.max(rect.min.x + 502.0 * scale)
+                } else {
+                    desired_x.max(rect.min.x + 24.0 * scale)
+                };
+                let box_rect = Rect::from_min_size(
+                    pos2(
+                        safe_min_x.min(rect.max.x - bar_w - 24.0 * scale),
+                        rect.min.y + 24.0 * scale,
+                    ),
+                    vec2(bar_w, bar_h),
+                );
+                painter.rect_filled(box_rect, 7.0 * scale, dark_bg);
+                painter.rect_stroke(
+                    box_rect,
+                    7.0 * scale,
+                    egui::Stroke::new(1.2, boss.alert_color.gamma_multiply(0.65)),
+                    egui::StrokeKind::Inside,
+                );
+                painter.text(
+                    box_rect.min + vec2(12.0, 14.0) * scale,
+                    Align2::LEFT_CENTER,
+                    boss.name,
+                    font_ui(14.0),
+                    LIGHT,
+                );
+                painter.text(
+                    pos2(box_rect.max.x - 12.0 * scale, box_rect.min.y + 14.0 * scale),
+                    Align2::RIGHT_CENTER,
+                    &format!(
+                        "{}  ·  {:.0}/{:.0}",
+                        boss.state_label,
+                        boss.hp.max(0.0),
+                        boss.max_hp
+                    ),
+                    font_ui(12.5),
+                    boss.alert_color,
+                );
+                let hp_rect = Rect::from_min_size(
+                    box_rect.min + vec2(12.0, 29.0) * scale,
+                    vec2(bar_w - 24.0 * scale, 9.0 * scale),
+                );
+                draw_hud_bar(
+                    painter,
+                    hp_rect,
+                    boss.hp / boss.max_hp.max(1.0),
+                    Color::from_rgb(220, 68, 62),
+                    track_bg,
+                );
+                let poise_rect = Rect::from_min_size(
+                    box_rect.min + vec2(12.0, 42.0) * scale,
+                    vec2(bar_w - 24.0 * scale, 5.0 * scale),
+                );
+                draw_hud_bar(
+                    painter,
+                    poise_rect,
+                    boss.poise / boss.max_poise.max(1.0),
+                    Color::from_rgb(88, 224, 245),
+                    track_bg,
+                );
+            }
+        }
+
+        // Bottom-left compact hero & crafting status pill (kept clear of bottom-right survival panel).
+        let pill_w = 508.0 * scale;
+        let pill_h = 112.0 * scale;
+        let pill_rect = Rect::from_min_size(
+            pos2(
+                rect.min.x + 24.0 * scale,
+                rect.max.y - pill_h - 24.0 * scale,
+            ),
+            vec2(pill_w, pill_h),
+        );
+        if let Some(prompt) = &state.nearby_prompt {
+            let prompt_rect = Rect::from_min_size(
+                pos2(pill_rect.min.x, pill_rect.min.y - 34.0 * scale),
+                vec2(pill_w, 28.0 * scale),
+            );
+            painter.rect_filled(prompt_rect, 6.0 * scale, dark_bg);
+            painter.rect_stroke(
+                prompt_rect,
+                6.0 * scale,
+                egui::Stroke::new(1.0, border_gold),
+                egui::StrokeKind::Inside,
+            );
+            painter.text(
+                prompt_rect.min + vec2(12.0, 14.0) * scale,
+                Align2::LEFT_CENTER,
+                prompt,
+                font_ui(13.5),
+                GOLD,
+            );
+        }
+
+        painter.rect_filled(pill_rect, 8.0 * scale, dark_bg);
+        painter.rect_stroke(
+            pill_rect,
+            8.0 * scale,
+            egui::Stroke::new(1.0, border_gold),
+            egui::StrokeKind::Inside,
+        );
+
+        let guard_tag = if state.guarding { "  ·  GUARDING" } else { "" };
+        painter.text(
+            pill_rect.min + vec2(14.0, 17.0) * scale,
+            Align2::LEFT_CENTER,
+            &format!(
+                "{}  ·  {}{}",
+                state.hero_name.to_uppercase(),
+                state.weapon_name,
+                guard_tag
+            ),
+            font_ui(14.0),
+            GOLD,
+        );
+        painter.text(
+            pos2(
+                pill_rect.max.x - 14.0 * scale,
+                pill_rect.min.y + 17.0 * scale,
+            ),
+            Align2::RIGHT_CENTER,
+            &format!(
+                "Arr {}   Ton {}   W {}  S {}  H {}  Fe {}",
+                state.arrows, state.tonics, state.wood, state.stone, state.herbs, state.iron
+            ),
+            font_ui(12.5),
+            LIGHT,
+        );
+
+        // HP & Stamina compact dual gauges.
+        let half_w = (pill_w - 40.0 * scale) * 0.5;
+        let hp_y = pill_rect.min.y + 39.0 * scale;
+        painter.text(
+            pos2(pill_rect.min.x + 14.0 * scale, hp_y),
+            Align2::LEFT_CENTER,
+            &format!("HP {:.0}/{:.0}", state.hp.max(0.0), state.max_hp),
+            font_ui(12.0),
+            LIGHT,
+        );
+        draw_hud_bar(
+            painter,
+            Rect::from_min_size(
+                pos2(pill_rect.min.x + 14.0 * scale, hp_y + 10.0 * scale),
+                vec2(half_w, 7.0 * scale),
+            ),
+            state.hp / state.max_hp.max(1.0),
+            Color::from_rgb(94, 212, 134),
+            track_bg,
+        );
+
+        let stam_x = pill_rect.min.x + 26.0 * scale + half_w;
+        painter.text(
+            pos2(stam_x, hp_y),
+            Align2::LEFT_CENTER,
+            &format!(
+                "STAM {:.0}/{:.0}",
+                state.stamina.max(0.0),
+                state.max_stamina
+            ),
+            font_ui(12.0),
+            LIGHT,
+        );
+        draw_hud_bar(
+            painter,
+            Rect::from_min_size(pos2(stam_x, hp_y + 10.0 * scale), vec2(half_w, 7.0 * scale)),
+            state.stamina / state.max_stamina.max(1.0),
+            Color::from_rgb(137, 222, 205),
+            track_bg,
+        );
+
+        let status_line = state.craft_hint.as_deref().unwrap_or(
+            "LMB/J Strike · Shift+LMB/K Heavy · RMB/L Parry · B Bow · C/Alt Dodge · E Use · F Craft · H Tonic",
+        );
+        painter.text(
+            pill_rect.min + vec2(14.0, 74.0) * scale,
+            Align2::LEFT_CENTER,
+            status_line,
+            font_ui(11.5),
+            LOW,
+        );
+        if state.craft_hint.is_some() {
+            painter.text(
+                pill_rect.min + vec2(14.0, 94.0) * scale,
+                Align2::LEFT_CENTER,
+                "LMB/J Strike · Shift+LMB/K Heavy · RMB/L Parry · B Bow · C/Alt Dodge · E Use · F Craft · H Tonic",
+                font_ui(11.0),
+                LOW.gamma_multiply(0.85),
+            );
+        } else {
+            painter.text(
+                pill_rect.min + vec2(14.0, 94.0) * scale,
+                Align2::LEFT_CENTER,
+                "Gather Wood/Stone/Herbs/Ore -> Craft Blade at Workbench -> Slay Ruin Behemoth",
+                font_ui(11.0),
+                GOLD.gamma_multiply(0.78),
+            );
+        }
     }
 }
 

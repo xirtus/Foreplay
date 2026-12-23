@@ -351,7 +351,10 @@ fn run_combat_defense_once(total_ticks: u64) -> (f64, u64) {
             defender.lower_guard();
         }
 
-        if melee_state.try_start_attack(&sword, &mut attacker_stamina).is_ok() {
+        if melee_state
+            .try_start_attack(&sword, &mut attacker_stamina)
+            .is_ok()
+        {
             let outcome = resolve_attack_hit(
                 &sword.attributes,
                 35.0,
@@ -369,7 +372,10 @@ fn run_combat_defense_once(total_ticks: u64) -> (f64, u64) {
                 ranged_state.reserve_ammo = 600;
             }
             let _ = ranged_state.try_reload(&rifle);
-        } else if ranged_state.try_start_attack(&rifle, &mut attacker_stamina).is_ok() {
+        } else if ranged_state
+            .try_start_attack(&rifle, &mut attacker_stamina)
+            .is_ok()
+        {
             let outcome = resolve_attack_hit(
                 &rifle.attributes,
                 25.0,
@@ -622,12 +628,8 @@ fn run_social_economy_once(total_ticks: u64) -> (f64, u64) {
 
     let mut vendors: Vec<(StableSimId, VendorInventory)> = (0..4u32)
         .map(|v| {
-            let mut vendor = VendorInventory::new(
-                VendorId(v + 1),
-                10_000,
-                5_000,
-                ResaleRounding::HalfUp,
-            );
+            let mut vendor =
+                VendorInventory::new(VendorId(v + 1), 10_000, 5_000, ResaleRounding::HalfUp);
             vendor.add_stock_entry(VendorStockEntry {
                 item: ItemId(1),
                 unit_buy_price: 15,
@@ -738,7 +740,9 @@ fn bench_social_economy() -> PerfReceipt {
 fn run_living_world_once(micro_ticks: u64) -> (f64, f64, u64) {
     let mut sim = LivingWorldSim::new(
         0xbeac_0000_0001_0001,
-        IdentityFidelity::PromotedLineages { max_dna_records: 64 },
+        IdentityFidelity::PromotedLineages {
+            max_dna_records: 64,
+        },
         512,
     );
     for b in 0..8u32 {
@@ -806,10 +810,20 @@ fn run_large_battle_once(total_ticks: u64) -> (f64, u64, u64) {
         theatre: BattleTheatre::GroundConquest,
     });
 
-    m.add_command_post("CP_North", Vec3::new(0.0, 0.0, -80.0), 18.0, Some(BattleFactionId::Helios));
+    m.add_command_post(
+        "CP_North",
+        Vec3::new(0.0, 0.0, -80.0),
+        18.0,
+        Some(BattleFactionId::Helios),
+    );
     m.add_command_post("CP_MidWest", Vec3::new(-40.0, 0.0, 0.0), 18.0, None);
     m.add_command_post("CP_MidEast", Vec3::new(40.0, 0.0, 0.0), 18.0, None);
-    m.add_command_post("CP_South", Vec3::new(0.0, 0.0, 80.0), 18.0, Some(BattleFactionId::Umbra));
+    m.add_command_post(
+        "CP_South",
+        Vec3::new(0.0, 0.0, 80.0),
+        18.0,
+        Some(BattleFactionId::Umbra),
+    );
 
     let classes = [
         UnitClass::Vanguard,

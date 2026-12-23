@@ -12,9 +12,14 @@
 //! Board frame: `yaw` 0 = +Z, positive turns towards +X (left of the rider
 //! facing +Z is +X). Steering input +1 = carve right.
 
-use crate::math::{approach_exp, hash11, lerp, smoothstep, wrap_pi, xz, yaw_fwd2, Digest, G};
-use crate::{WaterSample, WorldQuery, SIM_DT};
+use crate::math::{Digest, G, approach_exp, hash11, lerp, smoothstep, wrap_pi, xz, yaw_fwd2};
+use crate::{
+    CausalSurfaceEvaluation, CausalWorldOverlay, ContactKind, ContactPatch, SIM_DT,
+    SurfaceResponse, WaterSample, WorldQuery, apply_contact_to_world_field_with_palette,
+    surface_cell_coord,
+};
 use bevy_math::{Vec2, Vec3};
+use foreplay_core::causal_field::{DIRTY_HYDRO, ResponsePalette, WorldField};
 
 pub const MAX_SPEED: f32 = 15.0;
 pub const THROTTLE_ACCEL: f32 = 6.75;
@@ -170,7 +175,13 @@ impl SurfBoard {
         let f = self.forward();
         let left = Vec2::new(f.y, -f.x); // +X side when facing +Z
         let c = xz(self.pos);
-        let pts = [c + f * NOSE, c - f * TAIL, c + left * RAIL, c - left * RAIL, c];
+        let pts = [
+            c + f * NOSE,
+            c - f * TAIL,
+            c + left * RAIL,
+            c - left * RAIL,
+            c,
+        ];
         let mut h = [0.0; 5];
         let mut center = None;
         for (i, p) in pts.iter().enumerate() {
@@ -188,11 +199,22 @@ impl SurfBoard {
         let ng = Vec2::new(-center.normal.x, -center.normal.z) / center.normal.y.max(0.2);
         let grad = grad * 0.5 + ng * 0.5;
         let depth = h[4] - world.ground_below(Vec3::new(c.x, h[4], c.y));
-        Some(Rays { h, center, slope_f: -grad.dot(f), grad, depth })
+        Some(Rays {
+            h,
+            center,
+            slope_f: -grad.dot(f),
+            grad,
+            depth,
+        })
     }
 
     /// Advance one 1/120 s tick.
-    pub fn step_120hz(&mut self, inp: &SurfInput, world: &dyn WorldQuery, t: f32) -> Option<SurfEvent> {
+    pub fn step_120hz(
+        &mut self,
+        inp: &SurfInput,
+        world: &dyn WorldQuery,
+        t: f32,
+    ) -> Option<SurfEvent> {
         let dt = SIM_DT;
         self.tick = self.tick.wrapping_add(1);
         self.state_time += dt;
@@ -210,10 +232,21 @@ impl SurfBoard {
             return Some(SurfEvent::Beached);
         }
         match self.state {
-            SurfState::Paddle | SurfState::PopUp | SurfState::Ride => ev = self.step_water(inp, &r, dt),
+            SurfState::Paddle | SurfState::PopUp | SurfState::Ride => {
+                ev = self.step_water(inp, &r, dt)
+            }
             SurfState::Air => ev = self.step_air(inp, &r, dt),
             SurfState::Wipeout | SurfState::Beached => {
-                self.vel = self.vel.lerp(Vec3::new(r.center.flow.x, 0.0, r.center.flow.y), 1.0 - (-1.5 * dt).exp());
+                self.vel = self.vel.lerp(
+                    Vec3::new(r.center.flow.x, 0.0, r.center.flow.y),
+                    1.0 - (-1.5 * dt).exp(),
+                );
+                if self.state == SurfState::Beached {
+                    let patch = self.boundary_patch();
+                    if let Some(causal) = world.causal_surface_response(&patch, t) {
+                        self.apply_causal_boundary_drag(&causal, dt);
+                    }
+                }
                 self.pos += Vec3::new(self.vel.x, 0.0, self.vel.z) * dt;
                 self.pos.y = approach_exp(self.pos.y, hc, 10.0, dt);
                 self.roll = approach_exp(self.roll, 2.6, 3.0, dt);
@@ -247,7 +280,9 @@ impl SurfBoard {
         // --- propulsion
         match self.state {
             SurfState::Paddle => {
-                let thrust = inp.paddle.clamp(0.0, 1.0) * THROTTLE_ACCEL * (1.0 - (rel_f / PADDLE_MAX).clamp(0.0, 1.0));
+                let thrust = inp.paddle.clamp(0.0, 1.0)
+                    * THROTTLE_ACCEL
+                    * (1.0 - (rel_f / PADDLE_MAX).clamp(0.0, 1.0));
                 v += f * thrust * dt;
             }
             SurfState::Ride if inp.pump => {
@@ -266,7 +301,10 @@ impl SurfBoard {
         // --- hydrodynamic drag relative to the water
         let (c_lin, c_quad) = if standing {
             let hump = 1.0 - smoothstep(2.0, 4.5, rel_f.abs());
-            (0.08 + 0.6 * hump + if inp.tuck { -0.03 } else { 0.0 }, 0.012)
+            (
+                0.08 + 0.6 * hump + if inp.tuck { -0.03 } else { 0.0 },
+                0.012,
+            )
         } else {
             (0.55, 0.06)
         };
@@ -275,7 +313,11 @@ impl SurfBoard {
         // rail grip: lateral slip decays (drift-carve: weaker when carving hard)
         let carving = inp.steer.abs() > 0.35 && standing;
         let pull = if standing {
-            if carving { HEADING_PULL_CARVING } else { HEADING_PULL_STRAIGHT }
+            if carving {
+                HEADING_PULL_CARVING
+            } else {
+                HEADING_PULL_STRAIGHT
+            }
         } else {
             2.5
         };
@@ -293,7 +335,13 @@ impl SurfBoard {
 
         // --- steering
         let rate = match self.state {
-            SurfState::Ride => lerp(TURN_RATE_LOW, TURN_RATE_HIGH, (speed / MAX_SPEED).clamp(0.0, 1.0)) * if inp.tuck { 0.7 } else { 1.0 },
+            SurfState::Ride => {
+                lerp(
+                    TURN_RATE_LOW,
+                    TURN_RATE_HIGH,
+                    (speed / MAX_SPEED).clamp(0.0, 1.0),
+                ) * if inp.tuck { 0.7 } else { 1.0 }
+            }
             SurfState::PopUp => 0.4,
             _ => 1.6,
         };
@@ -307,7 +355,11 @@ impl SurfBoard {
         self.vel.z = v.y;
         self.pos += self.vel * dt;
         let pitch_t = ((r.h[0] - r.h[1]) / (NOSE + TAIL)).atan();
-        let carve_roll = if standing { -inp.steer * (speed / 10.0).clamp(0.0, 1.0) * 0.55 } else { 0.0 };
+        let carve_roll = if standing {
+            -inp.steer * (speed / 10.0).clamp(0.0, 1.0) * 0.55
+        } else {
+            0.0
+        };
         let roll_t = ((r.h[2] - r.h[3]) / (2.0 * RAIL)).atan() * 0.5 + carve_roll;
         self.pitch = approach_exp(self.pitch, pitch_t, 12.0, dt);
         self.roll = approach_exp(self.roll, roll_t, 8.0, dt);
@@ -366,7 +418,13 @@ impl SurfBoard {
     }
 
     /// Tube balance meter, foam-ball and pearling wipeouts.
-    fn tube_and_wipeouts(&mut self, inp: &SurfInput, r: &Rays, speed: f32, dt: f32) -> Option<SurfEvent> {
+    fn tube_and_wipeouts(
+        &mut self,
+        inp: &SurfInput,
+        r: &Rays,
+        speed: f32,
+        dt: f32,
+    ) -> Option<SurfEvent> {
         let b = r.center.breaking;
         if self.pitch < -0.6 && speed > 4.0 {
             return Some(self.wipeout());
@@ -421,7 +479,8 @@ impl SurfBoard {
             self.pos.y = hc;
             self.vel.y = self.surf_vy;
             let vdir = xz(self.vel);
-            let ok = vdir.length() < 0.5 || wrap_pi(self.yaw - vdir.x.atan2(vdir.y)).abs() < LAND_TOLERANCE;
+            let ok = vdir.length() < 0.5
+                || wrap_pi(self.yaw - vdir.x.atan2(vdir.y)).abs() < LAND_TOLERANCE;
             if ok {
                 let f = self.forward();
                 self.vel.x += f.x * CLEAN_LANDING_KICK;
@@ -434,6 +493,106 @@ impl SurfBoard {
             return Some(self.wipeout());
         }
         None
+    }
+
+    /// Contact patch representing the surfboard hull on the shore/water boundary.
+    #[must_use]
+    pub fn boundary_patch(&self) -> ContactPatch {
+        ContactPatch {
+            center: self.pos,
+            normal: Vec3::Y,
+            area_m2: 0.55,
+            load_n: 75.0 * G,
+            velocity: self.vel,
+            kind: ContactKind::Foot,
+        }
+    }
+
+    /// Queries a [`WorldField`] directly at the surfboard's shore/seabed boundary via
+    /// [`CausalSurfaceEvaluation`].
+    #[must_use]
+    pub fn evaluate_boundary(
+        &self,
+        field: &WorldField,
+        palette: &ResponsePalette,
+        water: Option<WaterSample>,
+    ) -> Option<CausalSurfaceEvaluation> {
+        let coord = surface_cell_coord(field, self.pos);
+        let mut cell = *field.get_cell(coord)?;
+        if let Some(w) = water
+            && w.height > self.pos.y
+        {
+            cell.set_water_depth_m((w.height - self.pos.y).max(cell.water_depth_m()));
+            cell.set_flow_xz(w.flow.x, w.flow.y);
+            cell.set_moisture(1.0);
+        }
+        let patch = self.boundary_patch();
+        Some(SurfaceResponse::evaluate_from_causal_cell(
+            &cell, palette, &patch,
+        ))
+    }
+
+    fn apply_causal_boundary_drag(&mut self, causal: &CausalSurfaceEvaluation, dt: f32) {
+        let rel = xz(self.vel) - causal.surface.water_flow;
+        let speed = rel.length();
+        if speed > 1e-4 {
+            // Coulomb ground friction + hydroplaning viscous drag scaled to rider+board mass (75 kg).
+            let mu = causal.mu_dynamic.max(0.05);
+            let decel = mu * G + (causal.hydroplaning_viscous_drag * 0.08) / 75.0;
+            let drop = (decel * dt).min(speed);
+            let next = rel - (rel / speed) * drop + causal.surface.water_flow;
+            self.vel.x = next.x;
+            self.vel.z = next.y;
+        }
+    }
+
+    /// Advances one 1/120 s tick with direct [`WorldField`] shore/boundary coupling:
+    /// evaluates [`CausalSurfaceEvaluation`] when approaching or grounded on the beach
+    /// boundary, applies causal shore friction/drag, and writes rutting + wetting feedback
+    /// back into `field`.
+    pub fn step_120hz_causal(
+        &mut self,
+        inp: &SurfInput,
+        world: &dyn WorldQuery,
+        field: &mut WorldField,
+        palette: &ResponsePalette,
+        t: f32,
+    ) -> (Option<SurfEvent>, Option<CausalSurfaceEvaluation>) {
+        let bridge = CausalWorldOverlay {
+            inner: world,
+            field,
+            palette,
+        };
+        let ev = self.step_120hz(inp, &bridge, t);
+        let water = world.water_at(self.pos, t);
+        let depth = water
+            .map(|w| w.height - world.ground_below(Vec3::new(self.pos.x, w.height, self.pos.z)))
+            .unwrap_or(0.0);
+        let eval = if self.state == SurfState::Beached || depth < 0.85 {
+            self.evaluate_boundary(field, palette, water)
+        } else {
+            None
+        };
+        if self.state == SurfState::Beached {
+            let coord = surface_cell_coord(field, self.pos);
+            let patch = self.boundary_patch();
+            let _ =
+                apply_contact_to_world_field_with_palette(field, coord, &patch, palette, SIM_DT);
+            if let Some(w) = water
+                && let Some(mut cell) = field.get_cell(coord).copied()
+            {
+                let next_moist = (cell.moisture() + 0.35 * SIM_DT).clamp(0.0, 1.0);
+                if next_moist > cell.moisture() {
+                    cell.set_moisture(next_moist);
+                    cell.set_flow_xz(w.flow.x, w.flow.y);
+                    let epoch = field.epoch.wrapping_add(1);
+                    field.epoch = epoch;
+                    cell.mark_dirty(DIRTY_HYDRO, epoch);
+                    field.set_cell(coord, cell);
+                }
+            }
+        }
+        (ev, eval)
     }
 
     /// Recover after a wipeout: back on the board, prone.
@@ -454,5 +613,62 @@ impl SurfBoard {
         d.f(self.balance);
         d.bytes(&[self.state as u8]);
         d.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testworld::TestWorld;
+    use foreplay_core::causal_field::{FieldCellCoord, ResponseCardId, WorldFieldCell32};
+
+    #[test]
+    fn surf_causal_boundary_queries_world_field_and_wets_beached_shore() {
+        // Sloping seafloor rising above y = 0 at z >= 0 -> beach shore at z = 0..10
+        let mut world = TestWorld::with_ground(|_, z| (z * 0.12).clamp(-3.0, 2.0));
+        world.sea = true;
+        let palette = ResponsePalette::curated_default();
+        let mut field = WorldField::new(1.0);
+        for x in -4..=4 {
+            for z in -6..=8 {
+                let mut cell = WorldFieldCell32::with_card(ResponseCardId::DryPineNeedles, 22.0);
+                cell.set_fuel(0.0);
+                cell.set_moisture(0.10);
+                cell.set_looseness(0.32);
+                field.set_cell(FieldCellCoord { x, y: 0, z }, cell);
+            }
+        }
+
+        let mut board = SurfBoard::new(Vec3::new(0.5, 0.0, -5.0), 0.0, &world, 0.0);
+        board.vel = Vec3::new(0.0, 0.0, 6.5);
+        board.state = SurfState::Ride;
+
+        let mut last_eval = None;
+        for step in 0..240 {
+            let t = step as f32 * SIM_DT;
+            let (ev, eval) = board.step_120hz_causal(
+                &SurfInput {
+                    paddle: 1.0,
+                    ..Default::default()
+                },
+                &world,
+                &mut field,
+                &palette,
+                t,
+            );
+            if eval.is_some() {
+                last_eval = eval;
+            }
+            if matches!(ev, Some(SurfEvent::Beached)) && board.speed() < 1.0 {
+                break;
+            }
+        }
+
+        assert_eq!(board.state, SurfState::Beached);
+        let eval = last_eval.expect("shore boundary CausalSurfaceEvaluation returned");
+        assert!(eval.constitutive_weights[1] > eval.constitutive_weights[0]);
+        let coord = surface_cell_coord(&field, board.pos);
+        let shore_cell = field.get_cell(coord).expect("shore cell populated");
+        assert!(shore_cell.rut_depth_m() > 0.0 || shore_cell.compaction() > 0.28);
     }
 }

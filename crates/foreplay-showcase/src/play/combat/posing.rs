@@ -41,7 +41,7 @@ impl Default for EnemyMeshes {
 }
 
 fn d(mesh: &Arc<Mesh>, model: Mat4) -> DynDraw {
-    DynDraw { skin: None, mesh: mesh.clone(), model }
+    DynDraw { mesh: mesh.clone(), model }
 }
 
 /// Two-bone limb aimed from `root` to `target` with knee/elbow bending toward `pole`.

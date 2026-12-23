@@ -1,0 +1,124 @@
+{
+  "camera": {
+    "eye_m": [
+      23.23702049255371,
+      5.569149494171143,
+      31.56525230407715
+    ],
+    "fov_deg": 53.0,
+    "target_m": [
+      26.13067054748535,
+      4.899149417877197,
+      32.50959777832031
+    ]
+  },
+  "cases": [
+    {
+      "case": "center",
+      "cold_state": "exact",
+      "load_n": 2300.0,
+      "offset_m": [
+        0.0,
+        0.0
+      ],
+      "peak_triangles": 5552,
+      "settled": {
+        "active": 0,
+        "active_mass_kg": 0.0,
+        "attached_mass_kg": 28.387259999999998,
+        "attached_voxels": 944,
+        "crumbs": 9,
+        "detached_voxels": 443,
+        "first_fracture_tick": 31,
+        "initial_mass_kg": 41.70882374999999,
+        "initial_voxels": 1387,
+        "mode": "compression",
+        "peak_active": 20,
+        "residual_kg": 0.0,
+        "settled": 20,
+        "settled_mass_kg": 13.32156375,
+        "slabs": 11,
+        "topology_rebuilds": 2,
+        "trigger_offset_m": [
+          0.0,
+          0.0
+        ]
+      },
+      "slip_work_j_per_contact": 0.05000000074505806
+    },
+    {
+      "case": "rake",
+      "cold_state": "exact",
+      "load_n": 950.0,
+      "offset_m": [
+        0.0,
+        0.0
+      ],
+      "peak_triangles": 4508,
+      "settled": {
+        "active": 0,
+        "active_mass_kg": 0.0,
+        "attached_mass_kg": 36.3862125,
+        "attached_voxels": 1210,
+        "crumbs": 18,
+        "detached_voxels": 177,
+        "first_fracture_tick": 27,
+        "initial_mass_kg": 41.70882374999999,
+        "initial_voxels": 1387,
+        "mode": "rake",
+        "peak_active": 20,
+        "residual_kg": 0.0,
+        "settled": 20,
+        "settled_mass_kg": 5.32261125,
+        "slabs": 2,
+        "topology_rebuilds": 2,
+        "trigger_offset_m": [
+          0.0,
+          0.0
+        ]
+      },
+      "slip_work_j_per_contact": 9.0
+    },
+    {
+      "case": "edge",
+      "cold_state": "exact",
+      "load_n": 1850.0,
+      "offset_m": [
+        0.03999999910593033,
+        0.25200000405311584
+      ],
+      "peak_triangles": 3920,
+      "settled": {
+        "active": 0,
+        "active_mass_kg": 0.0,
+        "attached_mass_kg": 38.28070125,
+        "attached_voxels": 1273,
+        "crumbs": 17,
+        "detached_voxels": 114,
+        "first_fracture_tick": 31,
+        "initial_mass_kg": 41.70882374999999,
+        "initial_voxels": 1387,
+        "mode": "edge_peel",
+        "peak_active": 19,
+        "residual_kg": 0.0,
+        "settled": 19,
+        "settled_mass_kg": 3.4281224999999997,
+        "slabs": 2,
+        "topology_rebuilds": 2,
+        "trigger_offset_m": [
+          0.040000878274440765,
+          0.251998633146286
+        ]
+      },
+      "slip_work_j_per_contact": 1.5
+    }
+  ],
+  "fps": 24,
+  "frames_per_case": 30,
+  "resolution": [
+    960,
+    600
+  ],
+  "road_stations": 144,
+  "road_support_delta_m": 0.0
+}

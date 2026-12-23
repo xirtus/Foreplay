@@ -1,0 +1,792 @@
+{
+  "schema": "foreplay.matsynth_trim_dense_truth_t3_ao_readout",
+  "schema_version": 1,
+  "date": "2026-12-21",
+  "mode": "ENGINE R&D / Wave F G7c - T3 AO follow-up to Wave E G7b",
+  "status": "T3 own-procedural displaced-height AO reference executed; one region, two cameras",
+  "truth_class": "T3-own-procedural displaced height field (same geometry/cameras as G7b T3)",
+  "ao_truth_operator": "cosine-weighted hemisphere AO around the T1 dense height-field normal, fixed deterministic Hammersley ray-march (16 samples x 24 steps), evaluated on all 3072x1536 dense surface samples (4x the 768 px/m texel density) and supersampled per camera at the T3 4x4 subpixel grid",
+  "t3_label": "T3 own procedural (own MatSynth trim fixture); NOT AAA/T4",
+  "aaa_comparison": "NOT_MEASURED: owned procedural fixture, not an AAA asset or capture",
+  "t2_status": "NOT_AVAILABLE (MatSynth grow(n) resolution-dependent; no analytic evaluator)",
+  "no_feature_crate_changes": true,
+  "no_external_images": true,
+  "command": "python3.14 scripts/matsynth_trim_dense_truth_t3_ao.py --fixture docs/design/matsynth-trim-baseline-fixture --out docs/design/matsynth-trim-dense-truth-t3-ao-v1 --region trim_mid_medieval_blocks_05 --px-per-m 768 --supersample 4 --views 35,60",
+  "environment": {
+    "python": "3.14.6",
+    "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+    "machine": "arm64",
+    "numpy": "2.4.6",
+    "pillow": "12.3.0"
+  },
+  "inputs": {
+    "fixture_dir": "docs/design/matsynth-trim-baseline-fixture",
+    "region": "trim_mid_medieval_blocks_05",
+    "recipe": "medieval_blocks_05",
+    "seed": 128034743844866,
+    "pixel_rect": {
+      "x": 0,
+      "y": 384,
+      "width": 768,
+      "height": 384
+    },
+    "physical_rect": {
+      "x": 0.0,
+      "y": 0.5,
+      "width": 1.0,
+      "height": 0.5
+    },
+    "px_per_m_fixture": 768.0,
+    "texel_m": 0.0013020833333333333,
+    "ptv_h0_m": 0.02036989032153526,
+    "ptv_h0_mm": 20.36989032153526,
+    "dense_datum_min_m": -0.002253579121383196,
+    "dense_geometry_ptv_mm": 21.27006635429862,
+    "dense_grid": [
+      3072,
+      1536
+    ],
+    "h0_grid": [
+      768,
+      384
+    ],
+    "dense_texel_mm": [
+      0.3255208333333333,
+      0.3255208333333333
+    ],
+    "height_decode": "height_m = manifest.height.min_m + u16/65535 * manifest.height.range_m",
+    "sha256": {
+      "height16.png": "43c2ad8ffd9c72cd98bec357657b620108e9462471c7952d42d8baf01eb4c61b",
+      "ao.png": "bb7841ef42e178a1b3de445bc9923c3081080eb7ff06e417005252b7850f633e",
+      "trim_sheet_manifest.json": "ca0750ec303d788a89751366c17ee3da91aae3649fd361473f002d3cda17f35d",
+      "trim_sheet_spec.json": "77ec8fbd40e9240228b3eee8e20fd36c440103798237c7a2a0c233020123fc6c",
+      "scripts/matsynth_trim_dense_truth_t3.py": "f951f80e9fa29076631e1bc8f214cc01ee052613a8f2d00da4bc12643376d548",
+      "scripts/matsynth_trim_dense_truth_t3_ao.py": "e6ac5286c366ad2170fdcc7e3dd38d14576f5ee562f591029796d2926b2cf1d8"
+    }
+  },
+  "reference_definition": {
+    "ao_integral": "AO(p) = (1/pi) * INT over hemisphere about n(p) of V(p,w)*(n.w) dw; AO in [0,1]",
+    "ao_scale": "dimensionless, 1 = fully unoccluded, 0 = fully occluded",
+    "solid": "z in [0, H(x,y)] over the 1.0 x 0.5 m rectangle; the same T3 displaced solid; implicit vertical side walls; outside the rectangle is empty",
+    "normal": "T1 dense height-field central-difference normal (same as T3 truth shaded image), +z oriented",
+    "hemisphere_samples": 16,
+    "hemisphere_sampling": "Hammersley (u=(i+0.5)/N, v=radical_inverse_2(i)) mapped by Malley's method to a cosine-weighted hemisphere, then rotated per point by a fixed 64-bit integer-hash Cranley-Patterson shift, then into the surface tangent frame",
+    "march_steps": 24,
+    "march_radii_m": [
+      0.0005,
+      0.3
+    ],
+    "march_radius_spacing": "geometric, t_k = t0*(t1/t0)^((k+0.5)/steps)",
+    "occlusion_test": "ray at a march step is blocked iff inside the rectangle, 0 <= z <= H(x,y)",
+    "ao_field": "evaluated at all 3072x1536 dense surface samples (4x the 768 px/m fixture texel density)",
+    "supersampling": "each camera pixel = mean AO over the covered 4x4 T3 supersample hit points (visible surface points from the G7b column-sweep depth)",
+    "pixel_ao_for_mask": "mean over covered subpixels only; truth mask = T3 4x4 coverage alpha >= 0.5",
+    "det_shift": "per-point shift pair = SplitMix64-finalizer hash of the dense lattice index (salts 0xC0FFEE01, 0x5EEDBEEF) plus seed offset; no RNG state is used",
+    "ground_truth_limits": "one own-procedural region, two orthographic cameras (35, 60 deg), one azimuth; finite horizon 0.30 m; T1-interpolated height (not T2); not AAA/T4; no GI, no temporal, no second verifier"
+  },
+  "candidate_definitions": {
+    "cheap_h0_hemisphere": {
+      "kind": "cheap_height_map_candidate",
+      "height_field": "authored H0 at 768x384 (no T1 densification); bilinear",
+      "normal": "finite differences of H0",
+      "samples": 8,
+      "march_steps": 12,
+      "march_radii_m": [
+        0.0005,
+        0.3
+      ],
+      "description": "same cosine-weighted hemisphere operator, cheaper budget: H0 height map, 8 samples, 12 march steps; evaluated at the same T3 visible hit points, 4x SS",
+      "relative_cost": "16x fewer AO lattice samples and 4x fewer sample-steps = ~64x fewer height evaluations than the reference"
+    },
+    "shipped_matsynth_ao": {
+      "kind": "authored_asset_ao_map",
+      "source": "fixture ao.png (gray8_unorm) cropped to the region, value = gray/255",
+      "description": "MatSynth Material.ao(): local height AO over 8 directions and 3 radii (manifest channels[ao]); what the T1 asset ships today; same 4x SS sampling"
+    },
+    "control_constant_unoccluded": {
+      "kind": "negative_control",
+      "description": "negative control: AO = 1 everywhere (fully unoccluded); error = mean occlusion"
+    }
+  },
+  "thresholds": {
+    "plan_ao_mae_max": {
+      "value": 0.05,
+      "source": "external reference review 4.3 / completion report 6.5: AO | MAE vs dense AO reference | <= 0.05",
+      "units": "AO units (0..1)"
+    },
+    "readout_ao_p95_max": {
+      "value": 0.15,
+      "source": "THIS READOUT ONLY: no plan p95 AO threshold exists"
+    },
+    "readout_occluded_fraction_delta_max": {
+      "value": 0.02,
+      "source": "THIS READOUT ONLY: |truth - candidate| fraction of truth-mask pixels with AO < 0.5"
+    },
+    "occluded_pixel_threshold": {
+      "value": 0.5,
+      "definition": "pixel is called occluded when AO < 0.5"
+    },
+    "unoccluded_pixel_threshold": {
+      "value": 0.95
+    }
+  },
+  "views": {
+    "view_35deg": {
+      "polar_deg": 35.0,
+      "image_size_output_px": [
+        800,
+        356
+      ],
+      "image_size_supersample_px": [
+        3200,
+        1424
+      ],
+      "truth_mask_pixels": 247050,
+      "truth_mask_fraction_of_image": 0.8674508426966292,
+      "covered_subsamples": 3950870,
+      "mean_covered_subsamples_per_truth_pixel": 15.992187816231532,
+      "truth_ao_distribution_over_truth_mask": {
+        "count": 247050,
+        "min": 0.0644667543557178,
+        "p01": 0.31801125244845574,
+        "p05": 0.5099643390838408,
+        "p25": 0.9030162602956062,
+        "mean": 0.9071595975696233,
+        "median": 0.9917797032632505,
+        "p75": 0.9970507255328186,
+        "p95": 1.0,
+        "max": 1.0
+      },
+      "truth_mean_hemisphere_occlusion": 0.09284040243037672,
+      "truth_occluded_fraction_ao_lt_0.5": 0.046573568103622745,
+      "truth_unoccluded_fraction_ao_ge_0.95": 0.6904958510422992,
+      "truth_ao_finite_in_truth_mask": true,
+      "candidates": {
+        "cheap_h0_hemisphere": {
+          "metrics": {
+            "count": 247050,
+            "truth_mean_ao": 0.9071595975696233,
+            "candidate_mean_ao": 0.9167403677785139,
+            "mean_abs_error": 0.02176802078394408,
+            "mean_signed_error": 0.009580770208890668,
+            "median_abs_error": 0.007213541663352974,
+            "p95_abs_error": 0.09024666245912845,
+            "p99_abs_error": 0.14766104633199162,
+            "max_abs_error": 0.4375,
+            "rms_error": 0.03946747359200528,
+            "fraction_abs_error_gt_0.05": 0.15147540983606558,
+            "fraction_abs_error_gt_0.10": 0.03828779599271403,
+            "truth_mean_hemisphere_occlusion": 0.09284040243037672,
+            "candidate_mean_hemisphere_occlusion": 0.08325963222148614,
+            "truth_occluded_fraction_ao_lt_0.5": 0.046573568103622745,
+            "candidate_occluded_fraction_ao_lt_0.5": 0.0344909937259664,
+            "occluded_fraction_abs_delta": 0.012082574377656342,
+            "occluded_mask_iou": 0.6446579617311324,
+            "truth_unoccluded_fraction_ao_ge_0.95": 0.6904958510422992,
+            "candidate_unoccluded_fraction_ao_ge_0.95": 0.6893462861768873,
+            "ao_finite_all_truth_mask_pixels": true
+          },
+          "gates": {
+            "plan_ao_mae_le_0.05": {
+              "value": 0.02176802078394408,
+              "threshold": 0.05,
+              "source": "plan: external reference review 4.3 / completion report 6.5 (AO | MAE vs dense AO reference | <= 0.05)",
+              "verdict": "pass"
+            },
+            "readout_ao_p95_le_0.15": {
+              "value": 0.09024666245912845,
+              "threshold": 0.15,
+              "source": "THIS READOUT ONLY (no plan p95 AO threshold exists)",
+              "verdict": "pass"
+            },
+            "readout_occluded_fraction_delta_le_0.02": {
+              "value": 0.012082574377656342,
+              "threshold": 0.02,
+              "source": "THIS READOUT ONLY; |truth - candidate| fraction of pixels with AO < 0.5 (no plan occluded-fraction threshold exists)",
+              "verdict": "pass"
+            },
+            "readout_ao_finite": {
+              "value": 0,
+              "threshold": 0,
+              "source": "THIS READOUT ONLY: non-finite AO pixels inside the truth mask",
+              "verdict": "pass"
+            }
+          },
+          "plan_ao_gate_pass": true,
+          "readout_supplementary_gate_pass": true,
+          "candidate_ao_distribution_over_truth_mask": {
+            "count": 247050,
+            "min": 0.055528226542702994,
+            "p01": 0.36065423123893137,
+            "p05": 0.5476055928113444,
+            "p25": 0.9112674682580681,
+            "mean": 0.9167403677785139,
+            "median": 0.9987743434596155,
+            "p75": 1.0,
+            "p95": 1.0,
+            "max": 1.0
+          }
+        },
+        "shipped_matsynth_ao": {
+          "metrics": {
+            "count": 247050,
+            "truth_mean_ao": 0.9071595975696233,
+            "candidate_mean_ao": 0.9185913688575155,
+            "mean_abs_error": 0.040068859665674146,
+            "mean_signed_error": 0.011431771287892257,
+            "median_abs_error": 0.022591406247610357,
+            "p95_abs_error": 0.1682095753548365,
+            "p99_abs_error": 0.2533859763244861,
+            "max_abs_error": 0.4974273847873635,
+            "rms_error": 0.06601599196103575,
+            "fraction_abs_error_gt_0.05": 0.17919044727787897,
+            "fraction_abs_error_gt_0.10": 0.10572758550900628,
+            "truth_mean_hemisphere_occlusion": 0.09284040243037672,
+            "candidate_mean_hemisphere_occlusion": 0.08140863114248453,
+            "truth_occluded_fraction_ao_lt_0.5": 0.046573568103622745,
+            "candidate_occluded_fraction_ao_lt_0.5": 0.0074438372799028535,
+            "occluded_fraction_abs_delta": 0.03912973082371989,
+            "occluded_mask_iou": 0.15821905919111265,
+            "truth_unoccluded_fraction_ao_ge_0.95": 0.6904958510422992,
+            "candidate_unoccluded_fraction_ao_ge_0.95": 0.6952034001214329,
+            "ao_finite_all_truth_mask_pixels": true
+          },
+          "gates": {
+            "plan_ao_mae_le_0.05": {
+              "value": 0.040068859665674146,
+              "threshold": 0.05,
+              "source": "plan: external reference review 4.3 / completion report 6.5 (AO | MAE vs dense AO reference | <= 0.05)",
+              "verdict": "pass"
+            },
+            "readout_ao_p95_le_0.15": {
+              "value": 0.1682095753548365,
+              "threshold": 0.15,
+              "source": "THIS READOUT ONLY (no plan p95 AO threshold exists)",
+              "verdict": "fail"
+            },
+            "readout_occluded_fraction_delta_le_0.02": {
+              "value": 0.03912973082371989,
+              "threshold": 0.02,
+              "source": "THIS READOUT ONLY; |truth - candidate| fraction of pixels with AO < 0.5 (no plan occluded-fraction threshold exists)",
+              "verdict": "fail"
+            },
+            "readout_ao_finite": {
+              "value": 0,
+              "threshold": 0,
+              "source": "THIS READOUT ONLY: non-finite AO pixels inside the truth mask",
+              "verdict": "pass"
+            }
+          },
+          "plan_ao_gate_pass": true,
+          "readout_supplementary_gate_pass": false,
+          "candidate_ao_distribution_over_truth_mask": {
+            "count": 247050,
+            "min": 0.28680747414976054,
+            "p01": 0.5162679927253291,
+            "p05": 0.6381491010615488,
+            "p25": 0.9261607484026451,
+            "mean": 0.9185913688575155,
+            "median": 0.968518154851339,
+            "p75": 0.980847223645553,
+            "p95": 0.9927201846052784,
+            "max": 1.0
+          }
+        },
+        "control_constant_unoccluded": {
+          "metrics": {
+            "count": 247050,
+            "truth_mean_ao": 0.9071595975696233,
+            "candidate_mean_ao": 1.0,
+            "mean_abs_error": 0.09284040243037678,
+            "mean_signed_error": 0.09284040243037678,
+            "median_abs_error": 0.00822029673674951,
+            "p95_abs_error": 0.4900356609161592,
+            "p99_abs_error": 0.6819887475515444,
+            "max_abs_error": 0.9355332456442822,
+            "rms_error": 0.190475516711361,
+            "fraction_abs_error_gt_0.05": 0.3095041489577009,
+            "fraction_abs_error_gt_0.10": 0.246929771301356,
+            "truth_mean_hemisphere_occlusion": 0.09284040243037672,
+            "candidate_mean_hemisphere_occlusion": 0.0,
+            "truth_occluded_fraction_ao_lt_0.5": 0.046573568103622745,
+            "candidate_occluded_fraction_ao_lt_0.5": 0.0,
+            "occluded_fraction_abs_delta": 0.046573568103622745,
+            "occluded_mask_iou": 0.0,
+            "truth_unoccluded_fraction_ao_ge_0.95": 0.6904958510422992,
+            "candidate_unoccluded_fraction_ao_ge_0.95": 1.0,
+            "ao_finite_all_truth_mask_pixels": true
+          },
+          "gates": {
+            "plan_ao_mae_le_0.05": {
+              "value": 0.09284040243037678,
+              "threshold": 0.05,
+              "source": "plan: external reference review 4.3 / completion report 6.5 (AO | MAE vs dense AO reference | <= 0.05)",
+              "verdict": "fail"
+            },
+            "readout_ao_p95_le_0.15": {
+              "value": 0.4900356609161592,
+              "threshold": 0.15,
+              "source": "THIS READOUT ONLY (no plan p95 AO threshold exists)",
+              "verdict": "fail"
+            },
+            "readout_occluded_fraction_delta_le_0.02": {
+              "value": 0.046573568103622745,
+              "threshold": 0.02,
+              "source": "THIS READOUT ONLY; |truth - candidate| fraction of pixels with AO < 0.5 (no plan occluded-fraction threshold exists)",
+              "verdict": "fail"
+            },
+            "readout_ao_finite": {
+              "value": 0,
+              "threshold": 0,
+              "source": "THIS READOUT ONLY: non-finite AO pixels inside the truth mask",
+              "verdict": "pass"
+            }
+          },
+          "plan_ao_gate_pass": false,
+          "readout_supplementary_gate_pass": false,
+          "candidate_ao_distribution_over_truth_mask": {
+            "count": 247050,
+            "min": 1.0,
+            "p01": 1.0,
+            "p05": 1.0,
+            "p25": 1.0,
+            "mean": 1.0,
+            "median": 1.0,
+            "p75": 1.0,
+            "p95": 1.0,
+            "max": 1.0
+          }
+        }
+      },
+      "seconds": 3.557
+    },
+    "view_60deg": {
+      "polar_deg": 60.0,
+      "image_size_output_px": [
+        800,
+        239
+      ],
+      "image_size_supersample_px": [
+        3200,
+        956
+      ],
+      "truth_mask_pixels": 155868,
+      "truth_mask_fraction_of_image": 0.8152092050209205,
+      "covered_subsamples": 2492711,
+      "mean_covered_subsamples_per_truth_pixel": 15.992448738676316,
+      "truth_ao_distribution_over_truth_mask": {
+        "count": 155868,
+        "min": 0.07123582251369456,
+        "p01": 0.38684396255760944,
+        "p05": 0.5169212312903388,
+        "p25": 0.9072929807007373,
+        "mean": 0.907133215923694,
+        "median": 0.9921924732625488,
+        "p75": 0.9975756816566013,
+        "p95": 1.0,
+        "max": 1.0
+      },
+      "truth_mean_hemisphere_occlusion": 0.092866784076306,
+      "truth_occluded_fraction_ao_lt_0.5": 0.041964996022275255,
+      "truth_unoccluded_fraction_ao_ge_0.95": 0.6951908024738882,
+      "truth_ao_finite_in_truth_mask": true,
+      "candidates": {
+        "cheap_h0_hemisphere": {
+          "metrics": {
+            "count": 155868,
+            "truth_mean_ao": 0.907133215923694,
+            "candidate_mean_ao": 0.9168290474114495,
+            "mean_abs_error": 0.021603057810943977,
+            "mean_signed_error": 0.009695831487755676,
+            "median_abs_error": 0.0069715967401840495,
+            "p95_abs_error": 0.09361663609160835,
+            "p99_abs_error": 0.16282627465202337,
+            "max_abs_error": 0.4375,
+            "rms_error": 0.04119415578602781,
+            "fraction_abs_error_gt_0.05": 0.13420330022839838,
+            "fraction_abs_error_gt_0.10": 0.042382015551620605,
+            "truth_mean_hemisphere_occlusion": 0.092866784076306,
+            "candidate_mean_hemisphere_occlusion": 0.08317095258855045,
+            "truth_occluded_fraction_ao_lt_0.5": 0.041964996022275255,
+            "candidate_occluded_fraction_ao_lt_0.5": 0.027670849693330255,
+            "occluded_fraction_abs_delta": 0.014294146328945,
+            "occluded_mask_iou": 0.5216598906490958,
+            "truth_unoccluded_fraction_ao_ge_0.95": 0.6951908024738882,
+            "candidate_unoccluded_fraction_ao_ge_0.95": 0.7012215464367285,
+            "ao_finite_all_truth_mask_pixels": true
+          },
+          "gates": {
+            "plan_ao_mae_le_0.05": {
+              "value": 0.021603057810943977,
+              "threshold": 0.05,
+              "source": "plan: external reference review 4.3 / completion report 6.5 (AO | MAE vs dense AO reference | <= 0.05)",
+              "verdict": "pass"
+            },
+            "readout_ao_p95_le_0.15": {
+              "value": 0.09361663609160835,
+              "threshold": 0.15,
+              "source": "THIS READOUT ONLY (no plan p95 AO threshold exists)",
+              "verdict": "pass"
+            },
+            "readout_occluded_fraction_delta_le_0.02": {
+              "value": 0.014294146328945,
+              "threshold": 0.02,
+              "source": "THIS READOUT ONLY; |truth - candidate| fraction of pixels with AO < 0.5 (no plan occluded-fraction threshold exists)",
+              "verdict": "pass"
+            },
+            "readout_ao_finite": {
+              "value": 0,
+              "threshold": 0,
+              "source": "THIS READOUT ONLY: non-finite AO pixels inside the truth mask",
+              "verdict": "pass"
+            }
+          },
+          "plan_ao_gate_pass": true,
+          "readout_supplementary_gate_pass": true,
+          "candidate_ao_distribution_over_truth_mask": {
+            "count": 155868,
+            "min": 0.08257848076754427,
+            "p01": 0.41890146099495873,
+            "p05": 0.5538439498748593,
+            "p25": 0.9145320226089101,
+            "mean": 0.9168290474114495,
+            "median": 0.9974000970833006,
+            "p75": 1.0,
+            "p95": 1.0,
+            "max": 1.0
+          }
+        },
+        "shipped_matsynth_ao": {
+          "metrics": {
+            "count": 155868,
+            "truth_mean_ao": 0.907133215923694,
+            "candidate_mean_ao": 0.9202409478919761,
+            "mean_abs_error": 0.042474777888645614,
+            "mean_signed_error": 0.013107731968282209,
+            "median_abs_error": 0.022789106664119263,
+            "p95_abs_error": 0.17915938294547468,
+            "p99_abs_error": 0.24850037559874089,
+            "max_abs_error": 0.4536529537801638,
+            "rms_error": 0.06940240690251909,
+            "fraction_abs_error_gt_0.05": 0.1913028973233762,
+            "fraction_abs_error_gt_0.10": 0.12602971745322966,
+            "truth_mean_hemisphere_occlusion": 0.092866784076306,
+            "candidate_mean_hemisphere_occlusion": 0.07975905210802392,
+            "truth_occluded_fraction_ao_lt_0.5": 0.041964996022275255,
+            "candidate_occluded_fraction_ao_lt_0.5": 0.0029447994456848104,
+            "occluded_fraction_abs_delta": 0.03902019657659044,
+            "occluded_mask_iou": 0.06756138477962483,
+            "truth_unoccluded_fraction_ao_ge_0.95": 0.6951908024738882,
+            "candidate_unoccluded_fraction_ao_ge_0.95": 0.701587240485539,
+            "ao_finite_all_truth_mask_pixels": true
+          },
+          "gates": {
+            "plan_ao_mae_le_0.05": {
+              "value": 0.042474777888645614,
+              "threshold": 0.05,
+              "source": "plan: external reference review 4.3 / completion report 6.5 (AO | MAE vs dense AO reference | <= 0.05)",
+              "verdict": "pass"
+            },
+            "readout_ao_p95_le_0.15": {
+              "value": 0.17915938294547468,
+              "threshold": 0.15,
+              "source": "THIS READOUT ONLY (no plan p95 AO threshold exists)",
+              "verdict": "fail"
+            },
+            "readout_occluded_fraction_delta_le_0.02": {
+              "value": 0.03902019657659044,
+              "threshold": 0.02,
+              "source": "THIS READOUT ONLY; |truth - candidate| fraction of pixels with AO < 0.5 (no plan occluded-fraction threshold exists)",
+              "verdict": "fail"
+            },
+            "readout_ao_finite": {
+              "value": 0,
+              "threshold": 0,
+              "source": "THIS READOUT ONLY: non-finite AO pixels inside the truth mask",
+              "verdict": "pass"
+            }
+          },
+          "plan_ao_gate_pass": true,
+          "readout_supplementary_gate_pass": false,
+          "candidate_ao_distribution_over_truth_mask": {
+            "count": 155868,
+            "min": 0.3244658483612303,
+            "p01": 0.553226347257395,
+            "p05": 0.6464320099090811,
+            "p25": 0.9296682117561642,
+            "mean": 0.9202409478919761,
+            "median": 0.9688155950722742,
+            "p75": 0.9808823529411763,
+            "p95": 0.9925021127728271,
+            "max": 1.0
+          }
+        },
+        "control_constant_unoccluded": {
+          "metrics": {
+            "count": 155868,
+            "truth_mean_ao": 0.907133215923694,
+            "candidate_mean_ao": 1.0,
+            "mean_abs_error": 0.0928667840763061,
+            "mean_signed_error": 0.0928667840763061,
+            "median_abs_error": 0.00780752673745122,
+            "p95_abs_error": 0.48307876870966115,
+            "p99_abs_error": 0.6131560374423906,
+            "max_abs_error": 0.9287641774863055,
+            "rms_error": 0.18789656913564298,
+            "fraction_abs_error_gt_0.05": 0.30480919752611185,
+            "fraction_abs_error_gt_0.10": 0.24269895039392306,
+            "truth_mean_hemisphere_occlusion": 0.092866784076306,
+            "candidate_mean_hemisphere_occlusion": 0.0,
+            "truth_occluded_fraction_ao_lt_0.5": 0.041964996022275255,
+            "candidate_occluded_fraction_ao_lt_0.5": 0.0,
+            "occluded_fraction_abs_delta": 0.041964996022275255,
+            "occluded_mask_iou": 0.0,
+            "truth_unoccluded_fraction_ao_ge_0.95": 0.6951908024738882,
+            "candidate_unoccluded_fraction_ao_ge_0.95": 1.0,
+            "ao_finite_all_truth_mask_pixels": true
+          },
+          "gates": {
+            "plan_ao_mae_le_0.05": {
+              "value": 0.0928667840763061,
+              "threshold": 0.05,
+              "source": "plan: external reference review 4.3 / completion report 6.5 (AO | MAE vs dense AO reference | <= 0.05)",
+              "verdict": "fail"
+            },
+            "readout_ao_p95_le_0.15": {
+              "value": 0.48307876870966115,
+              "threshold": 0.15,
+              "source": "THIS READOUT ONLY (no plan p95 AO threshold exists)",
+              "verdict": "fail"
+            },
+            "readout_occluded_fraction_delta_le_0.02": {
+              "value": 0.041964996022275255,
+              "threshold": 0.02,
+              "source": "THIS READOUT ONLY; |truth - candidate| fraction of pixels with AO < 0.5 (no plan occluded-fraction threshold exists)",
+              "verdict": "fail"
+            },
+            "readout_ao_finite": {
+              "value": 0,
+              "threshold": 0,
+              "source": "THIS READOUT ONLY: non-finite AO pixels inside the truth mask",
+              "verdict": "pass"
+            }
+          },
+          "plan_ao_gate_pass": false,
+          "readout_supplementary_gate_pass": false,
+          "candidate_ao_distribution_over_truth_mask": {
+            "count": 155868,
+            "min": 1.0,
+            "p01": 1.0,
+            "p05": 1.0,
+            "p25": 1.0,
+            "mean": 1.0,
+            "median": 1.0,
+            "p75": 1.0,
+            "p95": 1.0,
+            "max": 1.0
+          }
+        }
+      },
+      "seconds": 2.52
+    }
+  },
+  "convergence_checks": {
+    "subset_points": 3000,
+    "subset_rng_seed": 20261222,
+    "reference_budget": {
+      "samples": 16,
+      "steps": 24,
+      "t_max_m": 0.3
+    },
+    "high_quality_budget": {
+      "samples": 64,
+      "steps": 48,
+      "t_max_m": 0.3,
+      "shift_seed": 0.31,
+      "independent_direction_set": true
+    },
+    "high_quality_vs_reference": {
+      "mean_abs_delta_ao": 0.021265625,
+      "p95_abs_delta_ao": 0.078125,
+      "max_abs_delta_ao": 0.1875,
+      "mean_signed_delta_ao": -0.004005208333333334,
+      "pearson_r": 0.9793343120158514,
+      "note": "per dense-lattice-sample Monte-Carlo difference. The output pixel AO is a 4x4-subpixel mean, which averages ~16 such samples; this is a per-sample statistic, not a per-pixel error bound."
+    },
+    "bitwise_repeat_identical": true,
+    "march_range_check_t_max_0.15_vs_0.30": {
+      "mean_abs_delta_ao": 0.004145833333333333,
+      "p95_abs_delta_ao": 0.0625,
+      "max_abs_delta_ao": 0.1875
+    },
+    "seconds": 2.41
+  },
+  "not_measured": [
+    "T3 normal-angle gate (separate T1 normal readouts exist)",
+    "GI / shadows / POM self-shadow / temporal / performance",
+    "second independent verifier run",
+    "external matched-peer / AAA asset or capture (T4)",
+    "T2 resolution-invariant procedural surface",
+    "any engine-renderer AO implementation (this is a script-only own-asset reference)"
+  ],
+  "summary": {
+    "candidates": {
+      "cheap_h0_hemisphere": {
+        "views": {
+          "view_35deg": {
+            "mean_abs_error": 0.02176802078394408,
+            "p95_abs_error": 0.09024666245912845,
+            "max_abs_error": 0.4375,
+            "rms_error": 0.03946747359200528,
+            "mean_signed_error": 0.009580770208890668,
+            "truth_occluded_fraction_ao_lt_0.5": 0.046573568103622745,
+            "candidate_occluded_fraction_ao_lt_0.5": 0.0344909937259664,
+            "occluded_fraction_abs_delta": 0.012082574377656342,
+            "truth_mean_hemisphere_occlusion": 0.09284040243037672,
+            "candidate_mean_hemisphere_occlusion": 0.08325963222148614,
+            "plan_ao_gate_pass": true,
+            "readout_supplementary_gate_pass": true
+          },
+          "view_60deg": {
+            "mean_abs_error": 0.021603057810943977,
+            "p95_abs_error": 0.09361663609160835,
+            "max_abs_error": 0.4375,
+            "rms_error": 0.04119415578602781,
+            "mean_signed_error": 0.009695831487755676,
+            "truth_occluded_fraction_ao_lt_0.5": 0.041964996022275255,
+            "candidate_occluded_fraction_ao_lt_0.5": 0.027670849693330255,
+            "occluded_fraction_abs_delta": 0.014294146328945,
+            "truth_mean_hemisphere_occlusion": 0.092866784076306,
+            "candidate_mean_hemisphere_occlusion": 0.08317095258855045,
+            "plan_ao_gate_pass": true,
+            "readout_supplementary_gate_pass": true
+          }
+        },
+        "all_views_plan_ao_gate_pass": true,
+        "all_views_readout_supplementary_gate_pass": true,
+        "worst_view_mean_abs_error": 0.02176802078394408,
+        "worst_view_p95_abs_error": 0.09361663609160835,
+        "worst_view_max_abs_error": 0.4375
+      },
+      "shipped_matsynth_ao": {
+        "views": {
+          "view_35deg": {
+            "mean_abs_error": 0.040068859665674146,
+            "p95_abs_error": 0.1682095753548365,
+            "max_abs_error": 0.4974273847873635,
+            "rms_error": 0.06601599196103575,
+            "mean_signed_error": 0.011431771287892257,
+            "truth_occluded_fraction_ao_lt_0.5": 0.046573568103622745,
+            "candidate_occluded_fraction_ao_lt_0.5": 0.0074438372799028535,
+            "occluded_fraction_abs_delta": 0.03912973082371989,
+            "truth_mean_hemisphere_occlusion": 0.09284040243037672,
+            "candidate_mean_hemisphere_occlusion": 0.08140863114248453,
+            "plan_ao_gate_pass": true,
+            "readout_supplementary_gate_pass": false
+          },
+          "view_60deg": {
+            "mean_abs_error": 0.042474777888645614,
+            "p95_abs_error": 0.17915938294547468,
+            "max_abs_error": 0.4536529537801638,
+            "rms_error": 0.06940240690251909,
+            "mean_signed_error": 0.013107731968282209,
+            "truth_occluded_fraction_ao_lt_0.5": 0.041964996022275255,
+            "candidate_occluded_fraction_ao_lt_0.5": 0.0029447994456848104,
+            "occluded_fraction_abs_delta": 0.03902019657659044,
+            "truth_mean_hemisphere_occlusion": 0.092866784076306,
+            "candidate_mean_hemisphere_occlusion": 0.07975905210802392,
+            "plan_ao_gate_pass": true,
+            "readout_supplementary_gate_pass": false
+          }
+        },
+        "all_views_plan_ao_gate_pass": true,
+        "all_views_readout_supplementary_gate_pass": false,
+        "worst_view_mean_abs_error": 0.042474777888645614,
+        "worst_view_p95_abs_error": 0.17915938294547468,
+        "worst_view_max_abs_error": 0.4974273847873635
+      },
+      "control_constant_unoccluded": {
+        "views": {
+          "view_35deg": {
+            "mean_abs_error": 0.09284040243037678,
+            "p95_abs_error": 0.4900356609161592,
+            "max_abs_error": 0.9355332456442822,
+            "rms_error": 0.190475516711361,
+            "mean_signed_error": 0.09284040243037678,
+            "truth_occluded_fraction_ao_lt_0.5": 0.046573568103622745,
+            "candidate_occluded_fraction_ao_lt_0.5": 0.0,
+            "occluded_fraction_abs_delta": 0.046573568103622745,
+            "truth_mean_hemisphere_occlusion": 0.09284040243037672,
+            "candidate_mean_hemisphere_occlusion": 0.0,
+            "plan_ao_gate_pass": false,
+            "readout_supplementary_gate_pass": false
+          },
+          "view_60deg": {
+            "mean_abs_error": 0.0928667840763061,
+            "p95_abs_error": 0.48307876870966115,
+            "max_abs_error": 0.9287641774863055,
+            "rms_error": 0.18789656913564298,
+            "mean_signed_error": 0.0928667840763061,
+            "truth_occluded_fraction_ao_lt_0.5": 0.041964996022275255,
+            "candidate_occluded_fraction_ao_lt_0.5": 0.0,
+            "occluded_fraction_abs_delta": 0.041964996022275255,
+            "truth_mean_hemisphere_occlusion": 0.092866784076306,
+            "candidate_mean_hemisphere_occlusion": 0.0,
+            "plan_ao_gate_pass": false,
+            "readout_supplementary_gate_pass": false
+          }
+        },
+        "all_views_plan_ao_gate_pass": false,
+        "all_views_readout_supplementary_gate_pass": false,
+        "worst_view_mean_abs_error": 0.0928667840763061,
+        "worst_view_p95_abs_error": 0.4900356609161592,
+        "worst_view_max_abs_error": 0.9355332456442822
+      }
+    }
+  },
+  "ao_truth_summary": {
+    "view_35deg": {
+      "truth_mean_ao": 0.9071595975696233,
+      "truth_mean_hemisphere_occlusion": 0.09284040243037672,
+      "truth_occluded_fraction_ao_lt_0.5": 0.046573568103622745,
+      "truth_unoccluded_fraction_ao_ge_0.95": 0.6904958510422992
+    },
+    "view_60deg": {
+      "truth_mean_ao": 0.907133215923694,
+      "truth_mean_hemisphere_occlusion": 0.092866784076306,
+      "truth_occluded_fraction_ao_lt_0.5": 0.041964996022275255,
+      "truth_unoccluded_fraction_ao_ge_0.95": 0.6951908024738882
+    }
+  },
+  "gate_answer": {
+    "status": "T3 own-asset AO measured for ONE owned procedural region, TWO cameras",
+    "plan_ao_gate": "external review 4.3: AO MAE <= 0.05 vs the dense AO reference. Applied to cheap_h0_hemisphere: PASS at both views.",
+    "supplementary_gate": "THIS READOUT ONLY (no plan p95 / occluded-fraction AO threshold): p95 <= 0.15, |occluded-fraction delta| <= 0.02, all AO finite. cheap_h0_hemisphere: PASS at both views.",
+    "truth_label": "T3 own procedural own-asset reference; NOT AAA/T4, NOT T2.",
+    "not_a_full_gate_closure": "one region, two orthographic cameras, one azimuth; own height field only; no independent second verifier; no T4/AAA comparison; no engine-renderer AO comparison; the plan's other gates (normal angle, GI, temporal, performance) are not measured here"
+  },
+  "outputs": {
+    "json": "dense_truth_t3_ao_report_v1.json",
+    "images": {
+      "ao_error_cheap_h0_hemisphere_view_35deg.png": "91b6527cb71fee9b134e841e5fb68bfc89ce850aba280cd727ba9d7a417ff851",
+      "ao_error_cheap_h0_hemisphere_view_60deg.png": "4331a3d6a9a652007e929583d67ad2327be78b01213b9c87850b7fd854bc9750",
+      "ao_error_shipped_matsynth_ao_view_35deg.png": "609ff959117f606597ef79c3566230dd75d72f043074a7017985970103130e81",
+      "ao_error_shipped_matsynth_ao_view_60deg.png": "94100db972ab5fbd2dbe4afdd595495326f6a8b7d7c67a7ff44cc9b049184a39",
+      "cheap_h0_hemisphere_ao_view_35deg.png": "113442c0e7e360d9b22c04bfaa4a815cc7e0550c59e17ebe852ff6bbc271b10b",
+      "cheap_h0_hemisphere_ao_view_60deg.png": "d7535e710d1bf675417d604966f0e2b6c20f920a22bac51beac60400725f85e5",
+      "shipped_matsynth_ao_ao_view_35deg.png": "992f7c99741c8f45610cefc0c4e876c0d4924d9b5c78d01a84b711bd7735ee21",
+      "shipped_matsynth_ao_ao_view_60deg.png": "7a42322b824e11ed685a29f1eacc6bee0fec37437e1b46c8d5070015f9f8aa92",
+      "t3_ao_overview.png": "61e9a8fe88c8a62adbd28a7cbab8cf802c80850a62de6eb80d850027191e729a",
+      "truth_ao_field_4x.png": "2e19ef28d3f563f303b7180118c3082d6c511ed3cf71a381d0e26360204dfdcb",
+      "truth_ao_view_35deg.png": "d7f16157ad740f51986b4075b1581bfba6729113d614ea6961c799ef25fad96a",
+      "truth_ao_view_60deg.png": "7ac52aea5463cbca2c67365d7cc9f414043f6ff17b0c28d201686b5defaa97ce"
+    }
+  },
+  "runtime_seconds": 623.8,
+  "runtime_breakdown": {
+    "truth_ao_seconds": 587.77,
+    "cheap_ao_seconds": 3.78,
+    "view_geometry_seconds": 10.1,
+    "total_seconds": 623.8
+  }
+}

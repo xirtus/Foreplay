@@ -1,0 +1,8 @@
+{
+  "engine": null,
+  "error": "Houdini Python is unavailable. Run under a licensed hython. No module named 'hou'",
+  "captures": [],
+  "status": "blocked",
+  "fixture_sha256": "11bb439c5c864608d75122d23bcf50b39d7c08d34c9e5b034d501ce03c643a66",
+  "method": "Houdini Mantra, shared static triangle buffers and matched camera, neutral lighting"
+}

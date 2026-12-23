@@ -8,16 +8,14 @@
 //!   `MatchCornersAndSides`, `MatchCorners`, `MatchSides`.
 //! - Commits painted tile coordinates into `TileMapLayer` nodes via `EditorCommand::SetProperty`.
 
+use crate::ForeplayEditorApp;
+use crate::theme::{COLOR_ACCENT_BLUE, COLOR_BORDER, COLOR_PANEL_BG, COLOR_SUCCESS_GREEN};
 use egui::{Color32, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, Ui, Vec2};
 use foreplay_core::tilemap_terrain::{
     PeeringDirection, TerrainMode, TerrainSet, TerrainTileDef, TileMapTerrainAutotiler,
     TileSetTerrainCatalog,
 };
 use foreplay_ir::{EditorCommand, IrValue};
-use crate::ForeplayEditorApp;
-use crate::theme::{
-    COLOR_ACCENT_BLUE, COLOR_BORDER, COLOR_PANEL_BG, COLOR_SUCCESS_GREEN,
-};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TileTool {
@@ -45,11 +43,7 @@ impl Default for TileMapDockState {
     fn default() -> Self {
         let mut autotiler = default_starter_autotiler();
         // Seed initial painted terrain cells
-        autotiler.paint_terrain_connect(
-            &[(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1)],
-            0,
-            0,
-        );
+        autotiler.paint_terrain_connect(&[(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1)], 0, 0);
 
         Self {
             active_tool: TileTool::Paint,
@@ -95,25 +89,65 @@ fn default_starter_autotiler() -> TileMapTerrainAutotiler {
 
 pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new("TileMapLayer Painter").strong().color(COLOR_ACCENT_BLUE));
+        ui.label(
+            RichText::new("TileMapLayer Painter")
+                .strong()
+                .color(COLOR_ACCENT_BLUE),
+        );
         ui.separator();
 
         ui.label("Tool:");
-        ui.selectable_value(&mut app.tilemap_state.active_tool, TileTool::Paint, "🖌 Paint (P)");
-        ui.selectable_value(&mut app.tilemap_state.active_tool, TileTool::Line, "📏 Line (L)");
-        ui.selectable_value(&mut app.tilemap_state.active_tool, TileTool::Rect, "⬜ Rect (R)");
-        ui.selectable_value(&mut app.tilemap_state.active_tool, TileTool::BucketFill, "🪣 Bucket (B)");
-        ui.selectable_value(&mut app.tilemap_state.active_tool, TileTool::Eraser, "🧹 Eraser (E)");
-        ui.selectable_value(&mut app.tilemap_state.active_tool, TileTool::AutotileTerrain, "🧩 Autotile (A)");
+        ui.selectable_value(
+            &mut app.tilemap_state.active_tool,
+            TileTool::Paint,
+            "🖌 Paint (P)",
+        );
+        ui.selectable_value(
+            &mut app.tilemap_state.active_tool,
+            TileTool::Line,
+            "📏 Line (L)",
+        );
+        ui.selectable_value(
+            &mut app.tilemap_state.active_tool,
+            TileTool::Rect,
+            "⬜ Rect (R)",
+        );
+        ui.selectable_value(
+            &mut app.tilemap_state.active_tool,
+            TileTool::BucketFill,
+            "🪣 Bucket (B)",
+        );
+        ui.selectable_value(
+            &mut app.tilemap_state.active_tool,
+            TileTool::Eraser,
+            "🧹 Eraser (E)",
+        );
+        ui.selectable_value(
+            &mut app.tilemap_state.active_tool,
+            TileTool::AutotileTerrain,
+            "🧩 Autotile (A)",
+        );
 
         ui.separator();
         ui.label("Layer:");
         egui::ComboBox::from_id_salt("tilemap_layer_combo")
             .selected_text(app.tilemap_state.active_layer)
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut app.tilemap_state.active_layer, "Foreground", "Foreground (Z=1)");
-                ui.selectable_value(&mut app.tilemap_state.active_layer, "Collision", "Collision (Z=0)");
-                ui.selectable_value(&mut app.tilemap_state.active_layer, "Background", "Background (Z=-1)");
+                ui.selectable_value(
+                    &mut app.tilemap_state.active_layer,
+                    "Foreground",
+                    "Foreground (Z=1)",
+                );
+                ui.selectable_value(
+                    &mut app.tilemap_state.active_layer,
+                    "Collision",
+                    "Collision (Z=0)",
+                );
+                ui.selectable_value(
+                    &mut app.tilemap_state.active_layer,
+                    "Background",
+                    "Background (Z=-1)",
+                );
             });
     });
 
@@ -121,14 +155,29 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     if app.tilemap_state.active_tool == TileTool::AutotileTerrain {
         ui.separator();
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Terrain Autotiler:").strong().color(COLOR_SUCCESS_GREEN));
+            ui.label(
+                RichText::new("Terrain Autotiler:")
+                    .strong()
+                    .color(COLOR_SUCCESS_GREEN),
+            );
 
             ui.label("Set:");
             egui::ComboBox::from_id_salt("terrain_set_combo")
-                .selected_text(format!("Urban Ground (#{})", app.tilemap_state.terrain_set_id))
+                .selected_text(format!(
+                    "Urban Ground (#{})",
+                    app.tilemap_state.terrain_set_id
+                ))
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut app.tilemap_state.terrain_set_id, 0, "Urban Ground (#0)");
-                    ui.selectable_value(&mut app.tilemap_state.terrain_set_id, 1, "Skate Park (#1)");
+                    ui.selectable_value(
+                        &mut app.tilemap_state.terrain_set_id,
+                        0,
+                        "Urban Ground (#0)",
+                    );
+                    ui.selectable_value(
+                        &mut app.tilemap_state.terrain_set_id,
+                        1,
+                        "Skate Park (#1)",
+                    );
                 });
 
             ui.label("Terrain:");
@@ -141,7 +190,11 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                 })
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut app.tilemap_state.terrain_id, 0, "Street Asphalt (0)");
-                    ui.selectable_value(&mut app.tilemap_state.terrain_id, 1, "Sidewalk Concrete (1)");
+                    ui.selectable_value(
+                        &mut app.tilemap_state.terrain_id,
+                        1,
+                        "Sidewalk Concrete (1)",
+                    );
                     ui.selectable_value(&mut app.tilemap_state.terrain_id, 2, "Park Grass (2)");
                 });
 
@@ -200,7 +253,8 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                 for (id, name, color) in tiles {
                     let is_sel = app.tilemap_state.selected_tile_id == id;
                     let resp = ui.horizontal(|ui| {
-                        let (tile_icon, _r) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                        let (tile_icon, _r) =
+                            ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
                         ui.painter().rect_filled(tile_icon, 2.0, color);
                         ui.selectable_label(is_sel, name)
                     });
@@ -218,7 +272,8 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             ui.horizontal(|ui| {
                 if app.tilemap_state.active_tool == TileTool::AutotileTerrain {
                     if ui.button("🧩 Connect Terrain Patch (3x2)").clicked() {
-                        let cell_offset = (app.tilemap_state.autotiler.painted_cells.len() as i32 / 6) * 3;
+                        let cell_offset =
+                            (app.tilemap_state.autotiler.painted_cells.len() as i32 / 6) * 3;
                         let patch = [
                             (cell_offset, 0),
                             (cell_offset + 1, 0),
@@ -232,14 +287,17 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                             app.tilemap_state.terrain_set_id,
                             app.tilemap_state.terrain_id,
                         );
-                        app.tilemap_state.painted_tiles_count = app.tilemap_state.autotiler.placed_tiles.len();
+                        app.tilemap_state.painted_tiles_count =
+                            app.tilemap_state.autotiler.placed_tiles.len();
 
                         if let Some(selected_id) = app.selected_node {
                             let cmd = EditorCommand::SetProperty {
                                 node_id: selected_id,
                                 key: "tilemap_autotiled_cells".into(),
                                 old_value: None,
-                                new_value: Some(IrValue::I64(app.tilemap_state.autotiler.placed_tiles.len() as i64)),
+                                new_value: Some(IrValue::I64(
+                                    app.tilemap_state.autotiler.placed_tiles.len() as i64,
+                                )),
                             };
                             app.execute_command(cmd);
                         }
@@ -261,7 +319,9 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                                 node_id: selected_id,
                                 key: "tilemap_cell_count".into(),
                                 old_value: None,
-                                new_value: Some(IrValue::I64(app.tilemap_state.painted_tiles_count as i64)),
+                                new_value: Some(IrValue::I64(
+                                    app.tilemap_state.painted_tiles_count as i64,
+                                )),
                             };
                             app.execute_command(cmd);
                         }
@@ -297,13 +357,18 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                 for (&(cx, cy), &tile_id) in &app.tilemap_state.autotiler.placed_tiles {
                     let tile_x = grid_rect.min.x + (cx.max(0) as f32 * cell_size);
                     let tile_y = grid_rect.min.y + (cy.max(0) as f32 * cell_size);
-                    if tile_x + cell_size <= grid_rect.max.x && tile_y + cell_size <= grid_rect.max.y {
+                    if tile_x + cell_size <= grid_rect.max.x
+                        && tile_y + cell_size <= grid_rect.max.y
+                    {
                         let tile_color = match tile_id % 3 {
                             0 => Color32::from_rgb(80, 160, 90),   // Grass
                             1 => Color32::from_rgb(180, 185, 195), // Concrete
                             _ => Color32::from_rgb(50, 50, 55),    // Asphalt
                         };
-                        let tile_rect = Rect::from_min_size(Pos2::new(tile_x, tile_y), Vec2::splat(cell_size - 1.0));
+                        let tile_rect = Rect::from_min_size(
+                            Pos2::new(tile_x, tile_y),
+                            Vec2::splat(cell_size - 1.0),
+                        );
                         painter.rect_filled(tile_rect, 1.0, tile_color);
                     }
                 }

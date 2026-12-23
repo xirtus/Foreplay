@@ -1,0 +1,34 @@
+{
+  "evidence_files": [
+    {
+      "bytes": 263592,
+      "path": "receipt.json",
+      "sha256": "9bfb5694d635fb6f840ad6b274876e96e02b8512e0d6595abda6f5e4b7745e8b"
+    },
+    {
+      "path": "README.md",
+      "sha256": "3c708b088d1ed8883691ccd9c820a9f5acdaa9f3d9e13681bcd643e4daaa0d83",
+      "bytes": 11130
+    },
+    {
+      "path": "attempts-100k.json",
+      "sha256": "784174867b7aa0cc27b1be6909980975e7d3b8a64bdf3690171e265f696fa2d4",
+      "bytes": 5771
+    }
+  ],
+  "generated_by": "continuum_gpu_timing_proof",
+  "note": "every evidence file except manifest is listed with sha256 + bytes; receipt.json is the proof output, README.md and attempts-100k.json are written after the proof run",
+  "schema": "continuum.gpu-timing-manifest/v2",
+  "source_files": [
+    {
+      "bytes": 378308,
+      "path": "crates/foreplay-render/src/unified_pipeline.rs",
+      "sha256": "a8108d96f0958b0af017939e152cfebb9b8daba3ef21660d72f9a41e83715737"
+    },
+    {
+      "bytes": 59143,
+      "path": "crates/foreplay-player/src/bin/continuum_gpu_timing_proof.rs",
+      "sha256": "727bf76be94dff02463aa1819102218e9050c7d53f70252dda44ff45647567cb"
+    }
+  ]
+}

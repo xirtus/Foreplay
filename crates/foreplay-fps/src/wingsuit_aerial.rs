@@ -776,10 +776,8 @@ impl WingsuitAerialController {
                     self.yaw_rad = horiz.x.atan2(horiz.z);
                 }
                 let flight_pitch = (self.velocity.y / speed).clamp(-1.0, 1.0).asin();
-                self.pitch_rad = (flight_pitch + self.config.polar.optimal_aoa_rad()).clamp(
-                    self.config.max_pitch_down_rad,
-                    self.config.max_pitch_up_rad,
-                );
+                self.pitch_rad = (flight_pitch + self.config.polar.optimal_aoa_rad())
+                    .clamp(self.config.max_pitch_down_rad, self.config.max_pitch_up_rad);
             }
             self.mode = AerialMode::Wingsuit;
             self.wingsuit_deploy_alpha = 0.0;
@@ -812,8 +810,7 @@ impl WingsuitAerialController {
         let speed = v_air.length();
 
         // Quadratic drag tuned to freefall terminal speed (54 m/s belly-to-earth).
-        let drag_k =
-            GRAVITY_MPS2 / (self.config.freefall_terminal_speed_mps.max(10.0).powi(2));
+        let drag_k = GRAVITY_MPS2 / (self.config.freefall_terminal_speed_mps.max(10.0).powi(2));
         let drag_accel = if speed > 1e-4 {
             -v_air * (drag_k * speed)
         } else {
@@ -824,8 +821,8 @@ impl WingsuitAerialController {
         let (sy, cy) = self.yaw_rad.sin_cos();
         let fwd_xz = Vec3::new(sy, 0.0, cy);
         let right_xz = Vec3::new(cy, 0.0, -sy);
-        let track_accel = (fwd_xz * (-pitch_in * 6.0) + right_xz * (roll_in * 5.0))
-            .clamp_length_max(7.5);
+        let track_accel =
+            (fwd_xz * (-pitch_in * 6.0) + right_xz * (roll_in * 5.0)).clamp_length_max(7.5);
 
         let accel = Vec3::new(0.0, -GRAVITY_MPS2, 0.0) + drag_accel + track_accel;
         self.velocity += accel * dt;
@@ -883,7 +880,12 @@ impl WingsuitAerialController {
             dt,
         );
         let target_roll = roll_in * self.config.max_bank_roll_rad;
-        self.roll_rad = approach_exp(self.roll_rad, target_roll, self.config.roll_rate_rad_s * 2.2, dt);
+        self.roll_rad = approach_exp(
+            self.roll_rad,
+            target_roll,
+            self.config.roll_rate_rad_s * 2.2,
+            dt,
+        );
 
         let (forward, wing_right, wing_up) = self.body_basis();
         let v_air = self.velocity - wind_vel;
@@ -929,8 +931,7 @@ impl WingsuitAerialController {
 
             let mass = self.config.pilot_mass_kg.max(10.0);
             let aero_accel = (lift_dir * lift_mag + drag_dir * drag_mag) / mass;
-            let total_accel =
-                Vec3::new(0.0, -GRAVITY_MPS2, 0.0) + aero_accel + sideslip_damping;
+            let total_accel = Vec3::new(0.0, -GRAVITY_MPS2, 0.0) + aero_accel + sideslip_damping;
 
             self.velocity += total_accel * dt;
 
@@ -1015,7 +1016,8 @@ impl WingsuitAerialController {
         let forward_speed = self.config.parachute_cruise_speed_mps
             * (1.0 - 0.55 * self.flare_alpha)
             * (1.0 - 0.35 * pitch_in.clamp(-0.5, 1.0));
-        let target_horiz = fwd_xz * forward_speed.max(1.5) + Vec3::new(wind_vel.x, 0.0, wind_vel.z) * 0.55;
+        let target_horiz =
+            fwd_xz * forward_speed.max(1.5) + Vec3::new(wind_vel.x, 0.0, wind_vel.z) * 0.55;
 
         // Strong high-drag canopy deceleration pulls velocity rapidly toward canopy equilibrium.
         let drag_stiffness_y = 1.8 + 5.2 * self.canopy_deploy_alpha + 2.5 * self.flare_alpha;
@@ -1133,8 +1135,8 @@ impl WingsuitAerialController {
         inflation_shock: f32,
     ) -> AerialCameraAudioCue {
         // Dynamic wide-angle speed-FOV (90° -> 114°).
-        let speed_norm = ((airspeed_mps - 8.0) / (self.config.max_wingsuit_speed_mps - 8.0))
-            .clamp(0.0, 1.0);
+        let speed_norm =
+            ((airspeed_mps - 8.0) / (self.config.max_wingsuit_speed_mps - 8.0)).clamp(0.0, 1.0);
         let grapple_fov_bonus = if self.mode == AerialMode::GrappleBoost {
             0.12
         } else {
@@ -1160,7 +1162,8 @@ impl WingsuitAerialController {
 
         // Smooth camera roll banking.
         let target_roll_deg = self.roll_rad.to_degrees() * 0.72;
-        let camera_roll_deg = approach_exp(self.last_cue.camera_roll_deg, target_roll_deg, 10.0, dt);
+        let camera_roll_deg =
+            approach_exp(self.last_cue.camera_roll_deg, target_roll_deg, 10.0, dt);
 
         // Airframe buffeting vibration near stall, turbulence, or canopy inflation.
         let stall_buffet = if self.mode == AerialMode::Wingsuit {
@@ -1190,7 +1193,8 @@ impl WingsuitAerialController {
         } else {
             0.0
         };
-        let canopy_flap_gain = approach_exp(self.last_cue.canopy_flap_gain, target_canopy, 10.0, dt);
+        let canopy_flap_gain =
+            approach_exp(self.last_cue.canopy_flap_gain, target_canopy, 10.0, dt);
 
         let target_winch = if self.mode == AerialMode::GrappleBoost {
             (0.55 + 0.45 * speed_norm).clamp(0.0, 1.0)
@@ -1374,7 +1378,10 @@ mod tests {
             }
         }
 
-        assert!(climbed, "pulling up out of a high-speed dive must produce positive climb");
+        assert!(
+            climbed,
+            "pulling up out of a high-speed dive must produce positive climb"
+        );
         assert!(
             max_y_after_bottom > min_y_after_pull + 5.0,
             "kinetic energy exchange should gain > 5 m altitude, gained {:.2} m",
@@ -1439,7 +1446,10 @@ mod tests {
             saw_stall_warning |= out.cue.stall_warning;
             max_buffeting = max_buffeting.max(out.cue.buffeting_intensity);
         }
-        assert!(saw_stall_warning, "high-AoA pull-up must trigger stall warning");
+        assert!(
+            saw_stall_warning,
+            "high-AoA pull-up must trigger stall warning"
+        );
         assert!(
             max_buffeting > 0.4,
             "near-stall flight must produce airframe buffeting, got {max_buffeting:.3}"
@@ -1560,8 +1570,14 @@ mod tests {
             (4.3..=5.3).contains(&steady_sink),
             "parachute terminal sink should settle near 4.8 m/s, got {steady_sink:.2}"
         );
-        assert!(fired_in_parachute, "1P weapon firing must work while descending under parachute");
-        assert!(saw_canopy_flap, "canopy flap audio gain must be active under parachute");
+        assert!(
+            fired_in_parachute,
+            "1P weapon firing must work while descending under parachute"
+        );
+        assert!(
+            saw_canopy_flap,
+            "canopy flap audio gain must be active under parachute"
+        );
 
         // Continue descending and pull landing flare once within 8 m of ground until touchdown.
         let mut landed = false;
@@ -1594,7 +1610,10 @@ mod tests {
             "landing flare must slow sink below 1.8 m/s, got {pre_touchdown_sink:.2}"
         );
         assert!(soft, "flared landing must be a soft touchdown");
-        assert!((damage - 0.0).abs() < 1e-6, "flared landing must deal zero damage");
+        assert!(
+            (damage - 0.0).abs() < 1e-6,
+            "flared landing must deal zero damage"
+        );
         assert_eq!(ctrl.mode, AerialMode::Grounded);
     }
 
@@ -1638,7 +1657,10 @@ mod tests {
             }
         }
 
-        assert!(saw_winch_audio, "grapple boost must drive grapple winch audio gain");
+        assert!(
+            saw_winch_audio,
+            "grapple boost must drive grapple winch audio gain"
+        );
         assert!(
             returned_to_wingsuit,
             "grapple must auto-release back into Wingsuit upon reaching anchor clearance"
@@ -1740,7 +1762,8 @@ mod tests {
                         input.roll_input = 0.7;
                     }
                     281 => {
-                        input.grapple_fire_anchor = Some(ctrl.position + Vec3::new(15.0, -5.0, 55.0));
+                        input.grapple_fire_anchor =
+                            Some(ctrl.position + Vec3::new(15.0, -5.0, 55.0));
                     }
                     282..=380 => {
                         input.pitch_input = 0.2;
@@ -1763,7 +1786,10 @@ mod tests {
 
         let run_a = run_choreography();
         let run_b = run_choreography();
-        assert_eq!(run_a, run_b, "120 Hz simulation must be bit-exact across runs");
+        assert_eq!(
+            run_a, run_b,
+            "120 Hz simulation must be bit-exact across runs"
+        );
         assert_ne!(run_a.first(), run_a.last());
     }
 }

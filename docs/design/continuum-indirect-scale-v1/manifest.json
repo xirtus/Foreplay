@@ -1,0 +1,54 @@
+{
+  "evidence_files": [
+    {
+      "bytes": 47308,
+      "path": "receipt.json",
+      "sha256": "ba9b3b7165ce4ab9a043883c4ecde67f2351976f059149687d9ef1f16945e219"
+    },
+    {
+      "bytes": 1823,
+      "path": "capture-off.png",
+      "sha256": "ccb5f3579ec1eddd8f4180f858b1639f12449f0e6e226d5fdd31ec4662e88f73"
+    },
+    {
+      "bytes": 22659,
+      "path": "capture-on.png",
+      "sha256": "722a3a86872cd25c2b1e611b5f0fe7a7dcebca19d83eed693334440316884b9a"
+    },
+    {
+      "bytes": 3317,
+      "path": "capture-on-minus-off.png",
+      "sha256": "701d00dee19d1c403a182089fc61010fa9d2f4fc2732d315d034d109c581b3e1"
+    },
+    {
+      "bytes": 35808,
+      "path": "capture-on-mid.png",
+      "sha256": "d7380545f8f2f22a1e3ce1d8a5e543b33d80cf1fa126fd9b2b051b4e43b484d6"
+    },
+    {
+      "bytes": 1823,
+      "path": "capture-on-final.png",
+      "sha256": "ccb5f3579ec1eddd8f4180f858b1639f12449f0e6e226d5fdd31ec4662e88f73"
+    }
+  ],
+  "generated_by": "continuum_indirect_scale_proof",
+  "note": "README.md is written after the proof run and is intentionally not listed here; every evidence file except receipt/manifest is listed with sha256 + bytes",
+  "schema": "continuum.indirect-scale-manifest/v1",
+  "source_files": [
+    {
+      "bytes": 191836,
+      "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
+      "sha256": "fc9f67c67e199d4ef4525d5170e3b4b5e10b3f16afdfcdbcc66d71b79f8a28bb"
+    },
+    {
+      "bytes": 362006,
+      "path": "crates/foreplay-render/src/unified_pipeline.rs",
+      "sha256": "4a3978dfab35332178e84901fea86511db29afe65944e68a8aa5b8104b714ed7"
+    },
+    {
+      "bytes": 61187,
+      "path": "crates/foreplay-player/src/bin/continuum_indirect_scale_proof.rs",
+      "sha256": "ef741dc51734a4526ed26e4fd68574d188342c757cebccb1a87633200c288b23"
+    }
+  ]
+}

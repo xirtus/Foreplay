@@ -34,7 +34,7 @@ use bevy_math::{Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
 use crate::pcg::CatmullRomSpline3D;
-use crate::pcg_graph::PcgPoint;
+use crate::pcg_graph::{PcgPoint, PolylineXzSpatialGrid};
 
 /// Maximum assembly transforms per expanded batch matching UE 5.9
 /// `NANITE_HIERARCHY_MAX_ASSEMBLY_TRANSFORMS` (`(1 << 16) - 1`).
@@ -61,7 +61,9 @@ fn smoothstep_cubic(t: f32) -> f32 {
 
 #[inline]
 fn mix_part_seed(parent_seed: u64, depth: usize, part_index: usize) -> u64 {
-    let d = (depth as u64).wrapping_add(1).wrapping_mul(0xD6E8_FEB8_6659_FD93);
+    let d = (depth as u64)
+        .wrapping_add(1)
+        .wrapping_mul(0xD6E8_FEB8_6659_FD93);
     let p = (part_index as u64)
         .wrapping_add(1)
         .wrapping_mul(0xA5A3_564E_27F8_862D);
@@ -270,8 +272,8 @@ impl ClimateNiche {
     /// Computes normalized squared Mahalanobis-like distance in 4D climate space.
     #[must_use]
     pub fn normalized_distance_sq(&self, sample: ClimateSample) -> f32 {
-        let dt = (sample.temperature - self.target_temperature)
-            / self.temperature_tolerance.max(1e-4);
+        let dt =
+            (sample.temperature - self.target_temperature) / self.temperature_tolerance.max(1e-4);
         let dm = (sample.moisture - self.target_moisture) / self.moisture_tolerance.max(1e-4);
         let da = (sample.altitude - self.target_altitude) / self.altitude_tolerance.max(1e-4);
         let dv = (sample.volcanic_ash - self.target_volcanic_ash)
@@ -813,21 +815,33 @@ impl NaniteAssemblyPrefab {
                     "CoralStonePlinth",
                     2001,
                     0,
-                    AssemblyTransform::from_trs(Vec3::new(0.0, 0.25, 0.0), Quat::IDENTITY, Vec3::ONE),
+                    AssemblyTransform::from_trs(
+                        Vec3::new(0.0, 0.25, 0.0),
+                        Quat::IDENTITY,
+                        Vec3::ONE,
+                    ),
                     210.0,
                 ),
                 NaniteAssemblyPart::leaf(
                     "FlutedShaft",
                     2002,
                     0,
-                    AssemblyTransform::from_trs(Vec3::new(0.0, 2.1, 0.0), Quat::IDENTITY, Vec3::ONE),
+                    AssemblyTransform::from_trs(
+                        Vec3::new(0.0, 2.1, 0.0),
+                        Quat::IDENTITY,
+                        Vec3::ONE,
+                    ),
                     210.0,
                 ),
                 NaniteAssemblyPart::leaf(
                     "DoricCapital",
                     2003,
                     1,
-                    AssemblyTransform::from_trs(Vec3::new(0.0, 3.85, 0.0), Quat::IDENTITY, Vec3::ONE),
+                    AssemblyTransform::from_trs(
+                        Vec3::new(0.0, 3.85, 0.0),
+                        Quat::IDENTITY,
+                        Vec3::ONE,
+                    ),
                     175.0,
                 ),
                 NaniteAssemblyPart::leaf(
@@ -858,6 +872,200 @@ impl NaniteAssemblyPrefab {
             ],
         }
     }
+
+    /// Built-in `"BotanicalOakCanopy"` preset (trunk, spreading bough crown, root-flare moss,
+    /// and understory fern skirt).
+    #[must_use]
+    pub fn botanical_oak_canopy() -> Self {
+        Self {
+            assembly_id: "BotanicalOakCanopy".into(),
+            default_lod_max_distance: 260.0,
+            parts: vec![
+                NaniteAssemblyPart::leaf(
+                    "OakBarkSkeleton",
+                    4001,
+                    0,
+                    AssemblyTransform::IDENTITY,
+                    280.0,
+                ),
+                NaniteAssemblyPart::leaf(
+                    "OakLeafCanopy",
+                    4002,
+                    1,
+                    AssemblyTransform::from_trs(
+                        Vec3::new(0.0, 4.2, 0.0),
+                        Quat::IDENTITY,
+                        Vec3::ONE,
+                    ),
+                    240.0,
+                ),
+                NaniteAssemblyPart {
+                    spawn_probability: 0.85,
+                    jitter_yaw_rad: std::f32::consts::TAU,
+                    jitter_scale_range: [0.75, 1.3],
+                    ..NaniteAssemblyPart::sub_assembly(
+                        "RootCollarUnderstory",
+                        "UnderstoryFernCluster",
+                        AssemblyTransform::from_trs(
+                            Vec3::new(0.65, 0.0, 0.45),
+                            Quat::IDENTITY,
+                            Vec3::splat(0.8),
+                        ),
+                    )
+                },
+            ],
+        }
+    }
+
+    /// Built-in `"BotanicalAlpinePine"` preset (conifer trunk, snow-shedding whorls, 3-rib needle sprays).
+    #[must_use]
+    pub fn botanical_alpine_pine() -> Self {
+        Self {
+            assembly_id: "BotanicalAlpinePine".into(),
+            default_lod_max_distance: 300.0,
+            parts: vec![
+                NaniteAssemblyPart::leaf(
+                    "PineBarkTrunk",
+                    4011,
+                    0,
+                    AssemblyTransform::IDENTITY,
+                    320.0,
+                ),
+                NaniteAssemblyPart::leaf(
+                    "PineNeedleSprayCrown",
+                    4012,
+                    1,
+                    AssemblyTransform::from_trs(
+                        Vec3::new(0.0, 2.0, 0.0),
+                        Quat::IDENTITY,
+                        Vec3::ONE,
+                    ),
+                    260.0,
+                ),
+                NaniteAssemblyPart {
+                    spawn_probability: 0.7,
+                    jitter_yaw_rad: std::f32::consts::TAU,
+                    jitter_scale_range: [0.7, 1.2],
+                    ..NaniteAssemblyPart::leaf(
+                        "PineConesAndNeedleLitter",
+                        4013,
+                        2,
+                        AssemblyTransform::from_trs(
+                            Vec3::new(0.0, 0.05, 0.0),
+                            Quat::IDENTITY,
+                            Vec3::splat(1.1),
+                        ),
+                        65.0,
+                    )
+                },
+            ],
+        }
+    }
+
+    /// Built-in `"BotanicalCoastalPalm"` preset (curved fibrous trunk + pinnate frond rosette).
+    #[must_use]
+    pub fn botanical_coastal_palm() -> Self {
+        Self {
+            assembly_id: "BotanicalCoastalPalm".into(),
+            default_lod_max_distance: 250.0,
+            parts: vec![
+                NaniteAssemblyPart::leaf(
+                    "PalmRingedTrunk",
+                    4021,
+                    0,
+                    AssemblyTransform::IDENTITY,
+                    260.0,
+                ),
+                NaniteAssemblyPart::leaf(
+                    "PalmPinnateFrondRosette",
+                    4022,
+                    1,
+                    AssemblyTransform::from_trs(
+                        Vec3::new(0.0, 8.8, 0.0),
+                        Quat::IDENTITY,
+                        Vec3::ONE,
+                    ),
+                    230.0,
+                ),
+            ],
+        }
+    }
+
+    /// Built-in `"UnderstoryFernCluster"` preset (multi-frond forest-floor fern rosette + moss patch).
+    #[must_use]
+    pub fn understory_fern_cluster() -> Self {
+        Self {
+            assembly_id: "UnderstoryFernCluster".into(),
+            default_lod_max_distance: 90.0,
+            parts: vec![
+                NaniteAssemblyPart {
+                    jitter_yaw_rad: std::f32::consts::TAU,
+                    jitter_scale_range: [0.8, 1.25],
+                    ..NaniteAssemblyPart::leaf(
+                        "FernFrondRosette",
+                        4031,
+                        0,
+                        AssemblyTransform::IDENTITY,
+                        90.0,
+                    )
+                },
+                NaniteAssemblyPart {
+                    spawn_probability: 0.65,
+                    jitter_yaw_rad: std::f32::consts::TAU,
+                    jitter_scale_range: [0.6, 1.15],
+                    ..NaniteAssemblyPart::leaf(
+                        "ForestFloorMossMat",
+                        4032,
+                        1,
+                        AssemblyTransform::from_trs(
+                            Vec3::new(0.15, 0.02, -0.1),
+                            Quat::IDENTITY,
+                            Vec3::splat(0.9),
+                        ),
+                        55.0,
+                    )
+                },
+            ],
+        }
+    }
+
+    /// Built-in `"RiparianReedCluster"` preset (wetland reeds, cattails, and shoreline moss).
+    #[must_use]
+    pub fn riparian_reed_cluster() -> Self {
+        Self {
+            assembly_id: "RiparianReedCluster".into(),
+            default_lod_max_distance: 85.0,
+            parts: vec![
+                NaniteAssemblyPart {
+                    jitter_yaw_rad: std::f32::consts::TAU,
+                    jitter_scale_range: [0.75, 1.3],
+                    ..NaniteAssemblyPart::leaf(
+                        "RiparianReedStalks",
+                        4041,
+                        0,
+                        AssemblyTransform::IDENTITY,
+                        85.0,
+                    )
+                },
+                NaniteAssemblyPart {
+                    spawn_probability: 0.55,
+                    jitter_yaw_rad: std::f32::consts::TAU,
+                    jitter_scale_range: [0.7, 1.2],
+                    ..NaniteAssemblyPart::leaf(
+                        "CattailInflorescence",
+                        4042,
+                        1,
+                        AssemblyTransform::from_trs(
+                            Vec3::new(-0.18, 0.0, 0.14),
+                            Quat::IDENTITY,
+                            Vec3::splat(0.95),
+                        ),
+                        70.0,
+                    )
+                },
+            ],
+        }
+    }
 }
 
 /// Catalog of named [`NaniteAssemblyPrefab`] definitions.
@@ -873,13 +1081,31 @@ impl NaniteAssemblyCatalog {
         Self::default()
     }
 
-    /// Creates a catalog pre-loaded with `"CliffOutcropAssembly"` and `"ColonialArcadePillar"`.
+    /// Creates a catalog pre-loaded with architectural, cliff, and botanical tree/understory presets.
     #[must_use]
     pub fn with_default_presets() -> Self {
         let mut catalog = Self::new();
         catalog.register(NaniteAssemblyPrefab::cliff_outcrop_assembly());
         catalog.register(NaniteAssemblyPrefab::colonial_arcade_pillar());
+        catalog.register_botanical_presets();
         catalog
+    }
+
+    /// Creates a catalog pre-loaded with botanical tree and understory presets.
+    #[must_use]
+    pub fn with_botanical_presets() -> Self {
+        let mut catalog = Self::new();
+        catalog.register_botanical_presets();
+        catalog
+    }
+
+    /// Registers all built-in botanical tree and understory assembly presets.
+    pub fn register_botanical_presets(&mut self) {
+        self.register(NaniteAssemblyPrefab::botanical_oak_canopy());
+        self.register(NaniteAssemblyPrefab::botanical_alpine_pine());
+        self.register(NaniteAssemblyPrefab::botanical_coastal_palm());
+        self.register(NaniteAssemblyPrefab::understory_fern_cluster());
+        self.register(NaniteAssemblyPrefab::riparian_reed_cluster());
     }
 
     /// Registers or replaces a prefab by its `assembly_id`.
@@ -1291,6 +1517,7 @@ pub struct PcgWaterRiverSampler {
     node_meta: Vec<WaterSplineNodeMeta>,
     pub config: WaterClassificationConfig,
     samples: Vec<RiverPolylineSample>,
+    spatial_grid: PolylineXzSpatialGrid,
 }
 
 impl PcgWaterRiverSampler {
@@ -1314,12 +1541,19 @@ impl PcgWaterRiverSampler {
 
         let spline = CatmullRomSpline3D::new(control_points, is_closed);
         let samples = Self::build_samples(&spline, &node_meta, is_closed, config.sample_step_m);
+        let segments: Vec<(Vec3, Vec3)> = samples
+            .windows(2)
+            .map(|w| (w[0].position, w[1].position))
+            .collect();
+        let grid_cell = config.wetness_falloff_distance_m.max(4.0);
+        let spatial_grid = PolylineXzSpatialGrid::from_segments(segments, grid_cell);
 
         Self {
             spline,
             node_meta,
             config,
             samples,
+            spatial_grid,
         }
     }
 
@@ -1465,50 +1699,14 @@ impl PcgWaterRiverSampler {
     }
 
     fn project_onto_river(&self, p: Vec3) -> (f32, f32, Vec3, WaterSplineNodeMeta) {
-        let mut best_dist_sq = f32::INFINITY;
-        let mut best_seg_idx = 0_usize;
-        let mut best_t = 0.0_f32;
-
-        for (seg_idx, pair) in self.samples.windows(2).enumerate() {
-            let a = pair[0].position;
-            let b = pair[1].position;
-            let (t, d_sq) = if self.config.use_2d_xz_distance {
-                let abx = b.x - a.x;
-                let abz = b.z - a.z;
-                let len_sq = abx * abx + abz * abz;
-                let t = if len_sq > 1e-8 {
-                    (((p.x - a.x) * abx + (p.z - a.z) * abz) / len_sq).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                let dx = p.x - (a.x + abx * t);
-                let dz = p.z - (a.z + abz * t);
-                (t, dx * dx + dz * dz)
-            } else {
-                let ab = b - a;
-                let len_sq = ab.length_squared();
-                let t = if len_sq > 1e-8 {
-                    ((p - a).dot(ab) / len_sq).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                (t, p.distance_squared(a + ab * t))
-            };
-
-            if d_sq < best_dist_sq {
-                best_dist_sq = d_sq;
-                best_seg_idx = seg_idx;
-                best_t = t;
-            }
-        }
+        let (best_seg_idx, best_t, best_dist_sq) = self
+            .spatial_grid
+            .nearest_segment(p, self.config.use_2d_xz_distance);
 
         let s0 = self.samples[best_seg_idx];
         let s1 = self.samples[best_seg_idx + 1];
         let arc_dist = s0.arc_distance + (s1.arc_distance - s0.arc_distance) * best_t;
-        let tangent = s0
-            .tangent
-            .lerp(s1.tangent, best_t)
-            .normalize_or(s0.tangent);
+        let tangent = s0.tangent.lerp(s1.tangent, best_t).normalize_or(s0.tangent);
         let meta = WaterSplineNodeMeta::lerp(s0.meta, s1.meta, best_t);
 
         (best_dist_sq.sqrt(), arc_dist, tangent, meta)
@@ -1769,6 +1967,7 @@ pub struct ProceduralRiverGenerator {
     stations: Vec<RiverCrossSectionStation>,
     plunge_pool_anchors: Vec<PlungePoolAnchor>,
     crossing_candidates: Vec<RiverCrossingCandidate>,
+    spatial_grid: PolylineXzSpatialGrid,
 }
 
 impl ProceduralRiverGenerator {
@@ -1795,6 +1994,10 @@ impl ProceduralRiverGenerator {
         let stations = Self::sample_stations(&spline, &node_meta, is_closed, &config);
         let plunge_pool_anchors = Self::detect_plunge_pools(&stations, &config);
         let crossing_candidates = Self::detect_crossings(&stations, &config);
+        let segments: Vec<(Vec3, Vec3)> =
+            stations.windows(2).map(|w| (w[0].pos, w[1].pos)).collect();
+        let spatial_grid =
+            PolylineXzSpatialGrid::from_segments(segments, config.bank_shoulder_width_m.max(4.0));
 
         Self {
             spline,
@@ -1803,6 +2006,7 @@ impl ProceduralRiverGenerator {
             stations,
             plunge_pool_anchors,
             crossing_candidates,
+            spatial_grid,
         }
     }
 
@@ -1820,10 +2024,7 @@ impl ProceduralRiverGenerator {
 
     /// Constructs a [`ProceduralRiverGenerator`] directly from an existing [`PcgWaterRiverSampler`].
     #[must_use]
-    pub fn from_sampler(
-        sampler: &PcgWaterRiverSampler,
-        config: ProceduralRiverConfig,
-    ) -> Self {
+    pub fn from_sampler(sampler: &PcgWaterRiverSampler, config: ProceduralRiverConfig) -> Self {
         Self::new(
             sampler.spline.control_points.clone(),
             sampler.node_meta.clone(),
@@ -1834,7 +2035,10 @@ impl ProceduralRiverGenerator {
 
     /// Creates a [`PcgWaterRiverSampler`] sharing the exact same river spline and node metadata.
     #[must_use]
-    pub fn to_water_sampler(&self, water_config: WaterClassificationConfig) -> PcgWaterRiverSampler {
+    pub fn to_water_sampler(
+        &self,
+        water_config: WaterClassificationConfig,
+    ) -> PcgWaterRiverSampler {
         PcgWaterRiverSampler::new(
             self.spline.control_points.clone(),
             self.node_meta.clone(),
@@ -1904,30 +2108,9 @@ impl ProceduralRiverGenerator {
             };
         }
 
-        let mut best_dist_sq = f32::INFINITY;
-        let mut best_seg_idx = 0_usize;
-        let mut best_t = 0.0_f32;
-
-        for (seg_idx, pair) in self.stations.windows(2).enumerate() {
-            let a = pair[0].pos;
-            let b = pair[1].pos;
-            let abx = b.x - a.x;
-            let abz = b.z - a.z;
-            let len_sq = abx * abx + abz * abz;
-            let t = if len_sq > 1e-8 {
-                (((x - a.x) * abx + (z - a.z) * abz) / len_sq).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let dx = x - (a.x + abx * t);
-            let dz = z - (a.z + abz * t);
-            let d_sq = dx * dx + dz * dz;
-            if d_sq < best_dist_sq {
-                best_dist_sq = d_sq;
-                best_seg_idx = seg_idx;
-                best_t = t;
-            }
-        }
+        let (best_seg_idx, best_t, best_dist_sq) = self
+            .spatial_grid
+            .nearest_segment(Vec3::new(x, 0.0, z), true);
 
         let s0 = self.stations[best_seg_idx];
         let s1 = self.stations[best_seg_idx + 1];
@@ -2077,7 +2260,8 @@ impl ProceduralRiverGenerator {
 
             let longitudinal_slope = -tangent.y;
             let effective_speed = if longitudinal_slope > 0.0 {
-                meta.flow_speed.max(meta.flow_speed + longitudinal_slope * 6.0)
+                meta.flow_speed
+                    .max(meta.flow_speed + longitudinal_slope * 6.0)
             } else {
                 meta.flow_speed
             };
@@ -2464,7 +2648,12 @@ mod tests {
         for (&group_id, bucket) in &batch_a.buckets {
             assert_eq!(bucket.meshlet_group_id, group_id);
             assert_eq!(bucket.instance_count as usize, bucket.instances.len());
-            assert!(bucket.instances.iter().all(|i| i.meshlet_group_id == group_id));
+            assert!(
+                bucket
+                    .instances
+                    .iter()
+                    .all(|i| i.meshlet_group_id == group_id)
+            );
         }
 
         // Verify TRS composition & scaled LOD distance on the bastion cornerstone from point 0 (scale 2.0).
@@ -2513,7 +2702,8 @@ mod tests {
             PcgPoint::default(),
             "CyclicA",
         )];
-        let batch = expand_nanite_assemblies(&placements, &catalog, &AssemblyExpansionConfig::default());
+        let batch =
+            expand_nanite_assemblies(&placements, &catalog, &AssemblyExpansionConfig::default());
         assert_eq!(batch.total_instances, 2);
         assert_eq!(batch.instances_for_group(77).len(), 1);
         assert_eq!(batch.instances_for_group(78).len(), 1);
@@ -2536,11 +2726,15 @@ mod tests {
             align_to_normal: true,
             assembly_id: "CyclicA".into(),
         };
-        let aligned = expand_nanite_assemblies(&[sloped], &catalog, &AssemblyExpansionConfig::default());
+        let aligned =
+            expand_nanite_assemblies(&[sloped], &catalog, &AssemblyExpansionConfig::default());
         let inst = &aligned.instances_for_group(77)[0];
         let mat = inst.world_transform.to_mat4();
         assert!((mat.transform_point3(Vec3::ZERO) - Vec3::new(1.0, 2.0, 3.0)).length() < 1e-4);
-        assert!((inst.world_transform.rotation * Vec3::Y).dot(Vec3::new(0.0, 1.0, 1.0).normalize()) > 0.99);
+        assert!(
+            (inst.world_transform.rotation * Vec3::Y).dot(Vec3::new(0.0, 1.0, 1.0).normalize())
+                > 0.99
+        );
     }
 
     #[test]
@@ -2673,12 +2867,12 @@ mod tests {
     #[test]
     fn procedural_river_detects_waterfall_plunge_pools_and_shallow_narrows_crossings() {
         let control_points = vec![
-            Vec3::new(0.0, 20.0, 0.0),   // 0: Shallow narrow upper plateau (SteppingStones)
-            Vec3::new(22.0, 19.6, 0.0),  // 1: Lip approaching waterfall
-            Vec3::new(34.0, 4.0, 0.0),   // 2: Steep waterfall cliff drop!
-            Vec3::new(48.0, 1.0, 0.0),   // 3: Whitewater rapids plunge-pool runout
-            Vec3::new(72.0, 0.8, 0.0),   // 4: Deep wide valley pool (no crossing)
-            Vec3::new(98.0, 0.4, 0.0),   // 5: Shallow medium narrows (TimberBridge)
+            Vec3::new(0.0, 20.0, 0.0), // 0: Shallow narrow upper plateau (SteppingStones)
+            Vec3::new(22.0, 19.6, 0.0), // 1: Lip approaching waterfall
+            Vec3::new(34.0, 4.0, 0.0), // 2: Steep waterfall cliff drop!
+            Vec3::new(48.0, 1.0, 0.0), // 3: Whitewater rapids plunge-pool runout
+            Vec3::new(72.0, 0.8, 0.0), // 4: Deep wide valley pool (no crossing)
+            Vec3::new(98.0, 0.4, 0.0), // 5: Shallow medium narrows (TimberBridge)
         ];
         let node_meta = vec![
             WaterSplineNodeMeta {
@@ -2730,15 +2924,21 @@ mod tests {
 
         assert!(!river.stations().is_empty());
         assert!(
-            !river.stations_of_kind(RiverSegmentKind::CalmFlow).is_empty(),
+            !river
+                .stations_of_kind(RiverSegmentKind::CalmFlow)
+                .is_empty(),
             "expected CalmFlow stations"
         );
         assert!(
-            !river.stations_of_kind(RiverSegmentKind::WhitewaterRapids).is_empty(),
+            !river
+                .stations_of_kind(RiverSegmentKind::WhitewaterRapids)
+                .is_empty(),
             "expected WhitewaterRapids stations"
         );
         assert!(
-            !river.stations_of_kind(RiverSegmentKind::WaterfallDrop).is_empty(),
+            !river
+                .stations_of_kind(RiverSegmentKind::WaterfallDrop)
+                .is_empty(),
             "expected WaterfallDrop stations"
         );
 
@@ -2758,8 +2958,16 @@ mod tests {
             "expected both upper and lower crossing candidates, got {}",
             crossings.len()
         );
-        assert!(crossings.iter().any(|c| c.kind == RiverCrossingKind::SteppingStones));
-        assert!(crossings.iter().any(|c| c.kind == RiverCrossingKind::TimberBridge));
+        assert!(
+            crossings
+                .iter()
+                .any(|c| c.kind == RiverCrossingKind::SteppingStones)
+        );
+        assert!(
+            crossings
+                .iter()
+                .any(|c| c.kind == RiverCrossingKind::TimberBridge)
+        );
         for c in crossings {
             assert!(c.depth_m <= cfg.crossing_max_depth_m);
             assert!(c.width_m <= cfg.crossing_max_width_m);
@@ -2838,5 +3046,35 @@ mod tests {
         // Row 2 (z = 0.0) is centerline -> carved down to 7.0; Row 0 (z = -4.0) is r = 0.8 -> carved < 10.0.
         assert!(grid[2 * 5 + 1] < 7.1);
         assert!(grid[1] < 10.0);
+    }
+
+    #[test]
+    fn botanical_nanite_assembly_catalog_presets_expand_cleanly() {
+        let catalog = NaniteAssemblyCatalog::with_botanical_presets();
+        let ids = [
+            "BotanicalOakCanopy",
+            "BotanicalAlpinePine",
+            "BotanicalCoastalPalm",
+            "UnderstoryFernCluster",
+            "RiparianReedCluster",
+        ];
+        let placements: Vec<AssemblyScatterPlacement> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, &id)| {
+                AssemblyScatterPlacement::from_pcg_point(
+                    PcgPoint {
+                        position: Vec3::new(i as f32 * 12.0, 0.0, 0.0),
+                        seed: 100 + i as u64,
+                        ..Default::default()
+                    },
+                    id,
+                )
+            })
+            .collect();
+        let batch =
+            expand_nanite_assemblies(&placements, &catalog, &AssemblyExpansionConfig::default());
+        assert_eq!(batch.skipped_points, 0);
+        assert!(batch.total_instances >= 8);
     }
 }

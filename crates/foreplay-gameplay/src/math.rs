@@ -132,6 +132,10 @@ impl Digest {
 pub fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> (f32, f32) {
     let ab = b - a;
     let l2 = ab.length_squared();
-    let t = if l2 > 1e-9 { ((p - a).dot(ab) / l2).clamp(0.0, 1.0) } else { 0.0 };
+    let t = if l2 > 1e-9 {
+        ((p - a).dot(ab) / l2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     ((a + ab * t).distance(p), t)
 }

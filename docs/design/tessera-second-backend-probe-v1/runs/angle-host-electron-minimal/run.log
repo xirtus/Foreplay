@@ -1,0 +1,386 @@
+$ angle-host-electron-minimal: ['/tmp/foreplay-tessera-second-backend-target/release/tessera-second-backend-probe', '--out', '/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/tessera-second-backend-probe-v1/runs/angle-host-electron-minimal', '--label', 'angle-host-electron-minimal', '--backend', 'gl', '--skip-dag']
+# cwd=/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine started=2026-12-22T12:43:09Z
+# env VK_DRIVER_FILES=None
+# env VK_ICD_FILENAMES=None
+# env VK_LOADER_DRIVERS_SELECT=None
+# env DYLD_LIBRARY_PATH='/Applications/VidBee.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Libraries'
+# env DYLD_FALLBACK_LIBRARY_PATH=None
+# env WGPU_BACKEND=None
+# env WGPU_ADAPTER_NAME=None
+
+== probe backend: gl
+[probe-log DEBUG wgpu_hal::gles::egl] Client extensions: [
+    "EGL_EXT_client_extensions",
+    "EGL_EXT_device_query",
+    "EGL_EXT_platform_base",
+    "EGL_ANGLE_platform_angle",
+    "EGL_ANGLE_platform_angle_device_type_swiftshader",
+    "EGL_ANGLE_platform_angle_opengl",
+    "EGL_ANGLE_platform_angle_vulkan",
+    "EGL_ANGLE_platform_angle_vulkan_device_uuid",
+    "EGL_ANGLE_platform_angle_metal",
+    "EGL_ANGLE_platform_device_context_volatile_cgl",
+    "EGL_ANGLE_platform_angle_device_id",
+    "EGL_KHR_client_get_all_proc_addresses",
+    "EGL_KHR_debug",
+    "EGL_ANGLE_feature_control",
+    "EGL_ANGLE_display_power_preference",
+    "EGL_ANGLE_no_error",
+]
+[probe-log DEBUG wgpu_hal::gles::egl] No (or unknown) windowing system (None, Some(Instance(Dynamic(Library@0x7a45d320)))) and EGL_MESA_platform_surfaceless not available. Using default platform
+[probe-log DEBUG wgpu_hal::gles::egl] Display vendor "Google Inc. (Apple)", version (1, 5)
+[probe-log DEBUG wgpu_hal::gles::egl] Display extensions: [
+    "EGL_KHR_create_context",
+    "EGL_KHR_get_all_proc_addresses",
+    "EGL_ANGLE_create_context_webgl_compatibility",
+    "EGL_CHROMIUM_create_context_bind_generates_resource",
+    "EGL_EXT_pixel_format_float",
+    "EGL_KHR_surfaceless_context",
+    "EGL_ANGLE_display_texture_share_group",
+    "EGL_ANGLE_display_semaphore_share_group",
+    "EGL_ANGLE_create_context_client_arrays",
+    "EGL_ANGLE_program_cache_control",
+    "EGL_ANGLE_robust_resource_initialization",
+    "EGL_ANGLE_iosurface_client_buffer",
+    "EGL_ANGLE_create_context_extensions_enabled",
+    "EGL_ANDROID_blob_cache",
+    "EGL_ANDROID_recordable",
+    "EGL_ANGLE_wait_until_work_scheduled",
+    "EGL_ANGLE_create_context_backwards_compatible",
+    "EGL_KHR_create_context_no_error",
+    "EGL_KHR_reusable_sync",
+    "EGL_ANGLE_memory_usage_report",
+]
+[probe-log DEBUG wgpu_hal::gles::egl] 	EGL surface: +srgb
+[probe-log DEBUG wgpu_hal::gles::egl] 	Trying native-render
+[probe-log DEBUG wgpu_hal::gles::egl] 	EGL context: +robust access
+[probe-log DEBUG wgpu_hal::gles::egl] 	EGL context: +surfaceless
+[probe-log DEBUG wgpu_core::instance] Instance::new: created Gl backend
+[probe-log DEBUG wgpu_hal::gles::adapter] Vendor: Google Inc. (Apple)
+[probe-log DEBUG wgpu_hal::gles::adapter] Renderer: ANGLE (Apple, Apple M5, OpenGL 4.1 Metal - 91.7)
+[probe-log DEBUG wgpu_hal::gles::adapter] Version: OpenGL ES 3.0.0 (ANGLE 2.1.25848 git hash: 59f3324df832)
+[probe-log DEBUG wgpu_hal::gles::adapter] SL version: OpenGL ES GLSL ES 3.00 (ANGLE 2.1.25848 git hash: 59f3324df832)
+[probe-log DEBUG wgpu_hal::gles::adapter] Supported GL Extensions: {
+    "GL_ANGLE_texture_multisample",
+    "GL_EXT_draw_elements_base_vertex",
+    "GL_NV_pack_subimage",
+    "GL_ANGLE_memory_size",
+    "GL_EXT_blend_minmax",
+    "GL_OES_standard_derivatives",
+    "GL_ANGLE_provoking_vertex",
+    "GL_EXT_texture_norm16",
+    "GL_EXT_draw_buffers",
+    "GL_OES_texture_half_float",
+    "GL_OES_vertex_array_object",
+    "GL_APPLE_clip_distance",
+    "GL_EXT_frag_depth",
+    "GL_NV_fence",
+    "GL_OES_mapbuffer",
+    "GL_EXT_draw_buffers_indexed",
+    "GL_OES_depth24",
+    "GL_ANGLE_clip_cull_distance",
+    "GL_ANGLE_texture_compression_dxt3",
+    "GL_ANGLE_get_serialized_context_string",
+    "GL_ANGLE_translated_shader_source",
+    "GL_EXT_render_snorm",
+    "GL_NV_shader_noperspective_interpolation",
+    "GL_ANGLE_robust_client_memory",
+    "GL_OES_depth32",
+    "GL_EXT_texture_sRGB_decode",
+    "GL_EXT_float_blend",
+    "GL_EXT_instanced_arrays",
+    "GL_ANGLE_framebuffer_blit",
+    "GL_CHROMIUM_copy_texture",
+    "GL_ANGLE_program_cache_control",
+    "GL_ANGLE_logic_op",
+    "GL_ANGLE_depth_texture",
+    "GL_ANGLE_get_tex_level_parameter",
+    "GL_ANGLE_texture_external_update",
+    "GL_ARM_rgba8",
+    "GL_EXT_blend_func_extended",
+    "GL_ANGLE_texture_compression_dxt5",
+    "GL_EXT_color_buffer_half_float",
+    "GL_EXT_map_buffer_range",
+    "GL_EXT_multisample_compatibility",
+    "GL_EXT_sRGB",
+    "GL_EXT_texture_compression_rgtc",
+    "GL_EXT_texture_filter_anisotropic",
+    "GL_EXT_texture_format_BGRA8888",
+    "GL_EXT_sRGB_write_control",
+    "GL_EXT_occlusion_query_boolean",
+    "GL_ANGLE_program_binary_readiness_query",
+    "GL_OES_depth_texture",
+    "GL_EXT_texture_border_clamp",
+    "GL_EXT_texture_compression_dxt1",
+    "GL_NV_pixel_buffer_object",
+    "GL_ANGLE_client_arrays",
+    "GL_EXT_texture_rg",
+    "GL_OES_draw_elements_base_vertex",
+    "GL_EXT_shader_texture_lod",
+    "GL_ANGLE_framebuffer_multisample",
+    "GL_ANGLE_renderability_validation",
+    "GL_EXT_debug_marker",
+    "GL_EXT_shadow_samplers",
+    "GL_EXT_texture_mirror_clamp_to_edge",
+    "GL_OES_required_internalformat",
+    "GL_EXT_texture_type_2_10_10_10_REV",
+    "GL_NV_read_depth",
+    "GL_EXT_color_buffer_float",
+    "GL_EXT_disjoint_timer_query",
+    "GL_OES_fbo_render_mipmap",
+    "GL_ANGLE_request_extension",
+    "GL_EXT_texture_compression_s3tc_srgb",
+    "GL_EXT_read_format_bgra",
+    "GL_OES_draw_buffers_indexed",
+    "GL_CHROMIUM_bind_uniform_location",
+    "GL_OES_element_index_uint",
+    "GL_OES_surfaceless_context",
+    "GL_ANGLE_instanced_arrays",
+    "GL_OES_texture_border_clamp",
+    "GL_OES_texture_float",
+    "GL_OES_texture_half_float_linear",
+    "GL_NV_depth_buffer_float2",
+    "GL_NV_framebuffer_blit",
+    "GL_CHROMIUM_lose_context",
+    "GL_OES_texture_cube_map_array",
+    "GL_OES_texture_npot",
+    "GL_OES_packed_depth_stencil",
+    "GL_EXT_texture_storage",
+    "GL_NV_polygon_mode",
+    "GL_ANGLE_polygon_mode",
+    "GL_EXT_depth_clamp",
+    "GL_EXT_unpack_subimage",
+    "GL_NV_read_stencil",
+    "GL_OES_texture_3D",
+    "GL_EXT_debug_label",
+    "GL_ANGLE_texture_rectangle",
+    "GL_ANGLE_base_vertex_base_instance_shader_builtin",
+    "GL_CHROMIUM_bind_generates_resource",
+    "GL_EXT_texture_cube_map_array",
+    "GL_AMD_performance_monitor",
+    "GL_ANGLE_blob_cache",
+    "GL_KHR_debug",
+    "GL_OES_rgb8_rgba8",
+    "GL_OES_texture_float_linear",
+}
+[probe-log DEBUG wgpu_core::instance] Adapter AdapterInfo { name: "ANGLE (Apple, Apple M5, OpenGL 4.1 Metal - 91.7)", vendor: 4203, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "OpenGL ES 3.0.0 (ANGLE 2.1.25848 git hash: 59f3324df832)", backend: Gl, subgroup_min_size: 4, subgroup_max_size: 128, transient_saves_memory: None, limit_bucket: None }
+[probe-log DEBUG wgpu_hal::gles::adapter] Vendor: Google Inc. (Apple)
+[probe-log DEBUG wgpu_hal::gles::adapter] Renderer: ANGLE (Apple, Apple M5, OpenGL 4.1 Metal - 91.7)
+[probe-log DEBUG wgpu_hal::gles::adapter] Version: OpenGL ES 3.0.0 (ANGLE 2.1.25848 git hash: 59f3324df832)
+[probe-log DEBUG wgpu_hal::gles::adapter] SL version: OpenGL ES GLSL ES 3.00 (ANGLE 2.1.25848 git hash: 59f3324df832)
+[probe-log DEBUG wgpu_hal::gles::adapter] Supported GL Extensions: {
+    "GL_ANGLE_robust_client_memory",
+    "GL_EXT_texture_mirror_clamp_to_edge",
+    "GL_EXT_unpack_subimage",
+    "GL_EXT_shadow_samplers",
+    "GL_EXT_debug_label",
+    "GL_NV_read_stencil",
+    "GL_EXT_blend_func_extended",
+    "GL_ANGLE_translated_shader_source",
+    "GL_OES_depth_texture",
+    "GL_OES_rgb8_rgba8",
+    "GL_ANGLE_texture_external_update",
+    "GL_EXT_color_buffer_half_float",
+    "GL_ANGLE_depth_texture",
+    "GL_ANGLE_program_binary_readiness_query",
+    "GL_ANGLE_provoking_vertex",
+    "GL_EXT_texture_sRGB_decode",
+    "GL_OES_texture_cube_map_array",
+    "GL_ANGLE_blob_cache",
+    "GL_ANGLE_polygon_mode",
+    "GL_EXT_blend_minmax",
+    "GL_EXT_disjoint_timer_query",
+    "GL_EXT_texture_format_BGRA8888",
+    "GL_OES_mapbuffer",
+    "GL_ANGLE_memory_size",
+    "GL_ANGLE_texture_multisample",
+    "GL_EXT_texture_compression_rgtc",
+    "GL_EXT_texture_compression_s3tc_srgb",
+    "GL_EXT_texture_cube_map_array",
+    "GL_EXT_texture_rg",
+    "GL_NV_framebuffer_blit",
+    "GL_CHROMIUM_bind_generates_resource",
+    "GL_OES_texture_half_float",
+    "GL_EXT_texture_border_clamp",
+    "GL_OES_texture_float",
+    "GL_CHROMIUM_copy_texture",
+    "GL_OES_texture_half_float_linear",
+    "GL_APPLE_clip_distance",
+    "GL_EXT_sRGB_write_control",
+    "GL_EXT_color_buffer_float",
+    "GL_OES_texture_border_clamp",
+    "GL_EXT_read_format_bgra",
+    "GL_EXT_sRGB",
+    "GL_ANGLE_get_serialized_context_string",
+    "GL_ANGLE_logic_op",
+    "GL_EXT_debug_marker",
+    "GL_EXT_multisample_compatibility",
+    "GL_EXT_texture_compression_dxt1",
+    "GL_OES_draw_buffers_indexed",
+    "GL_OES_depth32",
+    "GL_ANGLE_texture_compression_dxt3",
+    "GL_EXT_depth_clamp",
+    "GL_ANGLE_framebuffer_multisample",
+    "GL_OES_fbo_render_mipmap",
+    "GL_CHROMIUM_lose_context",
+    "GL_OES_element_index_uint",
+    "GL_EXT_shader_texture_lod",
+    "GL_EXT_texture_type_2_10_10_10_REV",
+    "GL_ANGLE_framebuffer_blit",
+    "GL_NV_polygon_mode",
+    "GL_OES_required_internalformat",
+    "GL_EXT_texture_norm16",
+    "GL_OES_texture_npot",
+    "GL_ANGLE_request_extension",
+    "GL_EXT_texture_filter_anisotropic",
+    "GL_OES_draw_elements_base_vertex",
+    "GL_ANGLE_texture_rectangle",
+    "GL_CHROMIUM_bind_uniform_location",
+    "GL_OES_standard_derivatives",
+    "GL_EXT_draw_elements_base_vertex",
+    "GL_OES_surfaceless_context",
+    "GL_OES_texture_3D",
+    "GL_ARM_rgba8",
+    "GL_KHR_debug",
+    "GL_ANGLE_clip_cull_distance",
+    "GL_ANGLE_instanced_arrays",
+    "GL_EXT_instanced_arrays",
+    "GL_ANGLE_program_cache_control",
+    "GL_EXT_draw_buffers_indexed",
+    "GL_NV_pack_subimage",
+    "GL_EXT_frag_depth",
+    "GL_ANGLE_client_arrays",
+    "GL_OES_vertex_array_object",
+    "GL_NV_pixel_buffer_object",
+    "GL_EXT_map_buffer_range",
+    "GL_ANGLE_texture_compression_dxt5",
+    "GL_EXT_texture_storage",
+    "GL_ANGLE_renderability_validation",
+    "GL_EXT_draw_buffers",
+    "GL_EXT_float_blend",
+    "GL_NV_read_depth",
+    "GL_ANGLE_base_vertex_base_instance_shader_builtin",
+    "GL_OES_packed_depth_stencil",
+    "GL_OES_depth24",
+    "GL_EXT_occlusion_query_boolean",
+    "GL_OES_texture_float_linear",
+    "GL_NV_fence",
+    "GL_NV_depth_buffer_float2",
+    "GL_ANGLE_get_tex_level_parameter",
+    "GL_NV_shader_noperspective_interpolation",
+    "GL_EXT_render_snorm",
+    "GL_AMD_performance_monitor",
+}
+[probe-log DEBUG wgpu_core::instance] Found 1 compatible adapters. Sorted by preference:
+[probe-log DEBUG wgpu_core::instance] * AdapterInfo { name: "ANGLE (Apple, Apple M5, OpenGL 4.1 Metal - 91.7)", vendor: 4203, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "OpenGL ES 3.0.0 (ANGLE 2.1.25848 git hash: 59f3324df832)", backend: Gl, subgroup_min_size: 4, subgroup_max_size: 128, transient_saves_memory: None, limit_bucket: None }
+[probe-log DEBUG wgpu_core::instance] Request adapter result AdapterInfo { name: "ANGLE (Apple, Apple M5, OpenGL 4.1 Metal - 91.7)", vendor: 4203, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "OpenGL ES 3.0.0 (ANGLE 2.1.25848 git hash: 59f3324df832)", backend: Gl, subgroup_min_size: 4, subgroup_max_size: 128, transient_saves_memory: None, limit_bucket: None }
+[probe-log DEBUG naga::front] Resolving [0] = Literal(AbstractInt(0)) : Value(Scalar(Scalar { kind: AbstractInt, width: 8 }))
+[probe-log DEBUG naga::front] Resolving [1] = Literal(I32(0)) : Value(Scalar(Scalar { kind: Sint, width: 4 }))
+[probe-log DEBUG naga::front] Resolving [2] = Literal(AbstractInt(0)) : Value(Scalar(Scalar { kind: AbstractInt, width: 8 }))
+[probe-log DEBUG naga::front] Resolving [0] = FunctionArgument(0) : Handle([2])
+[probe-log DEBUG naga::front] Resolving [1] = AccessIndex { base: [0], index: 0 } : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[probe-log DEBUG naga::front] Resolving [2] = GlobalVariable([0]) : Value(Pointer { base: [1], space: Storage { access: StorageAccess(LOAD | STORE) } })
+[probe-log DEBUG naga::front] Resolving [3] = ArrayLength([2]) : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[probe-log DEBUG naga::front::wgsl::lower::conversion] wgsl automatic_conversion_consensus: u32, u32
+[probe-log DEBUG naga::front::wgsl::lower::conversion]     consensus: u32
+[probe-log DEBUG naga::front] Resolving [4] = Binary { op: Less, left: [1], right: [3] } : Value(Scalar(Scalar { kind: Bool, width: 1 }))
+[probe-log DEBUG naga::front] Resolving [5] = GlobalVariable([0]) : Value(Pointer { base: [1], space: Storage { access: StorageAccess(LOAD | STORE) } })
+[probe-log DEBUG naga::front] Resolving [6] = Access { base: [5], index: [1] } : Value(Pointer { base: [0], space: Storage { access: StorageAccess(LOAD | STORE) } })
+[probe-log DEBUG naga::front] Resolving [7] = GlobalVariable([0]) : Value(Pointer { base: [1], space: Storage { access: StorageAccess(LOAD | STORE) } })
+[probe-log DEBUG naga::front] Resolving [8] = Access { base: [7], index: [1] } : Value(Pointer { base: [0], space: Storage { access: StorageAccess(LOAD | STORE) } })
+[probe-log DEBUG naga::front] Resolving [9] = Load { pointer: [8] } : Handle([0])
+[probe-log DEBUG naga::front] Resolving [10] = Literal(U32(3)) : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[probe-log DEBUG naga::front::wgsl::lower::conversion] wgsl automatic_conversion_consensus: u32, u32
+[probe-log DEBUG naga::front::wgsl::lower::conversion]     consensus: u32
+[probe-log DEBUG naga::front] Resolving [11] = Binary { op: Multiply, left: [9], right: [10] } : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[probe-log DEBUG naga::front] Resolving [12] = Literal(U32(1)) : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[probe-log DEBUG naga::front::wgsl::lower::conversion] wgsl automatic_conversion_consensus: u32, u32
+[probe-log DEBUG naga::front::wgsl::lower::conversion]     consensus: u32
+[probe-log DEBUG naga::front] Resolving [13] = Binary { op: Add, left: [11], right: [12] } : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[probe-log DEBUG naga::front] Resolving [3] = Literal(I32(0)) : Value(Scalar(Scalar { kind: Sint, width: 4 }))
+[probe-log DEBUG naga::front] Resolving [4] = Literal(AbstractInt(64)) : Value(Scalar(Scalar { kind: AbstractInt, width: 8 }))
+[probe-log DEBUG naga::valid::interface] var GlobalVariable { name: Some("data"), space: Storage { access: StorageAccess(LOAD | STORE) }, binding: Some(ResourceBinding { group: 0, binding: 0 }), ty: [1], init: None, memory_decorations: MemoryDecorations(0x0) }
+[probe-log ERROR wgpu_hal::gles::adapter] Fake map
+[probe-log DEBUG naga::front] Resolving [0] = FunctionArgument(0) : Handle([0])
+[probe-log DEBUG naga::front] Resolving [1] = Literal(AbstractInt(3)) : Value(Scalar(Scalar { kind: AbstractInt, width: 8 }))
+[probe-log DEBUG naga::front] Resolving [2] = Literal(I32(3)) : Value(Scalar(Scalar { kind: Sint, width: 4 }))
+[probe-log DEBUG naga::front] Resolving [3] = Literal(AbstractFloat(1.0)) : Value(Scalar(Scalar { kind: AbstractFloat, width: 8 }))
+[probe-log DEBUG naga::front] Resolving [4] = Literal(AbstractFloat(-1.0)) : Value(Scalar(Scalar { kind: AbstractFloat, width: 8 }))
+[probe-log DEBUG naga::front] Resolving [5] = Literal(AbstractFloat(1.0)) : Value(Scalar(Scalar { kind: AbstractFloat, width: 8 }))
+[probe-log DEBUG naga::front] Resolving [6] = Literal(AbstractFloat(-1.0)) : Value(Scalar(Scalar { kind: AbstractFloat, width: 8 }))
+[probe-log DEBUG naga::front] Resolving [7] = Literal(F32(-1.0)) : Value(Scalar(Scalar { kind: Float, width: 4 }))
+[probe-log DEBUG naga::front] Resolving [8] = Literal(F32(-1.0)) : Value(Scalar(Scalar { kind: Float, width: 4 }))
+[probe-log DEBUG naga::front] Resolving [9] = Compose { ty: [3], components: [[7], [8]] } : Handle([3])
+[probe-log DEBUG naga::front] Resolving [10] = Literal(AbstractFloat(3.0)) : Value(Scalar(Scalar { kind: AbstractFloat, width: 8 }))
+[probe-log DEBUG naga::front] Resolving [11] = Literal(AbstractFloat(1.0)) : Value(Scalar(Scalar { kind: AbstractFloat, width: 8 }))
+[probe-log DEBUG naga::front] Resolving [12] = Literal(AbstractFloat(-1.0)) : Value(Scalar(Scalar { kind: AbstractFloat, width: 8 }))
+[probe-log DEBUG naga::front] Resolving [13] = Literal(F32(3.0)) : Value(Scalar(Scalar { kind: Float, width: 4 }))
+[probe-log DEBUG naga::front] Resolving [14] = Literal(F32(-1.0)) : Value(Scalar(Scalar { kind: Float, width: 4 }))
+[probe-log DEBUG naga::front] Resolving [15] = Compose { ty: [3], components: [[13], [14]] } : Handle([3])
+[probe-log DEBUG naga::front] Resolving [16] = Literal(AbstractFloat(1.0)) : Value(Scalar(Scalar { kind: AbstractFloat, width: 8 }))
+[probe-log DEBUG naga::front] Resolving [17] = Literal(AbstractFloat(-1.0)) : Value(Scalar(Scalar { kind: AbstractFloat, width: 8 }))
+[probe-log DEBUG naga::front] Resolving [18] = Literal(AbstractFloat(3.0)) : Value(Scalar(Scalar { kind: AbstractFloat, width: 8 }))
+[probe-log DEBUG naga::front] Resolving [19] = Literal(F32(-1.0)) : Value(Scalar(Scalar { kind: Float, width: 4 }))
+[probe-log DEBUG naga::front] Resolving [20] = Literal(F32(3.0)) : Value(Scalar(Scalar { kind: Float, width: 4 }))
+[probe-log DEBUG naga::front] Resolving [21] = Compose { ty: [3], components: [[19], [20]] } : Handle([3])
+[probe-log DEBUG naga::front] Resolving [22] = Compose { ty: [4], components: [[9], [15], [21]] } : Handle([4])
+[probe-log DEBUG naga::front] Resolving [23] = LocalVariable([0]) : Value(Pointer { base: [4], space: Function })
+[probe-log DEBUG naga::front] Resolving [24] = Access { base: [23], index: [0] } : Value(Pointer { base: [3], space: Function })
+[probe-log DEBUG naga::front] Resolving [25] = Load { pointer: [24] } : Handle([3])
+[probe-log DEBUG naga::front] Resolving [26] = Literal(AbstractFloat(0.0)) : Value(Scalar(Scalar { kind: AbstractFloat, width: 8 }))
+[probe-log DEBUG naga::front] Resolving [27] = Literal(AbstractFloat(1.0)) : Value(Scalar(Scalar { kind: AbstractFloat, width: 8 }))
+[probe-log DEBUG naga::front] Resolving [28] = Literal(F32(0.0)) : Value(Scalar(Scalar { kind: Float, width: 4 }))
+[probe-log DEBUG naga::front] Resolving [29] = Literal(F32(1.0)) : Value(Scalar(Scalar { kind: Float, width: 4 }))
+[probe-log DEBUG naga::front] Resolving [30] = Compose { ty: [2], components: [[25], [28], [29]] } : Handle([2])
+[probe-log DEBUG naga::front] Resolving [0] = Literal(AbstractInt(0)) : Value(Scalar(Scalar { kind: AbstractInt, width: 8 }))
+[probe-log DEBUG naga::front] Resolving [0] = Literal(AbstractFloat(0.25)) : Value(Scalar(Scalar { kind: AbstractFloat, width: 8 }))
+[probe-log DEBUG naga::front] Resolving [1] = Literal(AbstractFloat(0.5)) : Value(Scalar(Scalar { kind: AbstractFloat, width: 8 }))
+[probe-log DEBUG naga::front] Resolving [2] = Literal(AbstractFloat(0.75)) : Value(Scalar(Scalar { kind: AbstractFloat, width: 8 }))
+[probe-log DEBUG naga::front] Resolving [3] = Literal(AbstractFloat(1.0)) : Value(Scalar(Scalar { kind: AbstractFloat, width: 8 }))
+[probe-log DEBUG naga::front] Resolving [4] = Literal(F32(0.25)) : Value(Scalar(Scalar { kind: Float, width: 4 }))
+[probe-log DEBUG naga::front] Resolving [5] = Literal(F32(0.5)) : Value(Scalar(Scalar { kind: Float, width: 4 }))
+[probe-log DEBUG naga::front] Resolving [6] = Literal(F32(0.75)) : Value(Scalar(Scalar { kind: Float, width: 4 }))
+[probe-log DEBUG naga::front] Resolving [7] = Literal(F32(1.0)) : Value(Scalar(Scalar { kind: Float, width: 4 }))
+[probe-log DEBUG naga::front] Resolving [8] = Compose { ty: [2], components: [[4], [5], [6], [7]] } : Handle([2])
+[probe-log DEBUG naga::valid::function] var LocalVariable { name: Some("positions"), ty: [3], init: Some([10]) }
+[probe-log DEBUG naga::valid::function] var LocalVariable { name: Some("positions"), ty: [3], init: Some([10]) }
+[probe-log DEBUG wgpu_hal::gles::device] Naga generated shader:
+#version 300 es
+
+precision highp float;
+precision highp int;
+
+
+void main() {
+    uint vi = uint(gl_VertexID);
+    vec2 positions[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
+    vec2 _e13 = positions[vi];
+    gl_Position = vec4(_e13, 0.0, 1.0);
+    gl_Position.yz = vec2(-gl_Position.y, gl_Position.z * 2.0 - gl_Position.w);
+    gl_PointSize = 1.0;
+    return;
+}
+
+
+[probe-log DEBUG wgpu_hal::gles::device] 	Compiled shader NativeShader(2)
+[probe-log DEBUG wgpu_hal::gles::device] Naga generated shader:
+#version 300 es
+
+precision highp float;
+precision highp int;
+
+layout(location = 0) out vec4 _fs2p_location0;
+
+void main() {
+    _fs2p_location0 = vec4(0.25, 0.5, 0.75, 1.0);
+    return;
+}
+
+
+[probe-log DEBUG wgpu_hal::gles::device] 	Compiled shader NativeShader(3)
+[probe-log DEBUG wgpu_hal::gles::device] 	Linked program NativeProgram(1)
+UNSUPPORTED (log once): gldCopyBufferSubData: NEEDS IMPLEMENTATION
+[probe-log ERROR wgpu_hal::gles::adapter] Fake map
+wrote /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/tessera-second-backend-probe-v1/runs/angle-host-electron-minimal/receipt.json
+
+# exit=0 elapsed_s=0.4

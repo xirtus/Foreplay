@@ -198,9 +198,7 @@ impl TwoDaTable {
         let raw = self.get_str(row, column)?;
         if raw == "1" || raw.eq_ignore_ascii_case("true") || raw.eq_ignore_ascii_case("yes") {
             Some(true)
-        } else if raw == "0"
-            || raw.eq_ignore_ascii_case("false")
-            || raw.eq_ignore_ascii_case("no")
+        } else if raw == "0" || raw.eq_ignore_ascii_case("false") || raw.eq_ignore_ascii_case("no")
         {
             Some(false)
         } else {
@@ -497,7 +495,10 @@ impl CinematicDlgSession {
 
     /// Returns replies on the current entry whose [`SkillCheckGate`] passes for `skill_ranks`.
     #[must_use]
-    pub fn available_replies(&self, skill_ranks: &BTreeMap<KotorSkill, i32>) -> Vec<&DlgReplyOption> {
+    pub fn available_replies(
+        &self,
+        skill_ranks: &BTreeMap<KotorSkill, i32>,
+    ) -> Vec<&DlgReplyOption> {
         let Some(entry) = self.current_entry() else {
             return Vec::new();
         };
@@ -630,15 +631,15 @@ impl CinematicDlgSession {
             voters.sort();
         }
 
-        let max_votes = votes_by_reply
-            .values()
-            .map(Vec::len)
-            .max()
-            .unwrap_or(0);
+        let max_votes = votes_by_reply.values().map(Vec::len).max().unwrap_or(0);
         let mut tied: Vec<&DlgReplyOption> = entry
             .replies
             .iter()
-            .filter(|r| votes_by_reply.get(&r.id).is_some_and(|v| v.len() == max_votes))
+            .filter(|r| {
+                votes_by_reply
+                    .get(&r.id)
+                    .is_some_and(|v| v.len() == max_votes)
+            })
             .collect();
         let was_tie_broken = tied.len() > 1;
 
@@ -898,12 +899,18 @@ impl D20CombatRoundQueue {
     }
 
     /// Enqueues a combat action for `action.actor_id` (allowed even while tactically paused).
-    pub fn enqueue_action(&mut self, action: QueuedCombatAction) -> Result<(), KotorImmersiveError> {
+    pub fn enqueue_action(
+        &mut self,
+        action: QueuedCombatAction,
+    ) -> Result<(), KotorImmersiveError> {
         if !self.combatants.contains_key(&action.actor_id) {
             return Err(KotorImmersiveError::UnknownCombatant(action.actor_id));
         }
         let max_len = self.max_queue_per_actor.max(1);
-        let queue = self.action_queues.entry(action.actor_id.clone()).or_default();
+        let queue = self
+            .action_queues
+            .entry(action.actor_id.clone())
+            .or_default();
         if queue.len() >= max_len {
             return Err(KotorImmersiveError::CombatQueueFull(
                 action.actor_id,
@@ -1076,7 +1083,11 @@ impl D20CombatRoundQueue {
 
             let actor_ids: Vec<String> = self.combatants.keys().cloned().collect();
             for actor_id in actor_ids {
-                if !self.combatants.get(&actor_id).is_some_and(D20CombatantStats::is_alive) {
+                if !self
+                    .combatants
+                    .get(&actor_id)
+                    .is_some_and(D20CombatantStats::is_alive)
+                {
                     continue;
                 }
                 let Some(action) = self
@@ -1089,8 +1100,12 @@ impl D20CombatRoundQueue {
 
                 match action.kind {
                     QueuedCombatActionKind::BasicAttack { target_id } => {
-                        if self.combatants.get(&target_id).is_some_and(D20CombatantStats::is_alive)
-                            && let Ok(rec) = self.resolve_attack_roll(&actor_id, &target_id, 0, 0, 0)
+                        if self
+                            .combatants
+                            .get(&target_id)
+                            .is_some_and(D20CombatantStats::is_alive)
+                            && let Ok(rec) =
+                                self.resolve_attack_roll(&actor_id, &target_id, 0, 0, 0)
                         {
                             report.attacks.push(rec);
                         }
@@ -1101,7 +1116,10 @@ impl D20CombatRoundQueue {
                         bonus_damage,
                         threat_shift,
                     } => {
-                        if self.combatants.get(&target_id).is_some_and(D20CombatantStats::is_alive)
+                        if self
+                            .combatants
+                            .get(&target_id)
+                            .is_some_and(D20CombatantStats::is_alive)
                             && let Ok(rec) = self.resolve_attack_roll(
                                 &actor_id,
                                 &target_id,
@@ -1120,7 +1138,10 @@ impl D20CombatRoundQueue {
                         base_damage,
                         half_on_save,
                     } => {
-                        if self.combatants.get(&target_id).is_some_and(D20CombatantStats::is_alive)
+                        if self
+                            .combatants
+                            .get(&target_id)
+                            .is_some_and(D20CombatantStats::is_alive)
                             && let Ok(rec) = self.resolve_saving_throw(
                                 &target_id,
                                 save_kind,
@@ -1137,7 +1158,8 @@ impl D20CombatRoundQueue {
                             && let Some(actor_mut) = self.combatants.get_mut(&actor_id)
                         {
                             let before = actor_mut.hp;
-                            actor_mut.hp = actor_mut.hp.saturating_add(amount).min(actor_mut.max_hp);
+                            actor_mut.hp =
+                                actor_mut.hp.saturating_add(amount).min(actor_mut.max_hp);
                             report.heals_applied.push((actor_id, actor_mut.hp - before));
                         }
                     }
@@ -1324,9 +1346,7 @@ impl IceHackingGrid {
             return Err(KotorImmersiveError::UnknownIceNode(node_id.to_string()));
         }
         if !self.can_probe_node(node_id) {
-            return Err(KotorImmersiveError::IceNodeUnreachable(
-                node_id.to_string(),
-            ));
+            return Err(KotorImmersiveError::IceNodeUnreachable(node_id.to_string()));
         }
 
         let (rating, trigger_chance, was_zero_prog) = {
@@ -1377,7 +1397,8 @@ impl IceHackingGrid {
             }
         }
 
-        if captured_now && is_objective && !self.captured_objectives.iter().any(|id| id == node_id) {
+        if captured_now && is_objective && !self.captured_objectives.iter().any(|id| id == node_id)
+        {
             self.captured_objectives.push(node_id.to_string());
         }
 
@@ -1407,9 +1428,7 @@ impl IceHackingGrid {
             .get_mut(node_id)
             .ok_or_else(|| KotorImmersiveError::UnknownIceNode(node_id.to_string()))?;
         if node.status != IceNodeStatus::Captured || node_id == self.origin_id {
-            return Err(KotorImmersiveError::IceNodeUnreachable(
-                node_id.to_string(),
-            ));
+            return Err(KotorImmersiveError::IceNodeUnreachable(node_id.to_string()));
         }
         node.status = IceNodeStatus::FirewallFortified;
         Ok(())
@@ -1657,10 +1676,7 @@ impl BioAugmentationBank {
     }
 
     /// Installs a canister into its [`AugBodySlot`], or upgrades an already-installed matching kind.
-    pub fn install_canister(
-        &mut self,
-        slot: AugCanisterSlot,
-    ) -> Result<bool, KotorImmersiveError> {
+    pub fn install_canister(&mut self, slot: AugCanisterSlot) -> Result<bool, KotorImmersiveError> {
         if let Some(existing) = self.installed.iter_mut().find(|a| a.kind == slot.kind) {
             if existing.level >= existing.max_level {
                 return Ok(false);
@@ -1913,11 +1929,15 @@ mod tests {
         assert_eq!(session.available_replies(&high_skills).len(), 3);
 
         // Split vote 1-1: LeaderWins tie-breaker selects host's pick ("r_persuade").
-        session.cast_vote("guest_1", "r_attack", &high_skills).unwrap();
+        session
+            .cast_vote("guest_1", "r_attack", &high_skills)
+            .unwrap();
         assert!(!session.all_voted());
         assert!(session.resolve_votes(false).unwrap().is_none());
 
-        session.cast_vote("host", "r_persuade", &high_skills).unwrap();
+        session
+            .cast_vote("host", "r_persuade", &high_skills)
+            .unwrap();
         assert!(session.all_voted());
         let tally = session.resolve_votes(false).unwrap().unwrap();
         assert!(tally.was_tie_broken);
@@ -2034,7 +2054,13 @@ mod tests {
         let mut nodes = BTreeMap::new();
         nodes.insert(
             "io_port".into(),
-            IceNode::new("io_port", IceNodeKind::OriginIoPort, 1, 0, vec!["relay".into()]),
+            IceNode::new(
+                "io_port",
+                IceNodeKind::OriginIoPort,
+                1,
+                0,
+                vec!["relay".into()],
+            ),
         );
         nodes.insert(
             "relay".into(),
@@ -2068,7 +2094,13 @@ mod tests {
         );
         nodes.insert(
             "fw".into(),
-            IceNode::new("fw", IceNodeKind::FirewallSource, 3, 100, vec!["datastore".into()]),
+            IceNode::new(
+                "fw",
+                IceNodeKind::FirewallSource,
+                3,
+                100,
+                vec!["datastore".into()],
+            ),
         );
 
         let mut grid = IceHackingGrid::new("io_port", nodes.clone(), 2, 0.9, 77).unwrap();
@@ -2094,10 +2126,7 @@ mod tests {
         assert!(trace_grid.trace_active);
         let outcome = trace_grid.tick_trace(10.0);
         assert_eq!(outcome, IceOutcome::DetectedLockout);
-        assert_eq!(
-            trace_grid.nodes["io_port"].status,
-            IceNodeStatus::LockedOut
-        );
+        assert_eq!(trace_grid.nodes["io_port"].status, IceNodeStatus::LockedOut);
     }
 
     #[test]
@@ -2109,10 +2138,8 @@ mod tests {
             AugmentationKind::BallisticProtection,
         ))
         .unwrap();
-        bank.install_canister(AugCanisterSlot::preset(
-            AugmentationKind::MicrofibralMuscle,
-        ))
-        .unwrap();
+        bank.install_canister(AugCanisterSlot::preset(AugmentationKind::MicrofibralMuscle))
+            .unwrap();
         bank.install_canister(AugCanisterSlot::preset(AugmentationKind::SpyDrone))
             .unwrap();
 
@@ -2149,10 +2176,8 @@ mod tests {
         assert!((drain_s - (530.0 / 60.0)).abs() < 1e-4);
 
         // Install PowerRecirculator (0.9x drain, +10/min) -> scales total active drain!
-        bank.install_canister(AugCanisterSlot::preset(
-            AugmentationKind::PowerRecirculator,
-        ))
-        .unwrap();
+        bank.install_canister(AugCanisterSlot::preset(AugmentationKind::PowerRecirculator))
+            .unwrap();
         bank.set_active(&AugmentationKind::PowerRecirculator, true)
             .unwrap();
         let expected_recirc = ((530.0 + 10.0) / 60.0) * 0.9;

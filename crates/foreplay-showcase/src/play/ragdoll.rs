@@ -199,6 +199,9 @@ pub struct Ragdoll {
     pub contacts: Vec<(Vec3, f32)>,
     /// Residual muscle tone 0..1 (protective bracing early in the fall).
     pub tone: f32,
+    /// How much of the weight the legs still carry as they give way, 0..1,
+    /// gone within half a second.
+    pub legs: f32,
 }
 
 impl Ragdoll {
@@ -210,7 +213,7 @@ impl Ragdoll {
             p[i] = model.transform_point3(g.pos[JOINT[i]]);
         }
         let _ = sk;
-        let mut r = Self { p, prev: p, links: Vec::new(), time: 0.0, still: 0.0, impact: 0.0, contacts: Vec::new(), tone: 1.0 };
+        let mut r = Self { p, prev: p, links: Vec::new(), time: 0.0, still: 0.0, impact: 0.0, contacts: Vec::new(), tone: 1.0, legs: 0.0 };
         for i in 0..NP {
             r.prev[i] = p[i] - vel * DT;
         }
@@ -320,12 +323,17 @@ impl Ragdoll {
     pub fn step(&mut self, world: &dyn WorldQuery, t: f32) {
         self.time += DT;
         self.tone = (self.tone - DT * 1.4).max(0.0);
+        self.legs = (self.legs - DT * 1.4).max(0.0);
         self.contacts.clear();
         let mut maxv = 0.0f32;
+        let on_feet = self.legs > 0.0 && [L_FT, R_FT].iter().any(|f| self.p[*f].y < world.ground_below(self.p[*f] + Vec3::Y * 0.35) + 0.2);
         for i in 0..NP {
             let v = self.p[i] - self.prev[i];
             self.prev[i] = self.p[i];
             let mut acc = Vec3::new(0.0, -G, 0.0);
+            if on_feet && matches!(i, PELVIS | CHEST | HEAD | L_SH | R_SH | L_HIP | R_HIP) {
+                acc.y *= 1.0 - self.legs;
+            }
             // water: buoyancy (a body barely floats) and heavy drag
             if let Some(w) = world.water_at(self.p[i], t) {
                 let depth = w.height - self.p[i].y;

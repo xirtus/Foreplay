@@ -155,22 +155,24 @@ impl AegeanAudio {
             0.0
         };
 
-        let (target_engine_gain, target_rpm, active_speed, target_scrub) =
-            if let Some(speed) = driving_speed_mps {
-                let speed_abs = speed.abs();
-                let speed_norm = (speed_abs / 45.0).clamp(0.0, 1.0);
-                // Simulated stepped 5-speed RPM curve + throttle load.
-                let gear_saw = (speed_norm * 4.2).fract();
-                let rpm = 900.0 + speed_norm * 2800.0 + gear_saw * 1350.0 + throttle.clamp(0.0, 1.0) * 1250.0;
-                let scrub = if drifting && speed_abs > 3.0 {
-                    (speed_abs / 22.0).clamp(0.2, 1.0) * 0.24
-                } else {
-                    0.0
-                };
-                (0.22, rpm.clamp(850.0, 6800.0), speed_abs, scrub)
+        let (target_engine_gain, target_rpm, active_speed, target_scrub) = if let Some(speed) =
+            driving_speed_mps
+        {
+            let speed_abs = speed.abs();
+            let speed_norm = (speed_abs / 45.0).clamp(0.0, 1.0);
+            // Simulated stepped 5-speed RPM curve + throttle load.
+            let gear_saw = (speed_norm * 4.2).fract();
+            let rpm =
+                900.0 + speed_norm * 2800.0 + gear_saw * 1350.0 + throttle.clamp(0.0, 1.0) * 1250.0;
+            let scrub = if drifting && speed_abs > 3.0 {
+                (speed_abs / 22.0).clamp(0.2, 1.0) * 0.24
             } else {
-                (0.0, 850.0, on_foot_speed.abs(), 0.0)
+                0.0
             };
+            (0.22, rpm.clamp(850.0, 6800.0), speed_abs, scrub)
+        } else {
+            (0.0, 850.0, on_foot_speed.abs(), 0.0)
+        };
 
         let wind_level = ((active_speed / 45.0).powf(1.45) * 0.18).clamp(0.0, 0.20);
 
@@ -222,7 +224,8 @@ impl AegeanAudio {
 
             // 3. Aegean Sea Surf (slow swelling pink-filtered surf wash).
             self.sea_lfo_phase = (self.sea_lfo_phase + 0.13 * inv_sr) % TAU;
-            let swell = 0.55 + 0.45 * (self.sea_lfo_phase.sin() * 0.7 + (self.sea_lfo_phase * 0.53).cos() * 0.3);
+            let swell = 0.55
+                + 0.45 * (self.sea_lfo_phase.sin() * 0.7 + (self.sea_lfo_phase * 0.53).cos() * 0.3);
             self.sea_lp1 += (noise - self.sea_lp1) * 0.028;
             self.sea_lp2 += (self.sea_lp1 - self.sea_lp2) * 0.014;
             let sea_l = self.sea_lp2 * swell * self.sea_gain;
@@ -250,8 +253,10 @@ impl AegeanAudio {
                 } else {
                     let env = (-52.0 * t).exp();
                     let m0 = (TAU * 310.0 * self.foot_pitch_mul * t).sin() * 0.55;
-                    let m1 = (TAU * 780.0 * self.foot_pitch_mul * t).sin() * 0.32 * (-85.0 * t).exp();
-                    let m2 = (TAU * 1420.0 * self.foot_pitch_mul * t).sin() * 0.18 * (-130.0 * t).exp();
+                    let m1 =
+                        (TAU * 780.0 * self.foot_pitch_mul * t).sin() * 0.32 * (-85.0 * t).exp();
+                    let m2 =
+                        (TAU * 1420.0 * self.foot_pitch_mul * t).sin() * 0.18 * (-130.0 * t).exp();
                     let tap = (m0 + m1 + m2) * env * self.foot_amp;
                     foot_l = tap * (0.5 - self.foot_pan);
                     foot_r = tap * (0.5 + self.foot_pan);

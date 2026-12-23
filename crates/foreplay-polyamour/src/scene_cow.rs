@@ -348,12 +348,15 @@ impl PolySceneCow {
             }
             accum.push_str(seg);
             let is_leaf = idx + 1 == segments.len();
-            let entry = self.groups.entry(accum.clone()).or_insert_with(|| CowGroup {
-                path: accum.clone(),
-                parent: parent.clone(),
-                members: BTreeSet::new(),
-                pivot: [0.0, 0.0, 0.0],
-            });
+            let entry = self
+                .groups
+                .entry(accum.clone())
+                .or_insert_with(|| CowGroup {
+                    path: accum.clone(),
+                    parent: parent.clone(),
+                    members: BTreeSet::new(),
+                    pivot: [0.0, 0.0, 0.0],
+                });
             if is_leaf {
                 entry.pivot = pivot.to_array();
             }
@@ -850,7 +853,12 @@ mod tests {
             PartTransform::from_translation(Vec3::new(1.5, 1.0, 0.0)),
         );
         let overlap_graph = scene.contact_graph(ContactLintConfig::default());
-        assert!(overlap_graph.diagnostics.iter().any(|d| d.code == "OVERLAP"));
+        assert!(
+            overlap_graph
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "OVERLAP")
+        );
     }
 
     #[test]

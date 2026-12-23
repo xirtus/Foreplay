@@ -7,9 +7,9 @@
 use super::city_plan::CityLayout;
 use super::types::{
     DynamicMeshDraw, MAT_CAR_GLASS, MAT_CAR_METAL, MAT_CAR_PAINT, MAT_CAR_TIRE,
-    MAT_FOLIAGE_CYPRESS, MAT_FOLIAGE_OLIVE, MAT_PLASTER, MAT_SKIN_CLOTH, MAT_WOOD,
-    MESH_ID_CLASSIC, MESH_ID_COUPE, MESH_ID_SEDAN, MESH_ID_WHEEL, VehicleKind, VehicleSpawn,
-    WORLD_HALF_M, WorldVertex,
+    MAT_FOLIAGE_CYPRESS, MAT_FOLIAGE_OLIVE, MAT_PLASTER, MAT_SKIN_CLOTH, MAT_WOOD, MESH_ID_CLASSIC,
+    MESH_ID_COUPE, MESH_ID_SEDAN, MESH_ID_WHEEL, VehicleKind, VehicleSpawn, WORLD_HALF_M,
+    WorldVertex,
 };
 use super::world_gen::AegeanTerrain;
 
@@ -17,8 +17,7 @@ const SEDAN_GLB_PATH: &str = "/Users/xmacbookm5/Projects/j3games/raingame/public
 const COUPE_GLB_PATH: &str = "/Users/xmacbookm5/Projects/j3games/raingame/public/coupe.glb";
 const CLASSIC_GLB_PATH: &str =
     "/Users/xmacbookm5/Projects/j3games/raingame/public/ost-assets/car.glb";
-const AVATAR_GLB_PATH: &str =
-    "/Users/xmacbookm5/Projects/j3games/raingame/public/hero/andreas.glb";
+const AVATAR_GLB_PATH: &str = "/Users/xmacbookm5/Projects/j3games/raingame/public/hero/andreas.glb";
 const PEDESTRIAN_GLB_PATH: &str =
     "/Users/xmacbookm5/Projects/suprasurfer/assets/fleet/crew-jett.glb";
 const YACHT_GLB_PATH: &str = "/Users/xmacbookm5/Projects/suprasurfer/assets/fleet/yacht.glb";
@@ -272,14 +271,7 @@ impl VehicleFleet {
                     vehicle, dt, throttle, brake, steer, handbrake, terrain, layout,
                 );
             } else if vehicle.is_traffic {
-                step_traffic_vehicle(
-                    vehicle,
-                    idx,
-                    dt,
-                    player_car_pos,
-                    &positions,
-                    terrain,
-                );
+                step_traffic_vehicle(vehicle, idx, dt, player_car_pos, &positions, terrain);
             } else {
                 step_parked_vehicle(vehicle, dt, terrain, layout);
             }
@@ -408,7 +400,8 @@ fn step_driven_vehicle(
         1.0
     };
     let steer_speed_factor = (v_fwd.abs() / 2.2).clamp(0.0, 1.0);
-    let yaw_rate = -(v_fwd / wheelbase) * v.steer_angle.tan() * drift_yaw_boost * steer_speed_factor;
+    let yaw_rate =
+        -(v_fwd / wheelbase) * v.steer_angle.tan() * drift_yaw_boost * steer_speed_factor;
     v.yaw = wrap_angle(v.yaw + yaw_rate * dt);
 
     // Lateral tire grip (drastically reduced during handbrake drift).
@@ -461,8 +454,12 @@ fn step_driven_vehicle(
     let n_now = terrain.normal_at(v.pos[0], v.pos[2]);
     let nf = v.forward();
     let nr = v.right();
-    let terrain_pitch = (-(n_now[0] * nf[0] + n_now[2] * nf[2])).asin().clamp(-0.45, 0.45);
-    let terrain_roll = (n_now[0] * nr[0] + n_now[2] * nr[2]).asin().clamp(-0.40, 0.40);
+    let terrain_pitch = (-(n_now[0] * nf[0] + n_now[2] * nf[2]))
+        .asin()
+        .clamp(-0.45, 0.45);
+    let terrain_roll = (n_now[0] * nr[0] + n_now[2] * nr[2])
+        .asin()
+        .clamp(-0.40, 0.40);
 
     let accel_actual = (v_fwd - prev_v_fwd) / dt.max(1e-4);
     let susp_pitch = (accel_actual * 0.0042).clamp(-0.075, 0.065);
@@ -552,11 +549,7 @@ fn step_traffic_vehicle(
     }
     v.pos[1] = ground_y;
 
-    v.vel = [
-        (v.pos[0] - prev_x) / dt,
-        0.0,
-        (v.pos[2] - prev_z) / dt,
-    ];
+    v.vel = [(v.pos[0] - prev_x) / dt, 0.0, (v.pos[2] - prev_z) / dt];
 
     let yaw_err = wrap_angle(route_yaw - v.yaw);
     v.yaw = wrap_angle(v.yaw + yaw_err * (6.0 * dt).min(1.0));
@@ -573,12 +566,7 @@ fn step_traffic_vehicle(
     v.wheel_spin = (v.wheel_spin + v.speed_mps * dt / 0.34).rem_euclid(std::f32::consts::TAU);
 }
 
-fn step_parked_vehicle(
-    v: &mut Vehicle,
-    dt: f32,
-    terrain: &AegeanTerrain,
-    layout: &CityLayout,
-) {
+fn step_parked_vehicle(v: &mut Vehicle, dt: f32, terrain: &AegeanTerrain, layout: &CityLayout) {
     if v.speed_mps > 0.05 {
         let damp = (-4.5 * dt).exp();
         v.vel[0] *= damp;
@@ -738,7 +726,14 @@ fn load_glb_mesh(
         };
         let ao = (0.48 + 0.52 * (pos[1] / height_y).clamp(0.0, 1.0)).clamp(0.35, 1.0);
         let seed = ((i as f32) * 0.0137).fract();
-        vertices.push(WorldVertex::new(pos, n, raw_colors[i], raw_mats[i], ao, seed));
+        vertices.push(WorldVertex::new(
+            pos,
+            n,
+            raw_colors[i],
+            raw_mats[i],
+            ao,
+            seed,
+        ));
     }
 
     Some(DynamicMeshData { vertices, indices })
@@ -786,11 +781,9 @@ fn collect_gltf_node(
                 continue;
             }
 
-            let local_normals: Option<Vec<[f32; 3]>> =
-                reader.read_normals().map(|it| it.collect());
-            let local_uvs: Option<Vec<[f32; 2]>> = reader
-                .read_tex_coords(0)
-                .map(|tc| tc.into_f32().collect());
+            let local_normals: Option<Vec<[f32; 3]>> = reader.read_normals().map(|it| it.collect());
+            let local_uvs: Option<Vec<[f32; 2]>> =
+                reader.read_tex_coords(0).map(|tc| tc.into_f32().collect());
             let prim_indices: Vec<u32> = if let Some(idx_reader) = reader.read_indices() {
                 idx_reader.into_u32().collect()
             } else {
@@ -920,8 +913,7 @@ fn classify_gltf_material(
     let metallic = pbr.metallic_factor();
     let roughness = pbr.roughness_factor();
     let has_tex = pbr.base_color_texture().is_some();
-    let is_white_factor =
-        base[0] > 0.96 && base[1] > 0.96 && base[2] > 0.96 && base[3] > 0.96;
+    let is_white_factor = base[0] > 0.96 && base[1] > 0.96 && base[2] > 0.96 && base[3] > 0.96;
     let name = mat.name().unwrap_or("").to_ascii_lowercase();
     let path_lower = path.to_ascii_lowercase();
 
@@ -975,14 +967,22 @@ fn classify_gltf_material(
             let c = if has_tex && is_white_factor {
                 [0.15, 0.28, 0.14]
             } else {
-                [base[0] * 0.22 + 0.08, base[1] * 0.32 + 0.14, base[2] * 0.16 + 0.06]
+                [
+                    base[0] * 0.22 + 0.08,
+                    base[1] * 0.32 + 0.14,
+                    base[2] * 0.16 + 0.06,
+                ]
             };
             return (MAT_FOLIAGE_CYPRESS, c);
         }
         let c = if has_tex && is_white_factor {
             [0.24, 0.36, 0.18]
         } else {
-            [base[0] * 0.28 + 0.10, base[1] * 0.38 + 0.14, base[2] * 0.20 + 0.07]
+            [
+                base[0] * 0.28 + 0.10,
+                base[1] * 0.38 + 0.14,
+                base[2] * 0.20 + 0.07,
+            ]
         };
         return (MAT_FOLIAGE_OLIVE, c);
     }
@@ -999,7 +999,10 @@ fn classify_gltf_material(
         if name.contains("hull") || (has_tex && is_white_factor) {
             return (MAT_PLASTER, [0.94, 0.94, 0.92]);
         }
-        return (MAT_WOOD, [base[0].max(0.22), base[1].max(0.20), base[2].max(0.16)]);
+        return (
+            MAT_WOOD,
+            [base[0].max(0.22), base[1].max(0.20), base[2].max(0.16)],
+        );
     }
 
     if fallback_mat == MAT_SKIN_CLOTH {
@@ -1027,11 +1030,7 @@ fn classify_gltf_material(
         || name.contains("lamp")
         || metallic > 0.55
     {
-        let c = [
-            base[0].max(0.25),
-            base[1].max(0.25),
-            base[2].max(0.25),
-        ];
+        let c = [base[0].max(0.25), base[1].max(0.25), base[2].max(0.25)];
         return (MAT_CAR_METAL, c);
     }
 
@@ -1064,7 +1063,12 @@ fn build_procedural_car(kind: VehicleKind) -> DynamicMeshData {
     let tire = [0.10, 0.10, 0.11];
 
     // Lower sculpted chassis tub & wedge nose.
-    b.push_box([0.0, 0.44, 0.0], [body_w, 0.44, body_len * 0.94], paint, MAT_CAR_PAINT);
+    b.push_box(
+        [0.0, 0.44, 0.0],
+        [body_w, 0.44, body_len * 0.94],
+        paint,
+        MAT_CAR_PAINT,
+    );
     // Tapered hood & front fascia.
     b.push_tapered_box(
         [0.0, 0.66, hl * 0.48],
@@ -1108,9 +1112,24 @@ fn build_procedural_car(kind: VehicleKind) -> DynamicMeshData {
     );
 
     // Front & rear bumpers, grille, headlights, taillights.
-    b.push_box([0.0, 0.30, hl * 0.98], [body_w * 0.94, 0.22, 0.16], trim, MAT_CAR_METAL);
-    b.push_box([0.0, 0.32, -hl * 0.98], [body_w * 0.94, 0.22, 0.16], trim, MAT_CAR_METAL);
-    b.push_box([0.0, 0.48, hl * 0.98], [body_w * 0.54, 0.16, 0.08], chrome, MAT_CAR_METAL);
+    b.push_box(
+        [0.0, 0.30, hl * 0.98],
+        [body_w * 0.94, 0.22, 0.16],
+        trim,
+        MAT_CAR_METAL,
+    );
+    b.push_box(
+        [0.0, 0.32, -hl * 0.98],
+        [body_w * 0.94, 0.22, 0.16],
+        trim,
+        MAT_CAR_METAL,
+    );
+    b.push_box(
+        [0.0, 0.48, hl * 0.98],
+        [body_w * 0.54, 0.16, 0.08],
+        chrome,
+        MAT_CAR_METAL,
+    );
 
     for side in [-1.0_f32, 1.0] {
         // Headlights
@@ -1129,7 +1148,11 @@ fn build_procedural_car(kind: VehicleKind) -> DynamicMeshData {
         );
         // Side mirrors
         b.push_box(
-            [side * (hw + 0.09), hood_h + 0.12, cabin_z + cabin_len * 0.34],
+            [
+                side * (hw + 0.09),
+                hood_h + 0.12,
+                cabin_z + cabin_len * 0.34,
+            ],
             [0.16, 0.09, 0.12],
             paint,
             MAT_CAR_PAINT,
@@ -1151,7 +1174,14 @@ fn build_procedural_car(kind: VehicleKind) -> DynamicMeshData {
     for side in [-1.0_f32, 1.0] {
         for axle_z in [hl * 0.60, -hl * 0.60] {
             let wx = side * (hw - 0.05);
-            b.push_wheel([wx, wheel_r, axle_z], wheel_r, wheel_w, 14, tire, MAT_CAR_TIRE);
+            b.push_wheel(
+                [wx, wheel_r, axle_z],
+                wheel_r,
+                wheel_w,
+                14,
+                tire,
+                MAT_CAR_TIRE,
+            );
             b.push_wheel(
                 [wx + side * 0.02, wheel_r, axle_z],
                 wheel_r * 0.58,
@@ -1179,28 +1209,70 @@ fn build_procedural_avatar() -> DynamicMeshData {
 
     // Boots & legs (standing cleanly at y = 0.0)
     for side in [-1.0_f32, 1.0] {
-        b.push_box([side * 0.11, 0.06, 0.03], [0.11, 0.12, 0.22], boots, MAT_SKIN_CLOTH);
-        b.push_box([side * 0.11, 0.48, 0.0], [0.13, 0.72, 0.15], trousers, MAT_SKIN_CLOTH);
+        b.push_box(
+            [side * 0.11, 0.06, 0.03],
+            [0.11, 0.12, 0.22],
+            boots,
+            MAT_SKIN_CLOTH,
+        );
+        b.push_box(
+            [side * 0.11, 0.48, 0.0],
+            [0.13, 0.72, 0.15],
+            trousers,
+            MAT_SKIN_CLOTH,
+        );
     }
 
     // Pelvis / belt
-    b.push_box([0.0, 0.88, 0.0], [0.34, 0.14, 0.20], trousers, MAT_SKIN_CLOTH);
+    b.push_box(
+        [0.0, 0.88, 0.0],
+        [0.34, 0.14, 0.20],
+        trousers,
+        MAT_SKIN_CLOTH,
+    );
     // Torso (linen + navy vest accent)
-    b.push_tapered_box([0.0, 1.18, 0.0], [0.40, 0.50, 0.23], 1.08, tunic, MAT_SKIN_CLOTH);
-    b.push_box([0.0, 1.19, -0.01], [0.42, 0.44, 0.21], jacket, MAT_SKIN_CLOTH);
+    b.push_tapered_box(
+        [0.0, 1.18, 0.0],
+        [0.40, 0.50, 0.23],
+        1.08,
+        tunic,
+        MAT_SKIN_CLOTH,
+    );
+    b.push_box(
+        [0.0, 1.19, -0.01],
+        [0.42, 0.44, 0.21],
+        jacket,
+        MAT_SKIN_CLOTH,
+    );
 
     // Travel satchel / daypack on back (`-Z`)
     b.push_box([0.0, 1.18, -0.18], [0.28, 0.36, 0.14], pack, MAT_SKIN_CLOTH);
 
     // Shoulders, arms, and hands
     for side in [-1.0_f32, 1.0] {
-        b.push_box([side * 0.27, 1.30, 0.0], [0.12, 0.24, 0.13], tunic, MAT_SKIN_CLOTH);
-        b.push_box([side * 0.28, 1.02, 0.02], [0.10, 0.34, 0.11], skin, MAT_SKIN_CLOTH);
+        b.push_box(
+            [side * 0.27, 1.30, 0.0],
+            [0.12, 0.24, 0.13],
+            tunic,
+            MAT_SKIN_CLOTH,
+        );
+        b.push_box(
+            [side * 0.28, 1.02, 0.02],
+            [0.10, 0.34, 0.11],
+            skin,
+            MAT_SKIN_CLOTH,
+        );
     }
 
     // Neck, head & hair cap
     b.push_box([0.0, 1.48, 0.0], [0.11, 0.10, 0.11], skin, MAT_SKIN_CLOTH);
-    b.push_tapered_box([0.0, 1.63, 0.01], [0.21, 0.24, 0.22], 0.92, skin, MAT_SKIN_CLOTH);
+    b.push_tapered_box(
+        [0.0, 1.63, 0.01],
+        [0.21, 0.24, 0.22],
+        0.92,
+        skin,
+        MAT_SKIN_CLOTH,
+    );
     b.push_box([0.0, 1.72, -0.01], [0.22, 0.10, 0.23], hair, MAT_SKIN_CLOTH);
 
     b.finish()
@@ -1219,14 +1291,36 @@ fn build_procedural_wheel() -> DynamicMeshData {
     // 16-segment rubber tire.
     b.push_wheel([0.0, 0.0, 0.0], radius, width, 16, tire_rgb, MAT_CAR_TIRE);
     // Outer metallic rim barrel / lip.
-    b.push_wheel([0.0, 0.0, 0.0], 0.215, width + 0.012, 16, hub_rgb, MAT_CAR_METAL);
+    b.push_wheel(
+        [0.0, 0.0, 0.0],
+        0.215,
+        width + 0.012,
+        16,
+        hub_rgb,
+        MAT_CAR_METAL,
+    );
     // Central lug hub.
-    b.push_wheel([0.0, 0.0, 0.0], 0.072, width + 0.024, 10, rim_rgb, MAT_CAR_METAL);
+    b.push_wheel(
+        [0.0, 0.0, 0.0],
+        0.072,
+        width + 0.024,
+        10,
+        rim_rgb,
+        MAT_CAR_METAL,
+    );
 
     // 5 metallic spokes radiating around the X axle.
     for i in 0..5 {
         let angle = i as f32 * (std::f32::consts::TAU / 5.0);
-        b.push_wheel_spoke(angle, 0.055, 0.21, width + 0.018, 0.038, rim_rgb, MAT_CAR_METAL);
+        b.push_wheel_spoke(
+            angle,
+            0.055,
+            0.21,
+            width + 0.018,
+            0.038,
+            rim_rgb,
+            MAT_CAR_METAL,
+        );
     }
 
     b.finish()
@@ -1243,22 +1337,54 @@ fn build_procedural_pedestrian() -> DynamicMeshData {
 
     // Feet & legs.
     for side in [-1.0_f32, 1.0] {
-        b.push_box([side * 0.10, 0.045, 0.02], [0.10, 0.09, 0.20], sandals, MAT_SKIN_CLOTH);
-        b.push_box([side * 0.10, 0.44, 0.0], [0.12, 0.70, 0.14], trousers, MAT_SKIN_CLOTH);
+        b.push_box(
+            [side * 0.10, 0.045, 0.02],
+            [0.10, 0.09, 0.20],
+            sandals,
+            MAT_SKIN_CLOTH,
+        );
+        b.push_box(
+            [side * 0.10, 0.44, 0.0],
+            [0.12, 0.70, 0.14],
+            trousers,
+            MAT_SKIN_CLOTH,
+        );
     }
 
     // Tunic / linen shirt torso.
-    b.push_tapered_box([0.0, 1.06, 0.0], [0.38, 0.56, 0.22], 0.95, tunic, MAT_SKIN_CLOTH);
+    b.push_tapered_box(
+        [0.0, 1.06, 0.0],
+        [0.38, 0.56, 0.22],
+        0.95,
+        tunic,
+        MAT_SKIN_CLOTH,
+    );
 
     // Arms.
     for side in [-1.0_f32, 1.0] {
-        b.push_box([side * 0.25, 1.20, 0.0], [0.10, 0.26, 0.11], tunic, MAT_SKIN_CLOTH);
-        b.push_box([side * 0.25, 0.94, 0.02], [0.09, 0.28, 0.10], skin, MAT_SKIN_CLOTH);
+        b.push_box(
+            [side * 0.25, 1.20, 0.0],
+            [0.10, 0.26, 0.11],
+            tunic,
+            MAT_SKIN_CLOTH,
+        );
+        b.push_box(
+            [side * 0.25, 0.94, 0.02],
+            [0.09, 0.28, 0.10],
+            skin,
+            MAT_SKIN_CLOTH,
+        );
     }
 
     // Neck, head & Mediterranean hair.
     b.push_box([0.0, 1.39, 0.0], [0.10, 0.09, 0.10], skin, MAT_SKIN_CLOTH);
-    b.push_tapered_box([0.0, 1.54, 0.01], [0.20, 0.22, 0.21], 0.90, skin, MAT_SKIN_CLOTH);
+    b.push_tapered_box(
+        [0.0, 1.54, 0.01],
+        [0.20, 0.22, 0.21],
+        0.90,
+        skin,
+        MAT_SKIN_CLOTH,
+    );
     b.push_box([0.0, 1.63, -0.01], [0.21, 0.09, 0.22], hair, MAT_SKIN_CLOTH);
 
     b.finish()
@@ -1291,8 +1417,20 @@ fn build_procedural_tree_olive() -> DynamicMeshData {
     let bark = [0.34, 0.23, 0.14];
     let leaf = [0.24, 0.36, 0.18];
     b.push_tapered_box([0.0, 2.8, 0.0], [0.9, 5.6, 0.9], 0.65, bark, MAT_WOOD);
-    b.push_tapered_box([0.0, 7.5, 0.0], [6.4, 5.2, 6.4], 0.82, leaf, MAT_FOLIAGE_OLIVE);
-    b.push_tapered_box([0.8, 10.2, -0.4], [4.4, 3.6, 4.4], 0.72, leaf, MAT_FOLIAGE_OLIVE);
+    b.push_tapered_box(
+        [0.0, 7.5, 0.0],
+        [6.4, 5.2, 6.4],
+        0.82,
+        leaf,
+        MAT_FOLIAGE_OLIVE,
+    );
+    b.push_tapered_box(
+        [0.8, 10.2, -0.4],
+        [4.4, 3.6, 4.4],
+        0.72,
+        leaf,
+        MAT_FOLIAGE_OLIVE,
+    );
     b.finish()
 }
 
@@ -1301,14 +1439,26 @@ fn build_procedural_tree_cypress() -> DynamicMeshData {
     let bark = [0.30, 0.20, 0.12];
     let leaf = [0.15, 0.28, 0.14];
     b.push_tapered_box([0.0, 1.8, 0.0], [0.6, 3.6, 0.6], 0.75, bark, MAT_WOOD);
-    b.push_tapered_box([0.0, 6.8, 0.0], [2.4, 8.8, 2.4], 0.38, leaf, MAT_FOLIAGE_CYPRESS);
+    b.push_tapered_box(
+        [0.0, 6.8, 0.0],
+        [2.4, 8.8, 2.4],
+        0.38,
+        leaf,
+        MAT_FOLIAGE_CYPRESS,
+    );
     b.finish()
 }
 
 fn build_procedural_shrub() -> DynamicMeshData {
     let mut b = MeshBuilder::new();
     let leaf = [0.24, 0.36, 0.18];
-    b.push_tapered_box([0.0, 0.75, 0.0], [1.9, 1.5, 1.9], 0.68, leaf, MAT_FOLIAGE_OLIVE);
+    b.push_tapered_box(
+        [0.0, 0.75, 0.0],
+        [1.9, 1.5, 1.9],
+        0.68,
+        leaf,
+        MAT_FOLIAGE_OLIVE,
+    );
     b.finish()
 }
 
@@ -1444,8 +1594,14 @@ impl MeshBuilder {
             let q0 = [cx - hw, y1, z1];
             let q1 = [cx - hw, y0, z0];
             for p in [c_neg, q0, q1] {
-                self.vertices
-                    .push(WorldVertex::new(p, [-1.0, 0.0, 0.0], rgb, mat_id, 0.72, 0.2));
+                self.vertices.push(WorldVertex::new(
+                    p,
+                    [-1.0, 0.0, 0.0],
+                    rgb,
+                    mat_id,
+                    0.72,
+                    0.2,
+                ));
             }
             self.indices
                 .extend_from_slice(&[base2, base2 + 1, base2 + 2]);
@@ -1509,12 +1665,7 @@ fn compose_wheel_matrix(offset: [f32; 3], steer_yaw: f32, spin_x: f32) -> [[f32;
     ]
 }
 
-pub(crate) fn compose_trs_matrix(
-    pos: [f32; 3],
-    yaw: f32,
-    pitch: f32,
-    roll: f32,
-) -> [[f32; 4]; 4] {
+pub(crate) fn compose_trs_matrix(pos: [f32; 3], yaw: f32, pitch: f32, roll: f32) -> [[f32; 4]; 4] {
     let (sy, cy) = yaw.sin_cos();
     let (sp, cp) = (-pitch).sin_cos();
     let (sr, cr) = roll.sin_cos();

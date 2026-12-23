@@ -384,7 +384,11 @@ fn generate_layer(layer: PbrAtlasLayer, res: u32, seed: u32) -> ProceduralPbrLay
                     let ring = 0.5 + 0.5 * ((u * 8.0 + warp * 1.4) * tau).sin();
                     let fiber = periodic_fbm(u, v, 16, 4, 3, layer_seed ^ 0x3333);
                     let plank_phase = (v * 4.0).fract();
-                    let seam = if !(0.03..=0.97).contains(&plank_phase) { 0.0 } else { 1.0 };
+                    let seam = if !(0.03..=0.97).contains(&plank_phase) {
+                        0.0
+                    } else {
+                        1.0
+                    };
                     let h = ((0.55 * ring + 0.45 * fiber) * (0.25 + 0.75 * seam)).clamp(0.0, 1.0);
                     let col = mix3([0.28, 0.20, 0.14], [0.58, 0.44, 0.30], h);
                     let r = (0.58 + 0.26 * (1.0 - ring)).clamp(0.05, 1.0);
@@ -885,21 +889,41 @@ impl HdrDepthResolvePipeline {
             let [x0, y0, x1, y1] = q.ndc_bounds;
             let c = q.hdr_radiance;
             vertices.extend_from_slice(&[
-                HdrQuadVertex { position: [x0, y0, z], hdr_color: c },
-                HdrQuadVertex { position: [x1, y0, z], hdr_color: c },
-                HdrQuadVertex { position: [x1, y1, z], hdr_color: c },
-                HdrQuadVertex { position: [x0, y0, z], hdr_color: c },
-                HdrQuadVertex { position: [x1, y1, z], hdr_color: c },
-                HdrQuadVertex { position: [x0, y1, z], hdr_color: c },
+                HdrQuadVertex {
+                    position: [x0, y0, z],
+                    hdr_color: c,
+                },
+                HdrQuadVertex {
+                    position: [x1, y0, z],
+                    hdr_color: c,
+                },
+                HdrQuadVertex {
+                    position: [x1, y1, z],
+                    hdr_color: c,
+                },
+                HdrQuadVertex {
+                    position: [x0, y0, z],
+                    hdr_color: c,
+                },
+                HdrQuadVertex {
+                    position: [x1, y1, z],
+                    hdr_color: c,
+                },
+                HdrQuadVertex {
+                    position: [x0, y1, z],
+                    hdr_color: c,
+                },
             ]);
         }
 
         let vertex_buf = if !vertices.is_empty() {
-            Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("hdr_scene_quad_vb"),
-                contents: bytemuck::cast_slice(&vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            }))
+            Some(
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("hdr_scene_quad_vb"),
+                    contents: bytemuck::cast_slice(&vertices),
+                    usage: wgpu::BufferUsages::VERTEX,
+                }),
+            )
         } else {
             None
         };
@@ -1028,7 +1052,9 @@ impl HdrDepthResolvePipeline {
         })?;
 
         rx.recv()
-            .map_err(|_| RenderHardwareError::Execution("Depth resolve readback channel closed".into()))?
+            .map_err(|_| {
+                RenderHardwareError::Execution("Depth resolve readback channel closed".into())
+            })?
             .map_err(RenderHardwareError::BufferMap)?;
 
         let mapped = slice.get_mapped_range().map_err(|e| {
@@ -1138,8 +1164,15 @@ mod tests {
                 let ny = (px[1] as f32 / 255.0) * 2.0 - 1.0;
                 let nz = (px[2] as f32 / 255.0) * 2.0 - 1.0;
                 let len = (nx * nx + ny * ny + nz * nz).sqrt();
-                assert!(nz > 0.1, "normal Z must point outward for {:?}", layer_data.layer);
-                assert!((len - 1.0).abs() < 0.06, "normal must be normalized (got {len})");
+                assert!(
+                    nz > 0.1,
+                    "normal Z must point outward for {:?}",
+                    layer_data.layer
+                );
+                assert!(
+                    (len - 1.0).abs() < 0.06,
+                    "normal must be normalized (got {len})"
+                );
             }
 
             // Verify seamless wraparound: opposite borders should have bounded mean gradient

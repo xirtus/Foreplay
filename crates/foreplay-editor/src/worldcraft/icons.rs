@@ -36,7 +36,7 @@ fn every_symbol_is_unique_and_present_in_both_editor_font_families() {
 
     let ctx = egui::Context::default();
     install_icons(&ctx);
-    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+    let _ = crate::worldcraft::run_test_ui(&ctx, egui::RawInput::default(), |ui| {
         ui.fonts_mut(|fonts| {
             let mut used = std::collections::BTreeSet::new();
             for &(key, symbol) in GLYPHS {

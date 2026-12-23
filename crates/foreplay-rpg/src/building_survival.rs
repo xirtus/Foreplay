@@ -769,13 +769,8 @@ impl BuildGridGraph {
         material: BuildMaterial,
     ) -> Result<u64, BuildingSurvivalError> {
         self.place_piece(
-            BuildPiecePlacement::new(
-                BuildPieceKind::Roof,
-                material,
-                SnapSlot::Roof(coord),
-                false,
-            )
-            .with_facing(facing),
+            BuildPiecePlacement::new(BuildPieceKind::Roof, material, SnapSlot::Roof(coord), false)
+                .with_facing(facing),
         )
     }
 
@@ -898,7 +893,10 @@ impl BuildGridGraph {
     }
 
     /// Destroys a piece and deterministically cascade-collapses any orphaned or unstable pieces.
-    pub fn destroy_piece(&mut self, piece_id: u64) -> Result<CollapseReport, BuildingSurvivalError> {
+    pub fn destroy_piece(
+        &mut self,
+        piece_id: u64,
+    ) -> Result<CollapseReport, BuildingSurvivalError> {
         let removed = self
             .pieces
             .remove(&piece_id)
@@ -1165,8 +1163,7 @@ impl BuildGridGraph {
                     Self::corner_touches_cell(px, py + 1, pz, dc)
                 }
                 SnapSlot::Wall { x, y, z, axis } => {
-                    (y == py || y == py + 1)
-                        && Self::wall_endpoints(x, z, axis).contains(&(px, pz))
+                    (y == py || y == py + 1) && Self::wall_endpoints(x, z, axis).contains(&(px, pz))
                 }
                 SnapSlot::CenterPillar(_) | SnapSlot::Interior(_) => false,
             },
@@ -1900,8 +1897,10 @@ impl CropPlot {
                 let hyd_factor = (self.soil_hydration / spec.optimal_hydration.max(0.1)).min(1.15);
                 let sun_factor = sun.clamp(0.0, 1.0);
                 let fert_factor = 1.0 + self.fertilizer_bonus * 0.35;
-                let delta =
-                    (dt_seconds / spec.growth_duration_seconds) * hyd_factor * sun_factor * fert_factor;
+                let delta = (dt_seconds / spec.growth_duration_seconds)
+                    * hyd_factor
+                    * sun_factor
+                    * fert_factor;
                 self.growth_progress = (self.growth_progress + delta).clamp(0.0, 1.0);
                 self.hydration_quality_accum += self.soil_hydration * dt_seconds;
                 self.growth_ticks_accum += dt_seconds;
@@ -1980,9 +1979,7 @@ impl CropPlot {
     /// Clears a [`CropStage::Withered`] crop back to [`CropStage::Empty`].
     pub fn clear_withered(&mut self) -> Result<(), BuildingSurvivalError> {
         if self.stage != CropStage::Withered {
-            return Err(BuildingSurvivalError::CropNotWithered(
-                self.plot_id.clone(),
-            ));
+            return Err(BuildingSurvivalError::CropNotWithered(self.plot_id.clone()));
         }
         self.planted_crop_id = None;
         self.stage = CropStage::Empty;
@@ -2069,7 +2066,12 @@ impl PerishableTracker {
     }
 
     /// Registers a perishable stack with `shelf_life_secs` at `100%` freshness.
-    pub fn register(&mut self, item_id: impl Into<String>, quantity: u32, shelf_life_secs: f64) -> u64 {
+    pub fn register(
+        &mut self,
+        item_id: impl Into<String>,
+        quantity: u32,
+        shelf_life_secs: f64,
+    ) -> u64 {
         self.next_entry_id += 1;
         let id = self.next_entry_id;
         let max_secs = shelf_life_secs.max(1.0);
@@ -2321,7 +2323,12 @@ impl FactionStandingMatrix {
     }
 
     /// Sets a directed spillover coefficient from `source_faction` to `target_faction`.
-    pub fn set_directed_relation(&mut self, source_faction: &str, target_faction: &str, weight: f64) {
+    pub fn set_directed_relation(
+        &mut self,
+        source_faction: &str,
+        target_faction: &str,
+        weight: f64,
+    ) {
         if source_faction != target_faction && weight.is_finite() {
             self.relations.insert(
                 (source_faction.to_string(), target_faction.to_string()),
@@ -2354,7 +2361,9 @@ impl FactionStandingMatrix {
         delta: i32,
     ) -> Result<ReputationChangeReport, BuildingSurvivalError> {
         if !self.factions.contains_key(faction_id) {
-            return Err(BuildingSurvivalError::UnknownFaction(faction_id.to_string()));
+            return Err(BuildingSurvivalError::UnknownFaction(
+                faction_id.to_string(),
+            ));
         }
 
         let mut report = ReputationChangeReport::default();
@@ -2533,26 +2542,16 @@ impl DynamicVendorShop {
         Ok(tier)
     }
 
-    fn unit_buy_price_for_stock(
-        &self,
-        entry: &VendorStockEntry,
-        tier: ReputationTier,
-    ) -> u64 {
+    fn unit_buy_price_for_stock(&self, entry: &VendorStockEntry, tier: ReputationTier) -> u64 {
         let scarcity = entry.scarcity_multiplier(self.min_scarcity_mult, self.max_scarcity_mult);
         let raw = (entry.base_price as f64) * scarcity * tier.vendor_buy_multiplier();
         (raw.round() as u64).max(1)
     }
 
-    fn unit_sell_price_for_stock(
-        &self,
-        entry: &VendorStockEntry,
-        tier: ReputationTier,
-    ) -> u64 {
+    fn unit_sell_price_for_stock(&self, entry: &VendorStockEntry, tier: ReputationTier) -> u64 {
         let scarcity = entry.scarcity_multiplier(self.min_scarcity_mult, self.max_scarcity_mult);
-        let raw = (entry.base_price as f64)
-            * scarcity
-            * self.sell_spread
-            * tier.vendor_sell_multiplier();
+        let raw =
+            (entry.base_price as f64) * scarcity * self.sell_spread * tier.vendor_sell_multiplier();
         (raw.round() as u64).max(1)
     }
 
@@ -2563,12 +2562,13 @@ impl DynamicVendorShop {
         standings: &FactionStandingMatrix,
     ) -> Result<u64, BuildingSurvivalError> {
         let tier = self.ensure_faction_allows_trade(standings)?;
-        let entry = self.stock.get(item_id).ok_or_else(|| {
-            BuildingSurvivalError::VendorItemNotStocked {
-                vendor_id: self.vendor_id.clone(),
-                item_id: item_id.to_string(),
-            }
-        })?;
+        let entry =
+            self.stock
+                .get(item_id)
+                .ok_or_else(|| BuildingSurvivalError::VendorItemNotStocked {
+                    vendor_id: self.vendor_id.clone(),
+                    item_id: item_id.to_string(),
+                })?;
         Ok(self.unit_buy_price_for_stock(entry, tier))
     }
 
@@ -2580,12 +2580,13 @@ impl DynamicVendorShop {
         standings: &FactionStandingMatrix,
     ) -> Result<u64, BuildingSurvivalError> {
         let tier = self.ensure_faction_allows_trade(standings)?;
-        let entry = self.stock.get(item_id).ok_or_else(|| {
-            BuildingSurvivalError::VendorItemNotStocked {
-                vendor_id: self.vendor_id.clone(),
-                item_id: item_id.to_string(),
-            }
-        })?;
+        let entry =
+            self.stock
+                .get(item_id)
+                .ok_or_else(|| BuildingSurvivalError::VendorItemNotStocked {
+                    vendor_id: self.vendor_id.clone(),
+                    item_id: item_id.to_string(),
+                })?;
         if entry.current_stock < quantity {
             return Err(BuildingSurvivalError::InsufficientVendorStock {
                 vendor_id: self.vendor_id.clone(),
@@ -2687,7 +2688,10 @@ impl DynamicVendorShop {
         let mut total_payout = 0u64;
         for _ in 0..quantity {
             total_payout += self.unit_sell_price_for_stock(&sim, tier);
-            sim.current_stock = sim.current_stock.saturating_add(1).min(sim.max_stock.max(sim.current_stock + 1));
+            sim.current_stock = sim
+                .current_stock
+                .saturating_add(1)
+                .min(sim.max_stock.max(sim.current_stock + 1));
         }
 
         if self.vendor_gold < total_payout {
@@ -3027,13 +3031,55 @@ mod tests {
     fn test_catalog() -> ItemCatalog {
         let mut cat = ItemCatalog::new();
         for (id, name, cat_kind, rarity, weight) in [
-            ("wood_plank", "Wood Plank", ItemCategory::Material, ItemRarity::Common, 0.5),
-            ("stone_block", "Stone Block", ItemCategory::Material, ItemRarity::Common, 1.0),
-            ("metal_ingot", "Metal Ingot", ItemCategory::Material, ItemRarity::Uncommon, 1.2),
-            ("health_potion", "Crimson Vial", ItemCategory::Consumable, ItemRarity::Uncommon, 0.4),
-            ("wheat_harvest", "Golden Wheat", ItemCategory::Consumable, ItemRarity::Common, 0.2),
-            ("spoiled_food", "Compost Rot", ItemCategory::Material, ItemRarity::Common, 0.1),
-            ("iron_sword", "Iron Sword", ItemCategory::Weapon, ItemRarity::Rare, 3.0),
+            (
+                "wood_plank",
+                "Wood Plank",
+                ItemCategory::Material,
+                ItemRarity::Common,
+                0.5,
+            ),
+            (
+                "stone_block",
+                "Stone Block",
+                ItemCategory::Material,
+                ItemRarity::Common,
+                1.0,
+            ),
+            (
+                "metal_ingot",
+                "Metal Ingot",
+                ItemCategory::Material,
+                ItemRarity::Uncommon,
+                1.2,
+            ),
+            (
+                "health_potion",
+                "Crimson Vial",
+                ItemCategory::Consumable,
+                ItemRarity::Uncommon,
+                0.4,
+            ),
+            (
+                "wheat_harvest",
+                "Golden Wheat",
+                ItemCategory::Consumable,
+                ItemRarity::Common,
+                0.2,
+            ),
+            (
+                "spoiled_food",
+                "Compost Rot",
+                ItemCategory::Material,
+                ItemRarity::Common,
+                0.1,
+            ),
+            (
+                "iron_sword",
+                "Iron Sword",
+                ItemCategory::Weapon,
+                ItemRarity::Rare,
+                3.0,
+            ),
         ] {
             cat.register(ItemDef {
                 id: id.into(),
@@ -3051,7 +3097,8 @@ mod tests {
     }
 
     #[test]
-    fn building_placement_validation_and_sole_foundation_cascade_collapse_preserves_independent_wing() {
+    fn building_placement_validation_and_sole_foundation_cascade_collapse_preserves_independent_wing()
+     {
         let cat = test_catalog();
         let mut graph = BuildGridGraph::new();
 
@@ -3070,7 +3117,12 @@ mod tests {
         );
 
         let floating_wall = graph
-            .place_wall(GridCoord::new(0, 1, 0), CardinalDir::North, BuildMaterial::Wood, false)
+            .place_wall(
+                GridCoord::new(0, 1, 0),
+                CardinalDir::North,
+                BuildMaterial::Wood,
+                false,
+            )
             .unwrap_err();
         assert!(matches!(
             floating_wall,
@@ -3084,19 +3136,37 @@ mod tests {
             .place_foundation(GridCoord::new(0, 0, 0), BuildMaterial::Wood)
             .unwrap();
         let w_a0 = graph
-            .place_wall(GridCoord::new(0, 0, 0), CardinalDir::North, BuildMaterial::Wood, false)
+            .place_wall(
+                GridCoord::new(0, 0, 0),
+                CardinalDir::North,
+                BuildMaterial::Wood,
+                false,
+            )
             .unwrap();
         let stairs_a = graph
-            .place_stairs(GridCoord::new(0, 0, 0), CardinalDir::East, BuildMaterial::Wood)
+            .place_stairs(
+                GridCoord::new(0, 0, 0),
+                CardinalDir::East,
+                BuildMaterial::Wood,
+            )
             .unwrap();
         let floor_a1 = graph
             .place_floor(GridCoord::new(0, 1, 0), BuildMaterial::Wood)
             .unwrap();
         let w_a1 = graph
-            .place_wall(GridCoord::new(0, 1, 0), CardinalDir::South, BuildMaterial::Wood, false)
+            .place_wall(
+                GridCoord::new(0, 1, 0),
+                CardinalDir::South,
+                BuildMaterial::Wood,
+                false,
+            )
             .unwrap();
         let roof_a2 = graph
-            .place_roof(GridCoord::new(0, 2, 0), CardinalDir::North, BuildMaterial::Wood)
+            .place_roof(
+                GridCoord::new(0, 2, 0),
+                CardinalDir::North,
+                BuildMaterial::Wood,
+            )
             .unwrap();
 
         assert!((graph.piece(f_a).unwrap().stability - 1.0).abs() < 1e-6);
@@ -3108,7 +3178,11 @@ mod tests {
 
         // Extending one more wood hop off Roof(0.20) hits 0.00 < 0.05 -> rejected!
         let over_limit = graph
-            .place_roof(GridCoord::new(1, 2, 0), CardinalDir::North, BuildMaterial::Wood)
+            .place_roof(
+                GridCoord::new(1, 2, 0),
+                CardinalDir::North,
+                BuildMaterial::Wood,
+            )
             .unwrap_err();
         assert!(matches!(
             over_limit,
@@ -3168,7 +3242,12 @@ mod tests {
             .place_foundation(GridCoord::new(0, 0, 0), BuildMaterial::Wood)
             .unwrap();
         let w0 = graph
-            .place_wall(GridCoord::new(0, 0, 0), CardinalDir::West, BuildMaterial::Wood, false)
+            .place_wall(
+                GridCoord::new(0, 0, 0),
+                CardinalDir::West,
+                BuildMaterial::Wood,
+                false,
+            )
             .unwrap();
         let c0 = graph
             .place_floor(GridCoord::new(0, 1, 0), BuildMaterial::Wood)
@@ -3213,7 +3292,11 @@ mod tests {
 
         // Exposed soaked character drops into hypothermia.
         vitals.tick(120.0, &blizzard, &clothing, &[]);
-        assert!(vitals.is_hypothermic(), "expected hypothermia, got {}", vitals.core_temp_c);
+        assert!(
+            vitals.is_hypothermic(),
+            "expected hypothermia, got {}",
+            vitals.core_temp_c
+        );
         assert!(matches!(
             vitals.thermal_state(),
             ThermalState::Hypothermia | ThermalState::SevereHypothermia
@@ -3227,18 +3310,28 @@ mod tests {
         attrs.define("Energy", 100.0, 0.0, 100.0);
         let mut asc = AbilitySystemComponent::new(attrs);
         vitals.sync_to_asc(&mut asc);
-        assert!(asc
-            .effective_tags()
-            .has_tag(&GameplayTag::new("State.Survival.Hypothermia")));
-        assert!(asc
-            .effective_tags()
-            .has_tag(&GameplayTag::new("State.Survival.Wet")));
+        assert!(
+            asc.effective_tags()
+                .has_tag(&GameplayTag::new("State.Survival.Hypothermia"))
+        );
+        assert!(
+            asc.effective_tags()
+                .has_tag(&GameplayTag::new("State.Survival.Wet"))
+        );
 
         // Light a nearby campfire at 1.0m distance -> dries wetness and restores normothermia.
         let campfire = HeatSource::campfire("camp_1", [1.0, 0.0, 0.0]);
         vitals.tick(240.0, &blizzard, &clothing, &[campfire]);
-        assert!(vitals.wetness < 5.0, "expected campfire to dry character, wetness={}", vitals.wetness);
-        assert!(!vitals.is_hypothermic(), "expected rescue from hypothermia, temp={}", vitals.core_temp_c);
+        assert!(
+            vitals.wetness < 5.0,
+            "expected campfire to dry character, wetness={}",
+            vitals.wetness
+        );
+        assert!(
+            !vitals.is_hypothermic(),
+            "expected rescue from hypothermia, temp={}",
+            vitals.core_temp_c
+        );
         assert_eq!(vitals.thermal_state(), ThermalState::Normal);
 
         // Hot desert + non-breathable armor induces hyperthermia and elevated thirst drain.
@@ -3299,7 +3392,10 @@ mod tests {
         assert_eq!(rep_amb.newly_spoiled.len(), 1);
         let rep_frz = freezer_tracker.tick(120.0, 22.0, StoragePreservation::PoweredFreezer);
         assert!(rep_frz.newly_spoiled.is_empty());
-        assert_eq!(freezer_tracker.entries[&freezer_id].state, SpoilageState::Fresh);
+        assert_eq!(
+            freezer_tracker.entries[&freezer_id].state,
+            SpoilageState::Fresh
+        );
 
         ambient_tracker
             .purge_spoiled_from_inventory(&mut inv, &cat, Some("spoiled_food"))
@@ -3352,7 +3448,9 @@ mod tests {
         let neutral_full_price = shop
             .quote_buy_unit_price("health_potion", &neutral_standings)
             .unwrap();
-        let friendly_full_price = shop.quote_buy_unit_price("health_potion", &standings).unwrap();
+        let friendly_full_price = shop
+            .quote_buy_unit_price("health_potion", &standings)
+            .unwrap();
         assert_eq!(neutral_full_price, 100);
         assert_eq!(friendly_full_price, 90); // 100 * 1.0 * 0.90 (Friendly)
 
@@ -3366,7 +3464,9 @@ mod tests {
             .unwrap();
         assert_eq!(receipt.quantity, 8);
         assert_eq!(ledger.gold, gold_before - receipt.total_gold);
-        let scarce_price = shop.quote_buy_unit_price("health_potion", &standings).unwrap();
+        let scarce_price = shop
+            .quote_buy_unit_price("health_potion", &standings)
+            .unwrap();
         assert!(
             scarce_price > friendly_full_price * 2,
             "expected strong scarcity inflation when 2/10 left, got {}",
@@ -3462,7 +3562,14 @@ mod tests {
             ..ctx
         };
         let receipt = net
-            .travel_to("order_citadel", &perk_ctx, &inv, &mut ledger, &cat, &standings)
+            .travel_to(
+                "order_citadel",
+                &perk_ctx,
+                &inv,
+                &mut ledger,
+                &cat,
+                &standings,
+            )
             .unwrap();
         // Base 10 + 1000 * 0.05 = 60, times 0.90 Friendly discount = 54 gold.
         assert_eq!(receipt.gold_spent, 54);
@@ -3472,14 +3579,20 @@ mod tests {
         // Deterministic JSON serde round-trip on core subsystems.
         let graph = BuildGridGraph::new();
         let g_json = serde_json::to_string(&graph).unwrap();
-        assert_eq!(serde_json::from_str::<BuildGridGraph>(&g_json).unwrap(), graph);
+        assert_eq!(
+            serde_json::from_str::<BuildGridGraph>(&g_json).unwrap(),
+            graph
+        );
         let s_json = serde_json::to_string(&standings).unwrap();
         assert_eq!(
             serde_json::from_str::<FactionStandingMatrix>(&s_json).unwrap(),
             standings
         );
         let n_json = serde_json::to_string(&net).unwrap();
-        assert_eq!(serde_json::from_str::<FastTravelNetwork>(&n_json).unwrap(), net);
+        assert_eq!(
+            serde_json::from_str::<FastTravelNetwork>(&n_json).unwrap(),
+            net
+        );
     }
 
     #[test]
@@ -3489,19 +3602,43 @@ mod tests {
             .place_foundation(GridCoord::new(0, 0, 0), BuildMaterial::Stone)
             .unwrap();
         let w_n = graph
-            .place_wall(GridCoord::new(0, 0, 0), CardinalDir::North, BuildMaterial::Wood, false)
+            .place_wall(
+                GridCoord::new(0, 0, 0),
+                CardinalDir::North,
+                BuildMaterial::Wood,
+                false,
+            )
             .unwrap();
         let _w_e = graph
-            .place_wall(GridCoord::new(0, 0, 0), CardinalDir::East, BuildMaterial::Wood, false)
+            .place_wall(
+                GridCoord::new(0, 0, 0),
+                CardinalDir::East,
+                BuildMaterial::Wood,
+                false,
+            )
             .unwrap();
         let _w_s = graph
-            .place_wall(GridCoord::new(0, 0, 0), CardinalDir::South, BuildMaterial::Wood, false)
+            .place_wall(
+                GridCoord::new(0, 0, 0),
+                CardinalDir::South,
+                BuildMaterial::Wood,
+                false,
+            )
             .unwrap();
         let _w_w = graph
-            .place_wall(GridCoord::new(0, 0, 0), CardinalDir::West, BuildMaterial::Wood, false)
+            .place_wall(
+                GridCoord::new(0, 0, 0),
+                CardinalDir::West,
+                BuildMaterial::Wood,
+                false,
+            )
             .unwrap();
         let roof = graph
-            .place_roof(GridCoord::new(0, 1, 0), CardinalDir::North, BuildMaterial::Wood)
+            .place_roof(
+                GridCoord::new(0, 1, 0),
+                CardinalDir::North,
+                BuildMaterial::Wood,
+            )
             .unwrap();
 
         graph.rotate_piece(roof, CardinalDir::East).unwrap();

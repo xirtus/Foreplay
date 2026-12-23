@@ -1,0 +1,7 @@
+computed_at_utc 2026-12-21T08:27:14Z
+excluded_paths_prefix docs/persona/gates/
+worktree_paths 4002
+counts {'file': 3983, 'symlink': 0, 'other': 0, 'missing': 19}
+total_bytes 671309595
+worktree_digest_algorithm sha256 over sorted entries: type NUL path NUL sha256(content) LF; F=file L=symlink
+source_tree_content_sha256 17eeb21fcad2fed7020917d0d13d581cc81742349db00bfd79a3c461d5ac75c6

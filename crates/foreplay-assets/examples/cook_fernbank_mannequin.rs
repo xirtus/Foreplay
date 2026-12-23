@@ -24,8 +24,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(DEFAULT_GLB_PATH));
     let out_dir = args.get(1).map(PathBuf::from).unwrap_or_else(|| {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../port_mounts/fernbank")
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../port_mounts/fernbank")
     });
 
     let config = FernbankCookConfig::default();
@@ -41,7 +40,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         report.summary.triangle_count, 146_826,
         "triangle count mismatch"
     );
-    assert_eq!(report.summary.joint_count, 25, "joint count mismatch (root + 24 Mixamo joints)");
+    assert_eq!(
+        report.summary.joint_count, 25,
+        "joint count mismatch (root + 24 Mixamo joints)"
+    );
     assert_eq!(
         report.summary.joint_names.first().map(String::as_str),
         Some("root"),
@@ -84,7 +86,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "unexpected native_root for {body_id}"
         );
         let body_json_path = out_dir.join("motion").join(&entry.json);
-        let desc: FernbankBodyDescriptor = serde_json::from_slice(&std::fs::read(&body_json_path)?)?;
+        let desc: FernbankBodyDescriptor =
+            serde_json::from_slice(&std::fs::read(&body_json_path)?)?;
         assert!(!desc.clips.is_empty(), "{body_id}.json missing clips[0]");
         assert_eq!(desc.clips[0].index, "fernbank_idle.fpclip");
         for &role in &FERNBANK_RESIDENT_POSE_ROLES {
@@ -116,9 +119,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     println!("Fernbank F-01 NPC Mannequin cooked & verified:");
-    println!("  Input GLB:      {} ({} bytes)", glb_path.display(), report.input_glb_bytes);
+    println!(
+        "  Input GLB:      {} ({} bytes)",
+        glb_path.display(),
+        report.input_glb_bytes
+    );
     println!("  Input SHA-256:  {}", report.input_glb_sha256);
-    println!("  Cooked .fpa:    {} ({} bytes)", report.fpa_path.display(), report.fpa_bytes);
+    println!(
+        "  Cooked .fpa:    {} ({} bytes)",
+        report.fpa_path.display(),
+        report.fpa_bytes
+    );
     println!("  .fpa SHA-256:   {}", report.fpa_sha256);
     println!(
         "  Geometry:       {} verts, {} tris ({} indices), {} joints, material IDs {:?}",

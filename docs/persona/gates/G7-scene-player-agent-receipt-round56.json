@@ -1,0 +1,57 @@
+{
+  "gate": "G7 \u2014 Scene / Player / Agent",
+  "round": 56,
+  "attempted_at_utc": "2026-12-22T08:12:21Z",
+  "recorded_at_utc": "2026-12-22T08:18:00Z",
+  "result": "fail",
+  "signed": false,
+  "candidate_signed_receipt_issued": false,
+  "summary": "Round56 G7-2 criterion clarification only: gate state unchanged G7 FAIL \u2014 3 PASS/1 FAIL. Acceptance criteria: predeclared distance-scaled no-visible-gap metric at actual FOV/resolution, same-frame adjacent-tier comparisons at actual tier distances/boundaries, silhouette/hole/preservation/transition measures, GPU path; shared non-groom draws allowed if explicit/invariant because G7-2 says preserve, not reduce every subsystem. No alternate body/cloth mesh or impostor billboard is textually mandatory; groom budget is a real tier-differentiated LOD. Current evidence still only 512\u00b2 close-view without tolerance, so G7-2 remains FAIL.",
+  "snapshot": {
+    "head": "1aedb582e24f1346a5d8605da147e1e6a0f750a4",
+    "head_message": "Round 55: G4 re-audit 3/4 \u2014 authored eye maps close colour gap but channels remain",
+    "content_sha256": "ca13976cd89b38235b79ea31cf9e54ff9129cf6a025fb897119c10fd20875021",
+    "computed_at_utc": "2026-12-22T08:12:52Z",
+    "files": 5392,
+    "total_bytes": 941235697,
+    "method": "git archive HEAD; docs/persona/gates excluded",
+    "digest_log": "docs/persona/gates/logs/G7-scene-player-agent-r56-tree-digest.txt",
+    "worktree_note": "HEAD 1aedb582; 6 unrelated dirty files at snapshot."
+  },
+  "bullets": [
+    {
+      "id": "G7-1",
+      "status": "pass",
+      "evidence": "Round51 adds selected_lod/ set_selected_lod and scene_placement_command persona_lod_tier property (HeroLod0/NearLod1/CrowdLod2/ImpostorLod3), plus editor test g7_scene_placement_reload_delete_undo_and_player_reload_preserve_character (1 passed report): publish control override\u2192revision1, EditorCommand::InsertNode placed via ForeplayEditorApp::execute_command, scene saved/reopened, fresh app RemoveNode+undo restores exact saved scene text, resolve_scene_reference exact document digest & controls & revision1 & NearLod1 preserved, PortablePersonaScene::load stages revision1/controls/body_controls/lod_tier NearLod1; invalid tier rejected. Satisfies G7-1 lifecycle.",
+      "smallest_gap": "None for G7-1."
+    },
+    {
+      "id": "G7-2",
+      "status": "fail",
+      "evidence": "Clarified in G7-2-acceptance-criteria.md (round56): predeclared distance-scaled no-visible-gap at actual shipping FOV/resolution and actual tier distances/boundaries, same-frame adjacent-tier comparison, silhouette plus uncovered-hole + non-LOD preservation + transition continuity, GPU path. Shared non-groom draws allowed if explicit/invariant; no absolute alternate body/cloth mesh or impostor billboard requirement; real tier delta exists via authored-groom budget (round54 budgets68005/34002/17001/0; segments6,094,372/3,047,218/1,523,620/0). Still FAIL: current evidence is fixed 512\u00b2 same-frame close-view only, hair mask IoU .904/.818/0 vs hero with no declared tolerance, no actual-distance comparison, no boundary-crossing pop test, no GPU no-visible-gap acceptance.",
+      "smallest_gap": "Produce predeclared distance-scaled GPU capture/receipt at actual tier distances and boundaries satisfying G7-2-acceptance-criteria.md; shared non-groom draws are acceptable and no alternate body/cloth mesh is absolutely required."
+    },
+    {
+      "id": "G7-3",
+      "status": "pass",
+      "evidence": "Round54 adds super_persona_osc.rs: UDP loopback endpoint (bind_loopback, one typed OSC message/datagram, bundles rejected) using shared SuperPersonaMcp selection token (sp1-hash128) and same open/apply/save/CAS path. Routes /super_persona/<token>/set_title and /undo with typed expected_revision; wrong/old token and stale revision reject before dispatch with unchanged bytes; no selection error. Round54 UDP loopback test: select, real OSC set_title rev1\u21922, selected-default-target show rev2, stale rev1 rejected unchanged bytes, reselect rev2 new token rejects old, OSC undo rev2\u21923 restores title. Round53 Studio-visible undo test (MCP edit\u2192Studio stale\u2192reload\u2192undo rev3 visible) carries; MCP36 all25 command families+job/export status; default path selection target; export package. Gate wording does not require every command through OSC (two-route bounded bridge is explicit).",
+      "smallest_gap": "None for G7-3; limitation: OSC exposes only set_title/undo, release approval/notice-consent layer absent (not required by G7-3 wording)."
+    },
+    {
+      "id": "G7-4",
+      "status": "pass",
+      "evidence": "Round51 adds persisted job-scoped ProviderCapabilityLedger (schema foreplay.super-persona.provider-capability-ledger/1) and grant/revoke; submit/recover/poll/download/NanoBanana cached recover call require_capability before transport; revoke persists across reopen and returns CapabilityRevoked with zero connections, approve after revoke does not bypass, lost sidecar CapabilityNotGranted. Tests: capability_grant_revoke_blocks_future_work_and_requires_approval; fresh_child mid-job restart test: initial submit drops after POST leaves Submitting, fresh child blocks duplicate UnresolvedDuplicate/zero connections, re-submit InvalidTransition, recover exact task-a\u2192InProgress, duplicate stays Approved; ledger/capability files contain no fixture-key/prompt; revoked_capability_blocks_nano_banana_network_and_cached_recovery. Provider_http 14 passed (report). All 4 clauses now covered (approval before network, reconcile before resubmit, no duplicate pending cost, no token log, revoke stops future work).",
+      "smallest_gap": "None for G7-4; loopback only, no real provider cost spent (acceptable)."
+    }
+  ],
+  "pass_count": 3,
+  "partial_count": 0,
+  "fail_count": 1,
+  "gaps": [
+    "G7-2: need predeclared distance-scaled GPU no-visible-gap evidence at actual tier distances; shared non-groom draws acceptable; real groom ladder already exists."
+  ],
+  "verification_limits": [
+    "Round56 is criterion clarification only; no new G7 evidence/capture and no suite rerun. Current G7 statuses from round54: G7-1/3/4 PASS; G7-2 FAIL. G6 remains FAIL2/4; no G7 candidate; no G8."
+  ],
+  "g7_2_acceptance_criteria": "docs/persona/gates/G7-2-acceptance-criteria.md"
+}

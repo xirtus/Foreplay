@@ -1,0 +1,458 @@
+//! Broken snow: rigid lumps that split again on impact, grains, and airborne powder.
+use crate::field::*;
+use crate::util::*;
+use crate::volume::{FAR, World};
+
+pub const SHAPES: usize = 10;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Lump {
+    pub x: V3,
+    pub v: V3,
+    pub q: Q,
+    pub w: V3,
+    pub r: f32,
+    pub kg: f32,
+    pub shape: u8,
+    pub tone: f32,
+    pub hard: f32,
+    pub rest: f32,
+    pub age: f32,
+    pub plate: f32, // flattening: 1 = lump, 0.3 = crust plate
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Grain {
+    pub x: V3,
+    pub v: V3,
+    pub r: f32,
+    pub kg: f32,
+    pub life: f32,
+    pub life0: f32,
+    pub mist: bool,
+}
+impl Grain {
+    /// Radius and opacity of airborne powder at its present age.
+    pub fn puff(&self) -> (f32, f32) {
+        let a = clamp(self.life / self.life0, 0.0, 1.0);
+        (self.r, a * a * smooth(1.0, 0.9, a))
+    }
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Sphere {
+    pub c: V3,
+    pub r: f32,
+    pub v: V3,
+}
+#[derive(Debug)]
+pub struct Debris {
+    pub max_l: usize,
+    pub max_g: usize,
+    /// Every grain and puff of the browser version becomes this many smaller ones that share its mass.
+    pub split: u32,
+    /// radius of the smallest crumb a burst may leave as a solid piece
+    pub crumb: f32,
+    pub parallel: bool,
+    /// sleeping lumps that may sink into the ground per step (see `Detail::settle`)
+    pub settle: usize,
+    pub l: Vec<Lump>,
+    pub g: Vec<Grain>,
+    pub rng: Rng,
+    pub wind: V3,
+    pub time: f32,
+    pub spheres: Vec<Sphere>,
+    pub breaks: u32,
+    /// puffs in the air after the last step
+    puffs: usize,
+}
+impl Debris {
+    pub fn new(max_l: usize, max_g: usize, split: u32, crumb: f32, parallel: bool) -> Debris {
+        Debris {
+            max_l,
+            max_g,
+            split,
+            crumb,
+            parallel,
+            settle: usize::MAX,
+            l: Vec::with_capacity(max_l),
+            g: Vec::with_capacity(max_g),
+            rng: Rng(0x9e3779b9),
+            wind: v3(0.5, 0.0, 0.2),
+            time: 0.0,
+            spheres: vec![],
+            breaks: 0,
+            puffs: 0,
+        }
+    }
+    pub fn mass(&self) -> f32 {
+        self.l.iter().map(|l| l.kg).sum::<f32>() + self.g.iter().map(|g| g.kg).sum::<f32>()
+    }
+    pub fn lump(&mut self, x: V3, v: V3, r: f32, kg: f32, hard: f32, plate: f32) -> bool {
+        if self.l.len() >= self.max_l {
+            return false;
+        }
+        let rg = &mut self.rng;
+        let q = qnorm([rg.s(), rg.s(), rg.s(), rg.s()]);
+        let q = if plate < 0.8 {
+            qnorm([rg.s() * 0.3, rg.s(), rg.s() * 0.3, 1.0])
+        } else {
+            q
+        };
+        let sp = v.len() * 1.2 + 1.0;
+        let w = rg.dir() * (sp * rg.f() * (0.12 / (r + 0.03)).min(4.0));
+        let shape = (rg.u() % SHAPES as u32) as u8;
+        let tone = rg.f();
+        self.l.push(Lump {
+            x,
+            v,
+            q,
+            w,
+            r,
+            kg,
+            shape,
+            tone,
+            hard,
+            rest: 0.0,
+            age: 0.0,
+            plate,
+        });
+        true
+    }
+    pub fn grain(&mut self, x: V3, v: V3, r: f32, kg: f32, life: f32, mist: bool) -> bool {
+        if self.g.len() >= self.max_g {
+            return false;
+        }
+        self.g.push(Grain {
+            x,
+            v,
+            r,
+            kg,
+            life,
+            life0: life,
+            mist,
+        });
+        true
+    }
+    /// Shatter `kg` of snow at x: sizes follow a power law, the rest becomes grains and powder.
+    /// With finer grains the biggest piece is smaller too, so finer never reads as chunkier.
+    /// Cohesive snow gives few big pieces, dry snow mostly powder. Unspawned mass is returned.
+    pub fn burst(
+        &mut self,
+        x: V3,
+        v: V3,
+        kg: f32,
+        r: f32,
+        spread: f32,
+        coh: f32,
+        rho: f32,
+        n: V3,
+    ) -> f32 {
+        let fine = if self.split > 1 {
+            (self.split as f32).dcbrt().recip()
+        } else {
+            1.0
+        };
+        let mut left = kg;
+        let lumps = kg * lerp(0.18, 0.74, coh);
+        let mut used = 0.0;
+        let vol = lumps / rho;
+        let rmax = (vol * 0.2387).dcbrt()
+            * lerp(0.42, 0.78, coh)
+            * if self.split > 1 { 0.72 } else { 1.0 };
+        for _ in 0..160 * self.split.min(3) {
+            if used >= lumps || rmax < self.crumb * 0.857_142_9 {
+                break;
+            }
+            // N(>r) ~ r^-2.4 between 6 mm and rmax
+            let u = self.rng.f();
+            let (a, b) = (self.crumb.min(rmax * 0.9).dpowf(-1.35), rmax.dpowf(-1.35));
+            let rr = (a + (b - a) * u).dpowf(-1.0 / 1.35);
+            let m = (4.18879 * rr * rr * rr * rho).min(lumps - used + 1e-6);
+            let d = self.rng.dir();
+            let d = if d.dot(n) < 0.0 {
+                d - n * (d.dot(n) * 1.7)
+            } else {
+                d
+            };
+            let p = x + d * (r * self.rng.f().sqrt());
+            let sp = spread * (0.25 + 0.9 * self.rng.f()) * (0.03 / (rr + 0.012)).min(1.5).sqrt();
+            let hard = lerp(0.4, 1.0, coh) * (0.6 + 0.8 * self.rng.f());
+            let vel = v * (0.75 + 0.35 * self.rng.f()) + d * sp;
+            if !self.lump(p, vel, rr, m, hard, 1.0) {
+                break;
+            }
+            used += m;
+        }
+        left -= used;
+        let ng = ((left / kg.max(1e-6)) * lerp(420.0, 200.0, coh) * (kg / 0.25).clamp(0.12, 2.5))
+            as i32
+            * self.split as i32;
+        if ng > 0 {
+            let m = left / ng as f32;
+            let mut ok = 0;
+            for _ in 0..ng {
+                let d = self.rng.dir();
+                let d = if d.dot(n) < 0.0 {
+                    d - n * (d.dot(n) * 1.8)
+                } else {
+                    d
+                };
+                let sp = spread * (0.3 + 1.5 * self.rng.f() * self.rng.f());
+                let p = x + d * (r * self.rng.f());
+                let rr = (0.0016 + 0.0045 * self.rng.f() * self.rng.f()) * fine;
+                let vel = v * (0.6 + 0.4 * self.rng.f()) + d * sp;
+                if self.grain(p, vel, rr, m, 6.0, false) {
+                    ok += 1;
+                }
+            }
+            left -= m * ok as f32;
+        }
+        let nm = if self.puffs > 3500 {
+            0
+        } else {
+            (lerp(20.0, 6.0, coh) * (kg / 0.25).clamp(0.12, 2.0)) as i32
+        };
+        for _ in 0..nm {
+            let d = self.rng.dir();
+            let p = x + d * (r * self.rng.f());
+            let life = 0.7 + 1.6 * self.rng.f();
+            let rr = r * (0.5 + 0.8 * self.rng.f());
+            let vel = v * 0.35 + d * (spread * 0.5) + n * (spread * 0.25);
+            self.grain(p, vel, rr, 0.0, life, true);
+        }
+        left.max(0.0)
+    }
+    #[inline(never)]
+    pub fn step(&mut self, dt: f32, field: &mut Field, world: &World) {
+        self.time += dt;
+        let coh = props(field.temp).cohesion;
+        let has = !world.bricks.is_empty();
+        let mut born: Vec<(V3, V3, f32, f32, f32, V3)> = vec![];
+        let spheres = std::mem::take(&mut self.spheres);
+        let mut i = 0;
+        let crowded = self.l.len() > self.max_l * 3 / 4;
+        let mut sunk = 0;
+        while i < self.l.len() {
+            let mut p = self.l[i];
+            p.age += dt;
+            let asleep = p.rest > 0.4;
+            if asleep {
+                p.rest += dt;
+                // the ground may have been dug away, or a boot may arrive
+                let s = field.surf(p.x.x, p.x.z);
+                let mut wake = s < p.x.y - p.r * 1.6 - 0.02
+                    && !(has && world.sample(p.x) < (p.r * 1.5).min(FAR * 0.999));
+                for s in &spheres {
+                    if (p.x - s.c).len() < s.r + p.r * 0.7 && s.v.dot(s.v) > 0.05 {
+                        wake = true;
+                        p.v = s.v * 1.1 + (p.x - s.c).norm() * 0.5 + v3(0.0, 0.5, 0.0);
+                    }
+                }
+                if wake {
+                    p.rest = 0.0;
+                    self.l[i] = p;
+                    i += 1;
+                    continue;
+                }
+                let due = p.rest > if crowded { 1.5 } else { 45.0 } && sunk < self.settle;
+                if due || !field.g.inside(p.x.x, p.x.z) {
+                    sunk += 1;
+                    let rho = p.kg / (4.18879 * p.r * p.r * p.r * p.plate).max(1e-9);
+                    field.deposit(
+                        p.x.x,
+                        p.x.z,
+                        p.kg,
+                        p.r * 0.55,
+                        p.r * 0.55,
+                        0.0,
+                        clamp(rho, 80.0, 500.0),
+                        0.85,
+                        0.0,
+                    );
+                    self.l.swap_remove(i);
+                    continue;
+                }
+                self.l[i] = p;
+                i += 1;
+                continue;
+            }
+            p.v.y -= 9.81 * dt;
+            // drag: light lumps are slowed noticeably, heavy ones hardly
+            let rho = p.kg / (4.18879 * p.r * p.r * p.r * p.plate).max(1e-9);
+            let k = 0.36 * 1.25 * 0.5 / (rho * p.r).max(0.4);
+            let sp = p.v.len();
+            p.v = p.v * (1.0 / (1.0 + k * sp * dt));
+            p.x += p.v * dt;
+            p.q = qspin(p.q, p.w, dt);
+            let mut contact = false;
+            let mut hit = 0.0f32;
+            let mut hn = v3(0.0, 1.0, 0.0);
+            let rr = p.r * 0.62 * lerp(0.6, 1.0, p.plate);
+            let s = field.surf(p.x.x, p.x.z);
+            if p.x.y - rr < s {
+                let n = field.normal(p.x.x, p.x.z, 0.04);
+                let vn = p.v.dot(n);
+                p.x.y = s + rr;
+                if vn < 0.0 {
+                    hit = -vn;
+                    hn = n;
+                    let t = p.v - n * vn;
+                    let grip = (0.5 * hit + 9.81 * dt * 0.75 / 1.0) / t.len().max(1e-4);
+                    p.v = t * (1.0 - grip.min(1.0)) + n * (hit * 0.06);
+                    // roll instead of slide
+                    p.w = n.cross(p.v) * (1.0 / p.r.max(0.01)) * 0.7;
+                }
+                contact = true;
+                if hit > 1.2 && p.kg > 0.02 {
+                    field.press(p.x.x, p.x.z, p.r * 1.1, 2.0 + hit * hit * rho * 0.0006, 0.6);
+                }
+            }
+            if has {
+                let d = world.sample(p.x);
+                // `FAR` only says that nothing is near: a lump bigger than that would hang in the air
+                if d < rr && d < FAR * 0.999 {
+                    let n = world.grad(p.x);
+                    p.x += n * (rr - d);
+                    let vn = p.v.dot(n);
+                    if vn < 0.0 {
+                        hit = hit.max(-vn);
+                        hn = n;
+                        let t = p.v - n * vn;
+                        p.v = t * 0.7 + n * (-vn * 0.08);
+                        p.w = n.cross(p.v) * (0.7 / p.r.max(0.01));
+                    }
+                    contact = true;
+                }
+            }
+            for s in &spheres {
+                let d = p.x - s.c;
+                let l = d.len();
+                if l < s.r + rr {
+                    let n = d.norm();
+                    p.x = s.c + n * (s.r + rr);
+                    let vn = (p.v - s.v).dot(n);
+                    if vn < 0.0 {
+                        hit = hit.max(-vn * 0.8);
+                        hn = n;
+                        p.v = p.v - n * (vn * 1.1);
+                    }
+                }
+            }
+            // break? big lumps carry more flaws, so they go first
+            let vcrit = (1.3 + 3.4 * p.hard * coh) * (0.05 / p.r.max(0.006)).dpowf(0.33);
+            if hit > vcrit && p.age > 0.03 {
+                self.breaks += 1;
+                born.push((p.x + hn * rr * 0.3, p.v + hn * 0.2, p.kg, p.r, rho, hn));
+                self.l.swap_remove(i);
+                continue;
+            }
+            let slow = p.v.dot(p.v) < 0.02;
+            p.rest = if contact && slow { p.rest + dt } else { 0.0 };
+            if contact {
+                p.w = p.w * (1.0 - 4.0 * dt).max(0.0);
+            }
+            if p.x.y < -30.0 || p.age > 60.0 {
+                field.lost += p.kg as f64;
+                self.l.swap_remove(i);
+                continue;
+            }
+            self.l[i] = p;
+            i += 1;
+        }
+        for (x, v, kg, r, rho, n) in born {
+            let sp = 0.35 + 0.35 * v.len();
+            let left = self.burst(
+                x,
+                v * 0.6,
+                kg,
+                r * 0.8,
+                sp,
+                coh * 0.92,
+                clamp(rho, 80.0, 600.0),
+                n,
+            );
+            if left > 0.0 {
+                field.deposit(x.x, x.z, left, r, r, 0.0, 200.0, 1.0, 0.5);
+            }
+        }
+        self.spheres = spheres;
+        // grains
+        let t = self.time;
+        let wind = self.wind;
+        let fly = |g: &mut Grain, field: &Field| -> bool {
+            g.life -= dt;
+            let vt = if g.mist { 0.18 } else { 1.0 + 420.0 * g.r };
+            let k = 9.81 / vt;
+            let c = if g.mist { 1.1 } else { 0.25 };
+            let tw = if !g.mist {
+                v3(0.0, 0.0, 0.0) // heavy enough to ignore the eddies
+            } else {
+                v3(
+                    vn3(v3(g.x.y * 1.7, g.x.z * 1.7, t * 0.7)) * c,
+                    vn3(v3(g.x.z * 1.7 + 9.0, g.x.x * 1.7, t * 0.7)) * c * 0.6,
+                    vn3(v3(g.x.x * 1.7 + 4.0, g.x.y * 1.7, t * 0.7)) * c,
+                )
+            };
+            let air = wind + tw;
+            let e = 1.0 / (1.0 + k * dt);
+            g.v = v3(
+                (g.v.x + k * dt * air.x) * e,
+                (g.v.y - 9.81 * dt + k * dt * air.y) * e,
+                (g.v.z + k * dt * air.z) * e,
+            );
+            g.x += g.v * dt;
+            let s = field.surf(g.x.x, g.x.z);
+            if g.mist {
+                g.r += dt * 0.16;
+                if g.x.y < s + 0.03 {
+                    g.x.y = s + 0.03;
+                    g.v.y = g.v.y.abs() * 0.2;
+                }
+                g.life <= 0.0
+            } else {
+                g.life <= 0.0 || g.x.y < s || (has && world.sample(g.x) < 0.0)
+            }
+        };
+        // Over many cores every grain flies first and the ones that landed are booked afterwards, in order.
+        let many = self.parallel && self.g.len() > 2000;
+        if many {
+            let f = &*field;
+            slices(true, &mut self.g, 1024, |_, gs| {
+                for g in gs {
+                    if fly(g, f) {
+                        g.life = f32::NEG_INFINITY;
+                    }
+                }
+            });
+        }
+        let mut i = 0;
+        while i < self.g.len() {
+            let dead = if many {
+                self.g[i].life == f32::NEG_INFINITY
+            } else {
+                fly(&mut self.g[i], field)
+            };
+            if !dead {
+                i += 1;
+                continue;
+            }
+            let g = self.g.swap_remove(i);
+            if g.kg <= 0.0 {
+                continue;
+            }
+            if field.g.inside(g.x.x, g.x.z) {
+                let i = ((g.x.x + field.g.half) / field.g.cell) as usize;
+                let j = ((g.x.z + field.g.half) / field.g.cell) as usize;
+                let q = j * field.g.gn + i;
+                let dh = g.kg / (190.0 * field.g.area);
+                let h = field.h[q];
+                field.rho[q] = (h * field.rho[q] + dh * 190.0) / (h + dh);
+                field.h[q] = h + dh;
+                field.loose[q] = (field.loose[q] + 0.3).min(1.0);
+                field.touch(i, j);
+            } else {
+                field.lost += g.kg as f64;
+            }
+        }
+        self.puffs = self.g.iter().filter(|g| g.mist).count();
+    }
+}

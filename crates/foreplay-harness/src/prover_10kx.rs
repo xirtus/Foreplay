@@ -164,7 +164,8 @@ impl DeterministicEpisodeState {
         match event.action_code & 0x07 {
             ACTION_MOVE_STEP => {
                 let dir = event.knob_delta.clamp(-1.0, 1.0);
-                self.vel_x[actor] = (dir * self.params.move_speed).clamp(-MAX_VALID_SPEED, MAX_VALID_SPEED);
+                self.vel_x[actor] =
+                    (dir * self.params.move_speed).clamp(-MAX_VALID_SPEED, MAX_VALID_SPEED);
             }
             ACTION_JUMP => {
                 if self.pos_y[actor] <= 0.001 && self.stamina[actor] >= 10.0 {
@@ -206,15 +207,16 @@ impl DeterministicEpisodeState {
                 // Bounded live FeelSpecKnob perturbation clamped to safe operating envelope.
                 let delta = event.knob_delta.clamp(-0.5, 0.5);
                 self.params.move_speed = (self.params.move_speed + delta).clamp(2.0, 24.0);
-                self.params.damage_scale = (self.params.damage_scale + delta * 0.1).clamp(0.25, 3.0);
+                self.params.damage_scale =
+                    (self.params.damage_scale + delta * 0.1).clamp(0.25, 3.0);
             }
         }
 
         // Integrate kinematics and regenerate stamina for all actors.
         for i in 0..ACTOR_COUNT {
             self.vel_y[i] += self.params.gravity * dt;
-            self.pos_x[i] = (self.pos_x[i] + self.vel_x[i] * dt)
-                .clamp(-ARENA_HALF_EXTENT, ARENA_HALF_EXTENT);
+            self.pos_x[i] =
+                (self.pos_x[i] + self.vel_x[i] * dt).clamp(-ARENA_HALF_EXTENT, ARENA_HALF_EXTENT);
             self.pos_y[i] += self.vel_y[i] * dt;
             if self.pos_y[i] <= 0.0 {
                 self.pos_y[i] = 0.0;
@@ -408,8 +410,7 @@ impl AdversarialProver10kX {
                 if let Err(reason) = state.check_invariants() {
                     // Reconstruct the exact prefix trace only on the rare failure path so the
                     // hot sweep loop performs zero heap allocations.
-                    let failing_trace =
-                        self.materialize_episode_prefix(episode_seed, tick + 1);
+                    let failing_trace = self.materialize_episode_prefix(episode_seed, tick + 1);
                     let minimal_reproducer = Self::minimize_reproducer(&failing_trace, |sub| {
                         let mut replay = DeterministicEpisodeState::new(params);
                         for &ev in sub {
@@ -664,7 +665,11 @@ mod tests {
             "expected minimal reproducer < 20 events, got {}",
             minimal.len()
         );
-        assert_eq!(minimal.len(), 4, "expected exact 4-event minimal reproducer");
+        assert_eq!(
+            minimal.len(),
+            4,
+            "expected exact 4-event minimal reproducer"
+        );
         assert!(exploit_predicate(&minimal));
 
         // Prove 1-minimality: removing any single event breaks reproduction.

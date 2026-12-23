@@ -1,0 +1,934 @@
+{
+ "schema": "foreplay.persona-face-skin-research/1",
+ "date": "2026-12-20",
+ "status": "research-plan",
+ "markdown": "docs/persona/research/face-skin-research.md",
+ "source_edit": false,
+ "top3": [
+  {
+   "rank": 1,
+   "slice": "lash+brow layer",
+   "approaches": [
+    "S12",
+    "S13"
+   ],
+   "gate": "lit-eye lid-strip mean luma <=20; fraction<60 >=0.95; lit-eye sclera-like <=300"
+  },
+  {
+   "rank": 2,
+   "slice": "skin transport stack: PSS LUT + thickness/curvature bake + dual-lobe specular (S8 quick fix)",
+   "approaches": [
+    "S2",
+    "S7",
+    "S3",
+    "S8"
+   ],
+   "gate": "9-value mean |delta RGB| <=7.6; cheek HF >=3.6; forehead HF >=5.8"
+  },
+  {
+   "rank": 3,
+   "slice": "eyelid aperture + socket shadow calibration",
+   "approaches": [
+    "S11",
+    "S17"
+   ],
+   "gate": "lit-eye sclera-like <=280; shadow-eye <=40; lit-eye lid-strip gate"
+  }
+ ],
+ "first_step": "Add per-eye eye-band gate v2 and submit the existing eyelashes_lod0_mesh as its own submesh with opaque keratin/fiber shading; A/B against eye-refined; go/no-go on rank-1 gate. No source edit in this research task.",
+ "probes": {
+  "P1_eye_band_component_split_1280": {
+   "roi": "x 380..900, y 490..600",
+   "sclera_like": "max>100 and max-min<45",
+   "UE": {
+    "total": 255,
+    "lit_right": {
+     "px": 244,
+     "bbox": [
+      785,
+      576,
+      803,
+      599
+     ],
+     "wh": [
+      19,
+      24
+     ]
+    },
+    "shadow_left_px": 0
+   },
+   "Persona_eye_refined": {
+    "total": 585,
+    "lit_right": {
+     "px": 346,
+     "components": [
+      [
+       242,
+       [
+        763,
+        537,
+        787,
+        557
+       ],
+       [
+        25,
+        21
+       ]
+      ],
+      [
+       104,
+       [
+        723,
+        540,
+        738,
+        555
+       ],
+       [
+        16,
+        16
+       ]
+      ]
+     ]
+    },
+    "shadow_left": {
+     "px": 234,
+     "components": [
+      [
+       213,
+       [
+        520,
+        537,
+        543,
+        555
+       ],
+       [
+        24,
+        19
+       ]
+      ],
+      [
+       21,
+       [
+        481,
+        543,
+        486,
+        549
+       ],
+       [
+        6,
+        7
+       ]
+      ]
+     ]
+    }
+   },
+   "lid_strip_6rows_above_lit_sclera": {
+    "UE_mean_luma": 11.4,
+    "UE_frac_lt60": 1.0,
+    "Persona_mean_luma": 32.4,
+    "Persona_frac_lt60": 0.84
+   },
+   "note": "tiles are vertically misaligned (~46 px at 1280): region statistics, not pixel-pair diffs; aggregate 2.3x is shadow-confounded"
+  },
+  "P2_micro_normal_mip_variance": {
+   "input": "port_mounts/persona-mc-tina-texture-pixels/persona-mc-tina-source-T_SkinMicro3_N.png",
+   "size": 1024,
+   "mips": [
+    {
+     "mip": 0,
+     "size": 1024,
+     "mean_normal_len": 1.0,
+     "variance": 0.0
+    },
+    {
+     "mip": 1,
+     "size": 512,
+     "mean_normal_len": 0.99779,
+     "variance": 0.00439
+    },
+    {
+     "mip": 2,
+     "size": 256,
+     "mean_normal_len": 0.99239,
+     "variance": 0.015
+    },
+    {
+     "mip": 3,
+     "size": 128,
+     "mean_normal_len": 0.98266,
+     "variance": 0.03401
+    },
+    {
+     "mip": 4,
+     "size": 64,
+     "mean_normal_len": 0.96985,
+     "variance": 0.0587
+    },
+    {
+     "mip": 5,
+     "size": 32,
+     "mean_normal_len": 0.95798,
+     "variance": 0.08131
+    },
+    {
+     "mip": 6,
+     "size": 16,
+     "mean_normal_len": 0.95244,
+     "variance": 0.09238
+    },
+    {
+     "mip": 7,
+     "size": 8,
+     "mean_normal_len": 0.95145,
+     "variance": 0.09459
+    },
+    {
+     "mip": 8,
+     "size": 4,
+     "mean_normal_len": 0.95108,
+     "variance": 0.09538
+    }
+   ],
+   "alpha_eff_at_alpha_0_5_mip7": 0.587,
+   "note": "variance mips are a property of the map; actual sampled mip at 1280 must be logged"
+  }
+ },
+ "baseline_metrics": {
+  "mean_abs_RGB_error_9_values": 10.17,
+  "cheek_HF": 2.81,
+  "forehead_HF": 4.41,
+  "UE_cheek_HF": 5.77,
+  "UE_forehead_HF": 9.02,
+  "sclera_like_after": 1661,
+  "sclera_like_eye_refined": 585,
+  "sclera_like_UE": 255,
+  "eye_band_peak": 607,
+  "eye_band_peak_UE": 553,
+  "highlight_footprint": 75,
+  "highlight_footprint_UE": 20
+ },
+ "approaches": [
+  {
+   "id": "S1",
+   "name": "Baseline: scalar SRMF + analytic wrap + 6-tap separable + micro normal",
+   "group": "skin",
+   "cost": "baseline",
+   "bucket": "baseline",
+   "rust_wgpu": "shipped"
+  },
+  {
+   "id": "S2",
+   "name": "Pre-integrated skin LUT (curvature x N.L)",
+   "group": "skin",
+   "cost": "s",
+   "bucket": "Top 2",
+   "rust_wgpu": "trivial"
+  },
+  {
+   "id": "S3",
+   "name": "Dual-lobe specular driven by authored roughness/sebum mask",
+   "group": "skin",
+   "cost": "s",
+   "bucket": "Top 2",
+   "rust_wgpu": "existing 2-lobe path"
+  },
+  {
+   "id": "S4",
+   "name": "Melanin/haemoglobin concentration model + LUT",
+   "group": "skin",
+   "cost": "s/m",
+   "bucket": "later",
+   "rust_wgpu": "LUT + generator"
+  },
+  {
+   "id": "S5",
+   "name": "Random-walk / multi-layer BSSRDF reference; fit separable kernel",
+   "group": "skin",
+   "cost": "m",
+   "bucket": "reference",
+   "rust_wgpu": "offline"
+  },
+  {
+   "id": "S6",
+   "name": "Depth-aware separable SSS upgrade",
+   "group": "skin",
+   "cost": "m",
+   "bucket": "quick after Top 2",
+   "rust_wgpu": "2 fullscreen passes"
+  },
+  {
+   "id": "S7",
+   "name": "Thickness + curvature bake from the head mesh",
+   "group": "skin",
+   "cost": "s",
+   "bucket": "Top 2",
+   "rust_wgpu": "offline CPU raycast"
+  },
+  {
+   "id": "S8",
+   "name": "NDF / normal-variance filtering (Toksvig, LEAN, Kaplanyan)",
+   "group": "skin",
+   "cost": "s",
+   "bucket": "quick with Top 2",
+   "rust_wgpu": "tiny shader + variance mips"
+  },
+  {
+   "id": "S9",
+   "name": "Authored micro-cavity/mask port (T_skinMicro3_CAV)",
+   "group": "skin",
+   "cost": "s",
+   "bucket": "quick",
+   "rust_wgpu": "tiny"
+  },
+  {
+   "id": "S10",
+   "name": "Texture-space UV diffusion",
+   "group": "skin",
+   "cost": "m/l",
+   "bucket": "later",
+   "rust_wgpu": "compute, seams"
+  },
+  {
+   "id": "S11",
+   "name": "Eyelid aperture / expression calibration",
+   "group": "eye",
+   "cost": "s",
+   "bucket": "Top 3",
+   "rust_wgpu": "trivial DNA eval"
+  },
+  {
+   "id": "S12",
+   "name": "Lash strand/card layer (existing lash mesh + LongCurl)",
+   "group": "eye",
+   "cost": "m",
+   "bucket": "Top 1",
+   "rust_wgpu": "existing hair/fiber path"
+  },
+  {
+   "id": "S13",
+   "name": "Eyebrow reconstruction",
+   "group": "eye",
+   "cost": "s/m",
+   "bucket": "Top 1",
+   "rust_wgpu": "own strand generator"
+  },
+  {
+   "id": "S14",
+   "name": "Authored iris pattern or improved procedural iris",
+   "group": "eye",
+   "cost": "s",
+   "bucket": "after Top 3",
+   "rust_wgpu": "WGSL or authored UV map"
+  },
+  {
+   "id": "S15",
+   "name": "Layered corneal/lacrimal surfaces + tear film",
+   "group": "eye",
+   "cost": "m",
+   "bucket": "after Top 3",
+   "rust_wgpu": "alpha-over + existing eye pass"
+  },
+  {
+   "id": "S16",
+   "name": "Sclera vascularity + scleral subsurface",
+   "group": "eye",
+   "cost": "s",
+   "bucket": "later",
+   "rust_wgpu": "tiny"
+  },
+  {
+   "id": "S17",
+   "name": "Socket/eyelid ambient occlusion + lighting calibration",
+   "group": "eye",
+   "cost": "s",
+   "bucket": "Top 3",
+   "rust_wgpu": "SSAO or bake"
+  },
+  {
+   "id": "S18",
+   "name": "Offline MC fit / differentiable SSS / tiny neural proxy",
+   "group": "unconventional",
+   "cost": "l",
+   "bucket": "moonshot",
+   "rust_wgpu": "offline + LUT/MLP"
+  },
+  {
+   "id": "S19",
+   "name": "Procedural Super Persona skin-synthesis upgrade",
+   "group": "procedural",
+   "cost": "m",
+   "bucket": "later",
+   "rust_wgpu": "CPU generator"
+  }
+ ],
+ "round10_result": {
+  "date": "2026-12-20",
+  "status": "implemented-example-only",
+  "source": "crates/foreplay-render/examples/persona_face_refinement.rs",
+  "gate_v2": true,
+  "tile": "face-refinement-eye-refined-lashes.png",
+  "metrics": {
+   "UE": {
+    "lit_right": 249,
+    "lit_right_component": 244,
+    "shadow_left": 6,
+    "lid_strip_mean": 11.4,
+    "lid_strip_frac_lt60": 1.0
+   },
+   "eye_refined": {
+    "lit_right": 350,
+    "lit_right_components": [
+     242,
+     104
+    ],
+    "shadow_left": 235,
+    "shadow_left_components": [
+     213,
+     21
+    ],
+    "lid_strip_mean": 32.4,
+    "lid_strip_frac_lt60": 0.84
+   },
+   "eye_refined_lashes": {
+    "lit_right": 347,
+    "shadow_left": 234,
+    "lid_strip_mean": 17.2,
+    "lid_strip_frac_lt60": 0.96,
+    "band_peak": 365,
+    "catchlight_pixel_sum_764_523": 28
+   }
+  },
+  "gates": {
+   "lid_strip_mean_pass": true,
+   "lid_strip_frac_pass": true,
+   "lit_eye_pass": false,
+   "shadow_eye_pass": false
+  },
+  "visual": "no-go: opaque polygon lash cards read as chunky dark blocks and occlude the corneal catchlight; diagnostic only, not promoted",
+  "next": "generate own lash strands (or procedural UV coverage) from lid-margin loops and re-run gates",
+  "boards": [
+   "face-refinement-eye-v2-board.png",
+   "face-refinement-eye-v2-zoom.png",
+   "face-refinement-eye-v2-crops.png"
+  ],
+  "tests": "3 passed: sclera classifier, eye_band_v2 synthetic components/lid-strip, eyelash_submesh no-texture hair submesh"
+ },
+ "round11_result": {
+  "date": "2026-12-20",
+  "status": "implemented-example-only",
+  "source": "crates/foreplay-render/examples/persona_face_refinement.rs",
+  "tile": "face-refinement-eye-refined-strands.png",
+  "generator": "owned procedural strands from neutral 52-vertex eye-aperture boundary loops; SplitMix64 seed 0x5EED_1A54_0000_0001; 260 upper + 80 lower per eye; 5-segment tapered ribbons; 8160 verts / 6800 tris",
+  "tint": [
+   0.04,
+   0.023,
+   0.015,
+   1.0
+  ],
+  "metrics": {
+   "eye_refined": {
+    "lit_right": 350,
+    "shadow_left": 235,
+    "lid_strip_mean": 32.4,
+    "lid_strip_frac_lt60": 0.84,
+    "band_peak": 607
+   },
+   "eye_refined_strands": {
+    "lit_right": 350,
+    "shadow_left": 233,
+    "lid_strip_mean": 17.3,
+    "lid_strip_frac_lt60": 0.99,
+    "band_peak": 607,
+    "old_aggregate_sclera_like": 583
+   },
+   "UE": {
+    "lit_right": 249,
+    "shadow_left": 6,
+    "lid_strip_mean": 11.4,
+    "lid_strip_frac_lt60": 1.0
+   }
+  },
+  "gates": {
+   "lid_strip_mean_pass": true,
+   "lid_strip_frac_pass": true,
+   "lit_eye_pass": false,
+   "shadow_eye_pass": false,
+   "catchlight_preserved": true
+  },
+  "visual": "dense upper+lower lash line; catchlight intact; residual heavy dark band and no-AA jagged edges at 4x; human art pass pending",
+  "s8_applied": false,
+  "boards": [
+   "face-refinement-eye-strands-board.png",
+   "face-refinement-eye-strands-zoom.png",
+   "face-refinement-eye-strands-crops.png"
+  ],
+  "tests": "5 passed (classifier; eye_band_v2; opaque lash submesh; procedural strands deterministic/bounded/taper; lash_rand unit interval)",
+  "log": "face-refinement-round11-run.log"
+ },
+ "round12_result": {
+  "date": "2026-12-20",
+  "status": "implemented; diagnostic candidates; no parity claim",
+  "sources": [
+   "crates/foreplay-render/src/persona_gpu.rs",
+   "crates/foreplay-render/src/persona_skin_eye_gpu.rs",
+   "crates/foreplay-render/examples/persona_face_refinement.rs"
+  ],
+  "default_unchanged": {
+   "eye_refined_sha256": "5fd5b03b9e40da707a816574e6daa08dc5e5868c12dd390ae16d3b270140371a",
+   "round11_strands_sha256": "2c395492b89304dee3c9134500de90f78a64c564e740db664315fdd75164ae0c"
+  },
+  "s8": {
+   "toggle": "PersonaGpuFrameDispatch::micro_normal_variance default false; micro_normal_controls",
+   "variance": "clamp(1-dot(map_raw,map_raw),0,.25) sampled normal length",
+   "roughness": "sqrt(sqrt(r^4+v)) on rough_base and rough_oil",
+   "eye_refined_s8": {
+    "v2": "unchanged",
+    "HF_cheek": 2.25,
+    "HF_forehead": 3.35,
+    "changed_px_gt6_vs_eye_refined": 109,
+    "max_delta": 12
+   }
+  },
+  "soft_lash_style": {
+   "upper_per_eye": 170,
+   "lower_per_eye": 48,
+   "upper_root_width_m": 0.00034,
+   "lower_root_width_m": 0.0002,
+   "tip_width_m": 3e-05,
+   "taper_power": 1.2,
+   "upper_len_m": 0.0052,
+   "lower_len_m": 0.0018,
+   "tint": [
+    0.075,
+    0.045,
+    0.03,
+    1.0
+   ],
+   "verts": 5232,
+   "tris": 4360,
+   "eye_refined_soft_strands": {
+    "lid_mean": 26.5,
+    "lid_frac_lt60": 0.96,
+    "lit_right": 350,
+    "shadow_left": 235,
+    "catchlight_peak": 607,
+    "HF_cheek": 2.29,
+    "HF_forehead": 3.36
+   }
+  },
+  "v12": {
+   "description": "soft strands + S8 + raw composed micro normal",
+   "lid_mean": 26.6,
+   "lid_frac_lt60": 0.96,
+   "lit_right": 350,
+   "shadow_left": 235,
+   "catchlight_peak": 607,
+   "HF_cheek": 2.6,
+   "HF_forehead": 4.38
+  },
+  "socket_ao": {
+   "field": "PersonaEyeLookOverride.socket_ao -> iris_shape.w",
+   "description": "extra upper_ao*corner_ao factor; analytic, not SSAO",
+   "tile": "eye-refined-v12-socket",
+   "gain": 0.9,
+   "lit_right": 298,
+   "shadow_left": 196,
+   "lid_mean": 25.6,
+   "lid_frac_lt60": 0.97,
+   "catchlight_peak": 606,
+   "HF_cheek": 2.6,
+   "HF_forehead": 4.38,
+   "aggregate": 494,
+   "lit_gate_pass": true,
+   "shadow_gate_pass": false
+  },
+  "UE_hf": {
+   "cheek": 5.79,
+   "forehead": 9.24
+  },
+  "tests": "example 6 passed; lib S8 render toggle test passed; eye uniform/override tests + wgsl naga validation passed"
+ },
+ "round13_result": {
+  "date": "2026-12-20",
+  "status": "procedural brow layer implemented (opt-in); no parity claim",
+  "geometry": "260 strands/brow, 520 total, 6240 verts/5200 tris; 4.2mm x .60-1.25, root .18mm -> tip .022mm; tint [.043,.026,.016]; band centerline center.y+.0085+.0028(1-u^2), halfwidth .0155 m, halfthickness .0016 m; 5 segments; seed 0x0B20_0013_5EED_0001",
+  "clearance": {
+   "min_mm": 0.0154,
+   "mean_mm": 0.8717,
+   "method": "tangent-plane clearance from sampled skin point; no full BVH claim"
+  },
+  "attempts": 1700,
+  "brow_band": {
+   "boxes": [
+    [
+     690,
+     465,
+     820,
+     515
+    ],
+    [
+     440,
+     465,
+     570,
+     515
+    ]
+   ],
+   "eye_refined": {
+    "lit_right_mean": 34.6,
+    "lit_right_frac_lt60": 0.762,
+    "shadow_left_mean": 8.4,
+    "shadow_left_frac_lt60": 0.976
+   },
+   "v12_brows_v13": {
+    "lit_right_mean": 30.6,
+    "lit_right_frac_lt60": 0.797,
+    "shadow_left_mean": 9.2,
+    "shadow_left_frac_lt60": 0.996
+   }
+  },
+  "v13": {
+   "lit_right": 298,
+   "shadow_left": 196,
+   "lid_mean": 25.6,
+   "lid_frac_lt60": 0.97,
+   "catchlight": 606,
+   "HF_cheek": 2.6,
+   "HF_forehead": 4.38
+  },
+  "changed_v12_socket_to_v13_gt6": 3129,
+  "changed_max_sum_rgb": 178,
+  "new_sha256": {
+   "eye-refined-v12-brows.png": "e4d5db18660a08966ea79fc950a4c298619f0564b977fb4e8a1824f9554625f0",
+   "eye-refined-v13.png": "42e53d4ca86eb109a3a4febd658cf136662a68b8ff7916eb4bb5c1541e1d804f",
+   "eye-v13-board.png": "4d455fbc29a28d0c1f54f4ab70038a3cb6d0e0817093e392dea96ad2a02d75b8",
+   "eye-v13-zoom.png": "6f5a89bfc0aa53975c162f45bb50e80acfe6cf2d1c63c6586f653a458ca8c15e",
+   "eye-v13-crops.png": "397de7880bc68c487bf5ccf33af639477a647fa719ce8275be404e6232488790"
+  },
+  "tests": "example 7 passed (new brow determinism/in-band/no-pierce test); lib eye/S8 tests unchanged from Round 12",
+  "albedo_finding": "geometric brow band luma 118-131, no dark brow paint cluster detected; only lid-margin holes read 0"
+ },
+ "round14_result": {
+  "date": "2026-12-21",
+  "status": "real key-shadow-map occlusion in eye pass; shadow-eye gate passes; no parity claim",
+  "mechanism": "PersonaEyeUniforms 272->368 bytes: shadow_view_proj, shadow_params, shadow_strength. Eye bind group bindings 3/4: 2048^2 Depth32Float key shadow map + comparison sampler. sample_eye_key_shadow_pcf (16-tap Poisson, same normal offset/depth bias as skin). Visibility scales sclera direct + iris diffuse key; eye_shadow_ao=mix(1,vis,.35) scales ambient; specular left unshadowed to preserve catchlight. shadow_occlusion default 0, tile v14 = 1.0.",
+  "v13": {
+   "lit_right": 298,
+   "shadow_left": 196,
+   "lid_mean": 25.6,
+   "lid_frac_lt60": 0.97,
+   "catchlight_peak": 606,
+   "HF_cheek": 2.6,
+   "HF_forehead": 4.38
+  },
+  "v14": {
+   "lit_right": 215,
+   "shadow_left": 36,
+   "lid_mean": 25.3,
+   "lid_frac_lt60": 0.96,
+   "catchlight_peak": 606,
+   "catchlight_xy": [
+    764,
+    523
+   ],
+   "HF_cheek": 2.6,
+   "HF_forehead": 4.38,
+   "aggregate": 251,
+   "band_mean_rgb": 39.1
+  },
+  "sclera_bbox_mean_luma": {
+   "lit": [
+    65.6,
+    57.6
+   ],
+   "shadow": [
+    67.8,
+    26.7
+   ]
+  },
+  "changed_v13_to_v14_gt6": 1846,
+  "changed_max_sum_rgb": 297,
+  "gate_summary": {
+   "shadow_eye_le40": "PASS 36",
+   "lit_eye_le300": "PASS 215",
+   "lid_mean_le20": "FAIL 25.3",
+   "lid_frac_ge0_95": "PASS .96",
+   "catchlight_preserved": true
+  },
+  "new_sha256": {
+   "eye-refined-v14.png": "1719bed2d7da8d3194431777e4bcebc7fb09b30c55ace6477f2af584cc18e240",
+   "eye-v14-board.png": "fecbe431150a252921c6760a6c870bf419a3bb3bb9e9138376ff30519cce1b24",
+   "eye-v14-zoom.png": "bd66e6c6433e67f91a27654e0209ce286c95db4938c3e35e64924718c9fe114f",
+   "eye-v14-crops.png": "7a664c8e6f3ce9ef87a42118b6a3d452cacffd4f4f9ecc8e13e1b1e49861bd9f"
+  },
+  "preserved_sha256": {
+   "eye-refined.png": "5fd5b03b9e40da707a816574e6daa08dc5e5868c12dd390ae16d3b270140371a",
+   "v12-socket.png": "4d88a4aceeda221fd44dd5b50b996fa462066618939534d52fcabb0566846cff",
+   "v13.png": "42e53d4ca86eb109a3a4febd658cf136662a68b8ff7916eb4bb5c1541e1d804f"
+  },
+  "tests": "eye_refined_shading_override_changes (shadow 1.0 differs; 0.0 equals refined); eye_shape_uniform_defaults (shadow defaults 0 + WGSL bindings); wgsl naga validation; example 7 passed"
+ },
+ "round15_result": {
+  "date": "2026-12-21",
+  "status": "all current eye-band-v2 thresholds pass for diagnostic v15 tile; no parity claim",
+  "style": {
+   "name": "LASH_STYLE_SOFT_V15",
+   "upper_per_eye": 360,
+   "lower_per_eye": 48,
+   "upper_length_m": 0.0059,
+   "lower_length_m": 0.0018,
+   "upper_root_width_m": 0.0006,
+   "lower_root_width_m": 0.0002,
+   "tip_width_m": 3e-05,
+   "taper_power": 1.25,
+   "tint": [
+    0.058,
+    0.034,
+    0.023,
+    1.0
+   ],
+   "verts": 9792,
+   "tris": 8160
+  },
+  "tuning_lid_mean": {
+   "235": 23.6,
+   "290": 22.1,
+   "320": 20.3,
+   "360": 18.7
+  },
+  "v14": {
+   "lit_right": 215,
+   "shadow_left": 36,
+   "lid_mean": 25.3,
+   "lid_frac_lt60": 0.96,
+   "catchlight": 606,
+   "HF_cheek": 2.6,
+   "HF_forehead": 4.38
+  },
+  "v15": {
+   "lit_right": 188,
+   "shadow_left": 36,
+   "lid_mean": 18.7,
+   "lid_frac_lt60": 1.0,
+   "catchlight": 606,
+   "catchlight_xy": [
+    764,
+    523
+   ],
+   "HF_cheek": 2.6,
+   "HF_forehead": 4.38,
+   "aggregate": 224,
+   "band_mean_rgb": 38.8
+  },
+  "changed_v14_to_v15_gt6": 5236,
+  "changed_max_sum_rgb": 232,
+  "gates": {
+   "lit_le300": "PASS 188",
+   "shadow_le40": "PASS 36",
+   "lid_mean_le20": "PASS 18.7",
+   "lid_frac_ge0_95": "PASS 1.00",
+   "catchlight_preserved": true
+  },
+  "new_sha256": {
+   "eye-refined-v15.png": "7977e69ec265861d4358a2f9d7f653895a06602d944eecf40cd99cbc928a9bae",
+   "eye-v15-board.png": "ef554c016d11a90f74d69910bbef7eb2326806040f5ecdfe13cbca3a11eb6622",
+   "eye-v15-zoom.png": "47d17a9fbd7f78cf17761d1f4aed69cf3728a8dc7c8b959cef00a40636b317f5",
+   "eye-v15-crops.png": "54904c70ff45f0b1460164eec1e383d7905143f5e1b0ca457225531ef71489a4"
+  },
+  "tests": "8 example tests passed (+ v15 style determinism/count/tint test); library tests unchanged from round 14",
+  "brow_contour": "unchanged this round"
+ },
+ "round16_result": {
+  "date": "2026-12-21",
+  "status": "brow contour + HF improvement; all eye gates preserved; no parity claim",
+  "changes": {
+   "brow_contour": {
+    "arch_shift_m": 0.0012,
+    "outer_taper": 0.42,
+    "outer_length_scale": 0.76,
+    "tint": [
+     0.05,
+     0.029,
+     0.018,
+     1.0
+    ],
+    "clearance_min_mm": 0.0156,
+    "clearance_mean_mm": 0.8345
+   },
+   "micro_normal_strength": 1.5,
+   "micro_normal_strength_baseline": 0.7
+  },
+  "v15": {
+   "lit_right": 188,
+   "shadow_left": 36,
+   "lid_mean": 18.7,
+   "lid_frac_lt60": 1.0,
+   "catchlight": 606,
+   "HF_cheek": 2.6,
+   "HF_forehead": 4.38,
+   "band_mean_rgb": 38.8
+  },
+  "v16_brow": {
+   "lit_right": 188,
+   "shadow_left": 36,
+   "lid_mean": 18.7,
+   "HF_cheek": 2.6,
+   "HF_forehead": 4.38,
+   "band_mean_rgb": 38.9,
+   "brow_band_lit_right_mean": 31.4,
+   "brow_band_lit_right_frac_lt60": 0.813
+  },
+  "v16_hf": {
+   "lit_right": 188,
+   "shadow_left": 36,
+   "lid_mean": 18.7,
+   "HF_cheek": 4.5,
+   "HF_forehead": 8.26,
+   "band_mean_rgb": 39.0
+  },
+  "v16": {
+   "lit_right": 188,
+   "shadow_left": 36,
+   "lid_mean": 18.6,
+   "lid_frac_lt60": 1.0,
+   "catchlight": 606,
+   "HF_cheek": 4.5,
+   "HF_forehead": 8.26,
+   "band_mean_rgb": 39.1,
+   "aggregate": 224
+  },
+  "UE": {
+   "HF_cheek": 5.79,
+   "HF_forehead": 9.24,
+   "band_mean_rgb": 33.9
+  },
+  "HF_gain_percent": {
+   "cheek": 73,
+   "forehead": 89
+  },
+  "changed_v15_to_v16_gt6": 61767,
+  "changed_v15_to_v16_hf_gt6": 59039,
+  "changed_v15_to_v16_brow_gt6": 2786,
+  "before_to_v16_changed": 248658,
+  "new_sha256": {
+   "eye-refined-v16-brow.png": "1584755fde1ca3eb13a70c9c62b04c1575937a5ce0bede1cf8efcf6cc560c93f",
+   "eye-refined-v16-hf.png": "f590daadc903654f843be8b0ca44b30735da113212cb75ef987ebc300283dd75",
+   "eye-refined-v16.png": "5f21379192b3ca4cf53a5b701df5dfad94ed3090d559faa73368ee3a9a1a0644",
+   "eye-v16-board.png": "fa6fa6e08229d6028cf7cd346771713753d63bb3949654014fb4fb05add7936a",
+   "eye-v16-ablation-board.png": "3bc23deb321113b189ed4e4b3735cb892308aed7651d6b3512fb545c946528e7",
+   "eye-v16-zoom.png": "b77bd56665fd8036f68fa2d438e6380924da9432597a57b0c04a7d9dc6d9146b",
+   "eye-v16-crops.png": "abb8b77d5c4d2de28c2e91610deaf819dccc9f37e8f07ad30fa4e1b3ade4a32a"
+  },
+  "tests": "example 9 passed (+v16 brow contour determinism/taper test); no library code changed",
+  "limits": "HF still below UE; band mean RGB slightly farther from UE; no color grade; v15 density recommended candidate, not default"
+ },
+ "round18_result": {
+  "date": "2026-12-21",
+  "status": "owned procedural iris detail added opt-in; all eye-band-v2 gates unchanged; no parity claim",
+  "mechanism": "PersonaEyeUniforms 384 B (+iris_detail_controls); PersonaEyeLookOverride.iris_detail default 0; WGSL noise-warped detail_rays=sin(96theta+...), detail_crypt_noise, fiber pattern blend 80%, crypt occlusion up to 45%, collarette edge warp 0.04. amount 0 numerical no-op.",
+  "v16": {
+   "lit_right": 188,
+   "shadow_left": 36,
+   "lid_mean": 18.6,
+   "lid_frac_lt60": 1.0,
+   "catchlight": 606,
+   "HF_cheek": 4.5,
+   "HF_forehead": 8.26,
+   "band_mean_rgb": 39.1
+  },
+  "v18": {
+   "lit_right": 188,
+   "shadow_left": 36,
+   "lid_mean": 18.6,
+   "lid_frac_lt60": 1.0,
+   "catchlight": 606,
+   "HF_cheek": 4.5,
+   "HF_forehead": 8.26,
+   "band_mean_rgb": 39.1
+  },
+  "v16_to_v18": {
+   "changed_gt6": 927,
+   "max_sum_rgb": 78,
+   "bbox": [
+    485,
+    530,
+    772,
+    557
+   ],
+   "left": 451,
+   "right": 476
+  },
+  "iris_roi": {
+   "boxes": [
+    [
+     735,
+     528,
+     763,
+     559
+    ],
+    [
+     488,
+     528,
+     516,
+     559
+    ]
+   ],
+   "hf_lit": [
+    10.86,
+    13.56
+   ],
+   "hf_shadow": [
+    10.3,
+    13.04
+   ],
+   "mean_lit": [
+    16.1,
+    15.7
+   ],
+   "mean_shadow": [
+    16.1,
+    15.5
+   ]
+  },
+  "ue_context": {
+   "same_boxes_lit_mean_hf": [
+    30.7,
+    7.49
+   ],
+   "same_boxes_shadow_mean_hf": [
+    20.0,
+    8.23
+   ],
+   "shifted_lit_mean_std_hf": [
+    33.6,
+    33.7,
+    8.7
+   ],
+   "shift_px": [
+    32,
+    38
+   ],
+   "note": "not alignment-matched; UE iris brighter and smoother"
+  },
+  "before_to_v18": {
+   "changed": 248656,
+   "percent": 15.18,
+   "mean": 5.514,
+   "max": 165
+  },
+  "new_sha256": {
+   "eye-refined-v18.png": "0519d80ba7dbb7397cf9c2ee57d16596426347fe876cebea4ec402f1ae892ac3",
+   "eye-v18-board.png": "51f640a908d55c58926fe6d6b686db1785fd5eb9d8966b1d5ac43a4d76e0cbbd",
+   "eye-v18-zoom.png": "514a4256fc9c0b61a8d3b4682d89b5845e1a13bdb4437d6401ca96599ae2bb88",
+   "eye-v18-crops.png": "ce6945be78c74167bea03186ebc02a7007476c4dbad175214b6b6e3a67a2ec37",
+   "eye-v18-iris-zoom.png": "ee7a3d21dabc440e01f1369ba6e9d0e57ecaf768e20032d7d358cc28d76e4fad"
+  },
+  "preserved_sha256": {
+   "eye-refined.png": "5fd5b03b9e40da707a816574e6daa08dc5e5868c12dd390ae16d3b270140371a",
+   "v13.png": "42e53d4ca86eb109a3a4febd658cf136662a68b8ff7916eb4bb5c1541e1d804f",
+   "v14.png": "1719bed2d7da8d3194431777e4bcebc7fb09b30c55ace6477f2af584cc18e240",
+   "v15.png": "7977e69ec265861d4358a2f9d7f653895a06602d944eecf40cd99cbc928a9bae",
+   "v16.png": "5f21379192b3ca4cf53a5b701df5dfad94ed3090d559faa73368ee3a9a1a0644"
+  },
+  "tests": "eye_refined_shading_override_changes asserts iris_detail 1.0 changes / 0.0 equals refined; eye_shape_uniform_defaults asserts 384 size + iris_detail defaults + WGSL strings; example 9 passed"
+ }
+}

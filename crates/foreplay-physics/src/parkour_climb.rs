@@ -364,7 +364,9 @@ impl FreeClimbController {
         let cast_wall = |sample_origin: Vec3| {
             let from = sample_origin + hint_n * back_offset;
             let to = from + forward * max_dist;
-            world.ray_cast_3d(from, to, mask).filter(|hit| hit.normal.y.abs() < 0.72)
+            world
+                .ray_cast_3d(from, to, mask)
+                .filter(|hit| hit.normal.y.abs() < 0.72)
         };
 
         let chest = cast_wall(origin);
@@ -528,8 +530,8 @@ impl FreeClimbController {
 
         match self.state {
             ClimbState::Grounded => {
-                self.stamina =
-                    (self.stamina + self.feel.stamina_regen_per_s * dt_seconds).min(self.feel.max_stamina);
+                self.stamina = (self.stamina + self.feel.stamina_regen_per_s * dt_seconds)
+                    .min(self.feel.max_stamina);
                 ClimbActionResult::Stepped
             }
             ClimbState::Mantling => self.step_mantle(dt_seconds),
@@ -586,7 +588,10 @@ impl FreeClimbController {
         let alpha = (wrap.elapsed / wrap.duration).clamp(0.0, 1.0);
         let smooth = alpha * alpha * (3.0 - 2.0 * alpha);
         self.position = wrap.start_pos.lerp(wrap.target_pos, smooth);
-        self.wall_normal = wrap.start_normal.lerp(wrap.target_normal, smooth).normalize_or_zero();
+        self.wall_normal = wrap
+            .start_normal
+            .lerp(wrap.target_normal, smooth)
+            .normalize_or_zero();
 
         if alpha >= 1.0 {
             self.position = wrap.target_pos;
@@ -635,7 +640,10 @@ impl FreeClimbController {
     ) -> ClimbActionResult {
         if input.leap_requested {
             let res = self.trigger_climb_leap(input.move_right, input.move_up);
-            if matches!(res, ClimbActionResult::Leaped | ClimbActionResult::InsufficientStamina) {
+            if matches!(
+                res,
+                ClimbActionResult::Leaped | ClimbActionResult::InsufficientStamina
+            ) {
                 return res;
             }
         }
@@ -678,11 +686,12 @@ impl FreeClimbController {
         }
 
         // Prevent climbing above the top ledge lip when head probe is already clear.
-        let clamped_up_delta = if up_delta > 0.0 && !probe_now.head_hit && probe_now.ledge_lip_point.is_some() {
-            0.0
-        } else {
-            up_delta
-        };
+        let clamped_up_delta =
+            if up_delta > 0.0 && !probe_now.head_hit && probe_now.ledge_lip_point.is_some() {
+                0.0
+            } else {
+                up_delta
+            };
 
         let candidate_pos = self.position + right * right_delta + up * clamped_up_delta;
         let candidate_probe = self.probe_surface(world, candidate_pos, self.wall_normal);
@@ -732,9 +741,8 @@ impl FreeClimbController {
         }
 
         // Preserve clearance from the old wall face while snapping to the perpendicular inner face.
-        let target_pos = hit.point
-            + hit.normal * self.feel.standoff_distance
-            + self.wall_normal * 0.12;
+        let target_pos =
+            hit.point + hit.normal * self.feel.standoff_distance + self.wall_normal * 0.12;
         self.active_corner = Some(ActiveCornerWrap {
             kind: CornerTransitionKind::Inner90,
             start_pos: self.position,
@@ -745,7 +753,9 @@ impl FreeClimbController {
             duration: self.feel.corner_wrap_duration_s.max(0.02),
         });
         self.state = ClimbState::CornerWrapping;
-        Some(ClimbActionResult::WrappedCorner(CornerTransitionKind::Inner90))
+        Some(ClimbActionResult::WrappedCorner(
+            CornerTransitionKind::Inner90,
+        ))
     }
 
     fn try_detect_outer_corner(
@@ -774,7 +784,9 @@ impl FreeClimbController {
             duration: self.feel.corner_wrap_duration_s.max(0.02),
         });
         self.state = ClimbState::CornerWrapping;
-        Some(ClimbActionResult::WrappedCorner(CornerTransitionKind::Outer90))
+        Some(ClimbActionResult::WrappedCorner(
+            CornerTransitionKind::Outer90,
+        ))
     }
 }
 
@@ -1043,8 +1055,7 @@ impl GrapplePendulumSolver {
             }
             if input.swing_pump_dir.length_squared() > 1e-4 {
                 // Project player pump input onto the tangent plane orthogonal to the rope.
-                let tangent =
-                    input.swing_pump_dir - rope_dir * input.swing_pump_dir.dot(rope_dir);
+                let tangent = input.swing_pump_dir - rope_dir * input.swing_pump_dir.dot(rope_dir);
                 if tangent.length_squared() > 1e-5 {
                     self.velocity +=
                         tangent.normalize() * (self.feel.swing_pump_accel * dt_seconds);
@@ -1337,8 +1348,8 @@ impl SwimController {
         if submersion < 0.35 {
             self.mode = SwimMode::Dry;
         } else {
-            let dive_intent = input.vertical_input < -0.15
-                || (input.move_forward > 0.1 && clamped_pitch < -0.22);
+            let dive_intent =
+                input.vertical_input < -0.15 || (input.move_forward > 0.1 && clamped_pitch < -0.22);
             if self.mode == SwimMode::Dry {
                 self.mode = if submersion > 0.92 && dive_intent {
                     SwimMode::UnderwaterDive
@@ -1385,11 +1396,7 @@ impl SwimController {
             SwimMode::UnderwaterDive => {
                 // Full 3D pitch/yaw underwater propulsion.
                 let (sin_pitch, cos_pitch) = clamped_pitch.sin_cos();
-                let dive_forward = Vec3::new(
-                    -sin_yaw * cos_pitch,
-                    sin_pitch,
-                    -cos_yaw * cos_pitch,
-                );
+                let dive_forward = Vec3::new(-sin_yaw * cos_pitch, sin_pitch, -cos_yaw * cos_pitch);
                 let mut thrust = dive_forward * input.move_forward.clamp(-1.0, 1.0)
                     + right * input.move_right.clamp(-1.0, 1.0)
                     + Vec3::Y * input.vertical_input.clamp(-1.0, 1.0);
@@ -1460,8 +1467,8 @@ impl SwimController {
     fn apply_water_drag(&mut self, dt: f32, water: &WaterVolume) {
         let speed = self.velocity.length();
         if speed > 1e-5 {
-            let drag_factor = (1.0 - (water.linear_drag + water.quadratic_drag * speed) * dt)
-                .clamp(0.0, 1.0);
+            let drag_factor =
+                (1.0 - (water.linear_drag + water.quadratic_drag * speed) * dt).clamp(0.0, 1.0);
             self.velocity *= drag_factor;
         }
     }
@@ -1470,6 +1477,314 @@ impl SwimController {
 // ============================================================================
 // Tests
 // ============================================================================
+
+// ============================================================================
+// 4. Pendulum Web-Swing & Point-Launch Traversal (`spider-city`)
+// ============================================================================
+
+/// Active state of [`PendulumWebTether`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum WebTetherState {
+    #[default]
+    Detached,
+    Swinging,
+    Zipping,
+}
+
+/// Tuning specification for pendulum web-swinging and web-zip point launches.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct WebTetherConfig {
+    pub gravity_mps2: f32,
+    pub min_rope_len_m: f32,
+    pub max_rope_len_m: f32,
+    pub reel_speed_mps: f32,
+    pub pump_accel_mps2: f32,
+    pub steer_accel_mps2: f32,
+    pub release_boost_gain: f32,
+    pub release_loft_mps: f32,
+    pub zip_speed_mps: f32,
+    pub zip_arrival_radius_m: f32,
+    pub substeps: u32,
+}
+
+impl Default for WebTetherConfig {
+    fn default() -> Self {
+        Self {
+            gravity_mps2: 26.0,
+            min_rope_len_m: 6.0,
+            max_rope_len_m: 145.0,
+            reel_speed_mps: 12.0,
+            pump_accel_mps2: 27.0,
+            steer_accel_mps2: 13.0,
+            release_boost_gain: 1.10,
+            release_loft_mps: 12.0,
+            zip_speed_mps: 78.0,
+            zip_arrival_radius_m: 2.6,
+            substeps: 8,
+        }
+    }
+}
+
+/// Per-frame traversal inputs for [`PendulumWebTether`].
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub struct WebTetherInput {
+    /// Forward swing pump input (`0.0..=1.0`).
+    pub pump: f32,
+    /// Rope reel control (`+1.0` = reel in, `-1.0` = reel out).
+    pub reel: f32,
+    /// Lateral/camera steer vector projected onto the swing tangent plane.
+    pub steer_dir: Vec3,
+    /// Camera aim direction used for release loft angle.
+    pub aim_dir: Vec3,
+}
+
+/// Telemetry returned by [`PendulumWebTether::step`].
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub struct WebTetherStepResult {
+    pub state: WebTetherState,
+    pub distance_to_anchor: f32,
+    pub is_taut: bool,
+    pub centripetal_tension_accel: f32,
+    pub arrived_at_zip_target: bool,
+}
+
+/// Unilateral pendulum web-swing & point-launch traversal solver (`spider-city/Player.js`).
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct PendulumWebTether {
+    pub state: WebTetherState,
+    pub anchor: Vec3,
+    pub rope_length: f32,
+    pub tension_accel: f32,
+    pub config: WebTetherConfig,
+}
+
+impl Default for PendulumWebTether {
+    fn default() -> Self {
+        Self::new(WebTetherConfig::default())
+    }
+}
+
+impl PendulumWebTether {
+    /// Construct a detached web tether with the supplied config.
+    #[must_use]
+    pub const fn new(config: WebTetherConfig) -> Self {
+        Self {
+            state: WebTetherState::Detached,
+            anchor: Vec3::ZERO,
+            rope_length: 0.0,
+            tension_accel: 0.0,
+            config,
+        }
+    }
+
+    /// Attach the pendulum tether to a known world `anchor` point, initializing `rope_length` to
+    /// the current distance clamped inside `[min_rope_len_m, max_rope_len_m]`.
+    pub fn attach(&mut self, body_pos: Vec3, anchor: Vec3) {
+        let dist = (anchor - body_pos).length();
+        self.anchor = anchor;
+        self.rope_length = dist.clamp(self.config.min_rope_len_m, self.config.max_rope_len_m);
+        self.tension_accel = 0.0;
+        self.state = WebTetherState::Swinging;
+    }
+
+    /// Raycast into `world` along `aim_dir` from `origin` and dynamically attach if geometry is hit.
+    pub fn attach_with_raycast(
+        &mut self,
+        origin: Vec3,
+        aim_dir: Vec3,
+        world: &PhysicsWorldState,
+    ) -> Option<Vec3> {
+        let dir = aim_dir.normalize_or_zero();
+        if dir.length_squared() <= 1e-6 {
+            return None;
+        }
+        let to = origin + dir * self.config.max_rope_len_m;
+        let hit = world.ray_cast_3d(origin, to, u32::MAX)?;
+        if hit.distance < self.config.min_rope_len_m {
+            return None;
+        }
+        self.attach(origin, hit.point);
+        Some(hit.point)
+    }
+
+    /// Initiate a web-zip point-launch toward `perch_target`, returning the velocity impulse delta
+    /// applied to launch the character cleanly toward the perch.
+    pub fn point_launch_impulse(
+        &mut self,
+        body_pos: Vec3,
+        perch_target: Vec3,
+        current_vel: Vec3,
+    ) -> Vec3 {
+        let to = perch_target - body_pos;
+        let dist = to.length();
+        if dist <= 1e-5 {
+            return Vec3::ZERO;
+        }
+        self.anchor = perch_target;
+        self.rope_length = dist.clamp(self.config.min_rope_len_m, self.config.max_rope_len_m);
+        self.state = WebTetherState::Zipping;
+        let target_vel = (to / dist) * self.config.zip_speed_mps + Vec3::Y * 2.5;
+        target_vel - current_vel
+    }
+
+    /// Release the active web tether, optionally applying `spider-city`'s bottom-of-arc boost
+    /// and aim-pitch loft kick. Returns the post-release velocity.
+    pub fn release(
+        &mut self,
+        body_pos: Vec3,
+        velocity: &mut Vec3,
+        aim_dir: Vec3,
+        apply_boost: bool,
+    ) -> Vec3 {
+        if self.state == WebTetherState::Swinging && apply_boost {
+            let rel = body_pos - self.anchor;
+            let n = rel.normalize_or_zero();
+            let bottom = ((-n.y - 0.25) / 0.75).clamp(0.0, 1.0);
+            let gain = 1.0 + (self.config.release_boost_gain - 1.0) * (0.65 + 0.55 * bottom);
+            *velocity *= gain;
+            let up_aim = (aim_dir.normalize_or_zero().y * 1.6).clamp(0.0, 1.0);
+            let rising_carry = (velocity.y / 20.0).clamp(0.0, 1.0);
+            velocity.y += up_aim * self.config.release_loft_mps + rising_carry * 4.5;
+        }
+        self.state = WebTetherState::Detached;
+        self.tension_accel = 0.0;
+        *velocity
+    }
+
+    /// Advance pendulum or zip simulation over `dt_seconds`.
+    ///
+    /// When `state == Swinging`:
+    /// - If `dist < rope_length`, the rope is **slack** and integrates ballistic freefall only.
+    /// - If `dist >= rope_length`, projects position back onto `rope_length` and removes outward
+    ///   radial velocity (`v_rad > 0`) without injecting artificial energy.
+    pub fn step(
+        &mut self,
+        position: &mut Vec3,
+        velocity: &mut Vec3,
+        input: &WebTetherInput,
+        dt_seconds: f32,
+    ) -> WebTetherStepResult {
+        if dt_seconds <= 0.0 || !dt_seconds.is_finite() {
+            return WebTetherStepResult {
+                state: self.state,
+                distance_to_anchor: (*position - self.anchor).length(),
+                is_taut: false,
+                centripetal_tension_accel: self.tension_accel,
+                arrived_at_zip_target: false,
+            };
+        }
+
+        match self.state {
+            WebTetherState::Detached => {
+                velocity.y -= self.config.gravity_mps2 * dt_seconds;
+                *position += *velocity * dt_seconds;
+                WebTetherStepResult {
+                    state: WebTetherState::Detached,
+                    distance_to_anchor: 0.0,
+                    is_taut: false,
+                    centripetal_tension_accel: 0.0,
+                    arrived_at_zip_target: false,
+                }
+            }
+            WebTetherState::Zipping => {
+                let to = self.anchor - *position;
+                let dist = to.length();
+                if dist <= self.config.zip_arrival_radius_m {
+                    self.state = WebTetherState::Detached;
+                    *velocity *= 0.25;
+                    return WebTetherStepResult {
+                        state: WebTetherState::Detached,
+                        distance_to_anchor: dist,
+                        is_taut: false,
+                        centripetal_tension_accel: 0.0,
+                        arrived_at_zip_target: true,
+                    };
+                }
+                let dir = to / dist;
+                *velocity = dir * self.config.zip_speed_mps;
+                *position += *velocity * dt_seconds;
+                WebTetherStepResult {
+                    state: WebTetherState::Zipping,
+                    distance_to_anchor: (*position - self.anchor).length(),
+                    is_taut: true,
+                    centripetal_tension_accel: 0.0,
+                    arrived_at_zip_target: false,
+                }
+            }
+            WebTetherState::Swinging => {
+                let steps = self.config.substeps.max(1);
+                let h = dt_seconds / (steps as f32);
+                let mut is_taut = false;
+                let mut tension = 0.0_f32;
+                let g_vec = Vec3::new(0.0, -self.config.gravity_mps2, 0.0);
+
+                // Reel rope length monotonically within [min_rope_len_m, max_rope_len_m].
+                let reel = input.reel.clamp(-1.0, 1.0);
+                if reel.abs() > 1e-4 {
+                    self.rope_length = (self.rope_length
+                        - reel * self.config.reel_speed_mps * dt_seconds)
+                        .clamp(self.config.min_rope_len_m, self.config.max_rope_len_m);
+                }
+
+                let pump = input.pump.clamp(0.0, 1.0);
+                let steer = input.steer_dir.normalize_or_zero();
+
+                for _ in 0..steps {
+                    *velocity += g_vec * h;
+
+                    let rel = *position - self.anchor;
+                    let dist = rel.length();
+                    if dist > 1e-5 {
+                        let n = rel / dist;
+                        if pump > 0.0 {
+                            let tang = *velocity - n * velocity.dot(n);
+                            if tang.length_squared() > 1e-5 {
+                                *velocity +=
+                                    tang.normalize() * (pump * self.config.pump_accel_mps2 * h);
+                            }
+                        }
+                        if steer.length_squared() > 1e-5 {
+                            let steer_tang = steer - n * steer.dot(n);
+                            if steer_tang.length_squared() > 1e-5 {
+                                *velocity +=
+                                    steer_tang.normalize() * (self.config.steer_accel_mps2 * h);
+                            }
+                        }
+                    }
+
+                    *position += *velocity * h;
+
+                    // Unilateral inextensible rope constraint: enforce only when dist >= rope_length.
+                    let rel_post = *position - self.anchor;
+                    let dist_post = rel_post.length();
+                    if dist_post >= self.rope_length && dist_post > 1e-5 {
+                        let n = rel_post / dist_post;
+                        *position = self.anchor + n * self.rope_length;
+                        let v_rad = velocity.dot(n);
+                        if v_rad > 0.0 {
+                            *velocity -= n * v_rad;
+                        }
+                        let v_tan_sq = (*velocity - n * velocity.dot(n)).length_squared();
+                        tension = (g_vec.dot(n) + v_tan_sq / self.rope_length.max(0.1)).max(0.0);
+                        is_taut = true;
+                    } else {
+                        is_taut = false;
+                        tension = 0.0;
+                    }
+                }
+
+                self.tension_accel = tension;
+                WebTetherStepResult {
+                    state: WebTetherState::Swinging,
+                    distance_to_anchor: (*position - self.anchor).length(),
+                    is_taut,
+                    centripetal_tension_accel: tension,
+                    arrived_at_zip_target: false,
+                }
+            }
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -1509,9 +1824,21 @@ mod tests {
         }
 
         // Climber moved substantially +X, curved inward toward -Z, and wall_normal rotated +X!
-        assert!(climb.position.x > 1.2, "expected lateral shimmy +X, got {}", climb.position.x);
-        assert!(climb.position.z < 0.4, "expected curvature wrap toward -Z, got {}", climb.position.z);
-        assert!(climb.wall_normal.x > 0.2, "expected rotated normal +X, got {:?}", climb.wall_normal);
+        assert!(
+            climb.position.x > 1.2,
+            "expected lateral shimmy +X, got {}",
+            climb.position.x
+        );
+        assert!(
+            climb.position.z < 0.4,
+            "expected curvature wrap toward -Z, got {}",
+            climb.position.z
+        );
+        assert!(
+            climb.wall_normal.x > 0.2,
+            "expected rotated normal +X, got {:?}",
+            climb.wall_normal
+        );
 
         // Standoff distance from sphere center (radius + standoff) should remain tight.
         let dist_from_center = (climb.position - Vec3::new(0.0, climb.position.y, -5.0)).length();
@@ -1642,7 +1969,11 @@ mod tests {
             "expected mantled onto top platform, got y={}",
             climb.position.y
         );
-        assert!(climb.position.z < 0.0, "expected stepped onto ledge top (-Z), got z={}", climb.position.z);
+        assert!(
+            climb.position.z < 0.0,
+            "expected stepped onto ledge top (-Z), got z={}",
+            climb.position.z
+        );
     }
 
     #[test]
@@ -1750,7 +2081,10 @@ mod tests {
             assert_eq!(out.mode, SwimMode::UnderwaterDive);
         }
         assert!(swim.position.y < 8.0, "expected dive depth below surface");
-        assert!(swim.oxygen < initial_o2 - 1.0, "expected oxygen drain underwater");
+        assert!(
+            swim.oxygen < initial_o2 - 1.0,
+            "expected oxygen drain underwater"
+        );
 
         // 3. Release controls underwater: allow residual dive momentum to damp, then verify
         // neutral buoyancy trim = 0.0 holds depth stably!
@@ -1774,7 +2108,8 @@ mod tests {
         let out3 = swim.step(dt, &water, &SwimInput::default(), -9.81);
         let out4 = swim.step(dt, &water, &SwimInput::default(), -9.81);
         assert!(
-            out.hypoxia_damage + out2.hypoxia_damage + out3.hypoxia_damage + out4.hypoxia_damage > 0.0
+            out.hypoxia_damage + out2.hypoxia_damage + out3.hypoxia_damage + out4.hypoxia_damage
+                > 0.0
         );
     }
 
@@ -1795,5 +2130,101 @@ mod tests {
         assert!(!swim.to_feel_spec_knobs().is_empty());
         assert!(swim.apply_knob("swim.buoyancy_trim", 0.5));
         assert!((swim.buoyancy_trim - 0.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn pendulum_web_conserves_mechanical_energy_and_bounds_radius() {
+        let mut tether = PendulumWebTether::new(WebTetherConfig {
+            gravity_mps2: 9.81,
+            substeps: 16,
+            ..WebTetherConfig::default()
+        });
+        let anchor = Vec3::new(0.0, 30.0, 0.0);
+        let mut pos = Vec3::new(20.0, 30.0, 0.0); // Horizontal release at L = 20m.
+        let mut vel = Vec3::ZERO;
+        tether.attach(pos, anchor);
+        assert!((tether.rope_length - 20.0).abs() < 1e-4);
+
+        let e0 = 0.5 * vel.length_squared() + tether.config.gravity_mps2 * pos.y;
+        let input = WebTetherInput::default();
+        let mut max_dist = 0.0_f32;
+        for _ in 0..180 {
+            let res = tether.step(&mut pos, &mut vel, &input, 1.0 / 60.0);
+            max_dist = max_dist.max(res.distance_to_anchor);
+            let e = 0.5 * vel.length_squared() + tether.config.gravity_mps2 * pos.y;
+            assert!(
+                e <= e0 + 0.35,
+                "passive pendulum must not gain explosive energy: e={e}, e0={e0}"
+            );
+        }
+        assert!(max_dist <= tether.rope_length + 1e-3);
+    }
+
+    #[test]
+    fn pendulum_web_allows_slack_freefall_inside_rope_radius() {
+        let mut tether = PendulumWebTether::default();
+        let anchor = Vec3::new(0.0, 30.0, 0.0);
+        let mut pos = Vec3::new(0.0, 10.0, 0.0);
+        let mut vel = Vec3::new(0.0, 8.0, 0.0); // Moving upward toward anchor -> slack!
+        tether.attach(pos, anchor);
+
+        let res = tether.step(&mut pos, &mut vel, &WebTetherInput::default(), 1.0 / 60.0);
+        assert!(!res.is_taut);
+        assert_eq!(res.centripetal_tension_accel, 0.0);
+        assert!(res.distance_to_anchor < tether.rope_length);
+    }
+
+    #[test]
+    fn pendulum_web_raycast_attach_zip_and_release_loft() {
+        let mut world = PhysicsWorldState::new();
+        world.add_static_aabb(Vec3::new(15.0, 20.0, -2.0), Vec3::new(20.0, 40.0, 2.0));
+
+        let mut tether = PendulumWebTether::default();
+        let origin = Vec3::new(0.0, 10.0, 0.0);
+        let aim = Vec3::new(15.0, 18.0, 0.0).normalize();
+        let hit = tether.attach_with_raycast(origin, aim, &world);
+        assert!(hit.is_some());
+        assert_eq!(tether.state, WebTetherState::Swinging);
+
+        let mut pos = origin;
+        let mut vel = Vec3::new(18.0, 0.0, 0.0);
+        let post_release = tether.release(pos, &mut vel, Vec3::new(1.0, 0.6, 0.0), true);
+        assert_eq!(tether.state, WebTetherState::Detached);
+        assert!(post_release.y > 4.0);
+
+        let perch = Vec3::new(15.0, 25.0, 0.0);
+        let zip_impulse = tether.point_launch_impulse(pos, perch, vel);
+        assert_eq!(tether.state, WebTetherState::Zipping);
+        assert!(zip_impulse.length() > 10.0);
+        vel += zip_impulse;
+        for _ in 0..30 {
+            let res = tether.step(&mut pos, &mut vel, &WebTetherInput::default(), 1.0 / 60.0);
+            if res.arrived_at_zip_target {
+                break;
+            }
+        }
+        assert_eq!(tether.state, WebTetherState::Detached);
+    }
+
+    #[test]
+    fn pendulum_web_reel_in_shortens_rope_and_pumps_speed() {
+        let mut tether = PendulumWebTether::default();
+        let anchor = Vec3::new(0.0, 40.0, 0.0);
+        let mut pos = Vec3::new(25.0, 30.0, 0.0);
+        let mut vel = Vec3::new(0.0, -4.0, 0.0);
+        tether.attach(pos, anchor);
+        let initial_len = tether.rope_length;
+
+        let input = WebTetherInput {
+            pump: 1.0,
+            reel: 1.0,
+            steer_dir: Vec3::ZERO,
+            aim_dir: Vec3::X,
+        };
+        for _ in 0..45 {
+            tether.step(&mut pos, &mut vel, &input, 1.0 / 60.0);
+        }
+        assert!(tether.rope_length < initial_len);
+        assert!(vel.length() > 10.0);
     }
 }

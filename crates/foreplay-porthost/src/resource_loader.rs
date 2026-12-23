@@ -6,8 +6,8 @@
 //! and asynchronous multi-threaded loading with deduplicated cache for `.tscn`, `.tres`,
 //! `.fscn`, and `.glb` payloads.
 
-use crate::gltf_import::{import_glb_bytes_to_ir, GlbImportedBundle};
-use crate::tres::{parse_tres, TresFile};
+use crate::gltf_import::{GlbImportedBundle, import_glb_bytes_to_ir};
+use crate::tres::{TresFile, parse_tres};
 use crate::tscn::parse_tscn_to_ir;
 use foreplay_ir::IrScene;
 use std::collections::BTreeMap;
@@ -320,7 +320,10 @@ impl ThreadedResourceLoader {
         }
 
         status_map.insert(path.to_string(), ThreadLoadStatus::ThreadLoadInProgress);
-        status_map.insert(resolved_path.clone(), ThreadLoadStatus::ThreadLoadInProgress);
+        status_map.insert(
+            resolved_path.clone(),
+            ThreadLoadStatus::ThreadLoadInProgress,
+        );
         drop(status_map);
 
         let inner = self.inner.clone();
@@ -387,7 +390,10 @@ impl ThreadedResourceLoader {
     /// Retrieves the loaded resource from cache once loading completes.
     ///
     /// Mirrors Godot 4's `ResourceLoader::load_threaded_get`.
-    pub fn load_threaded_get(&self, path: &str) -> Result<Arc<LoadedResource>, ResourceLoaderError> {
+    pub fn load_threaded_get(
+        &self,
+        path: &str,
+    ) -> Result<Arc<LoadedResource>, ResourceLoaderError> {
         let status = self.load_threaded_get_status(path, None);
         match status {
             ThreadLoadStatus::ThreadLoadLoaded => {
@@ -496,8 +502,8 @@ fn load_resource_bytes(
     if resolved_path.ends_with(".tscn") {
         let text = std::str::from_utf8(&raw_bytes)
             .map_err(|e| ResourceLoaderError::ParseError(e.to_string()))?;
-        let ir = parse_tscn_to_ir(text)
-            .map_err(|e| ResourceLoaderError::ParseError(e.to_string()))?;
+        let ir =
+            parse_tscn_to_ir(text).map_err(|e| ResourceLoaderError::ParseError(e.to_string()))?;
         Ok(LoadedResource::Scene(ir))
     } else if resolved_path.ends_with(".fscn") {
         let text = std::str::from_utf8(&raw_bytes)
@@ -508,8 +514,7 @@ fn load_resource_bytes(
     } else if resolved_path.ends_with(".tres") {
         let text = std::str::from_utf8(&raw_bytes)
             .map_err(|e| ResourceLoaderError::ParseError(e.to_string()))?;
-        let tres = parse_tres(text)
-            .map_err(|e| ResourceLoaderError::ParseError(e.to_string()))?;
+        let tres = parse_tres(text).map_err(|e| ResourceLoaderError::ParseError(e.to_string()))?;
         Ok(LoadedResource::Tres(tres))
     } else if resolved_path.ends_with(".glb")
         || resolved_path.ends_with(".gltf")
@@ -558,7 +563,8 @@ mod tests {
         let loader = ThreadedResourceLoader::new();
 
         // 1. Register virtual .tscn
-        let tscn = "[gd_scene format=3 uid=\"uid://test_scene\"]\n[node name=\"Root\" type=\"Node3D\"]\n";
+        let tscn =
+            "[gd_scene format=3 uid=\"uid://test_scene\"]\n[node name=\"Root\" type=\"Node3D\"]\n";
         loader.register_virtual("res://scenes/test.tscn", tscn.as_bytes().to_vec());
 
         // 2. Register virtual .fscn
@@ -574,25 +580,41 @@ mod tests {
         loader.register_virtual("res://models/character.glb", glb_bytes);
 
         // Request loads
-        loader.load_threaded_request("res://scenes/test.tscn").unwrap();
-        loader.load_threaded_request("res://scenes/test.fscn").unwrap();
-        loader.load_threaded_request("res://shapes/box.tres").unwrap();
-        loader.load_threaded_request("res://models/character.glb").unwrap();
+        loader
+            .load_threaded_request("res://scenes/test.tscn")
+            .unwrap();
+        loader
+            .load_threaded_request("res://scenes/test.fscn")
+            .unwrap();
+        loader
+            .load_threaded_request("res://shapes/box.tres")
+            .unwrap();
+        loader
+            .load_threaded_request("res://models/character.glb")
+            .unwrap();
 
         // Wait and verify .tscn
-        let res_tscn = loader.load_threaded_wait("res://scenes/test.tscn", None).unwrap();
+        let res_tscn = loader
+            .load_threaded_wait("res://scenes/test.tscn", None)
+            .unwrap();
         assert!(res_tscn.as_scene().is_some());
 
         // Wait and verify .fscn
-        let res_fscn = loader.load_threaded_wait("res://scenes/test.fscn", None).unwrap();
+        let res_fscn = loader
+            .load_threaded_wait("res://scenes/test.fscn", None)
+            .unwrap();
         assert_eq!(res_fscn.as_scene().unwrap().name, "FscnTest");
 
         // Wait and verify .tres
-        let res_tres = loader.load_threaded_wait("res://shapes/box.tres", None).unwrap();
+        let res_tres = loader
+            .load_threaded_wait("res://shapes/box.tres", None)
+            .unwrap();
         assert_eq!(res_tres.as_tres().unwrap().header.res_type, "BoxShape3D");
 
         // Wait and verify .glb
-        let res_glb = loader.load_threaded_wait("res://models/character.glb", None).unwrap();
+        let res_glb = loader
+            .load_threaded_wait("res://models/character.glb", None)
+            .unwrap();
         let bundle = res_glb.as_glb().unwrap();
         assert_eq!(bundle.scene.name, "RiggedCharacterScene");
         assert_eq!(bundle.skins.len(), 1);
@@ -601,7 +623,8 @@ mod tests {
     #[test]
     fn threaded_loader_uid_resolution_and_deduplication() {
         let loader = ThreadedResourceLoader::new();
-        let tscn = "[gd_scene format=3 uid=\"uid://portal\"]\n[node name=\"Portal\" type=\"Node3D\"]\n";
+        let tscn =
+            "[gd_scene format=3 uid=\"uid://portal\"]\n[node name=\"Portal\" type=\"Node3D\"]\n";
         loader.register_virtual("res://portal.tscn", tscn.as_bytes().to_vec());
 
         let uid = "uid://portal_12345";

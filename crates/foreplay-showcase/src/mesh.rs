@@ -74,6 +74,21 @@ pub mod mat {
     /// steps). uv: metres (u across, v along); colour = stone tint; aux = lime
     /// wash on the joints 0..1.
     pub const FLAG_WASHED: u32 = 29;
+    /// The cave (`cave.rs`, CaveForge look). uv = bed hardness, freshness;
+    /// colour = openness, calcite, wetness, dirt; aux = 8 x the cave's number + 0 rock,
+    /// 1 dripstone, 2 water, 3 timber, 4 iron; wind = baked lamp light; ao = share of the sky it sees.
+    pub const CAVE: u32 = 30;
+    /// People: living skin, clothes and scalp (`play/skin.rs`, skin.wgsl).
+    /// colour = skin or dye; every other field is packed, see `play::skin`.
+    pub const PERSON_SKIN: u32 = 31;
+    /// Inside of the train (`play/train.rs`, only for `TexturedDraw`): colour alpha = light of its
+    /// lamps on this point, or 1 + its own glow; ao = share of the sky it sees.
+    pub const ROOM: u32 = 33;
+    /// The same under varnish or enamel.
+    pub const ROOM_GLOSS: u32 = 34;
+    /// RockForge granite (`foreplay-quarry`), wet or dry. uv = bed hardness, freshness;
+    /// aux = openness; colour alpha = dryness.
+    pub const STONE: u32 = 32;
 }
 
 /// PLASTER / ASHLAR / DRESSED_STONE weathering inputs: ground level under the
@@ -274,6 +289,22 @@ impl Mesh {
             self.vertices.push(v);
         }
         self.indices.extend(other.indices.iter().map(|i| i + base));
+    }
+
+    /// A skate part or park piece moved by `at`; uvs are metres seen from above.
+    pub fn append_skate(&mut self, m: &foreplay_skate::SkateMesh, at: Vec3, paint: &Paint) {
+        let mut ids = vec![u32::MAX; m.positions.len()];
+        for t in &m.triangles {
+            let [a, b, c] = t.map(|i| {
+                let i = i as usize;
+                if ids[i] == u32::MAX {
+                    let p = m.positions[i] + at;
+                    ids[i] = self.vertex(p, m.normals[i], Vec2::new(p.x, p.z), paint);
+                }
+                ids[i]
+            });
+            self.tri(a, b, c);
+        }
     }
 
     /// Recompute smooth normals from triangles (area weighted).

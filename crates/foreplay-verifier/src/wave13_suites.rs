@@ -32,15 +32,15 @@ use foreplay_porthost::static_recomp_hal::{
     GuestIsa, GuestPagedMemory, MemoryAccessKind, MemoryFault, MemoryRegionTag, PagePermissions,
     WxPolicy,
 };
-use foreplay_rpg::factory_waves::BeltTransportLine;
-use foreplay_rpg::kotor_immersive::{
-    CameraCutSpec, CinematicDlgSession, CoopDialogueVoteConfig, CoopVoteTieBreak, DlgEntryNode,
-    DlgReplyOption, KotorImmersiveError, KotorSkill, SkillCheckGate,
-};
 use foreplay_render::noir_atmosphere::{
     NoirAtmosphereConfig, NoirDetailKind, NoirDetailRangeCuller, NoirQualityTier, NoirSearchlight,
     bayer_dither_threshold, eval_noir_height_fog, eval_searchlight_rain_beam,
     eval_wet_puddle_ripple, fresnel_schlick_noir,
+};
+use foreplay_rpg::factory_waves::BeltTransportLine;
+use foreplay_rpg::kotor_immersive::{
+    CameraCutSpec, CinematicDlgSession, CoopDialogueVoteConfig, CoopVoteTieBreak, DlgEntryNode,
+    DlgReplyOption, KotorImmersiveError, KotorSkill, SkillCheckGate,
 };
 
 use crate::VerificationReceipt;
@@ -131,8 +131,11 @@ pub fn check_noir_detail_culler_hysteresis_and_fog_bounds(
 
         // Cross inside enter_m -> becomes visible.
         let d_in = culler.update_tracked(id, kind, (enter_m - 0.5).max(0.0));
-        if !d_in.visible || !d_in.fade_alpha.is_finite() || !(0.0..=1.0).contains(&d_in.fade_alpha) {
-            return Err(format!("Culler failed enter or fade_alpha bounds: {d_in:?}"));
+        if !d_in.visible || !d_in.fade_alpha.is_finite() || !(0.0..=1.0).contains(&d_in.fade_alpha)
+        {
+            return Err(format!(
+                "Culler failed enter or fade_alpha bounds: {d_in:?}"
+            ));
         }
 
         // Move back into deadband (above cutoff, below exit_m) -> stays visible (hysteresis).
@@ -141,7 +144,9 @@ pub fn check_noir_detail_culler_hysteresis_and_fog_bounds(
             || !d_hold.fade_alpha.is_finite()
             || !(0.0..=1.0).contains(&d_hold.fade_alpha)
         {
-            return Err(format!("Culler lost hysteresis inside exit deadband: {d_hold:?}"));
+            return Err(format!(
+                "Culler lost hysteresis inside exit deadband: {d_hold:?}"
+            ));
         }
 
         // Cross outside exit_m -> hides cleanly.
@@ -161,7 +166,9 @@ pub fn check_noir_detail_culler_hysteresis_and_fog_bounds(
         for px in 0..4 {
             let thr = bayer_dither_threshold(px, py);
             if !thr.is_finite() || thr <= 0.0 || thr >= 1.0 {
-                return Err(format!("bayer_dither_threshold({px},{py}) out of (0,1): {thr}"));
+                return Err(format!(
+                    "bayer_dither_threshold({px},{py}) out of (0,1): {thr}"
+                ));
             }
         }
     }
@@ -176,16 +183,8 @@ pub fn check_noir_detail_culler_hysteresis_and_fog_bounds(
         low_mist_density: 0.045,
         ..NoirAtmosphereConfig::default()
     };
-    let cam = Vec3::new(
-        cam_pos[0],
-        cam_pos[1].clamp(-20.0, 200.0),
-        cam_pos[2],
-    );
-    let wpos = Vec3::new(
-        world_pos[0],
-        world_pos[1].clamp(-20.0, 200.0),
-        world_pos[2],
-    );
+    let cam = Vec3::new(cam_pos[0], cam_pos[1].clamp(-20.0, 200.0), cam_pos[2]);
+    let wpos = Vec3::new(world_pos[0], world_pos[1].clamp(-20.0, 200.0), world_pos[2]);
     let fog = eval_noir_height_fog(cam, wpos, &cfg);
     if !fog.optical_depth.is_finite()
         || fog.optical_depth < 0.0
@@ -201,7 +200,10 @@ pub fn check_noir_detail_culler_hysteresis_and_fog_bounds(
         || fog.fog_color.y < 0.0
         || fog.fog_color.z < 0.0
     {
-        return Err(format!("eval_noir_height_fog invalid fog_color: {:?}", fog.fog_color));
+        return Err(format!(
+            "eval_noir_height_fog invalid fog_color: {:?}",
+            fog.fog_color
+        ));
     }
 
     // 4. Searchlight RainBeam normalized attenuation in [0.0, 1.0] & wet puddle Fresnel in [0.0, 1.0].
@@ -230,7 +232,9 @@ pub fn check_noir_detail_culler_hysteresis_and_fog_bounds(
             || (beam.y / 6.0) > 1.0 + 1e-6
             || (beam.z / 6.0) > 1.0 + 1e-6
         {
-            return Err(format!("Searchlight beam attenuation out of bounds: {beam:?}"));
+            return Err(format!(
+                "Searchlight beam attenuation out of bounds: {beam:?}"
+            ));
         }
     }
     let behind_beam = eval_searchlight_rain_beam(
@@ -263,7 +267,10 @@ pub fn check_noir_detail_culler_hysteresis_and_fog_bounds(
         || !fresnel.is_finite()
         || !(0.0..=1.0).contains(&fresnel)
     {
-        return Err(format!("Wet puddle Fresnel out of [0,1]: {}", puddle.fresnel));
+        return Err(format!(
+            "Wet puddle Fresnel out of [0,1]: {}",
+            puddle.fresnel
+        ));
     }
 
     Ok(())
@@ -280,7 +287,11 @@ pub fn verify_noir_detail_culler_hysteresis_and_fog_bounds_suite() -> Verificati
             4.0 + (i % 5) as f32 * 4.0,
             8.0 + (i % 4) as f32 * 6.0,
             [i as f32 * 3.0 - 20.0, 5.0 + (i % 7) as f32 * 10.0, 40.0],
-            [i as f32 * 4.0 - 30.0, (i % 5) as f32 * 3.0, -50.0 - i as f32 * 8.0],
+            [
+                i as f32 * 4.0 - 30.0,
+                (i % 5) as f32 * 3.0,
+                -50.0 - i as f32 * 8.0,
+            ],
             0.001 + (i % 5) as f32 * 0.003,
             0.005 + (i % 4) as f32 * 0.015,
             0.5 + (i % 6) as f32 * 0.1,
@@ -612,7 +623,9 @@ pub fn check_nxrs_static_recomp_wx_guard_and_imuse_beat_quantize(
     for wx_perm in [PagePermissions::WRITE_EXECUTE, PagePermissions::RWX] {
         let wx_res = mem.map_region(rw_base, page_size, wx_perm, MemoryRegionTag::Code);
         if !matches!(wx_res, Err(MemoryFault::WriteExecuteViolation { .. })) {
-            return Err(format!("map_region accepted W+X perms {wx_perm:?}: {wx_res:?}"));
+            return Err(format!(
+                "map_region accepted W+X perms {wx_perm:?}: {wx_res:?}"
+            ));
         }
         if mem.page_count() != 0 {
             return Err("Failed W+X map_region mutated page_count".into());
@@ -620,10 +633,20 @@ pub fn check_nxrs_static_recomp_wx_guard_and_imuse_beat_quantize(
     }
 
     // Valid RW and RX mappings succeed.
-    mem.map_region(rw_base, page_size, PagePermissions::READ_WRITE, MemoryRegionTag::Data)
-        .map_err(|e| format!("RW map_region failed: {e}"))?;
-    mem.map_region(rx_base, page_size, PagePermissions::READ_EXECUTE, MemoryRegionTag::Code)
-        .map_err(|e| format!("RX map_region failed: {e}"))?;
+    mem.map_region(
+        rw_base,
+        page_size,
+        PagePermissions::READ_WRITE,
+        MemoryRegionTag::Data,
+    )
+    .map_err(|e| format!("RW map_region failed: {e}"))?;
+    mem.map_region(
+        rx_base,
+        page_size,
+        PagePermissions::READ_EXECUTE,
+        MemoryRegionTag::Code,
+    )
+    .map_err(|e| format!("RX map_region failed: {e}"))?;
 
     // Upgrading an existing RW or RX region to W+X must be rejected and preserve permissions.
     for wx_perm in [PagePermissions::WRITE_EXECUTE, PagePermissions::RWX] {
@@ -668,7 +691,9 @@ pub fn check_nxrs_static_recomp_wx_guard_and_imuse_beat_quantize(
         .read_u32(rw_base + 16)
         .map_err(|e| format!("read_u32 on RW failed: {e}"))?;
     if read_back != payload_word {
-        return Err(format!("RW u32 roundtrip mismatch: {read_back:#x} != {payload_word:#x}"));
+        return Err(format!(
+            "RW u32 roundtrip mismatch: {read_back:#x} != {payload_word:#x}"
+        ));
     }
     let mut raw_bytes = [0u8; 4];
     mem.read_bytes(rw_base + 16, &mut raw_bytes)
@@ -684,7 +709,10 @@ pub fn check_nxrs_static_recomp_wx_guard_and_imuse_beat_quantize(
     // Arbitrary unmapped / overflow probes never panic.
     let unmapped_rw_end = rw_base + page_size;
     let unmapped_rx_end = rx_base + page_size;
-    for &addr in probe_addrs.iter().chain(&[0_u64, u64::MAX, unmapped_rw_end - 2, unmapped_rx_end]) {
+    for &addr in probe_addrs
+        .iter()
+        .chain(&[0_u64, u64::MAX, unmapped_rw_end - 2, unmapped_rx_end])
+    {
         // Avoid probing inside our two mapped pages for unmapped assertion; test mapped vs unmapped safely.
         let in_rw = addr >= rw_base && addr < unmapped_rw_end;
         let in_rx = addr >= rx_base && addr < unmapped_rx_end;
@@ -694,7 +722,9 @@ pub fn check_nxrs_static_recomp_wx_guard_and_imuse_beat_quantize(
         if !in_rw && !in_rx {
             let r = mem.read_u32(addr);
             if r.is_ok() {
-                return Err(format!("Unmapped read_u32 unexpectedly succeeded at {addr:#x}"));
+                return Err(format!(
+                    "Unmapped read_u32 unexpectedly succeeded at {addr:#x}"
+                ));
             }
         }
     }
@@ -703,8 +733,8 @@ pub fn check_nxrs_static_recomp_wx_guard_and_imuse_beat_quantize(
     let sr = sample_rate.clamp(8_000, 96_000);
     let tempo = bpm.clamp(40.0, 240.0);
     let bpb = beats_per_bar.clamp(1, 12);
-    let mut director =
-        ImuseDirector::new(sr, tempo, bpb).map_err(|e| format!("ImuseDirector::new failed: {e}"))?;
+    let mut director = ImuseDirector::new(sr, tempo, bpb)
+        .map_err(|e| format!("ImuseDirector::new failed: {e}"))?;
     director.set_stem_slew_ms(slew_ms.clamp(0.0, 500.0));
 
     let make_cue = |name: &str, freq_base: f32| {
@@ -722,7 +752,11 @@ pub fn check_nxrs_static_recomp_wx_guard_and_imuse_beat_quantize(
             name,
             vec![
                 mk_stem(StemRole::ExploreStem, StemMixRule::explore(), 1.0),
-                mk_stem(StemRole::StealthPulseStem, StemMixRule::stealth_pulse(), 1.5),
+                mk_stem(
+                    StemRole::StealthPulseStem,
+                    StemMixRule::stealth_pulse(),
+                    1.5,
+                ),
                 mk_stem(
                     StemRole::CombatPercussionStem,
                     StemMixRule::combat_percussion(),
@@ -858,14 +892,7 @@ pub fn verify_nxrs_static_recomp_wx_guard_and_imuse_beat_quantize_suite() -> Ver
             u64::MAX - 2,
             0x1000_0000 + (i as u64) * 17,
         ];
-        let intensities = [
-            -0.5,
-            (i % 5) as f32 * 0.25,
-            0.85,
-            1.5,
-            f32::NAN,
-            0.2,
-        ];
+        let intensities = [-0.5, (i % 5) as f32 * 0.25, 0.85, 1.5, f32::NAN, 0.2];
         if check_nxrs_static_recomp_wx_guard_and_imuse_beat_quantize(
             (i % 4) as u8,
             1 + (i as u64) * 3,
@@ -966,9 +993,7 @@ pub fn check_sable_kite_tether_recall_and_melee_knockback_monotonic(
         || !tel_bat.auto_recall_triggered
         || tel_bat.state != KiteDroneState::ReturningToDock
     {
-        return Err(format!(
-            "KITE failed 0-battery auto-recall: {tel_bat:?}"
-        ));
+        return Err(format!("KITE failed 0-battery auto-recall: {tel_bat:?}"));
     }
 
     // 1c. SABLE spinner finite kinematics & rollback bit-exactness.
@@ -1180,7 +1205,9 @@ pub fn check_factorio_o1_belt_fifo_conservation_and_kotor_coop_vote(
                 || belt.head_gap() != belt.total_slots()
                 || belt.internal_gap_sum() != 0
             {
-                return Err(format!("Empty belt gap invariants violated at step {step_idx}"));
+                return Err(format!(
+                    "Empty belt gap invariants violated at step {step_idx}"
+                ));
             }
         } else {
             let slot_sum = belt
@@ -1202,7 +1229,9 @@ pub fn check_factorio_o1_belt_fifo_conservation_and_kotor_coop_vote(
         }
         for w in positions.windows(2) {
             if w[0].1 <= w[1].1 || w[0].1 >= belt.total_slots() {
-                return Err(format!("Invalid belt item_positions ordering: {positions:?}"));
+                return Err(format!(
+                    "Invalid belt item_positions ordering: {positions:?}"
+                ));
             }
         }
     }
@@ -1290,7 +1319,9 @@ pub fn check_factorio_o1_belt_fifo_conservation_and_kotor_coop_vote(
             return Err("Skill-gated reply succeeded below min_rank!".into());
         }
     } else if gated_res.is_err() {
-        return Err(format!("Skill-gated reply failed despite rank >= 5: {gated_res:?}"));
+        return Err(format!(
+            "Skill-gated reply failed despite rank >= 5: {gated_res:?}"
+        ));
     }
 
     let valid_replies: Vec<String> = session
@@ -1335,7 +1366,12 @@ pub fn check_factorio_o1_belt_fifo_conservation_and_kotor_coop_vote(
         .unwrap_or(0);
     let top_replies: Vec<&String> = valid_replies
         .iter()
-        .filter(|rid| tally.votes_by_reply.get(*rid).is_some_and(|v| v.len() == max_votes))
+        .filter(|rid| {
+            tally
+                .votes_by_reply
+                .get(*rid)
+                .is_some_and(|v| v.len() == max_votes)
+        })
         .collect();
     let expected_winner = if top_replies.len() == 1 {
         top_replies[0].clone()
@@ -1393,12 +1429,7 @@ pub fn verify_factorio_o1_belt_fifo_conservation_and_kotor_coop_vote_suite() -> 
     for i in 0..24usize {
         cases_executed += 1;
         let ops: Vec<(u8, u32)> = (0..40)
-            .map(|k| {
-                (
-                    ((k * 5 + i) % 3) as u8,
-                    ((k * 13 + i * 7) % 100) as u32,
-                )
-            })
+            .map(|k| (((k * 5 + i) % 3) as u8, ((k * 13 + i * 7) % 100) as u32))
             .collect();
         let votes = [(i % 3) as u8, ((i + 1) % 3) as u8, ((i + 2) % 3) as u8, 0];
         if check_factorio_o1_belt_fifo_conservation_and_kotor_coop_vote(
@@ -1509,7 +1540,9 @@ pub fn check_fixed_q47_16_deterministic_arithmetic_and_isqrt(
             .checked_sqrt()
             .ok_or_else(|| format!("checked_sqrt returned None for non-negative {raw_a}"))?;
         if root != a.sqrt() || root.to_bits() < 0 {
-            return Err(format!("sqrt mismatch or negative root for {raw_a}: {root:?}"));
+            return Err(format!(
+                "sqrt mismatch or negative root for {raw_a}: {root:?}"
+            ));
         }
         let wide_sq = root.wide_mul(root);
         let scaled_x = (raw_a as i128) << Q47_16_FRAC_BITS;

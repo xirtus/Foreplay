@@ -8,7 +8,9 @@ description = "Replay-frame multiplayer sync, deterministic input lockstep, and 
 
 [dependencies]
 foreplay-ir = { path = "../foreplay-ir" }
+foreplay-core = { path = "../foreplay-core" }
 foreplay-platform = { path = "../foreplay-platform" }
+bevy_math = { workspace = true }
 
 [[bin]]
 name = "foreplay-server"

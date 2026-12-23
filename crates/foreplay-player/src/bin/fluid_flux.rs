@@ -47,7 +47,6 @@ use fernbank_waterfall::{
 use fernbank_world_props::{
     CookedMeshId, CookedPropMesh, FernbankWorldPropsPass, material_kind, parse_fpm_static,
 };
-use serde::Deserialize;
 use foreplay_player::fernbank_brand::FernbankBrandTokens;
 use foreplay_render::fluid_flux_gpu::{
     CoastalWaveForcing, FloodSource, FluidFluxCausticsParams, FluidFluxGpu, FluidFluxGpuConfig,
@@ -57,9 +56,10 @@ use foreplay_render::fluid_particles_gpu::{
     DEFAULT_FLUID_PARTICLE_COUNT, FluidParticleEmitter, FluidParticleKind, FluidParticlesConfig,
     FluidParticlesGpu, FluidParticlesNiagaraParams, build_initial_fluid_particles,
 };
-use foreplay_render::ifft_ocean::{
-    IfftCascadeParams, IfftGridSize, IfftOceanConfig, IfftOceanGpu,
-};
+use foreplay_render::ifft_ocean::{IfftCascadeParams, IfftGridSize, IfftOceanConfig, IfftOceanGpu};
+use serde::Deserialize;
+#[cfg(test)]
+use wgpu::PollType;
 use wgpu::util::DeviceExt;
 use wgpu::{
     AddressMode, BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout,
@@ -67,21 +67,18 @@ use wgpu::{
     Buffer, BufferBindingType, BufferDescriptor, BufferUsages, Color, ColorTargetState,
     ColorWrites, CommandEncoder, CommandEncoderDescriptor, CompareFunction, ComputePassDescriptor,
     ComputePipeline, ComputePipelineDescriptor, CurrentSurfaceTexture, DepthBiasState,
-    DepthStencilState, Device, DeviceDescriptor, ErrorFilter, Extent3d, Face, Features,
-    FilterMode, FrontFace, IndexFormat, Instance, InstanceDescriptor, LoadOp, MapMode,
-    MipmapFilterMode, MultisampleState, Operations, Origin3d, PipelineLayoutDescriptor,
-    PowerPreference, PresentMode, PrimitiveState, PrimitiveTopology, QuerySet, QuerySetDescriptor,
-    QueryType, Queue, RenderPassColorAttachment, RenderPassDepthStencilAttachment,
-    RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor, RequestAdapterOptions, Sampler,
-    SamplerBindingType, SamplerDescriptor, ShaderModuleDescriptor, ShaderSource, ShaderStages,
-    StencilState, StorageTextureAccess, StoreOp, Surface, SurfaceConfiguration,
-    TexelCopyTextureInfo, Texture, TextureAspect, TextureDescriptor, TextureDimension,
-    TextureFormat, TextureSampleType, TextureUsages, TextureView, TextureViewDescriptor,
-    TextureViewDimension, VertexAttribute, VertexBufferLayout, VertexFormat, VertexState,
-    VertexStepMode,
+    DepthStencilState, Device, DeviceDescriptor, ErrorFilter, Extent3d, Face, Features, FilterMode,
+    FrontFace, IndexFormat, Instance, InstanceDescriptor, LoadOp, MapMode, MipmapFilterMode,
+    MultisampleState, Operations, Origin3d, PipelineLayoutDescriptor, PowerPreference, PresentMode,
+    PrimitiveState, PrimitiveTopology, QuerySet, QuerySetDescriptor, QueryType, Queue,
+    RenderPassColorAttachment, RenderPassDepthStencilAttachment, RenderPassDescriptor,
+    RenderPipeline, RenderPipelineDescriptor, RequestAdapterOptions, Sampler, SamplerBindingType,
+    SamplerDescriptor, ShaderModuleDescriptor, ShaderSource, ShaderStages, StencilState,
+    StorageTextureAccess, StoreOp, Surface, SurfaceConfiguration, TexelCopyTextureInfo, Texture,
+    TextureAspect, TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType,
+    TextureUsages, TextureView, TextureViewDescriptor, TextureViewDimension, VertexAttribute,
+    VertexBufferLayout, VertexFormat, VertexState, VertexStepMode,
 };
-#[cfg(test)]
-use wgpu::PollType;
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, ElementState, KeyEvent, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -138,7 +135,9 @@ fn vnoise(x: f32, z: f32) -> f32 {
 
 #[inline]
 fn fbm2(x: f32, z: f32) -> f32 {
-    0.55 * vnoise(x, z) + 0.30 * vnoise(x * 2.13 + 3.1, z * 2.13 - 1.7) + 0.15 * vnoise(x * 4.4 - 5.2, z * 4.4 + 2.9)
+    0.55 * vnoise(x, z)
+        + 0.30 * vnoise(x * 2.13 + 3.1, z * 2.13 - 1.7)
+        + 0.15 * vnoise(x * 4.4 - 5.2, z * 4.4 + 2.9)
 }
 
 #[inline]
@@ -240,7 +239,12 @@ impl FplHeightfield {
         let spacing = [sx_ue * 0.01, sy_ue * 0.01, sz_ue * 0.01 / 128.0];
         let width = u32_at(56)?;
         let height = u32_at(60)?;
-        if width < 2 || height < 2 || !spacing[0].is_finite() || spacing[0] <= 0.0 || spacing[1] <= 0.0 {
+        if width < 2
+            || height < 2
+            || !spacing[0].is_finite()
+            || spacing[0] <= 0.0
+            || spacing[1] <= 0.0
+        {
             return None;
         }
         let count = (width as usize).checked_mul(height as usize)?;
@@ -261,9 +265,8 @@ impl FplHeightfield {
             }
             values.push(v);
         }
-        let raw_to_y = |raw: u16| -> f32 {
-            (origin[1] + ((raw as f64) - 32768.0) * spacing[2]) as f32
-        };
+        let raw_to_y =
+            |raw: u16| -> f32 { (origin[1] + ((raw as f64) - 32768.0) * spacing[2]) as f32 };
         let hole_fallback_y = if has_zero && min_nonzero < u16::MAX {
             let y0 = raw_to_y(0);
             let y_nz = raw_to_y(min_nonzero);
@@ -311,10 +314,10 @@ impl FplHeightfield {
     }
 
     fn sample_clamped(&self, x: f32, z: f32) -> f32 {
-        let fx = ((x as f64 - self.origin[0]) / self.spacing[1])
-            .clamp(0.0, (self.height - 1) as f64);
-        let fz = ((self.origin[2] - z as f64) / self.spacing[0])
-            .clamp(0.0, (self.width - 1) as f64);
+        let fx =
+            ((x as f64 - self.origin[0]) / self.spacing[1]).clamp(0.0, (self.height - 1) as f64);
+        let fz =
+            ((self.origin[2] - z as f64) / self.spacing[0]).clamp(0.0, (self.width - 1) as f64);
         let iy0 = (fx.floor() as usize).min(self.height as usize - 2);
         let ix0 = (fz.floor() as usize).min(self.width as usize - 2);
         let iy1 = iy0 + 1;
@@ -360,12 +363,7 @@ impl FplHeightfield {
         ([x0, x1, z0, z1], tex_w, tex_h)
     }
 
-    fn build_gpu_height_tex_data(
-        &self,
-        bounds: [f32; 4],
-        tex_w: u32,
-        tex_h: u32,
-    ) -> Vec<f32> {
+    fn build_gpu_height_tex_data(&self, bounds: [f32; 4], tex_w: u32, tex_h: u32) -> Vec<f32> {
         let [x0, x1, z0, z1] = bounds;
         let mut out = Vec::with_capacity((tex_w * tex_h) as usize);
         let inv_w = 1.0 / (tex_w.saturating_sub(1).max(1) as f32);
@@ -586,8 +584,18 @@ fn style_fpm_mesh_by_id(mesh: &mut CookedPropMesh, mesh_id: u32) {
         40 => ([0.34, 0.20, 0.10], 0.78, 0.02, material_kind::GENERIC_PBR),
         101 | 102 | 115 => ([0.08, 0.22, 0.06], 0.80, 0.08, material_kind::GENERIC_PBR),
         // Deep volcanic basalt + moss patinas (metal = 0.08 cleanly avoids hardcoded y < 8.0 wet glaze)
-        132 | 136 => ([0.056, 0.059, 0.064], 0.88, 0.08, material_kind::GENERIC_PBR),
-        140 => ([0.062, 0.064, 0.058], 0.86, 0.08, material_kind::GENERIC_PBR),
+        132 | 136 => (
+            [0.056, 0.059, 0.064],
+            0.88,
+            0.08,
+            material_kind::GENERIC_PBR,
+        ),
+        140 => (
+            [0.062, 0.064, 0.058],
+            0.86,
+            0.08,
+            material_kind::GENERIC_PBR,
+        ),
         52 => ([0.52, 0.28, 0.10], 0.34, 0.10, material_kind::GENERIC_PBR),
         60 => ([0.72, 0.16, 0.10], 0.42, 0.0, material_kind::CAR_PAINT),
         61 => ([0.16, 0.38, 0.22], 0.20, 0.08, material_kind::GENERIC_PBR),
@@ -672,7 +680,10 @@ fn decimate_cooked_mesh_for_batch(mesh: &CookedPropMesh, max_tris: usize) -> Coo
         let rough = *mesh.roughness.get(vi).unwrap_or(&0.85);
         let metal = *mesh.metallic.get(vi).unwrap_or(&0.02);
         let emis = *mesh.emissive.get(vi).unwrap_or(&0.0);
-        let kind = *mesh.material_kinds.get(vi).unwrap_or(&material_kind::GENERIC_PBR);
+        let kind = *mesh
+            .material_kinds
+            .get(vi)
+            .unwrap_or(&material_kind::GENERIC_PBR);
         let cid = if let Some(&existing) = cluster_map.get(&key) {
             let a = &mut accs[existing];
             a.pos[0] += p[0];
@@ -764,7 +775,10 @@ fn decimate_cooked_mesh_for_batch(mesh: &CookedPropMesh, max_tris: usize) -> Coo
     }
 }
 
-fn should_render_extracted_actor_part(actor: &ExtractedActorJson, part: &ExtractedPartJson) -> bool {
+fn should_render_extracted_actor_part(
+    actor: &ExtractedActorJson,
+    part: &ExtractedPartJson,
+) -> bool {
     if actor.hidden || part.hidden {
         return false;
     }
@@ -1101,7 +1115,10 @@ impl StaticPropColliders {
             Vec3::new(0.5, 0.5, 0.5),
             Vec3::new(-0.5, 0.5, 0.5),
         ];
-        let p: Vec<Vec3> = corners.into_iter().map(|c| model.transform_point3(c)).collect();
+        let p: Vec<Vec3> = corners
+            .into_iter()
+            .map(|c| model.transform_point3(c))
+            .collect();
         let x_min = p.iter().map(|v| v.x).fold(f32::INFINITY, f32::min);
         let x_max = p.iter().map(|v| v.x).fold(f32::NEG_INFINITY, f32::max);
         let z_min = p.iter().map(|v| v.z).fold(f32::INFINITY, f32::min);
@@ -1290,9 +1307,8 @@ impl ExtractedSceneCache {
             || !rel_path.ends_with("DirtyGlass_01.png") && !rel_path.ends_with("SpotLight.png"),
             |m| m.format == "TSF_BGRA8",
         );
-        let is_srgb = force_srgb.unwrap_or_else(|| {
-            meta.map_or(!is_normal, |m| m.color_space == "srgb")
-        });
+        let is_srgb =
+            force_srgb.unwrap_or_else(|| meta.map_or(!is_normal, |m| m.color_space == "srgb"));
         let decoded = Arc::new(build_decoded_mip_chain(
             img,
             swap_bgra,
@@ -1391,10 +1407,18 @@ impl FluidFluxPreset {
     #[must_use]
     pub const fn description(self) -> &'static str {
         match self {
-            Self::Waterfall => "Basalt gorge · .fpm boulders · braided cascade · plunge boil & 24k mist",
-            Self::Coastline => "3-cascade IFFT ocean · shoaling breakers · 29.fpm boat & 102.fpm palm",
-            Self::Beach => "Crystal lagoon (0.05-1.2 m) · RGB caustics · wading ripples & wet-sand drain",
-            Self::RiverDynamic => "Mountain canyon rapids · boulder wakes · FloodRapids & [Y] Flood Surge",
+            Self::Waterfall => {
+                "Basalt gorge · .fpm boulders · braided cascade · plunge boil & 24k mist"
+            }
+            Self::Coastline => {
+                "3-cascade IFFT ocean · shoaling breakers · 29.fpm boat & 102.fpm palm"
+            }
+            Self::Beach => {
+                "Crystal lagoon (0.05-1.2 m) · RGB caustics · wading ripples & wet-sand drain"
+            }
+            Self::RiverDynamic => {
+                "Mountain canyon rapids · boulder wakes · FloodRapids & [Y] Flood Surge"
+            }
         }
     }
 
@@ -1604,18 +1628,24 @@ impl FluidFluxPreset {
                 let flank_drop = 1.0 - smoothstep(-15.8, -10.2, z);
                 let back_drop = alcove_drop * cascade_alcove + flank_drop * (1.0 - cascade_alcove);
 
-                let flank_canyon = smoothstep(4.5, 11.5, x.abs()) * (1.0 - smoothstep(-15.5, 4.5, z));
-                let outer_walls = smoothstep(11.0, 27.0, x.abs()) * 11.0 * (1.0 - smoothstep(4.0, 24.0, z) * 0.45);
+                let flank_canyon =
+                    smoothstep(4.5, 11.5, x.abs()) * (1.0 - smoothstep(-15.5, 4.5, z));
+                let outer_walls = smoothstep(11.0, 27.0, x.abs())
+                    * 11.0
+                    * (1.0 - smoothstep(4.0, 24.0, z) * 0.45);
                 let cliff_rim_h = 24.0 + domain_strata;
-                let back_wall = back_drop * (21.3 * cascade_alcove + cliff_rim_h * (1.0 - cascade_alcove));
+                let back_wall =
+                    back_drop * (21.3 * cascade_alcove + cliff_rim_h * (1.0 - cascade_alcove));
                 let gorge_flank_walls = flank_canyon * (15.5 + domain_strata * 0.8);
 
                 // Keep scenic front-right viewing terrace (x ~ 6..12, z ~ 6..16) natural & unobstructed
                 let view_terrace = (1.0 - smoothstep(2.5, 6.0, (x - 8.5).abs()))
                     * (1.0 - smoothstep(3.5, 8.0, (z - 11.5).abs()));
                 let micro = (fbm2(x * 0.22, z * 0.22) - 0.5) * 0.50;
-                let mut gorged = bowl.min(river_bed) + back_wall.max(gorge_flank_walls) + outer_walls + micro;
-                gorged = gorged * (1.0 - view_terrace * 0.72) + (1.35 + micro * 0.4) * (view_terrace * 0.72);
+                let mut gorged =
+                    bowl.min(river_bed) + back_wall.max(gorge_flank_walls) + outer_walls + micro;
+                gorged = gorged * (1.0 - view_terrace * 0.72)
+                    + (1.35 + micro * 0.4) * (view_terrace * 0.72);
                 gorged * (1.0 - spill_mask) + spill_bed_y * spill_mask
             }
             Self::Coastline => {
@@ -1645,11 +1675,13 @@ impl FluidFluxPreset {
                 } else {
                     // Max lagoon depth ~1.22 m, with shallow 0.25 m sandbar ridge around z = +10
                     let deep = -1.25 * smoothstep(0.0, 26.0, rel_z);
-                    let sandbar = 0.58 * (-((rel_z - 15.0) / 5.8).powi(2)).exp()
+                    let sandbar = 0.58
+                        * (-((rel_z - 15.0) / 5.8).powi(2)).exp()
                         * (0.6 + 0.4 * (x * 0.14).cos());
                     (deep + sandbar).min(-0.04)
                 };
-                let sand_ripples = 0.04 * (x * 0.8 + z * 0.4).sin() + (fbm2(x * 0.25, z * 0.25) - 0.5) * 0.10;
+                let sand_ripples =
+                    0.04 * (x * 0.8 + z * 0.4).sin() + (fbm2(x * 0.25, z * 0.25) - 0.5) * 0.10;
                 base + sand_ripples
             }
             Self::RiverDynamic => {
@@ -1683,7 +1715,11 @@ impl FluidFluxPreset {
                         return 1.0;
                     }
                     // Two mossy crest splitter rocks + mid-spillway river boulder
-                    let spill_rocks = [(-1.75, -16.55, 0.95), (1.65, -16.65, 0.95), (-0.2, -22.8, 0.80)];
+                    let spill_rocks = [
+                        (-1.75, -16.55, 0.95),
+                        (1.65, -16.65, 0.95),
+                        (-0.2, -22.8, 0.80),
+                    ];
                     for (rx, rz, rad) in spill_rocks {
                         if (x - rx).hypot(z - rz) < rad {
                             return 1.0;
@@ -1773,7 +1809,8 @@ impl FluidFluxPreset {
                 let terrain_height = self.terrain_height(x, z);
                 let obstacle_mask = self.obstacle_mask(x, z);
                 let water_depth = self.initial_water_depth(x, z);
-                let (vel_x, vel_z, foam_density) = if self == Self::Waterfall && water_depth > 0.02 {
+                let (vel_x, vel_z, foam_density) = if self == Self::Waterfall && water_depth > 0.02
+                {
                     if z <= -16.2 {
                         let lip_foam = 0.14 + 0.38 * smoothstep(-20.5, -16.2, z);
                         (0.0, 2.8, lip_foam)
@@ -1892,7 +1929,12 @@ impl FluidFluxPreset {
 
                 // 4 braided falling water stream sheets aligned with the 4 gaps around the two crest splitters.
                 // Lifetime 2.20..2.85 s exceeds full 2.12 s fall duration so droplets never vanish mid-air.
-                for (lat_frac, dir_x) in [(-0.78_f32, -0.05_f32), (-0.21, -0.02), (0.21, 0.02), (0.78, 0.05)] {
+                for (lat_frac, dir_x) in [
+                    (-0.78_f32, -0.05_f32),
+                    (-0.21, -0.02),
+                    (0.21, 0.02),
+                    (0.78, 0.05),
+                ] {
                     let mut stream = FluidParticleEmitter::waterfall_sheet_stream(
                         [lip[0] + lat_frac * half_w, lip[1] + 0.02, lip[2] + 0.14],
                         [0.52 * width_scale, 0.22, 0.16],
@@ -1930,7 +1972,11 @@ impl FluidFluxPreset {
                 emitters.push(ledge_r);
 
                 // 3 plunge-pool boil splash & low-lying translucent mist plumes right at the impact basin
-                for (bx, br, mist_f) in [(-2.0_f32, 2.1_f32, 0.20_f32), (0.0, 2.7, 0.24), (2.0, 2.1, 0.20)] {
+                for (bx, br, mist_f) in [
+                    (-2.0_f32, 2.1_f32, 0.20_f32),
+                    (0.0, 2.7, 0.24),
+                    (2.0, 2.1, 0.20),
+                ] {
                     let mut boil = FluidParticleEmitter::plunge_pool_boil(
                         [impact[0] + bx, 0.15, impact[2] + 0.2],
                         br + 1.8 * flood_surge,
@@ -2169,46 +2215,228 @@ impl FluidFluxPreset {
                 let wf_nrm: Vec<[f32; 3]> = cascade.vertices.iter().map(|v| v.normal).collect();
                 let wf_uvs: Vec<[f32; 2]> = cascade.vertices.iter().map(|v| v.uv).collect();
                 let wf_foam: Vec<f32> = cascade.vertices.iter().map(|v| v.foam_weight).collect();
-                props.push_waterfall_indexed(&wf_pos, &wf_nrm, &wf_uvs, &wf_foam, &cascade.indices, 0.92);
+                props.push_waterfall_indexed(
+                    &wf_pos,
+                    &wf_nrm,
+                    &wf_uvs,
+                    &wf_foam,
+                    &cascade.indices,
+                    0.92,
+                );
 
                 // Real cooked FluidFlux .fpm boulders (132.fpm, 136.fpm, 140.fpm):
                 // Solid 140.fpm outcrops embedded straight into the backing cliff wall (z ~ -15.8..-16.5)
                 // and rounded basin boulders grounded cleanly into the plunge pool floor.
-                let rock_placements: [(CookedMeshId, [f32; 3], f32, [f32; 3], Option<[f32; 3]>); 29] = [
+                let rock_placements: [(CookedMeshId, [f32; 3], f32, [f32; 3], Option<[f32; 3]>);
+                    29] = [
                     // Two prominent mossy crest splitters at the spillway lip (y ~ 22 m, z ~ -16.2 m)
-                    (CookedMeshId::FluidFluxRevealRock2, [-1.75, 21.55, -16.20], 1.10, [0.42, 0.12, -0.08], Some([0.82, 0.88, 0.80])),
-                    (CookedMeshId::FluidFluxRiverRock,   [-1.60, 21.50, -15.95], 4.40, [-0.55, 0.12, 0.08], Some([0.76, 0.82, 0.78])),
-                    (CookedMeshId::FluidFluxRevealRock1, [ 1.65, 21.60, -16.30], 1.15, [-0.65, 0.14, 0.10], Some([0.82, 0.88, 0.80])),
-                    (CookedMeshId::FluidFluxRiverRock,   [ 1.72, 21.45, -16.00], 4.50, [0.85, 0.10, -0.08], Some([0.76, 0.82, 0.78])),
+                    (
+                        CookedMeshId::FluidFluxRevealRock2,
+                        [-1.75, 21.55, -16.20],
+                        1.10,
+                        [0.42, 0.12, -0.08],
+                        Some([0.82, 0.88, 0.80]),
+                    ),
+                    (
+                        CookedMeshId::FluidFluxRiverRock,
+                        [-1.60, 21.50, -15.95],
+                        4.40,
+                        [-0.55, 0.12, 0.08],
+                        Some([0.76, 0.82, 0.78]),
+                    ),
+                    (
+                        CookedMeshId::FluidFluxRevealRock1,
+                        [1.65, 21.60, -16.30],
+                        1.15,
+                        [-0.65, 0.14, 0.10],
+                        Some([0.82, 0.88, 0.80]),
+                    ),
+                    (
+                        CookedMeshId::FluidFluxRiverRock,
+                        [1.72, 21.45, -16.00],
+                        4.50,
+                        [0.85, 0.10, -0.08],
+                        Some([0.76, 0.82, 0.78]),
+                    ),
                     // Spillway jaw cliffs & upstream river boulders
-                    (CookedMeshId::FluidFluxRiverRock,   [-4.90, 21.25, -16.60], 4.80, [0.35, 0.12, -0.15], Some([0.70, 0.76, 0.74])),
-                    (CookedMeshId::FluidFluxRevealRock1, [-5.25, 22.10, -21.50], 1.65, [1.20, 0.10, -0.10], None),
-                    (CookedMeshId::FluidFluxRiverRock,   [-4.35, 21.65, -25.50], 4.80, [0.40, 0.10, 0.06], Some([0.72, 0.78, 0.76])),
-                    (CookedMeshId::FluidFluxRiverRock,   [ 4.85, 21.35, -16.30], 4.60, [-0.90, 0.10, 0.08], Some([0.74, 0.80, 0.76])),
-                    (CookedMeshId::FluidFluxRevealRock2, [ 4.95, 21.85, -28.00], 1.35, [0.70, 0.10, 0.12], None),
-                    (CookedMeshId::FluidFluxRiverRock,   [ 4.65, 21.75, -24.80], 4.80, [-0.35, 0.08, 0.05], Some([0.74, 0.80, 0.76])),
-                    (CookedMeshId::FluidFluxRiverRock,   [-0.20, 21.55, -22.80], 2.75, [0.25, 0.08, -0.06], Some([0.72, 0.76, 0.78])),
+                    (
+                        CookedMeshId::FluidFluxRiverRock,
+                        [-4.90, 21.25, -16.60],
+                        4.80,
+                        [0.35, 0.12, -0.15],
+                        Some([0.70, 0.76, 0.74]),
+                    ),
+                    (
+                        CookedMeshId::FluidFluxRevealRock1,
+                        [-5.25, 22.10, -21.50],
+                        1.65,
+                        [1.20, 0.10, -0.10],
+                        None,
+                    ),
+                    (
+                        CookedMeshId::FluidFluxRiverRock,
+                        [-4.35, 21.65, -25.50],
+                        4.80,
+                        [0.40, 0.10, 0.06],
+                        Some([0.72, 0.78, 0.76]),
+                    ),
+                    (
+                        CookedMeshId::FluidFluxRiverRock,
+                        [4.85, 21.35, -16.30],
+                        4.60,
+                        [-0.90, 0.10, 0.08],
+                        Some([0.74, 0.80, 0.76]),
+                    ),
+                    (
+                        CookedMeshId::FluidFluxRevealRock2,
+                        [4.95, 21.85, -28.00],
+                        1.35,
+                        [0.70, 0.10, 0.12],
+                        None,
+                    ),
+                    (
+                        CookedMeshId::FluidFluxRiverRock,
+                        [4.65, 21.75, -24.80],
+                        4.80,
+                        [-0.35, 0.08, 0.05],
+                        Some([0.74, 0.80, 0.76]),
+                    ),
+                    (
+                        CookedMeshId::FluidFluxRiverRock,
+                        [-0.20, 21.55, -22.80],
+                        2.75,
+                        [0.25, 0.08, -0.06],
+                        Some([0.72, 0.76, 0.78]),
+                    ),
                     // Solid 140.fpm cliff-face outcrops deeply embedded into Waterfall Wet Basalt Backing Cliff (z ~ -15.8..-16.5)
-                    (CookedMeshId::FluidFluxRiverRock,   [-1.80, 17.50, -15.80], 5.60, [0.35, 0.18, -0.12], Some([0.62, 0.68, 0.70])),
-                    (CookedMeshId::FluidFluxRiverRock,   [ 0.40, 16.80, -16.05], 5.20, [-0.50, 0.15, 0.10], Some([0.60, 0.66, 0.68])),
-                    (CookedMeshId::FluidFluxRiverRock,   [-4.75, 15.20, -16.45], 6.40, [0.55, 0.18, -0.18], Some([0.60, 0.64, 0.66])),
-                    (CookedMeshId::FluidFluxRiverRock,   [ 4.75, 14.80, -16.45], 6.40, [-0.60, 0.18, 0.18], Some([0.60, 0.64, 0.66])),
-                    (CookedMeshId::FluidFluxRiverRock,   [ 1.85, 11.40, -15.80], 5.80, [-0.35, 0.20, 0.10], Some([0.62, 0.68, 0.70])),
-                    (CookedMeshId::FluidFluxRiverRock,   [-1.95, 10.60, -15.90], 5.60, [0.45, 0.18, -0.12], Some([0.60, 0.66, 0.68])),
-                    (CookedMeshId::FluidFluxRiverRock,   [ 0.00,  9.20, -16.10], 6.20, [1.10, 0.16, -0.08], Some([0.58, 0.64, 0.66])),
+                    (
+                        CookedMeshId::FluidFluxRiverRock,
+                        [-1.80, 17.50, -15.80],
+                        5.60,
+                        [0.35, 0.18, -0.12],
+                        Some([0.62, 0.68, 0.70]),
+                    ),
+                    (
+                        CookedMeshId::FluidFluxRiverRock,
+                        [0.40, 16.80, -16.05],
+                        5.20,
+                        [-0.50, 0.15, 0.10],
+                        Some([0.60, 0.66, 0.68]),
+                    ),
+                    (
+                        CookedMeshId::FluidFluxRiverRock,
+                        [-4.75, 15.20, -16.45],
+                        6.40,
+                        [0.55, 0.18, -0.18],
+                        Some([0.60, 0.64, 0.66]),
+                    ),
+                    (
+                        CookedMeshId::FluidFluxRiverRock,
+                        [4.75, 14.80, -16.45],
+                        6.40,
+                        [-0.60, 0.18, 0.18],
+                        Some([0.60, 0.64, 0.66]),
+                    ),
+                    (
+                        CookedMeshId::FluidFluxRiverRock,
+                        [1.85, 11.40, -15.80],
+                        5.80,
+                        [-0.35, 0.20, 0.10],
+                        Some([0.62, 0.68, 0.70]),
+                    ),
+                    (
+                        CookedMeshId::FluidFluxRiverRock,
+                        [-1.95, 10.60, -15.90],
+                        5.60,
+                        [0.45, 0.18, -0.12],
+                        Some([0.60, 0.66, 0.68]),
+                    ),
+                    (
+                        CookedMeshId::FluidFluxRiverRock,
+                        [0.00, 9.20, -16.10],
+                        6.20,
+                        [1.10, 0.16, -0.08],
+                        Some([0.58, 0.64, 0.66]),
+                    ),
                     // Lower basalt cliff outcrops firmly embedded at cliff foot (z ~ -15.5..-16.0)
-                    (CookedMeshId::FluidFluxRiverRock,   [-3.20,  3.80, -15.60], 6.40, [0.30, 0.22, -0.12], Some([0.58, 0.64, 0.66])),
-                    (CookedMeshId::FluidFluxRiverRock,   [ 3.30,  3.60, -15.60], 6.40, [-0.40, 0.20, 0.12], Some([0.58, 0.64, 0.66])),
-                    (CookedMeshId::FluidFluxRiverRock,   [ 0.00,  4.40, -15.95], 6.80, [0.15, 0.24, 0.05], Some([0.56, 0.62, 0.64])),
+                    (
+                        CookedMeshId::FluidFluxRiverRock,
+                        [-3.20, 3.80, -15.60],
+                        6.40,
+                        [0.30, 0.22, -0.12],
+                        Some([0.58, 0.64, 0.66]),
+                    ),
+                    (
+                        CookedMeshId::FluidFluxRiverRock,
+                        [3.30, 3.60, -15.60],
+                        6.40,
+                        [-0.40, 0.20, 0.12],
+                        Some([0.58, 0.64, 0.66]),
+                    ),
+                    (
+                        CookedMeshId::FluidFluxRiverRock,
+                        [0.00, 4.40, -15.95],
+                        6.80,
+                        [0.15, 0.24, 0.05],
+                        Some([0.56, 0.62, 0.64]),
+                    ),
                     // Plunge-pool rim & submerged gorge river boulders resting solidly on the basin floor
-                    (CookedMeshId::FluidFluxRiverRock,   [-7.20, -1.15,  -9.50], 5.60, [0.85, 0.10, -0.08], None),
-                    (CookedMeshId::FluidFluxRiverRock,   [-8.00, -1.10,  -4.80], 5.80, [0.45, 0.08, -0.08], None),
-                    (CookedMeshId::FluidFluxRiverRock,   [-6.80, -1.05,  -1.80], 5.80, [0.60, 0.10, -0.08], Some([0.70, 0.74, 0.76])),
-                    (CookedMeshId::FluidFluxRiverRock,   [ 7.40, -1.10,  -9.20], 5.50, [-0.95, 0.10, 0.08], None),
-                    (CookedMeshId::FluidFluxRiverRock,   [ 8.10, -1.10,  -4.40], 5.60, [-0.65, 0.08, 0.08], None),
-                    (CookedMeshId::FluidFluxRiverRock,   [ 7.00, -1.05,  -1.20], 5.60, [-1.10, 0.12, 0.08], Some([0.70, 0.74, 0.76])),
-                    (CookedMeshId::FluidFluxRiverRock,   [-4.40, -1.25,  -0.60], 4.80, [0.95, 0.08, -0.06], Some([0.68, 0.72, 0.74])),
-                    (CookedMeshId::FluidFluxRiverRock,   [ 4.60, -1.25,   0.40], 4.60, [-1.20, 0.10, 0.05], Some([0.68, 0.72, 0.74])),
+                    (
+                        CookedMeshId::FluidFluxRiverRock,
+                        [-7.20, -1.15, -9.50],
+                        5.60,
+                        [0.85, 0.10, -0.08],
+                        None,
+                    ),
+                    (
+                        CookedMeshId::FluidFluxRiverRock,
+                        [-8.00, -1.10, -4.80],
+                        5.80,
+                        [0.45, 0.08, -0.08],
+                        None,
+                    ),
+                    (
+                        CookedMeshId::FluidFluxRiverRock,
+                        [-6.80, -1.05, -1.80],
+                        5.80,
+                        [0.60, 0.10, -0.08],
+                        Some([0.70, 0.74, 0.76]),
+                    ),
+                    (
+                        CookedMeshId::FluidFluxRiverRock,
+                        [7.40, -1.10, -9.20],
+                        5.50,
+                        [-0.95, 0.10, 0.08],
+                        None,
+                    ),
+                    (
+                        CookedMeshId::FluidFluxRiverRock,
+                        [8.10, -1.10, -4.40],
+                        5.60,
+                        [-0.65, 0.08, 0.08],
+                        None,
+                    ),
+                    (
+                        CookedMeshId::FluidFluxRiverRock,
+                        [7.00, -1.05, -1.20],
+                        5.60,
+                        [-1.10, 0.12, 0.08],
+                        Some([0.70, 0.74, 0.76]),
+                    ),
+                    (
+                        CookedMeshId::FluidFluxRiverRock,
+                        [-4.40, -1.25, -0.60],
+                        4.80,
+                        [0.95, 0.08, -0.06],
+                        Some([0.68, 0.72, 0.74]),
+                    ),
+                    (
+                        CookedMeshId::FluidFluxRiverRock,
+                        [4.60, -1.25, 0.40],
+                        4.60,
+                        [-1.20, 0.10, 0.05],
+                        Some([0.68, 0.72, 0.74]),
+                    ),
                 ];
                 for (id, pos, scale, [yaw, pitch, roll], tint) in rock_placements {
                     let rot = Quat::from_rotation_y(yaw)
@@ -2223,12 +2451,12 @@ impl FluidFluxPreset {
                 }
                 // Downstream gorge river boulders anchored directly in riverbed / bank
                 for (id, rx, rz, scale, yaw) in [
-                    (CookedMeshId::FluidFluxRiverRock,   -5.6,   6.4, 5.4,  0.95),
-                    (CookedMeshId::FluidFluxRiverRock,    5.8,  10.2, 5.2, -1.20),
-                    (CookedMeshId::FluidFluxRiverRock,   -9.8,  -1.2, 5.4,  0.65),
-                    (CookedMeshId::FluidFluxRiverRock,   10.2,  -1.0, 5.2, -0.85),
-                    (CookedMeshId::FluidFluxRiverRock,  -12.2,   4.0, 5.0,  0.25),
-                    (CookedMeshId::FluidFluxRiverRock,   15.8,  16.0, 4.6, -0.45),
+                    (CookedMeshId::FluidFluxRiverRock, -5.6, 6.4, 5.4, 0.95),
+                    (CookedMeshId::FluidFluxRiverRock, 5.8, 10.2, 5.2, -1.20),
+                    (CookedMeshId::FluidFluxRiverRock, -9.8, -1.2, 5.4, 0.65),
+                    (CookedMeshId::FluidFluxRiverRock, 10.2, -1.0, 5.2, -0.85),
+                    (CookedMeshId::FluidFluxRiverRock, -12.2, 4.0, 5.0, 0.25),
+                    (CookedMeshId::FluidFluxRiverRock, 15.8, 16.0, 4.6, -0.45),
                 ] {
                     let ry = self
                         .terrain_height(rx, rz)
@@ -2244,9 +2472,8 @@ impl FluidFluxPreset {
             }
             Self::Coastline => {
                 // Real cooked 29.fpm wooden boat riding live waves
-                let (b_pos, b_rot) = boat_pose.unwrap_or_else(|| {
-                    (Vec3::new(1.5, 0.02, 11.5), Quat::from_rotation_y(0.65))
-                });
+                let (b_pos, b_rot) = boat_pose
+                    .unwrap_or_else(|| (Vec3::new(1.5, 0.02, 11.5), Quat::from_rotation_y(0.65)));
                 props.push_cooked_instance(
                     CookedMeshId::FluidFluxBoat,
                     Mat4::from_scale_rotation_translation(Vec3::splat(1.05), b_rot, b_pos),
@@ -2267,7 +2494,11 @@ impl FluidFluxPreset {
                     let rot = Quat::from_rotation_y(yaw) * Quat::from_rotation_z(sway);
                     props.push_cooked_instance(
                         CookedMeshId::FluidFluxPalm,
-                        Mat4::from_scale_rotation_translation(Vec3::splat(sc), rot, Vec3::new(px, py, pz)),
+                        Mat4::from_scale_rotation_translation(
+                            Vec3::splat(sc),
+                            rot,
+                            Vec3::new(px, py, pz),
+                        ),
                         None,
                         None,
                     );
@@ -2297,9 +2528,8 @@ impl FluidFluxPreset {
             }
             Self::Beach => {
                 // Moored 29.fpm boat gently bobbing in the shallow turquoise lagoon
-                let (b_pos, b_rot) = boat_pose.unwrap_or_else(|| {
-                    (Vec3::new(-7.5, 0.02, 5.5), Quat::from_rotation_y(1.1))
-                });
+                let (b_pos, b_rot) = boat_pose
+                    .unwrap_or_else(|| (Vec3::new(-7.5, 0.02, 5.5), Quat::from_rotation_y(1.1)));
                 props.push_cooked_instance(
                     CookedMeshId::FluidFluxBoat,
                     Mat4::from_scale_rotation_translation(Vec3::splat(0.95), b_rot, b_pos),
@@ -2410,8 +2640,16 @@ fn push_gorge_prop_box(props: &mut FernbankWorldPropsPass, b: &GorgePropBox, has
     // waterfall backing cliff and spillway channel walls, skipping sharp Lego outer cliff/ramp boxes.
     match b.kind {
         GorgePropKind::PlungeLagoon | GorgePropKind::SpillwayWater => return,
-        GorgePropKind::PlungeBoulder | GorgePropKind::RockLedge | GorgePropKind::ApproachRamp if has_fpm => return,
-        GorgePropKind::GorgeCliffWall if has_fpm && b.label != "Waterfall Wet Basalt Backing Cliff" => return,
+        GorgePropKind::PlungeBoulder | GorgePropKind::RockLedge | GorgePropKind::ApproachRamp
+            if has_fpm =>
+        {
+            return;
+        }
+        GorgePropKind::GorgeCliffWall
+            if has_fpm && b.label != "Waterfall Wet Basalt Backing Cliff" =>
+        {
+            return;
+        }
         _ => {}
     }
     let center = Vec3::from_array(b.center);
@@ -2651,7 +2889,10 @@ impl ActivePresetWorld {
         }
     }
 
-    fn try_from_extracted(preset: FluidFluxPreset, cache: &'static ExtractedSceneCache) -> Option<Self> {
+    fn try_from_extracted(
+        preset: FluidFluxPreset,
+        cache: &'static ExtractedSceneCache,
+    ) -> Option<Self> {
         let map_name: &'static str = match preset {
             FluidFluxPreset::Waterfall => "FluxWaterfallMap",
             FluidFluxPreset::Coastline => "FluxCoastlineMap",
@@ -2691,12 +2932,17 @@ impl ActivePresetWorld {
                 } else if actor.name == "BP_FluxSplashes2" {
                     splash_bot = Some(actor.transform.position_m);
                 }
-            } else if cls == "BP_FluxModifierSourceActor_C" && actor.name == "BP_FluxModifierSourceActor_2" {
+            } else if cls == "BP_FluxModifierSourceActor_C"
+                && actor.name == "BP_FluxModifierSourceActor_2"
+            {
                 source_lower_y = Some(actor.transform.position_m[1]);
             }
 
             if cls == "BP_FluxBoatPawn_C" && !actor.hidden {
-                if boat_anchor.is_none() || actor.name.ends_with("_C_1") || actor.name.ends_with("2") {
+                if boat_anchor.is_none()
+                    || actor.name.ends_with("_C_1")
+                    || actor.name.ends_with("2")
+                {
                     let m = Mat4::from_cols_array(&actor.transform.matrix_fp);
                     let (_, rot, tr) = m.to_scale_rotation_translation();
                     boat_anchor = Some((tr.to_array(), rot));
@@ -2776,9 +3022,14 @@ impl ActivePresetWorld {
             let lip_z = 1.50_f32;
             let lower_y = source_lower_y.unwrap_or(-28.52);
             let ground_or_rock = |x: f32, z: f32, max_ceil: f32| -> f32 {
-                let raw_g = terrain.as_ref().map_or(lower_y, |hf| hf.sample_clamped(x, z));
+                let raw_g = terrain
+                    .as_ref()
+                    .map_or(lower_y, |hf| hf.sample_clamped(x, z));
                 let g = waterfall_adjusted_height(raw_g, x, z, lip_x, lip_z, lower_y);
-                colliders.highest_floor_at(x, z, max_ceil).unwrap_or(g).max(g)
+                colliders
+                    .highest_floor_at(x, z, max_ceil)
+                    .unwrap_or(g)
+                    .max(g)
             };
             // Tropical cliff palms framing upper gorge rim & mossy bank boulders (avoiding camera lines)
             let palms: [([f32; 2], f32, f32); 6] = [
@@ -2922,7 +3173,9 @@ impl ActivePresetWorld {
                     // Panoramic gorge overlook framing BOTH the dark olive-emerald plunge pool & full 35.7m braided falls
                     let sx = -21.2_f32;
                     let sz = 55.2_f32;
-                    let ground_t = terrain.as_ref().map_or(-30.0, |hf| hf.sample_clamped(sx, sz));
+                    let ground_t = terrain
+                        .as_ref()
+                        .map_or(-30.0, |hf| hf.sample_clamped(sx, sz));
                     let rock_y = colliders
                         .highest_floor_at(sx, sz, 10.0)
                         .unwrap_or(lower_y + 5.6)
@@ -2959,11 +3212,14 @@ impl ActivePresetWorld {
                         .find(|(n, _)| n == "PlayerStart_2")
                         .map(|(_, p)| *p)
                         .unwrap_or([55.17, 10.44, 61.10]);
-                    let ground = terrain.as_ref().map_or(ps[1], |hf| hf.sample_clamped(ps[0], ps[2]));
+                    let ground = terrain
+                        .as_ref()
+                        .map_or(ps[1], |hf| hf.sample_clamped(ps[0], ps[2]));
                     let eye = Vec3::new(ps[0], ground + 1.65, ps[2]);
-                    let boat_p = boat_anchor.map_or(Vec3::new(45.35, sea_y + 0.5, 34.70), |(p, _)| {
-                        Vec3::from_array(p)
-                    });
+                    let boat_p = boat_anchor
+                        .map_or(Vec3::new(45.35, sea_y + 0.5, 34.70), |(p, _)| {
+                            Vec3::from_array(p)
+                        });
                     let dir = (boat_p - eye).normalize();
                     let yaw = dir.x.atan2(-dir.z);
                     let pitch = dir.y.asin().clamp(-0.6, 0.3);
@@ -2996,9 +3252,8 @@ impl ActivePresetWorld {
                         .map_or(0.25, |hf| hf.sample_clamped(sx, sz))
                         .max(sea_y + 0.12);
                     let eye = Vec3::new(sx, ground + 1.65, sz);
-                    let boat_p = boat_anchor.map_or(Vec3::new(28.27, 0.80, 29.00), |(p, _)| {
-                        Vec3::from_array(p)
-                    });
+                    let boat_p = boat_anchor
+                        .map_or(Vec3::new(28.27, 0.80, 29.00), |(p, _)| Vec3::from_array(p));
                     let dir = (boat_p - eye).normalize();
                     let yaw = dir.x.atan2(-dir.z);
                     let pitch = dir.y.asin().clamp(-0.6, 0.3);
@@ -3055,7 +3310,16 @@ impl ActivePresetWorld {
                 (b, tw, th)
             }
         } else {
-            ([domain.x_min(), domain.x_max(), domain.z_min(), domain.z_max()], 2, 2)
+            (
+                [
+                    domain.x_min(),
+                    domain.x_max(),
+                    domain.z_min(),
+                    domain.z_max(),
+                ],
+                2,
+                2,
+            )
         };
 
         Some(Self {
@@ -3161,7 +3425,11 @@ impl ActivePresetWorld {
             FluidFluxPreset::Beach => 0.0,
             FluidFluxPreset::RiverDynamic => {
                 let center_x = -33.5 + 8.5 * ((z + 6.0) * 0.055).sin();
-                if (x - center_x).abs() > 21.0 { 1.0 } else { 0.0 }
+                if (x - center_x).abs() > 21.0 {
+                    1.0
+                } else {
+                    0.0
+                }
             }
         }
     }
@@ -3191,9 +3459,10 @@ impl ActivePresetWorld {
         let ground = if self.preset == FluidFluxPreset::Waterfall {
             self.terrain_height(x, z)
         } else {
-            self.terrain
-                .as_ref()
-                .map_or_else(|| Self::canyon_terrain_height(x, z), |hf| hf.sample_clamped(x, z))
+            self.terrain.as_ref().map_or_else(
+                || Self::canyon_terrain_height(x, z),
+                |hf| hf.sample_clamped(x, z),
+            )
         };
         let ceil = match self.preset {
             FluidFluxPreset::Waterfall => 22.0,
@@ -3267,7 +3536,11 @@ impl ActivePresetWorld {
             return vec![0.0; (self.land_tex_w * self.land_tex_h) as usize];
         };
         if self.preset != FluidFluxPreset::Waterfall || self.extracted_map.is_none() {
-            return hf.build_gpu_height_tex_data(self.land_gpu_bounds, self.land_tex_w, self.land_tex_h);
+            return hf.build_gpu_height_tex_data(
+                self.land_gpu_bounds,
+                self.land_tex_w,
+                self.land_tex_h,
+            );
         }
         let [x0, x1, z0, z1] = self.land_gpu_bounds;
         let w = self.land_tex_w.max(2);
@@ -3316,7 +3589,12 @@ impl ActivePresetWorld {
                 let lip = site.cliff_lip_pos;
                 let impact = site.ballistic_point(1.0, 0.0, exit_scale);
                 let half_w = 0.5 * site.cascade_width_m * width_scale;
-                for (lat_frac, dir_x) in [(-0.78_f32, -0.05_f32), (-0.21, -0.02), (0.21, 0.02), (0.78, 0.05)] {
+                for (lat_frac, dir_x) in [
+                    (-0.78_f32, -0.05_f32),
+                    (-0.21, -0.02),
+                    (0.21, 0.02),
+                    (0.78, 0.05),
+                ] {
                     let mut stream = FluidParticleEmitter::waterfall_sheet_stream(
                         [lip[0] + lat_frac * half_w, lip[1] + 0.05, lip[2] + 0.14],
                         [0.65 * width_scale, 0.25, 0.20],
@@ -3351,9 +3629,17 @@ impl ActivePresetWorld {
                 ledge_r.size_life_bias = [0.10, 0.55, 1.15, 0.02];
                 emitters.push(ledge_r);
 
-                for (bx, br, mist_f) in [(-2.6_f32, 2.6_f32, 0.22_f32), (0.0, 3.3, 0.26), (2.6, 2.6, 0.22)] {
+                for (bx, br, mist_f) in [
+                    (-2.6_f32, 2.6_f32, 0.22_f32),
+                    (0.0, 3.3, 0.26),
+                    (2.6, 2.6, 0.22),
+                ] {
                     let mut boil = FluidParticleEmitter::plunge_pool_boil(
-                        [impact[0] + bx, self.waterfall_lower_water_y + 0.18, impact[2] + 0.2],
+                        [
+                            impact[0] + bx,
+                            self.waterfall_lower_water_y + 0.18,
+                            impact[2] + 0.2,
+                        ],
                         br + 2.0 * flood_surge,
                         2.8 + 2.2 * flood_surge,
                         mist_f,
@@ -3432,7 +3718,8 @@ impl ActivePresetWorld {
         out: &mut Vec<GpuFluxImpulse>,
     ) {
         if self.extracted_map.is_none() {
-            self.preset.collect_continuous_impulses(time_s, dt, flood_pulse, out);
+            self.preset
+                .collect_continuous_impulses(time_s, dt, flood_pulse, out);
             return;
         }
         let surge = flood_pulse.surge_intensity();
@@ -3442,7 +3729,9 @@ impl ActivePresetWorld {
                 let site = &self.waterfall_site;
                 let impact = site.ballistic_point(1.0, 0.0, flood_pulse.exit_speed_scale());
                 let (px, pz) = self.domain.world_to_cell(impact[0], impact[2]);
-                let (lx, lz) = self.domain.world_to_cell(site.cliff_lip_pos[0], site.cliff_lip_pos[2]);
+                let (lx, lz) = self
+                    .domain
+                    .world_to_cell(site.cliff_lip_pos[0], site.cliff_lip_pos[2]);
                 let spillway = WaterfallSpillway {
                     lip_x: lx,
                     lip_z: lz,
@@ -3573,7 +3862,9 @@ impl ActivePresetWorld {
                 } else {
                     material_kind::CONCRETE
                 };
-                let col = if placed.class_name == "BP_FluxRotatorActor_C" || placed.material_override == Some(39) {
+                let col = if placed.class_name == "BP_FluxRotatorActor_C"
+                    || placed.material_override == Some(39)
+                {
                     [0.38, 0.25, 0.14]
                 } else {
                     [0.24, 0.24, 0.25]
@@ -3620,10 +3911,10 @@ impl ActivePresetWorld {
             }
             FluidFluxPreset::Coastline | FluidFluxPreset::Beach => {
                 let (b_pos, b_rot) = boat_pose.unwrap_or_else(|| {
-                    self.boat_anchor
-                        .map_or((Vec3::new(45.35, self.sea_level_y, 34.7), Quat::IDENTITY), |(p, r)| {
-                            (Vec3::from_array(p), r)
-                        })
+                    self.boat_anchor.map_or(
+                        (Vec3::new(45.35, self.sea_level_y, 34.7), Quat::IDENTITY),
+                        |(p, r)| (Vec3::from_array(p), r),
+                    )
                 });
                 out.push(PlacedStaticMesh {
                     mesh_id: 29,
@@ -3652,10 +3943,10 @@ impl ActivePresetWorld {
             }
             FluidFluxPreset::RiverDynamic => {
                 let (b_pos, b_rot) = boat_pose.unwrap_or_else(|| {
-                    self.boat_anchor
-                        .map_or((Vec3::new(-27.76, -1.51, 22.99), Quat::IDENTITY), |(p, r)| {
-                            (Vec3::from_array(p), r)
-                        })
+                    self.boat_anchor.map_or(
+                        (Vec3::new(-27.76, -1.51, 22.99), Quat::IDENTITY),
+                        |(p, r)| (Vec3::from_array(p), r),
+                    )
                 });
                 out.push(PlacedStaticMesh {
                     mesh_id: 29,
@@ -3698,13 +3989,19 @@ impl ActivePresetWorld {
         let surge = flood.surge_intensity();
         match self.preset {
             FluidFluxPreset::Waterfall => {
-                let cascade =
-                    WaterfallCascadeMesh::generate(&self.waterfall_site, flood, 48, 32);
+                let cascade = WaterfallCascadeMesh::generate(&self.waterfall_site, flood, 48, 32);
                 let wf_pos: Vec<[f32; 3]> = cascade.vertices.iter().map(|v| v.position).collect();
                 let wf_nrm: Vec<[f32; 3]> = cascade.vertices.iter().map(|v| v.normal).collect();
                 let wf_uvs: Vec<[f32; 2]> = cascade.vertices.iter().map(|v| v.uv).collect();
                 let wf_foam: Vec<f32> = cascade.vertices.iter().map(|v| v.foam_weight).collect();
-                props.push_waterfall_indexed(&wf_pos, &wf_nrm, &wf_uvs, &wf_foam, &cascade.indices, 0.92);
+                props.push_waterfall_indexed(
+                    &wf_pos,
+                    &wf_nrm,
+                    &wf_uvs,
+                    &wf_foam,
+                    &cascade.indices,
+                    0.92,
+                );
             }
             FluidFluxPreset::Coastline | FluidFluxPreset::Beach => {}
             FluidFluxPreset::RiverDynamic => {
@@ -3749,8 +4046,7 @@ impl ActivePresetWorld {
                 FluidFluxPreset::Coastline => {
                     let bx = 1.5 + (elapsed_s * 0.38).sin() * 0.65;
                     let bz = 11.5 + (elapsed_s * 0.28).cos() * 0.45;
-                    let swell =
-                        (elapsed_s * 1.45 + bz * 0.14).sin() * (0.28 + 0.16 * flood_surge);
+                    let swell = (elapsed_s * 1.45 + bz * 0.14).sin() * (0.28 + 0.16 * flood_surge);
                     let pitch = (elapsed_s * 1.45 + bz * 0.14).cos() * 0.075;
                     let roll = (elapsed_s * 1.12 + bx * 0.20).sin() * 0.055;
                     Some((
@@ -3777,8 +4073,8 @@ impl ActivePresetWorld {
         let (base_pos, base_rot) = self.boat_anchor?;
         match self.preset {
             FluidFluxPreset::Coastline => {
-                let swell = (elapsed_s * 1.45 + base_pos[2] * 0.14).sin()
-                    * (0.28 + 0.16 * flood_surge);
+                let swell =
+                    (elapsed_s * 1.45 + base_pos[2] * 0.14).sin() * (0.28 + 0.16 * flood_surge);
                 let pitch = (elapsed_s * 1.45 + base_pos[2] * 0.14).cos() * 0.075;
                 let roll = (elapsed_s * 1.12 + base_pos[0] * 0.20).sin() * 0.055;
                 Some((
@@ -3889,7 +4185,12 @@ impl PlayerController {
         Vec3::new(sy * cp, sp, -cy * cp).normalize()
     }
 
-    fn step(&mut self, dt: f32, input: &InputState, world: &ActivePresetWorld) -> Option<GpuFluxImpulse> {
+    fn step(
+        &mut self,
+        dt: f32,
+        input: &InputState,
+        world: &ActivePresetWorld,
+    ) -> Option<GpuFluxImpulse> {
         let sens = 0.0022;
         self.yaw -= input.mouse_dx * sens;
         self.pitch = (self.pitch - input.mouse_dy * sens).clamp(-1.42, 1.42);
@@ -3988,7 +4289,9 @@ impl PlayerController {
 
             self.locomotion = if in_wade_water {
                 LocomotionKind::Wading
-            } else if world.preset == FluidFluxPreset::Waterfall && self.pos.y > world.waterfall_lower_water_y + 4.0 {
+            } else if world.preset == FluidFluxPreset::Waterfall
+                && self.pos.y > world.waterfall_lower_water_y + 4.0
+            {
                 LocomotionKind::Overlook
             } else {
                 LocomotionKind::Ground
@@ -5195,7 +5498,11 @@ fn build_terrain_grid_mesh(world: &ActivePresetWorld) -> (Vec<GridVertex>, Vec<u
     let d = world.domain;
     let mut verts = Vec::with_capacity(((TERRAIN_RES + 1) * (TERRAIN_RES + 1) + 12_000) as usize);
     let mut indices = Vec::with_capacity((TERRAIN_RES * TERRAIN_RES * 6 + 60_000) as usize);
-    let inner_res = if world.terrain.is_some() { 256 } else { TERRAIN_RES };
+    let inner_res = if world.terrain.is_some() {
+        256
+    } else {
+        TERRAIN_RES
+    };
     append_rect_grid(
         &mut verts,
         &mut indices,
@@ -5210,16 +5517,56 @@ fn build_terrain_grid_mesh(world: &ActivePresetWorld) -> (Vec<GridVertex>, Vec<u
     if world.terrain.is_some() {
         let [lx0, lx1, lz0, lz1] = world.land_gpu_bounds;
         if lx0 < d.x_min() - 1.0 {
-            append_rect_grid(&mut verts, &mut indices, lx0, d.x_min(), d.z_min(), d.z_max(), 48, 48, 1.0);
+            append_rect_grid(
+                &mut verts,
+                &mut indices,
+                lx0,
+                d.x_min(),
+                d.z_min(),
+                d.z_max(),
+                48,
+                48,
+                1.0,
+            );
         }
         if lx1 > d.x_max() + 1.0 {
-            append_rect_grid(&mut verts, &mut indices, d.x_max(), lx1, d.z_min(), d.z_max(), 48, 48, 1.0);
+            append_rect_grid(
+                &mut verts,
+                &mut indices,
+                d.x_max(),
+                lx1,
+                d.z_min(),
+                d.z_max(),
+                48,
+                48,
+                1.0,
+            );
         }
         if lz0 < d.z_min() - 1.0 {
-            append_rect_grid(&mut verts, &mut indices, lx0, lx1, lz0, d.z_min(), 80, 48, 1.0);
+            append_rect_grid(
+                &mut verts,
+                &mut indices,
+                lx0,
+                lx1,
+                lz0,
+                d.z_min(),
+                80,
+                48,
+                1.0,
+            );
         }
         if lz1 > d.z_max() + 1.0 {
-            append_rect_grid(&mut verts, &mut indices, lx0, lx1, d.z_max(), lz1, 80, 48, 1.0);
+            append_rect_grid(
+                &mut verts,
+                &mut indices,
+                lx0,
+                lx1,
+                d.z_max(),
+                lz1,
+                80,
+                48,
+                1.0,
+            );
         }
     }
     (verts, indices)
@@ -5244,7 +5591,17 @@ fn build_water_grid_mesh(world: &ActivePresetWorld) -> (Vec<GridVertex>, Vec<u32
         match world.preset {
             FluidFluxPreset::Waterfall => {
                 // Wave 38 upstream spillway extension
-                append_rect_grid(&mut verts, &mut indices, -4.35, 4.35, -42.0, -31.8, 20, 24, 2.0);
+                append_rect_grid(
+                    &mut verts,
+                    &mut indices,
+                    -4.35,
+                    4.35,
+                    -42.0,
+                    -31.8,
+                    20,
+                    24,
+                    2.0,
+                );
             }
             FluidFluxPreset::Coastline => {
                 // Wave 38 outer ocean skirt on +Z
@@ -5257,7 +5614,9 @@ fn build_water_grid_mesh(world: &ActivePresetWorld) -> (Vec<GridVertex>, Vec<u32
                     for gx in 0..=s_n {
                         let tx = (gx as f32 / s_n as f32) * 2.0 - 1.0;
                         let x = tx * tx.abs() * 420.0;
-                        verts.push(GridVertex { xz_meta: [x, z, 1.0, 0.0] });
+                        verts.push(GridVertex {
+                            xz_meta: [x, z, 1.0, 0.0],
+                        });
                     }
                 }
                 for gz in 0..s_n {
@@ -5303,15 +5662,75 @@ fn build_water_grid_mesh(world: &ActivePresetWorld) -> (Vec<GridVertex>, Vec<u32
         }
         FluidFluxPreset::Coastline => {
             // Deep ocean on -X plus -Z/+Z coastal flanks (natural terrain depth occludes inland areas)
-            append_rect_grid(&mut verts, &mut indices, -420.0, d.x_min() + 0.5, -420.0, 420.0, 32, 40, 1.0);
-            append_rect_grid(&mut verts, &mut indices, d.x_min(), 220.0, -420.0, d.z_min() + 0.5, 24, 28, 1.0);
-            append_rect_grid(&mut verts, &mut indices, d.x_min(), 220.0, d.z_max() - 0.5, 420.0, 24, 28, 1.0);
+            append_rect_grid(
+                &mut verts,
+                &mut indices,
+                -420.0,
+                d.x_min() + 0.5,
+                -420.0,
+                420.0,
+                32,
+                40,
+                1.0,
+            );
+            append_rect_grid(
+                &mut verts,
+                &mut indices,
+                d.x_min(),
+                220.0,
+                -420.0,
+                d.z_min() + 0.5,
+                24,
+                28,
+                1.0,
+            );
+            append_rect_grid(
+                &mut verts,
+                &mut indices,
+                d.x_min(),
+                220.0,
+                d.z_max() - 0.5,
+                420.0,
+                24,
+                28,
+                1.0,
+            );
         }
         FluidFluxPreset::Beach => {
             // Open lagoon & ocean on +X plus -Z/+Z
-            append_rect_grid(&mut verts, &mut indices, d.x_max() - 0.5, 420.0, -420.0, 420.0, 32, 40, 1.0);
-            append_rect_grid(&mut verts, &mut indices, -90.0, d.x_max(), -420.0, d.z_min() + 0.5, 20, 24, 1.0);
-            append_rect_grid(&mut verts, &mut indices, -90.0, d.x_max(), d.z_max() - 0.5, 420.0, 20, 24, 1.0);
+            append_rect_grid(
+                &mut verts,
+                &mut indices,
+                d.x_max() - 0.5,
+                420.0,
+                -420.0,
+                420.0,
+                32,
+                40,
+                1.0,
+            );
+            append_rect_grid(
+                &mut verts,
+                &mut indices,
+                -90.0,
+                d.x_max(),
+                -420.0,
+                d.z_min() + 0.5,
+                20,
+                24,
+                1.0,
+            );
+            append_rect_grid(
+                &mut verts,
+                &mut indices,
+                -90.0,
+                d.x_max(),
+                d.z_max() - 0.5,
+                420.0,
+                20,
+                24,
+                1.0,
+            );
         }
         FluidFluxPreset::RiverDynamic => {}
     }
@@ -5915,8 +6334,7 @@ impl FpmInstanceRaw {
         } else {
             Mat3::IDENTITY
         };
-        let scale_mag =
-            (m3.x_axis.length() + m3.y_axis.length() + m3.z_axis.length()) / 3.0;
+        let scale_mag = (m3.x_axis.length() + m3.y_axis.length() + m3.z_axis.length()) / 3.0;
         let phase = (cols[3][0] * 0.73 + cols[3][2] * 1.19 + tint[3]).sin() * std::f32::consts::PI;
         Self {
             model_0: cols[0],
@@ -6061,7 +6479,9 @@ fn load_scene_gpu_texture(
     let c = cache?;
     let decoded = c.load_decoded_texture(rel_path, force_srgb, is_normal, dilate_uv_seams)?;
     let _ = fallback;
-    Some(Arc::new(upload_decoded_gpu_texture(device, queue, rel_path, &decoded)))
+    Some(Arc::new(upload_decoded_gpu_texture(
+        device, queue, rel_path, &decoded,
+    )))
 }
 
 #[derive(Debug)]
@@ -6130,7 +6550,9 @@ fn build_fpm_gpu_mesh(device: &Device, mesh_id: u32, mesh: &CookedPropMesh) -> F
 
     let mut verts = Vec::with_capacity(n);
     for i in 0..n {
-        let norm = Vec3::from_array(mesh.normals[i]).try_normalize().unwrap_or(Vec3::Y);
+        let norm = Vec3::from_array(mesh.normals[i])
+            .try_normalize()
+            .unwrap_or(Vec3::Y);
         let t_raw = tan_acc[i];
         let ortho = t_raw - norm * norm.dot(t_raw);
         let tangent = ortho.try_normalize().unwrap_or_else(|| {
@@ -6889,23 +7311,75 @@ impl FluidFluxSandboxRenderer {
         });
         let cache = ExtractedSceneCache::get();
         let load_or = |path: &str, srgb: bool, normal: bool, fb: [u8; 4]| -> GpuUploadedTexture {
-            if let Some(decoded) = cache.and_then(|c| c.load_decoded_texture(path, Some(srgb), normal, false)) {
+            if let Some(decoded) =
+                cache.and_then(|c| c.load_decoded_texture(path, Some(srgb), normal, false))
+            {
                 upload_decoded_gpu_texture(device, queue, path, &decoded)
             } else {
                 create_solid_1x1_texture(device, queue, path, fb, srgb)
             }
         };
         let textures = vec![
-            load_or("textures/83_T_CliffRockTile_03_D.png", true, false, [110, 112, 116, 255]),
-            load_or("textures/84_T_CliffRock_03_N.png", false, true, [128, 128, 255, 200]),
-            load_or("textures/73_T_GroundGrass_D.png", true, false, [56, 90, 40, 255]),
-            load_or("textures/74_T_GroundGrass_N.png", false, true, [128, 128, 255, 255]),
-            load_or("textures/90_T_Sand_NAC.png", false, false, [128, 128, 220, 255]),
-            load_or("textures/88_T_Detail_N_01.png", false, true, [128, 128, 255, 255]),
-            load_or("textures/152_T_WaveFoam_N.png", false, true, [128, 128, 255, 255]),
-            load_or("textures/597_T_DetailWaveTexture_01.png", false, false, [128, 128, 255, 128]),
-            load_or("textures/601_T_Seafoam_03_NSH.png", false, false, [128, 128, 100, 128]),
-            load_or("textures/605_T_Turbulence.png", false, false, [128, 128, 128, 255]),
+            load_or(
+                "textures/83_T_CliffRockTile_03_D.png",
+                true,
+                false,
+                [110, 112, 116, 255],
+            ),
+            load_or(
+                "textures/84_T_CliffRock_03_N.png",
+                false,
+                true,
+                [128, 128, 255, 200],
+            ),
+            load_or(
+                "textures/73_T_GroundGrass_D.png",
+                true,
+                false,
+                [56, 90, 40, 255],
+            ),
+            load_or(
+                "textures/74_T_GroundGrass_N.png",
+                false,
+                true,
+                [128, 128, 255, 255],
+            ),
+            load_or(
+                "textures/90_T_Sand_NAC.png",
+                false,
+                false,
+                [128, 128, 220, 255],
+            ),
+            load_or(
+                "textures/88_T_Detail_N_01.png",
+                false,
+                true,
+                [128, 128, 255, 255],
+            ),
+            load_or(
+                "textures/152_T_WaveFoam_N.png",
+                false,
+                true,
+                [128, 128, 255, 255],
+            ),
+            load_or(
+                "textures/597_T_DetailWaveTexture_01.png",
+                false,
+                false,
+                [128, 128, 255, 128],
+            ),
+            load_or(
+                "textures/601_T_Seafoam_03_NSH.png",
+                false,
+                false,
+                [128, 128, 100, 128],
+            ),
+            load_or(
+                "textures/605_T_Turbulence.png",
+                false,
+                false,
+                [128, 128, 128, 255],
+            ),
         ];
         let bg = device.create_bind_group(&BindGroupDescriptor {
             label: Some("FluidFlux Domain Texture BG"),
@@ -7098,19 +7572,17 @@ impl FluidFluxSandboxRenderer {
 
         // 1. Core FluidFluxGpu (128x128 SWE), FluidParticlesGpu (24,576), IfftOceanGpu (3-cascade)
         let init_cells = active_world.build_initial_cells();
-        let mut fluid_flux = FluidFluxGpu::new(device, active_world.flux_config(), Some(&init_cells))
-            .with_physics_params(initial_preset.physics_params());
+        let mut fluid_flux =
+            FluidFluxGpu::new(device, active_world.flux_config(), Some(&init_cells))
+                .with_physics_params(initial_preset.physics_params());
 
         let init_emitters = active_world.emitters(0.0, [0.0, 0.1, 0.0], [0.0, 0.0], false);
-        let mut fluid_particles = FluidParticlesGpu::new(
-            device,
-            active_world.particle_config(),
-            &init_emitters,
-        )
-        .with_niagara_params(FluidParticlesNiagaraParams {
-            mist_max_radius_m: 0.90,
-        })
-        .with_render_pipeline(device, HDR_FORMAT, DEPTH_FORMAT);
+        let mut fluid_particles =
+            FluidParticlesGpu::new(device, active_world.particle_config(), &init_emitters)
+                .with_niagara_params(FluidParticlesNiagaraParams {
+                    mist_max_radius_m: 0.90,
+                })
+                .with_render_pipeline(device, HDR_FORMAT, DEPTH_FORMAT);
 
         let ifft_cfg = IfftOceanConfig {
             grid_size: IfftGridSize::Size128,
@@ -7360,13 +7832,8 @@ impl FluidFluxSandboxRenderer {
             bind_group_layouts: &[Some(&scene_bgl), Some(&domain_tex_bgl)],
             immediate_size: 0,
         });
-        let mut fpm_props = TexturedFpmPropsPass::new(
-            device,
-            queue,
-            &scene_bgl,
-            HDR_FORMAT,
-            DEPTH_FORMAT,
-        );
+        let mut fpm_props =
+            TexturedFpmPropsPass::new(device, queue, &scene_bgl, HDR_FORMAT, DEPTH_FORMAT);
         fpm_props.set_static_meshes(active_world.static_meshes.clone());
 
         let sky_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
@@ -7800,13 +8267,11 @@ impl FluidFluxSandboxRenderer {
             .active_world
             .emitters(0.0, [0.0, 0.1, 0.0], [0.0, 0.0], false);
         self.fluid_particles.update_emitters(queue, &emitters);
-        let seeded = build_initial_fluid_particles(
-            p_cfg.particle_count,
-            &emitters,
-            p_cfg.water_level_y,
-        );
+        let seeded =
+            build_initial_fluid_particles(p_cfg.particle_count, &emitters, p_cfg.water_level_y);
         self.fluid_particles.upload_particles(queue, &seeded);
-        self.fluid_particles.step_substeps(device, queue, 1.0 / 30.0, 150);
+        self.fluid_particles
+            .step_substeps(device, queue, 1.0 / 30.0, 150);
 
         self.warmup_preset_simulation(device, queue);
     }
@@ -7854,15 +8319,12 @@ impl FluidFluxSandboxRenderer {
         if !self.active_world.domain.in_domain(world_pos.x, world_pos.z) {
             return;
         }
-        let (cx, cz) = self.active_world.domain.world_to_cell(world_pos.x, world_pos.z);
-        self.pending_impulses.push_back(GpuFluxImpulse::radial_splash(
-            cx,
-            cz,
-            5.5,
-            0.34,
-            4.6,
-            0.55,
-        ));
+        let (cx, cz) = self
+            .active_world
+            .domain
+            .world_to_cell(world_pos.x, world_pos.z);
+        self.pending_impulses
+            .push_back(GpuFluxImpulse::radial_splash(cx, cz, 5.5, 0.34, 4.6, 0.55));
         self.last_splash_pos = Some([world_pos.x, world_pos.y + 0.08, world_pos.z]);
         self.last_splash_timer = 0.75;
     }
@@ -7881,9 +8343,8 @@ impl FluidFluxSandboxRenderer {
         let mapped = slice.get_mapped_range();
         if let Ok(view) = mapped {
             if view.len() >= std::mem::size_of::<TelemetrySnapshot>() {
-                let snap: &TelemetrySnapshot = bytemuck::from_bytes(
-                    &view[..std::mem::size_of::<TelemetrySnapshot>()],
-                );
+                let snap: &TelemetrySnapshot =
+                    bytemuck::from_bytes(&view[..std::mem::size_of::<TelemetrySnapshot>()]);
                 self.live_stats.max_depth_m = snap.flux.max_depth_mm as f32 * 0.001;
                 self.live_stats.max_speed_mps = snap.flux.max_speed_mms as f32 * 0.001;
                 self.live_stats.foam_pct = (snap.flux.foam_cells as f32 / 256.0) * 100.0;
@@ -7897,12 +8358,11 @@ impl FluidFluxSandboxRenderer {
                     if let Some((_, _, period_ns)) = self.timestamp_query {
                         let ms = (delta as f64 * f64::from(period_ns) * 1e-6) as f32;
                         if ms.is_finite() && ms > 0.0 && ms < 100.0 {
-                            self.live_stats.gpu_sim_ms =
-                                if self.live_stats.gpu_sim_ms == 0.0 {
-                                    ms
-                                } else {
-                                    self.live_stats.gpu_sim_ms * 0.85 + ms * 0.15
-                                };
+                            self.live_stats.gpu_sim_ms = if self.live_stats.gpu_sim_ms == 0.0 {
+                                ms
+                            } else {
+                                self.live_stats.gpu_sim_ms * 0.85 + ms * 0.15
+                            };
                         }
                     }
                 }
@@ -7981,12 +8441,9 @@ impl FluidFluxSandboxRenderer {
         } else {
             ([0.0, 0.1, 0.0], false)
         };
-        let emitters = self.active_world.emitters(
-            surge,
-            wade_pos,
-            [player.vel.x, player.vel.z],
-            wade_active,
-        );
+        let emitters =
+            self.active_world
+                .emitters(surge, wade_pos, [player.vel.x, player.vel.z], wade_active);
         self.fluid_particles.update_emitters(queue, &emitters);
         self.fluid_particles.upload_uniforms(queue, sim_dt);
 
@@ -8023,7 +8480,11 @@ impl FluidFluxSandboxRenderer {
         let caustics = self.preset.caustics_params();
         let d = self.active_world.domain;
         let lip = self.active_world.waterfall_site.cliff_lip_pos;
-        let has_land = if self.active_world.terrain.is_some() { 1.0 } else { 0.0 };
+        let has_land = if self.active_world.terrain.is_some() {
+            1.0
+        } else {
+            0.0
+        };
         let use_ifft_coast = self.preset == FluidFluxPreset::Coastline
             || (self.active_world.extracted_map.is_some() && self.preset == FluidFluxPreset::Beach);
 
@@ -8065,7 +8526,11 @@ impl FluidFluxSandboxRenderer {
                 },
             ],
         };
-        queue.write_buffer(&self.scene_uniform_buf, 0, bytemuck::bytes_of(&scene_uniform));
+        queue.write_buffer(
+            &self.scene_uniform_buf,
+            0,
+            bytemuck::bytes_of(&scene_uniform),
+        );
 
         self.world_props.clear();
         let boat_pose = self
@@ -8097,7 +8562,8 @@ impl FluidFluxSandboxRenderer {
         }
 
         // Compute A: FluidFluxGpu impulses + substeps + surface texture blit + telemetry
-        self.fluid_flux.encode_impulses(queue, &mut encoder, &impulses);
+        self.fluid_flux
+            .encode_impulses(queue, &mut encoder, &impulses);
         for _ in 0..FLUX_SUBSTEPS {
             self.fluid_flux.encode_substep(&mut encoder);
             self.flux_parity ^= 1;
@@ -8118,7 +8584,8 @@ impl FluidFluxSandboxRenderer {
 
         // Compute B: IfftOceanGpu (Coastline preset)
         if self.preset == FluidFluxPreset::Coastline {
-            self.ifft_ocean.encode_step(&mut encoder, queue, self.elapsed_s, sim_dt);
+            self.ifft_ocean
+                .encode_step(&mut encoder, queue, self.elapsed_s, sim_dt);
         }
 
         // Compute C: FluidParticlesGpu (8,192 particles)
@@ -8293,16 +8760,23 @@ impl FluidFluxSandboxRenderer {
 
         // Render Stage 3: Clean AgX Linear-HDR -> Surface Blit (with lens mist wetness & underwater tint)
         let water_y = self.active_world.approx_water_surface_y(eye.x, eye.z);
-        let underwater_depth = if self.active_world.domain.in_domain(eye.x, eye.z) && eye.y < water_y {
-            water_y - eye.y
-        } else {
-            0.0
-        };
+        let underwater_depth =
+            if self.active_world.domain.in_domain(eye.x, eye.z) && eye.y < water_y {
+                water_y - eye.y
+            } else {
+                0.0
+            };
         let mist_wetness = match self.preset {
             FluidFluxPreset::Waterfall => {
-                let impact = self.active_world.waterfall_site.ballistic_point(1.0, 0.0, 1.0);
-                let plunge_dist = Vec3::new(eye.x, eye.y, eye.z)
-                    .distance(Vec3::new(impact[0], impact[1] + 2.0, impact[2]));
+                let impact = self
+                    .active_world
+                    .waterfall_site
+                    .ballistic_point(1.0, 0.0, 1.0);
+                let plunge_dist = Vec3::new(eye.x, eye.y, eye.z).distance(Vec3::new(
+                    impact[0],
+                    impact[1] + 2.0,
+                    impact[2],
+                ));
                 (0.45 * (1.0 - smoothstep(3.0, 11.5, plunge_dist)) + 0.20 * surge).clamp(0.0, 0.85)
             }
             FluidFluxPreset::Coastline => (0.03 + 0.14 * surge).clamp(0.0, 0.45),
@@ -8374,7 +8848,10 @@ fn paint_fluid_flux_hud(
     // 1. Top-Left Obsidian Domain & Telemetry Card
     let card_w = 438.0_f32.min(rect.width() - 32.0);
     let card_h = 166.0;
-    let card_rect = Rect::from_min_size(pos2(rect.left() + 16.0, rect.top() + 14.0), vec2(card_w, card_h));
+    let card_rect = Rect::from_min_size(
+        pos2(rect.left() + 16.0, rect.top() + 14.0),
+        vec2(card_w, card_h),
+    );
 
     painter.rect_filled(
         card_rect.translate(vec2(0.0, 2.5)),
@@ -8412,7 +8889,11 @@ fn paint_fluid_flux_hud(
     painter.text(
         pos2(card_rect.right() - 14.0, y),
         Align2::RIGHT_TOP,
-        format!("{ts_tag} {:.2} ms · {:.0} FPS", stats.gpu_sim_ms, fps.max(1.0)),
+        format!(
+            "{ts_tag} {:.2} ms · {:.0} FPS",
+            stats.gpu_sim_ms,
+            fps.max(1.0)
+        ),
         FontId::monospace(11.5),
         tokens.accent_amber,
     );
@@ -8453,7 +8934,11 @@ fn paint_fluid_flux_hud(
             Align2::CENTER_CENTER,
             p.short_label(),
             FontId::monospace(10.0),
-            if active { tokens.text_primary } else { tokens.text_muted },
+            if active {
+                tokens.text_primary
+            } else {
+                tokens.text_muted
+            },
         );
     }
     y += 32.0;
@@ -8471,7 +8956,11 @@ fn paint_fluid_flux_hud(
     );
     y += 17.0;
 
-    let fpm_total = if loaded_fpm_count > 5 { loaded_fpm_count } else { 5 };
+    let fpm_total = if loaded_fpm_count > 5 {
+        loaded_fpm_count
+    } else {
+        5
+    };
     painter.text(
         pos2(pad_x, y),
         Align2::LEFT_TOP,
@@ -8517,12 +9006,23 @@ fn paint_fluid_flux_hud(
         pos2(bar_rect.left() + 8.0, bar_rect.center().y),
         Align2::LEFT_CENTER,
         if flood_pulse.active {
-            format!("FLOOD SURGE {:.0}% · {:.1} m³/s", surge * 100.0, flood_pulse.current_discharge_m3_s())
+            format!(
+                "FLOOD SURGE {:.0}% · {:.1} m³/s",
+                surge * 100.0,
+                flood_pulse.current_discharge_m3_s()
+            )
         } else {
-            format!("SURGE IDLE · {:.1} m³/s", flood_pulse.current_discharge_m3_s())
+            format!(
+                "SURGE IDLE · {:.1} m³/s",
+                flood_pulse.current_discharge_m3_s()
+            )
         },
         FontId::monospace(9.5),
-        if surge > 0.25 { tokens.bg_obsidian } else { tokens.text_primary },
+        if surge > 0.25 {
+            tokens.bg_obsidian
+        } else {
+            tokens.text_primary
+        },
     );
 
     let surge_col = if flood_pulse.active {
@@ -8531,7 +9031,12 @@ fn paint_fluid_flux_hud(
         tokens.accent_fern
     };
     painter.rect_filled(surge_rect, 6.0, with_alpha(surge_col, 42));
-    painter.rect_stroke(surge_rect, 6.0, Stroke::new(1.0, surge_col), StrokeKind::Inside);
+    painter.rect_stroke(
+        surge_rect,
+        6.0,
+        Stroke::new(1.0, surge_col),
+        StrokeKind::Inside,
+    );
     painter.text(
         surge_rect.center(),
         Align2::CENTER_CENTER,
@@ -8569,15 +9074,34 @@ fn paint_fluid_flux_hud(
             player.pos.y,
             player.water_depth_here
         );
-        let galley = painter.layout_no_wrap(status_text.clone(), FontId::monospace(11.0), tokens.text_primary);
-        let tr_w = (galley.size().x + 28.0).min(rect.right() - card_rect.right() - 28.0).max(120.0);
+        let galley = painter.layout_no_wrap(
+            status_text.clone(),
+            FontId::monospace(11.0),
+            tokens.text_primary,
+        );
+        let tr_w = (galley.size().x + 28.0)
+            .min(rect.right() - card_rect.right() - 28.0)
+            .max(120.0);
         if tr_w >= 140.0 {
-            let tr_rect = Rect::from_min_size(pos2(rect.right() - 16.0 - tr_w, rect.top() + 14.0), vec2(tr_w, 30.0));
+            let tr_rect = Rect::from_min_size(
+                pos2(rect.right() - 16.0 - tr_w, rect.top() + 14.0),
+                vec2(tr_w, 30.0),
+            );
             painter.rect_filled(tr_rect, 15.0, tokens.surface_glass);
             painter.rect_stroke(
                 tr_rect,
                 15.0,
-                Stroke::new(1.0, with_alpha(if cursor_grabbed { tokens.accent_fern } else { tokens.accent_amber }, 140)),
+                Stroke::new(
+                    1.0,
+                    with_alpha(
+                        if cursor_grabbed {
+                            tokens.accent_fern
+                        } else {
+                            tokens.accent_amber
+                        },
+                        140,
+                    ),
+                ),
                 StrokeKind::Inside,
             );
             painter.text(
@@ -8611,7 +9135,8 @@ fn paint_fluid_flux_hud(
 
     // 4. Bottom-Center Non-Overlapping Controls Strip
     let hint = "[1-4] Switch Preset   [Y] Flood Surge   [LMB] Splash / Grab   [WASD + Shift + Space] Move / Jump / Swim   [R] Reset   [Esc] Release/Exit";
-    let hint_galley = painter.layout_no_wrap(hint.to_owned(), FontId::monospace(10.5), tokens.text_muted);
+    let hint_galley =
+        painter.layout_no_wrap(hint.to_owned(), FontId::monospace(10.5), tokens.text_muted);
     let hint_w = (hint_galley.size().x + 28.0).min(rect.width() - 32.0);
     let hint_rect = Rect::from_center_size(
         pos2(rect.center().x, rect.bottom() - 24.0),
@@ -8735,7 +9260,9 @@ impl FluidFluxApp {
                 // Fallback splash slightly ahead of player if standing near water
                 let ahead = self.player.pos + self.player.forward_dir() * 4.5;
                 if renderer.active_world.domain.in_domain(ahead.x, ahead.z) {
-                    let wy = renderer.active_world.approx_water_surface_y(ahead.x, ahead.z);
+                    let wy = renderer
+                        .active_world
+                        .approx_water_surface_y(ahead.x, ahead.z);
                     if (ahead.y - wy).abs() < 6.0 {
                         renderer.queue_splash_at(Vec3::new(ahead.x, wy, ahead.z));
                     }
@@ -8753,7 +9280,11 @@ impl ApplicationHandler for FluidFluxApp {
         let attrs = WindowAttributes::default()
             .with_title(APP_TITLE)
             .with_inner_size(winit::dpi::LogicalSize::new(1440.0, 900.0));
-        let window = Arc::new(event_loop.create_window(attrs).expect("create winit window"));
+        let window = Arc::new(
+            event_loop
+                .create_window(attrs)
+                .expect("create winit window"),
+        );
         let size = window.inner_size();
         let width = size.width.max(1);
         let height = size.height.max(1);
@@ -8806,15 +9337,9 @@ impl ApplicationHandler for FluidFluxApp {
         };
         surface.configure(&device, &config);
 
-        let renderer = FluidFluxSandboxRenderer::new(
-            &device,
-            &queue,
-            format,
-            width,
-            height,
-            self.preset,
-        )
-        .expect("FluidFluxSandboxRenderer init");
+        let renderer =
+            FluidFluxSandboxRenderer::new(&device, &queue, format, width, height, self.preset)
+                .expect("FluidFluxSandboxRenderer init");
         let egui_renderer = egui_wgpu::Renderer::new(&device, format, Default::default());
 
         self.window = Some(window);
@@ -9074,7 +9599,12 @@ impl ApplicationHandler for FluidFluxApp {
     }
 }
 
-fn run_headless_capture(out_dir: &Path, width: u32, height: u32, warmup_frames: u32) -> Result<(), String> {
+fn run_headless_capture(
+    out_dir: &Path,
+    width: u32,
+    height: u32,
+    warmup_frames: u32,
+) -> Result<(), String> {
     std::fs::create_dir_all(out_dir)
         .map_err(|e| format!("Failed to create capture dir {}: {e}", out_dir.display()))?;
 
@@ -9195,14 +9725,8 @@ fn run_headless_capture(out_dir: &Path, width: u32, height: u32, warmup_frames: 
         readback_buf.unmap();
 
         let out_path = out_dir.join(format!("foreplay_{}.png", preset.map_name()));
-        image::save_buffer(
-            &out_path,
-            &rgba,
-            width,
-            height,
-            image::ColorType::Rgba8,
-        )
-        .map_err(|e| format!("Failed to save {}: {e}", out_path.display()))?;
+        image::save_buffer(&out_path, &rgba, width, height, image::ColorType::Rgba8)
+            .map_err(|e| format!("Failed to save {}: {e}", out_path.display()))?;
         println!(
             "[CAPTURE] {} ({}x{}, avg {:.2} ms/frame over {} frames, eye={:?}, yaw={:.2}, pitch={:.2})",
             out_path.display(),
@@ -9275,12 +9799,17 @@ mod tests {
             let cells = preset.build_initial_cells();
             assert_eq!(cells.len(), (FLUX_DIM * FLUX_DIM) as usize);
             assert!(
-                cells.iter().all(|c| c.terrain_height.is_finite() && c.water_depth.is_finite() && c.water_depth >= 0.0),
+                cells.iter().all(|c| c.terrain_height.is_finite()
+                    && c.water_depth.is_finite()
+                    && c.water_depth >= 0.0),
                 "non-finite or negative cell depth in {:?}",
                 preset
             );
             let wet_count = cells.iter().filter(|c| c.water_depth > 0.02).count();
-            assert!(wet_count > 100, "{preset:?} must have active water cells, got {wet_count}");
+            assert!(
+                wet_count > 100,
+                "{preset:?} must have active water cells, got {wet_count}"
+            );
 
             let (spawn, yaw, pitch) = preset.spawn_pose();
             assert!(spawn.iter().all(|v| v.is_finite()) && yaw.is_finite() && pitch.is_finite());
@@ -9297,7 +9826,10 @@ mod tests {
                     .iter()
                     .filter(|c| c.water_depth >= 0.05 && c.water_depth <= 1.35)
                     .count();
-                assert!(shallow_cells > 2000, "Beach lagoon should have broad 0.05..1.2m shallow zone");
+                assert!(
+                    shallow_cells > 2000,
+                    "Beach lagoon should have broad 0.05..1.2m shallow zone"
+                );
             }
         }
     }
@@ -9350,13 +9882,20 @@ mod tests {
             FluidFluxPreset::Waterfall,
         )
         .expect("FluidFluxSandboxRenderer must initialize cleanly on Metal");
-        let mut egui_renderer = egui_wgpu::Renderer::new(&device, surface_format, Default::default());
+        let mut egui_renderer =
+            egui_wgpu::Renderer::new(&device, surface_format, Default::default());
         let egui_ctx = egui::Context::default();
 
         if discover_fluid_flux_scene_dir().is_some() {
-            assert_eq!(renderer.loaded_fpm_count, 38, "all 38 FluidFlux catalog .fpm meshes should be indexed");
+            assert_eq!(
+                renderer.loaded_fpm_count, 38,
+                "all 38 FluidFlux catalog .fpm meshes should be indexed"
+            );
         } else if discover_fluid_flux_meshes_dir().is_some() {
-            assert_eq!(renderer.loaded_fpm_count, 5, "all 5 curated FluidFlux .fpm meshes should load");
+            assert_eq!(
+                renderer.loaded_fpm_count, 5,
+                "all 5 curated FluidFlux .fpm meshes should load"
+            );
         }
 
         for preset in FluidFluxPreset::ALL {
@@ -9366,11 +9905,16 @@ mod tests {
             // Trigger Flood Surge (Y) & interactive radial splash (LMB)
             renderer.trigger_flood_surge();
             let d = renderer.active_world.domain;
-            let sy = renderer.active_world.approx_water_surface_y(d.center_x, d.center_z);
+            let sy = renderer
+                .active_world
+                .approx_water_surface_y(d.center_x, d.center_z);
             renderer.queue_splash_at(Vec3::new(d.center_x, sy, d.center_z));
             let _ = player.step(
                 1.0 / 60.0,
-                &InputState { forward: true, ..Default::default() },
+                &InputState {
+                    forward: true,
+                    ..Default::default()
+                },
                 &renderer.active_world,
             );
 
@@ -9395,7 +9939,10 @@ mod tests {
 
             // Exercise egui HUD render + textures_delta.clear()
             let raw = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(test_w as f32, test_h as f32))),
+                screen_rect: Some(Rect::from_min_size(
+                    Pos2::ZERO,
+                    vec2(test_w as f32, test_h as f32),
+                )),
                 ..Default::default()
             };
             let mut full_out = egui_ctx.run_ui(raw, |ui| {
@@ -9478,9 +10025,18 @@ mod tests {
                 }
             }
         }
-        assert!(spillway_wet > 120, "upper spillway channel must have live SWE water, got {spillway_wet}");
-        assert!(plunge_wet > 400, "plunge pool must have live SWE water, got {plunge_wet}");
-        assert!(barrier_dry > 300, "cliff barrier must isolate spillway & plunge pool, got {barrier_dry}");
+        assert!(
+            spillway_wet > 120,
+            "upper spillway channel must have live SWE water, got {spillway_wet}"
+        );
+        assert!(
+            plunge_wet > 400,
+            "plunge pool must have live SWE water, got {plunge_wet}"
+        );
+        assert!(
+            barrier_dry > 300,
+            "cliff barrier must isolate spillway & plunge pool, got {barrier_dry}"
+        );
 
         let instance = Instance::default();
         let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
@@ -9506,7 +10062,10 @@ mod tests {
             .is_some_and(|dir| probe_props.load_cooked_props_from_dir(&device, &dir) > 0);
         let flood = FloodPulseState::default();
         FluidFluxPreset::Waterfall.populate_props(&mut probe_props, &flood, 1.0, None, has_fpm);
-        assert!(probe_props.waterfall_vertex_count() > 100, "braided waterfall ribbon must be emitted");
+        assert!(
+            probe_props.waterfall_vertex_count() > 100,
+            "braided waterfall ribbon must be emitted"
+        );
         assert!(
             !probe_props
                 .opaque_vertices()
@@ -9545,56 +10104,57 @@ mod tests {
         )
         .expect("renderer should initialize cleanly");
 
-        let readback_view = |r: &mut FluidFluxSandboxRenderer, player: &PlayerController| -> Vec<u8> {
-            for _ in 0..3 {
-                r.render_frame(&device, &queue, &out_view, 1.0 / 60.0, player);
-            }
-            let bytes_per_row = (w * 4).div_ceil(256) * 256;
-            let staging = device.create_buffer(&BufferDescriptor {
-                label: Some("Waterfall Pixel Staging"),
-                size: (bytes_per_row * h) as u64,
-                usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            let mut enc = device.create_command_encoder(&Default::default());
-            enc.copy_texture_to_buffer(
-                TexelCopyTextureInfo {
-                    texture: &out_tex,
-                    mip_level: 0,
-                    origin: Origin3d::ZERO,
-                    aspect: TextureAspect::All,
-                },
-                wgpu::TexelCopyBufferInfo {
-                    buffer: &staging,
-                    layout: wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(bytes_per_row),
-                        rows_per_image: Some(h),
+        let readback_view =
+            |r: &mut FluidFluxSandboxRenderer, player: &PlayerController| -> Vec<u8> {
+                for _ in 0..3 {
+                    r.render_frame(&device, &queue, &out_view, 1.0 / 60.0, player);
+                }
+                let bytes_per_row = (w * 4).div_ceil(256) * 256;
+                let staging = device.create_buffer(&BufferDescriptor {
+                    label: Some("Waterfall Pixel Staging"),
+                    size: (bytes_per_row * h) as u64,
+                    usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let mut enc = device.create_command_encoder(&Default::default());
+                enc.copy_texture_to_buffer(
+                    TexelCopyTextureInfo {
+                        texture: &out_tex,
+                        mip_level: 0,
+                        origin: Origin3d::ZERO,
+                        aspect: TextureAspect::All,
                     },
-                },
-                Extent3d {
-                    width: w,
-                    height: h,
-                    depth_or_array_layers: 1,
-                },
-            );
-            queue.submit([enc.finish()]);
-            let slice = staging.slice(..);
-            slice.map_async(MapMode::Read, |_| {});
-            let _ = device.poll(PollType::Wait {
-                submission_index: None,
-                timeout: Some(std::time::Duration::from_secs(5)),
-            });
-            let mapped = slice.get_mapped_range().expect("map readback slice");
-            let mut rgba = Vec::with_capacity((w * h * 4) as usize);
-            for row in 0..h as usize {
-                let start = row * bytes_per_row as usize;
-                rgba.extend_from_slice(&mapped[start..start + (w as usize) * 4]);
-            }
-            drop(mapped);
-            staging.unmap();
-            rgba
-        };
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &staging,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(bytes_per_row),
+                            rows_per_image: Some(h),
+                        },
+                    },
+                    Extent3d {
+                        width: w,
+                        height: h,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                queue.submit([enc.finish()]);
+                let slice = staging.slice(..);
+                slice.map_async(MapMode::Read, |_| {});
+                let _ = device.poll(PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(std::time::Duration::from_secs(5)),
+                });
+                let mapped = slice.get_mapped_range().expect("map readback slice");
+                let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+                for row in 0..h as usize {
+                    let start = row * bytes_per_row as usize;
+                    rgba.extend_from_slice(&mapped[start..start + (w as usize) * 4]);
+                }
+                drop(mapped);
+                staging.unmap();
+                rgba
+            };
 
         let renderer_check_no_cyan = |props: &FernbankWorldPropsPass| {
             assert!(
@@ -9740,7 +10300,11 @@ mod tests {
                 .terrains
                 .get(name)
                 .unwrap_or_else(|| panic!("missing .fpl terrain {name}"));
-            assert_eq!((hf.width, hf.height), (ew, eh), "dimensions mismatch on {name}");
+            assert_eq!(
+                (hf.width, hf.height),
+                (ew, eh),
+                "dimensions mismatch on {name}"
+            );
             assert!(
                 hf.min_y >= min_floor && hf.max_y <= max_ceil,
                 "{name} elevation out of range: [{}, {}]",
@@ -9751,9 +10315,13 @@ mod tests {
             assert!(h_sample.is_finite(), "{name} sample(0,0) not finite");
         }
         // Explicitly assert terrain_island.fpl hole sentinels are clamped instead of -256.3m drops
-        let island_map = cache.map_by_name("FluxIslandMap").expect("FluxIslandMap in world.json");
+        let island_map = cache
+            .map_by_name("FluxIslandMap")
+            .expect("FluxIslandMap in world.json");
         assert!(island_map.terrain.as_ref().is_some_and(|t| t.has_holes));
-        let island_hf = cache.terrain_for_map("FluxIslandMap").expect("terrain_island.fpl");
+        let island_hf = cache
+            .terrain_for_map("FluxIslandMap")
+            .expect("terrain_island.fpl");
         assert!(island_hf.hole_fallback_y.is_some());
         assert!(island_hf.sample_clamped(-95.0, 155.0) > -31.0);
 
@@ -9789,7 +10357,14 @@ mod tests {
                 .get(&mid.to_string())
                 .unwrap_or_else(|| panic!("missing world.json mesh_catalog entry for {mid}"));
             assert!(cat.file.ends_with(".fpm"));
-            let _ = (&entry.name, &entry.path, &cat.name, &cat.path, cat.triangles, cat.vertices);
+            let _ = (
+                &entry.name,
+                &entry.path,
+                &cat.name,
+                &cat.path,
+                cat.triangles,
+                cat.vertices,
+            );
             let mesh = cache
                 .parse_exact_fpm(mid)
                 .unwrap_or_else(|| panic!("failed to parse meshes/{mid}.fpm"));
@@ -9822,7 +10397,10 @@ mod tests {
             let cells = w.build_initial_cells();
             assert_eq!(cells.len(), (FLUX_DIM * FLUX_DIM) as usize);
             assert!(cells.iter().filter(|c| c.water_depth > 0.05).count() > 200);
-            assert!(w.floor_height_at(w.spawn_pos[0], w.spawn_pos[2]).is_finite());
+            assert!(
+                w.floor_height_at(w.spawn_pos[0], w.spawn_pos[2])
+                    .is_finite()
+            );
         }
         let wf = ActivePresetWorld::from_preset(FluidFluxPreset::Waterfall);
         assert_eq!(wf.ism_instance_count, 48);

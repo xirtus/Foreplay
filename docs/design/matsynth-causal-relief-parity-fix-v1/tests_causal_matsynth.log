@@ -1,0 +1,13 @@
+# CARGO_TARGET_DIR=/tmp/foreplay-relief-bound-target cargo test -p foreplay-render --lib rays_house::causal_matsynth::tests:: -- --nocapture
+# captured 2026-12-21 on Apple M5 / Metal, isolated target dir (build warnings omitted)
+running 4 tests
+test rays_house::causal_matsynth::tests::matsynth_holoprism_and_chebyshev_extract_compile_cleanly ... ok
+test rays_house::causal_matsynth::tests::extract_combustion_lights_emits_dynamic_light_only_for_ignited_fuel ... ok
+budget 24: local slope mean 0.14904 term 0.06736 bound slope 5.07930 term 0.71749 | holoprism slope 0.08299 term 0.03945 bound 0.19855 term 0.09031
+budget 48: local slope mean 0.15747 term 0.07011 bound slope 8.73193 term 0.81364 | holoprism slope 0.08299 term 0.03945 bound 0.19855 term 0.09031
+budget 64: local slope mean 0.16326 term 0.07205 bound slope 10.41953 term 0.83896 | holoprism slope 0.08299 term 0.03945 bound 0.19855 term 0.09031
+test rays_house::causal_matsynth::tests::local_slope_heuristic_is_budget_flat_while_the_certified_bound_grows ... ok
+test rays_house::causal_matsynth::tests::causal_matsynth_eval_shaders_validate_with_and_without_gaussian_relief ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 648 filtered out; finished in 0.17s
+

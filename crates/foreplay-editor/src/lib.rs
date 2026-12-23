@@ -1,32 +1,40 @@
 //! Foreplay Editor (`foreplay-editor`) — Godot-parity dockable workspaces built over `HarnessSession`.
 
-pub mod camera;
-pub mod demo_scene;
-pub mod tabs;
-pub mod theme;
-pub mod transport;
 pub mod bottom_panel;
+pub mod camera;
+pub mod continuum_scene_node;
+pub mod demo_scene;
+pub mod dna_v28_preview;
+pub mod godot_gizmos;
+pub mod hair_lod_continuity;
+#[cfg(test)]
+mod hair_contact_probe;
 pub mod locomotion_studio;
 pub mod modals;
+pub mod persona_live_protocol;
+pub mod persona_studio;
 pub mod scene_doc;
+pub mod super_persona_preview;
+pub mod super_persona_session;
+pub mod tabs;
+pub mod tessera_eframe_host;
+pub mod tessera_gpu_driven_view;
+pub mod tessera_authored_glb;
+pub mod tessera_view;
+pub mod theme;
 pub mod toolkit_inspectors;
+pub mod transport;
 pub mod widgets;
 pub mod worldcraft;
 
-use std::collections::BTreeMap;
-use std::time::Instant;
-use egui::{Key, Ui};
-use egui_dock::DockState;
-use foreplay_harness::HarnessSession;
-use foreplay_ir::{EditorCommand, IrNode, IrScene, IrValue, NodeId, SignalConnection};
 use crate::bottom_panel::{BottomPanelState, BottomPanelTab};
 use crate::camera::{Camera2D, Camera3D, GizmoMode};
+use crate::modals::ActiveModal;
 use crate::modals::command_palette::CommandPaletteState;
 use crate::modals::create_node_dialog::CreateNodeDialogState;
 use crate::modals::export_modal::ExportModalState;
 use crate::modals::project_manager::{ProjectManagerState, ProjectTemplate};
 use crate::modals::project_settings::ProjectSettingsState;
-use crate::modals::ActiveModal;
 use crate::scene_doc::OpenSceneDoc;
 use crate::tabs::ai_harness::AiHarnessState;
 use crate::tabs::animation::AnimationDockState;
@@ -39,7 +47,13 @@ use crate::tabs::node_dock::NodeDockState;
 use crate::tabs::shader_editor::ShaderEditorState;
 use crate::tabs::tilemap::TileMapDockState;
 use crate::tabs::viewport_3d::ViewMode3D;
-use crate::tabs::{build_default_dock_state, EditorTab, EditorTabViewer};
+use crate::tabs::{EditorTab, EditorTabViewer, build_default_dock_state};
+use egui::{Key, Ui};
+use egui_dock::DockState;
+use foreplay_harness::HarnessSession;
+use foreplay_ir::{EditorCommand, IrNode, IrScene, IrValue, NodeId, SignalConnection};
+use std::collections::BTreeMap;
+use std::time::Instant;
 
 /// Top-bar workspace tabs matching Godot 4 + 3JSE Atlas + RustPorts Differential Inspector + Polyamour + Three.js.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -131,8 +145,26 @@ pub struct ForeplayEditorApp {
     // Hardware GPU Viewport Renderer & Zero-Copy Viewport Bridge
     pub render_device: Option<foreplay_render::WgpuRenderDevice>,
     pub zero_copy_viewport: Option<foreplay_render::ZeroCopyViewportBridge>,
+    /// Wave F G3g: stock-host `egui_wgpu` render state installed through
+    /// [`ForeplayEditorApp::install_tessera_egui_wgpu_host`] when its device is the editor's
+    /// wgpu device. `None` (headless hosts) keeps the CPU Tessera presentation copy.
+    pub tessera_egui_wgpu_host: Option<eframe::egui_wgpu::RenderState>,
     pub toolkit_panel: toolkit_inspectors::UniversalToolkitPanel,
+    pub persona_studio_panel: persona_studio::PersonaStudioPanel,
+    pub(crate) persona_sandbox: worldcraft::persona_sandbox::PersonaSandbox,
     pub worldcraft: worldcraft::WorldcraftState,
+    pub godot_gizmos: godot_gizmos::GodotGizmosState,
+    pub world_forge_state: crate::tabs::world_forge_dock::WorldForgeDockState,
+    pub(crate) road_tool: crate::worldcraft::road_tool::RoadToolState,
+    pub mandala_graph_state: crate::tabs::mandala_graph::MandalaGraphState,
+    pub spreadsheet_state: crate::tabs::spreadsheet::GeometrySpreadsheetState,
+    pub neptune_builder: crate::tabs::neptune_builder::NeptuneBuilderState,
+    pub causal_field_state: crate::tabs::causal_strip::CausalFieldDirectorState,
+    pub(crate) rock_authoring: crate::tabs::rock_forge::RockAuthoringState,
+    pub(crate) rock_terrain: crate::tabs::rock_terrain::RockTerrainAuthoring,
+    pub(crate) rock_cave: crate::tabs::rock_cave::RockCaveAuthoring,
+    pub(crate) terrain_brush: crate::tabs::terrain_brush::TerrainBrushTool,
+    viewport_history_revision: u64,
 }
 
 impl std::fmt::Debug for ForeplayEditorApp {
@@ -145,6 +177,7 @@ impl std::fmt::Debug for ForeplayEditorApp {
             .field("open_scenes_count", &self.open_scenes.len())
             .field("active_modal", &self.active_modal)
             .field("toolkit_panel", &self.toolkit_panel)
+            .field("persona_studio_panel", &self.persona_studio_panel)
             .finish()
     }
 }
@@ -152,8 +185,15 @@ impl std::fmt::Debug for ForeplayEditorApp {
 impl ForeplayEditorApp {
     /// Constructs a new editor app instance for the given project name.
     pub fn new(project_name: impl Into<String>) -> Self {
-        let name_str = project_name.into();
-        let scene = IrScene::new(name_str.clone());
+        Self::from_scene(
+            IrScene::new(project_name),
+            Some("res://scenes/main.fscn".into()),
+        )
+    }
+
+    /// Creates the initial editor session around a loaded scene document.
+    pub fn from_scene(scene: IrScene, file_path: Option<String>) -> Self {
+        let name_str = scene.name.clone();
         let session = HarnessSession::new(scene);
 
         let script_sample = r#"class_name SkaterController
@@ -176,7 +216,7 @@ func _physics_process(delta: float) -> void:
 "#
         .to_string();
 
-        let initial_doc = OpenSceneDoc::new(0, IrScene::new(name_str.clone()), Some("res://scenes/main.fscn".into()));
+        let initial_doc = OpenSceneDoc::new(0, IrScene::new(name_str.clone()), file_path);
         let hud_doc = OpenSceneDoc::starter_hud(1);
 
         let mut app = Self {
@@ -243,8 +283,23 @@ func _physics_process(delta: float) -> void:
             atlas_scrub_tick: None,
             render_device: Some(foreplay_render::WgpuRenderDevice::new_or_fallback()),
             zero_copy_viewport: Some(foreplay_render::ZeroCopyViewportBridge::new()),
+            tessera_egui_wgpu_host: None,
             toolkit_panel: toolkit_inspectors::UniversalToolkitPanel::new(),
+            persona_studio_panel: persona_studio::PersonaStudioPanel::new(name_str.clone()),
+            persona_sandbox: Default::default(),
             worldcraft: worldcraft::WorldcraftState::default(),
+            godot_gizmos: godot_gizmos::GodotGizmosState::default(),
+            world_forge_state: Default::default(),
+            road_tool: Default::default(),
+            mandala_graph_state: Default::default(),
+            spreadsheet_state: Default::default(),
+            neptune_builder: Default::default(),
+            causal_field_state: Default::default(),
+            rock_authoring: Default::default(),
+            rock_terrain: Default::default(),
+            rock_cave: Default::default(),
+            terrain_brush: Default::default(),
+            viewport_history_revision: 0,
         };
 
         let summary = app.adapter_summary();
@@ -271,6 +326,45 @@ func _physics_process(delta: float) -> void:
             .unwrap_or_else(|| "wgpu (High Performance Adapter)".into())
     }
 
+    /// Sets the character offered by Worldcraft's Add Person action.
+    pub fn set_sandbox_person_source(&mut self, path: String) {
+        self.persona_sandbox.default_source = path;
+        self.persona_sandbox.refresh_library();
+    }
+
+    /// Supplies a local character library for the sandbox and its live tools.
+    pub fn set_sandbox_character_library(&mut self, folder: std::path::PathBuf) {
+        self.persona_sandbox.library_folder = Some(folder);
+        self.persona_sandbox.refresh_library();
+    }
+
+    /// Frame an existing Persona instance after loading a scene on launch.
+    pub fn focus_first_sandbox_person(&mut self) {
+        worldcraft::persona_sandbox::focus_first_person(self);
+    }
+
+    /// Place the configured studio starter, or open the importer when it cannot be loaded.
+    pub fn start_sandbox_character_workspace(&mut self) {
+        worldcraft::persona_sandbox::start_character_workspace(self);
+    }
+
+    /// Export the open Foreplay scene and its Persona instances to a new folder.
+    pub fn export_portable_persona_scene(
+        &self,
+        folder: &std::path::Path,
+    ) -> Result<std::path::PathBuf, String> {
+        worldcraft::persona_sandbox::export_portable_scene(self, folder)
+    }
+
+    /// Starts the opt-in sandbox listener on the local machine.
+    pub fn enable_sandbox_live_controls(&mut self) {
+        self.persona_sandbox.live.request_enable();
+    }
+
+    pub fn set_sandbox_persona_ports(&mut self, osc_port: u16, mcp_port: u16) {
+        self.persona_sandbox.live.set_ports(osc_port, mcp_port);
+    }
+
     /// Obtains a mutable reference to the hardware `WgpuRenderDevice`, initializing if needed.
     pub fn get_render_device(&mut self) -> &mut foreplay_render::WgpuRenderDevice {
         self.render_device
@@ -292,11 +386,38 @@ func _physics_process(delta: float) -> void:
     ///
     /// CRITICAL GOLDEN RULE: All scene mutations MUST route through this method!
     pub fn execute_command(&mut self, cmd: EditorCommand) {
-        self.log(LogLevel::Command, format!("Executed {cmd:?}"));
+        let description = match &cmd {
+            EditorCommand::InsertNode { node }
+                if node.class_name == foreplay_ir::road::ROAD_CLASS =>
+            {
+                format!("Insert road {:?} ({})", node.id, node.name)
+            }
+            EditorCommand::RemoveNode { node }
+                if node.class_name == foreplay_ir::road::ROAD_CLASS =>
+            {
+                format!("Remove road {:?} ({})", node.id, node.name)
+            }
+            EditorCommand::SetProperty { node_id, key, .. }
+                if key == foreplay_ir::road::ROAD_SPEC_PROPERTY
+                    || key == foreplay_ir::road::ROAD_TERRAIN_PROPERTY =>
+            {
+                format!("Update {key} on road {node_id:?}")
+            }
+            EditorCommand::Batch { label, commands } => {
+                format!("{label} ({} commands)", commands.len())
+            }
+            _ => format!("{cmd:?}"),
+        };
+        self.log(LogLevel::Command, format!("Executed {description}"));
         let tick = self.command_history_count as u64;
         let mut feel_changes = Vec::new();
         let mut pulses = Vec::new();
-        if let EditorCommand::TuneFeelSpec { ref key, old_value, new_value } = cmd {
+        if let EditorCommand::TuneFeelSpec {
+            ref key,
+            old_value,
+            new_value,
+        } = cmd
+        {
             if let Some(new_val) = new_value {
                 feel_changes.push(foreplay_atlas::timetravel::FeelSpecLiveChange {
                     tick,
@@ -323,16 +444,23 @@ func _physics_process(delta: float) -> void:
             worldcraft::spatial_agent::expire_rollback(self);
             self.command_history_count += 1;
             let state_hash = self.session.tree.active_scene.nodes.len() as u64;
-            self.atlas_recorder.record_frame(tick, state_hash, pulses, feel_changes);
+            self.atlas_recorder
+                .record_frame(tick, state_hash, pulses, feel_changes);
         }
     }
 
     /// Undoes the last command via `HarnessSession::undo`.
     pub fn undo(&mut self) {
+        let terrain = crate::tabs::terrain_brush::before_history_change(self);
         match self.session.undo() {
             Ok(true) => {
+                self.viewport_history_revision = self.viewport_history_revision.wrapping_add(1);
                 worldcraft::spatial_agent::expire_rollback(self);
-                self.log(LogLevel::Command, "Undo successful (restored previous state)");
+                self.log(
+                    LogLevel::Command,
+                    "Undo successful (restored previous state)",
+                );
+                crate::tabs::terrain_brush::publish_history_change(self, terrain);
             }
             Ok(false) => {
                 self.log(LogLevel::Info, "Undo stack is empty");
@@ -345,10 +473,13 @@ func _physics_process(delta: float) -> void:
 
     /// Redoes the next command via `HarnessSession::redo`.
     pub fn redo(&mut self) {
+        let terrain = crate::tabs::terrain_brush::before_history_change(self);
         match self.session.redo() {
             Ok(true) => {
+                self.viewport_history_revision = self.viewport_history_revision.wrapping_add(1);
                 worldcraft::spatial_agent::expire_rollback(self);
                 self.log(LogLevel::Command, "Redo successful");
+                crate::tabs::terrain_brush::publish_history_change(self, terrain);
             }
             Ok(false) => {
                 self.log(LogLevel::Info, "Redo stack is empty");
@@ -392,7 +523,10 @@ func _physics_process(delta: float) -> void:
         let new_doc = OpenSceneDoc::new(new_id, IrScene::new(title_str.clone()), file_path);
         self.open_scenes.push(new_doc);
         self.switch_to_scene_index(self.open_scenes.len() - 1);
-        self.log(LogLevel::Info, format!("Opened scene document '{title_str}'"));
+        self.log(
+            LogLevel::Info,
+            format!("Opened scene document '{title_str}'"),
+        );
     }
 
     /// Switches the active scene tab index, swapping sessions cleanly.
@@ -403,6 +537,7 @@ func _physics_process(delta: float) -> void:
 
         if index != self.active_scene_index {
             worldcraft::spatial_agent::expire_rollback(self);
+            self.persona_sandbox.close_character_editor();
             // Node IDs are scoped to a document.
             self.worldcraft.receiver_source = None;
             self.node_dock_state.target_node_id = None;
@@ -423,7 +558,10 @@ func _physics_process(delta: float) -> void:
         self.selected_node = self.open_scenes[index].selected_node;
         self.log(
             LogLevel::Info,
-            format!("Switched to scene '{}'", self.session.tree.active_scene.name),
+            format!(
+                "Switched to scene '{}'",
+                self.session.tree.active_scene.name
+            ),
         );
     }
 
@@ -581,7 +719,14 @@ func _physics_process(delta: float) -> void:
         self.open_or_switch_scene(name, Some(format!("res://scenes/{name}.tscn")));
 
         // Clear existing nodes in scene so import replaces cleanly
-        let existing_nodes: Vec<IrNode> = self.session.tree.active_scene.nodes.values().cloned().collect();
+        let existing_nodes: Vec<IrNode> = self
+            .session
+            .tree
+            .active_scene
+            .nodes
+            .values()
+            .cloned()
+            .collect();
         for node in existing_nodes {
             self.execute_command(EditorCommand::RemoveNode { node });
         }
@@ -604,7 +749,11 @@ func _physics_process(delta: float) -> void:
             });
         }
 
-        self.selected_node = parsed.nodes.values().find(|n| n.parent.is_none()).map(|n| n.id);
+        self.selected_node = parsed
+            .nodes
+            .values()
+            .find(|n| n.parent.is_none())
+            .map(|n| n.id);
         self.log(
             LogLevel::Info,
             format!(
@@ -621,14 +770,25 @@ func _physics_process(delta: float) -> void:
     /// Parses Three.js `THREE.Object3D.toJSON()` or `@3jse/atlas` `3jse.scene.json` formats
     /// via `foreplay_threejs::import_threejs_json_to_ir` and replays all nodes, feel specs,
     /// and signal connections strictly through `EditorCommand` dispatches.
-    pub fn import_threejs_scene_json(&mut self, name: &str, json_str: &str) -> Result<usize, String> {
+    pub fn import_threejs_scene_json(
+        &mut self,
+        name: &str,
+        json_str: &str,
+    ) -> Result<usize, String> {
         let parsed = foreplay_threejs::import_threejs_json_to_ir(json_str)
             .map_err(|e| format!("Failed to parse Three.js JSON: {e}"))?;
 
         self.open_or_switch_scene(name, Some(format!("res://scenes/{name}.fscn")));
 
         // Clear existing nodes in scene so import replaces cleanly
-        let existing_nodes: Vec<IrNode> = self.session.tree.active_scene.nodes.values().cloned().collect();
+        let existing_nodes: Vec<IrNode> = self
+            .session
+            .tree
+            .active_scene
+            .nodes
+            .values()
+            .cloned()
+            .collect();
         for node in existing_nodes {
             self.execute_command(EditorCommand::RemoveNode { node });
         }
@@ -652,7 +812,11 @@ func _physics_process(delta: float) -> void:
             });
         }
 
-        self.selected_node = parsed.nodes.values().find(|n| n.parent.is_none()).map(|n| n.id);
+        self.selected_node = parsed
+            .nodes
+            .values()
+            .find(|n| n.parent.is_none())
+            .map(|n| n.id);
         self.log(
             LogLevel::Info,
             format!(
@@ -687,7 +851,8 @@ func _physics_process(delta: float) -> void:
                 // Build mapping from old NodeId to new NodeId
                 let mut id_map = BTreeMap::new();
                 for node in parsed.nodes.values() {
-                    let new_id = NodeId::new(node.id.index + id_offset, node.id.generation.get()).unwrap();
+                    let new_id =
+                        NodeId::new(node.id.index + id_offset, node.id.generation.get()).unwrap();
                     id_map.insert(node.id, new_id);
                 }
 
@@ -697,19 +862,25 @@ func _physics_process(delta: float) -> void:
                     let mut imported_node = node.clone();
                     imported_node.id = new_id;
                     imported_node.parent = new_parent;
-                    self.execute_command(EditorCommand::InsertNode { node: imported_node });
+                    self.execute_command(EditorCommand::InsertNode {
+                        node: imported_node,
+                    });
                     count += 1;
                 }
 
                 for conn in &parsed.connections {
-                    if let (Some(&from), Some(&to)) = (id_map.get(&conn.from_node), id_map.get(&conn.to_node)) {
+                    if let (Some(&from), Some(&to)) =
+                        (id_map.get(&conn.from_node), id_map.get(&conn.to_node))
+                    {
                         let remapped = SignalConnection {
                             from_node: from,
                             signal_name: conn.signal_name.clone(),
                             to_node: to,
                             method_name: conn.method_name.clone(),
                         };
-                        self.execute_command(EditorCommand::ConnectSignal { connection: remapped });
+                        self.execute_command(EditorCommand::ConnectSignal {
+                            connection: remapped,
+                        });
                     }
                 }
 
@@ -728,7 +899,10 @@ func _physics_process(delta: float) -> void:
                 count
             }
             Err(err) => {
-                self.log(LogLevel::Warn, format!("Failed to parse .tscn buffer: {err}"));
+                self.log(
+                    LogLevel::Warn,
+                    format!("Failed to parse .tscn buffer: {err}"),
+                );
                 0
             }
         }
@@ -742,18 +916,25 @@ func _physics_process(delta: float) -> void:
         let mut vm = foreplay_gdscript::GdVm::from_source(&self.script_buffer)
             .map_err(|e| format!("GdVm parse/compilation failed: {e}"))?;
 
-        let target_id = self.selected_node.or_else(|| {
-            self.session.tree.active_scene.nodes.keys().next().copied()
-        }).ok_or_else(|| "No node available in active scene to bind GDScript".to_string())?;
+        let target_id = self
+            .selected_node
+            .or_else(|| self.session.tree.active_scene.nodes.keys().next().copied())
+            .ok_or_else(|| "No node available in active scene to bind GDScript".to_string())?;
 
-        let mut target_node = self.session.tree.active_scene.nodes.get(&target_id)
+        let mut target_node = self
+            .session
+            .tree
+            .active_scene
+            .nodes
+            .get(&target_id)
             .cloned()
             .ok_or_else(|| format!("Target node {target_id:?} not found in active scene"))?;
 
         let original_node = target_node.clone();
 
         // 1. Ready lifecycle
-        let ready_res = vm.ready(&mut target_node)
+        let ready_res = vm
+            .ready(&mut target_node)
             .map_err(|e| format!("GdVm _ready() runtime error: {e}"))?;
 
         for line in &ready_res.logs {
@@ -764,7 +945,8 @@ func _physics_process(delta: float) -> void:
         }
 
         // 2. Physics process lifecycle (1 frame @ 60Hz)
-        let phys_res = vm.step_physics_process(1.0 / 60.0, &mut target_node)
+        let phys_res = vm
+            .step_physics_process(1.0 / 60.0, &mut target_node)
             .map_err(|e| format!("GdVm _physics_process() runtime error: {e}"))?;
 
         for line in &phys_res.logs {
@@ -791,7 +973,10 @@ func _physics_process(delta: float) -> void:
 
         self.log(
             LogLevel::Info,
-            format!("GdVm executed {total_steps} steps on '{}'", target_node.name),
+            format!(
+                "GdVm executed {total_steps} steps on '{}'",
+                target_node.name
+            ),
         );
         Ok(total_steps)
     }
@@ -801,7 +986,9 @@ func _physics_process(delta: float) -> void:
         if self.active_vm.is_none()
             && let Ok(mut vm) = foreplay_gdscript::GdVm::from_source(&self.script_buffer)
         {
-            let target_id = self.selected_node.or_else(|| self.session.tree.active_scene.nodes.keys().next().copied());
+            let target_id = self
+                .selected_node
+                .or_else(|| self.session.tree.active_scene.nodes.keys().next().copied());
             if let Some(target_id) = target_id
                 && let Some(node) = self.session.tree.active_scene.nodes.get_mut(&target_id)
             {
@@ -811,7 +998,9 @@ func _physics_process(delta: float) -> void:
         }
 
         if let Some(vm) = &mut self.active_vm {
-            let target_id = self.selected_node.or_else(|| self.session.tree.active_scene.nodes.keys().next().copied());
+            let target_id = self
+                .selected_node
+                .or_else(|| self.session.tree.active_scene.nodes.keys().next().copied());
             if let Some(target_id) = target_id
                 && let Some(node) = self.session.tree.active_scene.nodes.get_mut(&target_id)
                 && let Ok(res) = vm.step_physics_process(1.0 / 60.0, node)
@@ -820,7 +1009,10 @@ func _physics_process(delta: float) -> void:
                     self.log(LogLevel::Pie, format!("[PIE GdVm] {line}"));
                 }
                 for (sig, args) in res.emitted_signals {
-                    self.log(LogLevel::Pie, format!("⚡ [PIE GdVm Signal] {sig}({args:?})"));
+                    self.log(
+                        LogLevel::Pie,
+                        format!("⚡ [PIE GdVm Signal] {sig}({args:?})"),
+                    );
                 }
             }
         }
@@ -851,7 +1043,10 @@ func _physics_process(delta: float) -> void:
                 );
             }
             Err(err) => {
-                self.log(LogLevel::Warn, format!("Failed to populate demo scene: {err}"));
+                self.log(
+                    LogLevel::Warn,
+                    format!("Failed to populate demo scene: {err}"),
+                );
             }
         }
     }
@@ -864,7 +1059,10 @@ func _physics_process(delta: float) -> void:
             self.play_in_editor_paused = false;
             self.log(
                 LogLevel::Pie,
-                format!("▶ PIE Play started. Captured pre-play snapshot of '{}'", self.session.tree.active_scene.name),
+                format!(
+                    "▶ PIE Play started. Captured pre-play snapshot of '{}'",
+                    self.session.tree.active_scene.name
+                ),
             );
         } else if self.play_in_editor_paused {
             self.play_in_editor_paused = false;
@@ -876,7 +1074,11 @@ func _physics_process(delta: float) -> void:
     pub fn pie_pause(&mut self) {
         if self.play_in_editor_running {
             self.play_in_editor_paused = !self.play_in_editor_paused;
-            let status = if self.play_in_editor_paused { "Paused" } else { "Resumed" };
+            let status = if self.play_in_editor_paused {
+                "Paused"
+            } else {
+                "Resumed"
+            };
             self.log(LogLevel::Pie, format!("⏸ PIE {status}."));
         }
     }
@@ -885,7 +1087,10 @@ func _physics_process(delta: float) -> void:
     pub fn pie_step(&mut self) {
         let tick = self.session.verify_headless_ticks(1);
         let _ = self.step_pie_gdscript();
-        self.log(LogLevel::Pie, format!("⏭ PIE Stepped 1 frame. World Tick = {tick}"));
+        self.log(
+            LogLevel::Pie,
+            format!("⏭ PIE Stepped 1 frame. World Tick = {tick}"),
+        );
     }
 
     /// PIE Stop: Restores exact pre-play snapshot with zero rebuild.
@@ -907,9 +1112,16 @@ func _physics_process(delta: float) -> void:
 
     /// Renders the entire Foreplay Editor UI (SexOS Dark Glass Worldcraft or Studio Obsidian Pro IDE).
     pub fn render_ui(&mut self, ui: &mut Ui) {
+        worldcraft::persona_live::pump(self, ui.ctx());
+        self.render_ui_contents(ui);
+    }
+
+    fn render_ui_contents(&mut self, ui: &mut Ui) {
         // Apply active theme preset (SexOS Dark Glass when in Worldcraft shell, or user-selected preset in IDE shell)
         let effective_theme = match self.worldcraft.shell {
-            worldcraft::WorkspaceShell::Worldcraft => crate::theme::EditorThemePreset::SexOsDarkGlass,
+            worldcraft::WorkspaceShell::Worldcraft => {
+                crate::theme::EditorThemePreset::SexOsDarkGlass
+            }
             worldcraft::WorkspaceShell::StudioObsidian => self.theme_preset,
         };
         crate::theme::apply_theme(ui.ctx(), effective_theme);
@@ -935,8 +1147,12 @@ func _physics_process(delta: float) -> void:
         let shortcuts = !ui.ctx().egui_wants_keyboard_input() && self.active_modal.is_none();
         if shortcuts && input.key_pressed(Key::Tab) && !cmd_or_ctrl {
             self.worldcraft.shell = match self.worldcraft.shell {
-                worldcraft::WorkspaceShell::Worldcraft => worldcraft::WorkspaceShell::StudioObsidian,
-                worldcraft::WorkspaceShell::StudioObsidian => worldcraft::WorkspaceShell::Worldcraft,
+                worldcraft::WorkspaceShell::Worldcraft => {
+                    worldcraft::WorkspaceShell::StudioObsidian
+                }
+                worldcraft::WorkspaceShell::StudioObsidian => {
+                    worldcraft::WorkspaceShell::Worldcraft
+                }
             };
         }
         if shortcuts {
@@ -974,7 +1190,8 @@ func _physics_process(delta: float) -> void:
 
                 // Center Docking Panels (SceneHierarchy, Viewport, Inspector, Atlas, Script, PortDiff, Console)
                 egui::CentralPanel::default().show(ui, |ui| {
-                    let mut dock_state = std::mem::replace(&mut self.dock_state, DockState::new(Vec::new()));
+                    let mut dock_state =
+                        std::mem::replace(&mut self.dock_state, DockState::new(Vec::new()));
                     let mut tab_viewer = EditorTabViewer::new(self);
 
                     egui_dock::DockArea::new(&mut dock_state)
@@ -1010,15 +1227,19 @@ func _physics_process(delta: float) -> void:
 }
 
 impl eframe::App for ForeplayEditorApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        worldcraft::persona_live::pump(self, ctx);
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        self.render_ui(ui);
+        self.render_ui_contents(ui);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use foreplay_ir::{SignalConnection, IrValue};
+    use foreplay_ir::{IrValue, SignalConnection};
 
     #[test]
     fn backwards_compatibility_initialization() {
@@ -1039,7 +1260,14 @@ mod tests {
         app.populate_starter_scene();
         assert_eq!(app.session.tree.active_scene.nodes.len(), 9);
         assert_eq!(app.session.tree.active_scene.feel_overrides.len(), 4);
-        assert!(app.session.tree.active_scene.nodes.values().any(|n| n.name == "SkaterRoot"));
+        assert!(
+            app.session
+                .tree
+                .active_scene
+                .nodes
+                .values()
+                .any(|n| n.name == "SkaterRoot")
+        );
 
         // Undo one by one
         let mut undo_steps = 0;
@@ -1129,7 +1357,14 @@ mod tests {
         });
 
         assert_eq!(
-            app.session.tree.active_scene.nodes.get(&skater_id).unwrap().properties.get("position"),
+            app.session
+                .tree
+                .active_scene
+                .nodes
+                .get(&skater_id)
+                .unwrap()
+                .properties
+                .get("position"),
             Some(&new_pos)
         );
 
@@ -1143,32 +1378,67 @@ mod tests {
             new_value: Some(new_rot.clone()),
         });
         assert_eq!(
-            app.session.tree.active_scene.nodes.get(&skater_id).unwrap().properties.get("rotation"),
+            app.session
+                .tree
+                .active_scene
+                .nodes
+                .get(&skater_id)
+                .unwrap()
+                .properties
+                .get("rotation"),
             Some(&new_rot)
         );
 
         // Undo restores rotation and then position
         app.undo();
         assert_eq!(
-            app.session.tree.active_scene.nodes.get(&skater_id).unwrap().properties.get("rotation"),
+            app.session
+                .tree
+                .active_scene
+                .nodes
+                .get(&skater_id)
+                .unwrap()
+                .properties
+                .get("rotation"),
             Some(&old_rot)
         );
 
         app.undo();
         assert_eq!(
-            app.session.tree.active_scene.nodes.get(&skater_id).unwrap().properties.get("position"),
+            app.session
+                .tree
+                .active_scene
+                .nodes
+                .get(&skater_id)
+                .unwrap()
+                .properties
+                .get("position"),
             Some(&old_pos)
         );
 
         // Redo restores them
         app.redo();
         assert_eq!(
-            app.session.tree.active_scene.nodes.get(&skater_id).unwrap().properties.get("position"),
+            app.session
+                .tree
+                .active_scene
+                .nodes
+                .get(&skater_id)
+                .unwrap()
+                .properties
+                .get("position"),
             Some(&new_pos)
         );
         app.redo();
         assert_eq!(
-            app.session.tree.active_scene.nodes.get(&skater_id).unwrap().properties.get("rotation"),
+            app.session
+                .tree
+                .active_scene
+                .nodes
+                .get(&skater_id)
+                .unwrap()
+                .properties
+                .get("rotation"),
             Some(&new_rot)
         );
     }
@@ -1179,7 +1449,14 @@ mod tests {
         app.populate_starter_scene();
 
         // Initial ollie pop impulse is 6.8
-        assert_eq!(app.session.tree.active_scene.feel_overrides.get("ollie_pop_impulse"), Some(&6.8));
+        assert_eq!(
+            app.session
+                .tree
+                .active_scene
+                .feel_overrides
+                .get("ollie_pop_impulse"),
+            Some(&6.8)
+        );
 
         // Tune to 10.5
         app.execute_command(EditorCommand::TuneFeelSpec {
@@ -1187,11 +1464,25 @@ mod tests {
             old_value: Some(6.8),
             new_value: Some(10.5),
         });
-        assert_eq!(app.session.tree.active_scene.feel_overrides.get("ollie_pop_impulse"), Some(&10.5));
+        assert_eq!(
+            app.session
+                .tree
+                .active_scene
+                .feel_overrides
+                .get("ollie_pop_impulse"),
+            Some(&10.5)
+        );
 
         // Undo restores 6.8
         app.undo();
-        assert_eq!(app.session.tree.active_scene.feel_overrides.get("ollie_pop_impulse"), Some(&6.8));
+        assert_eq!(
+            app.session
+                .tree
+                .active_scene
+                .feel_overrides
+                .get("ollie_pop_impulse"),
+            Some(&6.8)
+        );
     }
 
     #[test]
@@ -1200,7 +1491,16 @@ mod tests {
         app.populate_starter_scene();
 
         let skater_id = NodeId::new(1, 1).unwrap();
-        assert_eq!(app.session.tree.active_scene.nodes.get(&skater_id).unwrap().name, "SkaterRoot");
+        assert_eq!(
+            app.session
+                .tree
+                .active_scene
+                .nodes
+                .get(&skater_id)
+                .unwrap()
+                .name,
+            "SkaterRoot"
+        );
 
         // Rename node
         app.execute_command(EditorCommand::RenameNode {
@@ -1208,15 +1508,42 @@ mod tests {
             old_name: "SkaterRoot".into(),
             new_name: "SkaterPro".into(),
         });
-        assert_eq!(app.session.tree.active_scene.nodes.get(&skater_id).unwrap().name, "SkaterPro");
+        assert_eq!(
+            app.session
+                .tree
+                .active_scene
+                .nodes
+                .get(&skater_id)
+                .unwrap()
+                .name,
+            "SkaterPro"
+        );
 
         // Undo restores name
         app.undo();
-        assert_eq!(app.session.tree.active_scene.nodes.get(&skater_id).unwrap().name, "SkaterRoot");
+        assert_eq!(
+            app.session
+                .tree
+                .active_scene
+                .nodes
+                .get(&skater_id)
+                .unwrap()
+                .name,
+            "SkaterRoot"
+        );
 
         // Redo reapplies new name
         app.redo();
-        assert_eq!(app.session.tree.active_scene.nodes.get(&skater_id).unwrap().name, "SkaterPro");
+        assert_eq!(
+            app.session
+                .tree
+                .active_scene
+                .nodes
+                .get(&skater_id)
+                .unwrap()
+                .name,
+            "SkaterPro"
+        );
     }
 
     #[test]
@@ -1226,7 +1553,16 @@ mod tests {
 
         let camera_id = NodeId::new(2, 1).unwrap();
         let skater_id = NodeId::new(1, 1).unwrap();
-        assert_eq!(app.session.tree.active_scene.nodes.get(&camera_id).unwrap().parent, Some(skater_id));
+        assert_eq!(
+            app.session
+                .tree
+                .active_scene
+                .nodes
+                .get(&camera_id)
+                .unwrap()
+                .parent,
+            Some(skater_id)
+        );
 
         // Reparent camera to root (parent = None)
         app.execute_command(EditorCommand::ReparentNode {
@@ -1234,15 +1570,42 @@ mod tests {
             old_parent: Some(skater_id),
             new_parent: None,
         });
-        assert_eq!(app.session.tree.active_scene.nodes.get(&camera_id).unwrap().parent, None);
+        assert_eq!(
+            app.session
+                .tree
+                .active_scene
+                .nodes
+                .get(&camera_id)
+                .unwrap()
+                .parent,
+            None
+        );
 
         // Undo restores parent
         app.undo();
-        assert_eq!(app.session.tree.active_scene.nodes.get(&camera_id).unwrap().parent, Some(skater_id));
+        assert_eq!(
+            app.session
+                .tree
+                .active_scene
+                .nodes
+                .get(&camera_id)
+                .unwrap()
+                .parent,
+            Some(skater_id)
+        );
 
         // Redo moves to root
         app.redo();
-        assert_eq!(app.session.tree.active_scene.nodes.get(&camera_id).unwrap().parent, None);
+        assert_eq!(
+            app.session
+                .tree
+                .active_scene
+                .nodes
+                .get(&camera_id)
+                .unwrap()
+                .parent,
+            None
+        );
     }
 
     #[test]
@@ -1291,23 +1654,62 @@ mod tests {
         app.populate_starter_scene();
 
         let skater_id = NodeId::new(1, 1).unwrap();
-        let old_groups = app.session.tree.active_scene.nodes.get(&skater_id).unwrap().groups.clone();
+        let old_groups = app
+            .session
+            .tree
+            .active_scene
+            .nodes
+            .get(&skater_id)
+            .unwrap()
+            .groups
+            .clone();
 
-        let new_groups = vec!["player".to_string(), "skater".to_string(), "controllable".to_string()];
+        let new_groups = vec![
+            "player".to_string(),
+            "skater".to_string(),
+            "controllable".to_string(),
+        ];
         app.execute_command(EditorCommand::SetGroups {
             node_id: skater_id,
             old_groups: old_groups.clone(),
             new_groups: new_groups.clone(),
         });
-        assert_eq!(app.session.tree.active_scene.nodes.get(&skater_id).unwrap().groups, new_groups);
+        assert_eq!(
+            app.session
+                .tree
+                .active_scene
+                .nodes
+                .get(&skater_id)
+                .unwrap()
+                .groups,
+            new_groups
+        );
 
         // Undo restores old groups
         app.undo();
-        assert_eq!(app.session.tree.active_scene.nodes.get(&skater_id).unwrap().groups, old_groups);
+        assert_eq!(
+            app.session
+                .tree
+                .active_scene
+                .nodes
+                .get(&skater_id)
+                .unwrap()
+                .groups,
+            old_groups
+        );
 
         // Redo restores new groups
         app.redo();
-        assert_eq!(app.session.tree.active_scene.nodes.get(&skater_id).unwrap().groups, new_groups);
+        assert_eq!(
+            app.session
+                .tree
+                .active_scene
+                .nodes
+                .get(&skater_id)
+                .unwrap()
+                .groups,
+            new_groups
+        );
     }
 
     #[test]
@@ -1342,9 +1744,30 @@ mod tests {
 "#;
         let count = app.import_tscn_buffer(tscn);
         assert_eq!(count, 3);
-        assert!(app.session.tree.active_scene.nodes.values().any(|n| n.name == "PlazaRoot"));
-        assert!(app.session.tree.active_scene.nodes.values().any(|n| n.name == "PlayerSkater"));
-        assert!(app.session.tree.active_scene.nodes.values().any(|n| n.name == "FollowCamera"));
+        assert!(
+            app.session
+                .tree
+                .active_scene
+                .nodes
+                .values()
+                .any(|n| n.name == "PlazaRoot")
+        );
+        assert!(
+            app.session
+                .tree
+                .active_scene
+                .nodes
+                .values()
+                .any(|n| n.name == "PlayerSkater")
+        );
+        assert!(
+            app.session
+                .tree
+                .active_scene
+                .nodes
+                .values()
+                .any(|n| n.name == "FollowCamera")
+        );
     }
 
     #[test]
@@ -1364,15 +1787,33 @@ mod tests {
         // Toggling audio expands and switches
         app.toggle_bottom_panel(BottomPanelTab::AudioMixer);
         assert!(app.bottom_panel_state.is_expanded);
-        assert_eq!(app.bottom_panel_state.active_tab, BottomPanelTab::AudioMixer);
+        assert_eq!(
+            app.bottom_panel_state.active_tab,
+            BottomPanelTab::AudioMixer
+        );
     }
 
     #[test]
     fn project_settings_and_input_map_bindings() {
         let app = ForeplayEditorApp::new("InputMapTest");
-        assert!(app.project_settings_state.input_actions.contains_key("ollie"));
-        assert!(app.project_settings_state.input_actions.contains_key("grind"));
-        assert_eq!(app.project_settings_state.input_actions.get("ollie").unwrap().deadzone, 0.5);
+        assert!(
+            app.project_settings_state
+                .input_actions
+                .contains_key("ollie")
+        );
+        assert!(
+            app.project_settings_state
+                .input_actions
+                .contains_key("grind")
+        );
+        assert_eq!(
+            app.project_settings_state
+                .input_actions
+                .get("ollie")
+                .unwrap()
+                .deadzone,
+            0.5
+        );
     }
 
     #[test]
@@ -1392,12 +1833,18 @@ mod tests {
         assert!(actions.len() >= 15);
 
         // Find "Play In Editor" action and run it
-        let pie_action = actions.iter().find(|a| a.title.contains("Play In Editor")).unwrap();
+        let pie_action = actions
+            .iter()
+            .find(|a| a.title.contains("Play In Editor"))
+            .unwrap();
         (pie_action.run)(&mut app);
         assert!(app.play_in_editor_running);
 
         // Find "Stop PIE" action and run it
-        let stop_action = actions.iter().find(|a| a.title.contains("Stop PIE")).unwrap();
+        let stop_action = actions
+            .iter()
+            .find(|a| a.title.contains("Stop PIE"))
+            .unwrap();
         (stop_action.run)(&mut app);
         assert!(!app.play_in_editor_running);
     }
@@ -1435,8 +1882,14 @@ void fragment() {
         use std::collections::BTreeMap;
 
         let mut files = BTreeMap::new();
-        files.insert("scenes/main.fscn".to_string(), b"[foreplay_scene name=\"Main\"]\n".to_vec());
-        files.insert("scripts/main.gd".to_string(), b"class_name Main\nextends Node\n".to_vec());
+        files.insert(
+            "scenes/main.fscn".to_string(),
+            b"[foreplay_scene name=\"Main\"]\n".to_vec(),
+        );
+        files.insert(
+            "scripts/main.gd".to_string(),
+            b"class_name Main\nextends Node\n".to_vec(),
+        );
 
         // 1. Standalone Fpck archive packing & unpacking
         let archive_bytes = FpckArchive::pack_bytes(&files).expect("pack fpck");
@@ -1452,9 +1905,24 @@ void fragment() {
 
         let mac_output = ProjectExporter::export_project(&config, ExportTarget::MacOsAppBundle)
             .expect("macOS bundle export");
-        assert!(mac_output.bundle_files.keys().any(|k| k.ends_with("Contents/Info.plist")));
-        assert!(mac_output.bundle_files.keys().any(|k| k.ends_with("Contents/MacOS/launcher")));
-        assert!(mac_output.bundle_files.keys().any(|k| k.ends_with("Contents/Resources/game.fpck")));
+        assert!(
+            mac_output
+                .bundle_files
+                .keys()
+                .any(|k| k.ends_with("Contents/Info.plist"))
+        );
+        assert!(
+            mac_output
+                .bundle_files
+                .keys()
+                .any(|k| k.ends_with("Contents/MacOS/launcher"))
+        );
+        assert!(
+            mac_output
+                .bundle_files
+                .keys()
+                .any(|k| k.ends_with("Contents/Resources/game.fpck"))
+        );
 
         let sexos_output = ProjectExporter::export_project(&config, ExportTarget::SexOsPackage)
             .expect("SexOS bundle export");
@@ -1465,7 +1933,12 @@ void fragment() {
         // 3. Editor export modal integration
         let mut app = ForeplayEditorApp::new("BundlerAppTest");
         crate::modals::export_modal::run_real_export(&mut app, false);
-        assert!(app.export_modal_state.export_receipt_logs.iter().any(|l| l.contains("Packed FPCK archive")));
+        assert!(
+            app.export_modal_state
+                .export_receipt_logs
+                .iter()
+                .any(|l| l.contains("Packed FPCK archive"))
+        );
         assert!(app.export_modal_state.last_export_archive_bytes > 0);
         assert!(!app.export_modal_state.last_export_bundle_files.is_empty());
     }
@@ -1473,7 +1946,15 @@ void fragment() {
     #[test]
     fn wave2b_godot_catalog_63_classes_and_node_dock_signals() {
         let catalog = foreplay_ir::builtin_node_catalog();
-        assert_eq!(catalog.len(), 63, "Canonical Godot catalog must have exactly 63 classes");
+        assert!(
+            catalog.len() >= 67,
+            "Canonical catalog must include 63 Godot classes + 4 Wave 28 classes, got {}",
+            catalog.len()
+        );
+        assert!(catalog.contains_key("ClothMesh3D"));
+        assert!(catalog.contains_key("BSplineCloth3D"));
+        assert!(catalog.contains_key("VellumFluid3D"));
+        assert!(catalog.contains_key("CharlieFabricMaterial"));
 
         // Verify key classes exist
         assert!(catalog.contains_key("Node"));
@@ -1495,19 +1976,38 @@ void fragment() {
         assert!(!foreplay_ir::is_subclass_of("Sprite2D", "Node3D"));
 
         // Node dock signal introspection & default properties
-        let skater_spec = foreplay_ir::get_node_class("CharacterBody3D")
-            .expect("CharacterBody3D spec");
+        let skater_spec =
+            foreplay_ir::get_node_class("CharacterBody3D").expect("CharacterBody3D spec");
         assert_eq!(skater_spec.category, foreplay_ir::NodeCategory::Node3D);
-        assert!(skater_spec.default_properties.contains_key("floor_stop_on_slope"));
+        assert!(
+            skater_spec
+                .default_properties
+                .contains_key("floor_stop_on_slope")
+        );
 
         let area_spec = foreplay_ir::get_node_class("Area3D").expect("Area3D spec");
-        assert!(area_spec.built_in_signals.iter().any(|s| s.name == "body_entered"));
+        assert!(
+            area_spec
+                .built_in_signals
+                .iter()
+                .any(|s| s.name == "body_entered")
+        );
 
         let timer_spec = foreplay_ir::get_node_class("Timer").expect("Timer spec");
-        assert!(timer_spec.built_in_signals.iter().any(|s| s.name == "timeout"));
+        assert!(
+            timer_spec
+                .built_in_signals
+                .iter()
+                .any(|s| s.name == "timeout")
+        );
 
         let button_spec = foreplay_ir::get_node_class("Button").expect("Button spec");
-        assert!(button_spec.built_in_signals.iter().any(|s| s.name == "pressed"));
+        assert!(
+            button_spec
+                .built_in_signals
+                .iter()
+                .any(|s| s.name == "pressed")
+        );
     }
 
     #[test]
@@ -1516,10 +2016,19 @@ void fragment() {
         let mut app = ForeplayEditorApp::new("TscnRoundtripTest");
 
         // Import .tscn into a new scene document
-        app.import_tscn_scene("SkateSpotImport", spot_tscn).expect("import skate_spot.tscn");
+        app.import_tscn_scene("SkateSpotImport", spot_tscn)
+            .expect("import skate_spot.tscn");
         assert_eq!(app.session.tree.active_scene.name, "SkateSpotImport");
-        assert_eq!(app.session.tree.active_scene.nodes.len(), 6, "Must import 6 nodes");
-        assert_eq!(app.session.tree.active_scene.connections.len(), 1, "Must import 1 signal connection");
+        assert_eq!(
+            app.session.tree.active_scene.nodes.len(),
+            6,
+            "Must import 6 nodes"
+        );
+        assert_eq!(
+            app.session.tree.active_scene.connections.len(),
+            1,
+            "Must import 1 signal connection"
+        );
 
         // Verify skater node details
         let skater_node = app
@@ -1561,7 +2070,12 @@ void fragment() {
 
         // Select the Skater node (id: 1, 1)
         app.selected_node = NodeId::new(1, 1);
-        let initial_pos = app.session.tree.active_scene.nodes.get(&NodeId::new(1, 1).unwrap())
+        let initial_pos = app
+            .session
+            .tree
+            .active_scene
+            .nodes
+            .get(&NodeId::new(1, 1).unwrap())
             .unwrap()
             .properties
             .get("position")
@@ -1573,7 +2087,9 @@ void fragment() {
 
         // Check console logs for VM print output
         assert!(
-            app.console_logs.iter().any(|l| l.message.contains("Skater controller bound and ready!")),
+            app.console_logs
+                .iter()
+                .any(|l| l.message.contains("Skater controller bound and ready!")),
             "GdVm _ready() print statement must be captured in console logs"
         );
 
@@ -1584,17 +2100,27 @@ void fragment() {
 
         // Verify trick_landed signal was emitted
         assert!(
-            app.console_logs.iter().any(|l| l.message.contains("trick_landed")),
+            app.console_logs
+                .iter()
+                .any(|l| l.message.contains("trick_landed")),
             "GdVm must emit 'trick_landed' signal when position.x > 10.0"
         );
 
         // Verify position changed and was committed via EditorCommand
-        let current_pos = app.session.tree.active_scene.nodes.get(&NodeId::new(1, 1).unwrap())
+        let current_pos = app
+            .session
+            .tree
+            .active_scene
+            .nodes
+            .get(&NodeId::new(1, 1).unwrap())
             .unwrap()
             .properties
             .get("position")
             .cloned();
-        assert_ne!(initial_pos, current_pos, "Position property must be updated via EditorCommand");
+        assert_ne!(
+            initial_pos, current_pos,
+            "Position property must be updated via EditorCommand"
+        );
     }
 
     #[test]
@@ -1603,13 +2129,24 @@ void fragment() {
         assert_eq!(report.total_frames, 1000);
         assert_eq!(report.passed_frames, 1000);
         assert_eq!(report.pass_rate_percent, 100.0);
-        assert!(report.is_perfect_match(), "1000-frame gate must pass with 100% precision");
-        assert!(report.max_position_drift <= 1e-4, "Max drift must satisfy 0.0001m epsilon");
+        assert!(
+            report.is_perfect_match(),
+            "1000-frame gate must pass with 100% precision"
+        );
+        assert!(
+            report.max_position_drift <= 1e-4,
+            "Max drift must satisfy 0.0001m epsilon"
+        );
 
         let mut app = ForeplayEditorApp::new("PortDiffTest");
         assert!(app.last_differential_report.is_none());
         app.last_differential_report = Some(report);
-        assert!(app.last_differential_report.as_ref().unwrap().is_perfect_match());
+        assert!(
+            app.last_differential_report
+                .as_ref()
+                .unwrap()
+                .is_perfect_match()
+        );
     }
 
     #[test]
@@ -1618,7 +2155,10 @@ void fragment() {
         app.populate_starter_scene();
 
         // 1. Default theme is StudioObsidianPro
-        assert_eq!(app.theme_preset, crate::theme::EditorThemePreset::StudioObsidianPro);
+        assert_eq!(
+            app.theme_preset,
+            crate::theme::EditorThemePreset::StudioObsidianPro
+        );
         let output1 = app.run_headless_frame([1280.0, 720.0]);
         assert!(!output1.shapes.is_empty());
 
@@ -1630,18 +2170,31 @@ void fragment() {
         // 3. Render tactile widgets directly in a dedicated headless frame
         let ctx = egui::Context::default();
         let raw_input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
             ..Default::default()
         };
 
         let mut knob_val = 6.8f32;
         let mut widget_output = ctx.run_ui(raw_input, |ui| {
             crate::widgets::studio_lcd_hud(ui, 12.34, 120.0, 60.0, 9, true);
-            crate::widgets::rotary_arc_knob(ui, "TestKnob", &mut knob_val, 0.0, 20.0, crate::theme::CHROMA_CYAN_2D);
+            crate::widgets::rotary_arc_knob(
+                ui,
+                "TestKnob",
+                &mut knob_val,
+                0.0,
+                20.0,
+                crate::theme::CHROMA_CYAN_2D,
+            );
             let bars = [0.5f32; 32];
             crate::widgets::eq_response_and_spectrum_canvas(ui, 0.0, 2.0, -1.0, &bars);
         });
-        assert!(!widget_output.shapes.is_empty(), "Tactile widgets must produce paint shapes");
+        assert!(
+            !widget_output.shapes.is_empty(),
+            "Tactile widgets must produce paint shapes"
+        );
         widget_output.textures_delta.clear();
     }
 
@@ -1658,7 +2211,10 @@ void fragment() {
         let next_idx = (app.session.tree.active_scene.nodes.len() as u32) + 1;
         let node_id = NodeId::new(next_idx, 1).unwrap();
         let mut properties = BTreeMap::new();
-        properties.insert("polyamour_primitive".into(), IrValue::String("Quarterpipe".into()));
+        properties.insert(
+            "polyamour_primitive".into(),
+            IrValue::String("Quarterpipe".into()),
+        );
         properties.insert("polyamour_ops".into(), IrValue::String("".into()));
         let node = IrNode {
             id: node_id,
@@ -1672,9 +2228,15 @@ void fragment() {
         app.execute_command(EditorCommand::InsertNode { node });
         app.selected_node = Some(node_id);
 
-        assert_eq!(app.session.tree.active_scene.nodes.len(), initial_node_count + 1);
+        assert_eq!(
+            app.session.tree.active_scene.nodes.len(),
+            initial_node_count + 1
+        );
         let inserted = app.session.tree.active_scene.nodes.get(&node_id).unwrap();
-        assert_eq!(inserted.properties.get("polyamour_primitive"), Some(&IrValue::String("Quarterpipe".into())));
+        assert_eq!(
+            inserted.properties.get("polyamour_primitive"),
+            Some(&IrValue::String("Quarterpipe".into()))
+        );
 
         // 3. Record edit-mode operator "extrude" via SetProperty
         app.execute_command(EditorCommand::SetProperty {
@@ -1684,7 +2246,10 @@ void fragment() {
             new_value: Some(IrValue::String("extrude(dist=0.5)".into())),
         });
         let updated = app.session.tree.active_scene.nodes.get(&node_id).unwrap();
-        assert_eq!(updated.properties.get("polyamour_ops"), Some(&IrValue::String("extrude(dist=0.5)".into())));
+        assert_eq!(
+            updated.properties.get("polyamour_ops"),
+            Some(&IrValue::String("extrude(dist=0.5)".into()))
+        );
 
         // 4. Modifier stack sync via SetProperty
         app.execute_command(EditorCommand::SetProperty {
@@ -1694,15 +2259,41 @@ void fragment() {
             new_value: Some(IrValue::String("count=2".into())),
         });
         let with_mods = app.session.tree.active_scene.nodes.get(&node_id).unwrap();
-        assert_eq!(with_mods.properties.get("polyamour_modifiers"), Some(&IrValue::String("count=2".into())));
+        assert_eq!(
+            with_mods.properties.get("polyamour_modifiers"),
+            Some(&IrValue::String("count=2".into()))
+        );
 
         // 5. Undo restores all edits cleanly
         app.undo(); // undo modifiers
-        assert_eq!(app.session.tree.active_scene.nodes.get(&node_id).unwrap().properties.get("polyamour_modifiers"), None);
+        assert_eq!(
+            app.session
+                .tree
+                .active_scene
+                .nodes
+                .get(&node_id)
+                .unwrap()
+                .properties
+                .get("polyamour_modifiers"),
+            None
+        );
         app.undo(); // undo ops
-        assert_eq!(app.session.tree.active_scene.nodes.get(&node_id).unwrap().properties.get("polyamour_ops"), Some(&IrValue::String("".into())));
+        assert_eq!(
+            app.session
+                .tree
+                .active_scene
+                .nodes
+                .get(&node_id)
+                .unwrap()
+                .properties
+                .get("polyamour_ops"),
+            Some(&IrValue::String("".into()))
+        );
         app.undo(); // undo insert node
-        assert_eq!(app.session.tree.active_scene.nodes.len(), initial_node_count);
+        assert_eq!(
+            app.session.tree.active_scene.nodes.len(),
+            initial_node_count
+        );
     }
 
     #[test]
@@ -1730,10 +2321,22 @@ void fragment() {
         assert_eq!(app.animation_state.magnetic_clips.len(), 4);
 
         // Check clips lanes
-        assert_eq!(app.animation_state.magnetic_clips[0].lane, crate::tabs::animation::ClipLane::PrimaryStoryline);
-        assert_eq!(app.animation_state.magnetic_clips[1].lane, crate::tabs::animation::ClipLane::ConnectedAudio);
-        assert_eq!(app.animation_state.magnetic_clips[2].lane, crate::tabs::animation::ClipLane::ConnectedCamera);
-        assert_eq!(app.animation_state.magnetic_clips[3].lane, crate::tabs::animation::ClipLane::ConnectedSignals);
+        assert_eq!(
+            app.animation_state.magnetic_clips[0].lane,
+            crate::tabs::animation::ClipLane::PrimaryStoryline
+        );
+        assert_eq!(
+            app.animation_state.magnetic_clips[1].lane,
+            crate::tabs::animation::ClipLane::ConnectedAudio
+        );
+        assert_eq!(
+            app.animation_state.magnetic_clips[2].lane,
+            crate::tabs::animation::ClipLane::ConnectedCamera
+        );
+        assert_eq!(
+            app.animation_state.magnetic_clips[3].lane,
+            crate::tabs::animation::ClipLane::ConnectedSignals
+        );
 
         // Advance skimmer time
         app.animation_state.skimmer_time = 1.25;
@@ -1742,10 +2345,11 @@ void fragment() {
 
     #[test]
     fn wave3b_polyamour_live_mesh_evaluation_and_2manifold_check() {
-        use foreplay_polyamour::{
-            bake_pathtraced_rgba8, PathTracerCamera, PathTracerConfig, PathTracerMaterial, ViewTransform,
-        };
         use bevy_math::Vec3;
+        use foreplay_polyamour::{
+            PathTracerCamera, PathTracerConfig, PathTracerMaterial, ViewTransform,
+            bake_pathtraced_rgba8,
+        };
 
         let mut app = ForeplayEditorApp::new("PolyamourTest");
         let node_id = NodeId::new(1, 1).unwrap();
@@ -1766,7 +2370,10 @@ void fragment() {
 
         // 1. With default modifier stack (Mirror + Catmull-Clark Subsurf lvl 2)
         let telem_mod = crate::tabs::polyamour_model::evaluate_active_polyamour_mesh(&app);
-        assert_eq!(telem_mod.vertex_count, 152, "Subdivision level 2 + mirror must evaluate 152 vertices");
+        assert_eq!(
+            telem_mod.vertex_count, 152,
+            "Subdivision level 2 + mirror must evaluate 152 vertices"
+        );
 
         // 2. Clear modifier stack to inspect raw base cube
         app.polyamour_state.active_modifiers.clear();
@@ -1774,7 +2381,10 @@ void fragment() {
         assert_eq!(telem_base.vertex_count, 8);
         assert_eq!(telem_base.face_count, 6);
         assert_eq!(telem_base.triangle_count, 12);
-        assert!(telem_base.is_manifold, "Base cube primitive must be a 2-manifold surface");
+        assert!(
+            telem_base.is_manifold,
+            "Base cube primitive must be a 2-manifold surface"
+        );
 
         // 3. Apply non-destructive operators and verify vertex/face growth
         app.execute_command(EditorCommand::SetProperty {
@@ -1785,9 +2395,21 @@ void fragment() {
         });
 
         let telem_ops = crate::tabs::polyamour_model::evaluate_active_polyamour_mesh(&app);
-        assert!(telem_ops.vertex_count > 8, "Extruded & inset mesh must have > 8 vertices, got {}", telem_ops.vertex_count);
-        assert!(telem_ops.face_count > 6, "Extruded & inset mesh must have > 6 faces, got {}", telem_ops.face_count);
-        assert!(telem_ops.triangle_count > 12, "Triangulated mesh must have > 12 triangles, got {}", telem_ops.triangle_count);
+        assert!(
+            telem_ops.vertex_count > 8,
+            "Extruded & inset mesh must have > 8 vertices, got {}",
+            telem_ops.vertex_count
+        );
+        assert!(
+            telem_ops.face_count > 6,
+            "Extruded & inset mesh must have > 6 faces, got {}",
+            telem_ops.face_count
+        );
+        assert!(
+            telem_ops.triangle_count > 12,
+            "Triangulated mesh must have > 12 triangles, got {}",
+            telem_ops.triangle_count
+        );
 
         // AgX Photoreal Path Tracer preview check
         let tri_mesh = telem_ops.mesh.triangulate();
@@ -1820,7 +2442,7 @@ void fragment() {
 
     #[test]
     fn wave3b_polyops_script_atomic_execution() {
-        use foreplay_polyamour::{run_polyops, PolyScene};
+        use foreplay_polyamour::{PolyScene, run_polyops};
 
         let mut scene = PolyScene::new();
         let script = r#"
@@ -1840,8 +2462,10 @@ void fragment() {
 
     #[test]
     fn wave3b_spline_rail_pcg_extrusion_and_node_insertion() {
-        use foreplay_core::pcg::{CatmullRomSpline3D, PcgExtrusionConfig, PcgProfile, PcgSplineExtruder};
         use bevy_math::Vec3;
+        use foreplay_core::pcg::{
+            CatmullRomSpline3D, PcgExtrusionConfig, PcgProfile, PcgSplineExtruder,
+        };
 
         let p0 = Vec3::new(-6.0, 0.85, 0.0);
         let p1 = Vec3::new(-2.0, 0.85, 0.0);
@@ -1858,18 +2482,39 @@ void fragment() {
             generate_caps: true,
         };
         let buffers = PcgSplineExtruder::extrude(&spline, &config);
-        assert!(!buffers.positions.is_empty(), "Extrusion must generate positions");
-        assert!(!buffers.indices.is_empty(), "Extrusion must generate indices");
-        assert!(!buffers.collision_segments.is_empty(), "Extrusion must generate collision lines");
+        assert!(
+            !buffers.positions.is_empty(),
+            "Extrusion must generate positions"
+        );
+        assert!(
+            !buffers.indices.is_empty(),
+            "Extrusion must generate indices"
+        );
+        assert!(
+            !buffers.collision_segments.is_empty(),
+            "Extrusion must generate collision lines"
+        );
 
         let mut app = ForeplayEditorApp::new("SplineTest");
         let initial_count = app.session.tree.active_scene.nodes.len();
         let node_id = NodeId::new((initial_count as u32) + 1, 1).unwrap();
         let mut properties = BTreeMap::new();
-        properties.insert("polyamour_primitive".into(), IrValue::String("SplineRail".into()));
-        properties.insert("positions_count".into(), IrValue::I64(buffers.positions.len() as i64));
-        properties.insert("indices_count".into(), IrValue::I64(buffers.indices.len() as i64));
-        properties.insert("collision_segments_count".into(), IrValue::I64(buffers.collision_segments.len() as i64));
+        properties.insert(
+            "polyamour_primitive".into(),
+            IrValue::String("SplineRail".into()),
+        );
+        properties.insert(
+            "positions_count".into(),
+            IrValue::I64(buffers.positions.len() as i64),
+        );
+        properties.insert(
+            "indices_count".into(),
+            IrValue::I64(buffers.indices.len() as i64),
+        );
+        properties.insert(
+            "collision_segments_count".into(),
+            IrValue::I64(buffers.collision_segments.len() as i64),
+        );
 
         let node = IrNode {
             id: node_id,
@@ -1893,7 +2538,8 @@ void fragment() {
         app.populate_starter_scene();
 
         // 1. Verify compile_threejs_bundle produces complete project files
-        let bundle = crate::tabs::threejs_studio::compile_threejs_bundle(&app).expect("compile threejs bundle");
+        let bundle = crate::tabs::threejs_studio::compile_threejs_bundle(&app)
+            .expect("compile threejs bundle");
         assert!(bundle.files.contains_key("package.json"));
         assert!(bundle.files.contains_key("tsconfig.json"));
         assert!(bundle.files.contains_key("vite.config.ts"));
@@ -1907,14 +2553,30 @@ void fragment() {
         assert_eq!(bundle.node_count, app.session.tree.active_scene.nodes.len());
 
         // 2. Test import_threejs_scene_json with Neon Skate Park template
-        let count = app.import_threejs_scene_json(
-            "NeonSkatePark",
-            crate::tabs::threejs_studio::NEON_SKATE_JSON,
-        ).expect("import 3jse template");
+        let count = app
+            .import_threejs_scene_json(
+                "NeonSkatePark",
+                crate::tabs::threejs_studio::NEON_SKATE_JSON,
+            )
+            .expect("import 3jse template");
         assert_eq!(count, 8, "NeonSkatePark template contains 8 nodes");
         assert_eq!(app.session.tree.active_scene.nodes.len(), 8);
-        assert_eq!(app.session.tree.active_scene.feel_overrides.get("skate_speed"), Some(&18.0));
-        assert_eq!(app.session.tree.active_scene.feel_overrides.get("ollie_pop"), Some(&8.5));
+        assert_eq!(
+            app.session
+                .tree
+                .active_scene
+                .feel_overrides
+                .get("skate_speed"),
+            Some(&18.0)
+        );
+        assert_eq!(
+            app.session
+                .tree
+                .active_scene
+                .feel_overrides
+                .get("ollie_pop"),
+            Some(&8.5)
+        );
         assert_eq!(app.session.tree.active_scene.connections.len(), 3);
 
         // 3. Undo restores clean previous state
@@ -1926,7 +2588,8 @@ void fragment() {
     #[test]
     fn wave3b_export_modal_threejs_preset_wiring() {
         let mut app = ForeplayEditorApp::new("ExportModalTest");
-        app.export_modal_state.selected_preset = crate::modals::export_modal::ExportPlatformPreset::ThreeJsWebProject;
+        app.export_modal_state.selected_preset =
+            crate::modals::export_modal::ExportPlatformPreset::ThreeJsWebProject;
         assert_eq!(
             app.export_modal_state.selected_preset.to_export_target(),
             foreplay_export::ExportTarget::ThreeJsWebProject
@@ -1937,7 +2600,10 @@ void fragment() {
     fn wave3b_viewport_3d_pbr_gi_shaded_rendering() {
         use bevy_math::{Mat4, Quat, Vec3};
         use foreplay_render::PerspectiveCamera3D;
-        use foreplay_render::pbr_gi::{render_shaded_pbr_viewport_rgba8, PbrMaterialDesc, PbrViewportParams, RenderTriangleMesh};
+        use foreplay_render::pbr_gi::{
+            PbrMaterialDesc, PbrViewportParams, RenderTriangleMesh,
+            render_shaded_pbr_viewport_rgba8,
+        };
 
         let cam = PerspectiveCamera3D {
             position: Vec3::new(0.0, 2.0, 5.0),
@@ -1970,13 +2636,18 @@ void fragment() {
 
         let rgba = render_shaded_pbr_viewport_rgba8(&params);
         assert_eq!(rgba.len(), 32 * 32 * 4);
-        assert!(rgba.iter().any(|&b| b > 0), "Rendered PBR image must contain non-black pixels");
+        assert!(
+            rgba.iter().any(|&b| b > 0),
+            "Rendered PBR image must contain non-black pixels"
+        );
     }
 
     #[test]
     fn wave3b_audio_mixer_foley_synth_and_32band_spectrum() {
         let mut app = ForeplayEditorApp::new("AudioTest");
-        app.audio_mixer_state.synth.set_telemetry(15.0, 0.7, true, 12.0);
+        app.audio_mixer_state
+            .synth
+            .set_telemetry(15.0, 0.7, true, 12.0);
 
         let mut buf = vec![[0.0_f32; 2]; 512];
         app.audio_mixer_state.synth.generate_block(&mut buf);
@@ -1984,7 +2655,10 @@ void fragment() {
         let dbs = app.audio_mixer_state.analyzer.process_block(&buf);
         assert_eq!(dbs.len(), 32);
         for &db in &dbs {
-            assert!((-100.0..=0.0).contains(&db), "Decibels must be within [-100, 0], got {db}");
+            assert!(
+                (-100.0..=0.0).contains(&db),
+                "Decibels must be within [-100, 0], got {db}"
+            );
         }
     }
 
@@ -2001,8 +2675,14 @@ void fragment() {
         });
         assert_eq!(app.atlas_recorder.len(), initial_frames + 1);
 
-        let latest = app.atlas_recorder.latest_tick().expect("latest tick exists");
-        let scrub = app.atlas_recorder.scrub_to_tick(latest).expect("scrub view exists");
+        let latest = app
+            .atlas_recorder
+            .latest_tick()
+            .expect("latest tick exists");
+        let scrub = app
+            .atlas_recorder
+            .scrub_to_tick(latest)
+            .expect("scrub view exists");
         assert_eq!(scrub.active_feel_changes.len(), 1);
         assert_eq!(scrub.active_feel_changes[0].key, "skate_speed");
         assert_eq!(scrub.active_feel_changes[0].new_value, 22.5);
@@ -2013,7 +2693,10 @@ void fragment() {
         let app = ForeplayEditorApp::new("GpuTest");
         let summary = app.adapter_summary();
         assert!(!summary.is_empty(), "Adapter summary must not be empty");
-        assert!(app.render_device.is_some(), "WgpuRenderDevice must be initialized");
+        assert!(
+            app.render_device.is_some(),
+            "WgpuRenderDevice must be initialized"
+        );
     }
 
     #[test]
@@ -2032,7 +2715,11 @@ void fragment() {
             new_value: Some(9.4),
         });
         assert_eq!(
-            app.session.tree.active_scene.feel_overrides.get("ollie_pop_impulse"),
+            app.session
+                .tree
+                .active_scene
+                .feel_overrides
+                .get("ollie_pop_impulse"),
             Some(&9.4)
         );
 
@@ -2048,9 +2735,15 @@ void fragment() {
     fn v1_gdscript_lsp_diagnostics_symbols_and_gutters() {
         let app = ForeplayEditorApp::new("LspTest");
         let lsp = foreplay_gdscript::GdLspAnalyzer::new();
-        let analysis = lsp.analyze_document("res://scripts/skater_controller.gd", &app.script_buffer);
+        let analysis =
+            lsp.analyze_document("res://scripts/skater_controller.gd", &app.script_buffer);
         assert!(!analysis.symbols.is_empty());
-        assert!(analysis.symbols.iter().any(|s| s.name == "SkaterController"));
+        assert!(
+            analysis
+                .symbols
+                .iter()
+                .any(|s| s.name == "SkaterController")
+        );
         assert!(analysis.symbols.iter().any(|s| s.name == "_ready"));
         assert!(analysis.symbols.iter().any(|s| s.name == "trick_landed"));
         let comps = lsp.complete_at(&app.script_buffer, 1, 1);
@@ -2068,7 +2761,9 @@ void fragment() {
 
         let next_index = 10;
         let node_id = foreplay_ir::NodeId::new(next_index, 1).unwrap();
-        let props = db.instantiate_default_properties("CharacterBody3D").unwrap();
+        let props = db
+            .instantiate_default_properties("CharacterBody3D")
+            .unwrap();
         app.execute_command(EditorCommand::InsertNode {
             node: foreplay_ir::IrNode {
                 id: node_id,
@@ -2097,7 +2792,9 @@ void fragment() {
 
     #[test]
     fn test_polyamour_subobject_1_2_3_modes_and_edge_loop_selection() {
-        use foreplay_polyamour::{select_edge_loop, primitive_cube, SubObjectMode, ProportionalFalloff};
+        use foreplay_polyamour::{
+            ProportionalFalloff, SubObjectMode, primitive_cube, select_edge_loop,
+        };
 
         let mut app = ForeplayEditorApp::new("SubObjectTest");
         app.populate_starter_scene();
@@ -2119,13 +2816,19 @@ void fragment() {
         // 3. Edge Loop Selection on cube primitive
         let cube = primitive_cube(2.0);
         let loop_edges = select_edge_loop(&cube, [0, 1]);
-        assert_eq!(loop_edges.len(), 4, "Cube quad edge loop must contain 4 continuous edges");
+        assert_eq!(
+            loop_edges.len(),
+            4,
+            "Cube quad edge loop must contain 4 continuous edges"
+        );
     }
 
     #[test]
     fn test_polyamour_sculpt_stroke_dispatch_and_undo_redo() {
-        use foreplay_polyamour::{apply_sculpt_stroke, primitive_grid, SculptBrush, SculptStroke, SymmetryAxes};
         use bevy_math::Vec3;
+        use foreplay_polyamour::{
+            SculptBrush, SculptStroke, SymmetryAxes, apply_sculpt_stroke, primitive_grid,
+        };
 
         let mut app = ForeplayEditorApp::new("SculptTest");
         let next_index = (app.session.tree.active_scene.nodes.len() as u32) + 1;
@@ -2157,14 +2860,25 @@ void fragment() {
             hit_normal: Vec3::Y,
             radius: 1.5,
             strength: 0.6,
-            symmetry: SymmetryAxes { mirror_x: true, mirror_y: false, mirror_z: false },
+            symmetry: SymmetryAxes {
+                mirror_x: true,
+                mirror_y: false,
+                mirror_z: false,
+            },
             stroke_delta: Some(Vec3::new(0.0, 0.4, 0.0)),
         };
         apply_sculpt_stroke(&mut grid, &stroke);
 
         // Check deformation occurred
-        let center_idx = grid.positions.iter().position(|p| (p.x).abs() < 1e-3 && (p.z).abs() < 1e-3).unwrap();
-        assert!(grid.positions[center_idx].y > orig_pos_y, "Sculpt Grab stroke must displace vertices");
+        let center_idx = grid
+            .positions
+            .iter()
+            .position(|p| (p.x).abs() < 1e-3 && (p.z).abs() < 1e-3)
+            .unwrap();
+        assert!(
+            grid.positions[center_idx].y > orig_pos_y,
+            "Sculpt Grab stroke must displace vertices"
+        );
 
         // Record sculpt stroke via EditorCommand
         app.execute_command(EditorCommand::SetProperty {
@@ -2174,19 +2888,38 @@ void fragment() {
             new_value: Some(IrValue::I64(1)),
         });
 
-        let recorded = app.session.tree.active_scene.nodes.get(&node_id).unwrap().properties.get("polyamour_sculpt_strokes");
+        let recorded = app
+            .session
+            .tree
+            .active_scene
+            .nodes
+            .get(&node_id)
+            .unwrap()
+            .properties
+            .get("polyamour_sculpt_strokes");
         assert_eq!(recorded, Some(&IrValue::I64(1)));
 
         // Undo restores stroke count to 0
         app.undo();
-        let undone = app.session.tree.active_scene.nodes.get(&node_id).unwrap().properties.get("polyamour_sculpt_strokes");
+        let undone = app
+            .session
+            .tree
+            .active_scene
+            .nodes
+            .get(&node_id)
+            .unwrap()
+            .properties
+            .get("polyamour_sculpt_strokes");
         assert_eq!(undone, Some(&IrValue::I64(0)));
     }
 
     #[test]
     fn test_polyamour_game_semantic_tags_and_one_click_bundle_bake() {
-        use foreplay_polyamour::{compile_polyamour_game_bundle, compute_heat_bone_weights, primitive_quarterpipe, PolyamourSemanticAttributes, RigBoneSegment};
         use bevy_math::Vec3;
+        use foreplay_polyamour::{
+            PolyamourSemanticAttributes, RigBoneSegment, compile_polyamour_game_bundle,
+            compute_heat_bone_weights, primitive_quarterpipe,
+        };
 
         let qpipe = primitive_quarterpipe(2.0, 4.0, 4);
         let mut attrs = PolyamourSemanticAttributes::new();
@@ -2195,10 +2928,22 @@ void fragment() {
         attrs.tag_face(1, "walkable_nav");
 
         let bundle = compile_polyamour_game_bundle(&qpipe, &attrs);
-        assert!(!bundle.grind_rail_splines.is_empty(), "Must compile continuous grind rail splines");
-        assert!(!bundle.convex_hull_points.is_empty(), "Must extract convex hull points");
-        assert!(!bundle.walkable_nav_faces.is_empty(), "Must extract walkable nav faces");
-        assert!(!bundle.uv2_islands.is_empty(), "Must generate Smart UV2 lightmap islands");
+        assert!(
+            !bundle.grind_rail_splines.is_empty(),
+            "Must compile continuous grind rail splines"
+        );
+        assert!(
+            !bundle.convex_hull_points.is_empty(),
+            "Must extract convex hull points"
+        );
+        assert!(
+            !bundle.walkable_nav_faces.is_empty(),
+            "Must extract walkable nav faces"
+        );
+        assert!(
+            !bundle.uv2_islands.is_empty(),
+            "Must generate Smart UV2 lightmap islands"
+        );
 
         // Bone weights verification: exact sum = 1.0
         let bones = [
@@ -2209,18 +2954,29 @@ void fragment() {
         assert_eq!(weights.len(), qpipe.positions.len());
         for inf in &weights {
             let sum: f32 = inf.weights.iter().sum();
-            assert!((sum - 1.0).abs() < 1e-4, "Bone weights must sum to 1.0 (got {sum})");
+            assert!(
+                (sum - 1.0).abs() < 1e-4,
+                "Bone weights must sum to 1.0 (got {sum})"
+            );
         }
     }
 
     #[test]
     fn test_zerocopy_viewport_bridge_and_hardware_gpu_status() {
         let app = ForeplayEditorApp::new("BridgeTest");
-        assert!(app.zero_copy_viewport.is_some(), "ZeroCopyViewportBridge must be initialized in ForeplayEditorApp");
+        assert!(
+            app.zero_copy_viewport.is_some(),
+            "ZeroCopyViewportBridge must be initialized in ForeplayEditorApp"
+        );
         let is_active = app.is_zero_copy_viewport_active();
         let summary = app.adapter_summary();
         assert!(!summary.is_empty(), "GPU summary must be populated");
-        assert_eq!(is_active, app.render_device.as_ref().is_some_and(|d| d.is_hardware_accelerated()));
+        assert_eq!(
+            is_active,
+            app.render_device
+                .as_ref()
+                .is_some_and(|d| d.is_hardware_accelerated())
+        );
     }
 
     #[test]
@@ -2239,5 +2995,3 @@ void fragment() {
         assert!(edl.duration_sec > 0.0);
     }
 }
-
-

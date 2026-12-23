@@ -9,6 +9,7 @@
 
 use bevy_math::{Vec2, Vec3};
 use foreplay_abilities::fighter3d::{AttackHeight, MoveFrameSpec};
+use foreplay_motion::combat::Arms;
 
 /// A melee move of the player's blade.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,13 +68,34 @@ fn mv(id: &str, startup: u16, active: u16, recovery: u16, damage: f64, reach: f3
 
 pub fn move_data(id: MoveId) -> MoveData {
     match id {
-        MoveId::Light1 => MoveData { spec: mv("light_1", 7, 4, 13, 22.0, 2.3, 3), arc_deg: 65.0, lunge_m: 0.55, stamina: 11.0, posture_damage: 14.0, poise_damage: 14.0, motion_value: 0.7, cancel_frac: 0.35 },
-        MoveId::Light2 => MoveData { spec: mv("light_2", 6, 4, 14, 25.0, 2.35, 3), arc_deg: 70.0, lunge_m: 0.6, stamina: 11.0, posture_damage: 16.0, poise_damage: 16.0, motion_value: 0.75, cancel_frac: 0.35 },
-        MoveId::Light3 => MoveData { spec: mv("light_3", 9, 6, 22, 36.0, 2.6, 5), arc_deg: 110.0, lunge_m: 0.9, stamina: 15.0, posture_damage: 26.0, poise_damage: 30.0, motion_value: 1.0, cancel_frac: 0.6 },
-        MoveId::Heavy1 => MoveData { spec: mv("heavy_1", 18, 5, 24, 55.0, 2.7, 6), arc_deg: 80.0, lunge_m: 1.1, stamina: 24.0, posture_damage: 40.0, poise_damage: 55.0, motion_value: 1.4, cancel_frac: 0.5 },
-        MoveId::Heavy2 => MoveData { spec: mv("heavy_2", 16, 7, 30, 70.0, 2.9, 8), arc_deg: 150.0, lunge_m: 1.3, stamina: 28.0, posture_damage: 55.0, poise_damage: 70.0, motion_value: 1.7, cancel_frac: 0.7 },
-        MoveId::Riposte => MoveData { spec: mv("riposte", 10, 4, 26, 120.0, 2.4, 10), arc_deg: 50.0, lunge_m: 0.8, stamina: 0.0, posture_damage: 0.0, poise_damage: 90.0, motion_value: 2.0, cancel_frac: 1.0 },
+        MoveId::Light1 => MoveData { spec: mv("light_1", 13, 6, 17, 22.0, 2.3, 3), arc_deg: 65.0, lunge_m: 0.55, stamina: 11.0, posture_damage: 14.0, poise_damage: 14.0, motion_value: 0.7, cancel_frac: 0.35 },
+        MoveId::Light2 => MoveData { spec: mv("light_2", 13, 6, 18, 25.0, 2.35, 3), arc_deg: 70.0, lunge_m: 0.6, stamina: 11.0, posture_damage: 16.0, poise_damage: 16.0, motion_value: 0.75, cancel_frac: 0.35 },
+        MoveId::Light3 => MoveData { spec: mv("light_3", 15, 6, 24, 36.0, 2.6, 5), arc_deg: 110.0, lunge_m: 0.9, stamina: 15.0, posture_damage: 26.0, poise_damage: 30.0, motion_value: 1.0, cancel_frac: 0.6 },
+        MoveId::Heavy1 => MoveData { spec: mv("heavy_1", 22, 7, 28, 55.0, 2.7, 6), arc_deg: 80.0, lunge_m: 1.1, stamina: 24.0, posture_damage: 40.0, poise_damage: 55.0, motion_value: 1.4, cancel_frac: 0.5 },
+        MoveId::Heavy2 => MoveData { spec: mv("heavy_2", 22, 8, 32, 70.0, 2.9, 8), arc_deg: 150.0, lunge_m: 1.3, stamina: 28.0, posture_damage: 55.0, poise_damage: 70.0, motion_value: 1.7, cancel_frac: 0.7 },
+        MoveId::Riposte => MoveData { spec: mv("riposte", 14, 5, 28, 120.0, 2.4, 10), arc_deg: 50.0, lunge_m: 0.8, stamina: 0.0, posture_damage: 0.0, poise_damage: 90.0, motion_value: 2.0, cancel_frac: 1.0 },
     }
+}
+
+/// [`move_data`] (a one-handed blade) for what is in the hands: fists are
+/// quick, short and light, a great sword slow, long and heavy.
+pub fn weapon_data(arms: Arms, id: MoveId) -> MoveData {
+    let mut d = move_data(id);
+    let (time, reach, hurt) = match arms {
+        Arms::Fists => (0.8, -0.65, 0.5),
+        Arms::Blade => return d,
+        Arms::Great => (1.4, 0.35, 1.6),
+    };
+    let s = &mut d.spec;
+    for f in [&mut s.startup_frames, &mut s.recovery_frames] {
+        *f = (*f as f32 * time).round() as u16;
+    }
+    s.reach_m += reach;
+    s.damage *= hurt;
+    d.stamina *= 0.5 + 0.5 * hurt;
+    d.posture_damage *= hurt;
+    d.poise_damage *= hurt;
+    d
 }
 
 /// 120 Hz ticks of one move phase (frame specs are 60 Hz).
@@ -120,7 +142,9 @@ pub struct MeleeTick {
     pub dodged: bool,
 }
 
-pub const DODGE_TICKS: u32 = 50;
+pub const DODGE_TICKS: u32 = 56;
+/// How far a dodge goes: one long step for each foot, metres.
+pub const DODGE_M: f32 = 1.9;
 pub const DODGE_IFRAMES: (u32, u32) = (3, 30);
 pub const DODGE_STAMINA: f64 = 20.0;
 /// After a chain's recovery ends, how long a press still continues it.
@@ -137,11 +161,13 @@ pub struct MeleeRig {
     buffer: Option<(Press, u32)>,
     pub hit_stop: u32,
     pub serial: u32,
+    /// What is in the hands.
+    pub arms: Arms,
 }
 
 impl Default for MeleeRig {
     fn default() -> Self {
-        Self { state: MeleeState::Idle, last_move: None, chain_left: 0, buffer: None, hit_stop: 0, serial: 0 }
+        Self { state: MeleeState::Idle, last_move: None, chain_left: 0, buffer: None, hit_stop: 0, serial: 0, arms: Arms::Blade }
     }
 }
 
@@ -196,7 +222,7 @@ impl MeleeRig {
         match &self.state {
             MeleeState::Idle => true,
             MeleeState::Attack { id, tick } => {
-                let d = move_data(*id);
+                let d = weapon_data(self.arms, *id);
                 let s = &d.spec;
                 let rec_start = t120(s.startup_frames + s.active_frames);
                 let cancel = rec_start + (t120(s.recovery_frames) as f32 * d.cancel_frac) as u32;
@@ -236,13 +262,13 @@ impl MeleeRig {
                 Press::Dodge => {
                     if spend(DODGE_STAMINA) {
                         let dir = if move_dir.length_squared() > 0.04 { move_dir.normalize() } else { -facing };
-                        self.state = MeleeState::Dodge { tick: 0, dir, dist: 3.4 };
+                        self.state = MeleeState::Dodge { tick: 0, dir, dist: DODGE_M };
                         out.dodged = true;
                     }
                 }
                 _ => {
                     let id = if riposte_ready && p == Press::Light { MoveId::Riposte } else { self.next_in_chain(p) };
-                    if spend(move_data(id).stamina) {
+                    if spend(weapon_data(self.arms, id).stamina) {
                         self.state = MeleeState::Attack { id, tick: 0 };
                         self.last_move = Some(id);
                         self.serial = self.serial.wrapping_add(1);
@@ -266,7 +292,7 @@ impl MeleeRig {
             }
             MeleeState::Attack { id, tick } => {
                 let (id, t) = (*id, *tick);
-                let d = move_data(id);
+                let d = weapon_data(self.arms, id);
                 let s = &d.spec;
                 let (su, ac, rc) = (t120(s.startup_frames), t120(s.active_frames), t120(s.recovery_frames));
                 // lunge distributed over startup + active with an ease-out
@@ -313,7 +339,7 @@ impl MeleeRig {
     }
 
     fn progress(&self, id: MoveId, tick: u32) -> f32 {
-        let s = move_data(id).spec;
+        let s = weapon_data(self.arms, id).spec;
         (tick as f32 / t120(s.startup_frames + s.active_frames + s.recovery_frames) as f32).clamp(0.0, 1.0)
     }
 }
@@ -426,7 +452,7 @@ mod tests {
         let t: Vec<_> = (0..DODGE_TICKS + 2).map(|i| rig.tick(if i == 0 { Some(Press::Dodge) } else { None }, Vec3::Z, Vec3::X, false, &mut |_| true)).collect();
         assert!(t[0].dodged, "dodge cancels attack recovery");
         let dist: f32 = t.iter().map(|x| x.root_motion.x).sum();
-        assert!((dist - 3.4).abs() < 0.05, "dodge distance {dist}");
+        assert!((dist - DODGE_M).abs() < 0.05, "dodge distance {dist}");
         let iframes = t.iter().filter(|x| x.invulnerable).count() as u32;
         assert_eq!(iframes, DODGE_IFRAMES.1 - DODGE_IFRAMES.0);
     }

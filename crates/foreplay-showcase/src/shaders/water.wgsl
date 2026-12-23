@@ -1,7 +1,7 @@
 // Sea, inland water and clear glass. Prepended with common.wgsl.
 //
 // The sea (kind 100) is the engine's 3-cascade JONSWAP IFFT ocean
-// (foreplay_render::ifft_ocean, cascades tiled at 250 / 67 / 17 m like
+// (foreplay_render::neptune::ocean, cascades tiled at 250 / 67 / 17 m like
 // FluxFluid v2 `sample_ifft_disp`) with Hyper's coastal sea shading ported
 // from hyper_land.wgsl: shoaling rollers, swash lips, capillary ripples,
 // screen-space refraction / reflection, crest SSS and the underwater view.

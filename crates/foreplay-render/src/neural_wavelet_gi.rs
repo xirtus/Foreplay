@@ -292,9 +292,18 @@ impl SparseWaveletGiVolume {
         let nx = grid_dims[0] as usize;
         let ny = grid_dims[1] as usize;
         let nz = grid_dims[2] as usize;
-        assert!(nx.is_power_of_two() && nx <= 256, "nx must be power of two <= 256");
-        assert!(ny.is_power_of_two() && ny <= 256, "ny must be power of two <= 256");
-        assert!(nz.is_power_of_two() && nz <= 256, "nz must be power of two <= 256");
+        assert!(
+            nx.is_power_of_two() && nx <= 256,
+            "nx must be power of two <= 256"
+        );
+        assert!(
+            ny.is_power_of_two() && ny <= 256,
+            "ny must be power of two <= 256"
+        );
+        assert!(
+            nz.is_power_of_two() && nz <= 256,
+            "nz must be power of two <= 256"
+        );
         let total_probes = nx * ny * nz;
         assert_eq!(
             dense_probes.len(),
@@ -374,15 +383,21 @@ impl SparseWaveletGiVolume {
         }
 
         // Gather all candidate RGB wavelet coefficients above threshold (always keep DC terms).
-        let mut candidates: Vec<WaveletShCoeff16> = Vec::with_capacity(max_coeffs.saturating_mul(4));
+        let mut candidates: Vec<WaveletShCoeff16> =
+            Vec::with_capacity(max_coeffs.saturating_mul(4));
         for kz in 0..nz {
             for ky in 0..ny {
                 for kx in 0..nx {
                     let idx = kz * (nx * ny) + ky * nx + kx;
                     let is_dc = kx == 0 && ky == 0 && kz == 0;
                     for (band, &rgb) in transformed[idx].iter().enumerate() {
-                        let entry =
-                            WaveletShCoeff16::new(kx as u32, ky as u32, kz as u32, band as u32, rgb);
+                        let entry = WaveletShCoeff16::new(
+                            kx as u32,
+                            ky as u32,
+                            kz as u32,
+                            band as u32,
+                            rgb,
+                        );
                         if is_dc || entry.energy_sq() >= energy_threshold {
                             candidates.push(entry);
                         }
@@ -1344,13 +1359,19 @@ mod tests {
                         bands: [
                             // Y_0^0: Ambient skylight + warm sunlit bounce + floor bounce - alcove roof
                             [
-                                (0.48 * sky_factor + 0.55 * window_lobe + 0.22 * floor_bounce
+                                (0.48 * sky_factor
+                                    + 0.55 * window_lobe
+                                    + 0.22 * floor_bounce
                                     + alcove_shadow * 0.8)
                                     .max(0.05),
-                                (0.56 * sky_factor + 0.44 * window_lobe + 0.16 * floor_bounce
+                                (0.56 * sky_factor
+                                    + 0.44 * window_lobe
+                                    + 0.16 * floor_bounce
                                     + alcove_shadow * 0.9)
                                     .max(0.05),
-                                (0.76 * sky_factor + 0.25 * window_lobe + 0.10 * floor_bounce
+                                (0.76 * sky_factor
+                                    + 0.25 * window_lobe
+                                    + 0.10 * floor_bounce
                                     + alcove_shadow * 1.1)
                                     .max(0.05),
                             ],
@@ -1383,7 +1404,10 @@ mod tests {
     #[test]
     fn chebyshev_brdf_64_byte_abi_and_energy_conservation() {
         assert_eq!(std::mem::size_of::<ChebyshevBrdf64>(), CHEBYSHEV_BRDF_BYTES);
-        assert_eq!(std::mem::size_of::<WaveletShCoeff16>(), WAVELET_SH_COEFF_BYTES);
+        assert_eq!(
+            std::mem::size_of::<WaveletShCoeff16>(),
+            WAVELET_SH_COEFF_BYTES
+        );
         assert_eq!(std::mem::size_of::<ShL1Probe>(), DENSE_SH_L1_PROBE_BYTES);
         assert_eq!(std::mem::size_of::<WaveletGiUniforms>() % 16, 0);
         assert_eq!(std::mem::size_of::<SurfaceSampleGpu>() % 16, 0);
@@ -1527,7 +1551,8 @@ mod tests {
                     let recon = volume.eval_probe_at_grid(x, y, z);
                     for b in 0..SH_L1_BANDS {
                         for c in 0..3 {
-                            max_err = max_err.max((dense[idx].bands[b][c] - recon.bands[b][c]).abs());
+                            max_err =
+                                max_err.max((dense[idx].bands[b][c] - recon.bands[b][c]).abs());
                         }
                     }
                 }
@@ -1674,7 +1699,12 @@ mod tests {
                 surfaces.push(SurfaceSampleGpu {
                     world_pos_brdf: [wx, wy, wz, brdf_idx as f32],
                     normal_pad: [n.x, n.y, n.z, 0.0],
-                    albedo_metallic: [0.35 + 0.45 * u, 0.40 + 0.35 * v, 0.45 + 0.30 * (1.0 - u), metallic],
+                    albedo_metallic: [
+                        0.35 + 0.45 * u,
+                        0.40 + 0.35 * v,
+                        0.45 + 0.30 * (1.0 - u),
+                        metallic,
+                    ],
                 });
             }
         }
@@ -1718,7 +1748,10 @@ mod tests {
             gpu.gpu_elapsed_ms,
         );
 
-        assert!(mean_luma > 0.05, "scene should produce non-trivial lit radiance");
+        assert!(
+            mean_luma > 0.05,
+            "scene should produce non-trivial lit radiance"
+        );
         assert!(
             max_err < 1e-4,
             "Metal GPU / CPU parity max_err={max_err} exceeded 1e-4"

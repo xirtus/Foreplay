@@ -1,0 +1,69 @@
+{
+  "gate": "G6 \u2014 Render / export",
+  "round": 46,
+  "attempted_at_utc": "2026-12-22T04:31:50Z",
+  "recorded_at_utc": "2026-12-22T04:40:00Z",
+  "result": "fail",
+  "signed": false,
+  "candidate_signed_receipt_issued": false,
+  "summary": "Round46 G6-4 re-audit: G6-4 PASS (all 15 not-matched claims classified: 4 CLOSED, 11 explicit ACCEPTED LIMITATION in G6-not-matched-reaudit.md). G6 remains FAIL \u2014 1 PASS / 3 FAIL: G6-1 (no complete fixed-rig 3-view\u00d74-state board/readout), G6-2 (no self-contained export fresh-process), G6-3 (no export\u2192fresh-import eval parity) unchanged. G5 remains 1/3, no G5 receipt change.",
+  "snapshot": {
+    "head": "9881e8d3f6371ff88b81dd490902a03c5d8b0847",
+    "head_message": "Round 45: G6 audit 0/4; hair geometry coverage and clip-pose evaluator",
+    "content_sha256": "a50458d11726af5cb9c918a7a6cce463a52a21835070b78baa6bd8a9544d13b2",
+    "computed_at_utc": "2026-12-22T04:35:52Z",
+    "files": 5137,
+    "total_bytes": 902715046,
+    "method": "git archive HEAD tree; docs/persona/gates excluded",
+    "digest_log": "docs/persona/gates/logs/G6-render-export-r46-tree-digest.txt",
+    "worktree_note": "HEAD 9881e8d3; 2 untracked unrelated files at snapshot (anatomy asset_bridge, continuum spawn docs)."
+  },
+  "bullets": [
+    {
+      "id": "G6-1",
+      "status": "fail",
+      "evidence": "Partial boards exist (mhpkg-visual-board.md: head/teeth/eye clay portraits, neutral full-character assembly, guide-only and all-MessyWavy follower diagnostics, textured head/body diagnostics, eye-refinement, G5 full-follower clay). No single fixed camera/light rig matrix of the complete assembled character (head+body+eyes+teeth+groom+outfit+material) at front, three-quarter and profile AND neutral/blink/jaw/turn with a truthful surface readout of every channel/texture/groom/cloth. G4-4 remains FAIL and G5 only 1/3; fallbacks are documented but the required final readout/matrix is absent. Earlier board documents say clay-only, missing textures/groom etc.",
+      "smallest_gap": "Render the fixed-rig 3-view \u00d7 4-state matrix for one complete assembled character and attach a truthful per-channel/texture/groom/cloth readout; label unresolved/partial and do not call it final until resolved."
+    },
+    {
+      "id": "G6-2",
+      "status": "fail",
+      "evidence": "crates/super-persona/src/program.rs export_character_document returns SuperPersonaExportReceipt {revision, canonical_digest, asset_ids} only after rights gate; tests (character_document_rights.rs) assert pure receipt/no bytes. No exporter materializes a package; g1_import_probe fresh process test only reopens saved project JSON and reserializes it; it is not a source-tree-free exported package. PersonaCookedPack::verify_zero_ue_eula_provenance is metadata/token validation (clean_room_verified, zero_ue_eula flags, license strings, digest format, forbidden-name scan), not a byte-level proof of zero UE-EULA/reference bytes in a distributable pack.",
+      "smallest_gap": "Implement a real export from a saved revision to a self-contained package; reopen in a new empty process with the original source tree unavailable and check geometry/evaluation/material digests; add byte-level reference-content audit and pack provenance."
+    },
+    {
+      "id": "G6-3",
+      "status": "fail",
+      "evidence": "No export\u2192fresh-import test compares evaluated hash, counts and capability report. Existing relocation tests (CharacterDocument::copy_history_to, resolve_scene_reference/read_scene_source) prove local document sidecars are hash-pinned/rejected on missing/tamper, but are document-folder relocations, not a complete export package roundtrip, and do not compare evaluated hash/count/capability. No full external-reference embedding/rejection proof for a distributable package.",
+      "smallest_gap": "Add export\u2192fresh-import roundtrip asserting equal evaluated hash, counts and capability report, and that all required external references are embedded or rejected."
+    },
+    {
+      "id": "G6-4",
+      "status": "pass",
+      "evidence": "Round46 line-by-line re-audit of mhpkg-visual-board.md lines1241-1265 (commit1ef2b16ea, 2026-12-21 06:56 CST) in G6-not-matched-reaudit.md: all 15 rows classified \u2014 4 CLOSED (raw-bind-pose, no body, guide-only groom, no authored color) and 11 explicit ACCEPTED LIMITATION (clay-only material, SRMF placeholder/teeth-eye pixels, no eye optics/occlusion, no cards/physics/textures, Messy seat, library tiles, all-parts overlap, no direct .mhpkg render, shape differences, optional missing). Accepted limitations do not waive G4-4/G5 failures and do not create a G6 final claim (G6-1/G6-2/G6-3 still fail).",
+      "smallest_gap": "None for G6-4 (re-audit/classification complete). Do not use accepted-limitation labels to claim a final G6 board while G6-1/G4-4/G5 remain FAIL."
+    }
+  ],
+  "pass_count": 1,
+  "partial_count": 0,
+  "fail_count": 3,
+  "gaps": [
+    "G6-1: no complete fixed-rig 3-view\u00d74-state board matrix/truthful readout.",
+    "G6-2: no self-contained export + fresh-process proof / metadata-only provenance.",
+    "G6-3: no export\u2192fresh-import evaluated parity roundtrip."
+  ],
+  "verification_limits": [
+    "Focused export test attempt was blocked by shared cargo lock >5 min and cancelled; no test result from this audit for export.",
+    "Evidence is checked-in code/docs/tests review; no heavy render/export suite was rerun. Snapshot HEAD 1237d72e clean tree; 20 unrelated dirty files excluded.",
+    "Round46 G6-4 only: docs/code review and classification; no new renders/tests; G5 monitor: round45 clip-pose evaluator not compiled, LOD Studio capture unverified, G5 still 1/3."
+  ],
+  "not_matched_reaudit": {
+    "file": "docs/persona/gates/G6-not-matched-reaudit.md",
+    "rows": 15,
+    "closed": 4,
+    "accepted_limitations": 11,
+    "unclassified": 0,
+    "old_list_commit": "1ef2b16ea",
+    "status": "G6-4 PASS (classification only; no G6 final claim)"
+  }
+}

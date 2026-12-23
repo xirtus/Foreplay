@@ -1,0 +1,76 @@
+{
+  "adapter": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+  "artifacts": [
+    {
+      "bytes": 188459,
+      "file": "capture-off.png",
+      "height": 256,
+      "role": "runtime off frame (attached, disabled) before on",
+      "sha256": "76d82f097ac19e86abd07aee90f5f118ac106e3f9099e5ee1bf40f648c8bb72e",
+      "width": 512
+    },
+    {
+      "bytes": 225215,
+      "file": "capture-on.png",
+      "height": 256,
+      "role": "runtime on frame, final trim frame",
+      "sha256": "f76aa46beeeea14a2d48b92d2c44d795b14e725bda999c25c02154c8c4f9da50",
+      "width": 512
+    },
+    {
+      "bytes": 187503,
+      "file": "capture-off-after.png",
+      "height": 256,
+      "role": "runtime off-after frame after disabling the trim quad",
+      "sha256": "4fbb6a7194413e7f59cd47ce9b559df4ae78ebc4107b144db06f0332daf9d4e6",
+      "width": 512
+    },
+    {
+      "bytes": 189554,
+      "file": "capture-off-control-on-tick.png",
+      "height": 256,
+      "role": "never-attached twin control on the final on tick",
+      "sha256": "fa90081361fbbc69d16f6bbdb17afe20033df32c5e356cb662821ac6cece1161",
+      "width": 512
+    },
+    {
+      "bytes": 199424,
+      "file": "capture-on-minus-off.png",
+      "height": 256,
+      "role": "sqrt-tonemapped abs(HDR(on) - HDR(control)) on the final on tick",
+      "sha256": "76de0aeff0559527dfcbf1ed6c675babc7cbc33b2f39e750cb4726308bb0ff61",
+      "width": 512
+    }
+  ],
+  "checks_passed": 12,
+  "checks_total": 12,
+  "date": "2026-12-21",
+  "format_version": 1,
+  "loader": {
+    "calls_in_main_sequence": 1,
+    "calls_including_replay": 2,
+    "load_wall_ms": 13325.689,
+    "manifest_sha256": "f5c169b5030337f25036ab73385a808340c5705a02b8188c16d011f68c21748e",
+    "verification": {
+      "dimension_checks": 336,
+      "files_checked": 336,
+      "total_bytes": 32290254
+    }
+  },
+  "receipt": {
+    "bytes": 40274,
+    "file": "receipt.json",
+    "sha256": "a2922c1c9d11977935ca7658e4effc18a913a6223e20e15a1c4142f994ebf376"
+  },
+  "schema": "foreplay.matsynth_trim_mip_tail_runtime_proof.manifest",
+  "selected_region": "trim_top_red_plaster_weathered",
+  "status": "pass",
+  "totals": {
+    "deterministic_replay": true,
+    "frames_on": 3,
+    "frames_recorded_control": 8,
+    "frames_recorded_main": 8,
+    "off_after_matches_control": true,
+    "on_frames_changed_vs_control": 3
+  }
+}

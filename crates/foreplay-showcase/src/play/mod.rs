@@ -32,8 +32,11 @@ pub mod weather_fx;
 pub mod audio;
 pub mod traffic;
 pub mod crowd;
+pub mod people;
+pub mod skin;
 pub mod flora;
 pub mod ragdoll;
+pub mod train;
 pub mod traverse;
 pub mod survival;
 pub mod host;
@@ -57,6 +60,10 @@ pub struct PlayInput {
     pub interact: bool,
     /// F: enter or leave a vehicle.
     pub vehicle: bool,
+    /// O: open or shut the car door, hood or lid at hand.
+    pub open: bool,
+    /// T: show what the enemies are thinking.
+    pub thoughts: bool,
     /// G: open the wingsuit in the air.
     pub wingsuit: bool,
     /// B: paddle out / pop up on a surfboard in the sea.
@@ -90,8 +97,6 @@ pub struct PlayInput {
 pub struct DynDraw {
     pub mesh: Arc<Mesh>,
     pub model: Mat4,
-    /// Skin `mesh` (a bind-pose mesh) on the GPU with these joints this frame.
-    pub skin: Option<crate::gpu_skin::SkinRef>,
 }
 
 /// Screen-space text (HUD, prompts, dialogue). Positions in 0..1 of the screen.
@@ -150,6 +155,8 @@ pub struct PlayFrame {
     pub env: crate::render::Env,
     /// Footprints, tyre ruts and skid marks pressed in this frame.
     pub ground_stamps: Vec<crate::render::GroundStamp>,
+    /// The veins under the player's living skin (the last ones stay on).
+    pub veins: Option<skin::VeinTable>,
 }
 
 /// An imported RGBA8 texture. The renderer keeps one GPU copy per `Arc`.
@@ -175,8 +182,6 @@ pub struct TexturedDraw {
     /// Surface wetness 0..1 (out of the sea, a ford, rain): darker porous
     /// albedo and a glossy water film. Fades as the thing dries.
     pub wet: f32,
-    /// Skin `mesh` (a bind-pose part) on the GPU with these joints this frame.
-    pub skin: Option<crate::gpu_skin::SkinRef>,
 }
 
 /// Root of the local SupraSurfer / j3games model folder (not in git: the

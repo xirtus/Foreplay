@@ -22,9 +22,7 @@ use serde::{Deserialize, Serialize};
 pub const LUMEN_RADIANCE_CLIPMAP_CASCADES: usize = 4;
 
 /// Canonical 6-axis orthonormal directions for `Lumen` `MeshCard` projections.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum LumenCardAxis {
     PosX = 0,
     NegX = 1,
@@ -213,7 +211,13 @@ impl LumenMeshCard {
     /// Intersect a ray `(origin, dir)` against this card's OBB and return `(hit_t, [u, v])`
     /// if the ray strikes the front-facing hemisphere (`dir · card_normal < 0.0`).
     #[must_use]
-    pub fn intersect_ray(&self, origin: Vec3, dir: Vec3, t_min: f32, t_max: f32) -> Option<(f32, [f32; 2])> {
+    pub fn intersect_ray(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        t_min: f32,
+        t_max: f32,
+    ) -> Option<(f32, [f32; 2])> {
         let n_dot_d = self.obb_axes[2].dot(dir);
         if n_dot_d >= -1e-5 {
             return None;
@@ -482,8 +486,8 @@ impl LumenSurfaceCacheAtlas {
                 continue;
             }
             for card in &self.cards {
-                let aligns_with_axis = card.axis == target_axis
-                    || card.obb_axes[2].dot(target_axis.normal()) > 0.707;
+                let aligns_with_axis =
+                    card.axis == target_axis || card.obb_axes[2].dot(target_axis.normal()) > 0.707;
                 if !aligns_with_axis {
                     continue;
                 }
@@ -546,7 +550,9 @@ impl LumenSurfaceCacheAtlas {
                             if dst_idx == src_card_idx {
                                 continue;
                             }
-                            if let Some((t, uv)) = dst_card.intersect_ray(world_p, ray_dir, 1e-3, best_t) {
+                            if let Some((t, uv)) =
+                                dst_card.intersect_ray(world_p, ray_dir, 1e-3, best_t)
+                            {
                                 best_t = t;
                                 best_rad = dst_card.sample_exiting_radiosity(uv);
                             }
@@ -644,7 +650,13 @@ impl LumenClipmapRadianceCache {
 
     /// World position of probe `(px, py, pz)` inside `cascade_idx`.
     #[must_use]
-    pub fn probe_world_position(&self, cascade_idx: usize, px: usize, py: usize, pz: usize) -> Vec3 {
+    pub fn probe_world_position(
+        &self,
+        cascade_idx: usize,
+        px: usize,
+        py: usize,
+        pz: usize,
+    ) -> Vec3 {
         let c = cascade_idx.min(LUMEN_RADIANCE_CLIPMAP_CASCADES - 1);
         let cell = self.cascade_cell_size(c);
         let half = ((self.grid_dim - 1) as f32) * 0.5;
@@ -693,7 +705,11 @@ impl LumenClipmapRadianceCache {
     }
 
     /// Update all probes across all 4 cascades by querying `atlas` over every octahedral texel.
-    pub fn update_from_surface_cache(&mut self, atlas: &LumenSurfaceCacheAtlas, temporal_blend: bool) {
+    pub fn update_from_surface_cache(
+        &mut self,
+        atlas: &LumenSurfaceCacheAtlas,
+        temporal_blend: bool,
+    ) {
         let g = self.grid_dim;
         let oct = self.probe_oct_res;
         let h = if temporal_blend { self.hysteresis } else { 0.0 };
@@ -839,9 +855,7 @@ impl LumenClipmapRadianceCache {
 // ============================================================================
 
 /// Page cache residency & dirty status mirroring UE 5.9 `VirtualShadowMaps`.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize,
-)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum VsmPageState {
     #[default]
     Unallocated,
@@ -878,7 +892,12 @@ pub struct VsmClipmapLevel {
 impl VsmClipmapLevel {
     /// Create a clipmap level with `virtual_grid_dim x virtual_grid_dim` virtual pages.
     #[must_use]
-    pub fn new(level_idx: u32, world_center: Vec3, page_world_size: f32, virtual_grid_dim: u32) -> Self {
+    pub fn new(
+        level_idx: u32,
+        world_center: Vec3,
+        page_world_size: f32,
+        virtual_grid_dim: u32,
+    ) -> Self {
         let dim = virtual_grid_dim.max(2);
         let count = (dim as usize) * (dim as usize);
         Self {
@@ -1508,7 +1527,10 @@ pub fn evaluate_marschner_hair_bsdf(
     };
     let cos_half_phi = (0.5 + 0.5 * cos_phi).max(0.0).sqrt();
 
-    let n_prime = (eta * eta - 1.0 + cos_theta_d * cos_theta_d).max(0.01).sqrt() / cos_theta_d;
+    let n_prime = (eta * eta - 1.0 + cos_theta_d * cos_theta_d)
+        .max(0.01)
+        .sqrt()
+        / cos_theta_d;
     let f0 = ((1.0 - eta) / (1.0 + eta)).powi(2);
     let schlick = |cos_x: f32| -> f32 {
         let c = (1.0 - cos_x.clamp(0.0, 1.0)).powi(5);
@@ -1759,13 +1781,7 @@ impl HeterogeneousVolumeGrid3D {
     pub fn sample_trilinear(&self, world_pos: Vec3) -> VolumeVoxel {
         let extent = (self.bounds_max - self.bounds_min).max(Vec3::splat(1e-5));
         let uvw = (world_pos - self.bounds_min) / extent;
-        if uvw.x < 0.0
-            || uvw.x > 1.0
-            || uvw.y < 0.0
-            || uvw.y > 1.0
-            || uvw.z < 0.0
-            || uvw.z > 1.0
-        {
+        if uvw.x < 0.0 || uvw.x > 1.0 || uvw.y < 0.0 || uvw.y > 1.0 || uvw.z < 0.0 || uvw.z > 1.0 {
             return VolumeVoxel::default();
         }
 
@@ -1867,9 +1883,14 @@ impl HeterogeneousVolumeGrid3D {
     ) -> VolumeRaymarchSample {
         let d = sanitize_unit_vec3(ray_dir, Vec3::Z);
         let l = sanitize_unit_vec3(light_dir, Vec3::Y);
-        let Some((t_enter, t_exit)) =
-            intersect_ray_aabb(ray_origin, d, self.bounds_min, self.bounds_max, 0.0, max_t.max(0.0))
-        else {
+        let Some((t_enter, t_exit)) = intersect_ray_aabb(
+            ray_origin,
+            d,
+            self.bounds_min,
+            self.bounds_max,
+            0.0,
+            max_t.max(0.0),
+        ) else {
             return VolumeRaymarchSample {
                 radiance: [0.0; 3],
                 transmittance: 1.0,
@@ -1948,9 +1969,14 @@ impl HeterogeneousVolumeGrid3D {
         extinction_coeff: f32,
         steps: u32,
     ) -> f32 {
-        let Some((t0, t1)) =
-            intersect_ray_aabb(origin, light_dir, self.bounds_min, self.bounds_max, 0.0, 1e4)
-        else {
+        let Some((t0, t1)) = intersect_ray_aabb(
+            origin,
+            light_dir,
+            self.bounds_min,
+            self.bounds_max,
+            0.0,
+            1e4,
+        ) else {
             return 1.0;
         };
         let span = (t1 - t0).max(0.0);
@@ -2132,9 +2158,7 @@ impl AvboitPixelAccumulator {
 }
 
 /// Hardware/software Variable Rate Shading tile rate (`#020`).
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize,
-)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum VrsTileRate {
     #[default]
     R1x1,
@@ -2630,9 +2654,21 @@ fn clamp_albedo_rgb(rgb: [f32; 3]) -> [f32; 3] {
 #[inline]
 fn sanitize_nonneg_rgb(rgb: [f32; 3]) -> [f32; 3] {
     [
-        if rgb[0].is_finite() { rgb[0].max(0.0) } else { 0.0 },
-        if rgb[1].is_finite() { rgb[1].max(0.0) } else { 0.0 },
-        if rgb[2].is_finite() { rgb[2].max(0.0) } else { 0.0 },
+        if rgb[0].is_finite() {
+            rgb[0].max(0.0)
+        } else {
+            0.0
+        },
+        if rgb[1].is_finite() {
+            rgb[1].max(0.0)
+        } else {
+            0.0
+        },
+        if rgb[2].is_finite() {
+            rgb[2].max(0.0)
+        } else {
+            0.0
+        },
     ]
 }
 
@@ -2752,7 +2788,10 @@ mod tests {
                 "decoded vector not unit length: {decoded:?}"
             );
             let err = (decoded - dir).length();
-            assert!(err < 1e-4, "roundtrip mismatch for {dir:?}: got {decoded:?} (err={err})");
+            assert!(
+                err < 1e-4,
+                "roundtrip mismatch for {dir:?}: got {decoded:?} (err={err})"
+            );
         }
 
         // Zero vector safely encodes/decodes to unit fallback without NaN.
@@ -2782,7 +2821,10 @@ mod tests {
                 let rj = atlas.cards[j].atlas_rect;
                 let overlap_x = ri[0] < rj[0] + rj[2] && rj[0] < ri[0] + ri[2];
                 let overlap_y = ri[1] < rj[1] + rj[3] && rj[1] < ri[1] + ri[3];
-                assert!(!(overlap_x && overlap_y), "cards {i} and {j} overlap: {ri:?} vs {rj:?}");
+                assert!(
+                    !(overlap_x && overlap_y),
+                    "cards {i} and {j} overlap: {ri:?} vs {rj:?}"
+                );
             }
         }
 
@@ -2799,8 +2841,14 @@ mod tests {
         let corner = Vec3::new(1.9, 1.9, 0.0);
         let sample_x = atlas.sample_surface_cache(corner, Vec3::NEG_X);
         let sample_y = atlas.sample_surface_cache(corner, Vec3::NEG_Y);
-        assert!(sample_x[0] > 2.5 && sample_x[1] < 1e-4, "expected red PosX card, got {sample_x:?}");
-        assert!(sample_y[1] > 2.5 && sample_y[0] < 1e-4, "expected green PosY card, got {sample_y:?}");
+        assert!(
+            sample_x[0] > 2.5 && sample_x[1] < 1e-4,
+            "expected red PosX card, got {sample_x:?}"
+        );
+        assert!(
+            sample_y[1] > 2.5 && sample_y[0] < 1e-4,
+            "expected green PosY card, got {sample_y:?}"
+        );
 
         let diagonal = atlas.sample_surface_cache(corner, Vec3::new(-1.0, -1.0, 0.0).normalize());
         assert!(
@@ -2839,7 +2887,10 @@ mod tests {
             floor_indirect_history.push(atlas.cards[3].indirect_irradiance[0][0]);
         }
 
-        assert!(floor_indirect_history[0] > 0.0, "bounce 1 must illuminate floor");
+        assert!(
+            floor_indirect_history[0] > 0.0,
+            "bounce 1 must illuminate floor"
+        );
         for i in 1..floor_indirect_history.len() {
             assert!(
                 floor_indirect_history[i] + 1e-6 >= floor_indirect_history[i - 1],
@@ -2924,10 +2975,8 @@ mod tests {
     #[test]
     fn vsm_receiver_footprint_marks_only_visible_pages_and_8x8_mask() {
         let mut vsm = VsmPageCacheManager::new(3, 4.0, 8, 32, Vec3::NEG_Y);
-        let stats = vsm.mark_receiver_footprint(&[
-            Vec3::new(0.2, 0.0, 0.2),
-            Vec3::new(3.8, 0.0, 3.8),
-        ]);
+        let stats =
+            vsm.mark_receiver_footprint(&[Vec3::new(0.2, 0.0, 0.2), Vec3::new(3.8, 0.0, 3.8)]);
         assert_eq!(stats.pages_allocated, 1);
         assert_eq!(vsm.physical_pool.allocated_count(), 1);
         assert_eq!(vsm.count_pages_in_state(VsmPageState::AllocatedDirty), 1);
@@ -2958,9 +3007,18 @@ mod tests {
         let ev = vsm.mark_receiver_footprint(&[Vec3::new(3.5, 0.0, 0.5)]);
         assert_eq!(ev.pages_evicted, 1);
         assert_eq!(vsm.physical_pool.allocated_count(), 3);
-        assert!(vsm.clipmap_levels[0].page_at_global(1, 0).is_none(), "LRU page (1,0) must be evicted");
-        assert!(vsm.clipmap_levels[0].page_at_global(0, 0).is_some(), "hot page (0,0) must survive");
-        assert!(vsm.clipmap_levels[0].page_at_global(3, 0).is_some(), "new page (3,0) must exist");
+        assert!(
+            vsm.clipmap_levels[0].page_at_global(1, 0).is_none(),
+            "LRU page (1,0) must be evicted"
+        );
+        assert!(
+            vsm.clipmap_levels[0].page_at_global(0, 0).is_some(),
+            "hot page (0,0) must survive"
+        );
+        assert!(
+            vsm.clipmap_levels[0].page_at_global(3, 0).is_some(),
+            "new page (3,0) must exist"
+        );
     }
 
     #[test]
@@ -3000,10 +3058,10 @@ mod tests {
 
         // Populate 4 static pages across the scene and commit them to CachedClean.
         let static_samples = [
-            right * 0.5 + up * 0.5,     // page (0, 0)
-            right * 2.5 + up * 0.5,     // page (1, 0)
+            right * 0.5 + up * 0.5,       // page (0, 0)
+            right * 2.5 + up * 0.5,       // page (1, 0)
             right * (-6.5) + up * (-6.5), // page (-4, -4)
-            right * 8.5 + up * 8.5,     // page (4, 4)
+            right * 8.5 + up * 8.5,       // page (4, 4)
         ];
         vsm.mark_receiver_footprint(&static_samples);
         assert_eq!(vsm.commit_rendered_dirty_pages(), 4);
@@ -3075,11 +3133,17 @@ mod tests {
 
         let r_at_peak = evaluate_marschner_hair_bsdf(&blonde, tangent, l_r_peak, v).r_lobe[0];
         let r_off_peak = evaluate_marschner_hair_bsdf(&blonde, tangent, l_off, v).r_lobe[0];
-        assert!(r_at_peak > r_off_peak, "R lobe must peak near -2*alpha shift");
+        assert!(
+            r_at_peak > r_off_peak,
+            "R lobe must peak near -2*alpha shift"
+        );
 
         let trt_at_peak = evaluate_marschner_hair_bsdf(&blonde, tangent, l_trt_peak, v).trt_lobe[0];
         let trt_off_peak = evaluate_marschner_hair_bsdf(&blonde, tangent, l_off, v).trt_lobe[0];
-        assert!(trt_at_peak > trt_off_peak, "TRT lobe must peak near +3*alpha shift");
+        assert!(
+            trt_at_peak > trt_off_peak,
+            "TRT lobe must peak near +3*alpha shift"
+        );
         // Blonde warm golden TRT: red channel > blue channel due to pheomelanin + blue absorption.
         let trt_rgb = evaluate_marschner_hair_bsdf(&blonde, tangent, l_trt_peak, v).trt_lobe;
         assert!(trt_rgb[0] > trt_rgb[2]);
@@ -3117,16 +3181,25 @@ mod tests {
         for qd in depths {
             let t = dom.sample_transmittance(qd, 0.0);
             assert!((0.0..=1.0).contains(&t), "transmittance out of [0,1]: {t}");
-            assert!(t <= prev_t + 1e-6, "DOM transmittance must decrease monotonically with depth");
+            assert!(
+                t <= prev_t + 1e-6,
+                "DOM transmittance must decrease monotonically with depth"
+            );
             prev_t = t;
         }
-        assert!(prev_t < 0.25, "thick hair layers must strongly attenuate deep shadow: {prev_t}");
+        assert!(
+            prev_t < 0.25,
+            "thick hair layers must strongly attenuate deep shadow: {prev_t}"
+        );
     }
 
     #[test]
     fn heterogeneous_volume_blackbody_and_hg_phase_behavior() {
         // Cold smoke emits zero blackbody radiation.
-        assert_eq!(HeterogeneousVolumeGrid3D::blackbody_emission_rgb(50.0), [0.0; 3]);
+        assert_eq!(
+            HeterogeneousVolumeGrid3D::blackbody_emission_rgb(50.0),
+            [0.0; 3]
+        );
 
         // Campfire (1600K) is strongly orange-red (R > G > B), while hot arc (6500K) is cool/balanced.
         let fire_1600 = HeterogeneousVolumeGrid3D::blackbody_emission_rgb(1600.0);
@@ -3188,8 +3261,8 @@ mod tests {
     #[test]
     fn avboit_pixel_accumulator_is_order_independent_across_permutations() {
         let fragments = [
-            (2.0_f32, [0.9, 0.1, 0.1, 0.45]),  // near red glass
-            (5.5_f32, [0.1, 0.8, 0.2, 0.35]),  // mid green smoke
+            (2.0_f32, [0.9, 0.1, 0.1, 0.45]),   // near red glass
+            (5.5_f32, [0.1, 0.8, 0.2, 0.35]),   // mid green smoke
             (12.0_f32, [0.2, 0.3, 0.95, 0.50]), // far blue spray
             (18.0_f32, [0.8, 0.7, 0.2, 0.25]),  // distant dust
         ];
@@ -3337,14 +3410,16 @@ mod tests {
         assert!(LUMEN_VSM_HAIR_VOLUMES_WGSL.contains("fn cs_lumen_vsm_hair_volumes"));
 
         let instance = wgpu::Instance::default();
-        let adapter_opt = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
-            force_fallback_adapter: false,
-            compatible_surface: None,
-            ..Default::default()
-        }));
+        let adapter_opt =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                force_fallback_adapter: false,
+                compatible_surface: None,
+                ..Default::default()
+            }));
         if let Ok(adapter) = adapter_opt {
-            let device_res = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()));
+            let device_res =
+                pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()));
             if let Ok((device, _queue)) = device_res {
                 let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
                 let _module = device.create_shader_module(wgpu::ShaderModuleDescriptor {

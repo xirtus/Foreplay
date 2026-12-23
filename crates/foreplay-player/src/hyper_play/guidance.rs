@@ -388,18 +388,28 @@ impl PlayState {
                 title,
                 format!(
                     "{} / {:.1}s remaining",
-                    if job.held.is_empty() { "Stay at station" } else { "E to collect output" },
+                    if job.held.is_empty() {
+                        "Stay at station"
+                    } else {
+                        "E to collect output"
+                    },
                     f64::from(job.ticks) / 120.
                 ),
             ));
         }
-        let bench = match self.menu { Menu::Craft(i) => i, _ => None };
+        let bench = match self.menu {
+            Menu::Craft(i) => i,
+            _ => None,
+        };
         if let Some((k, _)) = requirements(r)
             .into_iter()
             .find(|(k, n)| self.craft_bag(bench).count(k) < *n)
         {
             if self.station_stock(bench) && self.hero.bag.count(k) > 0 {
-                return Some(Guidance::new(title, format!("E outside to store {}", self.label(k))));
+                return Some(Guidance::new(
+                    title,
+                    format!("E outside to store {}", self.label(k)),
+                ));
             }
             let hint = self.source_hint(feet, title.clone(), |id| id == k, false);
             if let Some(i) = self.nearest(feet, |i, kind| {

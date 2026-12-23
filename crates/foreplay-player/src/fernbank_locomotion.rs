@@ -431,9 +431,8 @@ impl FernbankLocomotionExt {
             self.double_tap_ticks = 0;
         }
         if matches!(mode, Mode::Grounded | Mode::Swimming) {
-            self.climb_stamina =
-                (self.climb_stamina + CLIMB_STAMINA_REGEN_PER_SEC * LOCOMOTION_DT)
-                    .min(CLIMB_STAMINA_MAX);
+            self.climb_stamina = (self.climb_stamina + CLIMB_STAMINA_REGEN_PER_SEC * LOCOMOTION_DT)
+                .min(CLIMB_STAMINA_MAX);
         }
 
         // Ledge-Boost / Climb Assist: carry forward momentum cleanly upon finishing a vault.
@@ -452,8 +451,8 @@ impl FernbankLocomotionExt {
                 let t = f32::from(self.slide_ticks_remaining) / f32::from(SLIDE_DURATION_TICKS);
                 // Smoothstep ease-out curve from 1.0 -> 0.0.
                 let decay = t * t * (3.0 - 2.0 * t);
-                let target_speed = self.slide_base_speed * (0.72 + 0.28 * t)
-                    + SLIDE_BURST_SPEED * decay;
+                let target_speed =
+                    self.slide_base_speed * (0.72 + 0.28 * t) + SLIDE_BURST_SPEED * decay;
                 velocity.x = self.slide_dir[0] * target_speed;
                 velocity.z = self.slide_dir[1] * target_speed;
             } else {
@@ -477,11 +476,12 @@ impl FernbankLocomotionExt {
                 let pull_decel = 18.0 * pull_sin;
                 let excess = (self.wingsuit_airspeed - WINGSUIT_CRUISE_SPEED).max(0.0);
                 let aero_drag = 0.16 * excess;
-                let min_pull = if self.wingsuit_airspeed < WINGSUIT_CRUISE_SPEED && clamped_pitch <= 0.0 {
-                    2.5
-                } else {
-                    0.0
-                };
+                let min_pull =
+                    if self.wingsuit_airspeed < WINGSUIT_CRUISE_SPEED && clamped_pitch <= 0.0 {
+                        2.5
+                    } else {
+                        0.0
+                    };
 
                 self.wingsuit_airspeed = (self.wingsuit_airspeed
                     + (dive_accel + min_pull - pull_decel - aero_drag) * LOCOMOTION_DT)
@@ -514,8 +514,8 @@ impl FernbankLocomotionExt {
                     .try_normalize()
                     .unwrap_or(desired_dir);
 
-                let horiz_speed =
-                    (self.wingsuit_airspeed * clamped_pitch.cos().max(0.45)).min(WINGSUIT_MAX_SPEED);
+                let horiz_speed = (self.wingsuit_airspeed * clamped_pitch.cos().max(0.45))
+                    .min(WINGSUIT_MAX_SPEED);
                 velocity.x = steered_dir.x * horiz_speed;
                 velocity.y = vertical;
                 velocity.z = steered_dir.y * horiz_speed;
@@ -645,7 +645,10 @@ mod tests {
         }
         assert_eq!(loco.slide_ticks_remaining, 0);
         assert!(!loco.is_sliding());
-        assert!(prev_speed < entry_speed, "slide should finish below entry speed");
+        assert!(
+            prev_speed < entry_speed,
+            "slide should finish below entry speed"
+        );
     }
 
     #[test]
@@ -749,7 +752,10 @@ mod tests {
 
         let (vel_a, digest_a) = run_sequence();
         let (vel_b, digest_b) = run_sequence();
-        assert_eq!(vel_a.to_array().map(f32::to_bits), vel_b.to_array().map(f32::to_bits));
+        assert_eq!(
+            vel_a.to_array().map(f32::to_bits),
+            vel_b.to_array().map(f32::to_bits)
+        );
         assert_eq!(digest_a, digest_b);
 
         // Reset restores clean initial state & digest.

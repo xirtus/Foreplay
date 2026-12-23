@@ -1,0 +1,213 @@
+{
+  "schema": "foreplay.persona.gate-receipt/1",
+  "gate": "G0",
+  "gate_title": "Baseline, determinism and provenance",
+  "spec": "docs/persona/super-persona.md section 5, lines 631-641; section 7.1 line 859 (workspace MPL/GPL licence boundary test is part of G0)",
+  "round": 18,
+  "attempted_at_utc": "2026-12-21T08:27:14Z",
+  "recorded_at_utc": "2026-12-21T08:35:41Z",
+  "result": "pass",
+  "signed": false,
+  "candidate_signed_receipt_issued": true,
+  "summary": "Round 18 G0 PASS on the timestamped tree snapshot sha256 17eeb21f...5c6. All three G0 bullets pass: 274/0/7 on the required foreplay-persona all-targets command (library 252 passed of 259; mhpkg_mc_tina_reference 1 passed), absence tolerance passes with 31 explicit skips, and the round-17 bullet-3 gaps are closed by new schema goldens/unknown-version tests, a rights ledger/export gate with unknown-licence refusal, cache producer/input digest provenance, and refreshed deterministic licence-audit artifacts. This is a CANDIDATE signed receipt: it is unsigned; owner signature is still required. The worktree kept changing concurrently (metadata/docs, outside the foreplay-persona closure), so the receipt is bound to the 08:27:14Z snapshot digest, not a frozen checkout.",
+  "prior_attempt": {
+    "round": 17,
+    "result": "fail",
+    "failures": [
+      "no schema migration/golden tests",
+      "no rights-policy test or export gate",
+      "no cache producer/input digests",
+      "stale generated dependency audit/SBOM/report"
+    ]
+  },
+  "changes_this_round": {
+    "schema_goldens": [
+      "crates/super-persona/tests/schema_golden.rs (new, 4 tests)",
+      "crates/super-persona/tests/character_document.rs (+1 test)"
+    ],
+    "rights_policy": [
+      "crates/super-persona/src/rights.rs (new RightsLedger, RightsPolicy, gate, records, errors)",
+      "crates/super-persona/src/lib.rs (module + re-exports)",
+      "crates/super-persona/tests/rights_policy.rs (new, 3 tests)"
+    ],
+    "cache_provenance": [
+      "crates/foreplay-persona/src/garment_cloth.rs (CacheProvenance + GarmentBakeCache.provenance fields + test)",
+      "crates/foreplay-persona/src/lib.rs (re-export CacheProvenance)",
+      "crates/foreplay-assets/src/persona_pack.rs (serialize provenance in FPPERS01; PERSONA_PACK_VERSION 1 -> 2)"
+    ],
+    "audit_refresh": [
+      "docs/persona/super-persona-release-dependency-audit.json (metadata_bytes_sha256 refreshed after 2 new test targets)",
+      "docs/persona/super-persona-release-sbom.cdx.json and docs/persona/super-persona-release-dependency-licenses.md regenerated unchanged in content"
+    ]
+  },
+  "named_tree": {
+    "repo_path": "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine",
+    "head_commit": "91bbef3eb2801a25c83372c7dd6dba5454c0a246",
+    "head_tree": "25924440ba4cc77552f8f4a483201af1369972a7",
+    "branch": "gemini-wip-2026-12-17",
+    "head_commit_date": "2026-12-17T09:24:30-06:00",
+    "head_subject": "feat(fluid): Wave R15 (v35) 3D arc-length falls, clear Poseidon pool & sunlit vapor polish",
+    "worktree_dirty": true,
+    "frozen": false,
+    "tracked_modified_at_start": 274,
+    "snapshot_under_test": {
+      "computed_at_utc": "2026-12-21T08:27:14Z",
+      "sha256": "17eeb21fcad2fed7020917d0d13d581cc81742349db00bfd79a3c461d5ac75c6",
+      "paths": 4002,
+      "files": 3983,
+      "missing": 19,
+      "total_bytes": 671309595
+    },
+    "snapshot_after_all_runs": {
+      "computed_at_utc": "2026-12-21T08:34:52Z",
+      "confirmed_unchanged_at_utc": "2026-12-21T08:35:41Z",
+      "sha256": "746cdaa28bba1b7ca8baaf259007bbedfae48470b20fd78f748eede3eec38ed0",
+      "paths": 3972,
+      "files": 3952,
+      "missing": 20,
+      "total_bytes": 670652914
+    },
+    "digest_algorithm": "sha256 over sorted bytes entries 'F\\0path\\0sha256hex(content)\\n' for files and 'missing\\0path\\n' for index paths missing on disk; all tracked + untracked non-ignored paths, excluding docs/persona/gates/**",
+    "digest_logs": [
+      "docs/persona/gates/logs/G0-r18-source-tree-digest-pre.txt",
+      "docs/persona/gates/logs/G0-r18-source-tree-digest-post.txt"
+    ],
+    "concurrency_note": "The worktree was edited by other agents during the attempt (render example + face/hair/ANSUR docs and scripts, and super-persona-status). The digest moved from 17eeb21f... to 746cdaa2..., including 30 untracked non-gate paths disappearing. No file in foreplay-persona, super-persona, foreplay-assets, Cargo.lock or the foreplay-persona dependency closure was on the changed list. The receipt binds the executed evidence to the 08:27:14Z snapshot; it is not a frozen-checkout claim.",
+    "cargo_lock_sha256": "fa120d91dd57137e8a89b2f76ff8239b2c9f77dca5e5154833469ebaebfddc88"
+  },
+  "environment": {
+    "os": "macOS 27.0.1 (build 26A434)",
+    "kernel": "Darwin 27.0.0; root:xnu-13432.1.9~1/RELEASE_ARM64_T8142 arm64",
+    "arch": "arm64",
+    "host_target": "aarch64-apple-darwin",
+    "hardware": {
+      "model": "MacBook Pro",
+      "model_identifier": "Mac17,2",
+      "chip": "Apple M5",
+      "cpu_cores": 10,
+      "cpu_cores_detail": "4 Super and 6 Efficiency",
+      "memory_bytes": 17179869184
+    },
+    "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)",
+    "cargo": "cargo 1.96.0 (30a34c682 2026-05-25)",
+    "rustup": "rustup 1.29.2 (d8c92c676 2026-10-21)",
+    "llvm": "22.1.2",
+    "profile": "cargo test default dev profile (debug); shared workspace target/",
+    "env_log": "docs/persona/gates/logs/G0-env-20261221T0805Z.txt"
+  },
+  "bullets": [
+    {
+      "id": "G0-1",
+      "requirement": "cargo test --locked -q -p foreplay-persona --all-targets still passes at least the 119 recorded library tests plus the mhpkg_mc_tina_reference integration gate; no tests are deleted/ignored to make it green.",
+      "status": "pass",
+      "command": "cargo test --locked -q -p foreplay-persona --all-targets",
+      "run_id": "G0-r18-main-20261221T0827Z",
+      "exit_code": 0,
+      "wall_seconds": 57.38,
+      "counts": {
+        "listed_total": 281,
+        "passed_total": 274,
+        "failed_total": 0,
+        "ignored_total": 7,
+        "library": {"listed": 259, "passed": 252, "failed": 0, "ignored": 7},
+        "integration_targets": [
+          {"name": "ansur_ii_landmark_probe", "tests": 3, "passed": 3, "ignored": 0, "seconds": 0.01},
+          {"name": "ansur_ii_validation_probe", "tests": 4, "passed": 4, "ignored": 0, "seconds": 0.0},
+          {"name": "humanoit_project", "tests": 7, "passed": 7, "ignored": 0, "seconds": 0.0},
+          {"name": "mhpkg_mc_tina_reference", "tests": 1, "passed": 1, "ignored": 0, "seconds": 1.16},
+          {"name": "mhr_identity_parity_probe", "tests": 3, "passed": 3, "ignored": 0, "seconds": 0.0},
+          {"name": "mhr_static_parity", "tests": 2, "passed": 2, "ignored": 0, "seconds": 0.0},
+          {"name": "provider_jobs", "tests": 2, "passed": 2, "ignored": 0, "seconds": 0.0}
+        ],
+        "examples_with_zero_tests": 13
+      },
+      "checks": [
+        "library 252 passed >= 119; 259 listed, 7 pre-existing #[ignore] tests skipped",
+        "mhpkg_mc_tina_reference ran with the local fixture present and passed in 1.16 s",
+        "no test deleted or newly ignored; tests added only (1 new lib test this round)",
+        "new cache provenance test included as garment_cloth::tests::bake_cache_reports_producer_and_input_digests (pass)"
+      ],
+      "log": "docs/persona/gates/logs/G0-r18-main-20261221T0827Z.log"
+    },
+    {
+      "id": "G0-2",
+      "requirement": "A fresh checkout without ignored reference packages passes the suite with explicit skips; the test does not fail merely because unlicensed content is absent.",
+      "status": "pass",
+      "method": "At 08:34:46Z the same 9 ignored fixture paths as round 17 (5 MC Tina/example look/inspection JSONs, MC Tina DNA dir, two MHR starter GLBs, mc_tina.mhpkg) were temporarily renamed to *.g0-absent; the full suite ran; an EXIT trap restored all 9 (verified). lsof showed no holders before the hide.",
+      "run_id": "G0-r18-absent-full-20261221T0834Z",
+      "command": "cargo test --locked -q -p foreplay-persona --all-targets -- --nocapture (fixtures hidden via G0-r18-absent-hide.sh)",
+      "exit_code": 0,
+      "wall_seconds": 1.04,
+      "counts": {"listed_total": 281, "passed_total": 274, "failed_total": 0, "ignored_total": 7,
+                 "library": {"listed": 259, "passed": 252, "failed": 0, "ignored": 7}},
+      "explicit_skip_lines": 31,
+      "skip_excerpt": "skipping MC Tina reference gate: local mc_tina.mhpkg is not present",
+      "log": "docs/persona/gates/logs/G0-r18-absent-full-20261221T0834Z.log",
+      "script": "docs/persona/gates/logs/G0-r18-absent-hide.sh"
+    },
+    {
+      "id": "G0-3",
+      "requirement": "`schema` roundtrip/migration goldens and a rights-policy test pass; unknown license => no redistributable export. All cache builds report producer and input digests.",
+      "status": "pass",
+      "checks": [
+        {
+          "check": "schema roundtrip/migration goldens",
+          "status": "pass",
+          "detail": "New schema_golden.rs pins SUPER_PERSONA_PROJECT_SCHEMA == 'foreplay.super-persona/1' and CHARACTER_DOCUMENT_SCHEMA == 'foreplay.persona.character/1'; pins project pretty-JSON sha256 6885a383cccddbd2c1857d7b160cdfe4512d60af8ff1af02d9c322fa53943679 and CharacterDocument JSON sha256 87a29d3ed941e98c6450c177dc6b75d706b7949e7e59502316f8fc85e24021c8; refuses /0, /2, /999 and foreign tags for both (UnsupportedSchema / CharacterDocumentError::Schema); and proves additive v1 fields reopen with serde defaults. v1 is the first published version, so there is no older version transform: the migration test asserts unknown versions are refused rather than silently migrated. Targeted command (--test schema_golden --test rights_policy --test character_document) passed 17 tests; full super-persona suite passed 62/0/1."
+        },
+        {
+          "check": "rights-policy test + unknown license => no redistributable export",
+          "status": "pass",
+          "detail": "New crates/super-persona/src/rights.rs: RightsLedger/RightsRecord + RightsPolicy::gate_redistributable_export returns a RedistributableExport only when every asset has a known license id and Redistributable class. Unknown/None/blank license ids return RightsPolicyError::UnknownLicense even if redistribution claims Redistributable; UserProjectOnly/Unknown return NotRedistributable. rights_policy.rs has 3 tests. This is a standalone policy gate; no other Super Persona export path exists to bypass it."
+        },
+        {
+          "check": "cache producer + input digests",
+          "status": "pass",
+          "detail": "GarmentBakeCache now has pub provenance: CacheProvenance { producer, producer_digest, input_digests } (serde default for old JSON). GarmentBakeCache::new records producer foreplay-persona@<version>, producer_digest = sha256(producer), and sha256 digests of the rest-position bytes and frame-rate bytes. Test garment_cloth::tests::bake_cache_reports_producer_and_input_digests asserts values, determinism, input sensitivity, JSON roundtrip and legacy default. FPPERS01 pack codec writes/reads the provenance and PERSONA_PACK_VERSION is now 2."
+        },
+        {
+          "check": "verify_workspace_mpl_gpl_license_boundary (G0 per section 7.1)",
+          "status": "pass",
+          "detail": "cargo test --locked -q -p foreplay-verifier --lib verify_workspace_mpl_gpl_license_boundary -- --nocapture: 1 passed, 0 failed, 143 filtered out, test 0.01 s, wall 81.70 s. Run G0-r18-license-boundary-20261221T0833Z."
+        },
+        {
+          "check": "dependency audit / SBOM freshness",
+          "status": "pass",
+          "detail": "After adding 2 super-persona test targets, cargo metadata changed metadata_bytes_sha256, so --check flagged the audit JSON stale (SBOM/markdown unchanged); regenerated deterministically with --write, then --check = 'dependency audit/SBOM up to date (3 files)', exit 0. Python tests 18/18 OK. Run G0-r18-audit-refresh-20261221T0829Z and G0-r18-rights-python-after-refresh-20261221T0829Z."
+        }
+      ],
+      "evidence_logs": [
+        "docs/persona/gates/logs/G0-r18-super-persona-20261221T0829Z.log",
+        "docs/persona/gates/logs/G0-r18-rights-python-20261221T0827Z.log (pre-refresh stale, expected)",
+        "docs/persona/gates/logs/G0-r18-audit-refresh-20261221T0829Z.log",
+        "docs/persona/gates/logs/G0-r18-rights-python-after-refresh-20261221T0829Z.log",
+        "docs/persona/gates/logs/G0-r18-license-boundary-20261221T0833Z.log",
+        "docs/persona/gates/logs/G0-r18-assets-lib-20261221T0835Z.log"
+      ]
+    }
+  ],
+  "runs": [
+    {"run_id": "G0-r18-main-20261221T0827Z", "command": "cargo test --locked -q -p foreplay-persona --all-targets", "started_utc": "2026-12-21T08:27:19Z", "ended_utc": "2026-12-21T08:28:16Z", "wall_seconds": 57.38, "exit_code": 0, "result": "274 passed, 0 failed, 7 ignored; lib 252/7 of 259; mhpkg_mc_tina_reference 1 passed (1.16 s)", "log": "docs/persona/gates/logs/G0-r18-main-20261221T0827Z.log"},
+    {"run_id": "G0-r18-super-persona-20261221T0829Z", "command": "cargo test --locked -q -p super-persona --all-targets", "started_utc": "2026-12-21T08:28:26Z", "ended_utc": "2026-12-21T08:33:13Z", "wall_seconds": 287.19, "exit_code": 0, "result": "62 passed, 0 failed, 1 ignored", "log": "docs/persona/gates/logs/G0-r18-super-persona-20261221T0829Z.log"},
+    {"run_id": "G0-r18-audit-refresh-20261221T0829Z", "command": "python3 -B scripts/audit_super_persona_dependency_licenses.py --write && --check", "started_utc": "2026-12-21T08:28:29Z", "ended_utc": "2026-12-21T08:28:30Z", "exit_code": 0, "result": "wrote 3 files; check: dependency audit/SBOM up to date (3 files)", "log": "docs/persona/gates/logs/G0-r18-audit-refresh-20261221T0829Z.log"},
+    {"run_id": "G0-r18-rights-python-after-refresh-20261221T0829Z", "command": "cd scripts && python3 -m unittest -v test_verify_super_persona_release_clearance test_audit_super_persona_dependency_licenses", "started_utc": "2026-12-21T08:28:32Z", "ended_utc": "2026-12-21T08:28:34Z", "wall_seconds": 1.10, "exit_code": 0, "result": "18 tests, OK", "log": "docs/persona/gates/logs/G0-r18-rights-python-after-refresh-20261221T0829Z.log"},
+    {"run_id": "G0-r18-license-boundary-20261221T0833Z", "command": "cargo test --locked -q -p foreplay-verifier --lib verify_workspace_mpl_gpl_license_boundary -- --nocapture", "started_utc": "2026-12-21T08:33:19Z", "ended_utc": "2026-12-21T08:34:41Z", "wall_seconds": 81.70, "exit_code": 0, "result": "1 passed, 0 failed, 143 filtered out", "log": "docs/persona/gates/logs/G0-r18-license-boundary-20261221T0833Z.log"},
+    {"run_id": "G0-r18-absent-full-20261221T0834Z", "command": "cargo test --locked -q -p foreplay-persona --all-targets -- --nocapture with 9 fixtures hidden/restored", "started_utc": "2026-12-21T08:34:46Z", "ended_utc": "2026-12-21T08:34:47Z", "wall_seconds": 1.04, "exit_code": 0, "result": "274 passed, 0 failed, 7 ignored; 31 explicit skipping lines", "log": "docs/persona/gates/logs/G0-r18-absent-full-20261221T0834Z.log"},
+    {"run_id": "G0-r18-assets-lib-20261221T0835Z", "command": "cargo test --locked -q -p foreplay-assets --lib", "started_utc": "2026-12-21T08:35:15Z", "ended_utc": "2026-12-21T08:35:16Z", "wall_seconds": 0.29, "exit_code": 0, "result": "86 passed, 0 failed, 0 ignored (covers FPPERS01 v2 codec roundtrip)", "log": "docs/persona/gates/logs/G0-r18-assets-lib-20261221T0835Z.log"}
+  ],
+  "scope_notes": [
+    "v1 is the first published project/CharacterDocument schema version; there is no older version transform. Migration evidence is therefore explicit refusal of unknown versions plus additive optional-field defaulting (holds for both documents).",
+    "The rights ledger is a minimal standalone policy module with an export gate; it is not wired into a full Super Persona export pipeline and is not a legal clearance.",
+    "Cache provenance covers GarmentBakeCache, the only derived cache type in foreplay-persona. The provider-HTTP response cache was not changed.",
+    "PERSONA_PACK_VERSION was bumped 1 -> 2 because FPPERS01 now carries the garment-cache provenance fields; v1 pack bytes are explicitly rejected as unsupported.",
+    "The worktree was not frozen: concurrent non-closure edits moved the digest from the 08:27:14Z snapshot to 746cdaa2... by 08:34:52Z. The gate PASS applies to the named snapshot digest 17eeb21f...; owner acceptance of that timestamped snapshot is required."
+  ],
+  "owner_signature": {
+    "required": true,
+    "present": false,
+    "candidate_receipt_id": "G0-r18-20261221T0835Z",
+    "binding_tree_snapshot_sha256": "17eeb21fcad2fed7020917d0d13d581cc81742349db00bfd79a3c461d5ac75c6",
+    "what_owner_signature_would_attest": "The owner accepts this G0 receipt for the named snapshot digest and the recorded command/log evidence, including the non-frozen-tree qualification. Signing is the owner's act, not the gate runner's; this JSON is not a signature.",
+    "legal_clearance": false
+  }
+}

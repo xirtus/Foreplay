@@ -864,8 +864,8 @@ pub fn solve_foot_contact_ik(input: &FootIkInput, sdf: &dyn SdfContactQuery) -> 
     let cos_hip_offset = ((l1 * l1 + dist * dist - l2 * l2) / (2.0 * l1 * dist)).clamp(-1.0, 1.0);
     let hip_offset_rad = cos_hip_offset.acos();
 
-    let fwd = Vec3::new(input.character_forward.x, 0.0, input.character_forward.z)
-        .normalize_or_zero();
+    let fwd =
+        Vec3::new(input.character_forward.x, 0.0, input.character_forward.z).normalize_or_zero();
     let fwd = if fwd.length_squared() > 1e-6 {
         fwd
     } else {
@@ -888,8 +888,8 @@ pub fn solve_foot_contact_ik(input: &FootIkInput, sdf: &dyn SdfContactQuery) -> 
     let slope_fwd = surface_normal.dot(fwd);
     let slope_right = surface_normal.dot(right);
     let slope_up = surface_normal.y.max(0.15);
-    let ankle_pitch_rad = (-slope_fwd.atan2(slope_up))
-        .clamp(-input.max_ankle_align_rad, input.max_ankle_align_rad);
+    let ankle_pitch_rad =
+        (-slope_fwd.atan2(slope_up)).clamp(-input.max_ankle_align_rad, input.max_ankle_align_rad);
     let ankle_roll_rad =
         (slope_right.atan2(slope_up)).clamp(-input.max_ankle_align_rad, input.max_ankle_align_rad);
 
@@ -898,9 +898,8 @@ pub fn solve_foot_contact_ik(input: &FootIkInput, sdf: &dyn SdfContactQuery) -> 
     let thigh_pitch = leg_pitch_from_down - hip_offset_rad;
     let thigh_local_rotation = Quat::from_rotation_x(thigh_pitch);
     let shin_local_rotation = Quat::from_rotation_x(knee_bend_rad);
-    let foot_local_rotation =
-        Quat::from_rotation_x(ankle_pitch_rad - thigh_pitch - knee_bend_rad)
-            * Quat::from_rotation_z(ankle_roll_rad);
+    let foot_local_rotation = Quat::from_rotation_x(ankle_pitch_rad - thigh_pitch - knee_bend_rad)
+        * Quat::from_rotation_z(ankle_roll_rad);
 
     FootIkSolution {
         planted_foot_pos: foot_pos,
@@ -1220,7 +1219,8 @@ impl ActiveRagdollRig {
         }
         let total_mass = Self::total_mass_kg();
         let delta_v = impulse / total_mass;
-        self.root_velocity = clamp_vec3_length(self.root_velocity + delta_v, MAX_LINEAR_VELOCITY_MPS);
+        self.root_velocity =
+            clamp_vec3_length(self.root_velocity + delta_v, MAX_LINEAR_VELOCITY_MPS);
 
         // Induce rotational kick on the struck segment and Pelvis from lever arm.
         let idx = struck_segment.index();
@@ -1299,7 +1299,12 @@ impl ActiveRagdollRig {
         self.gait_phase = (self.gait_phase + phase_rate * dt).rem_euclid(1.0);
 
         // Sample ground height directly under the pelvis.
-        let ground_y = sample_surface_y(self.root_position.x, self.root_position.z, self.root_position.y, sdf);
+        let ground_y = sample_surface_y(
+            self.root_position.x,
+            self.root_position.z,
+            self.root_position.y,
+            sdf,
+        );
 
         // 1. Update Capture-Point balance & stumble state machine.
         let (com_pos, com_vel) = self.compute_com();
@@ -1409,23 +1414,23 @@ impl ActiveRagdollRig {
             };
             self.blended_target_rotations[HumanoidSegment::LeftThigh.index()] = self
                 .blended_target_rotations[HumanoidSegment::LeftThigh.index()]
-                .slerp(left_ik.thigh_local_rotation, ik_weight);
+            .slerp(left_ik.thigh_local_rotation, ik_weight);
             self.blended_target_rotations[HumanoidSegment::LeftShin.index()] = self
                 .blended_target_rotations[HumanoidSegment::LeftShin.index()]
-                .slerp(left_ik.shin_local_rotation, ik_weight);
+            .slerp(left_ik.shin_local_rotation, ik_weight);
             self.blended_target_rotations[HumanoidSegment::LeftFoot.index()] = self
                 .blended_target_rotations[HumanoidSegment::LeftFoot.index()]
-                .slerp(left_ik.foot_local_rotation, ik_weight);
+            .slerp(left_ik.foot_local_rotation, ik_weight);
 
             self.blended_target_rotations[HumanoidSegment::RightThigh.index()] = self
                 .blended_target_rotations[HumanoidSegment::RightThigh.index()]
-                .slerp(right_ik.thigh_local_rotation, ik_weight);
+            .slerp(right_ik.thigh_local_rotation, ik_weight);
             self.blended_target_rotations[HumanoidSegment::RightShin.index()] = self
                 .blended_target_rotations[HumanoidSegment::RightShin.index()]
-                .slerp(right_ik.shin_local_rotation, ik_weight);
+            .slerp(right_ik.shin_local_rotation, ik_weight);
             self.blended_target_rotations[HumanoidSegment::RightFoot.index()] = self
                 .blended_target_rotations[HumanoidSegment::RightFoot.index()]
-                .slerp(right_ik.foot_local_rotation, ik_weight);
+            .slerp(right_ik.foot_local_rotation, ik_weight);
         }
 
         // 5. Step all 14 PD-torque joint actuators deterministically.
@@ -1459,7 +1464,8 @@ impl ActiveRagdollRig {
         match self.balance.state {
             LocomotionBalanceState::Balanced => {
                 // Smooth PD horizontal velocity tracking + vertical height spring.
-                let accel_xz = (desired_xz - Vec3::new(self.root_velocity.x, 0.0, self.root_velocity.z)) * 9.0;
+                let accel_xz =
+                    (desired_xz - Vec3::new(self.root_velocity.x, 0.0, self.root_velocity.z)) * 9.0;
                 self.root_velocity.x += accel_xz.x * dt;
                 self.root_velocity.z += accel_xz.z * dt;
 
@@ -1473,10 +1479,14 @@ impl ActiveRagdollRig {
                 // Keep feet tracking under hips during normal locomotion.
                 let left_nominal = self.root_position - right * 0.11;
                 let right_nominal = self.root_position + right * 0.11;
-                self.left_foot_world.x += (left_nominal.x - self.left_foot_world.x) * (12.0 * dt).min(1.0);
-                self.left_foot_world.z += (left_nominal.z - self.left_foot_world.z) * (12.0 * dt).min(1.0);
-                self.right_foot_world.x += (right_nominal.x - self.right_foot_world.x) * (12.0 * dt).min(1.0);
-                self.right_foot_world.z += (right_nominal.z - self.right_foot_world.z) * (12.0 * dt).min(1.0);
+                self.left_foot_world.x +=
+                    (left_nominal.x - self.left_foot_world.x) * (12.0 * dt).min(1.0);
+                self.left_foot_world.z +=
+                    (left_nominal.z - self.left_foot_world.z) * (12.0 * dt).min(1.0);
+                self.right_foot_world.x +=
+                    (right_nominal.x - self.right_foot_world.x) * (12.0 * dt).min(1.0);
+                self.right_foot_world.z +=
+                    (right_nominal.z - self.right_foot_world.z) * (12.0 * dt).min(1.0);
                 self.left_foot_planted = true;
                 self.right_foot_planted = true;
             }
@@ -1507,7 +1517,8 @@ impl ActiveRagdollRig {
                 } else {
                     3.2
                 };
-                let vel_err_xz = desired_xz - Vec3::new(self.root_velocity.x, 0.0, self.root_velocity.z);
+                let vel_err_xz =
+                    desired_xz - Vec3::new(self.root_velocity.x, 0.0, self.root_velocity.z);
                 self.root_velocity.x += vel_err_xz.x * brake * dt;
                 self.root_velocity.z += vel_err_xz.z * brake * dt;
 
@@ -1541,7 +1552,8 @@ impl ActiveRagdollRig {
                     // Coulomb-style ground friction brings sliding ragdoll smoothly to rest.
                     let tangent_vel = self.root_velocity - n * self.root_velocity.dot(n);
                     let friction_decay = (-7.5 * dt).exp();
-                    self.root_velocity = n * self.root_velocity.dot(n) + tangent_vel * friction_decay;
+                    self.root_velocity =
+                        n * self.root_velocity.dot(n) + tangent_vel * friction_decay;
                 }
 
                 // Keep feet trailing pelvis on ground.
@@ -1572,10 +1584,14 @@ impl ActiveRagdollRig {
                 // Plant feet neatly beneath pelvis as character rises.
                 let left_nominal = self.root_position - right * 0.11;
                 let right_nominal = self.root_position + right * 0.11;
-                self.left_foot_world.x += (left_nominal.x - self.left_foot_world.x) * (8.0 * dt).min(1.0);
-                self.left_foot_world.z += (left_nominal.z - self.left_foot_world.z) * (8.0 * dt).min(1.0);
-                self.right_foot_world.x += (right_nominal.x - self.right_foot_world.x) * (8.0 * dt).min(1.0);
-                self.right_foot_world.z += (right_nominal.z - self.right_foot_world.z) * (8.0 * dt).min(1.0);
+                self.left_foot_world.x +=
+                    (left_nominal.x - self.left_foot_world.x) * (8.0 * dt).min(1.0);
+                self.left_foot_world.z +=
+                    (left_nominal.z - self.left_foot_world.z) * (8.0 * dt).min(1.0);
+                self.right_foot_world.x +=
+                    (right_nominal.x - self.right_foot_world.x) * (8.0 * dt).min(1.0);
+                self.right_foot_world.z +=
+                    (right_nominal.z - self.right_foot_world.z) * (8.0 * dt).min(1.0);
             }
         }
 
@@ -1949,7 +1965,10 @@ mod tests {
             rig_b.state_digest(),
             "bit-exact 120 Hz determinism violated across identical rigs"
         );
-        assert_eq!(rig_a.root_position.to_array().map(f32::to_bits), rig_b.root_position.to_array().map(f32::to_bits));
+        assert_eq!(
+            rig_a.root_position.to_array().map(f32::to_bits),
+            rig_b.root_position.to_array().map(f32::to_bits)
+        );
         assert_eq!(rig_a.balance.state, rig_b.balance.state);
     }
 }

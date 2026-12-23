@@ -1,16 +1,55 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/foreplay-rumple",
+    "crates/foreplay-drape",
+    "crates/foreplay-tryst",
+    "crates/foreplay-colossus",
+    "crates/foreplay-flame",
+    "crates/foreplay-veil",
+    "crates/foreplay-tableau",
     "crates/foreplay-ir",
     "crates/foreplay-assets",
     "crates/foreplay-core",
+    "crates/foreplay-persona",
+    "crates/foreplay-face-studio",
+    "crates/super-persona",
     "crates/foreplay-abilities",
     "crates/foreplay-ai",
     "crates/foreplay-rpg",
     "crates/foreplay-sim",
     "crates/foreplay-fps",
+    "crates/foreplay-gameplay",
+    "crates/foreplay-flora",
     "crates/foreplay-platform",
     "crates/foreplay-render",
+    "crates/foreplay-anatomy",
+    "crates/foreplay-people",
+    "crates/foreplay-skate",
+    "crates/foreplay-skin",
+    "crates/foreplay-gnm",
+    "crates/foreplay-eyes",
+    "crates/foreplay-motion",
+    "crates/foreplay-rehearsal",
+    "crates/foreplay-terrain",
+    "crates/foreplay-lattice",
+    "crates/foreplay-tessera-scatter",
+    "crates/foreplay-caves",
+    "crates/foreplay-iguazu",
+    "crates/foreplay-ground",
+    "crates/foreplay-quarry",
+    "crates/foreplay-crumple",
+    "crates/foreplay-metro",
+    "crates/foreplay-eris",
+    "crates/foreplay-rail",
+    "crates/foreplay-snow",
+    "crates/foreplay-sand",
+    "crates/foreplay-raindrops",
+    "crates/foreplay-wetness",
+    "crates/foreplay-soil",
+    "crates/foreplay-causeway",
+    "crates/foreplay-hometown",
+    "crates/foreplay-homestead",
     "crates/foreplay-physics",
     "crates/foreplay-audio",
     "crates/foreplay-net",
@@ -29,6 +68,7 @@ members = [
     "crates/foreplay-showcase",
     "crates/foreplay-gameplay",
     "crates/foreplay-kit",
+    "crates/foreplay-flora",
 ]
 # Games made with `fpkit new` live in games/<name> as their own workspaces.
 exclude = ["games"]
@@ -41,14 +81,15 @@ repository = "https://github.com/xirtus/Foreplay"
 homepage = "https://sexos.dev"
 
 [workspace.dependencies]
+foreplay-matsynth = { package = "matsynth", git = "https://github.com/xirtus/Matsynth", rev = "daf0bd23dbc0ae10b444f85f3fe440f231559944" }
 # Principle #1 (from 3JSE): Bevy is an upgradable modular substrate, NEVER a fork.
 bevy_ecs = { version = "0.20.1", default-features = false, features = ["std", "bevy_reflect"] }
 bevy_reflect = { version = "0.20.1", default-features = false, features = ["std"] }
 bevy_math = { version = "0.20.1", default-features = false, features = ["std", "alloc"] }
 
 # Our standalone engines (pin the same tag/rev everywhere; bump together, see issue #6)
-# neptune main 2994813 = v0.4.1 + ray-traced ocean (PR 1); switch to tag v0.4.2 once it exists
-neptune = { git = "https://github.com/xirtus/neptune", rev = "29948133", default-features = false }
+# neptune main 4f86433 = v0.4.2 (ray-traced ocean) + Monahan whitecaps (PR 2), spilling foam (PR 6), clear nappe (PR 7); move to a tag once one exists
+neptune = { git = "https://github.com/xirtus/neptune", rev = "4f86433e", default-features = false }
 oxide-mst = { git = "https://github.com/xirtus/oxide", tag = "v0.1.0" }
 
 # Serialization & Errors
@@ -92,3 +133,11 @@ missing_debug_implementations = "warn"
 undocumented_unsafe_blocks = "deny"
 dbg_macro = "warn"
 todo = "warn"
+
+# Keep target/debug compact on this 27-crate workspace (avoids ~100GB+ DWARF bloat)
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+
+[profile.dev.package."*"]
+debug = 0

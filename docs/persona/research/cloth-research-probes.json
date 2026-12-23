@@ -1,0 +1,1229 @@
+{
+ "schema": "foreplay.persona.cloth-research-probes/1",
+ "generated_utc": "2026-12-21T04:07:23Z",
+ "git_head": "91bbef3eb280",
+ "scope": "Quick passive probes for docs/persona/research/cloth-research.md; no source or asset mutated.",
+ "inputs": {
+  "port_mounts/persona-mc-tina-cloth-cpp-manifest.json": "85d35c004a6a12425e7d96cf12c2bb47e84d55f91f60ef850160f25fd7c5a4e0",
+  "port_mounts/persona-mc-tina-cloth-cpp-data.bin": "690591d48d70ceb9e8b8b53cd818aa2c2a6d322b0dd894107d04bd462d0f1cc5",
+  "port_mounts/persona-tina-whole-skin-fit/winner.npy": "216c57500a55f20db57ad0d1dc27c22d40f473dec28151ad49d9dfa3eed5b1f9",
+  "port_mounts/persona-tina-whole-skin-fit/Winner.json": "6c49f4e71493520886909369fc54305f531801df3aff931ce0529fc32bb5d3d5",
+  "port_mounts/persona-tina-whole-skin-fit/Native Verification.json": "f18222e78b36f5bf678a600b7e9a037ef07bb7e2b481747f3a02dbb3f400650e"
+ },
+ "probe_1_sim_topology": {
+  "method": "Read the manifest block offsets; parse f32x3/i32x3/i32 arrays little-endian. Edges canonicalised min/max; boundary=edge use count 1; seam groups=lookup collisions. Stretch constraints=edge count; bend candidates=interior edge count. Sim units are cm; lengths converted for display only.",
+  "CA_ARCJ_SHORTS": {
+   "sim_patterns": 10,
+   "sim_faces": 10648,
+   "unique_edges_3d": 16112,
+   "interior_edges_3d": 15800,
+   "boundary_edges_3d": 296,
+   "nonmanifold_edges_3d": 16,
+   "unique_edges_2d": 16426,
+   "interior_edges_2d": 15518,
+   "boundary_edges_2d": 908,
+   "nonmanifold_edges_2d": 0,
+   "seam_group_count_3d": 291,
+   "seam_extra_2d_verts": 325,
+   "max_2d_preimages_per_3d_vertex": 4,
+   "multiplicity_histogram": {
+    "1": 5168,
+    "2": 268,
+    "3": 12,
+    "4": 11
+   },
+   "boundary_2d_vertices": 890,
+   "boundary_2d_vertices_with_multiple_preimages": 598,
+   "median_edge_length_3d_cm": 0.8193784468268345,
+   "mean_edge_length_3d_cm": 0.8415240742595027,
+   "min_edge_3d_cm": 0.0581456276794484,
+   "max_edge_3d_cm": 2.9118424750904643,
+   "seam_pairs_total": 370,
+   "seam_pairs_2d_coincident_lt_1e-3cm": 34,
+   "seam_pairs_2d_lt_0.05cm": 2,
+   "seam_pair_2d_distance_median": 0.753308549858754,
+   "seam_pair_2d_distance_p90": 1.0058613206809672,
+   "seam_pair_2d_distance_max": 1.1222304644347816,
+   "fabric_index_set": [
+    -1
+   ],
+   "constraint_estimate_stretch_plus_bend": 31912
+  },
+  "CA_tt101": {
+   "sim_patterns": 7,
+   "sim_faces": 6656,
+   "unique_edges_3d": 10132,
+   "interior_edges_3d": 9836,
+   "boundary_edges_3d": 296,
+   "nonmanifold_edges_3d": 0,
+   "unique_edges_2d": 11408,
+   "interior_edges_2d": 8560,
+   "boundary_edges_2d": 2848,
+   "nonmanifold_edges_2d": 0,
+   "seam_group_count_3d": 930,
+   "seam_extra_2d_verts": 1044,
+   "max_2d_preimages_per_3d_vertex": 4,
+   "multiplicity_histogram": {
+    "1": 2544,
+    "2": 831,
+    "3": 84,
+    "4": 15
+   },
+   "boundary_2d_vertices": 2541,
+   "boundary_2d_vertices_with_multiple_preimages": 1974,
+   "median_edge_length_3d_cm": 0.88477164239051,
+   "mean_edge_length_3d_cm": 0.8674936270241725,
+   "min_edge_3d_cm": 0.16692566549892043,
+   "max_edge_3d_cm": 1.5986226772136967,
+   "seam_pairs_total": 1173,
+   "seam_pairs_2d_coincident_lt_1e-3cm": 1045,
+   "seam_pairs_2d_lt_0.05cm": 0,
+   "seam_pair_2d_distance_median": 5.960464477539063e-08,
+   "seam_pair_2d_distance_p90": 0.5498729836228982,
+   "seam_pair_2d_distance_max": 0.9542550685320558,
+   "fabric_index_set": [
+    -1
+   ],
+   "constraint_estimate_stretch_plus_bend": 19968
+  },
+  "implications": [
+   "The saved 2D->3D lookup is a ready-made weld/seam map: 930 top 3D verts have 2+ 2D preimages (1044 extra 2D verts), and 1045/1173 seam pairs are co-located in 2D.",
+   "Shorts seam layout is not co-located in 2D (34/370); the lookup is still the weld map. 16 short 3D edges are nonmanifold and must be excluded or repaired before constraints/contact.",
+   "At vellum-like sizing the tt101 has 19,968 stretch+bend candidates over 6,656 faces (~0.88 cm median edge)."
+  ]
+ },
+ "probe_2_render_to_sim_mapping": {
+  "method": "Brute nearest neighbour, float64 after scaling sim cm to m (x0.01); all render vertices offered to all sim3d vertices.",
+  "CA_ARCJ_SHORTS": {
+   "render_vertices": 6032,
+   "sim_vertices_3d": 5459,
+   "max_render_to_sim_nearest_m": 7.703540045232844e-08,
+   "unique_sim_targets": 5459,
+   "render_vertices_sharing_a_sim_vertex": 573,
+   "under_1e-6m": 6032
+  },
+  "CA_tt101": {
+   "render_vertices": 5184,
+   "sim_vertices_3d": 3474,
+   "max_render_to_sim_nearest_m": 1.5318277736554171e-07,
+   "unique_sim_targets": 3474,
+   "render_vertices_sharing_a_sim_vertex": 1710,
+   "under_1e-6m": 5184
+  },
+  "implications": [
+   "A position-keyed render->sim map is exact within float32 rounding; all sim vertices are covered. UV/material splits (1710 top, 573 shorts) share a sim vertex. No extra parameterisation is needed to drive a sim top from authored render data."
+  ]
+ },
+ "probe_3_top_offset_field": {
+  "method": "winner.npy is a 5184x3 float64 array of per-vertex offsets in metres. Norms converted to mm.",
+  "vertices": 5184,
+  "max_mm": 21.975553498353296,
+  "mean_mm": 2.0266006129792635,
+  "median_mm": 1.451013002881966,
+  "quantiles_mm_p0_p50_p90_p95_p99_p999_p100": [
+   0.0,
+   1.451013002881966,
+   3.452752186299626,
+   4.574823111206292,
+   18.24049727142924,
+   21.89354881253829,
+   21.975553498353296
+  ],
+  "moved_over_0.5mm": 4595,
+  "moved_over_1mm": 3707,
+  "moved_over_5mm": 225,
+  "moved_over_10mm": 112,
+  "fraction_over_0.5mm": 0.8863811728395061,
+  "mean_offset_mm_xyz": [
+   -0.15249394977096473,
+   0.6769157239540219,
+   0.20235645139711925
+  ],
+  "std_offset_mm_xyz": [
+   0.9141854374724047,
+   2.9878958296216185,
+   0.9674769245294317
+  ],
+  "implications": [
+   "The accepted fit is a dense global field (88.6% of vertices >0.5 mm) whose p99 18.24 mm body is local; a strap-only edit would not reproduce it.",
+   "Re-run the same statistics for every new fit to detect a solution that is silently global."
+  ]
+ },
+ "g0_implementation_validation": {
+  "implemented_file": "crates/foreplay-persona/src/garment_contact.rs",
+  "sha256": "cd9ba52bceee51a9fce96fad630353c259d5d900abcd2e0931f7041d90835b05",
+  "lines": 2139,
+  "module_license": "MPL-2.0",
+  "dependencies_added": [],
+  "unit_tests": "14 passed, 2 fixture tests ignored (cargo test -p foreplay-persona --lib garment_contact)",
+  "full_persona_lib": "218 passed, 0 failed, 2 ignored",
+  "nine_frame_signed_validation": {
+   "reports": 18,
+   "frames": [
+    0,
+    125,
+    250,
+    375,
+    500,
+    625,
+    750,
+    875,
+    1000
+   ],
+   "signed_samples_each": 31808,
+   "exact_match_fields": [
+    "signed_samples",
+    "sample_count_inside_by_0_5_mm",
+    "sample_count_inside_by_3_mm",
+    "head_overlap_pairs",
+    "body_overlap_pairs",
+    "joined_neck_vertices",
+    "top_shape(triangles,flipped,minimum_normal_dot,minimum_area_ratio,maximum_area_ratio)"
+   ],
+   "worst_clearance_max_abs_delta_mm": 3.270360538254469e-05,
+   "recorded_baseline_worst_range_mm": [
+    -1.7702678451314569,
+    -1.7687403596937656
+   ],
+   "recorded_candidate_worst_range_mm": [
+    0.2503642754163593,
+    0.25454640854150057
+   ],
+   "direction_disagreements_exact_reports": "14 of 18",
+   "direction_disagreement_diffs": [
+    {
+     "frame": 125,
+     "side": "baseline",
+     "ours": 4,
+     "recorded": 3
+    },
+    {
+     "frame": 125,
+     "side": "candidate",
+     "ours": 0,
+     "recorded": 1
+    },
+    {
+     "frame": 875,
+     "side": "baseline",
+     "ours": 4,
+     "recorded": 3
+    },
+    {
+     "frame": 875,
+     "side": "candidate",
+     "ours": 0,
+     "recorded": 1
+    }
+   ],
+   "direction_disagreement_note": "diagnostic only; near-tangent parity-ray walk numerically unstable, test tolerates abs diff <= 1 and prints it",
+   "new_edge_crossings_metric": {
+    "baseline_range": [
+     789,
+     793
+    ],
+    "candidate_each_frame": 0,
+    "definition": "head+body combined, existing Player margin rule"
+   },
+   "release_runtime_seconds": 21.87
+  },
+  "121_frame_overlap_shape_validation": {
+   "frames": 121,
+   "exact": true,
+   "baseline_head_overlap_pairs_range": [
+    177,
+    180
+   ],
+   "baseline_body_overlap_pairs_range": [
+    675,
+    677
+   ],
+   "candidate_overlap_pairs_max": 0,
+   "top_shape_match_tolerance": 1e-05,
+   "release_runtime_seconds": 7.98
+  },
+  "g1_prep_probe": {
+   "test": "winner.npy offsets added to Baseline frame 0 top positions vs Fitted frame 0 top positions",
+   "max_abs_error_m": 1.7771485636883765e-07,
+   "rms_error_m": 1.5116496699258604e-08,
+   "conclusion": "frame 0 is the rest state for this clip; winner.npy is the rest-space offset field for that pose",
+   "g1_solver_implemented": false
+  }
+ },
+ "g1_implementation_validation": {
+  "code": {
+   "garment_fit": {
+    "path": "crates/foreplay-persona/src/garment_fit.rs",
+    "lines": 1250,
+    "sha256": "044dda370f886134677cc808e8a23d1b92c3f844581bd483d41278168390a28d"
+   },
+   "garment_fit_glb": {
+    "path": "crates/foreplay-persona/src/garment_fit_glb.rs",
+    "lines": 575,
+    "sha256": "319f8f29bceefe11dacd848e82d26a3d472207c4b82cabf874bf56b0a367681a"
+   },
+   "new_dependencies": [],
+   "player_or_renderer_changed": false
+  },
+  "default_config": {
+   "target_clearance_m": 0.001,
+   "iterations": 24,
+   "step": 0.5,
+   "smoothness": 0.5,
+   "smooth_passes": 2,
+   "max_offset_m": 0.03,
+   "sampling": "VerticesCentroidsAndEdgeMidpoints",
+   "required_clean_iterations": 2
+  },
+  "split": {
+   "training_labels_ms": [
+    0,
+    500
+   ],
+   "training_frame_indices": [
+    0,
+    60
+   ],
+   "training_times_s": [
+    0.0,
+    0.5
+   ],
+   "held_out_labels_count": 119,
+   "total_labels": 121,
+   "clip": "Persona wardrobe fit check (single 1-second clip)",
+   "frame_time_rule": "index = round(label*120/1000); t = index/120 s",
+   "held_out_duplicate_top_position_groups": 19,
+   "held_out_unique_top_position_buffers": 100,
+   "note": "interpolation test within one clip; 1000 is loop-end near rest; no independent clip exists in the archive"
+  },
+  "skinning_reproduction": {
+   "relation": "Fitted(t) - Baseline(t) = A_t * winner (winner = Fitted0 - Baseline0)",
+   "audit_labels_checked": [
+    0,
+    125,
+    250,
+    375,
+    500,
+    625,
+    750,
+    875,
+    1000
+   ],
+   "max_abs_error_m": 3.576e-07,
+   "accepted_field_max_offset_mm": 21.9755,
+   "solver_field_max_offset_mm": 5.138
+  },
+  "solve": {
+   "wall_seconds": 52.9,
+   "iterations_run": 24,
+   "final_violating_samples_at_1mm_target": 414,
+   "samples_scanned_per_iteration": 63616,
+   "final_hinge_loss_m2": 6.555068130102236e-06,
+   "final_max_violation_mm": 0.5137431870311372,
+   "final_max_offset_mm": 5.138012774477853
+  },
+  "gate": {
+   "training_frame_0": {
+    "overlap_pairs_head_body": [
+     0,
+     0
+    ],
+    "worst_signed_mm": 0.486,
+    "area_ratio": [
+     0.877,
+     1.194
+    ],
+    "flipped": 0,
+    "min_normal_dot": 0.981
+   },
+   "training_frame_500": {
+    "overlap_pairs_head_body": [
+     0,
+     0
+    ],
+    "worst_signed_mm": 0.553,
+    "area_ratio": [
+     0.877,
+     1.185
+    ],
+    "flipped": 0,
+    "min_normal_dot": 0.981
+   },
+   "held_out_audit_labels_count": 7,
+   "held_out_audit_worst_signed_mm": 0.486,
+   "held_out_audit_failures": 0,
+   "full_held_out_frames_checked": 119,
+   "full_held_out_failed": 0,
+   "full_held_out_worst_signed_mm": 0.486,
+   "full_held_out_area_ratio": [
+    0.877,
+    1.194
+   ],
+   "full_held_out_min_normal_dot": 0.981,
+   "flipped": 0,
+   "max_offset_mm": 5.138,
+   "full_held_out_loop_seconds": 142.4,
+   "test_total_seconds": 208.8,
+   "result": "PASS",
+   "repeat_run": {
+    "full_held_out_loop_seconds": 123.5,
+    "test_total_seconds": 179.71,
+    "result": "PASS, same gate values"
+   }
+  },
+  "tuning": [
+   {
+    "target_mm": 0.7,
+    "iterations": 16,
+    "smoothness": 0.25,
+    "passes": 1,
+    "worst_signed_mm": 0.428,
+    "area_ratio": [
+     0.394,
+     1.244
+    ],
+    "result": "fail area"
+   },
+   {
+    "target_mm": 0.7,
+    "iterations": 16,
+    "smoothness": 0.5,
+    "passes": 1,
+    "worst_signed_mm": 0.293,
+    "area_ratio": [
+     0.751,
+     1.207
+    ],
+    "result": "fail area"
+   },
+   {
+    "target_mm": 0.7,
+    "iterations": 16,
+    "smoothness": 0.5,
+    "passes": 2,
+    "worst_signed_mm": 0.209,
+    "area_ratio": [
+     0.83,
+     1.129
+    ],
+    "result": "pass marginal"
+   },
+   {
+    "target_mm": 0.7,
+    "iterations": 16,
+    "smoothness": 0.7,
+    "passes": 2,
+    "worst_signed_mm": 0.148,
+    "area_ratio": [
+     0.885,
+     1.111
+    ],
+    "result": "fail clearance"
+   },
+   {
+    "target_mm": 0.7,
+    "iterations": 16,
+    "smoothness": 0.7,
+    "passes": 3,
+    "worst_signed_mm": 0.089,
+    "area_ratio": [
+     0.923,
+     1.113
+    ],
+    "result": "fail clearance"
+   },
+   {
+    "target_mm": 0.9,
+    "iterations": 24,
+    "smoothness": 0.5,
+    "passes": 2,
+    "worst_signed_mm": 0.405,
+    "area_ratio": [
+     0.867,
+     1.164
+    ],
+    "result": "pass"
+   },
+   {
+    "target_mm": 1.0,
+    "iterations": 24,
+    "smoothness": 0.5,
+    "passes": 2,
+    "worst_signed_mm": 0.486,
+    "area_ratio": [
+     0.877,
+     1.194
+    ],
+    "result": "pass chosen"
+   }
+  ],
+  "limitations": [
+   "single clip interpolation only; 19 mirrored duplicate groups among the 121, 100 unique held-out top buffers",
+   "one top + neutral body only; no layers or other garments",
+   "linear-part LBS only; exact for this rig/clip but not dual-quaternion/rigid skinning",
+   "area bound not enforced directly, tuned smoothing",
+   "offline only; no GLB written and no Player wiring"
+  ]
+ },
+ "round12_g1_runtime_roundtrip": {
+  "artifact_dir": "port_mounts/persona-tina-g1-runtime",
+  "derivative_glb": {
+   "file": "Character.glb",
+   "sha256": "2009010c8818d3f16d3f0a97b33805eff4ba039899a102258a8b4077061e1399",
+   "bytes": 82630868
+  },
+  "baseline_glb_sha256": "c85bda24a7cb20e95e1c37b6238be4c23633492e8ec04c23a7357a7687ab403c",
+  "accepted_derivative_sha256": "b8c5cfd0d9578e5cc904240fb18db23d1c064f81923430c8e438eae2d67bf5e0",
+  "offsets_bin": {
+   "file": "g1_offsets.bin",
+   "sha256": "5623892bd0fa676e4701efc31f41284ba87f1acc7eeed35fdcb08fe9bfab8993",
+   "bytes": 62208
+  },
+  "changed_accessors": {
+   "top_position": 112,
+   "top_normal": 113
+  },
+  "binary_bytes_changed_inside_accessors": 83312,
+  "binary_bytes_changed_outside_accessors": 0,
+  "json_changed_paths": [
+   "accessors[112].max",
+   "accessors[112].min"
+  ],
+  "normal_method": "area-weighted incident face normals; fallback to authored normal at 2 vertices (697,2062)",
+  "normal_fallback_vertices": 2,
+  "roundtrip_receipt": {
+   "body_overlap_pairs_total": 0,
+   "edge_crossings_total": 0,
+   "flipped_triangles": 0,
+   "frames": 121,
+   "gate_failed_frames": 0,
+   "head_overlap_pairs_total": 0,
+   "max_capture_vs_prediction_m": 3.5762786865234375e-07,
+   "maximum_area_ratio": 1.1939907307863822,
+   "minimum_area_ratio": 0.8765985903369451,
+   "minimum_normal_dot": 0.9805214101233714,
+   "sampling": "VerticesCentroidsAndEdgeMidpoints",
+   "schema": "foreplay.persona.g1-player-roundtrip-receipt/1",
+   "seconds": 198.74408875,
+   "top_changed_frames": 121,
+   "unchanged_head_body_shorts_draws": 363,
+   "worst_signed_clearance_mm": 0.4862593465452938
+  },
+  "blender_nine": {
+   "worst_candidate_clearance_mm": 0.4862576024606824,
+   "max_candidate_head_overlap_pairs": 0,
+   "max_candidate_body_overlap_pairs": 0,
+   "flips": 0,
+   "min_area_ratio": 0.8765985903369451,
+   "max_area_ratio": 1.1939907307863822,
+   "min_normal_dot": 0.9805214101233714
+  },
+  "neck_clip_additional_pose": {
+   "clip": "Persona neck check",
+   "animated_joint": "neck_01",
+   "top_weight_mass": 5.679972547557554,
+   "top_weighted_vertices": 175,
+   "top_max_motion_mm": 1.8876492977142334,
+   "sampled_frames": 25,
+   "sample_intervals": 24,
+   "blender_overlap_only": {
+    "frames": 25,
+    "max_head_pairs": 0,
+    "max_body_pairs": 0,
+    "flips": 0,
+    "min_area_ratio": 0.8765985903369451,
+    "max_area_ratio": 1.200483177975827,
+    "min_normal_dot": 0.9805214101233714
+   },
+   "blender_signed": {
+    "frames": 5,
+    "labels": [
+     0,
+     42,
+     83,
+     125,
+     167
+    ],
+    "worst_clearance_mm": 0.4862576024606824,
+    "flips": 0
+   },
+   "limitation": "signed audit at label 208 raises pre-existing welded_skin Degenerate triangle after welding skin splits on the head skin under neck rotation; later labels only overlap-only"
+  },
+  "other_clips": {
+   "Persona forearm check": {
+    "animated_joint": "lowerarm_l",
+    "top_weight_mass": 0.0,
+    "top_weighted_vertices": 0
+   },
+   "Persona wardrobe fit check": {
+    "animated_joints": [
+     "clavicle_l",
+     "thigh_l"
+    ],
+    "top_weight_mass_clavicle_l": 122.12803856532264,
+    "top_weighted_vertices_clavicle_l": 1852,
+    "top_weight_mass_thigh_l": 0.0
+   }
+  },
+  "independent_garment_stressing_clip_found": false,
+  "capture_archives": {
+   "G1 Player Draw Frames.tar.zst": {
+    "sha256": "3f507c7446fe20aec4dbb983e42b58f360056b34e018bf625cbe50df0e1beba3",
+    "bytes": 241194377
+   },
+   "G1 Neck Clip Frames.tar.zst": {
+    "sha256": "86c757085aba61e317b9f3f87e4215a0e14311095dad4797364443c4e70778c1",
+    "bytes": 98804233
+   }
+  },
+  "validation_test": "garment_fit::tests::g1_derivative_player_capture_round_trip",
+  "validation_seconds": 198.7,
+  "local_clip_scan": {
+   "tina_character_glbs_scanned": 10,
+   "all_have_only": [
+    "Persona forearm check",
+    "Persona neck check",
+    "Persona wardrobe fit check"
+   ],
+   "subsets": "5 contain all three; 5 contain forearm+neck only",
+   "independent_garment_stressing_clip_found": false
+  }
+ },
+ "round13_live_cloth_first_slice": {
+  "module": "crates/foreplay-persona/src/garment_sim.rs",
+  "module_sha256": "e81d0736b92c2696284f534e002fbd1137cb5db13085acccbc1f29cb14df1687",
+  "module_lines": 1430,
+  "offline_only": true,
+  "player_wired": false,
+  "g1_regressed": false,
+  "topology": {
+   "sim_vertices": 3474,
+   "sim_triangles": 6656,
+   "unique_edges": 10132,
+   "boundary_edges": 296,
+   "interior_edges": 9836,
+   "bend_constraints": 9836,
+   "render_vertices": 5184
+  },
+  "rest_state": {
+   "worst_signed_mm": 0.483,
+   "overlaps": [
+    0,
+    0
+   ],
+   "area_ratio": [
+    0.877,
+    1.194
+   ],
+   "min_dot": 0.981,
+   "stretch": 1.0
+  },
+  "gate_config": {
+   "gravity_off": true,
+   "substeps": 8,
+   "iterations_per_substep": 2,
+   "clearance_m": 0.0012,
+   "friction": 0.3,
+   "damping": 0.01,
+   "stretch_compliance": 0.0,
+   "bend_compliance": 2e-06
+  },
+  "full_gate": {
+   "frames": 121,
+   "passed": 105,
+   "failed": 16,
+   "failed_labels": [
+    533,
+    542,
+    550,
+    558,
+    567,
+    575,
+    583,
+    592,
+    600,
+    608,
+    617,
+    625,
+    633,
+    642,
+    650,
+    658
+   ],
+   "worst_signed_mm": -0.456,
+   "head_overlap_pairs": 0,
+   "body_overlap_pairs": 33,
+   "flipped": 0,
+   "area_ratio": [
+    0.841,
+    1.195
+   ],
+   "min_dot": 0.482,
+   "max_edge_stretch": 1.0322,
+   "contact_responses": 91486,
+   "seconds": 346.3,
+   "first_passing_window": "0..500 ms (61 labels)"
+  },
+  "sampled_checkpoints": {
+   "frames": 7,
+   "passed": 7,
+   "worst_signed_mm": 0.287,
+   "area_ratio": [
+    0.847,
+    1.195
+   ],
+   "min_dot": 0.625,
+   "flipped": 0,
+   "pairs": [
+    0,
+    0
+   ],
+   "max_edge_stretch": 1.0322,
+   "seconds": 221.8,
+   "superseded_note": "full 121-frame run found failures between checkpoints"
+  },
+  "gravity_on_static_5step": {
+   "worst_signed_mm": -1.846,
+   "pairs": [
+    9,
+    207
+   ],
+   "area_ratio": [
+    0.505,
+    1.326
+   ],
+   "min_dot": -0.085,
+   "flips": 12,
+   "stretch": 1.2812
+  },
+  "reduced_gravity_minus2_friction1_static_5step": {
+   "worst_signed_mm": 0.027,
+   "pairs": [
+    0,
+    0
+   ],
+   "area_ratio": [
+    0.865,
+    1.197
+   ],
+   "min_dot": 0.879,
+   "stretch": 1.0441
+  },
+  "artifacts": [
+   "port_mounts/persona-tina-g13-cloth-sim/g13_clip_full_receipt.json",
+   "port_mounts/persona-tina-g13-cloth-sim/g13_clip_sampled_receipt.json",
+   "port_mounts/persona-tina-g13-cloth-sim/g13_tuning_summary.json"
+  ],
+  "artifacts_sha256": {
+   "g13_clip_full_receipt.json": "927988e921442049e30654d4e84c8f6b88e700c4b9c1fc1cc4f0d7d79e2acede",
+   "g13_clip_sampled_receipt.json": "b882608faf253eda7cb198d7f4bba238e74b626bb736458f24c336e2d8593efa",
+   "g13_tuning_summary.json": "5ae2d5f6dc696a2b8cb0d887470b7af3305bf4f6952efbcdfbe9414dcf7c0bf1"
+  },
+  "new_independent_clip_authored": false,
+  "limitations": [
+   "partial gate: 16 frames fail 533-658 due to sub-vertex samples, main contact loop is vertex-only",
+   "gravity-off; gravity-on not gated",
+   "no self-collision/layers/pins/CCD",
+   "no new independent clip",
+   "seam residual retained; not resewn"
+  ]
+ },
+ "round14_live_cloth_closure": {
+  "gate": "PASS 121/121 (full 31,808-sample gate)",
+  "module_sha256": "c3cd289a9e1537c5c3e902e1eb710320b4284a32950c96fe00a1a5e7a6654bf1",
+  "module_lines": 1663,
+  "config": {
+   "gravity_off": true,
+   "substeps": 8,
+   "iterations_per_substep": 2,
+   "clearance_m": 0.0012,
+   "friction": 0.3,
+   "damping": 0.01,
+   "seam_residual_scale": 0.55
+  },
+  "full_gate": {
+   "frames": 121,
+   "passed": 121,
+   "failed": 0,
+   "worst_signed_mm": 0.28918384352258,
+   "area_ratio": [
+    0.8102172223339401,
+    1.1945717261784858
+   ],
+   "min_normal_dot": 0.4777614951576345,
+   "flips": 0,
+   "head_overlap_pairs": 0,
+   "body_overlap_pairs": 0,
+   "max_edge_stretch": 1.0321896076202393,
+   "contact_responses": 91486,
+   "seconds": 362.325748834
+  },
+  "frame_0000_after_step": {
+   "worst_signed_mm": 0.952,
+   "area_ratio": [
+    0.818,
+    1.194
+   ],
+   "min_dot": 0.622,
+   "stretch": 1.0205,
+   "contacts": 306,
+   "pairs": [
+    0,
+    0
+   ]
+  },
+  "root_cause": {
+   "failing_sample_class": "one rendered vertex only; centroid/midpoint min >0.25mm; welded-vertex min 1.2mm",
+   "rendered_vertex": 2895,
+   "sim_vertex": 1710,
+   "seam_group": [
+    1473,
+    2895
+   ],
+   "seam_residual_mm": 1.719
+  },
+  "fix_kind": "representation-level seam residual scale 0.55 \u2014 band-aid for residual penetration; not a contact solver improvement; not a G1 fallback",
+  "rejected": {
+   "vertex_polish_0.25mm": {
+    "failed_frames": 14,
+    "area_ratio_min": 0.52
+   },
+   "clearance_1.3mm": {
+    "failed_frames": 18
+   }
+  },
+  "independent_clip_added": false,
+  "g1_code_changed": false,
+  "receipt": "port_mounts/persona-tina-g13-cloth-sim/g13_r14_clip_full_receipt.json"
+ },
+ "round15_player_cloth_playback": {
+  "status": "PASS 121/121 Player playback capture gate",
+  "player_module": {
+   "path": "crates/foreplay-player/src/portable_persona/cloth_playback.rs",
+   "lines": 206,
+   "sha256": "4481884e300fe588979619a19338fc0dee932b0c94e2b2b70dc1f9a43c3a3af1"
+  },
+  "player_hook_sha256": "63b40a2a320e3faaa6d6205e199bceb876f9162c49e086d888eb059afc27d85c",
+  "garment_sim_sha256": "66b9d2694120ecae5fa5540cdb7baa9d2bf60ea40d2fa62dfd87ed9c204e0e9e",
+  "scene_property": "persona_cloth_playback = \"g1_cloth_playback.fpcloth\"",
+  "playback": {
+   "file": "g1_cloth_playback.fpcloth",
+   "sha256": "18fc184d98e6d7f98a60149a33b1b7d007c4a8a9966a04dbce7aa0d62cee213e",
+   "bytes": 7527200,
+   "frames": 121,
+   "vertices": 5184,
+   "draw_index": 8,
+   "source": [
+    1188,
+    0
+   ],
+   "fps": 120.0,
+   "max_offset_mm": 6.271257048809996,
+   "mean_offset_mm": 0.851946019110292
+  },
+  "capture": {
+   "frames": 121,
+   "seconds": 33.5,
+   "max_abs_capture_minus_static_plus_offset_m": 1.1920928955078125e-07,
+   "top_changed_frames": 121,
+   "non_top_same": 363,
+   "default_scene_equals_pre_change_capture": 121
+  },
+  "gate": {
+   "body_overlap_pairs": 0,
+   "failed_frames": 0,
+   "flipped": 0,
+   "frames": 121,
+   "head_overlap_pairs": 0,
+   "maximum_area_ratio": 1.1946120811096899,
+   "minimum_area_ratio": 0.8102527036597289,
+   "minimum_normal_dot": 0.47776097529078254,
+   "non_top_same": 363,
+   "schema": "foreplay.persona.g15-player-cloth-playback-gate/1",
+   "seconds": 138.576228458,
+   "top_changed_frames": 121,
+   "worst_signed_clearance_mm": 0.28914064409249607
+  },
+  "archive": {
+   "file": "G15 Playback Capture Frames.tar.zst",
+   "sha256": "3b9b4173e8f342066d5f81b6acee47073e540a6c7b822234a8efe13694fe3ba0",
+   "bytes": 241199166
+  },
+  "runtime_kind": "precomputed per-frame playback; no runtime contact solve"
+ },
+ "round16_gravity_on": {
+  "status": "PASS 121/121 full gravity-on gate",
+  "config": {
+   "gravity_mps2": [
+    0,
+    -9.81,
+    0
+   ],
+   "substeps": 16,
+   "iterations_per_substep": 2,
+   "clearance_m": 0.0012,
+   "friction": 1.0,
+   "damping": 0.5,
+   "seam_residual_scale": 0.55
+  },
+  "full_gate": {
+   "frames": 121,
+   "passed": 121,
+   "failed": 0,
+   "worst_signed_mm": 0.3020009240395834,
+   "area_ratio": [
+    0.8077549925505534,
+    1.196074105134408
+   ],
+   "min_normal_dot": 0.09456878666990445,
+   "flips": 0,
+   "head_pairs": 0,
+   "body_pairs": 0,
+   "max_edge_stretch": 1.0846563577651978,
+   "contact_responses": 1322034,
+   "seconds": 417.495502042
+  },
+  "boundary_trials": "g16_gravity_boundary.json",
+  "boundary_summary": {
+   "baseline_8x2_damping.01_friction.3": "first fail label 25; index10 worst -.208, ratio .403, 154 flips, 40 body pairs",
+   "8x2_damping.5_friction1.0": "first fail label 158 (area .7979); 22/41 fail",
+   "8x2_damping.8_friction1.0": "first fail label 192 (area .7953); 18/41 fail",
+   "16x2_damping.5_friction1.0": "0..40 pass then full 121 pass"
+  },
+  "classification": "safe-step (2x substeps) + friction 1.0 + damping .5 robustness config; not contact geometry change; high friction/damping not physically validated",
+  "self_collision_attempted": false,
+  "synthetic_independent_clip_attempted": false,
+  "artifacts": [
+   "port_mounts/persona-tina-g13-cloth-sim/g16_gravity_on_receipt.json",
+   "port_mounts/persona-tina-g13-cloth-sim/g16_gravity_boundary.json"
+  ]
+ },
+ "round17_synthetic_shoulder_clip": {
+  "clip_name": "Persona synthetic shoulder torso check",
+  "duration_s": 1.0,
+  "keys": 17,
+  "channel": "clavicle_l",
+  "peak_deg": 16.0,
+  "wave": "sin(pi*t)",
+  "top_max_displacement_mm": 15.077419020391172,
+  "files": {
+   "baseline_glb": "Character-baseline.glb",
+   "g1_glb": "Character-g1.glb",
+   "baseline_sha256": "88801b0c62b92d182a1ec54dcc0339b2fc630e12dde15247880acacf608f3c8b",
+   "g1_sha256": "5c90090bf0e0ecfd7a7ca7b0ef9abb87cf3c27a73922e5dbe141552b5bb84e24",
+   "script": "scripts/build_persona_shoulder_torso_clip.py"
+  },
+  "static_g1_gate": {
+   "frames": 121,
+   "passed": 121,
+   "failed": 0,
+   "worst_signed_mm": 0.486,
+   "area_ratio": [
+    0.877,
+    1.194
+   ],
+   "min_dot": 0.981,
+   "flips": 0,
+   "pairs": [
+    0,
+    0
+   ],
+   "top_changed": 121,
+   "non_top_same": 363,
+   "seconds": 142.8
+  },
+  "gravity_on_gate": {
+   "config": {
+    "gravity_mps2": -9.81,
+    "substeps": 16,
+    "iterations_per_substep": 2,
+    "clearance_m": 0.0012,
+    "friction": 1.0,
+    "damping": 0.5,
+    "seam_residual_scale": 0.55
+   },
+   "frames": 121,
+   "passed": 76,
+   "failed": 45,
+   "first_fail_label": 317,
+   "last_fail_label": 683,
+   "worst_signed_mm": 0.295,
+   "area_ratio": [
+    0.628,
+    1.355
+   ],
+   "min_dot": 0.023,
+   "flips": 0,
+   "pairs": [
+    0,
+    0
+   ],
+   "max_edge_stretch": 1.1977,
+   "contact_responses": 1430071,
+   "seconds": 568.7
+  },
+  "rejected_trial": {
+   "clavicle_deg": 24,
+   "spine_deg": 8,
+   "top_motion_mm": 65.9599312822048,
+   "reason": "DegenerateWeldTriangle on many frames in the 1e-5 m head/body weld"
+  },
+  "self_collision_attempted": false,
+  "artifacts": [
+   "port_mounts/persona-tina-g17-synthetic-clip/g17_synthetic_clip_receipt.json",
+   "port_mounts/persona-tina-g17-synthetic-clip/g17_static_gate_receipt.json",
+   "port_mounts/persona-tina-g17-synthetic-clip/g17_gravity_on_receipt.json"
+  ],
+  "garment_sim_sha256": "316e157bd39d95c45bed082403b3b8cbf938171f85313d90d8b5c27ee8b00a85",
+  "garment_sim_lines": 1837
+ },
+ "round18_synthetic_gravity_boundary": {
+  "goal": "close synthetic shoulder-clip gravity-on failure via bounded safe-step/damping/friction",
+  "result": "NO full pass found; Round-17 45/121 fail remains",
+  "snapshot_state_index": 30,
+  "window_trials": {
+   "note": "resumed index31..40 from inherited index30 state; exploratory only",
+   "damping_0.8_fails": 3,
+   "damping_0.9_fails": 3,
+   "substeps24_fails": 2,
+   "iters4_fails": 3,
+   "friction0.3_fails": 1,
+   "friction0.4_fails": 3,
+   "friction0.5_fails": 1,
+   "friction0.6_fails": 0,
+   "friction0.7_fails": 0
+  },
+  "full_from_start_friction06": {
+   "failed_frames": 110,
+   "first_fail_label": 92,
+   "last_fail_label": 1000,
+   "worst_signed_mm": -0.1033679569887949,
+   "area_ratio": [
+    0.4686702088140983,
+    1.343805933838241
+   ],
+   "min_normal_dot": -0.9991579899957737,
+   "flips": 882,
+   "head_pairs": 0,
+   "body_pairs": 14,
+   "max_edge_stretch": 1.0576828718185425,
+   "contacts": 2235674,
+   "seconds": 482.727735125
+  },
+  "self_collision_attempted": false,
+  "code_changed": false,
+  "artifacts": [
+   "port_mounts/persona-tina-g17-synthetic-clip/g18_gravity_boundary.json",
+   "port_mounts/persona-tina-g17-synthetic-clip/g18_synth_gravity_fric06_receipt.json"
+  ]
+ },
+ "round19_selfcollision_and_area_projection": {
+  "result": "partial synthetic gain, rejected: breaks original gravity-on gate",
+  "self_collision_analysis": {
+   "rest_min_m": 2.0702545837918864e-06,
+   "state38_min_m": 6.293305298920881e-06,
+   "rest_count_lt_0.5mm": 2152,
+   "state38_count_lt_0.5mm": 2002,
+   "conclusion": "no self-proximity increase; failure is shoulder area compression, not self-fold"
+  },
+  "state38_area": {
+   "worst_sim_area_ratio": 0.7595286811502111,
+   "worst_triangle": 6469,
+   "centroid": [
+    -0.08178533,
+    1.39635285,
+    -0.05800576
+   ],
+   "max_sim_edge_stretch": 1.1365949773575237
+  },
+  "area_projection": {
+   "default": 0.0,
+   "area_stiffness": 1.0,
+   "area_iterations": 1,
+   "synthetic_full": {
+    "failed": 37,
+    "first": 350,
+    "last": 650,
+    "worst_mm": 0.2957493608707128,
+    "ratio": [
+     0.7384249026919052,
+     1.3395361574796925
+    ],
+    "dot": 0.06308288673821266,
+    "flips": 0,
+    "stretch": 1.2008644342422485,
+    "contacts": 1424595,
+    "seconds": 566.979337541
+   },
+   "original_full": {
+    "failed": 19,
+    "first": 833,
+    "worst_mm": 0.30164507783431505,
+    "ratio": [
+     0.8084530279166386,
+     1.3033824013997741
+    ],
+    "dot": -0.23711422591224016,
+    "flips": 50,
+    "stretch": 1.1354339122772217,
+    "contacts": 1450790,
+    "seconds": 542.487067917
+   },
+   "multi_sweep_blowup": "2/4/8 sweeps: 10/10/10 fails, flips 119/2894/3320"
+  },
+  "code_sha256": "6dee4f21c00a0961e8f842297807be1b57a56a8bfdd24f374945f704b216fbc3",
+  "code_lines": 1947,
+  "artifacts": [
+   "port_mounts/persona-tina-g17-synthetic-clip/g19_area_projection_boundary.json",
+   "g19_area_projection_synthetic_receipt.json",
+   "g19_area_projection_original_receipt.json"
+  ]
+ },
+ "round20_area_stiffness_boundary": {
+  "result": "no candidate; area_stiffness .5 full still fails 41/121; band guards no effect; 1.0 breaks original gate",
+  "lower_stiffness_full": {
+   "area_stiffness": 0.5,
+   "area_iterations": 1,
+   "failed": 41,
+   "first": 333,
+   "last": 667,
+   "worst_mm": 0.2951700213060793,
+   "ratio": [
+    0.6865753909157697,
+    1.3373069293019764
+   ],
+   "dot": 0.026124325612491794,
+   "flips": 0,
+   "pairs": [
+    0,
+    0
+   ],
+   "stretch": 1.1992805004119873,
+   "contacts": 1409201,
+   "seconds": 725.794552458
+  },
+  "adaptive_guard_window": {
+   "guards": [
+    0.82,
+    0.9
+   ],
+   "iters": [
+    1,
+    2
+   ],
+   "failed_each": 3,
+   "labels": [
+    317,
+    325,
+    333
+   ],
+   "result": "identical to no-area"
+  },
+  "defaults": {
+   "area_stiffness": 0.0,
+   "area_iterations": 1,
+   "area_guard_min": 0.0
+  },
+  "code_sha256": "9a0f5c345af13acacc6aca105d20e1611c9ff58c448e0145a821e8a337b2cdcb",
+  "code_lines": 1965,
+  "artifacts": [
+   "port_mounts/persona-tina-g17-synthetic-clip/g20_area_stiffness_boundary.json",
+   "port_mounts/persona-tina-g17-synthetic-clip/g20_synth_area05_receipt.json"
+  ]
+ },
+ "round21_edge_strain_limiting": {
+  "result": "no candidate; full synthetic fails 33 (from 45) with 33-36 flips and max area 1.357-1.359",
+  "new_config": {
+   "strain_limit_min_ratio": 0.0,
+   "strain_limit_max_ratio": 0.0,
+   "strain_limit_iterations": 1
+  },
+  "window": {
+   "min0.85": "3 fail",
+   "min0.90": "3 fail",
+   "min0.95_max1.2": "0 fail",
+   "min0.95_max1.1": "0 fail",
+   "min0.95_max1.15": "0 fail",
+   "min0.93_max1.15": "0 fail"
+  },
+  "full_synthetic_min0.95_max1.2": {
+   "failed": 33,
+   "first": 367,
+   "last": 633,
+   "worst_mm": 0.29574377877936736,
+   "ratio": [
+    0.816418127574742,
+    1.3572076432271947
+   ],
+   "dot": -0.019731562153101855,
+   "flips": 33,
+   "pairs": [
+    0,
+    0
+   ],
+   "stretch": 1.173223853111267,
+   "contacts": 1452098,
+   "seconds": 686.458395917
+  },
+  "full_synthetic_min0.95_max1.1": {
+   "failed": 33,
+   "first": 367,
+   "last": 633,
+   "worst_mm": 0.29574304786605055,
+   "ratio": [
+    0.816418127574742,
+    1.358881967792234
+   ],
+   "dot": -0.02133028896243073,
+   "flips": 36,
+   "pairs": [
+    0,
+    0
+   ],
+   "stretch": 1.1000665426254272,
+   "contacts": 1450516,
+   "seconds": 634.783392834
+  },
+  "original_gate_with_strain": "not run: synthetic candidate fails; defaults unchanged",
+  "code_sha256": "c688a5aeeb7ff00626340180c7bfccf29cab2528d60d31b24a11b763e0aa73d1",
+  "code_lines": 2067,
+  "artifacts": [
+   "port_mounts/persona-tina-g17-synthetic-clip/g21_strain_limit_boundary.json",
+   "g21_strain_limit_synthetic_95_120_receipt.json",
+   "g21_strain_limit_synthetic_95_110_receipt.json"
+  ]
+ },
+ "round22_strain_area_boundary": {
+  "result": "no pass; strain+light area full 35 fails/35 flips from358",
+  "window": {
+   "strain_iters2": "0 fail ratio .845\u20131.306 dot .178",
+   "strain_plus_area.25": "0 fail ratio .848\u20131.291 dot .179",
+   "strain_plus_area.5": "0 fail ratio .849\u20131.277 dot .179"
+  },
+  "full_synthetic_strain_area025": {
+   "failed": 35,
+   "first": 358,
+   "last": 642,
+   "worst_mm": 0.2946063670094405,
+   "ratio": [
+    0.8161349470165274,
+    1.3435835164006833
+   ],
+   "dot": -0.03689317303821023,
+   "flips": 35,
+   "pairs": [
+    0,
+    0
+   ],
+   "stretch": 1.1587668657302856,
+   "contacts": 1406460,
+   "seconds": 790.826754916
+  },
+  "static_check": "t=0 G1 gate clean: worst .486mm ratio .877\u20131.194 dot .981 flips0 pairs0; no user-facing gait clip tested",
+  "code_sha256": "c688a5aeeb7ff00626340180c7bfccf29cab2528d60d31b24a11b763e0aa73d1",
+  "artifacts": [
+   "port_mounts/persona-tina-g17-synthetic-clip/g22_strain_area_boundary.json",
+   "port_mounts/persona-tina-g17-synthetic-clip/g22_strain_area025_receipt.json"
+  ]
+ }
+}

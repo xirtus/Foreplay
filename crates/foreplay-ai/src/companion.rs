@@ -436,7 +436,8 @@ impl CompanionConfig {
             },
             FeelSpecKnob {
                 key: format!("{prefix}.companion.catchup_exit_distance"),
-                intent: "Slot error distance that disengages catch-up sprint hysteresis".to_string(),
+                intent: "Slot error distance that disengages catch-up sprint hysteresis"
+                    .to_string(),
                 unit: "meters".to_string(),
                 min: 0.5,
                 max: 30.0,
@@ -589,7 +590,12 @@ impl CompanionController {
     }
 
     /// Updates squad formation geometry and slot assignment.
-    pub fn set_formation(&mut self, formation: SquadFormation, slot_index: usize, squad_size: usize) {
+    pub fn set_formation(
+        &mut self,
+        formation: SquadFormation,
+        slot_index: usize,
+        squad_size: usize,
+    ) {
         self.formation = formation;
         self.slot_index = slot_index;
         self.squad_size = squad_size.max(1);
@@ -803,7 +809,9 @@ impl CompanionController {
                     if self.at_slot_hysteresis {
                         0.0
                     } else if self.catchup_active {
-                        self.config.catchup_speed_mps.max(self.config.sprint_speed_mps)
+                        self.config
+                            .catchup_speed_mps
+                            .max(self.config.sprint_speed_mps)
                     } else {
                         self.config.sprint_speed_mps
                     }
@@ -816,9 +824,7 @@ impl CompanionController {
                             0.0
                         }
                     } else if self.catchup_active {
-                        self.config
-                            .catchup_speed_mps
-                            .max(leader.speed_mps * 1.25)
+                        self.config.catchup_speed_mps.max(leader.speed_mps * 1.25)
                     } else {
                         let base = leader.speed_mps.max(0.0);
                         let excess = (dist - stop_radius).max(0.0);
@@ -847,7 +853,8 @@ impl CompanionController {
             };
 
             let max_delta = self.config.acceleration_mps2.max(0.1) * dt;
-            self.current_speed_mps = move_toward(self.current_speed_mps, target_speed_mps, max_delta);
+            self.current_speed_mps =
+                move_toward(self.current_speed_mps, target_speed_mps, max_delta);
 
             let dir = if !self.at_slot_hysteresis && dist > 1e-4 {
                 to_target / dist
@@ -971,8 +978,8 @@ mod tests {
         assert!(approx_vec3(wedge_90[1], Vec3::new(13.0, 0.0, 3.0), 1e-4));
 
         // LineAbreast flanks laterally at forward_offset = 0.0.
-        let line = SquadFormation::LineAbreast
-            .compute_squad_slots(leader_pos, yaw_90, 2, follow, spacing);
+        let line =
+            SquadFormation::LineAbreast.compute_squad_slots(leader_pos, yaw_90, 2, follow, spacing);
         assert!(approx_vec3(line[0], Vec3::new(10.0, 0.0, 7.0), 1e-4));
         assert!(approx_vec3(line[1], Vec3::new(10.0, 0.0, 3.0), 1e-4));
 
@@ -999,12 +1006,14 @@ mod tests {
     #[test]
     fn command_transitions_hold_move_focus_and_interact() {
         let leader = LeaderState::new(EntityId(1), Vec3::ZERO, 0.0, 0.0, false);
-        let mut ctrl = CompanionController::new(Vec3::new(0.0, 0.0, 5.0), SquadFormation::Column, 0, 1);
+        let mut ctrl =
+            CompanionController::new(Vec3::new(0.0, 0.0, 5.0), SquadFormation::Column, 0, 1);
 
         // HoldPosition stays anchored even when leader moves far away.
         let hold_anchor = Vec3::new(4.0, 0.0, 4.0);
         ctrl.issue_command(CompanionCommand::HoldPosition(hold_anchor));
-        let moved_leader = LeaderState::new(EntityId(1), Vec3::new(0.0, 0.0, -40.0), 0.0, 6.0, false);
+        let moved_leader =
+            LeaderState::new(EntityId(1), Vec3::new(0.0, 0.0, -40.0), 0.0, 6.0, false);
         for _ in 0..80 {
             ctrl.step_kinematic(0.1, &moved_leader, &CompanionEnvironmentSample::default());
         }
@@ -1062,7 +1071,8 @@ mod tests {
 
         // 1. At-slot leader walk & jog speed matching while leader advances along -Z.
         let mut walking_leader = LeaderState::new(EntityId(1), Vec3::ZERO, 0.0, 2.2, false);
-        let mut out = ctrl.step_kinematic(0.1, &walking_leader, &CompanionEnvironmentSample::default());
+        let mut out =
+            ctrl.step_kinematic(0.1, &walking_leader, &CompanionEnvironmentSample::default());
         assert!(out.at_target);
         for _ in 0..20 {
             walking_leader.position +=
@@ -1150,7 +1160,8 @@ mod tests {
 
         // Leader enters downed state at origin -> preempts MoveToLocation immediately.
         let downed_leader = LeaderState::new(EntityId(1), Vec3::ZERO, 0.0, 0.0, true);
-        let mut out = ctrl.step_kinematic(0.1, &downed_leader, &CompanionEnvironmentSample::default());
+        let mut out =
+            ctrl.step_kinematic(0.1, &downed_leader, &CompanionEnvironmentSample::default());
         assert!(out.preempted_for_revive);
         assert_eq!(ctrl.command, CompanionCommand::ReviveLeader);
         assert_eq!(
@@ -1174,7 +1185,10 @@ mod tests {
         // Once leader recovers (`downed = false`), controller restores previous MoveToLocation order.
         let healthy_leader = LeaderState::new(EntityId(1), Vec3::ZERO, 0.0, 0.0, false);
         out = ctrl.step_kinematic(0.1, &healthy_leader, &CompanionEnvironmentSample::default());
-        assert_eq!(out.active_command, CompanionCommand::MoveToLocation(move_dest));
+        assert_eq!(
+            out.active_command,
+            CompanionCommand::MoveToLocation(move_dest)
+        );
         assert!(!out.revive_active);
         assert_eq!(out.revive_progress, 0.0);
         assert_eq!(ctrl.previous_command, None);
@@ -1182,8 +1196,12 @@ mod tests {
 
     #[test]
     fn companion_controller_feel_spec_knobs_and_deterministic_serde_roundtrip() {
-        let mut ctrl =
-            CompanionController::new(Vec3::new(1.5, 0.0, 4.0), SquadFormation::ProtectiveCircle, 1, 4);
+        let mut ctrl = CompanionController::new(
+            Vec3::new(1.5, 0.0, 4.0),
+            SquadFormation::ProtectiveCircle,
+            1,
+            4,
+        );
         ctrl.issue_command(CompanionCommand::FocusTarget(EntityId(55)));
         let leader = LeaderState::new(EntityId(1), Vec3::new(0.0, 0.0, -2.0), 0.4, 3.0, false);
         let env = CompanionEnvironmentSample {
@@ -1194,8 +1212,16 @@ mod tests {
 
         let knobs = ctrl.to_feel_spec_knobs("squad_alpha");
         assert_eq!(knobs.len(), 10);
-        assert!(knobs.iter().any(|k| k.key == "squad_alpha.companion.follow_distance"));
-        assert!(knobs.iter().any(|k| k.key == "squad_alpha.companion.revive_duration_secs"));
+        assert!(
+            knobs
+                .iter()
+                .any(|k| k.key == "squad_alpha.companion.follow_distance")
+        );
+        assert!(
+            knobs
+                .iter()
+                .any(|k| k.key == "squad_alpha.companion.revive_duration_secs")
+        );
 
         fn assert_serde<T: Serialize + for<'de> Deserialize<'de>>() {}
         assert_serde::<CompanionController>();
@@ -1468,8 +1494,12 @@ mod tests {
             }
         }
 
-        let mut replay =
-            CompanionController::new(Vec3::new(1.5, 0.0, 4.0), SquadFormation::ProtectiveCircle, 1, 4);
+        let mut replay = CompanionController::new(
+            Vec3::new(1.5, 0.0, 4.0),
+            SquadFormation::ProtectiveCircle,
+            1,
+            4,
+        );
         replay.issue_command(CompanionCommand::FocusTarget(EntityId(55)));
         replay.step_kinematic(0.1, &leader, &env);
 

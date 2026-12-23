@@ -1,0 +1,3024 @@
+{
+  "adapter": {
+    "backend": "Metal",
+    "device": 0,
+    "device_type": "IntegratedGpu",
+    "driver": "",
+    "driver_info": "",
+    "name": "Apple M5",
+    "vendor": 0
+  },
+  "board_item": "Wave H G4h — sub-emitter cascade",
+  "checks": [
+    {
+      "detail": "WgpuRenderDevice::is_hardware_accelerated() == true",
+      "name": "hardware_adapter",
+      "pass": true
+    },
+    {
+      "detail": "capacity=100000 active=100000 (5000 parents + 95000 shared child-ring slots); particle_slots=100000",
+      "name": "scale_capacity_100k_seed_and_active_range",
+      "pass": true
+    },
+    {
+      "detail": "step 1 alive=5000 gen0=5000 gen1=0 gen2=0 cursor=0",
+      "name": "seed_initial_alive_is_generation_0_only",
+      "pass": true
+    },
+    {
+      "detail": "generation alive (step: g0/g1/g2): 1: 5000/0/0 | 2: 4750/1000/0 | 16: 1250/15000/0 | 17: 1000/15000/4000 | 21: 0/15000/20000 | 31: 0/5000/60000 | 35: 0/1000/60000 | 36: 0/0/60000 | 45: 0/0/24000 | 51: 0/0/0 | 70: 0/0/0",
+      "name": "two_generation_cascade_measured",
+      "pass": true
+    },
+    {
+      "detail": "step 17: gen0=1000 gen1=15000 gen2=4000 (gen1 children die and create gen2 in the same step)",
+      "name": "all_three_generations_coexist_step17",
+      "pass": true
+    },
+    {
+      "detail": "alive = gen0 + gen1 + gen2; billboard_args[0] = alive*6; alive indices < 100000; parents never overwritten",
+      "name": "counts_per_generation_consistent_at_every_checkpoint",
+      "pass": true
+    },
+    {
+      "detail": "step:g0/g1/g2 -> 1:5000/0/0 2:4750/1000/0 16:1250/15000/0 17:1000/15000/4000 21:0/15000/20000 31:0/5000/60000 35:0/1000/60000 36:0/0/60000 45:0/0/24000 51:0/0/0 70:0/0/0",
+      "name": "expected_generation_counts_at_checkpoints",
+      "pass": true
+    },
+    {
+      "detail": "70 steps: overflow_children == 0 and spawned_children == events*4; peak 5000 children/step <= child_pool_len 95000",
+      "name": "no_child_capacity_overflow_in_any_step",
+      "pass": true
+    },
+    {
+      "detail": "total children=100000 (20000 gen1 + 80000 gen2) > ring 95000; cursor 96,000 at step 35, 100,000 at step 36; step 35 ring slots 6000/5999; step 70 ring slots 10000/9999",
+      "name": "ring_cursor_and_single_wrap_in_reserved_capacity",
+      "pass": true
+    },
+    {
+      "detail": "the GPU-persistent child counter advances by exactly the capped per-step child count",
+      "name": "persistent_cursor_equals_sum_of_per_step_children",
+      "pass": true
+    },
+    {
+      "detail": "post-seed delta = {\"counter_resets\":0,\"particle_state_bytes_uploaded\":0,\"particle_state_uploads\":0,\"resident_seeds\":0,\"resident_steps\":69,\"trail_ring_uploads\":0,\"uniform_uploads\":69}; seed uploaded 6400000 bytes of particle state (100,000 x 64 B), 1 trail upload, 1 counter reset",
+      "name": "no_full_state_upload_after_seed",
+      "pass": true
+    },
+    {
+      "detail": "after step 1: buffers=0 bind_groups=0 textures=0 bytes=0 (reuses: buffers 908, bind groups 276)",
+      "name": "zero_post_seed_allocation",
+      "pass": true
+    },
+    {
+      "detail": "alive_compaction_steps=70 compaction_dispatches=210 indirect_arg_cpu_uploads=0 args_consistent=true",
+      "name": "gpu_compaction_and_indirect_args_every_step",
+      "pass": true
+    },
+    {
+      "detail": "two fresh runners, 11 checkpoints + 70 per-step counter records identical (particle-state/alive-set SHA-256, args, cursor, overflow)",
+      "name": "deterministic_two_run_digests_and_step_counters",
+      "pass": true
+    },
+    {
+      "detail": "child_pool_len=95001 rejected=true max_generation=MAX+1 rejected=true spawn_count=u32::MAX rejected=true active_after=100000 particle_state_uploads_after=1",
+      "name": "capacity_and_generation_validation_rejects_without_mutation",
+      "pass": true
+    },
+    {
+      "detail": "2 parents x spawn_count 4 into 4-slot ring: events=2 children=4 overflow=4 cursor=4 alive=4 (all gen1) deterministic=true",
+      "name": "per_step_capacity_cap_probe",
+      "pass": true
+    },
+    {
+      "detail": "harness wall clock 7644.8 ms for 70 steps incl. 11 full readbacks and 70 counter readbacks (no GPU timing claim)",
+      "name": "wall_clock_only_no_gpu_timing_claim",
+      "pass": true
+    }
+  ],
+  "checks_passed": 17,
+  "checks_total": 17,
+  "config": {
+    "capacity": 100000,
+    "checkpoints": [
+      1,
+      2,
+      16,
+      17,
+      21,
+      31,
+      35,
+      36,
+      45,
+      51,
+      70
+    ],
+    "child_death_delay_steps": 15,
+    "child_lifetime_seconds": 0.24166667,
+    "child_pool_len": 95000,
+    "child_pool_offset": 5000,
+    "dt_seconds": 0.016666668,
+    "max_generation": 2,
+    "parent_death_steps": [
+      2,
+      21
+    ],
+    "parent_lifetime_count_per_death_step": 250,
+    "parents_seed_slots": 5000,
+    "spawn_count": 4,
+    "steps": 70,
+    "trigger": "OnDeath"
+  },
+  "date": "2026-12-22",
+  "generated_by": "continuum_subemitter_cascade_proof",
+  "not_claimed": [
+    "No claim of full C-02 / unified renderer pixel capture; this is the runner-level resident cascade slice.",
+    "Determinism is for the deterministic resident expansion (4-pass snapshot path); the stateless GPU atomic event queue order remains nondeterministic when multiple events fire in one step (counts still match; the unit test uses one event per step for exact parity).",
+    "Per-step children are capped to child_pool_len; overflow is counted and trailing children are dropped. This intentionally differs from the pre-G4h undefined multi-write ring behaviour when a step overflowed.",
+    "Generation is stored in the high 24 bits of state_meta[0]; flags stay in the low byte. max_generation above 0xFFFFFF is rejected.",
+    "No cross-backend validation: Apple M5 Metal only.",
+    "No unified_pipeline.rs / Tessera / editor / IR recipe / scene-node changes."
+  ],
+  "not_measured": [
+    {
+      "item": "gpu_step_ms",
+      "reason": "not measured in this slice: harness wall clock only"
+    },
+    {
+      "item": "unified_renderer_cascade_pixels",
+      "reason": "not rendered in this slice (runner-level proof)"
+    }
+  ],
+  "scale_runner": {
+    "active_count": 100000,
+    "alloc_after_seed": {
+      "bind_group_reuses": 0,
+      "bind_groups_created": 4,
+      "buffer_bytes_allocated": 83213152,
+      "buffer_reuses": 1,
+      "buffers_created": 23,
+      "texture_reuses": 0,
+      "textures_created": 0
+    },
+    "alloc_delta_post_seed": {
+      "bind_group_reuses": 276,
+      "bind_groups_created": 0,
+      "buffer_bytes_allocated": 0,
+      "buffer_reuses": 908,
+      "buffers_created": 0,
+      "texture_reuses": 0,
+      "textures_created": 0
+    },
+    "alloc_end": {
+      "bind_group_reuses": 276,
+      "bind_groups_created": 4,
+      "buffer_bytes_allocated": 83213152,
+      "buffer_reuses": 909,
+      "buffers_created": 23,
+      "texture_reuses": 0,
+      "textures_created": 0
+    },
+    "capacity": 100000,
+    "checkpoints": [
+      {
+        "alive_count": 5000,
+        "alive_generation_0": 5000,
+        "alive_generation_1": 0,
+        "alive_generation_2": 0,
+        "alive_index_set_sha256": "0bd2462cf373e94a14dfa9528ee8d28ca4e3fadde843c5391001b206b986c2cf",
+        "alive_indices_in_capacity": true,
+        "args_consistent": true,
+        "billboard_args": [
+          30000,
+          1,
+          0,
+          0
+        ],
+        "next_child_cursor": 0,
+        "other_generation_alive": 0,
+        "overflow_children_this_step": 0,
+        "parent_deaths_this_step": 0,
+        "parent_slots_unchanged": true,
+        "particle_slots": 100000,
+        "particle_state_sha256": "a901e50238a5f2ebd637f0b5122ad00a8198bb684e8ba043f6b188f7662efa33",
+        "queued_spawn_events_this_step": 0,
+        "ribbon_args": [
+          1878,
+          1,
+          0,
+          0
+        ],
+        "ring_newest_child_slot": 99999,
+        "ring_next_slot": 5000,
+        "spawned_children_this_step": 0,
+        "step": 1
+      },
+      {
+        "alive_count": 5750,
+        "alive_generation_0": 4750,
+        "alive_generation_1": 1000,
+        "alive_generation_2": 0,
+        "alive_index_set_sha256": "03838946f542abd36b412b712d6502b32ccfc58726fdc8da2fbada0019cd51dd",
+        "alive_indices_in_capacity": true,
+        "args_consistent": true,
+        "billboard_args": [
+          34500,
+          1,
+          0,
+          0
+        ],
+        "next_child_cursor": 1000,
+        "other_generation_alive": 0,
+        "overflow_children_this_step": 0,
+        "parent_deaths_this_step": 250,
+        "parent_slots_unchanged": true,
+        "particle_slots": 100000,
+        "particle_state_sha256": "c50f72a14f21218f9996fcfb653f87583ccb81ff7073042290a009809eeb1614",
+        "queued_spawn_events_this_step": 250,
+        "ribbon_args": [
+          1500,
+          1,
+          0,
+          0
+        ],
+        "ring_newest_child_slot": 5999,
+        "ring_next_slot": 6000,
+        "spawned_children_this_step": 1000,
+        "step": 2
+      },
+      {
+        "alive_count": 16250,
+        "alive_generation_0": 1250,
+        "alive_generation_1": 15000,
+        "alive_generation_2": 0,
+        "alive_index_set_sha256": "38ff95edf9ad622893e13098e2a3f35823e7a428bd7838ae2c5eeb3c2f4bcfc1",
+        "alive_indices_in_capacity": true,
+        "args_consistent": true,
+        "billboard_args": [
+          97500,
+          1,
+          0,
+          0
+        ],
+        "next_child_cursor": 15000,
+        "other_generation_alive": 0,
+        "overflow_children_this_step": 0,
+        "parent_deaths_this_step": 250,
+        "parent_slots_unchanged": true,
+        "particle_slots": 100000,
+        "particle_state_sha256": "095b81bbecb1af8f2413ed95c111bd5efa49247bdd77f5e508437c55b8822a3d",
+        "queued_spawn_events_this_step": 250,
+        "ribbon_args": [
+          378,
+          1,
+          0,
+          0
+        ],
+        "ring_newest_child_slot": 19999,
+        "ring_next_slot": 20000,
+        "spawned_children_this_step": 1000,
+        "step": 16
+      },
+      {
+        "alive_count": 20000,
+        "alive_generation_0": 1000,
+        "alive_generation_1": 15000,
+        "alive_generation_2": 4000,
+        "alive_index_set_sha256": "a0b69569c7932a5cb4a82e50610b459ea39cf0a5965592f543dcf1021fb95174",
+        "alive_indices_in_capacity": true,
+        "args_consistent": true,
+        "billboard_args": [
+          120000,
+          1,
+          0,
+          0
+        ],
+        "next_child_cursor": 20000,
+        "other_generation_alive": 0,
+        "overflow_children_this_step": 0,
+        "parent_deaths_this_step": 1250,
+        "parent_slots_unchanged": true,
+        "particle_slots": 100000,
+        "particle_state_sha256": "46a40e7b896c0a8b85de577f14ebaeb7dbe2032345eb79b63a73028b466d29d5",
+        "queued_spawn_events_this_step": 1250,
+        "ribbon_args": [
+          378,
+          1,
+          0,
+          0
+        ],
+        "ring_newest_child_slot": 24999,
+        "ring_next_slot": 25000,
+        "spawned_children_this_step": 5000,
+        "step": 17
+      },
+      {
+        "alive_count": 35000,
+        "alive_generation_0": 0,
+        "alive_generation_1": 15000,
+        "alive_generation_2": 20000,
+        "alive_index_set_sha256": "96a463b39b37ede63c9064c58ea70a57f0b00888e77355f348a76918f83cc6c8",
+        "alive_indices_in_capacity": true,
+        "args_consistent": true,
+        "billboard_args": [
+          210000,
+          1,
+          0,
+          0
+        ],
+        "next_child_cursor": 40000,
+        "other_generation_alive": 0,
+        "overflow_children_this_step": 0,
+        "parent_deaths_this_step": 1250,
+        "parent_slots_unchanged": true,
+        "particle_slots": 100000,
+        "particle_state_sha256": "8bc38dc38261dcc1b513cf66c41378ef505165123c3f0bb3db90a7db40d2fbb8",
+        "queued_spawn_events_this_step": 1250,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "ring_newest_child_slot": 44999,
+        "ring_next_slot": 45000,
+        "spawned_children_this_step": 5000,
+        "step": 21
+      },
+      {
+        "alive_count": 65000,
+        "alive_generation_0": 0,
+        "alive_generation_1": 5000,
+        "alive_generation_2": 60000,
+        "alive_index_set_sha256": "18e83cd22af4e74a5f45e0f7438c6c5fa78999862e4a294eed21603c0e8c8f40",
+        "alive_indices_in_capacity": true,
+        "args_consistent": true,
+        "billboard_args": [
+          390000,
+          1,
+          0,
+          0
+        ],
+        "next_child_cursor": 80000,
+        "other_generation_alive": 0,
+        "overflow_children_this_step": 0,
+        "parent_deaths_this_step": 1000,
+        "parent_slots_unchanged": true,
+        "particle_slots": 100000,
+        "particle_state_sha256": "4458bbe17086e01be00b5bb42943a2605da577d52b874af67b25479445cba94a",
+        "queued_spawn_events_this_step": 1000,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "ring_newest_child_slot": 84999,
+        "ring_next_slot": 85000,
+        "spawned_children_this_step": 4000,
+        "step": 31
+      },
+      {
+        "alive_count": 61000,
+        "alive_generation_0": 0,
+        "alive_generation_1": 1000,
+        "alive_generation_2": 60000,
+        "alive_index_set_sha256": "32a99aabf3d45d12d696ce2bd74c556ed8ac1c35ee46e9eb0b2ac3f867fb5ac9",
+        "alive_indices_in_capacity": true,
+        "args_consistent": true,
+        "billboard_args": [
+          366000,
+          1,
+          0,
+          0
+        ],
+        "next_child_cursor": 96000,
+        "other_generation_alive": 0,
+        "overflow_children_this_step": 0,
+        "parent_deaths_this_step": 5000,
+        "parent_slots_unchanged": true,
+        "particle_slots": 100000,
+        "particle_state_sha256": "e5f39fd9b670c1dc5f9a2862efd4dd8b6d11f447fa5f151876639a15cdf3e41c",
+        "queued_spawn_events_this_step": 1000,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "ring_newest_child_slot": 5999,
+        "ring_next_slot": 6000,
+        "spawned_children_this_step": 4000,
+        "step": 35
+      },
+      {
+        "alive_count": 60000,
+        "alive_generation_0": 0,
+        "alive_generation_1": 0,
+        "alive_generation_2": 60000,
+        "alive_index_set_sha256": "52d1d9371ed642555f9a2cf531b2be13ba0f5961d2b20f9941d17c541e9146af",
+        "alive_indices_in_capacity": true,
+        "args_consistent": true,
+        "billboard_args": [
+          360000,
+          1,
+          0,
+          0
+        ],
+        "next_child_cursor": 100000,
+        "other_generation_alive": 0,
+        "overflow_children_this_step": 0,
+        "parent_deaths_this_step": 5000,
+        "parent_slots_unchanged": true,
+        "particle_slots": 100000,
+        "particle_state_sha256": "61d3c7fb0edd2db2583e1290a39e409735e8a0a6de6d52dafad7d235052bba9d",
+        "queued_spawn_events_this_step": 1000,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "ring_newest_child_slot": 9999,
+        "ring_next_slot": 10000,
+        "spawned_children_this_step": 4000,
+        "step": 36
+      },
+      {
+        "alive_count": 24000,
+        "alive_generation_0": 0,
+        "alive_generation_1": 0,
+        "alive_generation_2": 24000,
+        "alive_index_set_sha256": "4a26406a58f2f5196d1d39893740737cd3e78389306745a384f83f35fc14418d",
+        "alive_indices_in_capacity": true,
+        "args_consistent": true,
+        "billboard_args": [
+          144000,
+          1,
+          0,
+          0
+        ],
+        "next_child_cursor": 100000,
+        "other_generation_alive": 0,
+        "overflow_children_this_step": 0,
+        "parent_deaths_this_step": 4000,
+        "parent_slots_unchanged": true,
+        "particle_slots": 100000,
+        "particle_state_sha256": "2665a1f161da8cd22b1882574c31a762d70e747a2c7fb0325d79237df295fa5b",
+        "queued_spawn_events_this_step": 0,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "ring_newest_child_slot": 9999,
+        "ring_next_slot": 10000,
+        "spawned_children_this_step": 0,
+        "step": 45
+      },
+      {
+        "alive_count": 0,
+        "alive_generation_0": 0,
+        "alive_generation_1": 0,
+        "alive_generation_2": 0,
+        "alive_index_set_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "alive_indices_in_capacity": true,
+        "args_consistent": true,
+        "billboard_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "next_child_cursor": 100000,
+        "other_generation_alive": 0,
+        "overflow_children_this_step": 0,
+        "parent_deaths_this_step": 4000,
+        "parent_slots_unchanged": true,
+        "particle_slots": 100000,
+        "particle_state_sha256": "c1ddc78c7c9785fe43c197ec329f3429260970858891d4596188241cc798646c",
+        "queued_spawn_events_this_step": 0,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "ring_newest_child_slot": 9999,
+        "ring_next_slot": 10000,
+        "spawned_children_this_step": 0,
+        "step": 51
+      },
+      {
+        "alive_count": 0,
+        "alive_generation_0": 0,
+        "alive_generation_1": 0,
+        "alive_generation_2": 0,
+        "alive_index_set_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "alive_indices_in_capacity": true,
+        "args_consistent": true,
+        "billboard_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "next_child_cursor": 100000,
+        "other_generation_alive": 0,
+        "overflow_children_this_step": 0,
+        "parent_deaths_this_step": 0,
+        "parent_slots_unchanged": true,
+        "particle_slots": 100000,
+        "particle_state_sha256": "9e02d040377087a26fe2d2768450e5ce6626bd3222f8c7edc304ecbb404117de",
+        "queued_spawn_events_this_step": 0,
+        "ribbon_args": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "ring_newest_child_slot": 9999,
+        "ring_next_slot": 10000,
+        "spawned_children_this_step": 0,
+        "step": 70
+      }
+    ],
+    "child_pool_len": 95000,
+    "child_pool_offset": 5000,
+    "compaction_metrics": {
+      "alive_compaction_steps": 70,
+      "compaction_dispatches": 210,
+      "compaction_readbacks": 11,
+      "indirect_arg_cpu_uploads": 0
+    },
+    "deterministic_two_run": {
+      "checkpoints_a": [
+        {
+          "alive_count": 5000,
+          "alive_generation_0": 5000,
+          "alive_generation_1": 0,
+          "alive_generation_2": 0,
+          "alive_index_set_sha256": "0bd2462cf373e94a14dfa9528ee8d28ca4e3fadde843c5391001b206b986c2cf",
+          "alive_indices_in_capacity": true,
+          "args_consistent": true,
+          "billboard_args": [
+            30000,
+            1,
+            0,
+            0
+          ],
+          "next_child_cursor": 0,
+          "other_generation_alive": 0,
+          "overflow_children_this_step": 0,
+          "parent_deaths_this_step": 0,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "a901e50238a5f2ebd637f0b5122ad00a8198bb684e8ba043f6b188f7662efa33",
+          "queued_spawn_events_this_step": 0,
+          "ribbon_args": [
+            1878,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_slot": 99999,
+          "ring_next_slot": 5000,
+          "spawned_children_this_step": 0,
+          "step": 1
+        },
+        {
+          "alive_count": 5750,
+          "alive_generation_0": 4750,
+          "alive_generation_1": 1000,
+          "alive_generation_2": 0,
+          "alive_index_set_sha256": "03838946f542abd36b412b712d6502b32ccfc58726fdc8da2fbada0019cd51dd",
+          "alive_indices_in_capacity": true,
+          "args_consistent": true,
+          "billboard_args": [
+            34500,
+            1,
+            0,
+            0
+          ],
+          "next_child_cursor": 1000,
+          "other_generation_alive": 0,
+          "overflow_children_this_step": 0,
+          "parent_deaths_this_step": 250,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "c50f72a14f21218f9996fcfb653f87583ccb81ff7073042290a009809eeb1614",
+          "queued_spawn_events_this_step": 250,
+          "ribbon_args": [
+            1500,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_slot": 5999,
+          "ring_next_slot": 6000,
+          "spawned_children_this_step": 1000,
+          "step": 2
+        },
+        {
+          "alive_count": 16250,
+          "alive_generation_0": 1250,
+          "alive_generation_1": 15000,
+          "alive_generation_2": 0,
+          "alive_index_set_sha256": "38ff95edf9ad622893e13098e2a3f35823e7a428bd7838ae2c5eeb3c2f4bcfc1",
+          "alive_indices_in_capacity": true,
+          "args_consistent": true,
+          "billboard_args": [
+            97500,
+            1,
+            0,
+            0
+          ],
+          "next_child_cursor": 15000,
+          "other_generation_alive": 0,
+          "overflow_children_this_step": 0,
+          "parent_deaths_this_step": 250,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "095b81bbecb1af8f2413ed95c111bd5efa49247bdd77f5e508437c55b8822a3d",
+          "queued_spawn_events_this_step": 250,
+          "ribbon_args": [
+            378,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_slot": 19999,
+          "ring_next_slot": 20000,
+          "spawned_children_this_step": 1000,
+          "step": 16
+        },
+        {
+          "alive_count": 20000,
+          "alive_generation_0": 1000,
+          "alive_generation_1": 15000,
+          "alive_generation_2": 4000,
+          "alive_index_set_sha256": "a0b69569c7932a5cb4a82e50610b459ea39cf0a5965592f543dcf1021fb95174",
+          "alive_indices_in_capacity": true,
+          "args_consistent": true,
+          "billboard_args": [
+            120000,
+            1,
+            0,
+            0
+          ],
+          "next_child_cursor": 20000,
+          "other_generation_alive": 0,
+          "overflow_children_this_step": 0,
+          "parent_deaths_this_step": 1250,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "46a40e7b896c0a8b85de577f14ebaeb7dbe2032345eb79b63a73028b466d29d5",
+          "queued_spawn_events_this_step": 1250,
+          "ribbon_args": [
+            378,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_slot": 24999,
+          "ring_next_slot": 25000,
+          "spawned_children_this_step": 5000,
+          "step": 17
+        },
+        {
+          "alive_count": 35000,
+          "alive_generation_0": 0,
+          "alive_generation_1": 15000,
+          "alive_generation_2": 20000,
+          "alive_index_set_sha256": "96a463b39b37ede63c9064c58ea70a57f0b00888e77355f348a76918f83cc6c8",
+          "alive_indices_in_capacity": true,
+          "args_consistent": true,
+          "billboard_args": [
+            210000,
+            1,
+            0,
+            0
+          ],
+          "next_child_cursor": 40000,
+          "other_generation_alive": 0,
+          "overflow_children_this_step": 0,
+          "parent_deaths_this_step": 1250,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "8bc38dc38261dcc1b513cf66c41378ef505165123c3f0bb3db90a7db40d2fbb8",
+          "queued_spawn_events_this_step": 1250,
+          "ribbon_args": [
+            0,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_slot": 44999,
+          "ring_next_slot": 45000,
+          "spawned_children_this_step": 5000,
+          "step": 21
+        },
+        {
+          "alive_count": 65000,
+          "alive_generation_0": 0,
+          "alive_generation_1": 5000,
+          "alive_generation_2": 60000,
+          "alive_index_set_sha256": "18e83cd22af4e74a5f45e0f7438c6c5fa78999862e4a294eed21603c0e8c8f40",
+          "alive_indices_in_capacity": true,
+          "args_consistent": true,
+          "billboard_args": [
+            390000,
+            1,
+            0,
+            0
+          ],
+          "next_child_cursor": 80000,
+          "other_generation_alive": 0,
+          "overflow_children_this_step": 0,
+          "parent_deaths_this_step": 1000,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "4458bbe17086e01be00b5bb42943a2605da577d52b874af67b25479445cba94a",
+          "queued_spawn_events_this_step": 1000,
+          "ribbon_args": [
+            0,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_slot": 84999,
+          "ring_next_slot": 85000,
+          "spawned_children_this_step": 4000,
+          "step": 31
+        },
+        {
+          "alive_count": 61000,
+          "alive_generation_0": 0,
+          "alive_generation_1": 1000,
+          "alive_generation_2": 60000,
+          "alive_index_set_sha256": "32a99aabf3d45d12d696ce2bd74c556ed8ac1c35ee46e9eb0b2ac3f867fb5ac9",
+          "alive_indices_in_capacity": true,
+          "args_consistent": true,
+          "billboard_args": [
+            366000,
+            1,
+            0,
+            0
+          ],
+          "next_child_cursor": 96000,
+          "other_generation_alive": 0,
+          "overflow_children_this_step": 0,
+          "parent_deaths_this_step": 5000,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "e5f39fd9b670c1dc5f9a2862efd4dd8b6d11f447fa5f151876639a15cdf3e41c",
+          "queued_spawn_events_this_step": 1000,
+          "ribbon_args": [
+            0,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_slot": 5999,
+          "ring_next_slot": 6000,
+          "spawned_children_this_step": 4000,
+          "step": 35
+        },
+        {
+          "alive_count": 60000,
+          "alive_generation_0": 0,
+          "alive_generation_1": 0,
+          "alive_generation_2": 60000,
+          "alive_index_set_sha256": "52d1d9371ed642555f9a2cf531b2be13ba0f5961d2b20f9941d17c541e9146af",
+          "alive_indices_in_capacity": true,
+          "args_consistent": true,
+          "billboard_args": [
+            360000,
+            1,
+            0,
+            0
+          ],
+          "next_child_cursor": 100000,
+          "other_generation_alive": 0,
+          "overflow_children_this_step": 0,
+          "parent_deaths_this_step": 5000,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "61d3c7fb0edd2db2583e1290a39e409735e8a0a6de6d52dafad7d235052bba9d",
+          "queued_spawn_events_this_step": 1000,
+          "ribbon_args": [
+            0,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_slot": 9999,
+          "ring_next_slot": 10000,
+          "spawned_children_this_step": 4000,
+          "step": 36
+        },
+        {
+          "alive_count": 24000,
+          "alive_generation_0": 0,
+          "alive_generation_1": 0,
+          "alive_generation_2": 24000,
+          "alive_index_set_sha256": "4a26406a58f2f5196d1d39893740737cd3e78389306745a384f83f35fc14418d",
+          "alive_indices_in_capacity": true,
+          "args_consistent": true,
+          "billboard_args": [
+            144000,
+            1,
+            0,
+            0
+          ],
+          "next_child_cursor": 100000,
+          "other_generation_alive": 0,
+          "overflow_children_this_step": 0,
+          "parent_deaths_this_step": 4000,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "2665a1f161da8cd22b1882574c31a762d70e747a2c7fb0325d79237df295fa5b",
+          "queued_spawn_events_this_step": 0,
+          "ribbon_args": [
+            0,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_slot": 9999,
+          "ring_next_slot": 10000,
+          "spawned_children_this_step": 0,
+          "step": 45
+        },
+        {
+          "alive_count": 0,
+          "alive_generation_0": 0,
+          "alive_generation_1": 0,
+          "alive_generation_2": 0,
+          "alive_index_set_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "alive_indices_in_capacity": true,
+          "args_consistent": true,
+          "billboard_args": [
+            0,
+            1,
+            0,
+            0
+          ],
+          "next_child_cursor": 100000,
+          "other_generation_alive": 0,
+          "overflow_children_this_step": 0,
+          "parent_deaths_this_step": 4000,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "c1ddc78c7c9785fe43c197ec329f3429260970858891d4596188241cc798646c",
+          "queued_spawn_events_this_step": 0,
+          "ribbon_args": [
+            0,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_slot": 9999,
+          "ring_next_slot": 10000,
+          "spawned_children_this_step": 0,
+          "step": 51
+        },
+        {
+          "alive_count": 0,
+          "alive_generation_0": 0,
+          "alive_generation_1": 0,
+          "alive_generation_2": 0,
+          "alive_index_set_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "alive_indices_in_capacity": true,
+          "args_consistent": true,
+          "billboard_args": [
+            0,
+            1,
+            0,
+            0
+          ],
+          "next_child_cursor": 100000,
+          "other_generation_alive": 0,
+          "overflow_children_this_step": 0,
+          "parent_deaths_this_step": 0,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "9e02d040377087a26fe2d2768450e5ce6626bd3222f8c7edc304ecbb404117de",
+          "queued_spawn_events_this_step": 0,
+          "ribbon_args": [
+            0,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_slot": 9999,
+          "ring_next_slot": 10000,
+          "spawned_children_this_step": 0,
+          "step": 70
+        }
+      ],
+      "checkpoints_b": [
+        {
+          "alive_count": 5000,
+          "alive_generation_0": 5000,
+          "alive_generation_1": 0,
+          "alive_generation_2": 0,
+          "alive_index_set_sha256": "0bd2462cf373e94a14dfa9528ee8d28ca4e3fadde843c5391001b206b986c2cf",
+          "alive_indices_in_capacity": true,
+          "args_consistent": true,
+          "billboard_args": [
+            30000,
+            1,
+            0,
+            0
+          ],
+          "next_child_cursor": 0,
+          "other_generation_alive": 0,
+          "overflow_children_this_step": 0,
+          "parent_deaths_this_step": 0,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "a901e50238a5f2ebd637f0b5122ad00a8198bb684e8ba043f6b188f7662efa33",
+          "queued_spawn_events_this_step": 0,
+          "ribbon_args": [
+            1878,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_slot": 99999,
+          "ring_next_slot": 5000,
+          "spawned_children_this_step": 0,
+          "step": 1
+        },
+        {
+          "alive_count": 5750,
+          "alive_generation_0": 4750,
+          "alive_generation_1": 1000,
+          "alive_generation_2": 0,
+          "alive_index_set_sha256": "03838946f542abd36b412b712d6502b32ccfc58726fdc8da2fbada0019cd51dd",
+          "alive_indices_in_capacity": true,
+          "args_consistent": true,
+          "billboard_args": [
+            34500,
+            1,
+            0,
+            0
+          ],
+          "next_child_cursor": 1000,
+          "other_generation_alive": 0,
+          "overflow_children_this_step": 0,
+          "parent_deaths_this_step": 250,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "c50f72a14f21218f9996fcfb653f87583ccb81ff7073042290a009809eeb1614",
+          "queued_spawn_events_this_step": 250,
+          "ribbon_args": [
+            1500,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_slot": 5999,
+          "ring_next_slot": 6000,
+          "spawned_children_this_step": 1000,
+          "step": 2
+        },
+        {
+          "alive_count": 16250,
+          "alive_generation_0": 1250,
+          "alive_generation_1": 15000,
+          "alive_generation_2": 0,
+          "alive_index_set_sha256": "38ff95edf9ad622893e13098e2a3f35823e7a428bd7838ae2c5eeb3c2f4bcfc1",
+          "alive_indices_in_capacity": true,
+          "args_consistent": true,
+          "billboard_args": [
+            97500,
+            1,
+            0,
+            0
+          ],
+          "next_child_cursor": 15000,
+          "other_generation_alive": 0,
+          "overflow_children_this_step": 0,
+          "parent_deaths_this_step": 250,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "095b81bbecb1af8f2413ed95c111bd5efa49247bdd77f5e508437c55b8822a3d",
+          "queued_spawn_events_this_step": 250,
+          "ribbon_args": [
+            378,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_slot": 19999,
+          "ring_next_slot": 20000,
+          "spawned_children_this_step": 1000,
+          "step": 16
+        },
+        {
+          "alive_count": 20000,
+          "alive_generation_0": 1000,
+          "alive_generation_1": 15000,
+          "alive_generation_2": 4000,
+          "alive_index_set_sha256": "a0b69569c7932a5cb4a82e50610b459ea39cf0a5965592f543dcf1021fb95174",
+          "alive_indices_in_capacity": true,
+          "args_consistent": true,
+          "billboard_args": [
+            120000,
+            1,
+            0,
+            0
+          ],
+          "next_child_cursor": 20000,
+          "other_generation_alive": 0,
+          "overflow_children_this_step": 0,
+          "parent_deaths_this_step": 1250,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "46a40e7b896c0a8b85de577f14ebaeb7dbe2032345eb79b63a73028b466d29d5",
+          "queued_spawn_events_this_step": 1250,
+          "ribbon_args": [
+            378,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_slot": 24999,
+          "ring_next_slot": 25000,
+          "spawned_children_this_step": 5000,
+          "step": 17
+        },
+        {
+          "alive_count": 35000,
+          "alive_generation_0": 0,
+          "alive_generation_1": 15000,
+          "alive_generation_2": 20000,
+          "alive_index_set_sha256": "96a463b39b37ede63c9064c58ea70a57f0b00888e77355f348a76918f83cc6c8",
+          "alive_indices_in_capacity": true,
+          "args_consistent": true,
+          "billboard_args": [
+            210000,
+            1,
+            0,
+            0
+          ],
+          "next_child_cursor": 40000,
+          "other_generation_alive": 0,
+          "overflow_children_this_step": 0,
+          "parent_deaths_this_step": 1250,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "8bc38dc38261dcc1b513cf66c41378ef505165123c3f0bb3db90a7db40d2fbb8",
+          "queued_spawn_events_this_step": 1250,
+          "ribbon_args": [
+            0,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_slot": 44999,
+          "ring_next_slot": 45000,
+          "spawned_children_this_step": 5000,
+          "step": 21
+        },
+        {
+          "alive_count": 65000,
+          "alive_generation_0": 0,
+          "alive_generation_1": 5000,
+          "alive_generation_2": 60000,
+          "alive_index_set_sha256": "18e83cd22af4e74a5f45e0f7438c6c5fa78999862e4a294eed21603c0e8c8f40",
+          "alive_indices_in_capacity": true,
+          "args_consistent": true,
+          "billboard_args": [
+            390000,
+            1,
+            0,
+            0
+          ],
+          "next_child_cursor": 80000,
+          "other_generation_alive": 0,
+          "overflow_children_this_step": 0,
+          "parent_deaths_this_step": 1000,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "4458bbe17086e01be00b5bb42943a2605da577d52b874af67b25479445cba94a",
+          "queued_spawn_events_this_step": 1000,
+          "ribbon_args": [
+            0,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_slot": 84999,
+          "ring_next_slot": 85000,
+          "spawned_children_this_step": 4000,
+          "step": 31
+        },
+        {
+          "alive_count": 61000,
+          "alive_generation_0": 0,
+          "alive_generation_1": 1000,
+          "alive_generation_2": 60000,
+          "alive_index_set_sha256": "32a99aabf3d45d12d696ce2bd74c556ed8ac1c35ee46e9eb0b2ac3f867fb5ac9",
+          "alive_indices_in_capacity": true,
+          "args_consistent": true,
+          "billboard_args": [
+            366000,
+            1,
+            0,
+            0
+          ],
+          "next_child_cursor": 96000,
+          "other_generation_alive": 0,
+          "overflow_children_this_step": 0,
+          "parent_deaths_this_step": 5000,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "e5f39fd9b670c1dc5f9a2862efd4dd8b6d11f447fa5f151876639a15cdf3e41c",
+          "queued_spawn_events_this_step": 1000,
+          "ribbon_args": [
+            0,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_slot": 5999,
+          "ring_next_slot": 6000,
+          "spawned_children_this_step": 4000,
+          "step": 35
+        },
+        {
+          "alive_count": 60000,
+          "alive_generation_0": 0,
+          "alive_generation_1": 0,
+          "alive_generation_2": 60000,
+          "alive_index_set_sha256": "52d1d9371ed642555f9a2cf531b2be13ba0f5961d2b20f9941d17c541e9146af",
+          "alive_indices_in_capacity": true,
+          "args_consistent": true,
+          "billboard_args": [
+            360000,
+            1,
+            0,
+            0
+          ],
+          "next_child_cursor": 100000,
+          "other_generation_alive": 0,
+          "overflow_children_this_step": 0,
+          "parent_deaths_this_step": 5000,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "61d3c7fb0edd2db2583e1290a39e409735e8a0a6de6d52dafad7d235052bba9d",
+          "queued_spawn_events_this_step": 1000,
+          "ribbon_args": [
+            0,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_slot": 9999,
+          "ring_next_slot": 10000,
+          "spawned_children_this_step": 4000,
+          "step": 36
+        },
+        {
+          "alive_count": 24000,
+          "alive_generation_0": 0,
+          "alive_generation_1": 0,
+          "alive_generation_2": 24000,
+          "alive_index_set_sha256": "4a26406a58f2f5196d1d39893740737cd3e78389306745a384f83f35fc14418d",
+          "alive_indices_in_capacity": true,
+          "args_consistent": true,
+          "billboard_args": [
+            144000,
+            1,
+            0,
+            0
+          ],
+          "next_child_cursor": 100000,
+          "other_generation_alive": 0,
+          "overflow_children_this_step": 0,
+          "parent_deaths_this_step": 4000,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "2665a1f161da8cd22b1882574c31a762d70e747a2c7fb0325d79237df295fa5b",
+          "queued_spawn_events_this_step": 0,
+          "ribbon_args": [
+            0,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_slot": 9999,
+          "ring_next_slot": 10000,
+          "spawned_children_this_step": 0,
+          "step": 45
+        },
+        {
+          "alive_count": 0,
+          "alive_generation_0": 0,
+          "alive_generation_1": 0,
+          "alive_generation_2": 0,
+          "alive_index_set_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "alive_indices_in_capacity": true,
+          "args_consistent": true,
+          "billboard_args": [
+            0,
+            1,
+            0,
+            0
+          ],
+          "next_child_cursor": 100000,
+          "other_generation_alive": 0,
+          "overflow_children_this_step": 0,
+          "parent_deaths_this_step": 4000,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "c1ddc78c7c9785fe43c197ec329f3429260970858891d4596188241cc798646c",
+          "queued_spawn_events_this_step": 0,
+          "ribbon_args": [
+            0,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_slot": 9999,
+          "ring_next_slot": 10000,
+          "spawned_children_this_step": 0,
+          "step": 51
+        },
+        {
+          "alive_count": 0,
+          "alive_generation_0": 0,
+          "alive_generation_1": 0,
+          "alive_generation_2": 0,
+          "alive_index_set_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "alive_indices_in_capacity": true,
+          "args_consistent": true,
+          "billboard_args": [
+            0,
+            1,
+            0,
+            0
+          ],
+          "next_child_cursor": 100000,
+          "other_generation_alive": 0,
+          "overflow_children_this_step": 0,
+          "parent_deaths_this_step": 0,
+          "parent_slots_unchanged": true,
+          "particle_slots": 100000,
+          "particle_state_sha256": "9e02d040377087a26fe2d2768450e5ce6626bd3222f8c7edc304ecbb404117de",
+          "queued_spawn_events_this_step": 0,
+          "ribbon_args": [
+            0,
+            1,
+            0,
+            0
+          ],
+          "ring_newest_child_slot": 9999,
+          "ring_next_slot": 10000,
+          "spawned_children_this_step": 0,
+          "step": 70
+        }
+      ],
+      "equal": true,
+      "step_counters_a": [
+        {
+          "next_child_cursor": 0,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 1
+        },
+        {
+          "next_child_cursor": 1000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 2
+        },
+        {
+          "next_child_cursor": 2000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 3
+        },
+        {
+          "next_child_cursor": 3000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 4
+        },
+        {
+          "next_child_cursor": 4000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 5
+        },
+        {
+          "next_child_cursor": 5000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 6
+        },
+        {
+          "next_child_cursor": 6000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 7
+        },
+        {
+          "next_child_cursor": 7000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 8
+        },
+        {
+          "next_child_cursor": 8000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 9
+        },
+        {
+          "next_child_cursor": 9000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 10
+        },
+        {
+          "next_child_cursor": 10000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 11
+        },
+        {
+          "next_child_cursor": 11000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 12
+        },
+        {
+          "next_child_cursor": 12000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 13
+        },
+        {
+          "next_child_cursor": 13000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 14
+        },
+        {
+          "next_child_cursor": 14000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 15
+        },
+        {
+          "next_child_cursor": 15000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 16
+        },
+        {
+          "next_child_cursor": 20000,
+          "overflow_children": 0,
+          "parent_deaths": 1250,
+          "queued_events": 1250,
+          "spawned_children": 5000,
+          "step": 17
+        },
+        {
+          "next_child_cursor": 25000,
+          "overflow_children": 0,
+          "parent_deaths": 1250,
+          "queued_events": 1250,
+          "spawned_children": 5000,
+          "step": 18
+        },
+        {
+          "next_child_cursor": 30000,
+          "overflow_children": 0,
+          "parent_deaths": 1250,
+          "queued_events": 1250,
+          "spawned_children": 5000,
+          "step": 19
+        },
+        {
+          "next_child_cursor": 35000,
+          "overflow_children": 0,
+          "parent_deaths": 1250,
+          "queued_events": 1250,
+          "spawned_children": 5000,
+          "step": 20
+        },
+        {
+          "next_child_cursor": 40000,
+          "overflow_children": 0,
+          "parent_deaths": 1250,
+          "queued_events": 1250,
+          "spawned_children": 5000,
+          "step": 21
+        },
+        {
+          "next_child_cursor": 44000,
+          "overflow_children": 0,
+          "parent_deaths": 1000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 22
+        },
+        {
+          "next_child_cursor": 48000,
+          "overflow_children": 0,
+          "parent_deaths": 1000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 23
+        },
+        {
+          "next_child_cursor": 52000,
+          "overflow_children": 0,
+          "parent_deaths": 1000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 24
+        },
+        {
+          "next_child_cursor": 56000,
+          "overflow_children": 0,
+          "parent_deaths": 1000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 25
+        },
+        {
+          "next_child_cursor": 60000,
+          "overflow_children": 0,
+          "parent_deaths": 1000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 26
+        },
+        {
+          "next_child_cursor": 64000,
+          "overflow_children": 0,
+          "parent_deaths": 1000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 27
+        },
+        {
+          "next_child_cursor": 68000,
+          "overflow_children": 0,
+          "parent_deaths": 1000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 28
+        },
+        {
+          "next_child_cursor": 72000,
+          "overflow_children": 0,
+          "parent_deaths": 1000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 29
+        },
+        {
+          "next_child_cursor": 76000,
+          "overflow_children": 0,
+          "parent_deaths": 1000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 30
+        },
+        {
+          "next_child_cursor": 80000,
+          "overflow_children": 0,
+          "parent_deaths": 1000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 31
+        },
+        {
+          "next_child_cursor": 84000,
+          "overflow_children": 0,
+          "parent_deaths": 5000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 32
+        },
+        {
+          "next_child_cursor": 88000,
+          "overflow_children": 0,
+          "parent_deaths": 5000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 33
+        },
+        {
+          "next_child_cursor": 92000,
+          "overflow_children": 0,
+          "parent_deaths": 5000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 34
+        },
+        {
+          "next_child_cursor": 96000,
+          "overflow_children": 0,
+          "parent_deaths": 5000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 35
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 5000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 36
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 37
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 38
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 39
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 40
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 41
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 42
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 43
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 44
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 45
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 46
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 47
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 48
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 49
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 50
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 51
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 52
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 53
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 54
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 55
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 56
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 57
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 58
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 59
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 60
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 61
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 62
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 63
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 64
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 65
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 66
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 67
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 68
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 69
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 70
+        }
+      ],
+      "step_counters_b": [
+        {
+          "next_child_cursor": 0,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 1
+        },
+        {
+          "next_child_cursor": 1000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 2
+        },
+        {
+          "next_child_cursor": 2000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 3
+        },
+        {
+          "next_child_cursor": 3000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 4
+        },
+        {
+          "next_child_cursor": 4000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 5
+        },
+        {
+          "next_child_cursor": 5000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 6
+        },
+        {
+          "next_child_cursor": 6000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 7
+        },
+        {
+          "next_child_cursor": 7000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 8
+        },
+        {
+          "next_child_cursor": 8000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 9
+        },
+        {
+          "next_child_cursor": 9000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 10
+        },
+        {
+          "next_child_cursor": 10000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 11
+        },
+        {
+          "next_child_cursor": 11000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 12
+        },
+        {
+          "next_child_cursor": 12000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 13
+        },
+        {
+          "next_child_cursor": 13000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 14
+        },
+        {
+          "next_child_cursor": 14000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 15
+        },
+        {
+          "next_child_cursor": 15000,
+          "overflow_children": 0,
+          "parent_deaths": 250,
+          "queued_events": 250,
+          "spawned_children": 1000,
+          "step": 16
+        },
+        {
+          "next_child_cursor": 20000,
+          "overflow_children": 0,
+          "parent_deaths": 1250,
+          "queued_events": 1250,
+          "spawned_children": 5000,
+          "step": 17
+        },
+        {
+          "next_child_cursor": 25000,
+          "overflow_children": 0,
+          "parent_deaths": 1250,
+          "queued_events": 1250,
+          "spawned_children": 5000,
+          "step": 18
+        },
+        {
+          "next_child_cursor": 30000,
+          "overflow_children": 0,
+          "parent_deaths": 1250,
+          "queued_events": 1250,
+          "spawned_children": 5000,
+          "step": 19
+        },
+        {
+          "next_child_cursor": 35000,
+          "overflow_children": 0,
+          "parent_deaths": 1250,
+          "queued_events": 1250,
+          "spawned_children": 5000,
+          "step": 20
+        },
+        {
+          "next_child_cursor": 40000,
+          "overflow_children": 0,
+          "parent_deaths": 1250,
+          "queued_events": 1250,
+          "spawned_children": 5000,
+          "step": 21
+        },
+        {
+          "next_child_cursor": 44000,
+          "overflow_children": 0,
+          "parent_deaths": 1000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 22
+        },
+        {
+          "next_child_cursor": 48000,
+          "overflow_children": 0,
+          "parent_deaths": 1000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 23
+        },
+        {
+          "next_child_cursor": 52000,
+          "overflow_children": 0,
+          "parent_deaths": 1000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 24
+        },
+        {
+          "next_child_cursor": 56000,
+          "overflow_children": 0,
+          "parent_deaths": 1000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 25
+        },
+        {
+          "next_child_cursor": 60000,
+          "overflow_children": 0,
+          "parent_deaths": 1000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 26
+        },
+        {
+          "next_child_cursor": 64000,
+          "overflow_children": 0,
+          "parent_deaths": 1000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 27
+        },
+        {
+          "next_child_cursor": 68000,
+          "overflow_children": 0,
+          "parent_deaths": 1000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 28
+        },
+        {
+          "next_child_cursor": 72000,
+          "overflow_children": 0,
+          "parent_deaths": 1000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 29
+        },
+        {
+          "next_child_cursor": 76000,
+          "overflow_children": 0,
+          "parent_deaths": 1000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 30
+        },
+        {
+          "next_child_cursor": 80000,
+          "overflow_children": 0,
+          "parent_deaths": 1000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 31
+        },
+        {
+          "next_child_cursor": 84000,
+          "overflow_children": 0,
+          "parent_deaths": 5000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 32
+        },
+        {
+          "next_child_cursor": 88000,
+          "overflow_children": 0,
+          "parent_deaths": 5000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 33
+        },
+        {
+          "next_child_cursor": 92000,
+          "overflow_children": 0,
+          "parent_deaths": 5000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 34
+        },
+        {
+          "next_child_cursor": 96000,
+          "overflow_children": 0,
+          "parent_deaths": 5000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 35
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 5000,
+          "queued_events": 1000,
+          "spawned_children": 4000,
+          "step": 36
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 37
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 38
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 39
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 40
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 41
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 42
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 43
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 44
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 45
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 46
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 47
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 48
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 49
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 50
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 4000,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 51
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 52
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 53
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 54
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 55
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 56
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 57
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 58
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 59
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 60
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 61
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 62
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 63
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 64
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 65
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 66
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 67
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 68
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 69
+        },
+        {
+          "next_child_cursor": 100000,
+          "overflow_children": 0,
+          "parent_deaths": 0,
+          "queued_events": 0,
+          "spawned_children": 0,
+          "step": 70
+        }
+      ]
+    },
+    "expected_children": 100000,
+    "initial_alive_count": 5000,
+    "max_children_per_step": 5000,
+    "max_generation": 2,
+    "overflow_probe": {
+      "alive": 4,
+      "detail": "2 parents x spawn_count 4 into a 4-slot ring; budget caps to 4 children, 4 overflow counted, cursor advances by 4",
+      "deterministic": true,
+      "generation_1_alive": 4,
+      "next_child_cursor": 4,
+      "overflow_children": 4,
+      "queued_events": 2,
+      "spawned_children": 4
+    },
+    "residency_after_seed": {
+      "counter_resets": 1,
+      "particle_state_bytes_uploaded": 6400000,
+      "particle_state_uploads": 1,
+      "resident_seeds": 1,
+      "resident_steps": 1,
+      "trail_ring_uploads": 1,
+      "uniform_uploads": 1
+    },
+    "residency_delta_post_seed": {
+      "counter_resets": 0,
+      "particle_state_bytes_uploaded": 0,
+      "particle_state_uploads": 0,
+      "resident_seeds": 0,
+      "resident_steps": 69,
+      "trail_ring_uploads": 0,
+      "uniform_uploads": 69
+    },
+    "residency_end": {
+      "counter_resets": 1,
+      "particle_state_bytes_uploaded": 6400000,
+      "particle_state_uploads": 1,
+      "resident_seeds": 1,
+      "resident_steps": 70,
+      "trail_ring_uploads": 1,
+      "uniform_uploads": 70
+    },
+    "ring_remainder": 5000,
+    "rings_wraps_floor": 1,
+    "seed_slots_authored": 5000,
+    "spawn_count": 4,
+    "step_counters": [
+      {
+        "next_child_cursor": 0,
+        "overflow_children": 0,
+        "parent_deaths": 0,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 1
+      },
+      {
+        "next_child_cursor": 1000,
+        "overflow_children": 0,
+        "parent_deaths": 250,
+        "queued_events": 250,
+        "spawned_children": 1000,
+        "step": 2
+      },
+      {
+        "next_child_cursor": 2000,
+        "overflow_children": 0,
+        "parent_deaths": 250,
+        "queued_events": 250,
+        "spawned_children": 1000,
+        "step": 3
+      },
+      {
+        "next_child_cursor": 3000,
+        "overflow_children": 0,
+        "parent_deaths": 250,
+        "queued_events": 250,
+        "spawned_children": 1000,
+        "step": 4
+      },
+      {
+        "next_child_cursor": 4000,
+        "overflow_children": 0,
+        "parent_deaths": 250,
+        "queued_events": 250,
+        "spawned_children": 1000,
+        "step": 5
+      },
+      {
+        "next_child_cursor": 5000,
+        "overflow_children": 0,
+        "parent_deaths": 250,
+        "queued_events": 250,
+        "spawned_children": 1000,
+        "step": 6
+      },
+      {
+        "next_child_cursor": 6000,
+        "overflow_children": 0,
+        "parent_deaths": 250,
+        "queued_events": 250,
+        "spawned_children": 1000,
+        "step": 7
+      },
+      {
+        "next_child_cursor": 7000,
+        "overflow_children": 0,
+        "parent_deaths": 250,
+        "queued_events": 250,
+        "spawned_children": 1000,
+        "step": 8
+      },
+      {
+        "next_child_cursor": 8000,
+        "overflow_children": 0,
+        "parent_deaths": 250,
+        "queued_events": 250,
+        "spawned_children": 1000,
+        "step": 9
+      },
+      {
+        "next_child_cursor": 9000,
+        "overflow_children": 0,
+        "parent_deaths": 250,
+        "queued_events": 250,
+        "spawned_children": 1000,
+        "step": 10
+      },
+      {
+        "next_child_cursor": 10000,
+        "overflow_children": 0,
+        "parent_deaths": 250,
+        "queued_events": 250,
+        "spawned_children": 1000,
+        "step": 11
+      },
+      {
+        "next_child_cursor": 11000,
+        "overflow_children": 0,
+        "parent_deaths": 250,
+        "queued_events": 250,
+        "spawned_children": 1000,
+        "step": 12
+      },
+      {
+        "next_child_cursor": 12000,
+        "overflow_children": 0,
+        "parent_deaths": 250,
+        "queued_events": 250,
+        "spawned_children": 1000,
+        "step": 13
+      },
+      {
+        "next_child_cursor": 13000,
+        "overflow_children": 0,
+        "parent_deaths": 250,
+        "queued_events": 250,
+        "spawned_children": 1000,
+        "step": 14
+      },
+      {
+        "next_child_cursor": 14000,
+        "overflow_children": 0,
+        "parent_deaths": 250,
+        "queued_events": 250,
+        "spawned_children": 1000,
+        "step": 15
+      },
+      {
+        "next_child_cursor": 15000,
+        "overflow_children": 0,
+        "parent_deaths": 250,
+        "queued_events": 250,
+        "spawned_children": 1000,
+        "step": 16
+      },
+      {
+        "next_child_cursor": 20000,
+        "overflow_children": 0,
+        "parent_deaths": 1250,
+        "queued_events": 1250,
+        "spawned_children": 5000,
+        "step": 17
+      },
+      {
+        "next_child_cursor": 25000,
+        "overflow_children": 0,
+        "parent_deaths": 1250,
+        "queued_events": 1250,
+        "spawned_children": 5000,
+        "step": 18
+      },
+      {
+        "next_child_cursor": 30000,
+        "overflow_children": 0,
+        "parent_deaths": 1250,
+        "queued_events": 1250,
+        "spawned_children": 5000,
+        "step": 19
+      },
+      {
+        "next_child_cursor": 35000,
+        "overflow_children": 0,
+        "parent_deaths": 1250,
+        "queued_events": 1250,
+        "spawned_children": 5000,
+        "step": 20
+      },
+      {
+        "next_child_cursor": 40000,
+        "overflow_children": 0,
+        "parent_deaths": 1250,
+        "queued_events": 1250,
+        "spawned_children": 5000,
+        "step": 21
+      },
+      {
+        "next_child_cursor": 44000,
+        "overflow_children": 0,
+        "parent_deaths": 1000,
+        "queued_events": 1000,
+        "spawned_children": 4000,
+        "step": 22
+      },
+      {
+        "next_child_cursor": 48000,
+        "overflow_children": 0,
+        "parent_deaths": 1000,
+        "queued_events": 1000,
+        "spawned_children": 4000,
+        "step": 23
+      },
+      {
+        "next_child_cursor": 52000,
+        "overflow_children": 0,
+        "parent_deaths": 1000,
+        "queued_events": 1000,
+        "spawned_children": 4000,
+        "step": 24
+      },
+      {
+        "next_child_cursor": 56000,
+        "overflow_children": 0,
+        "parent_deaths": 1000,
+        "queued_events": 1000,
+        "spawned_children": 4000,
+        "step": 25
+      },
+      {
+        "next_child_cursor": 60000,
+        "overflow_children": 0,
+        "parent_deaths": 1000,
+        "queued_events": 1000,
+        "spawned_children": 4000,
+        "step": 26
+      },
+      {
+        "next_child_cursor": 64000,
+        "overflow_children": 0,
+        "parent_deaths": 1000,
+        "queued_events": 1000,
+        "spawned_children": 4000,
+        "step": 27
+      },
+      {
+        "next_child_cursor": 68000,
+        "overflow_children": 0,
+        "parent_deaths": 1000,
+        "queued_events": 1000,
+        "spawned_children": 4000,
+        "step": 28
+      },
+      {
+        "next_child_cursor": 72000,
+        "overflow_children": 0,
+        "parent_deaths": 1000,
+        "queued_events": 1000,
+        "spawned_children": 4000,
+        "step": 29
+      },
+      {
+        "next_child_cursor": 76000,
+        "overflow_children": 0,
+        "parent_deaths": 1000,
+        "queued_events": 1000,
+        "spawned_children": 4000,
+        "step": 30
+      },
+      {
+        "next_child_cursor": 80000,
+        "overflow_children": 0,
+        "parent_deaths": 1000,
+        "queued_events": 1000,
+        "spawned_children": 4000,
+        "step": 31
+      },
+      {
+        "next_child_cursor": 84000,
+        "overflow_children": 0,
+        "parent_deaths": 5000,
+        "queued_events": 1000,
+        "spawned_children": 4000,
+        "step": 32
+      },
+      {
+        "next_child_cursor": 88000,
+        "overflow_children": 0,
+        "parent_deaths": 5000,
+        "queued_events": 1000,
+        "spawned_children": 4000,
+        "step": 33
+      },
+      {
+        "next_child_cursor": 92000,
+        "overflow_children": 0,
+        "parent_deaths": 5000,
+        "queued_events": 1000,
+        "spawned_children": 4000,
+        "step": 34
+      },
+      {
+        "next_child_cursor": 96000,
+        "overflow_children": 0,
+        "parent_deaths": 5000,
+        "queued_events": 1000,
+        "spawned_children": 4000,
+        "step": 35
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 5000,
+        "queued_events": 1000,
+        "spawned_children": 4000,
+        "step": 36
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 4000,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 37
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 4000,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 38
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 4000,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 39
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 4000,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 40
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 4000,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 41
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 4000,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 42
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 4000,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 43
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 4000,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 44
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 4000,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 45
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 4000,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 46
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 4000,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 47
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 4000,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 48
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 4000,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 49
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 4000,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 50
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 4000,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 51
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 0,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 52
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 0,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 53
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 0,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 54
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 0,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 55
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 0,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 56
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 0,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 57
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 0,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 58
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 0,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 59
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 0,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 60
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 0,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 61
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 0,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 62
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 0,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 63
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 0,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 64
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 0,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 65
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 0,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 66
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 0,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 67
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 0,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 68
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 0,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 69
+      },
+      {
+        "next_child_cursor": 100000,
+        "overflow_children": 0,
+        "parent_deaths": 0,
+        "queued_events": 0,
+        "spawned_children": 0,
+        "step": 70
+      }
+    ],
+    "total_children_spawned": 100000,
+    "wall_ms": 7644.805834
+  },
+  "schema": "continuum.subemitter-cascade-receipt/v1",
+  "status": "pass"
+}

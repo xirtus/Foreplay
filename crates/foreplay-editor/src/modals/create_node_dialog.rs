@@ -7,13 +7,13 @@
 //! - Class inheritance hierarchy, default properties and signal previews.
 //! - Instantiates the node copying canonical `default_properties` via `EditorCommand::InsertNode`.
 
-use egui::{Color32, RichText, ScrollArea, Ui};
-use foreplay_core::ClassDb;
-use foreplay_ir::{EditorCommand, IrNode, IrValue, NodeId};
 use crate::ForeplayEditorApp;
 use crate::theme::{
     COLOR_ACCENT_BLUE, COLOR_SUCCESS_GREEN, COLOR_TEXT_MUTED, COLOR_TEXT_NORMAL, COLOR_WARN_YELLOW,
 };
+use egui::{Color32, RichText, ScrollArea, Ui};
+use foreplay_core::ClassDb;
+use foreplay_ir::{EditorCommand, IrNode, IrValue, NodeId};
 
 #[derive(Clone, Debug)]
 pub struct CreateNodeDialogState {
@@ -34,7 +34,12 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     let db = ClassDb::global_godot44();
 
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Create New Node").strong().size(16.0).color(COLOR_ACCENT_BLUE));
+        ui.label(
+            RichText::new("Create New Node")
+                .strong()
+                .size(16.0)
+                .color(COLOR_ACCENT_BLUE),
+        );
         ui.colored_label(
             COLOR_TEXT_MUTED,
             format!("({} Godot 4.4 Classes in ClassDB)", db.class_count()),
@@ -83,27 +88,30 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         // Left Column: Node Selection List (471 Godot 4.4 classes)
         ui.allocate_ui(egui::vec2(280.0, 360.0), |ui| {
-            ScrollArea::vertical().id_salt("classdb_node_list_scroll").show(ui, |ui| {
-                for class_name in filtered {
-                    let is_selected = app.create_node_dialog_state.selected_class == *class_name;
-                    let (badge, badge_color) = get_class_badge(db, class_name);
+            ScrollArea::vertical()
+                .id_salt("classdb_node_list_scroll")
+                .show(ui, |ui| {
+                    for class_name in filtered {
+                        let is_selected =
+                            app.create_node_dialog_state.selected_class == *class_name;
+                        let (badge, badge_color) = get_class_badge(db, class_name);
 
-                    let resp = ui.horizontal(|ui| {
-                        ui.colored_label(badge_color, badge);
+                        let resp = ui.horizontal(|ui| {
+                            ui.colored_label(badge_color, badge);
 
-                        let text = if is_selected {
-                            RichText::new(class_name).strong().color(Color32::WHITE)
-                        } else {
-                            RichText::new(class_name).color(COLOR_TEXT_NORMAL)
-                        };
-                        ui.selectable_label(is_selected, text)
-                    });
+                            let text = if is_selected {
+                                RichText::new(class_name).strong().color(Color32::WHITE)
+                            } else {
+                                RichText::new(class_name).color(COLOR_TEXT_NORMAL)
+                            };
+                            ui.selectable_label(is_selected, text)
+                        });
 
-                    if resp.response.clicked() {
-                        app.create_node_dialog_state.selected_class = class_name.clone();
+                        if resp.response.clicked() {
+                            app.create_node_dialog_state.selected_class = class_name.clone();
+                        }
                     }
-                }
-            });
+                });
         });
 
         ui.separator();
@@ -111,16 +119,18 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         // Right Column: Node Details & Create Action
         ui.allocate_ui(egui::vec2(ui.available_width(), 360.0), |ui| {
             let selected_name = &app.create_node_dialog_state.selected_class;
-            let selected_info = db
-                .get(selected_name)
-                .or_else(|| db.get("Node3D"))
-                .unwrap();
+            let selected_info = db.get(selected_name).or_else(|| db.get("Node3D")).unwrap();
 
             let (badge, badge_color) = get_class_badge(db, &selected_info.name);
 
             ui.horizontal(|ui| {
                 ui.colored_label(badge_color, badge);
-                ui.label(RichText::new(&selected_info.name).strong().size(16.0).color(badge_color));
+                ui.label(
+                    RichText::new(&selected_info.name)
+                        .strong()
+                        .size(16.0)
+                        .color(badge_color),
+                );
             });
 
             let parent_text = selected_info.parent.as_deref().unwrap_or("Object (Root)");
@@ -129,13 +139,22 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             if selected_info.is_instantiable {
                 ui.colored_label(COLOR_SUCCESS_GREEN, "✔ Instantiable Node");
             } else {
-                ui.colored_label(COLOR_WARN_YELLOW, "⚠ Abstract Base Class (Non-instantiable)");
+                ui.colored_label(
+                    COLOR_WARN_YELLOW,
+                    "⚠ Abstract Base Class (Non-instantiable)",
+                );
             }
 
             ui.separator();
 
             // Default Properties Preview
-            ui.label(RichText::new(format!("Default Properties ({}):", selected_info.default_properties.len())).strong());
+            ui.label(
+                RichText::new(format!(
+                    "Default Properties ({}):",
+                    selected_info.default_properties.len()
+                ))
+                .strong(),
+            );
             ScrollArea::vertical()
                 .id_salt("classdb_props_scroll")
                 .max_height(90.0)
@@ -186,7 +205,10 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                     app.active_modal = None;
                 }
             } else {
-                ui.colored_label(COLOR_TEXT_MUTED, "Abstract classes cannot be directly instantiated.");
+                ui.colored_label(
+                    COLOR_TEXT_MUTED,
+                    "Abstract classes cannot be directly instantiated.",
+                );
             }
         });
     });
@@ -224,19 +246,35 @@ fn instantiate_node_from_classdb(app: &mut ForeplayEditorApp, db: &ClassDb, clas
     let node_id = NodeId::new(next_index, 1).expect("valid generation");
 
     // Copy canonical default properties from ClassDB inheritance chain
-    let mut props = db.instantiate_default_properties(class_name).unwrap_or_default();
+    let mut props = db
+        .instantiate_default_properties(class_name)
+        .unwrap_or_default();
 
     // Ensure standard transforms are present if not in default_properties
     if db.inherits(class_name, "Node3D") {
-        props.entry("position".into()).or_insert_with(|| IrValue::Vec3([0.0, 0.0, 0.0]));
-        props.entry("scale".into()).or_insert_with(|| IrValue::Vec3([1.0, 1.0, 1.0]));
-        props.entry("rotation".into()).or_insert_with(|| IrValue::Vec3([0.0, 0.0, 0.0]));
+        props
+            .entry("position".into())
+            .or_insert_with(|| IrValue::Vec3([0.0, 0.0, 0.0]));
+        props
+            .entry("scale".into())
+            .or_insert_with(|| IrValue::Vec3([1.0, 1.0, 1.0]));
+        props
+            .entry("rotation".into())
+            .or_insert_with(|| IrValue::Vec3([0.0, 0.0, 0.0]));
     } else if db.inherits(class_name, "Node2D") {
-        props.entry("position".into()).or_insert_with(|| IrValue::Vec2([0.0, 0.0]));
-        props.entry("scale".into()).or_insert_with(|| IrValue::Vec2([1.0, 1.0]));
+        props
+            .entry("position".into())
+            .or_insert_with(|| IrValue::Vec2([0.0, 0.0]));
+        props
+            .entry("scale".into())
+            .or_insert_with(|| IrValue::Vec2([1.0, 1.0]));
     } else if db.inherits(class_name, "Control") {
-        props.entry("position".into()).or_insert_with(|| IrValue::Vec2([100.0, 100.0]));
-        props.entry("scale".into()).or_insert_with(|| IrValue::Vec2([200.0, 50.0]));
+        props
+            .entry("position".into())
+            .or_insert_with(|| IrValue::Vec2([100.0, 100.0]));
+        props
+            .entry("scale".into())
+            .or_insert_with(|| IrValue::Vec2([200.0, 50.0]));
     }
 
     let new_node = IrNode {

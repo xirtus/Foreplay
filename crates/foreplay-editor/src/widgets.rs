@@ -5,15 +5,12 @@
 //! - `rotary_arc_knob` / `rotary_arc_knob_f64`: 270° swept glowing Logic Pro Smart Control rotary knobs
 //! - `eq_response_and_spectrum_canvas`: Logic Pro Channel EQ / ChromaGlow frequency response curve + 32-band spectrum analyzer
 
-use egui::{
-    Align2, Color32, FontId, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2,
-};
 use crate::theme::{
-    CHROMA_AMBER_AUDIO, CHROMA_CORAL_3D, CHROMA_CYAN_2D, CHROMA_EMERALD_THREEJS,
-    CHROMA_MINT_UI, CHROMA_VIOLET_ANIM, STUDIO_OBSIDIAN_ACCENT, STUDIO_OBSIDIAN_BORDER,
-    STUDIO_OBSIDIAN_CANVAS, STUDIO_OBSIDIAN_CARD, STUDIO_OBSIDIAN_TEXT_MUTED,
-    STUDIO_OBSIDIAN_TEXT_NORMAL,
+    CHROMA_AMBER_AUDIO, CHROMA_CORAL_3D, CHROMA_CYAN_2D, CHROMA_EMERALD_THREEJS, CHROMA_MINT_UI,
+    CHROMA_VIOLET_ANIM, STUDIO_OBSIDIAN_ACCENT, STUDIO_OBSIDIAN_BORDER, STUDIO_OBSIDIAN_CANVAS,
+    STUDIO_OBSIDIAN_CARD, STUDIO_OBSIDIAN_TEXT_MUTED, STUDIO_OBSIDIAN_TEXT_NORMAL,
 };
+use egui::{Align2, Color32, FontId, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
 
 /// Smoked-glass rounded center LCD readout in the top transport bar (Logic Pro & Final Cut Pro inspired).
 ///
@@ -56,7 +53,10 @@ pub fn studio_lcd_hud(
             Pos2::new(rect.min.x + 6.0, rect.min.y + 1.0),
             Pos2::new(rect.max.x - 6.0, rect.min.y + 1.0),
         ];
-        painter.line_segment(highlight_line, Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 25)));
+        painter.line_segment(
+            highlight_line,
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 25)),
+        );
 
         let mut x = rect.min.x + 10.0;
         let y_center = rect.center().y;
@@ -70,41 +70,86 @@ pub fn studio_lcd_hud(
             Color32::from_rgb(0xd9, 0x8a, 0x0a)
         };
         let tc_galley = painter.layout_no_wrap(format!("⏱ {timecode_str}"), font.clone(), tc_color);
-        painter.galley(Pos2::new(x, y_center - tc_galley.size().y * 0.5), tc_galley.clone(), tc_color);
+        painter.galley(
+            Pos2::new(x, y_center - tc_galley.size().y * 0.5),
+            tc_galley.clone(),
+            tc_color,
+        );
         x += tc_galley.size().x + 8.0;
 
         // Separator
-        painter.text(Pos2::new(x, y_center), Align2::LEFT_CENTER, "|", font.clone(), sep_color);
+        painter.text(
+            Pos2::new(x, y_center),
+            Align2::LEFT_CENTER,
+            "|",
+            font.clone(),
+            sep_color,
+        );
         x += 12.0;
 
         // 2. BPM (Cyan LED)
         let bpm_color = CHROMA_CYAN_2D;
         let bpm_galley = painter.layout_no_wrap(format!("{bpm:.1} BPM"), font.clone(), bpm_color);
-        painter.galley(Pos2::new(x, y_center - bpm_galley.size().y * 0.5), bpm_galley.clone(), bpm_color);
+        painter.galley(
+            Pos2::new(x, y_center - bpm_galley.size().y * 0.5),
+            bpm_galley.clone(),
+            bpm_color,
+        );
         x += bpm_galley.size().x + 8.0;
 
         // Separator
-        painter.text(Pos2::new(x, y_center), Align2::LEFT_CENTER, "|", font.clone(), sep_color);
+        painter.text(
+            Pos2::new(x, y_center),
+            Align2::LEFT_CENTER,
+            "|",
+            font.clone(),
+            sep_color,
+        );
         x += 12.0;
 
         // 3. FPS & Frame MS (Mint UI)
         let fps_color = CHROMA_MINT_UI;
-        let fps_galley = painter.layout_no_wrap(format!("{fps:.0} FPS ({frame_ms:.1}ms)"), font.clone(), fps_color);
-        painter.galley(Pos2::new(x, y_center - fps_galley.size().y * 0.5), fps_galley.clone(), fps_color);
+        let fps_galley = painter.layout_no_wrap(
+            format!("{fps:.0} FPS ({frame_ms:.1}ms)"),
+            font.clone(),
+            fps_color,
+        );
+        painter.galley(
+            Pos2::new(x, y_center - fps_galley.size().y * 0.5),
+            fps_galley.clone(),
+            fps_color,
+        );
         x += fps_galley.size().x + 8.0;
 
         // Separator
-        painter.text(Pos2::new(x, y_center), Align2::LEFT_CENTER, "|", font.clone(), sep_color);
+        painter.text(
+            Pos2::new(x, y_center),
+            Align2::LEFT_CENTER,
+            "|",
+            font.clone(),
+            sep_color,
+        );
         x += 12.0;
 
         // 4. Active Nodes Count
         let node_color = STUDIO_OBSIDIAN_TEXT_NORMAL;
-        let node_galley = painter.layout_no_wrap(format!("{active_nodes} Nodes"), font.clone(), node_color);
-        painter.galley(Pos2::new(x, y_center - node_galley.size().y * 0.5), node_galley.clone(), node_color);
+        let node_galley =
+            painter.layout_no_wrap(format!("{active_nodes} Nodes"), font.clone(), node_color);
+        painter.galley(
+            Pos2::new(x, y_center - node_galley.size().y * 0.5),
+            node_galley.clone(),
+            node_color,
+        );
         x += node_galley.size().x + 8.0;
 
         // Separator
-        painter.text(Pos2::new(x, y_center), Align2::LEFT_CENTER, "|", font.clone(), sep_color);
+        painter.text(
+            Pos2::new(x, y_center),
+            Align2::LEFT_CENTER,
+            "|",
+            font.clone(),
+            sep_color,
+        );
         x += 12.0;
 
         // 5. Dual Target Badge
@@ -183,7 +228,7 @@ pub fn rotary_arc_knob(
 
         // 270° sweep angles: start at 135° (bottom-left), sweep 270° clockwise to 405° (bottom-right)
         let start_angle = std::f32::consts::PI * 0.75; // 135 deg
-        let sweep_range = std::f32::consts::PI * 1.5;  // 270 deg
+        let sweep_range = std::f32::consts::PI * 1.5; // 270 deg
 
         let ratio = if (max - min).abs() > f32::EPSILON {
             ((*value - min) / (max - min)).clamp(0.0, 1.0)
@@ -203,7 +248,10 @@ pub fn rotary_arc_knob(
             ));
         }
         for w in track_points.windows(2) {
-            painter.line_segment([w[0], w[1]], Stroke::new(3.5, Color32::from_rgb(0x22, 0x28, 0x36)));
+            painter.line_segment(
+                [w[0], w[1]],
+                Stroke::new(3.5, Color32::from_rgb(0x22, 0x28, 0x36)),
+            );
         }
 
         // 2. Draw Active Swept Value Arc
@@ -211,7 +259,8 @@ pub fn rotary_arc_knob(
         if active_segments > 0 {
             let mut active_points = Vec::with_capacity(active_segments + 1);
             for i in 0..=active_segments {
-                let a = start_angle + (i as f32 / active_segments as f32) * (current_angle - start_angle);
+                let a = start_angle
+                    + (i as f32 / active_segments as f32) * (current_angle - start_angle);
                 active_points.push(Pos2::new(
                     knob_center.x + a.cos() * track_radius,
                     knob_center.y + a.sin() * track_radius,
@@ -240,7 +289,12 @@ pub fn rotary_arc_knob(
         } else {
             STUDIO_OBSIDIAN_BORDER
         };
-        painter.circle(knob_center, cap_radius, cap_fill, Stroke::new(1.0, cap_border));
+        painter.circle(
+            knob_center,
+            cap_radius,
+            cap_fill,
+            Stroke::new(1.0, cap_border),
+        );
 
         // 4. Indicator Needle Line
         let needle_inner = Pos2::new(
@@ -251,7 +305,10 @@ pub fn rotary_arc_knob(
             knob_center.x + current_angle.cos() * (cap_radius - 1.5),
             knob_center.y + current_angle.sin() * (cap_radius - 1.5),
         );
-        painter.line_segment([needle_inner, needle_outer], Stroke::new(2.0, Color32::WHITE));
+        painter.line_segment(
+            [needle_inner, needle_outer],
+            Stroke::new(2.0, Color32::WHITE),
+        );
 
         // 5. Value Readout Label Underneath
         let val_text = if (max - min) > 10.0 {
@@ -290,7 +347,14 @@ pub fn rotary_arc_knob_f64(
     accent_color: Color32,
 ) -> bool {
     let mut val_f32 = *value as f32;
-    let changed = rotary_arc_knob(ui, label, &mut val_f32, min as f32, max as f32, accent_color);
+    let changed = rotary_arc_knob(
+        ui,
+        label,
+        &mut val_f32,
+        min as f32,
+        max as f32,
+        accent_color,
+    );
     if changed {
         *value = val_f32 as f64;
     }
@@ -338,7 +402,10 @@ pub fn eq_response_and_spectrum_canvas(
             if y >= rect.min.y && y <= rect.max.y {
                 let stroke_w = if db == 0.0 { 1.2 } else { 0.8 };
                 painter.line_segment(
-                    [Pos2::new(rect.min.x + 4.0, y), Pos2::new(rect.max.x - 4.0, y)],
+                    [
+                        Pos2::new(rect.min.x + 4.0, y),
+                        Pos2::new(rect.max.x - 4.0, y),
+                    ],
                     Stroke::new(stroke_w, stroke_color),
                 );
                 painter.text(
@@ -352,15 +419,14 @@ pub fn eq_response_and_spectrum_canvas(
         }
 
         // Frequency Markers (100Hz, 1kHz, 10kHz)
-        let freq_markers = [
-            (0.20, "100Hz"),
-            (0.50, "1kHz"),
-            (0.80, "10kHz"),
-        ];
+        let freq_markers = [(0.20, "100Hz"), (0.50, "1kHz"), (0.80, "10kHz")];
         for (ratio, freq_label) in freq_markers {
             let fx = rect.min.x + rect.width() * ratio;
             painter.line_segment(
-                [Pos2::new(fx, rect.min.y + 4.0), Pos2::new(fx, rect.max.y - 4.0)],
+                [
+                    Pos2::new(fx, rect.min.y + 4.0),
+                    Pos2::new(fx, rect.max.y - 4.0),
+                ],
                 Stroke::new(0.8, Color32::from_rgb(0x1a, 0x20, 0x2c)),
             );
             painter.text(
@@ -376,7 +442,8 @@ pub fn eq_response_and_spectrum_canvas(
         let num_bars = 32;
         let bar_gap = 1.5;
         let total_bar_space = rect.width() - 16.0;
-        let bar_w = ((total_bar_space - (num_bars as f32 - 1.0) * bar_gap) / num_bars as f32).max(2.0);
+        let bar_w =
+            ((total_bar_space - (num_bars as f32 - 1.0) * bar_gap) / num_bars as f32).max(2.0);
 
         for i in 0..num_bars {
             let bar_val = if i < spectrum_bars.len() {
@@ -406,7 +473,10 @@ pub fn eq_response_and_spectrum_canvas(
 
             // Peak cap line
             painter.line_segment(
-                [Pos2::new(bar_rect.min.x, bar_rect.min.y), Pos2::new(bar_rect.max.x, bar_rect.min.y)],
+                [
+                    Pos2::new(bar_rect.min.x, bar_rect.min.y),
+                    Pos2::new(bar_rect.max.x, bar_rect.min.y),
+                ],
                 Stroke::new(1.5, bar_color),
             );
         }

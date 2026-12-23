@@ -80,7 +80,9 @@ const fn saturate_i128_to_i64(value: i128) -> i64 {
 /// Resolution is `2⁻¹⁶ ≈ 1.526 × 10⁻⁵`; representable range is `[-2⁴⁷, 2⁴⁷ - 2⁻¹⁶]`.
 /// All arithmetic in simulation paths operates exclusively on `i64`/`i128`/`u128` integers,
 /// guaranteeing bit-identical results across x86_64, ARM64, WASM, and RISC-V.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Debug, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Debug, Serialize, Deserialize,
+)]
 #[repr(transparent)]
 pub struct FixedQ47_16(i64);
 
@@ -583,7 +585,11 @@ impl FixedVec3 {
     pub const fn length(self) -> FixedQ47_16 {
         let wide_sq = self.length_squared_wide();
         // Sum of three squares is non-negative unless saturated; guard defensively.
-        let unsigned_sq = if wide_sq <= 0 { 0_u128 } else { wide_sq as u128 };
+        let unsigned_sq = if wide_sq <= 0 {
+            0_u128
+        } else {
+            wide_sq as u128
+        };
         let root = unsigned_sq.isqrt();
         if root > i64::MAX as u128 {
             FixedQ47_16::MAX
@@ -666,7 +672,9 @@ impl Neg for FixedVec3 {
 // ============================================================================
 
 /// Integer `(cx, cz)` coordinate of a 2D terrain/world sector.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Debug, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Debug, Serialize, Deserialize,
+)]
 pub struct SectorCoord {
     pub cx: i32,
     pub cz: i32,
@@ -850,7 +858,8 @@ impl SectorStreamerConfig {
             },
             FeelSpecKnob {
                 key: "sector_loader.evict_radius_sectors".into(),
-                intent: "Outer hysteresis radius in sectors beyond which Ready sectors evict".into(),
+                intent: "Outer hysteresis radius in sectors beyond which Ready sectors evict"
+                    .into(),
                 unit: "sectors".into(),
                 min: 2.0,
                 max: 64.0,
@@ -1060,7 +1069,9 @@ impl SpiralSectorStreamer {
             self.sectors.remove(&coord);
             return Ok(false);
         }
-        entry.state = SectorState::Ready { gpu_uploaded: false };
+        entry.state = SectorState::Ready {
+            gpu_uploaded: false,
+        };
         entry.ready_tick = Some(self.tick);
         Ok(true)
     }
@@ -1345,7 +1356,12 @@ impl SpiralSectorStreamer {
             let mut pending_gpu: Vec<SectorEntry> = self
                 .sectors
                 .values()
-                .filter(|e| e.state == SectorState::Ready { gpu_uploaded: false })
+                .filter(|e| {
+                    e.state
+                        == SectorState::Ready {
+                            gpu_uploaded: false,
+                        }
+                })
                 .cloned()
                 .collect();
             pending_gpu.sort_by(compare_entries);
@@ -1364,7 +1380,9 @@ impl SpiralSectorStreamer {
                 SectorState::Unloaded => {}
                 SectorState::Queued => report.total_queued += 1,
                 SectorState::Generating => report.total_generating += 1,
-                SectorState::Ready { gpu_uploaded: false } => report.total_ready_pending_gpu += 1,
+                SectorState::Ready {
+                    gpu_uploaded: false,
+                } => report.total_ready_pending_gpu += 1,
                 SectorState::Ready { gpu_uploaded: true } => report.total_ready_uploaded += 1,
                 SectorState::Evicting => report.total_evicting += 1,
             }
@@ -1383,7 +1401,10 @@ fn compare_metrics(
 ) -> Ordering {
     ma.priority_score
         .total_cmp(&mb.priority_score)
-        .then_with(|| ma.min_euclidean_sectors.total_cmp(&mb.min_euclidean_sectors))
+        .then_with(|| {
+            ma.min_euclidean_sectors
+                .total_cmp(&mb.min_euclidean_sectors)
+        })
         .then_with(|| ma.spiral_ring.cmp(&mb.spiral_ring))
         .then_with(|| ca.cmp(&cb))
 }
@@ -1547,7 +1568,9 @@ mod tests {
         assert!(streamer.complete_generation(c1, j1).unwrap());
         assert_eq!(
             streamer.state(c0),
-            SectorState::Ready { gpu_uploaded: false }
+            SectorState::Ready {
+                gpu_uploaded: false
+            }
         );
 
         let r2 = streamer.step(&[obs]);
@@ -1568,7 +1591,11 @@ mod tests {
         // Completing a flagged in-flight job discards it back to Unloaded (returns Ok(false)).
         let (old_gen_coord, old_gen_job) = r2.dispatched_jobs[0];
         assert!(streamer.should_abort_job(old_gen_coord, old_gen_job));
-        assert!(!streamer.complete_generation(old_gen_coord, old_gen_job).unwrap());
+        assert!(
+            !streamer
+                .complete_generation(old_gen_coord, old_gen_job)
+                .unwrap()
+        );
         assert_eq!(streamer.state(old_gen_coord), SectorState::Unloaded);
 
         // Draining evictions returns old Ready sectors to Unloaded.
@@ -1594,8 +1621,16 @@ mod tests {
         let p2 = SectorObserver::new(2, Vec3::new(1_016.0, 0.0, 16.0), -Vec3::Z);
 
         let r1 = streamer.step(&[p1, p2]);
-        assert!(r1.dispatched_jobs.iter().any(|(c, _)| *c == SectorCoord::new(0, 0)));
-        assert!(r1.dispatched_jobs.iter().any(|(c, _)| *c == SectorCoord::new(31, 0)));
+        assert!(
+            r1.dispatched_jobs
+                .iter()
+                .any(|(c, _)| *c == SectorCoord::new(0, 0))
+        );
+        assert!(
+            r1.dispatched_jobs
+                .iter()
+                .any(|(c, _)| *c == SectorCoord::new(31, 0))
+        );
 
         for (c, j) in r1.dispatched_jobs {
             assert!(streamer.complete_generation(c, j).unwrap());
@@ -1618,6 +1653,9 @@ mod tests {
             streamer.state(SectorCoord::new(0, 0)),
             SectorState::Ready { gpu_uploaded: true }
         );
-        assert_eq!(streamer.state(SectorCoord::new(31, 0)), SectorState::Evicting);
+        assert_eq!(
+            streamer.state(SectorCoord::new(31, 0)),
+            SectorState::Evicting
+        );
     }
 }

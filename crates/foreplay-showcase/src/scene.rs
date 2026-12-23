@@ -23,9 +23,15 @@ pub struct Scene {
 }
 
 impl Scene {
+    /// Fernbank Island.
     pub fn build() -> Self {
+        Self::build_level(crate::launch::LEVELS[0])
+    }
+
+    /// One of [`crate::launch::LEVELS`].
+    pub fn build_level(level: &str) -> Self {
         let t = std::time::Instant::now();
-        let layout = Layout::new();
+        let layout = crate::launch::level_layout(level);
         eprintln!("[scene] layout {:?}", t.elapsed());
         let mut content = Content::default();
         let t = std::time::Instant::now();
@@ -38,8 +44,18 @@ impl Scene {
         eprintln!("[scene] vegetation {:?}", t.elapsed());
         // high-detail escarpment rock over the stretched heightfield cliff band
         content.opaque.append(&layout.cliff.mesh(&layout), bevy_math::Mat4::IDENTITY);
+        content.opaque.append(&crate::ledge::mesh(&layout.shelves), bevy_math::Mat4::IDENTITY);
         // tiered boulder cascade under the falls
+        content.opaque.append(&crate::skatepark::mesh(&layout), bevy_math::Mat4::IDENTITY);
         content.opaque.append(&layout.cascade.mesh, bevy_math::Mat4::IDENTITY);
+        // the limestone cave in the hillside, and the mine
+        for &which in crate::cave::Which::all(&layout) {
+            let cave = crate::cave::IslandCave::get(&layout, which);
+            content.opaque.append(&cave.mesh(&layout, which), bevy_math::Mat4::IDENTITY);
+            content.opaque.append(&cave.lanterns(), bevy_math::Mat4::IDENTITY);
+        }
+        crate::railway::clear(&layout, &mut content.instanced);
+        content.merge(crate::railway::build(&layout));
         let atlas = crate::vegetation::foliage_atlas();
         let roads = build_roads(&layout);
         let inland_water = build_inland_water(&layout);

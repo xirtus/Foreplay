@@ -65,7 +65,7 @@ impl GdCallable {
     /// Attempts to extract a `GdCallable` from an `IrValue::Map`.
     pub fn from_ir_value(val: &IrValue) -> Option<Self> {
         if let IrValue::Map(m) = val
-            && m.get("__type__") == Some(&IrValue::String("Callable".into()))
+            && crate::types::map_type_tag(m) == Some("Callable")
         {
             let target = match m.get("target") {
                 Some(IrValue::String(s)) => Some(s.clone()),

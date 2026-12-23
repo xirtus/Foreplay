@@ -173,6 +173,9 @@ fn plugin_line(p: &Plugin, engine: &str) -> String {
     if !p.used_by.is_empty() {
         let _ = write!(s, " Example: {}.", p.used_by.iter().map(|x| format!("`{engine}/{x}`")).collect::<Vec<_>>().join(", "));
     }
+    if !p.docs.is_empty() {
+        let _ = write!(s, " Docs: {}.", p.docs.iter().map(|x| format!("`{engine}/{x}`")).collect::<Vec<_>>().join(", "));
+    }
     s
 }
 
@@ -188,7 +191,9 @@ pub fn agent_guide(c: &Catalog, name: &str, template: &str, engine: &str, plugin
          Rules:\n\
          - Build on the engine's systems listed below. Never write a toy version of something a plugin already does (movement, swimming, wingsuit, jetpack, skate, cars, guns, water, humans, cloth, terrain...). If a plugin is missing a feature, improve the plugin in the engine, so every game gets it.\n\
          - Look first: `cargo run --manifest-path {engine}/Cargo.toml -p foreplay-kit --bin fpkit -- plugins` lists every engine plugin, and `{engine}/docs/PLUGINS.md` is the full catalog. Plugins this game does not have yet can be added to `Game.fpproject`.\n\
-         - Game code lives in `src/`. Engine changes go in the engine repo on their own branch.\n\
+         - Every map starts from TerrainForge land, never from a flat plane or bare noise: `foreplay_terrain::landform::MapConfig::new(MapPlace::Highland).grow()` gives rock, dirt roads, bike trails and ledges to climb, and `grow_on` takes a shape of your own. See \"The land\" in `{engine}/docs/MAKING_A_GAME.md`.\n\
+         - Before changing a system, read the field guide `{engine}/docs/ai/README.md`: it names the one owner of each kind of state (water, survival, hits, surfaces) and the GAME vs ENGINE R&D rules.\n\
+         - Game code lives in `src/`. Engine changes go in the engine repo on their own branch, as a PR into `master`.\n\
          - Run: `cargo run --release` (window). Headless check: `cargo run --release -- --play-script play-scripts/smoke.json --capture captures`.\n\
          - Our code is GPL-3.0 (engine runtime crates MPL-2.0). Only our own or CC0 assets; never commit third-party game assets.\n"
     );
@@ -211,6 +216,14 @@ pub fn agent_guide(c: &Catalog, name: &str, template: &str, engine: &str, plugin
         let _ = writeln!(s, "## Controls\n");
         for (k, a) in controls {
             let _ = writeln!(s, "- {k}: {a}");
+        }
+        s.push('\n');
+    }
+    let others: Vec<&Plugin> = c.plugins.iter().filter(|p| !plugins.contains(&p.id) && !missing.contains(&p.id)).collect();
+    if !others.is_empty() {
+        let _ = writeln!(s, "## Also in the engine (add to `Game.fpproject` to use)\n");
+        for p in others {
+            let _ = writeln!(s, "- `{}` ({}): {}", p.id, p.status.label(), p.name);
         }
         s.push('\n');
     }

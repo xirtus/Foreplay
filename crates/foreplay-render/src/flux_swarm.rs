@@ -13,8 +13,19 @@
 use std::time::Instant;
 
 use bevy_math::Vec3;
+use bytemuck::{Pod, Zeroable};
 
+use crate::gpu_scratch::{
+    ComputeBinding, ComputeEncoderHelper, GpuBufferPool, copy_mapped_pod_into, create_compute_bgl,
+    create_compute_pipelines, map_and_wait_read_buffers,
+};
 use crate::sexos_gpu::{Aabb3, TlasBlasCache};
+use crate::wgpu_backend::{RenderHardwareError, WgpuRenderDevice};
+
+pub use crate::continuum::{
+    ContinuumFluxBridge, ContinuumStatelessPass, continuum_to_flux_particle,
+    flux_to_continuum_particle,
+};
 
 /// Exact byte stride of [`FluxParticle32`] (2 particles per 64-byte cache line).
 pub const FLUX_PARTICLE_STRIDE_BYTES: usize = 32;
@@ -304,7 +315,8 @@ impl FluxSwarmEngine {
             color_rgba8,
         };
 
-        self.particles.resize(self.particles.len() + to_spawn, template);
+        self.particles
+            .resize(self.particles.len() + to_spawn, template);
         self.spawned_since_last_step = self.spawned_since_last_step.saturating_add(to_spawn);
         to_spawn
     }
@@ -407,6 +419,624 @@ impl FluxSwarmEngine {
             elapsed_us: start.elapsed().as_micros() as u64,
         }
     }
+
+    /// Execute one simulation step on the GPU via [`WGSL_FLUX_SWARM_STEP`] when a live
+    /// `wgpu::Device` is available (updating `self.particles` via explicit readback when
+    /// `readback == true`), falling back gracefully to [`Self::step`] when headless.
+    pub fn step_gpu(
+        &mut self,
+        device_wrap: Option<&WgpuRenderDevice>,
+        dt_secs: f32,
+        forces: &[AnalyticForceField],
+        floor_y: Option<f32>,
+        bounce_restitution: f32,
+        readback: bool,
+    ) -> Result<FluxSwarmGpuReceipt, RenderHardwareError> {
+        let Some((device, queue)) = device_wrap.and_then(|d| d.device().zip(d.queue())) else {
+            let cpu = self.step(dt_secs, forces, floor_y, bounce_restitution);
+            return Ok(FluxSwarmGpuReceipt {
+                step: cpu,
+                alive_indices: (0..self.particles.len() as u32).collect(),
+                indirect_args: FluxIndirectArgs {
+                    vertex_count: 6,
+                    instance_count: self.particles.len() as u32,
+                    first_vertex: 0,
+                    first_instance: 0,
+                },
+                used_hardware_gpu: false,
+            });
+        };
+
+        let mut runner = FluxSwarmGpuRunner::new(device, None);
+        let out = runner.run(
+            device,
+            queue,
+            &self.particles,
+            dt_secs,
+            forces,
+            floor_y,
+            bounce_restitution,
+            readback,
+        )?;
+        let spawned = std::mem::take(&mut self.spawned_since_last_step);
+        let mut step = out.step;
+        step.spawned = spawned;
+        step.vram_bytes = self.vram_bytes();
+        if readback {
+            let prev_len = self.particles.len();
+            self.particles = out
+                .alive_indices
+                .iter()
+                .filter_map(|&idx| out.particles.get(idx as usize).copied())
+                .collect();
+            step.expired_compacted = prev_len.saturating_sub(self.particles.len());
+            step.active_particles = self.particles.len();
+        }
+        Ok(FluxSwarmGpuReceipt {
+            step,
+            alive_indices: out.alive_indices,
+            indirect_args: out.indirect_args,
+            used_hardware_gpu: true,
+        })
+    }
+}
+
+// ============================================================================
+// GPU FluxSwarm Compute Shader (`WGSL_FLUX_SWARM_STEP`) & Runner
+// ============================================================================
+
+/// 16-byte GPU indirect draw arguments (`wgpu::util::DrawIndirectArgs` ABI) for `FluxSwarm`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Pod, Zeroable)]
+pub struct FluxIndirectArgs {
+    pub vertex_count: u32,
+    pub instance_count: u32,
+    pub first_vertex: u32,
+    pub first_instance: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+struct FluxSwarmUniforms {
+    /// `[dt_secs, bounce_restitution, floor_y, has_floor (1.0 or 0.0)]`.
+    params: [f32; 4],
+    /// `[particle_count, force_count, vertices_per_particle, dt_ms]`.
+    counts: [u32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+struct GpuAnalyticForceField {
+    /// `x` = kind (`0=Gravity, 1=RadialBlast, 2=Vortex, 3=Curl, 4=LinearDrag`), `yzw` = vec3 param.
+    kind_vec: [f32; 4],
+    /// Extra scalar parameters `[a, b, 0, 0]`.
+    scalars: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+struct FluxGpuCounters {
+    collisions_resolved: u32,
+    expired_compacted: u32,
+    _pad0: u32,
+    _pad1: u32,
+}
+
+/// Output of running [`WGSL_FLUX_SWARM_STEP`] on GPU (or CPU fallback).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FluxSwarmGpuOutput {
+    pub particles: Vec<FluxParticle32>,
+    pub alive_indices: Vec<u32>,
+    pub indirect_args: FluxIndirectArgs,
+    pub step: FluxSwarmStepReceipt,
+    pub used_hardware_gpu: bool,
+}
+
+/// Receipt returned by [`FluxSwarmEngine::step_gpu`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct FluxSwarmGpuReceipt {
+    pub step: FluxSwarmStepReceipt,
+    pub alive_indices: Vec<u32>,
+    pub indirect_args: FluxIndirectArgs,
+    pub used_hardware_gpu: bool,
+}
+
+fn pack_forces(forces: &[AnalyticForceField]) -> Vec<GpuAnalyticForceField> {
+    if forces.is_empty() {
+        return vec![GpuAnalyticForceField::default()];
+    }
+    forces
+        .iter()
+        .map(|f| match *f {
+            AnalyticForceField::Gravity(g) => GpuAnalyticForceField {
+                kind_vec: [0.0, g.x, g.y, g.z],
+                scalars: [0.0; 4],
+            },
+            AnalyticForceField::RadialBlast {
+                center,
+                strength,
+                radius,
+            } => GpuAnalyticForceField {
+                kind_vec: [1.0, center.x, center.y, center.z],
+                scalars: [strength, radius, 0.0, 0.0],
+            },
+            AnalyticForceField::Vortex {
+                axis_origin,
+                swirl,
+                lift,
+            } => GpuAnalyticForceField {
+                kind_vec: [2.0, axis_origin.x, axis_origin.y, axis_origin.z],
+                scalars: [swirl, lift, 0.0, 0.0],
+            },
+            AnalyticForceField::AnalyticCurlTurbulence {
+                frequency,
+                amplitude,
+            } => GpuAnalyticForceField {
+                kind_vec: [3.0, 0.0, 0.0, 0.0],
+                scalars: [frequency, amplitude, 0.0, 0.0],
+            },
+            AnalyticForceField::LinearDrag(coeff) => GpuAnalyticForceField {
+                kind_vec: [4.0, 0.0, 0.0, 0.0],
+                scalars: [coeff, 0.0, 0.0, 0.0],
+            },
+        })
+        .collect()
+}
+
+/// Live `wgpu` WGSL compute shader (`@workgroup_size(64, 1, 1)`) stepping [`FluxParticle32`]
+/// pools 100% on GPU with zero `u16`/`i16` WGSL extension dependencies.
+pub const WGSL_FLUX_SWARM_STEP: &str = r#"
+struct FluxSwarmUniforms {
+    params: vec4<f32>,
+    counts: vec4<u32>,
+};
+
+struct GpuAnalyticForceField {
+    kind_vec: vec4<f32>,
+    scalars: vec4<f32>,
+};
+
+struct FluxParticleWords {
+    w0: u32,
+    w1: u32,
+    w2: u32,
+    w3: u32,
+    w4: u32,
+    w5: u32,
+    w6: u32,
+    w7: u32,
+};
+
+struct FluxIndirectArgsAtomic {
+    vertex_count: u32,
+    instance_count: atomic<u32>,
+    first_vertex: u32,
+    first_instance: u32,
+};
+
+struct FluxGpuCountersAtomic {
+    collisions_resolved: atomic<u32>,
+    expired_compacted: atomic<u32>,
+    pad0: u32,
+    pad1: u32,
+};
+
+@group(0) @binding(0) var<uniform> u_cfg: FluxSwarmUniforms;
+@group(0) @binding(1) var<storage, read> forces: array<GpuAnalyticForceField>;
+@group(0) @binding(2) var<storage, read_write> particles: array<FluxParticleWords>;
+@group(0) @binding(3) var<storage, read_write> alive_indices: array<u32>;
+@group(0) @binding(4) var<storage, read_write> indirect: FluxIndirectArgsAtomic;
+@group(0) @binding(5) var<storage, read_write> counters: FluxGpuCountersAtomic;
+
+const FLAG_COLLIDED: u32 = 4096u; // 1u << 12u
+
+fn eval_force(f: GpuAnalyticForceField, pos: vec3<f32>, vel: vec3<f32>) -> vec3<f32> {
+    let kind = u32(f.kind_vec.x + 0.5);
+    if kind == 0u {
+        return f.kind_vec.yzw;
+    } else if kind == 1u {
+        let radius = f.scalars.y;
+        if radius <= 1e-6 {
+            return vec3<f32>(0.0);
+        }
+        let delta = pos - f.kind_vec.yzw;
+        let dist_sq = dot(delta, delta);
+        if dist_sq >= radius * radius {
+            return vec3<f32>(0.0);
+        }
+        let dist = sqrt(dist_sq);
+        let falloff = 1.0 - (dist / radius);
+        let dir = select(vec3<f32>(0.0, 1.0, 0.0), delta / dist, dist > 1e-6);
+        return dir * (f.scalars.x * falloff);
+    } else if kind == 2u {
+        let rel = pos - f.kind_vec.yzw;
+        let radial_sq = rel.x * rel.x + rel.z * rel.z;
+        let inv_r = inverseSqrt(radial_sq + 0.25);
+        let tangent = vec3<f32>(-rel.z * inv_r, 0.0, rel.x * inv_r);
+        return tangent * f.scalars.x + vec3<f32>(0.0, f.scalars.y, 0.0);
+    } else if kind == 3u {
+        let p = pos * f.scalars.x;
+        let sx = sin(p.x);
+        let cx = cos(p.x);
+        let sy = sin(p.y);
+        let cy = cos(p.y);
+        let sz = sin(p.z);
+        let cz = cos(p.z);
+        return vec3<f32>(-sy - cz, -sz - cx, -sx - cy) * f.scalars.y;
+    } else {
+        return -vel * max(f.scalars.x, 0.0);
+    }
+}
+
+fn quantize_vel_i16(v: f32) -> u32 {
+    let q = clamp(i32(round(v * 100.0)), -32768, 32767);
+    return u32(q) & 0xFFFFu;
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_flux_swarm_step(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let idx = gid.x;
+    if idx >= u_cfg.counts.x {
+        return;
+    }
+
+    var pw = particles[idx];
+    let age_ms = (pw.w4 >> 16u) & 0xFFFFu;
+    let life_ms = pw.w5 & 0xFFFFu;
+    let dt_ms = u_cfg.counts.w;
+    let next_age = min(age_ms + dt_ms, 65535u);
+
+    if life_ms == 0u || age_ms >= life_ms || next_age >= life_ms {
+        pw.w4 = (pw.w4 & 0xFFFFu) | (life_ms << 16u);
+        particles[idx] = pw;
+        atomicAdd(&counters.expired_compacted, 1u);
+        return;
+    }
+
+    let pos = vec3<f32>(bitcast<f32>(pw.w0), bitcast<f32>(pw.w1), bitcast<f32>(pw.w2));
+    let vx_q = extractBits(i32(pw.w3), 0u, 16u);
+    let vy_q = extractBits(i32(pw.w3), 16u, 16u);
+    let vz_q = extractBits(i32(pw.w4), 0u, 16u);
+    var vel = vec3<f32>(f32(vx_q), f32(vy_q), f32(vz_q)) * 0.01;
+
+    let dt = u_cfg.params.x;
+    let restitution = u_cfg.params.y;
+    let floor_y = u_cfg.params.z;
+    let has_floor = u_cfg.params.w > 0.5;
+
+    var accel = vec3<f32>(0.0);
+    let force_count = u_cfg.counts.y;
+    for (var fi = 0u; fi < force_count; fi = fi + 1u) {
+        accel += eval_force(forces[fi], pos, vel);
+    }
+
+    vel += accel * dt;
+    var next_pos = pos + vel * dt;
+    var flags_emitter = (pw.w6 >> 16u) & 0xFFFFu;
+
+    if has_floor && next_pos.y < floor_y {
+        next_pos.y = floor_y;
+        if vel.y < 0.0 {
+            vel.y = -vel.y * restitution;
+        }
+        flags_emitter = flags_emitter | FLAG_COLLIDED;
+        atomicAdd(&counters.collisions_resolved, 1u);
+    }
+
+    pw.w0 = bitcast<u32>(next_pos.x);
+    pw.w1 = bitcast<u32>(next_pos.y);
+    pw.w2 = bitcast<u32>(next_pos.z);
+
+    let qx = quantize_vel_i16(vel.x);
+    let qy = quantize_vel_i16(vel.y);
+    let qz = quantize_vel_i16(vel.z);
+
+    pw.w3 = qx | (qy << 16u);
+    pw.w4 = qz | (next_age << 16u);
+    pw.w6 = (pw.w6 & 0xFFFFu) | (flags_emitter << 16u);
+    particles[idx] = pw;
+
+    let slot = atomicAdd(&indirect.instance_count, 1u);
+    alive_indices[slot] = idx;
+}
+"#;
+
+/// Zero-alloc cached GPU runner for [`WGSL_FLUX_SWARM_STEP`].
+#[derive(Debug)]
+pub struct FluxSwarmGpuRunner {
+    bgl: wgpu::BindGroupLayout,
+    pipe: wgpu::ComputePipeline,
+    pool: GpuBufferPool,
+    has_dispatched: bool,
+}
+
+impl FluxSwarmGpuRunner {
+    /// Create a cached GPU compute runner for `FluxSwarm`.
+    #[must_use]
+    pub fn new(device: &wgpu::Device, cache: Option<&wgpu::PipelineCache>) -> Self {
+        use ComputeBinding as B;
+        let bgl = create_compute_bgl(
+            device,
+            "flux_swarm_bgl",
+            &[
+                B::Uniform,
+                B::StorageRo,
+                B::StorageRw,
+                B::StorageRw,
+                B::StorageRw,
+                B::StorageRw,
+            ],
+        );
+        let pipe = create_compute_pipelines(
+            device,
+            "wgsl_flux_swarm_step",
+            WGSL_FLUX_SWARM_STEP,
+            &bgl,
+            &["cs_flux_swarm_step"],
+            cache,
+        )
+        .pop()
+        .expect("cs_flux_swarm_step");
+        Self {
+            bgl,
+            pipe,
+            pool: GpuBufferPool::new(),
+            has_dispatched: false,
+        }
+    }
+
+    /// Dispatch [`WGSL_FLUX_SWARM_STEP`] on GPU. When `readback` is `false`, performs zero CPU
+    /// mapping stalls and keeps particles resident on GPU (`flx_p`, `flx_alive`, `flx_ind`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn run(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        particles: &[FluxParticle32],
+        dt_secs: f32,
+        forces: &[AnalyticForceField],
+        floor_y: Option<f32>,
+        bounce_restitution: f32,
+        readback: bool,
+    ) -> Result<FluxSwarmGpuOutput, RenderHardwareError> {
+        let start = Instant::now();
+        let count = particles.len();
+        if count == 0 {
+            return Ok(FluxSwarmGpuOutput {
+                particles: Vec::new(),
+                alive_indices: Vec::new(),
+                indirect_args: FluxIndirectArgs {
+                    vertex_count: 6,
+                    instance_count: 0,
+                    first_vertex: 0,
+                    first_instance: 0,
+                },
+                step: FluxSwarmStepReceipt {
+                    elapsed_us: start.elapsed().as_micros() as u64,
+                    ..FluxSwarmStepReceipt::default()
+                },
+                used_hardware_gpu: true,
+            });
+        }
+
+        let dt = dt_secs.max(0.0);
+        let dt_ms = (dt * 1000.0).round().clamp(0.0, f32::from(u16::MAX)) as u32;
+        let uniforms = FluxSwarmUniforms {
+            params: [
+                dt,
+                bounce_restitution.clamp(0.0, 1.0),
+                floor_y.unwrap_or(0.0),
+                if floor_y.is_some() { 1.0 } else { 0.0 },
+            ],
+            counts: [count as u32, forces.len() as u32, 6, dt_ms],
+        };
+        let gpu_forces = pack_forces(forces);
+        let init_indirect = FluxIndirectArgs {
+            vertex_count: 6,
+            instance_count: 0,
+            first_vertex: 0,
+            first_instance: 0,
+        };
+
+        let rw_src = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC;
+        let p_bytes = (count * FLUX_PARTICLE_STRIDE_BYTES) as u64;
+        let alive_bytes = (count * std::mem::size_of::<u32>()) as u64;
+        let ind_bytes = std::mem::size_of::<FluxIndirectArgs>() as u64;
+        let cnt_bytes = std::mem::size_of::<FluxGpuCounters>() as u64;
+
+        self.pool.write_pod(
+            device,
+            queue,
+            "flx_u",
+            &uniforms,
+            wgpu::BufferUsages::UNIFORM,
+        );
+        self.pool.write_slice(
+            device,
+            queue,
+            "flx_f",
+            &gpu_forces,
+            wgpu::BufferUsages::STORAGE,
+        );
+        self.pool
+            .write_slice(device, queue, "flx_p", particles, rw_src);
+        self.pool.ensure_storage(
+            device,
+            "flx_alive",
+            alive_bytes.max(16),
+            wgpu::BufferUsages::COPY_SRC,
+        );
+        self.pool.write_pod(
+            device,
+            queue,
+            "flx_ind",
+            &init_indirect,
+            rw_src | wgpu::BufferUsages::INDIRECT,
+        );
+        self.pool.write_pod(
+            device,
+            queue,
+            "flx_cnt",
+            &FluxGpuCounters::default(),
+            rw_src,
+        );
+
+        let _ = self.pool.ensure_buffer_bind_group(
+            device,
+            "flx_bg",
+            &self.bgl,
+            &["flx_u", "flx_f", "flx_p", "flx_alive", "flx_ind", "flx_cnt"],
+        );
+
+        let wg = (count as u32).div_ceil(64);
+        let mut enc = ComputeEncoderHelper::new(device, "flux_swarm_enc");
+        enc.dispatch(
+            "cs_flux_swarm_step",
+            &self.pipe,
+            self.pool.bind_group("flx_bg"),
+            [wg, 1, 1],
+        );
+
+        if readback {
+            self.pool
+                .ensure_readback(device, "flx_rb_p", p_bytes.max(16));
+            self.pool
+                .ensure_readback(device, "flx_rb_alive", alive_bytes.max(16));
+            self.pool.ensure_readback(device, "flx_rb_ind", ind_bytes);
+            self.pool.ensure_readback(device, "flx_rb_cnt", cnt_bytes);
+            enc.copy_buf(
+                self.pool.buffer("flx_p"),
+                self.pool.buffer("flx_rb_p"),
+                p_bytes,
+            );
+            enc.copy_buf(
+                self.pool.buffer("flx_alive"),
+                self.pool.buffer("flx_rb_alive"),
+                alive_bytes,
+            );
+            enc.copy_buf(
+                self.pool.buffer("flx_ind"),
+                self.pool.buffer("flx_rb_ind"),
+                ind_bytes,
+            );
+            enc.copy_buf(
+                self.pool.buffer("flx_cnt"),
+                self.pool.buffer("flx_rb_cnt"),
+                cnt_bytes,
+            );
+        }
+        enc.submit(queue);
+        self.has_dispatched = true;
+
+        if !readback {
+            return Ok(FluxSwarmGpuOutput {
+                particles: Vec::new(),
+                alive_indices: Vec::new(),
+                indirect_args: init_indirect,
+                step: FluxSwarmStepReceipt {
+                    active_particles: count,
+                    spawned: 0,
+                    expired_compacted: 0,
+                    collisions_resolved: 0,
+                    draw_calls_issued: 1,
+                    vram_bytes: p_bytes as usize,
+                    elapsed_us: start.elapsed().as_micros() as u64,
+                },
+                used_hardware_gpu: true,
+            });
+        }
+
+        let (rb_p, rb_alive, rb_ind, rb_cnt) = (
+            self.pool.buffer("flx_rb_p"),
+            self.pool.buffer("flx_rb_alive"),
+            self.pool.buffer("flx_rb_ind"),
+            self.pool.buffer("flx_rb_cnt"),
+        );
+        map_and_wait_read_buffers(device, &[rb_p, rb_alive, rb_ind, rb_cnt])?;
+
+        let mut out_particles: Vec<FluxParticle32> = Vec::new();
+        let mut all_alive: Vec<u32> = Vec::new();
+        let mut ind_vec: Vec<FluxIndirectArgs> = Vec::new();
+        let mut cnt_vec: Vec<FluxGpuCounters> = Vec::new();
+        copy_mapped_pod_into(rb_p, count, &mut out_particles)?;
+        copy_mapped_pod_into(rb_alive, count, &mut all_alive)?;
+        copy_mapped_pod_into(rb_ind, 1, &mut ind_vec)?;
+        copy_mapped_pod_into(rb_cnt, 1, &mut cnt_vec)?;
+
+        let indirect_args = ind_vec[0];
+        let alive_count = (indirect_args.instance_count as usize).min(count);
+        all_alive.truncate(alive_count);
+        let counters = cnt_vec[0];
+
+        Ok(FluxSwarmGpuOutput {
+            particles: out_particles,
+            alive_indices: all_alive,
+            indirect_args,
+            step: FluxSwarmStepReceipt {
+                active_particles: alive_count,
+                spawned: 0,
+                expired_compacted: counters.expired_compacted as usize,
+                collisions_resolved: counters.collisions_resolved as usize,
+                draw_calls_issued: u32::from(alive_count > 0),
+                vram_bytes: p_bytes as usize,
+                elapsed_us: start.elapsed().as_micros() as u64,
+            },
+            used_hardware_gpu: true,
+        })
+    }
+
+    /// Direct read-only access to the GPU-resident particle storage buffer (`flx_p`).
+    #[must_use]
+    pub fn particle_buffer(&self) -> Option<&wgpu::Buffer> {
+        self.has_dispatched.then(|| self.pool.buffer("flx_p"))
+    }
+
+    /// Direct read-only access to the GPU indirect draw arguments buffer (`flx_ind`).
+    #[must_use]
+    pub fn indirect_buffer(&self) -> Option<&wgpu::Buffer> {
+        self.has_dispatched.then(|| self.pool.buffer("flx_ind"))
+    }
+}
+
+/// Step a slice of [`FluxParticle32`] via [`WGSL_FLUX_SWARM_STEP`] on GPU, falling back
+/// cleanly to [`FluxSwarmEngine::step`] when headless.
+pub fn step_flux_swarm_gpu(
+    device_wrap: Option<&WgpuRenderDevice>,
+    particles: &[FluxParticle32],
+    dt_secs: f32,
+    forces: &[AnalyticForceField],
+    floor_y: Option<f32>,
+    bounce_restitution: f32,
+    readback: bool,
+) -> Result<FluxSwarmGpuOutput, RenderHardwareError> {
+    let Some((device, queue)) = device_wrap.and_then(|d| d.device().zip(d.queue())) else {
+        let mut engine = FluxSwarmEngine::with_capacity(particles.len());
+        engine.particles = particles.to_vec();
+        let step = engine.step(dt_secs, forces, floor_y, bounce_restitution);
+        let alive_count = engine.particles.len();
+        return Ok(FluxSwarmGpuOutput {
+            particles: engine.particles,
+            alive_indices: (0..alive_count as u32).collect(),
+            indirect_args: FluxIndirectArgs {
+                vertex_count: 6,
+                instance_count: alive_count as u32,
+                first_vertex: 0,
+                first_instance: 0,
+            },
+            step,
+            used_hardware_gpu: false,
+        });
+    };
+    FluxSwarmGpuRunner::new(device, None).run(
+        device,
+        queue,
+        particles,
+        dt_secs,
+        forces,
+        floor_y,
+        bounce_restitution,
+        readback,
+    )
 }
 
 #[cfg(test)]
@@ -508,5 +1138,104 @@ mod tests {
         assert_eq!(r2.draw_calls_issued, 0);
         assert_eq!(engine.particles.as_ptr(), initial_ptr);
         assert_eq!(engine.particles.capacity(), initial_cap);
+    }
+
+    #[test]
+    fn wgsl_flux_swarm_step_validates_and_matches_cpu_on_wgpu() {
+        let gpu = WgpuRenderDevice::new_or_fallback();
+        if let Some(device) = gpu.device() {
+            let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("validate_wgsl_flux_swarm_step"),
+                source: wgpu::ShaderSource::Wgsl(WGSL_FLUX_SWARM_STEP.into()),
+            });
+            let _pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("validate_cs_flux_swarm_step"),
+                layout: None,
+                module: &sm,
+                entry_point: Some("cs_flux_swarm_step"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+            let err = pollster::block_on(scope.pop());
+            assert!(
+                err.is_none(),
+                "WGSL_FLUX_SWARM_STEP failed validation: {err:?}"
+            );
+        }
+
+        let mut engine = FluxSwarmEngine::with_capacity(256);
+        engine.spawn_burst(
+            128,
+            Vec3::new(0.0, 0.05, 0.0),
+            Vec3::new(1.5, -5.0, -0.5),
+            1_500,
+            0xFF88_22FF,
+            3,
+        );
+        engine.spawn_burst(
+            64,
+            Vec3::new(1.0, 2.0, 0.5),
+            Vec3::new(-0.5, 1.0, 0.5),
+            20,
+            0x00FF_FFFF,
+            4,
+        );
+        let initial = engine.particles().to_vec();
+
+        let forces = [
+            AnalyticForceField::Gravity(Vec3::new(0.0, -9.81, 0.0)),
+            AnalyticForceField::RadialBlast {
+                center: Vec3::new(0.5, 0.5, 0.0),
+                strength: 6.0,
+                radius: 4.0,
+            },
+            AnalyticForceField::Vortex {
+                axis_origin: Vec3::ZERO,
+                swirl: 3.5,
+                lift: 0.4,
+            },
+            AnalyticForceField::AnalyticCurlTurbulence {
+                frequency: 0.8,
+                amplitude: 1.5,
+            },
+            AnalyticForceField::LinearDrag(0.15),
+        ];
+
+        let cpu_receipt = engine.step(0.025, &forces, Some(0.0), 0.6);
+        let gpu_out =
+            step_flux_swarm_gpu(Some(&gpu), &initial, 0.025, &forces, Some(0.0), 0.6, true)
+                .expect("GPU flux swarm step");
+
+        if gpu.device().is_some() {
+            assert!(gpu_out.used_hardware_gpu);
+        }
+        assert_eq!(gpu_out.step.active_particles, cpu_receipt.active_particles);
+        assert_eq!(
+            gpu_out.step.expired_compacted,
+            cpu_receipt.expired_compacted
+        );
+        assert_eq!(
+            gpu_out.step.collisions_resolved,
+            cpu_receipt.collisions_resolved
+        );
+        assert_eq!(
+            gpu_out.indirect_args.instance_count as usize,
+            cpu_receipt.active_particles
+        );
+
+        for (i, &idx) in gpu_out.alive_indices.iter().enumerate() {
+            let gp = gpu_out.particles[idx as usize];
+            let cp = engine.particles()[i];
+            assert!((gp.position() - cp.position()).length() < 5e-3);
+            assert!((gp.velocity() - cp.velocity()).length() < 0.05);
+            assert_eq!(gp.flags_emitter, cp.flags_emitter);
+        }
+
+        // Verify zero-readback GPU-resident path runs cleanly without CPU stall.
+        let gpu_no_rb =
+            step_flux_swarm_gpu(Some(&gpu), &initial, 0.025, &forces, Some(0.0), 0.6, false)
+                .expect("GPU flux swarm no-readback step");
+        assert!(gpu_no_rb.particles.is_empty() || !gpu_no_rb.used_hardware_gpu);
     }
 }

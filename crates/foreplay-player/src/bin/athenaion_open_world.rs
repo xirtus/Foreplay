@@ -113,7 +113,8 @@ impl WorldBundle {
 
         // Append Wave 2 57-site waterfall cascades
         let waterfalls = weather_water::WaterfallCascadeSystem::generate(&terrain, seed);
-        let (wf_verts, wf_indices) = waterfalls.build_cascade_mesh(0.0, 0.25, [0.0, 0.0, 0.0], 6000.0);
+        let (wf_verts, wf_indices) =
+            waterfalls.build_cascade_mesh(0.0, 0.25, [0.0, 0.0, 0.0], 6000.0);
         if !wf_indices.is_empty() {
             geometry.total_triangles += wf_indices.len() / 3;
             geometry.chunks.push(types::MeshChunk {
@@ -137,7 +138,8 @@ impl WorldBundle {
             .map(|_| demolition::WheelTerrainSuspension::new())
             .collect();
         let handoff = demolition::VehicleHandoffAndCollision::new();
-        let weather = weather_water::WeatherController::new(weather_water::WeatherPreset::AegeanSun);
+        let weather =
+            weather_water::WeatherController::new(weather_water::WeatherPreset::AegeanSun);
         let drainage = weather_water::StormDrainageField::from_terrain(&terrain, 20.0);
         let props = reactive_props::ReactivePropWorld::spawn(&terrain, &layout, seed);
         let prop_mesh_bank = reactive_props::PropMeshBank::build();
@@ -255,7 +257,10 @@ fn run_verify(seed: u64) -> Result<(), String> {
         ));
     }
     if bundle.stats.total_lots < 300 {
-        return Err(format!("Expected >= 300 city lots, got {}", bundle.stats.total_lots));
+        return Err(format!(
+            "Expected >= 300 city lots, got {}",
+            bundle.stats.total_lots
+        ));
     }
     if bundle.stats.total_fountains < 6 {
         return Err(format!(
@@ -286,7 +291,9 @@ fn run_verify(seed: u64) -> Result<(), String> {
             &bundle.layout,
             &mut bundle.fleet,
         );
-        bundle.crowds.step(FIXED_DT, &bundle.terrain, &bundle.layout);
+        bundle
+            .crowds
+            .step(FIXED_DT, &bundle.terrain, &bundle.layout);
     }
     let foot_dist = ((bundle.player.pos[0] - start_pos[0]).powi(2)
         + (bundle.player.pos[2] - start_pos[2]).powi(2))
@@ -341,21 +348,29 @@ fn run_verify(seed: u64) -> Result<(), String> {
         );
     }
     let drive_end = bundle.fleet.vehicles[0].pos;
-    let drive_dist = ((drive_end[0] - drive_start[0]).powi(2)
-        + (drive_end[2] - drive_start[2]).powi(2))
-    .sqrt();
+    let drive_dist =
+        ((drive_end[0] - drive_start[0]).powi(2) + (drive_end[2] - drive_start[2]).powi(2)).sqrt();
     if drive_dist < 5.0 {
         return Err(format!("Vehicle driving moved only {drive_dist:.2} m"));
     }
 
     if bundle.waterfalls.len() != 57 {
-        return Err(format!("Expected 57 waterfall sites, got {}", bundle.waterfalls.len()));
+        return Err(format!(
+            "Expected 57 waterfall sites, got {}",
+            bundle.waterfalls.len()
+        ));
     }
     if bundle.props.intact_count() < 500 {
-        return Err(format!("Expected >= 500 reactive props, got {}", bundle.props.intact_count()));
+        return Err(format!(
+            "Expected >= 500 reactive props, got {}",
+            bundle.props.intact_count()
+        ));
     }
     if bundle.roster.entries().len() < 15 {
-        return Err(format!("Expected >= 15 asset roster entries, got {}", bundle.roster.entries().len()));
+        return Err(format!(
+            "Expected >= 15 asset roster entries, got {}",
+            bundle.roster.entries().len()
+        ));
     }
 
     let meshes = bundle.all_dynamic_meshes();
@@ -396,7 +411,9 @@ fn run_capture(seed: u64, out_dir: PathBuf, width: u32, height: u32) -> Result<(
             &bundle.terrain,
             &bundle.layout,
         );
-        bundle.crowds.step(FIXED_DT, &bundle.terrain, &bundle.layout);
+        bundle
+            .crowds
+            .step(FIXED_DT, &bundle.terrain, &bundle.layout);
     }
 
     // Create headless wgpu device (Metal on macOS)
@@ -409,7 +426,10 @@ fn run_capture(seed: u64, out_dir: PathBuf, width: u32, height: u32) -> Result<(
     }))
     .map_err(|e| format!("Failed to acquire GPU adapter: {e:?}"))?;
     let info = adapter.get_info();
-    println!("[GPU] Capturing {}x{} on {} ({:?})", width, height, info.name, info.backend);
+    println!(
+        "[GPU] Capturing {}x{} on {} ({:?})",
+        width, height, info.name, info.backend
+    );
 
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("Athenaion Capture Device"),
@@ -434,7 +454,11 @@ fn run_capture(seed: u64, out_dir: PathBuf, width: u32, height: u32) -> Result<(
         dynamics.push(av);
     }
     for b in &bundle.layout.boats {
-        let mesh_id = if b.scale >= 1.05 { MESH_ID_YACHT } else { MESH_ID_BOAT };
+        let mesh_id = if b.scale >= 1.05 {
+            MESH_ID_YACHT
+        } else {
+            MESH_ID_BOAT
+        };
         let bob = (4.5 * 1.2 + b.seed * 6.28).sin() * 0.12;
         let roll = (4.5 * 0.9 + b.seed * 4.1).cos() * 0.03;
         dynamics.push(types::DynamicMeshDraw {
@@ -527,7 +551,11 @@ fn run_capture(seed: u64, out_dir: PathBuf, width: u32, height: u32) -> Result<(
         (
             "05_countryside_parnassus.png",
             CameraFrame {
-                eye: [-520.0, bundle.terrain.height_at(-520.0, -560.0) + 42.0, -560.0],
+                eye: [
+                    -520.0,
+                    bundle.terrain.height_at(-520.0, -560.0) + 42.0,
+                    -560.0,
+                ],
                 target: [120.0, 68.0, -1450.0],
                 fov_y_rad: 56.0_f32.to_radians(),
                 near: 0.5,
@@ -869,22 +897,15 @@ impl ApplicationHandler for LiveApp {
                             );
                             let mut heave_vel = 0.0;
                             if let Some(susp) = self.bundle.suspensions.get_mut(idx) {
-                                susp.step(
-                                    FIXED_DT,
-                                    v.pos,
-                                    0.0,
-                                    v.yaw,
-                                    |x, z| self.bundle.terrain.height_at(x, z),
-                                );
+                                susp.step(FIXED_DT, v.pos, 0.0, v.yaw, |x, z| {
+                                    self.bundle.terrain.height_at(x, z)
+                                });
                                 heave_vel = susp.heave_vel;
                             }
                             if let Some(rig) = self.bundle.crush_rigs.get_mut(idx) {
-                                rig.step(
-                                    FIXED_DT,
-                                    v.speed_mps,
-                                    heave_vel,
-                                    |x, z| self.bundle.terrain.height_at(x, z),
-                                );
+                                rig.step(FIXED_DT, v.speed_mps, heave_vel, |x, z| {
+                                    self.bundle.terrain.height_at(x, z)
+                                });
                             }
                             reactive_props::ChaosPropSolver::apply_vehicle_impact(
                                 &mut self.bundle.props,
@@ -903,10 +924,10 @@ impl ApplicationHandler for LiveApp {
                 }
 
                 let sun = sun_dir_from_time(self.tod_hours);
-                let cam = self
-                    .bundle
-                    .player
-                    .camera_frame(&self.bundle.fleet, self.elapsed_sec, sun);
+                let cam =
+                    self.bundle
+                        .player
+                        .camera_frame(&self.bundle.fleet, self.elapsed_sec, sun);
 
                 // Step procedural Mediterranean audio (engine, tire scrub, surf, fountains, footsteps)
                 let driving_speed = self
@@ -915,8 +936,18 @@ impl ApplicationHandler for LiveApp {
                     .driving_vehicle
                     .map(|idx| self.bundle.fleet.vehicles[idx].speed_mps);
                 let throttle = if self.input.forward { 1.0 } else { 0.0 };
-                let drifting = driving_speed.map(|s| s.abs() > 14.0 && (self.input.handbrake || self.input.left || self.input.right)).unwrap_or(false);
-                let on_foot_speed = if driving_speed.is_none() && (self.input.forward || self.input.backward || self.input.left || self.input.right) {
+                let drifting = driving_speed
+                    .map(|s| {
+                        s.abs() > 14.0
+                            && (self.input.handbrake || self.input.left || self.input.right)
+                    })
+                    .unwrap_or(false);
+                let on_foot_speed = if driving_speed.is_none()
+                    && (self.input.forward
+                        || self.input.backward
+                        || self.input.left
+                        || self.input.right)
+                {
                     if self.input.sprint { 11.0 } else { 5.2 }
                 } else {
                     0.0
@@ -938,7 +969,11 @@ impl ApplicationHandler for LiveApp {
                     dynamics.push(av);
                 }
                 for b in &self.bundle.layout.boats {
-                    let mesh_id = if b.scale >= 1.05 { MESH_ID_YACHT } else { MESH_ID_BOAT };
+                    let mesh_id = if b.scale >= 1.05 {
+                        MESH_ID_YACHT
+                    } else {
+                        MESH_ID_BOAT
+                    };
                     let bob = (self.elapsed_sec * 1.2 + b.seed * 6.28).sin() * 0.12;
                     let roll = (self.elapsed_sec * 0.9 + b.seed * 4.1).cos() * 0.03;
                     dynamics.push(types::DynamicMeshDraw {
@@ -950,12 +985,9 @@ impl ApplicationHandler for LiveApp {
                 dynamics.extend(self.bundle.crowds.collect_draws(cam.eye));
                 self.bundle.props.emit_draws(cam.eye, &mut dynamics);
 
-                if let (Some(surface), Some(device), Some(queue), Some(renderer)) = (
-                    &self.surface,
-                    &self.device,
-                    &self.queue,
-                    &mut self.renderer,
-                ) {
+                if let (Some(surface), Some(device), Some(queue), Some(renderer)) =
+                    (&self.surface, &self.device, &self.queue, &mut self.renderer)
+                {
                     match surface.get_current_texture() {
                         wgpu::CurrentSurfaceTexture::Success(frame)
                         | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {

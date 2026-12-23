@@ -1,0 +1,33 @@
+[package]
+name = "foreplay-flora"
+description = "Flora: seeded forests of real trees and leaves, GPU-driven LOD for half a million trees, seasons, weather and forest life"
+version.workspace = true
+edition.workspace = true
+license = "MPL-2.0"
+
+[dependencies]
+foreplay-ir = { path = "../foreplay-ir" }
+bevy_math = { workspace = true }
+wgpu = { workspace = true }
+winit = { workspace = true }
+bytemuck = { workspace = true }
+pollster = { workspace = true }
+image = { workspace = true }
+parry3d = "0.31.1"
+gilrs = { workspace = true }
+foreplay-audio = { path = "../foreplay-audio" }
+foreplay-matsynth = { package = "matsynth", git = "https://github.com/xirtus/Matsynth", rev = "daf0bd23dbc0ae10b444f85f3fe440f231559944" }
+foreplay-core = { path = "../foreplay-core" }
+foreplay-ground = { path = "../foreplay-ground" }
+foreplay-quarry = { path = "../foreplay-quarry" }
+foreplay-tessera-scatter = { path = "../foreplay-tessera-scatter" }
+
+[[bin]]
+name = "flora_forest"
+path = "src/bin/flora_forest.rs"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+naga = { version = "30.0.2", features = ["wgsl-in"] }

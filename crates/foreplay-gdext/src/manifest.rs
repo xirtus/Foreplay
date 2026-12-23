@@ -72,7 +72,11 @@ impl GdExtensionManifest {
     }
 
     /// Builder helper to add a dependency mapping.
-    pub fn with_dependency(mut self, platform: impl Into<String>, dep_path: impl Into<String>) -> Self {
+    pub fn with_dependency(
+        mut self,
+        platform: impl Into<String>,
+        dep_path: impl Into<String>,
+    ) -> Self {
         self.dependencies
             .entry(platform.into())
             .or_default()

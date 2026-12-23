@@ -1,0 +1,3 @@
+command=cargo run --offline --locked -p foreplay-player --example authored_road_capture -- docs/design/foreplay-road-tool-evidence
+driver: 1280x720, samples=8, adapter=Apple M5 (Metal) - Driver:  [IntegratedGpu], backend=Metal/wgpu30-Unified, hardware=true, draws=3, triangles=1027178, covered_depth_pixels=647343
+overview: 1280x720, samples=8, adapter=Apple M5 (Metal) - Driver:  [IntegratedGpu], backend=Metal/wgpu30-Unified, hardware=true, draws=3, triangles=1027178, covered_depth_pixels=696444

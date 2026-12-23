@@ -57,9 +57,7 @@ pub enum SpatialGridError {
         quantity: u32,
         max_stack: u32,
     },
-    #[error(
-        "cannot split {requested} from instance {instance_id} with current quantity {current}"
-    )]
+    #[error("cannot split {requested} from instance {instance_id} with current quantity {current}")]
     InvalidSplitCount {
         instance_id: u64,
         requested: u32,
@@ -506,8 +504,7 @@ impl SpatialGridInventory {
         }
 
         let (old_w, old_h) = existing.effective_dimensions();
-        let (new_w, new_h) =
-            effective_dims(existing.base_width, existing.base_height, new_rotated);
+        let (new_w, new_h) = effective_dims(existing.base_width, existing.base_height, new_rotated);
         self.can_place_footprint(new_x, new_y, new_w, new_h, Some(instance_id))?;
 
         self.write_footprint(existing.x, existing.y, old_w, old_h, None);
@@ -535,7 +532,10 @@ impl SpatialGridInventory {
     }
 
     /// Removes `instance_id` from the grid, clearing its cells and any quickbar bindings.
-    pub fn remove_item(&mut self, instance_id: u64) -> Result<SpatialItemInstance, SpatialGridError> {
+    pub fn remove_item(
+        &mut self,
+        instance_id: u64,
+    ) -> Result<SpatialItemInstance, SpatialGridError> {
         let removed = self
             .items
             .remove(&instance_id)
@@ -573,7 +573,8 @@ impl SpatialGridInventory {
             })?;
 
         let new_id = self.allocate_instance_id();
-        let (eff_w, eff_h) = effective_dims(source.base_width, source.base_height, placement.rotated);
+        let (eff_w, eff_h) =
+            effective_dims(source.base_width, source.base_height, placement.rotated);
 
         let split_instance = SpatialItemInstance {
             instance_id: new_id,
@@ -905,7 +906,11 @@ impl SpatialGridInventory {
         template: &SpatialItemInstance,
     ) -> Result<u64, SpatialGridError> {
         let placement = self
-            .find_fit_position(template.base_width, template.base_height, template.rotatable)
+            .find_fit_position(
+                template.base_width,
+                template.base_height,
+                template.rotatable,
+            )
             .ok_or_else(|| SpatialGridError::GridFull {
                 item_id: template.item_id.clone(),
                 width: template.base_width,
@@ -1109,7 +1114,10 @@ mod tests {
         // Put a blocker at (0, 1); rotating back to upright 1x3 collides at (0, 1).
         grid.place_at(&potion_spec(), 1, 0, 1, false).unwrap();
         let err = grid.rotate_item(id).unwrap_err();
-        assert!(matches!(err, SpatialGridError::CellOccupied { x: 0, y: 1, .. }));
+        assert!(matches!(
+            err,
+            SpatialGridError::CellOccupied { x: 0, y: 1, .. }
+        ));
         assert!(grid.item(id).unwrap().rotated);
 
         // Move spear to (3, 1) upright.
@@ -1197,7 +1205,10 @@ mod tests {
 
         grid.assign_quickbar(0, rifle_id).unwrap();
         grid.assign_quickbar(9, potion_id).unwrap();
-        assert_eq!(grid.get_quickbar_item(0).unwrap().unwrap().item_id, "rifle_mk2");
+        assert_eq!(
+            grid.get_quickbar_item(0).unwrap().unwrap().item_id,
+            "rifle_mk2"
+        );
         assert_eq!(grid.quickbar_slot_of(potion_id), Some(9));
 
         // Reassigning rifle from slot 0 to slot 1 clears slot 0.
@@ -1208,7 +1219,10 @@ mod tests {
         // Out-of-range slot fails cleanly.
         assert!(matches!(
             grid.assign_quickbar(10, rifle_id),
-            Err(SpatialGridError::InvalidQuickbarSlot { slot: 10, max_slots: 10 })
+            Err(SpatialGridError::InvalidQuickbarSlot {
+                slot: 10,
+                max_slots: 10
+            })
         ));
 
         // Removing the item automatically clears its quickbar binding.
@@ -1227,9 +1241,14 @@ mod tests {
         chest.degrade_durability(chest_rifle, 35).unwrap(); // durability = 65/100
 
         // Single item transfer: shield (2x2) fits in player's 3x3 grid.
-        let player_shield = chest.transfer_to_container(&mut player, chest_shield).unwrap();
+        let player_shield = chest
+            .transfer_to_container(&mut player, chest_shield)
+            .unwrap();
         assert!(chest.item(chest_shield).is_none());
-        assert_eq!(player.item(player_shield).unwrap().item_id, "spartan_shield");
+        assert_eq!(
+            player.item(player_shield).unwrap().item_id,
+            "spartan_shield"
+        );
 
         // Now player only has 5 free cells (3x3 minus 2x2), so 2x4 rifle (8 cells) cannot fit!
         // Attempting single-item transfer must fail atomically: rifle stays in chest, player unchanged.

@@ -1,0 +1,79 @@
+{
+  "gate": "G4 — Look / skin / material (all settings)",
+  "round": 36,
+  "attempted_at_utc": "2026-12-21T20:26:00Z",
+  "recorded_at_utc": "2026-12-21T20:55:00Z",
+  "result": "fail",
+  "signed": false,
+  "candidate_signed_receipt_issued": false,
+  "summary": "G4 NOT PASS — 0 PASS / 4 FAIL (partial evidence only). Typed look JSON is parsed and preserved; however its only active mapping is skin_settings.freckles.density. Exact MC Tina channel contract is researched but not consumed by a runtime/material path; explicit overrides have no final 9-face/11-body logical-key resolver; no final board receipt proves supplied channels for every final surface. Tests run: mhpkg_look 11 pass, mhpkg_material 2 pass, skin_optics 5 pass, mhpkg_mc_tina_reference 1 pass, render SRMF/eye-route test 1 pass; eye override tests did not complete.",
+  "snapshot": {
+    "head": "a7192f7ace553520447604d0cb7a5e1446937b64",
+    "content_sha256": "5fb12a6deb0ebaedadcc50fd92b41dd32d6b9d35d9fadeb03b13e3c6d93812a1",
+    "computed_at_utc": "2026-12-21T20:50:25Z",
+    "files": 4652,
+    "missing": 0,
+    "total_bytes": 824474902,
+    "dirty": true,
+    "digest_log": "docs/persona/gates/logs/G4-look-r36-tree-digest.txt",
+    "note": "Includes concurrent unrelated dirty changes (imported_material AO binding, docs, design files). No G4 code changes were made by this audit."
+  },
+  "bullets": [
+    {
+      "id": "G4-1",
+      "status": "fail",
+      "requirement": "Typed look document maps losslessly to explicit layers, values, masks and texture roles; old two-field complexion shortcut is not the production path.",
+      "evidence": "MhpkgLookSpec parsing/roundtrip exists (mhpkg_look 11 tests pass, real reference parse included), but import_report active_fields == [\"skin_settings.freckles.density\"]; unsupported_fields include skin_settings.skin, accents, desired resolutions, texture_material_overrides, eyes_settings, makeup, head_model, face_evaluation, viewport, assembly. MhpkgLookSpec::to_skin_complexion_params maps only freckle density and fills all other SkinComplexionParams with defaults. No explicit layer/value/mask/texture-role document or consumer exists.",
+      "smallest_gap": "Add a real typed look-to-runtime mapping (layers, values, masks, texture roles) and stop using to_skin_complexion_params as the only production conversion."
+    },
+    {
+      "id": "G4-2",
+      "status": "fail",
+      "requirement": "Consume MC Tina exact channel contract: SRMF.R→Specular, G→Roughness, B→Metallic, A→Fuzz; Scatter RGB→Opacity→Mean Free Path; reference array slice order 0..9; micro mask channel roles; runtime UI setter and baked family names; T_Body_SRMF.B=0→metallic 0.",
+      "evidence": "Contract is documented from UE reflection (mhpkg-material-contract.md) but runtime code only has compile_baked_skin_srmf_preview: it keeps R/G and emits neutral cavity plus zero flush, collapses B to has_metallic bool and A to has_fuzz bool (values discarded). mhpkg_material 2 tests pass. No code consumer found for T_Body_Scatter, T_skinMicro3/T_Skin_Microtiling channels, T_head_wm_msk_Array slice 0..9, runtime setter/baked family names. Reference has_metallic=false is only a flag, not an applied metallic=0 channel.",
+      "smallest_gap": "Carry per-channel authored data through the material path (B metallic, A fuzz), Scatter RGB→opacity→MFP, array slice order, micro-mask roles and name-family mapping; add numeric channel tests."
+    },
+    {
+      "id": "G4-3",
+      "status": "fail",
+      "requirement": "Explicit texture overrides resolve as final for enabled look; final 9-face/11-body logical keys emitted; unresolved high-res not grey placeholder; Cavity_Chest VT reported unsupported.",
+      "evidence": "Look JSON parses 2 face (Basecolor, Normal) and 3 body (Body_Basecolor, Chest_Normal, Body_Underwear_Mask) overrides and counts 9 face / 11 body keys in the real reference test. unresolved_look_texture_warnings can warn about unmatched override paths. No function emits the final 9-face/11-body logical key set, no final override resolution, no high-res unresolved->no-placeholder policy and no Cavity_Chest VT unsupported report found in code/tests.",
+      "smallest_gap": "Implement final logical-key resolver + replacement/final override rules + explicit unresolved high-res state + Cavity_Chest VT unsupported record; test exact 9/11 key lists."
+    },
+    {
+      "id": "G4-4",
+      "status": "fail",
+      "requirement": "Render receipts show real supplied channels for every final surface (no constant SRMF, no flat teeth/eye colour in final board); missing channel fallback warning; skin optics/eye shader params consume authored values.",
+      "evidence": "Only partial render-path evidence: one SRMF texture modulation/eye-route test passed (649 filtered) and skin_optics 5 pass. But docs/persona/mhpkg-visual-board.md records teeth/eyes as simple clay with constant albedo and no eye/teeth/eyelash textures; no final G4 board receipt exists. MhpkgLookSpec feeds only freckle_density into SkinComplexionParams; no authored per-surface channel receipt or missing-channel fallback warning path found. Eye override tests did not complete during this audit.",
+      "smallest_gap": "Produce a final board/receipt from authored channels for every surface including teeth/eyes, wire missing-channel warnings, and consume authored skin/eye params instead of defaults."
+    }
+  ],
+  "pass_count": 0,
+  "partial_count": 4,
+  "fail_count": 4,
+  "verification_runs": [
+    {
+      "run": "G4-look-r36-persona-tests-20261221T2030Z",
+      "command": "cargo test --locked -q -p foreplay-persona --lib mhpkg_look; ... mhpkg_material; ... skin_optics",
+      "result": "11 passed; 2 passed; 5 passed (0 failed)",
+      "log": "docs/persona/gates/logs/G4-look-r36-persona-tests-20261221T2030Z.log"
+    },
+    {
+      "run": "G4-look-r36-render-reference-tests-20261221T2039Z",
+      "command": "cargo test --locked -q -p foreplay-persona --test mhpkg_mc_tina_reference; cargo test --locked -q -p foreplay-render --lib srmf_texture_modulates_roughness_cavity_and_flush_and_eye_routes_pass2c; eye override tests",
+      "result": "mc_tina_reference 1 passed; SRMF/eye-route 1 passed; remaining eye override tests did not complete (building >10 min, job cancelled)",
+      "log": "docs/persona/gates/logs/G4-look-r36-render-reference-tests-20261221T2039Z.log"
+    }
+  ],
+  "verification_limits": [
+    "No all-targets suite or fresh UE probe was run in this audit.",
+    "Eye override tests not confirmed in this round; earlier round34 evidence does not establish authored-look consumption.",
+    "Snapshot was dirty with concurrent unrelated work; G4 findings are code/doc reads at that snapshot."
+  ],
+  "gaps": [
+    "No lossless typed look-to-layer/value/mask/texture-role production mapping; import_report says only freckle_density active.",
+    "No exact MC Tina channel contract consumer beyond partial R/G preview flags; Scatter/micro-mask/slice-order/setter-family absent.",
+    "No final 9-face/11-body logical texture-key resolver or high-res unresolved policy; Cavity_Chest VT unsupported has no code evidence.",
+    "No final render receipt with real supplied channels for every surface; teeth/eyes still clay in the documented board; missing-channel warnings and authored skin/eye param wiring absent."
+  ]
+}

@@ -1,0 +1,409 @@
+{
+  "schema": "foreplay.persona.jiggle-lab-pressure-material/1",
+  "rateHz": 120,
+  "defaults": {
+    "tinaVolumePressurePa": 400000,
+    "maxwell": {
+      "equilibrium": 0.35,
+      "relaxationSeconds": 1.5
+    }
+  },
+  "sag": {
+    "0": 0,
+    "10": 4.984027862548828,
+    "25": 3.1521761417388916,
+    "110": 1.5027409791946411,
+    "300": 0.909954845905304,
+    "100000": 0.10000000149011612,
+    "-1": 0,
+    "NaN": 0
+  },
+  "block": [
+    {
+      "pressure": 0,
+      "rollbacks": 0,
+      "driftP95Pct": 0.6469607353210449,
+      "driftMaxPct": 0.6558001041412354,
+      "driftAtTick300Pct": 0.5995631217956543,
+      "lateralYPeakPct": 17.52284182351794,
+      "lateralZPeakPct": 17.541410325312203,
+      "worstTet": 0.9323444962501526
+    },
+    {
+      "pressure": 100000,
+      "rollbacks": 0,
+      "driftP95Pct": 0.32689571380615234,
+      "driftMaxPct": 0.3495156764984131,
+      "driftAtTick300Pct": 0.312042236328125,
+      "lateralYPeakPct": 17.80296294677405,
+      "lateralZPeakPct": 17.822069546034484,
+      "worstTet": 0.9335095882415771
+    },
+    {
+      "pressure": 400000,
+      "rollbacks": 0,
+      "driftP95Pct": 0.13217926025390625,
+      "driftMaxPct": 0.20160675048828125,
+      "driftAtTick300Pct": 0.1302182674407959,
+      "lateralYPeakPct": 17.977074729982693,
+      "lateralZPeakPct": 17.99452150552055,
+      "worstTet": 0.9337296485900879
+    }
+  ],
+  "tina": [
+    {
+      "id": "breast_left",
+      "mode": "bounce",
+      "pressure": 0,
+      "visco": false,
+      "ticks": 480,
+      "peakMm": 14.24977128072244,
+      "peakNonRigidMm": 7.3169481281139905,
+      "driftMaxPct": 2.5956273078918457,
+      "worstTet": 0.8070548176765442,
+      "rollbacks": 0
+    },
+    {
+      "id": "breast_left",
+      "mode": "pinch",
+      "pressure": 0,
+      "visco": false,
+      "ticks": 480,
+      "peakMm": 14.82070451669074,
+      "peakNonRigidMm": 13.333518883668281,
+      "driftMaxPct": 1.564401388168335,
+      "worstTet": 0.8043696880340576,
+      "rollbacks": 0
+    },
+    {
+      "id": "breast_right",
+      "mode": "bounce",
+      "pressure": 0,
+      "visco": false,
+      "ticks": 480,
+      "peakMm": 13.604664337944346,
+      "peakNonRigidMm": 6.985861178370758,
+      "driftMaxPct": 2.4950385093688965,
+      "worstTet": 0.7871549725532532,
+      "rollbacks": 0
+    },
+    {
+      "id": "breast_right",
+      "mode": "pinch",
+      "pressure": 0,
+      "visco": false,
+      "ticks": 480,
+      "peakMm": 14.821137673673288,
+      "peakNonRigidMm": 13.33945189614349,
+      "driftMaxPct": 1.6288161277770996,
+      "worstTet": 0.8040470480918884,
+      "rollbacks": 0
+    },
+    {
+      "id": "glute_left",
+      "mode": "bounce",
+      "pressure": 0,
+      "visco": false,
+      "ticks": 480,
+      "peakMm": 9.830386343978333,
+      "peakNonRigidMm": 5.576184568536199,
+      "driftMaxPct": 2.6808857917785645,
+      "worstTet": 0.47516703605651855,
+      "rollbacks": 0
+    },
+    {
+      "id": "glute_left",
+      "mode": "pinch",
+      "pressure": 0,
+      "visco": false,
+      "ticks": 480,
+      "peakMm": 13.127905191215733,
+      "peakNonRigidMm": 11.384758002782828,
+      "driftMaxPct": 7.220447063446045,
+      "worstTet": 0.6284600496292114,
+      "rollbacks": 0
+    },
+    {
+      "id": "glute_right",
+      "mode": "bounce",
+      "pressure": 0,
+      "visco": false,
+      "ticks": 480,
+      "peakMm": 9.850986209201798,
+      "peakNonRigidMm": 5.722813256351388,
+      "driftMaxPct": 2.9814064502716064,
+      "worstTet": 0.5488333702087402,
+      "rollbacks": 0
+    },
+    {
+      "id": "glute_right",
+      "mode": "pinch",
+      "pressure": 0,
+      "visco": false,
+      "ticks": 480,
+      "peakMm": 13.13788248522419,
+      "peakNonRigidMm": 11.388981327662515,
+      "driftMaxPct": 7.217174768447876,
+      "worstTet": 0.6262296438217163,
+      "rollbacks": 0
+    },
+    {
+      "id": "breast_left",
+      "mode": "bounce",
+      "pressure": 400000,
+      "visco": false,
+      "ticks": 480,
+      "peakMm": 20.27635438256599,
+      "peakNonRigidMm": 11.177661372591235,
+      "driftMaxPct": 1.2693405151367188,
+      "worstTet": 0.6520761251449585,
+      "rollbacks": 0
+    },
+    {
+      "id": "breast_left",
+      "mode": "pinch",
+      "pressure": 400000,
+      "visco": false,
+      "ticks": 480,
+      "peakMm": 14.838769183078547,
+      "peakNonRigidMm": 13.393883449766372,
+      "driftMaxPct": 0.46985745429992676,
+      "worstTet": 0.8109033703804016,
+      "rollbacks": 0
+    },
+    {
+      "id": "breast_right",
+      "mode": "bounce",
+      "pressure": 400000,
+      "visco": false,
+      "ticks": 480,
+      "peakMm": 22.345294366353063,
+      "peakNonRigidMm": 12.559275369549994,
+      "driftMaxPct": 1.743781566619873,
+      "worstTet": 0.5093210339546204,
+      "rollbacks": 0
+    },
+    {
+      "id": "breast_right",
+      "mode": "pinch",
+      "pressure": 400000,
+      "visco": false,
+      "ticks": 480,
+      "peakMm": 14.873297695414731,
+      "peakNonRigidMm": 13.421294375677665,
+      "driftMaxPct": 0.5495548248291016,
+      "worstTet": 0.8074225187301636,
+      "rollbacks": 0
+    },
+    {
+      "id": "glute_left",
+      "mode": "bounce",
+      "pressure": 400000,
+      "visco": false,
+      "ticks": 480,
+      "peakMm": 11.325760635397684,
+      "peakNonRigidMm": 6.415284133400365,
+      "driftMaxPct": 1.9208312034606934,
+      "worstTet": 0.7584299445152283,
+      "rollbacks": 0
+    },
+    {
+      "id": "glute_left",
+      "mode": "pinch",
+      "pressure": 400000,
+      "visco": false,
+      "ticks": 480,
+      "peakMm": 13.201018486169286,
+      "peakNonRigidMm": 12.123580255895067,
+      "driftMaxPct": 1.8699824810028076,
+      "worstTet": 0.6594603657722473,
+      "rollbacks": 0
+    },
+    {
+      "id": "glute_right",
+      "mode": "bounce",
+      "pressure": 400000,
+      "visco": false,
+      "ticks": 480,
+      "peakMm": 10.752423221645005,
+      "peakNonRigidMm": 6.108702796620131,
+      "driftMaxPct": 1.9330084323883057,
+      "worstTet": 0.7097998857498169,
+      "rollbacks": 0
+    },
+    {
+      "id": "glute_right",
+      "mode": "pinch",
+      "pressure": 400000,
+      "visco": false,
+      "ticks": 480,
+      "peakMm": 13.199917707424184,
+      "peakNonRigidMm": 12.132196045041113,
+      "driftMaxPct": 1.9345879554748535,
+      "worstTet": 0.6603565812110901,
+      "rollbacks": 0
+    },
+    {
+      "id": "breast_left",
+      "mode": "bounce",
+      "pressure": 400000,
+      "visco": true,
+      "ticks": 480,
+      "peakMm": 19.544119439857752,
+      "peakNonRigidMm": 11.30359401510863,
+      "driftMaxPct": 1.7192661762237549,
+      "worstTet": 0.6358639001846313,
+      "rollbacks": 0
+    },
+    {
+      "id": "breast_left",
+      "mode": "bounce",
+      "pressure": 400000,
+      "visco": true,
+      "ticks": 3600,
+      "peakMm": 40.467331940399575,
+      "peakNonRigidMm": 25.13582156502804,
+      "driftMaxPct": 2.046525478363037,
+      "worstTet": 0.5174556374549866,
+      "rollbacks": 0
+    },
+    {
+      "id": "breast_right",
+      "mode": "bounce",
+      "pressure": 400000,
+      "visco": true,
+      "ticks": 480,
+      "peakMm": 20.069233763925574,
+      "peakNonRigidMm": 11.571635129394318,
+      "driftMaxPct": 1.6292452812194824,
+      "worstTet": 0.5498020052909851,
+      "rollbacks": 0
+    },
+    {
+      "id": "breast_right",
+      "mode": "bounce",
+      "pressure": 400000,
+      "visco": true,
+      "ticks": 3600,
+      "peakMm": 43.80351073377459,
+      "peakNonRigidMm": 27.349540841299596,
+      "driftMaxPct": 2.1205246448516846,
+      "worstTet": 0.5498020052909851,
+      "rollbacks": 0
+    },
+    {
+      "id": "glute_left",
+      "mode": "bounce",
+      "pressure": 400000,
+      "visco": true,
+      "ticks": 480,
+      "peakMm": 10.757833688179613,
+      "peakNonRigidMm": 6.056694602056942,
+      "driftMaxPct": 2.1658480167388916,
+      "worstTet": 0.7064200043678284,
+      "rollbacks": 0
+    },
+    {
+      "id": "glute_left",
+      "mode": "bounce",
+      "pressure": 400000,
+      "visco": true,
+      "ticks": 3600,
+      "peakMm": 10.913829606011777,
+      "peakNonRigidMm": 6.2080232718068595,
+      "driftMaxPct": 2.4696946144104004,
+      "worstTet": 0.6807778477668762,
+      "rollbacks": 0
+    },
+    {
+      "id": "glute_right",
+      "mode": "bounce",
+      "pressure": 400000,
+      "visco": true,
+      "ticks": 480,
+      "peakMm": 12.238766222300761,
+      "peakNonRigidMm": 6.584164941830372,
+      "driftMaxPct": 1.9014358520507812,
+      "worstTet": 0.6624171733856201,
+      "rollbacks": 0
+    },
+    {
+      "id": "glute_right",
+      "mode": "bounce",
+      "pressure": 400000,
+      "visco": true,
+      "ticks": 3600,
+      "peakMm": 12.25724234371538,
+      "peakNonRigidMm": 6.803990721913191,
+      "driftMaxPct": 2.289217710494995,
+      "worstTet": 0.6624171733856201,
+      "rollbacks": 0
+    }
+  ],
+  "holdRelease": [
+    {
+      "id": "breast_left",
+      "pressure": 400000,
+      "peakDriftPct": 0.3362417221069336,
+      "twoSecondsAfterReleasePct": 0.000011920928955078125,
+      "worstTet": 0.8077716827392578,
+      "rollbacks": 0
+    },
+    {
+      "id": "breast_left",
+      "pressure": 0,
+      "peakDriftPct": 1.2709558010101318,
+      "twoSecondsAfterReleasePct": 0.00011920928955078125,
+      "worstTet": 0.8019370436668396,
+      "rollbacks": 0
+    },
+    {
+      "id": "breast_right",
+      "pressure": 400000,
+      "peakDriftPct": 0.33422112464904785,
+      "twoSecondsAfterReleasePct": 0,
+      "worstTet": 0.809977650642395,
+      "rollbacks": 0
+    },
+    {
+      "id": "breast_right",
+      "pressure": 0,
+      "peakDriftPct": 1.2621939182281494,
+      "twoSecondsAfterReleasePct": 0.000011920928955078125,
+      "worstTet": 0.8024811744689941,
+      "rollbacks": 0
+    },
+    {
+      "id": "glute_left",
+      "pressure": 400000,
+      "peakDriftPct": 1.8097758293151855,
+      "twoSecondsAfterReleasePct": 0,
+      "worstTet": 0.6561329364776611,
+      "rollbacks": 0
+    },
+    {
+      "id": "glute_left",
+      "pressure": 0,
+      "peakDriftPct": 7.306206226348877,
+      "twoSecondsAfterReleasePct": 0,
+      "worstTet": 0.6277496814727783,
+      "rollbacks": 0
+    },
+    {
+      "id": "glute_right",
+      "pressure": 400000,
+      "peakDriftPct": 1.8361687660217285,
+      "twoSecondsAfterReleasePct": 0,
+      "worstTet": 0.6587124466896057,
+      "rollbacks": 0
+    },
+    {
+      "id": "glute_right",
+      "pressure": 0,
+      "peakDriftPct": 7.288724184036255,
+      "twoSecondsAfterReleasePct": 0.0000059604644775390625,
+      "worstTet": 0.6281486749649048,
+      "rollbacks": 0
+    }
+  ]
+}

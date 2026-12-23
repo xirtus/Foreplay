@@ -119,8 +119,8 @@ impl CelestialClock {
         let solar_hour_angle = ((self.solar_time_hours - 12.0) * 15.0).to_radians();
 
         // Solar declination (Spencer / Cooper analytical approximation)
-        let decl_sun = EARTH_OBLIQUITY_DEG.to_radians()
-            * ((TAU / 365.0) * (self.day_of_year - 81.0)).sin();
+        let decl_sun =
+            EARTH_OBLIQUITY_DEG.to_radians() * ((TAU / 365.0) * (self.day_of_year - 81.0)).sin();
 
         let (sun_elevation_rad, sun_azimuth_rad) =
             equatorial_to_horizontal(lat, decl_sun, solar_hour_angle);
@@ -204,8 +204,8 @@ pub struct SunMoonEphemeris {
 
 /// Convert equatorial `(latitude, declination, hour_angle)` to horizontal `(elevation, azimuth)`.
 fn equatorial_to_horizontal(lat: f32, decl: f32, hour_angle: f32) -> (f32, f32) {
-    let sin_alt = (lat.sin() * decl.sin() + lat.cos() * decl.cos() * hour_angle.cos())
-        .clamp(-1.0, 1.0);
+    let sin_alt =
+        (lat.sin() * decl.sin() + lat.cos() * decl.cos() * hour_angle.cos()).clamp(-1.0, 1.0);
     let elev = sin_alt.asin();
     let denom = (lat.cos() * elev.cos()).max(1e-5);
     let cos_az = ((decl.sin() - lat.sin() * sin_alt) / denom).clamp(-1.0, 1.0);
@@ -348,17 +348,16 @@ pub fn evaluate_sky_palette(
         + Vec3::new(0.018, 0.024, 0.038)
             * ephemeris.moon_illumination
             * smoothstep(-2.0, 15.0, ephemeris.moon_elevation_rad.to_degrees());
-    let day_horizon = (Vec3::new(0.55, 0.70, 0.88)
-        + Vec3::splat(0.04 * (turbidity - 1.0)))
-        * exposure;
+    let day_horizon =
+        (Vec3::new(0.55, 0.70, 0.88) + Vec3::splat(0.04 * (turbidity - 1.0))) * exposure;
     let sunset_glow = Vec3::new(0.95, 0.42, 0.16) * (0.65 + 0.1 * turbidity) * exposure;
     let horizon_color = night_horizon
         .lerp(day_horizon, day)
         .lerp(sunset_glow, twilight_band * 0.85);
 
     let sun_intensity = smoothstep(-2.0, 12.0, sun_elev_deg) * 1.4 * exposure;
-    let sun_color = (sun_transmittance * Vec3::new(1.0, 0.96, 0.90) * exposure)
-        .max(Vec3::new(0.0, 0.0, 0.0));
+    let sun_color =
+        (sun_transmittance * Vec3::new(1.0, 0.96, 0.90) * exposure).max(Vec3::new(0.0, 0.0, 0.0));
 
     let moon_vis = smoothstep(-2.0, 10.0, ephemeris.moon_elevation_rad.to_degrees());
     let moon_intensity = moon_vis * (0.04 + 0.22 * ephemeris.moon_illumination) * exposure;
@@ -398,14 +397,13 @@ pub fn evaluate_sky_direction_color(
     let m_phase = mie_phase_hg(cos_sun, config.mie_g).min(6.0);
     let sun_scatter = palette.sun_color
         * palette.sun_intensity
-        * (config.rayleigh_scattering * r_phase * 0.35 + Vec3::splat(config.mie_scattering * m_phase * 0.45));
+        * (config.rayleigh_scattering * r_phase * 0.35
+            + Vec3::splat(config.mie_scattering * m_phase * 0.45));
 
     // Subtle lunar aureole at night
     let cos_moon = dir.dot(ephemeris.moon_direction).clamp(-1.0, 1.0);
-    let moon_halo = palette.moon_color
-        * palette.moon_intensity
-        * mie_phase_hg(cos_moon, 0.82).min(4.0)
-        * 0.08;
+    let moon_halo =
+        palette.moon_color * palette.moon_intensity * mie_phase_hg(cos_moon, 0.82).min(4.0) * 0.08;
 
     (base_sky + sun_scatter + moon_halo).max(Vec3::ZERO)
 }
@@ -433,7 +431,9 @@ impl StarRecord {
     /// Relative linear luminous flux derived from apparent magnitude (Pogson's ratio `10^(-0.4 m)`).
     #[must_use]
     pub fn relative_brightness(&self) -> f32 {
-        10.0_f32.powf(-0.4 * (self.magnitude - 1.0)).clamp(0.005, 10.0)
+        10.0_f32
+            .powf(-0.4 * (self.magnitude - 1.0))
+            .clamp(0.005, 10.0)
     }
 }
 
@@ -620,8 +620,9 @@ impl CelestialFeelSpec {
             },
             FeelSpecKnob {
                 key: "celestial.day_of_year".to_owned(),
-                intent: "Calendar day of year controlling seasonal solar declination and lunar phase"
-                    .to_owned(),
+                intent:
+                    "Calendar day of year controlling seasonal solar declination and lunar phase"
+                        .to_owned(),
                 unit: "day".to_owned(),
                 min: 1.0,
                 max: 365.0,
@@ -629,8 +630,9 @@ impl CelestialFeelSpec {
             },
             FeelSpecKnob {
                 key: "celestial.latitude_deg".to_owned(),
-                intent: "Observer geographic latitude shaping solar zenith angle and star vault tilt"
-                    .to_owned(),
+                intent:
+                    "Observer geographic latitude shaping solar zenith angle and star vault tilt"
+                        .to_owned(),
                 unit: "deg".to_owned(),
                 min: -85.0,
                 max: 85.0,
@@ -638,8 +640,9 @@ impl CelestialFeelSpec {
             },
             FeelSpecKnob {
                 key: "celestial.turbidity".to_owned(),
-                intent: "Atmospheric aerosol haze turbidity controlling horizon glow and extinction"
-                    .to_owned(),
+                intent:
+                    "Atmospheric aerosol haze turbidity controlling horizon glow and extinction"
+                        .to_owned(),
                 unit: "ratio".to_owned(),
                 min: 1.0,
                 max: 10.0,
@@ -711,14 +714,23 @@ mod tests {
         assert!(midnight.daylight_factor < 0.01);
 
         assert_eq!(dawn.day_phase, DayPhase::Dawn);
-        assert!(dawn.sun_direction.x > 0.8, "dawn sun should rise in the East (+X)");
+        assert!(
+            dawn.sun_direction.x > 0.8,
+            "dawn sun should rise in the East (+X)"
+        );
 
         assert_eq!(noon.day_phase, DayPhase::Day);
-        assert!(noon.sun_elevation_rad > 1.5, "equinox noon at equator should be near zenith");
+        assert!(
+            noon.sun_elevation_rad > 1.5,
+            "equinox noon at equator should be near zenith"
+        );
         assert!((noon.daylight_factor - 1.0).abs() < 1e-4);
 
         assert_eq!(sunset.day_phase, DayPhase::GoldenHour);
-        assert!(sunset.sun_direction.x < -0.8, "sunset sun should set in the West (-X)");
+        assert!(
+            sunset.sun_direction.x < -0.8,
+            "sunset sun should set in the West (-X)"
+        );
     }
 
     #[test]

@@ -578,10 +578,11 @@ impl HumanoidRigMap {
     /// Looks up a skeleton joint index by exact or ASCII case-insensitive name.
     #[must_use]
     pub fn find_bone(&self, name: &str) -> Option<usize> {
-        self.bone_names
-            .iter()
-            .position(|b| b == name)
-            .or_else(|| self.bone_names.iter().position(|b| b.eq_ignore_ascii_case(name)))
+        self.bone_names.iter().position(|b| b == name).or_else(|| {
+            self.bone_names
+                .iter()
+                .position(|b| b.eq_ignore_ascii_case(name))
+        })
     }
 
     /// Returns a [`HumanoidPoseTrs`] initialized to the rig's rest pose.
@@ -614,9 +615,7 @@ fn classify_humanoid_bone_name(raw_name: &str) -> Option<HumanoidBone> {
         "leftshoulder" | "claviclel" | "lclavicle" | "leftclavicle" => {
             Some(HumanoidBone::LeftClavicle)
         }
-        "leftarm" | "leftupperarm" | "upperarml" | "lupperarm" => {
-            Some(HumanoidBone::LeftUpperArm)
-        }
+        "leftarm" | "leftupperarm" | "upperarml" | "lupperarm" => Some(HumanoidBone::LeftUpperArm),
         "leftforearm" | "leftlowerarm" | "lowerarml" | "forearml" => {
             Some(HumanoidBone::LeftForearm)
         }
@@ -632,14 +631,10 @@ fn classify_humanoid_bone_name(raw_name: &str) -> Option<HumanoidBone> {
         }
         "righthand" | "handr" | "rhand" => Some(HumanoidBone::RightHand),
         "leftupleg" | "leftupperleg" | "thighl" | "leftthigh" => Some(HumanoidBone::LeftThigh),
-        "leftleg" | "leftlowerleg" | "calfl" | "leftshin" | "shinl" => {
-            Some(HumanoidBone::LeftShin)
-        }
+        "leftleg" | "leftlowerleg" | "calfl" | "leftshin" | "shinl" => Some(HumanoidBone::LeftShin),
         "leftfoot" | "footl" | "lfoot" => Some(HumanoidBone::LeftFoot),
         "lefttoebase" | "lefttoes" | "balll" | "toel" | "lefttoe" => Some(HumanoidBone::LeftToe),
-        "rightupleg" | "rightupperleg" | "thighr" | "rightthigh" => {
-            Some(HumanoidBone::RightThigh)
-        }
+        "rightupleg" | "rightupperleg" | "thighr" | "rightthigh" => Some(HumanoidBone::RightThigh),
         "rightleg" | "rightlowerleg" | "calfr" | "rightshin" | "shinr" => {
             Some(HumanoidBone::RightShin)
         }
@@ -935,7 +930,11 @@ pub fn apply_mesh_space_additive_pose(
 ) -> HumanoidPoseTrs {
     let base_w = weight.clamp(0.0, 1.0);
     let base_cs = evaluate_component_space_poses(parents, &base.joints);
-    let n = base.joints.len().min(mesh_delta.joints.len()).min(base_cs.len());
+    let n = base
+        .joints
+        .len()
+        .min(mesh_delta.joints.len())
+        .min(base_cs.len());
 
     let mut out_cs_rot = Vec::with_capacity(n);
     for (i, base_j) in base_cs.iter().enumerate().take(n) {
@@ -1163,7 +1162,12 @@ impl QuinticScalarDecay {
     #[must_use]
     pub fn new(x: f32, v: f32, duration: f32) -> Self {
         let x_abs = x.abs();
-        if !x_abs.is_finite() || !v.is_finite() || !duration.is_finite() || x_abs <= 1e-6 || duration <= 1e-6 {
+        if !x_abs.is_finite()
+            || !v.is_finite()
+            || !duration.is_finite()
+            || x_abs <= 1e-6
+            || duration <= 1e-6
+        {
             return Self::INACTIVE;
         }
 
@@ -1419,7 +1423,10 @@ impl BonePoseInertializer {
             let ds = out_j.scale - in_j.scale;
             let ds_len = ds.length();
             let (scale_dir, scale_decay) = if ds_len > 1e-6 {
-                (ds / ds_len, QuinticScalarDecay::new(ds_len, 0.0, duration_s))
+                (
+                    ds / ds_len,
+                    QuinticScalarDecay::new(ds_len, 0.0, duration_s),
+                )
             } else {
                 (Vec3::ONE, QuinticScalarDecay::INACTIVE)
             };
@@ -1452,14 +1459,19 @@ impl BonePoseInertializer {
         duration_s: f32,
     ) {
         let probe_dt = (1.0 / outgoing_clip.sample_fps.max(30.0)).min(1.0 / 60.0);
-        let (out_pose, out_vel) = outgoing_clip.sample_pose_and_velocities(outgoing_time_s, probe_dt);
+        let (out_pose, out_vel) =
+            outgoing_clip.sample_pose_and_velocities(outgoing_time_s, probe_dt);
         let (in_pose, in_vel) = incoming_clip.sample_pose_and_velocities(incoming_time_s, probe_dt);
         self.trigger_transition(&out_pose, &out_vel, &in_pose, &in_vel, duration_s);
     }
 
     /// Evaluates the inertialized pose at `time_since_switch` using ONLY the single `incoming` pose.
     #[must_use]
-    pub fn evaluate_at(&self, incoming: &HumanoidPoseTrs, time_since_switch: f32) -> HumanoidPoseTrs {
+    pub fn evaluate_at(
+        &self,
+        incoming: &HumanoidPoseTrs,
+        time_since_switch: f32,
+    ) -> HumanoidPoseTrs {
         if self.max_t1 <= 1e-6 || time_since_switch >= self.max_t1 {
             return incoming.clone();
         }
@@ -1798,7 +1810,11 @@ impl PhaseSyncedBlendSpace {
             let s0 = self.clips[idx - 1].0;
             let s1 = self.clips[idx].0;
             let span = (s1 - s0).max(1e-5);
-            (idx - 1, idx, ((target_speed_mps - s0) / span).clamp(0.0, 1.0))
+            (
+                idx - 1,
+                idx,
+                ((target_speed_mps - s0) / span).clamp(0.0, 1.0),
+            )
         };
 
         for (idx, entry) in self.sync_group.entries.iter_mut().enumerate() {
@@ -1937,7 +1953,9 @@ impl StrideWarper {
 
             let leg_len = self.config.leg_length_m.max(0.1);
             let vert_orig = (leg_len * leg_len - orig_span * orig_span).max(0.0).sqrt();
-            let vert_warped = (leg_len * leg_len - warped_span * warped_span).max(0.0).sqrt();
+            let vert_warped = (leg_len * leg_len - warped_span * warped_span)
+                .max(0.0)
+                .sqrt();
             let extra_drop = (vert_orig - vert_warped).max(0.0);
             (warped, extra_drop)
         };
@@ -2098,8 +2116,10 @@ impl OrientationWarper {
         if current_err > switch_threshold {
             self.active_sector = CardinalSector::from_relative_angle(a);
         }
-        let residual = wrap_angle_pi(a - self.active_sector.center_angle_rad())
-            .clamp(-FRAC_PI_4 - self.config.sector_hysteresis_rad, FRAC_PI_4 + self.config.sector_hysteresis_rad);
+        let residual = wrap_angle_pi(a - self.active_sector.center_angle_rad()).clamp(
+            -FRAC_PI_4 - self.config.sector_hysteresis_rad,
+            FRAC_PI_4 + self.config.sector_hysteresis_rad,
+        );
         (self.active_sector, residual)
     }
 
@@ -2443,10 +2463,12 @@ impl SlopeFootPlantSolver {
         let r_foot = rig.bone_index(HumanoidBone::RightFoot)?;
 
         let left_delta = left_contact.ground_height * left_contact.planted_weight.clamp(0.0, 1.0);
-        let right_delta = right_contact.ground_height * right_contact.planted_weight.clamp(0.0, 1.0);
-        let target_pelvis_offset = left_delta
-            .min(right_delta)
-            .clamp(-self.config.max_pelvis_drop_m, self.config.max_pelvis_lift_m);
+        let right_delta =
+            right_contact.ground_height * right_contact.planted_weight.clamp(0.0, 1.0);
+        let target_pelvis_offset = left_delta.min(right_delta).clamp(
+            -self.config.max_pelvis_drop_m,
+            self.config.max_pelvis_lift_m,
+        );
 
         let alpha = if dt <= 0.0 {
             1.0
@@ -3000,7 +3022,8 @@ fn evaluate_procedural_gait_pose(
 
     // Legs (negative Rx swings downward leg forward toward +Z).
     let l_thigh_pitch = -(left_swing + crouch_hip_flex + 0.35 * k.knee_lift_rad * left_swing_lift);
-    let r_thigh_pitch = -(right_swing + crouch_hip_flex + 0.35 * k.knee_lift_rad * right_swing_lift);
+    let r_thigh_pitch =
+        -(right_swing + crouch_hip_flex + 0.35 * k.knee_lift_rad * right_swing_lift);
     let l_knee_pitch = crouch_knee_flex + k.knee_lift_rad * left_swing_lift;
     let r_knee_pitch = crouch_knee_flex + k.knee_lift_rad * right_swing_lift;
 
@@ -3166,7 +3189,10 @@ mod tests {
         let blended = c.slerp(d, 0.5);
         assert!((blended.rotation.length() - 1.0).abs() < 1e-5);
         let fwd = blended.rotation * Vec3::Z;
-        assert!(fwd.z < -0.99, "shortest arc between 166° and -166° passes through 180° (-Z)");
+        assert!(
+            fwd.z < -0.99,
+            "shortest arc between 166° and -166° passes through 180° (-Z)"
+        );
     }
 
     #[test]
@@ -3226,10 +3252,25 @@ mod tests {
 
         let layered = blend_layered_per_bone(&base, &wave, &mask, 1.0);
         // Pelvis and legs remain completely unaffected by upper-body wave.
-        assert!(layered.joints[pelvis].rotation.angle_between(base.joints[pelvis].rotation) < 1e-5);
-        assert!(layered.joints[foot_l].rotation.angle_between(base.joints[foot_l].rotation) < 1e-5);
+        assert!(
+            layered.joints[pelvis]
+                .rotation
+                .angle_between(base.joints[pelvis].rotation)
+                < 1e-5
+        );
+        assert!(
+            layered.joints[foot_l]
+                .rotation
+                .angle_between(base.joints[foot_l].rotation)
+                < 1e-5
+        );
         // Hand gets 100% of overlay wave.
-        assert!(layered.joints[hand_r].rotation.angle_between(wave.joints[hand_r].rotation) < 1e-5);
+        assert!(
+            layered.joints[hand_r]
+                .rotation
+                .angle_between(wave.joints[hand_r].rotation)
+                < 1e-5
+        );
     }
 
     #[test]
@@ -3253,7 +3294,11 @@ mod tests {
                 .angle_between(lean_clip.joints[spine2].rotation)
                 < 1e-5
         );
-        assert!((applied_local.joints[spine2].translation - lean_clip.joints[spine2].translation).length() < 1e-5);
+        assert!(
+            (applied_local.joints[spine2].translation - lean_clip.joints[spine2].translation)
+                .length()
+                < 1e-5
+        );
 
         // 2. Mesh-space additive invariance when base pelvis is twisted 90 degrees yaw.
         let mesh_delta = extract_mesh_space_additive_delta(&rig.parents, &reference, &lean_clip);
@@ -3261,12 +3306,18 @@ mod tests {
         twisted_base.joints[pelvis].rotation = Quat::from_rotation_y(FRAC_PI_2);
 
         let base_cs = evaluate_component_space_poses(&rig.parents, &twisted_base.joints);
-        let applied_mesh = apply_mesh_space_additive_pose(&rig.parents, &twisted_base, &mesh_delta, 1.0, None);
+        let applied_mesh =
+            apply_mesh_space_additive_pose(&rig.parents, &twisted_base, &mesh_delta, 1.0, None);
         let out_cs = evaluate_component_space_poses(&rig.parents, &applied_mesh.joints);
 
         // In mesh space, spine2 rotated by `lean_x` around the mesh X-axis regardless of pelvis yaw!
         let expected_spine2_cs_rot = (lean_x * base_cs[spine2].rotation).normalize();
-        assert!(out_cs[spine2].rotation.angle_between(expected_spine2_cs_rot) < 1e-4);
+        assert!(
+            out_cs[spine2]
+                .rotation
+                .angle_between(expected_spine2_cs_rot)
+                < 1e-4
+        );
     }
 
     #[test]
@@ -3335,14 +3386,26 @@ mod tests {
         let eval0 = inert.evaluate_at(&in_pose, 0.0);
         for i in 0..rig.bone_count() {
             assert!((eval0.joints[i].translation - out_pose.joints[i].translation).length() < 1e-4);
-            assert!(eval0.joints[i].rotation.angle_between(out_pose.joints[i].rotation) < 1e-4);
+            assert!(
+                eval0.joints[i]
+                    .rotation
+                    .angle_between(out_pose.joints[i].rotation)
+                    < 1e-4
+            );
         }
 
         // At t >= duration, inertialized output matches incoming pose identically.
         let eval_end = inert.evaluate_at(&in_pose, 0.26);
         for i in 0..rig.bone_count() {
-            assert!((eval_end.joints[i].translation - in_pose.joints[i].translation).length() < 1e-5);
-            assert!(eval_end.joints[i].rotation.angle_between(in_pose.joints[i].rotation) < 1e-5);
+            assert!(
+                (eval_end.joints[i].translation - in_pose.joints[i].translation).length() < 1e-5
+            );
+            assert!(
+                eval_end.joints[i]
+                    .rotation
+                    .angle_between(in_pose.joints[i].rotation)
+                    < 1e-5
+            );
         }
     }
 
@@ -3418,7 +3481,10 @@ mod tests {
             let out = bs.evaluate(speed, 1.0 / 60.0);
             assert_eq!(out.pose.len(), rig.bone_count());
             let delta = (out.phase - prev_phase).rem_euclid(1.0);
-            assert!(delta > 0.0 && delta < 0.1, "phase must advance monotonically during sweep");
+            assert!(
+                delta > 0.0 && delta < 0.1,
+                "phase must advance monotonically during sweep"
+            );
             prev_phase = out.phase;
         }
     }
@@ -3437,7 +3503,10 @@ mod tests {
         assert!((out.stride_scale - 1.50).abs() < 1e-5);
         assert!((out.warped_left_foot.z - 0.45).abs() < 1e-5);
         assert!((out.warped_right_foot.z + 0.45).abs() < 1e-5);
-        assert!(out.hip_drop_y < 0.0, "extending stride must lower pelvis to prevent hyperextension");
+        assert!(
+            out.hip_drop_y < 0.0,
+            "extending stride must lower pelvis to prevent hyperextension"
+        );
     }
 
     #[test]
@@ -3559,13 +3628,8 @@ mod tests {
         ];
 
         for arch in archetypes {
-            let clip = LocomotionClipCrafter::synthesize_clip(
-                format!("{arch:?}"),
-                arch,
-                &rig,
-                60.0,
-                1,
-            );
+            let clip =
+                LocomotionClipCrafter::synthesize_clip(format!("{arch:?}"), arch, &rig, 60.0, 1);
             assert!(clip.frame_count() >= 10);
             assert!(
                 clip.sync_markers
@@ -3603,7 +3667,8 @@ mod tests {
         );
 
         let stealth_knobs = GaitStyleKnobs::from_archetype(GaitArchetype::StealthCrouchWalk);
-        let restyled = LocomotionClipCrafter::restyle_existing_clip(&base_walk, &stealth_knobs, 1.0);
+        let restyled =
+            LocomotionClipCrafter::restyle_existing_clip(&base_walk, &stealth_knobs, 1.0);
 
         let pelvis = rig.bone_index(HumanoidBone::Pelvis).unwrap();
         let base_pelvis_y = base_walk.frames[0].joints[pelvis].translation.y;
@@ -3619,7 +3684,8 @@ mod tests {
         assert_eq!(first, last);
 
         // Zero weight returns identical clip.
-        let unstyled = LocomotionClipCrafter::restyle_existing_clip(&base_walk, &stealth_knobs, 0.0);
+        let unstyled =
+            LocomotionClipCrafter::restyle_existing_clip(&base_walk, &stealth_knobs, 0.0);
         assert_eq!(unstyled.frames, base_walk.frames);
     }
 
@@ -3681,8 +3747,17 @@ mod tests {
 
         let eval_after_interrupt = inert.evaluate_at(&sprint_pose, 0.0);
         for i in 0..rig.bone_count() {
-            assert!((eval_after_interrupt.joints[i].translation - mid_pose.joints[i].translation).length() < 1e-4);
-            assert!(eval_after_interrupt.joints[i].rotation.angle_between(mid_pose.joints[i].rotation) < 1e-4);
+            assert!(
+                (eval_after_interrupt.joints[i].translation - mid_pose.joints[i].translation)
+                    .length()
+                    < 1e-4
+            );
+            assert!(
+                eval_after_interrupt.joints[i]
+                    .rotation
+                    .angle_between(mid_pose.joints[i].rotation)
+                    < 1e-4
+            );
         }
     }
 
@@ -3702,8 +3777,12 @@ mod tests {
         let l_thigh = rig.bone_index(HumanoidBone::LeftThigh).unwrap();
         let l_shin = rig.bone_index(HumanoidBone::LeftShin).unwrap();
         let l_foot = rig.bone_index(HumanoidBone::LeftFoot).unwrap();
-        let upper_len_before = cs_before[l_thigh].translation.distance(cs_before[l_shin].translation);
-        let lower_len_before = cs_before[l_shin].translation.distance(cs_before[l_foot].translation);
+        let upper_len_before = cs_before[l_thigh]
+            .translation
+            .distance(cs_before[l_shin].translation);
+        let lower_len_before = cs_before[l_shin]
+            .translation
+            .distance(cs_before[l_foot].translation);
 
         let res = warper
             .apply_to_pose(&mut pose, &rig, Vec3::Z, 2.4, walk.authored_speed_mps)
@@ -3711,8 +3790,12 @@ mod tests {
         assert!(res.stride_scale > 1.2);
 
         let cs_after = pose.evaluate_component_space(&rig.parents);
-        let upper_len_after = cs_after[l_thigh].translation.distance(cs_after[l_shin].translation);
-        let lower_len_after = cs_after[l_shin].translation.distance(cs_after[l_foot].translation);
+        let upper_len_after = cs_after[l_thigh]
+            .translation
+            .distance(cs_after[l_shin].translation);
+        let lower_len_after = cs_after[l_shin]
+            .translation
+            .distance(cs_after[l_foot].translation);
         assert!((upper_len_before - upper_len_after).abs() < 1e-4);
         assert!((lower_len_before - lower_len_after).abs() < 1e-4);
     }
@@ -3740,8 +3823,10 @@ mod tests {
 
     #[test]
     fn test_inertializer_velocity_difference_avoids_2x_pop() {
-        let out_pose = HumanoidPoseTrs::new(vec![JointTrs::from_translation(Vec3::new(0.0, 1.0, 0.0))]);
-        let in_pose = HumanoidPoseTrs::new(vec![JointTrs::from_translation(Vec3::new(0.0, 0.0, 0.0))]);
+        let out_pose =
+            HumanoidPoseTrs::new(vec![JointTrs::from_translation(Vec3::new(0.0, 1.0, 0.0))]);
+        let in_pose =
+            HumanoidPoseTrs::new(vec![JointTrs::from_translation(Vec3::new(0.0, 0.0, 0.0))]);
         // Outgoing moves up at +2.0 m/s, incoming moves up at +4.0 m/s => dv0 = -2.0 m/s (closing!).
         let out_vel = vec![JointVelocity {
             linear: Vec3::new(0.0, 2.0, 0.0),
@@ -3758,7 +3843,11 @@ mod tests {
         // Evaluate effective velocity via tiny step dt = 1e-4 while incoming moves at +4.0 m/s.
         let dt = 1e-4_f32;
         let in_t0 = in_pose.clone();
-        let in_t1 = HumanoidPoseTrs::new(vec![JointTrs::from_translation(Vec3::new(0.0, 4.0 * dt, 0.0))]);
+        let in_t1 = HumanoidPoseTrs::new(vec![JointTrs::from_translation(Vec3::new(
+            0.0,
+            4.0 * dt,
+            0.0,
+        ))]);
         let y0 = inert.evaluate_at(&in_t0, 0.0).joints[0].translation.y;
         let y1 = inert.evaluate_at(&in_t1, dt).joints[0].translation.y;
         let effective_vel_y = (y1 - y0) / dt;

@@ -4,6 +4,7 @@
 use super::*;
 pub(crate) struct Casters {
     pipe: RenderPipeline,
+    caster_opaque: RenderPipeline,
     camera: Buffer,
     frame: BindGroup,
     models: Buffer,
@@ -14,7 +15,7 @@ impl Casters {
     pub(super) fn new(
         d: &Device,
         camera_layout: &BindGroupLayout,
-        layout: &PipelineLayout,
+        paint_layout: &BindGroupLayout,
         count: usize,
     ) -> Self {
         let camera = d.create_buffer(&BufferDescriptor {
@@ -50,21 +51,79 @@ impl Casters {
             label: Some("Solar cutouts"),
             source: ShaderSource::Wgsl(src.into()),
         });
-        let pipe=d.create_render_pipeline(&RenderPipelineDescriptor{
-            label:Some("Mounted solar depth"),layout:Some(layout),
-            vertex:VertexState{module:&shader,entry_point:Some("vs"),compilation_options:Default::default(),
-                buffers:&[
-                    Some(VertexBufferLayout{array_stride:32,step_mode:VertexStepMode::Vertex,attributes:&vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2]}),
-                    Some(VertexBufferLayout{array_stride:112,step_mode:VertexStepMode::Instance,attributes:&vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Float32x4,7=>Float32x4,8=>Float32x4,9=>Float32x4]}),
-                ]},
-            fragment:Some(FragmentState{module:&shader,entry_point:Some("cutout"),targets:&[],compilation_options:Default::default()}),
-            primitive:Default::default(),depth_stencil:Some(DepthStencilState{format:TextureFormat::Depth32Float,depth_write_enabled:Some(true),
-                depth_compare:Some(CompareFunction::LessEqual),stencil:Default::default(),
-                bias:DepthBiasState{constant:1,slope_scale:1.35,clamp:0.}}),
-            multisample:Default::default(),multiview_mask:None,cache:None,
+        let vertex_buffers = [
+            Some(VertexBufferLayout {
+                array_stride: 32,
+                step_mode: VertexStepMode::Vertex,
+                attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2],
+            }),
+            Some(VertexBufferLayout {
+                array_stride: 112,
+                step_mode: VertexStepMode::Instance,
+                attributes: &vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Float32x4,7=>Float32x4,8=>Float32x4,9=>Float32x4],
+            }),
+        ];
+        let depth_stencil = Some(DepthStencilState {
+            format: TextureFormat::Depth32Float,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: DepthBiasState {
+                constant: 1,
+                slope_scale: 1.35,
+                clamp: 0.,
+            },
+        });
+        let opaque_layout = d.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("Mounted solar opaque layout"),
+            bind_group_layouts: &[Some(camera_layout)],
+            immediate_size: 0,
+        });
+        let caster_opaque = d.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("Mounted solar opaque depth"),
+            layout: Some(&opaque_layout),
+            vertex: VertexState {
+                module: &shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &vertex_buffers,
+            },
+            fragment: None,
+            primitive: Default::default(),
+            depth_stencil: depth_stencil.clone(),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let cutout_layout = d.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("Mounted solar cutout layout"),
+            bind_group_layouts: &[Some(camera_layout), Some(paint_layout)],
+            immediate_size: 0,
+        });
+        let pipe = d.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("Mounted solar depth"),
+            layout: Some(&cutout_layout),
+            vertex: VertexState {
+                module: &shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &vertex_buffers,
+            },
+            fragment: Some(FragmentState {
+                module: &shader,
+                entry_point: Some("cutout"),
+                targets: &[],
+                compilation_options: Default::default(),
+            }),
+            primitive: Default::default(),
+            depth_stencil,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
         });
         Self {
             pipe,
+            caster_opaque,
             camera,
             frame,
             models,
@@ -97,10 +156,12 @@ impl HyperGeometry {
     }
     pub(crate) fn draw_shadow(&self, pass: &mut RenderPass<'_>) {
         let s = &self.casters;
-        pass.set_pipeline(&s.pipe);
+        if s.rows.is_empty() {
+            return;
+        }
         pass.set_bind_group(0, &s.frame, &[]);
-        pass.set_bind_group(2, &self.detail.group, &[]);
         pass.set_vertex_buffer(1, s.models.slice(..));
+        let mut active_cutout: Option<bool> = None;
         for (batch, range) in self.batches.iter().zip(&s.spans) {
             if range.is_empty() {
                 continue;
@@ -108,10 +169,41 @@ impl HyperGeometry {
             let mesh = &self.meshes[batch.mesh];
             pass.set_vertex_buffer(0, mesh.vertex.slice(..));
             pass.set_index_buffer(mesh.index.slice(..), IndexFormat::Uint32);
+            let mut opaque_span: Option<Range<u32>> = None;
+            let flush_opaque = |pass: &mut RenderPass<'_>,
+                                active_cutout: &mut Option<bool>,
+                                span: &mut Option<Range<u32>>| {
+                if let Some(indices) = span.take() {
+                    if *active_cutout != Some(false) {
+                        pass.set_pipeline(&s.caster_opaque);
+                        *active_cutout = Some(false);
+                    }
+                    pass.draw_indexed(indices, 0, range.clone());
+                }
+            };
             for section in &mesh.sections {
-                pass.set_bind_group(1, self.surfaces.get(section.resolve(&batch.overrides)), &[]);
-                pass.draw_indexed(section.range.clone(), 0, range.clone());
+                let (surface, masked) = self.surfaces.entry(section.resolve(&batch.overrides));
+                if !masked {
+                    match &mut opaque_span {
+                        Some(pending) if pending.end == section.range.start => {
+                            pending.end = section.range.end;
+                        }
+                        _ => {
+                            flush_opaque(pass, &mut active_cutout, &mut opaque_span);
+                            opaque_span = Some(section.range.clone());
+                        }
+                    }
+                } else {
+                    flush_opaque(pass, &mut active_cutout, &mut opaque_span);
+                    if active_cutout != Some(true) {
+                        pass.set_pipeline(&s.pipe);
+                        active_cutout = Some(true);
+                    }
+                    pass.set_bind_group(1, surface, &[]);
+                    pass.draw_indexed(section.range.clone(), 0, range.clone());
+                }
             }
+            flush_opaque(pass, &mut active_cutout, &mut opaque_span);
         }
     }
 }

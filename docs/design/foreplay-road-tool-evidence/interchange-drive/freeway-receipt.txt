@@ -1,0 +1,86 @@
+map=Rainline interchange valley
+family=freeway
+adapter=Apple M5 backend=Metal
+vehicle=rain-601-assemblies.glb triangles=61548
+world_triangles=21766865
+Neptune_lips=16
+through_lanes_per_direction=3
+supports=7
+connections=8
+RockForge_tunnel=bound Gneiss through-bore
+RockForge_tunnel_triangles=418130
+RockForge_tunnel_open_portal_checks_z_m=154.0,198.0
+RockForge_tunnel_open_exit_drive_gate_z_m=194.0
+RockForge_tunnel_min_headroom_m=5.956
+RockForge_tunnel_min_wall_distance_m=6.450
+RockForge_tunnel_camera_roof_clearance_m=3.378
+shoulder_stone_clusters=704 shoulder_weeds=1615 shoulder_litter_items=7 downhill_ramp_guardrail_m=389.5
+shoulder_rumble_nominal_depth_mm=17.0
+shoulder_rumble_pitch_m=0.750
+shoulder_wheel_contact_excursion_mm=13.80
+shoulder_rumble_loaded_contacts=244
+shoulder_peak_tick_load_change_n=8503.6
+freeway-eastbound-mainline/underpass.png tick=2536 speed_kmh=119.84 position=Vec3(-0.41901034, 0.17960778, -17.650572)
+freeway-eastbound-exit/approach.png tick=835 speed_kmh=119.64 position=Vec3(-470.37668, -0.029721031, -17.649502)
+freeway-eastbound-exit/exit.png tick=1896 speed_kmh=82.66 position=Vec3(-222.46756, -0.009012683, -24.985222)
+freeway-eastbound-entry/entry.png tick=2892 speed_kmh=80.47 position=Vec3(220.7179, 0.6097359, -25.450117)
+freeway-eastbound-entry/merge.png tick=3388 speed_kmh=94.12 position=Vec3(319.71808, 0.46953347, -19.878345)
+freeway-overpass/overpass.png tick=1341 speed_kmh=61.11 position=Vec3(1.8046623, 6.9670644, -18.467562)
+freeway-overpass/tunnel.png tick=2712 speed_kmh=61.47 position=Vec3(1.8050575, 0.46705046, 179.47372)
+freeway-overpass/tunnel-portal.png tick=2712 speed_kmh=61.47 position=Vec3(1.8050575, 0.46705046, 179.47372)
+freeway-overpass/tunnel-exit.png tick=2811 speed_kmh=61.26 position=Vec3(1.8047532, 0.4670506, 193.5309)
+freeway-shoulder/shoulder-rumble.png tick=852 speed_kmh=64.47 position=Vec3(133.51146, 0.36872345, -18.993416)
+overview.png geometry=matched-family-view vehicle_tick=1341
+
+freeway-eastbound-entry: 679.3 m; peak 119.9 km/h; max tracking error 1.009 m; max contact error 0.001 mm; minimum 4 loaded wheels; deterministic state 901e6c5cb469ac87
+loaded Overpass: 3931
+loaded EastEntry: 8621
+loaded Eastbound: 5402
+entry: 80.5 km/h on EastEntry, 4 loaded wheels at tick 2892
+merge: 94.1 km/h on Eastbound, 4 loaded wheels at tick 3388
+acceleration: 119.9 km/h on Eastbound, 4 loaded wheels at tick 4001
+
+freeway-eastbound-exit: 682.1 m; peak 119.8 km/h; max tracking error 1.102 m; max contact error 0.001 mm; minimum 4 loaded wheels; deterministic state 6e5e181fe914df31
+loaded Eastbound: 6663
+loaded EastExit: 9337
+loaded Overpass: 3082
+approach: 119.6 km/h on Eastbound, 4 loaded wheels at tick 835
+exit: 82.7 km/h on EastExit, 4 loaded wheels at tick 1896
+exit-to-collector: 25.7 km/h on Overpass, 4 loaded wheels at tick 4441
+
+freeway-eastbound-mainline: 1233.0 m; peak 119.9 km/h; max tracking error 0.041 m; max contact error 0.000 mm; minimum 4 loaded wheels; deterministic state 8898419df372db6a
+loaded Eastbound: 19042
+underpass: 119.8 km/h on Eastbound, 4 loaded wheels at tick 2536
+
+freeway-overpass: 381.4 m; peak 63.7 km/h; max tracking error 0.006 m; max contact error 0.001 mm; minimum 4 loaded wheels; deterministic state 99d88f50a8f89a77
+loaded Overpass: 11378
+deck-to-eastbound pavement separation at common XZ: 6.802 m
+overpass: 61.1 km/h on Overpass, 4 loaded wheels at tick 1341
+tunnel: 61.5 km/h on Overpass, 4 loaded wheels at tick 2712
+tunnel-approach: 63.2 km/h on Overpass, 4 loaded wheels at tick 2539
+tunnel-exit: 61.3 km/h on Overpass, 4 loaded wheels at tick 2811
+
+freeway-shoulder: 184.1 m; peak 64.8 km/h; max tracking error 0.095 m; max contact error 0.001 mm; minimum 3 loaded wheels; deterministic state 0c6906d416e35fc9
+loaded Eastbound: 5296
+shoulder-rumble: 64.5 km/h on Eastbound, 3 loaded wheels at tick 852
+shoulder-return: 64.8 km/h on Eastbound, 4 loaded wheels at tick 1374
+
+freeway-westbound-entry: 679.2 m; peak 119.8 km/h; max tracking error 1.009 m; max contact error 0.001 mm; minimum 4 loaded wheels; deterministic state 6a35f51d5419c3f0
+loaded Overpass: 3931
+loaded WestEntry: 8617
+loaded Westbound: 5402
+entry: 80.5 km/h on WestEntry, 4 loaded wheels at tick 2891
+merge: 94.1 km/h on Westbound, 4 loaded wheels at tick 3387
+acceleration: 119.8 km/h on Westbound, 4 loaded wheels at tick 4000
+
+freeway-westbound-exit: 682.2 m; peak 119.8 km/h; max tracking error 1.102 m; max contact error 0.001 mm; minimum 4 loaded wheels; deterministic state c4073d6de1ce0d03
+loaded Westbound: 6671
+loaded WestExit: 9329
+loaded Overpass: 3082
+approach: 119.6 km/h on Westbound, 4 loaded wheels at tick 837
+exit: 82.7 km/h on WestExit, 4 loaded wheels at tick 1898
+exit-to-collector: 25.8 km/h on Overpass, 4 loaded wheels at tick 4441
+
+freeway-westbound-mainline: 1233.1 m; peak 119.9 km/h; max tracking error 0.041 m; max contact error 0.000 mm; minimum 4 loaded wheels; deterministic state 86fa0fef4f061b82
+loaded Westbound: 19050
+underpass: 119.9 km/h on Westbound, 4 loaded wheels at tick 2538

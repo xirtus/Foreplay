@@ -66,7 +66,12 @@ fn main() -> Result<()> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let out = match &args[..] {
         [] => raw,
-        [op, w, h, fmt, src] if matches!(op.as_str(), "tex" | "tex-linear" | "screen" | "icon") => {
+        [op, w, h, fmt, src]
+            if matches!(
+                op.as_str(),
+                "tex" | "tex-linear" | "tex-full" | "screen" | "icon"
+            ) =>
+        {
             texture(
                 raw,
                 w.parse()?,
@@ -75,6 +80,7 @@ fn main() -> Result<()> {
                 src,
                 op == "tex-linear",
                 match op.as_str() {
+                    "tex-full" => 16384,
                     "screen" => 2048,
                     "icon" => 128,
                     _ => 512,

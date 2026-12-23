@@ -428,7 +428,8 @@ impl HeroicFlightDynamics {
             } else {
                 0.0
             };
-        let thrust_accel = forward * (thrust_n / mass) + Vec3::Y * (vertical_input.clamp(-1.0, 1.0) * 6.0);
+        let thrust_accel =
+            forward * (thrust_n / mass) + Vec3::Y * (vertical_input.clamp(-1.0, 1.0) * 6.0);
 
         // 5. Aerodynamic lift and quadratic drag.
         let dynamic_pressure = 0.5 * air_density * airspeed * airspeed;
@@ -439,7 +440,8 @@ impl HeroicFlightDynamics {
             0.0
         };
         let stall_lift_scale = if self.stalling { 0.25 } else { 1.0 };
-        let cl = ((self.base_lift_coeff + self.aoa_lift_slope * aoa_rad).max(0.1)) * stall_lift_scale;
+        let cl =
+            ((self.base_lift_coeff + self.aoa_lift_slope * aoa_rad).max(0.1)) * stall_lift_scale;
         let lift_mag = (dynamic_pressure * self.wing_area_m2 * cl) / mass;
         let lift_accel = up * lift_mag;
 
@@ -454,7 +456,8 @@ impl HeroicFlightDynamics {
         let wind_perturbation = self.sample_cloud_wind(*position, self.elapsed_time_s);
         let gravity_accel = Vec3::new(0.0, -self.gravity_mps2, 0.0);
 
-        let total_accel = thrust_accel + lift_accel + drag_accel + wind_perturbation + gravity_accel;
+        let total_accel =
+            thrust_accel + lift_accel + drag_accel + wind_perturbation + gravity_accel;
         *velocity += total_accel * dt;
         *position += *velocity * dt;
 
@@ -829,7 +832,11 @@ impl UnifiedPlayerController {
             if self.roll_rad.abs() < 1e-4 {
                 self.roll_rad = 0.0;
             }
-            self.step_ground_locomotion(input.move_axis, input.sprinting_or_boosting, input.crouching);
+            self.step_ground_locomotion(
+                input.move_axis,
+                input.sprinting_or_boosting,
+                input.crouching,
+            );
             FlightTelemetry {
                 airspeed_mps: self.velocity.length(),
                 energy: self.flight.energy,
@@ -866,8 +873,9 @@ impl UnifiedPlayerController {
         let fps_cam_local = arm_pose.camera_offset * fps_weight;
         let fps_cam_world =
             right * fps_cam_local.x + up * fps_cam_local.y + forward * fps_cam_local.z;
-        let camera_position =
-            eye_pivot - forward * blended.arm_length_m + right * signed_shoulder_offset + fps_cam_world;
+        let camera_position = eye_pivot - forward * blended.arm_length_m
+            + right * signed_shoulder_offset
+            + fps_cam_world;
 
         let camera = CameraTransform {
             position: camera_position,
@@ -1018,10 +1026,8 @@ mod tests {
 
     #[test]
     fn hot_swapping_all_modes_preserves_linear_momentum_without_nan_or_snap() {
-        let mut ctrl = UnifiedPlayerController::new(
-            CameraMode::Hyper3P,
-            PerspectiveMode::TppToFppSwitch,
-        );
+        let mut ctrl =
+            UnifiedPlayerController::new(CameraMode::Hyper3P, PerspectiveMode::TppToFppSwitch);
         // Start elevated with forward momentum so ground plane doesn't clamp Y during the swap chain.
         ctrl.position = Vec3::new(0.0, 40.0, 0.0);
         ctrl.velocity = Vec3::new(3.0, 1.5, 18.0);
@@ -1029,10 +1035,22 @@ mod tests {
 
         let mut prev_vel = ctrl.velocity;
         let swap_ticks = [
-            (5_u32, GameplayAction::TogglePerspective, CameraMode::VoyagerFPS),
-            (15_u32, GameplayAction::ToggleFlight, CameraMode::HeroicFlight),
+            (
+                5_u32,
+                GameplayAction::TogglePerspective,
+                CameraMode::VoyagerFPS,
+            ),
+            (
+                15_u32,
+                GameplayAction::ToggleFlight,
+                CameraMode::HeroicFlight,
+            ),
             (30_u32, GameplayAction::ToggleFlight, CameraMode::VoyagerFPS),
-            (40_u32, GameplayAction::TogglePerspective, CameraMode::Hyper3P),
+            (
+                40_u32,
+                GameplayAction::TogglePerspective,
+                CameraMode::Hyper3P,
+            ),
         ];
 
         for tick in 0..50_u32 {
@@ -1115,38 +1133,33 @@ mod tests {
 
         // 1. Positive aerodynamic lift & cloud-layer wind perturbation at airspeed.
         let t0 = flight.step(
-            UNIFIED_DT,
-            1.0,
-            1.0, // Right bank
-            0.0,
-            true, // Boost
-            &mut pos,
-            &mut vel,
-            &mut yaw,
-            &mut pitch,
-            &mut roll,
+            UNIFIED_DT, 1.0, 1.0, // Right bank
+            0.0, true, // Boost
+            &mut pos, &mut vel, &mut yaw, &mut pitch, &mut roll,
         );
-        assert!(t0.lift_accel.y > 5.0, "expected positive lift, got {:?}", t0.lift_accel);
-        assert!(t0.wind_perturbation.length() > 0.0, "expected cloud-layer wind perturbation");
+        assert!(
+            t0.lift_accel.y > 5.0,
+            "expected positive lift, got {:?}",
+            t0.lift_accel
+        );
+        assert!(
+            t0.wind_perturbation.length() > 0.0,
+            "expected cloud-layer wind perturbation"
+        );
         assert!(t0.energy < flight.max_energy, "boost must consume energy");
 
         // 2. Sustained banking produces positive coordinated yaw turn torque.
         for _ in 0..60 {
             flight.step(
-                UNIFIED_DT,
-                1.0,
-                1.0,
-                0.0,
-                false,
-                &mut pos,
-                &mut vel,
-                &mut yaw,
-                &mut pitch,
+                UNIFIED_DT, 1.0, 1.0, 0.0, false, &mut pos, &mut vel, &mut yaw, &mut pitch,
                 &mut roll,
             );
         }
         assert!(roll > 0.5, "expected sustained bank roll, got {roll}");
-        assert!(yaw > 0.2, "expected banking turn torque to rotate yaw, got {yaw}");
+        assert!(
+            yaw > 0.2,
+            "expected banking turn torque to rotate yaw, got {yaw}"
+        );
 
         // 3. Long cruise run converges to a finite drag-limited terminal speed.
         let mut level_flight = HeroicFlightDynamics::default();
@@ -1186,7 +1199,10 @@ mod tests {
             );
         }
         let speed_b = lvel.length();
-        assert!(speed_a > 40.0 && speed_a < 120.0, "unexpected terminal speed {speed_a}");
+        assert!(
+            speed_a > 40.0 && speed_a < 120.0,
+            "unexpected terminal speed {speed_a}"
+        );
         assert!(
             (speed_b - speed_a).abs() < 2.0,
             "drag must bound terminal speed (a={speed_a}, b={speed_b})"
@@ -1216,7 +1232,11 @@ mod tests {
 
             let input = UnifiedInput {
                 move_axis: Vec2::new(
-                    if (240..330).contains(&tick) { 0.7 } else { -0.2 },
+                    if (240..330).contains(&tick) {
+                        0.7
+                    } else {
+                        -0.2
+                    },
                     1.0,
                 ),
                 vertical_axis: if (210..270).contains(&tick) { 0.6 } else { 0.0 },
@@ -1240,10 +1260,8 @@ mod tests {
 
     #[test]
     fn hyper_fps_arm_solver_active_in_voyager_fps_and_blends_out_in_3p_and_flight() {
-        let mut ctrl = UnifiedPlayerController::new(
-            CameraMode::VoyagerFPS,
-            PerspectiveMode::FppToTpp,
-        );
+        let mut ctrl =
+            UnifiedPlayerController::new(CameraMode::VoyagerFPS, PerspectiveMode::FppToTpp);
 
         // Active in VoyagerFPS: full IK weight, head hidden, shadow preserved.
         let fps_out = ctrl.step_120hz(UnifiedInput {

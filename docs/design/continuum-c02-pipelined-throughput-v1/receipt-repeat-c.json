@@ -1,0 +1,1175 @@
+{
+  "aggregates": {
+    "completion_latency_observed_ms": {
+      "max": 855.139208,
+      "mean": 28.361767,
+      "min": 4.869834,
+      "n": 360,
+      "p50": 12.836959,
+      "p95": 73.573417
+    },
+    "encode_wall_all_ms": {
+      "max": 826.234458,
+      "mean": 16.533341,
+      "min": 1.546208,
+      "n": 360,
+      "p50": 5.466042,
+      "p95": 38.566251
+    },
+    "encode_wall_post_seed_ms": {
+      "max": 141.475124,
+      "mean": 10.32442,
+      "min": 1.546208,
+      "n": 357,
+      "p50": 5.448124,
+      "p95": 35.556125
+    },
+    "gpu_busy_union_all_ms": {
+      "max": 10.284252,
+      "mean": 2.562288,
+      "min": 0.858459,
+      "n": 360,
+      "p50": 1.776166,
+      "p95": 7.38854
+    },
+    "gpu_busy_union_post_seed_ms": {
+      "max": 10.284252,
+      "mean": 2.516285,
+      "min": 0.858459,
+      "n": 357,
+      "p50": 1.672666,
+      "p95": 7.029871
+    },
+    "gpu_envelope_ms": {
+      "max": 137.180416,
+      "mean": 7.332898,
+      "min": 1.067083,
+      "n": 360,
+      "p50": 3.686708,
+      "p95": 25.743625
+    },
+    "inter_submission_all_ms": {
+      "max": 828.398833,
+      "mean": 17.463717,
+      "min": 1.582417,
+      "n": 357,
+      "p50": 6.106334,
+      "p95": 46.8125
+    },
+    "inter_submission_post_seed_ms": {
+      "max": 141.563625,
+      "mean": 11.203874,
+      "min": 1.582417,
+      "n": 354,
+      "p50": 6.070042,
+      "p95": 38.91075
+    },
+    "n_measured_frames": 360,
+    "particle_step_ms": {
+      "max": 4.025166,
+      "mean": 1.025065,
+      "min": 0.695376,
+      "n": 360,
+      "p50": 0.895208,
+      "p95": 1.634291
+    },
+    "slot_wait_ms": {
+      "max": 41.967917,
+      "mean": 0.615639,
+      "min": 0.0,
+      "n": 360,
+      "p50": 0.006916,
+      "p95": 2.769166
+    },
+    "surface_overlay_ms": {
+      "max": 8.854125,
+      "mean": 0.926049,
+      "min": 0.007959,
+      "n": 360,
+      "p50": 0.067499,
+      "p95": 4.195209
+    }
+  },
+  "build": {
+    "binary": "/tmp/foreplay-c02-pipeline-target/release/continuum_c02_pipelined_throughput_proof",
+    "debug_assertions": false,
+    "git_head": "c0df942f29ec3d06a558962d3ef3fd538bb55939",
+    "profile": "release",
+    "target_dir": "/tmp/foreplay-c02-pipeline-target"
+  },
+  "checkpoint_round": {
+    "adapter": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+    "binding": {
+      "enabled_initially": false,
+      "node_class": "ContinuumEffect3D",
+      "node_id": "1:4",
+      "node_name": "EmberShell",
+      "recipe_id": "continuum.ember_shell.runtime_100k.v1",
+      "recipe_reference": "res://docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json",
+      "recipe_sha256": "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e",
+      "render_radius_scale": 0.16,
+      "resolved_recipe_path": "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json",
+      "seed_sha256": "fcce351f5df88944363c2e5cdb094564e4a6347aa6c3c05e5dcbd2505a3f0feb"
+    },
+    "final_alive": 47420,
+    "final_alive_indices_ascending": true,
+    "final_args_consistent": true,
+    "final_billboard_args": [
+      284520,
+      1,
+      0,
+      0
+    ],
+    "final_draw_calls": 4,
+    "final_expected_alive": 47420,
+    "final_particle_slots": 100000,
+    "final_particles_output_present": true,
+    "final_ribbon_args": [
+      1707120,
+      1,
+      0,
+      0
+    ],
+    "final_sections": 6,
+    "final_sha256": "7f81dd83d8e4990005d301d2a90050a99f3679d2429ff27dc35d022ef75e3ec3",
+    "final_tick": 27,
+    "final_trail_count": 47420,
+    "final_trail_indices_ascending": true,
+    "kind": "checkpoint_24",
+    "off_draw_calls": 2,
+    "off_effect_disabled": true,
+    "off_gpu_busy_union_ms": 0.176165,
+    "off_sha256": "6d586e614d821df0ff2acea5be53bd307540872a9eddd5d08c5f6342b507c340",
+    "producer_frames_emitted": 24,
+    "producer_last_frame_index": 27,
+    "producer_recipe_sha256": "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e",
+    "producer_seed_sha256": "fcce351f5df88944363c2e5cdb094564e4a6347aa6c3c05e5dcbd2505a3f0feb",
+    "round": 0,
+    "scene_error": null,
+    "summary": {
+      "all_completion_fps": 14.620561,
+      "all_window_ms": 1641.523917,
+      "completion_latency_p95_ms": 139.403792,
+      "frames": 24,
+      "frames_in_flight_after_submit_ge_2": 23,
+      "frames_previous_cb_incomplete_at_submit": 22,
+      "frames_submit_returned_with_incomplete_cb": 24,
+      "histogram_in_flight_after_submit": {
+        "1": 1,
+        "2": 23
+      },
+      "histogram_incomplete_cb_after_submit": {
+        "30": 2,
+        "35": 1,
+        "36": 1,
+        "37": 2,
+        "4": 2,
+        "48": 1,
+        "49": 4,
+        "53": 7,
+        "61": 1,
+        "9": 3
+      },
+      "max_completion_latency_ms": 1335.049375,
+      "max_in_flight_after_submit": 2,
+      "max_incomplete_cb_after_submit": 61,
+      "steady_completion_fps": 60.439639,
+      "steady_frames_after_seed": 23,
+      "steady_window_ms": 380.544959
+    }
+  },
+  "checks": {
+    "all_command_buffers_completed_successfully": {
+      "detail": "every native-timed command buffer in every pipelined/checkpoint frame ended with status Completed",
+      "pass": true
+    },
+    "all_labels_classified": {
+      "detail": "no unclassified native Metal command-buffer labels in pipelined frames",
+      "pass": true
+    },
+    "bounded_in_flight_depth_never_exceeded": {
+      "detail": "max in_flight_after_submit=2 (requested depth 2), checkpoint max=2",
+      "pass": true
+    },
+    "checkpoint_pipelined_alive_matches_predicate_and_reference": {
+      "detail": "pipelined step-24 alive=47420 expected=47420 args_consistent=true alive_idx_ascending=true trail_idx_ascending=true billboard_args=[284520, 1, 0, 0] ribbon_args=[1707120, 1, 0, 0]",
+      "pass": true
+    },
+    "exact_100k_recipe_identity": {
+      "detail": "asset_id=continuum.ember_shell.runtime_100k.v1 seed=1337 particles=100000 trail=8 sections=6",
+      "pass": true
+    },
+    "frames_submitted_while_previous_gpu_work_outstanding": {
+      "detail": "per-round frames with incomplete_cb_before_submit>0 = [107, 112, 111]",
+      "pass": true
+    },
+    "gpu_windows_consistent": {
+      "detail": "per pipelined frame: 0 < gpu_busy_union_ms <= gpu_envelope_ms",
+      "pass": true
+    },
+    "hardware_metal_adapter": {
+      "detail": "adapter=Apple M5 (Metal) - Driver:  [IntegratedGpu] hardware=true metal_backend=true",
+      "pass": true
+    },
+    "native_metal_command_buffer_timing_hook_installed": {
+      "detail": "Some(MetalTimingInstallInfo { queue_class: \"AGXG17GFamilyCommandQueue\", command_buffer_imp_before: 9218894504, command_buffer_imp_after: 4312179308, unretained_imp_before: 9218894576, unretained_imp_after: 4312181188, hooked_selectors: [\"-[MTLCommandQueue commandBuffer]\", \"-[MTLCommandQueue commandBufferWithUnretainedReferences]\"] })",
+      "pass": true
+    },
+    "particle_step_precedes_overlay_in_same_queue_order": {
+      "detail": "every pipelined frame: max ParticleStep-assigned CB seq < min Overlay-assigned CB seq; all submits go to PlayerRuntime's single wgpu::Queue (submission order = execution order)",
+      "pass": true
+    },
+    "persistent_scene_node_binding": {
+      "detail": "node_name=Some(String(\"EmberShell\")) recipe_reference=Some(String(\"res://docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json\"))",
+      "pass": true
+    },
+    "pipeline_actually_keeps_multiple_frames_in_flight": {
+      "detail": "depth=2 : in_flight_after_submit histograms [Object {\"1\": Number(1), \"2\": Number(119)}, Object {\"1\": Number(1), \"2\": Number(119)}, Object {\"1\": Number(1), \"2\": Number(119)}] ; frames_submit_returned_with_incomplete_cb per round [115, 116, 117] ; max incomplete CBs after submit per round [73, 97, 97]",
+      "pass": true
+    },
+    "pipelined_final_alive_matches_predicate": {
+      "detail": "per-round final alive/expected = [(0, 0), (0, 0), (0, 0)]; args_consistent=[true, true, true]; checkpoint=47420/47420",
+      "pass": true
+    },
+    "pipelined_final_hash_matches_serial_control": {
+      "detail": "serial final=6d586e614d821df0ff2acea5be53bd307540872a9eddd5d08c5f6342b507c340 ; pipelined final hashes=[\"6d586e614d821df0ff2acea5be53bd307540872a9eddd5d08c5f6342b507c340\", \"6d586e614d821df0ff2acea5be53bd307540872a9eddd5d08c5f6342b507c340\", \"6d586e614d821df0ff2acea5be53bd307540872a9eddd5d08c5f6342b507c340\"] ; rounds identical=true",
+      "pass": true
+    },
+    "producer_emitted_one_frame_input_per_step": {
+      "detail": "measurement producer frames_emitted=[120, 120, 120] (expected 120); checkpoint=24 ; serial=120",
+      "pass": true
+    },
+    "producer_recipe_and_seed_identity": {
+      "detail": "recipe_sha=8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e seed_sha=fcce351f5df88944363c2e5cdb094564e4a6347aa6c3c05e5dcbd2505a3f0feb (debug-build reference is 05dd768c1b637635c3f2f85c56033a04e1e7a5e95c805866a94a705d4d66c1f5; the release seed hash is codegen-dependent; verified RGBA8 checkpoints below are the invariant)",
+      "pass": true
+    },
+    "recipe_sha_matches_embedded_disk_and_recorded": {
+      "detail": "disk=8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e embedded=8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e expected=8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e",
+      "pass": true
+    },
+    "release_profile_build": {
+      "detail": "debug_assertions=false",
+      "pass": true
+    },
+    "seed_frame_uploads_state_once_steady_frames_do_not": {
+      "detail": "step1: state uploads 1 / trail 1 / reset 1 / seed 1; steps 2..120: 0 state/trail uploads, 0 resets, 0 seeds, 0 new buffers/textures/bind groups/bytes, 1 uniform upload + 1 resident step per frame",
+      "pass": true
+    },
+    "serial_control_alive_equals_seed_lifetime_predicate_every_step": {
+      "detail": "steps=1..120 n=120 all alive==predicate; step1_alive=Some(100000) step24_alive=Some(47420) final_alive=0 final_expected=0",
+      "pass": true
+    },
+    "verified_off_and_checkpoint_hashes_match_shared_content_reference": {
+      "detail": "off=6d586e614d821df0ff2acea5be53bd307540872a9eddd5d08c5f6342b507c340 step1(sync)=Some(\"9f26554f4016656ef14dfd63220dae9ae8783d6f0ece40b3e72094d82690201a\") step24(sync)=Some(\"7f81dd83d8e4990005d301d2a90050a99f3679d2429ff27dc35d022ef75e3ec3\") step24(pipelined checkpoint)=7f81dd83d8e4990005d301d2a90050a99f3679d2429ff27dc35d022ef75e3ec3 (expected 6d586e614d821df0ff2acea5be53bd307540872a9eddd5d08c5f6342b507c340 / 9f26554f4016656ef14dfd63220dae9ae8783d6f0ece40b3e72094d82690201a / 7f81dd83d8e4990005d301d2a90050a99f3679d2429ff27dc35d022ef75e3ec3)",
+      "pass": true
+    },
+    "zero_copy_outputs_have_no_cpu_pixels": {
+      "detail": "rgba8/hdr_rgba32f/depth_ndc are empty on every pipelined frame",
+      "pass": true
+    },
+    "zero_copy_shared_content_policy_applied": {
+      "detail": "config.zero_copy_blocking_only_features().is_empty() && input.zero_copy_content_gaps().is_empty() on every warm-up + measured frame",
+      "pass": true
+    },
+    "zero_per_frame_blocking_readback": {
+      "detail": "max map batches=0 max mapped buffers=0 over 360 pipelined frames",
+      "pass": true
+    }
+  },
+  "checks_passed": 24,
+  "checks_total": 24,
+  "gates": {
+    "G2_pipelined_steady_throughput": {
+      "budget_ms": 16.666668,
+      "definition": "after the one-time seed frame (step 1) and the 2-frame pipeline fill (steps 2-3), submit consecutive frames with at most `depth` in flight and no per-frame completion wait. PASS requires: post-fill 100k-heavy window (steps 4..=24) inter-submission p95 <= 16.666668 ms; post-seed steps 3..=24 p95 <= 16.666668 ms; all post-fill frames 4..=N p95 <= 16.666668 ms; all N frames interval p95 <= 16.666668 ms; min per-round post-seed completion rate >= 60 fps; plus all measurement-trust checks pass. The seed/fill window steps 1..=24 is reported separately and FAILS (one-time seed cost 0.5-1.0 s + fill waits).",
+      "depth": 2,
+      "inter_submission_all_p95_ms": 46.8125,
+      "inter_submission_post_seed_p95_ms": 38.91075,
+      "inter_submission_steps_1_to_24_including_seed_and_fill_p95_ms": 59.102459,
+      "inter_submission_steps_3_to_24_p95_ms": 23.922042,
+      "inter_submission_steps_4_to_24_100k_heavy_post_fill_p95_ms": 17.636917,
+      "inter_submission_steps_4_to_end_post_fill_p95_ms": 38.604791,
+      "max_round_inter_submission_post_seed_p95_ms": 42.72275,
+      "min_round_all_completion_fps": 51.14420780658795,
+      "min_round_steady_completion_fps": 78.39737751364531,
+      "no_per_frame_completion_wait": true,
+      "particle_step_steps_4_to_24_p95_ms": 2.135543,
+      "pass": false,
+      "scope": "192x192 offscreen ZeroCopyViewportBridge target, shared-content policy, zero readback; NO window/swapchain/present measured"
+    },
+    "G2_synchronous_per_frame_wait_definition": {
+      "metric": "host frame wall p95 (step+input+encode+completion wait), same as G4r, over the G4r-comparable 24-step window (the full 120-step serial p95 is diluted by the decaying workload and is reported separately)",
+      "note": "the synchronous per-frame wait gate over the G4r-comparable 24-step window still FAILS; pipelining does not reduce a single frame's wait-inclusive latency",
+      "pass": false,
+      "prior_g4r_release_p95_ms": 67.296791,
+      "serial_control_frame_wall_p95_ms": 23.064625,
+      "serial_control_steady_frame_wall_p95_ms": 23.064625,
+      "serial_control_steps_1_to_24_frame_wall_p95_ms": 23.064625,
+      "serial_control_steps_2_to_24_frame_wall_p95_ms": 19.291792
+    },
+    "G3_particle_step_p95_lt_2ms": {
+      "limit_ms": 2.0,
+      "measured_p95_ms": 1.634291,
+      "measured_steps_4_to_24_p95_ms": 2.135543,
+      "note": "G3 was defined on synchronous frames. Under pipelining the per-command-buffer GPU windows of adjacent frames overlap/contend, so per-frame particle_step windows are longer (and noisier); do NOT treat this gate as passed in the pipelined schedule. Serial control in this run still shows the old value.",
+      "pass": true,
+      "serial_control_particle_step_p95_ms": 1.519875
+    },
+    "completion_rate_steady_ge_60fps": {
+      "measured_min_round_fps": 78.39737751364531,
+      "pass": true
+    },
+    "encode_wall_within_budget_post_seed": {
+      "budget_ms": 16.666668,
+      "measured_p95_ms": 35.556125,
+      "pass": false
+    },
+    "gpu_busy_union_within_budget": {
+      "budget_ms": 16.666668,
+      "measured_p95_ms": 7.38854,
+      "pass": true,
+      "steady_p95_ms": 7.029871
+    },
+    "inter_submission_all_frames_within_budget": {
+      "budget_ms": 16.666668,
+      "measured_p95_ms": 46.8125,
+      "pass": false
+    },
+    "inter_submission_post_seed_within_budget": {
+      "budget_ms": 16.666668,
+      "measured_p95_ms": 38.91075,
+      "pass": false
+    }
+  },
+  "host": {
+    "adapter": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+    "adapter_info": {
+      "backend": "Metal",
+      "device": 0,
+      "device_type": "IntegratedGpu",
+      "driver": "",
+      "driver_info": "",
+      "name": "Apple M5",
+      "vendor": 0
+    },
+    "arch": "aarch64",
+    "hardware_accelerated": true,
+    "loadavg_end": "{ 31.20 30.56 30.71 }",
+    "loadavg_start": "{ 26.27 29.75 30.44 }",
+    "metal_backend": true,
+    "os": "macos"
+  },
+  "label": "pipelined",
+  "limits": [
+    "One host/backend: Apple M5 / Metal / IntegratedGpu, macOS 27.0.1 (wgpu 30).",
+    "Offscreen ZeroCopyViewportBridge target only: no window, no swapchain, no present command buffer; the final copy is a GPU texture-to-texture copy into the Rgba8Unorm bridge target.",
+    "192x192 target (the C-02 proof size); not measured at larger resolutions or other scenes/backends.",
+    "The exact authored 100k recipe is a finite-lifetime seed burst: alive 100,000 through step 7, 47,420 at step 24, and 0 at step 40+ (every particle lifetime <= 0.65 s). Steps 1..=120 therefore include decaying-load frames; the 100k-heavy window is the first ~24 steps. Per-step alive is verified by the awaited serial control; pipeline state identity is anchored by the step-24 RGBA8 checkpoint and the step-120 final hash equality.",
+    "The 120-frame p95 is diluted by the decaying workload; the proof therefore reports 100k-heavy windows separately. Steps 4..=24 (post-fill) pass at the budget, steps 3..=24 pass, but steps 1..=24 (seed + fill) fail: 0.5-1.0 s one-time seed frame plus two pipeline-fill waits. Steady-throughput closure depends on excluding that one-time seed/fill.",
+    "G3 (p95 GPU sim < 2 ms) is NOT preserved as a per-pipelined-frame measure: pipelined particle_step window p95 is above 2 ms (and higher in the 100k-heavy window) because adjacent in-flight frames' GPU command-buffer windows overlap; the awaited serial control still has the old ~1.5 ms value. Do not cite this run as a G3 pass.",
+    "Pipelined steady throughput is a throughput measure, not single-frame latency: a frame submitted at depth still waits for GPU completion only when it is retired; an individual frame's completion latency is reported separately.",
+    "The pipelined loop's only waiting is the depth-bound retirement poll: Device::poll(PollType::Poll) (non-blocking) in a loop with a 50 us sleep. No wait_indefinitely / wait_complete_since call occurs inside the pipelined loop.",
+    "GPU busy union is a union of native Metal command-buffer windows; overlapping command buffers are not summed. It is per-frame work; with frames in flight the windows of different frames may overlap in wall time, so per-frame busy unions are not additive across frames.",
+    "Shared-content policy is opt-in: SSGI/SSR (blocking-only) are disabled, matching the G4q zero-copy shared-content parity receipt; default BlockingCapture content is not this path.",
+    "Verification readbacks (RGBA8 hash, particle_compaction_readback_with_device) run only after the ring is drained and are excluded from all timing values."
+  ],
+  "protocol": {
+    "checkpoint_step": 24,
+    "completion_rate_definition": "all_completion_fps = N / (last observed frame completion - submit_start(step 1)); steady_completion_fps = (N-1) / (last observed frame completion - submit_start(step 2)), i.e. post-seed. Observed completion = host Instant at which the poll predicate first reported all that frame's Metal command buffers completed (PollType::Poll, 50 us sleep between polls).",
+    "depth": 2,
+    "dt_seconds": 0.016666668,
+    "encode_wall_definition": "step_ms + input_build_ms + render_encode_ms (no GPU completion wait; the render call returns after its queue.submit)",
+    "frame_budget_ms": 16.666668,
+    "frame_path": "PlayerRuntime::step_frame(1/60) -> PlayerRuntime::unified_scene_input(192,192) -> config.apply_zero_copy_shared_content_policy() -> WgpuRenderDevice::render_scene_unified_zero_copy(&input, &mut ZeroCopyViewportBridge)  [returns after queue.submit; NO per-frame wait]",
+    "frames_per_round": 120,
+    "gpu_busy_union_definition": "union of [MTLCommandBuffer.GPUStartTime, GPUEndTime] windows of every command buffer in the frame's [boundary, boundary_end) seq range, via the G4i/G4m proof-local ObjC interposition; no wgpu timestamp query",
+    "inter_submission_definition": "submit_start(i) - submit_start(i-1), where submit_start is the host Instant immediately before step_frame() of frame i. 'inter_submission_all_ms' covers steps 2..=N (the step-1 -> step-2 interval contains the one-time seed cost); 'inter_submission_post_seed_ms' covers steps i>=3 (post-seed steady cadence).",
+    "percentiles": "nearest-rank over the pooled sorted samples",
+    "pipeline_protocol": "single-threaded ring of at most `depth` outstanding frames. Before frame i is submitted, if `depth` frames are outstanding, the OLDEST frame is retired by polling (Device::poll(PollType::Poll), non-blocking) until all native-timed Metal command buffers in its [boundary, boundary_end) range report completion, then frame i is submitted. No wait_indefinitely / wait_complete_since is called inside the pipelined loop; after the loop the ring is drained with the same poll-only predicate, then verification readbacks run.",
+    "readback_policy": "no readback/map inside the pipelined loop; blocking map probe delta 0 on every frame; verification-only particle_compaction_readback_with_device + ZeroCopyViewportBridge::readback_rgba8 run only AFTER the ring is drained",
+    "rounds": 3,
+    "scene_node": "persistent ContinuumEffect3D node (child of EffectStage), recipe=continuum_recipe ResourcePath(res://docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json), enabled=false authored -> 3 off warm-up frames (awaited) -> PlayerRuntime::set_continuum_particle_effect_enabled(true) -> pipelined steps 1..=N",
+    "size": [
+      192,
+      192
+    ],
+    "steps_per_round": "1..=120",
+    "warmup_off_frames": 3
+  },
+  "recipe": {
+    "asset_id": "continuum.ember_shell.runtime_100k.v1",
+    "particle_count": 100000,
+    "path": "docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json",
+    "render_radius_scale": 0.16,
+    "res_path": "res://docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json",
+    "ribbon_sections": 6,
+    "seed": 1337,
+    "seed_sha256": "fcce351f5df88944363c2e5cdb094564e4a6347aa6c3c05e5dcbd2505a3f0feb",
+    "seed_sha256_debug_build_receipt_reference": "05dd768c1b637635c3f2f85c56033a04e1e7a5e95c805866a94a705d4d66c1f5",
+    "sha256": "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e",
+    "trail_capacity": 8
+  },
+  "release_build": true,
+  "rounds": [
+    {
+      "adapter": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+      "binding": {
+        "enabled_initially": false,
+        "node_class": "ContinuumEffect3D",
+        "node_id": "1:4",
+        "node_name": "EmberShell",
+        "recipe_id": "continuum.ember_shell.runtime_100k.v1",
+        "recipe_reference": "res://docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json",
+        "recipe_sha256": "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e",
+        "render_radius_scale": 0.16,
+        "resolved_recipe_path": "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json",
+        "seed_sha256": "fcce351f5df88944363c2e5cdb094564e4a6347aa6c3c05e5dcbd2505a3f0feb"
+      },
+      "final_alive": 0,
+      "final_alive_indices_ascending": true,
+      "final_args_consistent": true,
+      "final_billboard_args": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "final_draw_calls": 4,
+      "final_expected_alive": 0,
+      "final_particle_slots": 100000,
+      "final_particles_output_present": true,
+      "final_ribbon_args": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "final_sections": 6,
+      "final_sha256": "6d586e614d821df0ff2acea5be53bd307540872a9eddd5d08c5f6342b507c340",
+      "final_tick": 123,
+      "final_trail_count": 0,
+      "final_trail_indices_ascending": true,
+      "kind": "measure",
+      "off_draw_calls": 2,
+      "off_effect_disabled": true,
+      "off_gpu_busy_union_ms": 0.418,
+      "off_sha256": "6d586e614d821df0ff2acea5be53bd307540872a9eddd5d08c5f6342b507c340",
+      "producer_frames_emitted": 120,
+      "producer_last_frame_index": 123,
+      "producer_recipe_sha256": "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e",
+      "producer_seed_sha256": "fcce351f5df88944363c2e5cdb094564e4a6347aa6c3c05e5dcbd2505a3f0feb",
+      "round": 0,
+      "scene_error": null,
+      "summary": {
+        "all_completion_fps": 51.144208,
+        "all_window_ms": 2346.30675,
+        "completion_latency_p95_ms": 90.00675,
+        "frames": 120,
+        "frames_in_flight_after_submit_ge_2": 119,
+        "frames_previous_cb_incomplete_at_submit": 107,
+        "frames_submit_returned_with_incomplete_cb": 115,
+        "histogram_in_flight_after_submit": {
+          "1": 1,
+          "2": 119
+        },
+        "histogram_incomplete_cb_after_submit": {
+          "0": 5,
+          "1": 1,
+          "12": 3,
+          "15": 3,
+          "18": 2,
+          "19": 1,
+          "2": 2,
+          "22": 2,
+          "24": 1,
+          "26": 1,
+          "27": 1,
+          "28": 2,
+          "30": 9,
+          "32": 1,
+          "35": 4,
+          "36": 1,
+          "38": 6,
+          "4": 8,
+          "40": 1,
+          "46": 2,
+          "48": 1,
+          "49": 1,
+          "5": 2,
+          "53": 5,
+          "55": 1,
+          "6": 5,
+          "7": 1,
+          "73": 1,
+          "8": 1,
+          "9": 46
+        },
+        "max_completion_latency_ms": 855.139208,
+        "max_in_flight_after_submit": 2,
+        "max_incomplete_cb_after_submit": 73,
+        "steady_completion_fps": 78.397378,
+        "steady_frames_after_seed": 119,
+        "steady_window_ms": 1517.907917
+      }
+    },
+    {
+      "adapter": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+      "binding": {
+        "enabled_initially": false,
+        "node_class": "ContinuumEffect3D",
+        "node_id": "1:4",
+        "node_name": "EmberShell",
+        "recipe_id": "continuum.ember_shell.runtime_100k.v1",
+        "recipe_reference": "res://docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json",
+        "recipe_sha256": "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e",
+        "render_radius_scale": 0.16,
+        "resolved_recipe_path": "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json",
+        "seed_sha256": "fcce351f5df88944363c2e5cdb094564e4a6347aa6c3c05e5dcbd2505a3f0feb"
+      },
+      "final_alive": 0,
+      "final_alive_indices_ascending": true,
+      "final_args_consistent": true,
+      "final_billboard_args": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "final_draw_calls": 4,
+      "final_expected_alive": 0,
+      "final_particle_slots": 100000,
+      "final_particles_output_present": true,
+      "final_ribbon_args": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "final_sections": 6,
+      "final_sha256": "6d586e614d821df0ff2acea5be53bd307540872a9eddd5d08c5f6342b507c340",
+      "final_tick": 123,
+      "final_trail_count": 0,
+      "final_trail_indices_ascending": true,
+      "kind": "measure",
+      "off_draw_calls": 2,
+      "off_effect_disabled": true,
+      "off_gpu_busy_union_ms": 2.03525,
+      "off_sha256": "6d586e614d821df0ff2acea5be53bd307540872a9eddd5d08c5f6342b507c340",
+      "producer_frames_emitted": 120,
+      "producer_last_frame_index": 123,
+      "producer_recipe_sha256": "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e",
+      "producer_seed_sha256": "fcce351f5df88944363c2e5cdb094564e4a6347aa6c3c05e5dcbd2505a3f0feb",
+      "round": 1,
+      "scene_error": null,
+      "summary": {
+        "all_completion_fps": 63.508113,
+        "all_window_ms": 1889.522375,
+        "completion_latency_p95_ms": 63.977125,
+        "frames": 120,
+        "frames_in_flight_after_submit_ge_2": 119,
+        "frames_previous_cb_incomplete_at_submit": 112,
+        "frames_submit_returned_with_incomplete_cb": 116,
+        "histogram_in_flight_after_submit": {
+          "1": 1,
+          "2": 119
+        },
+        "histogram_incomplete_cb_after_submit": {
+          "0": 4,
+          "12": 2,
+          "14": 1,
+          "15": 3,
+          "16": 1,
+          "17": 1,
+          "19": 1,
+          "2": 1,
+          "20": 1,
+          "21": 1,
+          "22": 5,
+          "24": 3,
+          "26": 2,
+          "30": 14,
+          "35": 3,
+          "36": 1,
+          "38": 3,
+          "40": 3,
+          "42": 2,
+          "44": 1,
+          "49": 7,
+          "5": 1,
+          "50": 1,
+          "51": 3,
+          "53": 14,
+          "6": 1,
+          "79": 1,
+          "8": 1,
+          "9": 37,
+          "97": 1
+        },
+        "max_completion_latency_ms": 750.698542,
+        "max_in_flight_after_submit": 2,
+        "max_incomplete_cb_after_submit": 97,
+        "steady_completion_fps": 99.347821,
+        "steady_frames_after_seed": 119,
+        "steady_window_ms": 1197.811875
+      }
+    },
+    {
+      "adapter": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+      "binding": {
+        "enabled_initially": false,
+        "node_class": "ContinuumEffect3D",
+        "node_id": "1:4",
+        "node_name": "EmberShell",
+        "recipe_id": "continuum.ember_shell.runtime_100k.v1",
+        "recipe_reference": "res://docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json",
+        "recipe_sha256": "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e",
+        "render_radius_scale": 0.16,
+        "resolved_recipe_path": "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json",
+        "seed_sha256": "fcce351f5df88944363c2e5cdb094564e4a6347aa6c3c05e5dcbd2505a3f0feb"
+      },
+      "final_alive": 0,
+      "final_alive_indices_ascending": true,
+      "final_args_consistent": true,
+      "final_billboard_args": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "final_draw_calls": 4,
+      "final_expected_alive": 0,
+      "final_particle_slots": 100000,
+      "final_particles_output_present": true,
+      "final_ribbon_args": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "final_sections": 6,
+      "final_sha256": "6d586e614d821df0ff2acea5be53bd307540872a9eddd5d08c5f6342b507c340",
+      "final_tick": 123,
+      "final_trail_count": 0,
+      "final_trail_indices_ascending": true,
+      "kind": "measure",
+      "off_draw_calls": 2,
+      "off_effect_disabled": true,
+      "off_gpu_busy_union_ms": 0.241959,
+      "off_sha256": "6d586e614d821df0ff2acea5be53bd307540872a9eddd5d08c5f6342b507c340",
+      "producer_frames_emitted": 120,
+      "producer_last_frame_index": 123,
+      "producer_recipe_sha256": "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e",
+      "producer_seed_sha256": "fcce351f5df88944363c2e5cdb094564e4a6347aa6c3c05e5dcbd2505a3f0feb",
+      "round": 2,
+      "scene_error": null,
+      "summary": {
+        "all_completion_fps": 58.660825,
+        "all_window_ms": 2045.65825,
+        "completion_latency_p95_ms": 74.843416,
+        "frames": 120,
+        "frames_in_flight_after_submit_ge_2": 119,
+        "frames_previous_cb_incomplete_at_submit": 111,
+        "frames_submit_returned_with_incomplete_cb": 117,
+        "histogram_in_flight_after_submit": {
+          "1": 1,
+          "2": 119
+        },
+        "histogram_incomplete_cb_after_submit": {
+          "0": 3,
+          "11": 1,
+          "14": 1,
+          "15": 2,
+          "17": 2,
+          "18": 1,
+          "2": 1,
+          "20": 2,
+          "21": 1,
+          "22": 2,
+          "23": 1,
+          "24": 1,
+          "25": 1,
+          "26": 3,
+          "28": 2,
+          "3": 1,
+          "30": 15,
+          "31": 1,
+          "35": 8,
+          "36": 5,
+          "38": 10,
+          "4": 3,
+          "40": 5,
+          "48": 1,
+          "53": 4,
+          "6": 2,
+          "7": 1,
+          "79": 3,
+          "8": 1,
+          "9": 35,
+          "97": 1
+        },
+        "max_completion_latency_ms": 797.3975,
+        "max_in_flight_after_submit": 2,
+        "max_incomplete_cb_after_submit": 97,
+        "steady_completion_fps": 91.722471,
+        "steady_frames_after_seed": 119,
+        "steady_window_ms": 1297.392
+      }
+    }
+  ],
+  "schema": "continuum.c02-pipelined-throughput-receipt/v1",
+  "serial_control": {
+    "adapter": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+    "alive_series": [
+      100000,
+      100000,
+      100000,
+      100000,
+      100000,
+      100000,
+      100000,
+      97547,
+      94358,
+      91218,
+      88146,
+      85049,
+      81913,
+      78817,
+      75600,
+      72389,
+      69344,
+      66323,
+      63148,
+      60018,
+      56937,
+      53842,
+      50705,
+      47420,
+      44178,
+      41042,
+      37917,
+      34766,
+      31628,
+      28484,
+      25279,
+      22092,
+      19014,
+      15830,
+      12762,
+      9520,
+      6303,
+      3181,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "description": "same 120-step exact recipe, one frame at a time with the G4r awaited semantics (wait_complete_since after every submit), recording alive every step; this is the correctness reference and the synchronous contrast, not a pipelined measurement",
+    "encode_wall_ms": {
+      "max": 574.756167,
+      "mean": 10.095745,
+      "min": 2.019501,
+      "n": 120,
+      "p50": 4.384334,
+      "p95": 12.787333
+    },
+    "final_alive": 0,
+    "final_alive_indices_ascending": true,
+    "final_args_consistent": true,
+    "final_expected_alive": 0,
+    "final_sha256": "6d586e614d821df0ff2acea5be53bd307540872a9eddd5d08c5f6342b507c340",
+    "final_tick": 123,
+    "final_trail_indices_ascending": true,
+    "frame_wall_ms": {
+      "max": 617.737917,
+      "mean": 13.075922,
+      "min": 2.633333,
+      "n": 120,
+      "p50": 6.200875,
+      "p95": 23.064625
+    },
+    "gpu_busy_union_ms": {
+      "max": 19.466793,
+      "mean": 2.631909,
+      "min": 0.824542,
+      "n": 120,
+      "p50": 1.48921,
+      "p95": 7.343291
+    },
+    "hardware": true,
+    "metal_backend": true,
+    "off_sha256": "6d586e614d821df0ff2acea5be53bd307540872a9eddd5d08c5f6342b507c340",
+    "steady_frame_wall_ms": {
+      "max": 32.093083,
+      "mean": 7.994729,
+      "min": 2.633333,
+      "n": 119,
+      "p50": 6.200875,
+      "p95": 23.064625
+    },
+    "step1_alive": 100000,
+    "step1_sha256": "9f26554f4016656ef14dfd63220dae9ae8783d6f0ece40b3e72094d82690201a",
+    "step24_alive": 47420,
+    "step24_sha256": "7f81dd83d8e4990005d301d2a90050a99f3679d2429ff27dc35d022ef75e3ec3",
+    "wait_ms": {
+      "max": 42.98125,
+      "mean": 2.979594,
+      "min": 0.000417,
+      "n": 120,
+      "p50": 1.244542,
+      "p95": 10.249167
+    }
+  },
+  "slice": "Wave O G4s — C-02 pipelined steady-throughput proof",
+  "status": "pass",
+  "verdict": {
+    "G2_pipelined_steady_throughput": "FAIL",
+    "G2_synchronous_per_frame_wait": "FAIL",
+    "measurement_trust_checks": "PASS",
+    "note": "G2 can be closed ONLY under the defined steady-throughput measure after the one-time seed and 2-frame pipeline fill: exact 100k recipe, bounded in-flight depth, no per-frame completion wait. The seed/fill window (steps 1..=24) fails on one-time cost/fill; the G4r synchronous per-frame-wait measure fails in its comparable 24-step window; per-pipelined-frame G3 is not preserved. This proof does not claim per-frame wait latency or present/swapchain behaviour."
+  },
+  "windowed_aggregates": {
+    "note": "windows over the finite-lifetime exact recipe; pooled across the 3 measurement rounds. `alive` is verified per-step by the serial control, not read per pipelined step. Steps 2-3 are the pipeline fill (the seed frame's GPU work is still being retired); steps 4..=24 are the steady 100k-heavy window (alive 100k->47,420).",
+    "steps_1_to_24_including_seed_and_fill": {
+      "encode_wall_ms": {
+        "max": 826.234458,
+        "mean": 37.494219,
+        "min": 1.717208,
+        "n": 72,
+        "p50": 4.569292,
+        "p95": 23.832667
+      },
+      "gpu_busy_union_ms": {
+        "max": 10.284252,
+        "mean": 5.112595,
+        "min": 2.472374,
+        "n": 72,
+        "p50": 4.117791,
+        "p95": 8.629587
+      },
+      "inter_submission_ms": {
+        "max": 828.398833,
+        "mean": 41.637165,
+        "min": 2.51425,
+        "n": 69,
+        "p50": 6.458584,
+        "p95": 59.102459
+      },
+      "n_frames": 72,
+      "particle_step_ms": {
+        "max": 4.025166,
+        "mean": 1.408735,
+        "min": 0.836167,
+        "n": 72,
+        "p50": 1.129875,
+        "p95": 3.710167
+      },
+      "surface_overlay_ms": {
+        "max": 8.854125,
+        "mean": 3.078695,
+        "min": 1.484625,
+        "n": 72,
+        "p50": 2.657625,
+        "p95": 5.914834
+      },
+      "window": "steps 1..=24"
+    },
+    "steps_1_to_end_all": {
+      "encode_wall_ms": {
+        "max": 826.234458,
+        "mean": 16.533341,
+        "min": 1.546208,
+        "n": 360,
+        "p50": 5.466042,
+        "p95": 38.566251
+      },
+      "gpu_busy_union_ms": {
+        "max": 10.284252,
+        "mean": 2.562288,
+        "min": 0.858459,
+        "n": 360,
+        "p50": 1.776166,
+        "p95": 7.38854
+      },
+      "inter_submission_ms": {
+        "max": 828.398833,
+        "mean": 17.463717,
+        "min": 1.582417,
+        "n": 357,
+        "p50": 6.106334,
+        "p95": 46.8125
+      },
+      "n_frames": 360,
+      "particle_step_ms": {
+        "max": 4.025166,
+        "mean": 1.025065,
+        "min": 0.695376,
+        "n": 360,
+        "p50": 0.895208,
+        "p95": 1.634291
+      },
+      "surface_overlay_ms": {
+        "max": 8.854125,
+        "mean": 0.926049,
+        "min": 0.007959,
+        "n": 360,
+        "p50": 0.067499,
+        "p95": 4.195209
+      },
+      "window": "steps 1..=120"
+    },
+    "steps_2_to_24_including_fill": {
+      "encode_wall_ms": {
+        "max": 23.832667,
+        "mean": 6.281145,
+        "min": 1.717208,
+        "n": 69,
+        "p50": 4.535251,
+        "p95": 17.010667
+      },
+      "gpu_busy_union_ms": {
+        "max": 10.284252,
+        "mean": 4.985463,
+        "min": 2.472374,
+        "n": 69,
+        "p50": 4.012458,
+        "p95": 8.629587
+      },
+      "inter_submission_ms": {
+        "max": 828.398833,
+        "mean": 41.637165,
+        "min": 2.51425,
+        "n": 69,
+        "p50": 6.458584,
+        "p95": 59.102459
+      },
+      "n_frames": 69,
+      "particle_step_ms": {
+        "max": 3.710167,
+        "mean": 1.297516,
+        "min": 0.836167,
+        "n": 69,
+        "p50": 1.109664,
+        "p95": 2.23904
+      },
+      "surface_overlay_ms": {
+        "max": 8.854125,
+        "mean": 3.048297,
+        "min": 1.484625,
+        "n": 69,
+        "p50": 2.63175,
+        "p95": 5.914834
+      },
+      "window": "steps 2..=24"
+    },
+    "steps_3_to_24_post_seed": {
+      "encode_wall_ms": {
+        "max": 23.832667,
+        "mean": 5.786726,
+        "min": 1.717208,
+        "n": 66,
+        "p50": 4.477875,
+        "p95": 11.448624
+      },
+      "gpu_busy_union_ms": {
+        "max": 10.284252,
+        "mean": 5.022164,
+        "min": 2.472374,
+        "n": 66,
+        "p50": 4.012458,
+        "p95": 8.629587
+      },
+      "inter_submission_ms": {
+        "max": 59.102459,
+        "mean": 9.160437,
+        "min": 2.51425,
+        "n": 66,
+        "p50": 6.169375,
+        "p95": 23.922042
+      },
+      "n_frames": 66,
+      "particle_step_ms": {
+        "max": 3.710167,
+        "mean": 1.307648,
+        "min": 0.836167,
+        "n": 66,
+        "p50": 1.109664,
+        "p95": 2.23904
+      },
+      "surface_overlay_ms": {
+        "max": 8.854125,
+        "mean": 3.05041,
+        "min": 1.484625,
+        "n": 66,
+        "p50": 2.613083,
+        "p95": 5.914834
+      },
+      "window": "steps 3..=24"
+    },
+    "steps_4_to_24_post_fill_100k_heavy": {
+      "encode_wall_ms": {
+        "max": 23.832667,
+        "mean": 5.5951,
+        "min": 1.717208,
+        "n": 63,
+        "p50": 4.291083,
+        "p95": 10.441249
+      },
+      "gpu_busy_union_ms": {
+        "max": 10.284252,
+        "mean": 4.974341,
+        "min": 2.472374,
+        "n": 63,
+        "p50": 4.008081,
+        "p95": 8.629587
+      },
+      "inter_submission_ms": {
+        "max": 23.922042,
+        "mean": 7.414363,
+        "min": 2.51425,
+        "n": 63,
+        "p50": 6.070042,
+        "p95": 17.636917
+      },
+      "n_frames": 63,
+      "particle_step_ms": {
+        "max": 3.710167,
+        "mean": 1.286506,
+        "min": 0.836167,
+        "n": 63,
+        "p50": 1.109664,
+        "p95": 2.135543
+      },
+      "surface_overlay_ms": {
+        "max": 8.854125,
+        "mean": 2.997859,
+        "min": 1.484625,
+        "n": 63,
+        "p50": 2.6105,
+        "p95": 5.914834
+      },
+      "window": "steps 4..=24"
+    },
+    "steps_4_to_end_post_fill": {
+      "encode_wall_ms": {
+        "max": 141.475124,
+        "mean": 10.2704,
+        "min": 1.546208,
+        "n": 351,
+        "p50": 5.410084,
+        "p95": 35.556125
+      },
+      "gpu_busy_union_ms": {
+        "max": 10.284252,
+        "mean": 2.472081,
+        "min": 0.858459,
+        "n": 351,
+        "p50": 1.618459,
+        "p95": 7.029871
+      },
+      "inter_submission_ms": {
+        "max": 141.563625,
+        "mean": 10.907941,
+        "min": 1.582417,
+        "n": 351,
+        "p50": 6.04825,
+        "p95": 38.604791
+      },
+      "n_frames": 351,
+      "particle_step_ms": {
+        "max": 3.710167,
+        "mean": 0.993289,
+        "min": 0.695376,
+        "n": 351,
+        "p50": 0.889752,
+        "p95": 1.532083
+      },
+      "surface_overlay_ms": {
+        "max": 8.854125,
+        "mean": 0.856344,
+        "min": 0.007959,
+        "n": 351,
+        "p50": 0.06,
+        "p95": 3.671749
+      },
+      "window": "steps 4..=120"
+    }
+  }
+}

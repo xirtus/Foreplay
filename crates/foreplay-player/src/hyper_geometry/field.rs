@@ -2,7 +2,7 @@
 //! The Wayfarer garden uses the same static upload, material, shadows and
 //! visibility as mounted props. These meshes are built once, only for the
 //! opt-in game. Changes of season or age move instances, never vertices.
-#[path="gates.rs"]
+#[path = "gates.rs"]
 pub(crate) mod gates;
 use bevy_math::{Mat4, Quat, Vec3, vec3};
 use foreplay_player::hyper::{

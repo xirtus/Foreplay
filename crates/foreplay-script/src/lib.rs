@@ -6,6 +6,9 @@
 //! native Rust dynamic library (`.dylib`/`.so`/`.dll`) hot-reloading with state-preserving migration,
 //! and bidirectional `Moan` / `Splicy` manifests.
 
+pub mod godot_ts_api;
+pub use godot_ts_api::*;
+
 pub mod rust_hot_reload;
 pub use rust_hot_reload::*;
 
@@ -173,7 +176,11 @@ impl QuickJsBridgeSpec {
     }
 
     /// Generates TypeScript declaration file content (`.d.ts`) from an `IrNode` and its properties.
-    pub fn generate_d_ts(&self, class_name: &str, properties: &BTreeMap<String, IrValue>) -> String {
+    pub fn generate_d_ts(
+        &self,
+        class_name: &str,
+        properties: &BTreeMap<String, IrValue>,
+    ) -> String {
         let mut out = format!("// Generated Foreplay TypeScript definition for {class_name}\n");
         out.push_str(&format!("export declare class {class_name} {{\n"));
         for (k, v) in properties {
@@ -239,10 +246,7 @@ mod tests {
             groups: Vec::new(),
         };
         registry.sync_properties_to_ir(id1, &mut node);
-        assert_eq!(
-            node.properties.get("max_speed"),
-            Some(&IrValue::F64(14.5))
-        );
+        assert_eq!(node.properties.get("max_speed"), Some(&IrValue::F64(14.5)));
 
         // Hot reload script
         let reloaded = registry.reload_script("res://scripts/skater.ts");
@@ -327,7 +331,8 @@ mod tests {
 
     #[test]
     fn test_end_to_end_rustc_cdylib_v1_to_v2_hot_reload() {
-        let temp_dir = std::env::temp_dir().join(format!("foreplay_e2e_cdylib_{}", std::process::id()));
+        let temp_dir =
+            std::env::temp_dir().join(format!("foreplay_e2e_cdylib_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&temp_dir);
         std::fs::create_dir_all(&temp_dir).unwrap();
 
@@ -449,11 +454,18 @@ pub unsafe extern "C" fn foreplay_rust_plugin_entry() -> ForeplayRustPluginVTabl
         // Bind node handle and verify initial property
         let node_id = NodeId::new(42, 1).unwrap();
         host.bind_node(node_id, None);
-        assert_eq!(host.get_property(node_id, "speed"), Some(IrValue::F64(10.0)));
+        assert_eq!(
+            host.get_property(node_id, "speed"),
+            Some(IrValue::F64(10.0))
+        );
 
         // Mutate property live in V1 and step update frames
-        host.set_property(node_id, "speed", IrValue::F64(14.5)).unwrap();
-        assert_eq!(host.get_property(node_id, "speed"), Some(IrValue::F64(14.5)));
+        host.set_property(node_id, "speed", IrValue::F64(14.5))
+            .unwrap();
+        assert_eq!(
+            host.get_property(node_id, "speed"),
+            Some(IrValue::F64(14.5))
+        );
         host.step_update(0.016).unwrap();
         host.step_update(0.016).unwrap();
 
@@ -590,9 +602,15 @@ pub unsafe extern "C" fn foreplay_rust_plugin_entry() -> ForeplayRustPluginVTabl
         assert!(report_v2.defaulted_new_keys.contains(&"turbo_boost".into()));
 
         // Crucial: V1 mutated speed (14.5) is preserved, not overwritten by V2 default (20.0)!
-        assert_eq!(host.get_property(node_id, "speed"), Some(IrValue::F64(14.5)));
+        assert_eq!(
+            host.get_property(node_id, "speed"),
+            Some(IrValue::F64(14.5))
+        );
         // Brand new property is defaulted to declared schema default (2.5)
-        assert_eq!(host.get_property(node_id, "turbo_boost"), Some(IrValue::F64(2.5)));
+        assert_eq!(
+            host.get_property(node_id, "turbo_boost"),
+            Some(IrValue::F64(2.5))
+        );
 
         // Step update in V2 executes cleanly
         host.step_update(0.016).unwrap();
@@ -603,8 +621,13 @@ pub unsafe extern "C" fn foreplay_rust_plugin_entry() -> ForeplayRustPluginVTabl
 
     #[test]
     fn test_compilation_error_reporting() {
-        let temp_dir = std::env::temp_dir().join(format!("foreplay_err_test_{}", std::process::id()));
-        let res = compile_rust_plugin_source_to_cdylib("this is invalid rust code !@#$", &temp_dir, "err_crate");
+        let temp_dir =
+            std::env::temp_dir().join(format!("foreplay_err_test_{}", std::process::id()));
+        let res = compile_rust_plugin_source_to_cdylib(
+            "this is invalid rust code !@#$",
+            &temp_dir,
+            "err_crate",
+        );
         assert!(res.is_err());
         match res.unwrap_err() {
             RustHotReloadError::CompilationFailed { stderr } => {
@@ -617,7 +640,10 @@ pub unsafe extern "C" fn foreplay_rust_plugin_entry() -> ForeplayRustPluginVTabl
 
     #[test]
     fn test_abi_version_mismatch_rejection() {
-        let err = RustHotReloadError::AbiMismatch { expected: 1, actual: 99 };
+        let err = RustHotReloadError::AbiMismatch {
+            expected: 1,
+            actual: 99,
+        };
         assert!(format!("{err}").contains("expected 1, found 99"));
     }
 
@@ -625,7 +651,8 @@ pub unsafe extern "C" fn foreplay_rust_plugin_entry() -> ForeplayRustPluginVTabl
     fn test_moan_project_stem_manifest_json_roundtrip() {
         let link = MoanProjectStemLink::default_skate_soundtrack();
         let json_str = link.to_moan_json().expect("serialize moan manifest");
-        let roundtrip = MoanProjectStemLink::from_moan_json(&json_str).expect("deserialize moan manifest");
+        let roundtrip =
+            MoanProjectStemLink::from_moan_json(&json_str).expect("deserialize moan manifest");
         assert_eq!(link, roundtrip);
     }
 
@@ -662,7 +689,10 @@ pub unsafe extern "C" fn foreplay_rust_plugin_entry() -> ForeplayRustPluginVTabl
         let combo = link.evaluate_adaptive_mix(0.5, true, 4.0);
 
         // Combo boosts Lead track gain and DSP drive saturation
-        assert!(combo.stem_gains.get("stem_lead").unwrap() > normal.stem_gains.get("stem_lead").unwrap());
+        assert!(
+            combo.stem_gains.get("stem_lead").unwrap()
+                > normal.stem_gains.get("stem_lead").unwrap()
+        );
         assert!(combo.dsp_sends.drive > normal.dsp_sends.drive);
     }
 
@@ -736,7 +766,12 @@ pub unsafe extern "C" fn foreplay_rust_plugin_entry() -> ForeplayRustPluginVTabl
                 CameraKeyframe {
                     time_offset_sec: 10.0,
                     position: [10.0, 2.0, 0.0],
-                    rotation_quat: [0.0, std::f32::consts::FRAC_1_SQRT_2, 0.0, std::f32::consts::FRAC_1_SQRT_2],
+                    rotation_quat: [
+                        0.0,
+                        std::f32::consts::FRAC_1_SQRT_2,
+                        0.0,
+                        std::f32::consts::FRAC_1_SQRT_2,
+                    ],
                     fov_degrees: 60.0,
                 },
             ],
@@ -760,7 +795,7 @@ pub unsafe extern "C" fn foreplay_rust_plugin_entry() -> ForeplayRustPluginVTabl
             asset_path: "res://audio/dialogue.wav".into(),
             clip_start_sec: 10.0,
             clip_end_sec: 15.0,
-            audio_lead_in_sec: 2.0, // J-cut: starts at 8.0s
+            audio_lead_in_sec: 2.0,  // J-cut: starts at 8.0s
             audio_tail_out_sec: 3.0, // L-cut: ends at 18.0s
             base_volume: 1.0,
         });
@@ -770,7 +805,10 @@ pub unsafe extern "C" fn foreplay_rust_plugin_entry() -> ForeplayRustPluginVTabl
         assert_eq!(snap_j.active_audio.len(), 1);
         assert!(snap_j.active_audio[0].in_j_cut_lead);
         assert!(!snap_j.active_audio[0].in_l_cut_tail);
-        assert!(snap_j.active_audio[0].effective_volume > 0.0 && snap_j.active_audio[0].effective_volume < 1.0);
+        assert!(
+            snap_j.active_audio[0].effective_volume > 0.0
+                && snap_j.active_audio[0].effective_volume < 1.0
+        );
 
         // At t = 12.0s: in main shot
         let snap_main = edl.evaluate_at(12.0);
@@ -782,7 +820,10 @@ pub unsafe extern "C" fn foreplay_rust_plugin_entry() -> ForeplayRustPluginVTabl
         let snap_l = edl.evaluate_at(16.5);
         assert!(snap_l.active_audio[0].in_l_cut_tail);
         assert!(!snap_l.active_audio[0].in_j_cut_lead);
-        assert!(snap_l.active_audio[0].effective_volume > 0.0 && snap_l.active_audio[0].effective_volume < 1.0);
+        assert!(
+            snap_l.active_audio[0].effective_volume > 0.0
+                && snap_l.active_audio[0].effective_volume < 1.0
+        );
 
         // At t = 19.0s: audio clip has finished
         let snap_out = edl.evaluate_at(19.0);
@@ -877,11 +918,25 @@ pub unsafe extern "C" fn foreplay_rust_plugin_entry() -> ForeplayRustPluginVTabl
         let id_rust = NodeId::new(100, 1).unwrap();
         let id_ts = NodeId::new(101, 1).unwrap();
 
-        reg.attach_script(id_rust, ScriptFrontend::NativeRustCrate, "res://scripts/skater.rs");
-        reg.attach_script(id_ts, ScriptFrontend::QuickJsTypeScript, "res://scripts/ui.ts");
+        reg.attach_script(
+            id_rust,
+            ScriptFrontend::NativeRustCrate,
+            "res://scripts/skater.rs",
+        );
+        reg.attach_script(
+            id_ts,
+            ScriptFrontend::QuickJsTypeScript,
+            "res://scripts/ui.ts",
+        );
 
         assert_eq!(reg.attachment_count(), 2);
-        assert_eq!(reg.get_attachment(id_rust).unwrap().frontend, ScriptFrontend::NativeRustCrate);
-        assert_eq!(reg.get_attachment(id_ts).unwrap().frontend, ScriptFrontend::QuickJsTypeScript);
+        assert_eq!(
+            reg.get_attachment(id_rust).unwrap().frontend,
+            ScriptFrontend::NativeRustCrate
+        );
+        assert_eq!(
+            reg.get_attachment(id_ts).unwrap().frontend,
+            ScriptFrontend::QuickJsTypeScript
+        );
     }
 }

@@ -1,0 +1,555 @@
+use super::*;
+
+fn wait(p: &mut Play, frames: u32, i: Input) {
+    for _ in 0..frames {
+        p.update(1.0 / 60.0, &i);
+    }
+}
+fn looking(yaw: f32, pitch: f32) -> Play {
+    let mut p = Play::new(Detail::BROWSER, -3.0);
+    (p.yaw, p.pitch) = (yaw, pitch);
+    p
+}
+
+#[test]
+fn hands_dig_pack_and_throw() {
+    let mut p = looking(-1.6, -0.75);
+    let before = p.snow.f.mass();
+    wait(
+        &mut p,
+        120,
+        Input {
+            scoop: true,
+            ..Default::default()
+        },
+    );
+    wait(&mut p, 60, Input::default());
+    let (kg, r, pack) = (p.arms.kg, p.arms.r, p.arms.pack);
+    println!("{:.0} g, {:.1} cm, packed {pack:.2}", kg * 1e3, r * 200.0);
+    assert!(
+        kg > 0.08 && r > 0.03,
+        "two seconds of scooping make a snowball"
+    );
+    assert!(
+        before - p.snow.f.mass() > kg as f64 * 0.9,
+        "the ball came out of the ground"
+    );
+    wait(
+        &mut p,
+        40,
+        Input {
+            pack: true,
+            ..Default::default()
+        },
+    );
+    assert!(
+        p.arms.pack >= pack && p.arms.r <= r * 1.01 && p.arms.kg <= kg,
+        "packing presses it, it does not feed it"
+    );
+    // into the wall in front: a hole, and empty hands
+    p.yaw = 0.0;
+    p.pitch = -0.6;
+    let built = p.snow.w.volume();
+    wait(
+        &mut p,
+        45,
+        Input {
+            fire: true,
+            ..Default::default()
+        },
+    );
+    wait(&mut p, 5, Input::default());
+    assert!(
+        !p.arms.has()
+            && p.balls.list.len()
+                + p.events
+                    .iter()
+                    .filter(|e| matches!(e, Event::Hit { .. }))
+                    .count()
+                <= 1
+    );
+    wait(&mut p, 60, Input::default());
+    assert!(
+        p.balls.list.is_empty() && p.snow.w.volume() < built,
+        "it broke a piece out of the wall"
+    );
+    assert!(
+        p.drift().abs() < 0.02,
+        "{} kg of snow unaccounted for",
+        p.drift()
+    );
+}
+
+#[test]
+fn a_ball_set_down_becomes_a_wall() {
+    let mut p = looking(-1.6, -0.75);
+    wait(
+        &mut p,
+        120,
+        Input {
+            scoop: true,
+            ..Default::default()
+        },
+    );
+    wait(&mut p, 60, Input::default());
+    let (kg, built) = (p.arms.kg, p.snow.ledger().built);
+    wait(
+        &mut p,
+        1,
+        Input {
+            put: true,
+            ..Default::default()
+        },
+    );
+    let grown = p.snow.ledger().built - built;
+    println!("{kg:.3} kg in hand, {grown:.3} kg more wall");
+    assert!(!p.arms.has() && grown > 0.05);
+    wait(
+        &mut p,
+        30,
+        Input {
+            smooth: true,
+            ..Default::default()
+        },
+    );
+    assert!(
+        p.drift().abs() < 0.02,
+        "{} kg of snow unaccounted for",
+        p.drift()
+    );
+}
+
+/// At steady steps and at the uneven ones of a real window.
+#[test]
+fn walking_leaves_prints_and_keeps_the_books() {
+    for uneven in [false, true] {
+        let mut p = looking(1.2, 0.0);
+        let from = p.body.pos;
+        let deep = |p: &Play, q: Vec2| p.snow.f.depth(q.x, q.y);
+        let ahead = from + Vec2::new(-1.2f32.sin(), -1.2f32.cos()) * 1.5;
+        let fresh = (0..9)
+            .map(|k| deep(&p, ahead + Vec2::new(0.0, k as f32 * 0.08 - 0.32)))
+            .fold(9.0, f32::min);
+        for k in 0..240 {
+            let dt = if uneven {
+                [0.008, 0.017, 0.033, 0.012, 0.041][k % 5]
+            } else {
+                1.0 / 60.0
+            };
+            p.update(
+                dt,
+                &Input {
+                    walk: Vec2::X,
+                    run: k > 120,
+                    jump: k == 150,
+                    ..Default::default()
+                },
+            );
+        }
+        let trodden = (0..9)
+            .map(|k| deep(&p, ahead + Vec2::new(0.0, k as f32 * 0.08 - 0.32)))
+            .fold(9.0, f32::min);
+        println!(
+            "walked {:.1} m, snow {fresh:.2} m deep trodden to {trodden:.2} m, drift {:.4} kg",
+            p.body.pos.distance(from),
+            p.drift()
+        );
+        assert!(p.body.pos.distance(from) > 4.0 && trodden < fresh - 0.08);
+        assert!(
+            p.drift().abs() < 0.05,
+            "{} kg of snow unaccounted for",
+            p.drift()
+        );
+    }
+}
+
+#[test]
+fn a_rolled_ball_grows_and_stacks_into_a_snowman() {
+    let mut p = Play::new(Detail::BROWSER, -2.0);
+    (p.yaw, p.pitch) = (2.4, -0.3);
+    let press = Input {
+        roll: true,
+        ..Default::default()
+    };
+    wait(&mut p, 1, press);
+    assert!(p.roller.on, "a ball starts from the snow ahead");
+    let (r0, kg0) = (p.roller.r, p.roller.kg);
+    wait(
+        &mut p,
+        200,
+        Input {
+            walk: Vec2::new(1.0, 0.0),
+            ..Default::default()
+        },
+    );
+    let (r1, kg1) = (p.roller.r, p.roller.kg);
+    println!(
+        "rolled from {:.1} cm {:.2} kg to {:.1} cm {:.2} kg",
+        r0 * 200.0,
+        kg0,
+        r1 * 200.0,
+        kg1
+    );
+    assert!(
+        r1 > r0 * 1.4 && kg1 > kg0 * 2.0,
+        "rolling picks up the ground"
+    );
+    assert!(
+        p.drift().abs() < 0.02 * kg1 as f64 + 0.05,
+        "the snow it took is booked: drift {:.3} kg",
+        p.drift()
+    );
+    let base = p.roller.p;
+    let built = p.snow.w.volume();
+    wait(&mut p, 1, press);
+    assert!(!p.roller.on);
+    let first = p.snow.w.volume() - built;
+    assert!(first > 0.5 * kg1 / 400.0, "the ball is now built snow");
+    // a smaller ball on top
+    let (x, z) = (base.x + 0.9, base.z);
+    p.roller.start(&mut p.snow, x, z, 0.09);
+    let top = base + Vec3::Y * (r1 * 0.95);
+    let mid = p.roller.r;
+    p.roller.stack(&mut p.snow, top, 0.11);
+    let hit = p
+        .snow
+        .raycast(c3(top + Vec3::Y * 1.0), v3(0.0, -1.0, 0.0), 2.0)
+        .expect("something under the sky above the snowman");
+    assert!(hit.built, "the top of the snowman is built snow");
+    assert!(
+        hit.p.y > top.y + mid,
+        "the second ball sits on the first: top at {:.2} m over {:.2} m",
+        hit.p.y,
+        top.y
+    );
+}
+
+#[test]
+fn both_palms_stay_on_a_rolled_ball() {
+    let mut p = Play::new(Detail::BROWSER, -2.0);
+    (p.yaw, p.pitch) = (2.4, -0.3);
+    let mut i = Input {
+        roll: true,
+        ..Default::default()
+    };
+    wait(&mut p, 1, i);
+    i.roll = false;
+    let mut worst: f32 = 0.0;
+    for n in 0..240 {
+        // walk, stop, turn, look up and down
+        i.walk = Vec2::new(if n % 80 < 60 { 1.0 } else { 0.0 }, 0.0);
+        p.yaw += (n as f32 * 0.05).sin() * 0.012;
+        p.pitch = -0.3 - 0.4 * (n as f32 * 0.03).sin().abs();
+        p.update(1.0 / 60.0, &i);
+        if n < 30 {
+            continue; // hands on their way to the ball
+        }
+        for h in [&p.arms.right, &p.arms.left] {
+            let gap = (h.palm(glove::SKIN, 0.075) - p.roller.p).length() - p.roller.r;
+            worst = worst.max(gap.abs());
+        }
+    }
+    println!("palms within {:.1} cm of the ball's skin", worst * 100.0);
+    assert!(worst < 0.03, "palms {:.1} cm off the ball", worst * 100.0);
+}
+
+#[test]
+fn the_shovel_cuts_heaves_and_lays_a_block() {
+    let mut p = Play::new(Detail::BROWSER, -4.0);
+    (p.yaw, p.pitch) = (2.4, -0.45);
+    let tap = |k: fn(&mut Input)| {
+        let mut i = Input::default();
+        k(&mut i);
+        i
+    };
+    wait(&mut p, 1, tap(|i| i.shovel = true));
+    assert!(p.shovel.out, "the shovel comes out with empty hands");
+    let cut = |p: &mut Play| {
+        wait(p, 2, tap(|i| i.fire = true));
+        wait(p, 45, Input::default());
+    };
+    cut(&mut p);
+    let kg = p.shovel.kg;
+    println!("first load {kg:.2} kg, drift {:.4} kg", p.drift());
+    assert!(kg > 1.0 && kg <= 7.0, "a cut fills the blade: {kg} kg");
+    assert!(p.drift().abs() < 0.01, "the load is booked: {}", p.drift());
+    // heave it: it leaves the blade as flowing snow and broken pieces
+    wait(&mut p, 2, tap(|i| i.fire = true));
+    wait(&mut p, 30, Input::default());
+    assert!(p.shovel.kg == 0.0 && p.snow.flowing() > 0, "heaved");
+    // another load, laid down as built snow
+    cut(&mut p);
+    let (kg, built) = (p.shovel.kg, p.snow.w.volume());
+    wait(&mut p, 2, tap(|i| i.scoop = true));
+    wait(&mut p, 40, Input::default());
+    let laid = (p.snow.w.volume() - built) * p.snow.w.rho;
+    println!(
+        "laid {kg:.2} kg as {laid:.2} kg of built snow, drift {:.4}",
+        p.drift()
+    );
+    assert!(
+        p.shovel.kg == 0.0 && (laid - kg).abs() < kg * 0.35,
+        "laid as a block of about its own mass"
+    );
+    assert!(p.drift().abs() < 0.05, "drift {}", p.drift());
+    wait(&mut p, 1, tap(|i| i.shovel = true));
+    assert!(!p.shovel.out);
+}
+
+#[test]
+fn an_igloo_goes_up_block_by_block() {
+    let mut p = Play::new(Detail::BROWSER, -4.0);
+    p.yaw = 2.4;
+    let tap = |k: fn(&mut Input)| {
+        let mut i = Input::default();
+        k(&mut i);
+        i
+    };
+    wait(&mut p, 1, tap(|i| i.igloo = true));
+    assert!(p.icing, "an igloo is started in front");
+    let n = p.igloo.as_ref().unwrap().blocks.len();
+    println!(
+        "{n} blocks, drift {:.4} kg after clearing the floor",
+        p.drift()
+    );
+    assert!(
+        (30..90).contains(&n),
+        "a dome of courses, a keystone and a tunnel: {n}"
+    );
+    assert!(
+        p.drift().abs() < 0.01,
+        "the floor dug out is heaped round it"
+    );
+    for k in 0..3 {
+        wait(&mut p, 12, Input::default());
+        wait(&mut p, 2, tap(|i| i.fire = true));
+        wait(&mut p, 25, Input::default());
+        assert_eq!(p.igloo.as_ref().unwrap().placed, k + 1, "block {k} set");
+    }
+    // every block meets the dome's shell: centres between the inner and outer radius
+    let g = p.igloo.as_ref().unwrap();
+    for b in &g.blocks[..n - 11] {
+        let r = (b.c + Vec3::new(0.0, 0.06, 0.0)).length();
+        assert!(r > 1.25 && r < 1.6, "block centre at {r} m");
+    }
+    // put aside and back: the same igloo goes on
+    wait(&mut p, 1, tap(|i| i.igloo = true));
+    assert!(!p.icing);
+    wait(&mut p, 1, tap(|i| i.igloo = true));
+    assert!(p.icing && p.igloo.as_ref().unwrap().placed == 3);
+}
+
+#[test]
+fn the_snowcat_ploughs_and_lets_you_out() {
+    let mut p = Play::new(Detail::BROWSER, -4.0);
+    p.yaw = 2.4;
+    let mut i = Input {
+        cat: true,
+        ..Default::default()
+    };
+    wait(&mut p, 1, i);
+    assert!(p.cat.on, "climbed into the cab");
+    let (start, field) = (p.cat.p, p.snow.f.mass());
+    i.cat = false;
+    i.walk.x = 1.0;
+    wait(&mut p, 150, i);
+    let gone = Vec2::new(p.cat.p.x - start.x, p.cat.p.z - start.z).length();
+    let moved = field - p.snow.f.mass();
+    println!(
+        "drove {gone:.1} m, {moved:.1} kg off the field, pile {:.1}, drift {:.4} kg",
+        p.cat.pile,
+        p.drift()
+    );
+    assert!(gone > 3.0, "it drives: {gone} m");
+    assert!(
+        p.cat.pile > 1.0 || moved.abs() > 1.0,
+        "the blade moves snow"
+    );
+    assert!(p.drift().abs() < 0.05, "drift {}", p.drift());
+    wait(&mut p, 60, Input::default());
+    wait(
+        &mut p,
+        1,
+        Input {
+            cat: true,
+            ..Default::default()
+        },
+    );
+    assert!(!p.cat.on, "climbed out");
+    let off = Vec2::new(p.cat.p.x, p.cat.p.z).distance(p.body.pos);
+    assert!(off > 0.8 && off < 2.0, "beside the cab: {off} m");
+}
+
+#[test]
+fn rivals_scoop_throw_and_go_down() {
+    let mut p = Play::new(Detail::BROWSER, -3.0);
+    p.set_fight(Some(fight::Level::Hard));
+    let (mut thrown, mut struck, mut down) = (0, 0, 0);
+    for _ in 0..60 * 25 {
+        p.update(1.0 / 60.0, &Input::default());
+        thrown += p.balls.list.iter().filter(|b| b.by > 0).count().min(1);
+        for e in &p.events {
+            match e {
+                Event::Struck { .. } => struck += 1,
+                Event::Down { .. } => down += 1,
+                _ => {}
+            }
+        }
+    }
+    let f = &p.fight;
+    println!(
+        "{thrown} frames with a rival's ball in the air, {struck} hits, {down} down; {}; drift {:.4} kg",
+        f.board(),
+        p.drift()
+    );
+    assert!(thrown > 30, "the rivals throw");
+    assert!(struck > 3, "and hit someone");
+    assert!(down > 0, "someone went down");
+    assert!(p.drift().abs() < 0.05, "drift {}", p.drift());
+    for r in &f.rivals {
+        let d = r.body.pos.length();
+        assert!(d < 16.0, "{} stays in the clearing: {d} m", r.name);
+    }
+    p.set_fight(None);
+    assert!(!p.fight.on && p.fight.held() == 0.0);
+}
+
+#[test]
+fn each_showcase_scene_starts() {
+    let mut p = Play::new(Detail::BROWSER, -3.0);
+    let mut s = show::Show::default();
+    for k in 0..show::ACTS.len() {
+        s.go(&mut p, k);
+        for _ in 0..45 {
+            let i = s.step(&mut p, 1.0 / 30.0);
+            p.update(1.0 / 30.0, &i);
+        }
+        assert_eq!(s.act, k);
+        assert!(
+            p.drift().abs() < 0.05,
+            "{}: drift {}",
+            show::ACTS[k].name,
+            p.drift()
+        );
+    }
+    s.stop(&mut p);
+    assert!(p.view.is_none() && !p.fight.on);
+}
+
+/// The whole showcase, about two and a half minutes: `cargo test --release -p foreplay-snow
+/// --features play -- --ignored showcase`.
+#[test]
+#[ignore]
+fn the_showcase_plays_every_scene() {
+    let mut p = Play::new(Detail::BROWSER, -3.0);
+    let mut s = show::Show::default();
+    s.go(&mut p, 0);
+    let dt = 1.0 / 30.0;
+    let (mut act, mut seen) = (0, vec![]);
+    let mut top: f32 = 0.0;
+    let mut blocks = 0;
+    let (mut throws, mut last) = (0, 0.0);
+    for _ in 0..30 * 200 {
+        let i = s.step(&mut p, dt);
+        if s.act != act {
+            seen.push((show::ACTS[act].name, last));
+
+            act = s.act;
+            if act == 0 {
+                break;
+            }
+        }
+        p.update(dt, &i);
+        last = p.drift();
+        match show::ACTS[s.act].name {
+            "Snowman" => top = top.max(p.roller.p.y),
+            "Igloo" => blocks = blocks.max(p.igloo.as_ref().map_or(0, |g| g.placed)),
+            "Fight" => throws += p.balls.list.iter().filter(|b| b.by > 0).count().min(1),
+            _ => {}
+        }
+    }
+    println!(
+        "{seen:?}; snowman top ball at {top:.2} m, {blocks} igloo blocks, {throws} frames of throws"
+    );
+    assert_eq!(seen.len(), show::ACTS.len(), "every scene ran: {seen:?}");
+    // a wall broken in the last seconds of a scene is still in the air as it ends; its lumps are
+    // booked again once they land, so allow for some in flight
+    for (name, d) in &seen {
+        assert!(d.abs() < 0.5, "{name}: {d} kg unaccounted for");
+    }
+    assert!(top > 0.95, "the snowman got a head: top ball at {top} m");
+    assert!(blocks >= 40, "the igloo went up: {blocks} blocks");
+    assert!(throws > 10, "the rivals fought");
+}
+#[test]
+fn balls_and_the_igloo_melt_away() {
+    let mut p = Play::new(Detail::BROWSER, -3.0);
+    p.yaw = 2.4;
+    p.igloo = Some(igloo::Igloo::new(&mut p.snow, 3.0, 6.0, 0.0));
+    let g = p.igloo.as_mut().unwrap();
+    g.placed = g.blocks.len();
+    let at = p.body.pos;
+    p.roller.start(&mut p.snow, at.x + 0.8, at.y, 0.2);
+    let (r0, kg0) = (p.roller.r, p.roller.kg);
+    let floor = p.snow.f.surf(3.0, 6.0);
+    let d0 = p.drift();
+    p.weather(4.0, 60.0);
+    let thin = p.igloo.as_ref().unwrap().blocks[0].thin;
+    println!(
+        "rolled ball {r0:.3} m {kg0:.1} kg -> {:.3} m {:.1} kg, blocks {:.0} mm thinner, drift {:.4}",
+        p.roller.r,
+        p.roller.kg,
+        thin * 1e3,
+        p.drift() - d0
+    );
+    assert!(p.roller.r < r0 - 0.02 && p.roller.kg < kg0 * 0.8);
+    assert!(thin > 0.01 && thin < 0.03);
+    assert!(
+        (p.snow.f.surf(3.0, 6.0) - floor).abs() < 1e-3,
+        "the floor is in the shade"
+    );
+    p.weather(6.0, 90.0);
+    assert!(p.igloo.is_none(), "too thin to stand");
+    let up = p.snow.d.mass();
+    assert!(up > 100.0, "it came down in pieces: {up} kg");
+    wait(&mut p, 240, Input::default());
+    println!("drift {:.4} after it fell", p.drift() - d0);
+    let hang = p.snow.d.l.iter().filter(|l| l.kg > 0.1);
+    let hang = hang.map(|l| l.x.y - l.r - p.snow.f.surf(l.x.x, l.x.z));
+    let hang = hang.fold(f32::MIN, f32::max);
+    println!("highest piece {hang:.2} m over the snow under it");
+    assert!(hang < 0.1, "nothing hangs in the air");
+    let mut top = f32::MIN;
+    for i in -20..=20 {
+        for j in -20..=20 {
+            top = top.max(p.snow.f.surf(3.0 + i as f32 * 0.1, 6.0 + j as f32 * 0.1));
+        }
+    }
+    println!("highest snow {:.2} m over the floor", top - floor);
+    assert!(top - floor < 1.0, "a heap, not spikes");
+    assert!((p.drift() - d0).abs() < 0.5);
+}
+#[test]
+fn a_ball_in_the_hand_melts() {
+    let mut p = looking(-1.6, -0.75);
+    wait(
+        &mut p,
+        1,
+        Input {
+            scoop: true,
+            ..Default::default()
+        },
+    );
+    wait(&mut p, 240, Input::default());
+    let (r, kg, d) = (p.arms.r, p.arms.kg, p.drift());
+    p.set_temp(5.0);
+    wait(&mut p, 600, Input::default());
+    println!(
+        "{r:.4} m {kg:.3} kg -> {:.4} m {:.3} kg, drift {:.4}",
+        p.arms.r,
+        p.arms.kg,
+        p.drift() - d
+    );
+    assert!(r > 0.02 && p.arms.r < r - 0.003 && p.arms.kg < kg * 0.8);
+    assert!((p.drift() - d).abs() < 0.02);
+}

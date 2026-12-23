@@ -11,21 +11,31 @@
 //! Licensed under `MPL-2.0` as part of the Foreplay runtime substrate.
 
 pub mod building;
+pub mod causal_ecs;
 pub mod clock;
 pub mod combat_defense;
 pub mod crafting;
 pub mod digest;
+pub mod engine_ecs;
 pub mod events;
+pub mod exploration_media;
 pub mod fernbank_encounter;
 pub mod fluid_ecs;
+pub mod hyper_demo;
 pub mod ids;
 pub mod inventory;
 pub mod large_battle;
 pub mod living_world;
 pub mod modifiers;
+pub mod multiplayer_ops;
 pub mod narrative_orchestrator;
+pub mod npc_society;
+pub mod progression;
+pub mod security;
 pub mod social_economy;
 pub mod vitals;
+pub mod world_env;
+pub mod world_interaction;
 pub use oxide_mst as mst;
 pub use oxide_mst::{
     GlobalSaveManager, MstClient, MstRegistry, MstServer, MstWorld, MstWorldConfig,
@@ -43,8 +53,18 @@ use thiserror::Error;
 
 pub use building::{
     BoxObstacleSnapSurface, BuildMaterial, BuildPieceKind, BuildPiecePlacement, BuildingSnapConfig,
-    CardinalDir, FlatSnapSurface, GridCoord, PlacedStructure, SnapSlot, SnapSurface,
-    grid_to_world, piece_half_extents, rotate_facing, snap_world_to_grid,
+    CardinalDir, FlatSnapSurface, GridCoord, PlacedStructure, SnapSlot, SnapSurface, grid_to_world,
+    piece_half_extents, rotate_facing, snap_world_to_grid,
+};
+pub use causal_ecs::{
+    CausalEcsPhase, CausalEcsWorld, CausalEnvResource, CausalFieldClockState,
+    CausalSemanticCluster, CausalStepEvent, CausalWorldFieldResource, DEFAULT_CAUSAL_HZ,
+    LangSplatDictResource, ResponsePaletteResource, SimAvbdWorldResource, SimBSplineCloth,
+    SimSnowboarder, SnowpackFieldResource, compute_causal_ecs_digest, hash_causal_ecs_state,
+    register_causal_ecs_systems, register_causal_resources, sample_causal_cell_response,
+    step_avbd_system, step_bspline_cloth_system, step_causal_field_system,
+    step_causal_physics_combined_system, step_causal_physics_world_system,
+    step_causal_semantic_clusters_system, step_snowpack_causal_system,
 };
 pub use clock::{
     DEFAULT_SIM_HZ, HYPER_LCG_INCREMENT, HYPER_LCG_MULTIPLIER, SimClock, SimRng, advance_clock,
@@ -57,13 +77,20 @@ pub use digest::{
     FNV1A_OFFSET_BASIS, FNV1A_PRIME, SimEntitySnapshot, SimHasher, SimSnapshot,
     compute_world_digest,
 };
+pub use engine_ecs::{
+    EngineEcsClock, EngineEcsPhase, EngineEcsWorld, SimCrowdResource, SimCurveFollower,
+    SimNavCrowdAgent, SimSkeletonModifiers, SimTween, advance_engine_ecs_clock,
+    compute_engine_world_digest, register_engine_ecs_systems, step_curve_followers_system,
+    step_nav_crowd_system, step_sim_tweens_system, step_skeleton_modifiers_system,
+};
 pub use events::{
     BuildCmd, CraftCmd, InventoryCmd, ModifierCmd, SimEventQueue, SimOutcome, VitalsCmd,
 };
 pub use fluid_ecs::{
-    AvatarFluidFeedback, BuoyancyBodyComponent, FluidEcsClock, FluidEcsPhase, FluidEcsWorld,
-    FluidSurfaceResource, SwimmingActorComponent, SwimmingAvatarController, SwimmingMode,
-    advance_fluid_ecs_clock, step_fluid_buoyancy_system, step_fluid_swimming_system,
+    AvatarFluidFeedback, BuoyancyBodyComponent, CausalFluidCouplingMode, FluidEcsClock,
+    FluidEcsPhase, FluidEcsWorld, FluidSurfaceResource, SwimmingActorComponent,
+    SwimmingAvatarController, SwimmingMode, advance_fluid_ecs_clock, step_fluid_buoyancy_system,
+    step_fluid_coupled_system, step_fluid_swimming_system, step_fluid_wake_to_world_field_system,
 };
 pub use ids::{
     BlueprintId, EffectId, ItemId, MeterId, RecipeId, StableEntityIndex, StableIdAllocator,
@@ -77,12 +104,17 @@ pub use modifiers::{
     EffectiveStats, StatModifier, StatModifierStack, process_modifier_commands,
     recalculate_dirty_stats,
 };
+pub use multiplayer_ops::{
+    CausalDeltaEncoding, CausalNetCheckpointPacket, CausalReplicationClient,
+    CausalReplicationServer, ConvergenceCheckResult,
+};
 pub use vitals::{
-    ActiveStateEffect, ActiveStateEffects, EffectRules, EffectTickAges, MeterDef, MeterRules,
-    MeterState, StateEffectDef, SurvivalMeters, SurvivalSchema, VitalsTickInput,
-    activate_effect_in_world, apply_consumable_in_world, apply_meter_delta_in_world,
-    duration_to_ticks, pulse_to_ticks, remove_effect_in_world, step_survival_vitals,
-    step_vitals_authoritative_in_world, toggle_meter_enabled_in_world,
+    ActiveStateEffect, ActiveStateEffects, CausalVitalsConfig, CausalVitalsExposure, EffectRules,
+    EffectTickAges, MeterDef, MeterRules, MeterState, StateEffectDef, SurvivalMeters,
+    SurvivalSchema, VitalsTickInput, activate_effect_in_world, apply_consumable_in_world,
+    apply_meter_delta_in_world, duration_to_ticks, pulse_to_ticks, remove_effect_in_world,
+    step_causal_vitals_exposure_system, step_survival_vitals, step_vitals_authoritative_in_world,
+    toggle_meter_enabled_in_world,
 };
 
 /// Canonical fixed execution phases inside [`SimWorld`]'s schedule.
@@ -220,6 +252,13 @@ impl SimWorld {
         world.insert_resource(RecipeCatalog::new());
         world.insert_resource(SurvivalSchema::new());
         world.insert_resource(BuildGridGraph::new());
+        world.insert_resource(SimCrowdResource::default());
+        world.insert_resource(FluidSurfaceResource::default());
+        world.insert_resource(CausalFluidCouplingMode::WorldFieldWithFallback {
+            base_ground_y: 0.0,
+        });
+        world.insert_resource(CausalVitalsConfig::default());
+        register_causal_resources(&mut world);
         world.insert_resource(BuildingSnapConfig {
             max_slope_deg: config.max_slope_deg,
             cell_size: config.cell_size,
@@ -256,10 +295,215 @@ impl SimWorld {
                 .chain()
                 .in_set(SimPhase::Modifiers),
         );
-        schedule.add_systems(step_survival_vitals.in_set(SimPhase::Vitals));
+        schedule.add_systems(
+            (step_causal_vitals_exposure_system, step_survival_vitals)
+                .chain()
+                .in_set(SimPhase::Vitals),
+        );
         schedule.add_systems(building::process_building_commands.in_set(SimPhase::Building));
+        schedule.add_systems(
+            (
+                step_sim_tweens_system,
+                step_curve_followers_system,
+                step_nav_crowd_system,
+                step_skeleton_modifiers_system,
+                step_causal_physics_world_system,
+                step_fluid_coupled_system,
+            )
+                .chain()
+                .in_set(SimPhase::Bookkeeping),
+        );
 
         Self { world, schedule }
+    }
+
+    /// Creates a new headless [`SimWorld`] with all core and Hyper-Advanced systems registered.
+    #[must_use]
+    pub fn with_advanced_systems(config: SimConfig) -> Self {
+        let mut sim = Self::new(config);
+        sim.enable_advanced_systems();
+        sim
+    }
+
+    /// Registers all 7 Hyper-Advanced ECS modules (`security`, `world_env`, `progression`,
+    /// `world_interaction`, `npc_society`, `exploration_media`, `multiplayer_ops`) on this world.
+    pub fn enable_advanced_systems(&mut self) {
+        let world = &mut self.world;
+        let seed = world.resource::<SimClock>().tick ^ 0x4144_565F_5349_4D21;
+
+        // 1. Security & Locks
+        if !world.contains_resource::<SimEventQueue<security::SecurityCmd>>() {
+            world.insert_resource(SimEventQueue::<security::SecurityCmd>::new());
+        }
+        if !world.contains_resource::<SimEventQueue<security::SecurityEvent>>() {
+            world.insert_resource(SimEventQueue::<security::SecurityEvent>::new());
+        }
+
+        // 2. World Calendar, Day/Night, Weather & Regions
+        if !world.contains_resource::<world_env::WorldCalendar>() {
+            world.insert_resource(world_env::WorldCalendar::default());
+        }
+        if !world.contains_resource::<world_env::BiomeWeatherCatalog>() {
+            world.insert_resource(world_env::BiomeWeatherCatalog::default());
+        }
+        if !world.contains_resource::<world_env::WeatherState>() {
+            world.insert_resource(world_env::WeatherState::default());
+        }
+        if !world.contains_resource::<world_env::RegionRegistry>() {
+            world.insert_resource(world_env::RegionRegistry::new());
+        }
+        if !world.contains_resource::<SimEventQueue<world_env::WorldEnvCmd>>() {
+            world.insert_resource(SimEventQueue::<world_env::WorldEnvCmd>::new());
+        }
+        if !world.contains_resource::<SimEventQueue<world_env::WorldEnvEvent>>() {
+            world.insert_resource(SimEventQueue::<world_env::WorldEnvEvent>::new());
+        }
+
+        // 3. Progression, Abilities, Skill Trees, Classes, Character Roster & Preview
+        progression::register_progression_resources(world);
+
+        // 4. World Interaction (Corpses, Choppable Trees, Mounts, Surface Movers, Waypoint Routes)
+        if !world.contains_resource::<world_interaction::WaypointRouteCatalog>() {
+            world.insert_resource(world_interaction::WaypointRouteCatalog::new());
+        }
+        if !world.contains_resource::<SimEventQueue<world_interaction::CorpseEvent>>() {
+            world.insert_resource(SimEventQueue::<world_interaction::CorpseEvent>::new());
+        }
+        if !world.contains_resource::<SimEventQueue<world_interaction::ChopAttempt>>() {
+            world.insert_resource(SimEventQueue::<world_interaction::ChopAttempt>::new());
+        }
+        if !world.contains_resource::<SimEventQueue<world_interaction::TreeEvent>>() {
+            world.insert_resource(SimEventQueue::<world_interaction::TreeEvent>::new());
+        }
+        if !world.contains_resource::<SimEventQueue<world_interaction::RouteEvent>>() {
+            world.insert_resource(SimEventQueue::<world_interaction::RouteEvent>::new());
+        }
+
+        // 5. NPC Society, Reputation, Perception, Routines & Companions
+        if !world.contains_resource::<npc_society::ReputationLedger>() {
+            world.insert_resource(npc_society::ReputationLedger::new());
+        }
+        if !world.contains_resource::<social_economy::FactionMatrix>() {
+            world.insert_resource(social_economy::FactionMatrix::default());
+        }
+        if !world.contains_resource::<SimEventQueue<npc_society::ReputationTierChanged>>() {
+            world.insert_resource(SimEventQueue::<npc_society::ReputationTierChanged>::new());
+        }
+        if !world.contains_resource::<SimEventQueue<social_economy::PerceptionEvent>>() {
+            world.insert_resource(SimEventQueue::<social_economy::PerceptionEvent>::new());
+        }
+        if !world.contains_resource::<SimEventQueue<npc_society::SquadAlertShared>>() {
+            world.insert_resource(SimEventQueue::<npc_society::SquadAlertShared>::new());
+        }
+        if !world.contains_resource::<npc_society::SocietyWorldEnv>() {
+            world.insert_resource(npc_society::SocietyWorldEnv::default());
+        }
+        if !world.contains_resource::<npc_society::SocietySmartObjectRegistry>() {
+            world.insert_resource(npc_society::SocietySmartObjectRegistry::default());
+        }
+        if !world.contains_resource::<SimEventQueue<npc_society::RoutineEvent>>() {
+            world.insert_resource(SimEventQueue::<npc_society::RoutineEvent>::new());
+        }
+        if !world.contains_resource::<npc_society::LeaderActorState>() {
+            world.insert_resource(npc_society::LeaderActorState::default());
+        }
+        if !world.contains_resource::<npc_society::CompanionRoster>() {
+            world.insert_resource(npc_society::CompanionRoster::new());
+        }
+        if !world.contains_resource::<SimEventQueue<npc_society::CompanionEvent>>() {
+            world.insert_resource(SimEventQueue::<npc_society::CompanionEvent>::new());
+        }
+
+        // 6. Exploration & Media (Inspection, Codex, Visual Novel, Music Director)
+        exploration_media::register_exploration_media_resources(world);
+
+        // 7. Multiplayer Ops & Wave Director
+        if !world.contains_resource::<multiplayer_ops::ChatRouter>() {
+            world.insert_resource(multiplayer_ops::ChatRouter::default());
+        }
+        if !world.contains_resource::<multiplayer_ops::ChatEventQueue>() {
+            world.insert_resource(multiplayer_ops::ChatEventQueue::default());
+        }
+        if !world.contains_resource::<multiplayer_ops::ConsoleCommandRegistry>() {
+            world.insert_resource(multiplayer_ops::ConsoleCommandRegistry::default());
+        }
+        if !world.contains_resource::<multiplayer_ops::EmoteCatalog>() {
+            world.insert_resource(multiplayer_ops::EmoteCatalog::new());
+        }
+        if !world.contains_resource::<multiplayer_ops::EmoteEventQueue>() {
+            world.insert_resource(multiplayer_ops::EmoteEventQueue::default());
+        }
+        if !world.contains_resource::<multiplayer_ops::GuildRegistry>() {
+            world.insert_resource(multiplayer_ops::GuildRegistry::default());
+        }
+        if !world.contains_resource::<multiplayer_ops::WaveDirector>() {
+            world.insert_resource(multiplayer_ops::WaveDirector::new(
+                multiplayer_ops::WaveScheduleDef::default(),
+                Vec::new(),
+                1,
+                100,
+                seed,
+            ));
+        }
+
+        self.schedule.add_systems(
+            (
+                (
+                    world_env::step_world_env_system,
+                    world_env::sync_world_env_to_causal_env_system,
+                    security::step_security_system,
+                    progression::process_progression_commands_system,
+                    progression::step_abilities_system,
+                    progression::evaluate_unlocks_system,
+                    world_interaction::step_corpses_system,
+                    world_interaction::step_choppable_trees_system,
+                    world_interaction::step_surface_movers_system,
+                    world_interaction::step_waypoint_routes_system,
+                )
+                    .chain(),
+                (
+                    npc_society::step_reputation_decay_system,
+                    npc_society::step_enhanced_perception_8hz_system,
+                    npc_society::step_npc_routines_system,
+                    npc_society::step_companions_120hz_system,
+                    exploration_media::step_exploration_media_system,
+                    multiplayer_ops::step_chat_router_system,
+                    multiplayer_ops::step_emotes_system,
+                    multiplayer_ops::step_wave_director_system,
+                )
+                    .chain(),
+            )
+                .chain()
+                .in_set(SimPhase::Bookkeeping),
+        );
+    }
+
+    /// Computes a deterministic 64-bit FNV-1a digest combining core [`SimWorld`] state with
+    /// all registered Hyper-Advanced modules (`security`, `world_env`, `progression`,
+    /// `world_interaction`, `npc_society`, `exploration_media`, `multiplayer_ops`).
+    pub fn advanced_digest(&mut self) -> u64 {
+        let mut h = SimHasher::new();
+        h.write_u64(self.digest());
+        h.write_u64(security::compute_security_digest(&mut self.world));
+        h.write_u64(world_env::compute_world_env_digest(&mut self.world));
+        h.write_u64(progression::compute_progression_digest(&mut self.world));
+        h.write_u64(world_interaction::compute_world_interaction_digest(
+            &mut self.world,
+        ));
+        h.write_u64(npc_society::compute_npc_society_digest(&mut self.world));
+        h.write_u64(exploration_media::compute_exploration_media_digest(
+            &self.world,
+        ));
+        if let Some(router) = self.world.get_resource::<multiplayer_ops::ChatRouter>() {
+            h.write_u64(router.digest());
+        }
+        if let Some(guilds) = self.world.get_resource::<multiplayer_ops::GuildRegistry>() {
+            h.write_u64(guilds.digest());
+        }
+        if let Some(waves) = self.world.get_resource::<multiplayer_ops::WaveDirector>() {
+            h.write_u64(waves.digest());
+        }
+        h.finish()
     }
 
     /// Read-only access to the underlying `bevy_ecs::World`.
@@ -333,6 +577,40 @@ impl SimWorld {
         self.world
             .resource_mut::<SimEventQueue<BuildCmd>>()
             .push(cmd);
+    }
+
+    /// Enqueues a [`foreplay_core::causal_field::PhysTalkCommand`] intervention for the next tick.
+    pub fn push_phys_talk_cmd(&mut self, cmd: foreplay_core::causal_field::PhysTalkCommand) {
+        self.world
+            .resource_mut::<SimEventQueue<foreplay_core::causal_field::PhysTalkCommand>>()
+            .push(cmd);
+    }
+
+    /// Read-only access to the causal [`foreplay_core::causal_field::WorldField`] resource.
+    #[must_use]
+    pub fn world_field(&self) -> &foreplay_core::causal_field::WorldField {
+        &self.world.resource::<CausalWorldFieldResource>().0
+    }
+
+    /// Mutable access to the causal [`foreplay_core::causal_field::WorldField`] resource.
+    pub fn world_field_mut(&mut self) -> &mut foreplay_core::causal_field::WorldField {
+        &mut self
+            .world
+            .resource_mut::<CausalWorldFieldResource>()
+            .into_inner()
+            .0
+    }
+
+    /// Read-only access to the [`foreplay_core::causal_field::ResponsePalette`] resource.
+    #[must_use]
+    pub fn response_palette(&self) -> &foreplay_core::causal_field::ResponsePalette {
+        &self.world.resource::<ResponsePaletteResource>().palette
+    }
+
+    /// Read-only access to the [`foreplay_core::causal_field::LangSplatV2Dict`] resource.
+    #[must_use]
+    pub fn lang_splat_dict(&self) -> &foreplay_core::causal_field::LangSplatV2Dict {
+        &self.world.resource::<LangSplatDictResource>().0
     }
 
     /// Returns the outcomes emitted during the most recent tick.
@@ -591,5 +869,43 @@ mod tests {
         let json = snap_a.to_json().expect("snapshot serializes");
         let parsed = SimSnapshot::from_json(&json).expect("snapshot deserializes");
         assert_eq!(parsed, snap_a);
+    }
+
+    #[test]
+    fn unified_advanced_sim_world_steps_all_33_systems_deterministically() {
+        fn run_once() -> u64 {
+            let mut sim = SimWorld::with_advanced_systems(SimConfig {
+                hz: 120,
+                rng_seed: 0xfeed_face_cafe_babe,
+                ..SimConfig::default()
+            });
+            let actor = sim.spawn_sim_entity((
+                SimInventory::new(24, 500.0),
+                security::ActorCredentials {
+                    principal: security::PrincipalId(1),
+                    party: None,
+                    guild: None,
+                    guild_rank: 0,
+                    faction: None,
+                    is_admin: false,
+                    held_keys: vec![],
+                },
+                world_env::RegionMembership::default(),
+            ));
+            sim.world_mut()
+                .resource_mut::<SimEventQueue<security::SecurityCmd>>()
+                .push(security::SecurityCmd::Authorize {
+                    actor,
+                    target: actor,
+                    action: security::PermissionAction::VIEW,
+                });
+            sim.step_n(30);
+            sim.advanced_digest()
+        }
+
+        let d1 = run_once();
+        let d2 = run_once();
+        assert_eq!(d1, d2);
+        assert_ne!(d1, 0);
     }
 }

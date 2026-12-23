@@ -349,7 +349,10 @@ pub fn parse_tscn_to_ir(source: &str) -> Result<IrScene, TscnParseError> {
 ///
 /// Produces deterministic, sorted output suitable for Git version control and Godot editor opening.
 pub fn export_ir_to_tscn(scene: &IrScene) -> String {
-    let mut out = format!("[gd_scene format=3 uid=\"uid://foreplay_{}\"]\n", scene.name);
+    let mut out = format!(
+        "[gd_scene format=3 uid=\"uid://foreplay_{}\"]\n",
+        scene.name
+    );
 
     // Collect external resources (instanced packed scenes)
     let mut ext_map = BTreeMap::new();
@@ -365,7 +368,10 @@ pub fn export_ir_to_tscn(scene: &IrScene) -> String {
     }
 
     for (path, id) in &ext_map {
-        out.push_str(&format!("\n[ext_resource type=\"PackedScene\" path=\"{}\" id=\"{}\"]\n", path, id));
+        out.push_str(&format!(
+            "\n[ext_resource type=\"PackedScene\" path=\"{}\" id=\"{}\"]\n",
+            path, id
+        ));
     }
 
     // Determine root node
@@ -433,7 +439,10 @@ pub fn export_ir_to_tscn(scene: &IrScene) -> String {
 
     for node in sorted_nodes {
         out.push('\n');
-        out.push_str(&format!("[node name=\"{}\" type=\"{}\"", node.name, node.class_name));
+        out.push_str(&format!(
+            "[node name=\"{}\" type=\"{}\"",
+            node.name, node.class_name
+        ));
 
         if let Some(parent_id) = node.parent {
             if Some(parent_id) == root_id {
@@ -471,13 +480,19 @@ pub fn export_ir_to_tscn(scene: &IrScene) -> String {
         let from_str = if Some(conn.from_node) == root_id {
             ".".to_string()
         } else {
-            node_paths.get(&conn.from_node).cloned().unwrap_or_else(|| ".".into())
+            node_paths
+                .get(&conn.from_node)
+                .cloned()
+                .unwrap_or_else(|| ".".into())
         };
 
         let to_str = if Some(conn.to_node) == root_id {
             ".".to_string()
         } else {
-            node_paths.get(&conn.to_node).cloned().unwrap_or_else(|| ".".into())
+            node_paths
+                .get(&conn.to_node)
+                .cloned()
+                .unwrap_or_else(|| ".".into())
         };
 
         out.push_str(&format!(
@@ -492,7 +507,13 @@ pub fn export_ir_to_tscn(scene: &IrScene) -> String {
 fn format_godot_value(val: &IrValue) -> String {
     match val {
         IrValue::Nil => "null".to_string(),
-        IrValue::Bool(b) => if *b { "true".to_string() } else { "false".to_string() },
+        IrValue::Bool(b) => {
+            if *b {
+                "true".to_string()
+            } else {
+                "false".to_string()
+            }
+        }
         IrValue::I64(i) => format!("{i}"),
         IrValue::F64(f) => {
             if f.fract() == 0.0 {
@@ -515,7 +536,11 @@ fn format_godot_value(val: &IrValue) -> String {
             }
         }
         IrValue::Array(arr) => {
-            let inner = arr.iter().map(format_godot_value).collect::<Vec<_>>().join(", ");
+            let inner = arr
+                .iter()
+                .map(format_godot_value)
+                .collect::<Vec<_>>()
+                .join(", ");
             format!("[{inner}]")
         }
         IrValue::Map(map) => {
@@ -543,7 +568,6 @@ fn escape_godot_string(s: &str) -> String {
     }
     out
 }
-
 
 #[derive(Debug)]
 struct RawNode {
@@ -990,7 +1014,11 @@ position = Vector3(5, 0, 0)
         );
 
         // Find ObstacleRail with instance=ExtResource("1_obs")
-        let obstacle = ir.nodes.values().find(|n| n.name == "ObstacleRail").unwrap();
+        let obstacle = ir
+            .nodes
+            .values()
+            .find(|n| n.name == "ObstacleRail")
+            .unwrap();
         assert_eq!(
             obstacle.instance_scene.as_deref(),
             Some("res://skate_obstacle.tscn")
@@ -1013,12 +1041,23 @@ position = Vector3(5, 0, 0)
         assert_eq!(ir.name, "SkateSpot");
         assert!(ir.nodes.len() >= 5);
 
-        let skater = ir.nodes.values().find(|n| n.name == "Skater").expect("skater node exists");
+        let skater = ir
+            .nodes
+            .values()
+            .find(|n| n.name == "Skater")
+            .expect("skater node exists");
         assert_eq!(skater.class_name, "CharacterBody3D");
         assert!(skater.groups.contains(&"skaters".to_string()));
 
-        let rail = ir.nodes.values().find(|n| n.name == "ObstacleRail").expect("obstacle rail exists");
-        assert_eq!(rail.instance_scene.as_deref(), Some("res://skate_obstacle.tscn"));
+        let rail = ir
+            .nodes
+            .values()
+            .find(|n| n.name == "ObstacleRail")
+            .expect("obstacle rail exists");
+        assert_eq!(
+            rail.instance_scene.as_deref(),
+            Some("res://skate_obstacle.tscn")
+        );
 
         assert_eq!(ir.connections.len(), 1);
         assert_eq!(ir.connections[0].signal_name, "trick_landed");
@@ -1036,10 +1075,10 @@ position = Vector3(5, 0, 0)
         assert!(exported_tscn.contains("groups=[\"players\", \"skaters\"]"));
 
         // Parse back exported TSCN
-        let roundtrip_ir = parse_tscn_to_ir(&exported_tscn).expect("parse of exported tscn must succeed");
+        let roundtrip_ir =
+            parse_tscn_to_ir(&exported_tscn).expect("parse of exported tscn must succeed");
         assert_eq!(roundtrip_ir.name, ir.name);
         assert_eq!(roundtrip_ir.nodes.len(), ir.nodes.len());
         assert_eq!(roundtrip_ir.connections.len(), ir.connections.len());
     }
 }
-

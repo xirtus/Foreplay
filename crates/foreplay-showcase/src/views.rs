@@ -10,6 +10,105 @@ fn v(name: &str, eye: Vec3, target: Vec3, fov: f32, shadow_center: Vec3, shadow_
 
 pub fn all(lay: &Layout) -> Vec<View> {
     let mut out = Vec::new();
+    // 44. the railway: both stations, the viaduct from the beach, from the sea and from above
+    if let Some(r) = &lay.railway {
+        let at = |x: f32, y: f32, s: f32| crate::railway::place(&r.line, x, y, s);
+        for (k, st) in r.stations.iter().enumerate() {
+            let m = st.middle();
+            out.push(v(["44_railway_surf_station", "44b_railway_east_station"][k], at(-9.5, 3.4, m - 38.0), at(-3.0, 2.0, m), 62.0, at(0.0, 0.0, m), 70.0));
+            out.push(v(["44c_railway_surf_platform", "44d_railway_east_platform"][k], at(-3.0, 2.55, m - 30.0), at(-3.6, 2.4, m), 66.0, at(0.0, 0.0, m), 60.0));
+        }
+        let a = r.arches[0];
+        let q = a[0] + 260.0;
+        out.push(v("44e_railway_viaduct", at(38.0, -3.0, q - 60.0), at(0.0, -2.0, q + 20.0), 58.0, at(0.0, 0.0, q), 160.0));
+        out.push(v("44f_railway_on_arches", at(-1.0, 3.2, q), at(0.0, 0.6, q + 60.0), 62.0, at(0.0, 0.0, q + 30.0), 90.0));
+        let long = r.line.len();
+        out.push(v("44g_railway_round_the_coast", at(90.0, 70.0, long * 0.93), at(0.0, 0.0, long * 0.98), 60.0, at(0.0, 0.0, long * 0.97), 300.0));
+    }
+    // 40. the limestone cave: before its mouth, looking back out, the hall and its dripstone
+    {
+        let foot = lay.h(lay.cave.foot.x, lay.cave.foot.y);
+        let at = |s: f32, side: f32, y: f32| {
+            let q = lay.cave.at(s, side);
+            Vec3::new(q.x, foot + y, q.y)
+        };
+        for (name, eye, to, fov) in [
+            ("40_cave_mouth", at(-13.0, 3.0, 2.2), at(2.0, 0.0, 2.2), 60.0),
+            ("40b_cave_way_out", at(9.0, 0.6, 1.1), at(-6.0, 0.0, 1.6), 66.0),
+            ("40c_cave_hall", at(20.5, -3.6, -0.6), at(32.0, 3.0, 0.2), 74.0),
+            ("40d_cave_pool", at(35.0, -3.0, -0.5), at(26.0, 3.5, 0.3), 70.0),
+            ("40e_cave_ceiling", at(26.0, -4.4, -0.7), at(31.5, 1.0, 3.6), 60.0),
+        ] {
+            out.push(v(name, eye, to, fov, at(0.0, 0.0, 0.0), 60.0));
+        }
+    }
+    // 43. the mine: before its mouth, along the track, a blasted stretch, the chamber, the way out
+    if lay.mine.is_some() {
+        let mine = crate::cave::IslandCave::get(lay, crate::cave::Which::Mine);
+        // eye height over the floor, at a share of a route
+        let at = |route: usize, run: f32, up: f32| {
+            let r = &mine.spec.routes[route];
+            let mut left = run;
+            for w in r.windows(2) {
+                let d = w[0].at.distance(w[1].at);
+                if left <= d {
+                    return w[0].at.lerp(w[1].at, left / d) + Vec3::Y * up;
+                }
+                left -= d;
+            }
+            r[r.len() - 1].at + Vec3::Y * up
+        };
+        let room = &mine.spec.rooms[0];
+        let [a, b] = lay.mine.unwrap();
+        let before = |s: &crate::cave::Site, back: f32, side: f32, up: f32| {
+            let q = s.at(-back, side);
+            let front = s.at(-3.0, 0.0);
+            Vec3::new(q.x, lay.h(front.x, front.y) + up, q.y)
+        };
+        for (name, eye, to, fov) in [
+            ("43_mine_mouth", before(&a, 13.0, 1.2, 1.9), before(&a, 0.0, 0.0, 1.7), 60.0),
+            ("43b_mine_track", at(0, 9.0, 1.6), at(0, 19.0, 1.2), 70.0),
+            ("43c_mine_deep", at(0, 27.0, 1.6), at(0, 38.0, 1.2), 70.0),
+            ("43d_mine_turn_off", at(0, 37.5, 1.65), at(1, 7.0, 1.2), 74.0),
+            ("43e_mine_chamber", at(1, 16.5, 1.65), room.at + Vec3::Y * 1.3, 78.0),
+            ("43f_mine_far_half", at(0, 62.0, 1.6), at(0, 74.0, 1.2), 70.0),
+            ("43g_mine_way_out", at(0, 84.0, 1.55), at(0, 95.0, 1.4), 66.0),
+            ("43h_mine_far_mouth", before(&b, 8.5, -1.2, 1.9), before(&b, 0.0, 0.0, 1.7), 60.0),
+        ] {
+            out.push(v(name, eye, to, fov, before(&a, 0.0, 0.0, 0.0).lerp(before(&b, 0.0, 0.0, 0.0), if name > "43g" { 1.0 } else { 0.0 }), 60.0));
+        }
+    }
+    // 41. TerrainForge land (`wild.rs`): down the longest bike trail, over it, and along a dirt road
+    if let Some(t) = lay.trails.iter().filter(|t| t.len() > 60).max_by_key(|t| t.len()) {
+        let up = |p: Vec3, y: f32| p + Vec3::Y * y;
+        let mid = t[t.len() / 2];
+        out.push(v("41_trail", up(t[2], 1.8), up(t[16], 0.4), 70.0, t[16], 60.0));
+        out.push(v("41b_trails_above", mid + Vec3::new(30.0, 34.0, 58.0), mid, 60.0, mid, 120.0));
+        if let Some(r) = lay.roads.last().filter(|r| r.pts.len() > 9) {
+            out.push(v("41c_dirt_road", up(r.pts[1], 1.8), up(r.pts[8], 0.4), 70.0, r.pts[8], 60.0));
+        }
+    }
+    // 42. ledges to climb (`ledge.rs`): the escarpment, a flight of them close up, a smaller wall
+    if !lay.shelves.is_empty() {
+        if let Some(c) = lay.cliff.column(-175.0) {
+            let foot = Vec3::new(c.x, c.h_bot, c.z_bot);
+            out.push(v("42_cliff_ledges", foot + Vec3::new(26.0, 9.0, 40.0), foot + Vec3::new(-6.0, 19.0, -8.0), 62.0, foot, 90.0));
+        }
+        let near = |a: Vec3, b: Vec3| a.distance_squared(b);
+        if let Some(s) = lay.shelves.iter().filter(|s| s.cliff).min_by(|a, b| near(a.stand(), Vec3::new(-190.0, 34.0, -30.0)).total_cmp(&near(b.stand(), Vec3::new(-190.0, 34.0, -30.0)))) {
+            let m = s.stand();
+            out.push(v("42b_ledge_close", m + Vec3::new(5.0, 2.6, 6.5), m + Vec3::new(-2.0, 1.0, 0.0), 66.0, m, 30.0));
+        }
+        let walls: Vec<Vec3> = lay.shelves.iter().filter(|s| !s.cliff).map(|s| s.stand()).collect();
+        let crowd = |m: &Vec3| walls.iter().filter(|q| near(*m, **q) < 150.0).count();
+        if let Some(m) = walls.iter().step_by(5).filter(|m| m.x > 100.0 || m.z > 100.0).max_by_key(|m| crowd(m)) {
+            let e = 3.0;
+            let down = -Vec3::new(lay.h(m.x + e, m.z) - lay.h(m.x - e, m.z), 0.0, lay.h(m.x, m.z + e) - lay.h(m.x, m.z - e)).normalize_or_zero();
+            let eye = *m + down * 13.0;
+            let eye = eye.with_y((lay.h(eye.x, eye.z) + 2.0).max(m.y + 1.0));
+            out.push(v("42c_wall_ledges", eye, *m, 66.0, *m, 50.0));
+        }
+    }
     let c = Vec3::new(0.0, 20.0, 0.0);
     // 1. hero aerial from the south-south-east, tunnel ring and domes in view (concept 05)
     out.push(v("01_aerial_hero", Vec3::new(260.0, 520.0, 1050.0), Vec3::new(-20.0, 0.0, 20.0), 50.0, c, 760.0));
@@ -25,6 +124,10 @@ pub fn all(lay: &Layout) -> Vec<View> {
     out.push(v("03c_falls_lip", lip + Vec3::new(9.0, -3.0, 21.0), lip + Vec3::new(-1.0, -4.0, 0.0), 60.0, pool, 120.0));
     out.push(v("03d_falls_foot", pool + Vec3::new(-11.0, 1.6, 2.0), Vec3::new(lip.x + 2.0, 13.0, lip.z + 6.0), 68.0, pool, 120.0));
     out.push(v("03e_falls_profile", Vec3::new(lip.x - 40.0, 26.0, lip.z + 26.0), Vec3::new(lip.x - 14.0, 25.0, lip.z + 2.0), 60.0, pool, 150.0));
+    // through a long lens from the foot, to see single drops in the air
+    let foot = pool + Vec3::new(-11.0, 1.6, 2.0);
+    let ahead = (Vec3::new(lip.x + 2.0, 13.0, lip.z + 6.0) - foot).normalize();
+    out.push(v("03f_falls_drops", foot, foot + (ahead + ahead.cross(Vec3::Y).normalize() * 0.72) * 20.0, 15.0, pool, 120.0));
     // 4. town from a low aerial, plaza and church
     let t = lay.town.plaza;
     out.push(v("04_town_aerial", t + Vec3::new(150.0, 95.0, 175.0), t + Vec3::new(0.0, 5.0, 0.0), 50.0, t, 190.0));
@@ -369,6 +472,9 @@ fn grass_views(lay: &Layout, out: &mut Vec<View>) {
         let e = ground(p - dir * 7.0) + Vec3::new(0.0, 1.6, 0.0);
         let t = ground(p + dir * 9.0) + Vec3::new(0.0, 1.2, 0.0);
         out.push(v("23_grass_forest_edge", e, t, 66.0, ground(p + dir * 2.0), 60.0));
+        // further in, looking down at what lies on the ground
+        let q = p + dir * 9.0;
+        out.push(v("23b_forest_floor", ground(q) + Vec3::new(0.0, 1.5, 0.0), ground(q + dir * 3.2), 62.0, ground(q + dir * 2.0), 40.0));
     }
     if let Some((_, p, up)) = best[3] {
         let e = ground(p - up * 45.0) + Vec3::new(0.0, 22.0, 0.0);

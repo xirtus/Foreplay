@@ -2,13 +2,26 @@
 //! lockstep netcode, zero-panic binary serialization, jitter buffer interpolation,
 //! and zero-port-forwarding invite relay + spatial interest filtering.
 
+pub mod causal_delta_sync;
+pub mod godot_multiplayer;
 pub mod harbor_match;
 pub mod iris_quantized;
 pub mod relay;
 pub mod repgraph_netprediction;
 pub mod shard_handoff;
 pub mod survival_server;
+pub mod udp_transport;
 
+pub use causal_delta_sync::*;
+
+pub use godot_multiplayer::{
+    MAX_RPC_ARGS, MAX_SYNC_PROPERTIES, MultiplayerError, MultiplayerSpawner,
+    MultiplayerSynchronizer, NetObjectId, PropertyQuantization, ReplicatedPropertyConfig,
+    ReplicationMode, RpcConfig, RpcDelivery, RpcMode, RpcObjectEntry, RpcPacket, RpcRouter,
+    RpcTransferMode, RpcValidator, SERVER_PEER_ID, SceneMultiplayer, SceneReplicationConfig,
+    SpawnLifecycleHook, SpawnableSceneEntry, SpawnedNetEntity, SpawnerEvent, SyncApplyReceipt,
+    SyncTransmission, TARGET_PEER_BROADCAST, VisibilityFilter,
+};
 pub use iris_quantized::*;
 pub use relay::{
     BitsetIndexIter, BitsetSpatialInterest, BitsetVisibilityDelta, ChunkCoord, INVITE_CODE_LEN,
@@ -20,10 +33,15 @@ pub use survival_server::{
     SURVIVAL_FLAG_ENTERED, SURVIVAL_FLAG_PROJECTILE, SurvivalServerConfig, SurvivalTickReceipt,
     SurvivalTickServer,
 };
+pub use udp_transport::{
+    UdpConnectionStatus, UdpMultiplayerPeer, UdpPeerEvent, UdpPeerRole, UdpPeerStats,
+    UdpPollSummary, UdpReceivedPacket, UdpScenePollReport, UdpTransportConfig, UdpTransportError,
+    call_and_send_rpc,
+};
 
+use foreplay_ir::NodeId;
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
-use foreplay_ir::NodeId;
 
 /// Maximum simultaneous player limit in a classic lobby session.
 pub const MAX_PLAYERS: usize = 8;
@@ -66,8 +84,12 @@ impl fmt::Display for ReplayNetError {
             Self::InvalidMagic => write!(f, "Invalid replay frame header magic"),
             Self::UnsupportedVersion(v) => write!(f, "Unsupported replay protocol version: {v}"),
             Self::InvalidNodeGeneration => write!(f, "NodeId generation must be non-zero"),
-            Self::NonFiniteFloat => write!(f, "Replay frame rejected non-finite float (NaN or Inf)"),
-            Self::InvalidRotationQuaternion => write!(f, "Replay quaternion is degenerate or zero-length"),
+            Self::NonFiniteFloat => {
+                write!(f, "Replay frame rejected non-finite float (NaN or Inf)")
+            }
+            Self::InvalidRotationQuaternion => {
+                write!(f, "Replay quaternion is degenerate or zero-length")
+            }
         }
     }
 }
@@ -121,13 +143,13 @@ impl CompactReplayFrame {
         }
 
         let tick = u64::from_le_bytes([
-            bytes[6], bytes[7], bytes[8], bytes[9],
-            bytes[10], bytes[11], bytes[12], bytes[13],
+            bytes[6], bytes[7], bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13],
         ]);
 
         let node_index = u32::from_le_bytes([bytes[14], bytes[15], bytes[16], bytes[17]]);
         let node_gen = u32::from_le_bytes([bytes[18], bytes[19], bytes[20], bytes[21]]);
-        let entity = NodeId::new(node_index, node_gen).ok_or(ReplayNetError::InvalidNodeGeneration)?;
+        let entity =
+            NodeId::new(node_index, node_gen).ok_or(ReplayNetError::InvalidNodeGeneration)?;
 
         let mut offset = 22;
         let mut read_f32 = || {
@@ -149,7 +171,8 @@ impl CompactReplayFrame {
         let quat = [read_f32()?, read_f32()?, read_f32()?, read_f32()?];
         let vel = [read_f32()?, read_f32()?, read_f32()?];
 
-        let quat_len_sq = quat[0] * quat[0] + quat[1] * quat[1] + quat[2] * quat[2] + quat[3] * quat[3];
+        let quat_len_sq =
+            quat[0] * quat[0] + quat[1] * quat[1] + quat[2] * quat[2] + quat[3] * quat[3];
         if quat_len_sq <= 1e-7 {
             return Err(ReplayNetError::InvalidRotationQuaternion);
         }
@@ -174,11 +197,7 @@ fn pack_i10(val: i32) -> u32 {
 #[inline]
 const fn unpack_i10(bits: u32) -> i32 {
     let raw = (bits & 0x3FF) as i32;
-    if raw >= 512 {
-        raw - 1024
-    } else {
-        raw
-    }
+    if raw >= 512 { raw - 1024 } else { raw }
 }
 
 /// 18-byte bitpacked delta wire frame for 1,000 Hz high-concurrency survival replication.
@@ -405,7 +424,9 @@ impl ReplayInterpolationBuffer {
         if let Some(pos) = entry.iter().position(|f| f.tick == frame.tick) {
             entry[pos] = frame;
         } else {
-            let idx = entry.binary_search_by_key(&frame.tick, |f| f.tick).unwrap_or_else(|i| i);
+            let idx = entry
+                .binary_search_by_key(&frame.tick, |f| f.tick)
+                .unwrap_or_else(|i| i);
             entry.insert(idx, frame);
         }
 
@@ -503,7 +524,10 @@ impl<I: Clone + fmt::Debug> DeterministicLockstepBuffer<I> {
 
     /// Record a player's input command for a frame tick.
     pub fn record_input(&mut self, tick: u64, player_id: u8, input: I) {
-        self.inputs.entry(tick).or_default().insert(player_id, input);
+        self.inputs
+            .entry(tick)
+            .or_default()
+            .insert(player_id, input);
 
         if let Some(cutoff) = self.confirmed_tick.checked_sub(self.max_history as u64) {
             self.inputs.retain(|&t, _| t >= cutoff);
@@ -520,7 +544,9 @@ impl<I: Clone + fmt::Debug> DeterministicLockstepBuffer<I> {
     #[must_use]
     pub fn is_tick_complete(&self, tick: u64, expected_players: &[u8]) -> bool {
         if let Some(tick_inputs) = self.inputs.get(&tick) {
-            expected_players.iter().all(|id| tick_inputs.contains_key(id))
+            expected_players
+                .iter()
+                .all(|id| tick_inputs.contains_key(id))
         } else {
             false
         }
@@ -716,7 +742,10 @@ impl LobbySession {
     /// Number of active skaters (non-spectators).
     #[must_use]
     pub fn active_skater_count(&self) -> usize {
-        self.players.iter().filter(|p| p.role == PlayerRole::ActiveSkater).count()
+        self.players
+            .iter()
+            .filter(|p| p.role == PlayerRole::ActiveSkater)
+            .count()
     }
 
     /// Total connected players and spectators.
@@ -800,7 +829,12 @@ mod tests {
             tick: 1337,
             entity: NodeId::new(42, 3).unwrap(),
             position: [1.25, -2.5, 3.75],
-            rotation_quat: [0.0, std::f32::consts::FRAC_1_SQRT_2, 0.0, std::f32::consts::FRAC_1_SQRT_2],
+            rotation_quat: [
+                0.0,
+                std::f32::consts::FRAC_1_SQRT_2,
+                0.0,
+                std::f32::consts::FRAC_1_SQRT_2,
+            ],
             linear_velocity: [10.0, 0.0, -5.0],
         };
 
@@ -826,13 +860,19 @@ mod tests {
         };
 
         let encoded = frame.encode_bytes();
-        assert_eq!(CompactReplayFrame::decode_bytes(&encoded), Err(ReplayNetError::NonFiniteFloat));
+        assert_eq!(
+            CompactReplayFrame::decode_bytes(&encoded),
+            Err(ReplayNetError::NonFiniteFloat)
+        );
 
         // Zero-length quaternion
         frame.position = [0.0, 0.0, 0.0];
         frame.rotation_quat = [0.0, 0.0, 0.0, 0.0];
         let enc2 = frame.encode_bytes();
-        assert_eq!(CompactReplayFrame::decode_bytes(&enc2), Err(ReplayNetError::InvalidRotationQuaternion));
+        assert_eq!(
+            CompactReplayFrame::decode_bytes(&enc2),
+            Err(ReplayNetError::InvalidRotationQuaternion)
+        );
     }
 
     #[test]
@@ -859,7 +899,9 @@ mod tests {
         });
 
         // Sample at halfway tick 15.0
-        let sample = buffer.sample_at_tick(id, 15.0).expect("interpolated sample");
+        let sample = buffer
+            .sample_at_tick(id, 15.0)
+            .expect("interpolated sample");
         assert_eq!(sample.tick, 15);
         assert!((sample.position[0] - 5.0).abs() < 1e-4);
         assert!((sample.position[1] - 0.0).abs() < 1e-4);
@@ -871,9 +913,15 @@ mod tests {
         let mut lobby = LobbySession::new("SanVanelonaPark".into(), 60);
         assert_eq!(lobby.state(), LobbyState::WaitingForPlayers);
 
-        let p1 = lobby.add_player("SkaterOne".into(), PlayerRole::ActiveSkater).unwrap();
-        let _p2 = lobby.add_player("SkaterTwo".into(), PlayerRole::ActiveSkater).unwrap();
-        let p3 = lobby.add_player("GhostCam".into(), PlayerRole::SpectatorGhost).unwrap();
+        let p1 = lobby
+            .add_player("SkaterOne".into(), PlayerRole::ActiveSkater)
+            .unwrap();
+        let _p2 = lobby
+            .add_player("SkaterTwo".into(), PlayerRole::ActiveSkater)
+            .unwrap();
+        let p3 = lobby
+            .add_player("GhostCam".into(), PlayerRole::SpectatorGhost)
+            .unwrap();
 
         assert_eq!(lobby.total_players(), 3);
         assert_eq!(lobby.active_skater_count(), 2);

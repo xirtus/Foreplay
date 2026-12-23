@@ -14,7 +14,9 @@ use egui::{
 };
 
 /// Active editor theme preset.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize, Hash)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize, Hash,
+)]
 pub enum EditorThemePreset {
     #[default]
     SexOsDarkGlass,

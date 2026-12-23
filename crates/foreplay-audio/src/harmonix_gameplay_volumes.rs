@@ -32,11 +32,7 @@ const MICROS_PER_MINUTE: f64 = 60_000_000.0;
 
 #[inline]
 fn sanitize_f32(val: f32, fallback: f32) -> f32 {
-    if val.is_finite() {
-        val
-    } else {
-        fallback
-    }
+    if val.is_finite() { val } else { fallback }
 }
 
 #[inline]
@@ -73,7 +69,9 @@ pub enum HarmonixError {
     InvalidBpm(f64),
     #[error("invalid tempo ramp range: start_tick {start_tick} >= end_tick {end_tick}")]
     InvalidRampRange { start_tick: u64, end_tick: u64 },
-    #[error("tempo ramp ending at tick {ramp_end_tick} overlaps subsequent event at tick {next_tick}")]
+    #[error(
+        "tempo ramp ending at tick {ramp_end_tick} overlaps subsequent event at tick {next_tick}"
+    )]
     OverlappingTempoRamp { ramp_end_tick: u64, next_tick: u64 },
     #[error("conductor tempo track requires an initial tempo event at tick 0")]
     MissingInitialTempo,
@@ -345,8 +343,7 @@ impl TempoSegment {
         let r = slope * u / self.start_bpm;
         if r.abs() < 1e-9 {
             self.start_us
-                + u * MICROS_PER_MINUTE / (ppq_f * self.start_bpm)
-                    * (1.0 - 0.5 * r + (r * r) / 3.0)
+                + u * MICROS_PER_MINUTE / (ppq_f * self.start_bpm) * (1.0 - 0.5 * r + (r * r) / 3.0)
         } else {
             self.start_us + (MICROS_PER_MINUTE / (ppq_f * slope)) * r.ln_1p()
         }
@@ -671,7 +668,9 @@ impl HarmonixSongMap {
 
     fn tempo_segment_for_micros(&self, micros: f64) -> &TempoSegment {
         let clamped = micros.max(0.0);
-        let idx = self.tempo_segments.partition_point(|s| s.start_us <= clamped);
+        let idx = self
+            .tempo_segments
+            .partition_point(|s| s.start_us <= clamped);
         &self.tempo_segments[idx.saturating_sub(1)]
     }
 
@@ -756,11 +755,7 @@ impl HarmonixSongMap {
     /// Query instantaneous tempo (BPM) at `tick`.
     #[must_use]
     pub fn bpm_at_tick(&self, tick: f64) -> f64 {
-        let clamped = if tick.is_finite() {
-            tick.max(0.0)
-        } else {
-            0.0
-        };
+        let clamped = if tick.is_finite() { tick.max(0.0) } else { 0.0 };
         self.tempo_segment_for_tick(clamped).bpm_at_tick(clamped)
     }
 
@@ -1238,8 +1233,8 @@ pub fn evaluate_listener_room_acoustics(
                 })
                 .map(|p| p.effective_coupling(pos))
                 .fold(0.0_f32, f32::max);
-            let base_int_lpf =
-                sanitize_f32(nearest_room.interior_lpf_hz, 1_200.0).clamp(MIN_ROOM_LPF_HZ, MAX_OPEN_LPF_HZ);
+            let base_int_lpf = sanitize_f32(nearest_room.interior_lpf_hz, 1_200.0)
+                .clamp(MIN_ROOM_LPF_HZ, MAX_OPEN_LPF_HZ);
             let base_int_gain = sanitize_f32(nearest_room.interior_gain, 0.35).clamp(0.0, 1.0);
             out.interior_lpf_hz = log_lerp_hz(base_int_lpf, MAX_OPEN_LPF_HZ, portal_open);
             out.interior_gain = lerp_f32(base_int_gain, 1.0, portal_open);
@@ -1376,8 +1371,10 @@ mod tests {
         // Bar 1 (4/4) at 120 BPM = 4 beats = 3840 ticks = 2.0 s = 2_000_000 us = 96_000 samples @ 48 kHz.
         // At tick 3840 (Bar 2, Beat 1): shift to 160 BPM AND 7/8 time signature!
         let mut map = HarmonixSongMap::new(48_000, HARMONIX_PPQ, 120.0, (4, 4)).unwrap();
-        map.add_tempo_event(TempoChangeEvent::step(3840, 160.0)).unwrap();
-        map.add_time_signature_event(TimeSignatureEvent::new(3840, 7, 8)).unwrap();
+        map.add_tempo_event(TempoChangeEvent::step(3840, 160.0))
+            .unwrap();
+        map.add_time_signature_event(TimeSignatureEvent::new(3840, 7, 8))
+            .unwrap();
 
         assert!((map.tick_to_micros(3840.0) - 2_000_000.0).abs() < 1e-6);
         assert_eq!(map.tick_to_sample_u64(3840.0), 96_000);
@@ -1455,8 +1452,10 @@ mod tests {
         // At 48 kHz: 120 BPM => 24000 samples/beat, 6000 samples/16th, 96000 samples/bar (4/4).
         // At tick 3840 (sample 96_000): jump to 160 BPM (18000 samples/beat, 4500 samples/16th) & 7/8!
         let mut map = HarmonixSongMap::new(48_000, HARMONIX_PPQ, 120.0, (4, 4)).unwrap();
-        map.add_tempo_event(TempoChangeEvent::step(3840, 160.0)).unwrap();
-        map.add_time_signature_event(TimeSignatureEvent::new(3840, 7, 8)).unwrap();
+        map.add_tempo_event(TempoChangeEvent::step(3840, 160.0))
+            .unwrap();
+        map.add_time_signature_event(TimeSignatureEvent::new(3840, 7, 8))
+            .unwrap();
 
         // Inside Bar 1 at sample 1000:
         assert_eq!(
@@ -1515,7 +1514,9 @@ mod tests {
 
         // With +45 ms Bluetooth/display latency calibration: pressing at 1045 ms aligns to 0 ms Perfect!
         let calibrated = judge_rhythm_input(1045.0, 1000.0, 45.0);
-        assert!(matches!(calibrated, RhythmHitJudgment::Perfect { offset_ms } if offset_ms.abs() < 1e-9));
+        assert!(
+            matches!(calibrated, RhythmHitJudgment::Perfect { offset_ms } if offset_ms.abs() < 1e-9)
+        );
         assert!(calibrated.is_hit());
         assert_eq!(calibrated.score_multiplier(), 1.0);
     }
@@ -1676,12 +1677,13 @@ mod tests {
         wet_cavern.reverb_wet_mix = 0.90;
         wet_cavern.exterior_lpf_hz = 12_000.0;
 
-        let door = AcousticPortalOpening::new(1, 1, Some(2), Vec3::ZERO, 1.0)
-            .with_proximity_radius(8.0);
+        let door =
+            AcousticPortalOpening::new(1, 1, Some(2), Vec3::ZERO, 1.0).with_proximity_radius(8.0);
         let rooms = [dry_hall, wet_cavern];
 
         // Standing right at doorway (0,0,0) -> full coupling blends dry hall reverb up toward cavern
-        let near_door = evaluate_listener_room_acoustics(Vec3::new(-0.5, 0.0, 0.0), &rooms, &[door]);
+        let near_door =
+            evaluate_listener_room_acoustics(Vec3::new(-0.5, 0.0, 0.0), &rooms, &[door]);
         // Standing far from doorway (-7.5,0,0) -> weak coupling keeps dry hall dry
         let far_from_door =
             evaluate_listener_room_acoustics(Vec3::new(-7.5, 0.0, 0.0), &rooms, &[door]);

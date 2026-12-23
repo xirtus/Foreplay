@@ -152,7 +152,8 @@ impl WaterfallCliffSite {
         let drop_h = drop_height_m.max(1.0);
         let width = cascade_width_m.max(0.5);
         let exit_v = lip_exit_speed_mps.clamp(0.5, 25.0);
-        let outward_dir = v3_normalize([outward_dir_xz[0], 0.0, outward_dir_xz[2]], [0.0, 0.0, 1.0]);
+        let outward_dir =
+            v3_normalize([outward_dir_xz[0], 0.0, outward_dir_xz[2]], [0.0, 0.0, 1.0]);
         let g = DEFAULT_GRAVITY_MPS2;
         let fall_t = (2.0 * drop_h / g).sqrt();
         let horiz_throw = exit_v * fall_t;
@@ -600,7 +601,8 @@ impl WaterfallCascadeMesh {
 
                 let edge_aeration = s.abs().powf(1.6) * 0.45;
                 let drop_aeration = smoothstep(0.08, 0.85, v) * 0.65;
-                let foam_weight = (0.18 + edge_aeration + drop_aeration + 0.25 * surge).clamp(0.0, 1.0);
+                let foam_weight =
+                    (0.18 + edge_aeration + drop_aeration + 0.25 * surge).clamp(0.0, 1.0);
 
                 vertices.push(WaterfallVertex {
                     position: pos,
@@ -782,7 +784,11 @@ impl WaterfallCascadeMesh {
                 ];
                 particles.push(WaterfallParticle {
                     position: pos,
-                    velocity: [dir_x * radial_v, lift_v * (1.0 - 0.4 * age_norm), dir_z * radial_v],
+                    velocity: [
+                        dir_x * radial_v,
+                        lift_v * (1.0 - 0.4 * age_norm),
+                        dir_z * radial_v,
+                    ],
                     size_m: (1.6 + 3.4 * age_norm) * (1.0 + 0.45 * surge),
                     alpha: life_alpha * (0.30 + 0.25 * surge),
                     tint_rgba: [0.84, 0.95, 0.96, 1.0],
@@ -949,19 +955,19 @@ impl WaterfallGorgeGeometry {
         let mut props = Vec::with_capacity(38);
 
         let push_box_local = |props: &mut Vec<GorgePropBox>,
-                                  label: &'static str,
-                                  kind: GorgePropKind,
-                                  u_center: f32,
-                                  y_min: f32,
-                                  y_max: f32,
-                                  w_center: f32,
-                                  hx: f32,
-                                  hz: f32,
-                                  yaw_rad: f32,
-                                  pitch_rad: f32,
-                                  color_rgba: [f32; 4],
-                                  roughness: f32,
-                                  emissive_strength: f32| {
+                              label: &'static str,
+                              kind: GorgePropKind,
+                              u_center: f32,
+                              y_min: f32,
+                              y_max: f32,
+                              w_center: f32,
+                              hx: f32,
+                              hz: f32,
+                              yaw_rad: f32,
+                              pitch_rad: f32,
+                              color_rgba: [f32; 4],
+                              roughness: f32,
+                              emissive_strength: f32| {
             let hy = ((y_max - y_min) * 0.5).max(0.04);
             let y_center = (y_min + y_max) * 0.5;
             props.push(GorgePropBox {
@@ -1434,8 +1440,22 @@ impl WaterfallGorgeGeometry {
         // --------------------------------------------------------------------
         let fall_t = site.fall_duration_s();
         let tier_specs = [
-            ("Upper Waterfall Shatter Ledge", 0.38_f32, -0.22_f32, 0.46_f32, 1.05_f32, 0.14_f32),
-            ("Lower Waterfall Shatter Ledge", 0.71_f32, 0.24_f32, 0.54_f32, 1.35_f32, 0.16_f32),
+            (
+                "Upper Waterfall Shatter Ledge",
+                0.38_f32,
+                -0.22_f32,
+                0.46_f32,
+                1.05_f32,
+                0.14_f32,
+            ),
+            (
+                "Lower Waterfall Shatter Ledge",
+                0.71_f32,
+                0.24_f32,
+                0.54_f32,
+                1.35_f32,
+                0.16_f32,
+            ),
         ];
         for (label, frac, lat_frac, width_frac, thickness, pitch) in tier_specs {
             let t = frac * fall_t;
@@ -1444,7 +1464,7 @@ impl WaterfallGorgeGeometry {
             let ledge_w_c = (-0.35 + ledge_w_tip) * 0.5;
             let ledge_hz = ((ledge_w_tip - (-0.35)) * 0.5).max(0.6);
             push_box_local(
-            &mut props,
+                &mut props,
                 label,
                 GorgePropKind::RockLedge,
                 lat_frac * half_w,
@@ -1640,7 +1660,10 @@ mod tests {
         let flood = FloodPulseState::default();
         let mesh = WaterfallCascadeMesh::generate(&site, &flood, 20, 8);
 
-        assert!(!mesh.vertices.is_empty(), "waterfall mesh must have vertices");
+        assert!(
+            !mesh.vertices.is_empty(),
+            "waterfall mesh must have vertices"
+        );
         assert!(!mesh.indices.is_empty(), "waterfall mesh must have indices");
         assert_eq!(mesh.indices.len() % 3, 0, "indices must form triangles");
         assert!(
@@ -1767,7 +1790,8 @@ mod tests {
         assert!(v3_dot(launch.right, launch.up).abs() < 1e-4);
 
         // Forward direction must align horizontally with outward cliff direction over the plunge pool
-        let horiz_dot = launch.forward[0] * site.outward_dir[0] + launch.forward[2] * site.outward_dir[2];
+        let horiz_dot =
+            launch.forward[0] * site.outward_dir[0] + launch.forward[2] * site.outward_dir[2];
         assert!(
             horiz_dot > 0.9,
             "Wingsuit launch must face outward over the waterfall & bay, got horiz_dot={horiz_dot}"
@@ -1803,7 +1827,10 @@ mod tests {
             Some(stand[1]),
             "overlook_stand_pos() must rest directly on solid cliff overlook floor"
         );
-        assert_eq!(gorge.cliff_floor_height_at(stand[0], stand[2]), Some(stand[1]));
+        assert_eq!(
+            gorge.cliff_floor_height_at(stand[0], stand[2]),
+            Some(stand[1])
+        );
 
         // Nearby walking margin around `overlook_stand_pos` must also stay supported.
         let right = site.lateral_right();
@@ -1825,8 +1852,12 @@ mod tests {
         // Approach ramp slopes monotonically up to the overlook platform, and spillway bed is supported.
         let ramp_low = site.local_to_world(site.cascade_width_m * 0.5 + 3.25, 0.0, -22.5);
         let ramp_mid = site.local_to_world(site.cascade_width_m * 0.5 + 3.25, 0.0, -18.0);
-        let ramp_h_low = site.cliff_floor_height_at(ramp_low[0], ramp_low[2]).unwrap();
-        let ramp_h_mid = site.cliff_floor_height_at(ramp_mid[0], ramp_mid[2]).unwrap();
+        let ramp_h_low = site
+            .cliff_floor_height_at(ramp_low[0], ramp_low[2])
+            .unwrap();
+        let ramp_h_mid = site
+            .cliff_floor_height_at(ramp_mid[0], ramp_mid[2])
+            .unwrap();
         assert!(
             ramp_h_low < ramp_h_mid && ramp_h_mid < stand[1],
             "Approach ramp must ascend smoothly: low={ramp_h_low}, mid={ramp_h_mid}, top={}",
@@ -1861,7 +1892,11 @@ mod tests {
 
         let view_xz = v3_normalize([yaw_rad.sin(), 0.0, -yaw_rad.cos()], [0.0, 0.0, 1.0]);
         let to_lip_xz = v3_normalize(
-            [site.cliff_lip_pos[0] - stand[0], 0.0, site.cliff_lip_pos[2] - stand[2]],
+            [
+                site.cliff_lip_pos[0] - stand[0],
+                0.0,
+                site.cliff_lip_pos[2] - stand[2],
+            ],
             [0.0, 0.0, 1.0],
         );
         let to_plunge_xz = v3_normalize(
@@ -1910,7 +1945,11 @@ mod tests {
 
         for (i, b) in boxes.iter().enumerate() {
             assert!(!b.label.is_empty(), "prop {i} missing label");
-            assert!(v3_is_finite(b.center), "prop {i} ({}) non-finite center", b.label);
+            assert!(
+                v3_is_finite(b.center),
+                "prop {i} ({}) non-finite center",
+                b.label
+            );
             assert!(
                 v3_is_finite(b.half_extents)
                     && b.half_extents[0] > 0.0
@@ -1932,7 +1971,9 @@ mod tests {
                 b.normal
             );
             assert!(
-                b.color_rgba.iter().all(|c| c.is_finite() && (0.0..=1.0).contains(c)),
+                b.color_rgba
+                    .iter()
+                    .all(|c| c.is_finite() && (0.0..=1.0).contains(c)),
                 "prop {i} ({}) invalid color: {:?}",
                 b.label,
                 b.color_rgba

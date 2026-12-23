@@ -25,9 +25,9 @@ mod jetpack;
 mod moves;
 mod water;
 
-use crate::math::{flat, wrap_pi, yaw_fwd2, Digest};
+use crate::math::{Digest, flat, wrap_pi, yaw_fwd2};
 use crate::surf::SurfBoard;
-use crate::{AnimState, AvatarMode, WorldQuery, SIM_DT};
+use crate::{AnimState, AvatarMode, SIM_DT, WorldQuery};
 use bevy_math::{Vec2, Vec3};
 
 pub use flight::Polar;
@@ -62,9 +62,15 @@ pub struct AvatarInput {
 pub enum AvatarEvent {
     Jumped,
     DoubleJumped,
-    Landed { speed: f32 },
-    HardLanding { speed: f32 },
-    Crashed { speed: f32 },
+    Landed {
+        speed: f32,
+    },
+    HardLanding {
+        speed: f32,
+    },
+    Crashed {
+        speed: f32,
+    },
     SlideStart,
     Vaulted,
     ClimbStart,
@@ -75,7 +81,9 @@ pub enum AvatarEvent {
     WingsuitOpen,
     ParachuteOpen,
     Flare,
-    Splash { speed: f32 },
+    Splash {
+        speed: f32,
+    },
     Dived,
     Surfaced,
     OutOfBreath,
@@ -89,7 +97,9 @@ pub enum AvatarEvent {
     DodgeRoll,
     /// Crouch tapped just before a big impact, or touched down from a glide /
     /// canopy: rolled it off, no damage.
-    LandingRoll { speed: f32 },
+    LandingRoll {
+        speed: f32,
+    },
     LedgeCatch,
     WallRunStart,
     WallKick,
@@ -172,12 +182,23 @@ pub enum Traversal {
     None,
     /// Vaulting or mantling: start feet, landing feet, the edge the hands
     /// plant on, progress 0..1, vault or mantle.
-    Mantle { from: Vec3, to: Vec3, edge: Vec3, progress: f32, vault: bool },
+    Mantle {
+        from: Vec3,
+        to: Vec3,
+        edge: Vec3,
+        progress: f32,
+        vault: bool,
+    },
     /// Hanging from a ledge: the edge point straight ahead of the chest and
     /// the outward wall normal.
-    Hang { edge: Vec3, wall_n: Vec2 },
+    Hang {
+        edge: Vec3,
+        wall_n: Vec2,
+    },
     /// Free climbing a wall (hands and feet on the face).
-    Climb { wall_n: Vec2 },
+    Climb {
+        wall_n: Vec2,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -343,7 +364,10 @@ impl Avatar {
     }
 
     pub(crate) fn set_mode(&mut self, m: AvatarMode) {
-        if !matches!(m, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch) {
+        if !matches!(
+            m,
+            AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch
+        ) {
             self.roll = None;
         }
         if self.mode != m {
@@ -430,11 +454,19 @@ impl Avatar {
             jetpack: inp.jetpack && !self.prev.jetpack,
             dodge: inp.dodge && !self.prev.dodge,
         };
-        self.jump_buffer = if pressed.jump { 0.12 } else { (self.jump_buffer - dt).max(0.0) };
+        self.jump_buffer = if pressed.jump {
+            0.12
+        } else {
+            (self.jump_buffer - dt).max(0.0)
+        };
         self.double_tap = (self.double_tap - dt).max(0.0);
         self.slide_cooldown = (self.slide_cooldown - dt).max(0.0);
         self.wall_cooldown = (self.wall_cooldown - dt).max(0.0);
-        self.roll_buffer = if pressed.crouch { moves::ROLL_WINDOW } else { (self.roll_buffer - dt).max(0.0) };
+        self.roll_buffer = if pressed.crouch {
+            moves::ROLL_WINDOW
+        } else {
+            (self.roll_buffer - dt).max(0.0)
+        };
         let before = self.pos;
 
         let mut pressed = pressed;
@@ -447,7 +479,9 @@ impl Avatar {
         match self.mode {
             AvatarMode::Driving | AvatarMode::Skate | AvatarMode::Grind => {}
             AvatarMode::Jetpack => self.step_jetpack(&inp, pressed, world, dt),
-            AvatarMode::Wingsuit | AvatarMode::Parachute => self.step_flight(&inp, pressed, world, dt),
+            AvatarMode::Wingsuit | AvatarMode::Parachute => {
+                self.step_flight(&inp, pressed, world, dt)
+            }
             AvatarMode::Swim | AvatarMode::Dive => self.step_swim(&inp, pressed, world, t, dt),
             AvatarMode::Paddle | AvatarMode::Surf => self.step_board(&inp, pressed, world, t, dt),
             AvatarMode::Wipeout => self.step_wipeout(&inp, world, t, dt),
@@ -461,15 +495,26 @@ impl Avatar {
             self.pos = before;
             self.vel = Vec3::ZERO;
         }
-        if matches!(self.mode, AvatarMode::Air | AvatarMode::Jetpack | AvatarMode::WallRun) {
+        if matches!(
+            self.mode,
+            AvatarMode::Air | AvatarMode::Jetpack | AvatarMode::WallRun
+        ) {
             self.peak_y = self.peak_y.max(self.pos.y);
         }
         // gait phase advances with distance travelled (stride grows with speed)
         let hs = flat(self.vel).length();
         let stride = 1.3 + 0.13 * hs;
-        if self.grounded && matches!(self.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch) {
+        if self.grounded
+            && matches!(
+                self.mode,
+                AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch
+            )
+        {
             self.gait = (self.gait + hs * dt / (2.0 * stride)).fract();
-        } else if matches!(self.mode, AvatarMode::Swim | AvatarMode::Paddle | AvatarMode::Climb) {
+        } else if matches!(
+            self.mode,
+            AvatarMode::Swim | AvatarMode::Paddle | AvatarMode::Climb
+        ) {
             self.gait = (self.gait + dt * (0.6 + hs * 0.3)).fract();
         }
         self.prev = inp;
@@ -494,7 +539,9 @@ impl Avatar {
     #[must_use]
     pub fn anim(&self) -> AnimState {
         let (pos, yaw, lean) = match (&self.board, self.mode) {
-            (Some(b), AvatarMode::Paddle | AvatarMode::Surf) => (b.rider_feet(), b.yaw, Vec2::new(b.roll, b.pitch)),
+            (Some(b), AvatarMode::Paddle | AvatarMode::Surf) => {
+                (b.rider_feet(), b.yaw, Vec2::new(b.roll, b.pitch))
+            }
             _ => (self.pos, self.yaw, self.lean),
         };
         let (action, action_id) = match (self.mantle, self.roll, self.mode) {
@@ -502,7 +549,10 @@ impl Avatar {
             // forward landing roll out of a glide (hero anim action 6)
             (None, Some((t, d)), _) => ((t / d).clamp(0.0, 1.0), 6),
             // 6 = whole-body forward roll (combat uses 1-5)
-            (None, None, AvatarMode::Roll) => ((self.mode_time / self.roll_time.max(1e-3)).clamp(0.0, 1.0), 6),
+            (None, None, AvatarMode::Roll) => (
+                (self.mode_time / self.roll_time.max(1e-3)).clamp(0.0, 1.0),
+                6,
+            ),
             _ => (-1.0, 0),
         };
         AnimState {
@@ -526,15 +576,26 @@ impl Avatar {
     #[must_use]
     pub fn traversal(&self) -> Traversal {
         if let Some(m) = self.mantle {
-            return Traversal::Mantle { from: m.from, to: m.to, edge: m.edge, progress: (m.t / m.dur).clamp(0.0, 1.0), vault: m.vault };
+            return Traversal::Mantle {
+                from: m.from,
+                to: m.to,
+                edge: m.edge,
+                progress: (m.t / m.dur).clamp(0.0, 1.0),
+                vault: m.vault,
+            };
         }
         if self.mode == AvatarMode::Climb {
             if let Some(h) = self.hang {
                 let into = -h.wall_n;
                 let p = self.pos + Vec3::new(into.x, 0.0, into.y) * (self.tuning.radius + 0.08);
-                return Traversal::Hang { edge: Vec3::new(p.x, h.edge_y, p.z), wall_n: h.wall_n };
+                return Traversal::Hang {
+                    edge: Vec3::new(p.x, h.edge_y, p.z),
+                    wall_n: h.wall_n,
+                };
             }
-            return Traversal::Climb { wall_n: self.wall_n };
+            return Traversal::Climb {
+                wall_n: self.wall_n,
+            };
         }
         Traversal::None
     }
@@ -548,7 +609,11 @@ impl Avatar {
     /// Wingsuit glide ratio (L/D) of the last tick, 0 when not flying.
     #[must_use]
     pub fn glide_ratio(&self) -> f32 {
-        if self.mode == AvatarMode::Wingsuit { self.wing.glide_ratio } else { 0.0 }
+        if self.mode == AvatarMode::Wingsuit {
+            self.wing.glide_ratio
+        } else {
+            0.0
+        }
     }
 
     /// FNV digest of the replay-relevant state (determinism tests).

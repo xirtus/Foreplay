@@ -23,7 +23,7 @@
 #![forbid(unsafe_code)]
 
 use crate::crush_collapse::{
-    PartLatchState, VehicleCrushBody, VehiclePartKind, PERIMETER_CRUSH_ZONE_COUNT,
+    PERIMETER_CRUSH_ZONE_COUNT, PartLatchState, VehicleCrushBody, VehiclePartKind,
 };
 use bevy_math::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
@@ -881,11 +881,7 @@ impl VehicleDemolitionRig {
     }
 
     /// Advance the vehicle driving and demolition simulation by `dt` seconds on open flat ground.
-    pub fn step(
-        &mut self,
-        input: VehicleDemolitionInput,
-        dt: f32,
-    ) -> VehicleDemolitionStepOutput {
+    pub fn step(&mut self, input: VehicleDemolitionInput, dt: f32) -> VehicleDemolitionStepOutput {
         self.step_with_barriers(input, dt, &[])
     }
 
@@ -1002,10 +998,10 @@ impl VehicleDemolitionRig {
                 }
             }
         };
-        let front_attached_count = usize::from(self.wheels[0].attached)
-            + usize::from(self.wheels[1].attached);
-        let rear_attached_count = usize::from(self.wheels[2].attached)
-            + usize::from(self.wheels[3].attached);
+        let front_attached_count =
+            usize::from(self.wheels[0].attached) + usize::from(self.wheels[1].attached);
+        let rear_attached_count =
+            usize::from(self.wheels[2].attached) + usize::from(self.wheels[3].attached);
 
         let surface_mu = input.surface.friction_multiplier();
         let rolling_mult = input.surface.rolling_resistance_multiplier();
@@ -1015,8 +1011,10 @@ impl VehicleDemolitionRig {
         let cg_height = 0.52_f32;
         let wheelbase = 2.80_f32;
         let track_width = 1.76_f32;
-        let long_transfer_per_wheel = 0.5 * mass * (self.longitudinal_g * self.gravity) * cg_height / wheelbase;
-        let lat_transfer_per_wheel = 0.5 * mass * (self.lateral_g * self.gravity) * cg_height / track_width;
+        let long_transfer_per_wheel =
+            0.5 * mass * (self.longitudinal_g * self.gravity) * cg_height / wheelbase;
+        let lat_transfer_per_wheel =
+            0.5 * mass * (self.lateral_g * self.gravity) * cg_height / track_width;
 
         let mut grounded_count = 0usize;
         let mut max_tire_smoke = 0.0_f32;
@@ -1104,7 +1102,8 @@ impl VehicleDemolitionRig {
 
             // Attached wheel: progressive spring + asymmetric compression/rebound damping + ARB.
             let travel_ratio = (comp / cfg.max_travel_m.max(1e-3)).clamp(0.0, 1.0);
-            let k_eff = cfg.spring_stiffness * (1.0 + cfg.progressive_rate * travel_ratio * travel_ratio);
+            let k_eff =
+                cfg.spring_stiffness * (1.0 + cfg.progressive_rate * travel_ratio * travel_ratio);
             let bump_stop = if travel_ratio > 0.88 {
                 (travel_ratio - 0.88) * 140_000.0
             } else {
@@ -1210,8 +1209,7 @@ impl VehicleDemolitionRig {
                 // Friction ellipse (combined-slip saturation).
                 let f_long_max = (tire_normal_load * d_long).max(1.0);
                 let f_lat_max = (tire_normal_load * d_lat).max(1.0);
-                let ellipse =
-                    ((f_long / f_long_max).powi(2) + (f_lat / f_lat_max).powi(2)).sqrt();
+                let ellipse = ((f_long / f_long_max).powi(2) + (f_lat / f_lat_max).powi(2)).sqrt();
                 if ellipse > 1.0 {
                     let inv = 1.0 / ellipse;
                     f_long *= inv;
@@ -1219,7 +1217,8 @@ impl VehicleDemolitionRig {
                 }
 
                 // Rolling resistance opposing wheel velocity.
-                let rolling_force = -v_long.clamp(-1.0, 1.0) * 0.015 * rolling_mult * tire_normal_load;
+                let rolling_force =
+                    -v_long.clamp(-1.0, 1.0) * 0.015 * rolling_mult * tire_normal_load;
                 let total_f_long = f_long + rolling_force;
 
                 // Wheel spin integration.
@@ -1256,8 +1255,7 @@ impl VehicleDemolitionRig {
             self.wheels[i].lateral_force_n = f_lat_final;
 
             // Tire smoke and skidmark intensity from combined slip + vertical load.
-            let combined_slip =
-                (slip_ratio_final.abs() * 1.15).hypot(slip_angle_final.abs() * 1.6);
+            let combined_slip = (slip_ratio_final.abs() * 1.15).hypot(slip_angle_final.abs() * 1.6);
             let load_factor = (tire_normal_load / 2_800.0).clamp(0.0, 1.2);
             let speed_gate = (vel_at_contact.length() / 2.5).clamp(0.0, 1.0);
             let skid = ((combined_slip - 0.14) / 0.45 * load_factor * speed_gate).clamp(0.0, 1.0);
@@ -1561,16 +1559,16 @@ impl VehicleDemolitionRig {
 
         // 10 perimeter probe points in vehicle local space (front/rear corners + centers + sides).
         let local_probes = [
-            Vec3::new(0.0, 0.0, hz),    // FrontCenter
-            Vec3::new(-hx, 0.0, hz),    // FrontLeft
-            Vec3::new(hx, 0.0, hz),     // FrontRight
-            Vec3::new(0.0, 0.0, -hz),   // RearCenter
-            Vec3::new(-hx, 0.0, -hz),   // RearLeft
-            Vec3::new(hx, 0.0, -hz),    // RearRight
-            Vec3::new(-hx, 0.0, 0.0),   // SideLeft
-            Vec3::new(hx, 0.0, 0.0),    // SideRight
-            Vec3::new(-hx, -hy, hz),    // Lower FrontLeft
-            Vec3::new(hx, -hy, hz),     // Lower FrontRight
+            Vec3::new(0.0, 0.0, hz),  // FrontCenter
+            Vec3::new(-hx, 0.0, hz),  // FrontLeft
+            Vec3::new(hx, 0.0, hz),   // FrontRight
+            Vec3::new(0.0, 0.0, -hz), // RearCenter
+            Vec3::new(-hx, 0.0, -hz), // RearLeft
+            Vec3::new(hx, 0.0, -hz),  // RearRight
+            Vec3::new(-hx, 0.0, 0.0), // SideLeft
+            Vec3::new(hx, 0.0, 0.0),  // SideRight
+            Vec3::new(-hx, -hy, hz),  // Lower FrontLeft
+            Vec3::new(hx, -hy, hz),   // Lower FrontRight
         ];
 
         let mut any_hit = false;
@@ -1722,15 +1720,8 @@ mod tests {
 
     /// Run a complete 1,200-tick (10 s @ 120 Hz) high-speed acceleration, handbrake drift,
     /// barrier crash, and post-crash limp scenario.
-    fn run_1200_tick_drift_and_demolition_scenario() -> (
-        VehicleDemolitionRig,
-        i8,
-        f32,
-        f32,
-        f32,
-        bool,
-        f32,
-    ) {
+    fn run_1200_tick_drift_and_demolition_scenario()
+    -> (VehicleDemolitionRig, i8, f32, f32, f32, bool, f32) {
         let dt = 1.0_f32 / 120.0;
         let mut rig = VehicleDemolitionRig::new(Vec3::new(0.0, 0.65, 0.0));
 
@@ -1800,10 +1791,7 @@ mod tests {
             }
 
             let out = rig.step_with_barriers(input, dt, &barriers);
-            assert!(
-                rig.is_finite(),
-                "non-finite vehicle state at tick {tick}"
-            );
+            assert!(rig.is_finite(), "non-finite vehicle state at tick {tick}");
 
             if out.gear > max_gear_reached {
                 max_gear_reached = out.gear;

@@ -709,12 +709,12 @@ impl Smash {
         }
         if let Some(m) = &self.standing {
             if !m.indices.is_empty() {
-                out.push(DynDraw { skin: None, mesh: m.clone(), model: Mat4::IDENTITY });
+                out.push(DynDraw { mesh: m.clone(), model: Mat4::IDENTITY });
             }
         }
         for b in &self.bodies {
             if b.pos.distance(eye) < 260.0 {
-                out.push(DynDraw { skin: None, mesh: b.mesh.clone(), model: b.model() });
+                out.push(DynDraw { mesh: b.mesh.clone(), model: b.model() });
             }
         }
     }

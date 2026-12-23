@@ -1,0 +1,16 @@
+[package]
+name = "foreplay-ground"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "One map of what has happened to the ground: height change, loose soil, water, wear and growth per cell, with a version per tile so every reader uploads only what changed"
+
+[dependencies]
+bytemuck = { workspace = true }
+
+[dev-dependencies]
+naga = { version = "30.0.2", features = ["wgsl-in"] }
+
+[lints]
+workspace = true

@@ -499,28 +499,28 @@ impl DeformableSurfaceField {
         let snow_drag = (snow_depth_m / 0.30).clamp(0.0, 1.0) * 0.55;
         let puddle_drag = (puddle_depth_m / 0.10).clamp(0.0, 1.0) * 0.22;
         let rut_drag = (deformation_depth_m / 0.40).clamp(0.0, 1.0) * 0.20;
-        let footstep_drag = (base_drag + mud_drag + snow_drag + puddle_drag + rut_drag).clamp(0.0, 1.0);
+        let footstep_drag =
+            (base_drag + mud_drag + snow_drag + puddle_drag + rut_drag).clamp(0.0, 1.0);
 
         let mut absorption = match base_material {
-            SurfaceMaterialType::Asphalt | SurfaceMaterialType::Metal => {
-                lerp(base_absorption, (base_absorption * 0.7).max(0.02), wetness * 0.5)
-            }
-            SurfaceMaterialType::DirtMud | SurfaceMaterialType::Grass => {
-                lerp(base_absorption, (base_absorption + 0.12).min(0.95), wetness * 0.5)
-            }
+            SurfaceMaterialType::Asphalt | SurfaceMaterialType::Metal => lerp(
+                base_absorption,
+                (base_absorption * 0.7).max(0.02),
+                wetness * 0.5,
+            ),
+            SurfaceMaterialType::DirtMud | SurfaceMaterialType::Grass => lerp(
+                base_absorption,
+                (base_absorption + 0.12).min(0.95),
+                wetness * 0.5,
+            ),
             SurfaceMaterialType::SnowPack => lerp(base_absorption, 0.65, wetness * 0.4),
         };
         let snow_absorb = (snow_depth_m / 0.15).clamp(0.0, 1.0);
         absorption = lerp(absorption, 0.88, snow_absorb);
         let acoustic_absorption = absorption.clamp(0.0, 1.0);
 
-        let surface_sound_tag = select_sound_tag(
-            base_material,
-            wetness,
-            puddle_depth_m,
-            snow_depth_m,
-            scorch,
-        );
+        let surface_sound_tag =
+            select_sound_tag(base_material, wetness, puddle_depth_m, snow_depth_m, scorch);
 
         SurfaceCouplingSample {
             wear_latents,

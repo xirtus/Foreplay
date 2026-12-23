@@ -60,7 +60,9 @@ pub enum RangeStreamError {
         slice_end: u64,
         archive_bytes: u64,
     },
-    #[error("slice '{asset_path}' ({slice_bytes} bytes) exceeds total cache budget ({budget_bytes} bytes)")]
+    #[error(
+        "slice '{asset_path}' ({slice_bytes} bytes) exceeds total cache budget ({budget_bytes} bytes)"
+    )]
     SliceExceedsCacheBudget {
         asset_path: String,
         slice_bytes: u64,
@@ -261,13 +263,14 @@ pub fn format_http_byte_range(
             reason: "HTTP Range requests require byte_length >= 1".to_string(),
         });
     }
-    let end_inclusive = byte_offset
-        .checked_add(byte_length - 1)
-        .ok_or_else(|| RangeStreamError::InvalidRange {
-            offset: byte_offset,
-            length: byte_length,
-            reason: "inclusive byte range overflows u64".to_string(),
-        })?;
+    let end_inclusive =
+        byte_offset
+            .checked_add(byte_length - 1)
+            .ok_or_else(|| RangeStreamError::InvalidRange {
+                offset: byte_offset,
+                length: byte_length,
+                reason: "inclusive byte range overflows u64".to_string(),
+            })?;
     Ok(format!("bytes={byte_offset}-{end_inclusive}"))
 }
 
@@ -286,7 +289,10 @@ impl ByteRangeSlice {
     /// Deterministic cache key uniquely identifying this `(asset_path, byte_offset, byte_length)` slice.
     #[must_use]
     pub fn cache_key(&self) -> String {
-        format!("{}:{}:{}", self.asset_path, self.byte_offset, self.byte_length)
+        format!(
+            "{}:{}:{}",
+            self.asset_path, self.byte_offset, self.byte_length
+        )
     }
 
     /// Inclusive end byte offset (`byte_offset + byte_length - 1`), or `None` if `byte_length == 0` or overflows.
@@ -313,17 +319,22 @@ impl ByteRangeSlice {
     }
 
     /// Computes an aligned `[aligned_start, aligned_end_exclusive)` byte window covering this slice.
-    pub fn aligned_fetch_window(&self, alignment_bytes: u64) -> Result<(u64, u64), RangeStreamError> {
+    pub fn aligned_fetch_window(
+        &self,
+        alignment_bytes: u64,
+    ) -> Result<(u64, u64), RangeStreamError> {
         if alignment_bytes == 0 || !alignment_bytes.is_power_of_two() {
             return Err(RangeStreamError::InvalidConfig(format!(
                 "alignment_bytes ({alignment_bytes}) must be a non-zero power of two"
             )));
         }
-        let end_exclusive = self.end_exclusive().ok_or_else(|| RangeStreamError::InvalidRange {
-            offset: self.byte_offset,
-            length: self.byte_length,
-            reason: "slice end overflows u64".to_string(),
-        })?;
+        let end_exclusive = self
+            .end_exclusive()
+            .ok_or_else(|| RangeStreamError::InvalidRange {
+                offset: self.byte_offset,
+                length: self.byte_length,
+                reason: "slice end overflows u64".to_string(),
+            })?;
         let mask = alignment_bytes - 1;
         let aligned_start = self.byte_offset & !mask;
         let aligned_end = align_up_u64(end_exclusive, alignment_bytes)?;
@@ -446,13 +457,14 @@ impl ChunkedRangeManifest {
 
         for slice in &slices {
             validate_archive_path(&slice.asset_path)?;
-            let slice_end = slice
-                .end_exclusive()
-                .ok_or_else(|| RangeStreamError::InvalidRange {
-                    offset: slice.byte_offset,
-                    length: slice.byte_length,
-                    reason: "slice end overflows u64".to_string(),
-                })?;
+            let slice_end =
+                slice
+                    .end_exclusive()
+                    .ok_or_else(|| RangeStreamError::InvalidRange {
+                        offset: slice.byte_offset,
+                        length: slice.byte_length,
+                        reason: "slice end overflows u64".to_string(),
+                    })?;
             if slice_end > total_archive_bytes {
                 return Err(RangeStreamError::ArchiveBoundsExceeded {
                     asset_path: slice.asset_path.clone(),
@@ -533,7 +545,8 @@ impl ChunkedRangeManifest {
 
         let mut toc_entries = Vec::with_capacity(files.len());
         for (path, data) in files {
-            let aligned_offset = align_up_u64(output.len() as u64, config.alignment_bytes)? as usize;
+            let aligned_offset =
+                align_up_u64(output.len() as u64, config.alignment_bytes)? as usize;
             if aligned_offset > output.len() {
                 output.resize(aligned_offset, 0);
             }
@@ -637,14 +650,13 @@ impl ChunkedRangeManifest {
         let mut resolved_tiers = Vec::with_capacity(entries.len());
         for entry in entries {
             validate_archive_path(&entry.path)?;
-            let entry_end = entry
-                .offset
-                .checked_add(entry.size)
-                .ok_or_else(|| RangeStreamError::InvalidRange {
+            let entry_end = entry.offset.checked_add(entry.size).ok_or_else(|| {
+                RangeStreamError::InvalidRange {
                     offset: entry.offset,
                     length: entry.size,
                     reason: "TOC entry end overflows u64".to_string(),
-                })?;
+                }
+            })?;
             if entry_end > total_archive_bytes {
                 return Err(RangeStreamError::ArchiveBoundsExceeded {
                     asset_path: entry.path.clone(),
@@ -1657,16 +1669,22 @@ mod tests {
         files.insert("project.foreplay".to_string(), vec![b'a'; 1024]);
         files.insert("shaders/boot.wgsl".to_string(), vec![b'b'; 4096]);
         // Heavy assets that must be deferred to HTTP 206 ranges.
-        files.insert("meshlets/city_block.mlet".to_string(), vec![0x11; 256 * 1024]);
+        files.insert(
+            "meshlets/city_block.mlet".to_string(),
+            vec![0x11; 256 * 1024],
+        );
         files.insert("textures/hero_4k.ktx2".to_string(), vec![0x22; 512 * 1024]);
         files.insert("textures/atlas_ui.fntc".to_string(), vec![0x33; 256 * 1024]);
         files.insert("rigs/protagonist.glb".to_string(), vec![0x44; 300 * 1024]);
         files.insert("mocap/parkour_bank.bvh".to_string(), vec![0x55; 200 * 1024]);
 
         let config = RangePartitionConfig::default();
-        let (aligned_fpck, manifest) =
-            ChunkedRangeManifest::pack_aligned_fpck("https://cdn.example/game.fpck", &files, &config)
-                .expect("manifest should succeed");
+        let (aligned_fpck, manifest) = ChunkedRangeManifest::pack_aligned_fpck(
+            "https://cdn.example/game.fpck",
+            &files,
+            &config,
+        )
+        .expect("manifest should succeed");
 
         assert!(manifest.boot_critical_bytes <= BOOT_CRITICAL_MAX_BYTES);
         assert_eq!(manifest.boot_critical_bytes, 1024 + 4096);
@@ -1744,7 +1762,10 @@ mod tests {
         assert_eq!(hero_slices.len(), 3);
         assert_eq!(hero_slices[0].tier, StreamPriorityTier::OnDemandHero);
         assert_eq!(hero_slices[0].codec, "ktx2");
-        assert_eq!(hero_slices[1].byte_offset, 4 * 1024 * 1024 * 1024 + 1_048_576);
+        assert_eq!(
+            hero_slices[1].byte_offset,
+            4 * 1024 * 1024 * 1024 + 1_048_576
+        );
     }
 
     #[test]
@@ -1807,14 +1828,16 @@ mod tests {
             },
         ];
 
-        let coalesced =
-            coalesce_adjacent_ranges(&slices, &RangeCoalesceConfig::default()).unwrap();
+        let coalesced = coalesce_adjacent_ranges(&slices, &RangeCoalesceConfig::default()).unwrap();
         assert_eq!(coalesced.len(), 3);
 
         assert_eq!(coalesced[0].byte_offset, 0);
         assert_eq!(coalesced[0].byte_length, 5120);
         assert_eq!(coalesced[0].wasted_gap_bytes, 2048);
-        assert_eq!(coalesced[0].highest_priority, StreamPriorityTier::BootCritical);
+        assert_eq!(
+            coalesced[0].highest_priority,
+            StreamPriorityTier::BootCritical
+        );
         assert_eq!(coalesced[0].member_slices.len(), 2);
         assert_eq!(coalesced[0].http_range_header().unwrap(), "bytes=0-5119");
 
@@ -1970,8 +1993,8 @@ mod tests {
         assert_eq!(start, 4096);
         assert_eq!(end, 12_288);
 
-        let mut cache = BrowserStreamCache::new(64 * 1024, false)
-            .with_backend(BrowserCacheBackend::IndexedDb);
+        let mut cache =
+            BrowserStreamCache::new(64 * 1024, false).with_backend(BrowserCacheBackend::IndexedDb);
         let boot = ByteRangeSlice {
             asset_path: "project.foreplay".to_string(),
             byte_offset: 0,

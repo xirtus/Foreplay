@@ -1,0 +1,30 @@
+RUN G0-r18-rights-python-after-refresh-20261221T0829Z
+START 2026-12-21T08:28:32Z
+test_bundle_asset_conditional_warns_not_errors (test_verify_super_persona_release_clearance.GateTests.test_bundle_asset_conditional_warns_not_errors) ... ok
+test_bundle_rejects_info_plist_reference_environment (test_verify_super_persona_release_clearance.GateTests.test_bundle_rejects_info_plist_reference_environment) ... ok
+test_bundle_rejects_unlisted_reference_asset (test_verify_super_persona_release_clearance.GateTests.test_bundle_rejects_unlisted_reference_asset) ... ok
+test_bundle_requires_allowed_hash_and_license_text (test_verify_super_persona_release_clearance.GateTests.test_bundle_requires_allowed_hash_and_license_text) ... ok
+test_manifest_validation_rejects_unknown_license_and_bad_digest (test_verify_super_persona_release_clearance.GateTests.test_manifest_validation_rejects_unknown_license_and_bad_digest) ... ok
+test_repository_scan_accepts_allowlisted_and_rejects_unknown_asset (test_verify_super_persona_release_clearance.GateTests.test_repository_scan_accepts_allowlisted_and_rejects_unknown_asset) ... ok
+test_repository_scan_rejects_reference_named_asset (test_verify_super_persona_release_clearance.GateTests.test_repository_scan_rejects_reference_named_asset) ... ok
+test_workspace_license_fields_must_be_known (test_verify_super_persona_release_clearance.GateTests.test_workspace_license_fields_must_be_known) ... ok
+test_and_requires_all_options (test_audit_super_persona_dependency_licenses.ExpressionTests.test_and_requires_all_options) ... ok
+test_compound_and_font_license_is_flagged (test_audit_super_persona_dependency_licenses.ExpressionTests.test_compound_and_font_license_is_flagged) ... ok
+test_exception_is_known (test_audit_super_persona_dependency_licenses.ExpressionTests.test_exception_is_known) ... ok
+test_legacy_slash_is_normalized_to_or (test_audit_super_persona_dependency_licenses.ExpressionTests.test_legacy_slash_is_normalized_to_or) ... ok
+test_lgpl_is_flagged_but_permissive_option_exists (test_audit_super_persona_dependency_licenses.ExpressionTests.test_lgpl_is_flagged_but_permissive_option_exists) ... ok
+test_or_options_and_strong_copyleft_alternative (test_audit_super_persona_dependency_licenses.ExpressionTests.test_or_options_and_strong_copyleft_alternative) ... ok
+test_unknown_id_and_missing_are_flagged (test_audit_super_persona_dependency_licenses.ExpressionTests.test_unknown_id_and_missing_are_flagged) ... ok
+test_generated_dependency_audit_is_current (test_audit_super_persona_dependency_licenses.GeneratedArtifactTests.test_generated_dependency_audit_is_current) ... ok
+test_purl_roundtrip_characters (test_audit_super_persona_dependency_licenses.GraphTests.test_purl_roundtrip_characters) ... ok
+test_scope_closure (test_audit_super_persona_dependency_licenses.GraphTests.test_scope_closure) ... ok
+
+----------------------------------------------------------------------
+Ran 18 tests in 0.948s
+
+OK
+real 1.10
+user 0.41
+sys 0.21
+EXIT 0
+END 2026-12-21T08:28:34Z

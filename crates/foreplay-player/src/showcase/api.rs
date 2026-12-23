@@ -110,9 +110,13 @@ pub struct LabView {
 
 pub trait Trial {
     /// Title and rows of the open field guide, only built while visible.
-    fn journal(&self) -> Option<Vec<(String,String)>> { None }
+    fn journal(&self) -> Option<Vec<(String, String)>> {
+        None
+    }
     /// Signed radians clockwise to the active destination.
-    fn bearing(&self) -> Option<f32> { None }
+    fn bearing(&self) -> Option<f32> {
+        None
+    }
     /// True on the first terminal simulation step, without building the scene.
     fn finished(&self) -> bool;
     fn step(&mut self, input: LabInput);

@@ -1,0 +1,103 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MatSynth trim-sheet proof report</title>
+<style>
+:root { color-scheme: dark; --bg:#101214; --panel:#171b1e; --line:#30373d; --muted:#a9b3ba; --gold:#ffd479; --green:#77d6a4; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:#e9edf0; font:15px/1.55 system-ui,sans-serif; }
+main { max-width:1500px; margin:auto; padding:28px 26px 70px; }
+h1 { font-size:30px; margin:0 0 6px; } h2 { margin:48px 0 12px; border-top:1px solid var(--line); padding-top:22px; }
+p { max-width:1100px; } a { color:var(--gold); } code { color:var(--green); white-space:pre-wrap; }
+.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(215px,1fr)); gap:12px; margin:20px 0; }
+.card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+.card b { display:block; font-size:23px; color:var(--green); } .card span { color:var(--muted); font-size:13px; }
+figure { margin:18px 0 30px; padding:14px; background:var(--panel); border:1px solid var(--line); border-radius:10px; }
+figure img { display:block; width:100%; height:auto; border-radius:5px; }
+figcaption { color:var(--muted); margin-top:9px; }
+.bad { color:#ffb2a7; } .ok { color:var(--green); } ul { max-width:1100px; } li { margin:6px 0; }
+table { border-collapse:collapse; margin:12px 0 20px; } td,th { border:1px solid var(--line); padding:6px 10px; text-align:left; }
+.small { color:var(--muted); font-size:13px; }
+</style>
+<main>
+<h1>MatSynth trim-sheet proof report</h1>
+<p class="small">2026-12-21 · Foreplay / Continuum–Tessera · engine R&amp;D. This is a partial, honestly-scoped proof chain — not an AAA or production acceptance claim.</p>
+
+<div class="grid">
+  <div class="card"><b>3072 × 1536</b><span>12-region baseline atlas</span></div>
+  <div class="card"><b>768 px/m</b><span>1.302 mm/texel; 100% target compliance</span></div>
+  <div class="card"><b>486 files</b><span>manifest SHA-256 checked offline</span></div>
+  <div class="card"><b>55 tests</b><span>proof-track unit tests passed in final sweep</span></div>
+</div>
+
+<h2>1 · What was wrong, and what was fixed</h2>
+<p>The live causal MatSynth path bound the third value returned by <code>MatsynthLayer::sample</code> as height. That value is the roughness output; the real <code>Material.height</code> was unused. The adapter now bilinearly samples true metric height and reads roughness separately. A regression covers all 256 causal-tile heights and distinguishes the old wiring. The old Gaussian-relief comparison is therefore withdrawn. After the fix, HoloPrism and the 24-lobe Gaussian captures disagree (full-frame SSIM 0.8188); parity is not re-established.</p>
+
+<h2>2 · Baseline atlas</h2>
+<figure>
+  <a href="matsynth-trim-baseline-fixture/albedo_srgb.png"><img loading="lazy" src="matsynth-trim-baseline-fixture/albedo_srgb.png" alt="12-region baseline albedo atlas"></a>
+  <figcaption>Level-0 baseline albedo: plaster, stucco, block walls, cobbles, gravel, rock, sandstone, quarry. Full maps: albedo / normal / roughness / AO / 16-bit height + metric range. See the <a href="matsynth-trim-baseline-fixture/README.md">baseline README</a> and <a href="matsynth-trim-baseline-fixture/trim_sheet_manifest.json">manifest</a>.</figcaption>
+</figure>
+
+<figure>
+  <img loading="lazy" src="matsynth-trim-baseline-fixture/texel_density_map.svg" alt="Labelled texel density heatmap">
+  <figcaption>All 12 regions measure 768.000 px/m at authored rectangles (1.302 mm/texel, anisotropy ≈1.0000). This is the authored-rectangle invariant; independent UV-triangle density validation is unit-tested in <code>trim_sheet.rs</code>.</figcaption>
+</figure>
+
+<h2>3 · CPU shading proof — flat → normal/AO/roughness → parallax</h2>
+<figure>
+  <img loading="lazy" src="matsynth-trim-proof-v1/comparison_trim_mid_medieval_blocks_05.png" alt="CPU trim proof, medieval blocks: flat, raking light, parallax">
+  <figcaption>Medieval blocks: 768×384, 768 px/m. Left flat albedo control; middle raking-light GL normals + local AO + roughness; right 24-layer CPU parallax. Normal-vs-height median angle 0.178°, flat→shaded mean abs Δ 17.71/255. <a href="matsynth-trim-proof-v1/README.md">CPU proof README</a>.</figcaption>
+</figure>
+<figure>
+  <img loading="lazy" src="matsynth-trim-proof-v1/comparison_trim_bottom_cobblestone_01.png" alt="CPU trim proof, cobblestone: flat, raking light, parallax">
+  <figcaption>Cobblestone: 512×768. Normal-vs-height median angle 0.175°, flat→shaded mean abs Δ 22.78/255. CPU preview only; no GI, shadow map or performance claim.</figcaption>
+</figure>
+
+<h2>4 · Real Foreplay unified-renderer proof</h2>
+<p>The authored maps are uploaded through <code>ImportedPbrTextures</code> and drawn as a textured world-space quad in the production unified HDR renderer on the Apple M5/Metal device. Left: albedo only. Right: albedo + GL tangent normal + roughness (G). Same camera, light and geometry. The sampler now follows the authored wrap flags (U repeat, V clamp).</p>
+<figure>
+  <img loading="lazy" src="matsynth-trim-engine-proof-v1/engine_comparison_trim_mid_medieval_blocks_05.png" alt="Real engine proof, medieval blocks: albedo only vs normal roughness">
+  <figcaption>Medieval blocks 1024×512: 450,113 / 524,288 pixels changed (85.8%), mean abs RGB Δ 6.40/255. <a href="matsynth-trim-engine-proof-v1/README.md">engine proof README</a>.</figcaption>
+</figure>
+<figure>
+  <img loading="lazy" src="matsynth-trim-engine-proof-v1/engine_comparison_trim_bottom_cobblestone_01.png" alt="Real engine proof, cobblestone: albedo only vs normal roughness">
+  <figcaption>Cobblestone 1024×1536: 1,391,638 / 1,572,864 pixels changed (88.5%), mean abs RGB Δ 16.55/255. Imported AO is not available in this path; no POM/GI/shadows.</figcaption>
+</figure>
+
+<h2>5 · Mip-chain proof — 7-level per-region height-aware chains</h2>
+<p>The baseline packed atlas has <strong>zero gutter</strong> (12/12 regions, min border gap 0 px), so it is not safe for cross-region bilinear sampling through mips. The demonstrated alternative is a separate per-region mip tail: albedo linear filtered, height filtered in metres, normals regenerated from filtered metric height, roughness/AO filtered. <code>ImportedImage::with_mip_levels</code> now uploads these levels and the imported-material sampler uses trilinear filtering.</p>
+<figure>
+  <img loading="lazy" src="matsynth-trim-engine-mip-proof-v1/engine_mips_comparison_trim_mid_medieval_blocks_05.png" alt="Engine mip comparison, medieval blocks, off vs on">
+  <figcaption>192×96 minified capture, same shader/camera/light: level-0 only vs 7-level mip chain. 15,390 / 18,432 pixels changed (83.5%), mean abs Δ 5.45/255.</figcaption>
+</figure>
+<figure>
+  <img loading="lazy" src="matsynth-trim-engine-mip-proof-v1/engine_mips_comparison_trim_bottom_cobblestone_01.png" alt="Engine mip comparison, cobblestone, off vs on">
+  <figcaption>Cobblestone 192×288: 48,166 / 55,296 pixels changed (87.1%), mean abs Δ 7.69/255. Smoother, but not a ground-truth quality ranking. <a href="matsynth-trim-engine-mip-proof-v1/README.md">mip proof README</a> · <a href="matsynth-trim-mips-v1/README.md">mip/gutter audit</a>.</figcaption>
+</figure>
+
+<h2>6 · Verification and reproducibility</h2>
+<pre><code>python3 scripts/verify_matsynth_trim_evidence.py
+# MatSynth trim evidence: OK (486 files checked; 12 regions; hashes/coverage/mips verified)
+
+cargo test -p foreplay-ir --locked -- trim_sheet                 # 12 passed
+cargo test -p foreplay-player --locked --bin matsynth_trim_builder # 7 passed
+cargo test -p foreplay-player --locked --bin matsynth_trim_proof   # 3 passed
+cargo test -p foreplay-player --locked --bin matsynth_trim_mips    # 3 passed
+cargo test -p foreplay-render --lib --locked -- tessera            # 11 passed
+cargo test -p foreplay-render --lib --locked -- imported_image_mip  # 2 passed
+cargo test -p foreplay-render --lib --locked -- unified_imported   # 2 passed
+cargo test -p foreplay-polyamour --locked -- uv_atlas              # 15 passed
+</code></pre>
+<p class="small">Actual commands used isolated target directories in /tmp because the shared target was contended. See the <a href="continuum-tessera-rea-completion-report.md">master plan</a> for all pass logs, audit gaps T-01…, C-01…, M-01…, the benchmark protocol and fan-out lanes.</p>
+
+<h2>7 · What is still not proven</h2>
+<ul>
+<li><b class="bad">Packed atlas gutter:</b> zero gutter remains; only per-region mip tails are bleed-safe.</li>
+<li><b class="bad">Lighting realism:</b> no imported AO, POM self-shadow, GI, shadow map, streaming or compression in the engine proof.</li>
+<li><b class="bad">Scene/asset integration:</b> one textured quad, two regions; no real mesh UV bake, editor/cook artifact, or full scene.</li>
+<li><b class="bad">External comparison:</b> no image comparison against Assassin's Creed, Unreal or Houdini examples, and no blind preference test.</li>
+<li><b class="bad">Performance:</b> no steady-state timing or VRAM result; cold pipeline timings are not a benchmark.</li>
+<li><b class="bad">Relief parity:</b> HoloPrism vs Gaussian disagreement after the height fix is unresolved.</li>
+</ul>
+</main>

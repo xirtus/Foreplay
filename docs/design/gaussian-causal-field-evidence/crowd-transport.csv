@@ -1,0 +1,5 @@
+mode,source_id,target_id,assigned,unit_cost,total_cost,orca_mean_progress_m,orca_min_gap_m
+nearest-first,10,30,3,7,144,2.438696,0.020023
+nearest-first,20,40,3,41,144,2.438696,0.020023
+gaussian-transport,10,40,3,9,48,2.794745,0.040000
+gaussian-transport,20,30,3,7,48,2.794745,0.040000

@@ -1348,7 +1348,7 @@ impl Trial for Beacon {
     fn state_hash(&self) -> u64 {
         let s = self.village.status();
         let mut h = self.audit;
-        let mut put = |a:u64| h = (h ^ a).wrapping_mul(0x100000001b3);
+        let mut put = |a: u64| h = (h ^ a).wrapping_mul(0x100000001b3);
         for a in self
             .player
             .position

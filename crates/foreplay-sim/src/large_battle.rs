@@ -409,7 +409,12 @@ pub enum SubsystemKind {
 
 impl SubsystemKind {
     /// All four canonical subsystems in deterministic order.
-    pub const ALL: [Self; 4] = [Self::Shields, Self::Engines, Self::Bridge, Self::LifeSupport];
+    pub const ALL: [Self; 4] = [
+        Self::Shields,
+        Self::Engines,
+        Self::Bridge,
+        Self::LifeSupport,
+    ];
 
     /// Canonical array index in `0..4`.
     #[must_use]
@@ -794,6 +799,184 @@ impl Default for MatchConfig {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct AliveUnitSnapshot {
+    unit_idx: usize,
+    id: u32,
+    x: f32,
+    y: f32,
+    z: f32,
+}
+
+#[derive(Clone, Debug)]
+struct FactionScratch {
+    entries: Vec<AliveUnitSnapshot>,
+    min_x: f32,
+    max_x: f32,
+    min_y: f32,
+    max_y: f32,
+    min_z: f32,
+    max_z: f32,
+}
+
+impl Default for FactionScratch {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            min_x: f32::INFINITY,
+            max_x: f32::NEG_INFINITY,
+            min_y: f32::INFINITY,
+            max_y: f32::NEG_INFINITY,
+            min_z: f32::INFINITY,
+            max_z: f32::NEG_INFINITY,
+        }
+    }
+}
+
+impl FactionScratch {
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.min_x = f32::INFINITY;
+        self.max_x = f32::NEG_INFINITY;
+        self.min_y = f32::INFINITY;
+        self.max_y = f32::NEG_INFINITY;
+        self.min_z = f32::INFINITY;
+        self.max_z = f32::NEG_INFINITY;
+    }
+
+    fn expand_bounds(&mut self, x: f32, y: f32, z: f32) {
+        self.min_x = self.min_x.min(x);
+        self.max_x = self.max_x.max(x);
+        self.min_y = self.min_y.min(y);
+        self.max_y = self.max_y.max(y);
+        self.min_z = self.min_z.min(z);
+        self.max_z = self.max_z.max(z);
+    }
+
+    fn push(&mut self, unit_idx: usize, id: u32, x: f32, y: f32, z: f32) -> usize {
+        let slot = self.entries.len();
+        self.entries.push(AliveUnitSnapshot {
+            unit_idx,
+            id,
+            x,
+            y,
+            z,
+        });
+        self.expand_bounds(x, y, z);
+        slot
+    }
+
+    fn update_pos(&mut self, slot: usize, x: f32, y: f32, z: f32) {
+        let entry = &mut self.entries[slot];
+        entry.x = x;
+        entry.y = y;
+        entry.z = z;
+        self.expand_bounds(x, y, z);
+    }
+
+    fn retain_alive(&mut self, units: &[BattleUnit]) {
+        self.entries.retain(|e| units[e.unit_idx].alive);
+        self.min_x = f32::INFINITY;
+        self.max_x = f32::NEG_INFINITY;
+        self.min_y = f32::INFINITY;
+        self.max_y = f32::NEG_INFINITY;
+        self.min_z = f32::INFINITY;
+        self.max_z = f32::NEG_INFINITY;
+        for entry in &self.entries {
+            self.min_x = self.min_x.min(entry.x);
+            self.max_x = self.max_x.max(entry.x);
+            self.min_y = self.min_y.min(entry.y);
+            self.max_y = self.max_y.max(entry.y);
+            self.min_z = self.min_z.min(entry.z);
+            self.max_z = self.max_z.max(entry.z);
+        }
+    }
+
+    #[inline]
+    fn within_aabb(&self, x: f32, y: f32, z: f32, pad: f32) -> bool {
+        !self.entries.is_empty()
+            && x + pad >= self.min_x
+            && x - pad <= self.max_x
+            && z + pad >= self.min_z
+            && z - pad <= self.max_z
+            && y + pad >= self.min_y
+            && y - pad <= self.max_y
+    }
+
+    #[inline]
+    fn any_in_radius(&self, center: Vec3, radius: f32) -> bool {
+        let r_pad = radius + 1e-3;
+        if !self.within_aabb(center.x, center.y, center.z, r_pad) {
+            return false;
+        }
+        let r_pad_sq = r_pad * r_pad;
+        for e in &self.entries {
+            let dx = e.x - center.x;
+            if dx.abs() > r_pad {
+                continue;
+            }
+            let dz = e.z - center.z;
+            if dz.abs() > r_pad {
+                continue;
+            }
+            let dy = e.y - center.y;
+            if dy.abs() > r_pad {
+                continue;
+            }
+            let d_sq = dx * dx + dy * dy + dz * dz;
+            if d_sq <= r_pad_sq && d_sq.sqrt() <= radius {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn collect_in_radius(&self, center: Vec3, radius: f32, out: &mut Vec<usize>) {
+        let r_pad = radius + 1e-3;
+        if !self.within_aabb(center.x, center.y, center.z, r_pad) {
+            return;
+        }
+        let r_pad_sq = r_pad * r_pad;
+        for e in &self.entries {
+            let dx = e.x - center.x;
+            if dx.abs() > r_pad {
+                continue;
+            }
+            let dz = e.z - center.z;
+            if dz.abs() > r_pad {
+                continue;
+            }
+            let dy = e.y - center.y;
+            if dy.abs() > r_pad {
+                continue;
+            }
+            let d_sq = dx * dx + dy * dy + dz * dz;
+            if d_sq <= r_pad_sq && d_sq.sqrt() <= radius {
+                out.push(e.unit_idx);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct BattleScratch {
+    factions: [FactionScratch; 2],
+    unit_slots: Vec<usize>,
+    pending_damage: Vec<(usize, usize, f64)>,
+    capture_bonuses: Vec<usize>,
+    helios_units: Vec<usize>,
+    umbra_units: Vec<usize>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct BattleScratchField(BattleScratch);
+
+impl PartialEq for BattleScratchField {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
 /// Headless, deterministic 120 Hz large-battle Instant Action match simulation.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct InstantActionMatch {
@@ -809,6 +992,8 @@ pub struct InstantActionMatch {
     next_unit_id: u32,
     next_vehicle_id: u32,
     next_post_id: u32,
+    #[serde(skip)]
+    scratch: BattleScratchField,
 }
 
 impl InstantActionMatch {
@@ -833,6 +1018,7 @@ impl InstantActionMatch {
             next_unit_id: 1,
             next_vehicle_id: 1,
             next_post_id: 1,
+            scratch: BattleScratchField::default(),
         }
     }
 
@@ -861,7 +1047,8 @@ impl InstantActionMatch {
     pub fn spawn_unit(&mut self, faction: FactionId, class: UnitClass, position: Vec3) -> u32 {
         let id = self.next_unit_id;
         self.next_unit_id = self.next_unit_id.saturating_add(1);
-        self.units.push(BattleUnit::new(id, faction, class, position));
+        self.units
+            .push(BattleUnit::new(id, faction, class, position));
         id
     }
 
@@ -1167,7 +1354,10 @@ impl InstantActionMatch {
             .position(|s| s.faction == target_ship_faction)
             .ok_or(LargeBattleError::UnknownCapitalShip(target_ship_faction))?;
 
-        if self.capital_ships[ship_idx].subsystem(subsystem_kind).destroyed {
+        if self.capital_ships[ship_idx]
+            .subsystem(subsystem_kind)
+            .destroyed
+        {
             return Err(LargeBattleError::SubsystemAlreadyDestroyed(subsystem_kind));
         }
 
@@ -1177,17 +1367,18 @@ impl InstantActionMatch {
             .destroyed;
 
         // Exterior strikes against non-Shield subsystems are partially absorbed while Shields live.
-        let (shield_absorbed, hull_damage) =
-            if is_exterior_strike && shields_operational && subsystem_kind != SubsystemKind::Shields
-            {
-                let absorb = (effective_damage * 0.65)
-                    .min(self.capital_ships[ship_idx].shield_integrity);
-                self.capital_ships[ship_idx].shield_integrity =
-                    (self.capital_ships[ship_idx].shield_integrity - absorb).max(0.0);
-                (absorb, effective_damage - absorb)
-            } else {
-                (0.0, effective_damage)
-            };
+        let (shield_absorbed, hull_damage) = if is_exterior_strike
+            && shields_operational
+            && subsystem_kind != SubsystemKind::Shields
+        {
+            let absorb =
+                (effective_damage * 0.65).min(self.capital_ships[ship_idx].shield_integrity);
+            self.capital_ships[ship_idx].shield_integrity =
+                (self.capital_ships[ship_idx].shield_integrity - absorb).max(0.0);
+            (absorb, effective_damage - absorb)
+        } else {
+            (0.0, effective_damage)
+        };
 
         let sub = &mut self.capital_ships[ship_idx].subsystems[subsystem_kind.index()];
         sub.hull = (sub.hull - hull_damage).max(0.0);
@@ -1304,23 +1495,51 @@ impl InstantActionMatch {
 
     fn step_unit_movement_and_combat(&mut self, dt: f64) {
         let unit_len = self.units.len();
-        let mut pending_damage: Vec<(usize, usize, f64)> = Vec::new();
+        let scratch = &mut self.scratch.0;
+        scratch.pending_damage.clear();
+        scratch.factions[0].clear();
+        scratch.factions[1].clear();
+        scratch.unit_slots.clear();
+
+        for (idx, u) in self.units.iter().enumerate() {
+            if u.alive {
+                let slot = scratch.factions[u.faction.index()].push(
+                    idx,
+                    u.id,
+                    u.position.x,
+                    u.position.y,
+                    u.position.z,
+                );
+                scratch.unit_slots.push(slot);
+            } else {
+                scratch.unit_slots.push(usize::MAX);
+            }
+        }
 
         for i in 0..unit_len {
-            if !self.units[i].alive {
-                continue;
-            }
-            if self.units[i].fire_cooldown_ticks > 0 {
-                self.units[i].fire_cooldown_ticks -= 1;
-            }
+            let (fire_cd_cur, faction, pos, class, mounted_vid, target_post_id) = {
+                let u = &mut self.units[i];
+                if !u.alive {
+                    continue;
+                }
+                if u.fire_cooldown_ticks > 0 {
+                    u.fire_cooldown_ticks -= 1;
+                }
+                (
+                    u.fire_cooldown_ticks,
+                    u.faction,
+                    u.position,
+                    u.class,
+                    u.mounted_vehicle_id,
+                    u.target_post_id,
+                )
+            };
 
-            let faction = self.units[i].faction;
-            let pos = self.units[i].position;
-            let profile = self.units[i].class.profile();
-
-            // Determine movement speed & weapon parameters (vehicle overrides infantry when mounted).
-            let (speed_mps, weapon_range_m, weapon_damage, fire_cd) =
-                match self.units[i].mounted_vehicle_id {
+            let mut cur_pos = pos;
+            if target_post_id.is_some() || fire_cd_cur == 0 {
+                // Determine movement speed & weapon parameters (vehicle overrides infantry when mounted).
+                let profile = class.profile();
+                let (speed_mps, weapon_range_m, weapon_damage, fire_cd) = match mounted_vid {
                     Some(vid) => self
                         .vehicles
                         .iter()
@@ -1350,111 +1569,145 @@ impl InstantActionMatch {
                     ),
                 };
 
-            // Move toward target command post if assigned.
-            if let Some(target_post_id) = self.units[i].target_post_id
-                && let Some(cp_pos) = self
-                    .command_posts
-                    .iter()
-                    .find(|cp| cp.id == target_post_id)
-                    .map(|cp| cp.position)
-            {
-                let delta = cp_pos - pos;
-                let dist = delta.length();
-                if dist > 1.5 {
-                    let step = (speed_mps * dt) as f32;
-                    let move_vec = delta.normalize_or_zero() * step.min(dist);
-                    let new_pos = pos + move_vec;
-                    self.units[i].position = new_pos;
-                    if let Some(vid) = self.units[i].mounted_vehicle_id
-                        && let Some(v) = self.vehicles.iter_mut().find(|v| v.id == vid)
-                    {
-                        v.position = new_pos;
-                    }
-                }
-            }
-
-            // Deterministic nearest-enemy acquisition & firing.
-            if self.units[i].fire_cooldown_ticks == 0 {
-                let attacker_pos = self.units[i].position;
-                let mut best_target: Option<(usize, f32, u32)> = None;
-                for j in 0..unit_len {
-                    if !self.units[j].alive || self.units[j].faction == faction {
-                        continue;
-                    }
-                    let dist = attacker_pos.distance(self.units[j].position);
-                    if f64::from(dist) <= weapon_range_m {
-                        let candidate = (j, dist, self.units[j].id);
-                        let better = match best_target {
-                            None => true,
-                            Some((_, best_dist, best_id)) => {
-                                dist < best_dist || (dist == best_dist && candidate.2 < best_id)
+                // Move toward target command post if assigned.
+                if let Some(target_post_id) = target_post_id
+                    && let Some(cp_pos) = self
+                        .command_posts
+                        .iter()
+                        .find(|cp| cp.id == target_post_id)
+                        .map(|cp| cp.position)
+                {
+                    let delta = cp_pos - pos;
+                    let d_sq = delta.x * delta.x + delta.y * delta.y + delta.z * delta.z;
+                    if d_sq > 2.25 {
+                        let dist = d_sq.sqrt();
+                        if dist > 1.5 {
+                            let step = (speed_mps * dt) as f32;
+                            let move_vec = (delta * dist.recip()) * step.min(dist);
+                            let new_pos = pos + move_vec;
+                            cur_pos = new_pos;
+                            self.units[i].position = new_pos;
+                            if let Some(vid) = mounted_vid
+                                && let Some(v) = self.vehicles.iter_mut().find(|v| v.id == vid)
+                            {
+                                v.position = new_pos;
                             }
-                        };
-                        if better {
-                            best_target = Some(candidate);
+                            let f_idx = faction.index();
+                            let slot = scratch.unit_slots[i];
+                            scratch.factions[f_idx]
+                                .update_pos(slot, new_pos.x, new_pos.y, new_pos.z);
                         }
                     }
                 }
 
-                if let Some((target_idx, _, _)) = best_target {
-                    // Deterministic +/-10% damage variance via SimRng.
-                    let roll = 0.90 + self.rng.next_f64() * 0.20;
-                    pending_damage.push((i, target_idx, weapon_damage * roll));
-                    self.units[i].fire_cooldown_ticks = fire_cd;
+                // Deterministic nearest-enemy acquisition & firing.
+                if fire_cd_cur == 0 {
+                    let opp = &scratch.factions[faction.opponent().index()];
+                    let range_pad = weapon_range_m as f32 + 1e-3;
+                    if opp.within_aabb(cur_pos.x, cur_pos.y, cur_pos.z, range_pad) {
+                        let mut best_target: Option<(usize, f32, u32)> = None;
+                        let mut cutoff_sq = range_pad * range_pad;
+                        for e in &opp.entries {
+                            let dx = cur_pos.x - e.x;
+                            if dx.abs() > range_pad {
+                                continue;
+                            }
+                            let dz = cur_pos.z - e.z;
+                            if dz.abs() > range_pad {
+                                continue;
+                            }
+                            let dy = cur_pos.y - e.y;
+                            if dy.abs() > range_pad {
+                                continue;
+                            }
+                            let d_sq = dx * dx + dy * dy + dz * dz;
+                            if d_sq > cutoff_sq {
+                                continue;
+                            }
+                            let dist = d_sq.sqrt();
+                            if f64::from(dist) <= weapon_range_m {
+                                let better = match best_target {
+                                    None => true,
+                                    Some((_, best_dist, best_id)) => {
+                                        dist < best_dist || (dist == best_dist && e.id < best_id)
+                                    }
+                                };
+                                if better {
+                                    best_target = Some((e.unit_idx, dist, e.id));
+                                    cutoff_sq = d_sq + d_sq * 1e-5 + 1e-6;
+                                }
+                            }
+                        }
+
+                        if let Some((target_idx, _, _)) = best_target {
+                            // Deterministic +/-10% damage variance via SimRng.
+                            let roll = 0.90 + self.rng.next_f64() * 0.20;
+                            scratch
+                                .pending_damage
+                                .push((i, target_idx, weapon_damage * roll));
+                            self.units[i].fire_cooldown_ticks = fire_cd;
+                        }
+                    }
                 }
             }
         }
 
         // Apply queued damage in deterministic order.
         let respawn_delay = self.config.respawn_delay_ticks;
-        for (attacker_idx, target_idx, dmg) in pending_damage {
+        let mut any_killed = false;
+        for &(attacker_idx, target_idx, dmg) in &scratch.pending_damage {
             if !self.units[target_idx].alive {
                 continue;
             }
-            self.units[target_idx].health = (self.units[target_idx].health - dmg).max(0.0);
-            if self.units[target_idx].health <= 0.0 {
-                let target_vid = self.units[target_idx].mounted_vehicle_id.take();
+            let target = &mut self.units[target_idx];
+            target.health = (target.health - dmg).max(0.0);
+            if target.health <= 0.0 {
+                any_killed = true;
+                let target_vid = target.mounted_vehicle_id.take();
+                target.alive = false;
+                target.respawn_timer_ticks = respawn_delay;
                 if let Some(vid) = target_vid
                     && let Some(v) = self.vehicles.iter_mut().find(|v| v.id == vid)
                 {
                     v.pilot_unit_id = None;
                 }
-                self.units[target_idx].alive = false;
-                self.units[target_idx].respawn_timer_ticks = respawn_delay;
 
-                let attacker_faction = self.units[attacker_idx].faction;
-                self.units[attacker_idx].kills = self.units[attacker_idx].kills.saturating_add(1);
-                self.units[attacker_idx].battle_points =
-                    self.units[attacker_idx].battle_points.saturating_add(4);
+                let attacker = &mut self.units[attacker_idx];
+                let attacker_faction = attacker.faction;
+                attacker.kills = attacker.kills.saturating_add(1);
+                attacker.battle_points = attacker.battle_points.saturating_add(4);
                 self.reinforcements.total_eliminations[attacker_faction.index()] =
                     self.reinforcements.total_eliminations[attacker_faction.index()]
                         .saturating_add(1);
             }
         }
+        if any_killed {
+            let units = &self.units;
+            scratch.factions[0].retain_alive(units);
+            scratch.factions[1].retain_alive(units);
+        }
     }
 
     fn step_command_post_capture(&mut self, dt: f64) {
-        let mut capture_bonuses: Vec<u32> = Vec::new();
+        let scratch = &mut self.scratch.0;
+        scratch.capture_bonuses.clear();
+        let factions = &scratch.factions;
+        let helios_units = &mut scratch.helios_units;
+        let umbra_units = &mut scratch.umbra_units;
+        let capture_bonuses = &mut scratch.capture_bonuses;
 
         for cp in &mut self.command_posts {
-            let mut helios_units: Vec<u32> = Vec::new();
-            let mut umbra_units: Vec<u32> = Vec::new();
+            helios_units.clear();
+            umbra_units.clear();
 
-            for u in &self.units {
-                if !u.alive {
+            factions[0].collect_in_radius(cp.position, cp.capture_radius, helios_units);
+            if !helios_units.is_empty() {
+                if factions[1].any_in_radius(cp.position, cp.capture_radius) {
+                    cp.is_contested = true;
                     continue;
                 }
-                if u.position.distance(cp.position) <= cp.capture_radius {
-                    match u.faction {
-                        FactionId::Helios => helios_units.push(u.id),
-                        FactionId::Umbra => umbra_units.push(u.id),
-                    }
-                }
-            }
-
-            if !helios_units.is_empty() && !umbra_units.is_empty() {
-                cp.is_contested = true;
-                continue;
+            } else {
+                factions[1].collect_in_radius(cp.position, cp.capture_radius, umbra_units);
             }
             cp.is_contested = false;
 
@@ -1465,7 +1718,7 @@ impl InstantActionMatch {
                 if cp.capture_progress >= 1.0 {
                     cp.owner = Some(FactionId::Helios);
                     if prev_owner != Some(FactionId::Helios) {
-                        capture_bonuses.extend(helios_units);
+                        capture_bonuses.extend_from_slice(helios_units);
                     }
                 } else if cp.capture_progress >= 0.0 && cp.owner == Some(FactionId::Umbra) {
                     cp.owner = None;
@@ -1476,7 +1729,7 @@ impl InstantActionMatch {
                 if cp.capture_progress <= -1.0 {
                     cp.owner = Some(FactionId::Umbra);
                     if prev_owner != Some(FactionId::Umbra) {
-                        capture_bonuses.extend(umbra_units);
+                        capture_bonuses.extend_from_slice(umbra_units);
                     }
                 } else if cp.capture_progress <= 0.0 && cp.owner == Some(FactionId::Helios) {
                     cp.owner = None;
@@ -1484,10 +1737,9 @@ impl InstantActionMatch {
             }
         }
 
-        for uid in capture_bonuses {
-            if let Some(u) = self.units.iter_mut().find(|u| u.id == uid) {
-                u.battle_points = u.battle_points.saturating_add(6);
-            }
+        for &unit_idx in &*capture_bonuses {
+            self.units[unit_idx].battle_points =
+                self.units[unit_idx].battle_points.saturating_add(6);
         }
     }
 
@@ -1515,8 +1767,8 @@ impl InstantActionMatch {
             if !ship.subsystem(SubsystemKind::Shields).destroyed
                 && ship.shield_integrity < ship.max_shield_integrity
             {
-                ship.shield_integrity =
-                    (ship.shield_integrity + SHIELD_REGEN_PER_SEC * dt).min(ship.max_shield_integrity);
+                ship.shield_integrity = (ship.shield_integrity + SHIELD_REGEN_PER_SEC * dt)
+                    .min(ship.max_shield_integrity);
             }
         }
     }
@@ -1995,12 +2247,8 @@ impl SectorConquestCampaign {
                 12.0,
                 Some(FactionId::Helios),
             );
-            let p2 = match_sim.add_command_post(
-                "Central Spire",
-                Vec3::new(0.0, 0.0, 0.0),
-                12.0,
-                None,
-            );
+            let p2 =
+                match_sim.add_command_post("Central Spire", Vec3::new(0.0, 0.0, 0.0), 12.0, None);
             let p3 = match_sim.add_command_post(
                 "Southern Bastion",
                 Vec3::new(60.0, 0.0, 0.0),
@@ -2174,14 +2422,10 @@ impl SectorConquestCampaign {
         }
 
         let winner_credit_reward = if pending.is_fleet_clash { 500 } else { 400 };
-        self.credits[battle_winner.index()] = self.credits[battle_winner.index()]
-            .saturating_add(winner_credit_reward);
+        self.credits[battle_winner.index()] =
+            self.credits[battle_winner.index()].saturating_add(winner_credit_reward);
 
-        if self
-            .sectors
-            .iter()
-            .all(|s| s.owner == Some(battle_winner))
-        {
+        if self.sectors.iter().all(|s| s.owner == Some(battle_winner)) {
             self.campaign_winner = Some(battle_winner);
         }
 
@@ -2303,8 +2547,16 @@ mod tests {
         // Place one Helios and one Umbra unit inside Beta Spire (outside weapon range of each other
         // isn't needed if we keep them inside radius; to isolate capture contention cleanly, test
         // a short burst before lethal damage resolves).
-        let h_id = m.spawn_unit(FactionId::Helios, UnitClass::HeavyOrdnance, Vec3::new(36.0, 0.0, 0.0));
-        let u_id = m.spawn_unit(FactionId::Umbra, UnitClass::HeavyOrdnance, Vec3::new(44.0, 0.0, 0.0));
+        let h_id = m.spawn_unit(
+            FactionId::Helios,
+            UnitClass::HeavyOrdnance,
+            Vec3::new(36.0, 0.0, 0.0),
+        );
+        let u_id = m.spawn_unit(
+            FactionId::Umbra,
+            UnitClass::HeavyOrdnance,
+            Vec3::new(44.0, 0.0, 0.0),
+        );
 
         // Step 10 ticks while both are alive inside Beta Spire -> must be contested & progress == 0.0.
         m.step_n(10);
@@ -2329,8 +2581,14 @@ mod tests {
         assert!(h_unit.battle_points >= 6);
 
         // Spawn selection honors preferred owned post and falls back cleanly.
-        assert_eq!(m.select_spawn_post(FactionId::Helios, Some(cp_beta)), Some(cp_beta));
-        assert_eq!(m.select_spawn_post(FactionId::Helios, Some(999)), Some(cp_alpha));
+        assert_eq!(
+            m.select_spawn_post(FactionId::Helios, Some(cp_beta)),
+            Some(cp_beta)
+        );
+        assert_eq!(
+            m.select_spawn_post(FactionId::Helios, Some(999)),
+            Some(cp_alpha)
+        );
 
         // Now step 3 seconds (360 ticks): Helios holds 2 vs 1 (excess 1 * 2.0 tickets/sec = 6 tickets bled).
         let umbra_before = m.reinforcements.tickets(FactionId::Umbra);
@@ -2344,7 +2602,11 @@ mod tests {
     fn elite_class_point_unlock_and_commander_cap() {
         let mut m = InstantActionMatch::new(MatchConfig::default());
         let u1 = m.spawn_unit(FactionId::Helios, UnitClass::Vanguard, Vec3::ZERO);
-        let u2 = m.spawn_unit(FactionId::Helios, UnitClass::Vanguard, Vec3::new(5.0, 0.0, 0.0));
+        let u2 = m.spawn_unit(
+            FactionId::Helios,
+            UnitClass::Vanguard,
+            Vec3::new(5.0, 0.0, 0.0),
+        );
 
         // JumpTrooper requires 12 points; CommanderHero requires 24 points.
         let err = m.select_unit_class(u1, UnitClass::JumpTrooper).unwrap_err();
@@ -2364,7 +2626,10 @@ mod tests {
         let unit1 = m.units.iter().find(|u| u.id == u1).unwrap();
         assert_eq!(unit1.class, UnitClass::JumpTrooper);
         assert_eq!(unit1.battle_points, 3);
-        assert_eq!(unit1.max_health, UnitClass::JumpTrooper.profile().max_health);
+        assert_eq!(
+            unit1.max_health,
+            UnitClass::JumpTrooper.profile().max_health
+        );
 
         // Award enough points for CommanderHero on both u1 and u2.
         m.award_battle_points(u1, 25).unwrap();
@@ -2372,7 +2637,9 @@ mod tests {
         m.select_unit_class(u1, UnitClass::CommanderHero).unwrap();
 
         // Second CommanderHero on the same faction must be rejected by active cap (1).
-        let cap_err = m.select_unit_class(u2, UnitClass::CommanderHero).unwrap_err();
+        let cap_err = m
+            .select_unit_class(u2, UnitClass::CommanderHero)
+            .unwrap_err();
         assert_eq!(
             cap_err,
             LargeBattleError::ClassCapReached {
@@ -2431,7 +2698,13 @@ mod tests {
         // Mount AssaultBomber and launch into orbital space-assault zone.
         m.mount_vehicle(pilot, bomber).unwrap();
         m.transition_vehicle_to_space(bomber).unwrap();
-        assert!(m.vehicles.iter().find(|v| v.id == bomber).unwrap().in_space_zone);
+        assert!(
+            m.vehicles
+                .iter()
+                .find(|v| v.id == bomber)
+                .unwrap()
+                .in_space_zone
+        );
 
         // Strike Umbra Engines while Shields are up -> shields absorb 65% of damage.
         let hit_shielded = m
@@ -2470,7 +2743,13 @@ mod tests {
 
         // Land bomber inside Umbra hangar cleanly.
         m.land_vehicle_in_hangar(bomber, FactionId::Umbra).unwrap();
-        assert!(!m.vehicles.iter().find(|v| v.id == bomber).unwrap().in_space_zone);
+        assert!(
+            !m.vehicles
+                .iter()
+                .find(|v| v.id == bomber)
+                .unwrap()
+                .in_space_zone
+        );
     }
 
     #[test]
@@ -2485,7 +2764,10 @@ mod tests {
         assert_eq!(camp.credits[FactionId::Helios.index()], 600);
 
         let move_outcome = camp.move_fleet(1, 2).unwrap();
-        assert_eq!(move_outcome, FleetMoveOutcome::InvasionQueued { sector_id: 2 });
+        assert_eq!(
+            move_outcome,
+            FleetMoveOutcome::InvasionQueued { sector_id: 2 }
+        );
 
         // Hand off to Instant Action match and verify Garrison bonus (+30 tickets) applied.
         let battle = camp.launch_instant_action(0x1234).unwrap();
@@ -2538,11 +2820,21 @@ mod tests {
         });
 
         let posts = [
-            m.add_command_post("West Ridge", Vec3::new(-80.0, 0.0, 0.0), 14.0, Some(FactionId::Helios)),
+            m.add_command_post(
+                "West Ridge",
+                Vec3::new(-80.0, 0.0, 0.0),
+                14.0,
+                Some(FactionId::Helios),
+            ),
             m.add_command_post("North Basin", Vec3::new(-25.0, 0.0, 35.0), 14.0, None),
             m.add_command_post("Central Plaza", Vec3::new(0.0, 0.0, 0.0), 14.0, None),
             m.add_command_post("South Foundry", Vec3::new(25.0, 0.0, -35.0), 14.0, None),
-            m.add_command_post("East Bastion", Vec3::new(80.0, 0.0, 0.0), 14.0, Some(FactionId::Umbra)),
+            m.add_command_post(
+                "East Bastion",
+                Vec3::new(80.0, 0.0, 0.0),
+                14.0,
+                Some(FactionId::Umbra),
+            ),
         ];
 
         let classes = [
@@ -2609,9 +2901,12 @@ mod tests {
         assert_ne!(a.state_digest(), c.state_digest());
 
         // Verify meaningful combat & tactical progression occurred.
-        let total_elims = a.reinforcements.total_eliminations[0]
-            + a.reinforcements.total_eliminations[1];
-        assert!(total_elims > 0, "expected combat eliminations in 64-unit battle");
+        let total_elims =
+            a.reinforcements.total_eliminations[0] + a.reinforcements.total_eliminations[1];
+        assert!(
+            total_elims > 0,
+            "expected combat eliminations in 64-unit battle"
+        );
     }
 
     #[test]

@@ -1,0 +1,482 @@
+[
+ {
+  "scaled": false,
+  "name": "Height",
+  "is_active": false,
+  "target": 168.50315856933594,
+  "min": 131.92611694335938,
+  "max": 214.99072265625
+ },
+ {
+  "scaled": false,
+  "name": "Chest",
+  "is_active": false,
+  "target": 72.59640502929688,
+  "min": 73.29228973388672,
+  "max": 156.3568878173828
+ },
+ {
+  "scaled": false,
+  "name": "Bust Span",
+  "is_active": false,
+  "target": 15.64385986328125,
+  "min": 13.681227684020996,
+  "max": 35.1802978515625
+ },
+ {
+  "scaled": false,
+  "name": "Underbust",
+  "is_active": false,
+  "target": 54.2288703918457,
+  "min": 60.588294982910156,
+  "max": 161.2430419921875
+ },
+ {
+  "scaled": false,
+  "name": "Waist",
+  "is_active": false,
+  "target": 44.320533752441406,
+  "min": 53.7476806640625,
+  "max": 156.3568878173828
+ },
+ {
+  "scaled": false,
+  "name": "Rise",
+  "is_active": false,
+  "target": 66.47062683105469,
+  "min": 56.67937088012695,
+  "max": 136.81227111816406
+ },
+ {
+  "scaled": false,
+  "name": "Inseam",
+  "is_active": false,
+  "target": 79.6851577758789,
+  "min": 46.907066345214844,
+  "max": 107.495361328125
+ },
+ {
+  "scaled": false,
+  "name": "Hip",
+  "is_active": false,
+  "target": 84.03030395507812,
+  "min": 74.26952362060547,
+  "max": 161.2430419921875
+ },
+ {
+  "scaled": false,
+  "name": "High Hip",
+  "is_active": false,
+  "target": 64.32769775390625,
+  "min": 64.4972152709961,
+  "max": 161.2430419921875
+ },
+ {
+  "scaled": false,
+  "name": "Neck Base",
+  "is_active": false,
+  "target": 27.7333927154541,
+  "min": 32.24860763549805,
+  "max": 63.51998519897461
+ },
+ {
+  "scaled": false,
+  "name": "Neck",
+  "is_active": false,
+  "target": 28.81143569946289,
+  "min": 30.294147491455078,
+  "max": 54.724910736083984
+ },
+ {
+  "scaled": false,
+  "name": "Thigh",
+  "is_active": false,
+  "target": 47.76652908325195,
+  "min": 38.11199188232422,
+  "max": 102.60920715332031
+ },
+ {
+  "scaled": false,
+  "name": "Knee",
+  "is_active": false,
+  "target": 25.766176223754883,
+  "min": 25.40799331665039,
+  "max": 55.70214080810547
+ },
+ {
+  "scaled": false,
+  "name": "Calf",
+  "is_active": false,
+  "target": 30.38334846496582,
+  "min": 25.40799331665039,
+  "max": 58.63383483886719
+ },
+ {
+  "scaled": false,
+  "name": "Front Interscye Length",
+  "is_active": false,
+  "target": 27.506845474243164,
+  "min": 26.385225296020508,
+  "max": 53.7476806640625
+ },
+ {
+  "scaled": false,
+  "name": "Upper Arm Length",
+  "is_active": false,
+  "target": 28.006500244140625,
+  "min": 24.430763244628906,
+  "max": 52.770450592041016
+ },
+ {
+  "scaled": false,
+  "name": "Lower Arm Length",
+  "is_active": false,
+  "target": 22.7390193939209,
+  "min": 17.59014892578125,
+  "max": 34.203067779541016
+ },
+ {
+  "scaled": false,
+  "name": "Bicep",
+  "is_active": false,
+  "target": 19.933086395263672,
+  "min": 19.54461097717285,
+  "max": 61.56552505493164
+ },
+ {
+  "scaled": false,
+  "name": "Elbow",
+  "is_active": false,
+  "target": 17.79656219482422,
+  "min": 15.635688781738281,
+  "max": 46.907066345214844
+ },
+ {
+  "scaled": false,
+  "name": "Wrist",
+  "is_active": false,
+  "target": 10.33039379119873,
+  "min": 10.749536514282227,
+  "max": 31.271377563476562
+ },
+ {
+  "scaled": false,
+  "name": "Neck to Waist",
+  "is_active": false,
+  "target": 31.89124870300293,
+  "min": 26.385225296020508,
+  "max": 51.79322052001953
+ },
+ {
+  "scaled": false,
+  "name": "Across Shoulder",
+  "is_active": false,
+  "target": 25.534927368164062,
+  "min": 21.499073028564453,
+  "max": 52.770450592041016
+ },
+ {
+  "scaled": false,
+  "name": "Shoulder Height",
+  "is_active": false,
+  "target": 144.11062622070312,
+  "min": 109.44982147216797,
+  "max": 187.62826538085938
+ },
+ {
+  "scaled": false,
+  "name": "Shoulder to Apex",
+  "is_active": false,
+  "target": 23.661941528320312,
+  "min": 18.567380905151367,
+  "max": 42.998146057128906
+ },
+ {
+  "scaled": false,
+  "name": "Neck Length",
+  "is_active": false,
+  "target": 7.984896659851074,
+  "min": 3.9089221954345703,
+  "max": 17.59014892578125
+ },
+ {
+  "scaled": false,
+  "name": "Forearm",
+  "is_active": false,
+  "target": 17.26913070678711,
+  "min": 13.681227684020996,
+  "max": 48.86152648925781
+ },
+ {
+  "scaled": false,
+  "name": "Hand Circumference",
+  "is_active": false,
+  "target": 17.44474220275879,
+  "min": 11.726766586303711,
+  "max": 31.271377563476562
+ },
+ {
+  "scaled": false,
+  "name": "Fat",
+  "is_active": false,
+  "target": -0.966331422328949,
+  "min": -2.7530617713928223,
+  "max": 2.7530617713928223
+ },
+ {
+  "scaled": false,
+  "name": "Masculine/Feminine",
+  "is_active": false,
+  "target": 1.4719300270080566,
+  "min": -2.0,
+  "max": 2.0
+ },
+ {
+  "scaled": false,
+  "name": "Muscularity",
+  "is_active": false,
+  "target": -0.253057599067688,
+  "min": -2.3231425285339355,
+  "max": 2.3231425285339355
+ },
+ {
+  "scaled": true,
+  "name": "Height",
+  "is_active": false,
+  "target": 168.50315856933594,
+  "min": 131.92611694335938,
+  "max": 214.99072265625
+ },
+ {
+  "scaled": true,
+  "name": "Chest",
+  "is_active": false,
+  "target": 72.59640502929688,
+  "min": 80.17737579345703,
+  "max": 135.57421875
+ },
+ {
+  "scaled": true,
+  "name": "Bust Span",
+  "is_active": false,
+  "target": 15.64385986328125,
+  "min": 16.69345474243164,
+  "max": 29.164260864257812
+ },
+ {
+  "scaled": true,
+  "name": "Underbust",
+  "is_active": false,
+  "target": 54.2288703918457,
+  "min": 69.19465637207031,
+  "max": 131.16285705566406
+ },
+ {
+  "scaled": true,
+  "name": "Waist",
+  "is_active": false,
+  "target": 44.320533752441406,
+  "min": 60.202449798583984,
+  "max": 137.21495056152344
+ },
+ {
+  "scaled": true,
+  "name": "Rise",
+  "is_active": false,
+  "target": 66.47062683105469,
+  "min": 56.67937088012695,
+  "max": 136.81227111816406
+ },
+ {
+  "scaled": true,
+  "name": "Inseam",
+  "is_active": false,
+  "target": 79.6851577758789,
+  "min": 64.98042297363281,
+  "max": 76.8682632446289
+ },
+ {
+  "scaled": true,
+  "name": "Hip",
+  "is_active": false,
+  "target": 84.03030395507812,
+  "min": 86.31842803955078,
+  "max": 142.10110473632812
+ },
+ {
+  "scaled": true,
+  "name": "High Hip",
+  "is_active": false,
+  "target": 64.32769775390625,
+  "min": 71.3823013305664,
+  "max": 142.10110473632812
+ },
+ {
+  "scaled": true,
+  "name": "Neck Base",
+  "is_active": false,
+  "target": 27.7333927154541,
+  "min": 32.24860763549805,
+  "max": 55.31629943847656
+ },
+ {
+  "scaled": true,
+  "name": "Neck",
+  "is_active": false,
+  "target": 28.81143569946289,
+  "min": 30.294147491455078,
+  "max": 48.7088737487793
+ },
+ {
+  "scaled": true,
+  "name": "Thigh",
+  "is_active": false,
+  "target": 47.76652908325195,
+  "min": 43.27580642700195,
+  "max": 77.9981460571289
+ },
+ {
+  "scaled": true,
+  "name": "Knee",
+  "is_active": false,
+  "target": 25.766176223754883,
+  "min": 29.71117401123047,
+  "max": 46.40462875366211
+ },
+ {
+  "scaled": true,
+  "name": "Calf",
+  "is_active": false,
+  "target": 30.38334846496582,
+  "min": 28.85053825378418,
+  "max": 48.78940963745117
+ },
+ {
+  "scaled": true,
+  "name": "Front Interscye Length",
+  "is_active": false,
+  "target": 27.506845474243164,
+  "min": 28.967132568359375,
+  "max": 48.825469970703125
+ },
+ {
+  "scaled": true,
+  "name": "Upper Arm Length",
+  "is_active": false,
+  "target": 28.006500244140625,
+  "min": 30.024898529052734,
+  "max": 39.64455032348633
+ },
+ {
+  "scaled": true,
+  "name": "Lower Arm Length",
+  "is_active": false,
+  "target": 22.7390193939209,
+  "min": 19.31142234802246,
+  "max": 27.640119552612305
+ },
+ {
+  "scaled": true,
+  "name": "Bicep",
+  "is_active": false,
+  "target": 19.933086395263672,
+  "min": 22.12651824951172,
+  "max": 49.533451080322266
+ },
+ {
+  "scaled": true,
+  "name": "Elbow",
+  "is_active": false,
+  "target": 17.79656219482422,
+  "min": 16.92664337158203,
+  "max": 38.15646743774414
+ },
+ {
+  "scaled": true,
+  "name": "Wrist",
+  "is_active": false,
+  "target": 10.33039379119873,
+  "min": 11.610172271728516,
+  "max": 24.70842742919922
+ },
+ {
+  "scaled": true,
+  "name": "Neck to Waist",
+  "is_active": false,
+  "target": 31.89124870300293,
+  "min": 26.385225296020508,
+  "max": 43.589534759521484
+ },
+ {
+  "scaled": true,
+  "name": "Across Shoulder",
+  "is_active": false,
+  "target": 25.534927368164062,
+  "min": 24.941617965698242,
+  "max": 45.11367416381836
+ },
+ {
+  "scaled": true,
+  "name": "Shoulder Height",
+  "is_active": false,
+  "target": 144.11062622070312,
+  "min": 109.44982147216797,
+  "max": 187.62826538085938
+ },
+ {
+  "scaled": true,
+  "name": "Shoulder to Apex",
+  "is_active": false,
+  "target": 23.661941528320312,
+  "min": 19.428016662597656,
+  "max": 35.34136962890625
+ },
+ {
+  "scaled": true,
+  "name": "Neck Length",
+  "is_active": false,
+  "target": 7.984896659851074,
+  "min": 5.630194664001465,
+  "max": 12.121025085449219
+ },
+ {
+  "scaled": true,
+  "name": "Forearm",
+  "is_active": false,
+  "target": 17.26913070678711,
+  "min": 18.41472625732422,
+  "max": 39.0171012878418
+ },
+ {
+  "scaled": true,
+  "name": "Hand Circumference",
+  "is_active": false,
+  "target": 17.44474220275879,
+  "min": 17.32090187072754,
+  "max": 23.61460304260254
+ },
+ {
+  "scaled": true,
+  "name": "Fat",
+  "is_active": false,
+  "target": -0.966331422328949,
+  "min": -2.7530617713928223,
+  "max": 2.7530617713928223
+ },
+ {
+  "scaled": true,
+  "name": "Masculine/Feminine",
+  "is_active": false,
+  "target": 1.4719300270080566,
+  "min": -2.0,
+  "max": 2.0
+ },
+ {
+  "scaled": true,
+  "name": "Muscularity",
+  "is_active": false,
+  "target": -0.253057599067688,
+  "min": -2.3231425285339355,
+  "max": 2.3231425285339355
+ }
+]

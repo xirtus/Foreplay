@@ -1,0 +1,1756 @@
+{
+  "adapter": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+  "adapter_info": {
+    "backend": "Metal",
+    "device": 0,
+    "device_type": "IntegratedGpu",
+    "driver": "",
+    "driver_info": "",
+    "name": "Apple M5",
+    "vendor": 0
+  },
+  "after_disable_gpu_alloc": {
+    "bind_group_reuses": 456,
+    "bind_groups_created": 17,
+    "buffer_bytes_allocated": 210345984,
+    "buffer_reuses": 1288,
+    "buffers_created": 56,
+    "texture_reuses": 252,
+    "textures_created": 9
+  },
+  "captures": {
+    "off_control_png": "docs/design/continuum-c02-readback-free-v1/capture-off-control.png",
+    "off_png": "docs/design/continuum-c02-readback-free-v1/capture-off.png",
+    "on_minus_off_png": "docs/design/continuum-c02-readback-free-v1/capture-on-minus-off.png",
+    "on_png": "docs/design/continuum-c02-readback-free-v1/capture-on.png",
+    "on_step01_png": "docs/design/continuum-c02-readback-free-v1/capture-on-step01.png"
+  },
+  "checks": [
+    {
+      "detail": "Apple M5 (Metal) - Driver:  [IntegratedGpu]; hardware_accelerated=true",
+      "name": "hardware_adapter",
+      "pass": true
+    },
+    {
+      "detail": "schema=foreplay.ir.continuum-recipe/v1 format=1 asset=continuum.ember_shell.runtime_100k.v1 particle_count=100000 budget_cap=100000 tier=Target100k60hz trail_capacity=8 ribbon_sections=6 recipe_sha=8e8b1c6e27529bc3 matches_on_disk=true",
+      "name": "recipe_is_validated_100k_ir_recipe",
+      "pass": true
+    },
+    {
+      "detail": "before enabling: particle_residency_metrics=None, compaction_metrics=None, particles_output_present=false",
+      "name": "off_frame_has_no_particle_runner",
+      "pass": true
+    },
+    {
+      "detail": "24 enabled + 3 off warm-up + 2 off-again = 29 timed zero-copy frames: blocking map batches delta=0, mapped-buffer delta=0 for every frame; off-control twin (29 frames) also 0; process probe counts only explicit verification readbacks",
+      "name": "readback_free_timed_frames_zero_blocking_map_calls",
+      "pass": true
+    },
+    {
+      "detail": "probe batches during run A = 6; explicit verification readbacks = 4 bridge + 2 compaction = 6; timed-frame contribution = 0 (must be 0)",
+      "name": "blocking_map_probe_accounts_only_for_verification_readbacks",
+      "pass": true
+    },
+    {
+      "detail": "every enabled frame output has rgba8.len()=0, hdr_rgba32f.len()=0, depth_ndc.len()=0; the frame stays in the GPU bridge target (size 192x192)",
+      "name": "zero_copy_frames_emit_no_cpu_pixel_vectors",
+      "pass": true
+    },
+    {
+      "detail": "seed frame tick 4: state_uploads=1 bytes=6400000 (expect 100000x64=6400000) trail_uploads=1 resets=1 seeds=1 steps=1 uniform=1; verification staging alloc on step 1 = 4 buffers / 800032 bytes",
+      "name": "seed_frame_uploads_100k_state_once",
+      "pass": true
+    },
+    {
+      "detail": "seed particles_output_present=true draw_calls 2 -> 4; producer frames_emitted=24 last_frame_index=27 (final tick 27); path=PlayerRuntime::unified_scene_input -> particles: Some",
+      "name": "runtime_builder_sets_particles_some",
+      "pass": true
+    },
+    {
+      "detail": "draw_calls off=2 seed=4 on(step 24)=4; the zero-readback GPU-only overlay still issues the two indirect particle draws",
+      "name": "two_indirect_particle_draw_calls",
+      "pass": true
+    },
+    {
+      "detail": "23 post-seed frames (steps 2..=24): particle_state_uploads=0, trail_ring_uploads=0, counter_resets=0, resident_seeds=0, uniform_uploads=1 each",
+      "name": "steady_frames_no_state_upload_or_counter_reset",
+      "pass": true
+    },
+    {
+      "detail": "23 post-seed frames: buffers_created=0, textures_created=0, bind_groups_created=0, buffer_bytes_allocated=0 (GPU-only overlay uses the cached u_final_hdr / particle pipeline)",
+      "name": "steady_frames_zero_gpu_alloc",
+      "pass": true
+    },
+    {
+      "detail": "pipeline cache counts at seed [6, 7, 12]; post-seed counts unchanged across 23 frames",
+      "name": "steady_frames_pipeline_counts_constant",
+      "pass": true
+    },
+    {
+      "detail": "verification checkpoints [Object {\"alive\": Number(100000), \"expected\": Number(100000), \"step\": Number(1)}, Object {\"alive\": Number(47420), \"expected\": Number(47420), \"step\": Number(24)}]: GPU compaction alive matches the independent seed-lifetime predicate",
+      "name": "gpu_compaction_checkpoint_alive_matches_seed_lifetime_predicate",
+      "pass": true
+    },
+    {
+      "detail": "checkpoint alive 100000 -> 47420; args_consistent, alive/trail index lists strictly ascending in 0..100000, billboard_args=[alive*6,1,0,0], ribbon_args=[trail*sections*6,1,0,0]",
+      "name": "compaction_checkpoint_args_consistent_and_alive_evolves",
+      "pass": true
+    },
+    {
+      "detail": "per step frame-path delta: alive_compaction_steps=1, compaction_dispatches=3, indirect_arg_cpu_uploads=0, compaction_readbacks=0; cumulative: steps=24 dispatches=72 arg_uploads=0 readbacks=2 (only the 2 explicit verification readbacks)",
+      "name": "compaction_three_dispatches_per_step_zero_arg_uploads_no_frame_readbacks",
+      "pass": true
+    },
+    {
+      "detail": "verified rgba8 sha256 step 1 9f26554f4016656e -> step 24 7f81dd83d8e49900 (2 readback checkpoints only; intermediate frame hashes were not read back)",
+      "name": "verified_checkpoint_hashes_progress_statefully",
+      "pass": true
+    },
+    {
+      "detail": "aligned tick 27 (capture step 24, alive 47420): changed_pixels=19612 / 36864 mean|delta|=39.933865 max|delta|=147 on_peak=255 off_peak=255; off control is a never-enabled twin run through the same zero-copy frame sequence",
+      "name": "verified_on_frame_visible_pixel_delta",
+      "pass": true
+    },
+    {
+      "detail": "fresh PlayerRuntime + fresh producer: off sha match=true, off-again sha match=true, both verified checkpoint sha256 match=true (2 checkpoints), checkpoint alive match=true",
+      "name": "deterministic_replay_verified_hashes",
+      "pass": true
+    },
+    {
+      "detail": "after disabling, 2 off frames: residency unchanged (resident_steps=24 == 24), producer frames_emitted=24 (== steps), off-again tick 29",
+      "name": "disabled_frames_do_not_step_or_emit_particles",
+      "pass": true
+    },
+    {
+      "detail": "tick 29 after disabling equals the never-enabled twin at the same tick (rgba8 sha 6d586e614d821df0 == 6d586e614d821df0)",
+      "name": "effect_off_again_matches_same_tick_control",
+      "pass": true
+    }
+  ],
+  "comparison_to_blocking_capture": {
+    "blocking_capture_capture_step_rgba8_sha256": "65608ef8a6696794866fb6c9b62a8872a76cd99fb7cfcf37ea36f2acf622bd68",
+    "blocking_capture_frame_draw_calls": 4,
+    "capture_step_pixels_identical": false,
+    "pixel_parity_note": "zero-copy skips the optional blocking-only post effects (SSGI/SSR/SSS/fog/TAA/decals/gdshader), so identical pixels are not expected unless those stages are no-ops for this scene",
+    "same_recipe_and_steps": true,
+    "same_runtime_entry_family_and_scene": true,
+    "valid_map_comparison": "YES: per-frame blocking map batches zero-copy=0 vs BlockingCapture>0 (same probe/same runtime)",
+    "valid_wall_comparison": "only as host CPU wall around the entrypoint (see timing.note); not a GPU or equal-content comparison",
+    "zero_copy_capture_step_rgba8_sha256": "7f81dd83d8e4990005d301d2a90050a99f3679d2429ff27dc35d022ef75e3ec3",
+    "zero_copy_frame_draw_calls": 4
+  },
+  "deterministic_replay": {
+    "checkpoint_alive_matches": true,
+    "hash_scope": "only the two verified checkpoint frames per run (step 1 and capture step) plus off / off-again were read back and hashed",
+    "off_again_sha256_matches": true,
+    "off_sha256_matches": true,
+    "verified_checkpoint_sha256_matches": true
+  },
+  "enabled_window_gpu_alloc_delta": {
+    "bind_group_reuses": 404,
+    "bind_groups_created": 4,
+    "buffer_bytes_allocated": 198413232,
+    "buffer_reuses": 1144,
+    "buffers_created": 20,
+    "texture_reuses": 216,
+    "textures_created": 0
+  },
+  "final": {
+    "alive_count": 47420,
+    "draw_calls": 4,
+    "frame_index": 27,
+    "rgba8_sha256": "7f81dd83d8e4990005d301d2a90050a99f3679d2429ff27dc35d022ef75e3ec3",
+    "step": 24,
+    "verified": true
+  },
+  "final_compaction_metrics": {
+    "alive_compaction_steps": 24,
+    "compaction_dispatches": 72,
+    "compaction_readbacks": 2,
+    "indirect_arg_cpu_uploads": 0
+  },
+  "final_residency": {
+    "counter_resets": 1,
+    "particle_state_bytes_uploaded": 6400000,
+    "particle_state_uploads": 1,
+    "resident_seeds": 1,
+    "resident_steps": 24,
+    "trail_ring_uploads": 1,
+    "uniform_uploads": 24
+  },
+  "gpu_alloc_before_enable": {
+    "bind_group_reuses": 26,
+    "bind_groups_created": 13,
+    "buffer_bytes_allocated": 11932752,
+    "buffer_reuses": 72,
+    "buffers_created": 36,
+    "texture_reuses": 18,
+    "textures_created": 9
+  },
+  "hardware_accelerated": true,
+  "not_claimed": [
+    "GPU timing or 60 Hz presentation: NOT_MEASURED",
+    "BlockingCapture pixel parity: the zero-copy mode skips blocking-only optional post effects; the measured map count is the valid comparison",
+    "per-step (all 24) pixel hashes: only verification checkpoints (step 1 and capture step) were read back; intermediate hashes were not read",
+    "windowed present/swapchain: the bridge target is an offscreen same-device GPU texture, not a window surface; no present command buffer",
+    "editor/catalog/cook/registry/scene-node binding for the 100k recipe: none; attached/enabled through the public PlayerRuntime API",
+    "forces: AdvancedParticleSimInput carries gravity+drag only; spawn/burst channel and persistent sub-emitters are not exercised",
+    "Tessera / nanite / ContinuumWorld / Tier 0-2: untouched",
+    "full C-02 closure: this closes only the readback-free frame-path evidence (G4n); other C-02 gates stay as recorded in the Wave K dossier"
+  ],
+  "off": {
+    "draw_calls": 2,
+    "frame_index": 3,
+    "particle_residency_metrics": null,
+    "particles_output_present": false,
+    "rgba8_sha256": "6d586e614d821df0ff2acea5be53bd307540872a9eddd5d08c5f6342b507c340"
+  },
+  "off_again": {
+    "frame_index": 29,
+    "matches_same_tick_off_control": true,
+    "rgba8_sha256": "6d586e614d821df0ff2acea5be53bd307540872a9eddd5d08c5f6342b507c340"
+  },
+  "off_control": {
+    "draw_calls": 2,
+    "frame_index": 27,
+    "never_enabled_twin": true,
+    "particles_output_present": false,
+    "rgba8_sha256": "6d586e614d821df0ff2acea5be53bd307540872a9eddd5d08c5f6342b507c340",
+    "timed_frame_map_batches": 0
+  },
+  "on": {
+    "alive_count": 47420,
+    "draw_calls": 4,
+    "frame_index": 27,
+    "particles_output_present": true,
+    "rgba8_sha256": "7f81dd83d8e4990005d301d2a90050a99f3679d2429ff27dc35d022ef75e3ec3",
+    "step": 24
+  },
+  "pixel_diff": {
+    "alive_at_capture": 47420,
+    "attribution": "aligned same-tick never-enabled twin runtime vs runtime with the Continuum producer enabled, both through the zero-readback entrypoint",
+    "capture_step": 24,
+    "changed_pixels": 19612,
+    "max_abs_channel_delta": 147,
+    "mean_abs_channel_delta": 39.933865017361114,
+    "off_peak_channel": 255,
+    "on_peak_channel": 255,
+    "source": "LDR Rgba8Unorm with verified 8-bit channels; aligned same-tick off control (never-enabled twin) vs capture-step on",
+    "threshold": "any channel differs (delta > 0)",
+    "total_pixels": 36864
+  },
+  "producer": {
+    "attached_once_before_off_warmup": true,
+    "default_disabled": true,
+    "enabled_steps": 24,
+    "enabled_via": "PlayerRuntime::set_continuum_particle_effect_enabled(true)",
+    "frames_emitted": 24,
+    "last_frame_index": 27,
+    "render_radius_scale": 0.16,
+    "seed_sha256": "05dd768c1b637635c3f2f85c56033a04e1e7a5e95c805866a94a705d4d66c1f5",
+    "seed_state_bytes": 6400000,
+    "seed_trail_ring_bytes": 12800000,
+    "type": "foreplay_player::continuum_producer::ContinuumParticleProducer"
+  },
+  "readback_free": {
+    "output_cpu_vectors_empty_every_frame": true,
+    "per_step_timed_frame_map_batches": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "probe": {
+      "functions": [
+        "foreplay_render::gpu_scratch::blocking_readback_map_batches()",
+        "foreplay_render::gpu_scratch::blocking_readback_mapped_buffers()"
+      ],
+      "meaning": "process-wide count of non-empty map_and_wait_read_buffers() calls (and buffers mapped) since process start",
+      "probe_batches_at_run_a_end": 6,
+      "probe_batches_at_run_a_start": 0,
+      "probe_batches_delta_run_a": 6
+    },
+    "timed_frame_map_batches_total": 0,
+    "timed_frame_mapped_buffers_total": 0,
+    "timed_frames": 29,
+    "timed_zero_copy_frames_from_aligned_off_control": 0,
+    "verification": {
+      "bridge_readbacks": 4,
+      "checkpoint_steps": [
+        1,
+        24
+      ],
+      "compaction_readbacks": 2,
+      "note": "bridge readback_rgba8 (1 map batch / 1 buffer) after warm-up, after step 1, after the capture step, after off-again; compaction readback (1 batch / 4 buffers) after step 1 and the capture step",
+      "outside_timed_window": true,
+      "verification_map_batches_total": 6,
+      "verification_mapped_buffers_total": 12
+    },
+    "zero_copy_gpu_only_overlay": "after the GPU HDR combine, the existing cached particle/ribbon indirect pipelines additive-blend directly onto u_final_hdr (Rgba16Float RENDER_ATTACHMENT) after a readback-free GPU-only particle overlay stage; no staging buffer, no CPU composition"
+  },
+  "recipe": {
+    "asset_id": "continuum.ember_shell.runtime_100k.v1",
+    "budget_particle_cap": 100000,
+    "budget_tier": "target_100k_60hz",
+    "dt_seconds": 0.016666668,
+    "format_version": 1,
+    "id": "continuum.ember_shell.runtime_100k.v1",
+    "ir_recipe_matches_on_disk": true,
+    "note": "same validated 100k runtime recipe as the Wave I G4i receipt; only the render/readback entrypoint differs in this proof",
+    "particle_count": 100000,
+    "ribbon_sections": 6,
+    "schema": "foreplay.ir.continuum-recipe/v1",
+    "seed": 1337,
+    "sha256": "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e",
+    "source": "embedded: docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json",
+    "trail_capacity": 8
+  },
+  "schema": "continuum.c02-readback-free-receipt/v1",
+  "seed": {
+    "alive_after_seed_step": 100000,
+    "compaction_metrics_delta": {
+      "alive_compaction_steps": 1,
+      "compaction_dispatches": 3,
+      "compaction_readbacks": 0,
+      "indirect_arg_cpu_uploads": 0
+    },
+    "draw_calls": 4,
+    "frame_index": 4,
+    "gpu_alloc_delta": {
+      "bind_group_reuses": 13,
+      "bind_groups_created": 4,
+      "buffer_bytes_allocated": 197613200,
+      "buffer_reuses": 36,
+      "buffers_created": 16,
+      "texture_reuses": 9,
+      "textures_created": 0
+    },
+    "particles_output_present": true,
+    "residency_delta": {
+      "counter_resets": 1,
+      "particle_state_bytes_uploaded": 6400000,
+      "particle_state_uploads": 1,
+      "resident_seeds": 1,
+      "resident_steps": 1,
+      "trail_ring_uploads": 1,
+      "uniform_uploads": 1
+    },
+    "verification_gpu_alloc_delta": {
+      "bind_group_reuses": 0,
+      "bind_groups_created": 0,
+      "buffer_bytes_allocated": 800032,
+      "buffer_reuses": 0,
+      "buffers_created": 4,
+      "texture_reuses": 0,
+      "textures_created": 0
+    }
+  },
+  "slice": "Wave L G4n — 100k PlayerRuntime readback-free unified frame path: render_scene_unified_zero_copy -> ZeroCopyViewportBridge GPU target, 24 timed steps, occasional verification readbacks outside the frame window",
+  "status": "pass",
+  "step_rows": [
+    {
+      "blocking_map_batches_during_frame": 0,
+      "blocking_mapped_buffers_during_frame": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "draw_calls": 4,
+      "expected_alive_from_seed_lifetimes": 100000,
+      "frame_index": 4,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 13,
+        "bind_groups_created": 4,
+        "buffer_bytes_allocated": 197613200,
+        "buffer_reuses": 36,
+        "buffers_created": 16,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "particle_step_encode_cpu_ms": 17.478125000000002,
+      "particles_output_present": true,
+      "pipeline_counts": {
+        "compute_pipeline_count": 7,
+        "render_pipeline_count": 6,
+        "shader_module_count": 12
+      },
+      "residency_delta": {
+        "counter_resets": 1,
+        "particle_state_bytes_uploaded": 6400000,
+        "particle_state_uploads": 1,
+        "resident_seeds": 1,
+        "resident_steps": 1,
+        "trail_ring_uploads": 1,
+        "uniform_uploads": 1
+      },
+      "step": 1,
+      "triangles_cpu_telemetry": 24,
+      "verified_rgba8_sha256": "9f26554f4016656ef14dfd63220dae9ae8783d6f0ece40b3e72094d82690201a",
+      "zero_copy_frame_wall_ms": 610.03,
+      "zero_copy_output_cpu_vec_lens": {
+        "depth_ndc": 0,
+        "hdr_rgba32f": 0,
+        "rgba8": 0
+      }
+    },
+    {
+      "blocking_map_batches_during_frame": 0,
+      "blocking_mapped_buffers_during_frame": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "draw_calls": 4,
+      "expected_alive_from_seed_lifetimes": 100000,
+      "frame_index": 5,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 17,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 48,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "particle_step_encode_cpu_ms": 5.5885,
+      "particles_output_present": true,
+      "pipeline_counts": {
+        "compute_pipeline_count": 7,
+        "render_pipeline_count": 6,
+        "shader_module_count": 12
+      },
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "step": 2,
+      "triangles_cpu_telemetry": 24,
+      "verified_rgba8_sha256": null,
+      "zero_copy_frame_wall_ms": 26.578042,
+      "zero_copy_output_cpu_vec_lens": {
+        "depth_ndc": 0,
+        "hdr_rgba32f": 0,
+        "rgba8": 0
+      }
+    },
+    {
+      "blocking_map_batches_during_frame": 0,
+      "blocking_mapped_buffers_during_frame": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "draw_calls": 4,
+      "expected_alive_from_seed_lifetimes": 100000,
+      "frame_index": 6,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 17,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 48,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "particle_step_encode_cpu_ms": 27.350792,
+      "particles_output_present": true,
+      "pipeline_counts": {
+        "compute_pipeline_count": 7,
+        "render_pipeline_count": 6,
+        "shader_module_count": 12
+      },
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "step": 3,
+      "triangles_cpu_telemetry": 24,
+      "verified_rgba8_sha256": null,
+      "zero_copy_frame_wall_ms": 58.275708,
+      "zero_copy_output_cpu_vec_lens": {
+        "depth_ndc": 0,
+        "hdr_rgba32f": 0,
+        "rgba8": 0
+      }
+    },
+    {
+      "blocking_map_batches_during_frame": 0,
+      "blocking_mapped_buffers_during_frame": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "draw_calls": 4,
+      "expected_alive_from_seed_lifetimes": 100000,
+      "frame_index": 7,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 17,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 48,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "particle_step_encode_cpu_ms": 105.633791,
+      "particles_output_present": true,
+      "pipeline_counts": {
+        "compute_pipeline_count": 7,
+        "render_pipeline_count": 6,
+        "shader_module_count": 12
+      },
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "step": 4,
+      "triangles_cpu_telemetry": 24,
+      "verified_rgba8_sha256": null,
+      "zero_copy_frame_wall_ms": 149.33225,
+      "zero_copy_output_cpu_vec_lens": {
+        "depth_ndc": 0,
+        "hdr_rgba32f": 0,
+        "rgba8": 0
+      }
+    },
+    {
+      "blocking_map_batches_during_frame": 0,
+      "blocking_mapped_buffers_during_frame": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "draw_calls": 4,
+      "expected_alive_from_seed_lifetimes": 100000,
+      "frame_index": 8,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 17,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 48,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "particle_step_encode_cpu_ms": 16.619584,
+      "particles_output_present": true,
+      "pipeline_counts": {
+        "compute_pipeline_count": 7,
+        "render_pipeline_count": 6,
+        "shader_module_count": 12
+      },
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "step": 5,
+      "triangles_cpu_telemetry": 24,
+      "verified_rgba8_sha256": null,
+      "zero_copy_frame_wall_ms": 83.786,
+      "zero_copy_output_cpu_vec_lens": {
+        "depth_ndc": 0,
+        "hdr_rgba32f": 0,
+        "rgba8": 0
+      }
+    },
+    {
+      "blocking_map_batches_during_frame": 0,
+      "blocking_mapped_buffers_during_frame": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "draw_calls": 4,
+      "expected_alive_from_seed_lifetimes": 100000,
+      "frame_index": 9,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 17,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 48,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "particle_step_encode_cpu_ms": 8.571416,
+      "particles_output_present": true,
+      "pipeline_counts": {
+        "compute_pipeline_count": 7,
+        "render_pipeline_count": 6,
+        "shader_module_count": 12
+      },
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "step": 6,
+      "triangles_cpu_telemetry": 24,
+      "verified_rgba8_sha256": null,
+      "zero_copy_frame_wall_ms": 68.062208,
+      "zero_copy_output_cpu_vec_lens": {
+        "depth_ndc": 0,
+        "hdr_rgba32f": 0,
+        "rgba8": 0
+      }
+    },
+    {
+      "blocking_map_batches_during_frame": 0,
+      "blocking_mapped_buffers_during_frame": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "draw_calls": 4,
+      "expected_alive_from_seed_lifetimes": 100000,
+      "frame_index": 10,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 17,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 48,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "particle_step_encode_cpu_ms": 26.547583,
+      "particles_output_present": true,
+      "pipeline_counts": {
+        "compute_pipeline_count": 7,
+        "render_pipeline_count": 6,
+        "shader_module_count": 12
+      },
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "step": 7,
+      "triangles_cpu_telemetry": 24,
+      "verified_rgba8_sha256": null,
+      "zero_copy_frame_wall_ms": 110.06975,
+      "zero_copy_output_cpu_vec_lens": {
+        "depth_ndc": 0,
+        "hdr_rgba32f": 0,
+        "rgba8": 0
+      }
+    },
+    {
+      "blocking_map_batches_during_frame": 0,
+      "blocking_mapped_buffers_during_frame": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "draw_calls": 4,
+      "expected_alive_from_seed_lifetimes": 97547,
+      "frame_index": 11,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 17,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 48,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "particle_step_encode_cpu_ms": 3.850416,
+      "particles_output_present": true,
+      "pipeline_counts": {
+        "compute_pipeline_count": 7,
+        "render_pipeline_count": 6,
+        "shader_module_count": 12
+      },
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "step": 8,
+      "triangles_cpu_telemetry": 24,
+      "verified_rgba8_sha256": null,
+      "zero_copy_frame_wall_ms": 25.973625,
+      "zero_copy_output_cpu_vec_lens": {
+        "depth_ndc": 0,
+        "hdr_rgba32f": 0,
+        "rgba8": 0
+      }
+    },
+    {
+      "blocking_map_batches_during_frame": 0,
+      "blocking_mapped_buffers_during_frame": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "draw_calls": 4,
+      "expected_alive_from_seed_lifetimes": 94358,
+      "frame_index": 12,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 17,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 48,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "particle_step_encode_cpu_ms": 10.429416999999999,
+      "particles_output_present": true,
+      "pipeline_counts": {
+        "compute_pipeline_count": 7,
+        "render_pipeline_count": 6,
+        "shader_module_count": 12
+      },
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "step": 9,
+      "triangles_cpu_telemetry": 24,
+      "verified_rgba8_sha256": null,
+      "zero_copy_frame_wall_ms": 82.137542,
+      "zero_copy_output_cpu_vec_lens": {
+        "depth_ndc": 0,
+        "hdr_rgba32f": 0,
+        "rgba8": 0
+      }
+    },
+    {
+      "blocking_map_batches_during_frame": 0,
+      "blocking_mapped_buffers_during_frame": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "draw_calls": 4,
+      "expected_alive_from_seed_lifetimes": 91218,
+      "frame_index": 13,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 17,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 48,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "particle_step_encode_cpu_ms": 5.6392500000000005,
+      "particles_output_present": true,
+      "pipeline_counts": {
+        "compute_pipeline_count": 7,
+        "render_pipeline_count": 6,
+        "shader_module_count": 12
+      },
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "step": 10,
+      "triangles_cpu_telemetry": 24,
+      "verified_rgba8_sha256": null,
+      "zero_copy_frame_wall_ms": 25.039915999999998,
+      "zero_copy_output_cpu_vec_lens": {
+        "depth_ndc": 0,
+        "hdr_rgba32f": 0,
+        "rgba8": 0
+      }
+    },
+    {
+      "blocking_map_batches_during_frame": 0,
+      "blocking_mapped_buffers_during_frame": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "draw_calls": 4,
+      "expected_alive_from_seed_lifetimes": 88146,
+      "frame_index": 14,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 17,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 48,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "particle_step_encode_cpu_ms": 31.018250000000002,
+      "particles_output_present": true,
+      "pipeline_counts": {
+        "compute_pipeline_count": 7,
+        "render_pipeline_count": 6,
+        "shader_module_count": 12
+      },
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "step": 11,
+      "triangles_cpu_telemetry": 24,
+      "verified_rgba8_sha256": null,
+      "zero_copy_frame_wall_ms": 90.411625,
+      "zero_copy_output_cpu_vec_lens": {
+        "depth_ndc": 0,
+        "hdr_rgba32f": 0,
+        "rgba8": 0
+      }
+    },
+    {
+      "blocking_map_batches_during_frame": 0,
+      "blocking_mapped_buffers_during_frame": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "draw_calls": 4,
+      "expected_alive_from_seed_lifetimes": 85049,
+      "frame_index": 15,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 17,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 48,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "particle_step_encode_cpu_ms": 22.99275,
+      "particles_output_present": true,
+      "pipeline_counts": {
+        "compute_pipeline_count": 7,
+        "render_pipeline_count": 6,
+        "shader_module_count": 12
+      },
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "step": 12,
+      "triangles_cpu_telemetry": 24,
+      "verified_rgba8_sha256": null,
+      "zero_copy_frame_wall_ms": 71.56099999999999,
+      "zero_copy_output_cpu_vec_lens": {
+        "depth_ndc": 0,
+        "hdr_rgba32f": 0,
+        "rgba8": 0
+      }
+    },
+    {
+      "blocking_map_batches_during_frame": 0,
+      "blocking_mapped_buffers_during_frame": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "draw_calls": 4,
+      "expected_alive_from_seed_lifetimes": 81913,
+      "frame_index": 16,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 17,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 48,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "particle_step_encode_cpu_ms": 38.419374999999995,
+      "particles_output_present": true,
+      "pipeline_counts": {
+        "compute_pipeline_count": 7,
+        "render_pipeline_count": 6,
+        "shader_module_count": 12
+      },
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "step": 13,
+      "triangles_cpu_telemetry": 24,
+      "verified_rgba8_sha256": null,
+      "zero_copy_frame_wall_ms": 77.322125,
+      "zero_copy_output_cpu_vec_lens": {
+        "depth_ndc": 0,
+        "hdr_rgba32f": 0,
+        "rgba8": 0
+      }
+    },
+    {
+      "blocking_map_batches_during_frame": 0,
+      "blocking_mapped_buffers_during_frame": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "draw_calls": 4,
+      "expected_alive_from_seed_lifetimes": 78817,
+      "frame_index": 17,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 17,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 48,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "particle_step_encode_cpu_ms": 7.421667,
+      "particles_output_present": true,
+      "pipeline_counts": {
+        "compute_pipeline_count": 7,
+        "render_pipeline_count": 6,
+        "shader_module_count": 12
+      },
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "step": 14,
+      "triangles_cpu_telemetry": 24,
+      "verified_rgba8_sha256": null,
+      "zero_copy_frame_wall_ms": 66.77275,
+      "zero_copy_output_cpu_vec_lens": {
+        "depth_ndc": 0,
+        "hdr_rgba32f": 0,
+        "rgba8": 0
+      }
+    },
+    {
+      "blocking_map_batches_during_frame": 0,
+      "blocking_mapped_buffers_during_frame": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "draw_calls": 4,
+      "expected_alive_from_seed_lifetimes": 75600,
+      "frame_index": 18,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 17,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 48,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "particle_step_encode_cpu_ms": 18.348333,
+      "particles_output_present": true,
+      "pipeline_counts": {
+        "compute_pipeline_count": 7,
+        "render_pipeline_count": 6,
+        "shader_module_count": 12
+      },
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "step": 15,
+      "triangles_cpu_telemetry": 24,
+      "verified_rgba8_sha256": null,
+      "zero_copy_frame_wall_ms": 89.08924999999999,
+      "zero_copy_output_cpu_vec_lens": {
+        "depth_ndc": 0,
+        "hdr_rgba32f": 0,
+        "rgba8": 0
+      }
+    },
+    {
+      "blocking_map_batches_during_frame": 0,
+      "blocking_mapped_buffers_during_frame": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "draw_calls": 4,
+      "expected_alive_from_seed_lifetimes": 72389,
+      "frame_index": 19,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 17,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 48,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "particle_step_encode_cpu_ms": 18.583541,
+      "particles_output_present": true,
+      "pipeline_counts": {
+        "compute_pipeline_count": 7,
+        "render_pipeline_count": 6,
+        "shader_module_count": 12
+      },
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "step": 16,
+      "triangles_cpu_telemetry": 24,
+      "verified_rgba8_sha256": null,
+      "zero_copy_frame_wall_ms": 38.343666999999996,
+      "zero_copy_output_cpu_vec_lens": {
+        "depth_ndc": 0,
+        "hdr_rgba32f": 0,
+        "rgba8": 0
+      }
+    },
+    {
+      "blocking_map_batches_during_frame": 0,
+      "blocking_mapped_buffers_during_frame": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "draw_calls": 4,
+      "expected_alive_from_seed_lifetimes": 69344,
+      "frame_index": 20,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 17,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 48,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "particle_step_encode_cpu_ms": 30.586665999999997,
+      "particles_output_present": true,
+      "pipeline_counts": {
+        "compute_pipeline_count": 7,
+        "render_pipeline_count": 6,
+        "shader_module_count": 12
+      },
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "step": 17,
+      "triangles_cpu_telemetry": 24,
+      "verified_rgba8_sha256": null,
+      "zero_copy_frame_wall_ms": 82.62095799999999,
+      "zero_copy_output_cpu_vec_lens": {
+        "depth_ndc": 0,
+        "hdr_rgba32f": 0,
+        "rgba8": 0
+      }
+    },
+    {
+      "blocking_map_batches_during_frame": 0,
+      "blocking_mapped_buffers_during_frame": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "draw_calls": 4,
+      "expected_alive_from_seed_lifetimes": 66323,
+      "frame_index": 21,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 17,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 48,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "particle_step_encode_cpu_ms": 48.896792000000005,
+      "particles_output_present": true,
+      "pipeline_counts": {
+        "compute_pipeline_count": 7,
+        "render_pipeline_count": 6,
+        "shader_module_count": 12
+      },
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "step": 18,
+      "triangles_cpu_telemetry": 24,
+      "verified_rgba8_sha256": null,
+      "zero_copy_frame_wall_ms": 89.691083,
+      "zero_copy_output_cpu_vec_lens": {
+        "depth_ndc": 0,
+        "hdr_rgba32f": 0,
+        "rgba8": 0
+      }
+    },
+    {
+      "blocking_map_batches_during_frame": 0,
+      "blocking_mapped_buffers_during_frame": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "draw_calls": 4,
+      "expected_alive_from_seed_lifetimes": 63148,
+      "frame_index": 22,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 17,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 48,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "particle_step_encode_cpu_ms": 6.127917,
+      "particles_output_present": true,
+      "pipeline_counts": {
+        "compute_pipeline_count": 7,
+        "render_pipeline_count": 6,
+        "shader_module_count": 12
+      },
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "step": 19,
+      "triangles_cpu_telemetry": 24,
+      "verified_rgba8_sha256": null,
+      "zero_copy_frame_wall_ms": 37.338042,
+      "zero_copy_output_cpu_vec_lens": {
+        "depth_ndc": 0,
+        "hdr_rgba32f": 0,
+        "rgba8": 0
+      }
+    },
+    {
+      "blocking_map_batches_during_frame": 0,
+      "blocking_mapped_buffers_during_frame": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "draw_calls": 4,
+      "expected_alive_from_seed_lifetimes": 60018,
+      "frame_index": 23,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 17,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 48,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "particle_step_encode_cpu_ms": 6.497958,
+      "particles_output_present": true,
+      "pipeline_counts": {
+        "compute_pipeline_count": 7,
+        "render_pipeline_count": 6,
+        "shader_module_count": 12
+      },
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "step": 20,
+      "triangles_cpu_telemetry": 24,
+      "verified_rgba8_sha256": null,
+      "zero_copy_frame_wall_ms": 112.844375,
+      "zero_copy_output_cpu_vec_lens": {
+        "depth_ndc": 0,
+        "hdr_rgba32f": 0,
+        "rgba8": 0
+      }
+    },
+    {
+      "blocking_map_batches_during_frame": 0,
+      "blocking_mapped_buffers_during_frame": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "draw_calls": 4,
+      "expected_alive_from_seed_lifetimes": 56937,
+      "frame_index": 24,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 17,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 48,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "particle_step_encode_cpu_ms": 66.39470899999999,
+      "particles_output_present": true,
+      "pipeline_counts": {
+        "compute_pipeline_count": 7,
+        "render_pipeline_count": 6,
+        "shader_module_count": 12
+      },
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "step": 21,
+      "triangles_cpu_telemetry": 24,
+      "verified_rgba8_sha256": null,
+      "zero_copy_frame_wall_ms": 109.334375,
+      "zero_copy_output_cpu_vec_lens": {
+        "depth_ndc": 0,
+        "hdr_rgba32f": 0,
+        "rgba8": 0
+      }
+    },
+    {
+      "blocking_map_batches_during_frame": 0,
+      "blocking_mapped_buffers_during_frame": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "draw_calls": 4,
+      "expected_alive_from_seed_lifetimes": 53842,
+      "frame_index": 25,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 17,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 48,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "particle_step_encode_cpu_ms": 32.947207999999996,
+      "particles_output_present": true,
+      "pipeline_counts": {
+        "compute_pipeline_count": 7,
+        "render_pipeline_count": 6,
+        "shader_module_count": 12
+      },
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "step": 22,
+      "triangles_cpu_telemetry": 24,
+      "verified_rgba8_sha256": null,
+      "zero_copy_frame_wall_ms": 88.43975,
+      "zero_copy_output_cpu_vec_lens": {
+        "depth_ndc": 0,
+        "hdr_rgba32f": 0,
+        "rgba8": 0
+      }
+    },
+    {
+      "blocking_map_batches_during_frame": 0,
+      "blocking_mapped_buffers_during_frame": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "draw_calls": 4,
+      "expected_alive_from_seed_lifetimes": 50705,
+      "frame_index": 26,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 17,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 48,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "particle_step_encode_cpu_ms": 30.704458,
+      "particles_output_present": true,
+      "pipeline_counts": {
+        "compute_pipeline_count": 7,
+        "render_pipeline_count": 6,
+        "shader_module_count": 12
+      },
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "step": 23,
+      "triangles_cpu_telemetry": 24,
+      "verified_rgba8_sha256": null,
+      "zero_copy_frame_wall_ms": 51.702040999999994,
+      "zero_copy_output_cpu_vec_lens": {
+        "depth_ndc": 0,
+        "hdr_rgba32f": 0,
+        "rgba8": 0
+      }
+    },
+    {
+      "blocking_map_batches_during_frame": 0,
+      "blocking_mapped_buffers_during_frame": 0,
+      "compaction_metrics_delta": {
+        "alive_compaction_steps": 1,
+        "compaction_dispatches": 3,
+        "compaction_readbacks": 0,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "draw_calls": 4,
+      "expected_alive_from_seed_lifetimes": 47420,
+      "frame_index": 27,
+      "gpu_alloc_delta": {
+        "bind_group_reuses": 17,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 48,
+        "buffers_created": 0,
+        "texture_reuses": 9,
+        "textures_created": 0
+      },
+      "particle_step_encode_cpu_ms": 7.997333,
+      "particles_output_present": true,
+      "pipeline_counts": {
+        "compute_pipeline_count": 7,
+        "render_pipeline_count": 6,
+        "shader_module_count": 12
+      },
+      "residency_delta": {
+        "counter_resets": 0,
+        "particle_state_bytes_uploaded": 0,
+        "particle_state_uploads": 0,
+        "resident_seeds": 0,
+        "resident_steps": 1,
+        "trail_ring_uploads": 0,
+        "uniform_uploads": 1
+      },
+      "step": 24,
+      "triangles_cpu_telemetry": 24,
+      "verified_rgba8_sha256": "7f81dd83d8e4990005d301d2a90050a99f3679d2429ff27dc35d022ef75e3ec3",
+      "zero_copy_frame_wall_ms": 134.32079199999998,
+      "zero_copy_output_cpu_vec_lens": {
+        "depth_ndc": 0,
+        "hdr_rgba32f": 0,
+        "rgba8": 0
+      }
+    }
+  ],
+  "timing": {
+    "blocking_capture_per_step_map_batches": [
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5
+    ],
+    "blocking_capture_per_step_mapped_buffers": [
+      11,
+      11,
+      11,
+      11,
+      11,
+      11,
+      11,
+      11,
+      11,
+      11,
+      11,
+      11,
+      11,
+      11,
+      11,
+      11,
+      11,
+      11,
+      11,
+      11,
+      11,
+      11,
+      11,
+      11
+    ],
+    "blocking_capture_steady_frames_wall_summary_ms": {
+      "count": 23,
+      "max_ms": 138.82862500000002,
+      "mean_ms": 107.07143295652176,
+      "min_ms": 61.159708,
+      "p50_ms": 107.478583,
+      "p95_ms": 131.158792
+    },
+    "blocking_capture_steady_map_batches_summary": {
+      "count": 23,
+      "max": 5,
+      "mean": 5.0,
+      "min": 5,
+      "sum": 115
+    },
+    "gpu_full_frame_timing": "NOT_MEASURED — no GPU timestamp / presentation number is claimed in this proof",
+    "gpu_particle_compute_timing_for_this_path": "NOT_MEASURED — step_resident is untimed here",
+    "note": "CPU wall around the single render call (step_frame excluded). zero_copy wall includes the producer frame_input clone (19.2 MB) and per-step trail scratch copy; it excludes verification readbacks and step_frame. BlockingCapture wall includes its blocking pixel readback and its CPU composition / extra blocking-only stages (SSGI, SSR, SSS, fog, TAA, decals). These are NOT equal-workload numbers and NOT GPU timing; no 60 Hz claim.",
+    "zero_copy_per_step_map_batches": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "zero_copy_seed_frame_wall_ms": 610.03,
+    "zero_copy_steady_frames_wall_summary_ms": {
+      "count": 23,
+      "max_ms": 149.33225,
+      "mean_ms": 76.91508147826084,
+      "min_ms": 25.039915999999998,
+      "p50_ms": 82.137542,
+      "p95_ms": 134.32079199999998
+    },
+    "zero_copy_wall_ms_per_timed_frame": [
+      1081.4861250000001,
+      34.845208,
+      19.175500000000003,
+      610.03,
+      26.578042,
+      58.275708,
+      149.33225,
+      83.786,
+      68.062208,
+      110.06975,
+      25.973625,
+      82.137542,
+      25.039915999999998,
+      90.411625,
+      71.56099999999999,
+      77.322125,
+      66.77275,
+      89.08924999999999,
+      38.343666999999996,
+      82.62095799999999,
+      89.691083,
+      37.338042,
+      112.844375,
+      109.334375,
+      88.43975,
+      51.702040999999994,
+      134.32079199999998,
+      19.717959,
+      76.49633299999999
+    ],
+    "zero_copy_wall_summary_ms": {
+      "count": 29,
+      "max_ms": 1081.4861250000001,
+      "mean_ms": 124.51027582758618,
+      "min_ms": 19.175500000000003,
+      "p50_ms": 77.322125,
+      "p95_ms": 610.03
+    }
+  },
+  "verified_checkpoints": [
+    {
+      "alive_count": 100000,
+      "alive_indices_strictly_ascending_in_range": true,
+      "args_consistent": true,
+      "billboard_args": [
+        600000,
+        1,
+        0,
+        0
+      ],
+      "expected_alive_from_seed_lifetimes": 100000,
+      "frame_index": 4,
+      "particle_slots": 100000,
+      "rgba8_sha256": "9f26554f4016656ef14dfd63220dae9ae8783d6f0ece40b3e72094d82690201a",
+      "ribbon_args": [
+        3600000,
+        1,
+        0,
+        0
+      ],
+      "sections": 6,
+      "step": 1,
+      "trail_count": 100000,
+      "trail_indices_strictly_ascending_in_range": true,
+      "verification_compaction_delta": {
+        "alive_compaction_steps": 0,
+        "compaction_dispatches": 0,
+        "compaction_readbacks": 1,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "verification_gpu_alloc_delta": {
+        "bind_group_reuses": 0,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 800032,
+        "buffer_reuses": 0,
+        "buffers_created": 4,
+        "texture_reuses": 0,
+        "textures_created": 0
+      },
+      "verification_map_batches": 2,
+      "verification_mapped_buffers": 5
+    },
+    {
+      "alive_count": 47420,
+      "alive_indices_strictly_ascending_in_range": true,
+      "args_consistent": true,
+      "billboard_args": [
+        284520,
+        1,
+        0,
+        0
+      ],
+      "expected_alive_from_seed_lifetimes": 47420,
+      "frame_index": 27,
+      "particle_slots": 100000,
+      "rgba8_sha256": "7f81dd83d8e4990005d301d2a90050a99f3679d2429ff27dc35d022ef75e3ec3",
+      "ribbon_args": [
+        1707120,
+        1,
+        0,
+        0
+      ],
+      "sections": 6,
+      "step": 24,
+      "trail_count": 47420,
+      "trail_indices_strictly_ascending_in_range": true,
+      "verification_compaction_delta": {
+        "alive_compaction_steps": 0,
+        "compaction_dispatches": 0,
+        "compaction_readbacks": 1,
+        "indirect_arg_cpu_uploads": 0
+      },
+      "verification_gpu_alloc_delta": {
+        "bind_group_reuses": 0,
+        "bind_groups_created": 0,
+        "buffer_bytes_allocated": 0,
+        "buffer_reuses": 4,
+        "buffers_created": 0,
+        "texture_reuses": 0,
+        "textures_created": 0
+      },
+      "verification_map_batches": 2,
+      "verification_mapped_buffers": 5
+    }
+  ],
+  "view": {
+    "camera": {
+      "eye": [
+        0.0,
+        0.55,
+        3.6
+      ],
+      "fov_y_deg": 45.0,
+      "target": [
+        0.0,
+        0.2,
+        0.0
+      ]
+    },
+    "clock": "PlayerRuntime::step_frame(1/60) before every render; config.frame_index = tick_count; config.time_seconds = tick_count / 60",
+    "frame_input_builder": "PlayerRuntime::unified_scene_input",
+    "height": 192,
+    "producer_owner": "PlayerRuntime.continuum_particles: Option<ContinuumParticleProducer>",
+    "readback_mode": "UnifiedReadbackMode::ZeroCopyGpuOnly",
+    "runtime_entrypoint": "PlayerRuntime::render_offscreen_unified_zero_copy",
+    "scene": "IrScene: EffectStage(Node3D), FloorSlab(MeshInstance3D), Key(DirectionalLight3D), ProofCamera(Camera3D)",
+    "target": "ZeroCopyViewportBridge: Rgba8Unorm GPU texture (same device), tonemap resolve copied GPU->GPU",
+    "width": 192
+  }
+}

@@ -1,0 +1,18 @@
+RUN G3-r33-mhr-identity-and-document-cli-20261221T1709Z
+START 2026-12-21T17:11:20Z
+
+running 3 tests
+...
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+IDENTITY_EXIT 0
+
+running 1 test
+CLI bbox min/max = [-0.6143563,-0.040502362,-0.18046589] / [0.6143566,1.713701,0.2438166]; quantized_sha="d76979ff4213f8bab4bbd4a2cdde27dae1aff8b501a4660a34980bc4915e56a7"
+uv_split_vertex_sha256 = "f1b62e931f6ab3c56498cdbea9fadd118ba77012144d9257bd3e76d8ad9323cf"
+round-22 CLI: 18439 verts, uv split 19455, max sampled error vs Python fixture 6.195e-7 m
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.02s
+
+CLI_EXIT 0
+END 2026-12-21T17:11:30Z

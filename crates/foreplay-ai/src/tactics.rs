@@ -232,10 +232,7 @@ impl CombatSlotAllocator {
 
     /// Returns the number of currently occupied slots for `kind`.
     pub fn active_count(&self, kind: CombatSlotKind) -> usize {
-        self.slots_for(kind)
-            .iter()
-            .filter(|s| s.is_some())
-            .count()
+        self.slots_for(kind).iter().filter(|s| s.is_some()).count()
     }
 
     /// Returns all active assignments for `kind` in ring-index order.
@@ -509,20 +506,11 @@ mod tests {
         assert_eq!(schedule.active_activity(5.99), Some(("sleep", "home_bed")));
 
         // Boundary transitions: end_hour is exclusive, start_hour is inclusive.
-        assert_eq!(
-            schedule.active_activity(6.0),
-            Some(("breakfast", "tavern"))
-        );
-        assert_eq!(
-            schedule.active_activity(22.0),
-            Some(("sleep", "home_bed"))
-        );
+        assert_eq!(schedule.active_activity(6.0), Some(("breakfast", "tavern")));
+        assert_eq!(schedule.active_activity(22.0), Some(("sleep", "home_bed")));
 
         // Wrapped solar hours (>24, negative, 24.0) normalize cleanly.
-        assert_eq!(
-            schedule.active_activity(24.0),
-            Some(("sleep", "home_bed"))
-        );
+        assert_eq!(schedule.active_activity(24.0), Some(("sleep", "home_bed")));
         assert_eq!(
             schedule.active_activity(34.0), // 10:00 next day
             Some(("forge_weapons", "smithy"))

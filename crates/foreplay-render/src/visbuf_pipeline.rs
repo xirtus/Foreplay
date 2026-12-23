@@ -31,8 +31,8 @@ use bevy_math::{Mat4, Vec3, Vec4};
 use foreplay_platform::SatinDoorbellTransport;
 
 use crate::meshlet::{
-    cull_hiz_two_pass, cull_meshlets, depth_u32_to_f32, HiZPyramid, Meshlet, MeshletClusterNode,
-    MeshletDag, VisBuffer, CLUSTERS_PER_PAGE,
+    CLUSTERS_PER_PAGE, HiZPyramid, Meshlet, MeshletClusterNode, MeshletDag, VisBuffer,
+    cull_hiz_two_pass, cull_meshlets, depth_u32_to_f32,
 };
 use crate::neural_microframe::{
     DynamicWearLatents, InlineFntcMaterialEvaluator, MicroFrameMultiplier,
@@ -329,7 +329,8 @@ impl<T: SatinDoorbellTransport> OneDrawVisBufPipeline<T> {
 
                     let n = Vec3::from_array(sample.normal).normalize_or(Vec3::Z);
                     let ndotl = n.dot(light_dir).max(0.0);
-                    let spec_boost = (1.0 - sample.roughness) * 0.25 * (0.2 + 0.8 * sample.metalness);
+                    let spec_boost =
+                        (1.0 - sample.roughness) * 0.25 * (0.2 + 0.8 * sample.metalness);
                     let shade = (0.18 * sample.ao + 0.82 * ndotl + spec_boost).clamp(0.0, 2.0);
 
                     let r = ((sample.diffuse[0] * shade + sample.emissive[0]).clamp(0.0, 1.0)
@@ -399,7 +400,9 @@ impl<T: SatinDoorbellTransport> OneDrawVisBufPipeline<T> {
 
         let semaphore_va = pushbuf_gpu_va.saturating_add(0xC_0000);
         let batch = SatinFrameBatch::build(dispatches, semaphore_va, self.frame_index);
-        let submit_receipt = self.satin_bridge.submit_full_frame(pushbuf_gpu_va, &batch)?;
+        let submit_receipt = self
+            .satin_bridge
+            .submit_full_frame(pushbuf_gpu_va, &batch)?;
 
         let effective_fps = if self.microframe_warp_enabled {
             let mf_receipt = self.microframe_extrapolator.extrapolate_microframe(
@@ -565,12 +568,12 @@ mod tests {
     use super::*;
     use foreplay_platform::{HostSatinDoorbell, HostTarget};
 
+    use crate::PerspectiveCamera3D;
     use crate::meshlet::build_meshlets;
     use crate::ntc::{
-        FntcHeader, FntcMlpWeights, CH_AO, CH_DIFFUSE_B, CH_DIFFUSE_G, CH_DIFFUSE_R, CH_METALNESS,
-        CH_NORMAL_X, CH_NORMAL_Y, CH_NORMAL_Z, CH_ROUGHNESS,
+        CH_AO, CH_DIFFUSE_B, CH_DIFFUSE_G, CH_DIFFUSE_R, CH_METALNESS, CH_NORMAL_X, CH_NORMAL_Y,
+        CH_NORMAL_Z, CH_ROUGHNESS, FntcHeader, FntcMlpWeights,
     };
-    use crate::PerspectiveCamera3D;
 
     fn make_test_fntc_evaluator() -> InlineFntcMaterialEvaluator {
         let mut header = FntcHeader::new_pbr13(4096, 4096, 13);

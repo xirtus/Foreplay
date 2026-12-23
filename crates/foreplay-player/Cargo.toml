@@ -14,14 +14,28 @@ path = "src/main.rs"
 [dependencies]
 foreplay-ir = { path = "../foreplay-ir" }
 foreplay-assets = { path = "../foreplay-assets" }
+foreplay-persona = { path = "../foreplay-persona" }
+foreplay-eyes = { path = "../foreplay-eyes" }
+super-persona = { path = "../super-persona" }
 foreplay-core = { path = "../foreplay-core" }
 foreplay-abilities = { path = "../foreplay-abilities" }
 foreplay-ai = { path = "../foreplay-ai" }
 foreplay-rpg = { path = "../foreplay-rpg" }
 foreplay-sim = { path = "../foreplay-sim" }
 foreplay-fps = { path = "../foreplay-fps" }
+foreplay-gameplay = { path = "../foreplay-gameplay" }
+foreplay-causeway = { path = "../foreplay-causeway" }
+foreplay-flora = { path = "../foreplay-flora" }
+foreplay-matsynth = { workspace = true }
 foreplay-platform = { path = "../foreplay-platform" }
 foreplay-render = { path = "../foreplay-render" }
+foreplay-quarry = { path = "../foreplay-quarry" }
+foreplay-raindrops = { path = "../foreplay-raindrops" }
+foreplay-soil = { path = "../foreplay-soil" }
+foreplay-wetness = { path = "../foreplay-wetness" }
+foreplay-terrain = { path = "../foreplay-terrain" }
+neptune = { git = "https://github.com/xirtus/neptune", tag = "v0.3.0", default-features = false, features = ["vapor"] }
+oxide-mst = { git = "https://github.com/xirtus/oxide", tag = "v0.1.0" }
 foreplay-physics = { path = "../foreplay-physics" }
 foreplay-audio = { path = "../foreplay-audio" }
 foreplay-net = { path = "../foreplay-net" }
@@ -33,14 +47,29 @@ bevy_math = { workspace = true }
 bytemuck = { workspace = true }
 egui = { workspace = true }
 egui-wgpu = { workspace = true }
-gltf = { workspace = true }
+getrandom = { version = "0.4", features = ["wasm_js"] }
+gltf = { workspace = true, features = ["extensions"] }
 image = { workspace = true }
 wgpu = { workspace = true }
 winit = { workspace = true }
 pollster = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
+sha2 = "0.10"
 thiserror = { workspace = true }
 
 [lints]
 workspace = true
+
+# Native Metal command-buffer timestamp proof (`continuum_gpu_timing_native_proof`).
+# Proof-only: these are not depended on by the renderer or runtime paths.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
+objc2 = { version = "0.6.5", default-features = false, features = ["std"] }
+objc2-metal = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "block2",
+    "MTLCommandBuffer",
+    "MTLCommandQueue",
+    "objc2-core-foundation",
+] }

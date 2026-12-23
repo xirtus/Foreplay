@@ -1,0 +1,71 @@
+{
+  "baseline_unmatched_override": {
+    "matched_plan_assets": 0,
+    "path": "/Engine/EngineResources/Black.Black",
+    "slot": "skin_settings.texture_material_overrides.texture_overrides.body.Body_Underwear_Mask"
+  },
+  "baseline_warnings": [
+    "groom/outfit bundle membership is inferred from the top-level Fab directory root; root-export classes identify each asset role, so the directory association remains a heuristic to verify during import",
+    "direct head/body/face object references are unavailable (3 lookup error(s) retained); identity uses internal_collection only",
+    "collection items: 7 resolved, 9 unresolved; unresolved items are listed but never promoted to selected identities"
+  ],
+  "clean_minimal_control": {
+    "exit_code": 0,
+    "stderr": "",
+    "stdout_json": {
+      "archive_entry_count": 2,
+      "look_present": false,
+      "name": "MC_Tina",
+      "uasset_entry_count": 0,
+      "warnings": 4,
+      "warnings_text": [
+        "groom/outfit bundle membership is inferred from the top-level Fab directory root; root-export classes identify each asset role, so the directory association remains a heuristic to verify during import",
+        "no root character-class package is present in the inspection",
+        "no face DNA asset (class DNA) was resolved",
+        "no body DNA asset (class DNA) was resolved"
+      ]
+    }
+  },
+  "duplicate_path": {
+    "exit_code": 0,
+    "stderr": "",
+    "stdout_json": {
+      "archive_entry_count": 4,
+      "look_present": false,
+      "name": "MC_Tina",
+      "uasset_entry_count": 0,
+      "warnings": 4,
+      "warnings_text": [
+        "groom/outfit bundle membership is inferred from the top-level Fab directory root; root-export classes identify each asset role, so the directory association remains a heuristic to verify during import",
+        "no root character-class package is present in the inspection",
+        "no face DNA asset (class DNA) was resolved",
+        "no body DNA asset (class DNA) was resolved"
+      ]
+    }
+  },
+  "malformed": {
+    "exit_code": 1,
+    "stderr": "super-persona: mhpkg error: invalid ZIP archive: no end-of-central-directory record with a matching comment length",
+    "stdout_head": ""
+  },
+  "missing_texture_body_basecolor": "/Game/Tina/Tex/Body/Definitely_Missing_From_Archive.uasset",
+  "missing_texture_modified_look": {
+    "exit_code": 0,
+    "stderr": "",
+    "stdout_json": {
+      "archive_entry_count": 282,
+      "look_present": true,
+      "name": "MC_Tina",
+      "uasset_entry_count": 280,
+      "warnings": 3,
+      "warnings_text": [
+        "groom/outfit bundle membership is inferred from the top-level Fab directory root; root-export classes identify each asset role, so the directory association remains a heuristic to verify during import",
+        "direct head/body/face object references are unavailable (3 lookup error(s) retained); identity uses internal_collection only",
+        "collection items: 7 resolved, 9 unresolved; unresolved items are listed but never promoted to selected identities"
+      ]
+    }
+  },
+  "missing_texture_warnings_equal_baseline": true,
+  "saved_project_bytes": 392887,
+  "saved_project_sha256": "7e51a185319c58cc68ddd61110f2f652c0ef11c81eb1a182bfbb3436cfd84520"
+}

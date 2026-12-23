@@ -22,8 +22,8 @@ pub use flickit::{
     COMPONENT_FILTER_THRESHOLD, DEFAULT_ANTICIPATION_GATE, DEFAULT_MAX_GAP,
     DEFAULT_RADIAL_DEADZONE, DEFAULT_RADIAL_GAIN, FlickItConfig, FlickItRecognizer,
     GestureCandidates, MAX_TRICK_CANDIDATES, MirrorState, PatternNode, STICK_HISTORY_LEN, Stance,
-    Stick2, StickRingBuffer, TRICK_PATTERNS, TrickCandidate, TrickIntent, TrickKind,
-    TrickPattern, ZERO_EPSILON, normalize_stick,
+    Stick2, StickRingBuffer, TRICK_PATTERNS, TrickCandidate, TrickIntent, TrickKind, TrickPattern,
+    ZERO_EPSILON, normalize_stick,
 };
 
 use flickit::{fnv1a_u32, fnv1a_u64};
@@ -128,7 +128,8 @@ impl SkateTuning {
         vec![
             FeelSpecKnob {
                 key: "skate.gravity".into(),
-                intent: "Vertical gravitational acceleration controlling airtime and floatiness".into(),
+                intent: "Vertical gravitational acceleration controlling airtime and floatiness"
+                    .into(),
                 unit: "m/s^2".into(),
                 min: -20.0,
                 max: -4.0,
@@ -264,7 +265,8 @@ impl SkateTuning {
             },
             FeelSpecKnob {
                 key: "skate.balance_repeat_exponent".into(),
-                intent: "Exponent tightening manual/grind instability on repeated combo links".into(),
+                intent: "Exponent tightening manual/grind instability on repeated combo links"
+                    .into(),
                 unit: "exp".into(),
                 min: 1.0,
                 max: 2.5,
@@ -341,7 +343,9 @@ impl SkateTuning {
             "skate.grind_lock_radius" => self.grind_lock_radius = v.clamp(0.15, 0.80),
             "skate.wipeout_impact_threshold" => self.wipeout_impact_threshold = v.clamp(6.0, 25.0),
             "skate.flickit.radial_deadzone" => self.flickit.radial_deadzone = v.clamp(0.05, 0.45),
-            "skate.flickit.anticipation_gate" => self.flickit.anticipation_gate = v.clamp(0.50, 0.99),
+            "skate.flickit.anticipation_gate" => {
+                self.flickit.anticipation_gate = v.clamp(0.50, 0.99)
+            }
             "skate.flickit.stick_multiplier" => self.flickit.stick_multiplier = v.clamp(0.40, 1.20),
             "skate.hybrid_mode" => self.hybrid_mode = SkateHybridMode::from_knob_index(value),
             "skate.revert_base_secs" => self.revert_base_secs = v.clamp(0.0, 1.2),
@@ -621,7 +625,8 @@ impl SkateWorld {
         let mut events = Vec::new();
         // Feed right-stick into the 60 Hz Flick-It ring buffer once per input poll.
         let trick_intent = if self.ragdoll.mode == RagdollMode::Animated {
-            self.flickit.push_sample(input.right_stick, self.board.stance)
+            self.flickit
+                .push_sample(input.right_stick, self.board.stance)
         } else {
             None
         };
@@ -646,7 +651,8 @@ impl SkateWorld {
     pub fn step_fixed(&mut self, input: SkateInput) -> Vec<SkateEvent> {
         let mut events = Vec::new();
         let trick_intent = if self.ragdoll.mode == RagdollMode::Animated {
-            self.flickit.push_sample(input.right_stick, self.board.stance)
+            self.flickit
+                .push_sample(input.right_stick, self.board.stance)
         } else {
             None
         };
@@ -688,12 +694,27 @@ impl SkateWorld {
                 BoardMotionState::Grounded => {
                     self.trigger_pop(intent, events);
                 }
-                BoardMotionState::Manual { kind, duration_secs } => {
-                    events.push(SkateEvent::ManualExited { kind, duration_secs });
+                BoardMotionState::Manual {
+                    kind,
+                    duration_secs,
+                } => {
+                    events.push(SkateEvent::ManualExited {
+                        kind,
+                        duration_secs,
+                    });
                     self.trigger_pop(intent, events);
                 }
-                BoardMotionState::Grinding { rail_id, kind, duration_secs, .. } => {
-                    events.push(SkateEvent::GrindPoppedOut { rail_id, kind, duration_secs });
+                BoardMotionState::Grinding {
+                    rail_id,
+                    kind,
+                    duration_secs,
+                    ..
+                } => {
+                    events.push(SkateEvent::GrindPoppedOut {
+                        rail_id,
+                        kind,
+                        duration_secs,
+                    });
                     let lateral = self.board.right() * (input.left_stick.x * 1.8);
                     self.board.velocity += lateral;
                     self.trigger_pop(intent, events);
@@ -709,11 +730,17 @@ impl SkateWorld {
 
         match self.board.motion {
             BoardMotionState::Grounded => self.step_grounded(input, dt, events),
-            BoardMotionState::Manual { kind, duration_secs } => {
+            BoardMotionState::Manual {
+                kind,
+                duration_secs,
+            } => {
                 self.step_manual(input, kind, duration_secs, dt, events);
             }
             BoardMotionState::Airborne => self.step_airborne(input, dt, events),
-            BoardMotionState::WallRiding { wall_id, duration_secs } => {
+            BoardMotionState::WallRiding {
+                wall_id,
+                duration_secs,
+            } => {
                 self.step_wallriding(input, wall_id, duration_secs, dt, events);
             }
             BoardMotionState::Grinding {
@@ -769,12 +796,27 @@ impl SkateWorld {
         };
         match self.board.motion {
             BoardMotionState::Grounded => self.trigger_pop(intent, &mut events),
-            BoardMotionState::Manual { kind, duration_secs } => {
-                events.push(SkateEvent::ManualExited { kind, duration_secs });
+            BoardMotionState::Manual {
+                kind,
+                duration_secs,
+            } => {
+                events.push(SkateEvent::ManualExited {
+                    kind,
+                    duration_secs,
+                });
                 self.trigger_pop(intent, &mut events);
             }
-            BoardMotionState::Grinding { rail_id, kind, duration_secs, .. } => {
-                events.push(SkateEvent::GrindPoppedOut { rail_id, kind, duration_secs });
+            BoardMotionState::Grinding {
+                rail_id,
+                kind,
+                duration_secs,
+                ..
+            } => {
+                events.push(SkateEvent::GrindPoppedOut {
+                    rail_id,
+                    kind,
+                    duration_secs,
+                });
                 self.trigger_pop(intent, &mut events);
             }
             BoardMotionState::WallRiding { .. } => {
@@ -903,15 +945,23 @@ impl SkateWorld {
             return None;
         }
 
-        let n_raw = Vec3::new(self.wall_ride.wall_normal.x, 0.0, self.wall_ride.wall_normal.z)
-            .normalize_or_zero();
+        let n_raw = Vec3::new(
+            self.wall_ride.wall_normal.x,
+            0.0,
+            self.wall_ride.wall_normal.z,
+        )
+        .normalize_or_zero();
         let n = if n_raw.length_squared() > 1e-6 {
             n_raw
         } else {
             -self.board.forward()
         };
-        let t_raw = Vec3::new(self.wall_ride.wall_tangent.x, 0.0, self.wall_ride.wall_tangent.z)
-            .normalize_or_zero();
+        let t_raw = Vec3::new(
+            self.wall_ride.wall_tangent.x,
+            0.0,
+            self.wall_ride.wall_tangent.z,
+        )
+        .normalize_or_zero();
         let t = if t_raw.length_squared() > 1e-6 {
             t_raw
         } else {
@@ -1048,7 +1098,10 @@ impl SkateWorld {
         if input.push {
             let speed_fwd = self.board.velocity.dot(fwd);
             if speed_fwd < self.tuning.max_speed {
-                let added = self.tuning.push_impulse.min(self.tuning.max_speed - speed_fwd);
+                let added = self
+                    .tuning
+                    .push_impulse
+                    .min(self.tuning.max_speed - speed_fwd);
                 self.board.velocity += fwd * added;
             }
         }
@@ -1224,10 +1277,17 @@ impl SkateWorld {
         contact_pt: Vec3,
         events: &mut Vec<SkateEvent>,
     ) {
-        self.wall_ride.begin(wall_id, wall_normal, self.board.velocity);
+        self.wall_ride
+            .begin(wall_id, wall_normal, self.board.velocity);
         let n = self.wall_ride.wall_normal;
         let t = self.wall_ride.wall_tangent;
-        let tangent_speed = self.board.velocity.dot(t).abs().max(self.board.speed_xz()).max(2.5);
+        let tangent_speed = self
+            .board
+            .velocity
+            .dot(t)
+            .abs()
+            .max(self.board.speed_xz())
+            .max(2.5);
         self.board.position.x = contact_pt.x + n.x * 0.25;
         self.board.position.z = contact_pt.z + n.z * 0.25;
         self.board.velocity = t * tangent_speed + Vec3::Y * self.board.velocity.y.max(2.6);
@@ -1271,10 +1331,7 @@ impl SkateWorld {
             return;
         }
 
-        if self.board.position.y <= DECK_GROUND_HEIGHT
-            || new_duration >= 1.35
-            || t_speed < 1.5
-        {
+        if self.board.position.y <= DECK_GROUND_HEIGHT || new_duration >= 1.35 || t_speed < 1.5 {
             self.board.motion = BoardMotionState::Airborne;
             self.board.roll_rad = 0.0;
             self.wall_ride.end_ride(self.tuning.wallplant_cooldown_secs);
@@ -1342,8 +1399,8 @@ impl SkateWorld {
 
         // Check WallSurface contact for automatic WallRide attachment
         if self.board.velocity.y > -5.0 && self.board.speed_xz() >= 2.0 {
-            let v_xz = Vec3::new(self.board.velocity.x, 0.0, self.board.velocity.z)
-                .normalize_or_zero();
+            let v_xz =
+                Vec3::new(self.board.velocity.x, 0.0, self.board.velocity.z).normalize_or_zero();
             let mut matched_wall: Option<(u32, Vec3, Vec3)> = None;
             for wall in &self.walls {
                 if !self.wall_ride.can_attach(wall.id) {
@@ -1598,7 +1655,10 @@ mod tests {
             });
         }
         let speed_before = world.board.speed_xz();
-        assert!(speed_before > 5.0, "expected rolling speed > 5.0, got {speed_before}");
+        assert!(
+            speed_before > 5.0,
+            "expected rolling speed > 5.0, got {speed_before}"
+        );
 
         // Compare normal coasting vs powerslide deceleration on Brick
         let mut coast = world.clone();
@@ -1635,7 +1695,10 @@ mod tests {
         });
         assert!(events.iter().any(|e| matches!(
             e,
-            SkateEvent::TrickTriggered { trick: TrickKind::Ollie, .. }
+            SkateEvent::TrickTriggered {
+                trick: TrickKind::Ollie,
+                ..
+            }
         )));
         assert_eq!(world.board.motion, BoardMotionState::Airborne);
         assert!(world.board.velocity.y > 4.0);
@@ -1644,7 +1707,10 @@ mod tests {
         let mut landed = false;
         for _ in 0..120 {
             let ev = world.step_input_frame(SkateInput::default());
-            if ev.iter().any(|e| matches!(e, SkateEvent::Landed { clean: true, .. })) {
+            if ev
+                .iter()
+                .any(|e| matches!(e, SkateEvent::Landed { clean: true, .. }))
+            {
                 landed = true;
                 break;
             }
@@ -1665,7 +1731,9 @@ mod tests {
         });
         assert!(enter_events.iter().any(|e| matches!(
             e,
-            SkateEvent::ManualEntered { kind: ManualKind::TailManual }
+            SkateEvent::ManualEntered {
+                kind: ManualKind::TailManual
+            }
         )));
 
         // Hold balance for 30 frames (0.5 s)
@@ -1677,7 +1745,10 @@ mod tests {
         }
         assert!(matches!(
             world.board.motion,
-            BoardMotionState::Manual { kind: ManualKind::TailManual, .. }
+            BoardMotionState::Manual {
+                kind: ManualKind::TailManual,
+                ..
+            }
         ));
         assert!(world.board.pitch_rad.abs() < world.board.manual_pid.max_pitch_rad);
 
@@ -1685,7 +1756,10 @@ mod tests {
         let exit_events = world.step_input_frame(SkateInput::default());
         assert!(exit_events.iter().any(|e| matches!(
             e,
-            SkateEvent::ManualExited { kind: ManualKind::TailManual, .. }
+            SkateEvent::ManualExited {
+                kind: ManualKind::TailManual,
+                ..
+            }
         )));
         assert_eq!(world.board.motion, BoardMotionState::Grounded);
     }
@@ -1709,7 +1783,10 @@ mod tests {
         let lock_events = world.step_fixed(SkateInput::default());
         assert!(lock_events.iter().any(|e| matches!(
             e,
-            SkateEvent::GrindLocked { rail_id: 7, kind: GrindKind::FiftyFifty }
+            SkateEvent::GrindLocked {
+                rail_id: 7,
+                kind: GrindKind::FiftyFifty
+            }
         )));
 
         // Ride along rail for 20 ticks
@@ -1730,10 +1807,11 @@ mod tests {
             right_stick: Stick2::new(0.0, 1.0),
             ..SkateInput::default()
         });
-        assert!(pop_events.iter().any(|e| matches!(
-            e,
-            SkateEvent::GrindPoppedOut { rail_id: 7, .. }
-        )));
+        assert!(
+            pop_events
+                .iter()
+                .any(|e| matches!(e, SkateEvent::GrindPoppedOut { rail_id: 7, .. }))
+        );
         assert_eq!(world.board.motion, BoardMotionState::Airborne);
     }
 
@@ -1760,7 +1838,10 @@ mod tests {
         assert!(wiped, "upside-down landing must trigger wipeout");
         assert_eq!(world.ragdoll.mode, RagdollMode::Ragdoll);
         assert!(world.ragdoll.board_detached);
-        assert_eq!(world.ragdoll.active_inv_mass, world.ragdoll.ragdoll_inv_mass);
+        assert_eq!(
+            world.ragdoll.active_inv_mass,
+            world.ragdoll.ragdoll_inv_mass
+        );
         assert!(world.ragdoll.active_inv_mass.iter().all(|&m| m > 0.0));
 
         // Advance until full recovery (~1.5 s = 180 ticks)
@@ -1799,8 +1880,14 @@ mod tests {
 
         // Advance 25 frames with tricks & carving
         let inputs = [
-            SkateInput { right_stick: Stick2::new(0.0, -1.0), ..SkateInput::default() },
-            SkateInput { right_stick: Stick2::new(-0.75, 0.75), ..SkateInput::default() },
+            SkateInput {
+                right_stick: Stick2::new(0.0, -1.0),
+                ..SkateInput::default()
+            },
+            SkateInput {
+                right_stick: Stick2::new(-0.75, 0.75),
+                ..SkateInput::default()
+            },
         ];
         for i in 0..25 {
             let inp = inputs.get(i).copied().unwrap_or_default();
@@ -1847,14 +1934,23 @@ mod tests {
         let mut landed = false;
         for _ in 0..120 {
             let ev = world.step_input_frame(SkateInput::default());
-            if ev.iter().any(|e| matches!(e, SkateEvent::Landed { clean: true, .. })) {
+            if ev
+                .iter()
+                .any(|e| matches!(e, SkateEvent::Landed { clean: true, .. }))
+            {
                 landed = true;
                 break;
             }
         }
         assert!(landed);
-        assert!(world.revert_window.is_open(), "HybridPro must open RevertWindow on landing");
-        assert_eq!(world.total_score, 0, "combo must remain pending while RevertWindow is open");
+        assert!(
+            world.revert_window.is_open(),
+            "HybridPro must open RevertWindow on landing"
+        );
+        assert_eq!(
+            world.total_score, 0,
+            "combo must remain pending while RevertWindow is open"
+        );
         assert_eq!(world.combo_count, 1);
 
         // Press powerslide/revert within 0.55s window -> chains seamlessly into Manual!
@@ -1864,8 +1960,17 @@ mod tests {
             right_stick: Stick2::new(0.0, -0.5),
             ..SkateInput::default()
         });
-        assert!(rev_events.iter().any(|e| matches!(e, SkateEvent::RevertTriggered { revert_count: 1, .. })));
-        assert!(matches!(world.board.motion, BoardMotionState::Manual { .. }));
+        assert!(rev_events.iter().any(|e| matches!(
+            e,
+            SkateEvent::RevertTriggered {
+                revert_count: 1,
+                ..
+            }
+        )));
+        assert!(matches!(
+            world.board.motion,
+            BoardMotionState::Manual { .. }
+        ));
         assert_eq!(world.revert_window.revert_count, 1);
         assert_eq!(world.combo_count, 2);
         assert!(world.board.speed_xz() < speed_before_revert);
@@ -1885,7 +1990,10 @@ mod tests {
         let mut landed_second = false;
         for _ in 0..120 {
             let ev = world.step_input_frame(SkateInput::default());
-            if ev.iter().any(|e| matches!(e, SkateEvent::Landed { clean: true, .. })) {
+            if ev
+                .iter()
+                .any(|e| matches!(e, SkateEvent::Landed { clean: true, .. }))
+            {
                 landed_second = true;
                 break;
             }
@@ -1897,7 +2005,10 @@ mod tests {
         let mut banked = false;
         for _ in 0..45 {
             let ev = world.step_input_frame(SkateInput::default());
-            if ev.iter().any(|e| matches!(e, SkateEvent::ComboBanked { .. })) {
+            if ev
+                .iter()
+                .any(|e| matches!(e, SkateEvent::ComboBanked { .. }))
+            {
                 banked = true;
                 break;
             }
@@ -1921,15 +2032,24 @@ mod tests {
         world.board.pitch_rad = 1.15;
         world.board.motion = BoardMotionState::Airborne;
 
-        let ev = world.trigger_spine_transfer(Vec3::Z).expect("spine transfer fires airborne");
+        let ev = world
+            .trigger_spine_transfer(Vec3::Z)
+            .expect("spine transfer fires airborne");
         assert!(matches!(ev, SkateEvent::SpineTransferred { .. }));
-        assert!(world.board.velocity.z > 0.0, "velocity should transfer across spine normal");
+        assert!(
+            world.board.velocity.z > 0.0,
+            "velocity should transfer across spine normal"
+        );
 
         // Advance 0.12 s (15 ticks at 120 Hz) to complete pitch slerp
         for _ in 0..15 {
             let _ = world.step_fixed(SkateInput::default());
         }
-        assert!(world.board.pitch_rad.abs() < 0.02, "pitch should level smoothly, got {}", world.board.pitch_rad);
+        assert!(
+            world.board.pitch_rad.abs() < 0.02,
+            "pitch should level smoothly, got {}",
+            world.board.pitch_rad
+        );
         assert!(world.board.is_landing_upright());
 
         // Compare Acid Drop speed conversion across all three SkateHybridModes
@@ -1953,8 +2073,18 @@ mod tests {
             assert_eq!(w.board.motion, BoardMotionState::Grounded);
         }
         assert!(speeds[0] > 3.0);
-        assert!(speeds[1] > speeds[0], "HybridPro acid drop {} > PureSim {}", speeds[1], speeds[0]);
-        assert!(speeds[2] > speeds[1], "ArcadeCombo acid drop {} > HybridPro {}", speeds[2], speeds[1]);
+        assert!(
+            speeds[1] > speeds[0],
+            "HybridPro acid drop {} > PureSim {}",
+            speeds[1],
+            speeds[0]
+        );
+        assert!(
+            speeds[2] > speeds[1],
+            "ArcadeCombo acid drop {} > HybridPro {}",
+            speeds[2],
+            speeds[1]
+        );
     }
 
     #[test]
@@ -1978,9 +2108,15 @@ mod tests {
         world.board.motion = BoardMotionState::Airborne;
 
         let ev = world.step_fixed(SkateInput::default());
-        assert!(ev.iter().any(|e| matches!(e, SkateEvent::WallRideEntered { wall_id: 11 })));
+        assert!(
+            ev.iter()
+                .any(|e| matches!(e, SkateEvent::WallRideEntered { wall_id: 11 }))
+        );
         assert!(world.wall_ride.active);
-        assert!(matches!(world.board.motion, BoardMotionState::WallRiding { wall_id: 11, .. }));
+        assert!(matches!(
+            world.board.motion,
+            BoardMotionState::WallRiding { wall_id: 11, .. }
+        ));
 
         // Step a few ticks along parabolic wallride arc
         for _ in 0..8 {
@@ -1989,14 +2125,30 @@ mod tests {
         assert!(world.wall_ride.active);
 
         // Execute wallplant rebound impulse
-        let plant_ev = world.trigger_wallplant().expect("wallplant succeeds during wallride");
-        assert!(matches!(plant_ev, SkateEvent::Wallplanted { wall_id: 11, .. }));
+        let plant_ev = world
+            .trigger_wallplant()
+            .expect("wallplant succeeds during wallride");
+        assert!(matches!(
+            plant_ev,
+            SkateEvent::Wallplanted { wall_id: 11, .. }
+        ));
         assert!(!world.wall_ride.active);
         assert_eq!(world.board.motion, BoardMotionState::Airborne);
-        assert!(world.board.velocity.x < -3.0, "rebound along -X wall normal, got {:?}", world.board.velocity);
-        assert!(world.board.velocity.y > 4.5, "upward wallplant pop, got {:?}", world.board.velocity);
+        assert!(
+            world.board.velocity.x < -3.0,
+            "rebound along -X wall normal, got {:?}",
+            world.board.velocity
+        );
+        assert!(
+            world.board.velocity.y > 4.5,
+            "upward wallplant pop, got {:?}",
+            world.board.velocity
+        );
         assert!(world.wall_ride.cooldown_secs > 0.0);
-        assert!(!world.wall_ride.can_attach(11), "cooldown must block instant re-attach on same wall");
+        assert!(
+            !world.wall_ride.can_attach(11),
+            "cooldown must block instant re-attach on same wall"
+        );
     }
 
     #[test]
@@ -2034,7 +2186,10 @@ mod tests {
             };
             for _ in 0..300 {
                 let ev = w.step_fixed(SkateInput::default());
-                if let Some(SkateEvent::GrindPoppedOut { duration_secs, .. }) = ev.into_iter().find(|e| matches!(e, SkateEvent::GrindPoppedOut { .. })) {
+                if let Some(SkateEvent::GrindPoppedOut { duration_secs, .. }) = ev
+                    .into_iter()
+                    .find(|e| matches!(e, SkateEvent::GrindPoppedOut { .. }))
+                {
                     return duration_secs;
                 }
             }
@@ -2064,7 +2219,8 @@ mod tests {
                     right_stick: Stick2::new(0.0, -0.5),
                     ..SkateInput::default()
                 });
-                max_dev = max_dev.max((w.board.pitch_rad - w.board.manual_pid.target_pitch_rad).abs());
+                max_dev =
+                    max_dev.max((w.board.pitch_rad - w.board.manual_pid.target_pitch_rad).abs());
             }
             max_dev
         };
@@ -2143,11 +2299,18 @@ mod tests {
             ..SkateTuning::default()
         });
         let mut uber_event_seen = false;
-        for trick in [TrickKind::TreFlip, TrickKind::LaserFlip, TrickKind::Hardflip] {
+        for trick in [
+            TrickKind::TreFlip,
+            TrickKind::LaserFlip,
+            TrickKind::Hardflip,
+        ] {
             let _ = play_world.trigger_arcade_trick(trick);
             for _ in 0..120 {
                 let ev = play_world.step_input_frame(SkateInput::default());
-                if ev.iter().any(|e| matches!(e, SkateEvent::UberTrickyActivated { .. })) {
+                if ev
+                    .iter()
+                    .any(|e| matches!(e, SkateEvent::UberTrickyActivated { .. }))
+                {
                     uber_event_seen = true;
                 }
                 if play_world.board.motion == BoardMotionState::Grounded {
@@ -2158,7 +2321,10 @@ mod tests {
                 let _ = play_world.step_input_frame(SkateInput::default());
             }
         }
-        assert!(uber_event_seen, "landing distinct clean tricks must emit UberTrickyActivated");
+        assert!(
+            uber_event_seen,
+            "landing distinct clean tricks must emit UberTrickyActivated"
+        );
         assert!(play_world.flow_meter.uber_tricky_active);
     }
 

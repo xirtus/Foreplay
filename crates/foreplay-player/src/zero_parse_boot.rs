@@ -17,7 +17,7 @@ use std::time::Instant;
 pub use foreplay_platform::HostTarget;
 
 use crate::zero_parse_pack::{
-    ZeroParseError, ZeroParseImageView, ZeroParseSlabKind, VRAM_PAGE_ALIGNMENT,
+    VRAM_PAGE_ALIGNMENT, ZeroParseError, ZeroParseImageView, ZeroParseSlabKind,
 };
 
 /// Slab ID offset separating portable constant-folded WGSL shader slabs from SexOS
@@ -248,11 +248,7 @@ mod tests {
         assert_eq!(sexos_receipt.entity_count, 2);
         assert_eq!(sexos_receipt.shader_slabs_selected, 1);
         assert_eq!(
-            UniversalImageLoader::shader_slab_bytes(
-                &sexos_view,
-                HostTarget::SexOsSilkUserspace,
-                0
-            ),
+            UniversalImageLoader::shader_slab_bytes(&sexos_view, HostTarget::SexOsSilkUserspace, 0),
             Some(b"BB86_AOT_KERNEL_0".as_slice())
         );
 
@@ -325,7 +321,9 @@ mod tests {
         assert!(!receipt.used_aot_sm86);
         assert_eq!(receipt.shader_slabs_selected, 0);
         assert_eq!(receipt.entity_count, 1);
-        assert!(UniversalImageLoader::select_shader_slab_ids(&view, HostTarget::LinuxDesktop)
-            .is_empty());
+        assert!(
+            UniversalImageLoader::select_shader_slab_ids(&view, HostTarget::LinuxDesktop)
+                .is_empty()
+        );
     }
 }

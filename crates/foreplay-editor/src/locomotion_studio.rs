@@ -653,7 +653,12 @@ impl LocomotionStudioState {
         let bind_stance = preset.default_bind_stance();
         let wardrobe = preset.default_wardrobe();
 
-        push_tune_feel(scene, "loco.mannequin_preset_index", preset_index as f64, cmds);
+        push_tune_feel(
+            scene,
+            "loco.mannequin_preset_index",
+            preset_index as f64,
+            cmds,
+        );
         push_tune_feel(
             scene,
             "loco.rig_dialect_index",
@@ -786,7 +791,10 @@ impl LocomotionStudioState {
         } else {
             let pairs = [
                 ("wardrobe_preset", IrValue::String(preset.id().to_owned())),
-                ("wardrobe_top_hex", IrValue::String(preset.top_hex().to_owned())),
+                (
+                    "wardrobe_top_hex",
+                    IrValue::String(preset.top_hex().to_owned()),
+                ),
                 (
                     "wardrobe_jacket_hex",
                     IrValue::String(preset.jacket_hex().to_owned()),
@@ -1018,10 +1026,7 @@ impl LocomotionStudioState {
             "bind_stance".into(),
             IrValue::String(bind_stance.as_str().to_owned()),
         );
-        props.insert(
-            "hero_rig".into(),
-            IrValue::String(preset.id().to_owned()),
-        );
+        props.insert("hero_rig".into(), IrValue::String(preset.id().to_owned()));
         props.insert("leg_ratio_pelvis_scale".into(), IrValue::Bool(true));
         props.insert(
             "mannequin_preset".into(),
@@ -1234,7 +1239,10 @@ impl LocomotionStudioState {
                 );
                 ui.colored_label(
                     STUDIO_OBSIDIAN_TEXT_MUTED,
-                    format!("Outfit: {} | Sleeve: {sleeve_style}", active_preset.display_name()),
+                    format!(
+                        "Outfit: {} | Sleeve: {sleeve_style}",
+                        active_preset.display_name()
+                    ),
                 );
             });
 
@@ -1497,12 +1505,8 @@ impl LocomotionStudioState {
                 ui.colored_label(STUDIO_OBSIDIAN_TEXT_MUTED, "Bake Procedural Gait Preset:");
                 for preset in GaitCrafterPreset::ALL {
                     let selected = active_gait.as_deref() == Some(preset.id());
-                    let resp = studio_pill_button(
-                        ui,
-                        preset.display_name(),
-                        selected,
-                        CHROMA_MAGENTA_AI,
-                    );
+                    let resp =
+                        studio_pill_button(ui, preset.display_name(), selected, CHROMA_MAGENTA_AI);
                     widget_rects.insert(format!("loco:gait:{}", preset.id()), resp.rect);
                     if resp.clicked() {
                         self.bake_gait_preset(scene, preset, cmds);
@@ -1670,7 +1674,10 @@ fn draw_blendspace_xy_canvas(
 
 fn draw_weight_bar(ui: &mut Ui, label: &str, weight: f32, accent: Color32) {
     ui.horizontal(|ui| {
-        ui.add_sized(Vec2::new(68.0, 14.0), egui::Label::new(RichText::new(label).small()));
+        ui.add_sized(
+            Vec2::new(68.0, 14.0),
+            egui::Label::new(RichText::new(label).small()),
+        );
         let bar_w = (ui.available_width() - 42.0).max(50.0);
         let (rect, _) = ui.allocate_exact_size(Vec2::new(bar_w, 10.0), Sense::hover());
         if ui.is_rect_visible(rect) {
@@ -1811,12 +1818,7 @@ fn render_compact_feel_slider(
     slider_rect
 }
 
-fn studio_pill_button(
-    ui: &mut Ui,
-    label: &str,
-    selected: bool,
-    accent: Color32,
-) -> Response {
+fn studio_pill_button(ui: &mut Ui, label: &str, selected: bool, accent: Color32) -> Response {
     let text = if selected {
         RichText::new(label).strong().color(Color32::WHITE)
     } else {
@@ -2030,12 +2032,7 @@ fn push_tune_feel(scene: &IrScene, key: &str, new_val: f64, cmds: &mut Vec<Edito
     });
 }
 
-fn push_set_property(
-    node: &IrNode,
-    key: &str,
-    new_val: IrValue,
-    cmds: &mut Vec<EditorCommand>,
-) {
+fn push_set_property(node: &IrNode, key: &str, new_val: IrValue, cmds: &mut Vec<EditorCommand>) {
     let old_value = node.properties.get(key).cloned();
     if old_value.as_ref() == Some(&new_val) {
         return;

@@ -1,0 +1,106 @@
+{
+  "schema": "foreplay.persona.g7-2-tolerance-contract/1",
+  "round": 59,
+  "status": "PREDECLARED BEFORE round-59 captures. Supersedes ONLY the round-57 budget ladder, chosen after the round-58 boundary-pop failure; the numeric thresholds and metric definitions are byte-identical to round 57 and are not changed after capture.",
+  "commit_note": "Written before any round-59 capture; no threshold may be tuned after capture. Chosen after round58 showed the 68005/60000/50000/40000 ladder failed only the 2x2 boundary-pop cluster rule (5x3, 3x3, 4x4) while IoU/gap/hole/outside-hair passed.",
+  "supersession": {
+    "supersedes_only": "budget ladder",
+    "thresholds": "identical to round57 G7-2-tolerance-contract-round57.json",
+    "chosen_after": "round58 boundary-pop failure",
+    "unchanged_from_round57": [
+      "thresholds",
+      "metric_definitions",
+      "distances_m",
+      "tier_rule",
+      "shipping_viewport"
+    ]
+  },
+  "shipping_viewport": {
+    "width": 1280,
+    "height": 720,
+    "source": "foreplay-player/src/main.rs: PlayerApp::resumed default window 1280x720; PlayerRuntime::unified_scene_input fallback fov=60 deg",
+    "vertical_fov_deg": 60.0,
+    "character_world_height_m": 1.6902512304950505,
+    "character_bounds_source": "Character.glb POSITION accessor min/max Y -0.002841..1.687410"
+  },
+  "capture_target": {
+    "kind": "actual Player 1280x720 FOV60 path: PlayerRuntime::unified_scene_input -> render_offscreen_unified_hdr; scene Camera3D after look_at(target, Vec3::Y)",
+    "width": 1280,
+    "height": 720,
+    "vertical_fov_deg": 60.0,
+    "camera": "scene Camera3D target = instance placement origin; position = origin + (0,0,d); same formula as round58",
+    "scene": "port_mounts/persona-tina-g1-runtime/Scene.fscn -> Tina.persona.json revision 0 via generic PortablePersonaScene::load",
+    "pose": "neutral/rev0 as loaded; frame_index 0; no seed",
+    "note": "The round57 capture_target (Studio 512 scaled approximation) is NOT used in round59; round58 established this actual Player target."
+  },
+  "distances_m": [
+    5.9,
+    6.0,
+    6.1,
+    17.9,
+    18.0,
+    18.1,
+    44.9,
+    45.0,
+    45.1,
+    3.0,
+    12.0,
+    30.0,
+    60.0
+  ],
+  "tier_rule": {
+    "HeroLod0": "d < 6",
+    "NearLod1": "6 <= d < 18",
+    "CrowdLod2": "18 <= d < 45",
+    "ImpostorLod3": "d >= 45"
+  },
+  "comparison_rule": "at each boundary, adjacent tiers compared at the same d and same projected size: lower-distance tier (previous/higher quality) vs upper-distance tier (new); compare full-character silhouette IoU and metrics; also compare vs hero at same size optionally",
+  "metric_definitions": {
+    "full_character_silhouette": "non-background mask (per-channel difference from corner background > 2/255)",
+    "hair_mask": "pixels where tier capture differs from same-pose groomless baseline > 2/255",
+    "uncovered_gap": "connected components of (higher-tier character mask minus new-tier character mask) inside intended silhouette, excluding a 1-px anti-alias band; interior hole = non-character pixels enclosed by character mask",
+    "boundary_pop": "connected components of the changed-pixel mask between the two adjacent-tier frames at the boundary; cluster size=bbox width x height (or connected area)"
+  },
+  "thresholds": {
+    "adjacent_full_character_silhouette_iou_min": 0.99,
+    "uncovered_gap_max_connected_bbox_px": [
+      2,
+      2
+    ],
+    "uncovered_hole_area_max_pct_character_mask": 0.05,
+    "outside_hair_lod_region_max_channel_delta_255": 8,
+    "boundary_pop_cluster_max_bbox_px": [
+      2,
+      2
+    ],
+    "anti_alias_band_px": 1
+  },
+  "budget_ladder_candidates_predeclared": [
+    {
+      "id": "L1",
+      "note": "smooth 2000-curve steps (first candidate)",
+      "HeroLod0": 68005,
+      "NearLod1": 66005,
+      "CrowdLod2": 64005,
+      "ImpostorLod3": 62005
+    },
+    {
+      "id": "L2",
+      "note": "smoother 1000-curve steps (fallback, only if L1 fails boundary-pop)",
+      "HeroLod0": 68005,
+      "NearLod1": 67005,
+      "CrowdLod2": 66005,
+      "ImpostorLod3": 65005
+    },
+    {
+      "id": "L3",
+      "note": "smoothest 500-curve steps (final fallback, only if L2 fails boundary-pop)",
+      "HeroLod0": 68005,
+      "NearLod1": 67505,
+      "CrowdLod2": 67005,
+      "ImpostorLod3": 66505
+    }
+  ],
+  "ladder_decision_rule": "Run L1, then L2 only if L1 fails, then L3 only if L2 fails. Report the first candidate that passes ALL round57 threshold checks at all three boundaries; if none passes report exact numbers for all. Thresholds never change.",
+  "fallback_rule": "GPU only (WgpuRenderDevice); SoftwareFallback captures are not evidence"
+}

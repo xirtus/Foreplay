@@ -91,8 +91,16 @@ impl MannyMeshes {
     pub fn combined_bounds(&self) -> ([f32; 3], [f32; 3]) {
         let (s_lo, s_hi) = self.shell.bounds();
         let (j_lo, j_hi) = self.joints.bounds();
-        let lo = [s_lo[0].min(j_lo[0]), s_lo[1].min(j_lo[1]), s_lo[2].min(j_lo[2])];
-        let hi = [s_hi[0].max(j_hi[0]), s_hi[1].max(j_hi[1]), s_hi[2].max(j_hi[2])];
+        let lo = [
+            s_lo[0].min(j_lo[0]),
+            s_lo[1].min(j_lo[1]),
+            s_lo[2].min(j_lo[2]),
+        ];
+        let hi = [
+            s_hi[0].max(j_hi[0]),
+            s_hi[1].max(j_hi[1]),
+            s_hi[2].max(j_hi[2]),
+        ];
         (lo, hi)
     }
 
@@ -122,7 +130,12 @@ impl JointEuler {
     }
 
     fn quat(self) -> Quat {
-        Quat::from_euler(bevy_math::EulerRot::YXZ, self.yaw_y, self.pitch_x, self.roll_z)
+        Quat::from_euler(
+            bevy_math::EulerRot::YXZ,
+            self.yaw_y,
+            self.pitch_x,
+            self.roll_z,
+        )
     }
 }
 
@@ -231,13 +244,8 @@ fn pose_rig(pose: MannyPose) -> PoseRig {
 }
 
 /// Parametric loft emitter guaranteeing smooth outward normals and zero degenerate pole triangles.
-fn add_parametric_loft<F>(
-    dst: &mut MannyMeshPart,
-    transform: Mat4,
-    rings: u32,
-    segs: u32,
-    eval: F,
-) where
+fn add_parametric_loft<F>(dst: &mut MannyMeshPart, transform: Mat4, rings: u32, segs: u32, eval: F)
+where
     F: Fn(f32, f32) -> Vec3,
 {
     let rings = rings.max(4);
@@ -437,7 +445,11 @@ fn add_manny_head(shell: &mut MannyMeshPart, joints: &mut MannyMeshPart, head_fr
         } else {
             -0.008 * ((v - 0.45) / 0.55) // subtle cranium back sweep
         };
-        Vec3::new(sx * cp * rx, (sp * 0.5 + 0.5) * head_h, sz * cp * rz + z_off)
+        Vec3::new(
+            sx * cp * rx,
+            (sp * 0.5 + 0.5) * head_h,
+            sz * cp * rz + z_off,
+        )
     });
 
     // Subtle charcoal ear/temple discs (`joints`)
@@ -470,7 +482,14 @@ fn add_manny_torso(
     let belt_m = pelvis_frame * Mat4::from_translation(Vec3::new(0.0, 0.088, 0.0));
     add_ellipsoid(joints, belt_m, Vec3::new(0.146, 0.030, 0.104), 2.65, 10, 22);
     let midriff_m = spine_frame * Mat4::from_translation(Vec3::new(0.0, 0.045, 0.0));
-    add_ellipsoid(joints, midriff_m, Vec3::new(0.138, 0.068, 0.098), 2.5, 10, 22);
+    add_ellipsoid(
+        joints,
+        midriff_m,
+        Vec3::new(0.138, 0.068, 0.098),
+        2.5,
+        10,
+        22,
+    );
 
     // 3) Sculpted upper chest & dorsal back armor shell (`y = 0 .. 0.36` in chest_frame)
     let torso_h = 0.355_f32;
@@ -531,7 +550,14 @@ fn add_manny_arm(
 
     // Sculpted deltoid pauldron cap (`shell`)
     let pauldron_m = shoulder_frame * Mat4::from_translation(Vec3::new(side * 0.008, -0.016, 0.0));
-    add_ellipsoid(shell, pauldron_m, Vec3::new(0.068, 0.068, 0.065), 2.35, 12, 18);
+    add_ellipsoid(
+        shell,
+        pauldron_m,
+        Vec3::new(0.068, 0.068, 0.065),
+        2.35,
+        12,
+        18,
+    );
 
     // Tapered upper arm bicep/tricep plate (`shell`)
     add_tapered_limb(
@@ -551,27 +577,32 @@ fn add_manny_arm(
     );
 
     // Charcoal elbow joint disc (`joints`)
-    add_ellipsoid(joints, elbow_frame, Vec3::new(0.039, 0.041, 0.041), 2.2, 10, 16);
-
-    // Tapered forearm gauntlet (`shell`)
-    add_tapered_limb(
-        shell,
+    add_ellipsoid(
+        joints,
         elbow_frame,
-        fore_len,
-        0.041,
-        0.028,
-        14,
-        18,
-        |t| {
-            let upper_bulge = ((1.0 - t) * 1.15).min(1.0) * (t * PI).sin() * 0.008;
-            let rx = (0.044 * (1.0 - t) + 0.028 * t) + upper_bulge;
-            let rz = (0.046 * (1.0 - t) + 0.024 * t) + upper_bulge * 0.8;
-            (rx, rz, 0.0)
-        },
+        Vec3::new(0.039, 0.041, 0.041),
+        2.2,
+        10,
+        16,
     );
 
+    // Tapered forearm gauntlet (`shell`)
+    add_tapered_limb(shell, elbow_frame, fore_len, 0.041, 0.028, 14, 18, |t| {
+        let upper_bulge = ((1.0 - t) * 1.15).min(1.0) * (t * PI).sin() * 0.008;
+        let rx = (0.044 * (1.0 - t) + 0.028 * t) + upper_bulge;
+        let rz = (0.046 * (1.0 - t) + 0.024 * t) + upper_bulge * 0.8;
+        (rx, rz, 0.0)
+    });
+
     // Charcoal wrist cuff ring (`joints`)
-    add_ellipsoid(joints, wrist_frame, Vec3::new(0.028, 0.016, 0.023), 2.4, 8, 14);
+    add_ellipsoid(
+        joints,
+        wrist_frame,
+        Vec3::new(0.028, 0.016, 0.023),
+        2.4,
+        8,
+        14,
+    );
 
     // Sculpted palm & finger mitt (`shell`) + thumb (`shell`)
     let palm_m = wrist_frame * Mat4::from_translation(Vec3::new(0.0, -0.068, 0.006));
@@ -595,50 +626,53 @@ fn add_manny_leg(
 
     // Charcoal hip socket ball/collar (`joints`)
     let hip_ball_m = hip_frame * Mat4::from_translation(Vec3::new(0.0, 0.008, 0.0));
-    add_ellipsoid(joints, hip_ball_m, Vec3::new(0.068, 0.056, 0.068), 2.1, 10, 16);
+    add_ellipsoid(
+        joints,
+        hip_ball_m,
+        Vec3::new(0.068, 0.056, 0.068),
+        2.1,
+        10,
+        16,
+    );
 
     // Muscular tapered thigh plate (`shell`)
-    add_tapered_limb(
-        shell,
-        hip_frame,
-        thigh_len,
-        0.080,
-        0.053,
-        16,
-        20,
-        |t| {
-            let quad = (t * PI * 0.95).sin() * 0.010;
-            let rx = (0.082 * (1.0 - t) + 0.054 * t) + quad * 0.6;
-            let rz = (0.086 * (1.0 - t) + 0.056 * t) + quad;
-            let z_off = (t * PI).sin() * 0.008;
-            (rx, rz, z_off)
-        },
-    );
+    add_tapered_limb(shell, hip_frame, thigh_len, 0.080, 0.053, 16, 20, |t| {
+        let quad = (t * PI * 0.95).sin() * 0.010;
+        let rx = (0.082 * (1.0 - t) + 0.054 * t) + quad * 0.6;
+        let rz = (0.086 * (1.0 - t) + 0.056 * t) + quad;
+        let z_off = (t * PI).sin() * 0.008;
+        (rx, rz, z_off)
+    });
 
     // Iconic charcoal knee hinge disc (`joints`)
-    add_ellipsoid(joints, knee_frame, Vec3::new(0.050, 0.053, 0.054), 2.3, 10, 18);
-
-    // Sculpted calf/shin greave with posterior gastrocnemius swell (`shell`)
-    add_tapered_limb(
-        shell,
+    add_ellipsoid(
+        joints,
         knee_frame,
-        shin_len,
-        0.052,
-        0.036,
-        16,
-        20,
-        |t| {
-            // Gastrocnemius muscle swell peaks ~35% down from knee
-            let calf_curve = ((1.0 - t).powf(0.8) * (t * PI).sin()).max(0.0);
-            let rx = (0.054 * (1.0 - t) + 0.036 * t) + calf_curve * 0.014;
-            let rz = (0.055 * (1.0 - t) + 0.038 * t) + calf_curve * 0.022;
-            let z_off = -calf_curve * 0.016;
-            (rx, rz, z_off)
-        },
+        Vec3::new(0.050, 0.053, 0.054),
+        2.3,
+        10,
+        18,
     );
 
+    // Sculpted calf/shin greave with posterior gastrocnemius swell (`shell`)
+    add_tapered_limb(shell, knee_frame, shin_len, 0.052, 0.036, 16, 20, |t| {
+        // Gastrocnemius muscle swell peaks ~35% down from knee
+        let calf_curve = ((1.0 - t).powf(0.8) * (t * PI).sin()).max(0.0);
+        let rx = (0.054 * (1.0 - t) + 0.036 * t) + calf_curve * 0.014;
+        let rz = (0.055 * (1.0 - t) + 0.038 * t) + calf_curve * 0.022;
+        let z_off = -calf_curve * 0.016;
+        (rx, rz, z_off)
+    });
+
     // Charcoal ankle joint ball (`joints`)
-    add_ellipsoid(joints, ankle_frame, Vec3::new(0.036, 0.032, 0.037), 2.2, 8, 14);
+    add_ellipsoid(
+        joints,
+        ankle_frame,
+        Vec3::new(0.036, 0.032, 0.037),
+        2.2,
+        8,
+        14,
+    );
 
     // Sculpted boot shell (`shell`) with flat sole at `y = -0.075` below ankle_frame (`y = 0.0` at rest)
     add_parametric_loft(shell, ankle_frame, 14, 18, |v, th| {
@@ -676,15 +710,22 @@ pub fn build_manny_meshes(pose: MannyPose) -> MannyMeshes {
     let mut joints = MannyMeshPart::default();
 
     // Forward kinematics hierarchy anchored around pelvis (`y = 0.935 m` in standing rest pose)
-    let pelvis_frame = Mat4::from_rotation_translation(rig.pelvis.quat(), Vec3::new(0.0, 0.935, 0.0));
+    let pelvis_frame =
+        Mat4::from_rotation_translation(rig.pelvis.quat(), Vec3::new(0.0, 0.935, 0.0));
     let spine_frame = pelvis_frame
         * Mat4::from_rotation_translation(rig.spine.quat(), Vec3::new(0.0, 0.095, 0.0));
-    let chest_frame = spine_frame
-        * Mat4::from_rotation_translation(rig.chest.quat(), Vec3::new(0.0, 0.095, 0.0));
+    let chest_frame =
+        spine_frame * Mat4::from_rotation_translation(rig.chest.quat(), Vec3::new(0.0, 0.095, 0.0));
     let head_frame = chest_frame
         * Mat4::from_rotation_translation(rig.head.quat(), Vec3::new(0.0, 0.450, 0.005));
 
-    add_manny_torso(&mut shell, &mut joints, pelvis_frame, spine_frame, chest_frame);
+    add_manny_torso(
+        &mut shell,
+        &mut joints,
+        pelvis_frame,
+        spine_frame,
+        chest_frame,
+    );
     add_manny_head(&mut shell, &mut joints, head_frame);
 
     // Arms (`+X` = left, `-X` = right)
@@ -700,7 +741,14 @@ pub fn build_manny_meshes(pose: MannyPose) -> MannyMeshes {
             * Mat4::from_rotation_translation(el.quat(), Vec3::new(0.0, -upper_arm_len, 0.0));
         let wrist_frame = elbow_frame
             * Mat4::from_rotation_translation(wr.quat(), Vec3::new(0.0, -forearm_len, 0.0));
-        add_manny_arm(&mut shell, &mut joints, shoulder_frame, elbow_frame, wrist_frame, side);
+        add_manny_arm(
+            &mut shell,
+            &mut joints,
+            shoulder_frame,
+            elbow_frame,
+            wrist_frame,
+            side,
+        );
     }
 
     // Legs (`+X` = left, `-X` = right)
@@ -765,9 +813,17 @@ mod tests {
 
     fn assert_valid_mesh_part(part: &MannyMeshPart, label: &str) {
         assert!(!part.is_empty(), "{label} should be non-empty");
-        assert_eq!(part.positions.len(), part.normals.len(), "{label} normals mismatch");
+        assert_eq!(
+            part.positions.len(),
+            part.normals.len(),
+            "{label} normals mismatch"
+        );
         assert_eq!(part.positions.len(), part.uvs.len(), "{label} uvs mismatch");
-        assert_eq!(part.indices.len() % 3, 0, "{label} indices must form triangles");
+        assert_eq!(
+            part.indices.len() % 3,
+            0,
+            "{label} indices must form triangles"
+        );
 
         let vcount = part.positions.len();
         for (vi, (p, n)) in part.positions.iter().zip(&part.normals).enumerate() {
@@ -784,7 +840,10 @@ mod tests {
 
         for (ti, tri) in part.indices.chunks_exact(3).enumerate() {
             let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
-            assert!(i0 < vcount && i1 < vcount && i2 < vcount, "{label} tri[{ti}] out of bounds");
+            assert!(
+                i0 < vcount && i1 < vcount && i2 < vcount,
+                "{label} tri[{ti}] out of bounds"
+            );
             assert!(
                 i0 != i1 && i1 != i2 && i0 != i2,
                 "{label} tri[{ti}] degenerate vertex indices"

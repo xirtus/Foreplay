@@ -1,0 +1,9 @@
+[
+  {"t": 0.0, "mv": [0, 1]},
+  {"t": 0.6, "shot": "park_roll_in"},
+  {"t": 1.6, "shot": "park_bottom"},
+  {"t": 2.2, "shot": "park_up"},
+  {"t": 2.6, "shot": "park_air"},
+  {"t": 3.0, "shot": "park_later"},
+  {"t": 3.6, "shot": "park_end"}
+]

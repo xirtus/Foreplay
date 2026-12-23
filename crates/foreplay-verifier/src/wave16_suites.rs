@@ -13,19 +13,17 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use bevy_math::{Quat, Vec3};
 use foreplay_audio::physical_metasound::{
-    MetaSoundTriggerScheduler, ModalResonatorBank, SurfaceMaterialModalPreset,
-    WaveguideStringVoice,
+    MetaSoundTriggerScheduler, ModalResonatorBank, SurfaceMaterialModalPreset, WaveguideStringVoice,
 };
 use foreplay_core::metahuman_contextual::{
     ActivationKind, CoarticulationConfig, ContextualAnimScene, ContextualSelectionCriterion,
-    ContextualTransform, ContextualWarpTrack, EmotionValence, FACS_CHANNEL_COUNT,
-    FacialPoseOutput, FlatGround, GaitSchedule, MultiLegLocomotor, NeuralMorphDeformer,
-    PhonemeToken, PhonemeVisemeCoarticulator, RigLogicDnaRig, RigPreset, SlopedGround,
-    TimedPhoneme,
+    ContextualTransform, ContextualWarpTrack, EmotionValence, FACS_CHANNEL_COUNT, FacialPoseOutput,
+    FlatGround, GaitSchedule, MultiLegLocomotor, NeuralMorphDeformer, PhonemeToken,
+    PhonemeVisemeCoarticulator, RigLogicDnaRig, RigPreset, SlopedGround, TimedPhoneme,
 };
 use foreplay_net::iris_quantized::{
     BitPackReader, BitPackWriter, IrisSpatialPrioritizer, PrioritizedEntityCandidate,
-    QuantizedVec3Bounds, ReplicationCameraView, ReplicatedTransformState, decode_delta_packet,
+    QuantizedVec3Bounds, ReplicatedTransformState, ReplicationCameraView, decode_delta_packet,
     encode_delta_packet, pack_quat_smallest_three_48, pack_quat_smallest_three_48_with_flag,
     unpack_quat_smallest_three_48, unpack_quat_smallest_three_48_with_flag,
 };
@@ -60,14 +58,8 @@ fn quat_geodesic_error_rad(a: [f32; 4], b: [f32; 4]) -> f64 {
             f64::from(q[2]),
             f64::from(q[3]),
         ];
-        let len =
-            (q64[0] * q64[0] + q64[1] * q64[1] + q64[2] * q64[2] + q64[3] * q64[3]).sqrt();
-        [
-            q64[0] / len,
-            q64[1] / len,
-            q64[2] / len,
-            q64[3] / len,
-        ]
+        let len = (q64[0] * q64[0] + q64[1] * q64[1] + q64[2] * q64[2] + q64[3] * q64[3]).sqrt();
+        [q64[0] / len, q64[1] / len, q64[2] / len, q64[3] / len]
     };
     let na = norm(a);
     let nb = norm(b);
@@ -350,7 +342,9 @@ pub fn check_contextual_warp_hermite_sync_and_nleg_support_stability(
             || !alpha.is_finite()
             || !(0.0..=1.0).contains(&alpha)
         {
-            return Err(format!("ContextualWarpTrack produced invalid sample at t={t}"));
+            return Err(format!(
+                "ContextualWarpTrack produced invalid sample at t={t}"
+            ));
         }
         if (tx.rotation.length() - 1.0).abs() > 1e-4 {
             return Err(format!(
@@ -360,7 +354,9 @@ pub fn check_contextual_warp_hermite_sync_and_nleg_support_stability(
         }
         if t >= safe_sync_time {
             if (alpha - 1.0).abs() > 1e-6 {
-                return Err(format!("Expected alpha==1.0 at t={t}>=sync_time, got {alpha}"));
+                return Err(format!(
+                    "Expected alpha==1.0 at t={t}>=sync_time, got {alpha}"
+                ));
             }
             if (tx.position - expected_sync_world.position).length() > 1e-4
                 || !quat_equiv_close(tx.rotation, expected_sync_world.rotation, 1e-4)
@@ -376,7 +372,10 @@ pub fn check_contextual_warp_hermite_sync_and_nleg_support_stability(
         name: "Wave16Contextual".into(),
         interaction_tag: "test.sync".into(),
         duration: safe_sync_time + 0.5,
-        roles: vec![foreplay_core::metahuman_contextual::ContextualRole::Initiator, foreplay_core::metahuman_contextual::ContextualRole::Target],
+        roles: vec![
+            foreplay_core::metahuman_contextual::ContextualRole::Initiator,
+            foreplay_core::metahuman_contextual::ContextualRole::Target,
+        ],
         criterion: ContextualSelectionCriterion::default(),
         warp_track: track,
         prop_sync_local: None,
@@ -453,7 +452,9 @@ pub fn check_contextual_warp_hermite_sync_and_nleg_support_stability(
                     || !st.planted_world.is_finite()
                     || !st.target_world.is_finite()
                 {
-                    return Err(format!("Non-finite leg[{i}] world position at step {step_idx}"));
+                    return Err(format!(
+                        "Non-finite leg[{i}] world position at step {step_idx}"
+                    ));
                 }
                 if st.in_swing
                     && let Some(partner) = cfg.contralateral_partner
@@ -686,7 +687,9 @@ pub fn check_chaos_strain_destruction_mass_conservation(
                 || !island.angular_velocity.is_finite()
                 || !island.bounding_half_extents.is_finite()
             {
-                return Err(format!("Invalid released island telemetry at hit {hit_idx}"));
+                return Err(format!(
+                    "Invalid released island telemetry at hit {hit_idx}"
+                ));
             }
             for &cid in &island.chunk_ids {
                 if expected_anchored.contains(&cid) {
@@ -836,8 +839,7 @@ pub fn check_coachwork_crush_yield_gate_and_monotonic_plastic_dent(
     Ok(())
 }
 
-pub fn verify_coachwork_crush_yield_gate_and_monotonic_plastic_dent_suite() -> VerificationReceipt
-{
+pub fn verify_coachwork_crush_yield_gate_and_monotonic_plastic_dent_suite() -> VerificationReceipt {
     let mut cases_executed = 0;
     let mut invariants_held = true;
 
@@ -1030,22 +1032,21 @@ pub fn check_storm_drainage_non_negative_film_and_metasound_modal_decay(
         for ix in 0..grid.width {
             let d = grid.cell_water_depth(ix, iz);
             if !d.is_finite() || d < 0.0 {
-                return Err(format!("Negative/non-finite water depth at ({ix},{iz}): {d}"));
+                return Err(format!(
+                    "Negative/non-finite water depth at ({ix},{iz}): {d}"
+                ));
             }
         }
     }
 
     let cfg = HydroplaneConfig::default();
-    let sample_coords = [
-        (0.0, 0.0),
-        (-4.5, 0.0),
-        (4.5, 0.0),
-        (-100.0, 100.0),
-    ];
+    let sample_coords = [(0.0, 0.0), (-4.5, 0.0), (4.5, 0.0), (-100.0, 100.0)];
     for &(wx, wz) in &sample_coords {
         let film = grid.sample_film_depth(wx, wz);
         if !film.is_finite() || film < 0.0 {
-            return Err(format!("Negative/non-finite sampled film at ({wx},{wz}): {film}"));
+            return Err(format!(
+                "Negative/non-finite sampled film at ({wx},{wz}): {film}"
+            ));
         }
         let hp = grid.evaluate_tire_hydroplane(wx, wz, tire_speed_mps.clamp(0.0, 60.0), &cfg);
         if !hp.horne_critical_speed_mps.is_finite()
@@ -1061,7 +1062,8 @@ pub fn check_storm_drainage_non_negative_film_and_metasound_modal_decay(
 
     // 2. ModalResonatorBank + MetaSoundTriggerScheduler + WaveguideStringVoice
     let sr = 48_000.0_f32;
-    let preset = SurfaceMaterialModalPreset::ALL[preset_idx % SurfaceMaterialModalPreset::ALL.len()];
+    let preset =
+        SurfaceMaterialModalPreset::ALL[preset_idx % SurfaceMaterialModalPreset::ALL.len()];
     let mut bank = ModalResonatorBank::new(sr, preset);
     let vel = strike_vel.clamp(0.25, 1.0);
     let scale = size_scale.clamp(0.5, 2.0);
@@ -1211,7 +1213,9 @@ pub fn check_iris_smallest_three_quat_48_and_delta_bitpack_roundtrip(
             .read_bits(w)
             .map_err(|e| format!("read_bits({w}) failed: {e}"))?;
         if got != expected {
-            return Err(format!("BitPack roundtrip mismatch for width {w}: {got} != {expected}"));
+            return Err(format!(
+                "BitPack roundtrip mismatch for width {w}: {got} != {expected}"
+            ));
         }
     }
     if reader.bits_remaining() != 0 {
@@ -1246,7 +1250,9 @@ pub fn check_iris_smallest_three_quat_48_and_delta_bitpack_roundtrip(
     }
     let ang_err = quat_geodesic_error_rad(q, unpacked);
     if !ang_err.is_finite() || ang_err >= 2.5e-4 {
-        return Err(format!("Smallest-three quat geodesic error too high: {ang_err} rad"));
+        return Err(format!(
+            "Smallest-three quat geodesic error too high: {ang_err} rad"
+        ));
     }
 
     let flagged = pack_quat_smallest_three_48_with_flag(q, reserved_flag)
@@ -1343,7 +1349,9 @@ pub fn check_iris_smallest_three_quat_48_and_delta_bitpack_roundtrip(
         let sel = prioritizer.select_within_budget(&view, &candidates, budget);
         let used: usize = sel.iter().map(|s| s.estimated_bytes).sum();
         if used > budget {
-            return Err(format!("IrisSpatialPrioritizer exceeded budget: {used} > {budget}"));
+            return Err(format!(
+                "IrisSpatialPrioritizer exceeded budget: {used} > {budget}"
+            ));
         }
         for s in &sel {
             sent_all.insert(s.entity_id);
@@ -1367,7 +1375,7 @@ pub fn verify_iris_smallest_three_quat_48_and_delta_bitpack_roundtrip_suite() ->
 
     for i in 0..24usize {
         cases_executed += 1;
-        let axis = axis_from_seed((i as u32 + 1) * 0x9E37_79B9);
+        let axis = axis_from_seed((i as u32 + 1).wrapping_mul(0x9E37_79B9));
         let q = Quat::from_axis_angle(axis, (i as f32) * 0.27 - 1.5).to_array();
         let bits: Vec<(u8, u32)> = (1..=32u8)
             .map(|w| (w, 0xDEAD_BEEF_u32.wrapping_mul(u32::from(w) + i as u32)))

@@ -462,7 +462,8 @@ impl MoveFrameSpec {
 
     /// Exact block frame advantage (`blockstun_frames - attacker_remaining_recovery`).
     pub fn block_advantage(&self, active_hit_offset: u16) -> i32 {
-        i32::from(self.blockstun_frames) - i32::from(self.attacker_remaining_recovery(active_hit_offset))
+        i32::from(self.blockstun_frames)
+            - i32::from(self.attacker_remaining_recovery(active_hit_offset))
     }
 
     /// Exact hit frame advantage (`effective_hitstun - attacker_remaining_recovery`).
@@ -688,12 +689,7 @@ impl Default for Fighter3dState {
 
 impl Fighter3dState {
     /// Creates a new fighter at `position` facing `facing_xz` with `max_health`.
-    pub fn new(
-        fighter_id: u64,
-        position: [f32; 3],
-        facing_xz: [f32; 2],
-        max_health: f64,
-    ) -> Self {
+    pub fn new(fighter_id: u64, position: [f32; 3], facing_xz: [f32; 2], max_health: f64) -> Self {
         let clamped_max = if max_health.is_finite() && max_health > 0.0 {
             max_health
         } else {
@@ -825,11 +821,7 @@ impl Fighter3dState {
     ///
     /// When `opponent_pos` is provided, neutral postures and completed `Sidestep3d` actions
     /// automatically realign the 3D facing axis toward the opponent.
-    pub fn step_frame(
-        &mut self,
-        opponent_pos: Option<[f32; 3]>,
-        arena: Option<&ArenaBounds3d>,
-    ) {
+    pub fn step_frame(&mut self, opponent_pos: Option<[f32; 3]>, arena: Option<&ArenaBounds3d>) {
         self.frame = self.frame.saturating_add(1);
         if self.hitstop_remaining > 0 {
             self.hitstop_remaining -= 1;
@@ -1555,7 +1547,10 @@ mod tests {
             p2.step_frame(Some(p1.position), Some(&arena));
         }
         assert!(p2.action.is_evading_linear_attack());
-        assert!(p2.position[2].abs() > 0.1, "lateral Z displacement expected");
+        assert!(
+            p2.position[2].abs() > 0.1,
+            "lateral Z displacement expected"
+        );
 
         // Linear mid whiffs against Sidestep3d.
         let linear = launcher_df2();
@@ -1580,7 +1575,13 @@ mod tests {
             p3.step_frame(Some(p1.position), Some(&arena));
         }
         assert_eq!(p3.action, Fighter3dAction::Idle);
-        let to_p1 = normalize_xz_or([p1.position[0] - p3.position[0], p1.position[2] - p3.position[2]], [0.0, 0.0]);
+        let to_p1 = normalize_xz_or(
+            [
+                p1.position[0] - p3.position[0],
+                p1.position[2] - p3.position[2],
+            ],
+            [0.0, 0.0],
+        );
         assert!((p3.facing_xz[0] - to_p1[0]).abs() < 1e-4);
         assert!((p3.facing_xz[1] - to_p1[1]).abs() < 1e-4);
         assert!(p3.facing_xz[1].abs() > 0.1, "facing axis pivoted in 3D");

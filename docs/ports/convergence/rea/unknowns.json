@@ -1,0 +1,294 @@
+{
+  "schema": "foreplay.rea-evidence-ledger.unknowns",
+  "schema_version": "1.0.0",
+  "records": [
+    {
+      "unknown_id": "REA-U-0001",
+      "question": "Which files belong to the full UE 5.9.0 CL 61469031 Nanite/Niagara source boundary, and what are their hashes? The report counts 61 Nanite shaders, 40 Nanite renderer files, 4,140 Niagara files, 551 NiagaraFluids files and 53/63 caching/Nanite files, but this seed does not enumerate or hash them.",
+      "status": "blocked",
+      "severity": "high",
+      "required_authority": "observed",
+      "next_probe": "Enumerate an authorized local UE 5.9.0 tree at CL 61469031; write path, line count, sha256 and disposition for every file in a committed manifest; do not commit UE source.",
+      "owner_id": "REA-O-LEDGER",
+      "claim_ids": [
+        "REA-E-0003"
+      ],
+      "resolution": null,
+      "note": "Blocked on access to an authorized local UE 5.9.0 CL 61469031 tree; none is present in this repository, so the boundary still cannot be enumerated or hashed."
+    },
+    {
+      "unknown_id": "REA-U-0002",
+      "question": "T-01 closure is still unproven after Waves N/O: the Wave N G3z clause table is 11 PASS / 0 PARTIAL / 0 FAIL / 2 NOT_MEASURED and t01_closed=false. Wave N closed the dispatch-count total (13 = 4 cull + 3 prepare + 6), a same-view real-editor-UI before/after pair (coverage IoU 0.999967771), release per-view host-wall timing (GPU-driven presenting p95 11.810 ms vs legacy 92.757 ms) and an authored beech-2.glb path (5,708 tris, 9,035 px; one static merged mesh). Wave O G3aa found no second-backend GPU-driven frame (MoltenVK MSL compile failure in the hierarchy culler and VisBuf raster; GL/ANGLE ES3.0 render-only, compute limits 0). Still NOT_MEASURED: an on-screen presented/windowed frame (console locked; headless offscreen UI only; no zero-copy present for the GPU-driven view) and a non-Apple backend pass/fallback; no multi-mesh hero hierarchy, streaming/skinning or presented whole-frame p95.",
+      "status": "open",
+      "severity": "high",
+      "required_authority": "observed",
+      "next_probe": "Unlock the console and capture a presented GPU-driven frame (and add a zero-copy present route); obtain a non-Apple backend GPU-driven frame or an explicitly accepted unsupported fallback; add a presented total-frame p95 and a multi-mesh hero scene; then re-audit all 13 T-01 clauses.",
+      "owner_id": "REA-O-TESSERA",
+      "claim_ids": [
+        "REA-E-0005",
+        "REA-E-0006",
+        "REA-E-0007",
+        "REA-E-0010",
+        "REA-E-0011",
+        "REA-E-0012",
+        "REA-E-0024",
+        "REA-E-0039",
+        "REA-E-0041",
+        "REA-E-0051",
+        "REA-E-0057",
+        "REA-E-0073",
+        "REA-E-0082",
+        "REA-E-0088",
+        "REA-E-0090",
+        "REA-E-0111",
+        "REA-E-0113",
+        "REA-E-0115",
+        "REA-E-0118",
+        "REA-E-0120"
+      ],
+      "resolution": null,
+      "note": "Wave N/O refresh; supersedes the Wave J-M wording; claim ids regenerated from claims.json."
+    },
+    {
+      "unknown_id": "REA-U-0003",
+      "question": "No observed persistent Continuum runtime plus renderer receipt exists: 100k/60 Hz GPU sim timing, steady-state zero readback, zero per-frame allocations and visible-pixel delta are unmeasured, and the unified particle input has no production producer.",
+      "status": "resolved",
+      "severity": "high",
+      "required_authority": "observed",
+      "next_probe": "Run the C-A slice; measure buffer writes, pipeline creation, map_and_wait and multi-step parity, and capture effect-off/on in the real unified view.",
+      "owner_id": "REA-O-CONTINUUM",
+      "claim_ids": [
+        "REA-E-0013",
+        "REA-E-0014",
+        "REA-E-0015",
+        "REA-E-0016",
+        "REA-E-0017",
+        "REA-E-0018",
+        "REA-E-0019"
+      ],
+      "resolution": "The Wave C continuum_persistent_runtime_proof receipt (Apple M5 Metal, 16/16 checks, REA-E-0043) observes the stateful runner and the unified renderer consumer: 12 deterministic steps, zero post-seed state uploads/resets and 12,475/25,600 off->on changed pixels. 100k/60Hz timing, the production producer and compaction remain unmeasured; tracked by REA-U-0012 (and REA-E-0044).",
+      "note": "Resolved and narrowed after Wave C; replaced by REA-U-0012 for the still-open C-02 production blockers."
+    },
+    {
+      "unknown_id": "REA-U-0004",
+      "question": "VerificationReceipt exposes only suite_name, cases_executed and invariants_held; whether an absent GPU adapter can yield invariants_held=true and whether the new convergence-gates workflow has ever run are unproven.",
+      "status": "open",
+      "severity": "high",
+      "required_authority": "observed",
+      "next_probe": "Extend the receipt with adapter, skip reason, hardware flag and hashes; run the workflow on GitHub Actions and configure branch protection for job rea-evidence-ledger.",
+      "owner_id": "REA-O-VERIFICATION",
+      "claim_ids": [
+        "REA-E-0020",
+        "REA-E-0022",
+        "REA-E-0023"
+      ],
+      "resolution": null
+    },
+    {
+      "unknown_id": "REA-U-0005",
+      "question": "The adaptive DGF exponent path is recorded only on the 8x8 grid (adaptive -7, 3.000 B/tri); a 1,000-mesh corpus with combined attribute-stream p99 bytes per triangle and quantised error has not been measured.",
+      "status": "open",
+      "severity": "medium",
+      "required_authority": "observed",
+      "next_probe": "Run a pinned 1,000-mesh corpus with combined DGF plus attribute streams and report p99 bytes per triangle, error and fallback counts.",
+      "owner_id": "REA-O-TESSERA",
+      "claim_ids": [
+        "REA-E-0008",
+        "REA-E-0009"
+      ],
+      "resolution": null
+    },
+    {
+      "unknown_id": "REA-U-0006",
+      "question": "After the recorded height-lineage fix, corrected Gaussian relief is recorded as disagreeing with the HoloPrism reference (SSIM 0.8188, PSNR 17.36 dB), and height-regenerated normals are recorded as failing the 6 degree p95 gate with T2/T3/T4 absent.",
+      "status": "resolved",
+      "severity": "high",
+      "required_authority": "observed",
+      "next_probe": "Run a corrected/final-filter dense-truth comparison and record the open limitation; do not claim relief or height parity.",
+      "owner_id": "REA-O-MATSYNTH",
+      "claim_ids": [
+        "REA-E-0025",
+        "REA-E-0026",
+        "REA-E-0032"
+      ],
+      "resolution": "Wave C answers the two narrow premises: the shared local-slope fix improves 24-lobe full SSIM from 0.818789 to 0.975739 (still not parity; REA-E-0047/0048) and dense-truth v2 shows the height-regenerated normal p95 verdict is truth-operator dependent (6.770 deg uv-uniform FAIL, 4.662 deg area-weighted PASS) with T3 still NOT_MEASURED (REA-E-0049). Remaining narrower questions are tracked by REA-U-0013 (relief residual) and REA-U-0014 (T3 dense truth).",
+      "note": "Resolved and split after Wave C into REA-U-0013 (relief residual, medium) and REA-U-0014 (T3 dense truth, high)."
+    },
+    {
+      "unknown_id": "REA-U-0007",
+      "question": "Texel-density compliance is recorded only for authored atlas rectangles (12/12 at 768 px/m); no per-triangle UV-derived density report on a real baked mesh exists.",
+      "status": "open",
+      "severity": "medium",
+      "required_authority": "observed",
+      "next_probe": "Run the UV-density contract on a real mesh with UVs and report per-triangle p05, median, p95 and anisotropy.",
+      "owner_id": "REA-O-MATSYNTH",
+      "claim_ids": [
+        "REA-E-0028",
+        "REA-E-0029"
+      ],
+      "resolution": null
+    },
+    {
+      "unknown_id": "REA-U-0008",
+      "question": "The 3072x1536 packed trim atlas has 0 px gutter for 12/12 regions and is unsafe for cross-region bilinear mip sampling; no consumer has validated a per-region mip-tail or repacked gutter with a real capture.",
+      "status": "resolved",
+      "severity": "high",
+      "required_authority": "observed",
+      "next_probe": "Repack with required padding or wire per-region mip tails into the real sampler and capture; verify no cross-chart bleed.",
+      "owner_id": "REA-O-MATSYNTH",
+      "claim_ids": [
+        "REA-E-0031"
+      ],
+      "resolution": "The proof-level part is answered: the validated 12-region TrimMipTailManifest was consumed by the unified renderer on Apple M5 Metal for all 12 regions (336 files verified, 36 frames, off->on 354,088/423,936 px; REA-E-0045). The packed atlas still has 0 px gutter and no production sampler/cook route consumes the chains; that narrower question is REA-U-0015 (and REA-E-0046).",
+      "note": "Resolved at proof level after Wave C; replaced by REA-U-0015 for the production-route/gutter question."
+    },
+    {
+      "unknown_id": "REA-U-0009",
+      "question": "This seed does not disposition every declared closure row: T-01..T-18, C-01..C-19, P-01..P-08 and M-01..M-13 are only sampled by the seeded claims; missing rows remain unknown rather than covered.",
+      "status": "open",
+      "severity": "medium",
+      "required_authority": "derived",
+      "next_probe": "Add one claim row per declared family row with owner, citation and unknown before claiming coverage.",
+      "owner_id": "REA-O-LEDGER",
+      "claim_ids": [
+        "REA-E-0001",
+        "REA-E-0038",
+        "REA-E-0050",
+        "REA-E-0089",
+        "REA-E-0112",
+        "REA-E-0119"
+      ],
+      "resolution": null
+    },
+    {
+      "unknown_id": "REA-U-0010",
+      "question": "The two Epic documentation URLs are cited by the completion report but were not fetched or content-hashed by this validator; their exact text is an external reference, not ledger-verified evidence.",
+      "status": "open",
+      "severity": "low",
+      "required_authority": "observed",
+      "next_probe": "Fetch with an approved network snapshot, archive the URL response hash and date with licence review; keep it an external reference until then.",
+      "owner_id": "REA-O-LEDGER",
+      "claim_ids": [
+        "REA-E-0037"
+      ],
+      "resolution": null
+    },
+    {
+      "unknown_id": "REA-U-0011",
+      "question": "The convergence-gates workflow is a repository file only: it was not executed by GitHub Actions in this session, and branch protection cannot be proven from repository contents.",
+      "status": "blocked",
+      "severity": "medium",
+      "required_authority": "observed",
+      "next_probe": "Push a branch, observe the rea-evidence-ledger check, then add it to branch protection required checks.",
+      "owner_id": "REA-O-LEDGER",
+      "claim_ids": [
+        "REA-E-0001",
+        "REA-E-0004",
+        "REA-E-0038",
+        "REA-E-0050",
+        "REA-E-0061",
+        "REA-E-0089",
+        "REA-E-0112",
+        "REA-E-0119"
+      ],
+      "resolution": null,
+      "note": "Still blocked on an external push/GitHub Actions run and an administrator setting branch protection; repository contents cannot prove either. The local validator/self-test/wrapper run is not CI."
+    },
+    {
+      "unknown_id": "REA-U-0012",
+      "question": "C-02 production closure remains open after Waves N/O. Exact-production G3 passes on the serial awaited definition (Wave N release particle_step p95 1.783 ms; Wave O serial control 1.456 / 1.388 / 1.520 / 1.458 ms) and the Wave M persistent ContinuumEffect3D node / shared-content zero-copy parity remain proof-scoped. G2 still fails: Wave N release frame wall p95 67.297 ms (p50 10.174) with CPU encode p95 11.808 ms and GPU busy union p95 8.354 ms inside budget on 192x192 offscreen; the residual is the GPU completion-wait tail / idle envelope under host load 31-36. The Wave O genuinely pipelined depth-2 schedule (4 repeats x 3x120 frames) gives G2-P 1 PASS / 3 FAIL (repeat A post-seed p95 11.848 ms PASS; B/C/D fail) and the synchronous 24-step frame-wall control fails all repeats (31.28 / 31.71 / 23.07 / 45.19 ms); the exact recipe decays to 0 alive by ~step 40, so the 120-frame p95 is diluted. Still unproven: a presented/windowed 60 Hz frame at 100k, default SSGI/SSR parity (shared policy opt-in), a cook/catalog consumer, cross-backend validation, a sustained 100k-alive workload. No C-02 closure claim.",
+      "status": "open",
+      "severity": "high",
+      "required_authority": "observed",
+      "next_probe": "Run the pipelined measurement on a quiet host under a predeclared measure, then capture a real presented 60 Hz frame at 100k on the shared-content zero-copy path; implement or scope default SSGI/SSR parity; add a windowed/cook path and cross-backend validation; re-score all seven C-02 gates. Do not cherry-pick repeat A or use the diluted 120-frame p95.",
+      "owner_id": "REA-O-CONTINUUM",
+      "claim_ids": [
+        "REA-E-0042",
+        "REA-E-0044",
+        "REA-E-0052",
+        "REA-E-0059",
+        "REA-E-0072",
+        "REA-E-0074",
+        "REA-E-0080",
+        "REA-E-0091",
+        "REA-E-0102",
+        "REA-E-0106",
+        "REA-E-0114",
+        "REA-E-0116",
+        "REA-E-0117",
+        "REA-E-0121"
+      ],
+      "resolution": null,
+      "note": "Wave N/O refresh; supersedes the Wave J-M wording."
+    },
+    {
+      "unknown_id": "REA-U-0013",
+      "question": "Gaussian-vs-HoloPrism relief is still not parity: 24-lobe full SSIM 0.975739, crop 0.946128, PSNR 36.33/32.67 dB on one 320x240 WetBasalt tile. The Wave D env_amp/depth-range and shadow-march probes moved SSIM by at most +0.000012 (not adopted) and the probe code reverted byte-identical; the remaining cause is the fit height/slope field.",
+      "status": "open",
+      "severity": "medium",
+      "required_authority": "observed",
+      "next_probe": "Try a better height/slope fit on a hero-trim or general-material capture with the same protocol; no parity claim without numbers.",
+      "owner_id": "REA-O-MATSYNTH",
+      "claim_ids": [
+        "REA-E-0047",
+        "REA-E-0048",
+        "REA-E-0053"
+      ],
+      "resolution": null
+    },
+    {
+      "unknown_id": "REA-U-0014",
+      "question": "Dense truth now has T3 own-asset geometry/silhouette (Wave E G7b) and AO (Wave F G7c) on one procedural region, two orthographic cameras. Still absent: T2 resolution-invariant truth, T4/AAA comparison, strict depth max on sampled grids, self-shadow, GI, temporal and performance gates, an engine-renderer AO comparison, and a second independent verifier.",
+      "status": "open",
+      "severity": "high",
+      "required_authority": "observed",
+      "next_probe": "Add a T2/T4 reference, fix the strict depth-max failures, run an engine-renderer AO/GI capture and a second independent verifier; keep T3 labelled own-procedural, not AAA.",
+      "owner_id": "REA-O-MATSYNTH",
+      "claim_ids": [
+        "REA-E-0049",
+        "REA-E-0060",
+        "REA-E-0066",
+        "REA-E-0076",
+        "REA-E-0093"
+      ],
+      "resolution": null
+    },
+    {
+      "unknown_id": "REA-U-0015",
+      "question": "Mip-tail and trim atlas remain proof-level only: the loader/route/PlayerRuntime attach-select path and the gutter-safe 12-region repack exist, but no production sampler/cook/catalog/scene-node consumer exists, the repacked atlas has had no GPU sampler or GI capture, no atlas mip-chain images are stored, anisotropic filtering and compressed formats are untested, the loader is eager (~96 MiB), and no UV assignment or per-triangle density exists.",
+      "status": "open",
+      "severity": "medium",
+      "required_authority": "observed",
+      "next_probe": "Wire the validated contract or repacked atlas into a production sampler/cook consumer with a GPU/GI capture and UV assignment; do not claim a GPU sampler proof or production route.",
+      "owner_id": "REA-O-MATSYNTH",
+      "claim_ids": [
+        "REA-E-0045",
+        "REA-E-0046",
+        "REA-E-0055",
+        "REA-E-0071",
+        "REA-E-0075",
+        "REA-E-0092"
+      ],
+      "resolution": null
+    },
+    {
+      "unknown_id": "REA-U-0016",
+      "question": "The real eframe editor window opened with the same-device host and the app-side TesseraVisBuf path (zero_copy_present_frames=479, builds=1, presentation_readbacks=1 across 480 UI passes), but no presented frame was captured: the macOS console was locked (CGSSessionScreenIsLocked=1), surface acquire returned Occluded 479/479, the eframe screenshot event never arrived and OS screencapture was all black. Whether the presented zero-copy frame works on an unlocked console is unproven. Wave N G3z stayed headless offscreen (desktop_window_screenshot=false) and Wave O G3aa did not attempt a presented frame; T01-12 remains NOT_MEASURED.",
+      "status": "blocked",
+      "severity": "high",
+      "required_authority": "observed",
+      "next_probe": "Unlock the macOS console and rerun the recorded foreplay-editor --gui env command with FOREPLAY_WINDOW_CAPTURE_DIR=docs/design/tessera-eframe-window-v1; also add/capture a zero-copy present route for the GPU-driven view. Accept only a real egui screenshot/presented frame with g3o_actual_eframe_window_zero_copy_verified=true; Wave N G3z and Wave O G3aa still leave T01-12 NOT_MEASURED.",
+      "owner_id": "REA-O-TESSERA",
+      "claim_ids": [
+        "REA-E-0088",
+        "REA-E-0090",
+        "REA-E-0111",
+        "REA-E-0113",
+        "REA-E-0115",
+        "REA-E-0120"
+      ],
+      "resolution": null,
+      "note": "Wave I G3o blocker (environment, not a feature defect); Wave M G3y / Wave N G3z T-01 audits reconfirmed T01-12 NOT_MEASURED (surface acquire Occluded 479/479, console locked; GPU-driven view has no zero-copy present route, CPU pixel copy per frame). Wave O G3aa did not attempt a presented frame."
+    }
+  ]
+}

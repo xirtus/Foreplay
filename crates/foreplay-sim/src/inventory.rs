@@ -289,11 +289,12 @@ impl SimInventory {
         let prev = self.equipped_in(slot);
         self.remove(item, 1)?;
         if let Some(prev_item) = prev
-            && let Err(err) = self.add(prev_item, 1, catalog) {
-                // Roll back removal so equip remains atomic.
-                let _ = self.add(item, 1, catalog);
-                return Err(err);
-            }
+            && let Err(err) = self.add(prev_item, 1, catalog)
+        {
+            // Roll back removal so equip remains atomic.
+            let _ = self.add(item, 1, catalog);
+            return Err(err);
+        }
         if let Some(entry) = self.equipped.iter_mut().find(|(s, _)| *s == slot) {
             entry.1 = item;
         } else {
@@ -364,9 +365,10 @@ fn resolve_entity(
     inventories: &Query<(Entity, &StableSimId, &mut SimInventory)>,
 ) -> Option<Entity> {
     if let Some(entity) = index.get(stable)
-        && inventories.contains(entity) {
-            return Some(entity);
-        }
+        && inventories.contains(entity)
+    {
+        return Some(entity);
+    }
     inventories
         .iter()
         .find(|(_, id, _)| **id == stable)
@@ -564,7 +566,8 @@ mod tests {
         let (_, catalog, wood, stone, _) = test_catalog();
         let mut inv = SimInventory::new(2, 15.0);
 
-        inv.add(wood, 12, &catalog).expect("12 wood fits in 2 slots");
+        inv.add(wood, 12, &catalog)
+            .expect("12 wood fits in 2 slots");
         assert_eq!(inv.slots.len(), 2);
         assert_eq!(inv.count(wood), 12);
 
@@ -619,7 +622,10 @@ mod tests {
         chest_a.equip(EquipSlot::MainHand, axe, &catalog).unwrap();
         assert_eq!(chest_a.equipped_in(EquipSlot::MainHand), Some(axe));
         assert_eq!(chest_a.count(axe), 0);
-        assert_eq!(chest_a.unequip(EquipSlot::MainHand, &catalog).unwrap(), Some(axe));
+        assert_eq!(
+            chest_a.unequip(EquipSlot::MainHand, &catalog).unwrap(),
+            Some(axe)
+        );
         assert_eq!(chest_a.count(axe), 1);
     }
 

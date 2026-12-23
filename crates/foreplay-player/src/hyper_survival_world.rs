@@ -16,14 +16,7 @@
 //! - Foreplay forward yaw in radians: `atan2(fp_forward.x, -fp_forward.z)`
 //!   (`0.0` faces `-Z` / UE `+X`; `+PI / 2` faces `+X` / UE `+Y`).
 
-use std::{
-    collections::BTreeMap,
-    error::Error,
-    fmt,
-    fs::File,
-    io::Read,
-    path::Path,
-};
+use std::{collections::BTreeMap, error::Error, fmt, fs::File, io::Read, path::Path};
 
 /// Default repository-relative path to the mounted Hyper `world.json` archive.
 pub const DEFAULT_WORLD_JSON_PATH: &str =
@@ -431,9 +424,7 @@ impl WorldStructureAnchor {
     #[must_use]
     pub fn unit_cube_box_m(&self) -> Option<([f32; 3], [f32; 3], f32)> {
         let part = self.parts.first()?;
-        if part.mesh_id != MESH_ID_BASIC_CUBE
-            && !part.source.ends_with("/basicshapes/cube")
-        {
+        if part.mesh_id != MESH_ID_BASIC_CUBE && !part.source.ends_with("/basicshapes/cube") {
             return None;
         }
         let s = part.transform.scale_fp;
@@ -1314,7 +1305,10 @@ impl<'a> JsonCursor<'a> {
             } else {
                 let rest = std::str::from_utf8(&self.src[self.pos..])
                     .map_err(|_| self.err("invalid UTF-8"))?;
-                let ch = rest.chars().next().ok_or_else(|| self.err("EOF in string"))?;
+                let ch = rest
+                    .chars()
+                    .next()
+                    .ok_or_else(|| self.err("EOF in string"))?;
                 out.push(ch);
                 self.pos += ch.len_utf8();
             }
@@ -1671,9 +1665,8 @@ fn parse_chain(c: &mut JsonCursor<'_>) -> Result<Vec<ChainStepCm>, HyperWorldLoa
                     }
                     "absolute" => {
                         let v = c.parse_u32()?;
-                        absolute = u8::try_from(v).map_err(|_| {
-                            c.err("absolute transform flags out of u8 range")
-                        })?;
+                        absolute = u8::try_from(v)
+                            .map_err(|_| c.err("absolute transform flags out of u8 range"))?;
                     }
                     _ => c.skip_value()?,
                 }
@@ -2118,9 +2111,9 @@ fn build_pickup_anchor(
     parts: &[WorldPartPlacement],
 ) -> Option<WorldPickupAnchor> {
     let p = actor.pickup.as_ref()?;
-    let (mesh_id, mesh_source) = parts
-        .first()
-        .map_or((0, String::new()), |part| (part.mesh_id, part.source.clone()));
+    let (mesh_id, mesh_source) = parts.first().map_or((0, String::new()), |part| {
+        (part.mesh_id, part.source.clone())
+    });
     Some(WorldPickupAnchor {
         name: actor.name.clone(),
         class_name: actor.kind.clone(),
@@ -2379,7 +2372,11 @@ fn extract_world_partition(
         if !parts.is_empty()
             || matches!(
                 actor.kind.as_str(),
-                "StaticMeshActor" | "DirectionalLight" | "SkyAtmosphere" | "SkyLight" | "VolumetricCloud"
+                "StaticMeshActor"
+                    | "DirectionalLight"
+                    | "SkyAtmosphere"
+                    | "SkyLight"
+                    | "VolumetricCloud"
             )
         {
             structures.push(build_structure_anchor(
@@ -2391,9 +2388,7 @@ fn extract_world_partition(
         }
     }
 
-    let landscape_span_m = f32::from(
-        u16::try_from(grid_size_quads).unwrap_or(252),
-    ) * 8.0; // 8 proxies per axis -> 2016m
+    let landscape_span_m = f32::from(u16::try_from(grid_size_quads).unwrap_or(252)) * 8.0; // 8 proxies per axis -> 2016m
     let landscape_bounds_m = WorldBoundsMeters::new(
         [
             landscape_origin_m[0],
@@ -2677,9 +2672,10 @@ fn extract_showcase_and_village_frame(
             continue;
         }
 
-        if parts.iter().any(|p| {
-            p.source.contains("regionalgateway") || p.source.contains("islandbusshelter")
-        }) {
+        if parts
+            .iter()
+            .any(|p| p.source.contains("regionalgateway") || p.source.contains("islandbusshelter"))
+        {
             gateways_and_shelters.push(build_structure_anchor(
                 actor,
                 StructureCategory::ShowcaseGateway,
@@ -2772,17 +2768,20 @@ fn parse_world_json_bytes(bytes: &[u8]) -> Result<HyperSurvivalWorldData, HyperW
             .map(|r| &bytes[r.byte_start..r.byte_end])
     };
 
-    let wp_slice = find_slice("Map_Save_WorldPartition", MAP_ID_WORLD_PARTITION).ok_or_else(
-        || HyperWorldLoadError::InvalidWorld("Missing Map_Save_WorldPartition".into()),
-    )?;
-    let cave_slice = find_slice("Map_Save_Cave_Blockout", MAP_ID_CAVE_BLOCKOUT).ok_or_else(
-        || HyperWorldLoadError::InvalidWorld("Missing Map_Save_Cave_Blockout".into()),
-    )?;
-    let village_01_slice = find_slice("LI_HyperVillage_Example", MAP_ID_VILLAGE_01).ok_or_else(
-        || HyperWorldLoadError::InvalidWorld("Missing LI_HyperVillage_Example".into()),
-    )?;
-    let village_02_slice = find_slice("LI_HyperVillage_02_Example", MAP_ID_VILLAGE_02)
-        .ok_or_else(|| {
+    let wp_slice =
+        find_slice("Map_Save_WorldPartition", MAP_ID_WORLD_PARTITION).ok_or_else(|| {
+            HyperWorldLoadError::InvalidWorld("Missing Map_Save_WorldPartition".into())
+        })?;
+    let cave_slice =
+        find_slice("Map_Save_Cave_Blockout", MAP_ID_CAVE_BLOCKOUT).ok_or_else(|| {
+            HyperWorldLoadError::InvalidWorld("Missing Map_Save_Cave_Blockout".into())
+        })?;
+    let village_01_slice =
+        find_slice("LI_HyperVillage_Example", MAP_ID_VILLAGE_01).ok_or_else(|| {
+            HyperWorldLoadError::InvalidWorld("Missing LI_HyperVillage_Example".into())
+        })?;
+    let village_02_slice =
+        find_slice("LI_HyperVillage_02_Example", MAP_ID_VILLAGE_02).ok_or_else(|| {
             HyperWorldLoadError::InvalidWorld("Missing LI_HyperVillage_02_Example".into())
         })?;
     let showcase_slice = find_slice("Map_GDS-C_Showcase", MAP_ID_SHOWCASE)
@@ -2841,7 +2840,11 @@ fn parse_world_json_bytes(bytes: &[u8]) -> Result<HyperSurvivalWorldData, HyperW
 // Deterministic Embedded Fallback Snapshot (verified from scene/world.json)
 // ============================================================================
 
-fn fallback_cube_part(part_id: u32, material_id: u32, tf: WorldTransformMeters) -> WorldPartPlacement {
+fn fallback_cube_part(
+    part_id: u32,
+    material_id: u32,
+    tf: WorldTransformMeters,
+) -> WorldPartPlacement {
     WorldPartPlacement {
         part_id,
         mesh_id: MESH_ID_BASIC_CUBE,
@@ -2885,19 +2888,123 @@ fn fallback_nav(
 
 fn build_embedded_fallback() -> HyperSurvivalWorldData {
     let cave_structures_spec: &[(u32, &str, &str, u32, [f32; 3], [f32; 3], StructureCategory)] = &[
-        (86, "Cave floor", "297B7DEC4CB438D83B406DA7C0E81B2A", 7118, [-230.0, -1610.0, 145.0], [20.4, 20.4, 0.5], StructureCategory::Architecture),
-        (93, "West wall", "C2743446454F1E5AF8B4B9A6A888A3F6", 7109, [-1240.0, -1610.0, 670.0], [0.2, 20.4, 10.0], StructureCategory::Architecture),
-        (94, "East wall", "7D4AE48C414DB67F732F938D62756866", 7109, [780.0, -1610.0, 670.0], [0.2, 20.4, 10.0], StructureCategory::Architecture),
-        (95, "South wall", "66907A0946F41CD9E6D98F8EB8C58BC4", 7111, [-230.0, -2620.0, 670.0], [20.0, 0.2, 10.0], StructureCategory::Architecture),
-        (96, "North wall", "DF87B51C4495489239A795811F4ECF95", 7111, [-230.0, -600.0, 670.0], [20.0, 0.2, 10.0], StructureCategory::Architecture),
-        (97, "Colour blocks plinth", "040E9EEE40A179C9C2FB5096706FAB6B", 7111, [-666.20715, -910.0, 174.0], [8.0, 4.0, 0.1], StructureCategory::ExhibitDisplay),
-        (98, "Colour blocks panel", "1EC304464FE67EEB3609A6AD09B05FF1", 7124, [-666.20715, -706.0, 419.0], [8.0, 0.32, 5.0], StructureCategory::ExhibitDisplay),
-        (99, "Colour blocks cornice", "E0536E1447AC8387B86F16A37EEC502C", 7103, [-666.20715, -707.0, 664.0], [8.08, 0.4, 0.1], StructureCategory::ExhibitDisplay),
-        (88, "Colour blocks accent", "3EB9484E453385091D50159044ED6100", 7119, [-666.20715, -1109.0, 174.0], [8.0, 0.04, 0.08], StructureCategory::ExhibitDisplay),
-        (89, "Pickups plinth", "A64982D248B012A8DEA29F88A132ADA0", 7111, [286.02075, -910.0, 174.0], [8.0, 4.0, 0.1], StructureCategory::ExhibitDisplay),
-        (90, "Pickups panel", "3ACF8BAA46F214CC4BD8F291DD88DA2E", 7124, [286.02075, -706.0, 419.0], [8.0, 0.32, 5.0], StructureCategory::ExhibitDisplay),
-        (91, "Pickups cornice", "0D6F453A43DC2A83F12F5AAE442AD8EE", 7103, [286.02075, -707.0, 664.0], [8.08, 0.4, 0.1], StructureCategory::ExhibitDisplay),
-        (92, "Pickups accent", "F1FCF450428C713F86843DBA57193D0C", 7119, [286.02075, -1109.0, 174.0], [8.0, 0.04, 0.08], StructureCategory::ExhibitDisplay),
+        (
+            86,
+            "Cave floor",
+            "297B7DEC4CB438D83B406DA7C0E81B2A",
+            7118,
+            [-230.0, -1610.0, 145.0],
+            [20.4, 20.4, 0.5],
+            StructureCategory::Architecture,
+        ),
+        (
+            93,
+            "West wall",
+            "C2743446454F1E5AF8B4B9A6A888A3F6",
+            7109,
+            [-1240.0, -1610.0, 670.0],
+            [0.2, 20.4, 10.0],
+            StructureCategory::Architecture,
+        ),
+        (
+            94,
+            "East wall",
+            "7D4AE48C414DB67F732F938D62756866",
+            7109,
+            [780.0, -1610.0, 670.0],
+            [0.2, 20.4, 10.0],
+            StructureCategory::Architecture,
+        ),
+        (
+            95,
+            "South wall",
+            "66907A0946F41CD9E6D98F8EB8C58BC4",
+            7111,
+            [-230.0, -2620.0, 670.0],
+            [20.0, 0.2, 10.0],
+            StructureCategory::Architecture,
+        ),
+        (
+            96,
+            "North wall",
+            "DF87B51C4495489239A795811F4ECF95",
+            7111,
+            [-230.0, -600.0, 670.0],
+            [20.0, 0.2, 10.0],
+            StructureCategory::Architecture,
+        ),
+        (
+            97,
+            "Colour blocks plinth",
+            "040E9EEE40A179C9C2FB5096706FAB6B",
+            7111,
+            [-666.20715, -910.0, 174.0],
+            [8.0, 4.0, 0.1],
+            StructureCategory::ExhibitDisplay,
+        ),
+        (
+            98,
+            "Colour blocks panel",
+            "1EC304464FE67EEB3609A6AD09B05FF1",
+            7124,
+            [-666.20715, -706.0, 419.0],
+            [8.0, 0.32, 5.0],
+            StructureCategory::ExhibitDisplay,
+        ),
+        (
+            99,
+            "Colour blocks cornice",
+            "E0536E1447AC8387B86F16A37EEC502C",
+            7103,
+            [-666.20715, -707.0, 664.0],
+            [8.08, 0.4, 0.1],
+            StructureCategory::ExhibitDisplay,
+        ),
+        (
+            88,
+            "Colour blocks accent",
+            "3EB9484E453385091D50159044ED6100",
+            7119,
+            [-666.20715, -1109.0, 174.0],
+            [8.0, 0.04, 0.08],
+            StructureCategory::ExhibitDisplay,
+        ),
+        (
+            89,
+            "Pickups plinth",
+            "A64982D248B012A8DEA29F88A132ADA0",
+            7111,
+            [286.02075, -910.0, 174.0],
+            [8.0, 4.0, 0.1],
+            StructureCategory::ExhibitDisplay,
+        ),
+        (
+            90,
+            "Pickups panel",
+            "3ACF8BAA46F214CC4BD8F291DD88DA2E",
+            7124,
+            [286.02075, -706.0, 419.0],
+            [8.0, 0.32, 5.0],
+            StructureCategory::ExhibitDisplay,
+        ),
+        (
+            91,
+            "Pickups cornice",
+            "0D6F453A43DC2A83F12F5AAE442AD8EE",
+            7103,
+            [286.02075, -707.0, 664.0],
+            [8.08, 0.4, 0.1],
+            StructureCategory::ExhibitDisplay,
+        ),
+        (
+            92,
+            "Pickups accent",
+            "F1FCF450428C713F86843DBA57193D0C",
+            7119,
+            [286.02075, -1109.0, 174.0],
+            [8.0, 0.04, 0.08],
+            StructureCategory::ExhibitDisplay,
+        ),
     ];
 
     let cave_structures: Vec<WorldStructureAnchor> = cave_structures_spec
@@ -2921,10 +3028,30 @@ fn build_embedded_fallback() -> HyperSurvivalWorldData {
         .collect();
 
     let cave_pickups_spec: &[(u32, &str, &str, [f32; 3])] = &[
-        (32, "BP_Pickup_Master4", "9A518A53B6DF3AB3A6FCE6C28D576141", [593.2847, -890.0598, 178.15886]),
-        (33, "BP_Pickup_Master5", "54A28E1F97E73992A3EEC7A4F84D7327", [335.1645, -890.0598, 179.0]),
-        (34, "BP_Pickup_Master6", "ADFC90FD882831B1B7DC6D1AE7BC5A3E", [224.58813, -890.0598, 179.0]),
-        (35, "BP_Pickup_Master7", "4AE1CC37780D3EC3967231FCB1D0994A", [-12.598878, -890.0598, 179.0]),
+        (
+            32,
+            "BP_Pickup_Master4",
+            "9A518A53B6DF3AB3A6FCE6C28D576141",
+            [593.2847, -890.0598, 178.15886],
+        ),
+        (
+            33,
+            "BP_Pickup_Master5",
+            "54A28E1F97E73992A3EEC7A4F84D7327",
+            [335.1645, -890.0598, 179.0],
+        ),
+        (
+            34,
+            "BP_Pickup_Master6",
+            "ADFC90FD882831B1B7DC6D1AE7BC5A3E",
+            [224.58813, -890.0598, 179.0],
+        ),
+        (
+            35,
+            "BP_Pickup_Master7",
+            "4AE1CC37780D3EC3967231FCB1D0994A",
+            [-12.598878, -890.0598, 179.0],
+        ),
     ];
 
     let cave_pickups: Vec<WorldPickupAnchor> = cave_pickups_spec
@@ -2948,9 +3075,24 @@ fn build_embedded_fallback() -> HyperSurvivalWorldData {
         .collect();
 
     let cave_color_boxes_spec: &[(u32, &str, &str, [f32; 3])] = &[
-        (25, "BP_ChangeColor_Box", "1CB92B1A9C3C38758B9FEA0FE24A30EE", [-475.0917, -920.6104, 229.04973]),
-        (26, "BP_ChangeColor_Box2", "BE65D6E3CF5C3C3889423C24F3ABA4A2", [-650.7968, -920.6104, 229.04973]),
-        (27, "BP_ChangeColor_Box3", "2243FA175FCD3B0382679768CDACC456", [-826.15125, -920.6104, 229.04973]),
+        (
+            25,
+            "BP_ChangeColor_Box",
+            "1CB92B1A9C3C38758B9FEA0FE24A30EE",
+            [-475.0917, -920.6104, 229.04973],
+        ),
+        (
+            26,
+            "BP_ChangeColor_Box2",
+            "BE65D6E3CF5C3C3889423C24F3ABA4A2",
+            [-650.7968, -920.6104, 229.04973],
+        ),
+        (
+            27,
+            "BP_ChangeColor_Box3",
+            "2243FA175FCD3B0382679768CDACC456",
+            [-826.15125, -920.6104, 229.04973],
+        ),
     ];
 
     let cave_color_boxes: Vec<ColorBoxPlacement> = cave_color_boxes_spec
@@ -3068,15 +3210,24 @@ fn build_embedded_fallback() -> HyperSurvivalWorldData {
     };
 
     let survival_partition_bounds = WorldPartitionBounds {
-        minimap_bounds_m: WorldBoundsMeters::new([-1024.0, -128.0, -1024.0], [1024.0, 256.0, 1024.0]),
+        minimap_bounds_m: WorldBoundsMeters::new(
+            [-1024.0, -128.0, -1024.0],
+            [1024.0, 256.0, 1024.0],
+        ),
         editor_region_bounds_m: Some(WorldBoundsMeters::new(
             [-1025.3619, -20971.52, -1024.9119],
             [1022.7685, 20971.52, 1024.8087],
         )),
         landscape_origin_m: [-1008.0, 1.0, 1008.0],
         landscape_bounds_m: WorldBoundsMeters::new([-1008.0, 1.0, -1008.0], [1008.0, 1.0, 1008.0]),
-        proxy_origins_bounds_m: WorldBoundsMeters::new([-1008.0, 1.0, -756.0], [756.0, 1.0, 1008.0]),
-        pcg_box_bounds_m: WorldBoundsMeters::new([-98.692024, 0.0, -101.3911], [100.96501, 0.0, 98.28206]),
+        proxy_origins_bounds_m: WorldBoundsMeters::new(
+            [-1008.0, 1.0, -756.0],
+            [756.0, 1.0, 1008.0],
+        ),
+        pcg_box_bounds_m: WorldBoundsMeters::new(
+            [-98.692024, 0.0, -101.3911],
+            [100.96501, 0.0, 98.28206],
+        ),
         manual_box_bounds_m: WorldBoundsMeters::new(
             [-21.2743, 5.5667, -23.1336],
             [24.2946, 5.566701, 18.8544],
@@ -3314,10 +3465,7 @@ mod tests {
     #[test]
     fn ue_to_foreplay_coordinate_and_chain_transforms() {
         assert_eq!(ue_cm_to_foreplay_m([100.0, 200.0, 300.0]), [2.0, 3.0, -1.0]);
-        assert_eq!(
-            foreplay_m_to_ue_cm([2.0, 3.0, -1.0]),
-            [100.0, 200.0, 300.0]
-        );
+        assert_eq!(foreplay_m_to_ue_cm([2.0, 3.0, -1.0]), [100.0, 200.0, 300.0]);
         assert_eq!(ue_scale_to_foreplay([0.2, 20.4, 10.0]), [20.4, 10.0, 0.2]);
 
         let central = WorldTransformMeters::from_ue_trs(
@@ -3466,7 +3614,9 @@ mod tests {
         assert_eq!(parsed.survival_partition.actor_count, 4);
         assert_eq!(parsed.survival_partition_bounds.pcg_color_box_count, 1);
         assert!(approx_eq(
-            parsed.survival_partition.color_boxes[0].transform.position_m,
+            parsed.survival_partition.color_boxes[0]
+                .transform
+                .position_m,
             [4.0, 0.0, 5.0],
             1e-4
         ));
@@ -3490,8 +3640,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_or_missing_world_json_gracefully() {
-        let missing =
-            HyperSurvivalWorldData::load_from_world_json("nonexistent/path/world.json");
+        let missing = HyperSurvivalWorldData::load_from_world_json("nonexistent/path/world.json");
         assert!(matches!(missing, Err(HyperWorldLoadError::Io(_))));
 
         let bad_schema = br#"{"schema":"wrong/0","property_sha256":"0000"}"#;
@@ -3538,7 +3687,11 @@ mod tests {
         assert!(fb.cave_anchors.return_arrival().is_some());
         assert!(fb.cave_anchors.return_gate().is_some());
         assert!(fb.survival_partition_bounds.minimap_bounds_m.is_valid());
-        assert!(fb.survival_partition_bounds.minimap_bounds_m.contains_xz([0.0, 0.0, 0.0]));
+        assert!(
+            fb.survival_partition_bounds
+                .minimap_bounds_m
+                .contains_xz([0.0, 0.0, 0.0])
+        );
         assert!(approx_eq(
             fb.survival_partition_bounds.minimap_bounds_m.size_m(),
             [2048.0, 384.0, 2048.0],
@@ -3611,7 +3764,10 @@ mod tests {
 
         // 2. Map_Save_Cave_Blockout (id = 8872, 39 actors)
         assert_eq!(world.cave_anchors.map_id, MAP_ID_CAVE_BLOCKOUT);
-        assert_eq!(world.cave_anchors.actor_count, EXPECTED_CAVE_BLOCKOUT_ACTORS);
+        assert_eq!(
+            world.cave_anchors.actor_count,
+            EXPECTED_CAVE_BLOCKOUT_ACTORS
+        );
         assert_eq!(world.cave_anchors.starts.len(), 2);
         assert_eq!(world.cave_anchors.transfer_gates.len(), 1);
         assert_eq!(world.cave_anchors.pickups.len(), 4);
@@ -3619,7 +3775,12 @@ mod tests {
         assert_eq!(world.cave_anchors.color_boxes.len(), 3);
         assert!(world.cave_anchors.playable_bounds_m.is_valid());
         assert!(approx_eq(
-            world.cave_anchors.primary_spawn().unwrap().transform.position_m,
+            world
+                .cave_anchors
+                .primary_spawn()
+                .unwrap()
+                .transform
+                .position_m,
             [-9.5, 1.0, 0.0],
             1e-4
         ));
@@ -3632,15 +3793,15 @@ mod tests {
         );
 
         // 3. LI_HyperVillage_Example & LI_HyperVillage_02_Example (18 actors each)
-        assert_eq!(world.village_anchors.primary_variant.map_id, MAP_ID_VILLAGE_01);
+        assert_eq!(
+            world.village_anchors.primary_variant.map_id,
+            MAP_ID_VILLAGE_01
+        );
         assert_eq!(
             world.village_anchors.primary_variant.actor_count,
             EXPECTED_VILLAGE_EXAMPLE_ACTORS
         );
-        assert_eq!(
-            world.village_anchors.primary_variant.structures.len(),
-            16
-        );
+        assert_eq!(world.village_anchors.primary_variant.structures.len(), 16);
         assert_eq!(
             world.village_anchors.alternate_variant.map_id,
             MAP_ID_VILLAGE_02
@@ -3649,10 +3810,7 @@ mod tests {
             world.village_anchors.alternate_variant.actor_count,
             EXPECTED_VILLAGE_EXAMPLE_ACTORS
         );
-        assert_eq!(
-            world.village_anchors.alternate_variant.structures.len(),
-            16
-        );
+        assert_eq!(world.village_anchors.alternate_variant.structures.len(), 16);
         assert!(approx_eq(
             world.village_anchors.primary_variant.showcase_origin_m,
             [-46.832542, 4.72, 135.13867],
@@ -3686,7 +3844,11 @@ mod tests {
         // Embedded fallback parity check against mounted anchors
         let fb = HyperSurvivalWorldData::embedded_fallback();
         assert!(approx_eq(
-            fb.cave_anchors.primary_spawn().unwrap().transform.position_m,
+            fb.cave_anchors
+                .primary_spawn()
+                .unwrap()
+                .transform
+                .position_m,
             world
                 .cave_anchors
                 .primary_spawn()

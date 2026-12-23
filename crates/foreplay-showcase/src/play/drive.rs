@@ -11,10 +11,13 @@
 //! island gets Andreas's own cars instead: [`fit`] fits the rig to each GLB,
 //! [`skin`] draws the imported body (crushed, panels detaching, glass
 //! cracking and shattering into [`GlassShard`]s) on the live rig.
+//!
+//! [`parts`] brings the cars that are made of all their real parts.
 
 pub mod fit;
 pub mod glb;
 mod meshopt;
+pub mod parts;
 pub mod react;
 pub mod skin;
 
@@ -85,6 +88,10 @@ pub struct Garage {
     cache: Mutex<HashMap<CacheKey, (Arc<PartMesh>, Arc<Mesh>)>>,
     /// Imported body per car (`None` = procedural rig body).
     skins: Mutex<Vec<Option<CarSkin>>>,
+    /// Meshes of the cars made of parts, by car index.
+    parts: Mutex<HashMap<usize, parts::PartsSkin>>,
+    /// Such cars that are still being worked out.
+    coming: Option<parts::Coming>,
     /// Shattered glass tumbling on the ground.
     pub shards: Vec<GlassShard>,
     /// AI drivers' inputs by car index (`traffic.rs`); the other cars the
@@ -129,7 +136,7 @@ impl Garage {
     /// An empty garage (add cars with [`Garage::push`]).
     #[must_use]
     pub fn new() -> Self {
-        Self { cars: Vec::new(), liveries: Vec::new(), cache: Mutex::new(HashMap::new()), skins: Mutex::new(Vec::new()), shards: Vec::new(), autopilot: HashMap::new() }
+        Self { cars: Vec::new(), liveries: Vec::new(), cache: Mutex::new(HashMap::new()), skins: Mutex::new(Vec::new()), parts: Mutex::default(), coming: None, shards: Vec::new(), autopilot: HashMap::new() }
     }
 
     pub fn push(&mut self, car: Vehicle, livery: [f32; 4]) -> usize {
@@ -354,6 +361,10 @@ impl Garage {
         let count = self.cars.len();
         for i in 0..count {
             let p = a + f * (4.0 + i as f32 * 3.6);
+            if let Some(s) = self.cars[i].shell() {
+                self.cars[i] = Vehicle::from_parts(s.pattern().clone(), p, yaw, world);
+                continue;
+            }
             let fresh = Vehicle::with_spec(self.cars[i].archetype, self.cars[i].spec, p, yaw, world);
             self.cars[i].pos = fresh.pos;
             self.cars[i].rot = fresh.rot;
@@ -399,6 +410,8 @@ impl Garage {
         self.cars.swap(a, b);
         self.liveries.swap(a, b);
         self.skins_mut().swap(a, b);
+        // drawn anew
+        self.parts.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|k, _| *k != a && *k != b);
     }
 
     /// The car whose door is within [`ENTER_RANGE`] of `pos`, nearest first.
@@ -419,9 +432,18 @@ impl Garage {
             .map(|(i, _, _)| i)
     }
 
+    /// The door, hood or lid at hand for somebody at `pos`, or in car `own`: which car, which door.
+    #[must_use]
+    pub fn door_at(&self, pos: Vec3, own: Option<usize>) -> Option<(usize, usize)> {
+        const HAND: f32 = 1.1;
+        let near = |i: &usize| own.map_or_else(|| self.cars[*i].pos.distance(pos) < 6.0, |o| o == *i);
+        (0..self.cars.len()).filter(near).find_map(|i| Some((i, self.cars[i].door_near(pos, HAND)?)))
+    }
+
     /// Step every car one 120 Hz tick. `driven` is the car the player sits
     /// in and its input; the others stay parked (brake + handbrake).
     pub fn step_120hz(&mut self, driven: Option<(usize, &VehicleInput)>, world: &dyn WorldQuery) {
+        self.receive(world);
         let idle = VehicleInput::default();
         for (i, car) in self.cars.iter_mut().enumerate() {
             let inp = match driven {
@@ -454,10 +476,14 @@ impl Garage {
         for (ci, car) in self.cars.iter().enumerate() {
             for e in car.events() {
                 if let VehicleEvent::GlassShattered { pane, .. } = e {
-                    let Some(m) = self.skins.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner).get(ci).and_then(|s| s.as_ref().map(|s| s.model.clone())) else { continue };
                     // shards from the pane's own triangles
-                    let region = fit::Region::Glass(*pane);
-                    let pts: Vec<Vec3> = m.pieces.iter().filter(|p| p.region == region).flat_map(|p| p.positions.iter().copied()).collect();
+                    let pts: Vec<Vec3> = if let Some(s) = car.shell() {
+                        s.pane(*pane)
+                    } else {
+                        let Some(m) = self.skins.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner).get(ci).and_then(|s| s.as_ref().map(|s| s.model.clone())) else { continue };
+                        let region = fit::Region::Glass(*pane);
+                        m.pieces.iter().filter(|p| p.region == region).flat_map(|p| p.positions.iter().copied()).collect()
+                    };
                     if pts.is_empty() {
                         continue;
                     }
@@ -549,9 +575,14 @@ impl Garage {
         let mut skins = self.skins.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut out = Vec::new();
         let mut tex = Vec::new();
+        let mut parts = self.parts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for (i, (car, livery)) in self.cars.iter().zip(&self.liveries).enumerate() {
             if let Some(Some(skin)) = skins.get_mut(i) {
                 skin.draws(car, &mut out, &mut tex);
+                continue;
+            }
+            if let Some(shell) = car.shell() {
+                parts.entry(i).or_default().draws(car, shell, &mut tex);
                 continue;
             }
             for part in car.render_parts() {
@@ -562,7 +593,7 @@ impl Garage {
                     .or_insert_with(|| (part.mesh.clone(), Arc::new(part_to_mesh(&part.mesh, part.material, color))))
                     .1
                     .clone();
-                out.push(DynDraw { skin: None, mesh, model: part.model });
+                out.push(DynDraw { mesh, model: part.model });
             }
         }
         // drop meshes no car part refers to any more (dented / replaced)
@@ -570,7 +601,7 @@ impl Garage {
             cache.retain(|_, (pm, _)| Arc::strong_count(pm) > 1);
         }
         if let Some(m) = self.shard_mesh() {
-            out.push(DynDraw { skin: None, mesh: Arc::new(m), model: bevy_math::Mat4::IDENTITY });
+            out.push(DynDraw { mesh: Arc::new(m), model: bevy_math::Mat4::IDENTITY });
         }
         // winch lines: a steel cable from the bumper to the anchor, sagging
         // when slack
@@ -593,7 +624,7 @@ impl Garage {
                 let rot = bevy_math::Quat::from_rotation_arc(Vec3::Z, d / len);
                 m.cuboid(bevy_math::Mat4::from_rotation_translation(rot, (p + q) * 0.5), Vec3::new(0.012, 0.012, len * 0.5), &paint);
             }
-            out.push(DynDraw { skin: None, mesh: Arc::new(m), model: bevy_math::Mat4::IDENTITY });
+            out.push(DynDraw { mesh: Arc::new(m), model: bevy_math::Mat4::IDENTITY });
         }
         (out, tex)
     }

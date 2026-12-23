@@ -164,6 +164,11 @@ impl Default for FernbankBrandTokens {
 /// Longest / most specific phrases come first.
 const SANITIZE_RULES: &[(&str, &str, bool)] = &[
     // (needle_lowercase, replacement, require_word_boundary)
+    ("voyagerthirdpersonshooter", "Sisko Combat", false),
+    ("voyager fps", "Sisko Combat", false),
+    ("voyager", "Sisko", false),
+    ("citysample", "Coastal", false),
+    ("city sample", "Coastal", false),
     ("hyper gamedev suite", "Fernbank", false),
     ("unreal engine 5", "Foreplay Engine", false),
     ("unreal engine", "Foreplay Engine", false),
@@ -183,6 +188,9 @@ const FORBIDDEN_AUDIT_TOKENS: &[(&str, bool)] = &[
     ("ue5", false),
     ("ue 5", false),
     ("ue", true),
+    ("voyager", false),
+    ("citysample", false),
+    ("city sample", false),
     ("hyper gamedev suite", false),
     ("hyper", false),
 ];
@@ -226,6 +234,52 @@ fn replace_case_insensitive(
     }
     out.push_str(&input[cursor..]);
     out
+}
+
+/// Ordered replacement rules for [`sanitize_oxide_sign`].
+/// Longest / most specific phrases come first.
+const OXIDE_SIGN_RULES: &[(&str, &str, bool)] = &[
+    // (needle_lowercase, replacement, require_word_boundary)
+    ("hyper gamedev suite core", "OXIDE GAME FRAMEWORK", false),
+    ("hyper gamedev suite", "Oxide Game Framework", false),
+    ("unreal engine 5", "Oxide Engine", false),
+    ("unreal engine", "Oxide Engine", false),
+    ("hyper", "Oxide", true),
+];
+
+const OXIDE_LABEL_RULES: &[(&str, &str, bool)] = &[
+    ("unreal", "Oxide", false),
+    ("ue 5.8", "Oxide", false),
+    ("ue 5", "Oxide", false),
+    ("ue5", "Oxide", false),
+    ("voyagerthirdpersonshooter", "Sisko Combat", false),
+    ("voyager fps", "Sisko Combat", false),
+    ("voyager", "Sisko", false),
+    ("citysample", "Coastal", false),
+    ("city sample", "Coastal", false),
+    ("ue", "Oxide", true),
+];
+
+/// Replaces Hyper / Unreal Engine branding in 3D world sign text with
+/// Oxide (`Oxide Game Framework` / `Oxide Engine` / `Oxide`) equivalents.
+///
+/// Safe for compound words containing `"hyper"` as a prefix (such as `"HYPERBORNE"`).
+#[must_use]
+pub fn sanitize_oxide_sign(text: &str) -> String {
+    let mut current = text.to_owned();
+    for &(needle, replacement, word_boundary) in OXIDE_SIGN_RULES {
+        current = replace_case_insensitive(&current, needle, replacement, word_boundary);
+    }
+    current
+}
+
+/// Sanitize imported text when displaying it in Oxide.
+pub fn sanitize_oxide_label(text: &str) -> String {
+    let mut current = sanitize_oxide_sign(text);
+    for &(needle, replacement, word_boundary) in OXIDE_LABEL_RULES {
+        current = replace_case_insensitive(&current, needle, replacement, word_boundary);
+    }
+    current
 }
 
 /// Strips or replaces any player-visible source branding (`"Unreal Engine"`,
@@ -309,10 +363,7 @@ mod tests {
 
     #[test]
     fn sanitize_fernbank_label_replaces_source_tokens_cleanly() {
-        assert_eq!(
-            sanitize_fernbank_label("Hyper GameDev Suite"),
-            "Fernbank"
-        );
+        assert_eq!(sanitize_fernbank_label("Hyper GameDev Suite"), "Fernbank");
         assert_eq!(
             sanitize_fernbank_label("Powered by Unreal Engine 5"),
             "Powered by Foreplay Engine"
@@ -370,10 +421,15 @@ mod tests {
             "UE5 Build",
             "UE 5.8 Preview",
             "Legacy UE Menu",
+            "Voyager FPS",
+            "VoyagerThirdPersonShooter",
         ];
         let err = audit_fernbank_surface_strings(&leaky)
             .expect_err("audit must fail when forbidden source tokens are present");
-        assert!(err.len() >= 5, "expected violations for every leaky string, got {err:?}");
+        assert!(
+            err.len() >= 7,
+            "expected violations for every leaky string, got {err:?}"
+        );
 
         // After sanitizing, the exact same strings must pass the audit.
         let cleaned: Vec<String> = leaky.iter().map(|s| sanitize_fernbank_label(s)).collect();
@@ -394,5 +450,34 @@ mod tests {
         assert_eq!(reduced.modal_fade_ms, 0);
         assert_eq!(reduced.toast_slide_ms, 0);
         assert_eq!(reduced.gallery.selected_lift_px, 0.0);
+    }
+
+    #[test]
+    fn sanitize_oxide_sign_replaces_hyper_and_unreal_branding() {
+        assert_eq!(
+            sanitize_oxide_sign("HYPER GAMEDEV SUITE CORE"),
+            "OXIDE GAME FRAMEWORK"
+        );
+        assert_eq!(
+            sanitize_oxide_sign("Hyper GameDev Suite"),
+            "Oxide Game Framework"
+        );
+        assert_eq!(
+            sanitize_oxide_sign("Powered by Unreal Engine 5"),
+            "Powered by Oxide Engine"
+        );
+        assert_eq!(
+            sanitize_oxide_sign("Built on Unreal Engine"),
+            "Built on Oxide Engine"
+        );
+        assert_eq!(
+            sanitize_oxide_sign("Hyper PSO Precaching"),
+            "Oxide PSO Precaching"
+        );
+        let imported = sanitize_oxide_label("VOYAGER FPS · UE5 · Unreal");
+        assert_eq!(imported, "Sisko Combat · Oxide · Oxide");
+        assert_eq!(audit_fernbank_surface_strings(&[&imported]), Ok(()));
+        // Standalone word boundary keeps compound words intact.
+        assert_eq!(sanitize_oxide_sign("HYPERBORNE CREST"), "HYPERBORNE CREST");
     }
 }

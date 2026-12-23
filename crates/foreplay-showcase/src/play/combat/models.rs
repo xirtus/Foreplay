@@ -43,8 +43,8 @@ impl WeaponPiece {
     /// Push this piece at `m` (textured or island-material draw).
     pub fn emit(&self, m: Mat4, dyn_out: &mut Vec<DynDraw>, tex_out: &mut Vec<TexturedDraw>) {
         match &self.albedo {
-            Some(a) => tex_out.push(TexturedDraw { mesh: self.mesh.clone(), model: m, albedo: a.clone(), normal: self.normal.clone(), metal_rough: self.metal_rough.clone(), blend: self.blend, wet: 0.0, skin: None }),
-            None => dyn_out.push(DynDraw { skin: None, mesh: self.mesh.clone(), model: m }),
+            Some(a) => tex_out.push(TexturedDraw { mesh: self.mesh.clone(), model: m, albedo: a.clone(), normal: self.normal.clone(), metal_rough: self.metal_rough.clone(), blend: self.blend, wet: 0.0 }),
+            None => dyn_out.push(DynDraw { mesh: self.mesh.clone(), model: m }),
         }
     }
 }

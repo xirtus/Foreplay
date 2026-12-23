@@ -1,0 +1,60 @@
+{
+  "id": "metro",
+  "name": "New York subway and city",
+  "category": "world",
+  "summary": "Walk a dusk street, go down through the turnstiles, ride a stainless subway train to another station and come up in another street. Car with its whole interior and trucks, tiled mosaic stations, curving tunnel, and a seeded city of granite setts, iron fronts, brick lofts and tenements with stocked shops, going on to the horizon. Whole houses, station and tunnel in every real piece for demolition. Path-traced picture tool.",
+  "status": "experimental",
+  "crate": "foreplay-metro",
+  "paths": [
+    "crates/foreplay-metro"
+  ],
+  "entry": [
+    "Level",
+    "Renderer",
+    "Game",
+    "Trains",
+    "LineSpec",
+    "CarSpec",
+    "car",
+    "StationSpec",
+    "station",
+    "both_tracks",
+    "tunnel",
+    "CitySpec",
+    "Grade",
+    "city",
+    "BuildingSpec",
+    "building",
+    "whole",
+    "station_whole",
+    "tunnel_whole"
+  ],
+  "used_by": [],
+  "controls": {
+    "WASD": "walk",
+    "Shift": "run",
+    "Space": "jump, climb",
+    "C": "duck",
+    "Mouse": "look",
+    "F11": "full screen",
+    "+ -": "detail"
+  },
+  "depends": [
+    "rail",
+    "crumple",
+    "polyamour",
+    "flora",
+    "terrain"
+  ],
+  "tags": [
+    "sandbox",
+    "city",
+    "trains"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "crates/foreplay-metro/README.md"
+  ],
+  "repo": "",
+  "notes": "Play: cargo run --release -p foreplay-metro --features play --bin metro (first start builds the level and measures its light, 10 to 30 minutes; --quick for a rough one). Tests: cargo test --release -p foreplay-metro --features play. The street follows any land through Grade::over."
+}

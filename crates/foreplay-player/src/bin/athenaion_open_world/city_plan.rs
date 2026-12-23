@@ -225,10 +225,7 @@ impl Footprints {
                 let pz = (iz as f32 + 0.5) * self.cell_size - cz;
                 let lx = px * c + pz * s;
                 let lz = -px * s + pz * c;
-                if lx.abs() <= hw
-                    && lz.abs() <= hd
-                    && self.occupied.contains(&pack_cell(ix, iz))
-                {
+                if lx.abs() <= hw && lz.abs() <= hd && self.occupied.contains(&pack_cell(ix, iz)) {
                     return false;
                 }
             }
@@ -292,12 +289,7 @@ pub fn obb_overlap(a: &Obb2D, b: &Obb2D) -> bool {
     let (sb, cb) = b.rot_y.sin_cos();
 
     // Local axes of A and B: right = (cos, sin), forward = (-sin, cos).
-    let axes = [
-        (ca, sa),
-        (-sa, ca),
-        (cb, sb),
-        (-sb, cb),
-    ];
+    let axes = [(ca, sa), (-sa, ca), (cb, sb), (-sb, cb)];
 
     let a_u = (ca, sa);
     let a_v = (-sa, ca);
@@ -306,10 +298,10 @@ pub fn obb_overlap(a: &Obb2D, b: &Obb2D) -> bool {
 
     for &(ax, az) in &axes {
         let dist = (dx * ax + dz * az).abs();
-        let proj_a = a.hx * (a_u.0 * ax + a_u.1 * az).abs()
-            + a.hz * (a_v.0 * ax + a_v.1 * az).abs();
-        let proj_b = b.hx * (b_u.0 * ax + b_u.1 * az).abs()
-            + b.hz * (b_v.0 * ax + b_v.1 * az).abs();
+        let proj_a =
+            a.hx * (a_u.0 * ax + a_u.1 * az).abs() + a.hz * (a_v.0 * ax + a_v.1 * az).abs();
+        let proj_b =
+            b.hx * (b_u.0 * ax + b_u.1 * az).abs() + b.hz * (b_v.0 * ax + b_v.1 * az).abs();
         if dist >= proj_a + proj_b {
             return false;
         }
@@ -579,7 +571,10 @@ fn trace_streamline(
             if d1[0] * prev_dir[0] + d1[1] * prev_dir[1] < 0.0 {
                 d1 = [-d1[0], -d1[1]];
             }
-            let mid = [cur[0] + d1[0] * (step_ds * 0.5), cur[1] + d1[1] * (step_ds * 0.5)];
+            let mid = [
+                cur[0] + d1[0] * (step_ds * 0.5),
+                cur[1] + d1[1] * (step_ds * 0.5),
+            ];
             let mut d2 = sample_dir(mid[0], mid[1]);
             if d2[0] * d1[0] + d2[1] * d1[1] < 0.0 {
                 d2 = [-d2[0], -d2[1]];
@@ -623,7 +618,11 @@ fn trace_streamline(
     for p in back {
         combined.push([p[0], terrain.height_at(p[0], p[1]), p[1]]);
     }
-    combined.push([seed_pt[0], terrain.height_at(seed_pt[0], seed_pt[1]), seed_pt[1]]);
+    combined.push([
+        seed_pt[0],
+        terrain.height_at(seed_pt[0], seed_pt[1]),
+        seed_pt[1],
+    ]);
     for p in fwd {
         combined.push([p[0], terrain.height_at(p[0], p[1]), p[1]]);
     }
@@ -754,16 +753,7 @@ impl CityLayout {
         }
 
         for spt in contour_seeds {
-            let line = trace_streamline(
-                terrain,
-                &contour_grid,
-                spt,
-                true,
-                6.0,
-                16.0,
-                48,
-                seed_u32,
-            );
+            let line = trace_streamline(terrain, &contour_grid, spt, true, 6.0, 16.0, 48, seed_u32);
             if line.len() >= 6 {
                 for p in &line {
                     contour_grid.insert([p[0], p[2]]);
@@ -794,16 +784,7 @@ impl CityLayout {
         }
 
         for apt in alley_seeds {
-            let line = trace_streamline(
-                terrain,
-                &alley_grid,
-                apt,
-                false,
-                6.0,
-                18.0,
-                36,
-                seed_u32,
-            );
+            let line = trace_streamline(terrain, &alley_grid, apt, false, 6.0, 18.0, 36, seed_u32);
             if line.len() >= 5 {
                 for p in &line {
                     alley_grid.insert([p[0], p[2]]);
@@ -870,7 +851,10 @@ impl CityLayout {
         let max_old_town_lots = 1350usize;
         let row_prob = 0.78_f32;
         for street in &streets {
-            if !matches!(street.kind, StreetKind::ContourStreet | StreetKind::SteppedAlley) {
+            if !matches!(
+                street.kind,
+                StreetKind::ContourStreet | StreetKind::SteppedAlley
+            ) {
                 continue;
             }
             if lots.len() >= max_old_town_lots {
@@ -930,8 +914,9 @@ impl CityLayout {
                     } else {
                         3
                     };
-                    let height = (floors as f32 * rng.range_f32(3.8, 4.2) + rng.range_f32(1.0, 1.8))
-                        .clamp(12.5, 22.0);
+                    let height = (floors as f32 * rng.range_f32(3.8, 4.2)
+                        + rng.range_f32(1.0, 1.8))
+                    .clamp(12.5, 22.0);
                     // Face the street cleanly.
                     let face_x = -nx * side;
                     let face_z = -nz * side;
@@ -952,7 +937,15 @@ impl CityLayout {
                         has_courtyard: is_palazzo && rng.chance(0.65) || rng.chance(0.22),
                         district: 0,
                     };
-                    try_place_lot(&mut lots, &mut footprints, &mut building_index, lot, 0.48, 0.8, 0.16);
+                    try_place_lot(
+                        &mut lots,
+                        &mut footprints,
+                        &mut building_index,
+                        lot,
+                        0.48,
+                        0.8,
+                        0.16,
+                    );
                 }
             }
         }
@@ -964,7 +957,8 @@ impl CityLayout {
                 if lots.len() >= max_old_town_lots {
                     break;
                 }
-                let ang = (k as f32 / ring_n as f32) * std::f32::consts::TAU + rng.range_f32(-0.06, 0.06);
+                let ang =
+                    (k as f32 / ring_n as f32) * std::f32::consts::TAU + rng.range_f32(-0.06, 0.06);
                 let width = rng.range_f32(13.0, 19.0);
                 let depth = rng.range_f32(11.0, 15.0);
                 let r = f.radius + depth * 0.5 + rng.range_f32(3.0, 4.8);
@@ -988,7 +982,15 @@ impl CityLayout {
                     has_courtyard: is_palazzo && rng.chance(0.55) || rng.chance(0.32),
                     district,
                 };
-                try_place_lot(&mut lots, &mut footprints, &mut building_index, lot, 0.46, 1.0, 0.22);
+                try_place_lot(
+                    &mut lots,
+                    &mut footprints,
+                    &mut building_index,
+                    lot,
+                    0.46,
+                    1.0,
+                    0.22,
+                );
             }
         }
 
@@ -1017,7 +1019,15 @@ impl CityLayout {
                     has_courtyard: rng.chance(0.25),
                     district: 1,
                 };
-                try_place_lot(&mut lots, &mut footprints, &mut building_index, lot, 0.35, 4.5, 0.75);
+                try_place_lot(
+                    &mut lots,
+                    &mut footprints,
+                    &mut building_index,
+                    lot,
+                    0.35,
+                    4.5,
+                    0.75,
+                );
             }
             hx += rng.range_f32(22.0, 30.0);
         }
@@ -1064,7 +1074,15 @@ impl CityLayout {
                 has_courtyard: rng.chance(0.55),
                 district: 2,
             };
-            if try_place_lot(&mut lots, &mut footprints, &mut building_index, lot, 0.38, 4.0, 0.75) {
+            if try_place_lot(
+                &mut lots,
+                &mut footprints,
+                &mut building_index,
+                lot,
+                0.38,
+                4.0,
+                0.75,
+            ) {
                 villa_placed += 1;
             }
         }
@@ -1102,7 +1120,15 @@ impl CityLayout {
                 has_courtyard: rng.chance(0.45),
                 district: 3,
             };
-            if try_place_lot(&mut lots, &mut footprints, &mut building_index, lot, 0.34, 5.5, 0.75) {
+            if try_place_lot(
+                &mut lots,
+                &mut footprints,
+                &mut building_index,
+                lot,
+                0.34,
+                5.5,
+                0.75,
+            ) {
                 farm_placed += 1;
             }
         }

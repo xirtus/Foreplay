@@ -3,9 +3,9 @@
 //! Populates a rich skater / platformer park scene entirely through
 //! `EditorCommand`s so that the Undo stack and AI Harness remain 100% synchronized.
 
-use std::collections::BTreeMap;
 use foreplay_harness::HarnessSession;
 use foreplay_ir::{EditorCommand, IrError, IrNode, IrValue, NodeId, SignalConnection};
+use std::collections::BTreeMap;
 
 /// Populates the starter demo scene using pure `EditorCommand` dispatches.
 pub fn populate_starter_scene(session: &mut HarnessSession) -> Result<(), IrError> {
@@ -208,12 +208,16 @@ pub fn populate_starter_scene(session: &mut HarnessSession) -> Result<(), IrErro
     })?;
 
     // Semantic signal connection: SkaterRoot.trick_landed -> HUDCanvas.on_trick_landed
-    session.tree.active_scene.connections.push(SignalConnection {
-        from_node: skater_id,
-        signal_name: "trick_landed".into(),
-        to_node: hud_id,
-        method_name: "on_trick_landed".into(),
-    });
+    session
+        .tree
+        .active_scene
+        .connections
+        .push(SignalConnection {
+            from_node: skater_id,
+            signal_name: "trick_landed".into(),
+            to_node: hud_id,
+            method_name: "on_trick_landed".into(),
+        });
 
     Ok(())
 }

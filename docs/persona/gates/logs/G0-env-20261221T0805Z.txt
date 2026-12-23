@@ -1,0 +1,26 @@
+rustc 1.96.0 (ac68faa20 2026-05-25)
+binary: rustc
+commit-hash: ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96
+commit-date: 2026-05-25
+host: aarch64-apple-darwin
+release: 1.96.0
+LLVM version: 22.1.2
+cargo cargo 1.96.0 (30a34c682 2026-05-25)
+rustup rustup 1.29.2 (d8c92c676 2026-10-21)
+targets /Users/xmacbookm5/.rustup/toolchains/stable-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib
+ProductName:		macOS
+ProductVersion:		27.0.1
+BuildVersion:		26A434
+Darwin xmacbookm5.local 27.0.0 Darwin Kernel Version 27.0.0: Tue Aug 11 21:02:59 PDT 2026; root:xnu-13432.1.9~1/RELEASE_ARM64_T8142 arm64
+Mac17,2
+10
+17179869184
+Apple M5
+      Model Name: MacBook Pro
+      Model Identifier: Mac17,2
+      Chip: Apple M5
+      Total Number of Cores: 10 (4 Super and 6 Efficiency)
+      Memory: 16 GB
+      System Firmware Version: 20457.1.29
+fa120d91dd57137e8a89b2f76ff8239b2c9f77dca5e5154833469ebaebfddc88  Cargo.lock
+91bbef3eb2801a25c83372c7dd6dba5454c0a246 2026-12-17T09:24:30-06:00 feat(fluid): Wave R15 (v35) 3D arc-length falls, clear Poseidon pool & sunlit vapor polish

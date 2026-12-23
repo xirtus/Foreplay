@@ -17,7 +17,7 @@
 //! The island renderer draws the surf set itself from [`SurfSet::tables`]
 //! (same phase, height and skew), so a board rides the breaker it shows.
 
-use crate::math::{lerp, smoothstep, G};
+use crate::math::{G, lerp, smoothstep};
 use bevy_math::Vec2;
 use std::f32::consts::{PI, TAU};
 
@@ -49,6 +49,7 @@ pub struct WaveSample {
 }
 
 impl WaveSample {
+    #[allow(clippy::should_implement_trait)]
     #[must_use]
     pub fn add(self, o: WaveSample) -> WaveSample {
         WaveSample {
@@ -96,10 +97,20 @@ impl SeaState {
                 let omega = wp * fr;
                 let amp = (2.0 * m0 * e / esum).sqrt();
                 let a = wind_dir + dd;
-                WaveComp { amp, k: omega * omega / G, omega, dir: Vec2::new(a.cos(), a.sin()), phase: ph }
+                WaveComp {
+                    amp,
+                    k: omega * omega / G,
+                    omega,
+                    dir: Vec2::new(a.cos(), a.sin()),
+                    phase: ph,
+                }
             })
             .collect();
-        Self { wind_speed, wind_dir, comps }
+        Self {
+            wind_speed,
+            wind_dir,
+            comps,
+        }
     }
 
     /// Significant wave height of the set (m).
@@ -231,7 +242,14 @@ impl SurfSet {
             let ks = (cg_ref / cg(d.max(0.3))).sqrt().min(2.2);
             hshoal.push(params.h0 * ks);
         }
-        Self { params, omega, ds, phase, depth_tab, hshoal }
+        Self {
+            params,
+            omega,
+            ds,
+            phase,
+            depth_tab,
+            hshoal,
+        }
     }
 
     fn table(&self, tab: &[f32], s: f32) -> f32 {
@@ -297,11 +315,17 @@ impl SurfSet {
         let h = lerp(h_unbroken, h_bore, inside) * fade;
         // steepness grows towards the break: forward skew + peaked crest
         let ratio = (h_shoal / d).min(1.2);
-        let st = (smoothstep(0.25, 0.75, ratio) * 0.7 + (1.0 - smoothstep(0.0, 25.0, (s - bl).abs())) * 0.3).clamp(0.0, 1.0);
+        let st = (smoothstep(0.25, 0.75, ratio) * 0.7
+            + (1.0 - smoothstep(0.0, 25.0, (s - bl).abs())) * 0.3)
+            .clamp(0.0, 1.0);
         let skew = 0.62 * st;
         let pk = 1.0 + 1.2 * st;
         let (wf, wb) = (PI * (1.0 - skew), PI * (1.0 + skew));
-        let (u, du_dphi) = if phi < 0.0 { (-phi / wf, -1.0 / wf) } else { (phi / wb, 1.0 / wb) };
+        let (u, du_dphi) = if phi < 0.0 {
+            (-phi / wf, -1.0 / wf)
+        } else {
+            (phi / wb, 1.0 / wb)
+        };
         let u = u.min(1.0);
         let base = 0.5 * (1.0 + (PI * u).cos());
         let dbase = -0.5 * PI * (PI * u).sin() * du_dphi;
@@ -317,8 +341,14 @@ impl SurfSet {
         // breaking: crest + front face once the wave is at/inside the break line
         let near_break = smoothstep(bl + 10.0, bl - 2.0, s);
         let crest = (-(phi + 0.35).powi(2) / 0.5).exp();
-        let breaking = (near_break * crest * smoothstep(0.4, 0.9, ratio.max(inside))).clamp(0.0, 1.0) * fade;
-        WaveSample { height, grad, flow, breaking }
+        let breaking =
+            (near_break * crest * smoothstep(0.4, 0.9, ratio.max(inside))).clamp(0.0, 1.0) * fade;
+        WaveSample {
+            height,
+            grad,
+            flow,
+            breaking,
+        }
     }
 
     /// Offshore distance of the nearest crest shoreward-moving towards `s` at time `t`

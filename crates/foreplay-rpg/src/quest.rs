@@ -126,7 +126,10 @@ impl QuestLog {
             .ok_or_else(|| {
                 RpgError::UnknownObjective(quest_id.to_string(), objective_id.to_string())
             })?;
-        obj.current_count = obj.current_count.saturating_add(delta).min(obj.required_count);
+        obj.current_count = obj
+            .current_count
+            .saturating_add(delta)
+            .min(obj.required_count);
         Ok(state.def.objectives.iter().all(QuestObjective::is_complete))
     }
 

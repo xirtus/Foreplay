@@ -9,6 +9,9 @@
 //!   illumination/shadow/crouch visibility multipliers, and head/eye saccade sweeps.
 //! - [`UtilityBrain`]: Parametric response-curve scoring (`Linear`, `Quadratic`,
 //!   `Logistic`, `Step`) with hysteresis/inertia and deterministic tie-breaking.
+//! - [`brain`]: The decision maker for games: one shared `Mind` of facts, tasks, watches
+//!   and curves for each kind of being, and a small `Brain` for each one, with staying
+//!   power, weariness, setbacks, steps and reasons that can be read.
 //! - [`HtnPlanner`]: Compact Hierarchical Task Network planner with bounded
 //!   depth/expansion budgets and runtime precondition replanning.
 //! - [`goap::plan_goap_astar`]: True regressive backward-chaining A* GOAP planner with
@@ -39,6 +42,7 @@
 
 pub mod athena_ecs;
 pub mod blackboard;
+pub mod brain;
 pub mod companion;
 pub mod crowd;
 pub mod encounter_director;
@@ -51,6 +55,7 @@ pub mod living_routines;
 pub mod multiverse_mcts;
 pub mod nne_learning_agents;
 pub mod perception;
+pub mod pollinator_ecology;
 mod serde_math;
 pub mod statetree_smartobjects;
 pub mod tactical_hotswap;
@@ -863,14 +868,8 @@ mod tests {
 
         let mut perception = SensoryPerception::default();
         let target = EyeTargetObservation::new(EntityId(77), Vec3::new(0.0, 0.0, -10.0));
-        let res = perception.process_eyes_observation(
-            &eyes_cfg,
-            Vec3::ZERO,
-            Vec3::NEG_Z,
-            5,
-            3,
-            &target,
-        );
+        let res =
+            perception.process_eyes_observation(&eyes_cfg, Vec3::ZERO, Vec3::NEG_Z, 5, 3, &target);
         assert!(res.detected);
         assert_eq!(res.zone, Some(VisionZone::Foveal));
         let mem = perception.memory.get(EntityId(77)).unwrap();

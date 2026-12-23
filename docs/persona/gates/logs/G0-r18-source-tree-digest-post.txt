@@ -1,0 +1,5 @@
+computed_at_utc 2026-12-21T08:34:52Z
+worktree_paths 3972
+counts {'file': 3952, 'symlink': 0, 'other': 0, 'missing': 20}
+total_bytes 670652914
+source_tree_content_sha256 746cdaa28bba1b7ca8baaf259007bbedfae48470b20fd78f748eede3eec38ed0

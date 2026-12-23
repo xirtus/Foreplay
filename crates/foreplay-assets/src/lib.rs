@@ -17,6 +17,7 @@
 //!   character outfit culling, seam welding, body reshaping, and decal compositing.
 
 pub mod acl_mutable;
+pub mod arbor_pack;
 pub mod bvh;
 pub mod fernbank_cook;
 pub mod fernbank_player_rig;
@@ -24,8 +25,11 @@ pub mod glb;
 pub mod mannequins;
 pub mod mod_vfs;
 pub mod oracle_trace;
+pub mod persona_pack;
+pub mod resource_loader;
 
 pub use acl_mutable::*;
+pub use arbor_pack::*;
 
 pub use bvh::{
     BvhChannel, BvhClip, BvhError, BvhJoint, MIXAMO_24_BONE_COUNT, MIXAMO_24_BONE_NAMES,
@@ -36,8 +40,8 @@ pub use bvh::{
 };
 pub use glb::{
     GlbAlphaMode, GlbAnimationClip, GlbAnimationProperty, GlbAnimationTrack, GlbInterpolation,
-    GlbLoadError, GlbMaterial, GlbMesh, GlbNode, GlbPrimitive, GlbPrimitiveMode, GlbScene,
-    GlbSkin, GlbTrackValues, LoadedGlbAsset, load_glb_or_gltf_bytes,
+    GlbLoadError, GlbMaterial, GlbMesh, GlbNode, GlbPrimitive, GlbPrimitiveMode, GlbScene, GlbSkin,
+    GlbTrackValues, LoadedGlbAsset, load_glb_or_gltf_bytes,
 };
 pub use mannequins::*;
 pub use mod_vfs::{
@@ -47,4 +51,9 @@ pub use mod_vfs::{
 pub use oracle_trace::{
     DivergenceKind, OracleTolerance, OracleTraceError, OracleTraceSample, TraceDivergence,
     TraceVerificationReport, decode_trace_jsonl, encode_trace_jsonl, verify_trace_within_tolerance,
+};
+pub use persona_pack::{
+    FERNBANK_PERSONA_REPLACED_BODY_IDS, MAX_PACK_DNA_V28_BYTES, PERSONA_CLEAN_ROOM_LICENSE,
+    PERSONA_PACK_MAGIC, PERSONA_PACK_OLDEST_VERSION, PERSONA_PACK_VERSION, PersonaCookedPack,
+    PersonaProvenanceMetadata, cook_persona_pack_from_dna, cook_persona_pack_from_dna_v28,
 };

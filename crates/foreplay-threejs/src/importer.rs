@@ -101,8 +101,10 @@ fn export_node_recursive(
         "OmniLight3D" => ("PointLight", None, None),
         "SpotLight3D" => ("SpotLight", None, None),
         "MeshInstance3D" | "CSGBox3D" => {
-            let g_uuid = deterministic_uuid(&format!("Geom_{}_{}", node_id.index, node_id.generation));
-            let m_uuid = deterministic_uuid(&format!("Mat_{}_{}", node_id.index, node_id.generation));
+            let g_uuid =
+                deterministic_uuid(&format!("Geom_{}_{}", node_id.index, node_id.generation));
+            let m_uuid =
+                deterministic_uuid(&format!("Mat_{}_{}", node_id.index, node_id.generation));
 
             // Box dimensions from properties
             let (w, h, d) = extract_size_props(&node.properties);
@@ -137,13 +139,8 @@ fn export_node_recursive(
     let mut children_objs = Vec::new();
     if let Some(children) = children_map.get(&Some(node_id)) {
         for &child_id in children {
-            let child_val = export_node_recursive(
-                child_id,
-                scene,
-                children_map,
-                geometries,
-                materials,
-            );
+            let child_val =
+                export_node_recursive(child_id, scene, children_map, geometries, materials);
             children_objs.push(child_val);
         }
     }
@@ -182,7 +179,11 @@ fn import_3jse_scene_format(root: &Value) -> Result<IrScene, ThreeJsError> {
     let mut scene = IrScene::new(name);
 
     // Feel spec overrides
-    if let Some(feel_obj) = root.get("feelSpec").or_else(|| root.get("feel_overrides")).and_then(|v| v.as_object()) {
+    if let Some(feel_obj) = root
+        .get("feelSpec")
+        .or_else(|| root.get("feel_overrides"))
+        .and_then(|v| v.as_object())
+    {
         for (k, v) in feel_obj {
             if let Some(num) = v.as_f64() {
                 scene.feel_overrides.insert(k.clone(), num);
@@ -191,7 +192,11 @@ fn import_3jse_scene_format(root: &Value) -> Result<IrScene, ThreeJsError> {
     }
 
     // Connections
-    if let Some(conn_arr) = root.get("signals").or_else(|| root.get("connections")).and_then(|v| v.as_array()) {
+    if let Some(conn_arr) = root
+        .get("signals")
+        .or_else(|| root.get("connections"))
+        .and_then(|v| v.as_array())
+    {
         for c_val in conn_arr {
             if let Ok(conn) = serde_json::from_value::<SignalConnection>(c_val.clone()) {
                 scene.connections.push(conn);
@@ -218,9 +223,9 @@ fn import_3jse_scene_format(root: &Value) -> Result<IrScene, ThreeJsError> {
 }
 
 fn import_threejs_object_format(root: &Value) -> Result<IrScene, ThreeJsError> {
-    let object_val = root
-        .get("object")
-        .ok_or_else(|| ThreeJsError::InvalidScene("Missing 'object' root in Three.js JSON".into()))?;
+    let object_val = root.get("object").ok_or_else(|| {
+        ThreeJsError::InvalidScene("Missing 'object' root in Three.js JSON".into())
+    })?;
 
     // Build geometry lookup: uuid -> Value
     let mut geom_map = BTreeMap::new();
@@ -380,7 +385,10 @@ fn import_object_recursive(
             }
             let (pos, rot, scale) = decompose_cols_matrix(&cols)?;
             properties.insert("position".into(), IrValue::Vec3([pos.x, pos.y, pos.z]));
-            properties.insert("quaternion".into(), IrValue::Quat([rot.x, rot.y, rot.z, rot.w]));
+            properties.insert(
+                "quaternion".into(),
+                IrValue::Quat([rot.x, rot.y, rot.z, rot.w]),
+            );
             properties.insert("scale".into(), IrValue::Vec3([scale.x, scale.y, scale.z]));
         }
     } else {
@@ -430,7 +438,10 @@ fn import_object_recursive(
             }
             "CylinderGeometry" => {
                 let h = geom.get("height").and_then(|v| v.as_f64()).unwrap_or(2.0);
-                let r = geom.get("radiusBottom").and_then(|v| v.as_f64()).unwrap_or(1.0);
+                let r = geom
+                    .get("radiusBottom")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(1.0);
                 properties.insert("height".into(), IrValue::F64(h));
                 properties.insert("radius".into(), IrValue::F64(r));
             }
@@ -471,14 +482,7 @@ fn import_object_recursive(
     // Recursively parse children
     if let Some(children) = obj_val.get("children").and_then(|v| v.as_array()) {
         for child_val in children {
-            import_object_recursive(
-                child_val,
-                Some(node_id),
-                geom_map,
-                mat_map,
-                scene,
-                next_id,
-            )?;
+            import_object_recursive(child_val, Some(node_id), geom_map, mat_map, scene, next_id)?;
         }
     }
 
@@ -565,9 +569,7 @@ fn map_three_type_to_godot_class(three_type: &str) -> String {
     }
 }
 
-pub fn decompose_cols_matrix(
-    cols: &[f32; 16],
-) -> Result<(Vec3, Quat, Vec3), ThreeJsError> {
+pub fn decompose_cols_matrix(cols: &[f32; 16]) -> Result<(Vec3, Quat, Vec3), ThreeJsError> {
     let mat = Mat4::from_cols_array(cols);
     let (scale, rotation, translation) = mat.to_scale_rotation_translation();
 
@@ -759,11 +761,19 @@ mod tests {
         assert_eq!(scene.feel_overrides["skate_speed"], 18.0);
         assert_eq!(scene.feel_overrides["ollie_pop"], 8.5);
 
-        let skater = scene.nodes.values().find(|n| n.name == "NeonSkater").unwrap();
+        let skater = scene
+            .nodes
+            .values()
+            .find(|n| n.name == "NeonSkater")
+            .unwrap();
         assert_eq!(skater.class_name, "CharacterBody3D");
         assert!(skater.groups.contains(&"skater".to_string()));
 
-        let cam = scene.nodes.values().find(|n| n.name == "FollowCamera").unwrap();
+        let cam = scene
+            .nodes
+            .values()
+            .find(|n| n.name == "FollowCamera")
+            .unwrap();
         assert_eq!(cam.parent, Some(skater.id));
 
         // Test roundtrip of the template scene

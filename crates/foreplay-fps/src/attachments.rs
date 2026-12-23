@@ -102,7 +102,10 @@ impl RailOccupancy {
     /// Occupies the entire [`RailZone`] exclusively.
     #[must_use]
     pub const fn full(zone: RailZone) -> Self {
-        Self { zone, span_mm: None }
+        Self {
+            zone,
+            span_mm: None,
+        }
     }
 
     /// Occupies a half-open millimeter interval `[start_mm, end_mm)` on `zone`.
@@ -140,9 +143,7 @@ impl RailOccupancy {
         }
         match (self.span_mm, other.span_mm) {
             (None, _) | (_, None) => true,
-            (Some((a_start, a_end)), Some((b_start, b_end))) => {
-                a_start < b_end && b_start < a_end
-            }
+            (Some((a_start, a_end)), Some((b_start, b_end))) => a_start < b_end && b_start < a_end,
         }
     }
 }
@@ -326,19 +327,13 @@ impl AttachmentPart {
     }
 
     #[must_use]
-    pub fn with_provided_tags(
-        mut self,
-        tags: impl IntoIterator<Item = impl Into<String>>,
-    ) -> Self {
+    pub fn with_provided_tags(mut self, tags: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.provided_tags = tags.into_iter().map(Into::into).collect();
         self
     }
 
     #[must_use]
-    pub fn with_required_tags(
-        mut self,
-        tags: impl IntoIterator<Item = impl Into<String>>,
-    ) -> Self {
+    pub fn with_required_tags(mut self, tags: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.required_tags = tags.into_iter().map(Into::into).collect();
         self
     }
@@ -770,9 +765,9 @@ impl WeaponBuild {
         let sway_damping =
             (base_feel.sway_damping * sway_damping_mult + sway_damping_bonus).clamp(1.0, 100.0);
 
-        let muzzle_velocity_mps =
-            (self.base.base_muzzle_velocity_mps * muzzle_velocity_mult + muzzle_velocity_bonus)
-                .max(10.0);
+        let muzzle_velocity_mps = (self.base.base_muzzle_velocity_mps * muzzle_velocity_mult
+            + muzzle_velocity_bonus)
+            .max(10.0);
         let penetration_energy =
             (self.base.base_penetration_energy * penetration_mult + penetration_bonus).max(0.0);
         let penetration_energy_bonus = penetration_energy - self.base.base_penetration_energy;
@@ -866,8 +861,13 @@ impl WeaponBuild {
     fn simulate_equip(
         &self,
         part: &AttachmentPart,
-    ) -> Result<(BTreeMap<AttachmentSlotKind, AttachmentPart>, Vec<AttachmentPart>), AttachmentError>
-    {
+    ) -> Result<
+        (
+            BTreeMap<AttachmentSlotKind, AttachmentPart>,
+            Vec<AttachmentPart>,
+        ),
+        AttachmentError,
+    > {
         if part.unlocked_child_slots.contains(&part.slot) {
             return Err(AttachmentError::InvalidPartDefinition {
                 part_id: part.id.clone(),
@@ -901,10 +901,7 @@ impl WeaponBuild {
         {
             return Err(AttachmentError::IncompatiblePart {
                 part_id: part.id.clone(),
-                reason: format!(
-                    "not compatible with weapon `{}`",
-                    self.base.weapon_id
-                ),
+                reason: format!("not compatible with weapon `{}`", self.base.weapon_id),
             });
         }
 
@@ -1043,14 +1040,18 @@ mod tests {
     use bevy_math::Vec2;
 
     fn tactical_handguard() -> AttachmentPart {
-        AttachmentPart::new("hg_mlok_13", "13.5\" M-LOK Rail", AttachmentSlotKind::Handguard)
-            .with_provided_tags(["rail.mlok", "rail.top_full"])
-            .with_stats(AttachmentStatModifiers {
-                ads_speed_mult: 1.06,
-                sway_damping_mult: 1.05,
-                mass_kg_delta: 0.28,
-                ..AttachmentStatModifiers::default()
-            })
+        AttachmentPart::new(
+            "hg_mlok_13",
+            "13.5\" M-LOK Rail",
+            AttachmentSlotKind::Handguard,
+        )
+        .with_provided_tags(["rail.mlok", "rail.top_full"])
+        .with_stats(AttachmentStatModifiers {
+            ads_speed_mult: 1.06,
+            sway_damping_mult: 1.05,
+            mass_kg_delta: 0.28,
+            ..AttachmentStatModifiers::default()
+        })
     }
 
     fn vertical_foregrip() -> AttachmentPart {
@@ -1120,7 +1121,12 @@ mod tests {
         assert_eq!(inv.count(&laser.id), 1);
 
         // Equip Handguard -> dynamically unlocks Underbarrel & TacticalRail.
-        assert!(build.equip_from_inventory(&hg.id, &mut inv).unwrap().is_empty());
+        assert!(
+            build
+                .equip_from_inventory(&hg.id, &mut inv)
+                .unwrap()
+                .is_empty()
+        );
         assert!(build.is_slot_unlocked(AttachmentSlotKind::Underbarrel));
         assert!(build.is_slot_unlocked(AttachmentSlotKind::TacticalRail));
         assert_eq!(inv.count(&hg.id), 0);
@@ -1187,8 +1193,9 @@ mod tests {
         build.equip(peq15_laser()).unwrap();
 
         // 1. Incompatible weapon platform.
-        let ak_stock = AttachmentPart::new("stock_ak", "AK Folding Stock", AttachmentSlotKind::Stock)
-            .with_compatible_weapons(["ak_74"]);
+        let ak_stock =
+            AttachmentPart::new("stock_ak", "AK Folding Stock", AttachmentSlotKind::Stock)
+                .with_compatible_weapons(["ak_74"]);
         assert!(matches!(
             build.equip(ak_stock),
             Err(AttachmentError::IncompatiblePart { .. })
@@ -1205,10 +1212,13 @@ mod tests {
 
         // 3. Overlapping millimeter rail clearance on TopHandguardRail -> RailCollision!
         // PEQ-15 occupies TopHandguardRail [20, 120); long thermal optic overhangs [80, 160).
-        let overhanging_optic =
-            AttachmentPart::new("optic_thermal", "Long Thermal Scope", AttachmentSlotKind::Optic)
-                .with_rail_occupancy(RailOccupancy::span(RailZone::TopReceiverRail, 0, 140))
-                .with_rail_occupancy(RailOccupancy::span(RailZone::TopHandguardRail, 80, 160));
+        let overhanging_optic = AttachmentPart::new(
+            "optic_thermal",
+            "Long Thermal Scope",
+            AttachmentSlotKind::Optic,
+        )
+        .with_rail_occupancy(RailOccupancy::span(RailZone::TopReceiverRail, 0, 140))
+        .with_rail_occupancy(RailOccupancy::span(RailZone::TopHandguardRail, 80, 160));
         assert_eq!(
             build.equip(overhanging_optic),
             Err(AttachmentError::RailCollision {
@@ -1219,10 +1229,9 @@ mod tests {
         );
 
         // 4. Flush adjacent optic spanning TopHandguardRail [120, 210) sits cleanly next to PEQ-15 [20, 120)!
-        let flush_optic =
-            AttachmentPart::new("optic_acog", "ACOG 4x32", AttachmentSlotKind::Optic)
-                .with_rail_occupancy(RailOccupancy::span(RailZone::TopReceiverRail, 20, 110))
-                .with_rail_occupancy(RailOccupancy::span(RailZone::TopHandguardRail, 120, 210));
+        let flush_optic = AttachmentPart::new("optic_acog", "ACOG 4x32", AttachmentSlotKind::Optic)
+            .with_rail_occupancy(RailOccupancy::span(RailZone::TopReceiverRail, 20, 110))
+            .with_rail_occupancy(RailOccupancy::span(RailZone::TopHandguardRail, 120, 210));
         assert!(build.equip(flush_optic).is_ok());
     }
 
@@ -1260,18 +1269,19 @@ mod tests {
             ..AttachmentStatModifiers::default()
         });
 
-        let scope_4x = AttachmentPart::new("optic_4x", "4x Marksman Scope", AttachmentSlotKind::Optic)
-            .with_stats(AttachmentStatModifiers {
-                optic_override: Some(OpticSpec {
-                    magnification: 4.0,
-                    hip_fov_deg: 90.0,
-                    base_ads_fov_deg: 72.0,
-                    uses_scope_overlay: true,
-                    min_sensitivity_scale: 0.15,
-                }),
-                ads_speed_mult: 0.85,
-                ..AttachmentStatModifiers::default()
-            });
+        let scope_4x =
+            AttachmentPart::new("optic_4x", "4x Marksman Scope", AttachmentSlotKind::Optic)
+                .with_stats(AttachmentStatModifiers {
+                    optic_override: Some(OpticSpec {
+                        magnification: 4.0,
+                        hip_fov_deg: 90.0,
+                        base_ads_fov_deg: 72.0,
+                        uses_scope_overlay: true,
+                        min_sensitivity_scale: 0.15,
+                    }),
+                    ads_speed_mult: 0.85,
+                    ..AttachmentStatModifiers::default()
+                });
 
         let ap_ammo = AttachmentPart::new(
             "ammo_m855a1",
@@ -1286,30 +1296,38 @@ mod tests {
             ..AttachmentStatModifiers::default()
         });
 
-        let drum_mag = AttachmentPart::new("mag_60", "60-Round Quad Mag", AttachmentSlotKind::Magazine)
-            .with_stats(AttachmentStatModifiers {
-                magazine_capacity_override: Some(60),
-                ads_speed_mult: 0.82,
-                reload_time_mult: 1.35,
-                ..AttachmentStatModifiers::default()
-            });
-
-        let heavy_stock =
-            AttachmentPart::new("stock_prs", "Precision Marksman Stock", AttachmentSlotKind::Stock)
+        let drum_mag =
+            AttachmentPart::new("mag_60", "60-Round Quad Mag", AttachmentSlotKind::Magazine)
                 .with_stats(AttachmentStatModifiers {
-                    recoil_pitch_mult: 0.85,
-                    recoil_yaw_mult: 0.80,
-                    sway_damping_mult: 1.30,
-                    sway_damping_bonus: 4.0,
+                    magazine_capacity_override: Some(60),
+                    ads_speed_mult: 0.82,
+                    reload_time_mult: 1.35,
                     ..AttachmentStatModifiers::default()
                 });
 
-        let camo = AttachmentPart::new("camo_obsidian", "Obsidian Chroma", AttachmentSlotKind::CamoSkin)
-            .with_stats(AttachmentStatModifiers {
-                camo_primary_rgba: Some([0.05, 0.05, 0.08, 1.0]),
-                camo_secondary_rgba: Some([0.18, 0.72, 0.90, 1.0]),
-                ..AttachmentStatModifiers::default()
-            });
+        let heavy_stock = AttachmentPart::new(
+            "stock_prs",
+            "Precision Marksman Stock",
+            AttachmentSlotKind::Stock,
+        )
+        .with_stats(AttachmentStatModifiers {
+            recoil_pitch_mult: 0.85,
+            recoil_yaw_mult: 0.80,
+            sway_damping_mult: 1.30,
+            sway_damping_bonus: 4.0,
+            ..AttachmentStatModifiers::default()
+        });
+
+        let camo = AttachmentPart::new(
+            "camo_obsidian",
+            "Obsidian Chroma",
+            AttachmentSlotKind::CamoSkin,
+        )
+        .with_stats(AttachmentStatModifiers {
+            camo_primary_rgba: Some([0.05, 0.05, 0.08, 1.0]),
+            camo_secondary_rgba: Some([0.18, 0.72, 0.90, 1.0]),
+            ..AttachmentStatModifiers::default()
+        });
 
         build.equip(tactical_handguard()).unwrap();
         build.equip(vertical_foregrip()).unwrap();
@@ -1366,7 +1384,8 @@ mod tests {
             material: SurfaceMaterial::Concrete,
         };
         let mut ap_proj = stats.spawn_projectile(10, 1, Vec3::ZERO, Vec3::Z);
-        let events = solver.step_projectile(0, &mut ap_proj, 1.0 / 60.0, &[concrete_barrier], &mut []);
+        let events =
+            solver.step_projectile(0, &mut ap_proj, 1.0 / 60.0, &[concrete_barrier], &mut []);
         assert!(ap_proj.alive);
         assert!(events.iter().any(|ev| matches!(
             ev,
@@ -1463,9 +1482,12 @@ mod tests {
         ));
 
         // Self-unlocking slot rejected as InvalidPartDefinition.
-        let bad_part =
-            AttachmentPart::new("bad_hg", "Self-Loop Handguard", AttachmentSlotKind::Handguard)
-                .with_unlocked_child_slots([AttachmentSlotKind::Handguard]);
+        let bad_part = AttachmentPart::new(
+            "bad_hg",
+            "Self-Loop Handguard",
+            AttachmentSlotKind::Handguard,
+        )
+        .with_unlocked_child_slots([AttachmentSlotKind::Handguard]);
         assert!(matches!(
             build.equip(bad_part),
             Err(AttachmentError::InvalidPartDefinition { .. })
@@ -1475,14 +1497,19 @@ mod tests {
         let mut inv = AttachmentInventory::new();
         assert_eq!(
             build.equip_from_inventory("nonexistent", &mut inv),
-            Err(AttachmentError::PartNotInInventory("nonexistent".to_string()))
+            Err(AttachmentError::PartNotInInventory(
+                "nonexistent".to_string()
+            ))
         );
-        let single_shot_mag =
-            AttachmentPart::new("mag_single", "Single-Feed Block", AttachmentSlotKind::Magazine)
-                .with_stats(AttachmentStatModifiers {
-                    magazine_capacity_delta: -50,
-                    ..AttachmentStatModifiers::default()
-                });
+        let single_shot_mag = AttachmentPart::new(
+            "mag_single",
+            "Single-Feed Block",
+            AttachmentSlotKind::Magazine,
+        )
+        .with_stats(AttachmentStatModifiers {
+            magazine_capacity_delta: -50,
+            ..AttachmentStatModifiers::default()
+        });
         build.equip(single_shot_mag).unwrap();
         assert_eq!(build.compile_stats().magazine_capacity, 1);
     }

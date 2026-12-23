@@ -1,0 +1,61 @@
+{
+  "schema": "foreplay.persona.mhr-static-evaluator-probe/1",
+  "captured": "2026-12-20",
+  "read_only": true,
+  "assets_committed": false,
+  "note": "Derived numbers only. The official MHR rig.npz/lod1.npz and the full vertex reference stay local; no asset bytes are in this file or committed.",
+  "inputs": {
+    "mhr_release": "https://github.com/facebookresearch/MHR/releases/tag/v1.2.2",
+    "rig_npz_sha256": "58edb549bda280c0f42a991b5d7f623cf5193c95afc524b252bf0c546de276b7",
+    "rig_npz_bytes": 4517218,
+    "lod1_npz_sha256": "c49cbd7cb05938c9c650b8f52a267769b23eb3a901c4eba272a66336eedebef4",
+    "lod1_npz_bytes": 692136722,
+    "humanoit_macro_fixture_sha256": "615a00c389e952bd03ade0baeb9ac5607c17314a08607abdf1d7cb5ea8f77435",
+    "vertex_fixture_sha256": "0f281202ae611cd17c2326b1174f5cc01b309cc04eb1001cd5124e387b4803b9",
+    "vertex_fixture_bytes": 318253,
+    "full_reference_f32_sha256_local_only": "708519b69f1e5111874617e07c4e0bd85f120b1c0a887446a88171f6f66872ad"
+  },
+  "reference": {
+    "generator": "official pip mhr 1.2.2 + torch 2.16.0 (CPU), MHR.from_files(lod=1, wants_pose_correctives=False), batch forward, pose zero, correctives off",
+    "cases": 69,
+    "vertices_per_case": 18439,
+    "samples_per_case_in_committed_fixture": 64,
+    "numpy_vs_torch_max_abs_cm": 0.0000457763671875,
+    "numpy_vs_torch_mean_abs_cm": 0.000002734465899691231
+  },
+  "rust_evaluator": {
+    "module": "crates/foreplay-persona/src/mhr_static.rs",
+    "loader": "self-contained NPZ/NPY reader over the zip dependency; reads numeric arrays only; does not read corrective_blendshapes",
+    "output_units": "metres",
+    "vertex_order": "official LOD1 order (18439), not the 19455 UV-split GLB order",
+    "parity": {
+      "cases": 69,
+      "direct_fixture_mapping_worst_abs_m": 7.01e-7,
+      "humanoit_state_to_mapping_worst_abs_m": 7.01e-7,
+      "full_reference_worst_abs_m": 9.537e-7,
+      "gate_m": 0.0005,
+      "pass": true
+    }
+  },
+  "timing": {
+    "mode": "release build, single-threaded, all_max case, 18439 vertices, 5 warmups + 30 measured runs",
+    "gate_ms": 5.0,
+    "gate_rule": "median <= 5 ms",
+    "runs": [
+      {"median_ms": 0.793, "min_ms": 0.415, "max_ms": 6.69},
+      {"median_ms": 0.732, "min_ms": 0.416, "max_ms": 1.262}
+    ],
+    "note": "one scheduler outlier of 6.69 ms in run 1; median and the second run are far below the 5 ms gate"
+  },
+  "scope": {
+    "static_rest_pose_only": true,
+    "pose_correctives": false,
+    "character_document_wiring": false,
+    "skeleton_limit_policy_automatic": false,
+    "env_gated_tests": [
+      "FOREPLAY_MHR_RIG_NPZ",
+      "FOREPLAY_MHR_LOD1_NPZ",
+      "FOREPLAY_MHR_STATIC_FULL_REFERENCE_F32"
+    ]
+  }
+}

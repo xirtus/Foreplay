@@ -72,6 +72,88 @@ pub enum RateDistortionPackError {
     SizeMismatch { estimated: u64, actual: u64 },
 }
 
+use super::ImpossiblePortTargetProfile;
+
+/// Causal artifact families wired into rate-distortion `.fpck-v2` tier exports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum CausalBundleArtifactKind {
+    FhdaRecipe,
+    CompactWorldSeed,
+    FntcV2Material,
+    ExtFpCausalField,
+    MicroCartridgeScene,
+}
+
+impl CausalBundleArtifactKind {
+    /// Canonical `.fpck-v2` slab kind for this causal bundle artifact.
+    #[must_use]
+    pub const fn slab_kind(self) -> FpckV2SlabKind {
+        match self {
+            Self::FntcV2Material => FpckV2SlabKind::FntcMaterialWeights,
+            Self::MicroCartridgeScene => FpckV2SlabKind::MicroCartridgeScene,
+            Self::FhdaRecipe | Self::CompactWorldSeed | Self::ExtFpCausalField => {
+                FpckV2SlabKind::Custom
+            }
+        }
+    }
+}
+
+/// Named multi-candidate artifact passed to [`pack_causal_tier_bundle`].
+#[derive(Clone, Debug)]
+pub struct CausalBundleAssetOptions<'a> {
+    pub kind: CausalBundleArtifactKind,
+    pub label: &'a str,
+    pub candidates: Vec<RateDistortionSlab<'a>>,
+}
+
+/// Summary of one selected artifact inside [`CausalRateDistortionBundle`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CausalSelectedArtifact {
+    pub kind: CausalBundleArtifactKind,
+    pub label: String,
+    pub slab_id: u32,
+    pub candidate_index: usize,
+    pub payload_bytes: usize,
+    pub distortion: u64,
+}
+
+/// Rate-distortion-packed `.fpck-v2` archive containing `.fhda`, `CompactWorldSeed`,
+/// `.fntc-v2`, and `EXT_fp_causal_field` slabs within a target profile's byte budget.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CausalRateDistortionBundle {
+    pub archive: RateDistortionArchive,
+    pub selected: Vec<CausalSelectedArtifact>,
+}
+
+/// Select optimal representations across `.fhda`, `CompactWorldSeed`, `.fntc-v2`, and
+/// `EXT_fp_causal_field` candidates and package them into a `.fpck-v2` archive fitting `target`.
+pub fn pack_causal_tier_bundle(
+    assets: &[CausalBundleAssetOptions<'_>],
+    target: ImpossiblePortTargetProfile,
+    state_limit: usize,
+) -> Result<CausalRateDistortionBundle, RateDistortionPackError> {
+    let slices: Vec<&[RateDistortionSlab<'_>]> =
+        assets.iter().map(|a| a.candidates.as_slice()).collect();
+    let archive = pack(&slices, target.budget().max_disk_bytes, state_limit)?;
+    let selected = assets
+        .iter()
+        .zip(&archive.selection.candidate_indices)
+        .enumerate()
+        .map(|(slab_id, (asset, &choice))| {
+            let slab = asset.candidates[choice];
+            CausalSelectedArtifact {
+                kind: asset.kind,
+                label: asset.label.to_string(),
+                slab_id: slab_id as u32,
+                candidate_index: choice,
+                payload_bytes: slab.payload.len(),
+                distortion: slab.distortion,
+            }
+        })
+        .collect();
+    Ok(CausalRateDistortionBundle { archive, selected })
+}
+
 pub(super) fn pack(
     assets: &[&[RateDistortionSlab<'_>]],
     budget: u64,

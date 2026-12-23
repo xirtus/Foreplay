@@ -1,0 +1,44 @@
+{
+  "id": "hometown",
+  "name": "Hometown (smashable buildings made of real parts)",
+  "category": "world",
+  "summary": "Procedural houses, flats, offices, shops, hotels, schools and brick town houses with planned rooms and full furniture, built from their real parts (studs, wires, insulation, sheetrock, glass, roof layers) with a fastener at every joint. The structure carries its own weight; push it hard and nails bend, boards splinter, walls sag and storeys come down, under a giant, a quake, a fire or a wrecking ball. Click any room, wall, item or building to change it, in a ready studio window. Drawn with Tessera, Matsynth solid materials and Iguazu dust.",
+  "status": "experimental",
+  "crate": "foreplay-hometown",
+  "paths": [
+    "crates/foreplay-hometown"
+  ],
+  "entry": [
+    "model::Building",
+    "layout::plan",
+    "frame::build",
+    "edit::Project",
+    "wreck::Wreck",
+    "render::Painter",
+    "render::debris::Debris",
+    "render::gas::Gas",
+    "render::disaster::Disaster",
+    "studio::Studio",
+    "render::brickwork::build"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [
+    "tessera-scatter",
+    "iguazu",
+    "matsynth",
+    "polyamour"
+  ],
+  "tags": [
+    "buildings",
+    "destruction",
+    "procedural",
+    "interiors"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "crates/foreplay-hometown/README.md"
+  ],
+  "repo": "",
+  "notes": "Studio window: cargo run --release -p foreplay-hometown --features app --bin hometown-studio. Films: cargo run --release -p foreplay-hometown --features render,collapse --bin hometown -- --film arm --every 30. Units: metres, Z up, floor at 0. A quiet house costs 1 to 3 ms a step on a 4-core cloud CPU; a falling one about 100 to 150 ms, so it is not real time yet."
+}

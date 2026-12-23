@@ -1,0 +1,71 @@
+{
+  "files": {
+    "README.md": {
+      "bytes": 15711,
+      "sha256": "66fafdfbaf2bbf6440bda83914464f5fcf195f1f9f1fdf64045ac68ff5d8be20"
+    },
+    "capture-scene-off.png": {
+      "bytes": 27998,
+      "sha256": "13005b564477811e9b5699bc84870499b9ff6923c629c6b2c5f3338692216938"
+    },
+    "capture-scene-on-minus-off.png": {
+      "bytes": 11128,
+      "sha256": "ad15597594350198a8056f589c77adbd73ad1a43ce64d3590067cd364e62d172"
+    },
+    "capture-scene-on.png": {
+      "bytes": 45410,
+      "sha256": "d1ecbd30961a65f35b8ab92cea81910ee73170f4f5d8710a30ff4fe563f153c4"
+    },
+    "capture-scene-step01.png": {
+      "bytes": 35339,
+      "sha256": "5dec9e9140f1e5ab9ef43afd71f29d4af9eccd7fc2a28e8004195cc118557c1e"
+    },
+    "continuum.ember_shell.scene_100k.fscn": {
+      "bytes": 851,
+      "sha256": "f629d2aedf3baa01ca72567b92550bced48d0eb555fbd4b361646f985b8368a2"
+    },
+    "receipt.json": {
+      "bytes": 18867,
+      "sha256": "2bce2f00822c6d635067f16418638d7b52c409307f5008078621ea9b13f9ec7a"
+    }
+  },
+  "recipe": {
+    "path": "docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json",
+    "sha256": "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e"
+  },
+  "schema": "continuum.scene-node-manifest/v1",
+  "size": 192,
+  "slice": "Wave M G4p — Continuum scene node",
+  "sources": {
+    "crates/foreplay-ir/src/catalog.rs": {
+      "bytes": 29732,
+      "sha256": "f503e4d66081c3e65183b7e77a9ea270e267c6c7899a1146883259b3e58f23d6"
+    },
+    "crates/foreplay-ir/src/continuum_recipe.rs": {
+      "bytes": 63108,
+      "sha256": "2b7bc3073c15adcfe7d331292999440b1ad748ea31c282853729eb89277a65f9"
+    },
+    "crates/foreplay-ir/src/lib.rs": {
+      "bytes": 50728,
+      "sha256": "fe04dc82c73065e1da0f26dbe886faf4afd6a398f3a03119f6b18b0b38ea0a01"
+    },
+    "crates/foreplay-player/src/bin/continuum_scene_node_proof.rs": {
+      "bytes": 40200,
+      "sha256": "9ce38efed1793c63d1e2518b59c216bf54b12880c037e5a472f6c2a1921dcbdd"
+    },
+    "crates/foreplay-player/src/continuum_producer.rs": {
+      "bytes": 38000,
+      "sha256": "30afc37cc66cfc38c7edbddd33186d657b710b0d2b325fe4307481c51c786242"
+    },
+    "crates/foreplay-player/src/continuum_scene.rs": {
+      "bytes": 10703,
+      "sha256": "39ba3437e67af2d0820eb637e6cb83db184feb0354019a967214a1d6f6906b2c"
+    },
+    "crates/foreplay-player/src/runtime.rs": {
+      "bytes": 100597,
+      "sha256": "677394e0654da8acad07a738c8d7f6c57de6882a6bbb5ba418432057b08761b8"
+    }
+  },
+  "status": "pass",
+  "steps": 24
+}

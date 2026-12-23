@@ -1,0 +1,22 @@
+[foreplay_scene name="FantasiaBoughward" format=1]
+
+[node id="1:1" name="Boughward" type="Node3D"]
+position = Vec3(0.0, 0.0, 0.0)
+
+[node id="2:1" name="CanopyLight" type="WorldEnvironment" parent="1:1"]
+fog_density = 0.010
+solar_time_hours = 11.5
+
+[node id="3:1" name="FairyView" type="Camera3D" parent="1:1"]
+position = Vec3(0.0, 19.55, -2.8)
+current = true
+fov = 65.033144
+
+[node id="4:1" name="LanternRoute" type="BoughwardRoute3D" parent="1:1"]
+version = 1
+position = Vec3(0.0, 0.0, 0.0)
+branch_radius_m = 1.6
+windway_radius_m = 3.6
+windway_runout_m = 9.0
+vine_radius_m = 0.22
+vine_span_m = 27.0

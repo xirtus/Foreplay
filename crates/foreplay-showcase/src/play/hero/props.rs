@@ -6,6 +6,7 @@ use super::look::lin;
 use super::rig::*;
 use crate::mesh::{mat, Mesh, Paint};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
+use foreplay_people::grip::{Handle, Handles};
 use std::f32::consts::{PI, TAU};
 
 /// Surfboard tiers: 0 rental soft-top, 1 Eleni's performance shortboard, 2 the heirloom longboard.
@@ -103,84 +104,29 @@ pub fn surfboard(tier: u8) -> Mesh {
     m
 }
 
-/// Our own street skateboard: 0.80 x 0.21 m popsicle deck with kicked nose
-/// and tail (dark grip on top, teal ply underneath with an orange stripe),
-/// two trucks and four urethane wheels. Origin at the deck centre, nose
-/// towards +Z, grip up (+Y); the wheels touch y = -0.10 (`DECK_RIDE_HEIGHT`).
+/// Our own street skateboard ([`foreplay_skate::board`]) without its wheels.
+/// Origin at the deck centre, nose towards +Z, grip up (+Y).
 pub fn skateboard() -> Mesh {
+    use foreplay_skate::board::{board_mesh, BoardPart};
     let mut m = Mesh::new();
-    let grip = Paint::new(mat::FABRIC, [0.035, 0.035, 0.04]);
-    let ply = Paint::new(mat::GLOSS_PAINT, lin(0x1f8a8a).to_array());
-    let stripe = Paint::new(mat::GLOSS_PAINT, lin(0xf07a1e).to_array());
-    let edge = Paint::new(mat::WOOD_PLANK, [0.78, 0.62, 0.42]);
-    let metal = Paint::new(mat::METAL, [0.62, 0.63, 0.66]);
-    let wheel = Paint::new(mat::PLASTER, lin(0xf3ead2).to_array());
-    let (hl, hw, th) = (0.40f32, 0.105f32, 0.012f32);
-    // deck profile along z: flat between the bolts, kicked 0.06 m over the last 0.11 m
-    let nz = 24usize;
-    let nx = 8usize;
-    let kick = |z: f32| {
-        let e = (z.abs() - (hl - 0.11)).max(0.0) / 0.11;
-        0.055 * e * e
-    };
-    let half_w = |z: f32| {
-        let e = ((z.abs() - (hl - hw)) / hw).clamp(0.0, 1.0);
-        hw * (1.0 - e * e).max(0.0).sqrt().max(0.12)
-    };
-    for (top, paint, yoff, flip) in [(true, &grip, th * 0.5, false), (false, &ply, -th * 0.5, true)] {
-        let base = m.vertices.len() as u32;
-        for i in 0..=nz {
-            let z = -hl + 2.0 * hl * i as f32 / nz as f32;
-            let w = half_w(z);
-            for j in 0..=nx {
-                let x = -w + 2.0 * w * j as f32 / nx as f32;
-                let y = yoff + kick(z) - 0.004 * (1.0 - (x / hw).powi(2));
-                let n = if top { Vec3::Y } else { -Vec3::Y };
-                let p = if !top && (z.abs() < 0.035) { &stripe } else { paint };
-                m.vertex(Vec3::new(x, y, z), n, Vec2::new(x, z), p);
-            }
-        }
-        let row = nx as u32 + 1;
-        for i in 0..nz as u32 {
-            for j in 0..nx as u32 {
-                let a = base + i * row + j;
-                if flip {
-                    m.quad_idx(a, a + 1, a + row + 1, a + row);
-                } else {
-                    m.quad_idx(a, a + row, a + row + 1, a + 1);
-                }
-            }
-        }
-        let _ = top;
-    }
-    // rim (ply edge) around the outline
-    let ring: Vec<(f32, f32)> = (0..=nz).map(|i| -hl + 2.0 * hl * i as f32 / nz as f32).map(|z| (half_w(z), z)).collect();
-    for side in [-1.0f32, 1.0] {
-        for w in ring.windows(2) {
-            let (x0, z0) = (w[0].0 * side, w[0].1);
-            let (x1, z1) = (w[1].0 * side, w[1].1);
-            let p = [
-                Vec3::new(x0, -th * 0.5 + kick(z0), z0),
-                Vec3::new(x1, -th * 0.5 + kick(z1), z1),
-                Vec3::new(x1, th * 0.5 + kick(z1), z1),
-                Vec3::new(x0, th * 0.5 + kick(z0), z0),
-            ];
-            if side > 0.0 { m.quad_metric(p, &edge) } else { m.quad_metric([p[1], p[0], p[3], p[2]], &edge) }
-        }
-    }
-    // trucks + wheels
-    for z in [-0.215f32, 0.215] {
-        m.cuboid(Mat4::from_translation(Vec3::new(0.0, -th * 0.5 - 0.006, z)), Vec3::new(0.04, 0.006, 0.03), &metal);
-        m.cuboid(Mat4::from_translation(Vec3::new(0.0, -0.040, z)), Vec3::new(0.025, 0.022, 0.02), &metal);
-        // axle
-        m.cylinder(Mat4::from_translation(Vec3::new(-0.105, -0.073, z)) * Mat4::from_rotation_z(-std::f32::consts::FRAC_PI_2), 0.008, 0.008, 0.21, 6, false, &metal);
-        m.cuboid(Mat4::from_translation(Vec3::new(0.0, -0.067, z)), Vec3::new(0.065, 0.012, 0.014), &metal);
-        for x in [-1.0f32, 1.0] {
-            let xf = Mat4::from_translation(Vec3::new(x * 0.078 - 0.0165, -0.073, z)) * Mat4::from_rotation_z(-std::f32::consts::FRAC_PI_2);
-            m.cylinder(xf, 0.027, 0.027, 0.033, 12, true, &wheel);
-        }
+    for (part, mesh) in board_mesh() {
+        let paint = match part {
+            BoardPart::Grip => Paint::new(mat::FABRIC, [0.035, 0.035, 0.04]),
+            BoardPart::Edge => Paint::new(mat::WOOD_PAINT, [0.62, 0.40, 0.22]),
+            BoardPart::Graphic => Paint::new(mat::GLOSS_PAINT, lin(0xff2e88).to_array()),
+            BoardPart::Truck | BoardPart::Wheel => Paint::new(mat::METAL, [0.62, 0.63, 0.66]),
+        };
+        m.append_skate(&mesh, Vec3::ZERO, &paint);
     }
     m
+}
+
+/// One wheel, turning about x, and where the four go on the board.
+pub fn skate_wheel() -> (std::sync::Arc<Mesh>, [Vec3; 4]) {
+    let (mesh, at) = foreplay_skate::board::wheel_mesh();
+    let mut m = Mesh::new();
+    m.append_skate(&mesh, Vec3::ZERO, &Paint::new(mat::PLASTER, lin(0x2ef2d0).to_array()));
+    (std::sync::Arc::new(m), at)
 }
 
 /// Ram-air canopy (9 cells) with suspension lines converging on the risers,
@@ -314,6 +260,27 @@ pub fn wingsuit_membranes(g: &Globals, sk: &Skeleton, open: f32) -> Mesh {
     m
 }
 
+/// Where the right hand, or `both`, go on a held weapon, in the axes of its
+/// mesh.
+pub fn handles(kind: super::anim::Held, both: bool) -> Handles {
+    use super::anim::Held;
+    let butt = Vec3::new(0.0, 0.97, -0.25);
+    // The right palm on a gun lies behind and to the right.
+    let trigger = Vec3::new(0.85, 0.0, 0.5);
+    let [left, right] = match kind {
+        Held::None => [None, None],
+        Held::Machete => [None, Some(Handle::stick(Vec3::ZERO, Vec3::Z, 0.0175))],
+        Held::Great => [Some(Handle::stick(Vec3::new(0.0, 0.0, -0.16), Vec3::Z, 0.0175).sliding(0.055)), Some(Handle::stick(Vec3::ZERO, Vec3::Z, 0.0175))],
+        Held::Rifle => [
+            Some(Handle::stick(Vec3::new(0.0, 0.055, 0.33), Vec3::Z, 0.031).facing(Vec3::new(-0.5, 0.85, 0.0)).sliding(0.10)),
+            Some(Handle::stick(Vec3::new(0.0, -0.025, 0.02), butt, 0.019).facing(trigger)),
+        ],
+        // The left hand closes round the right.
+        Held::Pistol => [Some(Handle::stick(Vec3::new(0.0, -0.03, 0.01), butt, 0.028).facing(Vec3::new(-0.85, 0.0, 0.5))), Some(Handle::stick(Vec3::new(0.0, -0.015, 0.0), butt, 0.017).facing(trigger))],
+    };
+    [left.filter(|_| both), right]
+}
+
 /// Hand-held weapon meshes in grip space (grip at the origin, barrel +Z).
 pub fn weapon(kind: super::anim::Held) -> Option<Mesh> {
     use super::anim::Held;
@@ -324,6 +291,12 @@ pub fn weapon(kind: super::anim::Held) -> Option<Mesh> {
     let i = Mat4::IDENTITY;
     match kind {
         Held::None => return None,
+        // Edge up in the mesh, down in the hand.
+        Held::Machete | Held::Great => {
+            let sword = if kind == Held::Great { crate::play::combat::meshes::great_sword() } else { crate::play::combat::meshes::blade() };
+            m.append(&sword, Mat4::from_rotation_z(PI));
+            return Some(m);
+        }
         Held::Rifle => {
             m.cuboid(i * Mat4::from_translation(Vec3::new(0.0, 0.06, 0.08)), Vec3::new(0.025, 0.035, 0.17), &dark); // receiver
             m.cuboid(Mat4::from_translation(Vec3::new(0.0, 0.055, 0.34)), Vec3::new(0.028, 0.032, 0.11), &poly); // handguard
@@ -337,11 +310,6 @@ pub fn weapon(kind: super::anim::Held) -> Option<Mesh> {
         Held::Pistol => {
             m.cuboid(Mat4::from_translation(Vec3::new(0.0, 0.045, 0.05)), Vec3::new(0.014, 0.018, 0.095), &dark);
             m.cuboid(Mat4::from_translation(Vec3::new(0.0, -0.01, 0.0)) * Mat4::from_rotation_x(-0.25), Vec3::new(0.014, 0.05, 0.02), &poly);
-        }
-        Held::Machete => {
-            m.cuboid(Mat4::from_translation(Vec3::new(0.0, 0.0, 0.0)), Vec3::new(0.014, 0.016, 0.065), &poly);
-            let blade = Paint::new(mat::METAL, [0.55, 0.56, 0.58]);
-            m.cuboid(Mat4::from_translation(Vec3::new(0.0, 0.01, 0.30)), Vec3::new(0.002, 0.024, 0.23), &blade);
         }
     }
     Some(m)

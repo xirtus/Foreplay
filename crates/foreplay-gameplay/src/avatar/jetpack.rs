@@ -15,7 +15,7 @@
 //! is for getting around a level fast, not for outrunning the wingsuit.
 
 use super::{Avatar, AvatarEvent, AvatarInput, Pressed};
-use crate::math::{approach_exp, flat, xz, G};
+use crate::math::{G, approach_exp, flat, xz};
 use crate::{AvatarMode, WorldQuery};
 use bevy_math::{Vec2, Vec3};
 
@@ -40,7 +40,15 @@ pub struct JetpackTuning {
 
 impl Default for JetpackTuning {
     fn default() -> Self {
-        Self { max_lift: 2.1 * G, strafe: 11.0, boost: 1.8, drag: 0.045, burn_time: 15.0, refill_time: 6.0, min_light: 0.12 }
+        Self {
+            max_lift: 2.1 * G,
+            strafe: 11.0,
+            boost: 1.8,
+            drag: 0.045,
+            burn_time: 15.0,
+            refill_time: 6.0,
+            min_light: 0.12,
+        }
     }
 }
 
@@ -56,7 +64,11 @@ pub struct Jetpack {
 
 impl Default for Jetpack {
     fn default() -> Self {
-        Self { tuning: JetpackTuning::default(), fuel: 1.0, throttle: 0.0 }
+        Self {
+            tuning: JetpackTuning::default(),
+            fuel: 1.0,
+            throttle: 0.0,
+        }
     }
 }
 
@@ -65,7 +77,13 @@ impl Avatar {
     pub(crate) fn can_light_jetpack(&self) -> bool {
         matches!(
             self.mode,
-            AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch | AvatarMode::Slide | AvatarMode::Air | AvatarMode::Wingsuit | AvatarMode::Parachute
+            AvatarMode::Walk
+                | AvatarMode::Sprint
+                | AvatarMode::Crouch
+                | AvatarMode::Slide
+                | AvatarMode::Air
+                | AvatarMode::Wingsuit
+                | AvatarMode::Parachute
         ) && self.jetpack.fuel >= self.jetpack.tuning.min_light
     }
 
@@ -91,7 +109,13 @@ impl Avatar {
         }
     }
 
-    pub(crate) fn step_jetpack(&mut self, inp: &AvatarInput, pr: Pressed, world: &dyn WorldQuery, dt: f32) {
+    pub(crate) fn step_jetpack(
+        &mut self,
+        inp: &AvatarInput,
+        pr: Pressed,
+        world: &dyn WorldQuery,
+        dt: f32,
+    ) {
         let jt = self.jetpack.tuning;
         if pr.jetpack {
             self.cut_jetpack(false);
@@ -109,7 +133,8 @@ impl Avatar {
         };
         let mv = inp.mv;
         let push = mv.length().min(1.0) * if inp.sprint { jt.boost } else { 1.0 };
-        self.jetpack.throttle = approach_exp(self.jetpack.throttle, throttle.max(push * 0.5), 14.0, dt);
+        self.jetpack.throttle =
+            approach_exp(self.jetpack.throttle, throttle.max(push * 0.5), 14.0, dt);
         let burn = (throttle + 0.35 * push).min(1.6) / jt.burn_time.max(0.1);
         self.jetpack.fuel = (self.jetpack.fuel - burn * dt).max(0.0);
         if self.jetpack.fuel <= 0.0 {
@@ -119,7 +144,11 @@ impl Avatar {
 
         let h = Vec3::new(mv.x, 0.0, mv.y) * jt.strafe * if inp.sprint { jt.boost } else { 1.0 };
         let sp = self.vel.length();
-        let drag = if sp > 1e-3 { -self.vel * (jt.drag * sp) } else { Vec3::ZERO };
+        let drag = if sp > 1e-3 {
+            -self.vel * (jt.drag * sp)
+        } else {
+            Vec3::ZERO
+        };
         let acc = Vec3::new(0.0, throttle * jt.max_lift - G, 0.0) + h + drag;
         self.vel += acc * dt;
         self.pos += self.vel * dt;
@@ -143,7 +172,11 @@ impl Avatar {
     /// Engine off: back to a fall (the wingsuit can be opened from there).
     fn cut_jetpack(&mut self, flamed_out: bool) {
         self.jetpack.throttle = 0.0;
-        self.emit(if flamed_out { AvatarEvent::JetpackEmpty } else { AvatarEvent::JetpackOff });
+        self.emit(if flamed_out {
+            AvatarEvent::JetpackEmpty
+        } else {
+            AvatarEvent::JetpackOff
+        });
         self.set_mode(AvatarMode::Air);
         self.grounded = false;
         self.peak_y = self.pos.y;
@@ -151,8 +184,13 @@ impl Avatar {
 
     fn jetpack_contacts(&mut self, world: &dyn WorldQuery) {
         let t = self.time;
-        if world.water_at(self.pos + Vec3::Y * 0.5, t).is_some_and(|w| w.height > self.pos.y + 0.6) {
-            self.emit(AvatarEvent::Splash { speed: self.vel.length() });
+        if world
+            .water_at(self.pos + Vec3::Y * 0.5, t)
+            .is_some_and(|w| w.height > self.pos.y + 0.6)
+        {
+            self.emit(AvatarEvent::Splash {
+                speed: self.vel.length(),
+            });
             self.vel *= 0.25;
             self.jetpack.throttle = 0.0;
             self.set_mode(AvatarMode::Swim);

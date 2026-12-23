@@ -458,9 +458,7 @@ impl InputTagRouter {
 
     /// Iterates over all active configs (base first, then overlays in deterministic handle order).
     pub fn iter_configs(&self) -> impl Iterator<Item = &InputTagConfig> {
-        self.base_config
-            .iter()
-            .chain(self.overlay_configs.values())
+        self.base_config.iter().chain(self.overlay_configs.values())
     }
 
     /// Resolves `input_action` across base + all active overlays and updates ability input buffers.
@@ -773,7 +771,10 @@ impl CameraModeSpec {
             },
             FeelSpecKnob {
                 key: format!("{prefix}.pivot_offset_y"),
-                intent: format!("Vertical eye/pivot height offset for camera mode `{}`", self.id),
+                intent: format!(
+                    "Vertical eye/pivot height offset for camera mode `{}`",
+                    self.id
+                ),
                 unit: "m".into(),
                 min: -2.0,
                 max: 6.0,
@@ -781,7 +782,10 @@ impl CameraModeSpec {
             },
             FeelSpecKnob {
                 key: format!("{prefix}.pivot_offset_z"),
-                intent: format!("Forward/backward pivot offset for camera mode `{}`", self.id),
+                intent: format!(
+                    "Forward/backward pivot offset for camera mode `{}`",
+                    self.id
+                ),
                 unit: "m".into(),
                 min: -3.0,
                 max: 3.0,
@@ -789,7 +793,10 @@ impl CameraModeSpec {
             },
             FeelSpecKnob {
                 key: format!("{prefix}.blend_time"),
-                intent: format!("Transition duration to full weight for camera mode `{}`", self.id),
+                intent: format!(
+                    "Transition duration to full weight for camera mode `{}`",
+                    self.id
+                ),
                 unit: "s".into(),
                 min: 0.0,
                 max: 3.0,
@@ -1050,9 +1057,13 @@ impl CameraModeStack {
     /// bottom layer instead of the top layer.
     #[must_use]
     pub fn top_blend_info(&self) -> Option<(f32, &GameplayTag, &str)> {
-        self.layers
-            .first()
-            .map(|top| (top.blend_weight, &top.spec.camera_type_tag, top.spec.id.as_str()))
+        self.layers.first().map(|top| {
+            (
+                top.blend_weight,
+                &top.spec.camera_type_tag,
+                top.spec.id.as_str(),
+            )
+        })
     }
 
     /// Exports [`FeelSpecKnob`] definitions for every layer currently in the stack.
@@ -1320,7 +1331,10 @@ impl GrantedAbilitySetRegistry {
     /// Returns all currently granted abilities across active ability sets.
     #[must_use]
     pub fn all_abilities(&self) -> Vec<&AbilityGrantSpec> {
-        self.sets.values().flat_map(|s| s.abilities.iter()).collect()
+        self.sets
+            .values()
+            .flat_map(|s| s.abilities.iter())
+            .collect()
     }
 
     /// Returns `true` if an ability with `ability_id` is currently granted.
@@ -1964,9 +1978,7 @@ fn apply_action_to_world(
                 cam_cat.modes.insert(handle, mode.clone());
             }
             let mut pushed_entity_bits = Vec::new();
-            if *push_immediately
-                && let Some(class_name) = target_class
-            {
+            if *push_immediately && let Some(class_name) = target_class {
                 let entities = find_matching_entities(world, class_name, entity_filter);
                 for entity in entities {
                     let mut e_mut = world.entity_mut(entity);
@@ -2063,55 +2075,65 @@ mod tests {
         let mut reg = GameFeatureRegistry::new();
 
         let mut shooter_core = GameFeaturePlugin::new("ShooterCore", "1.0.0");
-        shooter_core.actions.push(GameFeatureAction::InjectComponents {
-            target_class: "LyraCharacter".into(),
-            components: vec![InjectedComponentSpec {
-                component_type: "ShooterWeaponState".into(),
-                properties: BTreeMap::from([("max_slots".into(), IrValue::I64(3))]),
-            }],
-        });
-        shooter_core.actions.push(GameFeatureAction::GrantAbilitySet {
-            target_class: "LyraCharacter".into(),
-            ability_set: AbilitySetSpec {
-                id: "AS_ShooterCore".into(),
-                abilities: vec![
-                    AbilityGrantSpec {
-                        ability_id: "GA_WeaponFire".into(),
-                        level: 1,
-                        input_tag: Some(GameplayTag::new("InputTag.Weapon.Fire")),
-                        activation_policy: AbilityActivationPolicy::WhileInputActive,
-                    },
-                    AbilityGrantSpec {
-                        ability_id: "GA_ADS".into(),
-                        level: 1,
-                        input_tag: Some(GameplayTag::new("InputTag.Weapon.ADS")),
-                        activation_policy: AbilityActivationPolicy::WhileInputActive,
-                    },
-                ],
-                effects: vec![],
-                attribute_sets: vec![AttributeSetGrantSpec {
-                    attribute_set_id: "LyraCombatSet".into(),
-                    initial_values: BTreeMap::from([("BaseDamage".into(), 25.0)]),
+        shooter_core
+            .actions
+            .push(GameFeatureAction::InjectComponents {
+                target_class: "LyraCharacter".into(),
+                components: vec![InjectedComponentSpec {
+                    component_type: "ShooterWeaponState".into(),
+                    properties: BTreeMap::from([("max_slots".into(), IrValue::I64(3))]),
                 }],
-            },
-        });
-        shooter_core.actions.push(GameFeatureAction::BindInputTagConfig {
-            target_class: "LyraCharacter".into(),
-            input_config: InputTagConfig::new("InputData_ShooterCore")
-                .with_ability("IA_Weapon_Fire", "InputTag.Weapon.Fire")
-                .with_ability("IA_ADS", "InputTag.Weapon.ADS"),
-        });
-        shooter_core.actions.push(GameFeatureAction::RegisterWidgetLayout {
-            layer_tag: GameplayTag::new("UI.Layer.Game"),
-            slot_tag: Some(GameplayTag::new("HUD.Slot.Reticle")),
-            widget_id: "W_ShooterReticle".into(),
-            z_order: 10,
-        });
-        shooter_core.actions.push(GameFeatureAction::RegisterCameraMode {
-            target_class: Some("LyraCharacter".into()),
-            mode: CameraModeSpec::third_person_default(),
-            push_immediately: true,
-        });
+            });
+        shooter_core
+            .actions
+            .push(GameFeatureAction::GrantAbilitySet {
+                target_class: "LyraCharacter".into(),
+                ability_set: AbilitySetSpec {
+                    id: "AS_ShooterCore".into(),
+                    abilities: vec![
+                        AbilityGrantSpec {
+                            ability_id: "GA_WeaponFire".into(),
+                            level: 1,
+                            input_tag: Some(GameplayTag::new("InputTag.Weapon.Fire")),
+                            activation_policy: AbilityActivationPolicy::WhileInputActive,
+                        },
+                        AbilityGrantSpec {
+                            ability_id: "GA_ADS".into(),
+                            level: 1,
+                            input_tag: Some(GameplayTag::new("InputTag.Weapon.ADS")),
+                            activation_policy: AbilityActivationPolicy::WhileInputActive,
+                        },
+                    ],
+                    effects: vec![],
+                    attribute_sets: vec![AttributeSetGrantSpec {
+                        attribute_set_id: "LyraCombatSet".into(),
+                        initial_values: BTreeMap::from([("BaseDamage".into(), 25.0)]),
+                    }],
+                },
+            });
+        shooter_core
+            .actions
+            .push(GameFeatureAction::BindInputTagConfig {
+                target_class: "LyraCharacter".into(),
+                input_config: InputTagConfig::new("InputData_ShooterCore")
+                    .with_ability("IA_Weapon_Fire", "InputTag.Weapon.Fire")
+                    .with_ability("IA_ADS", "InputTag.Weapon.ADS"),
+            });
+        shooter_core
+            .actions
+            .push(GameFeatureAction::RegisterWidgetLayout {
+                layer_tag: GameplayTag::new("UI.Layer.Game"),
+                slot_tag: Some(GameplayTag::new("HUD.Slot.Reticle")),
+                widget_id: "W_ShooterReticle".into(),
+                z_order: 10,
+            });
+        shooter_core
+            .actions
+            .push(GameFeatureAction::RegisterCameraMode {
+                target_class: Some("LyraCharacter".into()),
+                mode: CameraModeSpec::third_person_default(),
+                push_immediately: true,
+            });
 
         let mut shooter_explorer = GameFeaturePlugin::new("ShooterExplorer", "1.0.0");
         shooter_explorer.dependencies = vec!["ShooterCore".into()];
@@ -2194,17 +2216,13 @@ mod tests {
             1
         );
 
-        let ui_reg = world
-            .resource::<ExperienceUiRegistry>();
+        let ui_reg = world.resource::<ExperienceUiRegistry>();
         assert!(ui_reg.contains_widget("W_ShooterReticle"));
         assert!(ui_reg.contains_widget("W_ExplorerMap"));
 
         let cam_stack = world.get::<CameraModeStack>(hero).expect("camera stack");
         assert_eq!(cam_stack.len(), 1);
-        assert_eq!(
-            cam_stack.top_blend_info().unwrap().2,
-            "CM_ThirdPerson"
-        );
+        assert_eq!(cam_stack.top_blend_info().unwrap().2, "CM_ThirdPerson");
 
         // Late-spawned pawn receives active experience actions too!
         let hero2 = world
@@ -2266,7 +2284,9 @@ mod tests {
         // Double deactivation is deterministically rejected.
         assert_eq!(
             manager.deactivate_experience(&receipt, &mut world),
-            Err(ExperienceError::ReceiptAlreadyDeactivated(receipt.receipt_id))
+            Err(ExperienceError::ReceiptAlreadyDeactivated(
+                receipt.receipt_id
+            ))
         );
     }
 
@@ -2274,12 +2294,14 @@ mod tests {
     fn shared_plugin_refcounting_and_validation_prevent_leaks_and_partial_corruption() {
         let mut reg = GameFeatureRegistry::new();
         let mut plugin_a = GameFeaturePlugin::new("PluginA", "1.0.0");
-        plugin_a.actions.push(GameFeatureAction::RegisterWidgetLayout {
-            layer_tag: GameplayTag::new("UI.Layer.Game"),
-            slot_tag: None,
-            widget_id: "W_SharedHUD".into(),
-            z_order: 1,
-        });
+        plugin_a
+            .actions
+            .push(GameFeatureAction::RegisterWidgetLayout {
+                layer_tag: GameplayTag::new("UI.Layer.Game"),
+                slot_tag: None,
+                widget_id: "W_SharedHUD".into(),
+                z_order: 1,
+            });
         let mut plugin_b = GameFeaturePlugin::new("PluginB", "1.0.0");
         plugin_b.dependencies = vec!["PluginA".into()];
 
@@ -2292,12 +2314,14 @@ mod tests {
         exp2.game_features_to_enable = vec!["PluginB".into()];
         let mut bad_exp = ExperienceDefinition::new("BadExp", "Broken Experience");
         bad_exp.game_features_to_enable = vec!["PluginA".into()];
-        bad_exp.actions.push(GameFeatureAction::RegisterWidgetLayout {
-            layer_tag: GameplayTag::new(""),
-            slot_tag: None,
-            widget_id: "".into(),
-            z_order: 0,
-        });
+        bad_exp
+            .actions
+            .push(GameFeatureAction::RegisterWidgetLayout {
+                layer_tag: GameplayTag::new(""),
+                slot_tag: None,
+                widget_id: "".into(),
+                z_order: 0,
+            });
 
         reg.register_experience(exp1);
         reg.register_experience(exp2);
@@ -2393,7 +2417,10 @@ mod tests {
         let native_events = router.dispatch_input_action("IA_Move", InputTriggerPhase::Held);
         assert_eq!(native_events.len(), 1);
         assert_eq!(native_events[0].kind, InputActionKind::Native);
-        assert_eq!(native_events[0].target_tag, GameplayTag::new("InputTag.Move"));
+        assert_eq!(
+            native_events[0].target_tag,
+            GameplayTag::new("InputTag.Move")
+        );
 
         let abilities = vec![
             AbilityGrantSpec {
@@ -2499,9 +2526,21 @@ mod tests {
         stack.push_mode(death);
 
         let knobs = stack.to_feel_spec_knobs();
-        assert!(knobs.iter().any(|k| k.key == "experience.camera.death_orbit.fov_deg"));
-        assert!(knobs.iter().any(|k| k.key == "experience.camera.top_down_arena.arm_length"));
-        assert!(knobs.iter().any(|k| k.key == "experience.camera.third_person_offset.blend_time"));
+        assert!(
+            knobs
+                .iter()
+                .any(|k| k.key == "experience.camera.death_orbit.fov_deg")
+        );
+        assert!(
+            knobs
+                .iter()
+                .any(|k| k.key == "experience.camera.top_down_arena.arm_length")
+        );
+        assert!(
+            knobs
+                .iter()
+                .any(|k| k.key == "experience.camera.third_person_offset.blend_time")
+        );
 
         // Stepping full duration culls all occluded lower layers.
         let v_death = stack.evaluate(1.0);
@@ -2606,6 +2645,10 @@ mod tests {
         let manager = build_shooter_core_and_explorer_manager();
         let exp = manager.registry.experience("B_ShooterExplorer").unwrap();
         let knobs = exp.to_feel_spec_knobs();
-        assert!(knobs.iter().any(|k| k.key == "experience.camera.third_person_offset.fov_deg"));
+        assert!(
+            knobs
+                .iter()
+                .any(|k| k.key == "experience.camera.third_person_offset.fov_deg")
+        );
     }
 }

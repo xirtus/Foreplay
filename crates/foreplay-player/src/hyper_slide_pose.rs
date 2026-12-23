@@ -114,8 +114,8 @@ fn sliding_native_pose_windows() -> Result<(), String> {
 #[ignore = "requires the mounted movement context and LI_Locomotion"]
 fn sliding_and_grabbing_use_the_desktop_keyboard() -> Result<(), String> {
     use crate::hyper_keys::Keys;
-    use foreplay_physics::expedition::Mode;
     use KeyCode::*;
+    use foreplay_physics::expedition::Mode;
     use foreplay_player::hyper::{
         Project,
         session::{Campaign, catch_tour, sliding_tour},

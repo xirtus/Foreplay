@@ -1,23 +1,248 @@
 //! `foreplay-polyamour` — Native Blender / SexOS Polyamour 3D modeling, HalfEdgeMesh,
 //! modifier stack, `.blend`/glTF/OBJ/STL/PLY I/O, `polyops 1` scripting, and SAH BVH AgX path tracer.
 
+pub mod arbor_geometry;
+pub mod bevel;
+pub mod building_mesh;
+pub mod building_model;
+pub mod building_openings;
+pub mod brickwork;
+pub mod building_pieces;
+pub mod building_roof;
+pub mod building_shell;
+#[cfg(test)]
+mod building_tests;
+pub mod building_trim;
+pub mod cage_bake;
+pub mod classical;
+pub mod classical_column;
+pub mod classical_run;
+#[cfg(test)]
+mod classical_tests;
+pub mod classical_wall;
+pub mod city_arc;
+pub mod city_berlin;
+pub mod city_crystal_palace;
+pub mod city_dresden;
+pub mod city_eiffel;
+pub mod city_london;
+pub mod city_paris;
+pub mod city_reichstag;
+pub mod city_tower_bridge;
+pub mod city_street;
+pub mod constraint_graph;
+pub mod convex_decompose;
+pub mod convex_hull;
+pub mod curve_animate;
+pub mod demolish;
+pub mod dome_kit;
+pub mod dome_landmarks;
+pub mod dromedary;
+#[cfg(test)]
+mod dome_tests;
+pub mod extrude;
+pub mod fhda_interface;
+pub mod fracture_asset;
+pub mod fracture_levels;
+pub mod geo_carry;
+pub mod geo_detail;
+mod geo_fingerprint;
+pub mod giza_carve;
+pub mod giza_khafre;
+pub mod giza_khufu;
+pub mod giza_plateau;
+pub mod giza_pyramid;
+pub mod giza_sphinx;
+pub mod glue_spread;
+pub mod instance_attrs;
+pub mod fair_administration_frame;
+pub mod fair_agriculture_frame;
+pub mod fair_basin_frame;
+pub mod fair_court_administration;
+pub mod fair_court_agriculture;
+pub mod fair_court_basin;
+pub mod fair_court_halls;
+pub mod fair_court_kit;
+pub mod fair_court_of_honor;
+pub mod fair_court_peristyle;
+pub mod fair_ferris_wheel;
+pub mod fair_frame;
+pub mod fair_landmarks;
+pub mod fair_machinery_frame;
+pub mod fair_manufactures_frame;
+pub mod fair_peristyle_frame;
+pub mod fair_pieces;
+pub mod fair_palace_capital;
+pub mod fair_palace_colonnade;
+pub mod fair_palace_dome;
+pub mod fair_palace_figures;
+pub mod fair_palace_of_fine_arts;
+pub mod fair_palace_ornament;
+pub mod gothic;
+pub mod gothic_landmarks;
+#[cfg(test)]
+mod gothic_tests;
+pub mod iron_glass;
+pub mod iron_glass_landmarks;
+pub mod sf_civic;
+pub mod sf_fair_landmarks;
+pub mod sf_victorian;
+pub mod suspension_bridge;
+#[cfg(test)]
+mod iron_glass_tests;
 pub mod io;
+pub mod kinefx;
+pub mod kinefx_retarget;
+pub mod knotwork;
+pub mod live_bakers;
 pub mod live_link;
 pub mod mesh;
+pub mod mosque_kit;
+pub mod mosque_ottoman;
+pub mod mosque_persian;
 pub mod mesh_slicer;
 pub mod modifiers;
+mod nearest_tree;
+pub mod never_flat;
+pub mod offset_events;
 pub mod ops;
 pub mod pathtracer;
+pub mod persona_bridge;
+mod phase_clock;
 pub mod polyops;
+pub mod pose_corrective;
 pub mod primitives;
 pub mod qem_impostor_baker;
+pub mod rainline_link;
+pub mod remesh;
+pub mod rock_authoring;
+pub mod scatter;
 pub mod scene_cow;
 pub mod sculpt_rig;
+pub mod sdf_brick_kernels;
+pub mod sdf_morph;
+pub mod section_loom;
 pub mod selection_raycast;
 pub mod selectors;
 pub mod semantic_tags;
+pub mod solid_boolean;
+pub mod sop_attr_ops;
+pub mod sop_blend;
+pub mod sop_cleanup;
+pub mod sop_cut;
+pub mod sop_dag;
+pub mod sop_foreach;
+#[cfg(test)]
+mod sop_foreach_tests;
+pub mod sop_instance_copy;
+#[cfg(test)]
+mod sop_integrity_tests;
+pub mod sop_kit;
+pub mod sop_layout_ops;
+pub mod sop_manifest;
+pub mod sop_match_size;
+pub mod sop_modeling;
+pub mod sop_normals;
+pub mod sop_topology_ops;
+pub mod sop_trace;
+pub mod sparse_sdf;
+#[cfg(test)]
+mod speed_tests;
+pub mod surface_walk;
+pub mod take_apart;
+pub mod terrain_pick;
+pub mod topo_delta;
+pub mod uv_atlas;
+pub mod uv_autoseam;
+pub mod uv_chain;
+#[cfg(test)]
+mod uv_chain_tests;
+mod uv_isometric;
+pub mod uv_layout;
+pub mod uv_quality;
+mod uv_raster_pack;
+pub mod uv_seams;
+pub mod vdb_mesh;
+pub mod vellum_authoring;
+pub mod landmark_far;
+pub mod landmark_set;
+pub mod roman_arch;
+pub mod roman_landmarks;
+#[cfg(test)]
+mod roman_tests;
+pub mod skyline_chrysler;
+pub mod skyline_empire;
+pub mod skyline_guggenheim;
+pub mod skyline_kit;
+pub mod skyline_rockefeller;
+pub mod skyline_seagram;
+pub mod skyline_sfmoma;
+pub mod skyline_street;
+pub mod skyline_transamerica;
+pub mod temple;
+pub mod weather;
+pub mod white_house;
+pub mod handmade_kit;
+pub mod woods_cabin;
+pub mod caravan_tent;
+pub mod cloth_hang;
+pub mod moorish_arch;
+pub mod morocco_kasbah;
+pub mod morocco_mosque;
+pub mod morocco_riad;
+pub mod wall_layup;
+pub mod us_stone;
+pub mod dc_washington_monument;
+pub mod dc_lincoln_memorial;
+pub mod nyc_liberty_figure;
+pub mod nyc_statue_of_liberty;
+mod nyc_structure;
+pub mod nyc_city_hall;
+mod nyc_city_rooms;
+pub mod nyc_commerce;
+pub mod nyc_concourse;
+pub mod nyc_grand_central;
+pub mod nyc_star_chart;
+pub mod nyc_facade;
+pub mod nyc_federal_hall;
+mod nyc_federal_rooms;
+pub mod nyc_figures;
+pub mod nyc_library;
+mod nyc_library_rooms;
+mod nyc_reading_room;
+pub mod nyc_masonry;
+pub mod nyc_brooklyn_bridge;
+pub mod dc_lincoln_statue;
+pub mod dc_capitol;
+pub mod dc_jefferson_memorial;
+pub mod dc_supreme_court;
+pub mod us_landmarks;
+pub mod signwriting;
+pub mod us_letters;
+pub mod winding;
+#[cfg(test)]
+mod wrangle_core_tests;
+pub mod secret_tomb;
+pub mod tomb_goods;
+pub mod worn_stone;
+pub mod wrangle_exec;
+pub mod wrangle_geo;
+pub mod wrangle_math;
+pub mod wall_relief;
+pub mod carved_wall;
+pub mod building_contacts;
+pub mod building_seal;
+pub mod ivy;
+pub mod touch_index;
+pub mod stained_glass;
+pub mod stone_bridge;
+pub mod wrangle_vm;
 
+pub use arbor_geometry::*;
+pub use geo_detail::*;
 pub use io::*;
+pub use kinefx::*;
+pub use live_bakers::*;
 pub use live_link::*;
 pub use mesh::*;
 pub use mesh_slicer::*;
@@ -27,11 +252,16 @@ pub use pathtracer::*;
 pub use polyops::*;
 pub use primitives::*;
 pub use qem_impostor_baker::*;
+pub use rainline_link::*;
 pub use scene_cow::*;
 pub use sculpt_rig::*;
 pub use selection_raycast::*;
 pub use selectors::*;
 pub use semantic_tags::*;
+pub use sop_dag::*;
+pub use sparse_sdf::*;
+pub use uv_atlas::*;
+pub use wrangle_vm::*;
 
 /// Version of the `polyops` text command protocol.
 pub const POLYOPS_VERSION: u32 = 1;
@@ -89,7 +319,10 @@ mod tests {
         let he = HalfEdgeMesh::from_polymesh(&cube);
 
         assert!(he.is_manifold(), "cube must be a 2-manifold surface");
-        assert!(he.boundary_edges().is_empty(), "closed cube has no boundary edges");
+        assert!(
+            he.boundary_edges().is_empty(),
+            "closed cube has no boundary edges"
+        );
 
         // Vertex 0 neighbors in cube (connected to 3 other vertices)
         let neighbors = he.vertex_neighbors(0);
@@ -97,7 +330,11 @@ mod tests {
 
         // Quad edge loop
         let loop_edges = he.edge_loop([4, 5]);
-        assert_eq!(loop_edges.len(), 4, "cube quad edge loop must contain 4 edges");
+        assert_eq!(
+            loop_edges.len(),
+            4,
+            "cube quad edge loop must contain 4 edges"
+        );
 
         // Face areas
         let areas = he.face_areas();
@@ -139,12 +376,30 @@ mod tests {
 
         let union_mesh = boolean_csg(&a, &b, BooleanOp::Union);
         assert!(!union_mesh.faces.is_empty());
+        let he_u = HalfEdgeMesh::from_polymesh(&union_mesh);
+        assert!(he_u.is_manifold(), "CSG Union must be 2-manifold");
+        assert!(
+            he_u.boundary_edges().is_empty(),
+            "CSG Union must be watertight"
+        );
 
         let diff_mesh = boolean_csg(&a, &b, BooleanOp::Difference);
         assert!(!diff_mesh.faces.is_empty());
+        let he_d = HalfEdgeMesh::from_polymesh(&diff_mesh);
+        assert!(he_d.is_manifold(), "CSG Difference must be 2-manifold");
+        assert!(
+            he_d.boundary_edges().is_empty(),
+            "CSG Difference must be watertight"
+        );
 
         let isect_mesh = boolean_csg(&a, &b, BooleanOp::Intersect);
         assert!(!isect_mesh.faces.is_empty());
+        let he_i = HalfEdgeMesh::from_polymesh(&isect_mesh);
+        assert!(he_i.is_manifold(), "CSG Intersect must be 2-manifold");
+        assert!(
+            he_i.boundary_edges().is_empty(),
+            "CSG Intersect must be watertight"
+        );
     }
 
     #[test]
@@ -334,7 +589,10 @@ mod tests {
 
         // Render pass 2 (must be 100% bit-exact identical)
         let pixels2 = bake_pathtraced_rgba8(&tri_mesh, &config);
-        assert_eq!(pixels1, pixels2, "Deterministic path tracer must produce bit-exact output");
+        assert_eq!(
+            pixels1, pixels2,
+            "Deterministic path tracer must produce bit-exact output"
+        );
 
         // Verify alpha channel is fully opaque
         for i in 0..(16 * 16) {
@@ -619,13 +877,31 @@ mod tests {
         ];
 
         // Box selecting positive quadrant: X in [0.0, 2.0], Y in [0.0, 2.0]
-        let sel_v = box_select_ndc(&cube, identity, [0.0, 0.0], [2.0, 2.0], SubObjectMode::Vertex);
+        let sel_v = box_select_ndc(
+            &cube,
+            identity,
+            [0.0, 0.0],
+            [2.0, 2.0],
+            SubObjectMode::Vertex,
+        );
         assert!(!sel_v.vertices.is_empty());
 
-        let sel_e = box_select_ndc(&cube, identity, [-2.0, -2.0], [2.0, 2.0], SubObjectMode::Edge);
+        let sel_e = box_select_ndc(
+            &cube,
+            identity,
+            [-2.0, -2.0],
+            [2.0, 2.0],
+            SubObjectMode::Edge,
+        );
         assert!(!sel_e.edges.is_empty());
 
-        let sel_f = box_select_ndc(&cube, identity, [-2.0, -2.0], [2.0, 2.0], SubObjectMode::Face);
+        let sel_f = box_select_ndc(
+            &cube,
+            identity,
+            [-2.0, -2.0],
+            [2.0, 2.0],
+            SubObjectMode::Face,
+        );
         assert_eq!(sel_f.faces.len(), 6);
     }
 
@@ -661,21 +937,47 @@ mod tests {
     #[test]
     fn polyops_v2_transcript_emit_and_parse_roundtrip() {
         let steps = vec![
-            PolyOpStep::SelectVertex { indices: vec![0, 1, 2] },
-            PolyOpStep::SelectEdge { edges: vec![[0, 1], [2, 3]] },
-            PolyOpStep::SelectFace { indices: vec![1, 2] },
+            PolyOpStep::SelectVertex {
+                indices: vec![0, 1, 2],
+            },
+            PolyOpStep::SelectEdge {
+                edges: vec![[0, 1], [2, 3]],
+            },
+            PolyOpStep::SelectFace {
+                indices: vec![1, 2],
+            },
             PolyOpStep::SelectLoop { edge: [0, 1] },
-            PolyOpStep::ExtrudeFaces { face_indices: vec![2], distance: 1.5 },
-            PolyOpStep::InsetFaces { face_indices: vec![0], thickness: 0.2, depth: 0.1 },
-            PolyOpStep::BevelEdges { edges: vec![[0, 1]], offset: 0.05, segments: 2 },
-            PolyOpStep::LoopCut { axis: 0, factor: 0.5 },
+            PolyOpStep::ExtrudeFaces {
+                face_indices: vec![2],
+                distance: 1.5,
+            },
+            PolyOpStep::InsetFaces {
+                face_indices: vec![0],
+                thickness: 0.2,
+                depth: 0.1,
+            },
+            PolyOpStep::BevelEdges {
+                edges: vec![[0, 1]],
+                offset: 0.05,
+                segments: 2,
+            },
+            PolyOpStep::LoopCut {
+                axis: 0,
+                factor: 0.5,
+            },
             PolyOpStep::TranslateProportional {
                 translation: [0.0, 1.0, 0.0],
                 radius: 2.0,
                 falloff: ProportionalFalloff::Smooth,
             },
-            PolyOpStep::TagEdge { edge: [0, 1], tag: "grind_edge".into() },
-            PolyOpStep::TagFace { face_index: 2, tag: "collision_convex".into() },
+            PolyOpStep::TagEdge {
+                edge: [0, 1],
+                tag: "grind_edge".into(),
+            },
+            PolyOpStep::TagFace {
+                face_index: 2,
+                tag: "collision_convex".into(),
+            },
             PolyOpStep::ClearSelection,
         ];
 
@@ -692,9 +994,18 @@ mod tests {
         let mut attrs = PolyamourSemanticAttributes::new();
 
         let steps = vec![
-            PolyOpStep::ExtrudeFaces { face_indices: vec![2], distance: 1.0 },
-            PolyOpStep::TagEdge { edge: [0, 1], tag: "grind_edge".into() },
-            PolyOpStep::TagFace { face_index: 0, tag: "collision_convex".into() },
+            PolyOpStep::ExtrudeFaces {
+                face_indices: vec![2],
+                distance: 1.0,
+            },
+            PolyOpStep::TagEdge {
+                edge: [0, 1],
+                tag: "grind_edge".into(),
+            },
+            PolyOpStep::TagFace {
+                face_index: 0,
+                tag: "collision_convex".into(),
+            },
         ];
 
         replay_polyops_v2(&mut cube, &mut attrs, &steps).expect("replay steps");
@@ -798,7 +1109,10 @@ mod tests {
                 let b = &bundle.uv2_islands[j];
                 let overlap_x = a.min_uv[0] < b.max_uv[0] && a.max_uv[0] > b.min_uv[0];
                 let overlap_y = a.min_uv[1] < b.max_uv[1] && a.max_uv[1] > b.min_uv[1];
-                assert!(!(overlap_x && overlap_y), "Island {i} and {j} must not overlap in UV2 atlas");
+                assert!(
+                    !(overlap_x && overlap_y),
+                    "Island {i} and {j} must not overlap in UV2 atlas"
+                );
             }
         }
     }
@@ -818,7 +1132,11 @@ mod tests {
             stroke_delta: Some(Vec3::new(0.0, 1.5, 0.0)),
         };
         apply_sculpt_stroke(&mut grid, &grab);
-        let center_v = grid.positions.iter().find(|p| p.x.abs() < 0.1 && p.z.abs() < 0.1).unwrap();
+        let center_v = grid
+            .positions
+            .iter()
+            .find(|p| p.x.abs() < 0.1 && p.z.abs() < 0.1)
+            .unwrap();
         assert!(center_v.y > 0.5);
 
         // 2. Inflate brush
@@ -885,8 +1203,18 @@ mod tests {
     fn sculpt_rig_auto_heat_bone_weights_smooth_normalization() {
         let cylinder = primitive_cylinder(1.0, 4.0, 8);
         let bones = vec![
-            RigBoneSegment::new("Spine", Vec3::new(0.0, -2.0, 0.0), Vec3::new(0.0, 0.0, 0.0), 1.5),
-            RigBoneSegment::new("Head", Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 2.0, 0.0), 1.5),
+            RigBoneSegment::new(
+                "Spine",
+                Vec3::new(0.0, -2.0, 0.0),
+                Vec3::new(0.0, 0.0, 0.0),
+                1.5,
+            ),
+            RigBoneSegment::new(
+                "Head",
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(0.0, 2.0, 0.0),
+                1.5,
+            ),
         ];
 
         let weights = compute_heat_bone_weights(&cylinder, &bones);
@@ -899,7 +1227,10 @@ mod tests {
                 "Vertex {v_idx} bone weight sum {sum} must be 1.0"
             );
             for (b_i, &w) in influence.weights.iter().enumerate() {
-                assert!(!w.is_nan(), "Vertex {v_idx} bone {b_i} weight must not be NaN");
+                assert!(
+                    !w.is_nan(),
+                    "Vertex {v_idx} bone {b_i} weight must not be NaN"
+                );
                 assert!((0.0..=1.0).contains(&w));
             }
         }
@@ -909,9 +1240,12 @@ mod tests {
     fn sculpt_rig_degenerate_bone_heat_weights_safety() {
         let cube = primitive_cube(2.0);
         // Degenerate zero-length bone: head == tail
-        let bones = vec![
-            RigBoneSegment::new("PointBone", Vec3::ZERO, Vec3::ZERO, 0.0),
-        ];
+        let bones = vec![RigBoneSegment::new(
+            "PointBone",
+            Vec3::ZERO,
+            Vec3::ZERO,
+            0.0,
+        )];
 
         let weights = compute_heat_bone_weights(&cube, &bones);
         assert_eq!(weights.len(), cube.positions.len());

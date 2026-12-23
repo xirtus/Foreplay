@@ -280,9 +280,18 @@ struct AncestorTransform {
 /// One cooked joint channel at uniform `fps` ticks.
 #[derive(Clone, Debug)]
 enum CookedTrack {
-    Translation { joint: usize, keys: Vec<(u32, Vec3)> },
-    Rotation { joint: usize, keys: Vec<(u32, Quat)> },
-    Scale { joint: usize, keys: Vec<(u32, Vec3)> },
+    Translation {
+        joint: usize,
+        keys: Vec<(u32, Vec3)>,
+    },
+    Rotation {
+        joint: usize,
+        keys: Vec<(u32, Quat)>,
+    },
+    Scale {
+        joint: usize,
+        keys: Vec<(u32, Vec3)>,
+    },
 }
 
 /// Complete cooked clip ready for `FPMOUNT1` `.fpclip` + `FPPOSE01` `.fpclip.fp` serialization.
@@ -313,24 +322,78 @@ pub fn crc32_ieee(bytes: &[u8]) -> u32 {
         }
         t
     };
-    !bytes
-        .iter()
-        .fold(!0_u32, |acc, &b| (acc >> 8) ^ TABLE[((acc as u8) ^ b) as usize])
+    !bytes.iter().fold(!0_u32, |acc, &b| {
+        (acc >> 8) ^ TABLE[((acc as u8) ^ b) as usize]
+    })
 }
 
 /// Computes the FIPS 180-4 SHA-256 digest of `data` using pure safe Rust.
 #[must_use]
 pub fn sha256_bytes(data: &[u8]) -> [u8; 32] {
     const K: [u32; 64] = [
-        0x428a_2f98, 0x7137_4491, 0xb5c0_fbcf, 0xe9b5_dba5, 0x3956_c25b, 0x59f1_11f1, 0x923f_82a4,
-        0xab1c_5ed5, 0xd807_aa98, 0x1283_5b01, 0x2431_85be, 0x550c_7dc3, 0x72be_5d74, 0x80de_b1fe,
-        0x9bdc_06a7, 0xc19b_f174, 0xe49b_69c1, 0xefbe_4786, 0x0fc1_9dc6, 0x240c_a1cc, 0x2de9_2c6f,
-        0x4a74_84aa, 0x5cb0_a9dc, 0x76f9_88da, 0x983e_5152, 0xa831_c66d, 0xb003_27c8, 0xbf59_7fc7,
-        0xc6e0_0bf3, 0xd5a7_9147, 0x06ca_6351, 0x1429_2967, 0x27b7_0a85, 0x2e1b_2138, 0x4d2c_6dfc,
-        0x5338_0d13, 0x650a_7354, 0x766a_0abb, 0x81c2_c92e, 0x9272_2c85, 0xa2bf_e8a1, 0xa81a_664b,
-        0xc24b_8b70, 0xc76c_51a3, 0xd192_e819, 0xd699_0624, 0xf40e_3585, 0x106a_a070, 0x19a4_c116,
-        0x1e37_6c08, 0x2748_774c, 0x34b0_bcb5, 0x391c_0cb3, 0x4ed8_aa4a, 0x5b9c_ca4f, 0x682e_6ff3,
-        0x748f_82ee, 0x78a5_636f, 0x84c8_7814, 0x8cc7_0208, 0x90be_fffa, 0xa450_6ceb, 0xbef9_a3f7,
+        0x428a_2f98,
+        0x7137_4491,
+        0xb5c0_fbcf,
+        0xe9b5_dba5,
+        0x3956_c25b,
+        0x59f1_11f1,
+        0x923f_82a4,
+        0xab1c_5ed5,
+        0xd807_aa98,
+        0x1283_5b01,
+        0x2431_85be,
+        0x550c_7dc3,
+        0x72be_5d74,
+        0x80de_b1fe,
+        0x9bdc_06a7,
+        0xc19b_f174,
+        0xe49b_69c1,
+        0xefbe_4786,
+        0x0fc1_9dc6,
+        0x240c_a1cc,
+        0x2de9_2c6f,
+        0x4a74_84aa,
+        0x5cb0_a9dc,
+        0x76f9_88da,
+        0x983e_5152,
+        0xa831_c66d,
+        0xb003_27c8,
+        0xbf59_7fc7,
+        0xc6e0_0bf3,
+        0xd5a7_9147,
+        0x06ca_6351,
+        0x1429_2967,
+        0x27b7_0a85,
+        0x2e1b_2138,
+        0x4d2c_6dfc,
+        0x5338_0d13,
+        0x650a_7354,
+        0x766a_0abb,
+        0x81c2_c92e,
+        0x9272_2c85,
+        0xa2bf_e8a1,
+        0xa81a_664b,
+        0xc24b_8b70,
+        0xc76c_51a3,
+        0xd192_e819,
+        0xd699_0624,
+        0xf40e_3585,
+        0x106a_a070,
+        0x19a4_c116,
+        0x1e37_6c08,
+        0x2748_774c,
+        0x34b0_bcb5,
+        0x391c_0cb3,
+        0x4ed8_aa4a,
+        0x5b9c_ca4f,
+        0x682e_6ff3,
+        0x748f_82ee,
+        0x78a5_636f,
+        0x84c8_7814,
+        0x8cc7_0208,
+        0x90be_fffa,
+        0xa450_6ceb,
+        0xbef9_a3f7,
         0xc671_78f2,
     ];
 
@@ -511,7 +574,11 @@ pub fn decode_joint_trs(t: [f32; 10]) -> Result<Mat4, FernbankCookError> {
 /// for `FPSKIN01`) such that the `u16` weights sum to **exact `65535`** (`hyper_actor.rs`
 /// invariant) and every joint index is `< joint_count`.
 #[must_use]
-pub fn pack_skin_weights_65535(joints: [u16; 4], weights: [f32; 4], joint_count: usize) -> [u32; 8] {
+pub fn pack_skin_weights_65535(
+    joints: [u16; 4],
+    weights: [f32; 4],
+    joint_count: usize,
+) -> [u32; 8] {
     let mut clean_w = [0.0f64; 4];
     let mut clean_j = [0u16; 4];
     let mut sum = 0.0f64;
@@ -783,7 +850,9 @@ fn build_ordered_joints(
 }
 
 /// Extracts the first embedded PNG image (base-color texture) directly from a GLB container.
-pub fn extract_embedded_png_from_glb(glb_bytes: &[u8]) -> Result<Option<Vec<u8>>, FernbankCookError> {
+pub fn extract_embedded_png_from_glb(
+    glb_bytes: &[u8],
+) -> Result<Option<Vec<u8>>, FernbankCookError> {
     let gltf = gltf::Gltf::from_slice(glb_bytes)?;
     let Some(blob) = gltf.blob.as_deref() else {
         return Ok(None);
@@ -873,9 +942,8 @@ pub fn encode_glb_to_fpskin01(
         ));
     }
 
-    let mut out = Vec::with_capacity(
-        24 + joint_count * 64 + 8 + nv * FPSKIN01_VERTEX_STRIDE + ni * 4,
-    );
+    let mut out =
+        Vec::with_capacity(24 + joint_count * 64 + 8 + nv * FPSKIN01_VERTEX_STRIDE + ni * 4);
 
     // 1. Header: magic + (joints, nv, ni, np)
     out.extend_from_slice(FPSKIN01_MAGIC);
@@ -958,9 +1026,9 @@ pub fn encode_glb_to_fpskin01(
 pub fn decode_and_verify_fpskin01(data: &[u8]) -> Result<Fpskin01Summary, FernbankCookError> {
     let mut cursor = data;
     let mut take = |n: usize| -> Result<&[u8], FernbankCookError> {
-        let (head, tail) = cursor
-            .split_at_checked(n)
-            .ok_or_else(|| FernbankCookError::InvalidFpskin01("truncated FPSKIN01 buffer".into()))?;
+        let (head, tail) = cursor.split_at_checked(n).ok_or_else(|| {
+            FernbankCookError::InvalidFpskin01("truncated FPSKIN01 buffer".into())
+        })?;
         cursor = tail;
         Ok(head)
     };
@@ -1380,16 +1448,14 @@ fn synthesize_procedural_clip(joints: &[OrderedJoint], role: &str, fps: u32) -> 
             map.entry(j).or_default().push((tick, q));
         }
     };
-    let push_trans = |map: &mut BTreeMap<usize, Vec<(u32, Vec3)>>,
-                      joint: usize,
-                      tick: u32,
-                      offset_m: Vec3| {
-        let rest = joints[joint].rest_trans;
-        // Rotate Mixamo-space hip offsets (X=lateral, Y=up, Z=forward) into Hyper actor space.
-        map.entry(joint)
-            .or_default()
-            .push((tick, rest + yaw_align * offset_m));
-    };
+    let push_trans =
+        |map: &mut BTreeMap<usize, Vec<(u32, Vec3)>>, joint: usize, tick: u32, offset_m: Vec3| {
+            let rest = joints[joint].rest_trans;
+            // Rotate Mixamo-space hip offsets (X=lateral, Y=up, Z=forward) into Hyper actor space.
+            map.entry(joint)
+                .or_default()
+                .push((tick, rest + yaw_align * offset_m));
+        };
 
     let tau = std::f32::consts::TAU;
     for tick in 0..=last_tick {
@@ -1402,44 +1468,144 @@ fn synthesize_procedural_clip(joints: &[OrderedJoint], role: &str, fps: u32) -> 
         match role {
             "idle" | "single_2113" => {
                 // Calm standing breathing & subtle weight sway.
-                push_trans(&mut trans_channels, hips, tick, Vec3::new(0.008 * s1, 0.004 * s2, 0.0));
-                push_rot(&mut rot_channels, Some(hips), tick, Quat::from_rotation_z(0.012 * s1));
-                push_rot(&mut rot_channels, spine, tick, Quat::from_rotation_x(0.018 * s1));
-                push_rot(&mut rot_channels, spine2, tick, Quat::from_rotation_x(0.022 * s1));
+                push_trans(
+                    &mut trans_channels,
+                    hips,
+                    tick,
+                    Vec3::new(0.008 * s1, 0.004 * s2, 0.0),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    Some(hips),
+                    tick,
+                    Quat::from_rotation_z(0.012 * s1),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    spine,
+                    tick,
+                    Quat::from_rotation_x(0.018 * s1),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    spine2,
+                    tick,
+                    Quat::from_rotation_x(0.022 * s1),
+                );
                 push_rot(
                     &mut rot_channels,
                     head,
                     tick,
                     Quat::from_rotation_y(0.04 * s1) * Quat::from_rotation_x(0.015 * c1),
                 );
-                push_rot(&mut rot_channels, l_arm, tick, Quat::from_rotation_z(0.025 * s1));
-                push_rot(&mut rot_channels, r_arm, tick, Quat::from_rotation_z(-0.025 * s1));
+                push_rot(
+                    &mut rot_channels,
+                    l_arm,
+                    tick,
+                    Quat::from_rotation_z(0.025 * s1),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    r_arm,
+                    tick,
+                    Quat::from_rotation_z(-0.025 * s1),
+                );
             }
             "break_0" => {
                 // Idle fidget: shoulder roll + gentle torso twist + weight shift.
-                push_trans(&mut trans_channels, hips, tick, Vec3::new(0.022 * s1, -0.006 * s2.abs(), 0.0));
-                push_rot(&mut rot_channels, Some(hips), tick, Quat::from_rotation_y(0.05 * s1));
-                push_rot(&mut rot_channels, spine1, tick, Quat::from_rotation_y(0.08 * s1));
-                push_rot(&mut rot_channels, spine2, tick, Quat::from_rotation_x(0.04 * s2));
-                push_rot(&mut rot_channels, l_shoulder, tick, Quat::from_rotation_z(0.08 * s1));
-                push_rot(&mut rot_channels, r_shoulder, tick, Quat::from_rotation_z(-0.08 * s1));
-                push_rot(&mut rot_channels, l_forearm, tick, Quat::from_rotation_x(0.12 * s1.max(0.0)));
-                push_rot(&mut rot_channels, r_forearm, tick, Quat::from_rotation_x(0.12 * (-s1).max(0.0)));
-                push_rot(&mut rot_channels, head, tick, Quat::from_rotation_z(0.07 * s1));
+                push_trans(
+                    &mut trans_channels,
+                    hips,
+                    tick,
+                    Vec3::new(0.022 * s1, -0.006 * s2.abs(), 0.0),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    Some(hips),
+                    tick,
+                    Quat::from_rotation_y(0.05 * s1),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    spine1,
+                    tick,
+                    Quat::from_rotation_y(0.08 * s1),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    spine2,
+                    tick,
+                    Quat::from_rotation_x(0.04 * s2),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    l_shoulder,
+                    tick,
+                    Quat::from_rotation_z(0.08 * s1),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    r_shoulder,
+                    tick,
+                    Quat::from_rotation_z(-0.08 * s1),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    l_forearm,
+                    tick,
+                    Quat::from_rotation_x(0.12 * s1.max(0.0)),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    r_forearm,
+                    tick,
+                    Quat::from_rotation_x(0.12 * (-s1).max(0.0)),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    head,
+                    tick,
+                    Quat::from_rotation_z(0.07 * s1),
+                );
             }
             "break_1" => {
                 // Idle scan: look smoothly left, pause, then right.
-                push_trans(&mut trans_channels, hips, tick, Vec3::new(0.010 * s1, 0.004 * s2, 0.0));
-                push_rot(&mut rot_channels, spine2, tick, Quat::from_rotation_y(0.10 * s1));
-                push_rot(&mut rot_channels, neck, tick, Quat::from_rotation_y(0.16 * s1));
+                push_trans(
+                    &mut trans_channels,
+                    hips,
+                    tick,
+                    Vec3::new(0.010 * s1, 0.004 * s2, 0.0),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    spine2,
+                    tick,
+                    Quat::from_rotation_y(0.10 * s1),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    neck,
+                    tick,
+                    Quat::from_rotation_y(0.16 * s1),
+                );
                 push_rot(
                     &mut rot_channels,
                     head,
                     tick,
                     Quat::from_rotation_y(0.32 * s1) * Quat::from_rotation_x(0.04 * s2),
                 );
-                push_rot(&mut rot_channels, l_arm, tick, Quat::from_rotation_x(0.04 * s1));
-                push_rot(&mut rot_channels, r_arm, tick, Quat::from_rotation_x(-0.04 * s1));
+                push_rot(
+                    &mut rot_channels,
+                    l_arm,
+                    tick,
+                    Quat::from_rotation_x(0.04 * s1),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    r_arm,
+                    tick,
+                    Quat::from_rotation_x(-0.04 * s1),
+                );
             }
             "montage_1017" => {
                 // Jump / react montage: quick anticipation crouch -> hop -> soft landing.
@@ -1451,33 +1617,113 @@ fn synthesize_procedural_clip(joints: &[OrderedJoint], role: &str, fps: u32) -> 
                 } else {
                     0.0
                 };
-                push_trans(&mut trans_channels, hips, tick, Vec3::new(0.0, 0.22 * arc + crouch, 0.0));
-                push_rot(&mut rot_channels, spine, tick, Quat::from_rotation_x(0.14 * (1.0 - arc)));
-                push_rot(&mut rot_channels, l_arm, tick, Quat::from_rotation_x(-0.45 * arc));
-                push_rot(&mut rot_channels, r_arm, tick, Quat::from_rotation_x(-0.45 * arc));
-                push_rot(&mut rot_channels, l_upleg, tick, Quat::from_rotation_x(-0.35 * arc));
-                push_rot(&mut rot_channels, r_upleg, tick, Quat::from_rotation_x(-0.35 * arc));
-                push_rot(&mut rot_channels, l_leg, tick, Quat::from_rotation_x(0.55 * arc));
-                push_rot(&mut rot_channels, r_leg, tick, Quat::from_rotation_x(0.55 * arc));
+                push_trans(
+                    &mut trans_channels,
+                    hips,
+                    tick,
+                    Vec3::new(0.0, 0.22 * arc + crouch, 0.0),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    spine,
+                    tick,
+                    Quat::from_rotation_x(0.14 * (1.0 - arc)),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    l_arm,
+                    tick,
+                    Quat::from_rotation_x(-0.45 * arc),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    r_arm,
+                    tick,
+                    Quat::from_rotation_x(-0.45 * arc),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    l_upleg,
+                    tick,
+                    Quat::from_rotation_x(-0.35 * arc),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    r_upleg,
+                    tick,
+                    Quat::from_rotation_x(-0.35 * arc),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    l_leg,
+                    tick,
+                    Quat::from_rotation_x(0.55 * arc),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    r_leg,
+                    tick,
+                    Quat::from_rotation_x(0.55 * arc),
+                );
             }
             "single_2555" | "single_2556" | "single_2558" => {
                 // Swimming forward / backward / sprint: prone tilt + alternating stroke & flutter kick.
                 let dir = if role == "single_2555" { -1.0 } else { 1.0 };
                 let amp = if role == "single_2558" { 1.3 } else { 1.0 };
-                push_trans(&mut trans_channels, hips, tick, Vec3::new(0.0, 0.03 * s2, 0.0));
+                push_trans(
+                    &mut trans_channels,
+                    hips,
+                    tick,
+                    Vec3::new(0.0, 0.03 * s2, 0.0),
+                );
                 push_rot(
                     &mut rot_channels,
                     Some(hips),
                     tick,
                     Quat::from_rotation_x(0.45 * dir) * Quat::from_rotation_z(0.08 * s1),
                 );
-                push_rot(&mut rot_channels, spine2, tick, Quat::from_rotation_y(0.12 * s1));
-                push_rot(&mut rot_channels, l_arm, tick, Quat::from_rotation_x(-0.65 * amp * s1));
-                push_rot(&mut rot_channels, r_arm, tick, Quat::from_rotation_x(0.65 * amp * s1));
-                push_rot(&mut rot_channels, l_upleg, tick, Quat::from_rotation_x(0.28 * amp * s1));
-                push_rot(&mut rot_channels, r_upleg, tick, Quat::from_rotation_x(-0.28 * amp * s1));
-                push_rot(&mut rot_channels, l_leg, tick, Quat::from_rotation_x(0.25 * (0.5 + 0.5 * s1)));
-                push_rot(&mut rot_channels, r_leg, tick, Quat::from_rotation_x(0.25 * (0.5 - 0.5 * s1)));
+                push_rot(
+                    &mut rot_channels,
+                    spine2,
+                    tick,
+                    Quat::from_rotation_y(0.12 * s1),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    l_arm,
+                    tick,
+                    Quat::from_rotation_x(-0.65 * amp * s1),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    r_arm,
+                    tick,
+                    Quat::from_rotation_x(0.65 * amp * s1),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    l_upleg,
+                    tick,
+                    Quat::from_rotation_x(0.28 * amp * s1),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    r_upleg,
+                    tick,
+                    Quat::from_rotation_x(-0.28 * amp * s1),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    l_leg,
+                    tick,
+                    Quat::from_rotation_x(0.25 * (0.5 + 0.5 * s1)),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    r_leg,
+                    tick,
+                    Quat::from_rotation_x(0.25 * (0.5 - 0.5 * s1)),
+                );
             }
             "single_2557" | "single_2559" | "single_2560" | "single_2564" => {
                 // Treading water (idle / strafe left / strafe right / cough).
@@ -1486,42 +1732,156 @@ fn synthesize_procedural_clip(joints: &[OrderedJoint], role: &str, fps: u32) -> 
                     "single_2560" => -0.16,
                     _ => 0.0,
                 };
-                let cough = if role == "single_2564" { 0.16 * s2.max(0.0) } else { 0.0 };
-                push_trans(&mut trans_channels, hips, tick, Vec3::new(0.015 * s1, 0.035 * s1, 0.0));
-                push_rot(&mut rot_channels, Some(hips), tick, Quat::from_rotation_z(lean + 0.04 * s1));
-                push_rot(&mut rot_channels, spine2, tick, Quat::from_rotation_x(0.08 + cough));
-                push_rot(&mut rot_channels, head, tick, Quat::from_rotation_x(-0.06 + cough));
-                push_rot(&mut rot_channels, l_arm, tick, Quat::from_rotation_z(0.28 + 0.18 * s1));
-                push_rot(&mut rot_channels, r_arm, tick, Quat::from_rotation_z(-0.28 - 0.18 * s1));
-                push_rot(&mut rot_channels, l_upleg, tick, Quat::from_rotation_x(-0.22 + 0.16 * s1));
-                push_rot(&mut rot_channels, r_upleg, tick, Quat::from_rotation_x(-0.22 - 0.16 * s1));
-                push_rot(&mut rot_channels, l_leg, tick, Quat::from_rotation_x(0.35 + 0.15 * c1));
-                push_rot(&mut rot_channels, r_leg, tick, Quat::from_rotation_x(0.35 - 0.15 * c1));
+                let cough = if role == "single_2564" {
+                    0.16 * s2.max(0.0)
+                } else {
+                    0.0
+                };
+                push_trans(
+                    &mut trans_channels,
+                    hips,
+                    tick,
+                    Vec3::new(0.015 * s1, 0.035 * s1, 0.0),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    Some(hips),
+                    tick,
+                    Quat::from_rotation_z(lean + 0.04 * s1),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    spine2,
+                    tick,
+                    Quat::from_rotation_x(0.08 + cough),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    head,
+                    tick,
+                    Quat::from_rotation_x(-0.06 + cough),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    l_arm,
+                    tick,
+                    Quat::from_rotation_z(0.28 + 0.18 * s1),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    r_arm,
+                    tick,
+                    Quat::from_rotation_z(-0.28 - 0.18 * s1),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    l_upleg,
+                    tick,
+                    Quat::from_rotation_x(-0.22 + 0.16 * s1),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    r_upleg,
+                    tick,
+                    Quat::from_rotation_x(-0.22 - 0.16 * s1),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    l_leg,
+                    tick,
+                    Quat::from_rotation_x(0.35 + 0.15 * c1),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    r_leg,
+                    tick,
+                    Quat::from_rotation_x(0.35 - 0.15 * c1),
+                );
             }
             "single_2563" => {
                 // Buoyant supine float drift.
-                push_trans(&mut trans_channels, hips, tick, Vec3::new(0.02 * s1, 0.025 * c1, 0.0));
+                push_trans(
+                    &mut trans_channels,
+                    hips,
+                    tick,
+                    Vec3::new(0.02 * s1, 0.025 * c1, 0.0),
+                );
                 push_rot(
                     &mut rot_channels,
                     Some(hips),
                     tick,
                     Quat::from_rotation_x(-0.55) * Quat::from_rotation_z(0.05 * s1),
                 );
-                push_rot(&mut rot_channels, l_arm, tick, Quat::from_rotation_z(0.35 + 0.05 * s1));
-                push_rot(&mut rot_channels, r_arm, tick, Quat::from_rotation_z(-0.35 - 0.05 * s1));
-                push_rot(&mut rot_channels, head, tick, Quat::from_rotation_y(0.06 * s1));
+                push_rot(
+                    &mut rot_channels,
+                    l_arm,
+                    tick,
+                    Quat::from_rotation_z(0.35 + 0.05 * s1),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    r_arm,
+                    tick,
+                    Quat::from_rotation_z(-0.35 - 0.05 * s1),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    head,
+                    tick,
+                    Quat::from_rotation_y(0.06 * s1),
+                );
             }
             _ => {
                 // Fallback procedural locomotion (`walk` / `run`).
                 let amp = if role == "run" { 1.45 } else { 1.0 };
-                push_trans(&mut trans_channels, hips, tick, Vec3::new(0.0, 0.03 * amp * s2.abs(), 0.0));
-                push_rot(&mut rot_channels, spine, tick, Quat::from_rotation_y(0.08 * amp * s1));
-                push_rot(&mut rot_channels, l_upleg, tick, Quat::from_rotation_x(0.35 * amp * s1));
-                push_rot(&mut rot_channels, r_upleg, tick, Quat::from_rotation_x(-0.35 * amp * s1));
-                push_rot(&mut rot_channels, l_leg, tick, Quat::from_rotation_x(0.45 * amp * s1.max(0.0)));
-                push_rot(&mut rot_channels, r_leg, tick, Quat::from_rotation_x(0.45 * amp * (-s1).max(0.0)));
-                push_rot(&mut rot_channels, l_arm, tick, Quat::from_rotation_x(-0.30 * amp * s1));
-                push_rot(&mut rot_channels, r_arm, tick, Quat::from_rotation_x(0.30 * amp * s1));
+                push_trans(
+                    &mut trans_channels,
+                    hips,
+                    tick,
+                    Vec3::new(0.0, 0.03 * amp * s2.abs(), 0.0),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    spine,
+                    tick,
+                    Quat::from_rotation_y(0.08 * amp * s1),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    l_upleg,
+                    tick,
+                    Quat::from_rotation_x(0.35 * amp * s1),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    r_upleg,
+                    tick,
+                    Quat::from_rotation_x(-0.35 * amp * s1),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    l_leg,
+                    tick,
+                    Quat::from_rotation_x(0.45 * amp * s1.max(0.0)),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    r_leg,
+                    tick,
+                    Quat::from_rotation_x(0.45 * amp * (-s1).max(0.0)),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    l_arm,
+                    tick,
+                    Quat::from_rotation_x(-0.30 * amp * s1),
+                );
+                push_rot(
+                    &mut rot_channels,
+                    r_arm,
+                    tick,
+                    Quat::from_rotation_x(0.30 * amp * s1),
+                );
             }
         }
     }
@@ -1844,7 +2204,9 @@ pub fn decode_and_verify_fppose01(
         let _scale = [read_f32(take(4)?), read_f32(take(4)?), read_f32(take(4)?)];
         let name_len = read_u32(take(4)?) as usize;
         if !(1..=65535).contains(&name_len) {
-            return Err(FernbankCookError::InvalidClip("invalid joint name length".into()));
+            return Err(FernbankCookError::InvalidClip(
+                "invalid joint name length".into(),
+            ));
         }
         let name = std::str::from_utf8(take(name_len)?)
             .map_err(|e| FernbankCookError::InvalidClip(e.to_string()))?
@@ -1960,7 +2322,11 @@ fn build_resident_clips(
     };
 
     let mut out = Vec::with_capacity(1 + FERNBANK_RESIDENT_POSE_ROLES.len());
-    out.push(synthesize_procedural_clip(joints, "idle", FERNBANK_CLIP_FPS));
+    out.push(synthesize_procedural_clip(
+        joints,
+        "idle",
+        FERNBANK_CLIP_FPS,
+    ));
 
     for &role in &FERNBANK_RESIDENT_POSE_ROLES {
         let clip = match role {
@@ -2078,7 +2444,8 @@ pub fn cook_fernbank_mannequin_glb(
     // mannequin without a metallic-roughness texture, map that default sentinel to dielectric wood.
     let (metallic, roughness) = match glb_mat {
         Some(m)
-            if (m.metallic_factor - 1.0).abs() < 1e-3 && (m.roughness_factor - 1.0).abs() < 1e-3 =>
+            if (m.metallic_factor - 1.0).abs() < 1e-3
+                && (m.roughness_factor - 1.0).abs() < 1e-3 =>
         {
             (0.0, 0.65)
         }
@@ -2637,16 +3004,15 @@ mod tests {
         assert_eq!(clips[0].role, "idle");
 
         for clip in &clips {
-            let fpclip = encode_fpmount1_fpclip(&ordered_joints, clip.duration)
-                .expect("encode FPMOUNT1");
+            let fpclip =
+                encode_fpmount1_fpclip(&ordered_joints, clip.duration).expect("encode FPMOUNT1");
             let fpclip_sum = decode_and_verify_fpmount1(&fpclip).expect("verify FPMOUNT1");
             assert_eq!(fpclip_sum.joint_names, fpa_summary.joint_names);
             assert_eq!(fpclip_sum.parents, expected_parents);
 
-            let packet = encode_fppose01_packet(&fpclip, &ordered_joints, clip)
-                .expect("encode FPPOSE01");
-            let packet_sum =
-                decode_and_verify_fppose01(&fpclip, &packet).expect("verify FPPOSE01");
+            let packet =
+                encode_fppose01_packet(&fpclip, &ordered_joints, clip).expect("encode FPPOSE01");
+            let packet_sum = decode_and_verify_fppose01(&fpclip, &packet).expect("verify FPPOSE01");
             assert_eq!(packet_sum.joint_names, fpa_summary.joint_names);
             assert_eq!(packet_sum.parents, expected_parents);
             assert!(packet_sum.track_count > 0);

@@ -34,17 +34,21 @@ foreplay-assets = { path = "../foreplay-assets" }
 foreplay-rpg = { path = "../foreplay-rpg" }
 foreplay-fps = { path = "../foreplay-fps" }
 foreplay-sim = { path = "../foreplay-sim" }
+foreplay-persona = { path = "../foreplay-persona" }
+foreplay-terrain = { path = "../foreplay-terrain" }
+foreplay-flora = { path = "../foreplay-flora" }
+foreplay-gameplay = { path = "../foreplay-gameplay" }
 bevy_ecs = { workspace = true }
 bevy_math = { workspace = true }
 proptest = { workspace = true }
 serde_json = { workspace = true }
 flip-rs = { version = "0.1.2", default-features = false }
-
-[dev-dependencies]
 wgpu = { workspace = true }
 bytemuck = { workspace = true }
-image = { workspace = true }
 pollster = { workspace = true }
+
+[dev-dependencies]
+image = { workspace = true }
 
 [lints]
 workspace = true

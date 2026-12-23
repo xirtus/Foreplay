@@ -202,11 +202,7 @@ pub struct UnifiedSandboxSession {
 
 impl Default for UnifiedSandboxSession {
     fn default() -> Self {
-        Self::new(
-            CameraMode::Hyper3P,
-            VoyagerWeaponArchetype::Carbine,
-            120,
-        )
+        Self::new(CameraMode::Hyper3P, VoyagerWeaponArchetype::Carbine, 120)
     }
 }
 
@@ -330,7 +326,9 @@ impl UnifiedSandboxSession {
 
         // 2. Scale look sensitivity by active optic magnification when aiming in 1P.
         let pre_sens = if self.controller.mode == CameraMode::VoyagerFPS {
-            self.weapon.optic.sensitivity_multiplier(self.weapon.ads_alpha)
+            self.weapon
+                .optic
+                .sensitivity_multiplier(self.weapon.ads_alpha)
         } else {
             1.0
         };
@@ -705,8 +703,7 @@ impl UnifiedSandboxSession {
         let fisheye_distortion = lerp_f32(flight_fisheye, fps_fisheye, fps_ik_weight);
 
         let magnification = lerp_f32(1.0, self.weapon.current_magnification(), fps_ik_weight);
-        let scope_peripheral_distortion =
-            self.weapon.peripheral_distortion_hint() * fps_ik_weight;
+        let scope_peripheral_distortion = self.weapon.peripheral_distortion_hint() * fps_ik_weight;
         let dual_render_pip_active =
             fps_ik_weight >= 0.5 && self.weapon.optic.is_dual_render_active(ads);
         let sensitivity_multiplier = lerp_f32(
@@ -783,11 +780,8 @@ mod tests {
 
     #[test]
     fn seamless_3p_to_voyager_fps_combat_to_flight_to_3p_continuous_momentum() {
-        let mut session = UnifiedSandboxSession::new(
-            CameraMode::Hyper3P,
-            VoyagerWeaponArchetype::Carbine,
-            90,
-        );
+        let mut session =
+            UnifiedSandboxSession::new(CameraMode::Hyper3P, VoyagerWeaponArchetype::Carbine, 90);
         // Start elevated with forward velocity so transitions across all 3 modes preserve momentum.
         session.controller.position = Vec3::new(0.0, 30.0, 0.0);
         session.controller.velocity = Vec3::new(0.0, 0.0, 10.0);
@@ -843,12 +837,30 @@ mod tests {
 
             let out = session.step_120hz(input);
 
-            assert!(session.controller.position.is_finite(), "position NaN at tick {tick}");
-            assert!(session.controller.velocity.is_finite(), "velocity NaN at tick {tick}");
-            assert!(out.camera.position.is_finite(), "camera pos NaN at tick {tick}");
-            assert!(out.camera.rotation.is_finite(), "camera rot NaN at tick {tick}");
-            assert!(out.lens.effective_fov_deg.is_finite(), "FOV NaN at tick {tick}");
-            assert!(out.lens.fisheye_distortion.is_finite(), "fisheye NaN at tick {tick}");
+            assert!(
+                session.controller.position.is_finite(),
+                "position NaN at tick {tick}"
+            );
+            assert!(
+                session.controller.velocity.is_finite(),
+                "velocity NaN at tick {tick}"
+            );
+            assert!(
+                out.camera.position.is_finite(),
+                "camera pos NaN at tick {tick}"
+            );
+            assert!(
+                out.camera.rotation.is_finite(),
+                "camera rot NaN at tick {tick}"
+            );
+            assert!(
+                out.lens.effective_fov_deg.is_finite(),
+                "FOV NaN at tick {tick}"
+            );
+            assert!(
+                out.lens.fisheye_distortion.is_finite(),
+                "fisheye NaN at tick {tick}"
+            );
 
             let dv = (session.controller.velocity - prev_vel).length();
             assert!(
@@ -881,20 +893,23 @@ mod tests {
 
         assert!(saw_fps, "must enter VoyagerFPS with full arm IK weight");
         assert!(fired_shot, "must fire weapon in VoyagerFPS");
-        assert!(hit_confirmed, "ballistic projectile must confirm hit on target");
+        assert!(
+            hit_confirmed,
+            "ballistic projectile must confirm hit on target"
+        );
         assert!(saw_flight, "must enter HeroicFlight");
         assert!(saw_return_3p, "must return cleanly to Hyper3P");
-        assert!(session.targets[0].health < 100.0, "target health must decrease on hit");
+        assert!(
+            session.targets[0].health < 100.0,
+            "target health must decrease on hit"
+        );
     }
 
     #[test]
     fn lean_slide_and_ads_firing_apply_stance_recoil_and_sway_modifiers() {
         // Baseline: standing still + ADS shot.
-        let mut baseline = UnifiedSandboxSession::new(
-            CameraMode::VoyagerFPS,
-            VoyagerWeaponArchetype::Carbine,
-            60,
-        );
+        let mut baseline =
+            UnifiedSandboxSession::new(CameraMode::VoyagerFPS, VoyagerWeaponArchetype::Carbine, 60);
         for _ in 0..40 {
             baseline.step_120hz(SandboxInput {
                 secondary_fire_held: true,
@@ -910,17 +925,16 @@ mod tests {
             .weapon_events
             .iter()
             .find_map(|e| match e {
-                VoyagerWeaponEvent::Fired { recoil_kick_deg, .. } => Some(recoil_kick_deg.y),
+                VoyagerWeaponEvent::Fired {
+                    recoil_kick_deg, ..
+                } => Some(recoil_kick_deg.y),
                 _ => None,
             })
             .expect("baseline shot must fire");
 
         // Tactical lean + sprint-to-slide + ADS shot.
-        let mut tactical = UnifiedSandboxSession::new(
-            CameraMode::VoyagerFPS,
-            VoyagerWeaponArchetype::Carbine,
-            60,
-        );
+        let mut tactical =
+            UnifiedSandboxSession::new(CameraMode::VoyagerFPS, VoyagerWeaponArchetype::Carbine, 60);
         // Sprint + lean right + hold ADS for 40 ticks.
         for _ in 0..40 {
             tactical.step_120hz(SandboxInput {
@@ -942,20 +956,26 @@ mod tests {
             ..SandboxInput::default()
         });
         assert!(
-            matches!(tactical.stance.locomotion.mode, LocomotionMode::Sliding { .. }),
+            matches!(
+                tactical.stance.locomotion.mode,
+                LocomotionMode::Sliding { .. }
+            ),
             "sprint + crouch must enter tactical slide"
         );
         let slide_kick = slide_fire
             .weapon_events
             .iter()
             .find_map(|e| match e {
-                VoyagerWeaponEvent::Fired { recoil_kick_deg, .. } => Some(recoil_kick_deg.y),
+                VoyagerWeaponEvent::Fired {
+                    recoil_kick_deg, ..
+                } => Some(recoil_kick_deg.y),
                 _ => None,
             })
             .expect("sliding shot must fire");
 
         assert!(
-            slide_fire.stance_modifiers.recoil_multiplier > base_fire.stance_modifiers.recoil_multiplier,
+            slide_fire.stance_modifiers.recoil_multiplier
+                > base_fire.stance_modifiers.recoil_multiplier,
             "sliding + leaning must increase recoil multiplier"
         );
         assert!(
@@ -1084,7 +1104,11 @@ mod tests {
 
             let input = SandboxInput {
                 move_axis: Vec2::new(
-                    if (260..340).contains(&tick) { 0.65 } else { 0.0 },
+                    if (260..340).contains(&tick) {
+                        0.65
+                    } else {
+                        0.0
+                    },
                     if tick < 480 { 0.9 } else { 0.4 },
                 ),
                 vertical_axis: if (240..300).contains(&tick) { 0.5 } else { 0.0 },
@@ -1136,17 +1160,31 @@ mod tests {
             actions: vec![GameplayAction::PrimaryFire],
             ..SandboxInput::default()
         });
-        assert!(shot_out
-            .weapon_events
-            .iter()
-            .any(|e| matches!(e, VoyagerWeaponEvent::Fired { .. })));
+        assert!(
+            shot_out
+                .weapon_events
+                .iter()
+                .any(|e| matches!(e, VoyagerWeaponEvent::Fired { .. }))
+        );
         assert!(
             session.controller.pitch_rad > initial_pitch,
             "weapon recoil kick must pitch camera upward"
         );
         assert!(
-            session.controller.arm_solver.recoil_translation.velocity.length() > 0.0
-                || session.controller.arm_solver.recoil_translation.value.length() > 0.0,
+            session
+                .controller
+                .arm_solver
+                .recoil_translation
+                .velocity
+                .length()
+                > 0.0
+                || session
+                    .controller
+                    .arm_solver
+                    .recoil_translation
+                    .value
+                    .length()
+                    > 0.0,
             "weapon recoil kick must excite HyperFpsArmSolver"
         );
 
@@ -1155,10 +1193,12 @@ mod tests {
             actions: vec![GameplayAction::Reload],
             ..SandboxInput::default()
         });
-        assert!(reload_start
-            .weapon_events
-            .iter()
-            .any(|e| matches!(e, VoyagerWeaponEvent::ReloadStarted { tactical: true, .. })));
+        assert!(
+            reload_start
+                .weapon_events
+                .iter()
+                .any(|e| matches!(e, VoyagerWeaponEvent::ReloadStarted { tactical: true, .. }))
+        );
 
         let pitch_during_reload = session.controller.pitch_rad;
         let projectiles_before = session.active_projectiles.len();
@@ -1225,8 +1265,14 @@ mod tests {
                 saw_hit = true;
             }
         }
-        assert!(saw_penetration, "rifle round must penetrate thin wood cover");
-        assert!(saw_hit, "penetrating round must hit target behind wood cover");
+        assert!(
+            saw_penetration,
+            "rifle round must penetrate thin wood cover"
+        );
+        assert!(
+            saw_hit,
+            "penetrating round must hit target behind wood cover"
+        );
 
         // Trigger a low-obstacle hurdle/vault and verify player lands on target ledge.
         let probe = TraversalProbe {

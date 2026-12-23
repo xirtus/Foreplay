@@ -1,0 +1,73 @@
+# MrsDaisy handling lab
+
+The lab compares stock input with a bounded post-handbrake countersteer assist at 120 Hz. The assist works through ordinary steering, gives near-full player input priority, fades at high speed and tapers to zero after 450 ms. The shared tire solver and drift judge still determine handling and score. Stock remains the default.
+
+```sh
+cargo run -p foreplay-gameplay --example mrsdaisy -- handling-compare > handling.csv
+cargo run -p foreplay-gameplay --example mrsdaisy -- linked-drift --profile stock > stock.csv
+cargo run -p foreplay-gameplay --example mrsdaisy -- linked-drift --profile countersteer > assisted.csv
+```
+
+`handling-compare` produces one row per trial and profile. Individual trials give four wheel rows per simulation tick, with requested and applied steering, contact height, compression, sidewall, slip work, water and field feedback. Retry starts from the same fixture and policy. Line up the two traces by tick. Recovery uses the last release and a 1.5-second measurement window. `settle_s` is the time to twelve consecutive ticks within 7° of the car's travel direction and 0.35 rad/s yaw, with three or more supporting wheels and speed of at least 3 m/s. A blank settle time means the run did not meet that condition in the window.
+
+| Trial | Measured outcome |
+| --- | --- |
+| Stock asphalt linked drift | Both runs keep one link; the assist banks 92 points to stock's 93. Opposite-slip peak drops from 16.27° to 16.15°, settle time from 1.242 s to 1.192 s, and both leave at 17.6 m/s. |
+| Spin recovery | Both runs register one spin, past 140°, and drive off straight at 10.1 m/s. Both miss the settle window. |
+| Matched dry and wet contacts | The 2 mm film lowers initial grip from 0.925 to 0.813 and end speed from 17.29 to 14.19 m/s. The assist shortens settlement from 0.542 to 0.517 s dry and from 0.517 to 0.500 s wet. These lower-grip runs do not bank a link. |
+| Unilateral curb | The SUV cleared the 14 cm step with 30 ticks of edge support and zero reported structural impulse. |
+| Firm and muddy grade | On the same 12% grade, the firm run reached 16 m in 9.41 s (aired-down tyres roll harder). With mud beginning after the entry, the SUV stalled around 6.2 m with 0.479 m peak wheel sink and 0.432 m tire-observed rut depth. Inspect the soil load, rut and throttle traces before tuning a crawl preset. |
+
+These are scripted fixture results. The comparison matrix repeated byte-for-byte on the same build. Use the assisted trace as a candidate for a human driving comparison. [MrsDaisy reference audit](mrsdaisy-reference-audit.md)
+
+The scripts were timed again on 2026-12-23 for the tyres below: a locked or spinning tyre no longer holds the car sideways, so slides build and last longer.
+
+## Tyres
+
+`vehicle/tyre.rs`, on every car with four wheels. `cargo run --release -p foreplay-gameplay --example tyre_bench` prints the numbers.
+
+- One curve over the combined slip. A tyre that spins or locks pulls straight against its slide, so gas swings the tail out and the handbrake needs no special grip number.
+- Friction work heats the tread. Rubber and road share it by how long each stays in the contact: a locked wheel leaves most of it on the road, a burnout takes most of it into the tyre. Body and air warm up behind the tread, and pressure follows.
+- Grip depends on tread temperature, pressure and tread left. Over standing water it also depends on speed and how deep the grooves still are.
+- Tread is kept in 24 pieces round the wheel. A locked wheel grinds a flat spot, and the wheel thumps from then on. Worn through to the cords, the tyre bursts and the corner drops (`VehicleEvent::TyreBurst`).
+- Gas and brake together at a standstill hold the wheels the engine does not turn, on cars driven by one axle.
+- `Vehicle::tyres` has the live state, with `smoke` and `mark` for the renderer. `Vehicle::fit_tyres` changes the compound (`ROAD`, `SPORT`, `SLICK`, `ALL_TERRAIN`), `Vehicle::abs` turns the anti-lock brakes off, `Vehicle::air_c` is the day's temperature.
+
+| Measured on flat dry asphalt | Apex GT | Vanguard V8 |
+| --- | --- | --- |
+| 0 to 100 km/h | 4.38 s | 5.96 s |
+| 100 to 0 km/h, anti-lock | 32.9 m | 37.2 m |
+| 100 to 0 km/h, locked | 38.2 m, 2.0 mm flat spots | 43.0 m, 0.9 mm flat spots |
+| Most cornering | 1.15 g | 1.02 g |
+
+A Vanguard burnout reaches 166 °C on the tread after 10 s and bursts a rear tyre after 169 s.
+
+From publications: rubber and road properties, air cooling and flash heat (Mavros, [thermo-frictional tyre model](https://repository.lboro.ac.uk/articles/A_thermo-frictional_tyre_model_including_the_effect_of_flash_temperature/9224234)), hot-tread fade while drifting ([arXiv 2407.12989](https://arxiv.org/pdf/2407.12989)) and Horne's aquaplaning speed. Our own estimates: the wear rate, the smoke temperature, the grip windows of the compounds and the weight of a tyre from its size.
+
+## Curbs, flat tyres, bare rims, tired suspension
+
+`vehicle/corner.rs`, one `Corner` per wheel in `Vehicle::corners`. A sharp edge (kerb, pothole, rock) is an
+energy budget: the air in the tyre takes what it can until the sidewall is squeezed flat, the rest goes into
+the rim and through it into the arms.
+
+- **Tyre:** a pinch makes a slow leak or a cut; a bullet makes a hole (more holes, faster). A soft tyre sits
+  lower and is pinched sooner. A flat one that is driven on goes to shreds and comes off (`TyreShed`).
+- **Rim:** then the car runs on metal: about a third of the grip on asphalt, sparks (`Scrape`), and the rim
+  grinds away until the wheel is gone and the hub is on the road. A hard edge bends it, so it wobbles; bent
+  by 9 cm it breaks off at once.
+- **Alignment:** what reaches the metal pushes that wheel out of line (`toe`, `camber`), for good: the car pulls
+  to one side and the tyre wears on its edge.
+- **Suspension:** hard strokes and hits on the bump stops tire the damper, settle the spring and loosen the
+  joints; a landing deep into the stop breaks the spring.
+
+`KEEP=1 cargo run --release -p foreplay-gameplay --example crash_bench -- curb,flat,worn poplin,denim` prints it:
+
+| | saloon (`poplin`, 1549 kg) |
+|---|---|
+| left wheels over a 15 cm kerb, 30 km/h | rim bent 3 mm, tyre holds |
+| 60 km/h | both left tyres cut, rims bent 28 and 25 mm, front toe 1.9 degrees |
+| 100 km/h | rims bent 88 and 81 mm, front toe 6 degrees |
+| front tyre shot out, held at 70 km/h | off the rim after 0.67 km, wheel gone after 3.9 km |
+| 4.4 km of 6 cm humps every 12 m at 80 km/h | front dampers at 58 and 62 %, springs settled 12 mm |
+
+The strength of rims and the rates of wear are our estimates, set for a game: a real damper lasts far longer.

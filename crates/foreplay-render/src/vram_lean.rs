@@ -151,7 +151,11 @@ impl TransientVramAliaser {
             b.byte_size
                 .cmp(&a.byte_size)
                 .then_with(|| b_span.cmp(&a_span))
-                .then_with(|| a.first_pass.min(a.last_pass).cmp(&b.first_pass.min(b.last_pass)))
+                .then_with(|| {
+                    a.first_pass
+                        .min(a.last_pass)
+                        .cmp(&b.first_pass.min(b.last_pass))
+                })
                 .then_with(|| a.id.cmp(&b.id))
         });
 
@@ -402,11 +406,7 @@ fn quantize_unit_u16(value: f32) -> u16 {
 
 #[inline]
 fn sign_not_zero(v: f32) -> f32 {
-    if v >= 0.0 {
-        1.0
-    } else {
-        -1.0
-    }
+    if v >= 0.0 { 1.0 } else { -1.0 }
 }
 
 #[inline]

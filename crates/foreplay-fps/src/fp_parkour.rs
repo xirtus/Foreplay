@@ -617,8 +617,7 @@ impl FpParkourController {
         if self.same_wall_cooldown_sec == 0.0 {
             self.last_kicked_wall_id = None;
         }
-        self.hard_landing_stun_remaining_sec =
-            (self.hard_landing_stun_remaining_sec - dt).max(0.0);
+        self.hard_landing_stun_remaining_sec = (self.hard_landing_stun_remaining_sec - dt).max(0.0);
 
         if input.crouch_pressed {
             self.roll_buffer_remaining_sec = self.config.roll_input_window_sec;
@@ -933,8 +932,9 @@ impl FpParkourController {
             return;
         }
 
-        let Some(front) =
-            probe.front_wall.filter(|w| w.distance_m <= self.config.wallrun_detect_dist_m)
+        let Some(front) = probe
+            .front_wall
+            .filter(|w| w.distance_m <= self.config.wallrun_detect_dist_m)
         else {
             self.transition_to(ParkourState::Airborne);
             return;
@@ -1585,7 +1585,11 @@ impl FpParkourController {
         let mix_u32 = |h: &mut u64, v: u32| mix_bytes(h, &v.to_le_bytes());
         let mix_u64 = |h: &mut u64, v: u64| mix_bytes(h, &v.to_le_bytes());
         let mix_f32 = |h: &mut u64, v: f32| {
-            let bits = if v == 0.0 { 0.0_f32.to_bits() } else { v.to_bits() };
+            let bits = if v == 0.0 {
+                0.0_f32.to_bits()
+            } else {
+                v.to_bits()
+            };
             mix_u32(h, bits);
         };
         let mix_vec3 = |h: &mut u64, v: Vec3| {
@@ -1792,15 +1796,20 @@ mod tests {
         kick_in.jump_pressed = true;
         let kick_out = ctrl.tick(DT_120, kick_in, left_probe);
         assert_eq!(kick_out.state, ParkourState::Airborne);
-        assert!(kick_out.velocity.x > 5.0, "wall-kick must push away along +X");
-        assert!(kick_out.velocity.y > 6.5, "wall-kick must impart upward boost");
         assert!(
-            kick_out
-                .audio
-                .events
-                .iter()
-                .any(|e| matches!(e, ParkourAudioEvent::WallKick { side: ParkourSide::Left }))
+            kick_out.velocity.x > 5.0,
+            "wall-kick must push away along +X"
         );
+        assert!(
+            kick_out.velocity.y > 6.5,
+            "wall-kick must impart upward boost"
+        );
+        assert!(kick_out.audio.events.iter().any(|e| matches!(
+            e,
+            ParkourAudioEvent::WallKick {
+                side: ParkourSide::Left
+            }
+        )));
 
         // Fly a few ticks and catch the opposite right wall (normal pointing -X).
         for _ in 0..8 {
@@ -1938,7 +1947,10 @@ mod tests {
         };
         let hard_out = hard.tick(DT_120, sprint_input(), ParkourSurfaceProbe::flat_ground());
         assert_eq!(hard_out.state, ParkourState::Grounded);
-        assert!(hard_out.fall_damage > 10.0, "unrolled high fall must deal damage");
+        assert!(
+            hard_out.fall_damage > 10.0,
+            "unrolled high fall must deal damage"
+        );
         assert!(
             hard_out.horizontal_speed_mps <= hard.config.hard_landing_stall_speed_mps + 1e-4,
             "unrolled high fall must stall horizontal speed, got {}",

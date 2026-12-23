@@ -419,9 +419,7 @@ impl ResidentExplainabilityView {
             self.arbitration.action_name = slot.activity.clone();
 
             // Deterministic 3-channel arbitration shift based on hour & resident id.
-            let phase = (sim_hour
-                .wrapping_add(self.resident_id.wrapping_mul(17))
-                % 12) as i32;
+            let phase = (sim_hour.wrapping_add(self.resident_id.wrapping_mul(17)) % 12) as i32;
             if phase == 11 {
                 self.arbitration.winning_channel = ArbitrationChannel::Reflex;
                 self.arbitration.reflex_score = 920;
@@ -1221,7 +1219,11 @@ fn draw_explainability_inspector(ui: &mut Ui, dock: &mut LivingWorldDock) {
                             .strong()
                             .color(resident.arbitration.winning_channel.accent()),
                     );
-                    ui.label(RichText::new(trace).small().color(STUDIO_OBSIDIAN_TEXT_NORMAL));
+                    ui.label(
+                        RichText::new(trace)
+                            .small()
+                            .color(STUDIO_OBSIDIAN_TEXT_NORMAL),
+                    );
 
                     ui.add_space(6.0);
                     draw_arbitration_bars(ui, &resident.arbitration);

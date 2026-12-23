@@ -7,12 +7,21 @@ license = "MPL-2.0"
 description = "PhysicsServer2D/3D with live hotswapping between production Rapier (2D/3D) and faithful game-port physics"
 
 [dependencies]
+base64 = "0.22"
+foreplay-core = { path = "../foreplay-core" }
 foreplay-ir = { path = "../foreplay-ir" }
+foreplay-persona = { path = "../foreplay-persona" }
 bevy_math = { workspace = true }
 rapier2d = { workspace = true }
 rapier3d = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
+
+[dev-dependencies]
+foreplay-gameplay = { path = "../foreplay-gameplay" }
+foreplay-crumple = { path = "../foreplay-crumple" }
+# Tests only: polyamour does not depend on this crate, so no cycle.
+foreplay-polyamour = { path = "../foreplay-polyamour" }
 
 [lints]
 workspace = true

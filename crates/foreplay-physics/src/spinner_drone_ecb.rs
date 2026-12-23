@@ -516,8 +516,7 @@ impl SableSpinnerRig {
         let alt_error = target_world_y - self.position.y;
 
         // Altitude-hold repulsor thruster balancing gravity + tracking desired clearance.
-        let hold_force = mass * gravity_mag
-            + alt_error * (self.feel.repulsor_stiffness * 0.45)
+        let hold_force = mass * gravity_mag + alt_error * (self.feel.repulsor_stiffness * 0.45)
             - (self.linear_velocity.y - target_vel_y) * (self.feel.repulsor_damping * 0.75);
 
         // Ground-effect inverse-clearance repulsor cushion near the street surface.
@@ -557,8 +556,8 @@ impl SableSpinnerRig {
         let max_roll_rad = self.feel.max_roll_deg.to_radians();
 
         // Couple forward throttle gently into pitch-down, and strafe/yaw into roll bank.
-        let target_pitch_rad =
-            (pitch_cmd * max_pitch_rad - throttle * 0.35 * max_pitch_rad).clamp(-max_pitch_rad, max_pitch_rad);
+        let target_pitch_rad = (pitch_cmd * max_pitch_rad - throttle * 0.35 * max_pitch_rad)
+            .clamp(-max_pitch_rad, max_pitch_rad);
         let target_roll_rad = (roll_cmd * max_roll_rad
             + strafe * 0.45 * max_roll_rad
             + yaw_cmd * 0.35 * max_roll_rad)
@@ -578,8 +577,10 @@ impl SableSpinnerRig {
         let cur_yaw = (-fwd_xz.x).atan2(-fwd_xz.z);
         let yaw_delta = -yaw_cmd * self.feel.yaw_rate_deg_s.to_radians() * dt;
         let new_yaw = cur_yaw + yaw_delta;
-        let new_pitch = (cur_pitch_rad + self.pitch_vel_rad_s * dt).clamp(-max_pitch_rad * 1.15, max_pitch_rad * 1.15);
-        let new_roll = (cur_roll_rad + self.roll_vel_rad_s * dt).clamp(-max_roll_rad * 1.15, max_roll_rad * 1.15);
+        let new_pitch = (cur_pitch_rad + self.pitch_vel_rad_s * dt)
+            .clamp(-max_pitch_rad * 1.15, max_pitch_rad * 1.15);
+        let new_roll = (cur_roll_rad + self.roll_vel_rad_s * dt)
+            .clamp(-max_roll_rad * 1.15, max_roll_rad * 1.15);
 
         self.rotation = (Quat::from_axis_angle(Vec3::Y, new_yaw)
             * Quat::from_axis_angle(Vec3::X, new_pitch)
@@ -752,7 +753,8 @@ impl KiteDroneFeelSpec {
         vec![
             FeelSpecKnob {
                 key: "kite.max_tether_range_m".into(),
-                intent: "Maximum signal tether distance from SABLE spinner before auto-recall".into(),
+                intent: "Maximum signal tether distance from SABLE spinner before auto-recall"
+                    .into(),
                 unit: "m".into(),
                 min: 20.0,
                 max: 300.0,
@@ -1004,7 +1006,8 @@ impl KiteDroneController {
                 self.position = dock_world;
                 self.velocity = spinner_velocity;
                 self.launch_elapsed_s = 0.0;
-                if input.launch && self.battery > (self.feel.low_battery_threshold + 0.05).min(0.95) {
+                if input.launch && self.battery > (self.feel.low_battery_threshold + 0.05).min(0.95)
+                {
                     self.state = KiteDroneState::Launching;
                     self.scan_progress = 0.0;
                     self.locked_suspect_pos = input.suspect_target;
@@ -1015,12 +1018,7 @@ impl KiteDroneController {
             KiteDroneState::Launching => {
                 self.launch_elapsed_s += dt;
                 let launch_target = dock_world + Vec3::Y * self.feel.orbit_height_m;
-                self.steer_toward(
-                    launch_target,
-                    spinner_velocity,
-                    self.feel.max_speed_mps,
-                    dt,
-                );
+                self.steer_toward(launch_target, spinner_velocity, self.feel.max_speed_mps, dt);
                 if self.launch_elapsed_s >= self.feel.launch_duration_s {
                     if input.recall {
                         self.state = KiteDroneState::ReturningToDock;
@@ -1084,9 +1082,9 @@ impl KiteDroneController {
                         self.locked_suspect_pos = Some(updated);
                     }
                     if let Some(target) = self.locked_suspect_pos {
-                        self.orbit_angle_rad =
-                            (self.orbit_angle_rad + self.feel.orbit_angular_speed_rad_s * 1.4 * dt)
-                                % TAU;
+                        self.orbit_angle_rad = (self.orbit_angle_rad
+                            + self.feel.orbit_angular_speed_rad_s * 1.4 * dt)
+                            % TAU;
                         let scan_radius = (self.feel.scan_engage_radius_m * 0.45).max(2.0);
                         let vantage = target
                             + Vec3::new(
@@ -1110,12 +1108,7 @@ impl KiteDroneController {
                 }
             }
             KiteDroneState::ReturningToDock => {
-                self.steer_toward(
-                    dock_world,
-                    spinner_velocity,
-                    self.feel.return_speed_mps,
-                    dt,
-                );
+                self.steer_toward(dock_world, spinner_velocity, self.feel.return_speed_mps, dt);
                 if (self.position - dock_world).length() <= self.feel.dock_capture_radius_m {
                     self.position = dock_world;
                     self.velocity = spinner_velocity;
@@ -1332,7 +1325,11 @@ impl EcbDiamond {
     /// Enter airborne jump state right after jump squat, setting `no_ground_snap_frames`
     /// (canonically `10` frames in Melee) and lifting the ECB bottom vertex so the fighter
     /// cannot snap back to the floor on frame 1.
-    pub fn enter_airborne_from_jumpsquat(&mut self, no_ground_snap_frames: u32, air_bottom_raise: f32) {
+    pub fn enter_airborne_from_jumpsquat(
+        &mut self,
+        no_ground_snap_frames: u32,
+        air_bottom_raise: f32,
+    ) {
         self.no_ground_snap_frames = no_ground_snap_frames;
         let raised = (self.bottom + air_bottom_raise.max(0.0)).min(self.top - 0.1);
         self.locked_air_bottom_offset = raised;
@@ -1419,10 +1416,7 @@ impl EcbDiamond {
 
         for plat in platforms {
             if plat.pass_through {
-                if drop_through_platforms
-                    || self.no_ground_snap_frames > 0
-                    || velocity.y > 0.0
-                {
+                if drop_through_platforms || self.no_ground_snap_frames > 0 || velocity.y > 0.0 {
                     continue;
                 }
                 let foot_x = position.x + mid_x_offset;
@@ -1484,8 +1478,7 @@ impl EcbDiamond {
                 } else {
                     ground_snap_dist.max(0.0)
                 };
-                let allow_land =
-                    self.no_ground_snap_frames == 0 || velocity.y < 0.0;
+                let allow_land = self.no_ground_snap_frames == 0 || velocity.y < 0.0;
 
                 if allow_land
                     && velocity.y <= 0.0
@@ -1773,7 +1766,9 @@ impl SmashDiKnockback {
 
         let base_dir = Self::base_launch_direction(attack.launch_angle_deg, attack.attacker_facing);
         let di_offset = self.compute_di_angle_offset_rad(base_dir, final_di_stick);
-        let final_dir = Vec2::from_angle(di_offset).rotate(base_dir).normalize_or(base_dir);
+        let final_dir = Vec2::from_angle(di_offset)
+            .rotate(base_dir)
+            .normalize_or(base_dir);
         let speed = knockback * self.config.velocity_per_kb.max(0.0);
 
         SmashHitSolution {
@@ -1829,7 +1824,9 @@ impl SmashDiKnockback {
                 tracker.attack.attacker_facing,
             );
             let di_offset = self.compute_di_angle_offset_rad(base_dir, stick);
-            let final_dir = Vec2::from_angle(di_offset).rotate(base_dir).normalize_or(base_dir);
+            let final_dir = Vec2::from_angle(di_offset)
+                .rotate(base_dir)
+                .normalize_or(base_dir);
             let speed = knockback * self.config.velocity_per_kb.max(0.0);
             Some(SmashHitSolution {
                 knockback,
@@ -1856,10 +1853,8 @@ mod tests {
     #[test]
     fn sable_spinner_floor_repulsor_canyon_ceiling_and_horizon_stabilization() {
         let world = PhysicsWorldState::new();
-        let mut spinner = SableSpinnerRig::new(
-            Vec3::new(0.0, 0.7, 0.0),
-            SableSpinnerFeelSpec::default(),
-        );
+        let mut spinner =
+            SableSpinnerRig::new(Vec3::new(0.0, 0.7, 0.0), SableSpinnerFeelSpec::default());
         spinner.linear_velocity = Vec3::new(0.0, -4.0, 0.0);
         let dt = 1.0 / 60.0;
 
@@ -1898,7 +1893,10 @@ mod tests {
         let speed_before_release = spinner.linear_velocity.length();
         assert!(speed_before_release > 10.0);
         let (_, roll_banked) = spinner.current_pitch_roll_rad();
-        assert!(roll_banked.abs() > 0.15, "expected banked roll while maneuvering");
+        assert!(
+            roll_banked.abs() > 0.15,
+            "expected banked roll while maneuvering"
+        );
 
         for _ in 0..120 {
             spinner.step(dt, SableSpinnerInput::default(), &world);
@@ -1926,7 +1924,9 @@ mod tests {
             "exceeded canyon ceiling: y={}",
             spinner.position.y
         );
-        assert!(last_tel.ceiling_clamped || (spinner.feel.canyon_ceiling_m - spinner.position.y) < 0.5);
+        assert!(
+            last_tel.ceiling_clamped || (spinner.feel.canyon_ceiling_m - spinner.position.y) < 0.5
+        );
 
         // 3b. Overhead canyon bridge static AABB clamps ascent below the bridge soffit.
         let mut canyon_world = PhysicsWorldState::new();
@@ -2036,7 +2036,13 @@ mod tests {
         assert_eq!(tel.state, KiteDroneState::Launching);
 
         for _ in 0..45 {
-            drone.step(dt, KiteDroneInput::default(), spinner_pos, Quat::IDENTITY, Vec3::ZERO);
+            drone.step(
+                dt,
+                KiteDroneInput::default(),
+                spinner_pos,
+                Quat::IDENTITY,
+                Vec3::ZERO,
+            );
         }
         assert_eq!(drone.state, KiteDroneState::OrbitingSpinner);
 
@@ -2074,7 +2080,10 @@ mod tests {
                 break;
             }
         }
-        assert!(entered_scan, "drone should lock into TetheredScan near suspect");
+        assert!(
+            entered_scan,
+            "drone should lock into TetheredScan near suspect"
+        );
         assert!(scan_tel.scan_complete && scan_tel.scan_progress >= 0.999);
 
         // 3. Range breach auto-triggers ReturningToDock
@@ -2107,7 +2116,13 @@ mod tests {
         assert_eq!(bat_tel.state, KiteDroneState::ReturningToDock);
 
         for _ in 0..180 {
-            drone_bat.step(dt, KiteDroneInput::default(), spinner_pos, Quat::IDENTITY, Vec3::ZERO);
+            drone_bat.step(
+                dt,
+                KiteDroneInput::default(),
+                spinner_pos,
+                Quat::IDENTITY,
+                Vec3::ZERO,
+            );
         }
         assert_eq!(drone_bat.state, KiteDroneState::DockedOnSpinner);
         assert!(drone_bat.battery > drone_bat.feel.low_battery_threshold + 0.1);
@@ -2131,7 +2146,10 @@ mod tests {
         let prev = pos;
         pos += vel * (1.0 / 60.0);
         let out = ecb.resolve_stage_collision(&mut pos, &mut vel, prev, &floor, 0.25, false);
-        assert!(!out.on_ground, "must not ground-snap while ascending during no_ground_snap_frames");
+        assert!(
+            !out.on_ground,
+            "must not ground-snap while ascending during no_ground_snap_frames"
+        );
         assert!(out.ground_snap_suppressed);
 
         // Ticking 10 frames clears no_ground_snap_frames and allows normal bone floor extension.

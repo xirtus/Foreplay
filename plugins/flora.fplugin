@@ -1,0 +1,42 @@
+{
+  "id": "flora",
+  "name": "Flora forests",
+  "category": "vegetation",
+  "summary": "Half a million grown trees with real individual leaves: space-colonised broadleaves, whorled conifers, ferns and shrubs; GPU-driven culling with stochastic leaf LOD (no popping) and octahedral impostors; seasons, weather, wet leaves, puddles, snow, and a living forest where trees die, fall and regrow.",
+  "status": "experimental",
+  "crate": "foreplay-flora",
+  "paths": [
+    "crates/foreplay-flora/src/lib.rs",
+    "crates/foreplay-flora/src/grow.rs",
+    "crates/foreplay-flora/src/world.rs",
+    "crates/foreplay-flora/src/env.rs",
+    "crates/foreplay-flora/src/render.rs",
+    "crates/foreplay-flora/src/shaders/cull.wgsl",
+    "crates/foreplay-flora/src/shaders/draw.wgsl"
+  ],
+  "entry": [
+    "FloraRenderer",
+    "Forest",
+    "trees_in",
+    "Env",
+    "grow_all"
+  ],
+  "used_by": [
+    "crates/foreplay-flora/src/bin/flora_forest.rs"
+  ],
+  "controls": {},
+  "depends": [
+    "audio"
+  ],
+  "tags": [
+    "sandbox",
+    "vegetation",
+    "weather"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "docs/FLORA.md"
+  ],
+  "repo": "",
+  "notes": "Replaces Gemini's uncommitted Arbor/Flora work (Andreas 2026-12-18). Run: cargo run --release -p foreplay-flora --bin flora_forest"
+}

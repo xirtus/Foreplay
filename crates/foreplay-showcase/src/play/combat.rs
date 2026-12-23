@@ -7,19 +7,21 @@
 //! animation action, and impulses for the Gaussian causal fields).
 //!
 //! Controls (all from [`PlayInput`]):
-//! - `choice` 1..6: carbine, sidearm, pump shotgun, blade, marksman rifle,
-//!   coil gun (carbine, marksman rifle and coil gun are Andreas's models when
+//! - `choice` 1..8: carbine, sidearm, pump shotgun, blade, marksman rifle,
+//!   coil gun, fists, great sword (carbine, marksman rifle and coil gun are Andreas's models when
 //!   the SupraSurfer folder is present, see [`models`]).
 //! - Guns: `fire` shoots, `aim` aims down sights (over the shoulder in third
 //!   person), `reload`, `melee` = quick weapon bash.
-//! - Blade: `fire` light combo, `melee` heavy combo (light then heavy chains
+//! - Fists and swords: `fire` light combo, `melee` heavy combo (light then heavy chains
 //!   into the finisher), `aim` held = guard (raise it just before a hit to
 //!   parry), `crouch` tap = dodge. Lock-on is automatic in front of you;
 //!   [`Combat::toggle_lock_on`] cycles / clears it.
 
 pub mod enemies;
+pub mod fight;
 pub mod fx;
 pub mod melee;
+pub mod people;
 pub mod meshes;
 pub mod models;
 pub mod posing;
@@ -37,12 +39,12 @@ use crate::mesh::Mesh;
 use crate::play::causal::ImpulseKind;
 use crate::play::{DynDraw, HudText, PlayInput, TexturedDraw};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
-use enemies::{Enemy, EnemyAct, EnemyKind, PlayerView};
+use enemies::{Enemy, EnemyAct, EnemyKind, Minds, PlayerView};
 use foreplay_abilities::duel::{AtbGauge, DefendOutcome, DuelState, IncomingAttack, PoiseStagger, PostureState, ResourcePool};
-use foreplay_ai::tactics::CombatSlotAllocator;
 use foreplay_fps::ballistics::{HitZone, SurfaceMaterial};
 use foreplay_fps::heroic_combat::SplitMix64;
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
+use foreplay_motion::combat::Arms;
 use melee::{MeleeRig, MoveId, Press};
 use std::sync::Arc;
 use weapons::{camera_frame, Ballistics, Gun, ShotEvent, Shooter, WeaponKind, DT, ENEMY_ID_BASE, PLATE_ID_BASE};
@@ -116,13 +118,23 @@ pub struct Combat {
     guns: Vec<Gun>,
     blade_mesh: Arc<Mesh>,
     pub weapon: WeaponKind,
+    /// Weapons put away, hands free.
+    pub holstered: bool,
     pub melee: MeleeRig,
+    /// The body in hand to hand: what it does and where its feet are.
+    pub fight: fight::Fighter,
     pub ballistics: Ballistics,
     pub enemies: Vec<Enemy>,
-    slots: CombatSlotAllocator,
+    /// What the enemies know, want and think (Eris).
+    pub minds: Minds,
+    /// Write on screen what the nearest enemies are doing and why.
+    pub show_thoughts: bool,
     pub range: range::Range,
     pub fx: fx::Fx,
     enemy_meshes: posing::EnemyMeshes,
+    /// Raiders as people, once asked for, and who was drawn as one.
+    raiders: people::Raiders,
+    as_people: Vec<bool>,
     post_mesh: Arc<Mesh>,
     plate_mesh: Arc<Mesh>,
     fp_forearm: Arc<Mesh>,
@@ -217,17 +229,22 @@ impl Combat {
         let mut player = DuelState::new(100.0, AtbGauge::default(), PostureState::new(100.0, 18, 90));
         player.poise = foreplay_abilities::duel::PoiseAndHyperarmor::new(40.0, 150, 0.8);
         Self {
+            holstered: false,
             car_targets: Vec::new(),
             guns: vec![Gun::new(WeaponKind::Rifle), Gun::new(WeaponKind::Pistol), Gun::new(WeaponKind::Shotgun), Gun::new(WeaponKind::Sniper), Gun::new(WeaponKind::Coil)],
             blade_mesh: Arc::new(meshes::blade()),
             weapon: WeaponKind::Rifle,
             melee: MeleeRig::default(),
+            fight: fight::Fighter::default(),
             ballistics: Ballistics::default(),
             enemies,
-            slots: CombatSlotAllocator::new(2, 3, 150, 90),
+            minds: Minds::default(),
+            show_thoughts: false,
             range,
             fx: fx::Fx::default(),
             enemy_meshes: posing::EnemyMeshes::default(),
+            raiders: people::Raiders::default(),
+            as_people: Vec::new(),
             post_mesh: Arc::new(meshes::range_post()),
             plate_mesh: Arc::new(meshes::range_plate()),
             fp_forearm: Arc::new(meshes::fp_forearm()),
@@ -285,6 +302,7 @@ impl Combat {
         self.stamina.current = self.stamina.max;
         self.dead_time = None;
         self.melee = MeleeRig::default();
+        self.fight.cue = None;
     }
 
     pub fn current_gun(&self) -> Option<&Gun> {
@@ -412,7 +430,11 @@ impl Combat {
         self.obstruct += (target_ob - self.obstruct) * (DT * 12.0).min(1.0);
 
         // ---- melee (blade, or the quick bash with a gun)
-        let blade = self.weapon == WeaponKind::Blade;
+        let arms = self.weapon.arms();
+        let blade = arms.is_some();
+        if !self.melee.busy() {
+            self.melee.arms = arms.unwrap_or(Arms::Blade);
+        }
         let press = if !can_fight {
             None
         } else if blade {
@@ -450,13 +472,36 @@ impl Combat {
         let stamina = &mut self.stamina;
         let mut spend = |c: f64| c <= 0.0 || stamina.consume(c).is_ok() || stamina.current > 1.0 && stamina.consume(stamina.current).is_ok();
         let mtick = self.melee.tick(press, melee_face, move_world, riposte_target.is_some(), &mut spend);
-        ev.root_motion += mtick.root_motion;
+        // ---- the body: a move made for whoever is there
+        let hands = arms.filter(|_| can_fight && player.grounded && !first_person);
+        let face = melee_face.x.atan2(melee_face.z);
+        if let Some(arms) = hands {
+            if let Some(id) = mtick.started {
+                let to = self.lock.or(riposte_target).or_else(|| self.best_lock_target(3.2, 0.4)).map(|i| {
+                    let e = &self.enemies[i];
+                    (e.center(), if e.kind == EnemyKind::Drone { 0.35 } else { 0.18 })
+                });
+                self.fight.attack(arms, id, player.pos, face, to);
+            }
+            if let (true, melee::MeleeState::Dodge { dir, dist, .. }) = (mtick.dodged, &self.melee.state) {
+                self.fight.dodge(arms, player.pos, player.yaw, *dir, *dist);
+            }
+        }
+        let dodge = match self.melee.state {
+            melee::MeleeState::Dodge { tick, .. } => Some(tick as f32 / melee::DODGE_TICKS as f32),
+            _ => None,
+        };
+        let (go, fight_face) = self.fight.step(hands, self.melee.attacking(), dodge, self.guarding, self.melee.hit_stop > 0, player.pos, player.yaw, player.speed);
+        // It goes as far as the feet step; the rules' own lunge is for bodies
+        // that cannot.
+        ev.root_motion += if self.fight.acting() { go } else { mtick.root_motion };
         if let Some(a) = mtick.anim {
             ev.anim_action = Some(a);
         }
         if mtick.started.is_some() || self.melee.attacking().is_some() {
-            ev.face_yaw = Some(melee_face.x.atan2(melee_face.z));
+            ev.face_yaw = Some(face);
         }
+        ev.face_yaw = fight_face.or(ev.face_yaw);
         if mtick.dodged {
             ev.causal.push((player.pos, 0.6, ImpulseKind::ImpactDust));
         }
@@ -536,9 +581,10 @@ impl Combat {
         }
 
         // ---- enemies
-        let pv = PlayerView { feet: player.pos, chest: player.pos + Vec3::Y * 1.3, vel: player.velocity, alive: alive && !in_vehicle, noise_radius: noise };
+        let pv = PlayerView { feet: player.pos, chest: player.pos + Vec3::Y * 1.3, vel: player.velocity, alive: alive && !in_vehicle, noise_radius: noise, look: self.dir };
+        self.minds.think(&mut self.enemies, world, &pv, t);
         for i in 0..self.enemies.len() {
-            let acts = self.enemies[i].step(i, world, &pv, &mut self.slots, t);
+            let acts = self.enemies[i].step(i, world, &pv, t);
             for a in acts {
                 match a {
                     EnemyAct::Fire { proj, muzzle } => {
@@ -572,7 +618,6 @@ impl Combat {
                 }
             }
         }
-        self.slots.step_tick();
         // respawn the long dead when the player is away
         for e in &mut self.enemies {
             if e.dead_time > 45.0 && e.home.distance(player.pos) > 80.0 {
@@ -778,7 +823,7 @@ impl Combat {
             }
             DefendOutcome::LateBlock { hp_damage_taken, posture_broken, .. } => {
                 ev.player_damage += hp_damage_taken as f32;
-                ev.root_motion += dir * 0.25;
+                self.fight_shove(dir, 0.25, ev);
                 if posture_broken {
                     self.melee.stagger(70);
                     self.guarding = false;
@@ -789,7 +834,7 @@ impl Combat {
             DefendOutcome::DirectHit { hp_damage_taken, .. } => {
                 ev.player_damage += hp_damage_taken as f32;
                 ev.player_hits.push((chest - dir * 0.2, dir, hp_damage_taken as f32 * 2.0));
-                ev.root_motion += dir * 0.45;
+                self.take_blow(dir, chest.y, (damage / 30.0).clamp(0.35, 1.0), ev);
                 let st = self.player.poise.receive_poise_damage(45.0, 0);
                 if st.stagger != PoiseStagger::None {
                     self.melee.stagger(st.stagger_ticks.max(20));
@@ -801,9 +846,26 @@ impl Combat {
         }
     }
 
+    /// Struck: the body reels and steps where the blow sends it. Without a
+    /// fighting body it is just pushed.
+    fn take_blow(&mut self, dir: Vec3, at: f32, power: f32, ev: &mut CombatEvents) {
+        match self.weapon.arms().filter(|_| self.body.grounded && !self.first_person && self.body.mode != AvatarMode::Driving) {
+            Some(arms) => self.fight.hurt(arms, self.body.pos, self.body.yaw, dir, at, power),
+            None => ev.root_motion += dir * 0.45,
+        }
+    }
+
+    /// Pushed back behind the guard.
+    fn fight_shove(&mut self, dir: Vec3, dist: f32, ev: &mut CombatEvents) {
+        match self.weapon.arms().filter(|_| self.body.grounded && !self.first_person) {
+            Some(arms) => self.fight.dodge_back(arms, self.body.pos, self.body.yaw, dir * dist),
+            None => ev.root_motion += dir * dist,
+        }
+    }
+
     fn resolve_swing(&mut self, sw: melee::SwingQuery, origin: Vec3, facing: Vec3, ev: &mut CombatEvents, _world: &dyn WorldQuery) {
         self.swing_hits.retain(|(s, _)| *s == sw.serial);
-        let data = melee::move_data(sw.id);
+        let data = melee::weapon_data(self.melee.arms, sw.id);
         for i in 0..self.enemies.len() {
             if self.swing_hits.contains(&(sw.serial, i)) {
                 continue;
@@ -830,8 +892,12 @@ impl Combat {
                 e.duel.posture.apply_posture_damage(data.posture_damage);
                 e.take_hit(dmg, data.poise_damage as f32, facing)
             };
-            // knock back along the swing
-            e.vel += facing * data.spec.pushback_distance * 6.0;
+            // Raiders step back with the blow, drones are knocked.
+            if e.kind == EnemyKind::Drone {
+                e.vel += facing * data.spec.pushback_distance * 6.0;
+            } else {
+                e.reel(facing, 1.45, if sw.id.is_heavy() { 1.0 } else { 0.7 });
+            }
             self.melee.apply_hit_stop(hl.attacker_hitlag_ticks + data.spec.hitstop_frames as u32);
             ev.hit_stop_s = ev.hit_stop_s.max((hl.defender_hitlag_ticks + data.spec.hitstop_frames as u32) as f32 * DT);
             ev.camera_shake = ev.camera_shake.max(if sw.id.is_heavy() { 0.45 } else { 0.2 });
@@ -863,7 +929,7 @@ impl Combat {
     pub fn weapon_socket_draw(&mut self, hand_xform: Mat4) -> Option<DynDraw> {
         self.hand_xform = Some(hand_xform);
         let mesh = match self.weapon {
-            WeaponKind::Blade => self.blade_mesh.clone(),
+            WeaponKind::Blade | WeaponKind::Great => self.blade_mesh.clone(),
             _ => {
                 let g = self.current_gun()?;
                 if g.model.is_some() {
@@ -873,7 +939,7 @@ impl Combat {
                 g.mesh.clone()
             }
         };
-        Some(DynDraw { skin: None, mesh, model: hand_xform })
+        Some(DynDraw { mesh, model: hand_xform })
     }
 
     /// Textured draws (imported weapon models) produced by the last
@@ -882,21 +948,46 @@ impl Combat {
         std::mem::take(&mut self.textured)
     }
 
+    /// Raiders become Persona people (plugin `persona-people`), built on a
+    /// worker thread.
+    pub fn use_persona_people(&mut self, seed: u64) {
+        let who = (0..self.enemies.len()).filter(|i| self.enemies[*i].kind == EnemyKind::Raider).collect();
+        self.raiders = people::Raiders::build(self.enemies.len(), who, seed);
+    }
+
+    /// The raiders who are near `eye`, as people. Call before [`Self::draws`],
+    /// which draws the rest.
+    pub fn draw_people(&mut self, eye: Vec3, world: &dyn WorldQuery, t: f32) -> Vec<DynDraw> {
+        let mut out = Vec::new();
+        self.raiders.poll(std::env::var_os("FP_WAIT_MODELS").is_some());
+        self.raiders.next_frame();
+        self.as_people = (0..self.enemies.len())
+            .map(|i| {
+                let e = &mut self.enemies[i];
+                e.kind == EnemyKind::Raider && (e.alive() || e.dead_time < 40.0) && self.raiders.draw(i, e, eye, world, t, &mut out)
+            })
+            .collect();
+        out
+    }
+
     /// Everything combat draws this frame: hostiles, the range, effects and
     /// (in first person) the viewmodel with arms.
     pub fn draws(&mut self, t: f32) -> Vec<DynDraw> {
         let mut out = Vec::new();
         self.textured.clear();
-        for e in &self.enemies {
-            if e.alive() || e.dead_time < 40.0 {
+        let drawn = std::mem::take(&mut self.as_people);
+        for (i, e) in self.enemies.iter().enumerate() {
+            if !drawn.get(i).is_some_and(|d| *d) && (e.alive() || e.dead_time < 40.0) {
                 self.enemy_meshes.draws(e, &mut out);
             }
         }
         for p in &self.range.plates {
-            out.push(DynDraw { skin: None, mesh: self.post_mesh.clone(), model: Mat4::from_rotation_translation(Quat::from_rotation_y(p.yaw), p.base + p.offset(t)) });
-            out.push(DynDraw { skin: None, mesh: self.plate_mesh.clone(), model: p.plate_xf(t) });
+            out.push(DynDraw { mesh: self.post_mesh.clone(), model: Mat4::from_rotation_translation(Quat::from_rotation_y(p.yaw), p.base + p.offset(t)) });
+            out.push(DynDraw { mesh: self.plate_mesh.clone(), model: p.plate_xf(t) });
         }
-        if self.first_person && self.player.hp > 0.0 && self.body.mode != AvatarMode::Driving {
+        if self.holstered {
+            // nothing in the hands
+        } else if self.first_person && self.player.hp > 0.0 && self.body.mode != AvatarMode::Driving {
             let mut tex = Vec::new();
             self.viewmodel(&mut out, &mut tex);
             self.textured = tex;
@@ -913,14 +1004,14 @@ impl Combat {
             // no hero socket wired yet: draw the weapon at the stand-in hand
             let h = self.hand();
             let mesh = match self.weapon {
-                WeaponKind::Blade => self.blade_mesh.clone(),
+                WeaponKind::Blade | WeaponKind::Great => self.blade_mesh.clone(),
                 _ => self.current_gun().map(|g| g.mesh.clone()).unwrap_or_else(|| self.blade_mesh.clone()),
             };
-            out.push(DynDraw { skin: None, mesh, model: h });
+            out.push(DynDraw { mesh, model: h });
         }
         let batch = self.fx.batch(self.eye);
         if !batch.indices.is_empty() {
-            out.push(DynDraw { skin: None, mesh: Arc::new(batch), model: Mat4::IDENTITY });
+            out.push(DynDraw { mesh: Arc::new(batch), model: Mat4::IDENTITY });
         }
         out
     }
@@ -936,7 +1027,7 @@ impl Combat {
                         p.emit(cam * local, out, tex);
                     }
                 }
-                None => out.push(DynDraw { skin: None, mesh: g.mesh.clone(), model: cam * local }),
+                None => out.push(DynDraw { mesh: g.mesh.clone(), model: cam * local }),
             }
             let pose = g.pose;
             // arms from the two-bone IK (camera space), drawn as sleeve + glove
@@ -948,17 +1039,17 @@ impl Combat {
                     let len = d.length();
                     if len > 1e-3 {
                         let m = Mat4::from_scale_rotation_translation(Vec3::new(1.0, 1.0, len), Quat::from_rotation_arc(Vec3::Z, d / len), a);
-                        out.push(DynDraw { skin: None, mesh: self.fp_forearm.clone(), model: cam * m });
+                        out.push(DynDraw { mesh: self.fp_forearm.clone(), model: cam * m });
                     }
                 }
                 let rot = Quat::from_mat4(&local).normalize();
-                out.push(DynDraw { skin: None, mesh: self.fp_glove.clone(), model: cam * Mat4::from_rotation_translation(rot, wrist - rot * Vec3::new(0.0, 0.0, 0.04)) });
+                out.push(DynDraw { mesh: self.fp_glove.clone(), model: cam * Mat4::from_rotation_translation(rot, wrist - rot * Vec3::new(0.0, 0.0, 0.04)) });
             }
         } else {
             // blade in first person: held low right, swings across the view
             let (swing, k) = match self.melee.attacking() {
                 Some((id, tick)) => {
-                    let s = melee::move_data(id).spec;
+                    let s = melee::weapon_data(self.melee.arms, id).spec;
                     let total = (s.startup_frames + s.active_frames + s.recovery_frames) as f32 * 2.0;
                     (Some(id), tick as f32 / total)
                 }
@@ -975,9 +1066,26 @@ impl Combat {
                 rot = Quat::from_rotation_y(-1.2 * a) * Quat::from_rotation_x(-0.2 - 0.9 * arc) * Quat::from_rotation_z(-1.4 * dir);
             }
             let m = lower * Mat4::from_rotation_translation(rot, pos);
-            out.push(DynDraw { skin: None, mesh: self.blade_mesh.clone(), model: cam * m });
-            out.push(DynDraw { skin: None, mesh: self.fp_glove.clone(), model: cam * m * Mat4::from_translation(Vec3::new(0.0, 0.0, -0.04)) });
+            if self.weapon != WeaponKind::Fists {
+                out.push(DynDraw { mesh: self.blade_mesh.clone(), model: cam * m });
+            }
+            out.push(DynDraw { mesh: self.fp_glove.clone(), model: cam * m * Mat4::from_translation(Vec3::new(0.0, 0.0, -0.04)) });
         }
+    }
+
+    /// The minds of the nearest enemies that are alive: how far off each one
+    /// is, what it does and the facts that count most.
+    pub fn thoughts(&self) -> Vec<HudText> {
+        if !self.show_thoughts {
+            return Vec::new();
+        }
+        let mut near: Vec<(f32, usize)> = self.enemies.iter().enumerate().filter(|(_, e)| e.alive()).map(|(i, e)| (e.pos.distance(self.body.pos), i)).filter(|n| n.0 < 80.0).collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let lines = near.iter().take(5).filter_map(|&(far, i)| {
+            let breath = self.enemies[i].body.as_ref().map_or(String::new(), |b| format!("  breath {:.0}%", b.avatar.stamina * 100.0));
+            Some(format!("{:?} {far:.0} m{breath}  {}", self.enemies[i].kind, self.minds.thought(i)?))
+        });
+        lines.enumerate().map(|(k, text)| HudText { pos: Vec2::new(0.025, 0.30 + 0.03 * k as f32), size_px: 14.0, rgba: [1.0, 0.92, 0.7, 0.9], text }).collect()
     }
 
     /// HUD: crosshair, hit marker, ammo, health / stamina, lock-on, warnings.

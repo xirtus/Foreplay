@@ -104,7 +104,10 @@ mod serde_quat_vec {
 #[derive(Clone, Debug, PartialEq, Error)]
 pub enum AclError {
     #[error("animation clip must have at least 1 frame and positive sample rate")]
-    InvalidTiming { num_frames: usize, sample_rate_hz: f32 },
+    InvalidTiming {
+        num_frames: usize,
+        sample_rate_hz: f32,
+    },
     #[error("segment size must be >= 1, got {0}")]
     InvalidSegmentSize(usize),
     #[error(
@@ -261,7 +264,10 @@ impl RawAnimTrackSet {
                 });
             }
             let rot_ok = bone.default_rotation.is_finite()
-                && bone.rotations.iter().all(|q| q.is_finite() && q.length_squared() > 1e-12);
+                && bone
+                    .rotations
+                    .iter()
+                    .all(|q| q.is_finite() && q.length_squared() > 1e-12);
             let trans_ok = bone.default_translation.is_finite()
                 && bone.translations.iter().all(|v| v.is_finite());
             let scale_ok =
@@ -569,7 +575,11 @@ impl AclCompressedClip {
         for (bone_index, bone) in raw.bones.iter().enumerate() {
             // --- 1. Rotation sub-track ---
             let aligned_rots = align_quat_hemisphere(&bone.rotations);
-            let rot_ref = if all_quats_near(&aligned_rots, Quat::IDENTITY, settings.default_rot_threshold_rad) {
+            let rot_ref = if all_quats_near(
+                &aligned_rots,
+                Quat::IDENTITY,
+                settings.default_rot_threshold_rad,
+            ) {
                 AclSubTrackRef::IdentityDefault
             } else if settings.strip_bind_pose
                 && all_quats_near(
@@ -579,7 +589,11 @@ impl AclCompressedClip {
                 )
             {
                 AclSubTrackRef::BindPoseDefault
-            } else if all_quats_near(&aligned_rots, aligned_rots[0], settings.default_rot_threshold_rad) {
+            } else if all_quats_near(
+                &aligned_rots,
+                aligned_rots[0],
+                settings.default_rot_threshold_rad,
+            ) {
                 let idx = constant_rotations.len();
                 constant_rotations.push(aligned_rots[0]);
                 AclSubTrackRef::Constant(idx)
@@ -591,14 +605,17 @@ impl AclCompressedClip {
                     AclRotationEncoding::LogQuat
                 };
                 let vec_samples: Vec<Vec3> = match rot_encoding {
-                    AclRotationEncoding::LogQuat => aligned_rots.iter().copied().map(quat_log).collect(),
+                    AclRotationEncoding::LogQuat => {
+                        aligned_rots.iter().copied().map(quat_log).collect()
+                    }
                     AclRotationEncoding::SmallestThree => Vec::new(),
                 };
-                let (clip_min, clip_extent) = if matches!(rot_encoding, AclRotationEncoding::LogQuat) {
-                    compute_vec3_min_extent(&vec_samples)
-                } else {
-                    (Vec3::ZERO, Vec3::ZERO)
-                };
+                let (clip_min, clip_extent) =
+                    if matches!(rot_encoding, AclRotationEncoding::LogQuat) {
+                        compute_vec3_min_extent(&vec_samples)
+                    } else {
+                        (Vec3::ZERO, Vec3::ZERO)
+                    };
                 let anim_idx = animated_subtracks.len();
                 animated_subtracks.push(AclAnimatedSubtrackMeta {
                     bone_index,
@@ -651,38 +668,39 @@ impl AclCompressedClip {
             };
 
             // --- 3. Scale sub-track ---
-            let scale_ref = if all_vec3_near(
-                &bone.scales,
-                Vec3::ONE,
-                settings.default_scale_threshold,
-            ) {
-                AclSubTrackRef::IdentityDefault
-            } else if settings.strip_bind_pose
-                && all_vec3_near(
+            let scale_ref =
+                if all_vec3_near(&bone.scales, Vec3::ONE, settings.default_scale_threshold) {
+                    AclSubTrackRef::IdentityDefault
+                } else if settings.strip_bind_pose
+                    && all_vec3_near(
+                        &bone.scales,
+                        bone.default_scale,
+                        settings.default_scale_threshold,
+                    )
+                {
+                    AclSubTrackRef::BindPoseDefault
+                } else if all_vec3_near(
                     &bone.scales,
-                    bone.default_scale,
+                    bone.scales[0],
                     settings.default_scale_threshold,
-                )
-            {
-                AclSubTrackRef::BindPoseDefault
-            } else if all_vec3_near(&bone.scales, bone.scales[0], settings.default_scale_threshold) {
-                let idx = constant_scales.len();
-                constant_scales.push(bone.scales[0]);
-                AclSubTrackRef::Constant(idx)
-            } else {
-                let (clip_min, clip_extent) = compute_vec3_min_extent(&bone.scales);
-                let anim_idx = animated_subtracks.len();
-                animated_subtracks.push(AclAnimatedSubtrackMeta {
-                    bone_index,
-                    kind: AclSubTrackKind::Scale,
-                    rot_encoding: AclRotationEncoding::LogQuat,
-                    clip_min,
-                    clip_extent,
-                });
-                anim_vec3_streams.push(bone.scales.clone());
-                anim_raw_quats.push(None);
-                AclSubTrackRef::Animated(anim_idx)
-            };
+                ) {
+                    let idx = constant_scales.len();
+                    constant_scales.push(bone.scales[0]);
+                    AclSubTrackRef::Constant(idx)
+                } else {
+                    let (clip_min, clip_extent) = compute_vec3_min_extent(&bone.scales);
+                    let anim_idx = animated_subtracks.len();
+                    animated_subtracks.push(AclAnimatedSubtrackMeta {
+                        bone_index,
+                        kind: AclSubTrackKind::Scale,
+                        rot_encoding: AclRotationEncoding::LogQuat,
+                        clip_min,
+                        clip_extent,
+                    });
+                    anim_vec3_streams.push(bone.scales.clone());
+                    anim_raw_quats.push(None);
+                    AclSubTrackRef::Animated(anim_idx)
+                };
 
             bone_headers.push(AclBoneHeader {
                 bone_name: bone.bone_name.clone(),
@@ -899,7 +917,8 @@ impl AclCompressedClip {
 
             for (anim_idx, meta) in self.animated_subtracks.iter().enumerate() {
                 let bone = &mut bones[meta.bone_index];
-                let bit_off_0 = frame0_base_bit + segment0.subtrack_bit_offsets_in_pose[anim_idx] as usize;
+                let bit_off_0 =
+                    frame0_base_bit + segment0.subtrack_bit_offsets_in_pose[anim_idx] as usize;
                 match meta.kind {
                     AclSubTrackKind::Rotation => {
                         let q0 = decode_rotation_sample(segment0, anim_idx, meta, bit_off_0);
@@ -1352,7 +1371,11 @@ impl AclCompressedClip {
             let mut off_acc = 0usize;
             for idx in 0..num_anim {
                 let byte = nibble_bytes[idx / 2];
-                let nibble = if (idx & 1) == 0 { byte & 0x0F } else { byte >> 4 };
+                let nibble = if (idx & 1) == 0 {
+                    byte & 0x0F
+                } else {
+                    byte >> 4
+                };
                 let bw = AclBitWidth::from_nibble(nibble)
                     .ok_or(AclError::InvalidBinary("invalid bit width nibble"))?;
                 subtrack_bit_offsets_in_pose.push(off_acc as u32);
@@ -1485,7 +1508,9 @@ fn quat_angle_error(a: Quat, b: Quat) -> f32 {
 
 fn all_quats_near(quats: &[Quat], target: Quat, threshold_rad: f32) -> bool {
     let t = target.normalize();
-    quats.iter().all(|&q| quat_angle_error(q, t) <= threshold_rad)
+    quats
+        .iter()
+        .all(|&q| quat_angle_error(q, t) <= threshold_rad)
 }
 
 fn all_vec3_near(vecs: &[Vec3], target: Vec3, threshold: f32) -> bool {
@@ -2045,7 +2070,9 @@ impl<'a> ByteCursor<'a> {
 
 /// Anatomical region bitmask assigned to mesh triangles and garment occluders
 /// (`UE 5.9 Mutable`: tag-based hidden-under-clothing geometry stripping).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
 pub struct MutableCullTag(pub u32);
 
 impl MutableCullTag {
@@ -2063,9 +2090,8 @@ impl MutableCullTag {
     pub const HAIR_SCALP: Self = Self(1 << 10);
 
     /// Standard occluder mask for a long-sleeve jacket.
-    pub const JACKET_OCCLUDERS: Self = Self(
-        Self::TORSO_UPPER.0 | Self::TORSO_LOWER.0 | Self::ARMS_UPPER.0 | Self::ARMS_LOWER.0,
-    );
+    pub const JACKET_OCCLUDERS: Self =
+        Self(Self::TORSO_UPPER.0 | Self::TORSO_LOWER.0 | Self::ARMS_UPPER.0 | Self::ARMS_LOWER.0);
     /// Standard occluder mask for a short-sleeve shirt/tee.
     pub const SHIRT_OCCLUDERS: Self =
         Self(Self::TORSO_UPPER.0 | Self::TORSO_LOWER.0 | Self::ARMS_UPPER.0);
@@ -2272,7 +2298,11 @@ impl MutableBodyProportionMorph {
         if is_rigid_accessory {
             let sy = self.height_scale.clamp(0.70, 1.40);
             MutableSkinnedVertex {
-                position: [vertex.position[0], vertex.position[1] * sy, vertex.position[2]],
+                position: [
+                    vertex.position[0],
+                    vertex.position[1] * sy,
+                    vertex.position[2],
+                ],
                 ..vertex
             }
         } else {
@@ -2386,14 +2416,18 @@ pub enum MutableAssemblyError {
         tags: usize,
         tris: usize,
     },
-    #[error("image buffer size mismatch: expected {expected} bytes for {width}x{height}, got {actual}")]
+    #[error(
+        "image buffer size mismatch: expected {expected} bytes for {width}x{height}, got {actual}"
+    )]
     InvalidImageSize {
         width: u32,
         height: u32,
         expected: usize,
         actual: usize,
     },
-    #[error("mask buffer size mismatch: expected {expected} bytes for {width}x{height}, got {actual}")]
+    #[error(
+        "mask buffer size mismatch: expected {expected} bytes for {width}x{height}, got {actual}"
+    )]
     InvalidMaskSize {
         width: u32,
         height: u32,
@@ -2604,7 +2638,14 @@ impl MutableImageRgba8 {
                 opacity,
             } => {
                 if let Some(mesh) = reference_mesh {
-                    project_3d_decal_onto_uv_sheet(self, mesh, projector, decal, *blend_mode, *opacity);
+                    project_3d_decal_onto_uv_sheet(
+                        self,
+                        mesh,
+                        projector,
+                        decal,
+                        *blend_mode,
+                        *opacity,
+                    );
                 }
             }
         }
@@ -2902,13 +2943,7 @@ impl CustomizableCharacterBuilder {
                             .proportions
                             .deform_vertex(part.vertices[orig_v], part.is_rigid_accessory);
                         let candidate = if self.weld_seam_vertices {
-                            find_weld_match(
-                                &weld_grid,
-                                &out_vertices,
-                                deformed,
-                                inv_cell,
-                                weld_eps,
-                            )
+                            find_weld_match(&weld_grid, &out_vertices, deformed, inv_cell, weld_eps)
                         } else {
                             None
                         };
@@ -3267,7 +3302,11 @@ mod tests {
             }
         }
 
-        for (band_idx, band) in y_bands.iter().enumerate().take(y_bands.len().saturating_sub(1)) {
+        for (band_idx, band) in y_bands
+            .iter()
+            .enumerate()
+            .take(y_bands.len().saturating_sub(1))
+        {
             let tag = band.2;
             let row0 = band_idx * SEGS;
             let row1 = (band_idx + 1) * SEGS;
@@ -3315,7 +3354,11 @@ mod tests {
         }
 
         for (pos, w, val) in expected {
-            assert_eq!(read_bits(&buf, pos, w), val, "mismatch at bit {pos} width {w}");
+            assert_eq!(
+                read_bits(&buf, pos, w),
+                val,
+                "mismatch at bit {pos} width {w}"
+            );
         }
     }
 
@@ -3335,12 +3378,24 @@ mod tests {
         let clip = AclCompressedClip::compress(&raw, AclCompressionSettings::default())
             .expect("compress static clip");
 
-        assert_eq!(clip.bone_headers[0].rotation, AclSubTrackRef::IdentityDefault);
-        assert_eq!(clip.bone_headers[0].translation, AclSubTrackRef::IdentityDefault);
+        assert_eq!(
+            clip.bone_headers[0].rotation,
+            AclSubTrackRef::IdentityDefault
+        );
+        assert_eq!(
+            clip.bone_headers[0].translation,
+            AclSubTrackRef::IdentityDefault
+        );
         assert_eq!(clip.bone_headers[0].scale, AclSubTrackRef::IdentityDefault);
 
-        assert!(matches!(clip.bone_headers[1].rotation, AclSubTrackRef::Constant(_)));
-        assert!(matches!(clip.bone_headers[1].translation, AclSubTrackRef::Constant(_)));
+        assert!(matches!(
+            clip.bone_headers[1].rotation,
+            AclSubTrackRef::Constant(_)
+        ));
+        assert!(matches!(
+            clip.bone_headers[1].translation,
+            AclSubTrackRef::Constant(_)
+        ));
         assert_eq!(clip.bone_headers[1].scale, AclSubTrackRef::IdentityDefault);
         assert_eq!(clip.animated_subtracks.len(), 0);
         assert!(clip.compression_ratio(&raw) > 25.0);
@@ -3370,8 +3425,14 @@ mod tests {
             ..Default::default()
         };
         let clip = AclCompressedClip::compress(&raw, settings).expect("compress with bind strip");
-        assert_eq!(clip.bone_headers[0].rotation, AclSubTrackRef::BindPoseDefault);
-        assert_eq!(clip.bone_headers[0].translation, AclSubTrackRef::BindPoseDefault);
+        assert_eq!(
+            clip.bone_headers[0].rotation,
+            AclSubTrackRef::BindPoseDefault
+        );
+        assert_eq!(
+            clip.bone_headers[0].translation,
+            AclSubTrackRef::BindPoseDefault
+        );
         assert_eq!(clip.bone_headers[0].scale, AclSubTrackRef::BindPoseDefault);
         assert_eq!(clip.constant_rotations.len(), 0);
         assert_eq!(clip.constant_translations.len(), 0);
@@ -3565,15 +3626,22 @@ mod tests {
             MutablePartSlot::Hair,
             "hair",
             10,
-            &[(1.62, 0.105, MutableCullTag::NONE), (1.76, 0.08, MutableCullTag::NONE)],
+            &[
+                (1.62, 0.105, MutableCullTag::NONE),
+                (1.76, 0.08, MutableCullTag::NONE),
+            ],
             0.01,
             MutableCullTag::HAIR_SCALP,
         );
 
-        let raw_sum_tris =
-            body.triangle_count() + jacket.triangle_count() + trousers.triangle_count() + hair.triangle_count();
-        let raw_sum_verts =
-            body.vertices.len() + jacket.vertices.len() + trousers.vertices.len() + hair.vertices.len();
+        let raw_sum_tris = body.triangle_count()
+            + jacket.triangle_count()
+            + trousers.triangle_count()
+            + hair.triangle_count();
+        let raw_sum_verts = body.vertices.len()
+            + jacket.vertices.len()
+            + trousers.vertices.len()
+            + hair.vertices.len();
 
         let assembled = CustomizableCharacterBuilder::new()
             .with_part(body.clone())
@@ -3659,7 +3727,9 @@ mod tests {
         let body_sec = &assembled.sections[0];
         let cloth_sec = &assembled.sections[1];
         // Verify every surviving body vertex at y_band=1.02 stays strictly inside jacket radius
-        for bv in &assembled.vertices[body_sec.vertex_start..body_sec.vertex_start + body_sec.vertex_count] {
+        for bv in &assembled.vertices
+            [body_sec.vertex_start..body_sec.vertex_start + body_sec.vertex_count]
+        {
             let r_body = (bv.position[0] * bv.position[0] + bv.position[2] * bv.position[2]).sqrt();
             let matching_cloth = assembled.vertices
                 [cloth_sec.vertex_start..cloth_sec.vertex_start + cloth_sec.vertex_count]
@@ -3836,8 +3906,14 @@ mod tests {
         let tex = out.baked_albedo.expect("baked texture");
         let center = tex.get_pixel(16, 16).expect("center");
         let corner = tex.get_pixel(1, 1).expect("corner");
-        assert!(center[0] > 220 && center[1] < 60, "expected red patch at center: {center:?}");
-        assert!(corner[0] < 40, "expected unprojected corner dark: {corner:?}");
+        assert!(
+            center[0] > 220 && center[1] < 60,
+            "expected red patch at center: {center:?}"
+        );
+        assert!(
+            corner[0] < 40,
+            "expected unprojected corner dark: {corner:?}"
+        );
     }
 
     #[test]
@@ -3946,8 +4022,8 @@ mod tests {
             Err(AclError::InvalidBinary(_))
         ));
         let raw = make_humanoid_locomotion_clip(16, 30.0);
-        let clip = AclCompressedClip::compress(&raw, AclCompressionSettings::default())
-            .expect("compress");
+        let clip =
+            AclCompressedClip::compress(&raw, AclCompressionSettings::default()).expect("compress");
         let valid = clip.to_bytes();
         let truncated = &valid[..valid.len() / 2];
         assert!(matches!(

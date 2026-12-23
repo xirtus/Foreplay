@@ -1203,19 +1203,19 @@ impl TrafficIntersectionController {
                 let mut timed_out_preempt_vehicle: Option<u64> = None;
 
                 if let Some(preempt) = active_preempt {
-                    let served_by_current =
-                        self.signal_aspect(preempt.approach_id, preempt.movement)
-                            == SignalAspect::Green;
+                    let served_by_current = self
+                        .signal_aspect(preempt.approach_id, preempt.movement)
+                        == SignalAspect::Green;
                     if served_by_current {
                         // Hold current green safely while emergency approaches (within ceiling).
                         self.preemption_hold_ticks = self.preemption_hold_ticks.saturating_add(1);
-                        if self.preemption_hold_ticks >= self.config.max_preemption_hold_ticks.max(1)
+                        if self.preemption_hold_ticks
+                            >= self.config.max_preemption_hold_ticks.max(1)
                         {
                             timed_out_preempt_vehicle = Some(preempt.vehicle_id);
                             should_exit_to_yellow = true;
                         }
-                    } else if self.phase_elapsed_ticks
-                        >= self.config.min_green_before_preempt_ticks
+                    } else if self.phase_elapsed_ticks >= self.config.min_green_before_preempt_ticks
                     {
                         // Current green does NOT serve the emergency approach: transition
                         // smoothly via yellow -> all-red -> emergency approach green.
@@ -1345,36 +1345,36 @@ impl Default for ModularCrowdCatalog {
             footwear_count: 8,
             skin_palette_count: 8,
             upper_fabric_palette: vec![
-                [42, 62, 88, 255],   // Slate Navy
-                [168, 56, 48, 255],  // Brick Crimson
-                [64, 110, 78, 255],  // Olive Moss
-                [214, 178, 92, 255], // Mustard Ochre
-                [88, 72, 114, 255],  // Muted Plum
-                [218, 222, 226, 255],// Stone Chalk
-                [48, 52, 58, 255],   // Charcoal Ink
-                [196, 108, 54, 255], // Terracotta Amber
-                [56, 128, 138, 255], // Petrol Teal
-                [146, 124, 98, 255], // Camel Khaki
-                [118, 44, 62, 255],  // Burgundy Wine
-                [92, 140, 184, 255], // Sky Denim
-                [226, 198, 174, 255],// Warm Sand
-                [76, 86, 68, 255],   // Sage Drab
-                [184, 84, 116, 255], // Rosewood
-                [34, 42, 52, 255],   // Midnight
+                [42, 62, 88, 255],    // Slate Navy
+                [168, 56, 48, 255],   // Brick Crimson
+                [64, 110, 78, 255],   // Olive Moss
+                [214, 178, 92, 255],  // Mustard Ochre
+                [88, 72, 114, 255],   // Muted Plum
+                [218, 222, 226, 255], // Stone Chalk
+                [48, 52, 58, 255],    // Charcoal Ink
+                [196, 108, 54, 255],  // Terracotta Amber
+                [56, 128, 138, 255],  // Petrol Teal
+                [146, 124, 98, 255],  // Camel Khaki
+                [118, 44, 62, 255],   // Burgundy Wine
+                [92, 140, 184, 255],  // Sky Denim
+                [226, 198, 174, 255], // Warm Sand
+                [76, 86, 68, 255],    // Sage Drab
+                [184, 84, 116, 255],  // Rosewood
+                [34, 42, 52, 255],    // Midnight
             ],
             lower_fabric_palette: vec![
-                [38, 48, 64, 255],   // Indigo Denim
-                [32, 34, 38, 255],   // Jet Black
-                [136, 122, 98, 255], // Chino Tan
-                [72, 76, 82, 255],   // Heather Slate
-                [92, 68, 52, 255],   // Espresso Brown
-                [54, 66, 56, 255],   // Cargo Olive
-                [164, 168, 172, 255],// Light Ash
-                [66, 86, 116, 255],  // Washed Blue
-                [108, 96, 84, 255],  // Taupe Twill
-                [44, 40, 48, 255],   // Aubergine Dark
-                [188, 178, 158, 255],// Cream Linen
-                [58, 74, 82, 255],   // Steel Blue
+                [38, 48, 64, 255],    // Indigo Denim
+                [32, 34, 38, 255],    // Jet Black
+                [136, 122, 98, 255],  // Chino Tan
+                [72, 76, 82, 255],    // Heather Slate
+                [92, 68, 52, 255],    // Espresso Brown
+                [54, 66, 56, 255],    // Cargo Olive
+                [164, 168, 172, 255], // Light Ash
+                [66, 86, 116, 255],   // Washed Blue
+                [108, 96, 84, 255],   // Taupe Twill
+                [44, 40, 48, 255],    // Aubergine Dark
+                [188, 178, 158, 255], // Cream Linen
+                [58, 74, 82, 255],    // Steel Blue
             ],
         }
     }
@@ -1485,8 +1485,7 @@ fn sample_appearance_raw(
 ) -> ModularCrowdAppearance {
     // Combine world seed, golden-ratio hashed actor_id, and golden-ratio probe index.
     let base = splitmix64(
-        seed ^ actor_id.wrapping_mul(GOLDEN_RATIO_64)
-            ^ probe.wrapping_mul(0xD6E8_FEB8_6659_FD93),
+        seed ^ actor_id.wrapping_mul(GOLDEN_RATIO_64) ^ probe.wrapping_mul(0xD6E8_FEB8_6659_FD93),
     );
     let h0 = splitmix64(base);
     let h1 = splitmix64(h0);
@@ -1746,7 +1745,10 @@ pub struct VatCrowdBatcher {
 
 impl Default for VatCrowdBatcher {
     fn default() -> Self {
-        Self::new(VatCrowdBatcherConfig::default(), ModularCrowdCatalog::default())
+        Self::new(
+            VatCrowdBatcherConfig::default(),
+            ModularCrowdCatalog::default(),
+        )
     }
 }
 
@@ -1885,7 +1887,9 @@ impl VatCrowdBatcher {
             let target_row = agent.anim_state.vat_row();
             let cycle_rate = match agent.anim_state {
                 VatCrowdAnimState::Idle => 0.35,
-                VatCrowdAnimState::Walk => self.config.walk_cycle_hz * (speed / 1.4).clamp(0.65, 1.4),
+                VatCrowdAnimState::Walk => {
+                    self.config.walk_cycle_hz * (speed / 1.4).clamp(0.65, 1.4)
+                }
                 VatCrowdAnimState::Jog => self.config.walk_cycle_hz * 1.45,
                 VatCrowdAnimState::Run => self.config.walk_cycle_hz * 2.0,
                 VatCrowdAnimState::Custom(_) => self.config.walk_cycle_hz,
@@ -1962,7 +1966,9 @@ impl VatCrowdBatcher {
 
 /// MetaHuman crowd skeleton gender archetype mirroring `CitySampleCrowd` `CrowdSkeleton`
 /// (`Skeleton A` / `Male` and `Skeleton B` / `Female`).
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default, Serialize, Deserialize,
+)]
 pub enum CrowdSkeletonGender {
     /// Masculine skeleton (`m_tal_*`, supports mustache/beard definitions and masculine tailoring).
     #[default]
@@ -1987,7 +1993,9 @@ impl CrowdSkeletonGender {
 
 /// MetaHuman crowd body silhouette tier mirroring `CitySampleCrowd` `CrowdBodyType`
 /// (`UnderWeight`, `NormalWeight`, `OverWeight`).
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default, Serialize, Deserialize,
+)]
 pub enum CrowdBodyWeight {
     /// Lean silhouette (`unw` / `uvw`).
     Underweight,
@@ -2268,7 +2276,10 @@ impl CrowdOutfitCompatibility {
     /// `Content/CitySampleCrowd/Character/{Male,Female,Accessories}`.
     #[must_use]
     pub fn city_sample_default() -> Self {
-        let both_genders = vec![CrowdSkeletonGender::Masculine, CrowdSkeletonGender::Feminine];
+        let both_genders = vec![
+            CrowdSkeletonGender::Masculine,
+            CrowdSkeletonGender::Feminine,
+        ];
         let masc_only = vec![CrowdSkeletonGender::Masculine];
         let fem_only = vec![CrowdSkeletonGender::Feminine];
         let all_weights = vec![
@@ -2297,67 +2308,479 @@ impl CrowdOutfitCompatibility {
             masculine_head_count: 6,
             feminine_head_count: 6,
             tops: vec![
-                item("buttonDown", CrowdGarmentSlot::Top, both_genders.clone(), all_weights.clone(), None, false, false),
-                item("buttonDown_blazer", CrowdGarmentSlot::Top, both_genders.clone(), all_weights.clone(), None, true, false),
-                item("buttonOpen", CrowdGarmentSlot::Top, both_genders.clone(), all_weights.clone(), None, false, false),
-                item("buttonOpen_blazer", CrowdGarmentSlot::Top, both_genders.clone(), all_weights.clone(), None, true, false),
-                item("turtleneck", CrowdGarmentSlot::Top, both_genders.clone(), all_weights.clone(), None, false, false),
-                item("turtleneck_blazer", CrowdGarmentSlot::Top, both_genders.clone(), all_weights.clone(), None, true, false),
-                item("scoopneck", CrowdGarmentSlot::Top, fem_only.clone(), all_weights.clone(), None, false, false),
-                item("scoopneck_blazer", CrowdGarmentSlot::Top, fem_only.clone(), all_weights.clone(), None, true, false),
-                item("scoopneck_croppedJacket", CrowdGarmentSlot::Top, fem_only.clone(), all_weights.clone(), None, true, false),
-                item("buttonDown_tie", CrowdGarmentSlot::Top, masc_only.clone(), all_weights.clone(), None, false, false),
-                item("buttonDown_tie_blazer", CrowdGarmentSlot::Top, masc_only.clone(), all_weights.clone(), None, true, false),
-                item("buttonDown_tie_vest", CrowdGarmentSlot::Top, masc_only.clone(), all_weights.clone(), None, false, false),
-                item("buttonDown_tie_vest_blazer", CrowdGarmentSlot::Top, masc_only.clone(), all_weights.clone(), None, true, false),
-                item("crewneck", CrowdGarmentSlot::Top, masc_only.clone(), all_weights.clone(), None, false, false),
-                item("crewneck_blazer", CrowdGarmentSlot::Top, masc_only.clone(), all_weights.clone(), None, true, false),
+                item(
+                    "buttonDown",
+                    CrowdGarmentSlot::Top,
+                    both_genders.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "buttonDown_blazer",
+                    CrowdGarmentSlot::Top,
+                    both_genders.clone(),
+                    all_weights.clone(),
+                    None,
+                    true,
+                    false,
+                ),
+                item(
+                    "buttonOpen",
+                    CrowdGarmentSlot::Top,
+                    both_genders.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "buttonOpen_blazer",
+                    CrowdGarmentSlot::Top,
+                    both_genders.clone(),
+                    all_weights.clone(),
+                    None,
+                    true,
+                    false,
+                ),
+                item(
+                    "turtleneck",
+                    CrowdGarmentSlot::Top,
+                    both_genders.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "turtleneck_blazer",
+                    CrowdGarmentSlot::Top,
+                    both_genders.clone(),
+                    all_weights.clone(),
+                    None,
+                    true,
+                    false,
+                ),
+                item(
+                    "scoopneck",
+                    CrowdGarmentSlot::Top,
+                    fem_only.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "scoopneck_blazer",
+                    CrowdGarmentSlot::Top,
+                    fem_only.clone(),
+                    all_weights.clone(),
+                    None,
+                    true,
+                    false,
+                ),
+                item(
+                    "scoopneck_croppedJacket",
+                    CrowdGarmentSlot::Top,
+                    fem_only.clone(),
+                    all_weights.clone(),
+                    None,
+                    true,
+                    false,
+                ),
+                item(
+                    "buttonDown_tie",
+                    CrowdGarmentSlot::Top,
+                    masc_only.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "buttonDown_tie_blazer",
+                    CrowdGarmentSlot::Top,
+                    masc_only.clone(),
+                    all_weights.clone(),
+                    None,
+                    true,
+                    false,
+                ),
+                item(
+                    "buttonDown_tie_vest",
+                    CrowdGarmentSlot::Top,
+                    masc_only.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "buttonDown_tie_vest_blazer",
+                    CrowdGarmentSlot::Top,
+                    masc_only.clone(),
+                    all_weights.clone(),
+                    None,
+                    true,
+                    false,
+                ),
+                item(
+                    "crewneck",
+                    CrowdGarmentSlot::Top,
+                    masc_only.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "crewneck_blazer",
+                    CrowdGarmentSlot::Top,
+                    masc_only.clone(),
+                    all_weights.clone(),
+                    None,
+                    true,
+                    false,
+                ),
             ],
             bottoms: vec![
-                item("jeans", CrowdGarmentSlot::Bottom, both_genders.clone(), all_weights.clone(), None, false, false),
-                item("jeans_belt", CrowdGarmentSlot::Bottom, both_genders.clone(), all_weights.clone(), None, false, false),
-                item("slacks", CrowdGarmentSlot::Bottom, both_genders.clone(), all_weights.clone(), None, false, false),
-                item("slacks_belt", CrowdGarmentSlot::Bottom, both_genders.clone(), all_weights.clone(), None, false, false),
-                item("skirt", CrowdGarmentSlot::Bottom, fem_only.clone(), all_weights.clone(), None, false, false),
-                item("jeansLong", CrowdGarmentSlot::Bottom, masc_only.clone(), all_weights.clone(), None, false, false),
-                item("jeansLong_belt", CrowdGarmentSlot::Bottom, masc_only.clone(), all_weights.clone(), None, false, false),
+                item(
+                    "jeans",
+                    CrowdGarmentSlot::Bottom,
+                    both_genders.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "jeans_belt",
+                    CrowdGarmentSlot::Bottom,
+                    both_genders.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "slacks",
+                    CrowdGarmentSlot::Bottom,
+                    both_genders.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "slacks_belt",
+                    CrowdGarmentSlot::Bottom,
+                    both_genders.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "skirt",
+                    CrowdGarmentSlot::Bottom,
+                    fem_only.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "jeansLong",
+                    CrowdGarmentSlot::Bottom,
+                    masc_only.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "jeansLong_belt",
+                    CrowdGarmentSlot::Bottom,
+                    masc_only.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
             ],
             shoes: vec![
-                item("loafers", CrowdGarmentSlot::Shoes, both_genders.clone(), all_weights.clone(), None, false, false),
-                item("oxfords", CrowdGarmentSlot::Shoes, both_genders.clone(), all_weights.clone(), None, false, false),
-                item("dressFlats", CrowdGarmentSlot::Shoes, fem_only.clone(), all_weights.clone(), None, false, false),
+                item(
+                    "loafers",
+                    CrowdGarmentSlot::Shoes,
+                    both_genders.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "oxfords",
+                    CrowdGarmentSlot::Shoes,
+                    both_genders.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "dressFlats",
+                    CrowdGarmentSlot::Shoes,
+                    fem_only.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
             ],
             hairs: vec![
-                item("Hair_M_BobCurly", CrowdGarmentSlot::Hair, fem_only.clone(), all_weights.clone(), None, false, false),
-                item("Hair_S_Coil", CrowdGarmentSlot::Hair, fem_only.clone(), all_weights.clone(), None, false, false),
-                item("Hair_S_LowPonytail", CrowdGarmentSlot::Hair, fem_only.clone(), all_weights.clone(), None, false, false),
-                item("Hair_S_Messy", CrowdGarmentSlot::Hair, fem_only.clone(), all_weights.clone(), None, false, false),
-                item("Hair_S_Pixie", CrowdGarmentSlot::Hair, fem_only.clone(), all_weights.clone(), None, false, false),
-                item("Hair_S_Updo", CrowdGarmentSlot::Hair, fem_only.clone(), all_weights.clone(), None, false, false),
-                item("Hair_S_AfroFade", CrowdGarmentSlot::Hair, masc_only.clone(), all_weights.clone(), None, false, false),
-                item("Hair_M_SideSweptFringe", CrowdGarmentSlot::Hair, masc_only.clone(), all_weights.clone(), None, false, false),
-                item("Hair_S_BuzzCut", CrowdGarmentSlot::Hair, masc_only.clone(), all_weights.clone(), None, false, false),
-                item("Hair_S_PulledBack", CrowdGarmentSlot::Hair, masc_only.clone(), all_weights.clone(), None, false, false),
-                item("Hair_S_HairLoss", CrowdGarmentSlot::Hair, masc_only.clone(), all_weights.clone(), None, false, false),
+                item(
+                    "Hair_M_BobCurly",
+                    CrowdGarmentSlot::Hair,
+                    fem_only.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "Hair_S_Coil",
+                    CrowdGarmentSlot::Hair,
+                    fem_only.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "Hair_S_LowPonytail",
+                    CrowdGarmentSlot::Hair,
+                    fem_only.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "Hair_S_Messy",
+                    CrowdGarmentSlot::Hair,
+                    fem_only.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "Hair_S_Pixie",
+                    CrowdGarmentSlot::Hair,
+                    fem_only.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "Hair_S_Updo",
+                    CrowdGarmentSlot::Hair,
+                    fem_only.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "Hair_S_AfroFade",
+                    CrowdGarmentSlot::Hair,
+                    masc_only.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "Hair_M_SideSweptFringe",
+                    CrowdGarmentSlot::Hair,
+                    masc_only.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "Hair_S_BuzzCut",
+                    CrowdGarmentSlot::Hair,
+                    masc_only.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "Hair_S_PulledBack",
+                    CrowdGarmentSlot::Hair,
+                    masc_only.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "Hair_S_HairLoss",
+                    CrowdGarmentSlot::Hair,
+                    masc_only.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
             ],
             facial_hairs: vec![
-                item("None", CrowdGarmentSlot::FacialHair, both_genders.clone(), all_weights.clone(), None, false, false),
-                item("Beard_S_Full", CrowdGarmentSlot::FacialHair, masc_only.clone(), all_weights.clone(), None, false, false),
-                item("Beard_S_Stubble", CrowdGarmentSlot::FacialHair, masc_only.clone(), all_weights.clone(), None, false, false),
-                item("Goatee_S_ChinStrap", CrowdGarmentSlot::FacialHair, masc_only, all_weights.clone(), None, false, false),
+                item(
+                    "None",
+                    CrowdGarmentSlot::FacialHair,
+                    both_genders.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "Beard_S_Full",
+                    CrowdGarmentSlot::FacialHair,
+                    masc_only.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "Beard_S_Stubble",
+                    CrowdGarmentSlot::FacialHair,
+                    masc_only.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "Goatee_S_ChinStrap",
+                    CrowdGarmentSlot::FacialHair,
+                    masc_only,
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
             ],
             accessories: vec![
-                item("None", CrowdGarmentSlot::Accessory, both_genders.clone(), all_weights.clone(), None, false, false),
-                item("briefcaseA", CrowdGarmentSlot::Accessory, both_genders.clone(), all_weights.clone(), Some("weapon_r"), false, false),
-                item("cupA", CrowdGarmentSlot::Accessory, both_genders.clone(), all_weights.clone(), Some("weapon_r"), false, false),
-                item("phoneA", CrowdGarmentSlot::Accessory, both_genders, all_weights, Some("weapon_r"), false, false),
-                item("purseA", CrowdGarmentSlot::Accessory, fem_only.clone(), vec![CrowdBodyWeight::Underweight, CrowdBodyWeight::Normal, CrowdBodyWeight::Overweight], Some("weapon_l"), false, false),
-                item("f_unw_backpackA", CrowdGarmentSlot::Accessory, fem_only.clone(), vec![CrowdBodyWeight::Underweight], Some("Accessory_Backpack"), false, true),
-                item("f_nrw_backpackA", CrowdGarmentSlot::Accessory, fem_only.clone(), vec![CrowdBodyWeight::Normal], Some("Accessory_Backpack"), false, true),
-                item("f_ovw_backpackA", CrowdGarmentSlot::Accessory, fem_only, vec![CrowdBodyWeight::Overweight], Some("Accessory_Backpack"), false, true),
-                item("m_uvw_backpackA", CrowdGarmentSlot::Accessory, vec![CrowdSkeletonGender::Masculine], vec![CrowdBodyWeight::Underweight], Some("Accessory_Backpack"), false, true),
-                item("m_nrw_backpackA", CrowdGarmentSlot::Accessory, vec![CrowdSkeletonGender::Masculine], vec![CrowdBodyWeight::Normal], Some("Accessory_Backpack"), false, true),
-                item("m_ovw_backpackA", CrowdGarmentSlot::Accessory, vec![CrowdSkeletonGender::Masculine], vec![CrowdBodyWeight::Overweight], Some("Accessory_Backpack"), false, true),
+                item(
+                    "None",
+                    CrowdGarmentSlot::Accessory,
+                    both_genders.clone(),
+                    all_weights.clone(),
+                    None,
+                    false,
+                    false,
+                ),
+                item(
+                    "briefcaseA",
+                    CrowdGarmentSlot::Accessory,
+                    both_genders.clone(),
+                    all_weights.clone(),
+                    Some("weapon_r"),
+                    false,
+                    false,
+                ),
+                item(
+                    "cupA",
+                    CrowdGarmentSlot::Accessory,
+                    both_genders.clone(),
+                    all_weights.clone(),
+                    Some("weapon_r"),
+                    false,
+                    false,
+                ),
+                item(
+                    "phoneA",
+                    CrowdGarmentSlot::Accessory,
+                    both_genders,
+                    all_weights,
+                    Some("weapon_r"),
+                    false,
+                    false,
+                ),
+                item(
+                    "purseA",
+                    CrowdGarmentSlot::Accessory,
+                    fem_only.clone(),
+                    vec![
+                        CrowdBodyWeight::Underweight,
+                        CrowdBodyWeight::Normal,
+                        CrowdBodyWeight::Overweight,
+                    ],
+                    Some("weapon_l"),
+                    false,
+                    false,
+                ),
+                item(
+                    "f_unw_backpackA",
+                    CrowdGarmentSlot::Accessory,
+                    fem_only.clone(),
+                    vec![CrowdBodyWeight::Underweight],
+                    Some("Accessory_Backpack"),
+                    false,
+                    true,
+                ),
+                item(
+                    "f_nrw_backpackA",
+                    CrowdGarmentSlot::Accessory,
+                    fem_only.clone(),
+                    vec![CrowdBodyWeight::Normal],
+                    Some("Accessory_Backpack"),
+                    false,
+                    true,
+                ),
+                item(
+                    "f_ovw_backpackA",
+                    CrowdGarmentSlot::Accessory,
+                    fem_only,
+                    vec![CrowdBodyWeight::Overweight],
+                    Some("Accessory_Backpack"),
+                    false,
+                    true,
+                ),
+                item(
+                    "m_uvw_backpackA",
+                    CrowdGarmentSlot::Accessory,
+                    vec![CrowdSkeletonGender::Masculine],
+                    vec![CrowdBodyWeight::Underweight],
+                    Some("Accessory_Backpack"),
+                    false,
+                    true,
+                ),
+                item(
+                    "m_nrw_backpackA",
+                    CrowdGarmentSlot::Accessory,
+                    vec![CrowdSkeletonGender::Masculine],
+                    vec![CrowdBodyWeight::Normal],
+                    Some("Accessory_Backpack"),
+                    false,
+                    true,
+                ),
+                item(
+                    "m_ovw_backpackA",
+                    CrowdGarmentSlot::Accessory,
+                    vec![CrowdSkeletonGender::Masculine],
+                    vec![CrowdBodyWeight::Overweight],
+                    Some("Accessory_Backpack"),
+                    false,
+                    true,
+                ),
             ],
         }
     }
@@ -2406,7 +2829,9 @@ impl CrowdOutfitCompatibility {
             });
         }
 
-        let check_slot = |slot: CrowdGarmentSlot, idx: usize| -> Result<&CrowdOutfitItemSpec, CrowdOutfitConflict> {
+        let check_slot = |slot: CrowdGarmentSlot,
+                          idx: usize|
+         -> Result<&CrowdOutfitItemSpec, CrowdOutfitConflict> {
             let items = self.items_for_slot(slot);
             let Some(item) = items.get(idx) else {
                 return Err(CrowdOutfitConflict::IndexOutOfBounds {
@@ -2474,7 +2899,11 @@ pub struct ResolvedCrowdCharacter {
 impl ResolvedCrowdCharacter {
     /// Packs the resolved character indices into a GPU [`ModularCrowdAppearance`] 64-bit word.
     #[must_use]
-    pub fn to_modular_appearance(&self, upper_fabric_idx: u8, lower_fabric_idx: u8) -> ModularCrowdAppearance {
+    pub fn to_modular_appearance(
+        &self,
+        upper_fabric_idx: u8,
+        lower_fabric_idx: u8,
+    ) -> ModularCrowdAppearance {
         let slots = [
             self.selection.head_idx as u8,
             self.selection.hair_idx as u8,
@@ -2515,12 +2944,36 @@ impl Default for CrowdCharacterDataAsset {
             compatibility: CrowdOutfitCompatibility::city_sample_default(),
             scale_factors: [1.0, 0.94, 0.97, 1.03, 1.07],
             hair_colors: vec![
-                CrowdHairColorSpec { hair_melanin: 0.95, hair_redness: 0.15, hair_roughness: 0.35 },
-                CrowdHairColorSpec { hair_melanin: 0.65, hair_redness: 0.25, hair_roughness: 0.37 },
-                CrowdHairColorSpec { hair_melanin: 0.30, hair_redness: 0.45, hair_roughness: 0.40 },
-                CrowdHairColorSpec { hair_melanin: 0.12, hair_redness: 0.85, hair_roughness: 0.38 },
-                CrowdHairColorSpec { hair_melanin: 0.05, hair_redness: 0.20, hair_roughness: 0.37 },
-                CrowdHairColorSpec { hair_melanin: 0.00, hair_redness: 0.05, hair_roughness: 0.44 },
+                CrowdHairColorSpec {
+                    hair_melanin: 0.95,
+                    hair_redness: 0.15,
+                    hair_roughness: 0.35,
+                },
+                CrowdHairColorSpec {
+                    hair_melanin: 0.65,
+                    hair_redness: 0.25,
+                    hair_roughness: 0.37,
+                },
+                CrowdHairColorSpec {
+                    hair_melanin: 0.30,
+                    hair_redness: 0.45,
+                    hair_roughness: 0.40,
+                },
+                CrowdHairColorSpec {
+                    hair_melanin: 0.12,
+                    hair_redness: 0.85,
+                    hair_roughness: 0.38,
+                },
+                CrowdHairColorSpec {
+                    hair_melanin: 0.05,
+                    hair_redness: 0.20,
+                    hair_roughness: 0.37,
+                },
+                CrowdHairColorSpec {
+                    hair_melanin: 0.00,
+                    hair_redness: 0.05,
+                    hair_roughness: 0.44,
+                },
             ],
         }
     }
@@ -2545,7 +2998,9 @@ impl CrowdCharacterDataAsset {
         let head_idx = ((h0 >> 16) as usize) % head_count;
 
         let pick_valid = |slot: CrowdGarmentSlot, hash: u64| -> usize {
-            let valid = self.compatibility.compatible_indices(slot, gender, body_weight);
+            let valid = self
+                .compatibility
+                .compatible_indices(slot, gender, body_weight);
             if valid.is_empty() {
                 0
             } else {
@@ -2607,7 +3062,9 @@ impl CrowdCharacterDataAsset {
         };
 
         let name_at = |items: &[CrowdOutfitItemSpec], idx: usize| -> String {
-            items.get(idx).map_or_else(|| "None".into(), |i| i.id.clone())
+            items
+                .get(idx)
+                .map_or_else(|| "None".into(), |i| i.id.clone())
         };
 
         ResolvedCrowdCharacter {
@@ -2679,7 +3136,9 @@ pub struct AnimToTextureSample {
 pub enum AnimToTextureError {
     #[error("atlas texture dimensions must be non-zero ({width}x{height})")]
     InvalidDimensions { width: u32, height: u32 },
-    #[error("num_elements ({num_elements}) and texels_per_element ({texels_per_element}) must be >= 1")]
+    #[error(
+        "num_elements ({num_elements}) and texels_per_element ({texels_per_element}) must be >= 1"
+    )]
     InvalidElementCount {
         num_elements: u32,
         texels_per_element: u32,
@@ -2696,8 +3155,13 @@ pub enum AnimToTextureError {
     #[error("bone/vertex index {index} out of bounds (num_elements = {num_elements})")]
     ElementOutOfBounds { index: u32, num_elements: u32 },
     #[error("sub-texel offset {offset} >= texels_per_element {texels_per_element}")]
-    SubTexelOutOfBounds { offset: u32, texels_per_element: u32 },
-    #[error("required atlas height {required_rows} exceeds configured texture_height {texture_height}")]
+    SubTexelOutOfBounds {
+        offset: u32,
+        texels_per_element: u32,
+    },
+    #[error(
+        "required atlas height {required_rows} exceeds configured texture_height {texture_height}"
+    )]
     AtlasHeightExceeded {
         required_rows: u32,
         texture_height: u32,
@@ -2743,12 +3207,48 @@ impl AnimToTextureAtlasLayout {
             num_elements: 128,
             texels_per_element: 3,
             clips: vec![
-                AnimToTextureClipInfo { name: "Idle".into(), start_frame: 0, num_frames: 45, fps: 30.0, looping: true },
-                AnimToTextureClipInfo { name: "Walk".into(), start_frame: 45, num_frames: 32, fps: 30.0, looping: true },
-                AnimToTextureClipInfo { name: "Jog".into(), start_frame: 77, num_frames: 24, fps: 30.0, looping: true },
-                AnimToTextureClipInfo { name: "Run".into(), start_frame: 101, num_frames: 20, fps: 30.0, looping: true },
-                AnimToTextureClipInfo { name: "PhoneTalk".into(), start_frame: 121, num_frames: 60, fps: 30.0, looping: true },
-                AnimToTextureClipInfo { name: "BackpackWalk".into(), start_frame: 181, num_frames: 32, fps: 30.0, looping: true },
+                AnimToTextureClipInfo {
+                    name: "Idle".into(),
+                    start_frame: 0,
+                    num_frames: 45,
+                    fps: 30.0,
+                    looping: true,
+                },
+                AnimToTextureClipInfo {
+                    name: "Walk".into(),
+                    start_frame: 45,
+                    num_frames: 32,
+                    fps: 30.0,
+                    looping: true,
+                },
+                AnimToTextureClipInfo {
+                    name: "Jog".into(),
+                    start_frame: 77,
+                    num_frames: 24,
+                    fps: 30.0,
+                    looping: true,
+                },
+                AnimToTextureClipInfo {
+                    name: "Run".into(),
+                    start_frame: 101,
+                    num_frames: 20,
+                    fps: 30.0,
+                    looping: true,
+                },
+                AnimToTextureClipInfo {
+                    name: "PhoneTalk".into(),
+                    start_frame: 121,
+                    num_frames: 60,
+                    fps: 30.0,
+                    looping: true,
+                },
+                AnimToTextureClipInfo {
+                    name: "BackpackWalk".into(),
+                    start_frame: 181,
+                    num_frames: 32,
+                    fps: 30.0,
+                    looping: true,
+                },
             ],
         }
     }
@@ -2764,10 +3264,34 @@ impl AnimToTextureAtlasLayout {
             num_elements: 2048,
             texels_per_element: 1,
             clips: vec![
-                AnimToTextureClipInfo { name: "Idle".into(), start_frame: 0, num_frames: 45, fps: 30.0, looping: true },
-                AnimToTextureClipInfo { name: "Walk".into(), start_frame: 45, num_frames: 32, fps: 30.0, looping: true },
-                AnimToTextureClipInfo { name: "Jog".into(), start_frame: 77, num_frames: 24, fps: 30.0, looping: true },
-                AnimToTextureClipInfo { name: "Run".into(), start_frame: 101, num_frames: 20, fps: 30.0, looping: true },
+                AnimToTextureClipInfo {
+                    name: "Idle".into(),
+                    start_frame: 0,
+                    num_frames: 45,
+                    fps: 30.0,
+                    looping: true,
+                },
+                AnimToTextureClipInfo {
+                    name: "Walk".into(),
+                    start_frame: 45,
+                    num_frames: 32,
+                    fps: 30.0,
+                    looping: true,
+                },
+                AnimToTextureClipInfo {
+                    name: "Jog".into(),
+                    start_frame: 77,
+                    num_frames: 24,
+                    fps: 30.0,
+                    looping: true,
+                },
+                AnimToTextureClipInfo {
+                    name: "Run".into(),
+                    start_frame: 101,
+                    num_frames: 20,
+                    fps: 30.0,
+                    looping: true,
+                },
             ],
         }
     }
@@ -3064,7 +3588,8 @@ impl MassCityFeelSpec {
             },
             FeelSpecKnob {
                 key: "mass_city.stop_line_comfort_decel_mps2".into(),
-                intent: "Comfortable braking deceleration threshold at intersection stop lines".into(),
+                intent: "Comfortable braking deceleration threshold at intersection stop lines"
+                    .into(),
                 unit: "m/s^2".into(),
                 min: 1.0,
                 max: 8.0,
@@ -3211,10 +3736,8 @@ mod tests {
 
     #[test]
     fn downstream_full_lane_blocks_box_entry_and_enforces_stop_line_braking() {
-        let mut ctrl = TrafficIntersectionController::new_four_way(
-            10,
-            TrafficSignalConfig::default(),
-        );
+        let mut ctrl =
+            TrafficIntersectionController::new_four_way(10, TrafficSignalConfig::default());
         // Exit lane 42 has capacity 3 and is already full (occupancy 3).
         ctrl.set_downstream_lane_state(42, 3, 3);
         // Exit lane 43 has capacity 3 with 2 occupied (1 slot free).
@@ -3463,8 +3986,16 @@ mod tests {
         let spec = MassCityFeelSpec::default();
         let knobs = spec.to_feel_spec_knobs();
         assert!(knobs.len() >= 10);
-        assert!(knobs.iter().any(|k| k.key == "mass_city.mandatory_all_red_duration_s"));
-        assert!(knobs.iter().any(|k| k.key == "mass_city.vat_neighbor_dedup_radius_m"));
+        assert!(
+            knobs
+                .iter()
+                .any(|k| k.key == "mass_city.mandatory_all_red_duration_s")
+        );
+        assert!(
+            knobs
+                .iter()
+                .any(|k| k.key == "mass_city.vat_neighbor_dedup_radius_m")
+        );
     }
 
     #[test]
@@ -3623,7 +4154,10 @@ mod tests {
         };
         let frame2 = batcher.pack_agents(&[agent_run], &[obs], 1.0 / 60.0);
         assert_eq!(frame2[0].vat_clip_row, VatCrowdAnimState::Run.vat_row());
-        assert_eq!(frame2[0].prev_vat_clip_row, VatCrowdAnimState::Idle.vat_row());
+        assert_eq!(
+            frame2[0].prev_vat_clip_row,
+            VatCrowdAnimState::Idle.vat_row()
+        );
         assert!(frame2[0].clip_blend_alpha > 0.0 && frame2[0].clip_blend_alpha < 1.0);
         assert!(frame2[0].lod_dither > 0.1 && frame2[0].lod_dither < 0.9);
     }
@@ -3660,10 +4194,10 @@ mod tests {
             gender: CrowdSkeletonGender::Feminine,
             body_weight: CrowdBodyWeight::Normal,
             head_idx: 0,
-            top_idx: 0,      // buttonDown (unisex)
-            bottom_idx: 4,   // skirt (feminine)
-            shoes_idx: 2,    // dressFlats (feminine)
-            hair_idx: 0,     // Hair_M_BobCurly (feminine)
+            top_idx: 0,         // buttonDown (unisex)
+            bottom_idx: 4,      // skirt (feminine)
+            shoes_idx: 2,       // dressFlats (feminine)
+            hair_idx: 0,        // Hair_M_BobCurly (feminine)
             facial_hair_idx: 0, // None
             accessory_idx: 6,   // f_nrw_backpackA (feminine + normal)
             scale_factor_idx: 0,
@@ -3741,7 +4275,9 @@ mod tests {
     #[test]
     fn anim_to_texture_atlas_layout_maps_wrapped_rows_uvs_and_interpolation_alpha() {
         let layout = AnimToTextureAtlasLayout::city_sample_crowd_bone_preset();
-        layout.validate().expect("default bone preset must be valid");
+        layout
+            .validate()
+            .expect("default bone preset must be valid");
         // 128 bones * 3 texels/bone = 384 texels across width 256 -> 2 rows per frame!
         assert_eq!(layout.rows_per_frame(), 2);
         assert_eq!(layout.total_frames(), 213);
@@ -3774,12 +4310,7 @@ mod tests {
 
         // Integration check with VatCrowdBatcher instance.
         let mut batcher = VatCrowdBatcher::default();
-        let agent = MassCrowdAgent::from_kinematics(
-            7,
-            Vec3::ZERO,
-            Vec3::new(0.0, 0.0, 1.5),
-            0.0,
-        );
+        let agent = MassCrowdAgent::from_kinematics(7, Vec3::ZERO, Vec3::new(0.0, 0.0, 1.5), 0.0);
         let packed = batcher.pack_agents(&[agent], &[], 1.0 / 60.0);
         let vat_uv = packed[0]
             .sample_vat_uv(&layout, 10)

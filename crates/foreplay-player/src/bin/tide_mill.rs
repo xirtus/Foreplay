@@ -2,8 +2,6 @@
 //! Tide Mill, an independently playable Foreplay story template.
 #[path = "tide_mill/game.rs"]
 mod game;
-#[path = "tide_mill/river.rs"]
-mod river;
 #[path = "../native_mesh.rs"]
 mod geometry;
 #[path = "tide_mill/land.rs"]
@@ -14,6 +12,8 @@ mod mesh;
 mod native;
 #[path = "tide_mill/paint.rs"]
 mod paint;
+#[path = "tide_mill/river.rs"]
+mod river;
 #[path = "../native_stage.rs"]
 mod stage;
 use game::{Game, Kit};
@@ -107,7 +107,9 @@ fn main() -> Result<(), String> {
         }
     }
     let mut kit = Kit::load(profile.as_deref())?;
-    if variant.as_deref() != Some("--profile") && let Some(path)=profile.as_deref() {
+    if variant.as_deref() != Some("--profile")
+        && let Some(path) = profile.as_deref()
+    {
         kit.mount_magic(path)?;
     }
     kit.golden = match style.as_deref().unwrap_or("moan") {

@@ -1,0 +1,173 @@
+{
+ "schema": "foreplay.tessera_gpu_driven_mainview_1m.manifest.v1",
+ "date": "2026-12-22",
+ "board_item": "Wave K G3u",
+ "mode": "ENGINE R&D / Track X / Wave K G3u (1M-triangle DAG scene through the editor GPU-driven hierarchical visbuf view)",
+ "state": "1m_scene_in_editor_ui_path__scene_node_source_missing__t01_open",
+ "authority": [
+  "../tessera-gpu-driven-mainview-v1/README.md",
+  "../tessera-gpu-driven-visbuf-v1/README.md",
+  "../continuum-tessera-closure-board.md"
+ ],
+ "gate": {
+  "all_checks_pass": true,
+  "app_view_receipt": true,
+  "desktop_window_screenshot": false,
+  "t01_closed": false,
+  "build_profile": "release"
+ },
+ "measured": {
+  "adapter": "Apple M5",
+  "backend": "Metal",
+  "device_type": "IntegratedGpu",
+  "ui_size": [
+   1440,
+   900
+  ],
+  "viewport": [
+   512,
+   300
+  ],
+  "source_triangles": 1006560,
+  "source_vertices": 505421,
+  "dag_clusters": 20971,
+  "dag_lod_count": 4,
+  "dag_clusters_per_lod": [
+   7923,
+   4647,
+   4276,
+   4125
+  ],
+  "dag_triangles_per_lod": [
+   1006560,
+   585608,
+   537980,
+   518602
+  ],
+  "identity_pool_headers": 20971,
+  "compressed_geometry_bytes": 45884176,
+  "compression_ratio": 3.085233567232416,
+  "ui_frames": 6,
+  "ui_frames_with_1m_view": 5,
+  "view_builds": 1,
+  "cull_dispatches": 4,
+  "cull_actual_indirect_workgroups": 201,
+  "cull_static_capacity_workgroups": 329,
+  "produce_workgroups": [
+   328,
+   1,
+   1
+  ],
+  "total_compute_dispatches": 10,
+  "selected_count": 3787,
+  "produced_count": 3787,
+  "selected_triangles": 480086,
+  "selected_clusters_by_lod": [
+   2197,
+   227,
+   77,
+   1286
+  ],
+  "raster_dispatch_args": [
+   3787,
+   1,
+   1
+  ],
+  "covered_pixels": 31027,
+  "covered_fraction": 0.20199869791666666,
+  "depth_mismatch_pixels": 0,
+  "rgba8_mismatch_pixels": 0,
+  "identity_mismatch_pixels": 0,
+  "identity_hash": "0xc89e5f44120e9c1d",
+  "depth_hash": "0xc476f487d3e112f7",
+  "rgba8_hash": "0x30047b2db2f28cae",
+  "all_exact": true,
+  "legacy_mask_iou": 0.9999677710455073,
+  "legacy_depth_p95_ndc": 1.1920929e-07,
+  "steady_frames": 16,
+  "steady_resource_delta_sum": 0,
+  "steady_zero_allocations": true,
+  "cpu_encode_submit_median_ms": 1.2055,
+  "cpu_encode_submit_p95_ms": 4.315833,
+  "cpu_encode_submit_is_gpu_time": false,
+  "first_ui_frame_with_1m_ms": 5181.318583,
+  "ui_frames_with_1m_median_ms": 25.029583000000002,
+  "capture_total_ms": 6205.829542,
+  "build_profile": "release"
+ },
+ "source_files": [
+  {
+   "path": "crates/foreplay-editor/src/tessera_gpu_driven_view.rs",
+   "sha256": "3381291b88c790bd04aab9c18c7eb09f148fca300d8585a19d4368b89813cf32",
+   "bytes": 50589
+  },
+  {
+   "path": "crates/foreplay-editor/examples/tessera_gpu_driven_view_1m_capture.rs",
+   "sha256": "e77c648882430988183ccc34836b77015db8f4565fdac1732d075a1ebe51fb80",
+   "bytes": 61492
+  }
+ ],
+ "artifacts": [
+  {
+   "file": "README.md",
+   "sha256": "b03dece0290ea385d2bcb75dfa06114640ceeebabd939964d610020ab69900b0",
+   "bytes": 14357
+  },
+  {
+   "file": "editor_ui_gpu_driven_1m.png",
+   "sha256": "8baa258d19427af3d24e7797132efb0a4a7c4c89d8bef9e4494ff6870bf78ecf",
+   "bytes": 574022
+  },
+  {
+   "file": "gpu_driven_depth_1m.png",
+   "sha256": "713c38e3c8c4663d75a8012907cda49020d66ea3bdd9d065462e2720391429ec",
+   "bytes": 5075
+  },
+  {
+   "file": "gpu_driven_view_1m.png",
+   "sha256": "202b5e2024dd2809306f96ffa4d0b50aa07e0bf5f6ec158822a7d62a1a77a363",
+   "bytes": 31457
+  },
+  {
+   "file": "legacy_control_1m.png",
+   "sha256": "e40f7cf3da69d3b3c1e406146499fe735d471ff1b414f37d307d8b5d7c224d44",
+   "bytes": 81504
+  },
+  {
+   "file": "oracle_control_1m.png",
+   "sha256": "202b5e2024dd2809306f96ffa4d0b50aa07e0bf5f6ec158822a7d62a1a77a363",
+   "bytes": 31457
+  },
+  {
+   "file": "receipt.json",
+   "sha256": "cedac828401f09e3aaa122b4209b0b4ed8ff157b437160fbe784e8c355d38bdb",
+   "bytes": 12392
+  },
+  {
+   "file": "receipt.sha256",
+   "sha256": "f06c890ecae0d4bc363583711a3610450df1ca02cc9d565f4fb007060d6bfbca",
+   "bytes": 79
+  }
+ ],
+ "tests": {
+  "new_cheap": "tessera_gpu_driven_view::tests::gpu_driven_1m_procedural_item_is_exactly_one_million_triangles - passed",
+  "new_ignored_release_1m": "tessera_gpu_driven_view::tests::gpu_driven_1m_editor_view_culls_and_produces_on_gpu - passed (--ignored, release, 6.43 s)",
+  "tessera_gpu_driven_filter": "5 passed, 1 ignored (includes 4 existing G3s tests + viewport integration test)",
+  "tessera_view_tests": "7 passed",
+  "compile_check": "cargo check -p foreplay-editor --lib --example tessera_gpu_driven_view_1m_capture - green"
+ },
+ "commands": {
+  "test_ignored": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-1m-view-target cargo test --release -p foreplay-editor --lib gpu_driven_1m_editor_view -- --ignored --test-threads=1",
+  "capture": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-1m-view-target cargo run --release -p foreplay-editor --example tessera_gpu_driven_view_1m_capture -- --out docs/design/tessera-gpu-driven-mainview-1m-v1"
+ },
+ "known_limits": [
+  "No scene-node source for the 1M mesh: capture injects HardwareDrawItem3D into Viewport3dResidentState.frame_input.draw_items; a scene sync/tick drops it.",
+  "First 1M UI frame ~5.18 s (DAG build + 45.9 MB identity pool + GPU view build); release-only test/capture.",
+  "Per-frame gpu_driven_scene_digest hashes 505,421 verts + 3,019,680 indices (~25 ms UI frames).",
+  "One shared DAG geometry per view; no multi-mesh hierarchy traversal.",
+  "Headless egui_wgpu UI capture; no on-screen desktop window screenshot.",
+  "CPU presentation copy for the mode; no zero-copy egui present.",
+  "Hi-Z not bound in this editor view; cull is 4 indirect dispatches (201 GPU workgroups), produce static capacity grid, only SW raster GPU-count indirect; no streaming/skinning/GPU frame time.",
+  "Verification readbacks are after the frame loop/steady window; t01_closed=false."
+ ]
+}

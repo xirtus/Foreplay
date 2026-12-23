@@ -899,11 +899,7 @@ impl RigLogicDnaRig {
 
     /// Evaluates a 52-channel FACS frame into `out` with **zero heap allocations**
     /// (provided `out` was constructed via [`FacialPoseOutput::preallocated_for`]).
-    pub fn evaluate_into(
-        &self,
-        controls: &[f32; FACS_CHANNEL_COUNT],
-        out: &mut FacialPoseOutput,
-    ) {
+    pub fn evaluate_into(&self, controls: &[f32; FACS_CHANNEL_COUNT], out: &mut FacialPoseOutput) {
         let num_psds = self.psd_weights.len();
         if out.psd_weights.len() != num_psds {
             out.psd_weights.resize(num_psds, 0.0);
@@ -957,7 +953,8 @@ impl RigLogicDnaRig {
             let mut trans = Vec3::ZERO;
             let mut rot = Vec3::ZERO;
             for i in begin..end {
-                let val = Self::sample_source(controls, &out.psd_weights, self.joint_col_sources[i]);
+                let val =
+                    Self::sample_source(controls, &out.psd_weights, self.joint_col_sources[i]);
                 trans += self.joint_trans_deltas[i] * val;
                 rot += self.joint_rot_deltas[i] * val;
             }
@@ -1201,9 +1198,9 @@ impl PhonemeVisemeCoarticulator {
     #[must_use]
     pub fn new(config: CoarticulationConfig) -> Self {
         let mut rng = config.seed ^ 0xA5A5_5A5A_1234_5678;
-        let first_blink =
-            (config.blink_interval_mean_s * 0.5 + rand_unit_f32(&mut rng) * config.blink_interval_jitter_s)
-                .max(0.2);
+        let first_blink = (config.blink_interval_mean_s * 0.5
+            + rand_unit_f32(&mut rng) * config.blink_interval_jitter_s)
+            .max(0.2);
         Self {
             config,
             emotion: EmotionValence::Neutral,
@@ -1267,9 +1264,7 @@ impl PhonemeVisemeCoarticulator {
                 (b'i', _) | (b'y', _) => (PhonemeToken::IH, 1),
                 (b'o', _) => (PhonemeToken::OH, 1),
                 (b'u', _) | (b'w', _) => (PhonemeToken::OU, 1),
-                (b' ', _) | (b',', _) | (b'.', _) | (b'!', _) | (b'?', _) => {
-                    (PhonemeToken::Sil, 1)
-                }
+                (b' ', _) | (b',', _) | (b'.', _) | (b'!', _) | (b'?', _) => (PhonemeToken::Sil, 1),
                 _ => (PhonemeToken::Sil, 1),
             };
             let span = if tok == PhonemeToken::Sil {
@@ -1391,9 +1386,9 @@ impl PhonemeVisemeCoarticulator {
                     out[FacsControl::EyeBlinkRight.index()].max(0.32 * k);
                 out[FacsControl::BrowInnerUp.index()] =
                     (out[FacsControl::BrowInnerUp.index()] + 0.35 * k).min(1.0);
-                out[FacsControl::JawOpen.index()] =
-                    (out[FacsControl::JawOpen.index()] + 0.14 * k * (1.0 - speech_mouth_activity))
-                        .min(1.0);
+                out[FacsControl::JawOpen.index()] = (out[FacsControl::JawOpen.index()]
+                    + 0.14 * k * (1.0 - speech_mouth_activity))
+                    .min(1.0);
             }
         }
 
@@ -1495,7 +1490,9 @@ impl ActivationKind {
 /// Errors returned while constructing or evaluating a [`NeuralMorphDeformer`].
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NeuralMorphError {
-    #[error("neural morph dimensions must be non-zero (in={input_dim}, hidden={hidden_dim}, out={output_dim})")]
+    #[error(
+        "neural morph dimensions must be non-zero (in={input_dim}, hidden={hidden_dim}, out={output_dim})"
+    )]
     ZeroDimension {
         input_dim: usize,
         hidden_dim: usize,
@@ -1564,7 +1561,11 @@ impl NeuralMorphDeformer {
         };
         check("input_means", input_dim, input_means.len())?;
         check("input_stds", input_dim, input_stds.len())?;
-        check("weights_hidden", hidden_dim * input_dim, weights_hidden.len())?;
+        check(
+            "weights_hidden",
+            hidden_dim * input_dim,
+            weights_hidden.len(),
+        )?;
         check("biases_hidden", hidden_dim, biases_hidden.len())?;
         check("weights_out", output_dim * hidden_dim, weights_out.len())?;
         check("biases_out", output_dim, biases_out.len())?;
@@ -1872,9 +1873,9 @@ impl ContextualSelectionCriterion {
             } else {
                 initiator.transform.rotation
             };
-            let rotated_fwd = safe_normalize_quat(
-                Quat::from_rotation_y(self.cone_offset_yaw_rad) * base_rot,
-            ) * Vec3::Z;
+            let rotated_fwd =
+                safe_normalize_quat(Quat::from_rotation_y(self.cone_offset_yaw_rad) * base_rot)
+                    * Vec3::Z;
             let fwd_xz = Vec3::new(rotated_fwd.x, 0.0, rotated_fwd.z).normalize_or_zero();
             let cos_ang = fwd_xz.dot(dir_norm).clamp(-1.0, 1.0);
             let min_cos = self.cone_half_angle_rad.clamp(0.0, PI).cos();
@@ -1941,14 +1942,17 @@ impl ContextualWarpTrack {
         let m1 = (target_live_vel + target_live_world.rotation * self.sync_approach_velocity_local)
             * window;
 
-        let pos = initiator_entry.position * h00
-            + m0 * h10
-            + sync_world.position * h01
-            + m1 * h11;
+        let pos = initiator_entry.position * h00 + m0 * h10 + sync_world.position * h01 + m1 * h11;
         let rot_alpha = quintic_smoothstep(u);
         let rot = shortest_arc_slerp(initiator_entry.rotation, sync_world.rotation, rot_alpha);
 
-        (ContextualTransform { position: pos, rotation: rot }, u)
+        (
+            ContextualTransform {
+                position: pos,
+                rotation: rot,
+            },
+            u,
+        )
     }
 }
 
@@ -2566,10 +2570,7 @@ impl MultiLegLocomotor {
         // two opposing left/right legs in a pair NEVER lift simultaneously.
         if self.config.gait != GaitSchedule::GallopBound
             && let Some(partner_idx) = cfg.contralateral_partner
-            && self
-                .leg_states
-                .get(partner_idx)
-                .is_some_and(|p| p.in_swing)
+            && self.leg_states.get(partner_idx).is_some_and(|p| p.in_swing)
         {
             return false;
         }
@@ -2620,7 +2621,11 @@ impl MultiLegLocomotor {
         if self.leg_states.is_empty() {
             return self.body_position;
         }
-        self.leg_states.iter().map(|s| s.current_world).sum::<Vec3>() / self.leg_states.len() as f32
+        self.leg_states
+            .iter()
+            .map(|s| s.current_world)
+            .sum::<Vec3>()
+            / self.leg_states.len() as f32
     }
 
     /// Signed 2D support-polygon Center-of-Mass stability margin in meters (`>= 0.0` inside convex
@@ -2772,8 +2777,12 @@ impl MultiLegLocomotor {
                     // Prioritize legs whose phase is in the swing window [0.0, 0.5) or largest error
                     let in_window = leg_phase < 0.5 || err > self.config.stride_threshold * 1.65;
                     if in_window {
-                        let priority_score =
-                            err + if leg_phase < 0.5 { 1.0 - leg_phase } else { 0.0 };
+                        let priority_score = err
+                            + if leg_phase < 0.5 {
+                                1.0 - leg_phase
+                            } else {
+                                0.0
+                            };
                         step_candidates.push((priority_score, idx));
                     }
                 }
@@ -2879,9 +2888,7 @@ mod tests {
         let out_jaw_only = rig.evaluate_channels(&[FacsChannel::new(FacsControl::JawOpen, 0.8)]);
         assert!((out_jaw_only.psd_weights[0] - 0.0).abs() < 1e-6);
         assert!((out_jaw_only.blendshape_weights[laugh_idx] - 0.0).abs() < 1e-6);
-        assert!(
-            (out_jaw_only.blendshape_weights[FacsControl::JawOpen.index()] - 0.8).abs() < 1e-6
-        );
+        assert!((out_jaw_only.blendshape_weights[FacsControl::JawOpen.index()] - 0.8).abs() < 1e-6);
 
         // Case B: JawOpen (0.8) + MouthSmileLeft (0.5) -> multiplicative PSD = 0.40,
         // and anti-double-deform compensation (-0.25 * 0.40 = -0.10) reduces raw JawOpen & SmileLeft!
@@ -2896,8 +2903,7 @@ mod tests {
             "JawOpen must receive -0.10 corrective subtraction to prevent double deformation"
         );
         assert!(
-            (out_combined.blendshape_weights[FacsControl::MouthSmileLeft.index()] - 0.4)
-                .abs()
+            (out_combined.blendshape_weights[FacsControl::MouthSmileLeft.index()] - 0.4).abs()
                 < 1e-5
         );
 
@@ -2998,10 +3004,19 @@ mod tests {
                 + facs[FacsControl::EyeLookDownLeft.index()];
         }
 
-        assert!(coart.blink_count() >= 2, "must trigger natural periodic blinks");
-        assert!(max_blink > 0.85, "blink cadence must reach full eyelid closure");
+        assert!(
+            coart.blink_count() >= 2,
+            "must trigger natural periodic blinks"
+        );
+        assert!(
+            max_blink > 0.85,
+            "blink cadence must reach full eyelid closure"
+        );
         assert!(saw_smile, "Happy emotional valence must drive smile curves");
-        assert!(saccade_energy > 0.1, "micro-saccade generator must produce conjugate eye motion");
+        assert!(
+            saccade_energy > 0.1,
+            "micro-saccade generator must produce conjugate eye motion"
+        );
 
         // Angry & Exhausted valences produce distinct facial baselines
         coart.set_emotion(EmotionValence::Angry, 1.0);
@@ -3059,7 +3074,10 @@ mod tests {
         deformer_silu.hidden_activation = ActivationKind::SiLU;
         deformer_silu.output_clamp = None;
         let out_silu = deformer_silu.infer(&input).unwrap();
-        assert!(out_silu[1] < 0.0, "SiLU allows smooth negative hidden contribution");
+        assert!(
+            out_silu[1] < 0.0,
+            "SiLU allows smooth negative hidden contribution"
+        );
         let expected_floats = 3 + 3 + 6 + 2 + 4 + 2;
         assert_eq!(
             deformer_silu.byte_footprint(),
@@ -3205,7 +3223,8 @@ mod tests {
         let target_vel = Vec3::new(0.5, 0.0, 0.0);
 
         // Before warp window: holds entry
-        let eval_pre = scene.evaluate_at_time(0.05, entry, entry_vel, target_live, target_vel, None);
+        let eval_pre =
+            scene.evaluate_at_time(0.05, entry, entry_vel, target_live, target_vel, None);
         assert_eq!(eval_pre.warp_alpha, 0.0);
         assert!(!eval_pre.is_synced);
         assert!(eval_pre.initiator_world.position.distance(entry.position) < 1e-5);
@@ -3217,7 +3236,8 @@ mod tests {
 
         // Exact sync_time = 0.5: converges onto exact SyncPoint relative to moving Target + IK contact!
         let expected_sync = target_live.mul_transform(scene.warp_track.sync_offset_in_target_space);
-        let eval_sync = scene.evaluate_at_time(0.5, entry, entry_vel, target_live, target_vel, None);
+        let eval_sync =
+            scene.evaluate_at_time(0.5, entry, entry_vel, target_live, target_vel, None);
         assert!(eval_sync.is_synced);
         assert!((eval_sync.warp_alpha - 1.0).abs() < 1e-6);
         assert!(
@@ -3273,7 +3293,10 @@ mod tests {
                 steps_taken += 1;
             }
         }
-        assert!(steps_taken > 20, "quadruped must actively step while moving");
+        assert!(
+            steps_taken > 20,
+            "quadruped must actively step while moving"
+        );
         assert!(loco.body_position.z > 4.0);
     }
 
@@ -3395,7 +3418,10 @@ mod tests {
         for step in 0..120 {
             let pos = Vec3::new(0.0, 0.0, step as f32 * 0.02);
             let rep = hex.step(1.0 / 60.0, pos, 0.0, Vec3::new(0.0, 0.0, 1.2), &ground);
-            assert!(rep.planted_count >= 3, "hexapod tripod keeps >= 3 legs planted");
+            assert!(
+                rep.planted_count >= 3,
+                "hexapod tripod keeps >= 3 legs planted"
+            );
         }
 
         let mut biped = MultiLegLocomotor::from_preset(
@@ -3406,7 +3432,13 @@ mod tests {
             &ground,
         );
         assert_eq!(biped.leg_configs.len(), 2);
-        let rep = biped.step(1.0 / 60.0, Vec3::new(0.0, 0.0, 0.35), 0.0, Vec3::new(0.0, 0.0, 1.8), &ground);
+        let rep = biped.step(
+            1.0 / 60.0,
+            Vec3::new(0.0, 0.0, 0.35),
+            0.0,
+            Vec3::new(0.0, 0.0, 1.8),
+            &ground,
+        );
         // Never lift both biped feet during WalkRipple
         assert!(rep.planted_count >= 1);
         // Swinging foot target should lead ahead of root due to velocity_lead_prediction_s
@@ -3462,7 +3494,10 @@ mod tests {
         assert_eq!(rig.psd_count(), 1);
         assert_eq!(rig.blendshape_count(), 2);
         assert_eq!(rig.psd_names(), &["psd_brow_wide"]);
-        assert_eq!(rig.blendshape_names(), &["brow_raise", "brow_surprise_wide"]);
+        assert_eq!(
+            rig.blendshape_names(),
+            &["brow_raise", "brow_surprise_wide"]
+        );
 
         let out = rig.evaluate_channels(&[
             FacsChannel::new(FacsControl::BrowInnerUp, 0.8),
@@ -3511,14 +3546,8 @@ mod tests {
         let custom_prop = ContextualTransform::from_pos_yaw(Vec3::new(2.0, 0.5, 0.0), 0.0);
 
         // At t = 0.6 (halfway through 0.2s blend-in): alpha == 0.5
-        let eval_in = scene.evaluate_at_time(
-            0.6,
-            entry,
-            Vec3::ZERO,
-            bench,
-            Vec3::ZERO,
-            Some(custom_prop),
-        );
+        let eval_in =
+            scene.evaluate_at_time(0.6, entry, Vec3::ZERO, bench, Vec3::ZERO, Some(custom_prop));
         assert_eq!(eval_in.prop_world, Some(custom_prop));
         assert_eq!(eval_in.ik_contacts.len(), 1);
         assert!((eval_in.ik_contacts[0].alpha - 0.5).abs() < 1e-5);
@@ -3574,7 +3603,8 @@ mod tests {
         };
         // Entry at +170 deg, target at -170 deg (shortest arc is +20 deg across PI, NOT 340 deg!)
         let entry = ContextualTransform::from_pos_yaw(Vec3::ZERO, 170.0_f32.to_radians());
-        let target = ContextualTransform::from_pos_yaw(Vec3::new(0.0, 0.0, 1.0), -170.0_f32.to_radians());
+        let target =
+            ContextualTransform::from_pos_yaw(Vec3::new(0.0, 0.0, 1.0), -170.0_f32.to_radians());
 
         let (mid, alpha) = track.evaluate(0.5, entry, Vec3::ZERO, target, Vec3::ZERO);
         assert!((alpha - 0.5).abs() < 1e-6);

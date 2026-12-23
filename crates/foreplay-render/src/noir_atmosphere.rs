@@ -554,7 +554,9 @@ pub fn eval_noir_height_fog(
 
     let opacity = (1.0 - (-optical_depth).exp()).clamp(0.0, cfg.fog_max_opacity.clamp(0.0, 1.0));
     let elev = dir.y.clamp(0.0, 1.0);
-    let base_sky = cfg.fog_color.lerp(cfg.horizon_color, smoothstep(0.0, 0.25, elev));
+    let base_sky = cfg
+        .fog_color
+        .lerp(cfg.horizon_color, smoothstep(0.0, 0.25, elev));
     let sky_glow = base_sky.lerp(cfg.zenith_color, smoothstep(0.15, 0.85, elev));
     let ground_glow = 1.0 + (-world_pos.y.max(0.0) / 35.0).exp() * cfg.ground_glow_inscatter;
     let fog_color = sky_glow * ground_glow;
@@ -699,8 +701,9 @@ pub fn eval_searchlight_rain_beam(
     let streak = rain_streak_modulation(world_pos, time_s, light.streak_speed, cfg.rain_intensity);
     let extinction = (-cfg.fog_density * (view_dist + light_dist)).exp();
 
-    let scalar = (light.intensity * radial_att * range_fade * inv_sq * phase * streak * extinction * 4.0)
-        .clamp(0.0, 6.0);
+    let scalar =
+        (light.intensity * radial_att * range_fade * inv_sq * phase * streak * extinction * 4.0)
+            .clamp(0.0, 6.0);
     light.color * scalar
 }
 
@@ -775,8 +778,9 @@ impl NoirFeelSpec {
             },
             FeelSpecKnob {
                 key: "noir.rain_intensity".to_owned(),
-                intent: "Rainfall rate controlling streak density, beam scatter, and ripple spawn rate"
-                    .to_owned(),
+                intent:
+                    "Rainfall rate controlling streak density, beam scatter, and ripple spawn rate"
+                        .to_owned(),
                 unit: "x".to_owned(),
                 min: 0.0,
                 max: 1.5,
@@ -784,7 +788,8 @@ impl NoirFeelSpec {
             },
             FeelSpecKnob {
                 key: "noir.wetness".to_owned(),
-                intent: "Wet-asphalt water film darkening and specular roughness collapse".to_owned(),
+                intent: "Wet-asphalt water film darkening and specular roughness collapse"
+                    .to_owned(),
                 unit: "ratio".to_owned(),
                 min: 0.0,
                 max: 1.0,
@@ -800,7 +805,8 @@ impl NoirFeelSpec {
             },
             FeelSpecKnob {
                 key: "noir.searchlight_intensity".to_owned(),
-                intent: "SABLE spinner volumetric searchlight RainBeam scatter brightness".to_owned(),
+                intent: "SABLE spinner volumetric searchlight RainBeam scatter brightness"
+                    .to_owned(),
                 unit: "x".to_owned(),
                 min: 0.0,
                 max: 5.0,
@@ -808,7 +814,8 @@ impl NoirFeelSpec {
             },
             FeelSpecKnob {
                 key: "noir.detail_range_scale".to_owned(),
-                intent: "Draw-distance multiplier for building facades, props, and neon signs".to_owned(),
+                intent: "Draw-distance multiplier for building facades, props, and neon signs"
+                    .to_owned(),
                 unit: "x".to_owned(),
                 min: 0.5,
                 max: 3.0,
@@ -882,8 +889,18 @@ impl GpuNoirAtmosphereUniforms {
         let dir = light.direction.normalize_or_zero();
         Self {
             camera_pos_time: [camera_pos.x, camera_pos.y, camera_pos.z, time_s],
-            wind_rain_wet: [cfg.wind_xz.x, cfg.wind_xz.y, cfg.rain_intensity, cfg.wetness],
-            fog_color_density: [cfg.fog_color.x, cfg.fog_color.y, cfg.fog_color.z, cfg.fog_density],
+            wind_rain_wet: [
+                cfg.wind_xz.x,
+                cfg.wind_xz.y,
+                cfg.rain_intensity,
+                cfg.wetness,
+            ],
+            fog_color_density: [
+                cfg.fog_color.x,
+                cfg.fog_color.y,
+                cfg.fog_color.z,
+                cfg.fog_density,
+            ],
             horizon_color_falloff: [
                 cfg.horizon_color.x,
                 cfg.horizon_color.y,
@@ -902,7 +919,12 @@ impl GpuNoirAtmosphereUniforms {
                 cfg.low_mist_height,
                 cfg.ground_glow_inscatter,
             ],
-            beam_origin_range: [light.origin.x, light.origin.y, light.origin.z, light.range_m],
+            beam_origin_range: [
+                light.origin.x,
+                light.origin.y,
+                light.origin.z,
+                light.range_m,
+            ],
             beam_dir_cone: [dir.x, dir.y, dir.z, light.cone_tan],
             beam_color_intensity: [light.color.x, light.color.y, light.color.z, light.intensity],
             puddle_anisotropy_params: [
@@ -1328,7 +1350,10 @@ mod tests {
         assert_eq!(NoirQualityTier::Ultra.step_down(), NoirQualityTier::High);
         assert_eq!(NoirQualityTier::High.step_down(), NoirQualityTier::Medium);
         assert_eq!(NoirQualityTier::Medium.step_down(), NoirQualityTier::Low);
-        assert_eq!(NoirQualityTier::Low.step_down(), NoirQualityTier::BatterySaver);
+        assert_eq!(
+            NoirQualityTier::Low.step_down(),
+            NoirQualityTier::BatterySaver
+        );
         assert_eq!(
             NoirQualityTier::BatterySaver.step_down(),
             NoirQualityTier::BatterySaver
@@ -1421,12 +1446,7 @@ mod tests {
 
         let wet_samples: Vec<WetPuddleSample> = (0..24)
             .map(|step| {
-                eval_wet_puddle_ripple(
-                    Vec2::new(12.34, -8.9),
-                    step as f32 * 0.05,
-                    1.0,
-                    1.0,
-                )
+                eval_wet_puddle_ripple(Vec2::new(12.34, -8.9), step as f32 * 0.05, 1.0, 1.0)
             })
             .collect();
         let active_ripples = wet_samples

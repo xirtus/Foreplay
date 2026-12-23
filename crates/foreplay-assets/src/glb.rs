@@ -29,7 +29,9 @@ pub enum GlbLoadError {
     #[error("invalid embedded data URI in buffer {buffer_index}: {reason}")]
     InvalidEmbeddedBuffer { buffer_index: usize, reason: String },
     /// An external `.bin` file URI was encountered in a memory-only loader.
-    #[error("unsupported external buffer URI `{0}` (only GLB BIN chunks and embedded data URIs are supported)")]
+    #[error(
+        "unsupported external buffer URI `{0}` (only GLB BIN chunks and embedded data URIs are supported)"
+    )]
     UnsupportedExternalBuffer(String),
     /// Actual buffer payload is shorter than declared `byteLength`.
     #[error("buffer {buffer_index} truncated: declared {expected} bytes, got {actual}")]
@@ -314,7 +316,10 @@ impl LoadedGlbAsset {
             let class_name = if let Some(mesh_idx) = node.mesh_index {
                 if let Some(mesh) = self.meshes.get(mesh_idx) {
                     let mesh_name = mesh.name.as_deref().unwrap_or("UnnamedMesh");
-                    properties.insert("mesh_name".to_owned(), IrValue::String(mesh_name.to_owned()));
+                    properties.insert(
+                        "mesh_name".to_owned(),
+                        IrValue::String(mesh_name.to_owned()),
+                    );
                     properties.insert(
                         "primitive_count".to_owned(),
                         IrValue::I64(mesh.primitives.len() as i64),
@@ -324,7 +329,10 @@ impl LoadedGlbAsset {
                     properties.insert("skin_index".to_owned(), IrValue::I64(skin_idx as i64));
                     if let Some(skin) = self.skins.get(skin_idx) {
                         let skel_name = skin.name.as_deref().unwrap_or("UnnamedSkin");
-                        properties.insert("skin_name".to_owned(), IrValue::String(skel_name.to_owned()));
+                        properties.insert(
+                            "skin_name".to_owned(),
+                            IrValue::String(skel_name.to_owned()),
+                        );
                     }
                 }
                 "MeshInstance3D"
@@ -461,7 +469,10 @@ fn decode_base64_str(input: &str) -> Result<Vec<u8>, String> {
         }
     }
     if !clean.len().is_multiple_of(4) {
-        return Err(format!("base64 length {} is not a multiple of 4", clean.len()));
+        return Err(format!(
+            "base64 length {} is not a multiple of 4",
+            clean.len()
+        ));
     }
     if clean.is_empty() {
         return Ok(Vec::new());
@@ -527,9 +538,9 @@ pub fn load_glb_or_gltf_bytes(bytes: &[u8]) -> Result<LoadedGlbAsset, GlbLoadErr
     for buffer in doc.buffers() {
         let idx = buffer.index();
         let data = match buffer.source() {
-            gltf::buffer::Source::Bin => blob
-                .clone()
-                .ok_or(GlbLoadError::MissingBinaryChunk(idx))?,
+            gltf::buffer::Source::Bin => {
+                blob.clone().ok_or(GlbLoadError::MissingBinaryChunk(idx))?
+            }
             gltf::buffer::Source::Uri(uri) => {
                 if uri.starts_with("data:") {
                     decode_data_uri(uri, idx)?
@@ -548,8 +559,9 @@ pub fn load_glb_or_gltf_bytes(bytes: &[u8]) -> Result<LoadedGlbAsset, GlbLoadErr
         resolved_buffers.push(data);
     }
 
-    let get_buffer_data =
-        |buffer: gltf::Buffer<'_>| -> Option<&[u8]> { resolved_buffers.get(buffer.index()).map(Vec::as_slice) };
+    let get_buffer_data = |buffer: gltf::Buffer<'_>| -> Option<&[u8]> {
+        resolved_buffers.get(buffer.index()).map(Vec::as_slice)
+    };
 
     // 1. Materials
     let mut materials = Vec::new();
@@ -604,9 +616,7 @@ pub fn load_glb_or_gltf_bytes(bytes: &[u8]) -> Result<LoadedGlbAsset, GlbLoadErr
                 .read_weights(0)
                 .map(|iter| iter.into_f32().collect())
                 .unwrap_or_default();
-            let indices = reader
-                .read_indices()
-                .map(|iter| iter.into_u32().collect());
+            let indices = reader.read_indices().map(|iter| iter.into_u32().collect());
 
             primitives.push(GlbPrimitive {
                 material_index: prim.material().index(),
@@ -839,12 +849,7 @@ mod tests {
 
         // 3: JOINTS_0 (4 * [u16; 4])
         let joints_offset = bin.len();
-        let joints: [[u16; 4]; 4] = [
-            [0, 1, 0, 0],
-            [0, 1, 0, 0],
-            [1, 0, 0, 0],
-            [1, 0, 0, 0],
-        ];
+        let joints: [[u16; 4]; 4] = [[0, 1, 0, 0], [0, 1, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0]];
         for j in &joints {
             for u in j {
                 bin.extend_from_slice(&u.to_le_bytes());
@@ -1031,7 +1036,10 @@ mod tests {
         glb.extend_from_slice(&0x004E_4942u32.to_le_bytes()); // "BIN\0"
         glb.extend_from_slice(&bin);
 
-        let data_uri = format!("data:application/octet-stream;base64,{}", encode_base64(&bin));
+        let data_uri = format!(
+            "data:application/octet-stream;base64,{}",
+            encode_base64(&bin)
+        );
         let embedded_gltf = make_json(Some(&data_uri));
 
         (glb, embedded_gltf)
@@ -1061,7 +1069,10 @@ mod tests {
         assert_eq!(prim.positions.len(), 4);
         assert_eq!(prim.normals.len(), 4);
         assert_eq!(prim.uvs.len(), 4);
-        assert_eq!(prim.joints_0, vec![[0, 1, 0, 0], [0, 1, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0]]);
+        assert_eq!(
+            prim.joints_0,
+            vec![[0, 1, 0, 0], [0, 1, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0]]
+        );
         assert_eq!(prim.weights_0[0], [0.75, 0.25, 0.0, 0.0]);
         assert_eq!(prim.indices, Some(vec![0, 1, 2, 0, 2, 3]));
 

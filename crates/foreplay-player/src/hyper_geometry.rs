@@ -6,8 +6,8 @@
 //! only bounded arrays, numeric material IDs and raw RGBA thumbnails.
 #[path = "hyper_geometry/basic.rs"]
 mod basic;
-pub(crate) mod field;
 mod cells;
+pub(crate) mod field;
 type InstanceRow = ([f32; 28], Bounds, usize);
 mod detail;
 pub(crate) mod outliner;
@@ -127,7 +127,7 @@ pub(crate) struct Material {
     unlit: Option<bool>,
 }
 
-pub(crate) struct HyperSurface(BTreeMap<u32, BindGroup>);
+pub(crate) struct HyperSurface(BTreeMap<u32, (BindGroup, bool)>);
 impl HyperSurface {
     pub(crate) fn layout(device: &Device) -> BindGroupLayout {
         let e = |binding, ty| BindGroupLayoutEntry {
@@ -221,6 +221,7 @@ impl HyperSurface {
                 .tint
                 .unwrap_or(if t == 0 { [0.53, 0.55, 0.58] } else { [1.; 3] });
             let [layer, spacing, relief, edge] = detail::finish(id, m);
+            let masked = m.masked.unwrap_or(false);
             let params = [
                 r,
                 g,
@@ -228,7 +229,7 @@ impl HyperSurface {
                 if m.normal.is_some() { 1. } else { 0. },
                 m.roughness.unwrap_or(0.62),
                 m.metallic.unwrap_or(0.),
-                if m.masked.unwrap_or(false) { 0.33 } else { 0. },
+                if masked { 0.33 } else { 0. },
                 f32::from(m.unlit.unwrap_or(false)),
                 layer,
                 spacing,
@@ -248,35 +249,43 @@ impl HyperSurface {
             });
             groups.insert(
                 id,
-                device.create_bind_group(&BindGroupDescriptor {
-                    label: Some("Mounted paint"),
-                    layout,
-                    entries: &[
-                        BindGroupEntry {
-                            binding: 0,
-                            resource: factors.as_entire_binding(),
-                        },
-                        BindGroupEntry {
-                            binding: 1,
-                            resource: BindingResource::TextureView(&view),
-                        },
-                        BindGroupEntry {
-                            binding: 2,
-                            resource: BindingResource::Sampler(&filter),
-                        },
-                        BindGroupEntry {
-                            binding: 3,
-                            resource: BindingResource::TextureView(&normal),
-                        },
-                    ],
-                }),
+                (
+                    device.create_bind_group(&BindGroupDescriptor {
+                        label: Some("Mounted paint"),
+                        layout,
+                        entries: &[
+                            BindGroupEntry {
+                                binding: 0,
+                                resource: factors.as_entire_binding(),
+                            },
+                            BindGroupEntry {
+                                binding: 1,
+                                resource: BindingResource::TextureView(&view),
+                            },
+                            BindGroupEntry {
+                                binding: 2,
+                                resource: BindingResource::Sampler(&filter),
+                            },
+                            BindGroupEntry {
+                                binding: 3,
+                                resource: BindingResource::TextureView(&normal),
+                            },
+                        ],
+                    }),
+                    masked,
+                ),
             );
         }
         Ok(Self(groups))
     }
 
     pub(crate) fn get(&self, id: u32) -> &BindGroup {
-        self.0.get(&id).unwrap_or(&self.0[&0])
+        self.entry(id).0
+    }
+
+    pub(crate) fn entry(&self, id: u32) -> (&BindGroup, bool) {
+        let (group, masked) = self.0.get(&id).unwrap_or(&self.0[&0]);
+        (group, *masked)
     }
 }
 
@@ -377,7 +386,7 @@ impl HyperGeometry {
         for ((id, overrides), models) in ordered {
             if previous != Some(id) {
                 let path = meshes.join(format!("{id}.fpm"));
-                let data = if let Some(raw) = basic::shape(id).or_else(||field::shape(id)) {
+                let data = if let Some(raw) = basic::shape(id).or_else(|| field::shape(id)) {
                     raw
                 } else if path.try_exists().map_err(|e| e.to_string())? {
                     bytes(&path, 512 << 20)?
@@ -489,7 +498,7 @@ impl HyperGeometry {
                 depth_compare:Some(CompareFunction::LessEqual),stencil:Default::default(),bias:Default::default()}),
             multisample:MultisampleState{count:samples,..Default::default()},multiview_mask:None,cache:None,
         });
-        let casters = sun::Casters::new(device, &camera_layout, &layout, loaded + EXTRA);
+        let casters = sun::Casters::new(device, &camera_layout, &paint, loaded + EXTRA);
         if let Some(err) = pollster::block_on(guard.pop()) {
             return Err(err.to_string());
         }

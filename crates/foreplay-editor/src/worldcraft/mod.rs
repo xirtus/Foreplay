@@ -13,11 +13,20 @@ mod icons;
 pub use icons::{icon, install_icons};
 pub mod inspector_card;
 pub mod outliner_peek;
+mod persona_clip;
+mod persona_library;
+pub(crate) mod persona_live;
+pub(crate) mod persona_sandbox;
+mod persona_sculpt;
+mod persona_take;
+mod persona_wizard;
 pub mod quad_viewport;
+pub(crate) mod road_tool;
 pub mod spatial_agent;
 pub mod state;
 pub mod studio_tray;
 pub mod symbolic_widgets;
+pub mod terrain_graph_panel;
 pub mod world_settings;
 
 pub use state::{
@@ -32,6 +41,7 @@ use egui::{Key, Ui};
 
 const WORLD_WIDTH: f32 = 285.0;
 const HUD_WIDTH: f32 = 280.0;
+const TERRAIN_WIDTH: f32 = 420.0;
 const GUTTER: f32 = 8.0;
 
 /// Fit the expanded controls first. A change in label density on its own never
@@ -40,6 +50,7 @@ struct PanelLayout {
     canvas: egui::Rect,
     world_left: f32,
     hud_left: f32,
+    terrain_left: f32,
     fold_tree: bool,
     fold_inspector: bool,
 }
@@ -56,18 +67,23 @@ fn panel_layout(app: &ForeplayEditorApp, viewport: egui::Rect) -> PanelLayout {
     } else {
         0.0
     };
+    let terrain = if wc.terrain_graph_open {
+        TERRAIN_WIDTH + GUTTER
+    } else {
+        0.0
+    };
     let free = if wc.quad_viewport {
         480.0
     } else if wc.hud_designer_open || wc.spatial_agent.open || wc.cmd_bar_open {
         440.0
-    } else if wc.world_settings_open {
+    } else if wc.world_settings_open || wc.terrain_graph_open {
         185.0
     } else {
         0.0
     };
     let has_tree = wc.outliner_open || wc.outliner_pinned;
     let inspector = inspector_card::reserved_width(app, viewport);
-    let minimum = hud_chrome::rail_right(false) + GUTTER + world + hud + free;
+    let minimum = hud_chrome::rail_right(false) + GUTTER + world + hud + terrain + free;
     let right = if inspector > 0.0 { 312.0 } else { 0.0 };
     let fold_tree =
         free > 0.0 && minimum + outliner_peek::reserved_width(false) + right > viewport.width();
@@ -79,8 +95,9 @@ fn panel_layout(app: &ForeplayEditorApp, viewport: egui::Rect) -> PanelLayout {
     };
     let world_left = viewport.left() + hud_chrome::rail_right(wc.symbolic) + GUTTER + tree;
     let hud_left = world_left + world;
+    let terrain_left = hud_left + hud;
     let mut canvas = viewport;
-    canvas.min.x = hud_left + hud;
+    canvas.min.x = terrain_left + terrain;
     canvas.max.x -= if fold_inspector { 0.0 } else { inspector };
     canvas.min.y += 56.0;
     canvas.max.y -= studio_tray::reserved_height(wc.active_tray, viewport.height());
@@ -88,6 +105,7 @@ fn panel_layout(app: &ForeplayEditorApp, viewport: egui::Rect) -> PanelLayout {
         canvas,
         world_left,
         hud_left,
+        terrain_left,
         fold_tree,
         fold_inspector,
     }
@@ -199,8 +217,12 @@ pub fn render_worldcraft_shell(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             app.worldcraft.mode = WorldcraftMode::AiAtlas;
         } else if input.key_pressed(Key::O) {
             toggle_outliner(app, ui.ctx().content_rect());
+        } else if input.modifiers.is_none() && input.key_pressed(Key::T) {
+            app.worldcraft.terrain_graph_open = !app.worldcraft.terrain_graph_open;
         } else if input.key_pressed(Key::Escape) {
-            if app.worldcraft.receiver_source.is_some() {
+            if app.road_tool.is_open() {
+                app.road_tool.cancel();
+            } else if app.worldcraft.receiver_source.is_some() {
                 app.worldcraft.receiver_source = None;
             } else if app.worldcraft.outliner_peek {
                 app.worldcraft.outliner_peek = false;
@@ -208,6 +230,8 @@ pub fn render_worldcraft_shell(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                 app.worldcraft.cmd_bar_open = false;
             } else if app.worldcraft.spatial_agent.open {
                 app.worldcraft.spatial_agent.open = false;
+            } else if app.worldcraft.terrain_graph_open {
+                app.worldcraft.terrain_graph_open = false;
             } else if app.worldcraft.hud_designer_open {
                 app.worldcraft.hud_designer_open = false;
             } else if app.worldcraft.world_settings_open {
@@ -254,8 +278,11 @@ pub fn render_worldcraft_shell(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
     // Floating SexOS Dark Borderless Glass Pro Zones
     hud_chrome::render_top_transport_bar(app, ui, viewport_rect);
+    persona_sandbox::draw(app, ui, canvas_bounds(app, viewport_rect));
     quad_viewport::render_pilot_banner(app, ui, viewport_rect);
     hud_chrome::render_mode_rail(app, ui, viewport_rect);
+    let road_canvas = canvas_bounds(app, viewport_rect);
+    road_tool::floating_controls(app, ui.ctx(), road_canvas);
     let layout = panel_layout(app, viewport_rect);
     if !layout.fold_tree {
         app.worldcraft.outliner_peek = false;
@@ -263,7 +290,8 @@ pub fn render_worldcraft_shell(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     }
     world_settings::render_world_settings_panel(app, ui, viewport_rect);
     hud_designer::render_hud_designer_panel(app, ui, viewport_rect);
-    if !layout.fold_inspector {
+    render_terrain_graph_panel(app, ui, viewport_rect);
+    if !layout.fold_inspector && !persona_sandbox::live_inspector_visible(app) {
         inspector_card::render_inspector_card(app, ui, viewport_rect);
     }
     studio_tray::render_studio_tray(app, ui, viewport_rect);
@@ -272,6 +300,51 @@ pub fn render_worldcraft_shell(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     if layout.fold_tree && app.worldcraft.outliner_peek {
         outliner_peek::render_outliner_peek(app, ui, viewport_rect);
     }
+}
+
+fn render_terrain_graph_panel(app: &mut ForeplayEditorApp, ui: &mut Ui, viewport_rect: egui::Rect) {
+    if !app.worldcraft.terrain_graph_open {
+        return;
+    }
+    let layout = panel_layout(app, viewport_rect);
+    let max_height = (viewport_rect.height()
+        - 84.0
+        - studio_tray::reserved_height(app.worldcraft.active_tray, viewport_rect.height()))
+    .max(145.0);
+    let avail_width = (viewport_rect.right() - layout.terrain_left - GUTTER).max(260.0);
+    let panel_width = (TERRAIN_WIDTH - 20.0).min(avail_width);
+
+    egui::Area::new(egui::Id::new("worldcraft_terrain_graph_panel"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(egui::Pos2::new(
+            layout.terrain_left,
+            viewport_rect.top() + 56.0,
+        ))
+        .interactable(true)
+        .show(ui.ctx(), |ui| {
+            ui.set_width(panel_width);
+            ui.set_max_height(max_height);
+            egui::ScrollArea::vertical()
+                .id_salt("worldcraft_terrain_graph_scroll")
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    terrain_graph_panel::draw_terrain_graph_panel(
+                        ui,
+                        &mut app.worldcraft.terrain_graph,
+                    );
+                });
+        });
+}
+
+#[cfg(test)]
+pub(crate) fn run_test_ui(
+    ctx: &egui::Context,
+    input: egui::RawInput,
+    add_contents: impl FnMut(&mut egui::Ui),
+) -> egui::FullOutput {
+    let mut output = ctx.run_ui(input, add_contents);
+    output.textures_delta.clear();
+    output
 }
 
 #[cfg(test)]
@@ -296,6 +369,9 @@ mod tests {
             nav_flow_lanes: true,
             audio_radii: true,
             world_partition_grid: true,
+            foliage_lods: true,
+            wind_vectors: true,
+            overdraw: true,
         };
         spatial_agent::open_at(&mut app, egui::Pos2::new(520.0, 320.0), [4.0, 0.0, -2.0]);
 
@@ -449,5 +525,71 @@ mod tests {
         let before = app.session.tree.active_scene.nodes.len();
         let _ = console_cmd::execute_console_command(&mut app, "spawn TestTower");
         assert_eq!(app.session.tree.active_scene.nodes.len(), before + 1);
+    }
+
+    #[test]
+    fn worldcraft_terrain_graph_panel_wires_into_shell_and_toggles_cleanly() {
+        let mut app = ForeplayEditorApp::new("TerrainGraphWiringTest");
+        app.populate_starter_scene();
+        app.worldcraft.shell = WorkspaceShell::Worldcraft;
+        assert!(!app.worldcraft.terrain_graph_open);
+
+        let ctx = egui::Context::default();
+        install_icons(&ctx);
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 900.0));
+        let closed_canvas = canvas_bounds(&app, rect);
+
+        // Press `T` to toggle terrain graph panel open.
+        let toggle_event = egui::Event::Key {
+            key: Key::T,
+            repeat: false,
+            pressed: true,
+            physical_key: None,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let out_open = run_test_ui(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(rect),
+                events: vec![toggle_event],
+                ..Default::default()
+            },
+            |ui| app.render_ui(ui),
+        );
+        assert!(app.worldcraft.terrain_graph_open);
+        assert!(!out_open.shapes.is_empty());
+        let open_canvas = canvas_bounds(&app, rect);
+        assert!(open_canvas.min.x > closed_canvas.min.x);
+        let panel_rect = ctx
+            .memory(|m| m.area_rect(egui::Id::new("worldcraft_terrain_graph_panel")))
+            .expect("worldcraft_terrain_graph_panel area must exist when open");
+        assert!(rect.expand(2.0).contains_rect(panel_rect));
+
+        // Wired TerrainGraphPanelState evaluates cleanly.
+        let rep = app
+            .worldcraft
+            .terrain_graph
+            .evaluate_dirty()
+            .expect("wired terrain graph panel state must evaluate cleanly");
+        assert_eq!(rep.output.heightfield.width, 256);
+
+        // Press `Escape` to close terrain graph panel cleanly.
+        let esc_event = egui::Event::Key {
+            key: Key::Escape,
+            repeat: false,
+            pressed: true,
+            physical_key: None,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let _ = run_test_ui(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(rect),
+                events: vec![esc_event],
+                ..Default::default()
+            },
+            |ui| app.render_ui(ui),
+        );
+        assert!(!app.worldcraft.terrain_graph_open);
     }
 }

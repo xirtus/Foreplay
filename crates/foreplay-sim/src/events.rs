@@ -177,10 +177,7 @@ pub enum ModifierCmd {
         modifier: StatModifier,
     },
     /// Remove all modifiers matching `source_id` on `entity`.
-    RemoveSource {
-        entity: StableSimId,
-        source_id: u64,
-    },
+    RemoveSource { entity: StableSimId, source_id: u64 },
     /// Clear all modifiers on `entity` while retaining base values.
     ClearModifiers { entity: StableSimId },
 }

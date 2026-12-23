@@ -371,10 +371,21 @@ impl ReactivePropWorld {
     }
 
     /// Inserts a single prop at `pos` (snapped to `y = pos[1]`) and returns its index.
-    pub fn push_prop(&mut self, kind: ReactivePropKind, pos: [f32; 3], yaw: f32, scale: f32) -> usize {
+    pub fn push_prop(
+        &mut self,
+        kind: ReactivePropKind,
+        pos: [f32; 3],
+        yaw: f32,
+        scale: f32,
+    ) -> usize {
         let id = self.props.len() as u32 + 1;
         let spec = kind.spec();
-        let tint = [spec.shard_color[0], spec.shard_color[1], spec.shard_color[2], 1.0];
+        let tint = [
+            spec.shard_color[0],
+            spec.shard_color[1],
+            spec.shard_color[2],
+            1.0,
+        ];
         let idx = self.props.len();
         self.props.push(ReactiveProp {
             id,
@@ -443,22 +454,46 @@ impl ReactivePropWorld {
             let z_edge = 338.0;
             let y_edge = terrain.height_at(hx, z_edge);
             if h_idx % 2 == 0 {
-                world.push_prop(ReactivePropKind::MarbleBalustrade, [hx, y_edge, z_edge], 0.0, 1.0);
+                world.push_prop(
+                    ReactivePropKind::MarbleBalustrade,
+                    [hx, y_edge, z_edge],
+                    0.0,
+                    1.0,
+                );
             } else {
-                world.push_prop(ReactivePropKind::StoneBollard, [hx, y_edge, z_edge], 0.0, 1.0);
+                world.push_prop(
+                    ReactivePropKind::StoneBollard,
+                    [hx, y_edge, z_edge],
+                    0.0,
+                    1.0,
+                );
             }
             if h_idx % 3 == 0 {
                 let z_lamp = 330.0;
                 let y_lamp = terrain.height_at(hx, z_lamp);
-                world.push_prop(ReactivePropKind::WroughtStreetLamp, [hx, y_lamp, z_lamp], PI, 1.0);
+                world.push_prop(
+                    ReactivePropKind::WroughtStreetLamp,
+                    [hx, y_lamp, z_lamp],
+                    PI,
+                    1.0,
+                );
             }
             if h_idx % 4 == 1 {
                 let z_stall = 324.5;
                 let y_stall = terrain.height_at(hx, z_stall);
-                world.push_prop(ReactivePropKind::MarketAwning, [hx, y_stall, z_stall], 0.0, 1.0);
+                world.push_prop(
+                    ReactivePropKind::MarketAwning,
+                    [hx, y_stall, z_stall],
+                    0.0,
+                    1.0,
+                );
                 world.push_prop(
                     ReactivePropKind::OliveCrate,
-                    [hx + 0.9, terrain.height_at(hx + 0.9, z_stall + 0.7), z_stall + 0.7],
+                    [
+                        hx + 0.9,
+                        terrain.height_at(hx + 0.9, z_stall + 0.7),
+                        z_stall + 0.7,
+                    ],
                     0.3,
                     1.0,
                 );
@@ -475,7 +510,11 @@ impl ReactivePropWorld {
             if street.points.len() < 2 {
                 continue;
             }
-            let step = if street.kind == StreetKind::ContourStreet { 2 } else { 3 };
+            let step = if street.kind == StreetKind::ContourStreet {
+                2
+            } else {
+                3
+            };
             for p_idx in (0..street.points.len() - 1).step_by(step) {
                 let p0 = street.points[p_idx];
                 let p1 = street.points[p_idx + 1];
@@ -539,11 +578,17 @@ impl ReactivePropWorld {
     }
 
     pub fn intact_count(&self) -> usize {
-        self.props.iter().filter(|p| p.state == PropState::Intact).count()
+        self.props
+            .iter()
+            .filter(|p| p.state == PropState::Intact)
+            .count()
     }
 
     pub fn shattered_count(&self) -> usize {
-        self.props.iter().filter(|p| p.state == PropState::Shattered).count()
+        self.props
+            .iter()
+            .filter(|p| p.state == PropState::Shattered)
+            .count()
     }
 
     /// Emits `DynamicMeshDraw` instances for intact/toppled props and active debris shards
@@ -750,7 +795,14 @@ fn push_lathe(
             let ang = (s as f32 / segments as f32) * TAU;
             let (sa, ca) = ang.sin_cos();
             let n = normalize3([ca * dy, -dr, sa * dy]);
-            verts.push(WorldVertex::new([ca * rad, y, sa * rad], n, rgb, mat_id, ao, seed));
+            verts.push(WorldVertex::new(
+                [ca * rad, y, sa * rad],
+                n,
+                rgb,
+                mat_id,
+                ao,
+                seed,
+            ));
         }
     }
 
@@ -781,42 +833,138 @@ pub fn build_prop_mesh(kind: ReactivePropKind) -> (Vec<WorldVertex>, Vec<u32>) {
                 (0.12, 0.88),
                 (0.17, 0.95),
             ];
-            push_lathe(&mut v, &mut idx, &profile, 12, [0.76, 0.36, 0.22], MAT_TERRACOTTA, 1.1);
+            push_lathe(
+                &mut v,
+                &mut idx,
+                &profile,
+                12,
+                [0.76, 0.36, 0.22],
+                MAT_TERRACOTTA,
+                1.1,
+            );
             // Two side handles
             for side in [-1.0f32, 1.0] {
-                push_box(&mut v, &mut idx, [side * 0.22, 0.68, 0.0], [0.04, 0.14, 0.03], [0.72, 0.33, 0.20], MAT_TERRACOTTA, 1.2);
+                push_box(
+                    &mut v,
+                    &mut idx,
+                    [side * 0.22, 0.68, 0.0],
+                    [0.04, 0.14, 0.03],
+                    [0.72, 0.33, 0.20],
+                    MAT_TERRACOTTA,
+                    1.2,
+                );
             }
         }
         ReactivePropKind::TavernaTable => {
             // Round/square bistro tabletop + 4 legs
-            push_box(&mut v, &mut idx, [0.0, 0.74, 0.0], [0.52, 0.04, 0.52], [0.88, 0.86, 0.82], MAT_MARBLE, 2.1);
+            push_box(
+                &mut v,
+                &mut idx,
+                [0.0, 0.74, 0.0],
+                [0.52, 0.04, 0.52],
+                [0.88, 0.86, 0.82],
+                MAT_MARBLE,
+                2.1,
+            );
             for lx in [-0.40f32, 0.40] {
                 for lz in [-0.40f32, 0.40] {
-                    push_box(&mut v, &mut idx, [lx, 0.36, lz], [0.04, 0.36, 0.04], [0.46, 0.30, 0.18], MAT_WOOD, 2.2);
+                    push_box(
+                        &mut v,
+                        &mut idx,
+                        [lx, 0.36, lz],
+                        [0.04, 0.36, 0.04],
+                        [0.46, 0.30, 0.18],
+                        MAT_WOOD,
+                        2.2,
+                    );
                 }
             }
         }
         ReactivePropKind::TavernaChair => {
             // Aegean blue painted wooden chair: seat, 4 legs, backrest
             let blue = [0.22, 0.46, 0.68];
-            push_box(&mut v, &mut idx, [0.0, 0.44, 0.0], [0.23, 0.03, 0.23], blue, MAT_WOOD, 3.1);
+            push_box(
+                &mut v,
+                &mut idx,
+                [0.0, 0.44, 0.0],
+                [0.23, 0.03, 0.23],
+                blue,
+                MAT_WOOD,
+                3.1,
+            );
             for lx in [-0.19f32, 0.19] {
                 for lz in [-0.19f32, 0.19] {
-                    push_box(&mut v, &mut idx, [lx, 0.22, lz], [0.025, 0.22, 0.025], blue, MAT_WOOD, 3.2);
+                    push_box(
+                        &mut v,
+                        &mut idx,
+                        [lx, 0.22, lz],
+                        [0.025, 0.22, 0.025],
+                        blue,
+                        MAT_WOOD,
+                        3.2,
+                    );
                 }
             }
-            push_box(&mut v, &mut idx, [0.0, 0.68, -0.20], [0.22, 0.21, 0.025], blue, MAT_WOOD, 3.3);
+            push_box(
+                &mut v,
+                &mut idx,
+                [0.0, 0.68, -0.20],
+                [0.22, 0.21, 0.025],
+                blue,
+                MAT_WOOD,
+                3.3,
+            );
         }
         ReactivePropKind::OliveCrate => {
             // Wooden crate + olive pile on top
-            push_box(&mut v, &mut idx, [0.0, 0.28, 0.0], [0.38, 0.28, 0.30], [0.58, 0.42, 0.24], MAT_WOOD, 4.1);
-            push_box(&mut v, &mut idx, [0.0, 0.56, 0.0], [0.32, 0.06, 0.24], [0.32, 0.46, 0.20], MAT_FOLIAGE_OLIVE, 4.2);
+            push_box(
+                &mut v,
+                &mut idx,
+                [0.0, 0.28, 0.0],
+                [0.38, 0.28, 0.30],
+                [0.58, 0.42, 0.24],
+                MAT_WOOD,
+                4.1,
+            );
+            push_box(
+                &mut v,
+                &mut idx,
+                [0.0, 0.56, 0.0],
+                [0.32, 0.06, 0.24],
+                [0.32, 0.46, 0.20],
+                MAT_FOLIAGE_OLIVE,
+                4.2,
+            );
         }
         ReactivePropKind::MarketAwning => {
             // Two timber uprights + sloped striped canvas canopy
-            push_box(&mut v, &mut idx, [-0.95, 1.10, 0.0], [0.05, 1.10, 0.05], [0.48, 0.32, 0.18], MAT_WOOD, 5.1);
-            push_box(&mut v, &mut idx, [0.95, 1.10, 0.0], [0.05, 1.10, 0.05], [0.48, 0.32, 0.18], MAT_WOOD, 5.1);
-            push_box(&mut v, &mut idx, [0.0, 2.24, 0.18], [1.08, 0.05, 0.72], [0.88, 0.82, 0.68], MAT_PLASTER, 5.2);
+            push_box(
+                &mut v,
+                &mut idx,
+                [-0.95, 1.10, 0.0],
+                [0.05, 1.10, 0.05],
+                [0.48, 0.32, 0.18],
+                MAT_WOOD,
+                5.1,
+            );
+            push_box(
+                &mut v,
+                &mut idx,
+                [0.95, 1.10, 0.0],
+                [0.05, 1.10, 0.05],
+                [0.48, 0.32, 0.18],
+                MAT_WOOD,
+                5.1,
+            );
+            push_box(
+                &mut v,
+                &mut idx,
+                [0.0, 2.24, 0.18],
+                [1.08, 0.05, 0.72],
+                [0.88, 0.82, 0.68],
+                MAT_PLASTER,
+                5.2,
+            );
         }
         ReactivePropKind::WroughtStreetLamp => {
             // Classic farol-style wrought-iron lamp post + glass lantern head
@@ -828,9 +976,33 @@ pub fn build_prop_mesh(kind: ReactivePropKind) -> (Vec<WorldVertex>, Vec<u32>) {
                 (0.06, 2.95),
                 (0.11, 3.05),
             ];
-            push_lathe(&mut v, &mut idx, &post_profile, 10, iron, MAT_CAR_METAL, 6.1);
-            push_box(&mut v, &mut idx, [0.0, 3.32, 0.0], [0.18, 0.22, 0.18], [0.95, 0.88, 0.62], MAT_CAR_GLASS, 6.2);
-            push_box(&mut v, &mut idx, [0.0, 3.58, 0.0], [0.22, 0.05, 0.22], iron, MAT_CAR_METAL, 6.3);
+            push_lathe(
+                &mut v,
+                &mut idx,
+                &post_profile,
+                10,
+                iron,
+                MAT_CAR_METAL,
+                6.1,
+            );
+            push_box(
+                &mut v,
+                &mut idx,
+                [0.0, 3.32, 0.0],
+                [0.18, 0.22, 0.18],
+                [0.95, 0.88, 0.62],
+                MAT_CAR_GLASS,
+                6.2,
+            );
+            push_box(
+                &mut v,
+                &mut idx,
+                [0.0, 3.58, 0.0],
+                [0.22, 0.05, 0.22],
+                iron,
+                MAT_CAR_METAL,
+                6.3,
+            );
         }
         ReactivePropKind::StoneBollard => {
             let profile = [
@@ -840,15 +1012,47 @@ pub fn build_prop_mesh(kind: ReactivePropKind) -> (Vec<WorldVertex>, Vec<u32>) {
                 (0.22, 0.82),
                 (0.14, 0.92),
             ];
-            push_lathe(&mut v, &mut idx, &profile, 10, [0.78, 0.74, 0.66], MAT_LIMESTONE, 7.1);
+            push_lathe(
+                &mut v,
+                &mut idx,
+                &profile,
+                10,
+                [0.78, 0.74, 0.66],
+                MAT_LIMESTONE,
+                7.1,
+            );
         }
         ReactivePropKind::MarbleBalustrade => {
             let marble = [0.92, 0.90, 0.86];
             // Base plinth + top rail + 3 balusters
-            push_box(&mut v, &mut idx, [0.0, 0.10, 0.0], [0.82, 0.10, 0.16], marble, MAT_MARBLE, 8.1);
-            push_box(&mut v, &mut idx, [0.0, 0.94, 0.0], [0.84, 0.08, 0.18], marble, MAT_MARBLE, 8.2);
+            push_box(
+                &mut v,
+                &mut idx,
+                [0.0, 0.10, 0.0],
+                [0.82, 0.10, 0.16],
+                marble,
+                MAT_MARBLE,
+                8.1,
+            );
+            push_box(
+                &mut v,
+                &mut idx,
+                [0.0, 0.94, 0.0],
+                [0.84, 0.08, 0.18],
+                marble,
+                MAT_MARBLE,
+                8.2,
+            );
             for bx in [-0.56f32, 0.0, 0.56] {
-                push_box(&mut v, &mut idx, [bx, 0.52, 0.0], [0.09, 0.34, 0.09], marble, MAT_MARBLE, 8.3);
+                push_box(
+                    &mut v,
+                    &mut idx,
+                    [bx, 0.52, 0.0],
+                    [0.09, 0.34, 0.09],
+                    marble,
+                    MAT_MARBLE,
+                    8.3,
+                );
             }
         }
     }
@@ -883,9 +1087,30 @@ pub fn build_debris_shard_mesh() -> (Vec<WorldVertex>, Vec<u32>) {
         let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
         let n = normalize3(cross3(e1, e2));
         let base = v.len() as u32;
-        v.push(WorldVertex::new(p0, n, [1.0, 1.0, 1.0], MAT_TERRACOTTA, 0.9, 9.0));
-        v.push(WorldVertex::new(p1, n, [1.0, 1.0, 1.0], MAT_TERRACOTTA, 0.85, 9.0));
-        v.push(WorldVertex::new(p2, n, [1.0, 1.0, 1.0], MAT_TERRACOTTA, 0.85, 9.0));
+        v.push(WorldVertex::new(
+            p0,
+            n,
+            [1.0, 1.0, 1.0],
+            MAT_TERRACOTTA,
+            0.9,
+            9.0,
+        ));
+        v.push(WorldVertex::new(
+            p1,
+            n,
+            [1.0, 1.0, 1.0],
+            MAT_TERRACOTTA,
+            0.85,
+            9.0,
+        ));
+        v.push(WorldVertex::new(
+            p2,
+            n,
+            [1.0, 1.0, 1.0],
+            MAT_TERRACOTTA,
+            0.85,
+            9.0,
+        ));
         idx.extend_from_slice(&[base, base + 1, base + 2]);
     }
     (v, idx)
@@ -912,7 +1137,13 @@ impl ChaosPropSolver {
         }
         // Vehicle momentum proxy (approx 1,200 kg chassis scaled into strain units)
         let base_impulse = speed * 42.0;
-        Self::apply_radial_impulse(world, vehicle_pos, vehicle_radius + 0.35, base_impulse, vehicle_vel)
+        Self::apply_radial_impulse(
+            world,
+            vehicle_pos,
+            vehicle_radius + 0.35,
+            base_impulse,
+            vehicle_vel,
+        )
     }
 
     /// Evaluates a player melee strike or projectile hit at `hit_pos`.
@@ -924,7 +1155,11 @@ impl ChaosPropSolver {
         radius: f32,
     ) -> PropImpactReport {
         let dir = normalize3(impulse_dir);
-        let bias_vel = [dir[0] * (force * 0.03), dir[1] * (force * 0.03), dir[2] * (force * 0.03)];
+        let bias_vel = [
+            dir[0] * (force * 0.03),
+            dir[1] * (force * 0.03),
+            dir[2] * (force * 0.03),
+        ];
         Self::apply_radial_impulse(world, hit_pos, radius, force, bias_vel)
     }
 
@@ -1128,7 +1363,9 @@ impl ChaosPropSolver {
                 for av in &mut shard.angular_vel {
                     *av *= drag;
                 }
-                if shard.vel[1].abs() < 0.05 && (shard.vel[0] * shard.vel[0] + shard.vel[2] * shard.vel[2]) < 0.02 {
+                if shard.vel[1].abs() < 0.05
+                    && (shard.vel[0] * shard.vel[0] + shard.vel[2] * shard.vel[2]) < 0.02
+                {
                     shard.vel = [0.0; 3];
                     shard.angular_vel = [0.0; 3];
                     shard.settled = true;
@@ -1225,7 +1462,11 @@ impl PedestrianReactionSystem {
     ) -> usize {
         let mut affected = 0usize;
         let r2 = radius * radius;
-        let dive_r = if is_screech { radius * 0.85 } else { radius * 0.65 };
+        let dive_r = if is_screech {
+            radius * 0.85
+        } else {
+            radius * 0.65
+        };
         let dive_r2 = dive_r * dive_r;
         let src_speed = len3(source_vel);
         let src_dir = if src_speed > 0.5 {
@@ -1250,13 +1491,25 @@ impl PedestrianReactionSystem {
 
             if d2 <= dive_r2 {
                 // Combine radial away vector with perpendicular escape from vehicle travel line
-                let side_sign = if (dx * src_dir[2] - dz * src_dir[0]) >= 0.0 { 1.0 } else { -1.0 };
+                let side_sign = if (dx * src_dir[2] - dz * src_dir[0]) >= 0.0 {
+                    1.0
+                } else {
+                    -1.0
+                };
                 let perp = [-src_dir[2] * side_sign, 0.0, src_dir[0] * side_sign];
-                let scatter_dir = normalize3([away[0] * 0.65 + perp[0] * 0.55, 0.0, away[2] * 0.65 + perp[2] * 0.55]);
+                let scatter_dir = normalize3([
+                    away[0] * 0.65 + perp[0] * 0.55,
+                    0.0,
+                    away[2] * 0.65 + perp[2] * 0.55,
+                ]);
                 let dive_speed = if is_screech { 6.2 } else { 5.2 };
                 actor.reaction = ReactionState::DivingAway {
                     timer_sec: 0.95,
-                    scatter_vel: [scatter_dir[0] * dive_speed, 2.2, scatter_dir[2] * dive_speed],
+                    scatter_vel: [
+                        scatter_dir[0] * dive_speed,
+                        2.2,
+                        scatter_dir[2] * dive_speed,
+                    ],
                     dive_yaw: scatter_dir[0].atan2(scatter_dir[2]),
                 };
             } else {
@@ -1323,7 +1576,10 @@ impl PedestrianReactionSystem {
         for actor in &mut self.actors {
             match &mut actor.reaction {
                 ReactionState::Calm => {}
-                ReactionState::Flinching { timer_sec, look_yaw } => {
+                ReactionState::Flinching {
+                    timer_sec,
+                    look_yaw,
+                } => {
                     actor.yaw = *look_yaw;
                     *timer_sec -= dt;
                     if *timer_sec <= 0.0 {
@@ -1359,8 +1615,10 @@ impl PedestrianReactionSystem {
                     actor.pos[1] += rag.vel[1] * dt;
                     actor.pos[2] += rag.vel[2] * dt;
 
-                    rag.tilt_pitch = (rag.tilt_pitch + rag.angular_vel[0] * dt).clamp(-PI * 0.5, PI * 0.5);
-                    rag.tilt_roll = (rag.tilt_roll + rag.angular_vel[2] * dt).clamp(-PI * 0.5, PI * 0.5);
+                    rag.tilt_pitch =
+                        (rag.tilt_pitch + rag.angular_vel[0] * dt).clamp(-PI * 0.5, PI * 0.5);
+                    rag.tilt_roll =
+                        (rag.tilt_roll + rag.angular_vel[2] * dt).clamp(-PI * 0.5, PI * 0.5);
 
                     let gy = terrain.height_at(actor.pos[0], actor.pos[2]);
                     if actor.pos[1] <= gy {
@@ -1421,13 +1679,20 @@ mod tests {
         for (mesh_id, verts, indices) in &bank.meshes {
             assert!(!verts.is_empty(), "mesh {mesh_id} has no vertices");
             assert!(!indices.is_empty(), "mesh {mesh_id} has no indices");
-            assert_eq!(indices.len() % 3, 0, "mesh {mesh_id} indices not divisible by 3");
+            assert_eq!(
+                indices.len() % 3,
+                0,
+                "mesh {mesh_id} indices not divisible by 3"
+            );
             for v in verts {
                 assert!(v.pos.iter().all(|c| c.is_finite()));
                 assert!(v.normal.iter().all(|c| c.is_finite()));
             }
             for &ix in indices {
-                assert!((ix as usize) < verts.len(), "mesh {mesh_id} index out of bounds");
+                assert!(
+                    (ix as usize) < verts.len(),
+                    "mesh {mesh_id} index out of bounds"
+                );
             }
         }
     }
@@ -1437,7 +1702,12 @@ mod tests {
         let terrain = AegeanTerrain::new(7);
         let mut world = ReactivePropWorld::empty(7);
         let ground_y = terrain.height_at(10.0, 10.0);
-        world.push_prop(ReactivePropKind::TerracottaAmphora, [10.0, ground_y, 10.0], 0.0, 1.0);
+        world.push_prop(
+            ReactivePropKind::TerracottaAmphora,
+            [10.0, ground_y, 10.0],
+            0.0,
+            1.0,
+        );
 
         let report = ChaosPropSolver::apply_vehicle_impact(
             &mut world,
@@ -1528,7 +1798,10 @@ mod tests {
             }
             other => panic!("expected DivingAway for actor 1, got {other:?}"),
         }
-        assert!(matches!(sys.actor(2).unwrap().reaction, ReactionState::Flinching { .. }));
+        assert!(matches!(
+            sys.actor(2).unwrap().reaction,
+            ReactionState::Flinching { .. }
+        ));
 
         // Step a few frames so actor 1 physically moves away
         let start_pos = sys.actor(1).unwrap().pos;
@@ -1536,8 +1809,12 @@ mod tests {
             sys.step(&terrain, 1.0 / 60.0);
         }
         let moved_pos = sys.actor(1).unwrap().pos;
-        let disp = ((moved_pos[0] - start_pos[0]).powi(2) + (moved_pos[2] - start_pos[2]).powi(2)).sqrt();
-        assert!(disp > 0.2, "diving pedestrian should displace from horn hazard");
+        let disp =
+            ((moved_pos[0] - start_pos[0]).powi(2) + (moved_pos[2] - start_pos[2]).powi(2)).sqrt();
+        assert!(
+            disp > 0.2,
+            "diving pedestrian should displace from horn hazard"
+        );
 
         // Direct vehicle impact triggers RagdollImpulse
         let struck = sys.apply_vehicle_impact(moved_pos, [12.0, 0.0, 0.0], 1.2);

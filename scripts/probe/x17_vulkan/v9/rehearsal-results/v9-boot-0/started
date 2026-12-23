@@ -1,0 +1,7 @@
+BOOT_IMAGE=(o)/boot/vmlinuz-x86_64 rdinit=/x17init x17vk.iso=x17-nouveau-r535-hdmi-v4-AUTO-6.13.8.iso x17.vk.auto=1 nouveau.modeset=1 nouveau.config=NvGspRm=1 log_buf_len=16M loglevel=7 console=ttyS0 console=tty0 panic=10
+switch_root ok Tue Dec 22 18:58:12 UTC 2026
+Linux artixlinux 6.13.8-artix1-1-x17-r535-v5 #1 SMP PREEMPT_DYNAMIC Wed Dec  2 08:59:24 CET 2026 x86_64 x86_64 x86_64 GNU/Linux
+ls: cannot access '/lib/modules': No such file or directory
+total 0
+drwxr-xr-x 2 root root      60 Dec 22 18:58 by-path
+crw-rw---- 1 root video 226, 0 Dec 22 18:58 card0

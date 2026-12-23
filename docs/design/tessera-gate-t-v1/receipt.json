@@ -1,0 +1,313 @@
+{
+  "adapter": {
+    "adapter_summary": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+    "backend": "Metal",
+    "device": 0,
+    "device_type": "IntegratedGpu",
+    "driver": "",
+    "driver_info": "",
+    "is_hardware_accelerated_report": true,
+    "name": "Apple M5",
+    "vendor": 0
+  },
+  "app_view_receipt": true,
+  "baseline_before_fix": {
+    "cause": "camera aspect_ratio 480/300=1.6 (unpadded rect) vs the 512x300 target / 512x300 legacy control aspect 512/300=1.7067 (width padded up to a multiple of 64)",
+    "depth_mean_abs_ndc": 0.0002627932797019044,
+    "depth_p95_abs_ndc": 0.00090813637,
+    "mask_iou": 0.9313940928898655,
+    "only_legacy": 95,
+    "only_visbuf": 1747,
+    "pearson_r": 0.984820645686967,
+    "proof": "scaling projection row 0 by 1.6/(512/300)=0.9375 makes the projected sphere triangle coverage equal the legacy mask exactly: 25102/25102 (IoU 1.0); unscaled projection gives 25014/25102 both, IoU 0.93127 (matches the Wave D receipt 0.93139)",
+    "source": "../tessera-main-view-slice-v1/receipt.json (Wave D, 2026-12-21)"
+  },
+  "camera": {
+    "aspect_ratio": 1.7066667,
+    "eye": [
+      2.7213473,
+      1.0343207,
+      -1.9427943
+    ],
+    "far": 1000.0,
+    "fov_y_radians": 0.9075712,
+    "near": 0.1,
+    "rotation": [
+      -0.3132804,
+      0.82425576,
+      0.0,
+      0.47165447
+    ],
+    "view_proj_cols": [
+      -0.43103832,
+      -1.0588719,
+      -0.7776052,
+      -0.7775275,
+      -0.62043273,
+      1.6478516,
+      -0.2955496,
+      -0.29552007,
+      -0.9340826,
+      -0.60590595,
+      0.5551396,
+      0.55508417,
+      7.234279e-7,
+      4.557467e-7,
+      3.4003394,
+      3.4999998
+    ]
+  },
+  "chosen_view_path": {
+    "app": "foreplay-editor",
+    "capture_method": "headless egui: one Context, app.render_ui run for every frame, whole editor UI rasterized offscreen with egui_wgpu",
+    "editor_scene_input": "Viewport3dResidentState::frame_input.draw_items (the same HardwareDrawItem3D list the legacy UnifiedSceneRenderer consumes)",
+    "render_fn": "Viewport3dResidentState::render_tessera_visbuf_frame_gpu_only -> tessera_view::TesseraVisBufViewState::render_frame_gpu_only -> HardwareCompressedVisBufRenderer::render_and_composite (frame 0 warmup used the CPU-presentation variant)",
+    "same_device_zero_copy_present": "egui_wgpu::Renderer::register_native_texture(&editor_device, &bridge_texture_view) -> egui::TextureId stored in Viewport3dResidentState::tessera_native_present_tex; draw_tessera_visbuf_viewport paints that id directly and calls render_tessera_visbuf_frame_gpu_only",
+    "target": "ZeroCopyViewportBridge (Rgba8Unorm) owned by TesseraVisBufViewState",
+    "ui": "tabs::viewport_3d::show -> draw_tessera_visbuf_viewport",
+    "view_mode": "ViewMode3D::TesseraVisBuf",
+    "view_mode_combo_label": "Tessera VisBuf (GPU compressed)",
+    "why_not_onscreen_present": "In the normal eframe desktop host, eframe owns a different wgpu device (egui_wgpu RenderState.device) than the editor's WgpuRenderDevice that owns the ZeroCopyViewportBridge/composite texture; wgpu textures cannot be shared across devices, so that host still uses the CPU presentation copy (read_texture_rgba8 -> egui::ColorImage -> TextureHandle). This gate capture runs the same app.render_ui/view-mode path with an egui_wgpu::Renderer created on the editor's device (same-device host): after frame 0 the bridge texture view is registered via register_native_texture and painted directly (zero-copy)."
+  },
+  "composite_equals_output_texture": true,
+  "composite_equals_output_texture_basis": "snapshot.to_rgba8_bytes() == TesseraVisBufViewState.last_frame_rgba (the composed ZeroCopyViewportBridge target readback that the editor egui texture showed for the last frame)",
+  "coverage": {
+    "both": 25083,
+    "legacy_control": "Viewport3dResidentState::render_legacy_control_frame -> UnifiedSceneRenderer::render_frame (uncompressed HardwareDrawItem3D scene, same camera and 512x300-class dimensions)",
+    "legacy_covered_pixels": 25102,
+    "mask_iou": 0.9990043014178748,
+    "only_legacy": 19,
+    "only_visbuf": 6,
+    "visbuf_coverage_fraction": 0.16333984375,
+    "visbuf_covered_pixels": 25089
+  },
+  "date": "2026-12-21",
+  "depth_agreement": {
+    "compared_pixels": 25083,
+    "decode": "ndc_z = 1.0 - f32::from_bits(depth_bits); background depth_bits == 0; legacy background depth_ndc >= 0.99999",
+    "max_abs_depth_ndc": 0.0025712848,
+    "mean_abs_depth_ndc": 5.617265481153839e-6,
+    "p95_abs_depth_ndc": 0.000012695789,
+    "pearson_r": 0.9999462974457625
+  },
+  "desktop_window_screenshot": false,
+  "dispatch_counts": {
+    "basis": "HardwareCompressedVisBufRenderer::dispatch_counts() over the actual fixed scene/size the renderer was built with; the renderer's encode_frame/ composite_into_view dispatch exactly these grids and draw 3 vertices / 1 instance",
+    "clear_workgroups": [
+      2400,
+      1,
+      1
+    ],
+    "composite_instances": 1,
+    "composite_vertices": 3,
+    "finalize_workgroups": [
+      1,
+      1,
+      1
+    ],
+    "raster_workgroups": [
+      2,
+      1,
+      1
+    ],
+    "shade_workgroups": [
+      64,
+      38,
+      1
+    ]
+  },
+  "editor_window": {
+    "egui_frames_captured": 6,
+    "height": 900,
+    "ui_frame_ms": [
+      1330.486458,
+      179.444667,
+      130.483833,
+      124.550875,
+      114.725458,
+      394.5185
+    ],
+    "width": 1440
+  },
+  "files": {
+    "coverage_diff_png": {
+      "path": "coverage_diff.png",
+      "sha256": "6030cfd317deb95d051973ad0405a9ab3edbc5ca477a9de93d0e8d9e8b3611c4"
+    },
+    "editor_ui_legacy_control_png": {
+      "path": "editor_ui_legacy_control.png",
+      "sha256": "bdb702b6147af64e9e65892236c7fb1f3501ebe24f062ed6170df0b0861e5e96"
+    },
+    "editor_ui_tessera_visbuf_png": {
+      "path": "editor_ui_tessera_visbuf.png",
+      "sha256": "a4f4af8bdc7c579c8b497c39dfac5ff3bf5d11ed9ea76b47adb8d52f7675d044"
+    },
+    "legacy_control_png": {
+      "path": "legacy_control.png",
+      "sha256": "f3724f10449236f7c4cdd7df37a6d9a699c8ff7add1b194ed6bedb87e569b4b0"
+    },
+    "legacy_control_rgba8_sha256": "6d6d4f6aed1fc89c9c6c6425f507639380d9ff1446b950f040a7429868e058bc",
+    "tessera_view_png": {
+      "path": "tessera_view.png",
+      "sha256": "92130f4ed69646d483c95eb8c3b41dec85c8ecc70803b9e731f098451bd0ae97"
+    },
+    "tessera_view_rgba8_sha256": "9b781ce99ead37dcf57835ee66f771a334b051ef01dc4234133ca257d012677e",
+    "visbuf_depth_png": {
+      "path": "visbuf_depth.png",
+      "sha256": "a0da7cef351d3e1cc904723da99aeeb16e06698cb8a00baa12330103dc939b40"
+    }
+  },
+  "limitations": [
+    "The frame is visible in the editor viewport's production ViewMode3D::TesseraVisBuf path, captured through headless egui frames (ctx.run_ui + egui_wgpu offscreen rasterization of the whole editor UI). No on-screen desktop window was opened or screenshotted.",
+    "Zero-copy presentation is proven only for this same-device host: the example creates the egui_wgpu::Renderer on the editor's own wgpu device and registers the bridge texture view (register_native_texture). In the normal eframe desktop host eframe owns a different wgpu device than app.render_device, so that host still uses the CPU presentation copy (read_texture_rgba8 -> ColorImage -> TextureHandle), counted at frame 0 only in this capture.",
+    "T-A gate is claimed closed by this capture (ta_closed); T-01 is NOT closed: no DAG, no GPU culling, no streaming, no skinning, fixed 7-material procedural shade (no texture/normal/UV material binding), one fixed scene, no 1M-triangle gate, no second backend, no frame-time parity, 2048 work-item cap.",
+    "mode=2 (near-plane crossing / >120 px screen extent) triangles are appended to hw_cluster_queue and not rasterized by any pass; hw_clusters_count records that gap for this camera/scene (0 here).",
+    "The legacy control is the editor viewport's existing uncompressed UnifiedSceneRenderer path (Viewport3dResidentState::render_legacy_control_frame) at the same camera and dimensions; depth was compared after decoding the visbuf reverse-Z float-bit payload as ndc_z = 1 - f32::from_bits(depth_bits).",
+    "The legacy control has no payload buffer to compare against; payload agreement is represented by the coverage mask agreement (every covered pixel has a payload) and the visbuf output/composite equality; no separate legacy payload-id comparison exists.",
+    "The verification snapshot (read_back_frame: allocates staging buffers, copies, maps, polls) and the one composite-texture verification read happen once after the UI frame loop and are not part of the view-mode draw path.",
+    "The scene is one Polyamour primitive Sphere mesh node inserted with EditorCommand::InsertNode and the editor's default directional light; the shaded RGB differs from the legacy PBR control by design (fixed procedural visbuf shade vs UnifiedSceneRenderer PBR).",
+    "The sphere's north/south pole caps are wound inward in foreplay_polyamour::primitive_uv_sphere: both visbuf and legacy control cull them (the 'fan-shaped' hole present in both images). It is a source-mesh winding bug, not a visbuf artifact; not fixed in this slice (out of editor scope).",
+    "The per-frame Validation error scope waits for the device; it is enabled only after frame 0 in this capture (validation_scope_enabled=false is the editor default)."
+  ],
+  "mode": "ENGINE R&D / Track X / Wave E G3c (Tessera T-A gate capture)",
+  "readback": {
+    "draw_path_basis": "HardwareCompressedVisBufRenderer::render_and_composite code path (unchanged from Wave C): queue.write_buffer x4 (routing header reset + raster/shade/lights uniforms) + create_command_encoder + clear/raster/finalize/shade compute passes + copy_buffer_to_texture + composite render pass + submit; no device.create_buffer/create_texture/create_bind_group/create_render_pipeline/create_compute_pipeline and no map_async",
+    "draw_path_geometry_readbacks": 0,
+    "draw_path_map_async_calls": 0,
+    "draw_path_staging_buffers": 0,
+    "presentation_copy": {
+      "basis": "TesseraVisBufViewState::render_frame then calls read_texture_rgba8 (1 staging buffer + 1 copy_texture_to_buffer + 1 map_async + device.poll per displayed frame) so the editor's existing egui TextureHandle (ctx.load_texture / ColorImage) can show the composed frame; this is the editor's existing display route for every view mode and is NOT the draw path",
+      "device_poll_per_displayed_frame": 1,
+      "map_async_per_displayed_frame": 1,
+      "only_frame": 0,
+      "presentation_readbacks_total": 1,
+      "staging_buffers_per_displayed_frame": 1,
+      "zero_copy_present_frames_total": 5,
+      "zero_copy_presentation_basis": "frames after warmup: draw_tessera_visbuf_viewport paints Viewport3dResidentState::tessera_native_present_tex (egui_wgpu registered native texture) and calls TesseraVisBufViewState::render_frame_gpu_only -> submit_draw only; no staging buffer, map_async, device.poll or ctx.load_texture"
+    },
+    "verification_readback_scope": "HardwareCompressedVisBufRenderer::read_back_frame after the headless UI frame loop; not part of render_and_composite",
+    "verification_snapshots": 1
+  },
+  "render": {
+    "adapter_name_from_renderer": "Apple M5",
+    "cpu_presentation_frames": 1,
+    "height": 300,
+    "last_submit_ms": 0.9160830000000001,
+    "native_present_texture_registered": true,
+    "pixels": 153600,
+    "tessera_frames_rendered": 6,
+    "tessera_renderer_builds": 1,
+    "tessera_steady_state_frames": 5,
+    "warmup_frames_in_one_context": 6,
+    "width": 512,
+    "zero_copy_present_frames": 5
+  },
+  "routing_counters": {
+    "contested_pixels_count": 12,
+    "culled_triangles_count": 96,
+    "hw_cluster_queue_len": 0,
+    "hw_clusters_count": 0,
+    "hw_indirect_args": {
+      "first_instance": 0,
+      "first_vertex": 0,
+      "instance_count": 0,
+      "vertex_count": 384
+    },
+    "hw_queue_consumed_by_any_pass": false,
+    "hw_queue_overflow_count": 0,
+    "hw_triangles_count": 0,
+    "sw_clusters_count": 2,
+    "sw_pixels_written": 25101,
+    "sw_triangles_count": 168
+  },
+  "scene": {
+    "counts": {
+      "cluster_vertices": 504,
+      "clusters": 2,
+      "draw_items": 1,
+      "instances": 1,
+      "source_vertices": 504,
+      "triangles": 168
+    },
+    "lights_in_frame_input": 1,
+    "mesh_source": "foreplay_polyamour::primitive_uv_sphere(1.0, 12, 8) via viewport_3d::resolve_node_hardware_draw_item",
+    "node": "TesseraMainViewSphere (MeshInstance3D, polyamour_primitive = Sphere)",
+    "scene_digest": 15434189039345706841,
+    "viewport_draw_items": 1,
+    "vram": {
+      "compressed_geometry_bytes": 6684,
+      "compression_ratio": 3.921005385996409,
+      "equivalent_uncompressed_bytes": 26208,
+      "uncompressed_vertex_buffer_bytes": 0
+    }
+  },
+  "schema": "foreplay.tessera_gate_t.v1",
+  "steady_state": {
+    "basis": "HardwareCompressedVisBufRenderer::render_and_composite code path (unchanged from Wave C): queue.write_buffer x4 (routing header reset + raster/shade/lights uniforms) + create_command_encoder + clear/raster/finalize/shade compute passes + copy_buffer_to_texture + composite render pass + submit; no device.create_buffer/create_texture/create_bind_group/create_render_pipeline/create_compute_pipeline and no map_async",
+    "bind_group_creations_after_first_frame": 0,
+    "gpu_buffer_or_texture_creations_in_draw_path_after_first_frame": 0,
+    "new_command_encoder_per_frame": true,
+    "note": "the presentation copy allocated its staging buffer per displayed frame (existing editor egui TextureHandle upload route), outside the draw path",
+    "pipeline_creations_after_first_frame": 0,
+    "routing_header_reset_per_frame": true,
+    "tessera_renderer_builds_across_frames": 1
+  },
+  "t01_closed": false,
+  "ta_closed": true,
+  "ta_gate": {
+    "criteria": {
+      "depth_payload_within_stated_tolerance": true,
+      "dispatch_counts_recorded": true,
+      "hardware_adapter": true,
+      "limits_stated": true,
+      "no_cpu_geometry_or_vertex_readback": true,
+      "non_trivial_coverage": true,
+      "presentation_zero_copy_in_this_host": true,
+      "steady_state_no_new_pipeline_or_buffer_in_draw_path": true,
+      "visible_in_chosen_app_path": true,
+      "wgpu_validation_error_scope_clean": true
+    },
+    "not_closed_by_ta": [
+      "T-01: no DAG, no GPU culling, no streaming, no skinning, 2048 work-item cap, fixed 7-material procedural shader (no texture/normal/UV binding), one fixed scene, no 1M-triangle gate, no second backend, no frame-time parity",
+      "normal eframe desktop host presentation is still the CPU presentation copy (separate wgpu device)"
+    ],
+    "t01_closed": false,
+    "ta_closed": true,
+    "tolerance": {
+      "applied": true,
+      "depth_p95_abs_ndc_max": 0.0005,
+      "depth_p95_abs_ndc_measured": 0.000012695789,
+      "mask_iou_measured": 0.9990043014178748,
+      "mask_iou_min": 0.995
+    }
+  },
+  "wgpu_validation_error_scope": {
+    "clean": true,
+    "creation": {
+      "basis": "TesseraVisBufViewState::new: wgpu Device::push_error_scope(Validation) around HardwareCompressedVisBufRenderer::new + ZeroCopyViewportBridge::ensure_target, popped with pollster::block_on",
+      "checked": true,
+      "error": null
+    },
+    "frame_loop": {
+      "basis": "this example: one Validation scope around the whole headless editor UI frame loop (covers creation + every render)",
+      "error": null,
+      "scope_popped": 1
+    },
+    "note": "per-frame scopes wait for the device; disabled by default in the editor (capture-only instrumentation)",
+    "render": {
+      "basis": "TesseraVisBufViewState::submit_draw pushes/pops a wgpu Validation error scope around render_and_composite when set_validation_scope(true) (enabled after frame 0 for this capture)",
+      "error": null,
+      "scope_enabled_after_warmup": true,
+      "scopes_popped": 5
+    }
+  },
+  "zero_copy_egui_present": true,
+  "zero_copy_present": {
+    "basis": "frame 0: real viewport path with CPU presentation (creates the persistent view + egui TextureHandle); after it the example registers the composite texture view (TextureView created from TesseraVisBufViewState::composite_texture()) with the egui_wgpu Renderer created on the editor device and sets Viewport3dResidentState::tessera_native_present_tex; frames 1..N call render_tessera_visbuf_frame_gpu_only and paint the TextureId directly",
+    "cpu_presentation_frames": 1,
+    "normal_eframe_host": "blocked: eframe's egui_wgpu RenderState.device != app.render_device's device; wgpu has no cross-device texture sharing in the safe API; WgpuRenderDevice fields are private, so the editor cannot adopt eframe's device without a WgpuRenderDevice constructor; the desktop host therefore keeps the CPU presentation copy",
+    "registered_native_texture": true,
+    "same_device_host": true,
+    "zero_copy_frames": 5
+  }
+}

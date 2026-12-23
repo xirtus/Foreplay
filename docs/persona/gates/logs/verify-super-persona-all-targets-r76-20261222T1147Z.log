@@ -1,0 +1,323 @@
+RUN verify-super-persona-all-targets-r76-20261222T1147Z
+START 2026-12-22T11:47:48Z
+CMD cargo test --locked -p super-persona --all-targets
+   Compiling foreplay-persona v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona)
+   Compiling foreplay-assets v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-assets)
+   Compiling super-persona v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/super-persona)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 48.73s
+     Running unittests src/lib.rs (target/debug/deps/super_persona-a72d02bf08cff37e)
+
+running 7 tests
+test controls::tests::shared_names_distinguish_signed_identity_from_one_way_presets ... ok
+test reference_bytes::tests::exact_reference_bytes_match_and_pass_is_explicitly_not_a_proof ... ok
+test reference_bytes::tests::optional_local_reference_probe_is_opt_in ... ok
+test reference_bytes::tests::changed_bytes_do_not_match_a_whole_file_digest ... ok
+test reference_bytes::tests::invalid_ledgers_fail_closed ... ok
+test reference_bytes::tests::directory_audit_reports_package_relative_match ... ok
+test reference_bytes::tests::bundled_ledger_is_valid_and_nonempty ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running unittests src/bin/persona-humanoit.rs (target/debug/deps/persona_humanoit-e9c16498aae7f032)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/persona-wizard.rs (target/debug/deps/persona_wizard-99a7922a692dc1b6)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/super-persona.rs (target/debug/deps/super_persona-d1cd0ae6fdce5f53)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/character_document.rs (target/debug/deps/character_document-69a3bb3f111aac67)
+
+running 10 tests
+test publishing_preflights_secondary_motion_bindings_before_pinning_source ... ok
+test source_receipt_and_control_validation_fail_without_writing_a_revision ... ok
+test rejects_external_resources_and_paths ... ok
+test parallel_edits_allow_one_commit_and_return_the_current_revision_to_the_loser ... ok
+test character_document_schema_golden_roundtrip_and_unknown_version_rejected ... ok
+test body_control_publication_preserves_controls_and_in_memory_revisions_match ... ok
+test source_and_committed_controls_reopen_after_relocating_the_project ... ok
+test invalid_body_control_state_is_rejected_on_read_without_rewriting_files ... ok
+test a_relocated_scene_checks_both_authored_groom_files ... ok
+test body_controls_publish_revisions_history_copy_scene_pins_and_relocation ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+
+     Running tests/character_document_animation.rs (target/debug/deps/character_document_animation-8cd266e2bc3c73fd)
+
+running 2 tests
+test validated_animation_clip_pins_source_and_clip_definition_and_roundtrips ... ok
+test program_animation_commands_are_revisioned_atomic_and_survive_reopen ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/character_document_face_pose.rs (target/debug/deps/character_document_face_pose-ac9960673ec2dc11)
+
+running 2 tests
+test program_face_pose_commands_roundtrip_undo_redo_and_stay_revisioned ... ok
+test face_pose_presets_have_real_weights_and_file_roundtrip ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running tests/character_document_garment.rs (target/debug/deps/character_document_garment-359cd87be16b4d77)
+
+running 2 tests
+test validated_garment_attachment_checks_glb_bytes_bounds_and_roundtrips ... ok
+test program_garment_commands_validate_atomically_and_survive_undo_redo_reopen ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/character_document_groom.rs (target/debug/deps/character_document_groom-852cdc51f0f27a74)
+
+running 4 tests
+test round43_groom_render_config_persists_and_survives_reopen ... ok
+test round62_cards_receipt_and_physics_defaults_survive_reopen ... ok
+test validated_groom_receipt_pins_bytes_source_and_survives_serde ... ok
+test program_groom_commands_are_revisioned_validated_and_survive_undo_redo_reopen ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/character_document_humanoit_macro.rs (target/debug/deps/character_document_humanoit_macro-2e760263f3fd931b)
+
+running 3 tests
+test document_evaluates_humanoit_macro_with_a_caller_loaded_mhr_model_when_available ... ok
+test in_memory_humanoit_macro_revision_mirrors_publish_and_preserves_body_controls ... ok
+test humanoit_macro_publish_revisions_round_trip_and_validation ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests/character_document_rights.rs (target/debug/deps/character_document_rights-73253c8ffc084a35)
+
+running 3 tests
+test export_character_document_operation_refuses_unknown_licence_then_passes_cleared_case ... ok
+test program_rights_commands_undo_redo_roundtrip_and_export_gate ... ok
+test rights_ledger_round_trips_file_history_gate_and_validation ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running tests/export_package.rs (target/debug/deps/export_package-efd0e679bfe8a558)
+
+running 3 tests
+test export_precondition_and_load_tamper_checks_fail_closed ... ok
+test export_package_is_source_tree_free_and_roundtrips_evaluation_summary ... ok
+test round48_export_material_digest_and_cooked_fppers01_fresh_load has been running for over 60 seconds
+test round48_export_material_digest_and_cooked_fppers01_fresh_load ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 90.21s
+
+     Running tests/g1_import_probe.rs (target/debug/deps/g1_import_probe-75090cc9ecd7c556)
+
+running 3 tests
+test missing_look_texture_override_is_reported_unresolved_and_report_is_explicit ... ok
+test unsupported_dna_version_is_typed_error_through_from_inspection ... ok
+test save_reopen_in_fresh_process_preserves_project_bytes has been running for over 60 seconds
+test save_reopen_in_fresh_process_preserves_project_bytes ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 299.56s
+
+     Running tests/g2_edit_probe.rs (target/debug/deps/g2_edit_probe-6f6b4c83af48955a)
+
+running 12 tests
+test rights_gate_maps_policy_denial_to_typed_rights_violation ... ok
+test source_scope_rejection_is_typed_unsupported_capability_and_atomic ... ok
+test identity_sculpt_topology_mismatch_is_typed ... ok
+test determinism_mismatch_and_unapproved_provider_job_are_typed_preconditions ... ok
+test provider_job_submission_command_owns_typed_job_not_approved_atomically ... ok
+test identity_sculpt_command_owns_typed_topology_rejection_atomically ... ok
+test look_unsupported_setting_is_typed_unsupported_capability ... ok
+test concurrent_saves_from_the_same_base_have_exactly_one_winner ... ok
+test two_independent_opens_cannot_apply_or_save_a_stale_base_revision ... ok
+test two_opens_both_apply_before_save_but_only_one_can_persist ... ok
+test undo_restores_title_but_not_the_prior_full_canonical_digest ... ok
+test replace_look_with_unresolved_texture_ref_is_typed_and_atomic ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/g3_native_mhr_lod1_starter.rs (target/debug/deps/g3_native_mhr_lod1_starter-2442545f4e64141b)
+
+running 1 test
+test g3_native_mhr_lod1_starter_receipt_and_reopen_digests ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.04s
+
+     Running tests/humanoit_handoff.rs (target/debug/deps/humanoit_handoff-7f916edbdf62fc69)
+
+running 6 tests
+test local_humanoit_archive_round_trips_real_gaze_and_keeps_full_recipe ... ignored, requires an actual local paired .humanoit and rigged GLB with four gaze controls
+test reports_raw_conflicts_and_missing_or_ambiguous_export_targets ... ok
+test does_not_add_bilateral_and_individual_blink_shapes ... ok
+test checkout_recipe_applies_the_typed_patch_to_a_new_project_and_refuses_stale_revisions ... ok
+test neutral_export_maps_control_directions_and_reopens_the_pinned_revision ... ok
+test save_project_rejects_opposing_weights_and_context_that_cannot_round_trip ... ok
+
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.21s
+
+     Running tests/look_texture_keys.rs (target/debug/deps/look_texture_keys-8f03f4ef3dcde53a)
+
+running 3 tests
+test logical_texture_key_catalog_is_exactly_nine_face_and_eleven_body_keys ... ok
+test real_mc_tina_look_emits_exact_final_keys_overrides_and_unsupported_vt ... ok
+test disabled_overrides_and_missing_high_res_slots_are_explicit_not_placeholders ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/mc_tina_project.rs (target/debug/deps/mc_tina_project-bc881225380af291)
+
+running 2 tests
+test mc_tina_inspection_look_project_round_trip ... ok
+test package_path_builds_project_if_reference_package_present has been running for over 60 seconds
+test package_path_builds_project_if_reference_package_present ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 129.17s
+
+     Running tests/metahuman_examples.rs (target/debug/deps/metahuman_examples-f87bd6eda40055ed)
+
+running 4 tests
+test persona_study_receipts_and_authored_outputs_match_the_suite ... ok
+test halloween_dcc_dna_is_2_5_and_imports_through_the_creator_path ... ok
+test local_metahuman_packages_match_the_recorded_suite has been running for over 60 seconds
+test persona_study_character_documents_and_scenes_resolve has been running for over 60 seconds
+test local_metahuman_packages_match_the_recorded_suite ... ok
+test persona_study_character_documents_and_scenes_resolve ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 397.75s
+
+     Running tests/mhr_static_document_cli.rs (target/debug/deps/mhr_static_document_cli-7df9d52cd0eae212)
+
+running 1 test
+test cli_evaluates_real_character_document_macro_and_matches_python_fixture ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/offline_wizard.rs (target/debug/deps/offline_wizard-f6262865499a2880)
+
+running 3 tests
+test provider_result_matches_project_stage_and_download_receipt ... ok
+test offline_references_and_assembly_survive_restart_and_publish ... ok
+test changed_artifact_and_new_component_require_review ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+
+     Running tests/program_body_controls.rs (target/debug/deps/program_body_controls-4f2043ed4d320659)
+
+running 3 tests
+test body_controls_use_program_revisions_idempotency_stale_and_undo ... ok
+test body_controls_round_trip_through_save_open_and_undo_after_reload ... ok
+test invalid_body_controls_are_rejected_without_mutating_state_or_files ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/program_character_controls.rs (target/debug/deps/program_character_controls-dc5e825d9bfd0184)
+
+running 4 tests
+test invalid_character_controls_and_invalid_attachment_are_atomic ... ok
+test character_controls_use_program_revisions_idempotency_and_undo ... ok
+test character_document_revised_controls_are_in_memory_and_validated ... ok
+test character_controls_round_trip_through_save_open_and_undo_after_reload ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/program_cli.rs (target/debug/deps/program_cli-6d8ad85c64897403)
+
+running 9 tests
+test program_cli_help_lists_all_program_subcommands_and_parses_usage ... ok
+test program_character_cli_attach_set_controls_and_undo ... ok
+test program_show_set_title_json_receipt_and_cli_errors ... ok
+test program_body_control_cli_roundtrip_map_state_and_undo ... ok
+test program_replace_look_cli_accepts_typed_file_and_replays ... ok
+test program_character_garment_cli_roundtrip ... ok
+test program_round24_to_26_character_commands_cli_roundtrip ... ok
+test program_round31_32_animation_sculpt_and_provider_job_cli_roundtrip ... ok
+test program_full_command_family_cli_roundtrip ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s
+
+     Running tests/program_document_body_controls.rs (target/debug/deps/program_document_body_controls-f35076c2f2b82c49)
+
+running 3 tests
+test publish_copies_program_body_controls_into_the_attached_document ... ok
+test publishing_requires_an_attached_document_and_body_controls ... ok
+test published_body_controls_round_trip_save_reload_and_undo ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/program_editable_digest_redo.rs (target/debug/deps/program_editable_digest_redo-be13a903d4a0e839)
+
+running 3 tests
+test redo_keeps_revision_cas_and_file_freshness ... ok
+test editable_digest_covers_content_and_excludes_revision_bookkeeping ... ok
+test undo_then_redo_walks_the_stack_restores_content_and_survives_reopen ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/program_humanoit_macro.rs (target/debug/deps/program_humanoit_macro-4e31b882477b752b)
+
+running 3 tests
+test program_publishes_humanoit_macro_to_the_document_without_touching_body_controls ... ok
+test publish_requires_both_a_document_and_a_macro_state ... ok
+test program_humanoit_macro_set_reset_clear_undo_and_save_reload ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/program_revisions.rs (target/debug/deps/program_revisions-6daf5da331a4d0a1)
+
+running 8 tests
+test idempotent_retry_returns_the_original_receipt_without_mutation ... ok
+test invalid_command_is_atomic_and_does_not_consume_request_id ... ok
+test project_id_is_deterministic_and_stays_stable_across_revisions ... ok
+test pre_revision_json_defaults_are_backward_compatible ... ok
+test replace_look_validates_then_undo_restores_it_if_fixture_present ... ok
+test stale_revision_is_a_no_op ... ok
+test save_and_open_round_trip_keeps_id_revision_and_ledger ... ok
+test undo_creates_a_new_revision_equal_to_the_prior_state ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/rights_policy.rs (target/debug/deps/rights_policy-628204a842f39196)
+
+running 3 tests
+test missing_empty_and_narrow_licences_are_refused ... ok
+test ledger_and_policy_roundtrip_and_asset_order_is_deterministic ... ok
+test unknown_license_is_refused_by_the_redistributable_export_gate ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/schema_golden.rs (target/debug/deps/schema_golden-375a03e034ffb06f)
+
+running 4 tests
+test project_roundtrip_is_byte_stable_and_digest_golden ... ok
+test project_unknown_schema_version_is_refused_not_migrated ... ok
+test schema_version_tags_are_a_v1_golden ... ok
+test project_v1_optional_fields_use_defaults_without_a_version_bump ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests examples/attach_authored_groom.rs (target/debug/examples/attach_authored_groom-40d9e084056e142d)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests examples/inspect_g5_cards_doc.rs (target/debug/examples/inspect_g5_cards_doc-0ecda439a7eb7442)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests examples/persona-face-fit.rs (target/debug/examples/persona_face_fit-62e4f4f578cbdab1)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+EXIT 0
+END 2026-12-22T12:04:55Z

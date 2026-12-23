@@ -25,16 +25,22 @@
 pub mod anim;
 pub mod body;
 pub mod build;
+pub mod fight;
 pub mod ground;
 pub mod idle;
+pub mod jump;
+pub mod learned;
 pub mod look;
 pub mod model;
 pub mod motion;
+pub mod person;
 pub mod props;
 pub mod rig;
 pub mod sdf;
 pub mod skin;
+pub mod swimming;
 
+use foreplay_gameplay::vehicle::seat::Cockpit;
 use crate::mesh::Mesh;
 use crate::play::DynDraw;
 use anim::{Animator, Gait};
@@ -42,6 +48,7 @@ pub use anim::Held;
 use bevy_math::{Mat4, Quat, Vec3};
 use build::{build_character, Detail, Preset};
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
+use foreplay_people::grip::Place;
 use rig::{Globals, Pose};
 use skin::Character;
 use std::sync::Arc;
@@ -51,12 +58,15 @@ pub struct Hero {
     pub ch: Arc<Character>,
     pub anim: Animator,
     body: Arc<Mesh>,
-    /// GPU skinning of the procedural body: bind mesh and skin source, made
-    /// on first use for the current `ch` (keyed by its vertex buffer).
-    gpu_body: Option<(usize, Arc<Mesh>, Arc<dyn crate::gpu_skin::SkinSource>)>,
     boards: [Arc<Mesh>; 3],
     canopy: Arc<Mesh>,
     skateboard: Arc<Mesh>,
+    wheel: (Arc<Mesh>, [Vec3; 4]),
+    /// The whole-body skater of this frame, consumed by the next pose.
+    pub rider: Option<foreplay_skate::rider::Rider>,
+    /// The bike ridden this frame: where it holds the body, and where it stands.
+    pub bike: Option<(foreplay_motion::riding::Perch, Mat4)>,
+    last_t: f32,
     weapons: Vec<(Held, Arc<Mesh>)>,
     board_tier: u8,
     model: Mat4,
@@ -70,6 +80,13 @@ pub struct Hero {
     talking: bool,
     /// Hand / foot targets for this frame (traversal edges), consumed by the next pose.
     pub limb_ik: Option<crate::play::traverse::LimbIk>,
+    learned_rx: Option<std::sync::mpsc::Receiver<Arc<foreplay_motion::database::Database>>>,
+    learned_db: Option<Arc<foreplay_motion::database::Database>>,
+    /// A Genny person as the body (None: one of the bodies above).
+    pub person: Option<person::PersonBody>,
+    /// The air, rain and water around the hero, for their living skin.
+    pub around: foreplay_skin::Surroundings,
+    person_rx: Option<std::sync::mpsc::Receiver<(person::PersonBody, rig::Skeleton)>>,
 }
 
 impl std::fmt::Debug for Hero {
@@ -112,11 +129,14 @@ impl Hero {
             ch,
             anim: Animator::new(walk),
             body: Arc::new(Mesh::new()),
-            gpu_body: None,
             boards: [Arc::new(props::surfboard(0)), Arc::new(props::surfboard(1)), Arc::new(props::surfboard(2))],
             canopy: Arc::new(props::parachute()),
             skateboard: Arc::new(props::skateboard()),
-            weapons: [Held::Rifle, Held::Pistol, Held::Machete].into_iter().filter_map(|k| props::weapon(k).map(|m| (k, Arc::new(m)))).collect(),
+            wheel: props::skate_wheel(),
+            rider: None,
+            bike: None,
+            last_t: 0.0,
+            weapons: [Held::Rifle, Held::Pistol, Held::Machete, Held::Great].into_iter().filter_map(|k| props::weapon(k).map(|m| (k, Arc::new(m)))).collect(),
             board_tier: 0,
             model: Mat4::IDENTITY,
             globals,
@@ -127,6 +147,11 @@ impl Hero {
             board_model: None,
             talking: false,
             limb_ik: None,
+            learned_rx: None,
+            learned_db: None,
+            around: foreplay_skin::Surroundings::mild(),
+            person: None,
+            person_rx: None,
         }
     }
 
@@ -159,6 +184,10 @@ impl Hero {
     pub fn set_steer(&mut self, s: f32) {
         self.anim.steer = s.clamp(-1.0, 1.0);
     }
+    /// The seat to sit in, and how the car leans under its heading.
+    pub fn set_seat(&mut self, seat: Option<(Cockpit, Quat)>) {
+        self.anim.seat = seat;
+    }
     /// Speech intensity 0..1 (jaw + gestures).
     pub fn set_talk(&mut self, a: f32) {
         self.anim.talk = a.clamp(0.0, 1.0);
@@ -167,6 +196,106 @@ impl Hero {
     /// The standing idle (stance, weight shift, glances, fidgets).
     pub fn set_idle_style(&mut self, s: idle::IdleStyle) {
         self.anim.idle = s;
+    }
+
+    /// Walk and run with the learned motion in `style` (`foreplay-motion`),
+    /// from the moment it is built (~0.1 s on a worker thread).
+    pub fn use_learned_motion(&mut self, style: foreplay_motion::own::Style) {
+        self.learned_rx = Some(learned::Learned::spawn(style));
+    }
+
+    /// Someone from Persona's cast as the body, from the moment they are built
+    /// (well under a second on a worker thread).
+    pub fn use_person(&mut self, name: &'static str) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("hero-person".into())
+            .spawn(move || {
+                if let Some(mut b) = crate::play::people::GamePerson::named(name, crate::play::people::HAIR).and_then(person::PersonBody::new) {
+                    
+                    b.0.body.skin = Some(crate::play::skin::GameSkin::new(&b.0.body.person));
+                    tx.send(b).ok();
+                }
+            })
+            .ok();
+        self.person_rx = Some(rx);
+    }
+
+    /// A person ready made, walking on `moves` (other fighters than the player).
+    pub fn of_person(body: crate::play::people::GamePerson, moves: Arc<foreplay_motion::database::Database>) -> Option<Self> {
+        let (body, sk) = person::PersonBody::new(body)?;
+        let mut h = Self::from_character(Arc::new(Character { sk, mesh: Default::default() }), Gait::BRAWLER);
+        h.person = Some(body);
+        h.anim.fight = fight::Fight::new(&h.ch.sk);
+        h.anim.learned = learned::Learned::new(moves.clone(), &h.ch.sk);
+        h.learned_db = Some(moves);
+        Some(h)
+    }
+
+    /// Is this one of the weapons a hand holds?
+    pub fn is_weapon(&self, mesh: &Arc<Mesh>) -> bool {
+        self.weapons.iter().any(|(_, m)| Arc::ptr_eq(m, mesh))
+    }
+
+    /// The torso gives to a hit: back and sideways, radians.
+    pub fn set_flinch(&mut self, f: bevy_math::Vec2) {
+        self.anim.flinch = f;
+    }
+
+    /// Lying or falling as `body` does; the next [`Self::pose`] gets up from it.
+    pub fn pose_limp(&mut self, body: &crate::play::ragdoll::Ragdoll, t: f32) -> Vec<DynDraw> {
+        let p = body.pelvis();
+        let frame = Mat4::from_translation(Vec3::new(p.x, p.y - self.ch.sk.bind[rig::HIPS].y, p.z));
+        self.pose = body.to_pose(&self.ch.sk, frame);
+        self.model = frame;
+        self.globals = Globals::solve(&self.ch.sk, &self.pose);
+        self.anim.last = self.pose;
+        match self.person.as_mut() {
+            Some(b) => b.draw(&self.globals, &self.pose, false, None, None, None, frame, t, 1.0 / 60.0),
+            None => Vec::new(),
+        }
+    }
+
+    /// Leg length of the person over the motion skeleton's, for the skate session.
+    pub fn rider_scale(&self) -> Option<f32> {
+        self.person.as_ref()?.rider_scale()
+    }
+
+    /// The veins under the hero's living skin.
+    pub fn veins(&self) -> Option<crate::play::skin::VeinTable> {
+        Some(self.person.as_ref()?.body.skin.as_ref()?.veins.clone())
+    }
+
+    /// Bodies and motions that finished building move in.
+    fn move_in(&mut self) {
+        if let Some((body, sk)) = self.person_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.ch = Arc::new(Character { sk, mesh: Default::default() });
+            self.person = Some(body);
+            self.body_model = None;
+            self.person_rx = None;
+            // The motion has to be fitted to the new legs.
+            self.anim.swimming = None;
+            self.anim.fight = fight::Fight::new(&self.ch.sk);
+            self.anim.learned = self.learned_db.clone().and_then(|db| learned::Learned::new(db, &self.ch.sk));
+        }
+        if let Some(db) = self.learned_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.anim.learned = learned::Learned::new(db.clone(), &self.ch.sk);
+            if self.body_model.is_none() {
+                self.anim.fight = fight::Fight::new(&self.ch.sk);
+            }
+            self.learned_db = Some(db);
+            self.learned_rx = None;
+        }
+    }
+
+    /// What the fight wants the body to do (`play::combat::fight`).
+    pub fn set_fight(&mut self, cue: Option<&crate::play::combat::fight::Cue>) {
+        self.anim.cue = cue.cloned();
+    }
+
+    /// The feet as last posed, and the body's size, for the next move.
+    pub fn fight_feet(&self) -> Option<(crate::play::combat::fight::Feet, f32)> {
+        self.anim.fight.as_ref().map(|f| (fight::feet(&self.globals, self.model, f.scale), f.scale))
     }
 
     /// World point the head turns towards.
@@ -184,15 +313,24 @@ impl Hero {
     /// imported body then takes the procedural pose through its retarget and
     /// inertializes the switch).
     pub fn pose_with(&mut self, anim: &AnimState, world: &dyn WorldQuery, t: f32, phys: Option<&mut crate::play::ragdoll::Physique>) -> Vec<DynDraw> {
+        self.move_in();
         // imported bodies look with the engine's anatomical solver on the
         // model itself; the procedural rig keeps its own look layer
+        self.anim.flat_feet = self.body_model.is_some();
         let look_at = self.anim.look_at;
         if self.body_model.is_some() {
             self.anim.look_at = None;
         }
-        let (mut pose, mut model) = self.anim.evaluate(&self.ch.sk, anim, world, t);
+        // Hands on an edge carry the body: its feet are off the ground, and a
+        // gait must not pull it down to stand on what it is getting over. Up a
+        // wall it climbs until the hips are over the top.
+        let mut seen = *anim;
+        if self.limb_ik.as_ref().is_some_and(|ik| ik.procedural && ik.weight > 0.3) && (anim.mode != AvatarMode::Climb || anim.action > 0.35) {
+            (seen.mode, seen.grounded, seen.action) = (AvatarMode::Air, false, -1.0);
+        }
+        let (mut pose, mut model) = self.anim.evaluate(&self.ch.sk, &seen, world, t);
         self.anim.look_at = look_at;
-        let mut body_anim = *anim;
+        let mut body_anim = seen;
         let mut upper = 0.0;
         if let Some(ph) = phys {
             if let Some(l) = ph.layer(&self.ch.sk, &pose, model) {
@@ -211,6 +349,9 @@ impl Hero {
                 b.inertia.trigger(d);
             }
         }
+        // Free hands only swing; holding a weapon, a wheel or a ledge they must fit it.
+        let free = matches!(anim.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch | AvatarMode::Air | AvatarMode::Slide | AvatarMode::Swim | AvatarMode::Dive | AvatarMode::Wipeout);
+        let grip = !free || self.anim.held != Held::None && !self.anim.fight.as_ref().is_some_and(|f| f.free_hands()) || self.limb_ik.as_ref().is_some_and(|ik| ik.weight > 0.01);
         if let Some(ik) = self.limb_ik.take().filter(|ik| ik.weight > 0.01) {
             let inv = model.inverse();
             let base = pose;
@@ -224,11 +365,6 @@ impl Hero {
                 }
             }
             pose = base.blend(&pose, ik.weight);
-            if ik.procedural && ik.weight > 0.3 && !matches!(body_anim.mode, AvatarMode::Climb) {
-                body_anim.mode = AvatarMode::Air;
-                body_anim.grounded = false;
-                body_anim.action = -1.0;
-            }
         }
         let anim = &body_anim;
         self.pose = pose;
@@ -240,24 +376,27 @@ impl Hero {
         if let Some(b) = self.body_model.as_mut() {
             let dip = self.anim.landing_dip();
             b.proc_upper = upper;
+            b.learned = self.anim.learned_on;
+            b.stands = self.anim.learned.as_ref().map(|l| l.stands()).unwrap_or_default();
             b.update(&self.ch.sk, &pose, anim, self.anim.held, model, t, self.talking, look_at, world, dip);
-        } else if crate::gpu_skin::enabled() {
-            let id = self.ch.mesh.verts.as_ptr() as usize ^ self.ch.mesh.verts.len();
-            if self.gpu_body.as_ref().is_none_or(|g| g.0 != id) {
-                let bind = Arc::new(Mesh { vertices: self.ch.mesh.verts.clone(), indices: self.ch.mesh.idx.clone(), ..Default::default() });
-                let src: Arc<dyn crate::gpu_skin::SkinSource> = Arc::new(ProcSkin { mesh: bind.clone(), infl: self.ch.mesh.infl.clone() });
-                self.gpu_body = Some((id, bind, src));
+        } else if self.person.is_some() {
+            let thing = self.shows(anim.mode).then(|| (props::handles(self.anim.held, self.both_hands(anim)), self.held_place()));
+            let p = self.person.as_mut().expect("just seen");
+            if let Some(s) = p.body.skin.as_mut() {
+                (s.drive, s.around) = (crate::play::skin::drive(anim), self.around);
             }
-            let (_, bind, src) = self.gpu_body.as_ref().expect("gpu body");
-            let mats = Arc::new(self.globals.skin_mats(&self.ch.sk).to_vec());
-            out.push(DynDraw { mesh: bind.clone(), model, skin: Some(crate::gpu_skin::SkinRef { source: src.clone(), mats }) });
+            let dt = (t - self.last_t).clamp(0.0, 0.25);
+            out.extend(p.draw(&self.globals, &pose, grip, thing.filter(|_| self.bike.is_none()), self.rider.as_ref(), self.bike.as_ref(), model, t, dt));
         } else {
             Arc::make_mut(&mut self.body);
             let body = Arc::get_mut(&mut self.body).expect("unique after make_mut");
             self.ch.skin_into(&self.globals, body);
-            out.push(DynDraw { skin: None, mesh: self.body.clone(), model });
+            out.push(DynDraw { mesh: self.body.clone(), model });
         }
+        self.last_t = t;
         self.props(anim, &mut out);
+        self.rider = None;
+        self.bike = None;
         out
     }
 
@@ -268,18 +407,23 @@ impl Hero {
             None => (self.boards[self.board_tier as usize].clone(), Mat4::IDENTITY),
         };
         match a.mode {
-            AvatarMode::Surf => out.push(DynDraw { skin: None, mesh: board, model: self.model * Mat4::from_translation(Vec3::new(0.0, 0.02, -0.05)) * board_xf }),
+            AvatarMode::Surf => out.push(DynDraw { mesh: board, model: self.model * Mat4::from_translation(Vec3::new(0.0, 0.02, -0.05)) * board_xf }),
             AvatarMode::Paddle => {
                 let hips_y = match self.body_model.as_ref().and_then(|b| b.hips_char()) {
                     Some(h) => h.y - 0.13,
                     None => self.ch.sk.bind[rig::HIPS].y - 0.17,
                 };
-                out.push(DynDraw { skin: None, mesh: board, model: self.model * Mat4::from_translation(Vec3::new(0.0, hips_y, 0.42)) * board_xf })
+                out.push(DynDraw { mesh: board, model: self.model * Mat4::from_translation(Vec3::new(0.0, hips_y, 0.42)) * board_xf })
             }
             // the skateboard rides on the rig's own board pose (world space)
             AvatarMode::Skate | AvatarMode::Grind => {
                 if let Some(b) = a.board {
-                    out.push(DynDraw { skin: None, mesh: self.skateboard.clone(), model: Mat4::from_rotation_translation(b.rot, b.pos) });
+                    let (pos, rot, spin) = self.rider.as_ref().map_or((b.pos, b.rot, 0.0), |r| r.board());
+                    let deck = Mat4::from_rotation_translation(rot, pos);
+                    out.push(DynDraw { mesh: self.skateboard.clone(), model: deck });
+                    for at in self.wheel.1 {
+                        out.push(DynDraw { mesh: self.wheel.0.clone(), model: deck * Mat4::from_rotation_translation(Quat::from_rotation_x(spin), at) });
+                    }
                 }
             }
             AvatarMode::Wingsuit => {
@@ -287,32 +431,64 @@ impl Hero {
                 // joints when it is there, else the procedural rig's
                 let g = self.drawn_globals();
                 let m = props::wingsuit_membranes(&g, &self.ch.sk, 1.0);
-                out.push(DynDraw { skin: None, mesh: Arc::new(m), model: self.model });
+                out.push(DynDraw { mesh: Arc::new(m), model: self.model });
             }
             AvatarMode::Parachute => {
                 let open = (a.mode_time / 0.8).clamp(0.05, 1.0);
                 let s = Mat4::from_scale(Vec3::new(open, open.sqrt(), open));
-                out.push(DynDraw { skin: None, mesh: self.canopy.clone(), model: self.model * s });
+                out.push(DynDraw { mesh: self.canopy.clone(), model: self.model * s });
             }
             _ => {}
         }
-        let held = self.anim.held;
-        let showing = match held {
-            Held::None => false,
-            Held::Machete => matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch | AvatarMode::Air),
-            _ => matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch | AvatarMode::Air | AvatarMode::Slide),
-        };
-        if showing {
-            if let Some((_, mesh)) = self.weapons.iter().find(|(k, _)| *k == held) {
+        if !self.shows(a.mode) {
+            return;
+        }
+        if let Some((_, mesh)) = self.weapons.iter().find(|(k, _)| *k == self.anim.held) {
+            let model = if let Some((at, turn)) = self.person.as_ref().and_then(|p| p.thing()) {
+                self.model * Mat4::from_rotation_translation(turn, at)
+            } else {
                 let (hp, hr) = self.joint_world(rig::R_HAND);
-                let (_, mr, _) = self.model.to_scale_rotation_translation();
-                let rot = if held == Held::Machete {
-                    hr * Quat::from_rotation_arc(Vec3::Z, rig::arm_dir(-1.0))
-                } else {
-                    mr * Quat::from_rotation_x(-self.aim_pitch.clamp(-1.2, 1.2))
-                };
-                let grip = hp + hr * (rig::arm_dir(-1.0) * 0.045 * self.ch.sk.scale());
-                out.push(DynDraw { skin: None, mesh: mesh.clone(), model: Mat4::from_rotation_translation(rot, grip) });
+                match self.held_place() {
+                    Place::InHand(turn) => {
+                        let hand = hr * person::arm_rest(rig::R_HAND);
+                        Mat4::from_rotation_translation(hand * turn, hp + hand * (foreplay_motion::combat::GRIP * self.ch.sk.scale()))
+                    }
+                    Place::At(_, turn) => {
+                        let (_, mr, _) = self.model.to_scale_rotation_translation();
+                        Mat4::from_rotation_translation(mr * turn, hp + hr * (rig::arm_dir(-1.0) * 0.045 * self.ch.sk.scale()))
+                    }
+                }
+            };
+            out.push(DynDraw { mesh: mesh.clone(), model });
+        }
+    }
+
+    /// Is the held weapon out while moving like this?
+    fn shows(&self, mode: AvatarMode) -> bool {
+        let up = matches!(mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch | AvatarMode::Air);
+        match self.anim.held {
+            Held::None => false,
+            Held::Machete | Held::Great => up,
+            _ => up || mode == AvatarMode::Slide,
+        }
+    }
+
+    /// Is the left hand on the held weapon too? Not on a great sword carried
+    /// at the side, nor in a reload, a throw or a roll with a gun.
+    fn both_hands(&self, a: &AnimState) -> bool {
+        match self.anim.held {
+            Held::Great => self.anim.fight.as_ref().is_some_and(|f| f.on() && !f.free_hands()),
+            _ => !matches!(a.action_id, 1 | 2 | 3 | 5 | 6),
+        }
+    }
+
+    /// Blades go where the hand goes; guns are aimed and the hands follow.
+    fn held_place(&self) -> Place {
+        match self.anim.held {
+            Held::Machete | Held::Great => Place::InHand(self.anim.fight.as_ref().map_or_else(foreplay_motion::combat::carried, |f| f.blade)),
+            _ => {
+                let palm = self.globals.pos[rig::R_HAND] + self.globals.rot[rig::R_HAND] * (rig::arm_dir(-1.0) * 0.045 * self.ch.sk.scale());
+                Place::At(palm, Quat::from_rotation_x(-self.aim_pitch.clamp(-1.2, 1.2)))
             }
         }
     }
@@ -322,6 +498,11 @@ impl Hero {
     /// procedural globals.
     pub fn drawn_globals(&self) -> Globals {
         let mut g = self.globals;
+        if let Some(p) = self.person.as_ref() {
+            for j in 0..rig::NJ {
+                g.pos[j] = p.joint(j).unwrap_or(g.pos[j]);
+            }
+        }
         if let Some(b) = self.body_model.as_ref() {
             let inv = self.model.inverse();
             let (_, mr, _) = self.model.to_scale_rotation_translation();
@@ -342,13 +523,17 @@ impl Hero {
             return w;
         }
         let (_, r, _) = self.model.to_scale_rotation_translation();
-        (self.model.transform_point3(self.globals.pos[j]), r * self.globals.rot[j])
+        let pos = self.person.as_ref().and_then(|p| p.joint(j)).unwrap_or(self.globals.pos[j]);
+        (self.model.transform_point3(pos), r * self.globals.rot[j])
     }
 
     /// Eye point (between the eyes) in world space, for the first-person camera.
     pub fn head_pos(&self) -> Vec3 {
         if let Some(p) = self.body_model.as_ref().and_then(|b| b.head_pos(self.model)) {
             return p;
+        }
+        if let Some(p) = self.person.as_ref().and_then(|p| p.eyes()) {
+            return self.model.transform_point3(p);
         }
         let s = self.ch.sk.scale();
         let g = &self.globals;
@@ -425,19 +610,4 @@ pub fn board_mesh() -> Option<Arc<Mesh>> {
             Some(Arc::new(mesh))
         })
         .clone()
-}
-
-/// The procedural body's bind pose as a GPU skin source.
-struct ProcSkin {
-    mesh: Arc<Mesh>,
-    infl: Vec<rig::Influence>,
-}
-
-impl crate::gpu_skin::SkinSource for ProcSkin {
-    fn vertices(&self) -> &[crate::mesh::Vertex] {
-        &self.mesh.vertices
-    }
-    fn influences(&self) -> Vec<([u32; 4], [f32; 4])> {
-        self.infl.iter().map(|i| (i.j.map(u32::from), i.w)).collect()
-    }
 }

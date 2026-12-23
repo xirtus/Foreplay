@@ -220,6 +220,18 @@ pub struct Layout {
     /// (domed boulders and slab ledges, also the ford's rock-step exit).
     pub crawl_trail: Vec<Vec3>,
     pub crawl_rocks: Vec<CrawlRock>,
+    /// Where the cave opens in the hillside (`cave.rs`).
+    pub cave: crate::cave::Site,
+    /// The two mouths of the mine through a hill; only Trail Island has one (`cave/mine.rs`).
+    pub mine: Option<[crate::cave::Site; 2]>,
+    /// Bike trails of the TerrainForge land, on the ground (`wild.rs`); empty on Fernbank Island.
+    pub trails: Vec<Vec<Vec3>>,
+    /// Ledges to climb on its walls (`ledge.rs`).
+    pub shelves: Vec<crate::ledge::Shelf>,
+    /// The skate park in the meadow (`skatepark.rs`).
+    pub skatepark: Option<std::sync::Arc<crate::skatepark::Ground>>,
+    /// The line round the coast (`railway.rs`); only Trail Island has one.
+    pub railway: Option<std::sync::Arc<crate::railway::Railway>>,
 }
 
 /// A shallow river crossing: one reach where the bed rises to a gravel bar
@@ -314,13 +326,13 @@ pub fn coast_s(x: f32, z: f32) -> f32 {
 }
 
 /// Escarpment centre line (z of the cliff) at a given x.
-fn cliff_z(x: f32) -> f32 {
+pub(crate) fn cliff_z(x: f32) -> f32 {
     -20.0 + 25.0 * (x * 0.006 + 0.5).sin() + fbm(Vec2::new(x * 0.004, 3.0), 3, 5) * 10.0
 }
 
 /// Half width of the escarpment band: a sheer cliff in the middle, a long
 /// slope in the east (switchbacks) and a gentle ramp in the west.
-fn cliff_halfwidth(x: f32) -> f32 {
+pub(crate) fn cliff_halfwidth(x: f32) -> f32 {
     3.5 + 46.0 * smoothstep(250.0, 370.0, x) + 30.0 * smoothstep(-330.0, -460.0, x)
 }
 
@@ -449,6 +461,13 @@ fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> (f32, f32) {
 
 impl Layout {
     pub fn new() -> Self {
+        let mut lay = Self::bare();
+        lay.build_skatepark();
+        lay
+    }
+
+    /// The island before the skate park, for land that grows on it first.
+    pub(crate) fn bare() -> Self {
         let mut height: Grid<f32> = Grid::new();
         // 1. analytic terrain
         for j in 0..height.nz {
@@ -509,6 +528,12 @@ impl Layout {
             ford: None,
             crawl_trail: Vec::new(),
             crawl_rocks: Vec::new(),
+            cave: crate::cave::SITE,
+            mine: None,
+            trails: Vec::new(),
+            shelves: Vec::new(),
+            skatepark: None,
+            railway: None,
         };
         lay.carve_lake_falls_river();
         lay.build_town();
@@ -520,6 +545,7 @@ impl Layout {
         lay.build_tunnel_features();
         lay.place_landmarks();
         lay.paint_greek_village();
+        lay.clear_cave_mouth(crate::cave::SITE);
         lay.paint_forest();
         {
             let mut cas = std::mem::take(&mut lay.cascade);
@@ -566,7 +592,7 @@ impl Layout {
     // ---------------------------------------------------------------- editing
 
     /// Apply `f(old_height, world_xz) -> new_height` inside a box.
-    fn edit(&mut self, lo: Vec2, hi: Vec2, mut f: impl FnMut(f32, Vec2) -> f32) {
+    pub(crate) fn edit(&mut self, lo: Vec2, hi: Vec2, mut f: impl FnMut(f32, Vec2) -> f32) {
         let g = &mut self.height;
         let i0 = (((lo.x + EXT_X) / CELL).floor().max(0.0)) as usize;
         let i1 = (((hi.x + EXT_X) / CELL).ceil() as usize).min(g.nx - 1);
@@ -581,7 +607,7 @@ impl Layout {
         }
     }
 
-    fn paint(&mut self, lo: Vec2, hi: Vec2, mut f: impl FnMut(&mut [f32; 4], &mut f32, Vec2)) {
+    pub(crate) fn paint(&mut self, lo: Vec2, hi: Vec2, mut f: impl FnMut(&mut [f32; 4], &mut f32, Vec2)) {
         let nx = self.masks.nx;
         let nz = self.masks.nz;
         let i0 = (((lo.x + EXT_X) / CELL).floor().max(0.0)) as usize;
@@ -1589,7 +1615,52 @@ impl Layout {
         }
     }
 
-    fn paint_forest(&mut self) {
+    /// Trodden ground and no plants where the cave opens.
+    fn clear_cave_mouth(&mut self, site: crate::cave::Site) {
+        for j in 0..self.masks.nz {
+            for i in 0..self.masks.nx {
+                let w = self.masks.world(i, j) - site.foot;
+                if w.length_squared() > 900.0 {
+                    continue;
+                }
+                let (s, l) = (w.dot(site.into), w.perp_dot(site.into).abs());
+                let wander = crate::noise::fbm(Vec2::new(w.x * 0.35, w.y * 0.35), 2, 77) * 1.2;
+                let near = 1.0 - smoothstep(4.0, 6.0, l + wander + (s - 1.0).max((1.0 - s) * 0.35).max(0.0));
+                let path = (1.0 - smoothstep(0.9, 1.9, l + wander)) * (1.0 - smoothstep(-2.0, 2.0, s));
+                let k = j * self.masks.nx + i;
+                let m = &mut self.masks.data[k];
+                m[2] = m[2].max(near.max(path));
+                self.clear.data[k] = self.clear.data[k].max(1.0 - smoothstep(6.0, 7.5, l + (s - 2.0).abs() * 0.5)).max(path);
+            }
+        }
+    }
+
+    /// Open the mine: bare ground at its mouths and a footpath to each from the nearest road or trail.
+    pub(crate) fn open_mine(&mut self) {
+        let sites = crate::cave::mine::sites();
+        self.mine = Some(sites);
+        for site in sites {
+            let way = crate::cave::mine::way_in(self, &site);
+            self.clear_cave_mouth(site);
+            for (n, w) in way.windows(2).enumerate() {
+                let c = ((w[0] - self.masks.world(0, 0)) / CELL).round();
+                for (dx, dz) in (-3i32..=3).flat_map(|z| (-3i32..=3).map(move |x| (x, z))) {
+                    let (i, j) = (c.x as i32 + dx, c.y as i32 + dz);
+                    let k = (j.max(0) as usize * self.masks.nx + i.max(0) as usize).min(self.masks.data.len() - 1);
+                    let q = self.masks.world(k % self.masks.nx, k / self.masks.nx);
+                    let ab = w[1] - w[0];
+                    let off = q.distance(w[0] + ab * ((q - w[0]).dot(ab) / ab.length_squared()).clamp(0.0, 1.0));
+                    let half = 0.55 + 0.25 * crate::noise::fbm(Vec2::new(n as f32 * 0.21, 3.0), 2, 91);
+                    let worn = 1.0 - smoothstep(half, half + 1.0, off);
+                    self.masks.data[k][2] = self.masks.data[k][2].max(worn * 0.9);
+                    self.clear.data[k] = self.clear.data[k].max(1.0 - smoothstep(half + 0.8, half + 2.0, off));
+                }
+            }
+        }
+        self.paint_forest();
+    }
+
+    pub(crate) fn paint_forest(&mut self) {
         let lc = Vec2::new(self.lake_center.x, self.lake_center.z);
         let nx = self.masks.nx;
         for j in 0..self.masks.nz {

@@ -34,7 +34,11 @@ impl OpenSceneDoc {
 
     /// Creates a starter skate park demo scene document.
     pub fn starter_park(id: usize) -> Self {
-        let mut doc = Self::new(id, IrScene::new("ForeplayParkDemo"), Some("res://scenes/park_demo.fscn".into()));
+        let mut doc = Self::new(
+            id,
+            IrScene::new("ForeplayParkDemo"),
+            Some("res://scenes/park_demo.fscn".into()),
+        );
         crate::demo_scene::populate_starter_scene(&mut doc.session).ok();
         doc.selected_node = NodeId::new(1, 1);
         doc

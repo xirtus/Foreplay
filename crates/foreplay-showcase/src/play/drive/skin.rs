@@ -172,10 +172,9 @@ impl CarSkin {
                     metal_rough: pc.material.metal_rough.clone(),
                     blend: pc.material.blend,
                     wet: car.grime.wet,
-                    skin: None,
                 });
             } else {
-                dyn_out.push(DynDraw { skin: None, mesh: mesh.clone(), model: m });
+                dyn_out.push(DynDraw { mesh: mesh.clone(), model: m });
             }
         };
         for (pc, mesh) in model.pieces.iter().zip(&self.body) {

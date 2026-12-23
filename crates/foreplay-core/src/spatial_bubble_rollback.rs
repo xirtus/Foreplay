@@ -189,8 +189,7 @@ fn simulate_bubble_tick(actors: &mut [BubbleActorState], inputs: &[BubbleInput],
                     None => true,
                     Some((prev_idx, prev_dist_sq)) => {
                         dist_sq < prev_dist_sq
-                            || (dist_sq == prev_dist_sq
-                                && target.id < actors[prev_idx].id)
+                            || (dist_sq == prev_dist_sq && target.id < actors[prev_idx].id)
                     }
                 };
                 if is_better {
@@ -297,11 +296,7 @@ impl SpatialBubbleRollbackManager {
     }
 
     /// Registers a bubble with an initial set of actors at tick `0` and returns its initial hash.
-    pub fn register_bubble(
-        &mut self,
-        bubble: BubbleCoord,
-        actors: Vec<BubbleActorState>,
-    ) -> u64 {
+    pub fn register_bubble(&mut self, bubble: BubbleCoord, actors: Vec<BubbleActorState>) -> u64 {
         let ledger = BubbleLedger::new(bubble, actors);
         let hash = ledger.snapshots.back().map_or(0, |s| s.state_hash);
         self.bubbles.insert(bubble, ledger);
@@ -385,12 +380,7 @@ impl SpatialBubbleRollbackManager {
     /// Deterministically advances a single spatial bubble by one tick and records its snapshot.
     ///
     /// No other bubble is stepped or snapshotted. Returns the new bit-exact `state_hash`.
-    pub fn step_bubble(
-        &mut self,
-        bubble: BubbleCoord,
-        inputs: &[BubbleInput],
-        dt: f32,
-    ) -> u64 {
+    pub fn step_bubble(&mut self, bubble: BubbleCoord, inputs: &[BubbleInput], dt: f32) -> u64 {
         let max_history = self.max_history;
         let ledger = self
             .bubbles
@@ -697,7 +687,9 @@ mod tests {
         // Evicted tick (ring capacity 4 retains ticks 3, 4, 5, 6) rejected
         assert!(mgr.rollback_and_resimulate(b, 1, &[], 0.016).is_err());
         // Valid retained tick succeeds
-        let receipt = mgr.rollback_and_resimulate(b, 4, &[], 0.016).expect("valid");
+        let receipt = mgr
+            .rollback_and_resimulate(b, 4, &[], 0.016)
+            .expect("valid");
         assert_eq!(receipt.ticks_resimulated, 2);
     }
 }

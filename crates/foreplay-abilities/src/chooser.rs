@@ -512,7 +512,9 @@ impl<T> ChooserTable<T> {
             upper_bound = Some(rank);
         }
 
-        self.fallback.as_deref().and_then(|fb| fb.evaluate_best(ctx))
+        self.fallback
+            .as_deref()
+            .and_then(|fb| fb.evaluate_best(ctx))
     }
 
     /// Evaluates the table and returns all matching results ordered from highest rank to lowest.

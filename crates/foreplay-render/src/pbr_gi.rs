@@ -4,8 +4,8 @@
 //! hard/soft directional shadow testing, multi-bounce Radiance Cascades 2D and Voxel GI 3D,
 //! AgX filmic tonemapping, and glowing selection-outline post-processing ready for `egui::ColorImage`.
 
-use bevy_math::{Mat4, Vec2, Vec3, Vec4};
 use crate::PerspectiveCamera3D;
+use bevy_math::{Mat4, Vec2, Vec3, Vec4};
 
 /// Physical material descriptor for shaded PBR rendering.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -61,7 +61,11 @@ impl PbrMaterialDesc {
             albedo: [0.0, 0.0, 0.0, 1.0],
             metallic: 0.0,
             roughness: 1.0,
-            emission: [color[0] * intensity, color[1] * intensity, color[2] * intensity],
+            emission: [
+                color[0] * intensity,
+                color[1] * intensity,
+                color[2] * intensity,
+            ],
         }
     }
 }
@@ -104,17 +108,35 @@ impl RenderTriangleMesh {
         let h = size * 0.5;
         let positions = vec![
             // Front face
-            [-h, -h,  h], [ h, -h,  h], [ h,  h,  h], [-h,  h,  h],
+            [-h, -h, h],
+            [h, -h, h],
+            [h, h, h],
+            [-h, h, h],
             // Back face
-            [-h, -h, -h], [-h,  h, -h], [ h,  h, -h], [ h, -h, -h],
+            [-h, -h, -h],
+            [-h, h, -h],
+            [h, h, -h],
+            [h, -h, -h],
             // Top face
-            [-h,  h, -h], [-h,  h,  h], [ h,  h,  h], [ h,  h, -h],
+            [-h, h, -h],
+            [-h, h, h],
+            [h, h, h],
+            [h, h, -h],
             // Bottom face
-            [-h, -h, -h], [ h, -h, -h], [ h, -h,  h], [-h, -h,  h],
+            [-h, -h, -h],
+            [h, -h, -h],
+            [h, -h, h],
+            [-h, -h, h],
             // Right face
-            [ h, -h, -h], [ h,  h, -h], [ h,  h,  h], [ h, -h,  h],
+            [h, -h, -h],
+            [h, h, -h],
+            [h, h, h],
+            [h, -h, h],
             // Left face
-            [-h, -h, -h], [-h, -h,  h], [-h,  h,  h], [-h,  h, -h],
+            [-h, -h, -h],
+            [-h, -h, h],
+            [-h, h, h],
+            [-h, h, -h],
         ];
 
         let mut normals = Vec::with_capacity(24);
@@ -253,9 +275,12 @@ impl RadianceCascade2D {
                     if neighbors > 0.0 {
                         let idx = y * w + x;
                         // Gathered bounce irradiance with subtle diffuse decay
-                        self.probe_radiance[idx][0] = self.probe_radiance[idx][0] * 0.7 + (bounce_sum[0] / neighbors) * 0.3;
-                        self.probe_radiance[idx][1] = self.probe_radiance[idx][1] * 0.7 + (bounce_sum[1] / neighbors) * 0.3;
-                        self.probe_radiance[idx][2] = self.probe_radiance[idx][2] * 0.7 + (bounce_sum[2] / neighbors) * 0.3;
+                        self.probe_radiance[idx][0] =
+                            self.probe_radiance[idx][0] * 0.7 + (bounce_sum[0] / neighbors) * 0.3;
+                        self.probe_radiance[idx][1] =
+                            self.probe_radiance[idx][1] * 0.7 + (bounce_sum[1] / neighbors) * 0.3;
+                        self.probe_radiance[idx][2] =
+                            self.probe_radiance[idx][2] * 0.7 + (bounce_sum[2] / neighbors) * 0.3;
                     }
                 }
             }
@@ -354,9 +379,12 @@ impl VoxelGiGrid {
                     let idx = self.index(vx, vy, vz);
                     self.opacity[idx] = (self.opacity[idx] + 0.5).min(1.0);
                     if is_emissive {
-                        self.emissive[idx][0] = (self.emissive[idx][0] + mesh.material.emission[0]).max(mesh.material.emission[0]);
-                        self.emissive[idx][1] = (self.emissive[idx][1] + mesh.material.emission[1]).max(mesh.material.emission[1]);
-                        self.emissive[idx][2] = (self.emissive[idx][2] + mesh.material.emission[2]).max(mesh.material.emission[2]);
+                        self.emissive[idx][0] = (self.emissive[idx][0] + mesh.material.emission[0])
+                            .max(mesh.material.emission[0]);
+                        self.emissive[idx][1] = (self.emissive[idx][1] + mesh.material.emission[1])
+                            .max(mesh.material.emission[1]);
+                        self.emissive[idx][2] = (self.emissive[idx][2] + mesh.material.emission[2])
+                            .max(mesh.material.emission[2]);
                     }
                 }
             }
@@ -395,17 +423,23 @@ impl VoxelGiGrid {
                         let mut count = 0.0_f32;
 
                         for &(dx, dy, dz) in &[
-                            (-1, 0, 0), (1, 0, 0),
-                            (0, -1, 0), (0, 1, 0),
-                            (0, 0, -1), (0, 0, 1),
+                            (-1, 0, 0),
+                            (1, 0, 0),
+                            (0, -1, 0),
+                            (0, 1, 0),
+                            (0, 0, -1),
+                            (0, 0, 1),
                         ] {
                             let nx = x as isize + dx;
                             let ny = y as isize + dy;
                             let nz = z as isize + dz;
 
-                            if nx >= 0 && nx < rx as isize
-                                && ny >= 0 && ny < ry as isize
-                                && nz >= 0 && nz < rz as isize
+                            if nx >= 0
+                                && nx < rx as isize
+                                && ny >= 0
+                                && ny < ry as isize
+                                && nz >= 0
+                                && nz < rz as isize
                             {
                                 let nidx = self.index(nx as usize, ny as usize, nz as usize);
                                 sum[0] += prev[nidx][0];
@@ -593,7 +627,14 @@ pub fn render_shaded_pbr_viewport_rgba8(params: &PbrViewportParams) -> Vec<u8> {
 
     let mut depth_buffer = vec![f32::INFINITY; total_pixels];
     let mut mesh_id_buffer = vec![None::<usize>; total_pixels];
-    let mut hdr_linear_rgb = vec![[params.sky_color[0] * 0.5, params.sky_color[1] * 0.5, params.sky_color[2] * 0.5]; total_pixels];
+    let mut hdr_linear_rgb = vec![
+        [
+            params.sky_color[0] * 0.5,
+            params.sky_color[1] * 0.5,
+            params.sky_color[2] * 0.5
+        ];
+        total_pixels
+    ];
 
     let vp_matrix = params.camera.view_projection_matrix();
     let eye_pos = params.camera.position;
@@ -613,7 +654,10 @@ pub fn render_shaded_pbr_viewport_rgba8(params: &PbrViewportParams) -> Vec<u8> {
             let i1 = mesh.indices[t * 3 + 1] as usize;
             let i2 = mesh.indices[t * 3 + 2] as usize;
 
-            if i0 >= mesh.positions.len() || i1 >= mesh.positions.len() || i2 >= mesh.positions.len() {
+            if i0 >= mesh.positions.len()
+                || i1 >= mesh.positions.len()
+                || i2 >= mesh.positions.len()
+            {
                 continue;
             }
 
@@ -673,10 +717,14 @@ pub fn render_shaded_pbr_viewport_rgba8(params: &PbrViewportParams) -> Vec<u8> {
             let inv_area = 1.0 / area;
 
             // Screen bounding box
-            let min_x = (sc0.x.min(sc1.x).min(sc2.x).floor() as isize).clamp(0, w as isize - 1) as usize;
-            let max_x = (sc0.x.max(sc1.x).max(sc2.x).ceil() as isize).clamp(0, w as isize - 1) as usize;
-            let min_y = (sc0.y.min(sc1.y).min(sc2.y).floor() as isize).clamp(0, h as isize - 1) as usize;
-            let max_y = (sc0.y.max(sc1.y).max(sc2.y).ceil() as isize).clamp(0, h as isize - 1) as usize;
+            let min_x =
+                (sc0.x.min(sc1.x).min(sc2.x).floor() as isize).clamp(0, w as isize - 1) as usize;
+            let max_x =
+                (sc0.x.max(sc1.x).max(sc2.x).ceil() as isize).clamp(0, w as isize - 1) as usize;
+            let min_y =
+                (sc0.y.min(sc1.y).min(sc2.y).floor() as isize).clamp(0, h as isize - 1) as usize;
+            let max_y =
+                (sc0.y.max(sc1.y).max(sc2.y).ceil() as isize).clamp(0, h as isize - 1) as usize;
 
             for py in min_y..=max_y {
                 for px in min_x..=max_x {
@@ -772,9 +820,12 @@ pub fn render_shaded_pbr_viewport_rgba8(params: &PbrViewportParams) -> Vec<u8> {
                             }
 
                             let direct_factor = n_dot_l * shadow * params.sun_intensity;
-                            let direct_r = (diffuse[0] + specular[0]) * params.sun_color[0] * direct_factor;
-                            let direct_g = (diffuse[1] + specular[1]) * params.sun_color[1] * direct_factor;
-                            let direct_b = (diffuse[2] + specular[2]) * params.sun_color[2] * direct_factor;
+                            let direct_r =
+                                (diffuse[0] + specular[0]) * params.sun_color[0] * direct_factor;
+                            let direct_g =
+                                (diffuse[1] + specular[1]) * params.sun_color[1] * direct_factor;
+                            let direct_b =
+                                (diffuse[2] + specular[2]) * params.sun_color[2] * direct_factor;
 
                             // 3. Indirect GI Ambient term
                             let gi_sample = if let Some(vox) = params.voxel_gi {
@@ -782,7 +833,11 @@ pub fn render_shaded_pbr_viewport_rgba8(params: &PbrViewportParams) -> Vec<u8> {
                             } else if let Some(casc) = params.radiance_cascade {
                                 casc.sample_irradiance(Vec2::new(world_p.x, world_p.z))
                             } else {
-                                [params.sky_color[0] * 0.2, params.sky_color[1] * 0.2, params.sky_color[2] * 0.2]
+                                [
+                                    params.sky_color[0] * 0.2,
+                                    params.sky_color[1] * 0.2,
+                                    params.sky_color[2] * 0.2,
+                                ]
                             };
 
                             let ambient_r = gi_sample[0] * albedo[0] * (1.0 - metallic);
@@ -871,9 +926,15 @@ fn ray_intersects_mesh(origin: Vec3, dir: Vec3, mesh: &RenderTriangleMesh) -> bo
             continue;
         }
 
-        let p0 = mesh.model_matrix.transform_point3(Vec3::from_array(mesh.positions[i0]));
-        let p1 = mesh.model_matrix.transform_point3(Vec3::from_array(mesh.positions[i1]));
-        let p2 = mesh.model_matrix.transform_point3(Vec3::from_array(mesh.positions[i2]));
+        let p0 = mesh
+            .model_matrix
+            .transform_point3(Vec3::from_array(mesh.positions[i0]));
+        let p1 = mesh
+            .model_matrix
+            .transform_point3(Vec3::from_array(mesh.positions[i1]));
+        let p2 = mesh
+            .model_matrix
+            .transform_point3(Vec3::from_array(mesh.positions[i2]));
 
         if ray_triangle_intersect(origin, dir, p0, p1, p2).is_some() {
             return true;
@@ -906,11 +967,7 @@ fn ray_triangle_intersect(origin: Vec3, dir: Vec3, v0: Vec3, v1: Vec3, v2: Vec3)
     }
 
     let t = edge2.dot(qvec) * inv_det;
-    if t > 1e-3 {
-        Some(t)
-    } else {
-        None
-    }
+    if t > 1e-3 { Some(t) } else { None }
 }
 
 #[cfg(test)]
@@ -955,7 +1012,10 @@ mod tests {
 
         // Verify non-empty render (not all black background)
         let has_colored_pixels = rgba.chunks_exact(4).any(|p| p[0] > 50 || p[1] > 50);
-        assert!(has_colored_pixels, "Rendered image should contain shaded cube pixels");
+        assert!(
+            has_colored_pixels,
+            "Rendered image should contain shaded cube pixels"
+        );
     }
 
     #[test]
@@ -966,7 +1026,10 @@ mod tests {
 
         let irr_center = cascade.sample_irradiance(Vec2::ZERO);
         let irr_far = cascade.sample_irradiance(Vec2::new(9.0, 9.0));
-        assert!(irr_center[0] > irr_far[0], "Center near emitter must have higher irradiance than far bounds");
+        assert!(
+            irr_center[0] > irr_far[0],
+            "Center near emitter must have higher irradiance than far bounds"
+        );
 
         let mut voxel_gi = VoxelGiGrid::new(Vec3::splat(-5.0), Vec3::splat(5.0), [8, 8, 8]);
         let emissive_cube = RenderTriangleMesh::new_cube(

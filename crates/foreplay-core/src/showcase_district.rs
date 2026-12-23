@@ -433,8 +433,8 @@ impl ShowcaseDistrictWorld {
             match kind {
                 ShowcaseBlockKind::NeonDiner => {
                     let lot_path = block_path.lot(0);
-                    let diner_plan =
-                        catalog.generate_floor_plan(world_seed, rule_set, lot_path, 0, 0, influence);
+                    let diner_plan = catalog
+                        .generate_floor_plan(world_seed, rule_set, lot_path, 0, 0, influence);
                     let validation = validate_floor_plan(&diner_plan);
                     interiors.push(diner_plan);
                     interior_validations.push(validation);
@@ -443,12 +443,7 @@ impl ShowcaseDistrictWorld {
                     let lot_path = block_path.lot(0);
                     for floor_idx in 0..=1_i16 {
                         let motel_floor = catalog.generate_floor_plan(
-                            world_seed,
-                            rule_set,
-                            lot_path,
-                            0,
-                            floor_idx,
-                            influence,
+                            world_seed, rule_set, lot_path, 0, floor_idx, influence,
                         );
                         let validation = validate_floor_plan(&motel_floor);
                         interiors.push(motel_floor);
@@ -938,8 +933,7 @@ impl ShowcaseDistrictWorld {
                 && let Some(prop) = plan.props.first()
             {
                 let path = prop.path;
-                self.diff_log
-                    .record(path, self.tick, DiffOp::RemoveProp);
+                self.diff_log.record(path, self.tick, DiffOp::RemoveProp);
                 self.diff_log.apply_to_floor_plan(plan);
             }
         }
@@ -1026,11 +1020,8 @@ impl ShowcaseDistrictWorld {
                 h = fnv1a_mix_u32(h, plan.cells.len() as u32);
                 let open_doors = plan.door_portals.iter().filter(|d| d.is_open).count() as u32;
                 let removed_props = plan.props.iter().filter(|p| p.removed).count() as u32;
-                let breached_cells = plan
-                    .cells
-                    .iter()
-                    .filter(|c| c.breached_walls != 0)
-                    .count() as u32;
+                let breached_cells =
+                    plan.cells.iter().filter(|c| c.breached_walls != 0).count() as u32;
                 h = fnv1a_mix_u32(h, open_doors);
                 h = fnv1a_mix_u32(h, removed_props);
                 h = fnv1a_mix_u32(h, breached_cells);

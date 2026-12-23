@@ -228,7 +228,13 @@ pub struct TrafficVehicle {
 }
 
 impl TrafficVehicle {
-    pub fn new(id: u32, lane_id: u32, axis: IntersectionAxis, s_m: f32, target_speed_mps: f32) -> Self {
+    pub fn new(
+        id: u32,
+        lane_id: u32,
+        axis: IntersectionAxis,
+        s_m: f32,
+        target_speed_mps: f32,
+    ) -> Self {
         Self {
             id,
             lane_id,
@@ -369,7 +375,11 @@ impl ZoneGraphTraffic {
                 if stop.lane_id != v.lane_id {
                     continue;
                 }
-                let Some(inter) = self.intersections.iter().find(|i| i.id == stop.intersection_id) else {
+                let Some(inter) = self
+                    .intersections
+                    .iter()
+                    .find(|i| i.id == stop.intersection_id)
+                else {
                     continue;
                 };
                 let phase = inter.phase_for(stop.axis);
@@ -415,7 +425,8 @@ impl ZoneGraphTraffic {
 
             // Compute headway-limited desired speed.
             if let Some(d_stop) = stop_distance {
-                let safe_v = (2.0 * self.headway.comfort_decel_mps2 * (d_stop - 0.5).max(0.0)).sqrt();
+                let safe_v =
+                    (2.0 * self.headway.comfort_decel_mps2 * (d_stop - 0.5).max(0.0)).sqrt();
                 desired_speed = desired_speed.min(safe_v);
                 if d_stop <= 0.75 {
                     desired_speed = 0.0;
@@ -423,11 +434,13 @@ impl ZoneGraphTraffic {
             }
 
             if let Some((gap, lead_speed)) = lead_gap {
-                let desired_gap = self.headway.min_gap_m + v.speed_mps * self.headway.time_headway_sec;
+                let desired_gap =
+                    self.headway.min_gap_m + v.speed_mps * self.headway.time_headway_sec;
                 if gap <= self.headway.min_gap_m {
                     desired_speed = 0.0;
                 } else if gap < desired_gap {
-                    let ratio = ((gap - self.headway.min_gap_m) / (desired_gap - self.headway.min_gap_m))
+                    let ratio = ((gap - self.headway.min_gap_m)
+                        / (desired_gap - self.headway.min_gap_m))
                         .clamp(0.0, 1.0);
                     let follow_v = lead_speed + (v.target_speed_mps - lead_speed) * ratio;
                     desired_speed = desired_speed.min(follow_v.max(0.0));
@@ -452,7 +465,11 @@ impl ZoneGraphTraffic {
             vehicle.accel_mps2 = accel;
             vehicle.lights.headlight_intensity = headlight_base;
             vehicle.lights.brake_lights_on = braking;
-            vehicle.lights.taillight_intensity = if braking { 1.0 } else { 0.35 + 0.25 * self.ambient_darkness };
+            vehicle.lights.taillight_intensity = if braking {
+                1.0
+            } else {
+                0.35 + 0.25 * self.ambient_darkness
+            };
         }
     }
 }
@@ -1299,7 +1316,9 @@ impl DiegeticHudState {
             tag: "compass_bg",
         });
         if s.compass_alert_intensity > 0.01 {
-            let delta = ((s.compass_alert_bearing_deg - s.atlas.player_heading_deg + 540.0) % 360.0) - 180.0;
+            let delta = ((s.compass_alert_bearing_deg - s.atlas.player_heading_deg + 540.0)
+                % 360.0)
+                - 180.0;
             let norm = (delta / 180.0).clamp(-1.0, 1.0);
             let arc_x = (0.50 + norm * 0.13 - 0.025).clamp(0.35, 0.61);
             quads.push(HudQuad {
@@ -1439,7 +1458,11 @@ impl DiegeticHudState {
             s.relays_total,
             s.casebook_clues,
             s.casebook_total,
-            if s.atlas.expanded_atlas { "OPEN" } else { "MINIMAP" },
+            if s.atlas.expanded_atlas {
+                "OPEN"
+            } else {
+                "MINIMAP"
+            },
             s.atlas.player_world_xz[0],
             s.atlas.player_world_xz[1],
         );
@@ -1462,7 +1485,11 @@ impl DiegeticHudState {
                 "[CAM] VIEWFINDER {:.1}x EV {:+.1} {}",
                 s.viewfinder.zoom_x,
                 s.viewfinder.exposure_ev,
-                if s.viewfinder.subject_locked { "LOCKED" } else { "SEEK" }
+                if s.viewfinder.subject_locked {
+                    "LOCKED"
+                } else {
+                    "SEEK"
+                }
             );
         }
         out
@@ -1486,24 +1513,45 @@ mod tests {
         };
         let mut inter = SignalizedIntersection::new(1, 0.0, 0.0, 0.0, timing);
 
-        assert_eq!(inter.phase_for(IntersectionAxis::NorthSouth), SignalPhase::Green);
-        assert_eq!(inter.phase_for(IntersectionAxis::EastWest), SignalPhase::Red);
+        assert_eq!(
+            inter.phase_for(IntersectionAxis::NorthSouth),
+            SignalPhase::Green
+        );
+        assert_eq!(
+            inter.phase_for(IntersectionAxis::EastWest),
+            SignalPhase::Red
+        );
         assert!(inter.crosswalk_walk_active(IntersectionAxis::EastWest));
         assert!(!inter.crosswalk_walk_active(IntersectionAxis::NorthSouth));
 
         inter.advance(10.5);
-        assert_eq!(inter.phase_for(IntersectionAxis::NorthSouth), SignalPhase::Yellow);
+        assert_eq!(
+            inter.phase_for(IntersectionAxis::NorthSouth),
+            SignalPhase::Yellow
+        );
         assert!(inter.phase_for(IntersectionAxis::NorthSouth).must_stop());
 
         inter.advance(3.0);
         // Now at 13.5s -> all-red window before EW turns green at 15.0s
-        assert_eq!(inter.phase_for(IntersectionAxis::NorthSouth), SignalPhase::Red);
-        assert_eq!(inter.phase_for(IntersectionAxis::EastWest), SignalPhase::Red);
+        assert_eq!(
+            inter.phase_for(IntersectionAxis::NorthSouth),
+            SignalPhase::Red
+        );
+        assert_eq!(
+            inter.phase_for(IntersectionAxis::EastWest),
+            SignalPhase::Red
+        );
 
         inter.advance(2.0);
         // Now at 15.5s -> EW is green, NS is red
-        assert_eq!(inter.phase_for(IntersectionAxis::EastWest), SignalPhase::Green);
-        assert_eq!(inter.phase_for(IntersectionAxis::NorthSouth), SignalPhase::Red);
+        assert_eq!(
+            inter.phase_for(IntersectionAxis::EastWest),
+            SignalPhase::Green
+        );
+        assert_eq!(
+            inter.phase_for(IntersectionAxis::NorthSouth),
+            SignalPhase::Red
+        );
     }
 
     #[test]
@@ -1523,7 +1571,13 @@ mod tests {
             axis: IntersectionAxis::EastWest,
             stop_s_m: 60.0,
         });
-        traffic.add_vehicle(TrafficVehicle::new(1, 1, IntersectionAxis::EastWest, 35.0, 14.0));
+        traffic.add_vehicle(TrafficVehicle::new(
+            1,
+            1,
+            IntersectionAxis::EastWest,
+            35.0,
+            14.0,
+        ));
 
         for _ in 0..80 {
             traffic.step(0.05);
@@ -1534,7 +1588,11 @@ mod tests {
             "vehicle should stop before red stop line at 60m, got s={}",
             v.s_m
         );
-        assert!(v.speed_mps < 0.5, "vehicle should be stopped at red light, speed={}", v.speed_mps);
+        assert!(
+            v.speed_mps < 0.5,
+            "vehicle should be stopped at red light, speed={}",
+            v.speed_mps
+        );
         assert!(v.lights.brake_lights_on);
         assert!((v.lights.taillight_intensity - 1.0).abs() < 1e-4);
         assert!(v.lights.headlight_intensity > 0.8);
@@ -1543,12 +1601,22 @@ mod tests {
         let mut cw = CrosswalkYieldZone::new(1, 2, 50.0, 56.0);
         cw.pedestrian_present = true;
         traffic.add_crosswalk(cw);
-        traffic.add_vehicle(TrafficVehicle::new(2, 2, IntersectionAxis::NorthSouth, 25.0, 12.0));
+        traffic.add_vehicle(TrafficVehicle::new(
+            2,
+            2,
+            IntersectionAxis::NorthSouth,
+            25.0,
+            12.0,
+        ));
         for _ in 0..60 {
             traffic.step(0.05);
         }
         let v2 = traffic.vehicles.iter().find(|v| v.id == 2).unwrap();
-        assert!(v2.s_m <= 46.5, "vehicle should yield before crosswalk, got s={}", v2.s_m);
+        assert!(
+            v2.s_m <= 46.5,
+            "vehicle should yield before crosswalk, got s={}",
+            v2.s_m
+        );
         assert!(v2.speed_mps < 0.6);
     }
 
@@ -1578,7 +1646,9 @@ mod tests {
             "suprasurfer/island_tree_01",
         ];
         for id in required_ids {
-            let entry = roster.get(id).unwrap_or_else(|| panic!("missing roster id {id}"));
+            let entry = roster
+                .get(id)
+                .unwrap_or_else(|| panic!("missing roster id {id}"));
             let path = roster.resolve_path(entry);
             assert!(
                 path.to_string_lossy().ends_with(entry.relative_path),
@@ -1675,7 +1745,10 @@ mod tests {
         let quads = hud.build_overlay_quads();
         assert!(quads.iter().any(|q| q.tag == "street_atlas_panel"));
         assert!(quads.iter().any(|q| q.tag == "compass_alert_arc"));
-        assert_eq!(quads.iter().filter(|q| q.tag == "crush_zone_bar").count(), 8);
+        assert_eq!(
+            quads.iter().filter(|q| q.tag == "crush_zone_bar").count(),
+            8
+        );
         assert_eq!(quads.iter().filter(|q| q.tag == "wanted_star").count(), 5);
         for q in &quads {
             assert!(q.x >= 0.0 && q.x <= 1.0);

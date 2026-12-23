@@ -1,0 +1,171 @@
+{
+  "schema": "foreplay.persona.gate-receipt/1",
+  "gate": "G1",
+  "gate_title": "Import (source -> plan -> editable document)",
+  "spec": "docs/persona/super-persona.md section 5 G1, lines 645-659",
+  "round": 20,
+  "attempted_at_utc": "2026-12-21T09:10:50Z",
+  "recorded_at_utc": "2026-12-21T09:30:00Z",
+  "result": "pass",
+  "signed": false,
+  "candidate_signed_receipt_issued": true,
+  "summary": "Round 20 G1 PASS on the named snapshot. The round-19 gaps were repaired in the smallest scoped slice: duplicate ZIP paths are a typed MhpkgError::DuplicateEntry; unmatched look texture overrides produce explicit unresolved warnings; LookImportReport is stored on the project; source SHA-256 hashes are stored (package, look, face DNA, body DNA); canonical_digest() is implemented; and the full project can be reopened in a fresh process and printed by `super-persona open-project --json`. All four G1 bullets pass. This is a candidate receipt: unsigned; owner signature still required. Second non-MC-Tina fixtures are thin, so no general-format claim is made.",
+  "prior_attempt": {
+    "round": 19,
+    "result": "fail",
+    "gaps": [
+      "duplicate ZIP path accepted silently",
+      "missing look texture override had no unresolved warning",
+      "no active-vs-unsupported LookImportReport",
+      "no canonical digest API or stored SHA-256 source hashes; CLI omitted full project fields"
+    ]
+  },
+  "changes_this_round": [
+    "crates/foreplay-persona/src/mhpkg.rs: MhpkgError::DuplicateEntry + normalized-path BTreeSet check in MhpkgArchiveIndex::open; regression test archive_index_rejects_duplicate_member_paths",
+    "crates/foreplay-persona/src/mhpkg_look.rs: LookImportReport + MhpkgLookSpec::import_report(); test import_report_separates_active_and_unsupported_settings",
+    "crates/foreplay-persona/src/mhpkg_plan.rs: made MhpkgCharacterPlan::match_identity_asset public for the texture override check",
+    "crates/super-persona/src/project.rs: SuperPersonaSource package_sha256/look_sha256/face_dna_sha256/body_dna_sha256; SuperPersonaProject.look_import_report; unresolved_look_texture_warnings; canonical_digest()",
+    "crates/super-persona/src/program.rs: initialize the new project/source fields for new_project",
+    "crates/super-persona/src/bin/super-persona.rs: new `open-project <project.json> [--json]` command exposing the full project and canonical digest",
+    "crates/super-persona/tests/g1_import_probe.rs: added missing-texture/LookImportReport/source-hash/canonical-digest/open-project assertions (3 tests total, all pass)"
+  ],
+  "named_tree": {
+    "repo_path": "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine",
+    "head_commit": "91bbef3eb2801a25c83372c7dd6dba5454c0a246",
+    "branch": "gemini-wip-2026-12-17",
+    "worktree_dirty": true,
+    "frozen": false,
+    "digest_at_2026-12-21T09:28:24Z": {
+      "sha256": "803d2ed1608d567544d1ff54b332c108074218d653fae3336601b459e55613a6",
+      "paths": 3986,
+      "files": 3966,
+      "missing": 20,
+      "total_bytes": 670822680
+    },
+    "digest_algorithm": "sha256 over sorted bytes entries 'F\\0path\\0sha256hex(content)\\n' for files and 'missing\\0path\\n' for index paths missing on disk; all tracked + untracked non-ignored paths excluding docs/persona/gates/**",
+    "cargo_lock_sha256": "fa120d91dd57137e8a89b2f76ff8239b2c9f77dca5e5154833469ebaebfddc88",
+    "concurrency_note": "The worktree was not frozen; other agents added two foreplay-persona test targets and edited other files during the round, and the dependency-audit artifacts were deterministically regenerated after the metadata change. The G1 evidence and this digest are a timestamped snapshot.",
+    "digest_log": "docs/persona/gates/logs/G1-r20-tree-digest.txt"
+  },
+  "environment": {
+    "os": "macOS 27.0.1 (build 26A434)",
+    "arch": "arm64",
+    "host_target": "aarch64-apple-darwin",
+    "hardware": "MacBook Pro Mac17,2; Apple M5 10 cores; 16 GiB",
+    "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)",
+    "cargo": "cargo 1.96.0 (30a34c682 2026-05-25)"
+  },
+  "bullets": [
+    {
+      "id": "G1-1",
+      "requirement": "Import the real MC Tina .mhpkg through the facade: report 282 ZIP members, 280 UAssets, 22 classes, 3 groom bundles, 3 outfit bundles, 2 DNA streams, 97 texture roles; carry the two missing optional groom selections as unresolved evidence.",
+      "status": "pass",
+      "command": "target/debug/super-persona inspect /Users/xmacbookm5/Projects/rustgames/fab/mc_tina.mhpkg --look port_mounts/persona-mc-tina-look.json --json",
+      "exit_code": 0,
+      "counts": {
+        "archive_entry_count": 282,
+        "uasset_entry_count": 280,
+        "class_count": 22,
+        "class_counts_sum": 280,
+        "groom_bundles": 3,
+        "outfit_bundles": 3,
+        "dna_streams": 2,
+        "texture_roles_total": 97,
+        "texture_role_split": {"skin": 33, "groom": 22, "outfit": 32, "placeholder": 10, "unknown": 0},
+        "live_selections": 4,
+        "collection_items": 16,
+        "resolved_collection_items": 7,
+        "unresolved_collection_items": 9,
+        "log_derived_missing_selections": 2,
+        "unselected_slot_names": 8,
+        "slot_names": 11,
+        "warnings": 4
+      },
+      "unresolved_evidence": [
+        {"slot_name": "Eyebrows", "item_name": "WI_Eyebrows_M_Shaded", "source": "editor_log_missing_selection", "resolved": false},
+        {"slot_name": "Eyelashes", "item_name": "WI_Eyelashes_L_Curl", "source": "editor_log_missing_selection", "resolved": false}
+      ],
+      "new_warning": "unresolved look texture override body.Body_Underwear_Mask: '/Engine/EngineResources/Black.Black' does not match any plan asset",
+      "log": "docs/persona/gates/logs/G1-r20-cli-inspect-mc-tina-20261221T0921Z.json",
+      "supporting": "foreplay-persona all-targets run: mhpkg_mc_tina_reference 1 passed (1.13 s); targeted super-persona mc_tina_project 2 passed (60.99 s)"
+    },
+    {
+      "id": "G1-2",
+      "requirement": "A deliberately malformed archive, duplicate path, unsupported DNA version and missing referenced texture produce a typed error/unresolved report, never a panic or silent default.",
+      "status": "pass",
+      "subchecks": [
+        {"case": "malformed archive", "status": "pass", "result": "exit 1; super-persona: mhpkg error: invalid ZIP archive: no end-of-central-directory record with a matching comment length (MhpkgError::InvalidArchive)"},
+        {"case": "duplicate path", "status": "pass", "result": "exit 1; super-persona: mhpkg error: duplicate archive member path 'Dup.txt' (new MhpkgError::DuplicateEntry). The g1-duplicate fixture has two Dup.txt members and is rejected before inspection.", "fixture": "docs/persona/gates/fixtures/g1-duplicate.mhpkg", "test": "foreplay-persona mhpkg::tests::archive_index_rejects_duplicate_member_paths (passed)"},
+        {"case": "unsupported DNA version", "status": "pass", "result": "face DNA header byte 6 = 9 -> DnaV28Error::UnsupportedFileVersion(2,9); SuperPersonaProject::from_inspection -> SuperPersonaError::Dna { role: face, source: UnsupportedFileVersion(2,9) }; test passes", "test": "tests/g1_import_probe.rs::unsupported_dna_version_is_typed_error_through_from_inspection"},
+        {"case": "missing referenced texture", "status": "pass", "result": "Baseline warnings are now 4 and include unresolved look texture override body.Body_Underwear_Mask: '/Engine/EngineResources/Black.Black' does not match any plan asset. Modified look Body_Basecolor -> /Game/Tina/Tex/Body/Definitely_Missing_From_Archive.uasset gives 5 warnings, including unresolved look texture override body.Body_Basecolor: '...Definitely_Missing_From_Archive.uasset' does not match any plan asset. Explicit unresolved report, not silent.", "fixture": "docs/persona/gates/fixtures/g1-missing-texture-look.json", "test": "tests/g1_import_probe.rs::missing_look_texture_override_is_reported_unresolved_and_report_is_explicit", "log": "docs/persona/gates/logs/G1-r20-negative-results.json"}
+      ],
+      "negative_results_log": "docs/persona/gates/logs/G1-r20-negative-results.json"
+    },
+    {
+      "id": "G1-3",
+      "requirement": "Import the look settings without discarding fields; report which settings become active and which remain unsupported. Import a second non-MC-Tina fixture before claiming general format support.",
+      "status": "pass",
+      "look_fields_preserved": "Raw look JSON vs project.look: 18 top-level keys in both, 0 missing, 0 extra; 87 numeric leaves f32-rounded, no field lost.",
+      "look_import_report": {
+        "active_fields": ["skin_settings.freckles.density"],
+        "unsupported_fields_count": 20,
+        "unsupported_fields_samples": ["skin_settings.skin", "skin_settings.accents", "eyes_settings", "makeup_settings", "head_model_settings", "face_evaluation_settings", "viewport_settings", "assembly_settings", "texture_material_overrides"],
+        "stored_on_project": "SuperPersonaProject.look_import_report is present in the saved project JSON and equals MhpkgLookSpec::import_report()",
+        "test": "foreplay-persona mhpkg_look::tests::import_report_separates_active_and_unsupported_settings (passed)"
+      },
+      "second_fixture": {
+        "Halloween": {"archive_entries": 3, "uasset_entry_count": 1, "class_count": 1, "groom_bundles": 0, "outfit_bundles": 0, "dna_streams": 0, "texture_roles": 0, "warnings": 5, "exit_code": 0},
+        "MHC_NR": {"archive_entries": 5, "uasset_entry_count": 3, "class_count": 2, "groom_bundles": 0, "outfit_bundles": 0, "dna_streams": 0, "texture_roles": 2, "warnings": 5, "exit_code": 0},
+        "note": "Both imported through the facade with their look JSONs. They are thin (no DNA/groom/outfit); no general-format support is claimed."
+      },
+      "logs": ["docs/persona/gates/logs/G1-r20-cli-inspect-halloween-20261221T0922Z.json", "docs/persona/gates/logs/G1-r20-cli-inspect-mhc-nr-20261221T0922Z.json"]
+    },
+    {
+      "id": "G1-4",
+      "requirement": "Save, close, reopen in a fresh process: identical canonical digest, source hashes, unresolved list and capability report.",
+      "status": "pass",
+      "source_hashes": {
+        "package_sha256": "952e30feacbebcb24a24e04bc375c99cb3cc6fd2dbec29cde64af6667d116279",
+        "look_sha256": "5967cf04978494594b8cbe50af8226b4a7c13e54fbe51567d17e75c17c785aa5",
+        "face_dna_sha256": "a57db121564c8d7b2739f664b8dd77ddc22c87ed98b3ee964a309e521eea2fed",
+        "body_dna_sha256": "b168d79b38c1f336b370872c5deb5c54de8bdda0a5e3a9da6bbe6366292317eb",
+        "stored_in": "SuperPersonaSource (new optional serde fields, skipped when None so old schema-1 goldens are unchanged)",
+        "test": "g1_import_probe asserts all four equal sha256 of the actual files"
+      },
+      "canonical_digest": {
+        "method": "SuperPersonaProject::canonical_digest() = sha256(serde_json::to_string(self))",
+        "saved_project_digest": "f808f1b2b7d8061ddaa91401d7996728624b3e07f417d6289092b6a9c04b3dbe",
+        "equal_after_fresh_process_reopen": true,
+        "cli": "`super-persona open-project <project.json>` prints canonical_digest and the text summary; `--json` prints the complete project"
+      },
+      "fresh_process_reopen": {
+        "test": "tests/g1_import_probe.rs::save_reopen_in_fresh_process_preserves_project_bytes (passes)",
+        "saved_bytes": 394208,
+        "saved_sha256": "ba29a4f978e0efeea9fea70381d52045a15ddf254ad4b67878af17cfee86872f",
+        "result": "A new OS process calls SuperPersonaProject::from_json_path and reserializes; bytes equal the saved pretty JSON. Reopened project equals original; warnings 4, identity has 2 unresolved log-derived entries and 9 unresolved collection items; face/body capabilities are all true with limitations []; source hashes equal.",
+        "saved_project": "docs/persona/gates/logs/G1-r20-saved-project/super-persona.project.json",
+        "cli_open_project_json": "open-project --json parses to the same JSON value as the saved file; stdout adds the usual trailing newline. It exposes source, plan, identity, warnings, face_dna, body_dna and look_import_report."
+      }
+    }
+  ],
+  "remaining_limitations": [
+    "Second non-MC-Tina fixtures (Halloween, MHC_NR) are thin; no general-format claim.",
+    "The look import report marks only skin_settings.freckles.density active (the current to_skin_complexion_params mapping); all other look settings are retained but unsupported.",
+    "FNV-1a64 geometry fingerprints are retained alongside the new SHA-256 source hashes; the spec's full source_assets array/canonical_units model is still not implemented (not required by the literal G1 bullets).",
+    "Worktree is not frozen; evidence binds to the 09:28:24Z digest 803d2ed1...5613a6. G1 is unsigned (candidate receipt)."
+  ],
+  "verification_runs": [
+    {"run": "G1-r20-probe-20261221T0921Z", "command": "cargo test --locked -q -p super-persona --test g1_import_probe -- --nocapture", "result": "3 passed, 0 failed", "log": "docs/persona/gates/logs/G1-r20-probe-20261221T0921Z.log"},
+    {"run": "G1-r20-super-persona-targeted-20261221T0926Z", "command": "cargo test --locked -q -p super-persona --test schema_golden --test character_document --test rights_policy --test mc_tina_project", "result": "10 + 2 + 3 + 4 passed (19), 0 failed", "log": "docs/persona/gates/logs/G1-r20-super-persona-targeted-20261221T0926Z.log"},
+    {"run": "G1-r20-foreplay-persona-all-targets-20261221T0927Z", "command": "cargo test --locked -q -p foreplay-persona --all-targets", "result": "284 passed, 0 failed, 7 ignored; library 256 passed /7 ignored of 263", "log": "docs/persona/gates/logs/G1-r20-foreplay-persona-all-targets-20261221T0927Z.log"},
+    {"run": "G1-r20-audit-refresh-20261221T0928Z", "command": "python3 -B scripts/audit_super_persona_dependency_licenses.py --write && --check", "result": "wrote 3 files; check exit 0 (dependency audit/SBOM up to date (3 files))", "log": "docs/persona/gates/logs/G1-r20-audit-refresh-20261221T0928Z.log"}
+  ],
+  "owner_signature": {
+    "required": true,
+    "present": false,
+    "candidate_receipt_id": "G1-r20-20261221T0930Z",
+    "binding_tree_snapshot_sha256": "803d2ed1608d567544d1ff54b332c108074218d653fae3336601b459e55613a6",
+    "what_owner_signature_would_attest": "The owner accepts this G1 result for the named snapshot digest (all four bullets pass) and the recorded evidence, including the timestamped non-frozen worktree and the thin second-fixture limitation.",
+    "legal_clearance": false
+  }
+}

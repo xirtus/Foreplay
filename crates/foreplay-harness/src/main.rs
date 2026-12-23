@@ -5,6 +5,7 @@
 //! - `import-tscn <path>`: parses Godot 4 `.tscn` file, steps 60 ticks, and prints converted `.fscn` + Atlas summary.
 //! - `mcp-stdio`: line-delimited JSON-RPC 2.0 stdio server for LLM agents.
 //! - `project context SCENE [ID ...] [--details] [--links] | run-context EXHIBIT TICKS | capabilities | mcp-stdio`.
+//! - `template list | show ID | new DIR [ID]`: discover and copy editable Foreplay starters.
 //! - `hyper scorecard [ID] | inspect SCENE | smoke | mcp-stdio`: read-only Hyper trial tools.
 //! - `verify-all-gates`: comprehensive verification runner across Phases 1, 2, 5 & 6.
 
@@ -12,6 +13,8 @@ use foreplay_harness::{HarnessRpcServer, HarnessSession};
 use foreplay_ir::IrScene;
 use std::env;
 use std::io::{self, BufRead, Write};
+
+mod template;
 
 fn main() {
     let args: Vec<String> = env::args().collect();
@@ -57,9 +60,19 @@ fn main() {
                 session.tree.active_scene.nodes.len(),
                 session.tree.active_scene.connections.len()
             );
-            println!("--- .fscn ---\n{}", session.tree.active_scene.to_fscn_string());
+            println!(
+                "--- .fscn ---\n{}",
+                session.tree.active_scene.to_fscn_string()
+            );
             println!("--- Atlas Summary ---\n{atlas:?}");
         }
+        "template" => match template::run(&args[2..]) {
+            Ok(message) => println!("{message}"),
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        },
         "project" | "hyper" if args.len() != 3 || args[2] != "mcp-stdio" => {
             match foreplay_harness::hyper::cli(&args[2..]) {
                 Ok(value) => println!("{value}"),
@@ -87,7 +100,9 @@ fn main() {
                 } else {
                     HarnessRpcServer::handle_json(&mut session, trimmed)
                 };
-                if !resp.is_empty() && (writeln!(stdout, "{resp}").is_err() || stdout.flush().is_err()) {
+                if !resp.is_empty()
+                    && (writeln!(stdout, "{resp}").is_err() || stdout.flush().is_err())
+                {
                     break;
                 }
             }
@@ -126,7 +141,7 @@ fn main() {
         }
         other => {
             eprintln!(
-                "Unknown subcommand '{other}'. Valid options: status, import-tscn <path>, mcp-stdio, project, hyper, verify-all-gates"
+                "Unknown subcommand '{other}'. Valid options: status, import-tscn <path>, mcp-stdio, template, project, hyper, verify-all-gates"
             );
             std::process::exit(1);
         }

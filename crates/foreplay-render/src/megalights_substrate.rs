@@ -180,8 +180,7 @@ fn hash_u32(mut x: u32) -> u32 {
 #[inline]
 fn hash_cell_u01(cx: i32, cy: i32, level: u32, salt: u32) -> f32 {
     let h = hash_u32(
-        (cx as u32)
-            .wrapping_mul(7385_6093)
+        (cx as u32).wrapping_mul(7385_6093)
             ^ (cy as u32).wrapping_mul(1934_9663)
             ^ level.wrapping_mul(8349_2791)
             ^ salt.wrapping_mul(2654_435761),
@@ -398,7 +397,10 @@ impl MegaLightReservoir {
         random_u01: f32,
     ) -> bool {
         self.m_count = self.m_count.saturating_add(1);
-        if !ris_weight.is_finite() || ris_weight <= 0.0 || !target_pdf.is_finite() || target_pdf <= 0.0
+        if !ris_weight.is_finite()
+            || ris_weight <= 0.0
+            || !target_pdf.is_finite()
+            || target_pdf <= 0.0
         {
             return false;
         }
@@ -457,7 +459,10 @@ impl MegaLightReservoir {
             return false;
         };
         let conf = history_confidence.clamp(0.0, 1.0);
-        if other.m_count == 0 || conf <= 0.0 || !target_pdf_here.is_finite() || target_pdf_here <= 0.0
+        if other.m_count == 0
+            || conf <= 0.0
+            || !target_pdf_here.is_finite()
+            || target_pdf_here <= 0.0
         {
             return false;
         }
@@ -704,7 +709,11 @@ pub fn resolve_hybrid_visibility(
     HybridVisibilityResult {
         visibility: if occluded { 0.0 } else { 1.0 },
         tier: VisibilityTraceTier::HardwareRayTrace,
-        hit_distance_m: if occluded { light_distance_m * 0.5 } else { light_distance_m },
+        hit_distance_m: if occluded {
+            light_distance_m * 0.5
+        } else {
+            light_distance_m
+        },
     }
 }
 
@@ -856,8 +865,8 @@ impl MegaLightsTileComplexity {
     pub fn evaluate(input: TileComplexityInput) -> Self {
         let local_cost = input.culled_light_count as f32 + (input.area_light_count as f32) * 0.75;
         let tier_mult = 1.0 + (input.material_complexity_tier.min(3) as f32) * 0.25;
-        let trace_cost =
-            (input.ray_traces_dispatched as f32) * 0.5 + (input.screen_traces_accepted as f32) * 0.15;
+        let trace_cost = (input.ray_traces_dispatched as f32) * 0.5
+            + (input.screen_traces_accepted as f32) * 0.15;
         let spp_scale = (input.samples_per_pixel.max(1) as f32) * 0.25;
         let raw_sampling_cost = (local_cost * tier_mult + trace_cost) * spp_scale;
         let denom = input.max_sampling_cost.max(1e-3);
@@ -1023,7 +1032,11 @@ pub fn compute_rough_refraction_blur_mip(
     let path_cm = thickness_cm.max(0.0) / cos_t;
 
     let color_clamped = transmittance_color.clamp(Vec3::splat(1e-4), Vec3::ONE);
-    let sigma_per_cm = Vec3::new(-color_clamped.x.ln(), -color_clamped.y.ln(), -color_clamped.z.ln());
+    let sigma_per_cm = Vec3::new(
+        -color_clamped.x.ln(),
+        -color_clamped.y.ln(),
+        -color_clamped.z.ln(),
+    );
     let beer_lambert_transmittance = if thickness_cm <= 0.0 {
         Vec3::ONE
     } else {
@@ -1180,7 +1193,11 @@ pub fn evaluate_stochastic_glint_ndf(
     let p22_l1 = eval_level(lod1);
     let p22 = p22_l0 * (1.0 - lod_t) + p22_l1 * lod_t;
     let d_out = p22 * inv_cos4;
-    if d_out.is_finite() { d_out.max(0.0) } else { macro_d }
+    if d_out.is_finite() {
+        d_out.max(0.0)
+    } else {
+        macro_d
+    }
 }
 
 fn eval_slab_internal(
@@ -1212,10 +1229,13 @@ fn eval_slab_internal(
                 let e_spec = ggx_directional_albedo_rgb(0.0, roughness, f0);
                 e_spec + (Vec3::ONE - e_spec) * c * (1.0 - m)
             }
-            SubstrateSlabKind::ClearCoatSlab { roughness, ior, .. } => {
-                Vec3::splat(ggx_directional_albedo_scalar(0.0, roughness, ior_to_f0(ior)))
-            }
-            SubstrateSlabKind::SheenFuzzSlab { fuzz_color, roughness } => {
+            SubstrateSlabKind::ClearCoatSlab { roughness, ior, .. } => Vec3::splat(
+                ggx_directional_albedo_scalar(0.0, roughness, ior_to_f0(ior)),
+            ),
+            SubstrateSlabKind::SheenFuzzSlab {
+                fuzz_color,
+                roughness,
+            } => {
                 let r = roughness.clamp(MIN_FUZZ_ROUGHNESS, 1.0);
                 let e_fuzz = (0.35 + 0.65 * (1.0 - r * 0.5)).clamp(0.0, 1.0);
                 fuzz_color.clamp(Vec3::ZERO, Vec3::ONE) * e_fuzz
@@ -1237,10 +1257,15 @@ fn eval_slab_internal(
                 film_thickness_nm,
                 film_ior,
                 ..
-            } => evaluate_thin_film_iridescence_rgb(film_thickness_nm, film_ior, 0.0, Vec3::splat(0.04)),
-            SubstrateSlabKind::RoughRefractionGlass { roughness, ior, .. } => {
-                Vec3::splat(ggx_directional_albedo_scalar(0.0, roughness, ior_to_f0(ior)))
-            }
+            } => evaluate_thin_film_iridescence_rgb(
+                film_thickness_nm,
+                film_ior,
+                0.0,
+                Vec3::splat(0.04),
+            ),
+            SubstrateSlabKind::RoughRefractionGlass { roughness, ior, .. } => Vec3::splat(
+                ggx_directional_albedo_scalar(0.0, roughness, ior_to_f0(ior)),
+            ),
             SubstrateSlabKind::StochasticMicrofacetGlint {
                 micro_roughness, ..
             } => Vec3::splat(ggx_directional_albedo_scalar(0.0, micro_roughness, 0.04)),
@@ -1281,7 +1306,8 @@ fn eval_slab_internal(
             let diff_color = albedo * (1.0 - m);
             let diff_brdf = (Vec3::ONE - e_spec) * diff_color / PI;
 
-            let dir_refl = (e_spec + (Vec3::ONE - e_spec) * diff_color).clamp(Vec3::ZERO, Vec3::ONE);
+            let dir_refl =
+                (e_spec + (Vec3::ONE - e_spec) * diff_color).clamp(Vec3::ZERO, Vec3::ONE);
             SlabEvalInternal {
                 brdf_cos: (spec_brdf + diff_brdf) * nol,
                 directional_reflectance: dir_refl,
@@ -1367,7 +1393,8 @@ fn eval_slab_internal(
 
             // Chromatic subsurface forward scatter / Burley diffusion bleed weighted by dermis MFP.
             let mfp_norm = (mfp / 4.0).clamp(Vec3::ZERO, Vec3::ONE);
-            let sss_wrap = ((nol + 0.35 * mfp_norm) / (Vec3::ONE + 0.35 * mfp_norm)).clamp(Vec3::ZERO, Vec3::ONE);
+            let sss_wrap = ((nol + 0.35 * mfp_norm) / (Vec3::ONE + 0.35 * mfp_norm))
+                .clamp(Vec3::ZERO, Vec3::ONE);
             let diff_contrib = (1.0 - e_spec) * albedo * (sss_wrap / PI);
 
             let dir_refl = (Vec3::splat(e_spec) + Vec3::splat(1.0 - e_spec) * albedo)
@@ -1439,8 +1466,8 @@ fn eval_slab_internal(
                     fov_y_radians: 1.0,
                 },
             );
-            let transmittance =
-                (Vec3::splat(1.0 - e_glass) * blur.beer_lambert_transmittance).clamp(Vec3::ZERO, Vec3::ONE);
+            let transmittance = (Vec3::splat(1.0 - e_glass) * blur.beer_lambert_transmittance)
+                .clamp(Vec3::ZERO, Vec3::ONE);
 
             SlabEvalInternal {
                 brdf_cos: spec_brdf * nol,
@@ -1562,7 +1589,15 @@ impl SubstrateMaterialGraph {
         let unit_n = safe_normalize(n, Vec3::Y);
         let unit_v = safe_normalize(v, unit_n);
         let unit_l = safe_normalize(l, unit_n);
-        let res = eval_operator_internal(&self.slabs, &self.root, unit_n, unit_v, unit_l, uv, uv_footprint);
+        let res = eval_operator_internal(
+            &self.slabs,
+            &self.root,
+            unit_n,
+            unit_v,
+            unit_l,
+            uv,
+            uv_footprint,
+        );
         let total_energy = res.directional_reflectance + res.transmittance;
         SubstrateBsdfEval {
             reflected_radiance_over_li: res.brdf_cos.max(Vec3::ZERO),
@@ -1596,12 +1631,8 @@ impl SubstrateMaterialGraph {
         let mut pruned_count = 0_usize;
         let mut merged_count = 0_usize;
 
-        let mut root = simplify_pass_once(
-            &self.root,
-            &mut slabs,
-            &mut pruned_count,
-            &mut merged_count,
-        );
+        let mut root =
+            simplify_pass_once(&self.root, &mut slabs, &mut pruned_count, &mut merged_count);
 
         // Repeat until fixed point for cascaded zero-weight / adjacent HorizontalMix trees.
         loop {
@@ -1616,8 +1647,12 @@ impl SubstrateMaterialGraph {
         // Enforce `target_max_slabs` budget by collapsing lowest-impact mixes/layers.
         let mut active = collect_active_slab_indices(&root);
         while active.len() > target_max_slabs {
-            if !collapse_one_budget_node(&mut root, &mut slabs, &mut merged_count, &mut pruned_count)
-            {
+            if !collapse_one_budget_node(
+                &mut root,
+                &mut slabs,
+                &mut merged_count,
+                &mut pruned_count,
+            ) {
                 break;
             }
             root = simplify_pass_once(&root, &mut slabs, &mut pruned_count, &mut merged_count);
@@ -1685,7 +1720,8 @@ fn simplify_pass_once(
                     *merged += 1;
                     return SubstrateOperator::Slab(*ia);
                 }
-                if let (Some(slab_a), Some(slab_b)) = (slabs.get(*ia).copied(), slabs.get(*ib).copied())
+                if let (Some(slab_a), Some(slab_b)) =
+                    (slabs.get(*ia).copied(), slabs.get(*ib).copied())
                     && let Some(blended) = try_blend_compatible_slabs(&slab_a, &slab_b, w)
                 {
                     let new_idx = slabs.len();
@@ -1841,12 +1877,15 @@ fn collapse_one_budget_node(
             if let (SubstrateOperator::Slab(ia), SubstrateOperator::Slab(ib)) =
                 (a.as_ref(), b.as_ref())
             {
-                let sa = slabs.get(*ia).copied().unwrap_or(SubstrateSlabKind::StandardDfgPbr {
-                    base_color: Vec3::splat(0.5),
-                    metallic: 0.0,
-                    roughness: 0.5,
-                    specular_f0: 0.04,
-                });
+                let sa = slabs
+                    .get(*ia)
+                    .copied()
+                    .unwrap_or(SubstrateSlabKind::StandardDfgPbr {
+                        base_color: Vec3::splat(0.5),
+                        metallic: 0.0,
+                        roughness: 0.5,
+                        specular_f0: 0.04,
+                    });
                 let sb = slabs.get(*ib).copied().unwrap_or(sa);
                 let pbr_a = approximate_slab_as_pbr(&sa);
                 let pbr_b = approximate_slab_as_pbr(&sb);
@@ -1872,15 +1911,20 @@ fn collapse_one_budget_node(
             if let (SubstrateOperator::Slab(it), SubstrateOperator::Slab(ib)) =
                 (top.as_ref(), bottom.as_ref())
             {
-                let top_slab = slabs.get(*it).copied().unwrap_or(SubstrateSlabKind::StandardDfgPbr {
-                    base_color: Vec3::splat(0.5),
-                    metallic: 0.0,
-                    roughness: 0.5,
-                    specular_f0: 0.04,
-                });
+                let top_slab =
+                    slabs
+                        .get(*it)
+                        .copied()
+                        .unwrap_or(SubstrateSlabKind::StandardDfgPbr {
+                            base_color: Vec3::splat(0.5),
+                            metallic: 0.0,
+                            roughness: 0.5,
+                            specular_f0: 0.04,
+                        });
                 let bot_slab = slabs.get(*ib).copied().unwrap_or(top_slab);
                 // Bake top layer Fresnel/medium attenuation into a single approximated PBR closure.
-                let t_eval = eval_slab_internal(&top_slab, Vec3::Y, Vec3::Y, Vec3::Y, Vec2::ZERO, 0.01);
+                let t_eval =
+                    eval_slab_internal(&top_slab, Vec3::Y, Vec3::Y, Vec3::Y, Vec2::ZERO, 0.01);
                 let atten = t_eval.transmittance;
                 let bot_pbr = approximate_slab_as_pbr(&bot_slab);
                 let baked = match bot_pbr {
@@ -1897,10 +1941,12 @@ fn collapse_one_budget_node(
                             _ => roughness,
                         };
                         SubstrateSlabKind::StandardDfgPbr {
-                            base_color: (base_color * atten + t_eval.directional_reflectance * 0.25)
+                            base_color: (base_color * atten
+                                + t_eval.directional_reflectance * 0.25)
                                 .clamp(Vec3::ZERO, Vec3::ONE),
                             metallic,
-                            roughness: (roughness * 0.7 + top_r * 0.3).clamp(MIN_GGX_ROUGHNESS, 1.0),
+                            roughness: (roughness * 0.7 + top_r * 0.3)
+                                .clamp(MIN_GGX_ROUGHNESS, 1.0),
                             specular_f0: specular_f0.max(t_eval.directional_reflectance.x.min(0.2)),
                         }
                     }
@@ -2503,11 +2549,17 @@ mod tests {
     struct LcgRng(u64);
     impl LcgRng {
         fn next_u01(&mut self) -> f32 {
-            self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
             (((self.0 >> 32) & 0x00ff_ffff) as f32) / 16_777_216.0
         }
         fn next_usize(&mut self, len: usize) -> usize {
-            self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
             ((self.0 >> 32) as usize) % len
         }
     }
@@ -2663,7 +2715,10 @@ mod tests {
 
         assert!((conf_steady - 1.0).abs() < 1e-6);
         assert_eq!(res_steady.selected_light, Some(0));
-        assert_eq!(res_steady.m_count, 12, "steady light must keep 100% history");
+        assert_eq!(
+            res_steady.m_count, 12,
+            "steady light must keep 100% history"
+        );
 
         assert!(conf_changing < 0.05);
         assert!(
@@ -2745,8 +2800,14 @@ mod tests {
         // Dark foreground pixel right next to bright background must NOT leak bright radiance.
         let fg_edge = denoised[4 + 1].x;
         let bg_edge = denoised[4 + 2].x;
-        assert!(fg_edge < 0.7, "foreground edge leaked bright background: {fg_edge}");
-        assert!(bg_edge > 9.5, "background edge dimmed by foreground: {bg_edge}");
+        assert!(
+            fg_edge < 0.7,
+            "foreground edge leaked bright background: {fg_edge}"
+        );
+        assert!(
+            bg_edge > 9.5,
+            "background edge dimmed by foreground: {bg_edge}"
+        );
 
         // Flat 3x3 noisy patch must smooth closer to mean 1.0.
         let mut flat = Vec::with_capacity(9);
@@ -2760,7 +2821,8 @@ mod tests {
                 temporal_variance: 1.0,
             });
         }
-        let flat_out = denoise_megalights_bilateral_3x3(&flat, 3, 3, BilateralDenoiserParams::default());
+        let flat_out =
+            denoise_megalights_bilateral_3x3(&flat, 3, 3, BilateralDenoiserParams::default());
         assert!((flat_out[4].x - 1.0).abs() < (flat[4].lighting.x - 1.0).abs());
     }
 
@@ -2789,8 +2851,14 @@ mod tests {
 
         assert!(heavy.raw_sampling_cost > cheap.raw_sampling_cost * 5.0);
         assert!(heavy.normalized_cost > cheap.normalized_cost);
-        assert!(cheap.heatmap_rgba[2] > cheap.heatmap_rgba[0], "low cost must be cool blue");
-        assert!(heavy.heatmap_rgba[0] > heavy.heatmap_rgba[2], "high cost must be hot red");
+        assert!(
+            cheap.heatmap_rgba[2] > cheap.heatmap_rgba[0],
+            "low cost must be cool blue"
+        );
+        assert!(
+            heavy.heatmap_rgba[0] > heavy.heatmap_rgba[2],
+            "high cost must be hot red"
+        );
     }
 
     #[test]
@@ -2963,27 +3031,12 @@ mod tests {
             viewport_height_px: 1080.0,
             fov_y_radians: 1.0,
         };
-        let thin = compute_rough_refraction_blur_mip(
-            Vec3::new(0.85, 0.45, 0.20),
-            0.35,
-            1.5,
-            0.5,
-            view,
-        );
-        let thick = compute_rough_refraction_blur_mip(
-            Vec3::new(0.85, 0.45, 0.20),
-            0.35,
-            1.5,
-            3.0,
-            view,
-        );
-        let rougher = compute_rough_refraction_blur_mip(
-            Vec3::new(0.85, 0.45, 0.20),
-            0.80,
-            1.5,
-            3.0,
-            view,
-        );
+        let thin =
+            compute_rough_refraction_blur_mip(Vec3::new(0.85, 0.45, 0.20), 0.35, 1.5, 0.5, view);
+        let thick =
+            compute_rough_refraction_blur_mip(Vec3::new(0.85, 0.45, 0.20), 0.35, 1.5, 3.0, view);
+        let rougher =
+            compute_rough_refraction_blur_mip(Vec3::new(0.85, 0.45, 0.20), 0.80, 1.5, 3.0, view);
 
         assert!(thick.beer_lambert_transmittance.x < thin.beer_lambert_transmittance.x);
         assert!(thick.beer_lambert_transmittance.z < thick.beer_lambert_transmittance.x);
@@ -3026,11 +3079,16 @@ mod tests {
         }
         let min_c = close_vals.iter().copied().fold(f32::INFINITY, f32::min);
         let max_c = close_vals.iter().copied().fold(0.0_f32, f32::max);
-        assert!(max_c > min_c, "close-range glints should vary stochastically across cells");
+        assert!(
+            max_c > min_c,
+            "close-range glints should vary stochastically across cells"
+        );
 
         // Coarse far-field footprint converges smoothly to deterministic macro NDF without moiré.
-        let far_a = evaluate_stochastic_glint_ndf(local_h, Vec2::new(0.11, 0.23), 0.6, 8.0, 0.06, 0.35);
-        let far_b = evaluate_stochastic_glint_ndf(local_h, Vec2::new(0.77, 0.61), 0.6, 8.0, 0.06, 0.35);
+        let far_a =
+            evaluate_stochastic_glint_ndf(local_h, Vec2::new(0.11, 0.23), 0.6, 8.0, 0.06, 0.35);
+        let far_b =
+            evaluate_stochastic_glint_ndf(local_h, Vec2::new(0.77, 0.61), 0.6, 8.0, 0.06, 0.35);
         assert!(far_a.is_finite() && far_a > 0.0);
         assert!(
             (far_a - far_b).abs() / far_a.max(1e-4) < 0.02,
@@ -3100,8 +3158,14 @@ mod tests {
         );
 
         let full_compiled = graph.compile_and_simplify(6);
-        assert!(full_compiled.simplified_branch_count >= 1, "zero-weight ThinFilm branch must prune");
-        assert!(full_compiled.merged_slab_count >= 1, "adjacent PBR HorizontalMix must merge");
+        assert!(
+            full_compiled.simplified_branch_count >= 1,
+            "zero-weight ThinFilm branch must prune"
+        );
+        assert!(
+            full_compiled.merged_slab_count >= 1,
+            "adjacent PBR HorizontalMix must merge"
+        );
         assert!(full_compiled.slabs.len() <= 4);
         assert_eq!(full_compiled.tier, SubstrateMaterialTier::ComplexSpecial);
         assert_eq!(full_compiled.packed_slabs.len(), full_compiled.slabs.len());
