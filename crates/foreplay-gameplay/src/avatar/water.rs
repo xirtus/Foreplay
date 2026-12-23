@@ -142,7 +142,13 @@ impl Avatar {
             && pr.jump
             && let Some(dir) = inp.mv.try_normalize()
         {
-            let p = xz(self.pos) + dir * (tu.radius + 0.5);
+            // Onto something level, or it slides straight back in.
+            let near = xz(self.pos) + dir * (tu.radius + 0.5);
+            let p = [0.0, 0.35, 0.7]
+                .map(|on| near + dir * on)
+                .into_iter()
+                .find(|p| world.normal(p.x, p.y).y > 0.8)
+                .unwrap_or(near);
             let top = world.ground_below(Vec3::new(p.x, ws.height + 1.3, p.y));
             if top > ws.height - 0.3
                 && top < ws.height + 1.3

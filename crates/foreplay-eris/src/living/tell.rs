@@ -64,6 +64,90 @@ impl World {
                 "{who} came to town on the bus with {} and no place to stay",
                 dollars(self.who(e.who).money.min(99_999) / 100 * 100)
             ),
+            RentRaised if e.other.is_some() => {
+                format!("{other} put {who}'s rent up to {} a week", dollars(n))
+            }
+            RentRaised => format!("{who}'s rent went up to {} a week", dollars(n)),
+            BoughtHouse => format!("{who} bought {} for {}", the, dollars(n)),
+            BoughtToLet => format!("{who} bought {} for {}, to let the rooms", the, dollars(n)),
+            Foreclosed => format!(
+                "{who} could not pay the mortgage, and the bank took {}",
+                the
+            ),
+            WentUnder => format!(
+                "{who} could not pay the {} of rent for {}, and it went out of business",
+                dollars(n),
+                the
+            ),
+            Quit => format!("{who} quit {at}"),
+            NotYet => format!(
+                "{who} said not yet when {other} spoke of {}",
+                match n {
+                    2 => "moving in together",
+                    3 => "getting married",
+                    4 => "having a child",
+                    _ => "meeting again",
+                }
+            ),
+            TookStudio => format!("{who} rented {the} to make {}", idea(n)),
+            GaveUp if n >= 100 => format!(
+                "{who} could not pay for the studio any more and gave up on {}",
+                idea(n)
+            ),
+            GaveUp => format!("{who} lost heart and gave up on {}", idea(n)),
+            Finished => match n / 100 {
+                2 => format!(
+                    "{who} finished {}, and people came from far away for it",
+                    idea(n)
+                ),
+                1 => format!("{who} finished {}, and a few people liked it", idea(n)),
+                _ => format!("{who} finished {}, and nobody came", idea(n)),
+            },
+            LeftTown => format!("{who} took the bus out of town to look for work"),
+            CameToStudy => format!("{who} came to study {at}"),
+            Graduated => format!("{who} finished {at} as a {}", Trade::ALL[n as usize].name()),
+            FellInLove => format!("{who} fell in love with {other} {at}"),
+            TurnedDown => format!("{who} turned {other} down {at}"),
+            Dating => format!("{who} asked {other} out {at}, and {other} said yes"),
+            FirstKiss => format!("{who} and {other} kissed for the first time {at}"),
+            StoodUp => {
+                let kept = match n {
+                    1 => ", who was in jail",
+                    2 => ", who was in the clinic",
+                    3 => ", who had fallen asleep",
+                    4 => ", who had to work",
+                    _ => ", who never came",
+                };
+                format!("{who} waited {at} for {other}{kept}")
+            }
+            Argued => format!("{who} and {other} argued about {}", rows(n)),
+            MadeUp => format!("{who} and {other} made up"),
+            BrokeUp if n % 100 == 5 => {
+                format!("{who} left {other}: there was somebody else{}", moved(n))
+            }
+            BrokeUp => format!(
+                "{who} and {other} broke up over {}{}",
+                rows(n % 100),
+                moved(n)
+            ),
+            MovedIn => format!("{who} moved in with {other}"),
+            Married => format!("{who} and {other} got married {at}"),
+            Expecting => format!("{who} and {other} are expecting a child"),
+            ChildBorn => {
+                let kid = self.kids.get(n as usize).map_or("", |k| k.name.as_str());
+                match e.other {
+                    Some(_) => format!("{who} and {other} had a child, {kid}"),
+                    None => format!("{who} had a child, {kid}"),
+                }
+            }
+            GrewUp => format!("{who} turned eighteen"),
+            Buried if n == 0 => format!("{who} was buried, and nobody came"),
+            Buried => format!("{who} was buried {at}, with {n} there to say goodbye"),
+            Inherited => format!("{who} inherited {} from {other}", dollars(n)),
+            Adopted => {
+                let kid = self.kids.get(n as usize).map_or("", |k| k.name.as_str());
+                format!("{who} took in {kid}, the child of {other}")
+            }
             Hired => format!(
                 "{who} got work as a {} {at}",
                 [
@@ -88,6 +172,7 @@ impl World {
                 format!("{who} asked for work {at}, but {other} can't stand them and said no")
             }
             Fired => format!("{who} was fired from {the} for not turning up"),
+            LaidOff if n == 2 => format!("{who} lost the job {at}: it went out of business"),
             LaidOff if n == 1 => {
                 format!("{who} lost the job {at}: orders were down and somebody had to go")
             }
@@ -194,6 +279,7 @@ impl World {
                 Some(_) => format!("{who} died of what {other} did"),
                 None if n == 1 => format!("{who} died of hunger"),
                 None if n == 2 => format!("{who} died of illness"),
+                None if n == 3 => format!("{who} died of old age"),
                 None => format!("{who} died of the wounds"),
             },
             SoldCar => format!("{who} sold the car for {}", dollars(n)),
@@ -324,6 +410,18 @@ impl World {
             Act::Soup => ("get soup", "having soup".into()),
             Act::Bar => ("have a drink", "having a drink".into()),
             Act::Visit(f) => ("visit a friend", format!("visiting {}", self.name(f))),
+            Act::Date(o) => (
+                "meet the one they love",
+                format!("out with {}", self.name(o)),
+            ),
+            Act::Mourn(o) => ("say goodbye", format!("at the funeral of {}", self.name(o))),
+            Act::Make => {
+                let what = self
+                    .project(id)
+                    .map_or("something", |p| idea(i64::from(p.idea)));
+                ("work on their idea", format!("making {what}"))
+            }
+            Act::Study => ("go to class", "in class".into()),
             Act::Park => ("sit outside", "sitting outside".into()),
             Act::Fish => ("fish", "fishing".into()),
             Act::Steal => ("steal food", "stealing food".into()),
@@ -386,6 +484,29 @@ impl World {
             })
             .collect()
     }
+}
+
+fn idea(n: i64) -> &'static str {
+    crate::living::spaces::IDEAS[n as usize % 100 % crate::living::spaces::IDEAS.len()]
+}
+
+/// What a couple argues about.
+fn rows(n: i64) -> &'static str {
+    match n {
+        1 => "money",
+        2 => "drink",
+        3 => "never having time for each other",
+        5 => "somebody else",
+        6 => "trouble with the law",
+        7 => "a date that one of them missed",
+        9 => "how it had become",
+        8 => "who does the work at home",
+        _ => "nothing much",
+    }
+}
+
+fn moved(n: i64) -> &'static str {
+    if n >= 100 { ", and moved out" } else { "" }
 }
 
 fn days(tenths: i64) -> String {

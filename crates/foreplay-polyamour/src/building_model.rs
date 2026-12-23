@@ -131,6 +131,8 @@ pub struct BuildingModel {
     pub pieces: Vec<ModelPiece>,
     pub storeys: Vec<Storey>,
     pub contacts: Vec<Contact>,
+    /// True once [`BuildingModel::never_flat`] has taken the ruler out of it.
+    pub bent: bool,
     /// Colour set, load flag and storey given to the pieces placed next.
     pub tint: f32,
     pub bears: bool,
@@ -244,6 +246,7 @@ impl BuildingModel {
 
     /// Adds another model, turned about the vertical and moved. Its storeys come after ours.
     pub fn append(&mut self, other: &Self, at: DVec3, yaw: f64) {
+        self.bent |= other.bent;
         let turn = DMat3::from_rotation_y(yaw);
         let (shapes, pieces) = (self.shapes.len() as u32, self.pieces.len() as u32);
         let storeys = self.storeys.len() as u16;

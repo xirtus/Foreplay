@@ -324,6 +324,10 @@ impl Vehicle {
         car.shell = Some(Box::new(Shell::new(pattern)));
         if car.ride.is_none() {
             car.take_weight();
+            let own = car.shell.as_ref().map(|s| s.corners());
+            for (c, o) in car.corners.iter_mut().zip(own.into_iter().flatten()) {
+                c.rim_m = o.rim.clamp(0.4 * o.tyre, 0.85 * o.tyre);
+            }
         }
         car
     }
@@ -337,6 +341,7 @@ impl Vehicle {
         self.heft = super::Heft {
             center: b.middle.with_x(0.0),
             turns: b.inertia.inverse(),
+            unsprung: b.unsprung.map(|u| u.max(10.0)),
             front: ((b.middle.z - r) / (f - r).max(0.5)).clamp(0.2, 0.8),
         };
     }

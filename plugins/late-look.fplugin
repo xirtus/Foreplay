@@ -1,0 +1,31 @@
+{
+  "id": "late-look",
+  "name": "Late look",
+  "category": "render",
+  "summary": "The GPU's last step turns each finished frame to the newest mouse sample, so the picture answers the mouse in milliseconds instead of a whole frame.",
+  "status": "shipping",
+  "crate": "foreplay-showcase",
+  "paths": [
+    "crates/foreplay-showcase/src/late_look.rs",
+    "crates/foreplay-showcase/src/late_look",
+    "crates/foreplay-showcase/src/shaders/late_look.wgsl"
+  ],
+  "entry": [
+    "LateLook",
+    "LateView",
+    "LateMouse"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [
+    "island-renderer"
+  ],
+  "tags": [
+    "render",
+    "input"
+  ],
+  "license": "GPL-3.0-only",
+  "docs": [],
+  "repo": "",
+  "notes": "Vulkan only. A host turns it on with HostSession::late_look, passes HostSession::late_pointer and keeps writing the input page; elsewhere the frame is shown as drawn."
+}

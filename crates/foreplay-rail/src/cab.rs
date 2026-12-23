@@ -13,6 +13,8 @@ pub const FLOOR: f32 = 1.46;
 /// Back of the boiler.
 const BACK: f32 = 9.24;
 const SIDE: f32 = 1.42;
+const LINING: Finish = finish(Kind::Wood, 0.215, 0.088, 0.034);
+const CREAM: Finish = finish(Kind::Enamel, 0.62, 0.54, 0.38);
 
 /// Height of the roof across the engine.
 fn roof(x: f32) -> f32 {
@@ -27,6 +29,8 @@ pub fn house(m: &mut Model) {
     ], 0.07).iter().rev().copied().collect::<Vec<_>>();
     m.pair("cab side", plate_x(&side, &[], SIDE - 0.008, SIDE, 0.001), BROWN);
     let lines = filleted(&[o(10.40, 1.36), o(9.02, 1.36), o(9.02, 2.30), o(10.40, 2.30)], 0.04).iter().rev().copied().collect::<Vec<_>>();
+    // boarded inside with teak
+    m.pair("cab lining", plate_x(&side, &[], SIDE - 0.021, SIDE - 0.011, 0.001), LINING);
     m.pair("cab line", stripe(&lines, SIDE + 0.0006, 0.013, true), LINE);
     let lines = filleted(&[o(9.02, 2.40), o(9.02, 3.50), o(9.68, 3.52), o(9.55, 3.18), o(9.52, 2.70), o(9.60, 2.42)], 0.04).iter().rev().copied().collect::<Vec<_>>();
     m.pair("cab line", stripe(&lines, SIDE + 0.0006, 0.013, true), LINE);
@@ -44,6 +48,7 @@ pub fn house(m: &mut Model) {
     let eye = 0.185;
     let (wx, wy) = (1.10, 3.06);
     m.put("cab front", plate(&f, &[oval(Vec2::new(wx, wy), eye, eye, 40), oval(Vec2::new(-wx, wy), eye, eye, 40)], 0.008, 0.0).moved(at(0.0, 0.0, 8.96)), BROWN);
+    m.put("cab front lining", plate(&f, &[oval(Vec2::new(wx, wy), eye + 0.004, eye + 0.004, 40), oval(Vec2::new(-wx, wy), eye + 0.004, eye + 0.004, 40)], 0.008, 0.0).moved(at(0.0, 0.0, 8.971)), LINING);
     for s in [-1.0f32, 1.0] {
         let c = at(s * wx, wy, 8.96);
         m.put("window ring", turned(c + v(0.0, 0.0, -0.022), Vec3::Z, &[[0.0, eye - 0.022], [0.0, eye + 0.020], [0.030, eye + 0.024], [0.040, eye + 0.030], [0.052, eye + 0.018], [0.056, eye - 0.010], [0.052, eye - 0.022], [0.0, eye - 0.022]], 48), of::BRASS);
@@ -54,6 +59,13 @@ pub fn house(m: &mut Model) {
     // roof: one curved sheet over ribs, gutter along the eaves, sliding vent
     let (r0, r1) = (8.72, 11.62);
     m.put("cab roof", Mesh::grid(40, 6, |a, b| { let x = -1.56 + 3.12 * a; at(x, roof(x), r0 + (r1 - r0) * b) }).flipped().thick(0.007), BROWN);
+    // cream under the roof, which throws the light back down
+    m.put("cab ceiling", Mesh::grid(40, 6, |a, b| { let x = -1.50 + 3.0 * a; at(x, roof(x) - 0.012, 8.99 + (r1 - 9.06) * b) }).flipped().thick(0.003), CREAM);
+    // an oil lamp hung from it
+    let l = at(0.0, roof(0.0) - 0.05, 9.95);
+    m.put("cab lamp", turned(l, Vec3::NEG_Y, &[[0.0, 0.0], [0.0, 0.012], [0.05, 0.012], [0.07, 0.075], [0.085, 0.078], [0.085, 0.070], [0.075, 0.0]], 28), of::BRASS);
+    m.put("cab lamp flame", turned_smooth(l - v(0.0, 0.15, 0.0), Vec3::Y, &[[0.0, 0.0], [0.014, 0.018], [0.036, 0.012], [0.062, 0.0]], 10, 14), finish(Kind::Glow, 40.0, 22.0, 9.0));
+    m.put("cab lamp glass", turned(l - v(0.0, 0.185, 0.0), Vec3::Y, &[[0.0, 0.0], [0.0, 0.030], [0.03, 0.044], [0.06, 0.040], [0.105, 0.030]], 28).thick(0.0015), of::CRYSTAL);
     for u in [r0 + 0.02, 9.6, 10.5, r1 - 0.03] {
         let l: Vec<Vec3> = (0..=40).map(|i| { let x = -1.55 + 3.10 * i as f32 / 40.0; at(x, roof(x) - 0.026, u) }).collect();
         m.put("roof rib", Mesh::sweep(&l, &rect(Vec2::new(-0.018, -0.022), Vec2::new(0.018, 0.022), 0.0), true, false, |_| Vec3::Y, |_| 1.0), BROWN);
@@ -130,6 +142,10 @@ pub fn backhead(m: &mut Model) {
     };
     let rows: Vec<Vec<Vec3>> = [(1.0, 8.90), (1.0, 9.17), (0.985, 9.21), (0.955, 9.235), (0.91, BACK), (0.6, BACK), (0.3, BACK), (0.0, BACK)].map(|(k, u)| ring(k, u)).to_vec();
     m.put("backhead", Mesh::grid(7, 72, |a, b| rows[(a * 7.0).round() as usize][(b * 72.0).round() as usize % 72]), dark);
+    // collar that closes the front sheet round the boiler, with a brass edge
+    let (near, far) = (ring(0.99, 8.985), ring(1.20, 8.985));
+    m.put("boiler collar", Mesh::grid(1, 72, |a, b| (if a < 0.5 { &near } else { &far })[(b * 72.0).round() as usize % 72]).thick(0.005), dark);
+    m.put("boiler collar bead", Mesh::tube(&far, 0.009, 8), of::BRASS);
     let stays = (0..9).flat_map(|j| (0..7).map(move |i| (i, j))).filter(|(i, j)| !((2..5).contains(i) && (3..7).contains(j))).map(|(i, j)| onto(at(-0.56 + i as f32 * 0.187, 1.62 + j as f32 * 0.17, BACK), -Vec3::Z));
     m.many("rivet", rivet(0.013), dark, stays);
     // fire hole: glow, ring, two sliding doors half open on their rails
