@@ -133,7 +133,7 @@ pub struct PelvicAnatomy {
     /// The pubic landmark this layer was grown around (midpoint of the two
     /// pubis tails). Carried on the layer so a body wrap can move the
     /// landmark with the skin it was fitted to instead of leaving it on the
-    /// unwrapped skeleton.
+    /// unwrapped skeleton (pose-coupling 51efdd44).
     y_pubis: f32,
     z_pubis: f32,
 }
@@ -320,7 +320,6 @@ impl PelvicAnatomy {
         height: f32,
         state: PelvicState,
     ) -> Option<Self> {
-        let state = state.clamped();
         let h = height.max(0.5);
         // Pubic symphysis height: midpoint of the two pubis tail points.
         let bone = |name: &str| {
@@ -333,14 +332,14 @@ impl PelvicAnatomy {
         let y_pubis = 0.5 * (pl.tail[1] + pr.tail[1]);
         let y_pubis = if y_pubis > 0.0 { y_pubis } else { 0.506 * h };
         let z_pubis = 0.5 * (pl.tail[2] + pr.tail[2]);
-        Self::build_with_state_at(body, anatomy, recipe, height, state, y_pubis, z_pubis)
+        Self::try_build_with_state_at(body, anatomy, recipe, height, state, y_pubis, z_pubis)
     }
 
     /// Grow the layer around an explicit pubic landmark. A wrapped body has
     /// a new skin position for that landmark while its skeleton is still the
-    /// unwrapped one; [`crate::Person::add_rest_offsets`] carries the
-    /// landmark across so the rebuilt layer follows the skin.
-    pub(crate) fn build_with_state_at(
+    /// unwrapped one; `Person::add_rest_offsets` carries the landmark across
+    /// so the rebuilt layer follows the skin (pose-coupling 51efdd44).
+    pub(crate) fn try_build_with_state_at(
         body: &foreplay_anatomy::rigged::GennyBody,
         _anatomy: &AnatomyAsset,
         recipe: &PersonRecipe,
@@ -639,7 +638,7 @@ impl PelvicAnatomy {
     fn female(
         verts: &[[f32; 3]],
         tris: &[[u32; 3]],
-        y_pubis: f32,
+        mut y_pubis: f32,
         z_pubis: f32,
         h: f32,
         recipe: &PersonRecipe,
@@ -697,6 +696,23 @@ impl PelvicAnatomy {
             );
             return None;
         }
+        // A wrapped crotch gap raises y_bot (e.g. Vicky after keep_head wrap:
+        // the sampled window becomes 0.9146..0.9524 while the pubis-anchored
+        // aperture ellipse sits at 0.8627). Re-register the pubic landmark up
+        // so the aperture ellipse fits the sampled grid with a margin. Normal
+        // bodies keep the exact pass-12 placement because the ellipse is
+        // already inside; only wrapped/moved landmarks shift.
+        let ap_ry0 = 0.001995 * h;
+        let ap_cy_now =
+            y_pubis + foreplay_anatomy::pelvic_system::FEMALE_CANAL_INTRO_OFFSET_Y * h;
+        let min_cy = y_bot + ap_ry0 + 0.0008 * h;
+        let max_cy = y_top - ap_ry0 - 0.0008 * h;
+        if ap_cy_now < min_cy {
+            y_pubis += min_cy - ap_cy_now;
+        } else if ap_cy_now > max_cy {
+            y_pubis -= ap_cy_now - max_cy;
+        }
+
         let mut layer = Layer::new();
         let mut index = vec![0u32; NX * NY];
         for j in 0..NY {

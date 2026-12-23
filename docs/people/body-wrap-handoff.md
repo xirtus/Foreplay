@@ -12,12 +12,12 @@
   keep_head's whole-head move/grow is the suspect. The recorded 99.21–99.43 % is
   unreproducible at its own commit (bisect e1776f3d, Vicky RMS 1.224 vs 0.862 mm).
   Absolute facial height +1.75…+8.5 mm (wrap on).
-- Wrap post-rebuild panic fixed: after ~3 passes the wrapped crotch leaves the
-  pubis-anchored height-field window (Vicky 1960/19481 samples miss). `rebuild_pelvic`
-  keeps the previous bind-anchored layer (Vicky/Mandy), does not panic; fit candidates
-  get an empty layer only transiently. Pose-coupling 51efdd44 (pubic landmark carried
-  through wrap) is the intended reconciliation.
-- James is the last-verified wrap from the previous keep_head run (options file has only
-  passes=8; flags print `?`) because the relaunch's scratch files vanished again.
+- Wrap post-rebuild panic fixed, and the introitus is retained after the wrap:
+  `add_rest_offsets` carries the pubic landmark by the mean anchor wrap displacement
+  (pose-coupling 51efdd44), and female() re-registers y_pubis when the aperture ellipse
+  falls outside the (raised-y_bot) sampled window. pelvic_verts Vicky 19679, Mandy
+  19667, Nicole 19655, men 1876 (was 19481 = 121x161 with no hole for Vicky/Mandy).
+  Rebuild falls back to the previous layer only if even the shifted build fails;
+  body_wrap_check flags an empty (0-vertex) layer.
 - New blocker: crotch resurfacing (corrected genital targets 10–79 mm inside current body).
 - Details & exact commands: body-wrap-baseline.md, body-wrap-gate.md/json.

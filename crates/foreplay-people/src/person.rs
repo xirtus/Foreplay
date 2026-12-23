@@ -829,7 +829,7 @@ impl Person {
     /// the neutral layer exactly. Call `mesh` afterwards as usual.
     pub fn set_pelvic_state(&mut self, state: PelvicState) {
         let lm = self.pelvic.pubic_landmark();
-        if let Some(p) = PelvicAnatomy::build_with_state_at(
+        if let Some(p) = PelvicAnatomy::try_build_with_state_at(
             &self.body,
             &self.anatomy,
             &self.recipe,
@@ -853,7 +853,7 @@ impl Person {
         // A wrapped crotch can move out of the pubis-anchored grid; then the
         // rebuild has no valid sample and we keep the old layer (which is
         // still bound to the moved host triangles) instead of panicking.
-        if let Some(p) = PelvicAnatomy::build_with_state_at(
+        if let Some(p) = PelvicAnatomy::try_build_with_state_at(
             &self.body,
             &self.anatomy,
             &self.recipe,
@@ -962,8 +962,8 @@ impl Person {
         // on the skeleton. A body wrap moves the skin, not the skeleton;
         // carry the landmark with the skin the layer rides, or the rebuilt
         // height field samples where the unwrapped vulva used to be (a 44 mm
-        // pubic wrap on Vicky lands outside the wrapped skin and panics).
-        // `rebuild_pelvic` then builds around this shifted landmark.
+        // pubic wrap on Vicky lands outside the wrapped skin and the
+        // aperture ellipse falls off the grid). Pose-coupling 51efdd44.
         if self.pelvic.vertex_count() > 0 {
             let mut shift = [0.0f32; 3];
             let n = self.pelvic.vertex_count() as f32;
