@@ -36,6 +36,7 @@ pub mod people;
 pub mod skin;
 pub mod flora;
 pub mod ragdoll;
+pub mod train;
 pub mod traverse;
 pub mod survival;
 pub mod host;

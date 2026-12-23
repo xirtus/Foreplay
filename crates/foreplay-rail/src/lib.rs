@@ -13,6 +13,8 @@ pub mod carriage;
 pub mod engine;
 pub mod furniture;
 pub mod letters;
+pub mod lite;
+pub mod thin;
 pub mod look;
 pub mod model;
 pub mod motion;

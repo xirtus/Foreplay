@@ -41,3 +41,7 @@ All landmark recipes live in `crates/foreplay-polyamour` (MPL-2.0) and are liste
 ## Studying
 
 Study as deeply as you like: published measured drawings (HABS and HAER are in the public domain), manuals, installed programs, papers, existing models. Then write down in your own words what you learned (measures, rules, order of steps), and build from those notes with our own design. Nothing taken from a proprietary program or from someone's model goes into the repository: no meshes, textures, files, code or copied text. Measures of a building are facts and may be used; name the source.
+
+## Ivy
+
+`ivy.rs` grows ivy over any finished model. `TouchIndex::new(&model, lo, hi, 0.15)` holds the faces inside a box; `Ivy::grow(&touch, &roots, &spec)` starts a plant at each root (a point within 60 cm of a wall) and lets it feel its way up, round edges and over ledges. It keeps off the materials in `IvySpec::avoid` (glass, doors, water). `ivy.put(&mut model, &spec, age)` adds wood (`Stuff::Bark`) and leaves (`Stuff::Leaf`, `uv` in the leaf, `edge` its shade) at any age up to `ivy.age()`, so the same plant can be shown growing. Do it after `make_solid`: leaves are not solids. Example: `--example gothic -- --view ivy`.

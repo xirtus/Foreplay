@@ -2412,6 +2412,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "ttf-parser",
  "wgpu",
 ]
 
@@ -2558,6 +2559,7 @@ dependencies = [
  "foreplay-persona",
  "foreplay-physics",
  "foreplay-quarry",
+ "foreplay-rail",
  "foreplay-render",
  "foreplay-rpg",
  "foreplay-skate",
@@ -3930,7 +3932,7 @@ dependencies = [
 [[package]]
 name = "neptune"
 version = "0.4.0"
-source = "git+https://github.com/xirtus/neptune?rev=33c80a93#33c80a9366cd88e33b62c62a3fd1ad6d1bc89f75"
+source = "git+https://github.com/xirtus/neptune?rev=4f86433e#4f86433e5767872b8fb1d3bc70040b52150e4e57"
 dependencies = [
  "bevy_math",
  "bytemuck",
