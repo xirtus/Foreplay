@@ -105,19 +105,9 @@ impl Land {
     }
 }
 
-/// Grows the strait and adds its ground and water to the scene. `cells` along a side.
+/// Grows the strait and adds its ground to the scene; its water is in [`Land::water`].
 pub fn strait(scene: &mut Scene, s: &SuspensionSpec, size: f32, cells: u32) -> Result<Land, Box<dyn std::error::Error>> {
-    let half = size * 0.5;
-    let cell = size / (cells - 1) as f32;
-    let low = Vec2::new(-half, -half);
-    let mut ground = HeightField::new(cells, cells, low, cell)?;
-    for j in 0..cells {
-        for i in 0..cells {
-            let (x, z) = (f64::from(low.x + i as f32 * cell), f64::from(low.y + j as f32 * cell));
-            ground.data[(j * cells + i) as usize] = shape(x, z, s) as f32;
-        }
-    }
-    let mut config = MapConfig { seed: 1937, size_m: size, cells, origin: low, roads: 3, ..MapConfig::new(MapPlace::Highland) };
+    let mut config = MapConfig { seed: 1937, roads: 3, ..MapConfig::new(MapPlace::Highland) };
     config.paths.sea_m = Some(0.0);
     // keep trails off the piers, pylons and anchorages of the bridge
     let end = s.half() + s.anchor_back;
@@ -126,6 +116,23 @@ pub fn strait(scene: &mut Scene, s: &SuspensionSpec, size: f32, cells: u32) -> R
     }
     // a trail out to the lookout above the north end
     config.paths.places.push([-1150.0, -330.0]);
+    grown(scene, config, size, cells, |x, z| shape(x, z, s))
+}
+
+/// Grows land of the given shape with TerrainForge, centred on the origin, and adds it to the
+/// scene in tiles. `cells` along a side.
+pub fn grown(scene: &mut Scene, mut config: MapConfig, size: f32, cells: u32, shape: impl Fn(f64, f64) -> f64) -> Result<Land, Box<dyn std::error::Error>> {
+    let half = size * 0.5;
+    let cell = size / (cells - 1) as f32;
+    let low = Vec2::new(-half, -half);
+    let mut ground = HeightField::new(cells, cells, low, cell)?;
+    for j in 0..cells {
+        for i in 0..cells {
+            let (x, z) = (f64::from(low.x + i as f32 * cell), f64::from(low.y + j as f32 * cell));
+            ground.data[(j * cells + i) as usize] = shape(x, z) as f32;
+        }
+    }
+    (config.size_m, config.cells, config.origin) = (size, cells, low);
     let t = std::time::Instant::now();
     let map = config.grow_on(&ground)?;
     println!("land: {cells} x {cells} cells over {size} m grown in {:.1} s", t.elapsed().as_secs_f32());

@@ -30,8 +30,12 @@ const INCH: f64 = 0.0254;
 pub mod tint {
     /// Painted bridge steel (International Orange on the Golden Gate).
     pub const PAINT: f32 = 6.0;
-    /// Bare galvanised wire of the cables under their paint, ropes.
-    pub const ROPE: f32 = 6.0;
+    /// Main cables: wrapped and painted, smooth.
+    pub const CABLE: f32 = 6.0;
+    /// Plated, riveted tower steel: the material draws plate seams and rivet rows.
+    pub const TOWER: f32 = 7.0;
+    /// Twisted wire rope of the suspenders.
+    pub const ROPE: f32 = 8.0;
     /// Concrete.
     pub const PLAIN: f32 = 0.0;
     /// Road surface.
@@ -320,7 +324,7 @@ fn v3(x: f64, y: f64, z: f64) -> DVec3 {
 }
 
 /// Moves and turns a mesh.
-fn placed(mut m: PieceMesh, turn: DMat3, at: DVec3) -> PieceMesh {
+pub(crate) fn placed(mut m: PieceMesh, turn: DMat3, at: DVec3) -> PieceMesh {
     for v in &mut m.vertices {
         let p = turn * DVec3::from(v.pos.map(f64::from)) + at;
         v.pos = p.as_vec3().to_array();
@@ -350,39 +354,48 @@ pub fn prism(o: &[DVec2], y0: f64, y1: f64, bevel: f64) -> PieceMesh {
 }
 
 /// Rectangle in plan round a centre.
-fn rect(c: DVec2, a: f64, b: f64) -> Vec<DVec2> {
+pub(crate) fn rect(c: DVec2, a: f64, b: f64) -> Vec<DVec2> {
     vec![c + v2(-a, -b), c + v2(a, -b), c + v2(a, b), c + v2(-a, b)]
 }
 
-/// Plan of a tower leg: `along` by `across`, with `flutes` recesses on each face that looks
-/// along the bridge, and chamfered corners.
+/// Plan of a tower leg: `along` by `across`, flat plated faces with a recessed vertical reveal
+/// set in from each corner (`flutes` reveals per face, from the corners inwards), and
+/// chamfered corners.
 fn leg_plan(along: f64, across: f64, flutes: u32) -> Vec<DVec2> {
     let (hx, hz) = (along * 0.5, across * 0.5);
-    let c = (across.min(along) * 0.045).max(0.15);
-    let deep = (along * 0.03).clamp(0.2, 0.7);
-    // one face from -z to +z at x = +hx, with recesses
-    let mut face = vec![v2(hx, -hz + c)];
-    let n = flutes as f64;
-    let w = across / (2.0 * n + 1.0);
-    for k in 0..flutes {
-        let z0 = -hz + w * (2.0 * k as f64 + 1.0);
-        face.extend([
-            v2(hx, z0),
-            v2(hx - deep, z0 + 0.05),
-            v2(hx - deep, z0 + w - 0.05),
-            v2(hx, z0 + w),
-        ]);
-    }
-    face.push(v2(hx, hz - c));
-    let mut o = face.clone();
-    o.extend([v2(hx - c, hz), v2(-hx + c, hz)]);
-    o.extend(face.iter().rev().map(|p| v2(-p.x, p.y)));
-    o.extend([v2(-hx + c, -hz), v2(hx - c, -hz)]);
+    let c = (across.min(along) * 0.035).max(0.12);
+    let deep = (along.min(across) * 0.035).clamp(0.15, 0.45);
+    let wide = (across.min(along) * 0.07).clamp(0.3, 0.9);
+    // points along one face from its start to its end, `len` long, as (along the face, inwards)
+    let face = |len: f64| {
+        let h = len * 0.5;
+        let mut p = vec![v2(-h + c, 0.0)];
+        let mut cuts = Vec::new();
+        for k in 0..flutes {
+            let a = -h + c + wide * (0.8 + 1.9 * k as f64);
+            cuts.push(a);
+            cuts.push(h - c - wide * (1.8 + 1.9 * k as f64));
+        }
+        cuts.sort_by(f64::total_cmp);
+        for a in cuts {
+            if a > -h + c && a + wide < h - c {
+                p.extend([v2(a, 0.0), v2(a + 0.04, deep), v2(a + wide - 0.04, deep), v2(a + wide, 0.0)]);
+            }
+        }
+        p.push(v2(h - c, 0.0));
+        p
+    };
+    // walk round anticlockwise in (x, z): +x face (z rising), +z face (x falling), -x face, -z face
+    let mut o = Vec::new();
+    o.extend(face(across).iter().map(|p| v2(hx - p.y, p.x)));
+    o.extend(face(along).iter().map(|p| v2(-p.x, hz - p.y)));
+    o.extend(face(across).iter().map(|p| v2(-hx + p.y, -p.x)));
+    o.extend(face(along).iter().map(|p| v2(p.x, -hz + p.y)));
     o
 }
 
 /// Box section from `a` to `b`, `w` wide and `d` deep, its depth towards `up`.
-fn member(a: DVec3, b: DVec3, w: f64, d: f64, up: DVec3) -> PieceMesh {
+pub(crate) fn member(a: DVec3, b: DVec3, w: f64, d: f64, up: DVec3) -> PieceMesh {
     let dir = (b - a).normalize_or(DVec3::X);
     let side = dir.cross(up).normalize_or(DVec3::Z);
     let up = side.cross(dir);
@@ -396,7 +409,7 @@ fn member(a: DVec3, b: DVec3, w: f64, d: f64, up: DVec3) -> PieceMesh {
 }
 
 /// Built-up member with lacing on its two broad faces: two channels and a zigzag of flat bars.
-fn laced(a: DVec3, b: DVec3, w: f64, d: f64, up: DVec3, level: u32) -> PieceMesh {
+pub(crate) fn laced(a: DVec3, b: DVec3, w: f64, d: f64, up: DVec3, level: u32) -> PieceMesh {
     if level >= 1 {
         return member(a, b, w, d, up);
     }
@@ -429,7 +442,7 @@ fn laced(a: DVec3, b: DVec3, w: f64, d: f64, up: DVec3, level: u32) -> PieceMesh
     m
 }
 
-fn levels(make: impl Fn(u32) -> PieceMesh, px: [f32; 2]) -> Vec<PieceLod> {
+pub(crate) fn levels(make: impl Fn(u32) -> PieceMesh, px: [f32; 2]) -> Vec<PieceLod> {
     vec![
         PieceLod {
             mesh: make(0),
@@ -443,7 +456,7 @@ fn levels(make: impl Fn(u32) -> PieceMesh, px: [f32; 2]) -> Vec<PieceLod> {
 }
 
 /// Adds a mesh that already stands where it belongs as one piece.
-fn once(
+pub(crate) fn once(
     m: &mut BuildingModel,
     mesh: PieceMesh,
     stuff: Stuff,
@@ -457,7 +470,7 @@ fn once(
     id
 }
 
-fn place(m: &mut BuildingModel, p: Part, at: DVec3, turn: DMat3, tint: f32, bears: bool) -> u32 {
+pub(crate) fn place(m: &mut BuildingModel, p: Part, at: DVec3, turn: DMat3, tint: f32, bears: bool) -> u32 {
     let (t, b) = (m.tint, m.bears);
     (m.tint, m.bears) = (tint, bears);
     let id = put(m, p, at, turn);
@@ -465,7 +478,7 @@ fn place(m: &mut BuildingModel, p: Part, at: DVec3, turn: DMat3, tint: f32, bear
     id
 }
 
-fn touch(
+pub(crate) fn touch(
     m: &mut BuildingModel,
     a: Option<u32>,
     b: Option<u32>,
@@ -548,7 +561,7 @@ pub fn suspension_tower(m: &mut BuildingModel, s: &SuspensionSpec, x: f64) -> [O
                 m,
                 prism(&plan, y0, st.top, 0.04),
                 Stuff::PaintedSteel,
-                tint::PAINT,
+                tint::TOWER,
                 true,
             );
             touch(
@@ -624,57 +637,51 @@ pub fn suspension_tower(m: &mut BuildingModel, s: &SuspensionSpec, x: f64) -> [O
             .copied()
             .unwrap_or(base)
     };
-    // portal struts above the deck: a deep beam with stepped, ribbed faces
+    // portal struts above the deck: a deep plated beam, its faces set back from the legs' faces
+    // and divided by upright ribs
     for (k, st) in t.struts.iter().enumerate() {
         let leg = stage_at(st.bottom);
         let along = leg.along * 0.62;
         let (y0, y1) = (st.bottom, st.top);
-        let mut beam = soft_box(
-            v3(x - along * 0.5, y0, -t.inner - 0.3),
-            v3(x + along * 0.5, y1, t.inner + 0.3),
-            0.08,
-        );
-        // recessed panel and ribs on both faces
-        let ribs = 7 + 2 * k as i32;
+        let mut beam = soft_box(v3(x - along * 0.5, y0, -t.inner - 0.3), v3(x + along * 0.5, y1, t.inner + 0.3), 0.06);
+        let ribs = 9 + 2 * k as i32;
         for f in [-1.0, 1.0] {
             let face = x + f * along * 0.5;
-            join(
-                &mut beam,
-                &soft_box(
-                    v3(face - 0.12, y0 - 0.25, -t.inner - 0.3),
-                    v3(face + 0.12, y0 + 0.35, t.inner + 0.3),
-                    0.04,
-                ),
-            );
+            for (ya, yb) in [(y0, y0 + 0.45), (y1 - 0.6, y1)] {
+                join(&mut beam, &soft_box(v3(face - 0.15, ya, -t.inner - 0.3), v3(face + 0.15, yb, t.inner + 0.3), 0.03));
+            }
             for r in 0..ribs {
                 let z = -t.inner + 2.0 * t.inner * (r as f64 + 0.5) / ribs as f64;
-                join(
-                    &mut beam,
-                    &soft_box(
-                        v3(face - 0.18, y0 + 0.5, z - 0.22),
-                        v3(face + 0.18, y1 - 0.5, z + 0.22),
-                        0.04,
-                    ),
-                );
+                join(&mut beam, &soft_box(v3(face - 0.1, y0 + 0.45, z - 0.16), v3(face + 0.1, y1 - 0.6, z + 0.16), 0.02));
             }
         }
-        // a stepped arch under the beam, as the towers have in every portal
-        for step in 0..3 {
-            let d = 1.2 + step as f64 * 1.1;
-            let w = t.inner - 0.3;
-            let drop = 0.9 + step as f64 * 0.8;
+        once(m, beam, Stuff::PaintedSteel, tint::TOWER, true);
+    }
+    // every portal is framed by stepped frames, each set further back and further into the
+    // opening than the one before: the towers' Art Deco outline
+    let mut openings = vec![(road + 0.3, t.struts.first().map_or(s.tower_top, |q| q.bottom), false)];
+    for w in t.struts.windows(2) {
+        openings.push((w[0].top, w[1].bottom, true));
+    }
+    for (b, top, sill) in openings {
+        let leg = stage_at(top - 0.1);
+        let inner = t.inner;
+        for j in 0..4 {
+            let hx = leg.along * 0.5 - 0.12 - j as f64 * 0.55;
+            if hx < 0.8 {
+                break;
+            }
+            let p = 0.45 + j as f64 * 0.5;
+            let mut frame = soft_box(v3(x - hx, top - p, -inner), v3(x + hx, top, inner), 0.03);
             for zs in [-1.0, 1.0] {
-                join(
-                    &mut beam,
-                    &soft_box(
-                        v3(x - along * 0.5 + 0.1, y0 - drop, zs * w - zs * d),
-                        v3(x + along * 0.5 - 0.1, y0, zs * w),
-                        0.05,
-                    ),
-                );
+                let (za, zb) = (zs * inner, zs * (inner - p));
+                join(&mut frame, &soft_box(v3(x - hx, b, za.min(zb)), v3(x + hx, top - p, za.max(zb)), 0.03));
             }
+            if sill {
+                join(&mut frame, &soft_box(v3(x - hx, b, -inner + p), v3(x + hx, b + p * 0.6, inner - p), 0.03));
+            }
+            once(m, frame, Stuff::PaintedSteel, tint::TOWER, true);
         }
-        once(m, beam, Stuff::PaintedSteel, tint::PAINT, true);
     }
     // deck girder and crossed bracing under the deck
     if t.braced_below {
@@ -1095,7 +1102,7 @@ pub fn main_cables(
             let path: Vec<DVec3> = (0..=n)
                 .map(|i| at(a + (b - a) * i as f64 / n as f64))
                 .collect();
-            let piece = once(m, tube(&path, r, 18), Stuff::PaintedSteel, tint::ROPE, true);
+            let piece = once(m, tube(&path, r, 18), Stuff::PaintedSteel, tint::CABLE, true);
             facts.cable_length += path.windows(2).map(|p| p[0].distance(p[1])).sum::<f64>();
             touch(
                 m,

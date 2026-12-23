@@ -9,13 +9,24 @@
 //! listed in the iron-and-glass set.
 
 use crate::landmark_set::{Landmark, built};
+use crate::fair_ferris_wheel::{FerrisSpec, ferris_wheel};
 use crate::suspension_bridge::{golden_gate, suspension_bridge};
 
-pub const SET: &[Landmark] = &[Landmark {
-    id: "golden_gate_bridge",
-    name: "Golden Gate Bridge",
-    place: "San Francisco",
-    year: 1937,
-    style: "Art Deco suspension bridge",
-    build: || built(suspension_bridge(&golden_gate()).map(|r| r.0)),
-}];
+pub const SET: &[Landmark] = &[
+    Landmark {
+        id: "golden_gate_bridge",
+        name: "Golden Gate Bridge",
+        place: "San Francisco",
+        year: 1937,
+        style: "Art Deco suspension bridge",
+        build: || built(suspension_bridge(&golden_gate()).map(|r| r.0)),
+    },
+    Landmark {
+        id: "ferris_wheel_1893",
+        name: "Ferris Wheel of 1893",
+        place: "Chicago",
+        year: 1893,
+        style: "Iron engineering",
+        build: || built(ferris_wheel(&FerrisSpec::default()).map(|r| r.0)),
+    },
+];
