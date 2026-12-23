@@ -306,7 +306,7 @@ impl FaceMuscles {
     }
 
     /// Upper-lid rest (MHR blink weight) for an unstaring neutral face.
-pub const LID_REST: f32 = 0.2;
+    pub const LID_REST: f32 = 0.2;
 
 /// Weights of the expression shapes for these activations; the last four stay 0.
     pub fn mhr_weights(&self) -> [f32; FACE_SHAPES] {

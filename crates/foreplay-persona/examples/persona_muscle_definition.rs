@@ -44,7 +44,7 @@ fn main() {
     let joints = rig.fit_joints(&space.mean, &body);
     let mut after = body.clone();
     let t0 = std::time::Instant::now();
-    let relief = sculpt_definition(&mut after, faces, &rig, &joints, DefinitionParams { body_fat: fat, muscle: 1.0, amount, female });
+    let relief = sculpt_definition(&mut after, faces, &rig, &joints, DefinitionParams { body_fat: fat, amount, female, ..Default::default() });
     let (lo, hi) = relief.iter().fold((0.0_f32, 0.0_f32), |(l, h), r| (l.min(*r), h.max(*r)));
     println!("{which}: fat {fat:.2}, relief {:.1}..{:.1} mm in {:.1} s", lo * 1000.0, hi * 1000.0, t0.elapsed().as_secs_f32());
     let idx: Vec<u32> = faces.iter().flatten().copied().collect();
