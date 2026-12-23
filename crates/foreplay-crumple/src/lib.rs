@@ -58,6 +58,8 @@ garage! {
     crinoline
     serge
     loden
+    burlap
+    ripstop
     chiffon
     lame
     tulle

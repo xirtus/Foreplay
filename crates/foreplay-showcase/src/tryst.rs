@@ -1,7 +1,7 @@
 //! Tryst step 1 in Fernbank: the falls drawn inside Fernbank's own frame (its HDR target, its
 //! reversed depth, its sun). The falling sheets are Tryst's (`foreplay_tryst::falls`), the
-//! spray and mist Iguazu's, from the same lips and emitters the FluidFlux falls use. Off by
-//! default; `FP_TRYST=iguazu` (or `all`) swaps the whole FluidFlux falls out for it, so the two
+//! spray and mist Iguazu's, from the same lips and emitters the FluidFlux falls use. The
+//! waterfall setting (`crate::settings`) swaps the whole FluidFlux falls out for it, so the two
 //! can be compared picture for picture and millisecond for millisecond.
 //!
 //! What it saves: the FluidFlux spray needs a standard-depth copy of the scene every frame and
@@ -16,6 +16,7 @@ use foreplay_tryst::{Frame, Sky, Sun, View, Weather, Wind};
 use iguazu::{DrawSettings, HeightField, IguazuConfig, IguazuRenderer, IguazuSystem, Look, Particle};
 
 use crate::layout::{Layout, POOL_LEVEL};
+use crate::settings::{Falls, Spray};
 
 /// Whether `FP_TRYST` (a comma-separated list, or `all`) asks for `part`.
 #[must_use]
@@ -23,17 +24,13 @@ pub fn wanted(part: &str) -> bool {
     std::env::var("FP_TRYST").is_ok_and(|v| v.split(',').any(|p| p == part || p == "all"))
 }
 
-/// Whether `FP_TRYST` asks for Iguazu's spray.
-#[must_use]
-pub fn iguazu_wanted() -> bool {
-    wanted("iguazu")
-}
-
 /// Seconds simulated before a still capture, so the spray has filled in.
 const WARM_SECONDS: f32 = 4.0;
 const STEP: f32 = 1.0 / 30.0;
 const DROPS: u32 = 24_576;
 const MIST: u32 = 12_288;
+const DROPS_OPACITY: f32 = 0.55;
+const MIST_OPACITY: f32 = 0.02;
 
 /// One kind of particle in the falls.
 struct Stream {
@@ -70,7 +67,7 @@ fn hash(mut x: u32) -> f32 {
 }
 
 /// The ground around the falls, for Iguazu's collisions.
-fn height_field(lay: &Layout, emitters: &[FluidParticleEmitter]) -> HeightField {
+pub fn height_field(lay: &Layout, emitters: &[FluidParticleEmitter]) -> HeightField {
     let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
     for e in emitters {
         let o = e.origin_radius;
@@ -166,8 +163,7 @@ fn is_mist(e: &FluidParticleEmitter) -> bool {
 }
 
 impl TrystSpray {
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, lay: &Layout, emitters: &[FluidParticleEmitter], lips: &[GpuLipSegment]) -> Result<Self, String> {
-        let hf = height_field(lay, emitters);
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, hf: &HeightField, emitters: &[FluidParticleEmitter], lips: &[GpuLipSegment]) -> Result<Self, String> {
         let pool = IguazuConfig {
             drag: 0.6,
             curl_amplitude: 1.2,
@@ -180,20 +176,20 @@ impl TrystSpray {
         let drops = Stream::new(
             device,
             queue,
-            &hf,
+            hf,
             Look::Spray,
             DROPS,
-            DrawSettings { stretch: 0.025, opacity: 0.55, rainbow: 0.6, size_scale: 1.0, ..Default::default() },
+            DrawSettings { stretch: 0.025, opacity: DROPS_OPACITY, rainbow: 0.6, size_scale: 1.0, ..Default::default() },
             pool,
             emitters.iter().filter(|e| !is_mist(e)).copied().collect(),
         )?;
         let mist = Stream::new(
             device,
             queue,
-            &hf,
+            hf,
             Look::Spray,
             MIST,
-            DrawSettings { opacity: 0.02, size_scale: 1.0, ..Default::default() },
+            DrawSettings { opacity: MIST_OPACITY, size_scale: 1.0, ..Default::default() },
             // mist floats: little gravity, much drag, a slow swirl
             IguazuConfig { gravity: [0.0, -0.6, 0.0], drag: 1.4, curl_amplitude: 0.9, curl_frequency: 0.25, ..pool },
             emitters.iter().filter(|e| is_mist(e)).copied().collect(),
@@ -215,6 +211,19 @@ impl TrystSpray {
             .collect();
         let sheets = FallsRenderer::new(device, crate::render::HDR, crate::render::DEPTH, true, &lips, FallsLook::default());
         Ok(Self { drops, mist, sheets, clock: None, depth: None, seed: 0x1234_5678, previous: None })
+    }
+
+    /// How the sheets fall and how thick the spray hangs.
+    pub fn choose(&mut self, falls: Falls, spray: Spray) {
+        self.sheets.look.strands = if falls == Falls::Strands { 1.0 } else { 0.0 };
+        let (thick, size) = match spray {
+            Spray::Light => (0.4, 0.85),
+            Spray::Normal => (1.0, 1.0),
+            Spray::Heavy => (1.8, 1.35),
+        };
+        self.drops.settings.opacity = (DROPS_OPACITY * thick).min(1.0);
+        self.mist.settings.opacity = MIST_OPACITY * thick;
+        self.mist.settings.size_scale = size;
     }
 
     /// Readies the sheets for this frame, and lets the spray fade where it meets Fernbank's
