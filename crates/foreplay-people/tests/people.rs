@@ -797,7 +797,6 @@ fn pelvic_state_controls_are_bounded_and_keep_the_geometry_clean() {
 
     let mut woman = Person::new(&PersonRecipe::woman(3, 1.66, 60.0)).unwrap();
     let wbase = woman.pelvic.rest_positions.clone();
-    let nb = boundary_vertices(&woman.pelvic.triangles).len();
     woman.set_pelvic_state(PelvicState {
         labial_spread: 1.0,
         vestibule_open: 1.0,
@@ -813,7 +812,29 @@ fn pelvic_state_controls_are_bounded_and_keep_the_geometry_clean() {
             .flatten()
             .all(|x| x.is_finite())
     );
-    assert_eq!(boundary_vertices(&woman.pelvic.triangles).len(), nb);
+    // Pass 19 makes the throat boundary grow with the state (58 -> 110 ring
+    // vertices), so the old count-equality was stale. A clean state keeps the
+    // outer height-field rim intact and puts every other boundary vertex on
+    // the appended throat ring; no new holes in the grid.
+    let wb = boundary_vertices(&woman.pelvic.triangles);
+    let on_grid_border = |v: u32| -> bool {
+        let vi = v as usize;
+        vi < 121 * 161 && {
+            let (i, j) = (vi % 121, vi / 121);
+            i == 0 || i == 120 || j == 0 || j == 160
+        }
+    };
+    assert_eq!(
+        wb.iter().filter(|&&v| on_grid_border(v)).count(),
+        2 * (121 + 161) - 4,
+        "the outer height-field rim must survive the state"
+    );
+    assert!(
+        wb.iter()
+            .filter(|&&v| !on_grid_border(v))
+            .all(|&v| v as usize >= 121 * 161),
+        "only the appended throat ring may be boundary besides the outer rim"
+    );
     for t in &woman.pelvic.triangles {
         assert!(tri_area2(&woman.pelvic.rest_positions, *t) > 1e-9);
     }
@@ -1161,8 +1182,6 @@ fn clitoral_complex_and_labia_envelopes_match_the_measured_reference() {
     );
 }
 
-
-
 #[test]
 fn single_mound_depth_profile_matches_reference() {
     // Pass-17 visual-review depth targets (Vicky, +-0.3mm): midline must be
@@ -1172,13 +1191,29 @@ fn single_mound_depth_profile_matches_reference() {
     let h = p.rest_height();
     let nx = 121usize;
     let v = &p.pelvic.rest_positions[..121 * 161];
-    let yp = 0.5 * (p.anatomy.bones()[foreplay_anatomy::pose::bone_index(&p.anatomy, "pubis.L").unwrap()].tail[1]
-        + p.anatomy.bones()[foreplay_anatomy::pose::bone_index(&p.anatomy, "pubis.R").unwrap()].tail[1]);
+    let yp = 0.5
+        * (p.anatomy.bones()[foreplay_anatomy::pose::bone_index(&p.anatomy, "pubis.L").unwrap()]
+            .tail[1]
+            + p.anatomy.bones()
+                [foreplay_anatomy::pose::bone_index(&p.anatomy, "pubis.R").unwrap()]
+            .tail[1]);
     for &(zmm, target) in &[(0.0f32, 6.7f32), (4.0, 4.4), (8.0, 1.7), (-4.0, 8.0)] {
         let y = yp - 0.0108 * h + zmm / 1000.0;
-        let j = (0..161).min_by(|&a, &b| (v[a * nx][1] - y).abs().total_cmp(&(v[b * nx][1] - y).abs())).unwrap();
+        let j = (0..161)
+            .min_by(|&a, &b| {
+                (v[a * nx][1] - y)
+                    .abs()
+                    .total_cmp(&(v[b * nx][1] - y).abs())
+            })
+            .unwrap();
         let row = &v[j * nx..(j + 1) * nx];
-        let i4 = (0..nx).min_by(|&a, &b| (row[a][0] - 0.0024 * h).abs().total_cmp(&(row[b][0] - 0.0024 * h).abs())).unwrap();
+        let i4 = (0..nx)
+            .min_by(|&a, &b| {
+                (row[a][0] - 0.0024 * h)
+                    .abs()
+                    .total_cmp(&(row[b][0] - 0.0024 * h).abs())
+            })
+            .unwrap();
         let mid = row[60][2];
         let side = row[i4][2];
         let diff = (mid - side) * 1000.0;
@@ -1190,23 +1225,55 @@ fn single_mound_depth_profile_matches_reference() {
         // midline must be the row max (row max index must be the centre col)
         // Inside the central mound (before the groove) the midline must be
         // the row maximum.  (Outer majora shoulders are a separate structure.)
-        let imax = (48..=68).max_by(|&a, &b| row[a][2].total_cmp(&row[b][2])).unwrap();
+        let imax = (48..=68)
+            .max_by(|&a, &b| row[a][2].total_cmp(&row[b][2]))
+            .unwrap();
         assert!(imax == 60, "midline is not row max at z {zmm}: imax {imax}");
     }
 }
 
 #[test]
 fn introitus_state_scales_real_aperture_and_throat_contracts() {
-    let mut w=Person::new(&PersonRecipe::woman(12,1.66,60.0)).unwrap();
-    for &(lab,st) in &[(0f32,0f32),(1f32,1f32)] {
-        w.set_pelvic_state(foreplay_people::PelvicState{vestibule_open:st,labial_spread:lab,..Default::default()});
-        let b=boundary_vertices(&w.pelvic.triangles);
-        let mut xs=vec![]; let mut ys=vec![];
-        for &v in &b { let q=w.pelvic.rest_positions[v as usize]; if (v as usize) >= 121 * 161 { xs.push(q[0]); ys.push(q[1]); } }
-        let ww=(xs.iter().cloned().fold(f32::MIN,f32::max)-xs.iter().cloned().fold(f32::MAX,f32::min))*1000.0;
-        let hh=(ys.iter().cloned().fold(f32::MIN,f32::max)-ys.iter().cloned().fold(f32::MAX,f32::min))*1000.0;
-        println!("STATE open {st} spread {lab}: nboundary {} ap_tris {} bbox {:.2}x{:.2}mm", b.len(), w.pelvic.aperture_triangles.len(), ww, hh);
-        if st == 0.0 { assert_eq!(b.len(), 618); assert_eq!(w.pelvic.aperture_triangles.len(), 3); }
-        else { assert_eq!(b.len(), 670); assert_eq!(w.pelvic.aperture_triangles.len(), 8); assert!(ww > 20.0 && hh > 12.0, "open aperture did not grow: {ww}x{hh}"); }
+    let mut w = Person::new(&PersonRecipe::woman(12, 1.66, 60.0)).unwrap();
+    for &(lab, st) in &[(0f32, 0f32), (1f32, 1f32)] {
+        w.set_pelvic_state(foreplay_people::PelvicState {
+            vestibule_open: st,
+            labial_spread: lab,
+            ..Default::default()
+        });
+        let b = boundary_vertices(&w.pelvic.triangles);
+        let mut xs = vec![];
+        let mut ys = vec![];
+        for &v in &b {
+            let q = w.pelvic.rest_positions[v as usize];
+            if (v as usize) >= 121 * 161 {
+                xs.push(q[0]);
+                ys.push(q[1]);
+            }
+        }
+        let ww = (xs.iter().cloned().fold(f32::MIN, f32::max)
+            - xs.iter().cloned().fold(f32::MAX, f32::min))
+            * 1000.0;
+        let hh = (ys.iter().cloned().fold(f32::MIN, f32::max)
+            - ys.iter().cloned().fold(f32::MAX, f32::min))
+            * 1000.0;
+        println!(
+            "STATE open {st} spread {lab}: nboundary {} ap_tris {} bbox {:.2}x{:.2}mm",
+            b.len(),
+            w.pelvic.aperture_triangles.len(),
+            ww,
+            hh
+        );
+        if st == 0.0 {
+            assert_eq!(b.len(), 618);
+            assert_eq!(w.pelvic.aperture_triangles.len(), 3);
+        } else {
+            assert_eq!(b.len(), 670);
+            assert_eq!(w.pelvic.aperture_triangles.len(), 8);
+            assert!(
+                ww > 20.0 && hh > 12.0,
+                "open aperture did not grow: {ww}x{hh}"
+            );
+        }
     }
 }
