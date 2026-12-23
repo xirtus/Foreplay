@@ -145,7 +145,9 @@ pub fn close(mesh: PieceMesh) -> PieceMesh {
             directed.insert((weld[t[k] as usize], weld[t[(k + 1) % 3] as usize]));
         }
     }
-    let rim: Vec<(u32, u32)> = directed.iter().copied().filter(|&(a, b)| a != b && !directed.contains(&(b, a))).collect();
+    let mut rim: Vec<(u32, u32)> = directed.iter().copied().filter(|&(a, b)| a != b && !directed.contains(&(b, a))).collect();
+    // a set gives its members in another order each time; the same mesh must close the same way
+    rim.sort_unstable();
     if rim.is_empty() {
         return mesh;
     }

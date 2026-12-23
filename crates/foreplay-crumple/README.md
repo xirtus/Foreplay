@@ -54,14 +54,21 @@ And on two wheels, in `cycles/`:
 
 | Cycle | What it is | Parts | Weight |
 |---|---|---|---|
-| Jersey | twenty-inch trick bicycle | about 55 | 12 kg |
+| Jersey | twenty-inch trick bicycle as the professionals ride it, nine-inch bars, tan-walled tyres | about 60 | 11 kg |
 | Voile | lugged steel road racer of the seventies, ten speeds, dropped bars | about 75 | 11 kg |
 | Cambric | step-through town bicycle, chain case, rack, coat net, lamps | about 85 | 20 kg |
-| Burlap | two-stroke motocrosser, early two-thousands, twin-beam alloy frame | about 115 | 100 kg |
+| Drill | four-stroke motocross racer of 2026, twin alloy spars, bronze fork tubes, plastic in layers | about 150 | 113 kg |
 | Dupioni | red vee-twin sports machine of the nineties, trellis frame, silencers under the seat | about 165 | 200 kg |
+| Habotai | the same machine gone over again panel by panel, its frame rail in plain view | about 175 | 202 kg |
 | Fringe | long-forked chopper, tall bars, laced wheels, rigid frame | about 115 | 250 kg |
 | Cheviot | big side-valve cruiser, late forties, skirted mudguards, girder fork | about 125 | 260 kg |
 | Percale | pressed-steel scooter, middle sixties, engine beside the rear wheel | about 90 | 100 kg |
+| Shantung | red racing prototype of 2026, wings, carbon forks and brakes, vee-four | about 215 | 172 kg with fuel |
+| Barathea | cream and green tourer of 1941, four cylinders in line, fringed saddle, three lamps | about 200 | 264 kg |
+| Bullion | black and purple chopper, blown vee-twin, open belt drive, 296 mm rear tyre | about 160 | 312 kg |
+| Batiste | tall bicycle: two frames one on the other, one fixed gear, no brakes | about 80 | 17 kg |
+| Tricot | wedge-shaped scooter of 1986, lamp that stands up out of its nose, digital dash | about 125 | 116 kg |
+| Moire | long, low road ship of our own: covered wheels, canopy, a round window on its vee-twin | about 190 | 236 kg |
 
 They are our own designs in the manner of their time. No badges, no names, no maker's drawings.
 
@@ -80,7 +87,8 @@ each part with its finish, its sheet thickness, its weight and its role in a cra
 How to add one: [MAKING_A_CAR.md](MAKING_A_CAR.md).
 
 A `Cycle` is a car with a `Fit`: where its rider sits, holds on and puts their feet, and the line the
-bars turn about. `Cycle::steers` says which parts turn with them.
+bars turn about. `Cycle::steers` says which parts turn with them, and `Ways` how it is parked and pedalled.
+`foreplay-gameplay` rides them all (`vehicle/cycle.rs`).
 
 A `~` in a name makes the part twice, left and right. `works.rs` holds what cars share: a vee-eight,
 bench seats, steering, bumper blades, box beams, cast wheels, the shape of a cabin, and `Loft`, a body
@@ -118,6 +126,26 @@ are the largest of the values printed every 5 ms.
 
 It is not real time. A tenth of a second of crash takes a few minutes on four cores. It is the
 reference a quicker model is fitted to.
+
+## How it comes apart
+
+`strip.rs` takes any of them apart piece by piece, in the order a mechanic would, and puts it back:
+
+```rust
+let strip = Strip::of(&poplin::CAR);
+let mut job = Job::new(&strip);
+let engine = strip.find("engine block").unwrap();
+match job.take(engine) {
+    Ok(off) => {}                      // off the car: it and whatever hangs on it
+    Err(Stuck::First(l)) => {}         // these have to come off before it
+    Err(Stuck::Done) => {}             // it already is
+}
+```
+
+A `Card` is one line of the parts book: label, our own part number, page, weight, what holds it, what is in
+its way, and which way it comes out. `Strip::undo` lists the bolts, clips, glue and welds with the tool for
+each. `crumple book --car NAME` prints the whole book. Cars made elsewhere use
+`Strip::new(name, &pieces, &fixes)`.
 
 ## Pictures and films
 

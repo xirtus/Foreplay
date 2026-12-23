@@ -242,6 +242,9 @@ fn paint(f: Finish, trim: &Trim) -> Paint {
         Finish::Cloth => m([0.03, 0.03, 0.032], 0.0, 0.95, 0.5),
         Finish::Lining => m([0.40, 0.38, 0.34], 0.0, 0.95, 0.4),
         Finish::Dial => m([0.02; 3], 0.0, 0.3, 0.5),
+        Finish::Carbon => lacquer([0.022, 0.022, 0.024], 0.2),
+        Finish::Gold => m([0.80, 0.52, 0.17], 1.0, 0.22, 1.0),
+        Finish::Titanium => m([0.46, 0.40, 0.34], 1.0, 0.30, 0.8),
     }
 }
 
@@ -387,10 +390,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn forty_cars_find_places_apart_from_each_other_round_the_island() {
+    fn every_car_finds_a_place_apart_from_the_others_round_the_island() {
         let lay = crate::play::world::test_layout();
         let world = crate::play::world::IslandWorld::new(lay);
-        let which: Vec<usize> = (0..40).collect();
+        let which: Vec<usize> = (0..CARS.len()).collect();
         let s = spots(lay, &world, &[], &which);
         assert_eq!(s.iter().map(|s| s.car).collect::<Vec<_>>(), which);
         for (i, a) in s.iter().enumerate() {

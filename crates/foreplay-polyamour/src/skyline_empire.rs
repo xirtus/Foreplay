@@ -139,11 +139,19 @@ pub fn empire(s: &EmpireSpec) -> Result<(BuildingModel, EmpireFacts), SkylineErr
     if s.roof <= s.observatory + 10.0 || s.tip <= s.roof {
         return Err(SkylineError::TooSmall("roof"));
     }
-    let mut m = BuildingModel {
-        bears: true,
-        ..Default::default()
-    };
+    // ornament and skin hang on the frame; the frame sets its own pieces bearing
+    let mut m = BuildingModel::default();
     let mut kit = Kit::default();
+    // riveted steel frame on bays of about 26 ft (estimated), cinder-concrete floors, lift banks walled in hollow clay tile
+    kit.frame = Some(Frame {
+        column: Stuff::Steel,
+        beam: Stuff::Steel,
+        slab: Stuff::Concrete,
+        core: Stuff::Terracotta,
+        core_bears: false,
+        grid: DVec2::splat(26.0 * FT),
+        ..Frame::default()
+    });
     // the 86th floor stands at `observatory`
     let n = s.floors;
     let typical = (s.observatory - s.ground_floor) / (n - 2) as f64;
@@ -552,7 +560,14 @@ mod tests {
             "{} windows",
             f.windows
         );
-        assert!(m.pieces.len() <= 40_000, "{} pieces", m.pieces.len());
+        // demolish-anything: up to 60,000 pieces, 20,000 of them bearing; a storey for every
+        // floor; the frame bears, the skin hangs
+        let bearing = m.pieces.iter().filter(|p| p.bears).count();
+        assert!(m.pieces.len() <= 60_000, "{} pieces", m.pieces.len());
+        assert!(bearing <= 20_000 && bearing > 5_000, "{bearing} bearing");
+        assert!(m.pieces.iter().all(|p| (p.storey as usize) < m.storeys.len()));
+        let boxes = m.boxes();
+        assert!(boxes.iter().all(|b| !b.bears || matches!(b.stuff, Stuff::Steel | Stuff::Concrete)));
         let (lo, hi) = m.bounds().unwrap();
         // the lot: 197.8 ft on Fifth Avenue
         assert!(((hi.z - lo.z) / (197.8 * FT) - 1.0).abs() < 0.02, "{lo} {hi}");
@@ -583,3 +598,4 @@ mod tests {
         );
     }
 }
+

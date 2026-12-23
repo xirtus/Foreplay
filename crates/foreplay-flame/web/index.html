@@ -37,6 +37,8 @@ button[aria-pressed=true]{background:var(--ember);color:#1c0d03}
   <button data-scene="breath">Fire breath</button>
   <button data-scene="collapse">Tower falls</button>
   <button data-scene="fire">Open fire</button>
+  <button id="fan" aria-pressed="false">Blow with the pointer</button>
+  <button id="whirl" aria-pressed="false">Whirlwind</button>
   <button id="again">Start again</button>
   <button id="slow" aria-pressed="false">Slow motion</button>
   <select id="detail" aria-label="Level of detail">
@@ -58,7 +60,7 @@ const hints = {
   fire: 'A pool of fuel, one and a half metres wide. Drag to look around, scroll to come closer.',
 };
 const blast = { petrol: 7, collapse: 24, fire: 0.9 };
-let name = 'petrol', show, slow = false, testing = false, broken = false;
+let name = 'petrol', show, slow = false, fan = false, whirl = false, swept = 0, testing = false, broken = false;
 const say = text => { $('words').textContent = text; $('note').hidden = !text; };
 const choice = () => $('detail').value.split(',').map(Number);
 const fit = () => {
@@ -68,9 +70,10 @@ const fit = () => {
 };
 function press() {
   for (const b of document.querySelectorAll('[data-scene]')) b.setAttribute('aria-pressed', b.dataset.scene === name);
-  $('hint').textContent = hints[name];
+  $('hint').textContent = fan ? 'Drag through the fire and smoke: the air goes with you. Two fingers, or Shift and drag, look around.' : hints[name];
+  $('fan').setAttribute('aria-pressed', fan); $('whirl').setAttribute('aria-pressed', whirl);
 }
-function begin() { const [cells, shrink] = choice(); show.shrink(shrink); show.scene(name, cells); late = 0; press(); }
+function begin() { const [cells, shrink] = choice(); show.shrink(shrink); show.scene(name, cells); show.whirl(whirl); late = 0; press(); }
 
 const wait = ms => new Promise(r => setTimeout(r, ms));
 async function done() { while (show.waiting > 0) await wait(1); }
@@ -114,13 +117,14 @@ function frame(now) {
 }
 
 const at = e => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
-let down = null, moved = 0;
+let down = null, moved = 0, last_at = [0, 0];
 const fingers = new Map();
 canvas.addEventListener('pointerdown', e => {
   if (!show) return;
   canvas.setPointerCapture(e.pointerId); fingers.set(e.pointerId, [e.clientX, e.clientY]);
   down = [e.clientX, e.clientY]; moved = 0;
-  if (name === 'breath' && !e.shiftKey && fingers.size === 1) show.aim(...at(e));
+  swept = e.timeStamp; last_at = at(e);
+  if (name === 'breath' && !fan && !e.shiftKey && fingers.size === 1) show.aim(...at(e));
 });
 canvas.addEventListener('pointermove', e => {
   if (!show || !down || !fingers.has(e.pointerId)) return;
@@ -132,7 +136,12 @@ canvas.addEventListener('pointermove', e => {
   }
   fingers.set(e.pointerId, [e.clientX, e.clientY]);
   moved += Math.abs(e.clientX - was[0]) + Math.abs(e.clientY - was[1]);
-  if (name === 'breath' && !e.shiftKey) show.aim(...at(e));
+  if (fan && !e.shiftKey) {
+    // a sweep every now and then, not one for every report of the mouse
+    if (e.timeStamp - swept < 40) return;
+    const now = at(e);
+    show.sweep(...last_at, ...now, (e.timeStamp - swept) / 1000 * (slow ? 0.25 : 1)); swept = e.timeStamp; last_at = now;
+  } else if (name === 'breath' && !e.shiftKey) show.aim(...at(e));
   else if (moved > 5) show.orbit((was[0] - e.clientX) * 0.005, (e.clientY - was[1]) * 0.004, 1);
 });
 const up = e => {
@@ -145,6 +154,8 @@ canvas.addEventListener('pointercancel', up);
 canvas.addEventListener('wheel', e => { e.preventDefault(); show?.orbit(0, 0, Math.exp(e.deltaY * 0.001)); }, { passive: false });
 for (const b of document.querySelectorAll('[data-scene]')) b.addEventListener('click', () => { name = b.dataset.scene; if (show && !testing) begin(); });
 $('again').addEventListener('click', () => { if (show && !testing) begin(); });
+$('fan').addEventListener('click', () => { fan = !fan; show?.let_go(); press(); });
+$('whirl').addEventListener('click', () => { whirl = !whirl; if (show && !testing) show.whirl(whirl); press(); });
 $('slow').addEventListener('click', () => { slow = !slow; $('slow').setAttribute('aria-pressed', slow); });
 $('detail').addEventListener('change', () => { if (show && !testing) begin(); });
 $('test').addEventListener('click', async () => {
