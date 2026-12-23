@@ -528,6 +528,13 @@ pub fn eiffel_tower(s: &EiffelSpec) -> Result<BuildingModel, ClassicalError> {
     Ok(m)
 }
 
+/// The Eiffel Tower as the near version for breaking: every flange, lacing bar, chord angle,
+/// arch rib, deck plank and rail its own closed piece of puddled iron (about 40,000 pieces), with
+/// the rivet heads kept on the member they hold. [`eiffel_tower`] stays the light far version.
+pub fn eiffel_tower_pieces(s: &EiffelSpec) -> Result<BuildingModel, ClassicalError> {
+    Ok(crate::take_apart::apart(&eiffel_tower(s)?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -558,5 +565,21 @@ mod tests {
     fn smaller_tower_builds() {
         let s = EiffelSpec { base: 75.0, floors: [35.0, 70.0, 165.0], top: 180.0, antenna: 195.0, waist: [21.0, 12.3, 5.0], merge: 104.0, ..Default::default() };
         eiffel_tower(&s).unwrap();
+    }
+
+    #[test]
+    fn every_member_is_its_own_closed_piece() {
+        let m = eiffel_tower_pieces(&EiffelSpec::default()).unwrap();
+        assert!(m.pieces.len() > 20_000 && m.pieces.len() <= 60_000, "{} pieces", m.pieces.len());
+        let mut open = 0;
+        for s in &m.shapes {
+            let f = crate::take_apart::solid_fault(&s.lods[0].mesh);
+            assert_eq!(f.lumps, 1, "a piece holds several parts");
+            open += usize::from(f.open_edges > 0);
+        }
+        assert!(open <= 1, "{open} open shapes");
+        let light = eiffel_tower(&EiffelSpec::default()).unwrap();
+        let (a, b) = (light.bounds().unwrap(), m.bounds().unwrap());
+        assert!(a.0.distance(b.0) < 0.01 && a.1.distance(b.1) < 0.01, "taking apart moved the tower");
     }
 }

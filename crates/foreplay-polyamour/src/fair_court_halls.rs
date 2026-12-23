@@ -36,6 +36,10 @@ use crate::classical_column::stand_column;
 use crate::classical_run::{BalustradeSpec, PedimentSpec, Run, balustrade, pediment};
 use crate::fair_court_agriculture::drum;
 use crate::fair_court_kit::*;
+use crate::fair_frame::{Works, hang_staff};
+use crate::fair_machinery_frame::machines;
+use crate::fair_manufactures_frame::inside;
+use crate::fair_pieces::seal;
 use crate::roman_arch::{Coffer, outward, vault_web};
 use bevy_math::{DVec2, DVec3};
 use std::f64::consts::{FRAC_PI_2, PI};
@@ -116,8 +120,6 @@ fn arcade(s: &ManufacturesSpec, bay: f64, n: u32) -> BuildingModel {
     m.bears = true;
     let y0 = low + 2.3 * f;
     sash(m, v3(mid, y0, -0.45), 2.0 * r, spring + r - y0, [6, 7], 0.08, true);
-    m.block(v3(mid - r - 0.05, y0 - 0.4, -0.95), v3(mid + r + 0.05, spring + r + 0.02, -0.51), 0.0, Stuff::Dark);
-    m.block(v3(0.0, 0.0, -5.2), v3(bay, low + 0.2, -5.0), 0.0, Stuff::Dark);
     m.tint = tone::DEEP;
     m.block(v3(0.0, low - 0.35, -5.2), v3(bay, low + 0.05, -0.65), 0.0, STAFF);
     m.tint = tone::WALL;
@@ -181,7 +183,6 @@ fn great_gate(s: &ManufacturesSpec) -> BuildingModel {
         m.stand(c, v3(x, s2 + r2 + 1.6 * f, z + 0.1), 0.0);
         m.tint = tone::WALL;
         m.bears = true;
-        m.block(v3(x - r2 - 0.4, 0.0, z - 3.4), v3(x + r2 + 0.4, s2 + r2 + 0.4, z - 3.2), 0.0, Stuff::Dark);
         m.tint = tone::DEEP;
         for t in [-1.0f64, 1.0] {
             let a = x + t * r2;
@@ -209,7 +210,6 @@ fn great_gate(s: &ManufacturesSpec) -> BuildingModel {
     m.tint = tone::DEEP;
     arch_wall(m, [-r, r], [0.0, s.arch[1] + 0.3], zb, 0.4, 0.0, 34.0 * f, 11.0 * f, 1.4 * f, 15);
     sash(m, v3(0.0, 0.0, zb - 0.2), 22.0 * f, 45.0 * f, [6, 11], 0.10, true);
-    m.block(v3(-r, 0.0, zb - 1.0), v3(r, 46.0 * f, zb - 0.38), 0.0, Stuff::Dark);
     m.tint = tone::WALL;
     // columns on pedestals, entablature breaking out over each
     let col = staff_column(m, &Shaft { order: Order::Corinthian, d, height: beam - ped, filled: 0.0, flutes: 24 });
@@ -299,7 +299,6 @@ fn gate_corner(s: &ManufacturesSpec) -> BuildingModel {
     // inner ceiling and dark core seen through the arches
     m.tint = tone::DEEP;
     m.once(soft_box(v3(-z + 0.6, spring + r, -z + 0.6), v3(z - 0.6, spring + r + 0.4, z - 0.6), 0.0), STAFF);
-    m.once(soft_box(v3(-h * 0.40, 0.0, -h * 0.40), v3(h * 0.40, spring + r + 0.1, h * 0.40), 0.05), STAFF);
     m.tint = tone::WALL;
     for (x, zz) in [(-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
         let q = v3(x * (za - 3.4 * f), att - 0.06, zz * (za - 3.4 * f));
@@ -310,7 +309,7 @@ fn gate_corner(s: &ManufacturesSpec) -> BuildingModel {
 }
 
 /// Closed sheet between two rows of points with the same count, `t` thick downwards.
-fn sheet(a: &[DVec3], b: &[DVec3], t: f64) -> PieceMesh {
+pub(crate) fn sheet(a: &[DVec3], b: &[DVec3], t: f64) -> PieceMesh {
     let ring = |p: &DVec3, q: &DVec3| vec![*p, *q, *q - DVec3::Y * t, *p - DVec3::Y * t];
     let rows: Vec<Vec<DVec3>> = a.iter().zip(b).map(|(p, q)| ring(p, q)).collect();
     let mut m = skin(&rows, true);
@@ -356,21 +355,6 @@ pub fn manufactures_building(s: &ManufacturesSpec) -> Result<BuildingModel, Clas
     // half widths of the rings, measured from the front
     let g = s.width / 787.0;
     let ring = |d: f64, y: f64| [v3(-hx + d, y, hz - d), v3(hx - d, y, hz - d), v3(hx - d, y, -hz + d), v3(-hx + d, y, -hz + d)];
-    let slope = |m: &mut BuildingModel, a: (f64, f64), b: (f64, f64), size: f64, stuff: Stuff, tint: f32| {
-        let (p, q) = (ring(a.0, a.1), ring(b.0, b.1));
-        let t = m.tint;
-        m.tint = tint;
-        for i in 0..4 {
-            let j = (i + 1) % 4;
-            let l = p[i].distance(p[j]);
-            let n = (l / size).round().max(1.0) as usize;
-            for k in 0..n {
-                let (u0, u1) = (k as f64 / n as f64, (k + 1) as f64 / n as f64);
-                m.once(sheet(&[p[i].lerp(p[j], u0), p[i].lerp(p[j], u1)], &[q[i].lerp(q[j], u0), q[i].lerp(q[j], u1)], 0.25), stuff);
-            }
-        }
-        m.tint = t;
-    };
     let wall = |m: &mut BuildingModel, d: f64, y0: f64, y1: f64, band: [f64; 2]| {
         // upright wall with a band of windows
         let p = ring(d, y0);
@@ -386,10 +370,9 @@ pub fn manufactures_building(s: &ManufacturesSpec) -> Result<BuildingModel, Clas
             let b = m.shape(soft_box(v3(-w * 0.5, band[1] - y0, -0.3), v3(w * 0.5, y1 - y0, 0.06), 0.01), STAFF);
             let c = m.shape(soft_box(v3(-0.9 * f, band[0] - y0, -0.3), v3(0.9 * f, band[1] - y0, 0.05), 0.01), STAFF);
             let v = m.shape(soft_box(v3(-w * 0.5, band[0] - y0, -0.16), v3(w * 0.5, band[1] - y0, -0.13), 0.0), Stuff::Glass);
-            let k = m.shape(soft_box(v3(-w * 0.5, band[0] - y0, -0.9), v3(w * 0.5, band[1] - y0, -0.7), 0.0), Stuff::Dark);
             for e in 0..n as usize {
                 let q = p[i] + u * w * (e as f64 + 0.5);
-                for s in [a, b, v, k] {
+                for s in [a, b, v] {
                     m.stand(s, q, yaw);
                 }
                 m.stand(c, q + u * w * 0.5, yaw);
@@ -399,50 +382,31 @@ pub fn manufactures_building(s: &ManufacturesSpec) -> Result<BuildingModel, Clas
     m.bears = true;
     let ft = |v: f64| v * g;
     let yy = |v: f64| v * f;
-    slope(&mut m, (ft(3.4), yy(51.0)), (ft(47.0), yy(56.0)), 15.0, Stuff::Slate, 0.0);
     wall(&mut m, ft(46.0), yy(54.0), yy(76.0), [yy(64.0), yy(72.0)]);
-    slope(&mut m, (ft(43.0), yy(75.0)), (ft(72.0), yy(90.0)), 15.0, Stuff::Slate, 1.0);
-    slope(&mut m, (ft(72.0), yy(90.0)), (ft(100.0), yy(98.0)), 15.0, Stuff::Slate, 0.0);
-    slope(&mut m, (ft(153.0), yy(80.0)), (ft(100.0), yy(98.0)), 15.0, Stuff::Slate, 0.0);
-    slope(&mut m, (ft(150.0), yy(80.0)), (ft(204.0), yy(84.0)), 15.0, Stuff::Slate, 0.0);
-    wall(&mut m, ft(203.0), yy(80.0), yy(108.0), [yy(92.0), yy(104.0)]);
-    // the great roof: an arch across, hipped at both ends
-    let (a, crown) = (ft(393.5 - 202.4), s.roof);
-    let base = yy(107.0);
-    let steps = 9;
-    let prof = |i: i32| {
-        let t = FRAC_PI_2 * 0.90 * f64::from(i) / f64::from(steps);
-        (ft(202.4) + a * (1.0 - t.cos()), base + (crown - base) * t.sin().powf(1.08) / (FRAC_PI_2 * 0.90).sin())
-    };
-    for i in 0..steps {
-        slope(&mut m, prof(i), prof(i + 1), 15.2, Stuff::Slate, if (5..7).contains(&i) { 1.0 } else { 0.0 });
+    wall(&mut m, ft(203.0), yy(80.0), yy(108.0), [yy(84.5), yy(104.0)]);
+    // ---- all that was plaster on a frame: here are the frame and the hall ----
+    hang_staff(&mut m);
+    inside(&mut m, s);
+    let mut w = Works::new(&mut m);
+    let hw = s.centre * 0.5;
+    let (z, g) = (7.0 * s.attic / 115.0, s.attic / 115.0);
+    for &(at, yaw) in &gates {
+        let (x, q) = (hw - 1.0, 25.4 * g);
+        w.cage(at, yaw, &[-x, -q, q, x], &[-10.7, z - 1.15], &[0.0, 44.0 * g, 80.0 * g, 98.0 * g, s.attic - 0.55], 0.36);
     }
-    // walk along the ridge with its lantern
-    let (de, ye) = prof(steps);
-    let (lx, lz) = ((hx - de + 1.0).max(3.0), hz - de + 1.0);
-    let n = (2.0 * lz / 7.6).round().max(2.0);
-    let w = 2.0 * lz / n;
-    let post = m.shape(soft_box(v3(-0.35, -0.6, -0.25), v3(0.35, 3.4 * f, 0.25), 0.01), STAFF);
-    let cap = m.shape(soft_box(v3(-lx - 0.6, 3.4 * f, -w * 0.5), v3(lx + 0.6, 4.6 * f, w * 0.5), 0.02), Stuff::Lead);
-    let pane = m.shape(soft_box(v3(-0.03, 0.2, -w * 0.5), v3(0.03, 3.4 * f, w * 0.5), 0.0), Stuff::Glass);
-    let core = m.shape(soft_box(v3(-lx * 0.7, -0.6, -w * 0.5), v3(lx * 0.7, 3.4 * f, w * 0.5), 0.0), Stuff::Dark);
-    for i in 0..n as usize {
-        let c = v3(0.0, ye, -lz + w * (i as f64 + 0.5));
-        m.stand(cap, c, 0.0);
-        m.stand(core, c, 0.0);
-        for e in [-1.0, 1.0] {
-            m.stand(pane, c + DVec3::X * e * lx, 0.0);
-            m.stand(post, c + v3(e * lx, 0.0, -w * 0.5), 0.0);
-        }
+    let q = 26.0 * s.corner / 60.0 - 0.95;
+    for (x, zz) in [(cx, cz), (-cx, cz), (cx, -cz), (-cx, -cz)] {
+        let e = s.corner / 60.0;
+        w.cage(v3(x, 0.0, zz), 0.0, &[-q, -14.4 * e, 14.4 * e, q], &[-q, -14.4 * e, 14.4 * e, q], &[0.0, 26.0 * e, 53.4 * e, 67.0 * e, 81.2 * e], 0.30);
     }
-    // floor and inner screen so that no arch looks through the house
-    m.tint = tone::QUAY;
-    let k = 12;
-    for i in 0..k {
-        let z = |i: i32| -hz - 1.6 + (2.0 * hz + 3.2) * f64::from(i) / f64::from(k);
-        m.once(soft_box(v3(-hx - 1.6, -0.4, z(i)), v3(hx + 1.6, 0.03, z(i + 1)), 0.0), STAFF);
+    m.bears = false;
+    let gallery = m.storeys.get(1).map_or(0.0, |s| s.elevation);
+    let high: Vec<bool> = m.boxes().iter().map(|b| b.center.y > gallery).collect();
+    for (p, h) in m.pieces.iter_mut().zip(high) {
+        p.storey = u16::from(h);
     }
     m.tint = tone::WALL;
+    seal(&mut m);
     Ok(m)
 }
 
@@ -502,7 +466,6 @@ fn loggia(s: &MachinerySpec, bay: f64, n: u32) -> BuildingModel {
     arch_wall(m, [0.0, bay], [0.0, sill], 0.0, 0.6, mid, spring, r, 0.9 * f, 11);
     m.block(v3(0.0, spring - 0.75, -0.1), v3(mid - r, spring - 0.35, 0.12), 0.03, STAFF);
     m.block(v3(mid + r, spring - 0.75, -0.1), v3(bay, spring - 0.35, 0.12), 0.03, STAFF);
-    m.block(v3(0.0, 0.0, -3.6), v3(bay, sill, -3.4), 0.0, Stuff::Dark);
     let belt = [v2(0.0, 0.0), v2(0.06, 0.04), v2(0.06, 0.3), v2(0.22, 0.42), v2(0.22, 0.56), v2(0.15, 0.6)];
     m.bears = false;
     rail(m, &[v3(0.0, sill - 0.6, 0.0), v3(bay, sill - 0.6, 0.0)], false, &solid(&belt, 0.4), 6.0);
@@ -518,8 +481,11 @@ fn loggia(s: &MachinerySpec, bay: f64, n: u32) -> BuildingModel {
     m.tint = tone::DEEP;
     m.once(soft_box(v3(0.0, sill - 0.35, -3.6), v3(bay, sill - 0.01, -0.55), 0.0), STAFF);
     let zb = -3.2;
+    let low = [mid - 2.6 * f, mid + 2.6 * f, 3.0 * f, 17.0 * f];
+    sheets(m, [0.0, bay], [0.0, sill - 0.35], zb, 0.3, &[low], v2(3.0, 2.0), 0.003);
+    sash(m, v3(mid, low[2], zb - 0.15), low[1] - low[0], low[3] - low[2], [3, 6], 0.07, false);
     sheets(m, [0.0, bay], [sill, beam + 0.4], zb, 0.3, &[[mid - 2.6 * f, mid + 2.6 * f, sill, sill + 20.0 * f]], v2(3.0, 2.0), 0.003);
-    m.block(v3(mid - 2.7 * f, sill, zb - 0.6), v3(mid + 2.7 * f, sill + 20.2 * f, zb - 0.28), 0.0, Stuff::Dark);
+    sash(m, v3(mid, sill, zb - 0.15), 5.2 * f, 20.0 * f, [4, 8], 0.07, false);
     m.once(soft_box(v3(0.0, beam + 0.3, zb - 0.3), v3(bay, beam + 0.6, -0.3), 0.0), STAFF);
     m.tint = tone::WALL;
     let mut all = BuildingModel { bears: true, ..Default::default() };
@@ -574,7 +540,6 @@ fn tower(h: f64) -> BuildingModel {
     m.bears = false;
     balustrade(&mut m, &r, &[0.01, l, 2.0 * l, 3.0 * l].map(|v| v + 0.4), &BalustradeSpec { height: 4.0 * f, post: 1.6 * f, thick: 0.9 * f, pitch: 1.0 * f, stuff: STAFF });
     m.bears = true;
-    m.once(soft_box(v3(-w2, y - 0.05, -w2), v3(w2, y + 16.0 * f, w2), 0.02), STAFF);
     let mut side = BuildingModel { bears: true, ..Default::default() };
     for e in [-1.0f64, 1.0] {
         for k in 0..6 {
@@ -583,7 +548,10 @@ fn tower(h: f64) -> BuildingModel {
             side.once(soft_box(v3(x[0], a + 0.004, w2 - 0.05), v3(x[1], b - 0.004, w2 + if k % 2 == 0 { 0.7 } else { 0.35 } * f), 0.04), STAFF);
         }
     }
-    side.block(v3(-1.9 * f, y + 4.6 * f, w2 - 0.05), v3(1.9 * f, y + 11.0 * f, w2 + 0.03), 0.0, Stuff::Dark);
+    let t = 0.3 * f;
+    let hole = [-1.9 * f, 1.9 * f, y + 4.6 * f, y + 11.0 * f];
+    sheets(&mut side, [-w2, w2 - t], [y - 0.05, y + 16.0 * f], w2, t, &[hole], v2(3.0, 1.8), 0.003);
+    sash(&mut side, v3(0.0, hole[2], w2 - t * 0.5), hole[1] - hole[0], hole[3] - hole[2], [2, 4], 0.08, false);
     side.once(shifted(crate::classical_wall::surround(3.8 * f, 6.4 * f, 0.8 * f), v3(0.0, y + 4.6 * f, w2)), STAFF);
     side.once(shifted(crate::classical_wall::hood(3.2 * f, crate::classical_wall::Hood::Triangular), v3(0.0, y + 11.9 * f, w2)), STAFF);
     repeat(&mut m, &side, &turns);
@@ -639,7 +607,7 @@ fn mechanic_arts(s: &MachinerySpec, towers: bool) -> BuildingModel {
     let hole = [-half + 1.5 * f, half - 1.5 * f, 0.0, beam + 3.0 * f];
     sheets(m, [-hw, hw], [0.0, 92.0 * f], z, 0.6, &[hole], v2(4.4, 0.95), 0.006);
     for e in [-1.0f64, 1.0] {
-        m.once(soft_box(v3((e * hw).min(e * (hw - 0.6)), 0.0, -20.0 * f), v3((e * hw).max(e * (hw - 0.6)), s.wall, z - 0.6), 0.0), STAFF);
+        tiles(m, v3((e * hw).min(e * (hw - 0.3)), 0.0, -20.0 * f), v3((e * hw).max(e * (hw - 0.3)), s.wall, z - 0.6), v3(1.0, 1.5, 4.0), STAFF);
         let x = e * (half - 1.5 * f);
         m.tint = tone::DEEP;
         m.once(soft_box(v3(x.min(x + e * 0.4), 0.0, z - deep), v3(x.max(x + e * 0.4), beam + 3.0 * f, z - 0.58), 0.0), STAFF);
@@ -660,7 +628,6 @@ fn mechanic_arts(s: &MachinerySpec, towers: bool) -> BuildingModel {
     sheets(m, [-half, half], [0.0, beam + 3.0 * f], zb, 0.4, &holes, v2(3.0, 1.8), 0.004);
     for h in &holes {
         sash(m, v3((h[0] + h[1]) * 0.5, h[2], zb - 0.2), h[1] - h[0], h[3] - h[2], [4, 8], 0.09, false);
-        m.block(v3(h[0] - 0.05, h[2], zb - 0.9), v3(h[1] + 0.05, h[3] + 0.05, zb - 0.38), 0.0, Stuff::Dark);
     }
     m.once(soft_box(v3(-half + 0.4, beam + 2.6 * f, zb - 0.3), v3(half - 0.4, beam + 3.4 * f, z + 12.0 * f), 0.0), STAFF);
     m.tint = tone::WALL;
@@ -687,7 +654,10 @@ fn mechanic_arts(s: &MachinerySpec, towers: bool) -> BuildingModel {
     for e in [-1.0f64, 1.0] {
         let (a, b) = (v3(e * hx, top, z - 0.3), v3(0.0, top + k, z - 0.3));
         let q = DVec3::Z * (zf - z - 0.4);
-        m.once(sheet(&[a, a + q], &[b, b + q], 0.2), Stuff::Lead);
+        for i in 0..5 {
+            let p = |i: i32| a.lerp(b, f64::from(i) / 5.0);
+            m.once(sheet(&[p(i), p(i) + q], &[p(i + 1), p(i + 1) + q], 0.05), Stuff::Lead);
+        }
         m.once(shifted(pedestal(4.0 * f, 3.0 * f, 4.0 * f), v3(e * (hx - 1.4 * f), top + 1.6 * f, zf - 1.0 * f)), STAFF);
     }
     // cornice of the wall, balustrade, towers
@@ -699,8 +669,8 @@ fn mechanic_arts(s: &MachinerySpec, towers: bool) -> BuildingModel {
         m.stand(g, v3(5.3 * f * (f64::from(i) - 12.5), 92.0 * f + 4.2 * f, z), 0.0);
     }
     m.tint = tone::WALL;
-    m.once(soft_box(v3(-hw + 0.5, s.wall - 0.5, -20.0 * f), v3(hw - 0.5, s.wall - 0.03, z - 0.5), 0.0), Stuff::Lead);
-    m.once(soft_box(v3(-hw + 0.6, s.cornice, -20.0 * f), v3(hw - 0.6, s.wall - 0.4, -20.0 * f + 0.5), 0.0), STAFF);
+    tiles(m, v3(-hw + 0.5, s.wall - 0.10, -20.0 * f), v3(hw - 0.5, s.wall - 0.03, z - 0.5), v3(2.4, 1.0, 2.4), Stuff::Lead);
+    tiles(m, v3(-hw + 0.3, s.cornice - 0.8, -20.0 * f), v3(hw - 0.3, s.wall - 0.1, -20.0 * f + 0.3), v3(4.0, 1.5, 1.0), STAFF);
     let run = Run::new(vec![v3(-38.0 * f, s.wall, z - 0.3), v3(38.0 * f, s.wall, z - 0.3)], false);
     let l = run.length();
     let posts: Vec<f64> = (0..=6).map(|i| 0.7 + (l - 1.4) * f64::from(i) / 6.0).collect();
@@ -713,7 +683,14 @@ fn mechanic_arts(s: &MachinerySpec, towers: bool) -> BuildingModel {
         repeat(m, &t, &[(v3(-54.0 * f, s.wall - 0.04, zt), 0.0), (v3(54.0 * f, s.wall - 0.04, zt), 0.0)]);
     }
     // steps
-    m.once(soft_box(v3(-half - 5.0 * f, 0.0, zb), v3(half + 5.0 * f, floor, zp + 4.6 * f), 0.02), STAFF);
+    let (w, zq) = (half + 5.0 * f, zp + 4.6 * f);
+    tiles(m, v3(-w, floor - 0.12, zb), v3(w, floor, zq), v3(3.0, 1.0, 2.0), STAFF);
+    tiles(m, v3(-w, 0.0, zq - 0.2), v3(w, floor - 0.12, zq), v3(3.0, 2.0, 1.0), STAFF);
+    for e in [-1.0f64, 1.0] {
+        tiles(m, v3((e * w).min(e * (w - 0.2)), 0.0, zb), v3((e * w).max(e * (w - 0.2)), floor - 0.12, zq - 0.2), v3(1.0, 2.0, 3.0), STAFF);
+    }
+    // sleepers and short posts under the floor
+    m.once(soft_box(v3(-half, floor - 0.42, zp - 0.2), v3(half, floor - 0.12, zp + 0.2), 0.01), Stuff::Timber);
     let mut st = BuildingModel { bears: true, ..Default::default() };
     crate::classical_wall::flight(&mut st, DVec3::ZERO, 2.0 * half + 9.0 * f, floor, ((floor / 0.155).round() as u32).max(2), 0.36, STAFF);
     repeat(m, &st, &[(v3(0.0, floor, zp + 4.6 * f), 0.0)]);
@@ -731,9 +708,8 @@ fn domed_corner(s: &MachinerySpec) -> BuildingModel {
     let r = 6.0 * f;
     arch_wall(m, [-h, h], [0.0, sill], h, 0.6, 0.0, 12.0 * g, r, 1.2 * f, 13);
     arch_wall(m, [-h, h], [sill, beam], h, 0.6, 0.0, 41.0 * g, r, 1.4 * f, 13);
-    m.block(v3(-r - 0.2, 0.0, h - 2.4), v3(r + 0.2, 12.0 * g + r + 0.2, h - 2.2), 0.0, Stuff::Dark);
+    sash(m, v3(0.0, 0.0, h - 0.35), 2.0 * r, 12.0 * g + r, [4, 5], 0.09, true);
     sash(m, v3(0.0, sill + 2.4 * g, h - 0.35), 2.0 * r, 38.6 * g - sill + r, [4, 6], 0.09, true);
-    m.block(v3(-r - 0.1, sill, h - 1.0), v3(r + 0.1, 41.0 * g + r + 0.1, h - 0.58), 0.0, Stuff::Dark);
     m.block(v3(-r, sill, h - 0.6), v3(r, sill + 2.4 * g, h - 0.1), 0.01, STAFF);
     let p = staff_pilaster(m, Order::Corinthian, 3.4 * f, 0.5 * f, beam - sill - 4.2 * g, 0, 0.0);
     for e in [-1.0, 1.0] {
@@ -756,7 +732,7 @@ fn domed_corner(s: &MachinerySpec) -> BuildingModel {
     balustrade(&mut m, &run, &posts, &BalustradeSpec { height: 5.4 * g, post: 2.6 * f, thick: 1.4 * f, pitch: 1.3 * f, stuff: STAFF });
     m.bears = true;
     let y = s.cornice;
-    m.once(soft_box(v3(-h + 0.3, y - 0.6, -h + 0.3), v3(h - 0.3, y - 0.02, h - 0.3), 0.0), Stuff::Lead);
+    tiles(&mut m, v3(-h + 0.3, y - 0.09, -h + 0.3), v3(h - 0.3, y - 0.02, h - 0.3), v3(2.4, 1.0, 2.4), Stuff::Lead);
     // drum with openings, dome, lantern
     let c = DVec3::Y * y;
     let rd = 17.0 * f;
@@ -817,67 +793,39 @@ pub fn machinery_hall(s: &MachinerySpec) -> Result<BuildingModel, ClassicalError
     let c = domed_corner(s);
     let (cx, cz) = (hx - s.corner * 0.5, hz - s.corner * 0.5);
     repeat(&mut m, &c, &[(v3(cx, 0.0, cz), 0.0), (v3(-cx, 0.0, cz), 0.0), (v3(cx, 0.0, -cz), 0.0), (v3(-cx, 0.0, -cz), 0.0)]);
-    // galleries round the hall, then three arched roofs along it with glazed ends
-    m.bears = true;
-    let g = 46.0 * f;
-    for e in [-1.0f64, 1.0] {
-        let (a, b) = ((e * (hz - g)).min(e * (hz - back - 1.0)), (e * (hz - g)).max(e * (hz - back - 1.0)));
-        let n = 14;
-        for k in 0..n {
-            let x = |k: i32| -hx + 4.0 + (2.0 * hx - 8.0) * f64::from(k) / f64::from(n);
-            m.once(soft_box(v3(x(k), s.cornice - 0.4, a), v3(x(k + 1), s.cornice - 0.02, b), 0.0), Stuff::Lead);
-        }
-        let (a, b) = ((e * (hx - g)).min(e * (hx - back - 1.0)), (e * (hx - g)).max(e * (hx - back - 1.0)));
-        m.once(soft_box(v3(a, s.cornice - 0.41, -hz + g - 0.2), v3(b, s.cornice - 0.03, hz - g + 0.2), 0.0), Stuff::Lead);
-    }
-    let span = (2.0 * hz - 2.0 * g) / 3.0;
-    let (x0, y0) = (hx - g, s.cornice - 0.4);
-    let rise = s.roof - y0;
-    let r = span * 0.5;
-    let steps = 10;
-    for k in 0..3 {
-        let zc = (f64::from(k) - 1.0) * span;
-        let at = |i: i32| { let a = PI * f64::from(i) / f64::from(steps); v2(zc - r * a.cos(), y0 + rise * a.sin().powf(0.85)) };
-        for i in 0..steps {
-            let n = 16;
-            for j in 0..n {
-                let x = |j: i32| -x0 + 2.0 * x0 * f64::from(j) / f64::from(n);
-                let (p, q) = (at(i), at(i + 1));
-                m.tint = if (4..6).contains(&i) { 1.0 } else { 0.0 };
-                m.once(sheet(&[v3(x(j), p.y, p.x), v3(x(j + 1), p.y, p.x)], &[v3(x(j), q.y, q.x), v3(x(j + 1), q.y, q.x)], 0.2), Stuff::Slate);
+    // ---- all that was plaster on a frame: here are the frame and the hall ----
+    hang_staff(&mut m);
+    machines(&mut m, s);
+    let mut w = Works::new(&mut m);
+    let (k, hw) = (s.wall / 100.0, s.centre * 0.5);
+    for (i, &(at, yaw)) in gates.iter().enumerate() {
+        let x = [-hw + 0.9, -41.0 * k, -14.0 * k, 14.0 * k, 41.0 * k, hw - 0.9];
+        let z = [-19.4 * k + 0.6, -5.0 * k - 0.75];
+        let y = [0.0, 22.0 * k, 44.0 * k, 72.0 * k, s.wall - 0.45];
+        w.cage(at, yaw, &x, &z, &y, 0.34);
+        if i == 0 || i == 3 {
+            // the posts of a tower go down through the wall to the ground
+            let h = (s.towers - s.wall) / 96.0;
+            let q = 10.4 * h;
+            for e in [-1.0, 1.0] {
+                let mid = at + bevy_math::DMat3::from_rotation_y(yaw) * v3(e * 54.0 * k, 0.0, 8.0 * k - 15.6 * k);
+                w.cage(mid, yaw, &[-q, q], &[-q, q], &[y[0], y[1], y[2], y[3], y[4], s.wall + 30.0 * h, s.wall + 47.0 * h], 0.34);
             }
         }
-        m.tint = tone::WALL;
-        for e in [-1.0, 1.0] {
-            let x = e * (x0 - 0.8);
-            let mut p: Vec<DVec2> = (0..=steps).map(|i| at(i)).collect();
-            p.reverse();
-            let t = bevy_math::DMat3::from_rotation_y(-FRAC_PI_2);
-            let sheet = |z0: f64, z1: f64| moved(crate::building_trim::plate(&p, z0, z1, 0.0), t, DVec3::X * x);
-            m.once(sheet(-0.02, 0.02), Stuff::Glass);
-            m.once(moved(crate::building_trim::plate(&p, -0.1, 0.1, 0.0), t, DVec3::X * (x - e * 1.2)), Stuff::Dark);
-            for i in 1..12 {
-                let z = zc - r + span * f64::from(i) / 12.0;
-                let a = ((zc - z) / r).clamp(-1.0, 1.0).acos();
-                let y = y0 + rise * a.sin().powf(0.85);
-                m.once(soft_box(v3(x - 0.10, y0, z - if i % 3 == 0 { 0.28 } else { 0.07 }), v3(x + 0.10, y, z + if i % 3 == 0 { 0.28 } else { 0.07 }), 0.0), Stuff::PaintedWood);
-            }
-            for j in 1..5 {
-                let y = y0 + rise * f64::from(j) / 5.0;
-                let c = ((y - y0) / rise).powf(1.0 / 0.85).asin().cos() * r;
-                m.once(soft_box(v3(x - 0.08, y - 0.07, zc - c), v3(x + 0.08, y + 0.07, zc + c), 0.0), Stuff::PaintedWood);
-            }
-            // moulded edge of the roof
-            let pts: Vec<DVec3> = (0..=steps).map(|i| { let q = at(if e > 0.0 { steps - i } else { i }); v3(x, q.y - 0.1, q.x) }).collect();
-            m.once(crate::building_trim::tube(&pts, 0.45, 8), STAFF);
-        }
     }
-    m.tint = tone::QUAY;
-    let k = 10;
-    for i in 0..k {
-        let x = |i: i32| -hx - 0.8 + (2.0 * hx + 1.6) * f64::from(i) / f64::from(k);
-        m.once(soft_box(v3(x(i), -0.4, -hz - 0.8), v3(x(i + 1), 0.03, hz + 0.8), 0.0), STAFF);
+    let (q, g) = (s.corner * 0.5 - 1.2, s.cornice / 62.5);
+    let a = 10.5 * s.corner / 50.0;
+    for (x, z) in [(cx, cz), (-cx, cz), (cx, -cz), (-cx, -cz)] {
+        w.cage(v3(x, 0.0, z), 0.0, &[-q, -a, a, q], &[-q, -a, a, q], &[0.0, 22.5 * g, 40.0 * g, s.cornice - 0.12], 0.30);
+        w.cage(v3(x, 0.0, z), 0.0, &[-a, a], &[-a, a], &[0.0, 22.5 * g, 40.0 * g, s.cornice - 0.12, s.cornice + 9.0 * g], 0.24);
     }
+    m.bears = false;
+    let gallery = m.storeys.get(1).map_or(0.0, |s| s.elevation);
+    let high: Vec<bool> = m.boxes().iter().map(|b| b.center.y > gallery).collect();
+    for (p, h) in m.pieces.iter_mut().zip(high) {
+        p.storey = u16::from(h);
+    }
+    seal(&mut m);
     m.tint = tone::WALL;
     Ok(m)
 }
@@ -891,7 +839,8 @@ mod tests {
         let s = ManufacturesSpec::default();
         let m = manufactures_building(&s).unwrap();
         println!("{} pieces, {} shapes, {} triangles", m.pieces.len(), m.shapes.len(), m.triangles(0));
-        assert!(m.pieces.len() <= 40_000);
+        assert!(m.pieces.len() <= crate::demolish::MOST);
+        crate::demolish::demolishable(&m).unwrap();
         let near = |a: f64, b: f64| (a / b - 1.0).abs() < 0.03;
         let (lo, hi) = m.bounds().unwrap();
         assert!(near((hi.x - lo.x) / FT, 787.0 + 30.0), "{}", (hi.x - lo.x) / FT);
@@ -901,7 +850,8 @@ mod tests {
         let s = MachinerySpec::default();
         let m = machinery_hall(&s).unwrap();
         println!("{} pieces, {} shapes, {} triangles", m.pieces.len(), m.shapes.len(), m.triangles(0));
-        assert!(m.pieces.len() <= 40_000);
+        assert!(m.pieces.len() <= crate::demolish::MOST);
+        crate::demolish::demolishable(&m).unwrap();
         let (_, hi) = m.bounds().unwrap();
         assert!(near(hi.y / FT, 203.0), "{}", hi.y / FT);
         assert_no_loose_pieces("machinery", &m, 0.0);

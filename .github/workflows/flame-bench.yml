@@ -1,0 +1,47 @@
+name: flame-bench
+# Fire, smoke and dust on a macOS (Metal) runner: tests on a real graphics card, milliseconds a
+# step and a picture, and proof pictures. Manual, or on pushes that touch the crates.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "crates/foreplay-flame/**"
+      - "crates/foreplay-veil/**"
+      - ".github/workflows/flame-bench.yml"
+
+jobs:
+  metal:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: flame
+      - name: Build
+        run: cargo build --release -p foreplay-flame --features film --bin flame
+      - name: Tests
+        run: cargo test --release -p foreplay-flame --features show -- --nocapture
+      - name: Timings (1280x720)
+        run: |
+          B=target/release/flame
+          for scene in petrol breath collapse; do
+            for cells in 64 96 128; do
+              echo "== $scene, $cells cells, every fourth pixel" | tee -a bench.txt
+              $B --scene $scene --cells $cells --shrink 2 --looks 1.3 --size 1280x720 --bench 90 | tee -a bench.txt
+            done
+          done
+          echo "== petrol, 128 cells, every pixel" | tee -a bench.txt
+          $B --scene petrol --cells 128 --looks 1.3 --size 1280x720 --bench 90 | tee -a bench.txt
+      - name: Proof pictures
+        run: |
+          B=target/release/flame
+          $B --scene petrol --cells 128 --seconds 3 --fps 2 --out proof/petrol
+          $B --scene breath --cells 160 --seconds 6 --fps 1 --out proof/breath
+          cp bench.txt proof/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: flame-proof
+          path: proof/
