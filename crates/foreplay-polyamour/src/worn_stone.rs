@@ -10,6 +10,7 @@
 //! them come from their shape.
 
 use crate::building_pieces::{PieceLod, PieceMesh};
+use crate::building_trim::soft_box;
 use crate::giza_carve::chunk;
 use bevy_math::DVec3;
 
@@ -39,6 +40,8 @@ pub(crate) fn noise(p: DVec3, seed: u64) -> f64 {
 fn field(size: DVec3, wear: f64, seed: u64) -> impl Fn(DVec3) -> f64 + Sync {
     let h = size * 0.5;
     let least = h.min_element();
+    // a chip cannot lose as much as a block
+    let part = (least / 0.30).min(1.0);
     let d = move |k: u64| dice(seed, k);
     let s = move |k: u64| dice(seed, k) * 2.0 - 1.0;
     // each side leans its own way
@@ -68,7 +71,7 @@ fn field(size: DVec3, wear: f64, seed: u64) -> impl Fn(DVec3) -> f64 + Sync {
         let mut f = DVec3::from(q).max(DVec3::ZERO).length() + out.min(0.0) - round;
         for (n, r) in &chips {
             // a break is not flat
-            f = f.max(p.dot(*n) - r + 0.05 * (noise(p * 4.0, seed ^ 5) - 0.5));
+            f = f.max(p.dot(*n) - r + 0.05 * part * (noise(p * 4.0, seed ^ 5) - 0.5));
         }
         // beds: thin layers, each worn back by its own amount, and wavy
         let y = p.y * beds + 0.5 * noise(p * DVec3::new(0.9, 0.4, 0.9), seed ^ 7);
@@ -77,10 +80,10 @@ fn field(size: DVec3, wear: f64, seed: u64) -> impl Fn(DVec3) -> f64 + Sync {
         let t = ((t - 0.35) / 0.3).clamp(0.0, 1.0);
         let washed = bed(i) + (bed(i + 1.0) - bed(i)) * t * t * (3.0 - 2.0 * t);
         let patch = noise(p * 1.1 + DVec3::splat(3.7), seed ^ 13);
-        f += washed * wear * 0.20 * patch;
-        f += (noise(p * 2.1, seed ^ 17) - 0.25).max(0.0) * (0.035 + 0.085 * wear);
-        f += (noise(p * 6.5, seed ^ 19) - 0.3).max(0.0) * (0.025 + 0.025 * wear);
-        f += (noise(p * 15.0, seed ^ 23) - 0.4).max(0.0) * 0.018;
+        f += washed * wear * part * 0.20 * patch;
+        f += (noise(p * 2.1, seed ^ 17) - 0.25).max(0.0) * (0.035 + 0.085 * wear) * part;
+        f += (noise(p * 6.5, seed ^ 19) - 0.3).max(0.0) * (0.025 + 0.025 * wear) * part;
+        f += (noise(p * 15.0, seed ^ 23) - 0.4).max(0.0) * 0.018 * part;
         f * 0.7
     }
 }
@@ -107,7 +110,9 @@ pub fn worn_block(size: DVec3, wear: f64, seed: u64, cell: f64) -> PieceMesh {
 /// The same block for the near, the middle and the far distance.
 #[must_use]
 pub fn worn_lods(size: DVec3, wear: f64, seed: u64, cell: f64) -> Vec<PieceLod> {
-    [(1.0, 260.0), (2.2, 90.0), (4.5, 26.0), (9.0, 0.0)].map(|(k, min_px)| PieceLod { mesh: worn_block(size, wear, seed, cell * k), min_px }).into()
+    let mut lods: Vec<PieceLod> = [(1.0, 330.0), (2.2, 120.0), (4.5, 34.0)].map(|(k, min_px)| PieceLod { mesh: worn_block(size, wear, seed, cell * k), min_px }).into();
+    lods.push(PieceLod { mesh: soft_box(size * -0.5, size * 0.5, size.min_element() * 0.10), min_px: 0.0 });
+    lods
 }
 
 #[cfg(test)]
@@ -117,8 +122,9 @@ mod tests {
 
     #[test]
     fn blocks_are_closed_and_fill_their_box() {
-        for seed in 0..40 {
-            let size = DVec3::new(0.5 + 1.6 * dice(seed, 1), 0.5 + 0.9 * dice(seed, 2), 0.6 + dice(seed, 3));
+        for seed in 0..60 {
+            let k = if seed % 3 == 0 { 0.2 } else { 1.0 };
+            let size = k * DVec3::new(0.5 + 1.6 * dice(seed, 1), 0.5 + 0.9 * dice(seed, 2), 0.6 + dice(seed, 3));
             for l in worn_lods(size, dice(seed, 4), seed, 0.06) {
                 let f = solid_fault(&l.mesh);
                 assert_eq!((f.open_edges, f.lumps), (0, 1), "block {seed}");

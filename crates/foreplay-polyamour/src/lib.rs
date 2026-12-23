@@ -44,18 +44,12 @@ pub mod fracture_levels;
 pub mod geo_carry;
 pub mod geo_detail;
 mod geo_fingerprint;
-<<<<<<< HEAD
 pub mod giza_carve;
-=======
->>>>>>> origin/master
 pub mod giza_khafre;
 pub mod giza_khufu;
 pub mod giza_plateau;
 pub mod giza_pyramid;
-<<<<<<< HEAD
 pub mod giza_sphinx;
-=======
->>>>>>> origin/master
 pub mod glue_spread;
 pub mod instance_attrs;
 pub mod fair_court_administration;

@@ -85,12 +85,16 @@ fn pebble(p: vec2f, cell: f32, share: f32) -> vec4f {
     return vec4f(smoothstep(1.0, 0.86, far), lean.x, lean.y, h1(k + 6u));
 }
 
+// 1 where the stones have stood in the open since the casing went, 0 for the new pyramid and cuts.
+const WEATHERED: f32 = WEATHERED_HERE;
+
 fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
     let w = s.world_pos;
     let near = smoothstep(26.0, 6.0, dist);
     let tone = floor(s.a + 0.1);
     // living rock is one stone, however it is cut
     let r = select(h1(s.seed), 0.45, tone == 3.0);
+    let r2 = select(h1(s.seed + 3u), 0.5, tone == 3.0);
     var o = Look(vec3f(0.4), 0.8, 0.04, 1.0, n0, vec3f(0.0));
     switch s.material {
         case 1u, 3u: {                                         // limestone; a: 0 core, 1 casing, 2 lining, 3 rock
@@ -123,20 +127,37 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
                 }
                 o.n = bump(w, n0, 9.0, 0.05 * near);
             } else {
-                let stain = smoothstep(0.45, 0.75, fbm3(w * vec3f(0.6, 0.9, 0.6) + r * 20.0));
-                c = mix(c, vec3f(0.30, 0.225, 0.15), stain * 0.45);
-                c *= 0.76 + 0.44 * fbm3(w * 3.4);
-                c *= mix(1.0, 0.72 + 0.5 * vnoise(w * 24.0), near);
-                // pits and washed-out beds
+                // The skin of old limestone: a dark crust where rain and dust have baked for ages,
+                // pale yellow where a piece broke off since, streaks where water runs down, dust on
+                // every ledge. Inside the pyramid there is no crust.
+                let open = f32(tone == 0.0 || tone == 5.0) * WEATHERED;
+                let mid = smoothstep(190.0, 25.0, dist);
+                let own = mix(vec3f(0.42, 0.315, 0.205), vec3f(0.60, 0.485, 0.335), clamp(0.15 + 0.6 * r + 0.5 * (bed - 0.5), 0.0, 1.0));
+                let fresh = mix(vec3f(0.60, 0.475, 0.30), vec3f(0.66, 0.565, 0.43), r2);
+                let crust = mix(vec3f(0.205, 0.130, 0.078), vec3f(0.33, 0.225, 0.14), fbm3(w * 2.3 + r * 9.0));
+                let side = 1.0 - smoothstep(0.45, 0.85, abs(n0.y));
+                let grown = fbm3(w * vec3f(0.85, 1.3, 0.85) + r * 31.0) + 0.30 * (r2 - 0.5) + 0.10 * vnoise(w * 9.0);
+                c = mix(own, crust, open * side * 0.88 * smoothstep(0.40, 0.60, grown));
+                // flakes with sharp borders
+                let flake = smoothstep(0.60, 0.63, fbm3(w * vec3f(1.5, 2.2, 1.5) + r * 17.0));
+                c = mix(c, fresh, open * flake * 0.85);
+                c = mix(c, fresh * 0.95, open * 0.75 * smoothstep(0.30, 0.85, s.aux + 0.25 * (vnoise(w * 7.0) - 0.5)));
+                // pale runs of lime from the joint above
+                let run = smoothstep(0.62, 0.80, vnoise(vec3f(w.x * 5.5 + w.z * 5.5, w.y * 0.45, r * 40.0)));
+                c = mix(c, fresh * 1.05, open * side * run * 0.40);
+                c *= mix(1.0, 0.80 + 0.36 * vnoise(vec3f(w.x * 1.5, w.y * 14.0, w.z * 1.5)), 0.8);
+                c *= mix(1.0, 0.74 + 0.5 * vnoise(w * 24.0), near);
+                // dust and sand
+                let dust = smoothstep(0.55, 0.92, n0.y);
+                c = mix(c, vec3f(0.60, 0.48, 0.33), open * dust * 0.65);
                 let pit = smoothstep(0.58, 0.88, vnoise(w * vec3f(13.0, 21.0, 13.0) + r * 9.0) * 0.6 + 0.4 * fbm3(w * vec3f(4.0, 9.0, 4.0)));
-                c *= 1.0 - 0.45 * pit * smoothstep(60.0, 10.0, dist);
-                let mid = smoothstep(160.0, 20.0, dist);
-                o.n = bump(w, n0, 1.3, 0.35 * mid);
-                o.n = bump(vec3f(w.x, w.y * 3.0, w.z), o.n, 5.5, 0.30 * mid);
-                o.n = bump(w, o.n, 26.0, 0.25 * near);
-                if (tone == 3.0) { c *= 0.88; }
+                c *= 1.0 - 0.5 * pit * smoothstep(60.0, 10.0, dist);
+                o.n = bump(vec3f(w.x, w.y * 3.0, w.z), n0, 4.5, 0.22 * mid);
+                o.n = bump(w, o.n, 14.0, 0.30 * smoothstep(60.0, 12.0, dist));
+                o.n = bump(w, o.n, 42.0, 0.30 * near);
+                if (tone == 3.0) { c *= 0.92; }
+                if (tone == 5.0) { c = mix(c, vec3f(0.55, 0.47, 0.37), 0.55); }
             }
-            c = mix(c, c * vec3f(0.75, 0.68, 0.6), 0.6 * smoothstep(0.35, 1.0, s.aux) * f32(tone != 1.0));
             o.albedo = c; o.rough = rough;
         }
         case 2u: {                                             // Aswan granite: pink feldspar, quartz, black mica
