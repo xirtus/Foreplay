@@ -15,6 +15,7 @@ pub mod shape;
 pub mod solver;
 pub mod trace;
 pub mod vehicle;
+pub(crate) mod wedge;
 pub(crate) mod works;
 
 macro_rules! garage {
@@ -36,5 +37,11 @@ garage! {
     poplin
     calico
     twill
+    georgette
     chenille
+    crinoline
+    chiffon
+    lame
+    tulle
+    moire
 }
