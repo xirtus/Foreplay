@@ -160,6 +160,7 @@ pub mod nyc_library;
 pub mod nyc_masonry;
 pub mod nyc_brooklyn_bridge;
 pub mod dc_lincoln_statue;
+pub mod dc_capitol;
 pub mod dc_jefferson_memorial;
 pub mod dc_supreme_court;
 pub mod us_landmarks;

@@ -548,6 +548,52 @@ fn a_trodden_fence_lies_flat_only_where_the_boot_was() {
 }
 
 #[test]
+fn trodden_pile_lies_along_the_nap_at_its_full_length() {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+        assert!(std::env::var_os("TESSERA_REQUIRE_GPU").is_none(), "no graphics adapter found");
+        return;
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+    // one board of the fence as a fibre 8 mm tall, shorter than a crushed leaf is thick
+    let mut fibre = fence();
+    fibre.lods[0].vertices.truncate(4);
+    fibre.lods[0].indices.truncate(6);
+    fibre.lods[0].vertices.iter_mut().for_each(|v| v.pos[0] += 1.0);
+    let white = "fn scatter_material(s: ScatterSurface) -> vec4f { return vec4f(1.0); }";
+    let formats = (wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureFormat::Depth32Float);
+    let mut sc = crate::ScatterRenderer::new(&device, &[fibre], white, formats.0, formats.1).expect("renderer");
+    let mut map = GroundMap::new([8, 8], 0.01, [-0.04, -0.04]);
+    // where the fibre is seen, in mm: least and greatest x, greatest y
+    let cam = camera::look_at([0.0, 0.004, 0.4], [0.0, 0.004, 0.0], 3.2f32.to_radians(), 64, 64, 0.01, 1.0);
+    let mut extent = |map: &GroundMap, nap: f32| {
+        let m = [[0.008 * nap, 0.0, 0.0, 0.0], [0.0, 0.008, 0.0, 0.0], [0.0, 0.0, 0.008 * nap, 0.0]];
+        sc.set_instances(&device, &[ScatterInstance { m, ..Default::default() }]).expect("instances");
+        sc.set_ground(&device, &queue, map, &[GroundResponse::Pile]).expect("ground");
+        let d = picture(&device, &queue, &sc, |enc| sc.encode_cull(&queue, enc, &cam, &crate::ScatterLight::default()));
+        let mm = 400.0 / cam.proj_scale;
+        let seen: Vec<[f32; 2]> = (0..64 * 64)
+            .filter(|k| d[k / 64 * 256 + k % 64 * 4] > 0)
+            .map(|k| [((k % 64) as f32 - 31.5) * mm, 4.0 - ((k / 64) as f32 - 31.5) * mm])
+            .collect();
+        assert!(!seen.is_empty());
+        seen.iter().fold([f32::MAX, f32::MIN, f32::MIN], |e, p| [e[0].min(p[0]), e[1].max(p[0]), e[2].max(p[1])])
+    };
+    let new = extent(&map, 1.0);
+    assert!(new[1] < 1.0 && (new[2] - 8.0).abs() < 0.6, "it stands: {new:?}");
+    map.update(|_, c| c.wear = 1.0);
+    let [_, tip, top] = extent(&map, 1.0);
+    assert!(top < 3.6, "it lies low: {top}");
+    // up to 26 degrees off the nap, so its 8 mm look a little shorter from the side
+    assert!((6.6..8.4).contains(&tip.hypot(top)), "as long as before: {tip} by {top}");
+    let [tip, _, _] = extent(&map, -1.0);
+    assert!(tip < -6.0, "the other way with the nap turned round: {tip}");
+    map.update(|_, c| *c = crate::GroundCell { height: -0.003, ..Default::default() });
+    let dent = extent(&map, 1.0);
+    assert!((dent[2] - 5.0).abs() < 0.6, "it sinks with a dent and none is lost: {dent:?}");
+}
+
+#[test]
 fn a_part_is_what_holds_together() {
     // Two triangles that share only a place, not a vertex, and a third one apart from them.
     let tri = |x: f32| [[x, 1.0, 0.0], [x + 1.0, 1.0, 0.0], [x, 2.0, 0.0]];
