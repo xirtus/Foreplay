@@ -18,6 +18,7 @@ pub struct Fight {
     sk: MotionSkeleton,
     legs: Rig,
     driver: BodyDriver,
+    adviser: Option<super::learned::Adviser>,
     /// Size of the body against the one the moves are written for.
     pub scale: f32,
     frame: Frame,
@@ -51,7 +52,8 @@ impl Fight {
         let own = own.scaled(scale);
         let driver = super::learned::driver(&own, sk)?;
         let (one, legs) = combat::body();
-        Some(Self { sk: one, legs, driver, scale, frame: Frame::default(), body: BodyPose::default(), blade: combat::carried(), shown: None, free: true })
+        let adviser = super::learned::Adviser::new(&one);
+        Some(Self { adviser, sk: one, legs, driver, scale, frame: Frame::default(), body: BodyPose::default(), blade: combat::carried(), shown: None, free: true })
     }
 
     /// Can the hero fight like this now?
@@ -74,6 +76,10 @@ impl Fight {
         if let Some((_, q)) = f.blade {
             let hand = f.globals.rot[self.sk.find(&["RightHand"]).unwrap_or(0)];
             self.blade = (hand.inverse() * q).normalize();
+        }
+        // Two hands on one grip leave the arms no choice worth asking about.
+        if let Some(i) = self.adviser.as_ref().filter(|_| cue.play.arms != Arms::Great) {
+            i.advise(&self.sk, &mut f.globals);
         }
         for p in &mut f.globals.pos {
             *p *= self.scale;

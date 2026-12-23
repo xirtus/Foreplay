@@ -104,6 +104,7 @@ garage! {
     moleskin
     sharkskin
     jacquard
+    tartan
     cretonne
     whipcord
 }
