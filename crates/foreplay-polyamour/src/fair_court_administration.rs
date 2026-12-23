@@ -22,13 +22,16 @@
 
 use crate::building_model::{BuildingModel, Stuff};
 use crate::building_pieces::PieceMesh;
-use crate::building_trim::{join, shifted, soft_box, tube};
+use crate::building_trim::{join, shifted, soft_box};
 use crate::classical::*;
 use crate::classical_column::{ball, stand_column};
-use crate::classical_run::{Run, press_stack};
+use crate::classical_run::Run;
 use crate::classical_wall::flight;
+use crate::fair_administration_frame::{frame, rotunda};
 use crate::fair_court_agriculture::drum;
 use crate::fair_court_kit::*;
+use crate::fair_frame::hang_staff;
+use crate::fair_pieces::seal;
 use crate::roman_arch::outward;
 use bevy_math::{DMat3, DVec2, DVec3};
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
@@ -122,7 +125,6 @@ fn pavilion(m: &mut BuildingModel, s: &AdministrationSpec, z: f64) {
     for o in &holes {
         let (w, hh) = (o[1] - o[0], o[3] - o[2]);
         sash(m, v3((o[0] + o[1]) * 0.5, o[2], z - 0.25), w, hh, [2, 3], 0.06, false);
-        m.block(v3(o[0] - 0.05, o[2] - 0.1, z - 0.85), v3(o[1] + 0.05, o[3] + 0.05, z - 0.50), 0.0, Stuff::Dark);
     }
     m.bears = false;
     let k = 1.4 * f;
@@ -145,7 +147,6 @@ fn pavilion(m: &mut BuildingModel, s: &AdministrationSpec, z: f64) {
         for y in [base + 11.0 * f, spring - 3.0 * f] {
             m.once(soft_box(v3(x - r, y, zi - 0.45), v3(x + r, y + 1.9 * f, zi - 0.12), 0.02), STAFF);
         }
-        m.block(v3(x - r - 0.05, base, zi - 0.85), v3(x + r + 0.05, spring + r + 0.05, zi - 0.70), 0.0, Stuff::Dark);
         m.block(v3(x - r - 0.05, base, zi - 0.75), v3(x + r + 0.05, base + 0.4, zi - 0.40), 0.0, STAFF);
         let imp = [v2(0.0, 0.0), v2(0.08, 0.05), v2(0.08, 0.32), v2(0.17, 0.42), v2(0.17, 0.52)];
         m.bears = false;
@@ -221,7 +222,6 @@ fn portal(m: &mut BuildingModel, s: &AdministrationSpec, z: f64, zc: f64) {
     for x in [-r * 0.36, r * 0.36] {
         m.once(soft_box(v3(x - 0.9 * f, 0.0, zg - 0.05), v3(x + 0.9 * f, spring - 1.5 * f, zg + 0.40), 0.03), STAFF);
     }
-    m.block(v3(-r - 0.3, 0.0, zg - 1.4), v3(r + 0.3, spring + r + 0.3, zg - 0.1), 0.0, Stuff::Dark);
     m.tint = tone::WALL;
 }
 
@@ -276,17 +276,32 @@ fn colonnade(m: &mut BuildingModel, s: &AdministrationSpec) {
         let n = 5;
         for k in 0..n {
             let y = |k: i32| foot + s.column * f64::from(k) / f64::from(n);
-            m.once(soft_box(v3(a, y(k) + 0.002, z - 10.5 * f), v3(b, y(k + 1) - 0.002, z - 0.12), 0.006), STAFF);
+            let (za, zz, t) = (z - 10.5 * f, z - 0.12, 0.12);
+            for (p, q) in [(v3(a, 0.0, zz - t), v3(b, 0.0, zz)), (v3(a, 0.0, za), v3(b, 0.0, za + t)), (v3(a, 0.0, za + t), v3(a + t, 0.0, zz - t)), (v3(b - t, 0.0, za + t), v3(b, 0.0, zz - t))] {
+                tiles(m, p + DVec3::Y * y(k), q + DVec3::Y * y(k + 1), v3(3.0, 3.0, 3.4), STAFF);
+            }
         }
         for x in [hb - 6.4 * f, hb - 2.2 * f] {
             stand_column(m, &p, v3(e * x, foot, z - 0.12), 0.0, DVec3::ONE);
         }
         // corner: one free column and a pier, dark between
         let xe = zc;
-        m.once(soft_box(v3((e * (xe - 6.0 * f)).min(e * xe), foot, zc - 6.0 * f), v3((e * (xe - 6.0 * f)).max(e * xe), head, zc - 0.05), 0.006), STAFF);
+        if e > 0.0 {
+            shell_box(m, v3(xe - 6.0 * f, foot, zc - 6.0 * f), v3(xe, head, zc - 0.05), 0.12, STAFF);
+        }
         set_column(m, &col, v3(e * (hb + 5.2 * f), foot, zc - s.diameter * 0.5), 0.0);
         let (a, b) = ((e * hb).min(e * xe), (e * hb).max(e * xe));
-        m.once(soft_box(v3(a, y0, zc - 6.0 * f), v3(b, foot, zc + 1.0 * f), 0.012), STAFF);
+        tiles(m, v3(a, foot - 0.15, zc - 6.0 * f), v3(b, foot, zc + 1.0 * f), v3(2.6, 1.0, 2.6), STAFF);
+        tiles(m, v3(a, y0, zc + 1.0 * f - 0.15), v3(b, foot - 0.15, zc + 1.0 * f), v3(2.6, 1.6, 1.0), STAFF);
+        // floor, ceiling and back walls of the open corner
+        if e > 0.0 {
+            let (p, q) = (hb - 0.3, zc - 6.0 * f);
+            tiles(m, v3(p, foot - 0.10, p), v3(q, foot, q), v3(2.4, 1.0, 2.4), STAFF);
+            tiles(m, v3(p, head + 0.9 * f, p), v3(xe - 0.4, head + 0.9 * f + 0.08, xe - 0.4), v3(2.4, 1.0, 2.4), STAFF);
+            let zb = z - 20.0 * f;
+            tiles(m, v3(p, foot, p), v3(p + 0.12, head + 0.9 * f, zb), v3(1.0, 1.6, 2.6), STAFF);
+            tiles(m, v3(p + 0.12, foot, p), v3(zb, head + 0.9 * f, p + 0.12), v3(2.6, 1.6, 1.0), STAFF);
+        }
     }
     // wall of the rotunda behind with doors onto the walk
     let zb = z - 20.0 * f;
@@ -298,12 +313,12 @@ fn colonnade(m: &mut BuildingModel, s: &AdministrationSpec) {
     m.tint = tone::DEEP;
     sheets(m, [-hb, hb], [foot, head], zb, 0.4, &holes, v2(3.0, 1.6), 0.004);
     for h in &holes {
-        m.block(v3(h[0] - 0.05, h[2], zb - 0.6), v3(h[1] + 0.05, h[3] + 0.05, zb - 0.35), 0.0, Stuff::Dark);
+        sash(m, v3((h[0] + h[1]) * 0.5, h[2], zb - 0.25), h[1] - h[0], h[3] - h[2], [4, 8], 0.06, false);
         m.once(shifted(crate::classical_wall::surround(h[1] - h[0], h[3] - h[2], 0.3), v3((h[0] + h[1]) * 0.5, foot, zb)), STAFF);
     }
     // floor and ceiling of the walk
-    m.once(soft_box(v3(-hb, foot - 0.35, zb - 0.4), v3(hb, foot - 0.002, z - 0.2), 0.0), STAFF);
-    m.once(soft_box(v3(-hb + 0.4, head + 0.9 * f, zb - 0.4), v3(hb - 0.4, head + 1.9 * f, z - 1.2), 0.0), STAFF);
+    tiles(m, v3(-hb, foot - 0.10, zb - 0.4), v3(hb, foot - 0.002, z - 0.2), v3(2.7, 1.0, 2.5), STAFF);
+    tiles(m, v3(-hb + 0.4, head + 0.9 * f, zb - 0.4), v3(hb - 0.4, head + 0.9 * f + 0.08, z - 1.2), v3(2.7, 1.0, 2.5), STAFF);
     m.bears = false;
     for i in 0..n - 1 {
         let q = moved(field(step - 2.2 * f, 12.0 * f, 0.3), DMat3::from_rotation_x(FRAC_PI_2), DVec3::ZERO);
@@ -312,20 +327,29 @@ fn colonnade(m: &mut BuildingModel, s: &AdministrationSpec) {
     m.tint = tone::WALL;
 }
 
-/// Outline of the dome: half the width across the flats at the height `y`.
-fn swell(s: &AdministrationSpec, y: f64) -> f64 {
-    let y0 = s.drum_top + 7.0 * s.f();
-    let b = (s.top - s.drum_top) * 0.815;
-    s.dome_width * 0.5 * (1.0 - ((y - y0).max(0.0) / b).min(1.0).powi(2)).sqrt()
-}
-
-fn octagon(r: f64, y: f64) -> Vec<DVec3> {
+pub(crate) fn octagon(r: f64, y: f64) -> Vec<DVec3> {
     // r is measured to the flat sides, one of which looks along +Z; the way runs so that +Z is out
     let c = r / FRAC_PI_4.mul_add(0.5, 0.0).cos();
     (0..8)
         .map(|i| {
             let a = -FRAC_PI_4 * 0.5 + FRAC_PI_4 * f64::from(i);
             v3(c * a.sin(), y, c * a.cos())
+        })
+        .collect()
+}
+
+/// Places for the ribs of the great dome, as (distance of the flat side, height): under the skin
+/// and on the inner edge of the rib, from the foot to the crown.
+pub(crate) fn swell_line(s: &AdministrationSpec) -> Vec<[DVec2; 2]> {
+    let (rd, foot) = (s.dome_width * 0.5, s.drum_top + 7.0 * s.f());
+    let b = (s.top - s.drum_top) * 0.815;
+    let last = ((s.drum_top + (s.top - s.drum_top) * 0.855 - foot) / b).asin();
+    let n = 8;
+    (0..=n)
+        .map(|i| {
+            let a = last * f64::from(i) / f64::from(n);
+            let (p, d) = (v2(rd * a.cos(), foot + b * a.sin()), v2(a.cos() / rd, a.sin() / b).normalize());
+            [p - d * 0.55, p - d * 1.5]
         })
         .collect()
 }
@@ -354,7 +378,6 @@ fn great_dome(m: &mut BuildingModel, s: &AdministrationSpec) {
         let c = v3((h[0] + h[1]) * 0.5, yw, r);
         side.stand(plate, c, 0.0);
         side.stand(pane, c - DVec3::Z * 0.3, 0.0);
-        side.block(v3(h[0], h[2], r - 0.7), v3(h[1], h[3], r - 0.42), 0.0, Stuff::Dark);
     }
     side.bears = false;
     for (yy, hh) in [(y0 + 9.0 * f, 0.5), (yw - 6.6 * f, 0.4)] {
@@ -370,12 +393,6 @@ fn great_dome(m: &mut BuildingModel, s: &AdministrationSpec) {
     let eh = 6.0 * f;
     let e = Entab { architrave: eh * 0.18, frieze: eh * 0.30, cornice: eh * 0.52, projection: eh * 0.55, d: 1.0, back: 0.6, dentils: true, brackets: 0.0, crown: Crown::Plain, cast: 3.4 };
     entab(m, &octagon(r, y1 - eh), true, &e);
-    // iron rail on that ledge
-    let run = Run::new(octagon(r + 0.35, y0 + 24.0 * f), true);
-    let mut line: Vec<DVec3> = octagon(r + 2.0 * f, y0 + 22.0 * f);
-    line.push(line[0]);
-    m.bears = false;
-    let _ = run;
     // ---- the gilded shell ----
     let foot = y1 + 7.0 * f;
     let g = Stuff::Gilt;
@@ -532,8 +549,23 @@ fn great_dome(m: &mut BuildingModel, s: &AdministrationSpec) {
     l.extend(lens);
     m.once(turned(&l, 24), Stuff::Glass);
     m.tint = tone::WALL;
-    m.once(shifted(moved(turned(&[v2(0.0, 0.0), v2(rc - 0.4, 0.0), v2(rc - 0.4, 0.2), v2(0.0, 0.2)], 16), DMat3::IDENTITY, DVec3::ZERO), DVec3::Y * (yc + hh * 0.42)), Stuff::Dark);
-    let _ = (line, tube(&[DVec3::ZERO, DVec3::Y], 0.1, 3));
+}
+
+/// Tin roof `half` wide on every side of the middle, its top at `y`, open over the eight-sided
+/// well whose flat sides lie at `well`.
+fn deck(m: &mut BuildingModel, half: f64, y: f64, well: f64) {
+    let n = (2.0 * half / 2.4).round();
+    let d = 2.0 * half / n;
+    let plate = m.shape(soft_box(v3(-d * 0.5, -0.08, -d * 0.5), v3(d * 0.5, 0.0, d * 0.5), 0.0), Stuff::Lead);
+    let at = |i: i32| -half + d * (f64::from(i) + 0.5);
+    for i in 0..n as i32 {
+        for k in 0..n as i32 {
+            let (x, z) = (at(i), at(k));
+            if x.abs().max(z.abs()).max((x.abs() + z.abs()) * std::f64::consts::FRAC_1_SQRT_2) > well {
+                m.stand(plate, v3(x, y, z), 0.0);
+            }
+        }
+    }
 }
 
 /// Builds the Administration Building.
@@ -615,12 +647,22 @@ pub fn administration_building(s: &AdministrationSpec) -> Result<BuildingModel, 
     entab(&mut m, &ring4(&line, s.parapet - cap), true, &Entab { architrave: cap * 0.12, frieze: cap * 0.14, cornice: cap * 0.74, projection: cap * 0.8, d: 0.6, back: 0.45, dentils: false, brackets: 0.0, crown: Crown::Plain, cast: 3.4 });
     m.bears = true;
     let y = s.parapet - 0.02;
-    m.once(soft_box(v3(-h + 0.6, y - 0.4, -zr + 0.7), v3(h - 0.6, y, zr - 0.7), 0.0), Stuff::Lead);
-    for e in [-1.0, 1.0] {
+    let most = v3(2.4, 1.0, 2.4);
+    deck(&mut m, zr - 0.7, y, (s.second * 0.5 - 21.0 * f) + 0.2);
+    for e in [-1.0f64, 1.0] {
+        let z = [e * (zr - 0.7), e * (h - 0.7)];
         for (a, b) in [(-h + 0.6, -half - 0.6), (half + 0.6, h - 0.6)] {
-            m.once(soft_box(v3(a, y - 0.4, (e * (zr - 0.7)).min(e * (h - 0.7))), v3(b, y - 0.001, (e * (zr - 0.7)).max(e * (h - 0.7))), 0.0), Stuff::Lead);
+            tiles(&mut m, v3(a, y - 0.08, z[0].min(z[1])), v3(b, y, z[0].max(z[1])), most, Stuff::Lead);
         }
-        m.once(soft_box(v3(-hb + 0.3, y - 0.4, (e * (zr - 0.7)).min(e * (zp - 0.8))), v3(hb - 0.3, y - 0.001, (e * (zr - 0.7)).max(e * (zp - 0.8))), 0.0), Stuff::Lead);
+        let z = [e * (zr - 0.7), e * (zp - 0.8)];
+        tiles(&mut m, v3(-hb + 0.3, y - 0.08, z[0].min(z[1])), v3(hb - 0.3, y, z[0].max(z[1])), most, Stuff::Lead);
+        // the pavilions reach out at the two other sides as well
+        for (a, b) in [(-half - 0.6, -zr + 0.7), (half + 0.6, zr - 0.7)] {
+            let x = [zr - 0.7, h - 0.6].map(|x| x * e);
+            tiles(&mut m, v3(x[0].min(x[1]), y - 0.08, a.min(b)), v3(x[0].max(x[1]), y, a.max(b)), most, Stuff::Lead);
+        }
+        let x = [zr - 0.7, zp - 0.8].map(|x| x * e);
+        tiles(&mut m, v3(x[0].min(x[1]), y - 0.08, -hb + 0.3), v3(x[0].max(x[1]), y, hb - 0.3), most, Stuff::Lead);
     }
 
     // ---- second storey ----
@@ -642,7 +684,7 @@ pub fn administration_building(s: &AdministrationSpec) -> Result<BuildingModel, 
     c.tint = tone::WALL;
     c.bears = true;
     let cb = z3 - 13.0 * f;
-    c.once(soft_box(v3(cb - 13.5 * f, y2 - 0.02, cb - 13.5 * f), v3(cb + 12.6 * f, y2 + 12.5 * f, cb + 12.6 * f), 0.03), STAFF);
+    shell_box(&mut c, v3(cb - 13.5 * f, y2 - 0.02, cb - 13.5 * f), v3(cb + 12.6 * f, y2 + 12.5 * f, cb + 12.6 * f), 0.15, STAFF);
     let bl = v3(cb - 0.45 * f, y2 + 12.5 * f, cb - 0.45 * f);
     drum(&mut c, bl, &[v2(11.4 * f, 0.0), v2(13.4 * f, 0.0), v2(13.4 * f, 0.5 * f), v2(12.7 * f, 0.8 * f), v2(12.7 * f, 1.8 * f), v2(11.4 * f, 1.8 * f)], 3.0, STAFF);
     let n = 5;
@@ -665,16 +707,34 @@ pub fn administration_building(s: &AdministrationSpec) -> Result<BuildingModel, 
     let e2 = Entab { back: 0.7, brackets: 0.0, cast: 3.4, projection: (y2 - s.column_foot - s.column) * 0.36, ..Entab::corinthian(y2 - s.column_foot - s.column, s.diameter) };
     entab(&mut m, &ring4(&[(-z3, z3), (-hc, z3), (-hc, z2), (hc, z2), (hc, z3)], s.column_foot + s.column), true, &e2);
     m.bears = true;
-    m.once(soft_box(v3(-z3 + 0.3, y2 - 0.5, -z3 + 0.3), v3(z3 - 0.3, y2 - 0.01, z3 - 0.3), 0.0), Stuff::Lead);
-    for &(_, a) in &turns {
-        let b = m.shape(soft_box(v3(-hc + 0.3, y2 - 0.5, z3 - 0.4), v3(hc - 0.3, y2 - 0.012, z2 - 0.4), 0.0), Stuff::Lead);
-        m.place(b, DVec3::ZERO, DMat3::from_rotation_y(a), DVec3::ONE);
-    }
+    deck(&mut m, z3 - 0.3, y2 - 0.01, s.dome_width * 0.5 - 0.6);
+    let mut part = BuildingModel { bears: true, ..Default::default() };
+    tiles(&mut part, v3(-hc + 0.3, y2 - 0.09, z3 - 0.3), v3(hc - 0.3, y2 - 0.01, z2 - 0.4), most, Stuff::Lead);
+    repeat(&mut m, &part, &turns);
     great_dome(&mut m, s);
     // floor slab
-    m.tint = tone::QUAY;
-    m.once(soft_box(v3(-h - 0.4, -0.5, -h - 0.4), v3(h + 0.4, 0.02, h + 0.4), 0.02), STAFF);
-    let _ = press_stack;
+    let n = (2.0 * (h + 0.4) / 2.0).round();
+    let d = 2.0 * (h + 0.4) / n;
+    let flag = m.shape(soft_box(v3(-d * 0.5 + 0.001, -0.12, -d * 0.5 + 0.001), v3(d * 0.5 - 0.001, 0.02, d * 0.5 - 0.001), 0.003), STAFF);
+    for i in 0..n as i32 {
+        for k in 0..n as i32 {
+            m.tint = if (i + k) % 2 == 0 { tone::PALE } else { tone::DARK };
+            let at = |i: i32| -h - 0.4 + d * (f64::from(i) + 0.5);
+            m.stand(flag, v3(at(i), 0.0, at(k)), 0.0);
+        }
+    }
+    rotunda(&mut m, s);
+    // ---- all of this was plaster on a frame ----
+    hang_staff(&mut m);
+    frame(&mut m, s);
+    m.bears = false;
+    let marks: Vec<f64> = m.storeys.iter().map(|s| s.elevation).collect();
+    let at: Vec<usize> = m.boxes().iter().map(|b| marks.iter().rposition(|y| b.center.y >= *y).unwrap_or(0)).collect();
+    for (p, k) in m.pieces.iter_mut().zip(at) {
+        p.storey = k as u16;
+    }
+    m.tint = tone::WALL;
+    seal(&mut m);
     Ok(m)
 }
 
@@ -687,7 +747,8 @@ mod tests {
         let s = AdministrationSpec::default();
         let m = administration_building(&s).unwrap();
         println!("{} pieces, {} shapes, {} triangles", m.pieces.len(), m.shapes.len(), m.triangles(0));
-        assert!(m.pieces.len() <= 40_000);
+        assert!(m.pieces.len() <= crate::demolish::MOST);
+        crate::demolish::demolishable(&m).unwrap();
         let (lo, hi) = m.bounds().unwrap();
         assert!((hi.y / FT / 275.0 - 1.0).abs() < 0.02, "{}", hi.y / FT);
         // cornices stand 3 ft out on both sides
