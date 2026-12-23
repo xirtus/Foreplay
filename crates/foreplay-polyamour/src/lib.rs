@@ -34,6 +34,8 @@ pub mod glue_spread;
 pub mod instance_attrs;
 pub mod iron_glass;
 pub mod iron_glass_landmarks;
+pub mod sf_fair_landmarks;
+pub mod suspension_bridge;
 #[cfg(test)]
 mod iron_glass_tests;
 pub mod io;
