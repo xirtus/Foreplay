@@ -83,6 +83,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::write(out.join(format!("{name}.fpbody")), f.preset.to_text())?;
     let report = report(&f, secs);
     std::fs::write(out.join(format!("{name}-report.txt")), &report)?;
+    std::fs::write(out.join(format!("{name}-report.json")), json(&f))?;
     picture(&f).save(out.join(format!("{name}-compare.png")))?;
     print!("{report}");
     println!("wrote {}", out.join(format!("{name}.fpbody")).display());
@@ -117,7 +118,7 @@ fn report(f: &BodyFit, secs: f32) -> String {
     );
     let _ = writeln!(
         s,
-        "  sex {:.2} (0 woman .. 1 man), height {:.3} m, mass asked {:.1} kg",
+        "  sex {:.2} (0 woman .. 1 man), height {:.3} m, mass {:.1} kg",
         p.sex, p.height_m, p.mass_kg
     );
     let _ = writeln!(s, "  tape            model    ours   (cm)");
@@ -126,6 +127,24 @@ fn report(f: &BodyFit, secs: f32) -> String {
             continue;
         }
         let _ = writeln!(s, "    {n:<14}{a:>6.1}  {b:>6.1}");
+    }
+    let _ = writeln!(
+        s,
+        "  where our body can't follow (cm, average difference per region):"
+    );
+    for (n, g) in &f.gaps {
+        let _ = writeln!(
+            s,
+            "    {n:<20}{g:>6.2}{}",
+            if *g > 1.0 {
+                "   <- beyond our controls"
+            } else {
+                ""
+            }
+        );
+    }
+    if !f.at_limit.is_empty() {
+        let _ = writeln!(s, "  at the end of their range: {}", f.at_limit.join(", "));
     }
     let _ = writeln!(s, "  sliders (standard deviations among adults):");
     for a in BodyArea::ALL {
@@ -259,4 +278,44 @@ fn picture(f: &BodyFit) -> RgbImage {
         }
     }
     img
+}
+
+/// Numbers only, for batch summaries.
+fn json(f: &BodyFit) -> String {
+    let pairs = |v: &[(&str, f32)]| {
+        v.iter()
+            .map(|(n, x)| format!("{n:?}: {x:.3}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let sliders = BodyArea::ALL
+        .iter()
+        .map(|a| format!("{:?}: {:.3}", a.name(), f.preset.shape.get(*a)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let scan = f.preset.scan.map_or(String::new(), |c| {
+        c.iter()
+            .map(|x| format!("{x:.3}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    });
+    format!(
+        "{{\"name\": {:?}, \"sex\": {:.3}, \"height_m\": {:.3}, \"mass_kg\": {:.1}, \"rms_cm\": {:.3}, \"start_rms_cm\": {:.3}, \"model\": {{{}}}, \"ours\": {{{}}}, \"gaps\": {{{}}}, \"at_limit\": [{}], \"sliders\": {{{}}}, \"scan\": [{}]}}\n",
+        f.preset.name,
+        f.preset.sex,
+        f.preset.height_m,
+        f.preset.mass_kg,
+        f.rms_cm,
+        f.start_rms_cm,
+        pairs(&f.source_profile.tape),
+        pairs(&f.fitted_profile.tape),
+        pairs(&f.gaps),
+        f.at_limit
+            .iter()
+            .map(|s| format!("{s:?}"))
+            .collect::<Vec<_>>()
+            .join(", "),
+        sliders,
+        scan
+    )
 }
