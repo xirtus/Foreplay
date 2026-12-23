@@ -1270,6 +1270,28 @@ impl Person {
                 }
             }
         }
+        // Duplicate-surface fix: across the pelvic layer's height-field
+        // footprint the layer is the only surface that may draw. Hide whole
+        // anterior-bed triangles and (where the bed has not already replaced
+        // them) coarse body triangles whose entire xy projection is under
+        // the sheet and inside its front-side depth window.
+        // `occluded_triangles` only accepts wholly covered triangles, so no
+        // hole can open where the layer has no coverage; the sheet's
+        // introitus cells are not coverage, and `aperture_triangles` above
+        // keeps that cut open. No geometry or topology is changed.
+        let mut layer_bed_occluded: Vec<u32> = Vec::new();
+        if self.real_genitalia {
+            let rest = self.rest_skin();
+            for t in self.pelvic.occluded_triangles(&rest, tris) {
+                if let Some(h) = hidden.get_mut(t as usize) {
+                    *h = true;
+                }
+            }
+            if let Some(b) = bed {
+                layer_bed_occluded =
+                    self.pelvic.occluded_triangles(&b.rest_positions, &b.triangles);
+            }
+        }
         // Smooth welded normals from the *visible* body triangles only (the
         // hidden bed block would otherwise keep its coarse normal on the
         // boundary ring).
@@ -1289,7 +1311,12 @@ impl Person {
         if let Some(b) = bed {
             let (bp, _) = b.place(skin);
             let (cx, cy, rx, ry) = self.pelvic.aperture_ellipse(self.rest_height());
-            let bh = b.aperture_hidden(cx, cy, rx, ry);
+            let mut bh = b.aperture_hidden(cx, cy, rx, ry);
+            for &t in &layer_bed_occluded {
+                if let Some(h) = bh.get_mut(t as usize) {
+                    *h = true;
+                }
+            }
             // The patch's own smooth normals …
             let mut bn = vec![[0.0f32; 3]; bp.len()];
             for (ti, t) in b.triangles.iter().enumerate() {

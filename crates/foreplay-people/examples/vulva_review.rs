@@ -407,6 +407,21 @@ fn build(p: &mut Person) -> Scene {
     if let Some(b) = pbed {
         cut.extend(b.hidden.iter().copied());
     }
+    // Layer occlusion (same contract as Person::mesh): whole anterior-bed
+    // and coarse-body triangles under the pelvic height-field sheet are
+    // hidden so the layer is the only surface that draws there.
+    cut.extend(
+        p.pelvic
+            .occluded_triangles(&p.rest_skin(), &base_tris),
+    );
+    let bed_occ: std::collections::HashSet<u32> = bed
+        .map(|b| {
+            p.pelvic
+                .occluded_triangles(&b.rest_positions, &b.triangles)
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
     let base_visible: Vec<[u32; 3]> = base_tris
         .iter()
         .enumerate()
@@ -417,7 +432,7 @@ fn build(p: &mut Person) -> Scene {
     if let (Some(b), Some((_, bh))) = (bed, bed_placed.as_ref()) {
         let first = skin.len() as u32;
         for (ti, t) in b.triangles.iter().enumerate() {
-            if !bh[ti] {
+            if !bh[ti] && !bed_occ.contains(&(ti as u32)) {
                 tris.push([t[0] + first, t[1] + first, t[2] + first]);
             }
         }
