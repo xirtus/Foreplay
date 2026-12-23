@@ -309,6 +309,7 @@ impl Camel {
             rough,
             gloss,
             n,
+            film: Vec2::ZERO,
         })
     }
 }

@@ -14,5 +14,5 @@
   "license": "MPL-2.0",
   "docs": ["crates/foreplay-isla/README.md"],
   "repo": "",
-  "notes": "Fly over it or walk in it: cargo run --release -p foreplay-tessera-scatter --example isla -- --view window. Map picture: cargo run --release -p foreplay-isla --example isla_map -- OUT.png 1024. Growing takes about 30 s at 8 m a cell and longer at the default 4 m, on the CPU."
+  "notes": "Fly over it or walk in it: cargo run --release -p foreplay-tessera-scatter --example isla -- --view window. B goes to a car and a house that breaks into its real pieces, E gets in, G calls our giant to it. Map picture: cargo run --release -p foreplay-isla --example isla_map -- OUT.png 1024. Growing takes about 30 s at 8 m a cell and longer at the default 4 m, on the CPU."
 }

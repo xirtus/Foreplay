@@ -766,7 +766,7 @@ impl World {
         let n = s.nature();
         // Even ids carry the young.
         let b = &self.beings[id as usize];
-        if !id.is_multiple_of(2) || b.hunger > 0.6 || b.health < 0.8 {
+        if self.rules.closed || !id.is_multiple_of(2) || b.hunger > 0.6 || b.health < 0.8 {
             return;
         }
         let gap = (n.litter_days * DAY as f32) as Time;

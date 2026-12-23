@@ -213,7 +213,7 @@ impl Geometry {
         let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("tessera_scatter_vertices"),
             contents: bytemuck::cast_slice(&verts),
-            usage: wgpu::BufferUsages::VERTEX,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
         let parts_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("tessera_scatter_parts"),
@@ -751,6 +751,23 @@ impl ScatterRenderer {
         if let (Some(set), false) = (&self.set, instances.is_empty()) {
             queue.write_buffer(&set.instances, u64::from(first) * 64, bytemuck::cast_slice(instances));
         }
+        Ok(())
+    }
+
+    /// Bends a prototype that is already set: new vertices for its level of detail `lod`, as many
+    /// as it has, joined by the same triangles. It must stay within the sphere it had, or it may
+    /// vanish too early at the edge of a picture.
+    pub fn reshape(&self, queue: &wgpu::Queue, proto: u32, lod: u32, vertices: &[ScatterVertex]) -> Result<(), ScatterError> {
+        let g = &self.geometry;
+        let p = g.protos_cpu.get(proto as usize).filter(|p| lod < p.lod_count).ok_or_else(|| ScatterError(format!("there is no level {lod} of prototype {proto}")))?;
+        let k = (p.first_bucket + lod) as usize;
+        let from = g.buckets_cpu[k].base_vertex as usize;
+        let all = (g.vertex_bytes / (std::mem::size_of::<ScatterVertex>() as u64 + 8)) as usize;
+        let have = g.buckets_cpu.get(k + 1).map_or(all, |b| b.base_vertex as usize) - from;
+        if vertices.len() != have {
+            return Err(ScatterError(format!("prototype {proto} has {have} vertices, not {}", vertices.len())));
+        }
+        queue.write_buffer(&g.vertices, (from * std::mem::size_of::<ScatterVertex>()) as u64, bytemuck::cast_slice(vertices));
         Ok(())
     }
 

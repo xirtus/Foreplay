@@ -26,6 +26,32 @@ pub struct Matter {
     pub rough: f32,
     pub gloss: f32,
     pub n: Vec3,
+    /// Thin layers in it mirror this wavelength, in nanometres, seen straight
+    /// on, and shorter ones aslant; and how strongly. 0 for none.
+    pub film: Vec2,
+}
+
+impl Matter {
+    /// How much of each colour it mirrors, where light and eye both stand at
+    /// `cos` from its face.
+    fn mirror(&self, cos: f32) -> Vec3 {
+        // Rough things do not turn to mirrors at their edges.
+        let edge = (1.0 - self.rough - self.gloss).max(0.0);
+        let plain = self.gloss + edge * (1.0 - cos).clamp(0.0, 1.0).powi(5);
+        if self.film.y == 0.0 {
+            return Vec3::splat(plain);
+        }
+        // Light bends far into the layers of pigment, so the shift stays small.
+        let peak = self.film.x * (1.0 - (1.0 - cos * cos).max(0.0) / 5.5).sqrt();
+        // What screen colours a band of 90 nm at that peak gives.
+        let bell = |at: f32, wide: f32| (-((peak - at) / wide).powi(2)).exp();
+        let band = vec3(
+            bell(628.0, 52.0) + 0.55 * bell(700.0, 45.0),
+            0.80 * bell(538.0, 38.0),
+            0.85 * bell(462.0, 34.0) + 0.07 * bell(680.0, 34.0),
+        );
+        Vec3::splat(plain) + band * self.film.y
+    }
 }
 
 struct Node {
@@ -231,8 +257,6 @@ impl<'a> Scene<'a> {
             if n.dot(d) > -0.02 {
                 n = (n - d * (n.dot(d) + 0.02)).normalize();
             }
-            // Rough things do not turn to mirrors at their edges.
-            let edge = (1.0 - m.rough - m.gloss).max(0.0);
             let off = 1e-4 * (1.0 + p.length() * 0.01);
             let (side, up) = basis(self.sun);
             let j = rng.disc() * self.sun_size;
@@ -243,11 +267,11 @@ impl<'a> Scene<'a> {
                 let (nh, nv) = (n.dot(half).max(0.0), (-n.dot(d)).max(0.02));
                 let a2 = m.rough.powi(4).max(1e-5);
                 let k = nh * nh * (a2 - 1.0) + 1.0;
-                let fresnel = m.gloss + edge * (1.0 - half.dot(sun)).max(0.0).powi(5);
+                let fresnel = m.mirror(half.dot(sun));
                 let g = m.rough * m.rough * 0.5;
                 let vis = 0.25 / ((facing * (1.0 - g) + g) * (nv * (1.0 - g) + g));
-                let shine = a2 / (PI * k * k) * vis * fresnel;
-                (m.colour / PI * (1.0 - fresnel) + Vec3::splat(shine.min(40.0))) * facing
+                let shine = fresnel * (a2 / (PI * k * k) * vis);
+                (m.colour / PI * (Vec3::ONE - fresnel) + shine.min(Vec3::splat(40.0))) * facing
             } else if face.dot(sun) < 0.0 {
                 m.through / PI * facing.abs().max(0.05)
             } else {
@@ -258,8 +282,8 @@ impl<'a> Scene<'a> {
                 sum += left * lit * self.sunlight * self.sunny(p + out * off, sun);
             }
             // On to the next: a gleam, through, or back.
-            let fresnel = m.gloss + edge * (1.0 + n.dot(d)).clamp(0.0, 1.0).powi(5);
-            let shiny = (fresnel * (1.0 - 0.6 * m.rough)).clamp(0.02, 0.9);
+            let fresnel = m.mirror(-n.dot(d));
+            let shiny = (fresnel.max_element() * (1.0 - 0.6 * m.rough)).clamp(0.02, 0.9);
             let roll = rng.next();
             let (side, up) = basis(n);
             if roll < shiny {
@@ -286,7 +310,7 @@ impl<'a> Scene<'a> {
                     d = -w;
                     from = p - face * off;
                 } else {
-                    left *= m.colour * (1.0 - fresnel) / (1.0 - share);
+                    left *= m.colour * (Vec3::ONE - fresnel) / (1.0 - share);
                     d = w;
                     if d.dot(face) < 0.0 {
                         d -= face * 2.0 * d.dot(face);

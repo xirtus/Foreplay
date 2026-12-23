@@ -349,7 +349,11 @@ impl World {
         );
         solid.append(forest);
         solid.append(road);
-        solid.append(granite.join().map_err(|_| "the granite boulder did not cook")??);
+        solid.append(
+            granite
+                .join()
+                .map_err(|_| "the granite boulder did not cook")??,
+        );
         let mud = mud_trail::build()?;
         mud.solid.validate()?;
         mud.water.validate()?;
@@ -636,40 +640,58 @@ fn capture(output: &Path, world: &World) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// The deer at what they do, each picture once one of them does it.
+/// The animals at what they do, each picture once one of them does it. Then a deer
+/// that runs from somebody, and one that the wolves get.
 fn capture_wildlife(output: &Path) -> Result<(), Box<dyn Error>> {
+    use foreplay_eris::living::life::Species;
     use wildlife::Doing;
     std::fs::create_dir_all(output)?;
     let world = World::build()?;
     let mut wild = wildlife::Wildlife::new(&world)?;
+    wild.arrive(&wildlife::Wildlife::grow()?);
     let mut graphics = graphics::Graphics::offscreen(&world, 960, 600)?;
     graphics.set_wildlife(&wild.meshes, wild.bones());
     let mut time = 0.0;
     let mut shoot = |wild: &wildlife::Wildlife, i: usize, far: f32, name: &str, time: f32| {
-        let (at, yaw, doing) = wild.herd().nth(i).ok_or("no such deer")?;
+        let (at, yaw, doing, who) = wild.herd().nth(i).ok_or("no such animal")?;
         let side = Vec3::new((yaw + 1.1).sin(), 0.0, (yaw + 1.1).cos());
         let eye = at + side * far;
-        let eye = eye.with_y((road::ground_height(eye.x, eye.z) + 1.3).max(at.y + 0.7));
+        let eye = eye.with_y((road::ground_height(eye.x, eye.z) + 0.28 * far).max(at.y + 0.4));
         graphics.pose_wildlife(&wild.poses());
-        let target = at + Vec3::Y * if far < 3.0 { 0.2 } else { 0.6 };
-        println!("{name}: deer {i} {doing:?} at {at:.1} after {time:.0} s");
-        let image = graphics.capture(View { eye, target, fov: 40.0 }, time)?;
+        let target = at + Vec3::Y * 0.12 * far;
+        println!("{name}: {who:?} {i} {doing:?} at {at:.1} after {time:.0} s");
+        let image = graphics.capture(
+            View {
+                eye,
+                target,
+                fov: 40.0,
+            },
+            time,
+        )?;
         image.save(output.join(format!("{name}.png")))?;
         Ok::<_, Box<dyn Error>>(())
     };
     let mut wanted = vec![
-        (Doing::Grazing, "graze"),
-        (Doing::Drinking, "drink"),
-        (Doing::Resting, "rest"),
-        (Doing::Going, "walk"),
+        (Species::Deer, Doing::Grazing, 4.6, "deer-graze"),
+        (Species::Deer, Doing::Drinking, 4.6, "deer-drink"),
+        (Species::Deer, Doing::Resting, 4.6, "deer-rest"),
+        (Species::Bear, Doing::Going, 5.0, "bear-walk"),
+        (Species::Bear, Doing::Grazing, 5.0, "bear-forage"),
+        (Species::Bear, Doing::Drinking, 5.0, "bear-drink"),
+        (Species::Wolf, Doing::Going, 4.0, "wolf-walk"),
+        (Species::Wolf, Doing::Resting, 4.0, "wolf-rest"),
+        (Species::Lynx, Doing::Going, 3.4, "lynx-walk"),
+        (Species::Raccoon, Doing::Going, 1.9, "raccoon-walk"),
+        (Species::Raccoon, Doing::Grazing, 1.9, "raccoon-forage"),
+        (Species::Raccoon, Doing::Drinking, 1.9, "raccoon-drink"),
     ];
-    while !wanted.is_empty() && time < 3600.0 {
-        for _ in 0..90 {
+    while !wanted.is_empty() && time < 5400.0 {
+        for _ in 0..40 {
             wild.frame(0.05, None);
         }
-        time += 4.5;
+        time += 2.0;
         let next = wild.herd().enumerate().find_map(|(i, d)| {
-            let k = wanted.iter().position(|w| w.0 == d.2)?;
+            let k = wanted.iter().position(|w| (w.0, w.1) == (d.3, d.2))?;
             Some((i, k))
         });
         if let Some((i, k)) = next {
@@ -678,33 +700,45 @@ fn capture_wildlife(output: &Path) -> Result<(), Box<dyn Error>> {
                 wild.frame(0.05, None);
             }
             time += 4.0;
-            if wild.herd().nth(i).is_some_and(|d| d.2 == wanted[k].0) {
-                let name = wanted.remove(k).1;
-                shoot(&wild, i, 4.6, name, time)?;
-                shoot(&wild, i, 2.4, &format!("{name}-hooves"), time)?;
+            if wild.herd().nth(i).is_some_and(|d| d.2 == wanted[k].1) {
+                let (_, _, far, name) = wanted.remove(k);
+                shoot(&wild, i, far, name, time)?;
             }
         }
     }
-    // Somebody walks up to them.
+    // Somebody walks up to the deer.
     let at = wild.herd().next().ok_or("no deer")?.0;
     let from = at + Vec3::new(17.0, 1.6, 6.0);
     let mut k = 0;
-    while !wild.herd().any(|d| d.2 == Doing::Fleeing) && k < 400 {
+    while wild.herd().next().is_some_and(|d| d.2 != Doing::Fleeing) && k < 400 {
         wild.frame(0.05, Some(from.lerp(at, k as f32 / 400.0)));
         k += 1;
         if k == 40 {
             shoot(&wild, 0, 5.5, "watch", time)?;
         }
     }
-    for n in 0..4 {
-        for _ in 0..10 {
-            wild.frame(0.05, Some(from));
+    for _ in 0..20 {
+        wild.frame(0.05, None);
+    }
+    shoot(&wild, 0, 5.0, "run", time)?;
+    // And the wolves are hungry.
+    if wild.hunt() {
+        let of = |wild: &wildlife::Wildlife, what| wild.herd().position(|d| d.2 == what);
+        for n in 0..900 {
+            wild.frame(0.05, None);
+            if n == 2
+                && let Some(i) = of(&wild, Doing::Chasing)
+            {
+                shoot(&wild, i, 6.5, "chase", time)?;
+            }
+            if let Some(i) = of(&wild, Doing::Dead) {
+                for _ in 0..160 {
+                    wild.frame(0.05, None);
+                }
+                shoot(&wild, i, 5.0, "caught", time)?;
+                break;
+            }
         }
-        let i = wild
-            .herd()
-            .position(|d| d.2 == Doing::Fleeing)
-            .unwrap_or(0);
-        shoot(&wild, i, 5.0, &format!("run-{n}"), time + n as f32)?;
     }
     Ok(())
 }

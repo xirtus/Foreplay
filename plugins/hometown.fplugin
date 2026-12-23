@@ -15,6 +15,7 @@
     "edit::Project",
     "wreck::Wreck",
     "block::Block",
+    "creature_skin::CreatureSkin",
     "render::Painter",
     "render::debris::Debris",
     "render::gas::Gas",
