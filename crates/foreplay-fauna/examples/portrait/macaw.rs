@@ -34,13 +34,13 @@ const ALULA: u8 = 9;
 const SCARLET: Vec3 = Vec3::new(0.56, 0.018, 0.008);
 const BLUE: Vec3 = Vec3::new(0.022, 0.105, 0.330);
 
-fn hash(a: f32, b: f32) -> f32 {
+pub fn hash(a: f32, b: f32) -> f32 {
     let x = (a * 127.1 + b * 311.7).sin() * 43_758.547;
     x - x.floor()
 }
 
 /// Smooth noise, -1..1.
-fn noise(p: Vec2) -> f32 {
+pub fn noise(p: Vec2) -> f32 {
     let (i, f) = (p.floor(), p - p.floor());
     let w = f * f * (Vec2::splat(3.0) - 2.0 * f);
     let at = |x: f32, y: f32| hash(i.x + x, i.y + y);
@@ -439,7 +439,7 @@ fn dye(f: &Feather3, u: f32, v: f32) -> (Vec3, f32) {
     (c * (0.88 + 0.24 * own), through.max_element())
 }
 
-fn tube(
+pub fn tube(
     tris: &mut Vec<Tri>,
     kind: u16,
     way: &[Vec3],
@@ -474,8 +474,33 @@ fn tube(
     });
 }
 
+/// The faces of a feather from its grid; the corners learn which way it runs
+/// across.
+pub fn quilt(tris: &mut Vec<Tri>, mut grid: Vec<Corner>, across: usize, rows: usize, kind: u16) {
+    let at = |i: usize, j: usize| j * (across + 1) + i;
+    for j in 0..=rows {
+        for i in 0..=across {
+            let dx = grid[at((i + 1).min(across), j)].p - grid[at(i.saturating_sub(1), j)].p;
+            let dy = grid[at(i, (j + 1).min(rows))].p - grid[at(i, j.saturating_sub(1))].p;
+            grid[at(i, j)].n = dy.cross(dx).normalize_or(Vec3::Y);
+            grid[at(i, j)].colour = dx.normalize_or(Vec3::X);
+        }
+    }
+    for j in 0..rows {
+        for k in 0..across {
+            let [a, b, c, d] = [at(k, j), at(k + 1, j), at(k, j + 1), at(k + 1, j + 1)];
+            for t in [[a, b, c], [b, d, c]] {
+                tris.push(Tri {
+                    c: t.map(|k| grid[k]),
+                    kind,
+                });
+            }
+        }
+    }
+}
+
 /// One half of the bill.
-fn bill(tris: &mut Vec<Tri>, kind: u16, line: &[Slice], back: Vec3, square: f32) {
+pub fn bill(tris: &mut Vec<Tri>, kind: u16, line: &[Slice], back: Vec3, square: f32) {
     let mut l = Loft::new(line, back);
     l.square = square;
     let long = l.long();
@@ -743,27 +768,7 @@ impl Macaw {
                     uv,
                 })
             });
-            let at = |i: usize, j: usize| j * (across + 1) + i;
-            for j in 0..=rows {
-                for i in 0..=across {
-                    let dx =
-                        grid[at((i + 1).min(across), j)].p - grid[at(i.saturating_sub(1), j)].p;
-                    let dy = grid[at(i, (j + 1).min(rows))].p - grid[at(i, j.saturating_sub(1))].p;
-                    grid[at(i, j)].n = dy.cross(dx).normalize_or(Vec3::Y);
-                    grid[at(i, j)].colour = dx.normalize_or(Vec3::X);
-                }
-            }
-            for j in 0..rows {
-                for k in 0..across {
-                    let [a, b, c, d] = [at(k, j), at(k + 1, j), at(k, j + 1), at(k + 1, j + 1)];
-                    for t in [[a, b, c], [b, d, c]] {
-                        tris.push(Tri {
-                            c: t.map(|k| grid[k]),
-                            kind: PLUME + i as u16,
-                        });
-                    }
-                }
-            }
+            quilt(&mut tris, grid, across, rows, PLUME + i as u16);
         }
         for f in &mut feathers {
             f.kind %= 32;
@@ -792,6 +797,7 @@ impl Macaw {
                 rough,
                 gloss,
                 n,
+                film: Vec2::ZERO,
             })
         };
         if kind >= PLUME {
@@ -822,6 +828,7 @@ impl Macaw {
                 },
                 gloss: if big { 0.045 } else { 0.014 },
                 n,
+                film: Vec2::ZERO,
             });
         }
         match kind {
