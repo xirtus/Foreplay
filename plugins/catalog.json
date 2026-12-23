@@ -297,6 +297,36 @@
     "notes": "Pictures: cargo run --release -p foreplay-causeway --features iguazu --bin roadshots -- DIR (--only NAME, --size WxH, --samples N, --ground N). Tests: cargo test --release -p foreplay-causeway --features iguazu. On TerrainForge's hills: --features terrain --bin landshots."
   },
   {
+    "id": "cloth-hang",
+    "name": "Hanging cloth",
+    "category": "buildings",
+    "summary": "Cloth pinned along a line falls, folds and settles on the ground: tent walls, curtains, blankets over a rail. Give a line, how much wider the cloth is than the line and how deep it hangs; get back the resting shape as a grid for handmade_kit::slab. The threads, seams, felt, pile and loose hairs that go on it are Matsynth's cloth and strand modules; the vernacular example (views tent_inside, tent_cloth, tent_felt) shows them together.",
+    "status": "experimental",
+    "crate": "foreplay-polyamour",
+    "paths": [
+      "crates/foreplay-polyamour/src/cloth_hang.rs",
+      "crates/foreplay-tessera-scatter/examples/vernacular/fabric.rs"
+    ],
+    "entry": [
+      "drape",
+      "Hang",
+      "dress"
+    ],
+    "used_by": [
+      "crates/foreplay-polyamour/src/caravan_tent.rs"
+    ],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "cloth",
+      "procedural"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
     "id": "combat",
     "name": "Combat: guns, blade, enemies",
     "category": "gameplay",
