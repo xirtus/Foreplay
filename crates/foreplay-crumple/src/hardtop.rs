@@ -179,7 +179,7 @@ impl Cut {
         ] {
             b.weld(x, y, reach, 0.045, kn);
         }
-        b.weld("front door glass ~", "window lift ~", 0.13, 0.10, 2.5);
+        b.weld("front door glass ~", "window lift ~", 0.17, 0.10, 2.5);
         b.weld("windscreen", "screen pillar ~", 0.09, 0.05, 2.5);
         b.weld("rear window", "deck panel", 0.13, 0.05, 2.5);
         if b.parts.iter().any(|p| p.name == "quarter glass left") {
@@ -195,6 +195,17 @@ impl Cut {
         b.bolt_once("hood frame", "radiator support", f.top(h0 + 0.06, 0.0, -0.030), 9.0);
         b.bolt("boot lid frame", "deck panel", f.top(t0 + 0.03, 0.45, -0.025), 12.0);
         b.bolt_once("boot lid frame", "lower back", f.top(t1 - 0.05, 0.0, -0.030), 9.0);
+    }
+
+    /// A bright bar swelling out of the skin between two heights.
+    pub fn bumper(&self, all: &Mesh, z: [f32; 2], zone: impl Fn(Vec3) -> f32, out: f32, swell: f32) -> Mesh {
+        let f = self.coupe.form;
+        let (mid, half) = (0.5 * (z[0] + z[1]), 0.5 * (z[1] - z[0]));
+        all.keep(|p| ((p.y - mid).abs() - half).max(zone(f.r(p)))).map(|p| {
+            let s = (p.y - mid) / half;
+            let n = f.out(p);
+            p + Vec3::new(n.x, 0.0, n.z).normalize_or_zero() * (out + swell * (1.0 - s * s).max(0.0).sqrt())
+        }).hem(0.006, out + 0.006, |p| p.x > 1e-4).both()
     }
 
     /// Bright lips round the wheel arches.
@@ -281,6 +292,7 @@ impl Cut {
             let (x, z) = (c.post + 0.075 + (bx + 0.66 - c.post) * s, fl + 0.05 + (c.belt - fl - 0.055) * t);
             f.tuck(f.c(x, 1.02, z), 0.095)
         });
+        let side = side.drop(|p| { let q = f.r(p); (self.arch)(Vec3::new(q.x, 0.9, q.z)) - 0.030 });
         b.rides("rear side trim ~", side.flipped(), Finish::Leather, 2.5, "quarter panel ~");
         let kick = Mesh::grid(20, 24, |s, t| f.tuck(f.c(w + 0.02 + 0.13 * s, 1.02, fl + 0.05 + 0.42 * t), 0.150));
         b.rides("kick panel ~", kick.flipped(), Finish::Leather, 0.8, "hinge post ~");
@@ -315,6 +327,24 @@ impl Cut {
         }).thick(0.012), Finish::Lining, 0.5, "screen header");
         let lamp = f.top(0.5 * (top[0] + c.quarter[0][0]), 0.0, -0.082);
         b.rides("roof lamp", boxed(lamp, [0.045, 0.008, 0.045], 0.006), Finish::White, 0.2, "roof");
+    }
+
+    /// The box between the front seats: its ridge as (x, z), half its width, a bright plate on
+    /// top and a lever with its knob.
+    pub fn console(&self, b: &mut Bench, ridge: &[[f32; 2]], wide: f32, lever: f32, knob: Finish) {
+        let f = self.coupe.form;
+        let line = Curve::new(ridge);
+        let (a, z) = (ridge[0][0], ridge[ridge.len() - 1][0]);
+        let top = |x: f32| crate::works::glide(ridge, x);
+        b.rides("console", Mesh::grid(60, 40, |s, t| {
+            let [x, h] = line.at(line.len() * s);
+            let q = t * 2.0 - 1.0;
+            f.c(x, wide * (q.abs() / 0.72).min(1.0) * q.signum(), h - 0.150 * ease(0.72, 1.0, q.abs()))
+        }), Finish::Black, 4.0, "front floor");
+        let (p, q) = (a + 0.09, z - 0.28);
+        b.rides("console plate", Mesh::grid(40, 6, |s, t| { let x = p + (q - p) * s; f.c(x, wide * 0.66 * (2.0 * t - 1.0), top(x) + 0.003) }), Finish::Steel, 0.4, "front floor");
+        stick(b, f.c(lever, 0.0, top(lever) + 0.002), 0.165, (0.021, knob), true, "front floor");
+        b.rides("console lid", boxed(f.c(z - 0.14, 0.0, top(z - 0.14) + 0.004), [wide * 0.86, 0.012, 0.100], 0.010), Finish::Leather, 0.5, "front floor");
     }
 
     /// A door mirror on a stalk: x, z of its foot.

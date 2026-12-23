@@ -155,12 +155,7 @@ fn face(b: &mut Bench, nose: &Mesh) {
     b.sheet("front bumper", ring.hem(0.007, 0.040, |p| p.x > 1e-4).both(), Finish::Chrome, 2.4, 15.0, &hot());
     // argent funnel, and in its depth the black grille with its two bright frames
     let hole: Vec<Vec3> = rim_of(&nose.keep(mouth).both(), 480);
-    let funnel = Mesh::grid(12, 480, |s, t| {
-        let p = hole[((t * 480.0) as usize) % 480];
-        let q = Vec3::new(p.x * (1.0 - 0.045 * s), 0.603 + (p.y - 0.603) * (1.0 - 0.16 * s), p.z);
-        q + Vec3::new(0.0, 0.0, -0.028 - 0.090 * s)
-    }).weld(1e-5);
-    b.sheet("grille surround", funnel, Finish::Silver, 1.2, 2.0, &plastic());
+    b.sheet("grille surround", funnel(&hole, c(0.0, 0.0, 0.603), [0.045, 0.16], Vec3::NEG_Z, 0.028, 0.118), Finish::Silver, 1.2, 2.0, &plastic());
     let deep = |y: f32| 0.170 + 0.055 * (y / 0.93).powi(4);
     b.sheet("grille", Mesh::grid(16, 120, |s, t| { let y = 0.800 * (2.0 * t - 1.0); c(deep(y) + 0.012, y, 0.528 + 0.150 * s) }), Finish::Black, 2.0, 2.0, &plastic());
     let mut fins = Mesh::default();
@@ -210,14 +205,12 @@ fn stern_parts(b: &mut Bench, k: &Cut, tail: &Mesh, all: &Mesh) {
     let steel = mild();
     let y = |p: Vec3| r(p).y;
     let lamp = |p: Vec3| { let q = r(p); square(q.y, q.z, [-0.800, 0.712], [0.800, 0.862], 0.030).max(5.05 - q.x) };
-    let bar = |p: Vec3| (0.556 - p.y).max(p.y - 0.688);
     b.stage = 5;
     b.sheet("tail panel", fold(tail.keep(|p| 0.694 - p.y).drop(lamp), 0.002, 0.012).both(), Finish::Paint, 0.9, 6.0, &steel);
     b.sheet("rear valance", fold(tail.keep(|p| p.y - 0.700), 0.002, 0.012).both(), Finish::Paint, 0.9, 6.0, &steel);
     b.stage = 8;
     // bumper: a bright band right across, wrapped round the corners
-    let band = all.keep(bar).keep(|p| 5.020 - r(p).x).map(|p| { let s = (p.y - 0.622) / 0.066; p + FORM.out(p) * (0.012 + 0.014 * (1.0 - s * s).max(0.0).sqrt()) });
-    b.sheet("rear bumper", band.hem(0.006, 0.018, |p| p.x > 1e-4).both(), Finish::Chrome, 2.4, 13.0, &hot());
+    b.sheet("rear bumper", k.bumper(all, [0.556, 0.688], |q| 5.020 - q.x, 0.012, 0.014), Finish::Chrome, 2.4, 13.0, &hot());
     let glow = all.keep(lamp);
     let ribs = |m: Mesh| m.map(|p| p - Vec3::Z * (0.0012 * ((p.y * 520.0).sin() * 0.5 + 0.5)));
     b.sheet("tail lamp panel", glow.clone().offset(-0.030).hem(0.002, 0.004, |p| p.x > 1e-4).both(), Finish::Black, 2.0, 3.0, &plastic());
@@ -304,7 +297,7 @@ fn cabin_parts(b: &mut Bench, k: &Cut) {
     let helm_at = c(2.045, 0.370, 0.835);
     k.furnish(b, &Cabin {
         seat: [2.125, 0.370, 0.495],
-        bucket: Bucket { front: Vec3::ZERO, wide: 0.262, tall: 0.500, lean: 0.200, sewn: Sewn::Across, whole: false, hug: 0.026, kg: 17.0 },
+        bucket: Bucket { front: Vec3::ZERO, wide: 0.262, tall: 0.500, lean: 0.200, sewn: Sewn::Across, rest: Rest::OnPosts, hug: 0.026, kg: 17.0 },
         back: [2.960, 0.500],
         dash: &[[1.735, 0.915], [1.800, 0.938], [1.880, 0.945], [1.925, 0.936], [1.940, 0.915], [1.920, 0.895], [1.905, 0.870], [1.880, 0.770], [1.880, 0.740], [1.905, 0.720], [1.905, 0.690], [1.860, 0.640], [1.780, 0.600]],
         dash_wide: 0.690, dash_finish: Finish::Leather,
@@ -326,16 +319,7 @@ fn cabin_parts(b: &mut Bench, k: &Cut) {
     }
     b.rides("knobs", knobs, Finish::Chrome, 0.2, "dash");
     b.rides("dash strip", bead(&(0..=70).map(|i| { let y = 0.655 * (i as f32 / 35.0 - 1.0); c(1.908 + 0.035 * (y / 0.69).powi(4), y, 0.705) }).collect::<Vec<_>>(), 0.004, 0.009, false), Finish::Chrome, 0.3, "dash");
-    // console and the shift lever
-    let ridge = Curve::new(&[[1.900, 0.500], [1.960, 0.525], [2.060, 0.520], [2.300, 0.500], [2.560, 0.500], [2.780, 0.515], [2.800, 0.470]]);
-    b.rides("console", Mesh::grid(60, 40, |s, t| {
-        let [x, z] = ridge.at(ridge.len() * s);
-        let q = t * 2.0 - 1.0;
-        c(x, 0.092 * (q.abs() / 0.72).min(1.0) * q.signum(), z - 0.150 * ease(0.72, 1.0, q.abs()))
-    }), Finish::Black, 4.0, "front floor");
-    b.rides("console plate", Mesh::grid(40, 6, |s, t| { let x = 1.970 + 0.560 * s; let [_, z] = ridge.at(ridge.len() * (0.10 + 0.62 * s)); c(x, 0.060 * (2.0 * t - 1.0), z.max(0.5) + 0.004) }), Finish::Steel, 0.4, "front floor");
-    stick(b, c(2.150, 0.0, 0.520), 0.170, (0.021, Finish::Wood), true, "front floor");
-    b.rides("console lid", boxed(c(2.660, 0.0, 0.512), [0.080, 0.012, 0.100], 0.010), Finish::Leather, 0.5, "front floor");
+    k.console(b, &[[1.900, 0.500], [1.960, 0.525], [2.060, 0.520], [2.300, 0.500], [2.560, 0.500], [2.780, 0.515], [2.800, 0.470]], 0.092, 2.150, Finish::Wood);
 }
 
 fn make() -> (Vec<Piece>, Vec<Fix>) {

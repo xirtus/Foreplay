@@ -46,4 +46,7 @@ garage! {
     moire
     damask
     denim
+    gingham
+    paisley
+
 }

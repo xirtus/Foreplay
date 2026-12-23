@@ -420,7 +420,7 @@ fn works(b: &mut Bench) {
 fn inside(b: &mut Bench) {
     b.stage = 5;
     let m = chassis();
-    bucket(b, &Bucket { front: c(1.945, 0.400, 0.345), wide: 0.250, tall: 0.545, lean: 0.235, sewn: Sewn::Across, whole: true, hug: 0.050, kg: 15.0 }, 0.192);
+    bucket(b, &Bucket { front: c(1.945, 0.400, 0.345), wide: 0.250, tall: 0.545, lean: 0.235, sewn: Sewn::Across, rest: Rest::Whole, hug: 0.050, kg: 15.0 }, 0.192);
     for x in [2.03, 2.32] {
         b.bolt("seat shell ~", "floor tub", c(x, 0.24, 0.205), 8.0);
         b.bolt("seat shell ~", "floor tub", c(x, 0.56, 0.205), 8.0);

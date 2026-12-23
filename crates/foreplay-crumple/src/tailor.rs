@@ -286,6 +286,15 @@ pub(crate) enum Sewn {
     Quilt,
 }
 
+/// What is above the shoulders of a seat.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Rest {
+    None,
+    /// In one with the back.
+    Whole,
+    OnPosts,
+}
+
 /// A bucket seat: where the front of its cushion is, how wide and tall it is.
 #[derive(Clone, Copy)]
 pub(crate) struct Bucket {
@@ -295,8 +304,7 @@ pub(crate) struct Bucket {
     /// How far the back leans, metres at the shoulders.
     pub lean: f32,
     pub sewn: Sewn,
-    /// Head rest in one with the back; otherwise on two posts.
-    pub whole: bool,
+    pub rest: Rest,
     /// How much the edges stand up round the person.
     pub hug: f32,
     pub kg: f32,
@@ -306,14 +314,14 @@ pub(crate) fn bucket(b: &mut Bench, s: &Bucket, floor: f32) {
     let k = s.tall / 0.55;
     let mut line = vec![[0.0, -0.075], [0.004, -0.020], [0.040, 0.008], [0.180, -0.004], [0.340, -0.028], [0.440, -0.008]];
     line.extend([[0.18f32, 0.08f32], [0.44, 0.24], [0.78, 0.42], [0.92, 0.50]].map(|[a, h]| [0.455 + s.lean * a, h * k]));
-    if s.whole {
+    if s.rest == Rest::Whole {
         line.extend([[1.05f32, 0.60f32], [1.14, 0.70], [1.24, 0.735], [1.36, 0.715]].map(|[a, h]| [0.455 + s.lean * a, h * k]));
     } else {
         line.extend([[1.02f32, 0.545f32], [1.16, 0.560], [1.28, 0.535]].map(|[a, h]| [0.455 + s.lean * a, h * k]));
     }
     let spine = Curve::new(&line);
     let len = spine.len();
-    let neck = if s.whole { 0.80 } else { 2.0 };
+    let neck = if s.rest == Rest::Whole { 0.80 } else { 2.0 };
     let shape = |t: f32, q: f32| {
         let u = len * t;
         let ([x0, z0], [x1, z1], [x, z]) = (spine.at((u - 0.004).max(0.0)), spine.at((u + 0.004).min(len)), spine.at(u));
@@ -342,7 +350,7 @@ pub(crate) fn bucket(b: &mut Bench, s: &Bucket, floor: f32) {
     }).flipped();
     b.lump("seat ~", pad, Finish::Leather, s.kg * 0.6, "seat ~");
     b.lump("seat shell ~", shell, Finish::Black, s.kg * 0.4, "seat ~");
-    if !s.whole {
+    if s.rest == Rest::OnPosts {
         let top = c(0.455 + s.lean * 1.16, 0.0, 0.585 * k);
         let rest = Mesh::grid(24, 44, |a, t| {
             let (sa, ca) = ((a * PI).sin().max(0.0), (a * PI).cos());
@@ -624,6 +632,17 @@ pub(crate) fn tip(l: &[Vec3], r: f32) -> Mesh {
 /// A closed ring of points along a cut edge, for a bright or black line.
 pub(crate) fn line(l: &[Vec3], a: f32, b: f32) -> Mesh {
     bead(l, a, b, false)
+}
+
+/// A tapering wall from the edge of an opening inward: `rim` round it, shrunk toward `mid` and
+/// set back between `from` and `to` along `d`.
+pub(crate) fn funnel(rim: &[Vec3], mid: Vec3, shrink: [f32; 2], d: Vec3, from: f32, to: f32) -> Mesh {
+    let n = rim.len();
+    Mesh::grid(12, n, |s, t| {
+        let p = rim[((t * n as f32).round() as usize) % n];
+        let q = Vec3::new(mid.x + (p.x - mid.x) * (1.0 - shrink[0] * s), mid.y + (p.y - mid.y) * (1.0 - shrink[1] * s), p.z);
+        q + d * (from + (to - from) * s)
+    }).weld(1e-5)
 }
 
 /// Which parts swing when `--open` is asked for, and about what: a place, an axis, an angle.

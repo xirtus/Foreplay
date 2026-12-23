@@ -379,7 +379,7 @@ impl Coupe {
             ("rear post ~", "roof rail ~", 0.07, 9.0), ("rear post ~", "quarter panel ~", 0.10, 8.0), ("rear post ~", "parcel shelf", 0.20, 7.0), ("rear post ~", "rear wheelhouse ~", 0.17, 8.0),
             ("screen pillar ~", "hinge post ~", 0.09, 10.0), ("screen pillar ~", "scuttle box", 0.13, 9.0), ("screen pillar ~", "roof", 0.07, 7.0), ("screen pillar ~", "roof rail ~", 0.07, 9.0), ("screen pillar ~", "screen header", 0.09, 8.0),
             ("roof rail ~", "roof", 0.07, 7.0), ("roof rail ~", "screen header", 0.09, 7.0), ("roof rail ~", "rear header", 0.11, 7.0), ("screen header", "roof", 0.05, 6.0), ("rear header", "roof", 0.05, 6.0), ("roof bow", "roof", 0.05, 2.0), ("roof bow", "roof rail ~", 0.09, 5.0),
-            ("quarter panel ~", "roof", 0.05, 7.0), ("quarter panel ~", "rear wheelhouse ~", 0.05, 7.0), ("lower back", "boot floor", 0.07, 7.0), ("lower back", "quarter panel ~", 0.16, 7.0), ("rear wheelhouse ~", "boot floor", 0.13, 7.0),
+            ("quarter panel ~", "roof", 0.05, 7.0), ("quarter panel ~", "rear wheelhouse ~", 0.05, 7.0), ("lower back", "boot floor", 0.07, 7.0), ("lower back", "quarter panel ~", 0.23, 7.0), ("rear wheelhouse ~", "boot floor", 0.13, 7.0),
             ("apron ~", "front rail ~", 0.13, 8.0), ("apron ~", "bulkhead", 0.06, 7.0), ("radiator support", "apron ~", 0.09, 7.0), ("radiator support", "front rail ~", 0.09, 10.0), ("front crossmember", "front rail ~", 0.09, 14.0), ("front wheelhouse ~", "apron ~", 0.07, 6.0),
             ("hood frame", "hood", 0.03, 4.0), ("boot lid frame", "boot lid", 0.03, 4.0),
         ] {
@@ -414,7 +414,7 @@ impl Coupe {
         let crank = c(ax + set, 0.0, fl + 0.195);
         motor(b, |d| crank + d * size, size * size * size * 0.86, &[], paint);
         let (g0, g1) = (ax + set + 0.29 * size, w + 0.46);
-        b.lump("gearbox", turned(c(g0, 0.0, fl + 0.180), -Vec3::Z, &[[0.0, 0.0], [0.0, 0.175], [0.10, 0.165], [0.19, 0.125], [0.44, 0.108], [0.50, 0.075], [g1 - g0, 0.055], [g1 - g0, 0.0]], 36).with(&boxed(c(g0 + 0.31, 0.0, fl + 0.075), [0.125, 0.032, 0.14], 0.015)), Finish::Alloy, 58.0, "engine");
+        b.lump("gearbox", turned(c(g0, 0.0, fl + 0.180), -Vec3::Z, &[[0.0, 0.0], [0.0, 0.175], [0.10, 0.165], [0.19, 0.125], [0.44, 0.108], [0.50, 0.075], [g1 - g0, 0.055], [g1 - g0, 0.0]], 36).with(&boxed(c(g0 + 0.31, 0.0, fl + 0.075), [0.125, 0.032, 0.14], 0.015)), Finish::Alloy, 58.0 * size * size, "engine");
         radiator(b, c(self.front + 0.062, 0.0, 0.5 * (self.brow + fl + 0.10)), [0.335, 0.5 * (self.brow - fl - 0.10) - 0.045], 0.0, 17.0);
         let (rt, rb) = (self.brow - 0.10, fl + 0.20);
         b.rides("radiator hoses", Mesh::tube(&path(&[c(self.front + 0.085, 0.27, rt), c(self.front + 0.16, 0.22, rt + 0.01), c(ax + set - 0.30, 0.10, rt - 0.03)], 0.01), 0.020, 16).with(&Mesh::tube(&path(&[c(self.front + 0.085, -0.27, rb), c(self.front + 0.17, -0.20, rb), c(ax + set - 0.30, -0.10, rb + 0.06)], 0.01), 0.022, 16)), Finish::Rubber, 2.4, "radiator");
@@ -452,7 +452,7 @@ impl Coupe {
         // a live axle on leaves; its shaft slides in the gearbox, so it never props the engine
         let r = c(rx, 0.0, hub);
         let half = self.track[1] * 0.5;
-        b.lump("rear axle", rod(r - Vec3::X * (half - 0.07), r + Vec3::X * (half - 0.07), 0.038).with(&blob(Vec3::new(0.145, 0.135, 0.140)).moved(r)).with(&turned(r + Vec3::Z * 0.10, Vec3::Z, &[[0.0, 0.095], [0.08, 0.062], [0.17, 0.048], [0.18, 0.0]], 28)).with(&boxed(r - Vec3::Z * 0.125, [0.095, 0.095, 0.012], 0.010)), Finish::Black, 74.0, "rear axle");
+        b.lump("rear axle", rod(r - Vec3::X * (half - 0.07), r + Vec3::X * (half - 0.07), 0.038).with(&blob(Vec3::new(0.145, 0.135, 0.140)).moved(r)).with(&turned(r + Vec3::Z * 0.10, Vec3::Z, &[[0.0, 0.095], [0.08, 0.062], [0.17, 0.048], [0.18, 0.0]], 28)).with(&boxed(r - Vec3::Z * 0.125, [0.095, 0.095, 0.012], 0.010)), Finish::Black, 74.0 * size, "rear axle");
         b.inner("propeller shaft", rod(c(g1, 0.0, fl + 0.175), c(rx - 0.27, 0.0, hub + 0.005), 0.036), Finish::Under, 11.0, "rear axle");
         let ly = ry + 0.062;
         let mut leaves = Mesh::default();
@@ -491,10 +491,10 @@ impl Coupe {
             b.bolt("silencer ~", if x < 0.0 { "front floor" } else { "rear floor" }, c(self.post + x, 0.285, fl), 3.0);
         }
         b.bolt("tail pipe ~", "rear crossmember", c(rx + 0.52, 0.40, self.boot - 0.09), 2.0);
-        let tz = self.boot - 0.125;
-        b.lump("fuel tank", boxed(c(rx + 0.70, 0.0, tz), [ry - 0.075, 0.062, 0.21], 0.03).with(&Mesh::tube(&path(&[c(rx + 0.88, 0.0, tz + 0.02), c(self.back - 0.10, 0.0, self.boot - 0.02), c(self.back - 0.03, 0.0, self.boot + 0.06)], 0.015), 0.022, 16)), Finish::Black, 48.0, "fuel tank");
-        for x in [0.62, 0.84] {
-            b.bolt("fuel tank", "boot floor", c(rx + x, 0.20, self.boot - 0.035), 7.0);
+        let (tx, tz) = ((rx + 0.70).min(self.back - 0.300), self.boot - 0.108);
+        b.lump("fuel tank", boxed(c(tx, 0.0, tz), [ry - 0.075, 0.062, 0.21], 0.03).with(&Mesh::tube(&path(&[c(tx + 0.18, 0.0, tz + 0.02), c(self.back - 0.10, 0.0, self.boot - 0.02), c(self.back - 0.03, 0.0, self.boot + 0.06)], 0.015), 0.022, 16)), Finish::Black, 48.0, "fuel tank");
+        for x in [-0.08, 0.14] {
+            b.bolt("fuel tank", "boot floor", c(tx + x, 0.20, self.boot - 0.035), 7.0);
         }
         b.bolt_once("radiator", "radiator support", c(self.front + 0.02, 0.335, rt), 6.0);
         b.bolt_once("radiator", "radiator support", c(self.front + 0.02, -0.335, rt), 6.0);
