@@ -32,6 +32,7 @@ members = [
     "crates/foreplay-ground",
     "crates/foreplay-quarry",
     "crates/foreplay-crumple",
+    "crates/foreplay-metro",
     "crates/foreplay-snow",
     "crates/foreplay-sand",
     "crates/foreplay-raindrops",
