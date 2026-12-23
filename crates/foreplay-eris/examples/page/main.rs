@@ -11,7 +11,7 @@ fn main() {}
 #[cfg(target_arch = "wasm32")]
 mod live {
     use bevy_math::Vec2;
-    use foreplay_eris::living::{World, life::*, street::Street};
+    use foreplay_eris::living::{World, life::*, love::*, street::Street};
     use std::fmt::Write;
     use wasm_bindgen::prelude::*;
 
@@ -150,6 +150,27 @@ mod live {
                 out.extend([id as f32, kind, p.x, p.y, h.x, h.y, mood]);
             }
             out
+        }
+
+        /// Couples who are close now, three numbers each: how, and where.
+        /// 0 tender, 1 kissing, 2 dancing, 3 arguing, 4 asleep side by side.
+        pub fn close(&self) -> Vec<f32> {
+            let w = &self.w;
+            w.couples()
+                .into_iter()
+                .filter_map(|(a, b)| {
+                    let how = match w.closeness(a)?.0 {
+                        Close::HoldHands | Close::Cuddle | Close::Comfort => 0.0,
+                        Close::Kiss => 1.0,
+                        Close::Dance => 2.0,
+                        Close::Argue => 3.0,
+                        Close::Asleep => 4.0,
+                    };
+                    let at = (w.position(a) + w.position(b)) * 0.5;
+                    Some([how, at.x, at.y])
+                })
+                .flatten()
+                .collect()
         }
 
         /// Where the cars stand that nobody drives now: place and colour number.
@@ -319,7 +340,25 @@ mod live {
                         t.owes / 100
                     )
                 }));
-                write!(s, ",\"age\":{},\"money\":{},\"job\":{},\"home\":{},\"lonely\":{:.2},\"drunk\":{:.2},\"car\":{},\"is\":{is},\"ties\":{ties}", p.age, p.money / 100, q(&job), q(&home), p.lonely, p.drunk, p.car.is_some() && !p.car_broken).unwrap();
+                let love = p.heart.partner.map_or("null".into(), |o| {
+                    let how = match () {
+                        () if p.heart.married => "Married to",
+                        () if p.home.is_some() && p.home == w.who(o).home => "Lives with",
+                        () => "Going out with",
+                    };
+                    let name = &w.beings[o as usize].name;
+                    format!("[{o},{},{},{}]", q(name), q(how), p.heart.cross)
+                });
+                let family = |k: &&Kid| {
+                    !k.gone
+                        && k.with
+                            .is_some_and(|x| x == id || p.heart.partner == Some(x))
+                };
+                let kids = list(w.kids.iter().filter(family).map(|k| {
+                    let first = k.name.split(' ').next().unwrap_or_default();
+                    format!("[{},{}]", q(first), k.age(w.now))
+                }));
+                write!(s, ",\"age\":{},\"money\":{},\"job\":{},\"home\":{},\"lonely\":{:.2},\"drunk\":{:.2},\"car\":{},\"love\":{},\"kids\":{},\"is\":{is},\"ties\":{ties}", p.age, p.money / 100, q(&job), q(&home), p.lonely, p.drunk, p.car.is_some() && !p.car_broken, love, kids).unwrap();
             } else if let Soul::Animal(k) = b.soul {
                 write!(s, ",\"hours\":\"{:?}\"", k.nature().hours).unwrap();
             }

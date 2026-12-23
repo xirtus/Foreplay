@@ -99,6 +99,24 @@ pub enum What {
     FoodCheap,
     /// A post that nobody took pays more now.
     PaysMore,
+    FellInLove,
+    /// Said no to somebody who had asked them out.
+    TurnedDown,
+    Dating,
+    FirstKiss,
+    /// Waited for the other, who did not come.
+    StoodUp,
+    Argued,
+    MadeUp,
+    BrokeUp,
+    MovedIn,
+    Married,
+    Expecting,
+    ChildBorn,
+    GrewUp,
+    Buried,
+    Inherited,
+    Adopted,
 }
 
 impl What {
@@ -107,7 +125,7 @@ impl What {
     pub fn judged(self, who: Id, other: Option<Id>) -> Option<(Id, f32)> {
         use What::*;
         let worth = match self {
-            Gave | Lent | RentCovered | TookIn => 0.6,
+            Gave | Lent | RentCovered | TookIn | Adopted => 0.6,
             Helped => 0.8,
             PaidBack => 0.25,
             WouldNotLend => -0.15,
@@ -151,6 +169,17 @@ impl What {
             Fish => (0.3, 0.0),
             MetAtWater => (0.4, 0.0),
             Mauled => (0.0, -0.9),
+            FellInLove => (0.4, 0.0),
+            TurnedDown => (-0.1, -0.6),
+            Dating | FirstKiss => (0.8, 0.8),
+            StoodUp => (-0.6, -0.1),
+            Argued => (-0.4, -0.4),
+            MadeUp => (0.5, 0.5),
+            BrokeUp => (-0.9, -0.9),
+            MovedIn => (0.7, 0.7),
+            Married | ChildBorn => (1.0, 1.0),
+            Expecting => (0.8, 0.8),
+            Adopted => (0.4, 0.0),
             _ => (0.0, 0.0),
         }
     }
@@ -168,6 +197,9 @@ impl What {
             Killed | Clashed | Restocked | CameBack | FoodDear | FoodCheap | Friends
             | RefusedRecord | RefusedDislike | Released | SoldCar | BoughtCar | FoundHome
             | Starved | StoleLetGo | DroveOff => 2.0,
+            FirstKiss | Inherited | GrewUp | Expecting | MadeUp | Argued | StoodUp => 2.0,
+            FellInLove | TurnedDown | Dating | MovedIn | Buried => 3.0,
+            BrokeUp | Married | ChildBorn | Adopted => 5.0,
             Hired | TookIn | Gave | Lent | RentCovered | FellOut | MadePeace | HitAnimal
             | Helped | WentHungry | CrashedAlone | LeftLying => 3.0,
             DiedOut | FishedOut | Fired | LaidOff | Reopened | Fought | Stole | Crashed | Ran

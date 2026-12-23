@@ -160,3 +160,19 @@ Ideas only. No code or data from any of these is here.
 - Driving: the Intelligent Driver Model (Treiber, Hennecke, Helbing, 2000), as in `foreplay_core::gpu_traffic_tiers`.
 - Traffic in open world games, from public reports only: witnesses report crimes, drivers quarrel after a bump, robbed shops shut. Rockstar's patent US 11,071,916 B2 covers building a coarse graph from the detailed road graph and finding paths on it. This crate does not do that: each destination keeps a table of the next road from every junction of the plain road graph.
 - Animals at water: night and dusk peaks of leopard, hyena and wild dog, and prey avoiding hunters in time at waterholes (PeerJ 15253 and related work).
+
+## Love and family
+
+`living::love`. Nobody is written for anybody:
+
+- **Who for whom.** Everybody has something about them and something they look for, and `World::chemistry(a, b)` is not the same the other way round. It only comes to anything when the two happen to meet, and keep meeting. Both are grown up, of an age, and not family.
+- **What comes of it.** Falling in love, a yes or a no, dates at an hour when both are free, being stood up, a first kiss, moving in, a wedding, or a break. A no takes weeks to get over, and longer the second time.
+- **Arguing** has a reason, and the event keeps it: money, drink, somebody else, jail, a missed date, who does the work at home, or only a short temper. Kind people make up sooner.
+- **Children** (`World::kids`) live at home and cost money. They are not beings of the world, so nothing that happens in a town can happen to them. At eighteen they become people, with something of each parent.
+- **Goodbyes.** A funeral that friends and family go to, grief, and what was left goes to the partner or the children. Children who lose both parents are taken in.
+
+`World::closeness(id)` tells a game who is close to somebody right now, and how: holding hands, dancing, kissing, cuddling, asleep side by side, arguing, or standing together at a funeral. That is all there is to show.
+
+```sh
+cargo run --release -p foreplay-eris --example love -- 7 192    # seed, days
+```
