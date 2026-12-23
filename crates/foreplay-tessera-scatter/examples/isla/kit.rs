@@ -42,7 +42,7 @@ pub enum Skin {
 }
 
 /// Colour as one number that survives interpolation: five bits a channel, square root scale.
-fn packed(c: [f32; 3]) -> f32 {
+pub fn packed(c: [f32; 3]) -> f32 {
     c.iter().fold(0.0, |n, &x| n * 32.0 + (x.clamp(0.0, 1.0).sqrt() * 31.0).round())
 }
 
@@ -420,7 +420,7 @@ pub fn foot(s: &mut Scene, c: [f32; 3], kind: Kind) -> u32 {
 }
 
 /// How the materials of a whole house look from the street; `None` for what lies out of sight.
-fn house_skin(look: Look, c: [f32; 3], seed: u32) -> Option<Skin> {
+pub fn house_skin(look: Look, c: [f32; 3], seed: u32) -> Option<Skin> {
     use Kind::{Brick, Ground, Metal, Paint, Plants, Shingles};
     let own = (seed.wrapping_mul(2_654_435_761) >> 24) as f32 / 255.0;
     let vary = |c: [f32; 3], by: f32| c.map(|x| x * (1.0 - by + 2.0 * by * own));

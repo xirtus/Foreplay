@@ -31,12 +31,17 @@ forest (`examples/isla/land.rs`).
 ```sh
 # fly over it and walk in it: click to look, W A S D, Space and C, Shift, F to walk, 1 to 9 districts
 cargo run --release -p foreplay-tessera-scatter --example isla -- --view window --size 1600x900
-# pictures: island, valley, midtown, colinas, viejo, medina, cupulas, main_street, jardines, playa
+# B goes to the block with the car, E gets in and out: W S A D and Space drive it
+# pictures: block (the car drives into the house), island, valley, midtown, colinas, viejo, medina, cupulas, main_street, jardines, playa
 cargo run --release -p foreplay-tessera-scatter --example isla -- --view valley --size 1920x1080 --samples 2
 ```
 
 The first start lays everything out, which takes minutes, and keeps the result in the temporary
 folder; the next ones only grow the land. `ONLY="Medina,Midtown"` builds just those districts.
+
+The block (`examples/isla/action.rs`) is a house beside a street with all its real pieces, about 47,000
+of them, and a car from `foreplay-gameplay`, tied together by `foreplay_hometown::block`. The car can go
+anywhere on the island, but so far only that house stops it and breaks.
 
 On foot, walls, steps and floors are read from the drawn triangles around you (`examples/isla/walls.rs`).
 

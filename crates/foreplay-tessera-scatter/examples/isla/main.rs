@@ -11,6 +11,7 @@
 //! names of districts in the environment variable `ONLY` leave the others out.
 
 #[allow(dead_code)]
+mod action;
 #[path = "../skyline/city.rs"]
 mod city;
 #[allow(dead_code)]
@@ -159,7 +160,7 @@ fn main() -> Res<()> {
         let text = serde_json::to_string(&t)?.replace("},{", "},\n{");
         return Ok(std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/../foreplay-isla/data/town.json"), text + "\n")?);
     }
-    let s = match keep::load(&kept, own) {
+    let mut s = match keep::load(&kept, own) {
         Ok(Some(s)) => s,
         _ => {
             let s = lay_out(&isla, &book, &eyes, only.as_deref())?;
@@ -169,6 +170,8 @@ fn main() -> Res<()> {
             s
         }
     };
+    // what moves comes last, so that it can be replaced in one go
+    let action = if live || opt.view == "block" { action::Action::new(&mut s, &isla) } else { None };
     println!("{} pieces, {} shapes, {} million points; {:.1?}", s.instances.len(), s.protos.len(), points(&s), t.elapsed());
 
     // one sample is a draft: fewer, smaller maps of the sky light
@@ -178,7 +181,30 @@ fn main() -> Res<()> {
     r.day = 1.0;
     if live {
         r.distance_haze(0.00009);
-        return window::open(r, &s, &isla, opt.size);
+        return window::open(r, &s, &isla, action, opt.size);
+    }
+    if let Some(mut a) = action {
+        // the car drives into the house, seen from close by
+        let mut shown = s.instances.clone();
+        let (from, _) = a.seat();
+        let house = a.house();
+        let side = (house - from).with_y(0.0).normalize_or(bevy_math::Vec3::X);
+        let across = side.cross(bevy_math::Vec3::Y);
+        let eye = from + side * 6.0 + across * 9.0 + bevy_math::Vec3::Y * 2.6;
+        let v = View { name: "block", cam: look(opt.size, eye.to_array(), (from + side * 14.0 + bevy_math::Vec3::Y * 0.9).to_array(), 58.0, 0.0, 0.25, 30_000.0), sun: (house.to_array(), 60.0), reach: 1500.0, exposure: 0.50 };
+        let sun = Sun { dir: (across * 0.7 - side * 0.5 + bevy_math::Vec3::Y * 0.6).normalize().to_array(), color: [6.2, 5.15, 3.95], ..Default::default() };
+        r.distance_haze(0.00013);
+        a.aim(22.0);
+        for (k, t) in [0.0, 0.7, 2.0].into_iter().enumerate() {
+            let clock = Instant::now();
+            let steps = ((t - a.block.time) * 60.0).max(1.0);
+            while a.block.time < t {
+                a.step(1.0 / 60.0, &Default::default(), &r, &mut shown)?;
+            }
+            println!("{:.1} s: {} pieces broken off, car at {:.1} m/s, {:.0} ms a step", a.block.time, a.block.smashed, a.block.car.vel.length(), clock.elapsed().as_secs_f32() * 1000.0 / steps);
+            let (img, _) = r.frame(&v, &sun, &[], &shown, |_| true)?;
+            img.save(opt.out.join(format!("block-{k}.png")))?;
+        }
     }
     for (v, dir) in &views {
         let n = dir.iter().map(|x| x * x).sum::<f32>().sqrt();

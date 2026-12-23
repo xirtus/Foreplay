@@ -2,14 +2,18 @@
 //! The island in a window: fly over it or walk its streets.
 //!
 //! Click to look around, Escape lets go. W A S D move, Space and C rise and sink, Shift is fast,
-//! F puts the feet on the ground or takes off again, 1 to 9 jump to the districts.
+//! F puts the feet on the ground or takes off again, 1 to 9 jump to the districts. B goes to the
+//! block with the car and the house that breaks, E gets in and out: then W and S drive and brake,
+//! A and D steer, Space is the handbrake.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 
 use bevy_math::{Vec2, Vec3, Vec3Swizzles as _};
+use foreplay_gameplay::vehicle::VehicleInput;
 use foreplay_isla::{DISTRICTS, Isla};
+use foreplay_tessera_scatter::ScatterInstance;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{DeviceEvent, ElementState, MouseButton, WindowEvent};
@@ -17,6 +21,7 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{KeyCode as K, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
+use crate::action::Action;
 use crate::house::Scene;
 use crate::land::{CROWN, SEA};
 use crate::render::{Renderer, Res, Sun, View, look};
@@ -30,7 +35,10 @@ const DIGITS: [K; 9] = [K::Digit1, K::Digit2, K::Digit3, K::Digit4, K::Digit5, K
 
 struct App<'a> {
     r: Renderer,
-    s: &'a Scene,
+    /// Everything drawn; the block's things at the end move.
+    shown: Vec<ScatterInstance>,
+    action: Option<Action>,
+    driving: bool,
     isla: &'a Isla,
     size: (u32, u32),
     window: Option<Arc<Window>>,
@@ -57,6 +65,9 @@ impl App<'_> {
     }
 
     fn step(&mut self, dt: f32) {
+        if self.driving {
+            return;
+        }
         let down = |k| self.keys.contains(&k);
         let axis = |a, b| f32::from(u8::from(down(a))) - f32::from(u8::from(down(b)));
         let mut go = self.ahead();
@@ -100,10 +111,38 @@ impl App<'_> {
         self.eye.y - self.floor()
     }
 
+    /// Moves the block on, and the eyes with the car.
+    fn act(&mut self, dt: f32) -> Res<()> {
+        let Some(a) = &mut self.action else { return Ok(()) };
+        let down = |k| self.keys.contains(&k);
+        let one = |k| f32::from(u8::from(down(k)));
+        let drive = if self.driving {
+            VehicleInput { throttle: one(K::KeyW), brake: one(K::KeyS), steer: one(K::KeyD) - one(K::KeyA), handbrake: down(K::Space), boost: down(K::ShiftLeft) }
+        } else {
+            VehicleInput { handbrake: true, ..Default::default() }
+        };
+        // nothing moves where nobody is
+        if self.driving || a.house().distance(self.eye) < 300.0 {
+            a.step(dt, &drive, &self.r, &mut self.shown)?;
+        }
+        if self.driving {
+            let (at, to) = a.seat();
+            // the view swings round behind the car
+            let want = (-to.x).atan2(-to.z);
+            let off = (want - self.turn.x + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+            self.turn.x += off * (1.0 - (-3.0 * dt).exp());
+            self.turn.y = self.turn.y.clamp(-0.6, 0.1);
+            self.eye = at - self.ahead() * 6.5 + Vec3::Y * 1.3;
+            self.eye.y = self.eye.y.max(self.floor() + 0.5);
+        }
+        Ok(())
+    }
+
     fn picture(&mut self) -> Res<()> {
         let dt = self.last.elapsed().as_secs_f32().min(0.1);
         self.last = Instant::now();
         self.step(dt);
+        self.act(dt)?;
         let to = self.ahead();
         let want = self.eye + Vec3::new(to.x, 0.0, to.z).normalize_or_zero() * LIT * 0.6;
         if self.lit.xz().distance(want.xz()) > LIT * 0.35 {
@@ -119,7 +158,7 @@ impl App<'_> {
         };
         // all maps of the sky light belong to one place, so they are drawn in one go
         let fresh = self.stale;
-        self.r.show(&v, &sun(), &self.s.instances, |_| fresh)?;
+        self.r.show(&v, &sun(), &self.shown, |_| fresh)?;
         self.stale = false;
         self.counted.0 += 1;
         let t = self.counted.1.elapsed().as_secs_f32();
@@ -202,6 +241,26 @@ impl ApplicationHandler for App<'_> {
                             self.land();
                         }
                     }
+                    K::KeyB => {
+                        if let Some(a) = &self.action {
+                            let (at, to) = a.seat();
+                            self.driving = false;
+                            self.walking = false;
+                            self.eye = at - to * 9.0 + Vec3::Y * 3.5;
+                            self.turn = Vec2::new((-to.x).atan2(-to.z), -0.2);
+                        }
+                    }
+                    K::KeyE => {
+                        let near = self.action.as_ref().is_some_and(|a| a.seat().0.distance(self.eye) < 14.0);
+                        if self.driving {
+                            self.driving = false;
+                            self.walking = true;
+                            self.land();
+                        } else if near {
+                            self.driving = true;
+                            self.turn.y = -0.15;
+                        }
+                    }
                     _ => {
                         if let Some(d) = DIGITS.iter().position(|d| *d == k).and_then(|i| DISTRICTS.get(i)) {
                             let m = d.middle();
@@ -240,12 +299,15 @@ impl ApplicationHandler for App<'_> {
 }
 
 /// Opens the window and stays until it is closed.
-pub fn open(r: Renderer, s: &Scene, isla: &Isla, size: (u32, u32)) -> Res<()> {
-    println!("click to look around; W A S D, Space and C to move, Shift faster, F walk or fly, 1 to 9 the districts, Escape to leave");
+pub fn open(r: Renderer, s: &Scene, isla: &Isla, action: Option<Action>, size: (u32, u32)) -> Res<()> {
+    println!("click to look around; W A S D, Space and C to move, Shift faster, F walk or fly, 1 to 9 the districts, B the block with the car, E in and out of it, Escape to leave");
     let now = Instant::now();
+    let still = &s.instances[..action.as_ref().map_or(s.instances.len(), |a| a.first)];
     let mut app = App {
         r,
-        s,
+        shown: s.instances.clone(),
+        action,
+        driving: false,
         isla,
         size,
         window: None,
@@ -254,7 +316,7 @@ pub fn open(r: Renderer, s: &Scene, isla: &Isla, size: (u32, u32)) -> Res<()> {
         eye: Vec3::new(-1250.0, 420.0, 1500.0),
         turn: Vec2::new(-0.75, -0.14),
         walking: false,
-        walls: Walls::new(&s.protos, &s.instances, &[SEA, CROWN]),
+        walls: Walls::new(&s.protos, still, &[SEA, CROWN]),
         lit: Vec3::splat(f32::MAX),
         stale: true,
         last: now,
