@@ -321,9 +321,16 @@ impl Hero {
         if self.body_model.is_some() {
             self.anim.look_at = None;
         }
-        let (mut pose, mut model) = self.anim.evaluate(&self.ch.sk, anim, world, t);
+        // Hands on an edge carry the body: its feet are off the ground, and a
+        // gait must not pull it down to stand on what it is getting over. Up a
+        // wall it climbs until the hips are over the top.
+        let mut seen = *anim;
+        if self.limb_ik.as_ref().is_some_and(|ik| ik.procedural && ik.weight > 0.3) && (anim.mode != AvatarMode::Climb || anim.action > 0.35) {
+            (seen.mode, seen.grounded, seen.action) = (AvatarMode::Air, false, -1.0);
+        }
+        let (mut pose, mut model) = self.anim.evaluate(&self.ch.sk, &seen, world, t);
         self.anim.look_at = look_at;
-        let mut body_anim = *anim;
+        let mut body_anim = seen;
         let mut upper = 0.0;
         if let Some(ph) = phys {
             if let Some(l) = ph.layer(&self.ch.sk, &pose, model) {
@@ -358,11 +365,6 @@ impl Hero {
                 }
             }
             pose = base.blend(&pose, ik.weight);
-            if ik.procedural && ik.weight > 0.3 && !matches!(body_anim.mode, AvatarMode::Climb) {
-                body_anim.mode = AvatarMode::Air;
-                body_anim.grounded = false;
-                body_anim.action = -1.0;
-            }
         }
         let anim = &body_anim;
         self.pose = pose;

@@ -256,11 +256,11 @@ impl Avatar {
             m.from.y + (m.to.y - m.from.y) * up,
             m.from.z + (m.to.z - m.from.z) * over,
         );
-        self.vel = (self.pos - prev) / dt.max(1e-4);
         if m.vault {
             // vaults clear the top: a little hop over the obstacle mid-move
             self.pos.y += (u * std::f32::consts::PI).sin() * 0.18;
         }
+        self.vel = (self.pos - prev) / dt.max(1e-4);
         if u >= 1.0 {
             self.mantle = None;
             self.pos.y = world.ground_below(self.pos + Vec3::Y * 0.1);
@@ -316,11 +316,12 @@ impl Avatar {
         t: f32,
         dt: f32,
     ) {
-        if self.try_enter_water(world, t) {
-            return;
-        }
+        // First, or pulling out of the water would end back in it.
         if self.mantle.is_some() {
             self.step_mantle(world, dt);
+            return;
+        }
+        if self.try_enter_water(world, t) {
             return;
         }
         if self.mode == AvatarMode::Climb {
@@ -578,7 +579,7 @@ impl Avatar {
         }
     }
 
-    fn wall_ahead(&self, world: &dyn WorldQuery, dir: Vec2) -> bool {
+    pub(crate) fn wall_ahead(&self, world: &dyn WorldQuery, dir: Vec2) -> bool {
         let p = xz(self.pos) + dir * (self.tuning.radius + 0.25);
         Self::solid_at(world, Vec3::new(p.x, self.pos.y + 1.0, p.y))
             && Self::solid_at(world, Vec3::new(p.x, self.pos.y + 1.7, p.y))

@@ -40,7 +40,7 @@ const MAX_TICKS_PER_FRAME: u32 = 24;
 pub enum Key {
     W, A, S, D, Up, Down, Left, Right,
     /// Left and right modifiers stay separate so releasing one keeps the other held.
-    Space, Shift, ShiftRight, Ctrl, CtrlRight, C, E, F, G, B, K, J, X, V, Q, R, O, P, Tab,
+    Space, Shift, ShiftRight, Ctrl, CtrlRight, C, E, F, G, B, K, J, X, V, Q, R, O, P, T, Tab,
     /// Number row 1..=9 (dialogue choices, weapon slots).
     Digit(u8),
 }
@@ -66,7 +66,7 @@ impl Key {
             KeyCode::ControlRight => Key::CtrlRight,
             KeyCode::KeyC => Key::C, KeyCode::KeyE => Key::E, KeyCode::KeyF => Key::F, KeyCode::KeyG => Key::G,
             KeyCode::KeyB => Key::B, KeyCode::KeyK => Key::K, KeyCode::KeyJ => Key::J, KeyCode::KeyX => Key::X,
-            KeyCode::KeyV => Key::V, KeyCode::KeyQ => Key::Q, KeyCode::KeyR => Key::R, KeyCode::KeyO => Key::O, KeyCode::KeyP => Key::P, KeyCode::Tab => Key::Tab,
+            KeyCode::KeyV => Key::V, KeyCode::KeyQ => Key::Q, KeyCode::KeyR => Key::R, KeyCode::KeyO => Key::O, KeyCode::KeyP => Key::P, KeyCode::KeyT => Key::T, KeyCode::Tab => Key::Tab,
             KeyCode::Digit1 => Key::Digit(1), KeyCode::Digit2 => Key::Digit(2), KeyCode::Digit3 => Key::Digit(3),
             KeyCode::Digit4 => Key::Digit(4), KeyCode::Digit5 => Key::Digit(5), KeyCode::Digit6 => Key::Digit(6),
             KeyCode::Digit7 => Key::Digit(7), KeyCode::Digit8 => Key::Digit(8), KeyCode::Digit9 => Key::Digit(9),
@@ -161,6 +161,7 @@ impl InputState {
             melee: on(Key::Q),
             reload: on(Key::R),
             inventory: on(Key::Tab),
+            thoughts: on(Key::T),
             choice,
         };
         self.latched.clear();

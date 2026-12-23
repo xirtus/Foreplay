@@ -17,7 +17,7 @@ const DEEP: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const LAMPS: usize = 4;
 const SIDE: u32 = 1536;
 /// Size of a wall picture on the card.
-const PAGE: (u32, u32) = (3600, 1800);
+const PAGE: (u32, u32) = (3584, 2560);
 
 #[derive(Clone, Copy, Debug)]
 pub struct Lamp {

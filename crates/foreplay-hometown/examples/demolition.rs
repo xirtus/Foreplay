@@ -39,7 +39,7 @@ fn main() {
         }
     }
     let m = match &id {
-        Some(id) => (foreplay_polyamour::landmark_set::landmark(id).expect("a landmark").build)().expect("it builds"),
+        Some(id) => foreplay_polyamour::landmark_set::landmark(id).expect("a landmark").build().expect("it builds"),
         None => steel_frame(storeys),
     };
     for f in Findings::of(&m).faults() {

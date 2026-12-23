@@ -34,6 +34,7 @@ foreplay-skate = { path = "../foreplay-skate" }
 foreplay-skin = { path = "../foreplay-skin" }
 foreplay-persona = { path = "../foreplay-persona" }
 foreplay-ai = { path = "../foreplay-ai" }
+foreplay-eris = { path = "../foreplay-eris" }
 foreplay-assets = { path = "../foreplay-assets" }
 foreplay-tryst = { path = "../foreplay-tryst" }
 tessera_scatter = { package = "foreplay-tessera-scatter", path = "../foreplay-tessera-scatter" }

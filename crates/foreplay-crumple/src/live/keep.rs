@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! A worked-out car as bytes, so that only the first start has to work it out.
 
-use super::{Bend, Body, Door, Frame, Joint, Part, Pattern, Skin, Strut};
+use super::{Bend, Body, Corner, Door, Frame, Joint, Load, Part, Pattern, Pivot, Skin, Strut};
 use crate::kit::{Finish, Trim};
 use bevy_math::{Mat3, Vec3};
 use std::ops::Range;
@@ -10,6 +10,7 @@ use std::ops::Range;
 const CODE: &[&str] = &[
     include_str!("../live.rs"),
     include_str!("keep.rs"),
+    include_str!("balance.rs"),
     include_str!("doors.rs"),
     include_str!("../rig.rs"),
     include_str!("../coarse.rs"),
@@ -76,13 +77,16 @@ macro_rules! fields {
 }
 fields! {
     Trim { paint, second, metal, seats, carpet }
-    Part { name, finish, mass, body, points, tris, wheel }
+    Part { name, finish, mass, body, points, tris, wheel, load }
+    Load { middle, spread, held }
+    Corner { hub, tyre, wide, rim }
+    Pivot { wheel, member, to, at }
     Skin { points, normals, tris, hang }
     Body { from, to, frame, mass, rolls, middle }
     Strut { a, b, long, pull, push }
     Bend { a, b, mid, high, force }
     Joint { a, b, from, to }
-    Pattern { name, trim, parts, skin, hubs, tyre, mass, middle, bounds, wheel_body, bodies, nodes, weight, body_of, struts, bends, joints, apart, ring, square, out, core, core_body, doors }
+    Pattern { name, trim, parts, skin, hubs, tyre, mass, middle, bounds, wheel_body, bodies, nodes, weight, body_of, struts, bends, joints, apart, ring, square, out, core, core_body, doors, corners, pivots }
     Door { name, bodies, pivot, swing, clear, along }
 }
 
