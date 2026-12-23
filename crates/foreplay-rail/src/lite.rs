@@ -554,7 +554,8 @@ fn cut(s: &Shape, place: Place, step: &Step) -> Option<(Vec<Dot>, Vec<u32>)> {
     if mesh.tris.is_empty() {
         return None;
     }
-    let normals = corner_normals(&mesh, 40.0);
+    // a pipe left with seven sides is still round to the light; hexagons stay sharp
+    let normals = corner_normals(&mesh, 58.0);
     let k = s.finish.kind;
     let mut dots: Vec<Dot> = vec![];
     let mut tris = vec![];

@@ -130,7 +130,9 @@ fn textured_color(i: TOut, ff: bool) -> vec4f {
         if (i.color.a >= 1.0) {
             s.emissive = alb.rgb * min(i.color.a - 1.0, 9.0) * 0.6;
         } else {
-            s.emissive = alb.rgb * vec3f(1.0, 0.70, 0.40) * i.color.a * 1.5 * mix(1.0, 0.6, s.metal);
+            // light goes from wall to wall, so no corner of a room is quite without
+            s.emissive = alb.rgb * vec3f(1.0, 0.80, 0.58) * (0.035 + i.color.a * 0.95) * mix(1.0, 0.55, s.metal);
+            s.ao = max(s.ao, 0.10);
         }
     }
     // wet (Lagarde's porous model): water fills the pores of rough

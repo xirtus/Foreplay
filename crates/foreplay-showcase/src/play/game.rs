@@ -397,6 +397,8 @@ pub struct IslandGame {
     strike_cool: Vec<f32>,
     /// Traversal state (ledge hang, ladders, warped mantles).
     pub traverse: super::traverse::Traverse,
+    /// How wide the eye has opened in the train.
+    dusk: f32,
     /// The steam train, where the level has a railway.
     pub train: Option<super::train::IslandTrain>,
     phys_control: f32,
@@ -761,6 +763,7 @@ impl IslandGame {
             phys: Physique::new(1.82),
             strike_cool: Vec::new(),
             traverse: super::traverse::Traverse::default(),
+            dusk: train.as_ref().map_or(1.0, |t| t.dusk()),
             train,
             phys_control: 1.0,
             phys_push: Vec3::ZERO,
@@ -1396,7 +1399,7 @@ impl IslandGame {
                 pos: Vec2::new(0.30, 0.965),
                 size_px: 13.0,
                 rgba: dim,
-                text: "E talk  F car  O car door  G wingsuit  J jetpack  X roll  B surf  K skate  1-6 weapons  Q melee  Tab bag  V view".into(),
+                text: if self.in_train() { "E next stop, regulator  F engine: climb down  V view".into() } else { "E talk  F car  O car door  G wingsuit  J jetpack  X roll  B surf  K skate  1-6 weapons  Q melee  Tab bag  V view".into() },
             },
         ];
         if let Some(s) = &self.survival {
@@ -1656,7 +1659,9 @@ impl Game for IslandGame {
         }
         let shadow_radius = (140.0 + (eye.y - ground.max(0.0)).max(0.0) * 1.5).min(760.0);
         let focus = if self.view_mode == ViewMode::Free { eye + look * 30.0 } else { feet };
-        let view = View { name: "play".into(), eye, target, fov_deg: self.fov, time: t, shadow_center: Vec3::new(focus.x, focus.y.max(0.0), focus.z), shadow_radius, exposure: 0.78 };
+        let goal = if self.view_mode == ViewMode::Free || self.driving.is_some() { 1.0 } else { self.train.as_ref().map_or(1.0, |t| t.dusk()) };
+        self.dusk += (goal - self.dusk) * (1.0 - (-2.5 * dt).exp());
+        let view = View { name: "play".into(), eye, target, fov_deg: self.fov, time: t, shadow_center: Vec3::new(focus.x, focus.y.max(0.0), focus.z), shadow_radius, exposure: 0.78 * self.dusk };
 
         // the plaza skate spot (our own geometry, drawn when near)
         {

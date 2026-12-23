@@ -11,7 +11,7 @@ use crate::railway::{self, Railway};
 use bevy_math::{Mat4, Vec2, Vec3};
 use foreplay_rail::lite::{Lite, Piece, STEPS, Step, cook_id};
 use foreplay_rail::ride::{Cars, Driver, Pace, Plan, Running};
-use foreplay_rail::model::Door;
+use foreplay_rail::model::{Door, Way};
 use foreplay_rail::track::bays;
 use foreplay_rail::train::{Stock, Working, puffs};
 use foreplay_rail::{cab, engine};
@@ -117,7 +117,12 @@ fn work(rail: &Railway, tell: &std::sync::mpsc::Sender<News>) {
     for (i, s) in rail.train.stock.iter().enumerate() {
         let (plan, look) = known.entry(kind(*s)).or_insert_with(|| {
             let model = s.build();
-            let l = fetch(kind(*s), id, || Lite::new(&model, &rest[i].pose, &STEPS));
+            // pipes and rods want a finer hand than rooms
+            let mut steps = STEPS;
+            if matches!(s, Stock::Engine | Stock::Tender) {
+                (steps[0].fine, steps[1].fine) = (0.0005, 0.002);
+            }
+            let l = fetch(kind(*s), id, || Lite::new(&model, &rest[i].pose, &steps));
             (s.plan(&model).map(Arc::new), Arc::new(look(l, model.doors)))
         });
         if tell.send(News::Car(i, plan.clone(), look.clone())).is_err() {
@@ -294,6 +299,16 @@ impl IslandTrain {
         }
     }
 
+    /// How much wider the eye opens where the player stands: a cab has little window for its size.
+    #[must_use]
+    pub fn dusk(&self) -> f32 {
+        match (self.inside, self.aboard) {
+            (true, Some(0)) => 2.1,
+            (true, _) => 1.15,
+            _ => 1.0,
+        }
+    }
+
     /// The ground beside the steps of the cab, on the platform's side.
     #[must_use]
     pub fn cab_step(&self) -> Option<Vec3> {
@@ -326,7 +341,7 @@ impl IslandTrain {
         let c = &self.cars.cars[0];
         // the free place nearest to the driver's
         let free = |q: Vec2| c.plan.holds(q) && c.plan.push_out(q, 0.2, &c.open) == Vec2::ZERO;
-        let want = Vec2::new(0.55, -9.75);
+        let want = Vec2::new(0.60, -10.40);
         let spot = (0..24 * 14).map(|k| Vec2::new((k % 24) as f32 * 0.1 - 1.15, -10.6 + (k / 24) as f32 * 0.1)).filter(|q| free(*q)).min_by(|a, b| a.distance(want).total_cmp(&b.distance(want)))?;
         let p = c.at.transform_point3(Vec3::new(spot.x, cab::FLOOR, spot.y));
         let ahead = c.at.matrix3.z_axis;
@@ -393,7 +408,9 @@ impl IslandTrain {
             return Some((c.at.transform_point3(Vec3::new(q.x, c.plan.floor, q.y)), z.x.atan2(z.z)));
         }
         let st = self.rail.stations.first()?;
-        let s = st.middle() + 3.0;
+        // across from a door
+        let sides = self.cars.cars.iter().flat_map(|c| c.plan.doors.iter().filter(|d| d.way == Way::Side(false)).map(|d| c.at.transform_point3(Vec3::new(d.lo.x, 0.0, (d.lo.y + d.hi.y) * 0.5))));
+        let s = sides.filter_map(|p| self.rail.beside(Vec2::new(p.x, p.z), 6.0)).map(|b| b.0).min_by(|a, b| (a - st.middle()).abs().total_cmp(&(b - st.middle()).abs())).unwrap_or(st.middle());
         let p = railway::place(&self.rail.line, -4.4, railway::platform(st, s) + 0.02, s);
         let d = self.rail.line.point(s) - p;
         Some((p, d.x.atan2(d.z)))
@@ -521,10 +538,12 @@ mod tests {
         let st = &t.rail.stations[1];
         assert!(t.rail.line.point(st.middle()).distance(p) < (st.to - st.from) * 0.5 + 5.0);
 
+        t.step(None, 0.0, 1.0 / 120.0);
         // onto the engine from the ground, away, and to a stand again
         let at = t.cars.cars[0].at;
         let (feet, _) = t.climb(at.transform_point3(Vec3::new(-2.2, 0.9, -9.8)), |p| p.y).expect("beside the cab").1.expect("a place in the cab");
         let mut p = feet;
+        assert!(t.driven());
         for _ in 0..120 * 40 {
             p = t.step(Some(p), 1.0, 1.0 / 120.0).expect("on the footplate").feet;
         }
