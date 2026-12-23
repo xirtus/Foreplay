@@ -50,6 +50,9 @@ pub struct WrapOptions {
     /// Keep our own hands (with nails and creases), posed finger by finger
     /// and then moved, turned and sized as a whole onto the model's.
     pub keep_hands: bool,
+    /// Keep our own feet (with toes and nails), moved, turned and sized as a
+    /// whole onto the model's.
+    pub keep_feet: bool,
 }
 
 impl Default for WrapOptions {
@@ -61,6 +64,7 @@ impl Default for WrapOptions {
             along_normal: 0.7,
             keep_head: false,
             keep_hands: true,
+            keep_feet: false,
         }
     }
 }
@@ -952,7 +956,17 @@ const FOLD_WIDTH: f32 = 0.02;
 
 /// How hard a kept head holds on to moving only as a whole.
 const HEAD_HOLD: f32 = 4.0;
-/// Smoothing passes over where a kept hand gives way to the wrap.
+/// Bones of the foot, by part of their name.
+const FOOT_BONES: [&str; 7] = [
+    "talus",
+    "calcaneus",
+    "tarsal",
+    "toe",
+    "cuboid",
+    "navicular",
+    "cuneiform",
+];
+/// Smoothing passes over where a kept hand or foot gives way to the wrap.
 const HAND_BLEND_STEPS: usize = 16;
 /// Smoothing passes over where the kept head gives way to the wrap.
 const HEAD_BLEND_STEPS: usize = 24;
@@ -1093,31 +1107,35 @@ pub fn wrap_person(
         }
         h
     });
-    let hand_share: Vec<Vec<f32>> = if opt.keep_hands {
-        [".L", ".R"]
-            .iter()
-            .map(|sfx| {
-                let mut h = weight_on(person, |n| {
-                    n.ends_with(sfx) && (n.contains("carpal") || n.starts_with("finger"))
-                });
-                for _ in 0..HAND_BLEND_STEPS {
-                    h = (0..n)
-                        .map(|i| {
-                            if nb[i].is_empty() {
-                                return h[i];
-                            }
-                            let m = nb[i].iter().map(|&j| h[j as usize]).sum::<f32>()
-                                / nb[i].len() as f32;
-                            0.5 * (h[i] + m)
-                        })
-                        .collect();
-                }
-                h
-            })
-            .collect()
-    } else {
-        Vec::new()
+    // Each kept hand and foot by itself, fading out over the wrist or ankle.
+    let keep_part = |sfx: &str, part: &dyn Fn(&str) -> bool| -> Vec<f32> {
+        let mut h = weight_on(person, |n| n.ends_with(sfx) && part(n));
+        for _ in 0..HAND_BLEND_STEPS {
+            h = (0..n)
+                .map(|i| {
+                    if nb[i].is_empty() {
+                        return h[i];
+                    }
+                    let m = nb[i].iter().map(|&j| h[j as usize]).sum::<f32>() / nb[i].len() as f32;
+                    0.5 * (h[i] + m)
+                })
+                .collect();
+        }
+        h
     };
+    let mut whole_parts: Vec<Vec<f32>> = Vec::new();
+    for sfx in [".L", ".R"] {
+        if opt.keep_hands {
+            whole_parts.push(keep_part(sfx, &|n| {
+                n.contains("carpal") || n.starts_with("finger")
+            }));
+        }
+        if opt.keep_feet {
+            whole_parts.push(keep_part(sfx, &|n| {
+                FOOT_BONES.iter().any(|b| n.contains(b))
+            }));
+        }
+    }
     let before_mm = mean_distance(&base, &grid, 2.0 * opt.reach_m);
     let ours = |p: &[[f32; 3]]| FitMesh {
         positions: p.to_vec(),
@@ -1221,8 +1239,8 @@ pub fn wrap_person(
             // whole, to where the model's head is.
             keep_whole(&base, &mut acc, &mut w, h, false);
         }
-        for h in &hand_share {
-            // So do the hands (ours have nails and creases), turning too.
+        for h in &whole_parts {
+            // So do hands and feet (ours have nails and creases), turning too.
             keep_whole(&base, &mut acc, &mut w, h, true);
         }
         for i in 0..n {
@@ -1455,5 +1473,46 @@ mod tests {
                 .sqrt();
             assert!(d < 1e-3, "played back {d} m off");
         }
+
+        // Our own feet kept: the toes only move, turn and grow as a whole.
+        let kept = wrap(
+            &f,
+            &WrapOptions {
+                keep_feet: true,
+                ..WrapOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(kept.after_mm < 2.5, "{} mm with our feet", kept.after_mm);
+        let ours = f.preset.without_wrap().person(1).unwrap();
+        let toes = weight_on(&ours, |n| n.ends_with(".L") && n.contains("toe_phalanx"));
+        let rest = &ours.body.rest_positions;
+        let ratio = |o: &[[f32; 3]]| {
+            let (mut lo, mut hi, mut n) = (f32::MAX, 0.0f32, 0);
+            for t in ours.triangles() {
+                let (a, b) = (t[0] as usize, t[1] as usize);
+                if toes[a] < 0.99 || toes[b] < 0.99 {
+                    continue;
+                }
+                let len = |p: &dyn Fn(usize, usize) -> f32| {
+                    (0..3)
+                        .map(|k| (p(a, k) - p(b, k)).powi(2))
+                        .sum::<f32>()
+                        .sqrt()
+                };
+                let was = len(&|i, k| rest[i][k]);
+                if was < 2e-3 {
+                    continue;
+                }
+                let r = len(&|i, k| rest[i][k] + o[i][k]) / was;
+                (lo, hi, n) = (lo.min(r), hi.max(r), n + 1);
+            }
+            assert!(n > 20, "only {n} toe edges");
+            hi / lo
+        };
+        let (free, held) = (ratio(&w.offsets), ratio(&kept.offsets));
+        println!("toe edge spread: wrapped {free:.3}, kept {held:.3}");
+        assert!(held < 1.05, "toes bent: {held}");
+        assert!(held < free, "keeping the feet changed nothing");
     }
 }
