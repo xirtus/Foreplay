@@ -110,7 +110,18 @@ pub struct Take {
     log: Vec<String>,
 }
 
+impl Shot {
+    /// For looking at one movement, not part of the film.
+    pub fn is_study(&self) -> bool {
+        self.name == "pad-hit"
+    }
+}
+
 const STEP: f32 = FIXED_DT_120HZ;
+
+fn smoothstep(x: f32) -> f32 {
+    crate::world::step(0.0, 1.0, x)
+}
 
 fn blur(v: &[Vec3], seconds: f32) -> Vec<Vec3> {
     let r = (seconds / STEP) as isize;
@@ -147,7 +158,9 @@ impl Take {
         rig.forward = Vec3::new(d.x, 0.0, d.y);
         rig.rider_vel = rig.forward * shot.speed;
         let mut pilot = Pilot::new(shot.moves.clone());
-        let mut rider = Rider::new(&rig, scale, false);
+        let shape = park.shape.clone();
+        let mut rider =
+            Rider::new(&rig, scale, false).on_floor(move |p| shape.height(Vec2::new(p.x, p.z)));
         let (mut riders, mut mid, mut flights, mut log) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut end = None;
@@ -195,7 +208,14 @@ impl Take {
                 ));
             }
             riders.push(rider.clone());
-            mid.push(rig.board.position + rig.up * 0.62);
+            // Who falls is followed, not the board.
+            mid.push(
+                rider
+                    .runout()
+                    .map_or(rig.board.position + rig.up * 0.62, |r| {
+                        r.hips() - Vec3::Y * 0.25
+                    }),
+            );
             if pilot.done() {
                 end = end.or(Some(t));
             }
@@ -353,6 +373,12 @@ impl Take {
         self.time.len() as f32 / 240.0
     }
 
+    /// Everything `k` times slower.
+    pub fn slow(&mut self, k: f32) {
+        let n = (self.time.len() as f32 * k) as usize;
+        self.time = (0..n).map(|i| self.at(i as f32 / 240.0 / k)).collect();
+    }
+
     /// Ride second at a film second.
     pub fn at(&self, film: f32) -> f32 {
         let i = (film * 240.0).clamp(0.0, self.time.len() as f32 - 1.0);
@@ -388,9 +414,16 @@ impl Take {
         };
         match self.view {
             View::Feet => {
-                let feet = |k: f32| self.rider((i + k) * STEP).board().0;
+                let feet = |k: f32| {
+                    let r = self.rider((i + k) * STEP);
+                    // Off the board it stays with the skater.
+                    r.runout().map_or(r.board().0, |run| {
+                        run.hips() - Vec3::Y * (0.72 * smoothstep(run.seconds() / 0.3))
+                            - Vec3::Y * (0.50 * (1.0 - smoothstep(run.seconds() / 0.3)))
+                    })
+                };
                 // Steady over a tenth of a second, so the feet move, not the picture.
-                let to = (-6..=6).map(|k| feet(k as f32)).sum::<Vec3>() / 13.0;
+                let to = (-12..=12).map(|k| feet(k as f32)).sum::<Vec3>() / 25.0;
                 let at = to + way.cross(Vec3::Y) * 2.2 + way * 0.7;
                 let floor = self.park.shape.height(Vec2::new(at.x, at.z));
                 let at = at.with_y((to.y + 0.35).max(floor + 0.25));
@@ -835,6 +868,39 @@ pub fn all(parks: &[Park; 2]) -> Vec<Shot> {
                 lens: Lens::Long(36.0),
             },
             big: true,
+        },
+        // Lands the flip and hits the pad: the board stops, the skater runs it out.
+        Shot {
+            name: "pad-hit",
+            who: 0,
+            start: box_.at - a * (foot + 6.0),
+            to: box_.at,
+            speed: 5.8,
+            moves: vec![
+                Move::Ride {
+                    to: box_.at - a * (foot + 1.0),
+                    speed: 7.2,
+                },
+                Move::Pop {
+                    at: box_.at + a * (box_.half.x - 0.35),
+                    trick: SkateTrick::Treflip,
+                    power: 0.6,
+                    spin: 0.0,
+                },
+                Move::Ride {
+                    to: pad.at + a * 6.0,
+                    speed: 4.0,
+                },
+            ],
+            from_s: 2.35,
+            after_s: 1.7,
+            slow: None,
+            view: View::From {
+                at: pad.at - a * (pad.half.x - 0.7) + side * 4.2,
+                high: 0.85,
+                lens: Lens::Long(23.0),
+            },
+            big: false,
         },
     ]
 }

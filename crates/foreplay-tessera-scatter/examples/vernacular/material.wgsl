@@ -167,56 +167,133 @@ fn noise2(w: vec3f) -> f32 { return fbm3(vec3f(w.x * 0.05 + 3.0, 0.0, w.z * 0.05
 
 
 // a: 0 rag rug, 1 red wool blanket, 2 linen tick, 3 black goat hair, 4 sadu weave, 5 Moroccan rug, 6 cushions, 7 white canvas
+// What the surface being looked at does as a cloth, for the light further down.
+var<private> CLOTH_ON: f32 = 0.0;
+var<private> CLOTH_SHEEN: f32 = 0.0;
+var<private> CLOTH_THROUGH: vec3f = vec3f(0.0);
+var<private> CLOTH_HOLE: f32 = 0.0;
+// metres along the cloth for each pixel, and which ways its u and v run in the world
+var<private> CLOTH_PX: f32 = 0.001;
+var<private> CLOTH_T: vec3f = vec3f(1.0, 0.0, 0.0);
+var<private> CLOTH_B: vec3f = vec3f(0.0, 0.0, 1.0);
+
+// Tent cloth is sewn from strips this wide.
+const STRIP: f32 = 0.65;
+
+fn cloth_frame(p: vec3f, uv: vec2f) {
+    let px = dpdx(p); let py = dpdy(p);
+    let ux = dpdx(uv); let uy = dpdy(uv);
+    let det = ux.x * uy.y - uy.x * ux.y;
+    let big = max(length(ux), length(uy)); let small = min(length(ux), length(uy));
+    CLOTH_PX = max(sqrt(big * small), 0.6 * big);
+    if (abs(det) > 1e-14) {
+        CLOTH_T = normalize((px * uy.y - py * ux.y) / det);
+        CLOTH_B = normalize((py * ux.x - px * uy.x) / det);
+    }
+}
+
+// a: 0 rag rug, 1 blanket, 2 ticking, 3 goat hair, 4 sadu, 5 knotted rug, 6 cushions, 7 canvas and rope, 8 felt.
+// The threads come from Matsynth's cloth; uv is in metres, u across the piece and v along the warp.
+// 100 and up: a carpet of carpet.wgsl.
 fn textile(s: ScatterSurface, o0: Look, w: vec3f, n0: vec3f, dist: f32) -> Look {
     var o = o0;
     let r = h1(s.seed);
     let k = u32(s.a + 0.5);
-    let uv = s.uv;
-    let weave = 0.88 + 0.12 * sin(uv.x * 900.0) * sin(uv.y * 900.0) * smoothstep(3.0, 0.5, dist);
-    var c = vec3f(0.5);
-    if (k == 0u) {
-        let band = floor(uv.y / 0.045 + vnoise(vec3f(uv * 4.0, 1.0)) * 0.6);
-        let pick = h1(u32(band + 300.0) + s.seed);
-        c = mix(mix(vec3f(0.30, 0.10, 0.07), vec3f(0.12, 0.16, 0.22), step(0.45, pick)), vec3f(0.42, 0.36, 0.26), step(0.75, pick));
-        c *= 0.8 + 0.4 * vnoise(vec3f(uv * 60.0, 3.0));
-    } else if (k == 1u) {
-        c = vec3f(0.38, 0.05, 0.04);
-        c = mix(c, vec3f(0.02), smoothstep(0.42, 0.45, abs(fract(uv.y * 2.2) - 0.5)));
-        c *= 0.85 + 0.25 * vnoise(vec3f(uv * 30.0, 1.0));
-    } else if (k == 2u) {
-        c = vec3f(0.55, 0.50, 0.40) * (0.85 + 0.2 * vnoise(vec3f(uv * 12.0, 2.0)));
-        c = mix(c, vec3f(0.25, 0.30, 0.42), smoothstep(0.46, 0.49, abs(fract(uv.x * 12.0) - 0.5)) * 0.6);
-    } else if (k == 3u) {
-        // woven strips of goat hair, sun-browned along the top, with light warp stripes
-        c = mix(vec3f(0.012, 0.011, 0.010), vec3f(0.042, 0.034, 0.028), vnoise(vec3f(uv * vec2f(3.0, 40.0), 4.0)));
-        let strip = fract(uv.x / 0.62);
-        c = mix(c, vec3f(0.30, 0.28, 0.24), smoothstep(0.47, 0.49, abs(strip - 0.5)) * 0.25);
-        c = mix(c, vec3f(0.07, 0.055, 0.04), smoothstep(0.2, 0.9, n0.y) * 0.45);
-        c *= 0.8 + 0.4 * vnoise(vec3f(uv * vec2f(160.0, 4.0), 7.0));
-    } else if (k == 4u) {
-        // sadu: red and black bands with white teeth
-        let y = fract(uv.y / 0.5);
-        c = select(vec3f(0.36, 0.035, 0.03), vec3f(0.02), y > 0.55);
-        let teeth = abs(fract(uv.x / 0.08) - 0.5) * 2.0;
-        c = select(c, vec3f(0.62, 0.58, 0.50), abs(y - 0.55) < 0.06 * teeth);
-        c = select(c, vec3f(0.55, 0.40, 0.08), abs(y - 0.25) < 0.025);
-    } else if (k == 5u) {
-        // knotted rug: field, lozenges and a border
-        let q = uv;
-        let d = abs(fract(q * vec2f(1.4, 1.0)) - 0.5);
-        let loz = step(d.x + d.y, 0.32) - step(d.x + d.y, 0.22);
-        c = mix(vec3f(0.33, 0.045, 0.05), vec3f(0.06, 0.08, 0.20), loz);
-        c = mix(c, vec3f(0.62, 0.50, 0.30), step(d.x + d.y, 0.06));
-        c *= 0.85 + 0.25 * vnoise(vec3f(q * 50.0, 5.0));
-    } else if (k == 6u) {
-        // madder red, indigo, saffron, deep green, undyed wool
-        let pal = array<vec3f, 5>(vec3f(0.34, 0.05, 0.04), vec3f(0.05, 0.07, 0.20), vec3f(0.50, 0.32, 0.06), vec3f(0.06, 0.15, 0.07), vec3f(0.48, 0.42, 0.33));
-        c = pal[u32(r * 4.99)] * (0.85 + 0.25 * vnoise(vec3f(uv * 20.0, 2.0)));
-        c = mix(c, vec3f(0.55, 0.42, 0.12), smoothstep(0.46, 0.49, abs(fract(uv.y * 5.0) - 0.5)) * 0.8);
-    } else {
-        c = vec3f(0.66, 0.62, 0.54) * (0.88 + 0.16 * vnoise(vec3f(uv * 8.0, 9.0)));
+    var uv = s.uv;
+    CLOTH_ON = 1.0;
+    if (k >= 100u) {
+        // a knotted carpet: its page knows the dye of every knot; the pile near the eye is geometry
+        let t = carpet_texel(k - 100u, uv, CLOTH_PX);
+        // the fringe is loose threads: what lies under the rug shows between them
+        if (t.a < 0.45 && CLOTH_PX < 0.003 && s.material == 45u) { discard; }
+        o.albedo = mix(vec3f(0.16, 0.13, 0.10), t.rgb * (0.94 + 0.12 * vnoise(w * 180.0)), t.a);
+        o.rough = 0.95; o.f0 = 0.02; CLOTH_SHEEN = 0.25;
+        o.n = bump(w, n0, 260.0, 0.10 * t.a * smoothstep(0.004, 0.0005, CLOTH_PX));
+        return o;
     }
-    o.albedo = c * weave; o.rough = 0.95; o.f0 = 0.02;
+    var kind = 0u;
+    var dye = vec3f(0.0);
+    var own = vec3f(1.0);                       // the colour that `dye` stands for in the cloth's own list
+    var width = 0.0;
+    var seed = s.seed;
+    if (k == 0u) {
+        // wool flatweave, its stripes in other colours for every piece
+        kind = 2u;
+    } else if (k == 1u) {
+        kind = 5u; own = vec3f(0.128, 0.130, 0.143);
+        dye = mix(vec3f(0.26, 0.030, 0.024), vec3f(0.020), smoothstep(0.42, 0.45, abs(fract(uv.y * 2.2) - 0.5)));
+    } else if (k == 2u) {
+        kind = 3u; own = vec3f(0.53, 0.46, 0.34);
+        dye = mix(vec3f(0.55, 0.50, 0.40), vec3f(0.16, 0.20, 0.32), smoothstep(0.42, 0.44, abs(fract(uv.x * 28.0) - 0.5)));
+    } else if (k == 3u) {
+        width = STRIP; seed = s.seed + u32(floor(uv.x / STRIP) + 64.0);
+    } else if (k == 4u) {
+        kind = 1u;
+    } else if (k == 5u) {
+        // knotted wool: the pile itself stands on top of this, near the eye
+        let q = abs(fract(uv * vec2f(1.4, 1.0)) - 0.5);
+        let d = q.x + q.y;
+        dye = mix(vec3f(0.27, 0.036, 0.034), vec3f(0.035, 0.05, 0.13), step(d, 0.32) - step(d, 0.22));
+        dye = mix(dye, vec3f(0.50, 0.40, 0.26), step(d, 0.06));
+        kind = 6u; own = vec3f(0.34, 0.28, 0.21);
+    } else if (k == 6u) {
+        // a cushion is sadu, flatweave or plain dyed wool
+        let pick = u32(r * 7.0);
+        if (pick < 2u) { kind = 1u; }
+        else if (pick < 4u) { kind = 2u; }
+        else {
+            kind = 5u; own = vec3f(0.128, 0.130, 0.143);
+            let pal = array<vec3f, 3>(vec3f(0.27, 0.030, 0.024), vec3f(0.030, 0.052, 0.14), vec3f(0.42, 0.24, 0.05));
+            dye = pal[min(pick - 4u, 2u)];
+        }
+    } else if (k == 8u) {
+        kind = 6u;
+    } else {
+        kind = 4u;
+    }
+    let spot = ClothSpot(uv, CLOTH_PX, seed, width, 0.0);
+    let c = cloth_look(kind, spot);
+    let spec = cloth_kind(kind);
+    var col = c.albedo;
+    if (dye.x > 0.0) { col = dye * c.albedo / own; }
+    // the tangle shades itself, in the sun as well
+    if (spec.felt) { col *= mix(1.0, smoothstep(0.35, 0.95, c.open), 0.75); }
+    var n = n0;
+    let seen = smoothstep(0.0025, 0.0008, CLOTH_PX) * step(CLOTH_PX, 0.0025);
+    if (seen > 0.0) {
+        let m = cloth_normal(kind, spot);
+        n = normalize(mix(n0, normalize(CLOTH_T * m.x + CLOTH_B * m.y + n0 * max(m.z, 0.15)), seen));
+    }
+    var hole = 1.0 - c.cover;
+    if (k == 3u) {
+        // strips sewn edge to edge with a pale running yarn; between the stitches the seam gapes a little
+        let e = abs(fract(uv.x / STRIP + 0.5) - 0.5) * STRIP;
+        let pitch = 0.017;
+        let q = (uv.y + (uv.x - round(uv.x / STRIP) * STRIP) * 0.5) / pitch;
+        let near = smoothstep(0.012, 0.003, CLOTH_PX);
+        let wob = 0.35 * vnoise(vec3f(uv.y * 40.0, 3.0, r * 9.0));
+        let st = abs(fract(q + wob) - 0.5) * pitch;
+        let stitch = smoothstep(0.0016 + CLOTH_PX, 0.0012, st) * smoothstep(0.0085 + CLOTH_PX, 0.0075, e);
+        let pull = vnoise(vec3f(uv.y * 5.0, r * 31.0, floor(uv.x / STRIP + 0.5)));
+        let gape = 0.0016 * smoothstep(0.52, 0.85, pull) + 0.0002;
+        hole = max(hole, clamp(gape / max(CLOTH_PX, 0.0008), 0.0, 1.0) * smoothstep(gape + CLOTH_PX, gape * 0.5, e) * (1.0 - stitch));
+        col = mix(col, vec3f(0.20, 0.155, 0.10), stitch * near);
+        col *= 1.0 - 0.5 * smoothstep(0.006, 0.0, e) * (1.0 - stitch) * near;
+        // sun and dust have browned the outside, smoke has blackened the inside near the ridge
+        col = mix(col, vec3f(0.085, 0.062, 0.043), smoothstep(0.2, 0.9, n0.y) * 0.45);
+        col *= 0.86 + 0.30 * fbm3(vec3f(uv * vec2f(5.0, 1.3), r * 17.0));
+    } else {
+        // handled and trodden cloth: dust in it, colour gone a little here and there
+        let worn = fbm3(vec3f(uv * 3.0, r * 11.0));
+        col = mix(col, vec3f(0.36, 0.27, 0.18), 0.16 * smoothstep(0.4, 0.8, worn) * smoothstep(0.0, 0.7, n0.y));
+        col *= 0.90 + 0.18 * fbm3(vec3f(uv * 9.0, r * 5.0));
+    }
+    CLOTH_ON = 1.0;
+    CLOTH_SHEEN = spec.sheen;
+    CLOTH_THROUGH = spec.through * mix(vec3f(1.0), sqrt(max(col, vec3f(0.0))) * vec3f(2.2, 1.7, 1.2), 0.7);
+    CLOTH_HOLE = hole;
+    o.albedo = col; o.rough = c.rough; o.f0 = 0.03; o.n = n;
+    o.occ = mix(1.0, c.open, 0.85);
     return o;
 }
 
@@ -523,6 +600,26 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             o.albedo = vec3f(0.012, 0.014, 0.012); o.rough = 0.03; o.f0 = 0.08;
         }
         case 45u: { o = textile(s, o, w, n0, dist); }
+        case 60u, 61u: {                                       // pile of a knotted rug; loose hairs
+            let ij = u32(s.sat + 0.5);
+            let side = select(0.03, 0.02, s.material == 60u);
+            var t = s;
+            t.uv = (vec2f(f32(ij & 4095u), f32(ij >> 12u)) + 0.5) * side + s.uv.yx;
+            CLOTH_PX = 0.004;
+            o = textile(t, o, w, n0, dist);
+            CLOTH_HOLE = 0.0; CLOTH_THROUGH = vec3f(0.0);
+            let up = s.aux - 2.0 * floor(s.aux * 0.5 + 1e-4);
+            let tone = floor(s.aux * 0.5 + 1e-4) / 63.0;
+            o.n = n0; o.f0 = 0.04;
+            if (s.material == 60u) {
+                o.albedo *= 0.72 + 0.56 * tone; o.rough = 0.75;
+                o.occ = mix(0.18, 1.0, up * up);
+            } else {
+                // single fibres are paler than the yarn they left, and shine a little
+                o.albedo = mix(o.albedo * (0.35 + 2.0 * tone * tone), vec3f(0.60, 0.53, 0.42), 0.35 * tone * tone); o.rough = 0.6;
+                o.occ = mix(0.75, 1.0, up);
+            }
+        }
         case 46u: { o = zellige(s, o, w, n0, dist); }
         case 47u: {                                            // rammed earth in lifts, with the holes of the form ties
             let lift = w.y / 0.80;
@@ -691,12 +788,15 @@ fn sun_at(p: vec3f, n: vec3f, turn: f32) -> f32 {
     return lit / 14.0;
 }
 
-fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
+fn scatter_gbuffer(s: ScatterSurface, n1: vec3f) -> GBufferOut {
+    // a ribbon stands for round hairs: light it by the cloth it grows from, whichever way it lies
+    let n0 = select(n1, -n1, s.material >= 60u && !s.front_facing);
     SUN = env.sun.xyz; SUN_COL = env.sun_col.xyz; DRIFT = env.sun.w;
     let mode = env.streaks[0];
     let cam = frame.cam_pos_proj_scale.xyz;
     let dist = distance(cam, s.world_pos);
     let v = (cam - s.world_pos) / dist;
+    cloth_frame(s.world_pos, s.uv);
     var k = look(s, n0, v, dist);
     let n = k.n;
     let p = s.world_pos;
@@ -773,6 +873,27 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
     if (s.material == 17u || s.material == 18u) {
         let back = max(dot(-n0, l), 0.0) * 0.55 + 0.10;
         c += k.albedo * vec3f(1.15, 1.25, 0.55) * SUN_COL * back * sun_at(p, l, turn) * k.occ;
+    }
+    if (CLOTH_ON > 0.5) {
+        // loose fibres catch light at the edge of the cloth
+        let rim = pow(1.0 - ndv, 3.0);
+        let fibre = sqrt(max(k.albedo, vec3f(0.0)));
+        c += fibre * CLOTH_SHEEN * rim * (amb + SUN_COL * sun * (0.25 + 0.75 * ndl));
+        // the far side lies this way out of the thin sheet's own shadow
+        let lit = max(dot(-n0, l), 0.0);
+        if (lit > 0.0) {
+            let past = sun_at(p - n0 * 0.06, l, turn);
+            c += CLOTH_THROUGH * SUN_COL * lit * past;
+        }
+        // a pinhole or a gaping seam shows what is behind: the sky, if nothing stands in the way
+        if (CLOTH_HOLE > 0.0 && n0.y < 0.35) {
+            var best = 0u; var close = -1.0;
+            for (var i = 0u; i < SKY_VIEWS_U; i = i + 1u) { let d = dot(env.sky_dir[i].xyz, -v); if (d > close) { close = d; best = i; } }
+            let q = env.sky_vp[best] * vec4f(p - v * 0.10, 1.0);
+            let clear_ = textureSampleCompareLevel(sky_maps, cmp, q.xy * vec2f(0.5, -0.5) + 0.5, best, q.z);
+            let behind = mix(vec3f(0.50, 0.41, 0.28) * 0.8, sky(-v), smoothstep(-0.05, 0.05, -v.y));
+            c = mix(c, behind, CLOTH_HOLE * clear_);
+        }
     }
     // dust in the beam that falls through a round opening of the radius `mode.w` over the origin
     if (mode.w > 0.0) {

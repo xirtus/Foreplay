@@ -33,6 +33,11 @@ scoreboard (all six gates, per-view IoU and surface distances, plus retraining n
 [body-wrap-baseline.md](body-wrap-baseline.md).
 `bash scripts/people/render_body_views.sh` rebuilds the 48 PNGs, the gallery and its Quick Look snapshot.
 
+
+People in these pictures come with their own skin, eyes, brows and hair; `grid=1` draws a plain grey mannequin
+instead, for judging shape, and `hair=0` leaves the hair out.
+
+Everyone has a natural [resting face](face-controls.md#at-rest) and blinks and looks around in games.
 Every part of the face can be moved, and faces follow hormones, age and weight:
 see [face-controls.md](face-controls.md).
 
@@ -55,7 +60,7 @@ see [face-controls.md](face-controls.md).
 - **Real measurements** (`PersonRecipe::measured`, 1 by default): sliders that bring an average body to what 1,986
   women and 4,082 men of the ANSUR II survey measure at that height and weight. Under a body mass index of about 19
   weight comes off flesh and muscle, not off the ribs. Very thin bodies are set by eye: the survey has none.
-- **Named builds** (`BODY_TYPES`, 31): women Petite, Wisp, Reed, Runway, Willow, Runner, Classic, Classic slim,
+- **Named builds** (`BODY_TYPES`, 32): women Petite, Wisp, Reed, Runway, Runway first cut, Willow, Runner, Classic, Classic slim,
   Hourglass, Straight, Pear, Lifter, Curvy, Full, Grand, and the earlier "Classic, first cut"; men Rail, Wiry, Slack,
   Compact, Lean, Everyman, Swimmer, Statue, Bodybuilder, Titan, Stocky, Dad, Giant, Tower, Colossus. From 43 to
   195 kg and 1.50 to 2.08 m. `recipe.with_first_build(b)` gives a build as it was before the sculpted form.
@@ -122,6 +127,8 @@ see [face-controls.md](face-controls.md).
 
 - **Living skin** (`LivingSkin`): skin that slides, folds, sweats, flushes and shivers, with a dial for
   each: [living-skin.md](living-skin.md).
+- **Jiggle** (`Jiggle`): fat and slack muscle lag, swing and settle on every body, and the chest
+  breathes: [jiggle.md](jiggle.md).
 
 ## Costs (this container, one CPU core, release)
 - Build a person: 100 to 270 ms (shape + mass + Genny skeleton fit + rig), the thinnest take longest. Do it at load time.

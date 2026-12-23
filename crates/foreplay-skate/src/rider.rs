@@ -18,6 +18,7 @@ use bevy_math::{Mat3, Quat, Vec3};
 use foreplay_motion::body::{BodyDriver, BodyPose, GENNY};
 use foreplay_motion::joints::Ankle;
 use foreplay_motion::own;
+use foreplay_motion::runout::Runout;
 use foreplay_motion::skeleton::{Globals, Skeleton};
 use foreplay_people::motion::curl_fingers;
 use foreplay_people::mover::{body_bones, pose_spec};
@@ -27,6 +28,17 @@ use foreplay_physics::skate_v2::{
     SkateTrick,
 };
 use std::f32::consts::{PI, TAU};
+use std::sync::Arc;
+
+/// Height of the floor (`m`) below a point.
+#[derive(Clone)]
+struct Floor(Arc<dyn Fn(Vec3) -> f32 + Send + Sync>);
+
+impl std::fmt::Debug for Floor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Floor")
+    }
+}
 
 /// How long the feet take to come down onto a board that has flipped (`s`):
 /// its edge is out of their way by then.
@@ -226,6 +238,9 @@ pub struct Rider {
     ride: Ride,
     clock: f32,
     wheel: f32,
+    /// Height of the floor below a point, for running out a fall.
+    floor: Option<Floor>,
+    runout: Option<Runout>,
 }
 
 impl Rider {
@@ -269,6 +284,8 @@ impl Rider {
             ride,
             clock: 0.0,
             wheel: 0.0,
+            floor: None,
+            runout: None,
             held: 10.0,
             asked: [0.0; NUMBERS],
             rig_board: rig.board_look(),
@@ -285,6 +302,19 @@ impl Rider {
         rider
     }
 
+    /// What the skater runs on when the board stops without them.
+    #[must_use]
+    pub fn on_floor(mut self, height: impl Fn(Vec3) -> f32 + Send + Sync + 'static) -> Self {
+        self.floor = Some(Floor(Arc::new(height)));
+        self
+    }
+
+    /// Off the board and on foot.
+    #[must_use]
+    pub fn runout(&self) -> Option<&Runout> {
+        self.runout.as_ref()
+    }
+
     /// The nose-to-toes sign: which way the chest faces across the board.
     fn sign(&self) -> f32 {
         if self.goofy { -1.0 } else { 1.0 }
@@ -293,6 +323,25 @@ impl Rider {
     /// The rig moved on by `dt`.
     pub fn follow(&mut self, rig: &SkateRigV2, input: &SkateInput, dt: f32) {
         self.clock += dt;
+        if rig.state == SkateState::Bailed {
+            // The feet let go at once; the body keeps the speed it had.
+            if self.runout.is_none() {
+                self.runout = Runout::new(&self.skeleton, &self.pose(), self.last_velocity);
+            }
+            self.ride.board = rig.board_look();
+            self.ride.state = rig.state;
+            self.ride.reach = 0.0;
+            let flat = rig.board.position.y - DECK_RIDE_HEIGHT;
+            let floor = self.floor.clone();
+            if let Some(run) = &mut self.runout {
+                match floor {
+                    Some(f) => run.step(dt, &|p| (f.0)(p)),
+                    None => run.step(dt, &|_| flat),
+                }
+            }
+            return;
+        }
+        self.runout = None;
         // Rolling up a curve the four wheels touch and the middle hangs.
         let bend = if rig.state == SkateState::Airborne {
             0.0
@@ -512,6 +561,9 @@ impl Rider {
     #[must_use]
     pub fn between(&self, next: &Self, t: f32) -> Self {
         let mut r = self.clone();
+        if let (Some(a), Some(b)) = (&self.runout, &next.runout) {
+            r.runout = Some(a.between(b, t));
+        }
         for (a, b) in r.springs.iter_mut().zip(&next.springs) {
             a.x += (b.x - a.x) * t;
         }
@@ -921,6 +973,9 @@ impl Rider {
     /// The whole body, for a [`BodyDriver`] on the motion skeleton of this size.
     #[must_use]
     pub fn pose(&self) -> Globals {
+        if let Some(run) = &self.runout {
+            return run.pose();
+        }
         let r = &self.ride;
         let mut s = Stance::unpack(self.springs.map(|s| s.x));
         let feet = self.feet();
@@ -1180,6 +1235,9 @@ impl Rider {
     /// Ankles as asked for and as the legs reached them (`m` apart), for tests.
     #[must_use]
     pub fn reach_error(&self) -> f32 {
+        if self.runout.is_some() {
+            return 0.0;
+        }
         let (g, feet) = (self.pose(), self.feet());
         (0..2)
             .map(|i| g.pos[self.joint(&format!("{}Foot", self.word(i)))].distance(feet[i].0))
@@ -1252,7 +1310,9 @@ impl SkaterBody {
 mod tests {
     use super::*;
     use foreplay_people::PersonRecipe;
-    use foreplay_physics::skate_v2::{FIXED_DT_120HZ, FootStance, SkateEnvironment, SkateTrick};
+    use foreplay_physics::skate_v2::{
+        FIXED_DT_120HZ, FootStance, SkateEnvironment, SkateField, SkateTrick,
+    };
 
     /// Flips, catches, landings and a fall with the board tumbling: whatever
     /// the deck does, no ankle goes further than an ankle goes.
@@ -1298,5 +1358,35 @@ mod tests {
                 assert!(air > 20, "{trick:?} leaves the ground");
             }
         }
+    }
+
+    /// The board stops at a pad: the feet let go of it, step up and run it out.
+    #[test]
+    fn a_pad_stops_the_board_not_the_skater() {
+        let pad = |z: f32| if z > 0.0 { 0.17 } else { 0.0 };
+        let env = SkateEnvironment {
+            field: Some(SkateField::new(move |_, z| pad(z))),
+            ..SkateEnvironment::default()
+        };
+        let person = Person::new(&PersonRecipe::man(4, 1.80, 74.0)).expect("a person");
+        let mut body = SkaterBody::new(&person).expect("a whole skeleton");
+        let mut rig = SkateRigV2::new(Vec3::new(0.0, DECK_RIDE_HEIGHT, -3.0), FootStance::Regular);
+        rig.forward = Vec3::Z;
+        rig.rider_vel = Vec3::Z * 4.4;
+        let mut rider = Rider::new(&rig, body.scale, false).on_floor(move |p| pad(p.z));
+        let input = SkateInput::default();
+        for i in 0..400 {
+            let _ = rig.step_120hz(&input, &env);
+            rider.follow(&rig, &input, FIXED_DT_120HZ);
+            body.bones(&rider);
+            for a in body.ankles() {
+                assert!(a.is_human(), "step {i}: {a:?}");
+            }
+        }
+        let run = rider.runout().expect("off the board");
+        assert!(run.stands() && run.hips().z > 1.5, "{:?}", run.hips());
+        assert!(rig.board.position.z < 0.1, "the board stays behind");
+        let up = rider.board().1 * Vec3::Y;
+        assert!(up.y.abs() > 0.97, "the board lies flat, not {up}");
     }
 }

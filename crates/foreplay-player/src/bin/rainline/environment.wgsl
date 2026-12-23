@@ -903,25 +903,6 @@ fn road_frame(coord_dx: vec2<f32>,coord_dy: vec2<f32>,
 // Stone is told apart up to pixels this wide; past it the bed is flat and one sample does.
 const STONE_SEEN: f32 = 0.006;
 struct GravelRoad { bed: Bed, tone: f32, print: f32 }
-// Pressed by one tyre: `w` m from its middle, `s` m along. Height (m), 0 where nothing pressed;
-// y is how clearly it is printed. Ribs run along, lugs lie across them in a chevron.
-fn tyre_print(w: f32,s: f32,seed: f32,px: f32) -> vec2<f32> {
-    let half = 0.105;
-    let a = abs(w);
-    let on = 1.0-smoothstep(half-0.006,half+0.006,a);
-    // it bites where the ground was soft
-    let bite = smoothstep(0.20,0.56,noise(vec2(s*0.55+seed*7.3,seed*3.1))*0.75+0.25*noise(vec2(s*4.1,w*9.0+seed)));
-    let lug = abs(fract((s-0.45*a+0.024*sign(w))/0.052)-0.5)*2.0;
-    let lugs = smoothstep(0.34,0.52,lug)*smoothstep(0.012,0.020,abs(a-0.052));
-    let rib = 1.0-smoothstep(0.010,0.018,a);
-    let seen = 1.0-smoothstep(0.006,0.020,px);
-    // edges crumble, and here and there a whole lug has fallen in
-    let crumble = 0.55*noise(vec2(s*31.0+seed,w*37.0))+0.45*noise(vec2(s*9.0,w*14.0+seed*2.0));
-    let block = mix(0.55,max(lugs,rib*0.9)*smoothstep(0.16,0.46,crumble),seen);
-    // mud squeezed up along both sides of the tyre
-    let lip = 1.0-smoothstep(0.0,0.022,abs(a-half-0.014));
-    return vec2((-0.015*on*mix(0.45,1.0,block)+0.011*lip)*bite,bite*max(on*mix(0.5,1.0,block),0.0));
-}
 fn gravel_road(p: vec2<f32>,wheel: f32,wash: f32,px: f32) -> GravelRoad {
     let offset = abs(p.x);
     let side = select(-1.0,1.0,p.x>=0.0);
@@ -931,14 +912,10 @@ fn gravel_road(p: vec2<f32>,wheel: f32,wash: f32,px: f32) -> GravelRoad {
     let windrow = clamp(bank*(0.68+deposits*0.62)+(1.0-rut)*deposits*0.57,0.03,1.0);
     let earth = mix(vec3(0.150,0.118,0.082),vec3(0.205,0.168,0.122),deposits);
     var bed = gravel_bed(p,px,0.034,windrow,0.80*rut,earth,3u);
-    // The last car, an older one that wandered, and one that pulled over to the side.
-    let drift = 0.10*sin(p.y*0.41+side*2.0)+0.05*sin(p.y*1.13);
-    let one = tyre_print(wheel+0.02*sin(p.y*0.83),p.y,1.0+side,px);
-    let two = tyre_print(wheel-0.19-drift,p.y*1.03,4.0+side,px);
-    let three = tyre_print(p.x-0.42*sin(p.y*0.23+1.3)-0.10,p.y*0.98,8.0,px);
+    let tyres = wheel_prints(p,wheel,px);
     let clear = (1.0-bank)*(1.0-0.8*wash);
-    let print = max(one.y,max(0.75*two.y,0.6*three.y))*clear;
-    bed.h = bed.h*(1.0-0.75*print)+(one.x+0.75*two.x*(1.0-one.y)+0.6*three.x*(1.0-one.y))*clear;
+    let print = tyres.y*clear;
+    bed.h = bed.h*(1.0-0.75*print)+tyres.x*clear;
     // packed, damper earth at the bottom of a print; stones are pushed under
     bed.c = mix(bed.c,earth*0.62,0.72*print);
     bed.c = mix(bed.c,earth*0.70,0.45*wash);

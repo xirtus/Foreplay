@@ -410,13 +410,89 @@ fn chunk(seed: u32) -> Mesh {
     m
 }
 
+/// A brick along X that fell: arrises rubbed, corners struck off, and with `snapped` only the part
+/// on the -X side of a rough break.
+fn fallen_brick(seed: u32, snapped: bool) -> Mesh {
+    use bevy_math::Vec3;
+    const N: [i32; 3] = [12, 7, 5];
+    // half size of a brick, so that chips are as deep as they are wide
+    const HALF: Vec3 = Vec3::new(0.1075, 0.05, 0.0325);
+    let rnd = |k: u32| crate::model::mix(u64::from(seed) << 32 | u64::from(k)) as f32 / u64::MAX as f32;
+    // where a blow took a piece: the way out and how far from the middle the cut lies, metres
+    let cuts: Vec<(Vec3, f32)> = (0..5)
+        .map(|c| {
+            let r = |k: u32| rnd(c * 16 + k);
+            let side = |k: u32| if r(k) < 0.5 { -1.0 } else { 1.0 };
+            let corner = Vec3::new(side(0), side(1), side(2));
+            // a corner, or half way along an edge
+            let at = if c < 3 { corner } else { corner * Vec3::new(1.6 * r(6) - 0.8, 1.0, 1.0) };
+            let out = (corner * Vec3::new(if c < 3 { 0.4 + r(3) } else { 0.15 }, 0.4 + r(4), 0.4 + r(5))).normalize();
+            (out, out.dot(at * HALF) - 0.005 - 0.022 * r(7).powi(2))
+        })
+        .collect();
+    let end = 0.35 * (rnd(200) - 0.5);
+    let at = |p: [i32; 3]| -> ([f32; 3], bool) {
+        let h = |k: u32| rnd(1000 + k + 8 * (p[0] + 20 * (p[1] + 20 * p[2])) as u32) - 0.5;
+        let q = Vec3::new(p[0] as f32 / N[0] as f32, p[1] as f32 / N[1] as f32, p[2] as f32 / N[2] as f32) * 2.0 - Vec3::ONE;
+        let mut v = q * HALF;
+        // rubbed arrises
+        let room = HALF - v.abs();
+        let near = |a: f32, b: f32| (0.004 - a.max(b)).max(0.0);
+        v -= v.signum() * Vec3::new(near(room.x, room.y.min(room.z)), near(room.y, room.x.min(room.z)), near(room.z, room.x.min(room.y))) * (0.55 + 0.4 * h(0));
+        let mut hurt = false;
+        if snapped {
+            let to = HALF.x * (end + 0.22 * q.y * (rnd(201) - 0.5) + 0.25 * q.z * (rnd(202) - 0.5));
+            // the whole brick's cells squeezed up to the break
+            v.x = -HALF.x + (v.x + HALF.x) * (to + HALF.x) / (2.0 * HALF.x);
+            if p[0] == N[0] {
+                v.x += 0.016 * h(1);
+                hurt = true;
+            }
+        }
+        for (out, far) in &cuts {
+            let over = out.dot(v) - far;
+            if over > 0.0 {
+                v -= *out * (over + 0.0035 * (h(2) + 0.5));
+                hurt = true;
+            }
+        }
+        ((v / HALF).clamp(-Vec3::ONE, Vec3::ONE).into(), hurt)
+    };
+    let mut m = Mesh::default();
+    for axis in 0..3 {
+        let (a1, a2) = ((axis + 1) % 3, (axis + 2) % 3);
+        for side in [0, N[axis]] {
+            for i in 0..N[a1] {
+                for j in 0..N[a2] {
+                    let c = |a: i32, b: i32| {
+                        let mut p = [0; 3];
+                        (p[axis], p[a1], p[a2]) = (side, a, b);
+                        at(p)
+                    };
+                    let mut q = [c(i, j), c(i + 1, j), c(i + 1, j + 1), c(i, j + 1)];
+                    if side == 0 {
+                        q.reverse();
+                    }
+                    for t in [[0, 1, 2], [0, 2, 3]] {
+                        let whole = if t.iter().all(|&k: &usize| q[k].1) { 0.0 } else { 1.0 };
+                        m.facet(&t.map(|k| q[k].0), whole);
+                    }
+                }
+            }
+        }
+    }
+    m
+}
+
 /// Prototype numbers of the broken shapes.
 pub const STICK: u32 = 6;
 pub const SHEET: u32 = STICK + 4;
 pub const CHUNK: u32 = SHEET + 2 * TORN.len() as u32;
 pub const WOOL: u32 = CHUNK + 3;
 pub const CHAR: u32 = WOOL + 2;
-pub const COUNT: u32 = CHAR + 3;
+pub const BRICK: u32 = CHAR + 3;
+pub const BAT: u32 = BRICK + 4;
+pub const COUNT: u32 = BAT + 3;
 /// Torn sides of the sheet shapes; every other pattern is one of these turned round.
 pub const TORN: [u32; 6] = [0b0000, 0b0001, 0b0011, 0b0101, 0b0111, 0b1111];
 
@@ -431,9 +507,12 @@ fn broken() -> Vec<ScatterPrototype> {
     all.extend([chunk(31), chunk(32), chunk(33)]);
     all.extend([wool(41), wool(42)]);
     all.extend([charred(51), charred(52), charred(53)]);
+    all.extend((61..65).map(|s| fallen_brick(s, false)));
+    all.extend((71..74).map(|s| fallen_brick(s, true)));
     let plain = |(k, m): (usize, Mesh)| {
         let mut far = Mesh::default();
-        far.block([-0.93; 3], [0.93; 3]);
+        let end = if k as u32 + STICK >= BAT { 0.0 } else { 0.93 };
+        far.block([-0.93; 3], [end, 0.93, 0.93]);
         ScatterPrototype { lods: vec![m.lod(16.0), far.lod(TINY)], material: 6, two_sided: (WOOL..CHAR).contains(&(k as u32 + STICK)) }
     };
     all.into_iter().enumerate().map(plain).collect()

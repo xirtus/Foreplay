@@ -18,6 +18,7 @@ pub mod play;
 pub mod mapview;
 pub mod harbor;
 pub mod marine;
+pub mod skatepark;
 pub mod town;
 pub mod vegetation;
 pub mod render;

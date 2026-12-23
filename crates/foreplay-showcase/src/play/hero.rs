@@ -57,6 +57,10 @@ pub struct Hero {
     boards: [Arc<Mesh>; 3],
     canopy: Arc<Mesh>,
     skateboard: Arc<Mesh>,
+    wheel: (Arc<Mesh>, [Vec3; 4]),
+    /// The whole-body skater of this frame, consumed by the next pose.
+    pub rider: Option<foreplay_skate::rider::Rider>,
+    last_t: f32,
     weapons: Vec<(Held, Arc<Mesh>)>,
     board_tier: u8,
     model: Mat4,
@@ -122,6 +126,9 @@ impl Hero {
             boards: [Arc::new(props::surfboard(0)), Arc::new(props::surfboard(1)), Arc::new(props::surfboard(2))],
             canopy: Arc::new(props::parachute()),
             skateboard: Arc::new(props::skateboard()),
+            wheel: props::skate_wheel(),
+            rider: None,
+            last_t: 0.0,
             weapons: [Held::Rifle, Held::Pistol, Held::Machete].into_iter().filter_map(|k| props::weapon(k).map(|m| (k, Arc::new(m)))).collect(),
             board_tier: 0,
             model: Mat4::IDENTITY,
@@ -201,6 +208,11 @@ impl Hero {
             })
             .ok();
         self.person_rx = Some(rx);
+    }
+
+    /// Leg length of the person over the motion skeleton's, for the skate session.
+    pub fn rider_scale(&self) -> Option<f32> {
+        self.person.as_ref()?.rider_scale()
     }
 
     /// The veins under the hero's living skin.
@@ -308,14 +320,17 @@ impl Hero {
             if let Some(s) = p.body.skin.as_mut() {
                 (s.drive, s.around) = (crate::play::skin::drive(anim), self.around);
             }
-            out.extend(p.draw(&self.globals, &pose, grip, model, t));
+            let dt = (t - self.last_t).clamp(0.0, 0.25);
+            out.extend(p.draw(&self.globals, &pose, grip, self.rider.as_ref(), model, t, dt));
         } else {
             Arc::make_mut(&mut self.body);
             let body = Arc::get_mut(&mut self.body).expect("unique after make_mut");
             self.ch.skin_into(&self.globals, body);
             out.push(DynDraw { mesh: self.body.clone(), model });
         }
+        self.last_t = t;
         self.props(anim, &mut out);
+        self.rider = None;
         out
     }
 
@@ -337,7 +352,12 @@ impl Hero {
             // the skateboard rides on the rig's own board pose (world space)
             AvatarMode::Skate | AvatarMode::Grind => {
                 if let Some(b) = a.board {
-                    out.push(DynDraw { mesh: self.skateboard.clone(), model: Mat4::from_rotation_translation(b.rot, b.pos) });
+                    let (pos, rot, spin) = self.rider.as_ref().map_or((b.pos, b.rot, 0.0), |r| r.board());
+                    let deck = Mat4::from_rotation_translation(rot, pos);
+                    out.push(DynDraw { mesh: self.skateboard.clone(), model: deck });
+                    for at in self.wheel.1 {
+                        out.push(DynDraw { mesh: self.wheel.0.clone(), model: deck * Mat4::from_rotation_translation(Quat::from_rotation_x(spin), at) });
+                    }
                 }
             }
             AvatarMode::Wingsuit => {

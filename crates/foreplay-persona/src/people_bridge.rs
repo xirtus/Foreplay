@@ -675,7 +675,7 @@ pub fn shapely_person(
     let m = recipe.sex.clamp(0.0, 1.0);
     let ideal = CC0_WAIST_HIP_FEMALE * (1.0 - m) + CC0_WAIST_HIP_MALE * m;
     let t = shapeliness.clamp(0.0, 1.0);
-    let targets = ShapeTargets {
+    let mut targets = ShapeTargets {
         body_fat: recipe.body_fat,
         // Only ever slims the waist: bodies already that shapely keep theirs.
         waist_cm: Some(
@@ -685,15 +685,25 @@ pub fn shapely_person(
         hips_cm: Some(now.hips_cm),
         ..ShapeTargets::new(recipe.height_m * 100.0, base.mass_kg, recipe.sex)
     };
-    let c = space.fit_targets(&targets, base.body_coefficients.len(), 0.5);
-    let mut body = base.body_coefficients;
-    for (b, v) in body.iter_mut().zip(c) {
-        *b = v;
-    }
-    let mut p = match &face.scan {
-        Some(scan) => Person::from_body_and_scan_face(recipe, body, &scan[..])?,
-        None => Person::from_body_coefficients(recipe, body)?,
+    let fit = |targets: &ShapeTargets| {
+        let mut body = base.body_coefficients;
+        let c = space.fit_targets(targets, body.len(), 0.5);
+        body.iter_mut().zip(c).for_each(|(b, v)| *b = v);
+        match &face.scan {
+            Some(scan) => Person::from_body_and_scan_face(recipe, body, &scan[..]),
+            None => Person::from_body_coefficients(recipe, body),
+        }
     };
+    let mut p = fit(&targets)?;
+    // The fit weighs the plain scan; the sculpted form on top weighs more or
+    // less, so ask again until the finished person keeps their mass.
+    for _ in 0..3 {
+        if (p.mass_kg / base.mass_kg - 1.0).abs() < 0.01 {
+            break;
+        }
+        targets.mass_kg += base.mass_kg - p.mass_kg;
+        p = fit(&targets)?;
+    }
     face.apply(&mut p);
     let man = recipe.sex > 0.5;
     shape_eyes(&mut p, if man { EyeShape::Level } else { EyeShape::Almond });
@@ -972,6 +982,38 @@ mod tests {
         assert!(f.eyes[0].centre.x > f.eyes[1].centre.x, "left eye on +X");
         assert!(f.hairs.len() > 200);
         assert!(f.skin_triangles.len() < p.triangles().len());
+    }
+
+    /// Muscle definition stops where the forearm turns to tendon: the last
+    /// quarter before the wrist is the plain body's, with no step or dent.
+    #[test]
+    fn forearm_muscles_end_before_the_wrist() {
+        for name in ["Statue", "Bodybuilder"] {
+            let r = foreplay_people::body_type(name).unwrap().recipe(1);
+            let p = defined_person(&r, None).unwrap();
+            let plain = Person::new(&r).unwrap();
+            let bone = |n: &str| {
+                let i = foreplay_anatomy::pose::bone_index(&p.anatomy, n).unwrap();
+                let h = p.anatomy.bones()[i].head;
+                Vec3::new(h[0], h[1], h[2])
+            };
+            let (elbow, wrist) = (bone("ulna.L"), bone("carpal_proximal.L"));
+            let along = wrist - elbow;
+            let (mut upper, mut lower) = (0.0_f32, 0.0_f32);
+            for (a, b) in p.body.rest_positions.iter().zip(&plain.body.rest_positions) {
+                let q = Vec3::from(*b) - elbow;
+                let t = q.dot(along) / along.length_squared();
+                if (q - along * t).length() < 0.08 {
+                    let moved = (Vec3::from(*a) - Vec3::from(*b)).length();
+                    if (0.1..0.4).contains(&t) {
+                        upper = upper.max(moved);
+                    } else if (0.75..0.95).contains(&t) {
+                        lower = lower.max(moved);
+                    }
+                }
+            }
+            assert!(upper > 0.002 && lower < 0.0005, "{name}: {upper} by the elbow, {lower} by the wrist");
+        }
     }
 
     #[test]
