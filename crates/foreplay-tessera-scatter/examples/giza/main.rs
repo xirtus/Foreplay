@@ -152,7 +152,13 @@ fn main() -> Res<()> {
         let by = |x: f32, y: f32, z: f32| [SPHINX.at.x as f32 + x * way, SPHINX.at.y as f32 + y, SPHINX.at.z as f32 + z * way];
         let lamp = |r: f32| (by(0.0, 8.0, 0.0), r);
         let (cam, sun, reach) = match name {
-            "sphinx" | "sphinx_new" => (look(size, by(66.0, 3.2, 38.0), by(6.0, 8.6, 0.0), 42.0, 0.0, 0.2, 6000.0), lamp(55.0), 200.0),
+            "sphinx_new" => {
+                // turned round, this place lies on the slope behind
+                let mut at = by(52.0, 3.2, 34.0);
+                at[1] = at[1].max(eye(f64::from(at[0]), f64::from(at[2]), 2.0)[1]);
+                (look(size, at, by(6.0, 8.6, 0.0), 50.0, 0.0, 0.2, 6000.0), lamp(55.0), 200.0)
+            }
+            "sphinx" => (look(size, by(66.0, 3.2, 38.0), by(6.0, 8.6, 0.0), 42.0, 0.0, 0.2, 6000.0), lamp(55.0), 200.0),
             "sphinx_side" => (look(size, by(2.0, 7.0, 82.0), by(1.0, 8.6, 0.0), 46.0, 0.0, 0.2, 6000.0), lamp(55.0), 200.0),
             "sphinx_face" | "sphinx_face_new" => (look(size, by(44.0, 10.0, 9.0), by(17.5, 15.6, 0.0), 24.0, 0.0, 0.2, 6000.0), (by(17.0, 14.0, 0.0), 14.0), 60.0),
             "hill" | "hill_new" => (look(size, eye(120.0, 1500.0, 5.0), [-330.0, 24.0, 560.0], 42.0, 0.0, 1.0, 9000.0), sun(-290.0, 40.0, 420.0, 900.0), 900.0),

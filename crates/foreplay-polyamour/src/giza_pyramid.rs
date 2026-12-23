@@ -19,7 +19,7 @@ use crate::building_trim::soft_box;
 use crate::roman_arch::prism;
 use crate::us_stone::loft_stone;
 use bevy_math::{DMat3, DVec2, DVec3};
-use crate::worn_stone::worn_lods;
+use crate::worn_stone::{heap, worn_lods};
 use std::collections::HashMap;
 
 /// What a piece is, in [`crate::building_model::ModelPiece::tint`].
@@ -36,6 +36,8 @@ pub mod kind {
     pub const FITTING: f32 = 4.0;
     /// Chips and mortar rubble packed between the blocks, and lying on them.
     pub const RUBBLE: f32 = 5.0;
+    /// Sand that the wind left between the stones.
+    pub const SAND: f32 = 6.0;
 }
 
 /// How much is known about a space.
@@ -659,6 +661,23 @@ impl Masonry {
         self.model.place(s, mid, turn, size / near);
     }
 
+    /// Sand blown into a gap or on to a ledge: `lo` and `hi` are its box, and it lies against the
+    /// stone behind it. `out` points away from the pyramid.
+    fn drift(&mut self, lo: DVec3, hi: DVec3, out: DVec3) {
+        let (mid, size) = ((lo + hi) * 0.5, hi - lo);
+        let size = if out.x.abs() > 0.5 { DVec3::new(size.z, size.y, size.x) } else { size };
+        let n = self.model.pieces.len() as u64;
+        let near = (size / 0.25).round().max(DVec3::ONE) * 0.25;
+        let which = (dice(n, 95) * 4.0) as u64;
+        let key = (near.to_array().map(|x| (x * 20.0).round() as i64), 1 << 40 | which);
+        let model = &mut self.model;
+        let s = *self.old.entry(key).or_insert_with(|| model.shape_lods(heap(near, which + 40), Stuff::Limestone));
+        let was = (self.model.bears, self.model.tint, self.model.storey);
+        (self.model.bears, self.model.tint, self.model.storey) = (false, kind::SAND, self.storey_at(mid.y));
+        self.model.place(s, mid, DMat3::from_rotation_y(out.x.atan2(out.z)), size / near);
+        (self.model.bears, self.model.tint, self.model.storey) = was;
+    }
+
     /// Chips and rubble: in the joints, and on the ledges.
     fn chip(&mut self, at: DVec3, size: DVec3) {
         let was = (self.wear, self.model.bears, self.model.tint);
@@ -918,6 +937,10 @@ fn strips(w: &mut Masonry, b: &Mass<'_>, zones: &[Void], k: usize, y: [f64; 2], 
             }
             let mut at = u[0];
             let seed = (k * 4 + q) as u64 * 13 + i as u64;
+            let away = {
+                let (x, z) = side_box(q, [-0.5, 0.5], [0.5, 1.5]);
+                DVec3::new(x[0] + x[1], 0.0, z[0] + z[1]) * 0.5
+            };
             // stones that show today, and the ones behind them where some are gone
             let open = age == Age::Today && i + 2 >= count;
             let run = if open { uneven(u[1] - u[0], long * if full { 0.95 } else { 1.0 }, seed) } else { lengths(u[1] - u[0], long, seed) };
@@ -932,7 +955,12 @@ fn strips(w: &mut Masonry, b: &Mass<'_>, zones: &[Void], k: usize, y: [f64; 2], 
                     let odd = if age == Age::Today { 0.45 * d(0).powf(1.5) + 0.8 * edge * d(1) } else { 0.06 * d(0) };
                     v[1] = (v[1] - hollow(b, mid, out) - if b.casing > 0.0 { odd } else { 0.0 }).max(v[0] + 0.3);
                     if full && open && k > 0 && d(2) < 0.035 + 0.16 * edge {
-                        // this one is gone; its chips are left
+                        // this one is gone; its chips are left, and sand
+                        let (x, z) = side_box(q, [at, at + l], [v[0], v[1]]);
+                        let (lo, hi) = (DVec3::new(x[0], y[0], z[0]), DVec3::new(x[1], y[0] + (y[1] - y[0]) * (0.30 + 0.4 * d(13)), z[1]));
+                        if (b.there)((lo + hi) * 0.5) && !zones.iter().any(|v| v.near(lo - 0.3, hi + 0.3)) {
+                            w.drift(lo, hi, away);
+                        }
                         for c in 0..3 {
                             let (x, z) = side_box(q, [at + l * d(3 + c), at + l], [v[0] + 0.2 + 0.7 * d(6 + c), v[1]]);
                             let size = 0.18 + 0.35 * d(9 + c);
@@ -965,6 +993,11 @@ fn strips(w: &mut Masonry, b: &Mass<'_>, zones: &[Void], k: usize, y: [f64; 2], 
                         let (x, z) = side_box(q, [at - 0.16, at + 0.16], [v[1] - 0.75, v[1] - 0.18 - 0.2 * d(2)]);
                         let tall = (y[1] - y[0]) * (0.35 + 0.45 * d(3));
                         w.chip(DVec3::new((x[0] + x[1]) * 0.5, y[0] + tall * 0.5, (z[0] + z[1]) * 0.5), DVec3::new(x[1] - x[0], tall, z[1] - z[0]));
+                    }
+                    // sand on the ledge, against the next course
+                    if i > 0 && d(8) < 0.22 {
+                        let (x, z) = side_box(q, [at - l, at], [v[1] - 1.0, v[1] - 0.34]);
+                        w.drift(DVec3::new(x[0], y[1] - 0.06, z[0]), DVec3::new(x[1], y[1] + 0.08 + 0.30 * d(9), z[1]), away);
                     }
                     // and chips that came to rest on the ledge
                     if d(4) < 0.40 {

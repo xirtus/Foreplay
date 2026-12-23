@@ -158,6 +158,11 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
                 if (tone == 3.0) { c *= 0.92; }
                 if (tone == 5.0) { c = mix(c, vec3f(0.55, 0.47, 0.37), 0.55); }
             }
+            if (tone == 6.0) {
+                c = vec3f(0.485, 0.380, 0.262) * (0.80 + 0.40 * fbm3(w * 2.7)) * mix(1.0, 0.86 + 0.28 * vnoise(w * 60.0), near);
+                rough = 0.95;
+                o.n = bump(w, bump(w, n0, 5.0, 0.25), 26.0, 0.25 * near);
+            }
             o.albedo = c; o.rough = rough;
         }
         case 2u: {                                             // Aswan granite: pink feldspar, quartz, black mica

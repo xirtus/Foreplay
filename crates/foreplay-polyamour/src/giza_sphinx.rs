@@ -268,26 +268,26 @@ impl<'a> Statue<'a> {
         // the face turns away towards the temples
         let back = self.eye - 0.16 * q.z - 0.13 * q.z * q.z;
         let depth = q.x - back;
-        let lid = |z: f64| (1.0 - (z / 0.74).powi(2)).max(0.0);
-        let (over, under) = (0.30 * lid(q.z).powf(0.7) + 0.03, -0.20 * lid(q.z) + 0.01);
-        let open = ((q.y - over).max(under - q.y)).max(q.z.abs() - 0.74) * 0.7;
+        let lid = |z: f64| (1.0 - (z / 0.64).powi(2)).max(0.0);
+        let (over, under) = (0.25 * lid(q.z).powf(0.7) + 0.02, -0.16 * lid(q.z) + 0.01);
+        let open = ((q.y - over).max(under - q.y)).max(q.z.abs() - 0.64) * 0.7;
         // first a shallow bed, then the ball in it
         let bed = join(skull, (depth - 0.02).max(open - 0.05), 0.10);
         let bed = bed.max(-(open + 0.01).max(-0.10 - depth));
         let ball = ball(q, DVec3::new(back - 0.62, 0.05, 0.0), DVec3::new(0.62, 0.62, 0.92));
         let mut d = bed.min(ball.max(open - 0.03));
-        let line = |y: f64, thick: f64, out: f64| ((q.y - y).abs() - thick).max((depth - out).max(-0.5 - depth)) * 0.7;
-        if q.z > -0.76 && q.z < 1.42 {
-            let tail = q.z > 0.72;
-            let (a, b) = if tail { (0.02, 0.07) } else { (over + 0.05, 0.055) };
-            d = join(d, line(a, b, 0.10), 0.05);
+        let line = |y: f64, thick: f64, out: f64| ((q.y - y).abs() - thick).max(skull - out) * 0.7;
+        if q.z > -0.66 && q.z < 1.15 {
+            let tail = q.z > 0.62;
+            let (a, b) = if tail { (0.01, 0.05) } else { (over + 0.04, 0.04) };
+            d = join(d, line(a, b, 0.045), 0.05);
             if !tail {
-                d = join(d, line(under - 0.04, 0.04, 0.06), 0.05);
+                d = join(d, line(under - 0.03, 0.03, 0.025), 0.05);
             }
         }
-        if q.z > -0.72 && q.z < 1.38 {
+        if q.z > -0.66 && q.z < 1.15 {
             let brow = 0.74 - 0.10 * (q.z - 0.1).powi(2);
-            d = join(d, line(brow, 0.085, 0.13), 0.07);
+            d = join(d, line(brow, 0.07, 0.05), 0.07);
         }
         d
     }
@@ -304,13 +304,15 @@ impl<'a> Statue<'a> {
         let band = edge.min(p.x - WING) * 0.9;
         let cap = meet(skull - 0.22, band, 0.10);
         // the hem is a flat ribbon
-        let hem = meet(skull - 0.29, meet(band, (edge + 0.48) * -0.9, 0.04), 0.05);
+        let hem = meet(skull - 0.26, meet(band, (edge + 0.48) * -0.9, 0.04), 0.05);
         const SIDE: [[f64; 2]; 9] = [[12.0, 3.9], [13.0, 4.7], [14.2, 5.2], [15.4, 5.15], [16.6, 4.75], [17.8, 4.15], [18.8, 3.35], [19.6, 2.3], [20.25, 0.7]];
         const BACK: [[f64; 2]; 6] = [[11.5, 9.8], [13.5, 11.2], [15.5, 11.9], [17.5, 12.3], [19.0, 13.2], [20.2, 15.4]];
         let front = WING + 1.5 * ease(15.6, 13.2, p.y) + 1.1 * ease(16.9, 18.6, p.y) - 0.10 * (z - 2.6).max(0.0);
         let mut wing = meet((z - curve(&SIDE, p.y)) * 0.80, p.x - front, 0.6);
         wing = meet(wing, (curve(&BACK, p.y) - p.x) * 0.80, 1.2);
         wing = meet(wing, 12.0 - p.y, 0.3);
+        // the crown is the cap's alone
+        wing = meet(wing, p.y - 19.5, 0.8);
         // pleats: level on the wings, running up and over the crown
         let worn = if self.today { 0.45 + 0.4 * noise(p * 0.5) } else { 1.0 };
         let pleat = |s: f64| (0.5 + 0.5 * (s * std::f64::consts::TAU / 0.46).sin()).powf(0.6) * 0.055 * worn;
@@ -339,7 +341,7 @@ impl<'a> Statue<'a> {
         let wide = curve(&FOOT, p.x) + (curve(&RIDGE, p.x) - curve(&FOOT, p.x)) * t.powf(1.7);
         let mut d = meet((z - wide) * 0.78, (p.y - top) * 0.95, 1.4);
         d = meet(d, p.x - (18.6 - 2.6 * ease(4.0, 12.5, p.y) - 0.05 * z * z), 1.6);
-        d = meet(d, -HALF + 1.6 - p.x + 0.05 * z * z + 0.10 * p.y, 2.6);
+        d = meet(d, -HALF + 0.4 - p.x + 0.05 * z * z + 0.10 * p.y, 2.6);
         // neck
         let n = DVec2::new((p.x - 14.3 - 0.12 * (p.y - 12.0)) / 3.3, p.z / 3.0);
         let n = meet((n.length() - 1.0) * 2.9, (p.y - 15.5).max(9.0 - p.y), 0.5);
@@ -491,6 +493,10 @@ pub fn sphinx(s: &SphinxSpec) -> Result<BuildingModel, String> {
     m.tint = kind::ROCK;
     m.bears = true;
     for l in stones {
+        // a splinter carries nothing, and the tips of the worn headcloth hang from the stones above
+        let foot = l[0].mesh.vertices.iter().map(|v| f64::from(v.pos[1])).fold(f64::MAX, f64::min);
+        let stands = layers.iter().any(|y| (foot - y).abs() < 0.03);
+        m.bears = bulk(&l[0].mesh) > 0.06 && stands;
         lay(&mut m, l, Stuff::Limestone);
     }
     if it.today {

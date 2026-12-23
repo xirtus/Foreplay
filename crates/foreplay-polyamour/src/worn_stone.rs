@@ -12,6 +12,7 @@
 use crate::building_pieces::{PieceLod, PieceMesh};
 use crate::building_trim::soft_box;
 use crate::giza_carve::chunk;
+use crate::take_apart::lumps;
 use bevy_math::DVec3;
 
 /// A number from 0 to 1 that belongs to `seed` and `k`.
@@ -47,9 +48,9 @@ fn field(size: DVec3, wear: f64, seed: u64) -> impl Fn(DVec3) -> f64 + Sync {
     // each side leans its own way
     let lean: [[f64; 2]; 6] = std::array::from_fn(|i| [s(10 + i as u64) * 0.05, s(20 + i as u64) * 0.05]);
     let back: [f64; 6] = std::array::from_fn(|i| least * (0.02 + 0.05 * d(30 + i as u64)) * (0.6 + wear));
-    let round = least * (0.07 + 0.08 * d(40) + 0.16 * wear * d(41).powi(2));
+    let round = least * (0.05 + 0.06 * d(40) + 0.14 * wear * d(41).powi(3));
     // broken corners and edges: planes that cut across them, mostly at the top
-    let chips: Vec<(DVec3, f64)> = (0..(2.0 + 4.0 * wear) as u64)
+    let chips: Vec<(DVec3, f64)> = (0..(2.0 + 6.0 * wear) as u64)
         .map(|i| {
             let up = if d(50 + i) < 0.75 { 1.0 } else { -1.0 };
             let side = DVec3::new(s(60 + i), up * (0.35 + 0.8 * d(70 + i)), s(80 + i)).normalize_or(DVec3::Y);
@@ -71,7 +72,7 @@ fn field(size: DVec3, wear: f64, seed: u64) -> impl Fn(DVec3) -> f64 + Sync {
         let mut f = DVec3::from(q).max(DVec3::ZERO).length() + out.min(0.0) - round;
         for (n, r) in &chips {
             // a break is not flat
-            f = f.max(p.dot(*n) - r + 0.05 * part * (noise(p * 4.0, seed ^ 5) - 0.5));
+            f = f.max(p.dot(*n) - r + 0.10 * part * ((noise(p * 3.1, seed ^ 5) - 0.5).abs() - 0.15));
         }
         // beds: thin layers, each worn back by its own amount, and wavy
         let y = p.y * beds + 0.5 * noise(p * DVec3::new(0.9, 0.4, 0.9), seed ^ 7);
@@ -81,7 +82,9 @@ fn field(size: DVec3, wear: f64, seed: u64) -> impl Fn(DVec3) -> f64 + Sync {
         let washed = bed(i) + (bed(i + 1.0) - bed(i)) * t * t * (3.0 - 2.0 * t);
         let patch = noise(p * 1.1 + DVec3::splat(3.7), seed ^ 13);
         f += washed * wear * part * 0.20 * patch;
-        f += (noise(p * 2.1, seed ^ 17) - 0.25).max(0.0) * (0.035 + 0.085 * wear) * part;
+        f += (noise(p * 2.1, seed ^ 17) - 0.45).max(0.0) * (0.03 + 0.10 * wear) * part;
+        // creases where flakes split off
+        f += (0.22 - (noise(p * 2.7 + DVec3::splat(9.1), seed ^ 29) - 0.5).abs()).max(0.0) * 0.16 * wear * part;
         f += (noise(p * 6.5, seed ^ 19) - 0.3).max(0.0) * (0.025 + 0.025 * wear) * part;
         f += (noise(p * 15.0, seed ^ 23) - 0.4).max(0.0) * 0.018 * part;
         f * 0.7
@@ -96,6 +99,8 @@ pub fn worn_block(size: DVec3, wear: f64, seed: u64, cell: f64) -> PieceMesh {
     let f = field(size, wear.clamp(0.0, 1.0), seed);
     let h = size * 0.5 + 0.01;
     let mut m = chunk(&f, -h, h, cell.min(size.min_element() * 0.34)).unwrap_or_default();
+    // a splinter that came loose is not part of the block
+    m = lumps(&m).into_iter().max_by_key(|l| l.indices.len()).unwrap_or_default();
     // the box of the block is the one asked for
     let all = || m.vertices.iter().map(|v| DVec3::from(v.pos.map(f64::from)));
     let (lo, hi) = (all().fold(DVec3::INFINITY, DVec3::min), all().fold(DVec3::NEG_INFINITY, DVec3::max));
@@ -105,6 +110,22 @@ pub fn worn_block(size: DVec3, wear: f64, seed: u64, cell: f64) -> PieceMesh {
         v.normal = (DVec3::from(v.normal.map(f64::from)) / k).normalize_or(DVec3::Y).as_vec3().to_array();
     }
     m
+}
+
+/// Sand blown against a wall that stands at -z: highest there, running out to nothing at +z.
+#[must_use]
+pub fn heap(size: DVec3, seed: u64) -> Vec<PieceLod> {
+    let h = size * 0.5;
+    let f = move |p: DVec3| {
+        let t = ((p.z + h.z) / size.z).clamp(0.0, 1.0);
+        let side = (1.0 - (p.x / h.x).powi(2) * 0.9 + 0.5 * (noise(DVec3::new(p.x * 2.3, 5.0, 0.0), seed) - 0.5)).clamp(0.0, 1.0);
+        let top = size.y * (1.0 - t).powf(1.2) * side * (0.55 + 0.45 * noise(DVec3::new(p.x * 2.6, 0.0, p.z * 2.6), seed)) - 0.01;
+        (p.y + h.y - top) * 0.6
+    };
+    [(0.05, 120.0), (0.16, 0.0)]
+        .into_iter()
+        .filter_map(|(cell, min_px)| Some(PieceLod { mesh: lumps(&chunk(&f, -h, h, cell)?).into_iter().max_by_key(|l| l.indices.len())?, min_px }))
+        .collect()
 }
 
 /// The same block for the near, the middle and the far distance.
