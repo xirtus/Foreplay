@@ -38,6 +38,10 @@ pub struct LaunchOptions {
     pub bench_frames: u32,
     /// Still captures: this many frames of each view at 24 a second, instead of one picture.
     pub film_frames: u32,
+    /// The game's starting graphics (see [`crate::settings`]).
+    pub graphics: crate::settings::GraphicsSettings,
+    /// Changes to them from `--set`, such as `falls=clumps,floor=full`.
+    pub graphics_set: String,
     /// Gameplay plugins switched on (`None` = all of them).
     pub plugins: Option<Vec<String>>,
 }
@@ -58,12 +62,34 @@ impl Default for LaunchOptions {
             budget_ms: Some(1000.0 / 60.0),
             bench_frames: 0,
             film_frames: 0,
+            graphics: Default::default(),
+            graphics_set: String::new(),
             plugins: None,
         }
     }
 }
 
 impl LaunchOptions {
+    /// Graphics for captures and scripts: the player's saved choices are left out, so pictures
+    /// come out the same everywhere.
+    pub fn fixed_graphics(&self) -> Result<crate::settings::GraphicsSettings, String> {
+        self.changed(self.graphics)
+    }
+
+    /// The settings panel for live play, with the player's saved choices.
+    pub fn live_panel(&self) -> Result<crate::settings::SettingsPanel, String> {
+        use crate::settings::{GraphicsSettings, SettingsPanel, settings_file};
+        let file = settings_file();
+        let kept = file.as_deref().and_then(GraphicsSettings::load).unwrap_or(self.graphics);
+        Ok(SettingsPanel::new(self.changed(kept)?, file))
+    }
+
+    fn changed(&self, g: crate::settings::GraphicsSettings) -> Result<crate::settings::GraphicsSettings, String> {
+        let mut g = g.with_env();
+        g.set(&self.graphics_set)?;
+        Ok(g)
+    }
+
     /// Apply command-line flags on top of `self` (unknown flags are reported and skipped).
     #[must_use]
     pub fn with_args(mut self, args: &[String]) -> Self {
@@ -83,6 +109,7 @@ impl LaunchOptions {
                 "--spawn" => { self.spawn = val(i); i += 1; }
                 "--scale" => { self.render_scale = val(i).parse().expect("--scale"); i += 1; }
                 "--budget-ms" => { self.budget_ms = Some(val(i).parse().expect("--budget-ms")); i += 1; }
+                "--set" => { self.graphics_set = [self.graphics_set, val(i)].join(","); i += 1; }
                 "--film" => { self.film_frames = val(i).parse().expect("--film"); i += 1; }
                 "--fixed-res" => self.budget_ms = None,
                 "--bench" => { self.bench_frames = val(i).parse().expect("--bench"); i += 1; }
@@ -110,6 +137,8 @@ pub struct ProjectLaunch {
     pub render_scale: Option<f32>,
     pub frame_budget_ms: Option<f32>,
     pub fixed_resolution: Option<bool>,
+    /// The game's own starting graphics; what the player changes wins.
+    pub graphics: crate::settings::GraphicsSettings,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -156,6 +185,7 @@ pub fn project_options(project: &Path, args: &[String]) -> Result<(String, Strin
     let mut o = LaunchOptions { play: true, ..Default::default() };
     if let Some(level) = l.level { o.level = level; }
     if let Some(s) = l.spawn { o.spawn = s; }
+    o.graphics = l.graphics;
     o.width = l.width;
     o.height = l.height;
     if let Some(s) = l.render_scale { o.render_scale = s; }
@@ -184,6 +214,7 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
         let (w, h) = (o.width.unwrap_or(960), o.height.unwrap_or(540));
         let scene = Arc::new(play_scene(&o.level));
         let mut r = Renderer::new(&scene).map_err(|e| format!("renderer: {e:?}"))?;
+        r.set_graphics(o.fixed_graphics()?);
         let mut game = island_game(scene.clone(), o);
         let t = std::time::Instant::now();
         let shots = run_script(&mut r, &mut game, &script, &dir, w, h, o.render_scale)?;
@@ -212,7 +243,8 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
     if o.play {
         let scene = Arc::new(play_scene(&o.level));
         let game = island_game(scene.clone(), o);
-        let cfg = WindowConfig { width: o.width.unwrap_or(1600), height: o.height.unwrap_or(900), render_scale: o.render_scale, budget_ms: o.budget_ms, ..Default::default() };
+        let panel = o.live_panel()?;
+        let cfg = WindowConfig { graphics: panel.settings, graphics_file: crate::settings::settings_file(), width: o.width.unwrap_or(1600), height: o.height.unwrap_or(900), render_scale: o.render_scale, budget_ms: o.budget_ms, ..Default::default() };
         return run_window(scene, game, cfg);
     }
 
@@ -222,6 +254,7 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
     let scene = Scene::build_level(&o.level);
     let t = std::time::Instant::now();
     let mut r = Renderer::new(&scene).map_err(|e| format!("renderer: {e:?}"))?;
+    r.set_graphics(o.fixed_graphics()?);
     eprintln!("[launch] renderer ready {:?}", t.elapsed());
     for view in views::all(&scene.layout) {
         if !o.views.is_empty() && !o.views.iter().any(|f| view.name.contains(f.as_str())) {
