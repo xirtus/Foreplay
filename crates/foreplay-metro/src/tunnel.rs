@@ -47,7 +47,7 @@ pub fn unit(kind: usize) -> Works {
     let side = w.shape(bar(post, v(0.0, INVERT, 0.15), v(0.0, ROOF, 0.15), DVec3::Z), F::Rust);
     let mid = w.shape(bar(Rolled::Joist(0.20, 0.20, 0.018), v(0.0, INVERT, 0.0), v(0.0, ROOF, 0.0), DVec3::Z), F::OldPaint);
     // shallow arch, used for roof and walls
-    let arc: Vec<DVec2> = (0..=14).map(|i| {
+    let arc: Vec<DVec2> = (0..=14).rev().map(|i| {
         let t = f64::from(i) / 7.0 - 1.0;
         p2(t * (BENT * 0.5 + 0.03), 0.04 + 0.17 * (1.0 - t * t).sqrt())
     }).collect();
