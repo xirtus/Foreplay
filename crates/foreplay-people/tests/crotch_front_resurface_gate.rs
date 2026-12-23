@@ -300,14 +300,26 @@ fn landmark(p: &Person, t: f32) -> (f32, f32, usize) {
     let [yp, _] = p.pelvic.pubic_landmark();
     let y = yp + t * h;
     let nx = 121usize;
+    // The aperture cut's compaction removed the two centre slots (11,60) and
+    // (12,60); address the grid through the exported slot map, and read a
+    // removed centre slot as the chord midpoint of its two row neighbours.
+    let centre = |j: usize| -> [f32; 3] {
+        let m = p.pelvic.grid_map[j * nx + 60];
+        if m != u32::MAX {
+            return p.pelvic.rest_positions[m as usize];
+        }
+        let l = p.pelvic.rest_positions[p.pelvic.grid_map[j * nx + 59] as usize];
+        let r = p.pelvic.rest_positions[p.pelvic.grid_map[j * nx + 61] as usize];
+        [0.5 * (l[0] + r[0]), 0.5 * (l[1] + r[1]), 0.5 * (l[2] + r[2])]
+    };
     let j = (0..161)
         .min_by(|&a, &b| {
-            (p.pelvic.rest_positions[a * nx + 60][1] - y)
+            (centre(a)[1] - y)
                 .abs()
-                .total_cmp(&(p.pelvic.rest_positions[b * nx + 60][1] - y).abs())
+                .total_cmp(&(centre(b)[1] - y).abs())
         })
         .unwrap();
-    let q = p.pelvic.rest_positions[j * nx + 60];
+    let q = centre(j);
     (q[1], q[2], j)
 }
 

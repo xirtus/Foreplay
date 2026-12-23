@@ -37,6 +37,11 @@ struct Built {
     /// Appended pelvic block of `Person::mesh`, rest pose.
     layer_pos: Vec<[f32; 3]>,
     layer_tri: Vec<[u32; 3]>,
+    /// Row-major 121x161 height-field slot -> compacted `layer_pos` index
+    /// (`u32::MAX` where the aperture cut removed that vertex).
+    grid_map: Vec<u32>,
+    /// The compacted indices of the surviving height-field vertices.
+    grid_ids: HashSet<u32>,
     /// All seam-split render vertices/triangles (body + extremities + layer).
     mesh_pos: Vec<[f32; 3]>,
     mesh_tri: Vec<[u32; 3]>,
@@ -83,6 +88,17 @@ fn built_from(person: &mut Person) -> Built {
         .chunks_exact(3)
         .map(|t| [t[0], t[1], t[2]])
         .collect();
+    let grid_map: Vec<u32> = person.pelvic.grid_map.clone();
+    debug_assert_eq!(
+        grid_map.len(),
+        NX * NY,
+        "female pelvic layer must export a 121x161 grid map"
+    );
+    let grid_ids: HashSet<u32> = grid_map
+        .iter()
+        .copied()
+        .filter(|&v| v != u32::MAX)
+        .collect();
     use foreplay_anatomy::pose::bone_index;
     let li = bone_index(&person.anatomy, "pubis.L").unwrap();
     let ri = bone_index(&person.anatomy, "pubis.R").unwrap();
@@ -94,6 +110,8 @@ fn built_from(person: &mut Person) -> Built {
         z_pubis: 0.5 * (bones[li].tail[2] + bones[ri].tail[2]),
         layer_pos,
         layer_tri,
+        grid_map,
+        grid_ids,
         mesh_pos: on.positions,
         mesh_tri,
         mesh_normals: on.normals,
@@ -105,6 +123,31 @@ fn built_from(person: &mut Person) -> Built {
 fn baseline() -> &'static Built {
     static B: OnceLock<Built> = OnceLock::new();
     B.get_or_init(|| built_from(&mut Person::new(&recipe()).unwrap()))
+}
+
+/// Compacted vertex index of height-field slot `(i, j)`, or `None` when the
+/// aperture cut's vertex compaction removed that slot.
+fn grid_slot(g: &Built, j: usize, i: usize) -> Option<u32> {
+    let m = g.grid_map[j * NX + i];
+    (m != u32::MAX).then_some(m)
+}
+
+/// Position of height-field slot `(i, j)`, or `None` after compaction.
+fn grid_at(g: &Built, j: usize, i: usize) -> Option<[f32; 3]> {
+    grid_slot(g, j, i).map(|id| g.layer_pos[id as usize])
+}
+
+/// `(i, j)` height-field slot of a compacted vertex index.
+fn grid_coords(g: &Built, v: u32) -> Option<(usize, usize)> {
+    g.grid_map
+        .iter()
+        .position(|&x| x == v)
+        .map(|p| (p % NX, p / NX))
+}
+
+/// Whether a compacted vertex index is a surviving height-field vertex.
+fn is_grid(g: &Built, v: u32) -> bool {
+    g.grid_ids.contains(&v)
 }
 
 // ---------------------------------------------------------------------------
@@ -250,10 +293,10 @@ fn outer_inner(loops: &[Vec<u32>], lp: &[[f32; 3]]) -> (usize, usize) {
 fn rim_seam_vertices(g: &Built) -> Vec<u32> {
     let mut seam = HashSet::new();
     for t in &g.layer_tri {
-        let has_non_grid = t.iter().any(|&v| v as usize >= NX * NY);
+        let has_non_grid = t.iter().any(|&v| !is_grid(g, v));
         if has_non_grid {
             for &v in t {
-                if (v as usize) < NX * NY {
+                if is_grid(g, v) {
                     seam.insert(v);
                 }
             }
@@ -413,12 +456,16 @@ struct MinoraStats {
 /// 5 ‰ h. Majora is on the far side of the interlabial sulcus and never
 /// enters the selection; no `foreplay_people` dimensional constant is read.
 fn minora_stats(g: &Built) -> Option<MinoraStats> {
-    let grid = &g.layer_pos[..NX * NY];
     let h = g.h;
-    let z = |i: usize, j: usize| grid[j * NX + i][2];
+    let z = |i: usize, j: usize| grid_at(g, j, i).expect("complete grid row")[2];
     let promth = 0.00015 * h;
     let mut rowpeaks: Vec<Vec<(usize, f32)>> = vec![Vec::new(); NY];
     for j in 6..NY - 6 {
+        // The aperture cut removed a handful of slots from rows 11-12; skip
+        // those rows rather than walk a hole in the prominence scan.
+        if (60..=120).any(|i| grid_slot(g, j, i).is_none()) {
+            continue;
+        }
         for i in 62..119 {
             if z(i, j) > z(i - 1, j) && z(i, j) >= z(i + 1, j) {
                 let mut lmin = z(i, j);
@@ -487,7 +534,7 @@ fn minora_stats(g: &Built) -> Option<MinoraStats> {
     let med_x = |c: &Vec<(usize, usize, f32)>| {
         let mut v: Vec<f32> = c
             .iter()
-            .map(|&(i, _, _)| grid[c[0].1 * NX + i][0])
+            .map(|&(i, j, _)| grid_at(g, j, i).unwrap()[0])
             .collect();
         v.sort_by(|a, b| a.partial_cmp(b).unwrap());
         v[v.len() / 2]
@@ -508,7 +555,7 @@ fn minora_stats(g: &Built) -> Option<MinoraStats> {
     let mut peak_prom = 0f32;
     for &(i, j, prom) in pick {
         peak_prom = peak_prom.max(prom);
-        crest_x.push(grid[j * NX + i][0]);
+        crest_x.push(grid_at(g, j, i).unwrap()[0]);
         let crest = z(i, j);
         let mut vmin = crest;
         for k in 60..i {
@@ -537,7 +584,7 @@ fn minora_stats(g: &Built) -> Option<MinoraStats> {
         while hi < 119 && z(hi + 1, j) > half {
             hi += 1;
         }
-        fwhm.push(grid[j * NX + hi][0] - grid[j * NX + lo][0]);
+        fwhm.push(grid_at(g, j, hi).unwrap()[0] - grid_at(g, j, lo).unwrap()[0]);
     }
     let med = |mut v: Vec<f32>| {
         v.sort_by(|a, b| a.partial_cmp(b).unwrap());
@@ -547,7 +594,7 @@ fn minora_stats(g: &Built) -> Option<MinoraStats> {
     let j1 = pick.last().unwrap().1;
     Some(MinoraStats {
         rows: pick.len(),
-        span_h: (grid[j1 * NX + 60][1] - grid[j0 * NX + 60][1]) / h,
+        span_h: (grid_at(g, j1, 60).unwrap()[1] - grid_at(g, j0, 60).unwrap()[1]) / h,
         median_crest_x_h: med(crest_x) / h,
         peak_prominence_h: peak_prom / h,
         median_crest_above_medial_valley_h: med(valley_h) / h,
@@ -605,14 +652,13 @@ fn built_mesh_topology_is_a_single_manifold_annulus_with_a_throat_ring() {
     // appended throat vertices.
     assert_eq!(outer.len(), 2 * (NX + NY) - 4, "outer grid perimeter");
     for &v in outer {
-        let vi = v as usize;
-        assert!(vi < NX * NY, "outer rim must be grid vertices");
-        let (i, j) = (vi % NX, vi / NX);
+        assert!(is_grid(g, v), "outer rim must be grid vertices");
+        let (i, j) = grid_coords(g, v).expect("outer rim grid slot");
         assert!(i == 0 || i == NX - 1 || j == 0 || j == NY - 1);
     }
     for &v in inner {
         assert!(
-            v as usize >= NX * NY,
+            !is_grid(g, v),
             "throat boundary vertex {v} is not appended"
         );
         assert_eq!(
@@ -679,7 +725,7 @@ fn built_mesh_topology_is_a_single_manifold_annulus_with_a_throat_ring() {
                 let chi_c = vs.len() as i64 - es.len() as i64 + tris_c.len() as i64;
                 assert_eq!(chi_c, 2, "the closed hood shell is genus 0 (chi 2)");
                 assert!(
-                    vs.iter().all(|&v| v as usize >= NX * NY),
+                    vs.iter().all(|&v| !is_grid(g, v)),
                     "the hood shell is appended geometry, not the sheet"
                 );
                 eprintln!(
@@ -1045,26 +1091,27 @@ fn built_mesh_minora_ridge_is_measurable() {
 /// "clitoral relief bbox" gate: its 3.2×12.7‰ target described the retired
 /// twin-ridge hood band, and vr14 says discard 6.8×13.66‰ as a hood target.
 fn depth_profile(g: &Built) -> Vec<(f32, f32)> {
-    let grid = &g.layer_pos[..NX * NY];
     let mut out = Vec::new();
     for &zmm in &[0.0f32, 4.0, 8.0, -4.0] {
         let y = g.y_pubis + (0.508905 + zmm / 1772.74162 - 0.50607) * g.h;
         let j = (0..NY)
             .min_by(|&a, &b| {
-                (grid[a * NX][1] - y)
+                (grid_at(g, a, 0).unwrap()[1] - y)
                     .abs()
-                    .total_cmp(&(grid[b * NX][1] - y).abs())
+                    .total_cmp(&(grid_at(g, b, 0).unwrap()[1] - y).abs())
             })
             .unwrap();
-        let row = &grid[j * NX..(j + 1) * NX];
         let i4 = (0..NX)
             .min_by(|&a, &b| {
-                (row[a][0] - 0.0024 * g.h)
+                (grid_at(g, j, a).unwrap()[0] - 0.0024 * g.h)
                     .abs()
-                    .total_cmp(&(row[b][0] - 0.0024 * g.h).abs())
+                    .total_cmp(&(grid_at(g, j, b).unwrap()[0] - 0.0024 * g.h).abs())
             })
             .unwrap();
-        out.push((zmm, (row[60][2] - row[i4][2]) * 1000.0));
+        out.push((
+            zmm,
+            (grid_at(g, j, 60).unwrap()[2] - grid_at(g, j, i4).unwrap()[2]) * 1000.0,
+        ));
     }
     out
 }
@@ -1073,26 +1120,27 @@ fn depth_profile(g: &Built) -> Vec<(f32, f32)> {
 /// clitoral centre, the midline must be at least 1.5 mm forward of the
 /// x = ±4 mm groove depth. Returns (failing rows, total rows, worst gap mm).
 fn midline_window(g: &Built) -> (usize, usize, f32) {
-    let grid = &g.layer_pos[..NX * NY];
     let mut failed = 0usize;
     let mut rows = 0usize;
     let mut worst = f32::MAX;
     for j in 0..NY {
-        let t = (grid[j * NX + 60][1] - g.y_pubis) / g.h;
+        let y = grid_at(g, j, 0).expect("row has a border vertex")[1];
+        let t = (y - g.y_pubis) / g.h;
         let zmm = (foreplay_people::pelvic::vulva_shape_t(t) + 0.0108) * g.h * 1000.0;
         if !(-4.0..=4.0).contains(&zmm) {
             continue;
         }
         rows += 1;
+        let mid = grid_at(g, j, 60).expect("clit-window midline slot survives compaction");
         let i4 = (0..NX)
             .min_by(|&a, &b| {
-                (grid[a][0].abs() - 0.0024 * g.h)
+                (grid_at(g, 0, a).unwrap()[0].abs() - 0.0024 * g.h)
                     .abs()
-                    .total_cmp(&(grid[b][0].abs() - 0.0024 * g.h).abs())
+                    .total_cmp(&(grid_at(g, 0, b).unwrap()[0].abs() - 0.0024 * g.h).abs())
             })
             .unwrap();
-        let side = grid[j * NX + i4][2].max(grid[j * NX + (NX - 1 - i4)][2]);
-        let gap = grid[j * NX + 60][2] - side;
+        let side = grid_at(g, j, i4).unwrap()[2].max(grid_at(g, j, NX - 1 - i4).unwrap()[2]);
+        let gap = mid[2] - side;
         worst = worst.min(gap);
         if gap < 0.0015 {
             failed += 1;
@@ -1104,12 +1152,12 @@ fn midline_window(g: &Built) -> (usize, usize, f32) {
 /// vr14 addendum global row max: every clit row's global max must be within
 /// |x| < 2.5 mm and at least 0.7 mm above the x = ±7 mm shoulder.
 fn global_row_max_failures(g: &Built) -> (usize, usize, usize) {
-    let grid = &g.layer_pos[..NX * NY];
     let mut failed = 0usize;
     let mut rows = 0usize;
     let mut off_axis = 0usize;
     for j in 0..NY {
-        let t = (grid[j * NX + 60][1] - g.y_pubis) / g.h;
+        let y = grid_at(g, j, 0).expect("row has a border vertex")[1];
+        let t = (y - g.y_pubis) / g.h;
         let zmm = (foreplay_people::pelvic::vulva_shape_t(t) + 0.0108) * g.h * 1000.0;
         if !(-4.0..=4.0).contains(&zmm) {
             continue;
@@ -1122,22 +1170,24 @@ fn global_row_max_failures(g: &Built) -> (usize, usize, usize) {
         // the offending "global max", not the majora shoulder.
         let x_window = 0.007 * g.h;
         let imax = (0..NX)
-            .filter(|&a| grid[j * NX + a][0].abs() <= x_window)
-            .max_by(|&a, &b| grid[j * NX + a][2].total_cmp(&grid[j * NX + b][2]))
+            .filter(|&a| grid_at(g, j, a).unwrap()[0].abs() <= x_window)
+            .max_by(|&a, &b| {
+                grid_at(g, j, a).unwrap()[2].total_cmp(&grid_at(g, j, b).unwrap()[2])
+            })
             .unwrap();
         let i7 = (0..NX)
             .min_by(|&a, &b| {
-                (grid[a][0].abs() - 0.007 * g.h)
+                (grid_at(g, 0, a).unwrap()[0].abs() - 0.007 * g.h)
                     .abs()
-                    .total_cmp(&(grid[b][0].abs() - 0.007 * g.h).abs())
+                    .total_cmp(&(grid_at(g, 0, b).unwrap()[0].abs() - 0.007 * g.h).abs())
             })
             .unwrap();
-        let shoulder = grid[j * NX + i7][2].max(grid[j * NX + (NX - 1 - i7)][2]);
-        let central = grid[imax][0].abs() < 0.0025 * g.h;
+        let shoulder = grid_at(g, j, i7).unwrap()[2].max(grid_at(g, j, NX - 1 - i7).unwrap()[2]);
+        let central = grid_at(g, 0, imax).unwrap()[0].abs() < 0.0025 * g.h;
         if !central {
             off_axis += 1;
         }
-        if !(central && grid[j * NX + imax][2] - shoulder >= 0.0007) {
+        if !(central && grid_at(g, j, imax).unwrap()[2] - shoulder >= 0.0007) {
             failed += 1;
         }
     }
@@ -1153,26 +1203,24 @@ fn built_mesh_single_mound_depth_profile_matches_reference() {
     // wrong-sign map.
     let reference = [6.7f32, 4.4, 1.7, 8.0];
     let g = baseline();
-    let grid = &g.layer_pos[..NX * NY];
     for (i, (zmm, d)) in depth_profile(g).into_iter().enumerate() {
         let y = g.y_pubis + (0.508905 + zmm / 1772.74162 - 0.50607) * g.h;
         let j = (0..NY)
             .min_by(|&a, &b| {
-                (grid[a * NX][1] - y)
+                (grid_at(g, a, 0).unwrap()[1] - y)
                     .abs()
-                    .total_cmp(&(grid[b * NX][1] - y).abs())
+                    .total_cmp(&(grid_at(g, b, 0).unwrap()[1] - y).abs())
             })
             .unwrap();
-        let row = &grid[j * NX..(j + 1) * NX];
         let i4 = (0..NX)
             .min_by(|&a, &b| {
-                (row[a][0] - 0.0024 * g.h)
+                (grid_at(g, j, a).unwrap()[0] - 0.0024 * g.h)
                     .abs()
-                    .total_cmp(&(row[b][0] - 0.0024 * g.h).abs())
+                    .total_cmp(&(grid_at(g, j, b).unwrap()[0] - 0.0024 * g.h).abs())
             })
             .unwrap();
-        let t_row = (row[60][1] - g.y_pubis) / g.h;
-        let dx = row[i4][0] / g.h;
+        let t_row = (grid_at(g, j, 60).unwrap()[1] - g.y_pubis) / g.h;
+        let dx = grid_at(g, j, i4).unwrap()[0] / g.h;
         let preset = (foreplay_people::vulva_preset::sample(0.0, t_row)
             - foreplay_people::vulva_preset::sample(dx, t_row))
             * g.h
@@ -1205,7 +1253,6 @@ fn built_mesh_single_mound_depth_profile_matches_reference() {
 #[test]
 fn built_mesh_vulva_is_bilaterally_symmetric_at_rest() {
     let g = baseline();
-    let grid = &g.layer_pos[..NX * NY];
     let mut max = 0f32;
     let mut sum = 0f64;
     let mut n = 0usize;
@@ -1213,7 +1260,10 @@ fn built_mesh_vulva_is_bilaterally_symmetric_at_rest() {
     let mut worst = (0usize, 0usize);
     for j in 0..NY {
         for i in 0..60 {
-            let d = (grid[j * NX + i][2] - grid[j * NX + (120 - i)][2]).abs();
+            let (Some(a), Some(b)) = (grid_at(g, j, i), grid_at(g, j, 120 - i)) else {
+                continue; // a slot removed by the aperture cut has no pair
+            };
+            let d = (a[2] - b[2]).abs();
             if d > max {
                 max = d;
                 worst = (i, j);
@@ -1233,12 +1283,13 @@ fn built_mesh_vulva_is_bilaterally_symmetric_at_rest() {
     );
     let mut rowmax: Vec<(usize, f32)> = (0..NY)
         .map(|j| {
-            (
-                j,
-                (0..60)
-                    .map(|i| (grid[j * NX + i][2] - grid[j * NX + (120 - i)][2]).abs())
-                    .fold(0f32, f32::max),
-            )
+            let m = (0..60)
+                .filter_map(|i| match (grid_at(g, j, i), grid_at(g, j, 120 - i)) {
+                    (Some(a), Some(b)) => Some((a[2] - b[2]).abs()),
+                    _ => None,
+                })
+                .fold(0f32, f32::max);
+            (j, m)
         })
         .collect();
     rowmax.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
@@ -1336,7 +1387,7 @@ fn built_mesh_layer_keeps_area_under_walk_and_run() {
             }
             if dots < 0.0 {
                 opposing += 1;
-                if t.iter().any(|&v| v as usize >= NX * NY) {
+                if t.iter().any(|&v| !is_grid(b, v)) {
                     opposing_detail += 1;
                 }
                 let q = b.layer_pos[t[0] as usize];
@@ -1397,7 +1448,6 @@ fn built_mesh_has_no_external_anus_or_perineum_feature() {
     // old "rows below introitus -4 mm" predicate no longer exists; instead
     // show the layer ends at the fourchette and never reaches the perineal /
     // anal region (whose tet centroid is ~55 mm below the layer bottom).
-    let grid = &g.layer_pos[..NX * NY];
     let t = topology(&g.layer_tri, g.layer_pos.len());
     let used: HashSet<u32> = g.layer_tri.iter().flatten().copied().collect();
     let mut rows_below_fourchette = 0usize;
@@ -1405,15 +1455,20 @@ fn built_mesh_has_no_external_anus_or_perineum_feature() {
     let mut ymin = f32::MAX;
     let mut tmin = f32::MAX;
     for j in 0..NY {
-        let row = &grid[j * NX..(j + 1) * NX];
-        let tt = (row[60][1] - g.y_pubis) / g.h;
-        tmin = tmin.min(tt);
-        ymin = ymin.min(row[60][1]);
-        for (i, q) in row.iter().enumerate() {
-            if used.contains(&((j * NX + i) as u32)) {
-                zs.push(q[2]);
+        let mut row_y = None;
+        for i in 0..NX {
+            if let Some(id) = grid_slot(g, j, i) {
+                let q = g.layer_pos[id as usize];
+                row_y = Some(q[1]);
+                if used.contains(&id) {
+                    zs.push(q[2]);
+                }
             }
         }
+        let y = row_y.expect("every grid row keeps a border vertex");
+        let tt = (y - g.y_pubis) / g.h;
+        tmin = tmin.min(tt);
+        ymin = ymin.min(y);
         if tt < -0.0034 {
             rows_below_fourchette += 1;
         }
@@ -1447,8 +1502,7 @@ fn built_mesh_has_no_external_anus_or_perineum_feature() {
 // ---------------------------------------------------------------------------
 
 #[test]
-#[ignore = "PENDING: 26 appended vertices are not referenced by any triangle (cut-away height-field vertices)"]
-fn pending_built_layer_has_no_unreferenced_vertices() {
+fn built_layer_has_no_unreferenced_vertices() {
     let g = baseline();
     let t = topology(&g.layer_tri, g.layer_pos.len());
     eprintln!(
@@ -1456,6 +1510,16 @@ fn pending_built_layer_has_no_unreferenced_vertices() {
         t.v_unused,
         g.layer_pos.len()
     );
+    {
+        let used: HashSet<u32> = g.layer_tri.iter().flatten().copied().collect();
+        let mut list: Vec<(usize, usize, u32)> = Vec::new();
+        for vi in 0..g.layer_pos.len() {
+            if !used.contains(&(vi as u32)) {
+                list.push((vi % NX, vi / NX, vi as u32));
+            }
+        }
+        eprintln!("unused slots (i,j,idx): {:?}", list);
+    }
     assert_eq!(t.v_unused, 0);
 }
 
@@ -1742,7 +1806,7 @@ fn overhang_metrics(g: &Built) -> OverhangMetrics {
         .layer_tri
         .iter()
         .copied()
-        .filter(|t| t.iter().all(|&v| (v as usize) < NX * NY))
+        .filter(|t| t.iter().all(|&v| is_grid(g, v)))
         .collect();
     let yc = g.y_pubis - 0.0007 * g.h;
     let xr = 0.007 * g.h;
@@ -1901,7 +1965,7 @@ fn hood_shell_triangles(g: &Built) -> Vec<usize> {
             }
         }
         let bnd = es.iter().filter(|&&(a, b)| em[&(a, b)].len() == 1).count();
-        if bnd == 0 && vs.iter().all(|&v| v as usize >= NX * NY) && tris_c.len() > 100 {
+        if bnd == 0 && vs.iter().all(|&v| !is_grid(g, v)) && tris_c.len() > 100 {
             return tris_c;
         }
     }
@@ -1951,8 +2015,8 @@ fn built_mesh_hood_shell_is_a_thin_draped_leaf_with_a_real_underside() {
     for &ti in &tris {
         for &v in g.layer_tri[ti].iter() {
             let p = g.layer_pos[v as usize];
-            for j in (0..(NX * NY)).step_by(7) {
-                let q = g.layer_pos[j];
+            for &j in g.grid_ids.iter().step_by(7) {
+                let q = g.layer_pos[j as usize];
                 let d = ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2))
                     .sqrt();
                 seat = seat.min(d);
@@ -2018,7 +2082,7 @@ fn collar_detail_backfaces(g: &Built) -> (usize, usize, usize) {
     let mut back = 0usize;
     let mut visible = 0usize;
     for (ti, t) in g.layer_tri.iter().enumerate() {
-        if t.iter().all(|&v| (v as usize) < NX * NY) || hood.contains(&ti) {
+        if t.iter().all(|&v| is_grid(g, v)) || hood.contains(&ti) {
             continue;
         }
         detail += 1;
@@ -2127,3 +2191,5 @@ fn built_layer_has_external_anus_and_perineum() {
         "no external anus geometry exists (needs a group, loop and pucker)"
     );
 }
+
+

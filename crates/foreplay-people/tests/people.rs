@@ -5,6 +5,18 @@
 use foreplay_people::basis::Basis;
 use foreplay_people::{Expression, Motion, Person, PersonRecipe, Region};
 
+/// Height-field slot `(j, i)` of the compacted female pelvic layer, or
+/// `None` where the aperture cut's vertex compaction removed that slot.
+fn pelvic_grid_at(p: &Person, j: usize, i: usize) -> Option<[f32; 3]> {
+    let m = *p.pelvic.grid_map.get(j * 121 + i)?;
+    (m != u32::MAX).then(|| p.pelvic.rest_positions[m as usize])
+}
+
+/// Whether a compacted pelvic-layer vertex belongs to the height field.
+fn pelvic_is_grid(p: &Person, v: u32) -> bool {
+    p.pelvic.grid_map.contains(&v)
+}
+
 #[test]
 fn builtin_basis_reads() {
     let b = Basis::builtin();
@@ -822,7 +834,10 @@ fn pelvic_layer_differs_between_seeds_and_body_fat_softens_the_mons() {
         .map(|(f, l)| f[2] - l[2])
         .fold(f32::MIN, f32::max);
     assert!(dz > 0.001, "fat cushion should be fuller, got {dz}");
-    let mons_mid = 148 * 121 + 60; // near the top of the 121 x 161 grid, mid-line
+    // near the top of the 121 x 161 grid, mid-line; use the exported
+    // slot -> compacted-vertex map (the aperture cut compacts rows 11-12).
+    let mons_mid = full.pelvic.grid_map[148 * 121 + 60] as usize;
+    assert_eq!(full.pelvic.grid_map, lean.pelvic.grid_map);
     assert!(
         full.pelvic.rest_positions[mons_mid][2] > lean.pelvic.rest_positions[mons_mid][2],
         "mons fat pad follows body fat"
@@ -920,12 +935,13 @@ fn pelvic_state_controls_are_bounded_and_keep_the_geometry_clean() {
     // outer height-field rim intact and puts every other boundary vertex on
     // the appended throat ring; no new holes in the grid.
     let wb = boundary_vertices(&woman.pelvic.triangles);
+    // The height field is compacted around the aperture cut, so identify its
+    // rim by the exported slot -> vertex map rather than by index < 121*161.
     let on_grid_border = |v: u32| -> bool {
-        let vi = v as usize;
-        vi < 121 * 161 && {
-            let (i, j) = (vi % 121, vi / 121);
+        woman.pelvic.grid_map.iter().position(|&x| x == v).is_some_and(|p| {
+            let (i, j) = (p % 121, p / 121);
             i == 0 || i == 120 || j == 0 || j == 160
-        }
+        })
     };
     assert_eq!(
         wb.iter().filter(|&&v| on_grid_border(v)).count(),
@@ -935,7 +951,7 @@ fn pelvic_state_controls_are_bounded_and_keep_the_geometry_clean() {
     assert!(
         wb.iter()
             .filter(|&&v| !on_grid_border(v))
-            .all(|&v| v as usize >= 121 * 161),
+            .all(|&v| !pelvic_is_grid(&woman, v)),
         "only the appended throat ring may be boundary besides the outer rim"
     );
     for t in &woman.pelvic.triangles {
@@ -962,22 +978,35 @@ fn vulva_surface_has_meatus_and_reading_labia() {
         }
     }
     let yp = yp / nn;
-    let nx = 121usize;
-    let v = &p.pelvic.rest_positions;
     // Row selection on the registered grid only: the old min/max over every
     // appended vertex (collar/throat rings now dip below the grid bottom)
-    // made the row fraction go negative and underflowed row+/-4.
+    // made the row fraction go negative and underflowed row+/-4. Access the
+    // compacted grid through the exported slot map (rows 11-12 lost 26 slots
+    // to the aperture cut).
+    let at = |j: usize, i: usize| -> [f32; 3] {
+        pelvic_grid_at(&p, j, i).expect("requested height-field slot survives compaction")
+    };
+    // The slit's two interior slots (11,60) and (12,60) carried no triangle
+    // after the aperture cut and were compacted away. Read the centre of
+    // those rows as the chord between the two surviving row neighbours.
+    let centre = |j: usize| -> [f32; 3] {
+        if let Some(q) = pelvic_grid_at(&p, j, 60) {
+            return q;
+        }
+        let l = pelvic_grid_at(&p, j, 59).expect("left rim slot");
+        let r = pelvic_grid_at(&p, j, 61).expect("right rim slot");
+        [0.5 * (l[0] + r[0]), 0.5 * (l[1] + r[1]), 0.5 * (l[2] + r[2])]
+    };
     let row_of = |t: f32| -> usize {
         let y = yp + t * h;
         (0..161)
             .min_by(|&a, &b| {
-                (v[a * nx + 1][1] - y)
+                (at(a, 1)[1] - y)
                     .abs()
-                    .total_cmp(&(v[b * nx + 1][1] - y).abs())
+                    .total_cmp(&(at(b, 1)[1] - y).abs())
             })
             .unwrap()
     };
-    let z_mid = |t: f32| -> f32 { v[row_of(t) * nx + 60][2] };
 
     // 1. Urethral meatus: a real central pit between the clitoris and the
     //    introitus. It is a pass-18 shape feature (s = -0.0158), sampled at
@@ -986,7 +1015,7 @@ fn vulva_surface_has_meatus_and_reading_labia() {
     //    (was four rows over the old 0.60 mm grid) — the same 1.4 mm base.
     use foreplay_people::pelvic::vulva_t_for_shape;
     let jm = row_of(vulva_t_for_shape(-0.0158));
-    let dip = v[jm * nx + 60][2] - 0.5 * (v[(jm - 2) * nx + 60][2] + v[(jm + 2) * nx + 60][2]);
+    let dip = centre(jm)[2] - 0.5 * (centre(jm - 2)[2] + centre(jm + 2)[2]);
     eprintln!("meatus dip residual {dip} m (registered row {jm})");
     assert!(dip < -0.00025, "urethral meatus pit too shallow: {dip} m");
 
@@ -994,14 +1023,15 @@ fn vulva_surface_has_meatus_and_reading_labia() {
     //    toward the fourchette: the lateral inner-fold peak is more medial
     //    at the top than at the lower third.
     let peak_x = |t: f32| -> f32 {
-        let row = &v[row_of(t) * nx..(row_of(t) + 1) * nx];
+        let j = row_of(t);
         let mut best = (f32::MIN, 60usize);
         for i in 38..60 {
-            if row[i][2] > best.0 {
-                best = (row[i][2], i);
+            let z = at(j, i)[2];
+            if z > best.0 {
+                best = (z, i);
             }
         }
-        row[best.1][0]
+        at(j, best.1)[0]
     };
     let top = peak_x(vulva_t_for_shape(-0.005));
     let low = peak_x(vulva_t_for_shape(-0.019));
@@ -1009,21 +1039,22 @@ fn vulva_surface_has_meatus_and_reading_labia() {
     // 3. A genuine perineal volume: the outer labia peak lies lateral to
     //    the inner fold at the mid row (the interlabial sulcus is a real gap).
     let j = row_of(vulva_t_for_shape(-0.014));
-    let row = &v[j * nx..(j + 1) * nx];
     let mut outer = (f32::MIN, 60usize);
     let mut inner = (f32::MIN, 60usize);
     // The outer fold peak lies lateral to the minora; stop before the
     // rising pelvic wall.
     for i in 78..96 {
-        if row[i][2] > outer.0 {
-            outer = (row[i][2], i);
+        let z = at(j, i)[2];
+        if z > outer.0 {
+            outer = (z, i);
         }
     }
     // The reference preset puts the thin minora fold inside the central
     // complex (columns 60..78); the rising pelvic wall / majora start after.
     for i in 60..78 {
-        if row[i][2] > inner.0 {
-            inner = (row[i][2], i);
+        let z = at(j, i)[2];
+        if z > inner.0 {
+            inner = (z, i);
         }
     }
     eprintln!(
@@ -1124,15 +1155,13 @@ fn vulva_introitus_is_a_real_cut_aligned_to_the_canal_ring() {
     let boundary = boundary_vertices(&p.pelvic.triangles);
     // 560 = the outer 121 x 161 grid rim. The only other boundary loop is
     // the 8-vertex deepest throat ring: the rim seam itself is closed.
-    let outer_rim = boundary
-        .iter()
-        .filter(|&&v| {
-            let vi = v as usize;
-            let i = vi % 121;
-            let j = vi / 121;
-            vi < 121 * 161 && (i == 0 || i == 120 || j == 0 || j == 160)
+    let grid_border: std::collections::HashSet<u32> = (0..161)
+        .flat_map(|j| {
+            (0..121).filter(move |&i| i == 0 || i == 120 || j == 0 || j == 160).map(move |i| (j, i))
         })
-        .count();
+        .map(|(j, i)| p.pelvic.grid_map[j * 121 + i])
+        .collect();
+    let outer_rim = boundary.iter().filter(|&&v| grid_border.contains(&v)).count();
     assert_eq!(outer_rim, 560);
     let inner = boundary.len() - outer_rim;
     assert!(
@@ -1168,12 +1197,7 @@ fn vulva_introitus_is_a_real_cut_aligned_to_the_canal_ring() {
     // grid-cut seam (560 outer boundary vertices) precedes them.
     let inner_ring: Vec<[f32; 3]> = boundary
         .iter()
-        .filter(|&&v| {
-            let vi = v as usize;
-            let i = vi % 121;
-            let j = vi / 121;
-            !(vi < 121 * 161 && (i == 0 || i == 120 || j == 0 || j == 160))
-        })
+        .filter(|v| !grid_border.contains(v))
         .map(|&v| p.pelvic.rest_positions[v as usize])
         .collect();
     // The deepest ring must carry one vertex per cut-seam vertex, whatever
@@ -1181,9 +1205,9 @@ fn vulva_introitus_is_a_real_cut_aligned_to_the_canal_ring() {
     // 0.00315 h ellipse, now 10 for the closed 0.00044 h slit).
     let mut seam_verts: Vec<u32> = Vec::new();
     for t in &p.pelvic.triangles {
-        if t.iter().any(|&v| v as usize >= 121 * 161) {
+        if t.iter().any(|&v| !pelvic_is_grid(&p, v)) {
             for &v in t {
-                if (v as usize) < 121 * 161 {
+                if pelvic_is_grid(&p, v) {
                     seam_verts.push(v);
                 }
             }
@@ -1323,7 +1347,6 @@ fn single_mound_depth_profile_matches_reference() {
     let p = Person::new(&PersonRecipe::woman(12, 1.66, 60.0)).unwrap();
     let h = p.rest_height();
     let nx = 121usize;
-    let v = &p.pelvic.rest_positions[..121 * 161];
     let yp = 0.5
         * (p.anatomy.bones()[foreplay_anatomy::pose::bone_index(&p.anatomy, "pubis.L").unwrap()]
             .tail[1]
@@ -1340,21 +1363,21 @@ fn single_mound_depth_profile_matches_reference() {
         let y = yp + t_row * h;
         let j = (0..161)
             .min_by(|&a, &b| {
-                (v[a * nx][1] - y)
+                (pelvic_grid_at(&p, a, 0).unwrap()[1] - y)
                     .abs()
-                    .total_cmp(&(v[b * nx][1] - y).abs())
+                    .total_cmp(&(pelvic_grid_at(&p, b, 0).unwrap()[1] - y).abs())
             })
             .unwrap();
-        let row = &v[j * nx..(j + 1) * nx];
+        let at = |i: usize| pelvic_grid_at(&p, j, i).unwrap();
         let i4 = (0..nx)
             .min_by(|&a, &b| {
-                (row[a][0] - 0.0024 * h)
+                (at(a)[0] - 0.0024 * h)
                     .abs()
-                    .total_cmp(&(row[b][0] - 0.0024 * h).abs())
+                    .total_cmp(&(at(b)[0] - 0.0024 * h).abs())
             })
             .unwrap();
-        let diff = (row[60][2] - row[i4][2]) * 1000.0;
-        let dx = row[i4][0] / h;
+        let diff = (at(60)[2] - at(i4)[2]) * 1000.0;
+        let dx = at(i4)[0] / h;
         let preset = (foreplay_people::vulva_preset::sample(0.0, t_row)
             - foreplay_people::vulva_preset::sample(dx, t_row))
             * h
@@ -1400,14 +1423,27 @@ fn registered_vulva_landmarks_hit_the_corrected_reference_anchors() {
         * (p.anatomy.bones()[bone_index(&p.anatomy, "pubis.L").unwrap()].tail[1]
             + p.anatomy.bones()[bone_index(&p.anatomy, "pubis.R").unwrap()].tail[1]);
     let nx = 121usize;
-    let v = &p.pelvic.rest_positions;
+    let at = |j: usize, i: usize| -> [f32; 3] {
+        pelvic_grid_at(&p, j, i).expect("landmark height-field slot survives compaction")
+    };
+    // Introitus row 11 lost its centre slot (11,60) to the aperture cut's
+    // compaction; take the chord midpoint of the two surviving row
+    // neighbours. Rows 17 and 4 (glans, fourchette) keep their centre vertex.
+    let centre = |j: usize| -> [f32; 3] {
+        if let Some(q) = pelvic_grid_at(&p, j, 60) {
+            return q;
+        }
+        let l = pelvic_grid_at(&p, j, 59).expect("left rim slot");
+        let r = pelvic_grid_at(&p, j, 61).expect("right rim slot");
+        [0.5 * (l[0] + r[0]), 0.5 * (l[1] + r[1]), 0.5 * (l[2] + r[2])]
+    };
     let row_at = |t: f32| -> usize {
         let y = yp + t * h;
         (0..161)
             .min_by(|&a, &b| {
-                (v[a * nx + 1][1] - y)
+                (at(a, 1)[1] - y)
                     .abs()
-                    .total_cmp(&(v[b * nx + 1][1] - y).abs())
+                    .total_cmp(&(at(b, 1)[1] - y).abs())
             })
             .unwrap()
     };
@@ -1419,7 +1455,7 @@ fn registered_vulva_landmarks_hit_the_corrected_reference_anchors() {
     let mut rows = Vec::new();
     for &(name, t, z_target) in &targets {
         let j = row_at(t);
-        let q = v[j * nx + 60];
+        let q = centre(j);
         let dy = (q[1] - (yp + t * h)) * 1000.0;
         let dz = (q[2] - z_target) * 1000.0;
         eprintln!(
@@ -1434,7 +1470,7 @@ fn registered_vulva_landmarks_hit_the_corrected_reference_anchors() {
         rows[0] > rows[1] && rows[1] > rows[2],
         "landmark row order is not glans > introitus > fourchette: {rows:?}"
     );
-    let span = (v[rows[0] * nx + 60][1] - v[rows[2] * nx + 60][1]) / h * 1000.0;
+    let span = (centre(rows[0])[1] - centre(rows[2])[1]) / h * 1000.0;
     assert!(
         (span - 2.7).abs() < 0.5,
         "glans->fourchette span {span:.2} permille, corrected reference 2.7"
@@ -1442,12 +1478,11 @@ fn registered_vulva_landmarks_hit_the_corrected_reference_anchors() {
     // The glans row must be the true midline mound, not the aperture rim: the
     // re-derived aperture (ry 0.00036 h) now ends below the glans row and the
     // meatus row stays on the built mesh.
-    let glans = &v[rows[0] * nx..(rows[0] + 1) * nx];
-    let imax = (48..=68).max_by(|&a, &b| glans[a][2].total_cmp(&glans[b][2])).unwrap();
+    let imax = (48..=68).max_by(|&a, &b| at(rows[0], a)[2].total_cmp(&at(rows[0], b)[2])).unwrap();
     assert_eq!(imax, 60, "glans row midline is not the row maximum");
     use foreplay_people::pelvic::vulva_t_for_shape;
     let jm = row_at(vulva_t_for_shape(-0.0158));
-    let vm = (jm * nx + 60) as u32;
+    let vm = p.pelvic.grid_map[jm * nx + 60];
     assert!(
         p.pelvic.triangles.iter().any(|t| t.contains(&vm)),
         "the meatus row was cut away by the aperture"
@@ -1469,7 +1504,7 @@ fn introitus_state_scales_real_aperture_and_throat_contracts() {
         let mut ys = vec![];
         for &v in &b {
             let q = w.pelvic.rest_positions[v as usize];
-            if (v as usize) >= 121 * 161 {
+            if !pelvic_is_grid(&w, v) {
                 xs.push(q[0]);
                 ys.push(q[1]);
             }

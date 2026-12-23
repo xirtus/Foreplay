@@ -76,12 +76,13 @@ fn aperture_loop(p: &Person) -> Vec<usize> {
             *edges.entry(if a < b { (a, b) } else { (b, a) }).or_default() += 1;
         }
     }
+    // The height field is compacted around the aperture cut; identify its
+    // rim through the exported slot -> vertex map, not by index < GRID.
     let border = |v: u32| {
-        let v = v as usize;
-        v < GRID && {
-            let (i, j) = (v % NX, v / NX);
+        p.pelvic.grid_map.iter().position(|&x| x == v).is_some_and(|p| {
+            let (i, j) = (p % NX, p / NX);
             i == 0 || i == NX - 1 || j == 0 || j == NY - 1
-        }
+        })
     };
     let mut vs = std::collections::BTreeSet::new();
     for (&(a, b), &n) in &edges {
@@ -119,7 +120,11 @@ fn measure(p: &Person, skin: &[[f32; 3]], inner: &[usize]) -> Posed {
             if i != 0 && i != NX - 1 && j != 0 && j != NY - 1 {
                 continue;
             }
-            let v = j * NX + i;
+            let Some(&v) = p.pelvic.grid_map.get(j * NX + i) else { continue };
+            if v == u32::MAX {
+                continue;
+            }
+            let v = v as usize;
             let (t, bary, _) = p.pelvic.host_bind(v);
             let tr = tris[t as usize];
             let an = [
@@ -158,7 +163,7 @@ fn measure(p: &Person, skin: &[[f32; 3]], inner: &[usize]) -> Posed {
     let mut area = Vec::new();
     let mut inverted = 0usize;
     for t in &p.pelvic.triangles {
-        if !t.iter().all(|&v| (v as usize) < GRID) {
+        if !t.iter().all(|&v| p.pelvic.grid_map.contains(&v)) {
             continue;
         }
         let (a, b, c) = (t[0] as usize, t[1] as usize, t[2] as usize);

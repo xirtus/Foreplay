@@ -52,8 +52,11 @@ pub enum PelvicForm {
 pub const PELVIC_GRID_NX: usize = 121;
 /// Rows of the female anterior height-field sheet.
 pub const PELVIC_GRID_NY: usize = 161;
-/// Sheet vertex count = `PELVIC_GRID_NX * PELVIC_GRID_NY`.
+/// Sheet slot count = `PELVIC_GRID_NX * PELVIC_GRID_NY`.
 pub const PELVIC_SHEET_VERTS: usize = PELVIC_GRID_NX * PELVIC_GRID_NY;
+/// Marks a 121x161 height-field slot whose vertex the introitus cut left
+/// unreferenced and the builder's vertex compaction removed.
+pub const PELVIC_GRID_NO_VERTEX: u32 = u32::MAX;
 
 // ---- measured reference-audit dimensions (fractions of body height) ----
 // Reference Vicky/Mandy (shape-keyed rest, modifiers off): clitoral envelope
@@ -323,6 +326,13 @@ pub struct PelvicAnatomy {
     pub rest_positions: Vec<[f32; 3]>,
     /// Generated triangles (indices into `rest_positions`).
     pub triangles: Vec<[u32; 3]>,
+    /// Female only: row-major map of the `PELVIC_GRID_NX * PELVIC_GRID_NY`
+    /// height-field slots to their index in `rest_positions` after the
+    /// aperture cut's now-unreferenced vertices were compacted away
+    /// ([`PELVIC_GRID_NO_VERTEX`] where a slot has no vertex left). The
+    /// surviving sheet vertices are the first entries that are not
+    /// `PELVIC_GRID_NO_VERTEX`. Empty for the male form.
+    pub grid_map: Vec<u32>,
     bind: Vec<Bind>,
     /// Host body vertex each generated vertex takes its colour and UV from.
     anchor: Vec<u32>,
@@ -533,9 +543,13 @@ struct SheetLookup<'a> {
 }
 
 impl<'a> SheetLookup<'a> {
-    fn new(positions: &'a [[f32; 3]], tris: &'a [[u32; 3]]) -> Option<Self> {
-        let n = PELVIC_SHEET_VERTS;
-        if positions.len() < n {
+    fn new(
+        positions: &'a [[f32; 3]],
+        tris: &'a [[u32; 3]],
+        sheet_verts: usize,
+    ) -> Option<Self> {
+        let n = sheet_verts;
+        if positions.len() < n || n == 0 {
             return None;
         }
         let sheet = &positions[..n];
@@ -1038,6 +1052,7 @@ impl PelvicAnatomy {
             state: state.clamped(),
             rest_positions: Vec::new(),
             triangles: Vec::new(),
+            grid_map: Vec::new(),
             bind: Vec::new(),
             anchor: Vec::new(),
             tint: Vec::new(),
@@ -1164,10 +1179,18 @@ impl PelvicAnatomy {
     #[must_use]
     pub fn occlusion_mask(&self, positions: &[[f32; 3]], tris: &[[u32; 3]]) -> OcclusionMask {
         let mut mask = OcclusionMask::default();
-        if self.form != PelvicForm::Female || self.rest_positions.len() < PELVIC_SHEET_VERTS {
+        if self.form != PelvicForm::Female || self.grid_map.len() != PELVIC_SHEET_VERTS {
             return mask;
         }
-        let Some(lookup) = SheetLookup::new(&self.rest_positions, &self.triangles) else {
+        // After compaction the surviving height-field vertices are the first
+        // `sheet_verts` positions; the appended collar/throat/hood follow.
+        let sheet_verts = self
+            .grid_map
+            .iter()
+            .filter(|&&v| v != PELVIC_GRID_NO_VERTEX)
+            .count();
+        let Some(lookup) = SheetLookup::new(&self.rest_positions, &self.triangles, sheet_verts)
+        else {
             return mask;
         };
         // Whole-triangle mask: the original 13-sample test.
@@ -1479,6 +1502,50 @@ fn orient_layer_consistently(triangles: &mut [[u32; 3]], grid_verts: usize) {
             t.swap(1, 2);
         }
     }
+}
+
+/// Drop every vertex no triangle references and rewrite the triangle list
+/// through the resulting permutation. Returns the old-index -> new-index map
+/// for the first `grid_verts` (the height-field slots); compacted-away slots
+/// map to [`PELVIC_GRID_NO_VERTEX`].
+fn compact_layer(layer: &mut Layer, grid_verts: usize) -> Vec<u32> {
+    let mut used = vec![false; layer.rest_positions.len()];
+    for t in &layer.triangles {
+        for &v in t {
+            used[v as usize] = true;
+        }
+    }
+    let mut remap = vec![PELVIC_GRID_NO_VERTEX; used.len()];
+    let mut n = 0u32;
+    for (old, &u) in used.iter().enumerate() {
+        if u {
+            remap[old] = n;
+            n += 1;
+        }
+    }
+    let mut rest_positions = Vec::with_capacity(n as usize);
+    let mut bind = Vec::with_capacity(n as usize);
+    let mut anchor = Vec::with_capacity(n as usize);
+    let mut tint = Vec::with_capacity(n as usize);
+    for old in 0..used.len() {
+        if used[old] {
+            rest_positions.push(layer.rest_positions[old]);
+            bind.push(layer.bind[old]);
+            anchor.push(layer.anchor[old]);
+            tint.push(layer.tint[old]);
+        }
+    }
+    for t in &mut layer.triangles {
+        for v in t.iter_mut() {
+            *v = remap[*v as usize];
+        }
+    }
+    layer.rest_positions = rest_positions;
+    layer.bind = bind;
+    layer.anchor = anchor;
+    layer.tint = tint;
+    remap.truncate(grid_verts);
+    remap
 }
 
 struct Layer {
@@ -2024,6 +2091,7 @@ impl PelvicAnatomy {
                 layer.tri(a, d, c);
             }
         }
+        let grid_map: Vec<u32>;
         let mut aperture_triangles = Vec::new();
         if hole_ok {
 
@@ -2494,6 +2562,11 @@ impl PelvicAnatomy {
         }
 
         orient_layer_consistently(&mut layer.triangles, NX * NY);
+        // The aperture cut leaves the height-field vertices wholly inside the
+        // removed oval with no triangle. Compact them out so the built layer
+        // has no unreferenced vertices; expose the slot -> vertex map so the
+        // remaining sheet can still be addressed by (i, j).
+        grid_map = compact_layer(&mut layer, NX * NY);
 
         // Body-skin triangles beneath the aperture (hidden by Person::mesh).
         for (ti, t) in tris.iter().enumerate() {
@@ -2512,6 +2585,8 @@ impl PelvicAnatomy {
             }
         }
 
+        } else {
+            grid_map = compact_layer(&mut layer, NX * NY);
         }
 
         Some(PelvicAnatomy {
@@ -2519,6 +2594,7 @@ impl PelvicAnatomy {
             state,
             rest_positions: layer.rest_positions,
             triangles: layer.triangles,
+            grid_map,
             bind: layer.bind,
             anchor: layer.anchor,
             tint: layer.tint,
@@ -2858,6 +2934,7 @@ impl PelvicAnatomy {
             state,
             rest_positions: layer.rest_positions,
             triangles: layer.triangles,
+            grid_map: Vec::new(),
             bind: layer.bind,
             anchor: layer.anchor,
             tint: layer.tint,

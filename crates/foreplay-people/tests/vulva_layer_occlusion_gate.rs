@@ -104,12 +104,22 @@ impl Fixture {
         let recipe = PersonRecipe::woman(12, 1.66, 60.0);
         let p = Person::new(&recipe).unwrap();
         let rest = p.rest_skin();
-        let sheet = p.pelvic.rest_positions[..SHEET_VERTS].to_vec();
+        // The aperture cut's compaction left the surviving height-field
+        // vertices as the first `sheet_verts` positions; appended collar /
+        // throat / hood vertices follow. The dense 121x161 slot count is no
+        // longer the vertex count.
+        let sheet_verts = p
+            .pelvic
+            .grid_map
+            .iter()
+            .filter(|&&v| v != u32::MAX)
+            .count();
+        let sheet = p.pelvic.rest_positions[..sheet_verts].to_vec();
         let sheet_tris: Vec<[u32; 3]> = p
             .pelvic
             .triangles
             .iter()
-            .filter(|t| t.iter().all(|&v| (v as usize) < SHEET_VERTS))
+            .filter(|t| t.iter().all(|&v| (v as usize) < sheet_verts))
             .copied()
             .collect();
         assert!(sheet_tris.len() > 30_000, "sheet triangles missing");
