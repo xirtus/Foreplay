@@ -204,16 +204,25 @@ impl PerineumBed {
         // body triangles whose remainder overlapped the dense sheet; robust
         // rest crossings 13 -> 1 (1 left, see pass-3 doc).
         let w = 0.0144 * h;
-        let zmax = 0.078;
         let ymax = 0.875;
         let zmin = -0.050;
+        // Pass 4: the front boundary is shaped — the midline keeps the full
+        // 78 mm front window (the arc/raphe gate samples the midline up to
+        // z = 37.8 mm), while the lateral front stops at 40 mm. The old flat
+        // 78 mm front left the upper lateral boundary cutting two big kept
+        // body triangles at a concave edge, so the lift poked through them.
+        // Shaped window: rest seam crossings 2 -> 0, Walk 3 -> 1; all five
+        // perineum gates still pass (docs/people/anus-perineum-bed-pass-4.md).
+        let split_x = 0.008f32;
+        let zmax_mid = 0.078f32;
+        let zmax_lat = 0.040f32;
         let in_set: Vec<bool> = verts
             .iter()
             .enumerate()
             .map(|(i, q)| {
                 q[0].abs() < w
                     && q[2] > zmin
-                    && q[2] < zmax
+                    && q[2] < if q[0].abs() < split_x { zmax_mid } else { zmax_lat }
                     && q[1] > 0.65
                     && q[1] < ymax
                     && !anterior_hidden_verts.contains(&(i as u32))
@@ -586,4 +595,81 @@ impl PerineumBed {
     pub fn anus_center(&self) -> [f32; 3] {
         self.anus_center
     }
+}
+
+// ---- seam crossing measurement (pass 4) ------------------------------------
+
+/// Count robust rest-space interior crossings between the dense bed and the
+/// kept body. Returns (true interior crossings, boundary/edge contacts).
+///
+/// f64 positions, relative determinant guard (coplanar / edge-parallel edges
+/// skipped) and an interior margin, once per triangle pair. The pass-2/3
+/// `anus_body_probe` f32 test counted welded boundary contact as crossing.
+pub fn count_seam_crossings(
+    pos: &[[f32; 3]],
+    bt: &[[u32; 3]],
+    body: &[[f32; 3]],
+    btris: &[[u32; 3]],
+) -> (usize, usize) {
+    let f = |v: [f32; 3]| [v[0] as f64, v[1] as f64, v[2] as f64];
+    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let cr = |a: [f64; 3], b: [f64; 3]| {
+        [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    };
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let len = |a: [f64; 3]| (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+    let test = |o: [f64; 3], e: [f64; 3], a: [f64; 3], b: [f64; 3], c: [f64; 3]| -> Option<bool> {
+        let d = sub(e, o);
+        let e1 = sub(b, a);
+        let e2 = sub(c, a);
+        let pv = cr(d, e2);
+        let det = dot(e1, pv);
+        let scale = len(e1) * len(e2) * len(d);
+        if scale < 1e-30 || det.abs() < 1e-7 * scale {
+            return None; // coplanar / edge-parallel
+        }
+        let inv = 1.0 / det;
+        let tv = sub(o, a);
+        let u = dot(tv, pv) * inv;
+        if !(0.0..=1.0).contains(&u) {
+            return None;
+        }
+        let q = cr(tv, e1);
+        let v = dot(d, q) * inv;
+        if v < 0.0 || u + v > 1.0 {
+            return None;
+        }
+        let t = dot(e2, q) * inv;
+        if !(0.0..=1.0).contains(&t) {
+            return None;
+        }
+        Some(u > 1e-5 && v > 1e-5 && u + v < 1.0 - 1e-5 && t > 1e-5 && t < 1.0 - 1e-5)
+    };
+    let (mut real, mut near) = (0usize, 0usize);
+    for t in bt {
+        let ta = [f(pos[t[0] as usize]), f(pos[t[1] as usize]), f(pos[t[2] as usize])];
+        for u in btris {
+            let tb = [f(body[u[0] as usize]), f(body[u[1] as usize]), f(body[u[2] as usize])];
+            let mut hit = false;
+            let mut inside = false;
+            for k in 0..3 {
+                if let Some(x) = test(ta[k], ta[(k + 1) % 3], tb[0], tb[1], tb[2]) {
+                    hit = true;
+                    inside |= x;
+                }
+                if let Some(x) = test(tb[k], tb[(k + 1) % 3], ta[0], ta[1], ta[2]) {
+                    hit = true;
+                    inside |= x;
+                }
+            }
+            if hit {
+                if inside {
+                    real += 1;
+                } else {
+                    near += 1;
+                }
+            }
+        }
+    }
+    (real, near)
 }
