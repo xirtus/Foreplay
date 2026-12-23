@@ -2067,7 +2067,7 @@ impl Renderer {
         if let (Some(fl), Some(gr)) = (&this.tryst_floor, &this.grass) {
             let mut fl = fl.borrow_mut();
             let frame = crate::tryst::frame(viewm, proj, view.eye, view.fov_deg, iw, ih, near, &env, view.time);
-            if let Err(e) = fl.prepare(&this.device, &this.queue, &mut enc, &gr.field, &frame) {
+            if let Err(e) = fl.prepare(&this.device, &this.queue, &mut enc, &gr.field, &frame, near_on.then_some(shadow_near)) {
                 eprintln!("[render] Tryst floor: {e}");
             }
             if !live {
@@ -2154,6 +2154,9 @@ impl Renderer {
                 if has_tex {
                     rp.set_pipeline(&this.p_tex_shadow);
                     this.draw_tex(&mut rp, textured, Some(false), near_keep);
+                }
+                if let Some(fl) = &this.tryst_floor {
+                    fl.borrow().draw_shadow(&mut rp);
                 }
             }
         }
