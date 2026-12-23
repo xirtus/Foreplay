@@ -269,7 +269,9 @@ pub fn frame(o: &Opening, number: usize, text: &str) -> Vec<Thing> {
     let (cy, h) = ((bottom + low - 0.06) * 0.5, 0.082);
     let line = Line::new(text);
     let long = half * 1.68;
-    let pen = (long * 0.90 / line.long).min(h / 11.5);
+    // a capital with two dots stands taller than the rest, so the line sits lower on the scroll
+    let (middle, tall) = if text.contains('Ö') { (3.1, 13.0) } else { (2.35, 11.5) };
+    let pen = (long * 0.90 / line.long).min(h / tall);
     let scroll = sheet(
         [1100, 90],
         |u, v| {
@@ -279,7 +281,7 @@ pub fn frame(o: &Opening, number: usize, text: &str) -> Vec<Thing> {
         },
         |p| {
             let wave = 0.006 * ((p.x / long + 0.5) * std::f32::consts::TAU).sin();
-            let q = vec2(p.x + line.long * pen * 0.5, p.y - cy - wave + 2.35 * pen) / pen;
+            let q = vec2(p.x + line.long * pen * 0.5, p.y - cy - wave + middle * pen) / pen;
             Vec3::splat(if line.ink(q.to_array()) { 0.02 } else { 1.0 })
         },
     );
