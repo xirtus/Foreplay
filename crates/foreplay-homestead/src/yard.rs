@@ -933,8 +933,9 @@ fn potted(p: &mut Pen, w: f32, h: f32) {
 }
 
 fn bush(p: &mut Pen, r: f32, h: f32, green: [f32; 3], n: u32) {
+    // the dark inside, dull so that the sun does not glint on it
     p.cushion(
-        Look::Leaf,
+        Look::Fabric,
         green.map(|c| c * 0.18),
         [-r * 0.72, -r * 0.72, 0.02],
         [r * 0.72, r * 0.72, h * 0.78],

@@ -740,6 +740,58 @@ impl<'a> Pen<'a> {
         }
     }
 
+    /// Block with a shaped top: `rows` run along X, each from front to back, over a flat bottom
+    /// at height `low`.
+    pub fn worn(&mut self, look: Look, color: [f32; 3], rows: &[Vec<Vec3>], low: f32) {
+        let (n, m) = (rows.len(), rows[0].len());
+        let piece = self.begin(look, color);
+        let first = self.mesh.positions.len() as u32;
+        for (i, row) in rows.iter().enumerate() {
+            for (j, p) in row.iter().enumerate() {
+                let du = rows[(i + 1).min(n - 1)][j] - rows[i.saturating_sub(1)][j];
+                let dv = row[(j + 1).min(m - 1)] - row[j.saturating_sub(1)];
+                self.vertex(*p, du.cross(dv).normalize_or(Vec3::Z), *p);
+            }
+        }
+        let at = |i: usize, j: usize| first + (i * m + j) as u32;
+        for i in 0..n - 1 {
+            for j in 0..m - 1 {
+                self.quad(
+                    piece,
+                    [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)],
+                );
+            }
+        }
+        // around the rim, down to the bottom
+        let mut rim: Vec<Vec3> = (0..n).map(|i| rows[i][0]).collect();
+        rim.extend(&rows[n - 1][1..]);
+        rim.extend((0..n - 1).rev().map(|i| rows[i][m - 1]));
+        rim.extend(rows[0][1..m - 1].iter().rev());
+        let foot = |p: Vec3| Vec3::new(p.x, p.y, low);
+        for (k, &a) in rim.iter().enumerate() {
+            let b = rim[(k + 1) % rim.len()];
+            let out = (b - a).cross(Vec3::Z).normalize_or(Vec3::NEG_Y);
+            let v = self.mesh.positions.len() as u32;
+            for p in [foot(a), foot(b), b, a] {
+                self.vertex(p, out, p);
+            }
+            self.quad(piece, [v, v + 1, v + 2, v + 3]);
+        }
+        let v = self.mesh.positions.len() as u32;
+        self.vertex(
+            foot(rows[n / 2][m / 2]),
+            Vec3::NEG_Z,
+            foot(rows[n / 2][m / 2]),
+        );
+        for p in &rim {
+            self.vertex(foot(*p), Vec3::NEG_Z, foot(*p));
+        }
+        let r = rim.len() as u32;
+        for k in 0..r {
+            self.tri(piece, [v, v + 1 + (k + 1) % r, v + 1 + k]);
+        }
+    }
+
     /// Curved sheet of thickness `t` over a grid of points (a curtain, a leaf). Row by row.
     pub fn cloth(&mut self, look: Look, color: [f32; 3], rows: &[Vec<Vec3>], t: f32) {
         let (n, m) = (rows.len(), rows[0].len());

@@ -1040,6 +1040,7 @@
       "house",
       "dress",
       "HouseMesh",
+      "breakable",
       "Frames"
     ],
     "used_by": [],
