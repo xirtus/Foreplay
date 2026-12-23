@@ -500,6 +500,29 @@ impl Person {
         Self::build(recipe, body, None, Some(face), None, None, true)
     }
 
+    /// A body measured off a model plus its fitted scanned face: the calves
+    /// are already the model's own, so do not sculpt them again. This is the
+    /// measured-body-with-face path [`crate::body_fit::BodyPreset::person`]
+    /// uses for presets carrying `scan` and `face`.
+    pub(crate) fn from_measured_with_scan_face(
+        recipe: &PersonRecipe,
+        body: [f32; BODY_COMPONENTS],
+        face: &[f32],
+    ) -> Result<Self, PersonError> {
+        Self::build(recipe, body, None, Some(face), None, None, false)
+    }
+
+    /// [`Person::from_measured_with_scan_face`] plus a dense numeric face warp.
+    pub(crate) fn from_measured_with_scan_face_warp(
+        recipe: &PersonRecipe,
+        body: [f32; BODY_COMPONENTS],
+        face: &[f32],
+        warp: &FaceWarp,
+    ) -> Result<Self, PersonError> {
+        warp.validate().map_err(PersonError::Face)?;
+        Self::build(recipe, body, None, Some(face), None, Some(warp), false)
+    }
+
     /// [`Person::with_scan_face`] plus a dense numeric [`FaceWarp`] on top of
     /// the 170 GNM numbers. This is what a fitted reference-face preset uses;
     /// `recipe.scan_face` still scales both.

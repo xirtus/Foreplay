@@ -1004,10 +1004,15 @@ impl BodyPreset {
         let recipe = self.recipe(seed);
         let mut p = if let Some(face) = &self.face {
             match (self.scan, self.face_warp.as_ref()) {
+                // A scan-bearing preset is a body measured off the model:
+                // its calves are already the model's own (Claude's
+                // `from_measured` path), with or without a fitted face.
                 (Some(body), Some(warp)) => {
-                    Person::from_body_and_scan_face_warp(&recipe, body, face, warp)?
+                    Person::from_measured_with_scan_face_warp(&recipe, body, face, warp)?
                 }
-                (Some(body), None) => Person::from_body_and_scan_face(&recipe, body, face)?,
+                (Some(body), None) => {
+                    Person::from_measured_with_scan_face(&recipe, body, face)?
+                }
                 (None, Some(warp)) => Person::with_scan_face_warp(&recipe, face, warp)?,
                 (None, None) => Person::with_scan_face(&recipe, face)?,
             }
