@@ -23,11 +23,17 @@
 //! Space: metres, +Y up, +Z front, +X the person's left.
 
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use bevy_math::{Mat3, Quat, Vec3};
 
 use crate::basis::Basis;
 use crate::person::{Person, PersonError};
+
+static BUILTIN_SCAN: &[u8] = include_bytes!("../data/inner_body.fpan");
+
+/// The words to show wherever parts of a [`BodyScan`] are seen.
+pub const CREDIT: &str = "BodyParts3D, © The Database Center for Life Science licensed under CC Attribution 4.0 International";
 
 /// The tissue a part is made of, outermost clue for how to draw it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -584,6 +590,17 @@ impl BodyScan {
         Ok(s)
     }
 
+    /// The light scan that ships with this crate. Whoever shows it has to show
+    /// the credit in `data/LICENSE-BODYPARTS3D.txt`, also in [`CREDIT`].
+    ///
+    /// # Panics
+    /// Never with the file as shipped.
+    #[must_use]
+    pub fn builtin() -> &'static BodyScan {
+        static SCAN: OnceLock<BodyScan> = OnceLock::new();
+        SCAN.get_or_init(|| BodyScan::from_bytes(BUILTIN_SCAN).expect("built-in body scan is valid"))
+    }
+
     /// The part with this exact name.
     #[must_use]
     pub fn part(&self, name: &str) -> Option<usize> {
@@ -953,21 +970,39 @@ impl BodyScan {
             let faces = off < 2.0 * keep || (p - q).dot(m) > 0.6 * off;
             (d > 0.0 && faces).then_some(m * -d)
         };
-        // Bones move whole.
+        // Bones move whole, each end by its own few millimetres, so a shin
+        // can settle in a slim ankle without leaving the knee.
         let nudge = |i: usize, v: &[Vec3]| -> Vec<Vec3> {
-            let mut v = v.to_vec();
-            let start = v[0];
-            for _ in 0..6 {
-                let k = keep(i).unwrap_or(0.001);
-                let step = (v.len() / 1500).max(1);
-                let worst = v.iter().step_by(step).filter_map(|&p| over(p, k)).max_by(|a, b| a.length_squared().total_cmp(&b.length_squared()));
-                let Some(d) = worst else { break };
-                v.iter_mut().for_each(|p| *p += d * 0.5);
-                if v[0].distance(start) > 0.012 {
+            let k = keep(i).unwrap_or(0.001);
+            let far = |from: Vec3| v.iter().copied().max_by(|a, b| a.distance_squared(from).total_cmp(&b.distance_squared(from)));
+            let Some((a, b)) = far(v[0]).and_then(|a| Some((a, far(a)?))) else { return v.to_vec() };
+            let along: Vec<f32> = v.iter().map(|&p| ((p - a).dot(b - a) / a.distance_squared(b).max(1e-9)).clamp(0.0, 1.0)).collect();
+            let step = (v.len() / 1500).max(1);
+            let mut ends = [Vec3::ZERO; 2];
+            // Whichever stand pokes out least wins, the first one included.
+            let mut best = (f32::MAX, ends);
+            for _ in 0..24 {
+                let (mut sum, mut worst) = (0.0, [Vec3::ZERO; 2]);
+                for (&p, &t) in v.iter().zip(&along).step_by(step) {
+                    if let Some(d) = over(p + ends[0].lerp(ends[1], t), k) {
+                        sum += d.length_squared();
+                        let w = &mut worst[usize::from(t > 0.5)];
+                        if d.length_squared() > w.length_squared() {
+                            *w = d;
+                        }
+                    }
+                }
+                if sum < best.0 {
+                    best = (sum, ends);
+                }
+                if sum == 0.0 {
                     break;
                 }
+                for (e, w) in ends.iter_mut().zip(worst) {
+                    *e = (*e + w * 0.4).clamp_length_max(0.022);
+                }
             }
-            v
+            v.iter().zip(&along).map(|(&p, &t)| p + best.1[0].lerp(best.1[1], t)).collect()
         };
         out = parallel(&all, |&i| {
             // The ribs and the spine hold each other in place.

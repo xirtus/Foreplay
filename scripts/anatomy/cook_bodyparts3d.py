@@ -256,8 +256,6 @@ def cook(job):
         g = g[(g[:, 0] != g[:, 1]) & (g[:, 1] != g[:, 2]) & (g[:, 0] != g[:, 2])]
         used, inv = np.unique(g, return_inverse=True)
         p, f = q[used].astype(np.float64), inv.reshape(-1, 3)
-    if len(p) > 65535:
-        print("too many vertices, split:", name, len(p), file=sys.stderr)
     # Point outward.
     vol = np.einsum("ij,ij->i", p[f[:, 0]], np.cross(p[f[:, 1]], p[f[:, 2]])).sum()
     if vol < 0 and kind != "Guide":
@@ -343,7 +341,7 @@ def main():
         n = names.get(ident, "")
         if not n or (SKIP.search(n) and n != "skin"):
             continue
-        jobs.append([ident, n, kind_of(n), os.path.join(src, "stl", fn), detail, None])
+        jobs.append([ident, n, kind_of(n), os.path.join(src, "stl", fn), 1.0 if n == "skin" else detail, None])
     bones = {}
     for j in jobs:
         if re.search(r"(humerus|scapula|clavicle|femur)$|^mandible$", j[1]) and j[2] == "Bone":

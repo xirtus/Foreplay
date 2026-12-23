@@ -2,7 +2,7 @@
   "id": "persona-people",
   "name": "Persona people (realistic crowds and heroes)",
   "category": "character",
-  "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 16 named builds with muscle definition, and painted everyday clothes. In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
+  "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 16 named builds with muscle definition, and painted everyday clothes. BodyScan::builtin().fit puts real bones, muscles and organs inside a person (BodyParts3D, CC BY 4.0, credit required) and surface_veins / limb_vessels run our own veins, arteries and nerves under the skin. In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
   "status": "experimental",
   "crate": "foreplay-people",
   "paths": [
@@ -39,10 +39,11 @@
     "persona",
     "people"
   ],
-  "license": "MPL-2.0 AND Apache-2.0",
+  "license": "MPL-2.0 AND Apache-2.0 AND CC-BY-4.0",
   "docs": [
     "docs/people/README.md",
-    "docs/people/gnm.md"
+    "docs/people/gnm.md",
+    "docs/people/inner-body.md"
   ],
   "repo": "https://github.com/xirtus/genny",
   "notes": "Proof sheet: cargo run --release -p foreplay-people --example people_showcase -- OUT 10 7. Build a person ~120 ms (do it at load), pose+skin 0.13 ms, render mesh 0.25 ms. Gaps: flat eyes on the scan mesh, painted hair/clothes, face muscles mix learned shapes (physical face sim next). Standalone GPL-3 copy with the tissue solver: github.com/xirtus/genny."
