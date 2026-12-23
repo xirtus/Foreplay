@@ -103,6 +103,7 @@ garage! {
     batik
     moleskin
     sharkskin
+    jacquard
     cretonne
     whipcord
 }

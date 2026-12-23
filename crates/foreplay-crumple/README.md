@@ -74,6 +74,7 @@ And on two wheels, in `cycles/`:
 | Voile | lugged steel road racer of the seventies, ten speeds, dropped bars | about 75 | 11 kg |
 | Cambric | step-through town bicycle, chain case, rack, coat net, lamps | about 85 | 20 kg |
 | Sharkskin | open two-seater of 1963, fibreglass over a ladder frame, a crease all round the car, lamps that roll over in the nose, vee-eight, leaf spring across the tail | about 280 | 1.38 t |
+| Jacquard | small open two-seater of 1963, aluminium over two round tubes, oval egg-crate mouth, wire wheels, wooden wheel, far too much vee-eight | about 235 | 1.0 t |
 | Drill | four-stroke motocross racer of 2026, twin alloy spars, bronze fork tubes, plastic in layers | about 150 | 113 kg |
 | Dupioni | red vee-twin sports machine of the nineties, trellis frame, silencers under the seat | about 165 | 200 kg |
 | Habotai | the same machine gone over again panel by panel, its frame rail in plain view | about 175 | 202 kg |
