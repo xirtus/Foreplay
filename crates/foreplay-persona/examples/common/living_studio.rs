@@ -616,7 +616,8 @@ fn strand(img: &mut [Vec3], hits: &[Hit], (w, h): (usize, usize), cam: &Camera, 
 /// sports top for women.
 pub fn sportswear(p: &Person) -> Vec<f32> {
     let k = p.rest_height() / 1.7;
-    let woman = p.recipe.sex < 0.5;
+    // Anyone with breast tissue gets the top too.
+    let woman = p.recipe.sex < 0.5 || p.recipe.hormones().estrogen > 0.4;
     p.body
         .rest_positions
         .iter()

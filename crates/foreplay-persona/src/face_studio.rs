@@ -171,6 +171,9 @@ pub struct Look {
     pub pitch: f32,
     pub zoom: f32,
     pub muscles: FaceMuscles,
+    /// Seconds into their own resting face, under `muscles`
+    /// ([`foreplay_people::RestingFace`]); `None` leaves the plain shape.
+    pub alive: Option<f32>,
     pub hair: bool,
     /// Finished light and shade, or quick for a face on the move.
     pub fine: bool,
@@ -185,6 +188,7 @@ impl Default for Look {
             pitch: 0.0,
             zoom: 1.0,
             muscles: FaceMuscles::default(),
+            alive: Some(0.0),
             hair: true,
             fine: false,
         }
@@ -323,7 +327,10 @@ impl FaceStudio {
         let (Some(sitter), Some(calm)) = (&self.sitter, &mut self.calm) else {
             return Err(FaceRigError::NoEyes);
         };
-        let m = &look.muscles;
+        let m = &match look.alive {
+            Some(t) => sitter.who.resting_face().under(&look.muscles, t),
+            None => look.muscles,
+        };
         let mut params = calm.params.clone();
         let mut mouth_rig = self.mouth.clone();
         let head = if *m == FaceMuscles::default() {

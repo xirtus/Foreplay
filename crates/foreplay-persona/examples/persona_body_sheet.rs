@@ -28,27 +28,6 @@ use raster::{Camera, Frame, Look, Mesh, write_ppm};
 const W: usize = 560;
 const H: usize = 1200;
 
-/// Above 0 where fitted sportswear covers the rest skin: shorts for all, a
-/// sports top for women.
-fn sportswear(p: &Person) -> Vec<f32> {
-    let k = p.rest_height() / 1.7;
-    // Anyone with breast tissue gets the top too.
-    let woman = p.recipe.sex < 0.5 || p.recipe.hormones().estrogen > 0.4;
-    p.body
-        .rest_positions
-        .iter()
-        .map(|q| {
-            let (x, y) = (q[0].abs() / k, q[1] / k);
-            let shorts = (y - 0.70).min(1.0 - y).min(0.30 - x);
-            // A tank top: scooped neckline, straps over the shoulders.
-            let neck = 1.335 + 0.1 * (x / 0.08).powi(4);
-            let armhole = 0.135 + 1.6 * (1.345 - y).max(0.0);
-            let top = (y - 1.085).min(neck - y).min(armhole - x);
-            if woman { shorts.max(top) } else { shorts }
-        })
-        .collect()
-}
-
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let out = std::path::Path::new(&a[1]);

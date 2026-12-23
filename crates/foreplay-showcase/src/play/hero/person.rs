@@ -9,7 +9,7 @@ use super::rig::{self, Globals, Pose, Proportions, Skeleton, HIPS, NJ, PARENT};
 use crate::play::people::GamePerson;
 use crate::play::DynDraw;
 use bevy_math::{Mat4, Quat, Vec3};
-use foreplay_people::Side;
+use foreplay_people::{FaceMuscles, Side};
 use foreplay_motion::body::{BodyDriver, BodyNames, BodyPose, GENNY};
 use foreplay_motion::skeleton::{Globals as MotionGlobals, Skeleton as MotionSkeleton};
 use foreplay_people::motion::curl_hand;
@@ -153,6 +153,7 @@ impl PersonBody {
             // The rig's first finger joint bends 1.35 rad in a fist.
             curl_hand(&mut spec, side, (pose.rot[finger].angle_between(Quat::IDENTITY) / 1.35).clamp(0.0, 1.0));
         }
+        self.body.live(&FaceMuscles::default(), t);
         match self.body.person.pose(&spec) {
             Ok(mut skin) => {
                 if let Some(s) = self.body.skin.as_mut() {

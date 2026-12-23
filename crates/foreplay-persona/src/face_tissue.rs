@@ -214,8 +214,10 @@ impl FaceTissue {
         }
         // Both halves of the lips part together. That opens the jaw enough.
         let lift = 0.5 * (m.levator_labii[0] + m.levator_labii[1]);
-        let part = (h.open + 2.4 * lift).min(0.85);
         let both = 0.5 * (smile[0] + smile[1]);
+        // The trace of a smile on a resting face shows no teeth.
+        let open = h.open * (4.0 * (both - crate::lip_seal::RESTING_SMILE)).clamp(0.0, 1.0);
+        let part = (open + 2.4 * lift).min(0.85);
         calm.jaw_open *= 1.0 - 0.8 * both.min(1.0) * part;
         let mut w = calm.mhr_weights();
         for (k, up) in calm.levator_palpebrae.into_iter().enumerate() {
