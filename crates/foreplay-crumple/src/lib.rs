@@ -15,9 +15,12 @@ pub(crate) mod outfit;
 pub mod rig;
 pub mod shape;
 pub mod solver;
+pub mod tailor;
 pub mod trace;
 pub mod vehicle;
 pub(crate) mod wedge;
+pub(crate) mod chassis;
+pub(crate) mod hardtop;
 pub(crate) mod works;
 
 macro_rules! garage {
@@ -52,6 +55,12 @@ garage! {
     hopsack
     flannel
     muslin
+    damask
+    denim
+    gingham
+    paisley
+    velvet
+    charmeuse
 }
 
 /// One vehicle with its gear part way out: `k` = 0 stowed, 1 at work.

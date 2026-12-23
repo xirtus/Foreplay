@@ -17,7 +17,7 @@
 //! the tent, the open front faces +Z, Y is up.
 
 use crate::building_model::{BuildingModel, Storey, Stuff};
-use crate::handmade_kit::{Rng, cord, cushion, hang, noise2, pole, rug, slab, stone, v2, v3, vessel};
+use crate::handmade_kit::{Rng, cord, cushion, hang, log, noise2, pole, rug, slab, stone, v2, v3, vessel};
 use crate::landmark_set::{Landmark, built};
 use bevy_math::{DMat3, DVec3};
 use std::f64::consts::{PI, TAU};
@@ -218,10 +218,30 @@ pub fn tent_on(s: &TentSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
     let roof = Roof { xs, zs, y };
 
     // poles
-    m.tint = 1.0;
+    // poles of rough desert wood: crooked, tapering, knotted, with patches of bark left on; a
+    // wooden cap where each pushes the cloth up, and a wrapping of rope below it
     for &(px, pz, top) in &poles {
-        m.once(pole(v3(px, gy(px, pz) - 0.12, pz), v3(px, top, pz), 0.035, rng.seed()), Stuff::Timber);
+        let foot = gy(px, pz) - 0.12;
+        let len = top - foot - 0.06;
+        m.tint = 2.0;
+        let id = m.shape(log(len, rng.span(0.045, 0.055), rng.span(0.032, 0.04), rng.span(0.02, 0.05), rng.seed()), Stuff::Bark);
+        let lean = DMat3::from_rotation_y(rng.span(0.0, std::f64::consts::TAU)) * DMat3::from_rotation_x(rng.pm(0.03));
+        m.place(id, v3(px, foot, pz), lean * DMat3::from_rotation_z(std::f64::consts::FRAC_PI_2), DVec3::ONE);
+        // the cap: a short rounded block across the pole head
+        m.tint = 1.0;
+        m.once(crate::building_trim::soft_box(v3(px - 0.11, top - 0.07, pz - 0.045), v3(px + 0.11, top, pz + 0.045), 0.025), Stuff::Timber);
+        // a lashing of rope round the head
+        m.tint = 7.0;
+        for k in 0..5 {
+            let y = top - 0.12 - 0.022 * k as f64;
+            let ring: Vec<DVec3> = (0..=10).map(|q| {
+                let a = std::f64::consts::TAU * q as f64 / 10.0;
+                v3(px + a.cos() * 0.044, y + 0.006 * a.sin(), pz + a.sin() * 0.044)
+            }).collect();
+            m.once(cord(&ring, 0.008), Stuff::Rope);
+        }
     }
+    m.tint = 1.0;
 
     // ----- the roof: one piece per strip, sewn edge to edge; tension bands across
     m.bears = false;
@@ -230,12 +250,14 @@ pub fn tent_on(s: &TentSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
     let strips = (s.depth / s.strip).ceil() as usize;
     for k in 0..strips {
         let (z0, z1) = (-hd + s.strip * k as f64, (-hd + s.strip * (k + 1) as f64).min(hd));
-        let rows: Vec<Vec<DVec3>> = (0..=3)
-            .map(|a| {
-                let z = z0 + (z1 - z0) * a as f64 / 3.0;
-                (0..=nx)
-                    .map(|j| {
-                        let x = roof.xs[j];
+        // rows run along the warp (x) and columns across the strip (z), so the
+        // slab's UV is metres with u across the strip and v along the warp
+        let rows: Vec<Vec<DVec3>> = (0..=nx)
+            .map(|j| {
+                let x = roof.xs[j];
+                (0..=3)
+                    .map(|a| {
+                        let z = z0 + (z1 - z0) * a as f64 / 3.0;
                         v3(x, roof.at(x, z) + cloth * 0.5, z)
                     })
                     .collect()
@@ -306,7 +328,7 @@ pub fn tent_on(s: &TentSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
                     .collect()
             })
             .collect();
-        m.once(slab(&rows, 0.005), Stuff::Cloth);
+        m.once(slab(&warp(rows), 0.005), Stuff::Cloth);
     };
     let back: Vec<DVec3> = (0..=nx).map(|j| v3(roof.xs[j], 0.0, -hd + 0.03)).collect();
     wall(&mut m, &mut rng, &back);
@@ -327,6 +349,14 @@ pub fn tent_on(s: &TentSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
         height: s.middle,
     });
     Ok(m)
+}
+
+/// Swap a cloth grid's rows and columns. The wall cloth and curtain strips run
+/// sideways (warp horizontal), so after this the slab's UV is metres with u
+/// across the strip (down the cloth) and v along the warp.
+fn warp(rows: Vec<Vec<DVec3>>) -> Vec<Vec<DVec3>> {
+    let n = rows.first().map_or(0, Vec::len);
+    (0..n).map(|j| rows.iter().map(|r| r[j]).collect()).collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -351,7 +381,7 @@ fn furnish(m: &mut BuildingModel, rng: &mut Rng, s: &TentSpec, roof: &Roof, mid_
                 .collect()
         })
         .collect();
-    m.once(slab(&rows, 0.005), Stuff::Cloth);
+    m.once(slab(&warp(rows), 0.005), Stuff::Cloth);
 
     // rugs over the sand, the best on the guest side
     let lay = |x: f64, z: f64| ground(x, z);

@@ -94,6 +94,7 @@ fn odd(car: &str) -> &'static [(&'static [&'static str], Way, f32)] {
                 ]
             }
         }
+        "charmeuse" => const { &[(&["front door ~"], Way::Blade, 1.05)] },
         _ => &[],
     }
 }
