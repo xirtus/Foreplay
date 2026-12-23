@@ -765,6 +765,7 @@ impl PersonRecipe {
             body_fat: b.body_fat,
             muscle: b.muscle,
             measured: 0.0,
+            sculpt: 0.0,
             body: b.shape,
             layers: b.layers,
             ..self

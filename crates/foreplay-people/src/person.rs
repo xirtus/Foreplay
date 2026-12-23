@@ -5,6 +5,7 @@
 //! [`PersonRecipe`] -> [`Person`]: a realistic, rigged, posable human.
 
 use crate::basis::{Basis, SparseBlock};
+use crate::body_form;
 use crate::body_frame::{keep_frame, soft_nape, straight_front};
 use crate::body_layers::BodyLayers;
 use crate::body_shape::{BodyArea, BodyShape, BodyTape, sub};
@@ -61,6 +62,10 @@ pub struct PersonRecipe {
     /// this height and weight measure (1 = all the way). Off for the named
     /// builds, which are drawn on the scan body, and without a `mass_kg`.
     pub measured: f32,
+    /// How much of the sculpted form the body has: real breasts, chest
+    /// muscles, collarbones and back instead of the scans' blurred ones
+    /// (0 = none, 1 = all).
+    pub sculpt: f32,
     /// Sliders per body area, on top of the height and mass above (the mass
     /// changes with them; [`Person::mass_kg`] is the result).
     pub body: BodyShape,
@@ -88,6 +93,7 @@ impl Default for PersonRecipe {
             head_size: 1.0,
             scan_face: 0.0,
             measured: 1.0,
+            sculpt: 1.0,
             body: BodyShape::SCAN,
             layers: BodyLayers::NONE,
             hormones: None,
@@ -164,6 +170,7 @@ impl PersonRecipe {
             head_size: 1.0,
             scan_face: 0.0,
             measured: 1.0,
+            sculpt: 1.0,
             body: BodyShape::SCAN,
             layers: BodyLayers::NONE,
             hormones: None,
@@ -533,8 +540,11 @@ impl Person {
             None => (BodyShape::SCAN, 1.0),
         };
         let l = &recipe.layers;
+        let sculpt = recipe.sculpt.clamp(0.0, 1.0);
+        let scale = recipe.height_m / crate::body_shape::MEAN_HEIGHT;
         let settle = |pos: &mut [[f32; 3]], joints: &mut [[f32; 3]], thinner: f32| {
-            keep_frame(pos, joints, recipe.height_m, recipe.sex);
+            keep_frame(pos, joints, recipe.height_m, recipe.sex, 1.0 - sculpt);
+            body_form::apply(pos, joints, recipe.sex, sculpt, scale);
             crate::body_build::apply(pos, joints, recipe.sex, l.brawn, l.flesh - thinner);
             mesh_volume(pos, &basis.triangles)
         };
@@ -580,14 +590,19 @@ impl Person {
         if !plain || match_mass.is_some() || finish.is_some() {
             // The bust goes on last: its chest wall is its own surface.
             let mut trunk = recipe.body;
-            let scale = recipe.height_m / crate::body_shape::MEAN_HEIGHT;
             let [bigger, higher] = [BodyArea::Bust, BodyArea::BustLift].map(|a| {
                 trunk.set(a, 0.0);
                 0.01 * a.step_cm() * recipe.body.get(a) * scale
             });
             // Men get breasts only as far as the slider asks for them.
             let breasts = (1.0 - recipe.sex).max(bigger / (0.02 * scale)).min(1.0);
-            if recipe.measured > 0.0 && match_mass.is_some() {
+            if sculpt > 0.0 && match_mass.is_some() {
+                real.apply(&mut pos, &mut joints);
+                trunk.apply(&mut pos, &mut joints);
+                recipe.layers.apply(&mut pos, &mut joints);
+                let own = 1.0 - recipe.sex.clamp(0.0, 1.0);
+                body_form::resize_breasts(&mut pos, own, bigger, higher, scale);
+            } else if recipe.measured > 0.0 && match_mass.is_some() {
                 // Straighten the average body and shape its breasts first,
                 // so that each slider on top moves its own measurement alone.
                 real.apply(&mut pos, &mut joints);

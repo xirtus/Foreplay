@@ -23,8 +23,15 @@ fn lost(ribs_cm: f32, height: f32, sex: f32) -> f32 {
     ((from - share) / span).clamp(0.0, 1.2)
 }
 
-/// Gives a thin body its bones back, and a man his straight front.
-pub(crate) fn keep_frame(skin: &mut [[f32; 3]], joints: &mut [[f32; 3]], height: f32, sex: f32) {
+/// Gives a thin body its bones back. `blurred` is how much of the scans' own
+/// elbows, knees, wrists and ankles is left, which are thinner than real.
+pub(crate) fn keep_frame(
+    skin: &mut [[f32; 3]],
+    joints: &mut [[f32; 3]],
+    height: f32,
+    sex: f32,
+    blurred: f32,
+) {
     let sex = sex.clamp(0.0, 1.0);
     let tape = BodyTape::measure(skin, joints);
     let u = lost(tape.cm(BodyArea::Ribcage), height, sex);
@@ -34,13 +41,13 @@ pub(crate) fn keep_frame(skin: &mut [[f32; 3]], joints: &mut [[f32; 3]], height:
         bones.set_bone(Bone::RibcageWidth, (0.5 + 1.3 * sex) * u);
     }
     if u > 0.0 || sex > 0.0 {
-        bones.set_bone(Bone::Elbows, (1.0 + sex) * u + 1.2 * sex);
-        bones.set_bone(Bone::Knees, (1.2 + 0.8 * sex) * u + 0.6 * sex);
+        bones.set_bone(Bone::Elbows, (1.0 + sex) * u + 1.2 * sex * blurred);
+        bones.set_bone(Bone::Knees, (1.2 + 0.8 * sex) * u + 0.6 * sex * blurred);
     }
     // The scans' wrists are 0.8 to 1.5 cm thinner around than those of the
     // adults in the ANSUR II survey, women's ankles 1.2 cm.
-    bones.set_bone(Bone::Wrists, 1.0 + 0.6 * sex);
-    bones.set_bone(Bone::Ankles, 0.6 * (1.0 - sex));
+    bones.set_bone(Bone::Wrists, (1.0 + 0.6 * sex) * blurred);
+    bones.set_bone(Bone::Ankles, 0.6 * (1.0 - sex) * blurred);
     bones.apply(skin, joints);
     // Far past the scans, very heavy backs fold into a hard shelf over the
     // hips, and very thin chests pull into a pit at the armpit.

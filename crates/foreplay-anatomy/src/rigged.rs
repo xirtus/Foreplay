@@ -374,7 +374,10 @@ pub struct GennyBody {
 
 /// The rest skin gives the scan back with half-lowered arms. Raised arms
 /// would shear it into lumps at the shoulder and a bag under the arm, so on
-/// the way up it goes over to a skin that is smooth in the T-pose.
+/// the way up it goes over to a skin that is smooth in the T-pose. Hanging
+/// arms would shrink the chest and back beside the armpit, because blending
+/// from the T-pose adds up over the whole quarter turn; on the way down it
+/// goes over to the skin that a blend from the scan's own pose gives.
 #[derive(Clone, Debug, Default)]
 pub struct ArmRaise {
     /// The upper arm, and the bone of the rib cage it is judged against.
@@ -386,16 +389,30 @@ pub struct ArmRaise {
     pub from: f32,
     /// Vertex and move (Genny rest space) with the arm level or higher.
     pub moves: Vec<(u32, [f32; 3])>,
+    /// The same with the arm hanging straight down.
+    pub lowers: Vec<(u32, [f32; 3])>,
 }
 
 impl ArmRaise {
     /// 0 with the arm as low as in the scan or lower, 1 from level upwards.
     pub fn share(&self, mats: &[Affine]) -> f32 {
-        let (Some(arm), Some(chest)) = (mats.get(self.humerus as usize), mats.get(self.chest as usize)) else { return 0.0 };
-        // The arm's direction against the chest's own up.
-        let lift: f32 = (0..3).map(|r| self.side * arm[r][0] * chest[r][1]).sum();
-        let t = ((lift - self.from) / (-self.from).max(1e-3)).clamp(0.0, 1.0);
+        let t = ((self.lift(mats) - self.from) / (-self.from).max(1e-3)).clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
+    }
+
+    /// 0 with the arm as high as in the scan or higher, 1 straight down.
+    pub fn lowered(&self, mats: &[Affine]) -> f32 {
+        let angle = |sine: f32| sine.clamp(-1.0, 1.0).asin();
+        let from = angle(self.from);
+        ((from - angle(self.lift(mats))) / (from + std::f32::consts::FRAC_PI_2).max(1e-3)).clamp(0.0, 1.0)
+    }
+
+    /// The arm's direction against the chest's own up: -1 down, 1 up.
+    fn lift(&self, mats: &[Affine]) -> f32 {
+        let (Some(arm), Some(chest)) = (mats.get(self.humerus as usize), mats.get(self.chest as usize)) else {
+            return self.from;
+        };
+        (0..3).map(|r| self.side * arm[r][0] * chest[r][1]).sum()
     }
 }
 
@@ -519,6 +536,7 @@ impl GennyBody {
                 side: if k == 0 { 1.0 } else { -1.0 },
                 from: along[1],
                 moves: Vec::new(),
+                lowers: Vec::new(),
             };
         }
         let heads = [bone_head_tail(asset, "humerus.L")?.0, bone_head_tail(asset, "humerus.R")?.0];
@@ -527,11 +545,18 @@ impl GennyBody {
         // armpits keep their real shape near the poses people stand in
         // (blending into the T-pose instead makes lowered shoulders slump).
         let back: Vec<_> = joint_info.iter().map(|j| j.map(|(_, map)| map.inverse())).collect();
+        // An arm along X turned a quarter down, left or right.
+        let quarter = |left: bool| {
+            let s = if left { 1.0 } else { -1.0 };
+            [[0.0, s, 0.0], [-s, 0.0, 0.0], [0.0, 0.0, 1.0]]
+        };
         for (vi, p) in m.positions.iter().enumerate() {
             let mut q = [0.0f32; 3];
             let mut blend = [[0.0f32; 3]; 3];
             let mut offset = [0.0f32; 3];
             let mut wsum = 0.0;
+            // Both again with the arm turned straight down.
+            let (mut hang, mut hang_blend, mut hang_offset) = ([0.0f32; 3], [[0.0f32; 3]; 3], [0.0f32; 3]);
             // Weight held above the elbow, and the arm it belongs to.
             let (mut upper, mut arm) = (0.0f32, [0.0f32; 2]);
             let mut per_bone: Vec<(u32, f32)> = Vec::with_capacity(8);
@@ -548,7 +573,18 @@ impl GennyBody {
                     }
                     offset = add(offset, scale(*o, w));
                 }
-                q = add(q, scale(map.apply(*p), w));
+                let at = map.apply(*p);
+                q = add(q, scale(at, w));
+                let (turn, pivot) = match mhr_joint_to_genny(&m.joints[ji].name).map(|x| x.1) {
+                    Some(Segment::UpperArm(l) | Segment::Forearm(l) | Segment::Hand(l)) => (quarter(l), heads[usize::from(!l)]),
+                    _ => (ident, [0.0; 3]),
+                };
+                let shift = sub(pivot, mat_vec(&turn, pivot));
+                hang = add(hang, scale(add(mat_vec(&turn, at), shift), w));
+                for r in 0..3 {
+                    hang_blend[r] = add(hang_blend[r], scale(turn[r], w));
+                }
+                hang_offset = add(hang_offset, scale(shift, w));
                 wsum += w;
                 match mhr_joint_to_genny(&m.joints[ji].name).map(|x| x.1) {
                     Some(Segment::Forearm(_) | Segment::Hand(_)) => {}
@@ -579,6 +615,14 @@ impl GennyBody {
                     if arm[side] > 0.0 && dot(to, to) > 1e-10 {
                         out.arm_raise[side].moves.push((vi as u32, to));
                     }
+                    if arm[side] > 0.0
+                        && let Some(low) = solve3(&hang_blend, sub(hang, hang_offset))
+                    {
+                        let to = sub(low, x);
+                        if dot(to, to) > 1e-10 {
+                            out.arm_raise[side].lowers.push((vi as u32, to));
+                        }
+                    }
                     q = x;
                 }
             }
@@ -601,11 +645,12 @@ impl GennyBody {
     /// Fits a rest skin to how high `mats` hold the arms; call before blending.
     pub fn raise_arms(&self, rest: &mut [[f32; 3]], mats: &[Affine]) {
         for arm in &self.arm_raise {
-            let t = arm.share(mats);
-            if t > 0.0 {
-                for (v, d) in &arm.moves {
-                    let p = &mut rest[*v as usize];
-                    *p = add(*p, scale(*d, t));
+            for (t, moves) in [(arm.share(mats), &arm.moves), (arm.lowered(mats), &arm.lowers)] {
+                if t > 0.0 {
+                    for (v, d) in moves {
+                        let p = &mut rest[*v as usize];
+                        *p = add(*p, scale(*d, t));
+                    }
                 }
             }
         }

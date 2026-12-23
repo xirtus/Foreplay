@@ -53,6 +53,7 @@
 pub mod basis;
 mod body_build;
 pub mod body_fit;
+mod body_form;
 mod body_frame;
 pub mod body_layers;
 pub mod body_shape;
