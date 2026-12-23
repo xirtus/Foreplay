@@ -31,6 +31,8 @@ pelvis and rear): [reference-body-views.html](reference-body-views.html). Curren
 and silhouette IoUs: [body-baseline.md](body-baseline.md).
 `bash scripts/people/render_body_views.sh` rebuilds the 48 PNGs, the gallery and its Quick Look snapshot.
 
+**Current handoff (2026-12-23):** accepted state, remaining vulva defects, and the
+separate Claude body/face lane are in [genny-fidelity-handoff.md](genny-fidelity-handoff.md).
 
 People in these pictures come with their own skin, eyes, brows and hair; `grid=1` draws a plain grey mannequin
 instead, for judging shape, and `hair=0` leaves the hair out.
