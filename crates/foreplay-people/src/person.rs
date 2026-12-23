@@ -424,7 +424,7 @@ impl Person {
     /// Build a person from a recipe (about 10-30 ms).
     pub fn new(recipe: &PersonRecipe) -> Result<Self, PersonError> {
         let (body_c, _) = recipe.coefficients();
-        Self::build(recipe, body_c, recipe.mass_kg, None, None)
+        Self::build(recipe, body_c, recipe.mass_kg, None, None, true)
     }
 
     /// A person with this exact scanned face (up to
@@ -435,7 +435,7 @@ impl Person {
     /// If the anatomy fit fails.
     pub fn with_scan_face(recipe: &PersonRecipe, face: &[f32]) -> Result<Self, PersonError> {
         let (body_c, _) = recipe.coefficients();
-        Self::build(recipe, body_c, recipe.mass_kg, Some(face), None)
+        Self::build(recipe, body_c, recipe.mass_kg, Some(face), None, true)
     }
 
     /// A person with explicit body shape coefficients (for example from a
@@ -448,7 +448,16 @@ impl Person {
         recipe: &PersonRecipe,
         body: [f32; BODY_COMPONENTS],
     ) -> Result<Self, PersonError> {
-        Self::build(recipe, body, None, None, None)
+        Self::build(recipe, body, None, None, None, true)
+    }
+
+    /// As [`Person::from_body_coefficients`] for a body measured off a model:
+    /// its calves are already the model's own.
+    pub(crate) fn from_measured(
+        recipe: &PersonRecipe,
+        body: [f32; BODY_COMPONENTS],
+    ) -> Result<Self, PersonError> {
+        Self::build(recipe, body, None, None, None, false)
     }
 
     /// [`Person::new`] with a last pass over the finished body before the
@@ -465,7 +474,7 @@ impl Person {
         finish: &dyn Fn(&mut [[f32; 3]], &[[f32; 3]]),
     ) -> Result<Self, PersonError> {
         let (body_c, _) = recipe.coefficients();
-        Self::build(recipe, body_c, recipe.mass_kg, face, Some(finish))
+        Self::build(recipe, body_c, recipe.mass_kg, face, Some(finish), true)
     }
 
     /// As [`Person::from_body_coefficients`], with this exact scanned face.
@@ -477,7 +486,7 @@ impl Person {
         body: [f32; BODY_COMPONENTS],
         face: &[f32],
     ) -> Result<Self, PersonError> {
-        Self::build(recipe, body, None, Some(face), None)
+        Self::build(recipe, body, None, Some(face), None, true)
     }
 
     fn build(
@@ -486,6 +495,7 @@ impl Person {
         match_mass: Option<f32>,
         face: Option<&[f32]>,
         finish: Option<&dyn Fn(&mut [[f32; 3]], &[[f32; 3]])>,
+        calves: bool,
     ) -> Result<Self, PersonError> {
         let basis = Basis::builtin();
         let (_, mut head_c) = recipe.coefficients();
@@ -621,6 +631,10 @@ impl Person {
                 vol = settle(&mut pos, &mut joints, 0.0);
             }
         }
+        let shape_calves = |pos: &mut [[f32; 3]], joints: &[[f32; 3]]| {
+            let size = crate::calves::strength(recipe).map(|c| c * sculpt);
+            crate::calves::apply(pos, joints, size);
+        };
         let plain = recipe.body.is_scan() && recipe.layers.is_none();
         if !plain || match_mass.is_some() || finish.is_some() {
             // The bust goes on last: its chest wall is its own surface.
@@ -645,6 +659,9 @@ impl Person {
                 soft_nape(&mut pos);
                 free_breasts(&mut pos, breasts, bigger, higher);
             }
+            if calves {
+                shape_calves(&mut pos, &joints);
+            }
             if let Some(f) = finish {
                 f(&mut pos, &joints);
             }
@@ -652,6 +669,9 @@ impl Person {
         } else {
             // Every body gets its navel, even with nothing else changed.
             recipe.body.apply(&mut pos, &mut joints);
+            if calves {
+                shape_calves(&mut pos, &joints);
+            }
         }
         let tape = BodyTape::measure(&pos, &joints);
         let rig = RiggedMesh {

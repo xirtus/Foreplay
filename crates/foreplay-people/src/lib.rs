@@ -58,6 +58,7 @@ mod body_frame;
 pub mod body_layers;
 pub mod body_shape;
 pub mod body_wrap;
+mod calves;
 pub mod body_types;
 mod breast;
 pub mod extremities;

@@ -6,7 +6,7 @@
 //! face: height, mass, fat, muscle and [`BodyShape`] sliders.
 //! The values are ours, set by eye and tape on our own bodies.
 
-use crate::body_layers::{BodyLayers, FatPad as F, Muscle as M};
+use crate::body_layers::{BodyLayers, Bone as B, FatPad as F, Muscle as M};
 use crate::body_shape::{BodyArea as A, BodyShape};
 use crate::person::PersonRecipe;
 
@@ -57,6 +57,13 @@ const fn flesh(b: BodyType, muscles: &[(M, f32)], fat: &[(F, f32)], tone: f32) -
         layers: BodyLayers::of(muscles, fat, tone),
         ..b
     }
+}
+
+/// Hips carried further forward under the ribs, centimetres.
+const fn hips_forward(b: BodyType, cm: f32) -> BodyType {
+    let mut layers = b.layers;
+    layers.bones[B::PelvisForward as usize] = cm;
+    BodyType { layers, ..b }
 }
 
 /// Women first, then men; roughly slim to heavy. For old and young adults put
@@ -119,36 +126,39 @@ pub const BODY_TYPES: [BodyType; 32] = [
             (A::Bust, -0.3),
         ],
     ),
-    bulk(
-        flesh(
-            build(
-                "Runway",
-                0.0,
-                [1.75, 43.0, 0.13, 0.9],
-                &[
-                    (A::Waist, -0.5),
-                    (A::Belly, -1.2),
-                    (A::Ribcage, 0.3),
-                    (A::Hips, 0.9),
-                    (A::Thighs, 1.5),
-                    (A::Bust, -0.4),
-                    (A::LegLength, 1.4),
-                    (A::ShoulderWidth, -1.1),
-                    (A::ShoulderSlope, -1.6),
-                    (A::Neck, -0.8),
-                    (A::UpperArms, 0.6),
-                    (A::Forearms, -0.8),
-                    (A::Calves, 0.5),
-                    (A::Buttocks, 1.6),
-                    (A::BustLift, 1.0),
-                ],
+    hips_forward(
+        bulk(
+            flesh(
+                build(
+                    "Runway",
+                    0.0,
+                    [1.75, 43.0, 0.13, 0.9],
+                    &[
+                        (A::Waist, -0.5),
+                        (A::Belly, -1.2),
+                        (A::Ribcage, 0.3),
+                        (A::Hips, 0.9),
+                        (A::Thighs, 1.5),
+                        (A::Bust, -0.4),
+                        (A::LegLength, 1.4),
+                        (A::ShoulderWidth, -1.1),
+                        (A::ShoulderSlope, -1.6),
+                        (A::Neck, -0.8),
+                        (A::UpperArms, 0.6),
+                        (A::Forearms, -0.8),
+                        (A::Calves, 0.5),
+                        (A::Buttocks, 1.6),
+                        (A::BustLift, 1.0),
+                    ],
+                ),
+                &[(M::Calves, 1.6)],
+                &[],
+                0.4,
             ),
-            &[],
-            &[],
-            0.4,
+            -0.4,
+            -0.8,
         ),
-        -0.4,
-        -0.8,
+        3.5,
     ),
     bulk(
         flesh(
