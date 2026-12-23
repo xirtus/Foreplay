@@ -7,10 +7,13 @@
 //! heavy and runs along the ground. Pressure is solved with a multigrid cycle.
 
 use bevy_math::{Quat, UVec3, Vec3};
+use foreplay_ground::{Air, BLOW_WGSL};
 use foreplay_veil::Volume;
 
 /// Sources one step can take.
 pub const MOST_SOURCES: usize = 64;
+/// Blobs of the engine's wind one box can feel, the strongest first.
+pub const MOST_BLOBS: usize = 64;
 /// Puffs one step can take.
 pub const MOST_PUFFS: usize = 16384;
 const BRICK: u32 = 8;
@@ -266,6 +269,7 @@ pub struct Gas {
     /// Wind in m/s at `wind_height` metres; slower below, stronger above.
     pub wind: Vec3,
     pub wind_height: f32,
+    blobs: Vec<foreplay_ground::Puff>,
     /// Rounds of the pressure solver; 1 is enough for fire, 2 for hard blasts between walls.
     pub cycles: u32,
     levels: Vec<Level>,
@@ -313,7 +317,7 @@ impl Gas {
         let buffer = |label, size, usage| dev.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
         let sets = levels.len() as u64 * 2;
         let params = buffer("flame numbers", STRIDE * sets, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
-        let sources = buffer("flame sources", (MOST_SOURCES * size_of::<RawSource>()) as u64, store);
+        let sources = buffer("flame sources", ((MOST_SOURCES + MOST_BLOBS) * size_of::<RawSource>()) as u64, store);
         let solid = buffer("flame walls", u64::from((n.x * n.y * n.z).div_ceil(32)) * 4, store);
         let bricks = buffer("flame bricks", many * 16, store);
         let lists = buffer("flame lists", (2 + many * 2) * 4, store);
@@ -407,7 +411,7 @@ impl Gas {
             }
         });
 
-        let module = dev.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("flame"), source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/gas.wgsl").into()) });
+        let module = dev.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("flame"), source: wgpu::ShaderSource::Wgsl(format!("{}\n{BLOW_WGSL}", include_str!("../shaders/gas.wgsl")).into()) });
         let lay = dev.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("flame"),
             bind_group_layouts: &[Some(&common_layout), Some(&maps_layout)],
@@ -441,7 +445,7 @@ impl Gas {
             refine0: line("refine0"),
             project: line("project"),
         };
-        Self { room, nature: Nature::default(), wind: Vec3::ZERO, wind_height: 10.0, cycles: 1, levels, steps: 0, time: 0.0, params, sources, solid, put, puffs, sums, lists, bricks, args, pressure, rhs, kind, common, put_group, args_group, turns, lines, vel, gas, pushed }
+        Self { room, nature: Nature::default(), wind: Vec3::ZERO, wind_height: 10.0, blobs: Vec::new(), cycles: 1, levels, steps: 0, time: 0.0, params, sources, solid, put, puffs, sums, lists, bricks, args, pressure, rhs, kind, common, put_group, args_group, turns, lines, vel, gas, pushed }
     }
 
     #[must_use]
@@ -482,6 +486,25 @@ impl Gas {
         queue.write_buffer(&self.solid, 0, bytemuck::cast_slice(&bits));
     }
 
+    /// Takes over the engine's wind, with its gusts, whirls and blast fronts, until it is called
+    /// again. Wind made by a fire inside this box ([`crate::draft`]) is left out: that fire is already
+    /// in the gas. [`Air::blocks`] are not looked at, because the gas goes round its own walls.
+    pub fn feel(&mut self, air: &Air) {
+        let r = self.room;
+        let high = r.origin + r.cells.as_vec3() * r.cell;
+        let mid = (r.origin + high) * 0.5;
+        let [x, z] = air.wind.velocity;
+        // the push goes with the square of the speed
+        let gust = foreplay_ground::gust([mid.x, mid.z], air.wind.drift, air.wind.gusts, 0.0).sqrt();
+        self.wind = Vec3::new(x * gust, 0.0, z * gust);
+        self.blobs = air.near(r.origin.to_array(), high.to_array(), usize::MAX);
+        self.blobs.retain(|b| {
+            let at = Vec3::from(b.at);
+            b.front < crate::draft::OWN || at.cmplt(r.origin).any() || at.cmpgt(high).any()
+        });
+        self.blobs.truncate(MOST_BLOBS);
+    }
+
     /// Moves the air on by `dt` seconds (at most about 1/30) and hands the work to the card.
     pub fn step(&mut self, dev: &wgpu::Device, queue: &wgpu::Queue, dt: f32, sources: &[Source], puffs: &[Puff]) {
         self.steps += 1;
@@ -500,6 +523,9 @@ impl Gas {
             .collect();
         if !raw.is_empty() {
             queue.write_buffer(&self.sources, 0, bytemuck::cast_slice(&raw));
+        }
+        if !self.blobs.is_empty() {
+            queue.write_buffer(&self.sources, (MOST_SOURCES * size_of::<RawSource>()) as u64, bytemuck::cast_slice(&self.blobs));
         }
         let small: Vec<RawPuff> = puffs
             .iter()
@@ -520,7 +546,7 @@ impl Gas {
                     wind: [w.x, self.wind_height, w.z, dt],
                     burn: [a.burn, a.soot, a.soot_burns, a.heat],
                     cool: [a.glow_loss, a.mixing_loss, a.gravity, a.drag],
-                    stir: [a.swirl, a.stir, a.stir_cells, 0.0],
+                    stir: [a.swirl, a.stir, a.stir_cells, self.blobs.len() as f32],
                     level: l.n.extend(l.start).to_array(),
                     more: [self.levels.get(i + 1).map_or(0, |l| l.start), colour, raw.len() as u32, u32::from(r.floor) | u32::from(!small.is_empty()) << 1],
                 };

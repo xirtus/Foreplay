@@ -48,6 +48,31 @@ fn breath_is_hottest_in_the_middle_and_ends() {
 }
 
 #[test]
+fn blasts_and_breath_move_the_shared_air() {
+    use foreplay_ground::Air;
+    let b = Blast::new(Vec3::Y, 10.0, Some(0.0), 1);
+    let mut air = Air { puffs: b.draft().to_vec(), ..Air::default() };
+    let place = [40.0, 1.0, 0.0];
+    let mut most = (0.0f32, 0.0);
+    for i in 0..600 {
+        let v = air.at(place)[0];
+        if v > most.0 {
+            most = (v, i as f32 * 1e-3);
+        }
+        air.step(1e-3);
+    }
+    // it comes when the pressure wave does, about as hard as the wave says
+    let hit = b.hit(Vec3::from(place));
+    assert!((most.1 - hit.arrival).abs() < 0.05, "{most:?} {hit:?}");
+    assert!((20.0..120.0).contains(&most.0), "{most:?}");
+    let jet = Breath { mouth: Vec3::ZERO, towards: Vec3::X, reach: 40.0, mouth_radius: 1.0, open: 1.0 };
+    let whole = jet.draft(0.0, 1.0).len();
+    let cut: usize = (0..60).map(|i| jet.draft(i as f32 / 60.0, (i + 1) as f32 / 60.0).len()).sum();
+    assert!(whole >= 8 && cut >= whole && cut < 16, "{whole} {cut}");
+    assert!(crate::draft::fire(Vec3::ZERO, 1.0, 6000.0).wind([1.0, 1.0, 0.0])[0] < 0.0, "a fire draws air in");
+}
+
+#[test]
 fn steel_heats_as_the_fire_rules_say() {
     // a bare section of 200 1/m in the standard fire is past 700 °C after a quarter of an hour
     let mut m = Member::new(200.0);
@@ -229,6 +254,27 @@ mod on_the_card {
         eprintln!("heat at 1, 3, 6 m: {} {} {}", hot(5), hot(15), hot(30));
         assert!(hot(5) > 0.7 && hot(5) < 2.2 && hot(15) > 0.3);
         assert!(now.iter().any(|q| q[1] > 0.05), "no soot");
+    }
+
+    #[test]
+    fn a_gust_carries_smoke_off() {
+        let Some((dev, queue)) = card() else { return eprintln!("no graphics card, not checked") };
+        let middle = |air: &foreplay_ground::Air| {
+            let mut gas = Gas::new(&dev, room());
+            let puffs = [Puff { at: Vec3::Y * 4.0, radius: 0.6, dust: 0.05, ..Puff::default() }];
+            for i in 0..30 {
+                gas.feel(air);
+                gas.step(&dev, &queue, 1.0 / 60.0, &[], if i == 0 { &puffs } else { &[] });
+            }
+            let t = texels(&dev, &queue, gas.volume().gas);
+            t.iter().enumerate().map(|(i, q)| q[3] * (i % 32) as f32 * 0.2).sum::<f32>() / t.iter().map(|q| q[3]).sum::<f32>()
+        };
+        let mut air = foreplay_ground::Air::default();
+        let still = middle(&air);
+        air.puffs.push(foreplay_ground::Puff::gust([0.0, 4.0, 0.0], 1.5, [4.0, 0.0, 0.0]));
+        let blown = middle(&air);
+        eprintln!("a gust of 4 m/s took it {} m in half a second", blown - still);
+        assert!((0.5..2.1).contains(&(blown - still)), "{still} {blown}");
     }
 
     #[test]

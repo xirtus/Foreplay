@@ -45,6 +45,21 @@ crates/foreplay-flame/web/build.sh          # the same scenes live in a browser
 Scenes: `petrol`, `fire`, `breath`, `collapse`. The tower in `collapse` is a plain block that sinks
 into its own dust; real buildings are `foreplay-hometown`'s work.
 
+## Wind
+
+One wind blows through everything: `foreplay_ground::Air` (guide: `docs/design/air.md`).
+
+```rust
+air.puffs.extend(blast.draft());           // once, when it goes off
+air.puffs.extend(breath.draft(t, t + dt)); // every step
+air.puffs.push(draft::fire(at, 2.0, 25_000.0)); // once, for a fire that stays
+air.step(dt);
+gas.feel(&air);                            // gusts, whirls and other fires' blasts
+```
+
+People, cloth and leaves feel fires and blasts through `air`, and a tornado turns an open fire into
+a fire whirl. A box leaves out the wind of its own fires, which it has already.
+
 ## Speed
 
 Milliseconds a frame at 1280x720, averaged over 90 frames, on the Apple graphics card of a GitHub
@@ -53,15 +68,16 @@ in a Mac of your own). Gas and fire are drawn at half width and height, then enl
 
 | Scene | Cells across | Gas | Picture with its light | Together |
 |---|---|---|---|---|
-| petrol explosion | 64 | 6.0 | 10.3 | 16.3 |
-| petrol explosion | 96 | 11.1 | 14.4 | 25.5 |
-| petrol explosion | 128 | 16.9 | 22.1 | 39.0 |
-| fire breath | 64 | 6.8 | 29.0 | 35.9 |
-| fire breath | 128 | 8.1 | 31.7 | 39.8 |
-| falling tower | 64 | 7.1 | 12.5 | 19.6 |
-| falling tower | 128 | 7.6 | 11.9 | 19.5 |
+| petrol explosion | 64 | 4.9 | 8.9 | 13.7 |
+| petrol explosion | 96 | 9.0 | 12.2 | 21.3 |
+| petrol explosion | 128 | 13.9 | 20.1 | 34.0 |
+| fire breath | 64 | 3.8 | 9.8 | 13.6 |
+| fire breath | 128 | 6.1 | 13.1 | 19.2 |
+| falling tower | 64 | 4.0 | 9.3 | 13.3 |
+| falling tower | 128 | 5.3 | 8.9 | 14.2 |
 
-60 frames a second needs 16.7. Drawing the fire breath is the slowest part. Not measured on any
+These runners differ: an earlier run of the same explosion and tower code took 15 to 50 % longer.
+60 frames a second needs 16.7. Measured before the shared wind joined in, and on no
 other card. The workflow `flame-bench` repeats these on every change.
 
 ## Not there yet
