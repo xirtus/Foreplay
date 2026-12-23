@@ -16,6 +16,7 @@ pub mod letters;
 pub mod look;
 pub mod model;
 pub mod motion;
+pub mod ride;
 pub mod rooms;
 pub mod tender;
 pub mod track;
