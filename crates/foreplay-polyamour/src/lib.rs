@@ -32,6 +32,10 @@ pub mod geo_detail;
 mod geo_fingerprint;
 pub mod glue_spread;
 pub mod instance_attrs;
+pub mod gothic;
+pub mod gothic_landmarks;
+#[cfg(test)]
+mod gothic_tests;
 pub mod iron_glass;
 pub mod iron_glass_landmarks;
 #[cfg(test)]
