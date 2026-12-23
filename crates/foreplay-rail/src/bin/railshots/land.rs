@@ -41,7 +41,7 @@ fn ease(a: f32, b: f32, x: f32) -> f32 {
 }
 
 fn plain(base: Vec3, normal: Vec3) -> Surface {
-    Surface { base, metal: 0.0, rough: 0.92, coat: 0.0, coat_rough: 0.1, sheen: 0.0, clear: 0.0, glow: Vec3::ZERO, normal }
+    Surface { base, metal: 0.0, rough: 0.92, coat: 0.0, coat_rough: 0.1, sheen: 0.0, pile: 0.0, nap: normal, fibre: foreplay_rail::look::VELVET, clear: 0.0, glow: Vec3::ZERO, normal }
 }
 
 impl Country {
