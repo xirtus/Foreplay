@@ -133,7 +133,7 @@ fn sheets_blend_far_to_near() {
 #[test]
 fn bigger_falls_throw_more_drops() {
     let big = lip(Vec3::ZERO);
-    let small = Lip { width: big.width * 0.25, ..lip(Vec3::X * 50.0) };
+    let small = crate::falls::Lip { width: big.width * 0.25, ..lip(Vec3::X * 50.0) };
     let from = crate::falls::drop_sources(&[big, small]);
     let small_share = from.iter().filter(|l| l[0] == 50.0).count() as f32 / from.len() as f32;
     assert!((small_share - 0.2).abs() < 0.01, "{small_share}");
