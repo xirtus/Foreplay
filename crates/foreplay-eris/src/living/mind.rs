@@ -1162,7 +1162,14 @@ impl World {
                 t.because = e;
             }
         } else if la.min(lb) < -0.4 && !self.who(a).tie(b).is_some_and(|t| t.foes) {
-            let why = self.who(a).tie(b).map_or(0, |t| t.because);
+            let mut why = self.who(a).tie(b).map_or(0, |t| t.because);
+            if why == 0 {
+                // Nothing between them. Then one of them brought it along.
+                why = self.strained_by(a);
+            }
+            if why == 0 {
+                why = self.strained_by(b);
+            }
             let about = self.quarrel(a, b);
             let e = self.note(What::FellOut, a, Some(b), Some(here), why, about);
             for (x, y) in [(a, b), (b, a)] {
@@ -1344,7 +1351,10 @@ impl World {
                     self.who_mut(id).bored *= 0.8;
                 }
             }
-            Act::Wash => self.who_mut(id).grime = 0.0,
+            Act::Wash => {
+                self.who_mut(id).grime = 0.0;
+                self.beings[id as usize].on.clear();
+            }
             Act::Toilet => self.who_mut(id).urge = 0.0,
             Act::Cards => self.play_cards(id, at),
             Act::Party(host) => self.after_party(id, host, at),
@@ -1377,12 +1387,13 @@ impl World {
                 p.bored *= 0.4;
                 self.indulged(id, Vice::Drink, 0.4 + more, at);
                 let p = self.who(id);
-                let (drunk, why) = (p.drunk, self.beings[id as usize].threads.work);
+                let drunk = p.drunk;
                 if drunk > 0.62 {
-                    let why = if self.who(id).job.is_none() { why } else { 0 };
+                    let why = self.why_drink(id);
                     self.beings[id as usize].threads.body =
                         self.note(What::Drunk, id, None, Some(at), why, 0);
                 }
+                self.may_spill(id, at);
             }
             Act::Visit(friend) => {
                 let there = self.beings[friend as usize].at == at
@@ -1414,7 +1425,11 @@ impl World {
                     let keep = (6u32.saturating_sub(self.who(id).larder)).clamp(1, got as u32);
                     self.who_mut(id).larder += keep;
                     self.sell_fish(id, got as u32 - keep);
-                    self.note(What::Fish, id, None, Some(at), 0, got as i64);
+                    let why = self.beings[id as usize]
+                        .threads
+                        .money
+                        .max(self.beings[id as usize].threads.work);
+                    self.note(What::Fish, id, None, Some(at), why, got as i64);
                 }
             }
             Act::SeekWork => self.ask_for_work(id, at),
@@ -1502,10 +1517,8 @@ impl World {
             self.beings[id as usize].act = Act::Idle;
         }
         // Now and then somebody falls ill.
-        if act == Act::Sleep && self.rng.chance(0.004) {
-            let e = self.note(What::FellIll, id, None, None, 0, 0);
-            self.beings[id as usize].health = self.rng.range(0.3, 0.6);
-            self.beings[id as usize].threads.body = e;
+        if act == Act::Sleep && self.beings[id as usize].health > 0.6 {
+            self.may_fall_ill(id);
         }
     }
 
@@ -1513,6 +1526,19 @@ impl World {
         self.tally.meals += 1;
         let b = &mut self.beings[id as usize];
         b.hunger = (b.hunger - by).max(0.0);
+        if self.is_person(id) {
+            self.eats_with_hands(id);
+        }
+    }
+
+    /// What somebody drinks about: what weighs on them, or else the habit.
+    fn why_drink(&self, id: Id) -> EventId {
+        let b = &self.beings[id as usize];
+        let habit = self.who(id).craving(Vice::Drink).because;
+        [self.strained_by(id), habit, b.threads.work, b.threads.love]
+            .into_iter()
+            .find(|&e| e != 0)
+            .unwrap_or(0)
     }
 
     /// Counts the hours just worked.

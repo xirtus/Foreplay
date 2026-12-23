@@ -78,6 +78,13 @@ impl Area {
             Crashed | CrashedAlone | HitAnimal | Helped | LeftLying | DroveOff | WentRound => {
                 Self::Road
             }
+            Slipped | Cut => Self::Body,
+            Spilled => Self::Vice,
+            LostPurse | KeptFind => Self::Money,
+            GaveBack => Self::Friends,
+            TookPet | PetDied => Self::Family,
+            Poisoned | CameForSmell | Scared => Self::Animals,
+            LaidBait => Self::Crime,
             WentHungry | Treated | Recovered | FellIll | Died | Injured | Maimed => Self::Body,
             Snapped | Changed | Relived => Self::Mind,
             CameToStudy | Graduated | TookStudio | Finished | GaveUp => Self::Dreams,

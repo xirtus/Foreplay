@@ -442,6 +442,7 @@ impl World {
             }
             let n = i64::from(p.came);
             let e = self.note(What::Partied, p.host, None, Some(p.place), p.because, n);
+            self.after_the_guests(p.place, p.host, p.came, e);
             // Whoever thought they were a friend hears about it.
             let hurt: Vec<Id> = (0..self.beings.len() as Id)
                 .filter(|&o| {

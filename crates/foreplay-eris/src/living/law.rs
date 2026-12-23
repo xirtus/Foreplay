@@ -4,6 +4,7 @@ use crate::living::circles::Value;
 use crate::living::land::{Leg, PlaceId, PlaceKind};
 use crate::living::life::*;
 use crate::living::story::{EventId, What};
+use crate::living::stuff::{Spot, Stuff};
 use crate::living::world::{Purse, World};
 use bevy_math::Vec2;
 
@@ -62,6 +63,7 @@ impl World {
                 t.fought = now;
             }
         }
+        self.spill(Spot::At(here), Stuff::Blood, 400.0 * bad, e, Some(won));
         let seen = self.witnesses(here, a, b);
         let dead = !self.beings[lost as usize].alive;
         if dead || seen.iter().any(|_| self.rng.unit() < 0.16) {
@@ -557,6 +559,7 @@ impl World {
 
     /// The chance that this drive ends in a crash, when nobody is there to watch it.
     pub(crate) fn crash_risk(&self, id: Id, legs: &[Leg]) -> f32 {
+        let slick = if self.slick(legs).is_some() { 2.5 } else { 1.0 };
         let km = legs.iter().map(|l| l.length()).sum::<f32>() / 1000.0;
         let tired = (self.beings[id as usize].tired - 0.75).max(0.0) * 8.0;
         let p = self.who(id);
@@ -572,7 +575,7 @@ impl World {
         let away = (d.drift_off / self.rules.mishaps.max(1e-6) / calm)
             .clamp(0.4, 4.0)
             .sqrt();
-        (0.006 * km * care * d.haste * d.haste * away * self.rules.mishaps).min(0.5)
+        (0.006 * slick * km * care * d.haste * d.haste * away * self.rules.mishaps).min(0.5)
     }
 
     pub(crate) fn far_crash(&mut self, id: Id) {
@@ -638,7 +641,13 @@ impl World {
         }
         if let Some(wreck) = into {
             why = wreck;
+        } else if why == 0
+            && let Some(t) = &self.beings[id as usize].trip
+        {
+            // Something on the road, or something on their mind.
+            why = self.slick(&t.legs).unwrap_or_else(|| self.strained_by(id));
         }
+        let under = self.road_under(id);
         let drunk = p.drunk > 0.3;
         let near = self.nearest_place(id);
         let e = self.note(
@@ -653,6 +662,7 @@ impl World {
             why,
             (speed * 3.6) as i64 | if drunk { 1 << 20 } else { 0 },
         );
+        self.wreckage(under, near, speed, e, id);
         let both: Vec<Id> = std::iter::once(id).chain(other).collect();
         // Everybody ends up at the roadside by the nearest place.
         for &x in &both {
@@ -778,8 +788,11 @@ impl World {
 
     pub fn hit_animal(&mut self, driver: Id, animal: Id) {
         let place = self.nearest_place(driver);
-        let e = self.note(What::HitAnimal, driver, Some(animal), Some(place), 0, 0);
+        let why = self.strained_by(driver);
+        let e = self.note(What::HitAnimal, driver, Some(animal), Some(place), why, 0);
+        let under = self.road_under(driver);
         self.die(animal, None, e);
+        self.leave_under(under, place, Stuff::Blood, 300.0, e, Some(driver));
         let Soul::Animal(s) = self.beings[animal as usize].soul else {
             return;
         };

@@ -879,6 +879,7 @@ impl World {
     pub(crate) fn leave_behind(&mut self, id: Id, e: EventId) {
         let town = self.beings[id as usize].town;
         let partner = self.who_mut(id).heart.partner.take();
+        self.pass_on_pets(id, partner);
         let near: Vec<Id> = (0..self.beings.len() as Id)
             .filter(|&o| o != id && self.is_person(o) && self.beings[o as usize].alive)
             .collect();

@@ -48,6 +48,7 @@ pub mod rng;
 pub mod spaces;
 pub mod story;
 pub mod street;
+pub mod stuff;
 pub mod tell;
 pub mod trust;
 pub mod ways;

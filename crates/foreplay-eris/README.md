@@ -269,6 +269,30 @@ The player has the same: `Do::PayBack`, `Do::Sorry`, `Do::Listen`, `Do::Invite`,
 cargo run --release -p foreplay-eris --example trust -- 7 60    # seed, days
 ```
 
+## What waits along the way
+
+`living::stuff`.
+
+One table of thirteen materials (liquor, glass, blood, oil, coolant, leftovers, bait,
+a lost purse and so on) says how wet, sticky, sharp, smelly, poisonous, filling or
+valuable each is. A few laws ask nothing else:
+
+- Touching passes it on, licking swallows it, and body size sets the dose.
+- Wet floors make people slip and glass cuts, more so when they are old, drunk or in the dark.
+- Noses follow smell. Bears and raccoons come for what people leave out.
+- Whoever finds a purse gives it back or keeps it.
+- It dries or rots, or somebody mops it up, and then the floor is wet.
+
+So a couple's quarrel can end in a crash, the coolant on the road in a dead cat two
+streets away, and that in a grudge. No rule says so. Cats and dogs live with people
+(`Being::owner`) and are cared for, mourned and passed on.
+
+A new material is one entry in `Stuff::matter`. `World::lying` holds what is on the
+ground, for a game to draw.
+
+Quarrels, drunk nights and illness now come from something as well: bad days, hunger,
+whoever was ill nearby, or the winter.
+
 ## A million people
 
 `living::pack`.

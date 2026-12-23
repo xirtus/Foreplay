@@ -15,10 +15,11 @@ use crate::living::rng::Rng;
 use crate::living::spaces::Project;
 use crate::living::story::{Chronicle, Event, EventId, What};
 use crate::living::street::Street;
+use crate::living::stuff::{Pile, Spot};
 use crate::living::ways::{Part, Party};
 use bevy_math::Vec2;
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::{BTreeMap, BinaryHeap};
 use std::sync::Arc;
 
 /// Where money can be. It only ever moves from one purse to another.
@@ -94,6 +95,8 @@ pub struct World {
     pub estates: Vec<Option<Estate>>,
     seed: u64,
     pub carcasses: Vec<Carcass>,
+    /// What lies on the ground, by where.
+    pub lying: BTreeMap<Spot, Vec<Pile>>,
     pub book: Chronicle,
     pub town_cash: Vec<i64>,
     /// Money that went to the rest of the country, less what came from it.
@@ -202,6 +205,7 @@ impl World {
             estates: Vec::new(),
             seed,
             carcasses: Vec::new(),
+            lying: BTreeMap::new(),
             book: Chronicle::default(),
             town_cash: vec![6_000_000; towns],
             outside: 0,
@@ -349,6 +353,7 @@ impl World {
             .filter(|&i| self.is_person(i))
             .collect();
         self.deeds(town, &all, self.seed + u64::from(town));
+        self.first_pets(first as Id);
     }
 
     /// Wild country on a game's own map: animals, and nobody else.
@@ -475,6 +480,9 @@ impl World {
             fear: Vec::new(),
             bred: self.now,
             known: Vec::new(),
+            owner: None,
+            on: Vec::new(),
+            dose: None,
             brain: Brain::new(
                 Arc::clone(if matches!(soul, Soul::Person(_)) {
                     &minds::town().mind
@@ -815,7 +823,12 @@ impl World {
             self.land.places[plan.place as usize].pos,
         );
         let pace = self.rules.pace;
-        let (mode, legs, seconds) = if let Soul::Animal(s) = self.beings[id as usize].soul {
+        let (mode, legs, seconds) = if self.is_pet(id) {
+            // Cats and dogs use the streets.
+            let legs = self.land.route(from, plan.place);
+            let metres: f32 = legs.iter().map(|l| l.length()).sum();
+            (Mode::Walk, legs, metres / self.mass_speed(id))
+        } else if let Soul::Animal(s) = self.beings[id as usize].soul {
             (Mode::Wild, Vec::new(), a.distance(b) / s.nature().speed)
         } else {
             let legs = self.land.route(from, plan.place);
@@ -853,7 +866,7 @@ impl World {
                 crash = true;
                 arrive = self.now + (seconds as f32 * self.rng.range(0.15, 0.9)) as Time;
             }
-        } else if mode == Mode::Wild {
+        } else if !self.is_person(id) {
             self.cross_roads(id, a, b, seconds as f32);
             if !self.beings[id as usize].alive {
                 return;
@@ -902,7 +915,26 @@ impl World {
                 p.car = Some(place);
             }
         }
-        self.begin(id, trip.plan);
+        if trip.mode != Mode::Drive {
+            self.walked(id, &trip.legs);
+            if self.is_person(id) && self.beings[id as usize].alive {
+                let mid = trip.legs.get(trip.legs.len() / 2);
+                self.may_lose_purse(id, mid.map(|l| (l.road, (l.s0 + l.s1) * 0.5)));
+            }
+        }
+        if self.beings[id as usize].alive {
+            self.steps_in(id, place);
+        }
+        if self.beings[id as usize].alive && self.beings[id as usize].trip.is_none() {
+            self.begin(id, trip.plan);
+        }
+    }
+
+    fn mass_speed(&self, id: Id) -> f32 {
+        match self.beings[id as usize].soul {
+            Soul::Animal(s) => s.nature().speed,
+            Soul::Person(_) => 1.4,
+        }
     }
 
     pub(crate) fn off_the_road(&mut self, id: Id) {
@@ -1030,7 +1062,12 @@ impl World {
         self.inner_hour();
         self.ways_hour(h);
         self.circles_hour(h);
-        if let Some(days) = self.rules.keeps.filter(|_| h == 4 && today.is_multiple_of(7)) {
+        self.stuff_hour(h, today);
+        if let Some(days) = self
+            .rules
+            .keeps
+            .filter(|_| h == 4 && today.is_multiple_of(7))
+        {
             self.forget(days);
         }
         self.player_hour();
@@ -1131,7 +1168,8 @@ impl World {
             self.wild[town as usize][s as usize] -= 1;
             let mut event = cause;
             if by.is_none() && cause == 0 {
-                event = self.note(What::Starved, id, None, Some(at), 0, i64::from(hungry));
+                let cause = self.beings[id as usize].threads.body;
+                event = self.note(What::Starved, id, None, Some(at), cause, i64::from(hungry));
             }
             self.carcasses.push(Carcass {
                 place: at,
@@ -1141,7 +1179,8 @@ impl World {
                 since: self.now,
                 event,
             });
-            if self.count(town, s) == 0 {
+            self.mourn_pet(id, event);
+            if self.count(town, s) == 0 && s.nature().start > 0 {
                 self.note(What::DiedOut, id, None, Some(at), event, 0);
             }
         }

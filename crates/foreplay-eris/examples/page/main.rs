@@ -11,6 +11,7 @@ fn main() {}
 #[cfg(target_arch = "wasm32")]
 mod live {
     use bevy_math::Vec2;
+    use foreplay_eris::living::stuff::Spot;
     use foreplay_eris::living::{
         World, estate::Owner, land::PlaceKind, life::*, love::*, player::Do, street::Street,
         ways::Vice,
@@ -154,6 +155,25 @@ mod live {
                     _ => 0.0,
                 };
                 out.extend([id as f32, kind, p.x, p.y, h.x, h.y, mood]);
+            }
+            out
+        }
+
+        /// What lies on the ground, three numbers each: the material, and where.
+        pub fn lying(&self) -> Vec<f32> {
+            let l = &self.w.land;
+            let mut out = Vec::new();
+            for (spot, piles) in &self.w.lying {
+                for (i, p) in piles.iter().enumerate().filter(|(_, p)| p.much > 15.0) {
+                    let at = match *spot {
+                        Spot::At(q) => {
+                            let turn = p.stuff as u8 as f32 * 2.4 + i as f32;
+                            l.places[q as usize].pos + Vec2::new(turn.cos(), turn.sin()) * 8.0
+                        }
+                        Spot::Road(r) => l.on_road(r, p.along),
+                    };
+                    out.extend([p.stuff as u8 as f32, at.x, at.y]);
+                }
             }
             out
         }
