@@ -170,6 +170,7 @@ pub mod skyline_seagram;
 pub mod skyline_sfmoma;
 pub mod skyline_transamerica;
 pub mod temple;
+pub mod weather;
 pub mod white_house;
 pub mod handmade_kit;
 pub mod woods_cabin;
@@ -218,6 +219,7 @@ pub mod building_seal;
 pub mod ivy;
 pub mod touch_index;
 pub mod stained_glass;
+pub mod stone_bridge;
 pub mod wrangle_vm;
 
 pub use arbor_geometry::*;
