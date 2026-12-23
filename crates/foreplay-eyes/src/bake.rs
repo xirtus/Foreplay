@@ -124,10 +124,10 @@ impl Eye {
         // Seen straight on: pupil, iris out to the limbus, then a narrow
         // dark limbal ring melting into the white over ~0.6 mm.
         let lim = a.limbus_radius;
-        let (inside, occ, h) = if r < a.pupil_radius {
+        let (inside, occ, h) = if r < a.pupil_edge(th) {
             (Vec3::new(0.004, 0.003, 0.003), 0.08, 0.0)
         } else {
-            let rho = ((r - a.pupil_radius) / (lim - a.pupil_radius)).min(1.0);
+            let rho = ((r - a.pupil_edge(th)) / (lim - a.pupil_edge(th))).min(1.0);
             let s = self.iris.sample(rho, th);
             (s.albedo * s.shade * (0.45 + 0.55 * s.cavity) * (1.0 - 0.6 * lid), 0.35 + 0.35 * s.cavity, s.height)
         };
