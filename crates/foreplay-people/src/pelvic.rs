@@ -313,6 +313,52 @@ struct Bind {
     rest_area2: f32,
 }
 
+/// One global affine rest-space map `x -> m * (x - c) + t`, fitted in one
+/// least-squares solve to every host vertex the layer binds to.
+///
+/// This replaces the per-vertex host-triangle frames as the layer's
+/// deformation. There is exactly one map for the whole footprint, so the
+/// placement is affine (C∞) in rest space and no layer edge can straddle a
+/// change of host triangle / anchor column.
+#[derive(Clone, Copy, Debug)]
+struct RestMap {
+    c: [f64; 3],
+    m: [[f64; 3]; 3],
+    t: [f64; 3],
+}
+
+impl RestMap {
+    #[inline]
+    fn apply(&self, x: [f32; 3]) -> [f32; 3] {
+        let d = [
+            x[0] as f64 - self.c[0],
+            x[1] as f64 - self.c[1],
+            x[2] as f64 - self.c[2],
+        ];
+        [0, 1, 2].map(|k| {
+            (self.m[k][0] * d[0] + self.m[k][1] * d[1] + self.m[k][2] * d[2] + self.t[k])
+                as f32
+        })
+    }
+}
+
+/// Unique host vertices referenced by `bind`, with their rest positions.
+fn layer_host_refs(
+    verts: &[[f32; 3]],
+    tris: &[[u32; 3]],
+    bind: &[Bind],
+) -> Vec<(u32, [f32; 3])> {
+    let mut set = std::collections::BTreeSet::new();
+    for b in bind {
+        for &v in &tris[b.tri as usize] {
+            set.insert(v);
+        }
+    }
+    set.into_iter()
+        .map(|v| (v, verts[v as usize]))
+        .collect()
+}
+
 /// The generated external pelvic layer for one person.
 ///
 /// Coordinates are metres in Genny's rest T-pose space: +Y up, +Z front,
@@ -334,6 +380,10 @@ pub struct PelvicAnatomy {
     /// `PELVIC_GRID_NO_VERTEX`. Empty for the male form.
     pub grid_map: Vec<u32>,
     bind: Vec<Bind>,
+    /// Unique host (`Basis`) vertices the binds reference, with their rest
+    /// positions: the support of the single global rest-space map
+    /// [`Self::place`] fits to the posed host skin.
+    host_refs: Vec<(u32, [f32; 3])>,
     /// Host body vertex each generated vertex takes its colour and UV from.
     anchor: Vec<u32>,
     /// Multiplicative skin-colour tint per generated vertex.
@@ -1054,6 +1104,7 @@ impl PelvicAnatomy {
             triangles: Vec::new(),
             grid_map: Vec::new(),
             bind: Vec::new(),
+            host_refs: Vec::new(),
             anchor: Vec::new(),
             tint: Vec::new(),
             aperture_triangles: Vec::new(),
@@ -1062,14 +1113,124 @@ impl PelvicAnatomy {
         }
     }
 
+    /// Fit one affine rest-space map to the host skin over every vertex the
+    /// layer binds to. `None` when that host skin is not affine (residual
+    /// above tolerance) — then [`Self::place`] keeps the per-triangle frames.
+    fn rest_map(&self, skin: &[[f32; 3]]) -> Option<RestMap> {
+        if self.host_refs.len() < 4 {
+            return None;
+        }
+        // Centre the rest cloud for conditioning; solve the 4x4 normal
+        // equations for  y = m (x - c) + t  in f64.
+        let mut c = [0.0f64; 3];
+        for (_, r) in &self.host_refs {
+            for k in 0..3 {
+                c[k] += r[k] as f64;
+            }
+        }
+        for k in 0..3 {
+            c[k] /= self.host_refs.len() as f64;
+        }
+        let mut nm = [[0.0f64; 4]; 4];
+        let mut rhs = [[0.0f64; 3]; 4];
+        for (v, r) in &self.host_refs {
+            let p = [
+                r[0] as f64 - c[0],
+                r[1] as f64 - c[1],
+                r[2] as f64 - c[2],
+                1.0,
+            ];
+            let y = skin[*v as usize];
+            for i in 0..4 {
+                for j in 0..4 {
+                    nm[i][j] += p[i] * p[j];
+                }
+                for k in 0..3 {
+                    rhs[i][k] += p[i] * y[k] as f64;
+                }
+            }
+        }
+        for col in 0..4 {
+            let mut piv = col;
+            for r in col + 1..4 {
+                if nm[r][col].abs() > nm[piv][col].abs() {
+                    piv = r;
+                }
+            }
+            if nm[piv][col].abs() < 1e-18 {
+                return None;
+            }
+            nm.swap(col, piv);
+            rhs.swap(col, piv);
+            let d = nm[col][col];
+            for j in 0..4 {
+                nm[col][j] /= d;
+            }
+            for k in 0..3 {
+                rhs[col][k] /= d;
+            }
+            for r in 0..4 {
+                if r == col {
+                    continue;
+                }
+                let f = nm[r][col];
+                if f == 0.0 {
+                    continue;
+                }
+                for j in 0..4 {
+                    nm[r][j] -= f * nm[col][j];
+                }
+                for k in 0..3 {
+                    rhs[r][k] -= f * rhs[col][k];
+                }
+            }
+        }
+        let mut map = RestMap {
+            c,
+            m: [[0.0; 3]; 3],
+            t: [rhs[3][0], rhs[3][1], rhs[3][2]],
+        };
+        for k in 0..3 {
+            for j in 0..3 {
+                map.m[k][j] = rhs[j][k];
+            }
+        }
+        // Accept only a genuinely affine host motion. The tolerance is an
+        // absolute 10 µm plus 0.1 % of how far the host moved; a rigid
+        // (single-bone) host region has residual ~1e-7 m at any pose.
+        let mut moved = 0.0f32;
+        let mut resid = 0.0f32;
+        for (v, r) in &self.host_refs {
+            let y = skin[*v as usize];
+            moved = moved.max(length(sub(y, *r)));
+            resid = resid.max(length(sub(map.apply(*r), y)));
+        }
+        if resid > 1.0e-5 + 1.0e-3 * moved {
+            return None;
+        }
+        Some(map)
+    }
+
     /// Posed positions and smooth normals for posed host skin.
     ///
     /// The skin is in [`crate::basis::Basis`] vertex order (the same slice
     /// [`crate::Person::mesh`] receives).
+    ///
+    /// When the bound host region moves affinely (the female layer's host
+    /// vertices are all sacrum-weighted, so every pose is a single rigid
+    /// motion there) the whole layer is placed by **one** global affine
+    /// rest-space map fitted to the host skin, and the per-vertex host
+    /// triangle frames are not read at all. Otherwise (male form, arbitrary
+    /// host skin) the per-triangle frames remain the fallback.
     #[must_use]
     pub fn place(&self, skin: &[[f32; 3]]) -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
         let tris = &crate::basis::Basis::builtin().triangles;
         let mut out = Vec::with_capacity(self.rest_positions.len());
+        if let Some(map) = self.rest_map(skin) {
+            for p in &self.rest_positions {
+                out.push(map.apply(*p));
+            }
+        } else {
         for b in &self.bind {
             let t = tris[b.tri as usize];
             let a = skin[t[0] as usize];
@@ -1098,6 +1259,7 @@ impl PelvicAnatomy {
                 p[k] += s * (b.local[0] * e1[k] + b.local[1] * e2[k] + b.local[2] * n[k]);
             }
             out.push(p);
+        }
         }
         let mut nrm = vec![[0.0f32; 3]; out.len()];
         for t in &self.triangles {
@@ -2589,6 +2751,7 @@ impl PelvicAnatomy {
             grid_map = compact_layer(&mut layer, NX * NY);
         }
 
+        let host_refs = layer_host_refs(verts, tris, &layer.bind);
         Some(PelvicAnatomy {
             form: PelvicForm::Female,
             state,
@@ -2596,6 +2759,7 @@ impl PelvicAnatomy {
             triangles: layer.triangles,
             grid_map,
             bind: layer.bind,
+            host_refs,
             anchor: layer.anchor,
             tint: layer.tint,
             aperture_triangles,
@@ -2929,6 +3093,7 @@ impl PelvicAnatomy {
             layer.tri(bot_i, last_ring[j], last_ring[j2]);
         }
 
+        let host_refs = layer_host_refs(verts, tris, &layer.bind);
         PelvicAnatomy {
             form: PelvicForm::Male,
             state,
@@ -2936,6 +3101,7 @@ impl PelvicAnatomy {
             triangles: layer.triangles,
             grid_map: Vec::new(),
             bind: layer.bind,
+            host_refs,
             anchor: layer.anchor,
             tint: layer.tint,
             aperture_triangles: Vec::new(),
@@ -3019,21 +3185,37 @@ mod tests {
                 // where the two-ring throat lining ends. (Pass 2 added the
                 // throat; the old assertion still expected the pass-1 count
                 // and had been stale — and failing — ever since.)
+                // The introitus cut compacted two grid vertices away: the
+                // height-field vertices are no longer indices `< 121*161`, so
+                // address slots through the exported `grid_map` (the same map
+                // the pose/occlusion gates use).
+                let grid_slot = |v: u32| -> Option<usize> {
+                    p.pelvic.grid_map.iter().position(|&x| x == v)
+                };
                 let on_grid_border = |v: u32| -> bool {
-                    let vi = v as usize;
-                    vi < 121 * 161
-                        && {
-                            let (i, j) = (vi % 121, vi / 121);
-                            i == 0 || i == 120 || j == 0 || j == 160
-                        }
+                    grid_slot(v).is_some_and(|slot| {
+                        let (i, j) = (slot % 121, slot / 121);
+                        i == 0 || i == 120 || j == 0 || j == 160
+                    })
                 };
                 let border_set: std::collections::HashSet<u32> = boundary
                     .iter()
                     .copied()
                     .filter(|&v| on_grid_border(v))
                     .collect();
-                let grid_border: std::collections::HashSet<u32> = (0..121u32 * 161)
-                    .filter(|&v| on_grid_border(v))
+                let grid_border: std::collections::HashSet<u32> = p
+                    .pelvic
+                    .grid_map
+                    .iter()
+                    .enumerate()
+                    .filter(|(slot, v)| {
+                        **v != u32::MAX
+                            && {
+                                let (i, j) = (slot % 121, slot / 121);
+                                i == 0 || i == 120 || j == 0 || j == 160
+                            }
+                    })
+                    .map(|(_, v)| *v)
                     .collect();
                 assert_eq!(
                     border_set, grid_border,
@@ -3045,8 +3227,14 @@ mod tests {
                     .filter(|&v| !on_grid_border(v))
                     .collect();
                 assert!(!inner.is_empty(), "the open throat ring must be a boundary");
+                let sheet_verts = p
+                    .pelvic
+                    .grid_map
+                    .iter()
+                    .filter(|&&v| v != u32::MAX)
+                    .count();
                 assert!(
-                    inner.iter().all(|&v| v as usize >= 121 * 161),
+                    inner.iter().all(|&v| v as usize >= sheet_verts),
                     "the only non-rim boundary loop must be appended throat vertices"
                 );
                 // Boundary adjacency: every boundary vertex has two boundary
