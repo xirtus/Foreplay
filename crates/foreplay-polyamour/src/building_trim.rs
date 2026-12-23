@@ -11,6 +11,7 @@ use crate::building_mesh::triangulate_region;
 use crate::building_openings::{OpeningHead, inset_outline, opening_outline};
 use crate::building_pieces::{PieceMesh, PieceVertex};
 use bevy_math::{DVec2, DVec3};
+use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
 /// Material of a part of a window, door or dormer.
@@ -230,6 +231,117 @@ pub fn sweep(profile: &[DVec2], path: &[DVec3], up: DVec3, closed: bool) -> Piec
         }
     }
     m
+}
+
+/// Cuts the path of a moulding into the stones a mason would set: a stone at every corner that
+/// turns it with an arm of half a stone either way, and stones of about `length` between them.
+/// `joint` is the gap between neighbours. [`sweep`] each path to get the stones.
+pub fn stone_paths(path: &[DVec3], length: f64, joint: f64) -> Vec<Vec<DVec3>> {
+    let mut out = Vec::new();
+    let legs = path.len().saturating_sub(1);
+    let gap = joint * 0.5;
+    let mut corner: Option<DVec3> = None;
+    for w in 0..legs {
+        let (a, b) = (path[w], path[w + 1]);
+        let (len, d) = (a.distance(b), (b - a).normalize_or_zero());
+        let turned = |arm: bool| {
+            if arm { (length * 0.5).min(len / 3.0) } else { 0.0 }
+        };
+        let (from, to) = (turned(w > 0), len - turned(w + 1 < legs));
+        if let Some(start) = corner.take() {
+            out.push(vec![start, a, a + d * (from - gap)]);
+        }
+        let n = ((to - from) / length).round().max(1.0);
+        for k in 0..n as usize {
+            let at = |i: usize| from + (to - from) * i as f64 / n;
+            let first = w == 0 && k == 0;
+            let last = w + 1 == legs && k + 1 == n as usize;
+            out.push(vec![
+                a + d * (at(k) + if first { 0.0 } else { gap }),
+                a + d * (at(k + 1) - if last { 0.0 } else { gap }),
+            ]);
+        }
+        if w + 1 < legs {
+            corner = Some(a + d * (to + gap));
+        }
+    }
+    out
+}
+
+/// Cuts a mesh into the cells of a grid with this cell size, starting at the mesh's low corner.
+/// Cuts are left open, so this suits thin sheets such as the mortar behind bricks.
+pub fn cut_to_cells(m: &PieceMesh, cell: DVec3) -> Vec<PieceMesh> {
+    let mut low = DVec3::INFINITY;
+    for v in &m.vertices {
+        low = low.min(v.pos.map(f64::from).into());
+    }
+    let mut cells: BTreeMap<[i64; 3], PieceMesh> = BTreeMap::new();
+    for t in m.indices.chunks_exact(3) {
+        let mut todo = vec![[0, 1, 2].map(|k| m.vertices[t[k] as usize]).to_vec()];
+        for ax in 0..3 {
+            todo = todo
+                .into_iter()
+                .flat_map(|poly| cut_across(poly, ax, low[ax], cell[ax]))
+                .collect();
+        }
+        for poly in todo {
+            let mid = |ax: usize| {
+                poly.iter().map(|v| f64::from(v.pos[ax])).sum::<f64>() / poly.len() as f64
+            };
+            let key = [0, 1, 2].map(|k| ((mid(k) - low[k]) / cell[k]).floor() as i64);
+            let out = cells.entry(key).or_default();
+            let first = out.vertices.len() as u32;
+            let n = poly.len() as u32;
+            out.vertices.extend(poly);
+            for k in 1..n - 1 {
+                out.indices.extend([first, first + k, first + k + 1]);
+            }
+        }
+    }
+    cells.into_values().collect()
+}
+
+/// Splits a convex polygon at every multiple of `cell` above `low` along one axis.
+fn cut_across(poly: Vec<PieceVertex>, ax: usize, low: f64, cell: f64) -> Vec<Vec<PieceVertex>> {
+    let at = |v: &PieceVertex| f64::from(v.pos[ax]);
+    let (lo, hi) = poly.iter().fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(at(v)), b.max(at(v))));
+    let (from, to) = ((lo - low + 1e-6) / cell, (hi - low - 1e-6) / cell);
+    let mut rest = poly;
+    let mut out = Vec::new();
+    for k in from.floor() as i64 + 1..=to.floor() as i64 {
+        let plane = low + k as f64 * cell;
+        let (mut under, mut over) = (Vec::new(), Vec::new());
+        for i in 0..rest.len() {
+            let (a, b) = (rest[i], rest[(i + 1) % rest.len()]);
+            let (da, db) = (at(&a) - plane, at(&b) - plane);
+            if da <= 0.0 {
+                under.push(a);
+            }
+            if da >= 0.0 {
+                over.push(a);
+            }
+            if da * db < 0.0 {
+                let f = (da / (da - db)) as f32;
+                let mix = |x: f32, y: f32| x + (y - x) * f;
+                let v = PieceVertex {
+                    pos: [0, 1, 2].map(|c| mix(a.pos[c], b.pos[c])),
+                    normal: [0, 1, 2].map(|c| mix(a.normal[c], b.normal[c])),
+                    uv: [0, 1].map(|c| mix(a.uv[c], b.uv[c])),
+                    edge: mix(a.edge, b.edge),
+                };
+                under.push(v);
+                over.push(v);
+            }
+        }
+        if under.len() > 2 {
+            out.push(under);
+        }
+        rest = over;
+    }
+    if rest.len() > 2 {
+        out.push(rest);
+    }
+    out
 }
 
 /// Round bar along a path.
