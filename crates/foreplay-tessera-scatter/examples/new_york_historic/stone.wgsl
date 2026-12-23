@@ -69,7 +69,8 @@
                 c *= 0.78 + 0.4 * fbm3(w * 1.8 + r * 4.0); c *= mix(1.0, 0.8 + 0.4 * vnoise(w * 80.0), near);
             }
             // gum, drips and tyre marks
-            c *= 1.0 - 0.35 * smoothstep(0.66, 0.74, vnoise(w * 6.0)) * near;
+            c *= 1.0 - 0.28 * smoothstep(0.80, 0.86, vnoise(w * 21.0)) * near;
+            c *= 1.0 - 0.10 * smoothstep(0.45, 0.75, fbm3(w * 1.1 + 9.0));
             o.albedo = c * (1.0 - 0.25 * s.aux); o.rough = 0.88;
         }
         case 45u: {                                            // boards gone grey
@@ -142,6 +143,55 @@
             if (s.a > 1.5) { c = vec3f(0.215, 0.030, 0.060); }
             if (s.a > 2.5) { c = vec3f(0.110, 0.055, 0.180); }
             o.albedo = c * (0.8 + 0.4 * vnoise(w * 9.0)); o.rough = 0.22; o.f0 = 0.05;
+        }
+        case 49u: {                                            // the hall: 0 painted sky, 1 plaster, 2 carved lunettes, 3 Caen stone, 4 Tennessee marble, 5 Botticino marble
+            var c = vec3f(0.70, 0.62, 0.465) * (0.94 + 0.10 * fbm3(w * 1.2));
+            o.rough = 0.8;
+            if (s.a < 0.5) {
+                // tiles under the paint, fine and uneven
+                c = mix(vec3f(0.050, 0.225, 0.190), vec3f(0.072, 0.300, 0.255), fbm3(w * 0.35 + 3.0));
+                let arc = atan2(w.z / 18.29, max(w.y - 22.09, 0.0) / 11.81) * 15.0;
+                let g = min(abs(fract(w.x / 0.62) - 0.5), abs(fract(arc / 0.31) - 0.5));
+                c *= 1.0 - 0.13 * smoothstep(0.045, 0.0, g) * smoothstep(60.0, 18.0, dist);
+                c *= 0.93 + 0.12 * vnoise(vec3f(floor(w.x / 0.62), floor(arc / 0.31), 1.0) * 1.7);
+                o.rough = 0.62;
+            }
+            if (s.a > 1.5 && s.a < 2.5) { c = vec3f(0.62, 0.585, 0.53) * (0.90 + 0.16 * fbm3(w * 2.0)); }
+            if (s.a > 2.5 && s.a < 3.5) {
+                c = mix(vec3f(0.600, 0.485, 0.335), vec3f(0.650, 0.530, 0.372), r);
+                c *= 0.92 + 0.16 * fbm3(w * vec3f(1.4, 5.0, 1.4) + r * 9.0);
+                c *= 1.0 - 0.30 * s.aux * smoothstep(40.0, 4.0, dist);
+                o.rough = 0.62;
+            }
+            if (s.a > 3.5) {
+                let pink = s.a < 4.5;
+                let q = w * 1.1 + r * 17.0;
+                // clouded, with a few thin broken veins that run one way in each slab
+                let u = q * vec3f(0.5, 0.9, 0.5) + 0.7 * vec3f(fbm3(q * 1.3), fbm3(q * 1.3 + 7.0), fbm3(q * 1.3 + 13.0));
+                let vein = abs(vnoise(u * 1.6) - 0.5);
+                c = select(mix(vec3f(0.59, 0.505, 0.385), vec3f(0.66, 0.575, 0.450), r), mix(vec3f(0.515, 0.430, 0.360), vec3f(0.605, 0.515, 0.440), r), pink);
+                c *= 0.86 + 0.26 * fbm3(q * 1.6);
+                c = mix(c, c * vec3f(0.72, 0.62, 0.56), smoothstep(0.018, 0.0, vein) * 0.6 * smoothstep(0.40, 0.62, vnoise(q * 0.9 + 5.0)));
+                c *= 1.0 - 0.30 * s.aux * smoothstep(30.0, 3.0, dist);
+                o.rough = select(0.30, 0.10 + 0.07 * vnoise(w * 3.0), pink && n0.y > 0.9);
+                o.f0 = 0.05;
+            }
+            o.albedo = c;
+        }
+        case 50u: {                                            // what shines: 0 daylight behind panes, 1 lit rooms, 2 bulbs, 3 opal glass, 4 street globes by day
+            o.albedo = vec3f(0.78, 0.76, 0.70); o.rough = 0.25; o.f0 = 0.05;
+            if (s.a < 0.5) { o.glow = vec3f(1.75, 1.95, 2.20) * (0.80 + 0.30 * smoothstep(-0.3, 1.0, sin(w.y * 0.25 + 1.2) + 0.4 * fbm3(w * 0.3))); }
+            else if (s.a < 1.5) { let q = fbm3(vec3f(w.x * 0.7, w.y * 0.35, w.z * 0.7)); o.glow = vec3f(1.05, 0.62, 0.27) * (0.25 + 1.1 * q * q * 1.8); }
+            else if (s.a < 2.5) { o.glow = vec3f(5.2, 3.9, 2.25); }
+            else if (s.a > 4.5) { o.glow = vec3f(0.42, 0.29, 0.155) * (0.35 + 0.65 * smoothstep(-4.2, -0.4, w.y)) * (0.8 + 0.4 * fbm3(vec3f(w.x, 0.0, w.z) * 0.5)); }
+            else if (s.a < 3.5) { o.glow = vec3f(2.05, 1.62, 0.92) * (0.88 + 0.12 * vnoise(w * 7.0)); }
+        }
+        case 52u: {                                            // red canvas of the awnings
+            let stripe = step(0.5, fract(w.x / 0.30));
+            o.albedo = mix(vec3f(0.40, 0.022, 0.030), vec3f(0.50, 0.050, 0.055), stripe) * (0.88 + 0.2 * fbm3(w * 1.5)); o.rough = 0.85;
+        }
+        case 53u: {                                            // gold leaf, never a clean mirror
+            o.albedo = vec3f(0.86, 0.58, 0.20) * (0.90 + 0.16 * vnoise(w * 11.0)); o.rough = 0.42; o.metal = 0.45; o.f0 = 0.3;
         }
         case 51u: {                                            // river: long swell under short wind waves
             let e = 0.6;

@@ -132,6 +132,8 @@ pub struct Works {
     pub bars: Option<Stuff>,
     /// What sashes and doors are made of; painted wood when left out.
     pub joinery: Option<Stuff>,
+    /// What the panes of the large windows are made of; clear glass when left out.
+    pub pane: Option<Stuff>,
 }
 
 impl Works {
@@ -170,6 +172,7 @@ impl Works {
         };
         let key = [q(o.w), q(o.h), q(o.back), i64::from(o.head == Head::Round), kind, i64::from(a), i64::from(b), i64::from(c)];
         let bars = self.bars.unwrap_or(Stuff::CastIron);
+        let pane = self.pane.unwrap_or(Stuff::Glass);
         let wood = self.joinery.unwrap_or(Stuff::PaintedWood);
         let m = &mut self.m;
         let ids = self.windows.entry(key).or_insert_with(|| {
@@ -200,7 +203,7 @@ impl Works {
                         p.vertices.iter_mut().for_each(|v| v.pos[2] -= o.back as f32);
                         p
                     };
-                    vec![m.shape(set(iron), bars), m.shape(set(glass), Stuff::Glass)]
+                    vec![m.shape(set(iron), bars), m.shape(set(glass), pane)]
                 }
                 _ => vec![m.shape(plate(&outline(o.w, o.h, o.head, 24), -o.back - 0.12, -o.back, 0.0), Stuff::Limestone)],
             }
@@ -664,8 +667,8 @@ mod tests {
         let glass = w.m.shapes.iter().filter(|s| s.stuff == Stuff::Glass).count();
         assert_eq!(glass, 1);
         // no stone stands in an opening
-        for b in w.m.boxes().iter().zip(&w.m.pieces).filter(|(_, p)| p.bears).map(|(b, _)| b) {
-            assert!(!(b.center.x.abs() < 0.5 && b.center.y > 1.2 && b.center.y < 3.6), "{:?}", b.center);
+        for (b, p) in w.m.boxes().iter().zip(&w.m.pieces).filter(|(_, p)| p.bears) {
+            assert!(!(b.center.x.abs() < 0.5 && b.center.y > 1.2 && b.center.y < 3.6), "{b:?} {:?}", w.m.shapes[p.shape as usize].stuff);
         }
     }
 

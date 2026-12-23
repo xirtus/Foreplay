@@ -841,3 +841,49 @@ pub fn brooklyn_bridge(s: &BrooklynSpec) -> Result<(BuildingModel, BrooklynFacts
     s.landward(&mut m, &mut mason, -1.0);
     Ok((m, facts))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_the_published_sizes() {
+        let (m, f) = brooklyn_bridge(&BrooklynSpec::default()).unwrap();
+        let near = |what: &str, got: f64, feet: f64| assert!((got / (feet * FT) - 1.0).abs() < 0.02, "{what}: {got} against {}", feet * FT);
+        // top of the masonry, 278 ft 3 in over high water (article on the bridge)
+        let top = m.boxes().iter().zip(&m.pieces).filter(|(_, p)| p.bears && m.shapes[p.shape as usize].stuff == Stuff::Granite).map(|(b, _)| b.center.y + (b.axes[0].y.abs() * b.half.x + b.axes[1].y.abs() * b.half.y + b.axes[2].y.abs() * b.half.z)).fold(0.0, f64::max);
+        near("towers", top, 278.25);
+        // clear height over the river 135 ft, longest stay 449 ft
+        near("clearance", f.clearance, 135.0);
+        near("longest stay", f.longest_stay, 449.0);
+        // 400 stays, 1,520 suspenders in the four cable planes; ours leave out those at the towers
+        assert_eq!(f.stays, 400);
+        assert!(f.suspenders > 1300 && f.suspenders < 1560, "{}", f.suspenders);
+        assert!(m.pieces.len() <= 40_000, "{}", m.pieces.len());
+    }
+
+    #[test]
+    fn other_sizes_build() {
+        let d = BrooklynSpec::default();
+        for k in [0.6, 1.4] {
+            let s = BrooklynSpec {
+                main_span: d.main_span * k,
+                side_span: d.side_span * k,
+                deck: d.deck * k,
+                tower_height: d.tower_height * k,
+                tower_foot: d.tower_foot * k,
+                road_tower: d.road_tower * k,
+                road_middle: d.road_middle * k,
+                side_fall: d.side_fall * k,
+                arch: d.arch * k,
+                cable: d.cable * k,
+                saddle: d.saddle * k,
+                sag: d.sag * k,
+                hangers: d.hangers * k,
+                ..d
+            };
+            brooklyn_bridge(&s).unwrap();
+        }
+        assert!(brooklyn_bridge(&BrooklynSpec { saddle: 10.0, ..d }).is_err());
+    }
+}

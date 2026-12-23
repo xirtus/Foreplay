@@ -21,10 +21,11 @@ use foreplay_polyamour::building_model::{BuildingModel, Stuff};
 use foreplay_polyamour::nyc_brooklyn_bridge::{BrooklynSpec, brooklyn_bridge};
 use foreplay_polyamour::nyc_city_hall::{CityHallSpec, city_hall};
 use foreplay_polyamour::nyc_federal_hall::{FederalHallSpec, federal_hall};
+use foreplay_polyamour::nyc_grand_central::{GrandCentralSpec, grand_central};
 use foreplay_polyamour::nyc_library::{LibrarySpec, public_library};
 use house::Scene;
 use mall::mat;
-use render::{Options, Res, View, draw, look};
+use render::{Options, Quality, Renderer, Res, Sun, View, look};
 
 fn material(s: Stuff) -> u32 {
     match s {
@@ -44,7 +45,8 @@ fn material(s: Stuff) -> u32 {
         Stuff::GlazedTile => city::mat::ENAMEL,
         Stuff::Terracotta | Stuff::Brick => mat::CLAY,
         Stuff::Concrete => mat::PAVING,
-        Stuff::Bronze | Stuff::Gilt => mat::BRASS,
+        Stuff::Gilt => city::mat::GOLD,
+        Stuff::Bronze => mat::BRASS,
         _ => mat::DARK,
     }
 }
@@ -56,12 +58,28 @@ fn load(m: &BuildingModel, name: &str, t: Instant) -> Scene {
     s
 }
 
+/// Haze over a city street, per metre.
+const HAZE: f32 = 0.0009;
+
+fn paint(s: &Scene, material: &str, views: &[View], haze: f32, opt: &Options) -> Res<()> {
+    let mut r = Renderer::new(&s.protos, &s.instances, &[], material, Quality::still(opt.size, opt.samples))?;
+    r.distance_haze(haze);
+    for v in views.iter().filter(|v| opt.view == "all" || v.name.ends_with(&opt.view)) {
+        let (img, [shadow, ms]) = r.frame(v, &Sun::default(), &s.streaks, &s.instances, |_| true)?;
+        img.save(opt.out.join(format!("{}.png", v.name)))?;
+        println!("{}: {} pieces in the scene; shadow maps {shadow:.0} ms, picture {ms:.0} ms", v.name, s.instances.len());
+    }
+    Ok(())
+}
+
 fn main() -> Res<()> {
     let opt = Options::from_args("new_york_historic")?;
     let wants = |v: &View| opt.view == "all" || v.name.ends_with(&opt.view);
     let cam = |eye, target, fov, rise, near, far| look(opt.size, eye, target, fov, rise, near, far);
     // the shared stones, with ours put in before the last case
-    let shader = include_str!("../washington/material.wgsl").replacen("default:", include_str!("stone.wgsl"), 1);
+    let shader = include_str!("../washington/material.wgsl").replacen("default:", include_str!("stone.wgsl"), 1)
+        // streets between tall blocks get light back from the walls round them
+        .replacen("    amb *= k.occ;", "    amb = (amb * 1.25 + vec3f(0.055, 0.052, 0.046)) * k.occ;", 1);
 
     let views = [
         View { name: "bridge", cam: cam([60.0, 26.0, 420.0], [-70.0, 44.0, 0.0], 48.0, 0.0, 1.0, 6000.0), sun: ([-60.0, 40.0, 0.0], 380.0), reach: 700.0, exposure: 0.5 },
@@ -77,12 +95,12 @@ fn main() -> Res<()> {
         println!("{facts:?}");
         let mut s = load(&m, "brooklyn bridge", t);
         city::river(&mut s, spec.main_span * 0.5);
-        draw(&s, &shader, &views, &opt)?;
+        paint(&s, &shader, &views, 0.00035, &opt)?;
     }
 
     let views = [
-        View { name: "federal_front", cam: cam([7.5, 1.75, 62.0], [0.0, 8.2, 20.0], 58.0, 0.0, 0.2, 2000.0), sun: ([0.0, 9.0, 10.0], 42.0), reach: 120.0, exposure: 0.44 },
-        View { name: "federal_corner", cam: cam([-33.0, 1.9, 47.0], [-2.0, 8.4, 6.0], 62.0, 0.0, 0.2, 2000.0), sun: ([0.0, 9.0, 0.0], 42.0), reach: 120.0, exposure: 0.44 },
+        View { name: "federal_front", cam: cam([6.5, 2.4, 58.0], [0.0, 9.6, 20.0], 47.0, 0.0, 0.2, 2000.0), sun: ([0.0, 9.0, 10.0], 42.0), reach: 120.0, exposure: 0.44 },
+        View { name: "federal_corner", cam: cam([-27.0, 2.6, 50.0], [-1.5, 9.6, 12.0], 52.0, 0.0, 0.2, 2000.0), sun: ([0.0, 9.0, 0.0], 42.0), reach: 120.0, exposure: 0.44 },
         View { name: "federal_porch", cam: cam([-15.5, 4.9, 31.0], [1.0, 7.5, 24.0], 62.0, 0.0, 0.1, 2000.0), sun: ([-4.0, 9.0, 24.0], 18.0), reach: 80.0, exposure: 0.44 },
     ];
     if views.iter().any(wants) {
@@ -90,7 +108,7 @@ fn main() -> Res<()> {
         let spec = FederalHallSpec::default();
         let mut s = load(&federal_hall(&spec)?, "federal hall", t);
         city::wall_street(&mut s, bevy_math::DVec2::new(spec.width, spec.length) * 0.5, 6.0, spec.pine_street);
-        draw(&s, &shader, &views, &opt)?;
+        paint(&s, &shader, &views, HAZE, &opt)?;
     }
 
     let views = [
@@ -104,7 +122,7 @@ fn main() -> Res<()> {
         let spec = CityHallSpec::default();
         let mut s = load(&city_hall(&spec)?, "city hall", t);
         city::city_hall_park(&mut s, bevy_math::DVec2::new(spec.width, spec.depth) * 0.5, 22.0);
-        draw(&s, &shader, &views, &opt)?;
+        paint(&s, &shader, &views, HAZE, &opt)?;
     }
 
     let views = [
@@ -119,20 +137,37 @@ fn main() -> Res<()> {
         let spec = LibrarySpec::default();
         let mut s = load(&public_library(&spec)?, "public library", t);
         city::fifth_avenue(&mut s, bevy_math::DVec2::new(spec.width, spec.depth) * 0.5);
-        draw(&s, &shader, &views, &opt)?;
+        paint(&s, &shader, &views, HAZE, &opt)?;
     }
+    let view = |name, cam, sun, reach, exposure| View { name, cam, sun, reach, exposure };
     let views = [
-        View { name: "test_group", cam: cam([1.0, -4.0, 26.0], [0.0, 3.2, 0.0], 32.0, 0.0, 0.2, 500.0), sun: ([0.0, 3.0, 0.0], 12.0), reach: 60.0, exposure: 0.44 },
+        view("terminal_front", cam([0.0, 7.6, 150.0], [0.0, 25.0, 52.0], 42.0, 0.0, 0.3, 2500.0), ([0.0, 20.0, 58.0], 62.0), 180.0, 0.46),
+        view("terminal_street", cam([-37.0, 1.7, 100.0], [3.0, 21.5, 52.0], 66.0, 0.0, 0.2, 2500.0), ([0.0, 20.0, 58.0], 62.0), 180.0, 0.46),
+        view("terminal_clock", cam([5.0, 21.0, 122.0], [0.0, 44.4, 53.0], 19.0, 0.0, 1.0, 2500.0), ([0.0, 43.5, 53.0], 15.0), 120.0, 0.46),
+        view("terminal_above", cam([-120.0, 62.0, 165.0], [0.0, 14.0, 0.0], 42.0, 0.0, 1.0, 2500.0), ([0.0, 20.0, 0.0], 130.0), 260.0, 0.46),
+        view("terminal_hall", cam([31.2, 4.6, 0.8], [-41.0, 11.0, 0.0], 76.0, 0.0, 0.1, 400.0), ([0.0, 10.0, 0.0], 60.0), 90.0, 0.62),
+        view("terminal_booth", cam([2.9, -0.35, 3.3], [0.0, 0.18, 0.0], 30.0, 0.0, 0.05, 400.0), ([0.0, 10.0, 0.0], 60.0), 90.0, 0.62),
+        view("terminal_sky", cam([20.0, -2.4, 3.0], [-8.0, 29.0, -1.0], 74.0, 0.0, 0.05, 400.0), ([0.0, 10.0, 0.0], 60.0), 90.0, 0.62),
+        view("terminal_stairs", cam([-12.0, -2.4, 9.0], [-40.0, 2.5, -2.0], 62.0, 0.0, 0.05, 400.0), ([0.0, 10.0, 0.0], 60.0), 90.0, 0.62),
     ];
     if views.iter().any(wants) {
-        let mut m = BuildingModel::default();
-        let at = bevy_math::DVec3::ZERO;
-        m.tint = 1.0;
-        let st = Stuff::Limestone;
-        foreplay_polyamour::nyc_commerce::glory_of_commerce(&mut m, at, 1.0, st)?;
-        foreplay_polyamour::nyc_commerce::tower_clock(&mut m, at, 1.98, st);
-        foreplay_polyamour::nyc_commerce::broken_arch(&mut m, at, 7.0, 2.05, 0.75, 1.9, 0.35, st);
-        draw(&load(&m, "group", Instant::now()), &shader, &views, &opt)?;
+        let t = Instant::now();
+        let spec = GrandCentralSpec::default();
+        let m = grand_central(&spec)?;
+        let mut s = Scene::default();
+        println!("grand central: {} pieces, {} shapes, {} triangles at full detail, built in {:.2} s", m.pieces.len(), m.shapes.len(), m.triangles(0), t.elapsed().as_secs_f32());
+        s.model(&m, |s| match s {
+            // the hall's own stones and lights
+            Stuff::Travertine | Stuff::Marble | Stuff::Plaster => city::mat::HALL,
+            Stuff::StainedGlass => city::mat::LIGHT,
+            Stuff::Cloth => city::mat::CANVAS,
+            s => material(s),
+        });
+        let front = 52.5 + 50.0 * 0.3048;
+        city::forty_second_street(&mut s, spec.width * 0.5, front, front - spec.length);
+        let inside = shader.replacen("    let l = normalize(SUN);", "    if (in_hall(p)) { return hall_light(s, k, n0, p, v); }\n    let l = normalize(SUN);", 1) + include_str!("hall.wgsl");
+        assert!(inside.contains("hall_light(s, k"), "the light of the hall found its place");
+        paint(&s, &inside, &views, HAZE, &opt)?;
     }
     Ok(())
 }

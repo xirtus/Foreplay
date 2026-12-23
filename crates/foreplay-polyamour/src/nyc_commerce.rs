@@ -5,7 +5,7 @@
 //! Licensed under `MPL-2.0`.
 //!
 //! On the building stands "Glory of Commerce" by Jules-Félix Coutan, carved by John Donnelly in
-//! Bedford limestone in 1914: 48 ft wide, a standing Mercury before an eagle, a seated Hercules on
+//! Bedford limestone in 1914: 48 ft high and 66 ft wide, a standing Mercury before an eagle, a seated Hercules on
 //! his right and a seated Minerva on his left, over a clock 13 ft across. The group here has the
 //! same figures in the same places and at the same size, but it is our own: `foreplay-people` men
 //! and women, posed, with cloth, hair, feathers and rock grown round them. It is no scan or copy.
@@ -14,7 +14,7 @@ use crate::building_model::{BuildingModel, Stuff};
 use crate::building_pieces::{PieceMesh, PieceVertex};
 use crate::building_trim::{join, lathe, plate, tube};
 use crate::classical::{run_profile, skin};
-use crate::nyc_facade::lettering;
+use crate::nyc_facade::{festoon, lettering, wreath};
 use crate::nyc_figures::{blend, egg, limb, surface};
 use crate::nyc_masonry::{v2, v3};
 use bevy_math::{DMat3, DVec2, DVec3};
@@ -335,7 +335,7 @@ fn skirt(a: &Marks, hem: f64, loose: f64) -> PieceMesh {
         let turn = q.x.atan2(q.z);
         let w = vnoise(p / s * 0.55) * 5.0;
         let fold = (turn * 9.0 + q.y * 1.3 + w).sin() * 0.55 + (turn * 17.0 - q.y * 0.9 + w * 1.7).sin() * 0.30 + (q.y * 2.6 + q.x * 1.8 + w * 1.4).sin() * 0.35;
-        (d - (0.10 + 0.13 * fold) * loose * s).max(hem - p.y)
+        (d - (0.12 + 0.24 * fold) * loose * s).max(hem - p.y)
     };
     let (mut lo, mut hi) = (a.waist, a.waist);
     for p in a.hip.iter().chain(&a.knee).chain(&a.ankle) {
@@ -346,14 +346,14 @@ fn skirt(a: &Marks, hem: f64, loose: f64) -> PieceMesh {
 }
 
 /// The three figures, the eagle and the rock they sit on. The middle of the clock is at `at`; `k`
-/// scales the group, 1 being the real 48 ft of width. Everything looks along +Z.
+/// scales the group, 1 being the real 66 ft of width. Everything looks along +Z.
 pub fn glory_of_commerce(m: &mut BuildingModel, at: DVec3, k: f64, stuff: Stuff) -> Result<(), String> {
-    let mut g = Group { m, at, k, stuff };
+    // modelled 48 ft wide
+    let mut g = Group { m, at, k: k * 66.0 / 48.0, stuff };
     let man = |seed, tall| PersonRecipe { body_fat: 0.09, muscle: 1.35, ..PersonRecipe::man(seed, tall, 84.0) };
-    let env = |name: &str, d: &'static str| std::env::var(name).unwrap_or(d.to_string());
 
     // ---- Mercury ----
-    let p = pose(&env("MERC", MERCURY));
+    let p = pose(MERCURY);
     let (body, a) = posed(&man(1914, 1.86), &p, 6.2)?;
     let (turn, by) = (DMat3::from_rotation_y(0.05), v3(0.10, 2.12, 0.55));
     let a = a.moved(turn, by);
@@ -445,7 +445,7 @@ pub fn glory_of_commerce(m: &mut BuildingModel, at: DVec3, k: f64, stuff: Stuff)
     }
 
     // ---- Hercules, on the left as seen ----
-    let p = pose(&env("HERC", HERCULES));
+    let p = pose(HERCULES);
     let (body, h0) = posed(&man(1913, 1.90), &p, 6.0)?;
     let turn = DMat3::from_rotation_y(-0.62);
     let seat = turn * ((h0.hip[0] + h0.hip[1]) * 0.5);
@@ -473,7 +473,7 @@ pub fn glory_of_commerce(m: &mut BuildingModel, at: DVec3, k: f64, stuff: Stuff)
     g.put(moved(wheel, DMat3::from_rotation_y(-0.35) * DMat3::from_rotation_z(0.2), v3(-5.95, -0.45, -0.05)));
 
     // ---- Minerva, on the right ----
-    let p = pose(&env("MIN", MINERVA));
+    let p = pose(MINERVA);
     let (body, b0) = posed(&PersonRecipe { body_fat: 0.24, ..PersonRecipe::woman(1912, 1.74, 64.0) }, &p, 5.9)?;
     let turn = DMat3::from_rotation_y(0.62);
     let seat = turn * ((b0.hip[0] + b0.hip[1]) * 0.5);
@@ -492,6 +492,12 @@ pub fn glory_of_commerce(m: &mut BuildingModel, at: DVec3, k: f64, stuff: Stuff)
     }
     g.put(books);
 
+    // fruit on the wall under the arch, a wreath at the foot
+    for e in [-1.0, 1.0] {
+        g.put(moved(festoon(2.6, 0.85), DMat3::from_rotation_z(e * -0.22), v3(e * 3.5, -0.62, 0.36)));
+        g.put(moved(wreath(0.52), DMat3::from_rotation_z(0.0), v3(e * 6.35, -1.05, 0.98)));
+    }
+
     // ---- rock and cloud under them ----
     let rock = |p: DVec3| {
         let mut d = egg(p, v3(-3.5, 0.55, -0.35), v3(2.0, 1.25, 1.05));
@@ -501,7 +507,9 @@ pub fn glory_of_commerce(m: &mut BuildingModel, at: DVec3, k: f64, stuff: Stuff)
         let n = (vnoise(p * 1.6) - 0.5) * 0.5 + (vnoise(p * 3.7 + 9.0) - 0.5) * 0.22;
         // stays behind the clock and on top of the arch
         let clock = 2.02 - p.x.hypot(p.y);
-        (d - n).max(clock).max(-1.35 - p.y)
+        // the arch it lies on, a circle through its feet
+        let arch = 10.58 - p.x.hypot(p.y + 9.03);
+        (d - n).max(clock).max(arch).max(-1.75 - p.y)
     };
     g.put(surface(&rock, v3(-6.8, -1.5, -1.7), v3(6.8, 3.9, 1.6), 0.095));
     Ok(())
@@ -544,20 +552,23 @@ fn bodice(a: &Marks) -> PieceMesh {
             d = blend(d, egg(v3(x, y, z), v3(e * 0.68, -0.22, 0.86), v3(0.62, 0.60, 0.48)) * s, 0.22 * s);
         }
         for i in 0..2 {
-            d = blend(d, r(p, b.shoulder[i], b.shoulder[i].lerp(b.elbow[i], 0.42), 0.78, 0.72), 0.3 * s);
+            d = blend(d, r(p, b.shoulder[i], b.shoulder[i].lerp(b.elbow[i], 0.42), 0.62, 0.50), 0.25 * s);
         }
         let fold = (x * 7.0 + (y + 0.6 * x.abs()) * 3.5 + 3.0 * vnoise(p / s * 0.8)).sin() * 0.5 + (y * 5.0 - x.abs() * 4.0).sin() * 0.3;
         // round neckline
         let neck = 0.95 - x.hypot((y - 1.75) * 0.9);
-        (d - (0.03 + 0.07 * fold) * s).max(neck * s).max((y - 1.9) * s)
+        (d - (0.03 + 0.11 * fold) * s).max(neck * s).max((y - 1.9) * s)
     };
     let r = DVec3::splat(3.6 * s);
     surface(&f, a.chest - r, a.chest + r, s * 0.085)
 }
 
-const MERCURY: &str = "R humerus z 14; R humerus x -10; R forearm y -22; L humerus z -30; L humerus x -95; L forearm y -62; L grip 1.0; R grip 0.15; L femur x 14; L tibia x 24; L femur z 6; R femur x -3; lumbar_1 z 4; thoracic_6 z -5; cervical_5 y -26; cervical_5 x -8";
+const MERCURY: &str = "R humerus z 14; R humerus x -10; R forearm y -22; L humerus z -52; L humerus x -80; L forearm y -78; L grip 1.0; R grip 0.15; L femur x 14; L tibia x 24; L femur z 6; R femur x -3; lumbar_1 z 4; thoracic_6 z -5; cervical_5 y -26; cervical_5 x -8";
 const HERCULES: &str = "L femur x -78; R femur x -70; L tibia x 62; R tibia x 88; L femur y 14; R femur y 10; R humerus z -48; R humerus x -30; R forearm y -30; R grip 1.0; L humerus z -30; L humerus x 25; L forearm y -20; lumbar_1 x 10; cervical_5 y 40; cervical_5 x -18";
 const MINERVA: &str = "L femur x -80; R femur x -74; L tibia x 58; R tibia x 74; L femur y 4; R femur y 4; R humerus z -62; R humerus x -40; R forearm y -128; L humerus z -58; L humerus x -20; L forearm y -40; lumbar_1 x 8; cervical_5 x 14; cervical_5 y -12";
+
+/// Part of the clock's radius that is glass; the rest is its stone ring.
+pub const GLASS: f64 = 0.72;
 
 /// Ring of the clock and its dial, `r` the outer radius of the stone ring, middle at `at`, looking
 /// along +Z. Twelve discs with Roman numerals round a blue sun, gold hands at ten past ten.
@@ -616,6 +627,10 @@ pub fn broken_arch(m: &mut BuildingModel, at: DVec3, half: f64, inner: f64, rise
     let (a0, a1) = ((y0 - cy).atan2(x0), (y1 - cy).atan2(x1));
     let k = half / 7.0;
     let prof: Vec<DVec2> = [[-1.6, -0.62], [0.0, -0.62], [0.0, -0.52], [0.10, -0.46], [0.14, -0.40], [0.46, -0.40], [0.46, -0.16], [0.52, -0.12], [0.62, 0.0], [0.62, 0.05], [-1.6, 0.05]].map(|p| v2(p[0] * k, p[1] * k)).to_vec();
+    // wall behind the clock
+    let o = [v2(-inner * 1.02, -drop - 0.01), v2(inner * 1.02, -drop - 0.01), v2(inner * 1.02, rise * 0.3), v2(-inner * 1.02, rise * 0.3)];
+    let id = m.shape(plate(&o, deep - 1.5 * k, deep - 0.9 * k, 0.0), stuff);
+    m.stand(id, at, 0.0);
     let n = 7;
     for e in [-1.0, 1.0] {
         for i in 0..n {
@@ -654,17 +669,19 @@ mod tests {
         let mut m = BuildingModel::default();
         glory_of_commerce(&mut m, DVec3::ZERO, 1.0, Stuff::Limestone).unwrap();
         let (lo, hi) = m.bounds().unwrap();
-        // 48 ft wide (Municipal Art Society and the article on the terminal)
+        // 66 ft wide and 48 ft high with the arch under it (culturenow.org, "Hercules, Mercurius and
+        // Minerva"); the article on the terminal gives 48 ft as the width, which photographs rule out
         let w = hi.x - lo.x;
-        assert!((w / (48.0 * 0.3048) - 1.0).abs() < 0.10, "{w}");
-        assert!(hi.y > 7.5 && hi.y < 9.6, "{hi}");
+        assert!((w / (66.0 * 0.3048) - 1.0).abs() < 0.10, "{w}");
+        let foot = 13.0 * 0.3048 * 0.5 / GLASS * 0.96;
+        assert!(((hi.y + foot) / (48.0 * 0.3048) - 1.0).abs() < 0.10, "{hi}");
     }
 
     #[test]
     fn the_clock_is_thirteen_feet() {
         let mut m = BuildingModel::default();
-        tower_clock(&mut m, DVec3::ZERO, 6.5 * 0.3048, Stuff::Limestone);
+        tower_clock(&mut m, DVec3::ZERO, 6.5 * 0.3048 / GLASS, Stuff::Limestone);
         let (lo, hi) = m.bounds().unwrap();
-        assert!(((hi.x - lo.x) / (13.0 * 0.3048) - 1.0).abs() < 0.02);
+        assert!(((hi.x - lo.x) * GLASS / (13.0 * 0.3048) - 1.0).abs() < 0.02);
     }
 }

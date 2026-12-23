@@ -48,7 +48,7 @@ impl Default for FederalHallSpec {
     fn default() -> Self {
         Self {
             width: 90.0 * FT,
-            length: 178.0 * FT,
+            length: 170.0 * FT,
             columns: 8,
             column_height: 32.0 * FT,
             diameter: 5.0 * FT + 8.0 * FT / 12.0,
@@ -306,13 +306,19 @@ mod tests {
         assert!((got / want - 1.0).abs() < 0.02, "{what}: built {got:.3}, published {want:.3}");
     }
 
+    /// Platform and steps, without the hand rails and lamps that stand past them.
+    fn stone_length(m: &BuildingModel) -> f64 {
+        let z = m.boxes().iter().zip(&m.pieces).filter(|(b, p)| m.shapes[p.shape as usize].stuff == Stuff::Granite && b.center.y < 3.0).map(|(b, _)| [b.center.z - b.half.z, b.center.z + b.half.z]).fold([f64::MAX, f64::MIN], |a, b| [a[0].min(b[0]), a[1].max(b[1])]);
+        z[1] - z[0]
+    }
+
     #[test]
     fn matches_the_park_service() {
         let s = FederalHallSpec::default();
         let m = federal_hall(&s).unwrap();
         let (lo, hi) = m.bounds().unwrap();
         // the lot: 90 ft on Wall Street and 197 ft 6 in on Nassau Street, steps included
-        near("length with the steps", hi.z - lo.z, 197.5 * FT);
+        near("length with the steps", stone_length(&m), 197.5 * FT);
         near("column", s.column_height, 9.754);
         near("column thickness", s.diameter, 1.727);
         // eighteen steps to the floor

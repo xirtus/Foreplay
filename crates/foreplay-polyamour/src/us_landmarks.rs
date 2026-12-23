@@ -9,6 +9,7 @@ use crate::landmark_set::{Landmark, built};
 use crate::nyc_brooklyn_bridge::{BrooklynSpec, brooklyn_bridge};
 use crate::nyc_city_hall::{CityHallSpec, city_hall};
 use crate::nyc_federal_hall::{FederalHallSpec, federal_hall};
+use crate::nyc_grand_central::{GrandCentralSpec, grand_central};
 use crate::nyc_library::{LibrarySpec, public_library};
 use crate::nyc_statue_of_liberty::{LibertySpec, statue_of_liberty};
 
@@ -81,6 +82,14 @@ pub const NEW_YORK: &[Landmark] = &[
         year: 1911,
         style: "Beaux-Arts",
         build: || public_library(&LibrarySpec::default()),
+    },
+    Landmark {
+        id: "grand_central_terminal",
+        name: "Grand Central Terminal",
+        place: "New York",
+        year: 1913,
+        style: "Beaux-Arts",
+        build: || grand_central(&GrandCentralSpec::default()),
     },
 ];
 

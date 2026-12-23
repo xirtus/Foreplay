@@ -22,6 +22,8 @@ pub mod mat {
     pub const HALL: u32 = 49;
     pub const LIGHT: u32 = 50;
     pub const RIVER: u32 = 51;
+    pub const CANVAS: u32 = 52;
+    pub const GOLD: u32 = 53;
 }
 
 pub fn v3(x: f64, y: f64, z: f64) -> DVec3 {
@@ -242,4 +244,49 @@ pub fn fifth_avenue(s: &mut Scene, half: DVec2) {
         let x = -150.0 + 52.0 * i as f64;
         put(x, x + 48.0, -half.y - 210.0, -half.y - 172.0, up * 1.2, 81 + i as i64);
     }
+}
+
+/// 42nd Street, Vanderbilt and Park Avenue round Grand Central. `front` is the line of the base on
+/// 42nd Street, `back` the north end.
+pub fn forty_second_street(s: &mut Scene, half: f64, front: f64, back: f64) {
+    let h = |x: f64, z: f64| 0.03 * (fbm(x * 0.25, z * 0.25) - 0.45);
+    roadway(s, DVec2::new(-150.0, front - 30.0), DVec2::new(150.0, front + 130.0), &h);
+    roadway(s, DVec2::new(-150.0, back - 60.0), DVec2::new(-half - 0.5, front - 30.0), &h);
+    roadway(s, DVec2::new(half + 0.5, back - 60.0), DVec2::new(150.0, front - 30.0), &h);
+    footway(s, DVec2::new(-half - 5.0, front - 0.5), DVec2::new(half + 5.0, front + 5.5), &h);
+    for e in [-1.0, 1.0] {
+        let (a, b) = (e * (half - 0.2), e * (half + 5.0));
+        footway(s, DVec2::new(a.min(b), back), DVec2::new(a.max(b), front - 0.8), &h);
+        let (a, b) = (e * (half + 19.0), e * 145.0);
+        footway(s, DVec2::new(a.min(b), back - 40.0), DVec2::new(a.max(b), front + 5.5), &h);
+        // both sides of Park Avenue south of the street, with the ramp between them
+        let (a, b) = (e * 13.0, e * 145.0);
+        footway(s, DVec2::new(a.min(b), front + 24.0), DVec2::new(a.max(b), front + 128.0), &h);
+    }
+    // the ramp that brings the avenue up to the steel arch
+    let z0 = front + 32.0;
+    let up = move |x: f64, z: f64| 6.95 * smooth(z0 + 88.0, z0 - 6.0, z) + 0.02 * (fbm(x * 0.4, z * 0.4) - 0.5);
+    sheet(s, DVec2::new(-6.6, z0), DVec2::new(6.6, z0 + 90.0), [40, 180], mat::STREET, 0.0, &up);
+    let stone = soft_box(v3(-0.5, 0.0, -0.5), v3(0.5, 1.0, 0.5), 0.012);
+    let id = s.proto(&stone, mat::GRANITE);
+    for e in [-1.0, 1.0] {
+        for i in 0..58 {
+            let z = z0 + 0.75 + 1.5 * f64::from(i);
+            s.put(id, v3(e * 6.85, -0.4, z), 0.0, v3(0.5, up(0.0, z) + 1.35, 1.494), 4.0);
+            s.put(id, v3(e * 6.85, up(0.0, z) + 0.95, z), 0.0, v3(0.72, 0.16, 1.496), 4.0);
+        }
+    }
+    let mut put = |x0: f64, x1: f64, z0: f64, z1: f64, up: f64, seed: i64| neighbour(s, v3((x0 + x1) * 0.5, -0.5, (z0 + z1) * 0.5), v3(x1 - x0, up, z1 - z0), seed);
+    for (i, up) in [18.0, 26.0, 74.0, 120.0, 96.0].into_iter().enumerate() {
+        let z = front - 2.0 - 46.0 * i as f64;
+        put(-half - 58.0, -half - 22.0, z - 43.0, z, up, 151 + i as i64);
+        put(half + 24.0, half + 64.0, z - 43.0, z, 230.0 - up, 161 + i as i64);
+    }
+    for (i, up) in [140.0, 178.0, 125.0, 160.0].into_iter().enumerate() {
+        let x = -92.0 + 46.0 * i as f64;
+        put(x, x + 43.0, back - 90.0, back - 24.0, up, 171 + i as i64);
+    }
+    // low corners to the south-west let the afternoon sun in
+    put(20.0, 64.0, front + 29.0, front + 74.0, 92.0, 181);
+    put(20.0, 64.0, front + 78.0, front + 122.0, 60.0, 182);
 }
