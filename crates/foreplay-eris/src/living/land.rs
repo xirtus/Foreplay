@@ -4,6 +4,7 @@
 //! homes, a farm at the edge, and wild country with one waterhole that people
 //! and animals share. A game with its own map fills in the same few lists.
 
+use crate::living::nature::Small;
 use crate::living::rng::Rng;
 use bevy_math::Vec2;
 use std::collections::BinaryHeap;
@@ -65,6 +66,8 @@ pub struct Place {
     pub grass_max: f32,
     /// Scraps an animal can get at (kg).
     pub scraps: f32,
+    /// Mice and fish.
+    pub small: Small,
     /// Who is here now.
     pub here: Vec<u32>,
 }
@@ -289,6 +292,7 @@ impl Land {
             grass: grass_max * 0.8,
             grass_max,
             scraps: 0.0,
+            small: Small::of(kind),
             here: Vec::new(),
         });
         self.places.len() as u32 - 1

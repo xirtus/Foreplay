@@ -37,6 +37,8 @@ pub fn look(f: F, trim: &Trim) -> Look {
         F::Dial => m([0.02; 3], 0.0, 0.3),
         F::Carbon => Look { coat: 1.0, coat_rough: 0.04, weave: 0.0022, ..m([0.020, 0.0205, 0.022], 0.25, 0.36) },
         F::Gold => m([0.80, 0.52, 0.17], 1.0, 0.20),
+        F::Fascia => Look { bump: 0.05, bump_size: 0.0007, ..m(trim.seats, 0.0, 0.52) },
+        F::FasciaDark => Look { bump: 0.05, bump_size: 0.0007, ..m(trim.carpet.map(|c| c * 0.55), 0.0, 0.50) },
         F::Titanium => m([0.46, 0.40, 0.34], 1.0, 0.28),
     }
 }
@@ -60,6 +62,10 @@ fn covering(name: &str, finish: F, k: Look) -> Look {
     }
     if finish == F::Carpet && ["dash", "casing", "steering", "horn", "handle"].iter().any(|w| name.contains(w)) {
         return Look { cover: Cover::Leather, rough: 0.55, ..k };
+    }
+    // dials are lit from behind
+    if name.starts_with("dial ") && matches!(finish, F::White | F::Red | F::Amber) {
+        return Look { glow: k.base * 0.9, ..k };
     }
     if finish != F::Cloth {
         return k;

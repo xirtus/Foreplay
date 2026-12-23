@@ -5,6 +5,7 @@
 #![allow(clippy::approx_constant)] // a place 3.14 m behind the nose is not pi
 
 pub mod coarse;
+mod cockpit;
 pub mod cycles;
 pub mod deck;
 mod fascia;
@@ -16,6 +17,7 @@ pub mod live;
 pub(crate) mod farm;
 pub(crate) mod ranch;
 pub(crate) mod outfit;
+mod poplin_cabin;
 pub mod rig;
 pub(crate) mod saloon;
 pub mod shape;
