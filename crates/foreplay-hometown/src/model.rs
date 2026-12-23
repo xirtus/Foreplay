@@ -60,11 +60,18 @@ pub enum Usage {
     Shop,
     Hotel,
     School,
+    Townhouse,
 }
 
 impl Usage {
-    pub const ALL: [Self; 6] =
-        [Self::House, Self::Apartments, Self::Office, Self::Shop, Self::Hotel, Self::School];
+    pub const ALL: [Self; 7] =
+        [Self::House, Self::Apartments, Self::Office, Self::Shop, Self::Hotel, Self::School, Self::Townhouse];
+
+    /// One family lives in all of it.
+    #[must_use]
+    pub fn is_house(self) -> bool {
+        matches!(self, Self::House | Self::Townhouse)
+    }
 
     #[must_use]
     pub fn name(self) -> &'static str {
@@ -75,6 +82,7 @@ impl Usage {
             Self::Shop => "shop",
             Self::Hotel => "hotel",
             Self::School => "school",
+            Self::Townhouse => "brick town house",
         }
     }
 }
