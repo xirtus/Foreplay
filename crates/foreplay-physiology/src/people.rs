@@ -60,6 +60,8 @@ pub fn shared(rig: &MuscleRig, states: &[MuscleState]) -> Flex {
 pub struct FlexingBody {
     /// Heart, vessels, breathing, blood, muscle.
     pub inside: Physiology,
+    /// The muscles after the last step, to tell how fast they move.
+    before: Vec<MuscleState>,
 }
 
 impl FlexingBody {
@@ -67,6 +69,7 @@ impl FlexingBody {
     pub fn new(who: Subject) -> Self {
         Self {
             inside: Physiology::new(who),
+            before: Vec::new(),
         }
     }
 
@@ -93,6 +96,8 @@ impl FlexingBody {
     ) -> Result<Bulge, foreplay_people::PersonError> {
         let mats = person.bone_matrices(pose)?;
         let mut states = rig.read(person, &mats, flex, load);
+        let held = states.clone();
+        rig.pace(&mut states, &self.before, dt);
         let mut doing = *doing;
         for (e, asked) in doing
             .effort
@@ -109,6 +114,8 @@ impl FlexingBody {
             *sides = sides.map(|e| e.min(most));
         }
         states = rig.read(person, &mats, &left, load);
+        rig.pace(&mut states, &self.before, dt);
+        self.before = held;
         for (state, strand) in states.iter_mut().zip(&rig.strands) {
             let joint = joint_of(MUSCLE_GROUPS[strand.group]);
             state.effort = state.effort.min(self.inside.fatigue[joint].capacity());

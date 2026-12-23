@@ -105,25 +105,29 @@ Where it misses, from the example's output:
 ## Tried on exercises
 
 A fit man of 74 kg and 1.70 m, each exercise from rested until one muscle group
-could no longer give what the pose needs. These numbers come out of the model;
-none was compared with a measured person.
+could no longer give what the pose needs at that pace. Repetitions take 3 s, the
+push-up 2.4 s.
 
 | Exercise | Lasted | What gave out |
 | --- | --- | --- |
-| Curls, 14 kg in each hand | 39 | upper back (lats) |
-| Push-ups | about 20 | triceps |
-| Sit-ups | 159 | front of the hip |
-| Warrior pose | 3 min 50 s | front of the thigh |
-| Chair pose | 4 min | front of the thigh |
-| Boat pose | 5 min 15 s | front of the hip |
-| Locust pose | 5 min 40 s | buttocks |
-| Downward dog | 5 min 15 s | triceps |
+| Curls, 14 kg in each hand | 26 | biceps |
+| Push-ups | 35 | triceps |
+| Sit-ups | 62 | stomach |
+| Warrior pose | 4 min 40 s | front of the thigh |
+| Chair pose | 4 min 45 s | front of the thigh |
+| Boat pose | 6 min 40 s | front of the hip |
+| Locust pose | 6 min 35 s | buttocks |
+| Downward dog | over 10 min | nothing |
 
-Between them they work all 18 muscle groups, the inner and back thigh only
-lightly (0.11 of full effort). Curls and sit-ups last too long: most fit people
-would stop well before that. The load is worked out as if every moment were held
-still, so the effort of speeding a weight up is missing, and the stomach muscles
-come out too strong for the little a sit-up asks of them (0.17).
+The strength of his elbows and trunk is set to measured men (see
+[inner-body.md](inner-body.md)); the counts themselves come out of the model.
+Only the curls have something to be held against: 14 kg is 63 % of what his
+elbow can hold, and people manage about 15 repetitions at 70 % of the most they
+can lift once, and more at lighter weights (269 studies, Nuzzo et al. 2024,
+[10.1007/s40279-023-01937-7](https://doi.org/10.1007/s40279-023-01937-7)). So 26 is
+on the high side. The long holds were not compared with anyone and are probably
+too long: discomfort, balance and sore wrists end them sooner in real life.
+Momentum is left out.
 
 ## What it does not do
 
