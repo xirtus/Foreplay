@@ -7,6 +7,7 @@ pub mod building;
 pub mod car;
 pub mod goods;
 pub mod letters;
+pub mod line;
 pub mod parked;
 pub mod rails;
 pub mod station;

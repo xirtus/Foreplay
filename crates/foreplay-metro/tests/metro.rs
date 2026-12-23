@@ -216,3 +216,35 @@ fn tidy_keeps_every_piece() {
     assert_eq!((pieces, triangles), (w.model.pieces.len(), w.model.triangles(0)));
     assert!(w.model.shapes.len() * 2 <= shapes, "{} of {shapes}", w.model.shapes.len());
 }
+
+/// The line meets both stations straight and level, bends and climbs no more than a subway does,
+/// and its two tails are alike.
+#[test]
+fn the_line_joins_the_stations() {
+    use foreplay_metro::line::{Line, LineSpec};
+    let spec = LineSpec::default();
+    let l = Line::new(&spec);
+    for (k, (at, turn)) in [(DVec3::ZERO, bevy_math::DMat3::IDENTITY), l.second].into_iter().enumerate() {
+        for x in [-l.halves[k], 0.0, l.halves[k]] {
+            let (p, t) = l.at(l.stops[k] + x);
+            assert!(p.distance(at + turn * DVec3::new(x, 0.0, 0.0)) < 0.02, "station {k} at {x}: {p}");
+            assert!((t.x_axis - turn.x_axis).length() < 0.004 && t.y_axis.y > 0.9999, "station {k} at {x}: {t}");
+        }
+    }
+    let mut steep = 0.0f64;
+    for s in 1..l.len() as usize {
+        let (a, b) = (l.at(s as f64 - 1.0), l.at(s as f64));
+        steep = steep.max((b.0.y - a.0.y).abs());
+        assert!(a.1.x_axis.angle_between(b.1.x_axis) < 1.0 / 140.0, "sharp bend at {s}");
+    }
+    assert!((0.008..0.030).contains(&steep), "{steep}");
+    // the same ground lies ahead and behind on both sides of the jump
+    let [a, b] = l.round;
+    let ((pa, ta), (pb, tb)) = (l.at(a), l.at(b));
+    for d in (-60..=60).step_by(5).map(f64::from) {
+        let (p, q) = (ta.transpose() * (l.at(a + d).0 - pa), tb.transpose() * (l.at(b + d).0 - pb));
+        assert!(p.distance(q) < 0.03, "{d} m from the jump: {p} and {q}");
+    }
+    let w = foreplay_metro::line::works(&l);
+    sound(&w, "line");
+}

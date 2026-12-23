@@ -199,10 +199,14 @@ impl Works {
 
     /// Stands the same work in many places; its shapes are kept once.
     pub fn many(&mut self, other: &Self, places: impl IntoIterator<Item = (DVec3, f64)>) {
+        self.set(other, places.into_iter().map(|(at, yaw)| (at, DMat3::from_rotation_y(yaw))));
+    }
+
+    /// The same for places that slope or lean.
+    pub fn set(&mut self, other: &Self, places: impl IntoIterator<Item = (DVec3, DMat3)>) {
         let first = self.model.shapes.len() as u32;
         self.model.shapes.extend_from_slice(&other.model.shapes);
-        for (at, yaw) in places {
-            let turn = DMat3::from_rotation_y(yaw);
+        for (at, turn) in places {
             for p in &other.model.pieces {
                 let c = [0, 1, 2, 3].map(|k| turn * DVec3::new(f64::from(p.m[0][k]), f64::from(p.m[1][k]), f64::from(p.m[2][k])));
                 self.model.place(first + p.shape, c[3] + at, DMat3::from_cols(c[0], c[1], c[2]), DVec3::ONE);
