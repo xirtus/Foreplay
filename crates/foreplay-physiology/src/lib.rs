@@ -637,8 +637,8 @@ impl Physiology {
     }
 
     /// How hard one group of muscles is holding now, 0 slack .. 1 all it has.
-    /// This is what makes that part of the body firm; Jiggle and the muscle
-    /// rig both read it.
+    /// This is what makes that part of the body firm. Nothing reads it yet; it
+    /// is there for the muscle rig and Jiggle.
     #[must_use]
     pub fn bracing(&self, group: Group) -> f32 {
         self.fatigue[group].active.clamp(0.0, 1.0)
