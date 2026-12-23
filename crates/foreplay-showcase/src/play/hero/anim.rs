@@ -7,6 +7,7 @@
 //! planted stance trajectories whose length matches the body speed, so feet do
 //! not slide, and are placed on the ground with two-bone IK.
 
+use foreplay_gameplay::vehicle::seat::Cockpit;
 use super::rig::{self, *};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
@@ -280,6 +281,8 @@ pub struct Ctx<'a> {
     pub held: Held,
     /// Steering (-1..1) for the driving pose.
     pub steer: f32,
+    /// The seat of a car made of real parts, and how the car leans under its heading.
+    pub seat: Option<(Cockpit, Quat)>,
     /// 0..1 speech intensity (jaw + gestures).
     pub talk: f32,
     /// World point to look at.
@@ -850,13 +853,17 @@ pub fn driving(c: &Ctx) -> Pose {
     let sk = c.sk;
     let s = sk.scale();
     pose.hips = Vec3::new(0.0, -sk.bind[HIPS].y, 0.0);
-    pose.rot[HIPS] = rx(-0.22);
+    // where wheel and pedals are, from the hips; cars drawn as one shell get an ordinary cabin
+    let (back, wheel_c, wheel_r, tilt, feet) = c.seat.map_or(
+        (0.22, Vec3::new(0.0, 0.36, 0.42) * s, 0.185 * s, 0.45, Vec3::new(0.0, -0.42, 0.62) * s),
+        |(k, _)| (k.recline + 0.10, k.wheel - k.hip, k.radius, -k.tilt, k.feet - k.hip),
+    );
+    pose.rot[HIPS] = rx(-back);
     set_spine(&mut pose, 0.12 + c.a.lean.y * 0.2, 0.0, -c.a.lean.x * 0.15);
-    pose.rot[HEAD] = rx(0.05) * ry(c.steer * 0.25);
+    // the head stays level however far the seat leans
+    pose.rot[HEAD] = rx(back - 0.17) * ry(c.steer * 0.25);
     // hands at ten-to-two, rotated with the steering wheel
-    let wheel_c = Vec3::new(0.0, 0.36 * s, 0.42 * s);
-    let wheel_r = 0.185 * s;
-    let tilt = rx(-0.45);
+    let tilt = rx(-tilt);
     let ang = c.steer * 1.6;
     for l in [LEFT, RIGHT] {
         let a0 = l.side * 0.95 + ang;
@@ -866,7 +873,7 @@ pub fn driving(c: &Ctx) -> Pose {
         set_fingers(&mut pose, l, 0.8, 0.6);
         set_wrist(&mut pose, l, 0.2, 0.2 * l.side);
         // feet on the pedals
-        let foot = Vec3::new(l.side * 0.17 * s, -0.42 * s, 0.62 * s);
+        let foot = feet + Vec3::X * (l.side * if c.seat.is_some() { 0.10 } else { 0.17 * s });
         two_bone_ik(sk, &mut pose, l.thigh, l.shin, l.foot, foot, Vec3::new(l.side * 0.2, 1.0, 0.6));
         pose.rot[l.foot] = rx(-0.3);
     }
@@ -1120,6 +1127,7 @@ pub struct Animator {
     lean_s: Vec2,
     pub held: Held,
     pub steer: f32,
+    pub seat: Option<(Cockpit, Quat)>,
     pub talk: f32,
     pub look_at: Option<Vec3>,
     /// Standing idle (stance, breathing, weight shift, glances, fidgets).
@@ -1155,6 +1163,7 @@ impl Animator {
             lean_s: Vec2::ZERO,
             held: Held::None,
             steer: 0.0,
+            seat: None,
             talk: 0.0,
             look_at: None,
             idle: super::idle::IdleStyle::HERO,
@@ -1182,7 +1191,7 @@ impl Animator {
                 Mat4::from_translation(Vec3::new(a.pos.x, wl + drop, a.pos.z)) * Mat4::from_quat(Quat::from_rotation_y(a.yaw))
             }
             AvatarMode::Surf => base * Mat4::from_quat(rz(-a.lean.x * 0.45) * rx(a.lean.y * 0.2)),
-            AvatarMode::Driving => base * Mat4::from_quat(rz(-a.lean.x * 0.08)),
+            AvatarMode::Driving => base * Mat4::from_quat(self.seat.map_or_else(|| rz(-a.lean.x * 0.08), |(_, lean)| lean)),
             _ => base,
         }
     }
@@ -1259,6 +1268,7 @@ impl Animator {
             model,
             held: self.held,
             steer: self.steer,
+            seat: self.seat,
             talk: self.talk,
             look_at: self.look_at,
             since_land: self.since_land,

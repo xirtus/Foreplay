@@ -1,0 +1,15 @@
+[package]
+name = "foreplay-veil"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Veil: the one renderer for fire, smoke and dust in boxes of 3D texture, with sun shadow, light scattered many times, glow from the fire and light thrown on surfaces"
+
+[dependencies]
+bevy_math = { workspace = true }
+bytemuck = { workspace = true }
+wgpu = { workspace = true }
+
+[lints]
+workspace = true
