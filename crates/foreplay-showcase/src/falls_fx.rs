@@ -67,9 +67,9 @@ pub struct FallsFx {
     convert_pipeline: wgpu::RenderPipeline,
     convert_bgl: wgpu::BindGroupLayout,
     convert_ubo: wgpu::Buffer,
-    /// Run FluidFlux's own spray particles and spray volume (off when Tryst's Iguazu spray
-    /// draws the falls' spray instead).
-    pub fluid_spray: bool,
+    /// Droplets at the normal spray setting, and how much thicker or thinner the spray hangs.
+    droplets: u32,
+    spray_thickness: f32,
 }
 
 /// Per-view resources (sized to the internal resolution, warmed for `View.time`).
@@ -77,8 +77,8 @@ pub struct FallsFx {
 pub struct FallsFrame {
     _std_depth: wgpu::Texture,
     std_depth_view: wgpu::TextureView,
-    /// FluidFlux's spray (None when [`FallsFx::fluid_spray`] is off).
-    spray: Option<(FluidParticlesGpu, FluidSprayVolume, FluidSprayVolumeFrame)>,
+    /// FluidFlux's spray.
+    spray: (FluidParticlesGpu, FluidSprayVolume, FluidSprayVolumeFrame),
     cam: FluidWaterfallStreaksCamera,
     convert_bg: wgpu::BindGroup,
 }
@@ -312,7 +312,7 @@ impl FallsFx {
             cache: None,
         });
         let convert_ubo = device.create_buffer(&wgpu::BufferDescriptor { label: Some("falls depth convert ubo"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        Ok(Self { streaks, lips, emitters, ledges, convert_pipeline, convert_bgl, convert_ubo, fluid_spray: true })
+        Ok(Self { streaks, lips, emitters, ledges, convert_pipeline, convert_bgl, convert_ubo, droplets, spray_thickness: 1.0 })
     }
 
     /// Build the per-view resources and warm the particles up deterministically
@@ -356,7 +356,7 @@ impl FallsFx {
 
         let aspect = iw as f32 / ih as f32;
         let proj = Mat4::perspective_rh(fov_deg.to_radians(), aspect, STD_NEAR, STD_FAR);
-        let spray = self.fluid_spray.then(|| {
+        let spray = {
             // ---- particles, warmed for this view's time
             let p_cfg = FluidParticlesConfig {
                 particle_count: PARTICLE_COUNT,
@@ -376,6 +376,7 @@ impl FallsFx {
             let mut spray = FluidSprayVolume::new(device, particles.particle_buffer(), particles.alive_indices_buffer(), crate::render::HDR, iw, ih, &std_depth_view);
             // Gemini's SprayVolumeRig runs the library defaults
             spray.params = FluidSprayVolumeParams::default();
+            spray.params.k_ext *= self.spray_thickness;
             spray.set_shadow_map(device, &std_depth_view, shadow.0, shadow.1, shadow.2.to_cols_array_2d());
             spray.set_time_s(time);
             let (sun_vp, sun_range) = spray_sun_view_proj(&self.emitters, &self.lips, POOL_LEVEL, sun);
@@ -397,7 +398,7 @@ impl FallsFx {
                 far: STD_FAR,
             };
             (particles, spray, spray_frame)
-        });
+        };
         let mut cam = FluidWaterfallStreaksCamera::from_view_proj(view, proj, eye.to_array(), sun.to_array(), iw, ih, time, POOL_LEVEL);
         cam.exposure = EXPOSURE;
         cam.near_plane = STD_NEAR;
@@ -409,6 +410,18 @@ impl FallsFx {
     #[must_use]
     pub fn emitters(&self) -> &[FluidParticleEmitter] {
         &self.emitters
+    }
+
+    /// How many droplets fly and how thick the spray hangs.
+    pub fn set_spray(&mut self, spray: crate::settings::Spray) {
+        use crate::settings::Spray;
+        let (drops, thick) = match spray {
+            Spray::Light => (0.4, 0.4),
+            Spray::Normal => (1.0, 1.0),
+            Spray::Heavy => (2.0, 1.8),
+        };
+        self.streaks.config_mut().droplet_count = ((self.droplets as f32 * drops) as u32).min(foreplay_render::fluid_waterfall_streaks::MAX_DROPLET_COUNT);
+        self.spray_thickness = thick;
     }
 
     /// Encode the depth convert and the glassy nappe into `hdr`.
@@ -436,7 +449,8 @@ impl FallsFx {
     /// and any aerated body layer drawn over it).
     pub fn encode_spray(&self, f: &FallsFrame, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, hdr: &wgpu::TextureView) {
         self.streaks.render_streaks(device, queue, enc, &f.cam, &f.std_depth_view, hdr, None);
-        if let Some((particles, spray, frame)) = f.spray.as_ref().filter(|_| std::env::var("FALLS_NO_SPRAY").is_err()) {
+        if std::env::var("FALLS_NO_SPRAY").is_err() {
+            let (particles, spray, frame) = &f.spray;
             spray.encode(queue, enc, particles.indirect_args_buffer(), frame, hdr);
         }
     }

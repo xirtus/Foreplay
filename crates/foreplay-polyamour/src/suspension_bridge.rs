@@ -376,7 +376,7 @@ pub(crate) fn column(o: &[DVec2], y0: f64, y1: f64) -> PieceMesh {
     }
     let area: f64 = (0..n).map(|i| o[i].perp_dot(o[(i + 1) % n])).sum();
     let out = if area > 0.0 { 1.0 } else { -1.0 };
-    let mut vert = |m: &mut PieceMesh, p: DVec3, nrm: DVec3, uv: DVec2| {
+    let vert = |m: &mut PieceMesh, p: DVec3, nrm: DVec3, uv: DVec2| {
         m.vertices.push(PieceVertex {
             pos: p.as_vec3().to_array(),
             normal: nrm.as_vec3().to_array(),

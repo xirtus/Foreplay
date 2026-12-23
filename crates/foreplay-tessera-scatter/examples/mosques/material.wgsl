@@ -126,6 +126,26 @@ fn scroll(o0: Orn, p: vec2f, size: f32, px0: f32, hue: Hues, up: f32) -> Orn {
     o.c = mix(o.c, mix(o0.c, (hue.stem + hue.leaf + hue.bloom) / 3.0, 0.13), far);
     return o;
 }
+// large open spirals: a dark arm with a pale core, buds where four meet
+fn curls(o0: Orn, p: vec2f, size: f32, px0: f32, up: f32) -> Orn {
+    var o = o0;
+    let q = p / size;
+    let cell = floor(q);
+    var f = fract(q) - 0.5;
+    let corner = abs(f) - 0.5;
+    if (((i32(cell.x) + i32(cell.y)) & 1) == 1) { f.x = -f.x; }
+    let r = length(f);
+    let n = 2.0;
+    let across = (fract(atan2(f.y, f.x) / TAU + r * n) - 0.5) / n;
+    let wide = 0.020 + 0.050 * r;
+    o = over(o, max(abs(across) - wide - 0.016, r - 0.49) * size, px0, COBALT * 0.9, up);
+    o = over(o, max(abs(across) - wide * 0.45, r - 0.47) * size, px0, WHITE, up * 1.3);
+    o = over(o, (r - 0.075) * size, px0, COBALT, up);
+    o = over(o, petals(f, 5.0, 0.060, 0.35) * size, px0, YELLOW, up);
+    o = over(o, petals(corner, 4.0, 0.150, 0.55) * size, px0, COBALT, up);
+    o = over(o, petals(corner, 4.0, 0.105, 0.55) * size, px0, YELLOW, up * 1.3);
+    return o;
+}
 // wide band with a waving vine; y runs from -1 to 1
 fn vine(o0: Orn, p: vec2f, w: f32, px: f32, hue: Hues, up: f32) -> Orn {
     var o = o0;
@@ -216,10 +236,10 @@ fn glazed(kind: u32, uv: vec2f, aux: f32, px: f32) -> Orn {
             o = over(o, abs(d) - 0.006, px, NAVY, 0.006);
         }
         case 2u: {                                             // fine turquoise scrolls under large ones in gold
-                o = scroll(o, uv + 0.3, 0.44, px, Hues(TURQ * 0.75, TURQ, PALE * 0.8, COBALT, TURQ), 0.003);
-                o = scroll(o, uv, 1.55, px, Hues(YELLOW, WHITE, WHITE, RED * 1.1, YELLOW), 0.009);
+                o = scroll(o, uv + 0.3, 0.38, px, Hues(PALE * 0.8, TURQ, PALE, YELLOW, TURQ * 1.2), 0.003);
+                o = scroll(o, uv, 1.10, px, Hues(YELLOW, LEAFG * 3.0, YELLOW, COBALT, WHITE), 0.008);
                 // from far away the blue holds
-                o.c = mix(o.c, vec3f(0.035, 0.085, 0.290), 0.75 * smoothstep(0.05, 0.16, px));
+                o.c = mix(o.c, vec3f(0.045, 0.125, 0.235), 0.80 * smoothstep(0.05, 0.16, px));
             }
         case 13u: {
                 o.c = TURQ;
@@ -229,9 +249,9 @@ fn glazed(kind: u32, uv: vec2f, aux: f32, px: f32) -> Orn {
         case 3u: {                                             // outside of a dome, uv in gores
             let g = max(aux, 0.05); let q = px / g;
             o.c = TURQ * 0.92;
-            o = scroll(o, uv + vec2f(0.25, 0.0), 0.25, q, Hues(TURQ * 0.42, COBALT, COBALT, TURQ, TURQ * 0.45), 0.0015);
-            // broad arms of cobalt edged in white, with yellow leaves
-            o = scroll(o, uv, 1.0, q, Hues(WHITE, YELLOW, WHITE, COBALT, YELLOW), 0.006);
+            o = scroll(o, uv + vec2f(0.25, 0.0), 0.25, q, Hues(COBALT * 1.2, TURQ * 0.45, COBALT, YELLOW, TURQ * 0.4), 0.0015);
+            // large curling arms in cobalt with a pale line in them, yellow buds between
+            o = curls(o, uv, 1.0, q, 0.006);
             o.h *= g;
         }
         case 4u: { o = vine(o, uv, aux, px, Hues(TURQ * 1.4, PALE, WHITE, YELLOW, RED), 0.007); o = rims(o, uv.y, aux, px, YELLOW, TURQ); }
@@ -258,11 +278,21 @@ fn glazed(kind: u32, uv: vec2f, aux: f32, px: f32) -> Orn {
             o = rims(o, uv.y, aux, px, YELLOW, WHITE);
         }
         case 6u: {                                             // muqarnas cell, aux = 1 on the rim
-            o.c = mix(COBALT * 1.1, TURQ, smoothstep(0.35, 0.75, aux));
+            o.c = mix(COBALT * 1.25, PALE, 0.20);
+            // a flower on a stem in the hollow, leaves at both sides
+            o = over(o, max(abs(uv.x) - 0.014, uv.y - 0.40), px, YELLOW, 0.002);
+            for (var e = -1.0; e < 2.0; e = e + 2.0) {
+                let q = turn2(vec2f(e * uv.x - 0.15, uv.y - 0.20), 0.9);
+                o = over(o, almond(q, 0.17, 0.055), px, LEAFG * 2.4, 0.003);
+                o = over(o, almond(turn2(vec2f(e * uv.x - 0.20, uv.y - 0.47), 1.15), 0.13, 0.042), px, PALE * 1.5, 0.003);
+            }
+            o = over(o, petals(uv - vec2f(0.0, 0.42), 8.0, 0.135, 0.35), px, WHITE, 0.004);
+            o = over(o, petals(uv - vec2f(0.0, 0.42), 8.0, 0.075, 0.35), px, YELLOW, 0.005);
+            o = over(o, 0.44 - aux, px, TURQ, 0.004);
             let e = fwidth(aux) + 1e-4;
             o.c = mix(o.c, WHITE, smoothstep(0.62 - e, 0.62 + e, aux) * smoothstep(0.76 + e, 0.76 - e, aux));
             o.c = mix(o.c, YELLOW, smoothstep(0.90 - e, 0.90 + e, aux));
-            o.h = 0.006 * smoothstep(0.86, 0.94, aux);
+            o.h = max(o.h, 0.006 * smoothstep(0.86, 0.94, aux));
         }
         case 7u: { o.c = TURQ * 1.05; }
         case 8u: {                                             // Iznik: blue leaves in ogees, red flowers on white
@@ -298,35 +328,49 @@ fn glazed(kind: u32, uv: vec2f, aux: f32, px: f32) -> Orn {
         }
         case 10u: {                                            // inside of a dome, uv in gores
             let g = max(aux, 0.05); let q = px / g;
-            o = scroll(o, uv, 0.25, q, Hues(PALE * 0.7, TURQ, PALE, COBALT, TURQ), 0.001);
+            // rings of fine scrolls that shrink towards the crown, on a blue that turns to gold there
+            let up = smoothstep(4.5, 10.5, uv.y);
+            o.c = COBALT * 1.15;
+            o = scroll(o, uv + 0.125, 0.25, q, Hues(TURQ * 1.1, PALE, TURQ * 1.3, COBALT, PALE), 0.001);
+            o = scroll(o, uv, 0.5, q, Hues(WHITE, mix(PALE * 1.6, YELLOW, up), WHITE, YELLOW, YELLOW), 0.004);
+            // pointed fields, only their outline
             for (var k = 0; k < 2; k = k + 1) {
                 let f = fract(uv * vec2f(1.0, 0.5) + 0.5 * f32(k)) - 0.5;
-                let e = pow(pow(abs(f.x) / 0.43, 1.5) + pow(abs(f.y) / 0.40, 1.5), 0.6667) - 1.0;
-                let d = e * 0.36;
-                o = over(o, d, q, select(COBALT, TURQ * 0.8, k == 1), 0.0);
-                // a flower in every shield, with leaves over and under it
-                let g = vec2f(f.x, f.y * 2.0);
-                var in_ = scroll(o, g, 0.25, q, Hues(TURQ, TURQ, PALE, YELLOW, TURQ), 0.002);
-                for (var e = -1.0; e < 2.0; e = e + 2.0) {
-                    in_ = over(in_, almond(vec2f(e * g.y - 0.30, g.x), 0.17, 0.075), q, YELLOW, 0.004);
-                    in_ = over(in_, almond(vec2f(e * g.y - 0.30, g.x), 0.11, 0.035), q, COBALT, 0.002);
-                    in_ = over(in_, almond(turn2(vec2f(e * g.x - 0.19, g.y), 0.0), 0.09, 0.045), q, YELLOW, 0.004);
-                }
-                in_ = over(in_, petals(g, 8.0, 0.165, 0.30), q, WHITE, 0.005);
-                in_ = over(in_, petals(g, 8.0, 0.105, 0.35), q, COBALT, 0.003);
-                in_ = over(in_, length(g) - 0.045, q, YELLOW, 0.006);
-                let kk = cover(d + 0.05, q);
-                o.c = mix(o.c, in_.c, kk); o.h = mix(o.h, in_.h, kk);
-                o = gilded(o, abs(d + 0.022) - 0.013, q, 0.006);
-                o = over(o, abs(d) - 0.008, q, WHITE, 0.005);
+                let d = almond(vec2f(f.y * 2.0, f.x), 0.92, 0.42);
+                o = over(o, abs(d) - 0.014, q, mix(TURQ * 1.5, YELLOW, max(up, 0.35)), 0.005);
             }
-            // a golden sun in the crown
-            let sun_ = uv.y - (9.0 + 0.55 * abs(fract(uv.x * 0.5) - 0.5) * 2.0);
-            o = over(o, -sun_ - 0.35, q, NAVY, 0.0);
-            o = over(o, -sun_, q, YELLOW * 1.1, 0.004);
-            o = over(o, 10.6 - uv.y, q, COBALT, 0.0);
-            o = over(o, 11.4 - uv.y, q, YELLOW * 1.1, 0.004);
+            o.c = mix(o.c, o.c * 0.55 + YELLOW * 0.42, up * 0.8);
+            // the small sun in the crown, its rays let the scrolls through
+            let row = floor(uv.y * 2.0);
+            let m = vec2f(fract(uv.x + 0.5 * f32(i32(row) & 1)) - 0.5, (fract(uv.y * 2.0) - 0.5) * 0.5);
+            let grow = 0.30 * smoothstep(6.5, 12.0, uv.y);
+            o = over(o, select(1.0, almond(vec2f(m.y * 2.0, m.x), 0.5, 0.02 + grow), grow > 0.0), q, YELLOW * 1.05, 0.005);
+            o = over(o, select(1.0, almond(vec2f(m.y * 2.0, m.x), 0.3, 0.01 + grow * 0.4), grow > 0.0), q, COBALT, 0.003);
+            o = over(o, abs(uv.y - 12.2) - 0.10, q, WHITE, 0.004);
+            o = over(o, 12.6 - uv.y, q, YELLOW * 1.05, 0.004);
+            o = over(o, 15.0 - uv.y, q, NAVY, 0.004);
+            // shields in the lowest ring
+            let f = vec2f(fract(uv.x * 0.5) - 0.5, uv.y - 0.95) * vec2f(2.0, 1.0);
+            let d = petals(f, 4.0, 0.52, 0.22);
+            o = over(o, d, q, NAVY, 0.003);
+            var in_ = scroll(Orn(BUFF * 1.25, 0.0, 0.0), f + 0.125, 0.25, q, Hues(NAVY, COBALT, WHITE, NAVY, TURQ), 0.004);
+            let kk = cover(d + 0.05, q);
+            o.c = mix(o.c, in_.c, kk); o.h = mix(o.h, in_.h, kk);
+            o = over(o, abs(d) - 0.018, q, WHITE, 0.005);
             o.h *= g;
+        }
+        case 16u: {                                            // glazed bricks in zigzags round a shaft
+            let b = vec2f(0.125, 0.062);
+            let c = floor(uv / b);
+            let x = abs(c.x - 12.0 * floor(c.x / 12.0) - 6.0);
+            let t = c.y + 2.0 * x; let m = t - 12.0 * floor(t / 12.0);
+            o.c = mix(TURQ, PALE, 0.15);
+            if (m < 1.0) { o.c = WHITE * 0.75; } else if (m > 5.5 && m < 7.5) { o.c = COBALT * 1.5; }
+            o.c *= 0.86 + 0.28 * hash2(c, 3);
+            let f = (0.5 - abs(fract(uv / b) - 0.5)) * b;
+            let j = 1.0 - smoothstep(0.003, 0.006 + px, min(f.x, f.y));
+            o.c = mix(o.c, BUFF * 0.8, j * smoothstep(0.020, 0.004, px));
+            o.h = -0.005 * j;
         }
         case 11u: {                                            // buff brick with glazed bricks in lozenges
             let b = vec2f(0.20, 0.10);
@@ -347,13 +391,13 @@ fn glazed(kind: u32, uv: vec2f, aux: f32, px: f32) -> Orn {
         case 12u: {                                            // stars of twelve points on turquoise
             let s = 0.94;
             let f = (fract(uv / s) - 0.5) * s; let c = (fract(uv / s + 0.5) - 0.5) * s;
-            o.c = TURQ;
-            o = over(o, petals((fract(uv / s * 4.0) - 0.5) * s * 0.25, 4.0, 0.06, 0.5), px, COBALT, 0.002);
+            o.c = COBALT * 1.5;
+            o = over(o, petals((fract(uv / s * 4.0) - 0.5) * s * 0.25, 4.0, 0.06, 0.5), px, PALE, 0.002);
             let d = star12(f, 0.47 * s); let e = star12(turn2(c, 0.2618), 0.21 * s);
-            o = over(o, d, px, COBALT, 0.002);
-            o = over(o, e, px, YELLOW * 0.9, 0.002);
-            o = over(o, abs(d) - 0.017, px, WHITE, 0.009);
-            o = over(o, abs(e) - 0.014, px, WHITE, 0.009);
+            o = over(o, d, px, NAVY * 1.5, 0.002);
+            o = over(o, e, px, TURQ, 0.002);
+            o = over(o, abs(d) - 0.011, px, WHITE, 0.009);
+            o = over(o, abs(e) - 0.009, px, YELLOW, 0.009);
             o = over(o, star12(f, 0.27 * s), px, TURQ, 0.004);
             o = over(o, abs(star12(f, 0.27 * s)) - 0.013, px, WHITE, 0.009);
             o = over(o, petals(f, 6.0, 0.085, 0.4), px, YELLOW, 0.007);
@@ -374,61 +418,89 @@ fn glazed(kind: u32, uv: vec2f, aux: f32, px: f32) -> Orn {
     return o;
 }
 
+// painted hem at the foot of a dome: tulips in turn under a red line
+fn hem(o0: Orn, uv: vec2f, q: f32) -> Orn {
+    let f = vec2f(fract(uv.x * 2.0) - 0.5, uv.y * 2.0 - 0.75);
+    var o = over(o0, almond(vec2f(f.y, f.x), 0.46, 0.20) * 0.5, q, COBALT * 1.3, 0.003);
+    o = over(o, almond(vec2f(f.y + 0.06, f.x), 0.28, 0.09) * 0.5, q, RED, 0.005);
+    o = over(o, abs(uv.y - 0.08) - 0.035, q, RED * 0.8, 0.004);
+    return o;
+}
+// round panel in the crown of a dome with a fringe; `d` is the way up past its edge, in gores
+fn rose(o0: Orn, uv: vec2f, d: f32, q: f32) -> Orn {
+    var o = o0;
+    let ray = abs(fract(uv.x) - 0.5) * 2.0;
+    let half = abs(fract(uv.x + 0.5) - 0.5) * 2.0;
+    o = over(o, -(d + 1.30 * pow(1.0 - ray, 1.6) + 0.12), q, NAVY * 1.8, 0.003);
+    o = over(o, -(d + 0.75 * pow(1.0 - half, 1.6) + 0.12), q, RED * 0.75, 0.004);
+    o = gilded(o, -d, q, 0.006);
+    let deep = vec3f(0.010, 0.040, 0.034);
+    o = over(o, -(d - 0.14), q, deep, 0.004);
+    if (d > 0.14) {
+        var in_ = scroll(o, uv, 0.5, q, Hues(GOLD * 0.75, GOLD * 0.6, GOLD * 0.8, RED, GOLD * 0.6), 0.004);
+        // pairs of gilt strokes that run to the middle
+        in_ = gilded(in_, max(abs(fract(uv.x) - 0.5) - 0.10, abs(d - 2.1) - 0.85), q, 0.007);
+        in_ = over(in_, max(abs(fract(uv.x) - 0.5) - 0.045, abs(d - 2.1) - 0.80), q, deep, 0.004);
+        in_ = gilded(in_, abs(d - 3.25) - 0.10, q, 0.007);
+        in_ = over(in_, 5.4 - d, q, GOLD * 0.8, 0.005);
+        o.c = in_.c; o.h = in_.h; o.gold = in_.gold;
+    }
+    return o;
+}
+
 fn painted(kind: u32, uv: vec2f, aux: f32, px: f32) -> Orn {
     let lime = vec3f(0.700, 0.665, 0.590);
     var o = Orn(lime, 0.0, 0.0);
     let hue = Hues(COBALT * 1.2, RED * 0.85, RED * 0.9, GOLD * 0.75, COBALT * 1.2);
     switch kind {
-        case 1u: {                                             // stencilled scrolls with round shields
-            o = scroll(o, uv, 0.86, px, hue, 0.003);
-            let s = 3.44;
-            let f = (fract(uv / s + 0.5) - 0.5) * s;
-            let d = petals(f, 8.0, 0.78, 0.14);
-            o = over(o, d, px, COBALT * 1.3, 0.003);
-            var in_ = scroll(o, f, 0.42, px, Hues(GOLD * 0.75, WHITE, WHITE, RED, GOLD), 0.004);
-            let k = cover(d + 0.10, px);
-            o.c = mix(o.c, in_.c, k); o.h = mix(o.h, in_.h, k);
-            o = gilded(o, abs(d + 0.05) - 0.020, px, 0.007);
-            o = over(o, abs(d - 0.05) - 0.015, px, RED, 0.004);
+        case 1u: {                                             // dense scrolls in brown and blue on the pendentives
+            o.c = vec3f(0.560, 0.440, 0.340);
+            let brown = vec3f(0.170, 0.050, 0.032);
+            o = scroll(o, uv + 0.2, 0.30, px, Hues(brown * 1.8, NAVY * 2.0, brown * 1.8, WHITE, brown), 0.002);
+            o = scroll(o, uv, 0.90, px, Hues(NAVY * 1.6, brown, brown, GOLD * 0.7, NAVY * 1.6), 0.005);
         }
-        case 2u: {                                             // inside of a dome, uv in gores, rings from the foot up
+        case 7u: {                                             // lime wash with single stencilled roses
+            let s = 2.7;
+            let f = (fract(uv / s + 0.5) - 0.5) * s;
+            let d = petals(f, 8.0, 0.42, 0.20);
+            o = over(o, abs(d - 0.10) - 0.012, px, RED * 0.8, 0.002);
+            o = over(o, petals(fract(uv / s) * s - 0.5 * s, 6.0, 0.13, 0.4), px, RED * 0.8, 0.003);
+            o = over(o, d, px, mix(COBALT, PALE, 0.25), 0.003);
+            var in_ = scroll(o, f, 0.22, px, Hues(GOLD * 0.7, WHITE, WHITE, RED, GOLD), 0.004);
+            let k = cover(d + 0.04, px);
+            o.c = mix(o.c, in_.c, k); o.h = mix(o.h, in_.h, k);
+        }
+        case 2u: {                                             // small domes, uv in gores: a hem of tulips and a rose
+            let q = px / max(aux, 0.05);
+            o = hem(o, uv, q);
+            o = rose(o, uv, uv.y - 4.4, q);
+            o.h *= max(aux, 0.05);
+        }
+        case 5u: {                                             // the great dome, 32 gores: buff with scattered palmettes
             let g = max(aux, 0.05); let q = px / g;
-            let y = uv.y;
-            let shield = vec2f(fract(uv.x) - 0.5, 0.0);
-            if (y < 1.25) {
-                o.c = COBALT * 1.25;
-                let f = vec2f(shield.x, y - 0.62);
-                o = scroll(o, uv, 0.25, q, Hues(PALE * 0.8, TURQ, PALE, COBALT, PALE), 0.002);
-                let d = (pow(pow(abs(f.x) / 0.42, 1.6) + pow(abs(f.y) / 0.50, 1.6), 0.625) - 1.0) * 0.42;
-                o = over(o, d, q, RED, 0.002);
-                let in_ = scroll(o, f + 0.125, 0.25, q, Hues(WHITE, GOLD * 0.8, WHITE, COBALT, GOLD), 0.004);
-                let k = cover(d + 0.04, q);
-                o.c = mix(o.c, in_.c, k); o.h = mix(o.h, in_.h, k);
-                o = gilded(o, abs(d) - 0.016, q, 0.008);
-            } else if (y < 5.6) {
-                // long pointed shields rise from the band, scrolls on white between them
-                o = scroll(o, uv + vec2f(0.5, 0.05), 0.5, q, hue, 0.002);
-                let up = (y - 1.25) / 3.6;
-                let half = 0.36 * sqrt(max(1.0 - up, 0.0)) * (0.80 + 0.20 * cos(up * 22.0));
-                let d = max(abs(shield.x) - half, y - 4.85);
-                o = over(o, d, q, COBALT * 1.3, 0.003);
-                let in_ = scroll(o, vec2f(shield.x + 0.125, y), 0.25, q, Hues(GOLD * 0.8, WHITE, WHITE, RED, GOLD), 0.004);
-                let k = cover(d + 0.05, q);
-                o.c = mix(o.c, in_.c, k); o.h = mix(o.h, in_.h, k);
-                o = gilded(o, abs(d + 0.012) - 0.014, q, 0.007);
-                o = over(o, abs(d - 0.045) - 0.010, q, RED, 0.004);
-            } else if (y < 8.0) {
-                o = scroll(o, uv, 0.5, q, hue, 0.002);
-            } else {
-                o.c = COBALT * 1.1;
-                o = scroll(o, uv, 1.0, q, Hues(GOLD * 0.8, WHITE, GOLD, RED, WHITE), 0.004);
+            let r = g * 32.0 / TAU;
+            if (r < 11.7) {
+                o.c = vec3f(0.520, 0.360, 0.235);
+                o = scroll(o, uv, 0.5, q, Hues(vec3f(0.42, 0.23, 0.13), vec3f(0.60, 0.46, 0.32), vec3f(0.36, 0.17, 0.10), GOLD * 0.8, vec3f(0.44, 0.24, 0.14)), 0.002);
+                let c = uv * 0.5; let row = floor(c.y);
+                let f = vec2f(fract(c.x + 0.5 * f32(i32(row) & 1)) - 0.5, c.y - row - 0.5) * 2.0;
+                let odd = (i32(row) & 1) == 1;
+                o = over(o, almond(vec2f(f.y, f.x), 0.62, 0.23), q, select(NAVY * 2.2, RED * 0.55, odd), 0.004);
+                o = over(o, almond(vec2f(f.y, f.x), 0.46, 0.12), q, GOLD * 0.8, 0.006);
+                o = over(o, petals(f, 6.0, 0.13, 0.4), q, select(RED * 0.7, NAVY * 2.0, odd), 0.007);
+                for (var e = -1.0; e < 2.0; e = e + 2.0) {
+                    o = over(o, almond(turn2(vec2f(e * f.x - 0.30, f.y + 0.20), 0.7), 0.24, 0.085), q, PALE * 0.55, 0.004);
+                }
             }
-            for (var i = 0; i < 3; i = i + 1) {
-                var at = array<f32, 3>(1.25, 5.6, 8.0);
-                o = over(o, abs(y - at[i]) - 0.085, q, RED, 0.004);
-                o = gilded(o, abs(y - at[i]) - 0.045, q, 0.009);
-            }
-            o.h *= g;
+            o = over(o, abs(r - 11.75) - 0.07, px, RED * 0.7, 0.006);
+            o = over(o, abs(r - 11.50) - 0.10, px, NAVY * 1.6, 0.005);
+            o = rose(o, uv, uv.y - 8.0, q);
+        }
+        case 6u: {                                             // half domes, 32 gores: lime wash and half a rose
+            let q = px / max(aux, 0.05);
+            o = hem(o, uv, q);
+            o = rose(o, uv, uv.y - 7.2, q);
+            o.h *= max(aux, 0.05);
         }
         case 3u: {
             o.c = COBALT * 1.35;
@@ -460,7 +532,7 @@ fn ashlar(o0: Look, c0: vec3f, p: vec2f, w: vec3f, n0: vec3f, px: f32, inside: b
     let j = 1.0 - smoothstep(0.003, 0.009 + px * 0.7, min(f.x, f.y));
     let calm = select(1.0, 0.45, inside);
     var k = c0 * mix(1.0, 0.84 + 0.30 * r, calm * mix(0.45, 1.0, near) * step(flat, 0.7));
-    k = mix(k, k * vec3f(1.07, 0.97, 0.84), r2 * 0.7 * calm);
+    k = mix(k, k * vec3f(1.05, 0.98, 0.89), r2 * 0.6 * calm);
     k *= 0.82 + 0.34 * fbm3(w * 1.7 + r * 5.0);
     if (!inside) {
         let run = vnoise(vec3f(w.x * 2.3, w.y * 0.15, w.z * 2.3)) * 0.6 + 0.4 * vnoise(vec3f(w.x * 6.0, w.y * 0.3, w.z * 6.0));
@@ -493,6 +565,11 @@ fn marble(o0: Look, a: f32, seed: u32, uv: vec2f, aux: f32, w: vec3f, n0: vec3f,
         c = mix(vec3f(0.275, 0.060, 0.040), vec3f(0.43, 0.150, 0.095), sp);
         c = mix(c, vec3f(0.56, 0.44, 0.36), smoothstep(0.62, 0.70, vnoise(w * 15.0 + r * 30.0)) * 0.6);
     }
+    if (a > 1.5 && a < 2.5) {                                  // honey-coloured alabaster
+        c = mix(vec3f(0.290, 0.185, 0.108), vec3f(0.460, 0.350, 0.240), smoothstep(0.0, 0.7, vein) * 0.6 + 0.4 * fine);
+        c = mix(c, vec3f(0.60, 0.51, 0.40), smoothstep(0.62, 0.85, fbm3(q * 0.9 + r * 4.0)) * 0.6);
+    }
+    if (a > 2.5 && a < 3.5) { c = mix(vec3f(0.400, 0.270, 0.225), vec3f(0.500, 0.390, 0.335), fbm3(w * 6.0 + r * 30.0)); }
     if (a > 5.5) {
         // carved band: palmettes under arches, cut deep
         let wd = max(aux, 0.02);
@@ -591,7 +668,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32, px: f32, uvpx: f32, s
             o.albedo = vec3f(0.018, 0.050, 0.055); o.rough = 0.04; o.mirror = 1.0;
         }
         case 20u: {
-            let c = select(vec3f(0.405, 0.380, 0.330), vec3f(0.590, 0.560, 0.490), s.a > 0.5);
+            let c = select(vec3f(0.425, 0.413, 0.380), vec3f(0.610, 0.590, 0.535), s.a > 0.5);
             o = ashlar(o, c, wall, w, n0, px, inside);
         }
         case 26u: {
@@ -625,7 +702,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32, px: f32, uvpx: f32, s
             o.albedo = c * (0.88 + 0.24 * fbm3(w * 1.6)); o.rough = 0.22; o.f0 = 0.045;
         }
         case 35u: {
-            let k = painted(kind, s.uv, s.aux, uvpx * select(1.0, max(s.aux, 0.05), kind == 2u));
+            let k = painted(kind, s.uv, s.aux, uvpx * select(1.0, max(s.aux, 0.05), kind == 2u || kind == 5u || kind == 6u));
             o.albedo = k.c * (0.90 + 0.18 * fbm3(w * 1.1)); o.rough = mix(0.82, 0.30, k.gold); o.metal = k.gold; o.h = k.h;
             o.n = bump(w, n0, 3.0, 0.035 * near);
         }
@@ -634,14 +711,14 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32, px: f32, uvpx: f32, s
             let m = uvpx * select(1.0, max(s.aux, 0.05), gores);
             var k = glazed(kind, s.uv, s.aux, m);
             var t = Laid(1.0, 0.0, vec2f(0.0));
-            if (kind != 11u && kind != 6u && kind != 15u && kind != 7u) {
+            if (kind != 11u && kind != 16u && kind != 6u && kind != 15u && kind != 7u) {
                 var p = s.uv; var tw = vec2f(0.235);
                 if (kind == 3u || kind == 10u) { p = s.uv * max(s.aux, 0.05); }
                 if (kind == 4u || kind == 5u || kind == 9u || kind == 14u) { p.y += s.aux; tw = vec2f(2.0 * s.aux / max(round(2.0 * s.aux / 0.235), 1.0)); }
                 t = tiles(p, tw, m);
             }
             o.albedo = mix(k.c * t.tone, vec3f(0.36, 0.32, 0.26), t.joint * 0.75) * (0.93 + 0.12 * vnoise(w * 3.0));
-            o.rough = mix(select(0.20, 0.55, kind == 11u), 0.8, t.joint); o.f0 = 0.04;
+            o.rough = mix(select(0.20, 0.42, kind == 11u || kind == 16u), 0.8, t.joint); o.f0 = 0.04;
             o.metal = k.gold;
             if (k.gold > 0.0) { o.rough = mix(o.rough, 0.28, k.gold); }
             o.h = k.h - 0.0015 * t.joint;
@@ -673,16 +750,16 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32, px: f32, uvpx: f32, s
                 let hole = cover(d, uvpx);
                 var c = vec3f(0.92, 0.97, 0.90);
                 if (kind == 1u) {
-                    // lozenges of red and blue round clear panes
+                    // deep blue with lozenges of turquoise and clear panes, a little amber
                     let col = i32(abs(round(q.y))); let row = i32(abs(round(q.z)));
                     let e = (col + row) % 4;
-                    if (e == 0) { c = vec3f(0.90, 0.07, 0.035); } else if (e == 2) { c = vec3f(0.035, 0.13, 0.85); }
-                    else if (q.z > 40.0) { c = vec3f(0.95, 0.55, 0.08); } else { c = vec3f(0.75, 0.90, 0.72); }
+                    if (e == 0) { c = vec3f(0.03, 0.42, 0.55); } else if (e == 2) { c = vec3f(0.55, 0.85, 0.95); }
+                    else if (q.z > 40.0 && (col % 4) == 0) { c = vec3f(0.90, 0.40, 0.05); } else { c = vec3f(0.030, 0.10, 0.72); }
                 }
                 // bottle glass is thick in the middle
                 c *= 0.75 + 0.35 * smoothstep(0.0, 0.05, abs(q.x * sz - 0.03));
                 o.albedo = mix(vec3f(0.62, 0.58, 0.50), vec3f(0.03), hole); o.rough = mix(0.85, 0.1, hole);
-                o.glow = c * light * select(1.0, 0.62, kind == 1u) * hole + vec3f(0.20, 0.19, 0.17) * (1.0 - hole);
+                o.glow = c * light * select(1.0, 0.42, kind == 1u) * hole + vec3f(0.20, 0.19, 0.17) * (1.0 - hole);
                 o.h = -0.020 * smoothstep(0.012, -0.006, d);
             }
         }
