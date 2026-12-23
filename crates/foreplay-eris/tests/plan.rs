@@ -46,7 +46,7 @@ fn map(side: usize) -> Plan {
                         },
                         at: a + along * s + along.perp().normalize() * off,
                         district,
-                        homes: if i == 0 && x == 0 { 4 } else { 1 },
+                        spaces: if i == 0 && x == 0 { 4 } else { 1 },
                     });
                 }
             }

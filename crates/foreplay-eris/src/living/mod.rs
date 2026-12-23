@@ -37,6 +37,8 @@ pub mod danger;
 pub mod driving;
 pub mod estate;
 pub mod fold;
+#[cfg(feature = "isla")]
+pub mod isla;
 pub mod land;
 pub mod law;
 pub mod life;

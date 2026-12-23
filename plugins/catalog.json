@@ -738,6 +738,7 @@
       "living::World::streets",
       "living::city::City",
       "living::plan::Plan",
+      "living::isla::plan",
       "living::player::Do"
     ],
     "used_by": [
