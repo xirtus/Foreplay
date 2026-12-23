@@ -222,13 +222,14 @@
     "id": "avatar-locomotion",
     "name": "Hero locomotion and parkour",
     "category": "gameplay",
-    "summary": "One 120 Hz body rig over any WorldQuery: walk, sprint, crouch with headroom, Hyper slide (3.8 m/s gate, 0.2 s boost, stamina), jump with coyote time and stamina cost, double jump, vault, Hyper dodge roll, Hyper falling ledge catch, ledge hang with shimmy, Voyager wall run + wall kick, Voyager landing roll, coil tuck, wall climb, mantle, landing impacts; AvatarTuning::hyper() preset.",
+    "summary": "One 120 Hz body rig over any WorldQuery: walk, sprint, crouch with headroom, Hyper slide (3.8 m/s gate, 0.2 s boost, stamina), jump with coyote time and stamina cost, double jump, vault, Hyper dodge roll, Hyper falling ledge catch, ledge hang with shimmy, Voyager wall run + wall kick, Voyager landing roll, coil tuck, wall climb, mantle, landing impacts; AvatarTuning::hyper() preset. Pilot steers the same body for anybody the game controls: finds a way that runs, vaults, climbs, drops, leaps and swims, priced by the breath it takes.",
     "status": "shipping",
     "crate": "foreplay-gameplay",
     "paths": [
       "crates/foreplay-gameplay/src/avatar/mod.rs",
       "crates/foreplay-gameplay/src/avatar/ground.rs",
       "crates/foreplay-gameplay/src/avatar/moves.rs",
+      "crates/foreplay-gameplay/src/pilot.rs",
       "crates/foreplay-gameplay/src/lib.rs",
       "crates/foreplay-gameplay/src/math.rs"
     ],
@@ -237,10 +238,14 @@
       "AvatarInput",
       "AvatarTuning",
       "WorldQuery",
-      "AnimState"
+      "AnimState",
+      "Pilot",
+      "Route",
+      "Want"
     ],
     "used_by": [
-      "crates/foreplay-showcase/src/play/game.rs"
+      "crates/foreplay-showcase/src/play/game.rs",
+      "crates/foreplay-showcase/src/play/combat/enemies.rs"
     ],
     "controls": {
       "Ctrl or C": "crouch, slide, tuck legs in the air, tap just before a big landing to roll it off, drop from a ledge",
@@ -675,7 +680,7 @@
     "id": "eris",
     "name": "Eris: the AI of every character, animal, enemy and driver",
     "category": "ai",
-    "summary": "Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, friends, crime, police, wild animals and traffic, where every event knows its cause.",
+    "summary": "Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, homes, shops, offices, studios and hotels with owners and rents, many in one building, friends, love, family, crime, police, wild animals and traffic, where every event knows its cause.",
     "status": "experimental",
     "crate": "foreplay-eris",
     "paths": [
@@ -690,14 +695,23 @@
       "drives::Lore",
       "cradle::Cradle",
       "living::World",
-      "living::street::Driver"
+      "living::street::Driver",
+      "living::love::Close",
+      "living::estate::Estate",
+      "living::player::Do"
     ],
-    "used_by": [],
-    "controls": {},
+    "used_by": [
+      "crates/foreplay-showcase/src/play/combat/enemies.rs"
+    ],
+    "controls": {
+      "T": "show what the nearest enemies are doing and why"
+    },
     "depends": [
-      "ai"
+      "ai",
+      "avatar-locomotion"
     ],
     "tags": [
+      "sandbox",
       "ai",
       "enemies",
       "people",
@@ -713,7 +727,7 @@
       "crates/foreplay-eris/README.md"
     ],
     "repo": "",
-    "notes": "Town log: cargo run --release -p foreplay-eris --bin eris -- --days 90. Browser pages (first life, town map): scripts/eris_page.sh. Units: metres and seconds."
+    "notes": "Enemies in the sandbox: Eris decides (Cast::order), avatar-locomotion's Pilot finds the way, the Oxide body moves; Cast::thought says why. See one do it: cargo run --release -p foreplay-showcase --example raider_stills -- OUT roof|wall|shot|pool. Town log: cargo run --release -p foreplay-eris --bin eris -- --days 90. Many spaces in one building: Land::house, World::guests, World::project. The player as one more person: World::join, choices, choose. Who finds whom: --example love; World::closeness says how two people are close, for animation. Browser pages (first life, town map): scripts/eris_page.sh. Units: metres and seconds."
   },
   {
     "id": "export",
@@ -1579,6 +1593,37 @@
     "notes": "No flame VFX or backpack mesh yet; the HUD shows fuel."
   },
   {
+    "id": "late-look",
+    "name": "Late look",
+    "category": "render",
+    "summary": "The GPU's last step turns each finished frame to the newest mouse sample, so the picture answers the mouse in milliseconds instead of a whole frame.",
+    "status": "shipping",
+    "crate": "foreplay-showcase",
+    "paths": [
+      "crates/foreplay-showcase/src/late_look.rs",
+      "crates/foreplay-showcase/src/late_look",
+      "crates/foreplay-showcase/src/shaders/late_look.wgsl"
+    ],
+    "entry": [
+      "LateLook",
+      "LateView",
+      "LateMouse"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "island-renderer"
+    ],
+    "tags": [
+      "render",
+      "input"
+    ],
+    "license": "GPL-3.0-only",
+    "docs": [],
+    "repo": "",
+    "notes": "Vulkan only. A host turns it on with HostSession::late_look, passes HostSession::late_pointer and keeps writing the input page; elsewhere the frame is shown as drawn."
+  },
+  {
     "id": "learned-motion",
     "name": "Instinct (procedural animation)",
     "category": "character",
@@ -2382,7 +2427,7 @@
       "crates/foreplay-rail/README.md"
     ],
     "repo": "",
-    "notes": "The steam train and the subway are built on this. In the game: suprasurfer_island --level trail-island --spawn station (or train, footplate). Tests: cargo test -p foreplay-rail."
+    "notes": "The steam train and the subway are built on this. In the game: suprasurfer_island --level trail-island --spawn station (or train, dining, sleeping, footplate). Tests: cargo test -p foreplay-rail."
   },
   {
     "id": "raindrops",

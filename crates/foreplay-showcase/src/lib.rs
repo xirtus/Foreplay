@@ -9,6 +9,7 @@ pub mod cascade;
 pub mod cave;
 pub mod cliff;
 pub mod falls_fx;
+pub mod late_look;
 pub mod launch;
 pub mod ledge;
 pub mod layout;

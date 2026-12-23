@@ -2576,6 +2576,7 @@ dependencies = [
 name = "foreplay-showcase"
 version = "1.1.0"
 dependencies = [
+ "ash",
  "bevy_math",
  "bytemuck",
  "foreplay-abilities",
@@ -2585,6 +2586,7 @@ dependencies = [
  "foreplay-caves",
  "foreplay-core",
  "foreplay-crumple",
+ "foreplay-eris",
  "foreplay-fps",
  "foreplay-gameplay",
  "foreplay-iguazu",

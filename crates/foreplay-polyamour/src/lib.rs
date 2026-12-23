@@ -223,6 +223,7 @@ pub mod winding;
 #[cfg(test)]
 mod wrangle_core_tests;
 pub mod secret_tomb;
+pub mod tomb_goods;
 pub mod worn_stone;
 pub mod wrangle_exec;
 pub mod wrangle_geo;
