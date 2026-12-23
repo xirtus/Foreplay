@@ -394,7 +394,16 @@ impl LooseGarment {
                 *p += (n[a] + n[b]).normalize_or(Vec3::Y) * folds(self.rest[i], self.piece) * deep;
             }
         }
-        let n = normals(&at, &self.triangles);
+        // Cloth is rounder than its triangles: light it so.
+        let mut n = normals(&at, &self.triangles);
+        for _ in 0..2 {
+            let mut sum = n.clone();
+            for t in &self.triangles {
+                let whole = t.iter().map(|i| n[*i as usize]).sum::<Vec3>() * 0.5;
+                t.iter().for_each(|i| sum[*i as usize] += whole);
+            }
+            n = sum.iter().map(|v| v.normalize_or(Vec3::Y)).collect();
+        }
         (at, n)
     }
 }
