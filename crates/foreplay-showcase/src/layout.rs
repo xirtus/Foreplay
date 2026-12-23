@@ -220,6 +220,8 @@ pub struct Layout {
     /// (domed boulders and slab ledges, also the ford's rock-step exit).
     pub crawl_trail: Vec<Vec3>,
     pub crawl_rocks: Vec<CrawlRock>,
+    /// Where the cave opens in the hillside (`cave.rs`).
+    pub cave: crate::cave::Site,
 }
 
 /// A shallow river crossing: one reach where the bed rises to a gravel bar
@@ -509,6 +511,7 @@ impl Layout {
             ford: None,
             crawl_trail: Vec::new(),
             crawl_rocks: Vec::new(),
+            cave: crate::cave::SITE,
         };
         lay.carve_lake_falls_river();
         lay.build_town();
@@ -520,6 +523,7 @@ impl Layout {
         lay.build_tunnel_features();
         lay.place_landmarks();
         lay.paint_greek_village();
+        lay.clear_cave_mouth();
         lay.paint_forest();
         {
             let mut cas = std::mem::take(&mut lay.cascade);
@@ -1586,6 +1590,27 @@ impl Layout {
             let p = Vec2::new(a.cos() * RX * rr, a.sin() * RZ * rr);
             let base = self.h(p.x, p.y);
             self.sea_stacks.push((Vec3::new(p.x, base, p.y), top, rad));
+        }
+    }
+
+    /// Trodden ground and no plants where the cave opens.
+    fn clear_cave_mouth(&mut self) {
+        let site = self.cave;
+        for j in 0..self.masks.nz {
+            for i in 0..self.masks.nx {
+                let w = self.masks.world(i, j) - site.foot;
+                if w.length_squared() > 900.0 {
+                    continue;
+                }
+                let (s, l) = (w.dot(site.into), w.perp_dot(site.into).abs());
+                let wander = crate::noise::fbm(Vec2::new(w.x * 0.35, w.y * 0.35), 2, 77) * 1.2;
+                let near = 1.0 - smoothstep(4.0, 6.0, l + wander + (s - 1.0).max((1.0 - s) * 0.35).max(0.0));
+                let path = (1.0 - smoothstep(0.9, 1.9, l + wander)) * (1.0 - smoothstep(-2.0, 2.0, s));
+                let k = j * self.masks.nx + i;
+                let m = &mut self.masks.data[k];
+                m[2] = m[2].max(near.max(path));
+                self.clear.data[k] = self.clear.data[k].max(1.0 - smoothstep(6.0, 7.5, l + (s - 2.0).abs() * 0.5)).max(path);
+            }
         }
     }
 

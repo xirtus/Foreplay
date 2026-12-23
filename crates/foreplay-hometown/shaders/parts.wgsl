@@ -556,7 +556,15 @@ fn land(s: Surface, n0: vec3f, t: f32) -> Out {
     var k = shown.k;
     var n = shown.n;
     let at_part = shown.local * l.half;
-    if ((l.material & 0x1000u) != 0u) { k = weather(k, l, m, at_part, shown.np, s.px, shown.broken); }
+    if ((l.material & 0x1000u) != 0u) {
+        // the side of a window frame that faces the room stays dry
+        let home = sc.ball.xyz - s.world_pos;
+        let indoors = smoothstep(0.35, 0.6, dot(n0.xz, home.xz) / max(length(home.xz), 0.01)) * step(0.0, l.paint.x);
+        let worn = weather(k, l, m, at_part, shown.np, s.px, shown.broken);
+        k.albedo = mix(worn.albedo, k.albedo, indoors);
+        k.rough = mix(worn.rough, k.rough, indoors);
+        k.metal = mix(worn.metal, k.metal, indoors);
+    }
     if (l.wear > 0.02) { k = battered(k, l, m, at_part, shown.np, n0, s.px, shown.broken); }
     if (l.burn > 0.35) {
         // ash lies on the char, thickest where nothing touched it
@@ -587,7 +595,18 @@ fn land(s: Surface, n0: vec3f, t: f32) -> Out {
         let c = fbm((shown.local * l.half + l.offset) * 22.0 + vec3f(0.0), l.seed + 3u);
         k.albedo += vec3f(5.0, 0.85, 0.07) * s.glow * smoothstep(0.56, 0.80, c + 0.12 * s.glow);
     }
-    if ((l.material & 0x400u) != 0u) { k.albedo = mix(k.albedo, vec3f(1.6, 0.10, 0.85), 0.28); }
+    if ((l.material & 0x400u) != 0u) {
+        // a bright line around what is selected and hardly a tint, so its own colours can be judged
+        let wide = max(i32(sc.size.y / 420.0), 1);
+        var edge = false;
+        for (var i = 0; i < 8; i++) {
+            let a = f32(i) * 0.7853982;
+            let q = at + vec2i(round(vec2f(cos(a), sin(a)) * f32(wide)));
+            let other = textureLoad(t_id, clamp(q, vec2i(0), vec2i(sc.size.xy) - 1), 0).xy;
+            edge = edge || other.x == 0u || (other.y & 255u) >= 100u || (looks[other.x - 1u].material & 0x400u) == 0u;
+        }
+        k.albedo = select(mix(k.albedo, vec3f(1.0, 0.10, 0.60), 0.07), vec3f(1.9, 0.25, 1.25), edge);
+    }
     o.albedo = vec4f(k.albedo, k.rough);
     o.normal = vec4f(n, k.metal);
     return o;

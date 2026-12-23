@@ -120,7 +120,7 @@ pub struct Cliff {
 
 /// Render-mesh terrain height: the 2 m decimated grid split like `render.rs`
 /// (triangles a-c-b and b-c-d per quad).
-fn h_render(lay: &Layout, x: f32, z: f32) -> f32 {
+pub(crate) fn h_render(lay: &Layout, x: f32, z: f32) -> f32 {
     let step = 2usize;
     let g = &lay.height;
     let nx = (g.nx - 1) / step + 1;
