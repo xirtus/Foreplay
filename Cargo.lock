@@ -2332,6 +2332,7 @@ dependencies = [
  "foil-core",
  "foreplay-core",
  "foreplay-ir",
+ "foreplay-people",
  "foreplay-persona",
  "gltf",
  "rayon",
@@ -2365,6 +2366,16 @@ dependencies = [
  "naga",
  "pollster",
  "wgpu",
+]
+
+[[package]]
+name = "foreplay-rail"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "foreplay-crumple",
+ "image",
+ "rayon",
 ]
 
 [[package]]
@@ -2624,6 +2635,7 @@ dependencies = [
  "foreplay-iguazu",
  "foreplay-tessera-scatter",
  "naga",
+ "wgpu",
 ]
 
 [[package]]

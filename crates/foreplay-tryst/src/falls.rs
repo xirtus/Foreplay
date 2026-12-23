@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Falling water: white, aerated sheets drawn into the host's own pass.
+//!
+//! Give [`FallsRenderer`] the lips the water leaves from ([`Lip`]: where, how fast, how much,
+//! how long it falls) and it draws a few ribbons per lip along the free-fall path. The pattern
+//! on them is a function of where and when the water left the lip, so it accelerates and
+//! stretches with the fall; thin water tears into strands, thick water stays a curtain, and
+//! neighbouring lips run together. It is lit by the [`Frame`]'s sun and sky, shaded by the
+//! host's sun map when one is given, and fades where it meets the host's depth.
+
+use bevy_math::{Mat4, Vec3};
+use bytemuck::{Pod, Zeroable};
+
+use crate::{FRAME_WGSL, Frame, FrameUniform};
+
+/// WGSL of the sheets (needs [`FRAME_WGSL`] in front).
+pub const FALLS_WGSL: &str = include_str!("falls.wgsl");
+
+/// One stretch of edge that water pours over.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lip {
+    /// Middle of the edge, at the water surface.
+    pub pos: Vec3,
+    /// Velocity as the water leaves (m/s).
+    pub vel: Vec3,
+    /// Horizontal direction the water is thrown in.
+    pub outward: Vec3,
+    /// Length of the edge (m).
+    pub width: f32,
+    /// Water per metre of edge (m²/s): 0.1 is a trickle, 2 a torrent.
+    pub flux: f32,
+    /// Seconds until it lands.
+    pub fall: f32,
+    /// How white the water already is at the edge: 0 clear, 1 churned by a fall above.
+    pub white: f32,
+    /// It lands in water, so foam spreads from where it lands.
+    pub into_water: bool,
+}
+
+impl Lip {
+    /// Where the water is `t` seconds after leaving (no drag).
+    #[must_use]
+    pub fn at(&self, t: f32, gravity: f32) -> Vec3 {
+        self.pos + self.vel * t - Vec3::Y * (0.5 * gravity * t * t)
+    }
+}
+
+/// How the sheets look.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FallsLook {
+    /// Ribbons per lip: the sheet itself and the water thrown clear of it.
+    pub layers: u32,
+    pub opacity: f32,
+    /// 0 keeps thin water whole, 1 tears it into strands on the way down.
+    pub breakup: f32,
+    pub brightness: f32,
+    pub gravity: f32,
+    /// Metres over which a sheet fades into what is behind it.
+    pub soften: f32,
+}
+
+impl Default for FallsLook {
+    fn default() -> Self {
+        Self { layers: 3, opacity: 0.95, breakup: 1.0, brightness: 1.0, gravity: 9.81, soften: 0.35 }
+    }
+}
+
+/// The host's sun map, if it has one: a depth texture, its comparison sampler ("lit" = 1), and
+/// the matrix into it.
+#[derive(Clone, Copy, Debug)]
+pub struct SunMap<'a> {
+    pub depth: &'a wgpu::TextureView,
+    pub sampler: &'a wgpu::Sampler,
+    pub matrix: Mat4,
+    pub bias: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct Params {
+    shadow: [[f32; 4]; 4],
+    grid: [u32; 4],
+    depth: [f32; 4],
+    look: [f32; 4],
+}
+
+const COLUMNS: u32 = 10;
+const ROWS: u32 = 36;
+
+/// Draws [`Lip`]s as falling water.
+#[derive(Debug)]
+pub struct FallsRenderer {
+    pipeline: wgpu::RenderPipeline,
+    foam: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    frame: wgpu::Buffer,
+    params: wgpu::Buffer,
+    lip_buffer: wgpu::Buffer,
+    no_map: wgpu::TextureView,
+    no_sampler: wgpu::Sampler,
+    group: Option<wgpu::BindGroup>,
+    lips: Vec<Lip>,
+    pub look: FallsLook,
+}
+
+impl FallsRenderer {
+    /// `reversed` says how the host's depth runs (see [`crate::View::reversed_depth`]).
+    #[must_use]
+    pub fn new(device: &wgpu::Device, color: wgpu::TextureFormat, depth: wgpu::TextureFormat, reversed: bool, lips: &[Lip], look: FallsLook) -> Self {
+        use wgpu::{BindingType as B, ShaderStages as S};
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("tryst falls"),
+            source: wgpu::ShaderSource::Wgsl(format!("{FRAME_WGSL}\n{FALLS_WGSL}").into()),
+        });
+        let buffer = |ty| B::Buffer { ty, has_dynamic_offset: false, min_binding_size: None };
+        let depth_tex = B::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false };
+        let entries: Vec<_> = [
+            (S::VERTEX_FRAGMENT, buffer(wgpu::BufferBindingType::Uniform)),
+            (S::VERTEX_FRAGMENT, buffer(wgpu::BufferBindingType::Uniform)),
+            (S::VERTEX, buffer(wgpu::BufferBindingType::Storage { read_only: true })),
+            (S::FRAGMENT, depth_tex),
+            (S::FRAGMENT, depth_tex),
+            (S::FRAGMENT, B::Sampler(wgpu::SamplerBindingType::Comparison)),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (visibility, ty))| wgpu::BindGroupLayoutEntry { binding: i as u32, visibility, ty, count: None })
+        .collect();
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("tryst falls"), entries: &entries });
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("tryst falls"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
+        let make = |vs, fs| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("tryst falls"),
+            layout: Some(&pl),
+            vertex: wgpu::VertexState { module: &module, entry_point: Some(vs), buffers: &[], compilation_options: Default::default() },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some(fs),
+                targets: &[Some(wgpu::ColorTargetState { format: color, blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })],
+                compilation_options: Default::default(),
+            }),
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: depth,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(if reversed { wgpu::CompareFunction::Greater } else { wgpu::CompareFunction::Less }),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let (pipeline, foam) = (make("vs_falls", "fs_falls"), make("vs_foam", "fs_foam"));
+        let buf = |label, size: u64, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let no_map = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("tryst falls: no sun map"),
+                size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Depth32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        Self {
+            pipeline,
+            foam,
+            layout,
+            frame: buf("tryst falls frame", size_of::<FrameUniform>() as u64, wgpu::BufferUsages::UNIFORM),
+            params: buf("tryst falls params", size_of::<Params>() as u64, wgpu::BufferUsages::UNIFORM),
+            lip_buffer: buf("tryst falls lips", (lips.len().max(1) * 48) as u64, wgpu::BufferUsages::STORAGE),
+            no_map,
+            no_sampler: device.create_sampler(&wgpu::SamplerDescriptor { compare: Some(wgpu::CompareFunction::LessEqual), ..Default::default() }),
+            group: None,
+            lips: lips.to_vec(),
+            look,
+        }
+    }
+
+    /// Lips ordered far to near, so the sheets blend in the right order.
+    #[must_use]
+    pub fn far_to_near(lips: &[Lip], eye: Vec3, gravity: f32) -> Vec<Lip> {
+        let mut out = lips.to_vec();
+        let key = |l: &Lip| l.at(l.fall * 0.7, gravity).distance_squared(eye);
+        out.sort_by(|a, b| key(b).total_cmp(&key(a)));
+        out
+    }
+
+    /// Uploads this frame; `scene_depth` is the depth the pass will test against (read only).
+    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: &Frame, scene_depth: &wgpu::TextureView, sun: Option<SunMap<'_>>) {
+        let k = &self.look;
+        let [a, b] = frame.view.depth_linear();
+        queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame.uniform()));
+        let params = Params {
+            shadow: sun.map_or(Mat4::IDENTITY, |s| s.matrix).to_cols_array_2d(),
+            grid: [k.layers.max(1), COLUMNS, ROWS, u32::from(sun.is_some())],
+            depth: [a, b, k.soften.max(1e-3), sun.map_or(0.0, |s| s.bias)],
+            look: [k.opacity, k.gravity, k.breakup, k.brightness],
+        };
+        queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
+        let raw: Vec<[f32; 12]> = Self::far_to_near(&self.lips, frame.view.eye, k.gravity)
+            .iter()
+            .map(|l| [l.pos.x, l.pos.y, l.pos.z, l.flux, l.vel.x, l.vel.y, l.vel.z, l.fall, l.outward.x, l.outward.z, l.width, l.white.clamp(0.0, 0.99) + if l.into_water { 2.0 } else { 0.0 }])
+            .collect();
+        if !raw.is_empty() {
+            queue.write_buffer(&self.lip_buffer, 0, bytemuck::cast_slice(&raw));
+        }
+        let resources = [
+            self.frame.as_entire_binding(),
+            self.params.as_entire_binding(),
+            self.lip_buffer.as_entire_binding(),
+            wgpu::BindingResource::TextureView(scene_depth),
+            wgpu::BindingResource::TextureView(sun.map_or(&self.no_map, |s| s.depth)),
+            wgpu::BindingResource::Sampler(sun.map_or(&self.no_sampler, |s| s.sampler)),
+        ];
+        let entries: Vec<_> = resources.into_iter().enumerate().map(|(i, resource)| wgpu::BindGroupEntry { binding: i as u32, resource }).collect();
+        self.group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("tryst falls"), layout: &self.layout, entries: &entries }));
+    }
+
+    /// Draws into a pass with the host's colour and depth (read only) attached.
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let Some(group) = self.group.as_ref().filter(|_| !self.lips.is_empty()) else { return };
+        pass.set_bind_group(0, group, &[]);
+        pass.set_pipeline(&self.foam);
+        pass.draw(0..6, 0..self.lips.len() as u32);
+        pass.set_pipeline(&self.pipeline);
+        pass.draw(0..COLUMNS * ROWS * 6, 0..self.lips.len() as u32 * self.look.layers.max(1));
+    }
+}
