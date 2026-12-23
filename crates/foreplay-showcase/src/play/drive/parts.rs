@@ -505,4 +505,31 @@ mod tests {
         let near = s.iter().filter(|x| x.at.distance(s[0].at) < FETCH).count();
         assert!((FIRST..30).contains(&near), "{near} cars would load at the harbour");
     }
+
+    #[test]
+    fn a_car_turning_across_traffic_is_thrown_up() {
+        let lay = crate::play::world::test_layout();
+        let world = crate::play::world::IslandWorld::new(lay);
+        let shells = ["poplin", "denim"].map(|n| Arc::new(ready((0..CARS.len()).find(|k| made(*k).name == n).expect("built"))));
+        let mut best = 0.0f32;
+        for (names, kmh) in [([0, 0], 70.0), ([0, 0], 100.0), ([1, 0], 85.0)] {
+            let mut g = Garage::new();
+            for k in names {
+                g.push(Vehicle::from_parts(shells[k].clone(), Vec3::new(0.0, 50.0, 20.0 * g.cars.len() as f32), 0.0, &world), [1.0; 4]);
+            }
+            g.clash_course(lay, &world, kmh).expect("a straight road");
+            let from = [0, 1].map(|i| g.cars[i].pos.y);
+            let mut seen = [(0.0f32, 0.0f32); 2];
+            for _ in 0..480 {
+                g.step_120hz(None, &world);
+                for i in 0..2 {
+                    let c = &g.cars[i];
+                    seen[i] = (seen[i].0.max(c.pos.y - from[i]), seen[i].1.max(c.up().y.clamp(-1.0, 1.0).acos().to_degrees()));
+                }
+            }
+            println!("{names:?} {kmh} {seen:.2?}");
+            best = best.max(seen[0].0).max(seen[1].0);
+        }
+        assert!(best > 0.6, "{best} m");
+    }
 }
