@@ -146,8 +146,8 @@ fn water(l0: f32, born: f32, tau: f32, seed: f32, w: vec2f) -> f32 {
         let sway = (noise(vec2f(l0 * 0.5, born * 0.9)) - 0.5) * 0.35 * smoothstep(0.1, 1.2, tau);
         let s = vec2f(l0 + sway, born);
         // the slow ones across the lip are what travels down as ripples
-        return octave(s, vec2f(0.55, 1.3), w) * 0.42 + octave(s, vec2f(1.7, 2.3), w) * 0.33
-            + octave(s, vec2f(4.6, 3.1), w) * 0.18 + octave(s, vec2f(12.0, 5.0), w) * 0.07;
+        return octave(s, vec2f(0.55, 1.3), w) * 0.44 + octave(s, vec2f(1.7, 2.3), w) * 0.36
+            + octave(s, vec2f(4.6, 3.1), w) * 0.15 + octave(s, vec2f(12.0, 5.0), w) * 0.05;
     }
     if (p.more.y > 0.5) {
         // sheets drawn out by free fall into threads, as a slow shutter sees them
@@ -250,7 +250,9 @@ fn fs_falls(i: VOut) -> @location(0) vec4f {
     var col = tint * (lit * mix(0.7, 1.0, hollow) + sky) * p.look.w;
     if (glassy > 0.01) {
         // whole water is a lens: the rock behind it bends with the clumps, the sky lies on it
-        let slope = clamp(vec2f(slope_x, slope_y) * mix(14.0, 9.0, p.more.z), vec2f(-1.0), vec2f(1.0));
+        // a pour is so smooth that per-pixel differences show as a weave: take the slope on the water
+        let bend = select(vec2f(slope_x, slope_y) * 14.0, vec2f(toward - d, (d - toward) * 0.4) * 2.5, p.more.z > 0.5);
+        let slope = clamp(bend, vec2f(-1.0), vec2f(1.0));
         let shift = vec2i(slope * f32(dims.y) * 0.45 / max(here, 4.0));
         var at = clamp(vec2i(i.clip.xy) + shift, vec2i(0), dims - 1);
         if (p.depth.y / (textureLoad(scene_depth, at, 0) + p.depth.x) < here) {
