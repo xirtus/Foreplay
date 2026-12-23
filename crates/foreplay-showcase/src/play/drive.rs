@@ -405,6 +405,51 @@ impl Garage {
         Some(Vec3::new(d.x, world.height(d.x, d.z), d.z))
     }
 
+    /// Capture set-up: the first two cars on the straightest stretch of the coast road, one going
+    /// `kmh` and the other turning across in front of it at 40. Returns where to stand at the
+    /// roadside to see it, and which way to face.
+    pub fn clash_course(&mut self, lay: &Layout, world: &dyn WorldQuery, kmh: f32) -> Option<(Vec3, Vec3)> {
+        const LONG: f32 = 90.0;
+        let ring = lay.roads.iter().filter(|r| matches!(r.kind, RoadKind::Asphalt)).max_by_key(|r| r.pts.len())?;
+        let (pts, n) = (&ring.pts, ring.pts.len());
+        let far = |k: usize| {
+            let mut run = 0.0;
+            (1..n).find(|&j| {
+                run += pts[(k + j - 1) % n].distance(pts[(k + j) % n]);
+                run > LONG
+            })
+        };
+        // how far the road strays from a straight line, sideways and up
+        let strays = |k: usize| {
+            let j = far(k)?;
+            let (a, b) = (pts[k], pts[(k + j) % n]);
+            let along = (b - a).normalize_or_zero();
+            let most = (0..=j).map(|m| pts[(k + m) % n] - a).map(|v| (v - along * v.dot(along)).length()).fold(0.0, f32::max);
+            Some((k, j, most + 20.0 * along.y.abs()))
+        };
+        let (k, j, _) = (0..n).filter_map(strays).min_by(|a, b| a.2.total_cmp(&b.2))?;
+        let (a, b) = (pts[k], pts[(k + j) % n]);
+        let f = Vec3::new(b.x - a.x, 0.0, b.z - a.z).normalize();
+        let (yaw, across) = (f.x.atan2(f.z), Vec3::new(f.z, 0.0, -f.x));
+        let half = self.cars.first()?.spec.half_extents[2];
+        // both are this far (s) from where they meet
+        let before = 0.5;
+        let meet = a + f * (kmh / 3.6 * before + 4.0);
+        let turning = across * -(0.8 + 40.0 / 3.6 * before) + f * (half + 1.6);
+        for (i, (at, yaw, kmh)) in [(a + f * 4.0, yaw, kmh), (meet + turning, yaw + std::f32::consts::FRAC_PI_2, 40.0)].into_iter().enumerate() {
+            let shell = self.cars.get(i)?.shell()?.pattern().clone();
+            let mut c = Vehicle::from_parts(shell, at, yaw, world);
+            c.vel = c.forward() * (kmh / 3.6);
+            let turns = kmh / 3.6 / c.spec.wheel_radius_m;
+            c.wheels.iter_mut().for_each(|w| w.omega = turns);
+            self.cars[i] = c;
+            self.autopilot.insert(i, VehicleInput::default());
+        }
+        let stand = meet + f * 14.0 - across * 9.0;
+        let look = (meet + f * 7.0 - stand).with_y(0.0).normalize();
+        Some((Vec3::new(stand.x, world.height(stand.x, stand.z), stand.z), look))
+    }
+
     /// Swap two cars (with their liveries and models).
     pub fn swap_cars(&mut self, a: usize, b: usize) {
         self.cars.swap(a, b);

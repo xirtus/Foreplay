@@ -80,8 +80,8 @@ The strength of rims and the rates of wear are our estimates, set for a game: a 
   and leaves its bead; the rim, or soft ground piling up, then holds more than the car needs to stand up.
 - **Climbing:** a turning tyre bites into the other car (friction 0.9, bare metal 0.35) and climbs it.
 - **`Vehicle::drama`:** 0 leaves a crash to the metal, 1 throws the corner that was hit up like in a film. It
-  starts at 0.6 and works above 8 m/s of closing speed. The heavier car is pressed down as hard as the lighter
-  one is lifted.
+  starts at 0.6 and works above 4 m/s, on the closing speed or the speed the lighter car lost, whichever is
+  more. Then torn metal lets go: the two rub a tenth as hard, or one would hold the other down.
 - **`stout(name)` in `foreplay-crumple/src/live.rs`:** how much harder than its sheets say a car is to fold. It
   sets the order in which cars give up and is not measured. Into a wall at 100 km/h the muscle car (`denim`)
   folds 1.03 m and its engine still runs; the saloon folds 1.56 m and its engine is finished.
@@ -93,6 +93,12 @@ The strength of rims and the rates of wear are our estimates, set for a game: a 
 |---|---|
 | saloon sideways into a 15 cm kerb, 30 km/h | tilts 5 degrees |
 | 50 km/h | tilts 116 degrees, comes back onto its wheels |
-| muscle car clips the rear corner of another, 130 against 70 km/h | rolls once, 0.5 m up, 0.9 s with no wheel down |
-| saloons, the same clip | they scrape past each other, no roll yet |
-| hit in the flank at 100 km/h | tilts 10 to 44 degrees |
+| muscle car clips the rear corner of another, 130 against 70 km/h | rolls 0.7 turns, 0.5 m up, ends on its side |
+| saloon hit in the flank by another at 70 km/h | the one that is hit rolls 1.3 turns |
+| at 100 km/h | the one that hits flies 1.2 m up, the other ends on its side |
+| corner against corner, 80 against 80 km/h | 0.3 to 1.0 m up, tilts 10 to 40 degrees |
+
+Muscle cars are heavier and stiffer: hit in the flank they tilt up to 26 degrees and stay on their wheels.
+
+To see it on the island: `suprasurfer_island --play --spawn parts_clash:poplin,poplin`. One car turns across in
+front of another at 100 km/h, you stand at the roadside.

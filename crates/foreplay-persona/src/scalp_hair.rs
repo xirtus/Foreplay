@@ -403,14 +403,14 @@ impl ScalpHair {
         // Guides: every k-th root.
         let n_guides = (n_strands / style.per_clump).clamp(32, if plan.is_some() { 6000 } else { 3000 });
         let step_g = (n_strands / n_guides).max(1);
-        let mut guides: Vec<(Vec3, Vec<Vec3>, Vec3)> = Vec::with_capacity(n_guides);
+        let mut guides: Vec<(Vec3, Vec<Vec3>, Vec3, u32)> = Vec::with_capacity(n_guides);
         for gi in (0..n_strands).step_by(step_g) {
             let (p, n, rc) = root_at(&self.roots[gi]);
             let pts = match &plan {
                 Some(plan) => cut_guide(plan, p, n, rc, &col, params.seed, height_m, gi as u32),
                 None => grow_guide(p, n, rc, &col, &style, params, height_m, gi as u32),
             };
-            guides.push((p, pts, rc));
+            guides.push((p, pts, rc, gi as u32));
         }
         // Nearest guide by a coarse grid over root positions.
         let cell = 0.012_f32;
@@ -461,7 +461,7 @@ impl ScalpHair {
             if plan.as_ref().is_some_and(|c| rand01(params.seed ^ 0x9E, si as u32) >= c.grows(rc)) {
                 continue;
             }
-            let (gp, gpts, grc) = &guides[nearest(p, rc)];
+            let (gp, gpts, grc, gid) = &guides[nearest(p, rc)];
             let off = p - *gp;
             let m = gpts.len();
             let len_f = 1.0 - style.length_jitter * rnd(11);
@@ -481,6 +481,9 @@ impl ScalpHair {
                 Vec3::new(rnd(14) - 0.5, rnd(15) - 0.5, rnd(16) - 0.5).normalize_or(Vec3::X);
             let frizz_dir2 = n.cross(frizz_dir).normalize_or(Vec3::Z);
             let mut pts = Vec::with_capacity(m);
+            let k = 0.01 * height_m / 1.726;
+            let (lock, wind) = (lock_luck(params.seed, *gid), [rnd(22), rnd(23)]);
+            let mut gone = 0.0;
             for (j, g) in gpts.iter().enumerate() {
                 let fj = j as f32;
                 if fj > keep + 1.0 {
@@ -493,6 +496,10 @@ impl ScalpHair {
                 let mut q = *g + off * pull + frizz_dir * fr + frizz_dir2 * fr2;
                 if j == 0 {
                     q = p;
+                } else if let Some(c) = &plan {
+                    let along = gpts[(j + 1).min(m - 1)] - gpts[j - 1];
+                    gone += (*g - gpts[j - 1]).length() / k;
+                    q += c.wave(*grc, n, along.normalize_or(Vec3::NEG_Y), gone, params.seed, lock, wind) * k;
                 }
                 pts.push(if own < SHORT_HAIR { q } else { col.push_out(q, 0.0012) });
             }
@@ -657,6 +664,11 @@ impl StyleSpec {
     }
 }
 
+/// Three random numbers for one guide and the lock around it.
+fn lock_luck(seed: u32, id: u32) -> [f32; 3] {
+    [31, 41, 77].map(|s| rand01(seed ^ s, id))
+}
+
 /// Hair shorter than this (cm) stands on its root and can't reach anything.
 const SHORT_HAIR: f32 = 2.6;
 
@@ -664,7 +676,7 @@ const SHORT_HAIR: f32 = 2.6;
 #[allow(clippy::too_many_arguments)]
 fn cut_guide(plan: &CutPlan, root: Vec3, n: Vec3, rc: Vec3, col: &Collider, seed: u32, h: f32, id: u32) -> Vec<Vec3> {
     let k = 0.01 * h / 1.726;
-    let luck = [31, 41, 77].map(|s| rand01(seed ^ s, id));
+    let luck = lock_luck(seed, id);
     // The plan works in centimetres of the mean head, about this root.
     let out = |p: Vec3| root + (p - rc) * k;
     // Short hair only has the skin at its own root to stay clear of.

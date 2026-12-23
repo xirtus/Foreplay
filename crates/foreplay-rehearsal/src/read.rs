@@ -39,7 +39,7 @@ pub fn find(folder: &Path) -> Vec<PathBuf> {
             let p = e.path();
             if p.is_dir() {
                 todo.push(p);
-            } else if p.extension().and_then(|x| x.to_str()).is_some_and(|x| ["glb", "gltf", "bvh"].contains(&x.to_lowercase().as_str())) {
+            } else if p.extension().and_then(|x| x.to_str()).is_some_and(|x| ["glb", "gltf", "bvh", "fbx", "uasset"].contains(&x.to_lowercase().as_str())) {
                 out.push(p);
             }
         }
@@ -51,10 +51,15 @@ pub fn find(folder: &Path) -> Vec<PathBuf> {
 /// All moves in one file. An error names what is wrong with it.
 pub fn read(path: &Path) -> Result<Vec<Take>, String> {
     let ext = path.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
-    if ext == "bvh" { read_bvh(path) } else { read_gltf(path) }
+    match ext.as_str() {
+        "bvh" => read_bvh(path),
+        "fbx" => crate::fbx::read(path),
+        "uasset" => crate::unreal::read(path),
+        _ => read_gltf(path),
+    }
 }
 
-fn stem(path: &Path) -> String {
+pub fn stem(path: &Path) -> String {
     path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }
 

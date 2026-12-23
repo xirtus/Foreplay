@@ -843,6 +843,7 @@ impl Vehicle {
         let round = |k: usize| about(self.wheels[k].hub_rest.with_x(0.0), Quat::from_rotation_x(self.wheels[k].spin));
         let axle = self.wheels[2].hub_rest;
         let arm = about(axle.with_x(0.0) + Vec3::Z * ARM, Quat::from_rotation_x((stroke[1] / ARM).clamp(-0.5, 0.5).asin()));
+        let fore = about(self.wheels[0].hub_rest.with_x(0.0) - Vec3::Z * ARM, Quat::from_rotation_x((-stroke[0] / ARM).clamp(-0.5, 0.5).asin()));
         let crank = |level: Option<f32>| {
             f.cranks.map_or(Mat4::IDENTITY, |(axle, long)| {
                 let (axle, q) = (axle - r.origin, Quat::from_rotation_x(r.crank));
@@ -857,6 +858,7 @@ impl Vehicle {
             Goes::Bars => about(head, steer),
             Goes::FrontWheel => about(head, steer) * up,
             Goes::FrontSpin => about(head, steer) * up * round(0),
+            Goes::FrontArm => fore,
             Goes::RearWheel => arm,
             Goes::RearSpin => arm * round(2),
             Goes::Cranks => crank(None),
