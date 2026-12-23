@@ -220,7 +220,8 @@ pub fn trousers(m: &Measures, s: &Style) -> Sewn {
 pub fn dress(m: &Measures, s: &Style) -> Sewn {
     let [shoulder, _, hip, _, ankle] = m.joints;
     let chest = shoulder.y - 0.12;
-    let bust = m.girth(chest) / 4.0 + s.ease / 4.0;
+    // Round the fullest part, wherever that is.
+    let bust = (0..12).map(|k| m.girth(chest + 0.02 - 0.015 * k as f32)).fold(0.0, f32::max) / 4.0 + s.ease / 4.0;
     let waist = m.girth(m.waist) / 4.0 + s.ease / 3.0;
     let seat = m.girth(hip.y) / 4.0 + s.ease / 2.0;
     let hem = hip.y + (ankle.y + 0.03 - hip.y) * s.length;
@@ -228,7 +229,11 @@ pub fn dress(m: &Measures, s: &Style) -> Sewn {
     let a = Vec2::new(nape, m.top(nape) + 0.010);
     let b = Vec2::new(nape + strap, m.top(nape + strap) + 0.010);
     let pit = Vec2::new(bust, chest + 0.035);
-    let low = seat + s.flare / 4.0;
+    // The skirt is a slice of a ring, so that its hem hangs level.
+    let slope = (s.flare / 4.0 / (hip.y - hem)).max(1e-3);
+    let apex = Vec2::new(0.0, hip.y + seat / slope);
+    let round = apex.y - hem;
+    let hemline: Vec<Vec2> = (0..=16).rev().map(|k| { let (x, y) = (slope.atan() * k as f32 / 16.0).sin_cos(); apex + Vec2::new(x, -y) * round }).collect();
     let piece = |drop: f32| {
         let dip = Vec2::new(0.0, a.y - drop);
         whole(&[
@@ -238,7 +243,7 @@ pub fn dress(m: &Measures, s: &Style) -> Sewn {
             (false, vec![pit]),
             (false, curve(Vec2::new(waist, m.waist), Vec2::new(waist + 0.005, m.waist - 0.06), Vec2::new(seat, hip.y + 0.06), Vec2::new(seat, hip.y))),
             (false, vec![Vec2::new(seat, hip.y)]),
-            (true, vec![Vec2::new(low, hem + 0.02), Vec2::new(low * 0.5, hem + 0.004), Vec2::new(0.0, hem)]),
+            (true, hemline.clone()),
         ])
     };
     m.sew(&piece(0.13), &piece(0.09), s, 0.75)

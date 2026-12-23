@@ -18,6 +18,10 @@
 //! penetration-free projective dynamics (Lan et al. 2022); the code is our own.
 //! All clothes in one [`Cloth`] keep out of each other the same way, so a shirt
 //! can hang over trousers.
+//!
+//! [`Cloth::crumple`] gives cloth the creases of washing and wear.
+
+#![allow(clippy::needless_range_loop, clippy::type_complexity)]
 
 pub mod near;
 mod pattern;

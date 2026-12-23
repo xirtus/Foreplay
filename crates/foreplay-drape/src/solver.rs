@@ -429,6 +429,25 @@ impl Cloth {
         }
     }
 
+    /// Presses the skin in where it would show through the clothes, as they do
+    /// themselves: at least `under` metres below the cloth. For drawing; `out`
+    /// is which way each point of the skin faces.
+    pub fn tuck(&self, skin: &mut [Vec3], out: &[Vec3], under: f32) {
+        let corners = |t: u32| self.tris[t as usize].map(|i| self.at[i as usize]);
+        let tree = Tree::new(self.tris.len(), |t| bounds(&corners(t), 0.0));
+        for (p, n) in skin.iter_mut().zip(out) {
+            // off: from the cloth to the skin
+            let off = |t: u32| { let q = corners(t); on_triangle(*p, q[0], q[1], q[2]).1 };
+            if let Some(t) = tree.nearest(*p, 0.015, |t| off(t).length()) {
+                let off = off(t);
+                let high = off.dot(*n) + under;
+                if high > 0.0 && (off - *n * off.dot(*n)).length() < 0.004 {
+                    *p -= *n * high.min(0.010);
+                }
+            }
+        }
+    }
+
     /// Takes over the creases of `old`, whose triangles were each cut in four
     /// ([`Sewn::finer`]) to make this cloth: half a fold on each half edge.
     /// `halves`: old edge to first point of its garment now, first point then,
@@ -655,6 +674,42 @@ mod tests {
         let long = -low.iter().map(|i| c.at[*i].y).sum::<f32>() / low.len() as f32;
         let hooke = 0.4 * 0.981 / (0.2 * Fabric::JERSEY.pull[1]);
         assert!((long / hooke - 1.0).abs() < 0.15, "{long} m, Hooke says {hooke} m");
+    }
+
+    #[test]
+    fn linen_keeps_its_creases_and_new_cloth_hangs_flat() {
+        let g = sheet(0.24, 0.24, 0.012);
+        let rough = |high: f32| {
+            let mut c = Cloth::new();
+            c.wear(&g, &Fabric::LINEN);
+            for i in 0..g.at.len() {
+                if g.at[i].y > 0.24 - 1e-4 {
+                    c.light[i] = 0.0;
+                }
+            }
+            c.crumple(&g, 0, high, 1);
+            (0..30).for_each(|_| c.step(&Body::default(), 1.0 / 60.0));
+            assert_eq!(c.crossings(), 0);
+            (c.at.iter().map(|p| p.z * p.z).sum::<f32>() / c.at.len() as f32).sqrt()
+        };
+        let (flat, creased) = (rough(0.0), rough(0.012));
+        assert!(flat < 1e-4 && creased > 5e-4, "{flat} {creased}");
+    }
+
+    #[test]
+    fn skin_stays_under_the_cloth() {
+        let g = sheet(0.2, 0.2, 0.02);
+        let mut c = Cloth::new();
+        c.wear(&g, &Fabric::SATIN);
+        // a little in front of the cloth, well behind it, and beside it
+        let mut skin = [Vec3::new(0.1, -0.1, 0.003), Vec3::new(0.1, -0.1, -0.012), Vec3::new(0.21, -0.1, 0.003)];
+        for p in &mut skin {
+            p.y = g.at.iter().map(|q| q.y).sum::<f32>() / g.at.len() as f32;
+        }
+        let was = skin;
+        c.tuck(&mut skin, &[Vec3::Z; 3], 0.002);
+        assert!((skin[0].z + 0.002).abs() < 1e-5, "{}", skin[0]);
+        assert_eq!(skin[1..], was[1..]);
     }
 
     #[test]

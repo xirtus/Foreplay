@@ -22,7 +22,7 @@ use foreplay_anatomy::pose::Side;
 use foreplay_drape::{Fabric, Style};
 use foreplay_people::{Cut, Dressed, LivingSkin, Motion};
 use foreplay_persona::face_cast::{cast_member, cast_person};
-use matsynth::cloth::{Cloth, Spot, cloth, look};
+use matsynth::cloth::{Bind, Cloth, Spot, cloth, look};
 use studio::{Camera, Garb, Paint, Shot, Subject, Woven, shoot_dressed, write_png};
 
 const X: [f32; 3] = [1.0, 0.0, 0.0];
@@ -39,7 +39,7 @@ fn clothes(set: &str, edge: f32) -> Vec<Piece> {
             (Cut::Trousers, s(0.14, 1.0, 0.0, 0.02), Fabric::TWILL, "wool twill", [[0.030, 0.045, 0.085], [0.20, 0.21, 0.23]]),
             (Cut::Shirt, s(0.14, 0.5, 0.35, 0.0), Fabric::JERSEY, "linen", [[0.62, 0.60, 0.56], [0.62, 0.60, 0.56]]),
         ],
-        "satin" => vec![(Cut::Dress, s(0.05, 0.72, 0.0, 1.5), Fabric::SATIN, "sateen", [[0.012, 0.10, 0.075], [0.010, 0.085, 0.065]])],
+        "satin" => vec![(Cut::Dress, s(0.07, 0.78, 0.0, 2.4), Fabric::SATIN, "sateen", [[0.012, 0.10, 0.075], [0.010, 0.085, 0.065]])],
         "wool" => vec![(Cut::Dress, s(0.10, 0.60, 0.0, 0.9), Fabric::WOOL, "wool twill", [[0.24, 0.035, 0.030], [0.20, 0.03, 0.028]])],
         _ => vec![
             (Cut::Trousers, s(0.20, 1.0, 0.0, 0.08), Fabric::LINEN, "linen", [[0.30, 0.235, 0.15], [0.33, 0.26, 0.17]]),
@@ -57,7 +57,7 @@ fn threads(c: &Cloth, uv: Vec2, edge: [f32; 4], rise: [Vec2; 2], px: f32, seed: 
     let e = (0.5 * px).max(0.25 * c.fibre);
     let slope = |d: Vec2| (at(d * e).height - at(-d * e).height) / (2.0 * e);
     let mut g = Vec2::new(slope(Vec2::X), slope(Vec2::Y));
-    let mut w = Woven { albedo: Vec3::from(here.albedo), rough: here.rough.clamp(0.25, 1.0), sheen: c.sheen, through: c.through, open: here.open, ..Woven::default() };
+    let mut w = Woven { albedo: Vec3::from(here.albedo), rough: here.rough.clamp(0.25, 1.0), sheen: c.sheen, through: c.through, open: here.open, shine: if matches!(c.bind, Bind::Satin) { 1.0 } else { 0.0 }, ..Woven::default() };
     let clear = (1.0 - px / 0.0012).clamp(0.0, 1.0);
     // A bump `high` and `wide`, `x` from its middle: how steep it is there.
     let bump = |x: f32, high: f32, wide: f32| -2.0 * high * x / (wide * wide) * (-(x / wide).powi(2)).exp();
@@ -210,7 +210,9 @@ fn main() {
     for _ in 0..8 {
         living.settle(&body);
     }
-    let skin = living.settle(&body).iter().map(|p| Vec3::from(*p)).collect();
+    let mut skin: Vec<Vec3> = living.settle(&body).iter().map(|p| Vec3::from(*p)).collect();
+    let out = foreplay_persona::face_space::vertex_normals(&skin, person.triangles());
+    d.cloth.tuck(&mut skin, &out, 0.0025);
     let (yaw, pitch) = (num("yaw", 20.0).to_radians(), num("pitch", 3.0).to_radians());
     let dir = Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos());
     let tall = num("tall", 1.95);

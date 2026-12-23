@@ -278,6 +278,8 @@ pub struct Woven {
     pub through: f32,
     /// How open to the sky.
     pub open: f32,
+    /// Smooth threads that float along the warp shine across them, as satin does.
+    pub shine: f32,
 }
 
 /// Cloth worn over the skin.
@@ -321,6 +323,19 @@ fn garb_pixel(g: &Garb, f: &Fine, hit: &Hit, cam: &Camera, lights: &[SkinLight],
         c += l.colour * (0.4 * ggx(nd, v, l.dir, w.rough, 0.04) * sharp);
         let edge = (1.0 - n.dot(v).abs()).powi(3);
         c += l.colour * w.albedo.powf(0.6) * (w.sheen * edge * (0.3 + 0.7 * n.dot(l.dir)).max(0.0) * wide);
+    }
+    if w.shine > 0.0 {
+        // A round thread mirrors every light that lies in the cone about it.
+        let along = (warp - nd * warp.dot(nd)).normalize_or(warp);
+        let tint = w.albedo.powf(0.45) * w.shine;
+        for l in lights {
+            let h = (v + l.dir).normalize();
+            let lobe = |wide: f32| (-(h.dot(along) / wide).powi(2)).exp() * h.dot(nd).max(0.0).powi(6);
+            c += l.colour * tint * (nd.dot(l.dir).max(0.0) * l.visibility(p, n).0 * (0.75 * lobe(0.09) + 0.28 * lobe(0.28)));
+        }
+        let across = along.cross(nd);
+        let sky = [-0.5, 0.0, 0.5].map(|a: f32| { let m = (nd + across * a).normalize(); room_soft(m * (2.0 * m.dot(v)) - v) }).iter().sum::<Vec3>() / 3.0;
+        c += sky * tint * (0.28 * ao);
     }
     (c + room_soft(nd) * w.albedo * ao) * (0.35 + 0.65 * w.open)
 }
