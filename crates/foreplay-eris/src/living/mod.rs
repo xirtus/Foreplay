@@ -47,6 +47,7 @@ pub mod minds;
 pub mod moving;
 pub mod nature;
 pub mod pack;
+pub mod plan;
 pub mod player;
 pub mod rng;
 pub mod spaces;
