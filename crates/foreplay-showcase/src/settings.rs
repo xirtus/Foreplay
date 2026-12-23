@@ -21,6 +21,8 @@ pub enum Falls {
     Gemini,
     /// The same clear ribbons without the whitewater, and loose drops that are little lenses.
     Clear,
+    /// Clear water simulated as it tears into threads and drops.
+    Threads,
     /// Tryst's white water that keeps breaking into clumps, clear at the lip.
     Clumps,
     /// Tryst's sheets drawn out into long threads, like a slow photograph.
@@ -65,10 +67,10 @@ pub struct GraphicsSettings {
 }
 
 impl Falls {
-    /// Whether Neptune's ribbons draw the sheets (Tryst's otherwise).
+    /// Whether Neptune's falls draw any of it: sheets, or for the threads only the haze.
     #[must_use]
     pub fn neptune(self) -> bool {
-        matches!(self, Falls::Gemini | Falls::Clear)
+        matches!(self, Falls::Gemini | Falls::Clear | Falls::Threads)
     }
 }
 
@@ -87,7 +89,7 @@ struct Row {
 
 const ON_OFF: &[(&str, &str)] = &[("off", "Off"), ("on", "On")];
 const ROWS: &[Row] = &[
-    Row { key: "falls", label: "Waterfall", choices: &[("gemini", "Glassy (Gemini's)"), ("clear", "Clear"), ("clumps", "Clumps"), ("strands", "Long strands"), ("pour", "Pouring")] },
+    Row { key: "falls", label: "Waterfall", choices: &[("gemini", "Glassy (Gemini's)"), ("clear", "Clear"), ("threads", "Clear threads"), ("clumps", "Clumps"), ("strands", "Long strands"), ("pour", "Pouring")] },
     Row { key: "spray", label: "Spray and mist", choices: &[("light", "Light"), ("normal", "Normal"), ("heavy", "Heavy")] },
     Row { key: "floor", label: "Forest floor", choices: &[("simple", "Simple"), ("full", "Full")] },
     Row { key: "bright-woods", label: "Brighter woods", choices: ON_OFF },
@@ -109,7 +111,7 @@ impl GraphicsSettings {
 
     fn choose(&mut self, row: usize, c: usize) {
         match row {
-            0 => self.falls = [Falls::Gemini, Falls::Clear, Falls::Clumps, Falls::Strands, Falls::Pour][c],
+            0 => self.falls = [Falls::Gemini, Falls::Clear, Falls::Threads, Falls::Clumps, Falls::Strands, Falls::Pour][c],
             1 => self.spray = [Spray::Light, Spray::Normal, Spray::Heavy][c],
             2 => self.floor = [Floor::Simple, Floor::Full][c],
             3 => self.bright_woods = c == 1,
@@ -268,7 +270,7 @@ mod tests {
         let mut p = SettingsPanel::default();
         assert!(!p.key(Key::Right), "a closed panel leaves the keys to the game");
         assert!(p.key(Key::P) && p.open);
-        for want in [Falls::Clear, Falls::Clumps, Falls::Strands, Falls::Pour, Falls::Gemini] {
+        for want in [Falls::Clear, Falls::Threads, Falls::Clumps, Falls::Strands, Falls::Pour, Falls::Gemini] {
             assert!(p.key(Key::Right));
             assert_eq!(p.settings.falls, want);
         }
