@@ -124,7 +124,8 @@ impl IfftOceanCpuField {
                     let theta_rel = kz.atan2(kx) - wind_dir;
                     let d_dir = cpu_hasselmann_spread(theta_rel, omega, omega_p, wind_u, swell, g);
                     let s_2d = (s_1d * d_dir * (d_omega_dk / k_len)).max(0.0);
-                    let amp = amp_scale * (0.5 * s_2d).sqrt() * dk;
+                    // E|h0|^2 = S dk^2 / 2 (neptune cs_init_h0_spectrum); amp_scale carries wave_height_scale.
+                    let amp = amp_scale * (0.25 * s_2d).sqrt() * dk;
                     let gauss = cpu_box_muller(gx, gy, ci as u32, seed_offset);
                     let (hr, hi) = (gauss[0] * amp, gauss[1] * amp);
                     if hr == 0.0 && hi == 0.0 {
@@ -291,6 +292,133 @@ mod tests {
             assert!(err_p < 0.02 + rms * 0.25, "cascade {c}: pruned CPU field off by {err_p} (rms {rms})");
         }
         assert!(pruned.component_count() <= 2100);
+    }
+
+    /// Deep-water, swell-free sea for the energy checks.
+    fn wind_sea(wind_speed_mps: f32, fetch_km: f32, seed: f32) -> IfftOceanConfig {
+        let mut cfg = IfftOceanConfig {
+            grid_size: IfftGridSize::Size256,
+            wind_speed_mps,
+            fetch_km,
+            swell_factor: 0.0,
+            depth_m: 4000.0,
+            // The physical sea: height variance = spectrum integral.
+            wave_height_scale: 1.0,
+            ..IfftOceanConfig::default()
+        };
+        for (i, c) in cfg.cascades.iter_mut().enumerate() {
+            c.seed_offset = seed + 977.0 * i as f32;
+        }
+        cfg
+    }
+
+    /// Height variance of the synthesised field, averaged over four phase
+    /// seeds so one random realisation near the spectral peak can't decide.
+    fn mean_field_variance(wind_speed_mps: f32, fetch_km: f32) -> f64 {
+        let seeds = [17.0f32, 311.0, 4099.0, 65_537.0];
+        let mut sum = 0.0f64;
+        for seed in seeds {
+            let field = IfftOceanCpuField::new(wind_sea(wind_speed_mps, fetch_km, seed), 1.0, usize::MAX);
+            for c in field.cascades.iter().flatten() {
+                sum += 0.5 * f64::from(c.a_h * c.a_h + c.b_h * c.b_h);
+            }
+        }
+        sum / seeds.len() as f64
+    }
+
+    /// `integral S(omega) d(omega)` of the init shader's own JONSWAP x TMA
+    /// spectrum over the frequencies the three cascades cover.
+    fn spectrum_variance(wind_speed_mps: f32, fetch_km: f32) -> f64 {
+        let cfg = wind_sea(wind_speed_mps, fetch_km, 0.0);
+        let g = cfg.gravity;
+        let k_lo = std::f32::consts::TAU / cfg.cascades[0].patch_length_m;
+        let k_hi = cfg.cascades[IFFT_CASCADE_COUNT - 1].k_max;
+        let (w0, w1) = ((g * k_lo).sqrt(), (g * k_hi).sqrt());
+        let steps = 100_000;
+        let dw = (w1 - w0) / steps as f32;
+        (0..steps)
+            .map(|i| {
+                let w = w0 + (i as f32 + 0.5) * dw;
+                f64::from(
+                    cpu_jonswap_eval(w, wind_speed_mps, fetch_km * 1000.0, cfg.jonswap_gamma, g)
+                        * tma_depth_attenuation(w, cfg.depth_m, g)
+                        * dw,
+                )
+            })
+            .sum()
+    }
+
+    /// Parseval: the height variance of the synthesised sea must equal the
+    /// integral of the spectrum it was drawn from. A convention slip in
+    /// `h0(k)` (e.g. counting both `h0(k)` and `conj(h0(-k))` at full
+    /// amplitude) shows up here as a factor of two.
+    #[test]
+    fn field_energy_matches_jonswap_spectrum() {
+        for (u, f) in [(10.0f32, 20.0f32), (8.0, 10.0), (14.0, 60.0)] {
+            let field = mean_field_variance(u, f);
+            let spectrum = spectrum_variance(u, f);
+            let ratio = field / spectrum;
+            assert!(
+                (0.8..1.25).contains(&ratio),
+                "U={u} m/s, F={f} km: field height variance {field:.4} m^2 is {ratio:.2}x the spectrum's {spectrum:.4} m^2"
+            );
+        }
+    }
+
+    /// Significant wave height of a fetch-limited deep-water sea against the
+    /// JONSWAP growth law g Hs / U^2 = 1.6e-3 (g F / U^2)^0.5
+    /// (Hasselmann et al. 1973; CERC Shore Protection Manual 1984).
+    #[test]
+    fn significant_wave_height_follows_jonswap_fetch_law() {
+        for (u, f) in [(10.0f32, 20.0f32), (8.0, 10.0), (14.0, 60.0)] {
+            let g = 9.81f64;
+            let (u, f_m) = (f64::from(u), f64::from(f) * 1000.0);
+            let law = 1.6e-3 * (u * u / g) * (g * f_m / (u * u)).sqrt();
+            let hs = 4.0 * mean_field_variance(u as f32, f).sqrt();
+            let ratio = hs / law;
+            assert!(
+                (0.7..1.3).contains(&ratio),
+                "U={u} m/s, F={f} km: Hs {hs:.2} m is {ratio:.2}x the fetch law's {law:.2} m"
+            );
+        }
+    }
+
+    /// The CPU field against the GPU IFFT at every texel (not a handful),
+    /// displacement x, height and z, for the two cascades whose band stays
+    /// below Nyquist at 64^2 (cascade 2 reaches the Nyquist row; see
+    /// `cpu_spectral_field_matches_gpu_ifft_readback`).
+    #[test]
+    fn gpu_ifft_matches_cpu_field_at_every_texel() {
+        let device_wrap = WgpuRenderDevice::new_or_fallback();
+        let Some(device) = device_wrap.device() else { return };
+        let Some(queue) = device_wrap.queue() else { return };
+        let cfg = IfftOceanConfig { grid_size: IfftGridSize::Size64, wind_speed_mps: 12.0, fetch_km: 90.0, depth_m: 30.0, ..IfftOceanConfig::default() };
+        let ocean = IfftOceanGpu::new(device, queue, cfg);
+        let t = 4.25;
+        ocean.step_gpu(device, queue, t, 0.125);
+        let rb = ocean.readback_cascade_fields(device, queue).expect("readback");
+        let cpu = IfftOceanCpuField::new(cfg, 1.0, usize::MAX);
+        let n = 64usize;
+        for c in 0..2 {
+            let l = cfg.cascades[c].patch_length_m;
+            let gpu = rb.cascade_displacement(c);
+            let (mut err, mut sq) = (0.0f32, 0.0f64);
+            for gy in 0..n {
+                for gx in 0..n {
+                    let x = (gx as f32 + 0.5) * l / n as f32;
+                    let z = (gy as f32 + 0.5) * l / n as f32;
+                    let g = gpu[gy * n + gx];
+                    let s = cpu.sample_cascade(c, x, z, t);
+                    for (cpu_d, gpu_d) in s.disp.iter().zip(g) {
+                        err = err.max((cpu_d - gpu_d).abs());
+                    }
+                    sq += f64::from(g[1] * g[1]);
+                }
+            }
+            let rms = (sq / (n * n) as f64).sqrt() as f32;
+            assert!(rms > 1e-4, "cascade {c}: GPU field is flat");
+            assert!(err < 1e-3 + 0.01 * rms, "cascade {c}: worst texel off by {err} m (height rms {rms} m)");
+        }
     }
 
 }
