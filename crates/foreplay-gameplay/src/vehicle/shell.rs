@@ -8,6 +8,7 @@
 //! shell afterwards, so everything that asks them (steering pull, engine, sounds) stays right.
 
 use super::damage::{Attach, Debris, GlassState, Pane, PartKind};
+use super::seat::Cockpit;
 use super::spec::{VehicleArchetype, VehicleSpec};
 use super::{SIM_DT, Vehicle, VehicleEvent};
 use crate::WorldQuery;
@@ -63,6 +64,7 @@ pub struct Shell {
     /// How far each door is meant to stand open, and where it is on its way, both 0 to 1.
     wanted: Vec<f32>,
     on_way: Vec<f32>,
+    cockpit: Option<Cockpit>,
 }
 
 fn archetype(t: &Drives) -> VehicleArchetype {
@@ -129,13 +131,21 @@ fn pane_names(p: Pane) -> &'static [&'static str] {
 }
 
 impl Shell {
+    /// Where the driver sits, when the car has a seat behind a steering wheel.
+    #[must_use]
+    pub fn cockpit(&self) -> Option<&Cockpit> {
+        self.cockpit.as_ref()
+    }
+
     #[must_use]
     pub fn new(pattern: Arc<Pattern>) -> Self {
         let p = &pattern;
         let origin = Vec3::new(0.0, p.hubs[0].y + 0.55 * 0.42, 0.5 * (p.hubs[0].z + p.hubs[2].z));
         let hull = (p.bounds.0 - origin, p.bounds.1 - origin);
         let doors = p.doors.len();
+        let cockpit = Cockpit::of(p, origin);
         Self {
+            cockpit,
             wreck: Wreck::new(pattern),
             origin,
             crashing: false,

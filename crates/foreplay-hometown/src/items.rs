@@ -309,6 +309,16 @@ pub fn item_parts(item: &Item) -> Vec<Part> {
             p.legs(M::Oak, wood, 0.03, h - 0.04, 0.01);
             p.b(M::Oak, wood, [-x, -y, h - 0.04], [x, y, h]);
         }
+        I::Fireplace => {
+            let brick = [0.33, 0.12, 0.08];
+            for a in [-x, 0.45] {
+                p.b(M::Brick, brick, [a, -y, 0.0], [a + x - 0.45, y, 0.85]);
+            }
+            p.b(M::Brick, BLACK, [-0.45, y - 0.10, 0.0], [0.45, y, 0.85]);
+            p.b(M::Brick, brick, [-x, -y, 0.85], [x, y, 1.6]);
+            p.b(M::Brick, brick, [-x, -y, 1.6], [x, y, h]);
+            p.b(M::Oak, wood, [-x - 0.05, -y - 0.16, 1.22], [x + 0.05, -y, 1.28]);
+        }
         I::WaterHeater => p.add(M::PaintedMetal, Cylinder, WHITE, [-x, -y, 0.0], [x, y, h]),
         I::ReceptionDesk | I::CashDesk => {
             p.b(M::Laminate, wood, [-x, -y, 0.0], [x, -y + 0.04, h - 0.04]);

@@ -539,6 +539,88 @@ impl<'a> Pen<'a> {
         self.tri(piece, [q[0], q[2], q[3]]);
     }
 
+    /// A flat piece with the outline `poly` in X and Y, from height `z0` to `z1`.
+    pub fn prism(&mut self, look: Look, color: [f32; 3], poly: &[P], z0: f32, z1: f32) {
+        // points on top of each other or in the middle of a straight side leave gaps
+        let mut poly = poly.to_vec();
+        let mut i = 0;
+        while poly.len() > 2 && i < poly.len() {
+            let k = poly.len();
+            let [a, b, c] = [poly[(i + k - 1) % k], poly[i], poly[(i + 1) % k]].map(Vec2::from);
+            let (u, v) = (b - a, c - b);
+            if u.length() < 1e-3 || u.perp_dot(v).abs() < 1e-5 * (c - a).length() && u.dot(v) > 0.0
+            {
+                poly.remove(i);
+                i = i.saturating_sub(1);
+            } else {
+                i += 1;
+            }
+        }
+        let n = poly.len();
+        let area: f32 = (0..n)
+            .map(|i| {
+                let (a, b) = (poly[i], poly[(i + 1) % n]);
+                a[0] * b[1] - b[0] * a[1]
+            })
+            .sum();
+        if n < 3 || area.abs() < 1e-7 || z1 - z0 < 1e-5 {
+            return;
+        }
+        let ring: Vec<P> = if area > 0.0 {
+            poly.to_vec()
+        } else {
+            poly.iter().rev().copied().collect()
+        };
+        let (lo, hi) = ring
+            .iter()
+            .fold(([f32::MAX; 2], [f32::MIN; 2]), |(a, b), p| {
+                (
+                    [a[0].min(p[0]), a[1].min(p[1])],
+                    [b[0].max(p[0]), b[1].max(p[1])],
+                )
+            });
+        let c = Vec3::new(
+            (lo[0] + hi[0]) / 2.0,
+            (lo[1] + hi[1]) / 2.0,
+            (z0 + z1) / 2.0,
+        );
+        // grain runs along the longer side
+        let long = hi[0] - lo[0] >= hi[1] - lo[1];
+        let local = |p: Vec3| {
+            let q = p - c;
+            if long { q } else { Vec3::new(q.y, -q.x, q.z) }
+        };
+        let piece = self.begin(look, color);
+        for i in 0..n {
+            let (a, b) = (ring[i], ring[(i + 1) % n]);
+            let m = Vec3::new(b[1] - a[1], a[0] - b[0], 0.0).normalize_or_zero();
+            let v = [(a, z0), (b, z0), (b, z1), (a, z1)].map(|(p, z)| {
+                let q = Vec3::new(p[0], p[1], z);
+                self.vertex(q, m, local(q))
+            });
+            self.quad(piece, v);
+        }
+        let flat = vec![
+            ring.iter()
+                .map(|p| Vec2::from(*p).as_dvec2())
+                .collect::<Vec<_>>(),
+        ];
+        let caps = foreplay_polyamour::building_mesh::triangulate_region(&flat);
+        for (z, up) in [(z0, false), (z1, true)] {
+            let first = self.mesh.positions.len() as u32;
+            for p in &ring {
+                let q = Vec3::new(p[0], p[1], z);
+                self.vertex(q, if up { Vec3::Z } else { Vec3::NEG_Z }, local(q));
+            }
+            for t in &caps {
+                let p = t.map(|i| Vec2::from(ring[i as usize]));
+                let ccw = (p[1] - p[0]).perp_dot(p[2] - p[0]) > 0.0;
+                let t = t.map(|i| first + i);
+                self.tri(piece, if ccw == up { t } else { [t[0], t[2], t[1]] });
+            }
+        }
+    }
+
     /// Pushes a closed profile along X from `x0` to `x1`. The profile is in (Y, Z), either way
     /// round. `cut` leans the two ends: x grows by `cut` for each metre of (Y, Z), which mitres
     /// a moulding.

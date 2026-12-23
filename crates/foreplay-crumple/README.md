@@ -42,6 +42,10 @@ not because somebody drew a dented version.
 | Paisley | two-door coupe of 1970, split nose in body colour, scoops in the hood | about 280 | 1.62 t |
 | Velvet | yellow wedge of 1971, vee-eight behind two seats, transaxle | about 300 | 1.42 t |
 | Charmeuse | carbon two-seater in the manner of a sixties racer, doors that swing up and forward, blown vee-eight under glass | about 295 | 1.35 t |
+| Houndstooth | two-door sports saloon of the eighties, square flared arches, tall tail wing, four in a row leaning over | about 305 | 1.24 t |
+| Melton | long four-door saloon of the seventies, four framed doors, upright chrome grille that lifts with the hood | about 345 | 1.97 t |
+| Madras | half coupe, half pickup, 1970, split black grille, grained roof, long ribbed bed | about 315 | 1.68 t |
+| Batik | long pickup coupe of 1970, pointed nose with four lamps deep in one mouth, scooped hood | about 310 | 1.68 t |
 
 The weights of Chiffon and Lame are estimates: none was ever published for cars like them. So are
 those of Hopsack and Gauze, which depend on what their builders put on the frame.
@@ -53,16 +57,18 @@ And on two wheels, in `cycles/`:
 | Jersey | twenty-inch trick bicycle as the professionals ride it, nine-inch bars, tan-walled tyres | about 60 | 11 kg |
 | Voile | lugged steel road racer of the seventies, ten speeds, dropped bars | about 75 | 11 kg |
 | Cambric | step-through town bicycle, chain case, rack, coat net, lamps | about 85 | 20 kg |
-| Burlap | four-stroke motocross racer of 2026, twin alloy spars, bronze fork tubes, plastic in layers | about 150 | 113 kg |
+| Drill | four-stroke motocross racer of 2026, twin alloy spars, bronze fork tubes, plastic in layers | about 150 | 113 kg |
 | Dupioni | red vee-twin sports machine of the nineties, trellis frame, silencers under the seat | about 165 | 200 kg |
+| Habotai | the same machine gone over again panel by panel, its frame rail in plain view | about 175 | 202 kg |
 | Fringe | long-forked chopper, tall bars, laced wheels, rigid frame | about 115 | 250 kg |
 | Cheviot | big side-valve cruiser, late forties, skirted mudguards, girder fork | about 125 | 260 kg |
 | Percale | pressed-steel scooter, middle sixties, engine beside the rear wheel | about 90 | 100 kg |
 | Shantung | red racing prototype of 2026, wings, carbon forks and brakes, vee-four | about 215 | 172 kg with fuel |
-| Melton | cream and green tourer of 1941, four cylinders in line, fringed saddle, three lamps | about 200 | 264 kg |
+| Barathea | cream and green tourer of 1941, four cylinders in line, fringed saddle, three lamps | about 200 | 264 kg |
 | Bullion | black and purple chopper, blown vee-twin, open belt drive, 296 mm rear tyre | about 160 | 312 kg |
 | Batiste | tall bicycle: two frames one on the other, one fixed gear, no brakes | about 80 | 17 kg |
-| Tricot | wedge-shaped scooter of 1986, lamp that stands up out of its nose, digital dash | about 120 | 112 kg |
+| Tricot | wedge-shaped scooter of 1986, lamp that stands up out of its nose, digital dash | about 125 | 116 kg |
+| Moire | long, low road ship of our own: covered wheels, canopy, a round window on its vee-twin | about 190 | 236 kg |
 
 They are our own designs in the manner of their time. No badges, no names, no maker's drawings.
 

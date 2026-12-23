@@ -77,5 +77,5 @@ macro_rules! shed {
 
 // A new one is a file of its own and its name here.
 shed! {
-    jersey drill dupioni fringe cheviot percale voile cambric shantung melton bullion batiste tricot habotai moire
+    jersey drill dupioni fringe cheviot percale voile cambric shantung barathea bullion batiste tricot habotai moire
 }

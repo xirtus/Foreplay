@@ -99,11 +99,22 @@ pub enum Construction {
     ConcreteFrame,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Era {
+    #[default]
+    Modern,
+    /// 1880 to 1905: turned posts, patterned shingles, dark woodwork, open fires.
+    Victorian,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Building {
     pub name: String,
     pub usage: Usage,
     pub construction: Construction,
+    /// Taste of the time it was built in.
+    #[serde(default)]
+    pub era: Era,
     pub seed: u64,
     /// Ground floor first.
     pub storeys: Vec<Storey>,
@@ -437,6 +448,8 @@ pub enum ItemKind {
     RangeHood,
     KitchenIsland,
     Stool,
+    /// Open fire in its chimney breast, with mantel; as high as the room.
+    Fireplace,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]

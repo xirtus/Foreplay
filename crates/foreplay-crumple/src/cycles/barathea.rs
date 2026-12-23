@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Melton: the grandest American tourer of 1941. Four cylinders in line, a leaf spring over the
+//! Barathea: the grandest American tourer of 1941. Four cylinders in line, a leaf spring over the
 //! front wheel, mudguards with deep skirts, a fringed saddle with bags to match, and three lamps.
 
 use super::{Cycle, Stand, Ways};
@@ -20,7 +20,7 @@ const HOLES: [f32; 4] = [0.560, 0.658, 0.762, 0.860];
 
 pub const CYCLE: Cycle = Cycle {
     car: Car {
-        name: "melton",
+        name: "barathea",
         trim: Trim { paint: [0.80, 0.72, 0.53], second: [0.050, 0.110, 0.072], metal: 0.0, seats: [0.185, 0.072, 0.024], carpet: [0.02; 3] },
         weighs: 264.0,
         drives: Drives { low: false, top_speed: 42.5, to_sixty: 9.5, grip: 0.8, front_drive: 0.0, redline_rpm: 5000.0, drag_area: 0.65, spring: 18_000.0 },

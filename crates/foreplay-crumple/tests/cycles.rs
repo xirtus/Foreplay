@@ -94,6 +94,15 @@ fn to_face(p: Vec3, c: [Vec3; 3]) -> f32 {
     (0..=N).flat_map(|i| (0..=N - i).map(move |j| (i as f32 / N as f32, j as f32 / N as f32))).map(|(s, t)| (c[0] + s * (c[1] - c[0]) + t * (c[2] - c[0])).distance(p)).fold(f32::MAX, f32::min)
 }
 
+/// A name finds one machine, on two wheels or four.
+#[test]
+fn no_two_share_a_name() {
+    let mut names: Vec<_> = foreplay_crumple::CARS.iter().map(|c| c.name).chain(CYCLES.iter().map(|c| c.car.name)).collect();
+    names.sort_unstable();
+    let twice: Vec<_> = names.windows(2).filter(|w| w[0] == w[1]).collect();
+    assert!(twice.is_empty(), "{twice:?}");
+}
+
 /// Hands on the grips, feet on the pegs, and a grown person's arms and legs long enough.
 #[test]
 fn a_rider_fits() {
