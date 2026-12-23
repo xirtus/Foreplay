@@ -42,7 +42,7 @@ and scripts leave that file out, so their pictures are the same everywhere.
 
 | Setting | `--set` | Choices (default first) |
 |---|---|---|
-| Waterfall | `falls` | `gemini` (Neptune's), `clumps`, `strands`, `pour` |
+| Waterfall | `falls` | `gemini` (Neptune's), `clear`, `threads`, `clumps`, `strands`, `pour` |
 | Spray and mist | `spray` | `normal`, `light`, `heavy` |
 | Forest floor | `floor` | `simple`, `full` (Tessera) |
 | Brighter woods | `bright-woods` | `off`, `on` |
@@ -124,3 +124,40 @@ the cache folder; later starts read it in 0.1 s. `FALLS_DRY=1` leaves the water 
 
 Whole stills without water, cloud software renderer, sum of the four falls views, two runs each:
 old rock 15.1 and 16.4 s, new rock 16.9 and 18.7 s, about 13 % more. No real graphics card timed.
+
+## The clear waterfall
+
+`falls=clear` is Neptune's clear ribbons with the white taken out, beside `falls=gemini`, which
+stays as it was. Neptune turned a sheet white wherever it ran within about a metre of rock, which
+on the new cliff is nearly everywhere; `set_whiteness` keeps a fifth of that. The white streaks are
+replaced by `FallsLook::drops`: loose drops that show the scene behind them upside down, with a
+dark rim, the sky on the edge and the sun as a point, as in `foreplay-raindrops`. They tear off, and
+splash up, in bursts of 24. While the picture is open (8.5 ms) a drop draws a short thread, and one
+smaller than a pixel is drawn a pixel wide at its own share, so far water glitters without turning
+to snow. Look at single drops with `--views 03f_falls_drops`.
+
+## Clear threads: simulate once, play back
+
+`falls=threads` draws clear water that tears by itself. `foreplay_tryst::film` simulates one patch of
+a falling sheet at start: particles on a grid (particle-in-cell, Harlow 1964) in a frame that
+stretches with free fall. Turbulence gathers the water into threads, holes open between them and
+surface tension beads the ends. The patch repeats sideways and in time, about 2 s on one core.
+
+The thickness is kept as 40 layers of 256 x 512 bytes, one per step of time in the air. The shader
+looks up the layer for how long the water has been falling and the spot for when and where it left the
+lip, so nothing is simulated while playing. Thickness gives the holes, its slope bends the rock behind
+and catches the sun, and a longer sample along the fall gives motion blur. A slow billow over each
+sheet keeps the sun from lighting a whole ledge at once. Neptune's haze and a few lens drops stay.
+
+The lens drops, here and in `falls=clear`, are now half as bright and leave longer streaks.
+Not timed on a real graphics card.
+
+## Step 4, first part: the skyline
+
+`skyline::Skyline` looks out from the eye over the ground heights in 720 directions and keeps how
+high the land stands at each distance. A thing whose whole ball lies below that line is hidden. It
+errs towards drawing: 1.5 m of margin, the lowest corner of each ground square, and squares over
+caves hide nothing. Fernbank uses it for its instanced trees, plants and props with `FP_SKYLINE=1`
+(view only; shadows still get everything). In eight views it hid 11 % to 78 % of their triangles for
+1.2 to 2.8 ms of one cloud CPU core, and the pictures matched within run-to-run noise. It has not
+been timed on a real graphics card, so it is off by default.

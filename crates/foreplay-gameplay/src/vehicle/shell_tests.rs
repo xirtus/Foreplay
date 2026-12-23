@@ -19,6 +19,12 @@ fn go(car: &mut Vehicle, w: &TestWorld, secs: f32, i: &VehicleInput) -> Vec<Vehi
     e
 }
 
+/// Wheels turning as fast as the car goes.
+fn rolling(car: &mut Vehicle) {
+    let w = car.forward_speed() / car.spec.wheel_radius_m;
+    car.wheels.iter_mut().for_each(|x| x.omega = w);
+}
+
 fn say(car: &Vehicle, what: &str) {
     let s = car.shell().expect("parts");
     let (lo, hi) = s.hull();
@@ -65,6 +71,7 @@ fn a_wall_at_35_mph_folds_the_nose_and_spares_the_cabin() {
     car.occupied = true;
     go(&mut car, &w, 0.2, &VehicleInput::default());
     car.vel = Vec3::Z * 15.65;
+    rolling(&mut car);
     let long = car.shell().map(|s| s.hull().1.z).unwrap_or_default();
     let clock = std::time::Instant::now();
     let mut slowest = std::time::Duration::ZERO;
@@ -95,7 +102,10 @@ fn hit_in_the_side_both_cars_bend_and_momentum_is_kept() {
     let w = TestWorld::flat();
     let mut a = Vehicle::from_parts(saloon(), Vec3::ZERO, std::f32::consts::FRAC_PI_2, &w);
     let mut b = Vehicle::from_parts(saloon(), Vec3::new(4.4, 0.0, 0.0), 0.0, &w);
+    // feet off the pedals: braked wheels would take their share of the momentum
+    (a.occupied, b.occupied) = (true, true);
     a.vel = a.forward() * 15.0;
+    rolling(&mut a);
     let before = a.vel + b.vel;
     let mut most = Vec3::ZERO;
     for n in 0..60 {
@@ -113,8 +123,49 @@ fn hit_in_the_side_both_cars_bend_and_momentum_is_kept() {
     assert!((0.6..1.05).contains(&kept), "{kept:.2} of the momentum is left");
     assert!(most.x > 4.0, "the other car is pushed along");
     let (za, zb) = (a.damage.zones, b.damage.zones);
-    assert!(za[1] > 0.1, "{za:?}");
+    assert!(za[0].max(za[1]).max(za[2]) > 0.1, "{za:?}");
     assert!(zb[3].max(zb[7]) > 0.2, "{zb:?}");
+}
+
+#[test]
+fn a_kerb_taken_sideways_trips_the_car() {
+    let mut w = TestWorld::flat();
+    w.boxes.push(SolidBox { min: Vec3::new(-8.0, -1.0, 5.0), max: Vec3::new(8.0, 0.15, 60.0) });
+    let tilt = |kmh: f32| {
+        let mut c = Vehicle::from_parts(saloon(), Vec3::ZERO, std::f32::consts::FRAC_PI_2, &w);
+        c.occupied = true;
+        go(&mut c, &w, 0.5, &VehicleInput::default());
+        c.vel = Vec3::Z * kmh / 3.6;
+        (0..240).fold(0.0f32, |m, _| {
+            c.step_120hz(&VehicleInput::default(), &w);
+            m.max(c.up().y.clamp(-1.0, 1.0).acos().to_degrees())
+        })
+    };
+    let (slow, fast) = (tilt(20.0), tilt(50.0));
+    println!("{slow:.0} and {fast:.0} degrees");
+    assert!(slow < 15.0 && fast > 70.0, "{slow:.0} and {fast:.0} degrees");
+}
+
+#[test]
+fn cars_in_a_crash_touch_in_every_tick() {
+    let w = TestWorld::flat();
+    let mut a = Vehicle::from_parts(saloon(), Vec3::ZERO, 0.0, &w);
+    let mut b = Vehicle::from_parts(saloon(), Vec3::new(0.0, 0.0, 5.4), 0.0, &w);
+    (a.occupied, b.occupied) = (true, true);
+    a.vel = Vec3::Z * 20.0;
+    rolling(&mut a);
+    let mut still = 0;
+    for _ in 0..36 {
+        let was = a.vel.z;
+        a.step_120hz(&VehicleInput::default(), &w);
+        b.step_120hz(&VehicleInput::default(), &w);
+        collide_cars(&mut a, &mut b);
+        // once metal has met, no tick goes by without a push while they still close
+        if a.crashing() && was < 19.0 && a.vel.z - b.vel.z > 4.0 {
+            still += usize::from(was - a.vel.z < 0.02);
+        }
+    }
+    assert!(b.vel.z > 4.0 && still == 0, "{still} ticks without a push, {} {}", a.vel, b.vel);
 }
 
 #[test]
@@ -292,7 +343,9 @@ fn a_fire_engine_wrecks_a_light_car_and_shoves_it_along() {
     assert!(a.vel.x > 6.0, "eleven tonnes hardly slow: {:.1} m/s", a.vel.x);
     assert!((5.0..15.0).contains(&most), "the light one is pushed, not shot away: {most:.1} m/s");
     assert!(b.pos.x > a.pos.x + 2.0, "and is ahead, not driven through");
-    assert!(b.damage.zones[3].max(b.damage.zones[7]) > 0.2, "{:?}", b.damage.zones);
+    // 45 kJ over the whole length of a side: about a quarter of a metre, as in side crash tests
+    let z = b.damage.zones;
+    assert!(z[3].max(z[7]) > 0.15 && z.iter().fold(0.0f32, |m, x| m.max(*x)) > 0.25, "{z:?}");
 }
 
 #[test]

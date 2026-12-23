@@ -1,7 +1,7 @@
-# Giza: the pyramids, block by block
+# Giza: the pyramids and the Sphinx, block by block
 
-Part of the free landmark set (`crates/foreplay-polyamour/src/landmark_set.rs`, sets "Giza" and
-"Giza, the younger pyramids"). This is the accurate layer. Invented rooms, secret doors and strange
+Part of the free landmark set (`crates/foreplay-polyamour/src/landmark_set.rs`, sets "Giza",
+"Giza, the younger pyramids" and "Giza, the Sphinx"). This is the accurate layer. Invented rooms, secret doors and strange
 machines belong to the adventure and never go into these files.
 
 | File | What it makes |
@@ -9,6 +9,9 @@ machines belong to the adventure and never go into these files.
 | `giza_pyramid.rs` | The shared maker: courses, casing, linings, and stones cut round every space |
 | `giza_khufu.rs` | The Great Pyramid with all its rooms and passages |
 | `giza_khafre.rs` | Khafre's and Menkaure's pyramids |
+| `giza_sphinx.rs` | The Great Sphinx, new and as it is today with its repairs |
+| `giza_carve.rs` | Cuts a carved figure, given as a distance field, into closed stones |
+| `worn_stone.rs` | Single weathered blocks, broken and washed out, and heaps of blown sand; fit for any old wall |
 | `giza_plateau.rs` | Where each monument stands, north is -Z and east +X |
 
 Each pyramid comes new (white casing, capstone) and as it stands today, and in three detail levels:
@@ -18,7 +21,16 @@ with its real material, so the pyramids can be demolished; tests check this with
 `demolish::demolishable`.
 
 Pictures: `cargo run --release -p foreplay-tessera-scatter --example giza -- --view all --size 1920x1200 --samples 3`
-(views `hill`, `hill_new`, `foot`, `corner`, `entrance`, `section`, `rooms`).
+(views `hill`, `hill_new`, `foot`, `stones`, `edge`, `corner`, `entrance`, `section`, `rooms`, `core`,
+`sphinx`, `sphinx_side`, `sphinx_face`, `sphinx_new`, `sphinx_face_new`).
+
+## The stones
+
+Only the casing, the Grand Gallery and the chambers are close work. The core is rough: short blocks
+beside long ones, some split into two flat ones, open joints packed with chips. Where the core has
+stood in the open since the casing went, `worn_stone` gives each block its own losses, blocks stand
+in and out of line and a little turned, a few are gone, most of them near the edges, and sand lies
+in the gaps. `KhufuSpec::show` lays real-size stones between two places along X, for pictures of a cut.
 
 ## How sure each part is
 
@@ -33,6 +45,9 @@ Every open space carries a `Sure`: `Seen`, `Scanned` or `Suggested`.
   shape, slope and exact place are not known, so the box in the model is a guess.
 * **Suggested.** Two hollows behind the east face of Menkaure's pyramid, from radar and ultrasound
   in 2025. Nobody has looked inside them.
+* **The Sphinx.** Length, height and width, the beds of rock and how far each has worn, the repair
+  masonry and the Dream Stela follow published measures. The face is a guess: a person of our own,
+  because nobody knows how the undamaged face looked. The cobra and the pleats follow other royal heads.
 * **Our guesses.** How the hidden mass is jointed (large blocks deep inside, real courses at the
   faces and round the rooms), the course heights of Khafre and Menkaure, the capstones, and the
   bends of the well shaft between its measured lengths.
@@ -52,3 +67,16 @@ monuments, a slope to the valley in the east and a hill in the south to look fro
 ![The foot of the Great Pyramid](foot.jpg)
 ![Cut along the passages](section.jpg)
 ![The King's and Queen's Chambers and the Grand Gallery](rooms.jpg)
+![Worn stones of the core](stones.jpg)
+![The edge of the Great Pyramid today](edge.jpg)
+![The Sphinx today](sphinx.jpg)
+
+## The rooms by lamp light
+
+`cargo run --release -p foreplay-tessera-scatter --example tomb -- --view gallery` (or `kings`) draws
+the Grand Gallery and the King's Chamber as they were when the pyramid was new, with four oil lamps
+each. The rooms are bare, as they are in the real pyramid. The lamps and their stands are ours, for
+the light only. The crack in the roof beams near the south wall is drawn, not cut.
+
+![The Grand Gallery](gallery.jpg)
+![The King's Chamber](kings.jpg)

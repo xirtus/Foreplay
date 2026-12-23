@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Homestead: whole suburban houses, inside and out.
+//! Homestead: whole American houses and main street shops, inside and out.
 //!
 //! [`plan::house`] turns a short [`plan::HouseBrief`] into a [`foreplay_hometown`] building:
 //! rooms, walls, doors, windows, stairs, roofs and furniture as data. That is the model people
@@ -16,10 +16,13 @@ pub mod breakable;
 mod craft;
 pub mod dress;
 pub mod look;
+pub mod mainstreet;
 pub mod masonry;
 pub mod mesh;
+mod never_flat;
 pub mod plan;
 pub mod roof;
+mod shopsigns;
 pub mod things;
 mod victorian;
 pub mod yard;

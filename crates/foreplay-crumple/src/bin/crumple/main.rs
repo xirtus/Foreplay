@@ -9,11 +9,13 @@
 //! crumple live [SKY.hdr OUT.png] [--car NAME] [--velocity x,y,z --normal x,y,z]    the light version, for playing
 //! crumple live SKY.hdr OUT.png --open all|NAME,NAME [--far 0..1] [--until 0]        with its doors open
 //! crumple film SKY.hdr OUTDIR [--shots assembly,wall,rear,side,roll,apart] [--every N]
+//! crumple ride FILE SKY.hdr OUTDIR [--view side|hood|low]       a drive worked out by foreplay-physics's champagne example
 //! ```
 
 mod desk;
 mod film;
 mod paint;
+mod ride;
 
 use bevy_math::{Quat, Vec3};
 use desk::{Args, car, picture, size, sky, stage};
@@ -36,13 +38,14 @@ fn still(a: &Args) -> Result<(), Box<dyn Error>> {
     // doors stand open when asked
     let turn = if a.text("--open").is_some() { opened(car.name, &parts) } else { vec![None; parts.len()] };
     for (mut p, turn) in parts.into_iter().zip(turn) {
+        let made = p.mesh.points.clone();
         if let Some((o, q)) = turn {
             p.mesh = p.mesh.map(|v| o + q * (v - o));
         }
         if a.text("--without").is_some_and(|w| w.split(',').any(|w| p.name.contains(w))) {
             continue;
         }
-        paint::part(&mut scene, &p.mesh.points, &p.mesh.tris, &[], p.finish, &car.trim);
+        paint::part(&mut scene, &p.name, &p.mesh.points, &made, &p.mesh.tris, &[], p.finish, &car.trim);
     }
     let cam = Camera { eye: a.place("--eye", Vec3::new(3.3, 1.5, 4.2))?, look_at: a.place("--at", Vec3::new(0.0, 0.45, -0.7))?, fov: a.number("--fov", 32.0)?, lens: 0.0 };
     picture(&scene, &sky(a.word(0)?, a.number("--turn", 0.0)?, a.number("--expose", 1.0)?)?, &cam, size(a)?, a.number("--samples", 24.0)? as u32, Path::new(a.word(1)?))
@@ -147,7 +150,7 @@ fn live(a: &Args) -> Result<(), Box<dyn Error>> {
         }
         let r = part.points.start as usize..part.points.end as usize;
         let tris: Vec<[u32; 3]> = p.skin.tris[part.tris.start as usize..part.tris.end as usize].iter().map(|t| t.map(|i| i - part.points.start)).collect();
-        paint::part(&mut scene, &points[r], &tris, &[], part.finish, &p.trim);
+        paint::part(&mut scene, &part.name, &points[r.clone()], &p.skin.points[r], &tris, &[], part.finish, &p.trim);
     }
     let cam = Camera { eye: a.place("--eye", Vec3::new(3.3, 1.5, 4.2))?, look_at: a.place("--at", Vec3::new(0.0, 0.45, -0.7))?, fov: a.number("--fov", 32.0)?, lens: 0.0 };
     picture(&scene, &sky(&sky_file, a.number("--turn", 0.0)?, a.number("--expose", 1.0)?)?, &cam, size(a)?, a.number("--samples", 24.0)? as u32, Path::new(a.word(1)?))
@@ -182,7 +185,7 @@ fn parts(a: &Args) -> Result<(), Box<dyn Error>> {
 fn main() -> Result<(), Box<dyn Error>> {
     let mut a: Vec<String> = std::env::args().skip(1).collect();
     if a.is_empty() {
-        return Err("say still, parts, book, crash, live or film".into());
+        return Err("say still, parts, book, crash, live, film or ride".into());
     }
     let what = a.remove(0);
     let a = Args(a);
@@ -193,6 +196,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "crash" => crash(&a),
         "live" => live(&a),
         "film" => film::film(&a),
-        w => Err(format!("{w}? say still, parts, book, crash, live or film").into()),
+        "ride" => ride::ride(&a),
+        w => Err(format!("{w}? say still, parts, book, crash, live, film or ride").into()),
     }
 }

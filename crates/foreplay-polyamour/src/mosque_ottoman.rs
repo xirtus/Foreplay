@@ -19,6 +19,7 @@ use crate::building_model::{BuildingModel, Storey, Stuff};
 use crate::building_pieces::{PieceLod, PieceMesh};
 use crate::building_trim::{join, shifted, sweep, tube};
 use crate::landmark_set::Landmark;
+use crate::take_apart::Shell;
 use crate::mosque_kit::*;
 use crate::mosque_persian::{ShahMosqueSpec, shah_mosque};
 use bevy_math::{DVec2, DVec3};
@@ -287,6 +288,8 @@ pub(crate) fn pendentive(f: &Face, span: f64, spring: f64, head: Head, top: &dyn
 struct Build {
     m: BuildingModel,
     w: Walls,
+    /// Size of the blocks of brickwork inside the domes; 0 leaves them out, as nobody sees them.
+    laid: f64,
 }
 
 const STONE: (Stuff, f32) = (Stuff::Limestone, 0.0);
@@ -325,6 +328,22 @@ fn levels(s: &SuleymaniyeSpec) -> Levels {
 }
 
 pub fn suleymaniye(s: &SuleymaniyeSpec) -> Result<BuildingModel, String> {
+    build(s, 0.0)
+}
+
+/// The mosque with the brick shells of its domes, ready to be taken apart by
+/// [`crate::take_apart::cut`]. `size` is that of its bricks against hand-sized
+/// blocks of ten.
+pub fn suleymaniye_masonry(s: &SuleymaniyeSpec, size: f64) -> Result<BuildingModel, String> {
+    build(s, size)
+}
+
+/// The mosque in under 60,000 closed pieces, for a building that is going to be hit.
+pub fn suleymaniye_pieces(s: &SuleymaniyeSpec) -> Result<BuildingModel, String> {
+    Ok(crate::take_apart::cut(&suleymaniye_masonry(s, 2.0)?, &crate::take_apart::Blocks::coarse()))
+}
+
+fn build(s: &SuleymaniyeSpec, laid: f64) -> Result<BuildingModel, String> {
     let ok = s.dome > 8.0
         && s.height > s.dome * 1.2
         && s.hall.min_element() > s.dome * 1.9
@@ -340,6 +359,7 @@ pub fn suleymaniye(s: &SuleymaniyeSpec) -> Result<BuildingModel, String> {
             ..Default::default()
         },
         w: Walls::default(),
+        laid,
     };
     b.core(s);
     b.aisles(s);
@@ -354,10 +374,18 @@ pub fn suleymaniye(s: &SuleymaniyeSpec) -> Result<BuildingModel, String> {
         elevation: 0.0,
         height: s.height * 0.34,
     });
+    crate::mosque_kit::unload_skins(&mut b.m);
     Ok(b.m)
 }
 
 impl Build {
+    /// Brickwork between a painted dome at `at` and the lead `foot` above it.
+    fn bricks(&mut self, at: DVec3, inner: &DomeLine, lead: &DomeLine, foot: f64, below: f64, a: [f64; 2]) {
+        if self.laid > 0.0 {
+            with_tint(&mut self.m, 0.0, |m| Shell { inner, lead, foot, below, a, size: self.laid }.lay(m, at));
+        }
+    }
+
     fn cornice(&mut self, plan: &[DVec2], y: f64, out: f64, h: f64, stuff: Stuff) {
         round_cornice(&mut self.m, plan, y, out, h, stuff);
     }
@@ -508,8 +536,10 @@ impl Build {
         }
         let rise = s.height - l.drum[1];
         let at = DVec3::Y * l.drum[1];
-        self.painted_dome(at, &DomeLine::Round { r: r + 0.02, rise }, [0.0, TAU], 32, paint::GREAT);
+        let inner = DomeLine::Round { r: r + 0.02, rise };
+        self.painted_dome(at, &inner, [0.0, TAU], 32, paint::GREAT);
         let line = DomeLine::Round { r: ro + 0.15 * u, rise: rise + 0.75 * k };
+        self.bricks(at, &inner, &line, 0.45 * k, ro, [0.0, TAU]);
         lead_dome(&mut self.m, at + DVec3::Y * 0.45 * k, &line, [0.0, TAU], 96);
         finial(&mut self.m, at + DVec3::Y * (0.40 * k + line.height()), 4.2 * k, 0.0);
     }
@@ -569,11 +599,14 @@ impl Build {
             self.m.block(p + v3(-0.80 * u, -1.45 * k, -0.55 * u), p + v3(0.80 * u, 0.22 * k, 0.55 * u), 0.06, Stuff::Marble);
         }
         let at = c + DVec3::Y * (foot + win);
-        self.painted_dome(at, &DomeLine::Round { r: r + 0.02, rise }, a, 32, paint::HALF);
+        let inner = DomeLine::Round { r: r + 0.02, rise };
+        self.painted_dome(at, &inner, a, 32, paint::HALF);
         for (y, h) in [(foot - 0.45 * k, 0.5 * k), (foot + win - 0.1 * k, 0.4 * k)] {
             self.inner_ring(c, r + 0.05, y, 0.36 * u, h, a);
         }
-        lead_dome(&mut self.m, at + DVec3::Y * 0.35 * k, &DomeLine::Round { r: ro + 0.12 * u, rise: rise + 0.7 * k }, a, 88);
+        let line = DomeLine::Round { r: ro + 0.12 * u, rise: rise + 0.7 * k };
+        self.bricks(at, &inner, &line, 0.35 * k, ro, a);
+        lead_dome(&mut self.m, at + DVec3::Y * 0.35 * k, &line, a, 88);
         let path: Vec<DVec3> = (0..=bays)
             .map(|i| at + around(a[0] + step * f64::from(i)) * (ro / (step * 0.5).cos()))
             .collect();
@@ -746,7 +779,8 @@ impl Build {
         let out = -f.out();
         let turn = out.x.atan2(out.z);
         let a = [turn - FRAC_PI_2, turn + FRAC_PI_2];
-        self.painted_dome(f.at + DVec3::Y * spring, &DomeLine::Round { r, rise }, a, 20, paint::DOME);
+        let inner = DomeLine::Round { r, rise };
+        self.painted_dome(f.at + DVec3::Y * spring, &inner, a, 20, paint::DOME);
         self.inner_ring(f.at, r + 0.03, spring - 0.2 * k, 0.26 * u, 0.35 * k, a);
         // outside: a low wall with windows over the roof, then lead
         let n = 7u32;
@@ -762,7 +796,9 @@ impl Build {
             self.w.wall(&mut self.m, &g, &rect(v2(-w * 0.5, 0.0), v2(w * 0.5, h)), &[hole], &leaves);
         }
         let top = f.at + DVec3::Y * (foot + h);
-        lead_dome(&mut self.m, top, &DomeLine::Round { r: ro + 0.2 * u, rise: spring + rise + 0.7 * k - top.y }, a, 44);
+        let line = DomeLine::Round { r: ro + 0.2 * u, rise: spring + rise + 0.7 * k - top.y };
+        self.bricks(f.at + DVec3::Y * spring, &inner, &line, foot + h - spring, r + 0.33 * u, a);
+        lead_dome(&mut self.m, top, &line, a, 44);
     }
 
     /// Wall under a side arch: three rows of windows above, columns below, steps outside.
@@ -863,6 +899,7 @@ impl Build {
         }
         let at = foot + DVec3::Y * (h + 0.45);
         let line = DomeLine::Round { r: r * 1.10, rise: r * 1.02 };
+        self.bricks(at, &DomeLine::Round { r: r * 0.68, rise: r * 0.66 }, &line, 0.0, r, [0.0, TAU]);
         lead_dome(&mut self.m, at, &line, [0.0, TAU], 24);
         finial(&mut self.m, at + DVec3::Y * r, r * 0.75, 0.0);
     }
@@ -884,9 +921,12 @@ impl Build {
         }
         let at = c + DVec3::Y * (ceil + 0.5 + high);
         let rise = r * 0.80;
-        self.painted_dome(at, &DomeLine::Round { r: r + 0.02, rise }, [0.0, TAU], 16, paint::DOME);
+        let inner = DomeLine::Round { r: r + 0.02, rise };
+        self.painted_dome(at, &inner, [0.0, TAU], 16, paint::DOME);
+        let line = DomeLine::Round { r: ro + 0.12, rise: rise + 0.5 * k };
+        self.bricks(at, &inner, &line, 0.25, ro, [0.0, TAU]);
         self.cornice(&plan_ring(c, ro, n, step * 0.5), at.y - 0.05, 0.24 * u, 0.34 * k, Stuff::Limestone);
-        lead_dome(&mut self.m, at + DVec3::Y * 0.25, &DomeLine::Round { r: ro + 0.12, rise: rise + 0.5 * k }, [0.0, TAU], 40);
+        lead_dome(&mut self.m, at + DVec3::Y * 0.25, &line, [0.0, TAU], 40);
         finial(&mut self.m, at + DVec3::Y * (rise + 0.5 * k + 0.2), 1.5 * k, 0.0);
     }
 
@@ -1151,7 +1191,7 @@ impl Build {
         // a dome over every bay of the walk
         let r = dx.min(dz) * 0.5 - 0.5 * u;
         let mut roof = tops.map(|top| {
-            let mut b = Self { m: BuildingModel { bears: true, ..Default::default() }, w: Walls::default() };
+            let mut b = Self { m: BuildingModel { bears: true, ..Default::default() }, w: Walls::default(), laid: self.laid };
             b.walk_dome(v2(dx, dz), r, top, u, k);
             Copies::new(|m| *m = b.m)
         });
@@ -1210,7 +1250,8 @@ impl Build {
         with_tint(&mut self.m, paint::ROSES, |m| {
             Face::floor(DVec3::Y * ceil, DVec3::NEG_Z).put(m, pierced(&rect(-h, h), std::slice::from_ref(&ring), 0.0, 0.3, DVec2::ZERO), Stuff::Plaster)
         });
-        self.painted_dome(DVec3::Y * (ceil + 0.3), &DomeLine::Round { r: r + 0.01, rise: r * 0.86 }, [0.0, TAU], 16, paint::DOME);
+        let inner = DomeLine::Round { r: r + 0.01, rise: r * 0.86 };
+        self.painted_dome(DVec3::Y * (ceil + 0.3), &inner, [0.0, TAU], 16, paint::DOME);
         // lead plate, eight-sided foot, dome
         Face::floor(DVec3::Y * (top - 0.02), DVec3::NEG_Z).put(&mut self.m, pierced(&rect(-h, h), &[ring], 0.0, 0.14, DVec2::ZERO), Stuff::Lead);
         let ro = r + 0.38 * u;
@@ -1219,6 +1260,7 @@ impl Build {
         self.m.once(sweep(&prof, &foot, DVec3::Y, true), Stuff::Limestone);
         let at = DVec3::Y * (top + 0.8 * k);
         let line = DomeLine::Round { r: ro + 0.06, rise: ro * 0.90 };
+        self.bricks(DVec3::Y * (ceil + 0.3), &inner, &line, at.y - ceil - 0.3, ro * 0.95, [0.0, TAU]);
         lead_dome(&mut self.m, at, &line, [0.0, TAU], 32);
         finial(&mut self.m, at + DVec3::Y * (line.height() - 0.05), 1.0 * k, 0.0);
     }

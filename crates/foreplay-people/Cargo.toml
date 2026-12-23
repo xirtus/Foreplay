@@ -13,6 +13,7 @@ bevy_math = { workspace = true }
 foreplay-motion = { path = "../foreplay-motion" }
 foreplay-anatomy = { path = "../foreplay-anatomy" }
 foreplay-skin = { path = "../foreplay-skin" }
+foreplay-drape = { path = "../foreplay-drape" }
 
 [dev-dependencies]
 image = { workspace = true }

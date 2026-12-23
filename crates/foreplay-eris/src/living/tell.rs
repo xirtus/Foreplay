@@ -1,0 +1,519 @@
+//! Puts what happened, and what somebody is thinking, into plain words.
+
+use crate::living::land::{PlaceId, PlaceKind};
+use crate::living::life::*;
+use crate::living::story::*;
+use crate::living::world::World;
+
+impl World {
+    pub fn name(&self, id: Id) -> String {
+        let b = &self.beings[id as usize];
+        match b.soul {
+            Soul::Person(_) => b.name.clone(),
+            Soul::Animal(_) => format!(
+                "{} {}",
+                if b.name.starts_with(['a', 'e', 'i', 'o', 'u']) {
+                    "an"
+                } else {
+                    "a"
+                },
+                b.name
+            ),
+        }
+    }
+
+    fn at(&self, p: Option<PlaceId>) -> String {
+        let Some(p) = p else { return String::new() };
+        let p = &self.land.places[p as usize];
+        if p.kind == PlaceKind::Home {
+            format!("at {}", p.name)
+        } else if matches!(
+            p.kind,
+            PlaceKind::Woods | PlaceKind::Meadow | PlaceKind::Park
+        ) {
+            format!("in {}", p.name)
+        } else if p.kind == PlaceKind::Ridge {
+            format!("on {}", p.name)
+        } else {
+            format!("at {}", p.name)
+        }
+    }
+
+    fn place_name(&self, p: Option<PlaceId>) -> String {
+        p.map_or(String::new(), |p| self.land.places[p as usize].name.clone())
+    }
+
+    /// One event as a sentence.
+    pub fn say(&self, id: EventId) -> String {
+        use What::*;
+        let e = self.book.events[id as usize];
+        let who = self.name(e.who);
+        let other = e.other.map_or("somebody".to_string(), |o| self.name(o));
+        let at = self.at(e.place);
+        let the = self.place_name(e.place);
+        let n = e.n;
+        let animals = |k: i64, name: &str| match (k, name) {
+            (1, _) | (_, "deer") => name.to_string(),
+            (_, "puma") => "pumas".into(),
+            _ => format!("{name}s"),
+        };
+        let kind = &self.beings[e.who as usize].name;
+        let s = match e.what {
+            Nothing => String::new(),
+            CameToTown => format!(
+                "{who} came to town on the bus with {} and no place to stay",
+                dollars(self.who(e.who).money.min(99_999) / 100 * 100)
+            ),
+            RentRaised if e.other.is_some() => {
+                format!("{other} put {who}'s rent up to {} a week", dollars(n))
+            }
+            RentRaised => format!("{who}'s rent went up to {} a week", dollars(n)),
+            BoughtHouse => format!("{who} bought {} for {}", the, dollars(n)),
+            BoughtToLet => format!("{who} bought {} for {}, to let the rooms", the, dollars(n)),
+            Foreclosed => format!(
+                "{who} could not pay the mortgage, and the bank took {}",
+                the
+            ),
+            WentUnder => format!(
+                "{who} could not pay the {} of rent for {}, and it went out of business",
+                dollars(n),
+                the
+            ),
+            Quit => format!("{who} quit {at}"),
+            NotYet => format!(
+                "{who} said not yet when {other} spoke of {}",
+                match n {
+                    2 => "moving in together",
+                    3 => "getting married",
+                    4 => "having a child",
+                    _ => "meeting again",
+                }
+            ),
+            TookStudio => format!("{who} rented {the} to make {}", idea(n)),
+            GaveUp if n >= 100 => format!(
+                "{who} could not pay for the studio any more and gave up on {}",
+                idea(n)
+            ),
+            GaveUp => format!("{who} lost heart and gave up on {}", idea(n)),
+            Finished => match n / 100 {
+                2 => format!(
+                    "{who} finished {}, and people came from far away for it",
+                    idea(n)
+                ),
+                1 => format!("{who} finished {}, and a few people liked it", idea(n)),
+                _ => format!("{who} finished {}, and nobody came", idea(n)),
+            },
+            LeftTown => format!("{who} took the bus out of town to look for work"),
+            CameToStudy => format!("{who} came to study {at}"),
+            Graduated => format!("{who} finished {at} as a {}", Trade::ALL[n as usize].name()),
+            FellInLove => format!("{who} fell in love with {other} {at}"),
+            TurnedDown => format!("{who} turned {other} down {at}"),
+            Dating => format!("{who} asked {other} out {at}, and {other} said yes"),
+            FirstKiss => format!("{who} and {other} kissed for the first time {at}"),
+            StoodUp => {
+                let kept = match n {
+                    1 => ", who was in jail",
+                    2 => ", who was in the clinic",
+                    3 => ", who had fallen asleep",
+                    4 => ", who had to work",
+                    _ => ", who never came",
+                };
+                format!("{who} waited {at} for {other}{kept}")
+            }
+            Argued => format!("{who} and {other} argued about {}", rows(n)),
+            MadeUp => format!("{who} and {other} made up"),
+            BrokeUp if n % 100 == 5 => {
+                format!("{who} left {other}: there was somebody else{}", moved(n))
+            }
+            BrokeUp => format!(
+                "{who} and {other} broke up over {}{}",
+                rows(n % 100),
+                moved(n)
+            ),
+            MovedIn => format!("{who} moved in with {other}"),
+            Married => format!("{who} and {other} got married {at}"),
+            Expecting => format!("{who} and {other} are expecting a child"),
+            ChildBorn => {
+                let kid = self.kids.get(n as usize).map_or("", |k| k.name.as_str());
+                match e.other {
+                    Some(_) => format!("{who} and {other} had a child, {kid}"),
+                    None => format!("{who} had a child, {kid}"),
+                }
+            }
+            GrewUp => format!("{who} turned eighteen"),
+            Buried if n == 0 => format!("{who} was buried, and nobody came"),
+            Buried => format!("{who} was buried {at}, with {n} there to say goodbye"),
+            Inherited => format!("{who} inherited {} from {other}", dollars(n)),
+            Adopted => {
+                let kid = self.kids.get(n as usize).map_or("", |k| k.name.as_str());
+                format!("{who} took in {kid}, the child of {other}")
+            }
+            Hired => format!(
+                "{who} got work as a {} {at}",
+                [
+                    "cook",
+                    "clerk",
+                    "mechanic",
+                    "farm hand",
+                    "mill hand",
+                    "barkeep",
+                    "nurse",
+                    "police officer"
+                ][n as usize % 8]
+            ),
+            RefusedFull => format!("{who} asked for work {at}, and there was none"),
+            RefusedSkill => {
+                format!("{who} asked for work {at} and was told to learn the trade first")
+            }
+            RefusedRecord => {
+                format!("{who} asked for work {at} and was turned away for having been in jail")
+            }
+            RefusedDislike => {
+                format!("{who} asked for work {at}, but {other} can't stand them and said no")
+            }
+            Fired => format!("{who} was fired from {the} for not turning up"),
+            LaidOff if n == 2 => format!("{who} lost the job {at}: it went out of business"),
+            LaidOff if n == 1 => {
+                format!("{who} lost the job {at}: orders were down and somebody had to go")
+            }
+            LaidOff => format!("{who} lost the job {at}: there was no money left to pay wages"),
+            Reopened => format!(
+                "{who} put {} of savings into {the} and opened it again",
+                dollars(n / 100 * 100)
+            ),
+            MissedWork => format!("{who} missed a shift {at}"),
+            Evicted => format!("{who} could not pay the rent and lost the room {at}"),
+            RentCovered => format!("{who} paid {other}'s rent, {}", dollars(n)),
+            FoundHome => format!("{who} moved into {the}"),
+            TookIn => format!("{who} took {other} in {at}"),
+            WentHungry if n == 1 => format!("{who} had nothing to eat, and the shops were empty"),
+            WentHungry => format!("{who} had nothing to eat and nothing to buy it with"),
+            Gave => format!("{who} gave {other} {} for food", dollars(n)),
+            Lent => format!("{who} lent {other} {}", dollars(n)),
+            PaidBack => format!("{who} paid {other} back, {}", dollars(n)),
+            WouldNotLend => {
+                if n == 1 {
+                    format!("{other} asked {who} for money, but {who} had none to spare")
+                } else {
+                    format!("{other} asked {who} for money, and {who} said no")
+                }
+            }
+            ToldOfWork => format!("{who} told {other} that {the} needs people"),
+            ToldWrong => {
+                let blamed = self
+                    .beings
+                    .get(n as usize)
+                    .map_or("somebody else", |b| b.name.as_str());
+                format!(
+                    "{who} told {other} the story {at} and got it wrong: {blamed} got the blame"
+                )
+            }
+            Friends => format!("{who} and {other} became friends"),
+            FellOut => {
+                let about = match n {
+                    1 => " over money that was owed".into(),
+                    2 => " over drink".into(),
+                    3 => format!(" over a lie {who} told"),
+                    4 => format!(" over a lie {other} told"),
+                    5 => format!(" over an insult from {who}"),
+                    6 => format!(" over an insult from {other}"),
+                    7 => format!(" because {who} would not stop talking"),
+                    8 => format!(" because {other} would not stop talking"),
+                    _ => String::new(),
+                };
+                format!("{who} and {other} fell out {at}{about}")
+            }
+            Fought => format!("{who} went for {other} {at}"),
+            MadePeace => format!("{who} and {other} made peace {at}"),
+            Mugged => {
+                if n == 0 {
+                    format!("{who} tried to rob {other} {at}, who had nothing")
+                } else {
+                    format!("{who} robbed {other} of {} {at}", dollars(n))
+                }
+            }
+            FoughtOffMugger => format!("{who} fought off {other}, who had tried to rob them {at}"),
+            Stole => match e.other {
+                Some(_) => format!("{who} was seen stealing food {at} by {other}"),
+                None => format!("{who} stole food from {the}"),
+            },
+            StoleLetGo => format!("{who} saw {other} stealing food {at} and let them keep it"),
+            Burgled => format!(
+                "{who} broke into {the} while {other} was out and took {}",
+                dollars(n)
+            ),
+            CaughtBurglar => format!("{who} was at home when {other} broke in {at}"),
+            ToldPolice => format!("{who} called the police"),
+            FoundOut => format!("Officer {who} worked out that it was {other}"),
+            Arrested => format!(
+                "Officer {who2} arrested {name} {at}: {days} in jail",
+                who2 = other,
+                name = who,
+                days = days(n)
+            ),
+            Ran => format!("{who} ran from Officer {other}"),
+            CaseCold => format!("Officer {who} gave up on the case"),
+            Released => format!("{who} was let out of jail"),
+            Drunk => format!("{who} drank too much {at}"),
+            Crashed => format!(
+                "{who}{} drove into {other} near {the} at {} km/h",
+                if n >> 20 & 1 == 1 { ", drunk," } else { "" },
+                n & 0xfffff
+            ),
+            CrashedAlone => format!(
+                "{who}{} drove off the road near {the} at {} km/h",
+                if n >> 20 & 1 == 1 { ", drunk," } else { "" },
+                n & 0xfffff
+            ),
+            Staged => format!(
+                "{who} had braked on purpose to be hit by {other}, and the insurance paid {}",
+                dollars(n)
+            ),
+            HitAnimal => format!("{who} hit {other} with the car near {the}"),
+            Helped => format!("{who} took {other}, who was hurt, to the clinic"),
+            LeftLying => format!("{who} lay hurt {at} and nobody stopped"),
+            Treated => format!("{who} was treated {at}"),
+            Recovered => format!("{who} was well again and left the clinic, with a bill"),
+            FellIll => format!("{who} fell ill"),
+            Died => match e.other {
+                Some(_) => format!("{who} died of what {other} did"),
+                None if n == 1 => format!("{who} died of hunger"),
+                None if n == 2 => format!("{who} died of illness"),
+                None if n == 3 => format!("{who} died of old age"),
+                None => format!("{who} died of the wounds"),
+            },
+            SoldCar => format!("{who} sold the car for {}", dollars(n)),
+            BoughtCar => format!("{who} bought a car"),
+            ShopShut => format!("{the} stayed shut"),
+            Fish => format!("{who} caught supper {at}"),
+            MetAtWater => format!("{who}, fishing, saw {other} come down to drink"),
+            Mauled => format!("{who} attacked {other} {at}"),
+            Killed => format!("{who} killed {other} {at}"),
+            Escaped => format!("{who} got away from {other} {at}"),
+            Scavenged => format!(
+                "{who} ate from the dead {} {at}",
+                e.other
+                    .map_or(String::new(), |o| self.beings[o as usize].name.clone())
+            ),
+            Born => format!("{n} young {} were born {at}", animals(2, kind)),
+            Wandered => format!("{n} {} came over the hills to {the}", animals(n, kind)),
+            TookHen => format!("{who} took a hen from {the}"),
+            ChasedOff => format!("{who} chased {other} from the hens {at}"),
+            Bins => format!("{who} went through the bins behind {the}"),
+            Starved => format!(
+                "{who} died of {} {at}",
+                if n == 1 {
+                    "hunger"
+                } else {
+                    "thirst or old wounds"
+                }
+            ),
+            Bonded => format!("{who} and {other} greeted each other {at} and stayed together"),
+            StoodGround => format!("{who} stood its ground {at}, and {other} gave way"),
+            Clashed => format!("{who} and {other} fought {at}, and {other} ran"),
+            CaughtFish => format!("{who} caught {n} fish {at}"),
+            CaughtMice => format!("{who} caught mice {at}"),
+            FishedOut => format!("{who} found hardly a fish left {at}"),
+            Restocked => format!("a plane dropped {n} young fish into {the}"),
+            DiedOut => format!("the last {kind} of this country died {at}"),
+            CameBack => format!(
+                "{n} {} came over the hills, where there were none left",
+                animals(n, kind)
+            ),
+            FoodDear => format!(
+                "food ran short, and {who} asks {} for a meal's worth",
+                dollars(n)
+            ),
+            FoodCheap => format!(
+                "there is enough food again: a meal's worth costs {}",
+                dollars(n)
+            ),
+            PaysMore => format!(
+                "nobody wanted the work {at}, so {who} pays {} an hour now",
+                dollars(n)
+            ),
+            DroveOff => format!("{who} drove off without waiting"),
+            WentRound => format!("{who} lost patience and drove round"),
+        };
+        let mut c = s.trim_end().chars();
+        c.next().map_or(String::new(), |f| {
+            f.to_uppercase().collect::<String>() + c.as_str()
+        })
+    }
+
+    /// Everything that happened, one line each.
+    pub fn tell(&self) -> Vec<String> {
+        (1..self.book.events.len() as EventId)
+            .filter(|&i| self.book.events[i as usize].what.weight() >= 1.0)
+            .map(|i| {
+                format!(
+                    "{}  {}.",
+                    clock(self.book.events[i as usize].when),
+                    self.say(i)
+                )
+            })
+            .collect()
+    }
+
+    /// A chain of events as lines to read. Doors that shut one after another are told once.
+    pub fn tell_story(&self, chain: &[EventId]) -> Vec<String> {
+        let mut lines = Vec::new();
+        let mut i = 0;
+        while i < chain.len() {
+            let e = self.book.events[chain[i] as usize];
+            let refused = |j: usize| {
+                chain.get(j).is_some_and(|&c| {
+                    self.book.events[c as usize].what == What::RefusedFull
+                        && self.book.events[c as usize].who == e.who
+                })
+            };
+            let mut n = 0;
+            while refused(i + n) {
+                n += 1;
+            }
+            if n > 1 {
+                lines.push(format!(
+                    "{}  {} asked for work at {n} places, and there was none.",
+                    clock(e.when),
+                    self.name(e.who)
+                ));
+                i += n;
+            } else {
+                lines.push(format!("{}  {}.", clock(e.when), self.say(chain[i])));
+                i += 1;
+            }
+        }
+        lines
+    }
+
+    /// What somebody is doing and the thinking that led there.
+    pub fn thinking(&self, id: Id) -> String {
+        let b = &self.beings[id as usize];
+        if !b.alive {
+            return "dead".into();
+        }
+        let (act, place, going) = b
+            .trip
+            .as_ref()
+            .map_or((b.act, b.at, false), |t| (t.plan.act, t.plan.place, true));
+        let the = self.place_name(Some(place));
+        // To be done there, and being done.
+        let (to, doing) = match act {
+            Act::Idle => ("take it easy", "taking it easy".to_string()),
+            Act::Sleep => ("sleep", "asleep".into()),
+            Act::Eat => ("eat", "eating".into()),
+            Act::EatOut => ("eat", "eating out".into()),
+            Act::Shop => ("buy food", "buying food".into()),
+            Act::Work => ("work", "working".into()),
+            Act::SeekWork => ("ask for work", "asking for work".into()),
+            Act::Ask(f) => ("borrow money", format!("asking {} for money", self.name(f))),
+            Act::Soup => ("get soup", "having soup".into()),
+            Act::Bar => ("have a drink", "having a drink".into()),
+            Act::Visit(f) => ("visit a friend", format!("visiting {}", self.name(f))),
+            Act::Date(o) => (
+                "meet the one they love",
+                format!("out with {}", self.name(o)),
+            ),
+            Act::Mourn(o) => ("say goodbye", format!("at the funeral of {}", self.name(o))),
+            Act::Make => {
+                let what = self
+                    .project(id)
+                    .map_or("something", |p| idea(i64::from(p.idea)));
+                ("work on their idea", format!("making {what}"))
+            }
+            Act::Study => ("go to class", "in class".into()),
+            Act::Park => ("sit outside", "sitting outside".into()),
+            Act::Fish => ("fish", "fishing".into()),
+            Act::Steal => ("steal food", "stealing food".into()),
+            Act::Mug => ("rob somebody", "waiting for somebody to rob".into()),
+            Act::Burgle => ("break in", "breaking in".into()),
+            Act::SellCar => ("sell the car", "selling the car".into()),
+            Act::BuyCar => ("buy a car", "buying a car".into()),
+            Act::FindHome => ("take a room", "taking a room".into()),
+            Act::Heal => ("get well", "getting well".into()),
+            Act::Jail => ("go to jail", "locked up".into()),
+            Act::Answer(_) => ("look into a case", "looking into a case".into()),
+            Act::Patrol => ("patrol", "on patrol".into()),
+            Act::Drink => ("drink", "drinking".into()),
+            Act::Graze => ("graze", "grazing".into()),
+            Act::Forage => ("look for small food", "looking for small food".into()),
+            Act::Mouse => ("hunt mice", "hunting mice".into()),
+            Act::Catch => ("catch fish", "catching fish".into()),
+            Act::Hunt => ("hunt", "hunting".into()),
+            Act::Carcass(_) => ("eat from a carcass", "eating from a carcass".into()),
+            Act::Bins => ("search the bins", "searching the bins".into()),
+            Act::Hens => ("steal a hen", "stealing a hen".into()),
+            Act::Rest => ("rest", "resting".into()),
+        };
+        let why: Vec<&str> = b.why.iter().map(|w| w.words()).collect();
+        let why = if why.is_empty() {
+            String::new()
+        } else {
+            format!("{}: ", why.join(", "))
+        };
+        if going {
+            let drives =
+                b.trip.as_ref().is_some_and(|t| t.mode == Mode::Drive) && self.is_person(id);
+            let how: Vec<&str> = if drives {
+                self.driving_reasons(id).iter().map(|r| r.words()).collect()
+            } else {
+                Vec::new()
+            };
+            let how = if how.is_empty() {
+                String::new()
+            } else {
+                format!(". At the wheel: {}", how.join(", "))
+            };
+            format!("{why}on the way to {the} to {to}{how}")
+        } else {
+            format!("{why}{doing} {}", self.at(Some(place)))
+        }
+    }
+
+    /// Everything that happened to one being.
+    pub fn life_of(&self, id: Id) -> Vec<String> {
+        self.book
+            .of(id)
+            .filter(|&i| self.book.events[i as usize].what.weight() > 0.0)
+            .map(|i| {
+                format!(
+                    "{}  {}.",
+                    clock(self.book.events[i as usize].when),
+                    self.say(i)
+                )
+            })
+            .collect()
+    }
+}
+
+fn idea(n: i64) -> &'static str {
+    crate::living::spaces::IDEAS[n as usize % 100 % crate::living::spaces::IDEAS.len()]
+}
+
+/// What a couple argues about.
+fn rows(n: i64) -> &'static str {
+    match n {
+        1 => "money",
+        2 => "drink",
+        3 => "never having time for each other",
+        5 => "somebody else",
+        6 => "trouble with the law",
+        7 => "a date that one of them missed",
+        9 => "how it had become",
+        8 => "who does the work at home",
+        _ => "nothing much",
+    }
+}
+
+fn moved(n: i64) -> &'static str {
+    if n >= 100 { ", and moved out" } else { "" }
+}
+
+fn days(tenths: i64) -> String {
+    let d = (tenths as f32 / 10.0).round() as i64;
+    if d == 1 {
+        "a day".into()
+    } else {
+        format!("{d} days")
+    }
+}

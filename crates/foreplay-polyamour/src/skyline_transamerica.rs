@@ -97,10 +97,8 @@ pub fn transamerica(
     if s.floors < 10 || s.smallest >= s.base || s.tip <= s.top_floor || s.spire >= s.tip {
         return Err(SkylineError::TooSmall("floors"));
     }
-    let mut m = BuildingModel {
-        bears: true,
-        ..Default::default()
-    };
+    // the frame and the base truss bear; the quartz skin, glass and spire do not
+    let mut m = BuildingModel::default();
     let mut kit = Kit::default();
     let (b, t) = (s.base * 0.5, s.smallest * 0.5);
     // the sides lean in from the base to the smallest floor
@@ -131,6 +129,7 @@ pub fn transamerica(
             if y1 > spire0 + 0.01 {
                 break;
             }
+            m.storey = f as u16;
             let (h0, h1) = (half(y0), half(y1));
             // along the face, measured from the base corner, the floor runs from b - h to b + h
             let (u0, u1) = (b - h0, b + h0);
@@ -222,31 +221,38 @@ pub fn transamerica(
         }
     }
     m.tint = 0.0;
-    // floors and a dark core
-    for f in 1..s.floors {
-        let y = lv[f];
-        if y > spire0 {
-            break;
-        }
-        m.once(
-            floor_plate(
-                &rect(DVec2::ZERO, DVec2::splat(half(y) - 0.5)),
-                y - 0.15,
-                y + 0.05,
-                0.0,
-            ),
-            Stuff::Concrete,
-        );
+    // the frame inside: a storey at a time, each floor the size of the faces at its ceiling, on
+    // column lines shared by every floor; the lifts and stairs are in the wings, so no core.
+    // The lobby under the truss has its own tall columns.
+    let frame = Frame {
+        column: Stuff::Steel,
+        beam: Stuff::Steel,
+        slab: Stuff::Concrete,
+        core: Stuff::Concrete,
+        core_bears: true,
+        grid: DVec2::splat(8.0),
+        origin: DVec2::ZERO,
+        core_share: DVec2::ZERO,
+        column_min: 0.35,
+        column_max: 0.8,
+        slab_thick: 0.2,
+    };
+    let top_f = (1..s.floors).take_while(|&f| lv[f + 1] <= spire0 + 0.01).last().unwrap_or(1);
+    let mut tiers = vec![Tier {
+        outline: rect(DVec2::ZERO, DVec2::splat(b - 4.5)),
+        floors: [0, 1],
+    }];
+    for f in 1..=top_f {
+        tiers.push(Tier {
+            outline: rect(DVec2::ZERO, DVec2::splat(half(lv[f + 1]) - 0.3)),
+            floors: [f, f + 1],
+        });
     }
-    m.once(
-        floor_plate(
-            &rect(DVec2::ZERO, DVec2::splat(t - 1.0)),
-            s.truss,
-            spire0,
-            0.0,
-        ),
-        Stuff::Dark,
-    );
+    for (ti, tr) in tiers.iter().enumerate() {
+        let f = tr.floors[0];
+        note_storey(&mut m, f, &tr.outline, lv[f], lv[f + 1] - lv[f]);
+        lay_frame(&mut m, &mut kit, &frame, &tiers, ti, &lv);
+    }
 
     // ---- the spire: aluminium panels on a steeper pyramid, a glass cap for the beacon
     let s0 = half(spire0);
@@ -287,10 +293,25 @@ pub fn transamerica(
             DVec2::new(xb, hw),
             DVec2::new(xa, hw),
         ];
-        m.once(
-            floor_plate(&shape, wing_start - 2.0, top - 4.0, 0.0),
-            Stuff::Concrete,
-        );
+        // the shaft walls, concrete, a storey and at most 3 m a panel
+        m.bears = true;
+        let mut y = wing_start - 2.0;
+        let mut f = lv.iter().position(|&l| l > y).unwrap_or(1).saturating_sub(1);
+        while y < top - 4.0 - 0.1 {
+            let y1 = lv.get(f + 1).copied().unwrap_or(top - 4.0).min(top - 4.0).max(y + 0.5);
+            m.storey = f.min(m.storeys.len().saturating_sub(1)) as u16;
+            for e in 0..4 {
+                let fr = EdgeFrame::new(shape[e], shape[(e + 1) % 4]);
+                let k = (fr.len / 3.0).ceil().max(1.0) as usize;
+                for i in 0..k {
+                    let (u0, u1) = (fr.len * i as f64 / k as f64, fr.len * (i + 1) as f64 / k as f64);
+                    kit.slab_in(&mut m, &fr, [u0, u1], [y, y1], [-0.3, 0.0], Stuff::Concrete);
+                }
+            }
+            y = y1;
+            f += 1;
+        }
+        m.bears = false;
         let roof = vec![
             DVec3::new(x_in, top, -hw),
             DVec3::new(x_out, top - 4.0, -hw),
@@ -315,14 +336,13 @@ pub fn transamerica(
         };
         for k in 0..5 {
             let u = s.wing_width * (k as f64 + 0.5) / 5.0;
-            kit.slab_in(
-                &mut m,
-                &fr,
-                [u - 0.12, u + 0.12],
-                [wing_start, top - 4.0],
-                [-0.05, 0.12],
-                Stuff::Concrete,
-            );
+            // in storey lengths
+            let mut y = wing_start;
+            while y < top - 4.0 - 0.1 {
+                let y1 = (y + typical).min(top - 4.0);
+                kit.slab_in(&mut m, &fr, [u - 0.12, u + 0.12], [y, y1], [-0.05, 0.12], Stuff::Concrete);
+                y = y1;
+            }
         }
         if side < 0.0 {
             m.tint = 5.0;
@@ -343,6 +363,8 @@ pub fn transamerica(
     }
 
     // ---- the base truss: legs leaning together in Vs on every side, the lobby glass behind
+    m.storey = 0;
+    m.bears = true;
     let legs = 8;
     for e in 0..4 {
         let fr = EdgeFrame::new(base_sq[e], base_sq[(e + 1) % 4]);
@@ -379,6 +401,7 @@ pub fn transamerica(
             Stuff::Concrete,
         );
     }
+    m.bears = false;
     m.tint = 5.0;
     let lobby = rect(DVec2::ZERO, DVec2::splat(b - 4.5));
     for e in 0..4 {
@@ -388,15 +411,12 @@ pub fn transamerica(
             &fr,
             [0.0, fr.len],
             [0.0, s.truss - 1.5],
-            [-0.03, 0.0],
+            // standing on the edge of the lobby floor
+            [-0.33, -0.30],
             Stuff::Glass,
         );
     }
     m.tint = 0.0;
-    m.once(
-        floor_plate(&grow(&lobby, -0.1), s.truss - 1.6, s.truss - 1.4, 0.0),
-        Stuff::Concrete,
-    );
 
     let (_, hi) = m.bounds().unwrap_or_default();
     Ok((
@@ -463,7 +483,12 @@ mod tests {
             ((hi.x - lo.x) / (145.0 * FT) - 1.0).abs() < 0.03,
             "{lo} {hi}"
         );
-        assert!(m.pieces.len() <= 40_000, "{} pieces", m.pieces.len());
+        // demolish-anything: up to 60,000 pieces, 20,000 bearing; the frame bears, the skin hangs
+        let bearing = m.pieces.iter().filter(|p| p.bears).count();
+        assert!(m.pieces.len() <= 60_000, "{} pieces", m.pieces.len());
+        assert!(bearing <= 20_000 && bearing > 2_000, "{bearing} bearing");
+        assert!(m.pieces.iter().all(|p| (p.storey as usize) < m.storeys.len()));
+        assert!(m.boxes().iter().all(|b| !b.bears || matches!(b.stuff, Stuff::Steel | Stuff::Concrete)));
     }
 
     #[test]
@@ -492,3 +517,4 @@ mod tests {
         );
     }
 }
+

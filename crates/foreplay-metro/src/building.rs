@@ -11,7 +11,8 @@ use crate::letters::{cut, width};
 use crate::works::{Coat, Finish as F, Works, coat, luck, moved, pierced};
 use bevy_math::{DMat3, DVec2, DVec3, Vec3};
 use foreplay_polyamour::building_openings::{OpeningHead, WallFrame, opening_outline};
-use foreplay_polyamour::building_pieces::{BrickBond, PieceMesh, WallCover, WallCoverSpec, lay_wall};
+use foreplay_polyamour::building_pieces::{BrickBond, PieceMesh, WallCover, WallCoverSpec};
+use foreplay_polyamour::brickwork::{self, Hand};
 use foreplay_polyamour::building_trim::{TrimPart, cornice_profile, frame_ring, join, lathe, plate, sash_window, scroll_bracket, soft_box, sweep, tube, window_sill};
 use foreplay_polyamour::iron_glass::{Rolled, bar};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -393,11 +394,13 @@ fn brick_front(w: &mut Works, s: &BuildingSpec, wide: f64, main: bool, whole: bo
     };
     let frame = WallFrame { origin: DVec2::ZERO, along: DVec2::X, inward: DVec2::Y };
     let outline = [p2(0.0, f[1]), p2(wide, f[1]), p2(wide, top), p2(0.0, top)];
-    if let Ok(mut set) = lay_wall(&frame, &outline, &holes, &cover, u64::from(s.seed)) {
+    // a street front of the 1890s, laid by hand
+    let hand = Hand::new(1.0, u64::from(s.seed));
+    if let Ok(mut wall) = brickwork::lay(&frame, &outline, &holes, &cover, &hand, 0.09, u64::from(s.seed)) {
         if whole {
-            set.backing = PieceMesh::default();
+            wall.bricks.backing = PieceMesh::default();
         }
-        w.laid(set, |_, _| of(F::Brick, s.wall), of(F::Mortar, s.wall * 0.4 + Vec3::new(0.16, 0.15, 0.13)));
+        w.laid(wall.bricks, |_, _| of(F::Brick, s.wall), of(F::Mortar, s.wall * 0.4 + Vec3::new(0.16, 0.15, 0.13)));
     }
     if whole {
         let open: Vec<(DVec2, DVec2)> = holes.iter().map(|h| h.iter().fold((DVec2::MAX, DVec2::MIN), |a, q| (a.0.min(*q), a.1.max(*q)))).collect();
@@ -913,7 +916,17 @@ fn roof(w: &mut Works, s: &BuildingSpec, whole: bool) {
 /// The building as the street shows it: what nobody can see is left out or is one plain block.
 #[must_use]
 pub fn building(s: &BuildingSpec) -> Works {
-    make(s, false)
+    let mut w = make(s, false);
+    crooked(&mut w, s, NEAR_ROOM);
+    w
+}
+
+/// Triangles that the bent walls of a house on the street may take.
+const NEAR_ROOM: usize = 24_000;
+
+/// More than a hundred years on filled land: no wall is straight and no floor level any more.
+fn crooked(w: &mut Works, s: &BuildingSpec, room: usize) {
+    w.model.rumple_within(u64::from(s.seed), s.height().max(s.depth).max(s.width), 1.0, room);
 }
 
 /// The same building with everything it is made of, each piece a closed solid of one material:
@@ -936,6 +949,7 @@ pub fn whole(s: &BuildingSpec) -> Works {
     let last = w.model.storeys.len().max(1) - 1;
     let on: Vec<u16> = w.model.boxes().iter().map(|b| f.partition_point(|y| *y <= b.center.y + 0.05).saturating_sub(1).min(last) as u16).collect();
     w.model.pieces.iter_mut().zip(on).for_each(|(p, k)| p.storey = k);
+    crooked(&mut w, s, 400_000);
     w
 }
 

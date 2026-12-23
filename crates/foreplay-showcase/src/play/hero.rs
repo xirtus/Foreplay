@@ -38,6 +38,7 @@ pub mod props;
 pub mod rig;
 pub mod sdf;
 pub mod skin;
+pub mod swimming;
 
 use foreplay_gameplay::vehicle::seat::Cockpit;
 use crate::mesh::Mesh;
@@ -63,6 +64,8 @@ pub struct Hero {
     wheel: (Arc<Mesh>, [Vec3; 4]),
     /// The whole-body skater of this frame, consumed by the next pose.
     pub rider: Option<foreplay_skate::rider::Rider>,
+    /// The bike ridden this frame: where it holds the body, and where it stands.
+    pub bike: Option<(foreplay_motion::riding::Perch, Mat4)>,
     last_t: f32,
     weapons: Vec<(Held, Arc<Mesh>)>,
     board_tier: u8,
@@ -131,6 +134,7 @@ impl Hero {
             skateboard: Arc::new(props::skateboard()),
             wheel: props::skate_wheel(),
             rider: None,
+            bike: None,
             last_t: 0.0,
             weapons: [Held::Rifle, Held::Pistol, Held::Machete, Held::Great].into_iter().filter_map(|k| props::weapon(k).map(|m| (k, Arc::new(m)))).collect(),
             board_tier: 0,
@@ -247,7 +251,7 @@ impl Hero {
         self.globals = Globals::solve(&self.ch.sk, &self.pose);
         self.anim.last = self.pose;
         match self.person.as_mut() {
-            Some(b) => b.draw(&self.globals, &self.pose, false, None, None, frame, t, 1.0 / 60.0),
+            Some(b) => b.draw(&self.globals, &self.pose, false, None, None, None, frame, t, 1.0 / 60.0),
             None => Vec::new(),
         }
     }
@@ -270,6 +274,7 @@ impl Hero {
             self.body_model = None;
             self.person_rx = None;
             // The motion has to be fitted to the new legs.
+            self.anim.swimming = None;
             self.anim.fight = fight::Fight::new(&self.ch.sk);
             self.anim.learned = self.learned_db.clone().and_then(|db| learned::Learned::new(db, &self.ch.sk));
         }
@@ -316,9 +321,16 @@ impl Hero {
         if self.body_model.is_some() {
             self.anim.look_at = None;
         }
-        let (mut pose, mut model) = self.anim.evaluate(&self.ch.sk, anim, world, t);
+        // Hands on an edge carry the body: its feet are off the ground, and a
+        // gait must not pull it down to stand on what it is getting over. Up a
+        // wall it climbs until the hips are over the top.
+        let mut seen = *anim;
+        if self.limb_ik.as_ref().is_some_and(|ik| ik.procedural && ik.weight > 0.3) && (anim.mode != AvatarMode::Climb || anim.action > 0.35) {
+            (seen.mode, seen.grounded, seen.action) = (AvatarMode::Air, false, -1.0);
+        }
+        let (mut pose, mut model) = self.anim.evaluate(&self.ch.sk, &seen, world, t);
         self.anim.look_at = look_at;
-        let mut body_anim = *anim;
+        let mut body_anim = seen;
         let mut upper = 0.0;
         if let Some(ph) = phys {
             if let Some(l) = ph.layer(&self.ch.sk, &pose, model) {
@@ -353,11 +365,6 @@ impl Hero {
                 }
             }
             pose = base.blend(&pose, ik.weight);
-            if ik.procedural && ik.weight > 0.3 && !matches!(body_anim.mode, AvatarMode::Climb) {
-                body_anim.mode = AvatarMode::Air;
-                body_anim.grounded = false;
-                body_anim.action = -1.0;
-            }
         }
         let anim = &body_anim;
         self.pose = pose;
@@ -379,7 +386,7 @@ impl Hero {
                 (s.drive, s.around) = (crate::play::skin::drive(anim), self.around);
             }
             let dt = (t - self.last_t).clamp(0.0, 0.25);
-            out.extend(p.draw(&self.globals, &pose, grip, thing, self.rider.as_ref(), model, t, dt));
+            out.extend(p.draw(&self.globals, &pose, grip, thing.filter(|_| self.bike.is_none()), self.rider.as_ref(), self.bike.as_ref(), model, t, dt));
         } else {
             Arc::make_mut(&mut self.body);
             let body = Arc::get_mut(&mut self.body).expect("unique after make_mut");
@@ -389,6 +396,7 @@ impl Hero {
         self.last_t = t;
         self.props(anim, &mut out);
         self.rider = None;
+        self.bike = None;
         out
     }
 

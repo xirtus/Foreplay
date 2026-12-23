@@ -321,6 +321,11 @@ pub(crate) struct Bucket {
 }
 
 pub(crate) fn bucket(b: &mut Bench, s: &Bucket, floor: f32) {
+    bucket_in(b, s, floor, None);
+}
+
+/// The same seat with padding of the car's own, in place of the sewn one.
+pub(crate) fn bucket_in(b: &mut Bench, s: &Bucket, floor: f32, own: Option<Mesh>) {
     let k = s.tall / 0.55;
     let mut line = vec![[0.0, -0.075], [0.004, -0.020], [0.040, 0.008], [0.180, -0.004], [0.340, -0.028], [0.440, -0.008]];
     line.extend([[0.18f32, 0.08f32], [0.44, 0.24], [0.78, 0.42], [0.92, 0.50]].map(|[a, h]| [0.455 + s.lean * a, h * k]));
@@ -358,7 +363,7 @@ pub(crate) fn bucket(b: &mut Bench, s: &Bucket, floor: f32) {
         let (p, y) = shape(0.02 + 0.97 * t, (q * 2.0 - 1.0) * 0.985);
         c(p.x + 0.085 * ease(0.30, 0.55, t), y, (p.y - 0.105 * ease(0.60, 0.30, t)).max(low))
     }).flipped();
-    b.lump("seat ~", pad, Finish::Leather, s.kg * 0.6, "seat ~");
+    b.lump("seat ~", own.unwrap_or(pad), Finish::Leather, s.kg * 0.6, "seat ~");
     b.lump("seat shell ~", shell, Finish::Black, s.kg * 0.4, "seat ~");
     if s.rest == Rest::OnPosts {
         let top = c(0.455 + s.lean * 1.16, 0.0, 0.585 * k);

@@ -50,14 +50,14 @@ impl Opening {
     }
 }
 
-const GOLD: Vec3 = vec3(1.0, 0.70, 0.16);
-const PALE: Vec3 = vec3(0.96, 0.96, 0.90);
+pub(crate) const GOLD: Vec3 = vec3(1.0, 0.70, 0.16);
+pub(crate) const PALE: Vec3 = vec3(0.96, 0.96, 0.90);
 
-fn dye(t: Thing, c: Vec3) -> Thing {
+pub(crate) fn dye(t: Thing, c: Vec3) -> Thing {
     Thing { tint: vec![c; t.at.len()], ..t }
 }
 
-fn arch(half: f32, foot: f32, rise: f32, n: usize) -> Vec<Vec2> {
+pub(crate) fn arch(half: f32, foot: f32, rise: f32, n: usize) -> Vec<Vec2> {
     let r = (half * half + rise * rise) / (2.0 * half);
     let end = (rise / r).asin();
     let mut v: Vec<Vec2> = (0..=n)
@@ -71,12 +71,12 @@ fn arch(half: f32, foot: f32, rise: f32, n: usize) -> Vec<Vec2> {
     v
 }
 
-fn lift(p: &[Vec2], z: f32) -> Vec<Vec3> {
+pub(crate) fn lift(p: &[Vec2], z: f32) -> Vec<Vec3> {
     p.iter().map(|p| p.extend(z)).collect()
 }
 
 /// A curled leaf, `d` the way it grows.
-fn leaf(at: Vec2, d: Vec2, s: f32, z: f32) -> Thing {
+pub(crate) fn leaf(at: Vec2, d: Vec2, s: f32, z: f32) -> Thing {
     let side = vec2(d.y, -d.x);
     let mut t = ball(at.extend(z), Vec3::splat(s * 0.30));
     for k in [-1.0f32, 0.0, 1.0] {
@@ -93,7 +93,7 @@ fn leaf(at: Vec2, d: Vec2, s: f32, z: f32) -> Thing {
 }
 
 /// A flower on top of a gable or a tower.
-fn finial(at: Vec2, s: f32, z: f32) -> Thing {
+pub(crate) fn finial(at: Vec2, s: f32, z: f32) -> Thing {
     let up = tube(&[at.extend(z), (at + vec2(0.0, 1.9 * s)).extend(z)], |_| s * 0.16, 8);
     let mut t = dye(up, PALE);
     for (h, k) in [(0.75f32, 1.0f32), (1.45, 0.62)] {
@@ -105,7 +105,7 @@ fn finial(at: Vec2, s: f32, z: f32) -> Thing {
 }
 
 /// A little tower: shaft with a blind window, a gablet, a spire with leaves.
-fn tower(x: f32, foot: f32, wide: f32, high: f32, z: f32) -> Thing {
+pub(crate) fn tower(x: f32, foot: f32, wide: f32, high: f32, z: f32) -> Thing {
     let shaft = high * 0.46;
     let b = |a: Vec2, s: Vec2, d: f32| crate::props::beam(a.extend(z), s.extend(d), bevy_math::Quat::IDENTITY, 0);
     let mut t = dye(b(vec2(x, foot + shaft * 0.5), vec2(wide, shaft), wide * 0.7), PALE);
@@ -134,7 +134,8 @@ fn tower(x: f32, foot: f32, wide: f32, high: f32, z: f32) -> Thing {
     with(t, finial(vec2(x, tip - wide * 0.05), wide * 0.36, z))
 }
 
-/// Builds the frame. `text` is the writing at the foot, `number` the number of the station.
+/// Builds the frame. `text` is the writing at the foot, `number` the number
+/// of the picture: 0 comes before the first station, 16 is the holy night; those two bear no number.
 #[must_use]
 pub fn frame(o: &Opening, number: usize, text: &str) -> Vec<Thing> {
     let [_, low, wide, tall] = o.picture();
@@ -147,6 +148,7 @@ pub fn frame(o: &Opening, number: usize, text: &str) -> Vec<Thing> {
     };
     // columns: two slim shafts on each side, with rings, bases and capitals
     let foot = top - half * 0.98;
+    let canopy = crate::canopy::canopy(o, number, half, foot, top);
     for s in [-1.0f32, 1.0] {
         for (x, r) in [(half + 0.016, 0.013), (half + 0.046, 0.018)] {
             let x = x * s;
@@ -165,7 +167,7 @@ pub fn frame(o: &Opening, number: usize, text: &str) -> Vec<Thing> {
     }
     // cusps hanging from it
     let line = arch(half + 0.004, foot, half * 0.98 + 0.004, 60);
-    let n = 5;
+    let n = canopy.cusps;
     for i in 0..n {
         let (a, b) = (i * 120 / n, (i + 1) * 120 / n);
         let (p, q) = (line[a], line[b]);
@@ -192,73 +194,7 @@ pub fn frame(o: &Opening, number: usize, text: &str) -> Vec<Thing> {
             add(leaf(p + (vec2(0.0, foot) - p).normalize() * 0.062, (vec2(0.0, foot) - p).normalize(), 0.024, 0.008));
         }
     }
-    // the gable
-    let peak = (o.high - 0.20).max(top + 0.1);
-    let (g0, g1) = (vec2(-half - 0.05, foot + half * 0.42), vec2(0.0, peak));
-    for s in [-1.0f32, 1.0] {
-        let (a, b) = (vec2(g0.x * s, g0.y), g1);
-        add(dye(tube(&lift(&[a, b], 0.016), |_| 0.015, 10), PALE));
-        let d = (b - a).normalize();
-        let out = vec2(d.y * -s, d.x * s) * -1.0;
-        let out = if out.y < 0.0 { -out } else { out };
-        add(dye(tube(&lift(&[a - out * 0.024, b - out * 0.03], 0.008), |_| 0.006, 8), GOLD));
-        for i in 1..9 {
-            add(leaf(a.lerp(b, i as f32 / 9.0) + out * 0.014, (out + d * 0.35).normalize(), 0.040, 0.018));
-        }
-    }
-    add(finial(g1 - vec2(0.0, 0.01), 0.055, 0.016));
-    // a wheel in the gable
-    let hub = vec2(0.0, top + (peak - top) * 0.36);
-    let r = ((peak - top) * 0.23).min(0.09);
-    let ring = |r: f32| {
-        (0..=48)
-            .map(|i| {
-                let a = i as f32 / 48.0 * std::f32::consts::TAU;
-                hub + r * vec2(a.cos(), a.sin())
-            })
-            .collect::<Vec<_>>()
-    };
-    add(dye(tube(&lift(&ring(r), 0.008), |_| 0.009, 8), PALE));
-    for i in 0..6 {
-        let a = i as f32 / 6.0 * std::f32::consts::TAU + 0.52;
-        let c = hub + r * 0.56 * vec2(a.cos(), a.sin());
-        let foil: Vec<Vec2> = (0..=24)
-            .map(|k| {
-                let b = k as f32 / 24.0 * std::f32::consts::TAU;
-                c + r * 0.34 * vec2(b.cos(), b.sin())
-            })
-            .collect();
-        add(dye(tube(&lift(&foil, 0.004), |_| 0.005, 7), GOLD));
-    }
-    add(leaf(hub, vec2(0.0, 0.3), r * 0.2, 0.01));
-    // roundels beside the gable
-    for s in [-1.0f32, 1.0] {
-        let p = vec2(s * half * 0.66, foot + half * 1.72);
-        let ring = |c: Vec2, r: f32| {
-            (0..=40)
-                .map(|i| {
-                    let a = i as f32 / 40.0 * std::f32::consts::TAU;
-                    c + r * vec2(a.cos(), a.sin())
-                })
-                .collect::<Vec<_>>()
-        };
-        let r = (o.inside(p) - 0.055).clamp(0.03, 0.085);
-        add(dye(tube(&lift(&ring(p, r), 0.004), |_| 0.0085, 8), PALE));
-        for i in 0..4 {
-            let a = (i as f32 + 0.5) * std::f32::consts::FRAC_PI_2;
-            add(dye(tube(&lift(&ring(p + r * 0.44 * vec2(a.cos(), a.sin()), r * 0.42), 0.0), |_| 0.0055, 7), GOLD));
-        }
-        add(leaf(p, vec2(0.0, 0.3), r * 0.22, 0.006));
-    }
-    // little towers over the columns, as far as the opening leaves room
-    let x = half + 0.032;
-    let mut room = 0.0;
-    while o.inside(vec2(x + 0.03, foot + 0.02 + room)) > 0.035 {
-        room += 0.01;
-    }
-    for s in [-1.0f32, 1.0] {
-        add(tower(x * s, foot + 0.012, 0.052, room.max(0.2), 0.03));
-    }
+    add(canopy.lines);
     // the base: a sill, a row of little arches, the writing
     let bottom = 0.045;
     for (y, r, c) in [(low - 0.025, 0.014, PALE), (low - 0.052, 0.007, GOLD), (bottom + 0.012, 0.012, PALE)] {
@@ -269,7 +205,9 @@ pub fn frame(o: &Opening, number: usize, text: &str) -> Vec<Thing> {
     let (cy, h) = ((bottom + low - 0.06) * 0.5, 0.082);
     let line = Line::new(text);
     let long = half * 1.68;
-    let pen = (long * 0.90 / line.long).min(h / 11.5);
+    // a capital with two dots stands taller than the rest, so the line sits lower on the scroll
+    let (middle, tall) = if text.contains('Ö') { (3.1, 13.0) } else { (2.35, 11.5) };
+    let pen = (long * 0.90 / line.long).min(h / tall);
     let scroll = sheet(
         [1100, 90],
         |u, v| {
@@ -279,7 +217,7 @@ pub fn frame(o: &Opening, number: usize, text: &str) -> Vec<Thing> {
         },
         |p| {
             let wave = 0.006 * ((p.x / long + 0.5) * std::f32::consts::TAU).sin();
-            let q = vec2(p.x + line.long * pen * 0.5, p.y - cy - wave + 2.35 * pen) / pen;
+            let q = vec2(p.x + line.long * pen * 0.5, p.y - cy - wave + middle * pen) / pen;
             Vec3::splat(if line.ink(q.to_array()) { 0.02 } else { 1.0 })
         },
     );
@@ -294,7 +232,7 @@ pub fn frame(o: &Opening, number: usize, text: &str) -> Vec<Thing> {
     let r = 0.050;
     let pen = (r * 1.35 / num.long).min(r / 8.0);
     let mut plate = disc(at.extend(0.03), Vec3::Z, r);
-    plate = if number == 0 {
+    plate = if number % 16 == 0 {
         plate
     } else {
         with(
@@ -315,16 +253,16 @@ pub fn frame(o: &Opening, number: usize, text: &str) -> Vec<Thing> {
         let r = (half * half + (half * 0.98f32).powi(2)) / (2.0 * half);
         p.y > foot && vec2(p.x.abs() + r - half, p.y - foot).length() > r
     };
-    let gable = |p: Vec2| p.y < g0.y + (peak - g0.y) * (1.0 - p.x.abs() / g0.x.abs());
-    out.push(ground(o, rack::RUBY, -0.05, 0.052, &|p| over(p) && gable(p)));
-    out.push(ground(o, rack::BLUE, -0.055, 0.052, &|p| over(p) && !gable(p)));
-    out.push(ground(o, rack::VIOLET, -0.05, 0.045, &|p| p.y < low - 0.01 && p.x.abs() < half + 0.08));
+    let [within, beside, under] = canopy.glass;
+    out.push(ground(o, within, -0.05, 0.052, &|p| over(p) && (canopy.within)(p)));
+    out.push(ground(o, beside, -0.055, 0.052, &|p| over(p) && !(canopy.within)(p)));
+    out.push(ground(o, under, -0.05, 0.045, &|p| p.y < low - 0.01 && p.x.abs() < half + 0.08));
     out.extend(border(o));
     out
 }
 
 /// Coloured ground with a net of little flowers scraped out of the paint, where `keep` says.
-fn ground(o: &Opening, piece: u16, z: f32, unit: f32, keep: &dyn Fn(Vec2) -> bool) -> Thing {
+pub(crate) fn ground(o: &Opening, piece: u16, z: f32, unit: f32, keep: &dyn Fn(Vec2) -> bool) -> Thing {
     let mut t = sheet(
         [300, 640],
         |u, v| vec3((u - 0.5) * o.wide, v * o.high, z),
@@ -357,7 +295,7 @@ fn ground(o: &Opening, piece: u16, z: f32, unit: f32, keep: &dyn Fn(Vec2) -> boo
 }
 
 /// Beads of white and gold between two lines, right round the opening.
-fn border(o: &Opening) -> Vec<Thing> {
+pub(crate) fn border(o: &Opening) -> Vec<Thing> {
     let mut out = Vec::new();
     let edge = 0.034;
     for (n, piece) in [(0, rack::RUBY), (1, rack::FRAME)] {
@@ -388,42 +326,5 @@ fn border(o: &Opening) -> Vec<Thing> {
         t.normals = vec![vec3(-0.5, 0.5, 0.7).normalize(); t.at.len()];
         out.push(Thing { piece, stuff: stuff::FRAME, ..t });
     }
-    out
-}
-
-/// A panel without a picture, for the places over and under the others: blue ground, a column of
-/// gold foils, the same border.
-#[must_use]
-pub fn field(o: &Opening) -> Vec<Thing> {
-    let mut lines = Thing { both: true, ..Thing::default() };
-    let r = o.wide * 0.27;
-    let n = (o.high / (o.wide * 0.725)).round().max(1.0);
-    let ring = |c: Vec2, r: f32| {
-        (0..=56)
-            .map(|i| {
-                let a = i as f32 / 56.0 * std::f32::consts::TAU;
-                c + r * vec2(a.cos(), a.sin())
-            })
-            .collect::<Vec<_>>()
-    };
-    for i in 0..n as usize {
-        let p = vec2(0.0, (i as f32 + 0.5) * o.high / n);
-        lines = with(lines, dye(tube(&lift(&ring(p, r), 0.0), |_| 0.013, 10), PALE));
-        for k in 0..6 {
-            let a = (k as f32 + 0.5) * std::f32::consts::FRAC_PI_3;
-            let d = vec2(a.cos(), a.sin());
-            lines = with(lines, dye(tube(&lift(&ring(p + r * 0.60 * d, r * 0.34), -0.006), |_| 0.008, 8), GOLD));
-            lines = with(lines, leaf(p + r * 1.04 * d, d, r * 0.20, 0.01));
-        }
-        lines = with(lines, leaf(p, vec2(0.0, 0.3), r * 0.24, 0.0));
-    }
-    let foils = |p: Vec2| {
-        let y = p.y / (o.high / n);
-        vec2(p.x, (y - y.floor() - 0.5) * o.high / n).length() < r
-    };
-    let mut out = vec![Thing { piece: rack::FRAME, stuff: stuff::FRAME, ..lines }];
-    out.push(ground(o, rack::RUBY, -0.05, 0.052, &|p| foils(p)));
-    out.push(ground(o, rack::BLUE, -0.055, 0.052, &|p| !foils(p)));
-    out.extend(border(o));
     out
 }

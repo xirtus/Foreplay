@@ -577,6 +577,8 @@ pub struct Bays {
     /// Spandrels stand proud of (positive) or behind (negative) the piers.
     pub spandrel_out: f64,
     pub frame: Stuff,
+    /// Colour of the panes; the spandrel's when not given.
+    pub glass: Option<f32>,
 }
 
 impl Bays {
@@ -597,6 +599,7 @@ impl Bays {
             spandrel_tint: 0.0,
             spandrel_out: 0.0,
             frame: Stuff::Steel,
+            glass: None,
         }
     }
 }
@@ -681,7 +684,9 @@ pub fn lay_edge_floor(
                 );
                 let at = f.at(c, y0 + b.sill, -b.reveal);
                 put(m, wp, at, turn);
+                m.tint = b.glass.unwrap_or(b.spandrel_tint);
                 put(m, gp, at, turn);
+                m.tint = b.spandrel_tint;
             }
             m.tint = t0;
             kit.windows_laid += n;
@@ -829,6 +834,26 @@ pub fn note_storey(
         s.outline = p;
         s.elevation = elevation;
         s.height = height;
+    }
+}
+
+/// Gives every non-bearing piece still on storey 0 the storey it hangs at, from the height of
+/// its middle and the elevations in [`BuildingModel::storeys`].
+pub fn storeys_by_height(m: &mut BuildingModel) {
+    if m.storeys.len() < 2 {
+        return;
+    }
+    let boxes = m.boxes();
+    for (p, b) in m.pieces.iter_mut().zip(&boxes) {
+        if p.bears || p.storey != 0 {
+            continue;
+        }
+        let y = b.center.y;
+        p.storey = m
+            .storeys
+            .iter()
+            .rposition(|s| s.elevation <= y)
+            .unwrap_or(0) as u16;
     }
 }
 
@@ -989,7 +1014,7 @@ pub fn lay_frame(
             .any(|u| u.floors[0] == f1 && inside(&grow(&u.outline, -0.42), q))
     };
     let st = fr.slab_thick;
-    let old_bears = m.bears;
+    let (old_bears, old_storey) = (m.bears, m.storey);
     // slabs and beams for each floor of the tier and its roof
     for fl in f0..=f1 {
         let y = levels[fl];
@@ -1020,7 +1045,27 @@ pub fn lay_frame(
                 if piece.len() < 3 || signed_area(&piece).abs() < 0.3 {
                     continue;
                 }
-                m.once(floor_plate(&piece, slab_bot, slab_top, 0.0), fr.slab);
+                // square panels share one box shape; others get their own
+                let (mut plo, mut phi) = (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN));
+                for q in &piece {
+                    plo = plo.min(*q);
+                    phi = phi.max(*q);
+                }
+                let square = piece.len() == 4
+                    && piece.iter().all(|q| {
+                        ((q.x - plo.x).abs() < 1e-6 || (q.x - phi.x).abs() < 1e-6)
+                            && ((q.y - plo.y).abs() < 1e-6 || (q.y - phi.y).abs() < 1e-6)
+                    });
+                if square {
+                    kit.slab(
+                        m,
+                        DVec3::new(plo.x, slab_bot, plo.y),
+                        DVec3::new(phi.x, slab_top, phi.y),
+                        fr.slab,
+                    );
+                } else {
+                    m.once(floor_plate(&piece, slab_bot, slab_top, 0.0), fr.slab);
+                }
             }
         }
         if fl == 0 {
@@ -1113,6 +1158,7 @@ pub fn lay_frame(
         }
     }
     m.bears = old_bears;
+    m.storey = old_storey;
 }
 
 /// Floor elevations: a ground floor of `ground`, then `n - 1` floors of `typical`.
@@ -1258,23 +1304,6 @@ pub fn cross_vault(half: f64, base: f64, spring: f64, at: DVec3, steps: usize) -
     mm.done()
 }
 
-// ---------------------------------------------------------------------------------------------
-// A plain tower for streets
-// ---------------------------------------------------------------------------------------------
-
-/// A plain setback office tower for the blocks round a landmark.
-#[derive(Clone, Debug, PartialEq)]
-pub struct StreetTower {
-    /// Lot centre and half size in plan.
-    pub centre: DVec2,
-    pub half: DVec2,
-    pub floors: usize,
-    pub seed: u32,
-    /// Seen only from afar: each tier is one slab per side, and the renderer draws the windows
-    /// on it (tint raised by 10 says so).
-    pub far: bool,
-}
-
 /// Far form of [`lay_tiers`]: one slab per side and tier, tinted `tint + 10`, and a roof.
 pub fn lay_tiers_far(
     m: &mut BuildingModel,
@@ -1317,294 +1346,6 @@ pub fn lay_tiers_far(
     m.tint = old;
     facts.top_floor = levels[facts.floors.max(1) - 1];
     facts
-}
-
-fn hash(mut h: u32) -> u32 {
-    h ^= h >> 16;
-    h = h.wrapping_mul(0x7feb_352d);
-    h ^= h >> 15;
-    h = h.wrapping_mul(0x846c_a68b);
-    h ^ (h >> 16)
-}
-
-fn unit(seed: u32, k: u32) -> f64 {
-    f64::from(hash(seed.wrapping_mul(0x9e37_79b9).wrapping_add(k)) >> 8) / f64::from(1u32 << 24)
-}
-
-/// Lays a street tower: brick, limestone or glass-and-steel, with up to three setbacks.
-pub fn street_tower(m: &mut BuildingModel, kit: &mut Kit, t: &StreetTower) -> TowerFacts {
-    let r = |k| unit(t.seed, k);
-    let lv = levels(t.floors, 4.6, 3.5 + r(1) * 0.4);
-    let style = (r(2) * 3.0) as u32;
-    let mut tiers = Vec::new();
-    let steps = if t.floors > 14 {
-        1 + (r(3) * 3.0) as usize
-    } else {
-        0
-    };
-    let mut f0 = 0;
-    for s in 0..=steps {
-        let f1 = if s == steps {
-            t.floors
-        } else {
-            (t.floors as f64 * (0.45 + 0.17 * s as f64 + r(10 + s as u32) * 0.1)) as usize
-        };
-        if f1 <= f0 {
-            continue;
-        }
-        let k = s as f64 * (2.0 + r(20 + s as u32) * 2.5);
-        let h = (t.half - DVec2::splat(k)).max(DVec2::splat(4.0));
-        tiers.push(Tier {
-            outline: rect(t.centre, h),
-            floors: [f0, f1],
-        });
-        f0 = f1;
-    }
-    let tint = r(5) as f32;
-    let bays = match style {
-        0 => Bays {
-            pier_tint: tint,
-            spandrel_tint: tint,
-            ..Bays::brick(1.8 + r(6) * 0.5, 1.1, 1.7, 0.85)
-        },
-        1 => Bays {
-            pier: Stuff::Limestone,
-            spandrel: Stuff::Limestone,
-            pier_tint: tint,
-            spandrel_tint: tint,
-            frame: Stuff::Bronze,
-            ..Bays::brick(1.6 + r(6) * 0.4, 1.0, 1.9, 0.8)
-        },
-        _ => Bays {
-            pier: Stuff::PaintedSteel,
-            spandrel: Stuff::Glass,
-            pier_tint: 0.6,
-            spandrel_tint: 1.0,
-            window_w: 1.45,
-            window_h: 2.4,
-            sill: 0.6,
-            depth: 0.3,
-            reveal: 0.04,
-            lights: 1,
-            rows: 1,
-            bay: 1.55,
-            end: 0.25,
-            spandrel_out: -0.01,
-            frame: Stuff::PaintedSteel,
-        },
-    };
-    let base = Bays {
-        window_w: 2.6,
-        window_h: 3.2,
-        sill: 0.35,
-        bay: 3.6,
-        pier: if style == 2 {
-            Stuff::Granite
-        } else {
-            bays.pier
-        },
-        lights: 2,
-        rows: 1,
-        ..bays
-    };
-    if t.far {
-        let wall = match style {
-            0 => Stuff::Brick,
-            1 => Stuff::Limestone,
-            _ => Stuff::Glass,
-        };
-        dress_street_tower(m, kit, t, &tiers, &lv, style);
-        return lay_tiers_far(
-            m,
-            kit,
-            &tiers,
-            &lv,
-            wall,
-            tint,
-            if style == 2 {
-                Stuff::Steel
-            } else {
-                Stuff::Limestone
-            },
-        );
-    }
-    dress_street_tower(m, kit, t, &tiers, &lv, style);
-    let style_fn =
-        move |fl: usize, _e: usize, _t: &Tier| Floor::Bays(if fl == 0 { base } else { bays });
-    lay_tiers(
-        m,
-        kit,
-        &tiers,
-        &lv,
-        &style_fn,
-        if style == 2 {
-            Stuff::Steel
-        } else {
-            Stuff::Limestone
-        },
-    )
-}
-
-/// What makes a street tower read as built rather than extruded, near or far: a podium band and
-/// a cornice or parapet at every tier top that throw shadows, mullion fins on glass towers,
-/// and roof plant: a penthouse, a water tank on legs for the older ones, cooling boxes.
-fn dress_street_tower(
-    m: &mut BuildingModel,
-    kit: &mut Kit,
-    t: &StreetTower,
-    tiers: &[Tier],
-    lv: &[f64],
-    style: u32,
-) {
-    let r = |k| unit(t.seed, k);
-    let old = m.tint;
-    let (trim, trim_tint) = match style {
-        0 => (Stuff::Limestone, 1.0),
-        1 => (Stuff::Limestone, 0.0),
-        _ => (Stuff::Aluminium, 0.0),
-    };
-    m.tint = trim_tint;
-    for (ti, tier) in tiers.iter().enumerate() {
-        let n = tier.outline.len();
-        let top = lv[tier.floors[1]];
-        for e in 0..n {
-            let fr = EdgeFrame::new(tier.outline[e], tier.outline[(e + 1) % n]);
-            if style == 2 {
-                // a thin parapet and, near, deep mullion fins every bay
-                kit.slab_in(
-                    m,
-                    &fr,
-                    [-0.1, fr.len + 0.1],
-                    [top - 0.2, top + 1.1],
-                    [-0.2, 0.12],
-                    trim,
-                );
-                if !t.far {
-                    let fins = (fr.len / 3.0).round().max(1.0) as usize;
-                    for k in 1..fins {
-                        let u = fr.len * k as f64 / fins as f64;
-                        kit.slab_in(
-                            m,
-                            &fr,
-                            [u - 0.08, u + 0.08],
-                            [lv[tier.floors[0]].max(4.6), top - 0.2],
-                            [0.0, 0.32],
-                            trim,
-                        );
-                    }
-                }
-            } else {
-                // cornice: frieze, corona standing out, a cap; deeper on the main tier
-                let out = if ti + 1 == tiers.len() { 0.75 } else { 0.45 };
-                kit.slab_in(
-                    m,
-                    &fr,
-                    [-0.05, fr.len + 0.05],
-                    [top - 1.3, top - 0.6],
-                    [-0.1, 0.12],
-                    trim,
-                );
-                kit.slab_in(
-                    m,
-                    &fr,
-                    [-out, fr.len + out],
-                    [top - 0.6, top - 0.2],
-                    [-0.1, out],
-                    trim,
-                );
-                kit.slab_in(
-                    m,
-                    &fr,
-                    [-out + 0.1, fr.len + out - 0.1],
-                    [top - 0.2, top + 0.15],
-                    [-0.1, out - 0.1],
-                    trim,
-                );
-                // a belt course over the shop floors
-                if ti == 0 {
-                    kit.slab_in(
-                        m,
-                        &fr,
-                        [-0.1, fr.len + 0.1],
-                        [lv[1] - 0.5, lv[1]],
-                        [-0.1, 0.3],
-                        trim,
-                    );
-                }
-            }
-        }
-    }
-    // roof plant on the top tier
-    if let Some(last) = tiers.last() {
-        let top = lv[last.floors[1]];
-        let (mut lo, mut hi) = (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN));
-        for p in &last.outline {
-            lo = lo.min(*p);
-            hi = hi.max(*p);
-        }
-        let c = (lo + hi) * 0.5;
-        let h = (hi - lo) * 0.5;
-        // a penthouse for the lifts, set back
-        let ph = DVec2::new(h.x * (0.3 + r(40) * 0.25), h.y * (0.3 + r(41) * 0.25));
-        let off = DVec2::new((r(42) - 0.5) * (h.x - ph.x), (r(43) - 0.5) * (h.y - ph.y));
-        let pc = c + off;
-        m.tint = trim_tint;
-        let pen = if style == 2 { Stuff::Concrete } else { trim };
-        m.block(
-            DVec3::new(pc.x - ph.x, top, pc.y - ph.y),
-            DVec3::new(pc.x + ph.x, top + 4.2 + r(44) * 2.0, pc.y + ph.y),
-            0.05,
-            pen,
-        );
-        if style == 0 && h.x > 6.0 && h.y > 6.0 {
-            // a timber water tank on a steel stand
-            let tc = DVec3::new(
-                c.x - off.x.signum() * h.x * 0.45,
-                top,
-                c.y - off.y.signum() * h.y * 0.45,
-            );
-            for (dx, dz) in [(-1.1, -1.1), (1.1, -1.1), (1.1, 1.1), (-1.1, 1.1)] {
-                m.once(
-                    crate::building_trim::tube(
-                        &[tc + DVec3::new(dx, 0.0, dz), tc + DVec3::new(dx, 3.2, dz)],
-                        0.09,
-                        6,
-                    ),
-                    Stuff::PaintedSteel,
-                );
-            }
-            m.once(
-                crate::building_trim::lathe(
-                    &[
-                        DVec2::new(0.0, 3.2),
-                        DVec2::new(1.9, 3.2),
-                        DVec2::new(1.75, 6.8),
-                        DVec2::new(1.9, 6.9),
-                        DVec2::new(0.0, 8.4),
-                    ],
-                    tc,
-                    14,
-                ),
-                Stuff::Timber,
-            );
-        } else {
-            // cooling boxes
-            let k = 1 + (r(45) * 3.0) as usize;
-            for i in 0..k {
-                let bc = c - off * 0.8 + DVec2::new((i as f64 - 1.0) * 3.2, 0.0);
-                if (bc - c).abs().cmpgt(h - DVec2::splat(2.0)).any() {
-                    continue;
-                }
-                m.block(
-                    DVec3::new(bc.x - 1.3, top, bc.y - 1.3),
-                    DVec3::new(bc.x + 1.3, top + 2.4, bc.y + 1.3),
-                    0.03,
-                    Stuff::Aluminium,
-                );
-            }
-        }
-    }
-    m.tint = old;
 }
 
 /// The skyline set: skyscrapers, Art Deco and modern museums.
@@ -1698,25 +1439,5 @@ mod tests {
         assert!(signed_area(&g).abs() < signed_area(&p).abs());
         let t = f.turn();
         assert!((t.x_axis.cross(t.y_axis) - t.z_axis).length() < 1e-9);
-    }
-
-    #[test]
-    fn a_street_tower_counts_its_windows() {
-        let mut m = BuildingModel::default();
-        let mut kit = Kit::default();
-        let f = street_tower(
-            &mut m,
-            &mut kit,
-            &StreetTower {
-                centre: DVec2::ZERO,
-                half: DVec2::new(15.0, 12.0),
-                floors: 20,
-                seed: 3,
-                far: false,
-            },
-        );
-        assert_eq!(f.floors, 20);
-        assert!(f.windows > 20 * 20, "{}", f.windows);
-        assert!(m.shapes.len() < 200, "{} shapes", m.shapes.len());
     }
 }

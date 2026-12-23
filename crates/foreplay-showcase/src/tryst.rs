@@ -188,6 +188,49 @@ impl Stream {
     }
 }
 
+/// The falls' lips as Tryst takes them.
+fn falling_lips(lips: &[GpuLipSegment]) -> Vec<Lip> {
+    // lips below the crest are fed by the tier above, so their water is already white
+    let crest = lips.iter().map(|l| l.pos_q[1]).fold(f32::MIN, f32::max);
+    lips.iter()
+        .map(|l| Lip {
+            pos: Vec3::from_slice(&l.pos_q[..3]),
+            vel: Vec3::from_slice(&l.vel_tau[..3]),
+            outward: Vec3::new(l.outward_meta[0], 0.0, l.outward_meta[1]),
+            width: l.outward_meta[2],
+            flux: l.pos_q[3],
+            fall: l.vel_tau[3],
+            white: if l.pos_q[1] < crest - 4.0 { 0.7 } else { 0.0 },
+            into_water: crate::falls_fx::lip_impact(l).y < POOL_LEVEL + 0.6,
+        })
+        .collect()
+}
+
+/// Loose drops of the clear falls at the normal spray setting.
+const CLEAR_DROPS: u32 = 160_000;
+
+/// The clear falls' loose drops alone: Neptune draws the sheets they come off.
+#[must_use]
+pub fn clear_drops(device: &wgpu::Device, queue: &wgpu::Queue, lips: &[GpuLipSegment]) -> FallsRenderer {
+    FallsRenderer::new(device, queue, crate::render::HDR, crate::render::DEPTH, true, &falling_lips(lips), FallsLook { layers: 0, ..FallsLook::default() })
+}
+
+/// The falls whose sheets were simulated tearing apart, and the drops off them.
+#[must_use]
+pub fn threads(device: &wgpu::Device, queue: &wgpu::Queue, lips: &[GpuLipSegment]) -> FallsRenderer {
+    FallsRenderer::new(device, queue, crate::render::HDR, crate::render::DEPTH, true, &falling_lips(lips), FallsLook { layers: 2, film: true, ..FallsLook::default() })
+}
+
+/// How many of them fly.
+#[must_use]
+pub fn clear_drop_count(spray: Spray) -> u32 {
+    match spray {
+        Spray::Light => CLEAR_DROPS * 2 / 5,
+        Spray::Normal => CLEAR_DROPS,
+        Spray::Heavy => CLEAR_DROPS * 2,
+    }
+}
+
 /// Mist sources: the plunge-pool boil and the ledge veils. Drops: the rest.
 fn is_mist(e: &FluidParticleEmitter) -> bool {
     e.flags[1] == FluidParticleKind::WaterfallMist as u32
@@ -225,22 +268,8 @@ impl TrystSpray {
             IguazuConfig { gravity: [0.0, -0.6, 0.0], drag: 1.4, curl_amplitude: 0.9, curl_frequency: 0.25, ..pool },
             emitters.iter().filter(|e| is_mist(e)).copied().collect(),
         )?;
-        // lips below the crest are fed by the tier above, so their water is already white
-        let crest = lips.iter().map(|l| l.pos_q[1]).fold(f32::MIN, f32::max);
-        let lips: Vec<Lip> = lips
-            .iter()
-            .map(|l| Lip {
-                pos: Vec3::from_slice(&l.pos_q[..3]),
-                vel: Vec3::from_slice(&l.vel_tau[..3]),
-                outward: Vec3::new(l.outward_meta[0], 0.0, l.outward_meta[1]),
-                width: l.outward_meta[2],
-                flux: l.pos_q[3],
-                fall: l.vel_tau[3],
-                white: if l.pos_q[1] < crest - 4.0 { 0.7 } else { 0.0 },
-                into_water: crate::falls_fx::lip_impact(l).y < POOL_LEVEL + 0.6,
-            })
-            .collect();
-        let sheets = FallsRenderer::new(device, crate::render::HDR, crate::render::DEPTH, true, &lips, FallsLook::default());
+        let lips = falling_lips(lips);
+        let sheets = FallsRenderer::new(device, queue, crate::render::HDR, crate::render::DEPTH, true, &lips, FallsLook::default());
         Ok(Self { drops, mist, sheets, clock: None, depth: None, seed: 0x1234_5678, previous: None })
     }
 
@@ -311,22 +340,7 @@ impl TrystSpray {
 
     /// Draws the spray into Fernbank's HDR target, tested against its depth.
     pub fn draw(&self, enc: &mut wgpu::CommandEncoder, hdr: &wgpu::TextureView, depth: &wgpu::TextureView) {
-        let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("tryst iguazu spray"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: hdr,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-            })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: depth,
-                // read only: the soft looks read this depth while they are tested against it
-                depth_ops: None,
-                stencil_ops: None,
-            }),
-            ..Default::default()
-        });
+        let mut rp = falls_pass(enc, hdr, depth);
         self.sheets.draw(&mut rp);
         self.mist.look.draw_live(&self.mist.sys, &mut rp);
         self.drops.look.draw_live(&self.drops.sys, &mut rp);
@@ -342,6 +356,26 @@ impl TrystSpray {
         self.previous = Some(f.view);
         f
     }
+}
+
+/// A pass over Fernbank's picture that tests its depth and leaves it alone.
+pub fn falls_pass<'a>(enc: &'a mut wgpu::CommandEncoder, hdr: &wgpu::TextureView, depth: &wgpu::TextureView) -> wgpu::RenderPass<'a> {
+    enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("tryst falls"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: hdr,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+        })],
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+            view: depth,
+            // read only: the soft looks read this depth while they are tested against it
+            depth_ops: None,
+            stencil_ops: None,
+        }),
+        ..Default::default()
+    })
 }
 
 /// The Tryst frame for Fernbank's view and light.

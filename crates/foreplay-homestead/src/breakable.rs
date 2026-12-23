@@ -6,7 +6,7 @@
 use crate::dress::{self, DressOptions};
 use crate::look::Look;
 use crate::mesh::{HouseMesh, Piece};
-use crate::{masonry, things, yard};
+use crate::{mainstreet, masonry, things, yard};
 use bevy_math::{Mat3, Quat, Vec3};
 use foreplay_hometown::assembly::Material;
 use foreplay_hometown::frame::{self, Detail};
@@ -39,6 +39,10 @@ pub struct Breakable {
     /// Parts of the frame from here on are the pieces of `skin`.
     pub first: usize,
     pub skin: Skin,
+    /// Everything as it is drawn while it stands: a little crooked, where the parts are straight.
+    drawn: HouseMesh,
+    /// Part that moves each piece of `drawn`; `usize::MAX` for the garden.
+    mover: Vec<usize>,
 }
 
 impl Breakable {
@@ -46,17 +50,13 @@ impl Breakable {
     /// `Wreck` of Hometown.
     #[must_use]
     pub fn draw(&self, now: &[Part], gone: &[bool]) -> HouseMesh {
-        let mut m = self.skin.mesh.clone();
-        let mut part = vec![usize::MAX; m.pieces.len()];
-        for (k, &p) in self.skin.piece.iter().enumerate() {
-            part[p as usize] = k;
-        }
+        let mut m = self.drawn.clone();
         let mut done = vec![false; m.positions.len()];
         for (t, &p) in m.triangles.iter().zip(&m.piece_of) {
-            let Some(from) = self.skin.parts.get(part[p as usize]) else {
+            let k = self.mover[p as usize];
+            let (Some(from), Some(to)) = (self.frame.parts.get(k), now.get(k)) else {
                 continue;
             };
-            let to = &now[self.first + part[p as usize]];
             let turn = to.rotation * from.rotation.inverse();
             for i in t.map(|i| i as usize) {
                 if !done[i] {
@@ -66,25 +66,34 @@ impl Breakable {
                 }
             }
         }
+        // a part of the frame that broke to another size is drawn anew
+        let other = |k: usize| k < self.first && now[k].half != self.frame.parts[k].half;
         // the lawn and the letter box have no part and stay
         let stays = |p: u32| {
-            let k = part[p as usize];
-            k == usize::MAX || !gone[self.first + k]
+            let k = self.mover[p as usize];
+            k == usize::MAX || !(gone[k] || other(k))
         };
         let keep: Vec<bool> = m.piece_of.iter().map(|&p| stays(p)).collect();
         let mut k = keep.iter();
         m.triangles.retain(|_| *k.next().expect("one each"));
         m.piece_of.retain(|&p| stays(p));
-        for (p, _) in now[..self.first].iter().zip(gone).filter(|(_, g)| !**g) {
-            let (look, color) = dress::finish(p, true).unwrap_or_else(|| plain(p));
-            let look = if p.kind == PartKind::Drywall && self.skin.papered.contains(&p.owner.room) {
-                Look::Papered
-            } else {
-                look
-            };
-            dress::solid(&mut m, p, look, color);
+        for k in (0..self.first).filter(|&k| !gone[k] && other(k)) {
+            self.skin.rough(&mut m, &now[k]);
         }
         m
+    }
+}
+
+impl Skin {
+    /// Draws a part of the frame, which the finishes cover or leave open.
+    fn rough(&self, m: &mut HouseMesh, p: &Part) {
+        let (look, color) = dress::finish(p, true).unwrap_or_else(|| plain(p));
+        let look = if p.kind == PartKind::Drywall && self.papered.contains(&p.owner.room) {
+            Look::Papered
+        } else {
+            look
+        };
+        dress::solid(m, p, look, color);
     }
 }
 
@@ -113,6 +122,7 @@ fn plain(p: &Part) -> (Look, [f32; 3]) {
 pub fn skin(b: &Building, options: &DressOptions) -> Skin {
     let mut m = HouseMesh {
         age: options.age,
+        by_hand: masonry::by_hand(b),
         ..HouseMesh::default()
     };
     for s in 0..b.storeys.len() {
@@ -125,7 +135,9 @@ pub fn skin(b: &Building, options: &DressOptions) -> Skin {
                 continue;
             }
             dress::openings(b, s, w, &mut m);
-            if masonry::is_brick(b, wall) {
+            if mainstreet::is_shopfront(b, s, wall) {
+                mainstreet::front(b, s, w, &mut dress::wall_pen(b, s, w, &mut m));
+            } else if masonry::is_brick(b, wall) {
                 masonry::wall(b, s, w, dress::HALF, &mut dress::wall_pen(b, s, w, &mut m));
             } else {
                 dress::siding(b, s, w, &mut m);
@@ -253,7 +265,17 @@ pub fn breakable(b: &Building, detail: Detail, options: &DressOptions) -> Breaka
     frame.prune();
     let first = frame.face(&skin.parts, REACH);
     hold(&mut frame, first);
-    Breakable { frame, first, skin }
+    let mut drawn = skin.mesh.clone();
+    let mut mover = vec![usize::MAX; drawn.pieces.len()];
+    for (k, &p) in skin.piece.iter().enumerate() {
+        mover[p as usize] = first + k;
+    }
+    for (k, p) in frame.parts[..first].iter().enumerate() {
+        skin.rough(&mut drawn, p);
+        mover.resize(drawn.pieces.len(), k);
+    }
+    drawn.never_flat(b.seed, masonry::by_hand(b));
+    Breakable { frame, first, skin, drawn, mover }
 }
 
 /// Fixes wide pieces, such as the panes of a sliding door, by their edges: their middles are too

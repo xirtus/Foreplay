@@ -347,9 +347,9 @@ fn nose_fittings(b: &mut Bench, front: &Mesh) {
 fn doors(b: &mut Bench, skin: &Mesh) {
     let leaf = |f: fn(Vec3) -> f32, w: fn(Vec3) -> f32| (skin.keep(move |p| f(p) + GAP).drop(w), skin.keep(w));
     let (s, g) = leaf(front_door, front_window);
-    fam::door(b, &CARCASS, Leaf { name: "front door", skin: s, glass: g, x: [1.440, 2.355], z: [0.500, 1.165], kg: [13.0, 4.2], hinge: "hinge post ~", latch: "rear door ~", backward: false, casing: Finish::Carpet, winder: false });
+    fam::door(b, &CARCASS, Leaf { name: "front door", skin: s, glass: g, x: [1.440, 2.355], z: [0.500, 1.165], kg: [13.0, 4.2], hinge: "hinge post ~", latch: "rear door ~", backward: false, casing: Finish::Carpet, pane: Finish::Pane, winder: false });
     let (s, g) = leaf(rear_door, rear_window);
-    fam::door(b, &CARCASS, Leaf { name: "rear door", skin: s, glass: g, x: [2.440, 2.990], z: [0.560, 1.165], kg: [11.0, 2.6], hinge: "rear post ~", latch: "", backward: true, casing: Finish::Carpet, winder: false });
+    fam::door(b, &CARCASS, Leaf { name: "rear door", skin: s, glass: g, x: [2.440, 2.990], z: [0.560, 1.165], kg: [11.0, 2.6], hinge: "rear post ~", latch: "", backward: true, casing: Finish::Carpet, pane: Finish::Pane, winder: false });
     // the rear door carries the post the other cars have between the doors, pinned top and bottom
     let at = |x: f32, z: f32| c(x, CARCASS.wall(x, z, 0.040), z);
     b.sheet("rear door post ~", beam(&[at(2.445, 0.500), at(2.440, 0.900), at(2.432, 1.250), at(2.420, 1.640)], 0.016, 0.022), Finish::Under, 1.8, 5.5, &hot());

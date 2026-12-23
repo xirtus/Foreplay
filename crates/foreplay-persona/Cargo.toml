@@ -23,6 +23,8 @@ thiserror = { workspace = true }
 zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
+foreplay-drape = { path = "../foreplay-drape" }
+matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "cf93263" }
 foreplay-anatomy = { path = "../foreplay-anatomy" }
 image = { workspace = true }
 proptest = { workspace = true }

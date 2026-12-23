@@ -500,6 +500,15 @@ pub fn roll(c: &Ctx) -> Pose {
         set_arm(&mut pose, l, 1.1 * tuck, 0.35, 0.0, 1.6 * tuck);
         set_fingers(&mut pose, l, 0.5, 0.4);
     }
+    // Rolls on whatever of it is lowest: soles, then hands, back and seat.
+    let g = Globals::solve(c.sk, &pose);
+    let round = |j: usize| match j {
+        HIPS | SPINE | CHEST => 0.12,
+        HEAD => 0.16,
+        _ => c.sk.bind[j].y.min(0.07),
+    } * if j == HIPS || j == HEAD { c.sk.scale() } else { 1.0 };
+    let low = (0..NJ).map(|j| g.pos[j].y - round(j) - c.ground_local(g.pos[j]).clamp(-0.4, 0.4)).fold(f32::MAX, f32::min);
+    pose.hips.y -= low;
     pose
 }
 
@@ -577,84 +586,6 @@ pub fn parachute(c: &Ctx) -> Pose {
 }
 
 // ------------------------------------------------------------ water
-
-/// Surface swimming: freestyle crawl when moving, treading water when not.
-pub fn swim(c: &Ctx) -> Pose {
-    let v = c.a.speed;
-    let mv = smooth((v - 0.3) / 0.8);
-    let tread = tread(c);
-    if mv <= 0.0 {
-        return tread;
-    }
-    let crawl = crawl(c, 0.0);
-    tread.blend(&crawl, mv)
-}
-
-fn tread(c: &Ctx) -> Pose {
-    let mut pose = Pose::default();
-    let t = c.t;
-    pose.rot[HIPS] = rx(0.15);
-    set_spine(&mut pose, -0.05, 0.0, 0.0);
-    for l in [LEFT, RIGHT] {
-        let sc = (t * 3.2 + l.side).sin();
-        set_arm(&mut pose, l, 0.35, 0.75 + 0.15 * sc, -0.5 * sc, 0.5);
-        set_fingers(&mut pose, l, 0.15, 0.1);
-        let k = (t * 3.4 + l.side * 1.6).sin();
-        set_leg(&mut pose, l, 0.5 + 0.2 * k, 0.25, 0.9 + 0.3 * k, 0.3);
-    }
-    pose
-}
-
-/// Freestyle crawl; `depth_pitch` adds dive pitch.
-fn crawl(c: &Ctx, depth_pitch: f32) -> Pose {
-    let mut pose = Pose::default();
-    let ph = c.phase;
-    let roll = (TAU * ph).sin() * 0.55;
-    pose.rot[HIPS] = rx(FRAC_PI_2 - 0.12 + depth_pitch) * ry(0.0) * Quat::from_rotation_y(0.0);
-    pose.rot[HIPS] = pose.rot[HIPS] * ry(0.0);
-    pose.rot[SPINE] = ry(roll * 0.6);
-    pose.rot[CHEST] = ry(roll * 0.4);
-    // breathe to the right every other stroke
-    let breath = smooth(((TAU * ph * 0.5).sin() - 0.6) / 0.4);
-    pose.rot[NECK] = rx(-0.25) * ry(-breath * 0.9);
-    for l in [LEFT, RIGHT] {
-        let u = (ph + if l.side > 0.0 { 0.0 } else { 0.5 }).rem_euclid(1.0);
-        // continuous windmill: pull (0..0.55) under the body, recovery over
-        let ang = u * TAU;
-        let swing = PI - ang; // from overhead forward to down/back
-        let recovery = u > 0.6;
-        let elbow = if recovery { 1.4 * ((u - 0.6) / 0.4 * PI).sin() } else { 0.5 * (u / 0.6 * PI).sin() };
-        set_arm(&mut pose, l, swing + 0.2, 0.25 + if recovery { 0.35 } else { 0.0 }, 0.6, elbow);
-        set_fingers(&mut pose, l, 0.1, 0.0);
-        set_wrist(&mut pose, l, 0.1, 0.0);
-        let kick = (c.t * 9.0 + l.side * PI * 0.5).sin();
-        set_leg(&mut pose, l, 0.12 * kick - 0.05, 0.04, 0.25 + 0.2 * kick.max(0.0), 0.9);
-    }
-    pose
-}
-
-/// Underwater: breast-stroke glide oriented along the velocity.
-pub fn dive(c: &Ctx) -> Pose {
-    let mut pose = Pose::default();
-    let ph = c.phase;
-    let vel = c.a.velocity;
-    let horiz = Vec2::new(vel.x, vel.z).length();
-    let pitch = (-vel.y).atan2(horiz.max(0.1)).clamp(-1.2, 1.2);
-    pose.rot[HIPS] = rx(FRAC_PI_2 + pitch);
-    pose.rot[NECK] = rx(-0.5);
-    pose.rot[HEAD] = rx(-0.3);
-    // breast stroke: sweep (0-0.35), recover (0.35-0.6), glide (0.6-1)
-    let sweep = smooth(ph / 0.35);
-    let rec = smooth((ph - 0.35) / 0.25);
-    let out = sweep * (1.0 - rec);
-    for l in [LEFT, RIGHT] {
-        set_arm(&mut pose, l, PI - 0.1 - 1.3 * out, 0.1 + 0.9 * out, 0.4, 1.2 * out * (1.0 - sweep * 0.5) + 0.1);
-        set_fingers(&mut pose, l, 0.05, 0.0);
-        let kick = smooth((ph - 0.3) / 0.25) * (1.0 - smooth((ph - 0.55) / 0.2));
-        set_leg(&mut pose, l, 0.25 * kick, 0.35 * kick, 1.5 * kick, 0.9);
-    }
-    pose
-}
 
 /// Lying on the board, chest up, paddling.
 pub fn paddle(c: &Ctx) -> Pose {
@@ -1083,8 +1014,8 @@ pub fn mode_pose(c: &Ctx, mode: AvatarMode) -> Pose {
         AvatarMode::Climb => climb(c),
         AvatarMode::Wingsuit => wingsuit(c),
         AvatarMode::Parachute => parachute(c),
-        AvatarMode::Swim => swim(c),
-        AvatarMode::Dive => dive(c),
+        // `swimming` does these.
+        AvatarMode::Swim | AvatarMode::Dive => Pose::default(),
         AvatarMode::Paddle => paddle(c),
         AvatarMode::Surf => surf(c),
         AvatarMode::Wipeout => wipeout(c),
@@ -1150,6 +1081,8 @@ pub struct Animator {
     jump: super::jump::Jump,
     landing: Option<super::jump::Landing>,
     started: bool,
+    /// Strokes, made when first needed.
+    pub swimming: Option<super::swimming::Swimming>,
 }
 
 impl Animator {
@@ -1184,6 +1117,7 @@ impl Animator {
             jump: Default::default(),
             landing: None,
             started: false,
+            swimming: None,
         }
     }
 
@@ -1194,11 +1128,7 @@ impl Animator {
         match a.mode {
             AvatarMode::Swim | AvatarMode::Paddle => {
                 let wl = world.water(a.pos.x, a.pos.z, t).map(|w| w.height).unwrap_or(a.pos.y);
-                let drop = if a.mode == AvatarMode::Swim {
-                    if a.speed < 0.5 { -1.42 } else { -0.95 }
-                } else {
-                    -0.86
-                };
+                let drop = if a.mode == AvatarMode::Swim { -super::swimming::FEET_UNDER } else { -0.86 };
                 Mat4::from_translation(Vec3::new(a.pos.x, wl + drop, a.pos.z)) * Mat4::from_quat(Quat::from_rotation_y(a.yaw))
             }
             AvatarMode::Surf => base * Mat4::from_quat(rz(-a.lean.x * 0.45) * rx(a.lean.y * 0.2)),
@@ -1218,8 +1148,6 @@ impl Animator {
         let g = Gait::for_speed(&self.walk, v);
         let cad = g.cadence_hz * (0.8 + 0.2 * (v / (g.cadence_hz * g.stride_m).max(0.5)).min(1.6));
         let rate = match a.mode {
-            AvatarMode::Swim => 0.55 + 0.25 * v,
-            AvatarMode::Dive => 0.45,
             AvatarMode::Paddle => 0.7 + 0.2 * v,
             AvatarMode::Climb => 0.6 * (0.3 + v),
             _ => if v > 0.05 { cad } else { 0.0 },
@@ -1287,6 +1215,16 @@ impl Animator {
             idle: self.idle,
         };
         let mut pose = if a.mode == AvatarMode::Air && self.learned.is_some() { self.jump.pose(&c) } else { mode_pose(&c, a.mode) };
+        if super::swimming::Swimming::covers(a) {
+            if self.swimming.is_none() {
+                self.swimming = super::swimming::Swimming::new(sk);
+            }
+            if let Some(s) = self.swimming.as_mut() {
+                pose = s.pose(sk, &a2, dt, &pose);
+            }
+        } else if let Some(s) = self.swimming.as_mut() {
+            s.leave();
+        }
         let learned = self.learned.as_mut().and_then(|l| l.pose(sk, a, dt, &pose));
         if learned.is_some() != self.learned_on {
             self.learned_on = learned.is_some();

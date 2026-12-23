@@ -5,8 +5,10 @@
 #![allow(clippy::approx_constant)] // a place 3.14 m behind the nose is not pi
 
 pub mod coarse;
+mod cockpit;
 pub mod cycles;
 pub mod deck;
+mod fascia;
 pub mod heavy;
 pub(crate) mod family;
 pub mod kit;
@@ -15,10 +17,13 @@ pub mod live;
 pub(crate) mod farm;
 pub(crate) mod ranch;
 pub(crate) mod outfit;
+mod poplin_cabin;
 pub mod rig;
 pub(crate) mod saloon;
 pub mod shape;
 pub mod solver;
+pub mod plush;
+pub mod stitch;
 pub mod strip;
 pub(crate) mod running;
 pub mod tailor;
@@ -26,6 +31,7 @@ pub mod trace;
 pub mod vehicle;
 pub(crate) mod wedge;
 pub(crate) mod chassis;
+pub(crate) mod damask_cabin;
 pub(crate) mod hardtop;
 pub(crate) mod works;
 
@@ -51,13 +57,18 @@ garage! {
     georgette
     chenille
     canvas
+    canvas_v2
     dimity
+    dimity_v2
     seersucker
     tweed
+    tweed_v2
     gabardine
     flannel
+    flannel_v2
     muslin
     chambray
+    cashmere
     crinoline
     serge
     loden
@@ -76,13 +87,18 @@ garage! {
     damask_v2
     denim
     gingham
+    gingham_v2
     paisley
+    paisley_v2
     velvet
     charmeuse
     houndstooth
+    houndstooth_v2
     melton
     madras
     batik
+    moleskin
+    cretonne
 }
 
 /// One vehicle with its gear part way out: `k` = 0 stowed, 1 at work.

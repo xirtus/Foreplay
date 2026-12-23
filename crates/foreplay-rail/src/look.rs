@@ -7,6 +7,7 @@
 use crate::model::{Shape, chance, mix};
 use bevy_math::{Vec2, Vec3};
 use matsynth::carpet::{Carpet, Design, weave};
+use matsynth::mural::{self, Style, Web};
 use matsynth::pile::{PILES, Pile, stand};
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
@@ -37,7 +38,7 @@ pub enum Kind {
     Wood,
     /// Knotty figured veneer under polish.
     Burr,
-    /// A veneered panel: burr field, light and dark stringing, a spray of flowers let in.
+    /// A veneered panel: burr field, light and dark stringing, scrolls of vine and flowers let in.
     Marquetry,
     /// Squared stone laid in courses, weathered.
     Masonry,
@@ -56,6 +57,9 @@ pub enum Kind {
     /// Carpet tied knot by knot to fit its floor: the design (as in `matsynth::carpet::Design::ALL`)
     /// plus four times the colourway, 0 to 2. Its wool brings its own colours; the tint does nothing.
     Persian(u8),
+    /// Carpet work made to sit on: the field of such a carpet, knotted finer, repeating as in a
+    /// mirror. Numbers as for [`Kind::Persian`].
+    Turkey(u8),
     /// White table linen with woven ornament.
     Linen,
     Lace,
@@ -66,6 +70,9 @@ pub enum Kind {
     GiltLeather,
     /// Ceiling panel painted with ornament round its edge.
     Fresco,
+    /// Ceiling panel painted by hand to its own size: 0 vines on lime, 1 gilded scrolls on blue,
+    /// 2 a night of gold dust (`matsynth::mural::Style::ALL`). The tint does nothing.
+    Mural(u8),
     /// Rubbed canvas on a roof or a bellows.
     Canvas,
     Glass,
@@ -231,6 +238,55 @@ fn tied(sort: u8, size: Vec2) -> Arc<Carpet> {
     all.entry(key).or_insert_with(|| Arc::new(weave(Design::ALL[usize::from(sort % 4)], size.to_array(), u32::from(sort / 4)))).clone()
 }
 
+/// How much larger a mural is composed than it is painted, so that its borders suit a railway car.
+const FINER: f32 = 2.4;
+
+/// Where paint has come off or cracked, it lies this far down, metres.
+const FLAKED: f32 = -0.0003;
+
+/// The painting for a panel of this size; painted once, then kept. `step` metres of the
+/// panel to a texel.
+fn painted(style: u8, size: Vec2, step: f32) -> (Arc<mural::Page>, f32) {
+    // a small panel gets a small design, not a cut one
+    let finer = FINER.max(1.5 / size.min_element().max(0.02));
+    type Kept = RwLock<HashMap<(u8, [u32; 2], u32), Arc<mural::Page>>>;
+    static KEPT: LazyLock<Kept> = LazyLock::new(Kept::default);
+    let key = (style, size.to_array().map(f32::to_bits), step.to_bits());
+    if let Some(c) = KEPT.read().unwrap_or_else(PoisonError::into_inner).get(&key) {
+        return (c.clone(), finer);
+    }
+    let page = {
+        let h = size * 0.5 * finer;
+        // it grows from the middle of its lower long side
+        let web = |seed| Web { edge: vec![[-h.x, -h.y], [h.x, -h.y], [h.x, h.y], [-h.x, h.y]], root: [0.0, -h.y], heart: [0.0, 0.0], seed, note: 3 };
+        // now and then vines give up early in a long low panel: the fullest of a few is taken
+        // and the one least flaked by age, for these are looked after
+        let score = |m: &mural::Mural| {
+            let try_ = m.paint(0.012 * finer);
+            let bare = try_.dots.iter().filter(|d| d.height < FLAKED).count() as f32 / try_.dots.len() as f32;
+            m.strokes() as f32 * (1.0 - 12.0 * bare)
+        };
+        let best = (0..8u32).map(|k| mural::grow(&web(11 + u32::from(style) + 17 * k), Style::ALL[usize::from(style % 3)])).map(|m| (score(&m), m)).max_by(|a, b| a.0.total_cmp(&b.0)).expect("eight of them").1;
+        Arc::new(best.paint(step * finer))
+    };
+    // painted outside the lock, so that other panels need not wait
+    (KEPT.write().unwrap_or_else(PoisonError::into_inner).entry(key).or_insert(page).clone(), finer)
+}
+
+/// What is painted at a place counted from the middle of the panel.
+fn texel(m: &mural::Page, finer: f32, uv: Vec2) -> mural::Dot {
+    let k = |x: f32, i: usize| (((x * finer - m.from[i]) / m.step).max(0.0) as usize).min(m.size[i] - 1);
+    m.dots[k(uv.y, 1) * m.size[0] + k(uv.x, 0)]
+}
+
+/// Place on the carpet for a place on the seat.
+fn mirrored(uv: Vec2) -> Vec2 {
+    let fold = |x: f32| ((x / TURKEY).rem_euclid(1.0) - 0.5).abs() * TURKEY;
+    Vec2::new(fold(uv.x), fold(uv.y)) * 1.6
+}
+/// Repeat of the carpet work on seats, metres.
+pub const TURKEY: f32 = 0.72;
+
 /// How much of a detail `size` wide is left when a pixel is `px` wide.
 fn seen(size: f32, px: f32) -> f32 {
     1.0 - step(0.35, 1.1, px / size)
@@ -296,45 +352,6 @@ pub fn damask(p: Vec2) -> f32 {
     best
 }
 
-/// A candelabrum of flowers and leaves, in a box from -1 to 1. Which wood (0 none), and depth.
-fn spray(p: Vec2, tall: f32, seed: u32) -> (u8, f32) {
-    let q = Vec2::new(p.x.abs(), p.y * tall);
-    let mut hit = (0u8, 0.0);
-    let mut take = |d: f32, wood: u8| {
-        if d < 0.0 {
-            hit = (wood, -d);
-        }
-    };
-    let n = (tall * 1.7).round().max(1.0);
-    // vase
-    take(Vec2::new(q.x / 0.24, (q.y + tall * 0.86) / 0.20).length() - 1.0, 3);
-    take((q.x - 0.13).max((q.y + tall * 0.69).abs() - 0.035), 2);
-    take(q.x - 0.016 + if q.y < -0.6 * tall || q.y > 0.8 * tall { 1.0 } else { 0.0 }, 4);
-    for k in 0..n as i32 {
-        let y = tall * (-0.52 + 1.22 * k as f32 / n);
-        let reach = 0.72 * (1.0 - 0.45 * k as f32 / n);
-        // a scrolling side branch
-        let t = (q.x / reach).clamp(0.0, 1.0);
-        let c = y + 0.42 * (t * PI * 0.8).sin() * reach;
-        take(if q.x < reach { (q.y - c).abs() * 0.8 - 0.014 } else { 1.0 }, 4);
-        for j in 1..5 {
-            let t = j as f32 / 5.0;
-            let a = Vec2::new(t * reach, y + 0.42 * (t * PI * 0.8).sin() * reach);
-            let up = if j % 2 == 0 { 1.0 } else { -1.0 };
-            take(leaf(q, a, a + Vec2::new(0.12, 0.17 * up) * (1.25 - 0.5 * t), 0.042), if j % 2 == 0 { 5 } else { 4 });
-        }
-        let tip = Vec2::new(reach, y + 0.42 * (PI * 0.8).sin() * reach);
-        let r = 0.13 + 0.05 * chance(seed, k as u32);
-        take(flower(q - tip, r, 2.5, k as f32), 1);
-        take((q - tip).length() - r * 0.36, 6);
-    }
-    let top = Vec2::new(0.0, 0.80 * tall);
-    take(flower(q - top, 0.20, 4.0, 0.3), 1);
-    take(flower(q - top, 0.12, 3.0, 0.0), 6);
-    take((q - top).length() - 0.045, 2);
-    hit
-}
-
 /// Which way a piece lies: its longest axis first, its thinnest last.
 #[derive(Clone, Copy)]
 struct Lie {
@@ -369,6 +386,51 @@ impl Lie {
             _ => Vec2::new(p.x, p.y),
         }
     }
+}
+
+/// Where a point of a piece falls on its wide side, in metres.
+#[must_use]
+pub fn flat(shape: &Shape, p: Vec3) -> Vec2 {
+    if vaulted(shape) { Vec2::new((p.x - p.y) * 0.75, p.z) } else { Lie::new(shape.half).flat(p) }
+}
+
+/// A painted cove, which bends from the wall (`x` outwards) up into the ceiling: its painting is
+/// laid along the bend.
+#[must_use]
+pub fn vaulted(shape: &Shape) -> bool {
+    matches!(shape.finish.kind, Kind::Fresco | Kind::Mural(_)) && shape.half.y > 0.08 && shape.half.z > 0.2
+}
+
+/// Half the size of its wide side, in metres.
+#[must_use]
+pub fn reach(shape: &Shape) -> Vec2 {
+    let h = shape.half;
+    if vaulted(shape) { Vec2::new((h.x + h.y) * 0.75, h.z) } else { Lie::new(h).flat(h) }
+}
+
+/// Like [`flat`], but cloth that is pulled over an edge goes on down the side.
+#[must_use]
+pub fn laid(shape: &Shape, p: Vec3, n: Vec3) -> Vec2 {
+    if !matches!(shape.finish.kind, Kind::Turkey(_)) {
+        return flat(shape, p);
+    }
+    let lie = Lie::new(shape.half);
+    lie.flat(p) + lie.flat(n) * (shape.half[lie.thin] - p[lie.thin])
+}
+
+/// The light in velvet and carpet for shaders: `pile_kind`, `pile_stand`, `pile_glance`, and the
+/// noise they are made of.
+#[must_use]
+pub fn pile_wgsl() -> String {
+    matsynth::solid::TOOLS_WGSL.to_owned() + &matsynth::pile::pile_wgsl()
+}
+
+/// Where a point falls on whichever side it lies: along the grain first.
+#[must_use]
+pub fn wrapped(shape: &Shape, p: Vec3, n: Vec3) -> Vec2 {
+    let lie = Lie::new(shape.half);
+    let (p, n) = (lie.grain(p), lie.grain(n).abs());
+    if n.x > n.y.max(n.z) { Vec2::new(p.y, p.z) } else if n.y > n.z { Vec2::new(p.x, p.z) } else { Vec2::new(p.x, p.y) }
 }
 
 /// Colour of polished wood and its open pores. `p.x` runs along the grain.
@@ -434,8 +496,8 @@ pub fn shade(shape: &Shape, seed: u32, p: Vec3, n: Vec3, px: f32) -> Surface {
         let g = Vec3::new(height(p + Vec3::X * step) - h, height(p + Vec3::Y * step) - h, height(p + Vec3::Z * step) - h) / step;
         s.normal = (s.normal - (g - n * g.dot(n))).normalize_or(n);
     };
-    let uv = lie.flat(p);
-    let (hu, hv) = { let h = lie.flat(half); (h.x, h.y) };
+    let uv = laid(shape, p, n);
+    let (hu, hv) = reach(shape).into();
     let drift = p + Vec3::splat(chance(seed, 77) * 50.0);
     match f.kind {
         Kind::Enamel => {
@@ -527,7 +589,7 @@ pub fn shade(shape: &Shape, seed: u32, p: Vec3, n: Vec3, px: f32) -> Surface {
             let edge = (hu - uv.x.abs()).min(hv - uv.y.abs());
             let small = hu.min(hv);
             let (m, w) = (small * 0.16, (small * 0.018).max(0.0011));
-            let (light, dark, green, red) = (Vec3::new(0.60, 0.37, 0.135), Vec3::new(0.022, 0.013, 0.010), Vec3::new(0.150, 0.165, 0.055), Vec3::new(0.330, 0.070, 0.026));
+            let (light, dark, green, red) = (Vec3::new(0.60, 0.37, 0.135), Vec3::new(0.022, 0.013, 0.010), Vec3::new(0.115, 0.105, 0.045), Vec3::new(0.200, 0.052, 0.022));
             if edge < m {
                 // cross-banded border: grain runs outwards
                 let (a, b) = if hu - uv.x.abs() < hv - uv.y.abs() { (uv.x, uv.y) } else { (uv.y, uv.x) };
@@ -535,17 +597,30 @@ pub fn shade(shape: &Shape, seed: u32, p: Vec3, n: Vec3, px: f32) -> Surface {
             }
             let on = |c: f32| 1.0 - step(w * 0.5, w * 0.5 + px.max(0.0002), (edge - c).abs());
             s.base = s.base.lerp(light, on(m)).lerp(dark, on(m + w * 1.6)).lerp(light, on(m + w * 3.2));
-            // the spray fills the field
+            // scrolls of vine let into the field, cut from woods of different colours
             let (iw, ih) = (hu - m - w * 6.0, hv - m - w * 6.0);
             if edge > m + w * 5.0 && iw > 0.02 && ih > 0.02 {
-                let unit = iw.min(ih * 0.8);
-                let (wood_of, deep) = spray(Vec2::new(uv.x / unit, uv.y / ih), ih / unit, seed);
-                if wood_of > 0 {
-                    let c = [light, light, dark, red, green, green * 1.7, Vec3::new(0.50, 0.17, 0.05)][wood_of as usize];
-                    let g = noise(Vec3::new(uv.x * 60.0, uv.y * 800.0, 3.0), seed ^ u32::from(wood_of));
-                    // scorched in hot sand towards the edge
-                    let sand = 0.55 + 0.45 * step(0.0, 0.045, deep);
-                    s.base = c * (0.78 + 0.44 * g) * sand;
+                let (page, finer) = painted(1, Vec2::new(iw, ih) * 2.0, 0.0011);
+                let c = texel(&page, finer, uv);
+                let (r, g, b) = c.albedo.into();
+                let g_ = noise(Vec3::new(uv.x * 60.0, uv.y * 800.0, 3.0), seed ^ 21);
+                let inlay = if c.height < FLAKED {
+                    None
+                } else if c.metal > 0.5 {
+                    Some(light)
+                } else if g > r * 1.15 && g > b {
+                    Some(green * 1.5)
+                } else if r > b * 1.25 {
+                    // reds stay red, whites turn to holly
+                    let pale = (g / r.max(1e-3)).clamp(0.0, 1.0);
+                    Some((red * 1.3).lerp(Vec3::new(0.72, 0.52, 0.28), step(0.25, 0.8, pale)) * (0.55 + 0.75 * r.min(0.6)))
+                } else if r + g + b > 0.55 {
+                    Some(green * 1.7)
+                } else {
+                    None
+                };
+                if let Some(c) = inlay {
+                    s.base = c * (0.78 + 0.44 * g_);
                 }
             }
             s.rough = 0.45;
@@ -662,6 +737,21 @@ pub fn shade(shape: &Shape, seed: u32, p: Vec3, n: Vec3, px: f32) -> Surface {
             if px < 0.004 {
                 bump(&mut s, 0.0008, &|p| at(lie.flat(p)).height);
             }
+        }
+        Kind::Turkey(sort) => {
+            let c = tied(sort, Vec2::new(2.2, 2.6));
+            let at = |uv: Vec2| c.look(mirrored(uv).to_array(), px * 1.6);
+            s.base = Vec3::from(at(uv).albedo) * 1.35;
+            wool(&mut s, seed, p, n, px);
+        }
+        Kind::Mural(style) => {
+            let (m, finer) = painted(style, Vec2::new(hu, hv) * 2.0, 0.003);
+            let at = |uv: Vec2| texel(&m, finer, uv);
+            let d = at(uv);
+            s.base = Vec3::from(d.albedo);
+            s.metal = d.metal;
+            s.rough = d.rough;
+            bump(&mut s, 0.003, &|p| at(flat(shape, p)).height / finer);
         }
         Kind::Linen | Kind::Lace => {
             let d = damask(uv / 0.13);

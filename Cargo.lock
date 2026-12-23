@@ -1940,7 +1940,15 @@ version = "1.1.0"
 dependencies = [
  "bevy_math",
  "image",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=cf93263)",
  "rayon",
+]
+
+[[package]]
+name = "foreplay-drape"
+version = "0.1.0"
+dependencies = [
+ "bevy_math",
 ]
 
 [[package]]
@@ -1985,6 +1993,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-eris"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "foreplay-ai",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "foreplay-export"
 version = "1.1.0"
 dependencies = [
@@ -2022,6 +2039,14 @@ dependencies = [
  "egui",
  "foreplay-people",
  "foreplay-persona",
+]
+
+[[package]]
+name = "foreplay-fauna"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "image",
 ]
 
 [[package]]
@@ -2079,9 +2104,14 @@ name = "foreplay-gameplay"
 version = "1.1.0"
 dependencies = [
  "bevy_math",
+ "foreplay-causeway",
  "foreplay-core",
  "foreplay-crumple",
+ "foreplay-motion",
+ "foreplay-people",
+ "foreplay-persona",
  "foreplay-physics",
+ "image",
  "neptune 0.4.0",
  "oxide-mst",
 ]
@@ -2161,6 +2191,7 @@ dependencies = [
  "foreplay-flora",
  "foreplay-hometown",
  "foreplay-polyamour",
+ "foreplay-rumple",
  "image",
  "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=944192b)",
  "serde",
@@ -2271,6 +2302,7 @@ version = "0.1.0"
 dependencies = [
  "bevy_math",
  "foreplay-anatomy",
+ "foreplay-drape",
  "foreplay-motion",
  "foreplay-skin",
  "image",
@@ -2285,11 +2317,13 @@ dependencies = [
  "bytemuck",
  "foreplay-anatomy",
  "foreplay-core",
+ "foreplay-drape",
  "foreplay-eyes",
  "foreplay-people",
  "foreplay-skin",
  "gltf",
  "image",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=cf93263)",
  "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=daf0bd23dbc0ae10b444f85f3fe440f231559944)",
  "naga",
  "pollster",
@@ -2309,6 +2343,7 @@ dependencies = [
  "base64 0.22.1",
  "bevy_math",
  "foreplay-core",
+ "foreplay-crumple",
  "foreplay-gameplay",
  "foreplay-ir",
  "foreplay-persona",
@@ -2395,12 +2430,14 @@ dependencies = [
  "foreplay-ir",
  "foreplay-people",
  "foreplay-persona",
+ "foreplay-rumple",
  "gltf",
  "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=316e1f7cba4b2082f26c083a7bdd2e7c7ca0548f)",
  "rayon",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "ttf-parser",
  "wgpu",
 ]
 
@@ -2439,7 +2476,7 @@ dependencies = [
  "foreplay-flora",
  "foreplay-terrain",
  "image",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=4de6153)",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=cf93263)",
  "rayon",
 ]
 
@@ -2454,6 +2491,16 @@ dependencies = [
  "pollster",
  "wgpu",
  "winit",
+]
+
+[[package]]
+name = "foreplay-rehearsal"
+version = "0.1.0"
+dependencies = [
+ "bevy_math",
+ "foreplay-motion",
+ "gltf",
+ "rayon",
 ]
 
 [[package]]
@@ -2488,6 +2535,13 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "foreplay-rumple"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
 ]
 
 [[package]]
@@ -2534,6 +2588,7 @@ dependencies = [
 name = "foreplay-showcase"
 version = "1.1.0"
 dependencies = [
+ "ash",
  "bevy_math",
  "bytemuck",
  "foreplay-abilities",
@@ -2543,6 +2598,7 @@ dependencies = [
  "foreplay-caves",
  "foreplay-core",
  "foreplay-crumple",
+ "foreplay-eris",
  "foreplay-fps",
  "foreplay-gameplay",
  "foreplay-iguazu",
@@ -2551,6 +2607,7 @@ dependencies = [
  "foreplay-persona",
  "foreplay-physics",
  "foreplay-quarry",
+ "foreplay-rail",
  "foreplay-render",
  "foreplay-rpg",
  "foreplay-skate",
@@ -2655,7 +2712,7 @@ dependencies = [
  "foreplay-people",
  "foreplay-persona",
  "image",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=8582ab0)",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=910d241)",
 ]
 
 [[package]]
@@ -2694,7 +2751,7 @@ dependencies = [
  "foreplay-quarry",
  "foreplay-terrain",
  "image",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=4de6153)",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=cf93263)",
  "pollster",
  "serde_json",
  "wgpu",
@@ -3709,15 +3766,7 @@ dependencies = [
 [[package]]
 name = "matsynth"
 version = "0.1.0"
-source = "git+https://github.com/xirtus/Matsynth?rev=4de6153#4de615390cd1531ae87eb8783b5807f636b2a44e"
-dependencies = [
- "image",
-]
-
-[[package]]
-name = "matsynth"
-version = "0.1.0"
-source = "git+https://github.com/xirtus/Matsynth?rev=8582ab0#8582ab052a1de4f8f972ba2d635aefe83e709a4f"
+source = "git+https://github.com/xirtus/Matsynth?rev=910d241#910d241f09a1e1876f23e8c14463eb0b35b42606"
 dependencies = [
  "image",
 ]
@@ -3734,6 +3783,14 @@ dependencies = [
 name = "matsynth"
 version = "0.1.0"
 source = "git+https://github.com/xirtus/Matsynth?rev=b2a2a9a#b2a2a9aa176b3aae912707e0d222b3fd107bd945"
+dependencies = [
+ "image",
+]
+
+[[package]]
+name = "matsynth"
+version = "0.1.0"
+source = "git+https://github.com/xirtus/Matsynth?rev=cf93263#cf93263e8f9423701ff7804c2eaa4b4dab589a84"
 dependencies = [
  "image",
 ]
@@ -3923,7 +3980,7 @@ dependencies = [
 [[package]]
 name = "neptune"
 version = "0.4.0"
-source = "git+https://github.com/xirtus/neptune?rev=33c80a93#33c80a9366cd88e33b62c62a3fd1ad6d1bc89f75"
+source = "git+https://github.com/xirtus/neptune?rev=4f86433e#4f86433e5767872b8fb1d3bc70040b52150e4e57"
 dependencies = [
  "bevy_math",
  "bytemuck",

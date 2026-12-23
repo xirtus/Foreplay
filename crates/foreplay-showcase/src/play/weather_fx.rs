@@ -255,6 +255,10 @@ impl Alive {
             }
         }
 
+        if let Some((tel, whistle)) = g.train.as_mut().and_then(|t| t.sound(a.eye)) {
+            a.audio.mix.set_train(tel, whistle);
+        }
+
         // ---- cars: engines, tyres, crashes, ruts and skid marks
         a.wheel_marks.resize(g.garage.cars.len(), [Vec3::splat(f32::MAX); 4]);
         for i in 0..g.garage.cars.len() {
@@ -262,12 +266,14 @@ impl Alive {
             let d = car.pos.distance(a.eye);
             let driven = g.driving == Some(i);
             let ai = a.traffic.throttle_of(i);
-            let running = (driven || ai.is_some()) && !car.wrecked;
+            let running = (driven || ai.is_some()) && !car.wrecked && !car.ride().is_some_and(|r| r.bike().pedalled());
             let throttle = if driven { input.mv.y.max(0.0) } else { ai.unwrap_or(0.0) };
             let slip = car.wheels.iter().filter(|w| w.contact).map(|w| w.skid).fold(0.0, f32::max);
             let surf = car.wheels.iter().find(|w| w.contact).map_or(Surface::Asphalt, |w| w.surface);
             if (running || car.vel.length() > 1.0) && d < 160.0 {
                 let cyl = match car.archetype {
+                    // a two-wheeler hums with two at the most, but for the racer
+                    _ if car.ride().is_some() => 2,
                     foreplay_gameplay::VehicleArchetype::VanguardMuscle => 8,
                     foreplay_gameplay::VehicleArchetype::ApexGT => 6,
                     _ => 4,
@@ -296,7 +302,7 @@ impl Alive {
                 let s = step_surface(w.surface, wet_ground);
                 let last = a.wheel_marks[i][k];
                 let moved = w.contact_point.distance(last);
-                let skid = w.skid > 0.35;
+                let skid = car.tyres[k].mark > 0.35;
                 if moved > 0.22 && moved < 3.0 && (soft(s) || skid) {
                     let v = Vec2::new(car.vel.x, car.vel.z);
                     let depth = if soft(s) { if s == StepSurface::WetSand || s == StepSurface::Dirt { 0.05 } else { 0.035 } } else { 0.0 };

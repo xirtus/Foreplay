@@ -6,6 +6,7 @@
 
 use crate::chassis::Mid;
 use crate::damask::{self, Exhaust};
+use crate::damask_cabin;
 use crate::kit::{Bench, Car, Finish, Piece, boxed, laminated, toughened, turned};
 use crate::rig::Fix;
 use crate::shape::{Mesh, ease, path};
@@ -146,7 +147,7 @@ fn lamp_wall(y: f32) -> f32 { 0.128 + bow(y) }
 fn tray(y: f32, z: f32) -> f32 { 4.198 - 0.330 * (z - 0.652) - stern(y) }
 
 /// An outline with rounded corners, in even steps.
-fn ring(v: &[[f32; 2]], round: f32, step: f32) -> Vec<Vec2> {
+pub(crate) fn ring(v: &[[f32; 2]], round: f32, step: f32) -> Vec<Vec2> {
     let v: Vec<Vec2> = v.iter().map(|p| Vec2::from(*p)).collect();
     let n = v.len();
     let mut out: Vec<Vec2> = vec![];
@@ -166,7 +167,7 @@ fn ring(v: &[[f32; 2]], round: f32, step: f32) -> Vec<Vec2> {
 }
 
 /// Distance to the same outline, for cutting it out of a sheet.
-fn cut_of(v: &[[f32; 2]], round: f32) -> impl Fn(f32, f32) -> f32 {
+pub(crate) fn cut_of(v: &[[f32; 2]], round: f32) -> impl Fn(f32, f32) -> f32 {
     let v: Vec<Vec2> = v.iter().map(|p| Vec2::from(*p)).collect();
     let n = v.len();
     // drawn in by the radius first, because rounding grows it again
@@ -201,13 +202,13 @@ fn lift(half: Mesh, by: f32) -> Mesh {
 }
 
 /// Walls from a rim back to where `to` puts each of its points.
-fn walls(rim: &[Vec3], to: impl Fn(Vec3) -> Vec3) -> Mesh {
+pub(crate) fn walls(rim: &[Vec3], to: impl Fn(Vec3) -> Vec3) -> Mesh {
     let n = rim.len();
     Mesh::grid(5, n, |s, t| { let p = rim[(t * n as f32).round() as usize % n]; p.lerp(to(p), s) }).weld(1e-5)
 }
 
 /// A shallow pan let into the skin: walls and a floor.
-fn pan(rim: &[Vec3], to: impl Fn(Vec3) -> Vec3) -> Mesh {
+pub(crate) fn pan(rim: &[Vec3], to: impl Fn(Vec3) -> Vec3) -> Mesh {
     let n = rim.len();
     let floor: Vec<Vec3> = rim.iter().map(|p| to(*p)).collect();
     let mid = floor.iter().sum::<Vec3>() / n as f32;
@@ -289,7 +290,7 @@ fn panels(b: &mut Bench) {
         let rest = 0.050 * ease(0.560, 0.585, q.z) * ease(0.660, 0.640, q.z) * ease(1.72, 1.84, q.x) * ease(2.62, 2.50, q.x);
         Vec3::new(p.x - rest, p.y, p.z)
     }).hem(0.004, 0.012, |_| true), Finish::Leather, 2.0, 5.5, &soft);
-    b.sheet("door beam ~", beam(&[FORM.side(1.72, 0.47, -0.060), FORM.side(2.10, 0.47, -0.060), FORM.side(2.52, 0.47, -0.060)], 0.016, 0.040), Finish::Under, 2.0, 6.0, &hot());
+    b.sheet("door beam ~", beam(&[FORM.side(1.695, 0.47, -0.060), FORM.side(2.10, 0.47, -0.060), FORM.side(2.52, 0.47, -0.060)], 0.016, 0.040), Finish::Under, 2.0, 6.0, &hot());
     b.rides("door pull ~", Mesh::tube(&path(&[FORM.side(1.98, 0.700, -0.045), FORM.side(2.10, 0.715, -0.085), FORM.side(2.22, 0.700, -0.045)], 0.008), 0.009, 14), Finish::Black, 0.2, "door casing ~");
     // the little window one pays tolls through
     let toll = [[2.000, 0.820], [2.225, 0.940], [2.290, 0.952], [2.500, 0.952], [2.545, 0.934], [2.604, 0.820]];
@@ -512,10 +513,13 @@ fn make() -> (Vec<Piece>, Vec<Fix>) {
     let m = Mid { form: FORM, ends: [0.250, 4.020], ..damask::chassis() };
     damask::frame(&mut b, &m);
     damask::works(&mut b, &m, &Exhaust { silencer: [4.020, 0.352], tip: [[4.030, 0.440, 0.345], [4.140, 0.535, 0.338], [4.262, 0.585, 0.322]] });
-    damask::inside(&mut b, &m);
+    damask_cabin::inside(&mut b, &m);
     panels(&mut b);
     damask::joints(&mut b, &FORM, &[
         ("front lower fascia", "front bumper"), ("front lower fascia", "front valance"), ("rear lower fascia", "rear bumper"), ("rear lower fascia", "rear valance"),
     ]);
+    // the beam inside the door leans on both posts, so that a crash does not throw the door off
+    b.weld("door beam ~", "hinge post ~", 0.17, 0.05, 14.0);
+    b.weld("door beam ~", "lock post ~", 0.16, 0.05, 11.0);
     b.done()
 }
