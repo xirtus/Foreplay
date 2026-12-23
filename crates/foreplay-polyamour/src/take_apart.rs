@@ -5,7 +5,13 @@
 //!
 //! Stage one of the shared step that makes any [`BuildingModel`] demolishable: a shape that holds
 //! several separate parts glued into one mesh (a lattice girder of flanges and lacing bars, a roof
-//! of zinc sheets) becomes one piece per part. Rules: `docs/design/demolish-anything.md`.
+//! of zinc sheets) becomes one piece per part. Stage two, [`cut`], takes what is still too large
+//! for a real piece (a solid wall, a pier, a painted dome) apart into courses of blocks. Rules: `docs/design/demolish-anything.md`.
+
+mod masonry;
+
+pub(crate) use masonry::Shell;
+pub use masonry::{Block, Blocks, cut, is_closed};
 
 use crate::building_model::{BuildingModel, Stuff};
 use crate::building_pieces::PieceMesh;

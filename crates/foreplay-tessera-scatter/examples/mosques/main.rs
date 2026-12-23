@@ -17,33 +17,10 @@ mod render;
 
 use std::time::Instant;
 
-use foreplay_polyamour::building_model::Stuff;
 use foreplay_polyamour::landmark_set::landmark;
+use ground::{GLASS, material};
 use house::Scene;
 use render::{Options, Quality, Renderer, Res, Sun, View, look};
-
-/// Numbers used in `material.wgsl`.
-fn material(s: Stuff) -> u32 {
-    match s {
-        Stuff::Limestone | Stuff::Sandstone | Stuff::Travertine => 20,
-        Stuff::Marble => 33,
-        Stuff::Granite => 40,
-        Stuff::Plaster | Stuff::Stucco => 35,
-        Stuff::GlazedTile => 41,
-        Stuff::Gilt => 42,
-        Stuff::StainedGlass | Stuff::Glass => GLASS,
-        Stuff::Cloth => 44,
-        Stuff::Brick => 45,
-        Stuff::Lead => 8,
-        Stuff::Bronze => 9,
-        Stuff::WroughtIron | Stuff::CastIron => 7,
-        Stuff::Paving => ground::PAVING,
-        Stuff::Water => 22,
-        Stuff::Timber => 32,
-        _ => 13,
-    }
-}
-const GLASS: u32 = 43;
 
 struct Shot {
     name: &'static str,

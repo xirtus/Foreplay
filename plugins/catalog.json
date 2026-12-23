@@ -553,6 +553,76 @@
     "notes": "The old destruction_cloth_crush module was folded into chaos_fracture.rs on 2026-12-21; foreplay_physics::destruction_cloth_crush stays as a re-export."
   },
   {
+    "id": "dromedary",
+    "name": "Dromedary camels",
+    "category": "character",
+    "summary": "Camels grown from their anatomy: rib cage, hump, sweeping neck and long legs in one skin, any moment of the pacing walk, four coats, with saddle cloth, packs, halter and lead rope.",
+    "status": "experimental",
+    "crate": "foreplay-polyamour",
+    "paths": [
+      "crates/foreplay-polyamour/src/dromedary.rs"
+    ],
+    "entry": [
+      "dromedary::camel",
+      "dromedary::CamelSpec",
+      "dromedary::rope"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "polyamour"
+    ],
+    "tags": [
+      "sandbox",
+      "animal",
+      "desert"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/design/dunes.md"
+    ],
+    "repo": "",
+    "notes": "Seen in: cargo run --release -p foreplay-sand --features app --example dune_sea -- --view caravan --out out"
+  },
+  {
+    "id": "dunes",
+    "name": "Dunes and dust storms",
+    "category": "terrain",
+    "summary": "Dry sand in the wind: sand seas with star dunes and no flat floor, knife-edge crests that footprints break, dunes that walk, slip and erode with every grain accounted for, ripples grown from hopping grains, drifts round tents and walls, sand streaming off crests, a dusty desert sky, and a storm wall that is a real 3D flow of heavy dusty air.",
+    "status": "experimental",
+    "crate": "foreplay-sand",
+    "paths": [
+      "crates/foreplay-sand/src/dunes",
+      "crates/foreplay-sand/examples/dune_sea"
+    ],
+    "entry": [
+      "dunes::Dunes",
+      "dunes::Sea",
+      "dunes::Edge",
+      "dunes::ripples::Ripples",
+      "dunes::render::Desert",
+      "dunes::render::StormSpec"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "foreplay-sand"
+    ],
+    "tags": [
+      "sandbox",
+      "terrain",
+      "sand",
+      "weather",
+      "wind"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/design/dunes.md"
+    ],
+    "repo": "",
+    "notes": "Run: cargo run --release -p foreplay-sand --features app --example dune_sea -- --view all --out out. Tests: cargo test --release -p foreplay-sand --features render --lib dunes."
+  },
+  {
     "id": "editor",
     "name": "Foreplay editor",
     "category": "tools",
@@ -1219,9 +1289,9 @@
   },
   {
     "id": "homestead",
-    "name": "Homestead (whole suburban houses, inside and out)",
+    "name": "Homestead (whole American houses and shops, inside and out)",
     "category": "world",
-    "summary": "Suburban houses grown from a short brief: colonial or ranch plans with a garage, or a Queen Anne Victorian with corner tower, wraparound porch, patterned slates and fireplaces; furnished rooms, turned stairs with a scroll handrail, kitchens, brick in Flemish bond with wedge-brick arches or lapped boards, chimneys, porches, sloping gardens. The plan is a Hometown building, so rooms can be edited and walls smashed. Every board, brick and chair leg is one closed solid with its own Matsynth material, seed and owner.",
+    "summary": "Suburban houses grown from a short brief: colonial or ranch plans with a garage, or a Queen Anne Victorian with corner tower, wraparound porch, patterned slates and fireplaces, or an 1890s main street shop (hardware, drugs, groceries, dry goods, books) with show windows, tin ceiling, stocked shelves, hand-lettered signs and a flat above; furnished rooms, turned stairs with a scroll handrail, kitchens, hand-laid brick in Flemish bond with wedge-brick arches or lapped boards, chimneys, porches, sloping gardens. The plan is a Hometown building, so rooms can be edited and walls smashed. Every board, brick and chair leg is one closed solid with its own Matsynth material, seed and owner.",
     "status": "experimental",
     "crate": "foreplay-homestead",
     "paths": [
@@ -1230,6 +1300,8 @@
     "entry": [
       "HouseBrief",
       "house",
+      "HouseForm::Shop",
+      "mainstreet::Trade",
       "dress",
       "HouseMesh",
       "breakable",
@@ -1246,7 +1318,9 @@
       "buildings",
       "procedural",
       "interiors",
-      "furniture"
+      "furniture",
+      "shops",
+      "main street"
     ],
     "license": "MPL-2.0",
     "docs": [
@@ -1853,7 +1927,7 @@
     "id": "old-flame",
     "name": "Old Flame (fire, smoke, dust, explosions and hot steel)",
     "category": "vfx",
-    "summary": "Moving gas on the graphics card: petrol explosions, pool fires, fire breath and the dust of falling buildings, all from one solver in which heat swells the air, fuel needs oxygen to burn and dust weighs. Blasts tell when and how hard their pressure wave hits a piece. Steel members heat by the European fire rules, and steel frames bend, buckle, tear and drip. It feels the shared wind and adds to it: gusts bend the flames, a tornado makes a fire whirl.",
+    "summary": "Moving gas on the graphics card: petrol explosions, pool fires, fire breath and the dust of falling buildings, all from one solver in which heat swells the air, fuel needs oxygen to burn and dust weighs. Blasts tell when and how hard their pressure wave hits a piece. Steel members heat by the European fire rules, and steel frames bend, buckle, tear and drip. It feels the shared wind and adds to it: gusts bend the flames, a tornado makes a fire whirl. A scene shows one coming down out of a storm cloud onto the Eiffel Tower, which glows, bends and drips, while its burning paint gives off black smoke and flakes of ash.",
     "status": "experimental",
     "crate": "foreplay-flame",
     "paths": [
@@ -1863,10 +1937,13 @@
       "Gas",
       "Source",
       "Puff",
+      "Flakes",
       "Blast",
       "Breath",
       "Member",
-      "Frame"
+      "Frame",
+      "Eiffel",
+      "Iron"
     ],
     "used_by": [],
     "controls": {},
@@ -2139,7 +2216,7 @@
     "id": "polyamour",
     "name": "Polymour procedural modelling",
     "category": "tools",
-    "summary": "Houdini-class procedural geometry in our own Rust: a cached SOP graph (SopDag) with typed attributes, operator manifests, CookTrace and node info, bevel/extrude/bridge/fill/subdivide, remesh and quad remesh, SDF/VDB morphology and adaptive meshing, Voronoi and material fracture with constraint graphs, Vellum-style cloth/hair authoring, typed .fhda recipe interfaces, UV seams and UDIM layout. Half-edge mesh core shared with the Polymour 3D suite.",
+    "summary": "Houdini-class procedural geometry in our own Rust: a cached SOP graph (SopDag) with typed attributes, operator manifests, CookTrace and node info, bevel/extrude/bridge/fill/subdivide, remesh and quad remesh, SDF/VDB morphology and adaptive meshing, Voronoi and material fracture with constraint graphs, Vellum-style cloth/hair authoring, typed .fhda recipe interfaces, UV seams and UDIM layout; hand-laid brick walls with sunken mortar (brickwork) and hand-lettered 1890s signs (signwriting). Half-edge mesh core shared with the Polymour 3D suite.",
     "status": "shipping",
     "crate": "foreplay-polyamour",
     "paths": [
@@ -2153,7 +2230,9 @@
       "FractureSet",
       "ConstraintGraph",
       "FhdaInterface",
-      "RemeshSpec"
+      "RemeshSpec",
+      "Brickwork",
+      "Lettering"
     ],
     "used_by": [],
     "controls": {},
@@ -2315,6 +2394,38 @@
     "docs": [],
     "repo": "",
     "notes": ""
+  },
+  {
+    "id": "robe",
+    "name": "Cloak and head cloth",
+    "category": "physics",
+    "summary": "Loose clothes that hang by themselves on any posed body: a wide cloak and a square head cloth held by a cord fall, slide, fold and lean with the wind.",
+    "status": "experimental",
+    "crate": "foreplay-persona",
+    "paths": [
+      "crates/foreplay-persona/src/robe.rs"
+    ],
+    "entry": [
+      "robe::dress",
+      "robe::Dress"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "persona-people"
+    ],
+    "tags": [
+      "sandbox",
+      "cloth",
+      "clothes",
+      "desert"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/design/dunes.md"
+    ],
+    "repo": "",
+    "notes": "Seen in: cargo run --release -p foreplay-sand --features app --example dune_sea -- --view people,edge --out out"
   },
   {
     "id": "rockforge",
@@ -2879,7 +2990,7 @@
     "id": "tryst",
     "name": "Tryst: one frame for all graphics",
     "category": "rendering",
-    "summary": "The one frame every graphics system draws into: one camera (reversed depth, previous matrix for motion), one sun and sky, the shared gust field, one weather, as a Rust struct and a WGSL block, with adapters that hand Tessera and Iguazu their own types filled from the same numbers. Fernbank is the first user (its graphics settings, P in the game, choose the waterfall and the forest floor). Also draws waterfalls: white water that breaks into clumps, long strands, or a smooth clear pour, with lacy foam where they land (falls::FallsRenderer).",
+    "summary": "The one frame every graphics system draws into: one camera (reversed depth, previous matrix for motion), one sun and sky, the shared gust field, one weather, as a Rust struct and a WGSL block, with adapters that hand Tessera and Iguazu their own types filled from the same numbers. Fernbank is the first user (its graphics settings, P in the game, choose the waterfall and the forest floor). Also draws waterfalls: white water that breaks into clumps, long strands, or a smooth clear pour, with lacy foam where they land, and loose drops that are little lenses (falls::FallsRenderer). A skyline test finds what stands hidden behind hills before it is drawn (skyline::Skyline).",
     "status": "experimental",
     "crate": "foreplay-tryst",
     "paths": [
@@ -2894,7 +3005,8 @@
       "View",
       "FrameUniform",
       "FRAME_WGSL",
-      "falls::FallsRenderer"
+      "falls::FallsRenderer",
+      "skyline::Skyline"
     ],
     "used_by": [
       "fernbank-island"
@@ -2902,8 +3014,9 @@
     "controls": {
       "--set": "the same from the command line, for example --set falls=clumps,spray=heavy,floor=full,bright-woods=on,corner-shade=off,fine-shadows=off",
       "FALLS_DRY": "1 leaves the water out of Fernbank's falls, to look at the rock behind it",
+      "FP_SKYLINE": "1 skips plants, trees and props that hills hide from the eye (off until timed on a real graphics card; FP_TRYST_LOG=1 prints what it hid)",
       "FP_TRYST": "older switch, a list of iguazu (falls=clumps), tessera (floor=full, bright-woods=on), or all",
-      "P": "Fernbank's graphics settings: waterfall (clear, clumps, long strands, pouring), spray, forest floor, brighter woods, corner shading, fine shadows; arrow keys change them and they are kept for next time"
+      "P": "Fernbank's graphics settings: waterfall (glassy, clear, clumps, long strands, pouring), spray, forest floor, brighter woods, corner shading, fine shadows; arrow keys change them and they are kept for next time"
     },
     "depends": [
       "iguazu",
