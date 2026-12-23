@@ -697,7 +697,8 @@
       "living::World",
       "living::street::Driver",
       "living::love::Close",
-      "living::estate::Estate"
+      "living::estate::Estate",
+      "living::player::Do"
     ],
     "used_by": [
       "crates/foreplay-showcase/src/play/combat/enemies.rs"
@@ -726,7 +727,7 @@
       "crates/foreplay-eris/README.md"
     ],
     "repo": "",
-    "notes": "Enemies in the sandbox: Eris decides (Cast::order), avatar-locomotion's Pilot finds the way, the Oxide body moves; Cast::thought says why. See one do it: cargo run --release -p foreplay-showcase --example raider_stills -- OUT roof|wall|shot|pool. Town log: cargo run --release -p foreplay-eris --bin eris -- --days 90. Who finds whom: --example love; World::closeness says how two people are close, for animation. Browser pages (first life, town map): scripts/eris_page.sh. Units: metres and seconds."
+    "notes": "Enemies in the sandbox: Eris decides (Cast::order), avatar-locomotion's Pilot finds the way, the Oxide body moves; Cast::thought says why. See one do it: cargo run --release -p foreplay-showcase --example raider_stills -- OUT roof|wall|shot|pool. Town log: cargo run --release -p foreplay-eris --bin eris -- --days 90. The player as one more person: World::join, choices, choose. Who finds whom: --example love; World::closeness says how two people are close, for animation. Browser pages (first life, town map): scripts/eris_page.sh. Units: metres and seconds."
   },
   {
     "id": "export",
@@ -2395,7 +2396,7 @@
       "crates/foreplay-rail/README.md"
     ],
     "repo": "",
-    "notes": "The steam train and the subway are built on this. In the game: suprasurfer_island --level trail-island --spawn station (or train, footplate). Tests: cargo test -p foreplay-rail."
+    "notes": "The steam train and the subway are built on this. In the game: suprasurfer_island --level trail-island --spawn station (or train, dining, sleeping, footplate). Tests: cargo test -p foreplay-rail."
   },
   {
     "id": "raindrops",

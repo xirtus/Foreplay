@@ -128,6 +128,9 @@ pub enum What {
     Graduated,
     /// Gave up on finding work here.
     LeftTown,
+    Quit,
+    /// Said not now to somebody they love.
+    NotYet,
 }
 
 impl What {
@@ -183,6 +186,7 @@ impl What {
             FellInLove => (0.4, 0.0),
             TurnedDown => (-0.1, -0.6),
             Dating | FirstKiss => (0.8, 0.8),
+            NotYet => (0.0, -0.4),
             StoodUp => (-0.6, -0.1),
             Argued => (-0.4, -0.4),
             MadeUp => (0.5, 0.5),
@@ -215,7 +219,7 @@ impl What {
             | Starved | StoleLetGo | DroveOff => 2.0,
             FirstKiss | Inherited | GrewUp | Expecting | MadeUp | Argued | StoodUp => 2.0,
             FellInLove | TurnedDown | Dating | MovedIn | Buried => 3.0,
-            RentRaised | BoughtToLet | CameToStudy | Graduated | LeftTown => 2.0,
+            RentRaised | BoughtToLet | CameToStudy | Graduated | LeftTown | Quit | NotYet => 2.0,
             Foreclosed | WentUnder | BoughtHouse => 5.0,
             BrokeUp | Married | ChildBorn | Adopted => 5.0,
             Hired | TookIn | Gave | Lent | RentCovered | FellOut | MadePeace | HitAnimal
