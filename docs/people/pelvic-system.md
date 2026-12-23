@@ -53,10 +53,10 @@ PelvicSliceSummary)`:
 Additional control-topology groups after the six common groups: `pelvic_anal_canal_wall` (+6, both sexes); female-only `pelvic_clitoris_glans` (+7), `pelvic_clitoris_hood` (+8), `pelvic_labia_majora_l/_r` (+9/+10), `pelvic_labia_minora_l/_r` (+11/+12), `pelvic_vestibular_bulb_l/_r` (+13/+14); male-only `pelvic_shaft_01..05` (+7..+11), `pelvic_glans` (+12), `pelvic_foreskin` (+13), `pelvic_scrotum` (+14), `pelvic_testis_l/_r` (+15/+16).
 
 Counts (default 1.75 m asset): base 1,096 tets / 599 tet verts / 1,368 skin
-verts / 17 tissue groups → female **1,648 tets, 843 tet verts, 1,440 skin
-verts, 32 groups**; male **2,032 tets, 1,011 tet verts, 1,400 skin verts, 34
-groups** (incl. the male shaft + foreskin + scrotum/testis control topology). New data: female 1,344 tets / 608 tet verts / 72 skin verts / 112
-skin tris / 368 fibre points; male 936 / 412 / 32 / 48 / 192.
+verts / 17 tissue groups → female **2,536 tets, 1,255 tet verts, 1,440 skin
+verts, 36 groups**; male **2,128 tets, 1,059 tet verts, 1,400 skin verts, 38
+groups** (incl. the male shaft + foreskin + scrotum/testis control topology). New data: female 1,440 tets / 656 tet verts / 72 skin verts / 112
+skin tris / 416 fibre points; male 1,032 / 460 / 32 / 48 / 240.
 
 Group table additions (after the six common groups below):
 `pelvic_anal_canal_wall` (+6, both sexes); male-only `pelvic_shaft_01..05`
@@ -82,6 +82,7 @@ Appended `tissue_group_names` (ids = old group count + index):
 | +13 | pelvic_foreskin | male only: 4-station × 8-sector hollow ring tet sleeve around the distal shaft/glans, circumferential fibre guides |
 | +7..+14 | female-only | clitoris glans (3×6 tube), clitoris hood (4×8 ring, guides), labia majora L/R (4×6 sleeves), labia minora L/R (4×6, guides), vestibular bulbs L/R (3×6) |
 | +14..+16 | male-only | pelvic_scrotum (4×8 ring, guides), pelvic_testis_l, pelvic_testis_r (3×6 tubes) |
+| female +15..+18 / male +17..+20 | both sexes | anus quadrant + pull control ring: `pelvic_anus_quadrant_ant`, `_right`, `_post`, `_left` (3×8 ring around the anal rim, 96 tets/48 verts, 24 circumferential fibre runs/48 points; quadrants by sector 0-1/2-3/4-5/6-7) |
 
 These are **solver activation groups** (per-tet group ids), not yet canonical
 `MuscleGroup` lofts: no distinct muscle-vertex triangles, `Attachment`s,
@@ -330,8 +331,24 @@ New GPU gate `male_scrotum_wall_contracts_under_its_own_group_activation`
 tet deformation; below the 5 % canal/anal level, reported honestly.
 Canal gate after the new female guides: ratios
 [0.8905,0.8695,0.8397,0.8083,0.8524] → **19.17 %**; anal unchanged 18.71 %;
-foreskin 4.74 %; skin gate max 9.39 mm, mean 1.889 mm, introitus ratio
-0.8916 (−10.84 %).
+foreskin 4.74 %; skin gate max 9.39 mm, mean 1.895 mm, introitus ratio
+0.8890 (−11.10 %).
+
+### Anus quadrant + pull ring (this pass)
+
+Both sexes get a 3-station × 8-sector ring around the anal rim (96 tets /
+48 verts, 24 circumferential guide runs / 48 points), with tets split by
+sector into four named groups: `pelvic_anus_quadrant_ant`,
+`pelvic_anus_quadrant_right`, `pelvic_anus_quadrant_post`,
+`pelvic_anus_quadrant_left`. New GPU gate
+`anus_quadrant_ring_contracts_when_all_four_quadrants_activate`: activating
+all four quadrant groups for 60×1/60 s gives mean radial 0.02438→0.02396 m,
+ratio **0.9826 (−1.74 %)**; threshold <0.99. This is a real VBD deformation
+but small because each of the four small quadrant groups gets 4 hard bridge
+coverage anchors (16 of 48 verts) — honest limitation. Counts after this
+pass: female 1,440 tets / 656 tet verts / 36 groups; male 1,032 / 460 / 38.
+Canal gate stays 19.17 %; anal 18.71 %; foreskin 4.74 %; scrotum 4.57 %;
+skin max 9.39 mm / mean 1.895 mm / introitus ratio 0.8890.
 
 ## Gates
 
@@ -349,12 +366,13 @@ foreskin 4.74 %; skin gate max 9.39 mm, mean 1.889 mm, introitus ratio
 | GPU: activation contracts the male foreskin ring | **pass** — mean radial −3.27 %, best ring −4.74 % at 60 frames (`pelvic_opening_gate.rs` foreskin test; gate threshold best ring <0.97) |
 | GPU: activation contracts the male scrotum ring (new) | **pass** — mean radial −4.57 % at 60 frames, threshold <0.96 (`pelvic_opening_gate.rs` scrotum test) |
 | canonical MuscleGroup rows mapped to solver tet groups | **pass for 4 female rows** (`pelvic_muscle_solver_activation_map`); male rows unmapped (no male sleeve tet group) |
-| GPU: foreplay-people external pelvic layer follows solved tets | **pass** — 19,481 verts; 11,507 in new tets; latest max 9.39 mm, mean 1.889 mm; introitus mean |x| ratio 0.8916 (−10.84 %) (`pelvic_skin_coupling_gate` test) |
+| GPU: foreplay-people external pelvic layer follows solved tets | **pass** — 19,481 verts; 11,507 in new tets; latest max 9.39 mm, mean 1.895 mm; introitus mean |x| ratio 0.8890 (−11.10 %) (`pelvic_skin_coupling_gate` test) |
 | default behavior unchanged (opt-in coupling) | pass — no default asset/API changes; `person.anatomy` replaced only when the caller does it |
 | product API: `PelvicSkinCoupling::corrected_mesh` end-to-end | pass (same gate test; equals corrected_layer, normals unit) |
 | shaft driver: root anchored, finite, positive volumes, no glans flip | pass (CPU test; max bend 1 rad) |
 | canonical pelvic MuscleGroup lofts/attachments/pins (4 pairs) | **pass** (see section above; metadata only, solver still tet groups) |
-| erectile bodies, foreskin, scrotum/testicular lobes, clitoris/hood, labia, anus quadrants | **not implemented** (anal canal group is dynamic; no named quadrant tet groups yet) |
+| named structures: foreskin, scrotum/testis, clitoris/hood, labia, vestibular bulbs | **pass** tet-volume groups (foreskin + scrotum have dynamic gates) |
+| anus quadrant/pull control ring | **pass** — 4 groups per sex; new GPU gate: all four activated → mean radial ratio **0.9826 (−1.74%)**, threshold <0.99 |
 | external skin fusion with the fixed foreplay-people vulva/penis (mesh-level topology cut, introitus continuity) | **not implemented** — coupling is by per-vertex tet correction only (this pass) |
 | performance | not benchmarked yet; GPU probe run ≈ seconds, asset validation build 0.15 s in debug test |
 

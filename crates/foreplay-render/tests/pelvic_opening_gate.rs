@@ -347,3 +347,102 @@ fn male_scrotum_wall_contracts_under_its_own_group_activation() {
     eprintln!("scrotum mean radial: {rest:.5} -> {r1:.5} (ratio {ratio:.4})");
     assert!(ratio < 0.96, "scrotum contraction too small: ratio {ratio}");
 }
+
+#[test]
+fn anus_quadrant_ring_contracts_when_all_four_quadrants_activate() {
+    use foreplay_anatomy::pelvic_system::pelvic_group_named;
+    let instance = wgpu::Instance::default();
+    let adapter = match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+        apply_limit_buckets: false,
+    })) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("skipping anus-quadrant gate: no wgpu adapter ({e:?})");
+            return;
+        }
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("pelvic anus quadrant gate"),
+        required_features: wgpu::Features::empty(),
+        required_limits: wgpu::Limits::default(),
+        memory_hints: wgpu::MemoryHints::Performance,
+        trace: wgpu::Trace::default(),
+        experimental_features: wgpu::ExperimentalFeatures::disabled(),
+    }))
+    .expect("device");
+    let base = generate_anatomy(&AnatomyDna::default()).unwrap();
+    let (asset, _summary) = with_pelvic_system(&base, PelvicSex::Female).unwrap();
+    let qnames = [
+        "pelvic_anus_quadrant_ant",
+        "pelvic_anus_quadrant_right",
+        "pelvic_anus_quadrant_post",
+        "pelvic_anus_quadrant_left",
+    ];
+    let qg: Vec<u32> = qnames
+        .iter()
+        .map(|n| pelvic_group_named(&asset, n).expect("anus quadrant group"))
+        .collect();
+    let tets = asset.tetrahedra();
+    let groups = asset.tet_groups();
+    let mut vids: Vec<u32> = (0..tets.len())
+        .filter(|&i| qg.contains(&groups[i]))
+        .flat_map(|i| tets[i].iter().copied())
+        .collect();
+    vids.sort_unstable();
+    vids.dedup();
+    assert!(vids.len() > 30);
+    let group_count = asset.tissue_group_names().len();
+    let mut genny = GennyCharacter::with_config(&device, asset, &GennyConfig::pelvic()).unwrap();
+    genny.settle(&device, &queue, 1.0).unwrap();
+    let cage = genny.read_cage(&device, &queue).unwrap();
+    let radial = |pos: &[[f32; 3]]| -> f32 {
+        let mut c = [0.0f32; 3];
+        for &v in &vids {
+            for a in 0..3 {
+                c[a] += pos[v as usize][a];
+            }
+        }
+        for a in 0..3 {
+            c[a] /= vids.len() as f32;
+        }
+        let mut s = 0.0f32;
+        for &v in &vids {
+            let d = [
+                pos[v as usize][0] - c[0],
+                pos[v as usize][1] - c[1],
+                pos[v as usize][2] - c[2],
+            ];
+            s += (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        }
+        s / vids.len() as f32
+    };
+    let rest = radial(&cage);
+    let mut act = vec![0.0f32; group_count];
+    for &g in &qg {
+        act[g as usize] = 1.0;
+    }
+    for _ in 0..60 {
+        genny
+            .step(
+                &device,
+                &queue,
+                &foreplay_anatomy::pose::PoseSpec::rest(),
+                &act,
+                1.0 / 60.0,
+            )
+            .unwrap();
+    }
+    let after = genny.read_cage(&device, &queue).unwrap();
+    let ratio = radial(&after) / rest;
+    eprintln!(
+        "anus quadrant mean radial: {rest:.5} -> {:.5} (ratio {ratio:.4})",
+        radial(&after)
+    );
+    assert!(
+        ratio < 0.99,
+        "anus quadrant contraction too small: ratio {ratio}"
+    );
+}

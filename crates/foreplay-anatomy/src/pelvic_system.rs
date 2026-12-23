@@ -83,6 +83,16 @@ pub const FEMALE_EXTRA_SUFFIXES: &[&str] = &[
 /// the bilateral testicular lobes.
 pub const MALE_EXTRA_SUFFIXES: &[&str] = &["pelvic_scrotum", "pelvic_testis_l", "pelvic_testis_r"];
 
+/// Four anus-pull quadrant control groups (both sexes), appended after the
+/// sex-specific extras. Tets are grouped by sector: 0-1 anterior, 2-3 right,
+/// 4-5 posterior, 6-7 left (rest-ring order).
+pub const ANUS_QUADRANT_SUFFIXES: &[&str] = &[
+    "pelvic_anus_quadrant_ant",
+    "pelvic_anus_quadrant_right",
+    "pelvic_anus_quadrant_post",
+    "pelvic_anus_quadrant_left",
+];
+
 /// Counts of what an optional pelvic slice added.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PelvicSliceSummary {
@@ -527,6 +537,32 @@ pub fn with_pelvic_system(
         true,
     );
 
+    // Anus quadrant + pull control ring (both sexes): a thicker short sleeve
+    // around the anal rim, its tets assigned to four quadrant groups by sector.
+    let aqb = base
+        + GROUP_SUFFIXES.len() as u32
+        + match sex {
+            PelvicSex::Female => FEMALE_EXTRA_SUFFIXES.len() as u32,
+            PelvicSex::Male => (MALE_SHAFT_SUFFIXES.len() + MALE_EXTRA_SUFFIXES.len()) as u32,
+        };
+    let aq0 = [an0[0], an0[1], an0[2]];
+    let aq1 = [
+        an0[0] + (an1[0] - an0[0]) * 0.30,
+        an0[1] + (an1[1] - an0[1]) * 0.30,
+        an0[2] + (an1[2] - an0[2]) * 0.30,
+    ];
+    b.tube(
+        aq0,
+        aq1,
+        (0.0115 * h, 0.0110 * h),
+        (0.0145 * h, 0.0140 * h),
+        3,
+        8,
+        &|_k, j| aqb + (j / 2) as u32,
+        false,
+        true,
+    );
+
     // Male shaft control chain: one 8-sector hollow tube with 6 stations,
     // split into five shaft-segment groups (root -> distal) + a glans group.
     // This is the first "control topology" structure; it is not yet a
@@ -645,6 +681,9 @@ pub fn with_pelvic_system(
                 arrays.tissue_group_names.push(pack_fixed_name(suffix));
             }
         }
+    }
+    for suffix in ANUS_QUADRANT_SUFFIXES {
+        arrays.tissue_group_names.push(pack_fixed_name(suffix));
     }
     let _ = t0;
 
