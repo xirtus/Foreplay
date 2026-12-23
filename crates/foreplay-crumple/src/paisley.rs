@@ -27,11 +27,11 @@ fn c(x: f32, y: f32, z: f32) -> Vec3 { FORM.c(x, y, z) }
 fn r(p: Vec3) -> Vec3 { FORM.r(p) }
 
 fn sweep(y: f32) -> f32 {
-    // the two nostrils stand forward, a cleft between them, the lamps well behind
-    0.115 * ease(0.440, 0.560, y) + 0.115 * ease(0.62, 0.90, y).powi(2) + 0.022 * ease(0.050, 0.010, y) + 0.030 * (y / 0.45).powi(2).min(1.0)
+    // a rounded prow between the nostrils, which lie back to the lamps; then the corner
+    glide(&[[0.0, -0.014], [0.035, -0.008], [0.075, 0.010], [0.30, 0.044], [0.50, 0.088], [0.60, 0.118], [0.70, 0.142], [0.80, 0.188], [0.90, 0.285]], y)
 }
 fn nose(y: f32, z: f32) -> f32 {
-    let mid = glide(&[[0.17, 0.420], [0.22, 0.300], [0.27, 0.215], [0.33, 0.130], [0.40, 0.066], [0.47, 0.022], [0.55, 0.002], [0.62, 0.000], [0.68, 0.014], [0.715, 0.040], [0.745, 0.095], [0.780, 0.22], [0.82, 0.45]], z);
+    let mid = glide(&[[0.17, 0.420], [0.22, 0.300], [0.27, 0.215], [0.33, 0.130], [0.40, 0.066], [0.47, 0.022], [0.55, 0.002], [0.62, 0.000], [0.68, 0.014], [0.715, 0.040], [0.745, 0.095], [0.775, 0.185], [0.810, 0.280], [0.860, 0.400], [0.950, 0.600]], z);
     let low = ease(0.44, 0.34, z);
     mid + sweep(y) * (1.0 - 0.45 * low) + 0.05 * low * (y / 0.9).powi(4)
 }
@@ -138,12 +138,17 @@ fn cut() -> Cut {
     }
 }
 
+const NOSTRIL: [[f32; 2]; 15] = [
+    [0.066, 0.520], [0.076, 0.500], [0.098, 0.490], [0.270, 0.496], [0.380, 0.506], [0.440, 0.522], [0.486, 0.548], [0.516, 0.582], [0.530, 0.622], [0.526, 0.660], [0.508, 0.684], [0.478, 0.694], [0.098, 0.702],
+    [0.076, 0.694], [0.066, 0.674],
+];
+
 fn face(b: &mut Bench, nose: &Mesh) {
     let steel = mild();
-    let nostril = |p: Vec3| { let q = r(p); poly(q.y, q.z, &[[0.070, 0.500], [0.400, 0.505], [0.428, 0.660], [0.390, 0.684], [0.070, 0.690]], 0.030) };
-    let eye = |p: Vec3| { let q = r(p); Vec2::new(q.y - 0.655, q.z - 0.610).length() - 0.104 };
-    let turn = |p: Vec3| { let q = r(p); square(q.y, q.z, [0.565, 0.390], [0.700, 0.446], 0.012) };
-    let vent = |p: Vec3| { let q = r(p); square(q.y, q.z, [-0.36, 0.392], [0.36, 0.428], 0.014) };
+    let nostril = |p: Vec3| { let q = r(p); poly(q.y, q.z, &NOSTRIL, 0.006) };
+    let eye = |p: Vec3| { let q = r(p); square(q.y, q.z, [0.592, 0.512], [0.786, 0.706], 0.066) };
+    let turn = |p: Vec3| { let q = r(p); square(q.y, q.z, [0.600, 0.396], [0.742, 0.454], 0.012) };
+    let vent = |p: Vec3| { let q = r(p); square(q.y, q.z - 0.020 * (q.y - 0.09), [0.090, 0.398], [0.470, 0.428], 0.012) };
     // a soft nose painted with the car, bumper and all
     b.stage = 8;
     let soft = plastic();
@@ -155,28 +160,28 @@ fn face(b: &mut Bench, nose: &Mesh) {
     b.rides("nostril lip ~", bead(&hole, 0.0040, 0.0040, true), Finish::Chrome, 0.2, "front bumper cover");
     // black mesh in the depth of each
     let deep = 0.118;
-    b.sheet("grille ~", Mesh::grid(10, 24, |s, t| c(deep + 0.018 + sweep(0.25), 0.072 + 0.345 * t, 0.500 + 0.185 * s)), Finish::Black, 2.0, 0.5, &soft);
+    b.sheet("grille ~", Mesh::grid(10, 24, |s, t| { let y = 0.078 + 0.420 * t; c(deep + 0.018 + sweep(y), y, 0.502 + 0.190 * s) }), Finish::Black, 2.0, 0.5, &soft);
     let mut comb = Mesh::default();
     let cell = 0.0110f32;
-    for i in 0..18 {
+    for i in 0..23 {
         for j in 0..11 {
             let m = [0.090 + i as f32 * cell * 1.732 + if j % 2 == 0 { 0.0 } else { cell * 0.866 }, 0.514 + j as f32 * cell * 1.5];
-            if m[0] > 0.400 { continue; }
-            let ring: Vec<Vec3> = (0..=6).map(|k| { let a = (k as f32 + 0.5) / 6.0 * TAU; c(deep + sweep(0.25), m[0] + cell * 0.95 * a.cos(), m[1] + cell * 0.95 * a.sin()) }).collect();
+            if poly(m[0], m[1], &NOSTRIL, 0.006) > -0.020 { continue; }
+            let ring: Vec<Vec3> = (0..=6).map(|k| { let a = (k as f32 + 0.5) / 6.0 * TAU; c(deep + sweep(m[0]), m[0] + cell * 0.95 * a.cos(), m[1] + cell * 0.95 * a.sin()) }).collect();
             comb.add(&bead(&ring, 0.0010, 0.0010, false));
         }
     }
     b.rides("grille comb ~", comb, Finish::Black, 0.4, "grille ~");
     let hole = rim_of(&nose.keep(eye), 200);
     let p = hole.iter().sum::<Vec3>() / 200.0;
-    b.rides("lamp bucket ~", funnel(&hole, p, [0.10, 0.10], Vec3::NEG_Z, 0.004, 0.050), Finish::Chrome, 0.3, "front bumper cover");
+    b.rides("lamp bucket ~", funnel(&hole, p, [0.10, 0.10], Vec3::NEG_Z, 0.004, 0.050), Finish::Black, 0.3, "front bumper cover");
     round_lamp(b, "headlamp", Vec3::new(p.x, p.y, p.z - 0.024), Vec3::new(0.08, 0.03, 1.0).normalize(), 0.086, Finish::Chrome, "front bumper cover");
     let lens = nose.keep(turn);
     b.rides("turn lamp ~", lens.clone().map(|p| p - Vec3::Z * (0.010 + 0.0015 * ((p.y * 420.0).sin() * 0.5 + 0.5))).hem(0.002, 0.012, |_| true), Finish::Amber, 0.2, "front bumper cover");
     b.rides("turn lamp frame ~", bead(&rim_of(&lens, 160), 0.0035, 0.0035, true), Finish::Chrome, 0.1, "front bumper cover");
     b.rides("chin intake", nose.keep(|p| vent(p) - 0.002).both().offset(-0.030), Finish::Black, 0.3, "front bumper cover");
     b.sheet("front bumper bar", beam(&[c(0.330, -0.66, 0.455), c(0.215, -0.40, 0.455), c(0.180, 0.0, 0.455), c(0.215, 0.40, 0.455), c(0.330, 0.66, 0.455)], 0.018, 0.036), Finish::Under, 2.4, 10.0, &hot());
-    b.rides("front plate", boxed(FORM.front(0.0, 0.415, 0.022), [0.152, 0.076, 0.0015], 0.001), Finish::White, 0.3, "front bumper cover");
+    b.rides("front plate", boxed(FORM.front(0.0, 0.330, 0.022), [0.152, 0.076, 0.0015], 0.001), Finish::White, 0.3, "front bumper cover");
     b.sheet("radiator cover", Mesh::grid(20, 70, |s, t| {
         let y = 0.66 * (2.0 * t - 1.0);
         let x = 0.165 + sweep(y.abs());
@@ -279,7 +284,7 @@ fn wheels(b: &mut Bench) {
 fn cabin_parts(b: &mut Bench, k: &Cut) {
     let axis = Vec3::new(0.0, 0.36, -0.93).normalize();
     k.furnish(b, &Cabin {
-        seat: [2.220, 0.365, 0.430],
+        seat: [2.220, 0.365, 0.378],
         bucket: Bucket { front: Vec3::ZERO, wide: 0.258, tall: 0.500, lean: 0.215, sewn: Sewn::Across, rest: Rest::Whole, hug: 0.034, kg: 15.0 },
         back: [2.960, 0.440],
         dash: &[[1.700, 0.880], [1.800, 0.905], [1.900, 0.912], [1.955, 0.902], [1.972, 0.882], [1.955, 0.862], [1.925, 0.850], [1.905, 0.750], [1.905, 0.730], [1.935, 0.705], [1.930, 0.660], [1.870, 0.610], [1.780, 0.580]],

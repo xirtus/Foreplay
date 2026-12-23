@@ -22,6 +22,7 @@ pub mod crawl;
 pub mod damage;
 mod lateral_response;
 pub mod mesh;
+pub mod seat;
 pub mod shell;
 pub mod spec;
 pub mod wreck;
@@ -500,9 +501,17 @@ impl Vehicle {
     pub fn is_flipped(&self) -> bool {
         self.up().y < 0.3
     }
+    /// How the driver sits, for cars made of real parts.
+    #[must_use]
+    pub fn cockpit(&self) -> Option<&seat::Cockpit> {
+        self.shell().and_then(shell::Shell::cockpit)
+    }
     /// Driver eye point for a first-person camera.
     #[must_use]
     pub fn seat_eye(&self) -> Vec3 {
+        if let Some(c) = self.cockpit() {
+            return self.pos + self.rot * c.eye();
+        }
         self.pos
             + self.rot
                 * Vec3::new(
