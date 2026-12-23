@@ -611,9 +611,23 @@ fn pelvic_layer_rides_pose_and_toggles_like_the_hand_layer() {
         } else {
             assert_eq!(cut, 0);
         }
+        // Triangles hidden by the layer's occlusion contract: the anterior
+        // bed (and any coarse body triangles still in the footprint).
+        let bed_occ: std::collections::HashSet<u32> = if let Some(b) = &p.skin_bed {
+            p.pelvic
+                .occluded_triangles(&b.rest_positions, &b.triangles)
+                .into_iter()
+                .collect()
+        } else {
+            Default::default()
+        };
         let bed_tris = if let Some(b) = &p.skin_bed {
             let (cx, cy, rx, ry) = p.pelvic.aperture_ellipse(p.rest_height());
-            b.aperture_hidden(cx, cy, rx, ry).iter().filter(|h| !**h).count()
+            b.aperture_hidden(cx, cy, rx, ry)
+                .iter()
+                .enumerate()
+                .filter(|(i, h)| !**h && !bed_occ.contains(&(*i as u32)))
+                .count()
         } else {
             0
         };
@@ -626,6 +640,10 @@ fn pelvic_layer_rides_pose_and_toggles_like_the_hand_layer() {
         if let Some(b) = &p.perineum_bed {
             cut_set.extend(b.hidden.iter().copied());
         }
+        cut_set.extend(
+            p.pelvic
+                .occluded_triangles(&p.rest_skin(), p.triangles()),
+        );
         assert_eq!(
             off.indices.len() + (p.pelvic.triangle_count() + bed_tris + pbed_tris) * 3,
             on.indices.len() + cut_set.len() * 3

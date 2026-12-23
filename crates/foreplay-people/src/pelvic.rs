@@ -46,6 +46,15 @@ pub enum PelvicForm {
     Male,
 }
 
+/// Columns of the female anterior height-field sheet. The first
+/// `PELVIC_GRID_NX * PELVIC_GRID_NY` vertices of a female layer are the sheet;
+/// the introitus collar and throat follow it.
+pub const PELVIC_GRID_NX: usize = 121;
+/// Rows of the female anterior height-field sheet.
+pub const PELVIC_GRID_NY: usize = 161;
+/// Sheet vertex count = `PELVIC_GRID_NX * PELVIC_GRID_NY`.
+pub const PELVIC_SHEET_VERTS: usize = PELVIC_GRID_NX * PELVIC_GRID_NY;
+
 // ---- measured reference-audit dimensions (fractions of body height) ----
 // Reference Vicky/Mandy (shape-keyed rest, modifiers off): clitoral envelope
 // 6.5 x 13.9 permille, labia minora side 4.5 x 4.6, majora side 19.7 x 33.
@@ -597,6 +606,148 @@ impl PelvicAnatomy {
         )
     }
 
+    /// Triangles of another rest-space surface that lie wholly underneath
+    /// this female layer's anterior height-field sheet and inside its
+    /// front-side depth window, as indices into `tris`.
+    ///
+    /// A triangle is returned only when its whole xy projection is covered by
+    /// sheet triangles (so hiding it can never open a hole where the sheet
+    /// has no coverage) and when its plane stays within `DEPTH_WINDOW` of the
+    /// sheet at 13 samples (3 vertices, centroid, edge 1/4-3/4 points).
+    /// Posterior/underside skin sits >20 mm behind the sheet and is rejected
+    /// by the window; the anterior bed pokes through by up to ~4 mm and still
+    /// qualifies, because the layer is the design surface wherever it has
+    /// coverage. The introitus cells are cut from the sheet, so they are not
+    /// coverage here: the existing aperture lists keep that hole open.
+    ///
+    /// `positions` / `tris` are in the same rest space as `rest_positions`
+    /// (rest T-pose, metres). No geometry is modified; the caller adds the
+    /// returned indices to its hidden-triangle list.
+    #[must_use]
+    pub fn occluded_triangles(&self, positions: &[[f32; 3]], tris: &[[u32; 3]]) -> Vec<u32> {
+        const N_GRID: usize = PELVIC_SHEET_VERTS;
+        /// Front-side depth window (metres): the sheet and anterior bed stay
+        /// within ~9 mm of each other; posterior skin sits >20 mm behind.
+        const DEPTH_WINDOW: f32 = 0.018;
+        const NB: usize = 64;
+
+        if self.form != PelvicForm::Female || self.rest_positions.len() < N_GRID {
+            return Vec::new();
+        }
+        let sheet = &self.rest_positions[..N_GRID];
+        let (mut x0, mut x1) = (f32::MAX, f32::MIN);
+        for q in sheet {
+            x0 = x0.min(q[0]);
+            x1 = x1.max(q[0]);
+        }
+        if !(x1 > x0 + 1e-6) {
+            return Vec::new();
+        }
+        let dx = (x1 - x0) / NB as f32;
+        // x-bins over the sheet triangles only (the collar/throat is not
+        // height-field coverage).
+        let mut bins: Vec<Vec<u32>> = vec![Vec::new(); NB];
+        for (ti, t) in self.triangles.iter().enumerate() {
+            if t.iter().any(|&v| v as usize >= N_GRID) {
+                continue;
+            }
+            let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+            for &v in t {
+                lo = lo.min(sheet[v as usize][0]);
+                hi = hi.max(sheet[v as usize][0]);
+            }
+            let i0 = (((lo - x0) / dx).floor() as isize).clamp(0, NB as isize - 1) as usize;
+            let i1 = (((hi - x0) / dx).floor() as isize).clamp(0, NB as isize - 1) as usize;
+            for b in i0..=i1 {
+                bins[b].push(ti as u32);
+            }
+        }
+        // Front-most sheet z over (x, y), or None outside its projection.
+        // (The hood fold can put two sheet triangles over one xy, so take
+        // the front-most.)
+        let sheet_z = |x: f32, y: f32| -> Option<f32> {
+            if x < x0 || x > x1 {
+                return None;
+            }
+            let bx = (((x - x0) / dx).floor() as isize).clamp(0, NB as isize - 1) as usize;
+            let mut best: Option<f32> = None;
+            for &ti in &bins[bx] {
+                let t = self.triangles[ti as usize];
+                let a = sheet[t[0] as usize];
+                let b = sheet[t[1] as usize];
+                let c = sheet[t[2] as usize];
+                let den = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+                if den.abs() < 1e-20 {
+                    continue;
+                }
+                let w1 = ((x - a[0]) * (c[1] - a[1]) - (y - a[1]) * (c[0] - a[0])) / den;
+                let w2 = ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])) / den;
+                let w0 = 1.0 - w1 - w2;
+                if w0 >= -1e-6 && w1 >= -1e-6 && w2 >= -1e-6 {
+                    let z = w0 * a[2] + w1 * b[2] + w2 * c[2];
+                    best = Some(best.map_or(z, |bz: f32| bz.max(z)));
+                }
+            }
+            best
+        };
+
+        let mut out = Vec::new();
+        for (ti, t) in tris.iter().enumerate() {
+            let a = positions[t[0] as usize];
+            let b = positions[t[1] as usize];
+            let c = positions[t[2] as usize];
+            let den = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            // A triangle seen edge-on in xy has no well-defined surface z
+            // over its projection; leave it alone.
+            if den.abs() < 1e-14 {
+                continue;
+            }
+            let z_at = |w0: f32, w1: f32, w2: f32| -> f32 { w0 * a[2] + w1 * b[2] + w2 * c[2] };
+            // 3 vertices, centroid, and 1/4-3/4 points of each edge.
+            let mut samples: Vec<([f32; 2], [f32; 3])> = Vec::with_capacity(13);
+            for (p, w) in [
+                (a, [1.0, 0.0, 0.0]),
+                (b, [0.0, 1.0, 0.0]),
+                (c, [0.0, 0.0, 1.0]),
+            ] {
+                samples.push(([p[0], p[1]], w));
+            }
+            samples.push(([(a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0], [1.0 / 3.0; 3]));
+            for (pa, pb, ia, ib) in [
+                (a, b, 0usize, 1usize),
+                (b, c, 1usize, 2usize),
+                (c, a, 2usize, 0usize),
+            ] {
+                for k in 1..4 {
+                    let u = k as f32 / 4.0;
+                    let mut w = [0.0f32; 3];
+                    w[ia] = 1.0 - u;
+                    w[ib] = u;
+                    samples.push((
+                        [pa[0] + (pb[0] - pa[0]) * u, pa[1] + (pb[1] - pa[1]) * u],
+                        w,
+                    ));
+                }
+            }
+            let mut covered = true;
+            for &(q, w) in &samples {
+                let Some(lz) = sheet_z(q[0], q[1]) else {
+                    covered = false;
+                    break;
+                };
+                let tz = z_at(w[0], w[1], w[2]);
+                if (lz - tz).abs() > DEPTH_WINDOW {
+                    covered = false;
+                    break;
+                }
+            }
+            if covered {
+                out.push(ti as u32);
+            }
+        }
+        out
+    }
+
     /// Host-vertex anchor whose colour and UV a generated vertex takes.
     #[must_use]
     pub fn anchor_vertex(&self, i: usize) -> u32 {
@@ -852,8 +1003,8 @@ impl PelvicAnatomy {
         let y_top = y_pubis + 0.030 * h;
         // Every grid point must hit anterior skin. Start at the designed
         // perineal edge and lift the bottom edge if a crotch gap misses.
-        const NX: usize = 121;
-        const NY: usize = 161;
+        const NX: usize = PELVIC_GRID_NX;
+        const NY: usize = PELVIC_GRID_NY;
         let mut y_bot = y_pubis + VULVA_GRID_BOTTOM_T * h;
         let mut hits: Vec<Option<Hit>> = Vec::new();
         for attempt in 0..20 {
