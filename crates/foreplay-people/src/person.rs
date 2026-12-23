@@ -5,7 +5,7 @@
 //! [`PersonRecipe`] -> [`Person`]: a realistic, rigged, posable human.
 
 use crate::basis::{Basis, SparseBlock};
-use crate::body_shape::{BodyShape, BodyTape};
+use crate::body_shape::{BodyArea, BodyShape, BodyTape};
 use crate::extremities::{self, LimbEnd};
 use crate::face::{FaceMuscles, FACE_SHAPES};
 use crate::motion::Motion;
@@ -503,7 +503,18 @@ impl Person {
         let (mut pos, mut joints, _) = shape(&body_c);
         // Always: every body gets its navel here, even with no slider moved.
         let vol = {
-            recipe.body.apply(&mut pos, &mut joints);
+            // The bust goes on last: two breasts on their own chest wall
+            // (see `breast`), in place of the scans' one bound mass.
+            let scale = recipe.height_m / 1.727;
+            let mut trunk = recipe.body;
+            let [bigger, higher] = [BodyArea::Bust, BodyArea::BustLift].map(|a| {
+                trunk.set(a, 0.0);
+                0.01 * a.step_cm() * recipe.body.get(a) * scale
+            });
+            // Men get breasts only as far as the slider asks for them.
+            let breasts = (1.0 - recipe.sex).max(bigger / (0.02 * scale)).min(1.0);
+            trunk.apply(&mut pos, &mut joints);
+            crate::breast::free_breasts(&mut pos, breasts, bigger, higher);
             if let Some(f) = finish {
                 f(&mut pos, &joints);
             }

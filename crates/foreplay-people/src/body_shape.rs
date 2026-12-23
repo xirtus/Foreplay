@@ -592,7 +592,7 @@ fn add_navel(skin: &mut [[f32; 3]], cm: f32) {
 /// Height of the mean body the areas are drawn on, metres.
 const MEAN_HEIGHT: f32 = 1.727;
 
-fn scale_of(v: &[[f32; 3]]) -> f32 {
+pub(crate) fn scale_of(v: &[[f32; 3]]) -> f32 {
     let (lo, hi) = v
         .iter()
         .fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p[1]), h.max(p[1])));
@@ -600,7 +600,7 @@ fn scale_of(v: &[[f32; 3]]) -> f32 {
 }
 
 /// 0 below `a`, 1 above `b`, smooth between.
-fn ease(a: f32, b: f32, x: f32) -> f32 {
+pub(crate) fn ease(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -1114,7 +1114,7 @@ impl Guide {
 }
 
 /// Mean-body normals.
-fn b_normal(i: usize) -> [f32; 3] {
+pub(crate) fn b_normal(i: usize) -> [f32; 3] {
     static N: OnceLock<Vec<[f32; 3]>> = OnceLock::new();
     N.get_or_init(|| {
         let b = Basis::builtin();
