@@ -1,6 +1,6 @@
 //! Look at an animal without a graphics card.
 //!
-//! `cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck stand|walk|trot|gallop|graze|alert [frames] [side|front|back|head|eye|legs|hill|face|profile] [seed] [skin|muscles|bones]`
+//! `cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck stand|walk|trot|gallop|graze|alert|lie [frames] [side|front|back|head|eye|legs|hill|face|profile] [seed] [skin|muscles|bones]`
 
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::optics::{EyeLight, OpenStudio, Surroundings};
@@ -445,6 +445,12 @@ fn main() {
     }
     while speed > 0.0 && walker.phase > 0.02 {
         walker.step(0.001, &want, ground);
+    }
+    let lies = what == "lie";
+    walker.rest(lies);
+    if lies && frames == 1 {
+        walker.settle();
+        walker.step(0.005, &want, ground);
     }
     let (w, h) = if frames > 1 { (430, 400) } else { (1200, 900) };
     let columns = frames.min(4);

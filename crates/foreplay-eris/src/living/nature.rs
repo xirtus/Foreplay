@@ -200,18 +200,23 @@ impl World {
     /// Says who ran.
     pub fn startle(&mut self, pos: Vec2, radius: f32) -> Vec<Id> {
         let mut ran = self.near(pos, radius);
-        ran.retain(|&i| {
-            let b = &self.beings[i as usize];
-            matches!(b.soul, Soul::Animal(s) if s != Species::Bear)
-                && b.trip.is_none()
-                && b.act != Act::Rest
-        });
-        for &i in &ran {
-            let here = self.beings[i as usize].at;
-            self.frighten(i, here, 0.5);
-            self.flee(i, here);
-        }
+        ran.retain(|&i| self.beings[i as usize].act != Act::Rest && self.scare(i));
         ran
+    }
+
+    /// Something frightening is right beside this animal, asleep or not. It runs to
+    /// another place and avoids this one for a while. False if it does not run:
+    /// it is on its way already, or nothing frightens it.
+    pub fn scare(&mut self, id: Id) -> bool {
+        let b = &self.beings[id as usize];
+        let runs =
+            b.alive && b.trip.is_none() && matches!(b.soul, Soul::Animal(s) if s != Species::Bear);
+        if runs {
+            let here = b.at;
+            self.frighten(id, here, 0.5);
+            self.flee(id, here);
+        }
+        runs
     }
 
     // ---- meetings ----
