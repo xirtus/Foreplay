@@ -7,7 +7,7 @@
 
 #![allow(dead_code)]
 
-use bevy_math::{Mat3, Vec3};
+use bevy_math::{Mat3, Vec2, Vec3};
 use foreplay_people::{LivingSkin, Person, basis::Basis, living::SkinVertex};
 use foreplay_persona::face_detail::{RegionSample, SkinLook, fbm, skin_albedo, worley2};
 use foreplay_persona::face_space::{EyeGlobe, vertex_normals};
@@ -265,8 +265,73 @@ impl Mats<'_> {
     }
 }
 
+/// What cloth is like at one spot, from whoever wove it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Woven {
+    pub albedo: Vec3,
+    /// How the relief rises along the weft and the warp, m per m.
+    pub slope: Vec2,
+    pub rough: f32,
+    /// Fuzz that catches light from the side.
+    pub sheen: f32,
+    /// Share of the light that comes through.
+    pub through: f32,
+    /// How open to the sky.
+    pub open: f32,
+}
+
+/// Cloth worn over the skin.
+pub struct Garb<'a> {
+    pub at: &'a [Vec3],
+    pub tris: &'a [[u32; 3]],
+    /// Where the corners lie on the flat cloth, metres.
+    pub flat: &'a [[Vec2; 3]],
+    /// Triangle, weights in it, width of a pixel there.
+    pub look: &'a (dyn Fn(usize, Vec3, f32) -> Woven + Sync),
+}
+
+const GARB: u8 = 16;
+
+fn garb_pixel(g: &Garb, f: &Fine, hit: &Hit, cam: &Camera, lights: &[SkinLight], ao: &[f32], px: f32) -> Vec3 {
+    let ft = f.tris[hit.tri as usize];
+    let ti = f.parent[hit.tri as usize] as usize;
+    let (t, q) = (g.tris[ti], g.flat[ti]);
+    let mix = |a: &[Vec3]| (0..3).map(|k| a[ft[k] as usize] * hit.b[k]).sum::<Vec3>();
+    let (p, b, n) = (mix(&f.pos), mix(&f.bary), mix(&f.nrm).normalize_or(Vec3::Y));
+    let v = (cam.eye - p).normalize();
+    let w = (g.look)(ti, b, px);
+    // Directions of weft and warp on the worn cloth.
+    let (e1, e2) = (g.at[t[1] as usize] - g.at[t[0] as usize], g.at[t[2] as usize] - g.at[t[0] as usize]);
+    let (q1, q2) = (q[1] - q[0], q[2] - q[0]);
+    let det = q1.perp_dot(q2);
+    let weft = ((e1 * q2.y - e2 * q1.y) / det).normalize_or(Vec3::X);
+    let warp = ((e2 * q1.x - e1 * q2.x) / det).normalize_or(Vec3::Y);
+    // The inside is seen too, with its own side up.
+    let side = if n.dot(v) < 0.0 { -1.0 } else { 1.0 };
+    let n = n * side;
+    let nd = (n - (weft * w.slope.x + warp * w.slope.y) * side).normalize_or(n);
+    let ao = (0..3).map(|k| ao[t[k] as usize] * b[k]).sum::<f32>();
+    let mut c = Vec3::ZERO;
+    for l in lights {
+        let (sharp, wide) = l.visibility(p, n);
+        let nl = nd.dot(l.dir) * n.dot(l.dir).clamp(0.0, 0.08) / 0.08;
+        c += l.colour * w.albedo * (nl.max(0.0) * (sharp * 0.6 + wide * 0.4));
+        // Light through the threads takes their colour twice.
+        c += l.colour * w.albedo * w.albedo.powf(0.5) * (w.through * (-n.dot(l.dir)).max(0.0) * wide);
+        c += l.colour * (0.4 * ggx(nd, v, l.dir, w.rough, 0.04) * sharp);
+        let edge = (1.0 - n.dot(v).abs()).powi(3);
+        c += l.colour * w.albedo.powf(0.6) * (w.sheen * edge * (0.3 + 0.7 * n.dot(l.dir)).max(0.0) * wide);
+    }
+    (c + room_soft(nd) * w.albedo * ao) * (0.35 + 0.65 * w.open)
+}
+
 /// Takes the picture: linear light per pixel.
 pub fn shoot(s: &Subject, shot: &Shot) -> Vec<u8> {
+    shoot_dressed(s, shot, &[])
+}
+
+/// The same, with clothes on.
+pub fn shoot_dressed(s: &Subject, shot: &Shot, garb: &[Garb]) -> Vec<u8> {
     let (w, h) = (shot.width * shot.samples, shot.height * shot.samples);
     let cam = shot.camera;
     let skin: Vec<[f32; 3]> = s.skin.iter().map(|p| p.to_array()).collect();
@@ -288,15 +353,27 @@ pub fn shoot(s: &Subject, shot: &Shot) -> Vec<u8> {
         let p = (0..3).map(|k| Vec3::from(mesh.rest[t[k] as usize]) * b[k]).sum::<Vec3>();
         s.living.folds.relief(mesh, t, b.to_array(), p.to_array()).height * s.uncovered(t, b)
     });
+    let worn: Vec<(Fine, Vec<Vec3>)> = garb.iter().map(|g| { let n = vertex_normals(g.at, g.tris); (refine(g.at, &n, g.tris, 3, |_, _| 0.0), n) }).collect();
     // Lights and shade.
     let (lo, hi) = s.skin.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
     let (mid, half) = ((lo + hi) * 0.5, (hi - lo).max_element() * 0.56);
     let mut lights = studio_lights();
     for l in &mut lights {
         l.dir = bevy_math::Quat::from_rotation_y(shot.light_yaw) * l.dir;
-        l.shadow = Some(DepthMap::build(&s.skin, tris, l.dir, mid, half, 3072));
+        let mut map = DepthMap::build(&s.skin, tris, l.dir, mid, half, 3072);
+        worn.iter().for_each(|(f, _)| map.raster(&f.pos, &f.tris));
+        l.shadow = Some(map);
     }
-    let ao = ambient_occlusion(&s.skin, &nrm, tris, mid, half, &vec![true; s.skin.len()], 40, 1024);
+    let (mut all, mut all_n, mut all_t) = (s.skin.clone(), nrm.clone(), tris.clone());
+    let mut first = vec![];
+    for (g, (_, n)) in garb.iter().zip(&worn) {
+        let k = all.len() as u32;
+        first.push(k as usize);
+        all.extend(g.at);
+        all_n.extend(n);
+        all_t.extend(g.tris.iter().map(|t| t.map(|i| i + k)));
+    }
+    let ao = ambient_occlusion(&all, &all_n, &all_t, mid, half, &vec![true; all.len()], 40, 1024);
     let hair: Vec<GrownStrand> = if s.hair_strands > 0 {
         people_hair(s.person, &skin, s.hair_strands)
     } else {
@@ -339,6 +416,7 @@ pub fn shoot(s: &Subject, shot: &Shot) -> Vec<u8> {
             )
         })
         .collect();
+    let worn_pr: Vec<Vec<_>> = worn.iter().map(|(f, _)| f.pos.iter().map(|&p| cam.project(p, w, h)).collect()).collect();
     let band = h.div_ceil(16);
     let mut img = vec![Vec3::ZERO; w * h];
     let mut hits = vec![
@@ -364,6 +442,9 @@ pub fn shoot(s: &Subject, shot: &Shot) -> Vec<u8> {
                     for (k, (p, t)) in eyes.iter().enumerate() {
                         raster(g, w, y0, y1, p, t, 2 + k as u8);
                     }
+                    for (k, ((f, _), p)) in worn.iter().zip(&worn_pr).enumerate() {
+                        raster(g, w, y0, y1, p, &f.tris, GARB + k as u8);
+                    }
                     for (i, (c, hit)) in px.iter_mut().zip(g.iter()).enumerate() {
                         let (x, y) = (i % w, y0 + i / w);
                         *c = match hit.kind {
@@ -373,6 +454,10 @@ pub fn shoot(s: &Subject, shot: &Shot) -> Vec<u8> {
                                 let p = (0..3).map(|k| fine.pos[fine.tris[hit.tri as usize][k] as usize] * hit.b[k]).sum::<Vec3>();
                                 let [key, sky] = under_hair(hair_shade.as_ref(), p);
                                 c * (0.25 + 0.5 * key + 0.25 * sky)
+                            }
+                            k if k >= GARB => {
+                                let k = (k - GARB) as usize;
+                                garb_pixel(&garb[k], &worn[k].0, hit, &cam, &lights, &ao[first[k]..], hit.z / (cam.focal * h as f32))
                             }
                             k => eye_pixel(&face.eyes[k as usize - 2], &eyes[k as usize - 2].1, hit, &cam, &lights, &params),
                         };
