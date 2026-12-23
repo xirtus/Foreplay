@@ -634,6 +634,9 @@ impl Vehicle {
             // whoever gets on picks it up first
             r.rig = self.stood_up(r.rig.frame, world);
             (r.down, r.pull, r.loose, r.still, r.parked) = (false, 0.0, 0.0, 0.0, 1.0);
+            // nothing from before the fall counts as a knock
+            (self.vel, self.ang) = (Vec3::ZERO, Vec3::ZERO);
+            r.gave = (self.pos, self.vel);
         }
         // pushes and knocks from other cars and blasts
         r.rig.position += self.pos - r.gave.0;

@@ -1815,13 +1815,15 @@ mod tests {
             assert_eq!(g.garage.cars.len(), 1, "{name} is on the island");
             let mut t = 0.0;
             let f_key = PlayInput { vehicle: true, ..Default::default() };
+            let world_floor = |p: Vec3| s.layout.h(p.x, p.z);
             let mount = |g: &mut IslandGame, t: &mut f32| {
                 let c = &g.garage.cars[0];
-                let (p, floor) = (c.pos + c.rot * Vec3::X * 0.9, c.wheels[0].hub.y - c.wheels[0].radius);
+                let (p, floor) = (c.pos + c.rot * Vec3::X * 0.9, world_floor(c.pos));
                 g.avatar.place(p.with_y(floor), 0.0);
                 run(g, 0.1, PlayInput::default(), t);
                 run(g, 0.1, f_key, t);
-                assert_eq!(g.driving, Some(0), "{name}: on it");
+                let c = &g.garage.cars[0];
+                assert_eq!(g.driving, Some(0), "{name}: on it: hero {} mode {:?} busy {} bike {} down {} exit {}", g.anim.pos, g.avatar_mode(), g.in_dialogue, c.pos, c.ride().unwrap().down(), c.exit_point());
             };
             mount(&mut g, &mut t);
             let start = g.garage.cars[0].pos;

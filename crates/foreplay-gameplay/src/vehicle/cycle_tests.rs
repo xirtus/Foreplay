@@ -190,3 +190,17 @@ fn parts_move_with_what_they_hang_on() {
         }
     }
 }
+
+#[test]
+fn whoever_gets_on_a_fallen_bike_stays_on() {
+    let w = TestWorld::flat();
+    let mut v = on("habotai", Vec3::ZERO, &w);
+    assert!(!go(&mut v, &w, 3.0, VehicleInput { throttle: 1.0, ..Default::default() }));
+    // off at speed: it runs on alone and falls over
+    v.occupied = false;
+    go(&mut v, &w, 8.0, VehicleInput::default());
+    assert!(v.ride().unwrap().down());
+    v.occupied = true;
+    assert!(!go(&mut v, &w, 2.0, VehicleInput::default()), "thrown off by an old knock");
+    assert!(!v.ride().unwrap().down());
+}
