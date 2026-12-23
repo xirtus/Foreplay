@@ -7,6 +7,7 @@ use crate::frame::{Opening, frame};
 use crate::hair::Cut;
 use crate::props::{beam, grass, noise, rock, rough, sheet, town, tube, with};
 use crate::stage::{Dot, Eye, Light, Thing, View, look};
+use crate::tracery::{MEDALLIONS, medallion};
 use crate::wardrobe::{Measures, knot, loincloth, mantle, tunic, veil};
 use bevy_math::{Quat, Vec3, vec2, vec3};
 use foreplay_people::{FaceMuscles, Person, PersonRecipe};
@@ -88,6 +89,8 @@ pub struct Scene {
     pub at: Vec3,
     pub high: f32,
     pub lamp: Vec3,
+    /// A light among the people, see [`Light::glow`].
+    pub glow: Option<(Vec3, f32)>,
 }
 
 pub(crate) const BROWN: Vec3 = vec3(0.50, 0.29, 0.13);
@@ -296,7 +299,7 @@ fn crucifixion() -> Scene {
     );
     things.push(Thing { piece: HILL, stuff: stuff::LEAF, ..hill });
     things.push(sky(-6.0, 9.0, -1.0, 7.0, 0.55));
-    Scene { things, at: vec3(0.0, 1.62, 0.0), high: 3.45, lamp: vec3(-0.66, 0.66, 0.70) }
+    Scene { things, at: vec3(0.0, 1.62, 0.0), high: 3.45, lamp: vec3(-0.66, 0.66, 0.70), glow: None }
 }
 
 pub(crate) fn measure(p: &Person) -> Measures {
@@ -336,6 +339,7 @@ fn title(at: Vec3) -> Thing {
 }
 
 /// The picture of a station by its number: 1 to 14, 0 for the Mount of Olives before them and 15 for the Resurrection.
+/// 16 is the holy night.
 #[must_use]
 pub fn scene(number: usize) -> Scene {
     match number {
@@ -354,12 +358,13 @@ pub fn scene(number: usize) -> Scene {
         12 => crucifixion(),
         13 => crate::way::mourned(),
         14 => crate::way::buried(),
-        _ => crate::way::risen(),
+        15 => crate::way::risen(),
+        _ => crate::nativity::holy_night(),
     }
 }
 
 /// The writing under each picture, by the number of [`scene`].
-pub const NAMES: [&str; 16] = [
+pub const NAMES: [&str; 17] = [
     "Jesus betet am Ölberg",
     "Jesus wird zum Tode verurteilt",
     "Jesus nimmt das Kreuz auf sich",
@@ -376,6 +381,7 @@ pub const NAMES: [&str; 16] = [
     "Jesus wird vom Kreuz genommen",
     "Jesus wird ins Grab gelegt",
     "Christus ist auferstanden",
+    "Christus ist geboren",
 ];
 
 /// The window as built: 1.3 metres wide and 2.9 high.
@@ -390,7 +396,7 @@ pub fn light(s: &Scene, o: &Opening, per: f32) -> View {
     let [_, low, wide, tall] = o.picture();
     let dots = |m: f32| (m * per / 2.0).round() as usize * 2;
     let eye = Eye { at: s.at, from: vec3(0.0, 0.03, 1.0), far: 9.0, high: s.high, size: [dots(wide + 0.03), dots(tall + 0.03)] };
-    let lamp = Light { lamp: s.lamp, key: 0.86, sky: 0.36 };
+    let lamp = Light { lamp: s.lamp, key: 0.86, sky: 0.36, glow: s.glow };
     let picture = look(&s.things, &eye, &lamp);
     // round it goes black stone, until the frame is set
     let size = [dots(o.wide), dots(o.high)];
@@ -408,18 +414,25 @@ pub fn set(v: &mut View, o: &Opening, number: usize) {
     lay(v, o, &frame(o, number, NAMES[number]));
 }
 
-/// A panel without a picture, see [`crate::frame::field`].
+/// A panel without a picture: the medallions `3 * page` and the next two, one over the other, see
+/// [`medallion`].
 #[must_use]
-pub fn field(o: &Opening, per: f32) -> View {
-    let size = [o.wide, o.high].map(|m| (m * per / 2.0).round() as usize * 2);
-    let mut v = View { size, dots: vec![Dot::NONE; size[0] * size[1]] };
-    lay(&mut v, o, &crate::frame::field(o));
-    v
+pub fn field(o: &Opening, per: f32, page: usize) -> View {
+    let wide = (o.wide * per / 2.0).round() as usize * 2;
+    let third = (o.high / 3.0 * per / 2.0).round() as usize * 2;
+    let small = Opening { wide: o.wide, high: o.high / 3.0, spring: o.high / 3.0 };
+    let mut all = View { size: [wide, third * 3], dots: Vec::with_capacity(wide * third * 3) };
+    for k in [2, 1, 0] {
+        let mut v = View { size: [wide, third], dots: vec![Dot::NONE; wide * third] };
+        lay(&mut v, &small, &medallion(&small, (page * 3 + k) % MEDALLIONS));
+        all.dots.extend(v.dots);
+    }
+    all
 }
 
 fn lay(v: &mut View, o: &Opening, things: &[Thing]) {
     let eye = Eye { at: vec3(0.0, o.high * 0.5, 0.0), from: Vec3::Z, far: 1000.0, high: o.high, size: v.size };
-    let f = look(things, &eye, &Light { lamp: vec3(-0.7, 0.75, 0.6), key: 0.85, sky: 0.45 });
+    let f = look(things, &eye, &Light { lamp: vec3(-0.7, 0.75, 0.6), key: 0.85, sky: 0.45, glow: None });
     let per = v.size[1] as f32 / o.high;
     for (i, (d, f)) in v.dots.iter_mut().zip(f.dots).enumerate() {
         let p = vec2(((i % v.size[0]) as f32 + 0.5) / per - o.wide * 0.5, o.high - ((i / v.size[0]) as f32 + 0.5) / per);
@@ -459,4 +472,27 @@ pub fn cartoon(v: &View, high: f32) -> Cartoon {
         .collect();
     let n = (high / 0.48).round();
     Cartoon { size: v.size, marks, glass: glasses(), step, bars: (1..n as usize).map(|i| i as f32 * high / n).collect(), lead: 0.0065 }
+}
+
+/// The iron bars of a window that stands alone, moved together by up to a hand's breadth so that
+/// they cross as few faces as they can. In a wall of lights they stay in line, see [`cartoon`].
+#[must_use]
+pub fn clear_bars(v: &View, high: f32, bars: &[f32]) -> Vec<f32> {
+    // a face is flesh next to hair, on squares of two centimetres
+    let cell = (0.02 * v.size[1] as f32 / high).round().max(1.0) as usize;
+    let [wide, tall] = v.size.map(|n| n / cell);
+    let is = |x: usize, y: usize, stuff: u8| v.dots[(y * cell + cell / 2) * v.size[0] + x * cell + cell / 2].stuff == stuff;
+    let rows: Vec<f32> = (0..tall)
+        .map(|y| {
+            let face = |x: &usize| is(*x, y, stuff::FLESH) && (y.saturating_sub(4)..(y + 5).min(tall)).any(|j| (x.saturating_sub(4)..(x + 5).min(wide)).any(|i| is(i, j, stuff::HAIR)));
+            (0..wide).filter(face).count() as f32
+        })
+        .collect();
+    let faces = |bar: f32| -> f32 {
+        let y = (high - bar) / high * v.size[1] as f32 / cell as f32;
+        rows.iter().enumerate().map(|(j, n)| n * (1.6 - (j as f32 + 0.5 - y).abs()).clamp(0.0, 1.0)).sum()
+    };
+    let cost = |by: f32| bars.iter().map(|b| faces(b + by)).sum::<f32>() + by.abs() * 12.0;
+    let by = (-12..=12).map(|i| i as f32 * 0.01).min_by(|a, b| cost(*a).total_cmp(&cost(*b))).unwrap_or(0.0);
+    bars.iter().map(|b| b + by).collect()
 }

@@ -23,6 +23,7 @@ use foreplay_polyamour::building_model::{BuildingModel, Stuff};
 use foreplay_polyamour::gothic_landmarks::*;
 use foreplay_polyamour::ivy::{Ivy, IvySpec};
 use foreplay_polyamour::touch_index::TouchIndex;
+use foreplay_polyamour::weather::{Weather, weather};
 use bevy_math::DVec3;
 use ground::mat;
 use house::Scene;
@@ -148,6 +149,10 @@ fn main() -> Res<()> {
     if wants("ivy") {
         let mut m = load(&spec)?;
         let t = Instant::now();
+        let t0 = Instant::now();
+        let age = Weather { eye: Some(DVec3::new(35.5, 1.75, -26.5)), amount: std::env::var("GOTHIC_AGE").ok().and_then(|a| a.parse().ok()).unwrap_or(0.45), ..Weather::default() };
+        let n = weather(&mut m, DVec3::new(19.5, -1.0, -58.0), DVec3::new(34.0, 13.0, -25.0), &age);
+        println!("{n} stones aged to {} triangles in {:.1} s", m.shapes.iter().rev().take(n).map(|s| s.lods[0].mesh.indices.len() / 3).sum::<usize>(), t0.elapsed().as_secs_f32());
         let touch = TouchIndex::new(&m, DVec3::new(19.0, -0.9, -56.0), DVec3::new(31.0, 13.0, -25.0), 0.15);
         let roots: Vec<DVec3> = [-52.6, -50.9, -45.3, -43.9, -41.8, -39.6, -38.4, -36.9, -33.2, -31.0, -29.5]
             .iter()

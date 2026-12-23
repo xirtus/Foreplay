@@ -111,6 +111,21 @@ impl<'a> Works<'a> {
         put(self.m, p, at, DMat3::from_rotation_y(yaw));
     }
 
+    /// Floor over a bay: joists along z, `deep` high, and boards on them, the top at `y`. It lies
+    /// on beams whose upper edge is `0.06 + deep` lower.
+    pub(crate) fn boards(&mut self, x: [f64; 2], z: [f64; 2], y: f64, deep: f64) {
+        let n = ((x[1] - x[0]) / 2.4).round().max(1.0) as i32;
+        let step = (x[1] - x[0]) / f64::from(n);
+        for i in 0..n {
+            let a = x[0] + step * f64::from(i);
+            let h = y - 0.06 - deep * 0.5;
+            self.timber(v3(a, h, z[0]), v3(a, h, z[1]), 0.14, deep);
+            self.m.tint = BOARDS;
+            self.slab(v3(a + step * 0.5, y, (z[0] + z[1]) * 0.5), 0.0, DVec2::new(step, z[1] - z[0]), 0.06, Stuff::Timber);
+            self.m.tint = 0.0;
+        }
+    }
+
     /// A box of timber posts and beams about `at`, turned by `yaw`: posts at every crossing of
     /// `x` and `z` that lies on the edge of the plan, beams round it at every height of `y` after
     /// the first, and braces in every other field.

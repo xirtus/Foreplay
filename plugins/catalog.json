@@ -672,6 +672,50 @@
     "notes": "foreplay-core holds many systems in one crate; `fpkit scan` lists its big modules as uncatalogued until they get their own plugin."
   },
   {
+    "id": "eris",
+    "name": "Eris: the AI of every character, animal, enemy and driver",
+    "category": "ai",
+    "summary": "Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, friends, crime, police, wild animals and traffic, where every event knows its cause.",
+    "status": "experimental",
+    "crate": "foreplay-eris",
+    "paths": [
+      "crates/foreplay-eris"
+    ],
+    "entry": [
+      "brain::Brain",
+      "brain::Mind",
+      "cast::Cast",
+      "cast::Character",
+      "drives::Drives",
+      "drives::Lore",
+      "cradle::Cradle",
+      "living::World",
+      "living::street::Driver"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "ai"
+    ],
+    "tags": [
+      "ai",
+      "enemies",
+      "people",
+      "animals",
+      "traffic",
+      "economy",
+      "memory",
+      "stories",
+      "simulation"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-eris/README.md"
+    ],
+    "repo": "",
+    "notes": "Town log: cargo run --release -p foreplay-eris --bin eris -- --days 90. Browser pages (first life, town map): scripts/eris_page.sh. Units: metres and seconds."
+  },
+  {
     "id": "export",
     "name": "Export and packaging",
     "category": "tools",
@@ -1538,7 +1582,7 @@
     "id": "learned-motion",
     "name": "Learned motion (motion matching locomotion)",
     "category": "character",
-    "summary": "Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps shoulders, elbows, wrists, hips, knees, ankles and toes inside soft human limits, a sense of strain per joint that makes the whole body help a reach (comfort::Body, for any skeleton), fighting moves made for each target (combat::Move: punches, kicks, sword and great sword cuts, blocks, dodges, being hit), running out a stumble with procedural steps, plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
+    "summary": "Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps shoulders, elbows, wrists, hips, knees, ankles and toes inside soft human limits, a sense of strain per joint that makes the whole body help a reach (comfort::Body, for any skeleton), fighting moves made for each target (combat::Move: punches, kicks, sword and great sword cuts, blocks, dodges, being hit), swimming (swim::Swimmer: crawl, breaststroke, under water, treading), running out a stumble with procedural steps, plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
     "status": "experimental",
     "crate": "foreplay-motion",
     "paths": [
@@ -1556,6 +1600,7 @@
       "body::BodyDriver",
       "joints::limit",
       "comfort::Body",
+      "swim::Swimmer",
       "comfort::Rule",
       "combat::Move",
       "runout::Runout",
@@ -2871,7 +2916,7 @@
     "id": "tableau",
     "name": "Tableau (posed people in draped cloth, painted as windows)",
     "category": "materials",
-    "summary": "Living pictures. Pose our own people from where their hands and feet are, drop tunics, mantles and veils over them, grow long hair and beards, set props and light, and get for every dot the light, piece, direction and depth a painter needs. Matsynth then paints it as a leaded glass window. Comes with a full set of sixteen: the Mount of Olives, fourteen Stations of the Cross and the Resurrection, in a gothic frame with German captions, after the workshops of the nineteenth century.",
+    "summary": "Living pictures. Pose our own people from where their hands and feet are, drop tunics, mantles and veils over them, grow long hair and beards, set props and light, and get for every dot the light, piece, direction and depth a painter needs. Matsynth then paints it as a leaded glass window. Comes with a full set of sixteen: the Mount of Olives, fourteen Stations of the Cross and the Resurrection, in gothic frames with German captions, after the workshops of the nineteenth century; and a Nativity with ox, donkey and lamb. No two windows look alike: eight kinds of canopy, eighteen tracery medallions and signs of the Passion.",
     "status": "experimental",
     "crate": "foreplay-tableau",
     "paths": [
@@ -2884,7 +2929,9 @@
       "dress",
       "tunic",
       "Part",
-      "look"
+      "look",
+      "medallion",
+      "holy_night"
     ],
     "used_by": [],
     "controls": {},
@@ -2900,7 +2947,7 @@
     "license": "MPL-2.0",
     "docs": [],
     "repo": "",
-    "notes": "One window: cargo run --release -p foreplay-tableau --example station -- OUT.png 12 --per 1600 (about 3 minutes on four cores; --per 420 for a quick look, --near X Y HIGH to look closely at a part). Runs on the CPU while a level is made; the game reads finished texels."
+    "notes": "One window: cargo run --release -p foreplay-tableau --example station -- OUT.png 12 --per 1600 (0 to 15 the Stations, 16 the Nativity) (about 3 minutes on four cores; --per 420 for a quick look, --near X Y HIGH to look closely at a part; `field PAGE` paints three medallions). Runs on the CPU while a level is made; the game reads finished texels."
   },
   {
     "id": "terrain",
@@ -3033,7 +3080,7 @@
     "id": "tryst",
     "name": "Tryst: one frame for all graphics",
     "category": "rendering",
-    "summary": "The one frame every graphics system draws into: one camera (reversed depth, previous matrix for motion), one sun and sky, the shared gust field, one weather, as a Rust struct and a WGSL block, with adapters that hand Tessera and Iguazu their own types filled from the same numbers. Fernbank is the first user (its graphics settings, P in the game, choose the waterfall and the forest floor). Also draws waterfalls: white water that breaks into clumps, long strands, or a smooth clear pour, with lacy foam where they land, and loose drops that are little lenses (falls::FallsRenderer). A skyline test finds what stands hidden behind hills before it is drawn (skyline::Skyline).",
+    "summary": "The one frame every graphics system draws into: one camera (reversed depth, previous matrix for motion), one sun and sky, the shared gust field, one weather, as a Rust struct and a WGSL block, with adapters that hand Tessera and Iguazu their own types filled from the same numbers. Fernbank is the first user (its graphics settings, P in the game, choose the waterfall and the forest floor). Also draws waterfalls: white water that breaks into clumps, long strands, a smooth clear pour, or clear water simulated once as it tears into threads (film::Film) and played back, with lacy foam where they land, and loose drops that are little lenses (falls::FallsRenderer). A skyline test finds what stands hidden behind hills before it is drawn (skyline::Skyline).",
     "status": "experimental",
     "crate": "foreplay-tryst",
     "paths": [
@@ -3049,6 +3096,7 @@
       "FrameUniform",
       "FRAME_WGSL",
       "falls::FallsRenderer",
+      "film::Film",
       "skyline::Skyline"
     ],
     "used_by": [
@@ -3059,7 +3107,7 @@
       "FALLS_DRY": "1 leaves the water out of Fernbank's falls, to look at the rock behind it",
       "FP_SKYLINE": "1 skips plants, trees and props that hills hide from the eye (off until timed on a real graphics card; FP_TRYST_LOG=1 prints what it hid)",
       "FP_TRYST": "older switch, a list of iguazu (falls=clumps), tessera (floor=full, bright-woods=on), or all",
-      "P": "Fernbank's graphics settings: waterfall (glassy, clear, clumps, long strands, pouring), spray, forest floor, brighter woods, corner shading, fine shadows; arrow keys change them and they are kept for next time"
+      "P": "Fernbank's graphics settings: waterfall (glassy, clear, clear threads, clumps, long strands, pouring), spray, forest floor, brighter woods, corner shading, fine shadows; arrow keys change them and they are kept for next time"
     },
     "depends": [
       "iguazu",
