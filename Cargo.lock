@@ -2083,6 +2083,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-homestead"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "foreplay-flora",
+ "foreplay-hometown",
+ "foreplay-polyamour",
+ "image",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=b2a2a9a)",
+ "serde",
+]
+
+[[package]]
 name = "foreplay-hometown"
 version = "1.1.0"
 dependencies = [
