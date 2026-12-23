@@ -21,7 +21,7 @@ use foreplay_people::{Partner, Person, PoseSpec, Side};
 use std::sync::Arc;
 
 /// Shoes lift their people this much.
-pub const SOLE: f32 = 0.020;
+pub const SOLE: f32 = 0.0045;
 
 /// A person at one moment.
 pub struct Shown {

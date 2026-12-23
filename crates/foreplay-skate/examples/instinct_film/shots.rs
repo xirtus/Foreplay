@@ -265,7 +265,7 @@ impl Take {
             }
             _ => return None,
         }
-        take.bands = take.people.iter().map(|p| [colours("Dorian").shoes, colours("Wren").shoes].contains(&p.colours().shoes)).collect();
+        take.bands = vec![false; take.people.len()];
         Some(take)
     }
 }

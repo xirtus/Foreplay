@@ -167,6 +167,7 @@ struct Pixel {
     sun: f32,
     sky: f32,
     n: f32,
+    took: f32,
     id: u32,
     far: f32,
     normal: Vec3,
@@ -219,14 +220,22 @@ fn draw(w: &World, still: &Scene, cast: &Cast, moments: &mut [Moment], eyes: &[E
         for x in 0..f.wide {
             let mut sum = Pixel::default();
             let mut kept: Option<(u32, world::Surface)> = None;
+            // Two looks are enough where both meet the same still thing.
+            let mut met = [u32::MAX; 2];
             for s in 0..f.samples {
+                if s == 2 && f.samples == 4 && met[0] == met[1] && met[0] != u32::MAX - 1 && met[0] != u32::MAX {
+                    break;
+                }
+                sum.took += 1.0;
                 let g = |k: u32| {
                     let i = (s + seed * f.samples) as f32;
                     (pixel_noise(x as u32, y as u32, k) + i * [0.754_877_7, 0.569_840_3, 0.618_034, 0.362_345][k as usize % 4]).fract()
                 };
-                let t = s % eyes.len();
+                let t = if f.samples == 4 { [0, 2, 1, 3][s] % eyes.len() } else { s % eyes.len() };
                 let eye = &eyes[t];
-                let p = Vec2::new((x as f32 + g(0)) / f.wide as f32 * 2.0 - 1.0, 1.0 - (y as f32 + g(1)) / f.high as f32 * 2.0);
+                // The same places in every pixel: edges come out clean, not dotted.
+                let (sx, sy) = [(0.375, 0.125), (0.625, 0.875), (0.875, 0.375), (0.125, 0.625)][s % 4];
+                let p = Vec2::new((x as f32 + sx) / f.wide as f32 * 2.0 - 1.0, 1.0 - (y as f32 + sy) / f.high as f32 * 2.0);
                 let Some((dir, dim)) = eye.ray(p, f.wide as f32 / f.high as f32) else {
                     continue;
                 };
@@ -254,6 +263,13 @@ fn draw(w: &World, still: &Scene, cast: &Cast, moments: &mut [Moment], eyes: &[E
                     }
                     sum.n += 1.0;
                 };
+                if s < 2 {
+                    met[s] = if near.is_some() {
+                        u32::MAX - 1
+                    } else {
+                        far.as_ref().map_or(u32::MAX - 2, |h| h.placed)
+                    };
+                }
                 if let Some(h) = near {
                     let m = &moments[t];
                     let place = &m.placed[h.placed as usize];
@@ -271,7 +287,7 @@ fn draw(w: &World, still: &Scene, cast: &Cast, moments: &mut [Moment], eyes: &[E
                     let same = matches!(d.stuff, Some(Stuff::Ground));
                     let s = match kept.take() {
                         // The stone is looked at twice a pixel, for thin joints.
-                        Some((id, k)) if s % 2 == 1 && same && id == h.placed && k.at.distance(eye.at + dir * h.t) < px * h.t * 6.0 => k,
+                        Some((id, k)) if s == 3 && same && id == h.placed && k.at.distance(eye.at + dir * h.t) < px * h.t * 6.0 => k,
                         _ => w.surface(d, place, &h, eye.at, dir, px * h.t),
                     };
                     // People take some of the sky away from the ground near by.
@@ -304,13 +320,13 @@ fn draw(w: &World, still: &Scene, cast: &Cast, moments: &mut [Moment], eyes: &[E
         (0..f.wide)
             .map(|x| {
                 let me = all[y * f.wide + x];
-                let one = 1.0 / f.samples as f32;
+                let one = 1.0 / me.took.max(1.0);
                 if me.n == 0.0 {
                     return me.always * one;
                 }
                 let (mut sun, mut sky, mut n) = (0.0, 0.0, 0.0);
-                for dy in -2i32..=2 {
-                    for dx in -2i32..=2 {
+                for dy in -3i32..=3 {
+                    for dx in -3i32..=3 {
                         let (i, j) = (x as i32 + dx, y as i32 + dy);
                         if i < 0 || j < 0 || i >= f.wide as i32 || j >= f.high as i32 {
                             continue;
@@ -319,7 +335,7 @@ fn draw(w: &World, still: &Scene, cast: &Cast, moments: &mut [Moment], eyes: &[E
                         if p.id != me.id || p.n == 0.0 || (p.far - me.far).abs() > 0.03 * me.far {
                             continue;
                         }
-                        let k = (-0.28 * (dx * dx + dy * dy) as f32).exp() * p.normal.dot(me.normal).max(0.0).powi(6);
+                        let k = (-0.17 * (dx * dx + dy * dy) as f32).exp() * p.normal.dot(me.normal).max(0.0).powi(6);
                         sun += p.sun * k;
                         sky += p.sky * k;
                         n += p.n * k;
@@ -429,6 +445,50 @@ fn film(w: &mut World, still: &Scene, cast: &mut Cast, take: &mut Take, every: f
     }
 }
 
+/// How far each shoe is above the stone, cm, ten times a second.
+fn feet(w: &World, cast: &mut Cast, take: &mut Take) {
+    let mut low: Vec<Vec<f32>> = vec![];
+    for i in 0..(take.seconds * 60.0) as usize {
+        let shown = take.at(i as f32 / 60.0);
+        let m = cast.moment(&shown, 1.0 / 60.0, 0);
+        let mut row = vec![];
+        for d in m.soft.iter().filter(|d| d.stuff == Some(Stuff::Rubber)) {
+            let mut root: Vec<usize> = (0..d.at.len()).collect();
+            fn top(r: &mut [usize], mut i: usize) -> usize {
+                while r[i] != i {
+                    r[i] = r[r[i]];
+                    i = r[i];
+                }
+                i
+            }
+            for t in &d.tris {
+                let a = top(&mut root, t[0] as usize);
+                for k in 1..3 {
+                    let b = top(&mut root, t[k] as usize);
+                    root[b] = a;
+                }
+            }
+            let mut found: std::collections::BTreeMap<usize, (f32, usize)> = std::collections::BTreeMap::new();
+            for (v, p) in d.at.iter().enumerate() {
+                let r = top(&mut root, v);
+                let e = found.entry(r).or_insert((f32::MAX, 0));
+                e.0 = e.0.min(p.y - w.shape.base(Vec2::new(p.x, p.z)));
+                e.1 += 1;
+            }
+            row.extend(found.values().filter(|e| e.1 > 60).map(|e| e.0 * 100.0));
+        }
+        if i % 6 == 0 {
+            println!("{:.1}: {}", i as f32 / 60.0, row.iter().map(|h| format!("{h:5.1}")).collect::<Vec<_>>().join(" "));
+        }
+        low.push(row);
+    }
+    for k in 0..low.iter().map(Vec::len).min().unwrap_or(0) {
+        let mut v: Vec<f32> = low.iter().map(|r| r[k]).collect();
+        v.sort_by(f32::total_cmp);
+        println!("shoe {k}: least {:.1}, a tenth under {:.1}, middle {:.1}", v[0], v[v.len() / 10], v[v.len() / 2]);
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let what = args.first().map_or("", String::as_str);
@@ -444,6 +504,7 @@ fn main() {
     let names: Vec<String> = match what {
         "sheet" => vec![args[2].clone()],
         "still" => vec![args[3].clone()],
+        "feet" => vec![args[2].clone()],
         "film" if args.len() > 3 => args[3..].to_vec(),
         "film" => shots::ALL.iter().map(|s| (*s).to_string()).collect(),
         _ => {
@@ -452,17 +513,21 @@ fn main() {
         }
     };
     std::fs::create_dir_all(dir).expect("a folder to write to");
-    let quick = what == "sheet";
+    let quick = matches!(what, "sheet" | "feet");
     let mut w = World::new(quick);
     let still = Scene::new(&w.solids.iter().collect::<Vec<_>>(), w.placed.clone());
     eprintln!("the walk {:.1} s", clock.elapsed().as_secs_f32());
     for name in names {
+        // `name:seconds` stops early.
+        let (name, short) = name.split_once(':').map_or((name.clone(), f32::MAX), |(n, s)| (n.to_string(), s.parse().expect("seconds")));
         let mut take = Take::new(&name).expect("a shot of that name");
+        take.seconds = take.seconds.min(short);
         eprintln!("{name}: {}", take.report);
         let mut cast = Cast::new(&mut take);
         let wide = number(if quick { 4 } else { 2 }, if quick { 384.0 } else { 1280.0 }) as usize;
         let f = Frame { wide, high: wide * 9 / 16, samples: if quick { 2 } else { MOMENTS } };
         match what {
+            "feet" => feet(&w, &mut cast, &mut take),
             "sheet" => {
                 let mut all = vec![];
                 film(&mut w, &still, &mut cast, &mut take, number(3, 0.25), |_, _| true, &f, |_, p| all.push(p));
