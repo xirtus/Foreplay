@@ -1669,7 +1669,7 @@
     "id": "learned-motion",
     "name": "Instinct (procedural animation)",
     "category": "character",
-    "summary": "Body Language (moves made within what joints allow) and Muscle Memory (what is learned from many moves). Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps shoulders, elbows, wrists, hips, knees, ankles and toes inside soft human limits, a sense of strain per joint that makes the whole body help a reach (comfort::Body, for any skeleton), fighting moves made for each target (combat::Move: punches, kicks, sword and great sword cuts, blocks, dodges, being hit), swimming (swim::Swimmer: crawl, breaststroke, under water, treading), running out a stumble with procedural steps, plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
+    "summary": "Body Language (moves made within what joints allow) and Muscle Memory (what is learned from many moves). Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps shoulders, elbows, wrists, hips, knees, ankles and toes inside soft human limits, a sense of strain per joint that makes the whole body help a reach (comfort::Body, for any skeleton), fighting moves made for each target (combat::Move: punches, kicks, sword and great sword cuts, blocks, dodges, being hit), swimming (swim::Swimmer: crawl, breaststroke, under water, treading), running out a stumble with procedural steps, riding anything with bars (riding::Astride) with a rider's own weight on the bike (balance::Balance: surging under the brakes, rocking the bike while pedalling, shoulders and eyes first into a bend), plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
     "status": "experimental",
     "crate": "foreplay-motion",
     "paths": [
@@ -1691,6 +1691,8 @@
       "comfort::Rule",
       "combat::Move",
       "runout::Runout",
+      "riding::Astride",
+      "balance::Balance",
       "own::database",
       "foreplay_people::Mover"
     ],
@@ -3186,6 +3188,39 @@
     "docs": [],
     "repo": "",
     "notes": "Opt-in (not in the sandbox by default yet): give a MeshInstance3D the tessera_authored_glb_path property and view it with the editor's Tessera VisBuf mode. Try: cargo run -p foreplay-render --example tessera_gpu_driven_visbuf."
+  },
+  {
+    "id": "threadline",
+    "name": "Threadline (forest descent)",
+    "category": "gameplay",
+    "summary": "A playable downhill bicycle ride through a misty forest ravine on the shared two-wheel solver, with Oxide survival, chase and first person cameras, and a reference film of three routes. The rider's body and weight come from Instinct. Needs a bike and a Mixamo-rigged rider GLB of your own.",
+    "status": "experimental",
+    "crate": "foreplay-player",
+    "paths": [
+      "crates/foreplay-player/src/bin/threadline_film.rs",
+      "crates/foreplay-player/src/bin/threadline_film",
+      "crates/foreplay-sim/src/oxide_ride.rs"
+    ],
+    "entry": [
+      "threadline_film play",
+      "mst_pro --threadline",
+      "oxide_ride::OxideRide"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "learned-motion"
+    ],
+    "tags": [
+      "bicycle",
+      "trail"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "templates/threadline-reference-film/README.md"
+    ],
+    "repo": "",
+    "notes": "Run: cargo run --release -p foreplay-player --bin threadline_film -- play --oxide --bike BIKE.glb --rider RIDER.glb"
   },
   {
     "id": "threejs",

@@ -62,6 +62,7 @@
 //!
 //! Units: metres, seconds, Y up, characters face +Z in their own frame.
 
+pub mod balance;
 pub mod body;
 pub mod bvh;
 pub mod combat;
