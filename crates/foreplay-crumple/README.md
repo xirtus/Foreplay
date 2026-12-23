@@ -24,8 +24,8 @@ not because somebody drew a dented version.
 | Worsted | touring coach of the early sixties, round nose, panoramic rear corners, diesel in the tail | about 370 | 5.5 t |
 | Nankeen | long-nosed school bus of the nineties; stop arm, folding door and crossing gate move | about 365 | 8.1 t |
 | Hopsack | tow truck of the middle nineties; boom, two winches with hooks, wheel lift | about 270 | 4.5 t |
-| Flannel | fire engine of the early eighties, cab ahead of the wheels; pump, tank, hose, deck gun, ladders | about 350 | 12 t, full tank |
-| Muslin | ambulance of the 2000s, box on a van's cab; stretcher, cabinets, bench, oxygen, lockers | about 340 | 4.6 t |
+| Buckram | fire engine of the early eighties, cab ahead of the wheels; pump, tank, hose, deck gun, ladders | about 350 | 12 t, full tank |
+| Gauze | ambulance of the 2000s, box on a van's cab; stretcher, cabinets, bench, oxygen, lockers | about 340 | 4.6 t |
 | Damask | wedge two-seater of 1981 in bare brushed steel, doors that swing up from the roof, vee-six in the tail | about 275 | 1.24 t |
 | Denim | long two-door hardtop of 1970, a chrome loop round the whole nose, vinyl roof, big vee-eight | about 285 | 1.75 t |
 | Gingham | small two-door hardtop of 1964, long hood, short deck, vee-eight | about 295 | 1.33 t |
@@ -34,7 +34,7 @@ not because somebody drew a dented version.
 | Charmeuse | carbon two-seater in the manner of a sixties racer, doors that swing up and forward, blown vee-eight under glass | about 295 | 1.35 t |
 
 The weights of Chiffon and Lame are estimates: none was ever published for cars like them. So are
-those of Hopsack and Muslin, which depend on what their builders put on the frame.
+those of Hopsack and Gauze, which depend on what their builders put on the frame.
 
 And on two wheels, in `cycles/`:
 

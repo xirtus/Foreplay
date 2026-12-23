@@ -18,7 +18,7 @@ commits or pictures, and no reference pictures or measured drawings in the repos
 | a two-seater with the engine behind the seats | `velvet.rs`, `charmeuse.rs` (`tailor`, `chassis::Mid`, `chassis::Coupe::outline`) |
 | doors that swing up | `damask.rs`, `charmeuse.rs` |
 | an open two-seater with a long nose | `roadster.rs` |
-| a bus or a truck on a ladder frame, dual rear wheels, gear that moves | `hopsack.rs`, `muslin.rs` (truck cab), `nankeen.rs`, `worsted.rs` (bus), `flannel.rs` (cab over the engine); `heavy::Gang` is both axles with springs, brakes and tyres |
+| a bus or a truck on a ladder frame, dual rear wheels, gear that moves | `hopsack.rs`, `gauze.rs` (truck cab), `nankeen.rs`, `worsted.rs` (bus), `buckram.rs` (cab over the engine); `heavy::Gang` is both axles with springs, brakes and tyres |
 | a modern car, front-wheel drive, welded shell, plastic bumper covers | `poplin.rs` |
 
 `works.rs` has what cars share: seats, steering, bumper blades, box beams, cast and pressed wheels, bright lines

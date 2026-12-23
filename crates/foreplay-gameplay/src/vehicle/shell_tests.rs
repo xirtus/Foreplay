@@ -275,7 +275,7 @@ fn a_door_left_open_is_open_in_the_crash() {
 fn a_fire_engine_wrecks_a_light_car_and_shoves_it_along() {
     let w = TestWorld::flat();
     let of = |n: &str| Arc::new(Pattern::new(CARS.iter().find(|c| c.name == n).expect("built")));
-    let mut a = Vehicle::from_parts(of("flannel"), Vec3::ZERO, std::f32::consts::FRAC_PI_2, &w);
+    let mut a = Vehicle::from_parts(of("buckram"), Vec3::ZERO, std::f32::consts::FRAC_PI_2, &w);
     let reach = a.spec.half_extents[2] + 1.2;
     let mut b = Vehicle::from_parts(of("sateen"), Vec3::new(reach, 0.0, 0.0), 0.0, &w);
     a.occupied = true;
@@ -298,7 +298,7 @@ fn a_fire_engine_wrecks_a_light_car_and_shoves_it_along() {
 #[test]
 fn buses_and_trucks_pull_away_and_steer() {
     let w = TestWorld::flat();
-    for name in ["worsted", "nankeen", "hopsack", "flannel", "muslin"] {
+    for name in ["worsted", "nankeen", "hopsack", "buckram", "gauze"] {
         let p = Arc::new(Pattern::new(CARS.iter().find(|c| c.name == name).expect("built")));
         let mut a = Vehicle::from_parts(p, Vec3::ZERO, 0.0, &w);
         assert!(a.spec.wheelbase_half_z > 1.9 && a.spec.wheel_radius_m > 0.35, "{name} stands on its road wheels: {:?}", a.spec);

@@ -79,8 +79,8 @@ fn odd(car: &str) -> &'static [(&'static [&'static str], Way, f32)] {
         "worsted" => const { &[(&["luggage flap 1 ~"], Way::Wing, 1.35), (&["luggage flap 2 ~"], Way::Wing, 1.35)] },
         "nankeen" => const { &[(&["hood"], Way::Nose, 0.8), (&["entry door front leaf"], Way::Front, 1.45), (&["entry door rear leaf"], Way::Rear, 1.45), (&["emergency door"], Way::Tail, 1.7)] },
         "hopsack" => const { &[(&["locker door 1 ~"], Way::Front, 1.5), (&["locker door 2 ~"], Way::Front, 1.5)] },
-        "flannel" => const { &[(&["locker door 1 ~"], Way::Front, 1.6), (&["locker door 2 ~"], Way::Front, 1.6), (&["locker door 3 ~"], Way::Front, 1.6)] },
-        "muslin" => {
+        "buckram" => const { &[(&["locker door 1 ~"], Way::Front, 1.6), (&["locker door 2 ~"], Way::Front, 1.6), (&["locker door 3 ~"], Way::Front, 1.6)] },
+        "gauze" => {
             const {
                 &[
                     (&["side entry door"], Way::Front, 1.45),

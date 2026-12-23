@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Muslin: an ambulance of the 2000s. A van's cab with a square body of aluminium behind it, tall
+//! Gauze: an ambulance of the 2000s. A van's cab with a square body of aluminium behind it, tall
 //! enough to stand in: a wheeled stretcher that rolls out and stands up on its legs, cabinets with
 //! sliding panes, a bench, a seat at the patient's head, oxygen, a heart monitor, and lockers
 //! outside that open from the street.
@@ -13,7 +13,7 @@ use bevy_math::{Quat, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 
 pub const CAR: Car = Car {
-    name: "muslin",
+    name: "gauze",
     trim: Trim { paint: [0.82, 0.82, 0.80], second: [0.80, 0.13, 0.008], metal: 0.0, seats: [0.035, 0.060, 0.095], carpet: [0.26, 0.27, 0.28] },
     weighs: 4600.0,
     drives: Drives { low: false, top_speed: 36.0, to_sixty: 17.0, grip: 0.72, front_drive: 0.0, redline_rpm: 4200.0, drag_area: 3.6, spring: 145_000.0 },

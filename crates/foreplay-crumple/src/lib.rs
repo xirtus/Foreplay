@@ -55,8 +55,8 @@ garage! {
     worsted
     nankeen
     hopsack
-    flannel
-    muslin
+    buckram
+    gauze
     damask
     denim
     gingham
@@ -69,4 +69,4 @@ garage! {
 pub type Pose = fn(f32) -> (Vec<kit::Piece>, Vec<rig::Fix>);
 
 /// Vehicles with gear that moves, by name.
-pub const GEAR: &[(&str, Pose)] = &[("nankeen", nankeen::build), ("hopsack", hopsack::build), ("flannel", flannel::build), ("muslin", muslin::build)];
+pub const GEAR: &[(&str, Pose)] = &[("nankeen", nankeen::build), ("hopsack", hopsack::build), ("buckram", buckram::build), ("gauze", gauze::build)];

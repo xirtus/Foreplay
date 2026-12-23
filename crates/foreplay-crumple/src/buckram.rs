@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Flannel: a fire engine of the early 1980s. A tall flat-nosed cab with the crew riding behind,
+//! Buckram: a fire engine of the early 1980s. A tall flat-nosed cab with the crew riding behind,
 //! backs to the driver, either side of the engine; a pump amidships with its wall of gauges and
 //! valves; five hundred gallons in the tank, hose folded over it, ladders on a rack that swings
 //! down.
@@ -13,7 +13,7 @@ use bevy_math::{Quat, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 
 pub const CAR: Car = Car {
-    name: "flannel",
+    name: "buckram",
     trim: Trim { paint: [0.42, 0.010, 0.008], second: [0.82, 0.81, 0.77], metal: 0.0, seats: [0.020, 0.019, 0.018], carpet: [0.035, 0.035, 0.036] },
     weighs: 12_000.0,
     drives: Drives { low: false, top_speed: 28.0, to_sixty: 48.0, grip: 0.68, front_drive: 0.0, redline_rpm: 2300.0, drag_area: 5.0, spring: 320_000.0 },
