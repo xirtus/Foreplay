@@ -72,6 +72,18 @@ impl Cartoon {
             round * (r / broad).min(1.0).powf(0.6) - if r > broad * 0.8 { 0.30 * (1.0 - x * 3.0).max(0.0) } else { 0.0 }
         }).fold(0.0, f64::max) * most
     }
+    /// The same as a thing of its own, laid on a ground: beside the drawing it slopes away, down to
+    /// `deep` under it, so that only the drawing shows.
+    pub(crate) fn raised(&self, p: DVec2, most: f64, deep: f64) -> f64 {
+        let off = self.strokes.iter().filter(|s| p.cmpge(s.3 - deep).all() && p.cmple(s.4 + deep).all()).map(|(line, wide, ..)| {
+            line.windows(2).enumerate().map(|(i, q)| {
+                let d = q[1] - q[0];
+                let t = ((p - q[0]).dot(d) / d.length_squared().max(1e-12)).clamp(0.0, 1.0);
+                p.distance(q[0] + d * t) - (wide[i] + (wide[i + 1] - wide[i]) * t)
+            }).fold(f64::MAX, f64::min)
+        }).fold(deep, f64::min);
+        if off > 0.0 { -off } else { self.height(p, most) }
+    }
     /// A stem that rolls itself up from `from`, first heading along `head`; `way` is the side it
     /// turns to. Leaves grow outside, a flower sits in its heart.
     pub(crate) fn scroll(&mut self, from: DVec2, head: f64, r: f64, way: f64, rounds: f64, [green, sea, gilt, ivory, amber]: [Coat; 5], bloom: Coat) {
