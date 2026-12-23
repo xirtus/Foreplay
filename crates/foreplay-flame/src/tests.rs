@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 use crate::blast::Blast;
 use crate::breath::Breath;
-use crate::steel::{Bar, MELTS, Member, stiffness, strength};
+use crate::frame::Frame;
+use crate::steel::{MELTS, Member, stiffness, strength};
 use bevy_math::Vec3;
 
 #[test]
@@ -35,7 +36,8 @@ fn an_explosion_is_the_same_for_the_same_seed_and_ends() {
     assert_eq!(run(3), run(3));
     assert_ne!(run(3).0, run(4).0);
     let dust: f32 = run(3).1.iter().map(|t| t.dust).sum();
-    assert!((20.0..200.0).contains(&dust), "{dust}");
+    // a few kilograms: a cloud needs only tens of grams per kilogram of air to look solid
+    assert!((1.0..20.0).contains(&dust), "{dust}");
 }
 
 #[test]
@@ -69,30 +71,66 @@ fn melting_takes_heat_and_gives_it_back() {
     assert!(m.melted == 0.0 && (m.temperature - (MELTS - 100.0)).abs() < 0.5);
 }
 
+/// One bar between two walls.
+fn bar(solid: f32) -> Frame {
+    let mut f = Frame::default();
+    let (a, b) = (f.joint(Vec3::Y * 5.0, true), f.joint(Vec3::new(3.0, 5.0, 0.0), true));
+    f.member(a, b, solid, solid * 0.5, 16);
+    f
+}
+fn low(f: &Frame) -> f32 {
+    f.joints.iter().map(|k| k.at.y).fold(99.0, f32::min)
+}
+
 #[test]
-fn a_cold_bar_stays_and_a_hot_one_sags_parts_and_drips() {
-    let bar = || Bar::new(Vec3::Y * 5.0, Vec3::new(3.0, 5.0, 0.0), 0.05, 16, true);
-    let low = |b: &Bar| b.knots.iter().map(|k| k.at.y).fold(9.0, f32::min);
-    let mut cold = bar();
+fn a_cold_bar_stays_straight_and_a_hot_one_sags_parts_and_drips() {
+    let mut cold = bar(0.05);
     for _ in 0..240 {
         cold.step(1.0 / 60.0, 1.0, 0.0, |_| (293.0, 0.0));
     }
     assert!(low(&cold) > 4.97, "{}", low(&cold));
 
-    let mut hot = bar();
+    let mut hot = bar(0.05);
     let whole = hot.volume();
     let (mut sag, mut drops) = (0.0f32, 0);
     for i in 0..1800 {
         hot.step(1.0 / 60.0, 40.0, -50.0, |p| if (p.x - 1.5).abs() < 0.5 { (2300.0, 30.0) } else { (400.0, 0.0) });
-        if i == 200 {
+        if !hot.struts.iter().any(|s| s.parted) {
             sag = 5.0 - low(&hot);
         }
         drops = drops.max(hot.drops.len());
-        assert!(hot.knots.iter().all(|k| k.at.is_finite()));
+        assert!(hot.joints.iter().all(|k| k.at.is_finite()), "step {i}");
     }
-    assert!(hot.knots.iter().any(|k| k.parted), "never parted, sag {sag}");
-    assert!(drops > 0, "no drops");
-    assert!(hot.volume() < whole);
+    eprintln!("sagged {sag:.2} m before it parted, {drops} drops at once");
+    assert!(sag > 0.05 && hot.struts.iter().any(|s| s.parted));
+    assert!(drops > 0 && hot.volume() < whole);
+}
+
+/// A mast as in the show, first cold, then in a monster's breath, hurried 25 times.
+#[cfg(feature = "show")]
+#[test]
+fn a_mast_stands_until_breath_bends_it() {
+    let mut mast = crate::show::mast();
+    let top = |f: &Frame| f.joints.iter().map(|k| k.at.y).fold(0.0, f32::max);
+    for _ in 0..300 {
+        mast.step(1.0 / 60.0, 1.0, 0.0, |_| (293.0, 0.0));
+    }
+    assert!(top(&mast) > 19.9 && !mast.struts.iter().any(|s| s.parted), "it does not stand cold: {}", top(&mast));
+    let b = Breath { mouth: Vec3::new(-29.0, 12.0, 0.0), towards: Vec3::new(1.0, -0.1, 0.0), reach: 48.0, mouth_radius: 0.9, open: 1.0 };
+    let mut report = Vec::new();
+    for i in 0..480 {
+        mast.step(1.0 / 60.0, 25.0, 0.0, |p| {
+            let g = b.gust(p);
+            (g.temperature, g.speed)
+        });
+        if i % 60 == 59 {
+            let hottest = mast.struts.iter().map(|s| s.heat.temperature).fold(0.0, f32::max);
+            report.push((hottest as i32, (top(&mast) * 10.0).round() / 10.0, mast.struts.iter().filter(|s| s.parted).count(), mast.drops.len()));
+        }
+        assert!(mast.joints.iter().all(|k| k.at.is_finite() && k.at.length() < 60.0));
+    }
+    eprintln!("each second: hottest K, height, parted, drops: {report:?}");
+    assert!(top(&mast) < 16.0);
 }
 
 #[cfg(feature = "gas")]

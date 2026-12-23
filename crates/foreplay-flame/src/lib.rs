@@ -6,18 +6,22 @@
 //! - [`blast::Blast`]: one explosion: what it feeds the gas, and the pressure wave as numbers, to
 //!   push pieces with.
 //! - [`breath::Breath`]: a jet of fire from a mouth, and how much heat it brings where.
-//! - [`steel`]: how hot a member gets, how much strength it has left, how it glows, sags and drips.
+//! - [`steel`]: how hot a member gets, how much strength it has left, how it glows.
+//! - [`frame::Frame`]: masts, trusses and girders that bend, buckle, tear and drip as they heat.
 //!
-//! Y up; metres, seconds, kilograms, kelvin. `blast`, `breath` and `steel` work without a graphics
+//! Y up; metres, seconds, kilograms, kelvin. `blast`, `breath`, `steel` and `frame` work without a graphics
 //! card.
 
 #![forbid(unsafe_code)]
 
 pub mod blast;
 pub mod breath;
+pub mod frame;
 #[cfg(feature = "gas")]
 pub mod gas;
 pub mod steel;
 
 #[cfg(test)]
 mod tests;
+#[cfg(feature = "show")]
+pub mod show;

@@ -146,7 +146,7 @@ fn brought(c: vec3u) -> Brought {
         let e = vec3u(clamp(b + o, vec3i(0), n - 1));
         let w3 = mix(1.0 - t, t, vec3f(o));
         let i = (e.x + u32(n.x) * (e.y + u32(n.y) * e.z)) * 8u;
-        if (puffs[i + 7u] == 0) { continue; }
+        if ((puffs[i] | puffs[i + 1u] | puffs[i + 2u] | puffs[i + 3u] | puffs[i + 7u]) == 0) { continue; }
         let w = w3.x * w3.y * w3.z * 1e-6;
         r.gas += w * vec4f(f32(puffs[i]), f32(puffs[i + 1u]) * 10.0, f32(puffs[i + 2u]) * 10.0, f32(puffs[i + 3u]));
         r.vel += w * vec4f(f32(puffs[i + 4u]) * 10.0, f32(puffs[i + 5u]) * 10.0, f32(puffs[i + 6u]) * 10.0, f32(puffs[i + 7u]));

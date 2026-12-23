@@ -43,13 +43,13 @@ impl Breath {
             return Gust { temperature: 293.0, speed: 0.0 };
         }
         let aside = (q - d * along).length();
-        // a free jet widens by about one in nine on either side
-        let wide = self.mouth_radius + along * 0.11;
-        let near = (-(aside / wide).powi(2)).exp();
+        // the flames fill about one in seven on either side and are hot right up to their rim
+        let wide = self.mouth_radius + along * 0.15;
+        let near = (-(aside / wide).powi(4)).exp();
         let k = along / self.reach;
         // burning keeps it hot over most of its length
         let core = if k < 0.7 { 1.0 } else { (1.0 - (k - 0.7) / 0.6).max(0.0) };
-        Gust { temperature: 293.0 + 1650.0 * near * core * self.open, speed: self.speed() * self.open * near * (self.mouth_radius / wide).min(1.0).max(0.15) }
+        Gust { temperature: 293.0 + 1750.0 * near * core * self.open, speed: self.speed() * self.open * near * (self.mouth_radius / wide).min(1.0).max(0.15) }
     }
 }
 

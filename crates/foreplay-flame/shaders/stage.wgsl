@@ -21,7 +21,7 @@ struct Rod { a: vec4f, b: vec4f, glow: vec4f };         // w = radius
     return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0);
 }
 fn hash(c: vec2f) -> f32 {
-    var h = bitcast<u32>(i32(c.x)) * 0x8da6b343u ^ bitcast<u32>(i32(c.y)) * 0xd8163841u;
+    var h = (bitcast<u32>(i32(c.x)) * 0x8da6b343u) ^ (bitcast<u32>(i32(c.y)) * 0xd8163841u);
     h ^= h >> 13u; h *= 0x5bd1e995u; h ^= h >> 15u; h *= 0x5bd1e995u; h ^= h >> 13u;
     return f32(h & 0xffffffu) / 16777215.0;
 }
