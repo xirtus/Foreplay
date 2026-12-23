@@ -161,7 +161,6 @@ pub struct Veil {
     fullness: wgpu::ComputePipeline,
     gather: wgpu::ComputePipeline,
     lights: wgpu::ComputePipeline,
-    draw: wgpu::RenderPipeline,
     draw_small: wgpu::RenderPipeline,
     enlarge: wgpu::RenderPipeline,
     lin: wgpu::Sampler,
@@ -232,7 +231,6 @@ impl Veil {
             fullness: line("fullness"),
             gather: line("gather"),
             lights: line("lights"),
-            draw: picture("veil", &walk, "fs", target, Some(over)),
             draw_small: picture("veil small", &walk, "fs", HDR, None),
             enlarge: picture("veil enlarge", &widen, "enlarge", target, Some(over)),
             light_layout,
@@ -377,29 +375,26 @@ impl Veil {
         let depth_group = bind(dev, &self.depth_layout, &[wgpu::BindingResource::TextureView(depth)]);
         let size = hdr.texture().size();
         for b in order {
-            let mut small = None;
-            if self.shrink > 1 {
-                let t = dev
-                    .create_texture(&wgpu::TextureDescriptor {
-                        label: Some("veil small"),
-                        size: wgpu::Extent3d { width: size.width.div_ceil(self.shrink), height: size.height.div_ceil(self.shrink), depth_or_array_layers: 1 },
-                        mip_level_count: 1,
-                        sample_count: 1,
-                        dimension: wgpu::TextureDimension::D2,
-                        format: HDR,
-                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
-                        view_formats: &[],
-                    })
-                    .create_view(&Default::default());
-                paint(enc, &t, wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), &self.draw_small, b.look.as_ref(), &depth_group);
-                small = Some(dev.create_bind_group(&wgpu::BindGroupDescriptor {
+            // drawn aside even at full size: enlarging also evens out the grain of the rays
+            let t = dev
+                .create_texture(&wgpu::TextureDescriptor {
                     label: Some("veil small"),
-                    layout: &self.small_layout,
-                    entries: &[wgpu::BindGroupEntry { binding: 0, resource: b.shot.as_entire_binding() }, wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&t) }],
-                }));
-            }
-            let (line, group) = if small.is_some() { (&self.enlarge, small.as_ref()) } else { (&self.draw, b.look.as_ref()) };
-            paint(enc, hdr, wgpu::LoadOp::Load, line, group, &depth_group);
+                    size: wgpu::Extent3d { width: size.width.div_ceil(self.shrink), height: size.height.div_ceil(self.shrink), depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: HDR,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default());
+            paint(enc, &t, wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), &self.draw_small, b.look.as_ref(), &depth_group);
+            let small = dev.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("veil small"),
+                layout: &self.small_layout,
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: b.shot.as_entire_binding() }, wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&t) }],
+            });
+            paint(enc, hdr, wgpu::LoadOp::Load, &self.enlarge, Some(&small), &depth_group);
         }
     }
 }

@@ -278,6 +278,37 @@ mod on_the_card {
     }
 
     #[test]
+    fn flakes_ride_the_wind_and_sink_and_burn_out() {
+        use crate::flakes::{Flake, Flakes};
+        let Some((dev, queue)) = card() else { return eprintln!("no graphics card, not checked") };
+        let mut gas = Gas::new(&dev, room());
+        gas.wind = Vec3::X * 2.0;
+        gas.wind_height = 5.0;
+        let mut flakes = Flakes::new(&dev, wgpu::TextureFormat::Rgba16Float);
+        let from = Vec3::new(0.0, 5.0, 0.0);
+        let mut new: Vec<Flake> = (0..200).map(|i| Flake::new(from, Vec3::ZERO, 0.05, 1300.0, 9.0, i as f32 / 200.0)).collect();
+        // a splinter flies on, a flake is stopped by the air
+        let throw = Vec3::Z * 10.0;
+        new.push(Flake::new(from, throw, 0.05, 300.0, 9.0, 0.5));
+        new.push(new[200]);
+        new[201].sinks = 20.0;
+        for i in 0..60 {
+            gas.step(&dev, &queue, 1.0 / 60.0, &[], &[]);
+            flakes.step(&dev, &queue, &gas, 1.0 / 60.0, if i == 0 { &new } else { &[] });
+        }
+        let raw = numbers(&dev, &queue, flakes.buffer(), new.len() * size_of::<Flake>() / 4);
+        let now: Vec<Flake> = bytemuck::cast_slice::<u32, Flake>(&raw).to_vec();
+        let mean = |k: usize| now[..200].iter().map(|f| f.at[k]).sum::<f32>() / 200.0;
+        eprintln!("after a second at {} {} {}", mean(0), mean(1), mean(2));
+        assert!((1.0..2.6).contains(&mean(0)), "goes with a wind of 2 m/s");
+        assert!((3.0..4.6).contains(&mean(1)), "sinks a metre or two");
+        // some stay carbon, others end as ash
+        let ash = now[..200].iter().map(|f| f.ash).sum::<f32>() / 200.0;
+        assert!((0.15..0.5).contains(&ash), "{ash}");
+        assert!(now[201].at[2] > 6.0 && now[200].at[2] < 3.5, "{} {}", now[201].at[2], now[200].at[2]);
+    }
+
+    #[test]
     fn dust_keeps_its_weight_and_an_empty_box_rests() {
         let Some((dev, queue)) = card() else { return eprintln!("no graphics card, not checked") };
         let mut gas = Gas::new(&dev, room());
@@ -301,6 +332,36 @@ mod on_the_card {
         eprintln!("after a second {last} kg, fallen {} m", high - low);
         assert!((last - first).abs() < 0.12 && low < high - 0.1);
     }
+}
+
+#[cfg(feature = "show")]
+#[test]
+fn the_eiffel_tower_stands_until_the_whirl_reaches_it() {
+    let mut e = crate::eiffel::Eiffel::new();
+    let dt = 1.0 / 60.0;
+    let tip = e.rest.len() - 1;
+    let mut say = String::new();
+    for i in 0..60 * 20 {
+        let t = i as f32 * dt;
+        e.whirl(t, dt);
+        e.step(t, dt);
+        let moved = e.frame.joints[tip].at - e.rest[tip];
+        if t < 3.0 {
+            // the wind alone moves the real one by a few centimetres
+            assert!(moved.length() < 0.3 && e.frame.struts.iter().all(|s| !s.parted), "it gives way cold: {moved} at {t} s");
+        }
+        if i % 60 == 0 {
+            let hot = e.frame.struts.iter().map(|s| s.heat.temperature).fold(0.0, f32::max);
+            say += &format!("{t:.0} s: tip {moved:.1}, hottest {hot:.0} K, parted {}, drops {}\n", e.frame.struts.iter().filter(|s| s.parted).count(), e.frame.drops.len());
+        }
+    }
+    println!("{say}");
+    let down = e.rest[tip].y - e.frame.joints[tip].at.y;
+    assert!(down > 20.0, "it should have come down: {down} m");
+    let aside = (e.frame.joints[tip].at - e.rest[tip]).with_y(0.0).length();
+    assert!(aside > 20.0, "it should bend over, not sink: {aside} m");
+    // the legs under the second floor are out of the fire
+    assert!(e.frame.joints[4 * 6..4 * 7].iter().zip(&e.rest[4 * 6..]).all(|(j, r)| j.at.distance(*r) < 3.0));
 }
 
 /// Needs a graphics card or a stand-in for one; says so and passes where there is none.
