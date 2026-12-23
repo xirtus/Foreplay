@@ -13,6 +13,7 @@ pub(crate) mod outfit;
 pub mod rig;
 pub mod shape;
 pub mod solver;
+pub(crate) mod running;
 pub mod tailor;
 pub mod trace;
 pub mod vehicle;
@@ -53,4 +54,5 @@ garage! {
     paisley
     velvet
     charmeuse
+    houndstooth
 }
