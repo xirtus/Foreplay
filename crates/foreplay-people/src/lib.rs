@@ -84,6 +84,7 @@ pub mod vulva_preset;
 pub mod mover;
 pub mod outfit;
 pub mod pelvic;
+pub mod perineum_bed;
 pub mod skin_bed;
 pub mod person;
 pub mod resting;
