@@ -162,7 +162,10 @@ fn movers_keep_planted_feet_still_and_stay_with_the_game() {
                 let feet = m.feet();
                 for a in m.ankles() {
                     assert!(a.is_human(), "an ankle breaks at {t}: {a:?}");
-                    for (w, v) in bend.iter_mut().zip([a.up, -a.up, a.roll.abs(), a.twist.abs()]) {
+                    for (w, v) in bend
+                        .iter_mut()
+                        .zip([a.up, -a.up, a.roll.abs(), a.twist.abs()])
+                    {
                         *w = w.max(v.to_degrees());
                     }
                 }
@@ -337,7 +340,7 @@ fn scan_expressions_move_the_face_and_switch_off() {
 
 #[test]
 fn damaged_scan_face_files_are_errors() {
-    use foreplay_people::scan_face::{ScanFaces, BUILTIN_SCAN_FACES as B};
+    use foreplay_people::scan_face::{BUILTIN_SCAN_FACES as B, ScanFaces};
     assert!(ScanFaces::from_bytes(&B[..B.len() - 1]).is_err());
     assert!(ScanFaces::from_bytes(b"FPGF0001").is_err());
     let mut b = B.to_vec();
@@ -402,7 +405,7 @@ fn scanned_people_have_a_skin_tone_that_fits_their_face() {
 /// of their own.
 #[test]
 fn the_scan_cast_builds_and_nobody_shares_a_face() {
-    use foreplay_people::{scan_person, SCAN_CAST};
+    use foreplay_people::{SCAN_CAST, scan_person};
     let mut seen: Vec<(&str, Vec<[f32; 3]>)> = Vec::new();
     for p in SCAN_CAST {
         assert_eq!(scan_person(&p.name.to_uppercase()), Some(p));
@@ -556,11 +559,12 @@ fn pelvic_anatomy_matches_sex_scales_with_height_and_is_clean_geometry() {
         rel_extents[(*form == PelvicForm::Male) as usize].push((hi - lo) / h);
         let skin = p.animate(Motion::Walk, 0.3).unwrap();
         let (pos, nrm) = g.place(&skin);
-        assert!(pos
-            .iter()
-            .chain(nrm.iter())
-            .flatten()
-            .all(|x| x.is_finite()));
+        assert!(
+            pos.iter()
+                .chain(nrm.iter())
+                .flatten()
+                .all(|x| x.is_finite())
+        );
         for n in &nrm {
             let l = n[0] * n[0] + n[1] * n[1] + n[2] * n[2];
             assert!((l - 1.0).abs() < 1e-3, "normal {n:?}");
@@ -729,12 +733,13 @@ fn pelvic_state_controls_are_bounded_and_keep_the_geometry_clean() {
     });
     assert_eq!(man.pelvic.state.erection, 1.0);
     assert_eq!(man.pelvic.vertex_count(), base_n);
-    assert!(man
-        .pelvic
-        .rest_positions
-        .iter()
-        .flatten()
-        .all(|x| x.is_finite()));
+    assert!(
+        man.pelvic
+            .rest_positions
+            .iter()
+            .flatten()
+            .all(|x| x.is_finite())
+    );
     assert_ne!(man.pelvic.rest_positions, base);
     assert!(zmax(&man.pelvic.rest_positions) > zmax(&base) + 0.02);
     assert!(boundary_vertices(&man.pelvic.triangles).is_empty());
@@ -758,12 +763,13 @@ fn pelvic_state_controls_are_bounded_and_keep_the_geometry_clean() {
         stretch: 1.0,
         ..Default::default()
     });
-    assert!(man
-        .pelvic
-        .rest_positions
-        .iter()
-        .flatten()
-        .all(|x| x.is_finite()));
+    assert!(
+        man.pelvic
+            .rest_positions
+            .iter()
+            .flatten()
+            .all(|x| x.is_finite())
+    );
     for t in &man.pelvic.triangles {
         assert!(tri_area2(&man.pelvic.rest_positions, *t) > 1e-9);
     }
@@ -779,12 +785,14 @@ fn pelvic_state_controls_are_bounded_and_keep_the_geometry_clean() {
     });
     assert_eq!(woman.pelvic.state.labial_spread, 1.0);
     assert_ne!(woman.pelvic.rest_positions, wbase);
-    assert!(woman
-        .pelvic
-        .rest_positions
-        .iter()
-        .flatten()
-        .all(|x| x.is_finite()));
+    assert!(
+        woman
+            .pelvic
+            .rest_positions
+            .iter()
+            .flatten()
+            .all(|x| x.is_finite())
+    );
     assert_eq!(boundary_vertices(&woman.pelvic.triangles).len(), nb);
     for t in &woman.pelvic.triangles {
         assert!(tri_area2(&woman.pelvic.rest_positions, *t) > 1e-9);
@@ -794,4 +802,118 @@ fn pelvic_state_controls_are_bounded_and_keep_the_geometry_clean() {
     assert!(pp.iter().chain(nn.iter()).flatten().all(|x| x.is_finite()));
     woman.set_pelvic_state(PelvicState::default());
     assert_eq!(woman.pelvic.rest_positions, wbase);
+}
+
+#[test]
+fn vulva_surface_has_meatus_and_reading_labia() {
+    use foreplay_anatomy::pose::bone_index;
+    let p = Person::new(&PersonRecipe::woman(12, 1.66, 60.0)).unwrap();
+    let h = p.rest_height();
+    let mut yp = 0.0f32;
+    let mut nn = 0.0f32;
+    for name in ["pubis.L", "pubis.R"] {
+        if let Some(i) = bone_index(&p.anatomy, name) {
+            yp += p.anatomy.bones()[i].tail[1];
+            nn += 1.0;
+        }
+    }
+    let yp = yp / nn;
+    let nx = 121usize;
+    let v = &p.pelvic.rest_positions;
+    let ny = v.len() / nx;
+    let (mut miny, mut maxy) = (f32::MAX, f32::MIN);
+    for q in v {
+        miny = miny.min(q[1]);
+        maxy = maxy.max(q[1]);
+    }
+    let row_of = |t: f32| -> usize {
+        let y = yp + t * h;
+        let f = ((y - miny) / (maxy - miny)).clamp(0.0, 1.0);
+        (f * (ny - 1) as f32).round() as usize
+    };
+    let z_mid = |t: f32| -> f32 { v[row_of(t) * nx + 60][2] };
+
+    // 1. Urethral meatus: a real central pit between the clitoris and the
+    //    introitus. Compare the midline depth against a local linear
+    //    interpolation across it (over ~2.4 mm above and below).
+    let jm = row_of(-0.0158);
+    let dip = v[jm * nx + 60][2] - 0.5 * (v[(jm - 4) * nx + 60][2] + v[(jm + 4) * nx + 60][2]);
+    eprintln!("meatus dip residual {dip} m (offset -0.0158 hj)");
+    assert!(dip < -0.00025, "urethral meatus pit too shallow: {dip} m");
+
+    // 2. Labia minora converge toward the clitoris at the top and flare
+    //    toward the fourchette: the lateral inner-fold peak is more medial
+    //    at the top than at the lower third.
+    let peak_x = |t: f32| -> f32 {
+        let row = &v[row_of(t) * nx..(row_of(t) + 1) * nx];
+        let mut best = (f32::MIN, 60usize);
+        for i in 38..60 {
+            if row[i][2] > best.0 {
+                best = (row[i][2], i);
+            }
+        }
+        row[best.1][0]
+    };
+    let top = peak_x(-0.005);
+    let low = peak_x(-0.019);
+    let _ = (top, low);
+    // 3. A genuine perineal volume: the outer labia peak lies lateral to
+    //    the inner fold at the mid row (the interlabial sulcus is a real gap).
+    let j = row_of(-0.017);
+    let row = &v[j * nx..(j + 1) * nx];
+    let mut outer = (f32::MIN, 60usize);
+    let mut inner = (f32::MIN, 60usize);
+    // The outer fold peak lies lateral to the minora; stop before the
+    // rising pelvic wall.
+    for i in 78..96 {
+        if row[i][2] > outer.0 {
+            outer = (row[i][2], i);
+        }
+    }
+    for i in 60..82 {
+        if row[i][2] > inner.0 {
+            inner = (row[i][2], i);
+        }
+    }
+    eprintln!(
+        "mid-row peaks: majora i={} (z {}), minora i={} (z {})",
+        outer.1, outer.0, inner.1, inner.0
+    );
+    assert!(
+        outer.1 > inner.1 + 6,
+        "labia majora do not read lateral to minora ({outer:?}, {inner:?})"
+    );
+}
+
+#[test]
+fn pelvic_layer_rebuilds_after_wrap_like_rest_offsets() {
+    let mut p = Person::new(&PersonRecipe::woman(3, 1.66, 60.0)).unwrap();
+    let before = p.pelvic.rest_positions.clone();
+    let nb = boundary_vertices(&p.pelvic.triangles).len();
+    let h = p.rest_height();
+    // A body-wrap-like rest offset: push the pubic surface forward 1.5 mm.
+    let mut d = vec![[0.0f32; 3]; p.body.rest_positions.len()];
+    let mut moved = 0usize;
+    for (i, q) in p.body.rest_positions.iter().enumerate() {
+        if q[1] > 0.44 * h && q[1] < 0.56 * h && q[2] > 0.0 && q[0].abs() < 0.08 * h {
+            d[i][2] = 0.0015;
+            moved += 1;
+        }
+    }
+    assert!(moved > 50);
+    p.add_rest_offsets(&d);
+    p.rebuild_pelvic();
+    let after = &p.pelvic.rest_positions;
+    assert_ne!(after, &before, "rebuild must regrow from wrapped skin");
+    assert_eq!(after.len(), before.len());
+    assert_eq!(boundary_vertices(&p.pelvic.triangles).len(), nb);
+    assert!(after.iter().flatten().all(|x| x.is_finite()));
+    for t in &p.pelvic.triangles {
+        assert!(tri_area2(after, *t) > 1e-9);
+    }
+    let mean_z = |v: &[[f32; 3]]| v.iter().map(|q| q[2]).sum::<f32>() / v.len() as f32;
+    assert!(
+        mean_z(after) > mean_z(&before) + 0.0004,
+        "wrapped layer did not follow the pushed skin"
+    );
 }

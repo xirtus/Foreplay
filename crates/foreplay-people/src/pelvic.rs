@@ -521,8 +521,8 @@ impl PelvicAnatomy {
                 } else {
                     0.0
                 };
-                let mc = 0.0092 * (1.0 + 0.32 * spread);
-                let mw = 0.0050 * (1.0 + 0.15 * spread);
+                let mc = 0.0100 * (1.0 + 0.32 * spread);
+                let mw = 0.0055 * (1.0 + 0.15 * spread);
                 let lv = (ax - mc) / mw;
                 let latp = if lv.abs() < 1.0 {
                     (1.0 - lv * lv).powf(1.15)
@@ -530,16 +530,16 @@ impl PelvicAnatomy {
                     0.0
                 };
                 let side = if dx >= 0.0 { 1.0 } else { -1.0 };
-                let maj_amp = (0.0022 + 0.0060 * bf)
+                let maj_amp = (0.0024 + 0.0066 * bf)
                     * lab_var
                     * (1.0 - 0.28 * spread)
                     * (1.0 + 0.06 * asym * side);
                 f += maj_amp * env * latp * (0.86 + 0.14 * bell((t + 0.012) / 0.012));
 
                 // Interlabial sulcus: the shallow groove between majora and minora.
-                let q = (ax - 0.0065) / 0.0013;
+                let q = (ax - 0.0070) / 0.0013;
                 if q.abs() < 1.0 {
-                    f -= 0.00055 * (1.0 - q * q) * env;
+                    f -= 0.00070 * (1.0 - q * q) * env;
                 }
 
                 // Labia minora: thin leaves inside the cleft, with a slight
@@ -550,10 +550,16 @@ impl PelvicAnatomy {
                 } else {
                     0.0
                 };
-                let c2 = 0.0035 * (1.0 + 0.55 * spread + 0.35 * open)
+                // The two folds converge into the frenulum at the top and
+                // spread toward the fourchette. A slight per-seed undulation
+                // keeps the free edge from reading as two straight bars.
+                let top_taper = smoothstep(-0.013, 0.000, t);
+                let c2 = 0.0035 * (1.0 + 0.55 * spread + 0.35 * open) - 0.00125 * top_taper
                     + 0.00055 * ((t + 0.0135) / 0.0185 * std::f32::consts::TAU).sin()
                     + 0.00025 * asym;
-                let w2 = 0.0020 * (1.0 + 0.10 * open);
+                let w2 = 0.0020
+                    * (1.0 + 0.10 * open)
+                    * (0.80 + 0.30 * (top_taper * (1.0 - top_taper) * 4.0).min(1.0));
                 let lv2 = (ax - c2) / w2;
                 let latp2 = if lv2.abs() < 1.0 {
                     (1.0 - lv2 * lv2).powf(1.25)
@@ -561,24 +567,34 @@ impl PelvicAnatomy {
                     0.0
                 };
                 let min_amp =
-                    (0.0011 + 0.0016 * min_var) * (1.0 - 0.10 * spread) * (1.0 - 0.20 * open);
+                    (0.0013 + 0.0018 * min_var) * (1.0 - 0.10 * spread) * (1.0 - 0.20 * open);
                 f += min_amp * env2 * latp2;
 
                 // Clitoral hood (prepuce): an arc band over the glans, open
                 // downward, and the glans as a distinct oval below it.
-                let gt = t + 0.0105;
+                let gt = t + 0.0108;
                 let hr = (dx * dx + gt * gt).sqrt();
-                let hband = ((hr - 0.0052) / 0.0016).abs();
+                let hband = ((hr - 0.0044) / 0.00115).abs();
                 let harc = if hband < 1.0 {
                     (1.0 - hband * hband).powf(1.4)
                 } else {
                     0.0
                 };
-                let hang = 1.0 - smoothstep(1.45, 1.85, dx.atan2(gt).abs());
-                f += 0.0023 * hood_var * harc * hang;
-                let g2 = (dx / 0.0022).powi(2) + (gt / 0.0027).powi(2);
+                let hang = 1.0 - smoothstep(1.35, 1.80, dx.atan2(gt).abs());
+                // fine preputial folds around the hood band
+                let pleat = 1.0 + 0.18 * ((dx / (hr + 1e-5)).atan2(gt / (hr + 1e-5)) * 7.0).cos();
+                f += 0.00185 * hood_var * harc * hang * pleat;
+                // Frenulum: a small median fold from the glans down to the
+                // meeting point of the labia minora.
+                let fren = (-(dx / 0.00115).powi(2)).exp()
+                    * smoothstep(-0.0168, -0.0148, t)
+                    * (1.0 - smoothstep(-0.0125, -0.0108, t));
+                f += 0.00055 * fren;
+                let g2 = (dx / 0.00185).powi(2) + (gt / 0.00245).powi(2);
                 let glansmask = if g2 < 1.0 { (1.0 - g2).powf(1.2) } else { 0.0 };
-                f += 0.0017 * glansmask;
+                // gentle median cleft on the glans instead of a plain ball
+                let cleft = (-(dx / 0.00045).powi(2)).exp() * glansmask;
+                f += 0.00135 * glansmask - 0.00042 * cleft;
 
                 // Vestibule recess and external introitus dimple. The open
                 // state widens/deepens the recess within the available skin
@@ -595,6 +611,20 @@ impl PelvicAnatomy {
                     + ((t + 0.0205) / (0.0048 * (1.0 + 0.25 * open))).powi(2);
                 let intr = if i2 < 1.0 { 1.0 - i2 } else { 0.0 };
                 f -= 0.0011 * (1.0 + 1.40 * open) * intr;
+
+                // Urethral meatus: a small, vertically oval pit with a soft
+                // lip, between the clitoris and the introitus. It opens a
+                // little with the vestibule state.
+                let ux = dx / 0.00072;
+                let uy = (t + 0.0158) / 0.00124;
+                let ur2 = ux * ux + uy * uy;
+                if ur2 < 1.0 {
+                    f -= 0.00062 * (1.0 - ur2).powf(1.35) * (1.0 + 0.55 * open);
+                }
+                let rim = (ur2.sqrt() - 1.28) / 0.32;
+                if rim.abs() < 1.0 {
+                    f += 0.00022 * (1.0 - rim * rim) * (1.0 - 0.25 * open);
+                }
 
                 // Posterior fourchette: the folds meet again at the bottom.
                 let f2 = (dx / 0.0042).powi(2) + ((t + 0.0292) / 0.0018).powi(2);
@@ -644,11 +674,12 @@ impl PelvicAnatomy {
                 // multiplicative so a clothed body keeps the cloth colour.
                 let mut m = 0.0f32;
                 m = m.max(vest * 0.90);
-                m = m.max(env2 * latp2 * 0.60);
+                m = m.max(env2 * latp2 * 0.70);
                 m = m.max(glansmask);
+                m = m.max(0.75 * (1.0 - ur2).max(0.0).min(1.0));
                 let mut tint = [1.0f32; 3];
-                tint[1] *= 1.0 - 0.22 * m;
-                tint[2] *= 1.0 - 0.20 * m;
+                tint[1] *= 1.0 - 0.25 * m;
+                tint[2] *= 1.0 - 0.235 * m;
                 tint[1] *= 1.0 - 0.10 * intr.min(1.0);
                 tint[2] *= 1.0 - 0.10 * intr.min(1.0);
                 let bind = Bind {

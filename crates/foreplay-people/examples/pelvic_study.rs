@@ -13,7 +13,7 @@
 //!
 //! `cargo run --release -p foreplay-people --example pelvic_study -- OUT_DIR`
 
-use foreplay_people::{Hair, Motion, Person, PersonRecipe, Sleeves};
+use foreplay_people::{Hair, Motion, PelvicState, Person, PersonRecipe, Sleeves};
 
 fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [
@@ -509,6 +509,94 @@ fn main() {
                 SS,
                 AO_R,
                 Some(&all_normals),
+                None,
+            );
+            // Under view: the same layer seen from below the cleft.
+            shot(
+                &out.join("woman_vulva_under.png"),
+                &positions,
+                &tris,
+                &colors,
+                24.0,
+                -32.0,
+                tgt,
+                6900.0 * zf,
+                cell_w,
+                cell_h,
+                SS,
+                AO_R,
+                Some(&all_normals),
+                None,
+            );
+            // Opened state: rebuild a fresh person's visible layer with
+            // labial spread + vestibule open, same cameras. Neutral above is
+            // the closed state (the state fields default to zero).
+            let st = PelvicState {
+                labial_spread: 1.0,
+                vestibule_open: 1.0,
+                ..Default::default()
+            };
+            let mut q = Person::new(&recipe).unwrap();
+            nude(&mut q);
+            q.set_pelvic_state(st);
+            let skin_q = q.animate(Motion::Idle, 0.0).unwrap();
+            let gq = &q.pelvic;
+            let (gp_q, _) = gq.place(&skin_q);
+            let bcol_q = q.vertex_colors();
+            let mut lcol_q = Vec::with_capacity(gq.vertex_count());
+            for i in 0..gq.vertex_count() {
+                let a = gq.anchor_vertex(i) as usize;
+                let t = gq.tint(i);
+                lcol_q.push([0, 1, 2].map(|k| bcol_q[a][k] * t[k]));
+            }
+            let mut pos_q = skin_q.clone();
+            pos_q.extend_from_slice(&gp_q);
+            let mut col_q = bcol_q.clone();
+            col_q.extend_from_slice(&lcol_q);
+            let mut tri_q: Vec<[u32; 3]> = base_tris.clone();
+            for t in &gq.triangles {
+                tri_q.push([
+                    t[0] + skin_q.len() as u32,
+                    t[1] + skin_q.len() as u32,
+                    t[2] + skin_q.len() as u32,
+                ]);
+            }
+            let normals_q = smooth_normals(&pos_q, &tri_q);
+            let tris_q: Vec<[u32; 3]> = tri_q
+                .iter()
+                .filter(|t| clip_on(&pos_q, t))
+                .copied()
+                .collect();
+            shot(
+                &out.join("woman_vulva_open_closeup.png"),
+                &pos_q,
+                &tris_q,
+                &col_q,
+                c_az,
+                c_el,
+                tgt,
+                6900.0 * zf,
+                cell_w,
+                cell_h,
+                SS,
+                AO_R,
+                Some(&normals_q),
+                None,
+            );
+            shot(
+                &out.join("woman_vulva_open_three_quarter.png"),
+                &pos_q,
+                &tris_q,
+                &col_q,
+                32.0,
+                2.0,
+                tgt,
+                6900.0 * zf,
+                cell_w,
+                cell_h,
+                SS,
+                AO_R,
+                Some(&normals_q),
                 None,
             );
         }

@@ -11,17 +11,17 @@ use crate::body_layers::BodyLayers;
 use crate::body_shape::{BodyArea, BodyShape, BodyTape};
 use crate::breast::free_breasts;
 use crate::extremities::{self, LimbEnd};
-use crate::face::{FaceMuscles, FACE_SHAPES};
+use crate::face::{FACE_SHAPES, FaceMuscles};
 use crate::life::{Hormones, Life};
 use crate::measured;
 use crate::motion::Motion;
 use crate::outfit::{Outfit, Region};
 use crate::pelvic::{PelvicAnatomy, PelvicState};
 use crate::resting::RestingFace;
-use crate::scan_face::{FaceWarp, ScanExpression, ScanFaces, SCAN_EXPRESSIONS};
-use foreplay_anatomy::pose::{affine_point, skinning_matrices, Affine, PoseSpec};
-use foreplay_anatomy::rigged::{fit_dna, mhr_landmarks, GennyBody, RigJoint, RiggedMesh};
-use foreplay_anatomy::{generate_anatomy, AnatomyAsset, AnatomyDna, AnatomyError};
+use crate::scan_face::{FaceWarp, SCAN_EXPRESSIONS, ScanExpression, ScanFaces};
+use foreplay_anatomy::pose::{Affine, PoseSpec, affine_point, skinning_matrices};
+use foreplay_anatomy::rigged::{GennyBody, RigJoint, RiggedMesh, fit_dna, mhr_landmarks};
+use foreplay_anatomy::{AnatomyAsset, AnatomyDna, AnatomyError, generate_anatomy};
 
 /// Body components used for body shape.
 pub const BODY_COMPONENTS: usize = 20;
@@ -764,6 +764,21 @@ impl Person {
     /// opening. Values are clamped to `0..=1`; the default state reproduces
     /// the neutral layer exactly. Call `mesh` afterwards as usual.
     pub fn set_pelvic_state(&mut self, state: PelvicState) {
+        self.pelvic = PelvicAnatomy::build_with_state(
+            &self.body,
+            &self.anatomy,
+            &self.recipe,
+            self.rest_height(),
+            state,
+        );
+    }
+
+    /// Rebuild the external pelvic layer after the rest skin moved (a body
+    /// wrap, or any other rest-offset pass). The layer is anchored to host
+    /// triangles, so leaving the old one behind would keep folds from the
+    /// pre-wrap skin and can bury or float the vulva. State is preserved.
+    pub fn rebuild_pelvic(&mut self) {
+        let state = self.pelvic.state;
         self.pelvic = PelvicAnatomy::build_with_state(
             &self.body,
             &self.anatomy,

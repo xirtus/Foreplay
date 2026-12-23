@@ -25,8 +25,8 @@
 //! Adults only: the answer is always inside our adult range (sliders held to
 //! +-3 standard deviations, adult mass per height).
 
-use crate::body_shape::{BodyArea, BodyDetail, BodyShape, AREAS, DETAILS};
-use crate::person::{Person, PersonError, PersonRecipe, BODY_COMPONENTS};
+use crate::body_shape::{AREAS, BodyArea, BodyDetail, BodyShape, DETAILS};
+use crate::person::{BODY_COMPONENTS, Person, PersonError, PersonRecipe};
 use crate::scan_face::{FaceWarp, IDENTITY};
 use foreplay_anatomy::pose::PoseSpec;
 use std::collections::HashMap;
@@ -288,11 +288,7 @@ pub fn align(mesh: &FitMesh, height_m: Option<f32>) -> Result<(FitMesh, Alignmen
         };
         let v = if flipped { [v[0], -v[1], -v[2]] } else { v };
         let v = [v[0] * co + v[2] * s, v[1], -v[0] * s + v[2] * co];
-        if turn {
-            [-v[0], v[1], -v[2]]
-        } else {
-            v
-        }
+        if turn { [-v[0], v[1], -v[2]] } else { v }
     };
     let name_of = |want: usize| {
         let mut best = (0.0f32, String::new());
@@ -850,11 +846,7 @@ impl Profile {
                         .map(t)
                         .filter(|&g| g > 0.0)
                         .fold(f32::MAX, f32::min);
-                    if w == f32::MAX {
-                        0.0
-                    } else {
-                        w
-                    }
+                    if w == f32::MAX { 0.0 } else { w }
                 }),
             ),
             (
@@ -1028,6 +1020,10 @@ impl BodyPreset {
         if let Some(w) = &self.wrap {
             if w.len() == p.body.rest_positions.len() {
                 p.add_rest_offsets(w);
+                // The external pelvic layer was grown from the unwrapped skin.
+                // Re-grow it on the wrapped surface so wrap offsets cannot
+                // collapse, bury or float the vulva / shaft.
+                p.rebuild_pelvic();
             }
         }
         Ok(p)
@@ -1391,13 +1387,15 @@ fn run_parallel<T: Send, F: Fn(usize) -> T + Sync>(n: usize, threads: usize, f: 
         (0..n).map(|_| std::sync::Mutex::new(None)).collect();
     std::thread::scope(|s| {
         for _ in 0..threads {
-            s.spawn(|| loop {
-                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                if i >= n {
-                    break;
+            s.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if i >= n {
+                        break;
+                    }
+                    let v = f(i);
+                    *slots[i].lock().unwrap() = Some(v);
                 }
-                let v = f(i);
-                *slots[i].lock().unwrap() = Some(v);
             });
         }
     });
@@ -1413,11 +1411,7 @@ fn cost(r: &[f32]) -> f32 {
     r.iter()
         .map(|&e| {
             let a = e.abs();
-            if a < 3.0 {
-                e * e
-            } else {
-                6.0 * a - 9.0
-            }
+            if a < 3.0 { e * e } else { 6.0 * a - 9.0 }
         })
         .sum()
 }
@@ -1512,11 +1506,7 @@ pub fn fit(mesh: &FitMesh, opt: &FitOptions) -> Result<BodyFit, FitError> {
         let steps: Vec<f32> = (0..P)
             .map(|k| {
                 if k < S0 {
-                    if x[k] > 0.0 {
-                        -0.25
-                    } else {
-                        0.25
-                    }
+                    if x[k] > 0.0 { -0.25 } else { 0.25 }
                 } else if x[k] > 0.0 {
                     -0.35
                 } else {
