@@ -68,14 +68,20 @@ fn passion(q: vec2f, at: vec2i, px: f32) -> vec4f {
     let foot = high / 3.0;
     let y = (q.y - foot) / high;
     let place = at.x * 8 + at.y;
-    var layer = place + select(4, 0, y >= 1.0); var v = fract(y);
+    var layer = place + select(4, 0, y >= 1.0); var v = fract(y); var x = q.x;
     if (y < 0.0 || y >= 2.0) {
         let k = place + select(4, 0, y >= 2.0);
         layer = 16 + k / 3;
-        v = (f32(k % 3) + clamp(select(q.y / foot, (y - 2.0) * 3.0, y >= 2.0), 0.002, 0.998)) / 3.0;
+        var up = select(q.y / foot, (y - 2.0) * 3.0, y >= 2.0);
+        if (up > 0.985) {
+            // the point over the panel: more of its ground, a free patch folded over and over
+            x = 0.17 + 0.10 * abs(1.0 - 2.0 * fract((q.x - 0.5) / 0.20));
+            up = 0.86 + 0.08 * abs(1.0 - 2.0 * fract((up - 0.985) / 0.16));
+        }
+        v = (f32(k % 3) + clamp(up, 0.002, 0.998)) / 3.0;
     }
     let level = max(log2(max(px * size.x, 1.0)) - 0.4, 0.0);
-    return textureSampleLevel(passion_pages, passion_smooth, vec2f(q.x, v), layer, level);
+    return textureSampleLevel(passion_pages, passion_smooth, vec2f(x, v), layer, level);
 }
 // lancet `wide` m wide that is the light number `id`
 fn lancet(q: vec2f, wide: f32, id: vec3i, px: f32) -> vec4f {
