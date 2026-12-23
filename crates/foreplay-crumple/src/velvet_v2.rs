@@ -218,8 +218,8 @@ fn face(b: &mut Bench, k: &Cut, nose: &Mesh, all: &Mesh) {
     b.rides("turn lamp housing ~", Mesh::grid(3, m, |s, t| { let i = (t * m as f32).round() as usize % m; rear[i].lerp(fore[i], s) }), Finish::Chrome, 0.4, "front valance");
     b.rides("turn lamp frame ~", bead(&house(0.002, 0.013), 0.0045, 0.0035, true), Finish::Chrome, 0.1, "front valance");
     let lens = |a: f32, z: f32| Mesh::grid(24, 60, |s, t| { let u = a + (z - a) * t; at(u, 0.4275 + 0.069 * s, 0.013 + 0.0012 * ((t * 60.0 * (z - a)).fract() - 0.5).abs()) });
-    b.rides("fog lamp ~", lens(0.03, 0.97), Finish::White, 0.3, "front valance");
-    b.rides("fog lamp back ~", Mesh::grid(6, 20, |s, t| at(0.02 + 0.96 * t, 0.427 + 0.070 * s, -0.012 - 0.03 * (1.0 - (2.0 * t - 1.0).powi(2)))), Finish::Mirror, 0.2, "front valance");
+    b.rides("fog lamp ~", lens(0.03, 0.97), Finish::Fluted, 0.3, "front valance");
+    b.rides("fog lamp back ~", Mesh::grid(16, 30, |s, t| at(0.02 + 0.96 * t, 0.427 + 0.070 * s, 0.005 - 0.042 * (1.0 - s) * ease(0.0, 0.40, s) * (1.0 - (2.0 * t - 1.0).powi(2)))), Finish::Mirror, 0.2, "front valance");
     b.sheet("front bumper bar", beam(&[c(0.300, -0.60, 0.440), c(0.205, -0.36, 0.440), c(0.185, 0.0, 0.440), c(0.205, 0.36, 0.440), c(0.300, 0.60, 0.440)], 0.016, 0.026), Finish::Under, 2.0, 7.0, &hot());
     b.sheet("bumper arm ~", beam(&[c(0.212, 0.340, 0.432), c(0.250, 0.332, 0.370), c(0.300, 0.330, 0.280)], 0.014, 0.026), Finish::Under, 2.0, 1.4, &hot());
     b.rides("front plate", boxed(FORM.front(0.0, 0.330, 0.040), [0.152, 0.052, 0.0015], 0.001), Finish::White, 0.3, "front valance");

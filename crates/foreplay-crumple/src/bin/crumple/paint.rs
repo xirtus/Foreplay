@@ -78,7 +78,7 @@ fn covering(name: &str, finish: F, k: Look) -> Look {
         let base = if finish == F::Red { Vec3::new(0.62, 0.018, 0.012) } else { Vec3::new(0.90, 0.33, 0.02) };
         return Look { cover: Cover::Prisms, base, metal: 1.0, rough: 0.24, ..k };
     }
-    if finish == F::White && ["reversing lamp", "turn lamp", "turn signal", "fog lamp ~"].iter().any(|w| name.contains(w)) {
+    if finish == F::White && ["reversing lamp", "turn lamp", "turn signal"].iter().any(|w| name.contains(w)) {
         return Look { cover: Cover::Prisms, base: Vec3::splat(0.86), metal: 1.0, rough: 0.24, dust: 0.0, ..k };
     }
     // dials are lit from behind
