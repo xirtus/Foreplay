@@ -339,7 +339,7 @@
     "id": "crumple",
     "name": "Cars made of real parts that crumple",
     "category": "physics",
-    "summary": "Seven whole cars (open sports car, long four-door, four-wheel-drive pickup, red mid-engined two-seater, front-wheel-drive family saloon, split-window bus, wedge-nosed people carrier), each a couple of hundred real parts with sheet thickness, weight, welds and bolts, drawn by code. A shell solver folds, tears and pulls them apart from yield strength, and was checked against published crash tests. Path-traced stills and a film of a car lying in parts, put together, then wrecked.",
+    "summary": "Twelve whole cars (open sports car, long four-door, four-wheel-drive pickup, red mid-engined two-seater, front-wheel-drive family saloon, split-window bus, wedge-nosed people carrier, open six-seater with fins, and four show cars: a glass pyramid, a copper wedge, a white saucer, a silver car with glass doors), each a couple of hundred real parts with sheet thickness, weight, welds and bolts, drawn by code. A shell solver folds, tears and pulls them apart from yield strength, and was checked against published crash tests. Path-traced stills and a film of a car lying in parts, put together, then wrecked.",
     "status": "experimental",
     "crate": "foreplay-crumple",
     "paths": [
@@ -1942,7 +1942,7 @@
     "id": "rail",
     "name": "Railways made of their real parts",
     "category": "world",
-    "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. All drawn by code, with procedural finishes and a path-traced picture tool.",
+    "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. A whole express steam locomotive of about 1900 with its tender: rods and valve gear that move as the real links do, and a cab with every valve and gauge. All drawn by code, with procedural finishes and a path-traced picture tool.",
     "status": "experimental",
     "crate": "foreplay-rail",
     "paths": [
@@ -1954,6 +1954,7 @@
       "bay",
       "rails",
       "BogieSpec",
+      "EngineSpec",
       "WheelSpec",
       "Model"
     ],
@@ -2047,7 +2048,7 @@
     "id": "rockforge",
     "name": "RockForge geology",
     "category": "world",
-    "summary": "Procedural rocks and geology: authored rock recipes cooked into fractured, weathered boulders and cliffs, rock clusters planned on terrain, terrain-bound passages and caves, glTF export. Cave and Tunnel previews are cooked as a volume with grown dripstone, floors that are never flat and baked lamp light (playable on Fernbank Island, spawn `cave`). Loose stones can be cooked as a volume with joints, wear, struck flakes and cracks, five levels of detail, a ground distance grid for scatter and a surface look without textures. CaveForge cooks caverns, lava tubes, slot canyons and mined tunnels (cut with picks, blasted, or changing between the two, with timber sets, roof boards and rails) with fallen blocks, dripstone, pools, terrain mouths and crack-free levels of detail.",
+    "summary": "Procedural rocks and geology: authored rock recipes cooked into fractured, weathered boulders and cliffs, rock clusters planned on terrain, terrain-bound passages and caves, glTF export. Cave and Tunnel previews are cooked as a volume with grown dripstone, floors that are never flat and baked lamp light (playable on Fernbank Island, spawn `cave`; Trail Island also has a lantern-lit mine that goes through a hill, spawn `mine`). Loose stones can be cooked as a volume with joints, wear, struck flakes and cracks, five levels of detail, a ground distance grid for scatter and a surface look without textures. CaveForge cooks caverns, lava tubes, slot canyons and mined tunnels (cut with picks, blasted, or changing between the two, with timber sets, roof boards and rails) with fallen blocks, dripstone, pools, terrain mouths and crack-free levels of detail.",
     "status": "shipping",
     "crate": "foreplay-core",
     "paths": [
@@ -2572,7 +2573,8 @@
     "crate": "foreplay-tryst",
     "paths": [
       "crates/foreplay-tryst",
-      "crates/foreplay-showcase/src/tryst.rs"
+      "crates/foreplay-showcase/src/tryst.rs",
+      "crates/foreplay-showcase/src/tryst_floor.rs"
     ],
     "entry": [
       "Frame",
@@ -2585,7 +2587,7 @@
       "fernbank-island"
     ],
     "controls": {
-      "FP_TRYST": "iguazu or all: Fernbank's waterfall drawn by Tryst's sheets and Iguazu's spray in the shared frame (off by default)"
+      "FP_TRYST": "a list of iguazu, tessera, or all. tessera: the forest floor and ferns drawn by Tessera. iguazu: Fernbank's waterfall drawn by Tryst's sheets and Iguazu's spray in the shared frame (off by default)"
     },
     "depends": [
       "iguazu",
@@ -2602,7 +2604,7 @@
       "docs/design/tryst.md"
     ],
     "repo": "",
-    "notes": "Step 1 of 7 (docs/design/tryst.md). Build a Frame once per frame from the renderer's own view and light, then call frame.scatter_camera()/scatter_light() for Tessera and frame.iguazu_camera()/iguazu_draw()/iguazu_depth() for Iguazu (IguazuRenderer::with_depth draws into a reversed-depth pass). A/B in Fernbank: suprasurfer_island --capture DIR --views 03_falls_hero,03d_falls_foot with and without FP_TRYST=iguazu; FP_TRYST_LOG=1 prints live particle counts."
+    "notes": "Steps 1 and 2 of 7 (docs/design/tryst.md). Build a Frame once per frame from the renderer's own view and light, then call frame.scatter_camera()/scatter_light() for Tessera and frame.iguazu_camera()/iguazu_draw()/iguazu_depth() for Iguazu (IguazuRenderer::with_depth draws into a reversed-depth pass). A/B in Fernbank: suprasurfer_island --capture DIR --views 03_falls_hero,03d_falls_foot with and without FP_TRYST=iguazu; FP_TRYST_LOG=1 prints live particle counts."
   },
   {
     "id": "unified-sandbox",

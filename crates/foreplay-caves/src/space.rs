@@ -319,6 +319,10 @@ impl<'s> Space<'s> {
         let calm = smooth(walker.half_width, walker.half_width + 1.2, route);
         for r in &self.spec.rooms {
             let (d, f) = room(r, p, q, calm);
+            if self.spec.kind == CaveKind::Hewn && d > -2.0 {
+                // a chamber was trimmed to its wall too
+                trim = 1.0;
+            }
             tell(d, f);
             vault = join(vault, d, 1.4);
         }

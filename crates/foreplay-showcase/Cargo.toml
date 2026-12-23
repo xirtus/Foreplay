@@ -33,6 +33,7 @@ foreplay-persona = { path = "../foreplay-persona" }
 foreplay-ai = { path = "../foreplay-ai" }
 foreplay-assets = { path = "../foreplay-assets" }
 foreplay-tryst = { path = "../foreplay-tryst" }
+tessera_scatter = { package = "foreplay-tessera-scatter", path = "../foreplay-tessera-scatter" }
 iguazu = { package = "foreplay-iguazu", path = "../foreplay-iguazu" }
 gltf = { workspace = true }
 

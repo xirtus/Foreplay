@@ -8,11 +8,13 @@ pub mod deck;
 pub mod kit;
 pub mod lab;
 pub mod live;
+pub(crate) mod outfit;
 pub mod rig;
 pub mod shape;
 pub mod solver;
 pub mod trace;
 pub mod vehicle;
+pub(crate) mod wedge;
 pub(crate) mod works;
 
 macro_rules! garage {
@@ -35,4 +37,9 @@ garage! {
     calico
     twill
     georgette
+    chenille
+    chiffon
+    lame
+    tulle
+    moire
 }

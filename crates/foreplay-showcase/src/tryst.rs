@@ -17,10 +17,16 @@ use iguazu::{DrawSettings, HeightField, IguazuConfig, IguazuRenderer, IguazuSyst
 
 use crate::layout::{Layout, POOL_LEVEL};
 
+/// Whether `FP_TRYST` (a comma-separated list, or `all`) asks for `part`.
+#[must_use]
+pub fn wanted(part: &str) -> bool {
+    std::env::var("FP_TRYST").is_ok_and(|v| v.split(',').any(|p| p == part || p == "all"))
+}
+
 /// Whether `FP_TRYST` asks for Iguazu's spray.
 #[must_use]
 pub fn iguazu_wanted() -> bool {
-    std::env::var("FP_TRYST").is_ok_and(|v| v.split(',').any(|p| p == "iguazu" || p == "all"))
+    wanted("iguazu")
 }
 
 /// Seconds simulated before a still capture, so the spray has filled in.
@@ -283,27 +289,36 @@ impl TrystSpray {
         self.drops.look.draw_live(&self.drops.sys, &mut rp);
     }
 
-    /// The Tryst frame for Fernbank's view and light.
+    /// [`frame`], remembering the last view for motion.
+    #[allow(clippy::too_many_arguments)]
     pub fn frame(&mut self, viewm: Mat4, proj: Mat4, eye: Vec3, fov_deg: f32, iw: u32, ih: u32, near: f32, env: &crate::render::Env, time: f32) -> Frame {
-        let mut view = View::from_matrices(viewm, proj, eye, fov_deg.to_radians(), iw, ih, near, None, true);
+        let mut f = frame(viewm, proj, eye, fov_deg, iw, ih, near, env, time);
         if let Some(p) = &self.previous {
-            view = view.after(p);
+            f.view = f.view.after(p);
         }
-        self.previous = Some(view);
-        let sun = env.sun_dir.normalize_or(crate::render::sun_dir());
-        Frame {
-            view,
-            time,
-            dt: STEP,
-            // Fernbank's light as its scene shader sees it (common.wgsl: Lambert sun / PI, sky
-            // dome and ground bounce times the weather's ambient)
-            sun: Sun { dir: sun, color: env.sun_color * env.sun_intensity / std::f32::consts::PI },
-            sky: Sky {
-                color: Vec3::new(0.34, 0.45, 0.62) * 1.05 * env.sky_tint * env.ambient,
-                ground: Vec3::new(0.22, 0.20, 0.15) * 0.55 * env.ambient,
-            },
-            wind: Wind { velocity: env.wind.to_array(), gusts: 0.5, time, drift: (env.wind * time).to_array() },
-            weather: Weather { rain_mm_h: env.rain * 20.0, wetness: env.wet, snow_cover: 0.0 },
-        }
+        self.previous = Some(f.view);
+        f
+    }
+}
+
+/// The Tryst frame for Fernbank's view and light.
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn frame(viewm: Mat4, proj: Mat4, eye: Vec3, fov_deg: f32, iw: u32, ih: u32, near: f32, env: &crate::render::Env, time: f32) -> Frame {
+    let view = View::from_matrices(viewm, proj, eye, fov_deg.to_radians(), iw, ih, near, None, true);
+    let sun = env.sun_dir.normalize_or(crate::render::sun_dir());
+    Frame {
+        view,
+        time,
+        dt: STEP,
+        // Fernbank's light as its scene shader sees it (common.wgsl: Lambert sun / PI, sky
+        // dome and ground bounce times the weather's ambient)
+        sun: Sun { dir: sun, color: env.sun_color * env.sun_intensity / std::f32::consts::PI },
+        sky: Sky {
+            color: Vec3::new(0.34, 0.45, 0.62) * 1.05 * env.sky_tint * env.ambient,
+            ground: Vec3::new(0.22, 0.20, 0.15) * 0.55 * env.ambient,
+        },
+        wind: Wind { velocity: env.wind.to_array(), gusts: 0.5, time, drift: (env.wind * time).to_array() },
+        weather: Weather { rain_mm_h: env.rain * 20.0, wetness: env.wet, snow_cover: 0.0 },
     }
 }
