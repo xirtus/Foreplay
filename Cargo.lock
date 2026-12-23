@@ -2575,6 +2575,7 @@ dependencies = [
 name = "foreplay-showcase"
 version = "1.1.0"
 dependencies = [
+ "ash",
  "bevy_math",
  "bytemuck",
  "foreplay-abilities",
