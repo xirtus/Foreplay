@@ -13,7 +13,7 @@ use std::f32::consts::{PI, TAU};
 
 pub const CAR: Car = Car {
     name: "sateen",
-    trim: Trim { paint: [0.30, 0.38, 0.45], metal: 0.85, seats: [0.32, 0.17, 0.08], carpet: [0.12, 0.06, 0.035] },
+    trim: Trim { paint: [0.30, 0.38, 0.45], second: [1.0; 3], metal: 0.85, seats: [0.32, 0.17, 0.08], carpet: [0.12, 0.06, 0.035] },
     make,
 };
 
@@ -319,7 +319,7 @@ fn wire_wheel() -> (Mesh, Mesh, Mesh) {
 }
 
 fn wheels(s: &mut Shop<'_>) {
-    let tyre = Tyre { r: TYRE, wide: 0.167, bead: 0.190, hub: HUB }.mesh();
+    let tyre = Tyre { r: TYRE, wide: 0.167, bead: 0.190, hub: HUB, blocks: false }.mesh();
     let (rim, wires, cap) = wire_wheel();
     let disc = turned(Vec3::new(-0.075, 0.0, 0.0), Vec3::X, &[[0.0, 0.05], [0.0, 0.139], [0.0127, 0.139], [0.0127, 0.06], [0.05, 0.055], [0.05, 0.0]], 72);
     for (axle, u, stage) in [("front", 0.0, 9), ("rear", WHEELBASE, 9)] {

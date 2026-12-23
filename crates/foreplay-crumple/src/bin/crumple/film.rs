@@ -119,10 +119,10 @@ fn cam(eye: [f32; 3], at: [f32; 3], fov: f32) -> Camera {
 
 fn shots() -> Vec<Shot> {
     vec![
-        Shot { name: "wall", real: 0.130, film: 4.5, from: cam([4.2, 1.25, 0.6], [0.0, 0.55, -0.4], 38.0), to: cam([3.4, 1.55, -0.6], [0.0, 0.50, -0.1], 38.0) },
-        Shot { name: "rear", real: 0.130, film: 4.0, from: cam([3.9, 1.5, -4.4], [0.0, 0.5, -2.0], 38.0), to: cam([3.2, 1.7, -3.9], [0.0, 0.5, -1.2], 38.0) },
-        Shot { name: "side", real: 0.200, film: 4.0, from: cam([2.4, 2.4, 3.2], [-0.1, 0.45, -0.7], 42.0), to: cam([3.4, 2.1, 2.7], [0.6, 0.45, -0.7], 42.0) },
-        Shot { name: "roll", real: 1.500, film: 5.0, from: cam([7.0, 1.7, 5.6], [0.6, 0.7, -0.8], 34.0), to: cam([10.5, 1.9, 5.4], [6.0, 0.6, -0.8], 34.0) },
+        Shot { name: "wall", real: 0.130, film: 3.75, from: cam([4.2, 1.25, 0.6], [0.0, 0.55, -0.4], 38.0), to: cam([3.4, 1.55, -0.6], [0.0, 0.50, -0.1], 38.0) },
+        Shot { name: "rear", real: 0.130, film: 3.25, from: cam([3.9, 1.5, -4.4], [0.0, 0.5, -2.0], 38.0), to: cam([3.2, 1.7, -3.9], [0.0, 0.5, -1.2], 38.0) },
+        Shot { name: "side", real: 0.200, film: 3.25, from: cam([2.4, 2.4, 3.2], [-0.1, 0.45, -0.7], 42.0), to: cam([3.4, 2.1, 2.7], [0.6, 0.45, -0.7], 42.0) },
+        Shot { name: "roll", real: 0.900, film: 4.25, from: cam([7.0, 1.7, 5.6], [0.6, 0.7, -0.8], 34.0), to: cam([10.5, 1.9, 5.4], [6.0, 0.6, -0.8], 34.0) },
     ]
 }
 
@@ -165,11 +165,15 @@ pub fn film(a: &Args) -> Result<(), Box<dyn Error>> {
         let beds = lay_out(&pieces);
         let long = beds.iter().map(|b| b.start).fold(0.0, f32::max) + FLIGHT + 1.2;
         for n in (0..(long * FPS) as usize).step_by(every) {
+            let to = out.join(format!("0-assembly-{n:04}.png"));
+            if to.exists() {
+                continue;
+            }
             let t = n as f32 / FPS;
             let k = ease(0.0, 1.0, t / long);
             let turn = Quat::from_euler(EulerRot::YXZ, 0.30 + 0.80 * k, 0.0, 0.0);
-            let c = Camera { eye: turn * Vec3::new(0.0, 7.4 - 5.4 * k, 9.4 - 3.4 * k) + Vec3::new(0.0, 0.0, -0.9), look_at: Vec3::new(0.0, 0.1 + 0.35 * k, -1.0 - 0.2 * k), fov: 50.0 - 14.0 * k, lens: 0.0 };
-            picture(&assembly(&pieces, &car.trim, &beds, t), &sky, &c, size, samples, &out.join(format!("0-assembly-{n:04}.png")))?;
+            let c = Camera { eye: turn * Vec3::new(0.0, 5.6 - 3.6 * k, 7.9 - 1.9 * k) + Vec3::new(0.0, 0.0, -0.9), look_at: Vec3::new(0.0, 0.1 + 0.35 * k, -1.0 - 0.2 * k), fov: 50.0 - 14.0 * k, lens: 0.0 };
+            picture(&assembly(&pieces, &car.trim, &beds, t), &sky, &c, size, samples, &to)?;
         }
         eprintln!("assembly {:.1} s of film, {:?}", long, clock.elapsed());
     }
@@ -192,6 +196,11 @@ pub fn film(a: &Args) -> Result<(), Box<dyn Error>> {
             continue;
         }
         for (n, m) in kept.iter().enumerate().step_by(every) {
+            // a film that was broken off goes on where it stopped
+            let to = out.join(format!("{}-{}-{n:04}.png", i + 1, s.name));
+            if to.exists() {
+                continue;
+            }
             let mut scene = Scene::default();
             for (p, q) in pieces.iter().zip(r.pose_at(m)) {
                 paint::part(&mut scene, &q.points, &q.tris, &q.worn, p.finish, &car.trim);
@@ -205,7 +214,7 @@ pub fn film(a: &Args) -> Result<(), Box<dyn Error>> {
             }
             let k = ease(0.0, 1.0, n as f32 / frames as f32);
             let c = Camera { eye: s.from.eye.lerp(s.to.eye, k), look_at: s.from.look_at.lerp(s.to.look_at, k), fov: s.from.fov + (s.to.fov - s.from.fov) * k, lens: 0.0 };
-            picture(&scene, &sky, &c, size, samples, &out.join(format!("{}-{}-{n:04}.png", i + 1, s.name)))?;
+            picture(&scene, &sky, &c, size, samples, &to)?;
         }
         eprintln!("{} drawn, {:?}", s.name, clock.elapsed());
     }

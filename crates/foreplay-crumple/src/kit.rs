@@ -11,6 +11,8 @@ use std::f32::consts::{PI, TAU};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Finish {
     Paint,
+    /// The car's second colour.
+    Second,
     /// Painted, but out of sight and plain.
     Under,
     Chrome,
@@ -165,6 +167,8 @@ pub(crate) struct Tyre {
     pub wide: f32,
     pub bead: f32,
     pub hub: f32,
+    /// Open tread blocks for soft ground, not ribs for the road.
+    pub blocks: bool,
 }
 
 impl Tyre {
@@ -197,7 +201,16 @@ impl Tyre {
         Mesh::grid(230, 900, |a, b| {
             let [x, mut r] = c.at(c.len() * a);
             // five zigzag ribs, small cuts across them, plain wall below the shoulder
-            if r > 0.300 {
+            if self.blocks && r > 0.296 {
+                // rows of blocks, each pushed on from the last, open at the shoulder
+                let row = (x / 0.0235).round();
+                let across = ((x / 0.0235 - row).abs() - 0.5).abs() * 0.0235;
+                let wave = ((b * 46.0 + 0.5 * row.rem_euclid(2.0) + 0.20 * (x * 130.0).sin()).fract() - 0.5).abs() * TAU * 0.332 / 46.0;
+                let mut cut = (1.0 - ease(0.0016, 0.0034, across)) * ease(0.064, 0.058, x.abs());
+                cut = cut.max(1.0 - ease(0.0026, 0.0048, wave));
+                cut = cut.max(0.45 * (1.0 - ease(0.0004, 0.0011, (wave - 0.0125).abs())));
+                r -= cut * 0.0080 * ease(0.296, 0.304, r);
+            } else if r > 0.300 {
                 let zig = ((b * 96.0).fract() - 0.5).abs() * 4.0 - 1.0;
                 let mut cut: f32 = 0.0;
                 for g in [-0.040, -0.0135, 0.0135, 0.040f32] {
@@ -352,6 +365,8 @@ impl Bench {
 #[derive(Clone, Copy, Debug)]
 pub struct Trim {
     pub paint: [f32; 3],
+    /// Of a car in two colours; plain white on the others.
+    pub second: [f32; 3],
     /// 0 for plain enamel, more for paint with metal in it.
     pub metal: f32,
     pub seats: [f32; 3],

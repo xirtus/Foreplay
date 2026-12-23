@@ -3,6 +3,7 @@
 
 pub mod brocade;
 pub mod coarse;
+pub mod corduroy;
 pub mod deck;
 pub mod kit;
 pub mod lab;
@@ -13,6 +14,7 @@ pub mod solver;
 #[cfg(feature = "render")]
 pub mod trace;
 pub mod vehicle;
+pub(crate) mod works;
 
 /// Every car that can be built.
-pub const CARS: [kit::Car; 2] = [roadster::CAR, brocade::CAR];
+pub const CARS: [kit::Car; 3] = [roadster::CAR, brocade::CAR, corduroy::CAR];

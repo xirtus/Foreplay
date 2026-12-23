@@ -10,6 +10,7 @@ pub fn look(f: F, trim: &Trim) -> Look {
     let m = |b: [f32; 3], metal: f32, rough: f32| Look { base: Vec3::from(b), metal, rough, ..Look::default() };
     match f {
         F::Paint => Look { base: Vec3::from(trim.paint), metal: trim.metal, rough: 0.38, coat: 1.0, coat_rough: 0.02, flake: 0.12 * trim.metal, ..Look::default() },
+        F::Second => Look { base: Vec3::from(trim.second), rough: 0.38, coat: 1.0, coat_rough: 0.02, ..Look::default() },
         F::Under => m([0.03; 3], 0.0, 0.6),
         F::Chrome | F::Mirror => m([0.86, 0.87, 0.89], 1.0, 0.05),
         F::Steel | F::Tube => m([0.45, 0.45, 0.46], 1.0, 0.35),
