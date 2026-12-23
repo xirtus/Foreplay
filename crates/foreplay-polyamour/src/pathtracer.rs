@@ -189,6 +189,14 @@ pub struct PathTracerSceneSettings {
     pub sun_light: PathTracerDirectionalLight,
     /// Procedural sky dome multiplier.
     pub sky_intensity: f32,
+    /// Windows and other openings to aim at when lighting an interior. They only guide the
+    /// sampling: the picture converges to the same result without them, just slower.
+    pub portals: Vec<PathTracerPortal>,
+    /// Bright spots inside, such as sun on the floor, that bounces aim at along with the portals.
+    pub glows: Vec<PathTracerPortal>,
+    /// Most light one bounced ray may bring to a pixel. Lower values trade a little lost light
+    /// for far fewer bright specks; infinite by default.
+    pub indirect_clamp: f32,
     /// Lower-hemisphere ground bounce albedo.
     pub ground_color: Vec3,
     /// Exposure compensation in EV stops applied during tonemapping (`0.0` = neutral).
@@ -210,6 +218,9 @@ impl Default for PathTracerSceneSettings {
             environment: PathTracerEnvironment::Sky,
             sun_light: PathTracerDirectionalLight::default(),
             sky_intensity: 1.15,
+            portals: Vec::new(),
+            glows: Vec::new(),
+            indirect_clamp: f32::INFINITY,
             ground_color: Vec3::new(0.14, 0.13, 0.12),
             exposure_ev: 0.0,
             enable_spectral_hero_wavelength: false,
@@ -534,6 +545,8 @@ pub struct PathTracerSurfaceHit {
     pub barycentric: [f32; 3],
     pub position: Vec3,
     pub normal: Vec3,
+    /// 0 where the camera looks, higher after each reflection: fine detail is wasted there.
+    pub bounce: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1011,6 +1024,40 @@ impl SahBvh {
     }
 }
 
+impl SahBvh {
+    /// True as soon as any triangle that passes `stops` lies on the ray, in no order: what a
+    /// shadow ray needs, without looking for the nearest one.
+    fn blocked(&self, ray: &Ray, t_min: f32, t_max: f32, stops: impl Fn(u16) -> bool) -> bool {
+        if self.nodes.is_empty() {
+            return false;
+        }
+        let inv_dir = Vec3::ONE / ray.dir;
+        let mut stack = [0u32; 128];
+        let mut sp = 1usize;
+        while sp > 0 {
+            sp -= 1;
+            let node = &self.nodes[stack[sp] as usize];
+            if node.bbox.intersect_t(ray, inv_dir, t_min, t_max).is_none() {
+                continue;
+            }
+            if node.tri_count > 0 {
+                let start = node.left_or_offset as usize;
+                let hit = self.tris[start..start + node.tri_count as usize]
+                    .iter()
+                    .any(|t| stops(t.material_slot) && t.intersect(ray, t_min, t_max).is_some());
+                if hit {
+                    return true;
+                }
+            } else if sp + 2 <= stack.len() {
+                stack[sp] = node.left_or_offset;
+                stack[sp + 1] = node.right_child;
+                sp += 2;
+            }
+        }
+        false
+    }
+}
+
 /// Public ray hit returned by [`SahBvh::ray_closest`] (used by bakers and wrangle queries).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BvhRayHit {
@@ -1388,6 +1435,17 @@ fn ggx_g1_smith(n_dot_w: f32, alpha: f32) -> f32 {
 }
 
 /// Evaluates Cook-Torrance GGX specular + Lambertian diffuse BSDF * |N.L| and its sampling PDF.
+/// Share of the bounces spent on the shine of a surface: about as much as it adds to the light.
+/// A matt white wall needs few; an even split would double the noise at every bounce.
+#[inline]
+fn specular_share(v: Vec3, n: Vec3, mat: &PathTracerPbrMaterial) -> f32 {
+    let f0 = ((mat.ior - 1.0) / (mat.ior + 1.0)).powi(2);
+    let f0 = f0 + (mat.base_color.max_element() - f0) * mat.metallic;
+    let fresnel = f0 + (1.0 - f0) * (1.0 - n.dot(v).clamp(0.0, 1.0)).powi(5);
+    let diffuse = (1.0 - fresnel) * (1.0 - mat.metallic) * mat.base_color.max_element();
+    (fresnel / (fresnel + diffuse).max(1e-4)).clamp(0.08, 0.95)
+}
+
 #[inline]
 fn evaluate_pbr_bsdf_and_pdf(
     v: Vec3,
@@ -1422,7 +1480,7 @@ fn evaluate_pbr_bsdf_and_pdf(
 
     let f_cos = (diff + spec) * n_dot_l;
 
-    let spec_prob = (0.5 * (1.0 + mat.metallic)).clamp(0.1, 0.95);
+    let spec_prob = specular_share(v, n, mat);
     let pdf_spec = (d * g1_v) / (4.0 * n_dot_v).max(1e-5);
     let pdf_diff = n_dot_l / PI;
     let pdf = spec_prob * pdf_spec + (1.0 - spec_prob) * pdf_diff;
@@ -1571,6 +1629,88 @@ impl EmissiveLightTable {
     }
 }
 
+/// Flat opening that daylight comes through, such as a window. Rays from inside a room rarely
+/// find the sky by chance, so points aim at the portals as well.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PathTracerPortal {
+    pub center: Vec3,
+    /// Half of the opening along its two sides.
+    pub half_u: Vec3,
+    pub half_v: Vec3,
+}
+
+impl PathTracerPortal {
+    fn area(&self) -> f32 {
+        4.0 * self.half_u.cross(self.half_v).length()
+    }
+
+    /// How much a point prefers this portal over the others.
+    fn weight(&self, from: Vec3) -> f32 {
+        let area = self.area();
+        let away = self.center - from;
+        // seen from the side an opening is only a sliver
+        let open = self.half_u.cross(self.half_v).normalize_or_zero();
+        let facing = open.dot(away.normalize_or_zero()).abs().max(0.02);
+        facing * area / (away.length_squared() + area)
+    }
+
+    /// Chance per solid angle of picking `dir` when aiming at this portal, 0 if it misses.
+    fn pdf(&self, from: Vec3, dir: Vec3) -> f32 {
+        let cross = self.half_u.cross(self.half_v);
+        let normal = cross.normalize_or_zero();
+        let facing = normal.dot(dir);
+        if facing.abs() < 1e-5 {
+            return 0.0;
+        }
+        let t = normal.dot(self.center - from) / facing;
+        if t <= 1e-4 {
+            return 0.0;
+        }
+        let q = from + dir * t - self.center;
+        let inv = 1.0 / cross.length_squared();
+        let u = q.cross(self.half_v).dot(cross) * inv;
+        let v = self.half_u.cross(q).dot(cross) * inv;
+        if u.abs() > 1.0 || v.abs() > 1.0 {
+            return 0.0;
+        }
+        t * t / (facing.abs() * self.area())
+    }
+}
+
+/// Combined chance per solid angle of aiming at `dir` through any of the portals.
+fn portal_pdf<'a>(
+    portals: impl IntoIterator<Item = &'a PathTracerPortal>,
+    from: Vec3,
+    dir: Vec3,
+) -> f32 {
+    let (mut sum, mut all) = (0.0, 0.0);
+    for p in portals {
+        let w = p.weight(from);
+        all += w;
+        sum += w * p.pdf(from, dir);
+    }
+    if all > 0.0 { sum / all } else { 0.0 }
+}
+
+/// Picks a portal by weight with `u` in 0..1.
+fn pick_portal<'a>(
+    portals: impl Iterator<Item = &'a PathTracerPortal> + Clone,
+    from: Vec3,
+    u: f32,
+) -> Option<&'a PathTracerPortal> {
+    let all: f32 = portals.clone().map(|p| p.weight(from)).sum();
+    let mut pick = u * all;
+    let mut last = None;
+    for p in portals {
+        last = Some(p);
+        pick -= p.weight(from);
+        if pick <= 0.0 {
+            break;
+        }
+    }
+    last
+}
+
 /// Procedural sky dome radiance (sun disk evaluated separately or together for MIS).
 #[inline]
 fn sky_background_radiance(dir: Vec3, scene: &PathTracerSceneSettings) -> Vec3 {
@@ -1612,6 +1752,17 @@ fn trace_shadow_transmittance(
     dir: Vec3,
     mut max_dist: f32,
 ) -> Vec3 {
+    let opaque = |slot: u16| {
+        let m = scene.material_for_slot(slot);
+        m.transmission <= 0.05 || m.metallic > 0.5
+    };
+    if bvh.blocked(&Ray { origin, dir }, 0.0008, max_dist, opaque) {
+        return Vec3::ZERO;
+    }
+    let glassy = |m: &PathTracerPbrMaterial| m.transmission > 0.05 && m.metallic <= 0.5;
+    if !glassy(&scene.fallback_material) && !scene.materials.iter().any(glassy) {
+        return Vec3::ONE;
+    }
     let mut transmittance = Vec3::ONE;
     for _ in 0..4 {
         let ray = Ray { origin, dir };
@@ -1663,10 +1814,19 @@ fn trace_path_reference(
     let sun_solid_angle_pdf = 1.0 / (TAU * (1.0 - cos_sun_max)).max(1e-7);
 
     let bounces = max_bounces.max(1);
+    // light of the paths that left the first surface, before the clamp
+    let mut direct = Vec3::ZERO;
     for bounce in 0..bounces {
+        if bounce == 1 {
+            direct = std::mem::replace(&mut radiance, Vec3::ZERO);
+        }
         let Some(hit) = bvh.intersect(&ray, 0.0008, 10_000.0) else {
             let sky = sky_background_radiance(ray.dir, scene);
             let mut env_rad = sky;
+            if scene.enable_nee_mis && !prev_was_delta && !scene.portals.is_empty() {
+                let aimed = portal_pdf(&scene.portals, ray.origin, ray.dir);
+                env_rad *= power_heuristic(prev_bsdf_pdf, aimed);
+            }
 
             if sun.enabled && ray.dir.dot(sun.direction) >= cos_sun_max {
                 let mis_w = if !scene.enable_nee_mis || prev_was_delta {
@@ -1697,6 +1857,7 @@ fn trace_path_reference(
                 barycentric: hit.barycentric,
                 position: hit_p,
                 normal: n,
+                bounce,
             })
         }) {
             material.base_color = sample.base_color;
@@ -1738,6 +1899,26 @@ fn trace_path_reference(
             || transmission > 0.85;
 
         let v = -ray.dir;
+        // Part of the bounces are aimed at the portals too, since sunlit ground outside lights a
+        // room as much as the sky does. Every weight below uses the chance of the mixture.
+        let aims = scene.portals.iter().chain(&scene.glows);
+        let aim = if scene.enable_nee_mis
+            && aims.clone().next().is_some()
+            && !is_delta_surface
+            && transmission <= 0.0
+            && mat.roughness > 0.1
+        {
+            0.45
+        } else {
+            0.0
+        };
+        let mixed = |from: Vec3, dir: Vec3, pdf: f32| {
+            if aim > 0.0 {
+                (1.0 - aim) * pdf + aim * portal_pdf(aims.clone(), from, dir)
+            } else {
+                pdf
+            }
+        };
         if scene.enable_nee_mis && !is_delta_surface {
             let shadow_origin = hit_p + gn * 0.001;
 
@@ -1752,12 +1933,41 @@ fn trace_path_reference(
                     if shadow_t.max_element() > 0.0 {
                         let (f_cos, bsdf_pdf) = evaluate_pbr_bsdf_and_pdf(v, sun_dir, n, mat);
                         if bsdf_pdf > 1e-6 {
-                            let w_mis = power_heuristic(sun_solid_angle_pdf, bsdf_pdf);
+                            let w_mis = power_heuristic(
+                                sun_solid_angle_pdf,
+                                mixed(shadow_origin, sun_dir, bsdf_pdf),
+                            );
                             radiance += throughput
                                 * shadow_t
                                 * sun.radiance
                                 * f_cos
                                 * (w_mis / sun_solid_angle_pdf);
+                        }
+                    }
+                }
+            }
+
+            // Sky through a portal
+            if !scene.portals.is_empty() {
+                let u = rng.next_f32();
+                let (r1, r2) = (rng.next_f32() * 2.0 - 1.0, rng.next_f32() * 2.0 - 1.0);
+                let chosen = pick_portal(scene.portals.iter(), shadow_origin, u)
+                    .expect("there are portals");
+                let at = chosen.center + chosen.half_u * r1 + chosen.half_v * r2;
+                let dir = (at - shadow_origin).normalize_or_zero();
+                if n.dot(dir) > 1e-4 && gn.dot(dir) > 0.0 {
+                    let aimed = portal_pdf(&scene.portals, shadow_origin, dir);
+                    let (f_cos, bsdf_pdf) = evaluate_pbr_bsdf_and_pdf(v, dir, n, mat);
+                    if aimed > 1e-6 && bsdf_pdf > 1e-6 {
+                        let shadow_t =
+                            trace_shadow_transmittance(bvh, scene, shadow_origin, dir, 9_000.0);
+                        if shadow_t.max_element() > 0.0 {
+                            radiance += throughput
+                                * shadow_t
+                                * sky_background_radiance(dir, scene)
+                                * f_cos
+                                * (power_heuristic(aimed, mixed(shadow_origin, dir, bsdf_pdf))
+                                    / aimed);
                         }
                     }
                 }
@@ -1797,7 +2007,10 @@ fn trace_path_reference(
                                 let pdf_light_sa =
                                     (p_tri / light_tri.area.max(1e-8)) * (dist_sq / cos_light);
                                 if bsdf_pdf > 1e-6 && pdf_light_sa > 1e-6 {
-                                    let w_mis = power_heuristic(pdf_light_sa, bsdf_pdf);
+                                    let w_mis = power_heuristic(
+                                        pdf_light_sa,
+                                        mixed(shadow_origin, l_dir, bsdf_pdf),
+                                    );
                                     let light_mat =
                                         scene.material_for_slot(light_tri.material_slot);
                                     let le = light_mat.emissive * light_mat.emissive_strength;
@@ -1875,9 +2088,17 @@ fn trace_path_reference(
             }
         } else {
             // Opaque Metallic / Dielectric PBR
-            let spec_prob = (0.5 * (1.0 + mat.metallic)).clamp(0.1, 0.95);
+            let spec_prob = specular_share(v, n, mat);
             let u_spec = rng.next_f32();
-            if u_spec < spec_prob {
+            if aim > 0.0 && rng.next_f32() < aim {
+                let from = hit_p + gn * 0.001;
+                let chosen = pick_portal(aims.clone(), from, u_spec).expect("there are portals");
+                let at = chosen.center
+                    + chosen.half_u * (u1 * 2.0 - 1.0)
+                    + chosen.half_v * (u2 * 2.0 - 1.0);
+                next_dir = (at - from).normalize_or(n);
+                prev_was_delta = false;
+            } else if u_spec < spec_prob {
                 let h = sample_ggx_vndf(v, n, alpha, u1, u2);
                 next_dir = (2.0 * v.dot(h) * h - v).normalize();
                 prev_was_delta = alpha < 0.015;
@@ -1891,6 +2112,7 @@ fn trace_path_reference(
             }
 
             let (f_cos, pdf) = evaluate_pbr_bsdf_and_pdf(v, next_dir, n, mat);
+            let pdf = mixed(hit_p + gn * 0.001, next_dir, pdf);
             if pdf <= 1e-6 {
                 break;
             }
@@ -1914,7 +2136,11 @@ fn trace_path_reference(
         };
     }
 
-    (radiance, primary_normal, primary_albedo)
+    let most = radiance.max_element();
+    if most > scene.indirect_clamp && direct != Vec3::ZERO {
+        radiance *= scene.indirect_clamp / most;
+    }
+    (direct + radiance, primary_normal, primary_albedo)
 }
 
 /// Multi-pass edge-preserving à-trous wavelet denoiser operating in linear HDR radiance.
@@ -2409,5 +2635,62 @@ mod tests {
         );
         let rgba8 = tonemap_hdr_to_rgba8(&hdr, config.view_transform, scene.exposure_ev);
         assert_eq!(rgba8.len(), 32 * 24 * 4);
+    }
+
+    /// Room lit only by the sky through a hole in its wall.
+    #[test]
+    fn portals_clean_up_a_room_without_changing_its_light() {
+        let mut mesh = TriangulatedMesh::default();
+        let mut quad = |p: [Vec3; 4]| {
+            let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize();
+            let first = mesh.positions.len() as u32;
+            for q in p {
+                mesh.positions.push(q);
+                mesh.normals.push(n);
+                mesh.uvs.push([0.0; 2]);
+            }
+            mesh.indices.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
+            mesh.material_slots.extend([0, 0]);
+        };
+        let v = Vec3::new;
+        quad([v(-2.0, 0.0, 2.0), v(2.0, 0.0, 2.0), v(2.0, 0.0, -2.0), v(-2.0, 0.0, -2.0)]);
+        quad([v(-2.0, 2.5, -2.0), v(2.0, 2.5, -2.0), v(2.0, 2.5, 2.0), v(-2.0, 2.5, 2.0)]);
+        quad([v(-2.0, 0.0, -2.0), v(2.0, 0.0, -2.0), v(2.0, 2.5, -2.0), v(-2.0, 2.5, -2.0)]);
+        quad([v(-2.0, 0.0, 2.0), v(-2.0, 0.0, -2.0), v(-2.0, 2.5, -2.0), v(-2.0, 2.5, 2.0)]);
+        quad([v(-2.0, 0.0, 2.0), v(-2.0, 2.5, 2.0), v(2.0, 2.5, 2.0), v(2.0, 0.0, 2.0)]);
+        // the wall at x = 2 with a window of 1 m
+        quad([v(2.0, 0.0, -2.0), v(2.0, 0.0, 2.0), v(2.0, 1.0, 2.0), v(2.0, 1.0, -2.0)]);
+        quad([v(2.0, 2.0, -2.0), v(2.0, 2.0, 2.0), v(2.0, 2.5, 2.0), v(2.0, 2.5, -2.0)]);
+        quad([v(2.0, 1.0, -2.0), v(2.0, 1.0, -0.5), v(2.0, 2.0, -0.5), v(2.0, 2.0, -2.0)]);
+        quad([v(2.0, 1.0, 0.5), v(2.0, 1.0, 2.0), v(2.0, 2.0, 2.0), v(2.0, 2.0, 0.5)]);
+        let bvh = SahBvh::build(&mesh);
+        let shot = |portals: Vec<PathTracerPortal>| {
+            let scene = PathTracerSceneSettings {
+                sun_light: PathTracerDirectionalLight { enabled: false, ..Default::default() },
+                portals,
+                ..Default::default()
+            };
+            let config = |seed| PathTracerConfig {
+                seed,
+                width: 24,
+                height: 24,
+                samples_per_pixel: 256,
+                // long paths: aiming sees one bounce further than chance does
+                max_bounces: 14,
+                enable_denoiser: false,
+                camera: PathTracerCamera { eye: v(-1.8, 1.4, 0.0), target: v(0.0, 0.6, 0.0), up: Vec3::Y, fov_degrees: 40.0 },
+                ..Default::default()
+            };
+            // two pictures with other dice differ only in their noise
+            let p = bake_pathtraced_scene_hdr_f32(&bvh, &scene, &config(1));
+            let q = bake_pathtraced_scene_hdr_f32(&bvh, &scene, &config(2));
+            let mean = p.iter().chain(&q).map(|c| c[1]).sum::<f32>() / (2 * p.len()) as f32;
+            let rough = p.iter().zip(&q).map(|(a, b)| (a[1] - b[1]).abs()).sum::<f32>() / p.len() as f32;
+            (mean, rough / mean)
+        };
+        let (plain, noisy) = shot(Vec::new());
+        let (aimed, clean) = shot(vec![PathTracerPortal { center: v(2.0, 1.5, 0.0), half_u: v(0.0, 0.5, 0.0), half_v: v(0.0, 0.0, 0.5) }]);
+        assert!((plain / aimed - 1.0).abs() < 0.04, "same light: {plain} and {aimed}");
+        assert!(clean < noisy * 0.9, "less noise: {noisy} to {clean}");
     }
 }

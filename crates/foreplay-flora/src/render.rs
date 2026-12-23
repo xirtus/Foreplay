@@ -516,6 +516,9 @@ impl FloraRenderer {
         let mut per_arch = vec![0usize; n_arch];
         for p in &forest.plants {
             per_arch[p.arch as usize] += 1;
+            if p.arch != p.grown {
+                per_arch[p.grown as usize] += 1;
+            }
         }
         let mut buckets: Vec<[u32; 2]> = Vec::new();
         let mut base = 0u32;
