@@ -48,10 +48,11 @@ pose  ->  InnerRig / MuscleRig  ->  Jiggle  ->  living skin  ->  draw
 
 * **Heartbeat and breath.** `Physiology::motion()` gives `pulse` (the beat
   shape through the cardiac cycle), `breath` (air in the lungs, 0..1),
-  `tremor` and `tremor_hz` (shivering and the shake of tired muscle), `pump`
-  (muscle still full of blood after work) and `pant`. These are the same
-  fields `foreplay_skin::Vitals::motion()` has, so anything already reading
-  that keeps working.
+  `tremor` and `tremor_hz` (the shake of tired muscle; shivering stays with
+  `Vitals`), `pump`
+  (muscle still full of blood after work) and `pant`. The names match
+  `foreplay_skin::BodyMotion`, but it is a separate type with two more fields,
+  so copy the values across.
 * **Veins, flush, sweat.** With the `skin` feature, `LivingBody` runs this
   model and `foreplay_skin::Vitals` together: the skin gets its drive from
   this model's oxygen use, its heart rate, ventilation and oxygen use are
@@ -59,7 +60,8 @@ pose  ->  InnerRig / MuscleRig  ->  Jiggle  ->  living skin  ->  draw
   back out of the blood volume here, so a long hot run really does empty the
   circulation. `LivingBody::look(region)` gives flush, surface water and vein
   filling for a region.
-* **Muscle flexing (Jiggle).** Tensed muscle is firmer, so it wobbles less;
+* **Muscle flexing (Jiggle).** This is a number to pass on; no code in the
+  engine passes it yet, and it has not been looked at on a moving body. Tensed muscle is firmer, so it wobbles less;
   loose muscle wobbles more. `Physiology::jiggle_firmness()` gives that on
   Jiggle's own scale, where 1 is an ordinary relaxed body — hand it straight
   to `JiggleControls::firmness`, which squares it into the spring stiffness. A
@@ -68,14 +70,15 @@ pose  ->  InnerRig / MuscleRig  ->  Jiggle  ->  living skin  ->  draw
   Jiggle's per-vertex `tension` still comes from the muscle rig, which knows
   which muscle is pulling and where; `jiggle_firmness()` is the whole-body
   part the rig cannot see. `bracing(group)` gives the same thing for one joint
-  group, which is what Instinct's per-muscle effort feeds into.
+  group. Instinct's per-muscle effort is not wired in yet.
 
 Nothing here moves a vertex, draws anything or owns a pose.
 
 ## Checked against
 
-Every one of these is an integration test in `tests/reference.rs`; the model
-value is in the first column of the example's output.
+`tests/reference.rs` checks these cases against ranges, some of them wide, so
+a passing test means "in the right region", not "equal to the paper". The
+model was also tuned on these same cases; none was held back as a blind test.
 
 | Case | Source |
 | --- | --- |
@@ -89,10 +92,17 @@ value is in the first column of the example's output.
 | Muscle giving out: endurance per joint group at 20–80 % of what it can hold | Frey Law & Avin 2010, [10.1080/00140130903389068](https://doi.org/10.1080/00140130903389068) |
 | The lumped-circulation approach itself | Heldt et al. 2002, [10.1152/japplphysiol.00241.2001](https://doi.org/10.1152/japplphysiol.00241.2001) |
 
-Where the model lands against those, see the example's output: at rest and in
-steady exercise most numbers sit within a few per cent of the measured ones;
-the endurance times are within about a quarter of the fitted curves at every
-effort, which is inside the spread of the people they were fitted to.
+Where it misses, from the example's output:
+
+* **Thin air does not quicken the pulse.** At 3842 m people run about 15 beats
+  a minute faster; the model shows no change.
+* **All-out riding is somewhat high:** oxygen uptake 5.1 against 4.6 L/min
+  (+11 %), output 28.7 against 26.9 L/min (+7 %).
+* **Hard holds give out too soon.** At 80 % effort the endurance times are 11 to
+  46 % short for every group but elbow (grip 26 s against 48 s, knee 17 against
+  29). At 20 to 60 % most are within a quarter; the worst is elbow at 60 %.
+* **Gut and kidney flow** fall to about 35 % of rest in all-out work; about
+  25 % is reported.
 
 ## What it does not do
 
