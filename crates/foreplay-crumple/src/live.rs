@@ -21,6 +21,7 @@ use rayon::prelude::*;
 use std::collections::HashMap;
 
 mod balance;
+pub mod dangle;
 mod doors;
 mod keep;
 pub use balance::{Balance, Corner, Load, Pivot};

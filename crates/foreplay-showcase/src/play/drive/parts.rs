@@ -381,6 +381,8 @@ pub struct PartsSkin {
     body: Vec<(Goes, Pair)>,
     /// With their tyres, and without.
     wheels: [[Pair; 2]; 4],
+    /// Panels that hang and swing, in the order of [`Shell::dangling`].
+    dangling: Vec<Pair>,
     scraps: Vec<(Arc<Scrap>, Pair)>,
     under: Option<Arc<Mesh>>,
 }
@@ -434,7 +436,9 @@ impl PartsSkin {
         if self.revision != Some(shell.revision()) && !waits {
             self.revision = Some(shell.revision());
             let (points, normals) = shell.skin(pos, rot);
-            let own = |k: &usize| pat.parts[*k].wheel.is_none() && shell.wreck().drawn(*k);
+            let hangs = |k: &usize| shell.dangling().iter().any(|d| d.bodies.contains(&pat.parts[*k].body));
+            let own = |k: &usize| pat.parts[*k].wheel.is_none() && shell.wreck().drawn(*k) && !hangs(k);
+            self.dangling = shell.dangling().iter().map(|d| Pair::new(pat, d.parts.iter().map(|k| *k as usize).filter(|k| shell.wreck().drawn(*k)).map(share), None, &points, &normals, &pat.skin.tris, Vec3::ZERO)).collect();
             let some = |goes: Goes| {
                 let left = match goes {
                     Goes::PedalLeft => Some(true),
@@ -486,6 +490,11 @@ impl PartsSkin {
             if let Some((_, pair)) = self.scraps.iter().find(|(s, _)| Arc::ptr_eq(s, &x.scrap)) {
                 pair.draw(Mat4::from_rotation_translation(x.body.rot, x.body.pos), out);
             }
+        }
+        for (d, pair) in shell.dangling().iter().zip(&self.dangling) {
+            let ((q, m), o) = (d.place(), shell.origin());
+            // it turns in the frame of the drawing, the mesh is in that of the car
+            pair.draw(frame * Mat4::from_rotation_translation(q, q * o + m - o), out);
         }
         for (goes, pair) in &self.body {
             pair.draw(frame * car.part_place(*goes), out);
