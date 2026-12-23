@@ -46,14 +46,22 @@ pub struct SphinxSpec {
 
 impl Default for SphinxSpec {
     fn default() -> Self {
-        Self { length: LENGTH, age: Age::New, detail: Detail::Near, face: 2558 }
+        Self {
+            length: LENGTH,
+            age: Age::New,
+            detail: Detail::Near,
+            face: 2558,
+        }
     }
 }
 
 impl SphinxSpec {
     #[must_use]
     pub fn today() -> Self {
-        Self { age: Age::Today, ..Self::default() }
+        Self {
+            age: Age::Today,
+            ..Self::default()
+        }
     }
 }
 
@@ -63,8 +71,21 @@ const HALF: f64 = LENGTH * 0.5;
 /// The beds of Members I and II at the middle of the body: the top of each and how far the weather
 /// has eaten into it by now. Soft beds are deep, hard ones stand out as ledges.
 pub const BEDS: [[f64; 2]; 15] = [
-    [3.7, 0.20], [4.4, 0.72], [5.1, 0.28], [5.8, 0.86], [6.6, 0.22], [7.2, 0.78], [8.1, 0.18], [8.7, 0.62],
-    [9.6, 0.14], [10.1, 0.48], [11.0, 0.12], [11.4, 0.38], [12.3, 0.10], [13.0, 0.42], [14.2, 0.50],
+    [3.7, 0.20],
+    [4.4, 0.72],
+    [5.1, 0.28],
+    [5.8, 0.86],
+    [6.6, 0.22],
+    [7.2, 0.78],
+    [8.1, 0.18],
+    [8.7, 0.62],
+    [9.6, 0.14],
+    [10.1, 0.48],
+    [11.0, 0.12],
+    [11.4, 0.38],
+    [12.3, 0.10],
+    [13.0, 0.42],
+    [14.2, 0.50],
 ];
 
 /// Height of a point in the beds, which sink towards the south-east.
@@ -79,7 +100,12 @@ pub fn bed_wear(y: f64) -> f64 {
     // Member III lies on top of the last of them
     let above = |i: usize| BEDS.get(i).map_or(0.05, |b| b[1]);
     // a ledge rounds over into the groove above it
-    BEDS.iter().enumerate().find(|(_, b)| y < b[0] + 0.16).map_or(0.05, |(i, b)| b[1] + (above(i + 1) - b[1]) * ease(b[0] - 0.16, b[0] + 0.16, y))
+    BEDS.iter()
+        .enumerate()
+        .find(|(_, b)| y < b[0] + 0.16)
+        .map_or(0.05, |(i, b)| {
+            b[1] + (above(i + 1) - b[1]) * ease(b[0] - 0.16, b[0] + 0.16, y)
+        })
 }
 
 fn ease(a: f64, b: f64, x: f64) -> f64 {
@@ -110,7 +136,11 @@ fn noise(p: DVec3) -> f64 {
     };
     let mix = |a: f64, b: f64, t: f64| a + (b - a) * t;
     let row = |y: f64, z: f64| mix(h(0.0, y, z), h(1.0, y, z), s.x);
-    mix(mix(row(0.0, 0.0), row(1.0, 0.0), s.y), mix(row(0.0, 1.0), row(1.0, 1.0), s.y), s.z)
+    mix(
+        mix(row(0.0, 0.0), row(1.0, 0.0), s.y),
+        mix(row(0.0, 1.0), row(1.0, 1.0), s.y),
+        s.z,
+    )
 }
 
 fn curve(table: &[[f64; 2]], x: f64) -> f64 {
@@ -129,7 +159,12 @@ fn ball(p: DVec3, c: DVec3, r: DVec3) -> f64 {
     let q = (p - c) / r;
     let l = q.length();
     // never more than the true distance
-    (l - 1.0) * r.min_element().min(if l > 1e-6 { (p - c).length() / l } else { f64::MAX })
+    (l - 1.0)
+        * r.min_element().min(if l > 1e-6 {
+            (p - c).length() / l
+        } else {
+            f64::MAX
+        })
 }
 
 fn slab(p: DVec3, c: DVec3, half: DVec3, round: f64) -> f64 {
@@ -164,7 +199,12 @@ const GRID: f64 = 0.002;
 impl Head {
     fn sit(seed: u64) -> Result<Self, String> {
         use foreplay_people::{FaceMuscles, Person, PersonRecipe, PoseSpec};
-        let mut who = Person::new(&PersonRecipe { body_fat: 0.24, face_variety: 0.5, ..PersonRecipe::man(seed, 1.74, 80.0) }).map_err(|e| format!("{e:?}"))?;
+        let mut who = Person::new(&PersonRecipe {
+            body_fat: 0.24,
+            face_variety: 0.5,
+            ..PersonRecipe::man(seed, 1.74, 80.0)
+        })
+        .map_err(|e| format!("{e:?}"))?;
         who.set_face(&FaceMuscles::default());
         let posed = who.pose(&PoseSpec::rest()).map_err(|e| format!("{e:?}"))?;
         let mesh = who.mesh(&posed);
@@ -185,9 +225,18 @@ impl Head {
         let face = || all().filter(|v| v.x.abs() < 0.012 && v.y > neck);
         let mid = (high - low) * 0.93 + low;
         // the lips and the brow stand foremost under the nose
-        let front = face().filter(|v| (v.y - (mid - 0.045)).abs() < 0.03).map(|v| v.z).fold(f64::MIN, f64::max);
-        let chin = face().filter(|v| v.z > front - 0.032).map(|v| v.y).fold(f64::MAX, f64::min);
-        let (lo, hi) = (DVec3::new(-0.115, chin - 0.06, front - 0.235), DVec3::new(0.115, high + 0.03, front + 0.045));
+        let front = face()
+            .filter(|v| (v.y - (mid - 0.045)).abs() < 0.03)
+            .map(|v| v.z)
+            .fold(f64::MIN, f64::max);
+        let chin = face()
+            .filter(|v| v.z > front - 0.032)
+            .map(|v| v.y)
+            .fold(f64::MAX, f64::min);
+        let (lo, hi) = (
+            DVec3::new(-0.115, chin - 0.06, front - 0.235),
+            DVec3::new(0.115, high + 0.03, front + 0.045),
+        );
         let n = ((hi - lo) / GRID).ceil().to_array().map(|x| x as usize + 1);
         let bvh = SahBvh::build(&t);
         let tree = WindingTree::new(&bvh);
@@ -197,14 +246,22 @@ impl Head {
                 let (bvh, tree) = (&bvh, &tree);
                 (0..n[1]).flat_map(move |j| {
                     (0..n[0]).map(move |i| {
-                        let p: Vec3 = (lo + DVec3::new(i as f64, j as f64, k as f64) * GRID).as_vec3();
+                        let p: Vec3 =
+                            (lo + DVec3::new(i as f64, j as f64, k as f64) * GRID).as_vec3();
                         let near = bvh.closest_point(p, 0.02).map_or(0.02, |h| h.distance);
                         if tree.winding(p) > 0.5 { -near } else { near }
                     })
                 })
             })
             .collect();
-        Ok(Self { lo, n, d, chin, crown: high, front })
+        Ok(Self {
+            lo,
+            n,
+            d,
+            chin,
+            crown: high,
+            front,
+        })
     }
 
     fn at(&self, p: DVec3) -> f64 {
@@ -215,12 +272,17 @@ impl Head {
         let i = c.floor();
         let t = c - i;
         let g = |x: usize, y: usize, z: usize| {
-            let k = ((i.z as usize + z) * self.n[1] + i.y as usize + y) * self.n[0] + i.x as usize + x;
+            let k =
+                ((i.z as usize + z) * self.n[1] + i.y as usize + y) * self.n[0] + i.x as usize + x;
             f64::from(self.d[k])
         };
         let mix = |a: f64, b: f64, t: f64| a + (b - a) * t;
         let row = |y: usize, z: usize| mix(g(0, y, z), g(1, y, z), t.x);
-        mix(mix(row(0, 0), row(1, 0), t.y), mix(row(0, 1), row(1, 1), t.y), t.z) + out
+        mix(
+            mix(row(0, 0), row(1, 0), t.y),
+            mix(row(0, 1), row(1, 1), t.y),
+            t.z,
+        ) + out
     }
 }
 
@@ -246,15 +308,27 @@ const EYE: [f64; 2] = [17.02, 0.99];
 impl<'a> Statue<'a> {
     fn new(head: &'a Head, today: bool) -> Self {
         let up = (20.22 - 0.22 - CHIN) / (head.crown - head.chin);
-        let mut it = Self { head, up, today, eye: 0.0 };
+        let mut it = Self {
+            head,
+            up,
+            today,
+            eye: 0.0,
+        };
         // from the front to where the skin begins
-        it.eye = (0..400).map(|i| LIPS + 1.0 - 0.01 * f64::from(i)).find(|x| it.skull(DVec3::new(*x, EYE[0], EYE[1])) < 0.0).unwrap_or(LIPS - 0.8);
+        it.eye = (0..400)
+            .map(|i| LIPS + 1.0 - 0.01 * f64::from(i))
+            .find(|x| it.skull(DVec3::new(*x, EYE[0], EYE[1])) < 0.0)
+            .unwrap_or(LIPS - 0.8);
         it
     }
 
     fn skull(&self, p: DVec3) -> f64 {
         let h = self.head;
-        let q = DVec3::new(-p.z / GROW[0], h.chin + (p.y - CHIN) / self.up, h.front + (p.x - LIPS) / GROW[2]);
+        let q = DVec3::new(
+            -p.z / GROW[0],
+            h.chin + (p.y - CHIN) / self.up,
+            h.front + (p.x - LIPS) / GROW[2],
+        );
         h.at(q) * self.up.min(GROW[2])
     }
 
@@ -274,12 +348,20 @@ impl<'a> Statue<'a> {
         // first a shallow bed, then the ball in it
         let bed = join(skull, (depth - 0.02).max(open - 0.05), 0.10);
         let bed = bed.max(-(open + 0.01).max(-0.10 - depth));
-        let ball = ball(q, DVec3::new(back - 0.62, 0.05, 0.0), DVec3::new(0.62, 0.62, 0.92));
+        let ball = ball(
+            q,
+            DVec3::new(back - 0.62, 0.05, 0.0),
+            DVec3::new(0.62, 0.62, 0.92),
+        );
         let mut d = bed.min(ball.max(open - 0.03));
         let line = |y: f64, thick: f64, out: f64| ((q.y - y).abs() - thick).max(skull - out) * 0.7;
         if q.z > -0.66 && q.z < 1.15 {
             let tail = q.z > 0.62;
-            let (a, b) = if tail { (0.01, 0.05) } else { (over + 0.04, 0.04) };
+            let (a, b) = if tail {
+                (0.01, 0.05)
+            } else {
+                (over + 0.04, 0.04)
+            };
             d = join(d, line(a, b, 0.045), 0.05);
             if !tail {
                 d = join(d, line(under - 0.03, 0.03, 0.025), 0.05);
@@ -305,17 +387,41 @@ impl<'a> Statue<'a> {
         let cap = meet(skull - 0.22, band, 0.10);
         // the hem is a flat ribbon
         let hem = meet(skull - 0.26, meet(band, (edge + 0.48) * -0.9, 0.04), 0.05);
-        const SIDE: [[f64; 2]; 9] = [[12.0, 3.9], [13.0, 4.7], [14.2, 5.2], [15.4, 5.15], [16.6, 4.75], [17.8, 4.15], [18.8, 3.35], [19.6, 2.3], [20.25, 0.7]];
-        const BACK: [[f64; 2]; 6] = [[11.5, 9.8], [13.5, 11.2], [15.5, 11.9], [17.5, 12.3], [19.0, 13.2], [20.2, 15.4]];
-        let front = WING + 1.5 * ease(15.6, 13.2, p.y) + 1.1 * ease(16.9, 18.6, p.y) - 0.10 * (z - 2.6).max(0.0);
+        const SIDE: [[f64; 2]; 9] = [
+            [12.0, 3.9],
+            [13.0, 4.7],
+            [14.2, 5.2],
+            [15.4, 5.15],
+            [16.6, 4.75],
+            [17.8, 4.15],
+            [18.8, 3.35],
+            [19.6, 2.3],
+            [20.25, 0.7],
+        ];
+        const BACK: [[f64; 2]; 6] = [
+            [11.5, 9.8],
+            [13.5, 11.2],
+            [15.5, 11.9],
+            [17.5, 12.3],
+            [19.0, 13.2],
+            [20.2, 15.4],
+        ];
+        let front = WING + 1.5 * ease(15.6, 13.2, p.y) + 1.1 * ease(16.9, 18.6, p.y)
+            - 0.10 * (z - 2.6).max(0.0);
         let mut wing = meet((z - curve(&SIDE, p.y)) * 0.80, p.x - front, 0.6);
         wing = meet(wing, (curve(&BACK, p.y) - p.x) * 0.80, 1.2);
         wing = meet(wing, 12.0 - p.y, 0.3);
         // the crown is the cap's alone
         wing = meet(wing, p.y - 19.5, 0.8);
         // pleats: level on the wings, running up and over the crown
-        let worn = if self.today { 0.45 + 0.4 * noise(p * 0.5) } else { 1.0 };
-        let pleat = |s: f64| (0.5 + 0.5 * (s * std::f64::consts::TAU / 0.46).sin()).powf(0.6) * 0.055 * worn;
+        let worn = if self.today {
+            0.45 + 0.4 * noise(p * 0.5)
+        } else {
+            1.0
+        };
+        let pleat = |s: f64| {
+            (0.5 + 0.5 * (s * std::f64::consts::TAU / 0.46).sin()).powf(0.6) * 0.055 * worn
+        };
         let wing = wing + pleat(p.y + 0.30 * z);
         let cap = cap + pleat(z * 1.1) * ease(17.5, 18.8, p.y);
         let mut d = join(join(wing, cap, 0.45), hem, 0.05);
@@ -323,7 +429,15 @@ impl<'a> Statue<'a> {
         if !self.today {
             // the royal cobra on the brow
             let c = DVec3::new(LIPS - 0.12, 18.15, 0.0);
-            let snake = join(ball(p, c + DVec3::Y * 0.35, DVec3::new(0.30, 0.62, 0.34)), ball(p, c + DVec3::new(0.16, 0.95, 0.0), DVec3::new(0.30, 0.20, 0.17)), 0.15);
+            let snake = join(
+                ball(p, c + DVec3::Y * 0.35, DVec3::new(0.30, 0.62, 0.34)),
+                ball(
+                    p,
+                    c + DVec3::new(0.16, 0.95, 0.0),
+                    DVec3::new(0.30, 0.20, 0.17),
+                ),
+                0.15,
+            );
             d = join(d, snake, 0.06);
         }
         d
@@ -333,14 +447,37 @@ impl<'a> Statue<'a> {
     fn whole(&self, p: DVec3) -> f64 {
         let z = p.z.abs();
         // trunk
-        const FOOT: [[f64; 2]; 5] = [[-36.0, 6.0], [-22.0, 6.4], [-8.0, 5.0], [6.0, 5.6], [15.0, 6.35]];
-        const RIDGE: [[f64; 2]; 5] = [[-36.0, 1.6], [-20.0, 2.1], [-6.0, 1.8], [6.0, 2.6], [16.0, 3.4]];
-        const TOP: [[f64; 2]; 6] = [[-37.0, 10.0], [-30.0, 12.0], [-20.0, 12.25], [-5.0, 11.9], [8.0, 12.38], [18.0, 12.38]];
+        const FOOT: [[f64; 2]; 5] = [
+            [-36.0, 6.0],
+            [-22.0, 6.4],
+            [-8.0, 5.0],
+            [6.0, 5.6],
+            [15.0, 6.35],
+        ];
+        const RIDGE: [[f64; 2]; 5] = [
+            [-36.0, 1.6],
+            [-20.0, 2.1],
+            [-6.0, 1.8],
+            [6.0, 2.6],
+            [16.0, 3.4],
+        ];
+        const TOP: [[f64; 2]; 6] = [
+            [-37.0, 10.0],
+            [-30.0, 12.0],
+            [-20.0, 12.25],
+            [-5.0, 11.9],
+            [8.0, 12.38],
+            [18.0, 12.38],
+        ];
         let top = curve(&TOP, p.x);
         let t = (p.y / top).clamp(0.0, 1.0);
         let wide = curve(&FOOT, p.x) + (curve(&RIDGE, p.x) - curve(&FOOT, p.x)) * t.powf(1.7);
         let mut d = meet((z - wide) * 0.78, (p.y - top) * 0.95, 1.4);
-        d = meet(d, p.x - (18.6 - 2.6 * ease(4.0, 12.5, p.y) - 0.05 * z * z), 1.6);
+        d = meet(
+            d,
+            p.x - (18.6 - 2.6 * ease(4.0, 12.5, p.y) - 0.05 * z * z),
+            1.6,
+        );
         d = meet(d, -HALF + 0.4 - p.x + 0.05 * z * z + 0.10 * p.y, 2.6);
         // neck
         let n = DVec2::new((p.x - 14.3 - 0.12 * (p.y - 12.0)) / 3.3, p.z / 3.0);
@@ -348,28 +485,74 @@ impl<'a> Statue<'a> {
         d = join(d, n, 0.9);
         let q = DVec3::new(p.x, p.y, z);
         // shoulder and foreleg
-        d = join(d, ball(q, DVec3::new(9.5, 4.4, 5.3), DVec3::new(7.6, 6.2, 3.7)), 1.6);
-        let elbow = slab(q, DVec3::new(9.5, 1.9, 7.35), DVec3::new(5.5, 1.95, 1.9), 1.5);
+        d = join(
+            d,
+            ball(q, DVec3::new(9.5, 4.4, 5.3), DVec3::new(7.6, 6.2, 3.7)),
+            1.6,
+        );
+        let elbow = slab(
+            q,
+            DVec3::new(9.5, 1.9, 7.35),
+            DVec3::new(5.5, 1.95, 1.9),
+            1.5,
+        );
         let taper = 0.018 * (p.x - 12.0);
-        let arm = slab(q + DVec3::Z * taper, DVec3::new(21.5, 1.55, 6.0), DVec3::new(12.6, 2.15, 2.1), 1.25);
+        let arm = slab(
+            q + DVec3::Z * taper,
+            DVec3::new(21.5, 1.55, 6.0),
+            DVec3::new(12.6, 2.15, 2.1),
+            1.25,
+        );
         d = join(d, join(elbow, arm, 1.2), 0.7);
         // paw with four toes
         let paw = |p: DVec3, c: DVec3, half: DVec3| {
             let body = slab(p, c, half, half.y * 0.72);
             let s = (p.z - c.z) / (half.z * 0.5);
             let line = (s - s.round()).abs() * half.z * 0.5;
-            let on = ease(c.x - half.x * 0.1, c.x + half.x * 0.5, p.x) * if s.round().abs() < 1.5 { 1.0 } else { 0.0 };
+            let on = ease(c.x - half.x * 0.1, c.x + half.x * 0.5, p.x)
+                * if s.round().abs() < 1.5 { 1.0 } else { 0.0 };
             body + (0.30 - line).max(0.0) * 0.9 * on
         };
-        d = join(d, paw(q, DVec3::new(HALF - 4.0, 1.45, 5.95), DVec3::new(4.0, 1.95, 2.40)), 1.3);
+        d = join(
+            d,
+            paw(
+                q,
+                DVec3::new(HALF - 4.0, 1.45, 5.95),
+                DVec3::new(4.0, 1.95, 2.40),
+            ),
+            1.3,
+        );
         // haunch, hind foot
-        d = join(d, ball(q, DVec3::new(-24.0, 4.0, 4.7), DVec3::new(10.2, 7.6, 4.85)), 1.1);
-        d = join(d, slab(q, DVec3::new(-13.5, 0.9, 7.2), DVec3::new(9.5, 1.45, 1.6), 1.1), 0.5);
-        d = join(d, paw(q, DVec3::new(-5.2, 0.85, 7.25), DVec3::new(2.9, 1.45, 1.80)), 0.9);
+        d = join(
+            d,
+            ball(q, DVec3::new(-24.0, 4.0, 4.7), DVec3::new(10.2, 7.6, 4.85)),
+            1.1,
+        );
+        d = join(
+            d,
+            slab(
+                q,
+                DVec3::new(-13.5, 0.9, 7.2),
+                DVec3::new(9.5, 1.45, 1.6),
+                1.1,
+            ),
+            0.5,
+        );
+        d = join(
+            d,
+            paw(q, DVec3::new(-5.2, 0.85, 7.25), DVec3::new(2.9, 1.45, 1.80)),
+            0.9,
+        );
         // the tail comes round the right haunch
         const TAIL: [DVec3; 8] = [
-            DVec3::new(-34.6, 1.6, 1.0), DVec3::new(-34.3, 1.0, 5.0), DVec3::new(-31.6, 1.0, 8.4), DVec3::new(-27.0, 1.5, 9.35),
-            DVec3::new(-22.0, 3.0, 9.35), DVec3::new(-18.6, 5.2, 8.3), DVec3::new(-16.6, 7.3, 6.6), DVec3::new(-15.4, 8.6, 5.0),
+            DVec3::new(-34.6, 1.6, 1.0),
+            DVec3::new(-34.3, 1.0, 5.0),
+            DVec3::new(-31.6, 1.0, 8.4),
+            DVec3::new(-27.0, 1.5, 9.35),
+            DVec3::new(-22.0, 3.0, 9.35),
+            DVec3::new(-18.6, 5.2, 8.3),
+            DVec3::new(-16.6, 7.3, 6.6),
+            DVec3::new(-15.4, 8.6, 5.0),
         ];
         d = join(d, rope(p, &TAIL, 0.48), 0.22);
         d = join(d, ball(p, TAIL[7], DVec3::new(0.95, 0.95, 0.8)), 0.3);
@@ -379,7 +562,19 @@ impl<'a> Statue<'a> {
 
     /// Up to where the repairs reach today.
     fn repaired(p: DVec3) -> f64 {
-        let along = curve(&[[-36.0, 6.2], [-26.0, 7.2], [-16.0, 5.2], [-6.0, 4.3], [6.0, 4.9], [14.0, 5.4], [18.0, 5.6], [22.0, 6.0]], p.x);
+        let along = curve(
+            &[
+                [-36.0, 6.2],
+                [-26.0, 7.2],
+                [-16.0, 5.2],
+                [-6.0, 4.3],
+                [6.0, 4.9],
+                [14.0, 5.4],
+                [18.0, 5.6],
+                [22.0, 6.0],
+            ],
+            p.x,
+        );
         along + 0.9 * (noise(DVec3::new(p.x * 0.35, 3.0, p.z.signum() * 7.0)) - 0.5)
     }
 
@@ -400,9 +595,20 @@ impl<'a> Statue<'a> {
             e = SKIN;
         }
         // the nose was broken off
-        let mut d = meet(d + e, 0.16 * (noise(p * 2.6) - 0.5) - slab(p, DVec3::new(LIPS + 0.27, 16.22, 0.0), DVec3::new(1.05, 0.74, 0.80), 0.25), 0.10);
+        let mut d = meet(
+            d + e,
+            0.16 * (noise(p * 2.6) - 0.5)
+                - slab(
+                    p,
+                    DVec3::new(LIPS + 0.27, 16.22, 0.0),
+                    DVec3::new(1.05, 0.74, 0.80),
+                    0.25,
+                ),
+            0.10,
+        );
         // the great crack behind the shoulders, filled at the top in our time
-        let w = p.x + 13.6 + 0.10 * p.z + 1.4 * (noise(DVec3::new(2.0, p.y * 0.5, p.z * 0.4)) - 0.5);
+        let w =
+            p.x + 13.6 + 0.10 * p.z + 1.4 * (noise(DVec3::new(2.0, p.y * 0.5, p.z * 0.4)) - 0.5);
         d = d.max(((0.20 + 0.03 * p.y - w.abs()).min(11.2 - p.y)).min(p.y - 5.0));
         d * 0.62
     }
@@ -424,7 +630,11 @@ pub fn sphinx(s: &SphinxSpec) -> Result<BuildingModel, String> {
     };
     let far = s.detail == Detail::Far;
     // ---- the rock, in blocks between the natural joints ----
-    let layers: &[f64] = if far { &[0.0, 11.0, 20.6] } else { &[0.0, 2.3, 4.6, 6.9, 9.2, 11.0, 13.2, 15.4, 17.6, 20.6] };
+    let layers: &[f64] = if far {
+        &[0.0, 11.0, 20.6]
+    } else {
+        &[0.0, 2.3, 4.6, 6.9, 9.2, 11.0, 13.2, 15.4, 17.6, 20.6]
+    };
     let step = if far { 25.0 } else { 3.0 };
     let mut boxes = Vec::new();
     for (j, y) in layers.windows(2).enumerate() {
@@ -432,7 +642,11 @@ pub fn sphinx(s: &SphinxSpec) -> Result<BuildingModel, String> {
         let lines = |lo: f64, hi: f64| {
             let mut v = vec![lo];
             let n = ((hi - lo) / step).ceil() as i64;
-            v.extend((0..=n).map(|i| lo + off + step * i as f64).filter(|x| *x > lo + 0.1 && *x < hi - 0.1));
+            v.extend(
+                (0..=n)
+                    .map(|i| lo + off + step * i as f64)
+                    .filter(|x| *x > lo + 0.1 && *x < hi - 0.1),
+            );
             v.push(hi);
             v
         };
@@ -446,55 +660,88 @@ pub fn sphinx(s: &SphinxSpec) -> Result<BuildingModel, String> {
         for x in xs.windows(2) {
             for z in lines(-10.5, 10.5).windows(2) {
                 let cell = if x[0] >= split - 0.01 { fine } else { coarse };
-                boxes.push((DVec3::new(x[0], y[0], z[0]), DVec3::new(x[1], y[1], z[1]), cell));
+                boxes.push((
+                    DVec3::new(x[0], y[0], z[0]),
+                    DVec3::new(x[1], y[1], z[1]),
+                    cell,
+                ));
             }
         }
     }
     let rock = |p: DVec3| it.rock(p);
-    let cut = |f: &(dyn Fn(DVec3) -> f64 + Sync), lo: DVec3, hi: DVec3, cell: f64, least: f64| -> Vec<Vec<PieceLod>> {
-        let Some(mesh) = chunk(f, lo, hi, cell) else { return vec![] };
+    let cut = |f: &(dyn Fn(DVec3) -> f64 + Sync),
+               lo: DVec3,
+               hi: DVec3,
+               cell: f64,
+               least: f64|
+     -> Vec<Vec<PieceLod>> {
+        let Some(mesh) = chunk(f, lo, hi, cell) else {
+            return vec![];
+        };
         let parts = lumps(&mesh);
         let whole = parts.len() == 1;
         parts
             .into_iter()
             .filter(|m| bulk(m) > least)
             .map(|m| {
-                let mut lods = vec![PieceLod { mesh: m, min_px: 0.0 }];
-                if whole && let Some(m) = chunk(f, lo, hi, cell * 3.2).filter(|m| lumps(m).len() == 1) {
+                let mut lods = vec![PieceLod {
+                    mesh: m,
+                    min_px: 0.0,
+                }];
+                if whole
+                    && let Some(m) = chunk(f, lo, hi, cell * 3.2).filter(|m| lumps(m).len() == 1)
+                {
                     lods[0].min_px = 170.0;
-                    lods.push(PieceLod { mesh: m, min_px: 0.0 });
+                    lods.push(PieceLod {
+                        mesh: m,
+                        min_px: 0.0,
+                    });
                 }
                 lods
             })
             .collect()
     };
-    let stones: Vec<Vec<PieceLod>> = boxes.par_iter().flat_map_iter(|(lo, hi, cell)| cut(&rock, *lo, *hi, *cell, 0.004)).collect();
+    let stones: Vec<Vec<PieceLod>> = boxes
+        .par_iter()
+        .flat_map_iter(|(lo, hi, cell)| cut(&rock, *lo, *hi, *cell, 0.004))
+        .collect();
     let mut m = BuildingModel::default();
     let floors = [0.0, 4.6, 9.2, 13.2];
-    let lay = |m: &mut BuildingModel, lods: Vec<PieceLod>, stuff: Stuff| {
-        let (lo, hi) = lods[0].mesh.vertices.iter().fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |a, v| {
-            let p = DVec3::from(v.pos.map(f64::from));
-            (a.0.min(p), a.1.max(p))
-        });
-        let c = (lo + hi) * 0.5;
-        m.storey = floors.iter().rposition(|f| c.y >= *f).unwrap_or(0) as u16;
-        let lods = lods
-            .into_iter()
-            .map(|mut l| {
-                for v in &mut l.mesh.vertices {
-                    v.pos = ((DVec3::from(v.pos.map(f64::from)) - c) * k).as_vec3().to_array();
-                }
-                l
-            })
-            .collect();
-        let shape = m.shape_lods(lods, stuff);
-        m.stand(shape, c * k, 0.0);
-    };
+    let lay =
+        |m: &mut BuildingModel, lods: Vec<PieceLod>, stuff: Stuff| {
+            let (lo, hi) = lods[0].mesh.vertices.iter().fold(
+                (DVec3::INFINITY, DVec3::NEG_INFINITY),
+                |a, v| {
+                    let p = DVec3::from(v.pos.map(f64::from));
+                    (a.0.min(p), a.1.max(p))
+                },
+            );
+            let c = (lo + hi) * 0.5;
+            m.storey = floors.iter().rposition(|f| c.y >= *f).unwrap_or(0) as u16;
+            let lods = lods
+                .into_iter()
+                .map(|mut l| {
+                    for v in &mut l.mesh.vertices {
+                        v.pos = ((DVec3::from(v.pos.map(f64::from)) - c) * k)
+                            .as_vec3()
+                            .to_array();
+                    }
+                    l
+                })
+                .collect();
+            let shape = m.shape_lods(lods, stuff);
+            m.stand(shape, c * k, 0.0);
+        };
     m.tint = kind::ROCK;
     m.bears = true;
     for l in stones {
         // a splinter carries nothing, and the tips of the worn headcloth hang from the stones above
-        let foot = l[0].mesh.vertices.iter().map(|v| f64::from(v.pos[1])).fold(f64::MAX, f64::min);
+        let foot = l[0]
+            .mesh
+            .vertices
+            .iter()
+            .map(|v| f64::from(v.pos[1]))
+            .fold(f64::MAX, f64::min);
         let stands = layers.iter().any(|y| (foot - y).abs() < 0.03);
         m.bears = bulk(&l[0].mesh) > 0.06 && stands;
         lay(&mut m, l, Stuff::Limestone);
@@ -505,7 +752,9 @@ pub fn sphinx(s: &SphinxSpec) -> Result<BuildingModel, String> {
             let shell = |p: DVec3| {
                 let d = it.whole(p);
                 // joints a finger wide
-                d.max(-(d + SKIN - 0.004)).max((p.y - Statue::repaired(p)) * 0.8) * 0.72
+                d.max(-(d + SKIN - 0.004))
+                    .max((p.y - Statue::repaired(p)) * 0.8)
+                    * 0.72
             };
             let (tall, long) = (0.44, 1.0);
             let mut small = Vec::new();
@@ -514,12 +763,22 @@ pub fn sphinx(s: &SphinxSpec) -> Result<BuildingModel, String> {
                 let off = if j % 2 == 0 { 0.0 } else { 0.5 * long };
                 for i in 0..=(LENGTH / long) as i64 + 1 {
                     for q in 0..23 {
-                        let lo = DVec3::new(-HALF - 0.5 - off + i as f64 * long, y, -11.0 - off + q as f64 * long);
-                        small.push((lo, lo + DVec3::new(long - 0.012, tall - 0.010, long - 0.012)));
+                        let lo = DVec3::new(
+                            -HALF - 0.5 - off + i as f64 * long,
+                            y,
+                            -11.0 - off + q as f64 * long,
+                        );
+                        small.push((
+                            lo,
+                            lo + DVec3::new(long - 0.012, tall - 0.010, long - 0.012),
+                        ));
                     }
                 }
             }
-            let bricks: Vec<Vec<PieceLod>> = small.par_iter().flat_map_iter(|(lo, hi)| cut(&shell, *lo, *hi, brick, 0.006)).collect();
+            let bricks: Vec<Vec<PieceLod>> = small
+                .par_iter()
+                .flat_map_iter(|(lo, hi)| cut(&shell, *lo, *hi, brick, 0.006))
+                .collect();
             m.tint = kind::LINING;
             m.bears = false;
             for l in bricks {
@@ -530,14 +789,23 @@ pub fn sphinx(s: &SphinxSpec) -> Result<BuildingModel, String> {
         let c = DVec3::new(19.7, 0.0, 0.0);
         let stela = |p: DVec3| {
             let q = p - c;
-            let arch = (DVec2::new(q.z, (q.y - 2.51).max(0.0)).length() - 1.09).max(q.x.abs() - 0.35);
+            let arch =
+                (DVec2::new(q.z, (q.y - 2.51).max(0.0)).length() - 1.09).max(q.x.abs() - 0.35);
             // a sunk field with a rim, as on the original
-            let field = (DVec2::new(q.z, (q.y - 2.48).max(0.0)).length() - 0.98).max(0.33 - q.x).max(0.25 - q.y);
+            let field = (DVec2::new(q.z, (q.y - 2.48).max(0.0)).length() - 0.98)
+                .max(0.33 - q.x)
+                .max(0.25 - q.y);
             arch.max(-field)
         };
         m.tint = kind::FITTING;
         m.bears = true;
-        for l in cut(&stela, c - DVec3::new(0.5, 0.0, 1.3), c + DVec3::new(0.5, 3.8, 1.3), if far { 0.3 } else { 0.06 }, 0.01) {
+        for l in cut(
+            &stela,
+            c - DVec3::new(0.5, 0.0, 1.3),
+            c + DVec3::new(0.5, 3.8, 1.3),
+            if far { 0.3 } else { 0.06 },
+            0.01,
+        ) {
             lay(&mut m, l, Stuff::Granite);
         }
     }
@@ -546,14 +814,22 @@ pub fn sphinx(s: &SphinxSpec) -> Result<BuildingModel, String> {
         let x0 = if i == 3 { 9.0 * k } else { -a };
         let (b, x1) = if i == 0 { (b, a) } else { (4.0 * k, 18.0 * k) };
         let above = floors.get(i + 1).copied().unwrap_or(20.22);
-        m.storeys.push(Storey { outline: vec![v2(x0, -b), v2(x1, -b), v2(x1, b), v2(x0, b)], holes: vec![], elevation: f * k, height: (above - f) * k });
+        m.storeys.push(Storey {
+            outline: vec![v2(x0, -b), v2(x1, -b), v2(x1, b), v2(x0, b)],
+            holes: vec![],
+            elevation: f * k,
+            height: (above - f) * k,
+        });
     }
     Ok(m)
 }
 
 fn bulk(m: &crate::building_pieces::PieceMesh) -> f64 {
     let p = |i: u32| DVec3::from(m.vertices[i as usize].pos.map(f64::from));
-    m.indices.chunks_exact(3).map(|t| p(t[0]).dot(p(t[1]).cross(p(t[2]))) / 6.0).sum()
+    m.indices
+        .chunks_exact(3)
+        .map(|t| p(t[0]).dot(p(t[1]).cross(p(t[2]))) / 6.0)
+        .sum()
 }
 
 pub const SET: &[Landmark] = &[
@@ -596,7 +872,12 @@ mod tests {
         for s in [SphinxSpec::default(), SphinxSpec::today()] {
             let t = std::time::Instant::now();
             let m = sphinx(&s).unwrap();
-            println!("{:?}: {} triangles in {:.1} s", s.age, m.triangles(0), t.elapsed().as_secs_f64());
+            println!(
+                "{:?}: {} triangles in {:.1} s",
+                s.age,
+                m.triangles(0),
+                t.elapsed().as_secs_f64()
+            );
             let f = demolishable(&m).unwrap_or_else(|e| panic!("{:?}: {e}", s.age));
             println!("{:?}: {} pieces, {} bearing", s.age, f.pieces, f.bearing);
         }
@@ -607,17 +888,35 @@ mod tests {
         let head = Head::sit(SphinxSpec::default().face).unwrap();
         let front = |today: bool, y: f64| {
             let it = Statue::new(&head, today);
-            (0..500).map(|i| 22.5 - 0.01 * f64::from(i)).find(|x| it.rock(DVec3::new(*x, y, 0.0)) < 0.0).unwrap_or(0.0)
+            (0..500)
+                .map(|i| 22.5 - 0.01 * f64::from(i))
+                .find(|x| it.rock(DVec3::new(*x, y, 0.0)) < 0.0)
+                .unwrap_or(0.0)
         };
         // between the bridge and the upper lip
-        let most = |today| (0..7).map(|i| front(today, 16.0 + 0.1 * f64::from(i))).fold(0.0, f64::max);
-        assert!(most(false) - most(true) > 0.45, "{:.2} and {:.2}", most(false), most(true));
+        let most = |today| {
+            (0..7)
+                .map(|i| front(today, 16.0 + 0.1 * f64::from(i)))
+                .fold(0.0, f64::max)
+        };
+        assert!(
+            most(false) - most(true) > 0.45,
+            "{:.2} and {:.2}",
+            most(false),
+            most(true)
+        );
     }
 
     #[test]
     fn soft_beds_are_deeper_than_hard_ones() {
         assert!(bed_wear(5.5) > bed_wear(6.2) + 0.4);
         assert!(bed_wear(17.0) < 0.1);
-        assert!(sphinx(&SphinxSpec { length: 0.0, ..Default::default() }).is_err());
+        assert!(
+            sphinx(&SphinxSpec {
+                length: 0.0,
+                ..Default::default()
+            })
+            .is_err()
+        );
     }
 }

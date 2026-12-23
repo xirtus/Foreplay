@@ -1069,14 +1069,7 @@ pub fn sutro_baths(s: &SutroSpec) -> Result<(BuildingModel, SutroFacts), IronErr
                 continue;
             }
             m.once(
-                tube(
-                    &[
-                        v3(x, rope_top + 0.18, zc),
-                        v3(x, hold, zc),
-                    ],
-                    0.02,
-                    6,
-                ),
+                tube(&[v3(x, rope_top + 0.18, zc), v3(x, hold, zc)], 0.02, 6),
                 Stuff::WroughtIron,
             );
         }
@@ -1108,12 +1101,7 @@ pub fn sutro_baths(s: &SutroSpec) -> Result<(BuildingModel, SutroFacts), IronErr
     );
     for i in (1..bays - 1).step_by(3) {
         let x = -h + hall.bay * (i as f64 + 0.5);
-        bunting(
-            &mut m,
-            v3(x, 14.2, (za + zb) * 0.5),
-            w1 * 0.5,
-            i as u32,
-        );
+        bunting(&mut m, v3(x, 14.2, (za + zb) * 0.5), w1 * 0.5, i as u32);
     }
     let mut spots = vec![];
     let step = hall.bay * 2.0;

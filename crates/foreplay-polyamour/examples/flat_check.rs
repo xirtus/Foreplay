@@ -7,7 +7,9 @@ use foreplay_polyamour::landmark_set::landmarks;
 
 fn main() {
     let want: Vec<String> = std::env::args().skip(1).collect();
-    let list: Vec<_> = landmarks().filter(|l| want.is_empty() || want.iter().any(|w| w == l.id)).collect();
+    let list: Vec<_> = landmarks()
+        .filter(|l| want.is_empty() || want.iter().any(|w| w == l.id))
+        .collect();
     let bad: usize = list
         .iter()
         .map(|l| {

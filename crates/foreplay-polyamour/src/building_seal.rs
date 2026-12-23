@@ -26,10 +26,11 @@ fn holes(m: &PieceMesh) -> Vec<Vec<DVec3>> {
         .vertices
         .iter()
         .map(|v| {
-            *ids.entry(v.pos.map(|x| (f64::from(x) * 1e5).round() as i64)).or_insert_with(|| {
-                at.push(DVec3::from(v.pos.map(f64::from)));
-                at.len() as u32 - 1
-            })
+            *ids.entry(v.pos.map(|x| (f64::from(x) * 1e5).round() as i64))
+                .or_insert_with(|| {
+                    at.push(DVec3::from(v.pos.map(f64::from)));
+                    at.len() as u32 - 1
+                })
         })
         .collect();
     let mut net: HashMap<(u32, u32), i32> = HashMap::new();
@@ -43,7 +44,12 @@ fn holes(m: &PieceMesh) -> Vec<Vec<DVec3>> {
     }
     let mut missing: Vec<(u32, u32)> = net
         .into_iter()
-        .flat_map(|((a, b), n)| std::iter::repeat_n(if n > 0 { (b, a) } else { (a, b) }, n.unsigned_abs() as usize))
+        .flat_map(|((a, b), n)| {
+            std::iter::repeat_n(
+                if n > 0 { (b, a) } else { (a, b) },
+                n.unsigned_abs() as usize,
+            )
+        })
         .collect();
     missing.sort_unstable();
     let mut next: HashMap<u32, Vec<u32>> = HashMap::new();
@@ -71,7 +77,10 @@ fn holes(m: &PieceMesh) -> Vec<Vec<DVec3>> {
 }
 
 fn area(p: &[DVec3]) -> DVec3 {
-    (0..p.len()).map(|i| (p[i] - p[0]).cross(p[(i + 1) % p.len()] - p[0])).sum::<DVec3>() * 0.5
+    (0..p.len())
+        .map(|i| (p[i] - p[0]).cross(p[(i + 1) % p.len()] - p[0]))
+        .sum::<DVec3>()
+        * 0.5
 }
 
 fn inside(q: DVec2, p: &[DVec2]) -> bool {
@@ -84,7 +93,13 @@ fn inside(q: DVec2, p: &[DVec2]) -> bool {
 /// Covers the holes of a mesh. Returns the number of new triangles.
 pub fn seal(m: &mut PieceMesh) -> usize {
     let before = m.indices.len();
-    let mut rings: Vec<(Vec<DVec3>, DVec3)> = holes(m).into_iter().map(|r| { let a = area(&r); (r, a) }).collect();
+    let mut rings: Vec<(Vec<DVec3>, DVec3)> = holes(m)
+        .into_iter()
+        .map(|r| {
+            let a = area(&r);
+            (r, a)
+        })
+        .collect();
     rings.sort_by(|a, b| b.1.length().total_cmp(&a.1.length()));
     while !rings.is_empty() {
         let (first, a) = rings.remove(0);
@@ -100,7 +115,11 @@ pub fn seal(m: &mut PieceMesh) -> usize {
             let mut k = 0;
             while k < rings.len() {
                 let (r, b) = &rings[k];
-                if b.dot(n) < -0.99 * b.length() && b.length() > 1e-10 && r.iter().all(|p| (p.dot(n) - level).abs() < 2e-3 && inside(flat(p), &outline)) {
+                if b.dot(n) < -0.99 * b.length()
+                    && b.length() > 1e-10
+                    && r.iter()
+                        .all(|p| (p.dot(n) - level).abs() < 2e-3 && inside(flat(p), &outline))
+                {
                     group.push(rings.remove(k).0);
                 } else {
                     k += 1;
@@ -110,7 +129,12 @@ pub fn seal(m: &mut PieceMesh) -> usize {
         let base = m.vertices.len() as u32;
         let loops: Vec<Vec<DVec2>> = group.iter().map(|r| r.iter().map(flat).collect()).collect();
         for p in group.iter().flatten() {
-            m.vertices.push(PieceVertex { pos: p.as_vec3().to_array(), normal: n.as_vec3().to_array(), uv: flat(p).as_vec2().to_array(), edge: 0.0 });
+            m.vertices.push(PieceVertex {
+                pos: p.as_vec3().to_array(),
+                normal: n.as_vec3().to_array(),
+                uv: flat(p).as_vec2().to_array(),
+                edge: 0.0,
+            });
         }
         for t in triangulate_region(&loops) {
             m.indices.extend(t.map(|i| i + base));
@@ -127,10 +151,15 @@ fn turn_out(m: &mut PieceMesh) {
         let q = [t[0], t[1], t[2]].map(|i| m.vertices[i as usize]);
         let p = q.map(|v| DVec3::from(v.pos.map(f64::from)));
         let n = (p[1] - p[0]).cross(p[2] - p[0]);
-        agree += q.iter().map(|v| n.dot(DVec3::from(v.normal.map(f64::from)))).sum::<f64>();
+        agree += q
+            .iter()
+            .map(|v| n.dot(DVec3::from(v.normal.map(f64::from))))
+            .sum::<f64>();
     }
     if agree < 0.0 {
-        m.vertices.iter_mut().for_each(|v| v.normal = v.normal.map(|x| -x));
+        m.vertices
+            .iter_mut()
+            .for_each(|v| v.normal = v.normal.map(|x| -x));
     }
 }
 
@@ -138,7 +167,14 @@ fn turn_out(m: &mut PieceMesh) {
 /// metres behind them and a rim. False, and no change, for any other mesh.
 fn thicken(m: &mut PieceMesh, thick: f64) -> bool {
     let corner = |m: &PieceMesh, i: u32| DVec3::from(m.vertices[i as usize].pos.map(f64::from));
-    let faces: Vec<DVec3> = m.indices.chunks_exact(3).map(|t| { let q = [0, 1, 2].map(|k| corner(m, t[k])); (q[1] - q[0]).cross(q[2] - q[0]) }).collect();
+    let faces: Vec<DVec3> = m
+        .indices
+        .chunks_exact(3)
+        .map(|t| {
+            let q = [0, 1, 2].map(|k| corner(m, t[k]));
+            (q[1] - q[0]).cross(q[2] - q[0])
+        })
+        .collect();
     let n = faces.iter().sum::<DVec3>().normalize_or_zero();
     if n == DVec3::ZERO || faces.iter().any(|f| f.dot(n) < 0.9999 * f.length()) {
         return false;
@@ -146,17 +182,40 @@ fn thicken(m: &mut PieceMesh, thick: f64) -> bool {
     let (front, count) = (m.indices.clone(), m.vertices.len() as u32);
     let rims = holes(m);
     let behind = |p: DVec3| (p - n * thick).as_vec3().to_array();
-    let back: Vec<PieceVertex> = m.vertices.iter().map(|v| PieceVertex { pos: behind(DVec3::from(v.pos.map(f64::from))), normal: (-n).as_vec3().to_array(), ..*v }).collect();
+    let back: Vec<PieceVertex> = m
+        .vertices
+        .iter()
+        .map(|v| PieceVertex {
+            pos: behind(DVec3::from(v.pos.map(f64::from))),
+            normal: (-n).as_vec3().to_array(),
+            ..*v
+        })
+        .collect();
     m.vertices.extend(back);
-    m.indices.extend(front.chunks_exact(3).flat_map(|t| [t[0], t[2], t[1]]).map(|i| i + count));
+    m.indices.extend(
+        front
+            .chunks_exact(3)
+            .flat_map(|t| [t[0], t[2], t[1]])
+            .map(|i| i + count),
+    );
     for r in &rims {
         for i in 0..r.len() {
             // runs the way of the missing face, against the sheet
             let (a, b) = (r[i], r[(i + 1) % r.len()]);
             let normal = (b - a).cross(-n).normalize_or(n).as_vec3().to_array();
             let k = m.vertices.len() as u32;
-            for (p, uv) in [(a.as_vec3().to_array(), [0.0, 0.0]), (b.as_vec3().to_array(), [1.0, 0.0]), (behind(b), [1.0, 1.0]), (behind(a), [0.0, 1.0])] {
-                m.vertices.push(PieceVertex { pos: p, normal, uv, edge: 0.0 });
+            for (p, uv) in [
+                (a.as_vec3().to_array(), [0.0, 0.0]),
+                (b.as_vec3().to_array(), [1.0, 0.0]),
+                (behind(b), [1.0, 1.0]),
+                (behind(a), [0.0, 1.0]),
+            ] {
+                m.vertices.push(PieceVertex {
+                    pos: p,
+                    normal,
+                    uv,
+                    edge: 0.0,
+                });
             }
             m.indices.extend([0, 1, 2, 0, 2, 3].map(|i| i + k));
         }
@@ -166,10 +225,19 @@ fn thicken(m: &mut PieceMesh, thick: f64) -> bool {
 
 /// Closes the finest level; false, and no change, if that gives no volume.
 fn close(s: &mut ModelShape) -> bool {
-    let Some(l) = s.lods.first_mut() else { return true };
+    let Some(l) = s.lods.first_mut() else {
+        return true;
+    };
     let (points, faces) = (l.mesh.vertices.len(), l.mesh.indices.len());
     if thicken(&mut l.mesh, SHEET) {
-        if let Some((lo, hi)) = l.mesh.vertices.iter().map(|v| DVec3::from(v.pos.map(f64::from))).map(|p| (p, p)).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))) {
+        if let Some((lo, hi)) = l
+            .mesh
+            .vertices
+            .iter()
+            .map(|v| DVec3::from(v.pos.map(f64::from)))
+            .map(|p| (p, p))
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+        {
             (s.lo, s.hi) = (lo, hi);
         }
         return volume(s) > 1e-9;
@@ -192,7 +260,9 @@ impl BuildingModel {
     /// Closes the finest level of every shape that can be closed. Those that are inside out
     /// are turned round. Flat sheets become 1 cm thick. Shapes that would have no volume and rooms seen from inside stay as they are; their numbers come back.
     pub fn seal(&mut self) -> Vec<u32> {
-        let threads = std::thread::available_parallelism().map_or(1, usize::from).min(16);
+        let threads = std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(16);
         let next = std::sync::Mutex::new(self.shapes.iter_mut().enumerate());
         let mut left: Vec<u32> = std::thread::scope(|t| {
             let jobs: Vec<_> = (0..threads)
@@ -209,7 +279,9 @@ impl BuildingModel {
                     })
                 })
                 .collect();
-            jobs.into_iter().flat_map(|j| j.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+            jobs.into_iter()
+                .flat_map(|j| j.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                .collect()
         });
         left.sort_unstable();
         left
@@ -225,8 +297,16 @@ mod tests {
 
     #[test]
     fn sheets_get_a_back_and_a_rim() {
-        let v = |x: f32, y: f32| PieceVertex { pos: [x, y, 0.0], normal: [0.0, 0.0, 1.0], uv: [x, y], edge: 0.0 };
-        let mut m = PieceMesh { vertices: vec![v(0.0, 0.0), v(2.0, 0.0), v(2.0, 1.0), v(0.0, 1.0)], indices: vec![0, 1, 2, 0, 2, 3] };
+        let v = |x: f32, y: f32| PieceVertex {
+            pos: [x, y, 0.0],
+            normal: [0.0, 0.0, 1.0],
+            uv: [x, y],
+            edge: 0.0,
+        };
+        let mut m = PieceMesh {
+            vertices: vec![v(0.0, 0.0), v(2.0, 0.0), v(2.0, 1.0), v(0.0, 1.0)],
+            indices: vec![0, 1, 2, 0, 2, 3],
+        };
         assert!(thicken(&mut m, 0.01));
         assert!(holes(&m).is_empty());
         let mut six = 0.0;
@@ -244,7 +324,13 @@ mod tests {
         let mut m = BuildingModel::default();
         // a box without its back
         let mut b = soft_box(DVec3::ZERO, v(2.0, 1.0, 0.5), 0.02);
-        let keep: Vec<u32> = b.indices.chunks_exact(3).filter(|t| !t.iter().all(|i| b.vertices[*i as usize].pos[2] < 1e-6)).flatten().copied().collect();
+        let keep: Vec<u32> = b
+            .indices
+            .chunks_exact(3)
+            .filter(|t| !t.iter().all(|i| b.vertices[*i as usize].pos[2] < 1e-6))
+            .flatten()
+            .copied()
+            .collect();
         assert!(keep.len() < b.indices.len());
         b.indices = keep;
         m.shape(b, Stuff::Limestone);
@@ -256,21 +342,55 @@ mod tests {
                 let (a, b) = (ring(r)[i], ring(r)[(i + 1) % 4]);
                 let q = [a, b, b + DVec3::Z * 0.2, a + DVec3::Z * 0.2];
                 let k = f.vertices.len() as u32;
-                f.vertices.extend(q.map(|p| PieceVertex { pos: p.as_vec3().to_array(), ..Default::default() }));
-                f.indices.extend(if out { [0, 1, 2, 0, 2, 3] } else { [0, 2, 1, 0, 3, 2] }.map(|i| i + k));
+                f.vertices.extend(q.map(|p| PieceVertex {
+                    pos: p.as_vec3().to_array(),
+                    ..Default::default()
+                }));
+                f.indices.extend(
+                    if out {
+                        [0, 1, 2, 0, 2, 3]
+                    } else {
+                        [0, 2, 1, 0, 3, 2]
+                    }
+                    .map(|i| i + k),
+                );
             }
         }
         m.shape(f.clone(), Stuff::Timber);
         // a sheet, which becomes a plate
-        m.shape(PieceMesh { vertices: f.vertices[..4].to_vec(), indices: vec![0, 1, 2, 0, 2, 3] }, Stuff::Cloth);
+        m.shape(
+            PieceMesh {
+                vertices: f.vertices[..4].to_vec(),
+                indices: vec![0, 1, 2, 0, 2, 3],
+            },
+            Stuff::Cloth,
+        );
         assert!(m.seal().is_empty());
-        assert!(open_edges(&m.shapes[2]) == 0 && (volume(&m.shapes[2]) - 2.0 * 0.2 * SHEET).abs() < 1e-6, "{}", volume(&m.shapes[2]));
-        assert!(open_edges(&m.shapes[0]) == 0 && (volume(&m.shapes[0]) - 1.0).abs() < 0.01, "{}", volume(&m.shapes[0]));
-        assert!(open_edges(&m.shapes[1]) == 0 && (volume(&m.shapes[1]) - (4.0 - 1.96) * 0.2).abs() < 1e-5, "{}", volume(&m.shapes[1]));
+        assert!(
+            open_edges(&m.shapes[2]) == 0
+                && (volume(&m.shapes[2]) - 2.0 * 0.2 * SHEET).abs() < 1e-6,
+            "{}",
+            volume(&m.shapes[2])
+        );
+        assert!(
+            open_edges(&m.shapes[0]) == 0 && (volume(&m.shapes[0]) - 1.0).abs() < 0.01,
+            "{}",
+            volume(&m.shapes[0])
+        );
+        assert!(
+            open_edges(&m.shapes[1]) == 0
+                && (volume(&m.shapes[1]) - (4.0 - 1.96) * 0.2).abs() < 1e-5,
+            "{}",
+            volume(&m.shapes[1])
+        );
         // nothing lies across the opening
         let l = &m.shapes[1].lods[0].mesh;
         for t in l.indices.chunks_exact(3) {
-            let c = t.iter().map(|i| DVec3::from(l.vertices[*i as usize].pos.map(f64::from))).sum::<DVec3>() / 3.0;
+            let c = t
+                .iter()
+                .map(|i| DVec3::from(l.vertices[*i as usize].pos.map(f64::from)))
+                .sum::<DVec3>()
+                / 3.0;
             assert!(c.x.abs().max(c.y.abs()) > 0.69, "{c}");
         }
     }

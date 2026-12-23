@@ -237,7 +237,10 @@ pub fn transamerica(
         column_max: 0.8,
         slab_thick: 0.2,
     };
-    let top_f = (1..s.floors).take_while(|&f| lv[f + 1] <= spire0 + 0.01).last().unwrap_or(1);
+    let top_f = (1..s.floors)
+        .take_while(|&f| lv[f + 1] <= spire0 + 0.01)
+        .last()
+        .unwrap_or(1);
     let mut tiers = vec![Tier {
         outline: rect(DVec2::ZERO, DVec2::splat(b - 4.5)),
         floors: [0, 1],
@@ -296,15 +299,27 @@ pub fn transamerica(
         // the shaft walls, concrete, a storey and at most 3 m a panel
         m.bears = true;
         let mut y = wing_start - 2.0;
-        let mut f = lv.iter().position(|&l| l > y).unwrap_or(1).saturating_sub(1);
+        let mut f = lv
+            .iter()
+            .position(|&l| l > y)
+            .unwrap_or(1)
+            .saturating_sub(1);
         while y < top - 4.0 - 0.1 {
-            let y1 = lv.get(f + 1).copied().unwrap_or(top - 4.0).min(top - 4.0).max(y + 0.5);
+            let y1 = lv
+                .get(f + 1)
+                .copied()
+                .unwrap_or(top - 4.0)
+                .min(top - 4.0)
+                .max(y + 0.5);
             m.storey = f.min(m.storeys.len().saturating_sub(1)) as u16;
             for e in 0..4 {
                 let fr = EdgeFrame::new(shape[e], shape[(e + 1) % 4]);
                 let k = (fr.len / 3.0).ceil().max(1.0) as usize;
                 for i in 0..k {
-                    let (u0, u1) = (fr.len * i as f64 / k as f64, fr.len * (i + 1) as f64 / k as f64);
+                    let (u0, u1) = (
+                        fr.len * i as f64 / k as f64,
+                        fr.len * (i + 1) as f64 / k as f64,
+                    );
                     kit.slab_in(&mut m, &fr, [u0, u1], [y, y1], [-0.3, 0.0], Stuff::Concrete);
                 }
             }
@@ -340,7 +355,14 @@ pub fn transamerica(
             let mut y = wing_start;
             while y < top - 4.0 - 0.1 {
                 let y1 = (y + typical).min(top - 4.0);
-                kit.slab_in(&mut m, &fr, [u - 0.12, u + 0.12], [y, y1], [-0.05, 0.12], Stuff::Concrete);
+                kit.slab_in(
+                    &mut m,
+                    &fr,
+                    [u - 0.12, u + 0.12],
+                    [y, y1],
+                    [-0.05, 0.12],
+                    Stuff::Concrete,
+                );
                 y = y1;
             }
         }
@@ -487,8 +509,16 @@ mod tests {
         let bearing = m.pieces.iter().filter(|p| p.bears).count();
         assert!(m.pieces.len() <= 60_000, "{} pieces", m.pieces.len());
         assert!(bearing <= 20_000 && bearing > 2_000, "{bearing} bearing");
-        assert!(m.pieces.iter().all(|p| (p.storey as usize) < m.storeys.len()));
-        assert!(m.boxes().iter().all(|b| !b.bears || matches!(b.stuff, Stuff::Steel | Stuff::Concrete)));
+        assert!(
+            m.pieces
+                .iter()
+                .all(|p| (p.storey as usize) < m.storeys.len())
+        );
+        assert!(
+            m.boxes()
+                .iter()
+                .all(|b| !b.bears || matches!(b.stuff, Stuff::Steel | Stuff::Concrete))
+        );
     }
 
     #[test]
@@ -517,4 +547,3 @@ mod tests {
         );
     }
 }
-

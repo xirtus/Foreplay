@@ -39,7 +39,9 @@ fn great_roof(s: &ManufacturesSpec) -> Vec<DVec2> {
         let t = steep + (flat - steep) * f64::from(i) / f64::from(steps);
         v2(steep.sin() - t.sin(), t.cos() - steep.cos())
     };
-    (0..=steps).map(|i| foot + on(i) / on(steps) * size).collect()
+    (0..=steps)
+        .map(|i| foot + on(i) / on(steps) * size)
+        .collect()
 }
 
 /// Builds everything behind the fronts. Heights and distances of the roofs follow the outside.
@@ -63,10 +65,17 @@ pub(crate) fn inside(m: &mut crate::building_model::BuildingModel, s: &Manufactu
     let k = ((hx - ft(8.0)) / BAY).floor() as i32;
     let short: Vec<f64> = (-k..=k).map(|i| BAY * f64::from(i)).collect();
     let at = [short, long];
-    let mut h = House { w: Works::new(m), r: Rings { half: v2(hx, hz) }, at: &at };
+    let mut h = House {
+        w: Works::new(m),
+        r: Rings { half: v2(hx, hz) },
+        at: &at,
+    };
 
     // ---- floor: boards on piles, in fields of 7.6 m ----
-    let size = v2(2.0 * hx / (2.0 * hx / 7.6).round(), 2.0 * hz / (2.0 * hz / 7.6).round());
+    let size = v2(
+        2.0 * hx / (2.0 * hx / 7.6).round(),
+        2.0 * hz / (2.0 * hz / 7.6).round(),
+    );
     let fields = (v2(2.0 * hx, 2.0 * hz) / size).round();
     h.w.m.tint = BOARDS;
     for i in 0..fields.x as i32 {
@@ -102,13 +111,25 @@ pub(crate) fn inside(m: &mut crate::building_model::BuildingModel, s: &Manufactu
                 let u = -half + 2.0 * half * (i as f64 + 0.5) / n;
                 for j in 0..2 {
                     let d = a + (b - a) * (f64::from(j) + 0.5) * 0.5;
-                    h.w.slab(h.r.at(k, u, d, floor2), yaw, v2(2.0 * half / n, (b - a) * 0.5), 0.10, Stuff::Timber);
+                    h.w.slab(
+                        h.r.at(k, u, d, floor2),
+                        yaw,
+                        v2(2.0 * half / n, (b - a) * 0.5),
+                        0.10,
+                        Stuff::Timber,
+                    );
                 }
             }
             // the square at the corner
             for (i, j) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
                 let q = |v: i32| (b - a) * (f64::from(v) + 0.5) * 0.5;
-                h.w.slab(h.r.at(k, half + q(i), b - q(j), floor2), yaw, DVec2::splat((b - a) * 0.5), 0.10, Stuff::Timber);
+                h.w.slab(
+                    h.r.at(k, half + q(i), b - q(j), floor2),
+                    yaw,
+                    DVec2::splat((b - a) * 0.5),
+                    0.10,
+                    Stuff::Timber,
+                );
             }
         }
     }
@@ -116,7 +137,12 @@ pub(crate) fn inside(m: &mut crate::building_model::BuildingModel, s: &Manufactu
     // gallery roof, trusses of the nave with their purlins, roof of the inner gallery
     let u = UNDER;
     let gallery = [v2(ft(3.4), up(51.0)), v2(ft(47.0), up(56.0))];
-    let nave = [v2(ft(43.0), up(75.0)), v2(ft(72.0), up(90.0)), v2(ft(100.0), up(98.0)), v2(ft(153.0), up(80.0))];
+    let nave = [
+        v2(ft(43.0), up(75.0)),
+        v2(ft(72.0), up(90.0)),
+        v2(ft(100.0), up(98.0)),
+        v2(ft(153.0), up(80.0)),
+    ];
     let lean = [v2(ft(150.0), up(80.0)), v2(ft(204.0), up(84.0))];
     let on = |a: DVec2, b: DVec2, d: f64| v2(d, a.y + (b.y - a.y) * (d - a.x) / (b.x - a.x) - u);
     for (a, b, from, to) in [(gallery[0], gallery[1], d1, d2), (lean[0], lean[1], d3, d4)] {
@@ -150,8 +176,21 @@ pub(crate) fn inside(m: &mut crate::building_model::BuildingModel, s: &Manufactu
         v2(t.y, -t.x)
     };
     let foot = roof[0].x + 1.35;
-    let mut outer: Vec<DVec2> = (0..6).map(|i| v2(foot - 0.6 * (f64::from(i) / 6.0).powi(2), 0.25 + (roof[0].y - 0.9) * f64::from(i) / 6.0)).collect();
-    outer.extend((0..roof.len()).map(|i| if i == 0 { v2(roof[0].x + 0.55, roof[0].y - u) } else { roof[i] + normal(i) * u }));
+    let mut outer: Vec<DVec2> = (0..6)
+        .map(|i| {
+            v2(
+                foot - 0.6 * (f64::from(i) / 6.0).powi(2),
+                0.25 + (roof[0].y - 0.9) * f64::from(i) / 6.0,
+            )
+        })
+        .collect();
+    outer.extend((0..roof.len()).map(|i| {
+        if i == 0 {
+            v2(roof[0].x + 0.55, roof[0].y - u)
+        } else {
+            roof[i] + normal(i) * u
+        }
+    }));
     let ridge = hx.min(hz);
     outer.push(v2(ridge, top.y - u + 0.05));
     let inner = inner_chord(&outer, 10.0 * FT * g, [v2(0.0, 0.54), v2(0.32, 0.955)]);
@@ -163,12 +202,36 @@ pub(crate) fn inside(m: &mut crate::building_model::BuildingModel, s: &Manufactu
         for &u in &at[k % 2] {
             let reach = (half - u.abs()).min(if k % 2 == 0 { top.x } else { ridge });
             if reach > foot + 1.0 {
-                h.w.slab(h.r.at(k, u, foot + 0.6, 0.36), FRAC_PI_2 * k as f64, v2(1.3, 2.4), 0.36, Stuff::Granite);
-                h.w.rib(h.r.at(k, u, 0.0, 0.0), inward, [&outer, &inner], 0.75, reach);
+                h.w.slab(
+                    h.r.at(k, u, foot + 0.6, 0.36),
+                    FRAC_PI_2 * k as f64,
+                    v2(1.3, 2.4),
+                    0.36,
+                    Stuff::Granite,
+                );
+                h.w.rib(
+                    h.r.at(k, u, 0.0, 0.0),
+                    inward,
+                    [&outer, &inner],
+                    0.75,
+                    reach,
+                );
             }
         }
-        h.w.slab(h.r.at(k, half - foot - 0.4, foot + 0.4, 0.36), FRAC_PI_2 * (k as f64 + 0.5), v2(1.5, 2.8), 0.36, Stuff::Granite);
-        h.w.rib(h.r.at(k, half, 0.0, 0.0), diagonal, [&hip[0], &hip[1]], 0.9, top.x * SQRT_2);
+        h.w.slab(
+            h.r.at(k, half - foot - 0.4, foot + 0.4, 0.36),
+            FRAC_PI_2 * (k as f64 + 0.5),
+            v2(1.5, 2.8),
+            0.36,
+            Stuff::Granite,
+        );
+        h.w.rib(
+            h.r.at(k, half, 0.0, 0.0),
+            diagonal,
+            [&hip[0], &hip[1]],
+            0.9,
+            top.x * SQRT_2,
+        );
     }
     for p in &outer[6..6 + roof.len()] {
         h.row(p.x, p.y, 0.9, 0.24);
@@ -186,7 +249,15 @@ pub(crate) fn inside(m: &mut crate::building_model::BuildingModel, s: &Manufactu
     h.cover(nave[3], nave[2], Cover::Tin);
     h.cover(lean[0], lean[1], Cover::Tin);
     for (i, w) in roof.windows(2).enumerate() {
-        h.cover(w[0], w[1], if i < 2 || i >= 6 { Cover::Glass } else { Cover::Tin });
+        h.cover(
+            w[0],
+            w[1],
+            if i < 2 || i >= 6 {
+                Cover::Glass
+            } else {
+                Cover::Tin
+            },
+        );
     }
 
     // ---- walk on the ridge with its lantern ----
@@ -197,11 +268,38 @@ pub(crate) fn inside(m: &mut crate::building_model::BuildingModel, s: &Manufactu
     m.bears = false;
     let wide = 5;
     let part = 2.0 * (lx + 0.6) / f64::from(wide);
-    let post = m.shape(soft_box(v3(-0.35, -0.6, -0.25), v3(0.35, up(3.4), 0.25), 0.01), STAFF);
-    let cap = m.shape(soft_box(v3(-part * 0.5, up(3.4), -w * 0.5), v3(part * 0.5, up(3.4) + 0.06, w * 0.5), 0.01), Stuff::Glass);
-    let bar = m.shape(soft_box(v3(-part * 0.5, up(3.4) - 0.24, -0.06), v3(part * 0.5, up(3.4), 0.06), 0.01), Stuff::Steel);
-    let gutter = m.shape(soft_box(v3(-0.35, up(3.4), -w * 0.5), v3(0.35, up(4.6), w * 0.5), 0.02), Stuff::Lead);
-    let pane = m.shape(soft_box(v3(-0.01, 0.2, -w * 0.5), v3(0.01, up(3.4), w * 0.5), 0.0), Stuff::Glass);
+    let post = m.shape(
+        soft_box(v3(-0.35, -0.6, -0.25), v3(0.35, up(3.4), 0.25), 0.01),
+        STAFF,
+    );
+    let cap = m.shape(
+        soft_box(
+            v3(-part * 0.5, up(3.4), -w * 0.5),
+            v3(part * 0.5, up(3.4) + 0.06, w * 0.5),
+            0.01,
+        ),
+        Stuff::Glass,
+    );
+    let bar = m.shape(
+        soft_box(
+            v3(-part * 0.5, up(3.4) - 0.24, -0.06),
+            v3(part * 0.5, up(3.4), 0.06),
+            0.01,
+        ),
+        Stuff::Steel,
+    );
+    let gutter = m.shape(
+        soft_box(
+            v3(-0.35, up(3.4), -w * 0.5),
+            v3(0.35, up(4.6), w * 0.5),
+            0.02,
+        ),
+        Stuff::Lead,
+    );
+    let pane = m.shape(
+        soft_box(v3(-0.01, 0.2, -w * 0.5), v3(0.01, up(3.4), w * 0.5), 0.0),
+        Stuff::Glass,
+    );
     for i in 0..n as usize {
         let c = v3(0.0, top.y, -lz + w * (i as f64 + 0.5));
         for j in 0..wide {
@@ -221,10 +319,31 @@ pub(crate) fn inside(m: &mut crate::building_model::BuildingModel, s: &Manufactu
         let half = r.side(k).2 - d;
         railing(m, r.at(k, -half, d, floor2), r.at(k, half, d, floor2), 1.1);
     }
-    let ring = |d: f64| vec![v2(-hx + d, -hz + d), v2(hx - d, -hz + d), v2(hx - d, hz - d), v2(-hx + d, hz - d)];
-    let back = |d: f64| { let mut v = ring(d); v.reverse(); v };
+    let ring = |d: f64| {
+        vec![
+            v2(-hx + d, -hz + d),
+            v2(hx - d, -hz + d),
+            v2(hx - d, hz - d),
+            v2(-hx + d, hz - d),
+        ]
+    };
+    let back = |d: f64| {
+        let mut v = ring(d);
+        v.reverse();
+        v
+    };
     m.storeys = vec![
-        Storey { outline: ring(d1), holes: vec![], elevation: 0.0, height: floor2 },
-        Storey { outline: ring(d1), holes: vec![back(d2), ring(d3), back(d4)], elevation: floor2, height: s.roof - floor2 },
+        Storey {
+            outline: ring(d1),
+            holes: vec![],
+            elevation: 0.0,
+            height: floor2,
+        },
+        Storey {
+            outline: ring(d1),
+            holes: vec![back(d2), ring(d3), back(d4)],
+            elevation: floor2,
+            height: s.roof - floor2,
+        },
     ];
 }

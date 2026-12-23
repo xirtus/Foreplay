@@ -12,6 +12,7 @@ pub enum Wild {
     Mouse,
     Wolf,
     Lynx,
+    Camel,
 }
 
 /// Where a point is on an animal, with the numbers a coat is painted by.
@@ -21,6 +22,10 @@ struct Place {
     /// Metres from the poll towards the nose, and how much it faces the brow.
     down: f32,
     brow: f32,
+    /// 1 on the throat side of the neck, -1 along the mane.
+    under: f32,
+    /// In front of the foot, where a nail is.
+    nail: bool,
     /// Wobble, so that no border is a clean line.
     w: f32,
     /// Coarse and fine mottle.
@@ -49,6 +54,12 @@ impl Skin {
             on,
             down: (q - head.head / self.size).dot(along),
             brow: n.dot(vec3(0.0, along.z, -along.y)),
+            under: {
+                let b = bones[on];
+                let along = (b.tail - b.head).normalize_or(Vec3::Z);
+                n.dot(vec3(0.0, -along.z, along.y))
+            },
+            nail: q.z > bones[on].tail.z / self.size + 0.040,
             w: noise(q * 18.0, self.seed + 1),
             mottle: noise(q * 8.0, self.seed) * 0.12 + noise(q * 34.0, self.seed) * 0.10,
         };
@@ -58,6 +69,7 @@ impl Skin {
             Wild::Mouse => self.mouse_at(&place, bones),
             Wild::Wolf => self.wolf_at(&place, bones),
             Wild::Lynx => self.lynx_at(&place, bones),
+            Wild::Camel => self.camel_at(&place),
         };
         // Pads under the feet.
         if on >= bone::LEGS && n.y < -0.55 && q.y < 0.035 {
@@ -89,6 +101,112 @@ impl Skin {
     fn mask(&self, p: &Place, c: &mut Vec3, eye: Vec3, wide: f32, k: f32) {
         let d = vec3(p.q.x.abs(), p.q.y, p.q.z).distance(eye);
         blend(c, BARE, smooth(wide, wide * 0.45, d + p.w * 0.1 * wide) * k);
+    }
+
+    /// Sand on the legs and the belly; rusty wool on the hump, the shoulders
+    /// and down the back and throat of the neck.
+    fn camel_at(&self, p: &Place) -> Spot {
+        let q = p.q;
+        let sand = vec3(0.400, 0.245, 0.135).lerp(vec3(0.480, 0.320, 0.190), self.tint);
+        let rust = vec3(0.255, 0.115, 0.045);
+        let dark = vec3(0.085, 0.040, 0.020);
+        let mut c = sand * (1.0 + 0.8 * p.mottle);
+        let mut hair = 0.010;
+        let w = p.w * 0.05;
+        // How far up the trunk: the wool begins above a line that dips over
+        // the shoulder and rises to the flank.
+        let line =
+            1.30 + 0.22 * smooth(0.10, -0.60, q.z) - 0.10 * smooth(0.16, 0.0, (q.z - 0.42).abs());
+        let neck = p.on == bone::NECK || p.on == bone::NAPE;
+        if p.on <= bone::NECK || p.on >= bone::LEGS {
+            let wool =
+                smooth(line - 0.06, line + 0.12, q.y + w) * smooth(1.02, 0.60, q.z + w * 2.0);
+            blend(&mut c, rust * (1.0 + p.mottle * 1.6), wool * 0.80);
+            hair += 0.026 * wool;
+            // The crest of the hump, dark and long.
+            let crest = smooth(1.76, 1.90, q.y + w * 0.6) * smooth(0.30, 0.12, (q.z - 0.02).abs());
+            blend(&mut c, dark, crest * 0.75);
+            hair += 0.050 * crest;
+            let spine = smooth(0.09, 0.03, q.x.abs() + w * 0.3) * smooth(1.55, 1.64, q.y);
+            blend(&mut c, dark, spine * 0.45);
+            blend(
+                &mut c,
+                sand * 1.25 + 0.02,
+                smooth(1.16, 1.02, q.y + w) * 0.6,
+            );
+        }
+        if neck {
+            hair += 0.003;
+            // Where the neck's middle line is at this height or this far out.
+            let throat = smooth(0.30, 0.85, p.under) * smooth(0.06, 0.03, q.x.abs() + w * 0.4);
+            let mane = smooth(0.30, 0.85, -p.under) * smooth(0.055, 0.02, q.x.abs() + w * 0.4);
+            let high = smooth(1.30, 1.75, q.y);
+            blend(
+                &mut c,
+                dark * 1.6,
+                (throat * (0.35 + 0.5 * high)).max(mane * 0.75),
+            );
+            hair += 0.050 * throat * high + 0.045 * mane;
+        }
+        if p.on == bone::HEAD {
+            hair = 0.0055 + 0.022 * smooth(0.06, -0.03, p.down);
+            blend(&mut c, rust, smooth(0.10, 0.0, p.down + p.w * 0.02) * 0.6);
+            // Paler round the mouth, dark in the corners of the eye.
+            blend(
+                &mut c,
+                sand * 0.62,
+                smooth(0.32, 0.40, p.down + p.w * 0.01) * 0.55,
+            );
+            self.mask(p, &mut c, vec3(0.080, 2.138, 1.655), 0.036, 0.85);
+            hair *= 1.0 - 0.6 * smooth(0.36, 0.42, p.down);
+            // The beard under the jaw.
+            let beard = smooth(-0.55, -0.85, p.brow) * smooth(0.24, 0.12, p.down);
+            blend(&mut c, dark, beard * 0.8);
+            hair += 0.055 * beard;
+        }
+        if p.on >= bone::LEGS {
+            hair += (0.0075 - hair) * smooth(1.14, 0.90, q.y + w);
+            // Worn, grey and bare where it kneels.
+            let knee = if q.z > -0.1 {
+                vec3(0.149, 0.570, 0.478)
+            } else {
+                vec3(0.170, 1.040, -0.318)
+            };
+            let pad = smooth(
+                0.062,
+                0.036,
+                vec3(q.x.abs(), q.y, q.z).distance(knee) + p.w * 0.004,
+            );
+            blend(&mut c, vec3(0.120, 0.085, 0.062), pad * 0.8);
+            hair *= 1.0 - pad;
+            blend(
+                &mut c,
+                sand * 0.55,
+                smooth(0.16, 0.03, q.y + p.w * 0.01) * 0.6,
+            );
+            if q.y < 0.040 && p.nail {
+                return Spot {
+                    colour: vec3(0.055, 0.040, 0.030),
+                    hair: 0.0,
+                    rough: 0.45,
+                };
+            }
+        }
+        // The pad of the breast.
+        let breast = smooth(1.010, 0.985, q.y) * smooth(0.14, 0.08, (q.z - 0.25).abs());
+        if p.on == bone::CHEST {
+            blend(&mut c, vec3(0.075, 0.055, 0.042), breast);
+            hair *= 1.0 - breast;
+        }
+        if p.on == bone::TAIL {
+            blend(&mut c, dark, smooth(1.40, 1.15, q.y) * 0.8);
+            hair = 0.016;
+        }
+        Spot {
+            colour: c,
+            hair,
+            rough: 0.62,
+        }
     }
 
     fn bear_at(&self, p: &Place) -> Spot {
@@ -399,6 +517,14 @@ impl Skin {
                     vec3(0.200, 0.145, 0.095)
                 };
                 (c, vec3(0.045, 0.038, 0.034), 0.013)
+            }
+            Wild::Camel => {
+                let c = if inside { 0.62 } else { 1.0 };
+                (
+                    vec3(0.30, 0.165, 0.085) * c,
+                    vec3(0.085, 0.040, 0.020),
+                    0.018,
+                )
             }
             Wild::Lynx => {
                 let back = !(0.25..=0.62).contains(&up);

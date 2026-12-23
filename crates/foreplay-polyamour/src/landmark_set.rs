@@ -80,12 +80,18 @@ pub const SETS: &[(&str, &[Landmark])] = &[
     ("Morocco mosques", crate::morocco_mosque::SET),
     ("Gothic", crate::gothic_landmarks::SET),
     ("Great domes", crate::dome_landmarks::SET),
-    ("San Francisco and the World's Fairs", crate::sf_fair_landmarks::SET),
+    (
+        "San Francisco and the World's Fairs",
+        crate::sf_fair_landmarks::SET,
+    ),
     ("San Francisco Victorians", crate::sf_victorian::SET),
     ("San Francisco Civic Center", crate::sf_civic::SET),
     ("Chicago fair of 1893", crate::fair_landmarks::CHICAGO),
     ("Chicago Court of Honor", crate::fair_court_of_honor::SET),
-    ("San Francisco fair of 1915", crate::fair_palace_of_fine_arts::SET),
+    (
+        "San Francisco fair of 1915",
+        crate::fair_palace_of_fine_arts::SET,
+    ),
     ("Skyline", crate::skyline_kit::SET),
     ("Washington", crate::us_landmarks::WASHINGTON),
     ("New York", crate::us_landmarks::NEW_YORK),
@@ -222,7 +228,11 @@ mod tests {
                     let n = m.pieces.len();
                     assert!((10..70_000).contains(&n), "{}: {n} pieces", l.id);
                     let (lo, hi) = m.bounds().expect("empty");
-                    assert!(lo.is_finite() && hi.is_finite() && (hi - lo).min_element() > 0.5, "{}", l.id);
+                    assert!(
+                        lo.is_finite() && hi.is_finite() && (hi - lo).min_element() > 0.5,
+                        "{}",
+                        l.id
+                    );
                     println!("{}: {n} pieces, {:.1} m high", l.id, hi.y - lo.y);
                 });
             }

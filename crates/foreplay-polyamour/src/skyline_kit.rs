@@ -656,7 +656,17 @@ pub fn lay_edge_floor(
             let ww = b.window_w.min(bay - 0.12);
             let wh = b.window_h.min(h - b.sill - 0.1);
             if let Some((cut, trim, trim_tint)) = b.cut {
-                lay_cut_floor(m, kit, f, y0, h, &b, [bay, ww, wh], n, (cut, trim, trim_tint));
+                lay_cut_floor(
+                    m,
+                    kit,
+                    f,
+                    y0,
+                    h,
+                    &b,
+                    [bay, ww, wh],
+                    n,
+                    (cut, trim, trim_tint),
+                );
                 m.tint = t0;
                 return n;
             }
@@ -709,9 +719,31 @@ pub fn lay_edge_floor(
 /// The bays of [`lay_edge_floor`] with modelled piers, panels, sills and windows, every one a
 /// closed piece. Ends stay plain blocks, and pieces come in the same order as plain ones do.
 #[allow(clippy::too_many_arguments)]
-fn lay_cut_floor(m: &mut BuildingModel, kit: &mut Kit, f: &EdgeFrame, y0: f64, h: f64, b: &Bays, [bay, ww, wh]: [f64; 3], n: usize, (cut, trim, trim_tint): (crate::facade::Cut, Stuff, f32)) {
+fn lay_cut_floor(
+    m: &mut BuildingModel,
+    kit: &mut Kit,
+    f: &EdgeFrame,
+    y0: f64,
+    h: f64,
+    b: &Bays,
+    [bay, ww, wh]: [f64; 3],
+    n: usize,
+    (cut, trim, trim_tint): (crate::facade::Cut, Stuff, f32),
+) {
     use crate::facade::{Bay, Role};
-    let one = Bay { cut, width: bay, height: h, window: DVec2::new(ww, wh), sill: b.sill, depth: b.depth, reveal: b.reveal, panel_out: b.spandrel_out, lights: b.lights, rows: b.rows, habit: 0 };
+    let one = Bay {
+        cut,
+        width: bay,
+        height: h,
+        window: DVec2::new(ww, wh),
+        sill: b.sill,
+        depth: b.depth,
+        reveal: b.reveal,
+        panel_out: b.spandrel_out,
+        lights: b.lights,
+        rows: b.rows,
+        habit: 0,
+    };
     let stuff = |r: Role| match r {
         Role::Wall => b.pier,
         Role::Panel => b.spandrel,
@@ -728,7 +760,11 @@ fn lay_cut_floor(m: &mut BuildingModel, kit: &mut Kit, f: &EdgeFrame, y0: f64, h
     let side = b.end + (bay - ww) * 0.5;
     for i in 0..=n {
         if i == 0 || i == n {
-            let u = if i == 0 { [0.0, side] } else { [f.len - side, f.len] };
+            let u = if i == 0 {
+                [0.0, side]
+            } else {
+                [f.len - side, f.len]
+            };
             kit.slab_in(m, f, u, [y0, y0 + h], [-b.depth, 0.0], b.pier);
         } else {
             m.place(parts[0].1, at(i - 1), turn, DVec3::ONE);
@@ -745,7 +781,11 @@ fn lay_cut_floor(m: &mut BuildingModel, kit: &mut Kit, f: &EdgeFrame, y0: f64, h
                     _ => (3, trim_tint),
                 };
                 if order == want {
-                    m.tint = if role == Role::Frame { b.spandrel_tint } else { tint };
+                    m.tint = if role == Role::Frame {
+                        b.spandrel_tint
+                    } else {
+                        tint
+                    };
                     m.place(s, at(i), turn, DVec3::ONE);
                 }
             }

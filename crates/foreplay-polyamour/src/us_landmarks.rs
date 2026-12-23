@@ -2,9 +2,9 @@
 //! The Washington and New York sets: the landmarks of the National Mall and of New York
 //! harbour, each built from published measurements.
 
-use crate::dc_lincoln_memorial::{LincolnSpec, lincoln_memorial};
 use crate::dc_capitol::{CapitolSpec, capitol};
 use crate::dc_jefferson_memorial::{JeffersonSpec, jefferson_memorial};
+use crate::dc_lincoln_memorial::{LincolnSpec, lincoln_memorial};
 use crate::dc_supreme_court::{CourtSpec, supreme_court};
 use crate::dc_washington_monument::{MonumentSpec, washington_monument};
 use crate::landmark_set::{Landmark, built};
@@ -114,8 +114,8 @@ pub const NEW_YORK: &[Landmark] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::building_model::Stuff;
     use crate::building_model::BuildingModel;
+    use crate::building_model::Stuff;
     use crate::nyc_liberty_figure::FigureSpec;
     use bevy_math::DVec3;
 
@@ -129,7 +129,11 @@ mod tests {
 
     fn near(what: &str, got: f64, want: f64) {
         let e = (got - want).abs() / want;
-        assert!(e < 0.02, "{what}: built {got:.3} m, published {want:.3} m ({:.1}% off)", e * 100.0);
+        assert!(
+            e < 0.02,
+            "{what}: built {got:.3} m, published {want:.3} m ({:.1}% off)",
+            e * 100.0
+        );
     }
 
     fn top(m: &BuildingModel) -> f64 {
@@ -144,7 +148,9 @@ mod tests {
         // the foundation under the ground is wider; measure the shaft a metre up
         let mut w: f64 = 0.0;
         for b in m.boxes().iter().filter(|b| (b.center.y - 1.5).abs() < 0.5) {
-            let ext = b.axes[0].x.abs() * b.half.x + b.axes[1].x.abs() * b.half.y + b.axes[2].x.abs() * b.half.z;
+            let ext = b.axes[0].x.abs() * b.half.x
+                + b.axes[1].x.abs() * b.half.y
+                + b.axes[2].x.abs() * b.half.z;
             w = w.max(b.center.x.abs() + ext);
         }
         near("base", 2.0 * w, 55.0 * FT + 1.5 * IN);
@@ -176,7 +182,9 @@ mod tests {
         near("height", top(&m), 92.0 * FT);
         let mut w: f64 = 0.0;
         for b in m.boxes().iter().filter(|b| (b.center.y - 3.0).abs() < 0.4) {
-            let ext = b.axes[0].x.abs() * b.half.x + b.axes[1].x.abs() * b.half.y + b.axes[2].x.abs() * b.half.z;
+            let ext = b.axes[0].x.abs() * b.half.x
+                + b.axes[1].x.abs() * b.half.y
+                + b.axes[2].x.abs() * b.half.z;
             w = w.max(b.center.x.abs() + ext);
         }
         near("width", 2.0 * w, 304.0 * FT);
@@ -191,8 +199,14 @@ mod tests {
         near("height", top(&m), 129.0 * FT);
         let step = s.floor - 0.21 * (s.diameter / (165.0 * FT));
         let mut w: f64 = 0.0;
-        for b in m.boxes().iter().filter(|b| (b.center.y - step).abs() < 0.05) {
-            let ext = b.axes[0].x.abs() * b.half.x + b.axes[1].x.abs() * b.half.y + b.axes[2].x.abs() * b.half.z;
+        for b in m
+            .boxes()
+            .iter()
+            .filter(|b| (b.center.y - step).abs() < 0.05)
+        {
+            let ext = b.axes[0].x.abs() * b.half.x
+                + b.axes[1].x.abs() * b.half.y
+                + b.axes[2].x.abs() * b.half.z;
             w = w.max(b.center.x.abs() + ext);
         }
         near("diameter", 2.0 * w, 165.0 * FT);
@@ -210,12 +224,22 @@ mod tests {
         near("length", hi.x - lo.x, 751.33 * FT);
         // the peristyle's pedestal ring, just over its foot
         let mut r: f64 = 0.0;
-        for b in m.boxes().iter().filter(|b| b.stuff == Stuff::CastIron && b.center.y > 24.3 && b.center.y < 25.7) {
-            let ext = b.axes[0].abs() * b.half.x + b.axes[1].abs() * b.half.y + b.axes[2].abs() * b.half.z;
+        for b in m
+            .boxes()
+            .iter()
+            .filter(|b| b.stuff == Stuff::CastIron && b.center.y > 24.3 && b.center.y < 25.7)
+        {
+            let ext = b.axes[0].abs() * b.half.x
+                + b.axes[1].abs() * b.half.y
+                + b.axes[2].abs() * b.half.z;
             r = r.max((b.center.x.abs() + ext.x).max(b.center.z.abs() + ext.z));
         }
         near("dome", 2.0 * r, 135.0 * FT);
-        assert!(m.pieces.len() <= crate::demolish::MOST, "{} pieces", m.pieces.len());
+        assert!(
+            m.pieces.len() <= crate::demolish::MOST,
+            "{} pieces",
+            m.pieces.len()
+        );
     }
 
     #[test]
@@ -254,7 +278,10 @@ mod tests {
 
             let d = LibertySpec::default();
             let lb = LibertySpec {
-                figure: FigureSpec { height: d.figure.height * k, ..d.figure },
+                figure: FigureSpec {
+                    height: d.figure.height * k,
+                    ..d.figure
+                },
                 statue: d.statue * k,
                 pedestal: d.pedestal * k,
                 pedestal_foot: d.pedestal_foot * k,
@@ -324,8 +351,19 @@ mod demolition {
     /// Every DC landmark and the Statue of Liberty can be taken apart piece by piece.
     #[test]
     fn our_landmarks_can_be_demolished() {
-        let ours = ["washington_monument", "lincoln_memorial", "supreme_court", "jefferson_memorial", "capitol", "statue_of_liberty"];
-        for l in super::WASHINGTON.iter().chain(super::NEW_YORK.iter()).filter(|l| ours.contains(&l.id)) {
+        let ours = [
+            "washington_monument",
+            "lincoln_memorial",
+            "supreme_court",
+            "jefferson_memorial",
+            "capitol",
+            "statue_of_liberty",
+        ];
+        for l in super::WASHINGTON
+            .iter()
+            .chain(super::NEW_YORK.iter())
+            .filter(|l| ours.contains(&l.id))
+        {
             let m = (l.build)().unwrap();
             if let Err(e) = crate::demolish::demolishable(&m) {
                 panic!("{}:\n{e}", l.id);

@@ -97,60 +97,173 @@ struct Kit {
 }
 
 fn ionic(k: f64) -> ColumnSpec {
-    ColumnSpec { height: Some(4.42 * k), fluted: false, ..ColumnSpec::new(Order::Ionic, 0.49 * k, Stuff::Limestone) }
+    ColumnSpec {
+        height: Some(4.42 * k),
+        fluted: false,
+        ..ColumnSpec::new(Order::Ionic, 0.49 * k, Stuff::Limestone)
+    }
 }
 fn corinthian(k: f64) -> ColumnSpec {
-    ColumnSpec { height: Some(4.55 * k), fluted: false, ..ColumnSpec::new(Order::Corinthian, 0.46 * k, Stuff::Limestone) }
+    ColumnSpec {
+        height: Some(4.55 * k),
+        fluted: false,
+        ..ColumnSpec::new(Order::Corinthian, 0.46 * k, Stuff::Limestone)
+    }
 }
 
 /// Lays the edge `a` to `b` of the outline. `trim` shortens the wall at its two ends.
 #[allow(clippy::too_many_arguments)]
-fn front(w: &mut Works, s: &CityHallSpec, kit: &Kit, a: DVec3, b: DVec3, trim: [f64; 2], bays: u32, dress: Dress, corners: [bool; 2]) {
+fn front(
+    w: &mut Works,
+    s: &CityHallSpec,
+    kit: &Kit,
+    a: DVec3,
+    b: DVec3,
+    trim: [f64; 2],
+    bays: u32,
+    dress: Dress,
+    corners: [bool; 2],
+) {
     let k = kit.k;
     let len = a.distance(b);
     let out = ((b - a) / len).cross(DVec3::Y);
-    let f = Face::Flat { origin: (a + b) * 0.5, out };
+    let f = Face::Flat {
+        origin: (a + b) * 0.5,
+        out,
+    };
     let u = [-len * 0.5 + trim[0], len * 0.5 - trim[1]];
-    let stone = |thick: f64, edge: f64, tint: Stuff| AshlarSpec { thick: thick * k, course: 0.44 * k, length: 1.15 * k, edge: edge * k, stuff: tint };
+    let stone = |thick: f64, edge: f64, tint: Stuff| AshlarSpec {
+        thick: thick * k,
+        course: 0.44 * k,
+        length: 1.15 * k,
+        edge: edge * k,
+        stuff: tint,
+    };
     let corner = if dress == Dress::Wing { 1.25 * k } else { 0.0 };
-    let edge = if dress == Dress::Middle { 1.30 * k } else { corner };
+    let edge = if dress == Dress::Middle {
+        1.30 * k
+    } else {
+        corner
+    };
     let pitch = (len - 2.0 * edge) / f64::from(bays.max(1));
     let at = |i: u32| -len * 0.5 + edge + pitch * (f64::from(i) + 0.5);
 
     // granite base with its windows
     w.m.tint = 5.0;
-    let low: Vec<Opening> = if dress == Dress::Middle { vec![] } else { (0..bays).map(|i| Opening::flat(at(i), 0.18 * k, 1.35 * k, 1.45 * k, Fill::Sash(4, 2)).back(0.3 * k)).collect() };
-    let g = AshlarSpec { course: 0.42 * k, ..stone(0.62, 0.012, Stuff::Granite) };
-    let base = Face::Flat { origin: (a + b) * 0.5 + out * 0.10 * k, out };
-    let over = |t: f64| if t > 0.0 { t - 0.10 * k } else if len > 3.0 * k { -0.10 * k } else { 0.0 };
-    w.wall(&base, [-len * 0.5 + over(trim[0]), len * 0.5 - over(trim[1])], [-1.0, s.base - 0.16 * k], &low, 0.0, &g);
+    let low: Vec<Opening> = if dress == Dress::Middle {
+        vec![]
+    } else {
+        (0..bays)
+            .map(|i| {
+                Opening::flat(at(i), 0.18 * k, 1.35 * k, 1.45 * k, Fill::Sash(4, 2)).back(0.3 * k)
+            })
+            .collect()
+    };
+    let g = AshlarSpec {
+        course: 0.42 * k,
+        ..stone(0.62, 0.012, Stuff::Granite)
+    };
+    let base = Face::Flat {
+        origin: (a + b) * 0.5 + out * 0.10 * k,
+        out,
+    };
+    let over = |t: f64| {
+        if t > 0.0 {
+            t - 0.10 * k
+        } else if len > 3.0 * k {
+            -0.10 * k
+        } else {
+            0.0
+        }
+    };
+    w.wall(
+        &base,
+        [-len * 0.5 + over(trim[0]), len * 0.5 - over(trim[1])],
+        [-1.0, s.base - 0.16 * k],
+        &low,
+        0.0,
+        &g,
+    );
     w.m.tint = 0.0;
 
     // walls; the limestone of 1954 is a skin on the brick, which carries the building
     w.m.bears = !s.rooms;
     let wall = stone(0.52, 0.018, Stuff::Limestone);
     let patch = stone(0.30, 0.006, Stuff::Limestone);
-    let inner = Face::Flat { origin: (a + b) * 0.5 - out * 0.17 * k, out };
+    let inner = Face::Flat {
+        origin: (a + b) * 0.5 - out * 0.17 * k,
+        out,
+    };
     let (mut lower, mut upper) = (Vec::new(), Vec::new());
     for i in 0..bays {
         let c = at(i);
         match dress {
             Dress::Middle => {
-                lower.push(Opening::round(c, s.base + 0.004, 1.95 * k, 4.0 * k, Fill::Door).back(0.30 * k));
-                upper.push(Opening::round(c, s.first + 0.62 * k, 2.02 * k, 4.15 * k, Fill::Metal(6, 10, 3)).back(0.28 * k));
+                lower.push(
+                    Opening::round(c, s.base + 0.004, 1.95 * k, 4.0 * k, Fill::Door).back(0.30 * k),
+                );
+                upper.push(
+                    Opening::round(
+                        c,
+                        s.first + 0.62 * k,
+                        2.02 * k,
+                        4.15 * k,
+                        Fill::Metal(6, 10, 3),
+                    )
+                    .back(0.28 * k),
+                );
             }
             Dress::Wing | Dress::Plain => {
                 // a shallow arch, and the window in the wall behind it
                 let (sill, top) = (s.base + 1.02 * k, s.base + 4.25 * k);
-                lower.push(Opening { u: c, sill, w: 1.92 * k, h: top - sill, head: Head::Round, fill: Fill::Open, back: 0.0 });
-                w.wall(&inner, [c - 0.957 * k, c + 0.957 * k], [sill, top - 0.004], &[Opening::round(c, sill + 0.10 * k, 1.42 * k, 2.82 * k, Fill::Sash(4, 3)).back(0.12 * k)], 0.22 * k, &patch);
+                lower.push(Opening {
+                    u: c,
+                    sill,
+                    w: 1.92 * k,
+                    h: top - sill,
+                    head: Head::Round,
+                    fill: Fill::Open,
+                    back: 0.0,
+                });
+                w.wall(
+                    &inner,
+                    [c - 0.957 * k, c + 0.957 * k],
+                    [sill, top - 0.004],
+                    &[
+                        Opening::round(c, sill + 0.10 * k, 1.42 * k, 2.82 * k, Fill::Sash(4, 3))
+                            .back(0.12 * k),
+                    ],
+                    0.22 * k,
+                    &patch,
+                );
                 let (sill, top) = (s.first + 0.95 * k, s.first + 5.30 * k);
                 if dress == Dress::Wing {
-                    upper.push(Opening { u: c, sill, w: 1.92 * k, h: top - sill, head: Head::Round, fill: Fill::Open, back: 0.0 });
-                    w.wall(&inner, [c - 0.957 * k, c + 0.957 * k], [sill, top - 0.004], &[Opening::flat(c, sill + 0.05 * k, 1.36 * k, 3.05 * k, Fill::Sash(4, 3)).back(0.12 * k)], 0.0, &patch);
+                    upper.push(Opening {
+                        u: c,
+                        sill,
+                        w: 1.92 * k,
+                        h: top - sill,
+                        head: Head::Round,
+                        fill: Fill::Open,
+                        back: 0.0,
+                    });
+                    w.wall(
+                        &inner,
+                        [c - 0.957 * k, c + 0.957 * k],
+                        [sill, top - 0.004],
+                        &[
+                            Opening::flat(c, sill + 0.05 * k, 1.36 * k, 3.05 * k, Fill::Sash(4, 3))
+                                .back(0.12 * k),
+                        ],
+                        0.0,
+                        &patch,
+                    );
                     w.light(|w| inner.put(&mut w.m, kit.swag, c, sill + 3.86 * k, 0.0));
                 } else {
-                    upper.push(Opening::flat(c, sill + 0.05 * k, 1.36 * k, 3.05 * k, Fill::Sash(4, 3)).back(0.26 * k));
+                    upper.push(
+                        Opening::flat(c, sill + 0.05 * k, 1.36 * k, 3.05 * k, Fill::Sash(4, 3))
+                            .back(0.26 * k),
+                    );
                     // sunk panel with a garland
                     let y = sill + 3.32 * k;
                     upper.push(Opening::flat(c, y, 1.50 * k, 0.86 * k, Fill::Blank).back(0.06 * k));
@@ -191,8 +304,25 @@ fn front(w: &mut Works, s: &CityHallSpec, kit: &Kit, a: DVec3, b: DVec3, trim: [
                 [m - o.w * 0.5, m + o.w * 0.5, o.sill + up, o.sill + high]
             })
             .collect();
-        let top = if dress == Dress::Middle { s.second } else { v.eaves };
-        Wall { plan: &plan, long: len - e0 - e1, t: [STONE * k, BRICK * k], y0: v.deep, top: &|_| top, ways: &ways, bend: 1, stuff: Stuff::Brick, coat: [false, true], ends: [false; 2], size: 1.3 * k }.lay(w);
+        let top = if dress == Dress::Middle {
+            s.second
+        } else {
+            v.eaves
+        };
+        Wall {
+            plan: &plan,
+            long: len - e0 - e1,
+            t: [STONE * k, BRICK * k],
+            y0: v.deep,
+            top: &|_| top,
+            ways: &ways,
+            bend: 1,
+            stuff: Stuff::Brick,
+            coat: [false, true],
+            ends: [false; 2],
+            size: 1.3 * k,
+        }
+        .lay(w);
         w.m.bears = false;
     }
     let (s0, s1) = (s.first - 1.10 * k, s.second - 1.15 * k);
@@ -201,14 +331,23 @@ fn front(w: &mut Works, s: &CityHallSpec, kit: &Kit, a: DVec3, b: DVec3, trim: [
     w.wall(&f, u, [s.first, s1], &upper, 0.22 * k, &wall);
     w.wall(&f, u, [s1, s.second], &[], 0.0, &patch);
     w.light(|w| {
-        for o in lower.iter().chain(upper.iter().filter(|o| o.head == Head::Round)) {
+        for o in lower
+            .iter()
+            .chain(upper.iter().filter(|o| o.head == Head::Round))
+        {
             f.put(&mut w.m, kit.key, o.u, o.sill + o.h - 0.02 * k, 0.0);
         }
         // sills
         for o in &upper {
             if o.fill != Fill::Blank && dress != Dress::Middle {
                 let (p, _) = f.at(o.u, o.sill - 0.12 * k, 0.06 * k);
-                w.cube(p, v3(o.w + 0.24 * k, 0.12 * k, 0.24 * k), out.x.atan2(out.z), 0.012, Stuff::Limestone);
+                w.cube(
+                    p,
+                    v3(o.w + 0.24 * k, 0.12 * k, 0.24 * k),
+                    out.x.atan2(out.z),
+                    0.012,
+                    Stuff::Limestone,
+                );
             }
         }
     });
@@ -225,13 +364,25 @@ fn front(w: &mut Works, s: &CityHallSpec, kit: &Kit, a: DVec3, b: DVec3, trim: [
         for p in places {
             if dress == Dress::Wing {
                 let (q, _) = f.at(p, 0.0, 0.07 * k);
-                w.cube(q + DVec3::Y * s.base, v3(0.62 * k, 0.16 * k, 0.24 * k), out.x.atan2(out.z), 0.01, Stuff::Limestone);
+                w.cube(
+                    q + DVec3::Y * s.base,
+                    v3(0.62 * k, 0.16 * k, 0.24 * k),
+                    out.x.atan2(out.z),
+                    0.01,
+                    Stuff::Limestone,
+                );
                 for &(id, y) in &kit.ionic.parts {
                     f.put(&mut w.m, id, p, s0 - kit.ionic.height + y, 0.0);
                 }
             }
             let (q, _) = f.at(p, 0.0, 0.07 * k);
-            w.cube(q + DVec3::Y * s.first, v3(0.60 * k, s1 - kit.corinthian.height - s.first, 0.24 * k), out.x.atan2(out.z), 0.01, Stuff::Limestone);
+            w.cube(
+                q + DVec3::Y * s.first,
+                v3(0.60 * k, s1 - kit.corinthian.height - s.first, 0.24 * k),
+                out.x.atan2(out.z),
+                0.01,
+                Stuff::Limestone,
+            );
             for &(id, y) in &kit.corinthian.parts {
                 f.put(&mut w.m, id, p, s1 - kit.corinthian.height + y, 0.0);
             }
@@ -243,7 +394,16 @@ fn front(w: &mut Works, s: &CityHallSpec, kit: &Kit, a: DVec3, b: DVec3, trim: [
 /// Octagon with four long and four short sides, anticlockwise as `(x, -z)`.
 fn octagon(half: f64, cut: f64) -> Vec<DVec2> {
     let (h, c) = (half, half - cut);
-    vec![v2(-c, -h), v2(c, -h), v2(h, -c), v2(h, c), v2(c, h), v2(-c, h), v2(-h, c), v2(-h, -c)]
+    vec![
+        v2(-c, -h),
+        v2(c, -h),
+        v2(h, -c),
+        v2(h, c),
+        v2(c, h),
+        v2(-c, h),
+        v2(-h, c),
+        v2(-h, -c),
+    ]
 }
 
 /// Justice with her scales held out and the sword down.
@@ -260,7 +420,15 @@ fn justice(w: &mut Works, at: DVec3, height: f64) -> Result<(), String> {
     }
     curl_hand(&mut p, Side::Left, 1.0);
     curl_hand(&mut p, Side::Right, 1.0);
-    let fig = robed_figure(&FigureSpec { height, seed: 1812, plate: height, folds: 1.0 }, &p)?;
+    let fig = robed_figure(
+        &FigureSpec {
+            height,
+            seed: 1812,
+            plate: height,
+            folds: 1.0,
+        },
+        &p,
+    )?;
     let mv = |mut m: crate::building_pieces::PieceMesh| {
         for v in &mut m.vertices {
             for (c, d) in v.pos.iter_mut().zip(at.to_array()) {
@@ -272,8 +440,12 @@ fn justice(w: &mut Works, at: DVec3, height: f64) -> Result<(), String> {
     // the hand that is furthest to the left of her in the pose
     let far = |sign: f32| {
         let m = &fig.body;
-        let i = (0..m.vertices.len()).max_by(|a, b| (m.vertices[*a].pos[0] * sign).total_cmp(&(m.vertices[*b].pos[0] * sign)));
-        i.map_or(DVec3::ZERO, |i| DVec3::from(m.vertices[i].pos.map(f64::from))) - v3(f64::from(sign) * height * 0.028, 0.0, 0.0)
+        let i = (0..m.vertices.len()).max_by(|a, b| {
+            (m.vertices[*a].pos[0] * sign).total_cmp(&(m.vertices[*b].pos[0] * sign))
+        });
+        i.map_or(DVec3::ZERO, |i| {
+            DVec3::from(m.vertices[i].pos.map(f64::from))
+        }) - v3(f64::from(sign) * height * 0.028, 0.0, 0.0)
     };
     let (l, r) = (far(1.0) + at, far(-1.0) + at);
     w.m.once(close(mv(crate::nyc_figures::hair(&fig))), Stuff::Stucco);
@@ -282,41 +454,131 @@ fn justice(w: &mut Works, at: DVec3, height: f64) -> Result<(), String> {
     let h = height;
     // scales
     let top = l + DVec3::Y * 0.05 * h;
-    w.m.once(tube(&[l - DVec3::Y * 0.03 * h, top], 0.006 * h, 8), Stuff::Gilt);
-    w.m.once(tube(&[top - DVec3::Z * 0.13 * h, top + DVec3::Y * 0.012 * h, top + DVec3::Z * 0.13 * h], 0.005 * h, 8), Stuff::Gilt);
+    w.m.once(
+        tube(&[l - DVec3::Y * 0.03 * h, top], 0.006 * h, 8),
+        Stuff::Gilt,
+    );
+    w.m.once(
+        tube(
+            &[
+                top - DVec3::Z * 0.13 * h,
+                top + DVec3::Y * 0.012 * h,
+                top + DVec3::Z * 0.13 * h,
+            ],
+            0.005 * h,
+            8,
+        ),
+        Stuff::Gilt,
+    );
     for e in [-1.0, 1.0] {
         let c = top + DVec3::Z * e * 0.13 * h;
         let pan = c - DVec3::Y * 0.17 * h;
         for i in 0..3 {
             let a = TAU * f64::from(i) / 3.0;
-            w.m.once(tube(&[c, pan + v3(a.cos(), 0.0, a.sin()) * 0.05 * h], 0.0016 * h, 5), Stuff::Gilt);
+            w.m.once(
+                tube(
+                    &[c, pan + v3(a.cos(), 0.0, a.sin()) * 0.05 * h],
+                    0.0016 * h,
+                    5,
+                ),
+                Stuff::Gilt,
+            );
         }
-        w.m.once(lathe(&[v2(0.0, -0.016 * h), v2(0.03 * h, -0.012 * h), v2(0.052 * h, 0.0), v2(0.048 * h, 0.0), v2(0.028 * h, -0.008 * h), v2(0.0, -0.011 * h)], pan, 20), Stuff::Gilt);
+        w.m.once(
+            lathe(
+                &[
+                    v2(0.0, -0.016 * h),
+                    v2(0.03 * h, -0.012 * h),
+                    v2(0.052 * h, 0.0),
+                    v2(0.048 * h, 0.0),
+                    v2(0.028 * h, -0.008 * h),
+                    v2(0.0, -0.011 * h),
+                ],
+                pan,
+                20,
+            ),
+            Stuff::Gilt,
+        );
     }
     // sword, point down
-    w.m.once(soft_box(r + v3(-0.009, -0.42, -0.003) * h, r + v3(0.009, 0.03, 0.003) * h, 0.002 * h), Stuff::Gilt);
-    w.m.once(soft_box(r + v3(-0.045, 0.028, -0.006) * h, r + v3(0.045, 0.042, 0.006) * h, 0.003 * h), Stuff::Gilt);
+    w.m.once(
+        soft_box(
+            r + v3(-0.009, -0.42, -0.003) * h,
+            r + v3(0.009, 0.03, 0.003) * h,
+            0.002 * h,
+        ),
+        Stuff::Gilt,
+    );
+    w.m.once(
+        soft_box(
+            r + v3(-0.045, 0.028, -0.006) * h,
+            r + v3(0.045, 0.042, 0.006) * h,
+            0.003 * h,
+        ),
+        Stuff::Gilt,
+    );
     Ok(())
 }
 
 /// Clock face with its numerals as bars, on a wall that looks along +Z.
 fn clock(r: f64) -> [crate::building_pieces::PieceMesh; 2] {
     use crate::building_trim::{join, plate};
-    let ring = |r: f64, z0: f64, z1: f64| plate(&(0..48).map(|i| v2(r, 0.0).rotate(DVec2::from_angle(TAU * f64::from(i) / 48.0))).collect::<Vec<_>>(), z0, z1, 0.0);
+    let ring = |r: f64, z0: f64, z1: f64| {
+        plate(
+            &(0..48)
+                .map(|i| v2(r, 0.0).rotate(DVec2::from_angle(TAU * f64::from(i) / 48.0)))
+                .collect::<Vec<_>>(),
+            z0,
+            z1,
+            0.0,
+        )
+    };
     let mut marks = crate::building_pieces::PieceMesh::default();
     let bar = |a: f64, r0: f64, r1: f64, w: f64, z: f64| {
         let d = DVec2::from_angle(a);
         let n = d.perp() * w;
-        plate(&[d * r0 - n, d * r1 - n, d * r1 + n, d * r0 + n], z, z + 0.006, 0.0)
+        plate(
+            &[d * r0 - n, d * r1 - n, d * r1 + n, d * r0 + n],
+            z,
+            z + 0.006,
+            0.0,
+        )
     };
     for i in 0..60 {
         let a = TAU * f64::from(i) / 60.0;
         let hour = i % 5 == 0;
-        join(&mut marks, &bar(a, r * if hour { 0.70 } else { 0.90 }, r * 0.95, r * if hour { 0.030 } else { 0.008 }, 0.021));
+        join(
+            &mut marks,
+            &bar(
+                a,
+                r * if hour { 0.70 } else { 0.90 },
+                r * 0.95,
+                r * if hour { 0.030 } else { 0.008 },
+                0.021,
+            ),
+        );
     }
     // ten past ten
-    join(&mut marks, &bar(PI * 0.5 + TAU * (1.0 - 10.17 / 12.0), -r * 0.12, r * 0.52, r * 0.035, 0.03));
-    join(&mut marks, &bar(PI * 0.5 - TAU * 10.0 / 60.0, -r * 0.15, r * 0.80, r * 0.022, 0.04));
+    join(
+        &mut marks,
+        &bar(
+            PI * 0.5 + TAU * (1.0 - 10.17 / 12.0),
+            -r * 0.12,
+            r * 0.52,
+            r * 0.035,
+            0.03,
+        ),
+    );
+    join(
+        &mut marks,
+        &bar(
+            PI * 0.5 - TAU * 10.0 / 60.0,
+            -r * 0.15,
+            r * 0.80,
+            r * 0.022,
+            0.04,
+        ),
+    );
     [ring(r, 0.0, 0.02), marks]
 }
 
@@ -324,7 +586,10 @@ fn cupola(w: &mut Works, at: DVec3, k: f64, figure: f64) -> Result<(), String> {
     let paint = Stuff::Stucco;
     // eight mitred lengths round a hollow, with a deck of boards on top
     let solid = |w: &mut Works, half: f64, cut: f64, y: f64, p: Vec<DVec2>| {
-        let ring: Vec<DVec3> = octagon(half * k, cut * k).iter().map(|q| at + v3(q.x, y * k, -q.y)).collect();
+        let ring: Vec<DVec3> = octagon(half * k, cut * k)
+            .iter()
+            .map(|q| at + v3(q.x, y * k, -q.y))
+            .collect();
         let (lo, hi) = (p[0].y * k, p[p.len() - 1].y * k);
         let mut o: Vec<DVec2> = p.iter().map(|q| *q * k).collect();
         o[0].x = -0.22 * k;
@@ -333,7 +598,10 @@ fn cupola(w: &mut Works, at: DVec3, k: f64, figure: f64) -> Result<(), String> {
         o.insert(1, v2(p[0].x * k, lo));
         o.push(v2(-0.22 * k, hi));
         w.moulding(&Run::new(ring, true), &o, 2.0 * k, paint);
-        let deck = plan_solid(&octagon((half - 0.20) * k, (cut - 0.08) * k), &[v2(0.0, 0.0), v2(0.0, 0.05 * k)]);
+        let deck = plan_solid(
+            &octagon((half - 0.20) * k, (cut - 0.08) * k),
+            &[v2(0.0, 0.0), v2(0.0, 0.05 * k)],
+        );
         let id = w.m.shape(deck, Stuff::Timber);
         w.m.stand(id, at + DVec3::Y * (y * k + hi - 0.05 * k), 0.0);
     };
@@ -341,19 +609,53 @@ fn cupola(w: &mut Works, at: DVec3, k: f64, figure: f64) -> Result<(), String> {
     for x in [-0.92, 0.92] {
         for z in [-0.92, 0.92] {
             for (a, b) in [(-0.33, 1.7), (1.7, 6.05), (6.05, 8.0)] {
-                w.m.block(at + v3(x - 0.10, a, z - 0.10) * k, at + v3(x + 0.10, b, z + 0.10) * k, 0.0, Stuff::Timber);
+                w.m.block(
+                    at + v3(x - 0.10, a, z - 0.10) * k,
+                    at + v3(x + 0.10, b, z + 0.10) * k,
+                    0.0,
+                    Stuff::Timber,
+                );
             }
         }
     }
     // pedestal in two steps
-    solid(w, 2.62, 1.0, -0.3, vec![v2(0.0, 0.0), v2(0.0, 0.95), v2(-0.05, 1.0)]);
-    solid(w, 2.45, 1.0, 0.7, vec![v2(0.0, 0.0), v2(0.0, 0.72), v2(0.03, 0.76), v2(0.12, 0.84), v2(0.12, 0.95), v2(0.06, 1.0)]);
+    solid(
+        w,
+        2.62,
+        1.0,
+        -0.3,
+        vec![v2(0.0, 0.0), v2(0.0, 0.95), v2(-0.05, 1.0)],
+    );
+    solid(
+        w,
+        2.45,
+        1.0,
+        0.7,
+        vec![
+            v2(0.0, 0.0),
+            v2(0.0, 0.72),
+            v2(0.03, 0.76),
+            v2(0.12, 0.84),
+            v2(0.12, 0.95),
+            v2(0.06, 1.0),
+        ],
+    );
     // body: four walls with arched openings, four plain ones behind the columns
     let (y0, h) = (1.7, 4.35);
     let (half, cut) = (1.78, 0.72);
-    let col = ColumnSpec { height: Some(3.95 * k), fluted: false, ..ColumnSpec::new(Order::Composite, 0.38 * k, paint) };
+    let col = ColumnSpec {
+        height: Some(3.95 * k),
+        fluted: false,
+        ..ColumnSpec::new(Order::Composite, 0.38 * k, paint)
+    };
     let shapes = column_shapes(&mut w.m, &col);
-    let spec = AshlarSpec { thick: 0.24 * k, course: h * k / 6.0, length: 2.4 * k, edge: 0.004, stuff: paint };
+    let spec = AshlarSpec {
+        thick: 0.24 * k,
+        course: h * k / 6.0,
+        length: 2.4 * k,
+        edge: 0.004,
+        stuff: paint,
+    };
     let marks = clock(0.56 * k);
     let face = w.m.shape(marks[0].clone(), Stuff::Marble);
     let hands = w.m.shape(marks[1].clone(), Stuff::Dark);
@@ -361,10 +663,27 @@ fn cupola(w: &mut Works, at: DVec3, k: f64, figure: f64) -> Result<(), String> {
         let a = FRAC_PI_4 * f64::from(i);
         let o = v3(a.sin(), 0.0, a.cos());
         if i % 2 == 0 {
-            let f = Face::Flat { origin: v3(at.x, 0.0, at.z) + o * half * k, out: o };
+            let f = Face::Flat {
+                origin: v3(at.x, 0.0, at.z) + o * half * k,
+                out: o,
+            };
             let e = (half - cut) * k;
-            let hole = Opening::round(0.0, at.y + (y0 + 0.45) * k, 1.28 * k, 3.05 * k, Fill::Sash(4, 4)).back(0.12 * k);
-            w.wall(&f, [-e, e], [at.y + y0 * k, at.y + (y0 + h) * k], &[hole], 0.2 * k, &spec);
+            let hole = Opening::round(
+                0.0,
+                at.y + (y0 + 0.45) * k,
+                1.28 * k,
+                3.05 * k,
+                Fill::Sash(4, 4),
+            )
+            .back(0.12 * k);
+            w.wall(
+                &f,
+                [-e, e],
+                [at.y + y0 * k, at.y + (y0 + h) * k],
+                &[hole],
+                0.2 * k,
+                &spec,
+            );
             w.light(|w| {
                 for id in [face, hands] {
                     f.put(&mut w.m, id, 0.0, at.y + (y0 + 2.86) * k, -0.10 * k);
@@ -372,49 +691,152 @@ fn cupola(w: &mut Works, at: DVec3, k: f64, figure: f64) -> Result<(), String> {
             });
         } else {
             let d = (half * 2.0 - cut) * std::f64::consts::FRAC_1_SQRT_2;
-            let f = Face::Flat { origin: v3(at.x, 0.0, at.z) + o * d * k, out: o };
+            let f = Face::Flat {
+                origin: v3(at.x, 0.0, at.z) + o * d * k,
+                out: o,
+            };
             let e = cut * std::f64::consts::FRAC_1_SQRT_2 * k;
-            w.wall(&f, [-e, e], [at.y + y0 * k, at.y + (y0 + h) * k], &[], 0.0, &spec);
+            w.wall(
+                &f,
+                [-e, e],
+                [at.y + y0 * k, at.y + (y0 + h) * k],
+                &[],
+                0.0,
+                &spec,
+            );
             let side = v3(o.z, 0.0, -o.x);
             for q in [-1.0, 1.0] {
-                w.column(&shapes, at + (o * (d + 0.42) + side * q * 0.44) * k + DVec3::Y * (y0 + 0.02) * k, a);
+                w.column(
+                    &shapes,
+                    at + (o * (d + 0.42) + side * q * 0.44) * k + DVec3::Y * (y0 + 0.02) * k,
+                    a,
+                );
             }
         }
     }
     // cornice, attic with urns, dome
-    let c: Vec<DVec2> = [[0.0, 0.0], [0.05, 0.0], [0.05, 0.22], [0.09, 0.26], [0.09, 0.46], [0.16, 0.52], [0.40, 0.56], [0.40, 0.72], [0.50, 0.84], [0.50, 0.90], [0.0, 1.0]].map(|p| v2(p[0], p[1])).to_vec();
+    let c: Vec<DVec2> = [
+        [0.0, 0.0],
+        [0.05, 0.0],
+        [0.05, 0.22],
+        [0.09, 0.26],
+        [0.09, 0.46],
+        [0.16, 0.52],
+        [0.40, 0.56],
+        [0.40, 0.72],
+        [0.50, 0.84],
+        [0.50, 0.90],
+        [0.0, 1.0],
+    ]
+    .map(|p| v2(p[0], p[1]))
+    .to_vec();
     solid(w, 2.28, 0.98, y0 + 3.98, c);
-    solid(w, 2.02, 0.92, y0 + 4.98, vec![v2(0.0, 0.0), v2(0.0, 0.62), v2(-0.06, 0.70), v2(-0.10, 1.05), v2(0.02, 1.12), v2(0.02, 1.24), v2(-0.10, 1.28)]);
-    let urn = lathe(&[v2(0.0, 0.0), v2(0.15, 0.0), v2(0.15, 0.10), v2(0.07, 0.16), v2(0.17, 0.34), v2(0.21, 0.50), v2(0.12, 0.60), v2(0.14, 0.64), v2(0.0, 0.82)].map(|p| p * k), DVec3::ZERO, 18);
+    solid(
+        w,
+        2.02,
+        0.92,
+        y0 + 4.98,
+        vec![
+            v2(0.0, 0.0),
+            v2(0.0, 0.62),
+            v2(-0.06, 0.70),
+            v2(-0.10, 1.05),
+            v2(0.02, 1.12),
+            v2(0.02, 1.24),
+            v2(-0.10, 1.28),
+        ],
+    );
+    let urn = lathe(
+        &[
+            v2(0.0, 0.0),
+            v2(0.15, 0.0),
+            v2(0.15, 0.10),
+            v2(0.07, 0.16),
+            v2(0.17, 0.34),
+            v2(0.21, 0.50),
+            v2(0.12, 0.60),
+            v2(0.14, 0.64),
+            v2(0.0, 0.82),
+        ]
+        .map(|p| p * k),
+        DVec3::ZERO,
+        18,
+    );
     let urn = w.m.shape(urn, paint);
     for i in 0..4 {
         let a = FRAC_PI_4 + PI * 0.5 * f64::from(i);
-        w.m.stand(urn, at + v3(a.sin(), 0.0, a.cos()) * 2.30 * k + DVec3::Y * (y0 + 4.96) * k, 0.0);
+        w.m.stand(
+            urn,
+            at + v3(a.sin(), 0.0, a.cos()) * 2.30 * k + DVec3::Y * (y0 + 4.96) * k,
+            0.0,
+        );
     }
     let y1 = y0 + 6.26;
     let foot = at + DVec3::Y * y1 * k;
-    let turned = |p: &[[f64; 2]]| lathe(&p.iter().map(|q| v2(q[0], q[1]) * k).collect::<Vec<_>>(), foot, 64);
-    w.m.once(turned(&[[1.55, 0.0], [1.86, 0.0], [1.86, 0.30], [1.95, 0.36], [1.95, 0.46], [1.80, 0.50], [1.55, 0.50], [1.55, 0.0]]), paint);
+    let turned = |p: &[[f64; 2]]| {
+        lathe(
+            &p.iter().map(|q| v2(q[0], q[1]) * k).collect::<Vec<_>>(),
+            foot,
+            64,
+        )
+    };
+    w.m.once(
+        turned(&[
+            [1.55, 0.0],
+            [1.86, 0.0],
+            [1.86, 0.30],
+            [1.95, 0.36],
+            [1.95, 0.46],
+            [1.80, 0.50],
+            [1.55, 0.50],
+            [1.55, 0.0],
+        ]),
+        paint,
+    );
     // sheets of the dome on a round of ribs
     let rib = |u: f64, v: f64, d: f64| {
         let (a, e) = (u * TAU, PI * 0.5 * v * 0.86);
         let r = (1.71 + d / k) * e.cos();
-        foot + v3(a.sin() * r, 0.50 + 1.72 * e.sin() * (1.71 + d / k) / 1.76, a.cos() * r) * k
+        foot + v3(
+            a.sin() * r,
+            0.50 + 1.72 * e.sin() * (1.71 + d / k) / 1.76,
+            a.cos() * r,
+        ) * k
     };
     for i in 0..12 {
         for j in 0..3 {
-            let share = |i: u32, n: u32| [f64::from(i) / f64::from(n), f64::from(i + 1) / f64::from(n)];
-            w.m.once(vault_panel(&rib, share(i, 12), share(j, 3), 0.05 * k, None, 6, 0.0005), paint);
+            let share =
+                |i: u32, n: u32| [f64::from(i) / f64::from(n), f64::from(i + 1) / f64::from(n)];
+            w.m.once(
+                vault_panel(&rib, share(i, 12), share(j, 3), 0.05 * k, None, 6, 0.0005),
+                paint,
+            );
         }
     }
-    w.m.once(turned(&[[0.0, 2.12], [0.42, 2.12], [0.42, 2.36], [0.52, 2.40], [0.52, 2.50], [0.36, 2.54], [0.36, 2.86], [0.46, 2.92], [0.46, 3.0], [0.0, 3.0]]), paint);
+    w.m.once(
+        turned(&[
+            [0.0, 2.12],
+            [0.42, 2.12],
+            [0.42, 2.36],
+            [0.52, 2.40],
+            [0.52, 2.50],
+            [0.36, 2.54],
+            [0.36, 2.86],
+            [0.46, 2.92],
+            [0.46, 3.0],
+            [0.0, 3.0],
+        ]),
+        paint,
+    );
     w.light(|w| justice(w, at + DVec3::Y * (y1 + 2.995) * k, figure))
 }
 
 /// Builds City Hall.
 pub fn city_hall(s: &CityHallSpec) -> Result<BuildingModel, String> {
     let k = s.second / 14.6;
-    let check = |what, v: f64, lo: f64, hi: f64| check_size(what, v, lo * k, hi * k).map_err(|e: ClassicalError| e.to_string());
+    let check = |what, v: f64, lo: f64, hi: f64| {
+        check_size(what, v, lo * k, hi * k).map_err(|e: ClassicalError| e.to_string())
+    };
     check_size("second", s.second, 5.0, 40.0).map_err(|e| e.to_string())?;
     check("width", s.width, 48.0, 90.0)?;
     check("depth", s.depth, 22.0, 60.0)?;
@@ -444,7 +866,18 @@ pub fn city_hall(s: &CityHallSpec) -> Result<BuildingModel, String> {
 
     // ---- walls round the C ----
     let pts = [
-        v3(-hw, 0.0, hd), v3(-xi, 0.0, hd), v3(-xi, 0.0, zf), v3(-xm, 0.0, zf), v3(-xm, 0.0, zm), v3(xm, 0.0, zm), v3(xm, 0.0, zf), v3(xi, 0.0, zf), v3(xi, 0.0, hd), v3(hw, 0.0, hd), v3(hw, 0.0, -hd), v3(-hw, 0.0, -hd),
+        v3(-hw, 0.0, hd),
+        v3(-xi, 0.0, hd),
+        v3(-xi, 0.0, zf),
+        v3(-xm, 0.0, zf),
+        v3(-xm, 0.0, zm),
+        v3(xm, 0.0, zm),
+        v3(xm, 0.0, zf),
+        v3(xi, 0.0, zf),
+        v3(xi, 0.0, hd),
+        v3(hw, 0.0, hd),
+        v3(hw, 0.0, -hd),
+        v3(-hw, 0.0, -hd),
     ];
     let n = pts.len();
     let convex = |i: usize| {
@@ -464,51 +897,122 @@ pub fn city_hall(s: &CityHallSpec) -> Result<BuildingModel, String> {
             _ => ((len / (3.05 * k)).round() as u32, Dress::Plain),
         };
         let trim = if bays == 0 { [0.0, 0.0] } else { trim };
-        front(&mut w, s, &kit, a, b, trim, bays, dress, [convex(i), convex(i + 1)]);
+        front(
+            &mut w,
+            s,
+            &kit,
+            a,
+            b,
+            trim,
+            bays,
+            dress,
+            [convex(i), convex(i + 1)],
+        );
     }
     let up = |y: f64| Run::new(pts.iter().map(|p| *p + DVec3::Y * y).collect(), true);
-    w.moulding(&up(s.base - 0.16 * k), &cap_profile(0.16 * k, 0.16 * k, 0.4 * k), 1.6 * k, li);
+    w.moulding(
+        &up(s.base - 0.16 * k),
+        &cap_profile(0.16 * k, 0.16 * k, 0.4 * k),
+        1.6 * k,
+        li,
+    );
     // the two entablatures and the parapet
-    for (y, col) in [(s.first - 1.10 * k, ionic(k)), (s.second - 1.15 * k, corinthian(k))] {
+    for (y, col) in [
+        (s.first - 1.10 * k, ionic(k)),
+        (s.second - 1.15 * k, corinthian(k)),
+    ] {
         w.entablature(&up(y), &col, &[], 1.0, 0.05 * k, true);
     }
     // the parapet runs round everything but the middle, which carries the attic
-    let mut left: Vec<DVec3> = (6..n).chain(0..4).map(|i| pts[i] + DVec3::Y * (s.second - 0.01)).collect();
+    let mut left: Vec<DVec3> = (6..n)
+        .chain(0..4)
+        .map(|i| pts[i] + DVec3::Y * (s.second - 0.01))
+        .collect();
     let l = left.len();
     left[0].x += 0.05 * k;
     left[l - 1].x -= 0.05 * k;
     let open = Run::new(left, false);
     let mut stations = vec![0.0];
     for i in 0..l - 1 {
-        let (a, b) = (open.station(i), if i + 2 == l { open.length() } else { open.station(i + 1) });
+        let (a, b) = (
+            open.station(i),
+            if i + 2 == l {
+                open.length()
+            } else {
+                open.station(i + 1)
+            },
+        );
         let c = ((b - a) / (3.05 * k)).round().max(1.0);
         stations.extend((1..=c as usize).map(|j| a + (b - a) * j as f64 / c));
     }
-    balustrade(&mut w.m, &open, &stations, &BalustradeSpec { post: 0.72 * k, ..BalustradeSpec::new(1.0 * k, li) });
+    balustrade(
+        &mut w.m,
+        &open,
+        &stations,
+        &BalustradeSpec {
+            post: 0.72 * k,
+            ..BalustradeSpec::new(1.0 * k, li)
+        },
+    );
 
     // ---- attic over the middle ----
     let back = zf - 11.0 * k;
     let (ya, yt) = (s.second, s.attic);
-    let spec = AshlarSpec { thick: 0.45 * k, course: 0.40 * k, length: 1.1 * k, edge: 0.024 * k, stuff: li };
-    let small = pilaster_shapes(&mut w.m, &ColumnSpec { height: Some(1.85 * k), fluted: false, ..ColumnSpec::new(Order::Tuscan, 0.30 * k, li) }, 0.30 * k, 0.07 * k);
+    let spec = AshlarSpec {
+        thick: 0.45 * k,
+        course: 0.40 * k,
+        length: 1.1 * k,
+        edge: 0.024 * k,
+        stuff: li,
+    };
+    let small = pilaster_shapes(
+        &mut w.m,
+        &ColumnSpec {
+            height: Some(1.85 * k),
+            fluted: false,
+            ..ColumnSpec::new(Order::Tuscan, 0.30 * k, li)
+        },
+        0.30 * k,
+        0.07 * k,
+    );
     let (cx, cz) = (0.0, (zm + back) * 0.5);
     let hz = (zm - back) * 0.5 - 0.35 * k;
     let hx = xm - 0.35 * k;
     for (i, (f, e)) in crate::us_stone::rect_faces(hx, hz).into_iter().enumerate() {
-        let Face::Flat { origin, out } = f else { continue };
-        let f = Face::Flat { origin: origin + v3(cx, 0.0, cz), out };
+        let Face::Flat { origin, out } = f else {
+            continue;
+        };
+        let f = Face::Flat {
+            origin: origin + v3(cx, 0.0, cz),
+            out,
+        };
         let t = if i % 2 == 0 { e } else { e - spec.thick };
         let bays = if i % 2 == 0 { 5 } else { 3 };
-        let pitch = if i % 2 == 0 { (s.middle - 2.6 * k) / 5.0 } else { 2.0 * e / 3.0 };
+        let pitch = if i % 2 == 0 {
+            (s.middle - 2.6 * k) / 5.0
+        } else {
+            2.0 * e / 3.0
+        };
         let c = |j: u32| pitch * (f64::from(j) - f64::from(bays - 1) * 0.5);
-        let open: Vec<Opening> = (0..bays).map(|j| Opening::flat(c(j), ya + 1.05 * k, 1.28 * k, 1.62 * k, Fill::Sash(3, 2)).back(0.2 * k)).collect();
+        let open: Vec<Opening> = (0..bays)
+            .map(|j| {
+                Opening::flat(c(j), ya + 1.05 * k, 1.28 * k, 1.62 * k, Fill::Sash(3, 2))
+                    .back(0.2 * k)
+            })
+            .collect();
         w.wall(&f, [-t, t], [ya, yt - 0.55 * k], &open, 0.0, &spec);
         for j in 0..=bays {
             let u = pitch * (f64::from(j) - f64::from(bays) * 0.5);
             for q in [-0.21, 0.21] {
                 let u = (u + q * k).clamp(-e + 0.18 * k, e - 0.18 * k);
                 let (p, _) = f.at(u, ya + 0.32 * k, 0.05 * k);
-                w.cube(p, v3(0.40 * k, 0.62 * k, 0.16 * k), out.x.atan2(out.z), 0.008, li);
+                w.cube(
+                    p,
+                    v3(0.40 * k, 0.62 * k, 0.16 * k),
+                    out.x.atan2(out.z),
+                    0.008,
+                    li,
+                );
                 for &(id, y) in &small.parts {
                     f.put(&mut w.m, id, u, ya + 0.95 * k + y, 0.0);
                 }
@@ -517,80 +1021,248 @@ pub fn city_hall(s: &CityHallSpec) -> Result<BuildingModel, String> {
         // brackets of the window heads
         for o in &open {
             let (p, _) = f.at(o.u, o.sill + o.h + 0.05 * k, 0.05 * k);
-            w.cube(p, v3(o.w + 0.36 * k, 0.12 * k, 0.24 * k), out.x.atan2(out.z), 0.01, li);
+            w.cube(
+                p,
+                v3(o.w + 0.36 * k, 0.12 * k, 0.24 * k),
+                out.x.atan2(out.z),
+                0.01,
+                li,
+            );
         }
     }
-    let ring = |y: f64| Run::new(crate::us_stone::rect_run(hx, hz, y).iter().map(|p| *p + v3(cx, 0.0, cz)).collect(), true);
-    w.moulding(&ring(ya), &crate::nyc_facade::base_profile(0.16 * k, 0.32 * k, 0.1 * k), 1.8 * k, li);
-    w.moulding(&ring(yt - 0.86 * k), &cap_profile(0.10 * k, 0.14 * k, 0.05 * k), 1.8 * k, li);
-    w.moulding(&ring(yt - 0.55 * k), &crate::nyc_facade::cornice_profile(0.42 * k, 0.55 * k, 0.45 * k), 1.8 * k, li);
+    let ring = |y: f64| {
+        Run::new(
+            crate::us_stone::rect_run(hx, hz, y)
+                .iter()
+                .map(|p| *p + v3(cx, 0.0, cz))
+                .collect(),
+            true,
+        )
+    };
+    w.moulding(
+        &ring(ya),
+        &crate::nyc_facade::base_profile(0.16 * k, 0.32 * k, 0.1 * k),
+        1.8 * k,
+        li,
+    );
+    w.moulding(
+        &ring(yt - 0.86 * k),
+        &cap_profile(0.10 * k, 0.14 * k, 0.05 * k),
+        1.8 * k,
+        li,
+    );
+    w.moulding(
+        &ring(yt - 0.55 * k),
+        &crate::nyc_facade::cornice_profile(0.42 * k, 0.55 * k, 0.45 * k),
+        1.8 * k,
+        li,
+    );
 
     // ---- roofs, floors, the dark inside ----
     if s.rooms {
         rooms(&mut w, s);
     } else {
-        w.slabs(v2(-hx + 0.1, back + 0.45 * k), v2(hx - 0.1, zm - 0.45 * k), [yt - 0.30 * k, yt - 0.02 * k], 2.4 * k, Stuff::Lead);
+        w.slabs(
+            v2(-hx + 0.1, back + 0.45 * k),
+            v2(hx - 0.1, zm - 0.45 * k),
+            [yt - 0.30 * k, yt - 0.02 * k],
+            2.4 * k,
+            Stuff::Lead,
+        );
         let deep = 0.55 * k;
-        for (lo, hi) in [(v2(-hw, -hd), v2(-xi, hd)), (v2(xi, -hd), v2(hw, hd)), (v2(-xi + deep * 2.0 + 0.004, -hd), v2(xi - deep * 2.0 - 0.004, zf))] {
+        for (lo, hi) in [
+            (v2(-hw, -hd), v2(-xi, hd)),
+            (v2(xi, -hd), v2(hw, hd)),
+            (
+                v2(-xi + deep * 2.0 + 0.004, -hd),
+                v2(xi - deep * 2.0 - 0.004, zf),
+            ),
+        ] {
             let (a, b) = (lo + deep, hi - deep);
             let inner_wing = lo.x < -hw + 0.1 || hi.x > hw - 0.1;
-            let (ax, bx) = if inner_wing { (lo.x + deep, hi.x - deep) } else { (lo.x - deep * 3.0 - 0.004, hi.x + deep * 3.0 + 0.004) };
-            w.slabs(v2(ax, a.y), v2(bx, b.y), [s.second - 0.34 * k, s.second - 0.06 * k], 2.4 * k, Stuff::Lead);
-            w.light(|w| w.m.block(v3(ax + 0.03, 0.0, a.y + 0.03), v3(bx - 0.03, s.second - 0.36 * k, b.y - 0.03), 0.0, Stuff::Dark));
+            let (ax, bx) = if inner_wing {
+                (lo.x + deep, hi.x - deep)
+            } else {
+                (lo.x - deep * 3.0 - 0.004, hi.x + deep * 3.0 + 0.004)
+            };
+            w.slabs(
+                v2(ax, a.y),
+                v2(bx, b.y),
+                [s.second - 0.34 * k, s.second - 0.06 * k],
+                2.4 * k,
+                Stuff::Lead,
+            );
+            w.light(|w| {
+                w.m.block(
+                    v3(ax + 0.03, 0.0, a.y + 0.03),
+                    v3(bx - 0.03, s.second - 0.36 * k, b.y - 0.03),
+                    0.0,
+                    Stuff::Dark,
+                )
+            });
         }
-        w.light(|w| w.m.block(v3(-hx + 0.5 * k, ya + 0.01, back + 0.9 * k), v3(hx - 0.5 * k, yt - 0.32 * k, zm - 0.9 * k), 0.0, Stuff::Dark));
+        w.light(|w| {
+            w.m.block(
+                v3(-hx + 0.5 * k, ya + 0.01, back + 0.9 * k),
+                v3(hx - 0.5 * k, yt - 0.32 * k, zm - 0.9 * k),
+                0.0,
+                Stuff::Dark,
+            )
+        });
     }
     let outline: Vec<DVec2> = pts.iter().map(|p| v2(p.x, -p.z)).collect();
-    for (a, b) in [(0.0, s.base), (s.base, s.first), (s.first, s.second), (s.second, s.attic)] {
-        w.m.storeys.push(Storey { outline: outline.clone(), holes: vec![], elevation: a, height: b - a });
+    for (a, b) in [
+        (0.0, s.base),
+        (s.base, s.first),
+        (s.first, s.second),
+        (s.second, s.attic),
+    ] {
+        w.m.storeys.push(Storey {
+            outline: outline.clone(),
+            holes: vec![],
+            elevation: a,
+            height: b - a,
+        });
     }
 
     // ---- porch ----
-    let column = ColumnSpec { height: Some(s.first - 1.24 * k - s.base), fluted: false, ..ColumnSpec::new(Order::Ionic, 0.56 * k, li) };
+    let column = ColumnSpec {
+        height: Some(s.first - 1.24 * k - s.base),
+        fluted: false,
+        ..ColumnSpec::new(Order::Ionic, 0.56 * k, li)
+    };
     let shapes = column_shapes(&mut w.m, &column);
     let pitch = (s.middle - 2.6 * k) / 5.0;
     let (px, pz) = (pitch * 2.5 + 0.55 * k, zm + 4.0 * k);
     let floor = s.base;
     for e in [-1.0, 1.0] {
         for i in 1..3 {
-            w.column(&shapes, v3(e * pitch * (f64::from(i) - 0.5), floor, pz), 0.0);
+            w.column(
+                &shapes,
+                v3(e * pitch * (f64::from(i) - 0.5), floor, pz),
+                0.0,
+            );
         }
         w.column(&shapes, v3(e * px, floor, pz), 0.0);
         w.column(&shapes, v3(e * (px - 0.86 * k), floor, pz), 0.0);
         w.column(&shapes, v3(e * px, floor, zm + 0.62 * k), 0.0);
     }
     let head = floor + shapes.height;
-    let beam = vec![v3(-px, head, zm + 0.30 * k), v3(-px, head, pz), v3(px, head, pz), v3(px, head, zm + 0.30 * k)];
-    let top = w.entablature(&Run::new(beam.clone(), false), &column, &[], 1.0, 0.24 * k, true);
-    w.slabs(v2(-px + 0.25 * k, zm + 0.45 * k), v2(px - 0.25 * k, pz - 0.25 * k), [top - 0.50 * k, top], 1.7 * k, li);
-    let rail: Vec<DVec3> = beam.iter().map(|p| v3(p.x, top, if p.z < pz { zm + 0.55 * k } else { p.z })).collect();
+    let beam = vec![
+        v3(-px, head, zm + 0.30 * k),
+        v3(-px, head, pz),
+        v3(px, head, pz),
+        v3(px, head, zm + 0.30 * k),
+    ];
+    let top = w.entablature(
+        &Run::new(beam.clone(), false),
+        &column,
+        &[],
+        1.0,
+        0.24 * k,
+        true,
+    );
+    w.slabs(
+        v2(-px + 0.25 * k, zm + 0.45 * k),
+        v2(px - 0.25 * k, pz - 0.25 * k),
+        [top - 0.50 * k, top],
+        1.7 * k,
+        li,
+    );
+    let rail: Vec<DVec3> = beam
+        .iter()
+        .map(|p| v3(p.x, top, if p.z < pz { zm + 0.55 * k } else { p.z }))
+        .collect();
     let rail = Run::new(rail, false);
     let mut posts = vec![0.0, rail.station(1)];
     posts.extend((0..4).map(|i| rail.station(1) + px + pitch * (f64::from(i) - 1.5)));
     posts.extend([rail.station(2), rail.length()]);
-    balustrade(&mut w.m, &rail, &posts, &BalustradeSpec { post: 0.55 * k, ..BalustradeSpec::new(0.98 * k, li) });
+    balustrade(
+        &mut w.m,
+        &rail,
+        &posts,
+        &BalustradeSpec {
+            post: 0.55 * k,
+            ..BalustradeSpec::new(0.98 * k, li)
+        },
+    );
     // floor and the broad steps
     let (sx, fz) = (px + 2.6 * k, pz + 0.75 * k);
     w.m.tint = 1.0;
-    let stone = AshlarSpec { thick: 0.6 * k, course: 0.44 * k, length: 1.4 * k, edge: 0.01, stuff: Stuff::Granite };
-    let f = |x: f64, z: f64, out: DVec3| Face::Flat { origin: v3(x, 0.0, z), out };
+    let stone = AshlarSpec {
+        thick: 0.6 * k,
+        course: 0.44 * k,
+        length: 1.4 * k,
+        edge: 0.01,
+        stuff: Stuff::Granite,
+    };
+    let f = |x: f64, z: f64, out: DVec3| Face::Flat {
+        origin: v3(x, 0.0, z),
+        out,
+    };
     let deep = (fz - zm - 0.105 * k) * 0.5;
     for e in [-1.0, 1.0] {
-        w.wall(&f(e * sx, zm + 0.105 * k + deep, DVec3::X * e), [-deep, deep], [-0.8, floor - 0.14 * k], &[], 0.0, &stone);
+        w.wall(
+            &f(e * sx, zm + 0.105 * k + deep, DVec3::X * e),
+            [-deep, deep],
+            [-0.8, floor - 0.14 * k],
+            &[],
+            0.0,
+            &stone,
+        );
     }
-    w.slabs(v2(-sx - 0.05, zm + 0.11 * k), v2(sx + 0.05, fz), [floor - 0.14 * k, floor], 1.5 * k, Stuff::Granite);
+    w.slabs(
+        v2(-sx - 0.05, zm + 0.11 * k),
+        v2(sx + 0.05, fz),
+        [floor - 0.14 * k, floor],
+        1.5 * k,
+        Stuff::Granite,
+    );
     if s.rooms {
         // a wall under the columns, and a brick vault from it to the building
         let (inner, wall) = (sx - 0.6 * k, fz - 1.15 * k);
         let plan = |s: f64, t: f64| v2(s - inner, wall + t);
-        Wall { plan: &plan, long: 2.0 * inner, t: [0.0, fz - wall - 0.005], y0: -1.6 * k, top: &|_| floor - 0.14 * k, ways: &[], bend: 1, stuff: Stuff::Granite, coat: [false; 2], ends: [false; 2], size: 1.4 * k }.lay(&mut w);
-        room(&mut w, v2(-inner, zm + 0.12 * k), v2(inner, wall), floor - 0.14 * k, k, Stuff::Granite);
+        Wall {
+            plan: &plan,
+            long: 2.0 * inner,
+            t: [0.0, fz - wall - 0.005],
+            y0: -1.6 * k,
+            top: &|_| floor - 0.14 * k,
+            ways: &[],
+            bend: 1,
+            stuff: Stuff::Granite,
+            coat: [false; 2],
+            ends: [false; 2],
+            size: 1.4 * k,
+        }
+        .lay(&mut w);
+        room(
+            &mut w,
+            v2(-inner, zm + 0.12 * k),
+            v2(inner, wall),
+            floor - 0.14 * k,
+            k,
+            Stuff::Granite,
+        );
     } else {
-        w.m.block(v3(-sx + 0.61 * k, -0.8, zm + 0.2 * k), v3(sx - 0.61 * k, floor - 0.15 * k, fz - 0.01), 0.0, Stuff::Granite);
+        w.m.block(
+            v3(-sx + 0.61 * k, -0.8, zm + 0.2 * k),
+            v3(sx - 0.61 * k, floor - 0.15 * k, fz - 0.01),
+            0.0,
+            Stuff::Granite,
+        );
     }
     let steps = (s.base / 0.169).round() as u32;
     let tread = 0.36 * k;
-    flight(&mut w.m, v3(0.0, floor, fz + 0.004), 2.0 * sx - 1.3 * k, s.base, steps, tread, Stuff::Granite);
+    flight(
+        &mut w.m,
+        v3(0.0, floor, fz + 0.004),
+        2.0 * sx - 1.3 * k,
+        s.base,
+        steps,
+        tread,
+        Stuff::Granite,
+    );
     let long = tread * f64::from(steps - 1);
     for e in [-1.0, 1.0] {
         // the cheeks go down with the steps in three blocks
@@ -598,13 +1270,26 @@ pub fn city_hall(s: &CityHallSpec) -> Result<BuildingModel, String> {
             let z = |i: i32| fz + 0.004 + long * f64::from(i) / 3.0;
             let y = floor - s.base * f64::from(i) / 3.0;
             let x = e * (sx - 0.31 * k);
-            w.m.block(v3(x - 0.33 * k, -0.8, z(i) + 0.001), v3(x + 0.33 * k, y, z(i + 1)), 0.015, Stuff::Granite);
+            w.m.block(
+                v3(x - 0.33 * k, -0.8, z(i) + 0.001),
+                v3(x + 0.33 * k, y, z(i + 1)),
+                0.015,
+                Stuff::Granite,
+            );
         }
     }
     w.m.tint = 3.0;
     w.light(|w| {
         for e in [-1.0, 1.0] {
-            let line: Vec<DVec3> = (0..=4).map(|i| v3(e * (sx - 3.0 * k), floor - s.base * (f64::from(i) * 0.25 * 0.94 + 0.04), fz + long * f64::from(i) * 0.25 + 0.1)).collect();
+            let line: Vec<DVec3> = (0..=4)
+                .map(|i| {
+                    v3(
+                        e * (sx - 3.0 * k),
+                        floor - s.base * (f64::from(i) * 0.25 * 0.94 + 0.04),
+                        fz + long * f64::from(i) * 0.25 + 0.1,
+                    )
+                })
+                .collect();
             railing(&mut w.m, &line, 0.9, Stuff::WroughtIron);
         }
     });
@@ -614,13 +1299,28 @@ pub fn city_hall(s: &CityHallSpec) -> Result<BuildingModel, String> {
     cupola(&mut w, v3(0.0, yt - 0.02, cupola_place(s)), k, s.justice)?;
     let flag = v2(2.9, 1.7) * k;
     for e in [-1.0, 1.0] {
-        flagstaff(&mut w.m, v3(e * (hw - s.wing * 0.06), s.second, hd - 1.4 * k), 10.5 * k, flag, 0.0);
-        flagstaff(&mut w.m, v3(e * (hx - 0.7 * k), yt - 0.02 * k, zm - 1.6 * k), 10.5 * k, flag, 0.0);
+        flagstaff(
+            &mut w.m,
+            v3(e * (hw - s.wing * 0.06), s.second, hd - 1.4 * k),
+            10.5 * k,
+            flag,
+            0.0,
+        );
+        flagstaff(
+            &mut w.m,
+            v3(e * (hx - 0.7 * k), yt - 0.02 * k, zm - 1.6 * k),
+            10.5 * k,
+            flag,
+            0.0,
+        );
     }
     // every piece belongs to the storey its middle lies in
     let ys: Vec<f64> = w.m.boxes().iter().map(|b| b.center.y).collect();
     for (p, y) in w.m.pieces.iter_mut().zip(ys) {
-        p.storey = [s.base, s.first, s.second].iter().filter(|l| y >= **l).count() as u16;
+        p.storey = [s.base, s.first, s.second]
+            .iter()
+            .filter(|l| y >= **l)
+            .count() as u16;
     }
     // capitals and mouldings of the pilasters are drawn without their hidden backs
     for l in w.m.shapes.iter_mut().flat_map(|s| &mut s.lods) {
@@ -636,8 +1336,16 @@ mod tests {
     #[test]
     fn it_can_be_demolished() {
         for rooms in [true, false] {
-            let m = city_hall(&CityHallSpec { rooms, ..Default::default() }).unwrap();
-            assert!(m.pieces.iter().all(|p| (p.storey as usize) < m.storeys.len()));
+            let m = city_hall(&CityHallSpec {
+                rooms,
+                ..Default::default()
+            })
+            .unwrap();
+            assert!(
+                m.pieces
+                    .iter()
+                    .all(|p| (p.storey as usize) < m.storeys.len())
+            );
             if rooms {
                 crate::demolish::demolishable(&m).unwrap();
             }
@@ -667,8 +1375,18 @@ mod tests {
         let d = CityHallSpec::default();
         for k in [0.6, 1.4] {
             city_hall(&CityHallSpec {
-                width: d.width * k, depth: d.depth * k, wing: d.wing * k, forward: d.forward * k, middle: d.middle * k, step: d.step * k,
-                base: d.base * k, first: d.first * k, second: d.second * k, attic: d.attic * k, justice: d.justice * k, ..d
+                width: d.width * k,
+                depth: d.depth * k,
+                wing: d.wing * k,
+                forward: d.forward * k,
+                middle: d.middle * k,
+                step: d.step * k,
+                base: d.base * k,
+                first: d.first * k,
+                second: d.second * k,
+                attic: d.attic * k,
+                justice: d.justice * k,
+                ..d
             })
             .unwrap();
         }

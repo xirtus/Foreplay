@@ -1856,9 +1856,21 @@ impl Build<'_> {
         let zbot = zt + f64::from(l.risers - 1) * l.run + 0.03;
         let zq = (zt + (l.b - 0.55) * l.run / l.rise).min(zbot - 0.05);
         for x in [l.lx0, l.lx1 - 0.14] {
-            self.add(block(v3(x - 0.04, y0, zt - 0.18), v3(x + 0.18, 0.0, zt + 0.04)), Stuff::Brick, role::BASE, true, FRAME);
+            self.add(
+                block(v3(x - 0.04, y0, zt - 0.18), v3(x + 0.18, 0.0, zt + 0.04)),
+                Stuff::Brick,
+                role::BASE,
+                true,
+                FRAME,
+            );
         }
-        self.add(block(v3(l.sx0 - 0.1, y0, zq), v3(l.sx1 + 0.1, 0.0, zbot + 0.05)), Stuff::Brick, role::BASE, true, FRAME);
+        self.add(
+            block(v3(l.sx0 - 0.1, y0, zq), v3(l.sx1 + 0.1, 0.0, zbot + 0.05)),
+            Stuff::Brick,
+            role::BASE,
+            true,
+            FRAME,
+        );
     }
 
     fn stick(&mut self, mesh: PieceMesh) -> Option<u32> {
@@ -1876,7 +1888,11 @@ impl Build<'_> {
         // storeys: from each floor to the underside of the joists of the next
         let mut floors = vec![0.0];
         floors.extend(l.levels.iter().copied());
-        let tops: Vec<f64> = floors.iter().skip(1).map(|y| y - JOIST - SUBFLOOR).collect();
+        let tops: Vec<f64> = floors
+            .iter()
+            .skip(1)
+            .map(|y| y - JOIST - SUBFLOOR)
+            .collect();
         for w in &l.walls {
             let f = &w.face;
             let (umin, umax) = (
@@ -1905,14 +1921,15 @@ impl Build<'_> {
             };
             // storey bands this wall covers, and the attic above the last floor (gables)
             let (wy0, wy1) = (
-                w.outline.iter().map(|p| p.y).fold(f64::MAX, f64::min).max(0.0),
+                w.outline
+                    .iter()
+                    .map(|p| p.y)
+                    .fold(f64::MAX, f64::min)
+                    .max(0.0),
                 w.outline.iter().map(|p| p.y).fold(f64::MIN, f64::max),
             );
-            let mut bands: Vec<(f64, f64)> = floors
-                .iter()
-                .zip(&tops)
-                .map(|(a, b)| (*a, *b))
-                .collect();
+            let mut bands: Vec<(f64, f64)> =
+                floors.iter().zip(&tops).map(|(a, b)| (*a, *b)).collect();
             bands.push((l.e, l.e + 30.0));
             for &(y0, y1) in &bands {
                 let (a, b) = (y0.max(wy0), y1.min(wy1));
@@ -1930,10 +1947,16 @@ impl Build<'_> {
                     }
                 }
                 let foot = if attic { a } else { a + sw };
-                let head = if !attic && b >= y1 - 1e-6 { b - 2.0 * sw } else { b };
+                let head = if !attic && b >= y1 - 1e-6 {
+                    b - 2.0 * sw
+                } else {
+                    b
+                };
                 // studs, and at each opening a header with cripples
                 let n = ((u1 - u0 - sw) / SPACING).floor().max(0.0) as usize;
-                let mut at: Vec<f64> = (0..=n).map(|k| u0 + sw * 0.5 + SPACING * k as f64).collect();
+                let mut at: Vec<f64> = (0..=n)
+                    .map(|k| u0 + sw * 0.5 + SPACING * k as f64)
+                    .collect();
                 at.push(u1 - sw * 0.5);
                 for o in &opens {
                     if o[3] > foot && o[1] < head {
@@ -1955,9 +1978,7 @@ impl Build<'_> {
                             let hd = o[3] + JOIST;
                             runs = runs
                                 .into_iter()
-                                .flat_map(|(r0, r1)| {
-                                    [(r0, r1.min(o[1] - sw)), (r0.max(hd), r1)]
-                                })
+                                .flat_map(|(r0, r1)| [(r0, r1.min(o[1] - sw)), (r0.max(hd), r1)])
                                 .filter(|(r0, r1)| r1 - r0 > 0.08)
                                 .collect();
                         }
@@ -1985,11 +2006,17 @@ impl Build<'_> {
             let n = ((zf - zb) / SPACING).floor() as usize;
             for j in 0..=n {
                 let z = (zb + sw * 0.5 + SPACING * j as f64).min(zf - sw * 0.5);
-                self.stick(block(v3(jx0, y0, z - sw * 0.5), v3(jx1, y0 + JOIST, z + sw * 0.5)));
+                self.stick(block(
+                    v3(jx0, y0, z - sw * 0.5),
+                    v3(jx1, y0 + JOIST, z + sw * 0.5),
+                ));
             }
             // rim joists along the front and back
             for z in [zf - sw * 0.5, zb + sw * 0.5] {
-                self.stick(block(v3(jx0, y0, z - sw * 0.5), v3(jx1, y0 + JOIST, z + sw * 0.5)));
+                self.stick(block(
+                    v3(jx0, y0, z - sw * 0.5),
+                    v3(jx1, y0 + JOIST, z + sw * 0.5),
+                ));
             }
             let mut z = zb;
             while z < zf - 0.05 {
@@ -2016,7 +2043,11 @@ impl Build<'_> {
         let hip = |z: f64| -> f64 {
             // height of the ridge over the plate at this point, lower towards hipped ends
             let back = (z - zb2) * t;
-            let front = if l.gable || l.parapet.is_some() { f64::MAX } else { (zf2 - z) * t };
+            let front = if l.gable || l.parapet.is_some() {
+                f64::MAX
+            } else {
+                (zf2 - z) * t
+            };
             (half * t).min(back).min(front)
         };
         let n = (span / SPACING).floor() as usize;
@@ -2034,12 +2065,23 @@ impl Build<'_> {
                 let down = DVec3::new(-along.y * dir, along.x * dir, 0.0).normalize();
                 let down = if down.y > 0.0 { -down } else { down };
                 let top = [a - down * 0.03, b - down * 0.03];
-                let quad = vec![top[0] + down * 0.0, top[1], top[1] + down * r, top[0] + down * r];
-                let quad: Vec<DVec3> = quad.iter().map(|q| *q + down * 0.03 + DVec3::Z * (-sw * 0.5)).collect();
+                let quad = vec![
+                    top[0] + down * 0.0,
+                    top[1],
+                    top[1] + down * r,
+                    top[0] + down * r,
+                ];
+                let quad: Vec<DVec3> = quad
+                    .iter()
+                    .map(|q| *q + down * 0.03 + DVec3::Z * (-sw * 0.5))
+                    .collect();
                 self.stick(extrude(&quad, DVec3::Z * sw));
             }
             // ceiling joist tying the feet of the pair
-            self.stick(block(v3(l.x0 + SHEATH, l.e, z - sw * 0.5), v3(l.x1 - SHEATH, l.e + 0.14, z + sw * 0.5)));
+            self.stick(block(
+                v3(l.x0 + SHEATH, l.e, z - sw * 0.5),
+                v3(l.x1 - SHEATH, l.e + 0.14, z + sw * 0.5),
+            ));
             let _ = xm;
         }
     }
@@ -3824,10 +3866,20 @@ mod tests {
         ] {
             let m = row_house(&spec).unwrap();
             crate::demolish::demolishable(&m).unwrap();
-            assert!(m.pieces.iter().any(|p| m.shapes[p.shape as usize].stuff == Stuff::Timber), "no framing");
+            assert!(
+                m.pieces
+                    .iter()
+                    .any(|p| m.shapes[p.shape as usize].stuff == Stuff::Timber),
+                "no framing"
+            );
         }
         let f = crate::demolish::demolishable(&painted_ladies().unwrap()).unwrap();
-        assert!(f.pieces < 61_000 && f.bearing < 20_000, "{} pieces, {} bearing", f.pieces, f.bearing);
+        assert!(
+            f.pieces < 61_000 && f.bearing < 20_000,
+            "{} pieces, {} bearing",
+            f.pieces,
+            f.bearing
+        );
     }
 
     #[test]

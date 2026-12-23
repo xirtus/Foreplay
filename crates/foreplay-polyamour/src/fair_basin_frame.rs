@@ -32,14 +32,21 @@ pub(crate) struct Bank {
 pub(crate) fn bank_frame(w: &mut Works, banks: &[Bank], pitch: f64) {
     for b in banks {
         let run = Run::new(b.top.clone(), false);
-        let mut cuts: Vec<f64> = run.stretches().iter().filter(|s| s.turns[1].abs() > 0.35).map(|s| s.to).collect();
+        let mut cuts: Vec<f64> = run
+            .stretches()
+            .iter()
+            .filter(|s| s.turns[1].abs() > 0.35)
+            .map(|s| s.to)
+            .collect();
         cuts.push(run.length());
         let mut from = 0.0;
         for to in cuts {
             let l = to - from - 0.8;
             if l > 0.4 {
                 let n = (l / pitch).ceil();
-                let at: Vec<(DVec3, DVec3)> = (0..=n as usize).map(|i| run.at(from + 0.4 + l * i as f64 / n)).collect();
+                let at: Vec<(DVec3, DVec3)> = (0..=n as usize)
+                    .map(|i| run.at(from + 0.4 + l * i as f64 / n))
+                    .collect();
                 stretch(w, &at, b.high);
             }
             from = to;
@@ -65,14 +72,24 @@ fn stretch(w: &mut Works, at: &[(DVec3, DVec3)], high: f64) {
     for i in 0..at.len() - 1 {
         // wales on the piles, planks upright against the earth
         for y in [-0.34, -high * 0.62] {
-            w.timber(in_line(i, PILE[0]) + DVec3::Y * y, in_line(i + 1, PILE[0]) + DVec3::Y * y, 0.18, 0.24);
+            w.timber(
+                in_line(i, PILE[0]) + DVec3::Y * y,
+                in_line(i + 1, PILE[0]) + DVec3::Y * y,
+                0.18,
+                0.24,
+            );
         }
         let back = PILE[0] + PILE[1] * 0.5 + 0.03;
         let rows = (high / 1.2).ceil();
         let deep = (high + 0.1 - 0.3) / rows;
         for k in 0..rows as usize {
             let y = DVec3::Y * -(0.3 + deep * (k as f64 + 0.5));
-            w.timber(in_line(i, back) + y, in_line(i + 1, back) + y, 0.07, deep - 0.01);
+            w.timber(
+                in_line(i, back) + y,
+                in_line(i + 1, back) + y,
+                0.07,
+                deep - 0.01,
+            );
         }
     }
 }
@@ -81,12 +98,21 @@ fn stretch(w: &mut Works, at: &[(DVec3, DVec3)], high: f64) {
 pub(crate) fn crib(w: &mut Works, lo: DVec3, hi: DVec3, wide: f64) {
     let cut = |a: f64, b: f64, most: f64| -> Vec<f64> {
         let n = ((b - a) / most).ceil().max(1.0);
-        (0..=n as usize).map(|i| a + (b - a) * i as f64 / n).collect()
+        (0..=n as usize)
+            .map(|i| a + (b - a) * i as f64 / n)
+            .collect()
     };
     let r = wide * 0.5;
     let mid = v3((lo.x + hi.x) * 0.5, lo.y, (lo.z + hi.z) * 0.5);
     let h = (hi - lo) * 0.5;
-    w.cage(mid, 0.0, &cut(r - h.x, h.x - r, 2.6), &cut(r - h.z, h.z - r, 2.6), &cut(0.0, hi.y - lo.y, 3.2), wide);
+    w.cage(
+        mid,
+        0.0,
+        &cut(r - h.x, h.x - r, 2.6),
+        &cut(r - h.z, h.z - r, 2.6),
+        &cut(0.0, hi.y - lo.y, 3.2),
+        wide,
+    );
 }
 
 /// Sloping timbers under a flight that goes down from `top` by `rise` over `run` along `dir`.
@@ -95,19 +121,33 @@ pub(crate) fn stringers(w: &mut Works, top: DVec3, dir: DVec3, width: f64, rise:
     let n = (width / 2.2).round().max(1.0);
     for i in 0..=n as usize {
         let p = top + side * (width - 0.4) * (i as f64 / n - 0.5);
-        w.timber(p - DVec3::Y * 0.42 + dir * 0.1, p - DVec3::Y * (rise + 0.1) + dir * (run - 0.5), 0.14, 0.28);
+        w.timber(
+            p - DVec3::Y * 0.42 + dir * 0.1,
+            p - DVec3::Y * (rise + 0.1) + dir * (run - 0.5),
+            0.14,
+            0.28,
+        );
     }
 }
 
 /// Bents and girders of a bridge along X: piles in the piers `ends` and in the banks, girders with
 /// their upper edge just under the roadway `deck`.
-pub(crate) fn bridge_frame(m: &mut BuildingModel, half: f64, wide: f64, water: f64, ends: &[f64], deck: impl Fn(f64) -> f64) {
+pub(crate) fn bridge_frame(
+    m: &mut BuildingModel,
+    half: f64,
+    wide: f64,
+    water: f64,
+    ends: &[f64],
+    deck: impl Fn(f64) -> f64,
+) {
     let mut w = Works::new(m);
     let mut bents = vec![-half - 0.45];
     bents.extend(ends);
     bents.push(half + 0.45);
     let n = ((wide - 1.4) / 2.6).round().max(2.0);
-    let zs: Vec<f64> = (0..=n as usize).map(|i| (wide * 0.5 - 0.7) * (2.0 * i as f64 / n - 1.0)).collect();
+    let zs: Vec<f64> = (0..=n as usize)
+        .map(|i| (wide * 0.5 - 0.7) * (2.0 * i as f64 / n - 1.0))
+        .collect();
     let y = |x: f64| deck(x) - 0.17;
     for &x in &bents {
         for &z in &zs {
@@ -115,12 +155,19 @@ pub(crate) fn bridge_frame(m: &mut BuildingModel, half: f64, wide: f64, water: f
         }
         for z in zs.windows(2) {
             w.timber(v3(x, y(x) - 0.7, z[0]), v3(x, y(x) - 0.7, z[1]), 0.24, 0.3);
-            w.timber(v3(x, -water - 0.6, z[0]), v3(x, y(x) - 0.7, z[1]), 0.14, 0.22);
+            w.timber(
+                v3(x, -water - 0.6, z[0]),
+                v3(x, y(x) - 0.7, z[1]),
+                0.14,
+                0.22,
+            );
         }
     }
     for b in bents.windows(2) {
         let n = ((b[1] - b[0]) / 3.2).ceil();
-        let at: Vec<f64> = (0..=n as usize).map(|i| b[0] + (b[1] - b[0]) * i as f64 / n).collect();
+        let at: Vec<f64> = (0..=n as usize)
+            .map(|i| b[0] + (b[1] - b[0]) * i as f64 / n)
+            .collect();
         for x in at.windows(2) {
             for &z in &zs {
                 w.girder(v3(x[0], y(x[0]), z), v3(x[1], y(x[1]), z), 0.46, 0.18);
@@ -128,7 +175,12 @@ pub(crate) fn bridge_frame(m: &mut BuildingModel, half: f64, wide: f64, water: f
         }
         for &x in &at[1..at.len() - 1] {
             for z in zs.windows(2) {
-                w.timber(v3(x, y(x) - 0.14, z[0]), v3(x, y(x) - 0.14, z[1]), 0.14, 0.2);
+                w.timber(
+                    v3(x, y(x) - 0.14, z[0]),
+                    v3(x, y(x) - 0.14, z[1]),
+                    0.14,
+                    0.2,
+                );
             }
         }
     }
@@ -146,7 +198,12 @@ pub(crate) fn steps_frame(w: &mut Works, centre: DVec3, rings: &[[f64; 2]], half
         for r in rings {
             w.timber_post(at(i, r[0], foot), centre.y + r[1], 0.2);
             if i < n {
-                w.timber(at(i, r[0], r[1] - 0.1), at(i + 1, r[0], r[1] - 0.1), 0.14, 0.2);
+                w.timber(
+                    at(i, r[0], r[1] - 0.1),
+                    at(i + 1, r[0], r[1] - 0.1),
+                    0.14,
+                    0.2,
+                );
             }
         }
     }
@@ -154,7 +211,13 @@ pub(crate) fn steps_frame(w: &mut Works, centre: DVec3, rings: &[[f64; 2]], half
 
 /// Made ground: a skin of points, `rows` of equal length, cut into clods up to `size` long that
 /// are `deep` thick. The top stays one smooth surface.
-pub(crate) fn made_ground(m: &mut BuildingModel, rows: &[Vec<DVec3>], deep: f64, size: f64, stuff: Stuff) {
+pub(crate) fn made_ground(
+    m: &mut BuildingModel,
+    rows: &[Vec<DVec3>],
+    deep: f64,
+    size: f64,
+    stuff: Stuff,
+) {
     let (nr, nc) = (rows.len(), rows.first().map_or(0, Vec::len));
     if nr < 2 || nc < 2 {
         return;
@@ -168,26 +231,58 @@ pub(crate) fn made_ground(m: &mut BuildingModel, rows: &[Vec<DVec3>], deep: f64,
     // which way round the cells lie
     let twist: f64 = (0..nr - 1)
         .flat_map(|i| (0..nc - 1).map(move |j| (i, j)))
-        .map(|(i, j)| (rows[i][j + 1] - rows[i][j]).cross(rows[i + 1][j] - rows[i][j]).y)
+        .map(|(i, j)| {
+            (rows[i][j + 1] - rows[i][j])
+                .cross(rows[i + 1][j] - rows[i][j])
+                .y
+        })
         .sum();
     let cuts = |n: usize, cell: f64| -> Vec<usize> {
         let k = ((n as f64 * cell / size).ceil() as usize).clamp(1, n);
         (0..=k).map(|i| i * n / k).collect()
     };
-    let longest = |f: &dyn Fn(usize, usize) -> f64| (0..nr).flat_map(|i| (0..nc).map(move |j| (i, j))).map(|(i, j)| f(i, j)).fold(0.0, f64::max);
-    let down = longest(&|i, j| if i + 1 < nr { rows[i][j].distance(rows[i + 1][j]) } else { 0.0 });
-    let along = longest(&|i, j| if j + 1 < nc { rows[i][j].distance(rows[i][j + 1]) } else { 0.0 });
+    let longest = |f: &dyn Fn(usize, usize) -> f64| {
+        (0..nr)
+            .flat_map(|i| (0..nc).map(move |j| (i, j)))
+            .map(|(i, j)| f(i, j))
+            .fold(0.0, f64::max)
+    };
+    let down = longest(&|i, j| {
+        if i + 1 < nr {
+            rows[i][j].distance(rows[i + 1][j])
+        } else {
+            0.0
+        }
+    });
+    let along = longest(&|i, j| {
+        if j + 1 < nc {
+            rows[i][j].distance(rows[i][j + 1])
+        } else {
+            0.0
+        }
+    });
     for a in cuts(nr - 1, down).windows(2) {
         for b in cuts(nc - 1, along).windows(2) {
             let mut g = PieceMesh::default();
             let mut put = |p: DVec3, n: DVec3| {
-                g.vertices.push(PieceVertex { pos: p.as_vec3().to_array(), normal: n.as_vec3().to_array(), uv: [p.x as f32, p.z as f32], edge: 0.0 });
+                g.vertices.push(PieceVertex {
+                    pos: p.as_vec3().to_array(),
+                    normal: n.as_vec3().to_array(),
+                    uv: [p.x as f32, p.z as f32],
+                    edge: 0.0,
+                });
                 g.vertices.len() as u32 - 1
             };
             let mut ids: HashMap<(usize, usize), [u32; 2]> = HashMap::new();
             for i in a[0]..=a[1] {
                 for j in b[0]..=b[1] {
-                    ids.insert((i, j), [put(rows[i][j], normal(i, j)), put(rows[i][j] - DVec3::Y * deep, -DVec3::Y)]);
+                    ids.insert(
+                        (i, j),
+                        [
+                            put(rows[i][j], normal(i, j)),
+                            put(rows[i][j] - DVec3::Y * deep, -DVec3::Y),
+                        ],
+                    );
                 }
             }
             let mut faces: Vec<[u32; 3]> = Vec::new();
@@ -213,7 +308,11 @@ pub(crate) fn made_ground(m: &mut BuildingModel, rows: &[Vec<DVec3>], deep: f64,
             }
             // points that fall together leave cells without area
             let at = |k: u32, g: &PieceMesh| g.vertices[k as usize].pos;
-            faces.retain(|f| at(f[0], &g) != at(f[1], &g) && at(f[1], &g) != at(f[2], &g) && at(f[2], &g) != at(f[0], &g));
+            faces.retain(|f| {
+                at(f[0], &g) != at(f[1], &g)
+                    && at(f[1], &g) != at(f[2], &g)
+                    && at(f[2], &g) != at(f[0], &g)
+            });
             if twist > 0.0 {
                 g.indices = faces.into_iter().flatten().collect();
             } else {

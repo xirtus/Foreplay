@@ -2387,7 +2387,12 @@ pub fn un_plaza() -> Result<BuildingModel, String> {
     let lo = FULTON_ARM[0].min(LEAVENWORTH_ARM[0]);
     let hi = FULTON_ARM[1].max(LEAVENWORTH_ARM[1]);
     m.storeys.push(Storey {
-        outline: vec![v2(lo.x, -hi.y), v2(hi.x, -hi.y), v2(hi.x, -lo.y), v2(lo.x, -lo.y)],
+        outline: vec![
+            v2(lo.x, -hi.y),
+            v2(hi.x, -hi.y),
+            v2(hi.x, -lo.y),
+            v2(lo.x, -lo.y),
+        ],
         holes: Vec::new(),
         elevation: 0.0,
         height: 12.0,

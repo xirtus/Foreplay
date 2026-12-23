@@ -60,7 +60,9 @@ fn reach(b: &ModelBox) -> DVec3 {
 #[must_use]
 pub fn seen(m: &BuildingModel) -> Vec<bool> {
     let boxes = m.boxes();
-    let Some((lo, hi)) = m.bounds() else { return Vec::new() };
+    let Some((lo, hi)) = m.bounds() else {
+        return Vec::new();
+    };
     let vol = crate::demolish::volumes(m);
     let opaque: Vec<bool> = m
         .pieces
@@ -109,7 +111,9 @@ pub fn seen(m: &BuildingModel) -> Vec<bool> {
             let mut out = Vec::new();
             for i in 0..n {
                 for j in 0..n {
-                    let o = mid - d * radius + u * (-radius + step * (f64::from(i) + 0.5)) + v * (-radius + step * (f64::from(j) + 0.5));
+                    let o = mid - d * radius
+                        + u * (-radius + step * (f64::from(i) + 0.5))
+                        + v * (-radius + step * (f64::from(j) + 0.5));
                     march(&boxes, &opaque, &grid, lo, size, o, d, &mut out);
                 }
             }
@@ -126,7 +130,16 @@ pub fn seen(m: &BuildingModel) -> Vec<bool> {
 /// Walks one ray through the grid, marking what it meets up to and including the first piece
 /// that stops it.
 #[allow(clippy::too_many_arguments)]
-fn march(boxes: &[ModelBox], opaque: &[bool], grid: &HashMap<IVec3, Vec<u32>>, lo: DVec3, size: IVec3, o: DVec3, d: DVec3, out: &mut Vec<u32>) {
+fn march(
+    boxes: &[ModelBox],
+    opaque: &[bool],
+    grid: &HashMap<IVec3, Vec<u32>>,
+    lo: DVec3,
+    size: IVec3,
+    o: DVec3,
+    d: DVec3,
+    out: &mut Vec<u32>,
+) {
     // into the grid's box
     let g_hi = lo + size.as_dvec3() * CELL;
     let (mut t0, mut t1) = (0.0_f64, f64::MAX);
@@ -145,8 +158,15 @@ fn march(boxes: &[ModelBox], opaque: &[bool], grid: &HashMap<IVec3, Vec<u32>>, l
         return;
     }
     let start = o + d * (t0 + 1e-6);
-    let mut c = ((start - lo) / CELL).floor().as_ivec3().clamp(IVec3::ZERO, size - IVec3::ONE);
-    let stepi = IVec3::new(d.x.signum() as i32, d.y.signum() as i32, d.z.signum() as i32);
+    let mut c = ((start - lo) / CELL)
+        .floor()
+        .as_ivec3()
+        .clamp(IVec3::ZERO, size - IVec3::ONE);
+    let stepi = IVec3::new(
+        d.x.signum() as i32,
+        d.y.signum() as i32,
+        d.z.signum() as i32,
+    );
     let next = |k: usize, c: IVec3| {
         if d[k].abs() < 1e-12 {
             return f64::MAX;
@@ -159,7 +179,11 @@ fn march(boxes: &[ModelBox], opaque: &[bool], grid: &HashMap<IVec3, Vec<u32>>, l
         let exit = next(0, c).min(next(1, c)).min(next(2, c));
         if let Some(list) = grid.get(&c) {
             hits.clear();
-            hits.extend(list.iter().filter_map(|&i| hit(&boxes[i as usize], o, d).filter(|&t| t <= exit + 1e-6).map(|t| (t, i))));
+            hits.extend(list.iter().filter_map(|&i| {
+                hit(&boxes[i as usize], o, d)
+                    .filter(|&t| t <= exit + 1e-6)
+                    .map(|t| (t, i))
+            }));
             hits.sort_by(|a, b| a.0.total_cmp(&b.0));
             for &(_, i) in &hits {
                 out.push(i);
@@ -186,7 +210,13 @@ fn march(boxes: &[ModelBox], opaque: &[bool], grid: &HashMap<IVec3, Vec<u32>>, l
 #[must_use]
 pub fn far_of(m: &BuildingModel) -> BuildingModel {
     let keep = seen(m);
-    let mut out = BuildingModel { storeys: m.storeys.clone(), tint: m.tint, bears: m.bears, storey: m.storey, ..Default::default() };
+    let mut out = BuildingModel {
+        storeys: m.storeys.clone(),
+        tint: m.tint,
+        bears: m.bears,
+        storey: m.storey,
+        ..Default::default()
+    };
     let mut shape_of: HashMap<u32, u32> = HashMap::new();
     let mut piece_of: HashMap<u32, u32> = HashMap::new();
     for (i, p) in m.pieces.iter().enumerate().filter(|(i, _)| keep[*i]) {
@@ -195,11 +225,15 @@ pub fn far_of(m: &BuildingModel) -> BuildingModel {
             (out.shapes.len() - 1) as u32
         });
         piece_of.insert(i as u32, out.pieces.len() as u32);
-        out.pieces.push(crate::building_model::ModelPiece { shape: s, ..p.clone() });
+        out.pieces.push(crate::building_model::ModelPiece {
+            shape: s,
+            ..p.clone()
+        });
     }
     for c in &m.contacts {
         if let (Some(&a), Some(&b)) = (piece_of.get(&c.a), piece_of.get(&c.b)) {
-            out.contacts.push(crate::building_model::Contact { a, b, ..c.clone() });
+            out.contacts
+                .push(crate::building_model::Contact { a, b, ..c.clone() });
         }
     }
     out
@@ -212,14 +246,52 @@ mod tests {
     /// A box of four walls round a block inside: the block is hidden, the walls are not.
     #[test]
     fn hidden_block_is_dropped() {
-        let mut m = BuildingModel { bears: true, ..Default::default() };
-        m.block(DVec3::new(-5.0, 0.0, -5.0), DVec3::new(5.0, 0.5, 5.0), 0.0, Stuff::Concrete);
-        m.block(DVec3::new(-5.0, 6.0, -5.0), DVec3::new(5.0, 6.5, 5.0), 0.0, Stuff::Concrete);
-        m.block(DVec3::new(-5.0, 0.5, -5.0), DVec3::new(-4.5, 6.0, 5.0), 0.0, Stuff::Brick);
-        m.block(DVec3::new(4.5, 0.5, -5.0), DVec3::new(5.0, 6.0, 5.0), 0.0, Stuff::Brick);
-        m.block(DVec3::new(-4.5, 0.5, -5.0), DVec3::new(4.5, 6.0, -4.5), 0.0, Stuff::Brick);
-        m.block(DVec3::new(-4.5, 0.5, 4.5), DVec3::new(4.5, 6.0, 5.0), 0.0, Stuff::Brick);
-        m.block(DVec3::new(-1.0, 0.5, -1.0), DVec3::new(1.0, 2.0, 1.0), 0.0, Stuff::Timber);
+        let mut m = BuildingModel {
+            bears: true,
+            ..Default::default()
+        };
+        m.block(
+            DVec3::new(-5.0, 0.0, -5.0),
+            DVec3::new(5.0, 0.5, 5.0),
+            0.0,
+            Stuff::Concrete,
+        );
+        m.block(
+            DVec3::new(-5.0, 6.0, -5.0),
+            DVec3::new(5.0, 6.5, 5.0),
+            0.0,
+            Stuff::Concrete,
+        );
+        m.block(
+            DVec3::new(-5.0, 0.5, -5.0),
+            DVec3::new(-4.5, 6.0, 5.0),
+            0.0,
+            Stuff::Brick,
+        );
+        m.block(
+            DVec3::new(4.5, 0.5, -5.0),
+            DVec3::new(5.0, 6.0, 5.0),
+            0.0,
+            Stuff::Brick,
+        );
+        m.block(
+            DVec3::new(-4.5, 0.5, -5.0),
+            DVec3::new(4.5, 6.0, -4.5),
+            0.0,
+            Stuff::Brick,
+        );
+        m.block(
+            DVec3::new(-4.5, 0.5, 4.5),
+            DVec3::new(4.5, 6.0, 5.0),
+            0.0,
+            Stuff::Brick,
+        );
+        m.block(
+            DVec3::new(-1.0, 0.5, -1.0),
+            DVec3::new(1.0, 2.0, 1.0),
+            0.0,
+            Stuff::Timber,
+        );
         let far = far_of(&m);
         assert_eq!(far.pieces.len(), 6);
         assert!(far.shapes.iter().all(|s| s.stuff != Stuff::Timber));
@@ -228,14 +300,52 @@ mod tests {
     /// Behind a window the block can be seen.
     #[test]
     fn seen_through_glass() {
-        let mut m = BuildingModel { bears: true, ..Default::default() };
-        m.block(DVec3::new(-5.0, 0.0, -5.0), DVec3::new(5.0, 0.5, 5.0), 0.0, Stuff::Concrete);
-        m.block(DVec3::new(-5.0, 6.0, -5.0), DVec3::new(5.0, 6.5, 5.0), 0.0, Stuff::Concrete);
-        m.block(DVec3::new(-5.0, 0.5, -5.0), DVec3::new(-4.5, 6.0, 5.0), 0.0, Stuff::Glass);
-        m.block(DVec3::new(4.5, 0.5, -5.0), DVec3::new(5.0, 6.0, 5.0), 0.0, Stuff::Brick);
-        m.block(DVec3::new(-4.5, 0.5, -5.0), DVec3::new(4.5, 6.0, -4.5), 0.0, Stuff::Brick);
-        m.block(DVec3::new(-4.5, 0.5, 4.5), DVec3::new(4.5, 6.0, 5.0), 0.0, Stuff::Brick);
-        m.block(DVec3::new(-1.0, 0.5, -1.0), DVec3::new(1.0, 2.0, 1.0), 0.0, Stuff::Timber);
+        let mut m = BuildingModel {
+            bears: true,
+            ..Default::default()
+        };
+        m.block(
+            DVec3::new(-5.0, 0.0, -5.0),
+            DVec3::new(5.0, 0.5, 5.0),
+            0.0,
+            Stuff::Concrete,
+        );
+        m.block(
+            DVec3::new(-5.0, 6.0, -5.0),
+            DVec3::new(5.0, 6.5, 5.0),
+            0.0,
+            Stuff::Concrete,
+        );
+        m.block(
+            DVec3::new(-5.0, 0.5, -5.0),
+            DVec3::new(-4.5, 6.0, 5.0),
+            0.0,
+            Stuff::Glass,
+        );
+        m.block(
+            DVec3::new(4.5, 0.5, -5.0),
+            DVec3::new(5.0, 6.0, 5.0),
+            0.0,
+            Stuff::Brick,
+        );
+        m.block(
+            DVec3::new(-4.5, 0.5, -5.0),
+            DVec3::new(4.5, 6.0, -4.5),
+            0.0,
+            Stuff::Brick,
+        );
+        m.block(
+            DVec3::new(-4.5, 0.5, 4.5),
+            DVec3::new(4.5, 6.0, 5.0),
+            0.0,
+            Stuff::Brick,
+        );
+        m.block(
+            DVec3::new(-1.0, 0.5, -1.0),
+            DVec3::new(1.0, 2.0, 1.0),
+            0.0,
+            Stuff::Timber,
+        );
         assert_eq!(far_of(&m).pieces.len(), 7);
     }
 }

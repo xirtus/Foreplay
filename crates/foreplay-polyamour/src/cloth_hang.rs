@@ -32,7 +32,13 @@ impl Hang {
     /// Heavy handwoven goat hair or wool, as on a tent.
     #[must_use]
     pub fn tent_cloth() -> ClothMaterial {
-        ClothMaterial { name: "goat hair".into(), areal_density: 1.1, stretch_stiffness: 3.0e4, bend_stiffness: 25.0, damping: 2.5 }
+        ClothMaterial {
+            name: "goat hair".into(),
+            areal_density: 1.1,
+            stretch_stiffness: 3.0e4,
+            bend_stiffness: 25.0,
+            damping: 2.5,
+        }
     }
 }
 
@@ -43,7 +49,12 @@ fn wobble(x: f64, seed: u32) -> f64 {
 
 /// Hangs a sheet from `line` down to about `drop(x, z)` metres below it, and lets it settle over
 /// `ground`. Rows run from the top down, columns along the line.
-pub fn drape(h: &Hang, line: &[DVec3], drop: &dyn Fn(f64, f64) -> f64, ground: &dyn Fn(f64, f64) -> f64) -> Vec<Vec<DVec3>> {
+pub fn drape(
+    h: &Hang,
+    line: &[DVec3],
+    drop: &dyn Fn(f64, f64) -> f64,
+    ground: &dyn Fn(f64, f64) -> f64,
+) -> Vec<Vec<DVec3>> {
     let mut run = vec![0.0];
     for w in line.windows(2) {
         run.push(run[run.len() - 1] + w[0].distance(w[1]));
@@ -63,7 +74,15 @@ pub fn drape(h: &Hang, line: &[DVec3], drop: &dyn Fn(f64, f64) -> f64, ground: &
     let nu = ((long * (1.0 + h.gather) / h.cell).round() as u32).max(3);
     let nv = ((deepest / h.cell).round() as u32).max(3);
     let mut sheet = VellumAuthoring::new();
-    sheet.add_cloth_grid(Vec3::ZERO, Vec3::X, Vec3::NEG_Y, nu, nv, h.cell as f32, &h.cloth);
+    sheet.add_cloth_grid(
+        Vec3::ZERO,
+        Vec3::X,
+        Vec3::NEG_Y,
+        nu,
+        nv,
+        h.cell as f32,
+        &h.cloth,
+    );
     let mut program = sheet.compile();
     let step = long / f64::from(nu - 1);
     // Pins fall on whole columns, so the slack is shared out evenly between them.
@@ -79,7 +98,8 @@ pub fn drape(h: &Hang, line: &[DVec3], drop: &dyn Fn(f64, f64) -> f64, ground: &
             let down = f64::from(j) / f64::from(nv - 1);
             let short = drop(p.x, p.z);
             // hung slightly buckled, so that the slack knows which way to go
-            let wave = 0.02 * (std::f64::consts::TAU * s / h.pins + wobble(s, h.seed)).sin() + 0.02 * wobble(s * 1.3 + down, h.seed + 7) * down;
+            let wave = 0.02 * (std::f64::consts::TAU * s / h.pins + wobble(s, h.seed)).sin()
+                + 0.02 * wobble(s * 1.3 + down, h.seed + 7) * down;
             let q = p - DVec3::Y * short * down + out * wave;
             program.positions[(j * nu + i) as usize] = q.as_vec3();
         }
@@ -117,7 +137,10 @@ pub fn drape(h: &Hang, line: &[DVec3], drop: &dyn Fn(f64, f64) -> f64, ground: &
             }
         }
     }
-    sim.x.chunks(nu as usize).map(|r| r.iter().map(|p| p.as_dvec3()).collect()).collect()
+    sim.x
+        .chunks(nu as usize)
+        .map(|r| r.iter().map(|p| p.as_dvec3()).collect())
+        .collect()
 }
 
 #[cfg(test)]
@@ -126,16 +149,35 @@ mod tests {
 
     #[test]
     fn a_curtain_folds_hangs_from_its_pins_and_stays_above_ground() {
-        let h = Hang { cloth: Hang::tent_cloth(), gather: 0.12, pins: 0.4, cell: 0.08, room: 0.3, settle: 2.0, seed: 3 };
-        let line: Vec<DVec3> = (0..=10).map(|i| DVec3::new(f64::from(i) * 0.2, 1.4, 0.0)).collect();
+        let h = Hang {
+            cloth: Hang::tent_cloth(),
+            gather: 0.12,
+            pins: 0.4,
+            cell: 0.08,
+            room: 0.3,
+            settle: 2.0,
+            seed: 3,
+        };
+        let line: Vec<DVec3> = (0..=10)
+            .map(|i| DVec3::new(f64::from(i) * 0.2, 1.4, 0.0))
+            .collect();
         let rows = drape(&h, &line, &|_, _| 1.45, &|_, _| 0.0);
         let all = || rows.iter().flatten();
-        assert!(all().all(|p| p.is_finite() && p.y >= 0.003 && p.y < 1.45), "in the ground or in the air");
+        assert!(
+            all().all(|p| p.is_finite() && p.y >= 0.003 && p.y < 1.45),
+            "in the ground or in the air"
+        );
         assert!(rows[0][0].distance(line[0]) < 1e-5);
         // the slack shows as depth, halfway down
         let mid = &rows[rows.len() / 2];
-        let (lo, hi) = mid.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.z), a.1.max(p.z)));
-        assert!(hi - lo > 0.06 && hi - lo < 0.6, "folds {:.3} m deep", hi - lo);
+        let (lo, hi) = mid
+            .iter()
+            .fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.z), a.1.max(p.z)));
+        assert!(
+            hi - lo > 0.06 && hi - lo < 0.6,
+            "folds {:.3} m deep",
+            hi - lo
+        );
         // and the cloth has neither stretched nor shrunk by much
         let mut off = 0.0f64;
         for r in &rows {

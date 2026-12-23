@@ -18,7 +18,9 @@
 
 use crate::building_model::{BuildingModel, Storey, Stuff};
 use crate::cloth_hang::{Hang, drape};
-use crate::handmade_kit::{carpet_tint, Rng, cord, cushion, hang, log, noise2, pole, rug, slab, stone, v2, v3, vessel};
+use crate::handmade_kit::{
+    Rng, carpet_tint, cord, cushion, hang, log, noise2, pole, rug, slab, stone, v2, v3, vessel,
+};
 use crate::landmark_set::{Landmark, built};
 use bevy_math::{DMat3, DVec3};
 use std::f64::consts::{PI, TAU};
@@ -76,7 +78,10 @@ impl std::error::Error for TentError {}
 
 impl std::fmt::Display for TentError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "a tent needs at least one middle pole and a depth of 2 m")
+        write!(
+            f,
+            "a tent needs at least one middle pole and a depth of 2 m"
+        )
     }
 }
 
@@ -116,7 +121,10 @@ pub fn tent_on(s: &TentSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
     if s.middle_poles == 0 || s.depth < 2.0 {
         return Err(TentError::NoPoles);
     }
-    let mut m = BuildingModel { bears: true, ..Default::default() };
+    let mut m = BuildingModel {
+        bears: true,
+        ..Default::default()
+    };
     let mut rng = Rng::new(s.seed);
     let len = s.length();
     let (hl, hd) = (len * 0.5, s.depth * 0.5);
@@ -124,7 +132,9 @@ pub fn tent_on(s: &TentSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
     let gy = |x: f64, z: f64| ground(x, z);
 
     // ----- the poles: a middle row and rows at a third of the depth front and back
-    let mid_x: Vec<f64> = (1..=s.middle_poles).map(|i| -hl + s.spacing * i as f64).collect();
+    let mid_x: Vec<f64> = (1..=s.middle_poles)
+        .map(|i| -hl + s.spacing * i as f64)
+        .collect();
     let mut poles: Vec<(f64, f64, f64)> = Vec::new(); // x, z, top
     for &x in &mid_x {
         poles.push((x + rng.pm(0.08), rng.pm(0.05), g0 + s.middle + rng.pm(0.05)));
@@ -133,22 +143,36 @@ pub fn tent_on(s: &TentSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
         for i in 0..=s.middle_poles + 1 {
             let x = -hl + s.spacing * i as f64;
             let x = x.clamp(-hl + 0.35, hl - 0.35);
-            poles.push((x + rng.pm(0.1), zf * hd + rng.pm(0.06), g0 + s.side + rng.pm(0.06)));
+            poles.push((
+                x + rng.pm(0.1),
+                zf * hd + rng.pm(0.06),
+                g0 + s.side + rng.pm(0.06),
+            ));
         }
     }
 
     // ----- the membrane
-    let (nx, nz) = (((len / 0.16) as usize).max(16), ((s.depth / 0.16) as usize).max(12));
+    let (nx, nz) = (
+        ((len / 0.16) as usize).max(16),
+        ((s.depth / 0.16) as usize).max(12),
+    );
     let xs: Vec<f64> = (0..=nx).map(|j| -hl + len * j as f64 / nx as f64).collect();
-    let zs: Vec<f64> = (0..=nz).map(|i| -hd + s.depth * i as f64 / nz as f64).collect();
+    let zs: Vec<f64> = (0..=nz)
+        .map(|i| -hd + s.depth * i as f64 / nz as f64)
+        .collect();
     let mut y = vec![vec![g0 + s.eave; nx + 1]; nz + 1];
     let mut fixed = vec![vec![false; nx + 1]; nz + 1];
     // edges: front and back pulled down by ropes at every pole line, scalloped between
-    let rope_x: Vec<f64> = (0..=s.middle_poles + 1).map(|i| (-hl + s.spacing * i as f64).clamp(-hl, hl)).collect();
+    let rope_x: Vec<f64> = (0..=s.middle_poles + 1)
+        .map(|i| (-hl + s.spacing * i as f64).clamp(-hl, hl))
+        .collect();
     for i in [0, nz] {
         for j in 0..=nx {
             let x = xs[j];
-            let near = rope_x.iter().map(|r| (x - r).abs()).fold(f64::MAX, f64::min);
+            let near = rope_x
+                .iter()
+                .map(|r| (x - r).abs())
+                .fold(f64::MAX, f64::min);
             let scallop = 0.16 * (near / (s.spacing * 0.5)).min(1.0).powf(1.5);
             y[i][j] = g0 + s.eave - scallop;
             fixed[i][j] = true;
@@ -192,7 +216,12 @@ pub fn tent_on(s: &TentSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
         let prev = y.clone();
         for i in 1..nz {
             for j in 1..nx {
-                y[i][j] = (prev[i][j] * 2.0 + prev[i - 1][j] + prev[i + 1][j] + prev[i][j - 1] + prev[i][j + 1]) / 6.0;
+                y[i][j] = (prev[i][j] * 2.0
+                    + prev[i - 1][j]
+                    + prev[i + 1][j]
+                    + prev[i][j - 1]
+                    + prev[i][j + 1])
+                    / 6.0;
             }
         }
     }
@@ -202,7 +231,8 @@ pub fn tent_on(s: &TentSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
         let lack = (top + pad - y[i.min(nz)][j.min(nx)]).max(0.0);
         for (ii, row) in y.iter_mut().enumerate().take(nz).skip(1) {
             for (jj, v) in row.iter_mut().enumerate().take(nx).skip(1) {
-                let d2 = ((jj as f64 - j as f64) * len / nx as f64).powi(2) * 0.6 + ((ii as f64 - i as f64) * s.depth / nz as f64).powi(2);
+                let d2 = ((jj as f64 - j as f64) * len / nx as f64).powi(2) * 0.6
+                    + ((ii as f64 - i as f64) * s.depth / nz as f64).powi(2);
                 *v += lack * (-d2 / 0.45).exp();
             }
         }
@@ -225,20 +255,48 @@ pub fn tent_on(s: &TentSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
         let foot = gy(px, pz) - 0.12;
         let len = top - foot - 0.06;
         m.tint = 2.0;
-        let id = m.shape(log(len, rng.span(0.045, 0.055), rng.span(0.032, 0.04), rng.span(0.02, 0.05), rng.seed()), Stuff::Bark);
-        let lean = DMat3::from_rotation_y(rng.span(0.0, std::f64::consts::TAU)) * DMat3::from_rotation_x(rng.pm(0.03));
-        m.place(id, v3(px, foot, pz), lean * DMat3::from_rotation_z(std::f64::consts::FRAC_PI_2), DVec3::ONE);
+        let id = m.shape(
+            log(
+                len,
+                rng.span(0.045, 0.055),
+                rng.span(0.032, 0.04),
+                rng.span(0.02, 0.05),
+                rng.seed(),
+            ),
+            Stuff::Bark,
+        );
+        let lean = DMat3::from_rotation_y(rng.span(0.0, std::f64::consts::TAU))
+            * DMat3::from_rotation_x(rng.pm(0.03));
+        m.place(
+            id,
+            v3(px, foot, pz),
+            lean * DMat3::from_rotation_z(std::f64::consts::FRAC_PI_2),
+            DVec3::ONE,
+        );
         // the cap: a short rounded block across the pole head
         m.tint = 1.0;
-        m.once(crate::building_trim::soft_box(v3(px - 0.11, top - 0.07, pz - 0.045), v3(px + 0.11, top, pz + 0.045), 0.025), Stuff::Timber);
+        m.once(
+            crate::building_trim::soft_box(
+                v3(px - 0.11, top - 0.07, pz - 0.045),
+                v3(px + 0.11, top, pz + 0.045),
+                0.025,
+            ),
+            Stuff::Timber,
+        );
         // a lashing of rope round the head
         m.tint = 7.0;
         for k in 0..5 {
             let y = top - 0.12 - 0.022 * k as f64;
-            let ring: Vec<DVec3> = (0..=10).map(|q| {
-                let a = std::f64::consts::TAU * q as f64 / 10.0;
-                v3(px + a.cos() * 0.044, y + 0.006 * a.sin(), pz + a.sin() * 0.044)
-            }).collect();
+            let ring: Vec<DVec3> = (0..=10)
+                .map(|q| {
+                    let a = std::f64::consts::TAU * q as f64 / 10.0;
+                    v3(
+                        px + a.cos() * 0.044,
+                        y + 0.006 * a.sin(),
+                        pz + a.sin() * 0.044,
+                    )
+                })
+                .collect();
             m.once(cord(&ring, 0.008), Stuff::Rope);
         }
     }
@@ -250,16 +308,26 @@ pub fn tent_on(s: &TentSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
     m.tint = 3.0;
     let strips = (s.depth / s.strip).ceil() as usize;
     // the seams pull open in places: long thin slits that let the sun through
-    let slit = |x: f64, seam: usize| 0.0045 * ((noise2(x * 2.6, seam as f64 * 7.3, s0) - 0.60) / 0.16).clamp(0.0, 1.0);
-    let sewn: Vec<f64> = (0..=len as usize * 16).map(|j| -hl + len * j as f64 / (len as usize * 16) as f64).collect();
+    let slit = |x: f64, seam: usize| {
+        0.0045 * ((noise2(x * 2.6, seam as f64 * 7.3, s0) - 0.60) / 0.16).clamp(0.0, 1.0)
+    };
+    let sewn: Vec<f64> = (0..=len as usize * 16)
+        .map(|j| -hl + len * j as f64 / (len as usize * 16) as f64)
+        .collect();
     for k in 0..strips {
-        let (z0, z1) = (-hd + s.strip * k as f64, (-hd + s.strip * (k + 1) as f64).min(hd));
+        let (z0, z1) = (
+            -hd + s.strip * k as f64,
+            (-hd + s.strip * (k + 1) as f64).min(hd),
+        );
         // rows run along the warp (x) and columns across the strip (z), so the
         // slab's UV is metres with u across the strip and v along the warp
         let rows: Vec<Vec<DVec3>> = sewn
             .iter()
             .map(|&x| {
-                let (a0, a1) = (if k > 0 { slit(x, k) } else { 0.0 }, if k + 1 < strips { slit(x, k + 1) } else { 0.0 });
+                let (a0, a1) = (
+                    if k > 0 { slit(x, k) } else { 0.0 },
+                    if k + 1 < strips { slit(x, k + 1) } else { 0.0 },
+                );
                 (0..=3)
                     .map(|a| {
                         let z = z0 + a0 + (z1 - a1 - z0 - a0) * a as f64 / 3.0;
@@ -275,7 +343,9 @@ pub fn tent_on(s: &TentSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
         let rows: Vec<Vec<DVec3>> = (0..=1)
             .map(|a| {
                 let xx = x - 0.09 + 0.18 * a as f64;
-                (0..=nz).map(|i| v3(xx, roof.at(xx, roof.zs[i]) + cloth * 3.5, roof.zs[i])).collect()
+                (0..=nz)
+                    .map(|i| v3(xx, roof.at(xx, roof.zs[i]) + cloth * 3.5, roof.zs[i]))
+                    .collect()
             })
             .collect();
         m.once(slab(&rows, 0.004), Stuff::Cloth);
@@ -288,7 +358,11 @@ pub fn tent_on(s: &TentSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
             let at = v3(x.clamp(-hl + 0.05, hl - 0.05), 0.0, sz * (hd - 0.02));
             let at = v3(at.x, roof.at(at.x, at.z), at.z);
             for spread in [-0.35, 0.35] {
-                let out = v3(at.x + spread * s.spacing * 0.35 + x.signum() * 0.4 * (x.abs() / hl).powi(3), 0.0, sz * (hd + 3.4 + rng.pm(0.3)));
+                let out = v3(
+                    at.x + spread * s.spacing * 0.35 + x.signum() * 0.4 * (x.abs() / hl).powi(3),
+                    0.0,
+                    sz * (hd + 3.4 + rng.pm(0.3)),
+                );
                 ropes.push((at, v3(out.x, gy(out.x, out.z), out.z)));
             }
         }
@@ -304,27 +378,51 @@ pub fn tent_on(s: &TentSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
     m.tint = 7.0;
     for (a, b) in &ropes {
         let sag = a.distance(*b) * 0.012;
-        m.once(cord(&hang(*a, *b + DVec3::Y * 0.12, sag, 12), 0.009), Stuff::Rope);
+        m.once(
+            cord(&hang(*a, *b + DVec3::Y * 0.12, sag, 12), 0.009),
+            Stuff::Rope,
+        );
         // the peg, driven in leaning away from the tent
         let lean = (*b - *a).with_y(0.0).normalize_or(DVec3::X);
         m.tint = 1.0;
-        m.once(pole(*b - DVec3::Y * 0.2 - lean * 0.04, *b + DVec3::Y * 0.16 + lean * 0.05, 0.022, rng.seed()), Stuff::Timber);
+        m.once(
+            pole(
+                *b - DVec3::Y * 0.2 - lean * 0.04,
+                *b + DVec3::Y * 0.16 + lean * 0.05,
+                0.022,
+                rng.seed(),
+            ),
+            Stuff::Timber,
+        );
         m.tint = 7.0;
     }
 
     // ----- the wall cloth round the back and the ends, falling in folds to the ground
     m.tint = 3.0;
     let wall = |m: &mut BuildingModel, rng: &mut Rng, line: &[DVec3]| {
-        let h = Hang { cloth: Hang::tent_cloth(), gather: 0.14, pins: 0.42, cell: 0.06, room: 0.13, settle: 2.0, seed: (rng.next() * 1000.0) as u32 };
+        let h = Hang {
+            cloth: Hang::tent_cloth(),
+            gather: 0.14,
+            pins: 0.42,
+            cell: 0.06,
+            room: 0.13,
+            settle: 2.0,
+            seed: (rng.next() * 1000.0) as u32,
+        };
         // pinned under the roof cloth, long enough for the hem to lie on the sand
-        let line: Vec<DVec3> = line.iter().map(|p| v3(p.x, roof.at(p.x, p.z) - 0.008, p.z)).collect();
+        let line: Vec<DVec3> = line
+            .iter()
+            .map(|p| v3(p.x, roof.at(p.x, p.z) - 0.008, p.z))
+            .collect();
         let rows = drape(&h, &line, &|x, z| roof.at(x, z) - gy(x, z) + 0.07, &gy);
         m.once(slab(&warp(rows), 0.005), Stuff::Cloth);
     };
     let back: Vec<DVec3> = (0..=nx).map(|j| v3(roof.xs[j], 0.0, -hd + 0.06)).collect();
     wall(&mut m, &mut rng, &back);
     for sx in [-1.0, 1.0] {
-        let end: Vec<DVec3> = (0..=nz * 2 / 3).map(|i| v3(sx * (hl - 0.06), 0.0, roof.zs[i])).collect();
+        let end: Vec<DVec3> = (0..=nz * 2 / 3)
+            .map(|i| v3(sx * (hl - 0.06), 0.0, roof.zs[i]))
+            .collect();
         wall(&mut m, &mut rng, &end);
     }
     m.tint = 0.0;
@@ -347,16 +445,31 @@ pub fn tent_on(s: &TentSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
 /// across the strip (down the cloth) and v along the warp.
 fn warp(rows: Vec<Vec<DVec3>>) -> Vec<Vec<DVec3>> {
     let n = rows.first().map_or(0, Vec::len);
-    (0..n).map(|j| rows.iter().map(|r| r[j]).collect()).collect()
+    (0..n)
+        .map(|j| rows.iter().map(|r| r[j]).collect())
+        .collect()
 }
 
 #[allow(clippy::too_many_arguments)]
-fn furnish(m: &mut BuildingModel, rng: &mut Rng, s: &TentSpec, roof: &Roof, mid_x: &[f64], ground: &dyn Fn(f64, f64) -> f64, _g0: f64) {
+fn furnish(
+    m: &mut BuildingModel,
+    rng: &mut Rng,
+    s: &TentSpec,
+    roof: &Roof,
+    mid_x: &[f64],
+    ground: &dyn Fn(f64, f64) -> f64,
+    _g0: f64,
+) {
     let (hl, hd) = (s.length() * 0.5, s.depth * 0.5);
     m.bears = false;
     // the curtain between guest side (+X) and family side, hung from the pole line nearest the
     // middle, woven in the sadu pattern
-    let cx = mid_x[mid_x.len() / 2] + if mid_x.len() % 2 == 0 { 0.0 } else { s.spacing * 0.0 };
+    let cx = mid_x[mid_x.len() / 2]
+        + if mid_x.len() % 2 == 0 {
+            0.0
+        } else {
+            s.spacing * 0.0
+        };
     let cx = cx - s.spacing * 0.5;
     m.tint = 4.0;
     let line: Vec<DVec3> = (0..=20)
@@ -365,8 +478,21 @@ fn furnish(m: &mut BuildingModel, rng: &mut Rng, s: &TentSpec, roof: &Roof, mid_
             v3(cx, roof.at(cx, z) - 0.03, z)
         })
         .collect();
-    let h = Hang { cloth: Hang::tent_cloth(), gather: 0.12, pins: 0.48, cell: 0.06, room: 0.12, settle: 2.0, seed: 11 };
-    let rows = drape(&h, &line, &|x, z| roof.at(x, z) - ground(x, z) - 0.01, ground);
+    let h = Hang {
+        cloth: Hang::tent_cloth(),
+        gather: 0.12,
+        pins: 0.48,
+        cell: 0.06,
+        room: 0.12,
+        settle: 2.0,
+        seed: 11,
+    };
+    let rows = drape(
+        &h,
+        &line,
+        &|x, z| roof.at(x, z) - ground(x, z) - 0.01,
+        ground,
+    );
     m.once(slab(&warp(rows), 0.004), Stuff::Cloth);
 
     // rugs over the sand, the best on the guest side
@@ -377,10 +503,28 @@ fn furnish(m: &mut BuildingModel, rng: &mut Rng, s: &TentSpec, roof: &Roof, mid_
         let w = rng.span(1.4, 2.2).min(hl - 0.3 - x);
         // on the guest side Turkish knotted carpets, bought in the towns, alternate with the
         // tribe's own flat-woven sadu; the family side keeps the plain ones
-        m.tint = if x + w * 0.5 > cx { if k % 2 == 0 { carpet_tint(2, k as u64 / 2) } else { 4.0 } } else { 0.0 };
+        m.tint = if x + w * 0.5 > cx {
+            if k % 2 == 0 {
+                carpet_tint(2, k as u64 / 2)
+            } else {
+                4.0
+            }
+        } else {
+            0.0
+        };
         // knotted carpets lie over the edges of the thin band weaves
         let thick = if m.tint > 99.0 { 0.014 } else { 0.0 };
-        m.once(rug(v3(x + w * 0.5, 0.0, -hd * 0.2 + rng.pm(0.1)), w, s.depth * 0.62, rng.pm(0.05), &|a, b| lay(a, b) + 0.002 * k as f64 + thick, rng.seed()), Stuff::Cloth);
+        m.once(
+            rug(
+                v3(x + w * 0.5, 0.0, -hd * 0.2 + rng.pm(0.1)),
+                w,
+                s.depth * 0.62,
+                rng.pm(0.05),
+                &|a, b| lay(a, b) + 0.002 * k as f64 + thick,
+                rng.seed(),
+            ),
+            Stuff::Cloth,
+        );
         x += w + rng.span(-0.1, 0.05);
         k += 1;
     }
@@ -390,9 +534,19 @@ fn furnish(m: &mut BuildingModel, rng: &mut Rng, s: &TentSpec, roof: &Roof, mid_
     while x < hl - 0.5 {
         let c = m.shape(cushion(v3(0.75, 0.22, 0.42), rng.seed()), Stuff::Cloth);
         let z = -hd + 0.62;
-        m.place(c, v3(x + 0.38, ground(x, z) + 0.11, z), DMat3::from_rotation_y(rng.pm(0.08)), DVec3::ONE);
+        m.place(
+            c,
+            v3(x + 0.38, ground(x, z) + 0.11, z),
+            DMat3::from_rotation_y(rng.pm(0.08)),
+            DVec3::ONE,
+        );
         let b = m.shape(cushion(v3(0.7, 0.3, 0.26), rng.seed()), Stuff::Cloth);
-        m.place(b, v3(x + 0.38, ground(x, z) + 0.36, z - 0.2), DMat3::from_rotation_x(-0.25), DVec3::ONE);
+        m.place(
+            b,
+            v3(x + 0.38, ground(x, z) + 0.36, z - 0.2),
+            DMat3::from_rotation_x(-0.25),
+            DVec3::ONE,
+        );
         x += 0.8;
     }
     m.tint = 0.0;
@@ -402,7 +556,17 @@ fn furnish(m: &mut BuildingModel, rng: &mut Rng, s: &TentSpec, roof: &Roof, mid_
     let sg = ground(sx, sz);
     m.tint = 8.0;
     // a felt mat to sit on, over the best carpet
-    m.once(rug(v3(cx + s.spacing * 1.2, 0.0, hd * 0.12), 0.7, 1.1, 0.3, &|a, b| lay(a, b) + 0.036, rng.seed()), Stuff::Cloth);
+    m.once(
+        rug(
+            v3(cx + s.spacing * 1.2, 0.0, hd * 0.12),
+            0.7,
+            1.1,
+            0.3,
+            &|a, b| lay(a, b) + 0.036,
+            rng.seed(),
+        ),
+        Stuff::Cloth,
+    );
     let pad = m.shape(cushion(v3(0.5, 0.1, 0.7), rng.seed()), Stuff::Cloth);
     m.place(pad, v3(sx, sg + 0.05, sz), DMat3::IDENTITY, DVec3::ONE);
     m.tint = 0.0;
@@ -415,7 +579,15 @@ fn furnish(m: &mut BuildingModel, rng: &mut Rng, s: &TentSpec, roof: &Roof, mid_
             .collect();
         m.once(cord(&arch, 0.025), Stuff::Timber);
     }
-    m.once(pole(v3(sx, sg + 0.5, sz - 0.3), v3(sx, sg + 0.5, sz + 0.3), 0.02, rng.seed()), Stuff::Timber);
+    m.once(
+        pole(
+            v3(sx, sg + 0.5, sz - 0.3),
+            v3(sx, sg + 0.5, sz + 0.3),
+            0.02,
+            rng.seed(),
+        ),
+        Stuff::Timber,
+    );
 
     // the hearth at the front of the guest side: a ring of stones, embers, three coffee pots,
     // the roaster with its long handle and the brass mortar
@@ -424,44 +596,130 @@ fn furnish(m: &mut BuildingModel, rng: &mut Rng, s: &TentSpec, roof: &Roof, mid_
     let hg = ground(hx, hz);
     for i in 0..9 {
         let a = TAU * i as f64 / 9.0 + rng.pm(0.1);
-        let st = m.shape(stone(v3(0.2, 0.14, 0.16), 0.4, rng.seed()), Stuff::Sandstone);
-        m.place(st, v3(hx + a.cos() * 0.32, hg + 0.05, hz + a.sin() * 0.32), DMat3::from_rotation_y(-a), DVec3::ONE);
+        let st = m.shape(
+            stone(v3(0.2, 0.14, 0.16), 0.4, rng.seed()),
+            Stuff::Sandstone,
+        );
+        m.place(
+            st,
+            v3(hx + a.cos() * 0.32, hg + 0.05, hz + a.sin() * 0.32),
+            DMat3::from_rotation_y(-a),
+            DVec3::ONE,
+        );
     }
     m.tint = 1.0;
-    m.once(stone(v3(0.42, 0.05, 0.42), 0.8, rng.seed()), Stuff::Dark).map(|id| {
-        let p = &mut m.pieces[id as usize];
-        p.m[0][3] = hx as f32;
-        p.m[1][3] = (hg + 0.01) as f32;
-        p.m[2][3] = hz as f32;
-    });
+    m.once(stone(v3(0.42, 0.05, 0.42), 0.8, rng.seed()), Stuff::Dark)
+        .map(|id| {
+            let p = &mut m.pieces[id as usize];
+            p.m[0][3] = hx as f32;
+            p.m[1][3] = (hg + 0.01) as f32;
+            p.m[2][3] = hz as f32;
+        });
     m.tint = 0.0;
     let dallah = m.shape(
-        vessel(&[v2(0.0, 0.0), v2(0.075, 0.0), v2(0.085, 0.04), v2(0.07, 0.11), v2(0.04, 0.17), v2(0.032, 0.2), v2(0.05, 0.215), v2(0.045, 0.24), v2(0.012, 0.27)], 0.004, 18),
+        vessel(
+            &[
+                v2(0.0, 0.0),
+                v2(0.075, 0.0),
+                v2(0.085, 0.04),
+                v2(0.07, 0.11),
+                v2(0.04, 0.17),
+                v2(0.032, 0.2),
+                v2(0.05, 0.215),
+                v2(0.045, 0.24),
+                v2(0.012, 0.27),
+            ],
+            0.004,
+            18,
+        ),
         Stuff::Bronze,
     );
     for i in 0..3 {
         let a = 0.6 + 0.35 * i as f64;
         let (x, z) = (hx + a.cos() * 0.5, hz + a.sin() * 0.5 - 0.2);
         let sc = 1.0 - 0.12 * i as f64;
-        m.place(dallah, v3(x, ground(x, z) + 0.002, z), DMat3::from_rotation_y(rng.next() * TAU), DVec3::splat(sc));
+        m.place(
+            dallah,
+            v3(x, ground(x, z) + 0.002, z),
+            DMat3::from_rotation_y(rng.next() * TAU),
+            DVec3::splat(sc),
+        );
         // its spout
-        m.once(cord(&[v3(x + 0.05 * sc, ground(x, z) + 0.09 * sc, z), v3(x + 0.12 * sc, ground(x, z) + 0.2 * sc, z)], 0.008 * sc), Stuff::Bronze);
+        m.once(
+            cord(
+                &[
+                    v3(x + 0.05 * sc, ground(x, z) + 0.09 * sc, z),
+                    v3(x + 0.12 * sc, ground(x, z) + 0.2 * sc, z),
+                ],
+                0.008 * sc,
+            ),
+            Stuff::Bronze,
+        );
     }
-    let roaster = m.shape(vessel(&[v2(0.0, 0.0), v2(0.09, 0.005), v2(0.1, 0.03)], 0.003, 16), Stuff::WroughtIron);
-    m.place(roaster, v3(hx - 0.45, hg + 0.02, hz + 0.1), DMat3::IDENTITY, DVec3::ONE);
-    m.once(cord(&[v3(hx - 0.36, hg + 0.04, hz + 0.1), v3(hx + 0.2, hg + 0.12, hz + 0.25)], 0.006), Stuff::WroughtIron);
-    let mortar = m.shape(vessel(&[v2(0.0, 0.0), v2(0.07, 0.0), v2(0.065, 0.06), v2(0.09, 0.2)], 0.012, 18), Stuff::Bronze);
-    m.place(mortar, v3(hx + 0.65, ground(hx + 0.65, hz - 0.35) + 0.002, hz - 0.35), DMat3::IDENTITY, DVec3::ONE);
-    m.once(cord(&[v3(hx + 0.65, ground(hx + 0.65, hz - 0.35) + 0.1, hz - 0.35), v3(hx + 0.72, ground(hx + 0.65, hz - 0.35) + 0.42, hz - 0.33)], 0.016), Stuff::Bronze);
+    let roaster = m.shape(
+        vessel(&[v2(0.0, 0.0), v2(0.09, 0.005), v2(0.1, 0.03)], 0.003, 16),
+        Stuff::WroughtIron,
+    );
+    m.place(
+        roaster,
+        v3(hx - 0.45, hg + 0.02, hz + 0.1),
+        DMat3::IDENTITY,
+        DVec3::ONE,
+    );
+    m.once(
+        cord(
+            &[
+                v3(hx - 0.36, hg + 0.04, hz + 0.1),
+                v3(hx + 0.2, hg + 0.12, hz + 0.25),
+            ],
+            0.006,
+        ),
+        Stuff::WroughtIron,
+    );
+    let mortar = m.shape(
+        vessel(
+            &[v2(0.0, 0.0), v2(0.07, 0.0), v2(0.065, 0.06), v2(0.09, 0.2)],
+            0.012,
+            18,
+        ),
+        Stuff::Bronze,
+    );
+    m.place(
+        mortar,
+        v3(hx + 0.65, ground(hx + 0.65, hz - 0.35) + 0.002, hz - 0.35),
+        DMat3::IDENTITY,
+        DVec3::ONE,
+    );
+    m.once(
+        cord(
+            &[
+                v3(hx + 0.65, ground(hx + 0.65, hz - 0.35) + 0.1, hz - 0.35),
+                v3(hx + 0.72, ground(hx + 0.65, hz - 0.35) + 0.42, hz - 0.33),
+            ],
+            0.016,
+        ),
+        Stuff::Bronze,
+    );
     // small cups on a tray
-    let tray = m.shape(vessel(&[v2(0.0, 0.0), v2(0.2, 0.0), v2(0.22, 0.02)], 0.003, 24), Stuff::Bronze);
+    let tray = m.shape(
+        vessel(&[v2(0.0, 0.0), v2(0.2, 0.0), v2(0.22, 0.02)], 0.003, 24),
+        Stuff::Bronze,
+    );
     let (tx, tz) = (hx + 0.2, hz - 0.62);
     let tg = ground(tx, tz) + 0.012;
     m.place(tray, v3(tx, tg, tz), DMat3::IDENTITY, DVec3::ONE);
-    let cup = m.shape(vessel(&[v2(0.0, 0.0), v2(0.018, 0.0), v2(0.028, 0.045)], 0.002, 12), Stuff::Terracotta);
+    let cup = m.shape(
+        vessel(&[v2(0.0, 0.0), v2(0.018, 0.0), v2(0.028, 0.045)], 0.002, 12),
+        Stuff::Terracotta,
+    );
     for i in 0..5 {
         let a = TAU * i as f64 / 5.0;
-        m.place(cup, v3(tx + a.cos() * 0.11, tg + 0.02, tz + a.sin() * 0.11), DMat3::IDENTITY, DVec3::ONE);
+        m.place(
+            cup,
+            v3(tx + a.cos() * 0.11, tg + 0.02, tz + a.sin() * 0.11),
+            DMat3::IDENTITY,
+            DVec3::ONE,
+        );
     }
 
     // the family side: folded bedding stacked against the back, grain sacks, a water skin and a
@@ -471,13 +729,26 @@ fn furnish(m: &mut BuildingModel, rng: &mut Rng, s: &TentSpec, roof: &Roof, mid_
         m.tint = tint;
         let c = m.shape(cushion(v3(1.0, 0.16, 0.55), rng.seed()), Stuff::Cloth);
         let z = -hd + 0.4;
-        m.place(c, v3(fx + rng.pm(0.04), ground(fx, z) + 0.08 + 0.15 * i as f64, z), DMat3::from_rotation_y(rng.pm(0.06)), DVec3::ONE);
+        m.place(
+            c,
+            v3(fx + rng.pm(0.04), ground(fx, z) + 0.08 + 0.15 * i as f64, z),
+            DMat3::from_rotation_y(rng.pm(0.06)),
+            DVec3::ONE,
+        );
     }
     m.tint = 7.0;
     for i in 0..4 {
-        let (x, z) = (fx - 1.0 + 0.4 * i as f64 + rng.pm(0.05), -hd + 0.45 + rng.pm(0.06));
+        let (x, z) = (
+            fx - 1.0 + 0.4 * i as f64 + rng.pm(0.05),
+            -hd + 0.45 + rng.pm(0.06),
+        );
         let c = m.shape(cushion(v3(0.4, 0.6, 0.32), rng.seed()), Stuff::Cloth);
-        m.place(c, v3(x, ground(x, z) + 0.29, z), DMat3::from_rotation_z(rng.pm(0.15)), DVec3::ONE);
+        m.place(
+            c,
+            v3(x, ground(x, z) + 0.29, z),
+            DMat3::from_rotation_z(rng.pm(0.15)),
+            DVec3::ONE,
+        );
     }
     m.tint = 3.0;
     let skin = m.shape(cushion(v3(0.55, 0.3, 0.3), rng.seed()), Stuff::Cloth);
@@ -485,31 +756,67 @@ fn furnish(m: &mut BuildingModel, rng: &mut Rng, s: &TentSpec, roof: &Roof, mid_
     // hung from a tripod of sticks
     for i in 0..3 {
         let a = TAU * i as f64 / 3.0 + 0.4;
-        m.once(pole(v3(kx + a.cos() * 0.4, ground(kx, kz) - 0.05, kz + a.sin() * 0.4), v3(kx, ground(kx, kz) + 1.05, kz), 0.018, rng.seed()), Stuff::Timber);
+        m.once(
+            pole(
+                v3(
+                    kx + a.cos() * 0.4,
+                    ground(kx, kz) - 0.05,
+                    kz + a.sin() * 0.4,
+                ),
+                v3(kx, ground(kx, kz) + 1.05, kz),
+                0.018,
+                rng.seed(),
+            ),
+            Stuff::Timber,
+        );
     }
-    m.place(skin, v3(kx, ground(kx, kz) + 0.62, kz), DMat3::from_rotation_z(0.3), DVec3::ONE);
+    m.place(
+        skin,
+        v3(kx, ground(kx, kz) + 0.62, kz),
+        DMat3::from_rotation_z(0.3),
+        DVec3::ONE,
+    );
     // the ground loom: two beams pegged out, warp threads, the woven part at the near end
     let (l0, l1) = (fx - 1.4, fx + 0.6);
     let lz = hd * 0.6;
     for x in [l0, l1] {
-        m.once(pole(v3(x, ground(x, lz) + 0.05, lz - 0.3), v3(x, ground(x, lz) + 0.05, lz + 0.3), 0.02, rng.seed()), Stuff::Timber);
+        m.once(
+            pole(
+                v3(x, ground(x, lz) + 0.05, lz - 0.3),
+                v3(x, ground(x, lz) + 0.05, lz + 0.3),
+                0.02,
+                rng.seed(),
+            ),
+            Stuff::Timber,
+        );
     }
     m.tint = 4.0;
     let woven = 0.7;
     let rows: Vec<Vec<DVec3>> = (0..=1)
         .map(|a| {
             let z = lz - 0.25 + 0.5 * a as f64;
-            (0..=6).map(|i| {
-                let x = l0 + 0.03 + woven * i as f64 / 6.0;
-                v3(x, ground(x, z) + 0.07, z)
-            }).collect()
+            (0..=6)
+                .map(|i| {
+                    let x = l0 + 0.03 + woven * i as f64 / 6.0;
+                    v3(x, ground(x, z) + 0.07, z)
+                })
+                .collect()
         })
         .collect();
     m.once(slab(&rows, 0.004), Stuff::Cloth);
     m.tint = 7.0;
     for i in 0..12 {
         let z = lz - 0.24 + 0.48 * i as f64 / 11.0;
-        m.once(cord(&[v3(l0 + woven, ground(l0, z) + 0.07, z), v3(l1, ground(l1, z) + 0.07, z)], 0.002), Stuff::Rope);
+        m.once(
+            cord(
+                &[
+                    v3(l0 + woven, ground(l0, z) + 0.07, z),
+                    v3(l1, ground(l1, z) + 0.07, z),
+                ],
+                0.002,
+            ),
+            Stuff::Rope,
+        );
     }
     m.tint = 0.0;
 }
@@ -526,7 +833,11 @@ pub struct CampSpec {
 
 impl Default for CampSpec {
     fn default() -> Self {
-        Self { seed: 21, tents: 4, radius: 22.0 }
+        Self {
+            seed: 21,
+            tents: 4,
+            radius: 22.0,
+        }
     }
 }
 
@@ -555,7 +866,11 @@ pub fn camp_on(s: &CampSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
         along += (spec.length() + 6.0) * 0.5;
         let a = PI * 0.5 - along / s.radius + rng.pm(0.04);
         along += (spec.length() + 6.0) * 0.5;
-        let at = v3(a.cos() * s.radius, 0.0, -a.sin() * s.radius + s.radius * 0.6);
+        let at = v3(
+            a.cos() * s.radius,
+            0.0,
+            -a.sin() * s.radius + s.radius * 0.6,
+        );
         let yaw = a - PI * 0.5;
         let turn = DMat3::from_rotation_y(yaw);
         let local = |x: f64, z: f64| {
@@ -576,8 +891,16 @@ pub fn camp_on(s: &CampSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
         let size = v3(rng.span(0.6, 0.9), rng.span(0.35, 0.5), rng.span(0.45, 0.6));
         let c = camp.shape(cushion(size, rng.seed()), Stuff::Cloth);
         // heavy: it has sunk in a little, also on the low side of a slope
-        let low = [(-0.35, 0.0), (0.35, 0.0), (0.0, -0.35), (0.0, 0.35)].iter().map(|(a, b)| ground(x + a, z + b)).fold(f64::MAX, f64::min);
-        camp.place(c, v3(x, low + size.y * 0.5 - 0.12, z), DMat3::from_rotation_y(rng.next() * TAU), DVec3::ONE);
+        let low = [(-0.35, 0.0), (0.35, 0.0), (0.0, -0.35), (0.0, 0.35)]
+            .iter()
+            .map(|(a, b)| ground(x + a, z + b))
+            .fold(f64::MAX, f64::min);
+        camp.place(
+            c,
+            v3(x, low + size.y * 0.5 - 0.12, z),
+            DMat3::from_rotation_y(rng.next() * TAU),
+            DVec3::ONE,
+        );
     }
     camp.tint = 0.0;
     // the camp fire in the middle
@@ -586,7 +909,16 @@ pub fn camp_on(s: &CampSpec, ground: &dyn Fn(f64, f64) -> f64) -> Result<Buildin
         let a = TAU * i as f64 / 10.0;
         // long enough that each stone of the ring touches the next
         let st = camp.shape(stone(v3(0.3, 0.16, 0.2), 0.4, rng.seed()), Stuff::Sandstone);
-        camp.place(st, v3(fx + a.cos() * 0.45, ground(fx, fz) + 0.05, fz + a.sin() * 0.45), DMat3::from_rotation_y(-a), DVec3::ONE);
+        camp.place(
+            st,
+            v3(
+                fx + a.cos() * 0.45,
+                ground(fx, fz) + 0.05,
+                fz + a.sin() * 0.45,
+            ),
+            DMat3::from_rotation_y(-a),
+            DVec3::ONE,
+        );
     }
     Ok(camp)
 }
@@ -622,10 +954,17 @@ mod tests {
         // roof 4 spacings long plus ropes out to about 3 m each end
         assert!(hi.x - lo.x > s.length() + 3.0, "{lo} {hi}");
         // the middle poles are 2.2 m: the top of the roof is just above them
-        assert!(hi.y - dune(0.0, 0.0) > 2.15 && hi.y - dune(0.0, 0.0) < 2.5, "{hi}");
+        assert!(
+            hi.y - dune(0.0, 0.0) > 2.15 && hi.y - dune(0.0, 0.0) < 2.5,
+            "{hi}"
+        );
         assert!(m.pieces.len() > 80 && m.pieces.len() < 40_000);
         assert_eq!(black_tent(&s).unwrap().pieces.len(), m.pieces.len());
-        let big = TentSpec { middle_poles: 5, depth: s.depth * 1.4, ..s };
+        let big = TentSpec {
+            middle_poles: 5,
+            depth: s.depth * 1.4,
+            ..s
+        };
         assert!(black_tent(&big).unwrap().pieces.len() > m.pieces.len());
         assert!(caravan_camp(&CampSpec::default()).unwrap().pieces.len() > 3 * m.pieces.len() / 2);
     }

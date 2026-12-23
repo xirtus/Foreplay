@@ -327,7 +327,14 @@ pub fn empire(s: &EmpireSpec) -> Result<(BuildingModel, EmpireFacts), SkylineErr
     let nt = terrace.len();
     for e in 0..nt {
         let fr = EdgeFrame::new(terrace[e], terrace[(e + 1) % nt]);
-        kit.slab_in(&mut m, &fr, [0.0, fr.len], [deck, deck + 1.25], [-0.35, 0.0], Stuff::Limestone);
+        kit.slab_in(
+            &mut m,
+            &fr,
+            [0.0, fr.len],
+            [deck, deck + 1.25],
+            [-0.35, 0.0],
+            Stuff::Limestone,
+        );
     }
 
     // ---- the mooring mast
@@ -551,7 +558,11 @@ mod tests {
         let (m, f) = empire(&EmpireSpec::default()).unwrap();
         // Wikipedia "Empire State Building": tip 1,454 ft, roof 1,250 ft, observatory 1,050 ft
         assert!((f.tip / (1454.0 * FT) - 1.0).abs() < 0.02, "tip {}", f.tip);
-        assert!((f.roof / (1250.0 * FT) - 1.0).abs() < 0.02, "roof {}", f.roof);
+        assert!(
+            (f.roof / (1250.0 * FT) - 1.0).abs() < 0.02,
+            "roof {}",
+            f.roof
+        );
         assert!(
             (f.observatory / (1050.0 * FT) - 1.0).abs() < 0.02,
             "86th {}",
@@ -569,12 +580,23 @@ mod tests {
         let bearing = m.pieces.iter().filter(|p| p.bears).count();
         assert!(m.pieces.len() <= 60_000, "{} pieces", m.pieces.len());
         assert!(bearing <= 20_000 && bearing > 5_000, "{bearing} bearing");
-        assert!(m.pieces.iter().all(|p| (p.storey as usize) < m.storeys.len()));
+        assert!(
+            m.pieces
+                .iter()
+                .all(|p| (p.storey as usize) < m.storeys.len())
+        );
         let boxes = m.boxes();
-        assert!(boxes.iter().all(|b| !b.bears || matches!(b.stuff, Stuff::Steel | Stuff::Concrete)));
+        assert!(
+            boxes
+                .iter()
+                .all(|b| !b.bears || matches!(b.stuff, Stuff::Steel | Stuff::Concrete))
+        );
         let (lo, hi) = m.bounds().unwrap();
         // the lot: 197.8 ft on Fifth Avenue
-        assert!(((hi.z - lo.z) / (197.8 * FT) - 1.0).abs() < 0.02, "{lo} {hi}");
+        assert!(
+            ((hi.z - lo.z) / (197.8 * FT) - 1.0).abs() < 0.02,
+            "{lo} {hi}"
+        );
     }
 
     #[test]
@@ -602,4 +624,3 @@ mod tests {
         );
     }
 }
-

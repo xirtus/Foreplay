@@ -161,7 +161,9 @@ pub fn standing_figure(seed: u64, height: f64) -> Result<PieceMesh, String> {
             continue;
         }
         let a = (d.x.atan2(d.y).rem_euclid(TAU) / TAU * na as f64) as usize % na;
-        let row = (((p.y - y0) / (y1 - y0)) * (nr - 1) as f64).round().clamp(0.0, (nr - 1) as f64) as usize;
+        let row = (((p.y - y0) / (y1 - y0)) * (nr - 1) as f64)
+            .round()
+            .clamp(0.0, (nr - 1) as f64) as usize;
         for dr in row.saturating_sub(2)..=(row + 2).min(nr - 1) {
             for da in [na - 1, 0, 1] {
                 let c = &mut env[dr][(a + da) % na];
@@ -194,7 +196,8 @@ pub fn standing_figure(seed: u64, height: f64) -> Result<PieceMesh, String> {
                 .map(|a| {
                     let ang = gap + (TAU - 2.0 * gap) * a as f64 / na as f64;
                     let ai = ((ang / TAU * na as f64) as usize).min(na - 1);
-                    let fold = 0.006 * h * t * ((ang * 11.0 + y * 3.0).sin() + 0.5 * (ang * 17.0).sin());
+                    let fold =
+                        0.006 * h * t * ((ang * 11.0 + y * 3.0).sin() + 0.5 * (ang * 17.0).sin());
                     let rad = r[i][ai] * (1.0 + 0.08 * t) + fold;
                     DVec3::new(ax.x + ang.sin() * rad, y, ax.y + ang.cos() * rad)
                 })
@@ -204,7 +207,15 @@ pub fn standing_figure(seed: u64, height: f64) -> Result<PieceMesh, String> {
     // the lining: the same sheet a little inside, facing in
     let lining: Vec<Vec<DVec3>> = rows
         .iter()
-        .map(|row| row.iter().rev().map(|p| { let c = DVec3::new(ax.x, p.y, ax.y); c + (*p - c) * 0.97 }).collect())
+        .map(|row| {
+            row.iter()
+                .rev()
+                .map(|p| {
+                    let c = DVec3::new(ax.x, p.y, ax.y);
+                    c + (*p - c) * 0.97
+                })
+                .collect()
+        })
         .collect();
     for coat in [skin(&rows, false), skin(&lining, false)] {
         let base = body.vertices.len() as u32;
@@ -217,7 +228,8 @@ pub fn standing_figure(seed: u64, height: f64) -> Result<PieceMesh, String> {
 /// One of our people in `pose`, clothed in smooth cloth with hair and a beard, scaled to `height`
 /// from sole to crown, soles at `y = 0`. Also returns where a chair must hold a seated figure.
 fn clothed(seed: u64, pose: &PoseSpec, height: f64) -> Result<(PieceMesh, [f64; 8]), String> {
-    let mut person = Person::new(&PersonRecipe::man(seed, 1.93, 82.0)).map_err(|e| format!("{e:?}"))?;
+    let mut person =
+        Person::new(&PersonRecipe::man(seed, 1.93, 82.0)).map_err(|e| format!("{e:?}"))?;
     // Carved, not alive: no trace of a smile.
     person.set_face(&foreplay_people::FaceMuscles::default());
     let rest = person.rest_skin();
@@ -281,7 +293,14 @@ fn clothed(seed: u64, pose: &PoseSpec, height: f64) -> Result<(PieceMesh, [f64; 
             nb[t[e] as usize].insert(t[(e + 2) % 3]);
         }
     }
-    let nb: Vec<Vec<u32>> = nb.into_iter().map(|s| { let mut v: Vec<u32> = s.into_iter().collect(); v.sort_unstable(); v }).collect();
+    let nb: Vec<Vec<u32>> = nb
+        .into_iter()
+        .map(|s| {
+            let mut v: Vec<u32> = s.into_iter().collect();
+            v.sort_unstable();
+            v
+        })
+        .collect();
     for _ in 0..6 {
         let prev = pos.clone();
         for i in 0..n {
@@ -293,10 +312,14 @@ fn clothed(seed: u64, pose: &PoseSpec, height: f64) -> Result<(PieceMesh, [f64; 
     }
     // the body is several meshes whose seams share places: move every copy of a place together so
     // no crack opens along a seam
-    let mut seams: std::collections::HashMap<[i64; 3], Vec<usize>> = std::collections::HashMap::new();
+    let mut seams: std::collections::HashMap<[i64; 3], Vec<usize>> =
+        std::collections::HashMap::new();
     for i in 0..n {
         let q = p3(mesh.positions[i]) * 2.0e4;
-        seams.entry([q.x.round() as i64, q.y.round() as i64, q.z.round() as i64]).or_default().push(i);
+        seams
+            .entry([q.x.round() as i64, q.y.round() as i64, q.z.round() as i64])
+            .or_default()
+            .push(i);
     }
     for group in seams.values().filter(|g| g.len() > 1) {
         let c = group.iter().map(|&i| pos[i]).sum::<DVec3>() / group.len() as f64;
@@ -346,7 +369,19 @@ fn clothed(seed: u64, pose: &PoseSpec, height: f64) -> Result<(PieceMesh, [f64; 
             thigh = (thigh.0.max(p.x.abs()), thigh.1.max(p.y), thigh.2.max(p.z));
         }
     }
-    Ok((out, [seat, back, arm, fx / fn_.max(1.0), front, thigh.0, thigh.1, thigh.2]))
+    Ok((
+        out,
+        [
+            seat,
+            back,
+            arm,
+            fx / fn_.max(1.0),
+            front,
+            thigh.0,
+            thigh.1,
+            thigh.2,
+        ],
+    ))
 }
 
 /// Lids every open loop of `m` (where a hand or a shoe joins a sleeve) with a fan seen from both
@@ -369,7 +404,11 @@ fn close_holes(m: &mut PieceMesh) {
         }
     }
     let mut seen = HashSet::new();
-    let starts: Vec<u32> = { let mut v: Vec<u32> = next.keys().copied().collect(); v.sort_unstable(); v };
+    let starts: Vec<u32> = {
+        let mut v: Vec<u32> = next.keys().copied().collect();
+        v.sort_unstable();
+        v
+    };
     for s in starts {
         if seen.contains(&s) {
             continue;
@@ -387,9 +426,18 @@ fn close_holes(m: &mut PieceMesh) {
         if ring.len() < 3 {
             continue;
         }
-        let c = ring.iter().map(|&i| DVec3::from(m.vertices[i as usize].pos.map(f64::from))).sum::<DVec3>() / ring.len() as f64;
+        let c = ring
+            .iter()
+            .map(|&i| DVec3::from(m.vertices[i as usize].pos.map(f64::from)))
+            .sum::<DVec3>()
+            / ring.len() as f64;
         let ci = m.vertices.len() as u32;
-        m.vertices.push(PieceVertex { pos: c.as_vec3().to_array(), normal: [0.0, 1.0, 0.0], uv: [0.0, 0.0], edge: 0.0 });
+        m.vertices.push(PieceVertex {
+            pos: c.as_vec3().to_array(),
+            normal: [0.0, 1.0, 0.0],
+            uv: [0.0, 0.0],
+            edge: 0.0,
+        });
         for w in 0..ring.len() {
             let (a, b) = (ring[w], ring[(w + 1) % ring.len()]);
             m.indices.extend([a, b, ci, b, a, ci]);
@@ -401,14 +449,39 @@ fn close_holes(m: &mut PieceMesh) {
 fn fasces(m: &mut BuildingModel, at: DVec3, r: f64, h: f64, stuff: Stuff) {
     let rods = 14;
     let rr = r * 0.2;
-    let rod = lathe(&[DVec2::new(0.0, 0.0), DVec2::new(rr, 0.0), DVec2::new(rr, h - rr), DVec2::new(rr * 0.6, h), DVec2::new(0.0, h)], DVec3::ZERO, 10);
+    let rod = lathe(
+        &[
+            DVec2::new(0.0, 0.0),
+            DVec2::new(rr, 0.0),
+            DVec2::new(rr, h - rr),
+            DVec2::new(rr * 0.6, h),
+            DVec2::new(0.0, h),
+        ],
+        DVec3::ZERO,
+        10,
+    );
     let shape = m.shape(rod, stuff);
     for i in 0..rods {
         let a = i as f64 / rods as f64 * TAU;
         m.stand(shape, at + DVec3::new(a.sin(), 0.0, a.cos()) * (r - rr), a);
     }
-    m.block(at - DVec3::new(r - 2.0 * rr, 0.0, r - 2.0 * rr), at + DVec3::new(r - 2.0 * rr, h, r - 2.0 * rr), 0.01, stuff);
-    let band = lathe(&[DVec2::new(0.0, 0.0), DVec2::new(r + rr * 0.3, 0.0), DVec2::new(r + rr * 0.4, r * 0.15), DVec2::new(r + rr * 0.3, r * 0.3), DVec2::new(0.0, r * 0.3)], DVec3::ZERO, 24);
+    m.block(
+        at - DVec3::new(r - 2.0 * rr, 0.0, r - 2.0 * rr),
+        at + DVec3::new(r - 2.0 * rr, h, r - 2.0 * rr),
+        0.01,
+        stuff,
+    );
+    let band = lathe(
+        &[
+            DVec2::new(0.0, 0.0),
+            DVec2::new(r + rr * 0.3, 0.0),
+            DVec2::new(r + rr * 0.4, r * 0.15),
+            DVec2::new(r + rr * 0.3, r * 0.3),
+            DVec2::new(0.0, r * 0.3),
+        ],
+        DVec3::ZERO,
+        24,
+    );
     let band = m.shape(band, stuff);
     for f in [0.18, 0.78] {
         m.stand(band, at + DVec3::Y * (h * f), 0.0);
@@ -429,7 +502,12 @@ pub fn seated_statue(s: &SeatedSpec) -> Result<BuildingModel, String> {
     let seat_front = back + (front - back) * 0.62;
     let mid = (back + seat_front) * 0.5;
     let shift = DVec3::new(0.0, top, -mid);
-    m.block(DVec3::new(-s.plinth.x * 0.5, 0.0, -pd * 0.5), DVec3::new(s.plinth.x * 0.5, top, pd * 0.5), 0.02, st);
+    m.block(
+        DVec3::new(-s.plinth.x * 0.5, 0.0, -pd * 0.5),
+        DVec3::new(s.plinth.x * 0.5, top, pd * 0.5),
+        0.02,
+        st,
+    );
 
     // the arms are as wide as the chair allows, centred under the forearms
     let aw = 0.16 * s.height;
@@ -437,24 +515,60 @@ pub fn seated_statue(s: &SeatedSpec) -> Result<BuildingModel, String> {
     let cw = inner + aw;
     let back_z = back - 0.08 * s.height;
     // seat
-    m.block(DVec3::new(-cw, top, back_z - mid), DVec3::new(cw, top + seat - 0.01, seat_front - mid), 0.03, st);
+    m.block(
+        DVec3::new(-cw, top, back_z - mid),
+        DVec3::new(cw, top + seat - 0.01, seat_front - mid),
+        0.03,
+        st,
+    );
     let arm_front = front - mid - 0.02 * s.height;
     for side in [-1.0, 1.0] {
         let (x0, x1) = (side * inner, side * cw);
-        m.block(DVec3::new(x0.min(x1), top, back_z - mid), DVec3::new(x0.max(x1), top + arm - 0.06 * s.height, arm_front), 0.04, st);
+        m.block(
+            DVec3::new(x0.min(x1), top, back_z - mid),
+            DVec3::new(x0.max(x1), top + arm - 0.06 * s.height, arm_front),
+            0.04,
+            st,
+        );
         // the rounded rest under the forearm
-        m.block(DVec3::new(x0.min(x1) - 0.01 * s.height, top + arm - 0.065 * s.height, back_z - mid), DVec3::new(x0.max(x1) + 0.01 * s.height, top + arm - 0.004, arm_front + 0.02 * s.height), 0.025 * s.height, st);
+        m.block(
+            DVec3::new(
+                x0.min(x1) - 0.01 * s.height,
+                top + arm - 0.065 * s.height,
+                back_z - mid,
+            ),
+            DVec3::new(
+                x0.max(x1) + 0.01 * s.height,
+                top + arm - 0.004,
+                arm_front + 0.02 * s.height,
+            ),
+            0.025 * s.height,
+            st,
+        );
         // fasces carved on the front of each arm
         let r = aw * 0.36;
-        fasces(&mut m, DVec3::new(side * (inner + aw * 0.5), top, arm_front + r * 0.35), r, arm - 0.07 * s.height, st);
+        fasces(
+            &mut m,
+            DVec3::new(side * (inner + aw * 0.5), top, arm_front + r * 0.35),
+            r,
+            arm - 0.07 * s.height,
+            st,
+        );
     }
     // the skirts of the frock coat, fallen open over the seat beside each thigh
     let coat = 0.035 * s.height;
     for side in [-1.0, 1.0] {
-        let (x0, x1) = (side * (tx + 0.008 * s.height - coat), side * (tx + 0.008 * s.height));
+        let (x0, x1) = (
+            side * (tx + 0.008 * s.height - coat),
+            side * (tx + 0.008 * s.height),
+        );
         m.block(
             DVec3::new(x0.min(x1), top + seat - 0.005, back - mid),
-            DVec3::new(x0.max(x1), top + ty - 0.02 * s.height, tz - mid - 0.10 * s.height),
+            DVec3::new(
+                x0.max(x1),
+                top + ty - 0.02 * s.height,
+                tz - mid - 0.10 * s.height,
+            ),
             0.4 * coat,
             st,
         );
@@ -462,7 +576,12 @@ pub fn seated_statue(s: &SeatedSpec) -> Result<BuildingModel, String> {
     // back: a tall slab to the shoulder blades
     let bh = 0.80 * s.height;
     let bt = 0.10 * s.height;
-    m.block(DVec3::new(-cw, top, back_z - mid - bt), DVec3::new(cw, top + bh, back_z - mid), 0.04, st);
+    m.block(
+        DVec3::new(-cw, top, back_z - mid - bt),
+        DVec3::new(cw, top + bh, back_z - mid),
+        0.04,
+        st,
+    );
 
     // the flag thrown over the back: over the top, down behind and out over both sides
     let mut rows = Vec::new();
@@ -474,10 +593,16 @@ pub fn seated_statue(s: &SeatedSpec) -> Result<BuildingModel, String> {
             // from just over the front lip, over the top, down the back to the seat
             if t < 0.15 {
                 let u = t / 0.15;
-                (bh - 0.05 * s.height * (1.0 - u), back_z - mid + 0.02 * s.height * (1.0 - u))
+                (
+                    bh - 0.05 * s.height * (1.0 - u),
+                    back_z - mid + 0.02 * s.height * (1.0 - u),
+                )
             } else {
                 let u = (t - 0.15) / 0.85;
-                (bh + 0.02 * s.height - u * (bh * 0.72), back_z - mid - bt - 0.02 * s.height - u * 0.05 * s.height)
+                (
+                    bh + 0.02 * s.height - u * (bh * 0.72),
+                    back_z - mid - bt - 0.02 * s.height - u * 0.05 * s.height,
+                )
             }
         })
         .collect();
@@ -504,9 +629,10 @@ pub fn seated_statue(s: &SeatedSpec) -> Result<BuildingModel, String> {
     // the figure, cut into blocks like the 28 of the statue
     let mut f = fig;
     for v in &mut f.vertices {
-        v.pos = (DVec3::from(v.pos.map(f64::from)) + shift).as_vec3().to_array();
+        v.pos = (DVec3::from(v.pos.map(f64::from)) + shift)
+            .as_vec3()
+            .to_array();
     }
     plates(&mut m, &f, s.height * 0.34, s.height * 0.045, st);
     Ok(m)
 }
-

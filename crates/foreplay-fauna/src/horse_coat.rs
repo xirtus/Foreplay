@@ -233,7 +233,7 @@ impl Skin {
     pub(crate) fn lock(&self, id: u64) -> Spot {
         let shade = 0.75 + 0.55 * dice(self.seed + 21, id);
         Spot {
-            colour: self.horse.map_or(Vec3::splat(0.1), |p| p.mane) * shade,
+            colour: self.horse.map_or(vec3(0.075, 0.040, 0.024), |p| p.mane) * shade,
             hair: 0.030 * self.size,
             rough: 0.49,
         }

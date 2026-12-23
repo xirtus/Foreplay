@@ -1,7 +1,8 @@
 //! Portraits: one animal in the light it lives in.
 //!
-//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs] [width] [rays]`
+//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|camel|camel-head|camel-side|camel-bare] [width] [rays]`
 
+mod camel;
 mod macaw;
 mod trace;
 
@@ -299,6 +300,9 @@ fn main() {
         .next()
         .map_or(24, |v| v.parse().expect("a number of rays"));
     let h = w * 3 / 4;
+    if what.starts_with("camel") {
+        return desert(&out, &what, (w, h), rays);
+    }
     if what.starts_with("macaw") {
         return parrot(&out, &what, (w, h), rays);
     }
@@ -542,6 +546,69 @@ fn parrot(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         view,
         open,
         focus: (to - eye).length() - if what == "macaw" { 40.0 } else { 20.0 },
+    };
+    let pic = scene.picture(&lens, (w, h), rays);
+    println!("{:.1} s", start.elapsed().as_secs_f32());
+    save(out, &pic, w, 0.62);
+}
+
+fn desert(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
+    let start = std::time::Instant::now();
+    let close = what == "camel-head";
+    let (cell, hairs) = match what {
+        "camel-bare" => (0.010, 0),
+        "camel-head" => (0.0026, 1_500_000),
+        _ => (0.007, 1_900_000),
+    };
+    let camel = camel::Camel::new(cell, hairs, close, &mut Rng(3));
+    println!(
+        "{} triangles, {} steps, {:.1} s",
+        camel.tris.len(),
+        camel.steps(),
+        start.elapsed().as_secs_f32()
+    );
+    let at = camel.body;
+    // Ahead is along Z; the camera stands on its left.
+    let (eye, to, view, open) = match what {
+        "camel" => (
+            at + vec3(6.6, -0.35, 5.2),
+            at + vec3(0.0, -0.45, 0.42),
+            0.40,
+            0.012,
+        ),
+        "camel-head" => (
+            camel.head + vec3(1.75, 0.06, 1.05),
+            camel.head + vec3(0.0, -0.06, -0.04),
+            0.33,
+            0.007,
+        ),
+        _ => (
+            at + vec3(9.0, -0.35, 0.45),
+            at + vec3(0.0, -0.42, 0.45),
+            0.35,
+            0.004,
+        ),
+    };
+    let sky = |d: Vec3| {
+        let up = d.y.max(0.0);
+        let blue = vec3(0.58, 0.66, 0.74).lerp(vec3(0.105, 0.235, 0.52), 1.0 - (-3.4 * up).exp());
+        let sand = vec3(0.46, 0.29, 0.16);
+        blue.lerp(sand, smooth(0.0, -0.05, d.y)) * 1.35
+    };
+    let sun = (
+        vec3(0.80, 0.40, 0.42),
+        vec3(3.6, 3.05, 2.30) * PI * 0.80,
+        0.006,
+    );
+    let matter = |k: u16, c: &Corner, _: bool, fine: f32| camel.matter(k, c, fine);
+    let scene = Scene::new(camel.tris.clone(), &matter, &sky, &sky, sun);
+    println!("{:.1} s to sort", start.elapsed().as_secs_f32());
+    let lens = Lens {
+        eye,
+        to,
+        view,
+        open,
+        focus: (to - eye).length() - if close { 0.12 } else { 0.0 },
     };
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());

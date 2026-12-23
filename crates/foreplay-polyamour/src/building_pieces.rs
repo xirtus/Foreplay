@@ -650,7 +650,8 @@ fn slab(poly: &[DVec2], thick: f64, w: &Wear, seed: u64, level: u32) -> PieceMes
         }
     } else {
         for t in triangulate_region(&[under]) {
-            m.indices.extend([t[0], t[2], t[1]].map(|i| back[i as usize]));
+            m.indices
+                .extend([t[0], t[2], t[1]].map(|i| back[i as usize]));
         }
     }
     m
@@ -705,7 +706,10 @@ fn cap_shape(wing: f64, drop: f64, thick: f64, length: f64, tag: PieceTag) -> Pi
                 .map(|(q, n)| (DVec2::new(-q.x, q.y), DVec2::new(-n.x, n.y))),
         );
         // the underside, back over the ridge
-        p.push((-DVec2::X * c * wing - DVec2::Y * s * wing, DVec2::new(s, -c)));
+        p.push((
+            -DVec2::X * c * wing - DVec2::Y * s * wing,
+            DVec2::new(s, -c),
+        ));
         p.push((DVec2::ZERO, -DVec2::Y));
         p.push((dir * wing, -nor));
         p
@@ -739,7 +743,8 @@ fn cap_shape(wing: f64, drop: f64, thick: f64, length: f64, tag: PieceTag) -> Pi
                 .collect();
             for t in triangulate_region(std::slice::from_ref(&ring)) {
                 let t = t.map(|i| end[i as usize]);
-                m.indices.extend(if y > 0.0 { [t[0], t[2], t[1]] } else { t });
+                m.indices
+                    .extend(if y > 0.0 { [t[0], t[2], t[1]] } else { t });
             }
         }
         m

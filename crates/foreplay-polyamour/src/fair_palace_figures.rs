@@ -54,11 +54,18 @@ fn normals(m: &mut PieceMesh) {
     for t in m.indices.chunks_exact(3) {
         let f = (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0]));
         for &i in t {
-            *sum.entry(key(m.vertices[i as usize].pos)).or_insert(DVec3::ZERO) += f;
+            *sum.entry(key(m.vertices[i as usize].pos))
+                .or_insert(DVec3::ZERO) += f;
         }
     }
     for v in &mut m.vertices {
-        v.normal = sum.get(&key(v.pos)).copied().unwrap_or(DVec3::Y).normalize_or(DVec3::Y).as_vec3().to_array();
+        v.normal = sum
+            .get(&key(v.pos))
+            .copied()
+            .unwrap_or(DVec3::Y)
+            .normalize_or(DVec3::Y)
+            .as_vec3()
+            .to_array();
     }
 }
 
@@ -76,7 +83,18 @@ fn coarse(m: &PieceMesh, cell: f64) -> PieceMesh {
         e.3 += 1.0;
         to.push(e.0);
     }
-    let mut out = PieceMesh { vertices: vec![PieceVertex { pos: [0.0; 3], normal: [0.0, 1.0, 0.0], uv: [0.0; 2], edge: 0.0 }; id.len()], indices: vec![] };
+    let mut out = PieceMesh {
+        vertices: vec![
+            PieceVertex {
+                pos: [0.0; 3],
+                normal: [0.0, 1.0, 0.0],
+                uv: [0.0; 2],
+                edge: 0.0
+            };
+            id.len()
+        ],
+        indices: vec![],
+    };
     for (i, p, n, k) in id.into_values() {
         let v = &mut out.vertices[i as usize];
         v.pos = (p / k).as_vec3().to_array();
@@ -93,8 +111,29 @@ fn coarse(m: &PieceMesh, cell: f64) -> PieceMesh {
 
 /// Levels of detail of a figure about `h` high.
 pub fn figure_lods(m: PieceMesh, h: f64) -> Vec<PieceLod> {
-    let (a, b, c) = (coarse(&m, h / 130.0), coarse(&m, h / 55.0), coarse(&m, h / 20.0));
-    vec![PieceLod { mesh: m, min_px: 420.0 }, PieceLod { mesh: a, min_px: 130.0 }, PieceLod { mesh: b, min_px: 40.0 }, PieceLod { mesh: c, min_px: 0.0 }]
+    let (a, b, c) = (
+        coarse(&m, h / 130.0),
+        coarse(&m, h / 55.0),
+        coarse(&m, h / 20.0),
+    );
+    vec![
+        PieceLod {
+            mesh: m,
+            min_px: 420.0,
+        },
+        PieceLod {
+            mesh: a,
+            min_px: 130.0,
+        },
+        PieceLod {
+            mesh: b,
+            min_px: 40.0,
+        },
+        PieceLod {
+            mesh: c,
+            min_px: 0.0,
+        },
+    ]
 }
 
 fn wave(x: f64, seed: f64) -> f64 {
@@ -106,7 +145,12 @@ fn wave(x: f64, seed: f64) -> f64 {
 }
 
 /// A person in a pose, standing height 1, soles near Y = 0, facing +Z, with her cloth and hair.
-fn figure(recipe: &PersonRecipe, pose: &PoseSpec, hair: Hair, dress: Option<Dress>) -> Result<PieceMesh, String> {
+fn figure(
+    recipe: &PersonRecipe,
+    pose: &PoseSpec,
+    hair: Hair,
+    dress: Option<Dress>,
+) -> Result<PieceMesh, String> {
     let person = Person::new(recipe).map_err(|e| format!("{e:?}"))?;
     let rest = person.rest_skin();
     let posed = person.pose(pose).map_err(|e| format!("{e:?}"))?;
@@ -121,7 +165,12 @@ fn figure(recipe: &PersonRecipe, pose: &PoseSpec, hair: Hair, dress: Option<Dres
     let at = |v: [f32; 3]| (p3(v) - DVec3::Y * lo.y) / tall;
     let mut out = PieceMesh::default();
     for i in 0..mesh.positions.len() {
-        out.vertices.push(PieceVertex { pos: at(mesh.positions[i]).as_vec3().to_array(), normal: mesh.normals[i], uv: mesh.uvs[i], edge: 0.0 });
+        out.vertices.push(PieceVertex {
+            pos: at(mesh.positions[i]).as_vec3().to_array(),
+            normal: mesh.normals[i],
+            uv: mesh.uvs[i],
+            edge: 0.0,
+        });
     }
     let r = |i: usize| at(rest[i]);
     // legs and feet are under the cloth
@@ -130,7 +179,13 @@ fn figure(recipe: &PersonRecipe, pose: &PoseSpec, hair: Hair, dress: Option<Dres
         let q = r(mesh.source[i as usize] as usize);
         arm(q) || dress.is_none_or(|d| q.y > d.top[0].min(d.top[1]) - 0.05)
     };
-    out.indices = mesh.indices.chunks_exact(3).filter(|t| t.iter().any(|&i| shown(i))).flatten().copied().collect();
+    out.indices = mesh
+        .indices
+        .chunks_exact(3)
+        .filter(|t| t.iter().any(|&i| shown(i)))
+        .flatten()
+        .copied()
+        .collect();
 
     // hair over the crown, by moving the skin of the skull; the knot sits high on the back of it
     let (mut head, mut knot) = ((DVec3::ZERO, 0.0f64), (DVec3::ZERO, 0.0f64));
@@ -153,7 +208,11 @@ fn figure(recipe: &PersonRecipe, pose: &PoseSpec, hair: Hair, dress: Option<Dres
         }
     }
     let head = head.0 / head.1.max(1.0);
-    let knot = if knot.1 > 0.0 { knot.0 / knot.1 } else { head + DVec3::Y * 0.05 };
+    let knot = if knot.1 > 0.0 {
+        knot.0 / knot.1
+    } else {
+        head + DVec3::Y * 0.05
+    };
     for (i, v) in out.vertices.iter_mut().enumerate() {
         let q = r(mesh.source[i] as usize);
         if q.x.abs() < 0.08 && q.y > 0.87 {
@@ -166,10 +225,21 @@ fn figure(recipe: &PersonRecipe, pose: &PoseSpec, hair: Hair, dress: Option<Dres
             let a = q.x.atan2(q.z - (z0 + z1) * 0.5);
             let lock = match hair {
                 // plaits laid round the head, one above the other
-                Hair::Knot => 0.0120 * ((q.y * 330.0).sin().abs() * (0.65 + 0.35 * (a * 16.0 + (q.y * 330.0 / PI).floor() * 1.7).sin().abs())),
-                Hair::Curls => 0.0130 * ((a * 10.0 + 1.5 * (q.y * 190.0).sin()).sin() * (q.y * 330.0 + 1.3 * (a * 7.0).cos()).sin()).abs(),
+                Hair::Knot => {
+                    0.0120
+                        * ((q.y * 330.0).sin().abs()
+                            * (0.65
+                                + 0.35 * (a * 16.0 + (q.y * 330.0 / PI).floor() * 1.7).sin().abs()))
+                }
+                Hair::Curls => {
+                    0.0130
+                        * ((a * 10.0 + 1.5 * (q.y * 190.0).sin()).sin()
+                            * (q.y * 330.0 + 1.3 * (a * 7.0).cos()).sin())
+                        .abs()
+                }
             };
-            let p = DVec3::from(v.pos.map(f64::from)) + DVec3::from(v.normal.map(f64::from)) * full * (0.007 + lock);
+            let p = DVec3::from(v.pos.map(f64::from))
+                + DVec3::from(v.normal.map(f64::from)) * full * (0.007 + lock);
             v.pos = p.as_vec3().to_array();
         }
     }
@@ -179,16 +249,29 @@ fn figure(recipe: &PersonRecipe, pose: &PoseSpec, hair: Hair, dress: Option<Dres
         let up = (knot - head).normalize_or(DVec3::Y);
         let x = up.cross(DVec3::Z).normalize_or(DVec3::X);
         let t = DMat3::from_cols(x, up, x.cross(up));
-        for (k, (r, y)) in [(0.029, 0.004), (0.021, 0.016), (0.011, 0.026)].into_iter().enumerate() {
+        for (k, (r, y)) in [(0.029, 0.004), (0.021, 0.016), (0.011, 0.026)]
+            .into_iter()
+            .enumerate()
+        {
             let n = 15 - 4 * k;
             for i in 0..n {
                 let a = TAU * i as f64 / n as f64;
                 let b = ball(DVec3::ZERO, v3(0.0095, 0.0080, 0.0068), 6);
                 let q = DMat3::from_rotation_y(a) * DMat3::from_rotation_z(0.6);
-                join(&mut out, &turned_by(b, t * q, knot + t * v3(a.sin() * r, y, a.cos() * r)));
+                join(
+                    &mut out,
+                    &turned_by(b, t * q, knot + t * v3(a.sin() * r, y, a.cos() * r)),
+                );
             }
         }
-        join(&mut out, &turned_by(ball(DVec3::ZERO, v3(0.026, 0.022, 0.026), 9), t, knot + up * 0.006));
+        join(
+            &mut out,
+            &turned_by(
+                ball(DVec3::ZERO, v3(0.026, 0.022, 0.026), 9),
+                t,
+                knot + up * 0.006,
+            ),
+        );
     }
     let Some(d) = dress else {
         return Ok(out);
@@ -198,7 +281,11 @@ fn figure(recipe: &PersonRecipe, pose: &PoseSpec, hair: Hair, dress: Option<Dres
     let (na, nr) = (220usize, 150usize);
     let top = d.top[0].max(d.top[1]);
     let dy = (top - d.hem) / (nr - 1) as f64;
-    let under: Vec<DVec3> = (0..posed.len()).filter(|&i| !arm(r(i))).map(|i| at(posed[i])).filter(|p| p.y > d.hem - 0.01 && p.y < top + 0.01).collect();
+    let under: Vec<DVec3> = (0..posed.len())
+        .filter(|&i| !arm(r(i)))
+        .map(|i| at(posed[i]))
+        .filter(|p| p.y > d.hem - 0.01 && p.y < top + 0.01)
+        .collect();
     // middle of the body at every height
     let mut mid = vec![(DVec2::MAX, DVec2::MIN); nr];
     for p in &under {
@@ -208,8 +295,21 @@ fn figure(recipe: &PersonRecipe, pose: &PoseSpec, hair: Hair, dress: Option<Dres
             m.1 = m.1.max(v2(p.x, p.z));
         }
     }
-    let mut c: Vec<DVec2> = mid.iter().map(|m| if m.0.x < 9.0 { (m.0 + m.1) * 0.5 } else { DVec2::NAN }).collect();
-    let first = c.iter().find(|c| c.is_finite()).copied().unwrap_or(DVec2::ZERO);
+    let mut c: Vec<DVec2> = mid
+        .iter()
+        .map(|m| {
+            if m.0.x < 9.0 {
+                (m.0 + m.1) * 0.5
+            } else {
+                DVec2::NAN
+            }
+        })
+        .collect();
+    let first = c
+        .iter()
+        .find(|c| c.is_finite())
+        .copied()
+        .unwrap_or(DVec2::ZERO);
     let mut last = first;
     for q in &mut c {
         if q.is_finite() { last = *q } else { *q = last }
@@ -285,14 +385,26 @@ fn figure(recipe: &PersonRecipe, pose: &PoseSpec, hair: Hair, dress: Option<Dres
                     }
                     let mut out = 0.013 * d.folds * (t * 1.6).min(1.0).powf(0.7) * (f / 1.9 - 0.35);
                     // hanging swags across the seat and the front, deepest in the middle
-                    let x = if ang.cos() < 0.0 { ang - PI } else if ang > PI { ang - TAU } else { ang };
+                    let x = if ang.cos() < 0.0 {
+                        ang - PI
+                    } else if ang > PI {
+                        ang - TAU
+                    } else {
+                        ang
+                    };
                     let u = (y - d.hem) / (edge - d.hem);
-                    let sw = (y * 21.0 - 0.9 * x * x + 1.3 * wave(x * 1.5, 9.0) + 0.6 * x).rem_euclid(1.0);
-                    out += 0.0045 * d.folds * (1.0 - x.abs() / 1.6).clamp(0.0, 1.0).sqrt() * (-((u - 0.66) / 0.24).powi(2)).exp() * (sw.powf(0.6) * (1.0 - sw).powf(0.35) * 2.0 - 0.5);
+                    let sw = (y * 21.0 - 0.9 * x * x + 1.3 * wave(x * 1.5, 9.0) + 0.6 * x)
+                        .rem_euclid(1.0);
+                    out += 0.0045
+                        * d.folds
+                        * (1.0 - x.abs() / 1.6).clamp(0.0, 1.0).sqrt()
+                        * (-((u - 0.66) / 0.24).powi(2)).exp()
+                        * (sw.powf(0.6) * (1.0 - sw).powf(0.35) * 2.0 - 0.5);
                     // rolled edge at the top
                     let roll = (edge - y) / 0.030;
                     if roll < 1.0 {
-                        out += 0.011 * (1.0 - (2.0 * roll - 1.0).powi(2)).max(0.0).sqrt() + 0.0010 * (ang * 9.0 + y * 90.0).sin();
+                        out += 0.011 * (1.0 - (2.0 * roll - 1.0).powi(2)).max(0.0).sqrt()
+                            + 0.0010 * (ang * 9.0 + y * 90.0).sin();
                     }
                     let mut q = rad[row][a] + out;
                     if i == nr - 1 {
@@ -318,15 +430,23 @@ fn figure(recipe: &PersonRecipe, pose: &PoseSpec, hair: Hair, dress: Option<Dres
     if d.tied {
         // the end of the cloth spreads out below the knot
         let o = v3(c[0].x, d.hem, c[0].y);
-        join(&mut out, &ball(o + DVec3::Y * 0.008, v3(0.040, 0.016, 0.036), 9));
+        join(
+            &mut out,
+            &ball(o + DVec3::Y * 0.008, v3(0.040, 0.016, 0.036), 9),
+        );
         let rows: Vec<Vec<DVec3>> = (0..=12)
             .map(|i| {
                 let t = f64::from(i) / 12.0;
                 (0..96)
                     .map(|a| {
                         let g = TAU * f64::from(a) / 96.0;
-                        let r = (0.026 + 0.042 * t.powf(1.3)) * (1.0 + (0.10 + 0.16 * t) * (g * 11.0).sin());
-                        o + v3(g.sin() * r * 1.25, -0.115 * t * (1.0 + 0.10 * (g * 11.0).sin()), g.cos() * r * 0.8)
+                        let r = (0.026 + 0.042 * t.powf(1.3))
+                            * (1.0 + (0.10 + 0.16 * t) * (g * 11.0).sin());
+                        o + v3(
+                            g.sin() * r * 1.25,
+                            -0.115 * t * (1.0 + 0.10 * (g * 11.0).sin()),
+                            g.cos() * r * 0.8,
+                        )
                     })
                     .collect()
             })
@@ -356,7 +476,8 @@ fn cascade(a: DVec3, b: DVec3, n: DVec3, w: f64) -> PieceMesh {
             let mut ring: Vec<DVec3> = (0..=12)
                 .map(|j| {
                     let u = -1.0 + 2.0 * f64::from(j) / 12.0;
-                    p + side * u * half + n * deep * (0.55 + 0.45 * (u * 8.0 + s * 2.0).cos()) * (1.0 - 0.5 * u * u)
+                    p + side * u * half
+                        + n * deep * (0.55 + 0.45 * (u * 8.0 + s * 2.0).cos()) * (1.0 - 0.5 * u * u)
                 })
                 .collect();
             ring.push(p + side * half * 0.95 - n * 0.02);
@@ -392,8 +513,22 @@ pub fn maiden() -> Result<PieceMesh, String> {
     p.rotate("thoracic_4", X, 9.0);
     p.rotate("cervical_5", X, 18.0);
     p.rotate("skull", X, 14.0);
-    let r = PersonRecipe { body_fat: 0.24, muscle: 1.15, ..PersonRecipe::woman(12, 1.70, 64.0) };
-    let mut m = figure(&r, &p, Hair::Knot, Some(Dress { top: [0.60, 0.575], hem: 0.115, folds: 1.7, tied: true }))?;
+    let r = PersonRecipe {
+        body_fat: 0.24,
+        muscle: 1.15,
+        ..PersonRecipe::woman(12, 1.70, 64.0)
+    };
+    let mut m = figure(
+        &r,
+        &p,
+        Hair::Knot,
+        Some(Dress {
+            top: [0.60, 0.575],
+            hem: 0.115,
+            folds: 1.7,
+            tied: true,
+        }),
+    )?;
     // the ends of her cloth fall down both faces beside her
     for s in [-1.0, 1.0] {
         let f = std::f64::consts::FRAC_1_SQRT_2;
@@ -425,12 +560,42 @@ pub fn niche_man() -> Result<PieceMesh, String> {
     p.rotate("skull", X, -5.0);
     p.rotate_side("femur", Right, X, -8.0);
     p.rotate_side("tibia", Right, X, 14.0);
-    let r = PersonRecipe { body_fat: 0.11, muscle: 1.7, ..PersonRecipe::man(31, 1.85, 92.0) };
-    let mut m = figure(&r, &p, Hair::Curls, Some(Dress { top: [0.555, 0.585], hem: 0.01, folds: 1.3, tied: false }))?;
+    let r = PersonRecipe {
+        body_fat: 0.11,
+        muscle: 1.7,
+        ..PersonRecipe::man(31, 1.85, 92.0)
+    };
+    let mut m = figure(
+        &r,
+        &p,
+        Hair::Curls,
+        Some(Dress {
+            top: [0.555, 0.585],
+            hem: 0.01,
+            folds: 1.3,
+            tied: false,
+        }),
+    )?;
     // the cloth behind him hangs from both forearms to the ground
     for s in [-1.0, 1.0] {
-        join(&mut m, &cascade(v3(s * 0.21, 0.80, -0.02), v3(s * 0.19, 0.03, -0.03), DVec3::Z, 0.12));
-        join(&mut m, &cascade(v3(s * 0.145, 0.78, -0.07), v3(s * 0.15, 0.03, -0.06), DVec3::Z, 0.13));
+        join(
+            &mut m,
+            &cascade(
+                v3(s * 0.21, 0.80, -0.02),
+                v3(s * 0.19, 0.03, -0.03),
+                DVec3::Z,
+                0.12,
+            ),
+        );
+        join(
+            &mut m,
+            &cascade(
+                v3(s * 0.145, 0.78, -0.07),
+                v3(s * 0.15, 0.03, -0.06),
+                DVec3::Z,
+                0.13,
+            ),
+        );
     }
     Ok(m)
 }
@@ -445,8 +610,21 @@ pub fn capital_woman() -> Result<PieceMesh, String> {
         curl_hand(&mut p, s, 0.4);
     }
     p.rotate("skull", X, 6.0);
-    let r = PersonRecipe { body_fat: 0.25, ..PersonRecipe::woman(7, 1.70, 63.0) };
-    figure(&r, &p, Hair::Knot, Some(Dress { top: [0.80, 0.80], hem: 0.02, folds: 0.8, tied: false }))
+    let r = PersonRecipe {
+        body_fat: 0.25,
+        ..PersonRecipe::woman(7, 1.70, 63.0)
+    };
+    figure(
+        &r,
+        &p,
+        Hair::Knot,
+        Some(Dress {
+            top: [0.80, 0.80],
+            hem: 0.02,
+            folds: 0.8,
+            tied: false,
+        }),
+    )
 }
 
 /// The winged woman on the inner columns with a horn of plenty at each side ("Priestess of
@@ -462,27 +640,70 @@ pub fn priestess() -> Result<PieceMesh, String> {
         curl_hand(&mut p, s, 0.6);
     }
     p.rotate("skull", X, 8.0);
-    let r = PersonRecipe { body_fat: 0.24, ..PersonRecipe::woman(19, 1.72, 63.0) };
-    let mut m = figure(&r, &p, Hair::Knot, Some(Dress { top: [0.815, 0.815], hem: 0.0, folds: 1.5, tied: false }))?;
+    let r = PersonRecipe {
+        body_fat: 0.24,
+        ..PersonRecipe::woman(19, 1.72, 63.0)
+    };
+    let mut m = figure(
+        &r,
+        &p,
+        Hair::Knot,
+        Some(Dress {
+            top: [0.815, 0.815],
+            hem: 0.0,
+            folds: 1.5,
+            tied: false,
+        }),
+    )?;
     for s in [-1.0, 1.0] {
         // horn: narrow end at the feet, mouth with fruit at the shoulder
-        let path: Vec<DVec3> = (0..=20).map(|i| {
-            let t = f64::from(i) / 20.0;
-            v3(s * (0.13 + 0.12 * t + 0.03 * (PI * t).sin()), 0.16 + 0.56 * t, 0.11 - 0.02 * (PI * t).sin())
-        }).collect();
-        join(&mut m, &crate::fair_palace_ornament::taper(&path, 0.012, 0.055, 14));
+        let path: Vec<DVec3> = (0..=20)
+            .map(|i| {
+                let t = f64::from(i) / 20.0;
+                v3(
+                    s * (0.13 + 0.12 * t + 0.03 * (PI * t).sin()),
+                    0.16 + 0.56 * t,
+                    0.11 - 0.02 * (PI * t).sin(),
+                )
+            })
+            .collect();
+        join(
+            &mut m,
+            &crate::fair_palace_ornament::taper(&path, 0.012, 0.055, 14),
+        );
         for i in 0..14 {
             let a = f64::from(i) * 2.4;
             let q = 0.045 * (f64::from(i) / 14.0).sqrt();
-            join(&mut m, &ball(v3(s * 0.25 + q * a.cos(), 0.735 + 0.03 * (1.0 - q / 0.045), 0.11 + q * a.sin()), DVec3::splat(0.021), 6));
+            join(
+                &mut m,
+                &ball(
+                    v3(
+                        s * 0.25 + q * a.cos(),
+                        0.735 + 0.03 * (1.0 - q / 0.045),
+                        0.11 + q * a.sin(),
+                    ),
+                    DVec3::splat(0.021),
+                    6,
+                ),
+            );
         }
         // folded wings behind her: three ranks of feathers
-        for (rank, (n, len, w)) in [(9, 0.62, 0.050), (8, 0.36, 0.046), (7, 0.18, 0.042)].into_iter().enumerate() {
+        for (rank, (n, len, w)) in [(9, 0.62, 0.050), (8, 0.36, 0.046), (7, 0.18, 0.042)]
+            .into_iter()
+            .enumerate()
+        {
             for i in 0..n {
                 let t = f64::from(i) / f64::from(n - 1);
                 let f = tongue(w, len * (1.0 - 0.25 * t), 0.01, 0.010, 0.0, 1);
-                let at = v3(s * (0.05 + 0.21 * t), 0.86 + 0.09 * (PI * t * 0.8).sin(), -0.075 + 0.018 * rank as f64 - 0.02 * t);
-                join(&mut m, &turned_by(f, DMat3::from_rotation_z(PI + s * (0.03 + 0.20 * t)), at));
+                let at = v3(
+                    s * (0.05 + 0.21 * t),
+                    0.86 + 0.09 * (PI * t * 0.8).sin(),
+                    -0.075 + 0.018 * rank as f64 - 0.02 * t,
+                );
+                join(
+                    &mut m,
+                    &turned_by(f, DMat3::from_rotation_z(PI + s * (0.03 + 0.20 * t)), at),
+                );
             }
         }
     }
@@ -492,7 +713,18 @@ pub fn priestess() -> Result<PieceMesh, String> {
 /// Figures of the reliefs of the attic, standing or striding, height 1; to be flattened against
 /// the panel.
 pub fn relief_figures() -> Result<Vec<PieceMesh>, String> {
-    let man = |seed, pose: &PoseSpec| figure(&PersonRecipe { body_fat: 0.11, muscle: 1.6, ..PersonRecipe::man(seed, 1.84, 88.0) }, pose, Hair::Curls, None);
+    let man = |seed, pose: &PoseSpec| {
+        figure(
+            &PersonRecipe {
+                body_fat: 0.11,
+                muscle: 1.6,
+                ..PersonRecipe::man(seed, 1.84, 88.0)
+            },
+            pose,
+            Hair::Curls,
+            None,
+        )
+    };
     let mut all = vec![];
     // the woman in the middle, upright, one hand raised
     let mut p = PoseSpec::rest();
@@ -502,7 +734,20 @@ pub fn relief_figures() -> Result<Vec<PieceMesh>, String> {
         p.rotate_side(b, Left, Z, 22.0);
         p.rotate_side(b, Right, Y, -40.0);
     }
-    all.push(figure(&PersonRecipe { body_fat: 0.24, ..PersonRecipe::woman(3, 1.72, 63.0) }, &p, Hair::Knot, Some(Dress { top: [0.81, 0.81], hem: 0.0, folds: 1.5, tied: false }))?);
+    all.push(figure(
+        &PersonRecipe {
+            body_fat: 0.24,
+            ..PersonRecipe::woman(3, 1.72, 63.0)
+        },
+        &p,
+        Hair::Knot,
+        Some(Dress {
+            top: [0.81, 0.81],
+            hem: 0.0,
+            folds: 1.5,
+            tied: false,
+        }),
+    )?);
     // a long stride with the weight on the front leg, arm thrust forward: seen from the side
     let mut p = PoseSpec::rest();
     p.rotate_side("femur", Left, X, -62.0);

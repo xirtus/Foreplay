@@ -17,9 +17,9 @@
 use crate::building_model::{BuildingModel, Storey, Stuff};
 use crate::building_pieces::PieceMesh;
 use crate::building_trim::soft_box;
-use crate::handmade_kit::{log, noise2, rug, stone, v2, v3, vessel, Rng};
-use crate::landmark_set::{built, Landmark};
-use crate::moorish_arch::{merlon, opening, pierced, MoorishHead};
+use crate::handmade_kit::{Rng, log, noise2, rug, stone, v2, v3, vessel};
+use crate::landmark_set::{Landmark, built};
+use crate::moorish_arch::{MoorishHead, merlon, opening, pierced};
 use bevy_math::{DMat3, DVec2, DVec3};
 
 /// Measures of the house, in metres.

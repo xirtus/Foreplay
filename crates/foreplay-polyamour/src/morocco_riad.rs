@@ -23,12 +23,12 @@
 use crate::building_model::{BuildingModel, Storey, Stuff};
 use crate::building_trim::soft_box;
 use crate::classical::turned;
-use crate::handmade_kit::{carpet_tint, cord, cushion, noise2, rug, slab, v2, v3, vessel, Rng};
-use crate::landmark_set::{built, Landmark};
+use crate::handmade_kit::{Rng, carpet_tint, cord, cushion, noise2, rug, slab, v2, v3, vessel};
+use crate::landmark_set::{Landmark, built};
 use crate::moorish_arch::{
-    arch_band, arch_band_solid, merlon, muqarnas_cornice, opening, pierced, MoorishHead,
+    MoorishHead, arch_band, arch_band_solid, merlon, muqarnas_cornice, opening, pierced,
 };
-use crate::wall_layup::{whole, Core, Layup, Skin, Wall};
+use crate::wall_layup::{Core, Layup, Skin, Wall, whole};
 use bevy_math::{DMat3, DVec2, DVec3};
 use std::f64::consts::{PI, TAU};
 
@@ -396,7 +396,7 @@ fn walls(m: &mut BuildingModel, rng: &mut Rng, s: &RiadSpec, lv: &Levels) {
 fn court(m: &mut BuildingModel, rng: &mut Rng, s: &RiadSpec, lv: &Levels) {
     let c = s.court * 0.5;
     let fr = (s.court * 0.13).clamp(0.6, 1.4); // fountain basin radius
-                                               // floor tiles: dished a little to the fountain, which takes the rain
+    // floor tiles: dished a little to the fountain, which takes the rain
     let tile = 0.25;
     let n = (s.court / tile).round() as i32;
     let step = s.court / n as f64;
@@ -439,7 +439,7 @@ fn court(m: &mut BuildingModel, rng: &mut Rng, s: &RiadSpec, lv: &Levels) {
     for k in 0..4 {
         let sd = Side::of(k);
         let face = c - 0.004; // court face of the wall, a hair proud
-                              // ----- zellij dado on the court face: two panels either side of the doorway
+        // ----- zellij dado on the court face: two panels either side of the doorway
         let dado = 1.35;
         for (u0, u1) in [
             (-c + pier, -s.door * 0.5 - 0.14),
@@ -1881,14 +1881,23 @@ pub const SET: &[Landmark] = &[Landmark {
     place: "Fes el-Bali, Morocco",
     year: 1700,
     style: "Moroccan courtyard house",
-    build: || built(fes_riad(&RiadSpec { near: true, ..RiadSpec::default() })),
+    build: || {
+        built(fes_riad(&RiadSpec {
+            near: true,
+            ..RiadSpec::default()
+        }))
+    },
 }];
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn near_riad_can_be_demolished() {
-        let m = super::fes_riad(&super::RiadSpec { near: true, ..super::RiadSpec::default() }).unwrap();
+        let m = super::fes_riad(&super::RiadSpec {
+            near: true,
+            ..super::RiadSpec::default()
+        })
+        .unwrap();
         crate::demolish::demolishable(&m).unwrap();
     }
 

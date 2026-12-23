@@ -231,6 +231,8 @@ impl<'a> Scene<'a> {
             if n.dot(d) > -0.02 {
                 n = (n - d * (n.dot(d) + 0.02)).normalize();
             }
+            // Rough things do not turn to mirrors at their edges.
+            let edge = (1.0 - m.rough - m.gloss).max(0.0);
             let off = 1e-4 * (1.0 + p.length() * 0.01);
             let (side, up) = basis(self.sun);
             let j = rng.disc() * self.sun_size;
@@ -241,7 +243,7 @@ impl<'a> Scene<'a> {
                 let (nh, nv) = (n.dot(half).max(0.0), (-n.dot(d)).max(0.02));
                 let a2 = m.rough.powi(4).max(1e-5);
                 let k = nh * nh * (a2 - 1.0) + 1.0;
-                let fresnel = m.gloss + (1.0 - m.gloss) * (1.0 - half.dot(sun)).max(0.0).powi(5);
+                let fresnel = m.gloss + edge * (1.0 - half.dot(sun)).max(0.0).powi(5);
                 let g = m.rough * m.rough * 0.5;
                 let vis = 0.25 / ((facing * (1.0 - g) + g) * (nv * (1.0 - g) + g));
                 let shine = a2 / (PI * k * k) * vis * fresnel;
@@ -256,7 +258,7 @@ impl<'a> Scene<'a> {
                 sum += left * lit * self.sunlight * self.sunny(p + out * off, sun);
             }
             // On to the next: a gleam, through, or back.
-            let fresnel = m.gloss + (1.0 - m.gloss) * (1.0 + n.dot(d)).clamp(0.0, 1.0).powi(5);
+            let fresnel = m.gloss + edge * (1.0 + n.dot(d)).clamp(0.0, 1.0).powi(5);
             let shiny = (fresnel * (1.0 - 0.6 * m.rough)).clamp(0.02, 0.9);
             let roll = rng.next();
             let (side, up) = basis(n);

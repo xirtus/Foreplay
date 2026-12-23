@@ -15,7 +15,9 @@
 
 use crate::building_model::{BuildingModel, Storey, Stuff};
 use crate::building_openings::OpeningHead;
-use crate::building_trim::{TrimPart, cornice_profile, join, panel_door, plate, scroll_bracket, soft_box};
+use crate::building_trim::{
+    TrimPart, cornice_profile, join, panel_door, plate, scroll_bracket, soft_box,
+};
 use crate::city_street::*;
 use crate::classical::{ClassicalError, check_count, check_size, quarter};
 use crate::classical_run::modillion;
@@ -83,7 +85,12 @@ impl HaussmannSpec {
         check_size("bay", self.bay, 2.0, 4.0)?;
         check_size("depth", self.depth, 8.0, 30.0)?;
         for (i, h) in self.storeys.iter().enumerate() {
-            check_size(["ground", "entresol", "second", "third", "fourth", "fifth"][i], *h, 2.3, 5.5)?;
+            check_size(
+                ["ground", "entresol", "second", "third", "fourth", "fifth"][i],
+                *h,
+                2.3,
+                5.5,
+            )?;
         }
         if let Some(d) = self.door {
             check_count("door", d + 1, 1, self.bays)?;
@@ -112,11 +119,25 @@ impl HaussmannSpec {
 fn roof_line(s: &HaussmannSpec, p: &HaussmannPlan) -> Vec<DVec2> {
     let z0 = -0.25;
     let z1 = z0 - BRISIS_RISE / (BRISIS * 2.0);
-    vec![v2(z0, p.eaves), v2(z1, p.break_line), v2(-s.depth * 0.5, p.ridge)]
+    vec![
+        v2(z0, p.eaves),
+        v2(z1, p.break_line),
+        v2(-s.depth * 0.5, p.ridge),
+    ]
 }
 
 /// One dormer standing on the steep slope at `x`, its sill `sill` above the eaves line.
-fn dormer(m: &mut BuildingModel, s: &HaussmannSpec, p: &HaussmannPlan, x: f64, w: f64, h: f64, sill: f64, kit: &Kit, head: Hood) -> f64 {
+fn dormer(
+    m: &mut BuildingModel,
+    s: &HaussmannSpec,
+    p: &HaussmannPlan,
+    x: f64,
+    w: f64,
+    h: f64,
+    sill: f64,
+    kit: &Kit,
+    head: Hood,
+) -> f64 {
     let st = s.stuff;
     let y = p.eaves + sill;
     // front face of the dormer, a little in front of the slope where the sill meets it
@@ -125,9 +146,26 @@ fn dormer(m: &mut BuildingModel, s: &HaussmannSpec, p: &HaussmannPlan, x: f64, w
     // stone cheeks and lintel round the window, with a pediment
     let sr = 0.13;
     let mut body = soft_box(v3(-w * 0.5 - sr, -0.18, -0.9), v3(-w * 0.5, h, 0.0), 0.01);
-    join(&mut body, &soft_box(v3(w * 0.5, -0.18, -0.9), v3(w * 0.5 + sr, h, 0.0), 0.01));
-    join(&mut body, &soft_box(v3(-w * 0.5 - sr, h, -0.9), v3(w * 0.5 + sr, h + 0.22, 0.02), 0.01));
-    join(&mut body, &soft_box(v3(-w * 0.5 - sr - 0.04, -0.24, -0.6), v3(w * 0.5 + sr + 0.04, -0.06, 0.06), 0.01));
+    join(
+        &mut body,
+        &soft_box(v3(w * 0.5, -0.18, -0.9), v3(w * 0.5 + sr, h, 0.0), 0.01),
+    );
+    join(
+        &mut body,
+        &soft_box(
+            v3(-w * 0.5 - sr, h, -0.9),
+            v3(w * 0.5 + sr, h + 0.22, 0.02),
+            0.01,
+        ),
+    );
+    join(
+        &mut body,
+        &soft_box(
+            v3(-w * 0.5 - sr - 0.04, -0.24, -0.6),
+            v3(w * 0.5 + sr + 0.04, -0.06, 0.06),
+            0.01,
+        ),
+    );
     let id = m.shape(body, st);
     m.bears = true;
     m.stand(id, v3(x, y, zf), 0.0);
@@ -137,9 +175,18 @@ fn dormer(m: &mut BuildingModel, s: &HaussmannSpec, p: &HaussmannPlan, x: f64, w
     kit.put(m, v3(x, y, zf - 0.04));
     // zinc roof of the dormer running back into the slope
     let back = 1.6;
-    let roof = soft_box(v3(-w * 0.5 - sr - 0.05, 0.0, -back), v3(w * 0.5 + sr + 0.05, 0.05, 0.0), 0.004);
+    let roof = soft_box(
+        v3(-w * 0.5 - sr - 0.05, 0.0, -back),
+        v3(w * 0.5 + sr + 0.05, 0.05, 0.0),
+        0.004,
+    );
     let r = m.shape(roof, Stuff::Zinc);
-    m.place(r, v3(x, y + h + 0.42, zf - 0.08), DMat3::from_rotation_x(-0.08), DVec3::ONE);
+    m.place(
+        r,
+        v3(x, y + h + 0.42, zf - 0.08),
+        DMat3::from_rotation_x(-0.08),
+        DVec3::ONE,
+    );
     m.bears = b;
     y + h + 0.5
 }
@@ -150,31 +197,65 @@ pub fn haussmann(s: &HaussmannSpec) -> Result<BuildingModel, ClassicalError> {
     let p = s.plan();
     let st = s.stuff;
     let mut dice = Dice(s.seed.wrapping_mul(2_654_435_761) ^ 0x5bd1);
-    let mut m = BuildingModel { bears: true, tint: dice.next() as f32, ..Default::default() };
+    let mut m = BuildingModel {
+        bears: true,
+        tint: dice.next() as f32,
+        ..Default::default()
+    };
     let mut blocks = Blocks::default();
     let (w, bay) = (p.width, s.bay);
     let f = p.floors;
     let xs: Vec<f64> = (0..s.bays).map(|i| bay * (f64::from(i) + 0.5)).collect();
-    let face = Face::Flat { origin: DVec3::ZERO, out: DVec3::Z };
+    let face = Face::Flat {
+        origin: DVec3::ZERO,
+        out: DVec3::Z,
+    };
     let win_w = (bay * 0.45).clamp(1.05, 1.45);
 
     // ---- ground floor and entresol: deep-jointed stone round shops, the carriage door ----
     let mut holes = Vec::new();
     for (i, &x) in xs.iter().enumerate() {
         if s.door == Some(i as u32) {
-            holes.push(Hole { u: [x - 1.32, x + 1.32], y: [0.0, f[2] - 0.75] });
+            holes.push(Hole {
+                u: [x - 1.32, x + 1.32],
+                y: [0.0, f[2] - 0.75],
+            });
         } else {
-            holes.push(Hole { u: [x - bay * 0.36, x + bay * 0.36], y: [0.0, f[1] - 0.42] });
-            holes.push(Hole { u: [x - win_w * 0.5, x + win_w * 0.5], y: [f[1] + 0.32, f[2] - 0.34] });
+            holes.push(Hole {
+                u: [x - bay * 0.36, x + bay * 0.36],
+                y: [0.0, f[1] - 0.42],
+            });
+            holes.push(Hole {
+                u: [x - win_w * 0.5, x + win_w * 0.5],
+                y: [f[1] + 0.32, f[2] - 0.34],
+            });
         }
     }
-    let base = AshlarSpec { thick: 0.55, course: 0.45, length: 1.35, edge: 0.034, stuff: st };
-    ashlar(&mut m, &mut blocks, &face, [0.0, w], [0.0, f[2]], &holes, &base);
+    let base = AshlarSpec {
+        thick: 0.55,
+        course: 0.45,
+        length: 1.35,
+        edge: 0.034,
+        stuff: st,
+    };
+    ashlar(
+        &mut m,
+        &mut blocks,
+        &face,
+        [0.0, w],
+        [0.0, f[2]],
+        &holes,
+        &base,
+    );
     let shop: Vec<(Stuff, _)> = shop_front(bay * 0.72, f[1] - 0.42, -0.18);
     let mut shop_kit = Kit::default();
     shop_kit.add(&mut m, shop, DVec3::ZERO);
     let mut ent_kit = Kit::default();
-    ent_kit.add(&mut m, casement(win_w, f[2] - 0.34 - f[1] - 0.32, 2, -0.16), DVec3::ZERO);
+    ent_kit.add(
+        &mut m,
+        casement(win_w, f[2] - 0.34 - f[1] - 0.32, 2, -0.16),
+        DVec3::ZERO,
+    );
     for (i, &x) in xs.iter().enumerate() {
         if s.door == Some(i as u32) {
             let parts = panel_door(2.64, f[2] - 0.75, OpeningHead::Flat, f[2] - 1.6, -0.22);
@@ -194,7 +275,12 @@ pub fn haussmann(s: &HaussmannSpec) -> Result<BuildingModel, ClassicalError> {
                 m.bears = b;
             }
             // carved keystone over the door
-            let key = plate(&[v2(-0.22, 0.0), v2(0.22, 0.0), v2(0.3, 0.75), v2(-0.3, 0.75)], -0.1, 0.09, 0.012);
+            let key = plate(
+                &[v2(-0.22, 0.0), v2(0.22, 0.0), v2(0.3, 0.75), v2(-0.3, 0.75)],
+                -0.1,
+                0.09,
+                0.012,
+            );
             let k = m.shape(key, st);
             m.stand(k, v3(x, f[2] - 0.78, 0.0), 0.0);
         } else {
@@ -203,7 +289,14 @@ pub fn haussmann(s: &HaussmannSpec) -> Result<BuildingModel, ClassicalError> {
         }
     }
     // band over the entresol, under the balcony
-    let mut belt = vec![v2(-0.3, 0.0), v2(0.06, 0.0), v2(0.06, 0.16), v2(0.10, 0.2), v2(0.10, 0.28), v2(-0.3, 0.28)];
+    let mut belt = vec![
+        v2(-0.3, 0.0),
+        v2(0.06, 0.0),
+        v2(0.06, 0.16),
+        v2(0.10, 0.2),
+        v2(0.10, 0.28),
+        v2(-0.3, 0.28),
+    ];
     moulding(&mut m, &belt, [0.0, w], f[2] - 0.28, 0.0, 1.4, st);
 
     // ---- upper floors: smooth stone round tall windows ----
@@ -211,15 +304,36 @@ pub fn haussmann(s: &HaussmannSpec) -> Result<BuildingModel, ClassicalError> {
     let tall = |k: usize| f[k + 1] - f[k] - 0.62;
     for k in 2..6 {
         for &x in &xs {
-            holes.push(Hole { u: [x - win_w * 0.5, x + win_w * 0.5], y: [f[k] + 0.04, f[k] + 0.04 + tall(k)] });
+            holes.push(Hole {
+                u: [x - win_w * 0.5, x + win_w * 0.5],
+                y: [f[k] + 0.04, f[k] + 0.04 + tall(k)],
+            });
         }
     }
-    let upper = AshlarSpec { thick: 0.5, course: 0.5, length: 1.25, edge: 0.007, stuff: st };
-    ashlar(&mut m, &mut blocks, &face, [0.0, w], [f[2], f[6]], &holes, &upper);
+    let upper = AshlarSpec {
+        thick: 0.5,
+        course: 0.5,
+        length: 1.25,
+        edge: 0.007,
+        stuff: st,
+    };
+    ashlar(
+        &mut m,
+        &mut blocks,
+        &face,
+        [0.0, w],
+        [f[2], f[6]],
+        &holes,
+        &upper,
+    );
     for k in 2..6 {
         let h = tall(k);
         let mut kit = Kit::default();
-        kit.add(&mut m, casement(win_w, h, if h > 2.4 { 4 } else { 3 }, -0.16), DVec3::ZERO);
+        kit.add(
+            &mut m,
+            casement(win_w, h, if h > 2.4 { 4 } else { 3 }, -0.16),
+            DVec3::ZERO,
+        );
         let sr = if k == 2 { 0.17 } else { 0.13 };
         kit.add(&mut m, vec![(st, surround(win_w, h, sr))], DVec3::ZERO);
         let head = match k {
@@ -228,17 +342,32 @@ pub fn haussmann(s: &HaussmannSpec) -> Result<BuildingModel, ClassicalError> {
             _ => Hood::None,
         };
         if head != Hood::None {
-            kit.add(&mut m, vec![(st, hood(win_w * 0.5 + sr + 0.13, head))], v3(0.0, h + sr - 0.02, 0.0));
+            kit.add(
+                &mut m,
+                vec![(st, hood(win_w * 0.5 + sr + 0.13, head))],
+                v3(0.0, h + sr - 0.02, 0.0),
+            );
         }
         if k == 3 || k == 4 {
             // iron guard across the lower part of the window
-            kit.add(&mut m, vec![(Stuff::WroughtIron, railing_panel(win_w - 0.04, 0.95, 1))], v3(-win_w * 0.5 + 0.02, 0.0, 0.02));
+            kit.add(
+                &mut m,
+                vec![(Stuff::WroughtIron, railing_panel(win_w - 0.04, 0.95, 1))],
+                v3(-win_w * 0.5 + 0.02, 0.0, 0.02),
+            );
         }
         for &x in &xs {
             kit.put(&mut m, v3(x, f[k] + 0.04, 0.0));
         }
         if k == 3 || k == 4 {
-            belt = vec![v2(-0.3, 0.0), v2(0.05, 0.0), v2(0.05, 0.12), v2(0.08, 0.15), v2(0.08, 0.2), v2(-0.3, 0.2)];
+            belt = vec![
+                v2(-0.3, 0.0),
+                v2(0.05, 0.0),
+                v2(0.05, 0.12),
+                v2(0.08, 0.15),
+                v2(0.08, 0.2),
+                v2(-0.3, 0.2),
+            ];
             moulding(&mut m, &belt, [0.0, w], f[k] - 0.2, 0.0, 1.4, st);
         }
     }
@@ -264,7 +393,10 @@ pub fn haussmann(s: &HaussmannSpec) -> Result<BuildingModel, ClassicalError> {
         }
         let b = m.bears;
         m.bears = false;
-        let panel = m.shape(railing_panel(bay - 0.002, 1.0, rail_level), Stuff::WroughtIron);
+        let panel = m.shape(
+            railing_panel(bay - 0.002, 1.0, rail_level),
+            Stuff::WroughtIron,
+        );
         for i in 0..s.bays {
             m.stand(panel, v3(bay * f64::from(i) + 0.001, y, deep - 0.09), 0.0);
         }
@@ -279,7 +411,11 @@ pub fn haussmann(s: &HaussmannSpec) -> Result<BuildingModel, ClassicalError> {
     let b = m.bears;
     m.bears = false;
     for i in 0..n {
-        m.stand(md, v3(w * (i as f64 + 0.5) / n as f64, f[6] + 0.56, 0.0), 0.0);
+        m.stand(
+            md,
+            v3(w * (i as f64 + 0.5) / n as f64, f[6] + 0.56, 0.0),
+            0.0,
+        );
     }
     m.bears = b;
 
@@ -294,24 +430,61 @@ pub fn haussmann(s: &HaussmannSpec) -> Result<BuildingModel, ClassicalError> {
         let o: Vec<DVec2> = o.iter().map(|q| v2(-q.x, q.y)).collect();
         let mesh = plate(&o, -0.2, 0.2, 0.01);
         let id = m.shape(mesh, Stuff::Plaster);
-        m.place(id, v3(x, 0.0, 0.0), DMat3::from_cols(DVec3::NEG_Z, DVec3::Y, DVec3::X), DVec3::ONE);
+        m.place(
+            id,
+            v3(x, 0.0, 0.0),
+            DMat3::from_cols(DVec3::NEG_Z, DVec3::Y, DVec3::X),
+            DVec3::ONE,
+        );
     };
     party(&mut m, 0.2);
     party(&mut m, w - 0.2);
-    let backs = AshlarSpec { thick: 0.45, course: 1.0, length: 3.2, edge: 0.0, stuff: Stuff::Plaster };
-    let back_face = Face::Flat { origin: v3(w, 0.0, -s.depth), out: DVec3::NEG_Z };
-    ashlar(&mut m, &mut blocks, &back_face, [0.0, w], [0.0, p.eaves], &[], &backs);
+    let backs = AshlarSpec {
+        thick: 0.45,
+        course: 1.0,
+        length: 3.2,
+        edge: 0.0,
+        stuff: Stuff::Plaster,
+    };
+    let back_face = Face::Flat {
+        origin: v3(w, 0.0, -s.depth),
+        out: DVec3::NEG_Z,
+    };
+    ashlar(
+        &mut m,
+        &mut blocks,
+        &back_face,
+        [0.0, w],
+        [0.0, p.eaves],
+        &[],
+        &backs,
+    );
     for k in 0..6 {
         m.storeys.push(Storey {
-            outline: vec![v2(0.4, 0.55), v2(w - 0.4, 0.55), v2(w - 0.4, s.depth - 0.5), v2(0.4, s.depth - 0.5)],
+            outline: vec![
+                v2(0.4, 0.55),
+                v2(w - 0.4, 0.55),
+                v2(w - 0.4, s.depth - 0.5),
+                v2(0.4, s.depth - 0.5),
+            ],
             holes: vec![],
             elevation: f[k],
             height: f[k + 1] - f[k],
         });
         m.storey = k as u16;
-        m.block(v3(0.4, f[k] - 0.25, -s.depth + 0.45), v3(w - 0.4, f[k], -0.55), 0.005, Stuff::Plaster);
+        m.block(
+            v3(0.4, f[k] - 0.25, -s.depth + 0.45),
+            v3(w - 0.4, f[k], -0.55),
+            0.005,
+            Stuff::Plaster,
+        );
         m.bears = false;
-        m.block(v3(0.45, f[k] + 0.02, -s.depth + 0.6), v3(w - 0.45, f[k + 1] - 0.3, -0.75), 0.0, Stuff::Dark);
+        m.block(
+            v3(0.45, f[k] + 0.02, -s.depth + 0.6),
+            v3(w - 0.45, f[k + 1] - 0.3, -0.75),
+            0.0,
+            Stuff::Dark,
+        );
         m.bears = true;
     }
     m.storey = 5;
@@ -322,8 +495,16 @@ pub fn haussmann(s: &HaussmannSpec) -> Result<BuildingModel, ClassicalError> {
     dk.add(&mut m, casement(dw, dh, 3, 0.0), DVec3::ZERO);
     let mut gaps = Vec::new();
     for (i, &x) in xs.iter().enumerate() {
-        let head = if i % 2 == 0 { Hood::Segmental } else { Hood::Triangular };
-        let head = if s.seed % 3 == 0 { Hood::Segmental } else { head };
+        let head = if i % 2 == 0 {
+            Hood::Segmental
+        } else {
+            Hood::Triangular
+        };
+        let head = if s.seed % 3 == 0 {
+            Hood::Segmental
+        } else {
+            head
+        };
         let top = dormer(&mut m, s, &p, x, dw, dh, 0.45, &dk, head);
         gaps.push((x - dw * 0.5 - 0.2, x + dw * 0.5 + 0.2, top));
     }
@@ -331,13 +512,39 @@ pub fn haussmann(s: &HaussmannSpec) -> Result<BuildingModel, ClassicalError> {
     sheets(&mut m, [0.0, w], line[1], line[2], &[], false, &ZINC);
     // back slopes: mirror the section about the middle of the depth
     let mirror = |q: DVec2| v2(-s.depth - q.x, q.y);
-    sheets(&mut m, [0.0, w], mirror(line[0]), mirror(line[1]), &[], true, &ZINC);
-    sheets(&mut m, [0.0, w], mirror(line[1]), mirror(line[2]), &[], true, &ZINC);
+    sheets(
+        &mut m,
+        [0.0, w],
+        mirror(line[0]),
+        mirror(line[1]),
+        &[],
+        true,
+        &ZINC,
+    );
+    sheets(
+        &mut m,
+        [0.0, w],
+        mirror(line[1]),
+        mirror(line[2]),
+        &[],
+        true,
+        &ZINC,
+    );
     // roll of zinc along the ridge and lead flashing on the break
     m.bears = false;
-    m.block(v3(0.0, p.ridge - 0.02, -s.depth * 0.5 - 0.08), v3(w, p.ridge + 0.07, -s.depth * 0.5 + 0.08), 0.03, Stuff::Zinc);
+    m.block(
+        v3(0.0, p.ridge - 0.02, -s.depth * 0.5 - 0.08),
+        v3(w, p.ridge + 0.07, -s.depth * 0.5 + 0.08),
+        0.03,
+        Stuff::Zinc,
+    );
     let z1 = line[1].x;
-    m.block(v3(0.0, p.break_line - 0.05, z1 - 0.06), v3(w, p.break_line + 0.06, z1 + 0.1), 0.02, Stuff::Zinc);
+    m.block(
+        v3(0.0, p.break_line - 0.05, z1 - 0.06),
+        v3(w, p.break_line + 0.06, z1 + 0.1),
+        0.02,
+        Stuff::Zinc,
+    );
     m.bears = true;
     if s.attic_dormers {
         let mut sk = Kit::default();
@@ -356,8 +563,18 @@ pub fn haussmann(s: &HaussmannSpec) -> Result<BuildingModel, ClassicalError> {
     let stack = |m: &mut BuildingModel, dice: &mut Dice, x: f64| {
         let (z0, z1) = (-s.depth * 0.5 - 1.7, -s.depth * 0.5 + 1.7);
         let top = p.ridge + 1.7;
-        m.block(v3(x - 0.32, p.break_line - 0.2, z0), v3(x + 0.32, top, z1), 0.01, Stuff::Plaster);
-        m.block(v3(x - 0.38, top, z0 - 0.06), v3(x + 0.38, top + 0.12, z1 + 0.06), 0.01, Stuff::Plaster);
+        m.block(
+            v3(x - 0.32, p.break_line - 0.2, z0),
+            v3(x + 0.32, top, z1),
+            0.01,
+            Stuff::Plaster,
+        );
+        m.block(
+            v3(x - 0.38, top, z0 - 0.06),
+            v3(x + 0.38, top + 0.12, z1 + 0.06),
+            0.01,
+            Stuff::Plaster,
+        );
         let n = 7;
         let b = m.bears;
         m.bears = false;
@@ -388,7 +605,11 @@ pub struct RowSpec {
 
 impl Default for RowSpec {
     fn default() -> Self {
-        Self { houses: vec![4, 5, 6, 3, 5], seed: 7, house: HaussmannSpec::default() }
+        Self {
+            houses: vec![4, 5, 6, 3, 5],
+            seed: 7,
+            house: HaussmannSpec::default(),
+        }
     }
 }
 
@@ -431,13 +652,22 @@ mod tests {
         let (lo, hi) = m.bounds().unwrap();
         assert!((hi.x - lo.x - p.width).abs() < 1.5, "width {}", hi.x - lo.x);
         assert!(hi.y > p.ridge && hi.y < p.ridge + 3.0, "top {}", hi.y);
-        assert!(m.pieces.len() > 500 && m.pieces.len() < 40_000, "{} pieces", m.pieces.len());
+        assert!(
+            m.pieces.len() > 500 && m.pieces.len() < 40_000,
+            "{} pieces",
+            m.pieces.len()
+        );
     }
 
     #[test]
     fn larger_and_smaller_houses_build() {
         for bays in [2, 3, 8, 12] {
-            let s = HaussmannSpec { bays, door: Some(bays / 2), storeys: [4.6, 3.1, 3.6, 3.3, 3.0, 2.8], ..Default::default() };
+            let s = HaussmannSpec {
+                bays,
+                door: Some(bays / 2),
+                storeys: [4.6, 3.1, 3.6, 3.3, 3.0, 2.8],
+                ..Default::default()
+            };
             haussmann(&s).unwrap();
         }
         let a = haussmann_row(&RowSpec::default()).unwrap();

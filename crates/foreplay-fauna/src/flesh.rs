@@ -226,6 +226,12 @@ pub(crate) fn lie(way: Vec3, n: Vec3) -> Vec3 {
 }
 
 impl Plan {
+    /// How far a point of the standing animal is outside its skin, in metres;
+    /// below 0 it is inside. For what is laid on it: a saddle, a pack, a rope.
+    pub fn outside(&self, p: Vec3) -> f32 {
+        field(&self.flesh, p)
+    }
+
     /// Grow the animal. `cell` is the size of its smallest detail in metres:
     /// 0.005 for a close look, 0.02 for one across a meadow.
     pub fn grow(&self, cell: f32) -> Body {
@@ -246,6 +252,11 @@ impl Plan {
         };
         let (points, indices) = Net::sample(&self.flesh, &self.hollows, cell).skin();
         body.indices = indices;
+        // A camel keeps its water to itself.
+        let (moist, lip) = match self.name {
+            "dromedary" => (0.62, 0.62),
+            _ => (0.30, 1.0),
+        };
         for mut p in points {
             let mut n = Vec3::Y;
             let shape = |p: Vec3| carved(&self.flesh, &self.hollows, p);
@@ -261,7 +272,7 @@ impl Plan {
             v.colour = v.colour.lerp(inner, bare);
             // Dark, moist skin along the lips and the rims of the nostrils.
             let rim = |h: &Flesh| {
-                let wide = (h.ra * 2.4).clamp(0.0068, 0.0105);
+                let wide = (h.ra * 2.4).clamp(0.0068, 0.0105) * lip;
                 smooth(wide, wide * 0.29, h.distance(p))
             };
             let wet = self.hollows.iter().map(rim).fold(bare, f32::max);
@@ -269,7 +280,7 @@ impl Plan {
                 .colour
                 .lerp(vec3(0.021, 0.017, 0.017), wet * (1.0 - bare) * 0.92);
             v.hair *= 1.0 - wet;
-            v.rough += (0.30 - v.rough) * wet;
+            v.rough += (moist - v.rough) * wet;
             body.vertices.push(v);
         }
         body.muscles = self.muscles();
@@ -576,7 +587,8 @@ impl Body {
         }
     }
 
-    pub(crate) fn scale(&mut self, k: f32) {
+    /// The same animal, bigger or smaller, as [`Plan::scale`] does it.
+    pub fn scale(&mut self, k: f32) {
         for v in &mut self.vertices {
             v.pos *= k;
             v.hair *= k;

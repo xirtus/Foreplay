@@ -25,10 +25,26 @@ pub struct Place {
     pub half: f64,
 }
 
-pub const KHUFU: Place = Place { id: "great_pyramid", at: DVec3::ZERO, half: 128.0 };
-pub const KHAFRE: Place = Place { id: "pyramid_of_khafre", at: DVec3::new(-13165.8 * IN, 10.0, 13931.6 * IN), half: 118.0 };
-pub const MENKAURE: Place = Place { id: "pyramid_of_menkaure", at: DVec3::new(-22616.0 * IN, 13.0, 29102.0 * IN), half: 60.0 };
+pub const KHUFU: Place = Place {
+    id: "great_pyramid",
+    at: DVec3::ZERO,
+    half: 128.0,
+};
+pub const KHAFRE: Place = Place {
+    id: "pyramid_of_khafre",
+    at: DVec3::new(-13165.8 * IN, 10.0, 13931.6 * IN),
+    half: 118.0,
+};
+pub const MENKAURE: Place = Place {
+    id: "pyramid_of_menkaure",
+    at: DVec3::new(-22616.0 * IN, 13.0, 29102.0 * IN),
+    half: 60.0,
+};
 /// The body lies east to west, looking east.
-pub const SPHINX: Place = Place { id: "great_sphinx", at: DVec3::new(328.0, -40.0, 432.0), half: 45.0 };
+pub const SPHINX: Place = Place {
+    id: "great_sphinx",
+    at: DVec3::new(328.0, -40.0, 432.0),
+    half: 45.0,
+};
 
 pub const PLACES: [Place; 4] = [KHUFU, KHAFRE, MENKAURE, SPHINX];

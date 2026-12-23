@@ -48,7 +48,14 @@ pub struct Bond {
 pub struct Mason(HashMap<[i64; 8], u32>);
 
 impl Mason {
-    fn stone(&mut self, m: &mut BuildingModel, low: [f64; 2], high: [f64; 2], h: f64, b: &Bond) -> (u32, f64) {
+    fn stone(
+        &mut self,
+        m: &mut BuildingModel,
+        low: [f64; 2],
+        high: [f64; 2],
+        h: f64,
+        b: &Bond,
+    ) -> (u32, f64) {
         let mid = (low[0] + low[1]) * 0.5;
         let q = |v: f64| (v * 1000.0).round() as i64;
         let key = [
@@ -76,7 +83,15 @@ impl Mason {
     /// One course from `y[0]` to `y[1]` round `plan`, a closed right-angled outline as `(x, -z)`,
     /// anticlockwise. `k` counts the courses and staggers the joints. `cuts` gives the openings of
     /// an edge.
-    pub fn course(&mut self, m: &mut BuildingModel, plan: &[DVec2], y: [f64; 2], k: usize, b: &Bond, cuts: &dyn Fn(usize) -> Vec<Cut>) {
+    pub fn course(
+        &mut self,
+        m: &mut BuildingModel,
+        plan: &[DVec2],
+        y: [f64; 2],
+        k: usize,
+        b: &Bond,
+        cuts: &dyn Fn(usize) -> Vec<Cut>,
+    ) {
         let n = plan.len();
         let j = b.joint * 0.5;
         let convex = |i: usize| {
@@ -93,8 +108,16 @@ impl Mason {
             let out = v3(d.y, 0.0, d.x);
             let yaw = out.x.atan2(out.z);
             // at each corner one of the two walls runs through, by turns
-            let from = if convex(e) && (k + e) % 2 == 0 { b.depth } else { 0.0 };
-            let to = if convex((e + 1) % n) && (k + e + 1) % 2 == 1 { len - b.depth } else { len };
+            let from = if convex(e) && (k + e) % 2 == 0 {
+                b.depth
+            } else {
+                0.0
+            };
+            let to = if convex((e + 1) % n) && (k + e + 1) % 2 == 1 {
+                len - b.depth
+            } else {
+                len
+            };
             if to - from < 0.05 {
                 continue;
             }
@@ -117,12 +140,20 @@ impl Mason {
                 let step = w / c;
                 let mut at: Vec<f64> = (1..c as usize).map(|i| base + step * i as f64).collect();
                 if k % 2 == 1 && w > b.length * 0.9 {
-                    at = (0..c as usize).map(|i| base + step * (i as f64 + 0.5)).collect();
+                    at = (0..c as usize)
+                        .map(|i| base + step * (i as f64 + 0.5))
+                        .collect();
                 }
                 let mut p = l;
                 for s in 0..=at.len() {
                     let q = at.get(s).map_or(r, |v| [*v, *v]);
-                    let (id, mid) = self.stone(m, [p[0] + j, q[0] - j], [p[1] + j, q[1] - j], y[1] - y[0] - b.joint, b);
+                    let (id, mid) = self.stone(
+                        m,
+                        [p[0] + j, q[0] - j],
+                        [p[1] + j, q[1] - j],
+                        y[1] - y[0] - b.joint,
+                        b,
+                    );
                     let g = a + d * mid;
                     m.stand(id, v3(g.x, y[0], -g.y), yaw);
                     p = q;
@@ -132,7 +163,14 @@ impl Mason {
     }
 
     /// Courses about `size` high between two levels, all with the same plan and no openings.
-    pub fn wall(&mut self, m: &mut BuildingModel, plan: &[DVec2], y: [f64; 2], size: f64, b: &Bond) {
+    pub fn wall(
+        &mut self,
+        m: &mut BuildingModel,
+        plan: &[DVec2],
+        y: [f64; 2],
+        size: f64,
+        b: &Bond,
+    ) {
         for (k, c) in levels(y[0], y[1], size).into_iter().enumerate() {
             self.course(m, plan, c, k, b, &|_| vec![]);
         }
@@ -149,7 +187,12 @@ pub fn levels(a: f64, b: f64, size: f64) -> Vec<[f64; 2]> {
 
 /// Rectangle as `(x, -z)`, anticlockwise.
 pub fn rect_plan(lo: DVec2, hi: DVec2) -> Vec<DVec2> {
-    vec![v2(lo.x, -hi.y), v2(hi.x, -hi.y), v2(hi.x, -lo.y), v2(lo.x, -lo.y)]
+    vec![
+        v2(lo.x, -hi.y),
+        v2(hi.x, -hi.y),
+        v2(hi.x, -lo.y),
+        v2(lo.x, -lo.y),
+    ]
 }
 
 /// Arch of two arcs that meet at the crown: half the opening and the rise. A round arch has
@@ -172,7 +215,9 @@ impl Pointed {
     /// Height of the crown, `ring` outside the soffit.
     pub fn crown(&self, ring: f64) -> f64 {
         let r = self.radius();
-        ((r + ring).powi(2) - (r - self.half).powi(2)).max(0.0).sqrt()
+        ((r + ring).powi(2) - (r - self.half).powi(2))
+            .max(0.0)
+            .sqrt()
     }
     /// Outlines of the wedge stones of the right half from the springing up, `n` of them.
     pub fn wedges(&self, ring: f64, n: u32) -> Vec<Vec<DVec2>> {
@@ -182,14 +227,23 @@ impl Pointed {
         let p = |rad: f64, a: f64| v2(cx + rad * a.cos(), rad * a.sin());
         (0..n)
             .map(|i| {
-                let (a, b) = (end * f64::from(i) / f64::from(n), end * f64::from(i + 1) / f64::from(n));
-                let mut o: Vec<DVec2> = (0..=3).map(|k| p(r + ring, a + (b - a) * f64::from(k) / 3.0)).collect();
+                let (a, b) = (
+                    end * f64::from(i) / f64::from(n),
+                    end * f64::from(i + 1) / f64::from(n),
+                );
+                let mut o: Vec<DVec2> = (0..=3)
+                    .map(|k| p(r + ring, a + (b - a) * f64::from(k) / 3.0))
+                    .collect();
                 if i + 1 == n {
                     // the top stone is cut plumb at the crown
                     o.retain(|q| q.x > 1e-3);
                     o.push(v2(0.0, self.crown(ring)));
                 }
-                o.extend((0..=3).rev().map(|k| p(r, a + (b - a) * f64::from(k) / 3.0)));
+                o.extend(
+                    (0..=3)
+                        .rev()
+                        .map(|k| p(r, a + (b - a) * f64::from(k) / 3.0)),
+                );
                 o.dedup_by(|x, y| x.distance(*y) < 2e-3);
                 o
             })
@@ -200,7 +254,18 @@ impl Pointed {
 /// Wedge stones of an arch through a wall, front and back alike. `at` is the middle of the
 /// springing line in the middle of the wall's thickness, `yaw` turns +Z out of the front.
 #[allow(clippy::too_many_arguments)]
-pub fn arch_through(m: &mut BuildingModel, at: DVec3, yaw: f64, a: &Pointed, ring: f64, n: u32, thick: f64, slices: u32, edge: f64, stuff: Stuff) {
+pub fn arch_through(
+    m: &mut BuildingModel,
+    at: DVec3,
+    yaw: f64,
+    a: &Pointed,
+    ring: f64,
+    n: u32,
+    thick: f64,
+    slices: u32,
+    edge: f64,
+    stuff: Stuff,
+) {
     let slices = slices.max(1);
     let d = thick * 0.5 / f64::from(slices);
     for w in a.wedges(ring, n) {
@@ -214,7 +279,11 @@ pub fn arch_through(m: &mut BuildingModel, at: DVec3, yaw: f64, a: &Pointed, rin
                 let r = DMat3::from_rotation_y(turn);
                 // seen from behind the stone of the other half stands here
                 for k in 0..slices {
-                    m.stand(s, at + r * v3(mid.x, mid.y, thick * 0.5 - d * f64::from(k)), turn);
+                    m.stand(
+                        s,
+                        at + r * v3(mid.x, mid.y, thick * 0.5 - d * f64::from(k)),
+                        turn,
+                    );
                 }
             }
         }
@@ -226,16 +295,45 @@ pub fn flagstaff(m: &mut BuildingModel, at: DVec3, h: f64, flag: DVec2, yaw: f64
     let r = 0.012 * h;
     let bears = m.bears;
     m.bears = false;
-    m.once(lathe(&[v2(0.0, 0.0), v2(r * 1.6, 0.0), v2(r * 1.6, 0.25), v2(r, 0.3), v2(r * 0.5, h), v2(0.0, h)], at, 12), Stuff::PaintedWood);
     m.once(
-        lathe(&[v2(0.0, h), v2(r, h + r * 0.6), v2(r * 1.3, h + r * 1.6), v2(r, h + r * 2.6), v2(0.0, h + r * 3.2)], at, 12),
+        lathe(
+            &[
+                v2(0.0, 0.0),
+                v2(r * 1.6, 0.0),
+                v2(r * 1.6, 0.25),
+                v2(r, 0.3),
+                v2(r * 0.5, h),
+                v2(0.0, h),
+            ],
+            at,
+            12,
+        ),
+        Stuff::PaintedWood,
+    );
+    m.once(
+        lathe(
+            &[
+                v2(0.0, h),
+                v2(r, h + r * 0.6),
+                v2(r * 1.3, h + r * 1.6),
+                v2(r, h + r * 2.6),
+                v2(0.0, h + r * 3.2),
+            ],
+            at,
+            12,
+        ),
         Stuff::Gilt,
     );
     // the cloth in squares, each two millimetres thick
     let turn = DMat3::from_rotation_y(yaw);
     let cloth = |a: f64, b: f64, d: f64| {
         let wave = |a: f64| 0.07 * flag.x * a.sqrt() * (a * 9.0 + b * 1.3).sin();
-        at + turn * v3(r + a * flag.x * 0.93, h * 0.985 - flag.y + b * flag.y - 0.12 * flag.x * a * a, wave(a) + d)
+        at + turn
+            * v3(
+                r + a * flag.x * 0.93,
+                h * 0.985 - flag.y + b * flag.y - 0.12 * flag.x * a * a,
+                wave(a) + d,
+            )
     };
     let n = (flag / 0.95).ceil().max(DVec2::ONE);
     let mut share = |i: f64, j: f64| {
@@ -264,23 +362,52 @@ mod tests {
 
     #[test]
     fn pointed_arch_meets_its_rise() {
-        let a = Pointed { half: 5.14, rise: 11.9 };
+        let a = Pointed {
+            half: 5.14,
+            rise: 11.9,
+        };
         assert!((a.half_at(0.0, 0.0) - 5.14).abs() < 1e-9);
         assert!((a.crown(0.0) - 11.9).abs() < 1e-9);
         assert!(a.half_at(11.9, 0.0) < 1e-6);
         let w = a.wedges(1.2, 14);
         assert_eq!(w.len(), 14);
         // the stones of a half fill the band between soffit and back
-        let area: f64 = w.iter().map(|o| (0..o.len()).map(|i| o[i].perp_dot(o[(i + 1) % o.len()])).sum::<f64>() * 0.5).sum();
+        let area: f64 = w
+            .iter()
+            .map(|o| {
+                (0..o.len())
+                    .map(|i| o[i].perp_dot(o[(i + 1) % o.len()]))
+                    .sum::<f64>()
+                    * 0.5
+            })
+            .sum();
         assert!(area > 10.0 && area < 25.0, "{area}");
-        assert!(w.iter().all(|o| (0..o.len()).map(|i| o[i].perp_dot(o[(i + 1) % o.len()])).sum::<f64>() > 0.0));
+        assert!(w.iter().all(|o| {
+            (0..o.len())
+                .map(|i| o[i].perp_dot(o[(i + 1) % o.len()]))
+                .sum::<f64>()
+                > 0.0
+        }));
     }
 
     #[test]
     fn courses_close_round_a_plan_with_inside_corners() {
         let mut m = BuildingModel::default();
-        let plan = [v2(0.0, 0.0), v2(10.0, 0.0), v2(10.0, 4.0), v2(6.0, 4.0), v2(6.0, 8.0), v2(0.0, 8.0)];
-        let b = Bond { length: 1.5, depth: 0.6, joint: 0.006, edge: 0.02, stuff: Stuff::Granite };
+        let plan = [
+            v2(0.0, 0.0),
+            v2(10.0, 0.0),
+            v2(10.0, 4.0),
+            v2(6.0, 4.0),
+            v2(6.0, 8.0),
+            v2(0.0, 8.0),
+        ];
+        let b = Bond {
+            length: 1.5,
+            depth: 0.6,
+            joint: 0.006,
+            edge: 0.02,
+            stuff: Stuff::Granite,
+        };
         Mason::default().wall(&mut m, &plan, [0.0, 2.0], 0.5, &b);
         let (lo, hi) = m.bounds().unwrap();
         assert!((lo - v3(0.0, 0.0, -8.0)).length() < 0.02, "{lo}");

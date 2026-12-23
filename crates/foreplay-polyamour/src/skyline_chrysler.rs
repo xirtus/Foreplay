@@ -390,7 +390,9 @@ pub fn chrysler(s: &ChryslerSpec) -> Result<(BuildingModel, ChryslerFacts), Skyl
                 }
                 for i in 0..=40 {
                     let a = PI * f64::from(i) / 40.0;
-                    path.push(at + turn * DVec3::new(w + out, spring + rr * a.sin(), -rr * a.cos()));
+                    path.push(
+                        at + turn * DVec3::new(w + out, spring + rr * a.sin(), -rr * a.cos()),
+                    );
                 }
                 for i in (0..legs).rev() {
                     let v = spring - 6.0 + i as f64;
@@ -494,7 +496,8 @@ fn sunburst(
     let on = |u: f64, v: f64, out: f64| at + turn * DVec3::new(w + out, v, u);
     let out_n = turn * DVec3::X;
     let polar = |r: f64, a: f64| (r * a.cos(), spring + r * a.sin());
-    let hidden = |u: f64, v: f64| u.abs() < w2 && (v <= s2 || u * u + (v - s2) * (v - s2) < w2 * w2);
+    let hidden =
+        |u: f64, v: f64| u.abs() < w2 && (v <= s2 || u * u + (v - s2) * (v - s2) < w2 * w2);
     // how far along a ray from the arch centre the shape in front reaches
     let inner = |a: f64| {
         let mut r = 0.0;
@@ -541,7 +544,12 @@ fn sunburst(
         // ribs between the windows, from the arch in front up to the rim
         let ag = PI * i as f64 / count as f64;
         if i > 0 {
-            fin(polar(inner(ag).max(floor), ag), polar(w - 0.5, ag), 0.24, 0.3);
+            fin(
+                polar(inner(ag).max(floor), ag),
+                polar(w - 0.5, ag),
+                0.24,
+                0.3,
+            );
         }
         if r1 - r0a.max(r0b) < 0.9 {
             continue;
@@ -642,7 +650,12 @@ fn brick_panel(
     let mut fan = vec![glass.v(on(0.0, cy, face + 0.02), n, DVec2::ZERO, 0.0)];
     for i in 0..=12 {
         let a = PI * f64::from(i) / 12.0;
-        fan.push(glass.v(on(r * a.cos(), cy + r * a.sin(), face + 0.02), n, DVec2::ZERO, 0.0));
+        fan.push(glass.v(
+            on(r * a.cos(), cy + r * a.sin(), face + 0.02),
+            n,
+            DVec2::ZERO,
+            0.0,
+        ));
     }
     for i in 1..fan.len() - 1 {
         glass.tri([fan[0], fan[i], fan[i + 1]]);
@@ -876,9 +889,17 @@ mod tests {
         let bearing = m.pieces.iter().filter(|p| p.bears).count();
         assert!(m.pieces.len() <= 60_000, "{} pieces", m.pieces.len());
         assert!(bearing <= 20_000 && bearing > 5_000, "{bearing} bearing");
-        assert!(m.pieces.iter().all(|p| (p.storey as usize) < m.storeys.len()));
+        assert!(
+            m.pieces
+                .iter()
+                .all(|p| (p.storey as usize) < m.storeys.len())
+        );
         let boxes = m.boxes();
-        assert!(boxes.iter().all(|b| !b.bears || matches!(b.stuff, Stuff::Steel | Stuff::Concrete)));
+        assert!(
+            boxes
+                .iter()
+                .all(|b| !b.bears || matches!(b.stuff, Stuff::Steel | Stuff::Concrete))
+        );
         let (lo, hi) = m.bounds().unwrap();
         assert!(hi.x - lo.x < 64.0 && hi.z - lo.z < 64.0, "{lo} {hi}");
     }
@@ -915,4 +936,3 @@ mod tests {
         assert!(f.crown_windows >= 7 * 4 * 2, "{}", f.crown_windows);
     }
 }
-

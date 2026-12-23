@@ -39,17 +39,26 @@ impl TouchIndex {
     /// Takes the pieces of `m` that reach into the box from `lo` to `hi`, at a detail that shows
     /// parts of `size / 8`. `size` is the width of a cell.
     pub fn new(m: &BuildingModel, lo: DVec3, hi: DVec3, size: f64) -> Self {
-        let mut s = Self { size: size.max(1e-3), lo, hi, ..Self::default() };
+        let mut s = Self {
+            size: size.max(1e-3),
+            lo,
+            hi,
+            ..Self::default()
+        };
         for (k, (p, b)) in m.pieces.iter().zip(m.boxes()).enumerate() {
             let r = (0..3).map(|i| b.axes[i].abs() * b.half[i]).sum::<DVec3>();
             if (b.center + r).cmplt(lo).any() || (b.center - r).cmpgt(hi).any() {
                 continue;
             }
             let shape = &m.shapes[p.shape as usize];
-            let Some(l) = shape.lods.first() else { continue };
+            let Some(l) = shape.lods.first() else {
+                continue;
+            };
             let at = |i: u32| {
                 let q = l.mesh.vertices[i as usize].pos;
-                DVec3::from([0, 1, 2].map(|r| f64::from(p.m[r][0] * q[0] + p.m[r][1] * q[1] + p.m[r][2] * q[2] + p.m[r][3])))
+                DVec3::from([0, 1, 2].map(|r| {
+                    f64::from(p.m[r][0] * q[0] + p.m[r][1] * q[1] + p.m[r][2] * q[2] + p.m[r][3])
+                }))
             };
             for t in l.mesh.indices.chunks_exact(3) {
                 s.add([at(t[0]), at(t[1]), at(t[2])], k as u32, shape.stuff);
@@ -61,7 +70,11 @@ impl TouchIndex {
     /// Adds a triangle by hand, for ground and other things that are no building.
     pub fn add(&mut self, q: [DVec3; 3], piece: u32, stuff: Stuff) {
         let (lo, hi) = (q[0].min(q[1]).min(q[2]), q[0].max(q[1]).max(q[2]));
-        if !(lo.is_finite() && hi.is_finite()) || hi.cmplt(self.lo).any() || lo.cmpgt(self.hi).any() || (q[1] - q[0]).cross(q[2] - q[0]).length_squared() < 1e-20 {
+        if !(lo.is_finite() && hi.is_finite())
+            || hi.cmplt(self.lo).any()
+            || lo.cmpgt(self.hi).any()
+            || (q[1] - q[0]).cross(q[2] - q[0]).length_squared() < 1e-20
+        {
             return;
         }
         let id = self.tris.len() as u32;
@@ -98,7 +111,10 @@ impl TouchIndex {
 
     /// First surface within `far` metres of `from` along the unit vector `dir`.
     pub fn ray(&self, from: DVec3, dir: DVec3, far: f64) -> Option<Touch> {
-        if self.tris.is_empty() || !(from.is_finite() && dir.is_finite()) || dir.length_squared() < 0.5 {
+        if self.tris.is_empty()
+            || !(from.is_finite() && dir.is_finite())
+            || dir.length_squared() < 0.5
+        {
             return None;
         }
         let mut c = self.cell(from);
@@ -114,7 +130,13 @@ impl TouchIndex {
             }
         }
         loop {
-            let i = if next[0] <= next[1] && next[0] <= next[2] { 0 } else if next[1] <= next[2] { 1 } else { 2 };
+            let i = if next[0] <= next[1] && next[0] <= next[2] {
+                0
+            } else if next[1] <= next[2] {
+                1
+            } else {
+                2
+            };
             let end = next[i];
             let mut best: Option<(f64, u32)> = None;
             for &t in self.cells.get(&c).into_iter().flatten() {
@@ -129,7 +151,13 @@ impl TouchIndex {
             if let Some((t, id)) = best {
                 let (q, piece) = self.tris[id as usize];
                 let n = (q[1] - q[0]).cross(q[2] - q[0]).normalize();
-                return Some(Touch { t, at: from + dir * t, normal: if n.dot(dir) > 0.0 { -n } else { n }, stuff: self.stuff[id as usize], piece });
+                return Some(Touch {
+                    t,
+                    at: from + dir * t,
+                    normal: if n.dot(dir) > 0.0 { -n } else { n },
+                    stuff: self.stuff[id as usize],
+                    piece,
+                });
             }
             if end.is_nan() || end > far {
                 return None;
@@ -186,14 +214,24 @@ mod tests {
         };
         for _ in 0..60 {
             let a = DVec3::new(r(), r(), r()) * 6.0;
-            m.block(a, a + DVec3::new(0.1 + r(), 0.1 + r(), 0.1 + r()), 0.01, Stuff::Granite);
+            m.block(
+                a,
+                a + DVec3::new(0.1 + r(), 0.1 + r(), 0.1 + r()),
+                0.01,
+                Stuff::Granite,
+            );
         }
         let s = TouchIndex::new(&m, DVec3::splat(-1.0), DVec3::splat(9.0), 0.4);
         let mut met = 0;
         for _ in 0..4000 {
             let o = DVec3::new(r(), r(), r()) * 8.0 - 0.5;
             let d = (DVec3::new(r(), r(), r()) - 0.5).normalize_or(DVec3::Y);
-            let slow = s.tris.iter().filter_map(|t| hit(o, d, &t.0)).filter(|t| *t <= 5.0).fold(f64::INFINITY, f64::min);
+            let slow = s
+                .tris
+                .iter()
+                .filter_map(|t| hit(o, d, &t.0))
+                .filter(|t| *t <= 5.0)
+                .fold(f64::INFINITY, f64::min);
             match s.ray(o, d, 5.0) {
                 Some(q) => {
                     met += 1;

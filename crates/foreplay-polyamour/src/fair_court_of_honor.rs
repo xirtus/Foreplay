@@ -13,7 +13,9 @@ use crate::building_model::BuildingModel;
 use crate::fair_court_administration::{AdministrationSpec, administration_building};
 use crate::fair_court_agriculture::{AgricultureSpec, agricultural_building};
 use crate::fair_court_basin::{BasinSpec, grand_basin};
-use crate::fair_court_halls::{MachinerySpec, ManufacturesSpec, machinery_hall, manufactures_building};
+use crate::fair_court_halls::{
+    MachinerySpec, ManufacturesSpec, machinery_hall, manufactures_building,
+};
 use crate::fair_court_kit::FT;
 use crate::fair_court_peristyle::{PeristyleSpec, peristyle};
 use crate::landmark_set::{Landmark, built};
@@ -33,8 +35,18 @@ pub struct Part {
 pub fn court() -> Vec<Part> {
     vec![
         // two steps of 17 cm lead up to its floor
-        Part { id: "court_peristyle", at: DVec3::new(0.0, 0.34, 0.0), yaw: -FRAC_PI_2, build: || built(peristyle(&PeristyleSpec::default())) },
-        Part { id: "court_basin", at: DVec3::ZERO, yaw: 0.0, build: || built(grand_basin(&BasinSpec::default())) },
+        Part {
+            id: "court_peristyle",
+            at: DVec3::new(0.0, 0.34, 0.0),
+            yaw: -FRAC_PI_2,
+            build: || built(peristyle(&PeristyleSpec::default())),
+        },
+        Part {
+            id: "court_basin",
+            at: DVec3::ZERO,
+            yaw: 0.0,
+            build: || built(grand_basin(&BasinSpec::default())),
+        },
         Part {
             id: "court_agriculture",
             at: DVec3::new(-796.0 * FT, 0.0, 338.0 * FT),

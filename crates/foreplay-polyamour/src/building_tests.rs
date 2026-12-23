@@ -1100,7 +1100,11 @@ fn cutting_a_sheet_to_cells_keeps_its_area() {
             .map(|t| (at(t[1]) - at(t[0])).cross(at(t[2]) - at(t[0])).length() * 0.5)
             .sum()
     };
-    let sheet = soft_box(DVec3::new(-1.0, 0.5, 0.0), DVec3::new(2.5, 3.1, 0.02), 0.002);
+    let sheet = soft_box(
+        DVec3::new(-1.0, 0.5, 0.0),
+        DVec3::new(2.5, 3.1, 0.02),
+        0.002,
+    );
     let cell = DVec3::new(0.6, 0.45, 0.6);
     let panels = cut_to_cells(&sheet, cell);
     assert_eq!(panels.len(), 6 * 6);
@@ -1108,7 +1112,10 @@ fn cutting_a_sheet_to_cells_keeps_its_area() {
     for p in &panels {
         for k in 0..3 {
             let v = p.vertices.iter().map(|v| f64::from(v.pos[k]));
-            let (lo, hi) = (v.clone().fold(f64::MAX, f64::min), v.fold(f64::MIN, f64::max));
+            let (lo, hi) = (
+                v.clone().fold(f64::MAX, f64::min),
+                v.fold(f64::MIN, f64::max),
+            );
             assert!(hi - lo < cell[k] + 1e-5);
         }
     }
