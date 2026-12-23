@@ -170,12 +170,20 @@ struct GpuCell {
 struct GpuPlot {
     h: [f32; 4],
     share: u32,
+    bare: f32,
 }
 
 /// How the pieces plug into Tessera scatter.
 const MATERIAL: &str = r"
 @group(3) @binding(0) var<uniform> road_eye: vec4f;
 alias GBufferOut = GOut;
+// A bank lies open to dust and rain: earth on its ledges and in patches, and duller than a clean
+// boulder. `earth`: 1 where there is no rock at all.
+fn banked(c: vec3f, w: vec3f, n: vec3f, earth: f32) -> vec3f {
+    let soil = ss(0.55, 0.95, n.y + 0.35 * fb(w * 5.0)) * 0.75 + 0.30 * ss(0.05, 0.45, fb(w * 1.7 + 4.0));
+    let dirt = vec3f(0.140, 0.104, 0.068) * (1.0 + 0.35 * fb(w * 3.0) + 0.45 * fb(w * 40.0));
+    return mix(c * vec3f(0.72, 0.70, 0.68), dirt, max(clamp(soil, 0.0, 0.85), earth));
+}
 fn scatter_gbuffer(s: ScatterSurface, n: vec3f) -> GBufferOut {
     var o: GOut;
     let px = max(length(dpdx(s.world_pos)), length(dpdy(s.world_pos))) * 0.7 + 1e-6;
@@ -231,9 +239,40 @@ fn scatter_gbuffer(s: ScatterSurface, n: vec3f) -> GBufferOut {
         o.mat = vec4f(mix(0.80, 0.95, dust), 0.0, 0.0, 1.0);
         return o;
     }
+    if (s.material == 23u) {
+        // the bank a cut laid open: rock of its beds, and earth where that crumbled
+        let w = s.world_pos;
+        var a: RockAt;
+        a.p = w;
+        a.n = normalize(n);
+        a.up = vec3f(0.0, 1.0, 0.0);
+        a.bed = s.uv.x;
+        a.fresh = 0.12 * ss(0.0, 0.35, fb(w * 1.9 + 9.0));
+        a.open = 0.5 + 0.5 * s.aux;
+        a.kind = 1u;
+        a.seed = 7u;
+        a.px = px;
+        a.height = 1.0;
+        a.lichen = 0.25;
+        a.soil = vec3f(0.140, 0.104, 0.068);
+        let r = rock_look(a);
+        let grey = dot(r.albedo, vec3f(0.35, 0.50, 0.15));
+        // each bed has its own shade
+        let bed = mix(vec3f(0.74, 0.70, 0.68), vec3f(1.16, 1.12, 1.04), fract(s.uv.x * 7.31));
+        let c = banked(mix(mix(r.albedo, grey * vec3f(1.12, 0.99, 0.82), 0.85), vec3f(0.120, 0.103, 0.082), 0.35) * bed * 1.6, w, r.normal, 1.0 - s.uv.y);
+        var m = normalize(n);
+        m = bump(m, w, 60.0, 0.30 * keep(0.016, px));
+        m = bump(m, w, 260.0, 0.35 * keep(0.004, px));
+        o.albedo = vec4f(c * (0.65 + 0.35 * s.aux), 0.0);
+        o.normal = vec4f(normalize(mix(m, r.normal, s.uv.y)), s.sat);
+        o.mat = vec4f(mix(0.92, r.rough, s.uv.y), 0.0, 0.0, 1.0);
+        return o;
+    }
     let up = select(-n, n, s.front_facing || protos[s.proto].flags == 0u);
     let b = Bit(s.world_pos, up, s.uv, s.aux, s.local_pos * s.scale, vec2f(s.a, s.sat), vec2u(s.material, s.seed), s.scale);
-    return piece_look(b, road_eye.xyz);
+    o = piece_look(b, road_eye.xyz);
+    if (s.material == 6u) { o.albedo = vec4f(banked(o.albedo.rgb, s.world_pos, up, 0.0), o.albedo.w); }
+    return o;
 }
 ";
 
@@ -417,7 +456,7 @@ impl Renderer {
                 share: [four([c.load, c.ravel, c.dust, c.sat]), four([c.stain, c.green, c.gravel, c.print])],
             })
             .collect();
-        let plots: Vec<GpuPlot> = land.iter().flat_map(|l| &l.plots).map(|p| GpuPlot { h: [p.h, p.u, p.s, p.water], share: four([p.hard, p.tone, p.green, p.loose]) }).collect();
+        let plots: Vec<GpuPlot> = land.iter().flat_map(|l| &l.plots).map(|p| GpuPlot { h: [p.h, p.u, p.s, p.water], share: four([p.hard, p.tone, p.green, p.loose]), bare: p.bare }).collect();
         let q = &road.build;
         Loaded {
             road: GpuRoad {

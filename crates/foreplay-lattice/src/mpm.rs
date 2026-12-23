@@ -224,6 +224,12 @@ impl<M: Material> Bubble<M> {
                 self.gv[(k * gy + j) * gx + b0[0]..(k * gy + j) * gx + b0[1]].fill([0.0; 4]);
             }
         }
+        if self.p.is_empty() {
+            // the last grain has left: there is no box to work in, only a grid just cleared
+            self.bx = [0; 6];
+            self.age += dt;
+            return;
+        }
         let mut nb = [gx, 0, gy, 0, gz, 0];
         for p in &self.p {
             let [bx, by, bz] = base(p.x, self.org, inv);
@@ -332,8 +338,7 @@ impl<M: Material> Bubble<M> {
             }
         }
         // grid: gravity and colliders
-        self.bx = if nb[1] == 0 { [0; 6] } else { nb };
-        let nb = self.bx;
+        self.bx = nb;
         let mu = self.friction;
         let (org, cols) = (self.org, &self.cols);
         let sol = Dist(self.sol.as_mut_ptr());

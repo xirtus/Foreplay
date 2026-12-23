@@ -7,7 +7,8 @@
 use crate::land::Land;
 use crate::road::{Class, LENGTH, REACH, Road};
 use foreplay_lattice::util::{Rng, V3, clamp, fbm2, lerp, smooth, v3};
-use foreplay_soil::shapes::{self, LeafKind};
+use foreplay_quarry::{Lithology, StoneSpec, quarry};
+use foreplay_soil::shapes::{self, Kind, LeafKind};
 use foreplay_tessera_scatter::{ScatterInstance, ScatterLod, ScatterPrototype, ScatterVertex};
 use std::f32::consts::{PI, TAU};
 
@@ -15,6 +16,8 @@ use std::f32::consts::{PI, TAU};
 pub const CHIP: u32 = 20;
 pub const GRASS: u32 = 21;
 pub const RUBBER: u32 = 22;
+/// Rock and earth of a cut ([`crate::bank`]).
+pub const BANK: u32 = 23;
 
 /// The meshes, and which are which.
 #[derive(Debug)]
@@ -24,7 +27,13 @@ pub struct Things {
     pub grass: std::ops::Range<u32>,
     pub leaves: std::ops::Range<u32>,
     pub twigs: std::ops::Range<u32>,
+    /// Fallen blocks of bedded rock, in metres, foot at 0.
+    pub blocks: std::ops::Range<u32>,
+    /// Size of each block (m).
+    pub block_size: Vec<V3>,
     pub tyre: u32,
+    /// The bare rock of a piece of land, see [`Things::lay_open`].
+    pub banks: std::ops::Range<u32>,
 }
 
 #[derive(Default)]
@@ -286,6 +295,78 @@ fn from_soil(p: &shapes::Prototype) -> ScatterPrototype {
     }
 }
 
+/// Rubble under a bank of sandstone: slabs to squat blocks (m).
+const RUBBLE: [[f32; 3]; 5] = [[0.42, 0.14, 0.34], [0.34, 0.20, 0.30], [0.30, 0.10, 0.24], [0.36, 0.26, 0.28], [0.26, 0.17, 0.25]];
+
+/// One RockForge block, cooked as a volume, and the size it came out at.
+fn block(seed: u32, size: [f32; 3]) -> (ScatterPrototype, V3) {
+    let mut spec = StoneSpec::new(Lithology::Sandstone, size.into(), u64::from(seed));
+    // it fell not long ago: sharp, a few old corners
+    spec.wear = 0.10 + 0.12 * (seed % 3) as f32;
+    spec.buried = 0.0;
+    spec.chips = 12;
+    spec.cracks = 1 + seed % 2;
+    spec.steps = 1 + seed % 3;
+    spec.relief = 1.15;
+    spec.bed = 0.05;
+    spec.cells = 80;
+    let r = quarry(&spec).expect("the sizes above are in range");
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for v in &r.lods[0].vertices {
+        for a in 0..3 {
+            lo[a] = lo[a].min(v.pos[a]);
+            hi[a] = hi[a].max(v.pos[a]);
+        }
+    }
+    let px = [260.0, 80.0, 24.0, 6.0, 3.0];
+    let last = r.lods.len().min(px.len()) - 1;
+    let lods = r
+        .lods
+        .iter()
+        .take(px.len())
+        .enumerate()
+        .map(|(i, l)| ScatterLod {
+            vertices: l
+                .vertices
+                .iter()
+                .map(|v| ScatterVertex { pos: v.pos, normal: v.normal, uv: [Lithology::Sandstone as u32 as f32 + v.uv[0].min(0.99), v.uv[1]], aux: v.aux })
+                .collect(),
+            indices: l.indices.clone(),
+            min_px: if i == last { 1.5 } else { px[i] },
+        })
+        .collect();
+    (ScatterPrototype { lods, material: Kind::Stone as u32, two_sided: false }, v3(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]))
+}
+
+/// What fell off a bank and lies at its foot.
+fn scatter_rubble(land: &Land, things: &Things, eye: [f32; 2], look: [f32; 2], clear: f32, seed: u32) -> Vec<ScatterInstance> {
+    let mut g = Rng(seed.wrapping_mul(3_266_489_917) | 1);
+    let ahead = look[1].atan2(look[0]);
+    let kinds = things.blocks.end - things.blocks.start;
+    let mut out = Vec::new();
+    for _ in 0..60_000 {
+        let (a, far) = (ahead + 1.15 * g.s(), 0.6 + 30.0 * g.f().powf(1.4));
+        let (x, z) = (eye[0] + a.cos() * far, eye[1] + a.sin() * far);
+        let (keep, big, which) = (g.f(), g.f(), g.u() % kinds);
+        let p = land.plot(x, z);
+        let s = land.slope(x, z);
+        let l = s[0].hypot(s[1]);
+        if l < 0.05 || p.bare > 0.15 || p.u.abs() < clear + 0.1 {
+            continue;
+        }
+        if land.bare(x + s[0] / l * 0.6, z + s[1] / l * 0.6) < 0.5 || keep > 0.10 {
+            continue;
+        }
+        let r = 0.03 + 0.19 * big.powi(4);
+        let size = things.block_size[which as usize];
+        let k = r * 2.0 / size.x;
+        let mut i = place(things.blocks.start + which, g.u() & 0xffff, v3(x, land.height(x, z) - size.y * k * lerp(0.1, 0.4, g.f()), z), g.f() * TAU, g.f() * TAU, 0.6 * g.f(), v3(k, k, k));
+        i.a = 0.02;
+        out.push(i);
+    }
+    out
+}
+
 impl Things {
     #[must_use]
     pub fn grow(seed: u32) -> Things {
@@ -300,8 +381,26 @@ impl Things {
         let kinds = [LeafKind::Birch, LeafKind::Beech, LeafKind::Oak, LeafKind::Maple];
         let leaves = put((0..12).map(|k| from_soil(&shapes::leaf(kinds[k as usize % 4], seed * 91 + k, 0.25 + 0.06 * k as f32))).collect());
         let twigs = put((0..4).map(|k| from_soil(&shapes::twig(seed * 17 + k))).collect());
+        // seconds of work each, so side by side
+        let cooked: Vec<_> = std::thread::scope(|t| {
+            let jobs: Vec<_> = RUBBLE.iter().enumerate().map(|(k, &size)| t.spawn(move || block(seed * 13 + k as u32, size))).collect();
+            jobs.into_iter().map(|j| j.join().expect("a block cooks")).collect()
+        });
+        let (rock, block_size): (Vec<_>, Vec<_>) = cooked.into_iter().unzip();
+        let blocks = put(rock);
         let tyre = put(vec![tyre()]).start;
-        Things { all, chips, grass, leaves, twigs, tyre }
+        Things { all, chips, grass, leaves, twigs, blocks, block_size, tyre, banks: 0..0 }
+    }
+
+    /// Cook the bare rock of `land` near `eye` ([`crate::bank::banks`]) and keep it with the other
+    /// meshes, in place of what was there before. Make the [`crate::render::Renderer`] after this.
+    pub fn lay_open(&mut self, land: &Land, eye: [f32; 2], look: [f32; 2]) {
+        if !self.banks.is_empty() {
+            self.all.truncate(self.banks.start as usize);
+        }
+        let start = self.all.len() as u32;
+        self.all.extend(crate::bank::banks(land, eye, look, 70.0));
+        self.banks = start..self.all.len() as u32;
     }
 }
 
@@ -483,7 +582,7 @@ pub fn scatter_land(land: &Land, things: &Things, eye: [f32; 2], look: [f32; 2],
         let p = land.plot(x, z);
         let clump = fbm2(x * 1.3 + 9.0, z * 1.3, 3) * 0.5 + 0.5;
         let (keep, tall, dry, turn) = (g.f(), g.f(), g.s(), g.f());
-        if keep > p.green * p.green * lerp(0.35, 1.0, clump) {
+        if keep > p.green * p.green * lerp(0.35, 1.0, clump) || p.bare > 0.3 {
             continue;
         }
         // shorter where it is trodden, stony or steep
@@ -499,7 +598,7 @@ pub fn scatter_land(land: &Land, things: &Things, eye: [f32; 2], look: [f32; 2],
         let (x, z) = (eye[0] + a.cos() * out, eye[1] + a.sin() * out);
         let p = land.plot(x, z);
         let (keep, big) = (g.f(), g.f());
-        if keep > 0.05 * (1.0 - p.green) + 0.45 * p.loose || p.water > p.h + 0.03 {
+        if keep > 0.05 * (1.0 - p.green) + 0.45 * p.loose || p.water > p.h + 0.03 || p.bare > 0.15 {
             continue;
         }
         let r = 0.006 + 0.075 * big.powi(9);
@@ -512,11 +611,22 @@ pub fn scatter_land(land: &Land, things: &Things, eye: [f32; 2], look: [f32; 2],
         i.a = clamp(0.85 + 0.3 * g.s(), 0.0, 1.0);
         solid.push(i);
     }
+    solid.extend(scatter_rubble(land, things, eye, look, l.span[1], l.seed));
+    solid.extend(things.banks.clone().map(|proto| ScatterInstance {
+        m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
+        proto,
+        seed: 1,
+        a: 0.0,
+        sat: 0.0,
+    }));
     for k in 0..(4000.0 * l.leaves) as usize {
         let (a, out) = (ahead + 1.05 * g.s(), 0.35 + 18.0 * g.f());
         let (x, z) = (eye[0] + a.cos() * out, eye[1] + a.sin() * out);
         let len = if k % 11 == 0 { 0.06 } else { 0.035 + 0.045 * g.f() };
         let range = if k % 11 == 0 { &things.twigs } else { &things.leaves };
+        if land.plot(x, z).bare > 0.15 {
+            continue;
+        }
         let [fx, fz] = land.slope(x, z);
         let mut i = place(pick(range, g.f()), g.u(), v3(x, land.height(x, z) + 0.006, z), g.f() * TAU, (-fz).atan2(-fx), fx.hypot(fz).atan(), v3(len, len, len));
         i.a = 0.55 * g.f();
