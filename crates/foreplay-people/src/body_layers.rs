@@ -21,7 +21,7 @@ pub const MUSCLES: usize = 17;
 /// How many fat pads there are.
 pub const FAT_PADS: usize = 13;
 /// How many bone controls there are.
-pub const BONES: usize = 14;
+pub const BONES: usize = 15;
 
 macro_rules! parts {
     ($(#[$doc:meta])* $name:ident, $count:ident, $($(#[$d:meta])* $v:ident = $text:literal),+ $(,)?) => {
@@ -150,6 +150,8 @@ parts! {
     Ankles = "ankles",
     /// Collarbones and shoulder joints higher or lower.
     ShoulderHeight = "shoulder_height",
+    /// How far forward the hips are carried under the ribs.
+    PelvisForward = "pelvis_forward",
 }
 
 /// One muscle, fat or bone setting per part, on top of the rest of the
@@ -158,7 +160,7 @@ parts! {
 pub struct BodyLayers {
     muscles: [[f32; 2]; MUSCLES],
     fat: [f32; FAT_PADS],
-    bones: [f32; BONES],
+    pub(crate) bones: [f32; BONES],
     /// How firmly muscles show through the skin at rest: 0 = smooth,
     /// 1 = natural for the body fat, 2 = carved.
     pub tone: f32,
@@ -331,6 +333,7 @@ impl BodyLayers {
         let collar = 0.008 * k * v(Bone::Collarbones);
         let lift = 0.007 * k * v(Bone::ShoulderHeight);
         let pelvis = 0.008 * k * v(Bone::Pelvis);
+        let forward = 0.01 * k * v(Bone::PelvisForward);
         let neck = 0.009 * k * v(Bone::NeckLength);
         let (rib_w, rib_d) = (0.035 * v(Bone::RibcageWidth), 0.04 * v(Bone::RibcageDepth));
         let (elbow, knee) = (0.03 * v(Bone::UpperArm), 0.03 * v(Bone::Thigh));
@@ -356,6 +359,8 @@ impl BodyLayers {
             // The pelvis widens and takes the legs along.
             let legs = (1.0 - arm) * (1.0 - ease(0.93, 1.10, y));
             d[0] += s * pelvis * legs * ease(0.0, 0.07, ax);
+            // Carried forward, the hips lean the thighs and the waist.
+            d[2] += forward * (1.0 - arm) * ease(0.48, 0.92, y) * (1.0 - ease(0.98, 1.20, y));
             d[1] += neck * (1.0 - arm) * ease(1.44, 1.53, y) * (1.0 - ease(0.12, 0.17, ax));
             let ribs = plateau(1.06, 1.18, 1.32, 1.44, y) * (1.0 - ease(0.0, 0.7, arm));
             d[0] += p[0] * rib_w * ribs;

@@ -16,15 +16,84 @@ pub struct Mesh {
     pub tris: Vec<[u32; 3]>,
 }
 
+/// How near corners may be that are meant as one point, metres. A drawing with very fine bevels
+/// takes the first, one put together from loose faces may need the last.
+const WELD: [f64; 4] = [1.0e-5, 3.0e-5, 6.0e-5, 1.5e-4];
+
+/// Gives points nearer to each other than `reach` the very same place.
+fn welded(at: &[DVec3], reach: f64) -> Vec<DVec3> {
+    let cell = reach * 8.0;
+    let of = |q: DVec3| (q / cell).floor().to_array().map(|x| x as i64);
+    let mut seen: HashMap<[i64; 3], Vec<DVec3>> = HashMap::with_capacity(at.len());
+    at.iter()
+        .map(|p| {
+            let (a, b) = (of(*p - reach), of(*p + reach));
+            let near = (a[0]..=b[0])
+                .flat_map(|x| (a[1]..=b[1]).flat_map(move |y| (a[2]..=b[2]).map(move |z| [x, y, z])))
+                .filter_map(|c| seen.get(&c))
+                .flatten()
+                .find(|q| q.distance_squared(*p) < reach * reach)
+                .copied();
+            near.unwrap_or_else(|| {
+                seen.entry(of(*p)).or_default().push(*p);
+                *p
+            })
+        })
+        .collect()
+}
+
 impl Mesh {
+    /// Edges that have a triangle on one side only, for corners standing at `at`.
+    fn open(&self, at: &[DVec3]) -> usize {
+        let mut name: HashMap<[u64; 3], u32> = HashMap::with_capacity(at.len());
+        let id: Vec<u32> = at
+            .iter()
+            .map(|p| {
+                let n = name.len() as u32;
+                *name.entry(p.to_array().map(f64::to_bits)).or_insert(n)
+            })
+            .collect();
+        let mut sides: HashMap<(u32, u32), i32> = HashMap::with_capacity(self.tris.len() * 2);
+        for t in &self.tris {
+            let t = t.map(|i| id[i as usize]);
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                if a != b {
+                    *sides.entry((a.min(b), a.max(b))).or_default() += if a < b { 1 } else { -1 };
+                }
+            }
+        }
+        sides.values().filter(|n| **n != 0).count()
+    }
+
+    /// Corners that are one point but stand apart in the lists get the very same place: they must
+    /// split and move alike, or the mesh opens. [`Mesh::refine`] does it by itself; a mesh that was
+    /// closed by rounding to tenths of a millimetre needs it before it is turned.
+    pub fn weld(&mut self) {
+        let mut best: Option<(usize, Vec<DVec3>)> = None;
+        let mut first: HashMap<[i64; 3], DVec3> = HashMap::new();
+        let ways = WELD.into_iter().map(Some).chain([None]);
+        for reach in ways {
+            let at = match reach {
+                Some(r) => welded(&self.at, r),
+                None => self.at.iter().map(|p| *first.entry(p.to_array().map(|x| (x * 1.0e4).round() as i64)).or_insert(*p)).collect(),
+            };
+            let open = self.open(&at);
+            if best.as_ref().is_none_or(|b| open < b.0) {
+                best = Some((open, at));
+            }
+            if open == 0 {
+                break;
+            }
+        }
+        if let Some((_, at)) = best {
+            self.at = at;
+        }
+    }
+
     /// Halves every edge longer than `longest`, until none is left or there are more than `most`
     /// triangles. The shape stays the same and closed meshes stay closed.
     pub fn refine(&mut self, longest: f64, most: usize) {
-        // corners that are one point but stand apart in the lists must split alike, or the mesh opens
-        let mut first: HashMap<[i64; 3], DVec3> = HashMap::new();
-        for p in &mut self.at {
-            *p = *first.entry(p.to_array().map(|x| (x * 2.0e4).round() as i64)).or_insert(*p);
-        }
+        self.weld();
         for _ in 0..12 {
             if self.tris.len() > most {
                 return;

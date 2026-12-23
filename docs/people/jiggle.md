@@ -17,17 +17,19 @@ let body = jiggle.step(&mats, &skin, &drive, dt);  // then LivingSkin::settle(bo
   of themselves, and adds up to four fifths of their fat. `Jiggle::fat()` gives it in metres.
 - **How fast**: thickness sets the swing. At the navel a 55 kg man's skin sways at 12 Hz, too stiff
   to see, a 136 kg man's at 3 Hz and a 136 kg woman's at 2 Hz. `Jiggle::frequency(vertex)`.
-- **Breasts** are not part of the layer. Each hangs from the ribs as one mass on a soft spring; it
-  swings about its root, stretches and squashes with its volume kept, and is looser near rest and
-  firmer at the end of its reach. Bigger ones are slower. The spring is set against treadmill
-  measurements ([PMC6413842](https://pmc.ncbi.nlm.nih.gov/articles/PMC6413842)); a test keeps it there:
+- **Breasts** are not part of the layer. Each hangs from the ribs as one mass on a soft spring, tied
+  down only at its rim. The whole breast slides and turns, stretches and squashes with its volume
+  kept, and the front half trails behind as a second, lighter mass. It is looser near rest and firmer
+  at the end of its reach, and bigger ones are slower. The spring is set on the loose side of
+  treadmill measurements ([PMC6413842](https://pmc.ncbi.nlm.nih.gov/articles/PMC6413842), averages
+  over the women measured); a test keeps it there:
 
-  | Up and down range, average woman | Measured | Jiggle |
+  | Up and down range, 64 kg woman | Measured | Jiggle |
   | --- | --- | --- |
-  | Running, no support | 44 mm | 48 mm |
-  | Running, sports top | 14 to 34 mm | 26 mm |
-  | Walking, no support | 12 mm | 15 mm |
-  | Walking, sports top | 6 to 10 mm | 9 mm |
+  | Running, no support | 44 mm | 66 mm |
+  | Running, sports top | 14 to 34 mm | 38 mm |
+  | Walking, no support | 12 mm | 21 mm |
+  | Walking, sports top | 6 to 10 mm | 10 mm |
 
 - **Tensed muscle** holds still; pass `tension` from `MuscleRig`. **Tight clothes** hold flesh too:
   `jiggle.wear(&cover, 1.0)` is a sports top, 0.5 a light one.
