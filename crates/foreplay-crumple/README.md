@@ -62,6 +62,8 @@ Second, closer drawings, fitted to photographs of the real shapes; the first one
 | Flannel-v2 | the whole outside: lamps with real bowls, grille, bumpers, side strips |
 | Damask-v2 | the whole outside, and its cabin: ribbed hide, square instruments, high console |
 | Damask-time | Damask-v2 with a time machine in its cabin: caged light behind the seats, dates over the glove box, valves, lit tubes (our own design) |
+| Twill-v2 | the whole outside, and its cabin: wedge nose, stepped roof with glass, lamps, armchairs in velour, instruments in a pod |
+| Melton-v2 | the whole outside, and its cabin: upright grille, ribbed lamps, brightwork, fifteen-window wheels, velour chairs, wood and round dials |
 | Gingham-v2 | the whole outside, and its cabin: strip of speeds between two round clocks, pleated chairs, thin wheel with drilled spokes |
 | Paisley-v2 | the whole outside, and its cabin: long metal panel of clocks in a hood, pleated chairs, thick wheel |
 | Denim-v2 | the whole outside, and its cabin: black padded dash, walnut panel with two big clocks and four small, wheel with a half ring |
