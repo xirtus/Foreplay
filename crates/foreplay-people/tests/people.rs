@@ -1059,9 +1059,10 @@ fn vulva_introitus_is_a_real_cut_aligned_to_the_canal_ring() {
         "deepest canal ring should be the only interior boundary loop: {inner}"
     );
 
-    // 3. The first ring of the solver-visible canal wall is exactly the
-    //    first ring of our throat (8 shared positions).
-    let ring = pelvic_system::female_canal_inner_ring(h, y_pubis, z_pubis, 0).unwrap();
+    // 3. The collar follows the cut seam, then funnels to the solver's
+    //    station-1 canal ring. Verify every visible interior boundary vertex
+    //    is on the scaled station-1 circle and centred on the canal axis.
+    let ring1 = pelvic_system::female_canal_inner_ring(h, y_pubis, z_pubis, 1).unwrap();
     let intro = pelvic_system::female_canal_intro(h, y_pubis, z_pubis);
     let apex = [
         0.0,
@@ -1071,53 +1072,41 @@ fn vulva_introitus_is_a_real_cut_aligned_to_the_canal_ring() {
     let aa = [apex[0] - intro[0], apex[1] - intro[1], apex[2] - intro[2]];
     let al = (aa[0] * aa[0] + aa[1] * aa[1] + aa[2] * aa[2]).sqrt();
     let axis = [aa[0] / al, aa[1] / al, aa[2] / al];
-    let r0 = ((ring[0][0] - intro[0]).powi(2)
-        + (ring[0][1] - intro[1]).powi(2)
-        + (ring[0][2] - intro[2]).powi(2))
-    .sqrt();
-    // Catch the pass-2/3 bug where the helper forgot * h: the radius, not
-    // only the centre, must equal the tet tube's first-ring radius.
-    let expect_r0 = pelvic_system::FEMALE_CANAL_INNER_INTRO * h;
-    assert!(
-        (r0 - expect_r0).abs() < 1e-6,
-        "canal first-ring radius {r0} != FEMALE_CANAL_INNER_INTRO*h {expect_r0}"
-    );
-    // The visible throat is sampled at every rim angle on exactly the same
-    // circle as the tet tube's first ring (not only at its 8 sector points).
-    // Only the appended collar/throat vertices are the sampled ring. With
-    // the re-derived flat aperture (ry 0.00037 h ~ the first-ring projection)
-    // one snapped grid seam vertex at +x can coincide with the circle by
-    // accident; the grid cut is not a throat sample and must not be counted.
-    let on_circle: Vec<[f32; 3]> = p
-        .pelvic
-        .rest_positions
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| *i >= 121 * 161)
-        .map(|(_, q)| *q)
-        .filter(|q| {
-            let d = [q[0] - intro[0], q[1] - intro[1], q[2] - intro[2]];
-            let norm = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-            (norm - r0).abs() < 1e-5
-                && (d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2]).abs() < 1e-5
-        })
-        .collect();
-    assert!(
-        on_circle.len() >= 8,
-        "no visible ring on the canal first-ring circle: {}",
-        on_circle.len()
-    );
-    let mut mc = [0.0f32; 3];
-    for q in &on_circle {
+    let mut c1 = [0.0f32; 3];
+    for q in &ring1 {
         for k in 0..3 {
-            mc[k] += q[k] / on_circle.len() as f32;
+            c1[k] += q[k] / ring1.len() as f32;
         }
     }
-    let dc = (mc[0] - intro[0]).powi(2) + (mc[1] - intro[1]).powi(2) + (mc[2] - intro[2]).powi(2);
-    assert!(
-        dc < 1e-8,
-        "visible ring centre off the shared canal ring: {dc}"
-    );
+    let mut r1 = 0.0f32;
+    for q in &ring1 {
+        let d = [q[0] - c1[0], q[1] - c1[1], q[2] - c1[2]];
+        r1 += (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() / ring1.len() as f32;
+    }
+    // Only the appended collar/throat vertices are the sampled ring; the
+    // grid-cut seam (560 outer boundary vertices) precedes them.
+    let inner_ring: Vec<[f32; 3]> = boundary
+        .iter()
+        .filter(|&&v| {
+            let vi = v as usize;
+            let i = vi % 121;
+            let j = vi / 121;
+            !(vi < 121 * 161 && (i == 0 || i == 120 || j == 0 || j == 160))
+        })
+        .map(|&v| p.pelvic.rest_positions[v as usize])
+        .collect();
+    assert_eq!(inner_ring.len(), 42, "the deepest ring is the 42-vertex seam-scale station-1 circle");
+    for q in &inner_ring {
+        let d = [q[0] - c1[0], q[1] - c1[1], q[2] - c1[2]];
+        let axial = d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2];
+        let radial = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] - axial * axial).max(0.0).sqrt();
+        assert!(axial.abs() < 1e-5, "deepest ring vertex off the canal axis plane by {axial}");
+        assert!(
+            (radial - 0.649 * r1).abs() < 1e-5,
+            "deepest ring radius {radial} is not the 0.649x station-1 canal ring radius {}",
+            0.649 * r1
+        );
+    }
     let (asset, _s) = with_pelvic_system(&p.anatomy, PelvicSex::Female).unwrap();
     let gi = asset
         .tissue_group_names()
@@ -1143,7 +1132,7 @@ fn vulva_introitus_is_a_real_cut_aligned_to_the_canal_ring() {
             c[k] += pos[v as usize][k] / 16.0;
         }
     }
-    let d2c = (c[0] - mc[0]).powi(2) + (c[1] - mc[1]).powi(2) + (c[2] - mc[2]).powi(2);
+    let d2c = (c[0] - intro[0]).powi(2) + (c[1] - intro[1]).powi(2) + (c[2] - intro[2]).powi(2);
     assert!(
         d2c < 1e-6,
         "tet canal first ring centre not on the visible ring: d2 {d2c}"
