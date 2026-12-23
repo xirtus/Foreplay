@@ -21,7 +21,7 @@ use crate::building_trim::{join, shifted, sweep, tube};
 use crate::landmark_set::Landmark;
 use crate::mosque_kit::*;
 use crate::mosque_persian::{ShahMosqueSpec, shah_mosque};
-use bevy_math::{DMat3, DVec2, DVec3};
+use bevy_math::{DVec2, DVec3};
 use std::collections::HashMap;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
