@@ -33,6 +33,26 @@ Every step is switchable against the old path and judged on picture and frame ti
 6. Rays House as the ray traced top tier on the RTX.
 7. Fernbank's finish as the shared post for every game and the fpkit template.
 
+## Choosing (Fernbank's graphics settings)
+
+`crates/foreplay-showcase/src/settings.rs`. Press P in the game (Esc also shows it when it lets go
+of the mouse); arrow keys change a setting and the picture follows at once. The choices are kept in
+`foreplay/graphics.json` in the user's settings folder (`FP_SETTINGS` names another file). Captures
+and scripts leave that file out, so their pictures are the same everywhere.
+
+| Setting | `--set` | Choices (default first) |
+|---|---|---|
+| Waterfall | `falls` | `gemini` (Neptune's), `clumps`, `strands` |
+| Spray and mist | `spray` | `normal`, `light`, `heavy` |
+| Forest floor | `floor` | `simple`, `full` (Tessera) |
+| Brighter woods | `bright-woods` | `off`, `on` |
+| Corner shading | `corner-shade` | `on`, `off` |
+| Fine shadows | `fine-shadows` | `on`, `off` |
+
+A game's `Game.fpproject` can start with others (`launch.graphics`). Gemini's waterfall stays a
+choice for good (Andreas, 2026-12-23), also if another becomes the default. `FP_TRYST=iguazu` and
+`FP_TRYST=tessera` below still work and mean `falls=clumps` and `floor=full,bright-woods=on`.
+
 ## Step 1 results (cloud lavapipe, 1280x720)
 
 `FP_TRYST=iguazu` replaces the whole FluidFlux falls (glass sheets, streaks, spray volume and

@@ -38,6 +38,7 @@ pub mod rig;
 pub mod sdf;
 pub mod skin;
 
+use foreplay_gameplay::vehicle::seat::Cockpit;
 use crate::mesh::Mesh;
 use crate::play::DynDraw;
 use anim::{Animator, Gait};
@@ -176,6 +177,10 @@ impl Hero {
     /// Steering input -1..1 for the driving pose.
     pub fn set_steer(&mut self, s: f32) {
         self.anim.steer = s.clamp(-1.0, 1.0);
+    }
+    /// The seat to sit in, and how the car leans under its heading.
+    pub fn set_seat(&mut self, seat: Option<(Cockpit, Quat)>) {
+        self.anim.seat = seat;
     }
     /// Speech intensity 0..1 (jaw + gestures).
     pub fn set_talk(&mut self, a: f32) {
