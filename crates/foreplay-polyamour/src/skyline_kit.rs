@@ -16,7 +16,8 @@
 //! [`square_lathe`] turns a profile of (half width, height) about the vertical with square rings,
 //! which gives stepped ziggurats, groin-vault crowns and tapering needles in one call.
 
-use crate::building_model::{BuildingModel, Stuff};
+use crate::building_mesh::triangulate_region;
+use crate::building_model::{BuildingModel, Storey, Stuff};
 use crate::building_pieces::{PieceMesh, PieceVertex};
 use crate::building_trim::{plate, soft_box};
 use crate::iron_glass::{Part, part_one, put};
@@ -115,7 +116,23 @@ pub fn floor_plate(outline: &[DVec2], y0: f64, y1: f64, bevel: f64) -> PieceMesh
     if signed_area(&p) < 0.0 {
         p.reverse();
     }
+    if bevel <= 0.0 {
+        return extrude(outline, y0, y1);
+    }
     let mut m = plate(&p, y0, y1, bevel);
+    // `plate` leaves the underside open; close it so the slab is a solid
+    let base = m.vertices.len() as u32;
+    for q in &p {
+        m.vertices.push(PieceVertex {
+            pos: [q.x as f32, q.y as f32, y0 as f32],
+            normal: [0.0, 0.0, -1.0],
+            uv: q.as_vec2().to_array(),
+            edge: 0.5,
+        });
+    }
+    for t in triangulate_region(std::slice::from_ref(&p)) {
+        m.indices.extend([base + t[0], base + t[2], base + t[1]]);
+    }
     for v in &mut m.vertices {
         let [x, y, z] = v.pos;
         v.pos = [x, z, -y];
@@ -123,6 +140,42 @@ pub fn floor_plate(outline: &[DVec2], y0: f64, y1: f64, bevel: f64) -> PieceMesh
         v.normal = [nx, nz, -ny];
     }
     m
+}
+
+/// Closed solid from an outline in plan (any winding, may be concave) between two heights,
+/// with sharp edges.
+pub fn extrude(outline: &[DVec2], y0: f64, y1: f64) -> PieceMesh {
+    let mut p = outline.to_vec();
+    // counter-clockwise in (x, -z) is clockwise in (x, z)
+    if signed_area(&p) > 0.0 {
+        p.reverse();
+    }
+    let n = p.len();
+    let mut me = Mesher::default();
+    for i in 0..n {
+        let (a, b) = (p[i], p[(i + 1) % n]);
+        let out = DVec3::new(a.y - b.y, 0.0, b.x - a.x);
+        let q = [
+            DVec3::new(a.x, y0, a.y),
+            DVec3::new(b.x, y0, b.y),
+            DVec3::new(b.x, y1, b.y),
+            DVec3::new(a.x, y1, a.y),
+        ];
+        let ids = q.map(|v| me.v(v, out, DVec2::new(v.x + v.z, v.y), 0.5));
+        me.quad(ids);
+    }
+    let flat: Vec<DVec2> = p.iter().map(|q| DVec2::new(q.x, -q.y)).collect();
+    let tris = triangulate_region(std::slice::from_ref(&flat));
+    for (y, ny) in [(y0, -1.0), (y1, 1.0)] {
+        let ids: Vec<u32> = p
+            .iter()
+            .map(|q| me.v(DVec3::new(q.x, y, q.y), DVec3::Y * ny, *q, 0.5))
+            .collect();
+        for t in &tris {
+            me.tri(t.map(|k| ids[k as usize]));
+        }
+    }
+    me.done()
 }
 
 pub fn signed_area(p: &[DVec2]) -> f64 {
@@ -188,13 +241,127 @@ pub fn grow(p: &[DVec2], d: f64) -> Vec<DVec2> {
 pub struct Kit {
     boxes: HashMap<Stuff, u32>,
     windows: HashMap<[i64; 4], (Part, Part)>,
+    sections: HashMap<[i64; 4], u32>,
     /// Count of pieces laid by kind, for the facts.
     pub windows_laid: usize,
+    /// The structure inside: when set, [`lay_tiers`] builds columns, beams, slabs cut per bay and
+    /// a core, so the tower can be taken apart; when not, one slab a floor and a dark core.
+    pub frame: Option<Frame>,
+}
+
+/// What a tower's structure is made of and how it is laid out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frame {
+    pub column: Stuff,
+    pub beam: Stuff,
+    pub slab: Stuff,
+    /// Walls round the lift and stair shafts.
+    pub core: Stuff,
+    /// Whether the core walls carry load (a concrete core) or only close the shafts (tile).
+    pub core_bears: bool,
+    /// Column lines: spacing, and where one line runs, shared by every tier so setbacks stack.
+    pub grid: DVec2,
+    pub origin: DVec2,
+    /// Core as a share of the tier's length and depth (x, z).
+    pub core_share: DVec2,
+    /// Smallest and largest column section (square side of the H) from top floor to bottom.
+    pub column_min: f64,
+    pub column_max: f64,
+    /// Slab thickness.
+    pub slab_thick: f64,
+}
+
+impl Default for Frame {
+    fn default() -> Self {
+        Self {
+            column: Stuff::Steel,
+            beam: Stuff::Steel,
+            slab: Stuff::Concrete,
+            core: Stuff::Concrete,
+            core_bears: true,
+            grid: DVec2::splat(8.5),
+            origin: DVec2::ZERO,
+            core_share: DVec2::new(0.4, 0.3),
+            column_min: 0.3,
+            column_max: 0.75,
+            slab_thick: 0.3,
+        }
+    }
 }
 
 const UNIT_BEVEL: f64 = 0.006;
 
 impl Kit {
+    /// An I (or H) section `d` deep and `b` wide, one long along x, made once per size.
+    pub fn section(&mut self, m: &mut BuildingModel, stuff: Stuff, d: f64, b: f64) -> u32 {
+        let key = [
+            stuff as i64,
+            (d * 1000.0).round() as i64,
+            (b * 1000.0).round() as i64,
+            0,
+        ];
+        if let Some(&s) = self.sections.get(&key) {
+            return s;
+        }
+        let tf = (d * 0.06).max(0.012);
+        let tw = (d * 0.035).max(0.01);
+        let (h, w) = (d * 0.5, b * 0.5);
+        // outline in (y, z), counter-clockwise seen from +x
+        let pts = [
+            (-h, -w),
+            (-h, w),
+            (-h + tf, w),
+            (-h + tf, tw * 0.5),
+            (h - tf, tw * 0.5),
+            (h - tf, w),
+            (h, w),
+            (h, -w),
+            (h - tf, -w),
+            (h - tf, -tw * 0.5),
+            (-h + tf, -tw * 0.5),
+            (-h + tf, -w),
+        ];
+        let mut bottom: Vec<DVec3> = pts.iter().map(|&(y, z)| DVec3::new(-0.5, y, z)).collect();
+        // the bottom's winding must point along +x
+        let n: DVec3 = (0..bottom.len())
+            .map(|i| bottom[i].cross(bottom[(i + 1) % bottom.len()]))
+            .sum();
+        if n.x < 0.0 {
+            bottom.reverse();
+        }
+        // sides flat, ends triangulated (the I is not convex)
+        let mut me = Mesher::default();
+        let k = bottom.len();
+        for i in 0..k {
+            let (a, b) = (bottom[i], bottom[(i + 1) % k]);
+            me.face(&[a, b, b + DVec3::X, a + DVec3::X], 0.5);
+        }
+        let flat: Vec<DVec2> = bottom.iter().map(|q| DVec2::new(q.y, q.z)).collect();
+        let flat = if signed_area(&flat) < 0.0 {
+            flat.into_iter().rev().collect()
+        } else {
+            flat
+        };
+        let tris = triangulate_region(std::slice::from_ref(&flat));
+        for (x, nx) in [(-0.5, -1.0), (0.5, 1.0)] {
+            let ids: Vec<u32> = flat
+                .iter()
+                .map(|q| me.v(DVec3::new(x, q.x, q.y), DVec3::new(nx, 0.0, 0.0), *q, 0.5))
+                .collect();
+            for t in &tris {
+                // (y, z) counter-clockwise faces +x
+                if nx > 0.0 {
+                    me.tri([ids[t[0] as usize], ids[t[1] as usize], ids[t[2] as usize]]);
+                } else {
+                    me.tri([ids[t[0] as usize], ids[t[2] as usize], ids[t[1] as usize]]);
+                }
+            }
+        }
+        let id = m.shape(me.done(), stuff);
+        self.sections.insert(key, id);
+        id
+    }
+
     /// A block between two corners, as a scaled copy of one shared box.
     pub fn slab(&mut self, m: &mut BuildingModel, lo: DVec3, hi: DVec3, stuff: Stuff) -> u32 {
         let s = *self.boxes.entry(stuff).or_insert_with(|| {
@@ -553,12 +720,20 @@ pub fn lay_tiers(
     coping: Stuff,
 ) -> TowerFacts {
     let mut facts = TowerFacts::default();
+    let (old_bears, old_storey) = (m.bears, m.storey);
+    let framed = kit.frame.is_some();
     for (ti, t) in tiers.iter().enumerate() {
         let n = t.outline.len();
         let [f0, f1] = t.floors;
         let area = signed_area(&t.outline).abs();
         for fl in f0..f1 {
             let (y0, y1) = (levels[fl], levels[fl + 1]);
+            note_storey(m, fl, &t.outline, y0, y1 - y0);
+            m.storey = fl as u16;
+            if framed {
+                // the skin hangs on the frame
+                m.bears = false;
+            }
             for e in 0..n {
                 let f = EdgeFrame::new(t.outline[e], t.outline[(e + 1) % n]);
                 facts.windows += lay_edge_floor(m, kit, &f, y0, y1 - y0, &style(fl, e, t));
@@ -569,28 +744,34 @@ pub fn lay_tiers(
         let (y0, y1) = (levels[f0], levels[f1]);
         let old = m.tint;
         m.tint = 0.0;
-        for fl in f0..f1 {
-            let y = levels[fl];
-            if let Some(p) = m.once(
-                floor_plate(&inner, y - 0.05, y + 0.25, 0.0),
-                Stuff::Concrete,
-            ) {
-                let _ = p;
+        if let Some(fr) = kit.frame {
+            lay_frame(m, kit, &fr, tiers, ti, levels);
+        } else {
+            m.bears = old_bears;
+            for fl in f0..f1 {
+                m.storey = fl as u16;
+                let y = levels[fl];
+                m.once(
+                    floor_plate(&inner, y - 0.05, y + 0.25, 0.0),
+                    Stuff::Concrete,
+                );
             }
+            let core = grow(&t.outline, -4.5);
+            if signed_area(&core).abs() > 4.0 {
+                m.storey = f0 as u16;
+                m.once(floor_plate(&core, y0 + 0.25, y1 - 0.05, 0.0), Stuff::Dark);
+            }
+            // roof of this tier, with a coping
+            m.storey = (f1 - 1) as u16;
+            m.once(
+                floor_plate(&inner, y1 - 0.05, y1 + 0.35, 0.0),
+                Stuff::Concrete,
+            );
         }
-        let core = grow(&t.outline, -4.5);
-        if signed_area(&core).abs() > 4.0 {
-            m.once(floor_plate(&core, y0 + 0.25, y1 - 0.05, 0.0), Stuff::Dark);
+        m.storey = (f1 - 1) as u16;
+        if framed {
+            m.bears = false;
         }
-        // roof of this tier where the next one does not cover it, with a coping
-        m.once(
-            floor_plate(&inner, y1 - 0.05, y1 + 0.35, 0.0),
-            Stuff::Concrete,
-        );
-        let top_next = tiers
-            .get(ti + 1)
-            .map(|n| n.floors[0] == f1)
-            .unwrap_or(false);
         for e in 0..n {
             let f = EdgeFrame::new(t.outline[e], t.outline[(e + 1) % n]);
             kit.slab_in(
@@ -610,12 +791,328 @@ pub fn lay_tiers(
                 coping,
             );
         }
-        let _ = top_next;
         m.tint = old;
         facts.floors = facts.floors.max(f1);
         facts.top_floor = facts.top_floor.max(levels[f1 - 1]);
     }
+    m.bears = old_bears;
+    m.storey = old_storey;
     facts
+}
+
+/// Records floor `fl` in the model's storeys, keeping the largest outline laid at that floor.
+pub fn note_storey(
+    m: &mut BuildingModel,
+    fl: usize,
+    outline: &[DVec2],
+    elevation: f64,
+    height: f64,
+) {
+    while m.storeys.len() <= fl {
+        m.storeys.push(Storey {
+            outline: Vec::new(),
+            holes: Vec::new(),
+            elevation,
+            height,
+        });
+    }
+    // inside face of the walls, counter-clockwise in (x, -z)
+    let mut p: Vec<DVec2> = grow(outline, -0.45)
+        .iter()
+        .map(|q| DVec2::new(q.x, -q.y))
+        .collect();
+    if signed_area(&p) < 0.0 {
+        p.reverse();
+    }
+    let s = &mut m.storeys[fl];
+    if signed_area(&p).abs() > signed_area(&s.outline).abs() {
+        s.outline = p;
+        s.elevation = elevation;
+        s.height = height;
+    }
+}
+
+/// Whether `q` lies inside the outline.
+pub fn inside(p: &[DVec2], q: DVec2) -> bool {
+    let mut c = false;
+    let n = p.len();
+    for i in 0..n {
+        let (a, b) = (p[i], p[(i + 1) % n]);
+        if (a.y > q.y) != (b.y > q.y) && q.x < a.x + (q.y - a.y) / (b.y - a.y) * (b.x - a.x) {
+            c = !c;
+        }
+    }
+    c
+}
+
+/// The part of `p` inside the box `lo..hi` (Sutherland-Hodgman against the box's four sides).
+pub fn clip_box(p: &[DVec2], lo: DVec2, hi: DVec2) -> Vec<DVec2> {
+    let mut out = p.to_vec();
+    for (axis, bound, keep_below) in [
+        (0, lo.x, false),
+        (0, hi.x, true),
+        (1, lo.y, false),
+        (1, hi.y, true),
+    ] {
+        let inn = |q: DVec2| {
+            let v = if axis == 0 { q.x } else { q.y };
+            if keep_below { v <= bound } else { v >= bound }
+        };
+        let cut = |a: DVec2, b: DVec2| {
+            let (va, vb) = if axis == 0 { (a.x, b.x) } else { (a.y, b.y) };
+            a + (b - a) * ((bound - va) / (vb - va))
+        };
+        let src = std::mem::take(&mut out);
+        let n = src.len();
+        for i in 0..n {
+            let (a, b) = (src[(i + n - 1) % n], src[i]);
+            match (inn(a), inn(b)) {
+                (true, true) => out.push(b),
+                (true, false) => out.push(cut(a, b)),
+                (false, true) => {
+                    out.push(cut(a, b));
+                    out.push(b);
+                }
+                (false, false) => {}
+            }
+        }
+        if out.len() < 3 {
+            return Vec::new();
+        }
+    }
+    // drop repeated points and points on a straight run, which would leave slivers
+    let mut keep: Vec<DVec2> = Vec::new();
+    for q in out {
+        if keep.last().is_none_or(|l| l.distance(q) > 1e-5) {
+            keep.push(q);
+        }
+    }
+    while keep.len() > 1 && keep[0].distance(keep[keep.len() - 1]) <= 1e-5 {
+        keep.pop();
+    }
+    loop {
+        let n = keep.len();
+        if n < 3 {
+            return Vec::new();
+        }
+        let bend = (0..n).position(|i| {
+            let (a, b, c) = (keep[(i + n - 1) % n], keep[i], keep[(i + 1) % n]);
+            (b - a).perp_dot(c - b).abs() < 1e-7 * (1.0 + (c - a).length_squared())
+        });
+        match bend {
+            Some(i) => {
+                keep.remove(i);
+            }
+            None => return keep,
+        }
+    }
+}
+
+/// Column lines of one tier along one axis: the shared grid inside, plus a line just inside each
+/// face so the edges are carried.
+fn frame_lines(lo: f64, hi: f64, grid: f64, origin: f64, inset: f64) -> Vec<f64> {
+    let (a, b) = (lo + inset, hi - inset);
+    let mut v = vec![a];
+    let mut k = ((a - origin) / grid).floor() + 1.0;
+    loop {
+        let x = origin + k * grid;
+        if x > b - grid * 0.3 {
+            break;
+        }
+        if x > a + grid * 0.3 {
+            v.push(x);
+        }
+        k += 1.0;
+    }
+    v.push(b);
+    // no bay wider than the grid, so slabs stay within one bay
+    let mut out = vec![v[0]];
+    for w in v.windows(2) {
+        let k = ((w[1] - w[0]) / (grid * 1.02)).ceil().max(1.0) as usize;
+        for i in 1..=k {
+            out.push(w[0] + (w[1] - w[0]) * i as f64 / k as f64);
+        }
+    }
+    out
+}
+
+/// Columns, beams, slabs one a bay, and the core of tier `ti`, every piece on its storey. Columns
+/// run two storeys between splices like the tiers of a real steel frame; beams run from column to
+/// column under each slab; slabs are cut on the column lines.
+pub fn lay_frame(
+    m: &mut BuildingModel,
+    kit: &mut Kit,
+    fr: &Frame,
+    tiers: &[Tier],
+    ti: usize,
+    levels: &[f64],
+) {
+    let t = &tiers[ti];
+    let [f0, f1] = t.floors;
+    let top = tiers.iter().map(|t| t.floors[1]).max().unwrap_or(f1);
+    let (mut lo, mut hi) = (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN));
+    for q in &t.outline {
+        lo = lo.min(*q);
+        hi = hi.max(*q);
+    }
+    let inset = 0.45 + fr.column_max * 0.5 + 0.1;
+    let xs = frame_lines(lo.x, hi.x, fr.grid.x, fr.origin.x, inset);
+    let zs = frame_lines(lo.y, hi.y, fr.grid.y, fr.origin.y, inset);
+    let inner = grow(&t.outline, -0.42);
+    let held = grow(&t.outline, -0.3);
+    // the core: on column lines round the middle, if it fits inside this tier
+    let mid = (lo + hi) * 0.5;
+    let near = |v: &[f64], x: f64| -> usize {
+        let mut best = 0;
+        for (i, &a) in v.iter().enumerate() {
+            if (a - x).abs() < (v[best] - x).abs() {
+                best = i;
+            }
+        }
+        best
+    };
+    let half = (hi - lo) * fr.core_share * 0.5;
+    let (cx0, cx1) = (near(&xs, mid.x - half.x), near(&xs, mid.x + half.x));
+    let (cz0, cz1) = (near(&zs, mid.y - half.y), near(&zs, mid.y + half.y));
+    let core = if cx1 > cx0 && cz1 > cz0 && xs.len() > 3 && zs.len() > 3 {
+        let (a, b) = (DVec2::new(xs[cx0], zs[cz0]), DVec2::new(xs[cx1], zs[cz1]));
+        let corners = [a, b, DVec2::new(a.x, b.y), DVec2::new(b.x, a.y)];
+        corners.iter().all(|&c| inside(&held, c)).then_some((a, b))
+    } else {
+        None
+    };
+    let in_core = |q: DVec2| core.is_some_and(|(a, b)| q.cmpgt(a).all() && q.cmplt(b).all());
+    // upper tiers that start where this one stops cover part of its roof with their own floor
+    let covered = |q: DVec2| {
+        tiers
+            .iter()
+            .any(|u| u.floors[0] == f1 && inside(&grow(&u.outline, -0.42), q))
+    };
+    let st = fr.slab_thick;
+    let old_bears = m.bears;
+    // slabs and beams for each floor of the tier and its roof
+    for fl in f0..=f1 {
+        let y = levels[fl];
+        let roof = fl == f1;
+        m.storey = fl.min(f1 - 1) as u16;
+        m.bears = true;
+        let slab_top = y + st - 0.05;
+        let slab_bot = y - 0.05;
+        // slab panels between column lines, the edge panels out to the skin
+        for i in 0..xs.len() - 1 {
+            for j in 0..zs.len() - 1 {
+                let a = DVec2::new(
+                    if i == 0 { lo.x } else { xs[i] },
+                    if j == 0 { lo.y } else { zs[j] },
+                );
+                let b = DVec2::new(
+                    if i + 2 == xs.len() { hi.x } else { xs[i + 1] },
+                    if j + 2 == zs.len() { hi.y } else { zs[j + 1] },
+                );
+                let c = DVec2::new((xs[i] + xs[i + 1]) * 0.5, (zs[j] + zs[j + 1]) * 0.5);
+                if in_core(c) && !roof && fl != 0 {
+                    continue; // lift and stair shafts stay open
+                }
+                if roof && covered(c) {
+                    continue;
+                }
+                let piece = clip_box(&inner, a, b);
+                if piece.len() < 3 || signed_area(&piece).abs() < 0.3 {
+                    continue;
+                }
+                m.once(floor_plate(&piece, slab_bot, slab_top, 0.0), fr.slab);
+            }
+        }
+        if fl == 0 {
+            continue; // the ground floor slab lies on the ground
+        }
+        // beams under the slab, column to column, where both ends are held
+        for (along_x, lines, cross) in [(true, &xs, &zs), (false, &zs, &xs)] {
+            for &c in cross.iter() {
+                for w in lines.windows(2) {
+                    let midp = if along_x {
+                        DVec2::new((w[0] + w[1]) * 0.5, c)
+                    } else {
+                        DVec2::new(c, (w[0] + w[1]) * 0.5)
+                    };
+                    if !inside(&held, midp) || (roof && covered(midp)) {
+                        continue;
+                    }
+                    let span = w[1] - w[0];
+                    let (d, b) = if span > 6.0 {
+                        (0.6, 0.23)
+                    } else {
+                        (0.45, 0.19)
+                    };
+                    let sec = kit.section(m, fr.beam, d, b);
+                    let mid3 = DVec3::new(midp.x, slab_bot - d * 0.5, midp.y);
+                    let turn = if along_x {
+                        DMat3::IDENTITY
+                    } else {
+                        DMat3::from_cols(DVec3::Z, DVec3::Y, DVec3::NEG_X)
+                    };
+                    m.place(sec, mid3, turn, DVec3::new(span, 1.0, 1.0));
+                }
+            }
+        }
+    }
+    // columns, two storeys a length, heavier lower down
+    let mut fl = f0;
+    while fl < f1 {
+        let next = (fl + 2).min(f1);
+        let (y0, y1) = (levels[fl] + st - 0.05, levels[next] - 0.05);
+        let load = (top - fl) as f64 / top.max(1) as f64;
+        let side = ((fr.column_min + (fr.column_max - fr.column_min) * load) * 20.0).round() / 20.0;
+        let sec = kit.section(m, fr.column, side, side);
+        m.storey = fl as u16;
+        m.bears = true;
+        for &x in &xs {
+            for &z in &zs {
+                let q = DVec2::new(x, z);
+                if !inside(&held, q) {
+                    continue;
+                }
+                m.place(
+                    sec,
+                    DVec3::new(x, (y0 + y1) * 0.5, z),
+                    DMat3::from_cols(DVec3::Y, DVec3::X, DVec3::NEG_Z),
+                    DVec3::new(y1 - y0, 1.0, 1.0),
+                );
+            }
+        }
+        fl = next;
+    }
+    // core walls in panels up to 3 m, between the slabs
+    if let Some((a, b)) = core {
+        let corners = [a, DVec2::new(b.x, a.y), b, DVec2::new(a.x, b.y)];
+        m.bears = fr.core_bears;
+        let wall = 0.25;
+        for fl in f0..f1 {
+            m.storey = fl as u16;
+            let (y0, y1) = (levels[fl] + st - 0.05, levels[fl + 1] - 0.05);
+            for e in 0..4 {
+                let (p, q) = (corners[e], corners[(e + 1) % 4]);
+                let len = (q - p).length();
+                let k = (len / 3.0).ceil().max(1.0) as usize;
+                let dir = (q - p) / len;
+                let out = DVec2::new(dir.y, -dir.x);
+                for s in 0..k {
+                    // panels stop short of the columns at the corners
+                    let u0 = len * s as f64 / k as f64 + if s == 0 { 0.3 } else { 0.0 };
+                    let u1 = len * (s + 1) as f64 / k as f64 - if s + 1 == k { 0.3 } else { 0.0 };
+                    let pa = p + dir * u0 - out * wall * 0.5;
+                    let pb = p + dir * u1 + out * wall * 0.5;
+                    kit.slab(
+                        m,
+                        DVec3::new(pa.x, y0, pa.y),
+                        DVec3::new(pb.x, y1, pb.y),
+                        fr.core,
+                    );
+                }
+            }
+        }
+    }
+    m.bears = old_bears;
 }
 
 /// Floor elevations: a ground floor of `ground`, then `n - 1` floors of `typical`.
@@ -974,23 +1471,65 @@ fn dress_street_tower(
             let fr = EdgeFrame::new(tier.outline[e], tier.outline[(e + 1) % n]);
             if style == 2 {
                 // a thin parapet and, near, deep mullion fins every bay
-                kit.slab_in(m, &fr, [-0.1, fr.len + 0.1], [top - 0.2, top + 1.1], [-0.2, 0.12], trim);
+                kit.slab_in(
+                    m,
+                    &fr,
+                    [-0.1, fr.len + 0.1],
+                    [top - 0.2, top + 1.1],
+                    [-0.2, 0.12],
+                    trim,
+                );
                 if !t.far {
                     let fins = (fr.len / 3.0).round().max(1.0) as usize;
                     for k in 1..fins {
                         let u = fr.len * k as f64 / fins as f64;
-                        kit.slab_in(m, &fr, [u - 0.08, u + 0.08], [lv[tier.floors[0]].max(4.6), top - 0.2], [0.0, 0.32], trim);
+                        kit.slab_in(
+                            m,
+                            &fr,
+                            [u - 0.08, u + 0.08],
+                            [lv[tier.floors[0]].max(4.6), top - 0.2],
+                            [0.0, 0.32],
+                            trim,
+                        );
                     }
                 }
             } else {
                 // cornice: frieze, corona standing out, a cap; deeper on the main tier
                 let out = if ti + 1 == tiers.len() { 0.75 } else { 0.45 };
-                kit.slab_in(m, &fr, [-0.05, fr.len + 0.05], [top - 1.3, top - 0.6], [-0.1, 0.12], trim);
-                kit.slab_in(m, &fr, [-out, fr.len + out], [top - 0.6, top - 0.2], [-0.1, out], trim);
-                kit.slab_in(m, &fr, [-out + 0.1, fr.len + out - 0.1], [top - 0.2, top + 0.15], [-0.1, out - 0.1], trim);
+                kit.slab_in(
+                    m,
+                    &fr,
+                    [-0.05, fr.len + 0.05],
+                    [top - 1.3, top - 0.6],
+                    [-0.1, 0.12],
+                    trim,
+                );
+                kit.slab_in(
+                    m,
+                    &fr,
+                    [-out, fr.len + out],
+                    [top - 0.6, top - 0.2],
+                    [-0.1, out],
+                    trim,
+                );
+                kit.slab_in(
+                    m,
+                    &fr,
+                    [-out + 0.1, fr.len + out - 0.1],
+                    [top - 0.2, top + 0.15],
+                    [-0.1, out - 0.1],
+                    trim,
+                );
                 // a belt course over the shop floors
                 if ti == 0 {
-                    kit.slab_in(m, &fr, [-0.1, fr.len + 0.1], [lv[1] - 0.5, lv[1]], [-0.1, 0.3], trim);
+                    kit.slab_in(
+                        m,
+                        &fr,
+                        [-0.1, fr.len + 0.1],
+                        [lv[1] - 0.5, lv[1]],
+                        [-0.1, 0.3],
+                        trim,
+                    );
                 }
             }
         }
@@ -1019,10 +1558,18 @@ fn dress_street_tower(
         );
         if style == 0 && h.x > 6.0 && h.y > 6.0 {
             // a timber water tank on a steel stand
-            let tc = DVec3::new(c.x - off.x.signum() * h.x * 0.45, top, c.y - off.y.signum() * h.y * 0.45);
+            let tc = DVec3::new(
+                c.x - off.x.signum() * h.x * 0.45,
+                top,
+                c.y - off.y.signum() * h.y * 0.45,
+            );
             for (dx, dz) in [(-1.1, -1.1), (1.1, -1.1), (1.1, 1.1), (-1.1, 1.1)] {
                 m.once(
-                    crate::building_trim::tube(&[tc + DVec3::new(dx, 0.0, dz), tc + DVec3::new(dx, 3.2, dz)], 0.09, 6),
+                    crate::building_trim::tube(
+                        &[tc + DVec3::new(dx, 0.0, dz), tc + DVec3::new(dx, 3.2, dz)],
+                        0.09,
+                        6,
+                    ),
                     Stuff::PaintedSteel,
                 );
             }
