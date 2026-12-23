@@ -142,8 +142,8 @@ pub mod sparse_sdf;
 #[cfg(test)]
 mod speed_tests;
 pub mod surface_walk;
-pub mod terrain_pick;
 pub mod take_apart;
+pub mod terrain_pick;
 pub mod topo_delta;
 pub mod uv_atlas;
 pub mod uv_autoseam;

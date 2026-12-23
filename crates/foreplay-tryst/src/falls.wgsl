@@ -352,3 +352,162 @@ fn fs_foam(i: FoamOut) -> @location(0) vec4f {
     let col = vec3f(0.84, 0.89, 0.90) * (sun + tryst_ambient(f, n) * mix(0.75, 1.0, bubbles)) * p.look.w;
     return vec4f(col * a, a);
 }
+
+// ---- loose drops: torn off the sheet on the way down, and thrown up where it lands
+//
+// Each is a ball of clear water, as in foreplay-raindrops: it shows the scene behind it upside
+// down, the sky on its rim and the sun as a point. Stateless: a drop is a function of its number
+// and the time, and starts afresh somewhere else each time round.
+
+// Lips to throw drops from, repeated by how much water they carry.
+@group(0) @binding(7) var<storage, read> sources: array<Lip>;
+
+struct DropOut {
+    @builtin(position) clip: vec4f,
+    // across and along the streak, in radii
+    @location(0) at: vec2f,
+    // half length of the straight part (radii), share of a pixel it covers,
+    // how well its face can be seen (0: smaller than a pixel), how much of the sun it throws now
+    @location(1) @interpolate(flat) shape: vec4f,
+    @location(2) @interpolate(flat) centre: vec3f,
+    // unit world directions of `at`
+    @location(3) @interpolate(flat) side: vec3f,
+    @location(4) @interpolate(flat) down: vec3f,
+};
+
+// seconds the picture is open: what falls past is drawn as a short thread
+const SHUTTER: f32 = 0.0065;
+
+fn pcg(v: u32) -> u32 {
+    let s = v * 747796405u + 2891336453u;
+    let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+    return (w >> 22u) ^ w;
+}
+fn dice(s: ptr<function, u32>) -> f32 {
+    *s = pcg(*s);
+    return f32(*s >> 8u) / 16777216.0;
+}
+
+@vertex
+fn vs_drop(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> DropOut {
+    var o: DropOut;
+    o.clip = vec4f(0.0, 0.0, 0.0, 1.0);
+    // water tears off, and is thrown up, a burst at a time: 24 drops share a place and a moment
+    var s = pcg(ii / 24u + 77u);
+    let splash = dice(&s) < 0.62;
+    let life = select(1.7, 0.35 + 0.6 * dice(&s), splash);
+    let turn = f.time.x / life + dice(&s);
+    s = pcg(s ^ pcg(u32(i32(floor(turn))) + 0x9e37u));
+    let lip = sources[pcg(s) % arrayLength(&sources)];
+    s = pcg(s + 5u);
+    let place = dice(&s) - 0.5;
+    let reach = 0.05 + 0.5 * dice(&s) * dice(&s);
+    s = pcg(s ^ pcg(ii + 0x51edu));
+    // stragglers let go a little later than the first
+    let age = fract(turn) * life - 0.22 * dice(&s) * dice(&s);
+    if (age <= 0.0) {
+        return o;
+    }
+
+    let out2 = normalize(lip.shape.xy + vec2f(0.0, 1e-5));
+    let out3 = vec3f(out2.x, 0.0, out2.y);
+    let side = vec3f(out2.y, 0.0, -out2.x);
+    let g = vec3f(0.0, -p.look.y, 0.0);
+    let lands = lip.vel_tau.w;
+    let start = lip.pos_flux.xyz + side * (place * lip.shape.z * 1.15 + (dice(&s) - 0.5) * reach);
+    let jitter = vec3f(dice(&s) - 0.5, dice(&s) - 0.5, dice(&s) - 0.5);
+    let u = dice(&s);
+    var q: vec3f;
+    var v: vec3f;
+    // torn-off lumps are bigger than what a splash throws up; most of either are small
+    var d: f32;
+    if (splash) {
+        let hit = lands * (0.97 + 0.03 * dice(&s));
+        let land = start + lip.vel_tau.xyz * hit + 0.5 * g * hit * hit;
+        let hard = length(lip.vel_tau.xyz + g * hit);
+        let kick = hard * (0.12 + 0.38 * dice(&s));
+        let turn_to = (dice(&s) - 0.5) * 2.6;
+        let rise = 0.35 + 0.95 * dice(&s);
+        let v0 = (out3 * cos(turn_to) + side * sin(turn_to)) * kick * cos(rise) + vec3f(0.0, kick * sin(rise) * 1.25, 0.0);
+        q = land + v0 * age + 0.5 * g * age * age + vec3f(0.0, 0.04, 0.0);
+        v = v0 + g * age;
+        d = mix(0.004, 0.036, u * u * u * u);
+    } else {
+        if (age > lands) {
+            return o;
+        }
+        let v0 = lip.vel_tau.xyz * (1.02 + 0.22 * dice(&s)) + jitter * vec3f(0.9, 0.7, 0.9);
+        q = start + v0 * age + 0.5 * g * age * age + out3 * 0.12;
+        v = v0 + g * age;
+        d = mix(0.007, 0.070, u * u * u * u) * smoothstep(0.08, 0.45, age);
+    }
+    // a waterfall's drops swing between flat and long, small ones faster (Rayleigh's lowest tone)
+    let r = 0.5 * d;
+    let tone = sqrt(8.0 * 0.072 / (1000.0 * max(r * r * r, 1e-10)));
+    let swing = 0.13 * sin(tone * f.time.x + u * 40.0) * smoothstep(0.004, 0.010, d);
+
+    let to_eye = f.eye.xyz - q;
+    let far = length(to_eye);
+    let look = to_eye / max(far, 1e-3);
+    let seen_v = v - look * dot(v, look);
+    let pace = length(seen_v);
+    let down = select(normalize(cross(look, vec3f(1.0, 0.0, 0.0))), seen_v / max(pace, 1e-4), pace > 1e-3);
+    let across = normalize(cross(look, down));
+    // thinner than a pixel: drawn a pixel wide, at its own share of it
+    let pixel = far / max(f.time.w, 1.0);
+    let drawn = max(r, 0.85 * pixel);
+    let stretch = 0.5 * pace * SHUTTER / drawn;
+    let share = (r * r) / (drawn * drawn);
+
+    let c = array<vec2f, 6>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0))[vi];
+    let at = vec2f(c.x * 1.2, c.y * (1.2 + stretch));
+    let w = q + (across * at.x * (1.0 - swing) + down * at.y * (1.0 + swing)) * drawn;
+    o.clip = f.view_proj * vec4f(w, 1.0);
+    o.at = at;
+    // a drop too small to see its face still flashes as it swings
+    let flash = 0.05 + 1.5 * pow(0.5 + 0.5 * sin(tone * f.time.x * 0.5 + u * 91.0), 9.0);
+    o.shape = vec4f(stretch, share * smoothstep(0.25, 0.9, far) * select(1.0, 1.0 - smoothstep(0.75, 1.0, fract(turn)), splash), smoothstep(0.8, 2.6, r / pixel), flash);
+    o.centre = q;
+    o.side = across;
+    o.down = down;
+    return o;
+}
+
+@fragment
+fn fs_drop(i: DropOut) -> @location(0) vec4f {
+    let off = vec2f(i.at.x, i.at.y - clamp(i.at.y, -i.shape.x, i.shape.x));
+    let o2 = length(off);
+    let soft = clamp(fwidth(o2) * 1.2, 0.05, 0.9);
+    let edge = 1.0 - smoothstep(1.0 - soft, 1.0 + soft * 0.2, o2);
+    // the share of the shutter it spends here: a thread that thins out at both ends
+    let half = max(i.shape.x, 0.12);
+    let chord = sqrt(max(1.0 - i.at.x * i.at.x, 0.04));
+    let stay = clamp((min(i.at.y + chord, half) - max(i.at.y - chord, -half)) / (2.0 * half), 0.0, 1.0);
+    let a = edge * stay * i.shape.y;
+    if (a < 0.002) {
+        discard;
+    }
+    let look = normalize(f.eye.xyz - i.centre);
+    let k = off * min(1.0, 0.995 / max(o2, 1e-4));
+    let n = normalize(i.side * k.x + i.down * k.y + look * sqrt(max(1.0 - dot(k, k), 0.0)));
+    // a ball lens: the scene behind comes through small and upside down
+    let c4 = f.view_proj * vec4f(i.centre, 1.0);
+    let c2 = c4.xy / c4.w;
+    let flip4 = f.view_proj * vec4f(i.centre - (i.side * k.x + i.down * k.y) * distance(f.eye.xyz, i.centre) * 0.11 * (1.0 + dot(k, k)), 1.0);
+    let uv = clamp(flip4.xy / flip4.w, vec2f(-0.99), vec2f(0.99)) * vec2f(0.5, -0.5) + 0.5;
+    let through = textureLoad(behind_color, vec2i(uv * vec2f(textureDimensions(behind_color))), 0).rgb;
+    let s = f.sun_dir.xyz;
+    let lit = sun_reach(i.centre);
+    let facing = clamp(dot(n, look), 0.0, 1.0);
+    let mirror = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
+    // the top of a drop shows the ground, its foot the sky, as anything upside down does
+    var col = mix(through, tryst_ambient(f, vec3f(n.x, -n.y, n.z)), 0.30 + 0.40 * dot(k, k));
+    col = mix(col, tryst_ambient(f, reflect(-look, n)), mirror);
+    // light that cannot leave the rim makes it dark
+    col *= 1.0 - 0.42 * smoothstep(0.72, 1.0, o2) * (1.0 - mirror);
+    // the sun, mirrored on the near side and gathered to a spot on the far one
+    let glint = pow(clamp(dot(n, normalize(look + s)), 0.0, 1.0), 140.0) * 14.0;
+    let gathered = pow(clamp(dot(n, normalize(look * 0.9 - s + look * max(dot(look, s), 0.0))), 0.0, 1.0), 20.0) * 1.3 * (0.35 + 0.65 * clamp(-dot(look, s) * 0.5 + 0.5, 0.0, 1.0));
+    col += f.sun_color.rgb * mix(i.shape.w, glint + gathered, i.shape.z) * lit;
+    return vec4f(col * a, a);
+}

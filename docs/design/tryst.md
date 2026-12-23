@@ -42,7 +42,7 @@ and scripts leave that file out, so their pictures are the same everywhere.
 
 | Setting | `--set` | Choices (default first) |
 |---|---|---|
-| Waterfall | `falls` | `gemini` (Neptune's), `clumps`, `strands`, `pour` |
+| Waterfall | `falls` | `gemini` (Neptune's), `clear`, `clumps`, `strands`, `pour` |
 | Spray and mist | `spray` | `normal`, `light`, `heavy` |
 | Forest floor | `floor` | `simple`, `full` (Tessera) |
 | Brighter woods | `bright-woods` | `off`, `on` |
@@ -124,3 +124,24 @@ the cache folder; later starts read it in 0.1 s. `FALLS_DRY=1` leaves the water 
 
 Whole stills without water, cloud software renderer, sum of the four falls views, two runs each:
 old rock 15.1 and 16.4 s, new rock 16.9 and 18.7 s, about 13 % more. No real graphics card timed.
+
+## The clear waterfall
+
+`falls=clear` is Neptune's clear ribbons with the white taken out, beside `falls=gemini`, which
+stays as it was. Neptune turned a sheet white wherever it ran within about a metre of rock, which
+on the new cliff is nearly everywhere; `set_whiteness` keeps a fifth of that. The white streaks are
+replaced by `FallsLook::drops`: loose drops that show the scene behind them upside down, with a
+dark rim, the sky on the edge and the sun as a point, as in `foreplay-raindrops`. They tear off, and
+splash up, in bursts of 24. While the picture is open (6.5 ms) a drop draws a short thread, and one
+smaller than a pixel is drawn a pixel wide at its own share, so far water glitters without turning
+to snow. Look at single drops with `--views 03f_falls_drops`.
+
+## Step 4, first part: the skyline
+
+`skyline::Skyline` looks out from the eye over the ground heights in 720 directions and keeps how
+high the land stands at each distance. A thing whose whole ball lies below that line is hidden. It
+errs towards drawing: 1.5 m of margin, the lowest corner of each ground square, and squares over
+caves hide nothing. Fernbank uses it for its instanced trees, plants and props with `FP_SKYLINE=1`
+(view only; shadows still get everything). In eight views it hid 11 % to 78 % of their triangles for
+1.2 to 2.8 ms of one cloud CPU core, and the pictures matched within run-to-run noise. It has not
+been timed on a real graphics card, so it is off by default.

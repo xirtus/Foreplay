@@ -38,6 +38,12 @@ commits or pictures, and no reference pictures or measured drawings in the repos
    `hem` folds the edges. `rides` puts on stripes, two-tone paint, seals and bright trim.
 4. **Inside**: rails, floors, posts, crossmembers, engine, gearbox, axles, tank, exhaust, seats, dash,
    dials, wheel, pedals, casings. About 200 to 250 parts.
+   Seats: finish them `Leather`, or `Cloth` with `seat` in the name, and the grain or weave comes by itself.
+   Stitches are a mesh of their own that rides on the seat, so they crumple with it:
+   `stitch::rows(&seat, |p| (p.x - middle).abs() - 0.15, |_, n| n.y > 0.1, 0.0065)` sews both sides of the
+   line where the function is zero (metres), wherever the second function allows; then
+   `b.rides("front seat stitches ~", rows, Finish::Lining, 0.02, "front seat cushion ~")`.
+   `stitch::piping` lays a piped edge the same way. `family::chair` has both seams already.
 5. **Joints**: `weld` for sheets, `bolt` for what comes off (hinges, latches, engine mounts, axles).
 6. `weighs` and `drives` in `CAR`, from published figures.
 
@@ -55,6 +61,7 @@ back) gets a line in `odd` in `src/live/doors.rs`. A frame under a panel is call
 
 ## What went wrong before
 
+- `mat`, `carpet` or `floor` in the name of a `Cloth` part gives it a pile, `seat` the coarse weave, anything else is canvas.
 - Only `sheet`, `caged` and `lump` parts can be welded or bolted, not `rides` or `inner`.
 - A post or rail closer than about 4 cm to the skin pokes out where the skin curves.
 - A headlining needs to clear the roof bows.
