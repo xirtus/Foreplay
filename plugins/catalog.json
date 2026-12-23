@@ -515,6 +515,41 @@
     "notes": "The old destruction_cloth_crush module was folded into chaos_fracture.rs on 2026-12-21; foreplay_physics::destruction_cloth_crush stays as a re-export."
   },
   {
+    "id": "drape",
+    "name": "Tailored clothes",
+    "category": "character",
+    "summary": "Clothes cut from flat panels, sewn and worn: a shirt, trousers or a dress is measured on the person, put on and follows the pose with real folds that never pass through each other. Linen keeps its creases, jersey stretches, satin slides. Slow for now (about a third of a second a frame for one person on a processor), so for pictures and films; crowds take LooseGarment. The `dressed` example of foreplay-persona shows it.",
+    "status": "experimental",
+    "crate": "foreplay-drape",
+    "paths": [
+      "crates/foreplay-drape",
+      "crates/foreplay-people/src/wardrobe.rs",
+      "crates/foreplay-persona/examples/dressed.rs"
+    ],
+    "entry": [
+      "Cloth",
+      "Fabric",
+      "shirt",
+      "trousers",
+      "dress",
+      "Dressed"
+    ],
+    "used_by": [
+      "crates/foreplay-people"
+    ],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "cloth",
+      "people",
+      "procedural"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
     "id": "dromedary",
     "name": "Dromedary camels",
     "category": "character",

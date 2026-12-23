@@ -200,6 +200,8 @@ pub mod nyc_federal_hall;
 mod nyc_federal_rooms;
 pub mod nyc_figures;
 pub mod nyc_library;
+mod nyc_library_rooms;
+mod nyc_reading_room;
 pub mod nyc_masonry;
 pub mod nyc_brooklyn_bridge;
 pub mod dc_lincoln_statue;
