@@ -1304,7 +1304,7 @@ impl PelvicAnatomy {
                 let p = [
                     c[0] + (r[0] - c[0]) * kscale,
                     c[1] + (r[1] - c[1]) * kscale,
-                    r[2],
+                    c[2] + (r[2] - c[2]) * kscale,
                 ];
                 let like = prev_ids[i];
                 let bd = layer.bind[like as usize];

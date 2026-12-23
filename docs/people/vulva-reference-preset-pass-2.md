@@ -143,6 +143,13 @@ Still wrong:
    (z 0.0737 vs surface 0.0696); the strip stays in front to y≈0.846.
    The old preset hid this with the (wrong, +10 mm) upper lobes. This is the
    main blocker.
+   **Partial mitigation applied:** the station-1 ring now scales its z
+   around the ring centre by the same `kscale` (0.649) as x/y, so the throat
+   end no longer keeps its raw z radius. Gates stay green (centre on canal
+   axis, ring width 1.08× cut, throat ring still the only inner boundary)
+   and the spikes are visibly shorter, but they are NOT gone — most of the
+   exposure is the station-0 ring (which must stay exactly on the canal
+   first-ring circle for the alignment gate) and the collar strip to it.
 2. Residual horizontal creasing/faceting across the mound: the extraction
    still has fill/grid-scale ripple; σ1.0 only takes the edge off. A larger
    σ lowers contrast below the calibrated gate.
@@ -163,8 +170,9 @@ bed-aware signed field, not a flip.
 
 ## Next
 
-- Fix the throat: scale the station-1 ring z around its centre by the same
-  `kscale` (0.649) used for x/y, or lower/reshape the collar. (Not done:
-  gates for throat ring centre/axis must be checked; risk in the timebox.)
+- Fix the throat further: the station-1 z scale is in, but the station-0
+  ring is pinned to the canal circle (alignment gate) and still pokes out
+  at the introitus valley. Needs either a raised introitus hood term, a
+  narrower collar, or an aperture side-wall that stays under the surface.
 - Bed-aware signed relief (no floor clamp) so the grooves are not clipped.
 - Undercut shells / anus remain separate lanes.
