@@ -271,12 +271,12 @@ table! {
     WildFacts of FactId:
     hunger, thirst, tired, awake,
     // Of one place.
-    fear, far, grass, lure, luck, skill,
+    fear, far, grass, lure, luck, skill, plenty,
 }
 
 table! {
     WildTasks of TaskId:
-    rest, drink, graze, forage, carcass, hunt, bins, hens,
+    rest, drink, graze, forage, carcass, hunt, mouse, catch, bins, hens,
 }
 
 #[derive(Debug)]
@@ -302,6 +302,7 @@ pub fn wild() -> &'static Wild {
             lure: m.fact("prey must come here"),
             luck: m.fact("whim"),
             skill: m.fact("skill at finding food"),
+            plenty: m.fact("how much there is"),
         };
         let line = || Curve::LINE;
         let on = |x: f32| x / 1.5;
@@ -383,6 +384,26 @@ pub fn wild() -> &'static Wild {
                     .pull(0.16, f.lure, line())
                     .times(f.hunger, line())
                     .pull(0.1, f.luck, line())
+                    .pull(-0.2, f.far, line()),
+            ),
+            mouse: m.task(
+                named("hunt mice", hungry(0.8))
+                    .gate(f.plenty, line())
+                    .pull(0.12, f.plenty, line())
+                    .pull(-0.2, f.far, line())
+                    .pull(0.08, f.luck, line()),
+            ),
+            catch: m.task(
+                named("catch fish", hungry(0.85))
+                    .gate(
+                        f.plenty,
+                        Curve::Rise {
+                            from: 0.0,
+                            to: 0.35,
+                        },
+                    )
+                    .pull(0.35, f.plenty, line())
+                    .pull(-0.3, f.fear, line())
                     .pull(-0.2, f.far, line()),
             ),
             bins: m.task(named("search the bins", hungry(1.05)).pull(-0.5, f.fear, line())),

@@ -44,6 +44,7 @@ pub enum Species {
     Hawk,
     Owl,
     Crow,
+    Bear,
 }
 
 /// How one kind of animal lives.
@@ -60,8 +61,12 @@ pub struct Nature {
     pub thirst_hours: f32,
     pub grazes: bool,
     pub scavenges: bool,
-    /// Finds small food by itself (mice, eggs, berries), as a share of its needs.
+    /// Finds small food by itself (eggs, insects, berries), as a share of its needs.
     pub forages: f32,
+    /// Mice it catches in one outing where there are many, as a share of a full belly.
+    pub mouses: f32,
+    /// Fish it catches in one outing on a good day.
+    pub fishes: f32,
     /// What it hunts, and how often a good try works.
     pub prey: &'static [(Species, f32)],
     pub herd: usize,
@@ -74,7 +79,7 @@ pub struct Nature {
 }
 
 impl Species {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Deer,
         Self::Rabbit,
         Self::Raccoon,
@@ -83,11 +88,12 @@ impl Species {
         Self::Hawk,
         Self::Owl,
         Self::Crow,
+        Self::Bear,
     ];
 
     pub fn nature(self) -> &'static Nature {
         use Chronotype::{Crepuscular, Diurnal, Nocturnal};
-        static ALL: [Nature; 8] = [
+        static ALL: [Nature; 9] = [
             Nature {
                 name: "deer",
                 hours: Crepuscular,
@@ -98,9 +104,11 @@ impl Species {
                 grazes: true,
                 scavenges: false,
                 forages: 0.0,
+                mouses: 0.0,
+                fishes: 0.0,
                 prey: &[],
                 herd: 4,
-                litter_days: 200.0,
+                litter_days: 140.0,
                 litter: 1,
                 den: PlaceKind::Woods,
                 start: 22,
@@ -115,6 +123,8 @@ impl Species {
                 grazes: true,
                 scavenges: false,
                 forages: 0.0,
+                mouses: 0.0,
+                fishes: 0.0,
                 prey: &[],
                 herd: 3,
                 litter_days: 32.0,
@@ -132,9 +142,11 @@ impl Species {
                 grazes: false,
                 scavenges: true,
                 forages: 0.6,
+                mouses: 0.05,
+                fishes: 0.0,
                 prey: &[],
                 herd: 1,
-                litter_days: 260.0,
+                litter_days: 110.0,
                 litter: 3,
                 den: PlaceKind::Woods,
                 start: 9,
@@ -148,7 +160,9 @@ impl Species {
                 thirst_hours: 70.0,
                 grazes: false,
                 scavenges: true,
-                forages: 0.45,
+                forages: 0.3,
+                mouses: 0.3,
+                fishes: 0.0,
                 prey: &[
                     (Species::Rabbit, 0.34),
                     (Species::Raccoon, 0.07),
@@ -170,6 +184,8 @@ impl Species {
                 grazes: false,
                 scavenges: false,
                 forages: 0.0,
+                mouses: 0.0,
+                fishes: 0.0,
                 prey: &[
                     (Species::Deer, 0.24),
                     (Species::Raccoon, 0.2),
@@ -190,7 +206,9 @@ impl Species {
                 thirst_hours: 110.0,
                 grazes: false,
                 scavenges: false,
-                forages: 0.6,
+                forages: 0.0,
+                mouses: 0.55,
+                fishes: 0.0,
                 prey: &[(Species::Rabbit, 0.12)],
                 herd: 1,
                 litter_days: 360.0,
@@ -207,8 +225,10 @@ impl Species {
                 thirst_hours: 120.0,
                 grazes: false,
                 scavenges: false,
-                forages: 0.75,
-                prey: &[(Species::Rabbit, 0.1)],
+                forages: 0.0,
+                mouses: 0.6,
+                fishes: 0.0,
+                prey: &[],
                 herd: 1,
                 litter_days: 360.0,
                 litter: 1,
@@ -225,12 +245,33 @@ impl Species {
                 grazes: false,
                 scavenges: true,
                 forages: 0.8,
+                mouses: 0.05,
+                fishes: 0.0,
                 prey: &[],
                 herd: 3,
                 litter_days: 360.0,
                 litter: 2,
                 den: PlaceKind::Woods,
                 start: 7,
+            },
+            Nature {
+                name: "bear",
+                hours: Crepuscular,
+                mass: 130.0,
+                speed: 1.5,
+                hunger_hours: 170.0,
+                thirst_hours: 80.0,
+                grazes: false,
+                scavenges: true,
+                forages: 0.5,
+                mouses: 0.0,
+                fishes: 9.0,
+                prey: &[(Species::Deer, 0.05)],
+                herd: 1,
+                litter_days: 420.0,
+                litter: 2,
+                den: PlaceKind::Woods,
+                start: 2,
             },
         ];
         &ALL[self as usize]
@@ -270,6 +311,10 @@ pub enum Act {
     Graze,
     Forage,
     Hunt,
+    /// Hunts mice.
+    Mouse,
+    /// Catches fish with its paws.
+    Catch,
     /// Eats from this carcass.
     Carcass(u32),
     Bins,
@@ -300,6 +345,9 @@ pub enum Why {
     Afraid,
     SmellsPrey,
     FoundCarcass,
+    ManyMice,
+    SalmonRun,
+    Winter,
     TownIsQuiet,
     HeardOfWork,
 }
@@ -327,6 +375,9 @@ impl Why {
             Self::Afraid => "remembers danger at the other places",
             Self::SmellsPrey => "knows prey comes here",
             Self::FoundCarcass => "smells a carcass",
+            Self::ManyMice => "hears mice in the grass",
+            Self::SalmonRun => "the salmon are running",
+            Self::Winter => "sleeps through the winter",
             Self::TownIsQuiet => "the town is asleep",
             Self::HeardOfWork => "heard they need people",
         }
@@ -414,6 +465,8 @@ pub struct Being {
     /// Animals: places that were dangerous, and how frightening they still are.
     pub fear: Vec<(PlaceId, f32)>,
     pub bred: Time,
+    /// Animals: others it has met, friends above 0 and those it gives way to below.
+    pub known: Vec<(Id, f32)>,
     /// Decides what comes next: see [`crate::living::minds`].
     pub brain: Brain,
     /// How much pressed on it when it last set off.

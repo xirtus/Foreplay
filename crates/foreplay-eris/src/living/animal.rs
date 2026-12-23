@@ -5,6 +5,7 @@ use crate::living::land::{PlaceId, PlaceKind};
 use crate::living::life::*;
 use crate::living::mind::Offer;
 use crate::living::minds::{Wild, wild};
+use crate::living::nature::Season;
 use crate::living::story::What;
 use crate::living::world::World;
 
@@ -24,7 +25,7 @@ impl World {
             .map_or(0.0, |f| f.1)
     }
 
-    fn frighten(&mut self, id: Id, place: PlaceId, by: f32) {
+    pub(crate) fn frighten(&mut self, id: Id, place: PlaceId, by: f32) {
         let fear = &mut self.beings[id as usize].fear;
         match fear.iter_mut().find(|f| f.0 == place) {
             Some(f) => f.1 = (f.1 + by).min(1.0),
@@ -47,7 +48,12 @@ impl World {
         let now = self.now;
         let b = &self.beings[id as usize];
         let (at, town, hunger) = (b.at, b.town, b.hunger);
-        let awake = n.hours.activity_weight(hour(now));
+        let sleeps = s == Species::Bear && self.season() == Season::Winter;
+        let awake = if sleeps {
+            0.0
+        } else {
+            n.hours.activity_weight(hour(now))
+        };
         let known = [
             (f.hunger, hunger),
             (f.thirst, b.thirst),
@@ -84,7 +90,17 @@ impl World {
         };
 
         // Rest where it is hidden, longest in the wrong hours.
-        let hidden = |p: PlaceId| metres(p) / 2500.0 + self.fear_of(id, p);
+        // Safe, near, and not too long a walk to the water everybody shares.
+        let water = |p: PlaceId| {
+            wild(&[PlaceKind::Waterhole])
+                .map(|w| {
+                    land.places[w as usize]
+                        .pos
+                        .distance(land.places[p as usize].pos)
+                })
+                .fold(6000.0, f32::min)
+        };
+        let hidden = |p: PlaceId| metres(p) / 2500.0 + water(p) / 5000.0 + self.fear_of(id, p);
         let den = wild(&[PlaceKind::Woods, PlaceKind::Ridge, PlaceKind::Meadow])
             .filter(|&p| self.kind(p) == n.den)
             .min_by(|&a, &b| hidden(a).total_cmp(&hidden(b)))
@@ -95,7 +111,9 @@ impl World {
             Act::Rest,
             den,
             70 * MINUTE + spread,
-            if b.tired > 0.6 {
+            if sleeps {
+                &[Why::Winter]
+            } else if b.tired > 0.6 {
                 &[Why::Tired, Why::Safe]
             } else {
                 &[Why::Safe]
@@ -159,6 +177,44 @@ impl World {
                         &[(f.far, metres(g)), (f.luck, whim)],
                     );
                 }
+            }
+        }
+        if hunger > 0.15 && n.mouses > 0.0 {
+            for g in wild(&[PlaceKind::Meadow, PlaceKind::Woods, PlaceKind::Farm]) {
+                let whim = (id as f32 * 0.43 + g as f32 * 0.57).fract();
+                add(
+                    t.mouse,
+                    Act::Mouse,
+                    g,
+                    80 * MINUTE + spread,
+                    &[Why::Hungry, Why::ManyMice],
+                    &[
+                        (f.far, metres(g)),
+                        (f.luck, whim),
+                        (f.plenty, land.places[g as usize].small.mousing()),
+                    ],
+                );
+            }
+        }
+        if hunger > 0.15 && n.fishes > 0.0 {
+            for w in wild(&[PlaceKind::Waterhole]) {
+                let small = &land.places[w as usize].small;
+                add(
+                    t.catch,
+                    Act::Catch,
+                    w,
+                    80 * MINUTE + spread,
+                    if small.salmon > small.fish {
+                        &[Why::Hungry, Why::SalmonRun]
+                    } else {
+                        &[Why::Hungry]
+                    },
+                    &[
+                        (f.far, metres(w)),
+                        (f.fear, self.fear_of(id, w)),
+                        (f.plenty, small.fishing() / 2.0),
+                    ],
+                );
             }
         }
         if n.scavenges || !n.prey.is_empty() {
@@ -260,6 +316,8 @@ impl World {
                         self.try_kill(id, o, here);
                     } else if self.hunts(o, s, me) {
                         self.try_kill(o, id, here);
+                    } else {
+                        self.face(id, o, here);
                     }
                 }
                 Soul::Person(_) => self.meet_human(id, o, here),
@@ -316,8 +374,10 @@ impl World {
         // The last ones left have the best hiding places.
         let town = self.beings[prey as usize].town;
         let few = (self.count(town, p) as f32 / (p.nature().start as f32 * 0.45)).clamp(0.15, 1.0);
-        let chance = 1.15 * few * base * guard * night * weak * (1.0 + self.kind(here).cover())
-            / (0.6 + 0.4 * eyes.min(6.0).sqrt());
+        let pack = 1.0 + 0.3 * self.pack(hunter, here).min(2) as f32;
+        let chance =
+            1.15 * pack * few * base * guard * night * weak * (1.0 + self.kind(here).cover())
+                / (0.6 + 0.4 * eyes.min(6.0).sqrt());
         let won = self.rng.chance(chance);
         let herd: Vec<Id> = self.land.places[here as usize]
             .here
@@ -355,7 +415,7 @@ impl World {
         }
     }
 
-    fn flee(&mut self, id: Id, here: PlaceId) {
+    pub(crate) fn flee(&mut self, id: Id, here: PlaceId) {
         let town = self.beings[id as usize].town;
         let away = self.land.towns[town as usize]
             .places
@@ -450,6 +510,26 @@ impl World {
                 let b = &mut self.beings[id as usize];
                 b.hunger = (b.hunger - found).max(0.0);
             }
+            Act::Mouse => {
+                let small = &mut self.land.places[at as usize].small;
+                let found = n.mouses * small.mousing() * self.rng.range(0.3, 1.0);
+                // A mouse is about twenty grams.
+                small.mice = (small.mice - found * n.mass * 0.16 / 0.02 * 0.5).max(0.0);
+                let b = &mut self.beings[id as usize];
+                b.hunger = (b.hunger - found).max(0.0);
+                if found > 0.3 && n.mouses > 0.5 {
+                    self.note(What::CaughtMice, id, None, Some(at), 0, 0);
+                }
+            }
+            Act::Catch => {
+                let got = self.catch_fish(id, at, n.fishes);
+                let b = &mut self.beings[id as usize];
+                b.hunger = (b.hunger - got * 2.5 / (n.mass * 0.16)).max(0.0);
+                if got >= 1.0 {
+                    self.tally.meals += 1;
+                    self.note(What::CaughtFish, id, None, Some(at), 0, got as i64);
+                }
+            }
             Act::Carcass(i) => {
                 if let Some(c) = self.carcasses.get_mut(i as usize).filter(|c| c.place == at) {
                     let full = n.mass * 0.16;
@@ -541,7 +621,7 @@ impl World {
             let n = s.nature();
             let count = self.count(town, s);
             let gap = 1.0 - count as f32 / n.start as f32;
-            if gap > 0.25 && self.rng.chance(gap * 0.2) {
+            if gap > 0.25 && self.rng.chance(gap * if count == 0 { 0.02 } else { 0.1 }) {
                 let dens: Vec<PlaceId> = self.land.in_town(town, n.den).collect();
                 if let Some(&den) = dens.get(self.rng.below(dens.len())) {
                     let mut first = 0;
@@ -552,7 +632,11 @@ impl World {
                         }
                     }
                     self.note(
-                        What::Wandered,
+                        if count == 0 {
+                            What::CameBack
+                        } else {
+                            What::Wandered
+                        },
                         first,
                         None,
                         Some(den),

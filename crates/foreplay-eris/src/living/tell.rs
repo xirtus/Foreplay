@@ -221,6 +221,18 @@ impl World {
                     "thirst or old wounds"
                 }
             ),
+            Bonded => format!("{who} and {other} greeted each other {at} and stayed together"),
+            StoodGround => format!("{who} stood its ground {at}, and {other} gave way"),
+            Clashed => format!("{who} and {other} fought {at}, and {other} ran"),
+            CaughtFish => format!("{who} caught {n} fish {at}"),
+            CaughtMice => format!("{who} caught mice {at}"),
+            FishedOut => format!("{who} found hardly a fish left {at}"),
+            Restocked => format!("a plane dropped {n} young fish into {the}"),
+            DiedOut => format!("the last {kind} of this country died {at}"),
+            CameBack => format!(
+                "{n} {} came over the hills, where there were none left",
+                animals(n, kind)
+            ),
             DroveOff => format!("{who} drove off without waiting"),
             WentRound => format!("{who} lost patience and drove round"),
         };
@@ -314,6 +326,8 @@ impl World {
             Act::Drink => ("drink", "drinking".into()),
             Act::Graze => ("graze", "grazing".into()),
             Act::Forage => ("look for small food", "looking for small food".into()),
+            Act::Mouse => ("hunt mice", "hunting mice".into()),
+            Act::Catch => ("catch fish", "catching fish".into()),
             Act::Hunt => ("hunt", "hunting".into()),
             Act::Carcass(_) => ("eat from a carcass", "eating from a carcass".into()),
             Act::Bins => ("search the bins", "searching the bins".into()),

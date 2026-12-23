@@ -56,7 +56,11 @@ mod live {
         }
 
         pub fn clock(&self) -> String {
-            foreplay_eris::living::story::clock(self.w.now)
+            format!(
+                "{}, {}",
+                foreplay_eris::living::story::clock(self.w.now),
+                self.w.season().name()
+            )
         }
 
         pub fn dark(&self) -> f32 {
