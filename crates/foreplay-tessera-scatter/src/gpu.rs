@@ -1000,9 +1000,9 @@ impl ScatterRenderer {
     pub fn skip_unused(&mut self, view: u32, instances: &[ScatterInstance], camera: &ScatterCamera, lod_bias: f32) {
         let planes = frustum_planes(&camera.view_proj);
         let scale = camera.proj_scale * (-lod_bias).exp2();
-        let mut empty = vec![true; self.buckets_cpu.len()];
+        let mut empty = vec![true; self.geometry.buckets_cpu.len()];
         for i in instances {
-            let Some(p) = self.protos_cpu.get(i.proto as usize) else { continue };
+            let Some(p) = self.geometry.protos_cpu.get(i.proto as usize) else { continue };
             let (first, n) = (p.first_bucket as usize, p.lod_count as usize);
             if p.sway[0] > 0.0 || p.sway[1] > 0.0 || p.flags >> 1 != 0 {
                 empty[first..first + n].fill(false);
@@ -1019,7 +1019,7 @@ impl ScatterRenderer {
             let px = 2.0 * r * scale / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-4);
             // a little room on both sides for rounding on the GPU
             for want in [px * 0.99, px * 1.01] {
-                if let Some(l) = (0..n).find(|&l| want >= self.buckets_cpu[first + l].min_px) {
+                if let Some(l) = (0..n).find(|&l| want >= self.geometry.buckets_cpu[first + l].min_px) {
                     empty[first + l] = false;
                 }
             }

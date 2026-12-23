@@ -246,7 +246,7 @@ fn main() -> Res<()> {
         r.instances(0, &now[..moving])?;
         r.instances(pieces.len(), &now[pieces.len()..])?;
         // the wind drops where the film starts again, so that nothing jumps
-        r.wind(Wind { velocity: [4.2, 1.2], time: t, gusts: 0.7 }, &calm(ramp(0.0, 1.2, t).min(1.0 - ramp(22.8, 24.0, t))))?;
+        r.wind(Wind { velocity: [4.2, 1.2], time: t, gusts: 0.7, drift: [0.0; 2] }, &calm(ramp(0.0, 1.2, t).min(1.0 - ramp(22.8, 24.0, t))))?;
         let c = camera(t);
         let tan = (c[5].to_radians() * 0.5).tan();
         let cam = look(opt.q.size, [c[0], c[1], c[2]], [c[3], c[1], 0.0], c[5], (c[4] - c[1]) / ((c[3] - c[0]).hypot(c[2]) * tan), 0.1, 220.0);
