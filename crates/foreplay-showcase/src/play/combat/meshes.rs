@@ -163,7 +163,6 @@ pub fn shotgun() -> (Mesh, GunGeometry) {
 pub fn blade() -> Mesh {
     let mut m = Mesh::new();
     let wrap = Paint::new(mat::FABRIC, [0.08, 0.06, 0.05]);
-    let steel = metal(STEEL);
     cyl(&mut m, Vec3::new(0.0, 0.0, -0.1), Vec3::new(0.0, 0.0, 0.1), 0.017, 0.016, 10, &wrap);
     for i in 0..6 {
         let z = -0.09 + i as f32 * 0.034;
@@ -171,16 +170,38 @@ pub fn blade() -> Mesh {
     }
     cyl(&mut m, Vec3::new(0.0, 0.0, -0.13), Vec3::new(0.0, 0.0, -0.1), 0.022, 0.018, 10, &metal(BRASS));
     bxa(&mut m, Vec3::new(0.0, 0.0, 0.11), Vec3::new(0.016, 0.05, 0.008), &metal(GUNMETAL));
-    // blade: a lens cross-section tapering to a clipped tip
+    lens_blade(&mut m, 0.12, 0.78, 1.0);
+    m.recompute_normals();
+    m
+}
+
+/// A great sword for both hands: long grip, wide guard, broad blade.
+/// Same frame as [`blade`], the right hand at the origin.
+pub fn great_sword() -> Mesh {
+    let mut m = Mesh::new();
+    let wrap = Paint::new(mat::FABRIC, [0.16, 0.03, 0.04]);
+    cyl(&mut m, Vec3::new(0.0, 0.0, -0.26), Vec3::new(0.0, 0.0, 0.08), 0.017, 0.016, 12, &wrap);
+    for i in 0..11 {
+        let z = -0.25 + i as f32 * 0.03;
+        cyl(&mut m, Vec3::new(0.0, 0.0, z), Vec3::new(0.0, 0.0, z + 0.007), 0.0185, 0.0185, 12, &wrap);
+    }
+    cyl(&mut m, Vec3::new(0.0, 0.0, -0.31), Vec3::new(0.0, 0.0, -0.26), 0.028, 0.02, 14, &metal(BRASS));
+    bxa(&mut m, Vec3::new(0.0, 0.0, 0.09), Vec3::new(0.013, 0.125, 0.011), &metal(GUNMETAL));
+    lens_blade(&mut m, 0.10, 1.12, 1.55);
+    m.recompute_normals();
+    m
+}
+
+/// A lens cross-section tapering to a clipped tip, along +Z with its edge +Y.
+fn lens_blade(m: &mut Mesh, from: f32, len: f32, wide: f32) {
     let n = 12;
-    let len = 0.78;
     let base = m.vertices.len() as u32;
-    let paint = steel;
+    let paint = metal(STEEL);
     for i in 0..=n {
         let f = i as f32 / n as f32;
-        let z = 0.12 + f * len;
-        let width = if f < 0.85 { 0.022 - f * 0.004 } else { 0.0186 * (1.0 - (f - 0.85) / 0.15) };
-        let back = -0.016 + f * 0.004;
+        let z = from + f * len;
+        let width = wide * if f < 0.85 { 0.022 - f * 0.004 } else { 0.0186 * (1.0 - (f - 0.85) / 0.15) };
+        let back = (-0.016 + f * 0.004) * wide;
         let edge = (width).max(0.0005);
         let th = 0.0035 * (1.0 - f * 0.6);
         // spine (back, -Y), flats (+-X), edge (+Y)
@@ -198,8 +219,6 @@ pub fn blade() -> Mesh {
             m.quad_idx(a + k, a + k1, b + k1, b + k);
         }
     }
-    m.recompute_normals();
-    m
 }
 
 /// Hostile quad-rotor drone (~1.1 m across). Rotors are separate so they spin.
