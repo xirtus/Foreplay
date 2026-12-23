@@ -26,7 +26,7 @@ impl Panel {
 
     /// Closest place on the outline: distance, which stretch, place, metres
     /// along the outline. Only looks at stretches that pass `ok`.
-    fn edge(&self, p: Vec2, ok: impl Fn(bool) -> bool) -> (f32, usize, Vec2, f32) {
+    pub(crate) fn edge(&self, p: Vec2, ok: impl Fn(bool) -> bool) -> (f32, usize, Vec2, f32) {
         let mut best = (f32::INFINITY, 0, p, 0.0);
         let mut run = 0.0;
         for i in 0..self.outline.len() {
@@ -44,13 +44,13 @@ impl Panel {
         best
     }
 
-    fn holds(&self, p: Vec2) -> bool {
+    pub(crate) fn holds(&self, p: Vec2) -> bool {
         let n = self.outline.len();
         (0..n).filter(|i| { let (a, b) = (self.outline[*i], self.outline[(i + 1) % n]); (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) }).count() % 2 == 1
     }
 
     /// Triangles about `edge` wide: places, on a seam?, triangles.
-    fn cut(&self, edge: f32) -> (HashMap<[i32; 2], (Vec2, bool)>, Vec<[[i32; 2]; 3]>) {
+    pub(crate) fn cut(&self, edge: f32) -> (HashMap<[i32; 2], (Vec2, bool)>, Vec<[[i32; 2]; 3]>) {
         let up = edge * 0.75f32.sqrt();
         let spot = |[i, j]: [i32; 2]| Vec2::new((i as f32 + 0.5 * (j & 1) as f32) * edge, j as f32 * up);
         let (lo, hi) = self.outline.iter().fold((Vec2::MAX, Vec2::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
@@ -116,20 +116,51 @@ pub struct Sewn {
     pub tris: Vec<[u32; 3]>,
     /// Where each corner of each triangle lies on its flat piece.
     pub flat: Vec<[Vec2; 3]>,
+    /// The same as cut, where a full skirt is spread out like a fan; empty when it is no different.
+    pub rest: Vec<[Vec2; 3]>,
     /// The triangle is of the back.
     pub back: Vec<bool>,
     /// Per point: metres to the nearest open edge and along it, metres to the
     /// nearest seam and along it.
     pub edge: Vec<[f32; 4]>,
+    /// Elastic: per triangle which way it is drawn together, and to what share
+    /// of its length (1 = not at all). Empty when nothing is.
+    pub snug: Vec<(Vec2, f32)>,
+    /// A sleeve: tip of the shoulder, the armpit, and the way of the arm, all on
+    /// the left. Cloth beyond the line between the first two has its warp along the arm.
+    pub arm: Option<[Vec2; 3]>,
 }
 
 impl Sewn {
+    /// Where a spot of the pattern lies on the bolt: a sleeve is cut out along
+    /// the arm. Also metres past the armhole (less than 0 on the body).
+    #[must_use]
+    pub fn bolt(&self, p: Vec2) -> (Vec2, f32) {
+        let Some([point, pit, along]) = self.arm else { return (p, -1.0) };
+        let side = if p.x < 0.0 { -1.0 } else { 1.0 };
+        let q = Vec2::new(p.x * side, p.y);
+        let line = (pit - point).normalize_or(Vec2::NEG_Y);
+        // the armhole curves in a little, as it is cut
+        let t = ((q - point).dot(line) / pit.distance(point)).clamp(0.0, 1.0);
+        let past = line.perp().dot(q - point) + 0.055 * (t * (1.0 - t) * 4.0) * (1.0 - 0.45 * t);
+        if past < 0.0 {
+            return (p, past);
+        }
+        let r = q - point;
+        (Vec2::new(side * along.perp().dot(r) + 0.31 * side, -along.dot(r)), past)
+    }
+
     /// Every triangle cut in four. The surface stays where it is, so what did
     /// not cross before does not cross after. Old points keep their numbers;
     /// also says which new point halves which old edge.
     #[must_use]
     pub fn finer(&self) -> (Self, HashMap<[u32; 2], u32>) {
-        let mut s = Self { at: self.at.clone(), edge: self.edge.clone(), ..Self::default() };
+        let mut s = Self { at: self.at.clone(), edge: self.edge.clone(), arm: self.arm, ..Self::default() };
+        s.snug = self.snug.iter().flat_map(|x| [*x; 4]).collect();
+        s.rest = self.rest.iter().flat_map(|q| {
+            let [x, y, z] = [0, 1, 2].map(|k| (q[k] + q[(k + 1) % 3]) * 0.5);
+            [[q[0], x, z], [x, q[1], y], [z, y, q[2]], [x, y, z]]
+        }).collect();
         let mut halves = HashMap::new();
         for ((t, q), back) in self.tris.iter().zip(&self.flat).zip(&self.back) {
             let mid = [0, 1, 2].map(|k| {
@@ -163,9 +194,15 @@ impl Sewn {
 /// is how deep the puffed garment is next to how wide.
 #[must_use]
 pub fn sew(front: &Panel, back: &Panel, edge: f32, deep: f32, middle: &dyn Fn(Vec2) -> f32) -> Sewn {
+    sew_all(std::slice::from_ref(front), back, edge, deep, middle)
+}
+
+/// The same with a front of several pieces, as of a jacket worn open.
+#[must_use]
+pub fn sew_all(fronts: &[Panel], back: &Panel, edge: f32, deep: f32, middle: &dyn Fn(Vec2) -> f32) -> Sewn {
     let mut s = Sewn::default();
     let mut joined: HashMap<[i32; 2], (u32, Vec2)> = HashMap::new();
-    for (panel, behind) in [(front, false), (back, true)] {
+    for (panel, behind) in fronts.iter().map(|f| (f, false)).chain([(back, true)]) {
         let (at, tris) = panel.cut(edge);
         let mut own: HashMap<[i32; 2], u32> = HashMap::new();
         let mut seam = Vec::new();
