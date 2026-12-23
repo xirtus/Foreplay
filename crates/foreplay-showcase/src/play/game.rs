@@ -34,9 +34,11 @@ use std::sync::Arc;
 pub const DT: f32 = 1.0 / 120.0;
 
 /// Named spawn points: `plaza` (town plaza), `surf_beach`, `harbor`,
-/// `lookout`, `falls` (plunge-pool shore), `lake`, `cave` (before its mouth), `mine` (the same;
-/// only on Trail Island).
-pub const SPAWNS: [&str; 8] = ["plaza", "surf_beach", "harbor", "lookout", "falls", "lake", "cave", "mine"];
+/// `lookout`, `falls` (plunge-pool shore), `lake`, `cave` (before its mouth).
+pub const SPAWNS: [&str; 7] = ["plaza", "surf_beach", "harbor", "lookout", "falls", "lake", "cave"];
+/// Spawns that only Trail Island has: `trail` (the start of its longest bike trail) and `mine`
+/// (before one of its mouths).
+pub const TRAIL_SPAWNS: [&str; 2] = ["trail", "mine"];
 /// Spawns that start an activity: `car` (beside a car), `skydive` (falling
 /// above the lookout), `surf` (paddling past the break), `skate` (board out,
 /// rolling into the plaza skate spot).
@@ -1678,11 +1680,13 @@ mod tests {
     #[test]
     fn spawns_are_on_dry_land() {
         let s = scene();
-        for name in SPAWNS {
-            let (p, yaw) = spawn_point(&s.layout, name).expect(name);
+        let trail = crate::launch::level_layout("trail-island");
+        let here = SPAWNS.map(|n| (&s.layout, n));
+        for (lay, name) in here.into_iter().chain(SPAWNS.into_iter().chain(TRAIL_SPAWNS).map(|n| (&trail, n))) {
+            let (p, yaw) = spawn_point(lay, name).expect(name);
             assert!(p.y > 0.0, "{name} spawn under the sea ({p})");
             assert!(yaw.is_finite());
-            assert!((p.y - s.layout.h(p.x, p.z)).abs() < 1e-3);
+            assert!((p.y - lay.h(p.x, p.z)).abs() < 1e-3);
         }
     }
 

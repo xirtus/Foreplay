@@ -321,7 +321,7 @@ impl<'s> Space<'s> {
             let (d, f) = room(r, p, q, calm);
             if self.spec.kind == CaveKind::Hewn && d > -2.0 {
                 // a chamber was trimmed to its wall too
-                trim = trim.max(0.7);
+                trim = 1.0;
             }
             tell(d, f);
             vault = join(vault, d, 1.4);

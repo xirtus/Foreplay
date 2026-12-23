@@ -1182,22 +1182,24 @@ fn cave_shade(i: VOut, n: vec3f, v: vec3f, dist: f32, px: f32, gx: vec3f, gy: ve
     var plain = 1e-4;
     var bumped = 0.0;
     var spec = vec3f(0.0);
-    let rough = max(s.rough * s.rough, select(0.05, 0.003, water));
+    let rough = max(s.rough * s.rough, select(0.14, 0.012, water));
     let nv = max(dot(s.n, v), 1e-3);
     for (var j = CAVE_LAMPS[cave].x; j < CAVE_LAMPS[cave].y; j++) {
         let e = CAVE_LAMP[j].xyz - p;
         let d2 = max(dot(e, e), 0.04);
+        if (d2 > 400.0) { continue; }
         let l = e / sqrt(d2);
         let f = CAVE_LAMP[j].w / (d2 + 0.25);
         plain += f * max(dot(n, l), 0.0);
         bumped += f * max((dot(s.n, l) + through) / (1.0 + through), 0.0);
         let nl = max(dot(s.n, l), 0.0);
         let h = normalize(l + v);
-        spec += f * nl * d_ggx(max(dot(s.n, h), 0.0), rough) * v_smith(nv, max(nl, 1e-3), rough) * fresnel(dot(h, v), vec3f(0.04)) * PI;
+        // a bump does not glint at a lamp that its wall turns away from
+        spec += f * nl * smoothstep(0.0, 0.2, dot(n, l)) * d_ggx(max(dot(s.n, h), 0.0), rough) * v_smith(nv, max(nl, 1e-3), rough) * fresnel(dot(h, v), vec3f(0.04)) * PI;
     }
     let seen = clamp(i.local.x / plain, 0.0, 1.0);
     let lit = i.local.x * mix(1.0, clamp(bumped / plain, 0.25, 2.2), seen);
-    col += warm * (s.albedo * lit * select(mix(0.55, 1.0, i.color.x), 1.0, water) + min(spec * 0.7, vec3f(1.6)) * seen);
+    col += warm * (s.albedo * lit * select(mix(0.55, 1.0, i.color.x), 1.0, water) + min(spec * 0.7, vec3f(select(0.5, 1.6, water))) * seen);
     if (water) {
         // lamp light off the walls, mirrored
         let f = 0.02 + 0.98 * pow(1.0 - nv, 5.0);

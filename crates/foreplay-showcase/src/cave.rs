@@ -227,11 +227,8 @@ impl IslandCave {
     pub fn lanterns(&self) -> Mesh {
         let mut m = Mesh::new();
         for l in self.lamps.iter().filter(|_| !self.sets.is_empty()) {
-            let hangs = self.sets.iter().any(|s| s.cap[0].lerp(s.cap[1], 0.5).distance(l.at) < 1.6);
+            let hangs = mine::hangs(&self.sets, l.at);
             mine::lantern(&mut m, l.at, if hangs { 0.30 } else { 0.13 });
-            if !hangs {
-                mine::stand(&mut m, l.at);
-            }
         }
         m
     }
@@ -516,6 +513,11 @@ fn draw(cave: &Cave, lamps: &[Lamp], which: Which, ground: &dyn Fn(f32, f32) -> 
         let p = &w[1.min(w.len() - 1)];
         let what = if p.part == Part::Iron { IRON } else { TIMBER };
         add(p.vertices.iter().map(|v| turn(v, what)).collect(), &p.indices);
+    }
+    for l in lamps.iter().filter(|l| !cave.sets.is_empty() && !mine::hangs(&cave.sets, l.at)) {
+        let mut p = mine::stand(l.at);
+        p.vertices.iter_mut().for_each(|v| v.aux = number + TIMBER);
+        add(p.vertices, &p.indices);
     }
     // the pool, with its depth in the first colour channel
     let g = &cave.grid;

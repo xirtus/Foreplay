@@ -83,14 +83,32 @@ pub(super) fn lanterns(sets: &[TimberSet], g: &Grid, lamps: &mut Vec<Lamp>) {
 /// Height of the box a lantern stands on.
 const BOX: f32 = 0.42;
 
-/// A powder box under a standing lantern.
-pub(super) fn stand(m: &mut Mesh, lamp: Vec3) {
-    let wood = Paint::new(mat::WOOD_PLANK, [0.42, 0.31, 0.21]);
+/// A powder box under a standing lantern: old timber of the cave, so that the lamps light it.
+pub(super) fn stand(lamp: Vec3) -> Mesh {
+    const TURN: f32 = 0.5;
     let middle = lamp - Vec3::Y * (0.125 + BOX * 0.5);
-    m.cuboid(trs(middle, 0.5, 1.0), Vec3::new(0.30, BOX * 0.5, 0.20), &wood);
+    let old = Paint { color: [1.0, 0.0, 0.1, 0.0], ..Paint::new(mat::CAVE, [1.0; 3]) };
+    let mut m = Mesh::new();
+    m.cuboid(trs(Vec3::ZERO, 0.0, 1.0), Vec3::new(0.30, BOX * 0.5, 0.20), &old);
     for y in [-0.12, 0.12] {
-        m.cuboid(trs(middle + Vec3::Y * y, 0.5, 1.0), Vec3::new(0.312, 0.025, 0.212), &wood);
+        m.cuboid(trs(Vec3::Y * y, 0.0, 1.0), Vec3::new(0.312, 0.025, 0.212), &old);
     }
+    let turn = Mat3::from_rotation_y(-TURN);
+    for v in &mut m.vertices {
+        // the grain runs along the box
+        let [x, y, z] = v.pos;
+        v.uv = [0.5 + z, 0.5 + y];
+        v.color[1] = (x + 0.4) / 16.0;
+        v.color[3] = TURN / std::f32::consts::PI * 0.9;
+        v.pos = (middle + turn * Vec3::from(v.pos)).to_array();
+        v.normal = (turn * Vec3::from(v.normal)).to_array();
+    }
+    m
+}
+
+/// This lantern hangs from a cap; the others stand on boxes.
+pub(super) fn hangs(sets: &[TimberSet], lamp: Vec3) -> bool {
+    sets.iter().any(|s| s.cap[0].lerp(s.cap[1], 0.5).distance(lamp) < 1.6)
 }
 
 /// An oil lantern whose flame is at `at`, on a wire of `hang` metres.
