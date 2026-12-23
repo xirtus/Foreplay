@@ -117,6 +117,7 @@ pub mod dc_lincoln_memorial;
 pub mod nyc_liberty_figure;
 pub mod nyc_statue_of_liberty;
 pub mod nyc_city_hall;
+pub mod nyc_commerce;
 pub mod nyc_facade;
 pub mod nyc_federal_hall;
 pub mod nyc_figures;

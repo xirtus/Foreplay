@@ -115,18 +115,18 @@ impl Stance {
     fn pose(self) -> PoseSpec {
         let (x, y, z) = ([1.0f32, 0.0, 0.0], [0.0f32, 1.0, 0.0], [0.0f32, 0.0, 1.0]);
         let mut p = PoseSpec::rest();
-        // (side, upper arm down, forward, forearm in)
+        // upper arm down, forward, forearm in; both sides mirror each other
         let (left, right, turn) = match self {
             Self::Reading => ((76.0, -14.0, 100.0), (78.0, -4.0, 20.0), 14.0),
             Self::Thinking => ((78.0, -10.0, 62.0), (72.0, -30.0, 138.0), -16.0),
             Self::Quiet => ((78.0, -18.0, 72.0), (78.0, -18.0, 78.0), 10.0),
             Self::Showing => ((80.0, -4.0, 24.0), (58.0, -26.0, 66.0), -20.0),
         };
-        for (s, k, (down, forward, inward)) in [(Side::Left, -1.0f32, left), (Side::Right, 1.0, right)] {
-            p.rotate_side("humerus", s, z, k * down);
+        for (s, (down, forward, inward)) in [(Side::Left, left), (Side::Right, right)] {
+            p.rotate_side("humerus", s, z, -down);
             p.rotate_side("humerus", s, x, forward);
             for b in ["ulna", "radius"] {
-                p.rotate_side(b, s, y, k * inward);
+                p.rotate_side(b, s, y, -inward);
             }
             curl_hand(&mut p, s, 0.35);
         }

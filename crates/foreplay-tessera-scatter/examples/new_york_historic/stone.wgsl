@@ -137,6 +137,12 @@
             o.albedo = c; o.rough = 0.92;
             o.n = bump(w * vec3f(1.0, 0.0, 1.0), n0, 24.0, 0.12 * smoothstep(50.0, 6.0, dist));
         }
+        case 48u: {                                            // enamel and stained glass; a: 1 blue sun field, 2 and 3 the discs of the numerals
+            var c = mix(vec3f(0.010, 0.075, 0.125), vec3f(0.020, 0.200, 0.215), vnoise(w * 5.0));
+            if (s.a > 1.5) { c = vec3f(0.215, 0.030, 0.060); }
+            if (s.a > 2.5) { c = vec3f(0.110, 0.055, 0.180); }
+            o.albedo = c * (0.8 + 0.4 * vnoise(w * 9.0)); o.rough = 0.22; o.f0 = 0.05;
+        }
         case 51u: {                                            // river: long swell under short wind waves
             let e = 0.6;
             let q = w * vec3f(0.55, 0.0, 0.8);

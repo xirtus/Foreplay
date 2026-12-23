@@ -41,6 +41,7 @@ fn material(s: Stuff) -> u32 {
         Stuff::Lead | Stuff::Zinc => mat::LEAD,
         Stuff::Verdigris => mat::VERDIGRIS,
         Stuff::Slate => mat::SLATE,
+        Stuff::GlazedTile => city::mat::ENAMEL,
         Stuff::Terracotta | Stuff::Brick => mat::CLAY,
         Stuff::Concrete => mat::PAVING,
         Stuff::Bronze | Stuff::Gilt => mat::BRASS,
@@ -119,6 +120,19 @@ fn main() -> Res<()> {
         let mut s = load(&public_library(&spec)?, "public library", t);
         city::fifth_avenue(&mut s, bevy_math::DVec2::new(spec.width, spec.depth) * 0.5);
         draw(&s, &shader, &views, &opt)?;
+    }
+    let views = [
+        View { name: "test_group", cam: cam([1.0, -4.0, 26.0], [0.0, 3.2, 0.0], 32.0, 0.0, 0.2, 500.0), sun: ([0.0, 3.0, 0.0], 12.0), reach: 60.0, exposure: 0.44 },
+    ];
+    if views.iter().any(wants) {
+        let mut m = BuildingModel::default();
+        let at = bevy_math::DVec3::ZERO;
+        m.tint = 1.0;
+        let st = Stuff::Limestone;
+        foreplay_polyamour::nyc_commerce::glory_of_commerce(&mut m, at, 1.0, st)?;
+        foreplay_polyamour::nyc_commerce::tower_clock(&mut m, at, 1.98, st);
+        foreplay_polyamour::nyc_commerce::broken_arch(&mut m, at, 7.0, 2.05, 0.75, 1.9, 0.35, st);
+        draw(&load(&m, "group", Instant::now()), &shader, &views, &opt)?;
     }
     Ok(())
 }

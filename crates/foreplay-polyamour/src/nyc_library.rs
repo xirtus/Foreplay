@@ -675,7 +675,7 @@ pub fn public_library(s: &LibrarySpec) -> Result<BuildingModel, String> {
     w.moulding(&ring(cy - 0.9 * k), &cap_profile(0.12 * k, 0.22 * k, 0.02 * k), 2.0 * k, M);
     w.moulding(&ring(cy), &cornice_profile(1.05 * k, 2.1 * k, 0.9 * k), 1.6 * k, M);
     w.light(|w| w.row(&ring(cy + 0.52 * k), 0.95 * k, 0.45 * k, 0.0, v3(0.34, 0.42, 0.62) * k, 0.03 * k, M));
-    let tile = Stuff::Terracotta;
+    let tile = Stuff::Slate;
     let (x0, x1, z0, z1, y0) = (xp + 0.8 * k, xp - 9.5 * k, zr + 0.8 * k, zb - 0.8 * k, s.back_height + 0.01);
     let (zm, yr) = ((z0 + z1) * 0.5, s.back_height + 3.6 * k);
     slope(&mut w.m, [v3(-x0, y0, z0), v3(x0, y0, z0), v3(x1, yr, zm), v3(-x1, yr, zm)], 1.1 * k, tile);

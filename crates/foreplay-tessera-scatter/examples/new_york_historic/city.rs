@@ -18,6 +18,9 @@ pub mod mat {
     pub const BOARDS: u32 = 45;
     pub const FACADE: u32 = 46;
     pub const STREET: u32 = 47;
+    pub const ENAMEL: u32 = 48;
+    pub const HALL: u32 = 49;
+    pub const LIGHT: u32 = 50;
     pub const RIVER: u32 = 51;
 }
 
