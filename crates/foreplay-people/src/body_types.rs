@@ -742,6 +742,32 @@ pub fn body_type(name: &str) -> Option<&'static BodyType> {
 }
 
 impl BodyType {
+    /// The sliders for the sculpted form. They were tuned on the plain scan,
+    /// where part of each one only made up for its flat chest and seat and
+    /// its straight waist; the form has those already.
+    /// GUESS: the shares, by eye.
+    fn on_sculpt(&self) -> BodyShape {
+        let man = self.sex.clamp(0.0, 1.0);
+        let mut shape = self.shape;
+        for (area, woman, men) in [
+            (A::Ribcage, 0.0, 0.0),
+            (A::Back, 0.5, 0.5),
+            (A::Chest, 0.5, 0.0),
+            (A::Bust, 0.4, 0.0),
+            (A::BustLift, 0.4, 0.0),
+            (A::Waist, 0.6, 0.0),
+            (A::Belly, 0.5, 0.2),
+            (A::Buttocks, 0.35, 0.5),
+        ] {
+            shape.set(area, shape.get(area) * (woman + (men - woman) * man));
+        }
+        // Wide ribs held the plain scan's thinnest women open.
+        if self.shape.get(A::Ribcage) > 2.0 {
+            shape.set(A::Waist, 0.0);
+        }
+        shape
+    }
+
     /// A recipe with this build; set the seed and face on it as you like.
     #[must_use]
     pub fn recipe(&self, seed: u64) -> PersonRecipe {
@@ -765,10 +791,21 @@ impl PersonRecipe {
             body_fat: b.body_fat,
             muscle: b.muscle,
             measured: 0.0,
-            sculpt: 0.0,
-            body: b.shape,
+            sculpt: 1.0,
+            body: b.on_sculpt(),
             layers: b.layers,
             ..self
+        }
+    }
+
+    /// This person with the build of `b` as it was first made, before the
+    /// sculpted form: the shapes of the first presets, kept as they were.
+    #[must_use]
+    pub fn with_first_build(self, b: &BodyType) -> Self {
+        Self {
+            sculpt: 0.0,
+            body: b.shape,
+            ..self.with_build(b)
         }
     }
 }

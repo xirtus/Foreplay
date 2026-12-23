@@ -386,6 +386,24 @@ pub fn mesh_volume(v: &[[f32; 3]], tris: &[[u32; 3]]) -> f32 {
     (s / 6.0).abs() as f32
 }
 
+/// Lets the pit of the stomach fall in under the ribs, as it does on thin
+/// people: the shapes that take flesh off leave it standing out in front of
+/// the breastbone. `t` 1 is about 1.6 cm.
+fn hollow(skin: &mut [[f32; 3]], t: f32, scale: f32) {
+    if t <= 0.0 {
+        return;
+    }
+    // GUESS: place and size, by eye and by the profile of thin bodies.
+    for p in skin.iter_mut() {
+        let [x, y, z] = p.map(|c| c / scale);
+        let up = (y - 1.165) / if y > 1.165 { 0.05 } else { 0.075 };
+        let side = x / 0.11;
+        let front = (z / 0.07).clamp(0.0, 1.0);
+        let w = (-0.5 * (up * up + side * side)).exp() * front * front * (3.0 - 2.0 * front);
+        p[2] -= 0.016 * t * w * scale;
+    }
+}
+
 impl Person {
     /// A random everyday adult. Same seed, same person.
     pub fn random(seed: u64) -> Result<Self, PersonError> {
@@ -519,21 +537,6 @@ impl Person {
             let vol = mesh_volume(&v, &basis.triangles);
             (v, j, vol)
         };
-        // Component 0 is overall mass: bisect it to the requested mass.
-        let mut fit = |want: f32| {
-            let (mut lo, mut hi) = (-3.0f32, 3.5f32);
-            for _ in 0..22 {
-                let mid = 0.5 * (lo + hi);
-                body_c[0] = mid;
-                if shape(&body_c).2 < want {
-                    lo = mid
-                } else {
-                    hi = mid
-                }
-            }
-            body_c[0] = 0.5 * (lo + hi);
-            shape(&body_c)
-        };
         // The survey's measurements hold for the sculpted bodies.
         let real = match match_mass {
             Some(kg) if recipe.sculpt > 0.0 && recipe.measured > 0.0 => BodyShape::SCAN.plus(
@@ -548,7 +551,11 @@ impl Person {
         let settle = |pos: &mut [[f32; 3]], joints: &mut [[f32; 3]], thinner: f32| {
             keep_frame(pos, joints, recipe.height_m, recipe.sex);
             body_form::apply(pos, joints, recipe.sex, sculpt, scale);
-            crate::body_build::apply(pos, joints, recipe.sex, l.brawn, l.flesh - thinner);
+            // Thin people have less muscle too, and the sculpted man is a
+            // strong one.
+            let weaker = thinner * (0.3 + 0.2 * recipe.sex.clamp(0.0, 1.0)) * sculpt;
+            crate::body_build::apply(pos, joints, recipe.sex, l.brawn - weaker, l.flesh - thinner);
+            hollow(pos, thinner.max(0.0) * (0.3 + 0.7 * recipe.sex.clamp(0.0, 1.0)), scale);
             if !real.is_scan() {
                 real.apply(pos, joints);
             }
@@ -556,38 +563,51 @@ impl Person {
         };
         let (mut pos, mut joints, mut vol);
         if let Some(m) = match_mass {
-            // Below a light but healthy weight the scans' mass component
-            // folds the ribs in. From there on only flesh comes off.
-            // GUESS: the body mass index where that starts.
-            let lightest = (19.0 + 1.5 * recipe.sex.clamp(0.0, 1.0)) * recipe.height_m.powi(2);
+            // Component 0 is overall mass. Below a light but healthy body it
+            // folds the ribs in: from there on only flesh comes off, and
+            // the ribs give way last of all.
+            // GUESS: where that starts, in the component's own spread.
+            const LIGHT: f32 = -1.6;
             let want = m / recipe.density();
-            let mut scan = want.max(lightest / recipe.density());
-            (pos, joints, _) = fit(scan);
-            let bare = (pos.clone(), joints.clone());
-            vol = settle(&mut pos, &mut joints, 0.0);
-            let mut thinner = 0.0;
-            if vol > want && scan > want {
-                let (mut lo, mut hi) = (0.0, (1.5 + l.flesh).max(0.0));
-                for _ in 0..12 {
-                    thinner = 0.5 * (lo + hi);
-                    (pos, joints) = bare.clone();
-                    vol = settle(&mut pos, &mut joints, thinner);
-                    if vol > want {
-                        lo = thinner
+            let mut build = |mass: f32, thinner: f32| {
+                body_c[0] = mass;
+                let (mut p, mut j, _) = shape(&body_c);
+                let v = settle(&mut p, &mut j, thinner);
+                (p, j, v)
+            };
+            let most = (1.5 + l.flesh).max(0.0);
+            // Runs `x` from lighter to heavier until the volume is right.
+            let mut find = |mut lo: f32, mut hi: f32, at: &dyn Fn(f32) -> (f32, f32)| {
+                let (mut below, mut above) = (None, None);
+                let mut best = None;
+                for k in 0..24 {
+                    // A straight line between the two ends, or halfway.
+                    let x = match (below, above) {
+                        (Some(a), Some(b)) if k % 3 != 2 => lo + (hi - lo) * (want - a) / (b - a),
+                        _ => 0.5 * (lo + hi),
+                    };
+                    let (mass, thinner) = at(x);
+                    let made: (_, _, f32) = build(mass, thinner);
+                    let v = made.2;
+                    best = Some(made);
+                    if (v - want).abs() < 0.0005 * want {
+                        break;
+                    }
+                    if v < want {
+                        (lo, below) = (x, Some(v));
                     } else {
-                        hi = thinner
+                        (hi, above) = (x, Some(v));
                     }
                 }
+                best.expect("at least one round")
+            };
+            let light = |thinner: f32| (LIGHT, thinner);
+            (pos, joints, vol) = find(LIGHT, 3.5, &|x| (x, 0.0));
+            if vol > 1.002 * want && most > 0.0 {
+                (pos, joints, vol) = find(-most, 0.0, &|x| light(-x));
             }
-            // The bones a thin body keeps weigh something too: fit the
-            // flesh again to what is left.
-            for _ in 0..8 {
-                if (vol - want).abs() < 0.002 * want {
-                    break;
-                }
-                scan += want - vol;
-                (pos, joints, _) = fit(scan);
-                vol = settle(&mut pos, &mut joints, thinner);
+            if vol > 1.002 * want {
+                (pos, joints, vol) = find(-3.0, LIGHT, &|x| (x, most));
             }
         } else {
             (pos, joints, vol) = shape(&body_c);

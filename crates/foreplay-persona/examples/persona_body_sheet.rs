@@ -7,7 +7,7 @@
 //! `cargo run --release -p foreplay-persona --example persona_body_sheet -- OUT_DIR JOB...`
 //!
 //! A JOB is `NAME:key=value,key=value`. Keys: `sex` (0 woman .. 1 man),
-//! `h` (metres), `kg`, `fat`, `muscle`, `seed`, `variety`, and every body
+//! `h` (metres), `kg`, `fat`, `muscle`, `seed`, `variety`, `sculpt`, `measured`, and every body
 //! slider by name, such as `waist=-1.5` (`foreplay_people::BodyArea`), every
 //! muscle, fat pad and bone (`foreplay_people::BodyLayers`), `tone`,
 //! `estrogen`, `testosterone`, `age`, `fitness`, `weight` and `life` (0 to 1). `build=Statue` starts
@@ -97,6 +97,8 @@ fn main() {
                             "muscle" => r.muscle = v,
                             "seed" => r.seed = v as u64,
                             "variety" => r.variety = v,
+                            "sculpt" => r.sculpt = v,
+                            "measured" => r.measured = v,
                                 "estrogen" => r.set_hormones(Hormones { estrogen: v, ..r.hormones() }),
                             "testosterone" => r.set_hormones(Hormones { testosterone: v, ..r.hormones() }),
                             "life" => r.set_life(Life::at(v)),
