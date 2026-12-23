@@ -317,10 +317,19 @@ impl SkinBed {
         // block boundary sits on un-recessed skin (the pass-2 recess support
         // is strictly inside it: rows at t -0.0087/-0.0021/+0.0051/+0.0125,
         // all with |x| < 0.028 h).
+        // The vulva sheet grid spans t in [-0.00433, 0.0300] and |x| <= 0.0215 h.
+        // The old t < 0.028 bound selected host rows only up to t = 0.0226
+        // (the block's triangle boundary sat lower still), so the top of the
+        // sheet fell back to the coarse host fan — the top-sheet zigzag at
+        // t > ~0.021.  Reach the next host rows: t < 0.040 / |x| < 0.050 h
+        // selects tiles out to t = 0.0335 and |x| = 0.049 h, covering the
+        // whole sheet grid with margin. The block boundary is still natural
+        // (recess 0): the growth loop below only extends far enough to keep
+        // the seam on un-recessed skin.
         let mut in_set = vec![false; verts.len()];
         for (i, q) in verts.iter().enumerate() {
             let t = (q[1] - y_pubis) / h;
-            in_set[i] = q[0].abs() < 0.036 * h && t > -0.016 && t < 0.028 && q[2] > 0.0;
+            in_set[i] = q[0].abs() < 0.050 * h && t > -0.016 && t < 0.040 && q[2] > 0.0;
         }
         // Un-recessed ("natural") depth of every coarse vertex: natural z =
         // current z + recess amount, dish replaces the recess.
