@@ -21,13 +21,14 @@ table! {
     evening, dark, awake,
     // Of one offer.
     bare, broke, heard, temptation, habit, liking, love,
+    urge, grime, craves,
 }
 
 table! {
     /// What a person can do.
     Tasks of TaskId:
     idle, sleep, eat, eat_out, stock_up, shop, soup, work, seek_work, ask, sell_car, buy_car, find_home,
-    bar, visit, date, mourn, study, make, park, fish, steal, mug, burgle, heal, jail,
+    gather, picket, toilet, wash, cards, party, bar, visit, date, promise, mourn, study, make, park, fish, steal, mug, burgle, heal, jail,
 }
 
 /// Fact and task handles, and the mind they belong to.
@@ -69,6 +70,9 @@ pub fn town() -> &'static Town {
             habit: m.fact("habit"),
             liking: m.fact("liking for it"),
             love: m.fact("in love"),
+            urge: m.fact("needs to go"),
+            grime: m.fact("needs a wash"),
+            craves: m.scaled("craving", -1.0, 1.0),
         };
         let line = || Curve::LINE;
         let hungry = || Curve::Press {
@@ -78,6 +82,11 @@ pub fn town() -> &'static Town {
         let longing = || Curve::Press {
             middle: 0.62,
             steep: 8.0,
+        };
+        // Half way up its scale is no craving at all; below it, somebody holds out.
+        let craving = || Curve::Line {
+            at0: -1.0,
+            at1: 1.0,
         };
         // In shares of the scale of `tired`, which ends at 1.3.
         let worn = |x: f32| x / 1.3;
@@ -174,6 +183,7 @@ pub fn town() -> &'static Town {
                     .pull(0.45, f.bored, longing())
                     .pull(0.12, f.low, line())
                     .pull(0.12, f.habit, line())
+                    .pull(0.7, f.craves, craving())
                     .gate(
                         f.social,
                         Curve::Line {
@@ -186,6 +196,49 @@ pub fn town() -> &'static Town {
                     .weight(0.9)
                     .setback(HOUR)
                     .tiring(0.12, 0, 36.0 * HOUR),
+            ),
+            gather: m.task(
+                Task::new("meet the others")
+                    .base(0.42)
+                    .pull(0.3, f.liking, line())
+                    .pull(0.2, f.lonely, line())
+                    .gate(f.low, Curve::Line { at0: 1.0, at1: 0.6 }),
+            ),
+            picket: m.task(Task::new("strike").base(0.62).pull(0.2, f.bold, line())),
+            toilet: m.task(Task::new("go to the toilet").pull(
+                1.3,
+                f.urge,
+                Curve::Press {
+                    middle: 0.78,
+                    steep: 16.0,
+                },
+            )),
+            wash: m.task(Task::new("wash").pull(
+                0.6,
+                f.grime,
+                Curve::Press {
+                    middle: 0.55,
+                    steep: 9.0,
+                },
+            )),
+            cards: m.task(
+                Task::new("play cards")
+                    .pull(0.25, f.bored, longing())
+                    .pull(0.7, f.craves, craving())
+                    .pull(0.1, f.bold, line())
+                    .gate(f.evening, line())
+                    .gate(f.awake, line())
+                    .weight(0.85)
+                    .setback(HOUR)
+                    .tiring(0.12, 0, 36.0 * HOUR),
+            ),
+            party: m.task(
+                Task::new("go to a party")
+                    .base(0.45)
+                    .pull(0.35, f.social, line())
+                    .pull(0.3, f.bored, line())
+                    .pull(0.3, f.liking, line())
+                    .gate(f.low, Curve::Line { at0: 1.0, at1: 0.5 }),
             ),
             visit: m.task(
                 Task::new("visit a friend")
@@ -202,6 +255,15 @@ pub fn town() -> &'static Town {
                     .base(0.9)
                     .pull(0.4, f.love, line())
                     .pull(0.15, f.lonely, line())
+                    .gate(f.drunk, Curve::Line { at0: 1.0, at1: 0.4 }),
+            ),
+            promise: m.task(
+                Task::new("keep a promise")
+                    .base(0.3)
+                    .pull(0.4, f.honest, line())
+                    .pull(0.3, f.liking, line())
+                    .pull(0.1, f.lonely, line())
+                    .gate(f.low, Curve::Line { at0: 1.0, at1: 0.6 })
                     .gate(f.drunk, Curve::Line { at0: 1.0, at1: 0.4 }),
             ),
             make: m.task(

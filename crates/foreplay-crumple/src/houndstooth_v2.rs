@@ -264,7 +264,7 @@ fn face(b: &mut Bench, nose: &Mesh, all: &Mesh) {
             let field = if v.abs() < 0.022 { 0.0052 } else { 0.0084 };
             let flute = 0.0011 * (u / field * TAU).sin().abs() * ease(1.0, 0.94, a) * ease(0.0, 0.006, (v.abs() - 0.022).abs());
             p + Vec3::new(u, v, 0.0135 * (1.0 - a * a) - flute)
-        }), Finish::LampGlass, 0.5, "grille");
+        }), Finish::Fluted, 0.5, "grille");
         b.rides(&format!("{n} ring ~"), turned(p - Vec3::Z * 0.006, Vec3::Z, &[[0.0, LENS * 1.05], [0.008, LENS * 1.045], [0.011, LENS * 1.01], [0.009, LENS * 0.970], [0.0, LENS * 0.960]], 72), Finish::Chrome, 0.2, "grille");
         // a black collar carries each lamp
         b.rides(&format!("{n} collar ~"), turned(c(deep(y, z) + 0.050, y, z), Vec3::Z, &[[0.0, LENS * 1.12], [0.030, LENS * 1.13], [0.038, LENS * 1.115], [0.036, LENS * 1.08], [0.0, LENS * 1.07]], 80), Finish::Black, 0.1, "grille");

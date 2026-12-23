@@ -73,6 +73,7 @@ pub mod life;
 mod limb_form;
 pub mod living;
 pub mod loose;
+pub mod choices;
 pub mod closet;
 pub mod fitted;
 pub mod wardrobe;

@@ -24,6 +24,8 @@ pub(crate) struct Chair {
     /// Distance between seams, and whether they run from side to side.
     pub pitch: f32,
     pub across: bool,
+    /// Seams cross in diamonds instead.
+    pub quilt: bool,
     /// How much narrower the back is at the top, and the height over which it is so.
     pub neck: [f32; 2],
 }
@@ -36,9 +38,10 @@ fn pad(k: &Chair, half: Vec2, corner: f32, thick: f32, panel: [f32; 4], narrow: 
     let far = |p: Vec2| rounded(p - mid, size, 0.055);
     let high = |p: Vec2| {
         let d = far(p);
-        let u = if k.across { p.y } else { p.x } / k.pitch;
+        let puff = |u: f32| 1.0 - (2.0 * (u - u.round()).abs() - 1.0).abs().powf(2.6);
         // foam swells between the seams, and is pulled flat at them
-        let pleat = 0.0075 * (1.0 - (2.0 * (u - u.round()).abs() - 1.0).abs().powf(2.6)) * ease(0.0, -0.016, d);
+        let swell = if k.quilt { (puff((p.x + 0.72 * p.y) / k.pitch) * puff((p.x - 0.72 * p.y) / k.pitch)).powf(0.55) } else { puff(if k.across { p.y } else { p.x } / k.pitch) };
+        let pleat = 0.0075 * swell * ease(0.0, -0.016, d);
         let border = -0.0075 * (1.0 - ease(0.0, 0.011, d.abs()));
         let q = p / half;
         let side = k.hug * ease(0.0, 0.085, d) * ease(0.55, 0.80, q.x.abs());
@@ -234,7 +237,7 @@ pub(crate) fn frame(on: Board, line: &[Vec2], d: f32, r: [f32; 2]) -> Mesh { bea
 /// speeds between two round clocks, and a deep three-spoke wheel.
 pub(crate) fn gingham(b: &mut Bench, k: &Cut) {
     let c = |x: f32, y: f32, z: f32| k.coupe.form.c(x, y, z);
-    Chair { wide: 0.262, long: 0.500, tall: 0.545, lean: 0.36, hug: 0.020, pitch: 0.040, across: false, neck: [0.10, 0.18] }.fit(b, k, [2.060, 0.345, 0.430], Rest::None);
+    Chair { wide: 0.262, long: 0.500, tall: 0.545, lean: 0.36, hug: 0.020, pitch: 0.040, across: false, quilt: false, neck: [0.10, 0.18] }.fit(b, k, [2.060, 0.345, 0.430], Rest::None);
     k.line_floor(b, [2.760, 0.480]);
     let half = 0.640;
     let on = Board { o: c(1.806, 0.0, 0.812), lean: 0.10 };
@@ -334,7 +337,7 @@ pub(crate) fn gingham(b: &mut Bench, k: &Cut) {
 /// that ends beside the middle; a plain padded side for the passenger; a small thick wheel.
 pub(crate) fn paisley(b: &mut Bench, k: &Cut) {
     let c = |x: f32, y: f32, z: f32| k.coupe.form.c(x, y, z);
-    Chair { wide: 0.268, long: 0.520, tall: 0.575, lean: 0.38, hug: 0.034, pitch: 0.046, across: true, neck: [0.16, 0.24] }.fit(b, k, [2.310, 0.365, 0.345], Rest::OnPosts);
+    Chair { wide: 0.268, long: 0.520, tall: 0.575, lean: 0.38, hug: 0.034, pitch: 0.046, across: true, quilt: false, neck: [0.16, 0.24] }.fit(b, k, [2.310, 0.365, 0.345], Rest::OnPosts);
     k.line_floor(b, [3.050, 0.440]);
     let half = 0.655;
     let hood = |y: f32| ease(-0.158, -0.118, y) * ease(0.654, 0.630, y);
@@ -413,6 +416,89 @@ pub(crate) fn paisley(b: &mut Bench, k: &Cut) {
     console(b, k, &[[2.050, 0.440], [2.100, 0.482], [2.210, 0.476], [2.440, 0.448], [2.740, 0.444], [2.970, 0.452], [2.990, 0.400]], 0.092, 2.300, Finish::Chrome);
 }
 
+/// The cabin of `denim-v2`: high chairs, a wooden panel with two large clocks and four small ones
+/// under a long padded shelf, a wheel with a padded wishbone and half a horn ring.
+pub(crate) fn denim(b: &mut Bench, k: &Cut) {
+    let c = |x: f32, y: f32, z: f32| k.coupe.form.c(x, y, z);
+    Chair { wide: 0.268, long: 0.520, tall: 0.760, lean: 0.36, hug: 0.022, pitch: 0.038, across: true, quilt: false, neck: [0.30, 0.26] }.fit(b, k, [2.140, 0.370, 0.445], Rest::None);
+    k.line_floor(b, [2.960, 0.500]);
+    let half = 0.690;
+    let bow = |y: f32| 0.038 * (y / half).abs().powi(8);
+    // shelf and lip, the upright face, then a padded roll that is the glove box lid as well
+    let line = Curve::new(&[[1.735, 0.915], [1.800, 0.938], [1.880, 0.950], [1.935, 0.946], [1.956, 0.932], [1.954, 0.917], [1.934, 0.908], [1.908, 0.902], [1.900, 0.880], [1.888, 0.812], [1.890, 0.796], [1.922, 0.788], [1.936, 0.768], [1.934, 0.722], [1.918, 0.690], [1.860, 0.640], [1.780, 0.600]]);
+    b.sheet("dash", Mesh::grid(110, 160, |s, t| { let ([x, z], y) = (line.at(line.len() * s), half * (2.0 * t - 1.0)); c(x + bow(y), y, z) }), Finish::Black, 1.2, 9.0, &mild());
+    b.weld("dash", "scuttle box", 0.20, 0.10, 6.0);
+    b.weld("dash", "hinge post ~", 0.24, 0.05, 7.0);
+    // the panel before the driver is taller: it covers the roll as well
+    let on = Board { o: c(1.946, 0.0, 0.828), lean: 0.20 };
+    let line = ring(&[[-0.640, 0.072], [-0.030, 0.072], [-0.030, -0.072], [-0.640, -0.072]], 0.014, 0.006);
+    let holes = [([-0.548f32, 0.004f32], 0.0520f32), ([-0.418, 0.004], 0.0520), ([-0.318, 0.036], 0.0245), ([-0.252, 0.036], 0.0245), ([-0.186, 0.036], 0.0245), ([-0.120, 0.036], 0.0245)];
+    let sheet = Mesh::grid(52, 210, |s, t| Vec3::new(-0.6405 + 0.611 * t, 0.0725 - 0.145 * s, 0.0));
+    let sheet = sheet.keep(|p| rounded(Vec2::new(p.x + 0.335, p.y), Vec2::new(0.305, 0.072), 0.012)).drop(|p| holes.iter().map(|(m, r)| p.truncate().distance(Vec2::from(*m)) - r * 1.02).fold(f32::MAX, f32::min));
+    b.rides("instrument panel", sheet.map(|p| on.at(p.x, p.y, 0.0)), Finish::Walnut, 0.9, "dash");
+    let side = Mesh::grid(3, line.len(), |s, t| { let p = line[(t * line.len() as f32).round() as usize % line.len()]; on.at(p.x, p.y, -0.050 * s) });
+    b.rides("instrument panel sides", side, Finish::Black, 0.5, "dash");
+    b.rides("instrument frame", frame(on, &line, 0.001, [0.0022, 0.0030]), Finish::Chrome, 0.2, "dash");
+    let big = |u, says, name, reads, marks| Clock { at: [u, 0.004], r: 0.0520, sweep: [-132.0, 132.0], marks, says, reads, name };
+    let small = |u, says, name, reads| Clock { at: [u, 0.036], r: 0.0245, sweep: [-58.0, 58.0], marks: 5, says, reads, name };
+    clocks(b, "clock", on, &[
+        big(-0.548, &["0", "1", "2", "3", "4", "5", "6", "7", "8"], "RPM", 0.10, 33), big(-0.418, &["0", "20", "40", "60", "80", "100", "120", "140"], "MPH", 0.0, 29),
+        small(-0.318, &["C", "H"], "TEMP", 0.42), small(-0.252, &["D", "C"], "ALT", 0.55), small(-0.186, &["E", "F"], "FUEL", 0.66), small(-0.120, &["L", "H"], "OIL", 0.05),
+    ], Finish::Chrome, 0.012, "dash");
+    // rockers in bright frames: two at the door, four under the small clocks
+    let (mut frames, mut rockers, mut dots) = (Mesh::default(), Mesh::default(), Mesh::default());
+    for (u, v) in [(-0.622f32, 0.034f32), (-0.622, -0.026), (-0.318, -0.026), (-0.268, -0.026), (-0.200, -0.026), (-0.150, -0.026)] {
+        frames.add(&frame(on, &ring(&[[u - 0.0125, v - 0.0210], [u + 0.0125, v - 0.0210], [u + 0.0125, v + 0.0210], [u - 0.0125, v + 0.0210]], 0.003, 0.006), 0.0025, [0.0018, 0.0030]));
+        let tip = Board { o: on.at(u, v, 0.004), lean: on.lean + 0.20 };
+        rockers.add(&tip.slab([0.0, 0.0, 0.0], [0.0105, 0.0185, 0.0050], 0.002));
+        dots.add(&tip.slab([0.0, 0.0105, 0.0050], [0.0060, 0.0014, 0.0006], 0.0003));
+    }
+    b.rides("switch frames", frames, Finish::Chrome, 0.1, "dash");
+    b.rides("switches", rockers, Finish::Black, 0.2, "dash");
+    b.rides("dial switch marks", dots, Finish::White, 0.01, "dash");
+    // middle: wireless above, heater levers below, then wood along the passenger's side
+    let mid = Board { o: c(1.896, 0.0, 0.852), lean: 0.17 };
+    b.rides("radio", mid.slab([0.070, 0.018, 0.010], [0.0880, 0.0235, 0.0120], 0.003), Finish::Black, 1.4, "dash");
+    b.rides("radio frame", frame(mid, &ring(&[[-0.018, -0.0055], [0.158, -0.0055], [0.158, 0.0415], [-0.018, 0.0415]], 0.004, 0.008), 0.0215, [0.0016, 0.0020]), Finish::Chrome, 0.1, "dash");
+    let rad = Board { o: mid.at(0.070, 0.024, 0.0230), lean: mid.lean };
+    b.rides("radio face", rad.slab([0.0, 0.0, 0.0], [0.0500, 0.0105, 0.0008], 0.0006), Finish::Dial, 0.1, "dash");
+    b.rides("radio keys", (0..5).fold(Mesh::default(), |m, i| m.with(&rad.slab([0.0195 * (i as f32 - 2.0), -0.0175, 0.0010], [0.0082, 0.0036, 0.0040], 0.0012))), Finish::Silver, 0.1, "dash");
+    let ink = Board { o: rad.at(0.0, 0.0, 0.0012), lean: rad.lean };
+    b.rides("dial radio figures", ["54", "6", "7", "8", "10", "12", "14", "16"].iter().enumerate().fold(Mesh::default(), |m, (i, t)| m.with(&ink.says(t, [-0.042 + 0.0120 * i as f32, 0.002], 0.0042))), Finish::White, 0.01, "dash");
+    b.rides("dial radio pointer", ink.dash(Vec2::new(-0.012, -0.009), Vec2::new(-0.012, 0.009), 0.0011), Finish::Red, 0.01, "dash");
+    b.rides("radio knobs", knobs(Board { o: mid.at(0.0, 0.0, 0.021), lean: mid.lean }, &[[-0.004, 0.020], [0.144, 0.020]], 0.0085), Finish::Chrome, 0.2, "dash");
+    let strip = ring(&[[0.176, -0.026], [0.650, -0.026], [0.650, 0.040], [0.176, 0.040]], 0.006, 0.010);
+    b.rides("dash veneer", Mesh::grid(6, 60, |s, t| { let u = 0.176 + 0.474 * t; mid.at(u, 0.040 - 0.066 * s, 0.007 + bow(u)) }), Finish::Walnut, 0.4, "dash");
+    b.rides("dash veneer frame", bead(&strip.iter().map(|p| mid.at(p.x, p.y, 0.008 + bow(p.x))).collect::<Vec<_>>(), 0.0018, 0.0024, true), Finish::Chrome, 0.1, "dash");
+    let roll = Board { o: c(1.9365, 0.0, 0.745), lean: 0.02 };
+    b.rides("heater panel", roll.slab([0.066, 0.004, 0.000], [0.0860, 0.0185, 0.0050], 0.003), Finish::Black, 0.3, "dash");
+    b.rides("heater keys", (0..5).fold(Mesh::default(), |m, i| m.with(&roll.slab([0.066 + 0.0290 * (i as f32 - 2.0), -0.004, 0.0070], [0.0120, 0.0075, 0.0050], 0.002))), Finish::Silver, 0.1, "dash");
+    b.rides("glove box edge", bead(&ring(&[[0.180, -0.034], [0.640, -0.034], [0.640, 0.030], [0.180, 0.030]], 0.010, 0.010).iter().map(|p| roll.at(p.x, p.y, 0.0008 + bow(p.x))).collect::<Vec<_>>(), 0.0012, 0.0012, true), Finish::Black, 0.1, "dash");
+    b.rides("glove box lock", roll.knob(0.410, 0.004, &[[-0.004, 0.0130], [0.006, 0.0120], [0.007, 0.0070], [0.0055, 0.0]]), Finish::Chrome, 0.1, "dash");
+
+    // the wheel
+    let helm = Board { o: c(2.080, 0.370, 0.838), lean: 0.42 };
+    let r = 0.196;
+    let mut arms = Mesh::default();
+    for a in [68.0f32, -68.0, 180.0] {
+        let (s, cs) = a.to_radians().sin_cos();
+        let (d, n) = (Vec2::new(s, cs), Vec2::new(cs, -s));
+        // a padded arm, broad where they meet
+        arms.add(&Mesh::grid(40, 32, |s, t| {
+            let l = r * 0.985 * s;
+            let (q, w) = (t * TAU, 0.0240 + 0.0230 * ease(0.60, 0.0, s) - 0.004 * ease(0.8, 1.0, s));
+            let e = |v: f32| v.signum() * v.abs().powf(0.50);
+            let p = d * l + n * (w * e(q.cos()));
+            helm.at(p.x, p.y, -0.030 * (1.0 - ease(0.20, 1.0, s)) + 0.0110 * e(q.sin()))
+        }));
+    }
+    let horn: Vec<Vec3> = (0..=90).map(|i| { let a = (70.0 + 220.0 * i as f32 / 90.0f32).to_radians(); let (s, k) = a.sin_cos(); helm.at(0.132 * s, 0.132 * k, -0.010) }).collect();
+    let badge = helm.knob(0.0, 0.0, &[[-0.020, 0.0190], [-0.0165, 0.0180], [-0.0155, 0.0150], [-0.0170, 0.0140], [-0.0170, 0.0]]);
+    Helm { on: helm, r, grip: [0.0098, 0.0120], rim: Finish::Dial, arms, arms_of: Finish::Rubber, hub: vec![("horn ring", bead(&horn, 0.0038, 0.0038, false), Finish::Chrome), ("wheel badge", badge, Finish::Chrome)], cowl: Finish::Black, cowl_r: 0.040, stalk: 0.165 }.fit(b, k, 3);
+    k.overhead(b);
+    console(b, k, &[[1.950, 0.500], [1.990, 0.532], [2.080, 0.528], [2.300, 0.512], [2.560, 0.510], [2.780, 0.518], [2.800, 0.470]], 0.096, 2.170, Finish::Walnut);
+}
+
 /// `v` drawn in by its rounding, for [`polygon`], which grows it again.
 fn cut(v: &[[f32; 2]; 4], by: f32) -> Vec<Vec2> {
     let mid = v.iter().fold(Vec2::ZERO, |a, p| a + Vec2::from(*p)) * 0.25;
@@ -433,8 +519,10 @@ pub(crate) fn console(b: &mut Bench, k: &Cut, ridge: &[[f32; 2]], wide: f32, lev
     }), Finish::Black, 4.0, "front floor");
     let (a, z) = (ridge[1][0] + 0.030, ridge[ridge.len() - 1][0] - 0.290);
     let deck = |x: f32, y: f32, h: f32| f.c(x, y, top(x) + h);
-    let flutes = Mesh::grid(40, 121, |s, t| { let y = wide * 0.66 * (2.0 * t - 1.0); deck(a + (z - a) * s, y, 0.0022 + 0.0009 * (y * TAU / 0.0068).sin() * ease(wide * 0.66, wide * 0.60, y.abs())) });
-    b.rides("console plate", flutes, Finish::Steel, 0.4, "front floor");
+    // a wooden deck lies smooth, a metal one is fluted
+    let (deep, plate, bright) = if bright == Finish::Walnut { (0.0, Finish::Walnut, Finish::Chrome) } else { (0.0009, Finish::Steel, bright) };
+    let flutes = Mesh::grid(40, 121, |s, t| { let y = wide * 0.66 * (2.0 * t - 1.0); deck(a + (z - a) * s, y, 0.0022 + deep * (y * TAU / 0.0068).sin() * ease(wide * 0.66, wide * 0.60, y.abs())) });
+    b.rides("console plate", flutes, plate, 0.4, "front floor");
     let edge: Vec<Vec3> = {
         let w = wide * 0.72;
         let side = |s: f32, back: bool| (0..=30).map(move |i| { let t = i as f32 / 30.0; let x = a - 0.006 + (z - a + 0.012) * if back { 1.0 - t } else { t }; (x, w * s) });

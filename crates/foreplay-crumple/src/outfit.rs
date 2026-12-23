@@ -193,7 +193,7 @@ pub(crate) fn round_lamp(b: &mut Bench, n: &str, mid: Vec3, axis: Vec3, r: f32, 
         let f = flute * ((x * 420.0).sin() * 0.5 + 0.5) * ease(1.0, 0.93, a);
         mid + q * Vec3::new(x, y, bulge * (1.0 - a * a) + deep * (1.0 - a * a) + f)
     });
-    b.rides(&format!("{n} ~"), dish(0.016 * r / 0.075, 0.0, 0.0011), Finish::LampGlass, 0.5, on);
+    b.rides(&format!("{n} ~"), dish(0.016 * r / 0.075, 0.0, 0.0011), Finish::Fluted, 0.5, on);
     b.rides(&format!("{n} reflector ~"), dish(0.0, -0.65 * r, 0.0).moved(q * Vec3::Z * -0.004), Finish::Mirror, 0.25, on);
     b.rides(&format!("{n} bulb ~"), blob(Vec3::new(0.011, 0.009, 0.012)).turned(q).moved(mid - q * Vec3::Z * 0.25 * r), Finish::Chrome, 0.03, on);
     b.rides(&format!("{n} ring ~"), hoop(mid, axis, r + 0.005, 0.0055, 0.0075), Finish::Chrome, 0.2, on);
