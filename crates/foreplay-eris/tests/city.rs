@@ -49,6 +49,16 @@ fn a_town_comes_back_as_it_was() {
     }
 }
 
+/// The player is still the same person after their quarter was put away.
+#[test]
+fn the_player_comes_back_too() {
+    let mut w = World::small(3);
+    let me = w.join(0, "Robin", 30);
+    w.advance(2 * DAY);
+    let b = World::unfold(fresh(3), &w.clone().fold());
+    assert_eq!((b.player, b.who(me).money), (Some(me), w.who(me).money));
+}
+
 /// People, their money and their children move between quarters, and nothing is lost.
 #[test]
 fn a_city_lives_and_nothing_gets_lost() {

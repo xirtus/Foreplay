@@ -119,6 +119,13 @@ the rest: on a hinge if they lie in a row, else on one bent bolt. It swings with
 road with sparks, and drops off when it is worn or its bolts are tired. The next crash takes it as it hangs.
 `DANGLE=1` lists them in `crash_bench`.
 
+**At the wheel.** `Cockpit` (read off the car's own drawing) knows the rim's thickness and where the hands go
+(`held_at`, `on_rim`); the driver takes it with `foreplay_people::grip`. The wheel turns with `Vehicle::helm`. Cars
+with parts named `driver airbag` or `front passenger airbag` fire them (`Vehicle::airbags`) once a body is about to go
+forward at 20 km/h; `play/drive/airbag.rs` draws the cloth. `live/cowl.rs` gets the hood out of the
+cabin: it gives like thin sheet during the blow (a firm stop there halves how high cars jump), then rides up the
+windscreen.
+
 **Traffic.** The island's drivers (`foreplay-showcase/src/play/traffic.rs`) sit in cars made of parts and drive like
 Eris's people (`foreplay_eris::living::street::Driver::of`): each with their own haste and distance, and each looks
 away now and then, a drunk one often. `Traffic::mishaps` scales that. After a blow a driver is dazed for as long as

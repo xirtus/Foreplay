@@ -545,14 +545,20 @@ was studied for its use of canopy, rock assemblies, and flowing water. Rainline'
 layout, watercourse, road and audio were authored for Foreplay. The asset
 manifest records the CC0 material and model sources.
 
-## Deer
+## Animals
 
-`wildlife.rs` puts a herd of four into the ravine. Eris (`foreplay-eris`)
-decides when each one eats, drinks, rests or runs, and where; Fauna
-(`foreplay-fauna`) grows and moves the bodies. The file surveys the drawn
-ground, creek, trunks and rocks once, finds meadows, cover and drinking places
-by itself, and steers every deer between them. They watch you from 27 m, and
-run at 12 m, sooner if you run. Skins are bent on the graphics card.
+`wildlife.rs` puts four deer, a bear, two wolves, a lynx and two raccoons into the
+ravine. Eris (`foreplay-eris`) decides when each one eats, drinks, hunts, rests or
+runs, and where; Fauna (`foreplay-fauna`) grows and moves the bodies. The file
+surveys the drawn ground, creek, trunks and rocks once, finds meadows, cover and
+drinking places by itself, and steers everybody between them. Skins are bent on the
+graphics card. The bodies grow on other threads, so the ravine opens at once and the
+animals are there some seconds later.
 
-`rainline --capture-wildlife OUT` takes pictures of them grazing, drinking,
-resting and running without a window.
+They watch you from 27 m. A deer runs at 12 m, a wolf at 15 m, a bear at 7 m, all of
+them sooner if you run. Deer also run from a hunting wolf. When Eris says that a hunt
+succeeds, the hunter runs its prey down and eats, and others come to what is left.
+Once nothing is left and nobody looks, another animal comes in from far off.
+
+`rainline --capture-wildlife OUT` takes pictures of all of them eating, drinking,
+resting and hunting without a window.

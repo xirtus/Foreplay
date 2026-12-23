@@ -31,6 +31,8 @@ const BALL: Vec3 = Vec3::new(0.0, 0.025 - ANKLE, 0.13);
 /// Wrist to the knuckles.
 const FIST: f32 = 0.085;
 /// Straight arm, shoulder to wrist, and straight leg, hip to ankle.
+const ARM_JOINTS: [&str; 4] = ["Shoulder", "Arm", "ForeArm", "Hand"];
+const BALL_UP: f32 = 0.025;
 const ARM: f32 = 0.54;
 const LEG: f32 = 0.84;
 /// Hips over the floor in the guard.
@@ -70,6 +72,11 @@ pub enum Blow {
     /// 0 to their left, 90 up, 180 to their right, -90 straight down.
     Cut { angle: f32 },
     Thrust,
+    /// Blades: once round on the front foot, the blade level behind the body,
+    /// and through the target.
+    Spin { left: bool },
+    /// Blades: up off both feet and down on the target with the cut.
+    Leap,
     /// Fists: forearms up. Blades: the blade across at the target's height.
     Block,
     /// Head off the line, to the left or right.
@@ -164,6 +171,10 @@ fn whip(x: f32) -> f32 {
     smooth(x.clamp(0.0, 1.0).powf(1.7))
 }
 
+fn short_way(q: Quat) -> Quat {
+    if q.w < 0.0 { -q } else { q }
+}
+
 fn yaw(deg: f32) -> Quat {
     Quat::from_rotation_y(deg.to_radians())
 }
@@ -187,6 +198,32 @@ struct Step {
     down: f32,
     to: Stand,
     lift: f32,
+    /// Round this point, so many degrees to the left, instead of straight.
+    round: Option<(Vec3, f32)>,
+}
+
+/// How a move finds the body when it does not start from the guard.
+#[derive(Clone, Copy, Debug)]
+struct Begin {
+    hips: [f32; 3],
+    chest: [f32; 3],
+    weight: f32,
+    crouch: f32,
+    /// Where the hips are off their place between the feet.
+    off: Vec3,
+    /// The right hand, the blade and its back, in the chest's own axes.
+    blade: Option<(Vec3, Vec3, Vec3)>,
+}
+
+/// How the move before left the body: what the hips still have of it, the
+/// arms' own joints and the blade in the hand.
+#[derive(Clone, Copy, Debug)]
+struct Carry {
+    root: Vec3,
+    hips: Quat,
+    /// Collarbone, upper arm, forearm and hand, per side.
+    arms: [[Quat; 4]; 2],
+    blade: Quat,
 }
 
 /// Being on a path: leaves at `from`, is there from `on` to `hold`, back at
@@ -281,6 +318,10 @@ pub struct Move {
     cover: [Track<3>; 2],
     kick: Option<(usize, Reach, Track<1>)>,
     swing: Option<Swing>,
+    begin: Option<Begin>,
+    /// What the arms and the blade in the hand still have from the move
+    /// before this one; it dies away with the wind-up.
+    carry: Option<Carry>,
     /// Head turn away from the target (ahead, left), degrees.
     head: Track<3>,
     /// Where the elbow of each arm on a grip goes and how the hand lies on it,
@@ -386,6 +427,8 @@ pub fn reach(blow: Blow, arms: Arms) -> f32 {
         Blow::SideKick => 1.02,
         Blow::Cut { .. } => if arms == Arms::Great { 1.55 } else { 1.30 },
         Blow::Thrust => if arms == Arms::Great { 1.45 } else { 1.30 },
+        Blow::Spin { .. } => if arms == Arms::Great { 1.50 } else { 1.25 },
+        Blow::Leap => if arms == Arms::Great { 1.95 } else { 1.70 },
         _ => 0.0,
     }
 }
@@ -395,6 +438,51 @@ impl Move {
     /// front. `feet` are the feet as they stand now (fighter's space, 1.75 m
     /// body); feet that are not in the guard step into it first.
     pub fn new(blow: Blow, arms: Arms, target: Target, left_leads: bool, feet: Option<[Stand; 2]>) -> Self {
+        Self::written(blow, arms, target, left_leads, feet, None)
+    }
+
+    /// Write `blow` so that it flows out of `was`, `t` seconds into it: the
+    /// wind-up starts where that one's body and blade are, not in the guard.
+    /// The new move's space is the place of the fighter then, `turn` degrees to
+    /// the left of the old heading; `feet` as for [`Move::new`].
+    /// Blades only; fists start from the guard, as they are back in no time.
+    pub fn after(was: &Move, t: f32, blow: Blow, target: Target, turn: f32, feet: Option<[Stand; 2]>) -> Self {
+        let t = t.clamp(0.0, was.end);
+        let place = was.travel.vec(t);
+        let face = yaw(-turn);
+        let stands = |k: usize| {
+            let (ball, y, _, _) = was.foot(k, t);
+            Stand { ball: face * (ball - place).with_y(BALL_UP), yaw: (y - turn + 180.0).rem_euclid(360.0) - 180.0 }
+        };
+        if was.arms == Arms::Fists || was.mirror || t >= was.end {
+            let there = if was.mirror { [flip_stand(stands(R)), flip_stand(stands(L))] } else { [stands(L), stands(R)] };
+            return Self::new(blow, was.arms, target, was.ends_left, feet.or(Some(there)));
+        }
+        let feet = feet.unwrap_or([stands(L), stands(R)]);
+        let (sk, rig) = body();
+        let mut f = Frame::default();
+        was.at(t, 0.0, &sk, &rig, &mut f);
+        let j = |n: &str| sk.find(&[n]).expect("own skeleton");
+        let (cp, cq) = (f.globals.pos[j("Chest")], f.globals.rot[j("Chest")]);
+        let round = |v: [f32; 3]| [(v[0] - turn + 180.0).rem_euclid(360.0) - 180.0, v[1], v[2]];
+        let begin = Begin {
+            hips: round(was.hips.at(t)),
+            chest: round(was.chest.at(t)),
+            weight: was.weight.at(t)[0],
+            crouch: was.crouch.at(t)[0],
+            off: face * (was.lunge * was.aiming(t) + third(&was.give.at(t), G_ROOT)),
+            blade: f.blade.map(|(_, q)| (cq.inverse() * (f.globals.pos[j("RightHand")] - cp), cq.inverse() * q * Vec3::Z, cq.inverse() * q * Vec3::Y)),
+        };
+        let mut m = Self::written(blow, was.arms, target, was.ends_left, Some(feet), Some(begin));
+        let mut g = Frame::default();
+        m.at(0.0, 0.0, &sk, &rig, &mut g);
+        let arms = ["Left", "Right"].map(|side| ARM_JOINTS.map(|n| f.rot[j(&format!("{side}{n}"))]));
+        let blade = f.globals.rot[j("RightHand")].inverse() * f.blade.map_or(Quat::IDENTITY, |b| b.1);
+        m.carry = Some(Carry { root: face * (f.root - place) - g.root, hips: short_way(face * f.rot[0] * g.rot[0].inverse()), arms, blade });
+        m
+    }
+
+    fn written(blow: Blow, arms: Arms, target: Target, left_leads: bool, feet: Option<[Stand; 2]>, begin: Option<Begin>) -> Self {
         // Without a blade the whole body mirrors; a blade stays in its hand.
         let mirror = arms == Arms::Fists && !left_leads;
         let (blow, target, feet) = if mirror {
@@ -407,6 +495,11 @@ impl Move {
         let mut m = Self::guard(arms, lead);
         m.blow = blow;
         m.write(blow, target);
+        if let Some(b) = begin {
+            (m.hips.0[0].1, m.chest.0[0].1) = (b.hips, b.chest);
+            (m.weight.0[0].1, m.crouch.0[0].1) = ([b.weight], [b.crouch]);
+            m.begin = begin;
+        }
         m.settle_into(feet);
         m.settle_on(Vec3::new(target.left, target.height, target.ahead));
         m.mirror = mirror;
@@ -447,6 +540,8 @@ impl Move {
             cover: Default::default(),
             kick: None,
             swing: None,
+            begin: None,
+            carry: None,
             head: Track::new(&[(0.0, [0.0; 3])]),
             ways: [None, None],
             give: Track::default(),
@@ -474,7 +569,7 @@ impl Move {
     /// Try the blow and correct it until it lands on `p`: the limb takes what
     /// it can, the hips give the rest.
     fn settle_on(&mut self, p: Vec3) {
-        if !matches!(self.blow, Blow::Straight { .. } | Blow::Hook { .. } | Blow::Uppercut { .. } | Blow::Overhand | Blow::Knee | Blow::FrontKick | Blow::RoundKick | Blow::SideKick | Blow::Cut { .. } | Blow::Thrust) {
+        if !matches!(self.blow, Blow::Straight { .. } | Blow::Hook { .. } | Blow::Uppercut { .. } | Blow::Overhand | Blow::Knee | Blow::FrontKick | Blow::RoundKick | Blow::SideKick | Blow::Cut { .. } | Blow::Thrust | Blow::Spin { .. } | Blow::Leap) {
             let (sk, rig) = body();
             let mut f = Frame::default();
             self.plan(&sk, &rig, &mut f, true);
@@ -627,6 +722,10 @@ impl Move {
             (Blow::Cut { .. }, _) => (0.31, 0.43, 0.80),
             (Blow::Thrust, Arms::Great) => (0.40, 0.46, 0.92),
             (Blow::Thrust, _) => (0.28, 0.33, 0.70),
+            (Blow::Spin { .. }, Arms::Great) => (0.78, 0.94, 1.46),
+            (Blow::Spin { .. }, _) => (0.62, 0.75, 1.16),
+            (Blow::Leap, Arms::Great) => (0.80, 0.94, 1.56),
+            (Blow::Leap, _) => (0.72, 0.84, 1.38),
             (Blow::Block, _) => (0.10, 0.30, 0.52),
             (Blow::Slip { .. }, _) => (0.15, 0.25, 0.50),
             (Blow::Duck, _) => (0.18, 0.32, 0.62),
@@ -637,7 +736,7 @@ impl Move {
             (Blow::Hurt { power, .. }, _) => (0.07, 0.13, 0.42 + 0.45 * power),
         };
         (self.hit, self.through, self.end) = (hit, through, end);
-        let step = (to.ahead - reach(blow, self.arms)).clamp(-0.25, 0.75);
+        let step = (to.ahead - reach(blow, self.arms)).clamp(-0.25, if blow == Blow::Leap { 1.2 } else { 0.75 });
         let point = Vec3::new(to.left, to.height, to.ahead);
         match blow {
             Blow::Straight { lead } => self.straight(lead, point, step),
@@ -650,6 +749,8 @@ impl Move {
             Blow::SideKick => self.side_kick(point, step),
             Blow::Cut { angle } => self.cut(angle, point, step),
             Blow::Thrust => self.thrust(point, step),
+            Blow::Spin { left } => self.spin(if left { 1.0 } else { -1.0 }, point, step),
+            Blow::Leap => self.leap(point, step),
             Blow::Block => self.block(point),
             Blow::Slip { left } => self.slip(if left { 1.0 } else { -1.0 }),
             Blow::Duck => self.duck(),
@@ -694,9 +795,9 @@ impl Move {
         let first = if ahead { self.lead() } else { 1 - self.lead() };
         let size = 0.02 + 0.06 * by.length();
         let to = [0, 1].map(|k| moved(self.stands[k], by));
-        self.steps[first].push(Step { up: 0.15 * self.hit, down: (self.hit - 0.015).max(0.5 * self.hit), to: to[first], lift: size });
+        self.steps[first].push(Step { up: 0.15 * self.hit, down: (self.hit - 0.015).max(0.5 * self.hit), to: to[first], lift: size, round: None });
         let up = self.through + 0.02;
-        self.steps[1 - first].push(Step { up, down: up + 0.5 * (self.end - up) + 0.05, to: to[1 - first], lift: size });
+        self.steps[1 - first].push(Step { up, down: up + 0.5 * (self.end - up) + 0.05, to: to[1 - first], lift: size, round: None });
         self.go(by);
     }
 
@@ -711,11 +812,11 @@ impl Move {
         let rear = 1 - self.lead();
         self.ends_left = !self.left_leads;
         let to = stance(self.arms, self.ends_left);
-        self.steps[rear].push(Step { up, down, to: moved(to[rear], by), lift });
+        self.steps[rear].push(Step { up, down, to: moved(to[rear], by), lift, round: None });
         // The other one is left behind, turned out: it follows on its ball.
         let other = 1 - rear;
         let up = self.through + 0.04;
-        self.steps[other].push(Step { up, down: (up + 0.22).min(self.end - 0.02), to: moved(to[other], by), lift: 0.03 });
+        self.steps[other].push(Step { up, down: (up + 0.22).min(self.end - 0.02), to: moved(to[other], by), lift: 0.03, round: None });
         self.go(by);
     }
 
@@ -832,9 +933,9 @@ impl Move {
         if by.length() > 0.02 {
             // The standing foot opens with a short step.
             let other = 1 - k;
-            self.steps[other].push(Step { up: 0.02, down: 0.36 * t, to: moved(self.stands[other], by), lift: 0.03 });
+            self.steps[other].push(Step { up: 0.02, down: 0.36 * t, to: moved(self.stands[other], by), lift: 0.03, round: None });
         }
-        self.steps[k].push(Step { up: 0.30 * t, down: end - 0.10, to: moved(self.stands[k], by), lift: 0.0 });
+        self.steps[k].push(Step { up: 0.30 * t, down: end - 0.10, to: moved(self.stands[k], by), lift: 0.0, round: None });
         self.go(by);
         self.travel = Track::new(&[(0.0, [0.0; 3]), (0.7 * t, by.to_array()), (end, by.to_array())]);
         self.kick = Some((
@@ -959,7 +1060,8 @@ impl Move {
         self.weight = track1(&[(0.0, 0.5), (0.38 * t, first), (t, on(0.55)), (th, on(0.62)), (self.end, 0.5)]);
         // Sideways part turns the body, the downward part bends it.
         let big = if great { 1.15 } else { 1.0 };
-        let (h, c) = (left * big, left * big);
+        // One hand reaches further round than two on a grip.
+        let (h, c) = (left * big, left * if great { big } else { 1.30 });
         let down = -up;
         self.body(
             &[(0.45 * t, [-42.0 * h, -3.0 * down, 0.0]), (0.92 * t, [8.0 * h, 6.0 * down.max(0.0), 0.0]), (th, [30.0 * h, 9.0 * down.max(0.0), 0.0])],
@@ -967,13 +1069,15 @@ impl Move {
         );
         self.crouch = track1(&[(0.0, 0.0), (0.45 * t, 0.02 + 0.06 * up.max(0.0)), (t, 0.04 + 0.05 * down.max(0.0)), (th, 0.05 + 0.08 * down.max(0.0)), (self.end, 0.0)]);
         // The hands lead, the blade lags and overtakes them after the target.
-        let (load, wind) = if great { (-88.0, -138.0) } else { (-84.0, -140.0 + 14.0 * up.max(0.0)) };
-        let far = if great { 0.47 } else { 0.52 };
+        let (load, wind) = if great { (-96.0, -142.0) } else { (-96.0, -148.0 + 16.0 * up.max(0.0)) };
+        // Shortly before the target, and past it.
+        let (near, late, on_by, past) = if great { (-44.0, -78.0, 50.0, 92.0) } else { (-45.0, -92.0, 60.0 - 14.0 * up.max(0.0), 112.0) };
+        let far = if great { 0.47 } else { 0.56 - 0.04 * up.max(0.0) };
         self.swing = Some(Swing {
             across: Vec3::new(left, up, 0.0),
             edge,
-            hands: track1(&[(0.52 * t, load), (0.80 * t, -34.0), (t, 2.0), (th, if great { 48.0 } else { 58.0 })]),
-            blade: track1(&[(0.52 * t, wind), (0.80 * t, -72.0), (t, 0.0), (th, 88.0)]),
+            hands: track1(&[(0.52 * t, load), (0.80 * t, near), (t, 2.0), (th, on_by)]),
+            blade: track1(&[(0.52 * t, wind), (0.80 * t, late), (t, 0.0), (th, past)]),
             radius: track1(&[(0.52 * t, 0.30), (0.80 * t, far * 0.92), (t, far), (th, 0.40)]),
             on: Window::new(0.0, 0.52 * t, th, self.end - 0.04),
             line: None,
@@ -983,8 +1087,80 @@ impl Move {
         self.head = Track::new(&[(0.0, [0.0, p.y - 1.25, p.x])]);
         if !great {
             // The free hand counterbalances.
-            self.cover[L] = Track::new(&[(0.1 * t, [0.0; 3]), (0.5 * t, [-0.06, 0.06, 0.10]), (th, [0.12, -0.02, -0.18]), (self.end - 0.05, [0.0; 3])]);
+            self.cover[L] = Track::new(&[(0.1 * t, [0.0; 3]), (0.5 * t, [-0.06, 0.06, 0.10]), (th, [0.14, -0.02, -0.14]), (self.end - 0.05, [0.0; 3])]);
         }
+    }
+
+    /// Once round to the left (`s` 1) or right on the front foot; the rear one
+    /// goes round it in the air.
+    fn spin(&mut self, s: f32, p: Vec3, step: f32) {
+        let (t, th, end) = (self.hit, self.through, self.end);
+        let great = self.arms == Arms::Great;
+        let (front, rear) = (self.lead(), 1 - self.lead());
+        // A step ahead to turn on, then round.
+        let by = Vec3::Z * (step + 0.10).max(0.0);
+        let to = [0, 1].map(|k| moved(self.stands[k], by));
+        self.steps[front].push(Step { up: 0.02, down: 0.24 * t, to: to[front], lift: 0.05, round: None });
+        self.steps[rear].push(Step { up: 0.22 * t, down: t - 0.03, to: to[rear], lift: 0.09, round: Some((to[front].ball, 360.0 * s)) });
+        self.travel = Track::new(&[(0.0, [0.0; 3]), (0.10 * t, [0.0; 3]), (0.30 * t, (by * 0.6).to_array()), (t, by.to_array())]);
+        let on = |k: f32| 0.5 + if front == L { k } else { -k };
+        self.weight = track1(&[(0.0, 0.5), (0.22 * t, on(0.30)), (0.40 * t, on(0.42)), (0.85 * t, on(0.40)), (th, on(0.10)), (end, 0.5)]);
+        self.pivot[front] = Track::new(&[(0.24 * t, [0.0, 0.0]), (0.45 * t, [110.0 * s, 16.0]), (0.70 * t, [265.0 * s, 16.0]), (0.95 * t, [360.0 * s, 0.0])]);
+        self.body(
+            &[(0.18 * t, [-34.0 * s, 2.0, 0.0]), (0.45 * t, [110.0 * s, 4.0, 0.0]), (0.70 * t, [265.0 * s, 4.0, 0.0]), (0.95 * t, [368.0 * s, 4.0, 0.0]), (th, [370.0 * s, 5.0, 0.0])],
+            &[(0.20 * t, [-58.0 * s, 4.0, 0.0]), (0.45 * t, [88.0 * s, 9.0, 0.0]), (0.70 * t, [240.0 * s, 9.0, 0.0]), (t, [374.0 * s, 8.0, 0.0]), (th, [398.0 * s, 8.0, 0.0])],
+        );
+        for track in [&mut self.hips, &mut self.chest] {
+            if let Some(last) = track.0.last_mut() {
+                last.1[0] += 360.0 * s;
+            }
+        }
+        self.crouch = track1(&[(0.0, 0.0), (0.22 * t, 0.07), (0.6 * t, 0.05), (t, 0.09), (th, 0.10), (end, 0.0)]);
+        // The blade stays behind the turning body and catches up at the end.
+        let far = if great { 0.46 } else { 0.52 };
+        self.swing = Some(Swing {
+            across: Vec3::X * s,
+            edge: Vec3::X * s,
+            hands: track1(&[(0.22 * t, -88.0), (0.45 * t, 48.0), (0.70 * t, 200.0), (0.88 * t, 312.0), (t, 362.0), (th, 408.0)]),
+            blade: track1(&[(0.22 * t, -135.0), (0.45 * t, 0.0), (0.70 * t, 155.0), (0.88 * t, 280.0), (t, 360.0), (th, 442.0)]),
+            radius: track1(&[(0.22 * t, 0.32), (0.45 * t, 0.38), (0.88 * t, far * 0.92), (t, far), (th, 0.40)]),
+            on: Window::new(0.0, 0.22 * t, th, end - 0.04),
+            line: None,
+            point: Vec3::ZERO,
+        });
+        self.head = Track::new(&[(0.0, [0.0, p.y - 1.25, p.x])]);
+    }
+
+    /// Off both feet, the blade behind the head, and down with the landing.
+    fn leap(&mut self, p: Vec3, step: f32) {
+        let (t, th, end) = (self.hit, self.through, self.end);
+        let great = self.arms == Arms::Great;
+        // `reach` counts 0.40 m of the jump.
+        let by = Vec3::Z * (step + 0.40);
+        let (front, rear) = (self.lead(), 1 - self.lead());
+        let to = [0, 1].map(|k| moved(self.stands[k], by));
+        self.steps[rear].push(Step { up: 0.40 * t, down: t + 0.03, to: to[rear], lift: 0.42, round: None });
+        self.steps[front].push(Step { up: 0.46 * t, down: t - 0.05, to: to[front], lift: 0.36, round: None });
+        self.travel = Track::new(&[(0.0, [0.0; 3]), (0.28 * t, [0.0; 3]), (0.46 * t, (by * 0.16).to_array()), (t - 0.05, by.to_array())]);
+        let on = |k: f32| 0.5 + if front == L { k } else { -k };
+        self.weight = track1(&[(0.0, 0.5), (0.30 * t, 0.5), (t, on(0.12)), (th, on(0.18)), (end, 0.5)]);
+        self.body(
+            &[(0.32 * t, [-14.0, 16.0, 0.0]), (0.70 * t, [-10.0, -10.0, 0.0]), (t, [4.0, 14.0, 0.0]), (th, [6.0, 20.0, 0.0])],
+            &[(0.32 * t, [-20.0, 26.0, 0.0]), (0.72 * t, [-16.0, -14.0, 0.0]), (t, [8.0, 26.0, 0.0]), (th, [10.0, 40.0, 0.0])],
+        );
+        self.crouch = track1(&[(0.0, 0.0), (0.30 * t, 0.17), (0.46 * t, -0.03), (0.70 * t, -0.36), (t - 0.05, 0.0), (th, 0.17), (th + 0.12, 0.17), (end, 0.0)]);
+        let far = if great { 0.47 } else { 0.54 };
+        self.swing = Some(Swing {
+            across: Vec3::NEG_Y,
+            edge: Vec3::Y,
+            hands: track1(&[(0.62 * t, -84.0), (0.85 * t, -52.0), (t, 2.0), (th, 44.0)]),
+            blade: track1(&[(0.62 * t, -120.0), (0.85 * t, -92.0), (t, 0.0), (th, 62.0)]),
+            radius: track1(&[(0.62 * t, 0.32), (0.85 * t, far * 0.92), (t, far), (th, 0.42)]),
+            on: Window::new(0.08 * t, 0.60 * t, th + 0.08, end - 0.04),
+            line: None,
+            point: Vec3::ZERO,
+        });
+        self.head = Track::new(&[(0.0, [0.0, p.y - 1.25, p.x])]);
     }
 
     fn thrust(&mut self, p: Vec3, step: f32) {
@@ -1069,8 +1245,8 @@ impl Move {
         // The foot on the side it goes to leaves first.
         let first = (0..2).max_by(|a, b| self.stands[*a].ball.dot(by).total_cmp(&self.stands[*b].ball.dot(by))).unwrap_or(L);
         let lift = 0.03 + 0.05 * by.length();
-        self.steps[first].push(Step { up: 0.02, down: t + 0.02, to: moved(self.stands[first], by), lift });
-        self.steps[1 - first].push(Step { up: 0.55 * t, down: 0.5 * (th + end), to: moved(self.stands[1 - first], by), lift });
+        self.steps[first].push(Step { up: 0.02, down: t + 0.02, to: moved(self.stands[first], by), lift, round: None });
+        self.steps[1 - first].push(Step { up: 0.55 * t, down: 0.5 * (th + end), to: moved(self.stands[1 - first], by), lift, round: None });
         self.travel = Track::new(&[(0.0, [0.0; 3]), (0.5 * (th + end), by.to_array())]);
         let to = if first == L { 0.80 } else { 0.20 };
         self.weight = track1(&[(0.0, 0.5), (0.4 * t, 1.0 - to), (th, to), (end, 0.5)]);
@@ -1105,8 +1281,8 @@ impl Move {
         if by.length() > 0.05 {
             let first = (0..2).max_by(|a, b| self.stands[*a].ball.dot(by).total_cmp(&self.stands[*b].ball.dot(by))).unwrap_or(L);
             let mid = 0.06 + 0.5 * (end - 0.06) * 0.62;
-            self.steps[first].push(Step { up: 0.05, down: mid, to: moved(self.stands[first], by), lift: 0.05 });
-            self.steps[1 - first].push(Step { up: mid - 0.01, down: end - 0.05, to: moved(self.stands[1 - first], by), lift: 0.05 });
+            self.steps[first].push(Step { up: 0.05, down: mid, to: moved(self.stands[first], by), lift: 0.05, round: None });
+            self.steps[1 - first].push(Step { up: mid - 0.01, down: end - 0.05, to: moved(self.stands[1 - first], by), lift: 0.05, round: None });
             self.travel = Track::new(&[(0.0, [0.0; 3]), (mid, (by * 0.7).to_array()), (end, by.to_array())]);
             let to = if first == L { 0.70 } else { 0.30 };
             self.weight = track1(&[(0.0, 0.5), (0.05, 0.5), (0.10, 1.0 - to), (mid, to), (end, 0.5)]);
@@ -1130,7 +1306,7 @@ impl Move {
             let need = 0.09 + 0.20 * off.min(0.5);
             if first - 0.005 >= up + need {
                 let down = (0.55 * self.hit + up).max(up + need).min(first - 0.005);
-                self.steps[k].insert(0, Step { up, down, to: plan, lift });
+                self.steps[k].insert(0, Step { up, down, to: plan, lift, round: None });
             }
         }
     }
@@ -1151,10 +1327,19 @@ impl Move {
                 let e = smooth((t - s.up) / (s.down - s.up));
                 let ([y0, h0], [y1, h1]) = (pivot(s.up), pivot(s.down));
                 let arc = (std::f32::consts::PI * e).sin();
-                let ball = at.ball.lerp(s.to.ball, e) + Vec3::Y * (s.lift * arc);
+                let mut ball = at.ball.lerp(s.to.ball, e) + Vec3::Y * (s.lift * arc);
+                let mut round = 0.0;
+                if let Some((about, turn)) = s.round {
+                    round = turn * e;
+                    // Drawn in on the way round, like a skater's.
+                    let ground = at.ball.lerp(s.to.ball, smooth(2.0 * e)).with_y(ball.y) - about;
+                    ball = about + yaw(round) * (ground.with_y(0.0) * (1.0 - 0.45 * arc)).with_y(ground.y);
+                }
                 let (y0, y1) = (at.yaw + y0 * turning, s.to.yaw + y1 * after);
-                let heel = h0 * turning * (1.0 - e) + h1 * after * e + 22.0 * arc * (1.0 - 0.6 * e) * (s.lift / 0.06).min(1.0);
-                return (ball, y0 + (y1 - y0) * e, heel, false);
+                let heel = h0 * turning * (1.0 - e) + h1 * after * e + 22.0 * arc * (1.0 - 0.6 * e) * (s.lift / 0.06).min(1.0)
+                    // High in the air the toes hang.
+                    + 26.0 * arc * smooth((s.lift - 0.15) / 0.15);
+                return (ball, y0 + (y1 - y0) * e + round, heel, false);
             }
         }
         let [turn, heel] = pivot(t);
@@ -1180,10 +1365,19 @@ impl Move {
         let aiming = if self.end > 0.0 { self.aiming(t) } else { 0.0 };
         let aim = self.aim * aiming;
         root += self.lunge * aiming + third(&give, G_ROOT);
-        let hips = Quat::from_scaled_axis(third(&give, G_HIPS)) * posture(turn, ahead, left);
+        if let Some(b) = &self.begin {
+            root += b.off * (1.0 - smooth(t / (0.5 * self.hit)));
+        }
+        let mut hips = Quat::from_scaled_axis(third(&give, G_HIPS)) * posture(turn, ahead, left);
+        let left_over = self.carry.as_ref().map(|c| (c, 1.0 - smooth(t / (0.52 * self.hit)))).filter(|c| c.1 > 0.0);
+        if let Some((c, share)) = left_over {
+            root += c.root * share;
+            hips = Quat::IDENTITY.slerp(c.hips, share) * hips;
+        }
         // A foot turns on its ball before the hip would be wrung.
         for foot in &mut feet {
-            foot.1 = turn + soft_limit((foot.1 - turn).to_radians(), 0.60, 0.25).to_degrees();
+            let off = (foot.1 - turn + 180.0).rem_euclid(360.0) - 180.0;
+            foot.1 = turn + soft_limit(off.to_radians(), 0.60, 0.25).to_degrees();
         }
         // ---- feet: the ball stays, ankle and heel turn over it
         let kick_on = self.kick.as_ref().map_or(0.0, |(_, r, _)| r.on.at(t, smooth));
@@ -1251,7 +1445,8 @@ impl Move {
             let want = posture(0.0 + nod[0], 4.0 - nod[1] * -1.0, nod[0] * 0.6);
             let local = chest.inverse() * want;
             let (axis, angle) = (if local.w < 0.0 { -local } else { local }).to_axis_angle();
-            Quat::from_axis_angle(axis, soft(angle, 1.15))
+            // Nobody looks behind them: the head lets go and finds it again.
+            Quat::from_axis_angle(axis, soft(angle, 1.15) * smooth((std::f32::consts::PI - angle) / 1.1))
         };
         for (name, k) in [("Neck1", 0.3), ("Neck2", 0.3), ("Head", 0.4)] {
             out.rot[n(name)] = Quat::IDENTITY.slerp(look, k);
@@ -1285,11 +1480,19 @@ impl Move {
         }
         // ---- blade
         let mut blade = None;
+        // Out of another move the blade comes from where that one left it.
+        let begun = self.begin.and_then(|b| b.blade).filter(|_| self.swing.as_ref().is_some_and(|s| t < s.on.on));
+        if let Some((h, ..)) = begun {
+            hand[R] = cp + cq * h;
+        }
         if self.arms != Arms::Fists {
             let ready = cq * if self.arms == Arms::Great { Vec3::new(0.10, 0.62, 0.78) } else { Vec3::new(0.22, 0.66, 0.72) }.normalize();
             let mut dir = ready;
             // The back of the blade: away from where it goes.
             let mut back = cq * Vec3::new(0.0, 0.75, -0.66);
+            if let Some((_, d, b)) = begun {
+                (dir, back) = (cq * d, cq * b);
+            }
             if let Some(s) = &self.swing {
                 let on = s.on.at(t, smooth);
                 if on > 0.0 {
@@ -1381,9 +1584,21 @@ impl Move {
             for (j, q) in [ar, fo, ha].into_iter().zip(arm.turns) {
                 out.rot[j] = q;
             }
+            if let Some((c, share)) = left_over {
+                for (j, q) in [sh, ar, fo, ha].into_iter().zip(c.arms[k]) {
+                    out.rot[j] = out.rot[j].slerp(q, share);
+                }
+            }
             sk.fk(root, &out.rot, &mut g);
             if k == R && blade.is_some() {
                 blade = Some((arm.dir, arm.back));
+                if let Some((c, share)) = left_over {
+                    // It sits in the hand as it lies there now.
+                    let q = basis(arm.back.cross(arm.dir), arm.dir);
+                    let hand = ask.base * arm.turns.into_iter().fold(Quat::IDENTITY, |a, b| a * b);
+                    let q = g.rot[ha] * (hand.inverse() * q).slerp(c.blade, share);
+                    blade = Some((q * Vec3::Z, q * Vec3::Y));
+                }
             }
         }
         out.blade = blade.map(|(dir, back)| {
@@ -1427,14 +1642,14 @@ impl Move {
             if let Some((e, point)) = free {
                 foot = foot.slerp(qs * Quat::from_rotation_x(point.to_radians()), e);
             }
-            let turn = (hips.inverse() * qt).normalize();
+            let turn = short_way((hips.inverse() * qt).normalize());
             let held = limit(Joint::Hip, k == L, turn);
             let shift = (hips * held * Vec3::NEG_Y - u) * LEG;
             if free.is_some() {
                 add_third(&mut push, G_FOOT, 0.35 * shift);
             } else {
                 // The foot stands, so the hips turn and go the other way.
-                add_third(&mut push, G_HIPS, (qt * held.inverse() * hips.inverse()).to_scaled_axis() * 0.35);
+                add_third(&mut push, G_HIPS, short_way(qt * held.inverse() * hips.inverse()).to_scaled_axis() * 0.35);
                 add_third(&mut push, G_ROOT, -0.25 * shift.with_y(0.0));
             }
             out.rot[leg.hip] = turn;
@@ -1473,6 +1688,12 @@ impl Move {
     pub fn place(&self, t: f32) -> Vec3 {
         let p = self.travel.vec(t);
         if self.mirror { Vec3::new(-p.x, p.y, p.z) } else { p }
+    }
+
+    /// Which way a swung blade goes at the target; `None` for straight up,
+    /// straight down and everything that is not a cut.
+    pub fn goes_left(&self) -> Option<bool> {
+        self.swing.as_ref().filter(|s| s.line.is_none() && s.across.x.abs() > 0.2).map(|s| s.across.x > 0.0)
     }
 
     /// Game time to move time: the game's own wind-up, hit window and
@@ -1560,6 +1781,7 @@ pub fn repertoire(arms: Arms) -> Vec<(Blow, [f32; 2])> {
     if arms != Arms::Fists {
         let mut v: Vec<(Blow, [f32; 2])> = (0..24).map(|k| (Blow::Cut { angle: -180.0 + 15.0 * k as f32 }, [0.75, 1.5])).collect();
         v.push((Blow::Thrust, [0.95, 1.45]));
+        v.extend([(Blow::Spin { left: true }, [0.95, 1.40]), (Blow::Spin { left: false }, [0.95, 1.40]), (Blow::Leap, [0.75, 1.45])]);
         return v;
     }
     let mut v = vec![(Blow::Overhand, head), (Blow::Knee, [0.85, 1.10]), (Blow::FrontKick, [0.80, 1.25]), (Blow::RoundKick, [0.35, 1.50]), (Blow::SideKick, [0.45, 1.25])];

@@ -5,7 +5,7 @@
 //! Rehearsal: point it at a folder of animations and it studies and trains.
 //!
 //! ```text
-//! cargo run --release -p foreplay-rehearsal -- FOLDER [OUT] [--minutes 2] [--size 128] [--against instinct.bin] [--study] [--animals]
+//! cargo run --release -p foreplay-rehearsal -- FOLDER [OUT] [--minutes 2] [--size 128] [--against instinct.bin] [--study] [--animals] [--swings]
 //! ```
 //!
 //! 1. Reads every GLB, glTF, FBX, BVH and Unreal asset, whatever the skeleton is called.
@@ -26,6 +26,7 @@ mod measure;
 mod read;
 mod report;
 mod rights;
+mod swings;
 mod unreal;
 
 use foreplay_motion::{comfort::Body, instinct::{IN, Instinct}, own, skeleton::Skeleton};
@@ -79,6 +80,7 @@ fn in_a_repository(p: &Path) -> bool {
 fn run() -> Result<(), String> {
     let mut words = vec![];
     let (mut minutes, mut train, mut animals) = (2.0f32, true, false);
+    let mut weapons = false;
     let (mut size, mut against) = (128, None);
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -92,11 +94,12 @@ fn run() -> Result<(), String> {
             }
             "--study" => train = false,
             "--animals" => animals = true,
+            "--swings" => weapons = true,
             _ if a.starts_with("--") => return Err(format!("unknown option {a}")),
             _ => words.push(PathBuf::from(a)),
         }
     }
-    let folder = words.first().ok_or("usage: rehearse FOLDER [OUT] [--minutes 2] [--size 128] [--against instinct.bin] [--study] [--animals]")?;
+    let folder = words.first().ok_or("usage: rehearse FOLDER [OUT] [--minutes 2] [--size 128] [--against instinct.bin] [--study] [--animals] [--swings]")?;
     if !folder.is_dir() { return Err(format!("{} is not a folder", folder.display())) }
     if animals { return animal::study(folder) }
     let out = words.get(1).cloned().unwrap_or_else(|| PathBuf::from("../rehearsal"));
@@ -177,6 +180,11 @@ fn run() -> Result<(), String> {
     }
     rows.sort_by(|a, b| (&a.group, &a.name).cmp(&(&b.group, &b.name)));
     if rows.is_empty() { return Err("no move of a person found".into()) }
+    if weapons {
+        let kept = without_copies(&sk, rows.iter().collect());
+        swings::study(&sk, &kept, std::env::var_os("EACH_SWING").is_some());
+        return Ok(());
+    }
     let mean = rows.iter().map(|r| r.off).sum::<f32>() / rows.len() as f32;
     let count = |r: Right| rows.iter().filter(|x| x.right == r).count();
     let mut notes = vec![

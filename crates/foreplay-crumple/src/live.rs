@@ -21,6 +21,7 @@ use rayon::prelude::*;
 use std::collections::HashMap;
 
 mod balance;
+mod cowl;
 pub mod dangle;
 mod doors;
 mod keep;
@@ -697,6 +698,7 @@ pub struct Wreck {
     /// Bodies that have flown off and are somebody else's now.
     taken: Vec<bool>,
     pub broken: u32,
+    cowl: Option<cowl::Cowl>,
 }
 
 impl Wreck {
@@ -723,6 +725,7 @@ impl Wreck {
             pushed: Default::default(),
             taken: vec![false; p.bodies.len()],
             broken: 0,
+            cowl: cowl::Cowl::of(p),
             pattern,
         }
     }
@@ -856,6 +859,8 @@ impl Wreck {
                 self.gone[k] = true;
             }
         }
+        self.step_cowl();
+        let x = &mut self.at;
         let forth = self.turned[p.core_body as usize] * Vec3::Z;
         for (i, f) in faces {
             let i = *i as usize;
