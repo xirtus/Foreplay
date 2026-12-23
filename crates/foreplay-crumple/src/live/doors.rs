@@ -46,6 +46,8 @@ enum Way {
     Wing,
     /// Hung at its front corner, rises like a blade.
     Blade,
+    /// A door in the back, hung at its left edge (1) or its right (-1).
+    Back(f32),
     Slide { clear: Vec3, along: Vec3 },
 }
 
@@ -76,6 +78,8 @@ fn odd(car: &str) -> &'static [(&'static [&'static str], Way, f32)] {
         "tulle" => const { &[(&["canopy", "canopy front bow", "canopy arch", "canopy rail left", "canopy rail right"], Way::Slide { clear: Vec3::new(0.0, 0.16, 0.10), along: Vec3::new(0.0, 0.10, 1.05) }, 0.0)] },
         "organdy" => const { &[(&["door ~"], Way::Wing, 1.25)] },
         "charmeuse" => const { &[(&["front door ~"], Way::Blade, 1.05)] },
+        "loden" | "burlap" => const { &[(&["tailgate"], Way::Back(-1.0), 1.5)] },
+        "ripstop" => const { &[(&["spare carrier"], Way::Back(-1.0), 1.7), (&["cargo door left"], Way::Back(1.0), 1.6), (&["cargo door right"], Way::Back(-1.0), 1.6)] },
         _ => &[],
     }
 }
@@ -133,6 +137,7 @@ pub(super) fn find(p: &Pattern) -> Vec<Door> {
                 Way::Wing => (Vec3::new(if s > 0.0 { lo.x } else { hi.x }, hi.y, mid.z), Vec3::Z * s),
                 // leans outward a little, clear of the screen
                 Way::Blade => (Vec3::new(wide(hi.z), lo.y + 0.35 * (hi.y - lo.y), hi.z - 0.05), Vec3::new(1.0, -0.22 * s, 0.0).normalize()),
+                Way::Back(s) => (Vec3::new(if *s > 0.0 { hi.x } else { lo.x }, mid.y, lo.z + 0.03), Vec3::NEG_Y * *s),
                 Way::Slide { .. } => (mid, Vec3::ZERO),
             };
             let (clear, along) = if let Way::Slide { clear, along } = way { (*clear, *along) } else { (Vec3::ZERO, Vec3::ZERO) };

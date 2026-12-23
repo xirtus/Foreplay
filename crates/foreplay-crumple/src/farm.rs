@@ -16,6 +16,8 @@ pub(crate) fn plastic() -> Matter {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn seat(u: f32, y: f32, h: f32, w: f32, deep: f32, tall: f32, lean: f32, pleats: f32) -> (Mesh, Mesh) {
     let round = |p: f32, n: f32| (1.0 - p.abs().powf(n)).max(0.0).powf(0.38);
+    // closer steps toward the edges, so that the rolled edge is round
+    let near = |s: f32| { let x = 2.0 * s - 1.0; x.signum() * (1.0 - (1.0 - x.abs()).powf(2.2)) };
     let pad = |p: f32, q: f32| {
         // stitched panel in the middle, bolsters round it
         let k = q.abs();
@@ -24,21 +26,23 @@ pub(crate) fn seat(u: f32, y: f32, h: f32, w: f32, deep: f32, tall: f32, lean: f
         let rib = 0.0050 * (1.0 - ((q * pleats * PI * 0.5).cos().abs()).powf(0.35)) * ease(0.66, 0.60, k) * ease(0.86, 0.78, p.abs());
         bolster - line - rib
     };
-    let cushion = Mesh::grid(54, 60, |s, t| {
-        let (p, q) = (s * 2.0 - 1.0, t * 2.0 - 1.0);
+    let cushion = Mesh::grid(64, 80, |s, t| {
+        let (p, q) = (near(s), near(t));
         let e = round(p, 7.0) * round(q, 9.0);
         at(u + 0.5 * deep * p, y + w * q * (1.0 - 0.03 * p), h - 0.135 + (0.135 + pad(p, q) - 0.018 * p) * e)
     }).with(&Mesh::grid(6, 6, |s, t| at(u + 0.49 * deep * (s * 2.0 - 1.0), y + w * 0.98 * (t * 2.0 - 1.0), h - 0.134)));
     let q0 = Vec3::new(0.0, 0.0, 0.0);
-    let back = Mesh::grid(60, 60, |s, t| {
-        let (p, q) = (s * 2.0 - 1.0, t * 2.0 - 1.0);
+    let back = Mesh::grid(70, 80, |s, t| {
+        let (p, q) = (near(s), near(t));
         let e = round(p, 8.0) * round(q, 9.0);
-        let wide = w * (1.0 - 0.10 * ease(0.5, 1.0, s));
+        let s = 0.5 * (p + 1.0);
+        let wide = w * (1.0 - 0.10 * ease(0.5, 1.0, s)) * (1.0 - 0.14 * p.abs().powi(12));
         q0 + at(u + 0.5 * deep + 0.030 + lean * tall * s - (0.060 + pad(p, q)) * e, y + wide * q, h - 0.030 + tall * s)
-    }).with(&Mesh::grid(40, 40, |s, t| {
-        let (p, q) = (s * 2.0 - 1.0, t * 2.0 - 1.0);
+    }).with(&Mesh::grid(60, 70, |s, t| {
+        let (p, q) = (near(s), near(t));
         let e = round(p, 8.0) * round(q, 9.0);
-        let wide = w * (1.0 - 0.10 * ease(0.5, 1.0, s));
+        let s = 0.5 * (p + 1.0);
+        let wide = w * (1.0 - 0.10 * ease(0.5, 1.0, s)) * (1.0 - 0.14 * p.abs().powi(12));
         at(u + 0.5 * deep + 0.030 + lean * tall * s + 0.050 * e, y + wide * q, h - 0.030 + tall * s)
     }).flipped());
     (cushion, back)
@@ -77,4 +81,9 @@ pub(crate) fn letters(text: &str, h: f32, put: impl Fn(f32, f32) -> Vec3) -> Mes
         from += slim * w + 0.55 * s + s;
     }
     m
+}
+
+/// Aluminium sheet, as some four-wheel drives are skinned in.
+pub(crate) fn light_alloy() -> Matter {
+    Matter { density: 2700.0, young: 7.0e10, poisson: 0.33, fail_strain: 0.32, rate_c: 6500.0, rate_p: 4.0, ..crate::kit::metal(1.25e8, 2.2e8, 0.32) }
 }
