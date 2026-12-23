@@ -42,8 +42,9 @@ impl Spot {
     }
 }
 
-pub const NAMES: [&str; 13] = [
+pub const NAMES: [&str; 14] = [
     "floor",
+    "undergrowth",
     "rocks",
     "glade",
     "canopy",
@@ -73,6 +74,32 @@ fn dense_spot(f: &Forest, want: f32) -> Vec3 {
         }
     }
     best.1
+}
+
+/// `at`, or a place beside the rock that covers it, with the trunks as far off as can be.
+fn beside_rocks(f: &Forest, at: Vec3) -> Vec3 {
+    let p = at.xz2();
+    let covers = |q: Vec2| {
+        f.rocks.iter().find(|r| r.pos.xz2().distance(q) < r.radius * 1.05 + 0.4)
+    };
+    let Some(rock) = covers(p) else { return at };
+    let trunks: Vec<Vec2> = f
+        .plants
+        .iter()
+        .filter(|t| (t.species as usize) < species::FIRST_UNDERSTORY)
+        .map(|t| t.pos.xz2())
+        .filter(|t| t.distance(p) < rock.radius * 2.0 + 8.0)
+        .collect();
+    let room = |q: Vec2| trunks.iter().map(|t| t.distance(q)).fold(5.0, f32::min) - q.distance(p) * 0.2;
+    let best = (0..96)
+        .map(|i| {
+            let a = i as f32 * 2.399;
+            rock.pos.xz2() + Vec2::new(a.cos(), a.sin()) * (rock.radius * 1.05 + 0.5 + i as f32 * 0.02)
+        })
+        .filter(|&q| covers(q).is_none())
+        .max_by(|&a, &b| room(a).total_cmp(&room(b)))
+        .unwrap_or(p);
+    Vec3::new(best.x, f.terrain.height(best.x, best.y), best.y)
 }
 
 /// The point near `at` whose eye height is clearest of low conifer boughs
@@ -181,7 +208,7 @@ pub fn spot(f: &Forest, name: &str) -> Option<Spot> {
         // close-ups for material relief (parallax) checks: open ground at
         // the glade looking down, and the big outcrop's face from 2 m
         "ground" => {
-            let g = dense_spot(f, 0.35);
+            let g = beside_rocks(f, dense_spot(f, 0.35));
             Spot {
                 pos: g + Vec3::new(0.0, 1.2, 0.0),
                 yaw: 2.2,
@@ -200,11 +227,21 @@ pub fn spot(f: &Forest, name: &str) -> Option<Spot> {
             Spot::looking(from, r.pos + Vec3::new(0.0, r.height * 0.3, 0.0))
         }
         "glade" => {
-            let g = dense_spot(f, 0.35);
+            let g = beside_rocks(f, dense_spot(f, 0.35));
             Spot {
                 pos: g + Vec3::new(0.0, 1.7, 0.0),
                 yaw: 2.2,
                 pitch: 0.05,
+            }
+        }
+        "undergrowth" => {
+            // knee-high among the ferns, looking at the feet of the trees
+            let g = beside_rocks(f, clear_eye(f, dense_spot(f, 0.55)));
+            let y = t.height(g.x, g.z) + crate::floor::relief(g.x, g.z) + 0.55;
+            Spot {
+                pos: Vec3::new(g.x, y, g.z),
+                yaw: 2.2,
+                pitch: -0.12,
             }
         }
         "canopy" => {

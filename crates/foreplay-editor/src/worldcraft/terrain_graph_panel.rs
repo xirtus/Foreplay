@@ -1743,6 +1743,13 @@ fn draw_path_params(ui: &mut Ui, paths: &mut PathNetwork, normal: &PathNetwork) 
             normal.climbs,
             "",
         ),
+        (
+            "Wall Shelves",
+            &mut paths.shelves,
+            0.0..=1.0,
+            normal.shelves,
+            "",
+        ),
         ("Path Width", &mut paths.width, 0.3..=4.0, normal.width, ""),
     ] {
         scrub_f32(

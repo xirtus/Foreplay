@@ -257,7 +257,8 @@ fn main() -> Res<()> {
     let insts = &forest.instances;
     println!("grew {} objects in {:.1} s", insts.len(), t.elapsed().as_secs_f32());
 
-    let material = format!("const VIEW: u32 = {}u;\n{}\n{MATERIAL}", a.view, foreplay_quarry::ROCK_LOOK_WGSL);
+    let (rock, plants) = (foreplay_quarry::ROCK_LOOK_WGSL, foreplay_tessera_scatter::undergrowth::UNDERGROWTH_WGSL);
+    let material = format!("const VIEW: u32 = {}u;\n{rock}\n{plants}\n{MATERIAL}", a.view);
     let mut sc = ScatterRenderer::with_sun_shadows(&device, &protos, &material, HDR, DEPTH, 4096)?;
     sc.set_instances(&device, insts)?;
     let (mut map, how) = (demo_scene::clearing_map(), demo_scene::responses());
