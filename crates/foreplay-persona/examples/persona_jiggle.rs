@@ -137,6 +137,7 @@ fn run(out: &std::path::Path, name: &str, keys: &[(&str, &str)]) {
                     cloth_colour: Vec3::new(0.02, 0.35, 0.55),
                     hair_strands: num("hair", 9000.0) as usize,
                     look_at: None,
+                    look: None,
                 },
                 &shot,
             )

@@ -47,6 +47,9 @@ pub struct WrapOptions {
     /// Keep our own head (and fade the wrap out up the neck), for when the
     /// face comes from our own face tools rather than the model.
     pub keep_head: bool,
+    /// Keep our own hands (with nails and creases), posed finger by finger
+    /// and then moved, turned and sized as a whole onto the model's.
+    pub keep_hands: bool,
 }
 
 impl Default for WrapOptions {
@@ -57,6 +60,7 @@ impl Default for WrapOptions {
             min_cos: 0.3,
             along_normal: 0.7,
             keep_head: false,
+            keep_hands: true,
         }
     }
 }
@@ -491,6 +495,177 @@ fn invert3(m: [[f32; 3]; 3]) -> Option<[[f32; 3]; 3]> {
     ])
 }
 
+/// Pulls the vertices in `share` (0..1 each) toward one move of their own
+/// rest shape: a shift, a size change within 15 % and, with `turn`, a
+/// rotation, fitted to where their matches want them.
+fn keep_whole(base: &[[f32; 3]], acc: &mut [[f32; 3]], w: &mut [f32], share: &[f32], turn: bool) {
+    let n = base.len();
+    let (mut sw, mut c, mut m) = (0.0f64, [0.0f64; 3], [0.0f64; 3]);
+    let to = |i: usize, acc: &[[f32; 3]], w: &[f32]| add(base[i], mul(acc[i], 1.0 / w[i]));
+    for i in 0..n {
+        let a = f64::from(share[i] * w[i]);
+        if a > 0.0 {
+            let t = to(i, acc, w);
+            sw += a;
+            for k in 0..3 {
+                c[k] += a * f64::from(base[i][k]);
+                m[k] += a * f64::from(t[k]);
+            }
+        }
+    }
+    if sw <= 0.0 {
+        return;
+    }
+    let c = c.map(|v| v / sw);
+    let m = m.map(|v| v / sw);
+    // Cross-covariance of rest shape against targets.
+    let mut cov = [[0.0f64; 3]; 3];
+    let (mut den, mut tt) = (0.0f64, 0.0f64);
+    for i in 0..n {
+        let a = f64::from(share[i] * w[i]);
+        if a > 0.0 {
+            let t = to(i, acc, w);
+            let x = [0, 1, 2].map(|k| f64::from(base[i][k]) - c[k]);
+            let y = [0, 1, 2].map(|k| f64::from(t[k]) - m[k]);
+            for r in 0..3 {
+                for q in 0..3 {
+                    cov[r][q] += a * x[r] * y[q];
+                }
+            }
+            den += a * (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]);
+            tt += a * (x[0] * y[0] + x[1] * y[1] + x[2] * y[2]);
+        }
+    }
+    // Best rotation (Horn's quaternion), by power iteration.
+    let mut rot = [[1.0f64, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    if turn {
+        let s = cov;
+        let nm = [
+            [
+                s[0][0] + s[1][1] + s[2][2],
+                s[1][2] - s[2][1],
+                s[2][0] - s[0][2],
+                s[0][1] - s[1][0],
+            ],
+            [
+                s[1][2] - s[2][1],
+                s[0][0] - s[1][1] - s[2][2],
+                s[0][1] + s[1][0],
+                s[2][0] + s[0][2],
+            ],
+            [
+                s[2][0] - s[0][2],
+                s[0][1] + s[1][0],
+                -s[0][0] + s[1][1] - s[2][2],
+                s[1][2] + s[2][1],
+            ],
+            [
+                s[0][1] - s[1][0],
+                s[2][0] + s[0][2],
+                s[1][2] + s[2][1],
+                -s[0][0] - s[1][1] + s[2][2],
+            ],
+        ];
+        let shift: f64 = nm.iter().flatten().map(|v| v.abs()).sum();
+        let mut q = [1.0f64, 0.0, 0.0, 0.0];
+        for _ in 0..200 {
+            let mut nq = [0.0f64; 4];
+            for r in 0..4 {
+                nq[r] = shift * q[r] + (0..4).map(|k| nm[r][k] * q[k]).sum::<f64>();
+            }
+            let l = nq.iter().map(|v| v * v).sum::<f64>().sqrt();
+            if l <= 0.0 {
+                break;
+            }
+            q = nq.map(|v| v / l);
+        }
+        let [qw, qx, qy, qz] = q;
+        rot = [
+            [
+                1.0 - 2.0 * (qy * qy + qz * qz),
+                2.0 * (qx * qy - qw * qz),
+                2.0 * (qx * qz + qw * qy),
+            ],
+            [
+                2.0 * (qx * qy + qw * qz),
+                1.0 - 2.0 * (qx * qx + qz * qz),
+                2.0 * (qy * qz - qw * qx),
+            ],
+            [
+                2.0 * (qx * qz - qw * qy),
+                2.0 * (qy * qz + qw * qx),
+                1.0 - 2.0 * (qx * qx + qy * qy),
+            ],
+        ];
+        // Size after turning.
+        tt = 0.0;
+        for i in 0..n {
+            let a = f64::from(share[i] * w[i]);
+            if a > 0.0 {
+                let t = to(i, acc, w);
+                let x = [0, 1, 2].map(|k| f64::from(base[i][k]) - c[k]);
+                let rx = [0, 1, 2].map(|r| (0..3).map(|k| rot[r][k] * x[k]).sum::<f64>());
+                tt += a
+                    * (0..3)
+                        .map(|k| rx[k] * (f64::from(t[k]) - m[k]))
+                        .sum::<f64>();
+            }
+        }
+    }
+    let grow = if den > 0.0 {
+        (tt / den).clamp(0.85, 1.15)
+    } else {
+        1.0
+    };
+    for i in 0..n {
+        if share[i] > 0.0 {
+            let x = [0, 1, 2].map(|k| f64::from(base[i][k]) - c[k]);
+            let p = [0, 1, 2]
+                .map(|r| (m[r] + grow * (0..3).map(|k| rot[r][k] * x[k]).sum::<f64>()) as f32);
+            let whole = sub(p, base[i]);
+            acc[i] = add(
+                mul(acc[i], 1.0 - share[i]),
+                mul(whole, HEAD_HOLD * share[i]),
+            );
+            w[i] = w[i] * (1.0 - share[i]) + HEAD_HOLD * share[i];
+        }
+    }
+}
+
+/// How far the model's hand skin looks for ours.
+const HAND_REACH: f32 = 0.06;
+
+/// The wrist, then each finger at its knuckle (the thumb from its
+/// metacarpal), with the bones each one carries. The finger ends are left
+/// as they are: matched one by one they curl onto the model's palm.
+const HAND_JOINTS: &[(&[&str], &[&str])] = &[
+    (&["carpal_proximal"], &["carpal", "finger"]),
+    (
+        &["metacarpal_1"],
+        &["metacarpal_1", "finger_proximal_1", "finger_distal_1"],
+    ),
+    (
+        &["finger_proximal_1"],
+        &["finger_proximal_1", "finger_distal_1"],
+    ),
+    (
+        &["finger_proximal_2"],
+        &["finger_proximal_2", "finger_middle_2", "finger_distal_2"],
+    ),
+    (
+        &["finger_proximal_3"],
+        &["finger_proximal_3", "finger_middle_3", "finger_distal_3"],
+    ),
+    (
+        &["finger_proximal_4"],
+        &["finger_proximal_4", "finger_middle_4", "finger_distal_4"],
+    ),
+    (
+        &["finger_proximal_5"],
+        &["finger_proximal_5", "finger_middle_5", "finger_distal_5"],
+    ),
+];
+
 /// Turns shoulders, elbows, hips, knees and ankles, one joint at a time,
 /// to bring each limb's skin onto the model.
 fn refine_limbs(
@@ -507,6 +682,7 @@ fn refine_limbs(
             Side::Left => ".L",
             Side::Right => ".R",
         };
+        let mut hand: Option<(Vec<usize>, Vec<[f32; 3]>)> = None;
         for (joints, below) in [
             (
                 &["humerus"][..],
@@ -517,11 +693,19 @@ fn refine_limbs(
                     "carpal",
                     "metacarpal",
                     "phalanx",
+                    "finger",
                 ][..],
             ),
             (
                 &["ulna", "radius"][..],
-                &["ulna", "radius", "carpal", "metacarpal", "phalanx"][..],
+                &[
+                    "ulna",
+                    "radius",
+                    "carpal",
+                    "metacarpal",
+                    "phalanx",
+                    "finger",
+                ][..],
             ),
             (
                 &["femur"][..],
@@ -552,7 +736,71 @@ fn refine_limbs(
                     "cuneiform",
                 ][..],
             ),
-        ] {
+        ]
+        .into_iter()
+        .chain(HAND_JOINTS.iter().copied())
+        {
+            let is_hand = joints[0] == "carpal_proximal"
+                || joints[0].starts_with("finger")
+                || joints[0].starts_with("metacarpal");
+            if is_hand && hand.is_none() {
+                // Our hand, and the model's skin around it, as the arm now lies.
+                let ours: Vec<usize> = on_bones(person, |n| {
+                    n.ends_with(sfx) && (n.contains("carpal") || n.starts_with("finger"))
+                })
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &h)| h.then_some(i))
+                .collect();
+                // Start from whichever is closer: the hand as the fit left
+                // it, or a flat one (many models stand with open hands).
+                let mut flat = pose.clone();
+                flat.joints.retain(|j| {
+                    !(j.bone.ends_with(sfx)
+                        && (j.bone.starts_with("carpal_proximal")
+                            || j.bone.starts_with("finger")
+                            || j.bone.starts_with("metacarpal")))
+                });
+                let mut near = vec![false; grid.p.len()];
+                let mut posed = Vec::new();
+                for p in [&pose, &flat] {
+                    let v = person.pose(p)?;
+                    let pts: Vec<[f32; 3]> = ours.iter().map(|&i| add(v[i], shift)).collect();
+                    let pg = PointGrid::new(&pts, 0.01);
+                    for (k, &q) in grid.p.iter().enumerate() {
+                        near[k] |= pg.nearest(&pts, q, 0.05, |_| true).is_some();
+                    }
+                    posed.push(pts);
+                }
+                let theirs: Vec<[f32; 3]> = grid
+                    .p
+                    .iter()
+                    .zip(&near)
+                    .filter_map(|(&q, &n)| n.then_some(q))
+                    .step_by(2)
+                    .collect();
+                let both_ways = |pts: &[[f32; 3]]| {
+                    let pg = PointGrid::new(pts, 0.01);
+                    let a: f32 = pts
+                        .iter()
+                        .map(|&q| grid.closest(q, REACH).map_or(REACH, |c| c.2))
+                        .sum::<f32>()
+                        / pts.len().max(1) as f32;
+                    let b: f32 = theirs
+                        .iter()
+                        .map(|&q| {
+                            pg.nearest(pts, q, HAND_REACH, |_| true)
+                                .map_or(HAND_REACH, |c| c.1)
+                        })
+                        .sum::<f32>()
+                        / theirs.len().max(1) as f32;
+                    a + b
+                };
+                if both_ways(&posed[1]) < both_ways(&posed[0]) {
+                    pose = flat;
+                }
+                hand = Some((ours, theirs));
+            }
             let skin_of = on_bones(person, |n| {
                 n.ends_with(sfx) && below.iter().any(|b| n.contains(b))
             });
@@ -567,16 +815,46 @@ fn refine_limbs(
                     let q = add(v[i], shift);
                     s += grid.closest(q, REACH).map_or(REACH, |c| c.2);
                 }
+                if let Some((ours, theirs)) = hand.as_ref().filter(|_| is_hand) {
+                    // Both ways on the hand, or a finger can hide inside the
+                    // palm and still sit close to the model's skin.
+                    let pts: Vec<[f32; 3]> = ours.iter().map(|&i| add(v[i], shift)).collect();
+                    let pg = PointGrid::new(&pts, 0.01);
+                    let mut back = 0.0;
+                    for &q in theirs {
+                        back += pg
+                            .nearest(&pts, q, HAND_REACH, |_| true)
+                            .map_or(HAND_REACH, |c| c.1);
+                    }
+                    s = s / (idx.len() / 3).max(1) as f32 + back / theirs.len().max(1) as f32;
+                }
                 Ok(s)
             };
             let mut best = cost(&pose)?;
-            for step in [6.0f32, 3.0, 1.5, 0.75] {
+            let steps: &[f32] = if joints[0] == "carpal_proximal" {
+                &[16.0, 8.0, 4.0, 2.0, 1.0]
+            } else {
+                &[6.0, 3.0, 1.5, 0.75]
+            };
+            for &step in steps {
                 let mut moved = true;
                 let mut rounds = 0;
                 while moved && rounds < 6 {
                     moved = false;
                     rounds += 1;
-                    for axis in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] {
+                    // Fingers only bend (about the front axis, a T-pose
+                    // hand pointing out sideways); turned other ways they
+                    // bunch onto one of the model's fingers.
+                    let bends_only = joints[0].starts_with("finger_middle")
+                        || joints[0].starts_with("finger_distal")
+                        || (joints[0].starts_with("finger_proximal")
+                            && joints[0] != "finger_proximal_1");
+                    let axes: &[[f32; 3]] = if bends_only {
+                        &[[0.0, 0.0, 1.0]]
+                    } else {
+                        &[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+                    };
+                    for &axis in axes {
                         for sign in [1.0, -1.0] {
                             let mut p = pose.clone();
                             for j in joints {
@@ -597,9 +875,7 @@ fn refine_limbs(
     Ok(pose)
 }
 
-/// Vertices mostly bound to bones whose names pass `pick` (hands: fingers
-/// are too thin to match one by one when the model's fingers are posed
-/// another way; they ride along on the arm instead).
+/// Vertices mostly bound to bones whose names pass `pick`.
 fn on_bones(person: &Person, pick: impl Fn(&str) -> bool) -> Vec<bool> {
     weight_on(person, pick)
         .into_iter()
@@ -676,6 +952,8 @@ const FOLD_WIDTH: f32 = 0.02;
 
 /// How hard a kept head holds on to moving only as a whole.
 const HEAD_HOLD: f32 = 4.0;
+/// Smoothing passes over where a kept hand gives way to the wrap.
+const HAND_BLEND_STEPS: usize = 16;
 /// Smoothing passes over where the kept head gives way to the wrap.
 const HEAD_BLEND_STEPS: usize = 24;
 
@@ -752,7 +1030,9 @@ pub fn wrap_person(
     });
     let top = base.iter().map(|v| v[1]).fold(f32::MIN, f32::max);
     let inner = tucked(&base, &tris, 0.012, 0.84 * top);
-    let held: Vec<bool> = (0..base.len()).map(|i| hands[i] || inner[i]).collect();
+    let held: Vec<bool> = (0..base.len())
+        .map(|i| (hands[i] && !opt.keep_hands) || inner[i])
+        .collect();
     // The source's own vertices between the legs, and its own tucked-in
     // skin, are not matched either.
     let src_top = src.positions.iter().map(|v| v[1]).fold(f32::MIN, f32::max);
@@ -813,6 +1093,31 @@ pub fn wrap_person(
         }
         h
     });
+    let hand_share: Vec<Vec<f32>> = if opt.keep_hands {
+        [".L", ".R"]
+            .iter()
+            .map(|sfx| {
+                let mut h = weight_on(person, |n| {
+                    n.ends_with(sfx) && (n.contains("carpal") || n.starts_with("finger"))
+                });
+                for _ in 0..HAND_BLEND_STEPS {
+                    h = (0..n)
+                        .map(|i| {
+                            if nb[i].is_empty() {
+                                return h[i];
+                            }
+                            let m = nb[i].iter().map(|&j| h[j as usize]).sum::<f32>()
+                                / nb[i].len() as f32;
+                            0.5 * (h[i] + m)
+                        })
+                        .collect();
+                }
+                h
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let before_mm = mean_distance(&base, &grid, 2.0 * opt.reach_m);
     let ours = |p: &[[f32; 3]]| FitMesh {
         positions: p.to_vec(),
@@ -914,41 +1219,11 @@ pub fn wrap_person(
         if let Some(h) = &head_share {
             // The head keeps its own shape: it may only move and grow as a
             // whole, to where the model's head is.
-            let (mut sw, mut c, mut m) = (0.0f32, [0.0f32; 3], [0.0f32; 3]);
-            for i in 0..n {
-                let a = h[i] * w[i];
-                if a > 0.0 {
-                    let to = add(base[i], mul(acc[i], 1.0 / w[i]));
-                    sw += a;
-                    c = add(c, mul(base[i], a));
-                    m = add(m, mul(to, a));
-                }
-            }
-            if sw > 0.0 {
-                let (c, m) = (mul(c, 1.0 / sw), mul(m, 1.0 / sw));
-                let (mut num, mut den) = (0.0f32, 0.0f32);
-                for i in 0..n {
-                    let a = h[i] * w[i];
-                    if a > 0.0 {
-                        let to = add(base[i], mul(acc[i], 1.0 / w[i]));
-                        let x = sub(base[i], c);
-                        num += a * dot(x, sub(to, m));
-                        den += a * dot(x, x);
-                    }
-                }
-                let grow = if den > 0.0 {
-                    (num / den).clamp(0.85, 1.15)
-                } else {
-                    1.0
-                };
-                for i in 0..n {
-                    if h[i] > 0.0 {
-                        let whole = sub(add(m, mul(sub(base[i], c), grow)), base[i]);
-                        acc[i] = add(mul(acc[i], 1.0 - h[i]), mul(whole, HEAD_HOLD * h[i]));
-                        w[i] = w[i] * (1.0 - h[i]) + HEAD_HOLD * h[i];
-                    }
-                }
-            }
+            keep_whole(&base, &mut acc, &mut w, h, false);
+        }
+        for h in &hand_share {
+            // So do the hands (ours have nails and creases), turning too.
+            keep_whole(&base, &mut acc, &mut w, h, true);
         }
         for i in 0..n {
             if !armpit[i] || held[i] {
