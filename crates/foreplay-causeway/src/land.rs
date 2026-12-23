@@ -95,6 +95,9 @@ pub struct Plot {
     /// Its half width (m), 0 where none is near.
     pub half: f32,
     pub tread: Tread,
+    /// From the middle of the nearer wheel rut of the road, outward (m); [`NO_WHEEL`] where no
+    /// rut was carved.
+    pub wheel: f32,
 }
 
 /// The masks that come with a grid of heights. Each is as long as the heights, 0..1.
@@ -134,6 +137,7 @@ pub const BESIDE: f32 = 2.4;
 /// How far from its middle a road's own frame is kept (m).
 const NEAR: f32 = 9.0;
 pub const DRY: f32 = -99.0;
+pub const NO_WHEEL: f32 = 9.0;
 
 impl Land {
     /// `height` in metres, `n` by `n`, rows along x and then z. Traffic keeps the road bare up to
@@ -148,7 +152,7 @@ impl Land {
         }
         let at = |i: usize, j: usize| height[j.min(n - 1) * n + i.min(n - 1)];
         let plots = (0..n * n)
-            .map(|k| Plot { h: height[k] - base, u: 1e3, s: 0.0, water: DRY, hard: masks.hard[k], tone: masks.tone[k], ..Plot::default() })
+            .map(|k| Plot { h: height[k] - base, u: 1e3, s: 0.0, water: DRY, hard: masks.hard[k], tone: masks.tone[k], wheel: NO_WHEEL, ..Plot::default() })
             .collect();
         let mut land = Land { n, from, cell, base, plots, way, along, trails: Vec::new() };
         land.ease_walls(masks.bare);
@@ -446,6 +450,9 @@ impl Land {
             way,
             worn,
         );
+        for p in land.plots.iter_mut().filter(|p| p.u.abs() < NEAR) {
+            p.wheel = o.routes[route].from_wheel(p.s, p.u).unwrap_or(NO_WHEEL);
+        }
         land.lay_trails(o.paths.iter().map(trail).collect());
         land
     }
