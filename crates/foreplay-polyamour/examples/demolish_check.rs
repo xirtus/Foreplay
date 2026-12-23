@@ -14,7 +14,8 @@ fn check(l: &Landmark, solid: bool) -> (bool, String) {
             let f = Findings::of(&m);
             let faults = f.faults();
             let head = format!("{}: {} pieces, {} bearing, {:.1} s", l.id, f.pieces, f.bearing, t.elapsed().as_secs_f32());
-            (faults.is_empty(), if faults.is_empty() { format!("{head}: ready") } else { format!("{head}\n    {}", faults.join("\n    ")) })
+            let head = f.hints().iter().fold(head, |h, x| format!("{h}\n    hint: {x}"));
+            (faults.is_empty(), if faults.is_empty() { format!("{head}\n    ready") } else { format!("{head}\n    {}", faults.join("\n    ")) })
         }
     }
 }

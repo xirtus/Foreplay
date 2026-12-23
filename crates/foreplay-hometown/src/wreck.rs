@@ -7,7 +7,7 @@
 //! wires and furniture hang on what carries them and tear off at the strength of their fasteners.
 
 use crate::assembly::Material;
-use crate::chips::{Around, Chip, Grid, Solid};
+use crate::chips::{Around, Chip, Grid, Knock, Solid};
 use crate::ground::Ground;
 use crate::parts::{Frame, GROUND, Joint, JointKind, Part, PartKind};
 use crate::solver::{Node, Pair6, Solver, Spring};
@@ -273,6 +273,52 @@ struct Body {
     before: Vec3,
     place: (Quat, Vec3),
     faced: bool,
+}
+
+/// A bit after its step: its speed before, and what it knocked against.
+struct Flown {
+    body: u32,
+    part: u32,
+    chip: Chip,
+    before: Vec3,
+    knock: Option<Knock>,
+}
+
+/// All that the bits in flight need for one step, apart from the building itself.
+struct Bits {
+    flying: Vec<(u32, u32, Chip)>,
+    grid: Grid,
+    solids: Vec<Solid>,
+    limbs: Vec<(Limb, Vec3)>,
+    ground: Ground,
+    top: f32,
+    pull: Vec3,
+    dt: f32,
+    fastest: f32,
+}
+
+impl Bits {
+    fn fly(&mut self, rest: &[Part], mass: &[f32]) -> Vec<Flown> {
+        if self.flying.is_empty() {
+            return Vec::new();
+        }
+        let (lo, hi) = (self.ground.lo.extend(-3.0), self.ground.hi.extend(self.top.max(26.0)));
+        self.grid.fill(lo - Vec3::new(20.0, 20.0, 0.0), hi + Vec3::new(20.0, 20.0, 0.0), std::mem::take(&mut self.solids));
+        let around = Around { grid: &self.grid, ground: &self.ground, limbs: &self.limbs, pull: self.pull, dt: self.dt, fastest: self.fastest };
+        self.flying
+            .par_iter()
+            .with_min_len(64)
+            .map_init(Vec::new, |near, &(body, part, mut chip)| {
+                let before = chip.v;
+                let knock = chip.fly(core_of(rest[part as usize].half), mass[part as usize], &around, near);
+                // squeezed between big pieces it may not leap out, but a limb throws it
+                if around.limbs.is_empty() {
+                    chip.v.z = chip.v.z.min(before.z.max(before.length() * BOUNCE).max(HOP));
+                }
+                Flown { body, part, chip, before, knock }
+            })
+            .collect()
+    }
 }
 
 /// See the module's words.
@@ -1349,7 +1395,12 @@ impl Wreck {
             self.stir(Vec3::splat(-1.0e4), Vec3::splat(1.0e4));
             self.world.wake_up_all(false);
         }
-        self.world.step();
+        // what flies meets the big pieces where their speed takes them in this step, so that neither
+        // has to wait for the other and no core is idle
+        let mut bits = self.bits(shake);
+        let (world, rest, mass) = (&mut self.world, &self.rest, &self.mass);
+        let ((), flown) = rayon::join(|| world.step(), || bits.fly(rest, mass));
+        self.grid = bits.grid;
         for id in 1..self.bodies.len() {
             let Some(b) = &self.bodies[id] else { continue };
             if b.parts.iter().all(|&i| self.gone[i as usize]) {
@@ -1466,28 +1517,31 @@ impl Wreck {
                 }
             }
         }
-        self.move_bits(shake);
+        self.land_bits(flown, shake);
         self.drop_shaken();
         self.tally.pieces_ms = clock.elapsed().as_secs_f32() * 1000.0;
         self.tally.standing_parts = self.body_of.iter().zip(&self.gone).filter(|(b, g)| **b == 0 && !**g).count();
     }
 
     /// Single bricks and other bits, each by itself.
-    fn move_bits(&mut self, shake: Vec3) {
+    /// The bits in flight and all that they can meet, for [`Bits::fly`].
+    fn bits(&mut self, shake: Vec3) -> Bits {
         let mut flying: Vec<(u32, u32, Chip)> = Vec::new();
-        for (id, b) in self.bodies.iter_mut().enumerate() {
+        for (id, b) in self.bodies.iter().enumerate() {
             if let Some(b) = b
                 && let (Some(c), Some(&i)) = (b.chip, b.parts.first())
+                && !b.settled
+                && !self.gone[i as usize]
             {
-                if !b.settled {
-                    flying.push((id as u32, i, c));
-                }
+                flying.push((id as u32, i, c));
             }
         }
-        if flying.is_empty() {
-            return;
-        }
         self.tally.awake += flying.len();
+        let mut bits = Bits { flying, grid: std::mem::take(&mut self.grid), solids: Vec::new(), limbs: Vec::new(), ground: self.ground.clone(), top: self.top, pull: Vec3::NEG_Z * G - shake, dt: self.solver.dt, fastest: self.fastest };
+        if bits.flying.is_empty() {
+            return bits;
+        }
+        let dt = bits.dt;
         let still = (Vec3::ZERO, Vec3::ZERO, Vec3::ZERO);
         let ways: Vec<(Vec3, Vec3, Vec3)> = self
             .bodies
@@ -1495,40 +1549,32 @@ impl Wreck {
             .map(|b| match b {
                 Some(b) if b.chip.is_none() && !b.settled => {
                     let rb = &self.world.bodies[b.handle];
-                    (rb.linvel(), rb.angvel(), rb.center_of_mass())
+                    // a piece made in this very step has no middle yet
+                    let mid = if rb.mass() > 0.0 { rb.center_of_mass() } else { b.parts.iter().map(|&i| self.parts[i as usize].center).sum::<Vec3>() / b.parts.len().max(1) as f32 };
+                    (rb.linvel(), rb.angvel(), mid)
                 }
                 _ => still,
             })
             .collect();
-        let mut solids: Vec<Solid> = (0..self.parts.len())
+        bits.solids = (0..self.parts.len())
             .into_par_iter()
             .with_min_len(1024)
             .filter(|&i| self.collider[i].is_some() && !self.gone[i])
             .map(|i| {
                 let p = &self.parts[i];
                 let (v, w, mid) = ways[self.body_of[i] as usize];
-                Solid { center: p.center, axes: bevy_math::Mat3::from_quat(p.rotation), half: core_of(p.half), v, w, mid, part: i as u32 }
+                let center = p.center + (v + w.cross(p.center - mid)) * dt;
+                Solid { center, axes: bevy_math::Mat3::from_quat(p.rotation), half: core_of(p.half), v, w, mid: mid + v * dt, part: i as u32 }
             })
             .collect();
-        solids.extend(self.blocks.iter().map(|&(center, half)| Solid { center, axes: bevy_math::Mat3::IDENTITY, half, v: Vec3::ZERO, w: Vec3::ZERO, mid: center, part: NONE }));
-        let (lo, hi) = (self.ground.lo.extend(-3.0), self.ground.hi.extend(self.top.max(26.0)));
-        self.grid.fill(lo - Vec3::new(20.0, 20.0, 0.0), hi + Vec3::new(20.0, 20.0, 0.0), solids);
-        let limbs: Vec<(Limb, Vec3)> = self.limbs.iter().map(|(l, h)| (*l, self.world.bodies[*h].linvel())).collect();
-        let around = Around { grid: &self.grid, ground: &self.ground, limbs: &limbs, pull: Vec3::NEG_Z * G - shake, dt: self.solver.dt, fastest: self.fastest };
-        let done: Vec<_> = flying
-            .par_iter()
-            .with_min_len(64)
-            .map_init(Vec::new, |near, &(id, i, mut c)| {
-                let before = c.v;
-                let knock = c.fly(core_of(self.rest[i as usize].half), self.mass[i as usize], &around, near);
-                // squeezed between big pieces it may not leap out, but a limb throws it
-                if limbs.is_empty() {
-                    c.v.z = c.v.z.min(before.z.max(before.length() * BOUNCE).max(HOP));
-                }
-                (id, i, c, before, knock)
-            })
-            .collect();
-        for (id, i, c, before, knock) in done {
+        bits.solids.extend(self.blocks.iter().map(|&(center, half)| Solid { center, axes: bevy_math::Mat3::IDENTITY, half, v: Vec3::ZERO, w: Vec3::ZERO, mid: center, part: NONE }));
+        bits.limbs = self.limbs.iter().map(|(l, h)| (*l, self.world.bodies[*h].linvel())).collect();
+        bits
+    }
+
+    /// Puts the bits where they flew, and passes on what they hit.
+    fn land_bits(&mut self, flown: Vec<Flown>, shake: Vec3) {
+        for Flown { body: id, part: i, chip: c, before, knock } in flown {
             let k = i as usize;
             (self.parts[k].center, self.parts[k].rotation) = (c.center, c.rotation);
             self.changed[k] = true;
