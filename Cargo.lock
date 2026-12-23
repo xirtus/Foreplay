@@ -1860,6 +1860,7 @@ dependencies = [
  "foreplay-iguazu",
  "foreplay-ir",
  "foreplay-lattice",
+ "foreplay-quarry",
  "foreplay-soil",
  "foreplay-terrain",
  "foreplay-tessera-scatter",
@@ -1900,6 +1901,15 @@ dependencies = [
  "rayon",
  "serde",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "foreplay-crumple"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "image",
+ "rayon",
 ]
 
 [[package]]
@@ -2080,6 +2090,19 @@ dependencies = [
  "serde_json",
  "super-persona",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "foreplay-homestead"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "foreplay-flora",
+ "foreplay-hometown",
+ "foreplay-polyamour",
+ "image",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=b2a2a9a)",
+ "serde",
 ]
 
 [[package]]

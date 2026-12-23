@@ -156,6 +156,17 @@ pub fn furnish_room(b: &mut Building, s: usize, id: Id) {
     for stair in &st.stairs {
         let (lo, hi) = bounds(&stair.hole);
         d.solid.push(Spot { lo, hi });
+        // the lower steps lie outside the hole, and people need room to turn at both ends
+        for f in &stair.flights {
+            let (lo, hi) = bounds(f);
+            let r = stair.width / 2.0;
+            let k = usize::from(hi[1] - lo[1] > hi[0] - lo[0]);
+            let (mut a, mut b) = ([lo[0] - r, lo[1] - r], [hi[0] + r, hi[1] + r]);
+            (a[k], b[k]) = (lo[k], hi[k]);
+            d.solid.push(Spot { lo: a, hi: b });
+            (a[k], b[k]) = (lo[k] - 0.8, hi[k] + 0.8);
+            d.keep_clear.push(Spot { lo: a, hi: b });
+        }
     }
     d.fill(b.usage);
     let items = d.items;
