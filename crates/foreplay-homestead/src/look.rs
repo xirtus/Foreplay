@@ -18,6 +18,8 @@ pub enum Look {
     Paint,
     /// Rolled wall paint on drywall.
     Wall,
+    /// Printed paper on drywall or plaster.
+    Papered,
     /// Sawn wood, colour = heartwood.
     Wood,
     /// Finished, varnished wood.
@@ -34,6 +36,8 @@ pub enum Look {
     Asphalt,
     Brick,
     Shingle,
+    /// Split roofing slate.
+    Slate,
     Siding,
     Insulation,
     Paper,
@@ -162,7 +166,7 @@ pub fn shade(look: Look, color: Vec3, seed: u32, p: Vec3, n: Vec3) -> Shade {
                 bump(n, p, 0.0008, 0.000_10, brush),
             )
         }
-        Look::Wall => {
+        Look::Wall | Look::Papered => {
             let peel = |q: Vec3| fbm(q * 380.0, 5, 2);
             let c = color * (0.985 + 0.03 * fbm(p * 1.7, 8, 2));
             out(c, 0.72, bump(n, p, 0.0008, 0.000_22, peel))
@@ -289,6 +293,18 @@ pub fn shade(look: Look, color: Vec3, seed: u32, p: Vec3, n: Vec3) -> Shade {
                 0.95,
                 bump(n, p, 0.001, 0.0011, |q| noise(q * 600.0, seed)),
             )
+        }
+        Look::Slate => {
+            // cleft along its grain, every slate a little different
+            let layers = |q: Vec3| {
+                let w = fbm(q * 9.0, seed, 3);
+                (w * 7.0).floor() * 0.10 + 0.5 * fbm(q * Vec3::new(22.0, 60.0, 22.0), seed ^ 5, 3)
+            };
+            let k = 0.70 + 0.55 * r(1);
+            let rust = (fbm(p * 14.0, seed ^ 9, 3) - 0.60).max(0.0) * 2.2 * r(2);
+            let c = (color * k * (0.86 + 0.28 * fbm(p * 26.0, seed, 3)))
+                .lerp(Vec3::new(0.17, 0.085, 0.04), rust.min(0.45));
+            out(c, 0.52 + 0.2 * r(3), bump(n, p, 0.002, 0.0022, layers))
         }
         Look::Siding => {
             // fibre cement: pressed cedar grain, painted
@@ -432,6 +448,17 @@ impl Frames {
         )
         .unwrap_or_else(|| shade(piece.look, piece.color, piece.seed, local, nl));
         s.normal = (into.transpose() * s.normal).normalize_or(n);
+        if piece.look == Look::Papered && n.z.abs() < 0.5 {
+            let at = m.positions[t[0]] * bary[0]
+                + m.positions[t[1]] * bary[1]
+                + m.positions[t[2]] * bary[2];
+            let along = Vec3::Z.cross(n).normalize_or(Vec3::X);
+            let k = damask(at.dot(along), at.z, px);
+            // the figure is printed lighter, with a trace of gilt
+            let print = s.color * 1.42 + Vec3::new(0.050, 0.036, 0.012);
+            s.color = s.color.lerp(print, k);
+            s.roughness -= 0.20 * k;
+        }
         if piece.owner.room == Id::NONE
             && piece.owner.item == Id::NONE
             && matches!(
@@ -442,6 +469,7 @@ impl Frames {
                     | Look::Stone
                     | Look::Paint
                     | Look::Shingle
+                    | Look::Slate
             )
         {
             let at = m.positions[t[0]] * bary[0]
@@ -496,7 +524,7 @@ fn weather(s: &mut Shade, look: Look, p: Vec3, n: Vec3, stains: &[Stain]) {
     let side = 1.0 - n.z.abs();
     let hold = if look == Look::Paint { 0.35 } else { 1.0 };
     let blotch = fbm(p * 1.3, 61, 4);
-    if look != Look::Shingle {
+    if !matches!(look, Look::Shingle | Look::Slate) {
         // splash zone
         let reach = 0.16 + 0.55 * fbm(Vec3::new(p.x * 2.6, p.y * 2.6, 3.0), 62, 3);
         let low = (1.0 - p.z / reach).clamp(0.0, 1.0).powf(1.4) * side * hold;
@@ -532,6 +560,7 @@ fn weather(s: &mut Shade, look: Look, p: Vec3, n: Vec3, stains: &[Stain]) {
     }
     let damp = match look {
         Look::Shingle => (fbm(p * 0.75, 65, 3) - 0.52).max(0.0) * 2.4,
+        Look::Slate => (fbm(p * 0.75, 65, 3) - 0.55).max(0.0) * 1.8,
         Look::Stone | Look::Concrete => (fbm(p * 2.1, 66, 3) - 0.55).max(0.0) * 2.0,
         Look::Brick => {
             ((fbm(p * 1.6, 67, 3) - 0.58).max(0.0) * 3.0) * (1.0 - p.z / 1.1).clamp(0.0, 1.0)
@@ -542,6 +571,59 @@ fn weather(s: &mut Shade, look: Look, p: Vec3, n: Vec3, stains: &[Stain]) {
     s.color = s
         .color
         .lerp(Vec3::new(0.105, 0.125, 0.045), (damp * tuft).min(0.75));
+}
+
+/// How much of a damask figure is printed at a place on the wall, in metres: palmettes in a
+/// net of ogee stems, each row shifted by half a repeat.
+fn damask(u: f32, v: f32, px: f32) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    const W: f32 = 0.34;
+    const H: f32 = 0.52;
+    // to the nearest middle of a figure
+    let near = |du: f32, dv: f32| {
+        let (a, b) = (u / W + du, v / H + dv);
+        ((a - a.round()) * W, (b - b.round()) * H)
+    };
+    let (a, b) = (near(0.0, 0.0), near(0.5, 0.5));
+    let (x, y) = if (a.0 / W).powi(2) + (a.1 / H).powi(2) < (b.0 / W).powi(2) + (b.1 / H).powi(2) {
+        a
+    } else {
+        b
+    };
+    let x = x.abs();
+    let soft = (0.0012 + px).max(1e-4);
+    let fill = |d: f32| (0.5 - d / soft).clamp(0.0, 1.0);
+    let line = |d: f32, w: f32| fill(d.abs() - w);
+    // palmette: a fan of petals over a small bulb
+    let (px_, py) = (x, y + 0.040);
+    let r = px_.hypot(py);
+    let turn = px_.atan2(py);
+    let fan = 0.060 + 0.050 * (1.0 - turn / PI).max(0.0);
+    let petal = fan * (0.66 + 0.34 * (turn * 5.0).cos().abs().sqrt());
+    let mut k = fill(r - petal) * (1.0 - line(r - petal * 0.78, 0.0022));
+    k *= 1.0 - fill(r - 0.026) + fill(r - 0.017);
+    let vein = (turn * 5.0 / PI).fract();
+    k *= 1.0
+        - fill((vein - 0.5).abs() * r * 0.62 - 0.0011) * f32::from(r > 0.036 && r < petal * 0.7);
+    // two curls at its foot
+    let (cx, cy) = (x - 0.044, y + 0.098);
+    let (cr, ct) = (cx.hypot(cy), cy.atan2(cx));
+    let curl = (cr - 0.0045 * (ct + PI) + 0.002).rem_euclid(0.0045 * TAU) - 0.0141;
+    k = k.max(line(curl, 0.0042) * f32::from(cr < 0.036));
+    // the net of stems, thick and thin, with leaves on both sides
+    let t = (v / H).rem_euclid(1.0) * TAU;
+    for s in [1.0f32, -1.0] {
+        let stem = W * (0.25 + 0.25 * t.cos() * s);
+        let at = (u / W).rem_euclid(1.0) * W;
+        let d = [stem, W - stem]
+            .map(|q| (at - q).abs())
+            .into_iter()
+            .fold(W, f32::min);
+        let lean = 1.0 / (1.0 + (W * 0.25 * TAU / H * t.sin()).powi(2)).sqrt();
+        let leaf = 0.0040 + 0.0105 * (t * 4.0).sin().max(0.0).powf(0.6);
+        k = k.max(fill(d * lean - leaf) * (1.0 - line(d * lean - 0.0052, 0.0009)));
+    }
+    k * (0.03 / (0.03 + px * 0.6)).min(1.0)
 }
 
 /// The Matsynth solid of a look, if there is one.
@@ -558,7 +640,7 @@ fn solid(
     // colour of materials that take no tint is scaled from their usual one
     let (matter, usual) = match look {
         Look::Paint => (Matter::PaintedWood, None),
-        Look::Wall => (Matter::Drywall, None),
+        Look::Wall | Look::Papered => (Matter::Drywall, None),
         Look::Wood => (Matter::Pine, Some(Vec3::new(0.66, 0.46, 0.25))),
         Look::Varnish => (Matter::Oak, Some(Vec3::new(0.40, 0.235, 0.11))),
         Look::Floorboard => (Matter::Floorboard, None),
