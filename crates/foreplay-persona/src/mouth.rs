@@ -45,10 +45,25 @@ pub struct MouthMesh {
     pub edge: Vec<f32>,
 }
 
+/// Front of the lower gum on the mean head, cm.
+const LOWER_FRONT_CM: Vec3 = Vec3::new(0.0, STOMION_CM.y - 0.6, STOMION_CM.z);
+
+/// What the chin's shape adds to the jaw on a calm face.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Seat {
+    angle: f32,
+    /// Lower arch from the upper one, rest cm.
+    off: Vec3,
+    /// Both arches up, rest cm.
+    rise: f32,
+}
+
 /// Rest mouth geometry plus the anchors that carry it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MouthRig {
     rest: MouthMesh,
+    /// See [`MouthRig::seated`].
+    seat: Seat,
     /// 1 = follows the jaw, 0 = follows the skull, per vertex.
     jaw: Vec<f32>,
     upper_anchor: Vec<u32>,
@@ -462,6 +477,19 @@ impl Carry {
     }
 }
 
+/// A point of the resting tongue (cm) with the tongue put out, 0..1.
+fn tongue_put_out(p: Vec3, out: f32) -> Vec3 {
+    // Longer toward the tip, and no thicker than fits between the teeth.
+    let along = smoothstep(7.7, 12.2, p.z);
+    let z = p.z + 3.3 * out * along;
+    let over = smoothstep(10.0, 12.4, z);
+    let past = (z - 13.6).max(0.0);
+    let thin = 1.0 - 0.35 * out * over;
+    let y = 155.0 + (p.y - 155.0) * thin + out * (1.55 * over - 0.3 * past * past);
+    // The stretched tip would come to a point.
+    Vec3::new(p.x * (1.0 + 0.5 * out * smoothstep(12.0, 15.0, z)), y, z)
+}
+
 impl MouthRig {
     /// Builds the rest mouth for the MHR mean (positions in cm).
     #[must_use]
@@ -520,10 +548,55 @@ impl MouthRig {
         let lower_anchor = pick(&|p| p.y > 149.5 && p.y < 153.2 && p.x.abs() < 4.5 && p.z > 9.0);
         Self {
             rest: b.m,
+            seat: Seat::default(),
             jaw: b.jaw,
             upper_anchor,
             lower_anchor,
         }
+    }
+
+    /// Seats the lower teeth against the upper ones on this person's calm head,
+    /// so that they part as soon as the jaw opens. The jaw is found from the
+    /// skin of the chin, and a long, short or sloping chin misplaces it.
+    #[must_use]
+    pub fn seated(mut self, mean_cm: &[Vec3], calm_m: &[Vec3]) -> Self {
+        const BELOW: f32 = 0.4;
+        self.seat = Seat::default();
+        let (mut up, mut low) = self.arches(mean_cm, calm_m);
+        // The upper teeth end a little below where the lips meet, wherever this
+        // mouth sits.
+        let near = |p: &Vec3| p.distance_squared(STOMION_CM);
+        let lips = mean_cm.iter().zip(calm_m).min_by(|(a, _), (b, _)| near(a).total_cmp(&near(b)));
+        let rise = lips.map_or(0.0, |(rest, p)| (p.y - up.apply(*rest).y) / up.scale.y);
+        let rise = (rise - BELOW).clamp(-1.0, 1.0);
+        up.to.y += rise * up.scale.y;
+        let angle = low.angle;
+        low.angle = 0.0;
+        let off = low.apply(LOWER_FRONT_CM) - up.apply(LOWER_FRONT_CM);
+        self.seat = Seat { angle, off: off / up.scale, rise };
+        self
+    }
+
+    /// How the skull and the jaw carry the mouth.
+    fn arches(&self, mean_cm: &[Vec3], posed_m: &[Vec3]) -> (Carry, Carry) {
+        let gather =
+            |ids: &[u32], src: &[Vec3]| ids.iter().map(|&i| src[i as usize]).collect::<Vec<_>>();
+        let mut up = Carry::fit(
+            &gather(&self.upper_anchor, mean_cm),
+            &gather(&self.upper_anchor, posed_m),
+            None,
+            false,
+        );
+        let mut low = Carry::fit(
+            &gather(&self.lower_anchor, mean_cm),
+            &gather(&self.lower_anchor, posed_m),
+            Some(up.scale),
+            true,
+        );
+        low.angle -= self.seat.angle;
+        low.to -= self.seat.off * up.scale;
+        up.to.y += self.seat.rise * up.scale.y;
+        (up, low)
     }
 
     /// Carries the mouth onto an evaluated head. `mean_cm` must be the mesh
@@ -531,27 +604,40 @@ impl MouthRig {
     /// same vertex order, before any yaw or placement).
     #[must_use]
     pub fn pose(&self, mean_cm: &[Vec3], posed_m: &[Vec3]) -> MouthMesh {
-        let gather =
-            |ids: &[u32], src: &[Vec3]| ids.iter().map(|&i| src[i as usize]).collect::<Vec<_>>();
-        let up = Carry::fit(
-            &gather(&self.upper_anchor, mean_cm),
-            &gather(&self.upper_anchor, posed_m),
-            None,
-            false,
-        );
-        let low = Carry::fit(
-            &gather(&self.lower_anchor, mean_cm),
-            &gather(&self.lower_anchor, posed_m),
-            Some(up.scale),
-            true,
-        );
+        self.pose_tongue(mean_cm, posed_m, 0.0)
+    }
+
+    /// [`MouthRig::pose`] with the tongue put out, 0..1. It lies over the lower
+    /// teeth and hangs past the lip, so the mouth has to be open
+    /// ([`foreplay_people::FaceMuscles::tongue_out`] opens it).
+    #[must_use]
+    pub fn pose_tongue(&self, mean_cm: &[Vec3], posed_m: &[Vec3], out: f32) -> MouthMesh {
+        let (up, low) = self.arches(mean_cm, posed_m);
         let mut m = self.rest.clone();
-        m.positions = m
-            .rest_cm
+        let mut at = m.rest_cm.clone();
+        if out > 0.0 {
+            let mut tongue = vec![false; at.len()];
+            for (t, k) in m.indices.iter().zip(&m.material) {
+                if *k == MouthMaterial::Tongue {
+                    t.iter().for_each(|&i| tongue[i as usize] = true);
+                }
+            }
+            for (p, _) in at.iter_mut().zip(tongue).filter(|(_, tongue)| *tongue) {
+                *p = tongue_put_out(*p, out.min(1.0));
+            }
+        }
+        m.positions = at
             .iter()
             .zip(&self.jaw)
             .map(|(p, &w)| up.apply(*p).lerp(low.apply(*p), w))
             .collect();
+        // The jaw is carried by the skin of the chin, which a smile pulls up
+        // over the bone. Teeth that already meet cannot close further.
+        let front = LOWER_FRONT_CM;
+        let through = (low.apply(front).y - up.apply(front).y).max(0.0);
+        for (p, &w) in m.positions.iter_mut().zip(&self.jaw) {
+            p.y -= through * w;
+        }
         let lift = self.gums_behind_lips(mean_cm, posed_m, &m.positions, up.scale.y);
         for (p, &w) in m.positions.iter_mut().zip(&self.jaw) {
             p.y += lift[0] * (1.0 - w) + lift[1] * w;
@@ -701,6 +787,47 @@ mod tests {
             assert!((fit.apply(*r) - *p).length() < 1e-5);
         }
         assert!((fit.angle + 0.2).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_tongue_put_out_hangs_over_the_lower_teeth() {
+        let tip = tongue_put_out(Vec3::new(0.0, 155.0, 12.2), 1.0);
+        assert!(tip.z > 15.0 && tip.y < 155.8, "{tip}");
+        // Past the biting edge, near z 13, it lies above the lower teeth.
+        let over = tongue_put_out(Vec3::new(0.0, 154.6, 10.9), 1.0);
+        assert!(over.y > 155.3, "{over}");
+        let root = Vec3::new(0.5, 155.0, 7.7);
+        assert!(tongue_put_out(root, 1.0).distance(root) < 1e-3);
+    }
+
+    #[test]
+    fn a_seated_jaw_opens_at_once_whatever_the_chin() {
+        let grid = |x: f32, y: [f32; 2], z: [f32; 2]| {
+            (0..400).map(move |i| {
+                let t = |k: i32| (i * k % 97) as f32 / 96.0;
+                Vec3::new(
+                    x * (2.0 * t(31) - 1.0),
+                    y[0] + (y[1] - y[0]) * t(17),
+                    z[0] + (z[1] - z[0]) * t(53),
+                )
+            })
+        };
+        let mean: Vec<Vec3> =
+            grid(6.0, [165.2, 167.8], [3.0, 13.0]).chain(grid(4.0, [149.7, 153.0], [9.5, 13.5])).collect();
+        // A chin that sits 1 cm high and juts out, then the jaw 0.5 cm down.
+        let head = |down: f32| -> Vec<Vec3> {
+            let chin = Vec3::new(0.0, 1.0 - down, 0.4);
+            mean.iter().map(|p| if p.y < 160.0 { (*p + chin) * 0.01 } else { *p * 0.01 }).collect()
+        };
+        let gap = |rig: &MouthRig, down: f32| {
+            let (up, low) = rig.arches(&mean, &head(down));
+            (up.apply(LOWER_FRONT_CM) - low.apply(LOWER_FRONT_CM)) * 100.0
+        };
+        let loose = MouthRig::new(&mean);
+        assert!(gap(&loose, 0.5).y < -0.4);
+        let seated = loose.seated(&mean, &head(0.0));
+        assert!(gap(&seated, 0.0).length() < 1e-2);
+        assert!((gap(&seated, 0.5).y - 0.5).abs() < 1e-2);
     }
 }
 
