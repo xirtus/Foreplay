@@ -374,7 +374,7 @@ impl World {
         // The last ones left have the best hiding places.
         let town = self.beings[prey as usize].town;
         let few = (self.count(town, p) as f32 / (p.nature().start as f32 * 0.45)).clamp(0.15, 1.0);
-        let pack = 1.0 + 0.3 * self.pack(hunter, here).min(2) as f32;
+        let pack = 1.0 + 0.3 * self.packmates(hunter, here).min(2) as f32;
         let chance =
             1.15 * pack * few * base * guard * night * weak * (1.0 + self.kind(here).cover())
                 / (0.6 + 0.4 * eyes.min(6.0).sqrt());

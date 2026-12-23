@@ -135,7 +135,7 @@ impl Default for Relief {
 }
 
 /// Number of [`RELIEF`] controls.
-const RELIEF_COUNT: usize = 68;
+const RELIEF_COUNT: usize = 69;
 
 /// Controls that each push one soft patch of the face or skull: name, centre,
 /// radii and move in centimetres on the mean head's left half (x is mirrored).
@@ -276,10 +276,12 @@ const RELIEF: [(&str, Vec3, Vec3, Vec3); RELIEF_COUNT] = [
     ("cheek_apple", Vec3::new(3.5, 158.9, 12.0), Vec3::new(1.4, 1.15, 2.0), Vec3::new(0.0, 0.0, 0.32)),
     // Skin beside the upper lip stands forward vs falls in.
     ("lip_beside", Vec3::new(2.7, 157.0, 13.0), Vec3::new(1.0, 0.9, 1.6), Vec3::new(0.0, 0.0, 0.26)),
+    // The jaw's edge level with the lower lip bumps out vs runs straight to the chin.
+    ("jaw_edge", Vec3::new(5.2, 153.5, 6.5), Vec3::new(2.2, 1.9, 4.6), Vec3::new(0.5, 0.0, 0.1)),
 ];
 
 /// Every control's name, for menus and command lines (same order as the fields).
-pub const SCULPT_CONTROLS: [&str; 116] = [
+pub const SCULPT_CONTROLS: [&str; 117] = [
     "nose_length",
     "nose_width",
     "nose_bridge",
@@ -389,6 +391,7 @@ pub const SCULPT_CONTROLS: [&str; 116] = [
     "nose_flank",
     "cheek_apple",
     "lip_beside",
+    "jaw_edge",
     "neck_front",
     "ear_height",
     "ear_size",

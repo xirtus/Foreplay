@@ -119,6 +119,11 @@ the rest: on a hinge if they lie in a row, else on one bent bolt. It swings with
 road with sparks, and drops off when it is worn or its bolts are tired. The next crash takes it as it hangs.
 `DANGLE=1` lists them in `crash_bench`.
 
+**Traffic.** The island's drivers (`foreplay-showcase/src/play/traffic.rs`) sit in cars made of parts and drive like
+Eris's people (`foreplay_eris::living::street::Driver::of`): each with their own haste and distance, and each looks
+away now and then, a drunk one often. `Traffic::mishaps` scales that. After a blow a driver is dazed for as long as
+their head was thrown hard, or out cold; the others stop, come round and drive on in what is left of the car.
+
 **Pile-ups.** A car between two others is stepped once a tick, however many it touches. One that
 runs into a wreck folds as well, and every new blow throws the cars back on its own. Two cars that fold together
 run side by side on two cores; a car further than 50 m from the player (`Vehicle::far`) folds in steps twice as long,

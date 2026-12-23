@@ -5,7 +5,7 @@
 //! Rehearsal: point it at a folder of animations and it studies and trains.
 //!
 //! ```text
-//! cargo run --release -p foreplay-rehearsal -- FOLDER [OUT] [--minutes 2] [--size 128] [--against instinct.bin] [--study]
+//! cargo run --release -p foreplay-rehearsal -- FOLDER [OUT] [--minutes 2] [--size 128] [--against instinct.bin] [--study] [--animals]
 //! ```
 //!
 //! 1. Reads every GLB, glTF, FBX, BVH and Unreal asset, whatever the skeleton is called.
@@ -18,6 +18,7 @@
 //! any git repository, because what is learned from a bought pack stays ours
 //! alone; see `rights` for how a folder says what is allowed.
 
+mod animal;
 mod fbx;
 mod fit;
 mod learn;
@@ -77,7 +78,7 @@ fn in_a_repository(p: &Path) -> bool {
 
 fn run() -> Result<(), String> {
     let mut words = vec![];
-    let (mut minutes, mut train) = (2.0f32, true);
+    let (mut minutes, mut train, mut animals) = (2.0f32, true, false);
     let (mut size, mut against) = (128, None);
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -90,12 +91,14 @@ fn run() -> Result<(), String> {
                 against = Some(Instinct::from_bytes(&b).ok_or(format!("{p} is no trained network"))?);
             }
             "--study" => train = false,
+            "--animals" => animals = true,
             _ if a.starts_with("--") => return Err(format!("unknown option {a}")),
             _ => words.push(PathBuf::from(a)),
         }
     }
-    let folder = words.first().ok_or("usage: rehearse FOLDER [OUT] [--minutes 2] [--size 128] [--against instinct.bin] [--study]")?;
+    let folder = words.first().ok_or("usage: rehearse FOLDER [OUT] [--minutes 2] [--size 128] [--against instinct.bin] [--study] [--animals]")?;
     if !folder.is_dir() { return Err(format!("{} is not a folder", folder.display())) }
+    if animals { return animal::study(folder) }
     let out = words.get(1).cloned().unwrap_or_else(|| PathBuf::from("../rehearsal"));
     if in_a_repository(&out) {
         return Err(format!("{} is inside a git repository. What is learned from packs must not end up there; give a folder outside it.", out.display()));

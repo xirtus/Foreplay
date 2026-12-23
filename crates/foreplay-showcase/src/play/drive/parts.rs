@@ -81,6 +81,8 @@ struct Spot {
     yaw: f32,
     car: usize,
     asked: bool,
+    /// It is for a driver in traffic, by this number.
+    driver: Option<usize>,
 }
 
 /// Cars that are fetched, or worked out the first time, when the player comes near their place.
@@ -89,6 +91,8 @@ pub struct Coming {
     ask: Sender<usize>,
     from: Receiver<(usize, Pattern)>,
     spots: Vec<Spot>,
+    /// Cars that have come for the traffic: whose, and which in the garage.
+    driven: Vec<(usize, usize)>,
 }
 
 /// How near the player has to come before a car is fetched, metres.
@@ -121,7 +125,7 @@ fn order(spots: Vec<Spot>) -> std::io::Result<Coming> {
             Err(_) => work(),
         }
     })?;
-    Ok(Coming { ask, from, spots })
+    Ok(Coming { ask, from, spots, driven: vec![] })
 }
 
 /// Free places for these cars on the shoulder of the coast road: a row near the harbour, then small
@@ -141,7 +145,7 @@ fn spots(lay: &Layout, world: &dyn WorldQuery, parked: &[Vehicle], which: &[usiz
             let along = Vec3::new(yaw.sin(), 0.0, yaw.cos()) * more;
             let free = [p - along, p, p + along].iter().all(|q| !world.blocked(Vec3::new(q.x, world.height(q.x, q.z), q.z), 1.6));
             if free && parked.iter().map(|c| (c.pos, 0.0)).chain(out.iter().map(|o| (o.at, extra(o.car)))).all(|(q, m)| q.distance(p) > 9.0 + more + m) {
-                out.push(Spot { at: p, yaw, car: which[out.len()], asked: false });
+                out.push(Spot { at: p, yaw, car: which[out.len()], asked: false, driver: None });
                 if out.len() >= FIRST && (out.len() - FIRST).is_multiple_of(GROUP) {
                     k += gap;
                 }
@@ -184,7 +188,7 @@ fn racks(lay: &Layout, world: &dyn WorldQuery, parked: &[Vec3], which: &[usize])
             let even = [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z].iter().all(|d| (world.height(at.x + d.x * 0.8, at.z + d.z * 0.8) - at.y).abs() < 0.30);
             let dry = at.y > 0.5 && !world.blocked(at, 0.9);
             if even && dry && parked.iter().all(|q| q.distance(at) > 4.0) && out.iter().all(|o| o.at.distance(at) > 0.9 * STEP) {
-                out.push(Spot { at, yaw: yaw + turn, car, asked: false });
+                out.push(Spot { at, yaw: yaw + turn, car, asked: false, driver: None });
                 todo.next();
             }
         }
@@ -238,20 +242,42 @@ impl Garage {
         }
     }
 
+    /// Have cars made of parts brought to these places on the road for the traffic: ordinary ones
+    /// that fit a lane, each time others. False when no such cars can come.
+    pub fn order_driven_cars(&mut self, places: &[(Vec3, f32)], seed: u64) -> bool {
+        let Some(c) = &mut self.coming else { return false };
+        let fits: Vec<usize> = (0..CARS.len()).filter(|k| (700.0..2600.0).contains(&CARS[*k].weighs)).collect();
+        for (n, (at, yaw)) in places.iter().enumerate() {
+            // steps of a golden cut never come to the same car soon
+            let part = (seed.wrapping_add(n as u64) as f64 * 0.618_033_988_75).fract();
+            let car = fits[(part * fits.len() as f64) as usize % fits.len()];
+            c.spots.push(Spot { at: *at, yaw: *yaw, car, asked: c.ask.send(car).is_ok(), driver: Some(n) });
+        }
+        true
+    }
+
+    /// Which of those have come since last asked: number of the place, car in the garage.
+    pub fn driven_cars(&mut self) -> Vec<(usize, usize)> {
+        self.coming.as_mut().map(|c| std::mem::take(&mut c.driven)).unwrap_or_default()
+    }
+
     /// Park what has arrived.
     pub(super) fn receive(&mut self, world: &dyn WorldQuery) {
         let Some(c) = &mut self.coming else { return };
         match c.from.try_recv() {
             Ok((car, p)) => {
-                let Some(k) = c.spots.iter().position(|s| s.car == car) else { return };
+                let Some(k) = c.spots.iter().position(|s| s.asked && s.car == car) else { return };
                 let s = c.spots.remove(k);
                 // not on top of someone who has stopped there meanwhile
                 if self.cars.iter().all(|o| o.pos.distance(s.at) > if car < CARS.len() || o.ride().is_none() { if car < CARS.len() { 6.0 } else { 3.5 } } else { 1.2 }) {
-                    self.push(Vehicle::from_parts(Arc::new(p), s.at, s.yaw, world), [1.0; 4]);
+                    let k = self.push(Vehicle::from_parts(Arc::new(p), s.at, s.yaw, world), [1.0; 4]);
+                    if let (Some(d), Some(c)) = (s.driver, &mut self.coming) {
+                        c.driven.push((d, k));
+                    }
                 }
             }
             Err(TryRecvError::Empty) => {
-                if c.spots.is_empty() {
+                if c.spots.is_empty() && c.driven.is_empty() {
                     self.coming = None;
                 }
             }
@@ -502,6 +528,12 @@ impl PartsSkin {
             pair.draw(frame * car.part_place(*goes), out);
         }
     }
+}
+
+/// A car made of parts, by name.
+#[cfg(test)]
+pub fn shell_named(name: &str) -> Arc<Pattern> {
+    Arc::new(ready((0..CARS.len()).find(|k| made(*k).name == name).expect("built")))
 }
 
 #[cfg(test)]

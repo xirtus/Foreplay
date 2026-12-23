@@ -288,6 +288,7 @@ impl World {
             RefusedDislike => {
                 format!("{who} asked for work {at}, but {other} can't stand them and said no")
             }
+            Fired if n == 1 => format!("{who} was fired from {the} for taking bribes"),
             Fired => format!("{who} was fired from {the} for not turning up"),
             LaidOff if n == 2 => format!("{who} lost the job {at}: it went out of business"),
             LaidOff if n == 1 => {

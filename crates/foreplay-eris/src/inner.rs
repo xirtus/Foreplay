@@ -53,7 +53,7 @@ pub struct Memories {
 }
 
 impl Memories {
-    pub const MOST: usize = 16;
+    pub const MOST: usize = 12;
     /// A life has room for so many that never fade.
     pub const MARKS: usize = 6;
 
@@ -155,7 +155,7 @@ pub struct Hearsay {
 }
 
 impl Hearsay {
-    pub const MOST: usize = 10;
+    pub const MOST: usize = 9;
 
     pub fn knows(&self, event: u32) -> Option<&Word> {
         self.list.iter().find(|w| w.event == event)
@@ -272,7 +272,7 @@ pub struct Habits {
 }
 
 impl Habits {
-    pub const MOST: usize = 24;
+    pub const MOST: usize = 18;
 
     /// Three hours of the day are one part.
     pub fn part(hour: f32) -> u8 {

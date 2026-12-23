@@ -57,6 +57,7 @@ garage! {
     poplin
     calico
     twill
+    twill_v2
     georgette
     chenille
     canvas
@@ -104,6 +105,7 @@ garage! {
     houndstooth
     houndstooth_v2
     melton
+    melton_v2
     madras
     batik
     moleskin
@@ -111,6 +113,7 @@ garage! {
     jacquard
     tartan
     chintz
+    velour
     cretonne
     whipcord
     pashmina
