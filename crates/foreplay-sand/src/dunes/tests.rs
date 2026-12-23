@@ -285,3 +285,20 @@ fn wading_parts_the_sand_and_the_wind_closes_it() {
     assert!(1.0 - after < 0.6 * (1.0 - furrow), "the wind left it at {after} from {furrow}");
     assert!((d.volume() / all - 1.0).abs() < 1e-3);
 }
+
+#[test]
+fn there_is_a_way_along_the_rims() {
+    let d = Sea { size: 1024.0, ..Default::default() }.grow(0);
+    let top = (0..256 * 256).max_by(|&a, &b| d.ground(a).total_cmp(&d.ground(b))).unwrap();
+    let mut w = Wader::new([(top % 256) as f32 * 4.0, (top / 256) as f32 * 4.0]);
+    let (mut deep, mut run) = (0, 0.0);
+    for _ in 0..60 * 120 {
+        let way = d.firm_way(w.at, w.facing);
+        let was = w.at;
+        w.walk(&d, [way.cos() * 1.35, way.sin() * 1.35], 1.0 / 60.0);
+        run += (w.at[0] - was[0]).hypot(w.at[1] - was[1]);
+        deep += usize::from(w.down > 0.25);
+    }
+    assert!(run > 100.0, "two minutes took them {run} m");
+    assert!(deep < 60 * 12, "{} s knee-deep", deep / 60);
+}

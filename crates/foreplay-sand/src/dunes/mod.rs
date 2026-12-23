@@ -517,7 +517,8 @@ impl Dunes {
                         let over = d.abs() - far;
                         if over > 0.0 {
                             let most = if d > 0.0 { sand[i] } else { s };
-                            let slower = if pace.is_empty() { 1.0 } else { pace[here + x].min(pace[i]) };
+                            // ground that changes slowly still falls when it stands too steep
+                            let slower = if pace.is_empty() { 1.0 } else { (pace[here + x].min(pace[i]) * 50.0).min(1.0) };
                             sum += (over * share).min(most * 0.12).copysign(d) * slower;
                         }
                     };

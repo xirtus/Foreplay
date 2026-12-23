@@ -103,6 +103,24 @@ impl Dunes {
         Bed { loose, deep: (loose * 1.5).min(sand) }
     }
 
+    /// The way to go on, radians from +X towards +Z: along the rim that carries, without turning
+    /// back. For someone who walks by themselves; a player finds it by eye.
+    pub fn firm_way(&self, at: [f32; 2], facing: f32) -> f32 {
+        let here = self.height(at[0], at[1]);
+        let cost = |turn: f32| {
+            let (s, c) = (facing + turn).sin_cos();
+            (1..=8).fold(turn.abs() * 0.9, |sum, k| {
+                let r = k as f32 * 1.1;
+                let (x, z) = (at[0] + c * r, at[1] + s * r);
+                // sinking is worst, going down off the rim is bad, climbing costs a little
+                let up = (self.height(x, z) - here) / r;
+                sum + self.bed(x, z).rest() * 2.0 / k as f32 + (-up).max(0.0) * 0.9 + (up - 0.35).max(0.0) * 2.0
+            })
+        };
+        let turn = (-12..=12).map(|k| k as f32 * 0.1).min_by(|a, b| cost(*a).total_cmp(&cost(*b))).unwrap_or(0.0);
+        facing + turn
+    }
+
     /// Someone `down` metres deep in it moves from `a` to `b`: the sand goes ahead and aside, stands
     /// round them as a collar and runs back into the furrow behind. For a grid of 15 cm or finer;
     /// `level` is the sand depth that means untouched. No sand is lost.

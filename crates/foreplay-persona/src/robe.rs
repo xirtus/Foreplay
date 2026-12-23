@@ -105,6 +105,11 @@ struct Cloth {
     cols: usize,
     round: bool,
     thick: f32,
+    /// Ground it can lie on, metres, and seconds gone by.
+    floor: f32,
+    time: f32,
+    /// Where held points sit on the body: one of its points, and the way from there.
+    pins: Vec<(u32, u32, Vec3)>,
 }
 
 impl Cloth {
@@ -124,7 +129,7 @@ impl Cloth {
             }
         }
         let ties = ties.into_iter().map(|(a, b, k)| (a, b, rest[a as usize].distance(rest[b as usize]), k)).collect();
-        Self { old: start.clone(), give: vec![1.0; start.len()], p: start, ties, rows, cols, round, thick: 0.011 }
+        Self { old: start.clone(), give: vec![1.0; start.len()], p: start, ties, rows, cols, round, thick: 0.011, floor: 0.0, time: 0.0, pins: Vec::new() }
     }
 
     fn normals(&self) -> Vec<Vec3> {
@@ -147,7 +152,8 @@ impl Cloth {
         let steps = (seconds / dt) as usize;
         for step in 0..steps {
             let n = self.normals();
-            let time = step as f32 * dt;
+            self.time += dt;
+            let time = self.time;
             for (i, n) in n.iter().copied().enumerate() {
                 if self.give[i] == 0.0 {
                     self.old[i] = self.p[i];
@@ -182,7 +188,7 @@ impl Cloth {
                     continue;
                 }
                 // a hem that reaches the ground lies on it
-                self.p[i].y = self.p[i].y.max(0.006);
+                self.p[i].y = self.p[i].y.max(self.floor + 0.006);
                 for b in bodies {
                     let (d, out) = b.at(self.p[i]);
                     if d < self.thick {
@@ -199,8 +205,22 @@ impl Cloth {
         }
     }
 
+    /// Fastens the held points to the body they are on.
+    fn pin(&mut self, points: &[Vec3]) {
+        self.pins = (0..self.p.len()).filter(|&i| self.give[i] == 0.0).map(|i| pinned(points, i, self.p[i])).collect();
+    }
+
+    /// Takes the held points along with the body.
+    fn follow(&mut self, points: &[Vec3]) {
+        for &(i, k, off) in &self.pins {
+            self.p[i as usize] = points[k as usize] + off;
+            self.old[i as usize] = self.p[i as usize];
+        }
+    }
+
     /// The last word is the body's: nothing stays inside it, held points included.
     fn clear(&mut self, bodies: &[&Body]) {
+        let floor = self.floor;
         for p in &mut self.p {
             for _ in 0..4 {
                 for b in bodies {
@@ -208,7 +228,7 @@ impl Cloth {
                     *p += out * (0.004 - d).max(0.0);
                 }
             }
-            p.y = p.y.max(0.004);
+            p.y = p.y.max(floor + 0.004);
         }
     }
 
@@ -261,6 +281,11 @@ impl Cloth {
     }
 }
 
+fn pinned(points: &[Vec3], i: usize, p: Vec3) -> (u32, u32, Vec3) {
+    let k = (0..points.len()).min_by(|&a, &b| points[a].distance_squared(p).total_cmp(&points[b].distance_squared(p))).unwrap_or(0);
+    (i as u32, k as u32, p - points[k])
+}
+
 /// How the clothes are cut.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Dress {
@@ -290,6 +315,51 @@ pub struct Dressed {
 
 /// Dresses a posed body that stands on y = 0 and looks along +Z.
 pub fn dress(points: &[Vec3], normals: &[Vec3], cut: &Dress) -> Dressed {
+    Worn::new(points, normals, cut).look().clone()
+}
+
+/// Clothes that stay on a body from one moment to the next, for anything that moves.
+pub struct Worn {
+    cloak: Cloth,
+    head: Cloth,
+    cord: Vec<(u32, u32, Vec3)>,
+    now: Dressed,
+}
+
+impl Worn {
+    /// Puts them on; takes as long as [`dress`].
+    pub fn new(points: &[Vec3], normals: &[Vec3], cut: &Dress) -> Self {
+        put_on(points, normals, cut)
+    }
+
+    pub fn look(&self) -> &Dressed {
+        &self.now
+    }
+
+    /// The same body (the same points in the same order) `dt` seconds later, in its own axes. `wind`
+    /// is what they feel: the wind less their own speed. `floor` is the height of the ground, above 0
+    /// for someone who has sunk into it; the hem then lies on the ground round them.
+    pub fn go_on(&mut self, points: &[Vec3], normals: &[Vec3], wind: Vec3, floor: f32, dt: f32) -> &Dressed {
+        let body = Body::new(points, normals);
+        self.cloak.floor = floor;
+        self.cloak.follow(points);
+        self.cloak.fall(&[&body], wind, dt, 0.012);
+        self.cloak.clear(&[&body]);
+        self.now.cloak = self.cloak.sheet(&[&body], std::mem::take(&mut self.now.cloak.uv));
+        let shoulders = Body::new(&[points, self.now.cloak.points.as_slice()].concat(), &[normals, self.now.cloak.normals.as_slice()].concat());
+        self.head.floor = floor;
+        self.head.follow(points);
+        self.head.fall(&[&body, &shoulders], wind, dt, 0.012);
+        self.head.clear(&[&body]);
+        self.now.head = self.head.sheet(&[&body, &shoulders], std::mem::take(&mut self.now.head.uv));
+        for (c, &(_, k, off)) in self.now.cord.iter_mut().zip(&self.cord) {
+            *c = points[k as usize] + off;
+        }
+        &self.now
+    }
+}
+
+fn put_on(points: &[Vec3], normals: &[Vec3], cut: &Dress) -> Worn {
     use std::f32::consts::TAU;
     let body = Body::new(points, normals);
     let tall = points.iter().map(|p| p.y).fold(0.0, f32::max);
@@ -336,7 +406,9 @@ pub fn dress(points: &[Vec3], normals: &[Vec3], cut: &Dress) -> Dressed {
     cloak.fall(&[&body], Vec3::ZERO, 0.9, 0.02);
     cloak.fall(&[&body], cut.wind, 1.1, 0.012);
     cloak.clear(&[&body]);
-    let cloak = cloak.sheet(&[&body], uv);
+    cloak.pin(points);
+    let cloth = cloak;
+    let cloak = cloth.sheet(&[&body], uv);
 
     // ---- the head cloth ---- a square laid over the head, one edge at the brow
     let over = Body::new(&[points, cloak.points.as_slice()].concat(), &[normals, cloak.normals.as_slice()].concat());
@@ -396,8 +468,10 @@ pub fn dress(points: &[Vec3], normals: &[Vec3], cut: &Dress) -> Dressed {
     }
     head.fall(&[&body, &over], cut.wind, 0.9, 0.012);
     head.clear(&[&body]);
-    let head = head.sheet(&[&body, &over], uv);
-    Dressed { cloak, head, cord }
+    head.pin(points);
+    let now = Dressed { cloak, head: head.sheet(&[&body, &over], uv), cord };
+    let cord = now.cord.iter().map(|p| pinned(points, 0, *p)).collect();
+    Worn { cloak: cloth, head, cord, now }
 }
 
 #[cfg(test)]
@@ -434,5 +508,25 @@ mod tests {
         let low = d.cloak.points.iter().map(|p| p.y).fold(f32::MAX, f32::min);
         assert!((-0.05..0.45).contains(&low), "hem at {low}");
         assert_eq!(d.cord.len(), 72);
+    }
+
+    #[test]
+    fn clothes_come_along_and_the_hem_lies_on_the_sand() {
+        let (p, n) = post();
+        let mut w = Worn::new(&p, &n, &Dress::default());
+        // up and down as in a walk, then to the hips in sand
+        for k in 0..30 {
+            let up = Vec3::Y * 0.03 * (k as f32 * 0.6).sin();
+            let q: Vec<_> = p.iter().map(|p| *p + up).collect();
+            w.go_on(&q, &n, Vec3::X * 7.0, (k as f32 * 0.04).min(0.86), 1.0 / 24.0);
+        }
+        let d = w.look();
+        let low = d.cloak.points.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+        assert!((0.86..0.95).contains(&low), "hem at {low}");
+        let body = Body::new(&p, &n);
+        for s in [&d.cloak, &d.head] {
+            let far = s.points.iter().map(|p| body.at(*p).0).fold(0.0, f32::max);
+            assert!(s.points.iter().all(|p| p.is_finite()) && far < 1.6, "cloth {far} m away");
+        }
     }
 }
