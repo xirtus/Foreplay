@@ -1,0 +1,388 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Finds where the pieces of a building really touch (`foreplay-polyamour::building_contacts`).
+//!
+//! Licensed under `MPL-2.0`.
+//!
+//! Boxes show how beams and slabs meet, but not arch stones, ribs, vault webs or the shell of a
+//! dome. Here every piece is covered with small patches; from each patch a short ray looks for the
+//! face of another piece in front of it, or for the solid it is stuck in. The patches that find the
+//! same neighbour make one [`Contact`] with their shared area. Copies of a shape share one search
+//! tree, so a cathedral takes seconds.
+
+use crate::building_model::{BuildingModel, Contact, ModelShape};
+use bevy_math::{DMat3, DVec3};
+use std::collections::HashMap;
+
+/// How far one piece may be sunk into another and still show the two faces to each other.
+const SUNK: f64 = 0.12;
+/// Distance over which a patch inside another solid looks for its way out.
+const OUT: f64 = 0.8;
+/// Patches on one piece at most, and what one of them covers at least.
+const PATCHES: usize = 320;
+const PATCH: f64 = 0.0016;
+/// Shapes with more triangles than this use a coarser level, if they have one.
+const FINE: usize = 6000;
+
+/// Triangles of one shape in a tree of boxes.
+struct Solid {
+    tris: Vec<[DVec3; 3]>,
+    nodes: Vec<Node>,
+    /// Sums of the areas of the triangles.
+    run: Vec<f64>,
+}
+
+struct Node {
+    lo: DVec3,
+    hi: DVec3,
+    /// Leaf: first triangle and number. Fork: right child (the left one follows) and 0.
+    at: u32,
+    n: u32,
+}
+
+impl Solid {
+    fn new(s: &ModelShape) -> Self {
+        let lod = s.lods.iter().find(|l| l.mesh.indices.len() / 3 <= FINE).or(s.lods.last());
+        let mut tris: Vec<[DVec3; 3]> = lod.map_or_else(Vec::new, |l| {
+            let p = |i: u32| DVec3::from(l.mesh.vertices[i as usize].pos.map(f64::from));
+            l.mesh.indices.chunks_exact(3).map(|t| [p(t[0]), p(t[1]), p(t[2])]).filter(|t| (t[1] - t[0]).cross(t[2] - t[0]).length_squared() > 1e-18).collect()
+        });
+        let mut nodes = Vec::new();
+        if !tris.is_empty() {
+            let n = tris.len();
+            grow(&mut tris, 0, n, &mut nodes);
+        }
+        let mut sum = 0.0;
+        let run = tris.iter().map(|t| { sum += (t[1] - t[0]).cross(t[2] - t[0]).length() * 0.5; sum }).collect();
+        Self { tris, nodes, run }
+    }
+
+    /// Every crossing of the ray `from + dir t` for t in `span`: t and whether it goes in there.
+    fn cross(&self, from: DVec3, dir: DVec3, span: [f64; 2], out: &mut Vec<(f64, bool)>) {
+        let inv = dir.recip();
+        let mut todo = [0u32; 64];
+        let mut top = usize::from(!self.nodes.is_empty());
+        while top > 0 {
+            top -= 1;
+            let k = todo[top] as usize;
+            let node = &self.nodes[k];
+            let (a, b) = ((node.lo - from) * inv, (node.hi - from) * inv);
+            // a flat box seen along its plane gives NaN, which min and max pass over
+            let (near, far) = (0..3).fold((span[0], span[1]), |(n, f), i| (n.max(a[i].min(b[i])), f.min(a[i].max(b[i]))));
+            if near > far + 1e-9 {
+                continue;
+            }
+            if node.n == 0 {
+                todo[top] = node.at;
+                todo[top + 1] = k as u32 + 1;
+                top += 2;
+                continue;
+            }
+            for q in &self.tris[node.at as usize..(node.at + node.n) as usize] {
+                let (e, f) = (q[1] - q[0], q[2] - q[0]);
+                let h = dir.cross(f);
+                let det = e.dot(h);
+                if det.abs() < 1e-14 {
+                    continue;
+                }
+                let s = (from - q[0]) / det;
+                let u = s.dot(h);
+                let g = s.cross(e);
+                let v = dir.dot(g);
+                let t = f.dot(g);
+                if u >= -1e-9 && v >= -1e-9 && u + v <= 1.0 + 1e-9 && t >= span[0] && t <= span[1] {
+                    out.push((t, det > 0.0));
+                }
+            }
+        }
+    }
+}
+
+fn grow(tris: &mut [[DVec3; 3]], from: usize, to: usize, nodes: &mut Vec<Node>) {
+    let part = &mut tris[from..to];
+    let (lo, hi) = part.iter().flatten().fold((DVec3::MAX, DVec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+    let k = nodes.len();
+    nodes.push(Node { lo, hi, at: from as u32, n: (to - from) as u32 });
+    if part.len() <= 4 {
+        return;
+    }
+    let d = hi - lo;
+    let axis = if d.x >= d.y && d.x >= d.z { 0 } else if d.y >= d.z { 1 } else { 2 };
+    let mid = part.len() / 2;
+    part.select_nth_unstable_by(mid, |a, b| (a[0][axis] + a[1][axis] + a[2][axis]).total_cmp(&(b[0][axis] + b[1][axis] + b[2][axis])));
+    grow(tris, from, from + mid, nodes);
+    nodes[k].at = nodes.len() as u32;
+    nodes[k].n = 0;
+    grow(tris, from + mid, to, nodes);
+}
+
+#[derive(Clone, Copy, Default)]
+struct Patches {
+    area: f64,
+    point: DVec3,
+    normal: DVec3,
+}
+
+/// Where the pieces of `m` touch: faces at most `gap` metres apart that look at each other, and
+/// parts of a piece that are sunk into another. Sorted by the numbers of the pieces, `a < b`.
+pub fn contacts(m: &BuildingModel, gap: f64) -> Vec<Contact> {
+    let gap = if gap.is_finite() { gap.clamp(0.0, 0.5) } else { 0.0 };
+    let mut used = vec![false; m.shapes.len()];
+    for p in &m.pieces {
+        if let Some(u) = used.get_mut(p.shape as usize) {
+            *u = true;
+        }
+    }
+    let threads = std::thread::available_parallelism().map_or(1, usize::from).min(16);
+    let solids: Vec<Option<Solid>> = shared(m.shapes.len(), threads, |i| used[i].then(|| Solid::new(&m.shapes[i])));
+    let boxes = m.boxes();
+    let round: Vec<(DVec3, DVec3)> = boxes
+        .iter()
+        .map(|b| {
+            let r = (0..3).map(|i| b.axes[i].abs() * b.half[i]).sum::<DVec3>() + gap + 1e-6;
+            (b.center - r, b.center + r)
+        })
+        .collect();
+    let near = neighbours(&round);
+    let place: Vec<Option<(DMat3, DVec3, DMat3)>> = m
+        .pieces
+        .iter()
+        .map(|p| {
+            let c = |k: usize| DVec3::from([0, 1, 2].map(|r| f64::from(p.m[r][k])));
+            let a = DMat3::from_cols(c(0), c(1), c(2));
+            (a.determinant().abs() > 1e-12 && a.is_finite() && c(3).is_finite()).then(|| (a, c(3), a.inverse()))
+        })
+        .collect();
+    let found: Vec<Vec<(u32, Patches)>> = shared(m.pieces.len(), threads, |i| {
+        let mut out: Vec<(u32, Patches)> = Vec::new();
+        let (Some(solid), Some((turn, at, _))) = (solids.get(m.pieces[i].shape as usize).and_then(Option::as_ref), place[i]) else { return out };
+        if near[i].is_empty() || solid.tris.is_empty() {
+            return out;
+        }
+        let flip = turn.determinant().signum();
+        let whole = solid.run[solid.run.len() - 1];
+        let scale = turn.determinant().abs().cbrt();
+        let n = ((whole * scale * scale / PATCH) as usize).clamp(24, PATCHES);
+        let mut hits = Vec::new();
+        for k in 0..n {
+            // evenly over the area, and spread inside each triangle
+            let want = whole * (k as f64 + 0.5) / n as f64;
+            let t = solid.run.partition_point(|r| *r < want).min(solid.tris.len() - 1);
+            let q = solid.tris[t].map(|v| turn * v + at);
+            let (mut u, mut v) = ((k as f64 * 0.754_877_666_246_693).fract(), (k as f64 * 0.569_840_290_998_053).fract());
+            if u + v > 1.0 {
+                (u, v) = (1.0 - u, 1.0 - v);
+            }
+            let p = q[0] + (q[1] - q[0]) * u + (q[2] - q[0]) * v;
+            let normal = ((q[1] - q[0]).cross(q[2] - q[0]) * flip).normalize_or_zero();
+            let area = whole * scale * scale / n as f64;
+            for &j in &near[i] {
+                let b = &boxes[j as usize];
+                let d = p - b.center;
+                if (0..3).any(|a| d.dot(b.axes[a]).abs() > b.half[a] + gap + 1e-6) {
+                    continue;
+                }
+                let (Some(other), Some((_, to, back))) = (solids.get(m.pieces[j as usize].shape as usize).and_then(Option::as_ref), place[j as usize]) else { continue };
+                hits.clear();
+                other.cross(back * (p - to), back * normal, [-SUNK, OUT], &mut hits);
+                hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+                // a mirrored copy turns inside and outside round
+                let mirrored = back.determinant() < 0.0;
+                let faces = hits.iter().any(|h| (h.1 != mirrored) && h.0 <= gap + 1e-6);
+                let inside = hits.iter().find(|h| h.0 > 0.0).is_some_and(|h| h.1 == mirrored);
+                if !(faces || inside) {
+                    continue;
+                }
+                let e = match out.iter_mut().position(|o| o.0 == j) {
+                    Some(e) => &mut out[e].1,
+                    None => {
+                        out.push((j, Patches::default()));
+                        let last = out.len() - 1;
+                        &mut out[last].1
+                    }
+                };
+                e.area += area;
+                e.point += p * area;
+                e.normal += normal * area;
+            }
+        }
+        out
+    });
+    // both sides measured the same joint: the smaller piece did it with the finer patches
+    let mut joints: HashMap<(u32, u32), [Patches; 2]> = HashMap::new();
+    for (i, list) in found.into_iter().enumerate() {
+        for (j, p) in list {
+            let i = i as u32;
+            joints.entry((i.min(j), i.max(j))).or_default()[usize::from(i > j)] = p;
+        }
+    }
+    let size = |i: u32| boxes[i as usize].half.element_product();
+    let mut out: Vec<Contact> = joints
+        .into_iter()
+        .map(|((a, b), s)| {
+            let first = if s[0].area > 0.0 && (s[1].area == 0.0 || size(a) <= size(b)) { 0 } else { 1 };
+            let p = s[first];
+            let way = if first == 0 { 1.0 } else { -1.0 };
+            let apart = (boxes[b as usize].center - boxes[a as usize].center).normalize_or(DVec3::Y);
+            Contact { a, b, point: p.point / p.area, normal: (p.normal / p.area * way).try_normalize().filter(|_| p.normal.length() > p.area * 0.05).unwrap_or(apart), area: p.area }
+        })
+        .collect();
+    out.sort_by_key(|c| (c.a, c.b));
+    out
+}
+
+/// For each piece, whether a chain of touching pieces carries it to one that stands within `reach`
+/// metres of the height `ground`.
+pub fn grounded(m: &BuildingModel, joints: &[Contact], ground: f64, reach: f64) -> Vec<bool> {
+    let boxes = m.boxes();
+    let mut to = vec![Vec::new(); boxes.len()];
+    for c in joints {
+        if (c.a.max(c.b) as usize) < to.len() {
+            to[c.a as usize].push(c.b);
+            to[c.b as usize].push(c.a);
+        }
+    }
+    let mut held: Vec<bool> = boxes.iter().map(|b| b.center.y - (0..3).map(|i| b.axes[i].y.abs() * b.half[i]).sum::<f64>() <= ground + reach).collect();
+    let mut todo: Vec<u32> = (0..held.len() as u32).filter(|i| held[*i as usize]).collect();
+    while let Some(i) = todo.pop() {
+        for &j in &to[i as usize] {
+            if !std::mem::replace(&mut held[j as usize], true) {
+                todo.push(j);
+            }
+        }
+    }
+    held
+}
+
+/// Edges of the finest level that do not have a partner running the other way: 0 for a closed
+/// solid. Points closer than a hundredth of a millimetre count as one.
+pub fn open_edges(s: &ModelShape) -> usize {
+    let Some(l) = s.lods.first() else { return 0 };
+    let key = |i: u32| l.mesh.vertices[i as usize].pos.map(|x| (f64::from(x) * 1e5).round() as i64);
+    let mut ids = HashMap::new();
+    let of: Vec<u32> = (0..l.mesh.vertices.len() as u32).map(|i| { let n = ids.len() as u32; *ids.entry(key(i)).or_insert(n) }).collect();
+    let mut edges: HashMap<(u32, u32), i32> = HashMap::new();
+    for t in l.mesh.indices.chunks_exact(3) {
+        let t = [of[t[0] as usize], of[t[1] as usize], of[t[2] as usize]];
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            if a != b {
+                *edges.entry((a.min(b), a.max(b))).or_default() += if a < b { 1 } else { -1 };
+            }
+        }
+    }
+    edges.values().map(|n| n.unsigned_abs() as usize).sum()
+}
+
+/// Volume of the finest level in cubic metres; below 0 when it is inside out.
+pub fn volume(s: &ModelShape) -> f64 {
+    let Some(l) = s.lods.first() else { return 0.0 };
+    let p = |i: u32| DVec3::from(l.mesh.vertices[i as usize].pos.map(f64::from));
+    l.mesh.indices.chunks_exact(3).map(|t| p(t[0]).dot(p(t[1]).cross(p(t[2])))).sum::<f64>() / 6.0
+}
+
+/// `f(0..n)` on some threads, results in order.
+fn shared<T: Send>(n: usize, threads: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut parts: Vec<(usize, Vec<T>)> = std::thread::scope(|s| {
+        let jobs: Vec<_> = (0..threads.max(1))
+            .map(|_| {
+                s.spawn(|| {
+                    let mut mine = Vec::new();
+                    loop {
+                        let a = next.fetch_add(64, std::sync::atomic::Ordering::Relaxed);
+                        if a >= n {
+                            return mine;
+                        }
+                        mine.push((a, (a..(a + 64).min(n)).map(&f).collect::<Vec<T>>()));
+                    }
+                })
+            })
+            .collect();
+        jobs.into_iter().flat_map(|j| j.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+    });
+    parts.sort_by_key(|p| p.0);
+    parts.into_iter().flat_map(|p| p.1).collect()
+}
+
+/// Pieces whose upright boxes meet, for every piece.
+fn neighbours(b: &[(DVec3, DVec3)]) -> Vec<Vec<u32>> {
+    let mut order: Vec<u32> = (0..b.len() as u32).filter(|i| b[*i as usize].0.is_finite() && b[*i as usize].1.is_finite()).collect();
+    // sweep along the longest side of the building
+    let (lo, hi) = order.iter().fold((DVec3::MAX, DVec3::MIN), |(l, h), i| (l.min(b[*i as usize].0), h.max(b[*i as usize].1)));
+    let d = hi - lo;
+    let axis = if d.x >= d.y && d.x >= d.z { 0 } else if d.z >= d.y { 2 } else { 1 };
+    order.sort_by(|x, y| b[*x as usize].0[axis].total_cmp(&b[*y as usize].0[axis]));
+    let mut out = vec![Vec::new(); b.len()];
+    let mut live: Vec<u32> = Vec::new();
+    for i in order {
+        let (l, h) = b[i as usize];
+        live.retain(|j| b[*j as usize].1[axis] >= l[axis]);
+        for &j in &live {
+            let (p, q) = b[j as usize];
+            if p.cmple(h).all() && l.cmple(q).all() {
+                out[i as usize].push(j);
+                out[j as usize].push(i);
+            }
+        }
+        live.push(i);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::building_model::Stuff;
+    use crate::landmark_set::landmarks;
+
+    #[test]
+    fn contacts_find_faces_sunk_ends_and_gaps() {
+        let mut m = BuildingModel { bears: true, ..Default::default() };
+        let v = DVec3::new;
+        m.block(v(0.0, 0.0, 0.0), v(1.0, 1.0, 1.0), 0.005, Stuff::Limestone);
+        m.block(v(0.0, 1.002, 0.0), v(1.0, 2.0, 0.5), 0.005, Stuff::Limestone);
+        // sunk 0.3 m into the second
+        m.block(v(0.4, 1.4, 0.2), v(0.6, 1.6, 3.0), 0.002, Stuff::Timber);
+        // 5 cm above the second: does not touch
+        m.block(v(0.0, 2.05, 0.0), v(1.0, 2.5, 0.5), 0.005, Stuff::Limestone);
+        // beside the first, corner to corner in the box only
+        m.block(v(1.0, 1.02, 0.0), v(2.0, 2.0, 1.0), 0.005, Stuff::Limestone);
+        let c = contacts(&m, 0.004);
+        let pairs: Vec<_> = c.iter().map(|c| (c.a, c.b)).collect();
+        assert_eq!(pairs, [(0, 1), (1, 2), (1, 4)], "{c:?}");
+        assert!((c[0].area - 0.5).abs() < 0.06 && c[0].normal.y > 0.99, "{:?}", c[0]);
+        assert!(c[0].point.distance(v(0.5, 1.0, 0.25)) < 0.05, "{:?}", c[0]);
+        assert_eq!(grounded(&m, &c, 0.0, 0.05), [true, true, true, false, true]);
+        assert!(m.shapes.iter().all(|s| open_edges(s) == 0 && volume(s) > 0.0));
+        assert!(contacts(&BuildingModel::default(), f64::NAN).is_empty());
+    }
+
+    /// What still has to be done: `AUDIT=gothic cargo test -- --ignored audit_landmarks`.
+    #[test]
+    #[ignore = "prints a table"]
+    fn audit_landmarks() {
+        let want = std::env::var("AUDIT").unwrap_or_default();
+        for l in landmarks().filter(|l| want.is_empty() || want.split(',').any(|w| l.id == w)) {
+            let Ok(m) = (l.build)() else { continue };
+            let t = std::time::Instant::now();
+            let c = contacts(&m, 0.004);
+            let s = t.elapsed().as_secs_f64();
+            let foot = m.bounds().map_or(0.0, |b| b.0.y);
+            let held = grounded(&m, &c, foot.max(0.0), 0.10);
+            let mut open: HashMap<Stuff, [usize; 2]> = HashMap::new();
+            let shut: Vec<bool> = m.shapes.iter().map(|s| open_edges(s) == 0 && volume(s) > 0.0).collect();
+            let mut loose: HashMap<Stuff, [usize; 2]> = HashMap::new();
+            for (i, p) in m.pieces.iter().enumerate() {
+                let k = usize::from(p.bears);
+                let stuff = m.shapes[p.shape as usize].stuff;
+                if !shut[p.shape as usize] {
+                    open.entry(stuff).or_default()[k] += 1;
+                }
+                if !held[i] {
+                    loose.entry(stuff).or_default()[k] += 1;
+                }
+            }
+            let bears = m.pieces.iter().filter(|p| p.bears).count();
+            println!("{}: {} pieces, {bears} bear, {} contacts in {s:.1} s\n   not closed [skin, bearing] {open:?}\n   not held [skin, bearing] {loose:?}", l.id, m.pieces.len(), c.len());
+        }
+    }
+}
