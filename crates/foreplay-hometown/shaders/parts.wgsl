@@ -548,6 +548,13 @@ fn battered(k0: Skin, l: PartLook, m: u32, p: vec3f, n: vec3f, n_world: vec3f, p
     // a hundred years of chimney soot, smeared by the fall
     let smear = smoothstep(0.52, 0.72, fbm(vec3f(b.x * 2.2, b.yz * 7.0) + 11.0, 45u) + 0.16 * (hash1(l.seed + 25u) - 0.5));
     k.albedo = mix(k.albedo, vec3f(0.022, 0.020, 0.019), 0.72 * smear * l.wear);
+    if (m == 2u) {
+        // white plaster takes the red of the bricks and the grey of the street from all it rolled over
+        let rub = smoothstep(0.30, 0.62, fbm(vec3f(b.x * 3.1, b.y * 3.7, b.z * 3.4) + 19.0, 50u));
+        let red = smoothstep(0.45, 0.60, fbm(b * 6.5 + 31.0, 54u));
+        let grime = mix(vec3f(0.205, 0.175, 0.140), vec3f(0.235, 0.118, 0.080), red) * (0.7 + 0.6 * noise(b * 70.0, 55u));
+        k.albedo = mix(k.albedo * 0.80, grime, (0.22 + 0.62 * rub) * l.wear);
+    }
     // plaster dust settles on what looks up and hardly clings elsewhere
     let powder = smoothstep(0.42, 0.78, fbm(b * 5.0 + 3.0, 40u) + 0.26 * n_world.y) * (0.6 + 0.5 * noise(b * 120.0, 46u));
     k.albedo = mix(k.albedo, vec3f(0.33, 0.305, 0.265), (0.03 + 0.34 * powder * smoothstep(-0.2, 0.7, n_world.y)) * l.wear * far_from_fire);
