@@ -20,6 +20,8 @@ pub mod draft;
 pub mod breath;
 pub mod frame;
 #[cfg(feature = "gas")]
+pub mod flakes;
+#[cfg(feature = "gas")]
 pub mod gas;
 pub mod steel;
 

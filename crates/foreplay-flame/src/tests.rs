@@ -278,6 +278,37 @@ mod on_the_card {
     }
 
     #[test]
+    fn flakes_ride_the_wind_and_sink_and_burn_out() {
+        use crate::flakes::{Flake, Flakes};
+        let Some((dev, queue)) = card() else { return eprintln!("no graphics card, not checked") };
+        let mut gas = Gas::new(&dev, room());
+        gas.wind = Vec3::X * 2.0;
+        gas.wind_height = 5.0;
+        let mut flakes = Flakes::new(&dev, wgpu::TextureFormat::Rgba16Float);
+        let from = Vec3::new(0.0, 5.0, 0.0);
+        let mut new: Vec<Flake> = (0..200).map(|i| Flake::new(from, Vec3::ZERO, 0.05, 1300.0, 9.0, i as f32 / 200.0)).collect();
+        // a splinter flies on, a flake is stopped by the air
+        let throw = Vec3::Z * 10.0;
+        new.push(Flake::new(from, throw, 0.05, 300.0, 9.0, 0.5));
+        new.push(new[200]);
+        new[201].sinks = 20.0;
+        for i in 0..60 {
+            gas.step(&dev, &queue, 1.0 / 60.0, &[], &[]);
+            flakes.step(&dev, &queue, &gas, 1.0 / 60.0, if i == 0 { &new } else { &[] });
+        }
+        let raw = numbers(&dev, &queue, flakes.buffer(), new.len() * size_of::<Flake>() / 4);
+        let now: Vec<Flake> = bytemuck::cast_slice::<u32, Flake>(&raw).to_vec();
+        let mean = |k: usize| now[..200].iter().map(|f| f.at[k]).sum::<f32>() / 200.0;
+        eprintln!("after a second at {} {} {}", mean(0), mean(1), mean(2));
+        assert!((1.0..2.6).contains(&mean(0)), "goes with a wind of 2 m/s");
+        assert!((3.0..4.6).contains(&mean(1)), "sinks a metre or two");
+        // some stay carbon, others end as ash
+        let ash = now[..200].iter().map(|f| f.ash).sum::<f32>() / 200.0;
+        assert!((0.15..0.5).contains(&ash), "{ash}");
+        assert!(now[201].at[2] > 6.0 && now[200].at[2] < 3.5, "{} {}", now[201].at[2], now[200].at[2]);
+    }
+
+    #[test]
     fn dust_keeps_its_weight_and_an_empty_box_rests() {
         let Some((dev, queue)) = card() else { return eprintln!("no graphics card, not checked") };
         let mut gas = Gas::new(&dev, room());

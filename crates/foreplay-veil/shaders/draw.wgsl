@@ -113,10 +113,14 @@ fn turned(c: f32, g: f32) -> f32 { return (1.0 - g * g) / pow(max(1.0 + g * g - 
         // shift the place we look at, so that edges curl, then eat into thin parts
         let bent = u + ((rags.xyz - 0.5) * 2.2 + (fine.xyz - 0.5) * 0.8) * h * s.sky.w / size;
         m = textureSampleLevel(gas, lin, bent, 0.0);
-        let r = mix(rags.w, fine.w, 0.35);
-        let eat = clamp(1.0 + s.sky.w * (2.6 * r - 1.45), 0.02, 3.0);
+        let tiny = carried(q + 5.1, v, s.ground.w * 0.085);
+        let r = rags.w * 0.50 + fine.w * 0.30 + tiny.w * 0.20;
+        // Thick smoke has billows; where it thins out it is torn into shreds with clear air between.
+        let raw = thick(m, s.soot.w, s.dust.w);
+        let body_ = smoothstep(0.1, 1.6, (raw.x + raw.y + young(m)) * h);
+        let eat = mix(1.0, mix(clamp((r - 0.40) * 6.0, 0.0, 2.4), clamp(2.9 * r - 0.45, 0.02, 3.0), body_), s.sky.w);
         m.x *= 1.0 + s.sky.w * 0.55 * (r - 0.5);
-        let k = thick(m, s.soot.w, s.dust.w) * eat;
+        let k = raw * eat;
         let glowing_soot = young(m) * eat;
         let all_ = k.x + k.y + glowing_soot;
         // where a ray enters something thick, go back and take smaller steps: with long ones the

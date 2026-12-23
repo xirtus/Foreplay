@@ -8,6 +8,7 @@
 //! Two things are not nature. The iron heats [`HURRY`] times faster than it would, since a film
 //! has seconds where a fire needs many minutes. And no cloud holds fuel.
 
+use crate::flakes::Flake;
 use crate::frame::Frame;
 use crate::gas::Source;
 use bevy_math::Vec3;
@@ -117,12 +118,15 @@ impl Eiffel {
     /// Fire in the cloud, 0 to 1.
     #[must_use]
     pub fn cloud_glow(t: f32) -> f32 {
-        (t / 2.5).clamp(0.0, 1.0).powi(2) * (0.85 + 0.15 * (t * 7.0).sin() * (t * 3.1).sin())
+        let left = 1.0 - 0.45 * ((t - LIFTS - 1.0) / 5.0).clamp(0.0, 1.0);
+        left * (t / 2.5).clamp(0.0, 1.0).powi(2) * (0.85 + 0.15 * (t * 7.0).sin() * (t * 3.1).sin())
     }
 
     /// Moves the whirl and gives the fire it carries.
     pub fn whirl(&mut self, t: f32, dt: f32) -> Vec<Source> {
         self.fire.time += dt;
+        // once it is back in the cloud the wind dies down, and smoke rises as it likes
+        self.fire.speed = 70.0 * (1.0 - 0.9 * ((t - LIFTS - 3.0) / 2.5).clamp(0.0, 1.0));
         // it comes down beside the tower and then walks into its upper half
         let k = ((t - 3.5) / 3.0).clamp(0.0, 1.0);
         let to = Vec3::new(-58.0, 0.0, 22.0).lerp(Vec3::new(-18.0, 0.0, 6.0), k * k * (3.0 - 2.0 * k));
@@ -168,6 +172,69 @@ impl Eiffel {
             }
         }
         v
+    }
+
+    /// How hard the paint burns, 0 to 1. The tower wears about 60 tonnes of it, in many coats of
+    /// oil and lead: on hot iron that chars, smokes black and comes off in sheets.
+    fn paint(t: f32) -> f32 {
+        ((t - 4.5) / 2.5).clamp(0.0, 1.0) * (-(t - LIFTS - 2.0).max(0.0) / 9.0).exp()
+    }
+
+    /// Struts hot enough to char their paint.
+    fn charring(&self) -> Vec<usize> {
+        let f = &self.frame;
+        (0..f.struts.len()).filter(|&i| !f.struts[i].parted && f.struts[i].heat.temperature > 640.0 && f.struts[i].heat.temperature < 1900.0).collect()
+    }
+
+    /// Black smoke and small flames from the hot iron, at most `most` sources.
+    #[must_use]
+    pub fn smoulder(&self, t: f32, most: usize) -> Vec<Source> {
+        let (hot, paint) = (self.charring(), Self::paint(t));
+        if hot.is_empty() || paint < 0.02 {
+            return Vec::new();
+        }
+        let many = most.min(hot.len());
+        (0..many)
+            .map(|k| {
+                let i = hot[k * hot.len() / many];
+                let s = &self.frame.struts[i];
+                let [a, b] = s.ends.map(|e| self.frame.joints[e].at);
+                // it flares up here and there
+                let flare = 0.5 + 0.5 * (t * (1.1 + 0.13 * (i % 7) as f32) + i as f32 * 2.4).sin();
+                Source {
+                    velocity: Vec3::new(0.0, 7.0 + 5.0 * flare, 0.0),
+                    grip: 1.2,
+                    heat: 420.0 + 380.0 * flare,
+                    soot: (0.8 + 2.4 * flare * flare) * paint,
+                    fuel: 0.55 * paint * flare * flare,
+                    spent: 0.3,
+                    rate: 3.0 + 3.0 * flare,
+                    ragged: 1.0,
+                    rag_size: 4.0,
+                    soft: 0.7,
+                    ..Source::ball(a.lerp(b, 0.5 + 0.4 * (i as f32 * 1.7).sin()), 3.6 + 2.2 * flare)
+                }
+            })
+            .collect()
+    }
+
+    /// Charred paint that comes off during `dt` seconds. The sheets are drawn up to 2.2 m long,
+    /// bigger than most would be, or nothing of them would show from the far end of the park.
+    pub fn flakes(&self, t: f32, dt: f32, dice: &mut impl FnMut() -> f32) -> Vec<Flake> {
+        let (hot, paint) = (self.charring(), Self::paint(t));
+        if hot.is_empty() {
+            return Vec::new();
+        }
+        let many = (1900.0 * paint * dt + dice()) as usize;
+        (0..many)
+            .map(|_| {
+                let s = &self.frame.struts[hot[((dice() * hot.len() as f32) as usize).min(hot.len() - 1)]];
+                let [a, b] = s.ends.map(|e| self.frame.joints[e].at);
+                let aside = Vec3::new(dice() - 0.5, dice() - 0.5, dice() - 0.5) * 5.0;
+                let size = 0.28 + 0.85 * dice().powi(3);
+                Flake::new(a.lerp(b, dice()) + aside, aside * 5.0 + Vec3::Y * 4.0, size, s.heat.temperature.min(1500.0) * (0.75 + 0.3 * dice()), 7.0 + 5.0 * dice(), dice())
+            })
+            .collect()
     }
 
     /// Heats and bends the tower for `dt` seconds.

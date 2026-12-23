@@ -44,7 +44,7 @@ fn sky(d: vec3f) -> vec3f {
     let up = max(d.y, 0.0);
     let haze = exp(-up * 5.0);
     let c = max(dot(d, s.sun.xyz), 0.0);
-    return s.sky.rgb * mix(vec3f(0.42, 0.68, 1.25), vec3f(1.25, 1.18, 1.10), haze) + s.sun_colour.rgb * (0.05 * pow(c, 8.0) + 0.25 * pow(c, 200.0) + 30.0 * smoothstep(0.99994, 0.99997, c));
+    return s.sky.rgb * mix(vec3f(0.52, 0.72, 1.10), vec3f(1.95, 1.62, 1.32), haze) + s.sun_colour.rgb * (0.05 * pow(c, 8.0) + 0.25 * pow(c, 200.0) + 30.0 * smoothstep(0.99994, 0.99997, c));
 }
 fn hash3(c: vec3f) -> f32 {
     var h = (bitcast<u32>(i32(c.x)) * 0x8da6b343u) ^ (bitcast<u32>(i32(c.y)) * 0xd8163841u) ^ (bitcast<u32>(i32(c.z)) * 0xcb1ab31fu);
@@ -113,6 +113,17 @@ fn storm(o: vec3f, d: vec3f) -> Storm {
     let far = 1.0 - exp(-first_ / 3600.0);
     return Storm(mix(c, open_, far), at_);
 }
+/// The cloud is drawn small and first: it is soft, and it is most of the work in the picture.
+/// w = 1 / distance, 0 where there is no cloud.
+@fragment fn storm_small(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    let uv = pos.xy * STORM_SHRINK / s.sun_size.xy;
+    let w = s.inv_view_proj * vec4f(uv * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0), 0.5, 1.0);
+    let c = storm(s.eye.xyz, normalize(w.xyz / w.w - s.eye.xyz));
+    return vec4f(c.colour, select(1.0 / c.t, 0.0, c.t > 1e8));
+}
+@group(0) @binding(6) var storm_tex: texture_2d<f32>;
+@group(0) @binding(7) var storm_lin: sampler;
+const STORM_SHRINK = 3.0;
 struct Hit { t: f32, n: vec3f, colour: vec3f, shine: vec3f, what: u32 };
 fn block(i: u32, o: vec3f, d: vec3f, h: ptr<function, Hit>) {
     let b = blocks[i];
@@ -171,10 +182,10 @@ struct Out { @location(0) colour: vec4f, @builtin(frag_depth) depth: f32 };
     let d = normalize(w.xyz / w.w - s.eye.xyz);
     var h = first(s.eye.xyz, d, 4000.0);
     if (h.what == 0u && s.storm.w > 0.0) {
-        let c = storm(s.eye.xyz, d);
-        if (c.t > 1e8) { return Out(vec4f(c.colour, 1.0), 0.0); }
-        let p = s.view_proj * vec4f(s.eye.xyz + d * c.t, 1.0);
-        return Out(vec4f(c.colour, 1.0), p.z / p.w);
+        let c = textureSampleLevel(storm_tex, storm_lin, pos.xy / STORM_SHRINK / vec2f(textureDimensions(storm_tex)), 0.0);
+        if (c.w < 1e-7) { return Out(vec4f(c.rgb, 1.0), 0.0); }
+        let p = s.view_proj * vec4f(s.eye.xyz + d / c.w, 1.0);
+        return Out(vec4f(c.rgb, 1.0), p.z / p.w);
     }
     if (h.what == 0u) { return Out(vec4f(sky(d), 1.0), 0.0); }
     let q = s.eye.xyz + d * h.t;
@@ -188,7 +199,7 @@ struct Out { @location(0) colour: vec4f, @builtin(frag_depth) depth: f32 };
         let steep = 1.3;
         n = normalize(vec3f((b - bumps(q.xz + vec2f(e, 0.0), size)) / e * steep * 0.12, 1.0, (b - bumps(q.xz + vec2f(0.0, e), size)) / e * steep * 0.12));
         let spots = bumps(q.xz * 0.21 + 40.0, size);
-        white = mix(vec3f(0.17, 0.13, 0.095), vec3f(0.36, 0.29, 0.21), smoothstep(0.35, 0.8, b * 0.6 + spots * 0.6));
+        white = mix(vec3f(0.17, 0.138, 0.108), vec3f(0.36, 0.303, 0.24), smoothstep(0.35, 0.8, b * 0.6 + spots * 0.6));
         if (s.sun_colour.w > 0.5) { white = vec3f(0.075, 0.074, 0.072) * (0.6 + 0.9 * b) * mix(0.75, 1.1, spots); }
         if (s.sun_colour.w > 1.5) {
             // the lawns of the Champ de Mars between their gravel walks

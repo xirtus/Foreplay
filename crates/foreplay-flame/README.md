@@ -6,6 +6,7 @@ seconds, kilograms, kelvin.
 | Module | What it does | Needs a graphics card |
 | --- | --- | --- |
 | `gas` | A box of moving air that burns, swells, rises and carries soot and dust | yes |
+| `flakes` | Burnt scraps and splinters that ride the gas, glow and turn to ash | yes |
 | `blast` | One explosion: what it feeds the gas, and the pressure wave as numbers | no |
 | `breath` | A jet of fire, and how hot it is where | no |
 | `steel` | How hot a member gets, the strength it has left, its glow | no |
@@ -23,6 +24,8 @@ let volume = gas.volume();                        // draw it with foreplay-veil
 - **Use little dust.** 20 to 50 g per kg of air looks solid. Ten times that falls like water instead
   of billowing. What drives the cloud of a falling building outwards is the air its floors squeeze
   out: say so with `Puff::drags`.
+- `Flakes::step` after `Gas::step`, `Flakes::draw` after `Veil::draw`: up to 16,384 `Flake`s. Give one a
+  high `sinks` and it is a splinter that flies on by itself.
 - `Blast::push` gives the impulse on a wall or piece for a step of any length.
 - `Room::cell` should be a fifteenth of the width of the smallest source or less.
 
@@ -56,7 +59,9 @@ cargo run --release -p foreplay-flame --features film --bin flame -- --scene eif
 The tower gives way as a `Frame` of 34 levels with four joints each, loaded and stressed about like
 the real one (10,000 t, some 55 MPa in the chords). `iron.rs` hangs the 121,000 triangles of the
 lattice in the cells of that frame. The iron heats `eiffel::HURRY` (180) times faster than it would,
-and the whirl's heat on the iron follows its shape, not the gas on the card.
+and the whirl's heat on the iron follows its shape, not the gas on the card. Its paint burns: that is
+where the black smoke and the flakes come from. The flakes high up are drawn bigger than life, up to
+2.2 m, or nothing of them would show, and the first ash reaches the camera far too early.
 
 ## Wind
 

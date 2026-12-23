@@ -3,8 +3,9 @@
 
 use crate::blast::Blast;
 use crate::breath::Breath;
-use crate::gas::{Gas, Nature, Puff, Room, Solid, Source};
+use crate::gas::{Gas, MOST_SOURCES, Nature, Puff, Room, Solid, Source};
 use crate::eiffel::{CLOUD, Eiffel};
+use crate::flakes::{Flake, Flakes, Sight};
 use crate::frame::Frame;
 use crate::iron::Iron;
 use bevy_math::{Mat4, Vec3};
@@ -51,6 +52,8 @@ pub struct Scene {
     fire: Vec<Source>,
     tower: Option<Tower>,
     eiffel: Option<Eiffel>,
+    flakes: Flakes,
+    dice: u32,
     seed: u32,
 }
 
@@ -203,7 +206,7 @@ impl Scene {
     #[must_use]
     pub fn new(dev: &wgpu::Device, queue: &wgpu::Queue, name: &str, cells: u32) -> Self {
         let sun = Vec3::new(-0.55, 0.62, 0.45);
-        let gas = |size: Vec3, cells| Gas::new(dev, Room::on_ground(Vec3::ZERO, size, cells));
+        let gas = |size: Vec3, cells| (Gas::new(dev, Room::on_ground(Vec3::ZERO, size, cells)), Flakes::new(dev, HDR));
         let mut s = match name {
             "petrol" => Self::plain(gas(Vec3::new(44.0, 52.0, 44.0), cells), Vec3::new(6.0, 2.2, 62.0), Vec3::new(0.0, 11.0, 0.0), 40.0, sun),
             "fire" => Self::plain(gas(Vec3::new(7.0, 11.0, 7.0), cells), Vec3::new(2.0, 1.7, 12.5), Vec3::new(0.0, 3.0, 0.0), 40.0, sun),
@@ -269,8 +272,8 @@ impl Scene {
         s
     }
 
-    fn plain(gas: Gas, eye: Vec3, target: Vec3, angle: f32, sun: Vec3) -> Self {
-        Self { gas, air: Air::default(), whirl: None, look: Look::default(), eye, target, angle, sun: sun.normalize(), ground: 0.0, blocks: Vec::new(), mast: Frame::default(), blasts: Vec::new(), breath: None, aim: None, fire: Vec::new(), tower: None, eiffel: None, seed: 5 }
+    fn plain((gas, flakes): (Gas, Flakes), eye: Vec3, target: Vec3, angle: f32, sun: Vec3) -> Self {
+        Self { gas, air: Air::default(), whirl: None, look: Look::default(), eye, target, angle, sun: sun.normalize(), ground: 0.0, blocks: Vec::new(), mast: Frame::default(), blasts: Vec::new(), breath: None, aim: None, fire: Vec::new(), tower: None, eiffel: None, flakes, dice: 7, seed: 5 }
     }
 
     /// Sets something off at a place on the ground.
@@ -351,11 +354,30 @@ impl Scene {
             s.rag_size *= 0.4 + 0.6 * k;
         }
         let mut puffs = Vec::new();
+        let mut loose = Vec::new();
+        let mut seed = self.dice;
+        let mut dice = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / 16_777_216.0
+        };
         self.blasts.retain(|(_, b)| !b.spent());
         for (_, b) in self.blasts.iter_mut().filter(|(at, _)| t >= *at) {
             let (mut bursts, mut trails) = (Vec::new(), Vec::new());
             if b.age() == 0.0 {
                 self.air.puffs.extend(b.draft());
+            }
+            // scraps of what blew up, burnt through
+            if (0.05..0.9).contains(&b.age()) {
+                for _ in 0..(1700.0 * dt) as usize {
+                    let out = Vec3::new(dice() * 2.0 - 1.0, dice() * 1.2, dice() * 2.0 - 1.0).normalize_or(Vec3::Y);
+                    let size = b.radius * (0.004 + 0.012 * dice().powi(3));
+                    let mut f = Flake::new(b.at + out * b.radius * (0.2 + 0.5 * dice()), out * (b.radius / 3.0).sqrt() * (6.0 + 26.0 * dice()), size, 1050.0 + 500.0 * dice(), 3.0 + 6.0 * dice(), dice());
+                    // splinters fly out of the fireball, flakes stay in its smoke
+                    if dice() < 0.6 {
+                        f.sinks = 9.0 + 20.0 * dice();
+                    }
+                    loose.push(f);
+                }
             }
             b.feed(dt, &mut bursts, &mut trails);
             sources.extend(bursts.into_iter().map(Source::from));
@@ -377,7 +399,14 @@ impl Scene {
             });
         }
         if let Some(t_) = &mut self.tower {
+            let fires = sources.len();
             t_.burn(t, &mut sources);
+            for f in &sources[fires..] {
+                for _ in 0..(16.0 * dt + dice()) as usize {
+                    let aside = Vec3::new(dice() - 0.5, dice() - 0.5, dice() - 0.5) * f.radius[0];
+                    loose.push(Flake::new(f.from + aside, f.velocity, 0.10 + 0.35 * dice().powi(3), 900.0 + 400.0 * dice(), 6.0 + 8.0 * dice(), dice()));
+                }
+            }
             t_.step(t - TOWER_STANDS, dt, &mut puffs);
             self.blocks[0].0[1] = t_.half.y - t_.fallen;
         }
@@ -385,6 +414,23 @@ impl Scene {
         let many = self.air.puffs.len();
         if let Some(e) = &mut self.eiffel {
             sources.extend(e.whirl(t, dt));
+            sources.extend(e.smoulder(t, 9.min(MOST_SOURCES - sources.len().min(MOST_SOURCES))));
+            // the storm's own wind takes over from the whirl's and carries the smoke off
+            let k = ((t - crate::eiffel::LIFTS) / 4.0).clamp(0.0, 1.0);
+            self.air.wind.velocity = [-3.0 - 7.0 * k, 1.0 + 2.0 * k];
+            loose.extend(e.flakes(t, dt, &mut dice));
+            // The first ash comes down in the park, too: finger-long scraps close to the camera.
+            // From that high it would take minutes.
+            let many = 650.0 * ((t - 7.0) / 5.0).clamp(0.0, 1.0);
+            for _ in 0..(many * dt + dice()) as usize {
+                let ahead = (self.target - self.eye).normalize();
+                let side = ahead.cross(Vec3::Y).normalize();
+                let far = 2.0 + 22.0 * dice();
+                let at = self.eye + ahead * far + side * (dice() - 0.5) * far * 1.9 + Vec3::Y * (dice() - 0.3) * far * 1.1;
+                let mut f = Flake::new(at.max(Vec3::new(f32::MIN, 0.3, f32::MIN)), Vec3::new(-2.0, -1.2, 0.5), 0.010 + 0.034 * dice().powi(2), 300.0 + if dice() < 0.05 { 750.0 } else { 0.0 }, 3.0 + 4.0 * dice(), dice());
+                f.ash = dice().powi(2);
+                loose.push(f);
+            }
             e.step(t, dt);
             self.air.puffs.extend(e.fire.puffs(9));
         }
@@ -396,6 +442,8 @@ impl Scene {
         // the whirl is made anew every step
         self.air.puffs.truncate(many);
         self.gas.step(dev, queue, dt, &sources, &puffs);
+        self.flakes.step(dev, queue, &self.gas, dt, &loose);
+        self.dice = seed;
     }
 }
 
@@ -411,12 +459,19 @@ pub struct Stage {
     develop: wgpu::RenderPipeline,
     scene_group: wgpu::BindGroup,
     develop_group: wgpu::BindGroup,
+    storm_line: wgpu::RenderPipeline,
+    storm_group: wgpu::BindGroup,
+    storm: wgpu::TextureView,
     hdr: wgpu::TextureView,
     depth: wgpu::TextureView,
     iron: Option<Iron>,
 }
 
+/// How far the lens is opened by day.
+const DAY: f32 = 1.35;
 const MOST_RODS: usize = 4096;
+/// The same number stands in `stage.wgsl`.
+const STORM_SHRINK: u32 = 3;
 
 /// Middle and radius of a ball that holds all of `rods`.
 fn ball(rods: &[[f32; 12]]) -> [f32; 4] {
@@ -436,10 +491,10 @@ impl Stage {
         let blocks = buffer(48 * 64, wgpu::BufferUsages::STORAGE);
         let rods = buffer(48 * MOST_RODS as u64, wgpu::BufferUsages::STORAGE);
         let balls = buffer(16 * (MOST_RODS as u64 / 8 + 1), wgpu::BufferUsages::STORAGE);
-        let texture = |format, usage| {
+        let texture = |format, usage, shrink: u32| {
             dev.create_texture(&wgpu::TextureDescriptor {
                 label: Some("stage"),
-                size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+                size: wgpu::Extent3d { width: size.0.div_ceil(shrink), height: size.1.div_ceil(shrink), depth_or_array_layers: 1 },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
@@ -448,18 +503,21 @@ impl Stage {
                 view_formats: &[],
             })
         };
-        let hdr = texture(HDR, wgpu::TextureUsages::TEXTURE_BINDING).create_view(&Default::default());
-        let depth = texture(wgpu::TextureFormat::Depth32Float, wgpu::TextureUsages::TEXTURE_BINDING).create_view(&Default::default());
+        let hdr = texture(HDR, wgpu::TextureUsages::TEXTURE_BINDING, 1).create_view(&Default::default());
+        let storm = texture(HDR, wgpu::TextureUsages::TEXTURE_BINDING, STORM_SHRINK).create_view(&Default::default());
+        let depth = texture(wgpu::TextureFormat::Depth32Float, wgpu::TextureUsages::TEXTURE_BINDING, 1).create_view(&Default::default());
         let lin = dev.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
         let f = wgpu::ShaderStages::FRAGMENT;
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: f, ty, count: None };
         let buf = |ty| wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None };
         let read = buf(wgpu::BufferBindingType::Storage { read_only: true });
-        let scene_layout = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("stage"), entries: &[entry(0, buf(wgpu::BufferBindingType::Uniform)), entry(1, read), entry(2, read), entry(5, read)] });
+        let flat = wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false };
+        let scene_layout = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("stage"), entries: &[entry(0, buf(wgpu::BufferBindingType::Uniform)), entry(1, read), entry(2, read), entry(5, read), entry(6, flat), entry(7, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering))] });
+        let storm_layout = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("stage storm"), entries: &[entry(0, buf(wgpu::BufferBindingType::Uniform))] });
         let develop_layout = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("develop"),
             entries: &[
-                entry(3, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
+                entry(3, flat),
                 entry(4, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
             ],
         });
@@ -481,14 +539,16 @@ impl Stage {
         };
         let deep = wgpu::DepthStencilState { format: wgpu::TextureFormat::Depth32Float, depth_write_enabled: Some(true), depth_compare: Some(wgpu::CompareFunction::Always), stencil: Default::default(), bias: Default::default() };
         let scene = line("fs", &[Some(&scene_layout), Some(veil.surface_layout())], HDR, Some(deep));
+        let storm_line = line("storm_small", &[Some(&storm_layout)], HDR, None);
         let develop = line("develop", &[Some(&develop_layout)], target, None);
         let bind = |layout, all: &[(u32, wgpu::BindingResource<'_>)]| {
             let entries: Vec<_> = all.iter().map(|(b, r)| wgpu::BindGroupEntry { binding: *b, resource: r.clone() }).collect();
             dev.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries: &entries })
         };
-        let scene_group = bind(&scene_layout, &[(0, numbers.as_entire_binding()), (1, blocks.as_entire_binding()), (2, rods.as_entire_binding()), (5, balls.as_entire_binding())]);
+        let scene_group = bind(&scene_layout, &[(0, numbers.as_entire_binding()), (1, blocks.as_entire_binding()), (2, rods.as_entire_binding()), (5, balls.as_entire_binding()), (6, wgpu::BindingResource::TextureView(&storm)), (7, wgpu::BindingResource::Sampler(&lin))]);
+        let storm_group = bind(&storm_layout, &[(0, numbers.as_entire_binding())]);
         let develop_group = bind(&develop_layout, &[(3, wgpu::BindingResource::TextureView(&hdr)), (4, wgpu::BindingResource::Sampler(&lin))]);
-        Self { size, numbers, blocks, rods, balls, scene, develop, scene_group, develop_group, hdr, depth, iron: None }
+        Self { size, numbers, blocks, rods, balls, scene, develop, scene_group, develop_group, storm_line, storm_group, storm, hdr, depth, iron: None }
     }
 
     /// Hands over the mesh of the Eiffel Tower, see [`Iron::new`]. Without it the scene shows the
@@ -507,7 +567,11 @@ impl Stage {
         let stormy = s.eiffel.is_some();
         let sun_colour = if stormy { Vec3::splat(0.004) } else { Vec3::new(3.6, 3.1, 2.5) * (0.35 + s.sun.y) };
         let sky = Vec3::new(0.55, 0.72, 1.0) * 0.55;
-        let sky = if stormy { Vec3::new(0.80, 0.88, 1.0) * 0.42 } else { sky };
+        let sky = if stormy { Vec3::new(0.80, 0.88, 1.0) * 0.50 } else { sky };
+        // as a camera set to daylight would take it: a grey card out in the open comes out grey
+        let card = sun_colour * 0.7 + sky;
+        let set = Vec3::splat(card.element_sum() / 3.0) / card;
+        let (sun_colour, sky) = if stormy { (sun_colour, sky) } else { (sun_colour * set * DAY, sky * set * DAY) };
         // the same film as the flames: less contrast than the eye sees
         let film = |t: f32| crate::steel::glow(t).max(Vec3::ZERO).powf(s.look.fire_contrast * 0.75);
         let mut rods: Vec<[f32; 12]> = Vec::new();
@@ -549,10 +613,23 @@ impl Stage {
             queue.write_buffer(&self.rods, 0, bytemuck::cast_slice(&rods));
             queue.write_buffer(&self.balls, 0, bytemuck::cast_slice(&balls));
         }
-        let shot = Shot { view_proj, eye: s.eye, reversed_depth: true, sun: s.sun, sun_colour, sky, ground: Vec3::new(0.28, 0.23, 0.18) * if stormy { 0.3 } else { 1.0 }, picture };
+        // Under the storm the light comes in low from the open rim of the sky, and down from the fire
+        // in the cloud. The stage itself works that out from the cloud; the smoke gets it as a sun.
+        let (sun, sun_colour, sky) = match &s.eiffel {
+            Some(_) => (Vec3::new(-0.80, 0.22, 0.42).normalize(), Vec3::new(1.0, 0.91, 0.83) * 1.5, sky * 0.8 + Vec3::new(1.0, 0.36, 0.10) * 0.35 * Eiffel::cloud_glow(s.gas.time())),
+            None => (s.sun, sun_colour, sky),
+        };
+        let ground = Vec3::new(0.28, 0.23, 0.18) * if stormy { 0.3 } else { 1.0 };
+        let shot = Shot { view_proj, eye: s.eye, reversed_depth: true, sun, sun_colour, sky, ground, picture };
         let mut enc = dev.create_command_encoder(&Default::default());
         veil.prepare(dev, queue, &mut enc, &s.gas.volume(), &s.look, &shot, drawn);
         let attachment = |view| Some(wgpu::RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } });
+        if stormy {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("storm"), color_attachments: &[attachment(&self.storm)], ..Default::default() });
+            pass.set_pipeline(&self.storm_line);
+            pass.set_bind_group(0, &self.storm_group, &[]);
+            pass.draw(0..3, 0..1);
+        }
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("stage"),
@@ -570,6 +647,8 @@ impl Stage {
             iron.paint(queue, &mut enc, drawn.surface(), &joints, &levels, &self.hdr, &self.depth);
         }
         veil.draw(dev, &mut enc, &[drawn], &self.depth, &self.hdr);
+        let sight = Sight { view_proj, eye: s.eye, pixel: numbers.size[2], sun, sun_colour, sky, ground };
+        s.flakes.draw(dev, queue, &mut enc, &s.gas, &s.look, &sight, &self.depth, &self.hdr);
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("develop"), color_attachments: &[attachment(out)], ..Default::default() });
             pass.set_pipeline(&self.develop);
