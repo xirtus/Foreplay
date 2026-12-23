@@ -2113,7 +2113,7 @@ dependencies = [
  "foreplay-hometown",
  "foreplay-polyamour",
  "image",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=b2a2a9a)",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=bb158c7)",
  "serde",
 ]
 
@@ -2321,6 +2321,7 @@ dependencies = [
  "foil-core",
  "foreplay-core",
  "foreplay-ir",
+ "foreplay-people",
  "foreplay-persona",
  "gltf",
  "rayon",
@@ -2615,6 +2616,7 @@ dependencies = [
  "foreplay-iguazu",
  "foreplay-tessera-scatter",
  "naga",
+ "wgpu",
 ]
 
 [[package]]
@@ -3581,6 +3583,14 @@ dependencies = [
 name = "matsynth"
 version = "0.1.0"
 source = "git+https://github.com/xirtus/Matsynth?rev=b2a2a9a#b2a2a9aa176b3aae912707e0d222b3fd107bd945"
+dependencies = [
+ "image",
+]
+
+[[package]]
+name = "matsynth"
+version = "0.1.0"
+source = "git+https://github.com/xirtus/Matsynth?rev=bb158c7#bb158c7c736028873dd4eb83db3e93cfe7e6bdf5"
 dependencies = [
  "image",
 ]

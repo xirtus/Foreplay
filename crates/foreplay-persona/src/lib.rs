@@ -40,6 +40,7 @@ pub mod face_detail;
 pub mod face_sculpt;
 pub mod face_range;
 pub mod lid_shape;
+pub mod lip_seal;
 pub mod face_space;
 pub mod ecs_components;
 pub mod face_library;
