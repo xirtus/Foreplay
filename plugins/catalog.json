@@ -1740,6 +1740,7 @@
       "crates/foreplay-persona/src/face_build.rs",
       "crates/foreplay-persona/src/face_tissue.rs",
       "crates/foreplay-persona/src/face_curves.rs",
+      "crates/foreplay-persona/src/lip_seal.rs",
       "crates/foreplay-persona/src/portrait.rs",
       "crates/foreplay-showcase/src/play/people.rs",
       "crates/foreplay-showcase/src/play/hero/person.rs",

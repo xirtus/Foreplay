@@ -1157,7 +1157,8 @@ fn smooth(
                     }
                 }
             }
-            trust * (b / k).sqrt() + 0.13 * a / k + 1e-4
+            // light without the sun can average a little below nothing
+            trust * (b / k).sqrt() + 0.13 * f32::max(a, 0.0) / k + 1e-4
         });
         let mut to = vec![(Vec3::ZERO, 0.0); w * h];
         rows(&mut to, w, &|x, y| {

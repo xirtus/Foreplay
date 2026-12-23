@@ -462,8 +462,8 @@ fn earth(look: Look, p: Vec3, n: Vec3, deep: f32, px: f32) -> Shade {
     let (kind, cover, loose, sat) = match look {
         // a mown lawn is thin in places
         Look::Lawn => {
-            let thin = ((fbm(p * 0.55, 14, 4) - 0.58) / 0.14).clamp(0.0, 1.0);
-            (Earth::Loam, 1.0 - 0.65 * thin, 0.0, 0.15)
+            let thin = ((fbm(p * 0.55, 14, 4) - 0.62) / 0.14).clamp(0.0, 1.0);
+            (Earth::Loam, 1.0 - 0.45 * thin, 0.0, 0.15)
         }
         Look::Bed => (Earth::Garden, 0.0, 14.0, 0.30),
         // damper further down
