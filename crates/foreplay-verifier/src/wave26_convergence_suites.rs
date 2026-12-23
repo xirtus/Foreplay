@@ -790,6 +790,7 @@ pub fn verify_skate_v2_zero_nan_and_finite_kinematics_suite() -> VerificationRec
             revert: i == 25,
             catch_board: i % 9 == 0,
             spine_transfer: i == 30,
+            ..Default::default()
         });
     }
     let ok = check_skate_v2_zero_nan(&inputs).is_ok();
@@ -1612,6 +1613,7 @@ mod tests {
                 revert,
                 catch_board: pump,
                 spine_transfer: false,
+                ..Default::default()
             })
     }
 

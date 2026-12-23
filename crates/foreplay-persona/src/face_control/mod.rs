@@ -144,6 +144,12 @@ pub fn handles() -> impl Iterator<Item = &'static str> {
     HANDLES.iter().map(|h| h.0)
 }
 
+/// True for a point on the midline of the face, which has no twin.
+#[must_use]
+pub fn on_midline(name: &str) -> bool {
+    HANDLES.iter().any(|h| h.0 == name && h.1.x == 0.0)
+}
+
 /// Position of a handle on a face, given the mean head (cm) and the face's
 /// own vertices in the same order; `Side::Right` is the twin at -x.
 #[must_use]
@@ -269,6 +275,15 @@ impl FaceControls {
         });
     }
 
+    /// Every dragged or pinned point with its side and its move
+    /// ([`FaceControls::drag`]); a pin has not moved. Points on the midline are
+    /// given as [`Side::Left`].
+    pub fn points(&self) -> impl Iterator<Item = (&'static str, Side, [f32; 3])> + '_ {
+        self.points.iter().map(|(&(name, right), d)| {
+            (name, if right { Side::Right } else { Side::Left }, d.to_array())
+        })
+    }
+
     /// True when nothing is changed.
     #[must_use]
     pub fn is_neutral(&self) -> bool {
@@ -296,9 +311,8 @@ impl FaceControls {
         let values = self.values.iter().map(|(&n, &[l, r])| {
             (n, if sideways(n) { [-r, -l] } else { [r, l] })
         });
-        let midline = |name: &str| HANDLES.iter().any(|h| h.0 == name && h.1.x == 0.0);
         let points = self.points.iter().map(|(&(n, right), &d)| {
-            if midline(n) {
+            if on_midline(n) {
                 ((n, right), Vec3::new(-d.x, d.y, d.z))
             } else {
                 ((n, !right), d)
