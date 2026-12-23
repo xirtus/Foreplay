@@ -1,12 +1,13 @@
 //! Portraits: one animal in the light it lives in.
 //!
-//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|otter|otter-head|otter-side|otter-bare|flamingo|flamingo-head|flamingo-feet|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
+//! `cargo run --release -p foreplay-fauna --example portrait -- OUT.png [jelly|jelly-near|flower|wing|scales|microscope|macaw|macaw-head|macaw-wing|macaw-barbs|otter|otter-head|otter-side|otter-bare|flamingo|flamingo-head|flamingo-feet|hummingbird|hummingbird-head|hummingbird-wing|hummingbird-muscles|hummingbird-inside|camel|camel-head|camel-side|camel-bare] [width] [rays]`
 
 mod camel;
 mod down;
 mod flamingo;
 mod hummingbird;
 mod hummingbird_inside;
+mod jelly;
 mod macaw;
 mod otter;
 mod trace;
@@ -307,6 +308,9 @@ fn main() {
     let h = w * 3 / 4;
     if what.starts_with("camel") {
         return desert(&out, &what, (w, h), rays);
+    }
+    if what.starts_with("jelly") {
+        return deep(&out, &what, (w, h), rays);
     }
     if what.starts_with("otter") {
         return kelp(&out, &what, (w, h), rays);
@@ -830,4 +834,37 @@ fn kelp(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());
     save(out, &pic, w, 0.62);
+}
+
+fn deep(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
+    let start = std::time::Instant::now();
+    let tris = jelly::bloom(&mut Rng(3));
+    println!("{} triangles", tris.len());
+    let (from, to, view, open) = match what {
+        "jelly-near" => (vec3(0.5, -0.25, 5.2), vec3(0.04, 0.05, 0.10), 0.115, 0.020),
+        _ => (vec3(0.5, -0.25, 5.2), vec3(-0.02, -0.04, 0.0), 0.25, 0.026),
+    };
+    let sky = |d: Vec3| {
+        let up = d.y + 0.05 * (d.x * 3.0).sin();
+        let deep = vec3(0.0015, 0.013, 0.042);
+        let high = vec3(0.016, 0.170, 0.36);
+        // Shafts of sun from the surface.
+        let lean = d.x + 0.35 * d.y;
+        let shaft = 0.5 + 0.28 * (lean * 41.0).sin() + 0.22 * (lean * 97.0 + 1.0).sin();
+        let k = smooth(-0.16, 0.26, up);
+        deep.lerp(high, k * k * 0.9 + k * 0.10 * (0.6 + 0.8 * shaft))
+    };
+    let matter = |k: u16, c: &Corner, _: bool, _: f32| jelly::matter(k, c);
+    let sun = (Vec3::Y, Vec3::ONE, 0.01);
+    let scene = Scene::new(tris, &matter, &sky, &sky, sun);
+    let lens = Lens {
+        eye: to + from,
+        to,
+        view,
+        open,
+        focus: from.length() - 0.30,
+    };
+    let pic = scene.glow(&lens, (w, h), rays, 0.34);
+    println!("{:.1} s", start.elapsed().as_secs_f32());
+    save(out, &pic, w, 1.0);
 }
