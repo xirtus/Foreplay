@@ -147,6 +147,33 @@ fn a_kerb_taken_sideways_trips_the_car() {
 }
 
 #[test]
+fn hit_hard_in_the_side_a_car_leaves_the_ground() {
+    let w = TestWorld::flat();
+    let up = |drama: f32| {
+        let mut a = Vehicle::from_parts(saloon(), Vec3::ZERO, 0.0, &w);
+        let mut b = Vehicle::from_parts(saloon(), Vec3::new(-0.8, 0.0, a.spec.half_extents[2] + 1.6), std::f32::consts::FRAC_PI_2, &w);
+        for (c, kmh) in [(&mut a, 100.0), (&mut b, 40.0)] {
+            c.occupied = true;
+            c.drama = drama;
+            c.vel = c.forward() * (kmh / 3.6);
+            rolling(c);
+        }
+        let from = [a.center_of_gravity().y, b.center_of_gravity().y];
+        let mut high = 0.0f32;
+        for _ in 0..180 {
+            a.step_120hz(&VehicleInput::default(), &w);
+            b.step_120hz(&VehicleInput::default(), &w);
+            collide_cars(&mut a, &mut b);
+            high = high.max(a.center_of_gravity().y - from[0]).max(b.center_of_gravity().y - from[1]);
+        }
+        high
+    };
+    let (real, film) = (up(0.0), up(0.6));
+    println!("{real:.2} m and {film:.2} m");
+    assert!(film > 0.6 && film < 3.0 && film > real, "{real:.2} m and {film:.2} m");
+}
+
+#[test]
 fn cars_in_a_crash_touch_in_every_tick() {
     let w = TestWorld::flat();
     let mut a = Vehicle::from_parts(saloon(), Vec3::ZERO, 0.0, &w);

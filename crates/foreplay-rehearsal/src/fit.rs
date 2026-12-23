@@ -279,10 +279,22 @@ impl Habit {
     }
 }
 
-/// How the joints are named, so files made by the same tool share a habit.
-pub fn family(joints: &[String], p: &Parts) -> String {
-    let n = |j: usize| joints[j].rsplit(':').next().unwrap_or("").to_lowercase();
-    format!("{} {} {} {}", n(p.hips), n(p.sides[0].arm), n(p.sides[0].leg), n(p.sides[0].shin))
+/// How the joints are named and which way their bones run, so that files made
+/// by the same tool share a habit. Two rigs may use one set of names with
+/// other axes.
+pub fn family(take: &Take, p: &Parts) -> String {
+    let n = |j: usize| take.joints[j].rsplit(':').next().unwrap_or("").to_lowercase();
+    let f = &take.frames[0];
+    let along = |a: usize, b: usize| {
+        let d = f.rot[a].inverse() * (f.pos[b] - f.pos[a]);
+        let k = d.abs().max_position();
+        format!("{}{}", if d[k] < 0.0 { '-' } else { '+' }, ["x", "y", "z"][k])
+    };
+    let s = &p.sides;
+    let ways = [along(s[0].arm, s[0].fore), along(s[1].arm, s[1].fore), along(s[0].leg, s[0].shin), along(s[1].leg, s[1].shin), along(p.hips, p.neck[0])];
+    // Unreal's own files turn the other way round than what it exports.
+    let from = if take.file.extension().is_some_and(|x| x.eq_ignore_ascii_case("uasset")) { "unreal " } else { "" };
+    format!("{from}{} {} {} {} {}", n(p.hips), n(s[0].arm), n(s[0].leg), n(s[0].shin), ways.concat())
 }
 
 /// One move on our skeleton.

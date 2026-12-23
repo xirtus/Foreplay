@@ -12,7 +12,8 @@ use foreplay_people::{LivingSkin, Person, basis::Basis, living::SkinVertex};
 use foreplay_persona::face_detail::{RegionSample, SkinLook, fbm, skin_albedo, worley2};
 use foreplay_persona::face_space::{EyeGlobe, vertex_normals};
 use foreplay_persona::people_bridge::{PeopleFace, face_rig, people_face, hair_part, people_face_styled, people_hair_styled, people_params, scalp};
-use foreplay_persona::scalp_hair::{GrownStrand, HairOpacityMap, brow_colour, hair_under_hair, shade_hair};
+use foreplay_persona::haircut::CutPlan;
+use foreplay_persona::scalp_hair::{HairStyle, GrownStrand, HairOpacityMap, brow_colour, hair_under_hair, shade_hair};
 use foreplay_persona::skin_shading::{
     DepthMap, SkinLight, SkinPoint, aces, ambient_occlusion, encode_srgb, ggx, shade_eye, shade_skin,
 };
@@ -239,6 +240,7 @@ struct Mats<'a> {
     seed: u32,
     hair: Vec3,
     part: f32,
+    cut: Option<CutPlan>,
     ears: Vec<f32>,
 }
 
@@ -404,6 +406,11 @@ pub fn shoot_dressed(s: &Subject, shot: &Shot, garb: &[Garb]) -> Vec<u8> {
         let dense = |res: usize| 0.000_07 * 1.5 * k * res as f32 / (2.0 * half);
         [(lights[0].dir, 1024), (Vec3::new(0.15, 1.0, 0.35).normalize(), 512)].map(|(d, res)| HairOpacityMap::build(&hair, d, crown, half, res, dense(res)))
     });
+    // The same cut that `people_hair_styled` grows.
+    let cut = match params.hair {
+        HairStyle::Cut(c) => Some(c.plan().varied(s.person.recipe.seed as u32)),
+        _ => None,
+    };
     let mats = Mats {
         s,
         look: s.living.look(),
@@ -421,7 +428,8 @@ pub fn shoot_dressed(s: &Subject, shot: &Shot, garb: &[Garb]) -> Vec<u8> {
         mean: &Basis::builtin().base,
         seed: params.seed,
         hair: params.hair_colour,
-        part: hair_part(s.person),
+        part: cut.as_ref().map_or_else(|| hair_part(s.person), |c| c.part.map_or(9.0, |p| p / 3.5)),
+        cut,
         ears: scalp().ears(),
     };
     let pr: Vec<_> = fine.pos.iter().map(|&p| cam.project(p, w, h)).collect();
@@ -650,6 +658,10 @@ fn skin_pixel(m: &Mats, fine: &Fine, tris: &[[u32; 3]], hit: &Hit, cam: &Camera,
     let mut scalp = 0.0;
     if s.hair_strands > 0 {
         let (hair, hidden) = hair_under_hair(q, m.hair, m.part, m.seed, px * 100.0);
+        let (hair, hidden) = match &m.cut {
+            Some(c) => c.under(q, (hair, hidden), m.hair, m.seed, px * 100.0),
+            None => (hair, hidden),
+        };
         scalp = hidden * (1.0 - at(&|i| m.ears[i]));
         albedo = albedo.lerp(hair, scalp);
     }

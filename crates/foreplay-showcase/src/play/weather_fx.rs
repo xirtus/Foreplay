@@ -266,16 +266,15 @@ impl Alive {
             let d = car.pos.distance(a.eye);
             let driven = g.driving == Some(i);
             let ai = a.traffic.throttle_of(i);
-            let running = (driven || ai.is_some()) && !car.wrecked && !car.ride().is_some_and(|r| r.bike().pedalled());
+            let running = (driven || ai.is_some()) && !car.wrecked && car.ride().is_none_or(|r| r.bike().cylinders() > 0);
             let throttle = if driven { input.mv.y.max(0.0) } else { ai.unwrap_or(0.0) };
             let slip = car.wheels.iter().filter(|w| w.contact).map(|w| w.skid).fold(0.0, f32::max);
             let surf = car.wheels.iter().find(|w| w.contact).map_or(Surface::Asphalt, |w| w.surface);
             if (running || car.vel.length() > 1.0) && d < 160.0 {
-                let cyl = match car.archetype {
-                    // a two-wheeler hums with two at the most, but for the racer
-                    _ if car.ride().is_some() => 2,
-                    foreplay_gameplay::VehicleArchetype::VanguardMuscle => 8,
-                    foreplay_gameplay::VehicleArchetype::ApexGT => 6,
+                let cyl = match (car.ride(), car.archetype) {
+                    (Some(r), _) => r.bike().cylinders(),
+                    (_, foreplay_gameplay::VehicleArchetype::VanguardMuscle) => 8,
+                    (_, foreplay_gameplay::VehicleArchetype::ApexGT) => 6,
                     _ => 4,
                 };
                 a.audio.mix.set_engine(i as u32, EngineTelemetry { pos: car.pos, vel: car.vel, rpm: car.rpm, load: throttle, slip, speed: car.vel.length(), surface: step_surface(surf, false), cylinders: cyl, running });

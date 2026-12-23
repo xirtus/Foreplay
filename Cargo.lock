@@ -2388,6 +2388,7 @@ dependencies = [
  "foreplay-gdext",
  "foreplay-gdscript",
  "foreplay-ir",
+ "foreplay-motion",
  "foreplay-net",
  "foreplay-persona",
  "foreplay-physics",
@@ -2398,6 +2399,7 @@ dependencies = [
  "foreplay-render",
  "foreplay-rpg",
  "foreplay-script",
+ "foreplay-showcase",
  "foreplay-sim",
  "foreplay-soil",
  "foreplay-terrain",
@@ -2501,6 +2503,7 @@ dependencies = [
  "bevy_math",
  "foreplay-motion",
  "gltf",
+ "miniz_oxide 0.8.9",
  "rayon",
 ]
 

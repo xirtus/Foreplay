@@ -277,6 +277,7 @@ fn paint(f: Finish, trim: &Trim) -> Paint {
     match f {
         Finish::Paint => lacquer(trim.paint, trim.metal * 0.6),
         Finish::Second => lacquer(trim.second, 0.0),
+        Finish::Third => lacquer(trim.carpet, 0.0),
         Finish::Moulded => m(trim.second, 0.0, 0.68, 1.0),
         Finish::Cladding => m([0.072, 0.071, 0.075], 0.0, 0.68, 1.0),
         Finish::Under => m([0.03; 3], 0.0, 0.7, 0.4),
@@ -310,6 +311,10 @@ fn paint(f: Finish, trim: &Trim) -> Paint {
         Finish::Fascia => m(trim.seats, 0.0, 0.55, 0.6),
         Finish::FasciaDark => m(trim.carpet.map(|c| c * 0.55), 0.0, 0.55, 0.6),
         Finish::Titanium => m([0.46, 0.40, 0.34], 1.0, 0.30, 0.8),
+        Finish::GlowBlue => Paint { mat: mat::EMISSIVE, ..m([0.45, 1.3, 3.0], 0.0, 0.3, 1.0) },
+        Finish::GlowAmber => Paint { mat: mat::EMISSIVE, ..m([2.6, 0.9, 0.08], 0.0, 0.3, 1.0) },
+        Finish::GlowRed => Paint { mat: mat::EMISSIVE, ..m([2.5, 0.08, 0.05], 0.0, 0.3, 1.0) },
+        Finish::GlowGreen => Paint { mat: mat::EMISSIVE, ..m([0.2, 2.0, 0.45], 0.0, 0.3, 1.0) },
     }
 }
 
@@ -504,5 +509,32 @@ mod tests {
         }
         let near = s.iter().filter(|x| x.at.distance(s[0].at) < FETCH).count();
         assert!((FIRST..30).contains(&near), "{near} cars would load at the harbour");
+    }
+
+    #[test]
+    fn a_car_turning_across_traffic_is_thrown_up() {
+        let lay = crate::play::world::test_layout();
+        let world = crate::play::world::IslandWorld::new(lay);
+        let shells = ["poplin", "denim"].map(|n| Arc::new(ready((0..CARS.len()).find(|k| made(*k).name == n).expect("built"))));
+        let mut best = 0.0f32;
+        for (names, kmh) in [([0, 0], 70.0), ([0, 0], 100.0), ([1, 0], 85.0)] {
+            let mut g = Garage::new();
+            for k in names {
+                g.push(Vehicle::from_parts(shells[k].clone(), Vec3::new(0.0, 50.0, 20.0 * g.cars.len() as f32), 0.0, &world), [1.0; 4]);
+            }
+            g.clash_course(lay, &world, kmh).expect("a straight road");
+            let from = [0, 1].map(|i| g.cars[i].pos.y);
+            let mut seen = [(0.0f32, 0.0f32); 2];
+            for _ in 0..480 {
+                g.step_120hz(None, &world);
+                for i in 0..2 {
+                    let c = &g.cars[i];
+                    seen[i] = (seen[i].0.max(c.pos.y - from[i]), seen[i].1.max(c.up().y.clamp(-1.0, 1.0).acos().to_degrees()));
+                }
+            }
+            println!("{names:?} {kmh} {seen:.2?}");
+            best = best.max(seen[0].0).max(seen[1].0);
+        }
+        assert!(best > 0.6, "{best} m");
     }
 }
