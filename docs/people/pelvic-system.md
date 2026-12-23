@@ -6,7 +6,7 @@
 `AnatomySolver`, `GennyCharacter`) — no second solver. **License:** MPL-2.0.
 No reference mesh, weights, rig or code was imported (clean-room; see
 [the audit](../persona/anatomy-reference-tools.md) and
-[pelvic-anatomy.md](pelvic-anatomy.md)).
+[pelvic-anatomy.md](pelvic-anatomy.md)). Illustrated version: [pelvic-system.html](pelvic-system.html).
 
 ## What the user asked for vs what this slice is
 

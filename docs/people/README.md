@@ -21,6 +21,10 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
 ![Women](bodies-builds-women.jpg)
 ![Men](bodies-builds-men.jpg)
 
+Reference body measurements (breast/nipple-proxy, buttock, normalized outlines), aggregate ranges and the
+Vicky/Mandy fit checks: [reference-form-measurements.md](reference-form-measurements.md) — or the
+[illustrated page](reference-body-measurements.html).
+
 Every part of the face can be moved, and faces follow hormones, age and weight:
 see [face-controls.md](face-controls.md).
 
@@ -121,9 +125,10 @@ stretching/erection or labial-spread/vestibule-open test state.
 - Face muscles are a linear control layer on learned shapes; a physical face-muscle simulation is next.
 - The optional pelvic soft-tissue slice (`foreplay_anatomy::pelvic_system::with_pelvic_system`) adds
   hollow canal/urethra tets, activation-group sleeves, fibre guides and a lumen-wall skin bound to
-  those tets through the existing AnatomyAsset/bridge/solver path — first vertical slice only:
-  no distinct muscle-loft groups or external anus ring yet; the GPU gates now show a 21 % lumen contraction and external-layer introitus response (8 mm max displacement, −8.1 % aperture)
-  when the canal-wall group is activated under `GennyConfig::pelvic()`. See [pelvic-system.md](pelvic-system.md).
+  those tets through the existing AnatomyAsset/bridge/solver path — first vertical slice only: canonical proxy muscle lofts (4 bilateral pairs) and anus quadrant groups were added,
+  but no erectile bodies, no mesh-level introitus cut and no full `Person::mesh` coupling yet. Latest GPU gates: canal
+  19.17 %, anal 18.71 %, foreskin best ring 4.74 %, scrotum 4.57 %, anus quadrants 1.74 %; external-layer skin coupling
+  max 9.39 mm, introitus −11.10 %. See [pelvic-system.md](pelvic-system.md) or the [illustrated check](pelvic-system.html).
 - Pelvic anatomy is a resting external layer: no canal, hair, texture, state controls or secondary
   motion yet. Painted clothing passes its colour through (the default pelvis is painted `Bottom`), and
   there is no garment occlusion; see [pelvic-anatomy.md](pelvic-anatomy.md).

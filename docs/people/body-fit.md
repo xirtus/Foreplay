@@ -89,4 +89,4 @@ can shift the bust tape by about 2 cm.
 Worked local checks: [vicky-fit-check.md](vicky-fit-check.md) and [mandy-fit-check.md](mandy-fit-check.md).
 Both were recorded on the earlier torso-girth fit base; later master's outline-band fitter
 (`a2d1dc9b`) supersedes that measurement code, so those tables are historical evidence, not current
-fitter output.
+fitter output. Illustrated reference-body measurements and fit check: [reference-body-measurements.html](reference-body-measurements.html).

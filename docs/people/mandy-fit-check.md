@@ -3,6 +3,8 @@
 > Historical revision note: this check ran on the integrated `d320549f` base with the torso-girth
 > correction. After the later master merge, `body_fit.rs` uses the newer outline-band `Profile`
 > (`a2d1dc9b`); these exact numbers have not been recomputed on that newer fitter.
+>
+> Illustrated summary: [reference-body-measurements.html](reference-body-measurements.html#fits).
 
 A measured check of `scripts/people/fit_body.py` on the custom Mandy OBJ, on
 `codex/genny-body-shape` after fast-forwarding to

@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Genny body fidelity — what reference bodies measure</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1018;--panel:#131c29;--panel2:#192535;--line:#2b3d52;--text:#dce8f5;--muted:#93a6ba;--accent:#7bc8ff;--teal:#64d7c4;--orange:#ffb86c;--red:#ff6b7a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+main{max-width:1200px;margin:auto;padding:28px 26px 80px}
+a{color:var(--accent)}
+header{padding:30px 32px;border:1px solid var(--line);background:linear-gradient(135deg,#142033,#101824);border-radius:18px}
+.eyebrow{margin:0 0 6px;color:var(--teal);font-size:12px;letter-spacing:.14em;text-transform:uppercase;font-weight:700}
+h1{font-size:44px;line-height:1.08;margin:0 0 12px;letter-spacing:-.02em}
+.lede{max-width:960px;color:#b9cce0;margin:10px 0 16px;font-size:17px}
+.badge{display:inline-block;border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:4px 12px;margin:2px 4px 2px 0;font-size:12px;color:#b8cce0}
+nav.toc{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+nav.toc a{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:5px 11px;text-decoration:none;font-size:13px;color:var(--accent)}
+h2{font-size:28px;margin:52px 0 8px;border-top:1px solid var(--line);padding-top:28px;letter-spacing:-.01em}
+h3{font-size:18px;margin:26px 0 6px}
+p{margin:10px 0}
+.small{font-size:13px;color:var(--muted)}
+figure{margin:22px 0;background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+figure img{display:block;width:100%;height:auto}
+figcaption{padding:10px 16px 12px;color:var(--muted);font-size:13px;border-top:1px solid var(--line)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:18px 0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+.card .num{font-size:30px;font-weight:750;color:var(--accent);line-height:1.1}
+.card .sub{font-size:13px;color:var(--muted);margin-top:4px}
+.finding{border-left:3px solid var(--orange);background:var(--panel2);border-radius:0 10px 10px 0;padding:10px 16px;margin:10px 0}
+.finding b{color:#ffe2bf}
+.finding.bad{border-left-color:var(--red)}
+.finding.bad b{color:#ffd7db}
+.finding.ok{border-left-color:var(--teal)}
+.note{border-left:3px solid var(--accent);background:var(--panel2);padding:10px 16px;border-radius:0 8px 8px 0;color:#bfd3e8;margin:14px 14px 14px 0;font-size:14px}
+.warn{border-left-color:var(--orange);color:#f3d6ae}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border-bottom:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+th{color:var(--accent);font-weight:650;font-size:12.5px;letter-spacing:.02em}
+td.num,th.num{text-align:right;white-space:nowrap}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:10px;margin:14px 0}
+.scroll table{margin:0;min-width:900px}
+.scroll th,.scroll td{padding:6px 8px}
+code{background:#0e1622;border:1px solid #233247;border-radius:5px;padding:1px 5px;font-size:13px;color:#cfe6fa}
+pre{background:#0e1622;border:1px solid #233247;border-radius:10px;padding:14px 16px;overflow:auto;font-size:12.5px;line-height:1.5;color:#cfe6fa}
+details{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 16px;margin:14px 0}
+summary{cursor:pointer;color:var(--accent);font-weight:600}
+ul{margin:8px 0 8px 20px;padding:0}
+li{margin:5px 0}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:26px}
+.foot{margin-top:44px;padding-top:18px;border-top:1px solid var(--line);color:var(--muted);font-size:13px}
+@media (max-width:860px){.cols{grid-template-columns:1fr} h1{font-size:34px}}
+</style>
+</head>
+<body><main>
+
+<header>
+<p class="eyebrow">Genny · foreplay-people · body fidelity</p>
+<h1>What reference bodies measure</h1>
+<p class="lede">Per-reference and aggregate shape measurements from six local character bodies — Vicky, Mandy, Nicole and Tina (n = 4 female), James and Jason (n = 2 male): breast / nipple-proxy, buttock shape and size, and 128-band normalized front, back and side outlines — plus the Vicky and Mandy fit checks (historical) and what still cannot be fitted.</p>
+<span class="badge">Measurements only</span><span class="badge">n = 4 female · n = 2 male</span><span class="badge">Not population norms</span><span class="badge">Licence-unclear local references</span>
+<nav class="toc">
+<a href="#method">1 · Method &amp; sources</a><a href="#breast">2 · Breast / nipple-proxy</a><a href="#buttock">3 · Buttock</a><a href="#outlines">4 · Normalized outlines</a><a href="#aggregate">5 · Aggregate ranges</a><a href="#fits">6 · Vicky / Mandy fit checks</a><a href="#limits">7 · Reliability &amp; next</a>
+</nav>
+</header>
+
+<div class="cards">
+  <div class="card"><div class="num">4 + 2</div><div class="sub">references: 4 female, 2 male. Not a population sample.</div></div>
+  <div class="card"><div class="num">128</div><div class="sub">height-band outline samples per view, normalized by stature</div></div>
+  <div class="card"><div class="num">65</div><div class="sub">summary metrics per reference, plus outlines and per-side maps</div></div>
+  <div class="card"><div class="num">2</div><div class="sub">fit checks (Vicky, Mandy) — historical, earlier fitter base</div></div>
+</div>
+
+<div class="note warn"><b>Source and rights caveat.</b> The references are mixed-origin local character files (DAZ/Genesis-derived, MetaHuman-derived, SmutBase-derived); exact creator/licence is not established. They were read for local measurement only. <b>No mesh, vertex positions, weights, textures, rig, binary data or asset copy is in this repository.</b> Only numbers and original scripts are committed. Do not treat the references as licensed training or template assets; first-party Genny geometry remains the runtime asset. Do not redistribute the references.</div>
+
+<section id="method">
+<h2>1 · Method &amp; sources</h2>
+<p>Blender 5.2.0 LTS headless, <code>--background --factory-startup --disable-autoexec</code>; references opened read-only and never saved. The full protocol is in <a href="reference-form-measurements.md">reference-form-measurements.md</a> and the definitions, per-reference values and <code>null</code> flags are in <a href="reference-form-measurements.json">reference-form-measurements.json</a> (schema <code>genny.reference-form-measurements/1.0</code>). Script: <a href="../../scripts/people/measure_reference_forms.py"><code>scripts/people/measure_reference_forms.py</code></a>.</p>
+<div class="cols">
+<div>
+<ul>
+<li><b>Bodies measured</b> — 4 female (Vicki, Mandy, Nicole, Tina) and 2 male (James, Jason). Hair, clothes, teeth, eyes, accessories and helper meshes are excluded. Tina has many GLB study exports; they share one <code>body_lod0_mesh</code> (32,334 vertices) and were counted once.</li>
+<li><b>Rest pose, not pose</b> — armature/modifier effects (original pose, Subdivision, Mask, Displace, Surface Deform, geometry nodes) are disabled. Stored shape-key values are applied: the character body is <i>not</i> the generic base.</li>
+<li><b>Axes</b> — after import Z is up; anterior is the direction the toes point; ground = lowest vertex; crown = highest. Stature H = crown − ground; lengths are divided by H so outlines are comparable.</li>
+</ul>
+</div>
+<div>
+<ul>
+<li><b>Sampling</b> — exact triangle-plane intersections at 128 heights for outlines. Breast/buttock maps: dx = 0.0015 H, du = 0.002 H over |x| ≤ 0.24 H. Arm/hand and genital/groin vertex groups are excluded (triangle dropped when its most-excluded vertex has weight ≥ 0.5).</li>
+<li><b>Circumferences</b> — convex-hull perimeter of a horizontal slice (tape-tight girth proxy, like <code>BodyTape</code>/<code>BodyFit</code>). Waist = minimum perimeter in 0.55–0.68 H; hip = maximum in 0.45–0.56 H.</li>
+<li><b>No nipple or IMF crease label exists</b> in the reference body meshes: apex, fold height and slopes are geometric proxies derived from a smoothed vertical bulge map. No actual nipple geometry was measured.</li>
+</ul>
+</div>
+</div>
+</section>
+
+<section id="breast">
+<h2>2 · Breast / nipple-proxy measurements</h2>
+<p>Per lateral column the front height profile is smoothed over 9 bins (0.018 H); the highest local maximum in the peak band is the apex proxy. Cells stay in the mound while the raw surface is above <code>key_col + 0.002 H</code> (≈3.4 mm at 1.7 m) and between the two adjacent valleys. <b>Projection is a vertical bulge amplitude, not the anterior distance from a fitted chest wall.</b> Volume is the integral of that bulge (× dx × du), not water displacement or an anatomical volume. Slopes are degrees from the peak column to the edge; the fold is the rise to the under-mound valley. Inter-apex spacing is between the two bulge peaks; the cleavage gap is the narrowest gap between them and cleavage depth is how far the valley sits behind the apex height.</p>
+
+<figure><img src="figures/breast-metrics.svg" alt="Breast measurement strip charts for Vicki, Mandy, Nicole and Tina: apex height, bulge projection, base width and height, volume and area proxies, inter-apex spacing, cleavage gap and depth, upper and lower slopes, IMF-proxy height, fold below apex, volume asymmetry">
+<figcaption><b>Figure 1 — breast / nipple-proxy metrics, four female references.</b> Dots = Vicki, Mandy, Nicole, Tina; teal band = observed min–max; tick = mean. No population inference. Male breast fields are pectoral contour only (low confidence) and are not shown or usable as breast targets.</figcaption></figure>
+
+<h3>Female per-reference values</h3>
+<div class="scroll"><table>
+<tr><th>id</th><th class="num">apex h</th><th class="num">bulge proj</th><th class="num">base W</th><th class="num">base H</th><th class="num">vol. proxy cm³</th><th class="num">area proxy cm²</th><th class="num">inter-apex</th><th class="num">cleavage gap</th><th class="num">cleavage depth</th><th class="num">upper slope°</th><th class="num">lower slope°</th><th class="num">IMF-proxy h</th><th class="num">fold below apex</th><th class="num">vol. asym %</th></tr>
+<tr><td>vicki</td><td class="num">1320.7</td><td class="num">92.2</td><td class="num">105.1</td><td class="num">180.8</td><td class="num">387.9</td><td class="num">131.7</td><td class="num">236.6</td><td class="num">61.2</td><td class="num">15.4</td><td class="num">45.9</td><td class="num">42.8</td><td class="num">1228.5</td><td class="num">92.2</td><td class="num">−2.2</td></tr>
+<tr><td>mandy</td><td class="num">1323.9</td><td class="num">117.5</td><td class="num">122.6</td><td class="num">177.7</td><td class="num">538.5</td><td class="num">138.2</td><td class="num">242.6</td><td class="num">50.6</td><td class="num">39.0</td><td class="num">51.7</td><td class="num">50.8</td><td class="num">1238.6</td><td class="num">85.3</td><td class="num">+5.7</td></tr>
+<tr><td>nicole</td><td class="num">1267.8</td><td class="num">134.8</td><td class="num">127.6</td><td class="num">187.2</td><td class="num">522.5</td><td class="num">118.7</td><td class="num">237.4</td><td class="num">23.0</td><td class="num">53.1</td><td class="num">50.2</td><td class="num">60.2</td><td class="num">1192.9</td><td class="num">74.9</td><td class="num">−1.4</td></tr>
+<tr><td>tina</td><td class="num">1264.3</td><td class="num">95.8</td><td class="num">101.4</td><td class="num">158.9</td><td class="num">374.4</td><td class="num">123.9</td><td class="num">185.0</td><td class="num">2.5</td><td class="num">17.1</td><td class="num">40.3</td><td class="num">61.2</td><td class="num">1215.3</td><td class="num">49.0</td><td class="num">+1.3</td></tr>
+<tr><td><b>female mean</b></td><td class="num"><b>1294.2</b></td><td class="num"><b>110.1</b></td><td class="num"><b>114.2</b></td><td class="num"><b>176.2</b></td><td class="num"><b>455.8</b></td><td class="num"><b>128.1</b></td><td class="num"><b>225.4</b></td><td class="num"><b>34.3</b></td><td class="num"><b>31.2</b></td><td class="num"><b>47.0</b></td><td class="num"><b>53.8</b></td><td class="num"><b>1218.8</b></td><td class="num"><b>75.3</b></td><td class="num"><b>+0.9</b></td></tr>
+</table></div>
+<p class="small">All values mm unless marked. Male values exist in the JSON for completeness: they are pectoral/chest contour only, confidence <code>low</code>, and must not be used for breast fitting.</p>
+</section>
+
+<section id="buttock">
+<h2>3 · Buttock shape and size</h2>
+<p>Posterior bulge map on the back: width = widest silhouette row spanning the detected glute mounds; apex height, vertical extent, bulge projection, fold-proxy height, fold below apex, cleft depth (mean cheek apex posterior depth minus posterior midline depth at mean apex height), cleft-top proxy and lumbar-plane projection are reported. Genital-weighted triangles are excluded.</p>
+
+<figure><img src="figures/buttock-metrics.svg" alt="Buttock measurement strip charts for four female references: width, apex height, vertical extent, bulge projection, fold-proxy height, fold below apex, cleft depth, volume proxy, volume asymmetry, lumbar reference projection">
+<figcaption><b>Figure 2 — buttock measurements, four female references.</b> Dots = Vicki, Mandy, Nicole, Tina; band = min–max; tick = mean. Fold height is a geometric proxy, not a labelled crease. Male values (n=2) exist in the JSON but are not pooled.</figcaption></figure>
+
+<div class="scroll"><table>
+<tr><th>id</th><th class="num">width</th><th class="num">apex h</th><th class="num">vert. extent</th><th class="num">bulge proj</th><th class="num">lumbar ref</th><th class="num">fold-proxy h</th><th class="num">fold below apex</th><th class="num">cleft depth</th><th class="num">cleft-top h</th><th class="num">volume proxy cm³</th><th class="num">vol. asym %</th></tr>
+<tr><td>vicki</td><td class="num">395.5</td><td class="num">937.8</td><td class="num">400.6</td><td class="num">81.2</td><td class="num">52.4</td><td class="num">725.1</td><td class="num">212.7</td><td class="num">30.3</td><td class="num">1132.8</td><td class="num">1092.2</td><td class="num">0.0</td></tr>
+<tr><td>mandy</td><td class="num">434.8</td><td class="num">933.0</td><td class="num">412.3</td><td class="num">88.5</td><td class="num">63.6</td><td class="num">716.2</td><td class="num">216.8</td><td class="num">39.0</td><td class="num">1135.5</td><td class="num">1253.6</td><td class="num">−0.0</td></tr>
+<tr><td>nicole</td><td class="num">381.2</td><td class="num">900.2</td><td class="num">262.1</td><td class="num">79.0</td><td class="num">67.7</td><td class="num">808.3</td><td class="num">91.9</td><td class="num">32.0</td><td class="num">1087.4</td><td class="num">1502.4</td><td class="num">−16.0</td></tr>
+<tr><td>tina</td><td class="num">349.9</td><td class="num">904.3</td><td class="num">361.7</td><td class="num">74.6</td><td class="num">46.7</td><td class="num">708.2</td><td class="num">196.1</td><td class="num">21.7</td><td class="num">998.9</td><td class="num">1032.7</td><td class="num">+2.5</td></tr>
+<tr><td><b>female mean</b></td><td class="num"><b>390.4</b></td><td class="num"><b>918.8</b></td><td class="num"><b>359.2</b></td><td class="num"><b>80.8</b></td><td class="num"><b>57.6</b></td><td class="num"><b>739.5</b></td><td class="num"><b>179.4</b></td><td class="num"><b>30.8</b></td><td class="num"><b>1088.6</b></td><td class="num"><b>1220.2</b></td><td class="num"><b>−3.4</b></td></tr>
+</table></div>
+<p class="small">Male mean values for reference (n=2, anecdotal): width 380.6, apex height 943.6, vertical extent 225.2, projection 46.2, fold-proxy height 847.6, cleft depth 36.1, volume proxy 553.9. Different assets (1.74 m and 1.86 m); not pooled with the female sample.</p>
+</section>
+
+<section id="outlines">
+<h2>4 · Normalized front, back and side outlines</h2>
+<p>128 height bands <code>u = height above ground / stature</code>; every length is also divided by stature. Front/back is the half-width of the silhouette (arm-weighted triangles excluded), left and right separately; the back view is the mirror of the front view (<i>back left = front right</i>), so it is one silhouette. The side view gives the anterior and posterior surface extent from a coronal reference plane half-way through the waist. Solid teal = mean of the references of that sex; thin lines = each reference.</p>
+
+<figure><img src="figures/body-outlines.svg" alt="Four outline panels: female and male, front/back half-width and side profile front/back extent, 128 normalized height bands. Each reference is a thin colored line with the sex mean filled in teal.">
+<figcaption><b>Figure 3 — normalized outlines at a common scale.</b> Female panels pool Vicki, Mandy, Nicole and Tina (n=4); male panels James and Jason (n=2). The sharp shoulder/neck discontinuities are a consequence of excluding arm-weighted triangles (the arms separate from the torso), not a shape artifact. The outline arrays (five 128-element lists per reference) are in the JSON.</figcaption></figure>
+
+<details>
+<summary>Per-reference landmarks and circumferences (mm)</summary>
+<div class="scroll"><table>
+<tr><th>id</th><th class="num">height</th><th class="num">shoulder W</th><th class="num">chest circ</th><th class="num">bust circ</th><th class="num">underbust circ</th><th class="num">waist circ</th><th class="num">hip circ</th><th class="num">hip W</th><th class="num">upper thigh circ</th><th class="num">calf circ</th><th class="num">waist/hip circ</th><th class="num">crotch/H</th></tr>
+<tr><td>vicki</td><td class="num">1772.7</td><td class="num">340.6</td><td class="num">921.2</td><td class="num">923.5</td><td class="num">696.0</td><td class="num">614.9</td><td class="num">987.3</td><td class="num">366.5</td><td class="num">611.7</td><td class="num">381.0</td><td class="num">0.62</td><td class="num">0.52</td></tr>
+<tr><td>mandy</td><td class="num">1777.1</td><td class="num">340.1</td><td class="num">979.9</td><td class="num">988.7</td><td class="num">726.2</td><td class="num">642.2</td><td class="num">1088.4</td><td class="num">409.1</td><td class="num">682.6</td><td class="num">410.0</td><td class="num">0.59</td><td class="num">0.51</td></tr>
+<tr><td>nicole</td><td class="num">1701.7</td><td class="num">335.9</td><td class="num">939.7</td><td class="num">955.2</td><td class="num">703.7</td><td class="num">630.6</td><td class="num">1040.9</td><td class="num">374.9</td><td class="num">620.1</td><td class="num">343.2</td><td class="num">0.61</td><td class="num">0.49</td></tr>
+<tr><td>tina</td><td class="num">1690.3</td><td class="num">289.0</td><td class="num">734.3</td><td class="num">731.7</td><td class="num">563.5</td><td class="num">448.0</td><td class="num">906.6</td><td class="num">337.2</td><td class="num">543.0</td><td class="num">309.4</td><td class="num">0.49</td><td class="num">0.51</td></tr>
+<tr><td>james</td><td class="num">1742.0</td><td class="num">374.2</td><td class="num">823.6</td><td class="num">928.6</td><td class="num">793.3</td><td class="num">736.4</td><td class="num">910.5</td><td class="num">335.4</td><td class="num">520.3</td><td class="num">376.1</td><td class="num">0.81</td><td class="num">0.49</td></tr>
+<tr><td>jason</td><td class="num">1864.7</td><td class="num">393.4</td><td class="num">1049.2</td><td class="num">1172.2</td><td class="num">1124.0</td><td class="num">888.1</td><td class="num">1027.0</td><td class="num">366.6</td><td class="num">645.9</td><td class="num">488.9</td><td class="num">0.86</td><td class="num">0.49</td></tr>
+</table></div>
+<p class="small">Female mean height 1735.5 mm (1690.3–1777.1); male 1803.4 mm. Tina's waist/hip girth (~0.49) is extremely hourglass and low confidence — see reliability.</p>
+</details>
+</section>
+
+<section id="aggregate">
+<h2>5 · Sex-separated aggregate ranges</h2>
+<p><b>These are the sample of these references, not population norms.</b> Female n = 4 (Vicki, Mandy, Nicole, Tina); male n = 2 (James, Jason). The male ranges/medians are anecdotal. Every metric is listed below, with n, mean, median, min–max and unit, straight from the JSON.</p>
+<p class="small">Headline, female: waist/hip circumference ratio 0.578 (0.494–0.623); breast bulge projection 110.1 mm (92.2–134.8); volume proxy 455.8 cm³ (374.4–538.5); apex height 1294.2 mm; base width 114.2 mm; base height 176.2 mm; inter-apex 225.4 mm; cleavage gap 34.3 mm; cleavage depth 31.2 mm; upper slope 47.0°; lower slope 53.8°; IMF-proxy height 1218.8 mm; buttock width 390.4 mm; apex height 918.8 mm; bulge projection 80.8 mm; fold-proxy height 739.5 mm; cleft depth 30.8 mm; volume proxy 1220.2 cm³.</p>
+<details open><summary>Female aggregate (n=4) — all 65 summary metrics</summary>
+<div class="scroll"><table>
+<tr><th>metric</th><th class="num">n</th><th class="num">mean</th><th class="num">median</th><th class="num">min–max</th><th>unit</th></tr>
+<tr><td>height_mm</td><td class='num'>4</td><td class='num'>1735.5</td><td class='num'>1737.2</td><td class='num'>1690.3–1777.1</td><td>mm</td></tr>
+<tr><td>shoulder_height_mm</td><td class='num'>4</td><td class='num'>1440.5</td><td class='num'>1445.3</td><td class='num'>1392.8–1478.5</td><td>mm</td></tr>
+<tr><td>shoulder_width_mm</td><td class='num'>4</td><td class='num'>326.4</td><td class='num'>338.0</td><td class='num'>289.0–340.6</td><td>mm</td></tr>
+<tr><td>chest_circumference_mm</td><td class='num'>4</td><td class='num'>893.8</td><td class='num'>930.5</td><td class='num'>734.3–979.9</td><td>mm</td></tr>
+<tr><td>chest_level_height_mm</td><td class='num'>4</td><td class='num'>1289.4</td><td class='num'>1291.3</td><td class='num'>1255.9–1318.9</td><td>mm</td></tr>
+<tr><td>bust_circumference_mm</td><td class='num'>4</td><td class='num'>899.8</td><td class='num'>939.4</td><td class='num'>731.7–988.7</td><td>mm</td></tr>
+<tr><td>underbust_circumference_mm</td><td class='num'>4</td><td class='num'>672.4</td><td class='num'>699.9</td><td class='num'>563.5–726.2</td><td>mm</td></tr>
+<tr><td>underbust_height_mm</td><td class='num'>4</td><td class='num'>1218.8</td><td class='num'>1221.9</td><td class='num'>1192.9–1238.6</td><td>mm</td></tr>
+<tr><td>waist_height_mm</td><td class='num'>4</td><td class='num'>1140.0</td><td class='num'>1142.5</td><td class='num'>1112.9–1162.2</td><td>mm</td></tr>
+<tr><td>waist_circumference_mm</td><td class='num'>4</td><td class='num'>583.9</td><td class='num'>622.8</td><td class='num'>448.0–642.2</td><td>mm</td></tr>
+<tr><td>waist_width_mm</td><td class='num'>4</td><td class='num'>207.4</td><td class='num'>222.4</td><td class='num'>155.5–229.2</td><td>mm</td></tr>
+<tr><td>waist_depth_mm</td><td class='num'>4</td><td class='num'>159.8</td><td class='num'>166.8</td><td class='num'>128.9–177.0</td><td>mm</td></tr>
+<tr><td>hip_height_mm</td><td class='num'>4</td><td class='num'>902.6</td><td class='num'>906.8</td><td class='num'>861.1–936.0</td><td>mm</td></tr>
+<tr><td>hip_circumference_mm</td><td class='num'>4</td><td class='num'>1005.8</td><td class='num'>1014.1</td><td class='num'>906.6–1088.4</td><td>mm</td></tr>
+<tr><td>hip_width_mm</td><td class='num'>4</td><td class='num'>371.9</td><td class='num'>370.7</td><td class='num'>337.2–409.1</td><td>mm</td></tr>
+<tr><td>hip_depth_mm</td><td class='num'>4</td><td class='num'>219.2</td><td class='num'>222.6</td><td class='num'>196.7–235.1</td><td>mm</td></tr>
+<tr><td>crotch_height_mm</td><td class='num'>4</td><td class='num'>881.8</td><td class='num'>886.0</td><td class='num'>840.6–914.7</td><td>mm</td></tr>
+<tr><td>upper_thigh_circumference_mm</td><td class='num'>4</td><td class='num'>614.4</td><td class='num'>615.9</td><td class='num'>543.0–682.6</td><td>mm</td></tr>
+<tr><td>upper_thigh_height_mm</td><td class='num'>4</td><td class='num'>854.0</td><td class='num'>858.2</td><td class='num'>813.4–886.4</td><td>mm</td></tr>
+<tr><td>knee_height_mm</td><td class='num'>4</td><td class='num'>481.3</td><td class='num'>471.7</td><td class='num'>442.8–538.9</td><td>mm</td></tr>
+<tr><td>calf_circumference_mm</td><td class='num'>4</td><td class='num'>360.9</td><td class='num'>362.1</td><td class='num'>309.4–410.0</td><td>mm</td></tr>
+<tr><td>calf_height_mm</td><td class='num'>4</td><td class='num'>371.3</td><td class='num'>372.9</td><td class='num'>344.8–394.5</td><td>mm</td></tr>
+<tr><td>ankle_circumference_mm</td><td class='num'>4</td><td class='num'>185.5</td><td class='num'>190.2</td><td class='num'>166.8–194.7</td><td>mm</td></tr>
+<tr><td>ankle_height_mm</td><td class='num'>4</td><td class='num'>123.5</td><td class='num'>122.5</td><td class='num'>122.3–126.8</td><td>mm</td></tr>
+<tr><td>breast_apex_height_mm</td><td class='num'>4</td><td class='num'>1294.2</td><td class='num'>1294.2</td><td class='num'>1264.3–1323.9</td><td>mm</td></tr>
+<tr><td>breast_base_width_mm</td><td class='num'>4</td><td class='num'>114.2</td><td class='num'>113.8</td><td class='num'>101.4–127.6</td><td>mm</td></tr>
+<tr><td>breast_base_height_mm</td><td class='num'>4</td><td class='num'>176.2</td><td class='num'>179.2</td><td class='num'>158.9–187.2</td><td>mm</td></tr>
+<tr><td>breast_projection_mm</td><td class='num'>4</td><td class='num'>110.1</td><td class='num'>106.7</td><td class='num'>92.2–134.8</td><td>mm</td></tr>
+<tr><td>breast_volume_proxy_cm3</td><td class='num'>4</td><td class='num'>455.8</td><td class='num'>455.2</td><td class='num'>374.4–538.5</td><td>cm3</td></tr>
+<tr><td>breast_area_proxy_cm2</td><td class='num'>4</td><td class='num'>128.1</td><td class='num'>127.8</td><td class='num'>118.7–138.2</td><td>cm2</td></tr>
+<tr><td>inter_apex_spacing_mm</td><td class='num'>4</td><td class='num'>225.4</td><td class='num'>237.0</td><td class='num'>185.0–242.6</td><td>mm</td></tr>
+<tr><td>cleavage_gap_min_mm</td><td class='num'>4</td><td class='num'>34.3</td><td class='num'>36.8</td><td class='num'>2.5–61.2</td><td>mm</td></tr>
+<tr><td>cleavage_depth_at_apex_mm</td><td class='num'>4</td><td class='num'>31.1</td><td class='num'>28.1</td><td class='num'>15.4–53.1</td><td>mm</td></tr>
+<tr><td>breast_upper_slope_deg</td><td class='num'>4</td><td class='num'>47.0</td><td class='num'>48.0</td><td class='num'>40.3–51.7</td><td>deg</td></tr>
+<tr><td>breast_lower_slope_deg</td><td class='num'>4</td><td class='num'>53.8</td><td class='num'>55.5</td><td class='num'>42.8–61.2</td><td>deg</td></tr>
+<tr><td>inframammary_fold_height_mm</td><td class='num'>4</td><td class='num'>1218.8</td><td class='num'>1221.9</td><td class='num'>1192.9–1238.6</td><td>mm</td></tr>
+<tr><td>inframammary_fold_below_apex_mm</td><td class='num'>4</td><td class='num'>75.3</td><td class='num'>80.1</td><td class='num'>49.0–92.2</td><td>mm</td></tr>
+<tr><td>breast_projection_asymmetry_mm</td><td class='num'>4</td><td class='num'>0.2</td><td class='num'>0.2</td><td class='num'>-0.6–1.1</td><td>mm</td></tr>
+<tr><td>breast_apex_height_asymmetry_mm</td><td class='num'>4</td><td class='num'>0.9</td><td class='num'>0.0</td><td class='num'>-3.4–7.1</td><td>mm</td></tr>
+<tr><td>breast_volume_asymmetry_pct</td><td class='num'>4</td><td class='num'>0.8</td><td class='num'>-0.1</td><td class='num'>-2.2–5.7</td><td>pct</td></tr>
+<tr><td>breast_base_width_asymmetry_mm</td><td class='num'>4</td><td class='num'>-1.9</td><td class='num'>-1.4</td><td class='num'>-5.1–0.0</td><td>mm</td></tr>
+<tr><td>breast_area_asymmetry_pct</td><td class='num'>4</td><td class='num'>-0.0</td><td class='num'>-0.3</td><td class='num'>-2.5–3.0</td><td>pct</td></tr>
+<tr><td>buttock_width_mm</td><td class='num'>4</td><td class='num'>390.4</td><td class='num'>388.4</td><td class='num'>349.9–434.8</td><td>mm</td></tr>
+<tr><td>buttock_apex_height_mm</td><td class='num'>4</td><td class='num'>918.8</td><td class='num'>918.6</td><td class='num'>900.2–937.8</td><td>mm</td></tr>
+<tr><td>buttock_vertical_extent_mm</td><td class='num'>4</td><td class='num'>359.2</td><td class='num'>381.1</td><td class='num'>262.1–412.3</td><td>mm</td></tr>
+<tr><td>buttock_projection_mm</td><td class='num'>4</td><td class='num'>80.8</td><td class='num'>80.1</td><td class='num'>74.6–88.5</td><td>mm</td></tr>
+<tr><td>buttock_projection_lumbar_mm</td><td class='num'>4</td><td class='num'>57.6</td><td class='num'>58.0</td><td class='num'>46.7–67.7</td><td>mm</td></tr>
+<tr><td>gluteal_fold_height_mm</td><td class='num'>4</td><td class='num'>739.5</td><td class='num'>720.6</td><td class='num'>708.2–808.3</td><td>mm</td></tr>
+<tr><td>gluteal_fold_below_apex_mm</td><td class='num'>4</td><td class='num'>179.4</td><td class='num'>204.4</td><td class='num'>91.9–216.8</td><td>mm</td></tr>
+<tr><td>gluteal_cleft_depth_mm</td><td class='num'>4</td><td class='num'>30.8</td><td class='num'>31.1</td><td class='num'>21.7–39.0</td><td>mm</td></tr>
+<tr><td>buttock_volume_proxy_cm3</td><td class='num'>4</td><td class='num'>1220.2</td><td class='num'>1172.9</td><td class='num'>1032.7–1502.4</td><td>cm3</td></tr>
+<tr><td>buttock_area_proxy_cm2</td><td class='num'>4</td><td class='num'>356.4</td><td class='num'>361.1</td><td class='num'>322.8–380.4</td><td>cm2</td></tr>
+<tr><td>buttock_projection_asymmetry_mm</td><td class='num'>4</td><td class='num'>0.1</td><td class='num'>0.0</td><td class='num'>0.0–0.6</td><td>mm</td></tr>
+<tr><td>buttock_apex_height_asymmetry_mm</td><td class='num'>4</td><td class='num'>-3.4</td><td class='num'>0.0</td><td class='num'>-13.6–0.0</td><td>mm</td></tr>
+<tr><td>buttock_volume_asymmetry_pct</td><td class='num'>4</td><td class='num'>-3.4</td><td class='num'>0.0</td><td class='num'>-16.0–2.5</td><td>pct</td></tr>
+<tr><td>gluteal_cleft_top_height_mm</td><td class='num'>4</td><td class='num'>1088.7</td><td class='num'>1110.1</td><td class='num'>998.9–1135.5</td><td>mm</td></tr>
+<tr><td>waist_to_hip_circumference_ratio</td><td class='num'>4</td><td class='num'>0.578</td><td class='num'>0.598</td><td class='num'>0.494–0.623</td><td>ratio</td></tr>
+<tr><td>waist_to_hip_width_ratio</td><td class='num'>4</td><td class='num'>0.555</td><td class='num'>0.576</td><td class='num'>0.461–0.608</td><td>ratio</td></tr>
+<tr><td>shoulder_to_hip_width_ratio</td><td class='num'>4</td><td class='num'>0.878</td><td class='num'>0.877</td><td class='num'>0.832–0.929</td><td>ratio</td></tr>
+<tr><td>crotch_height_fraction</td><td class='num'>4</td><td class='num'>0.508</td><td class='num'>0.511</td><td class='num'>0.494–0.516</td><td>ratio</td></tr>
+<tr><td>shoulder_height_fraction</td><td class='num'>4</td><td class='num'>0.830</td><td class='num'>0.832</td><td class='num'>0.824–0.832</td><td>ratio</td></tr>
+<tr><td>waist_height_fraction</td><td class='num'>4</td><td class='num'>0.657</td><td class='num'>0.654</td><td class='num'>0.652–0.668</td><td>ratio</td></tr>
+<tr><td>hip_height_fraction</td><td class='num'>4</td><td class='num'>0.520</td><td class='num'>0.523</td><td class='num'>0.506–0.528</td><td>ratio</td></tr>
+<tr><td>breast_apex_height_fraction</td><td class='num'>4</td><td class='num'>0.746</td><td class='num'>0.745</td><td class='num'>0.745–0.748</td><td>ratio</td></tr>
+<tr><td>buttock_apex_height_fraction</td><td class='num'>4</td><td class='num'>0.529</td><td class='num'>0.529</td><td class='num'>0.525–0.535</td><td>ratio</td></tr>
+</table></div>
+</details>
+<details><summary>Male aggregate (n=2) — all 65 summary metrics (anecdotal)</summary>
+<div class="scroll"><table>
+<tr><th>metric</th><th class="num">n</th><th class="num">mean</th><th class="num">median</th><th class="num">min–max</th><th>unit</th></tr>
+<tr><td>height_mm</td><td class='num'>2</td><td class='num'>1803.3</td><td class='num'>1803.3</td><td class='num'>1742.0–1864.7</td><td>mm</td></tr>
+<tr><td>shoulder_height_mm</td><td class='num'>2</td><td class='num'>1506.2</td><td class='num'>1506.2</td><td class='num'>1445.9–1566.4</td><td>mm</td></tr>
+<tr><td>shoulder_width_mm</td><td class='num'>2</td><td class='num'>383.8</td><td class='num'>383.8</td><td class='num'>374.2–393.4</td><td>mm</td></tr>
+<tr><td>chest_circumference_mm</td><td class='num'>2</td><td class='num'>936.4</td><td class='num'>936.4</td><td class='num'>823.6–1049.2</td><td>mm</td></tr>
+<tr><td>chest_level_height_mm</td><td class='num'>2</td><td class='num'>1280.2</td><td class='num'>1280.2</td><td class='num'>1240.3–1320.2</td><td>mm</td></tr>
+<tr><td>bust_circumference_mm</td><td class='num'>2</td><td class='num'>1050.4</td><td class='num'>1050.4</td><td class='num'>928.6–1172.2</td><td>mm</td></tr>
+<tr><td>underbust_circumference_mm</td><td class='num'>2</td><td class='num'>958.6</td><td class='num'>958.6</td><td class='num'>793.3–1124.0</td><td>mm</td></tr>
+<tr><td>underbust_height_mm</td><td class='num'>2</td><td class='num'>1290.6</td><td class='num'>1290.6</td><td class='num'>1212.4–1368.8</td><td>mm</td></tr>
+<tr><td>waist_height_mm</td><td class='num'>2</td><td class='num'>1161.1</td><td class='num'>1161.1</td><td class='num'>1128.8–1193.4</td><td>mm</td></tr>
+<tr><td>waist_circumference_mm</td><td class='num'>2</td><td class='num'>812.2</td><td class='num'>812.2</td><td class='num'>736.4–888.1</td><td>mm</td></tr>
+<tr><td>waist_width_mm</td><td class='num'>2</td><td class='num'>283.4</td><td class='num'>283.4</td><td class='num'>265.4–301.4</td><td>mm</td></tr>
+<tr><td>waist_depth_mm</td><td class='num'>2</td><td class='num'>225.3</td><td class='num'>225.3</td><td class='num'>202.0–248.6</td><td>mm</td></tr>
+<tr><td>hip_height_mm</td><td class='num'>2</td><td class='num'>924.7</td><td class='num'>924.7</td><td class='num'>905.8–943.6</td><td>mm</td></tr>
+<tr><td>hip_circumference_mm</td><td class='num'>2</td><td class='num'>968.8</td><td class='num'>968.8</td><td class='num'>910.5–1027.0</td><td>mm</td></tr>
+<tr><td>hip_width_mm</td><td class='num'>2</td><td class='num'>351.0</td><td class='num'>351.0</td><td class='num'>335.4–366.6</td><td>mm</td></tr>
+<tr><td>hip_depth_mm</td><td class='num'>2</td><td class='num'>227.8</td><td class='num'>227.8</td><td class='num'>218.7–236.8</td><td>mm</td></tr>
+<tr><td>crotch_height_mm</td><td class='num'>2</td><td class='num'>883.9</td><td class='num'>883.9</td><td class='num'>846.6–921.2</td><td>mm</td></tr>
+<tr><td>upper_thigh_circumference_mm</td><td class='num'>2</td><td class='num'>583.1</td><td class='num'>583.1</td><td class='num'>520.3–645.9</td><td>mm</td></tr>
+<tr><td>upper_thigh_height_mm</td><td class='num'>2</td><td class='num'>855.0</td><td class='num'>855.0</td><td class='num'>818.7–891.3</td><td>mm</td></tr>
+<tr><td>knee_height_mm</td><td class='num'>2</td><td class='num'>481.1</td><td class='num'>481.1</td><td class='num'>451.2–510.9</td><td>mm</td></tr>
+<tr><td>calf_circumference_mm</td><td class='num'>2</td><td class='num'>432.5</td><td class='num'>432.5</td><td class='num'>376.1–488.9</td><td>mm</td></tr>
+<tr><td>calf_height_mm</td><td class='num'>2</td><td class='num'>370.1</td><td class='num'>370.1</td><td class='num'>369.2–371.0</td><td>mm</td></tr>
+<tr><td>ankle_circumference_mm</td><td class='num'>2</td><td class='num'>243.0</td><td class='num'>243.0</td><td class='num'>228.9–257.1</td><td>mm</td></tr>
+<tr><td>ankle_height_mm</td><td class='num'>2</td><td class='num'>121.7</td><td class='num'>121.7</td><td class='num'>120.2–123.1</td><td>mm</td></tr>
+<tr><td>breast_apex_height_mm</td><td class='num'>2</td><td class='num'>1358.8</td><td class='num'>1358.8</td><td class='num'>1313.5–1404.2</td><td>mm</td></tr>
+<tr><td>breast_base_width_mm</td><td class='num'>2</td><td class='num'>79.2</td><td class='num'>79.2</td><td class='num'>52.2–106.3</td><td>mm</td></tr>
+<tr><td>breast_base_height_mm</td><td class='num'>2</td><td class='num'>175.5</td><td class='num'>175.5</td><td class='num'>145.4–205.6</td><td>mm</td></tr>
+<tr><td>breast_projection_mm</td><td class='num'>2</td><td class='num'>45.6</td><td class='num'>45.6</td><td class='num'>41.9–49.4</td><td>mm</td></tr>
+<tr><td>breast_volume_proxy_cm3</td><td class='num'>2</td><td class='num'>167.4</td><td class='num'>167.4</td><td class='num'>115.1–219.7</td><td>cm3</td></tr>
+<tr><td>breast_area_proxy_cm2</td><td class='num'>2</td><td class='num'>82.3</td><td class='num'>82.3</td><td class='num'>63.2–101.5</td><td>cm2</td></tr>
+<tr><td>inter_apex_spacing_mm</td><td class='num'>2</td><td class='num'>279.3</td><td class='num'>279.3</td><td class='num'>250.9–307.7</td><td>mm</td></tr>
+<tr><td>cleavage_gap_min_mm</td><td class='num'>2</td><td class='num'>141.8</td><td class='num'>141.8</td><td class='num'>100.7–182.9</td><td>mm</td></tr>
+<tr><td>cleavage_depth_at_apex_mm</td><td class='num'>2</td><td class='num'>-30.9</td><td class='num'>-30.9</td><td class='num'>-38.5–-23.2</td><td>mm</td></tr>
+<tr><td>breast_upper_slope_deg</td><td class='num'>2</td><td class='num'>21.8</td><td class='num'>21.8</td><td class='num'>20.8–22.8</td><td>deg</td></tr>
+<tr><td>breast_lower_slope_deg</td><td class='num'>2</td><td class='num'>34.8</td><td class='num'>34.8</td><td class='num'>19.9–49.6</td><td>deg</td></tr>
+<tr><td>inframammary_fold_height_mm</td><td class='num'>2</td><td class='num'>1290.6</td><td class='num'>1290.6</td><td class='num'>1212.5–1368.7</td><td>mm</td></tr>
+<tr><td>inframammary_fold_below_apex_mm</td><td class='num'>2</td><td class='num'>68.2</td><td class='num'>68.2</td><td class='num'>35.4–101.0</td><td>mm</td></tr>
+<tr><td>breast_projection_asymmetry_mm</td><td class='num'>2</td><td class='num'>4.2</td><td class='num'>4.2</td><td class='num'>-11.2–19.7</td><td>mm</td></tr>
+<tr><td>breast_apex_height_asymmetry_mm</td><td class='num'>2</td><td class='num'>9.4</td><td class='num'>9.4</td><td class='num'>-3.5–22.3</td><td>mm</td></tr>
+<tr><td>breast_volume_asymmetry_pct</td><td class='num'>2</td><td class='num'>15.3</td><td class='num'>15.3</td><td class='num'>-58.7–89.4</td><td>pct</td></tr>
+<tr><td>breast_base_width_asymmetry_mm</td><td class='num'>2</td><td class='num'>30.1</td><td class='num'>30.1</td><td class='num'>20.9–39.2</td><td>mm</td></tr>
+<tr><td>breast_area_asymmetry_pct</td><td class='num'>2</td><td class='num'>29.4</td><td class='num'>29.4</td><td class='num'>0.3–58.5</td><td>pct</td></tr>
+<tr><td>buttock_width_mm</td><td class='num'>2</td><td class='num'>380.6</td><td class='num'>380.6</td><td class='num'>352.1–409.2</td><td>mm</td></tr>
+<tr><td>buttock_apex_height_mm</td><td class='num'>2</td><td class='num'>943.6</td><td class='num'>943.6</td><td class='num'>923.2–964.1</td><td>mm</td></tr>
+<tr><td>buttock_vertical_extent_mm</td><td class='num'>2</td><td class='num'>225.2</td><td class='num'>225.2</td><td class='num'>223.8–226.5</td><td>mm</td></tr>
+<tr><td>buttock_projection_mm</td><td class='num'>2</td><td class='num'>46.2</td><td class='num'>46.2</td><td class='num'>41.0–51.5</td><td>mm</td></tr>
+<tr><td>buttock_projection_lumbar_mm</td><td class='num'>2</td><td class='num'>18.6</td><td class='num'>18.6</td><td class='num'>18.0–19.3</td><td>mm</td></tr>
+<tr><td>gluteal_fold_height_mm</td><td class='num'>2</td><td class='num'>847.5</td><td class='num'>847.5</td><td class='num'>820.5–874.6</td><td>mm</td></tr>
+<tr><td>gluteal_fold_below_apex_mm</td><td class='num'>2</td><td class='num'>96.2</td><td class='num'>96.2</td><td class='num'>89.5–102.8</td><td>mm</td></tr>
+<tr><td>gluteal_cleft_depth_mm</td><td class='num'>2</td><td class='num'>36.1</td><td class='num'>36.1</td><td class='num'>30.1–42.1</td><td>mm</td></tr>
+<tr><td>buttock_volume_proxy_cm3</td><td class='num'>2</td><td class='num'>553.9</td><td class='num'>553.9</td><td class='num'>407.6–700.1</td><td>cm3</td></tr>
+<tr><td>buttock_area_proxy_cm2</td><td class='num'>2</td><td class='num'>209.8</td><td class='num'>209.8</td><td class='num'>180.2–239.4</td><td>cm2</td></tr>
+<tr><td>buttock_projection_asymmetry_mm</td><td class='num'>2</td><td class='num'>-0.1</td><td class='num'>-0.1</td><td class='num'>-0.1–-0.1</td><td>mm</td></tr>
+<tr><td>buttock_apex_height_asymmetry_mm</td><td class='num'>2</td><td class='num'>-1.8</td><td class='num'>-1.8</td><td class='num'>-3.5–0.0</td><td>mm</td></tr>
+<tr><td>buttock_volume_asymmetry_pct</td><td class='num'>2</td><td class='num'>-2.1</td><td class='num'>-2.1</td><td class='num'>-3.4–-0.8</td><td>pct</td></tr>
+<tr><td>gluteal_cleft_top_height_mm</td><td class='num'>2</td><td class='num'>1094.9</td><td class='num'>1094.9</td><td class='num'>998.2–1191.6</td><td>mm</td></tr>
+<tr><td>waist_to_hip_circumference_ratio</td><td class='num'>2</td><td class='num'>0.837</td><td class='num'>0.837</td><td class='num'>0.809–0.865</td><td>ratio</td></tr>
+<tr><td>waist_to_hip_width_ratio</td><td class='num'>2</td><td class='num'>0.807</td><td class='num'>0.807</td><td class='num'>0.791–0.822</td><td>ratio</td></tr>
+<tr><td>shoulder_to_hip_width_ratio</td><td class='num'>2</td><td class='num'>1.094</td><td class='num'>1.094</td><td class='num'>1.073–1.116</td><td>ratio</td></tr>
+<tr><td>crotch_height_fraction</td><td class='num'>2</td><td class='num'>0.490</td><td class='num'>0.490</td><td class='num'>0.486–0.494</td><td>ratio</td></tr>
+<tr><td>shoulder_height_fraction</td><td class='num'>2</td><td class='num'>0.835</td><td class='num'>0.835</td><td class='num'>0.830–0.840</td><td>ratio</td></tr>
+<tr><td>waist_height_fraction</td><td class='num'>2</td><td class='num'>0.644</td><td class='num'>0.644</td><td class='num'>0.640–0.648</td><td>ratio</td></tr>
+<tr><td>hip_height_fraction</td><td class='num'>2</td><td class='num'>0.513</td><td class='num'>0.513</td><td class='num'>0.506–0.520</td><td>ratio</td></tr>
+<tr><td>breast_apex_height_fraction</td><td class='num'>2</td><td class='num'>0.753</td><td class='num'>0.753</td><td class='num'>0.753–0.754</td><td>ratio</td></tr>
+<tr><td>buttock_apex_height_fraction</td><td class='num'>2</td><td class='num'>0.523</td><td class='num'>0.523</td><td class='num'>0.517–0.530</td><td>ratio</td></tr>
+</table></div>
+</details>
+</section>
+
+<section id="fits">
+<h2>6 · Vicky &amp; Mandy fit checks — historical</h2>
+<div class="note warn"><b>Historical revision warning.</b> Both fit checks ran on the integrated <code>d320549f</code> base with the torso-girth correction. After the later master merge, <code>body_fit.rs</code> uses the newer outline-band <code>Profile</code> (<code>a2d1dc9b</code>); <b>these exact numbers have not been recomputed on that newer fitter</b>. They are historical evidence for the direction of the fitter, not current fitter output. Current fitter behaviour is described in <a href="body-fit.md">body-fit.md</a>.</div>
+<p>The fitter takes our own procedural body (sex, height, 20 scan shape components and 19 <code>BodyShape</code> sliders) and solves it to the reference silhouette and tape measurements. Current limits: sliders ±4, scan components ±6; the historical checks below held sliders to ±3.0. Vicky and Mandy were run via <code>scripts/people/fit_body.py</code> with only derived numbers committed; the files and dumps live outside the repo.</p>
+
+<figure><img src="body-fit.jpg" alt="Two body fits from the current fitter: model grey, ours blue, front and side outlines overlaid; average tape difference 0.21 cm and 0.87 cm"><figcaption>Current fitter examples (from <a href="body-fit.md">body-fit.md</a>): an A-pose woman not made with our sliders, 0.21 cm average tape difference; a T-pose man, 0.87 cm. These are synthetic own-body fits, <b>not</b> Vicky/Mandy and not the historical tables below.</figcaption></figure>
+
+<h3>Vicky — fit check (historical)</h3>
+<p><b>Verdict: "not accurate as an anatomical match; a usable, measured silhouette fit."</b> The torso-girth corrected probe scores the old (master) fit 3.04 cm and this branch's fit 2.33 cm; independent silhouette comparison agrees the new fit is closer.</p>
+<div class="scroll"><table>
+<tr><th>independent check (2 mm raster)</th><th class="num">master fit</th><th class="num">this branch</th><th class="num">reference</th></tr>
+<tr><td>front silhouette IoU</td><td class="num">0.790</td><td class="num"><b>0.817</b></td><td class="num">1</td></tr>
+<tr><td>side silhouette IoU</td><td class="num">0.834</td><td class="num">0.833</td><td class="num">1</td></tr>
+<tr><td>front mean contour distance, cm</td><td class="num">1.57 / 1.49</td><td class="num"><b>1.47 / 1.26</b></td><td class="num">0</td></tr>
+<tr><td>side mean contour distance, cm</td><td class="num">1.28 / 1.28</td><td class="num">1.29 / 1.28</td><td class="num">0</td></tr>
+<tr><td>volume, cm³</td><td class="num">57,577</td><td class="num"><b>57,363</b></td><td class="num">56,763</td></tr>
+<tr><td>surface area, cm²</td><td class="num">16,946</td><td class="num">16,457</td><td class="num">17,229</td></tr>
+<tr><td>left–right bounds, cm</td><td class="num">±66.18</td><td class="num"><b>±64.01</b></td><td class="num">±61.59</td></tr>
+<tr><td>height, cm</td><td class="num">176.10</td><td class="num">176.11</td><td class="num">177.27</td></tr>
+<tr><td>front–back bounds, cm</td><td class="num">−14.87 .. 14.59</td><td class="num">−14.88 .. 14.68</td><td class="num">−14.46 .. 10.85</td></tr>
+</table></div>
+<p class="small">This branch's fit: sex 0.184, height 1.773 m, mass 58.7 kg, body fat 0.25. Master: sex 0.183, height 1.773 m, mass 57.6 kg. Named tapes still a few cm out: hips +4.1 cm, chest/bust +2.1 cm, bust depth −2.1 cm, seat depth +1.9 cm, calf −1.5 cm. Three sliders at the ±3.0 limit. Full details: <a href="vicky-fit-check.md">vicky-fit-check.md</a>, preset <a href="presets/vicky.fpbody">presets/vicky.fpbody</a>.</p>
+
+<h3>Mandy — fit check (historical)</h3>
+<p><b>Verdict: "Not accurate enough to call an exact match; about as close as the Vicky fit."</b> Corrected-measure tape error 2.33 cm overall, chest/breast band 2.14 cm; front silhouette IoU 0.834, side 0.839. Named tapes still several cm out: hips +5.3 cm, chest/bust +4.9 cm, seat depth +3.0 cm, bust depth −1.1 cm. <code>shoulder_width</code> is pinned at −3.00 SD; everything else is inside the limit.</p>
+<div class="cols">
+<div><div class="scroll"><table>
+<tr><th>region (Mandy, corrected probe)</th><th class="num">mean abs err, cm</th><th class="num">worst slice</th></tr>
+<tr><td>lower legs</td><td class="num">1.21</td><td class="num">3.92</td></tr>
+<tr><td>thighs</td><td class="num">1.29</td><td class="num">5.52</td></tr>
+<tr><td>hips/buttocks</td><td class="num">1.55</td><td class="num">10.25</td></tr>
+<tr><td>waist/belly</td><td class="num">1.22</td><td class="num">2.70</td></tr>
+<tr><td>chest/breasts</td><td class="num">2.14</td><td class="num">17.98</td></tr>
+<tr><td>shoulders/neck</td><td class="num">1.37</td><td class="num">4.03</td></tr>
+<tr><td><b>overall RMS</b></td><td class="num"><b>2.33</b></td><td class="num">—</td></tr>
+</table></div></div>
+<div><div class="scroll"><table>
+<tr><th>Mandy named tape, cm</th><th class="num">ref</th><th class="num">ours</th><th class="num">diff</th></tr>
+<tr><td>height</td><td class="num">177.7</td><td class="num">176.6</td><td class="num">−1.1</td></tr>
+<tr><td>chest / bust</td><td class="num">74.3</td><td class="num">79.2</td><td class="num">+4.9</td></tr>
+<tr><td>waist</td><td class="num">64.3</td><td class="num">64.0</td><td class="num">−0.3</td></tr>
+<tr><td>hips</td><td class="num">110.7</td><td class="num">116.0</td><td class="num">+5.3</td></tr>
+<tr><td>thigh</td><td class="num">60.8</td><td class="num">63.1</td><td class="num">+2.3</td></tr>
+<tr><td>calf</td><td class="num">40.9</td><td class="num">39.4</td><td class="num">−1.5</td></tr>
+<tr><td>bust depth</td><td class="num">26.0</td><td class="num">24.9</td><td class="num">−1.1</td></tr>
+<tr><td>seat depth</td><td class="num">22.7</td><td class="num">25.7</td><td class="num">+3.0</td></tr>
+</table></div></div>
+</div>
+<p class="small">Fit start 3.45 cm → 2.33 cm; sex 0.037, height 1.777 m, mass 65.9 kg, body fat 0.25; 135 bodies built in 6.7 s. Full details: <a href="mandy-fit-check.md">mandy-fit-check.md</a>, preset <a href="presets/mandy.fpbody">presets/mandy.fpbody</a>.</p>
+
+<div class="finding bad"><b>Not an exact match.</b> Both fits are still several centimetres out on named tapes (see above); front silhouette IoU is 0.82 (Vicky) / 0.83 (Mandy); the chest/bust band is the worst region. Fit tables used a 48-slice, 0.04–0.86 H band; the current outline-band <code>Profile</code> uses 64 slices from ankles to chin and has <b>not</b> been re-run on these references.</div>
+<p class="small">Also relevant: the reference-form measurements above and the fit checks use different probes. Mandy's check explicitly notes it did not use the reference-form JSON; direct comparison is still to do. Current fitter description, limits, own-body checks and gaps: <a href="body-fit.md">body-fit.md</a>.</p>
+</section>
+
+<section id="limits">
+<h2>7 · Reliability, missing data &amp; next</h2>
+<div class="finding"><b>High confidence</b> — height; torso/limb circumferences on data-driven bands; landmark heights. (Convex-hull tape proxy, exact triangle-plane intersections.)</div>
+<div class="finding"><b>Medium confidence</b> — all circumference/torso landmarks and buttock fields (data-driven search bands, geometric fold/apex definitions). Female breast fields are medium-confidence proxies: no nipple/IMF labels exist; apex/fold/slope are geometric. Volume/area are bulge integrals, not anatomical. Tina's waist/hip girth is <b>low confidence</b>: her rest shape is extremely hourglass (waist width ≈154 mm, waist/hip ≈0.49) and her GLB body has no shape keys. It appears to be the source body, not an extraction failure, but should not be a fitting goal without review.</div>
+<div class="finding bad"><b>Low / do not use for fitting</b> — male breast fields (pectoral contours); any metric that is <code>null</code>; asymmetry/one-side values without inspecting <code>breast.sides</code>/<code>buttocks.sides</code>. The male sample is two different assets; female asymmetry means (volume) are +0.85% breast (−2.2…+5.7%) and −3.4% buttock (−16.0…+2.5%).</div>
+<ul>
+<li><b>Missing / not measurable:</b> actual nipple position and size (no label or geometry), true inframammary crease (proxy from bulge valley), chest-wall-relative projection, soft-tissue deformability, posture effects and skin/bone layer. Cross-reference comparison is affected by different stored pose-corrective shape keys and by rest-shape-only skinning.</li>
+<li><b>Where it maps to Genny today:</b> master <code>BodyArea</code> has 19 sliders including <code>Bust</code>, <code>BustLift</code>, <code>Buttocks</code>, <code>ButtockLift</code>, <code>Waist</code>, <code>Hips</code>, <code>Ribcage</code>, <code>Thighs</code>, <code>Calves</code>, <code>ShoulderWidth</code>. There is no dedicated cleavage, slope, breast-base or gluteal-cleft slider yet. Use these as <b>new fitting loss terms/targets</b>; do not paste them into <code>BodyTape</code> fields (different reference points, e.g. Bust = apex vs breastbone). Re-measure Genny bodies with the same protocol before comparing. Asymmetry can become per-side offsets from <code>sides</code>.</li>
+<li><b>What not to use:</b> male breast block; Tina waist/hip as a target without review; <code>breast_projection_mm</code>/<code>buttock_projection_mm</code> as "distance from chest wall" (they are vertical bulge amplitudes); volumes as anatomical volumes; the aggregate as population norms.</li>
+<li><b>Next:</b> (a) re-run the fitter on Vicky/Mandy with the outline-band <code>Profile</code> and publish current numbers; (b) compare reference-form measurements against the fitted bodies with the same probe; (c) add the measured loss terms above to <code>BodyFit</code>; (d) only then add a bust/cleavage/shape slider if the loss residuals demand one.</li>
+</ul>
+</section>
+
+<section id="misc">
+<h2>Sources, scripts and reproduction</h2>
+<ul>
+<li><a href="reference-form-measurements.md">reference-form-measurements.md</a> — full protocol, definitions, tables and limitations; <a href="reference-form-measurements.json">reference-form-measurements.json</a> — every value plus outlines, per-side data and confidence flags.</li>
+<li><a href="../../scripts/people/measure_reference_forms.py"><code>scripts/people/measure_reference_forms.py</code></a> — the measurement script (Blender 5.2 headless for <code>.blend</code>/GLB import).</li>
+<li><a href="../../scripts/people/make_body_report_figures.py"><code>scripts/people/make_body_report_figures.py</code></a> — writes the three SVGs on this page from the JSON (stdlib only).</li>
+<li><a href="vicky-fit-check.md">vicky-fit-check.md</a> · <a href="mandy-fit-check.md">mandy-fit-check.md</a> · <a href="body-fit.md">body-fit.md</a> · presets <a href="presets/vicky.fpbody">vicky.fpbody</a>, <a href="presets/mandy.fpbody">mandy.fpbody</a>.</li>
+<li>Parent index: <a href="README.md">docs/people/README.md</a>. Face counterpart: <a href="reference-face-measurements.html">reference-face-measurements.html</a>.</li>
+</ul>
+<pre># (re)measure the references, with Blender 5.2 headless
+/Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup --disable-autoexec \
+  --python scripts/people/measure_reference_forms.py -- --root "$HOME/Projects/persona/metahuman" \
+  --out docs/people/reference-form-measurements.json
+# redraw the figures
+python3 scripts/people/make_body_report_figures.py</pre>
+</section>
+
+<p class="foot">Genny body fidelity · <a href="reference-form-measurements.md">reference-form-measurements.md</a> · <a href="reference-form-measurements.json">reference-form-measurements.json</a> · <a href="reference-face-measurements.html">face report</a> · <a href="README.md">people README</a></p>
+</main></body></html>

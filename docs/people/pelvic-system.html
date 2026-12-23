@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Genny pelvic system — anatomy and functional-system check</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1018;--panel:#131c29;--panel2:#192535;--line:#2b3d52;--text:#dce8f5;--muted:#93a6ba;--accent:#7bc8ff;--teal:#64d7c4;--orange:#ffb86c;--red:#ff6b7a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+main{max-width:1200px;margin:auto;padding:28px 26px 80px}
+a{color:var(--accent)}
+header{padding:30px 32px;border:1px solid var(--line);background:linear-gradient(135deg,#142033,#101824);border-radius:18px}
+.eyebrow{margin:0 0 6px;color:var(--teal);font-size:12px;letter-spacing:.14em;text-transform:uppercase;font-weight:700}
+h1{font-size:44px;line-height:1.08;margin:0 0 12px;letter-spacing:-.02em}
+.lede{max-width:960px;color:#b9cce0;margin:10px 0 16px;font-size:17px}
+.badge{display:inline-block;border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:4px 12px;margin:2px 4px 2px 0;font-size:12px;color:#b8cce0}
+nav.toc{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+nav.toc a{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:5px 11px;text-decoration:none;font-size:13px;color:var(--accent)}
+h2{font-size:28px;margin:52px 0 8px;border-top:1px solid var(--line);padding-top:28px;letter-spacing:-.01em}
+h3{font-size:18px;margin:26px 0 6px}
+p{margin:10px 0}
+.small{font-size:13px;color:var(--muted)}
+figure{margin:22px 0;background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+figure img{display:block;width:100%;height:auto}
+figcaption{padding:10px 16px 12px;color:var(--muted);font-size:13px;border-top:1px solid var(--line)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:12px;margin:18px 0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+.card .num{font-size:29px;font-weight:750;color:var(--accent);line-height:1.1}
+.card .sub{font-size:13px;color:var(--muted);margin-top:4px}
+.finding{border-left:3px solid var(--teal);background:var(--panel2);border-radius:0 10px 10px 0;padding:10px 16px;margin:10px 0}
+.finding b{color:#c6fff5}
+.finding.bad{border-left-color:var(--red)}
+.finding.bad b{color:#ffd7db}
+.finding.warn{border-left-color:var(--orange)}
+.finding.warn b{color:#ffe2bf}
+.note{border-left:3px solid var(--accent);background:var(--panel2);padding:10px 16px;border-radius:0 8px 8px 0;color:#bfd3e8;margin:14px 0;font-size:14px}
+.warn{border-left-color:var(--orange);color:#f3d6ae}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border-bottom:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+th{color:var(--accent);font-weight:650;font-size:12.5px;letter-spacing:.02em}
+td.num,th.num{text-align:right;white-space:nowrap}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:10px;margin:14px 0}
+.scroll table{margin:0}
+code{background:#0e1622;border:1px solid #233247;border-radius:5px;padding:1px 5px;font-size:13px;color:#cfe6fa}
+pre{background:#0e1622;border:1px solid #233247;border-radius:10px;padding:14px 16px;overflow:auto;font-size:12.5px;line-height:1.5;color:#cfe6fa}
+details{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 16px;margin:14px 0}
+summary{cursor:pointer;color:var(--accent);font-weight:600}
+ul{margin:8px 0 8px 20px;padding:0}
+li{margin:5px 0}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:26px}
+.foot{margin-top:44px;padding-top:18px;border-top:1px solid var(--line);color:var(--muted);font-size:13px}
+.proxy{border:1px dashed var(--orange);border-radius:14px;padding:2px 22px 14px;margin:24px 0;background:linear-gradient(180deg,#1a1c22,#131923)}
+.proxy h2{border-top:0;margin-top:16px}
+@media (max-width:860px){.cols{grid-template-columns:1fr} h1{font-size:34px}}
+</style>
+</head>
+<body><main>
+
+<header>
+<p class="eyebrow">Genny · foreplay-anatomy · pelvic system</p>
+<h1>The pelvic system — an anatomy and functional-system check</h1>
+<p class="lede">What the first vertical slice actually contains, what the GPU solver actually measured, and what is still a proxy or missing. Counts, named structures, canonical muscle groups, the dynamic gate table and the honest gaps, from <a href="pelvic-system.md">pelvic-system.md</a>, <a href="metahuman-reference-systems.md">metahuman-reference-systems.md</a> and <a href="pelvic-anatomy.md">pelvic-anatomy.md</a>.</p>
+<span class="badge">First vertical slice — not finished</span><span class="badge">ENGINE R&amp;D</span><span class="badge">Clean-room · MPL-2.0</span><span class="badge">Owner: foreplay-anatomy</span>
+<nav class="toc">
+<a href="#exists">1 · What exists</a><a href="#muscles">2 · Canonical muscle groups</a><a href="#gates">3 · Dynamic gates</a><a href="#skin">4 · Skin coupling</a><a href="#houdini">5 · Houdini proxy</a><a href="#gaps">6 · Honest gaps</a><a href="#evidence">7 · Evidence &amp; reproduce</a>
+</nav>
+</header>
+
+<div class="note warn"><b>Mode and scope.</b> This is a first honest vertical slice: a real data path (canonical asset → bridge → VBD solver → skin) with real geometry and real solver runs, opt-in via <code>with_pelvic_system(&amp;asset, PelvicSex::{Female, Male})</code>. The default <code>generate_anatomy()</code> asset is byte-exact unchanged (1,096 tets / 599 tet verts / 1,368 skin verts / 17 groups). It is <b>not</b> a finished full pelvic system. All anatomy is standard adult external/pelvic anatomy; no arousal content and no state controls here. No reference mesh, weight, rig, texture or code was imported — clean-room, original procedural Rust, MPL-2.0.</div>
+
+<div class="cards">
+  <div class="card"><div class="num">2,536</div><div class="sub">female tets (base 1,096) · 1,255 tet verts · 1,440 skin verts · 36 groups</div></div>
+  <div class="card"><div class="num">2,128</div><div class="sub">male tets · 1,059 tet verts · 1,400 skin verts · 38 groups</div></div>
+  <div class="card"><div class="num">19.17 %</div><div class="sub">canal ring contraction gate · pass (≥ 5 %), 60 × 1/60 s</div></div>
+  <div class="card"><div class="num">18.71 %</div><div class="sub">anal canal ring contraction gate · pass, own group</div></div>
+  <div class="card"><div class="num">9.39 mm</div><div class="sub">max skin coupling displacement · introitus −11.10 % at latest run</div></div>
+</div>
+
+<section id="exists">
+<h2>1 · What exists in the slice</h2>
+<p>Everything is appended to the existing <code>AnatomyAsset</code> arrays via <code>to_arrays()</code>/<code>from_arrays()</code>, keeping ABI v1: <code>tet_positions</code>, <code>tetrahedra</code>, <code>tet_inv_rest</code>, <code>tet_groups</code>, <code>tissue_group_names</code>, <code>fiber_points</code>, <code>fiber_directions</code>, <code>muscle_fibers</code>, and the skin arrays. Added records pass the existing semantic validator (positive tet volume, exact inverse-rest affine, barycentric skin reconstruction, unit fibre directions, contiguous fibre ranges, group-name rules).</p>
+
+<table>
+<tr><th>item</th><th></th></tr>
+<tr><td>hollow tet tube, 8 sectors × 5 stations, wall 0.004 h</td><td>vaginal canal (introitus → apex) — female only</td></tr>
+<tr><td>hollow tet tube, 6 sectors × 3 stations</td><td>urethra (bladder neck → perineum), both sexes</td></tr>
+<tr><td>hollow tet tube, 8 sectors × 4 stations, inner radius 0.0065–0.0075 h</td><td>posterior anal canal, open perineal rim — both sexes</td></tr>
+<tr><td>male shaft tet chain, 8 sectors × 7 stations</td><td>5 shaft segments + glans — 6 control groups, 288 tets / 112 verts</td></tr>
+<tr><td>lumen-wall skin (open tubes)</td><td>female 72 v / 112 tris · male 32 v / 48 tris</td></tr>
+<tr><td>hollow tet sleeve, 8 sectors × 4 stations</td><td>perineal + levator activation groups — female</td></tr>
+</table>
+
+<div class="scroll"><table>
+<tr><th>count</th><th class="num">base</th><th class="num">female</th><th class="num">male</th></tr>
+<tr><td>tets</td><td class="num">1,096</td><td class="num"><b>2,536</b></td><td class="num"><b>2,128</b></td></tr>
+<tr><td>tet verts</td><td class="num">599</td><td class="num">1,255</td><td class="num">1,059</td></tr>
+<tr><td>skin verts</td><td class="num">1,368</td><td class="num">1,440</td><td class="num">1,400</td></tr>
+<tr><td>tissue groups</td><td class="num">17</td><td class="num"><b>36</b></td><td class="num"><b>38</b></td></tr>
+<tr><td>added tets</td><td class="num">—</td><td class="num">1,440</td><td class="num">1,032</td></tr>
+<tr><td>added tet verts</td><td class="num">—</td><td class="num">656</td><td class="num">460</td></tr>
+<tr><td>added skin verts / tris</td><td class="num">—</td><td class="num">72 / 112</td><td class="num">32 / 48</td></tr>
+<tr><td>fibre guide points</td><td class="num">—</td><td class="num">416</td><td class="num">240</td></tr>
+</table></div>
+
+<h3>Named structures (solver activation groups)</h3>
+<div class="cols">
+<div>
+<p><b>Both sexes</b></p>
+<ul>
+<li><code>pelvic_urethra_wall</code>, <code>pelvic_anal_canal_wall</code></li>
+<li><code>pelvic_anus_quadrant_ant</code>, <code>…_right</code>, <code>…_post</code>, <code>…_left</code> — 3×8 ring around the anal rim, 96 tets / 48 verts, 24 circumferential fibre runs</li>
+</ul>
+<p><b>Female only</b></p>
+<ul>
+<li><code>pelvic_canal_wall</code> — hollow canal wall (8 sectors × 5 stations)</li>
+<li><code>pelvic_bulbospongiosus_l</code>/<code>_r</code>, <code>pelvic_levator_l</code>/<code>_r</code> — lower / upper sleeve sectors</li>
+<li><code>pelvic_clitoris_glans</code> (3×6 tube, 72 tets / 36 verts), <code>pelvic_clitoris_hood</code> (4×8 ring, 144 tets / 64 verts, guides)</li>
+<li><code>pelvic_labia_majora_l</code>/<code>_r</code>, <code>pelvic_labia_minora_l</code>/<code>_r</code> (2 × 4×6 sleeves each, 216 tets / 96 verts each pair)</li>
+<li><code>pelvic_vestibular_bulb_l</code>/<code>_r</code> (2 × 3×6 tubes, 144 tets / 72 verts)</li>
+</ul>
+</div>
+<div>
+<p><b>Male only</b></p>
+<ul>
+<li><code>pelvic_shaft_01</code> … <code>pelvic_shaft_05</code> — five shaft-segment volumes (8-sector × 7-station tube)</li>
+<li><code>pelvic_glans</code> — distal segment</li>
+<li><code>pelvic_foreskin</code> — 4-station × 8-sector hollow tet sleeve around the distal shaft/glans, circumferential guides</li>
+<li><code>pelvic_scrotum</code> — 4×8 ring, 144 tets / 64 verts, guides</li>
+<li><code>pelvic_testis_l</code>/<code>_r</code> — 2 × 3×6 tubes, 144 tets / 72 verts</li>
+</ul>
+<p class="small">New in the latest passes: female 792 tets / 364 verts; male 288 tets / 136 verts for these external bodies. Tet tissue groups only: <b>no skin bindings on these new external bodies yet</b> (only lumen skin and the prior external layer coupling).</p>
+</div>
+</div>
+
+<p><b>Lumen topology.</b> Canal and urethra are hollow tet walls with no caps: the lumen is the empty inside of a ring of tets, not a dimple. Inner wall radii run 0.0105 h → 0.0115 h (canal) up to 0.016 h outer. The inner wall is part of the anatomy asset's skin arrays (40 new skin verts, 64 tris, bound by unit barycentric to a new tet and one nearest-bone weight); it goes through the existing <code>GennyCharacter::read_skin</code> “skin = linear blend + tet barycentric correction” path. The canal wall has 16 boundary edges = two open rims (introitus, apex), no cap triangles. The anal canal is a second hollow tet tube with an open perineal rim and its own lumen-wall skin.</p>
+<p class="small">All radii/lengths are fractions of <code>dna.stature_m</code>; the tube centreline is anchored from the <code>pubis.L/R</code> tail midpoint (<code>y0 ≈ 0.506 h</code>, <code>z0 ≈ 0.045–0.06 h</code>; y0 − 0.031 h … y0 + 0.008 h, z0 + 0.013 h … z0 − 0.030 h). Tets are a Kuhn 6-tet split of ring cubes; orientation fixed by signed volume.</p>
+</section>
+
+<section id="muscles">
+<h2>2 · Canonical muscle groups</h2>
+<p><code>with_pelvic_system</code> now appends four canonical bilateral muscle pairs — <b>8 <code>MuscleGroup</code> rows</b> after the old 86: <code>bulbospongiosus</code>, <code>ischiocavernosus</code>, <code>levator_ani</code>, <code>transverse_perineal</code>. Each row has a closed proxy loft (4 rings × 6 sectors + 2 cap-centre anchors = 26 vertices, 48 triangles), origin/insertion <code>Attachment</code>s anchored to <code>pubic_crest</code>, <code>ischial_tuberosity</code> and <code>coccyx</code>, two <code>Pin</code>s, one centreline <code>Fiber</code> with 5 points, <code>rest_volume_m3</code>, <code>max_stress_kpa = 120</code>, <code>tendon_fraction = 0.2</code> and SUPERFICIAL/DEEP flags. The perineal landmarks are not in the landmark table, so these are <b>original proxy lofts between those anchors — not measured anatomy</b>.</p>
+<div class="scroll"><table>
+<tr><th>canonical muscle deltas (both sexes)</th><th class="num">before</th><th class="num">after</th></tr>
+<tr><td>pair names</td><td class="num">43</td><td class="num"><b>47</b></td></tr>
+<tr><td><code>MuscleGroup</code> rows</td><td class="num">86</td><td class="num"><b>94</b></td></tr>
+<tr><td>muscle vertices</td><td class="num">3,612</td><td class="num">3,820</td></tr>
+<tr><td>triangles</td><td class="num">6,800</td><td class="num">7,184</td></tr>
+<tr><td>attachments / pins / fibres</td><td class="num">—</td><td class="num">16 / 16 / 8 added</td></tr>
+</table></div>
+<div class="note warn"><b>Metadata, not yet the solver.</b> These canonical rows are for authoring/inspection; the VBD solver still activates <i>tet tissue groups</i>, not <code>MuscleGroup</code> rows. <code>pelvic_muscle_solver_activation_map(&amp;asset)</code> maps only 4 female rows to a solver-visible tet sleeve: <code>bulbospongiosus</code> L/R → <code>pelvic_bulbospongiosus_l/_r</code> and <code>levator_ani</code> L/R → <code>pelvic_levator_l/_r</code>. Male canonical rows and the other female rows are unmapped because no tet sleeve exists for them. The old guide-fibre-range hack is fixed: guide fibres (104 female / 64 male) now sit after the new canonical muscle fibres, belonging to the last new group's range; validator still passes contiguous fibre coverage.</div>
+<p>The activation-group names follow the anatomical place of the sleeve. <b>Ischiocavernosus, superficial transverse perineal, corpora cavernosa/clitoridis, corpus spongiosum, glans and vestibular bulbs are not yet modelled as passive/active tissue</b> (the last two are now tet volumes only — see below). "Bulbospongiosus / levator" naming is a sleeve location, not a distinct muscle-vertex anatomy. The existing 86 muscle loft groups are untouched.</p>
+</section>
+
+<section id="gates">
+<h2>3 · Dynamic gates — measured, 60 × 1/60 s, Apple M5 wgpu</h2>
+<p>Every gate uses <code>GennyConfig::pelvic()</code> (tether weight 0.002; default 0.01 gave only 4.7 % contraction, 0.0 was unstable/NaN), activation 1.0 on the named group(s), 1 s settle, 60 steps at 1/60 s. Tests skip cleanly if no wgpu adapter. The earlier 21.25 % canal result moved to 19.17 % when new fibre points changed nearest-fibre sampling. Current values:</p>
+
+<figure><img src="figures/pelvic-gates.svg" alt="Bar chart of the measured pelvic contraction gates: vaginal canal 19.17%, anal canal 18.71%, foreskin best ring 4.74%, scrotum mean radial 4.57%, anus quadrants 1.74%; skin coupling cards with max 9.39 mm, mean 1.895 mm, introitus ratio 0.8890 (−11.10%)">
+<figcaption><b>Figure 1 — engine gates at the last recorded run.</b> Bars are percentage contraction of the lumen ring (or mean radial). The 5 % line applies to the canal and anal canal gates only; foreskin, scrotum and anus quadrants pass their own thresholds. The skin-coupling cards are a separate measurement. Values match the Gates table in <a href="pelvic-system.md">pelvic-system.md</a>.</figcaption></figure>
+
+<div class="scroll"><table>
+<tr><th>dynamic gate</th><th>measured result (last recorded run)</th><th>threshold / verdict</th></tr>
+<tr><td>canal lumen ring</td><td><b>19.17 %</b> max contraction · ratios [0.8905, 0.8695, 0.8397, 0.8083, 0.8524]</td><td>≥ 5 % → <b>pass</b></td></tr>
+<tr><td>anal canal ring (own group)</td><td><b>18.71 %</b> max · ratios [0.8342, 0.8129, 0.8443, 0.8952]; activating only <code>pelvic_anal_canal_wall</code></td><td>≥ 5 % → <b>pass</b></td></tr>
+<tr><td>foreskin ring (own group)</td><td>mean radial −3.27 % (0.02071 → 0.02003 m); per-ring [0.9845, 0.9638, 0.9526, 0.9681] → <b>best ring −4.74 %</b></td><td>best ring &lt; 0.97 → <b>pass</b>; honestly ~4.7 %, not ≥ 5 %</td></tr>
+<tr><td>scrotum ring (own group)</td><td>mean radial 0.02091 → 0.01996 m, ratio 0.9543 → <b>−4.57 %</b></td><td>&lt; 0.96 → <b>pass</b></td></tr>
+<tr><td>anus quadrants (all four)</td><td>mean radial 0.02438 → 0.02396 m, ratio 0.9826 → <b>−1.74 %</b>; 3×8 ring, 96 tets / 48 verts, 24 guide runs</td><td>&lt; 0.99 → <b>pass</b>; small (each quadrant gets 4 hard bridge anchors — 16 of 48 verts)</td></tr>
+<tr><td>male shaft distributed bend (CPU)</td><td>control ±1 → ±57° (1 rad) total; root ring &lt; 1e-6, glans moves &gt; 1 cm, mean displacement grows monotonically along shaft, all 1,600 tet signed volumes stay positive</td><td><b>pass</b> (geometric control pose, not a simulated erection)</td></tr>
+<tr><td>skin coupling (next section)</td><td>19,481 verts; 11,507 in new tets; max 9.39 mm, mean 1.895 mm; introitus ratio 0.8890 → <b>−11.10 %</b></td><td><b>pass</b> (<code>pelvic_skin_coupling_gate</code>)</td></tr>
+</table></div>
+<p class="small">Canal and anal are the ≥ 5 % gates. Foreskin, scrotum and anus quadrant gates passed their own smaller thresholds. The anal canal gate also has circumferential guides (32 fibre runs, 64 points, both sexes). The shaft bend is a distributed rotation field θ(t) = control · 1 rad · smoothstep(t); the root stays anchored, the glans rotates rigidly with the distal angle (no independent glans twist/flip). It is a geometric control pose on the solved cage — not simulated erection, not a shape-key stack, not a solver activation; it composes after the solver before skin embedding. No new named muscles.</p>
+<p class="small">No self-intersection, NaN or blow-up observed; bounded movement only. The first canal probe had a frozen lumen because the sleeve and canal-wall tet sets shared no vertices; fix: circumferential canal-wall guides (144 guide points), activating the canal-wall group with the perineal/levator groups, and <code>tether_weight 0.002</code>. Relaxation is the inverse path and is not separately gated. <code>PelvicState</code>/surface morphs are not used and do not count. Not benchmarked yet.</p>
+</section>
+
+<section id="skin">
+<h2>4 · Visible-skin coupling — the foreplay-people external layer</h2>
+<p>Opt-in path: <code>with_pelvic_system</code> → <code>GennyCharacter::with_config(..., &amp;GennyConfig::pelvic())</code> → <code>genny.settle(1.0)</code> → <code>person.pelvic.place(&amp;person.rest_skin())</code> → <code>genny.embed_mesh(&amp;layer, 0.05)</code>. Each frame, <code>genny.read_cage()</code> and <code>genny.correction_for(&amp;genny.cage_correction(&amp;cage), &amp;emb)</code> give a per-vertex tet correction (barycentric blend, strength faded over 0.05 m) added to the layer. Because the enclosing tet cage is the same asset the character solves, the external layer follows the pelvic tissue. Defaults are unchanged: the caller replaces <code>person.anatomy</code> and uses the opt-in path; no default <code>Person</code>/<code>GennyCharacter</code> is touched.</p>
+<div class="scroll"><table>
+<tr><th>skin coupling gate (Apple M5, 60 × 1/60 s)</th><th>latest recorded value</th></tr>
+<tr><td>external <code>PelvicAnatomy</code> layer</td><td>19,481 vertices; <b>11,507 embed into new pelvic tets</b></td></tr>
+<tr><td>displacement after activation</td><td><b>max 9.39 mm, mean 1.895 mm</b></td></tr>
+<tr><td>introitus band (fixed 1,210 vertices around <code>y_pubis − 0.0205 h</code>)</td><td>mean |x| aperture ratio <b>0.8890 → −11.10 %</b></td></tr>
+<tr><td>prior run before the anus-quadrant guides</td><td>ratio 0.8916 → −10.84 % (same max 9.39 mm, mean 1.889 mm)</td></tr>
+<tr><td>earlier first coupling pass</td><td>8.04 mm max, 1.955 mm mean, ratio 0.9189 → −8.1 %</td></tr>
+<tr><td>raw max−min x-span (not a gate — outlier sensitive)</td><td>0.03218 → 0.03319 m (printed for transparency)</td></tr>
+</table></div>
+<p><b>Product API — <code>PelvicSkinCoupling</code></b> (<code>foreplay_render::anatomy::pelvic_coupling</code>, re-exported as <code>foreplay_render::anatomy::PelvicSkinCoupling</code>): <code>embed(&amp;genny, &amp;layer_rest, 0.05)</code>, then per frame <code>corrected_mesh(&amp;genny, &amp;cage, &amp;person, &amp;skin)</code>, <code>corrected_layer</code>, <code>correction</code>, <code>embedding()</code>. <code>corrected_mesh</code> calls the normal <code>person.mesh(skin)</code> and moves only the appended external pelvic layer tail by the solved tet correction and recomputes that layer's normals from its corrected triangles; the rest of the mesh is exactly the normal mesh. The gate test now exercises this API end to end (positions match <code>corrected_layer</code>, normals finite/unit, indices in range).</p>
+</section>
+
+<div class="proxy" id="houdini">
+<h2>5 · Houdini 22.0.540 Vellum look-dev probe — <em>proxy only, not an engine gate</em></h2>
+<p class="small"><b>Source:</b> external Apprentice evidence under <code>genny-anatomy-proof/houdini/pelvic-dynamics/</code> (<code>REPORT.md</code>); not in this repository and not part of the engine test suite. Houdini was not used for the engine slice above. Clean-room original Python-SOP geometry; no SideFX asset bytes imported. <b>It is a different model and a different measurement — do not add its numbers to the engine gate table.</b></p>
+<div class="cards">
+  <div class="card"><div class="num">×3.063</div><div class="sub">introitus aperture: 89.898 → 275.311 mm² under a prescribed ×1.75 horizontal dilation of the 96-point ring</div></div>
+  <div class="card"><div class="num">−39.8 %</div><div class="sub">active band-station lumen ring: 46.471 → 27.964 mm² (mean inner radius 4.248 → 3.402 mm, −19.9 %)</div></div>
+  <div class="card"><div class="num">1,248 / 4,608</div><div class="sub">proxy sleeve points / tets · 63.563 cm³ rest tissue · 76 mm long, real through-lumen</div></div>
+</div>
+<ul>
+<li><b>What is real:</b> Houdini Vellum (XPBD) dynamic simulation on tetrahedral soft tissue with pin, distance and tet constraints; 24 fps, 4 substeps, 30 iterations, 72 frames, four scenarios; numbers measured from captured point clouds, not estimated.</li>
+<li><b>What is proxy:</b> the anatomy itself (an annular sleeve standing in for introital/canal tissue), the erectile/labial detail (surface relief only), the opening (a <b>prescribed boundary condition</b>, not emergent), the active band (rest-length-shortened distance rings at rest length ×0.65, not Hill/Otis fibres), the render skin (not simulated; Point Deform), and all collision/contact (disabled). <b>Otis was not used.</b></li>
+<li><b>More measured context:</b> releasing the ring returns the aperture exactly to 89.898 mm² by frame 56; max free-tissue displacement 9.33 mm; outer band ring radius 18.172 → 16.418 mm while the pinned introitus aperture stays unchanged; gravity alone sags the rest sleeve 3.52 mm max; volume 63.563 → 62.238 cm³; combined dilation + band gives aperture 275.311 mm² and band lumen ring 37.197 mm².</li>
+<li>Why it still matters: it is a look-dev probe for soft-tissue response and lumen opening — evidence of plausibility, not a named-muscle, solver or anatomical validation of the engine slice.</li>
+</ul>
+</div>
+
+<section id="gaps">
+<h2>6 · Honest gaps — what this slice is not</h2>
+<div class="finding bad"><b>Erectile sub-groups are not modelled.</b> Corpora cavernosa, corpus spongiosum, clitoral erectile tissue / vestibular bulbs as distinct passive-active bodies: not yet. The clitoris glans/hood, labia and vestibular bulbs are tet tissue groups only (solver-visible), with <b>no skin bindings on these new external bodies yet</b>. The shaft bend is a geometric control pose, not a simulated erection. No state controls / arousal content.</div>
+<div class="finding bad"><b>No mesh-level introitus cut.</b> The external <code>foreplay-people</code> layer is coupled by per-vertex tet correction only. There is no actual hole fused in the external vulva/penis with the open lumen; the two layers are not topologically fused, and there is no external anus mesh or urethral meatus at the glans. Only the external <code>PelvicAnatomy</code> layer is embedded — <b>not the full <code>Person::mesh</code></b> (its other ~18k body skin vertices do not receive the tet correction).</div>
+<div class="finding warn"><b>Canonical muscle lofts are metadata.</b> The 4 bilaterally paired canonical <code>MuscleGroup</code> rows are proxy lofts (original placements/anchors), and only 4 female rows map to solver-visible tet sleeves. The VBD solver activates tet groups, not <code>MuscleGroup</code> rows. Ischiocavernosus, superficial transverse perineal and the erectile bodies are not modelled; several group names are sleeve locations, not distinct muscle vertices.</div>
+<div class="finding warn"><b>Gates pass their thresholds but are modest and local.</b> Canal 19.17 %, anal 18.71 % at 60 frames; foreskin best ring 4.74 %; scrotum 4.57 %; anus quadrants 1.74 % (small because each quadrant gets 4 hard bridge anchors); skin coupling introitus ratio −11.10 % at max 9.39 mm. No relaxation gate, no performance benchmark, no exact self-intersection measurement. Tests skip cleanly if there is no wgpu adapter — numbers are from an Apple M5 run.</div>
+<div class="finding warn"><b>Not a finished full system.</b> No distinct muscle-loft groups for every named muscle; no external anus ring; no hair, texture, state controls or secondary motion; no skin on the newest tet volumes; no swelling/erectile mechanics. The general <a href="pelvic-anatomy.md">PelvicAnatomy</a> resting external layer (Persons's visible layer, ~19.5k verts woman) is a separate, also-procedural layer and is not the VBD slice.</div>
+<p><b>Next work, not claimed:</b> replace sleeve-id activation groups with real <code>MuscleGroup</code>/fibre lofts (including ischiocavernosus and transverse perineal), add erectile bodies with distinct passive properties; fuse the open lumen with the external layer (topology cut), add an external anus ring and urethral meatus; embed the full <code>Person::mesh</code>; measure performance and add a GPU receipt.</p>
+</section>
+
+<section id="evidence">
+<h2>7 · Evidence, source docs &amp; reproduce</h2>
+<ul>
+<li><a href="pelvic-system.md">pelvic-system.md</a> — full counts, gate table, remaining work. <a href="pelvic-anatomy.md">pelvic-anatomy.md</a> — the separate resting external layer / read-only measurement note. <a href="metahuman-reference-systems.md">metahuman-reference-systems.md</a> — what the local Metahuman examples actually contain (read-only audit; no data imported).</li>
+<li><a href="../../crates/foreplay-anatomy/src/pelvic_system.rs"><code>crates/foreplay-anatomy/src/pelvic_system.rs</code></a> — <code>with_pelvic_system</code>, tet groups, tubes, canonical muscle lofts, activation map, shaft control. <a href="../../crates/foreplay-render/src/anatomy/pelvic_coupling.rs"><code>crates/foreplay-render/src/anatomy/pelvic_coupling.rs</code></a> — <code>PelvicSkinCoupling</code>.</li>
+<li>GPU gates: <a href="../../crates/foreplay-render/tests/pelvic_opening_gate.rs"><code>tests/pelvic_opening_gate.rs</code></a> (canal, anal, foreskin, scrotum, anus quadrants), <a href="../../crates/foreplay-render/tests/pelvic_skin_coupling_gate.rs"><code>tests/pelvic_skin_coupling_gate.rs</code></a> (external layer coupling). Probe: <a href="../../crates/foreplay-render/examples/genny_pelvic_probe.rs"><code>examples/genny_pelvic_probe.rs</code></a>.</li>
+<li><a href="../../scripts/people/make_pelvic_report_figures.py"><code>scripts/people/make_pelvic_report_figures.py</code></a> — writes <code>figures/pelvic-gates.svg</code> (numbers hard-coded from the last recorded gate table; no mesh data).</li>
+<li>Houdini look-dev: external <code>genny-anatomy-proof/houdini/pelvic-dynamics/REPORT.md</code> (Houdini 22.0.540), not in this repository. General Houdini contract: <a href="../genny/01-houdini-otis-dissection.md">docs/genny/01-houdini-otis-dissection.md</a>.</li>
+</ul>
+<pre>cargo test -q -p foreplay-anatomy --test pelvic_system
+cargo test -q -p foreplay-render --lib anatomy::tests::pelvic_slice
+cargo test -q -p foreplay-render --test pelvic_opening_gate
+cargo test -q -p foreplay-render --test pelvic_skin_coupling_gate
+cargo run --release -p foreplay-render --example genny_pelvic_probe
+python3 scripts/people/make_pelvic_report_figures.py</pre>
+<p class="small">Parent index: <a href="README.md">docs/people/README.md</a>. Face and body pages: <a href="reference-face-measurements.html">reference-face-measurements.html</a>, <a href="reference-body-measurements.html">reference-body-measurements.html</a>. Clean-room/licence: no reference data, code, rig, weights or textures were imported; no Houdini asset or dependency is in the crate.</p>
+</section>
+
+<p class="foot">Genny pelvic system · <a href="pelvic-system.md">pelvic-system.md</a> · <a href="pelvic-anatomy.md">pelvic-anatomy.md</a> · <a href="metahuman-reference-systems.md">metahuman-reference-systems.md</a> · <a href="README.md">people README</a></p>
+</main></body></html>

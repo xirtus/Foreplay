@@ -1,5 +1,7 @@
 # Adult external pelvic anatomy (`foreplay-people`)
 
+Illustrated pelvic-system check (counts, gates, gaps): [pelvic-system.html](pelvic-system.html).
+
 **Mode:** ENGINE R&D. **Owner:** `crates/foreplay-people/src/pelvic.rs`.
 **Authority:** `foreplay-people` owns the person mesh and its layers; Genny
 (`foreplay-anatomy`) owns the fitted skeleton and the pose. **License:**

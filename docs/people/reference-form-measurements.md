@@ -1,7 +1,7 @@
 # Reference-form measurements for Genny
 
 Status: measured from the user-provided local reference assets; **numbers and an original script only** in the repository.
-Schema: `genny.reference-form-measurements/1.0`. Machine-readable source: [reference-form-measurements.json](reference-form-measurements.json). The JSON holds per-reference values, definitions and validation flags for all metrics; this page is the readable summary.
+Schema: `genny.reference-form-measurements/1.0`. Machine-readable source: [reference-form-measurements.json](reference-form-measurements.json). The JSON holds per-reference values, definitions and validation flags for all metrics; this page is the readable summary. Illustrated version with charts: [reference-body-measurements.html](reference-body-measurements.html).
 
 > **Source and rights caveat.** The local references are mixed-origin character files (DAZ/Genesis-derived, MetaHuman-derived and SmutBase-derived; exact creator/licence is not established by this measurement). They are used for local measurement only. No mesh, vertex positions, weights, textures, rig, binary data, identifying file or copy of an asset is added to this repository. Do not treat these references as licensed training/template assets. First-party Genny geometry remains the runtime asset; this document records numeric targets only.
 

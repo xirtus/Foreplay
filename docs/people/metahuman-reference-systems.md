@@ -1,6 +1,6 @@
 # Metahuman example audit — functional anatomy and body systems
 
-**Date:** 2026-12-22. **Mode:** ENGINE R&D, read-only reference audit.
+**Date:** 2026-12-22. **Mode:** ENGINE R&D, read-only reference audit. Illustrated pelvic-system check: [pelvic-system.html](pelvic-system.html).
 
 The user pointed at `/Users/xmacbookm5/Projects/persona/metahuman/`:
 Halloween, Tina, Mandy, Vicki, Nicole, James, Jason and related examples
