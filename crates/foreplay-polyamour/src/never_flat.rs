@@ -40,6 +40,8 @@ fn rows(t: DMat3, at: DVec3) -> [[f32; 4]; 3] {
 fn slack(stuff: Stuff, bears: bool, thin: f64) -> f64 {
     let most: f64 = match stuff {
         Stuff::Water | Stuff::Dark | Stuff::Earth | Stuff::Leaf | Stuff::Cloth | Stuff::Rope => 0.0,
+        // one skin that was poured or spread, not set by hand piece by piece
+        Stuff::Stucco | Stuff::Plaster | Stuff::Concrete | Stuff::Mortar => 0.0,
         _ if bears => 0.0012,
         Stuff::Glass | Stuff::StainedGlass | Stuff::Steel | Stuff::PaintedSteel | Stuff::Stainless | Stuff::Aluminium | Stuff::Titanium | Stuff::Gilt => 0.0015,
         _ => 0.003,
@@ -135,6 +137,11 @@ impl BuildingModel {
                     let r = b.axes[0] * (k.x * b.half.x) + b.axes[1] * (k.y * b.half.y) + b.axes[2] * (k.z * b.half.z);
                     (*d - step - j * r).length()
                 }).fold(0.0, f64::max);
+                // a hair larger by what it misses, so that no light shows through a joint
+                for (axis, half) in b.axes.iter().zip(b.half.to_array()) {
+                    let more = *axis * (miss.min(0.0005) / half.max(0.01));
+                    j += DMat3::from_cols(more * axis.x, more * axis.y, more * axis.z);
+                }
                 let a = DMat3::IDENTITY + j;
                 (a * t, c + step + a * (at - c), miss)
             })
