@@ -57,7 +57,9 @@ fn picture(layer: i32, q: vec2f, px: f32) -> vec4f {
 }
 // Two chapel windows tell the Passion: the Mount of Olives, the fourteen Stations of the Cross and the
 // Resurrection, by `foreplay-tableau`. Each light has two pictures, read like a page, on a foot of
-// gold foils; the last layer is the panel without a picture. at: window and light from the left.
+// tracery. Layers 16 to 21 hold the medallions for the head and the foot of the lights, three to a
+// layer, no two alike; those at the foot carry the signs of the Passion. at: window and light from
+// the left.
 @group(3) @binding(PASSION_SLOT) var passion_pages: texture_2d_array<f32>;
 @group(3) @binding(PASSION_SLOT_SMOOTH) var passion_smooth: sampler;
 fn passion(q: vec2f, at: vec2i, px: f32) -> vec4f {
@@ -65,11 +67,21 @@ fn passion(q: vec2f, at: vec2i, px: f32) -> vec4f {
     let high = size.y / size.x;
     let foot = high / 3.0;
     let y = (q.y - foot) / high;
-    var layer = 16; var v = q.y / high;
-    if (y >= 0.0 && y < 2.0) { layer = at.x * 8 + at.y + select(4, 0, y >= 1.0); v = fract(y); }
-    if (y >= 2.0) { v = y - 2.0; }
+    let place = at.x * 8 + at.y;
+    var layer = place + select(4, 0, y >= 1.0); var v = fract(y); var x = q.x;
+    if (y < 0.0 || y >= 2.0) {
+        let k = place + select(4, 0, y >= 2.0);
+        layer = 16 + k / 3;
+        var up = select(q.y / foot, (y - 2.0) * 3.0, y >= 2.0);
+        if (up > 0.985) {
+            // the point over the panel: more of its ground, a free patch folded over and over
+            x = 0.17 + 0.10 * abs(1.0 - 2.0 * fract((q.x - 0.5) / 0.20));
+            up = 0.86 + 0.08 * abs(1.0 - 2.0 * fract((up - 0.985) / 0.16));
+        }
+        v = (f32(k % 3) + clamp(up, 0.002, 0.998)) / 3.0;
+    }
     let level = max(log2(max(px * size.x, 1.0)) - 0.4, 0.0);
-    return textureSampleLevel(passion_pages, passion_smooth, vec2f(q.x, v), layer, level);
+    return textureSampleLevel(passion_pages, passion_smooth, vec2f(x, v), layer, level);
 }
 // lancet `wide` m wide that is the light number `id`
 fn lancet(q: vec2f, wide: f32, id: vec3i, px: f32) -> vec4f {
@@ -139,7 +151,17 @@ fn travertine(s: ScatterSurface, o0: Look, w: vec3f, n0: vec3f, dist: f32) -> Lo
     c = mix(c, vec3f(0.385, 0.375, 0.345), smoothstep(0.70, 1.0, r) * 0.35);
     c *= 0.90 + 0.18 * vnoise(vec3f(w.x * 0.8, w.y * 7.0 + r * 30.0, w.z * 0.8));
     c *= 0.80 + 0.36 * fbm3(w * 1.1 + r * 5.0);
-    if (env.streaks[0].z < 0.5) {
+    if (s.aux > 1.5) {
+        // aged stone: the building says where dirt, damp and fresh breaks are
+        let worn = clamp(s.aux - 2.0, 0.0, 1.0); let dirt = s.uv.x; let damp = s.uv.y;
+        c = mix(c, vec3f(0.60, 0.535, 0.425), smoothstep(0.10, 0.65, worn) * 0.55);
+        let grain = 0.75 + 0.5 * fbm3(w * 14.0);
+        c = mix(c, vec3f(0.120, 0.108, 0.092), clamp(dirt * grain, 0.0, 0.86));
+        c *= mix(vec3f(1.0), vec3f(0.56, 0.58, 0.46), clamp(damp * (0.6 + 0.7 * fbm3(w * 3.0)), 0.0, 1.0));
+        // orange and grey lichen in the open
+        c = mix(c, vec3f(0.46, 0.34, 0.13), smoothstep(0.70, 0.80, fbm3(w * 5.0 + 17.0)) * (1.0 - dirt) * 0.40);
+        c *= 1.0 - 0.10 * smoothstep(0.70, 0.84, vnoise(w * 55.0)) * smoothstep(20.0, 4.0, dist);
+    } else if (env.streaks[0].z < 0.5) {
         c = mix(c, vec3f(0.27, 0.245, 0.205), smoothstep(0.46, 0.74, fbm3(w * vec3f(0.20, 0.07, 0.20) + 27.0)) * 0.42 * side);
         // rain runs
         let run = vnoise(vec3f(w.x * 2.2, w.y * 0.14, w.z * 2.2)) * 0.6 + 0.4 * vnoise(vec3f(w.x * 6.0, w.y * 0.30, w.z * 6.0));

@@ -50,6 +50,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod astride;
 pub mod basis;
 mod body_build;
 pub mod body_fit;
@@ -69,6 +70,7 @@ pub mod jiggle;
 pub mod life;
 pub mod living;
 pub mod loose;
+pub mod wardrobe;
 mod measured;
 pub mod motion;
 pub mod muscles;
@@ -96,6 +98,7 @@ pub use life::{Hormones, Life};
 pub use motion::Motion;
 pub use living::{LivingSkin, SkinControls};
 pub use loose::{LooseGarment, Piece};
+pub use wardrobe::{Cut, Dressed, Worn, measure};
 pub use vessels::{Vessel, surface_veins, vessels as limb_vessels};
 pub use muscles::{Bulge, Flex, Load, MUSCLE_GROUPS, MuscleRig, MuscleState};
 pub use inner_rig::{InnerRig, fit_stance};

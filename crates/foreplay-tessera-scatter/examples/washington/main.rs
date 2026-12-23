@@ -99,6 +99,7 @@ fn main() -> Res<()> {
     let views = [
         View { name: "capitol", cam: cam([-170.0, 45.0, 250.0], [0.0, 22.0, 0.0], 40.0, 0.0, 0.5, 3000.0), sun: ([0.0, 40.0, 0.0], 220.0), reach: 400.0, exposure: 0.48 },
         View { name: "capitol_front", cam: cam([25.0, 1.7, 112.0], [0.0, 24.0, 20.0], 56.0, 0.0, 0.5, 2000.0), sun: ([0.0, 30.0, 40.0], 150.0), reach: 260.0, exposure: 0.48 },
+        View { name: "capitol_rotunda", cam: cam([0.0, 8.4, 13.0], [0.0, 24.0, -14.0], 76.0, 0.0, 0.2, 500.0), sun: ([0.0, 30.0, 0.0], 40.0), reach: 80.0, exposure: 1.1 },
         View { name: "capitol_dome", cam: cam([30.0, 30.0, 95.0], [0.0, 55.0, 0.0], 42.0, 0.0, 0.5, 2000.0), sun: ([0.0, 50.0, 0.0], 70.0), reach: 160.0, exposure: 0.48 },
     ];
     if views.iter().any(wants) {

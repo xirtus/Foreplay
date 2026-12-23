@@ -211,8 +211,14 @@ const CLEAR_DROPS: u32 = 160_000;
 
 /// The clear falls' loose drops alone: Neptune draws the sheets they come off.
 #[must_use]
-pub fn clear_drops(device: &wgpu::Device, lips: &[GpuLipSegment]) -> FallsRenderer {
-    FallsRenderer::new(device, crate::render::HDR, crate::render::DEPTH, true, &falling_lips(lips), FallsLook { layers: 0, ..FallsLook::default() })
+pub fn clear_drops(device: &wgpu::Device, queue: &wgpu::Queue, lips: &[GpuLipSegment]) -> FallsRenderer {
+    FallsRenderer::new(device, queue, crate::render::HDR, crate::render::DEPTH, true, &falling_lips(lips), FallsLook { layers: 0, ..FallsLook::default() })
+}
+
+/// The falls whose sheets were simulated tearing apart, and the drops off them.
+#[must_use]
+pub fn threads(device: &wgpu::Device, queue: &wgpu::Queue, lips: &[GpuLipSegment]) -> FallsRenderer {
+    FallsRenderer::new(device, queue, crate::render::HDR, crate::render::DEPTH, true, &falling_lips(lips), FallsLook { layers: 2, film: true, ..FallsLook::default() })
 }
 
 /// How many of them fly.
@@ -263,7 +269,7 @@ impl TrystSpray {
             emitters.iter().filter(|e| is_mist(e)).copied().collect(),
         )?;
         let lips = falling_lips(lips);
-        let sheets = FallsRenderer::new(device, crate::render::HDR, crate::render::DEPTH, true, &lips, FallsLook::default());
+        let sheets = FallsRenderer::new(device, queue, crate::render::HDR, crate::render::DEPTH, true, &lips, FallsLook::default());
         Ok(Self { drops, mist, sheets, clock: None, depth: None, seed: 0x1234_5678, previous: None })
     }
 

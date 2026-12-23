@@ -33,7 +33,7 @@ use crate::nyc_liberty_figure::{FigureSpec, plates, robed_figure};
 use crate::us_stone::*;
 use bevy_math::{DVec2, DVec3};
 use foreplay_people::PoseSpec;
-use std::f64::consts::TAU;
+use std::f64::consts::{FRAC_PI_2, TAU};
 
 const FT: f64 = 0.3048;
 const Y: [f32; 3] = [0.0, 1.0, 0.0];
@@ -114,7 +114,8 @@ fn glass(m: &mut BuildingModel, origin: DVec3, out: DVec3, holes: &[Hole], depth
 
 /// One block of the fronts round `c`, half sizes `h`: rusticated ground storey, two rows of
 /// windows between pilasters, entablature, roof and balustrade.
-fn block(m: &mut BuildingModel, b: &mut Blocks, s: &CapitolSpec, c: DVec2, h: DVec2, ends: bool) {
+/// `rotunda`: the outer radius of the round hall about the dome's axis, left open above the crypt.
+fn block(m: &mut BuildingModel, b: &mut Blocks, s: &CapitolSpec, c: DVec2, h: DVec2, ends: bool, rotunda: Option<f64>) {
     let k = s.k();
     let f = |x: f64| x * FT * k;
     let st = s.stuff;
@@ -168,10 +169,11 @@ fn block(m: &mut BuildingModel, b: &mut Blocks, s: &CapitolSpec, c: DVec2, h: DV
     // roof inside the parapet, and dark rooms behind the windows
     let lo = c - h + outer.thick;
     let hi = c + h - outer.thick;
-    slabs(m, lo, hi, [top + ent - f(2.0), top + ent - f(1.0)], f(30.0), 0.01, Stuff::Lead);
+    let bays = ((hi - lo) / f(30.0)).round().max(DVec2::ONE);
+    slab_bays(m, lo, hi, bays, [top + ent - f(2.0), top + ent - f(1.0)], Stuff::Lead, rotunda.map(|r| (DVec2::ZERO, r)));
     // brick floors on brick piers behind the windows: the ground storey, the principal floor,
     // the attic floor and the roof deck under the lead
-    frame(m, lo, hi, &[foot, g, g + f(20.0), top + ent - f(2.0)], f(1.2), f(26.0), f(2.5), foot, Stuff::Brick, true);
+    frame(m, lo, hi, &[foot, g, g + f(20.0), top + ent - f(2.0)], f(1.2), f(26.0), f(2.5), foot, Stuff::Brick, true, rotunda.map(|r| (DVec2::ZERO, r)));
     let runs = if ends {
         vec![Run::new(rect_run(h.x - f(1.2), h.y - f(1.2), top + ent).into_iter().map(|p| p + o).collect(), true)]
     } else {
@@ -324,7 +326,7 @@ fn loggia(m: &mut BuildingModel, s: &CapitolSpec, x: [f64; 2], wall_z: f64, deep
     wall(m, &mut b, at, DVec3::Z, half, [-f(4.0), g - f(0.8)], &holes, &rust);
     glass(m, at, DVec3::Z, &holes, rust.thick * 0.55);
     // brick piers under the loggia's floor
-    frame(m, DVec2::new(x[0] - 0.6 * d, wall_z), DVec2::new(x[1] + 0.6 * d, front - rust.thick), &[-f(4.0), g - f(0.8)], 0.0, f(20.0), f(2.5), -f(4.0), Stuff::Brick, false);
+    frame(m, DVec2::new(x[0] - 0.6 * d, wall_z), DVec2::new(x[1] + 0.6 * d, front - rust.thick), &[-f(4.0), g - f(0.8)], 0.0, f(20.0), f(2.5), -f(4.0), Stuff::Brick, false, None);
     slabs(m, DVec2::new(x[0] - 0.6 * d, wall_z), DVec2::new(x[1] + 0.6 * d, z + 0.9 * d), [g - f(0.8), g], f(6.0), 0.006, st);
 }
 
@@ -427,15 +429,15 @@ pub fn capitol(s: &CapitolSpec) -> Result<BuildingModel, ClassicalError> {
 
     // ---- the fronts ----
     let centre = (DVec2::new(0.0, -f(25.0)), DVec2::new(f(176.0), f(115.0)));
-    block(&mut m, &mut b, s, centre.0, centre.1, true);
+    block(&mut m, &mut b, s, centre.0, centre.1, true, Some(f(48.0) + f(5.0)));
     let east = centre.0.y + centre.1.y;
     let (cx0, wx0) = (f(176.0), f(228.0));
     let end_deep = 2.75 * s.diameter + 1.8 * s.diameter;
     let wing_h = DVec2::new((half_l - end_deep - wx0) * 0.5, f(120.0));
     let wing_z = -f(20.0);
     for side in [-1.0, 1.0] {
-        block(&mut m, &mut b, s, DVec2::new(side * (cx0 + wx0) * 0.5, -f(30.0)), DVec2::new((wx0 - cx0) * 0.5 + f(1.0), f(48.0)), false);
-        block(&mut m, &mut b, s, DVec2::new(side * (wx0 + wing_h.x), wing_z), wing_h, true);
+        block(&mut m, &mut b, s, DVec2::new(side * (cx0 + wx0) * 0.5, -f(30.0)), DVec2::new((wx0 - cx0) * 0.5 + f(1.0), f(48.0)), false, None);
+        block(&mut m, &mut b, s, DVec2::new(side * (wx0 + wing_h.x), wing_z), wing_h, true, None);
     }
     // the East Front: the great portico, eight wide and three deep, with colonnades either side
     let pz = east;
@@ -546,6 +548,7 @@ pub fn capitol(s: &CapitolSpec) -> Result<BuildingModel, ClassicalError> {
         stuff: iron,
         ..LanternSpec::new(eye * 0.86, freedom_foot - y)
     });
+    rotunda(&mut m, s, deck, foot_y);
     // the iron post and cross plate inside the lantern that the statue is bolted to
     let mast = f(1.2);
     m.once(lathe(&[v2(0.0, y), v2(eye * 0.5, y), v2(eye * 0.5, y + f(0.8)), v2(mast, y + f(0.8)), v2(mast, freedom_foot), v2(0.0, freedom_foot)], DVec3::ZERO, 24), iron);
@@ -577,4 +580,62 @@ mod probe {
         }
         println!("{rr:?}");
     }
+}
+
+/// The Rotunda under the dome, 96 ft across: a sandstone wall from the principal floor to the
+/// roof deck with a doorway at each point of the compass, the iron inner drum above it, the inner
+/// dome with its oculus 65 ft wide and the canopy over the oculus at 180 ft, which in the real
+/// building carries Brumidi's fresco.
+fn rotunda(m: &mut BuildingModel, s: &CapitolSpec, deck: f64, drum_top: f64) {
+    let k = s.k();
+    let f = |x: f64| x * FT * k;
+    let floor = s.basement;
+    let r = [f(48.0), f(53.0)];
+    let around = 32;
+    let w = TAU / f64::from(around);
+    let door = [f(10.0), f(20.0)];
+    // sandstone in courses of 4 ft up to the deck, iron plates above as in the real inner drum
+    let spring = drum_top + f(30.0);
+    let mut y = floor;
+    let mut i = 0;
+    while y < spring - 0.01 {
+        let h = if y < deck { f(4.0).min(deck - y) } else { f(6.0).min(spring - y) };
+        let stuff = if y < deck { Stuff::Sandstone } else { s.iron };
+        let thick = if y < deck { r } else { [r[0], r[0] + f(1.5)] };
+        for j in 0..around {
+            let a = w * f64::from(j);
+            // a doorway on each axis, the stones over it laid whole as a lintel
+            let mid = (a + w * 0.5).rem_euclid(FRAC_PI_2);
+            let in_door = (mid < w * 0.5 + 1e-6 || mid > FRAC_PI_2 - w * 0.5 - 1e-6) && y < floor + door[1] - 0.01;
+            // windows round the inner drum, under the outer drum's own windows
+            let in_window = j % 2 == 0 && y >= deck + f(18.0) - 0.01 && y < deck + f(42.0) - 0.01;
+            if in_door || in_window {
+                continue;
+            }
+            ring_slab(m, DVec3::ZERO, thick, [a, a + w], [y, y + h - 0.003], 1, 0.008, stuff);
+        }
+        y += h;
+        i += 1;
+    }
+    let _ = i;
+    // the inner dome: cast-iron coffers rising to the oculus at 160 ft above the floor
+    let eye = f(32.5);
+    let top = floor + f(160.0);
+    let rise = (top - spring) / (r[0] + f(0.75)) / (1.0 - (eye / (r[0] + f(0.75))).powi(2)).sqrt();
+    let form = DomeForm::round(r[0] + f(0.75), DomeProfile::Round { rise }).with_eye(eye);
+    let ribs = RibSpec { count: 40, width: [f(1.2), f(0.8)], height: f(1.4), rolled: false, stuff: s.iron };
+    let up = shell(m, DVec3::Y * spring, &ShellSpec { ribs: Some(ribs), sheets: [2, 10], thick: f(0.4), ..ShellSpec::new(form, Cover::CastIron) });
+    let ring_y = spring + up;
+    ring_slab(m, DVec3::ZERO, [eye, eye + f(3.0)], [0.0, TAU], [ring_y - f(1.5), ring_y], 24, 0.01, s.iron);
+    // the canopy over the oculus on eight iron posts, its painted face down
+    let canopy = floor + f(180.0);
+    for j in 0..8 {
+        let a = TAU * f64::from(j) / 8.0;
+        let p = DVec3::new(a.sin(), 0.0, a.cos()) * (eye + f(1.5));
+        m.block(p + DVec3::new(-f(0.5), ring_y, -f(0.5)), p + DVec3::new(f(0.5), canopy - f(1.0), f(0.5)), 0.01, s.iron);
+    }
+    // plaster panels on an iron grid: a ring of sixteen and a round middle
+    let y = [canopy - f(1.0), canopy];
+    ring_slab(m, DVec3::ZERO, [f(9.0), eye + f(3.0)], [0.0, TAU], y, 16, 0.01, Stuff::Plaster);
+    m.once(lathe(&[v2(0.0, y[0]), v2(f(9.0) + 0.002, y[0]), v2(f(9.0) + 0.002, y[1]), v2(0.0, y[1])], DVec3::ZERO, 32), Stuff::Plaster);
 }
