@@ -41,6 +41,7 @@ pub mod market;
 pub mod mind;
 pub mod minds;
 pub mod nature;
+pub mod player;
 pub mod rng;
 pub mod story;
 pub mod street;

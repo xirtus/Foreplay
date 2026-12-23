@@ -12,7 +12,7 @@ fn main() {}
 mod live {
     use bevy_math::Vec2;
     use foreplay_eris::living::{
-        World, estate::Owner, land::PlaceKind, life::*, love::*, street::Street,
+        World, estate::Owner, land::PlaceKind, life::*, love::*, player::Do, street::Street,
     };
     use std::fmt::Write;
     use wasm_bindgen::prelude::*;
@@ -173,6 +173,50 @@ mod live {
                 })
                 .flatten()
                 .collect()
+        }
+
+        /// Somebody new in town whom the visitor plays.
+        pub fn join(&mut self, name: &str) -> u32 {
+            self.w.join(0, name, 27)
+        }
+
+        /// What the visitor's person can do now, in words. `null` for a journey.
+        pub fn choices(&self) -> String {
+            let w = &self.w;
+            let away = w.player.is_none_or(|i| w.beings[i as usize].trip.is_some());
+            if away && w.asked.is_none() {
+                return "null".into();
+            }
+            list(w.choices().into_iter().map(|d| {
+                // The people one could ask fill a list of their own.
+                let kind = match d {
+                    Do::Answer(_) => 0,
+                    Do::Talk(_) | Do::Ask(..) | Do::BreakUp => 2,
+                    Do::Act(Act::Steal | Act::Mug | Act::Burgle, _) => 3,
+                    _ => 1,
+                };
+                format!("[{kind},{}]", q(&w.choice_says(d)))
+            }))
+        }
+
+        /// Does one of them, by its words: the list may have changed since.
+        pub fn choose(&mut self, says: &str) -> bool {
+            let all = self.w.choices();
+            let d = all.into_iter().find(|&d| self.w.choice_says(d) == says);
+            d.is_some_and(|d| self.w.choose(d))
+        }
+
+        pub fn go(&mut self, place: u32) -> bool {
+            self.w.choose(Do::Go(place))
+        }
+
+        /// Where the visitor's person is, as a place, or -1 on the way.
+        pub fn place(&self) -> i32 {
+            let w = &self.w;
+            w.player.map_or(-1, |i| {
+                let b = &w.beings[i as usize];
+                if b.trip.is_some() { -1 } else { b.at as i32 }
+            })
         }
 
         /// A building: whose it is, what a week costs, and who lives or works there.

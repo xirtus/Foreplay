@@ -9,6 +9,7 @@ use crate::living::love::{Funeral, Heart, Kid};
 use crate::living::market::Market;
 use crate::living::minds::{self, GLANCE, can_glance};
 use crate::living::nature::Season;
+use crate::living::player::Asked;
 use crate::living::rng::Rng;
 use crate::living::story::{Chronicle, Event, EventId, What};
 use crate::living::street::Street;
@@ -68,6 +69,10 @@ pub struct World {
     /// Children at home, and those who have grown up.
     pub kids: Vec<Kid>,
     pub funerals: Vec<Funeral>,
+    /// The one person whose mind is the player's.
+    pub player: Option<Id>,
+    /// What somebody wants to know of the player.
+    pub asked: Option<Asked>,
     /// For each place, the building and who owns it.
     pub estates: Vec<Option<Estate>>,
     seed: u64,
@@ -169,6 +174,8 @@ impl World {
             cases: Vec::new(),
             kids: Vec::new(),
             funerals: Vec::new(),
+            player: None,
+            asked: None,
             estates: Vec::new(),
             seed,
             carcasses: Vec::new(),
@@ -990,6 +997,7 @@ impl World {
         }
         self.small_life();
         self.love_hour(h, today);
+        self.player_hour();
         let now = self.now;
         self.carcasses
             .retain(|c| c.meat > 0.1 && now - c.since < 5 * DAY);

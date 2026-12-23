@@ -385,7 +385,7 @@ impl World {
             return;
         }
         // Looked at every eight weeks.
-        if (self.now / DAY / 7 + Time::from(place)) % 8 != 0 {
+        if !(self.now / DAY / 7 + Time::from(place)).is_multiple_of(8) {
             return;
         }
         let (mut full, mut all) = (0, 0);
@@ -447,7 +447,12 @@ impl World {
         for &id in people {
             let b = &self.beings[id as usize];
             let p = self.who(id);
-            if !b.alive || b.town != town || p.jailed_until > self.now || p.student.is_some() {
+            if !b.alive
+                || self.is_player(id)
+                || b.town != town
+                || p.jailed_until > self.now
+                || p.student.is_some()
+            {
                 continue;
             }
             let has = owned.iter().filter(|&&o| o == id).count();
@@ -478,16 +483,24 @@ impl World {
         let Some((wish, id, place)) = best else {
             return;
         };
-        if !self.rng.chance((wish - 0.9).clamp(0.05, 0.5)) {
-            return;
+        if self.rng.chance((wish - 0.9).clamp(0.05, 0.5)) {
+            self.purchase(id, place);
+        }
+    }
+
+    /// `id` buys the place, with the bank. False without the money.
+    pub(crate) fn purchase(&mut self, id: Id, place: PlaceId) -> bool {
+        if self.price(id, place).is_none() {
+            return false;
         }
         let e = *self.deed(place);
-        let to_let = self.who(id).money > 6_000_000;
+        let shop = self.kind(place) != PlaceKind::Home;
+        let to_let = shop || self.who(id).money > 6_000_000 && self.who(id).home.is_some();
         let price = e.value();
         let down = self.pay(
             Purse::Person(id),
             e.owner.purse(),
-            price / if to_let { 4 } else { 20 },
+            price / if to_let && !self.is_player(id) { 4 } else { 20 },
         );
         // The bank pays the rest.
         self.pay(Purse::Outside, e.owner.purse(), price - down);
@@ -496,7 +509,7 @@ impl World {
         let why = self.beings[id as usize].threads.work;
         if to_let {
             self.note(What::BoughtToLet, id, None, Some(place), why, price);
-            return;
+            return true;
         }
         let event = self.note(What::BoughtHouse, id, None, Some(place), why, price);
         self.beings[id as usize].threads.home = event;
@@ -510,6 +523,7 @@ impl World {
                 self.who_mut(x).heart.guest = x != id;
             }
         }
+        true
     }
 
     /// Where there is no work for years, those with nothing to stay for take the bus.
@@ -533,7 +547,11 @@ impl World {
             let ties = p.heart.partner.is_some()
                 || self.kids.iter().any(|k| !k.gone && k.with == Some(i))
                 || self.owned_by(i).next().is_some();
-            b.trip.is_none() && b.act != Act::Heal && p.jailed_until < self.now && !ties
+            b.trip.is_none()
+                && !self.is_player(i)
+                && b.act != Act::Heal
+                && p.jailed_until < self.now
+                && !ties
         };
         let goes = idle
             .into_iter()

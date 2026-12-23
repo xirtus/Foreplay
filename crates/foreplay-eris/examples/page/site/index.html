@@ -25,6 +25,8 @@ button:focus-visible{outline:3px solid var(--hit);outline-offset:1px}
 aside{display:flex;flex-direction:column;overflow:hidden;border-left:1px solid var(--line)}
 #who{padding:16px 18px 12px;border-bottom:1px solid var(--line);max-height:56%;overflow-y:auto;flex:none}
 #who p{margin:6px 0}
+#you{padding:10px 18px 12px;border-bottom:1px solid var(--line);max-height:42%;overflow-y:auto;flex:none}
+.do{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.do button{min-height:36px;padding:4px 11px;font-size:14px;text-align:left}.k0 button{background:#ffd166}.k2 button{background:#ffc2cd}.k3 button{background:#3a3f4a;color:#f3e9d6}
 .soft{color:var(--soft);font-size:14px}
 .need{display:grid;grid-template-columns:62px 1fr;align-items:center;font-size:14px;gap:8px}
 .need i{display:block;height:7px;border-radius:4px;background:var(--line);overflow:hidden}
@@ -49,7 +51,7 @@ a.n:focus-visible{outline:2px solid var(--hit)}
 <div id="map"><canvas id="c" tabindex="0" aria-label="Map of the town. Click anybody to follow them."></canvas>
 <div id="top"><div id="clock"></div><div id="nums"></div></div>
 <div class="bar" id="bar"></div><div id="wait" role="status">The town is waking up</div></div>
-<aside><section id="who"></section><nav id="tabs"></nav><section id="feed" aria-live="off"></section></aside>
+<aside><section id="who"></section><section id="you" hidden></section><nav id="tabs"></nav><section id="feed" aria-live="off"></section></aside>
 <script type="module">
 import init,{Town} from './eris_page.js';
 const $=i=>document.getElementById(i),cv=$('c'),g=cv.getContext('2d');
@@ -164,10 +166,11 @@ const row=(e,why)=>`<div class="e${e.w>=4?' big':''}"><time>${esc(e.t)}</time>${
 function who(){
  const el=$('who');
  if(follow<0&&house<0){el.innerHTML=`<h1>${esc(land.name)}</h1><p>Nobody here follows a script. Everybody gets hungry and tired, needs money or water, and remembers. Click anybody on the map to read their mind, or a building to see whose it is and what it costs.</p>`;return}
+ if(house>=0&&town.building(house)=='null'){const n=land.places[house].n;el.innerHTML=`<h2>${esc(n[0].toUpperCase()+n.slice(1))}</h2><p>Belongs to the town.</p>`+goThere();return}
  if(house>=0){const b=JSON.parse(town.building(house)),$$=v=>'$'+v.toLocaleString('en-US'),own=b.owner[0]>=0?link(...b.owner):esc(b.owner[1]);
   el.innerHTML=`<h2>${esc(b.name[0].toUpperCase()+b.name.slice(1))}</h2><p>Belongs to ${own}. Worth ${$$(b.value)}${b.loan?`, with ${$$(b.loan)} still owed to the bank`:''}.</p>`
   +`<div class="soft">${b.home?`${b.rooms} rooms at ${$$(b.rent)} a week each`:`The shop costs ${$$(b.rent)} a week. ${$$(Math.max(0,b.till))} in the till${b.owed?`, and ${b.owed} week${b.owed>1?'s':''} of rent not paid`:''}`}</div>`
-  +`<div class="soft">${b.people.length?(b.home?'Lives here: ':'Works here: ')+b.people.map(p=>link(...p)).join(', '):b.home?'Nobody lives here':'Nobody works here'}</div>`;return}
+  +`<div class="soft">${b.people.length?(b.home?'Lives here: ':'Works here: ')+b.people.map(p=>link(...p)).join(', '):b.home?'Nobody lives here':'Nobody works here'}</div>`+goThere();return}
  const p=JSON.parse(town.who(follow)),bar=(n,v,bad)=>`<div class="need">${n}<i><b class="${bad?'bad':''}" style="width:${Math.min(100,Math.max(3,v*100))}%"></b></i></div>`;
  const n=p.name[0].toUpperCase()+p.name.slice(1);
  el.innerHTML=`<h2>${esc(n)}</h2>`+(p.age?`<div class="soft">${p.age}, ${esc(p.job)}. ${esc(p.is.join(', '))}</div>`:`<div class="soft">${{Nocturnal:'Out at night',Diurnal:'Out by day',Crepuscular:'Out at dawn and dusk'}[p.hours]||''}</div>`)
@@ -193,11 +196,23 @@ function feed(force){
 const told=c=>{const o=[];for(const e of c){const l=o[o.length-1];if(e.k=='RefusedFull'&&l&&l.k==e.k&&l.who[0][0]==e.who[0][0]){l.many=(l.many||1)+1;l.s=`${e.who[0][1]} asked for work at ${l.many} places, and there was none`}else o.push({...e})}return o.map(e=>row(e)).join('')};
 function pick(t){tab=t;feedKey='';tabs();feed(true);$('feed').scrollTop=0}
 function tabs(){$('tabs').innerHTML=[['log','What happens'],['life','Their life'],['stories','Stories']].map(([k,n])=>`<button data-t="${k}" aria-pressed="${tab==k}">${n}</button>`).join('')}
-function bar(){$('bar').innerHTML=SPEED.map((s,i)=>`<button data-s="${i}" aria-pressed="${speed==i}">${s[0]}</button>`).join('')+`<button id="stand" aria-pressed="${standing||!!visitor}">${visitor?'Leave the road':standing?'Click a road':'Stand in the road'}</button><button id="water">${wild?'Go to town':'Go to the waterhole'}</button>`}
+function bar(){$('bar').innerHTML=SPEED.map((s,i)=>`<button data-s="${i}" aria-pressed="${speed==i}">${s[0]}</button>`).join('')+`<button id="stand" aria-pressed="${standing||!!visitor}">${visitor?'Leave the road':standing?'Click a road':'Stand in the road'}</button>${me<0?'<button id="join">Live here yourself</button>':'<button id="back">Back to yourself</button>'}<button id="water">${wild?'Go to town':'Go to the waterhole'}</button>`}
+let me=-1,moves='';
+function join(){me=town.join('Robin Vale');follow=me;house=-1;following=true;if(speed>2)speed=1;view.z=Math.max(view.z,3);bar();who();pick('life')}
+// What the visitor's person can do here. Rebuilt only when it changes, so that a button stays under the finger.
+function you(){const el=$('you');if(me<0){el.hidden=true;return}el.hidden=false;const c=JSON.parse(town.choices()),at=town.place();
+ let h=`<div class="soft">${at<0?'You are on the way.':'You are at '+esc(land.places[at].n)+'. Click any building to go there.'}</div>`;
+ for(const k of [0,1,2,3]){const l=(c||[]).filter(x=>x[0]==k);if(l.length)h+=`<div class="do k${k}">${l.map(x=>`<button data-do="${esc(x[1])}">${esc(x[1])}</button>`).join('')}</div>`}
+ if(h!=moves){moves=h;el.innerHTML=h}}
+const goThere=()=>me>=0&&town.place()!=house&&town.place()>=0?`<div class="do"><button data-go="${house}">Go there</button></div>`:'';
 function look(h){house=h;following=false;who()}
 function choose(id){house=-1;follow=id;following=true;who();if(tab=='log'||tab=='why')pick('life');else feed(true)}
-document.addEventListener('click',e=>{const t=e.target.closest('[data-h],[data-id],[data-t],[data-s],[data-e],#stand,#water');if(!t)return;
- if(t.dataset.h)look(+t.dataset.h);
+document.addEventListener('click',e=>{const t=e.target.closest('[data-do],[data-go],#join,#back,[data-h],[data-id],[data-t],[data-s],[data-e],#stand,#water');if(!t)return;
+ if(t.dataset.do){town.choose(t.dataset.do);moves='';you();who();feed(true)}
+ else if(t.dataset.go){if(town.go(+t.dataset.go)){house=-1;follow=me;following=true;if(!speed)speed=1;bar();who();you()}}
+ else if(t.id=='join')join();
+ else if(t.id=='back')choose(me);
+ else if(t.dataset.h)look(+t.dataset.h);
  else if(t.dataset.id)choose(+t.dataset.id);
  else if(t.dataset.t)pick(t.dataset.t);
  else if(t.dataset.s){speed=+t.dataset.s;bar()}
@@ -217,13 +232,13 @@ cv.onpointerup=cv.onpointercancel=e=>{ptr.delete(e.pointerId);if(e.type=='pointe
  if(standing){let best=1e9,q=null;for(const[a,b,c,d]of land.roads){const u=Math.max(0,Math.min(1,((x-a)*(c-a)+(y-b)*(d-b))/((c-a)**2+(d-b)**2))),px=a+u*(c-a),py=b+u*(d-b),l=Math.hypot(c-a,d-b),D=Math.hypot(x-px,y-py);if(D<best){best=D;const s=((x-px)*-(d-b)+(y-py)*(c-a))/l>0?1:-1;q=[px-(d-b)/l*2*s,py+(c-a)/l*2*s]}}
   visitor=q;standing=false;town.stand(q[0],q[1],true);bar();return}
  let best=22/view.z,id=-1;for(let i=0;i<bodies.length;i+=7){const d=Math.hypot(bodies[i+2]-x,bodies[i+3]-y);if(d<best){best=d;id=bodies[i]}}if(id>=0&&best<8/view.z)return choose(id);
- const h=land.places.findIndex(p=>/^(Home|Diner|Grocery|Garage|Mill|Bar|Farm)$/.test(p.k)&&Math.abs(p.x-x)<14&&Math.abs(p.y-y)<11);if(h>=0)look(h);else if(id>=0)choose(id)};
+ const h=land.places.findIndex(p=>/^(Home|Diner|Grocery|Garage|Mill|Bar|Farm|Clinic|Police|Chapel|College|Park|Waterhole)$/.test(p.k)&&Math.abs(p.x-x)<14&&Math.abs(p.y-y)<11);if(h>=0)look(h);else if(id>=0)choose(id)};
 cv.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.exp(-e.deltaY*.0015),at(e))},{passive:false});
 cv.onkeydown=e=>{const s=60/view.z,k={ArrowLeft:[-s,0],ArrowRight:[s,0],ArrowUp:[0,s],ArrowDown:[0,-s]}[e.key];if(k){view.x+=k[0];view.y+=k[1];following=false;e.preventDefault()}else if(e.key=='+'||e.key=='=')zoom(1.25);else if(e.key=='-')zoom(.8)};
 const size=()=>{const r=cv.parentElement.getBoundingClientRect();cv.width=r.width*devicePixelRatio;cv.height=r.height*devicePixelRatio};
 
 function step(dt){const s=SPEED[speed][1];if(s)town.run(s*dt,s<3000);
- draw();panel-=dt;if(panel<=0){panel=.5;$('clock').textContent=town.clock();const n=town.count();$('nums').textContent=`${n[0]} people, ${n[1]} out of work, ${n[2]} without a home, ${n[3]} in jail, ${n[4]} wild animals, a meal costs $${(n[5]/100).toFixed(2)}`;who();feed()}}
+ draw();panel-=dt;if(panel<=0){panel=.5;$('clock').textContent=town.clock();const n=town.count();$('nums').textContent=`${n[0]} people, ${n[1]} out of work, ${n[2]} without a home, ${n[3]} in jail, ${n[4]} wild animals, a meal costs $${(n[5]/100).toFixed(2)}`;who();you();feed()}}
 function loop(t){const dt=Math.min(.1,(t-last)/1000);last=t;step(dt);requestAnimationFrame(loop)}
 await init();
 town=new Town(Number(new URLSearchParams(location.search).get('seed'))||7,70);town.skip(21*86400+7*3600);
