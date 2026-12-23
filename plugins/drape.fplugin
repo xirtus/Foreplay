@@ -2,7 +2,7 @@
   "id": "drape",
   "name": "Wardrobe",
   "category": "character",
-  "summary": "A whole wardrobe from numbers: one pattern grammar cuts shirts, dresses, trousers, hoodies, jackets, overalls and armour vests to each person, with collars, pockets, buttons, zips, belts and ties; swimwear, underwear and leggings cut from the skin that follow any pose with no solver; and shoes built on a last of the wearer's foot. 42 garments, 20 close pieces, 14 shoes and 19 outfits, from the sofa to a night out. The sewn clothes have real folds that never pass through each other but are slow (about a third of a second a frame on a processor), so they are for pictures and films; crowds take LooseGarment.",
+  "summary": "A whole wardrobe from numbers: one pattern grammar cuts shirts, dresses, trousers, hoodies, jackets, overalls and armour vests to each person, with collars, pockets, buttons, zips, belts and ties; swimwear, underwear and leggings cut from the skin that follow any pose with no solver; and shoes built on a last of the wearer's foot. 57 garments, 26 close pieces, 14 shoes and 30 outfits, from the sofa to a night out. Sewn clothes are hung once by a slow solver, with real folds that never pass through each other; Ready then wears them live in a game for 0.5 to 2 ms a step on a processor. Crowds take LooseGarment.",
   "status": "experimental",
   "crate": "foreplay-drape",
   "paths": [
@@ -10,7 +10,8 @@
     "crates/foreplay-people/src/wardrobe.rs",
     "crates/foreplay-persona/examples/dressed.rs",
     "crates/foreplay-people/src/closet.rs",
-    "crates/foreplay-people/src/fitted.rs"
+    "crates/foreplay-people/src/fitted.rs",
+    "crates/foreplay-people/src/ready.rs"
   ],
   "entry": [
     "Cloth",
@@ -23,7 +24,9 @@
     "Fitted",
     "Shoe",
     "CLOSET",
-    "OUTFITS"
+    "OUTFITS",
+    "Ready",
+    "NEON"
   ],
   "used_by": [
     "crates/foreplay-people"

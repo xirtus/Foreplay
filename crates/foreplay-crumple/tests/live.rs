@@ -76,7 +76,9 @@ fn every_car_opens_and_shuts() {
             let mass: f32 = p.parts.iter().filter(|x| d.bodies.contains(&x.body)).map(|x| x.mass).sum();
             assert!((0.5..160.0).contains(&mass), "{}: {} weighs {mass} kg", car.name, d.name);
             let far = w.at.iter().zip(&was).map(|(a, b)| a.distance(*b)).fold(0.0, f32::max);
-            assert!((0.2..3.5).contains(&far), "{}: {} moved {far} m", car.name, d.name);
+            // a folding seat's leg is only as long as the floor is low
+            let least = if d.name.contains(" leg ") { 0.1 } else { 0.2 };
+            assert!((least..3.5).contains(&far), "{}: {} moved {far} m", car.name, d.name);
             w.sort_out();
             assert!((0..p.parts.len()).all(|x| w.holds(x)), "{}: something fell off with {} open", car.name, d.name);
             assert!(w.swing(k, 0.0));
