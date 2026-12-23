@@ -95,11 +95,11 @@ fn turned(c: f32, g: f32) -> f32 { return (1.0 - g * g) / pow(max(1.0 + g * g - 
         let u = (q - s.origin.xyz) / size;
         let block = clamp(floor(u * blocks), vec3f(0.0), blocks - 1.0);
         let most = textureLoad(full, vec3i(block), 0).xy;
-        // cells next door reach half a cell into this block
         if (most.x <= 0.0) {
             let a = (s.origin.xyz + block * side - q) * inv; let b = a + side * abs(inv) * sign(inv);
             let away = max(a, b);
-            t += max(min(away.x, min(away.y, away.z)), base * 0.5) + base * 0.05;
+            // whole steps only: rays that all began again at the edge of a block would show it
+            t += base * ceil(max(min(away.x, min(away.y, away.z)) / base, 0.5));
             continue;
         }
         // the further away, the longer the steps

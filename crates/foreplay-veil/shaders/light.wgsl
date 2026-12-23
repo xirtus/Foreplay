@@ -13,13 +13,15 @@
 @group(0) @binding(8) var full: texture_3d<f32>;
 const MOST_LAMPS = 256u;
 
-/// Thickest smoke and hottest gas in a block of 8 x 8 x 8 cells.
+/// Thickest smoke and hottest gas in a block of 8 x 8 x 8 cells and two cells around it, which is
+/// as far as the added detail reaches. Every look takes the average of 2 x 2 x 2 cells.
 @compute @workgroup_size(4, 4, 4)
 fn fullness(@builtin(global_invocation_id) id: vec3u) {
     if (any(id >= s.n.xyz / 8u)) { return; }
     var m = vec2f(0.0);
-    for (var k = 0u; k < 512u; k++) {
-        let q = textureLoad(gas, vec3i(id * 8u + vec3u(k & 7u, (k >> 3u) & 7u, k >> 6u)), 0);
+    for (var k = 0u; k < 216u; k++) {
+        let o = vec3f(vec3u(k % 6u, (k / 6u) % 6u, k / 36u)) * 2.0 - 1.0;
+        let q = textureSampleLevel(gas, lin, (vec3f(id * 8u) + o) / vec3f(s.n.xyz), 0.0);
         let t = thick(q, s.soot.w, s.dust.w);
         m = max(m, vec2f(t.x + t.y + young(q), q.x));
     }

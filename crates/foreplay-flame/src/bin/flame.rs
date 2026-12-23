@@ -2,7 +2,7 @@
 //! Films of fire, smoke and dust, and how long they take to work out.
 //!
 //! `flame --scene petrol|fire|breath|collapse [--seconds S] [--fps N] [--from S] [--cells N]
-//! [--size WxH] [--shrink N] [--out DIR]` writes numbered pictures.
+//! [--size WxH] [--shrink N] [--looks N] [--out DIR]` writes numbered pictures.
 //! `flame --scene petrol --bench 120` draws without writing and prints the time of each part.
 
 use foreplay_flame::show::{HDR, Scene, Stage};
@@ -18,12 +18,13 @@ struct Options {
     cells: u32,
     size: (u32, u32),
     shrink: u32,
+    looks: f32,
     out: PathBuf,
     bench: Option<u32>,
 }
 
 fn options() -> Options {
-    let mut o = Options { scene: "petrol".into(), seconds: 4.0, from: 0.0, fps: 24, cells: 128, size: (1280, 720), shrink: 1, out: PathBuf::from("flame"), bench: None };
+    let mut o = Options { scene: "petrol".into(), seconds: 4.0, from: 0.0, fps: 24, cells: 128, size: (1280, 720), shrink: 1, looks: 2.5, out: PathBuf::from("flame"), bench: None };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let v = args.next().unwrap_or_else(|| panic!("{a} needs a value"));
@@ -34,6 +35,7 @@ fn options() -> Options {
             "--from" => o.from = v.parse().expect("seconds"),
             "--fps" => o.fps = whole(),
             "--cells" => o.cells = whole(),
+            "--looks" => o.looks = v.parse().expect("looks a cell"),
             "--shrink" => o.shrink = whole(),
             "--out" => o.out = PathBuf::from(v),
             "--bench" => o.bench = Some(whole()),
@@ -55,6 +57,7 @@ fn main() {
     println!("{} ({:?}, {:?})", info.name, info.device_type, info.backend);
     let (dev, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
     let mut s = Scene::new(&dev, &queue, &o.scene, o.cells);
+    s.look.steps = o.looks;
     let room = s.gas.room();
     println!("{} cells of {:.2} m", room.cells, room.cell);
 

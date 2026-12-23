@@ -151,7 +151,7 @@ impl Scene {
         let mut s = match name {
             "petrol" => Self::plain(gas(Vec3::new(44.0, 52.0, 44.0), cells), Vec3::new(6.0, 2.2, 62.0), Vec3::new(0.0, 11.0, 0.0), 40.0, sun),
             "fire" => Self::plain(gas(Vec3::new(7.0, 11.0, 7.0), cells), Vec3::new(2.0, 1.7, 12.5), Vec3::new(0.0, 3.0, 0.0), 40.0, sun),
-            "breath" => Self::plain(gas(Vec3::new(64.0, 32.0, 28.0), cells), Vec3::new(2.0, 5.0, 46.0), Vec3::new(0.0, 9.0, 0.0), 38.0, sun),
+            "breath" => Self::plain(gas(Vec3::new(64.0, 32.0, 28.0), cells), Vec3::new(-2.0, 4.0, 44.0), Vec3::new(-3.0, 9.5, 0.0), 37.0, sun),
             "collapse" => Self::plain(gas(Vec3::new(300.0, 130.0, 300.0), cells), Vec3::new(60.0, 22.0, 260.0), Vec3::new(0.0, 42.0, 0.0), 40.0, sun),
             _ => panic!("no scene {name}"),
         };
