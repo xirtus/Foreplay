@@ -16,11 +16,13 @@ Press H in the window for the controls (WASD/gamepad flight, F to walk,
 
 ## How it works
 
-1. **Growing** (`grow.rs`). Broadleaves and shrubs grow by space colonisation
-   toward attraction points in a species crown shape; conifers grow whorls;
+1. **Growing** (`grow.rs`). Broadleaves grow by space colonisation
+   toward attraction points in a species crown shape; young ones have a slim
+   shape of their own (`species::young`) until they are 7 to 10 m tall; shrubs
+   grow arching rods from one foot; conifers grow whorls;
    ferns grow frond rosettes. Pipe-model radii, twigs on every branch end,
    then real leaves along the twigs. Leaf ambient occlusion comes from a
-   leaf-density voxel grid. 8 species x 3-4 variants = 30 archetypes, grown
+   leaf-density voxel grid. 11 species x 3-6 variants = 47 archetypes, grown
    in parallel at start-up (a few seconds). Oak has about 90,000 leaves.
 2. **Stochastic leaf LOD**. Every leaf gets a spatially stratified rank. A tree
    drawn at fraction f keeps the leaves with rank < f and scales them by
