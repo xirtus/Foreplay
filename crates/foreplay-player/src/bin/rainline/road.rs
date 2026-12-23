@@ -10,6 +10,7 @@ use foreplay_ir::road::{
 };
 use foreplay_ir::{EditorCommand, IrScene, NodeId};
 use foreplay_player::road_neptune::{RoadNeptuneReceipt, transfer_road_outlet_to_neptune};
+use foreplay_terrain::landform::{WearAt, Worn, wear};
 use foreplay_terrain::roads::authored::{AuthoredRoad, cook_bound_network, cook_bound_road};
 use foreplay_terrain::roads::crossing::{
     CookedRoadCrossing, RoadSupportLayer, cook_bound_crossing,
@@ -60,10 +61,44 @@ struct Road {
     crossing_spec: RoadCrossingSpec,
 }
 
+/// How worn the gravel approaches are: 0 is freshly graded, 1 is hard to drive.
+const ROUGH: f32 = 0.92;
+/// Added to the wheel distance in a vertex, so that 0 means "no wheels here" (m).
+const WHEEL_KEY: f32 = 10.0;
+
 static PAVED_REVIEW: OnceLock<()> = OnceLock::new();
 
 pub fn select_paved_review() {
     PAVED_REVIEW.get_or_init(|| ());
+}
+
+/// The nearest place beside the road for something `radius_m` wide, with a car's mirror to spare.
+pub fn beside_road(point: Vec2, radius_m: f32) -> Vec2 {
+    let Ok(road) = road() else {
+        return point;
+    };
+    let mut at = point;
+    // a bend can push it from one stretch towards the other, so look again
+    for _ in 0..4 {
+        for approach in [&road.west, &road.east] {
+            let Some(near) = approach.centerline.closest_sample(at) else {
+                continue;
+            };
+            let short = EDGE + 0.35 + radius_m - near.signed_dist.abs();
+            if short > 0.0 {
+                let ahead = approach
+                    .centerline
+                    .closest_sample(at + Vec2::X * 0.05)
+                    .map_or(0.0, |n| n.signed_dist.abs() - near.signed_dist.abs());
+                let across = approach
+                    .centerline
+                    .closest_sample(at + Vec2::Y * 0.05)
+                    .map_or(0.0, |n| n.signed_dist.abs() - near.signed_dist.abs());
+                at += Vec2::new(ahead, across).normalize_or(Vec2::X) * short;
+            }
+        }
+    }
+    at
 }
 
 pub fn scan_clears_paved_road(point: Vec2, radius_m: impl FnOnce() -> f32) -> bool {
@@ -395,6 +430,32 @@ fn approach_height(approach: &AuthoredRoad, point: Vec2, deck_y: f32) -> Option<
     Some(cooked + (deck_y - cooked) * deck_join(point))
 }
 
+/// What wheels and rain have done to an approach at `point`: ruts, potholes, humps, rain
+/// channels. One shape for the picture, for feet and for wheels.
+fn worn(road: &Road, approach: &AuthoredRoad, point: Vec2) -> Worn {
+    let west = std::ptr::eq(approach, &road.west);
+    let spec = if west { &road.west_spec } else { &road.east_spec };
+    if spec.material == RoadMaterial::Asphalt {
+        return Worn::default();
+    }
+    let Some(near) = approach.centerline.closest_sample(point) else {
+        return Worn::default();
+    };
+    let mut worn = wear(WearAt {
+        along_m: near.arc_length,
+        lateral_m: near.signed_dist.clamp(-HALF_WIDTH * 1.25, HALF_WIDTH * 1.25),
+        half_width_m: HALF_WIDTH,
+        grade: 0.07,
+        rough: ROUGH,
+        seed: spec.seed as u32,
+        cell_m: 0.05,
+    });
+    let landward = (point.x - river_x(CROSSING_Z)).abs() - HALF_SPAN;
+    // it runs out over the verge, and before the masonry
+    worn.relief_m *= (1.0 - smooth((near.signed_dist.abs() - 1.95) / 1.1)) * smooth((landward - 1.2) / 3.0);
+    worn
+}
+
 fn ground_support(road: &Road, point: Vec2) -> Support {
     let Vec2 { x, y: z } = point;
     let base = Support {
@@ -428,8 +489,9 @@ fn ground_support(road: &Road, point: Vec2) -> Support {
     } else {
         envelope
     };
+    let relief = worn(road, candidate, point).relief_m;
     approach_height(candidate, point, road.deck_y).map_or(base, |cooked| Support {
-        height_m: base.height_m + (cooked - base.height_m) * blend,
+        height_m: base.height_m + (cooked - base.height_m) * blend + relief,
         ..base
     })
 }
@@ -631,10 +693,6 @@ fn approach_samples(approach: &AuthoredRoad, west: bool) -> Vec<(Vec2, Vec2, f32
     samples
 }
 
-fn wheel_center(arc: f32, side: f32) -> f32 {
-    0.91 + 0.043 * (arc * 0.58 + side * 1.60).sin()
-}
-
 fn windrow(arc: f32, side: f32, west: bool) -> (f32, f32) {
     let key = if side < 0.0 { 6893 } else { 1931 };
     let grain = |position: f32, seed| {
@@ -656,12 +714,8 @@ fn road_dressing_height(arc: f32, offset: f32, west: bool, join: f32) -> f32 {
     let (crest, rise) = windrow(arc, side, west);
     let from_crest = offset.abs() - crest;
     let shape = 1.0 - smooth(from_crest.abs() / if from_crest < 0.0 { 0.24 } else { 0.32 });
-    let trench = 1.0 - smooth((offset.abs() - 2.13).abs() / 0.18);
-    let wheel_distance = (offset.abs() - wheel_center(arc, side)).abs();
-    let rut = 1.0 - smooth((wheel_distance - 0.081) / 0.113);
-    // The exposed shoulder rubble and the short drainage groove stay clear of
-    // the treads and ease into the crossing. Broad grade is owned by Causeway.
-    (rise * shape - 0.023 * trench - 0.009 * rut) * (1.0 - join)
+    // Only the rubble thrown to the shoulder: ruts and trenches are in the ground itself.
+    0.6 * rise * shape * (1.0 - join)
 }
 
 fn add_approach(
@@ -673,7 +727,7 @@ fn add_approach(
     arc_start: f32,
     paved: bool,
 ) {
-    const CROSS_SAMPLES: u32 = 53;
+    let cross_samples: u32 = if paved { 53 } else { 121 };
     let base = mesh.vertices.len() as u32;
     let mut samples = Vec::new();
     let mut source = approach_samples(approach, west);
@@ -682,6 +736,7 @@ fn add_approach(
             ground_support(road, p).height_m
         } else {
             approach_height(approach, p, road.deck_y).unwrap_or(fallback)
+                + worn(road, approach, p).relief_m
         }
     };
     for sample in &mut source {
@@ -692,7 +747,7 @@ fn add_approach(
             (start, forward, arc, elevation),
             (end, next_forward, next_arc, next_elevation),
         ] = [pair[0], pair[1]];
-        let steps = (start.distance(end) / if paved { 0.09 } else { 0.19 })
+        let steps = (start.distance(end) / if paved { 0.09 } else { 0.055 })
             .ceil()
             .max(1.0) as usize;
         for step in 0..steps {
@@ -709,8 +764,8 @@ fn add_approach(
     for &(position, tangent, arc, elevation) in &samples {
         let across = Vec2::new(-tangent.y, tangent.x);
         let join = deck_join(position);
-        for column in 0..CROSS_SAMPLES {
-            let u = column as f32 / (CROSS_SAMPLES - 1) as f32 * 2.0 - 1.0;
+        for column in 0..cross_samples {
+            let u = column as f32 / (cross_samples - 1) as f32 * 2.0 - 1.0;
             let bank_variation =
                 0.13 * (arc * 1.23 + u * 0.8).sin() + 0.07 * (arc * 3.77 - u * 2.8).sin();
             let offset = u * (EDGE + bank_variation * smooth((u.abs() - 0.65) / 0.35));
@@ -729,8 +784,8 @@ fn add_approach(
             let grade = Vec2::new(dx, dz) / 0.04 + across * relief_cross + tangent * relief_along;
             let normal = Vec3::new(-grade.x, 1.0, -grade.y).normalize();
             let side = if offset < 0.0 { -1.0 } else { 1.0 };
-            let rut_dist = (offset.abs() - wheel_center(arc, side)).abs();
-            let rut = 1.0 - smooth((rut_dist - 0.10) / 0.11);
+            let wheels = worn(road, approach, p);
+            let rut = 1.0 - smooth((wheels.from_wheel_m.abs() - 0.10) / 0.16);
             let (crest, _) = windrow(arc, side, west);
             let shoulder = 1.0 - smooth((offset.abs() - crest).abs() / 0.41);
             let value = (0.89 + 0.12 * (arc * 0.64 + offset * 2.30).sin())
@@ -744,22 +799,24 @@ fn add_approach(
             } else {
                 0.032 - 0.026 * deck_join(p) - 0.070 * edge_blend.powi(3)
             };
-            mesh.vertices.push(
-                Vertex::new(
+            let mut vertex = Vertex::new(
                     Vec3::new(p.x, y + inset + relief, p.y),
                     normal,
                     if paved { PAVEMENT_PARAMS } else { base_color },
                     if paved { PAVEMENT } else { GRAVEL },
                 )
-                .with_uv(offset, arc),
-            );
+                .with_uv(offset, arc);
+            if !paved {
+                vertex.hinge = [WHEEL_KEY + wheels.from_wheel_m, 1.0 - join, wheels.washed];
+            }
+            mesh.vertices.push(vertex);
         }
     }
     for row in 0..samples.len().saturating_sub(1) as u32 {
-        for column in 0..CROSS_SAMPLES - 1 {
-            let a = base + row * CROSS_SAMPLES + column;
+        for column in 0..cross_samples - 1 {
+            let a = base + row * cross_samples + column;
             let b = a + 1;
-            let c = a + CROSS_SAMPLES;
+            let c = a + cross_samples;
             let d = c + 1;
             mesh.indices.extend([a, b, c, b, d, c]);
         }
@@ -769,12 +826,13 @@ fn add_approach(
         let (start, tangent, arc, elevation) = pair[0];
         let (end, _, next_arc, _) = pair[1];
         let join = deck_join(start);
-        if join > 0.52 || start.distance(end) < 0.06 {
+        if join > 0.52 || start.distance(end) < 0.03 {
             continue;
         }
         let across = Vec2::new(-tangent.y, tangent.x);
-        let shoulder_candidates = if west { 12 } else { 6 };
-        let center_candidates = if west { 15 } else { 7 };
+        // rows are closer together on gravel, so each carries fewer stones
+        let shoulder_candidates = if west { 4 } else { 2 };
+        let center_candidates = if west { 5 } else { 2 };
         for lane in 0..3 {
             let side = if lane == 0 { -1.0 } else { 1.0 };
             let center = lane == 2;
@@ -793,7 +851,8 @@ fn add_approach(
                 } else {
                     side * (crest + (noise(key + 11) + noise(key + 23) - 1.0) * 0.61)
                 };
-                let wheel = (offset.abs() - wheel_center(s, offset.signum())).abs();
+                let spot = start.lerp(end, position) + across * offset;
+                let wheel = if paved { 1.0 } else { (worn(road, approach, spot).from_wheel_m.abs() - 0.10).max(0.0) };
                 let pocket = (s * 3.9 + offset * 12.0).sin() * (s * 1.26 - offset * 9.5).sin();
                 let coverage = if center {
                     (0.33 + 0.45 * (0.5 + 0.5 * pocket)) * smooth((wheel - 0.045) / 0.16)
@@ -1084,6 +1143,7 @@ fn noise(mut key: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy_math::Vec3Swizzles;
     use foreplay_player::PlayerRuntime;
 
     #[test]
@@ -1178,9 +1238,51 @@ mod tests {
             }
         }
         assert_eq!(supports, [BED_SUPPORT_ID, DECK_SUPPORT_ID, BED_SUPPORT_ID]);
-        assert!(
-            longest_step < 0.16,
-            "road route height change {longest_step}"
-        );
+        // The road is rough on purpose, so look at it as a wheel does, 5 cm at a time: humps and
+        // holes, never a wall.
+        let mut steepest = (0.0_f32, Vec3::ZERO);
+        for pair in points.windows(2) {
+            let steps = (pair[0].xz().distance(pair[1].xz()) / 0.05).ceil().max(1.0) as usize;
+            let mut last = pair[0];
+            for i in 1..=steps {
+                let p = pair[0].lerp(pair[1], i as f32 / steps as f32);
+                let p = p.with_y(support_height(p.x, p.z).unwrap());
+                let rise = (p.y - last.y).abs() / p.xz().distance(last.xz()).max(0.01);
+                if rise > steepest.0 {
+                    steepest = (rise, p);
+                }
+                last = p;
+            }
+        }
+        println!("longest step {longest_step}, steepest {steepest:?}");
+        assert!(steepest.0 < 0.9, "road rises {steepest:?}");
+    }
+
+    #[test]
+    fn rainline_gravel_is_deeply_rutted_and_its_boulders_lie_beside_it() {
+        let road = road().unwrap();
+        let mut depths = Vec::new();
+        for approach in [&road.west, &road.east] {
+            for station in approach.centerline.stations.iter().step_by(2) {
+                let across = Vec2::new(-station.tangent.y, station.tangent.x);
+                let heights: Vec<_> = (-18..=18)
+                    .map(|i| {
+                        let p = station.position + across * (i as f32 * 0.1);
+                        support_height(p.x, p.y).unwrap()
+                    })
+                    .collect();
+                let low = heights.iter().copied().fold(f32::INFINITY, f32::min);
+                let high = heights.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                depths.push(high - low);
+            }
+        }
+        depths.sort_by(f32::total_cmp);
+        let middle = depths[depths.len() / 2];
+        assert!(middle > 0.18, "the road is flat: {middle} m from high to low");
+
+        // the boulder that used to lie in the west approach
+        let radius = 1.8;
+        let moved = beside_road(Vec2::new(-10.5, 29.0), radius);
+        assert!(clears_causeway(moved, radius), "{moved} is in the road");
     }
 }

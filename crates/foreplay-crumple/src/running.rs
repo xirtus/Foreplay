@@ -107,7 +107,10 @@ impl Coupe {
     /// cabin does not. `rail` is how thick the front rails are, in millimetres.
     pub fn stiffen(&self, b: &mut Bench, rail: f32) {
         for p in b.parts.iter_mut().filter(|p| p.name.starts_with("front rail ")) {
-            p.sheet = rail;
+            p.sheet = 1e-3 * rail;
+        }
+        for p in b.parts.iter_mut().filter(|p| p.name.starts_with("apron ")) {
+            p.sheet = 0.6e-3 * rail;
         }
         let f = self.form;
         let (w, fl, ry) = (self.wall, self.floor, self.rails);

@@ -74,6 +74,7 @@ fn odd(car: &str) -> &'static [(&'static [&'static str], Way, f32)] {
         "lame" => const { &[(&["canopy frame"], Way::Hood, 0.95)] },
         "tulle" => const { &[(&["canopy", "canopy front bow", "canopy arch", "canopy rail left", "canopy rail right"], Way::Slide { clear: Vec3::new(0.0, 0.16, 0.10), along: Vec3::new(0.0, 0.10, 1.05) }, 0.0)] },
         "organdy" => const { &[(&["door ~"], Way::Wing, 1.25)] },
+        "charmeuse" => const { &[(&["front door ~"], Way::Blade, 1.05)] },
         "houndstooth" => const { &[(&["hood", "hood frame"], Way::Nose, 0.95)] },
         _ => &[],
     }

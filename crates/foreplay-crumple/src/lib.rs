@@ -9,6 +9,7 @@ pub mod deck;
 pub mod kit;
 pub mod lab;
 pub mod live;
+pub(crate) mod farm;
 pub(crate) mod outfit;
 pub mod rig;
 pub mod shape;
@@ -44,6 +45,7 @@ garage! {
     georgette
     chenille
     crinoline
+    serge
     chiffon
     lame
     tulle
