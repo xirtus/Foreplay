@@ -2,27 +2,29 @@
 //!
 //! ```text
 //! riders SKY.hdr OUT.png [--bike NAME] [--who NAME] [--after SECONDS] [--gas 0..1] [--steer -1..1]
-//!        [--brake 0..1] [--ground flat|hills] [--eye x,y,z --at x,y,z --fov DEG] [--samples N] [--size WxH]
+//!        [--brake 0..1] [--ground road|dirt|hills|flat] [--eye x,y,z --at x,y,z --fov DEG] [--samples N] [--size WxH]
 //! ```
 //!
 //! The bike is ridden for that long by the game's own code; then it, its parts and the person on
 //! it are drawn as they are at that moment. Eye and aim turn with the bike's heading.
 
-#[path = "../../foreplay-crumple/src/bin/crumple/desk.rs"]
+#[path = "../../../foreplay-crumple/src/bin/crumple/desk.rs"]
 #[allow(dead_code)]
 mod desk;
-#[path = "../../foreplay-crumple/src/bin/crumple/paint.rs"]
+#[path = "../../../foreplay-crumple/src/bin/crumple/paint.rs"]
 #[allow(dead_code)]
 mod paint;
-#[path = "../../foreplay-skate/examples/skate_film/people.rs"]
+#[path = "../../../foreplay-skate/examples/skate_film/people.rs"]
 #[allow(dead_code)]
 mod people;
+mod land;
 
 use bevy_math::{Mat4, Quat, Vec3};
-use desk::{Args, picture, size, sky};
+use desk::{Args, picture_on, size, sky};
 use foreplay_crumple::cycles::{Cycle, Goes};
 use foreplay_crumple::live::Pattern;
 use foreplay_crumple::trace::{Camera, Look, Scene};
+use foreplay_gameplay::WorldQuery;
 use foreplay_gameplay::testworld::TestWorld;
 use foreplay_gameplay::vehicle::{Vehicle, VehicleInput};
 use foreplay_people::astride::AstrideBody;
@@ -37,10 +39,10 @@ const SOLE: f32 = 0.022;
 
 fn colours(who: &str) -> Colours {
     let c = |r, g, b| Vec3::new(r, g, b);
-    match who {
-        "Wren" => Colours { shirt: c(0.80, 0.02, 0.28), trousers: c(0.030, 0.028, 0.040), shoes: c(0.42, 0.80, 0.02) },
-        "Alma" => Colours { shirt: c(0.02, 0.45, 0.50), trousers: c(0.05, 0.06, 0.16), shoes: c(0.85, 0.30, 0.03) },
-        "Ellis" => Colours { shirt: c(0.90, 0.42, 0.02), trousers: c(0.06, 0.06, 0.07), shoes: c(0.80, 0.80, 0.78) },
+    match who.to_lowercase().as_str() {
+        "wren" => Colours { shirt: c(0.80, 0.02, 0.28), trousers: c(0.030, 0.028, 0.040), shoes: c(0.42, 0.80, 0.02) },
+        "alma" => Colours { shirt: c(0.02, 0.45, 0.50), trousers: c(0.05, 0.06, 0.16), shoes: c(0.85, 0.30, 0.03) },
+        "ellis" => Colours { shirt: c(0.90, 0.42, 0.02), trousers: c(0.06, 0.06, 0.07), shoes: c(0.80, 0.80, 0.78) },
         _ => Colours { shirt: c(0.88, 0.88, 0.86), trousers: c(0.03, 0.09, 0.42), shoes: c(0.85, 0.03, 0.18) },
     }
 }
@@ -74,10 +76,18 @@ fn main() -> Result<(), Box<dyn Error>> {
     let name = a.text("--bike").unwrap_or("habotai");
     let who = a.text("--who").unwrap_or("Dorian");
     let bike = Cycle::named(name).ok_or("no bike of that name")?;
-    let hills = a.text("--ground") == Some("hills");
-    let world = if hills { TestWorld::with_ground(|x, z| 0.35 * (z * 0.45).sin() + 0.25 * (x * 0.3 + z * 0.13).sin()) } else { TestWorld::flat() };
+    let kind = a.text("--ground").unwrap_or("road");
+    let laid = matches!(kind, "road" | "dirt");
+    if laid {
+        land::lay(kind == "dirt");
+    }
+    let world = match kind {
+        "hills" => TestWorld::with_ground(|x, z| 0.35 * (z * 0.45).sin() + 0.25 * (x * 0.3 + z * 0.13).sin()),
+        "flat" => TestWorld::flat(),
+        _ => TestWorld::with_ground(land::height),
+    };
 
-    let mut v = Vehicle::from_parts(Arc::new(Pattern::new(&bike.car)), Vec3::ZERO, 0.0, &world);
+    let mut v = Vehicle::from_parts(Arc::new(Pattern::new(&bike.car)), Vec3::Y * world.height(0.0, 0.0), 0.0, &world);
     v.occupied = true;
     let input = VehicleInput { throttle: a.number("--gas", 0.4)?, brake: a.number("--brake", 0.0)?, steer: a.number("--steer", 0.0)?, handbrake: false, boost: false };
     let (after, bend) = (a.number("--after", 3.0)?, a.number("--bend", 1.2)?);
@@ -141,7 +151,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         add(&mut scene, d, frame * Mat4::from_rotation_translation(turn, at));
     }
 
+    if laid {
+        land::show(&mut scene, v.pos, Mat4::from_quat(level) * Mat4::from_translation(-origin));
+    }
+    let floor = (!laid).then(paint::asphalt);
+
     let cam = Camera { eye: a.place("--eye", Vec3::new(-2.6, 1.25, 2.2))?, look_at: a.place("--at", Vec3::new(0.0, 0.75, -0.1))?, fov: a.number("--fov", 38.0)?, lens: 0.0 };
     let sky = sky(a.word(0)?, a.number("--turn", 0.0)?, a.number("--expose", 1.0)?)?;
-    picture(&scene, &sky, &cam, size(&a)?, a.number("--samples", 16.0)? as u32, Path::new(a.word(1)?))
+    picture_on(&scene, floor, &sky, &cam, size(&a)?, a.number("--samples", 16.0)? as u32, Path::new(a.word(1)?))
 }

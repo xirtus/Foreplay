@@ -250,7 +250,7 @@ impl Hero {
         self.globals = Globals::solve(&self.ch.sk, &self.pose);
         self.anim.last = self.pose;
         match self.person.as_mut() {
-            Some(b) => b.draw(&self.globals, &self.pose, false, None, None, frame, t, 1.0 / 60.0),
+            Some(b) => b.draw(&self.globals, &self.pose, false, None, None, None, frame, t, 1.0 / 60.0),
             None => Vec::new(),
         }
     }

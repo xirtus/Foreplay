@@ -16,6 +16,7 @@ oxide-mst = { workspace = true, optional = true }
 
 [dev-dependencies]
 # `riders`: our people on the bikes, drawn by the vehicles' path tracer.
+foreplay-causeway = { path = "../foreplay-causeway" }
 foreplay-crumple = { path = "../foreplay-crumple", features = ["render"] }
 foreplay-people = { path = "../foreplay-people" }
 foreplay-persona = { path = "../foreplay-persona" }
