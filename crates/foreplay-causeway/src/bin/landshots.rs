@@ -77,8 +77,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let t = Instant::now();
     let formed = hills()?;
     println!("hills with two routes after {:.1?}", t.elapsed());
-    let things = Things::grow(7);
-    let mut card = Renderer::new(&things)?;
+    let mut things = Things::grow(7);
     let mut kept: Option<(usize, Road, Land)> = None;
     let mut all = shots();
     // any other place: `--at 1:84,1:100` looks along route 1 from 84 m and from 100 m
@@ -129,6 +128,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         stones.retain(|i| i.m[0][3].abs() < half + 0.2);
         let (eye, to) = (land.spot(s.view.eye[0], s.view.eye[2]), land.spot(s.view.target[0], s.view.target[2]));
         let look = [to[0] - eye[0], to[1] - eye[1]];
+        let cook = Instant::now();
+        things.lay_open(&land, eye, look);
+        let faces: usize = things.banks.clone().map(|i| things.all[i as usize].lods[0].indices.len() / 3).sum();
+        println!("{} pieces of bare rock, {faces} triangles, in {:.1?}", things.banks.len(), cook.elapsed());
+        let mut card = Renderer::new(&things)?;
         let (mut solid, mut thin) = scatter_land(&land, &things, eye, look, &Litter { span: [0.0, half + 0.1], leaves: 0.5, grass: 1.0, tall: 0.38, seed: 5 });
         let land = Arc::new(land);
         let loaded = card.load_on(&laid, Some(land.clone()));

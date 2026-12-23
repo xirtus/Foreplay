@@ -120,7 +120,7 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
-| **Causeway road surfaces: asphalt, pavement and dirt, stone by stone** `causeway-roads` | experimental (4778 lines) | Roads grown from how they are built and worn. Traffic load polishes, ruts and tires the road; a spring-net solver runs cold cracks, alligator cracks and mud plates; loose pieces leave potholes; wheels sweep loose stone into berms; rain fills the low places. road_skin (WGSL) gives height, colour and roughness of single stones, bitumen, worn paint, sealed cracks, broomed concrete and tyre prints with no repeating tile. Tessera draws the loose stones, grass and leaves; an Iguazu wheel digs, throws the road's own stones and raises dust with a closed count. Road::contact gives a tyre height, slope, water, looseness and grip. Land lays a gravel road or a BMX trail on hills and routes that TerrainForge formed, with rock in the cuts and puddles where the land holds them. | `crates/foreplay-causeway` | `Road`, `Build`, `Net`, `ROAD_SURFACE_WGSL`, `render::Renderer`, `wheel::Spray`, `land::Land` |
+| **Causeway road surfaces: asphalt, pavement and dirt, stone by stone** `causeway-roads` | experimental (5307 lines) | Roads grown from how they are built and worn. Traffic load polishes, ruts and tires the road; a spring-net solver runs cold cracks, alligator cracks and mud plates; loose pieces leave potholes; wheels sweep loose stone into berms; rain fills the low places. road_skin (WGSL) gives height, colour and roughness of single stones, bitumen, worn paint, sealed cracks, broomed concrete and tyre prints with no repeating tile. Tessera draws the loose stones, grass and leaves; an Iguazu wheel digs, throws the road's own stones and raises dust with a closed count. Road::contact gives a tyre height, slope, water, looseness and grip. Land lays a gravel road or a BMX trail on hills and routes that TerrainForge formed, with puddles where the land holds them; bank cuts the rock of a road cut as one volume in the hill, with beds, joints, ledges and overhangs. | `crates/foreplay-causeway` | `Road`, `Build`, `Net`, `ROAD_SURFACE_WGSL`, `render::Renderer`, `wheel::Spray`, `land::Land`, `bank::banks` |
 
 ## tools
 
@@ -231,6 +231,7 @@ Data-only presets (no `template.fptemplate` yet, cannot be used with `fpkit new`
 - note `causeway-roads`: entry `render::Renderer` is not defined in its paths (renamed or moved?)
 - note `causeway-roads`: entry `wheel::Spray` is not defined in its paths (renamed or moved?)
 - note `causeway-roads`: entry `land::Land` is not defined in its paths (renamed or moved?)
+- note `causeway-roads`: entry `bank::banks` is not defined in its paths (renamed or moved?)
 - note `genny`: entry `GennyCharacter::step_protocol` is not defined in its paths (renamed or moved?)
 - note `genny`: entry `pose::protocol_pose` is not defined in its paths (renamed or moved?)
 - note `genny`: entry `rigged::GennyBody` is not defined in its paths (renamed or moved?)
