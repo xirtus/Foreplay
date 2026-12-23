@@ -221,6 +221,7 @@ pub fn empire(s: &EmpireSpec) -> Result<(BuildingModel, EmpireFacts), SkylineErr
         spandrel_tint: 1.0,
         spandrel_out: -0.06,
         frame: Stuff::Stainless,
+        glass: None,
     };
     let f5 = f(5);
     let style = move |floor: usize, _e: usize, _t: &Tier| -> Floor {

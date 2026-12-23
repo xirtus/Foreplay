@@ -11,6 +11,8 @@ pub fn look(f: F, trim: &Trim) -> Look {
     match f {
         F::Paint => Look { base: Vec3::from(trim.paint), metal: trim.metal, rough: 0.38, coat: 1.0, coat_rough: 0.02, flake: 0.12 * trim.metal, ..Look::default() },
         F::Second => Look { base: Vec3::from(trim.second), rough: 0.38, coat: 1.0, coat_rough: 0.02, ..Look::default() },
+        F::Moulded => Look { bump: 0.05, bump_size: 0.0012, ..m(trim.second, 0.0, 0.62) },
+        F::Cladding => Look { bump: 0.05, bump_size: 0.0012, ..m([0.072, 0.071, 0.075], 0.0, 0.62) },
         F::Under => m([0.03; 3], 0.0, 0.6),
         F::Chrome | F::Mirror => m([0.86, 0.87, 0.89], 1.0, 0.05),
         F::Steel | F::Tube => m([0.45, 0.45, 0.46], 1.0, 0.35),
@@ -20,6 +22,7 @@ pub fn look(f: F, trim: &Trim) -> Look {
         F::Copper => m([0.80, 0.42, 0.26], 1.0, 0.16),
         F::Alloy => m([0.75, 0.75, 0.76], 1.0, 0.25),
         F::Glass | F::Pane | F::LampGlass => Look { base: Vec3::new(0.93, 0.97, 0.95), rough: 0.02, clear: 1.0, ..Look::default() },
+        F::Smoked => Look { base: Vec3::new(0.16, 0.17, 0.17), rough: 0.02, clear: 1.0, ..Look::default() },
         F::RedLens => Look { base: Vec3::new(0.80, 0.035, 0.03), rough: 0.02, clear: 1.0, ..Look::default() },
         F::AmberLens => Look { base: Vec3::new(0.92, 0.42, 0.05), rough: 0.02, clear: 1.0, ..Look::default() },
         F::BlueLens => Look { base: Vec3::new(0.04, 0.14, 0.90), rough: 0.02, clear: 1.0, ..Look::default() },
@@ -55,6 +58,13 @@ pub fn asphalt() -> Look {
 fn covering(name: &str, finish: F, k: Look) -> Look {
     if name.contains("stitches") {
         return Look { base: Vec3::new(0.62, 0.54, 0.42), rough: 0.7, ..k };
+    }
+    // the car's own colours in cloth, and the coloured vinyl of dashes and door casings
+    if finish == F::Leather && name.contains("woven") {
+        return Look { cover: Cover::Hopsack, rough: 0.95, ..k };
+    }
+    if finish == F::Carpet && ["dash", "door casing", "steering", "horn", "handle"].iter().any(|w| name.contains(w)) {
+        return Look { cover: Cover::Leather, rough: 0.55, ..k };
     }
     // dials are lit from behind
     if name.starts_with("dial ") && matches!(finish, F::White | F::Red | F::Amber) {

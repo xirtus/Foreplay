@@ -69,6 +69,7 @@ const USUAL: &[Line] = &[
     (&["dash", "dials", "cluster", "glove lid", "radio", "dash veneer"], 55, 5.7),
     (&["heater box", "heater"], 55, 8.6),
     (&["headlining", "carpet", "mat", "sun visor", "sun visors", "casing", "mirror inside", "cabin mirror", "lining"], 76, 5.8),
+    (&["belt buckle", "belt buckles", "front belt", "rear belt"], 71, 5.6),
     // glass and bolted wings
     (&["windscreen", "rear window", "quarter glass", "quarter glass frame", "glass", "skylight", "window"], 56, 6.0),
     (&["front wing", "wing", "nose panel", "front fender", "fender", "mudguard"], 53, 7.0),
@@ -115,6 +116,14 @@ fn its_own(car: &str) -> &'static [Line] {
     match car {
         // the engine is reached from inside the cab
         "gauze" => &[(&["engine cover"], 76, 5.0)],
+        // a motor-driven pump and an air spring at each wheel; steered through two cables, no shaft
+        "cashmere" => &[
+            (&["steering wheel spokes"], 45, 5.5),
+            (&["steering cable"], 45, 5.8),
+            (&["tyre valve"], 42, 1.9),
+            (&["level pump", "level pump lines", "air reservoir", "upper bushes"], 48, 12.3),
+            (&["charger"], 82, 8.0),
+        ],
         _ => &[],
     }
 }

@@ -47,6 +47,16 @@ not because somebody drew a dented version.
 | Melton | long four-door saloon of the seventies, four framed doors, upright chrome grille that lifts with the hood | about 345 | 1.97 t |
 | Madras | half coupe, half pickup, 1970, split black grille, grained roof, long ribbed bed | about 315 | 1.68 t |
 | Batik | long pickup coupe of 1970, pointed nose with four lamps deep in one mouth, scooped hood | about 310 | 1.68 t |
+| Cashmere | electric saloon of 2025, 5.3 m long: battery for a floor, a motor on each axle, air springs with a pump at every wheel, steering by wire | about 390 | 2.7 t |
+
+Second, closer drawings, fitted to photographs of the real shapes; the first ones stay as they are:
+
+| Car | What was gone over again |
+|---|---|
+| Canvas-v2 | the whole outside: mask, lamps, plastic sides, doors, tailgate |
+| Dimity-v2 | the whole outside: arcs of roof, hood and wings, lamps, handles |
+| Tweed-v2 | the whole outside: grille, lamps, bumpers, brightwork, wheels |
+| Flannel-v2 | the whole outside: lamps with real bowls, grille, bumpers, side strips |
 
 The weights of Chiffon and Lame are estimates: none was ever published for cars like them. So are
 those of Hopsack and Gauze, which depend on what their builders put on the frame.
@@ -116,17 +126,32 @@ tests of cars like them, at 56 km/h into a wall:
 |---|---|---|---|---|
 | Brocade | 0.82 m | 0.72 m | 27 g | 27 to 33 g |
 | Corduroy | 0.73 m | 0.75 m | 33 g | 27 g |
-| Canvas | 0.53 m | 0.51 m | 41 g | |
-| Tweed | 0.71 m | 0.72 m | 30 g | |
-| Flannel, 57 km/h | 0.46 m | 0.47 m | 51 g | |
-| Gabardine, 49 km/h | 0.45 m | 0.49 m | 45 g | |
-| Dimity, 40 km/h | 0.34 m | 0.17 m | 39 g | |
+| Canvas | 0.50 m | 0.51 m | 41 g | |
+| Tweed | 0.68 m | 0.72 m | 30 g | |
+| Flannel, 57 km/h | 0.38 m | 0.47 m | 51 g | |
+| Gabardine, 49 km/h | 0.38 m | 0.49 m | 45 g | |
+| Dimity, 40 km/h | 0.30 m | 0.17 m | 39 g | |
 
-Dimity folds twice as far as it should, and we do not know why yet. The cabin peaks of these five
+The last five are the travel once the car has come back off the wall, less the 20 mm it starts away
+from it. Dimity folds nearly twice as far as it should, and we do not know why yet. Cashmere's nose
+is too soft as well (about 1.1 m in the quick crash) and is still to be tuned. The cabin peaks of these five
 are the largest of the values printed every 5 ms.
 
 It is not real time. A tenth of a second of crash takes a few minutes on four cores. It is the
 reference a quicker model is fitted to.
+
+## A drive, drawn
+
+`foreplay-physics`'s `champagne` example drives Cashmere over fourteen staggered ramps with 55 full glasses
+stacked loose on its hood, once on its active suspension and once on ordinary springs, and `crumple ride`
+draws what happened:
+
+```text
+cargo run --release -p foreplay-physics --example champagne -- a.txt active
+cargo run --release -p foreplay-crumple --features render -- ride a.txt SKY.hdr frames
+```
+
+At 5 m/s the body leans 0.13 degrees and every glass stands; on springs it leans 3 degrees and one does.
 
 ## How it comes apart
 

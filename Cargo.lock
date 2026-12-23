@@ -2334,6 +2334,7 @@ dependencies = [
  "base64 0.22.1",
  "bevy_math",
  "foreplay-core",
+ "foreplay-crumple",
  "foreplay-gameplay",
  "foreplay-ir",
  "foreplay-persona",
