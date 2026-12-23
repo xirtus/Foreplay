@@ -521,7 +521,7 @@ fn leg(b: &mut Bench, o: &Body, rear: bool, tower: [f32; 3]) {
 }
 
 /// A cast frame under each motor: two long members with feet, joined by two across.
-fn subframe(b: &mut Bench, o: &Body, axle: &str, x: [f32; 4], z: f32) {
+pub(crate) fn subframe(b: &mut Bench, o: &Body, axle: &str, x: [f32; 4], z: f32) {
     let c = |x: f32, y: f32, z: f32| o.c(x, y, z);
     b.stage = 3;
     let side = |s: f32| beam(&[c(x[0], 0.470 * s, z + 0.090), c(x[1], 0.400 * s, z), c(x[2], 0.400 * s, z), c(x[3], 0.490 * s, z + 0.050)], 0.044, 0.034);
@@ -544,7 +544,7 @@ impl BothSides for Mesh {
 }
 
 /// Motor, gears and the box of electronics on top; `big` for the one at the back.
-fn motor(b: &mut Bench, o: &Body, axle: &str, mid: Vec3, size: f32, rear: bool) {
+pub(crate) fn motor(b: &mut Bench, o: &Body, axle: &str, mid: Vec3, size: f32, rear: bool) {
     let v = Vec3::new;
     let g = format!("{axle} motor");
     let n = |s: &str| format!("{axle} {s}");
@@ -553,7 +553,7 @@ fn motor(b: &mut Bench, o: &Body, axle: &str, mid: Vec3, size: f32, rear: bool) 
     b.lump(&n("motor"), put(turned(v(0.10, 0.0, 0.0), -Vec3::X, &fins(0.128), 64)), Finish::Silver, if rear { 98.0 } else { 64.0 }, &g);
     b.lump(&n("reduction gears"), put(boxed(v(0.165, -0.010, 0.050), [0.066, 0.120, 0.165], 0.050).with(&turned(v(0.232, -0.020, 0.115), Vec3::X, &[[0.0, 0.070], [0.012, 0.060], [0.030, 0.048], [0.032, 0.0]], 40)).with(&(0..8).fold(Mesh::default(), |g, i| { let (a, k) = (i as f32 / 8.0 * TAU).sin_cos(); g.with(&rod(v(0.150, 0.115 * k - 0.005, 0.158 * a + 0.050), v(0.240, 0.115 * k - 0.005, 0.158 * a + 0.050), 0.007)) }))), Finish::Silver, 30.0, &g);
     b.lump(&n("inverter"), put(boxed(v(-0.030, 0.175, 0.010), [0.170, 0.050, 0.135], 0.014).with(&boxed(v(-0.030, 0.226, 0.010), [0.160, 0.006, 0.125], 0.004)).with(&(0..5).fold(Mesh::default(), |g, i| g.with(&boxed(v(-0.150 + 0.060 * i as f32, 0.234, 0.010), [0.006, 0.006, 0.110], 0.003))))), Finish::Silver, 18.0, &g);
-    let to = if rear { c(3.560, 0.040, 0.262) } else { c(1.640, 0.040, 0.262) };
+    let to = if rear { o.c(o.rear - 0.679, 0.040, 0.262) } else { o.c(o.axle + 0.651, 0.040, 0.262) };
     let from = mid + v(-0.12, 0.17, if rear { 0.13 } else { -0.13 }) * size;
     b.inner(&n("power cables"), [0.0f32, 0.030].iter().fold(Mesh::default(), |g, d| g.with(&Mesh::tube(&path(&[from + v(*d, 0.0, 0.0), from + v(d + 0.020, 0.010, if rear { 0.10 } else { -0.10 }), to.lerp(from, 0.45) + v(*d, 0.02, 0.0), to + v(*d, 0.0, 0.0)], 0.02), 0.0105, 14))), Finish::Amber, 3.0, &g);
     let hub = o.hub(rear) - Vec3::X * 0.095;
@@ -830,5 +830,6 @@ fn make() -> (Vec<Piece>, Vec<Fix>) {
     inside(&mut b);
     panels(&mut b);
     joints(&mut b);
+    fam::stiffen(&mut b, 5.0, 4.0);
     b.done()
 }
