@@ -32,6 +32,7 @@
 
 pub mod animal;
 pub mod circles;
+pub mod danger;
 pub mod driving;
 pub mod estate;
 pub mod land;

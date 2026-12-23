@@ -598,6 +598,24 @@ impl World {
         ) {
             return;
         }
+        // Over berries, a bear does not make room.
+        if s == Species::Bear
+            && self.beings[person as usize].act == Act::Forage
+            && self.rng.chance(0.3)
+        {
+            let why = self.beings[person as usize].threads.money;
+            if self.rng.chance(0.12) {
+                let e = self.note(What::Mauled, id, Some(person), Some(here), why, 0);
+                let hit = self.rng.range(0.2, 0.6);
+                self.hurt(person, hit, Some(id), e);
+            } else {
+                self.note(What::Scared, person, Some(id), Some(here), why, 0);
+            }
+            if self.beings[person as usize].alive && self.beings[person as usize].trip.is_none() {
+                self.leave(person);
+            }
+            return;
+        }
         if s == Species::Puma {
             let hungry = self.beings[id as usize].hunger;
             if hungry > 0.85
@@ -654,6 +672,9 @@ impl World {
             }
             Act::Forage => {
                 let found = n.forages * self.rng.range(0.1, 0.42);
+                // Berries that people will not find.
+                let small = &mut self.land.places[at as usize].small;
+                small.berries = (small.berries - 0.002 * n.mass.sqrt()).max(0.0);
                 let b = &mut self.beings[id as usize];
                 b.hunger = (b.hunger - found).max(0.0);
             }

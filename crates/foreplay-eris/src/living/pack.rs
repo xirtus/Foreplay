@@ -1026,6 +1026,7 @@ impl World {
         }
         held.extend(self.cases.iter().map(|c| c.crime));
         held.extend(self.carcasses.iter().map(|c| c.event));
+        held.extend(self.streets.values().map(|s| s.event));
         held.extend(self.lying.values().flatten().map(|p| p.event));
         held.extend(self.funerals.iter().map(|f| f.because));
         held.extend(self.parties.iter().map(|p| p.because));

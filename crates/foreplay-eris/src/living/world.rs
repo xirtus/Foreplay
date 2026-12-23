@@ -3,6 +3,7 @@
 use crate::brain::{Brain, End};
 use crate::inner::Habits;
 use crate::living::circles::{Circle, Mayor, Race, Values};
+use crate::living::danger;
 use crate::living::estate::Estate;
 use crate::living::land::{Land, PlaceId, PlaceKind};
 use crate::living::life::*;
@@ -95,6 +96,12 @@ pub struct World {
     pub estates: Vec<Option<Estate>>,
     seed: u64,
     pub carcasses: Vec<Carcass>,
+    /// What the streets have seen lately, by road.
+    pub streets: BTreeMap<u32, danger::Street>,
+    /// Who waits for somebody to rob.
+    pub(crate) lurking: Vec<Id>,
+    /// Who has been walking whom home, and since when.
+    pub(crate) escorts: BTreeMap<(Id, Id), Time>,
     /// What lies on the ground, by where.
     pub lying: BTreeMap<Spot, Vec<Pile>>,
     pub book: Chronicle,
@@ -205,6 +212,9 @@ impl World {
             estates: Vec::new(),
             seed,
             carcasses: Vec::new(),
+            streets: BTreeMap::new(),
+            lurking: Vec::new(),
+            escorts: BTreeMap::new(),
             lying: BTreeMap::new(),
             book: Chronicle::default(),
             town_cash: vec![6_000_000; towns],
@@ -572,6 +582,7 @@ impl World {
                 self.remember(id, e, feel);
             }
         }
+        self.marks_the_place(e);
         e
     }
 
@@ -762,6 +773,10 @@ impl World {
                     + if p.heart.cross { 0.12 } else { 0.0 }
                     - 0.5 * p.memories.mood(f64::from(now)).min(0.2);
                 p.strain.live(load.clamp(0.0, 1.0), p.nature.bold, h);
+                for f in &mut b.fear {
+                    f.1 *= 1.0 - (h / 24.0 / danger::FORGETS).min(1.0);
+                }
+                b.fear.retain(|f| f.1 > 0.05);
                 // The town has taps. Only the wild has thirst.
                 if b.trip.is_none() {
                     b.thirst = 0.0;
@@ -823,6 +838,7 @@ impl World {
             self.land.places[plan.place as usize].pos,
         );
         let pace = self.rules.pace;
+        let mut along = None;
         let (mode, legs, seconds) = if self.is_pet(id) {
             // Cats and dogs use the streets.
             let legs = self.land.route(from, plan.place);
@@ -832,6 +848,11 @@ impl World {
             (Mode::Wild, Vec::new(), a.distance(b) / s.nature().speed)
         } else {
             let legs = self.land.route(from, plan.place);
+            let (legs, uneasy) = if plan.why.contains(&Why::Escorts) {
+                (legs, false)
+            } else {
+                self.careful_way(id, from, plan.place, legs)
+            };
             let metres: f32 = legs.iter().map(|l| l.length()).sum();
             let walk = metres / 1.4;
             let p = self.who(id);
@@ -842,7 +863,7 @@ impl World {
                 && p.jailed_until <= self.now
                 && !matches!(plan.act, Act::Heal | Act::Burgle);
             // A car left at the shop has to come home, however short the way.
-            if (can && sober && (walk > 240.0 || p.home != Some(from)))
+            if (can && sober && (walk > 240.0 || uneasy || p.home != Some(from)))
                 || matches!(plan.act, Act::Jail | Act::Heal | Act::Answer(_))
             {
                 let s = legs
@@ -851,6 +872,9 @@ impl World {
                     .sum();
                 (Mode::Drive, legs, s)
             } else {
+                if uneasy {
+                    along = self.walks_with(id, from, &legs);
+                }
                 (Mode::Walk, legs, walk)
             }
         };
@@ -893,6 +917,18 @@ impl World {
             crash,
         });
         self.alarm(id, arrive);
+        if let Some(friend) = along {
+            let place = self.beings[id as usize].trip.as_ref().map(|t| t.plan.place);
+            self.interrupt(
+                friend,
+                Plan {
+                    act: Act::Idle,
+                    place: place.unwrap_or(from),
+                    lasts: 5 * MINUTE,
+                    why: vec![Why::Escorts],
+                },
+            );
+        }
     }
 
     /// Ends the journey where it was going and starts what was planned there.
@@ -917,6 +953,9 @@ impl World {
         }
         if trip.mode != Mode::Drive {
             self.walked(id, &trip.legs);
+            if self.beings[id as usize].alive {
+                self.passes_by(id, &trip.legs);
+            }
             if self.is_person(id) && self.beings[id as usize].alive {
                 let mid = trip.legs.get(trip.legs.len() / 2);
                 self.may_lose_purse(id, mid.map(|l| (l.road, (l.s0 + l.s1) * 0.5)));
@@ -1063,6 +1102,7 @@ impl World {
         self.ways_hour(h);
         self.circles_hour(h);
         self.stuff_hour(h, today);
+        self.danger_hour();
         if let Some(days) = self
             .rules
             .keeps

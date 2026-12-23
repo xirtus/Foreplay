@@ -10,6 +10,7 @@ use crate::brain::{Choice, End, FactId, Reason, TaskId};
 use crate::inner::{Habits, Source, Twist, Word};
 use crate::living::land::{PlaceId, PlaceKind};
 use crate::living::life::*;
+use crate::living::nature::Season;
 use crate::living::story::{EventId, What};
 use crate::living::trust::Pledge;
 use crate::living::ways::{Part, Vice};
@@ -440,12 +441,14 @@ impl World {
                 let tempted = [(f.temptation, bent)];
                 w.add(t.steal, Act::Steal, shop, 12 * MINUTE, &why, &tempted);
                 if n.bold > 0.45 && bent > 0.55 {
-                    let spot = if self.rng_peek(id, 3) == 0 {
-                        PlaceKind::Park
-                    } else {
-                        PlaceKind::Bar
-                    };
-                    w.add(t.mug, Act::Mug, near(spot), 70 * MINUTE, &why, &tempted);
+                    w.add(
+                        t.mug,
+                        Act::Mug,
+                        self.robbers_corner(id),
+                        70 * MINUTE,
+                        &why,
+                        &tempted,
+                    );
                 }
                 if n.bold > 0.35 && bent > 0.52 {
                     w.add(
@@ -641,6 +644,61 @@ impl World {
                     0.7
                 };
                 let likes = 0.4 + 0.6 * ((id * 7) % 10) as f32 / 10.0;
+                // What the woods give, where there is most of it.
+                let full = |p: &PlaceId| self.land.places[*p as usize].small.berries;
+                let woods = [PlaceKind::Woods, PlaceKind::Meadow]
+                    .into_iter()
+                    .flat_map(|k| self.land.in_town(town, k))
+                    .max_by(|a, b| {
+                        let good = |p: &PlaceId| full(p) - 1.5 * self.fear_of(id, *p);
+                        good(a).total_cmp(&good(b))
+                    });
+                if let Some(woods) = woods.filter(|p| full(p) > 0.15) {
+                    let why = [
+                        if broke > 0.5 {
+                            Why::NoMoney
+                        } else {
+                            Why::Bored
+                        },
+                        Why::Season,
+                    ];
+                    let taste = 0.3 + 0.7 * ((id * 3) % 10) as f32 / 10.0;
+                    let with = [
+                        (f.liking, (taste.max(broke)) * full(&woods).sqrt()),
+                        (f.broke, broke),
+                        habit(t.berries, woods),
+                    ];
+                    w.add(
+                        t.berries,
+                        Act::Forage,
+                        Some(woods),
+                        120 * MINUTE,
+                        &why,
+                        &with,
+                    );
+                }
+                let season = self.season() == Season::Autumn;
+                if self.hunts_game(id) && (season || broke > 0.5) && health > 0.7 {
+                    let game = |p: &PlaceId| {
+                        let of = |o: &&Id| {
+                            matches!(self.beings[**o as usize].soul, Soul::Animal(Species::Deer))
+                        };
+                        self.land.places[*p as usize].here.iter().filter(of).count()
+                    };
+                    let stand = self
+                        .land
+                        .in_town(town, PlaceKind::Woods)
+                        .chain(self.land.in_town(town, PlaceKind::Meadow))
+                        .max_by_key(game);
+                    w.add(
+                        t.game,
+                        Act::Hunt,
+                        stand,
+                        150 * MINUTE,
+                        &[if season { Why::Season } else { Why::NoMoney }],
+                        &[(f.liking, dawn), (f.broke, broke)],
+                    );
+                }
                 let water = near(PlaceKind::Waterhole);
                 // Word gets round when nothing bites.
                 let bites = water.map_or(0.0, |w| {
@@ -674,6 +732,16 @@ impl World {
             for o in &mut w.0 {
                 if matches!(o.plan.act, Act::Idle | Act::Eat) && o.plan.place == at {
                     o.plan.lasts = o.plan.lasts.min((l - now).max(3 * MINUTE));
+                }
+            }
+        }
+        // Nobody goes for fun to where they are afraid.
+        if !self.beings[id as usize].fear.is_empty() {
+            let night = 0.4 + 0.6 * dark(now);
+            for o in &mut w.0 {
+                if [t.park, t.bar, t.fish, t.berries, t.game].contains(&o.task) {
+                    let fear = self.fear_of(id, o.plan.place) * night;
+                    o.with.push((f.fear, fear.min(1.0)));
                 }
             }
         }
@@ -765,6 +833,7 @@ impl World {
             }) && Some(o) != e.other
                 && o != e.who
             {
+                self.hears_of_danger(o, event, 0.5);
                 self.judge(o, about, worth, 0.35, event);
             }
             self.takes_it_badly(o, about, event);
@@ -836,6 +905,7 @@ impl World {
                 );
             }
             self.judge(to, told.about, told.worth, 0.3 * trust, because);
+            self.hears_of_danger(to, word.event, 0.7 * trust);
         }
     }
 
@@ -1045,6 +1115,10 @@ impl World {
             Act::Steal => self.steal(id, here),
             Act::Burgle => self.burgle(id, here),
             Act::Answer(c) => self.on_the_scene(id, c),
+            Act::Mug => {
+                self.lurking.push(id);
+                self.start(id, Act::Mug, lasts);
+            }
             act => self.start(id, act, lasts),
         }
         if self.beings[id as usize].trip.is_none()
@@ -1417,6 +1491,8 @@ impl World {
             Act::Park => {
                 self.who_mut(id).bored *= 0.5;
             }
+            Act::Forage => self.picks_berries(id, at),
+            Act::Hunt => self.hunts_here(id, at),
             Act::Fish => {
                 self.who_mut(id).bored *= 0.2;
                 let got = self.catch_fish(id, at, 4.0);

@@ -437,10 +437,14 @@ pub enum Why {
     Belongs,
     Strikes,
     SmellsFood,
+    GoesRound,
+    NotAlone,
+    Escorts,
+    Season,
 }
 
 impl Why {
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 40] = [
         Self::Hungry,
         Self::Thirsty,
         Self::Tired,
@@ -477,6 +481,10 @@ impl Why {
         Self::Belongs,
         Self::Strikes,
         Self::SmellsFood,
+        Self::GoesRound,
+        Self::NotAlone,
+        Self::Escorts,
+        Self::Season,
     ];
 
     pub fn words(self) -> &'static str {
@@ -514,6 +522,10 @@ impl Why {
             Self::Belongs => "one of them",
             Self::Strikes => "on strike",
             Self::SmellsFood => "smells food",
+            Self::GoesRound => "keeps clear of a bad street",
+            Self::NotAlone => "has a friend along",
+            Self::Escorts => "sees a friend home",
+            Self::Season => "the time of year for it",
             Self::Promised => "gave their word",
             Self::Grieves => "says goodbye",
             Self::Idea => "cannot let go of an idea",

@@ -219,10 +219,20 @@ pub enum What {
     CameForSmell,
     /// Met a big animal by the house.
     Scared,
+    /// Went along with a friend (`other`) who did not want to go alone.
+    WalkedHome,
+    /// Made somebody pay to go down the street.
+    Threatened,
+    /// Berries and mushrooms, so many meals.
+    Gathered,
+    /// Shot an animal to eat it.
+    ShotGame,
+    /// Took somebody for a deer.
+    ShotByMistake,
 }
 
 impl What {
-    pub const ALL: [Self; 164] = {
+    pub const ALL: [Self; 169] = {
         use What::*;
         [
             Nothing,
@@ -389,6 +399,11 @@ impl What {
             PetDied,
             CameForSmell,
             Scared,
+            WalkedHome,
+            Threatened,
+            Gathered,
+            ShotGame,
+            ShotByMistake,
         ]
     };
 
@@ -404,6 +419,8 @@ impl What {
             Comforted => 0.3,
             Alms => 0.5,
             GaveBack => 0.5,
+            WalkedHome => 0.3,
+            Threatened | ShotByMistake => -0.6,
             LaidBait => -0.4,
             Betrayed => -0.4,
             Smashed => -0.8,
@@ -466,6 +483,10 @@ impl What {
             TookPet => (0.5, 0.0),
             PetDied => (0.0, -0.8),
             Scared => (-0.4, 0.0),
+            WalkedHome => (0.2, 0.4),
+            Threatened => (0.0, -0.6),
+            Gathered | ShotGame => (0.3, 0.0),
+            ShotByMistake => (-0.9, -0.9),
             RaiseWon => (0.6, 0.0),
             StrikeLost => (-0.5, 0.2),
             Extorted => (0.0, -0.6),
@@ -532,7 +553,10 @@ impl What {
             Promised | Invited | NoCompany => 0.5,
             CameAlong | Joined | LeftCircle => 1.0,
             Confided | Alms | Runs => 1.5,
-            CameForSmell => 0.5,
+            CameForSmell | Gathered => 0.5,
+            WalkedHome | ShotGame => 1.0,
+            Threatened => 3.0,
+            ShotByMistake => 5.0,
             Spilled | Cut => 1.0,
             Slipped | Scared | KeptFind => 1.5,
             LostPurse | TookPet => 2.0,
