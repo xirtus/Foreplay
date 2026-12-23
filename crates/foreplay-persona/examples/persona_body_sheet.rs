@@ -15,7 +15,7 @@
 //! `who=Luca` gives them a cast member's face and grooming.
 //! `motion=walk` or `run` with `t` (seconds) shows the person moving.
 //! `hair=0` leaves the hair out, to see neck and shoulders; other numbers are
-//! strands. `head=1` draws head and shoulders only, from the front and side,
+//! strands. `head=1` draws head and shoulders only, from the front, side and back,
 //! at three times the size. People are drawn as they are: their own skin, eyes, brows and
 //! hair, with their face at rest. `grid=1` instead shows a plain grey mannequin with the mesh lines over it, at twice
 //! the size, for judging shape.
@@ -175,7 +175,7 @@ fn portrait(person: &Person, body: &[[f32; 3]], job: &Job, out: &std::path::Path
     };
     let (w, h, middle, tall) = if job.head { (HEAD, HEAD, Vec3::new(0.0, person.height_m * 0.905, 0.0), 0.5) } else { (W, H, MIDDLE, 2.0) };
     for (view, deg) in VIEWS {
-        if job.head && !matches!(view, "front" | "side") {
+        if job.head && !matches!(view, "front" | "side" | "back") {
             continue;
         }
         // The lights go with the camera, so every side gets the same light.
