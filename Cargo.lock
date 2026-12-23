@@ -2561,6 +2561,7 @@ dependencies = [
  "egui-wgpu",
  "foreplay-anatomy",
  "foreplay-fauna",
+ "foreplay-ground",
  "foreplay-lattice",
  "foreplay-motion",
  "foreplay-people",
