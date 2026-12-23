@@ -2323,8 +2323,8 @@ dependencies = [
  "foreplay-skin",
  "gltf",
  "image",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=cf93263)",
  "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=daf0bd23dbc0ae10b444f85f3fe440f231559944)",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=e0191c1)",
  "naga",
  "pollster",
  "proptest",
@@ -2398,6 +2398,7 @@ dependencies = [
  "foreplay-render",
  "foreplay-rpg",
  "foreplay-script",
+ "foreplay-showcase",
  "foreplay-sim",
  "foreplay-soil",
  "foreplay-terrain",
@@ -3797,6 +3798,14 @@ dependencies = [
 name = "matsynth"
 version = "0.1.0"
 source = "git+https://github.com/xirtus/Matsynth?rev=daf0bd23dbc0ae10b444f85f3fe440f231559944#daf0bd23dbc0ae10b444f85f3fe440f231559944"
+dependencies = [
+ "image",
+]
+
+[[package]]
+name = "matsynth"
+version = "0.1.0"
+source = "git+https://github.com/xirtus/Matsynth?rev=e0191c1#e0191c1f6d1df948b5a014a3f4525d4a35f945d1"
 dependencies = [
  "image",
 ]

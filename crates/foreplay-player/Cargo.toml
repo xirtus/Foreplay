@@ -21,6 +21,8 @@ foreplay-core = { path = "../foreplay-core" }
 foreplay-abilities = { path = "../foreplay-abilities" }
 foreplay-ai = { path = "../foreplay-ai" }
 foreplay-rpg = { path = "../foreplay-rpg" }
+foreplay-showcase = { path = "../foreplay-showcase" }
+foreplay-motion = { path = "../foreplay-motion" }
 foreplay-sim = { path = "../foreplay-sim" }
 foreplay-fps = { path = "../foreplay-fps" }
 foreplay-gameplay = { path = "../foreplay-gameplay" }
