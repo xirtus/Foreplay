@@ -2006,7 +2006,19 @@ impl PelvicAnatomy {
                 } else {
                     (0.00184 * intro_settle + 0.00044 * four_settle) * h
                 };
-                let lift = (f + 0.00003) * h + zshift + bed_delta - settle;
+                // Glans-window flank: the narrow midline z-shift leaves the
+                // unshifted lateral bed standing above the anchored glans
+                // (the row-max gate measures the global max over |x|<=0.007h).
+                // A smooth C1 deltoid recess, zero on the midline ridge and
+                // faded out before the calibrated depth-profile rows, lets the
+                // anchored midline stay the row maximum without the wide
+                // row-only shift's horizontal shelves.
+                let glans_flank = 0.0055 * h
+                    * smoothstep(0.0015, 0.0080, ax)
+                    * (1.0 - smoothstep(0.88, 1.0, (2.0 * uu - 1.0).abs()))
+                    * smoothstep(-0.00135, -0.0010, t_row)
+                    * (1.0 - smoothstep(-0.0001, 0.00058, t_row));
+                let lift = (f + 0.00003) * h + zshift + bed_delta - settle - glans_flank;
 
                 // Displace along world +Z (out of the pelvis), not along the
                 // local surface normal: in the concave crotch the normals
