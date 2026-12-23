@@ -18,7 +18,15 @@
     "Fatigue",
     "BodyMotion",
     "LivingBody",
-    "people::FlexingBody"
+    "people::FlexingBody",
+    "PhysiologySnapshot",
+    "OrganCoupling",
+    "PelvicTissueDrive",
+    "RegionalPlugin",
+    "Physiology::snapshot",
+    "Physiology::advance_with_plugins",
+    "LivingBody::step_with_plugins",
+    "people::FlexingBody::step_with_plugins"
   ],
   "used_by": [],
   "controls": {},
@@ -33,6 +41,7 @@
     "study"
   ],
   "license": "GPL-3.0-only",
+  "repo": "https://github.com/xirtus/genny",
   "docs": [
     "docs/people/physiology.md"
   ],
