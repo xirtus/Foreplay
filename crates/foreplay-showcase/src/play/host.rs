@@ -136,12 +136,20 @@ impl HostSession {
     /// newest mouse sample as the last thing the GPU does on it. Returns the 4 KiB
     /// input page the host (or its driver) keeps writing, `None` where the GPU
     /// cannot read memory the CPU still writes. `FP_LATE_LOOK=0` keeps it off.
+    ///
+    /// Each picture is then handed out as soon as it is done instead of one frame
+    /// later: the mouse in it would age by that whole frame (47.6 against 1.7 ms in
+    /// Fernbank on an RTX 3070, at the same frame time). `FP_READBACK_SYNC=0` keeps
+    /// the queued frame.
     pub fn late_look(&mut self) -> Option<*mut u8> {
         if std::env::var("FP_LATE_LOOK").is_ok_and(|v| v == "0") {
             return None;
         }
         if self.renderer.late_look.is_none() {
             self.renderer.late_look = LateLook::new(&self.renderer.device);
+            if self.renderer.late_look.is_some() {
+                self.renderer.pipelined_readback = std::env::var("FP_READBACK_SYNC").is_ok_and(|v| v == "0");
+            }
         }
         self.renderer.late_look.as_ref().map(LateLook::page)
     }
