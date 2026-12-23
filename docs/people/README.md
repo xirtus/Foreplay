@@ -21,6 +21,12 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
 ![Women](bodies-builds-women.jpg)
 ![Men](bodies-builds-men.jpg)
 
+Every part of the face can be moved, and faces follow hormones, age and weight:
+see [face-controls.md](face-controls.md).
+
+## Under the skin
+`BodyScan::builtin().fit(..)` puts real bones, muscles and organs inside any person: [inner-body.md](inner-body.md).
+
 ## How it works
 - **Body**: Meta MHR scan space (Apache-2.0, shipped cooked in `crates/foreplay-people/data`).
   Component 1 is the female(+)/male(−) build axis (value from Persona's fitted presets); component 0
@@ -72,6 +78,9 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
   (where they move, which way); smile is capped at 0.6 of MHR's shape, which reads as a grimace at 1.
 - **Motion**: idle/walk curves written from gait references (hand-tuned, not capture); run is Genny's
   protocol run cycle.
+
+- **Living skin** (`LivingSkin`): skin that slides, folds, sweats, flushes and shivers, with a dial for
+  each: [living-skin.md](living-skin.md).
 
 ## Costs (this container, one CPU core, release)
 - Build a person: ~120 ms (shape + Genny skeleton fit + rig), 150 to 250 ms with body sliders and muscles. Do it at load time.

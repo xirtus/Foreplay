@@ -1860,6 +1860,7 @@ dependencies = [
  "foreplay-iguazu",
  "foreplay-ir",
  "foreplay-lattice",
+ "foreplay-quarry",
  "foreplay-soil",
  "foreplay-terrain",
  "foreplay-tessera-scatter",
@@ -1900,6 +1901,15 @@ dependencies = [
  "rayon",
  "serde",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "foreplay-crumple"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "image",
+ "rayon",
 ]
 
 [[package]]
@@ -2083,6 +2093,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-homestead"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "foreplay-flora",
+ "foreplay-hometown",
+ "foreplay-polyamour",
+ "image",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=b2a2a9a)",
+ "serde",
+]
+
+[[package]]
 name = "foreplay-hometown"
 version = "1.1.0"
 dependencies = [
@@ -2162,6 +2185,7 @@ dependencies = [
  "bevy_math",
  "foreplay-anatomy",
  "foreplay-motion",
+ "foreplay-skin",
  "image",
 ]
 
@@ -2172,9 +2196,11 @@ dependencies = [
  "bevy_ecs",
  "bevy_math",
  "bytemuck",
+ "foreplay-anatomy",
  "foreplay-core",
  "foreplay-eyes",
  "foreplay-people",
+ "foreplay-skin",
  "gltf",
  "image",
  "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=daf0bd23dbc0ae10b444f85f3fe440f231559944)",
@@ -2445,6 +2471,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-skin"
+version = "0.1.0"
+
+[[package]]
 name = "foreplay-snow"
 version = "1.1.0"
 dependencies = [
@@ -2510,8 +2540,12 @@ version = "1.1.0"
 dependencies = [
  "bevy_math",
  "bytemuck",
+ "foreplay-flora",
  "foreplay-ground",
  "foreplay-iguazu",
+ "foreplay-ir",
+ "foreplay-people",
+ "foreplay-persona",
  "foreplay-polyamour",
  "foreplay-quarry",
  "image",

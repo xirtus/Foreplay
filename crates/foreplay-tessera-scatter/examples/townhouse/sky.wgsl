@@ -2,8 +2,9 @@
 // Low evening sun, a sky with thin cloud, and the row of houses across the street that glass
 // and wet stone reflect.
 
-const SUN = vec3f(-0.690, 0.485, 0.537);
-const SUN_COL = vec3f(6.0, 4.5, 3.05);
+var<private> SUN: vec3f = vec3f(-0.690, 0.485, 0.537);
+var<private> SUN_COL: vec3f = vec3f(6.0, 4.5, 3.05);
+var<private> DRIFT: f32 = 0.0;           // how far the clouds have moved
 
 fn h3(p: vec3i) -> f32 {
     var h = bitcast<u32>(p.x) * 0x8da6b343u ^ bitcast<u32>(p.y) * 0xd8163841u ^ bitcast<u32>(p.z) * 0xcb1ab31fu;
@@ -25,7 +26,7 @@ fn sky(d: vec3f) -> vec3f {
     let s = max(dot(d, normalize(SUN)), 0.0);
     c += vec3f(1.0, 0.68, 0.36) * (0.35 * pow(s, 4.0) + 0.9 * pow(s, 40.0));
     let q = d / max(d.y + 0.16, 0.08);
-    let n = fbm3(vec3f(q.x * 1.1 + 3.0, q.z * 2.3, 4.0));
+    let n = fbm3(vec3f(q.x * 1.1 + 3.0 + DRIFT, q.z * 2.3, 4.0));
     let cloud = smoothstep(0.47, 0.72, n) * smoothstep(0.02, 0.2, y);
     return mix(c, vec3f(1.20, 1.08, 0.98), cloud * 0.5);
 }

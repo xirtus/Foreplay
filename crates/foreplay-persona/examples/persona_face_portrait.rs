@@ -18,6 +18,8 @@
 //! `--scan-cast NAME` draws one of [`foreplay_people::SCAN_CAST`],
 //! `--scan-expr Happy=0.8` adds a scanned expression, `--tone 0..1` sets the
 //! skin of a `--person`.
+//! `--control TEXT` changes any part of the face, for example
+//! `brow_up=0.5,eye_apart:l=0.3,@nose_tip=0/0.2/0` ([`FaceControls::parse`]).
 //! `--before LOD1.pssp` renders the same framing the way Persona drew faces
 //! before the faces work (lod1 mesh, flat albedo, no eyes or detail).
 
@@ -27,8 +29,10 @@ use bevy_math::{Mat3, Vec3};
 use foreplay_people::ScanExpression;
 use foreplay_people::basis::head_size_offset;
 use foreplay_people::{Expression, Motion, Person, PersonRecipe};
+use foreplay_persona::face_build::{FaceBuild, FaceShift};
+use foreplay_persona::face_control::{FaceControls, FaceMesh};
 use foreplay_persona::face_cast::{CastMember, cast_member};
-use foreplay_persona::people_bridge::{FACE_LOOKS, lash_length, look_sculpt, people_params, persona_person, scan_person_params, shape_space};
+use foreplay_persona::people_bridge::{FACE_LOOKS, HeadCarry, lash_length, look_sculpt, people_params, persona_person, scan_person_params, shape_space};
 use foreplay_persona::detail_mesh::PersonaDetailMesh;
 use foreplay_persona::face_detail::{
     FaceLandmarks, RegionSample, SkinLook, detail_normal, skin_albedo, skin_cavity, skin_roughness,
@@ -537,6 +541,8 @@ fn main() {
     let mut named: Option<&foreplay_people::ScanPerson> = None;
     let mut scan_expression: Option<(ScanExpression, f32)> = None;
     let mut expression = Expression::Neutral;
+    let mut controls = FaceControls::default();
+    let mut build: Vec<(String, f32)> = Vec::new();
     let mut yaw = 0.0_f32;
     let mut pitch = 0.0_f32;
     let mut camera_rise: Option<f32> = None;
@@ -588,6 +594,18 @@ fn main() {
                     .find(|e| format!("{e:?}").eq_ignore_ascii_case(name))
                     .expect("scanned expression name");
                 scan_expression = Some((e, amount.parse().expect("amount")));
+            }
+            // Another build for the same face: see `face_build`.
+            "--build" => {
+                for part in v.split(',') {
+                    let (name, value) = part.split_once('=').expect("name=value");
+                    build.push((name.to_string(), value.parse().expect("number")));
+                }
+            }
+            // Any face control, dragged point or pin: see `face_control`.
+            "--control" => {
+                let more = FaceControls::parse(&v).expect("face controls");
+                controls.add_from(&more, 1.0);
             }
             "--face" => face = v.parse().unwrap_or(0),
             "--pitch" => pitch = v.parse().unwrap_or(0.0),
@@ -770,7 +788,30 @@ fn main() {
             params.sculpt = Default::default();
         }
     }
-    let preset = if params.sex_spectrum < 0.5 {
+    let shift = {
+        let mut from = FaceBuild::typical(params.sex_spectrum);
+        from.age_years = params.age_years;
+        let mut to = from;
+        for (name, v) in &build {
+            match name.as_str() {
+                "estrogen" => to.estrogen = *v,
+                "testosterone" => to.testosterone = *v,
+                "age" => to.age_years = *v,
+                "body_fat" => to.body_fat = *v,
+                "muscle" => to.muscle = *v,
+                _ => panic!("no such build value: {name}"),
+            }
+        }
+        from.shift_to(&to)
+    };
+    // The bones stay those of the face as it was made.
+    let born = params.sex_spectrum;
+    let mut settings = shift.controls.clone();
+    settings.add_from(&controls, 1.0);
+    let controls = settings;
+    controls.apply_params(&mut params);
+    FaceShift { controls: FaceControls::default(), ..shift.clone() }.apply_params(&mut params);
+    let preset = if born < 0.5 {
         PersonaBodyPreset::FemaleAthleticToned
     } else {
         PersonaBodyPreset::MaleAthleticMuscular
@@ -824,16 +865,16 @@ fn main() {
                 Some(s) => foreplay_persona::people_bridge::scan_face_offsets(
                     &sp.mean,
                     &sp.faces,
-                    &scan_numbers(s, params.sex_spectrum),
+                    &scan_numbers(s, born),
                 ),
                 None => foreplay_persona::people_bridge::cc0_head_offsets(
                     &sp.mean,
                     &sp.faces,
-                    params.sex_spectrum,
+                    born,
                 ),
             };
             for ((p, o), m) in head.iter_mut().zip(off).zip(&sp.mean) {
-                let size = head_size_offset(m.to_array(), params.sex_spectrum);
+                let size = head_size_offset(m.to_array(), born);
                 *p += (o * cc0 + Vec3::from(size)) * k;
             }
             if let Some((e, amount)) = scan_expression {
@@ -847,6 +888,22 @@ fn main() {
         }
         let face_n = head.len();
         let mean_cm: Vec<Vec3> = sp.mean.iter().map(|p| *p * 100.0).collect();
+        if !shift.is_none() {
+            let moved = HeadCarry::new(&sp.mean, &sp.faces).apply(&shift.head_offsets());
+            for (p, d) in head.iter_mut().zip(moved) {
+                *p += d * height * 100.0 / foreplay_persona::face_sculpt::MEAN_HEIGHT_CM;
+            }
+        }
+        let moves = controls.offsets(&FaceMesh {
+            mean_cm: &mean_cm,
+            positions: &head,
+            triangles: &sp.faces,
+            eyes: &r.eyes,
+            scale: height / foreplay_persona::face_sculpt::MEAN_HEIGHT_CM,
+        });
+        for (p, d) in head.iter_mut().zip(moves) {
+            *p += d;
+        }
         let mouth = MouthRig::new(&mean_cm).pose(&mean_cm, &head);
         let faces = r.visible_faces(&head);
         let (pos, t) = match (&detail, &lod1) {
@@ -952,6 +1009,7 @@ fn main() {
             cam = Camera::look(e + Vec3::new(0.0, 0.004, dist), e, 15.0);
             eyes = r.eyes(&scene.pos, cam.eye);
         }
+        controls.apply_eyes(&mut eyes);
         let mut strands: Vec<(HairStrand, Vec3)> = Vec::new();
         if params.natural_lashes {
             for l in r.natural_lashes(&scene.nrm, &eyes, params.sex_spectrum, params.seed) {

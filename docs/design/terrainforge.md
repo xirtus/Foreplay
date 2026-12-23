@@ -93,7 +93,7 @@ The output has one `RouteStation` per metre (centre, grade, bank, width, cut or 
 
 ### Paths the land finds itself
 
-Set `RouteCarveConfig::paths` to wear a network of paths into the land. Places worth reaching are joined to their neighbours, and each kind takes the way that is cheapest for it. Trodden ground is cheaper, so paths join and branch.
+Set `RouteCarveConfig::paths` to wear a network of paths into the land. Places worth reaching are joined to their neighbours, and each kind takes the way that is cheapest for it. Trodden ground is cheaper, so paths join and branch. Bike trails are the most common, and each place also gets a downhill run of its own that keeps clear of the other paths.
 
 | Kind | Shape |
 |---|---|
@@ -101,6 +101,8 @@ Set `RouteCarveConfig::paths` to wear a network of paths into the land. Places w
 | `Bike` | Winding BMX trail with rollers, berms and small jumps |
 | `Animal` | Narrow and faint, across steep slopes and between trees |
 | `Climb` | Narrow ledges up a wall, a hop apart, listed in `LandPath::ledges` |
+
+`shelves` breaks that share of every wall into small shelves that rise and dip along it, so a wall has many ways up. They are cut in at least 2.2 m apart, or 9 grid cells on a coarse grid.
 
 Pass trees and boulders that are already placed as `obstacles`, and spots that must be reached, such as cave mouths, as `places`. `paint_ground` keeps trees off every path. `RouteCarveOutput::paths` has the stations of each path, whose `wear` runs from `0`, a line of bent grass, to `1`, bare packed ground. The mask is `path_trodden`. A grid cell wider than a path draws it wider and fainter, so ledges need cells of about 0.25 m or less.
 

@@ -509,15 +509,22 @@ fn natural_groups(recipe: &PersonRecipe) -> [f32; 4] {
     ]
 }
 
+/// How much of a man's face goes with a build: 0 for women and 1 for men, with
+/// a smooth way between them.
+fn man_share(sex: f32) -> f32 {
+    let t = ((sex - 0.12) / 0.76).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// The face for a recipe: its own place in the range of real faces
 /// ([`crate::face_range`]), aged and filled out to match, with finer variation.
 #[must_use]
 pub fn natural_face(recipe: &PersonRecipe) -> FormMix {
     let mut r = Rng::new(recipe.seed ^ 0x100C_FACE);
-    let man = recipe.sex >= 0.5;
-    let typical_fat = if man { 0.18 } else { 0.27 };
+    let man = man_share(recipe.sex);
+    let typical_fat = 0.27 - 0.09 * man;
     let range = FaceRange {
-        sex: f32::from(u8::from(man)),
+        sex: man,
         ways: std::array::from_fn(|_| r.normal().clamp(-1.8, 1.8) * recipe.face_variety),
         age: ((natural_age(recipe) - 32.0) / 43.0).clamp(0.0, 1.0),
         weight: 0.6 * ((recipe.body_fat - typical_fat) / 0.2).clamp(-0.6, 1.1),
@@ -539,7 +546,7 @@ pub fn natural_face(recipe: &PersonRecipe) -> FormMix {
         }
     }
     // Resting, not wide-eyed.
-    face.add("eye_open", if man { 0.3 } else { -0.7 });
+    face.add("eye_open", man - 0.7);
     let mut r = Rng::new(recipe.seed ^ 0x5C0F_7ACE);
     for name in SCULPT_CONTROLS {
         let spread = VARIATION.iter().find(|v| v.0 == name).map_or(0.0, |v| v.1);
@@ -740,26 +747,24 @@ pub fn people_hair(person: &Person, skin: &[[f32; 3]], strands: usize) -> Vec<Gr
 pub fn people_params(person: &Person) -> FaceParams {
     let r = &person.recipe;
     let [red, green, blue] = iris_colour(r.seed, r.skin_tone);
+    let man = man_share(r.sex);
+    let by_sex = |w: f32, m: f32| w + (m - w) * man;
     FaceParams {
         sex_spectrum: r.sex,
         melanin: r.skin_tone,
         seed: r.seed as u32,
         smile: 0.0,
         // Two men in three have some stubble.
-        stubble: if r.sex > 0.5 {
-            (Rng::new(r.seed ^ 0xBEA2D).uniform() * 1.5 - 0.5).max(0.0)
-        } else {
-            0.0
-        },
+        stubble: man * (Rng::new(r.seed ^ 0xBEA2D).uniform() * 1.5 - 0.5).max(0.0),
         brow_fullness: 0.9,
-        lash_fullness: if r.sex > 0.5 { 0.1 } else { 0.3 },
-        flush: if r.sex > 0.5 { 0.5 } else { 0.6 },
-        lip_colour: if r.sex > 0.5 { 0.1 } else { 0.45 },
+        lash_fullness: by_sex(0.3, 0.1),
+        flush: by_sex(0.6, 0.5),
+        lip_colour: by_sex(0.45, 0.1),
         lid_rest: 0.2,
         age_years: natural_age(r),
-        bare: if r.sex > 0.5 { 1.0 } else { 0.6 },
+        bare: by_sex(0.6, 1.0),
         brow_shape: Some(natural_brows(r)),
-        eye_shade: if r.sex > 0.5 { 0.27 } else { 0.42 },
+        eye_shade: by_sex(0.42, 0.27),
         natural_lashes: true,
         hair: hair_style(person),
         hair_colour: v3(person.outfit.hair_color),
