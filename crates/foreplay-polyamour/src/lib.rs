@@ -66,7 +66,9 @@ pub mod gothic_landmarks;
 mod gothic_tests;
 pub mod iron_glass;
 pub mod iron_glass_landmarks;
+pub mod sf_civic;
 pub mod sf_fair_landmarks;
+pub mod sf_victorian;
 pub mod suspension_bridge;
 #[cfg(test)]
 mod iron_glass_tests;
