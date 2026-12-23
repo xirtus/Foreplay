@@ -346,6 +346,14 @@ it, and `City::on(seed, &cuts)` lets people live there.
 - Roads keep their bends and every place keeps its position. Buildings on a path or on
   a road that leads nowhere go by the nearest real road.
 
+The shared island (`foreplay-isla`) comes ready with the feature `isla`:
+`City::on(seed, &isla::plan().cut(150))`. About 25,000 people move into its 4,374
+buildings, in 98 neighborhoods. A game day takes 2.5 seconds of a 4-core machine.
+
+```
+cargo run --release -p foreplay-eris --features isla --example isla_life -- 30
+```
+
 ## A million people
 
 `living::pack`.
