@@ -550,6 +550,7 @@ impl World {
         let now = self.now as f64;
         let e = self.book.events[event as usize];
         self.who_mut(id).memories.keep(event, feel, now);
+        self.stirred(id, event, feel);
         if self.is_player(id) {
             return;
         }

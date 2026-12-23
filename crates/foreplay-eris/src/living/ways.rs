@@ -3,6 +3,7 @@
 
 use crate::living::land::{PlaceId, PlaceKind};
 use crate::living::life::*;
+use crate::living::nature::YEAR;
 use crate::living::story::{EventId, What};
 use crate::living::world::{Purse, World};
 
@@ -89,6 +90,8 @@ pub struct Party {
     pub came: u32,
     /// What there is to celebrate.
     pub because: EventId,
+    /// Of the whole town, in the park.
+    pub feast: bool,
 }
 
 const PARTY: Time = 3 * HOUR;
@@ -300,12 +303,19 @@ impl World {
         self.parties.iter().find(|p| {
             self.now + 70 * MINUTE > p.at
                 && self.now < p.at + 2 * HOUR
-                && (p.host == id || p.guests.contains(&id))
+                && (p.host == id
+                    || p.guests.contains(&id)
+                    || p.feast
+                        && self.land.places[p.place as usize].town == self.beings[id as usize].town)
         })
     }
 
     pub(crate) fn came_to_party(&mut self, id: Id, host: Id) {
-        if let Some(p) = self.parties.iter_mut().find(|p| p.host == host)
+        let now = self.now;
+        if let Some(p) = self
+            .parties
+            .iter_mut()
+            .find(|p| p.host == host && p.at < now + 2 * HOUR)
             && host != id
         {
             p.came += 1;
@@ -406,6 +416,7 @@ impl World {
             guests,
             came: 0,
             because: e,
+            feast: false,
         });
         e
     }
@@ -420,12 +431,18 @@ impl World {
             if !self.beings[p.host as usize].alive {
                 continue;
             }
+            if p.feast {
+                let (n, season) = (i64::from(p.came), (p.at / DAY % YEAR / (YEAR / 4)) as i64);
+                self.note(What::Feast, p.host, None, Some(p.place), 0, n * 4 + season);
+                continue;
+            }
             if p.came == 0 {
                 self.note(What::NobodyCame, p.host, None, Some(p.place), p.because, 0);
                 continue;
             }
             let n = i64::from(p.came);
             let e = self.note(What::Partied, p.host, None, Some(p.place), p.because, n);
+            self.after_the_guests(p.place, p.host, p.came, e);
             // Whoever thought they were a friend hears about it.
             let hurt: Vec<Id> = (0..self.beings.len() as Id)
                 .filter(|&o| {

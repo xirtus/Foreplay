@@ -64,6 +64,33 @@ Day 34 Sat 22:18  Rosa Fenn went for Noor Okoro at 44 Mercy Street.
 
 No line of that is written in advance. Each comes from somebody's needs, purse, temper and memory.
 
+## The accident hunter
+
+`hunt` lives through many towns and picks the strangest chains that nobody wrote: at least four areas of life, joined by links that hardly ever happen. It also lists the areas that never touch, which is where a new rule would do the most, and the kinds of event that come from nowhere. Nothing should happen without a because.
+
+```sh
+cargo run --release -p foreplay-eris --bin accidents -- --towns 24 --days 120 --seen seen.txt
+```
+
+With `--seen`, a chain through the same areas in the same order is shown only once. A new kind of event needs an area in `Area::of`; a test names the ones without.
+
+## What a place still shows
+
+`clues` turns the chronicle into things a game can put into the world: a boarded window, blood, skid marks, flowers where somebody died, a mattress on the sidewalk, bins an animal turned over. Nothing is stored, and `Clue::fresh` says how far each has faded.
+
+```rust
+use foreplay_eris::clues;
+
+for clue in clues::all(&world) {
+    let seen = clues::look(&clue);                               // only what an eye can see
+    let answer = clues::ask(&world, neighbor, world.player, clue.event);
+    let said = clues::tell(&world, answer, clue.event);          // "Rosa says it was Milo. I was not there."
+    let next = clues::lead(&world, neighbor, clue.place);        // whom they would send you to
+}
+```
+
+People answer from what they saw or were told, so they can be wrong, and whoever did it admits it only to somebody they trust. `--example detective` walks through towns and counts how often asking around leads to the right person.
+
 ## In a game
 
 ```rust
@@ -215,12 +242,75 @@ rely on.
 - **Company.** A friend comes along with the player for a few hours
   (`Do::Along`, `World::with_player`) if they like and trust them.
 
+### What people hold dear, and what they belong to
+
+`living::circles`.
+
+- **Values.** Everybody cares more or less for family, money, the law, faith, work
+  and freedom. Children take after their parents, friends grow alike, and what
+  happens to people moves it. Too far apart, they quarrel over it.
+- **Clubs and faiths.** Friends start clubs that meet once a week. Two faiths,
+  both made up, meet on Sundays, ease people's minds and give to the poorest.
+- **Guilds.** Unhappy workers join up, ask for a raise, and strike if they get none.
+- **Gangs.** Dishonest friends make shops pay to be left alone. Whoever will not
+  pay loses the windows.
+- **Secrets.** Culprits confide in somebody they trust, who may keep it, tell it,
+  sell it, or go to the police. Some officers take bribes.
+- **The town.** One feast in every season, and once a year a vote for mayor.
+  What the mayor cares for changes how strict the police are and where the
+  town's money goes.
+
+The player can join (`Do::Join`), vote (`Do::Vote`) and stand (`Do::Run`).
+
 The player has the same: `Do::PayBack`, `Do::Sorry`, `Do::Listen`, `Do::Invite`, and
 `Act::Meet` when somebody waits.
 
 ```
 cargo run --release -p foreplay-eris --example trust -- 7 60    # seed, days
 ```
+
+## What waits along the way
+
+`living::stuff`.
+
+One table of thirteen materials (liquor, glass, blood, oil, coolant, leftovers, bait,
+a lost purse and so on) says how wet, sticky, sharp, smelly, poisonous, filling or
+valuable each is. A few laws ask nothing else:
+
+- Touching passes it on, licking swallows it, and body size sets the dose.
+- Wet floors make people slip and glass cuts, more so when they are old, drunk or in the dark.
+- Noses follow smell. Bears and raccoons come for what people leave out.
+- Whoever finds a purse gives it back or keeps it.
+- It dries or rots, or somebody mops it up, and then the floor is wet.
+
+So a couple's quarrel can end in a crash, the coolant on the road in a dead cat two
+streets away, and that in a grudge. No rule says so. Cats and dogs live with people
+(`Being::owner`) and are cared for, mourned and passed on.
+
+A new material is one entry in `Stuff::matter`. `World::lying` holds what is on the
+ground, for a game to draw.
+
+Quarrels, drunk nights and illness now come from something as well: bad days, hunger,
+whoever was ill nearby, or the winter.
+
+## A million people
+
+`living::pack`.
+
+- `World::pack` writes one being into a few hundred bytes and `World::unpack` brings
+  it back. A share takes one byte, and only what is unusual about somebody is
+  written at all.
+- With `Rules::keeps` set to some days, the book lets go of small events older than
+  that. What matters for good stays, and so does what somebody still remembers.
+  Nobody behaves differently for it. Events keep their numbers, and a forgotten one
+  reads as `What::Nothing`.
+- `tests/pack.rs` fails when a person and their share of the history take more than
+  1,000 bytes after 300 days. A new feature is written down only for those it
+  happens to.
+- Every decision has its own dice (`World::own_dice`), so one small change alters
+  what follows from it and nothing else.
+
+A running `World` still holds everybody unpacked.
 
 ## Buildings, rents and owners
 

@@ -18,6 +18,8 @@
 //! a cliff, or the roof of a tent.
 
 mod fft;
+#[cfg(feature = "live")]
+pub mod live;
 #[cfg(feature = "render")]
 pub mod render;
 pub mod ripples;
@@ -27,7 +29,7 @@ mod steps;
 
 use fft::Fft;
 pub use sea::Sea;
-pub use soft::{Bed, Wader, Went};
+pub use soft::{Bed, Wader, Went, turn_to};
 pub use steps::{Edge, Tread};
 
 /// Tangent of the steepest slope dry sand keeps, 33 degrees.
@@ -315,8 +317,9 @@ impl Dunes {
         }
     }
 
-    /// For every point the height above it at which the sun comes in, 0 where it already shines, with
+    /// For every point the height above it at which the sun comes in, with
     /// the sun `up` (tangent of its height) and its light travelling `toward` (as in [`Blow`]).
+    /// Below 0 where it already shines, down to -0.5, so that the edge of a shadow lies between points.
     pub fn shade(&self, toward: f32, up: f32) -> Vec<f32> {
         let (n, w) = (self.n, Way::new(Blow { toward, speed: 0.0 }));
         let fall = up.max(0.01) * self.cell * w.step;
@@ -327,12 +330,27 @@ impl Dunes {
             w.read(n, line, &ground, &mut own);
             for j in 0..n {
                 let over = between(&last, j as f32 - w.side) - fall;
-                out[w.at(n, line, j)] = (over - own[j]).max(0.0);
+                out[w.at(n, line, j)] = (over - own[j]).max(-0.5);
                 now[j] = own[j].max(over);
             }
             std::mem::swap(&mut last, &mut now);
         }
-        out
+        // where the sun only just grazes the sand, a centimetre decides: even that out between
+        // neighbours, or the grid shows as a honeycomb of light
+        let mut even = out.clone();
+        for (i, e) in even.iter_mut().enumerate() {
+            let own = out[i];
+            if own.abs() > 0.4 {
+                continue;
+            }
+            let (x, z) = (i % n, i / n);
+            let mut sum = own * 4.0;
+            for (dx, dz, k) in [(1, 0, 2.0), (n - 1, 0, 2.0), (0, 1, 2.0), (0, n - 1, 2.0), (1, 1, 1.0), (n - 1, 1, 1.0), (1, n - 1, 1.0), (n - 1, n - 1, 1.0)] {
+                sum += k * out[(z + dz) % n * n + (x + dx) % n].clamp(own - 0.2, own + 0.2);
+            }
+            *e = sum / 16.0;
+        }
+        even
     }
 
     /// The fine sand that the wind tears off the crests: for every point how thick it hangs there

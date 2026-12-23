@@ -1117,18 +1117,32 @@ const fn v3_light(name: &'static str, c: CastMember) -> CastMember {
     CastMember { name, groom, ..c }
 }
 
-/// Sky's sliders with a straight nose: an even ridge and a slim tip.
+/// Nose of everyone in [`V3`], on top of [`WOMAN`]: an even ridge, a slim tip,
+/// and nostril wings that end level with the tip.
+const V3_NOSE: &[(&str, f32)] = &[
+    ("nose_bridge_width", 0.6),
+    ("nose_tip_width", -0.4),
+    ("nose_tip_ball", -0.4),
+    ("nose_tip_up", 0.15),
+    ("nose_wing_low", -1.2),
+    ("nostril_height", 0.2),
+];
+
+/// Sky's sliders for [`V3`]: no hump on the nose, and no bump on the jaw's edge
+/// beside the mouth. Narrowing the whole lower face for that ruins her.
 const SKY_V3: &[(&str, f32)] = &[
     ("face_length", 0.4),
-    ("cheek_line", -0.5),
-    ("nose_bridge", 0.35),
-    ("nose_bridge_width", 0.8),
-    ("nose_tip_width", -0.6),
-    ("nose_tip_ball", -0.6),
-    ("nose_tip_up", 0.3),
-    ("nose_wing", -0.3),
-    ("lip_fullness", -0.4),
     ("jaw_width", -0.4),
+    ("cheek_line", -0.5),
+    ("jaw_edge", -0.8),
+    ("nose_bridge", 0.35),
+    ("nose_bridge_width", 0.2),
+    ("nose_tip_width", -0.2),
+    ("nose_tip_ball", -0.2),
+    ("nose_tip_up", 0.15),
+    ("nose_wing", -0.3),
+    ("nose_base", -0.4),
+    ("lip_fullness", -0.4),
 ];
 
 /// The women of [`FIRST_REAL`] and [`REAL`] again, with the softer jaw, higher
@@ -1216,6 +1230,11 @@ impl CastMember {
                 mix.add_face(&apart, &ready.sculpt, heritage);
                 if REDONE.contains(&self.name) || self.name.ends_with(V3_NAME) {
                     for &(name, v) in if self.man { MAN } else { WOMAN } {
+                        mix.add(name, v);
+                    }
+                }
+                if self.name.ends_with(V3_NAME) {
+                    for &(name, v) in V3_NOSE {
                         mix.add(name, v);
                     }
                 }
@@ -1328,7 +1347,7 @@ mod tests {
 
     #[test]
     fn every_cast_member_builds_with_known_sliders() {
-        for (name, _) in WOMAN.iter().chain(MAN) {
+        for (name, _) in WOMAN.iter().chain(MAN).chain(V3_NOSE) {
             assert!(crate::SCULPT_CONTROLS.contains(name), "{name}");
         }
         for c in all_cast() {

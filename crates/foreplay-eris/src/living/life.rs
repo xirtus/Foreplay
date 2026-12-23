@@ -3,9 +3,11 @@
 
 use crate::brain::Brain;
 use crate::inner::{Habits, Hearsay, Memories, Strain};
+use crate::living::circles::{Secret, Values};
 use crate::living::land::{Leg, PlaceId, PlaceKind};
 use crate::living::love::Heart;
 use crate::living::story::EventId;
+use crate::living::stuff::Smear;
 use crate::living::trust::Vow;
 use crate::living::ways::{Craving, Injury};
 use bevy_math::Vec2;
@@ -48,6 +50,9 @@ pub enum Species {
     Owl,
     Crow,
     Bear,
+    /// Lives with people, as the dog does. See [`crate::living::stuff`].
+    Cat,
+    Dog,
 }
 
 /// How one kind of animal lives.
@@ -82,7 +87,7 @@ pub struct Nature {
 }
 
 impl Species {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::Deer,
         Self::Rabbit,
         Self::Raccoon,
@@ -92,11 +97,13 @@ impl Species {
         Self::Owl,
         Self::Crow,
         Self::Bear,
+        Self::Cat,
+        Self::Dog,
     ];
 
     pub fn nature(self) -> &'static Nature {
         use Chronotype::{Crepuscular, Diurnal, Nocturnal};
-        static ALL: [Nature; 9] = [
+        static ALL: [Nature; 11] = [
             Nature {
                 name: "deer",
                 hours: Crepuscular,
@@ -170,6 +177,7 @@ impl Species {
                     (Species::Rabbit, 0.34),
                     (Species::Raccoon, 0.07),
                     (Species::Deer, 0.03),
+                    (Species::Cat, 0.12),
                 ],
                 herd: 2,
                 litter_days: 300.0,
@@ -276,6 +284,44 @@ impl Species {
                 den: PlaceKind::Woods,
                 start: 2,
             },
+            Nature {
+                name: "cat",
+                hours: Crepuscular,
+                mass: 4.0,
+                speed: 1.1,
+                hunger_hours: 60.0,
+                thirst_hours: 70.0,
+                grazes: false,
+                scavenges: false,
+                forages: 0.0,
+                mouses: 0.3,
+                fishes: 0.0,
+                prey: &[],
+                herd: 1,
+                litter_days: 400.0,
+                litter: 0,
+                den: PlaceKind::Home,
+                start: 0,
+            },
+            Nature {
+                name: "dog",
+                hours: Diurnal,
+                mass: 18.0,
+                speed: 1.5,
+                hunger_hours: 90.0,
+                thirst_hours: 60.0,
+                grazes: false,
+                scavenges: false,
+                forages: 0.0,
+                mouses: 0.0,
+                fishes: 0.0,
+                prey: &[],
+                herd: 1,
+                litter_days: 400.0,
+                litter: 0,
+                den: PlaceKind::Home,
+                start: 0,
+            },
         ];
         &ALL[self as usize]
     }
@@ -300,6 +346,10 @@ pub enum Act {
     Toilet,
     /// Plays for money at the bar.
     Cards,
+    /// At a meeting of this circle.
+    Circle(u32),
+    /// Before the gate of the place they work at.
+    Picket,
     /// At the home of this person, with others.
     Party(Id),
     /// Keeps the player company.
@@ -340,6 +390,11 @@ pub enum Act {
     Carcass(u32),
     Bins,
     Hens,
+    /// Goes where something smells of food.
+    Nose,
+    /// A cat or dog, at home.
+    Bowl,
+    Roam,
     Rest,
 }
 
@@ -379,9 +434,51 @@ pub enum Why {
     MustGo,
     Craves,
     Invited,
+    Belongs,
+    Strikes,
+    SmellsFood,
 }
 
 impl Why {
+    pub const ALL: [Self; 36] = [
+        Self::Hungry,
+        Self::Thirsty,
+        Self::Tired,
+        Self::Lonely,
+        Self::Bored,
+        Self::Hurt,
+        Self::NoFood,
+        Self::NoMoney,
+        Self::LowMoney,
+        Self::NoJob,
+        Self::NoHome,
+        Self::ShiftStarts,
+        Self::TriedEverywhere,
+        Self::AFriendMightHelp,
+        Self::NothingToLose,
+        Self::OnDuty,
+        Self::Safe,
+        Self::Afraid,
+        Self::SmellsPrey,
+        Self::FoundCarcass,
+        Self::ManyMice,
+        Self::SalmonRun,
+        Self::Winter,
+        Self::TownIsQuiet,
+        Self::HeardOfWork,
+        Self::InLove,
+        Self::Grieves,
+        Self::Idea,
+        Self::Promised,
+        Self::Dirty,
+        Self::MustGo,
+        Self::Craves,
+        Self::Invited,
+        Self::Belongs,
+        Self::Strikes,
+        Self::SmellsFood,
+    ];
+
     pub fn words(self) -> &'static str {
         match self {
             Self::Hungry => "hungry",
@@ -414,6 +511,9 @@ impl Why {
             Self::MustGo => "cannot wait",
             Self::Craves => "cannot leave it alone",
             Self::Invited => "invited",
+            Self::Belongs => "one of them",
+            Self::Strikes => "on strike",
+            Self::SmellsFood => "smells food",
             Self::Promised => "gave their word",
             Self::Grieves => "says goodbye",
             Self::Idea => "cannot let go of an idea",
@@ -507,6 +607,12 @@ pub struct Being {
     pub bred: Time,
     /// Animals: others it has met, friends above 0 and those it gives way to below.
     pub known: Vec<(Id, f32)>,
+    /// Cats and dogs: whose they are.
+    pub owner: Option<Id>,
+    /// What sticks to shoes, paws or fur.
+    pub on: Vec<Smear>,
+    /// The poison in the body, where 1 is deadly.
+    pub dose: Option<Smear>,
     /// Decides what comes next: see [`crate::living::minds`].
     pub brain: Brain,
     /// How much pressed on it when it last set off.
@@ -579,7 +685,7 @@ impl Trade {
 }
 
 /// Every one of these changes what a person does. All run from 0 to 1.
-#[derive(Clone, Copy, Debug)]
+#[derive(Default, Clone, Copy, Debug)]
 pub struct Nature5 {
     pub diligent: f32,
     pub hot: f32,
@@ -593,7 +699,7 @@ pub struct Nature5 {
 pub const STRANGER: f32 = 0.35;
 
 /// What one person thinks of another.
-#[derive(Clone, Copy, Debug)]
+#[derive(Default, Clone, Copy, Debug)]
 pub struct Tie {
     pub who: Id,
     /// -1 hates, 1 loves.
@@ -678,6 +784,11 @@ pub struct Person {
     pub prone: f32,
     pub cravings: [Craving; 2],
     pub injuries: Vec<Injury>,
+    pub values: Values,
+    /// What they belong to, as places in `World::circles`.
+    pub circles: Vec<u32>,
+    /// What few others know, their own and other people's.
+    pub secrets: Vec<Secret>,
     /// When they last gave a party.
     pub hosted: Time,
     /// Wants to see nobody until then.
@@ -690,6 +801,57 @@ pub struct Person {
 }
 
 impl Person {
+    /// Nobody in particular, with nothing.
+    pub(crate) fn blank() -> Self {
+        Self {
+            age: 0,
+            nature: Nature5::default(),
+            money: 0,
+            larder: 0,
+            home: None,
+            weeks_owed: 0,
+            bills: 0,
+            job: None,
+            skill: [0.0; Trade::COUNT],
+            worked: 0,
+            missed: 0,
+            car: None,
+            car_broken: false,
+            staged: 0,
+            lonely: 0.0,
+            bored: 0.0,
+            drunk: 0.0,
+            record: 0,
+            jailed_until: 0,
+            ties: Vec::new(),
+            asked: Vec::new(),
+            begged: 0,
+            tip: None,
+            wheel: 0.0,
+            pension: false,
+            student: None,
+            memories: Memories::default(),
+            hearsay: Hearsay::default(),
+            strain: Strain::default(),
+            vows: Vec::new(),
+            broke: 0,
+            eased: 0,
+            grime: 0.0,
+            urge: 0.0,
+            prone: 0.0,
+            cravings: Default::default(),
+            injuries: Vec::new(),
+            values: Values::default(),
+            circles: Vec::new(),
+            secrets: Vec::new(),
+            hosted: 0,
+            shut_in: 0,
+            habits: Habits::default(),
+            heart: Heart::default(),
+            parents: None,
+        }
+    }
+
     /// Not retired and not at the college.
     pub fn can_work(&self) -> bool {
         !self.pension && self.student.is_none()
@@ -812,6 +974,10 @@ pub struct Firm {
     pub shut_until: Time,
     /// Orders are down and nobody is taken on until then.
     pub slack_until: Time,
+    /// The guild is out until then. 0 is no strike.
+    pub strike_until: Time,
+    /// What the guild has won on top of the usual wage, as a share.
+    pub raise: f32,
 }
 
 impl Firm {

@@ -104,8 +104,25 @@ To see it on the island: `suprasurfer_island --play --spawn parts_clash:poplin,p
 front of another at 100 km/h, you stand at the roadside.
 
 On the island a hard hit (over 8000 N s) throws sparks, dust and grit the way the cars were going, breaks crumbs off
-lamps and trim, and grinds for 0.2 s. All cars run at a third of their speed for at most 0.07 s, less the further
+lamps and trim, and grinds for 0.2 s. All cars run at a third of their speed for at most 0.03 s, less the further
 away you are (`Garage::hold`), so that the hit can be felt.
+
+**The jerk.** `crash_bench jerk poplin` prints how each cabin slows down, every 17 ms. The saloon at 64 km/h
+(40 mph) against a wall is at rest after 0.07 s; at 100 km/h into the flank of a car that turns across, it loses
+54 km/h (34 mph) in a tenth of a second. `Vehicle::lurch` is how far a belted head is thrown by that: 5 cm under
+full braking, 36 cm at that wall. The driver's eyes, the driver's back and the chase camera follow it. To see it:
+`suprasurfer_island --play --spawn parts_seat:poplin,poplin`, and V for the driver's own eyes.
+
+**Panels on their last bolts.** After a crash `Wreck::unzip` (`foreplay-crumple/src/live/dangle.rs`) takes the outer
+panels that have lost half of their joints or more, lets the ones at the torn side go too, and hangs the panel from
+the rest: on a hinge if they lie in a row, else on one bent bolt. It swings with the car and the wind, drags on the
+road with sparks, and drops off when it is worn or its bolts are tired. The next crash takes it as it hangs.
+`DANGLE=1` lists them in `crash_bench`.
+
+**Traffic.** The island's drivers (`foreplay-showcase/src/play/traffic.rs`) sit in cars made of parts and drive like
+Eris's people (`foreplay_eris::living::street::Driver::of`): each with their own haste and distance, and each looks
+away now and then, a drunk one often. `Traffic::mishaps` scales that. After a blow a driver is dazed for as long as
+their head was thrown hard, or out cold; the others stop, come round and drive on in what is left of the car.
 
 **Pile-ups.** A car between two others is stepped once a tick, however many it touches. One that
 runs into a wreck folds as well, and every new blow throws the cars back on its own. Two cars that fold together

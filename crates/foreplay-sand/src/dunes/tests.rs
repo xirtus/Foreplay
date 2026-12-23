@@ -302,3 +302,23 @@ fn there_is_a_way_along_the_rims() {
     assert!(run > 100.0, "two minutes took them {run} m");
     assert!(deep < 60 * 12, "{} s knee-deep", deep / 60);
 }
+
+#[test]
+fn a_foot_on_a_slope_leaves_a_print_that_can_stand() {
+    let mut d = Dunes::new(128, 0.05);
+    d.sand.fill(1.0);
+    let grade = [0.25, 0.1];
+    d.stamp(&Tread { at: [3.2, 3.2], toward: [0.0, 1.0], deep: 0.14 }, grade);
+    let all = d.volume();
+    d.slide_near([3.2, 3.2], 1.0, grade, 40);
+    assert!((d.volume() / all - 1.0).abs() < 1e-4);
+    assert!(d.height(3.2, 3.2) < 0.93, "no print left");
+    let (mut worst, n) = (0.0f32, 128);
+    for z in 48..80 {
+        for x in 48..80 {
+            let i = z * n + x;
+            worst = worst.max(((d.sand[i + 1] - d.sand[i]) / 0.05 + grade[0]).abs()).max(((d.sand[i + n] - d.sand[i]) / 0.05 + grade[1]).abs());
+        }
+    }
+    assert!(worst < super::REPOSE * 1.25, "stands at {worst}");
+}

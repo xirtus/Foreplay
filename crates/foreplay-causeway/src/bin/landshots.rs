@@ -51,7 +51,7 @@ fn hills() -> Result<RouteCarveOutput, Box<dyn Error>> {
 /// From `s` m along small path `k`, `up` m above the ground, looking on along it.
 fn along(formed: &RouteCarveOutput, k: usize, s: f32, up: f32, like: View) -> View {
     let way = formed.paths[k].stations.iter().map(|s| Way { x: s.center.x, z: s.center.z, half: s.half_width_m }).collect();
-    let trail = Trail { tread: Tread::Bike, way };
+    let trail = Trail { tread: Tread::Bike, way, rides: Vec::new() };
     let (eye, to) = (trail.spot(s), trail.spot(s + 3.0 + 3.0 * up));
     View { eye: [eye[0], up, eye[1]], target: [to[0], 0.2, to[1]], fov: 50.0, abroad: true, ..like }
 }
@@ -122,6 +122,15 @@ fn main() -> Result<(), Box<dyn Error>> {
             all.push(Shot { name: format!("path-{k}-{s}"), route: 0, rain: 0.0, view: along(&formed, k as usize, s, up, like) });
         }
     }
+    if args.iter().any(|a| a == "--rides") {
+        for (k, p) in formed.paths.iter().enumerate().filter(|(_, p)| p.kind == foreplay_terrain::landform::PathKind::Bike) {
+            use foreplay_terrain::landform::tyres::{EVERY_M, Rider, ride};
+            let r = ride(p, Rider::number(0, 1));
+            let most = |of: fn(&foreplay_terrain::landform::Tyres) -> f32| (0..r.len()).max_by(|&a, &b| of(&r[a]).total_cmp(&of(&r[b]))).unwrap_or(0) as f32 * EVERY_M;
+            println!("path {k}: {:.0} m, hardest braking at {:.0}, longest skid at {:.0}, lips at {:.0?}, landings at {:.0?}", p.length_m, most(|t| t.brake), most(|t| t.skid), p.jumps.iter().map(|j| j.lip_m).collect::<Vec<_>>(), p.jumps.iter().map(|j| j.knuckle_m).collect::<Vec<_>>());
+        }
+        return Ok(());
+    }
     for mut s in all {
         if only.as_ref().is_some_and(|o| !o.split(',').any(|o| o == s.name)) {
             continue;
@@ -166,7 +175,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         let (eye, to) = (on(s.view.eye), on(s.view.target));
         let look = [to[0] - eye[0], to[1] - eye[1]];
         let cook = Instant::now();
-        things.lay_open(&land, eye, look);
+        // `--no-rocks` for a quick look: bare rock is most of the wait
+        if !args.iter().any(|a| a == "--no-rocks") {
+            things.lay_open(&land, eye, look);
+        }
         let faces: usize = things.banks.clone().map(|i| things.all[i as usize].lods[0].indices.len() / 3).sum();
         println!("{} pieces of bare rock, {faces} triangles, in {:.1?}", things.banks.len(), cook.elapsed());
         let mut card = Renderer::new(&things)?;

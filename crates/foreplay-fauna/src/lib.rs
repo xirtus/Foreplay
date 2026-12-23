@@ -18,10 +18,12 @@
 //! assert_eq!(pose.joints.len(), body.rest.len());
 //! ```
 
+mod camel;
 mod coat;
 mod deer;
 mod flesh;
 mod gait;
+mod hide;
 mod horse;
 mod horse_coat;
 mod lids;
@@ -33,6 +35,7 @@ pub use coat::Skin;
 pub use flesh::{Body, Vertex};
 pub use foreplay_eyes::AnimalEye;
 pub use gait::{Effort, Head, Intent, Pose, Walker};
+pub use hide::Hide;
 pub use horse_coat::Paint;
 pub use lids::Eyeball;
 pub use muscle::{Job, Muscle, State};

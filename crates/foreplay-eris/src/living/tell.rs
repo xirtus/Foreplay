@@ -1,8 +1,10 @@
 //! Puts what happened, and what somebody is thinking, into plain words.
 
+use crate::living::circles::Value;
 use crate::living::land::{PlaceId, PlaceKind};
 use crate::living::life::*;
 use crate::living::story::*;
+use crate::living::stuff::Stuff;
 use crate::living::ways::{Part, Vice};
 use crate::living::world::World;
 
@@ -11,6 +13,7 @@ impl World {
         let b = &self.beings[id as usize];
         match b.soul {
             Soul::Person(_) => b.name.clone(),
+            Soul::Animal(_) if b.owner.is_some() => format!("the {}", b.name),
             Soul::Animal(_) => format!(
                 "{} {}",
                 if b.name.starts_with(['a', 'e', 'i', 'o', 'u']) {
@@ -40,7 +43,7 @@ impl World {
         }
     }
 
-    fn place_name(&self, p: Option<PlaceId>) -> String {
+    pub(crate) fn place_name(&self, p: Option<PlaceId>) -> String {
         p.map_or(String::new(), |p| self.land.places[p as usize].name.clone())
     }
 
@@ -59,6 +62,10 @@ impl World {
             _ => format!("{name}s"),
         };
         let kind = &self.beings[e.who as usize].name;
+        let circle = |i: i64| {
+            let c = self.circles.get(i as usize);
+            c.map_or("it", |c| c.name.as_str())
+        };
         let s = match e.what {
             Nothing => String::new(),
             CameToTown => format!(
@@ -153,6 +160,53 @@ impl World {
                 3 => format!("{who} will never see well with that eye again"),
                 _ => format!("{who} will always have the scar"),
             },
+            FoundFaith => format!("{who} found faith"),
+            LostFaith => format!("{who} lost faith"),
+            Founded => format!("{who} started {} with {other}", circle(n)),
+            Joined => match e.other {
+                Some(_) => format!("{who} joined {}, brought by {other}", circle(n)),
+                None => format!("{who} joined {}", circle(n)),
+            },
+            LeftCircle => format!("{who} left {}", circle(n)),
+            Disbanded => format!("{} broke up", circle(n)),
+            Alms => format!("{who} brought {other} {} from the box", dollars(n)),
+            RaiseWon => format!("{who} got {} a better wage", circle(n)),
+            Strike => format!("{who} called a strike of {}", circle(n)),
+            StrikeLost => format!("{who} had to give up the strike of {}", circle(n)),
+            Extorted => format!(
+                "{who} made {other} pay {} to be left alone {at}",
+                dollars(n)
+            ),
+            Smashed => format!(
+                "{who} and {} smashed the windows {at}: {other} would not pay",
+                circle(n)
+            ),
+            Bribed => format!("{who} paid {other} {} to look the other way", dollars(n)),
+            Confided => format!("{who} told {other} a secret {at}"),
+            Betrayed => format!("{who} told {} the secret of {other}", self.name(n as Id)),
+            Blackmailed => format!("{who} took {} from {other} to keep quiet", dollars(n)),
+            WouldNotPay => format!("{who} would not pay {other} {} to keep quiet", dollars(n)),
+            Exposed if n == 0 => format!("{who} brought out that {other} takes bribes"),
+            Exposed => format!("{who} told the police what {other} had done"),
+            Runs => format!(
+                "{who} wants to be mayor, for {}",
+                Value::ALL[n as usize].name()
+            ),
+            Elected => {
+                format!(
+                    "{who} was elected mayor with {} of {} votes",
+                    n / 10_000,
+                    n % 10_000
+                )
+            }
+            Feast => {
+                let name = ["the Thaw", "the Long Day", "the Harvest", "Lantern Night"];
+                format!(
+                    "{} people were out {at} for {}",
+                    n / 4,
+                    name[n as usize % 4]
+                )
+            }
             Invited => format!("{who} asked {n} people to a party"),
             Partied => format!("{who} gave a party {at}, and {n} came"),
             NobodyCame => format!("{who} gave a party {at}, and nobody came"),
@@ -236,6 +290,7 @@ impl World {
             RefusedDislike => {
                 format!("{who} asked for work {at}, but {other} can't stand them and said no")
             }
+            Fired if n == 1 => format!("{who} was fired from {the} for taking bribes"),
             Fired => format!("{who} was fired from {the} for not turning up"),
             LaidOff if n == 2 => format!("{who} lost the job {at}: it went out of business"),
             LaidOff if n == 1 => {
@@ -284,6 +339,7 @@ impl World {
                     6 => format!(" over an insult from {other}"),
                     7 => format!(" because {who} would not stop talking"),
                     8 => format!(" because {other} would not stop talking"),
+                    20.. => format!(" over {}", Value::ALL[(n - 20) as usize].name()),
                     _ => String::new(),
                 };
                 format!("{who} and {other} fell out {at}{about}")
@@ -364,6 +420,35 @@ impl World {
             Wandered => format!("{n} {} came over the hills to {the}", animals(n, kind)),
             TookHen => format!("{who} took a hen from {the}"),
             ChasedOff => format!("{who} chased {other} from the hens {at}"),
+            Spilled => format!("{who} dropped a full glass {at}"),
+            Slipped => match e.other {
+                Some(_) => format!(
+                    "{who} slipped on {} {at}, left there by {other}",
+                    Stuff::of(n).matter().name
+                ),
+                None => format!("{who} slipped on {} {at}", Stuff::of(n).matter().name),
+            },
+            Cut => format!("{who} got cut by {} {at}", Stuff::of(n).matter().name),
+            LostPurse => format!(
+                "{who} lost a purse with {} on the way from {the}",
+                dollars(n)
+            ),
+            GaveBack => format!("{who} found the purse of {other} and gave it back"),
+            KeptFind => format!(
+                "{who} found the purse of {other}, with {}, and kept it",
+                dollars(n)
+            ),
+            Poisoned => format!("{who} was ill from {} {at}", Stuff::of(n).matter().name),
+            LaidBait => format!("{who} put out poisoned meat {at} for {other}"),
+            TookPet => format!("{who} took in {other}"),
+            PetDied if n > 0 => format!(
+                "{} of {other} died of {}",
+                self.name(e.who),
+                Stuff::of(n - 1).matter().name
+            ),
+            PetDied => format!("{} of {other} died", self.name(e.who)),
+            CameForSmell => format!("{who} came for the {} {at}", Stuff::of(n).matter().name),
+            Scared => format!("{who} met {other} {at}"),
             Bins => format!("{who} went through the bins behind {the}"),
             Starved => format!(
                 "{who} died of {} {at}",
@@ -475,6 +560,11 @@ impl World {
             Act::Soup => ("get soup", "having soup".into()),
             Act::Bar => ("have a drink", "having a drink".into()),
             Act::Visit(f) => ("visit a friend", format!("visiting {}", self.name(f))),
+            Act::Circle(i) => {
+                let c = &self.circles[i as usize].name;
+                ("meet the others", format!("with {c}"))
+            }
+            Act::Picket => ("strike", "on strike".into()),
             Act::Wash => ("wash", "washing".into()),
             Act::Toilet => ("find a toilet", "in the bathroom".into()),
             Act::Cards => ("play cards", "playing cards for money".into()),
@@ -517,6 +607,9 @@ impl World {
             Act::Hunt => ("hunt", "hunting".into()),
             Act::Carcass(_) => ("eat from a carcass", "eating from a carcass".into()),
             Act::Bins => ("search the bins", "searching the bins".into()),
+            Act::Nose => ("follow a smell", "eating what it smelled".into()),
+            Act::Bowl => ("eat at home", "eating from its bowl".into()),
+            Act::Roam => ("look around", "looking around".into()),
             Act::Hens => ("steal a hen", "stealing a hen".into()),
             Act::Rest => ("rest", "resting".into()),
         };

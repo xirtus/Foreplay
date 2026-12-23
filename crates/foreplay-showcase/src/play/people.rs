@@ -7,7 +7,7 @@ use super::DynDraw;
 use crate::mesh::{mat, Mesh, Vertex};
 use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_people::basis::Basis;
-use foreplay_people::{FaceMuscles, Outfit, Person, PoseSpec, Region};
+use foreplay_people::{FaceMuscles, LooseGarment, Outfit, Person, Piece, PoseSpec, Region};
 use foreplay_persona::face_cast::{cast_member, cast_person};
 use foreplay_persona::face_detail::{iris_colour, skin_albedo, RegionSample, SkinLook};
 use foreplay_persona::face_space::{vertex_normals, EyeGlobe, FaceParams};
@@ -45,6 +45,9 @@ pub struct GamePerson {
     skull: Vec3,
     /// Between the eyes at rest.
     eyes: Vec3,
+    /// Loose clothes over the bare base body, with their colours; empty for
+    /// people whose clothes are painted on.
+    clothes: Vec<(LooseGarment, Vec3)>,
 }
 
 impl GamePerson {
@@ -55,6 +58,39 @@ impl GamePerson {
 
     /// [`Self::named`] after `change` to their outfit.
     pub fn named_in(name: &str, strands: usize, change: impl FnOnce(&mut Outfit)) -> Option<Self> {
+        let (person, looks) = Self::cast(name, change)?;
+        Self::dressed(person, &looks, strands)
+    }
+
+    /// [`Self::named`] in a shirt, trousers and shoes that hang and swing,
+    /// over plain skin.
+    pub fn named_in_clothes(name: &str, strands: usize) -> Option<Self> {
+        let (mut person, looks) = Self::cast(name, |_| {})?;
+        let o = person.outfit;
+        let clothes: Vec<_> = LooseGarment::outfit(&person)
+            .into_iter()
+            .map(|g| {
+                let dye = match g.piece {
+                    Piece::Shirt => o.top,
+                    Piece::Trousers => o.bottom,
+                    // Light shoes under trousers of the same colour.
+                    Piece::Shoes if Vec3::from(o.shoes).distance(o.bottom.into()) < 0.3 => [0.80, 0.82, 0.86],
+                    Piece::Shoes => o.shoes,
+                };
+                (g, Vec3::from(dye))
+            })
+            .collect();
+        person.set_outfit(o.base_body());
+        let mut one = Self::dressed(person, &looks, strands)?;
+        // Skin that is never seen would only poke through.
+        let under: HashSet<u32> = clothes.iter().flat_map(|(g, _)| g.covers()).collect();
+        let source = one.person.mesh(&one.person.pose(&PoseSpec::rest()).ok()?).source;
+        one.indices = one.indices.chunks_exact(3).filter(|t| !t.iter().all(|i| under.contains(&source[*i as usize]))).flatten().copied().collect();
+        one.clothes = clothes;
+        Some(one)
+    }
+
+    fn cast(name: &str, change: impl FnOnce(&mut Outfit)) -> Option<(Person, FaceParams)> {
         let c = cast_member(name)?;
         let mut person = cast_person(c).ok()?;
         // Everyone their own trousers and shoes, in bright colours.
@@ -64,7 +100,7 @@ impl GamePerson {
         let mut outfit = Outfit { bottom: own.bottom, shoes: own.shoes, sleeves: own.sleeves, legs: own.legs, ..person.outfit };
         change(&mut outfit);
         person.set_outfit(outfit);
-        Self::dressed(person, &c.params(), strands)
+        Some((person, c.params()))
     }
 
     /// Any other person.
@@ -162,7 +198,7 @@ impl GamePerson {
         let coat = SkinCoat::new(&person, &colors, looks.melanin);
         let eyes = (face.eyes[0].centre + face.eyes[1].centre) * 0.5;
         let parts = FaceParts { still: front.clone(), roots, skin: person.rest_skin(), globes: face.eyes, looks: looks.clone() };
-        Some(Self { skin: None, coat, hair: Arc::new(hair), face: Arc::new(front), parts, indices, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
+        Some(Self { clothes: Vec::new(), skin: None, coat, hair: Arc::new(hair), face: Arc::new(front), parts, indices, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
     }
 
     /// The face at game time `t`, before [`Person::pose`]: `meant` on top of
@@ -196,6 +232,20 @@ impl GamePerson {
         let head = Mat4::from_rotation_translation(turn, skull) * Mat4::from_translation(-self.skull);
         let head = |m: &Arc<Mesh>| DynDraw { mesh: m.clone(), model: model * head };
         [DynDraw { mesh: Arc::new(Mesh { vertices, indices }), model }, head(&self.face), head(&self.hair)]
+    }
+
+    /// The loose clothes `dt` seconds later on a body with `skin`, as in
+    /// [`Self::draws`].
+    pub fn clothes(&mut self, skin: &[[f32; 3]], dt: f32, model: Mat4) -> Vec<DynDraw> {
+        self.clothes
+            .iter_mut()
+            .map(|(g, dye)| {
+                g.step(skin, dt.min(0.05));
+                let (at, normals) = g.mesh();
+                let vertices = at.iter().zip(&normals).map(|(p, n)| vertex(*p, *n, *dye, mat::FABRIC)).collect();
+                DynDraw { mesh: Arc::new(Mesh { vertices, indices: g.triangles.iter().flatten().copied().collect() }), model }
+            })
+            .collect()
     }
 
     /// Between the eyes, for a skull as in [`Self::draws`].
