@@ -16,7 +16,7 @@ play = ["render", "dep:foreplay-people", "dep:foreplay-anatomy", "foreplay-latti
 app = ["play", "dep:winit", "dep:pollster", "dep:image", "dep:egui", "dep:egui-wgpu", "dep:cpal"]
 
 # Walking the rims of moving dunes, live; and the same in a browser, see web/build.sh.
-live = ["render", "dep:foreplay-persona", "dep:foreplay-fauna"]
+live = ["render", "dep:foreplay-persona", "dep:foreplay-fauna", "dep:foreplay-motion"]
 web = ["live"]
 
 [[bin]]
@@ -49,6 +49,7 @@ foreplay-people = { path = "../foreplay-people", optional = true }
 foreplay-anatomy = { path = "../foreplay-anatomy", optional = true }
 
 foreplay-persona = { path = "../foreplay-persona", optional = true }
+foreplay-motion = { path = "../foreplay-motion", optional = true }
 # the race camels run on its bones
 foreplay-fauna = { path = "../foreplay-fauna", optional = true }
 

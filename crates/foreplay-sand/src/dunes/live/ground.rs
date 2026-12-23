@@ -4,7 +4,7 @@
 
 use super::super::render::{Desert, Looks};
 use super::super::{Blow, Dunes, Tread};
-use bevy_math::Vec3;
+use bevy_math::{Vec2, Vec3};
 
 /// The dunes as they show now, and where they come from and go to.
 #[derive(Clone, Debug)]
@@ -160,6 +160,25 @@ impl Marks {
         self.touch(b, 1.5);
     }
 
+    /// Works over the square within `reach` metres of a point: `of` gets the way from that point and
+    /// the height of the tracks there, and says the new height.
+    pub fn shape(&mut self, at: [f32; 2], reach: f32, of: impl Fn(Vec2, f32) -> f32) {
+        let (n, cell) = (self.n, self.cell);
+        let mid = [at[0] - self.corner[0], at[1] - self.corner[1]];
+        let lo = mid.map(|v| (((v - reach) / cell).max(0.0) as usize).min(n));
+        let hi = mid.map(|v| (((v + reach) / cell).max(0.0) as usize + 1).min(n));
+        for z in lo[1]..hi[1] {
+            for x in lo[0]..hi[0] {
+                let p = Vec2::new((x as f32 + 0.5) * cell - mid[0], (z as f32 + 0.5) * cell - mid[1]);
+                if p.length_squared() < reach * reach {
+                    let s = &mut self.sand.sand[z * n + x];
+                    *s = (LEVEL + of(p, *s - LEVEL)).max(0.0);
+                }
+            }
+        }
+        self.touch(mid, reach);
+    }
+
     /// The wind closes the tracks: after `last` seconds little is left of them.
     pub fn fade(&mut self, wind: Blow, seconds: f32, last: f32) {
         self.sand.rub_out(wind, seconds);
@@ -177,6 +196,13 @@ impl Marks {
         if let Some([lo, hi]) = self.dirty.take() {
             desert.set_drift_part(queue, &self.sand, self.corner, LEVEL, lo, hi);
         }
+    }
+}
+
+impl Land {
+    /// Depth of the still air at a point, metres: behind a crest one is out of the wind.
+    pub fn shelter(&self, p: [f32; 2]) -> f32 {
+        self.now.sample(p[0], p[1], |i| self.now.pocket[i] - self.now.ground(i))
     }
 }
 

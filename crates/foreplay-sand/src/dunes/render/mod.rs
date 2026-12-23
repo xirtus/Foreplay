@@ -53,6 +53,8 @@ pub mod kind {
     pub const PERSON: f32 = 7.0;
     /// The coat of an animal, in the colour of its corners.
     pub const FUR: f32 = 8.0;
+    /// Sand that holds together: the crust of a dune, broken off.
+    pub const SAND: f32 = 9.0;
 }
 
 #[derive(Clone, Debug, Default)]
@@ -674,6 +676,13 @@ impl Desert {
     pub fn set_storm(&mut self, device: &wgpu::Device, spec: Option<StormSpec>) {
         self.storm = spec.map(|s| Storm::new(device, s, &self.land.create_view(&wgpu::TextureViewDescriptor { mip_level_count: Some(1), ..Default::default() })));
         self.rebind(device);
+    }
+
+    /// How thick its dust is, from here on: it thins out as the storm ends.
+    pub fn set_storm_thick(&mut self, thick: f32) {
+        if let Some(s) = &mut self.storm {
+            s.spec.thick = thick;
+        }
     }
 
     /// Lets the storm blow for `dt` seconds.

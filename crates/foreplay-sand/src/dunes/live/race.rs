@@ -402,7 +402,7 @@ impl Race {
 
     fn dress(&mut self, dt: f32) {
         let air = Vec3::X * 7.0 * self.gust();
-        let odd = self.frame % 2 == 1;
+        let odd = self.frame % 2 == 1 && !self.ridden.is_empty();
         for (k, rider) in self.riders.iter_mut().enumerate() {
             // the clothes of the others go on in every second picture, twice as far
             if k > 0 && odd {

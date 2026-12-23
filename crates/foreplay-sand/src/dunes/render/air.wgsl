@@ -38,7 +38,7 @@ fn twister(p: vec3f) -> f32 {
 }
 // light and what is left of it, both to be laid over the rest
 fn small_clouds(d: vec3f, far: f32, jit: f32, m: f32) -> vec4f {
-    let eye = g.eye.xyz; var thick = 0.; let glow = hg(m, .72) * .55 + hg(m, .25) * .45; let up = g.above.rgb; let sun = g.sun_c.rgb; var c = vec3f(0.); var left = 1.;
+    let eye = g.eye.xyz; var thick = 0.; let glow = hg(m, .72) * .55 + hg(m, .25) * .45; let dim = deep(eye); let up = g.above.rgb * sky_through(dim.y); let sun = g.sun_c.rgb * sun_through(dim.x); var c = vec3f(0.); var left = 1.;
     for (var i = 0; i < i32(clouds.much.x); i++) {
         let b = clouds.puff[i * 2]; let k = clouds.puff[i * 2 + 1]; let to = b.xyz - eye; let t = dot(to, d); let off = eye + d * t - b.xyz; let o2 = dot(off, off) / (b.w * b.w); if (o2 > 5. || t < -b.w * 2.) { continue; }
         let q = eye + d * clamp(t, 0., far) - b.xyz; let n = textureSampleLevel(puff_t, lin_s, q / (b.w * 5.) + vec3f(k.y, k.y * 3.7, k.y * 7.1), 0.).x * .6 + textureSampleLevel(puff_t, lin_s, q / (b.w * 1.9) + k.y, 0.).x * .4;
@@ -78,5 +78,5 @@ fn small_clouds(d: vec3f, far: f32, jit: f32, m: f32) -> vec4f {
         let a = exp(-thick * dt * vec3f(.93, 1., 1.12)); sum += left * c * (1. - a); left *= a; if (max(left.x, left.z) < .004) { break; }
     }
     let all = dot(left, vec3f(.35, .4, .25)); if (clouds.much.x + clouds.twist.w <= 0.) { return vec4f(sum, all); }
-    let e = small_clouds(d, far, jit, m); return vec4f(sum * (.5 + .5 * e.w) + e.rgb * all, all * e.w);
+    let e = small_clouds(d, far, jit, m); return vec4f(sum * mix(1., .5 + .5 * e.w, all) + e.rgb * all, all * e.w);
 }

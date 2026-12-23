@@ -115,7 +115,7 @@ fn rider(under: &Mount) -> Res<(Puppet, Vec3, [Vec3; 2])> {
     let triangles: Vec<[u32; 3]> = rest.indices.chunks_exact(3).filter(|f| f.iter().all(|&i| seen[i as usize].is_some())).map(|f| [f[0], f[1], f[2]]).collect();
     let shown: Vec<[f32; 3]> = seen.iter().map(|s| s.map_or([0.0; 3], |s| s.1)).collect();
     let (ride, still) = (ride.iter().map(finish).collect::<Vec<_>>(), finish(&still));
-    let p = Puppet::new(&ride, &still, &triangles, &shown, &Dress { fine: 0.42, hem: 0.62, width: 0.40, ..Default::default() });
+    let p = Puppet::new(&ride, &[], &still, &triangles, &shown, &Dress { fine: 0.42, hem: 0.62, width: 0.40, ..Default::default() });
     Ok((p, off, grips.map(|g| g - off)))
 }
 

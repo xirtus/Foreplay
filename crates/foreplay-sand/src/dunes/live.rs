@@ -9,18 +9,23 @@
 //! The dunes are solved apart from the picture ([`Mill`], in a browser on a worker of its own) and
 //! glide from one state to the next. Tracks live on a fine square that goes along with the walker.
 
+pub mod burial;
 pub mod dust;
 pub mod ground;
 pub mod mount;
 pub mod race;
 pub mod wall;
 
+use self::burial::{Burial, Stage};
+use self::dust::Dust;
 use self::ground::{Land, Marks};
+use self::wall::Wall;
 use bevy_math::Vec3;
+use foreplay_motion::buried::Act;
 use foreplay_persona::robe::Sheet;
 use foreplay_persona::robe::puppet::Puppet;
 
-use super::render::{Desert, Eye, Looks, Mood, NAMIB, Sky, ThingVertex, Things, kind};
+use super::render::{Desert, Eye, Looks, Mood, NAMIB, Sky, StormSpec, ThingVertex, Things, kind};
 use super::ripples::Ripples;
 use super::{Blow, Dunes, Tread, Wader, turn_to};
 
@@ -28,6 +33,19 @@ use super::{Blow, Dunes, Tread, Wader, turn_to};
 pub const FIELD: (usize, f32) = (512, 2.0);
 /// The fine square: cells, side of one.
 const FINE: (usize, f32) = (512, 0.05);
+/// Moments of each act that a puppet of this game has after its walk: the fall, one round of the work
+/// under the sand (three of them: shoving, half way up, digging), and the climb out.
+pub const FALLS: usize = 9;
+pub const WORKS: usize = 5;
+pub const CLIMBS: usize = 11;
+/// Seconds a storm shows on the horizon, rages, and takes to clear, and the calm after it.
+const COMES: f32 = 24.0;
+const RAGES: f32 = 15.0;
+const CLEARS: f32 = 9.0;
+const CALM: f32 = 38.0;
+/// Speed of the storm's front, m/s, and the still air behind a crest that shelters someone, metres.
+const FRONT: f32 = 17.0;
+const SHELTER: f32 = 1.6;
 /// Seconds deep in the sand before it keeps you.
 const PATIENCE: f32 = 9.0;
 const SKY: Sky = Sky { up: 0.40, around: 2.75, dust: 0.9 };
@@ -94,13 +112,15 @@ pub struct Mill {
     pub looks: Looks,
     sun: [f32; 3],
     turns: u32,
+    /// The sand under the wall, cell by cell.
+    under: std::collections::BTreeMap<usize, f32>,
 }
 
 impl Mill {
     pub fn new(sea: &[f32]) -> Self {
         let mut dunes = Dunes::new(FIELD.0, FIELD.1);
         dunes.sand.copy_from_slice(sea);
-        let mut m = Self { dunes, looks: Looks::default(), sun: SKY.bake().sun, turns: 0 };
+        let mut m = Self { dunes, looks: Looks::default(), sun: SKY.bake().sun, turns: 0, under: Default::default() };
         m.turn(0.0, 0.0, 1.0);
         m
     }
@@ -114,6 +134,28 @@ impl Mill {
         self.turns += 1;
         self.dunes.blow(w, self.dunes.longest_step(w));
         self.looks = Looks::of(&self.dunes, self.sun, w);
+    }
+
+    /// Lays the wall as it stands at `clock` over the sand it rose from. While it stands the wind and
+    /// its own weight take nothing off it for good; when it is gone, so is what it stood on top of.
+    pub fn lay(&mut self, wall: Option<&Wall>, clock: f32) {
+        let d = &mut self.dunes;
+        let Some(w) = wall else {
+            for (i, was) in std::mem::take(&mut self.under) {
+                d.sand[i] = was;
+            }
+            return;
+        };
+        let (n, cell) = (d.side(), d.cell());
+        for i in 0..n * n {
+            let h = w.height([((i % n) as f32 + 0.5) * cell, ((i / n) as f32 + 0.5) * cell], n as f32 * cell, clock);
+            if h > 0.0 {
+                let was = *self.under.entry(i).or_insert(d.sand[i]);
+                d.sand[i] = was + h;
+            } else if let Some(was) = self.under.get(&i) {
+                d.sand[i] = *was;
+            }
+        }
     }
 
     /// Depth of the still air over every cell.
@@ -141,6 +183,16 @@ pub enum State {
     There,
 }
 
+/// How the weather stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Weather {
+    Calm,
+    /// The wall of dust is on its way.
+    Coming,
+    Raging,
+    Clearing,
+}
+
 /// The whole game. Distances in the axes of the field, which repeats for ever.
 #[derive(Debug)]
 pub struct Sandways {
@@ -153,6 +205,27 @@ pub struct Sandways {
     pub seconds: f32,
     /// Seconds spent too deep.
     pub stuck: f32,
+    pub weather: Weather,
+    /// Seconds of this weather, storms so far, seconds out in the storm without shelter.
+    since: f32,
+    pub storms: u32,
+    out: f32,
+    /// Cells of the storm's air along, up and across the wind, and the side of one, metres.
+    pub air: ([u32; 3], f32),
+    /// Seconds the air of the storm is behind.
+    airs: f32,
+    /// How hard it storms, 0 to 1.
+    pub storm: f32,
+    pub burial: Option<Burial>,
+    /// The way the player pushes under the sand.
+    push: Option<f32>,
+    /// The dune that stands in the way.
+    pub wall: Option<Wall>,
+    rest: f32,
+    dust: Vec<Dust>,
+    dusty: f32,
+    /// What is left of the step from the rim down to the ground, metres.
+    lift: f32,
     land: Land,
     marks: Marks,
     puppet: Puppet,
@@ -163,6 +236,8 @@ pub struct Sandways {
     pub turn: f32,
     pub tilt: f32,
     pub far: f32,
+    /// Closer while they lie under the sand.
+    near: f32,
     look: Vec3,
     pull_wait: f32,
     frame: u32,
@@ -192,6 +267,20 @@ impl Sandways {
             next: 1,
             seconds: 0.0,
             stuck: 0.0,
+            weather: Weather::Calm,
+            since: CALM - 7.0,
+            storms: 0,
+            out: 0.0,
+            air: ([96, 24, 64], 10.0),
+            airs: 0.0,
+            storm: 0.0,
+            burial: None,
+            push: None,
+            wall: None,
+            rest: 0.0,
+            dust: Vec::new(),
+            dusty: 0.05,
+            lift: 0.0,
             land: Land::new(land, mill.still()),
             marks: Marks::new(FINE.0, FINE.1),
             puppet: pack.puppet,
@@ -201,6 +290,7 @@ impl Sandways {
             turn: who.facing,
             tilt: 0.24,
             far: 5.2,
+            near: 1.0,
             look: Vec3::ZERO,
             pull_wait: 0.0,
             frame: 0,
@@ -222,11 +312,125 @@ impl Sandways {
     }
 
     fn feet(&self) -> Vec3 {
-        ground::foot(&self.land, &self.marks, self.who.at)
+        match &self.burial {
+            Some(b) if b.stage != Stage::Out => Vec3::new(b.at()[0], b.floor(), b.at()[1]),
+            _ => ground::foot(&self.land, &self.marks, self.who.at) + Vec3::Y * self.lift,
+        }
+    }
+
+    /// Are they under the sand, or on the way there or out again?
+    pub fn buried(&self) -> bool {
+        self.burial.as_ref().is_some_and(|b| b.stage != Stage::Out)
+    }
+
+    /// The clock of the game, which walls go by.
+    pub fn clock(&self) -> f32 {
+        self.time
+    }
+
+    /// The storm, or a wall that runs out over them, throws them down.
+    fn fell(&mut self) {
+        let seed = self.frame.wrapping_mul(2_654_435_761) ^ self.storms;
+        self.burial = Some(Burial::new(self.who.at, self.who.facing, self.land.height(self.who.at), wind().toward, seed));
+        (self.who.speed, self.who.down, self.stuck, self.lift) = (0.0, 0.0, 0.0, 0.0);
+        self.push = None;
+    }
+
+    /// Storms come and go.
+    fn blow(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, dt: f32) {
+        self.since += dt;
+        let next = match self.weather {
+            Weather::Calm if self.since > CALM && !self.buried() => {
+                // the box of air begins far enough upwind that the wall of dust takes its time
+                let low = self.land.now.sand.iter().copied().fold(f32::MAX, f32::min);
+                let spec = StormSpec { cells: self.air.0, cell: self.air.1, begins: self.who.at[0] - COMES * FRONT, aside: self.who.at[1], floor: low - 2.0, toward: 0.0, wind: FRONT, tall: 125.0, thick: 0.055 };
+                self.desert.set_storm(device, Some(spec));
+                self.storms += 1;
+                Some(Weather::Coming)
+            }
+            Weather::Coming if self.since > COMES => Some(Weather::Raging),
+            Weather::Raging if self.since > RAGES => Some(Weather::Clearing),
+            Weather::Clearing if self.since > CLEARS => {
+                self.desert.set_storm(device, None);
+                self.rest = self.rest.min(9.0);
+                Some(Weather::Calm)
+            }
+            _ => None,
+        };
+        if let Some(w) = next {
+            (self.weather, self.since, self.out) = (w, 0.0, 0.0);
+        }
+        let hard = match self.weather {
+            Weather::Calm => 0.0,
+            Weather::Coming => ((self.since - COMES + 4.0) / 4.0).clamp(0.0, 1.0) * 0.7,
+            Weather::Raging => 1.0,
+            Weather::Clearing => 1.0 - self.since / CLEARS,
+        };
+        self.storm += (hard - self.storm) * (1.0 - (-dt * 2.0).exp());
+        if self.weather == Weather::Clearing {
+            self.desert.set_storm_thick(0.055 * (1.0 - self.since / CLEARS).max(0.0));
+        }
+        if self.weather != Weather::Calm {
+            // its cells are ten metres wide: a few steps a second do
+            self.airs += dt;
+            if self.airs > 0.09 {
+                self.desert.blow_storm(device, queue, self.airs);
+                self.airs = 0.0;
+            }
+        }
+        // nobody stands upright in the open; behind a crest they do, once they know about it
+        if self.weather == Weather::Raging && self.state == State::Walking && !self.buried() && self.since < RAGES - 4.0 {
+            let open = self.storms == 1 || self.land.shelter(self.who.at) < SHELTER;
+            self.out = if open { self.out + dt } else { (self.out - dt).max(0.0) };
+            if self.out > 2.4 {
+                self.out = 0.0;
+                self.fell();
+            }
+        }
+    }
+
+    /// Walls rise across the way, let someone through for a while, shut and run out.
+    fn raise(&mut self, dt: f32) {
+        if self.wall.is_some_and(|w| w.gone(self.time)) {
+            (self.wall, self.rest) = (None, 0.0);
+        }
+        self.rest += dt;
+        let (far, turn) = self.flag();
+        // the first one comes once they have dug themselves out for the first time
+        if self.wall.is_none() && self.rest > 14.0 && self.storms > 0 && !self.buried() && self.burial.is_none() && far > 46.0 && self.state == State::Walking && self.weather == Weather::Calm {
+            let through = self.turn + turn;
+            let side = if self.frame % 2 == 0 { 1.0 } else { -1.0 };
+            let ahead = 27.0;
+            let mid = [self.who.at[0] + through.cos() * ahead, self.who.at[1] + through.sin() * ahead];
+            let harder = (self.storms.min(5) as f32 - 1.0) * 0.25;
+            self.wall = Some(Wall { mid, through, long: 92.0, tall: 8.0 + harder, gap: side * 9.0, wander: -side * (0.7 + 0.3 * harder), wide: 9.0 - harder, born: self.time });
+        }
+    }
+
+    /// The way to go for someone who walks by themselves: through the gap of the wall, if there is one.
+    fn aim(&self, to: f32) -> (f32, f32) {
+        let period = self.land.now.side() as f32 * self.land.now.cell();
+        if let Some(w) = self.wall {
+            let [along, through] = w.place(self.who.at, period);
+            let (gap, wide) = w.gap_at(self.time + 1.5);
+            if through < 5.0 && through > -45.0 && self.time - w.born < wall::STANDS + wall::FALLS * 0.7 {
+                let open = wide > 1.6;
+                let on = if !open { -16.0 } else if (along - gap).abs() > wide * 0.35 && through < -9.0 { through + 5.0 } else { 9.0 };
+                let (s, c) = w.through.sin_cos();
+                let by = [gap - along, on - through];
+                let d = [c * by[1] - s * by[0], s * by[1] + c * by[0]];
+                return (d[1].atan2(d[0]), if open { 2.9 } else { (by[1].abs() * 0.4).min(1.5) });
+            }
+        }
+        (to, 1.9)
     }
 
     /// A hard pull to get out. Not more than three a second.
     pub fn pull(&mut self) {
+        if let Some(b) = self.burial.as_mut().filter(|b| b.stage != Stage::Out) {
+            b.heave(self.push);
+            return;
+        }
         if self.pull_wait <= 0.0 && self.state == State::Walking && self.who.down > 0.12 {
             self.pull_wait = 0.34;
             self.who.pull();
@@ -240,7 +444,7 @@ impl Sandways {
             self.seconds = 0.0;
         }
         self.who = Wader { facing: self.turn, ..Wader::new(self.flags[self.next - 1]) };
-        (self.stuck, self.state) = (0.0, State::Walking);
+        (self.stuck, self.state, self.burial, self.out, self.lift) = (0.0, State::Walking, None, 0.0, 0.0);
         self.marks.follow(self.who.at, 0.0);
         self.look = self.feet();
     }
@@ -254,11 +458,28 @@ impl Sandways {
     }
 
     /// Goes on for `dt` seconds.
-    pub fn step(&mut self, queue: &wgpu::Queue, wish: &Wish, dt: f32) {
+    pub fn step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, wish: &Wish, dt: f32) {
         let dt = dt.clamp(1e-4, 0.05);
         self.frame += 1;
         self.pull_wait -= dt;
         self.land.step(&self.desert, queue, dt);
+        self.blow(device, queue, dt);
+        self.raise(dt);
+        dust::drift(&mut self.dust, Vec3::X * (2.5 + 9.0 * self.storm), self.time, dt);
+        if self.buried() {
+            self.dig(wish, dt);
+            self.marks.send(&mut self.desert, queue);
+            self.move_on(dt);
+            return;
+        }
+        // what broke out lies about for a while
+        if let Some(b) = &mut self.burial {
+            b.step(&self.land, &mut self.marks, &mut self.dust, dt);
+            if b.slabs.is_empty() {
+                self.burial = None;
+            }
+        }
+        self.lift *= (-dt * 5.0).exp();
         // the walker
         let mut go = [0.0f32; 2];
         if self.state == State::Walking {
@@ -271,7 +492,8 @@ impl Sandways {
                     let now = self.land.now.firm_way(self.who.at, if far < 25.0 { to } else { to + 0.6 * turn_to(to, self.way).clamp(-1.0, 1.0) });
                     self.way += 0.5 * turn_to(self.way, now);
                 }
-                go = [self.way.cos() * 1.9, self.way.sin() * 1.9];
+                let (way, pace) = self.aim(self.way);
+                go = [way.cos() * pace, way.sin() * pace];
                 if self.who.down > 0.45 {
                     self.pull();
                 }
@@ -288,6 +510,7 @@ impl Sandways {
         }
         let was = self.who.at;
         let went = self.who.walk(&self.land.now, go, dt);
+        self.lean_on_sand(was, dt);
         let step = (self.who.at[0] - was[0]).hypot(self.who.at[1] - was[1]);
         self.beat = (self.beat + step / 1.40 * if self.who.down > 0.3 { 1.8 } else { 1.0 }).fract();
         self.marks.follow(self.who.at, 5.0);
@@ -321,8 +544,92 @@ impl Sandways {
         self.move_on(dt);
     }
 
+    /// The storm pushes them along, and nobody gets up the flank of a wall: it slides away under them.
+    fn lean_on_sand(&mut self, was: [f32; 2], dt: f32) {
+        let push = 0.75 * self.storm * self.storm * self.gust() * (1.0 - self.land.shelter(self.who.at) / SHELTER).clamp(0.0, 1.0);
+        self.who.at[0] += push * dt;
+        let Some(w) = self.wall else { return };
+        let period = self.land.now.side() as f32 * self.land.now.cell();
+        let h = |p| w.height(p, period, self.time);
+        let (here, before) = (h(self.who.at), h(was));
+        if here > 0.45 && self.time - w.born < wall::STANDS {
+            let e = 0.5;
+            let up = Vec3::new(h([was[0] + e, was[1]]) - h([was[0] - e, was[1]]), 0.0, h([was[0], was[1] + e]) - h([was[0], was[1] - e])).normalize_or_zero();
+            if here > before {
+                self.who.at = was;
+                self.who.speed *= 0.8;
+            }
+            self.who.at = [self.who.at[0] - up.x * 0.9 * dt, self.who.at[1] - up.z * 0.9 * dt];
+            // it has run over them: the gap is shut, and that dune comes down
+            if here > 1.0 && self.state == State::Walking {
+                self.wall = Some(Wall { born: self.time - wall::STANDS, ..w });
+                self.fell();
+            }
+        }
+    }
+
+    /// Under the sand.
+    fn dig(&mut self, wish: &Wish, dt: f32) {
+        let l = wish.go[0].hypot(wish.go[1]);
+        self.push = (l > 0.2).then(|| self.turn + wish.go[0].atan2(wish.go[1]));
+        if wish.alone && self.frame % 31 == 0 {
+            self.push = self.burial.as_ref().map(|b| b.thin);
+            self.pull();
+        }
+        let Some(b) = &mut self.burial else { return };
+        if self.state == State::Walking {
+            self.seconds += dt;
+            // the dune they lie in goes on moving, and they with it
+            b.base = self.land.height(b.from);
+            b.step(&self.land, &mut self.marks, &mut self.dust, dt);
+        }
+        if b.stage == Stage::Falling && self.frame % 5 == 0 {
+            let a = self.frame as f32 * 2.4;
+            self.dust.push(Dust { at: Vec3::new(b.from[0] - 1.1 + 0.5 * a.sin(), b.base + 0.3 + 0.3 * a.cos().abs(), b.from[1] + 0.9 * (a * 1.7).sin()), by: Vec3::new(3.5, 0.4, 0.0), age: 0.0, last: 1.1, wide: 0.55, seed: a.fract() });
+        }
+        self.dusty = self.dusty.max(0.75 * b.covered());
+        let (stage, at, floor) = (b.stage, b.at(), b.floor());
+        self.who.at = at;
+        match stage {
+            Stage::Out => {
+                self.way = self.who.facing;
+                self.lift = floor - ground::foot(&self.land, &self.marks, at).y;
+                self.rest = 6.0;
+            }
+            Stage::Lost => self.state = State::Lost,
+            _ => {}
+        }
+    }
+
+    /// Which moments of the puppet make the body now, and their shares.
+    fn moments(&self) -> Option<[(usize, f32); 4]> {
+        let b = self.burial.as_ref().filter(|b| b.stage != Stage::Out)?;
+        let (act, t, up) = b.act();
+        let first = self.puppet.walk;
+        let line = |from: usize, n: usize| {
+            let u = t * (n - 1) as f32;
+            let k = (u as usize).min(n - 2);
+            [(from + k, 1.0 - (u - k as f32)), (from + k + 1, u - k as f32), (from, 0.0), (from, 0.0)]
+        };
+        Some(match act {
+            Act::Fall => line(first, FALLS),
+            Act::Climb => line(first + FALLS + 3 * WORKS, CLIMBS),
+            Act::Heave | Act::Dig => {
+                let u = t * WORKS as f32;
+                let (k, v) = (u as usize % WORKS, u.fract());
+                let level = (up * 2.0).min(1.999);
+                let (l, w) = (level as usize, level.fract());
+                let at = |l: usize, k: usize| first + FALLS + l * WORKS + k % WORKS;
+                [(at(l, k), (1.0 - w) * (1.0 - v)), (at(l, k + 1), (1.0 - w) * v), (at(l + 1, k), w * (1.0 - v)), (at(l + 1, k + 1), w * v)]
+            }
+        })
+    }
+
     /// How fast the ground near the walker should go now: every flag makes the land more restless.
     pub fn pace(&self) -> f32 {
+        if self.buried() {
+            return 0.0;
+        }
         (0.10 + 0.06 * self.next as f32).min(0.6)
     }
 
@@ -334,6 +641,7 @@ impl Sandways {
     /// Body, clothes and camera go on.
     fn move_on(&mut self, dt: f32) {
         self.time += dt;
+        self.near += (if self.buried() { 0.66 } else { 1.0 } - self.near) * (1.0 - (-dt * 1.6).exp());
         let feet = self.feet();
         let soft = 1.0 - (-dt * 8.0).exp();
         self.yaw += ((faces(self.who.facing) - self.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI) * soft;
@@ -341,9 +649,17 @@ impl Sandways {
         // the wind they feel, with their own speed in it
         let gust = self.gust();
         let (fs, fc) = self.who.facing.sin_cos();
-        let w = Vec3::X * 7.0 * gust - Vec3::new(fc, 0.0, fs) * self.who.speed;
+        let w = Vec3::X * 7.0 * gust * (1.0 + 0.9 * self.storm) * (1.0 - 0.85 * self.burial.as_ref().map_or(0.0, Burial::covered)) - Vec3::new(fc, 0.0, fs) * self.who.speed;
         let (s, c) = self.yaw.sin_cos();
-        self.puppet.go_on(self.beat, self.goes, Vec3::new(c * w.x - s * w.z, 0.0, s * w.x + c * w.z), self.who.down, dt);
+        // a robe held together by hand lets half of a gale go by
+        let w = w / (1.0 + w.length() / 13.0);
+        let w = Vec3::new(c * w.x - s * w.z, 0.0, s * w.x + c * w.z);
+        match self.moments() {
+            Some(of) => self.puppet.play(of, w, 0.0, dt),
+            None => self.puppet.go_on(self.beat, self.goes, w, self.who.down, dt),
+        }
+        // sand runs out of the clothes again
+        self.dusty += (0.05 + 0.25 * self.storm - self.dusty) * (dt / 25.0);
         self.look += (feet - self.look) * (1.0 - (-dt * 7.0).exp());
     }
 
@@ -354,6 +670,9 @@ impl Sandways {
         let gust = self.gust();
         let mut things = Things::default();
         self.show_walker(&mut things, feet);
+        if let Some(b) = &self.burial {
+            b.show(&mut things);
+        }
         for (k, f) in self.flags.iter().enumerate().skip(1) {
             let foot = Vec3::new(f[0], self.land.now.smooth_height(f[0], f[1]), f[1]);
             flag(&mut things, foot, if k < self.next { [0.10, 0.22, 0.10] } else { [0.62, 0.035, 0.020] }, k as f32 * 0.21);
@@ -362,10 +681,11 @@ impl Sandways {
         self.desert.follow(feet + Vec3::Y);
         let (s, c) = self.turn.sin_cos();
         let to = self.look + Vec3::Y * (1.45 - 0.55 * self.who.down);
-        let mut at = to - Vec3::new(c * self.tilt.cos(), -self.tilt.sin(), s * self.tilt.cos()) * self.far + Vec3::new(-s, 0.0, c) * 0.5;
+        let mut at = to - Vec3::new(c * self.tilt.cos(), -self.tilt.sin(), s * self.tilt.cos()) * self.far * self.near + Vec3::new(-s, 0.0, c) * 0.5;
         at.y = at.y.max(self.land.now.smooth_height(at.x, at.z) + 0.5);
         let eye = Eye { at, to: to + Vec3::new(c, 0.0, s) * 2.0, fov: 56.0 };
-        let mood = Mood { exposure: 0.85, blowing: 0.5 * gust, flap: 0.8, dusty: 0.05, sand: NAMIB, haze: 0.00010, time: t, sand_gone: t * 8.0, ripples_gone: t * 0.02, ..Default::default() };
+        let mood = Mood { exposure: 0.85 * (1.0 + 1.5 * self.storm), blowing: (0.5 + 1.1 * self.storm) * gust, flap: 0.8 + 0.7 * self.storm, dusty: self.dusty, sand: NAMIB, haze: 0.00010, time: t, sand_gone: t * 8.0, ripples_gone: t * 0.02, ..Default::default() };
+        self.desert.set_clouds(queue, &dust::puffs(&self.dust, at), None, t);
         let mut enc = device.create_command_encoder(&Default::default());
         self.desert.draw(device, queue, &mut enc, out, size, &eye, &mood);
         queue.submit([enc.finish()]);

@@ -142,14 +142,14 @@ fn deep(p: vec3f) -> vec2f {
 }
 // sunlight that still arrives, partly after a few turns in the dust: redder and softer the deeper
 const DUST = vec3f(.985, .925, .80);
-fn sun_through(t: f32) -> vec3f { return vec3f(exp(-t)) + pow(DUST, vec3f(min(t, 30.) * 1.1)) * .34 * (1. - exp(-t)) * exp(-t * .05); }
-fn sky_through(t: f32) -> vec3f { return pow(DUST, vec3f(min(t, 30.) * .9)) * exp(-t * .05) * .82 + vec3f(.18) * exp(-t); }
+fn sun_through(t: f32) -> vec3f { return vec3f(exp(-t)) + pow(DUST, vec3f(min(t, 10.) * 1.1)) * .34 * (1. - exp(-t)) * exp(-t * .05); }
+fn sky_through(t: f32) -> vec3f { return pow(DUST, vec3f(min(t, 10.) * .9)) * exp(-t * .05) * .82 + vec3f(.18) * exp(-t); }
 fn hg(m: f32, k: f32) -> f32 { return (1. - k * k) / (4. * PI * pow(1. + k * k - 2. * k * m, 1.5)); }
 fn haze_color(d: vec3f) -> vec3f { return sky_at(normalize(vec3f(d.x, max(d.y, 0.) + .035, d.z))); }
 
 // ---- light on things ----
 fn sun_open(p: vec3f, n: vec3f, pix: vec2f) -> f32 { // the shadow of tents and people
-    let q = g.sun_vp * vec4f(p + n * .025, 1.); let c = q.xy * vec2f(.5, -.5) + .5; if (any(c < vec2f(0.)) || any(c > vec2f(1.))) { return 1.; }
+    let q = g.sun_vp * vec4f(p + n * .025, 1.); let c = q.xy * vec2f(.5, -.5) + .5; if (any(c < vec2f(0.)) || any(c > vec2f(1.)) || q.z > 1. || q.z < 0.) { return 1.; }
     var s = 0.; let a0 = ign(pix) * 6.283; let px = 1.5 / f32(textureDimensions(sun_t).x);
     for (var i = 0; i < 12; i++) { let a = a0 + f32(i) * GOLD; s += textureSampleCompareLevel(sun_t, cmp_s, c + vec2f(cos(a), sin(a)) * sqrt((f32(i) + .5) / 12.) * px * 1.6, q.z - .0004); }
     return s / 12.;

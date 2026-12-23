@@ -10,6 +10,8 @@ pub const STANDS: f32 = 40.0;
 pub const FALLS: f32 = 12.0;
 /// Slope of its flanks.
 const FLANK: f32 = 0.60;
+/// Slope of the sides of the gap: far too steep to stay, sand keeps pouring down them into it.
+const SIDES: f32 = 1.5;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Wall {
@@ -49,7 +51,7 @@ impl Wall {
         // it goes one way, slows, and comes some of the way back
         let gone = self.wander * 9.0 * (t.min(SHUTS + 6.0) / 9.0).sin().abs();
         let shut = ((t - RISES) / (SHUTS - RISES)).clamp(0.0, 1.4);
-        (self.gap + gone, self.wide * (1.0 - shut) - 2.0 * self.tall / FLANK * (shut - 1.0).max(0.0) * 1.25)
+        (self.gap + gone, self.wide * (1.0 - shut) - 2.0 * self.tall / SIDES * (shut - 1.0).max(0.0) * 1.25)
     }
 
     pub fn gone(&self, clock: f32) -> bool {
@@ -89,7 +91,7 @@ impl Wall {
         let seed = self.born * 0.37;
         let crest = self.tall * (1.0 + 0.12 * (along * 0.23 + seed).sin() + 0.07 * (along * 0.61 - seed).sin());
         // as high as crest, gap and end allow, every flank at the angle where sand comes to rest
-        let top = crest.min(FLANK * ((along - gap).abs() - wide * 0.5)).min(FLANK * (self.long * 0.5 - along.abs()));
+        let top = crest.min(SIDES * ((along - gap).abs() - wide * 0.5)).min(FLANK * (self.long * 0.5 - along.abs()));
         // what gives way runs out wide and flat
         let flank = FLANK * (1.0 - 0.75 * down);
         (top * up - flank * (through - self.bend(along)).abs()).max(0.0)
@@ -122,13 +124,15 @@ mod tests {
     }
 
     #[test]
-    fn no_flank_is_steeper_than_sand_lies() {
+    fn only_the_sides_of_the_gap_are_steeper_than_sand_lies() {
         let w = wall();
         for k in 0..4000 {
             let p = [960.0 + (k % 63) as f32 * 1.3, 260.0 + (k / 63) as f32 * 1.3];
             let h = |x: f32, z: f32| w.height([p[0] + x, p[1] + z], 1024.0, 38.0);
             let s = ((h(1.0, 0.0) - h(-1.0, 0.0)) / 2.0).hypot((h(0.0, 1.0) - h(0.0, -1.0)) / 2.0);
-            assert!(s < 0.95, "{s} at {p:?}");
+            let [along, _] = w.place(p, 1024.0);
+            let most = if (along - w.gap_at(38.0).0).abs() < 12.0 { 2.2 } else { 0.95 };
+            assert!(s < most, "{s} at {p:?}");
         }
     }
 }

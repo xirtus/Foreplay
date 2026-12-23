@@ -2,15 +2,20 @@
 //! Makes the file the live game starts from, and plays it by itself for a while to look at.
 //!
 //! `cargo run --release -p foreplay-sand --features app,live --example sandways -- pack OUT.bin`
-//! `... -- play PACK.bin OUT_DIR SECONDS EVERY WxH`
+//! `... -- play PACK.bin OUT_DIR SECONDS EVERY WxH [FROM_FRAME]`
 
 use bevy_math::Vec3;
+use foreplay_motion::body::{BodyDriver, BodyPose, GENNY};
+use foreplay_motion::buried::{Act, Digger};
+use foreplay_motion::skeleton::Globals;
 use foreplay_people::Motion;
+use foreplay_people::motion::curl_fingers;
+use foreplay_people::mover::{body_bones, pose_spec};
 use foreplay_persona::face_cast::{cast_member, cast_person};
 use foreplay_persona::robe::{Dress, under_robe};
 use foreplay_persona::robe::puppet::{Posed, Puppet};
 use foreplay_sand::dunes::Sea;
-use foreplay_sand::dunes::live::{Mill, Pack, Sandways, State, Wish};
+use foreplay_sand::dunes::live::{CLIMBS, FALLS, Mill, WORKS, Pack, Sandways, State, Wish};
 use foreplay_sand::dunes::render::NEEDS;
 use foreplay_sand::dunes::ripples::Ripples;
 
@@ -31,9 +36,39 @@ fn puppet() -> Res<Puppet> {
         last = Some(mesh);
         Ok(p)
     };
-    let steps = 20;
+    let steps = 14;
     let walk = (0..steps).map(|k| posed(Motion::Walk, Motion::Walk.period() * k as f32 / steps as f32)).collect::<Res<Vec<_>>>()?;
     let still = posed(Motion::Idle, 0.0)?;
+    // going down in the storm, the work under the sand, and the climb out, on the same bones
+    let mut dig = Digger::default();
+    let bones = body_bones(&person);
+    let legs = BodyDriver::new(&dig.sk, &GENNY, bones.clone()).ok_or("bones are missing")?.leg_ratio;
+    // a body that long in the leg, so that knees and hands come where they belong
+    dig = Digger::sized(legs);
+    let driver = BodyDriver::new(&dig.sk, &GENNY, bones).ok_or("bones are missing")?;
+    let mut acted = |of: &dyn Fn(&Digger, &mut Globals), fist: f32| -> Res<Posed> {
+        let (mut g, mut pose) = (Globals::default(), BodyPose::default());
+        of(&dig, &mut g);
+        driver.copy(&g, 1.0, &mut pose);
+        let mut spec = pose_spec(&driver, &pose, 0.0);
+        curl_fingers(&mut spec, fist);
+        let skin = person.pose(&spec)?;
+        let mesh = person.mesh(&skin);
+        let all = |a: &[[f32; 3]]| a.iter().map(|&p| Vec3::from(p)).collect();
+        Ok(Posed { points: all(&mesh.positions), normals: all(&mesh.normals), shape: None })
+    };
+    let mut acts = Vec::new();
+    for k in 0..FALLS {
+        acts.push(acted(&|d, g| d.at(Act::Fall, k as f32 / (FALLS - 1) as f32, g), 0.25)?);
+    }
+    for up in [0.0, 0.5, 1.0] {
+        for k in 0..WORKS {
+            acts.push(acted(&|d, g| d.between(up, k as f32 / WORKS as f32, g), 0.3)?);
+        }
+    }
+    for k in 0..CLIMBS {
+        acts.push(acted(&|d, g| d.at(Act::Climb, k as f32 / (CLIMBS - 1) as f32, g), 0.2)?);
+    }
     let mesh = last.ok_or("no mesh")?;
     let tall = still.points.iter().map(|p| p.y).fold(0.0, f32::max);
     let seen: Vec<_> = still.points.iter().zip(&still.normals).zip(&mesh.colors).map(|((p, n), c)| under_robe(*p, *n, [c[0], c[1], c[2]], tall)).collect();
@@ -41,8 +76,8 @@ fn puppet() -> Res<Puppet> {
     let loose = |a: &Posed| Posed { points: a.points.iter().zip(&a.normals).zip(still.points.iter().zip(&seen)).map(|((p, n), (q, s))| *p + *n * s.map_or(0.0, |s| s.0.distance(*q))).collect(), normals: a.normals.clone(), shape: None };
     let triangles: Vec<[u32; 3]> = mesh.indices.chunks_exact(3).filter(|f| f.iter().all(|&i| seen[i as usize].is_some())).map(|f| [f[0], f[1], f[2]]).collect();
     let colors: Vec<[f32; 3]> = seen.iter().map(|s| s.map_or([0.0; 3], |s| s.1)).collect();
-    let (walk, still) = (walk.iter().map(loose).collect::<Vec<_>>(), loose(&still));
-    Ok(Puppet::new(&walk, &still, &triangles, &colors, &Dress { fine: 0.42, ..Default::default() }))
+    let (walk, acts, still) = (walk.iter().map(loose).collect::<Vec<_>>(), acts.iter().map(loose).collect::<Vec<_>>(), loose(&still));
+    Ok(Puppet::new(&walk, &acts, &still, &triangles, &colors, &Dress { fine: 0.42, ..Default::default() }))
 }
 
 fn main() -> Res<()> {
@@ -61,6 +96,7 @@ fn main() -> Res<()> {
             let out = std::path::PathBuf::from(get(2).ok_or("where to?")?);
             std::fs::create_dir_all(&out)?;
             let (seconds, every): (f32, usize) = (get(3).unwrap_or("20").parse()?, get(4).unwrap_or("120").parse()?);
+            let from: usize = get(6).unwrap_or("0").parse()?;
             let (w, h) = get(5).unwrap_or("960x540").split_once('x').ok_or("WxH")?;
             let (w, h): (u32, u32) = (w.parse()?, h.parse()?);
             let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
@@ -68,21 +104,29 @@ fn main() -> Res<()> {
             let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_limits: adapter.limits(), required_features: NEEDS, ..Default::default() }))?;
             let mut mill = Mill::new(&pack.sea);
             let mut game = Sandways::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm, 2, pack, &mill);
+            // coarse air: here a processor works it out
+            game.air = ([40, 10, 24], 24.0);
             println!("on {}; flags at {:.0?}", adapter.get_info().name, game.flags);
             let tex = device.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8Unorm, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, view_formats: &[] });
             let bpr = (w * 4).next_multiple_of(256);
-            let dt = 1.0 / 60.0;
+            let dt = 1.0 / 30.0;
             let mut spent = [0.0f32; 3];
             for k in 0..(seconds / dt) as usize {
                 let t = std::time::Instant::now();
-                if k % 15 == 0 {
+                if k % if k + 60 < from { 40 } else { 8 } == 0 {
+                    mill.lay(game.wall.as_ref(), game.clock());
                     mill.turn(game.who.at[0], game.who.at[1], game.pace());
                     game.arrive(&queue, &mill.dunes.sand, mill.still(), &mill.dunes.slid, &mill.looks, 0.25);
                 }
                 spent[0] += t.elapsed().as_secs_f32();
-                game.step(&queue, &Wish { alone: true, ..Default::default() }, dt);
+                game.step(&device, &queue, &Wish { alone: true, ..Default::default() }, dt);
                 spent[1] += t.elapsed().as_secs_f32();
-                if k % every == every - 1 {
+                if let Some(w) = game.wall.filter(|_| k % 60 == 0) {
+                    let gap = w.gap_at(game.clock()).0;
+                    let h = |along: f32| { let p = w.at(along); mill.dunes.height(p[0], p[1]) };
+                    println!("{:.0} s: wall of {:.0} s, ground along it from the gap {:.1?}", game.clock(), game.clock() - w.born, [-24.0, -16.0, -8.0, 0.0, 8.0, 16.0, 24.0].map(|a| h(gap + a)));
+                }
+                if k >= from && k % every == every - 1 {
                     let t = std::time::Instant::now();
                     game.draw(&device, &queue, &tex.create_view(&Default::default()), (w, h));
                     let back = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: u64::from(bpr * h), usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
@@ -94,7 +138,7 @@ fn main() -> Res<()> {
                     let px = back.slice(..).get_mapped_range()?.chunks_exact(bpr as usize).flat_map(|r| &r[..w as usize * 4]).copied().collect();
                     image::RgbaImage::from_raw(w, h, px).ok_or("size")?.save(out.join(format!("play_{k:05}.png")))?;
                     spent[2] += t.elapsed().as_secs_f32();
-                    println!("{:.0} s: {:.0?} {:.1} m/s, {:.2} m deep, flag {} in {:.0} m, {:?}; spent {spent:.1?}", game.seconds, game.who.at, game.who.speed, game.who.down, game.next, game.flag().0, game.state);
+                    println!("{:.0} s: {:.0?} {:.1} m/s, {:.2} m deep, flag {} in {:.0} m, {:?}, {:?} {:.1}, {:?}, wall {:.1?}; spent {spent:.1?}", game.seconds, game.who.at, game.who.speed, game.who.down, game.next, game.flag().0, game.state, game.weather, game.storm, game.burial.as_ref().map(|b| (b.stage, (b.up * 100.0) as i32, (b.air * 100.0) as i32, b.slabs.len())), game.wall.map(|w| (w.gap_at(game.clock()), w.place(game.who.at, 1024.0))));
                 } else {
                     device.poll(wgpu::PollType::Poll)?;
                     queue.submit([]);

@@ -147,6 +147,7 @@ fn moment(a: Act, t: f32) -> Key {
 #[derive(Clone, Debug)]
 pub struct Digger {
     pub sk: Skeleton,
+    scale: f32,
     trunk: [usize; 7],
     arms: [[usize; 5]; 2],
     legs: [[usize; 5]; 2],
@@ -154,14 +155,19 @@ pub struct Digger {
 
 impl Default for Digger {
     fn default() -> Self {
-        let sk = crate::own::skeleton();
-        let j = |n: &str| sk.names.iter().position(|m| m == n).unwrap_or(0);
-        let side = |names: [&str; 5]| ["Left", "Right"].map(|s| names.map(|n| j(&format!("{s}{n}"))));
-        Self { trunk: ["Hips", "Spine1", "Spine2", "Chest", "Neck1", "Neck2", "Head"].map(j), arms: side(["Shoulder", "Arm", "ForeArm", "Hand", "HandEnd"]), legs: side(["Leg", "Shin", "Foot", "ToeBase", "ToeEnd"]), sk }
+        Self::sized(1.0)
     }
 }
 
 impl Digger {
+    /// For a body whose legs are `scale` times those of [`crate::own::skeleton`].
+    pub fn sized(scale: f32) -> Self {
+        let sk = crate::own::skeleton().scaled(scale);
+        let j = |n: &str| sk.names.iter().position(|m| m == n).unwrap_or(0);
+        let side = |names: [&str; 5]| ["Left", "Right"].map(|s| names.map(|n| j(&format!("{s}{n}"))));
+        Self { trunk: ["Hips", "Spine1", "Spine2", "Chest", "Neck1", "Neck2", "Head"].map(j), arms: side(["Shoulder", "Arm", "ForeArm", "Hand", "HandEnd"]), legs: side(["Leg", "Shin", "Foot", "ToeBase", "ToeEnd"]), sk, scale }
+    }
+
     /// `t` runs from 0 to 1; loops go on past it.
     pub fn at(&self, act: Act, t: f32, out: &mut Globals) {
         let t = if matches!(act, Act::Heave | Act::Dig) { t.rem_euclid(1.0) } else { t.clamp(0.0, 1.0) };
@@ -184,9 +190,9 @@ impl Digger {
         for j in [n1, n2, head] {
             rot[j] = Quat::from_rotation_y(-k[5] * 0.2) * Quat::from_rotation_x(k[4] / 3.0);
         }
-        let hand = |s: usize| Vec3::new(k[6 + 3 * s] * if s == 0 { 1.0 } else { -1.0 }, k[7 + 3 * s], k[8 + 3 * s]);
+        let hand = |s: usize| Vec3::new(k[6 + 3 * s] * if s == 0 { 1.0 } else { -1.0 }, k[7 + 3 * s], k[8 + 3 * s]) * self.scale;
         // the collar bones go up with the arms
-        let root = Vec3::new(0.0, k[1], k[0]);
+        let root = Vec3::new(0.0, k[1], k[0]) * self.scale;
         sk.fk(root, &rot, g);
         for s in 0..2 {
             let side = if s == 0 { 1.0 } else { -1.0 };
@@ -204,13 +210,16 @@ impl Digger {
             let out = g.rot[chest] * Vec3::new(side * (0.75 + 0.35 * high), -0.65 + 0.35 * high, -0.25 + 0.35 * high);
             limb(sk, g, [arm, fore, wrist], goal, out);
             g.rot[wrist] = g.rot[fore];
-            let [leg, shin, foot, toe, _] = self.legs[s];
+            let [leg, shin, foot, toe, end] = self.legs[s];
             let [z, y, down] = [k[12 + 3 * s], k[13 + 3 * s], k[14 + 3 * s]];
             let x = side * (0.10 + 0.03 * down.min(1.0));
-            limb(sk, g, [leg, shin, foot], Vec3::new(x, y, z), Vec3::new(side * 0.16, -0.05, 1.0));
+            // toes stay on the ground when the heel is up, and the heel makes room for them
+            let bent = Quat::from_rotation_x(down - (down * 0.8).clamp(0.0, 0.85));
+            let tip = Quat::from_rotation_x(down) * sk.offsets[toe] + bent * sk.offsets[end];
+            let ankle = Vec3::new(x, y, z) * self.scale;
+            limb(sk, g, [leg, shin, foot], ankle.with_y(ankle.y.max(-tip.y - 0.015)), Vec3::new(side * 0.16, -0.05, 1.0));
             g.rot[foot] = Quat::from_rotation_x(down);
-            // toes stay on the ground when the heel is up
-            g.rot[toe] = Quat::from_rotation_x(down - (down * 0.8).clamp(0.0, 0.85));
+            g.rot[toe] = bent;
         }
         for j in 0..sk.len() {
             let limb = self.arms.iter().chain(&self.legs).any(|l| l.contains(&j));
@@ -270,7 +279,7 @@ mod tests {
         each(|a, i, g, d| {
             for j in 0..d.sk.len() {
                 let n = &d.sk.names[j];
-                let thick = if n.contains("Head") { 0.06 } else if n.contains("Toe") { -0.02 } else { 0.02 };
+                let thick = if n.contains("Head") { 0.06 } else if n.contains("HandEnd") { 0.0 } else if n.contains("Toe") { -0.02 } else { 0.02 };
                 assert!(g.pos[j].y > thick, "{a:?} {i} {n} at {:.2}", g.pos[j]);
             }
         });

@@ -38,7 +38,7 @@ button[aria-pressed=true]{background:var(--flag)}
 <div class="top"><div id="goal"></div><div id="speed"></div></div>
 <div id="sink" role="status"><span id="deep"></span><i id="bar" aria-hidden="true"><b id="used"></b></i></div>
 <nav>
-  <button id="pull" data-only="walk">Pull free (Space)</button>
+  <button id="pull" data-only="walk">Push (Space)</button>
   <button id="alone" aria-pressed="false">By itself</button>
   <button id="again">Start again</button>
   <button id="other">Walk the rims</button>
@@ -55,11 +55,13 @@ let game, broken = false, playing = false, alone = false, took = 0, wait = 0, se
 const keys = new Set();
 const stick = [0, 0]; let pushed = false;
 const mill = new Worker('./turner.js', { type: 'module' });
-const ask = () => { const r = game.report(); sent = performance.now(); mill.postMessage({ x: r[0], z: r[1], near: r[2] }); };
+const ask = () => { const r = game.report(); sent = performance.now(); mill.postMessage({ x: r[0], z: r[1], near: r[2], wall: game.wall() }); };
 mill.onmessage = ({ data }) => {
   if (data.error) { console.error(data.error); broken = true; say(`The dunes stopped: ${data.error}`); return; }
   took = data.took; news = data; wait = wait ? wait * 0.7 + (performance.now() - sent) * 0.3 : performance.now() - sent;
 };
+// what to do on foot when the storm has them, or a wall is in the way
+const plight = r => r[12] === 1 ? 'The storm throws you down' : r[12] === 2 ? (r[14] > .7 ? 'Light above you! Once more!' : r[14] > .3 ? 'The crust is cracking' : 'Buried! Push with Space, in a steady beat, towards the arrow') : r[12] === 3 ? 'Out!' : r[11] < 0 ? (r[17] < 2 ? 'A storm is coming' : 'A storm is coming. Get behind a high crest!') : r[11] > .6 ? 'Hold on' : r[16] > 0 ? `The gap shuts in ${Math.ceil(r[16])}` : r[16] > -14 && r[16] < -1.01 ? 'Shut. Wait until this dune gives way' : '';
 const deep = d => d > 0.75 ? 'Up to your hips. Pull free!' : d > 0.42 ? 'Over your knees' : d > 0.2 ? 'Up to your shins' : '';
 const nth = n => ['', 'First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth'][n];
 const clock = s => `${Math.floor(s / 60)} min ${Math.floor(s % 60)} s`;
@@ -79,7 +81,7 @@ function frame(now) {
   if (!game.draw()) return;
   smooth += (real * 1000 - smooth) * 0.06;
   const r = game.report();
-  $('point').setAttribute('transform', `rotate(${r[5] * 57.3})`);
+  $('point').setAttribute('transform', `rotate(${(!race && r[12] === 2 ? r[15] : r[5]) * 57.3})`);
   if (now - shown > 200) {
     shown = now;
     const small = document.createElement('small');
@@ -87,8 +89,8 @@ function frame(now) {
     $('goal').replaceChildren(race ? `${nth(r[11])} of ${r[12]}` : `Flag ${r[6]} of ${r[7]}`, small);
     const t = Math.max(r[8], 0);
     $('speed').textContent = `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}\n${race ? `${Math.round(r[13] * 3.6)} km/h\n` : ''}${Math.round(1000 / Math.max(smooth, 1))} pictures a second`;
-    $('deep').textContent = !race ? deep(r[3]) : r[8] < 0 ? `${Math.ceil(-r[8])}` : r[8] < 1 ? 'Go!' : r[9] < 0.03 ? 'Out of breath' : r[3] > 0.14 ? 'Loose sand' : '';
-    $('bar').style.visibility = race || r[9] > 0.02 ? 'visible' : 'hidden'; $('used').style.width = `${r[9] * 100}%`;
+    $('deep').textContent = !race ? plight(r) || deep(r[3]) : r[8] < 0 ? `${Math.ceil(-r[8])}` : r[8] < 1 ? 'Go!' : r[9] < 0.03 ? 'Out of breath' : r[3] > 0.14 ? 'Loose sand' : '';
+    const under = !race && r[12] === 2; $('bar').style.visibility = race || under || r[9] > 0.02 ? 'visible' : 'hidden'; $('used').style.width = `${(under ? r[13] : r[9]) * 100}%`;
   }
   if (race && r[10] && !ended) { ended = true; playing = false; say(`${nth(r[11])} of ${r[12]}, after ${clock(r[8])}.`, 'Race again'); }
   if (!race && r[10] && !ended) { ended = true; playing = false; say(r[10] === 1 ? 'The sand has kept you.' : `You are on the highest dune, after ${clock(r[8])}.`, r[10] === 1 ? 'Back to the last flag' : 'Walk it again'); }
@@ -97,7 +99,7 @@ $('go').addEventListener('click', () => { if (ended) { game.again(); ended = fal
 $('pull').addEventListener('click', () => { game?.pull(); canvas.focus(); });
 $('again').addEventListener('click', () => { game?.again(); if (race) { ended = false; playing = true; say(''); } canvas.focus(); });
 const RIDE = 'One round about the highest dune, through ten gates, against five others. Steer with A and D or the left and right arrows. Up urges your camel on and costs breath, down lets it get its breath back. Rims and rippled sand are fast. Smooth sand behind a crest is loose and slow, and climbing is hard work. Drag to look round. On a phone, steer with your left thumb.';
-const WALK = 'The dunes never stop moving. Keep to the rims and to rippled sand: it carries you. Smooth sand behind a crest is loose, and if you stop there you sink. Walk with W A S D or the arrow keys, run with Shift, look round by dragging, pull free with Space. On a phone, push with your left thumb.';
+const WALK = 'The dunes never stop moving. Keep to the rims and to rippled sand: it carries you. Smooth sand behind a crest is loose, and if you stop there you sink. Walk with W A S D or the arrow keys, run with Shift, look round by dragging, pull free with Space. When a storm buries you, push with Space in a steady beat, towards the side where the sand is thin, before your air runs out. Dunes also rise in your way, with one gap that wanders and shuts. On a phone, walk with your left thumb.';
 const dress = () => {
   document.querySelectorAll('[data-only]').forEach(b => { b.hidden = race; });
   $('other').textContent = race ? 'Walk the rims' : 'Race a camel'; $('again').textContent = race ? 'Start again' : 'Back to the last flag';

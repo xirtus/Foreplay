@@ -7,7 +7,9 @@
 mod page {
     use foreplay_sand::dunes::live::mount::Stable;
     use foreplay_sand::dunes::live::race::{Race, Rein};
-    use foreplay_sand::dunes::live::{Mill, Pack, Sandways, State, Wish};
+    use foreplay_sand::dunes::live::burial::Stage;
+    use foreplay_sand::dunes::live::wall::Wall;
+    use foreplay_sand::dunes::live::{Mill, Pack, Sandways, State, Weather, Wish};
     use foreplay_sand::dunes::render::{Looks, NEEDS};
     use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
     use std::sync::{Arc, Mutex};
@@ -29,7 +31,8 @@ mod page {
             console_error_panic_hook::set_once();
             Ok(Self(Mill::new(&Pack::read(file).ok_or_else(|| failed("the game file is not whole"))?.sea)))
         }
-        pub fn turn(&mut self, x: f32, z: f32, near: f32) {
+        pub fn turn(&mut self, x: f32, z: f32, near: f32, clock: f32, wall: &[f32]) {
+            self.0.lay(Wall::read(wall).as_ref(), clock);
             self.0.turn(x, z, near);
         }
         pub fn sand(&self) -> Vec<f32> {
@@ -156,7 +159,7 @@ mod page {
                     let pace = if run { 1.0 } else { ahead };
                     g.step(&self.queue, &Rein { turn: right, pace, alone }, dt);
                 }
-                Play::Walk(g) => g.step(&self.queue, &Wish { go: [right, ahead], run, alone }, dt),
+                Play::Walk(g) => g.step(&self.dev, &self.queue, &Wish { go: [right, ahead], run, alone }, dt),
             }
         }
 
@@ -190,9 +193,19 @@ mod page {
             }
         }
 
+        /// The clock of the walk, and the wall that stands in the way: nothing if there is none.
+        pub fn wall(&self) -> Vec<f32> {
+            match &self.game {
+                Play::Walk(g) => std::iter::once(g.clock()).chain(g.wall.iter().flat_map(Wall::numbers)).collect(),
+                Play::Race(_) => vec![0.0],
+            }
+        }
+
         /// x, z, pace of the ground close by, depth, metres to the flag or gate, its direction, flag,
         /// flags, seconds, patience used or breath left (0 to 1), 0 while it goes on, 1 lost, 2 there;
-        /// in the race then place, camels and speed.
+        /// in the race then place, camels and speed; on foot how hard it storms (below 0: it is coming),
+        /// 1 thrown down, 2 under the sand, 3 on the way out, air left, how far they are up, where the
+        /// sand is thin against the way the camera looks, and seconds until the gap in the wall shuts.
         pub fn report(&self) -> Vec<f32> {
             match &self.game {
                 Play::Walk(g) => {
@@ -202,7 +215,11 @@ mod page {
                         State::Lost => 1.0,
                         State::There => 2.0,
                     };
-                    vec![g.who.at[0], g.who.at[1], g.pace(), g.who.down, far, turn, g.next as f32, g.flags.len() as f32 - 1.0, g.seconds, (g.stuck / 9.0).min(1.0), state]
+                    vec![g.who.at[0], g.who.at[1], g.pace(), g.who.down, far, turn, g.next as f32, g.flags.len() as f32 - 1.0, g.seconds, (g.stuck / 9.0).min(1.0), state,
+                        if g.weather == Weather::Coming && g.storm < 0.3 { -1.0 } else { g.storm },
+                        g.burial.as_ref().map_or(0.0, |b| match b.stage { Stage::Falling => 1.0, Stage::Under | Stage::Lost => 2.0, Stage::Climbing => 3.0, Stage::Out => 0.0 }),
+                        g.burial.as_ref().map_or(1.0, |b| b.air), g.burial.as_ref().map_or(0.0, |b| b.up), g.burial.as_ref().map_or(0.0, |b| b.thin - g.turn),
+                        g.wall.map_or(-1.0, |w| w.born + foreplay_sand::dunes::live::wall::SHUTS - g.clock()), g.storms as f32]
                 }
                 Play::Race(g) => {
                     let ((far, turn), r) = (g.gate(), &g.racers[0]);
