@@ -31,9 +31,9 @@ Buildings made of what buildings are made of, so they can be lived in and taken 
 # the studio: click to select, click again for the larger thing, drag to turn, scroll to come closer
 cargo run --release -p foreplay-hometown --features app --bin hometown-studio -- --usage townhouse
 cargo run --release -p foreplay-hometown --features brickwork,collapse --example townhouse_smash -- --every 24
-cargo run --release -p foreplay-hometown --features brickwork,collapse --bin hometown -- --view street --view cut
-cargo run --release -p foreplay-hometown --features brickwork,collapse --bin hometown -- --usage office --storeys 4 --view room:bathroom
-cargo run --release -p foreplay-hometown --features brickwork,collapse --bin hometown -- --film arm --frames 180 --every 2
+cargo run --release -p foreplay-hometown --features render,collapse --bin hometown -- --view street --view cut
+cargo run --release -p foreplay-hometown --features render,collapse --bin hometown -- --usage office --storeys 4 --view room:bathroom
+cargo run --release -p foreplay-hometown --features render,collapse --bin hometown -- --film arm --frames 180 --every 2
 # also: --film giant, --film quake, --film fire
 cargo test --release -p foreplay-hometown --features studio
 ```
@@ -45,5 +45,7 @@ Measured on a 4-core cloud machine without a graphics card: a 12,909-part house 
 50 ms, costs 1 to 3 ms a step while it stands, and 100 to 150 ms a step while it falls. That is not
 real time yet, so the studio shows disasters slower than life there and says how much. The fire's gas
 adds about 150 ms a step on that machine; none of this has been timed on a graphics card. The brick
-town house has about 34,000 parts, 24,500 of them bricks, slates and trim. While it falls, 5,000 to 7,000
-moving pieces cost 110 to 170 ms a step on that machine.
+town house has about 34,000 parts, 24,500 of them bricks, slates and trim. While it falls, 8,000 to 10,000
+moving pieces cost 180 to 260 ms a step on that machine.
+
+![The brick town house comes down between its neighbours](../../docs/media/hometown/townhouse-smash.jpg)
