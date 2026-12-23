@@ -23,7 +23,7 @@ difference. Right: a T-pose man, 0.87 cm. Grey is the model, blue is our fitted 
 - `NAME.fpbody`: the preset, a dozen numbers in a text file. Nothing of the model is in it.
   Fits are made on the sculpted body (`sculpt = 1`, `measured = 1` in the file). Presets written before
   it have neither line, read as 0, and keep the plain scan body they were fitted on.
-- `NAME-compare.png`: model and our body from the front and side, and both outlines on top of each other.
+- `NAME-compare.png`: model and our body from the front, side and back, and both outlines on top of each other.
 - `NAME-report.txt` and `.json`: how the model was stood up, closeness, anatomical measures (model vs ours),
   the difference per body region, sliders that hit their limit, every slider.
 - For several models: `summary.csv` (one row per body: every measure, gap and slider, ready for
@@ -69,10 +69,18 @@ rest pose (`crates/foreplay-people/src/body_wrap.rs`):
    stiffer), so no detail comes across and our body stays smooth. A pull along our own skin's normal
    reaches across gaps that closest points miss, such as an armpit or a thigh gap that sits higher
    than ours. Holes in the model (skin cut away under an add-on piece) are never matched.
+   Armpit skin (shared between the upper arm and the trunk) is lifted to the top of the model's
+   fold right above it, so a closed, arms-down armpit opens into a slit instead of a web.
 3. The offsets are turned back through each vertex's bones into our rest pose and saved as
    `NAME.fpwrap` (110 KB, tenths of a millimetre). `BodyPreset::load` reads it beside `NAME.fpbody`,
    and `preset.person(seed)` adds it on top of the sliders, so the body poses, animates and dresses
    like any other person. `preset.without_wrap()` gives the slider body alone.
+
+To give a wrapped body a face made with our own face tools instead of the model's, build that person
+first (scan face, `sculpt_face`, eye shape) and call `body_wrap::wrap_person(&fit, &person,
+&WrapOptions { keep_head: true, .. })`. The head then keeps its own shape and only moves and grows as a
+whole to where the model's head is; the wrap fades in down the neck, so there is no seam under the jaw.
+Add the offsets to that same person.
 
 On a sculpted test model the average gap between the skins drops from about 9 mm to about 1 mm (chest,
 stomach, face and back 1 to 2 mm), and the preset rebuilds the wrapped body exactly.
