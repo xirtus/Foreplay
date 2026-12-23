@@ -279,7 +279,6 @@ fn setts(w: &mut Works, g: &Ground) {
     let sand = coat(F::Earth, 0.075, 0.066, 0.055);
     for i in 0..courses {
         let x = -c.half + (i as f64 + 0.5) * dx;
-        let near = c.crosses.iter().any(|m| (x - m).abs() < c.cross_line);
         for j in 0..across {
             let k = (i * 97 + j) as u32;
             let l = |q: u32| luck(k, 810 + q) - 0.5;
@@ -297,7 +296,6 @@ fn setts(w: &mut Works, g: &Ground) {
             let turn = lie(s) * DMat3::from_rotation_y(if k % 2 == 0 { 0.0 } else { PI } + l(4) * 0.05);
             w.put(kinds[(luck(k, 820) * 9.99) as usize], coat(F::Granite, grey * (1.06 + 0.12 * warm), grey, grey * (0.94 - 0.10 * warm)), v(x + l(5) * 0.008, g.road(x, z) + rut + l(6) * 0.011, z + l(7) * 0.012), turn);
         }
-        let _ = near;
     }
     // sand between them
     let long = 1.0;

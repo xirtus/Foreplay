@@ -110,7 +110,6 @@ pub fn track(from: f64, to: f64, third: f64) -> Works {
     let line = Alignment::straight(-(from as f32) + 2.0, to as f32 + 2.0);
     let zero = f64::from(-(from as f32) + 2.0);
     let turn = ahead();
-    let own = |s: f32| f64::from(s) - zero;
     let kinds: Vec<_> = (0..7).map(|k| {
         let m = bay(&t, k, Detail::Near);
         let (piles, rest) = stones_together(&m);
@@ -132,7 +131,6 @@ pub fn track(from: f64, to: f64, third: f64) -> Works {
     }
     let r = rails(&t, &line, a, b);
     lay(&mut w, &r, -(turn * home), turn);
-    debug_assert!(own(a).is_finite());
     third_rail(&mut w, from, to, third);
     w
 }
