@@ -44,7 +44,7 @@ use crate::{
     CausalSurfaceEvaluation, CausalWorldOverlay, ContactFeedback, ContactKind, ContactPatch,
     SIM_DT, Surface, SurfaceResponse, WorldQuery, surface_cell_coord,
 };
-use bevy_math::{Mat4, Quat, Vec2, Vec3};
+use bevy_math::{Mat3, Mat4, Quat, Vec2, Vec3};
 use foreplay_core::causal_field::{ResponsePalette, WorldField};
 use std::sync::Arc;
 
@@ -242,6 +242,8 @@ pub struct Vehicle {
     pub tyres: [Tyre; 4],
     /// Air and road temperature (°C), from the weather.
     pub air_c: f32,
+    /// How its weight lies.
+    pub heft: Heft,
     /// The brakes let go before a wheel locks.
     pub abs: bool,
     wheel_contact_telemetry: [Option<WheelContactTelemetry>; 4],
@@ -298,11 +300,22 @@ pub struct Vehicle {
     ride: Option<Box<cycle::Ride>>,
 }
 
-/// Inverse world inertia applied to a vector.
-fn inv_inertia(rot: Quat, spec: &VehicleSpec, v: Vec3) -> Vec3 {
-    let i = spec.inertia();
-    let l = rot.inverse() * v;
-    rot * Vec3::new(l.x / i[0], l.y / i[1], l.z / i[2])
+/// How the weight of a car lies: worked out from its parts when it has them, a plain box when not.
+#[derive(Clone, Copy, Debug)]
+pub struct Heft {
+    /// Centre of gravity, from [`Vehicle::pos`], in the frame of the car.
+    pub center: Vec3,
+    /// Inverse of the inertia about it.
+    turns: Mat3,
+    /// Share of the weight on the front wheels at rest.
+    pub front: f32,
+}
+
+impl Heft {
+    fn of_box(spec: &VehicleSpec) -> Self {
+        let i = Vec3::from_array(spec.inertia());
+        Self { center: Vec3::ZERO, turns: Mat3::from_diagonal(i.recip()), front: 0.5 }
+    }
 }
 
 const MATERIAL_PLANE_TOLERANCE_M: f32 = 0.03;
@@ -397,6 +410,7 @@ impl Vehicle {
             wheels,
             tyres: [Tyre::new(archetype.compound(), crawl::PRESSURE_ROAD, 20.0); 4],
             air_c: 20.0,
+            heft: Heft::of_box(&spec),
             abs: true,
             wheel_contact_telemetry: [None; 4],
             causal_footprint_sampling: CausalFootprintSampling::default(),
@@ -769,7 +783,7 @@ impl Vehicle {
 
         // ---- wheels: multi-point contact patches, springs, tyres
         let mut force = Vec3::new(0.0, -G * mass, 0.0);
-        let mut torque = Vec3::ZERO;
+        let mut torque = (self.rot * self.heft.center).cross(force);
         let mut comp = [0.0f32; 4];
         let mut contacts = 0;
         let mut ray_hit = [false; 4];
@@ -1073,6 +1087,9 @@ impl Vehicle {
             } else {
                 xdot.signum() * (knee + 0.3 * (xdot.abs() - knee))
             };
+            // springs are made for the weight they carry, so an empty car sits level
+            let own = 2.0 * if i < 2 { self.heft.front } else { 1.0 - self.heft.front };
+            let (k, c) = (k * own, c * own);
             let mut f = k * x + c * self.crawl.damping(xdot) * v_d.clamp(-2.0, 2.0);
             // crushed corners lose travel: the bump stop comes early. A
             // progressive rubber stop (quadratic over its first 4 cm) rather
@@ -1136,13 +1153,10 @@ impl Vehicle {
             let resp = w.response;
             let cp = w.contact_point;
             let rcp = cp - self.pos;
-            // on an edge (kerb, rock step) the contact pushes along the edge
-            // normal: part lifts the wheel, part stops it
-            let fs = if w.edge {
-                w.normal * (n_load / w.normal.dot(up).max(0.6))
-            } else {
-                up * n_load
-            };
+            // the ground pushes square to itself, however the body leans: the
+            // arms carry the rest. On an edge (kerb, rock step) that is along
+            // the edge normal: part lifts the wheel, part stops it
+            let fs = w.normal * (n_load / w.normal.dot(up).max(0.6));
             force += fs;
             torque += (self.rot * w.hub_rest).cross(fs);
             // tyre frame on the contact plane
@@ -1470,8 +1484,7 @@ impl Vehicle {
         force -= up * (0.15 * self.vel.dot(fwd).powi(2));
 
         // ---- integrate
-        self.vel += force / mass * dt;
-        self.ang += inv_inertia(self.rot, &spec, torque) * dt;
+        self.push(force * dt, torque * dt);
         self.ang *= 1.0 - 0.15 * dt;
         if contacts == 0 {
             self.airborne_time += dt;
@@ -1546,6 +1559,9 @@ impl Vehicle {
             self.part_boxes = boxes;
             self.panel_pivots = pivots;
             self.shell = shell;
+            if self.ride.is_none() {
+                self.take_weight();
+            }
             self.set_lateral_relaxation_length_m(relaxation);
             self.set_causal_footprint_sampling(sampling);
         }
@@ -1744,6 +1760,36 @@ impl Vehicle {
         v
     }
 
+    /// Centre of gravity in the world.
+    #[must_use]
+    pub fn center_of_gravity(&self) -> Vec3 {
+        self.pos + self.rot * self.heft.center
+    }
+
+    /// Spin that a push of angular momentum gives.
+    fn spun(&self, whirl: Vec3) -> Vec3 {
+        self.rot * (self.heft.turns * (self.rot.inverse() * whirl))
+    }
+
+    /// Speed that a push of one newton second along `n` at `p` gives that point.
+    fn lever(&self, p: Vec3, n: Vec3) -> f32 {
+        let r = p - self.center_of_gravity();
+        1.0 / self.spec.mass_kg + n.dot(self.spun(r.cross(n)).cross(r))
+    }
+
+    /// A push (N·s) at a point.
+    fn knock(&mut self, p: Vec3, push: Vec3) {
+        self.push(push, (p - self.pos).cross(push));
+    }
+
+    /// A push and its moment about [`Vehicle::pos`]. The car turns about its centre of gravity.
+    fn push(&mut self, push: Vec3, whirl: Vec3) {
+        let arm = self.rot * self.heft.center;
+        let spin = self.spun(whirl - arm.cross(push));
+        self.ang += spin;
+        self.vel += push / self.spec.mass_kg - spin.cross(arm);
+    }
+
     fn apply_contact(&mut self, p: Vec3, n: Vec3, depth: f32, e: f32, mu: f32) -> f32 {
         let r = p - self.pos;
         self.pos += n * depth * 0.8;
@@ -1752,19 +1798,15 @@ impl Vehicle {
         if vn >= 0.0 {
             return 0.0;
         }
-        let spec = self.spec;
-        let k = 1.0 / spec.mass_kg + n.dot(inv_inertia(self.rot, &spec, r.cross(n)).cross(r));
-        let j = -(1.0 + e) * vn / k;
+        let j = -(1.0 + e) * vn / self.lever(p, n);
         let mut imp = n * j;
         let vt = vc - n * vn;
         let vtl = vt.length();
         if vtl > 1e-4 {
             let t = vt / vtl;
-            let kt = 1.0 / spec.mass_kg + t.dot(inv_inertia(self.rot, &spec, r.cross(t)).cross(r));
-            imp -= t * (vtl / kt).min(mu * j);
+            imp -= t * (vtl / self.lever(p, t)).min(mu * j);
         }
-        self.vel += imp / spec.mass_kg;
-        self.ang += inv_inertia(self.rot, &spec, r.cross(imp));
+        self.knock(p, imp);
         j
     }
 
@@ -1780,6 +1822,7 @@ impl Vehicle {
         }
         let ground = world.ground_below(self.pos + Vec3::Y * 0.6);
         self.begin_crash(p, n, closing, ground);
+        self.crash_into_wall(p, n);
         true
     }
 
@@ -2285,16 +2328,11 @@ fn contact_pass(a: &mut Vehicle, b: &mut Vehicle) {
         if vn >= 0.0 {
             continue;
         }
-        let k = 1.0 / ma
-            + 1.0 / mb
-            + n.dot(inv_inertia(a.rot, &a.spec, r_a.cross(n)).cross(r_a))
-            + n.dot(inv_inertia(b.rot, &b.spec, r_b.cross(n)).cross(r_b));
+        let k = a.lever(p, n) + b.lever(p, n);
         let j = -(1.0 + 0.15) * vn / k;
         let imp = n * j;
-        a.vel += imp / ma;
-        a.ang += inv_inertia(a.rot, &a.spec, r_a.cross(imp));
-        b.vel -= imp / mb;
-        b.ang -= inv_inertia(b.rot, &b.spec, r_b.cross(imp));
+        a.knock(p, imp);
+        b.knock(p, -imp);
         sa.j += j;
         sb.j += j;
     }
