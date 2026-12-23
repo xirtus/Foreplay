@@ -4,7 +4,7 @@
 
 use super::kit::{Fit, Head, Laced, Tread, Tubes, Tyre, cable, casting, grip, hex, laced, lace, lever, pod, tube_steel};
 use super::pedal::{Cranks, PITCH, Pedal, drive, headset, hub, rigid_fork};
-use super::Cycle;
+use super::{Cycle, Stand, Ways};
 use crate::kit::{Bench, Car, Drives, Finish, Piece, Trim, at, boxed, coil, ellipse, rod, turned};
 use crate::rig::Fix;
 use crate::shape::{Mesh, ease, path};
@@ -26,12 +26,13 @@ pub const CYCLE: Cycle = Cycle {
     fit: Fit {
         seat: Vec3::new(0.0, 0.711, -0.755),
         grip: Vec3::new(0.310, 0.990, -0.215),
-        peg: Vec3::new(0.128, 0.318, -0.421),
+        peg: Vec3::new(0.128, 0.3185, -0.421),
         head: Vec3::new(0.0, 0.62, -0.1318),
         up: Vec3::new(0.0, 0.968_148, -0.250_380),
         cranks: Some((Vec3::new(0.0, 0.305, -0.591), 0.170)),
         springs: [0.0, 0.0],
     },
+    ways: Ways { stand: Stand::None, dirt: true, turns: Some(2.6), fixed: false },
 };
 
 fn wheel(out: [f32; 2]) -> Laced {

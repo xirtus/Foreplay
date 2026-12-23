@@ -2,7 +2,7 @@
 //! Melton: the grandest American tourer of 1941. Four cylinders in line, a leaf spring over the
 //! front wheel, mudguards with deep skirts, a fringed saddle with bags to match, and three lamps.
 
-use super::Cycle;
+use super::{Cycle, Stand, Ways};
 use super::kit::{Fit, Guard, Head, Laced, Tread, Tubes, Tyre, cable, casting, chain, column, fins, grip, headlamp, hex, hexes, hollow, lace, laced, lever, pitch_r, plastic, pod, sprocket, tube_steel};
 use super::moto::{bars, mirror, panel};
 use crate::kit::{Bench, Car, Drives, Finish, Piece, Trim, at, blob, boxed, coil, ellipse, metal, rod, turned};
@@ -35,6 +35,7 @@ pub const CYCLE: Cycle = Cycle {
         cranks: None,
         springs: [0.050, 0.045],
     },
+    ways: Ways { stand: Stand::Side, dirt: false, turns: None, fixed: false },
 };
 
 fn make() -> (Vec<Piece>, Vec<Fix>) {

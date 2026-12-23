@@ -14,7 +14,7 @@ use super::{SIM_DT, Vehicle, VehicleEvent, VehicleInput, shell};
 use crate::math::{G, approach, smoothstep};
 use crate::{ContactPatch, WorldQuery};
 use bevy_math::{Quat, Vec2, Vec3};
-use foreplay_crumple::cycles::Cycle;
+use foreplay_crumple::cycles::{Cycle, Fit, Stand};
 use foreplay_crumple::live::Pattern;
 use foreplay_physics::bmx::{BmxInput, BmxRig, BmxSurface, BmxWorld, TwoWheelFrame};
 
@@ -24,6 +24,8 @@ const RIDER: f32 = 75.0;
 const LIMBS: f32 = 0.05;
 /// Falling faster than this onto the ground throws the rider (m/s).
 const HARDEST_LANDING: f32 = 9.5;
+/// Legs are spun out at this many times the top speed: drag and rolling take the rest.
+const OVER: f32 = 1.12;
 /// As deep as it can wade (m).
 const WADE: f32 = 0.65;
 
@@ -119,6 +121,38 @@ impl BmxWorld for Road<'_> {
     }
 }
 
+/// Even pull (N) up to a speed (m/s), even power from there, and where it is gone, with which the solver
+/// reaches 27 m/s after the seconds this bike needs and runs out at its top speed.
+fn engine_for(b: &Cycle, mass: f32) -> (f32, f32, f32) {
+    let t = &b.car.drives;
+    let rolling = 0.031 * mass * G;
+    // more only spins the rear tyre, or lifts the front
+    let push = (1.7 * 27.0 / t.to_sixty).max(1.9).min(0.80 * G * t.grip.min(1.0)) * mass;
+    // slow ones never get there: look at the way up to most of what they have
+    let (goal, within) = if t.top_speed > 34.0 { (26.8, t.to_sixty) } else { (0.8 * t.top_speed, 0.55 * t.to_sixty) };
+    // no engine beats the grip there is
+    let within = within.max(1.05 * goal * mass / (push - rolling));
+    // the air at the top speed takes what is left there; the solver's own fading does the rest
+    let air = 0.6 * t.drag_area;
+    let need = (air * t.top_speed.powi(2) + rolling) * t.top_speed;
+    let end = |power: f32| t.top_speed / (1.0 - need / power).max(0.02).sqrt();
+    let takes = |power: f32| {
+        let end = end(power);
+        let (mut v, mut s) = (0.0f32, 0.0f32);
+        while v < goal && s < 60.0 {
+            v += (push.min(power / v.max(0.1)) * (1.0 - (v / end).powi(2)) - air * v * v - rolling) / mass * 0.02;
+            s += 0.02;
+        }
+        s
+    };
+    let (mut low, mut high) = (1.03 * need, (50.0 * need).max(4.0e5));
+    for _ in 0..24 {
+        let mid = (low * high).sqrt();
+        if takes(mid) > within { low = mid } else { high = mid }
+    }
+    (push, high / push, end(high))
+}
+
 /// Weight, wheels, springs and pull of a two-wheeler with someone on it.
 fn frame_for(b: &Cycle, p: &Pattern) -> TwoWheelFrame {
     let base = TwoWheelFrame::default();
@@ -130,14 +164,11 @@ fn frame_for(b: &Cycle, p: &Pattern) -> TwoWheelFrame {
     let travel = b.fit.springs.map(|s| s.max(LIMBS));
     let sag = travel.map(|s| 0.27 * s);
     let rate = 0.5 * mass * G / (0.5 * (sag[0] + sag[1]));
-    let (drive, knee) = if b.pedalled() {
+    let (drive, knee, top_speed) = if b.pedalled() {
         // legs: a firm push from standing, then what a sprinter gives
-        (260.0, 850.0 / 260.0)
+        (260.0, 850.0 / 260.0, OVER * t.top_speed)
     } else {
-        // even pull, then even power, so that 27 m/s come after the seconds the bike needs
-        let a = (1.6 * 27.0 / t.to_sixty).min(0.92 * G * t.grip.min(1.0));
-        let at = a * t.to_sixty;
-        (a * mass, if at > 27.0 { at - (at * at - 729.0).sqrt() } else { t.top_speed })
+        engine_for(b, mass)
     };
     let middle = Vec3::new(0.0, mid, 0.5 * (p.hubs[0].z + p.hubs[2].z));
     let grip = b.fit.grip - middle;
@@ -151,8 +182,7 @@ fn frame_for(b: &Cycle, p: &Pattern) -> TwoWheelFrame {
         damping: (rate * 0.5 * mass / (0.5 * base.static_load() * base.mass / 0.058)).sqrt(),
         drive,
         knee,
-        // drag and rolling take the rest
-        top_speed: t.top_speed * 1.12,
+        top_speed,
         drag: 0.6 * t.drag_area,
         brake: if b.pedalled() { 3.8 } else { 3.4 + 2.2 * t.grip.min(1.0) },
         center: if b.pedalled() { base.center } else { (0.60 + 0.7 * (b.fit.seat.y - 0.79)).clamp(0.45, 0.75) },
@@ -207,12 +237,11 @@ impl Ride {
     /// How far it leans when nobody holds it (rad).
     fn stand(&self) -> f32 {
         let f = &self.bike.fit;
-        match self.bike.car.name {
-            // on a centre stand it is upright
-            "percale" => 0.0,
-            // no stand: it lies on the left grip
-            "jersey" | "voile" => -(f.grip.y / f.grip.x).atan().min(1.24),
-            _ => -0.17,
+        match self.bike.ways.stand {
+            Stand::Centre => 0.0,
+            // it lies on the left grip
+            Stand::None => -(f.grip.y / f.grip.x).atan().min(1.24),
+            Stand::Side => -0.17,
         }
     }
 
@@ -255,12 +284,15 @@ impl Ride {
         let nose = self.rig.pitch - slope;
         let mut throttle = i.throttle.clamp(0.0, 1.0);
         if legs {
-            throttle *= if i.boost { 1.0 } else { 0.62 };
+            // all the weight goes on the pedals to get away or up a hill
+            throttle *= if i.boost { 1.0 } else { 1.0 - 0.38 * smoothstep(2.0, 5.0, speed) };
         } else {
             // boost lets the front wheel hang in the air for longer
             let (a, b) = if i.boost { (0.42, 0.72) } else { (0.05, 0.22) };
-            throttle *= 1.0 - smoothstep(a, b, nose);
-            throttle *= 1.0 - 0.85 * smoothstep(0.15, 0.5, rear.slip);
+            // long springs squat a good deal before the wheel lifts
+            let squat = 0.35 * (f.travel[0] + f.travel[1]) / f.wheelbase;
+            throttle *= 1.0 - smoothstep(a, b, nose - squat);
+            throttle *= 1.0 - 0.85 * smoothstep(0.22, 0.55, rear.slip);
         }
         // the front does most of it, and no wheel is to lock or to lift the rear
         let hold = (0.80 * grip * G / f.brake).min(1.0);
@@ -292,10 +324,12 @@ impl Ride {
         self.effort = approach(self.effort, if ridden && self.bike.pedalled() && i.brake < 0.05 { i.throttle } else { 0.0 }, 5.0 * dt);
         if self.bike.pedalled() {
             let turn = std::f32::consts::TAU;
-            if self.effort > 0.05 && !flying {
-                // the gear that keeps the legs below two turns a second, if it has one
-                let gear = if self.bike.car.name == "jersey" { 2.6 } else { 2.0 };
-                let legs = (rear.omega / gear).clamp(0.0, 1.9 * turn);
+            let legs = rear.omega / self.bike.ways.turns.unwrap_or(2.0);
+            if self.bike.ways.fixed {
+                self.crank = (self.crank + legs * dt).rem_euclid(turn);
+            } else if self.effort > 0.05 && !flying {
+                // no faster than two turns a second: there is a gear for that
+                let legs = legs.clamp(0.0, 1.9 * turn);
                 self.crank = (self.crank + legs * dt).rem_euclid(turn);
             } else {
                 // feet level: whichever is nearer
@@ -305,7 +339,7 @@ impl Ride {
             }
         }
         let rough = (front.travel_rate.abs() + rear.travel_rate.abs()) * 0.5;
-        let dirt = self.bike.car.name == "burlap" || self.hops();
+        let dirt = self.bike.ways.dirt || self.hops();
         let stand = if !ridden || speed < 1.0 {
             0.0
         } else if flying {
@@ -410,7 +444,119 @@ impl Vehicle {
         }
     }
 
-    /// One tick on two wheels. False when it is not on them and falls to the rigid body.
+    /// One tick of a bike with nobody on it: it topples off its two narrow wheels, slides on
+    /// whatever sticks out, and lies still.
+    fn tumble(&mut self, fit: &Fit, origin: Vec3, world: &dyn WorldQuery) {
+        const LOOPS: usize = 6;
+        let mass = self.spec.mass_kg;
+        let base = self.wheels[0].hub_rest.z - self.wheels[2].hub_rest.z;
+        let radii = [self.wheels[0].hub_rest.y + origin.y, self.wheels[2].hub_rest.y + origin.y];
+        // a flat thing: easily rolled, harder to turn end over end
+        let long = 0.42 * base;
+        let tall = 0.30 * fit.grip.y;
+        let inertia = mass * Vec3::new(long * long + tall * tall, long * long + 0.03, tall * tall + 0.03);
+        // its weight is lower than the seat and above the hubs
+        let middle = Vec3::new(0.0, 0.55 * fit.seat.y - origin.y, 0.0);
+        self.vel.y -= G * SIM_DT;
+        if let Some(w) = world.water_at(self.pos, self.time)
+            && w.height > self.pos.y
+        {
+            // it sinks, slowly
+            self.vel.y += 0.35 * G * SIM_DT;
+            self.vel *= 1.0 - 1.6 * SIM_DT;
+            self.ang *= 1.0 - 2.0 * SIM_DT;
+        }
+        // both tyres at the road, ahead and behind, then all that sticks out on either side
+        let mut points = Vec::with_capacity(20);
+        for (k, r) in radii.into_iter().enumerate() {
+            let hub = self.wheels[2 * k].hub_rest;
+            for (s, c) in [(0.0f32, 1.0f32), (0.7071, 0.7071), (-0.7071, 0.7071), (1.0, 0.0), (-1.0, 0.0), (0.0, -1.0)] {
+                points.push((hub.with_x(0.0) + Vec3::new(0.0, -r * c, r * s), c > 0.6));
+            }
+        }
+        for p in [fit.grip, fit.peg] {
+            points.push((p - origin, false));
+            points.push((Vec3::new(-p.x, p.y, p.z) - origin, false));
+        }
+        points.push((fit.seat - origin, false));
+        let spin = |rot: Quat, v: Vec3| rot * ((rot.inverse() * v) / inertia);
+        let heart = self.pos + self.rot * middle;
+        let mut vel = self.vel + self.ang.cross(self.rot * middle);
+        let mut ang = self.ang;
+        let ahead = self.forward();
+        struct Touch {
+            arm: Vec3,
+            normal: Vec3,
+            rolls: bool,
+            deep: f32,
+            pushed: f32,
+            rubbed: Vec3,
+        }
+        let mut touches = Vec::new();
+        for (p, rolls) in points {
+            let at = self.pos + self.rot * p;
+            let g = world.ground_below(at + Vec3::Y * 0.6);
+            let normal = if (g - world.height(at.x, at.z)).abs() < 0.05 { world.normal(at.x, at.z) } else { Vec3::Y };
+            let deep = (g - at.y) * normal.y;
+            if deep > -0.01 {
+                touches.push(Touch { arm: at - heart, normal, rolls, deep, pushed: 0.0, rubbed: Vec3::ZERO });
+            }
+            let out = world.push_out(at - Vec3::Y * 0.2, 0.05);
+            if out != Vec2::ZERO {
+                let out = Vec3::new(out.x, 0.0, out.y);
+                touches.push(Touch { arm: at - heart, normal: out.normalize(), rolls: false, deep: out.length() - 0.05, pushed: 0.0, rubbed: Vec3::ZERO });
+            }
+        }
+        for _ in 0..LOOPS {
+            for t in &mut touches {
+                let soft = |d: Vec3| 1.0 / mass + spin(self.rot, t.arm.cross(d)).cross(t.arm).dot(d);
+                let v = vel + ang.cross(t.arm);
+                // come out of the ground gently, and never bounce
+                let want = if t.deep > 0.0 { (6.0 * (t.deep - 0.004).max(0.0)).min(1.5) } else { t.deep / SIM_DT };
+                let more = ((want - v.dot(t.normal)) / soft(t.normal)).max(-t.pushed);
+                t.pushed += more;
+                vel += t.normal * (more / mass);
+                ang += spin(self.rot, t.arm.cross(t.normal * more));
+                let v = vel + ang.cross(t.arm);
+                let mut slide = v - t.normal * v.dot(t.normal);
+                if t.rolls {
+                    // a wheel runs on by itself along the bike
+                    let way = (ahead - t.normal * ahead.dot(t.normal)).normalize_or_zero();
+                    slide -= way * (0.985 * slide.dot(way));
+                }
+                let fast = slide.length();
+                if fast > 1e-4 {
+                    let d = slide / fast;
+                    let old = t.rubbed;
+                    t.rubbed = (old - d * (fast / soft(d))).clamp_length_max(0.65 * t.pushed);
+                    let j = t.rubbed - old;
+                    vel += j / mass;
+                    ang += spin(self.rot, t.arm.cross(j));
+                }
+            }
+        }
+        if touches.len() > 2 {
+            // scraping and rocking die away
+            vel *= 1.0 - 0.8 * SIM_DT;
+            ang *= 1.0 - 2.5 * SIM_DT;
+        }
+        self.ang = ang.clamp_length_max(20.0);
+        let turn = Quat::from_scaled_axis(self.ang * SIM_DT);
+        self.rot = (turn * self.rot).normalize();
+        self.pos = heart + vel * SIM_DT - self.rot * middle;
+        self.vel = vel - self.ang.cross(self.rot * middle);
+        for k in 0..4 {
+            let w = &mut self.wheels[k];
+            w.hub = self.pos + self.rot * w.hub_rest;
+            w.contact = false;
+            w.omega *= 1.0 - 0.8 * SIM_DT;
+            w.spin += w.omega * SIM_DT;
+            w.skid = 0.0;
+            w.load = 0.0;
+        }
+    }
+
+    /// One tick on two wheels. False for a vehicle that is not a two-wheeler.
     pub(super) fn step_ride(&mut self, input: &VehicleInput, world: &dyn WorldQuery) -> bool {
         let Some(mut r) = self.ride.take() else { return false };
         for i in 0..4 {
@@ -434,7 +580,12 @@ impl Vehicle {
         if r.down {
             r.still = if self.vel.length() < 0.5 && self.ang.length() < 0.6 { r.still + SIM_DT } else { 0.0 };
             if !(self.occupied && r.still > 0.8 && self.rideable()) {
-                return false;
+                if r.still < 1.5 {
+                    self.tumble(&r.bike.fit, r.origin, world);
+                } else {
+                    (self.vel, self.ang) = (Vec3::ZERO, Vec3::ZERO);
+                }
+                return true;
             }
             // whoever gets on picks it up first
             r.rig = self.stood_up(r.rig.frame, world);
@@ -448,7 +599,7 @@ impl Vehicle {
         let speed = r.rig.speed();
         if !ridden && speed > 1.2 || Vec3::new(knock.x, 0.0, knock.z).length() > 2.0 {
             self.fall(r);
-            return false;
+            return true;
         }
         // parked and at rest: nothing to work out
         r.parked = approach(r.parked, if ridden { 0.0 } else { 1.0 }, SIM_DT / 0.6);

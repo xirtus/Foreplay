@@ -5,7 +5,7 @@
 
 use super::kit::{Fit, Head, Laced, Tread, Tubes, Tyre, cable, casting, chain, column, disc, hexes, hollow, laced, lace, light_alloy, plastic, pod, shock, spider, sprocket, pitch_r, tube_steel};
 use super::moto::{Fork, Hands, bars, calliper, panel, peg};
-use super::Cycle;
+use super::{Cycle, Stand, Ways};
 use crate::kit::{Bench, Car, Drives, Finish, Piece, Trim, at, boxed, ellipse, rod, turned};
 use crate::rig::Fix;
 use crate::shape::{Mesh, ease, path};
@@ -35,6 +35,7 @@ pub const CYCLE: Cycle = Cycle {
         cranks: None,
         springs: [0.310, 0.310],
     },
+    ways: Ways { stand: Stand::Side, dirt: true, turns: None, fixed: false },
 };
 
 fn wheel(tyre: Tyre, rim: [f32; 2], out: [f32; 2], flange: f32, kg: [f32; 3]) -> Laced {

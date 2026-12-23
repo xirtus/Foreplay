@@ -17,6 +17,30 @@ pub struct Cycle {
     /// Its parts, finish, weight and how it goes. `drives` counts the rider's weight nowhere.
     pub car: Car,
     pub fit: Fit,
+    pub ways: Ways,
+}
+
+/// What holds it up when nobody does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stand {
+    /// Nothing: it is laid on its side.
+    None,
+    /// A leg on the left.
+    Side,
+    /// It stands upright.
+    Centre,
+}
+
+/// How it is parked and ridden.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ways {
+    pub stand: Stand,
+    /// Made for rough ground: its rider stands up on the pegs there.
+    pub dirt: bool,
+    /// Turns of the rear wheel for one of the cranks, in the gear it starts in.
+    pub turns: Option<f32>,
+    /// No freewheel: the cranks go round whenever the wheel does.
+    pub fixed: bool,
 }
 
 impl Cycle {

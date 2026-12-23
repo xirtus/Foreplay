@@ -3,7 +3,7 @@
 //! a tank that runs from the head to the saddle in one line, a rear tyre as wide as a car's and
 //! wheels cut from the solid.
 
-use super::Cycle;
+use super::{Cycle, Stand, Ways};
 use super::kit::{Fit, Guard, Head, Tread, Tubes, Tyre, cable, casting, chain, column, disc, fins, grip, headlamp, hex, hexes, hollow, lever, light_alloy, outward, pitch_r, plastic, pod, rim, sprocket, tube_steel};
 use super::moto::{Fork, bars, calliper, peg};
 use crate::kit::{Bench, Car, Drives, Finish, Piece, Trim, at, blob, boxed, ellipse, metal, rod, turned};
@@ -40,6 +40,7 @@ pub const CYCLE: Cycle = Cycle {
         cranks: None,
         springs: [0.120, 0.0],
     },
+    ways: Ways { stand: Stand::Side, dirt: false, turns: None, fixed: false },
 };
 
 fn make() -> (Vec<Piece>, Vec<Fix>) {

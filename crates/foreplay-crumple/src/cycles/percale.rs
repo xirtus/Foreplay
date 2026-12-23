@@ -4,7 +4,7 @@
 
 use super::kit::{Fit, Head, Tread, Tubes, Tyre, cable, casting, headlamp, hexes, hollow, light_alloy, outward, pipe, plastic, pod, tube_steel};
 use super::moto::{Hands, mirror, panel};
-use super::Cycle;
+use super::{Cycle, Stand, Ways};
 use crate::kit::{Bench, Car, Drives, Finish, Piece, Trim, at, boxed, coil, ellipse, metal, rod, turned};
 use crate::rig::Fix;
 use crate::shape::{Mesh, ease, path, rounded};
@@ -33,6 +33,7 @@ pub const CYCLE: Cycle = Cycle {
         cranks: None,
         springs: [0.070, 0.080],
     },
+    ways: Ways { stand: Stand::Centre, dirt: false, turns: None, fixed: false },
 };
 
 /// Where the leg shield stands at a height, seen from the side, and half its width.

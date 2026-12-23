@@ -5,7 +5,7 @@
 
 use super::kit::{Fit, Guard, Head, Tread, Tubes, Tyre, cable, casting, chain, column, disc, fins, hex, hexes, hollow, light_alloy, outward, pipe, pitch_r, plastic, pod, rim, shock, spider, sprocket, tube_steel};
 use super::moto::{Fork, Hands, calliper, cast, panel, peg};
-use super::Cycle;
+use super::{Cycle, Stand, Ways};
 use crate::kit::{Bench, Car, Drives, Finish, Piece, Trim, at, boxed, coil, ellipse, rod, turned};
 use crate::rig::Fix;
 use crate::shape::{Mesh, ease, path, polygon, rounded};
@@ -39,6 +39,7 @@ pub const CYCLE: Cycle = Cycle {
         cranks: None,
         springs: [0.130, 0.130],
     },
+    ways: Ways { stand: Stand::Side, dirt: false, turns: None, fixed: false },
 };
 
 /// Laid-up carbon: stiff, light, and it shatters.

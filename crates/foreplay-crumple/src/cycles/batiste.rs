@@ -3,7 +3,7 @@
 //! cranks a metre up, a chain as long as two, pegs to climb by and nothing that would stop it but
 //! the rider's legs.
 
-use super::Cycle;
+use super::{Cycle, Stand, Ways};
 use super::kit::{Fit, Head, Laced, Tread, Tubes, Tyre, cable, casting, chain, grip, hexes, lace, laced, light_alloy, pitch_r, sprocket, tube_steel};
 use super::pedal::{Cranks, PITCH, Pedal, headset, hub, saddle, seat_post};
 use crate::kit::{Bench, Car, Drives, Finish, Piece, Trim, at, blob, boxed, ellipse, rod, turned};
@@ -36,6 +36,7 @@ pub const CYCLE: Cycle = Cycle {
         cranks: Some((Vec3::new(0.0, 0.985, -0.668), 0.170)),
         springs: [0.0, 0.0],
     },
+    ways: Ways { stand: Stand::None, dirt: false, turns: Some(2.6), fixed: true },
 };
 
 /// The seam a torch leaves round a tube of radius `r` that ends at `p` going `d`: a stack of coins.

@@ -2,7 +2,7 @@
 //! Tricot: a Japanese scooter of 1986, all wedges and flat planes. A lamp that stands up out of its
 //! nose, a dash of glowing segments, slats, vents, and a saddle on two levels.
 
-use super::Cycle;
+use super::{Cycle, Stand, Ways};
 use super::kit::{Fit, Guard, Head, Tread, Tubes, Tyre, cable, casting, disc, fins, grip, hex, hexes, lever, outward, pipe, plastic, pod, rim, shock, tube_steel};
 use super::moto::{cast, panel};
 use crate::kit::{Bench, Car, Drives, Finish, Piece, Trim, at, blob, boxed, ellipse, rod, turned};
@@ -33,6 +33,7 @@ pub const CYCLE: Cycle = Cycle {
         cranks: None,
         springs: [0.070, 0.080],
     },
+    ways: Ways { stand: Stand::Centre, dirt: false, turns: None, fixed: false },
 };
 
 /// Straight between the points, with the corners just eased.

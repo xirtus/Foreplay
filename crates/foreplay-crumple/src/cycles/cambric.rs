@@ -4,7 +4,7 @@
 
 use super::kit::{Fit, Guard, Head, Laced, Tread, Tubes, Tyre, cable, casting, grip, headlamp, laced, lace, lever, pitch_r, sprocket, tube_steel};
 use super::pedal::{Cranks, PITCH, Pedal, drive, headset, hub, rigid_fork, saddle, seat_post};
-use super::Cycle;
+use super::{Cycle, Stand, Ways};
 use crate::kit::{Bench, Car, Drives, Finish, Piece, Trim, at, boxed, metal, rod, turned};
 use crate::rig::Fix;
 use crate::shape::Mesh;
@@ -33,6 +33,7 @@ pub const CYCLE: Cycle = Cycle {
         cranks: Some((Vec3::new(0.0, 0.292, -0.655), 0.170)),
         springs: [0.0, 0.0],
     },
+    ways: Ways { stand: Stand::Side, dirt: false, turns: Some(2.0), fixed: false },
 };
 
 fn make() -> (Vec<Piece>, Vec<Fix>) {
