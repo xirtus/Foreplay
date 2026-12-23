@@ -276,7 +276,11 @@ fn scan_faces_change_the_head_only_and_are_the_seeds_own() {
         let mut m = (0.0f32, 0.0f32);
         for (p, q) in a.iter().zip(b) {
             let d = (0..3).map(|k| (p[k] - q[k]).powi(2)).sum::<f32>().sqrt();
-            let side = if p[1] > top - 0.33 { &mut m.0 } else { &mut m.1 };
+            let side = if p[1] > top - 0.33 {
+                &mut m.0
+            } else {
+                &mut m.1
+            };
             *side = side.max(d);
         }
         m

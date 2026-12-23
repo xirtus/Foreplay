@@ -68,6 +68,8 @@ fn main() {
                     };
                     let (mut motion, mut time) = (Motion::Idle, 0.0);
                     let mut grid = false;
+                    // Degrees below level, on the rest T-pose.
+                    let mut arms = None;
                     for kv in keys.split(',').filter(|s| !s.is_empty()) {
                         let (k, v) = kv.split_once('=').expect("key=value");
                         if k == "build" {
@@ -86,6 +88,7 @@ fn main() {
                         let v: f32 = v.parse().expect("number");
                         match k {
                             "t" => time = v,
+                            "arms" => arms = Some(v),
                             "grid" => grid = v > 0.0,
                             "sex" => r.sex = v,
                             "h" => r.height_m = v,
@@ -123,6 +126,11 @@ fn main() {
                     );
                     let mut pose = motion.pose(&person.anatomy, time);
                 r.life().stoop(&mut pose);
+                if let Some(d) = arms {
+                    pose = pose.scaled(0.0);
+                    pose.rotate("humerus.L", [0.0, 0.0, 1.0], -d);
+                    pose.rotate("humerus.R", [0.0, 0.0, 1.0], d);
+                }
                 let skin = person.pose(&pose).expect("pose");
                     let cover = sportswear(&person);
                     let idx: Vec<u32> = person.triangles().iter().flatten().copied().collect();

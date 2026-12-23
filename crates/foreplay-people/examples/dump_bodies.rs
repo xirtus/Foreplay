@@ -11,7 +11,9 @@ use foreplay_people::{Person, PersonRecipe, basis::Basis};
 use std::io::Write;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let path = std::env::args().nth(1).ok_or("usage: dump_bodies OUT.txt")?;
+    let path = std::env::args()
+        .nth(1)
+        .ok_or("usage: dump_bodies OUT.txt")?;
     let mut f = std::io::BufWriter::new(std::fs::File::create(path)?);
     let b = Basis::builtin();
     for j in &b.joints {

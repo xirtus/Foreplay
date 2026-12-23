@@ -12,6 +12,7 @@ use crate::breast::free_breasts;
 use crate::extremities::{self, LimbEnd};
 use crate::face::{FaceMuscles, MHR_EXPRESSIONS};
 use crate::life::{Hormones, Life};
+use crate::measured;
 use crate::motion::Motion;
 use crate::outfit::{Outfit, Region};
 use crate::scan_face::{SCAN_EXPRESSIONS, ScanExpression, ScanFaces};
@@ -56,6 +57,10 @@ pub struct PersonRecipe {
     /// fuller faces): 0 = none, 1 = all of it, replacing
     /// the scan mean's own variety and `sculpted_head`.
     pub scan_face: f32,
+    /// How far the body moves from the scans' average to what real adults of
+    /// this height and weight measure (1 = all the way). Off for the named
+    /// builds, which are drawn on the scan body, and without a `mass_kg`.
+    pub measured: f32,
     /// Sliders per body area, on top of the height and mass above (the mass
     /// changes with them; [`Person::mass_kg`] is the result).
     pub body: BodyShape,
@@ -82,6 +87,7 @@ impl Default for PersonRecipe {
             sculpted_head: 1.0,
             head_size: 1.0,
             scan_face: 0.0,
+            measured: 1.0,
             body: BodyShape::SCAN,
             layers: BodyLayers::NONE,
             hormones: None,
@@ -157,6 +163,7 @@ impl PersonRecipe {
             sculpted_head: 1.0,
             head_size: 1.0,
             scan_face: 0.0,
+            measured: 1.0,
             body: BodyShape::SCAN,
             layers: BodyLayers::NONE,
             hormones: None,
@@ -515,6 +522,14 @@ impl Person {
             body_c[0] = 0.5 * (lo + hi);
             shape(&body_c)
         };
+        let (real, scan_mass) = match match_mass {
+            Some(kg) => {
+                let t = recipe.measured.clamp(0.0, 1.0);
+                let (shape, mass) = measured::correction(recipe.sex, recipe.height_m, kg);
+                (BodyShape::SCAN.plus(&shape, t), 1.0 + (mass - 1.0) * t)
+            }
+            None => (BodyShape::SCAN, 1.0),
+        };
         let l = &recipe.layers;
         let settle = |pos: &mut [[f32; 3]], joints: &mut [[f32; 3]], thinner: f32| {
             keep_frame(pos, joints, recipe.height_m, recipe.sex);
@@ -527,7 +542,7 @@ impl Person {
             // folds the ribs in. From there on only flesh comes off.
             // GUESS: the body mass index where that starts.
             let lightest = (19.0 + 1.5 * recipe.sex.clamp(0.0, 1.0)) * recipe.height_m.powi(2);
-            let want = m / recipe.density();
+            let want = m * scan_mass / recipe.density();
             let mut scan = want.max(lightest / recipe.density());
             (pos, joints, _) = fit(scan);
             let bare = (pos.clone(), joints.clone());
@@ -562,7 +577,7 @@ impl Person {
         let plain = recipe.body.is_scan() && recipe.layers.is_none();
         if !plain || match_mass.is_some() || finish.is_some() {
             // The bust goes on last: its chest wall is its own surface.
-            let mut trunk = recipe.body;
+            let mut trunk = recipe.body.plus(&real, 1.0);
             let scale = recipe.height_m / crate::body_shape::MEAN_HEIGHT;
             let [bigger, higher] = [BodyArea::Bust, BodyArea::BustLift].map(|a| {
                 trunk.set(a, 0.0);
@@ -719,7 +734,8 @@ impl Person {
 
     /// Skin positions for bone matrices (linear blend, 4 bones per vertex).
     pub fn skin(&self, mats: &[Affine]) -> Vec<[f32; 3]> {
-        let rest = self.rest_skin();
+        let mut rest = self.rest_skin();
+        self.body.raise_arms(&mut rest, mats);
         rest.iter()
             .zip(self.body.bones.iter().zip(&self.body.weights))
             .map(|(p, (b, w))| {

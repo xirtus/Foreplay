@@ -368,6 +368,45 @@ pub struct GennyBody {
     pub weights: Vec<[f32; 4]>,
     /// Where this body's own finger joints sit, parents first.
     pub finger_pivots: Vec<FingerPivot>,
+    /// How the skin changes as an arm rises, left then right.
+    pub arm_raise: [ArmRaise; 2],
+}
+
+/// The rest skin gives the scan back with half-lowered arms. Raised arms
+/// would shear it into lumps at the shoulder and a bag under the arm, so on
+/// the way up it goes over to a skin that is smooth in the T-pose.
+#[derive(Clone, Debug, Default)]
+pub struct ArmRaise {
+    /// The upper arm, and the bone of the rib cage it is judged against.
+    pub humerus: u32,
+    pub chest: u32,
+    /// +1 for the left arm (along +X at rest), -1 for the right.
+    pub side: f32,
+    /// How high the scan held the arm: the sine of its angle to level.
+    pub from: f32,
+    /// Vertex and move (Genny rest space) with the arm level or higher.
+    pub moves: Vec<(u32, [f32; 3])>,
+}
+
+impl ArmRaise {
+    /// 0 with the arm as low as in the scan or lower, 1 from level upwards.
+    pub fn share(&self, mats: &[Affine]) -> f32 {
+        let (Some(arm), Some(chest)) = (mats.get(self.humerus as usize), mats.get(self.chest as usize)) else { return 0.0 };
+        // The arm's direction against the chest's own up.
+        let lift: f32 = (0..3).map(|r| self.side * arm[r][0] * chest[r][1]).sum();
+        let t = ((lift - self.from) / (-self.from).max(1e-3)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+}
+
+/// How much the deltoid, short and full with the arm level, rounds up the top
+/// of the shoulder; blending alone leaves a dip there. `d` runs from the head
+/// of the humerus, metres. GUESS: 2 cm on an adult.
+fn shoulder_cap(d: [f32; 3], scale: f32) -> f32 {
+    let along = (d[0].abs() / scale - 0.01) / 0.06;
+    let across = d[2] / scale / 0.055;
+    let above = (d[1] / scale / 0.04).clamp(0.0, 1.0);
+    0.02 * scale * above * (-along * along - across * across).exp()
 }
 
 /// A finger bone turning about the scanned hand's joint. Genny's generated
@@ -471,6 +510,18 @@ impl GennyBody {
             }
         }
         let mut out = GennyBody { triangles: m.triangles.clone(), finger_pivots, ..Default::default() };
+        for (k, (p, s)) in [("l_", "L"), ("r_", "R")].into_iter().enumerate() {
+            let along = norm(sub(m.joint_pos(&format!("{p}lowarm"))?, m.joint_pos(&format!("{p}uparm"))?));
+            let bone = |n: &str| bone_index(asset, &format!("{n}.{s}")).unwrap_or(0) as u32;
+            out.arm_raise[k] = ArmRaise {
+                humerus: bone("humerus"),
+                chest: asset.bones()[bone("clavicle") as usize].parent,
+                side: if k == 0 { 1.0 } else { -1.0 },
+                from: along[1],
+                moves: Vec::new(),
+            };
+        }
+        let heads = [bone_head_tail(asset, "humerus.L")?.0, bone_head_tail(asset, "humerus.R")?.0];
         // The scan stands with its arms half lowered. The rest skin is the one
         // whose blend in that pose gives the scan back, so shoulders and
         // armpits keep their real shape near the poses people stand in
@@ -481,6 +532,8 @@ impl GennyBody {
             let mut blend = [[0.0f32; 3]; 3];
             let mut offset = [0.0f32; 3];
             let mut wsum = 0.0;
+            // Weight held above the elbow, and the arm it belongs to.
+            let (mut upper, mut arm) = (0.0f32, [0.0f32; 2]);
             let mut per_bone: Vec<(u32, f32)> = Vec::with_capacity(8);
             for k in 0..8 {
                 let w = m.skin_weights[vi][k];
@@ -497,6 +550,14 @@ impl GennyBody {
                 }
                 q = add(q, scale(map.apply(*p), w));
                 wsum += w;
+                match mhr_joint_to_genny(&m.joints[ji].name).map(|x| x.1) {
+                    Some(Segment::Forearm(_) | Segment::Hand(_)) => {}
+                    Some(Segment::UpperArm(l) | Segment::Clavicle(l)) => {
+                        upper += w;
+                        arm[usize::from(!l)] += w;
+                    }
+                    _ => upper += w,
+                }
                 if let Some(e) = per_bone.iter_mut().find(|e| e.0 == bi) {
                     e.1 += w;
                 } else {
@@ -512,6 +573,12 @@ impl GennyBody {
                 // Scales are near 1 / k_h; bring the matrix near 1 to judge it.
                 let near = blend.map(|r| scale(r, k_h / wsum));
                 if let Some(x) = solve3(&near, scale(target, k_h / wsum)) {
+                    let side = usize::from(arm[1] > arm[0]);
+                    let mut to = scale(sub(q, x), upper / wsum);
+                    to[1] += shoulder_cap(sub(q, heads[side]), k_h);
+                    if arm[side] > 0.0 && dot(to, to) > 1e-10 {
+                        out.arm_raise[side].moves.push((vi as u32, to));
+                    }
                     q = x;
                 }
             }
@@ -531,10 +598,24 @@ impl GennyBody {
         Ok(out)
     }
 
+    /// Fits a rest skin to how high `mats` hold the arms; call before blending.
+    pub fn raise_arms(&self, rest: &mut [[f32; 3]], mats: &[Affine]) {
+        for arm in &self.arm_raise {
+            let t = arm.share(mats);
+            if t > 0.0 {
+                for (v, d) in &arm.moves {
+                    let p = &mut rest[*v as usize];
+                    *p = add(*p, scale(*d, t));
+                }
+            }
+        }
+    }
+
     /// Linear-blend skinning with Genny bone matrices.
     pub fn skin(&self, mats: &[Affine]) -> Vec<[f32; 3]> {
-        self.rest_positions
-            .iter()
+        let mut rest = self.rest_positions.clone();
+        self.raise_arms(&mut rest, mats);
+        rest.iter()
             .zip(self.bones.iter().zip(&self.weights))
             .map(|(p, (b, w))| {
                 let mut acc = [0.0f32; 3];

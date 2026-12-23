@@ -29,8 +29,9 @@ pub(crate) fn mound(c: [f32; 3], base: f32, lift: f32) -> (f32, f32) {
     }
     let u = (c[0].abs() - CENTER[0]) / base;
     let v = (c[1] - CENTER[1] - lift) / base;
-    // The inner edge stays beside the breastbone, however wide the base.
-    let inner = 0.074 / base.max(1.0);
+    // The inner edge stays at the breastbone, however wide the base, so the
+    // two slopes meet in a valley there.
+    let inner = 0.088 / base.max(1.0);
     let u = u / if u < 0.0 { inner } else { 0.078 };
     let v = v / if v > 0.0 { 0.120 } else { 0.074 };
     // Broad and round in the middle, not a cone.
@@ -189,6 +190,48 @@ pub(crate) fn places() -> &'static [[f32; 3]] {
     })
 }
 
+/// The breastbone runs down and forward in nearly a straight line, with the
+/// ribs beside it. The relaxed wall still bows out there, because the skin
+/// around the breasts already leans toward them.
+fn straight_breastbone(wall: &mut [Vec<f64>; 3], k: f32) {
+    /// Ends of the straight part on the mean body, metres.
+    const ENDS: [f32; 2] = [1.125, 1.365];
+    /// Share of the bow that goes. GUESS: a living chest keeps a little.
+    const SHARE: f32 = 0.85;
+    let patch = patch();
+    let at = |s: usize| places()[patch.verts[s] as usize];
+    // Depth of the midline by height, in 1 cm steps.
+    let mid = |y: f32| {
+        let (mut z, mut w) = (0.0_f32, 1e-6_f32);
+        for s in 0..patch.verts.len() {
+            let c = at(s);
+            let near =
+                (1.0 - c[0].abs() / 0.02).max(0.0) * (1.0 - (c[1] - y).abs() / 0.02).max(0.0);
+            z += near * wall[2][s] as f32;
+            w += near;
+        }
+        z / w
+    };
+    let [low, high] = ENDS.map(mid);
+    const STEPS: usize = 24;
+    let step = (ENDS[1] - ENDS[0]) / STEPS as f32;
+    let bow: [f32; STEPS + 1] = std::array::from_fn(|i| {
+        let t = i as f32 / STEPS as f32;
+        (mid(ENDS[0] + step * i as f32) - low - (high - low) * t).clamp(0.0, 0.04 * k)
+    });
+    let moved: Vec<f32> = (0..patch.free)
+        .map(|s| {
+            let c = at(s);
+            let t = ((c[1] - ENDS[0]) / step).clamp(0.0, STEPS as f32 - 1e-3);
+            let (i, f) = (t as usize, t.fract());
+            SHARE * (bow[i] * (1.0 - f) + bow[i + 1] * f) * (1.0 - ease(0.03, 0.15, c[0].abs()))
+        })
+        .collect();
+    for (z, d) in wall[2].iter_mut().zip(moved) {
+        *z -= f64::from(d);
+    }
+}
+
 /// Replaces the bound chest of a scanned woman (`amount` 1) by a chest wall
 /// with two breasts on it, `bigger` and `higher` than the scan had them (metres).
 pub(crate) fn free_breasts(skin: &mut [[f32; 3]], amount: f32, bigger: f32, higher: f32) {
@@ -198,7 +241,8 @@ pub(crate) fn free_breasts(skin: &mut [[f32; 3]], amount: f32, bigger: f32, high
     let patch = patch();
     let base = places();
     let k = scale_of(skin);
-    let wall = patch.wall(skin);
+    let mut wall = patch.wall(skin);
+    straight_breastbone(&mut wall, k);
     // A heavy chest carries heavy breasts even where the scan's bridge hid
     // them. GUESS: from 1 cm on the thinnest to 7 cm.
     let half = |x: f32| {
