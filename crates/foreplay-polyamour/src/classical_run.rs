@@ -899,7 +899,11 @@ pub fn pediment(m: &mut BuildingModel, s: &PedimentSpec) -> f64 {
                 }
             }
             poly.push(v2(x0, top(x0)));
-            poly.dedup_by(|p, q| p.distance(*q) < 1e-6);
+            poly.dedup_by(|p, q| p.distance(*q) < 1e-3);
+            // a corner stone ends in a point: its last corner is its first
+            if poly.len() > 1 && poly[0].distance(poly[poly.len() - 1]) < 1e-3 {
+                poly.pop();
+            }
             if poly.len() > 2 {
                 m.once(
                     shifted(

@@ -13,6 +13,7 @@ use crate::building_model::Stuff;
 use crate::building_pieces::PieceMesh;
 use crate::building_trim::{join, soft_box};
 use crate::classical::{lid, skin};
+use crate::iron_glass::{Rolled, bar};
 use crate::nyc_facade::Works;
 use crate::nyc_masonry::{v2, v3};
 use crate::roman_arch::{vault_panel, vault_web};
@@ -280,6 +281,146 @@ pub(crate) fn truss_roof(w: &mut Works, a: DVec3, b: DVec3, run: DVec3, rise: f6
     }
 }
 
+/// Rolled steel beam from `a` to `b`, its top on the line.
+pub(crate) fn steel(w: &mut Works, a: DVec3, b: DVec3, wide: f64, deep: f64) {
+    let up = v3(0.0, deep * 0.5, 0.0);
+    let t = (deep * 0.055).clamp(0.012, 0.045);
+    w.m.once(bar(Rolled::Joist(wide, deep, t), a - up, b - up, DVec3::Y), Stuff::Steel);
+}
+
+/// Steel post in lengths of about `size`.
+pub(crate) fn post(w: &mut Works, at: DVec2, y: [f64; 2], wide: f64, size: f64) {
+    let n = ((y[1] - y[0]) / size).round().max(1.0);
+    for i in 0..n as usize {
+        let h = |i: usize| y[0] + (y[1] - y[0]) * i as f64 / n;
+        w.m.once(bar(Rolled::Joist(wide, wide, wide * 0.08), v3(at.x, h(i), at.y), v3(at.x, h(i + 1), at.y), DVec3::X), Stuff::Steel);
+    }
+}
+
+/// What a [`steel_floor`] carries and shows.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Deck {
+    /// Paving on the concrete; none for a ceiling that hangs under a roof.
+    pub finish: Option<Stuff>,
+    pub ceiling: bool,
+}
+
+/// Fireproof floor over a rectangle: steel beams across the shorter side, concrete between them,
+/// paving with its top at `floor`, plaster below. The beams rest 8 cm in the walls.
+pub(crate) fn steel_floor(w: &mut Works, lo: DVec2, hi: DVec2, floor: f64, k: f64, deck: Deck) {
+    let d = hi - lo;
+    let along = d.x > d.y;
+    let (span, long) = if along { (d.y, d.x) } else { (d.x, d.y) };
+    let at = |s: f64, t: f64, y: f64| if along { v3(lo.x + s, y, lo.y + t) } else { v3(lo.x + t, y, lo.y + s) };
+    let (pave, slab) = if deck.finish.is_some() { (0.04 * k, 0.14 * k) } else { (0.0, 0.0) };
+    let deep = (span / 22.0).clamp(0.20 * k, 0.60 * k);
+    let n = (long / (2.7 * k)).ceil().max(1.0);
+    let top = floor - pave - slab;
+    for i in 0..n as usize {
+        let s = long * (i as f64 + 0.5) / n;
+        // long beams come in two lengths, joined in the middle
+        let cuts: &[f64] = if span > 9.0 * k { &[-0.08, 0.5, 1.08] } else { &[-0.08, 1.08] };
+        for c in cuts.windows(2) {
+            let t = |c: f64| if c < 0.0 { -0.08 } else if c > 1.0 { span + 0.08 } else { span * c };
+            steel(w, at(s, t(c[0]), top), at(s, t(c[1]), top), deep * 0.45, deep);
+        }
+    }
+    let sheets = |w: &mut Works, n: DVec2, y: [f64; 2], stuff: Stuff| {
+        let e = v2(long, span) / n;
+        let size = if along { v3(e.x - 0.002, y[1] - y[0], e.y - 0.002) } else { v3(e.y - 0.002, y[1] - y[0], e.x - 0.002) };
+        for i in 0..n.x as usize {
+            for j in 0..n.y as usize {
+                w.cube(at(e.x * (i as f64 + 0.5), e.y * (j as f64 + 0.5), y[0]), size, 0.0, 0.0, stuff);
+            }
+        }
+    };
+    let of = |size: f64| (v2(long, span) / (size * k)).round().max(DVec2::ONE);
+    if let Some(finish) = deck.finish {
+        // each slab lies on the beam under its middle
+        sheets(w, v2(n, (span / (6.2 * k)).ceil()), [top, top + slab], Stuff::Concrete);
+        w.light(|w| sheets(w, of(2.2), [top + slab, floor], finish));
+    }
+    if deck.ceiling {
+        w.light(|w| sheets(w, of(2.3), [top - deep - 0.025, top - deep], Stuff::Plaster));
+    }
+}
+
+/// Steel under a slope of the roof whose corners are given foot to ridge as for
+/// [`crate::nyc_facade::slope`]: rafters, purlins between them, boards, and a beam at the ridge.
+pub(crate) fn slope_frame(w: &mut Works, q: [DVec3; 4], k: f64) {
+    let up = ((q[3] - q[0]) + (q[2] - q[1])) * 0.5;
+    let mut n = (q[1] - q[0]).cross(q[3] - q[0]).normalize_or(DVec3::Y);
+    if n.y < 0.0 {
+        n = -n;
+    }
+    let at = |u: f64, v: f64, d: f64| q[0].lerp(q[1], u).lerp(q[3].lerp(q[2], u), v) - n * d;
+    let cols = (q[0].distance(q[1]) / (2.7 * k)).ceil().max(1.0) as usize;
+    let rows = (up.length() / (2.4 * k)).ceil().max(1.0) as usize;
+    let u = |i: usize| (i as f64 / cols as f64).clamp(0.004, 0.996);
+    let v = |j: usize| (j as f64 / rows as f64).clamp(0.012, 0.99);
+    let (deep, skin) = (0.26 * k, 0.03);
+    for i in 0..=cols {
+        let half = if up.length() > 9.0 * k { &[0.0, 0.5, 1.0][..] } else { &[0.0, 1.0] };
+        for h in half.windows(2) {
+            let (a, b) = (at(u(i), h[0], skin + deep * 0.5), at(u(i), h[1], skin + deep * 0.5));
+            w.m.once(bar(Rolled::Joist(0.14 * k, deep, 0.014 * k), a, b, n), Stuff::Steel);
+        }
+    }
+    for i in 0..cols {
+        for j in 0..=rows {
+            let (a, b) = (at(u(i), v(j), skin + 0.06 * k), at(u(i + 1), v(j), skin + 0.06 * k));
+            // they hold up boards and tiles only
+            if a.distance(b) > 0.3 * k {
+                w.light(|w| w.m.once(bar(Rolled::Joist(0.07 * k, 0.12 * k, 0.010 * k), a, b, n), Stuff::Steel));
+            }
+        }
+        w.light(|w| {
+            for j in 0..rows {
+                let e = |i: usize| i as f64 / cols as f64;
+                let f = |j: usize| j as f64 / rows as f64;
+                let p = |d: f64| [at(e(i), f(j), d), at(e(i + 1), f(j), d), at(e(i + 1), f(j + 1), d), at(e(i), f(j + 1), d)];
+                let (low, top) = (p(skin), p(0.002));
+                if low[2].distance(low[3]) < 0.02 {
+                    w.m.once(solid(&low[..3], &top[..3]), Stuff::Timber);
+                } else {
+                    w.m.once(solid(&low, &top), Stuff::Timber);
+                }
+            }
+        });
+    }
+    let ridge = q[3].distance(q[2]);
+    if ridge > 1.0 {
+        let n = (ridge / (5.0 * k)).ceil();
+        for i in 0..n as usize {
+            let p = |i: usize| q[3].lerp(q[2], i as f64 / n) - DVec3::Y * 0.10 * k;
+            steel(w, p(i), p(i + 1), 0.16 * k, 0.30 * k);
+        }
+    }
+}
+
+/// Roof truss of steel between the feet `a` and `b`, `rise` high in the middle: a chord along the
+/// line, posts and diagonals up to the two rafters. `flat` cuts the peak off.
+pub(crate) fn roof_truss(w: &mut Works, a: DVec3, b: DVec3, rise: f64, foot: f64, k: f64) {
+    let span = a.distance(b);
+    let n = ((span / (3.4 * k)).round() as usize).max(2) / 2 * 2;
+    let p = |i: usize| a.lerp(b, i as f64 / n as f64);
+    let top = |i: usize| p(i) + DVec3::Y * (foot + (rise - foot) * (1.0 - (2.0 * i as f64 / n as f64 - 1.0).abs()));
+    let mut lay = |p: DVec3, q: DVec3, wide: f64, deep: f64| {
+        let side = (b - a).cross(DVec3::Y).normalize_or(DVec3::Z);
+        w.m.once(bar(Rolled::Joist(wide, deep, deep * 0.09), p, q, side.cross(q - p).normalize_or(DVec3::Y)), Stuff::Steel);
+    };
+    for i in 0..n {
+        lay(p(i), p(i + 1), 0.24 * k, 0.26 * k);
+        lay(top(i), top(i + 1), 0.24 * k, 0.24 * k);
+        // diagonals fall towards the middle
+        let (u, v) = if i < n / 2 { (top(i), p(i + 1)) } else { (top(i + 1), p(i)) };
+        lay(u, v, 0.14 * k, 0.14 * k);
+    }
+    for i in 0..=n {
+        lay(p(i), top(i), 0.16 * k, 0.16 * k);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,6 +438,27 @@ mod tests {
         room(&mut w, v2(-2.8, 0.0), v2(2.8, 9.0), 3.0, 1.0, Stuff::Marble);
         timber_floor(&mut w, v2(-2.8, 0.0), v2(2.8, 9.0), 6.5, 1.0, true);
         truss_roof(&mut w, v3(-3.1, 7.0, 0.0), v3(3.1, 7.0, 0.0), DVec3::Z * 9.0, 1.2, 1.0);
+        crate::demolish::demolishable(&w.m).unwrap();
+    }
+
+    #[test]
+    fn a_hall_of_steel_can_be_demolished() {
+        let mut w = Works::new();
+        w.m.storeys.push(Storey { outline: vec![], holes: vec![], elevation: 0.0, height: 12.0 });
+        let flat = |y: f64| move |_: DVec2| y;
+        for e in [-6.0, 6.0] {
+            let plan = |s: f64, t: f64| v2(e + t, s);
+            Wall { plan: &plan, long: 14.0, t: [-0.3, 0.3], y0: -1.0, top: &flat(8.0), ways: &[], bend: 1, stuff: Stuff::Brick, coat: [true; 2], ends: [true; 2], size: 2.8 }.lay(&mut w);
+        }
+        let deck = Deck { finish: Some(Stuff::Terracotta), ceiling: true };
+        steel_floor(&mut w, v2(-5.7, 0.0), v2(5.7, 14.0), 4.0, 1.0, deck);
+        for i in 0..4 {
+            let z = 0.5 + 13.0 * f64::from(i) / 3.0;
+            roof_truss(&mut w, v3(-6.1, 8.1, z), v3(6.1, 8.1, z), 3.0, 0.3, 1.0);
+        }
+        for e in [-1.0, 1.0] {
+            slope_frame(&mut w, [v3(e * 6.6, 8.3, 0.0), v3(e * 6.6, 8.3, 14.0), v3(0.0, 11.4, 14.0), v3(0.0, 11.4, 0.0)], 1.0);
+        }
         crate::demolish::demolishable(&w.m).unwrap();
     }
 }
