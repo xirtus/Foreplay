@@ -75,6 +75,7 @@ fn main() -> Res<()> {
         View { name: "lincoln_inside", cam: cam([0.0, 10.5, 9.5], [0.0, 13.5, -8.0], 74.0, 0.0, 0.2, 500.0), sun: ([0.0, 15.0, 0.0], 40.0), reach: 100.0, exposure: 0.95 },
         View { name: "lincoln_statue", cam: cam([0.0, 12.0, 9.0], [0.0, 15.2, -6.0], 46.0, 0.0, 0.2, 500.0), sun: ([0.0, 15.0, 0.0], 40.0), reach: 100.0, exposure: 1.5 },
         View { name: "lincoln_gettysburg", cam: cam([-3.0, 10.8, 7.5], [24.0, 12.8, -1.0], 46.0, 0.0, 0.2, 500.0), sun: ([0.0, 15.0, 0.0], 40.0), reach: 100.0, exposure: 0.95 },
+        View { name: "lincoln_bust", cam: cam([0.0, 17.6, -1.2], [0.0, 16.8, -6.0], 40.0, 0.0, 0.2, 500.0), sun: ([0.0, 15.0, 0.0], 40.0), reach: 100.0, exposure: 1.5 },
         View { name: "lincoln_statue_side", cam: cam([6.5, 14.0, 1.5], [0.0, 15.0, -6.0], 50.0, 0.0, 0.2, 500.0), sun: ([0.0, 15.0, 0.0], 40.0), reach: 100.0, exposure: 1.5 },
     ];
     if views.iter().any(wants) {
