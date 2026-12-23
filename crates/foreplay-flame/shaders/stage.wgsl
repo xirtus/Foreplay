@@ -16,6 +16,7 @@ struct Rod { a: vec4f, b: vec4f, glow: vec4f };         // w = radius
 @group(0) @binding(0) var<uniform> s: Stage;
 @group(0) @binding(1) var<storage, read> blocks: array<Block>;
 @group(0) @binding(2) var<storage, read> rods: array<Rod>;
+@group(0) @binding(5) var<storage, read> balls: array<vec4f>;  // round all rods, then round every eight
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
     return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0);
@@ -78,11 +79,21 @@ fn rod(i: u32, o: vec3f, d: vec3f, h: ptr<function, Hit>) {
     if (t < 1e-3 || t > (*h).t) { return; }
     *h = Hit(t, n, vec3f(r.b.w, r.b.w * 0.9, r.b.w * 0.82), r.glow.rgb * s.sky.w, 3u);
 }
+/// Whether a ray comes through a ball before `far`.
+fn meets(b: vec4f, o: vec3f, d: vec3f, far: f32) -> bool {
+    let m = b.xyz - o; let along = dot(m, d); let mm = dot(m, m) - b.w * b.w;
+    return mm < 0.0 || (along > 0.0 && along * along > mm && mm < far * 2.0 * along);
+}
 fn first(o: vec3f, d: vec3f, far: f32) -> Hit {
     var h = Hit(far, vec3f(0.0), vec3f(0.0), vec3f(0.0), 0u);
     if (d.y < -1e-5) { let t = -o.y / d.y; if (t > 1e-3 && t < far) { h = Hit(t, vec3f(0.0, 1.0, 0.0), vec3f(0.0), vec3f(0.0), 1u); } }
     for (var i = 0u; i < u32(s.eye.w); i++) { block(i, o, d, &h); }
-    for (var i = 0u; i < u32(s.sun.w); i++) { rod(i, o, d, &h); }
+    let many = u32(s.sun.w);
+    if (many == 0u || !meets(balls[0], o, d, h.t)) { return h; }
+    for (var g = 0u; g * 8u < many; g++) {
+        if (!meets(balls[g + 1u], o, d, h.t)) { continue; }
+        for (var i = g * 8u; i < min(g * 8u + 8u, many); i++) { rod(i, o, d, &h); }
+    }
     return h;
 }
 struct Out { @location(0) colour: vec4f, @builtin(frag_depth) depth: f32 };
