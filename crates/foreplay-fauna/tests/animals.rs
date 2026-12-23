@@ -73,6 +73,40 @@ fn legs_reach_their_feet() {
 }
 
 #[test]
+fn legs_move_smoothly_and_stand_straight() {
+    for plan in [Plan::deer(4), Plan::horse(4)] {
+        for speed in [1.2, 3.0, 5.5, 12.0] {
+            let mut w = Walker::new(&plan, Vec3::ZERO, 0.0);
+            for _ in 0..2500 {
+                w.step(0.004, &Intent::go(speed), |_| 0.0);
+            }
+            let (mut fast, mut bent) = (0.0f32, 0.0f32);
+            let mut was = w.pose().joints;
+            for _ in 0..500 {
+                w.step(0.002, &Intent::go(speed), |_| 0.0);
+                let now = w.pose().joints;
+                for (i, leg) in plan.legs.iter().enumerate() {
+                    for k in [leg.upper, leg.lower, leg.cannon] {
+                        fast = fast.max(now[k].0.angle_between(was[k].0) / 0.002);
+                    }
+                    if leg.front && w.standing()[i] {
+                        let along = |k: usize| now[k].0 * (plan.bones[k].tail - plan.bones[k].head);
+                        bent = bent.max(along(leg.lower).angle_between(along(leg.cannon)));
+                    }
+                }
+                was = now;
+            }
+            println!(
+                "{} at {speed} m/s: bones turn up to {fast:.0} rad/s, the standing knee bends {bent:.2}",
+                plan.name
+            );
+            assert!(fast < 25.0 + 14.0 * speed, "a leg bone jumps: {fast} rad/s");
+            assert!(bent < 0.12, "a standing knee buckles: {bent}");
+        }
+    }
+}
+
+#[test]
 fn a_grazing_animal_reaches_the_grass() {
     for plan in [Plan::deer(5), Plan::horse(5)] {
         let mut w = Walker::new(&plan, Vec3::ZERO, 1.0);

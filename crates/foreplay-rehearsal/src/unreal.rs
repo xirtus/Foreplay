@@ -366,8 +366,34 @@ fn parent(name: &str) -> Option<Vec<String>> {
         "middle_01" => Some(vec![format!("middle_metacarpal{side}"), format!("hand{side}")]),
         "thigh" => s(&["pelvis"]),
         "calf" => same("thigh"),
-        "foot" => same("calf"),
+        "foot" => Some(vec![format!("calf{side}"), format!("leg_stretch{side}")]),
         "ball" => same("foot"),
+        _ => horse(part, side),
+    }
+}
+
+/// What a horse's joint hangs on, by the names Auto-Rig Pro gives them. Its
+/// front legs are copies ("dupli") of hind ones, hung on the chest.
+fn horse(part: &str, side: &str) -> Option<Vec<String>> {
+    let s = |n: &str| Some(vec![n.to_string()]);
+    let (leg, front) = part.strip_suffix("_dupli_001").map_or((part, ""), |l| (l, "_dupli_001"));
+    match leg {
+        "root_x" => s("root"),
+        "spine_01_x" | "c_tail_00_x" => s("root_x"),
+        "spine_02_x" => s("spine_01_x"),
+        "spine_03_x" => s("spine_02_x"),
+        "c_subneck_1_x" => s("spine_03_x"),
+        "c_subneck_2_x" => s("c_subneck_1_x"),
+        "c_subneck_3_x" => s("c_subneck_2_x"),
+        "neck_x" => s("c_subneck_3_x"),
+        "head_x" => s("neck_x"),
+        "c_tail_02_x" => s("c_tail_01_x"),
+        "c_tail_01_x" => s("c_tail_00_x"),
+        "c_thigh_b" => s(if front.is_empty() { "root_x" } else { "spine_03_x" }),
+        "thigh_stretch" => s(&format!("c_thigh_b{front}{side}")),
+        "leg_stretch" => s(&format!("thigh_stretch{front}{side}")),
+        "foot" if !front.is_empty() => s(&format!("leg_stretch{front}{side}")),
+        "toes_01" => s(&format!("foot{front}{side}")),
         _ => None,
     }
 }
@@ -490,15 +516,17 @@ fn raw<'a>(p: &Package<'a>, mut r: Bytes<'a>) -> Res<(Joints, f32)> {
         }
         Ok(())
     })?;
-    if r.i32()? != 0 {
-        r.take(16)?;
-    }
-    let stripped = r.u8()? & 1 != 0;
-    r.u8()?;
-    let n = r.count()?;
-    if stripped || n != names.len() {
-        return Err("keeps no keys for the editor".into());
-    }
+    // Up to two marks of 16 bytes come first, the object's and its skeleton's;
+    // the keys begin where there is one set for each name.
+    r.i32()?;
+    let begin = (0..3).find_map(|marks| {
+        let mut r = r.clone();
+        r.take(16 * marks).ok()?;
+        let stripped = r.u8().ok()? & 1 != 0;
+        r.u8().ok()?;
+        (!stripped && r.count().ok()? == names.len()).then_some(r)
+    });
+    let mut r = begin.ok_or("keeps no keys for the editor")?;
     let mut out = Joints::new();
     for name in names {
         if let Some(m) = keys(&mut r)? {
