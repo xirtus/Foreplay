@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Streets, blocks and lots inside a district, and what stands on them.
 
+use std::cell::RefCell;
+
 use bevy_math::{DVec2, DVec3, Vec2, Vec3, Vec3Swizzles};
+use foreplay_isla::town::{Draft, Site, Street, Use};
 use foreplay_isla::{DISTRICTS, District, Isla, Quarter};
 use foreplay_homestead::dress::{DressOptions, dress};
 use foreplay_homestead::plan::{self, HouseBrief, HouseForm};
@@ -16,6 +19,7 @@ use crate::city::{self, mat};
 use crate::house::{self, House, Scene, Shared};
 use crate::kit::{Job, Kind, Kit, Loose, Skin, foot, make};
 use crate::land::{LAND, unit};
+use crate::lots::{self, Set};
 use crate::render::Res;
 
 /// Side of the squares a district's ground is laid in.
@@ -104,6 +108,8 @@ struct Place<'a> {
     taken: Vec<(DVec2, DVec2)>,
     /// Level ground filled up under the large buildings: box, height and width of the bank.
     terraces: Vec<(DVec2, DVec2, f64, f64)>,
+    /// Where every street and building is noted.
+    book: &'a RefCell<Draft>,
 }
 
 impl Place<'_> {
@@ -161,7 +167,7 @@ impl Place<'_> {
     }
 
     /// One street: roadway with a crown, kerbs and sidewalks, broken where others cross.
-    fn street(&self, s: &mut Scene, along_u: bool, mid: f64, crossings: &[f64]) -> Vec<(DVec2, DVec2)> {
+    fn street(&self, s: &mut Scene, name: &str, along_u: bool, mid: f64, crossings: &[f64]) -> Vec<(DVec2, DVec2)> {
         let (road, walk) = (self.st.road, self.st.walk);
         let reach = if along_u { self.half.x } else { self.half.y };
         let step = 3.0;
@@ -221,6 +227,10 @@ impl Place<'_> {
         }
         // where it leaves the town, and which way it points there
         let ts: Vec<f64> = (0..=n).map(|i| f64::from(i) * step - reach).filter(|&t| self.free(place(t, 0.0), 9.0) && self.open(place(t, 0.0))).collect();
+        for run in ts.chunk_by(|a, b| b - a < step * 1.5).filter(|r| r.len() > 3) {
+            let line = lots::narrow(&run.iter().map(|&t| self.f.world(place(t, 0.0))).collect::<Vec<_>>());
+            self.book.borrow_mut().streets.push(Street { name: name.to_owned(), line, width: (road * 2.0) as f32, limit_kmh: lots::limit(self.d), walk: true });
+        }
         if let (Some(&a), Some(&b)) = (ts.first(), ts.last()) {
             for (t, out) in [(a, -1.0), (b, 1.0)] {
                 let p = self.f.world(place(t, 0.0));
@@ -230,79 +240,8 @@ impl Place<'_> {
         ends
     }
 
-    /// Joins the ends of a few streets to the nearest paved road of the island. Gives the points
-    /// the new roads run over.
-    fn join(&self, s: &mut Scene, ends: &[(DVec2, DVec2)], most: usize) -> Vec<DVec2> {
-        let mut found: Vec<(f64, DVec2, DVec2, DVec3)> = Vec::new();
-        for &(p, out) in ends {
-            let near = self
-                .isla
-                .map
-                .land
-                .routes
-                .iter()
-                .filter(|r| r.spec.half_width_m > 4.0)
-                .flat_map(|r| r.stations.iter().step_by(4).filter(|c| !c.bridge).map(move |c| (c, r.spec.half_width_m)))
-                .map(|(c, wide)| {
-                    let q = DVec2::new(f64::from(c.center.x), f64::from(c.center.z));
-                    let to = (p - q).normalize_or(DVec2::X) * (f64::from(wide) - 1.0);
-                    (q + to, f64::from(c.center.y))
-                })
-                .map(|(q, y)| (p.distance(q) * (1.7 - out.dot((q - p).normalize_or_zero())), q, y))
-                .min_by(|a, b| a.0.total_cmp(&b.0));
-            if let Some((far, q, y)) = near {
-                found.push((far, p, out, DVec3::new(q.x, y, q.y)));
-            }
-        }
-        found.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut used: Vec<(f64, DVec2, DVec2, DVec3)> = Vec::new();
-        for f in found {
-            if used.len() < most && f.1.distance(f.3.xz()) < 420.0 && used.iter().all(|u| u.1.distance(f.1) > 130.0 && u.3.xz().distance(f.3.xz()) > 60.0) {
-                used.push(f);
-            }
-        }
-        let mut under = Vec::new();
-        for (_, p, out, q) in used {
-            let long = p.distance(q.xz());
-            let bend = p + out * long * 0.45;
-            let n = (long / 3.0).ceil() as u32;
-            let mut m = Mesher::default();
-            let mut last: Vec<u32> = Vec::new();
-            let on = |t: f64| p * (1.0 - t).powi(2) + bend * 2.0 * t * (1.0 - t) + q.xz() * t * t;
-            let wide = self.st.road.clamp(2.6, 4.6);
-            let mut along = 0.0;
-            for i in 0..=n {
-                let t = f64::from(i) / f64::from(n);
-                let c = on(t);
-                let dir = (on((t + 0.01).min(1.0)) - on((t - 0.01).max(0.0))).normalize_or(DVec2::X);
-                let side = DVec2::new(-dir.y, dir.x);
-                // level across, lifted off the coarse ground, and at the end as high as the road it meets
-                let rise = |a: f64| high(self.isla, c + side * a);
-                let own = rise(0.0).max(rise(-wide)).max(rise(wide)) + 0.12;
-                let y = own + (q.y + 0.07 - own) * ((t - 0.8) / 0.2).clamp(0.0, 1.0);
-                let ids: Vec<u32> = [(-wide - 1.8, -1.5), (-wide, 0.0), (0.0, 0.08), (wide, 0.0), (wide + 1.8, -1.5)]
-                    .iter()
-                    .map(|&(a, up)| {
-                        let w = c + side * a;
-                        m.v(DVec3::new(w.x, y + up, w.y), DVec3::Y, DVec2::new(a, along), 0.3)
-                    })
-                    .collect();
-                for k in 1..ids.len() {
-                    if !last.is_empty() {
-                        m.quad([last[k - 1], last[k], ids[k], ids[k - 1]]);
-                    }
-                }
-                last = ids;
-                along += long / f64::from(n);
-                under.push(c);
-            }
-            s.once(&m.done(), mat::ASPHALT, DVec3::ZERO, 0.0);
-        }
-        under
-    }
-
     /// Puts a kit with the middle of its front at `front`, looking along `yaw` in the frame.
-    fn house(&self, s: &mut Scene, k: &Kit, front: DVec2, yaw: f64, foot: u32) -> bool {
+    fn house(&self, s: &mut Scene, k: &Kit, front: DVec2, yaw: f64, foot: u32, model: String, what: Use) -> bool {
         let (sn, cs) = yaw.sin_cos();
         let (ahead, right) = (DVec2::new(sn, cs), DVec2::new(cs, -sn));
         let corner = |a: f64, b: f64| front + right * (a * k.width * 0.5) - ahead * (b * k.depth);
@@ -315,6 +254,15 @@ impl Place<'_> {
         let level = hi - 0.12;
         let w = self.f.world(front);
         k.put(s, DVec3::new(w.x, level, w.y), self.f.turn + yaw);
+        self.book.borrow_mut().sites.push(Site {
+            district: DISTRICTS.iter().position(|d| d.name == self.d.name).unwrap_or_default() as u8,
+            what,
+            model,
+            at: self.f.world(corner(0.0, 0.5)).as_vec2(),
+            size: DVec2::new(k.width, k.depth).as_vec2(),
+            yaw: Some((self.f.turn + yaw) as f32),
+            floors: k.floors,
+        });
         if level - lo > 0.05 {
             let m = self.f.world(corner(0.0, 0.5));
             s.put(foot, DVec3::new(m.x, lo - 0.6, m.y), self.f.turn + yaw, DVec3::new(k.width - 0.1, level - lo + 0.62, k.depth - 0.1), 0.0);
@@ -337,11 +285,11 @@ impl Place<'_> {
             *x += (f64::from(unit(seed * 57 + k as u32)) - 0.5) * st.block.y * 0.10;
         }
         let mut ends = Vec::new();
-        for &v in &vs {
-            ends.extend(self.street(s, true, v, &us));
+        for (k, &v) in vs.iter().enumerate() {
+            ends.extend(self.street(s, &lots::street_name(self.d.quarter, true, k), true, v, &us));
         }
-        for &u in &us {
-            ends.extend(self.street(s, false, u, &vs));
+        for (k, &u) in us.iter().enumerate() {
+            ends.extend(self.street(s, &lots::street_name(self.d.quarter, false, k), false, u, &vs));
         }
         let side = st.road + st.walk;
         let mut count = 0;
@@ -398,7 +346,9 @@ impl Place<'_> {
                         let back = if at_corner { 0.0 } else { setback * (0.85 + 0.3 * roll()) };
                         let front = start + dir * (t + k.width * 0.5) - out * back;
                         let yaw = facing + (roll() - 0.5) * 2.0 * st.crooked;
-                        let stands = self.house(s, k, front, yaw, foot);
+                        let of = if at_corner && set.len() == corners.len() && std::ptr::eq(k, &corners[i]) { Set::Corner } else if far { Set::Outskirts } else { Set::Row };
+                        let model = format!("{:?} {:?} {i}", self.d.quarter, of).to_lowercase();
+                        let stands = self.house(s, k, front, yaw, foot, model, lots::house_use(self.d.quarter, of, i, k.floors, self.f.world(front)));
                         count += usize::from(stands);
                         if stands && setback > 5.0 {
                             for _ in 0..2 {
@@ -417,6 +367,78 @@ impl Place<'_> {
         }
         (count, ends)
     }
+}
+
+/// Joins the ends of a few streets to the nearest paved road of the island. Gives the points
+/// the new roads run over.
+pub fn join(isla: &Isla, book: &RefCell<Draft>, s: &mut Scene, ends: &[(DVec2, DVec2)], most: usize, wide: f64) -> Vec<DVec2> {
+    let mut found: Vec<(f64, DVec2, DVec2, DVec3)> = Vec::new();
+    for &(p, out) in ends {
+        let near = isla
+            .map
+            .land
+            .routes
+            .iter()
+            .filter(|r| r.spec.half_width_m > 4.0)
+            .flat_map(|r| r.stations.iter().step_by(4).filter(|c| !c.bridge).map(move |c| (c, r.spec.half_width_m)))
+            .map(|(c, wide)| {
+                let q = DVec2::new(f64::from(c.center.x), f64::from(c.center.z));
+                let to = (p - q).normalize_or(DVec2::X) * (f64::from(wide) - 1.0);
+                (q + to, f64::from(c.center.y))
+            })
+            .map(|(q, y)| (p.distance(q) * (1.7 - out.dot((q - p).normalize_or_zero())), q, y))
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((far, q, y)) = near {
+            found.push((far, p, out, DVec3::new(q.x, y, q.y)));
+        }
+    }
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut used: Vec<(f64, DVec2, DVec2, DVec3)> = Vec::new();
+    for f in found {
+        if used.len() < most && f.1.distance(f.3.xz()) < 420.0 && used.iter().all(|u| u.1.distance(f.1) > 130.0 && u.3.xz().distance(f.3.xz()) > 60.0) {
+            used.push(f);
+        }
+    }
+    let mut under = Vec::new();
+    for (_, p, out, q) in used {
+        let long = p.distance(q.xz());
+        let bend = p + out * long * 0.45;
+        let n = (long / 3.0).ceil() as u32;
+        let mut m = Mesher::default();
+        let mut last: Vec<u32> = Vec::new();
+        let on = |t: f64| p * (1.0 - t).powi(2) + bend * 2.0 * t * (1.0 - t) + q.xz() * t * t;
+            let mut along = 0.0;
+        let first = under.len();
+        for i in 0..=n {
+            let t = f64::from(i) / f64::from(n);
+            let c = on(t);
+            let dir = (on((t + 0.01).min(1.0)) - on((t - 0.01).max(0.0))).normalize_or(DVec2::X);
+            let side = DVec2::new(-dir.y, dir.x);
+            // level across, lifted off the coarse ground, and at the end as high as the road it meets
+            let rise = |a: f64| high(isla, c + side * a);
+            let own = rise(0.0).max(rise(-wide)).max(rise(wide)) + 0.12;
+            let y = own + (q.y + 0.07 - own) * ((t - 0.8) / 0.2).clamp(0.0, 1.0);
+            let ids: Vec<u32> = [(-wide - 1.8, -1.5), (-wide, 0.0), (0.0, 0.08), (wide, 0.0), (wide + 1.8, -1.5)]
+                .iter()
+                .map(|&(a, up)| {
+                    let w = c + side * a;
+                    m.v(DVec3::new(w.x, y + up, w.y), DVec3::Y, DVec2::new(a, along), 0.3)
+                })
+                .collect();
+            for k in 1..ids.len() {
+                if !last.is_empty() {
+                    m.quad([last[k - 1], last[k], ids[k], ids[k - 1]]);
+                }
+            }
+            last = ids;
+            along += long / f64::from(n);
+            under.push(c);
+        }
+        s.once(&m.done(), mat::ASPHALT, DVec3::ZERO, 0.0);
+        let number = book.borrow().streets.iter().filter(|s| s.name.starts_with("Enlace")).count() + 1;
+        book.borrow_mut().streets.push(Street { name: format!("Enlace {number}"), line: lots::narrow(&under[first..]), width: (wide * 2.0) as f32, limit_kmh: 50, walk: true });
+    }
+    under
 }
 
 /// Colours of the painted ladies and their neighbours, by the scheme and role in the tint.
@@ -540,7 +562,7 @@ fn homestead(brief: &HouseBrief) -> Loose {
     let b = plan::house(brief);
     let (lo, hi, _) = b.extent();
     let m = dress(&b, &DressOptions { structure: false, furniture: false, yard: false, plants: false, grass: 0.0, age: 0.35 });
-    Loose::of_house(&m, DVec2::from(lo), DVec2::from(hi), 0.025, LIGHT, clay)
+    Loose::of_house(&m, DVec2::from(lo), DVec2::from(hi), 0.025, LIGHT, clay).floors(b.storeys.len())
 }
 
 fn bent(mut m: BuildingModel, name: &str, year: i32) -> BuildingModel {
@@ -553,7 +575,7 @@ fn plot(id: &'static str, u: f64, v: f64, turns: f64, clear: f64, finest: f32) -
 }
 
 /// Fills one district. Returns how many houses it got.
-pub fn fill(s: &mut Scene, isla: &Isla, d: &District, trees: &mut Vec<(f64, f64, f64)>, joined: &mut Vec<DVec2>) -> Res<usize> {
+pub fn fill(s: &mut Scene, isla: &Isla, book: &RefCell<Draft>, d: &District, trees: &mut Vec<(f64, f64, f64)>, joined: &mut Vec<DVec2>) -> Res<usize> {
     let pi = std::f64::consts::PI;
     let before = s.protos.len();
     let base = Streets {
@@ -629,7 +651,7 @@ pub fn fill(s: &mut Scene, isla: &Isla, d: &District, trees: &mut Vec<(f64, f64,
                         house::build(&mut o, &shared, &h).map_err(|e| e.to_string())?;
                         x += h.width();
                     }
-                    Ok(Loose::of_scene(&o, 0.0, x, 0.03, 2 * LIGHT, &|material, a| london(material, a, k)))
+                    Ok(Loose::of_scene(&o, 0.0, x, 0.03, 2 * LIGHT, &|material, a| london(material, a, k)).floors(4))
                 }));
             }
             let plots = vec![
@@ -693,7 +715,7 @@ pub fn fill(s: &mut Scene, isla: &Isla, d: &District, trees: &mut Vec<(f64, f64,
 
     let (lo, hi) = d.bounds();
     let f = Frame { middle: d.middle().as_dvec2(), turn: st.turn };
-    let mut p = Place { isla, d, f, st, half: ((hi - lo) * 0.5 + Vec2::splat(70.0)).as_dvec2(), taken: Vec::new(), terraces: Vec::new() };
+    let mut p = Place { isla, d, f, st, half: ((hi - lo) * 0.5 + Vec2::splat(70.0)).as_dvec2(), taken: Vec::new(), terraces: Vec::new(), book };
     let foot = match d.quarter {
         Quarter::Medina | Quarter::Mosques => foot(s, [0.50, 0.33, 0.22], Kind::Paint),
         Quarter::OldEurope => foot(s, [0.46, 0.42, 0.34], Kind::Paint),
@@ -720,7 +742,7 @@ pub fn fill(s: &mut Scene, isla: &Isla, d: &District, trees: &mut Vec<(f64, f64,
         let front = q.at + DVec2::new(yaw.sin(), yaw.cos()) * k.depth * 0.5;
         let level = (0..=8).flat_map(|j| (0..=8).map(move |i| DVec2::new(f64::from(i), f64::from(j)) / 4.0 - 1.0)).map(|c| p.floor(q.at + across * c)).fold(f64::MIN, f64::max);
         p.terraces.push((q.at - across - 1.0, q.at + across + 1.0, level + 0.1, q.clear + 16.0));
-        let ok = p.house(s, &k, front, yaw, foot);
+        let ok = p.house(s, &k, front, yaw, foot, q.id.to_owned(), lots::landmark_use(q.id));
         println!("  {}: {:.0} by {:.0} m, {} triangles{}", q.id, k.width, k.depth, k.triangles, if ok { "" } else { ", NO ROOM" });
         if ok {
             let r = across + q.clear;
@@ -732,7 +754,7 @@ pub fn fill(s: &mut Scene, isla: &Isla, d: &District, trees: &mut Vec<(f64, f64,
     }
     p.sheet(s, &courts);
     let (n, ends) = p.rows(s, &kits, &corners, &outer, foot, d.people, trees);
-    joined.extend(p.join(s, &ends, 4));
+    joined.extend(join(isla, book, s, &ends, 4, p.st.road.clamp(2.6, 4.6)));
     let weight = s.protos[before..].iter().flat_map(|p| &p.lods).map(|l| l.vertices.len()).sum::<usize>() as f64 * 1e-6;
     let t: usize = kits.iter().map(|k| k.triangles).sum();
     println!("{}: {n} houses of {} kinds, {} triangles a kind; {weight:.1} million points in all", d.name, kits.len() + corners.len() + outer.len(), t / kits.len().max(1));
@@ -741,12 +763,12 @@ pub fn fill(s: &mut Scene, isla: &Isla, d: &District, trees: &mut Vec<(f64, f64,
 
 /// Every district but Midtown. Gives the number of houses and the points that the roads between
 /// the districts and the island's own run over.
-pub fn all(s: &mut Scene, isla: &Isla, only: &dyn Fn(&District) -> bool) -> Res<(usize, Vec<DVec2>)> {
+pub fn all(s: &mut Scene, isla: &Isla, book: &RefCell<Draft>, only: &dyn Fn(&District) -> bool) -> Res<(usize, Vec<DVec2>)> {
     let mut trees = Vec::new();
     let mut joined = Vec::new();
     let mut n = 0;
     for d in DISTRICTS.iter().filter(|d| only(d)) {
-        n += fill(s, isla, d, &mut trees, &mut joined)?;
+        n += fill(s, isla, book, d, &mut trees, &mut joined)?;
     }
     city::trees(s, &trees)?;
     println!("{} street trees", trees.len());

@@ -4,6 +4,9 @@
 //! `cargo run --release -p foreplay-tessera-scatter --example isla -- [--view island|valley|midtown|beach|all]
 //!  [--size WxH] [--samples S] [--out DIR]`
 //!
+//! `--view lots` writes the list of buildings and streets, `crates/foreplay-isla/data/town.json`;
+//! run it after every change to the layout.
+//!
 //! `--view window` opens it instead, to fly over and walk in; see `window.rs` for the keys. The
 //! names of districts in the environment variable `ONLY` leave the others out.
 
@@ -16,6 +19,7 @@ mod house;
 mod keep;
 mod kit;
 mod land;
+mod lots;
 #[allow(dead_code)]
 #[path = "../townhouse/render.rs"]
 mod render;
@@ -23,11 +27,13 @@ mod town;
 mod walls;
 mod window;
 
+use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 use std::time::Instant;
 
-use bevy_math::{DVec2, DVec3, Vec2};
+use bevy_math::{DVec2, DVec3, Vec2, Vec3Swizzles as _};
+use foreplay_isla::town::{Draft, Site, Street, Use};
 use foreplay_isla::{DISTRICTS, Isla, IslaSpec, Quarter, smooth};
 use foreplay_polyamour::building_model::BuildingModel;
 use foreplay_polyamour::skyline_chrysler::{ChryslerSpec, chrysler};
@@ -37,7 +43,7 @@ use house::Scene;
 use render::{Options, Quality, Renderer, Res, Sun, View, look};
 
 /// Midtown: avenues north and south, streets across, the towers of New York.
-fn midtown(s: &mut Scene, eyes: &[DVec2]) -> Res<()> {
+fn midtown(s: &mut Scene, isla: &Isla, book: &RefCell<Draft>, eyes: &[DVec2]) -> Res<Vec<DVec2>> {
     let av = |mid: f64, half: f64| city::Road { along_x: false, mid, half };
     let st = |mid: f64, half: f64| city::Road { along_x: true, mid, half };
     let g = city::Grid {
@@ -54,13 +60,30 @@ fn midtown(s: &mut Scene, eyes: &[DVec2]) -> Res<()> {
     let keep: Vec<[f64; 4]> = marks.iter().map(|m| m.2).collect();
     city::streets(s, &g, DVec2::new(0.0, 0.0), 200.0, &[]);
     let limit = |x: f64, z: f64| if eyes.iter().any(|e| e.distance(DVec2::new(x, z)) < 130.0) { 70.0 } else { f64::MAX };
-    s.model(&city::towers(&g, &city::Town { keep_out: &keep, whole: (DVec2::ZERO, 0.0), eyes, tallest: 38, seed: 61, limit: &limit }), city::material);
+    let (towers, list) = city::towers(&g, &city::Town { keep_out: &keep, whole: (DVec2::ZERO, 0.0), eyes, tallest: 38, seed: 61, limit: &limit });
+    s.model(&towers, city::material);
+    book.borrow_mut().sites.extend(list.iter().map(lots::tower));
+    let [west, east, north, south] = g.area;
+    let mut ends = Vec::new();
+    for (roads, along_x) in [(&g.streets, true), (&g.avenues, false)] {
+        for (k, r) in roads.iter().enumerate() {
+            let at = |t: f64| if along_x { DVec2::new(t, r.mid) } else { DVec2::new(r.mid, t) };
+            let (a, b) = if along_x { (at(west), at(east)) } else { (at(north), at(south)) };
+            ends.push((b, (b - a).normalize()));
+            let name = lots::street_name(Quarter::NewYork, along_x, k);
+            book.borrow_mut().streets.push(Street { name, line: lots::narrow(&[a, b]), width: (r.half * 2.0) as f32, limit_kmh: 50, walk: true });
+        }
+    }
     for (m, at, _) in &marks {
         let mut one = BuildingModel::default();
         one.append(m, DVec3::new(at.x, city::ground(at.x, at.y), at.y), 0.0);
         s.model(&one, city::material);
     }
-    Ok(())
+    for ((m, at, _), (id, floors)) in marks.iter().zip([("rockefeller", 66), ("chrysler", 77), ("empire", 102)]) {
+        let (lo, hi) = m.bounds().unwrap_or_default();
+        book.borrow_mut().sites.push(Site { district: 0, what: Use::Office, model: id.to_owned(), at: (*at + (lo.xz() + hi.xz()) * 0.5).as_vec2(), size: (hi - lo).xz().as_vec2(), yaw: None, floors });
+    }
+    Ok(town::join(isla, book, s, &ends, 6, 4.6))
 }
 
 /// Millions of vertices in all shapes; a graphics card takes about 59 million at once.
@@ -69,7 +92,7 @@ fn points(s: &Scene) -> usize {
 }
 
 /// Puts everything up: land, sea, roads, forest and the districts, or only the ones named.
-fn lay_out(isla: &Isla, eyes: &[DVec2], only: Option<&str>) -> Res<Scene> {
+fn lay_out(isla: &Isla, book: &RefCell<Draft>, eyes: &[DVec2], only: Option<&str>) -> Res<Scene> {
     let t = Instant::now();
     let mut s = Scene::default();
     let streets: Vec<_> = DISTRICTS.iter().filter(|d| d.quarter != Quarter::Farms).collect();
@@ -78,10 +101,10 @@ fn lay_out(isla: &Isla, eyes: &[DVec2], only: Option<&str>) -> Res<Scene> {
     land::roads(&mut s, isla);
     println!("{} million points in the land", points(&s));
     let here = |name: &str| only.is_none_or(|o| o.split(',').any(|x| x == name));
-    if here("Midtown") {
-        midtown(&mut s, eyes)?;
-    }
-    let (houses, joined) = town::all(&mut s, isla, &|d| here(d.name))?;
+    lots::island_roads(&mut book.borrow_mut(), isla);
+    let mut joined = if here("Midtown") { midtown(&mut s, isla, book, eyes)? } else { Vec::new() };
+    let (houses, more) = town::all(&mut s, isla, book, &|d| here(d.name))?;
+    joined.extend(more);
     println!("{houses} houses; {:.1?}", t.elapsed());
     println!("{} trees; {:.1?}", land::forest(&mut s, isla, &joined), t.elapsed());
     Ok(s)
@@ -126,10 +149,20 @@ fn main() -> Res<()> {
     only.hash(&mut own);
     let own = if std::env::var_os("KEEP").is_some() { 0 } else { own.finish() };
     let kept = std::env::temp_dir().join("foreplay-isla.kept");
+    let book = RefCell::new(Draft::default());
+    if opt.view == "lots" {
+        lay_out(&isla, &book, &eyes, None)?;
+        let mut t = book.into_inner().finish();
+        t.wilds = foreplay_isla::town::wilds(&isla, |p| DISTRICTS.iter().filter(|d| d.quarter != Quarter::Farms).map(|d| town::built(d, p)).fold(f32::MIN, f32::max));
+        println!("{} buildings, {} junctions, {} roads, {} wild places", t.lots.len(), t.junctions.len(), t.roads.len(), t.wilds.len());
+        // one building or road a line, so that a change shows as one
+        let text = serde_json::to_string(&t)?.replace("},{", "},\n{");
+        return Ok(std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/../foreplay-isla/data/town.json"), text + "\n")?);
+    }
     let s = match keep::load(&kept, own) {
         Ok(Some(s)) => s,
         _ => {
-            let s = lay_out(&isla, &eyes, only.as_deref())?;
+            let s = lay_out(&isla, &book, &eyes, only.as_deref())?;
             if let Err(e) = keep::save(&s, &kept, own) {
                 println!("could not keep the island at {}: {e}", kept.display());
             }
