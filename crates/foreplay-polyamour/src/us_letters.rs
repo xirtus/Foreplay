@@ -155,3 +155,21 @@ pub fn wrap(text: &str, width: f64) -> Vec<String> {
     }
     lines
 }
+
+/// [`cut_line`] round the inside of a round wall: the line's middle at angle `mid` (from +Z
+/// towards +X), the wall's face `radius` from `centre`, read from inside.
+pub fn cut_arc(text: &str, centre: DVec3, radius: f64, mid: f64, y: f64, cap: f64, relief: f64) -> PieceMesh {
+    let mut m = cut_line(text, DVec3::new(0.0, y, 0.0), DVec3::Z, DVec3::X, cap, relief);
+    for v in &mut m.vertices {
+        let (x, py, z) = (f64::from(v.pos[0]), f64::from(v.pos[1]), f64::from(v.pos[2]));
+        let a = mid - x / radius;
+        let d = DVec3::new(a.sin(), 0.0, a.cos());
+        let right = DVec3::new(-a.cos(), 0.0, a.sin());
+        let p = centre + d * (radius - z) + DVec3::Y * py;
+        let n = DVec3::from(v.normal.map(f64::from));
+        let n = right * n.x + DVec3::Y * n.y - d * n.z;
+        v.pos = p.as_vec3().to_array();
+        v.normal = n.as_vec3().to_array();
+    }
+    m
+}
