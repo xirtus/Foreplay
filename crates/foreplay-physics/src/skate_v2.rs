@@ -23,12 +23,19 @@
 //!   adhesion, landing alignment checks (>45° sideways or inverted triggers `Bailed` with
 //!   exact linear/angular impulse handoff for [`ActiveRagdollRig`]), and canonical FNV-1a
 //!   `state_digest()`.
+//! - **Real terrain** ([`SkateField`], `skate_v2/field.rs`): bowls, quarter pipes, banks and
+//!   hips given as one height function. The board keeps its own forward and up on any slope,
+//!   leaves lips and kickers when the ground really falls away, spins and lands lined up with
+//!   where it is going, and can be grabbed ([`SkateGrab`]).
 
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
 use bevy_math::{Quat, Vec2, Vec3};
 
 use crate::active_ragdoll_locomotion::{ActiveRagdollRig, HumanoidSegment};
+
+mod field;
+pub use field::{AirPlan, FieldContact, SkateField, SkateGrab, TrickSpec, trick_spec};
 
 /// Fixed simulation timestep for 120 Hz deterministic stepping.
 pub const FIXED_DT_120HZ: f32 = 1.0 / 120.0;
@@ -120,6 +127,14 @@ pub enum SkateTrick {
     AcidDrop,
     SpineTransfer,
     Wallride,
+    /// Kickflip with a 180° shove-it.
+    VarialKickflip,
+    /// Out of the top of a transition and back in, without a pop.
+    Air,
+    /// Grind on the back truck, nose up.
+    FiveO,
+    /// Grind on the front truck, tail up.
+    Nosegrind,
 }
 
 /// Cause of a bail transition for telemetry and ragdoll impulse tuning.
@@ -723,6 +738,9 @@ pub struct SkateEnvironment {
     pub rails: Vec<GrindRail>,
     pub transitions: Vec<CurvedTransition>,
     pub walls: Vec<WallrideSurface>,
+    /// The whole riding surface as one height function. When set it replaces
+    /// `ground_y` and `transitions`; rails and walls still count.
+    pub field: Option<SkateField>,
 }
 
 impl Default for SkateEnvironment {
@@ -732,6 +750,7 @@ impl Default for SkateEnvironment {
             rails: Vec::new(),
             transitions: Vec::new(),
             walls: Vec::new(),
+            field: None,
         }
     }
 }
@@ -740,6 +759,9 @@ impl SkateEnvironment {
     /// Sample highest supporting surface (curved transition or flat ground) at `pos`.
     #[must_use]
     pub fn sample_surface(&self, pos: Vec3) -> SurfaceSample {
+        if let Some(field) = &self.field {
+            return field.surface(pos);
+        }
         let mut best = SurfaceSample {
             height_y: self.ground_y,
             normal: Vec3::Y,
@@ -780,6 +802,16 @@ pub struct SkateInput {
     pub catch_board: bool,
     /// Initiate a spine transfer when launching off a spine coping lip.
     pub spine_transfer: bool,
+    /// Crouch to load a pop without the stick gesture (one-button and AI riders).
+    pub load: bool,
+    /// Pop this trick now, as high as the crouch was long; the button version of a flick.
+    pub pop: Option<SkateTrick>,
+    /// Hold the board in the air.
+    pub grab: Option<SkateGrab>,
+    /// How hard the pop of [`Self::pop`] is (`0..1`); 0 lets the crouch decide.
+    pub strength: f32,
+    /// Carry on over a lip (onto the deck, over a spine) instead of coming back in.
+    pub transfer: bool,
 }
 
 /// Tuning parameters for [`SkateRigV2`].
@@ -809,6 +841,8 @@ pub struct SkateConfig {
     pub wallride_gravity_scale: f32,
     /// Maximum landing misalignment angle (`rad`) before bailing.
     pub max_landing_angle_rad: f32,
+    /// How fast the rider spins in the air at full stick (`rad/s`), on a [`SkateField`].
+    pub air_spin_rate: f32,
 }
 
 impl Default for SkateConfig {
@@ -826,6 +860,7 @@ impl Default for SkateConfig {
             wallride_min_speed: 4.5,
             wallride_gravity_scale: 0.28,
             max_landing_angle_rad: MAX_LANDING_MISALIGNMENT_RAD,
+            air_spin_rate: 5.2,
         }
     }
 }
@@ -891,6 +926,31 @@ pub struct SkateRigV2 {
     revert_cooldown: u32,
     /// Most recent bail impulse handoff, if any.
     pub last_bail: Option<BailImpulseHandoff>,
+    /// Where the nose points and where the deck's top faces, on any slope
+    /// (kept on a [`SkateField`]; elsewhere they follow `rider_yaw`).
+    pub forward: Vec3,
+    pub up: Vec3,
+    /// The current flight, on a [`SkateField`].
+    pub air: Option<AirPlan>,
+    /// The grab being held and how far the hand has got (`0..1`).
+    pub grab: Option<SkateGrab>,
+    pub grab_reach: f32,
+    /// Seconds the crouch has been loaded with [`SkateInput::load`].
+    pub load_s: f32,
+    /// Where the pushing foot is in its stride (`0..1`), `0` when not pushing.
+    pub push_phase: f32,
+    /// Board turned sideways in a powerslide (`rad`).
+    pub slide_yaw: f32,
+    /// Speed into the ground at the last touchdown (`m/s`) and seconds since.
+    pub landing_speed: f32,
+    pub since_landing_s: f32,
+    /// What is left of the last sudden change of the board's pose; see
+    /// [`SkateRigV2::board_look`].
+    settle_p: Vec3,
+    settle_q: Quat,
+    /// Whether the board rolls tail first after a half-turn trick. It looks
+    /// the same to the rig; whoever draws it wants to know.
+    pub turned_round: bool,
     /// Deterministic fixed-step tick counter.
     pub tick: u64,
 }
@@ -931,6 +991,19 @@ impl SkateRigV2 {
             wallride_normal: Vec3::ZERO,
             revert_cooldown: 0,
             last_bail: None,
+            forward: Vec3::Z,
+            up: Vec3::Y,
+            air: None,
+            grab: None,
+            grab_reach: 0.0,
+            load_s: 0.0,
+            push_phase: 0.0,
+            slide_yaw: 0.0,
+            landing_speed: 0.0,
+            since_landing_s: 10.0,
+            settle_p: Vec3::ZERO,
+            settle_q: Quat::IDENTITY,
+            turned_round: false,
             tick: 0,
         };
         rig.update_foot_ik_targets();
@@ -956,6 +1029,15 @@ impl SkateRigV2 {
         self.active_rail_index = None;
         self.active_wall_index = None;
         self.flick_buffer.reset_load();
+        self.forward = self.heading_forward();
+        self.up = Vec3::Y;
+        self.air = None;
+        self.grab = None;
+        self.grab_reach = 0.0;
+        self.slide_yaw = 0.0;
+        self.settle_p = Vec3::ZERO;
+        self.settle_q = Quat::IDENTITY;
+        self.turned_round = false;
         self.update_foot_ik_targets();
     }
 
@@ -981,11 +1063,15 @@ impl SkateRigV2 {
         // Feed right stick into the 120 Hz flick recognizer.
         let recognized = self
             .flick_buffer
-            .push(input.right_stick, self.tick, self.stance);
+            .push(input.right_stick, self.tick, self.stance)
+            .or_else(|| self.button_pop(dt, input));
+        let look = self.board_look();
 
         // Update rider crouch depth from load state or pump input.
         let target_crouch = if self.flick_buffer.is_loading() {
             (0.12 + self.flick_buffer.load_duration_s() * 0.65).min(0.32)
+        } else if input.load {
+            (0.12 + self.load_s * 0.65).min(0.32)
         } else if input.pump {
             0.22
         } else {
@@ -994,7 +1080,19 @@ impl SkateRigV2 {
         let crouch_alpha = (14.0 * dt).min(1.0);
         self.crouch_depth += (target_crouch - self.crouch_depth) * crouch_alpha;
 
+        let field = env.field.as_ref();
         match self.state {
+            SkateState::Rolling
+            | SkateState::Pumping
+            | SkateState::Manual
+            | SkateState::NoseManual
+                if field.is_some() =>
+            {
+                self.step_field_ground(dt, input, env, recognized, &mut events);
+            }
+            SkateState::Airborne if field.is_some() => {
+                self.step_field_air(dt, input, env, &mut events);
+            }
             SkateState::Rolling | SkateState::Pumping => {
                 self.step_grounded(dt, input, env, recognized, &mut events);
             }
@@ -1015,6 +1113,7 @@ impl SkateRigV2 {
             }
         }
 
+        self.settle(dt, look);
         self.update_foot_ik_targets();
         self.tick = self.tick.wrapping_add(1);
         events
@@ -1311,6 +1410,11 @@ impl SkateRigV2 {
                 self.board.shuv_vel = sign * (PI / 0.34);
                 self.board.board_caught = false;
             }
+            SkateTrick::VarialKickflip => {
+                self.board.flip_vel = sign * (TAU / 0.42);
+                self.board.shuv_vel = sign * (PI / 0.42);
+                self.board.board_caught = false;
+            }
             SkateTrick::Treflip => {
                 // Full 360° flip + 360° shuvit simultaneously.
                 self.board.flip_vel = sign * (TAU / 0.46);
@@ -1439,7 +1543,7 @@ impl SkateRigV2 {
                     if sample.distance <= snap_dist
                         && self.board.position.y >= sample.point.y - 0.15
                     {
-                        self.enter_grind(idx, sample, events);
+                        self.enter_grind(idx, sample, input, events);
                         return;
                     }
                 }
@@ -1469,7 +1573,13 @@ impl SkateRigV2 {
         flip_ok && shuv_ok
     }
 
-    fn enter_grind(&mut self, rail_idx: usize, sample: RailSample, events: &mut SkateStepEvents) {
+    fn enter_grind(
+        &mut self,
+        rail_idx: usize,
+        sample: RailSample,
+        input: &SkateInput,
+        events: &mut SkateStepEvents,
+    ) {
         self.state = SkateState::Grinding;
         self.active_rail_index = Some(rail_idx);
         self.active_rail_arc_t = sample.arc_t;
@@ -1488,20 +1598,28 @@ impl SkateRigV2 {
         let grind_dir = sample.tangent * travel_sign;
         let speed = self.rider_vel.length().max(3.0);
         self.rider_vel = grind_dir * speed;
-        self.board.position = sample.point + Vec3::Y * (DECK_RIDE_HEIGHT * 0.75);
+        self.air = None;
 
         // Distinguish FiftyFiftyGrind (aligned) vs Boardslide (yawed > 30° across rail).
         let board_fwd = self.board.orientation * Vec3::Z;
         let align_dot = board_fwd.dot(grind_dir).abs().clamp(0.0, 1.0);
         let angle_to_rail = align_dot.acos();
-        let grind_trick = if angle_to_rail > 0.52 {
+        let grind_trick = if angle_to_rail > 0.52 || input.powerslide {
             // Lock deck perpendicular for Boardslide.
             self.board.shuv_angle = FRAC_PI_2;
             SkateTrick::Boardslide
         } else {
             self.board.shuv_angle = 0.0;
-            SkateTrick::FiftyFiftyGrind
+            if input.left_stick.y < -0.5 {
+                SkateTrick::FiveO
+            } else if input.left_stick.y > 0.5 {
+                SkateTrick::Nosegrind
+            } else {
+                SkateTrick::FiftyFiftyGrind
+            }
         };
+        self.board.pitch_angle = grind_pitch(grind_trick);
+        self.board.position = sample.point + Vec3::Y * grind_lift(grind_trick);
 
         self.rider_yaw = grind_dir.x.atan2(grind_dir.z);
         self.active_trick = Some(grind_trick);
@@ -1606,7 +1724,11 @@ impl SkateRigV2 {
             self.rail_regrab_cooldown = 24;
             self.state = SkateState::Airborne;
             self.air_time_s = 0.0;
-            self.board.shuv_angle = 0.0;
+            let across = std::mem::take(&mut self.board.shuv_angle);
+            if env.field.is_some() && grind_trick == Some(SkateTrick::Boardslide) {
+                // The board swings back in the air.
+                self.slide_yaw = across;
+            }
             self.rider_vel.y = self.rider_vel.y.max(1.2);
             if let Some(t) = grind_trick {
                 self.last_landed_trick = Some(t);
@@ -1618,10 +1740,22 @@ impl SkateRigV2 {
 
         if let Some(ns) = next_sample {
             self.active_rail_arc_t = ns.arc_t;
-            self.board.position = ns.point + Vec3::Y * (DECK_RIDE_HEIGHT * 0.75);
+            let trick = self.active_trick.unwrap_or(SkateTrick::FiftyFiftyGrind);
+            self.board.position = ns.point + Vec3::Y * grind_lift(trick);
             self.rider_yaw = grind_dir.x.atan2(grind_dir.z);
-            self.board.orientation = Quat::from_rotation_y(self.rider_yaw + self.board.shuv_angle)
-                * Quat::from_rotation_z(self.balance_meter * 0.25);
+            self.forward = grind_dir;
+            self.up = Vec3::Y;
+            if trick == SkateTrick::Boardslide {
+                let across = FRAC_PI_2.copysign(self.board.shuv_angle);
+                self.board.shuv_angle += (across - self.board.shuv_angle) * (dt * 10.0).min(1.0);
+            }
+            // Along the rail, also when it goes down a slope.
+            let slope = Quat::from_rotation_x(-grind_dir.y.clamp(-1.0, 1.0).asin());
+            self.board.orientation = Quat::from_rotation_y(self.rider_yaw)
+                * slope
+                * Quat::from_rotation_y(self.board.shuv_angle)
+                * Quat::from_rotation_x(-self.board.pitch_angle)
+                * Quat::from_rotation_z(self.balance_meter * 0.12);
             self.rider_pos = self.board.position + Vec3::Y * (RIDER_COM_HEIGHT - self.crouch_depth);
         }
     }
@@ -1914,6 +2048,27 @@ impl SkateRigV2 {
         mix_u32(&mut hash, (self.tick & 0xffff_ffff) as u32);
         mix_u32(&mut hash, self.trick_history.len() as u32);
         hash
+    }
+}
+
+/// Height of the deck's middle over the top of a rail in each grind (`m`).
+fn grind_lift(trick: SkateTrick) -> f32 {
+    match trick {
+        // The deck itself lies on the rail between the trucks.
+        SkateTrick::Boardslide => 0.012,
+        // One truck on, the middle higher.
+        SkateTrick::FiveO | SkateTrick::Nosegrind => 0.055 + 0.21 * GRIND_TILT.sin(),
+        _ => 0.055,
+    }
+}
+
+const GRIND_TILT: f32 = 0.33;
+
+fn grind_pitch(trick: SkateTrick) -> f32 {
+    match trick {
+        SkateTrick::FiveO => GRIND_TILT,
+        SkateTrick::Nosegrind => -GRIND_TILT,
+        _ => 0.0,
     }
 }
 
