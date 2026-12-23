@@ -266,7 +266,7 @@ fn trim(b: &mut Bench, k: &Cut, all: &Mesh) {
             if q.y < 0.7 { return 1.0; }
             let mid = 0.655 + 0.020 * (q.x - 0.3);
             let half = 0.066 - 0.012 * (q.x - 0.3).max(0.0);
-            ((q.z - mid).abs() - half - grow).max(a - q.x).max(q.x - z).max(if n == "nose" { arch(q) * -1.0 + 0.030 } else { -1.0 })
+            ((q.z - mid).abs() - half - grow).max(a - q.x).max(q.x - z).max(if n == "nose" { 0.030 - arch(q) } else { -1.0 })
         };
         b.rides(&format!("{n} band edge ~"), k.plate(all, |q| band(q, 0.005), 0.0006), Finish::Second, 0.05, on);
         b.rides(&format!("{n} band ~"), k.plate(all, |q| band(q, -0.004), 0.0012), Finish::Silver, 0.05, on);
