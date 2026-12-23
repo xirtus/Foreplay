@@ -39,4 +39,5 @@ garage! {
     chenille
     canvas
     gingham
+    seersucker
 }

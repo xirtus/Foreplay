@@ -211,7 +211,7 @@ fn press(p: Vec3) -> f32 {
 
 const BONES: Frame = Frame {
     rail: [0.150, 0.500, 0.505],
-    box_: [0.046, 0.070, 2.9],
+    box_: [0.048, 0.075, 3.8],
     fire: 0.985,
     cowl: [1.150, 1.108],
     floor: 0.385,
@@ -239,7 +239,7 @@ const ENGINE: Four = Four { at: Vec3::new(-0.130, 0.490, 0.120), across: true, l
 
 fn panels(b: &mut Bench) {
     let (mild, soft) = (mild(), plastic());
-    let skin = CARCASS.hull.half(0.0105, press).drop(arch);
+    let skin = CARCASS.skin(0.0105, press).drop(arch);
     let walls = skin.drop(screen).drop(|p| hood(p) - GAP);
     b.stage = 9;
     let lid = skin.keep(|p| hood(p) + GAP);

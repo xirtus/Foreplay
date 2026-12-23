@@ -24,6 +24,13 @@ pub(crate) struct Body {
 }
 
 impl Body {
+    /// The left half of the skin. Its strips all start from one point over the nose, where they
+    /// lie closer than a hair; joined there, the solver gets no needles that fly off on their own.
+    pub fn skin(&self, cell: f32, press: impl Fn(Vec3) -> f32) -> Mesh {
+        let near = cell * 0.35;
+        self.hull.half(cell, press).map(|p| if p.x < near { p.with_x(0.0) } else { p }).weld(near)
+    }
+
     pub fn c(&self, x: f32, y: f32, z: f32) -> Vec3 {
         at(x - self.axle, y, z)
     }
@@ -300,7 +307,7 @@ pub(crate) fn bumper(b: &mut Bench, o: &Body, end: &str, k: [[f32; 2]; 3], z: f3
 }
 
 /// How the shell holds together, and to the panels every such car has: welds wherever two of
-/// these meet. Bodies differ, so a pair that doesn't meet on this one is passed over.
+/// these meet, two rows of spots to a flange. Bodies differ, so a pair that doesn't meet on this one is passed over.
 pub(crate) fn seams(b: &mut Bench) {
     let list = [
         ("front rail ~", "rail foot ~", 0.03, 16.0), ("rail foot ~", "front floor", 0.10, 11.0), ("rail foot ~", "bulkhead", 0.09, 11.0), ("rail foot ~", "bulkhead crossmember", 0.08, 14.0), ("bulkhead crossmember", "bulkhead", 0.05, 8.0), ("bulkhead crossmember", "front floor", 0.07, 8.0), ("bulkhead crossmember", "hinge post ~", 0.11, 10.0), ("front floor", "bulkhead", 0.05, 8.0),
@@ -312,14 +319,14 @@ pub(crate) fn seams(b: &mut Bench) {
         ("kick panel ~", "bulkhead", 0.07, 8.0), ("kick panel ~", "hinge post ~", 0.08, 9.0), ("kick panel ~", "front floor", 0.09, 7.0), ("kick panel ~", "scuttle box", 0.09, 8.0), ("kick panel ~", "bulkhead crossmember", 0.08, 9.0), ("kick panel ~", "apron ~", 0.10, 8.0), ("kick panel ~", "upper rail ~", 0.09, 8.0),
         ("screen pillar ~", "hinge post ~", 0.09, 10.0), ("screen pillar ~", "scuttle box", 0.14, 8.0), ("screen pillar ~", "body side ~", 0.07, 7.0), ("screen pillar ~", "roof rail ~", 0.06, 9.0), ("screen pillar ~", "screen header", 0.11, 8.0), ("roof rail ~", "roof", 0.07, 7.0), ("roof rail ~", "body side ~", 0.06, 7.0), ("roof rail ~", "screen header", 0.10, 7.0), ("roof rail ~", "roof bow 1", 0.10, 7.0), ("roof rail ~", "roof bow 2", 0.10, 7.0), ("roof rail ~", "roof bow 3", 0.10, 7.0), ("roof rail ~", "rear header", 0.12, 7.0),
         ("screen header", "roof", 0.04, 6.0), ("rear header", "roof", 0.04, 6.0), ("roof bow 1", "roof", 0.04, 3.0), ("roof bow 2", "roof", 0.04, 3.0), ("roof bow 3", "roof", 0.04, 3.0), ("body side ~", "roof", 0.05, 7.0), ("body side ~", "tail panel", 0.05, 7.0), ("body side ~", "rear wheelhouse ~", 0.05, 7.0), ("tail panel", "parcel shelf", 0.09, 7.0), ("rear wheelhouse ~", "boot floor", 0.10, 7.0), ("rear wheelhouse ~", "rear rail ~", 0.12, 7.0),
-        ("apron ~", "front rail ~", 0.09, 9.0), ("apron ~", "upper rail ~", 0.07, 8.0), ("apron ~", "bulkhead", 0.07, 7.0), ("upper rail ~", "hinge post ~", 0.10, 10.0), ("radiator support", "apron ~", 0.07, 7.0), ("radiator support", "upper rail ~", 0.10, 8.0), ("radiator support", "front rail ~", 0.07, 8.0),
+        ("apron ~", "front rail ~", 0.09, 9.0), ("apron ~", "upper rail ~", 0.07, 8.0), ("apron ~", "bulkhead", 0.07, 7.0), ("upper rail ~", "hinge post ~", 0.10, 10.0), ("radiator support", "apron ~", 0.07, 7.0), ("radiator support", "upper rail ~", 0.13, 8.0), ("radiator support", "front rail ~", 0.07, 8.0),
         ("front wing ~", "upper rail ~", 0.10, 3.0), ("wheel arch liner ~", "front wing ~", 0.05, 0.4),
     ];
     for (x, y, reach, kn) in list {
         let find = |n: &str| { let n = n.replace('~', "left"); b.parts.iter().find(|p| p.name == n) };
         if let (Some(p), Some(q)) = (find(x), find(y)) {
             if close(&p.mesh, &q.mesh, 0.75 * reach) {
-                b.weld(x, y, reach, 0.045, kn);
+                b.weld(x, y, reach, 0.045, kn * 1.8);
             }
         }
     }
@@ -779,13 +786,13 @@ pub(crate) fn door(b: &mut Bench, o: &Body, d: Leaf) {
     for t in [0.22f32, 0.70] {
         let p = place(front, t, 0.034);
         irons.add(&boxed(p, [0.010, 0.032, 0.040], 0.005)).add(&rod(p - Vec3::Y * 0.034, p + Vec3::Y * 0.034, 0.008));
-        b.bolt(&on, d.hinge, p, 18.0);
+        b.bolt(&on, d.hinge, p, 26.0);
     }
     b.rides(&format!("{n} hinges ~"), irons, Finish::Steel, 1.4, d.hinge);
     let p = place(back, 0.62, 0.040);
     b.rides(&format!("{n} latch ~"), boxed(p, [0.018, 0.045, 0.014], 0.005), Finish::Steel, 0.8, &on);
     if !d.latch.is_empty() {
-        b.bolt(&on, d.latch, p, 12.0);
+        b.bolt(&on, d.latch, p, 22.0);
     }
 }
 
