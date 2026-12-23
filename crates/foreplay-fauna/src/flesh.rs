@@ -82,7 +82,7 @@ pub(crate) fn slope(flesh: &[Flesh], p: Vec3) -> Vec3 {
     steepest(p, |p| field(flesh, p))
 }
 
-fn steepest(p: Vec3, f: impl Fn(Vec3) -> f32) -> Vec3 {
+pub(crate) fn steepest(p: Vec3, f: impl Fn(Vec3) -> f32) -> Vec3 {
     let e = 0.0015;
     let d = |v: Vec3| f(p + v * e) - f(p - v * e);
     vec3(d(Vec3::X), d(Vec3::Y), d(Vec3::Z)) / (2.0 * e)
@@ -119,6 +119,9 @@ impl Net {
             value: vec![1.0; size[0] * size[1] * size[2]],
         };
         let reach = cell * BLOCK as f32 * 0.5 * 3f32.sqrt() * 1.35;
+        // Thin things blend less far.
+        let soft = flesh.iter().map(|f| f.soft).fold(0.0, f32::max);
+        let slack = (0.015 + 3.0 * soft).min(0.07);
         let (mut near, mut cut) = (Vec::new(), Vec::new());
         for b in 0..blocks.element_product() {
             let at = uvec3(
@@ -131,7 +134,7 @@ impl Net {
             near.clear();
             cut.clear();
             if d.abs() < reach {
-                let close = |f: &&Flesh| f.distance(middle) < reach + f.soft + 0.07;
+                let close = |f: &&Flesh| f.distance(middle) < reach + f.soft + slack;
                 near.extend(flesh.iter().filter(close).copied());
                 cut.extend(hollows.iter().filter(close).copied());
             }
@@ -223,6 +226,12 @@ pub(crate) fn lie(way: Vec3, n: Vec3) -> Vec3 {
 }
 
 impl Plan {
+    /// How far a point of the standing animal is outside its skin, in metres;
+    /// below 0 it is inside. For what is laid on it: a saddle, a pack, a rope.
+    pub fn outside(&self, p: Vec3) -> f32 {
+        field(&self.flesh, p)
+    }
+
     /// Grow the animal. `cell` is the size of its smallest detail in metres:
     /// 0.005 for a close look, 0.02 for one across a meadow.
     pub fn grow(&self, cell: f32) -> Body {
@@ -243,6 +252,11 @@ impl Plan {
         };
         let (points, indices) = Net::sample(&self.flesh, &self.hollows, cell).skin();
         body.indices = indices;
+        // A camel keeps its water to itself.
+        let (moist, lip) = match self.name {
+            "dromedary" => (0.62, 0.62),
+            _ => (0.30, 1.0),
+        };
         for mut p in points {
             let mut n = Vec3::Y;
             let shape = |p: Vec3| carved(&self.flesh, &self.hollows, p);
@@ -254,10 +268,19 @@ impl Plan {
             // Bare, wet skin in the nostrils and between the lips.
             let deep = -field(&self.flesh, p);
             let bare = smooth(0.0006, 0.0025, deep);
-            let inner = vec3(0.075, 0.034, 0.030) * smooth(0.022, 0.002, deep);
+            let inner = vec3(0.016, 0.009, 0.009) * smooth(0.016, 0.001, deep);
             v.colour = v.colour.lerp(inner, bare);
-            v.hair *= 1.0 - bare;
-            v.rough += (0.36 - v.rough) * bare;
+            // Dark, moist skin along the lips and the rims of the nostrils.
+            let rim = |h: &Flesh| {
+                let wide = (h.ra * 2.4).clamp(0.0068, 0.0105) * lip;
+                smooth(wide, wide * 0.29, h.distance(p))
+            };
+            let wet = self.hollows.iter().map(rim).fold(bare, f32::max);
+            v.colour = v
+                .colour
+                .lerp(vec3(0.021, 0.017, 0.017), wet * (1.0 - bare) * 0.92);
+            v.hair *= 1.0 - wet;
+            v.rough += (moist - v.rough) * wet;
             body.vertices.push(v);
         }
         body.muscles = self.muscles();
@@ -274,6 +297,7 @@ impl Plan {
         for (i, lock) in self.locks.iter().enumerate() {
             self.lock(&mut body, lock, i as u64, fine);
         }
+        self.trim(&mut body, fine);
         for branch in &self.antlers {
             self.antler(&mut body, branch, fine);
         }
@@ -382,11 +406,13 @@ impl Plan {
         let k = self.skin.size;
         // A horse's is a tube for its first part.
         let shut = 0.40 * (self.ear[1] - 2.35);
+        // Broad ears are round at the tip.
+        let blunt = 0.62 - 1.7 * (self.ear[0] - 0.36).max(0.0);
         let place = |v: f32, u: f32, thick: f32| {
             let leaf = (std::f32::consts::PI * (0.13 + 0.87 * u.powf(0.85)))
                 .sin()
                 .max(0.0)
-                .powf(0.62);
+                .powf(blunt);
             let r = self.ear[0] * tall * leaf + 0.0012 * k;
             let a = v * (self.ear[1] + (1.15 - self.ear[1]) * ((u - shut) / (1.0 - shut)).max(0.0));
             let bend = open * (-0.012 * k * u * u);
@@ -561,7 +587,8 @@ impl Body {
         }
     }
 
-    fn scale(&mut self, k: f32) {
+    /// The same animal, bigger or smaller, as [`Plan::scale`] does it.
+    pub fn scale(&mut self, k: f32) {
         for v in &mut self.vertices {
             v.pos *= k;
             v.hair *= k;

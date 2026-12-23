@@ -2063,6 +2063,7 @@ impl World {
             .jobs
             .iter()
             .filter(|j| j.holder.is_none() && self.land.places[j.place as usize].town == town)
+            .filter(|j| self.firm(j.place).is_some_and(|f| f.hires(self.now)))
             .count();
         let looking = self.beings.iter().filter(|b| b.alive && b.town == town && matches!(b.soul, Soul::Person(i) if self.folk[i as usize].job.is_none() && self.folk[i as usize].can_work())).count();
         if open < 2 + looking / 3 {

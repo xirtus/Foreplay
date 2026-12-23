@@ -67,8 +67,8 @@ impl Default for Fighter {
 }
 
 /// The blow for a step of a chain. `n` counts moves, for variety; `far` is the
-/// way to the target in body sizes.
-fn choose(arms: Arms, id: MoveId, n: u32, far: Option<f32>) -> (Blow, f32) {
+/// way to the target in body sizes, `left` where the last cut went.
+fn choose(arms: Arms, id: MoveId, n: u32, far: Option<f32>, left: Option<bool>) -> (Blow, f32) {
     let pick = |v: &[(Blow, f32)]| v[(n.wrapping_mul(2_654_435_761) >> 16) as usize % v.len()];
     let cut = |angle: f32| Blow::Cut { angle };
     if arms != Arms::Fists {
@@ -76,8 +76,11 @@ fn choose(arms: Arms, id: MoveId, n: u32, far: Option<f32>) -> (Blow, f32) {
             MoveId::Light1 => pick(&[(cut(-45.0), 1.35), (cut(-30.0), 1.3), (cut(-65.0), 1.4)]),
             MoveId::Light2 => pick(&[(cut(-150.0), 1.3), (cut(180.0), 1.25), (cut(-130.0), 1.35)]),
             MoveId::Light3 => pick(&[(Blow::Thrust, 1.2), (cut(0.0), 1.2), (cut(35.0), 1.2)]),
+            // Someone further away is jumped at.
+            MoveId::Heavy1 if arms == Arms::Great && far.is_some_and(|d| d > reach(Blow::Leap, arms) - 0.15) => (Blow::Leap, 1.3),
             MoveId::Heavy1 => pick(&[(cut(-90.0), 1.45), (cut(-75.0), 1.4)]),
-            MoveId::Heavy2 => pick(&[(cut(-10.0), 1.15), (cut(150.0), 1.25), (cut(-90.0), 1.4)]),
+            // Round again the way the blade is going already.
+            MoveId::Heavy2 => (Blow::Spin { left: left.unwrap_or(n % 2 == 0) }, 1.2),
             MoveId::Riposte => (Blow::Thrust, 1.2),
         };
     }
@@ -92,6 +95,11 @@ fn choose(arms: Arms, id: MoveId, n: u32, far: Option<f32>) -> (Blow, f32) {
         MoveId::Heavy2 => pick(&[(Blow::RoundKick, 1.5), (Blow::SideKick, 1.1)]),
         MoveId::Riposte => (Blow::Uppercut { lead: false }, 1.5),
     }
+}
+
+/// An angle the short way round.
+fn turned(a: f32) -> f32 {
+    (a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
 }
 
 impl Fighter {
@@ -109,7 +117,7 @@ impl Fighter {
         self.feet.map(|f| {
             f.map(|(p, y)| {
                 let d = inv * (p - pos) / self.scale;
-                let turn = (y - yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+                let turn = turned(y - yaw);
                 Stand { ball: Vec3::new(d.x, 0.025, d.z).clamp_length_max(0.7), yaw: turn.to_degrees().clamp(-80.0, 80.0) }
             })
         })
@@ -122,18 +130,29 @@ impl Fighter {
             let d = Quat::from_rotation_y(-yaw) * (p - pos) / self.scale;
             Vec3::new(d.x, d.y, d.z - r / self.scale)
         });
-        let (blow, high) = choose(arms, id, self.serial, local.map(|d| d.z));
+        let (blow, high) = choose(arms, id, self.serial, local.map(|d| d.z), self.flow(arms).and_then(|c| c.play.goes_left()));
         let far = reach(blow, arms);
         // Without anyone there: a step and a blow at shoulder height or so.
-        let mut to = Target::at(far + 0.12, high);
+        let mut to = Target::at(far + if arms == Arms::Fists { 0.12 } else { 0.35 }, high);
         if let Some(d) = local {
             to.ahead = d.z.clamp(far - 0.2, far + if arms == Arms::Fists { 0.28 } else { 0.55 });
             to.left = d.x.clamp(-0.15, 0.15);
             // Aim higher or lower at someone who is, as far as the blow goes.
             to.height = (high + (d.y - 1.1).clamp(-0.3, 0.3)).clamp(high - 0.25, high + 0.12);
         }
-        let play = Move::new(blow, arms, to, self.left_leads, self.stands(pos, yaw));
+        let feet = self.stands(pos, yaw);
+        // The next cut of a chain comes out of the last one, not the guard.
+        let play = match self.flow(arms) {
+            Some(c) => Move::after(&c.play, c.time, blow, to, turned(yaw - c.yaw).to_degrees(), feet),
+            None => Move::new(blow, arms, to, self.left_leads, feet),
+        };
         self.begin(Doing::Attack, play, pos, yaw);
+    }
+
+    /// The cut that is still on its way through, if the next can follow it.
+    fn flow(&self, arms: Arms) -> Option<&Cue> {
+        let c = self.cue.as_ref()?;
+        (self.doing == Doing::Attack && arms != Arms::Fists && c.play.arms == arms && c.time >= c.play.through - 1e-3 && c.time < c.play.end).then_some(c)
     }
 
     pub fn dodge(&mut self, arms: Arms, pos: Vec3, yaw: f32, dir: Vec3, dist: f32) {
@@ -203,7 +222,7 @@ impl Fighter {
             // Stand ready; step round when the body has turned or drifted off
             // its feet.
             let off = self.cue.as_ref().map_or(f32::INFINITY, |c| {
-                let turn = (c.yaw - yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+                let turn = turned(c.yaw - yaw);
                 let at = c.pos + Quat::from_rotation_y(c.yaw) * c.play.place(c.time) * self.scale;
                 (at - pos).with_y(0.0).length() / 0.12 + turn.abs() / 0.4
             });

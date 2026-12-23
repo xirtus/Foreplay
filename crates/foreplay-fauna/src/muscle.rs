@@ -43,7 +43,7 @@ fn frame(line: &[(Vec3, Vec3)], u: f32) -> (Vec3, [Vec3; 3]) {
 
 /// A bone, seen from one side of the animal.
 #[derive(Clone, Copy)]
-enum On {
+pub(crate) enum On {
     Trunk(usize),
     Blade,
     Upper,
@@ -111,6 +111,9 @@ const MUSCLES: &[Line] = &[
     ("masseter", Neck, true, 0.034, 1.7, &[(Trunk(HEAD), 0.18, [0.75, -1.0, 0.0]), (Trunk(HEAD), 0.40, [1.0, -0.2, 0.0])]),
     ("temporalis", Neck, true, 0.018, 1.5, &[(Trunk(HEAD), 0.0, [0.6, 1.0, 0.0]), (Trunk(HEAD), 0.16, [1.0, 0.35, 0.0])]),
     ("levator of the upper lip", Neck, true, 0.011, 1.3, &[(Trunk(HEAD), 0.48, [1.0, 0.7, 0.0]), (Trunk(HEAD), 0.90, [0.5, 1.0, 0.0])]),
+    ("levator of nose and lip", Neck, true, 0.010, 2.2, &[(Trunk(HEAD), 0.36, [0.8, 1.0, 0.0]), (Trunk(HEAD), 0.62, [1.0, 0.55, 0.0]), (Trunk(HEAD), 0.86, [1.0, 0.10, 0.0])]),
+    ("zygomaticus", Neck, true, 0.009, 1.8, &[(Trunk(HEAD), 0.40, [1.0, -0.15, 0.0]), (Trunk(HEAD), 0.78, [1.0, -0.40, 0.0])]),
+    ("depressor of the lower lip", Neck, true, 0.009, 1.5, &[(Trunk(HEAD), 0.52, [0.7, -1.0, 0.0]), (Trunk(HEAD), 0.90, [0.7, -1.0, 0.0])]),
     ("buccinator", Neck, true, 0.014, 1.8, &[(Trunk(HEAD), 0.50, [1.0, -0.4, 0.0]), (Trunk(HEAD), 0.86, [1.0, -0.2, 0.0])]),
     ("longissimus dorsi", Back, false, 0.046, 1.6, &[(Trunk(PELVIS), 0.30, [0.45, 1.0, 0.0]), (Trunk(LOIN), 0.50, [0.45, 1.0, 0.0]), (Trunk(CHEST), 0.45, [0.4, 1.0, 0.0])]),
     ("external oblique", Back, false, 0.024, 6.0, &[(Trunk(CHEST), 0.30, [1.0, -0.5, 0.0]), (Trunk(LOIN), 0.50, [1.0, -0.4, 0.0]), (Trunk(LOIN), 0.02, [1.0, -0.4, 0.0])]),
@@ -211,6 +214,13 @@ impl Plan {
     pub fn muscles(&self) -> Vec<Muscle> {
         let mut all = Vec::new();
         for &(name, job, front, radius, wide, holds) in MUSCLES {
+            // Hunters bite with a temporal muscle that covers the skull.
+            let bite = match (self.paws, name) {
+                (Some(_), "temporalis") => 2.4,
+                (Some(_), "masseter") => 1.4,
+                _ => 1.0,
+            };
+            let radius = radius * bite;
             for side in 0..2 {
                 let leg = side + if front { 0 } else { 2 };
                 all.push(self.lay(name, job, leg, [radius * self.hip, wide], holds));
@@ -270,6 +280,27 @@ impl Plan {
                 (id, from + way * (from.distance(skin) - deep).min(far))
             })
             .collect();
+        Muscle::laid((name, job, leg), [radius, wide], &ends, flesh, self.hip, s)
+    }
+
+    /// The flesh that belongs to one bone.
+    pub(crate) fn on(&self, bone: usize) -> Vec<Flesh> {
+        let mine = self.flesh.iter().filter(|f| f.bone == bone);
+        mine.copied().collect()
+    }
+}
+
+impl Muscle {
+    /// A muscle along these holds, each a bone and a place, laid just under
+    /// the skin of `flesh`. `unit` is a hip height or as much; `s` is its side.
+    pub(crate) fn laid(
+        (name, job, leg): (&'static str, Job, usize),
+        [radius, wide]: [f32; 2],
+        ends: &[(usize, Vec3)],
+        flesh: &[Flesh],
+        unit: f32,
+        s: f32,
+    ) -> Self {
         let last = ends.len() - 1;
         let line: Vec<Node> = (0..NODES)
             .map(|i| {
@@ -287,7 +318,7 @@ impl Plan {
                 let deep = radius * (0.35 + 0.40 * swell(u));
                 for _ in 0..2 {
                     let gap = field(flesh, at) + deep;
-                    at -= out * gap.clamp(-0.05 * self.hip, 0.05 * self.hip);
+                    at -= out * gap.clamp(-0.05 * unit, 0.05 * unit);
                     out = slope(flesh, at).normalize_or(out);
                 }
                 Node {
@@ -300,7 +331,7 @@ impl Plan {
             })
             .collect();
         let length = line.windows(2).map(|w| w[0].at.distance(w[1].at)).sum();
-        let mut muscle = Muscle {
+        let mut muscle = Self {
             name,
             job,
             leg,
@@ -322,7 +353,7 @@ impl Plan {
                 let (y, x) = (i as f32 / ROUND as f32 * TAU).sin_cos();
                 // It lies along the inside of the skin, however that curves.
                 let mut p = c + axes[2] * x * half;
-                let deep = 0.004 * self.hip + thick * 0.5 * (1.0 - y);
+                let deep = 0.004 * unit + thick * 0.5 * (1.0 - y);
                 for _ in 0..3 {
                     let n = slope(flesh, p);
                     p -= n * (field(flesh, p) + deep) / n.length_squared().max(0.25);
@@ -337,14 +368,6 @@ impl Plan {
         muscle
     }
 
-    /// The flesh that belongs to one bone.
-    pub(crate) fn on(&self, bone: usize) -> Vec<Flesh> {
-        let mine = self.flesh.iter().filter(|f| f.bone == bone);
-        mine.copied().collect()
-    }
-}
-
-impl Muscle {
     pub(crate) fn scale(&mut self, k: f32) {
         for n in &mut self.line {
             n.at *= k;
