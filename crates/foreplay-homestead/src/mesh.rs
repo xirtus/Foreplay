@@ -58,6 +58,73 @@ pub struct Stain {
     pub long: f32,
 }
 
+/// Lettering painted straight on a wall: it colours the bricks and the joints it falls on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mural {
+    pub origin: Vec3,
+    pub along: Vec3,
+    /// Outlines, outer ones counter-clockwise, X along the wall and Y up.
+    pub loops: Vec<Vec<P>>,
+    /// Lower left and upper right corner of all of it.
+    pub reach: [P; 2],
+    pub color: [f32; 3],
+    /// 0 fresh, 1 gone.
+    pub worn: f32,
+}
+
+impl Mural {
+    #[must_use]
+    pub fn new(origin: Vec3, along: Vec3, loops: Vec<Vec<P>>, color: [f32; 3], worn: f32) -> Self {
+        let reach = loops
+            .iter()
+            .flatten()
+            .fold([[f32::MAX; 2], [f32::MIN; 2]], |r, q| {
+                [
+                    [r[0][0].min(q[0]), r[0][1].min(q[1])],
+                    [r[1][0].max(q[0]), r[1][1].max(q[1])],
+                ]
+            });
+        Self {
+            origin,
+            along,
+            loops,
+            reach,
+            color,
+            worn,
+        }
+    }
+
+    /// Whether paint lies at `p` on a face that looks towards `n`.
+    #[must_use]
+    pub fn covers(&self, p: Vec3, n: Vec3) -> bool {
+        let out = self.along.cross(Vec3::Z);
+        let d = p - self.origin;
+        let (u, v) = (d.dot(self.along), d.z);
+        let [lo, hi] = self.reach;
+        if d.dot(out).abs() > 0.06
+            || n.dot(out) < 0.2
+            || u < lo[0]
+            || u > hi[0]
+            || v < lo[1]
+            || v > hi[1]
+        {
+            return false;
+        }
+        let mut inside = false;
+        for l in &self.loops {
+            let mut a = l[l.len() - 1];
+            for &b in l {
+                if (a[1] > v) != (b[1] > v) && u < a[0] + (v - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
+                {
+                    inside = !inside;
+                }
+                a = b;
+            }
+        }
+        inside
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct HouseMesh {
     pub positions: Vec<Vec3>,
@@ -69,9 +136,12 @@ pub struct HouseMesh {
     pub piece_of: Vec<u32>,
     pub pieces: Vec<Piece>,
     pub stains: Vec<Stain>,
+    pub murals: Vec<Mural>,
     pub plants: Vec<PlantSpot>,
     /// How worn the finishes are, 0 to 1.
     pub age: f32,
+    /// How uneven the bricklayer worked: 0 like a machine, 1 like a street front of 1890.
+    pub by_hand: f32,
 }
 
 impl HouseMesh {
@@ -109,6 +179,7 @@ impl HouseMesh {
         let mut out = Self {
             pieces: self.pieces.clone(),
             stains: self.stains.clone(),
+            murals: self.murals.clone(),
             plants: self.plants.clone(),
             age: self.age,
             ..Self::default()
@@ -292,6 +363,7 @@ impl HouseMesh {
         self.piece_of.extend(other.piece_of.iter().map(|i| i + p));
         self.pieces.extend(&other.pieces);
         self.stains.extend(&other.stains);
+        self.murals.extend(other.murals.iter().cloned());
         self.plants.extend(&other.plants);
     }
 
@@ -455,6 +527,16 @@ impl<'a> Pen<'a> {
     pub fn tri(&mut self, piece: u32, t: [u32; 3]) {
         let p = t.map(|i| self.mesh.positions[i as usize]);
         if (p[1] - p[0]).cross(p[2] - p[0]).length_squared() > 1e-16 {
+            self.mesh.triangles.push(t);
+            self.mesh.piece_of.push(piece);
+        }
+    }
+
+    /// A triangle of a shape that is closed already: hair-thin ones along its
+    /// cuts are part of what closes it, so they stay.
+    pub fn tri_of_solid(&mut self, piece: u32, t: [u32; 3]) {
+        let p = t.map(|i| self.mesh.positions[i as usize]);
+        if p[0] != p[1] && p[1] != p[2] && p[2] != p[0] {
             self.mesh.triangles.push(t);
             self.mesh.piece_of.push(piece);
         }
