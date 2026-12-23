@@ -4,7 +4,7 @@
 
 //! What lies and grows on a road, as real meshes for Tessera scatter: stones that broke out of
 //! it, grass on the verge and in the cracks, fallen leaves and twigs, a tyre.
-use crate::land::Land;
+use crate::land::{Land, Tread};
 use crate::road::{Class, LENGTH, REACH, Road};
 use foreplay_lattice::util::{Rng, V3, clamp, fbm2, lerp, smooth, v3};
 use foreplay_quarry::{Lithology, StoneSpec, quarry};
@@ -588,7 +588,12 @@ pub fn scatter_land(land: &Land, things: &Things, eye: [f32; 2], look: [f32; 2],
         // shorter where it is trodden, stony or steep
         let tall = l.tall * p.green * (0.30 + 0.85 * clump) * (0.5 + 0.7 * tall);
         let w = tall.max(0.10) * (0.9 + 0.055 * out);
-        let mut i = place(pick(&things.grass, g.f()), g.u(), v3(x, land.height(x, z) - 0.015, z), turn * TAU, g.f() * TAU, 0.15 * g.f(), v3(w, tall * (1.0 + 0.006 * out), w));
+        // on a path it is short and pressed over the way the traffic goes
+        let trod = p.trod.max(p.packed);
+        let (w, tall) = (w * lerp(1.0, 0.7, trod), tall * lerp(1.0, 0.45, trod));
+        let lean = if trod > 0.05 { land.heading(x, z) + 0.9 * g.s() + if g.f() < 0.4 { PI } else { 0.0 } } else { g.f() * TAU };
+        let tip = lerp(0.15, 1.15, smooth(0.0, 0.4, trod)) * g.f().sqrt();
+        let mut i = place(pick(&things.grass, g.f()), g.u(), v3(x, land.height(x, z) - 0.015, z), turn * TAU, lean, tip, v3(w, tall * (1.0 + 0.006 * out), w));
         i.a = clamp(0.46 + 0.9 * fbm2(x * 0.35, z * 0.35 + 5.0, 3) + 0.2 * dry, 0.0, 1.0);
         thin.push(i);
     }
@@ -602,7 +607,8 @@ pub fn scatter_land(land: &Land, things: &Things, eye: [f32; 2], look: [f32; 2],
             continue;
         }
         let r = 0.006 + 0.075 * big.powi(9);
-        if p.u.abs() < l.span[1] && r > 0.012 {
+        let swept = p.tread == Tread::Bike && p.trod > 0.3 && p.across.abs() < 0.7 * p.half;
+        if (p.u.abs() < l.span[1] || swept) && r > 0.012 {
             continue;
         }
         let [fx, fz] = land.slope(x, z);

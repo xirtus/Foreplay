@@ -44,6 +44,7 @@ impl Scene {
         eprintln!("[scene] vegetation {:?}", t.elapsed());
         // high-detail escarpment rock over the stretched heightfield cliff band
         content.opaque.append(&layout.cliff.mesh(&layout), bevy_math::Mat4::IDENTITY);
+        content.opaque.append(&crate::ledge::mesh(&layout.shelves), bevy_math::Mat4::IDENTITY);
         // tiered boulder cascade under the falls
         content.opaque.append(&layout.cascade.mesh, bevy_math::Mat4::IDENTITY);
         // the limestone cave in the hillside

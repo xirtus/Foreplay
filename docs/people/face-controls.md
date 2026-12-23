@@ -31,6 +31,26 @@ and the words for its two ends, `handles()` every point.
 Try them: `persona_face_portrait OUT.ppm --pssp FILE --cast Elowen --control
 brow_up=1 --build estrogen=0.5,testosterone=0.5,age=40,body_fat=0.3,muscle=1.5`.
 
+## Face Studio
+
+`cargo run --release -p foreplay-face-studio` opens a window to do all of this with
+the mouse. It is also in Persona Studio, on the Face tab.
+
+![Face Studio](face-studio.jpg)
+
+- Drag a point to move that part of the face. Hold Shift to pull it out or push it
+  in. Alt-click pins a point, double-click lets it go.
+- Drag beside the face to turn the head, scroll to zoom.
+- *Both sides together* off moves one side alone.
+- Pick an expression to see the face move by its own muscles.
+- Undo and redo with the buttons or Ctrl/Cmd+Z and Shift+Z.
+- Save writes a small text file; `face-studio FILE` or Open brings it back.
+
+It draws a quick picture while something moves and a finished one when it rests.
+`foreplay_persona::face_studio` is the same without a window, for other tools:
+`FaceDraft` is what is edited, `StudioWorker` draws it on its own thread, and
+`Picture::drag` turns a mouse move into a move of a face point.
+
 ## Placement controls
 
 The 116 shape sliders of `face_sculpt` work here too, by the same names.
