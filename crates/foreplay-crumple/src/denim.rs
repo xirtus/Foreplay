@@ -142,7 +142,7 @@ fn cut() -> Cut {
             rails: 0.420, track: [1.516, 1.504], tyre: TYRE, kg: 1.08, brow: 0.735, bumpers: [[0.105, 0.420, 0.480], [5.230, 0.440, 0.610]],
         },
         cell: 0.0095, wide: 1.0, arch, low, nose: front, hood, scuttle, door, sill, roof, deck: shelf, boot, tail: stern, screen, rear, glass, quarter,
-        vent: Some([[2.095, 0.970], [2.165, 1.274]]), over: Finish::Second, bright: true,
+        vent: Some([[2.095, 0.970], [2.165, 1.274]]), over: Finish::Second, cloth: (mild, 0.9), bright: true,
     }
 }
 

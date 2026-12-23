@@ -641,7 +641,15 @@ pub(crate) fn silencer(a: Vec3, z: Vec3, wide: f32, tall: f32) -> Mesh {
 /// A pipe one can look into.
 pub(crate) fn tip(l: &[Vec3], r: f32) -> Mesh {
     let l = path(l, 0.012);
-    Mesh::tube(&l, r, 30).with(&Mesh::tube(&l[l.len() / 2..], r * 0.90, 30).flipped())
+    let n = l.len();
+    let open = |l: &[Vec3], r: f32, lids: usize| {
+        let mut m = Mesh::tube(l, r, 30);
+        // the lids come last, that of the far end behind that of the near one
+        m.tris.truncate(m.tris.len() - 28 * lids);
+        m
+    };
+    let lip = turned(l[n - 1], l[n - 1] - l[n - 2], &[[0.0, r], [r * 0.06, r * 0.97], [r * 0.06, r * 0.92], [0.0, r * 0.90]], 30);
+    open(&l, r, 1).with(&open(&l[n / 8..], r * 0.90, 2).flipped()).with(&lip)
 }
 
 /// A closed ring of points along a cut edge, for a bright or black line.
@@ -680,7 +688,7 @@ pub fn opened(car: &str, parts: &[Piece]) -> Vec<Option<(Vec3, Quat)>> {
             // on the backbone of the roof, up like wings
             "damask" => (Vec3::new(0.215 * s, 1.118, 0.0), Quat::from_axis_angle(Vec3::NEG_Z, -s * 1.42)),
             // forward, up and out, on one strut
-            "charmeuse" => (Vec3::new(0.80 * s, 0.52, fore - 0.02), Quat::from_axis_angle(Vec3::new(-0.93, 0.30 * s, 0.22 * s).normalize(), 1.18)),
+            "charmeuse" => (Vec3::new(0.80 * s, 0.52, fore - 0.02), Quat::from_axis_angle(Vec3::new(0.93, -0.30 * s, -0.22 * s).normalize(), 1.18)),
             _ => (Vec3::new((wide - 0.045) * s, 0.0, fore - 0.012), Quat::from_rotation_y(-s * 1.10)),
         })
     }).collect()

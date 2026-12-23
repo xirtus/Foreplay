@@ -169,10 +169,10 @@ impl Mid {
             ("front lower rail ~", "scuttle lower beam", 0.07, 43.0), ("front upper rail ~", "scuttle leg ~", 0.07, 36.0), ("scuttle leg ~", "scuttle lower beam", 0.06, 29.0), ("scuttle leg ~", "scuttle upper beam", 0.12, 29.0),
             ("scuttle lower beam", "main rail ~", 0.09, 47.0), ("hinge post ~", "main rail ~", 0.09, 36.0), ("hinge post ~", "sill rail ~", 0.08, 25.0), ("hinge post ~", "scuttle upper beam", 0.10, 36.0),
             ("floor cross beam 1", "main rail ~", 0.10, 25.0), ("floor cross beam 2", "main rail ~", 0.10, 25.0), ("tunnel rail ~", "scuttle lower beam", 0.07, 22.0), ("tunnel rail ~", "rear bulkhead lower beam", 0.07, 22.0), ("tunnel rail ~", "floor cross beam 1", 0.04, 18.0), ("tunnel rail ~", "floor cross beam 2", 0.04, 18.0),
-            ("rear bulkhead lower beam", "main rail ~", 0.09, 47.0), ("lock post ~", "main rail ~", 0.09, 36.0), ("lock post ~", "sill rail ~", 0.08, 25.0), ("lock post ~", "rear bulkhead upper beam", 0.12, 32.0), ("hoop frame", "lock post ~", 0.15, 32.0), ("hoop frame", "rear bulkhead upper beam", 0.14, 29.0),
+            ("rear bulkhead lower beam", "main rail ~", 0.09, 47.0), ("lock post ~", "main rail ~", 0.09, 36.0), ("lock post ~", "sill rail ~", 0.08, 25.0), ("lock post ~", "rear bulkhead upper beam", 0.12, 32.0), ("hoop frame", "lock post ~", 0.23, 32.0), ("hoop frame", "rear bulkhead upper beam", 0.14, 29.0),
             ("rear lower rail ~", "rear bulkhead lower beam", 0.07, 43.0), ("rear upper rail ~", "rear bulkhead upper beam", 0.09, 36.0), ("rear brace ~", "rear lower rail ~", 0.06, 25.0), ("rear brace ~", "rear upper rail ~", 0.06, 25.0),
             ("tail crossmember", "rear upper rail ~", 0.09, 25.0), ("tail upright ~", "rear lower rail ~", 0.06, 22.0), ("tail upright ~", "rear upper rail ~", 0.06, 22.0), ("engine cradle front", "rear lower rail ~", 0.06, 32.0), ("engine cradle rear", "rear lower rail ~", 0.07, 32.0),
-            ("screen pillar ~", "hinge post ~", 0.07, 29.0),
+            ("screen pillar ~", "hinge post ~", 0.12, 29.0),
         ] {
             b.weld(x, y, reach, 0.020, kn * s);
         }
