@@ -154,6 +154,38 @@ Observed:
   cleanly if no adapter; on this Apple M5 it passed in 2.1 s.
 * No self-intersection, NaN or blow-up observed; bounded movement only.
 
+## Visible-skin coupling: `foreplay-people` external pelvic layer
+
+Opt-in path (defaults unchanged — `Person` still owns its ordinary anatomy
+unless the caller replaces it):
+
+1. `let (asset, summary) = with_pelvic_system(&person.anatomy, PelvicSex::Female)?;`
+   then `person.anatomy = asset;`
+2. `let mut genny = GennyCharacter::with_config(&device, person.anatomy.clone(), &GennyConfig::pelvic())?;`
+   `genny.settle(&device, &queue, 1.0)?;`
+3. `let layer = person.pelvic.place(&person.rest_skin()).0;` (visible
+   `PelvicAnatomy` layer) and `let emb = genny.embed_mesh(&layer, 0.05);`
+4. per frame/after stepping:
+   `let cage = genny.read_cage(&device, &queue)?;`
+   `let corr = genny.correction_for(&genny.cage_correction(&cage), &emb);`
+   `let visible: Vec<[f32;3]> = layer.iter().zip(&corr).map(|(p,c)| [p[0]+c[0], p[1]+c[1], p[2]+c[2]]).collect();`
+
+`embed_mesh` is the existing closest-tet embedding; `correction_for` carries
+the solved tet correction (barycentric blend, `strength` fade over 0.05 m).
+Because the enclosing `with_pelvic_system` tet cage is the same asset the
+character solves, the external layer follows the pelvic tissue.
+
+**GPU gate** `crates/foreplay-render/tests/pelvic_skin_coupling_gate.rs`
+(Apple M5, 60×1/60 s, canal-wall group + perineal groups at 1.0, `GennyConfig::pelvic()`):
+
+* external layer 19,481 vertices; **11,507 embed into the new pelvic tets**;
+* displacement after activation: **max 8.04 mm, mean 1.955 mm**;
+* introitus band (fixed 1,210 vertices around `point y_pubis − 0.0205 h`):
+  mean |x| aperture **8.19 → 7.53 mm** (ratio **0.9189**, −8.1 %); median
+  displacement 1.86 mm, max 7.75 mm; 916 of 1,210 band vertices embedded in
+  new tets. (Raw max−min x-span is outlier-sensitive and was not used.)
+* raw x-span is printed for transparency: 0.03218 → 0.03319 m.
+
 ## Gates
 
 | gate | result |
@@ -166,8 +198,10 @@ Observed:
 | skin binds to appended tets (unit barycentric, validate) | pass |
 | GPU: activation reaches new groups, bounded, finite | pass (see probe) |
 | GPU: activation contracts the lumen ring ≥5 % | **pass** — 21.25 % max at 60 frames (`pelvic_opening_gate` test) |
+| GPU: foreplay-people external pelvic layer follows solved tets | **pass** — 19,481 verts; 11,507 in new tets; max 8.04 mm, mean 1.955 mm; introitus mean |x| −8.1 % (`pelvic_skin_coupling_gate` test) |
+| default behavior unchanged (opt-in coupling) | pass — no default asset/API changes; `person.anatomy` replaced only when the caller does it |
 | distinct canonical muscle lofts, erectile bodies | **not implemented** (control-group names + male shaft tet chain exist; no canonical MuscleGroup lofts / attachments) |
-| external skin fusion with `foreplay-people` vulva / penis | **not implemented** |
+| external skin fusion with the fixed foreplay-people vulva/penis (mesh-level topology cut, introitus continuity) | **not implemented** — coupling is by per-vertex tet correction only (this pass) |
 | performance | not benchmarked yet; GPU probe run ≈ seconds, asset validation build 0.15 s in debug test |
 
 ## Tests run
@@ -190,9 +224,12 @@ CARGO_TARGET_DIR=/tmp/genny-anatomy-detail-target cargo run --release -p forepla
 3. Fuse the open lumen with the external layer (introitus continuity), add
    the external anus ring, urethral meatus at the glans, and the female
    clitoral/vestibular erectile bodies.
-4. Bind `foreplay-people` skin vertices near the opening into the new tets
-   (via the existing `GennyCharacter::embed_mesh` path) and measure the
-   visible skin response, not only the anatomy hull's inner wall.
+4. (done this pass) embed the foreplay-people external `PelvicAnatomy`
+   layer through `GennyCharacter::embed_mesh` and gate the displacement /
+   introitus aperture (`pelvic_skin_coupling_gate`). Still not done:
+   mesh-level topology fusion (cutting an actual introitus hole in the
+   external layer) and embedding the full `Person::mesh` (only the external
+   `PelvicAnatomy` layer is embedded here).
 5. Measure performance and add a GPU test/receipt.
 
 ## Clean-room / license

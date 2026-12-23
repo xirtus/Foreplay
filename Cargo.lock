@@ -2228,6 +2228,7 @@ dependencies = [
  "foreplay-anatomy",
  "foreplay-core",
  "foreplay-ir",
+ "foreplay-people",
  "foreplay-persona",
  "foreplay-platform",
  "image",
