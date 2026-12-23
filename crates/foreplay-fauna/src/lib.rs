@@ -46,6 +46,7 @@ mod lids;
 mod lynx;
 mod marine;
 mod monarch_wing;
+mod morpho_wing;
 mod mouse;
 mod muscle;
 mod organs;
