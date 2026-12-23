@@ -144,14 +144,23 @@ const ANAL_REF_HEIGHT: f32 = 1.663_43;
 const ANAL_REF_Z_PUBIS: f32 = 0.071_676_52;
 
 /// Corrected **external** anus centre (rest space): the corrected reference
-/// arc point the perineum bed carries (`PerineumBed::anus_center`), NOT the
-/// legacy `an0 = y_pubis - 0.055 h, z_pubis - 0.030 h` tet anchor (which is
-/// +104.13 mm y / -27.77 mm z away). Pass 4 exposes this single source for
-/// the pending tet contract move of `an0`, the re-aimed `an1` and the four
-/// anus quadrant pull groups; the tet tube itself is unchanged this pass.
+/// arc point the perineum bed carries (`PerineumBed::anus_center`). Pass 5:
+/// this is now the tet anal canal's first ring centre (`an0`), the anchor the
+/// deep ring (`an1`) is re-aimed from and the centre the four anus quadrant
+/// pull groups follow. It replaces the legacy `an0 = y_pubis - 0.055 h,
+/// z_pubis - 0.030 h` anchor (+104.13 mm y / -27.77 mm z away).
 pub fn anal_intro_center(h: f32, y_pubis: f32, z_pubis: f32) -> [f32; 3] {
     let s = h / ANAL_REF_HEIGHT;
     [0.0, y_pubis + 0.0076 * h, z_pubis + (-0.006 - ANAL_REF_Z_PUBIS) * s]
+}
+
+/// Deep end of the anal canal (`an1`), re-aimed from the corrected external
+/// anus along the same inward/up canal axis the legacy tube used
+/// (`+0.035 h` y into the body, `+0.020 h` z forward). The four
+/// `pelvic_anus_quadrant_*` pull groups use the first 30 % of this axis.
+pub fn anal_canal_deep(h: f32, y_pubis: f32, z_pubis: f32) -> [f32; 3] {
+    let c = anal_intro_center(h, y_pubis, z_pubis);
+    [c[0], c[1] + 0.035 * h, c[2] + 0.020 * h]
 }
 
 /// One inner-wall ring of the female canal, exactly as the tet tube's inner
@@ -644,9 +653,12 @@ pub fn with_pelvic_system(
     );
 
     // Anal canal (both sexes): a short posterior hollow tube with an open
-    // rim at the perineal skin; no external anus mesh yet.
-    let an0 = [0.0, y0 - 0.055 * h, z0 - 0.030 * h];
-    let an1 = [0.0, y0 - 0.020 * h, z0 - 0.010 * h];
+    // rim at the perineal skin (the external anus funnel of the perineum
+    // bed). Pass 5: the intro ring is the corrected external anus and the
+    // deep ring is re-aimed from it along the inward/up canal axis, so the
+    // funnel sits on the canal instead of on a closed 5 mm blind pit.
+    let an0 = anal_intro_center(h, y0, z0);
+    let an1 = anal_canal_deep(h, y0, z0);
     b.tube(
         an0,
         an1,

@@ -1355,56 +1355,30 @@ fn built_mesh_layer_keeps_area_under_walk_and_run() {
 #[test]
 fn built_mesh_has_no_external_anus_or_perineum_feature() {
     let g = baseline();
-    let mut p = Person::new(&recipe()).unwrap();
-    let (asset, _) = foreplay_anatomy::pelvic_system::with_pelvic_system(
-        &p.anatomy,
-        foreplay_anatomy::pelvic_system::PelvicSex::Female,
-    )
-    .unwrap();
-    let group =
-        foreplay_anatomy::pelvic_system::pelvic_group_named(&asset, "pelvic_anal_canal_wall")
-            .expect("anal canal tet group");
-    let tets = asset.tetrahedra();
-    let groups = asset.tet_groups();
-    let pos = asset.tet_positions();
-    let mut vids: Vec<u32> = (0..tets.len())
-        .filter(|&i| groups[i] == group)
-        .flat_map(|i| tets[i].iter().copied())
-        .collect();
-    vids.sort_unstable();
-    vids.dedup();
-    // The anal canal's tet group is the anatomy-derived record of where an
-    // external anus would be. Its centroid is used; the layer must not reach
-    // it (the group includes both the exterior and interior rings).
-    let mut c = [0.0f32; 3];
-    for &v in &vids {
-        for k in 0..3 {
-            c[k] += pos[v as usize][k] / vids.len() as f32;
-        }
-    }
+    // Pass 5: the tet anal canal intro is now the corrected external anus
+    // (`anal_intro_center`), the same point as `PerineumBed::anus_center`.
+    // The old gate took the centroid of the displaced tet group as "where the
+    // anus would be" and compared layer vertices in XY only; with the correct
+    // anchor the centroid is up inside the anterior pelvis and the XY disc
+    // sees the front layer at the same height. The visible vulva layer must
+    // still not carry the external anus — that belongs to the perineum bed —
+    // so test 3D distance from the corrected external anus instead.
+    let c = foreplay_anatomy::pelvic_system::anal_intro_center(g.h, g.y_pubis, g.z_pubis);
     let mut nearest = f32::MAX;
     let mut within = 0usize;
-    let mut below_intro = 0usize;
-    let y_intro = g.y_pubis + foreplay_anatomy::pelvic_system::FEMALE_CANAL_INTRO_OFFSET_Y * g.h;
     for q in &g.layer_pos {
-        let dxy = ((q[0] - c[0]).powi(2) + (q[1] - c[1]).powi(2)).sqrt();
-        nearest = nearest.min(dxy);
-        if dxy < 0.0065 * g.h {
+        let d = ((q[0] - c[0]).powi(2) + (q[1] - c[1]).powi(2) + (q[2] - c[2]).powi(2)).sqrt();
+        nearest = nearest.min(d);
+        if d < 0.0065 * g.h {
             within += 1;
-        }
-        if q[1] < y_intro - 0.004 * g.h {
-            below_intro += 1;
         }
     }
     eprintln!(
-        "external anus: anal-rim centroid y {:.5} (h {:.4} below pubis); nearest layer vertex {:.2} mm away (xy); layer verts within the 6.5 mm anal disc: {within}; layer verts >4 mm below introitus centre: {below_intro}",
-        c[1],
-        (g.y_pubis - c[1]) / g.h,
-        nearest * 1000.0
+        "external anus: corrected centre y {:.5} z {:.5}; nearest vulva-layer vertex {:.2} mm away (3D); layer verts within the 6.5 mm anal disc: {within}",
+        c[1], c[2], nearest * 1000.0
     );
-    // What we can prove: the visible genital layer does not extend to the
-    // anatomically derived anal rim. (The body skin is a plain cleft; no
-    // external anus or perineum patch exists — handoff §"still missing" #2.)
+    // What we can prove: the visible vulva genital layer does not extend to
+    // the external anus; the perineum bed is the patch that carries it.
     assert!(within == 0, "{within} layer vertices in the anal region");
     assert!(
         nearest > 0.008 * g.h,
@@ -1452,8 +1426,9 @@ fn built_mesh_has_no_external_anus_or_perineum_feature() {
     );
     assert!(tmin < -0.0034, "layer does not even reach the fourchette");
     assert!(
-        ymin > c[1] + 0.03,
-        "layer is within 30 mm of the anal centroid"
+        c[1] - ymin > 0.015,
+        "layer bottom is only {:.2} mm below the corrected external anus",
+        (c[1] - ymin) * 1000.0
     );
 }
 
@@ -2083,4 +2058,3 @@ fn pending_external_anus_and_perineum_exist() {
         "no external anus geometry exists (needs a group, loop and pucker)"
     );
 }
-

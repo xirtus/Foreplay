@@ -511,3 +511,172 @@ fn perineum_bed_has_no_rest_seam_crossings_with_kept_body() {
     assert_eq!(crossings, 0, "perineum bed crosses the kept body in {crossings} rest triangle pairs");
     assert!(contacts > 0, "expected welded boundary contact, got {contacts}");
 }
+
+/// Pass 5: the tet anal canal intro is the corrected external anus
+/// (`anal_intro_center` == `PerineumBed::anus_center`), its deep ring is
+/// re-aimed from there and the quadrant sleeve starts on the same anchor.
+/// The funnel floor sits inside the canal's open intro lumen, so the funnel
+/// is no longer a blind pit in unrelated tissue.
+#[test]
+fn perineum_funnel_is_aligned_to_the_tet_anal_canal() {
+    use foreplay_anatomy::pelvic_system::{self, PelvicSex, with_pelvic_system};
+    let p = Person::new(&recipe()).unwrap();
+    let b = p.perineum_bed.as_ref().unwrap();
+    let h = p.rest_height();
+    let [py, pz] = p.pelvic.pubic_landmark();
+    let c = b.anus_center();
+    let helper = pelvic_system::anal_intro_center(h, py, pz);
+    assert!(
+        dist(c, helper) < 1e-6,
+        "perineum anus_center {:?} != anal_intro_center {:?}",
+        c,
+        helper
+    );
+    let deep = pelvic_system::anal_canal_deep(h, py, pz);
+    let axis = [deep[0] - c[0], deep[1] - c[1], deep[2] - c[2]];
+    let axis_len = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+    assert!(axis[1] > 0.0 && axis[2] > 0.0, "canal does not re-aim inward/up: {axis:?}");
+    assert!(
+        (axis_len - (0.035f32 * h).hypot(0.020 * h)).abs() < 1e-5,
+        "re-aimed canal length changed: {axis_len}"
+    );
+
+    let (asset, _) = with_pelvic_system(&p.anatomy, PelvicSex::Female).unwrap();
+    let group = pelvic_system::pelvic_group_named(&asset, "pelvic_anal_canal_wall")
+        .expect("anal canal tet group");
+    let tets = asset.tetrahedra();
+    let groups = asset.tet_groups();
+    let pos = asset.tet_positions();
+    let group_vids = |g: u32| -> Vec<u32> {
+        let mut v: Vec<u32> = (0..tets.len())
+            .filter(|&i| groups[i] == g)
+            .flat_map(|i| tets[i].iter().copied())
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    };
+    let vids = group_vids(group);
+    assert_eq!(vids.len(), 64, "anal canal cage vertex count changed");
+    let mut by_c = vids.clone();
+    by_c.sort_by(|&a, &b| {
+        dist([pos[a as usize][0], pos[a as usize][1], pos[a as usize][2]], c)
+            .partial_cmp(&dist(
+                [pos[b as usize][0], pos[b as usize][1], pos[b as usize][2]],
+                c,
+            ))
+            .unwrap()
+    });
+    let ring0 = &by_c[..8];
+    let mut c0 = [0.0f32; 3];
+    for &v in ring0 {
+        for k in 0..3 {
+            c0[k] += pos[v as usize][k] / 8.0;
+        }
+    }
+    // The anatomy slice computes its own height/pubic point from the asset
+    // (dna.stature_m and the pubis bone tails) which differ from
+    // `Person::rest_height()` / `pelvic.pubic_landmark()` by a small scale
+    // gap (measured 1.2 % on the intro radius; the same tiny scale gap the
+    // old anchor had). Gate sub-millimetre alignment and within 5 % radii.
+    let ring_off = dist(c0, c);
+    eprintln!("tet anal intro ring centre offset from external anus: {:.3} mm", ring_off * 1000.0);
+    assert!(ring_off < 1e-3, "tet anal intro ring centre {:?} != external anus {:?}", c0, c);
+    let r = 0.0065 * h;
+    for &v in ring0 {
+        let q = [pos[v as usize][0], pos[v as usize][1], pos[v as usize][2]];
+        assert!(
+            (dist(q, c) - r).abs() < 0.05 * r,
+            "intro ring radius {} != {r}",
+            dist(q, c)
+        );
+    }
+    // Deep ring: the 8 vertices nearest the re-aimed deep anchor.
+    let mut by_deep = vids.clone();
+    by_deep.sort_by(|&a, &b| {
+        dist([pos[a as usize][0], pos[a as usize][1], pos[a as usize][2]], deep)
+            .partial_cmp(&dist(
+                [pos[b as usize][0], pos[b as usize][1], pos[b as usize][2]],
+                deep,
+            ))
+            .unwrap()
+    });
+    let mut cd = [0.0f32; 3];
+    for &v in &by_deep[..8] {
+        for k in 0..3 {
+            cd[k] += pos[v as usize][k] / 8.0;
+        }
+    }
+    let deep_off = dist(cd, deep);
+    eprintln!("tet anal deep ring centre offset from anal_canal_deep: {:.3} mm", deep_off * 1000.0);
+    assert!(deep_off < 2e-3, "re-aimed deep ring centre {:?} != {:?}", cd, deep);
+    for &v in &by_deep[..8] {
+        let q = [pos[v as usize][0], pos[v as usize][1], pos[v as usize][2]];
+        assert!(
+            (dist(q, deep) - 0.0075 * h).abs() < 0.05 * 0.0075 * h,
+            "deep ring radius changed: {} vs {}",
+            dist(q, deep),
+            0.0075 * h
+        );
+    }
+
+    // The four quadrant pull groups' sleeve starts on the same anchor.
+    for name in [
+        "pelvic_anus_quadrant_ant",
+        "pelvic_anus_quadrant_right",
+        "pelvic_anus_quadrant_post",
+        "pelvic_anus_quadrant_left",
+    ] {
+        let g = pelvic_system::pelvic_group_named(&asset, name).expect("quadrant group");
+        let qv = group_vids(g);
+        let nearest = qv
+            .iter()
+            .map(|&v| {
+                dist(
+                    [pos[v as usize][0], pos[v as usize][1], pos[v as usize][2]],
+                    c,
+                )
+            })
+            .fold(f32::MAX, f32::min);
+        assert!(
+            (nearest - 0.0115 * h).abs() < 0.05 * 0.0115 * h,
+            "{name}: sleeve does not start on the corrected anus ({nearest})"
+        );
+    }
+
+    // The funnel floor (the deepest perineum vertex near the anus axis) lies
+    // inside the open intro circle of the tet canal, in front of its deep ring.
+    let mut floor = [0.0f32; 3];
+    let mut best = f32::MAX;
+    for &q in &b.rest_positions {
+        let dx = q[0] - c[0];
+        let dz = q[2] - c[2];
+        let r = (dx * dx + dz * dz).sqrt();
+        if r < 1.4e-3 && q[1] > floor[1] {
+            // among the pore-floor vertices take the deepest (largest +y).
+            floor = q;
+            best = r;
+        }
+    }
+    let _ = best;
+    assert!(floor[1] > c[1] + 0.002, "no pore floor above the anus plane");
+    let vf = [floor[0] - c[0], floor[1] - c[1], floor[2] - c[2]];
+    let axial = (vf[0] * axis[0] + vf[1] * axis[1] + vf[2] * axis[2]) / axis_len;
+    let radial = (vf[0] * vf[0] + vf[1] * vf[1] + vf[2] * vf[2] - axial * axial).max(0.0).sqrt();
+    eprintln!(
+        "funnel pore floor in canal bore: axial {:.2} mm, radial {:.2} mm (intro inner radius {:.2} mm, canal {:.1} mm)",
+        axial * 1000.0,
+        radial * 1000.0,
+        0.0065 * h * 1000.0,
+        axis_len * 1000.0
+    );
+    assert!(
+        axial > 0.0 && axial < axis_len,
+        "funnel floor is outside the canal bore: axial {axial}, length {axis_len}"
+    );
+    assert!(
+        radial < 0.0065 * h,
+        "funnel floor is outside the canal intro radius: {radial} vs {}",
+        0.0065 * h
+    );
+}
