@@ -924,7 +924,8 @@ mod tests {
                 pavilion: s.pavilion * k,
                 ..s
             };
-            assert!(agricultural_building(&t).unwrap().pieces.len() < crate::demolish::MOST);
+            let n = agricultural_building(&t).unwrap().pieces.len();
+            assert!(n < crate::demolish::MOST, "{k}: {n}");
         }
         assert!(agricultural_building(&AgricultureSpec { length: 1.0, ..s }).is_err());
     }

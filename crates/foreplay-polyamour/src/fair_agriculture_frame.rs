@@ -47,9 +47,10 @@ pub(crate) struct Plan {
 /// Builds everything behind the fronts.
 pub(crate) fn crossing(m: &mut BuildingModel, s: &AgricultureSpec, p: &Plan) -> Result<(), ClassicalError> {
     let floor = s.floor;
-    let nx = 4 * (2.0 * p.half / 7.6 / 4.0).round().max(2.0) as i32;
+    let pitch = 25.0 * p.f;
+    let nx = 4 * (2.0 * p.half / pitch / 4.0).round().max(2.0) as i32;
     let deep = p.north - p.south;
-    let nz = 4 * (deep / 7.6 / 4.0).round().max(2.0) as i32;
+    let nz = 4 * (deep / pitch / 4.0).round().max(2.0) as i32;
     let (dx, dz) = (2.0 * p.half / f64::from(nx), deep / f64::from(nz));
     let x = |i: i32| -p.half + dx * f64::from(i);
     let z = |j: i32| p.north - dz * f64::from(j);
@@ -397,6 +398,10 @@ pub(crate) fn crossing(m: &mut BuildingModel, s: &AgricultureSpec, p: &Plan) -> 
         let (t0, t1) = (f64::from(i) / f64::from(rows), f64::from(i + 1) / f64::from(rows));
         // every row steps in, as sunk panels do
         let mut q: Vec<DVec2> = (0..=3).map(|k| vault(t0 + (t1 - t0) * f64::from(k) / 3.0) - v2(0.32, 0.0)).collect();
+        if i == 0 {
+            // upright band behind the entablature, in front of the feet of the ribs
+            q.insert(0, v2(q[0].x, foot - 0.02));
+        }
         let mut o: Vec<DVec2> = q.iter().map(|q| *q + v2(0.05, 0.05)).collect();
         o.reverse();
         q.extend(o);
