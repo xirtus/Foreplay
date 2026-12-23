@@ -327,22 +327,15 @@ fn trim(b: &mut Bench) {
     b.rides("side door front moulding", bright(&run(1.512, 2.090)).mirrored(), Finish::Chrome, 0.2, "side door front");
     b.rides("side door rear moulding", bright(&run(2.100, 2.670)).mirrored(), Finish::Chrome, 0.2, "side door rear");
 
-    // round badge of plain weave
+    // round badge: a peace sign
     let m = on_nose(0.0, 1.075, 0.0);
     let q = Quat::from_rotation_arc(Vec3::Z, HULL.out(m));
     let mut badge = Mesh::sweep(&(0..72).map(|i| { let a = i as f32 / 72.0 * TAU; Vec3::new(0.150 * a.cos(), 0.150 * a.sin(), 0.010) }).collect::<Vec<_>>(), &ellipse(0.0075, 0.010, 12), true, true, |_| Vec3::Z, |_| 1.0);
-    for i in 0..4 {
-        for turn in [false, true] {
-            let y = -0.084 + 0.056 * i as f32;
-            let half = (0.146f32.powi(2) - y * y).sqrt();
-            let l: Vec<Vec3> = (0..=44).map(|k| {
-                let x = half * (k as f32 / 22.0 - 1.0);
-                // over one, under the next
-                let s = (x / 0.112 * TAU * 0.5 + 0.5 * PI * 0.0 + i as f32 * PI + if turn { PI } else { 0.0 }).cos() * 0.0045;
-                if turn { Vec3::new(y, x, 0.012 + s) } else { Vec3::new(x, y, 0.012 + s) }
-            }).collect();
-            badge.add(&Mesh::sweep(&l, &ellipse(0.0115, 0.0040, 12), true, false, |_| Vec3::Z, |_| 1.0));
-        }
+    // spokes with a raised spine: one from top to bottom, two running down and out
+    let low = 0.146 * std::f32::consts::FRAC_1_SQRT_2;
+    for (from, to) in [([0.0, 0.146], [0.0, -0.146]), ([0.0, 0.0], [low, -low]), ([0.0, 0.0], [-low, -low])] {
+        let on = |p: [f32; 2]| Vec3::new(p[0], p[1], 0.010);
+        badge.add(&Mesh::sweep(&(0..=20).map(|k| on(from).lerp(on(to), k as f32 / 20.0)).collect::<Vec<_>>(), &ellipse(0.0125, 0.0080, 16), true, false, |_| Vec3::Z, |_| 1.0));
     }
     b.rides("badge", badge.turned(q).moved(m + HULL.out(m) * 0.002), Finish::Chrome, 0.9, "front panel");
 
