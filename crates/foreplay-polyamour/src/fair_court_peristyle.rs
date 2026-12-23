@@ -767,9 +767,9 @@ fn corner_hall(s: &PeristyleSpec) -> BuildingModel {
         neck: s.neck(),
     };
     hall_skin(&mut m, &h);
-    // floor
-    m.tint = tone::PALE;
-    tiles(&mut m, v3(-hx - 0.5, -0.14, -hz - 0.5), v3(hx + 0.5, 0.0, hz + 0.5), v3(2.6, 1.0, 2.6), STAFF);
+    // floor of planed boards
+    m.tint = crate::fair_frame::BOARDS;
+    tiles(&mut m, v3(-hx - 0.5, -0.14, -hz - 0.5), v3(hx + 0.5, 0.0, hz + 0.5), v3(2.6, 1.0, 2.6), Stuff::Timber);
     m.tint = tone::WALL;
     hang_staff(&mut m);
     hall_frame(&mut m, &h);
