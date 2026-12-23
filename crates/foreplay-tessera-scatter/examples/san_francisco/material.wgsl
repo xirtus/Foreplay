@@ -108,6 +108,22 @@ fn paint(a: f32) -> vec3f {
     }
 }
 
+/// Coast-redwood bark around a trunk at angle `ang` (radians) and `along` (circumferences up):
+/// x = height of the ridges (0 in a furrow), y = weathering, z = fibre streaks. Seamless round
+/// the trunk because the noise is read on a circle.
+fn redwood_bark(ang: f32, along: f32, seed: u32) -> vec3f {
+    let o = vec3f(f32(seed % 97u) * 3.1, 0.0, 0.0);
+    let ring = vec2f(cos(ang), sin(ang));
+    // ridges many times longer than wide: they run up the trunk, split and join
+    let p = vec3f(ring * 4.5, along * 0.45) + o;
+    let warp = vnoise(vec3f(ring * 1.2, along * 0.25) + o.yxz) - 0.5;
+    let n = vnoise(p + vec3f(warp * 0.8, warp * 0.8, 0.0)) * 0.75 + vnoise(p * vec3f(2.3, 2.3, 1.6) + 9.0) * 0.25;
+    let ridge = smoothstep(0.0, 0.13, abs(n - 0.5));
+    let weather = vnoise(vec3f(ring * 1.6, along * 0.35) + 31.0 + o);
+    let fibre = vnoise(vec3f(ring * 30.0, along * 1.2) + o);
+    return vec3f(ridge, weather, fibre);
+}
+
 fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
     let w = s.world_pos;
     let r = h1(s.seed); let r2 = h1(s.seed + 3u);
@@ -278,9 +294,26 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
         case 39u: {                                            // bark: 0 smooth grey hornbeam, 1 fibrous red-brown redwood, 2 plated pine and cypress
             var c = vec3f(0.16, 0.155, 0.14) * (0.75 + 0.45 * fbm3(w * vec3f(4.0, 0.6, 4.0)));
             if (tone == 1.0) {
-                let fib = fbm3(w * vec3f(9.0, 0.35, 9.0));
-                c = mix(vec3f(0.16, 0.065, 0.035), vec3f(0.34, 0.16, 0.085), fib) * (0.85 + 0.3 * fbm3(w * 2.0));
-                o.n = bump(w * vec3f(3.0, 0.2, 3.0), n0, 6.0, 0.5 * near);
+                // coast redwood: broad fibrous ridges that split and join, narrow deep furrows,
+                // cinnamon where fresh, grey where weathered, black-brown in the furrows
+                let ang = s.uv.x * 6.2831853;
+                let along = s.uv.y * 3.4;
+                let rid = redwood_bark(ang, along, s.seed);
+                let e = 0.02;
+                let du = redwood_bark(ang + e, along, s.seed).x - rid.x;
+                let dv = redwood_bark(ang, along + e, s.seed).x - rid.x;
+                let up = normalize(vec3f(0.0, 1.0, 0.0) - n0 * n0.y + vec3f(1e-4, 0.0, 0.0));
+                let round = cross(up, n0);
+                o.n = normalize(n0 - (round * du + up * dv * 0.3) / e * 0.05 * (0.35 + 0.65 * near));
+                let fresh = vec3f(0.33, 0.15, 0.085);
+                let grey = vec3f(0.26, 0.21, 0.18);
+                let furrow = vec3f(0.055, 0.028, 0.018);
+                c = mix(fresh, grey, smoothstep(0.3, 0.7, rid.y) * 0.8);
+                c = mix(furrow, c, smoothstep(0.05, 0.42, rid.x));
+                c *= 0.78 + 0.32 * rid.z;
+                // moss and green algae on the shaded foot
+                let foot = smoothstep(2.5, 0.2, s.local_pos.y * s.scale) * smoothstep(0.2, 0.7, rid.y);
+                c = mix(c, vec3f(0.07, 0.09, 0.03), foot * 0.5);
             }
             if (tone == 2.0) {
                 let plates = fbm3(w * vec3f(3.0, 1.2, 3.0));
@@ -373,11 +406,39 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             c = mix(c, vec3f(0.70, 0.55, 0.12), yl * 0.85 * step(fract(s.uv.x / 300.0), 0.98));
             o.albedo = c; o.rough = 0.82; o.n = bump(w, n0, 20.0, 0.06 * near);
         }
-        case 46u: {                                            // decomposed granite path, tan, packed, edged with litter
-            let off = abs(s.uv.y);
-            var c = vec3f(0.36, 0.29, 0.20) * (0.8 + 0.3 * fbm3(w * 2.5));
-            c = mix(c, vec3f(0.17, 0.10, 0.06), smoothstep(0.5, 0.9, off) * 0.7);
-            o.albedo = c; o.rough = 0.93; o.n = bump(w, n0, 14.0, 0.2 * near);
+        case 46u: {                                            // the grove path: Causeway's gravel bed, trodden, litter at the edges
+            // uv = (metres along, metres across); aux = half width here
+            let q = vec2f(s.uv.y, s.uv.x);
+            let edge = abs(q.x) / max(s.aux, 0.3);
+            let px = max(dist, 0.3) * 0.0011;
+            // decomposed granite: tan fines with grey and rusty chips, rolled hard where walked
+            let earth = vec3f(0.30, 0.235, 0.165) * (0.85 + 0.3 * fbm3(w * vec3f(0.6, 0.6, 0.6)));
+            let line = 0.25 * s.aux * vnoise(vec3f(q.y * 0.15, 3.0, 1.0));
+            let tread = exp(-pow((q.x - line) / (0.45 * s.aux), 2.0));
+            let stony = clamp(0.25 + 0.45 * smoothstep(0.55, 1.0, edge) + 0.2 * smoothstep(0.45, 0.75, fbm3(w * 0.8)), 0.0, 0.85);
+            let p2 = vec2f(w.x, w.z);
+            let bed = gravel_bed(p2, px, 0.036, stony, 0.3 + 0.6 * tread, earth * (1.0 + 0.22 * tread), 7u);
+            var c = bed.c;
+            // shoe prints, faint, over each other in the walked line
+            let step = floor(q.y / 0.36);
+            let sid = rh(vec2<i32>(i32(step), 3), 41u);
+            let side = select(-0.11, 0.11, (i32(step) & 1) == 0);
+            let d = vec2f(q.x - line - side - 0.05 * (rf(sid, 1u) - 0.5), (fract(q.y / 0.36) - 0.5) * 0.36) / vec2f(0.055, 0.13);
+            let shoe = ss(1.0, 0.75, length(d)) * tread * rf(sid, 2u) * keep(0.03, px);
+            c *= 1.0 - 0.10 * shoe;
+            // redwood needles and fronds drift in from the edges and lie along the dips
+            let ragged = edge + 0.35 * (fbm3(w * vec3f(1.3, 1.3, 1.3)) - 0.5) + 0.12 * (vnoise(w * 7.0) - 0.5);
+            let litter = smoothstep(0.62, 0.95, ragged) + 0.35 * smoothstep(0.6, 0.85, fbm3(w * 2.2)) * (1.0 - tread);
+            let needles = vnoise(vec3f(w.x * 38.0 + w.z * 11.0, 0.0, w.z * 38.0 - w.x * 13.0));
+            let duff = vec3f(0.17, 0.085, 0.045) * (0.7 + 0.6 * needles);
+            c = mix(c, duff, clamp(litter, 0.0, 1.0));
+            // the slope of that height tips the normal
+            let e = max(px * 2.0, 0.004);
+            let hx = gravel_bed(p2 + vec2f(e, 0.0), px, 0.036, stony, 0.3 + 0.6 * tread, earth, 7u).h;
+            let hz = gravel_bed(p2 + vec2f(0.0, e), px, 0.036, stony, 0.3 + 0.6 * tread, earth, 7u).h;
+            let g = vec2f(hx - bed.h, hz - bed.h) / e * smoothstep(30.0, 4.0, dist);
+            o.n = normalize(n0 - vec3f(g.x, 0.0, g.y) * 0.9);
+            o.albedo = c; o.rough = mix(bed.rough, 0.95, clamp(litter, 0.0, 1.0));
         }
         case 47u: {                                            // flagstone (Circle of Friends) and boulders: buff and grey sandstone
             var c = mix(vec3f(0.40, 0.36, 0.30), vec3f(0.30, 0.29, 0.27), fbm3(w * 0.7));

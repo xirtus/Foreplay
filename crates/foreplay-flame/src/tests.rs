@@ -332,3 +332,43 @@ fn the_eiffel_tower_stands_until_the_whirl_reaches_it() {
     // the legs under the second floor are out of the fire
     assert!(e.frame.joints[4 * 6..4 * 7].iter().zip(&e.rest[4 * 6..]).all(|(j, r)| j.at.distance(*r) < 3.0));
 }
+
+/// Needs a graphics card or a stand-in for one; says so and passes where there is none.
+#[cfg(feature = "gas")]
+#[test]
+fn a_moved_box_is_empty_and_fills_again() {
+    use crate::gas::{Gas, Room, Source};
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+        println!("no graphics card here: not checked");
+        return;
+    };
+    let (dev, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+    // bricks at work in the last step, and bricks that were wiped in it
+    let bricks = |gas: &Gas| {
+        let to = dev.create_buffer(&wgpu::BufferDescriptor { label: None, size: 8, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+        let mut enc = dev.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(gas.buffers().lists, 0, &to, 0, 8);
+        queue.submit([enc.finish()]);
+        to.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        dev.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let data = to.slice(..).get_mapped_range().unwrap();
+        let n: [u32; 2] = *bytemuck::from_bytes(&data);
+        n
+    };
+    let mut gas = Gas::new(&dev, Room::on_ground(Vec3::ZERO, Vec3::splat(32.0), 32));
+    let fire = |at: Vec3| [Source::fire(at, 3.0, 1.0)];
+    for _ in 0..4 {
+        gas.step(&dev, &queue, 1.0 / 60.0, &fire(Vec3::Y * 4.0), &[]);
+    }
+    let busy = bricks(&gas)[0];
+    assert!(busy > 0);
+    let there = Vec3::X * 500.0;
+    gas.move_to(there + gas.room().origin);
+    gas.step(&dev, &queue, 1.0 / 60.0, &fire(there + Vec3::Y * 4.0), &[]);
+    assert_eq!(bricks(&gas), [0, busy], "everything that was at work is wiped");
+    gas.step(&dev, &queue, 1.0 / 60.0, &[], &[]);
+    assert_eq!(bricks(&gas), [0, 0], "nothing comes back by itself");
+    gas.step(&dev, &queue, 1.0 / 60.0, &fire(there + Vec3::Y * 4.0), &[]);
+    assert!(bricks(&gas)[0] > 0);
+}

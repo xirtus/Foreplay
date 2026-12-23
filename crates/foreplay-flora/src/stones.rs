@@ -79,6 +79,12 @@ fn perches(lods: &[Lod], seed: u64) -> Vec<Perch> {
 }
 
 impl Shapes {
+    /// The quarried rocks, one prototype each, finest level first; any renderer can place them.
+    #[must_use]
+    pub fn protos(&self) -> &[ScatterPrototype] {
+        &self.protos
+    }
+
     /// Quarries every shape, side by side. That takes many seconds the first time; after that the
     /// shapes come from the computer's folder for temporary files.
     #[must_use]
