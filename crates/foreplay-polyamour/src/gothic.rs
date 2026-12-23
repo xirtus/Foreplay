@@ -228,6 +228,17 @@ pub fn pane(l: &Light, z: f64) -> PieceMesh {
     let mut m = PieceMesh::default();
     flat_cap(&mut m, std::slice::from_ref(&p), z - 0.006, -1.0);
     flat_cap(&mut m, std::slice::from_ref(&p), z + 0.006, 1.0);
+    // the thin edge, so that a pane is a solid
+    let n = p.len();
+    for i in 0..n {
+        let (a, b) = (p[i], p[(i + 1) % n]);
+        let out = -(b - a).perp().normalize_or_zero();
+        let k = m.vertices.len() as u32;
+        for (q, z) in [(a, z - 0.006), (b, z - 0.006), (b, z + 0.006), (a, z + 0.006)] {
+            m.vertices.push(PieceVertex { pos: q.extend(z).as_vec3().to_array(), normal: out.extend(0.0).as_vec3().to_array(), uv: [0.0; 2], edge: 0.3 });
+        }
+        m.indices.extend([0, 1, 2, 0, 2, 3].map(|i| i + k));
+    }
     for v in &mut m.vertices {
         let p = v2(f64::from(v.pos[0]), f64::from(v.pos[1]));
         let q = match *l {
@@ -532,12 +543,13 @@ pub fn rose(m: &mut BuildingModel, cell: &Cell, u: f64, y: f64, s: &RoseSpec) {
         for i in 0..n {
             let t = turn * DMat3::from_rotation_z(-TAU * (f64::from(i) + shift) / f64::from(n));
             m.place(plate, at, t, DVec3::ONE);
+            let bears = std::mem::replace(&mut m.bears, false);
             let (was, petal) = (m.tint, -2.0 - (f64::from(i) / f64::from(n)) as f32);
             for (p, l) in panes.iter().zip(lights) {
                 m.tint = if matches!(l, Light::Petal { .. }) { petal } else { -1.0 };
                 m.place(*p, at, t, DVec3::ONE);
             }
-            m.tint = was;
+            (m.tint, m.bears) = (was, bears);
         }
     };
     let circle: Vec<DVec2> = (0..48).map(|i| DVec2::from_angle(TAU * f64::from(i) / 48.0) * hub).collect();
@@ -1125,17 +1137,21 @@ impl VaultSpec {
     fn web(&self, k: usize) -> impl Fn(f64, f64, f64) -> DVec3 + use<> {
         let own = if k % 2 == 0 { k / 2 } else { (k / 2 + 1) % self.supports.len() };
         let (rib, wall, swell) = (self.diagonal(own), self.wall_arch(k), self.swell);
-        let from = self.supports[own];
-        // away from the vault: sideways at the foot, upwards at the ridge
-        let back = v3(from.x - self.crown.x, 0.0, from.z - self.crown.z).normalize_or(DVec3::X);
-        move |u, v, d| {
+        let face = std::rc::Rc::new(move |u: f64, v: f64| {
             let t = v.powf(0.9);
             let w = 0.012 + 0.988 * t;
-            let p = wall(w).lerp(rib(w), u);
-            let lift = 4.0 * u * (1.0 - u) * t * swell;
-            let k = (1.0 - w).powi(2);
-            p + DVec3::Y * lift + (back * k + DVec3::Y * (1.0 - k)).normalize_or(DVec3::Y) * d * 1.25
-        }
+            wall(w).lerp(rib(w), u) + DVec3::Y * (4.0 * u * (1.0 - u) * t * swell)
+        });
+        let flat = face.clone();
+        let square = move |u: f64, v: f64| {
+            let e = 1e-3;
+            let (u0, u1) = ((u - e).max(0.0), (u + e).min(1.0));
+            let (v0, v1) = ((v - e).max(0.0), (v + e).min(1.0));
+            (flat(u1, v) - flat(u0, v)).cross(flat(u, v1) - flat(u, v0)).normalize_or(DVec3::Y)
+        };
+        // the same side all over: upwards at the ridge
+        let side = if square(0.5, 0.95).y < 0.0 { -1.0 } else { 1.0 };
+        move |u, v, d| if d == 0.0 { face(u, v) } else { face(u, v) + square(u, v) * (d * side) }
     }
 }
 
