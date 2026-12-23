@@ -13,8 +13,8 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 pub const CAR: Car = Car {
     name: "moleskin",
-    trim: Trim { paint: [0.205, 0.098, 0.056], second: [0.780, 0.400, 0.020], metal: 0.62, seats: [0.300, 0.205, 0.120], carpet: [0.060, 0.030, 0.020] },
-    weighs: 2120.0,
+    trim: Trim { paint: [0.215, 0.116, 0.076], second: [0.900, 0.560, 0.025], metal: 0.62, seats: [0.300, 0.205, 0.120], carpet: [0.060, 0.030, 0.020] },
+    weighs: 2200.0,
     drives: Drives { low: false, top_speed: 40.0, to_sixty: 18.0, grip: 0.76, front_drive: 0.5, redline_rpm: 4200.0, drag_area: 1.72, spring: 50_000.0 },
     make,
 };
@@ -37,8 +37,8 @@ const DRIVER: f32 = -0.385;
 const LADDER: Ladder = Ladder {
     rail: &[[-0.610, 0.362, 0.520], [-0.46, 0.362, 0.525], [-0.24, 0.362, 0.590], [0.02, 0.362, 0.622], [0.26, 0.362, 0.600], [0.56, 0.368, 0.520], [0.78, 0.400, 0.500], [1.16, 0.486, 0.495], [1.98, 0.488, 0.495], [2.38, 0.488, 0.560], [2.76, 0.488, 0.590], [3.18, 0.488, 0.560], [3.700, 0.488, 0.555]],
     half: [0.034, 0.056],
-    mm: 3.6,
-    kg: 96.0,
+    mm: 4.0,
+    kg: 88.0,
     horn: [0.150, 2.3],
     cross: &[("nose crossmember", -0.545, 0.0), ("engine crossmember", 0.150, 0.100), ("gearbox crossmember", 1.300, 0.040), ("axle crossmember", 2.460, 0.0), ("tail crossmember", 3.660, 0.0)],
     tyre: TYRE,
@@ -64,9 +64,9 @@ const HUT: Hut = Hut {
         ("screen post", 0.022, &[[0.880, 1.120], [0.940, 1.215], [1.120, 1.480], [1.270, 1.725]]),
         ("centre post", 0.040, &[[1.806, 0.540], [1.806, 1.730]]),
         ("rear post", 0.036, &[[2.180, 0.560], [2.560, 0.900], [2.715, 1.090], [2.690, 1.250], [2.590, 1.730]]),
-        ("tail post", 0.034, &[[3.760, 0.660], [3.775, 1.040], [3.735, 1.230], [3.590, 1.720]]),
+        ("tail post", 0.034, &[[3.760, 0.660], [3.775, 1.040], [3.735, 1.230], [3.610, 1.670], [3.570, 1.738]]),
     ],
-    rail: &[[1.270, 1.738], [2.400, 1.746], [3.580, 1.738]],
+    rail: &[[1.270, 1.738], [2.400, 1.746], [3.600, 1.734]],
     bows: &[("screen header", 1.290, 0.600), ("roof bow 1", 1.440, 0.600), ("roof bow 2", 2.060, 0.610), ("roof bow 3", 2.700, 0.610), ("rear header", 3.540, 0.580)],
     roof: 1.905,
     deep: [0.050, 0.020],
@@ -94,14 +94,27 @@ const PROUD: [[f32; 2]; 17] = [
     [-0.90, 0.20], [-0.90, 1.022], [0.10, 1.030], [0.390, 1.026], [0.460, 0.985], [0.735, 0.712], [2.310, 0.712], [2.400, 0.805], [2.480, 0.858], [2.580, 0.888], [2.730, 0.898], [2.880, 0.888], [2.990, 0.850], [3.070, 0.795],
     [3.130, 0.732], [4.10, 0.732], [4.10, 0.20],
 ];
-const FRONT_ARCH: [[f32; 2]; 13] = [[-0.505, 0.20], [-0.480, 0.560], [-0.415, 0.680], [-0.300, 0.802], [-0.160, 0.868], [0.0, 0.888], [0.150, 0.874], [0.280, 0.818], [0.380, 0.722], [0.455, 0.605], [0.500, 0.500], [0.520, 0.420], [0.530, 0.20]];
-const REAR_ARCH: [[f32; 2]; 13] = [[2.215, 0.20], [2.240, 0.480], [2.320, 0.632], [2.405, 0.735], [2.520, 0.800], [2.640, 0.824], [2.760, 0.828], [2.880, 0.808], [2.990, 0.752], [3.070, 0.672], [3.130, 0.570], [3.160, 0.480], [3.180, 0.20]];
+/// The edge of the front wheel's opening, and of the rear one: behind the front axle, height.
+const FRONT_ARCH: [[f32; 2]; 11] = [[-0.540, -0.60], [-0.500, 0.200], [-0.478, 0.480], [-0.415, 0.672], [-0.300, 0.802], [-0.150, 0.870], [0.0, 0.888], [0.150, 0.874], [0.290, 0.812], [0.410, 0.680], [0.500, 0.480]];
+const REAR_ARCH: [[f32; 2]; 11] = [[2.235, 0.440], [2.330, 0.650], [2.420, 0.748], [2.520, 0.800], [2.640, 0.824], [2.760, 0.827], [2.880, 0.806], [2.990, 0.750], [3.080, 0.650], [3.140, 0.500], [3.185, 0.20]];
+
+/// How far a place on the side lies above such an edge.
+fn over(k: &[[f32; 2]], u: f32, h: f32) -> f32 {
+    let e = 0.004;
+    // past its ends the line runs on, steeply down
+    let line = |u: f32| {
+        let (a, z) = (k[0], k[k.len() - 1]);
+        if u < a[0] { a[1] + 4.0 * (u - a[0]) } else if u > z[0] { z[1] - 4.0 * (u - z[0]) } else { glide(k, u) }
+    };
+    let slope = (line(u + e) - line(u - e)) / (2.0 * e);
+    (h - line(u)) / (1.0 + slope * slope).sqrt()
+}
 
 fn proud(u: f32, h: f32) -> f32 {
     let w = Vec2::new(u, h);
     let step = 0.013 * ease(0.003, -0.014, corners(w, &PROUD, 0.030));
     // a rounded brow over the front wheel
-    let brow = if u < 0.9 { let d = corners(w, &FRONT_ARCH, 0.030); 0.018 * ease(0.092, 0.046, d) } else { 0.0 };
+    let brow = if u < 0.9 { let d = over(&FRONT_ARCH, u, h); 0.018 * ease(0.092, 0.046, d) } else { 0.0 };
     step + brow
 }
 
@@ -111,9 +124,9 @@ fn top(u: f32, y: f32) -> f32 {
     // a flat raised middle that widens toward the glass
     let e = 0.365 + 0.140 * ((u + 0.50) / 1.10).clamp(0.0, 1.1);
     let flat = mid - 0.008 * (y / 0.4).powi(2);
-    let rib = 0.011 * ease(0.055, 0.020, (y - e - 0.062).abs()) * ease(0.14, 0.34, u) * ease(0.70, 0.60, u);
-    let low = wing + (mid - wing) * 0.52 * ease(0.86, 0.40, y);
-    low + (flat - low) * ease(e + 0.040, e - 0.022, y) + rib
+    let rib = 0.014 * ease(0.048, 0.018, (y - e - 0.062).abs()) * ease(0.14, 0.34, u) * ease(0.70, 0.60, u);
+    let low = wing + (mid - wing) * 0.40 * ease(0.86, 0.40, y);
+    low + (flat - low) * ease(e + 0.026, e - 0.010, y) + rib
 }
 
 /// The front, seen from above and from the side.
@@ -123,6 +136,8 @@ fn nose(y: f32, h: f32) -> f32 {
 
 fn tail(y: f32, h: f32) -> f32 {
     glide(&[[0.50, 3.790], [0.60, 3.802], [0.66, 3.838], [0.74, 3.860], [1.03, 3.862], [1.06, 3.856], [1.20, 3.826], [1.30, 3.800]], h) - 0.018 * (y / 0.8).powi(4)
+        // the plate sits in a dent
+        - 0.026 * ease(0.004, -0.022, rounded(Vec2::new(y, h - 0.862), Vec2::new(0.285 - 0.10 * (h - 0.75), 0.128), 0.030))
 }
 
 fn lower(p: Vec3) -> f32 {
@@ -165,8 +180,7 @@ fn whole(p: Vec3) -> f32 {
 fn arch(p: Vec3) -> f32 {
     let v = q(p);
     if v.y < 0.45 { return 0.2; }
-    let w = Vec2::new(v.x, v.z);
-    corners(w, &FRONT_ARCH, 0.030).min(corners(w, &REAR_ARCH, 0.030))
+    over(if v.x < 1.3 { &FRONT_ARCH } else { &REAR_ARCH }, v.x, v.z)
 }
 
 fn hem_line(u: f32) -> f32 {
@@ -258,7 +272,7 @@ fn panels(b: &mut Bench) {
     b.stage = 2;
     let (roof, s) = (s.keep(|p| GUTTER - p.y), s.drop(|p| GUTTER - p.y));
     let moon = |p: Vec3| if p.y < 1.6 { 0.3 } else { rounded(Vec2::new(-p.z - 1.735, p.x), Vec2::new(0.250, 0.435), 0.050) };
-    b.sheet("roof", fold(roof.drop(moon), 0.002, 0.014).both(), Finish::Paint, 1.0, 30.0, &mild);
+    b.sheet("roof", fold(roof.drop(moon), 0.002, 0.014).both(), Finish::Paint, 1.0, 25.0, &mild);
     // tinted glass that slides back, and the seal round it
     let lid_ = |g: f32| Mesh::grid(22, 40, move |s, t| { let (u, y) = (1.485 + g + (0.500 - 2.0 * g) * s, (0.435 - g) * (2.0 * t - 1.0)); HUT.under(u, y, 0.004) }).keep(move |p| moon(p) + g);
     b.sheet("sunroof glass", lid_(0.010), Finish::Pane, 5.0, 11.0, &crate::kit::toughened());
@@ -293,15 +307,15 @@ fn panels(b: &mut Bench) {
     b.stage = 2;
     let flank_ = behind.keep(|p| 0.300 - p.x.abs());
     stripes(b, "quarter", &flank_, "quarter panel ~");
-    b.sheet("quarter panel ~", fold(flank_, 0.0020, 0.018), Finish::Paint, 1.0, 34.0, &mild);
+    b.sheet("quarter panel ~", fold(flank_, 0.0020, 0.018), Finish::Paint, 1.0, 27.0, &mild);
     b.sheet("tail panel", fold(behind.keep(|p| p.x.abs() - 0.304), 0.002, 0.012).both(), Finish::Paint, 1.1, 4.0, &mild);
     b.weld("tail panel", "quarter panel ~", 0.03, 0.03, 8.0);
 
     b.stage = 9;
-    b.sheet("hood", fold(lid.clone(), 0.0025, 0.016).both(), Finish::Paint, 1.0, 21.0, &mild);
+    b.sheet("hood", fold(lid.clone(), 0.0025, 0.016).both(), Finish::Paint, 1.0, 18.0, &mild);
     let brace = |p: Vec3| {
         let v = q(p);
-        (-(hood(p) + 0.085)).min((v.y - 0.46 * ((v.x + 0.02) / 0.52).abs()).abs() - 0.040).max(hood(p) + 0.022).max(-0.560 - v.x)
+        (-(hood(p) + 0.085)).min((v.y - 0.46 * ((v.x + 0.02) / 0.52).abs()).abs() - 0.040).min((v.x + 0.525).abs() - 0.034).max(hood(p) + 0.022).max(-0.560 - v.x)
     };
     b.sheet("hood frame", lid.offset(-0.018).keep(brace).hem(0.004, 0.006, |p| p.x.abs() > 1e-4).both(), Finish::Under, 0.8, 9.0, &mild);
 
@@ -344,7 +358,7 @@ fn stripes(b: &mut Bench, name: &str, m: &Mesh, on: &str) {
         let w = Vec2::new(-p.z, p.y);
         let (a, i) = (corners(w, &outer, 0.002), corners(w, &inner, 0.002));
         // over the rear wheel the frame gives way to the swell of the body
-        (-a / (i - a).max(1e-4), a.max(-i).max(0.024 - corners(w, &PROUD, 0.030)))
+        (-a / (i - a).max(1e-4), a.max(-i).max(0.002 - corners(w, &PROUD, 0.030)))
     };
     let mut cut = |n: &str, f: &dyn Fn(Vec3) -> (f32, f32), bands: [(Finish, f32, f32); 4]| {
         for (i, (finish, a, z)) in bands.into_iter().enumerate() {
@@ -374,8 +388,8 @@ fn face(b: &mut Bench) {
         let y = 0.044 * (i as f32 - 9.0);
         crate_.add(&boxed(f(y, 0.874, 0.034), [0.0022, 0.126, 0.014], 0.001));
     }
-    for i in 0..11 {
-        let h = 0.754 + 0.024 * i as f32;
+    for i in 0..6 {
+        let h = 0.750 + 0.0495 * i as f32;
         crate_.add(&bead(&(0..=20).map(|k| f(0.408 * (k as f32 / 10.0 - 1.0), h, 0.034)).collect::<Vec<_>>(), 0.012, 0.0022, false));
     }
     b.caged("grille", crate_, Mesh::grid(12, 30, |s, t| f(0.420 * (2.0 * t - 1.0), 0.738 + 0.270 * s, 0.022)), Finish::Black, 1.2, 3.0, &mild());
@@ -385,7 +399,7 @@ fn face(b: &mut Bench) {
         let l: Vec<Vec3> = (0..=24).map(|k| f(0.404 * (k as f32 / 12.0 - 1.0), h, 0.004)).collect();
         bars.add(&Mesh::sweep(&l, &[[-0.012, -0.0070], [0.004, -0.0070], [0.0065, -0.0040], [0.0065, 0.0040], [0.004, 0.0070], [-0.012, 0.0070]].map(Vec2::from), true, false, |_| Vec3::Y, |_| 1.0));
     }
-    b.rides("grille bars", bars, Finish::Silver, 1.2, "grille");
+    b.rides("grille bars", bars, Finish::Alloy, 1.2, "grille");
     let k: Vec<Vec3> = [[-0.410f32, 0.745f32], [0.410, 0.745], [0.410, 1.003], [-0.410, 1.003]].iter().map(|w| f(w[0], w[1], 0.0)).collect();
     let mut ring = vec![];
     for i in 0..4 {
@@ -434,7 +448,7 @@ fn winch(b: &mut Bench) {
     let prof = [[-0.030f32, 0.046f32], [0.014, 0.046], [0.044, 0.028], [0.052, 0.000], [0.014, -0.092], [-0.030, -0.092]].map(Vec2::from);
     let run = |a: f32, z: f32, n: usize| (0..=n).map(|i| at(-0.950, a + (z - a) * i as f32 / n as f32, 0.506)).collect::<Vec<_>>();
     // the sweep's first axis points ahead
-    b.sheet("front bumper", Mesh::sweep(&run(0.790, -0.790, 60), &prof, true, false, |_| Vec3::Y, |_| 1.0), Finish::Chrome, 2.6, 24.0, &bar);
+    b.sheet("front bumper", Mesh::sweep(&run(0.790, -0.790, 60), &prof, true, false, |_| Vec3::Y, |_| 1.0), Finish::Chrome, 2.6, 20.0, &bar);
     let cap: Vec<Vec3> = path(&[at(-0.951, 0.772, 0.506), at(-0.948, 0.806, 0.506), at(-0.915, 0.836, 0.506), at(-0.860, 0.848, 0.506), at(-0.730, 0.850, 0.506)], 0.012);
     let fat = prof.map(|p| p * 1.07);
     b.rides("front bumper end ~", Mesh::sweep(&cap.into_iter().rev().collect::<Vec<_>>(), &fat, true, false, |_| Vec3::Y, |_| 1.0), Finish::Black, 1.6, "front bumper");
@@ -486,12 +500,12 @@ fn winch(b: &mut Bench) {
         let dome = |r: f32, o: f32| Mesh::grid(20, 60, move |a, t| { let (s, k) = (t * TAU).sin_cos(); c + Vec3::new(r * a * k, r * a * s, o + 0.020 * (1.0 - a * a)) });
         b.rides(&format!("fog lamp lens {n}"), dome(r, 0.0), Finish::Second, 0.4, on);
         let mut wire = Mesh::default();
-        for i in 0..13 {
-            let x = (i as f32 - 6.0) * 0.0128;
+        for i in 0..9 {
+            let x = (i as f32 - 4.0) * 0.0180;
             let long = (r * r - x * x).max(0.0).sqrt();
             for across in [false, true] {
                 let l: Vec<Vec3> = (0..=14).map(|k| { let z = long * (k as f32 / 7.0 - 1.0); let (a, q) = if across { (z, x) } else { (x, z) }; c + Vec3::new(a, q, 0.004 + 0.020 * (1.0 - (a * a + q * q) / (r * r))) }).collect();
-                wire.add(&Mesh::tube(&l, 0.0012, 5));
+                wire.add(&Mesh::tube(&l, 0.0010, 5));
             }
         }
         b.rides(&format!("fog lamp mesh {n}"), wire, Finish::Black, 0.1, on);
@@ -538,8 +552,6 @@ fn stern(b: &mut Bench) {
 
     b.stage = 6;
     let on = |y: f32, h: f32, o: f32| settle(&whole, at(3.86, y, h), o);
-    // the plate lives in a black housing in the lower door
-    b.rides("rear plate housing", Mesh::grid(12, 30, |s, t| on(0.235 * (2.0 * t - 1.0), 0.756 + 0.200 * s, 0.002)), Finish::Paint, 0.3, "tailgate");
     b.rides("rear plate", boxed(on(0.0, 0.850, 0.008), [0.168, 0.080, 0.002], 0.001), Finish::White, 0.4, "tailgate");
     b.rides("rear plate face", boxed(on(0.0, 0.850, 0.0105), [0.158, 0.070, 0.0006], 0.0004), Finish::Black, 0.1, "tailgate");
     b.rides("tailgate handle", boxed(on(0.0, 0.980, 0.016), [0.235, 0.026, 0.018], 0.012).with(&boxed(on(0.0, 0.952, 0.012), [0.215, 0.006, 0.012], 0.004)), Finish::Black, 0.8, "tailgate");
@@ -623,9 +635,9 @@ fn trim(b: &mut Bench) {
         b.rides(&format!("{n} belt strip ~"), bead(&l, 0.0055, 0.0075, false), Finish::Black, 0.2, &format!("{n} ~"));
     }
     // tall black mirrors on stout arms
-    let c = at(1.062, 0.982, 1.310);
+    let c = at(1.128, 0.982, 1.310);
     let shell = boxed(Vec3::ZERO, [0.078, 0.118, 0.034], 0.024).turned(Quat::from_rotation_y(-0.10)).moved(c);
-    let arm = Mesh::tube(&path(&[at(1.030, 0.872, 1.108), at(1.032, 0.905, 1.112), at(1.045, 0.935, 1.150), at(1.055, 0.945, 1.210)], 0.012), 0.019, 14).with(&boxed(settle(&whole, at(1.035, 0.86, 1.108), 0.008), [0.012, 0.050, 0.034], 0.008));
+    let arm = Mesh::tube(&path(&[at(1.080, 0.872, 1.108), at(1.085, 0.905, 1.112), at(1.105, 0.935, 1.150), at(1.120, 0.945, 1.210)], 0.012), 0.019, 14).with(&boxed(settle(&whole, at(1.085, 0.86, 1.108), 0.008), [0.012, 0.050, 0.034], 0.008));
     b.rides("door mirror ~", shell.with(&arm), Finish::Black, 1.8, "front door ~");
     b.rides("door mirror glass ~", boxed(Vec3::ZERO, [0.068, 0.107, 0.001], 0.0008).turned(Quat::from_rotation_y(-0.10)).moved(c + Vec3::new(0.0, 0.0, -0.0352)), Finish::Mirror, 0.2, "front door ~");
     b.stage = 2;
@@ -679,8 +691,8 @@ fn shell(b: &mut Bench) {
 
 fn works(b: &mut Bench) {
     b.stage = 4;
-    let end = straight(b, at(-0.330, 0.0, 0.660), 6, 0.114, 0.460, 300.0, Finish::Iron);
-    LADDER.boxes(b, end, 0.660, 124.0);
+    let end = straight(b, at(-0.330, 0.0, 0.660), 6, 0.114, 0.460, 285.0, Finish::Iron);
+    LADDER.boxes(b, end, 0.660, 112.0);
     radiator(b, at(-0.500, 0.0, 0.830), [0.350, 0.190], 19.0);
     b.rides("radiator hoses", Mesh::tube(&path(&[at(-0.475, 0.22, 0.975), at(-0.40, 0.20, 0.99), at(-0.25, 0.06, 0.98)], 0.01), 0.022, 16).with(&Mesh::tube(&path(&[at(-0.475, -0.24, 0.690), at(-0.38, -0.20, 0.68), at(-0.27, -0.08, 0.74)], 0.01), 0.022, 16)), Finish::Rubber, 2.2, "radiator");
     battery(b, at(-0.310, 0.510, 0.880), 23.0);
@@ -692,7 +704,7 @@ fn works(b: &mut Bench) {
     steering_box(b, &LADDER, -0.340);
     exhaust(b, "left", &[at(0.420, 0.150, 0.640), at(0.560, 0.240, 0.520), at(0.90, 0.250, 0.440), at(1.30, 0.330, 0.420), at(2.00, 0.340, 0.430), at(2.42, 0.330, 0.530), at(2.76, 0.330, 0.555), at(2.96, 0.430, 0.500), at(3.20, 0.560, 0.440), at(3.60, 0.640, 0.430), at(3.80, 0.720, 0.430)], [1.36, 1.92], [0.105, 0.062]);
     b.stage = 4;
-    b.lump("fuel tank", boxed(at(2.060, -0.240, 0.480), [0.185, 0.090, 0.330], 0.03).with(&boxed(at(2.060, -0.240, 0.480), [0.190, 0.004, 0.336], 0.003)), Finish::Black, 74.0, "fuel tank");
+    b.lump("fuel tank", boxed(at(2.060, -0.240, 0.480), [0.185, 0.090, 0.330], 0.03).with(&boxed(at(2.060, -0.240, 0.480), [0.190, 0.004, 0.336], 0.003)), Finish::Black, 62.0, "fuel tank");
     b.stage = 9;
     let (rim, hub) = chrome_wheel();
     wheels(b, TYRE, REAR, TRACK, ["front axle", "rear axle"], (&rim, Finish::Chrome, 11.0), (&hub, Finish::Black, 1.6), None, 19.0);
@@ -716,7 +728,7 @@ fn inside(b: &mut Bench) {
     let steel = metal(1.9e8, 3.2e8, 0.6);
     HUT.line(b, Finish::Carpet, [1.36, 3.50, 0.560]);
     b.stage = 5;
-    pair_of_seats(b, "front seat", 1.560, 0.385, 0.965, 0.632, 0.262, Finish::Leather, 24.0);
+    pair_of_seats(b, "front seat", 1.615, 0.385, 0.915, 0.632, 0.262, Finish::Leather, 24.0);
     let (c, k) = crate::farm::seat(2.330, 0.0, 0.980, 0.650, 0.47, 0.56, 0.24, 17.0);
     b.lump("rear seat cushion", c.with(&boxed(at(2.330, 0.0, 0.745), [0.560, 0.080, 0.180], 0.01)), Finish::Leather, 19.0, "rear seat");
     b.lump("rear seat back", k, Finish::Leather, 17.0, "rear seat");
@@ -727,7 +739,7 @@ fn inside(b: &mut Bench) {
     casing(b, "rear door casing", "rear door ~", 0.806, [1.846, 2.500], [0.840, 1.190], 3.5);
     b.stage = 5;
     // the dash: a dark padded top, a grey-brown panel for dials and vents, a pale one below
-    let line = Curve::new(&[[0.930, 1.176], [1.030, 1.192], [1.100, 1.188], [1.128, 1.168], [1.140, 1.140], [1.146, 1.030], [1.170, 1.010], [1.176, 0.900], [1.160, 0.868], [1.080, 0.850]]);
+    let line = Curve::new(&[[0.790, 1.262], [0.900, 1.226], [1.030, 1.200], [1.100, 1.190], [1.128, 1.168], [1.140, 1.140], [1.146, 1.030], [1.170, 1.010], [1.176, 0.900], [1.160, 0.868], [1.080, 0.850]]);
     let cut = 1.022;
     let dash = Mesh::grid(70, 130, |s, t| { let [u, h] = line.at(line.len() * s); at(u, 0.765 * (2.0 * t - 1.0), h) });
     b.sheet("dash", dash.keep(|p| cut - p.y).hem(0.002, 0.004, |_| true), Finish::Black, 1.6, 12.0, &steel);
@@ -780,8 +792,8 @@ fn inside(b: &mut Bench) {
     b.rides("switches", sw.with(&boxed(at(1.176, 0.190, 0.916), [0.090, 0.020, 0.006], 0.004)), Finish::Black, 0.6, "lower dash");
     b.rides("glove box lid", boxed(at(1.176, 0.555, 0.945), [0.175, 0.056, 0.005], 0.010), Finish::Leather, 1.0, "lower dash");
     b.rides("glove box lock", turned(at(1.182, 0.555, 0.985), Vec3::NEG_Z, &[[0.0, 0.012], [0.005, 0.011], [0.006, 0.0]], 24), Finish::Chrome, 0.1, "lower dash");
-    helm(b, at(1.345, d, 1.110), Vec3::new(0.0, 0.52, -0.855), 0.205, 0.0125, &[1.95, -1.95], at(0.740, d, 0.900), at(-0.250, -0.300, 0.640), Finish::Black);
-    b.inner("horn pad", boxed(Vec3::ZERO, [0.086, 0.050, 0.016], 0.014).turned(Quat::from_rotation_x(0.546)).moved(at(1.352, d, 1.102)), Finish::Black, 0.5, "steering wheel");
+    helm(b, at(1.340, d, 1.130), Vec3::new(0.0, 0.52, -0.855), 0.205, 0.0125, &[1.95, -1.95], at(0.740, d, 0.900), at(-0.250, -0.300, 0.640), Finish::Black);
+    b.inner("horn pad", boxed(Vec3::ZERO, [0.086, 0.050, 0.016], 0.014).turned(Quat::from_rotation_x(0.546)).moved(at(1.347, d, 1.122)), Finish::Black, 0.5, "steering wheel");
     pedals(b, 0.900, 0.790, &[[-0.310, 0.040], [-0.450, 0.034], [-0.540, 0.026]], "bulkhead");
     // the selector stands in a box on the tunnel, the transfer lever beside it
     b.rides("selector box", boxed(at(1.330, 0.010, 0.800), [0.075, 0.040, 0.130], 0.012), Finish::Black, 1.2, "front floor");
@@ -812,10 +824,11 @@ fn joints(b: &mut Bench) {
     ] {
         b.weld(x, y, reach, 0.045, kn);
     }
-    b.weld("front wing ~", "apron ~", 0.12, 0.15, 7.0);
+    b.weld("front wing ~", "apron ~", 0.12, 0.08, 9.0);
+    b.weld("front wing ~", "sill ~", 0.08, 0.05, 10.0);
     b.weld("front wing ~", "screen frame", 0.04, 0.10, 6.0);
-    b.bolt("front wing ~", "hinge post ~", at(0.810, 0.830, 0.620), 9.0);
-    b.bolt("front wing ~", "hinge post ~", at(0.810, 0.830, 1.000), 9.0);
+    b.bolt("front wing ~", "hinge post ~", at(0.810, 0.830, 0.620), 24.0);
+    b.bolt("front wing ~", "hinge post ~", at(0.810, 0.830, 1.000), 24.0);
     b.bolt("radiator support", "nose crossmember", at(-0.545, 0.330, 0.580), 12.0);
     b.bolt("apron ~", "frame horn ~", at(-0.320, 0.400, 0.630), 10.0);
     b.bolt("apron ~", "frame rail ~", at(0.350, 0.400, 0.620), 10.0);
