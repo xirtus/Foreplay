@@ -39,7 +39,6 @@ foreplay-terrain = { path = "../foreplay-terrain" }
 neptune = { git = "https://github.com/xirtus/neptune", tag = "v0.3.0", default-features = false, features = ["vapor"] }
 oxide-mst = { git = "https://github.com/xirtus/oxide", tag = "v0.1.0" }
 foreplay-physics = { path = "../foreplay-physics" }
-foreplay-motion = { path = "../foreplay-motion" }
 foreplay-audio = { path = "../foreplay-audio" }
 foreplay-net = { path = "../foreplay-net" }
 foreplay-script = { path = "../foreplay-script" }
