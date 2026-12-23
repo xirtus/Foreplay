@@ -711,7 +711,7 @@ fn meet(a: &mut Wreck, b: &mut Wreck, list: &mut [Pair], blow: &mut Blow) {
 }
 
 /// Which nodes of the two are about to touch.
-fn pairs(a: &Wreck, b: &Wreck, turning: [&[Vec3; 4]; 2]) -> Vec<Pair> {
+fn pairs(a: &Wreck, b: &Wreck, turning: [&[Vec3; 4]; 2], lets: f32) -> Vec<Pair> {
     /// What two cars can close in one tick at the worst, and then some.
     const AHEAD: f32 = 0.45;
     const CELL: f32 = SKIN + AHEAD;
@@ -739,7 +739,7 @@ fn pairs(a: &Wreck, b: &Wreck, turning: [&[Vec3; 4]; 2]) -> Vec<Pair> {
                     let most = if a.solid(i) && b.solid(j as usize) { DIG } else { FLATTEN };
                     let skin = |w: &Wreck, n: usize, turns: &[Vec3; 4]| w.tread(n).map(|k| turns[k].cross(w.at[n] - w.wheel(k).0));
                     let (p, q) = (skin(a, i, turning[0]), skin(b, j as usize, turning[1]));
-                    let rough = if p.is_some() || q.is_some() { 0.9 } else { 0.35 };
+                    let rough = lets * if p.is_some() || q.is_some() { 0.9 } else { 0.35 };
                     out.push(Pair { a: i as u32, b: j, near: d.length().min(SKIN), most, rough, runs: p.unwrap_or_default() - q.unwrap_or_default() });
                 }
             }
@@ -774,7 +774,9 @@ pub(super) fn collide(a: &mut Vehicle, b: &mut Vehicle) -> bool {
     match (&mut a.shell, &mut b.shell) {
         (Some(s), Some(o)) if s.crashing && o.crashing => {
             if s.owed.max(o.owed) >= STEP {
-                let mut list = pairs(&s.wreck, &o.wreck, [&turning[0], &turning[1]]);
+                // once one is on its way up, torn metal lets it go
+                let lets = if s.sprung { 1.0 - 0.9 * drama.min(1.0) } else { 1.0 };
+                let mut list = pairs(&s.wreck, &o.wreck, [&turning[0], &turning[1]], lets);
                 run(s, Some((o, &mut list)));
                 spring_back(s, o, drama);
             }
@@ -816,15 +818,15 @@ fn spring_back(s: &mut Shell, o: &mut Shell, drama: f32) {
     s.wreck.strike(j, p);
     o.wreck.strike(-j, p);
     // Where two cars lock together one rides up on the other: whichever is easier to lift there,
-    // from the corner that was hit, so it goes up and round at once. The other is pressed into
-    // its springs just as hard.
-    let up = drama * THROW * crate::math::smoothstep(8.0, 18.0, s.closing) * s.closing.min(30.0);
+    // from the corner that was hit, so it goes up and round at once. What would press the other
+    // down goes through its wheels into the road.
+    // A glancing hit closes slowly but may still take much of a car's speed.
+    let hard = s.closing.max(s.total.length() / ma.min(mb));
+    let up = drama * THROW * crate::math::smoothstep(4.0, 14.0, hard) * hard.min(25.0);
     let ease = |w: &Wreck, m: f32| 1.0 / m + w.swayed(p, Vec3::Y).y;
     let (es, eo) = (ease(&s.wreck, ma), ease(&o.wreck, mb));
     let lift = Vec3::Y * (up / es.max(eo));
-    let (light, heavy) = if es > eo { (s, o) } else { (o, s) };
-    light.wreck.strike(lift, p);
-    heavy.wreck.strike(-lift, p);
+    if es > eo { s } else { o }.wreck.strike(lift, p);
 }
 
 /// A crashing car against one that stays rigid.
