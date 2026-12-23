@@ -97,6 +97,11 @@ pub fn spawn_point(lay: &Layout, name: &str) -> Option<(Vec3, f32)> {
             }
             (p, c)
         }
+        // the start of the longest bike trail, looking down it
+        "trail" => {
+            let t = lay.trails.iter().filter(|t| t.len() > 12).max_by_key(|t| t.len())?;
+            (t[2], t[12])
+        }
         "cave" => {
             let v = |s: f32| lay.cave.at(s, 0.0).extend(0.0);
             let (a, b) = (v(-11.0), v(0.0));

@@ -65,6 +65,8 @@ pub struct PathNetwork {
     pub obstacles: Vec<[f32; 3]>,
     /// Spots that trails and climbs must reach, such as a cave mouth, as X and Z.
     pub places: Vec<[f32; 2]>,
+    /// Height of the sea, if there is one. Paths stay out of it.
+    pub sea_m: Option<f32>,
     pub seed: u64,
 }
 
@@ -87,6 +89,7 @@ impl Default for PathNetwork {
             }),
             obstacles: Vec::new(),
             places: Vec::new(),
+            sea_m: None,
             seed: 11,
         }
     }
@@ -405,6 +408,9 @@ fn plan_paths(plan: &mut Plan<'_>, network: &PathNetwork, routes: &[FormedRoute]
             let Some(cells) = plan.search(kind, n >= joined, from, to) else {
                 continue;
             };
+            if network.sea_m.is_some() && cells.iter().any(|&p| plan.blocked[plan.at(p)] >= 60.0) {
+                continue;
+            }
             // A blank wall is no way up for anyone.
             let blank = |&&p: &&IVec2| plan.slope(p).length() > 3.2;
             if cells.iter().filter(blank).count() * 6 > cells.len() {
@@ -495,11 +501,11 @@ fn places(plan: &Plan<'_>, kind: PathKind, spacing: f32, routes: &[FormedRoute])
                         _ => slope + (taste - 0.5) * height * 3.0 / spacing,
                     }
                     + 2.0 * plan.water[plan.at(p)];
-                if score < best.0 {
+                if score < best.0 && plan.blocked[plan.at(p)] < 60.0 {
                     best = (score, p);
                 }
             }
-            if plan.slope(best.1).length() < traits(kind).side[1] {
+            if best.0.is_finite() && plan.slope(best.1).length() < traits(kind).side[1] {
                 found.push(best.1);
             }
         }
@@ -672,6 +678,13 @@ pub(super) fn wear_paths(
                 }
             }
         }
+        if let Some(sea) = network.sea_m {
+            for (blocked, height) in plan.blocked.iter_mut().zip(&plan.height) {
+                if *height < sea + 0.8 {
+                    *blocked = 60.0;
+                }
+            }
+        }
         for s in routes.iter().flat_map(|r| &r.stations) {
             let i = plan.at(plan.cell_of(Vec2::new(s.center.x, s.center.z)));
             plan.road[i] = true;
@@ -691,7 +704,7 @@ pub(super) fn wear_paths(
             .collect::<Vec<(PathKind, Vec<Vec2>, Vec<f32>)>>()
     };
     if network.shelves > 0.0 {
-        shelve_walls(land, formed, network.shelves, seed);
+        shelve_walls(land, formed, network, seed);
     }
     lines
         .into_iter()
@@ -791,17 +804,21 @@ fn lay_path(
 
 /// Break every wall into small shelves, some of them missing, that rise and dip
 /// along it. They are only cut in, so nothing hangs off the wall.
-fn shelve_walls(land: &mut CarveOutput, formed: &mut Formed, amount: f32, seed: u32) {
+fn shelve_walls(land: &mut CarveOutput, formed: &mut Formed, network: &PathNetwork, seed: u32) {
     let ground = land.height.clone();
     let (cols, cell) = (ground.width as usize, ground.cell_size);
     // Height from one shelf to the next: a hop, or what the grid can hold.
     let rise = (9.0 * cell).max(2.2);
     let reach = cell.max(0.8);
-    let missing = 0.30 - 0.60 * amount.clamp(0.0, 1.0);
+    let missing = 0.30 - 0.60 * network.shelves.clamp(0.0, 1.0);
+    let sea = network.sea_m.unwrap_or(f32::MIN);
     let mut cut = vec![[0.0_f32; 2]; ground.data.len()];
     fill_rows(cols, &mut cut, |z, row| {
         for (x, out) in row.iter_mut().enumerate() {
             let i = z * cols + x;
+            if ground.data[i] < sea {
+                continue;
+            }
             let at = ground.cell_world_pos(x as u32, z as u32);
             let h = |dx, dz| ground.sample_bilinear(at + Vec2::new(dx, dz));
             let slope = Vec2::new(

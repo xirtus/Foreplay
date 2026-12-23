@@ -36,6 +36,8 @@ foreplay-flora = { path = "../foreplay-flora" }
 foreplay-ir = { path = "../foreplay-ir" }
 bevy_math = { workspace = true }
 image = { workspace = true }
+# What the wrecking ball did, for the film.
+serde_json = { workspace = true }
 
 [lints]
 workspace = true
