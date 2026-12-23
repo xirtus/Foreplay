@@ -276,6 +276,16 @@ impl Dressed {
         p
     }
 
+    /// Puts the clothes where the quick ones made from them ([`crate::Ready`]) are, to draw them.
+    pub fn show(&mut self, skin: &[[f32; 3]], quick: &crate::Ready) {
+        self.body.to = self.with_shoes(points(skin));
+        self.body.from.clone_from(&self.body.to);
+        for (w, c) in self.worn.iter().zip(&quick.cloths) {
+            let n = w.sewn.at.len();
+            self.cloth.at[w.point..w.point + n].copy_from_slice(&c.mesh().0[..n]);
+        }
+    }
+
     /// Follows the posed skin of [`Person::pose`] for `dt` seconds.
     pub fn step(&mut self, skin: &[[f32; 3]], dt: f32) {
         self.body.from = { let new = self.with_shoes(points(skin)); std::mem::replace(&mut self.body.to, new) };
