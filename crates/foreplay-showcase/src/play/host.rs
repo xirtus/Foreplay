@@ -69,6 +69,8 @@ impl HostSession {
         let mut s = Self::new_inner(args)?;
         // weather flags from this list, not the host process's own arguments
         s.game.inner.alive.weather = super::weather::WeatherSystem::from_arg_list(args);
+        // frames come back one late while the next renders (`FP_READBACK_SYNC=1`: wait for each)
+        s.renderer.pipelined_readback = std::env::var("FP_READBACK_SYNC").map_or(true, |v| v == "0");
         Ok(s)
     }
 

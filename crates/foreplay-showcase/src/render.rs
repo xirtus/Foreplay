@@ -573,6 +573,11 @@ pub struct Renderer {
     /// Skip the pixel copy in `render_play_image` (still submit and wait), to test
     /// whether reading the mapped buffer is what costs the time.
     pub skip_readback_copy: bool,
+    /// `render_play_image` returns the previous frame's pixels while this
+    /// frame renders (one frame of latency, CPU and GPU overlap). Live hosts
+    /// turn it on; captures keep it off.
+    pub pipelined_readback: bool,
+    pending_read: Option<PendingRead>,
     /// Where the last live `encode_frame` spent its CPU time (ms): ocean + sea,
     /// culling, falls particles (0 when off or far), everything else, and the
     /// `queue.submit` of the frame; plus whether the falls ran.
@@ -1315,6 +1320,8 @@ impl Renderer {
             last_play_stats: PlayStats::default(),
             last_readback_ms: (0.0, 0.0),
             skip_readback_copy: false,
+            pipelined_readback: false,
+            pending_read: None,
             last_encode_ms: ([0.0; 7], false),
             grass,
             trample: Vec::new(),
@@ -1573,7 +1580,10 @@ impl Renderer {
             gt.finish(&mut enc);
         }
         let ts = std::time::Instant::now();
-        self.queue.submit([skin_enc.finish(), enc.finish()]);
+        let index = self.queue.submit([skin_enc.finish(), enc.finish()]);
+        if let Some(gt) = &self.gpu_timer {
+            gt.submitted(index);
+        }
         self.last_encode_ms.0[4] = ts.elapsed().as_secs_f32() * 1000.0;
         let stats = PlayStats { internal: (iw, ih), draws, streamed_vertices: self.dyn_cache.streamed_vertices, uploads: self.dyn_cache.uploads, cpu_ms: t0.elapsed().as_secs_f32() * 1000.0 };
         self.last_play_stats = stats;
@@ -1585,9 +1595,21 @@ impl Renderer {
         let out = self.out_texture(width, height);
         let view = out.create_view(&Default::default());
         self.render_play(frame, overlays, &PlayTarget { view: &view, format: OUT, width, height, render_scale });
-        let img = self.readback(&out, width, height);
+        let started = self.readback_start(&out, width, height);
+        let ready = if self.pipelined_readback {
+            // hand back the previous frame while this one renders (one frame of delay)
+            match self.pending_read.replace(started) {
+                Some(prev) => prev,
+                None => self.pending_read.take().expect("just stored"),
+            }
+        } else {
+            started
+        };
+        let img = self.readback_finish(ready);
         if let Some(gt) = &self.gpu_timer {
-            self.last_gpu_times = gt.read(&self.device);
+            if let Some(t) = gt.read(&self.device) {
+                self.last_gpu_times = Some(t);
+            }
         }
         img
     }
@@ -2568,6 +2590,12 @@ impl Renderer {
     }
 
     fn readback(&mut self, tex: &wgpu::Texture, w: u32, h: u32) -> image::RgbaImage {
+        let p = self.readback_start(tex, w, h);
+        self.readback_finish(p)
+    }
+
+    /// Copy `tex` into a fresh mappable buffer and ask for the mapping.
+    fn readback_start(&self, tex: &wgpu::Texture, w: u32, h: u32) -> PendingRead {
         let bpr = (w * 4).div_ceil(256) * 256;
         let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("readback"),
@@ -2581,16 +2609,22 @@ impl Renderer {
             wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bpr), rows_per_image: Some(h) } },
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
-        self.queue.submit([enc.finish()]);
-        let slice = buf.slice(..);
+        let index = self.queue.submit([enc.finish()]);
         let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |r| {
+        buf.slice(..).map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send(r);
         });
+        PendingRead { buf, rx: std::sync::Mutex::new(rx), index, w, h, bpr }
+    }
+
+    /// Wait for a started readback (only its own submission) and copy the pixels out.
+    fn readback_finish(&mut self, p: PendingRead) -> image::RgbaImage {
+        let PendingRead { buf, rx, index, w, h, bpr } = p;
         let t_wait = std::time::Instant::now();
-        let _ = self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
-        let _ = rx.recv();
+        let _ = self.device.poll(wgpu::PollType::Wait { submission_index: Some(index), timeout: None });
+        let _ = rx.into_inner().map(|rx| rx.recv());
         let t_copy = std::time::Instant::now();
+        let slice = buf.slice(..);
         let data = slice.get_mapped_range().expect("map");
         let mut img = image::RgbaImage::new(w, h);
         if !self.skip_readback_copy {
@@ -2605,6 +2639,16 @@ impl Renderer {
         self.last_readback_ms = ((t_copy - t_wait).as_secs_f32() * 1000.0, (done - t_copy).as_secs_f32() * 1000.0);
         img
     }
+}
+
+/// A readback in flight (see `Renderer::pipelined_readback`).
+struct PendingRead {
+    buf: wgpu::Buffer,
+    rx: std::sync::Mutex<std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>>,
+    index: wgpu::SubmissionIndex,
+    w: u32,
+    h: u32,
+    bpr: u32,
 }
 
 const IDENT: InstanceRaw = InstanceRaw {

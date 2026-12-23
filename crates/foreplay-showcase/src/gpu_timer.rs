@@ -1,7 +1,7 @@
 //! GPU timestamps between the passes of a play frame (`FP_GPU_TIMES=1`, needs
 //! `TIMESTAMP_QUERY_INSIDE_ENCODERS`). Each [`GpuTimer::mark`] closes a span
 //! named after it; [`GpuTimer::read`] returns `name=ms` for every span of the
-//! last frame once the GPU has finished it.
+//! previous frame (two read slots, so reading never waits on the frame in flight).
 
 use std::sync::Mutex;
 
@@ -10,9 +10,17 @@ const MAX: u32 = 64;
 pub struct GpuTimer {
     qs: wgpu::QuerySet,
     resolve: wgpu::Buffer,
-    read: wgpu::Buffer,
     marks: Mutex<Vec<&'static str>>,
+    slots: Mutex<[Slot; 2]>,
+    seq: std::sync::atomic::AtomicU64,
     period_ns: f32,
+}
+
+struct Slot {
+    read: wgpu::Buffer,
+    marks: Vec<&'static str>,
+    index: Option<wgpu::SubmissionIndex>,
+    seq: u64,
 }
 
 impl GpuTimer {
@@ -30,7 +38,13 @@ impl GpuTimer {
         Some(Self {
             qs: device.create_query_set(&wgpu::QuerySetDescriptor { label: Some("frame timestamps"), ty: wgpu::QueryType::Timestamp, count: MAX }),
             resolve: device.create_buffer(&wgpu::BufferDescriptor { label: Some("timestamps resolve"), size, usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }),
-            read: device.create_buffer(&wgpu::BufferDescriptor { label: Some("timestamps read"), size, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
+            slots: Mutex::new(std::array::from_fn(|_| Slot {
+                read: device.create_buffer(&wgpu::BufferDescriptor { label: Some("timestamps read"), size, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
+                marks: Vec::new(),
+                index: None,
+                seq: 0,
+            })),
+            seq: std::sync::atomic::AtomicU64::new(0),
             marks: Mutex::new(Vec::new()),
             period_ns: queue.get_timestamp_period(),
         })
@@ -54,32 +68,50 @@ impl GpuTimer {
         m.push(name);
     }
 
-    /// Resolve the frame's timestamps into the readback buffer.
+    /// Resolve the frame's timestamps into a free read slot.
     pub fn finish(&self, enc: &mut wgpu::CommandEncoder) {
-        let n = self.marks.lock().expect("timer marks").len() as u32;
+        let marks = self.marks.lock().expect("timer marks").clone();
+        let n = marks.len() as u32;
         if n < 2 {
             return;
         }
+        let mut slots = self.slots.lock().expect("timer slots");
+        let Some(slot) = slots.iter_mut().find(|s| s.marks.is_empty()) else { return };
         enc.resolve_query_set(&self.qs, 0..n, &self.resolve, 0);
-        enc.copy_buffer_to_buffer(&self.resolve, 0, &self.read, 0, n as u64 * 8);
+        enc.copy_buffer_to_buffer(&self.resolve, 0, &slot.read, 0, n as u64 * 8);
+        slot.marks = marks;
+        slot.index = None;
     }
 
-    /// After the frame's work finished: `name=ms ...` per span and the total.
+    /// The frame just finished in `finish` was submitted as `index`.
+    pub fn submitted(&self, index: wgpu::SubmissionIndex) {
+        let mut slots = self.slots.lock().expect("timer slots");
+        if let Some(slot) = slots.iter_mut().find(|s| !s.marks.is_empty() && s.index.is_none()) {
+            slot.index = Some(index);
+            slot.seq = self.seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// The previous frame's spans, `name=ms ... total=ms` (read once a newer
+    /// frame is submitted, so this never waits on the frame in flight).
     pub fn read(&self, device: &wgpu::Device) -> Option<String> {
-        let marks = self.marks.lock().expect("timer marks").clone();
-        if marks.len() < 2 {
+        let mut slots = self.slots.lock().expect("timer slots");
+        if slots.iter().filter(|s| s.index.is_some()).count() < 2 {
             return None;
         }
+        let slot = slots.iter_mut().filter(|s| s.index.is_some()).min_by_key(|s| s.seq)?;
+        let index = slot.index.take()?;
+        let marks = std::mem::take(&mut slot.marks);
         let n = marks.len() as u64;
-        let slice = self.read.slice(0..n * 8);
+        let slice = slot.read.slice(0..n * 8);
         let (tx, rx) = std::sync::mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send(r);
         });
-        let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+        let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(index), timeout: None });
         rx.recv().ok()?.ok()?;
         let ts: Vec<u64> = bytemuck::cast_slice::<u8, u64>(&slice.get_mapped_range().expect("timestamps")).to_vec();
-        self.read.unmap();
+        slot.read.unmap();
         let ms = |a: u64, b: u64| b.saturating_sub(a) as f64 * self.period_ns as f64 / 1e6;
         let mut out = String::new();
         for k in 1..marks.len() {
