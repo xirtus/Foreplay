@@ -223,7 +223,7 @@ fn ends(b: &mut Bench, skin: &Mesh) {
     }
     b.rides("headlamp bowls ~", bowls, Finish::Mirror, 0.8, "headlamp housing ~");
     let flute = |p: Vec3| 0.0007 * (p.x * 520.0).sin();
-    b.sheet("headlamp ~", crate::wedge::pressed(glass.clone(), flute), Finish::LampGlass, 3.0, 0.8, &plastic());
+    b.sheet("headlamp ~", crate::wedge::pressed(glass.clone(), flute), Finish::Fluted, 3.0, 0.8, &plastic());
     b.rides("headlamp rim ~", bead(&crate::works::rim_of(&glass, 160), 0.0022, 0.0022, true), Finish::Black, 0.1, "headlamp housing ~");
     // the black strip across the nose, a lamp at each end of it
     let span = |lo: f32, hi: f32, back: f32, rib: f32| Mesh::grid(((hi - lo) * 700.0) as usize, 10, |s, t| { let y = lo + (hi - lo) * s; face(y, 0.3455 + 0.043 * t, -back + 0.0007 * (y * rib).sin()) });

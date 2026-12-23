@@ -552,7 +552,7 @@ pub(crate) fn headlamp(b: &mut Bench, p: Vec3, d: Vec3, deep: f32, on: &str) {
         let flute = 0.0007 * (q * cs * TAU / 0.0085).sin() * ease(0.0865, 0.078, q);
         Vec3::new(0.024 - 2.6 * q * q + flute, q * cs, q * sn)
     }).turned(Quat::from_rotation_z(PI * 0.5)).turned(Quat::from_rotation_arc(Vec3::Y, d)).moved(p);
-    b.rides("headlamp lens ~", glass, Finish::LampGlass, 0.5, on);
+    b.rides("headlamp lens ~", glass, Finish::Fluted, 0.5, on);
     b.rides("headlamp ring ~", turned(p, d, &[[-0.012, 0.1015], [0.004, 0.1010], [0.012, 0.0970], [0.015, 0.0915], [0.010, 0.0870], [0.002, 0.0860]], 90), Finish::Chrome, 0.3, on);
 }
 

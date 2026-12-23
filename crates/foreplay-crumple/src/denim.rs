@@ -20,7 +20,7 @@ pub const CAR: Car = Car {
 };
 
 const FORM: Form = Form { skin: body, axle: 0.955, rear: 3.927, tail: 5.300 };
-const TYRE: Tyre = Tyre { r: 0.342, wide: 0.205, bead: 0.1830, hub: 0.332, blocks: false };
+pub(crate) const TYRE: Tyre = Tyre { r: 0.342, wide: 0.205, bead: 0.1830, hub: 0.332, blocks: false };
 
 fn c(x: f32, y: f32, z: f32) -> Vec3 { FORM.c(x, y, z) }
 fn r(p: Vec3) -> Vec3 { FORM.r(p) }
@@ -273,7 +273,7 @@ fn trim(b: &mut Bench, k: &Cut, all: &Mesh) {
     b.rides("fuel cap", turned(g - FORM.out(g) * 0.002, FORM.out(g), &[[0.0, 0.052], [0.006, 0.050], [0.010, 0.044], [0.010, 0.030], [0.020, 0.026], [0.021, 0.0]], 48), Finish::Chrome, 0.4, "quarter panel left");
 }
 
-fn wheels(b: &mut Bench) {
+pub(crate) fn wheels(b: &mut Bench) {
     let face = Curve::new(&[[0.030, 0.0], [0.030, 0.0330], [0.034, 0.0420], [0.042, 0.0580], [0.052, 0.0800], [0.054, 0.1050], [0.048, 0.1300], [0.040, 0.1480], [0.036, 0.1610]]);
     let grow = TYRE.bead / 0.1812;
     b.stage = 10;
