@@ -11,7 +11,7 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
 | **AI: GOAP, HTN, utility, crowds** `ai` | shipping (24278 lines) | GOAP and HTN planners, utility AI, state trees with smart objects, perception, crowds, flocks, companions, encounter director, Athena influence maps. | `crates/foreplay-ai` | `GoapWorldState`, `InfluenceMap2D` |
-| **Eris: the AI of every character, animal, enemy and driver** `eris` | experimental (19651 lines) | Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, homes, shops, offices, studios and hotels with owners and rents, many in one building, friends, trust and promises, love, jealousy, family, parties, clubs, faiths, guilds, gangs, elections, secrets, drink and cards, injuries that stay, stress and memories that change people for good, crime, police, wild animals and traffic, where every event knows its cause. | `crates/foreplay-eris` | `brain::Brain`, `brain::Mind`, `cast::Cast`, `cast::Character`, `drives::Drives`, `drives::Lore`, `cradle::Cradle`, `hunt::hunt`, `living::World`, `living::street::Driver`, `living::love::Close`, `living::estate::Estate`, `living::trust::Vow`, `living::ways::Party`, `living::circles::Circle`, `living::player::Do` |
+| **Eris: the AI of every character, animal, enemy and driver** `eris` | experimental (20072 lines) | Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, homes, shops, offices, studios and hotels with owners and rents, many in one building, friends, trust and promises, love, jealousy, family, parties, clubs, faiths, guilds, gangs, elections, secrets, drink and cards, injuries that stay, stress and memories that change people for good, crime, police, wild animals and traffic, where every event knows its cause. | `crates/foreplay-eris` | `brain::Brain`, `brain::Mind`, `cast::Cast`, `cast::Character`, `drives::Drives`, `drives::Lore`, `cradle::Cradle`, `clues::all`, `clues::ask`, `hunt::hunt`, `living::World`, `living::street::Driver`, `living::love::Close`, `living::estate::Estate`, `living::trust::Vow`, `living::ways::Party`, `living::circles::Circle`, `living::player::Do` |
 
 ## audio
 
@@ -314,6 +314,8 @@ Data-only presets (no `template.fptemplate` yet, cannot be used with `fpkit new`
 - note `eris`: entry `drives::Drives` is not defined in its paths (renamed or moved?)
 - note `eris`: entry `drives::Lore` is not defined in its paths (renamed or moved?)
 - note `eris`: entry `cradle::Cradle` is not defined in its paths (renamed or moved?)
+- note `eris`: entry `clues::all` is not defined in its paths (renamed or moved?)
+- note `eris`: entry `clues::ask` is not defined in its paths (renamed or moved?)
 - note `eris`: entry `hunt::hunt` is not defined in its paths (renamed or moved?)
 - note `eris`: entry `living::World` is not defined in its paths (renamed or moved?)
 - note `eris`: entry `living::street::Driver` is not defined in its paths (renamed or moved?)

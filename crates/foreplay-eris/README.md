@@ -66,13 +66,30 @@ No line of that is written in advance. Each comes from somebody's needs, purse, 
 
 ## The accident hunter
 
-`hunt` lives through many towns and picks the strangest chains that nobody wrote: at least four areas of life, joined by links that hardly ever happen. It also lists the areas that never touch, which is where a new rule would do the most.
+`hunt` lives through many towns and picks the strangest chains that nobody wrote: at least four areas of life, joined by links that hardly ever happen. It also lists the areas that never touch, which is where a new rule would do the most, and the kinds of event that come from nowhere. Nothing should happen without a because.
 
 ```sh
 cargo run --release -p foreplay-eris --bin accidents -- --towns 24 --days 120 --seen seen.txt
 ```
 
 With `--seen`, a chain through the same areas in the same order is shown only once. A new kind of event needs an area in `Area::of`; a test names the ones without.
+
+## What a place still shows
+
+`clues` turns the chronicle into things a game can put into the world: a boarded window, blood, skid marks, flowers where somebody died, a mattress on the sidewalk, bins an animal turned over. Nothing is stored, and `Clue::fresh` says how far each has faded.
+
+```rust
+use foreplay_eris::clues;
+
+for clue in clues::all(&world) {
+    let seen = clues::look(&clue);                               // only what an eye can see
+    let answer = clues::ask(&world, neighbor, world.player, clue.event);
+    let said = clues::tell(&world, answer, clue.event);          // "Rosa says it was Milo. I was not there."
+    let next = clues::lead(&world, neighbor, clue.place);        // whom they would send you to
+}
+```
+
+People answer from what they saw or were told, so they can be wrong, and whoever did it admits it only to somebody they trust. `--example detective` walks through towns and counts how often asking around leads to the right person.
 
 ## In a game
 
