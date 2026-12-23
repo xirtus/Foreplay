@@ -9,6 +9,7 @@
     "crates/foreplay-people",
     "crates/foreplay-persona/src/face_control",
     "crates/foreplay-persona/src/face_build.rs",
+    "crates/foreplay-persona/src/face_tissue.rs",
     "crates/foreplay-showcase/src/play/people.rs",
     "crates/foreplay-showcase/src/play/hero/person.rs",
     "crates/foreplay-showcase/src/play/crowd.rs"
@@ -26,7 +27,7 @@
     "Outfit",
     "ScanFaces", "ScanFeature", "SCAN_CAST",
     "ScanExpression",
-    "FaceControls", "FaceBuild",
+    "FaceControls", "FaceBuild", "FaceTissue",
     "BodyShape", "BodyArea", "BODY_TYPES", "body_type"
   ],
   "used_by": [
@@ -49,5 +50,5 @@
     "docs/people/face-controls.md"
   ],
   "repo": "https://github.com/xirtus/genny",
-  "notes": "Proof sheet: cargo run --release -p foreplay-people --example people_showcase -- OUT 10 7. Build a person ~120 ms (do it at load), pose+skin 0.13 ms, render mesh 0.25 ms. Gaps: flat eyes on the scan mesh, painted hair/clothes, face muscles mix learned shapes (physical face sim next). Standalone GPL-3 copy with the tissue solver: github.com/xirtus/genny."
+  "notes": "Proof sheet: cargo run --release -p foreplay-people --example people_showcase -- OUT 10 7. Build a person ~120 ms (do it at load), pose+skin 0.13 ms, render mesh 0.25 ms. Gaps: flat eyes on the scan mesh, painted hair/clothes, expressions without a FaceTissue mix learned shapes. Standalone GPL-3 copy with the tissue solver: github.com/xirtus/genny."
 }
