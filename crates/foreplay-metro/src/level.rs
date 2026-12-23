@@ -461,8 +461,14 @@ impl Level {
     }
 }
 
+/// The car of every train.
+#[must_use]
+pub fn car_model_spec() -> CarSpec {
+    CarSpec::default()
+}
+
 fn car_model() -> CarModel {
-    let spec = CarSpec::default();
+    let spec = car_model_spec();
     let p = parts(&spec);
     let mut body = p.body;
     body.tidy();

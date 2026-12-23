@@ -324,12 +324,15 @@ fn side_streets(w: &mut Works, g: &Ground) {
         for s in [-1.0, 1.0] {
             let (a, b) = (c.kerb, c.cross_half);
             let half = c.cross_kerb + 3.4;
-            let sheet = crate::works::sheet(24, 90, |p, q| {
-                let (x, z) = (m + half * (2.0 * p - 1.0), s * (a + (b - a) * q));
-                let sag = 0.018 * ((x * 1.3 + z * 0.37).sin() * (z * 0.61 + f64::from(k as u32)).sin());
-                v(x, g.road(x, z) + sag - 0.004, z)
-            });
-            w.add(sheet, coat(F::Asphalt, 0.085, 0.085, 0.088));
+            // the mouth of the street apart: it lies in the light of the other one
+            for (a, b, n) in [(a, c.line + 0.4, 8), (c.line + 0.4, b, 82)] {
+                let sheet = crate::works::sheet(24, n, |p, q| {
+                    let (x, z) = (m + half * (2.0 * p - 1.0), s * (a + (b - a) * q));
+                    let sag = 0.018 * ((x * 1.3 + z * 0.37).sin() * (z * 0.61 + f64::from(k as u32)).sin());
+                    v(x, g.road(x, z) + sag - 0.004, z)
+                });
+                w.add(sheet, coat(F::Asphalt, 0.085, 0.085, 0.088));
+            }
             // patches where the road was opened
             for i in 0..5u32 {
                 let r = |q: u32| luck(i * 7 + k as u32 * 100 + u32::from(s > 0.0) * 50, 830 + q);

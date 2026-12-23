@@ -35,6 +35,8 @@ struct View {
     sky: [f32; 4],
     horizon: [f32; 4],
     size: [f32; 4],
+    cars: [[f32; 4]; 16],
+    heads: [[f32; 4]; 4],
 }
 type Mat = [[f32; 4]; 4];
 
@@ -76,8 +78,18 @@ pub struct Frame<'a> {
     /// The movers, and which kind of thing each is ([`Pack::moving`]); the first stands still.
     pub movers: &'a [(Mover, usize)],
     pub seconds: f32,
+    /// Windows and headlamps of the trains ([`crate::ride::Trains::glow`]).
+    pub glow: Glow,
     /// Share by which exposure goes to where it should be; 1 at once.
     pub adapt: f32,
+}
+
+/// Light that trains throw on what they pass: of each car the middle at window height and the way
+/// it points, of each train its headlamps and the way they point.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Glow {
+    pub cars: [[f32; 4]; 16],
+    pub heads: [[f32; 4]; 4],
 }
 
 /// What a frame came to.
@@ -448,6 +460,8 @@ impl Renderer {
             sky: row(f.day.sky, if f.street { 1.0 } else { 0.0 }),
             horizon: row(f.day.horizon, self.coarse),
             size: [size.0 as f32, size.1 as f32, self.frame as f32, f.seconds],
+            cars: f.glow.cars,
+            heads: f.glow.heads,
         };
         let q = &self.queue;
         q.write_buffer(&self.view, 0, bytes_of(&v));

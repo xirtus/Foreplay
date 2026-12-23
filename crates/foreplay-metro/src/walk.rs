@@ -72,6 +72,20 @@ impl Ground {
                 if h.houses.iter().any(|s| { let w = Place::new(s.at, s.yaw).inside(q); w.x > 0.0 && w.x < s.spec.width && w.z < -0.7 && w.z > -s.spec.depth }) {
                     spans.push([COVER as f32 + 0.3, top(p)]);
                 }
+                // one gets through the turnstiles between their middles
+                let (st, s) = (h.station.stairs(), &h.station);
+                let (x, z0, z1) = (st.foot - 4.2, st.near - 0.65, s.wall());
+                let own = if q.z > 0.0 { q } else { DVec3::new(-q.x, 0.0, -q.z) };
+                if own.x > x - 0.1 && own.x < x + 1.1 && own.z > z0 - 0.15 && own.z < z1 {
+                    let lane = (z1 - z0 - 0.24) / 3.0;
+                    let off = (own.z - z0 - 0.12 + lane * 0.5).rem_euclid(lane) - lane * 0.5;
+                    let deck = s.platform as f32;
+                    spans.iter_mut().for_each(|a| if a[0] < deck && a[1] > deck { a[1] = deck; });
+                    spans.retain(|a| a[0] < deck || a[0] > deck + 1.9);
+                    if off.abs() < 0.05 {
+                        spans.push([deck, deck + 1.0]);
+                    }
+                }
                 // the ends of the city
                 if p.x.abs() > half - 0.8 || p.y.abs() > across - 0.8 {
                     spans.push([COVER as f32 + 0.3, top(p)]);
@@ -266,6 +280,13 @@ impl<'a> Floor<'a> {
         Vec3::new(c * q.x - s * q.z, q.y, s * q.x + c * q.z)
     }
 
+    /// Back into the world.
+    #[must_use]
+    pub fn outside(&self, p: Vec3) -> Vec3 {
+        let d = self.out(Vec2::new(p.x, p.z));
+        Vec3::from(self.row.at) + Vec3::new(d.x, p.y, d.y)
+    }
+
     /// Turns a level direction back into the world.
     #[must_use]
     pub fn out(&self, d: Vec2) -> Vec2 {
@@ -296,6 +317,13 @@ impl<'a> Floor<'a> {
     pub fn below(&self, p: Vec3) -> Option<f32> {
         let (x, z) = self.cell(p.x, p.z);
         self.at(x, z).iter().rev().map(|s| s[1]).find(|t| *t <= p.y + 0.05)
+    }
+
+    /// Whether anything of the column at `p` is solid between two heights, own axes.
+    #[must_use]
+    pub fn solid(&self, p: Vec3, lo: f32, hi: f32) -> bool {
+        let (x, z) = self.cell(p.x, p.z);
+        self.at(x, z).iter().any(|s| s[1] > lo && s[0] < hi)
     }
 
     /// Calls `f` with the nearest point of each column that meets an upright body `h` tall at `p`.

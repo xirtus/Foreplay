@@ -18,8 +18,12 @@ pub mod line;
 #[cfg(feature = "play")]
 pub mod pack;
 pub mod parked;
+#[cfg(feature = "play")]
+pub mod play;
 pub mod rails;
 pub mod solid;
+#[cfg(feature = "play")]
+pub mod sound;
 pub mod station;
 pub mod street;
 pub mod thin;
@@ -32,6 +36,10 @@ pub mod level;
 pub mod paint;
 #[cfg(feature = "render")]
 pub mod render;
+#[cfg(feature = "play")]
+pub mod ride;
+#[cfg(feature = "play")]
+pub mod tour;
 #[cfg(feature = "render")]
 pub mod trees;
 #[cfg(feature = "play")]

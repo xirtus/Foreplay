@@ -13,6 +13,8 @@ struct View {
     sky: vec4f,       // w sky seen at all
     horizon: vec4f,   // w coarseness of detail, picture points
     size: vec4f,      // picture points across and down, frame number, seconds
+    cars: array<vec4f, 16>, // middle of each car at window height, 1 if there; its way ahead
+    heads: array<vec4f, 4>, // front of each train at the headlamps, brightness; its way ahead
 }
 struct Mover {
     m: mat3x4f,

@@ -100,6 +100,11 @@ fn measure(stage: &Stage, g: &Gauge, care: Care) -> Vec<Probe> {
         around(i, all).filter_map(|j| from[j].as_ref()).for_each(|c| add(c, 1.0));
         (n > 0.0).then(|| sum.map(|s| s / n))
     };
+    // a point far brighter than all round it has met a lamp by chance: no brighter than twice them
+    let raw: Vec<_> = (0..raw.len()).into_par_iter().map(|i| {
+        let most = around(i, true).filter_map(|j| raw[j].as_ref()).map(|c| c[0].max_element()).fold(0.0, f32::max);
+        raw[i].map(|c| if most > 0.0 && c[0].max_element() > most * 2.0 { c.map(|v| v * (most * 2.0 / c[0].max_element())) } else { c })
+    }).collect();
     // even out the grain a little, then lend light to points that lie inside things
     let even: Vec<_> = (0..raw.len()).into_par_iter().map(|i| raw[i].and_then(|_| mean(&raw, i, 5.0, true))).collect();
     let mut full = even;

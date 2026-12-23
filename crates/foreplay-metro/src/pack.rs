@@ -183,7 +183,13 @@ impl Pack {
         p.side = vec![light.side];
         p.probes = light.probes;
         p.middles = level.middles.iter().map(|q| [q.x as f32, q.y as f32, q.z as f32, 0.0]).collect();
-        p.bore = level.bore.iter().map(|b| Stretch { from: b.0 as f32, volume: u32::from(b.1), mirror: 0 }).collect();
+        p.bore = level.bore.iter().map(|b| {
+            // the mirror picture taken nearest to a passing train
+            let scene = level.volumes.get(usize::from(b.1)).and_then(|v| level.gauges.get(v.gauge)).map_or(0, |g| g.scene);
+            let far = |m: &crate::level::Mirror| m.at.with_x(0.0).distance(DVec3::new(0.0, 2.0, crate::station::TRACK)) + m.at.x.abs() * 0.05;
+            let mirror = level.mirrors.iter().enumerate().filter(|m| m.1.scene == scene).min_by(|a, b| far(a.1).total_cmp(&far(b.1))).map_or(0, |m| m.0);
+            Stretch { from: b.0 as f32, volume: u32::from(b.1), mirror: mirror as u32 }
+        }).collect();
         for g in Ground::of(level) {
             p.grounds.push(g.row(p.columns.len() as u32, p.spans.len() as u32));
             p.columns.extend(g.columns);

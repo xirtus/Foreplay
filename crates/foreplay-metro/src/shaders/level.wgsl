@@ -177,6 +177,42 @@ fn air(c: vec3f, far: f32) -> vec3f {
     return c * t + view.horizon.xyz * (0.62 * (1.0 - t));
 }
 
+/// light that falls out of the windows of trains, and from their headlamps, over pi
+fn passing(p: vec3f, n: vec3f) -> vec3f {
+    var out = vec3f(0.0);
+    for (var i = 0u; i < 16u; i += 2u) {
+        let c = view.cars[i];
+        let d = p - c.xyz;
+        if c.w == 0.0 || dot(d, d) > 400.0 { continue; }
+        let a = view.cars[i + 1u].xyz;
+        let on = dot(d, a);
+        let side = d - a * on;
+        let wide = length(side.xz);
+        // the strip of windows is seen at a slant past the ends of the car, and not from under it
+        let to = vec3f(-side.x, -side.y, -side.z) - a * (on - clamp(on, -8.4, 8.4));
+        let far = max(length(to), 0.35);
+        let l = to / far;
+        let give = smoothstep(1.50, 1.85, wide) * wide / max(length(side), 0.2);
+        // dark between one window and the next
+        let gaps = mix(1.0, 0.45 + 0.55 * smoothstep(-0.5, 0.3, cos(on * 1.396 + 0.4)), exp(-max(wide - 1.6, 0.0) * 0.8));
+        out += vec3f(1.0, 0.96, 0.86) * 0.34 * give * gaps * max(dot(n, l) * 0.85 + 0.15, 0.0) / far * smoothstep(20.0, 14.0, length(d));
+    }
+    for (var i = 0u; i < 4u; i += 2u) {
+        let h = view.heads[i];
+        let d = p - h.xyz;
+        let far2 = dot(d, d);
+        if h.w == 0.0 || far2 > 22500.0 || d.y > 3.0 { continue; }
+        let l = d / sqrt(far2);
+        let c = dot(l, view.heads[i + 1u].xyz);
+        if c <= 0.3 { continue; }
+        let beam = pow(c, 60.0) + 0.10 * pow(c, 6.0);
+        out += vec3f(1.0, 0.86, 0.62) * h.w * beam * max(-dot(n, l), 0.0) / max(far2, 1.0) * smoothstep(150.0, 90.0, sqrt(far2));
+    }
+    return out;
+}
+/// lamps in a car are kept low enough to see out
+const CAR_LAMPS = 0.55;
+
 struct Look { light: vec3f, clear: f32 }
 fn look(o: Out, front: bool, glass: bool) -> Look {
     let piece = piece_at(o.id.x);
@@ -201,7 +237,10 @@ fn look(o: Out, front: bool, glass: bool) -> Look {
     // a car's own light and mirror picture live in the axes of the car
     let inner = (piece.light >> 12u) & 0xfffu;
     let car = o.id.y > 0u && inner != 0u && within(volumes[inner], o.laid + n * 0.10);
-    let light = light_at(o.world, o.laid, select(flat_n, n, car), piece, mover);
+    var light = light_at(o.world, o.laid, select(flat_n, n, car), piece, mover);
+    if car { light.a *= CAR_LAMPS; light.x *= CAR_LAMPS; light.y *= CAR_LAMPS; light.z *= CAR_LAMPS; }
+    var extra = vec3f(0.0);
+    if o.id.y == 0u { extra = passing(o.world, wn); }
     let ln = select(wn, bent, car);
     let ao = select(textureLoad(shade, vec2i(o.clip.xy), 0).x, 1.0, glass);
     var id = piece.coat >> 24u;
@@ -209,7 +248,7 @@ fn look(o: Out, front: bool, glass: bool) -> Look {
     let mp = select(o.world, o.laid, car);
     let r = reflect(-select(v, back, car), ln);
     // the mirror picture was taken some way off: bring it to the brightness of this place
-    let rl = falls(light, r);
+    let rl = falls(light, r) + extra * 0.6;
     var out = vec3f(0.0);
     let blurred = mirrored(id, mp, r, 1.0);
     let scale = clamp(grey(rl) / max(grey(blurred), 1e-4), 0.05, 3.0);
@@ -224,7 +263,7 @@ fn look(o: Out, front: bool, glass: bool) -> Look {
     let f0 = mix(vec3f(0.04), k.base, k.metal);
     let fc = k.coat * fresnel(vec3f(0.04), nv).x;
     let spread = sent(f0, k.rough, nv);
-    out = k.base * (1.0 - k.metal) * (1.0 - spread) * falls(light, ln) * ao;
+    out = k.base * (1.0 - k.metal) * (1.0 - spread) * (falls(light, ln) * ao + extra * (0.4 + 0.6 * ao));
     out += spread * mirrored(id, mp, r, k.rough) * scale * shut;
     out *= 1.0 - fc;
     if k.coat > 0.0 { out += k.coat * sent(vec3f(0.04), k.coat_rough, nv) * mirrored(id, mp, r, k.coat_rough) * scale * shut; }
