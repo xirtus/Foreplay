@@ -64,7 +64,8 @@ pub struct Piece {
     pub tris: Vec<u32>,
 }
 
-/// A texture: colour (sRGB, with opacity), bend of the surface, and shine (green rough, blue metal).
+/// A texture: colour (sRGB, with opacity), bend of the surface, and shine (green rough, blue metal,
+/// red how much of it is standing fibres, alpha 1 where those are wool and 0 where they are silk).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Page {
     pub wide: u32,
@@ -132,8 +133,10 @@ fn sort(s: &Shape) -> Sort {
         Kind::Etched if wide > 0.06 => Sort::Repeats([0.16, 0.256], [160, 256], true),
         Kind::Masonry => Sort::Repeats([4.0, 3.6], [512, 460], false),
         Kind::Marquetry => Sort::Whole(0.0022),
-        Kind::Carpet | Kind::Persian(_) => Sort::Whole(0.0050),
-        Kind::Fresco => Sort::Whole(0.0055),
+        Kind::Carpet | Kind::Persian(_) => Sort::Whole(0.0036),
+        Kind::Turkey(_) if wide > 0.06 => Sort::Repeats([look::TURKEY; 2], [360, 360], true),
+        Kind::Fresco => Sort::Whole(0.0045),
+        Kind::Mural(_) => Sort::Whole(0.0032),
         Kind::Paper if wide > 0.06 && s.half.min_element() < 0.02 => Sort::Whole(0.0020),
         Kind::China if s.half.x > s.half.y * 3.0 => Sort::Whole(0.0025),
         _ => Sort::Plain,
@@ -171,16 +174,18 @@ struct Paint {
     bend: Vec<Vec2>,
     rough: Vec<f32>,
     metal: Vec<f32>,
+    /// Standing fibres: how much of it, and whether they are long wool or short silk.
+    pile: Vec<Vec2>,
 }
 
 impl Paint {
     /// Paints `shape` from above its wide side.
     fn of(shape: &Shape, seed: u32, wide: usize, high: usize, at: impl Fn(f32, f32) -> Vec2, px: f32) -> Self {
-        let mut p = Self { wide, high, base: vec![], alpha: vec![], bend: vec![], rough: vec![], metal: vec![] };
+        let mut p = Self { wide, high, base: vec![], alpha: vec![], bend: vec![], rough: vec![], metal: vec![], pile: vec![] };
         let h = shape.half;
         // the same choice of axes as `look::flat`
         let thin = if h.y <= h.x.min(h.z) { 1 } else if h.x < h.z { 0 } else { 2 };
-        let probe = look::flat(shape, Vec3::new(1.0, 2.0, 3.0));
+        let probe = if look::vaulted(shape) { Vec2::new(1.0, 3.0) } else { look::flat(shape, Vec3::new(1.0, 2.0, 3.0)) };
         let axis = |v: f32| v as usize - 1;
         let (u, w) = (axis(probe.x), axis(probe.y));
         let _ = thin;
@@ -192,6 +197,9 @@ impl Paint {
                 pos[u] = q.x;
                 pos[w] = q.y;
                 pos[t] = h[t];
+                if look::vaulted(shape) {
+                    pos = Vec3::new(q.x / 1.5, -q.x / 1.5, q.y);
+                }
                 n[t] = 1.0;
                 let s = shade(shape, seed, pos, n, px);
                 p.base.push(s.base);
@@ -199,6 +207,7 @@ impl Paint {
                 p.bend.push(Vec2::new(s.normal[u], s.normal[w]) / s.normal[t].max(0.2));
                 p.rough.push(gloss(&s));
                 p.metal.push(s.metal);
+                p.pile.push(if s.fibre == look::SILK { Vec2::ZERO } else { Vec2::new(s.pile, f32::from(u8::from(s.fibre == look::WOOL))) });
             }
         }
         p
@@ -207,7 +216,7 @@ impl Paint {
     /// Lets the last fifth run into what would have come before the first texel, so that the page
     /// repeats without a line.
     fn closed(self, wide: usize, high: usize) -> Self {
-        let mut out = Self { wide, high, base: vec![], alpha: vec![], bend: vec![], rough: vec![], metal: vec![] };
+        let mut out = Self { wide, high, base: vec![], alpha: vec![], bend: vec![], rough: vec![], metal: vec![], pile: vec![] };
         let (mx, my) = (self.wide - wide, self.high - high);
         for j in 0..high {
             for i in 0..wide {
@@ -215,11 +224,11 @@ impl Paint {
                 let a = if i < mx { 1.0 - (i as f32 + 0.5) / mx as f32 } else { 0.0 };
                 let b = if j < my { 1.0 - (j as f32 + 0.5) / my as f32 } else { 0.0 };
                 let k = |x: usize, y: usize| (j + if y == 1 { high } else { 0 }) * self.wide + i + if x == 1 { wide } else { 0 };
-                let mut sum = (Vec3::ZERO, 0.0, Vec2::ZERO, 0.0, 0.0);
+                let mut sum = (Vec3::ZERO, 0.0, Vec2::ZERO, 0.0, 0.0, Vec2::ZERO);
                 for (x, y, g) in [(0, 0, (1.0 - a) * (1.0 - b)), (1, 0, a * (1.0 - b)), (0, 1, (1.0 - a) * b), (1, 1, a * b)] {
                     if g > 0.0 {
                         let k = k(x, y);
-                        sum = (sum.0 + self.base[k] * g, sum.1 + self.alpha[k] * g, sum.2 + self.bend[k] * g, sum.3 + self.rough[k] * g, sum.4 + self.metal[k] * g);
+                        sum = (sum.0 + self.base[k] * g, sum.1 + self.alpha[k] * g, sum.2 + self.bend[k] * g, sum.3 + self.rough[k] * g, sum.4 + self.metal[k] * g, sum.5 + self.pile[k] * g);
                     }
                 }
                 out.base.push(sum.0);
@@ -227,6 +236,7 @@ impl Paint {
                 out.bend.push(sum.2);
                 out.rough.push(sum.3);
                 out.metal.push(sum.4);
+                out.pile.push(sum.5);
             }
         }
         out
@@ -238,7 +248,7 @@ impl Paint {
             let c = self.base[i];
             p.color.extend([srgb(c.x), srgb(c.y), srgb(c.z), (self.alpha[i].clamp(0.0, 1.0) * 255.0) as u8]);
             p.bend.extend(coded(self.bend[i]));
-            p.shine.extend([255, (self.rough[i].clamp(0.0, 1.0) * 255.0) as u8, (self.metal[i].clamp(0.0, 1.0) * 255.0) as u8, 255]);
+            p.shine.extend([self.pile[i].x, self.rough[i], self.metal[i], self.pile[i].y].map(|x| (x.clamp(0.0, 1.0) * 255.0) as u8));
         }
         p
     }
@@ -475,7 +485,7 @@ impl Book {
                 Sort::Plain => continue,
                 Sort::Repeats(..) => ([0, 0], 0),
                 // designs of nearly the same size are one design, in three cuts
-                Sort::Whole(_) => { let h = look::flat(s, s.half); ([(h.x / 0.006).round() as i32, (h.y / 0.006).round() as i32], i as u32 % if s.finish.kind == Kind::Marquetry { 3 } else { 1 }) }
+                Sort::Whole(_) => { let h = look::reach(s); ([(h.x / 0.006).round() as i32, (h.y / 0.006).round() as i32], i as u32 % if s.finish.kind == Kind::Marquetry { 3 } else { 1 }) }
             };
             let k = *known.entry((s.finish.kind, tint, size, vary)).or_insert_with(|| { jobs.push(Job { shape: i, seed: 7 + vary * 13, sort, paint: None }); jobs.len() - 1 });
             of[i] = Some(k);
@@ -492,13 +502,13 @@ impl Book {
                     Paint::of(&big, j.seed, more[0], more[1], |a, b| start + Vec2::new(a * 1.25 * m[0], b * 1.25 * m[1]), m[0] / n[0] as f32).closed(n[0] as usize, n[1] as usize)
                 }
                 Sort::Whole(px) => {
-                    let h = look::flat(s, s.half);
-                    let n = [h.x, h.y].map(|x| ((2.0 * x / px).ceil() as usize).clamp(4, SHEET - 4));
+                    let h = look::reach(s);
+                    let n = [(h.x, SHEET - 4), (h.y, 4096)].map(|(x, most)| ((2.0 * x / px).ceil() as usize).clamp(4, most));
                     Paint::of(s, j.seed, n[0], n[1], |a, b| Vec2::new((2.0 * a - 1.0) * h.x, (2.0 * b - 1.0) * h.y), px)
                 }
             });
         });
-        let mut pages = vec![Page { wide: 4, high: 4, color: vec![255; 64], bend: [128, 128, 255, 255].repeat(16), shine: vec![255; 64] }];
+        let mut pages = vec![Page { wide: 4, high: 4, color: vec![255; 64], bend: [128, 128, 255, 255].repeat(16), shine: [0, 255, 255, 255].repeat(16) }];
         // designs go on shelves, tallest first, with a rim of two texels each
         let mut order: Vec<usize> = (0..jobs.len()).filter(|&k| matches!(jobs[k].sort, Sort::Whole(_))).collect();
         order.sort_by_key(|&k| std::cmp::Reverse(jobs[k].paint.as_ref().map_or(0, |p| p.high)));
@@ -516,7 +526,7 @@ impl Book {
         let high = (y + row).next_multiple_of(4).max(4);
         let mut places: Vec<Place> = vec![Place::Plain; jobs.len()];
         if !spots.is_empty() {
-            let mut sheet = Page { wide: SHEET as u32, high: high as u32, color: vec![0; SHEET * high * 4], bend: [128, 128, 255, 255].repeat(SHEET * high), shine: vec![255; SHEET * high * 4] };
+            let mut sheet = Page { wide: SHEET as u32, high: high as u32, color: vec![0; SHEET * high * 4], bend: [128, 128, 255, 255].repeat(SHEET * high), shine: [0, 255, 255, 255].repeat(SHEET * high) };
             for (k, x, y) in spots {
                 let p = jobs[k].paint.as_ref().expect("painted");
                 let own = p.page();
@@ -566,10 +576,10 @@ fn cut(s: &Shape, place: Place, step: &Step) -> Option<(Vec<Dot>, Vec<u32>)> {
         for c in 0..3 {
             let uv = match place {
                 Place::Plain => Vec2::ZERO,
-                Place::Repeats(_, m, true) => look::flat(s, p[c]) / Vec2::from(m),
+                Place::Repeats(_, m, true) => look::laid(s, p[c], n[c]) / Vec2::from(m),
                 Place::Repeats(_, m, false) => look::wrapped(s, p[c], face) / Vec2::from(m),
                 Place::Whole(_, r) => {
-                    let h = look::flat(s, s.half).max(Vec2::splat(1e-4));
+                    let h = look::reach(s).max(Vec2::splat(1e-4));
                     let q = (look::flat(s, p[c]) / h * 0.5 + 0.5).clamp(Vec2::ZERO, Vec2::ONE);
                     Vec2::new(r[0] + q.x * r[2], r[1] + q.y * r[3])
                 }
@@ -760,7 +770,8 @@ mod tests {
         let count: Vec<usize> = l.steps.iter().map(|s| s.iter().map(|p| p.tris.len() / 3).sum()).collect();
         eprintln!("{} corners", l.steps[0].iter().map(|p| p.dots.len()).sum::<usize>());
         eprintln!("{} triangles become {count:?}; {} pages, {} texels; pieces {:?}", m.triangles(), l.pages.len(), l.pages.iter().map(|p| p.wide * p.high).sum::<u32>(), l.steps.iter().map(Vec::len).collect::<Vec<_>>());
-        assert!(count[0] < 1_400_000 && count[1] < 500_000 && count[2] < 120_000 && count[3] < 15_000, "{count:?}");
+        // a third of the finest step is carving; only the car one is in ever shows it
+        assert!(count[0] < 1_600_000 && count[1] < 600_000 && count[2] < 120_000 && count[3] < 15_000, "{count:?}");
         assert!(l.steps.iter().flatten().all(|p| p.tris.iter().all(|i| (*i as usize) < p.dots.len()) && (p.page as usize) < l.pages.len()));
         let b = l.to_bytes();
         let back = Lite::from_bytes(&b).expect("a whole file");

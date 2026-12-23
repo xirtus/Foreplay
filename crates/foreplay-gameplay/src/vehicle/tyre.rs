@@ -104,6 +104,8 @@ pub struct Work {
     pub hard: f32,
     pub water_m: f32,
     pub air_c: f32,
+    /// How far the wheel leans (rad): it wears on that edge.
+    pub lean: f32,
 }
 
 /// One tyre's live state.
@@ -173,10 +175,10 @@ impl Tyre {
 
     /// How much nearer the hub is to the road than on a new tyre (m).
     #[must_use]
-    pub fn sag(&self, size: &Size, spin: f32, turn: f32) -> f32 {
+    pub fn sag(&self, spin: f32, turn: f32) -> f32 {
         let w = Self::touching(spin, turn, 0.0);
         let left: f32 = w.iter().zip(&self.tread_m).map(|(a, b)| a * b).sum();
-        self.compound.tread_m - left + if self.burst { 0.2 * size.radius_m } else { 0.0 }
+        self.compound.tread_m - left
     }
 
     /// Grip against a tyre at its best. `hard` is how much of the ground is a road.
@@ -241,7 +243,7 @@ impl Tyre {
 
         // ---- wear
         let hot = self.tread_c + self.flash_c;
-        let rate = ABRASION * self.compound.wear * (1.0 + ((hot - 60.0).max(0.0) / 60.0).powi(2)).min(25.0) * (0.2 + 0.8 * w.hard) * (1.0 - 0.7 * wet);
+        let rate = ABRASION * self.compound.wear * (1.0 + ((hot - 60.0).max(0.0) / 60.0).powi(2)).min(25.0) * (0.2 + 0.8 * w.hard) * (1.0 - 0.7 * wet) * (1.0 + 10.0 * w.lean.abs());
         let lost = rate * w.slip_w * dt;
         if lost > 0.0 && !self.burst {
             self.lost_kg += lost;
@@ -332,7 +334,7 @@ mod tests {
         let mut spin = 0.0f32;
         for _ in 0..(secs / DT) as usize {
             spin = (spin + v / SIZE.radius_m * DT).rem_euclid(TAU);
-            t.step(&SIZE, &Work { slip_w, rolling_w: 0.012 * 3600.0 * v, patch_m2: 0.018, roll_mps: v, ground_mps: v, spin, hard: 1.0, water_m, air_c: 20.0 }, DT);
+            t.step(&SIZE, &Work { slip_w, rolling_w: 0.012 * 3600.0 * v, patch_m2: 0.018, roll_mps: v, ground_mps: v, spin, hard: 1.0, lean: 0.0, water_m, air_c: 20.0 }, DT);
         }
     }
 

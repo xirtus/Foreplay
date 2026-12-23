@@ -41,6 +41,11 @@ struct TOut {
     @location(5) mr: vec2f,
     @location(6) ao: f32,
     @location(7) wet: f32,
+    // place, normal and way to the eye in the model's own space, so that pile stands still while
+    // the train runs
+    @location(8) own: vec3f,
+    @location(9) own_n: vec3f,
+    @location(10) own_v: vec3f,
 }
 
 fn t_world(i: TIn) -> vec3f {
@@ -61,6 +66,9 @@ fn vs_textured(i: TIn) -> TOut {
     o.mr = vec2f(i.aux, i.wind);
     o.ao = i.ao;
     o.wet = i.tint.w;
+    o.own = i.pos;
+    o.own_n = i.normal;
+    o.own_v = (g.cam_pos.xyz - o.world) * mat3x3f(i.m0.xyz, i.m1.xyz, i.m2.xyz);
     return o;
 }
 
@@ -102,6 +110,37 @@ fn perturb(n: vec3f, p: vec3f, uv: vec2f, tn: vec3f) -> vec3f {
     return normalize(t * inv * tn.x - b * inv * tn.y + n * tn.z);
 }
 
+// Standing wool or silk under the lamps of a room: colour sent to the eye for a light of 1.
+fn room_pile(i: TOut, side: f32, dye: vec3f, wool: bool) -> vec3f {
+    let far = length(i.own_v);
+    let v = i.own_v / max(far, 1e-4);
+    let n = normalize(i.own_n) * side;
+    let px = max(length(dpdx(i.own)), length(dpdy(i.own))) * 0.7;
+    let c = pile_kind(select(0u, 3u, wool));
+    let nv = max(dot(n, v), 0.12);
+    var q = i.own;
+    var deep = 0.0;
+    // near by one looks down between the tufts
+    let near = solid_keep(c.pitch * 2.2, px);
+    if (wool && near > 0.0) {
+        let slant = (v - n * dot(n, v)) / nv;
+        for (var k = 0; k < 9; k++) {
+            deep = f32(k) / 9.0;
+            q = i.own - slant * (deep * c.high * 0.8);
+            let tuft = 0.62 + 0.75 * solid_noise(q / (c.pitch * 1.25)) + 0.22 * solid_noise(q * 1100.0);
+            if (1.0 - deep <= tuft) { break; }
+        }
+    }
+    let brush = select(vec3f(0.0, -1.0, 0.45), vec3f(0.0, 0.0, 1.0), wool);
+    let s = pile_stand(c, q, n, brush, 5u, px);
+    // chandeliers above, brackets on the walls: one light from over it, one from beside the eye
+    let a = normalize(n * 0.7 + vec3f(0.0, 1.0, 0.0));
+    let b = normalize(n + v * 0.6 + vec3f(0.35, 0.5, 0.35));
+    let d = clamp(dye * s.tone, vec3f(0.0), vec3f(0.95));
+    let sent = pile_glance(c, d, s.way, n, v, a) / max(dot(n, a), 0.3) + pile_glance(c, d, s.way, n, v, b) / max(dot(n, b), 0.3);
+    return min(sent * 2.3, vec3f(1.5)) * mix(1.0, mix(1.12, 0.25, deep), near);
+}
+
 fn textured_color(i: TOut, ff: bool) -> vec4f {
     let p = i.world;
     let v = normalize(g.cam_pos.xyz - p);
@@ -131,8 +170,18 @@ fn textured_color(i: TOut, ff: bool) -> vec4f {
             s.emissive = alb.rgb * min(i.color.a - 1.0, 9.0) * 0.6;
         } else {
             // light goes from wall to wall, so no corner of a room is quite without
-            s.emissive = alb.rgb * vec3f(1.0, 0.80, 0.58) * (0.05 + i.color.a * 0.95) * mix(1.0, 0.55, s.metal);
+            // the lamps hang high: carving shows by its lit upper edges and shaded lower ones
+            let shape = 0.42 + 0.66 * max(dot(s.n, normalize(v + vec3f(0.25, 1.3, 0.15))), 0.0);
+            // gold and brass mirror them, and the dark between them
+            let r = reflect(-v, s.n);
+            let glint = 0.22 + 0.50 * smoothstep(-0.3, 0.8, r.y) + 1.9 * pow(max(dot(r, normalize(vec3f(0.3, 0.9, 0.25))), 0.0), 14.0);
+            s.emissive = alb.rgb * vec3f(1.0, 0.80, 0.58) * (0.05 + i.color.a * 0.95) * mix(shape * 1.12, glint, s.metal);
             s.ao = max(s.ao, 0.20);
+            if (mr.r > 0.02) {
+                let lit = room_pile(i, select(-1.0, 1.0, ff), alb.rgb, mr.a > 0.5);
+                s.emissive = mix(s.emissive, lit * vec3f(1.0, 0.80, 0.58) * (0.05 + i.color.a * 0.95), mr.r);
+                s.spec = mix(1.0, 0.25, mr.r);
+            }
         }
     }
     // wet (Lagarde's porous model): water fills the pores of rough

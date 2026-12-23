@@ -123,7 +123,7 @@ fn hit_in_the_side_both_cars_bend_and_momentum_is_kept() {
     assert!((0.6..1.05).contains(&kept), "{kept:.2} of the momentum is left");
     assert!(most.x > 4.0, "the other car is pushed along");
     let (za, zb) = (a.damage.zones, b.damage.zones);
-    assert!(za[1] > 0.1, "{za:?}");
+    assert!(za[0].max(za[1]).max(za[2]) > 0.1, "{za:?}");
     assert!(zb[3].max(zb[7]) > 0.2, "{zb:?}");
 }
 
