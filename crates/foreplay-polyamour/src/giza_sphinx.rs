@@ -400,7 +400,7 @@ impl<'a> Statue<'a> {
             e = SKIN;
         }
         // the nose was broken off
-        let mut d = meet(d + e, -ball(p, DVec3::new(LIPS + 0.75, 16.05, 0.0), DVec3::new(1.0, 0.95, 0.72)), 0.12);
+        let mut d = meet(d + e, 0.16 * (noise(p * 2.6) - 0.5) - slab(p, DVec3::new(LIPS + 0.27, 16.22, 0.0), DVec3::new(1.05, 0.74, 0.80), 0.25), 0.10);
         // the great crack behind the shoulders, filled at the top in our time
         let w = p.x + 13.6 + 0.10 * p.z + 1.4 * (noise(DVec3::new(2.0, p.y * 0.5, p.z * 0.4)) - 0.5);
         d = d.max(((0.20 + 0.03 * p.y - w.abs()).min(11.2 - p.y)).min(p.y - 5.0));
@@ -600,6 +600,18 @@ mod tests {
             let f = demolishable(&m).unwrap_or_else(|e| panic!("{:?}: {e}", s.age));
             println!("{:?}: {} pieces, {} bearing", s.age, f.pieces, f.bearing);
         }
+    }
+
+    #[test]
+    fn todays_has_no_nose() {
+        let head = Head::sit(SphinxSpec::default().face).unwrap();
+        let front = |today: bool, y: f64| {
+            let it = Statue::new(&head, today);
+            (0..500).map(|i| 22.5 - 0.01 * f64::from(i)).find(|x| it.rock(DVec3::new(*x, y, 0.0)) < 0.0).unwrap_or(0.0)
+        };
+        // between the bridge and the upper lip
+        let most = |today| (0..7).map(|i| front(today, 16.0 + 0.1 * f64::from(i))).fold(0.0, f64::max);
+        assert!(most(false) - most(true) > 0.45, "{:.2} and {:.2}", most(false), most(true));
     }
 
     #[test]
