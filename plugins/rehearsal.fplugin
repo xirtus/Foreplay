@@ -1,15 +1,16 @@
 {
   "id": "rehearsal",
-  "name": "Rehearsal (trains Instinct from a folder of animations)",
+  "name": "Rehearsal & Instinct Studio (batch animation trainer and .fipack packs)",
   "category": "character",
-  "summary": "One command on a folder of GLB or BVH animations: puts every move on our skeleton whatever its bones are called, measures timing, speed, balance and strain, reports which moves our own code still lacks, and trains the network (foreplay_motion::instinct) that fills in spine, shoulders, elbows and knees between hands, feet and head. Keeps what packs allow apart (rights.txt).",
+  "summary": "Batch-trains Instinct (foreplay_motion::instinct) from folders of GLB/glTF/FBX/BVH/uasset/fpclip animations, exports checksummed shareable .fipack containers (foreplay_motion::pack) with zero raw keyframes, inspects packs via CLI (rehearse pack / rehearse inspect), and provides a native egui desktop app (instinct-studio behind --features app). Enforces rights.txt and refuses output inside git repos.",
   "status": "experimental",
   "crate": "foreplay-rehearsal",
   "paths": [
     "crates/foreplay-rehearsal"
   ],
   "entry": [
-    "instinct::Instinct"
+    "instinct::Instinct",
+    "pack::InstinctPack"
   ],
   "used_by": [],
   "controls": {},
@@ -25,5 +26,5 @@
   "docs": [
     "docs/REHEARSAL.md"
   ],
-  "notes": "cargo run --release -p foreplay-rehearsal -- FOLDER [OUT] [--minutes 2] [--study]. OUT must be outside any git repository."
+  "notes": "CLI: cargo run --release -p foreplay-rehearsal -- pack|inspect|FOLDER. GUI: cargo run --release -p foreplay-rehearsal --features app --bin instinct-studio. OUT must be outside any git repository."
 }

@@ -2550,11 +2550,15 @@ name = "foreplay-rehearsal"
 version = "0.1.0"
 dependencies = [
  "bevy_math",
+ "eframe",
+ "egui",
  "foreplay-core",
  "foreplay-motion",
  "gltf",
  "miniz_oxide 0.8.9",
  "rayon",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

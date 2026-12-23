@@ -12,6 +12,15 @@ publish = false
 name = "rehearse"
 path = "src/main.rs"
 
+[[bin]]
+name = "instinct-studio"
+path = "src/bin/instinct_studio.rs"
+required-features = ["app"]
+
+[features]
+default = []
+app = ["dep:egui", "dep:eframe"]
+
 [dependencies]
 bevy_math = { workspace = true }
 foreplay-core = { path = "../foreplay-core" }
@@ -19,3 +28,7 @@ foreplay-motion = { path = "../foreplay-motion" }
 gltf = { workspace = true }
 miniz_oxide = "0.8"
 rayon = "1.12"
+serde = { workspace = true }
+serde_json = { workspace = true }
+egui = { workspace = true, optional = true }
+eframe = { workspace = true, optional = true }
