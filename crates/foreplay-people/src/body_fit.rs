@@ -1013,7 +1013,7 @@ impl BodyPreset {
             }
         } else {
             match self.scan {
-                Some(c) => Person::from_body_coefficients(&recipe, c)?,
+                Some(c) => Person::from_measured(&recipe, c)?,
                 None => Person::new(&recipe)?,
             }
         };
