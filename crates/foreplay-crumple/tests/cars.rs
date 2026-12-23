@@ -32,6 +32,31 @@ fn drive(car: &Car) {
     assert!(r.crash.drift().z < 15.6, "{name} has not felt the wall");
 }
 
+/// Every panel and lump hangs on something that hangs on the rest.
+fn nothing_loose(car: &Car) {
+    use foreplay_crumple::rig::{Fix, Role};
+    let (pieces, fixes) = (car.make)();
+    let key = |n: &str| pieces.iter().find(|p| p.name == n).map(|p| if let Role::Lump(g, _) = &p.role { format!("lump {g}") } else { n.to_owned() }).expect("a part of that name");
+    let mut group: std::collections::BTreeMap<String, String> = pieces.iter().filter(|p| !matches!(p.role, Role::Rides(_))).map(|p| (key(&p.name), key(&p.name))).collect();
+    for f in &fixes {
+        let (Fix::Seam { a, b, .. } | Fix::Pin { a, b, .. }) = f;
+        let (from, to) = (group[&key(a)].clone(), group[&key(b)].clone());
+        group.values_mut().filter(|g| **g == from).for_each(|g| g.clone_from(&to));
+    }
+    let mut size = std::collections::BTreeMap::new();
+    group.values().for_each(|g| *size.entry(g).or_insert(0) += 1);
+    let main = size.iter().max_by_key(|s| s.1).map(|s| (*s.0).clone()).unwrap_or_default();
+    let loose: Vec<_> = group.iter().filter(|g| *g.1 != main).map(|g| g.0).collect();
+    assert!(loose.is_empty(), "{} has loose parts: {loose:?}", car.name);
+}
+
+#[test]
+fn every_part_is_fixed_to_the_car() {
+    let one = std::env::var("CAR").ok();
+    let bad: Vec<_> = CARS.iter().filter(|c| one.as_ref().is_none_or(|n| n == c.name)).filter(|c| std::panic::catch_unwind(|| nothing_loose(c)).is_err()).map(|c| c.name).collect();
+    assert!(bad.is_empty(), "see above: {bad:?}");
+}
+
 #[test]
 fn every_car_holds_together_until_it_hits() {
     let bad: Vec<_> = CARS.iter().filter(|c| std::panic::catch_unwind(|| drive(c)).is_err()).map(|c| c.name).collect();

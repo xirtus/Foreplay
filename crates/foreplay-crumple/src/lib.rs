@@ -5,6 +5,7 @@
 
 pub mod coarse;
 pub mod deck;
+pub(crate) mod family;
 pub mod kit;
 pub mod lab;
 pub mod live;
@@ -36,4 +37,6 @@ garage! {
     calico
     twill
     chenille
+    canvas
+    gingham
 }
