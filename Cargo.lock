@@ -2537,8 +2537,12 @@ version = "1.1.0"
 dependencies = [
  "bevy_math",
  "bytemuck",
+ "foreplay-flora",
  "foreplay-ground",
  "foreplay-iguazu",
+ "foreplay-ir",
+ "foreplay-people",
+ "foreplay-persona",
  "foreplay-polyamour",
  "foreplay-quarry",
  "image",
